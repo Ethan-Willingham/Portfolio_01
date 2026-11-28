@@ -1,44 +1,8 @@
 {
   "version": 1,
   "source": "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
-  "updatedAt": "2026-11-28T14:38:47.592Z",
+  "updatedAt": "2026-11-28T21:26:22.856Z",
   "frames": [
-    {
-      "file": "20261029T152200Z-20261029T163700Z-c089930b972d565d.json.gz",
-      "observation": "2026-10-29T15:22:00.000Z",
-      "forecast": "2026-10-29T16:37:00.000Z",
-      "sha256": "c089930b972d565de122902bbeded111d7e7e0e8aec3a832ddfdcceaa2d1ed67"
-    },
-    {
-      "file": "20261029T152700Z-20261029T164200Z-60273c3e7a26635f.json.gz",
-      "observation": "2026-10-29T15:27:00.000Z",
-      "forecast": "2026-10-29T16:42:00.000Z",
-      "sha256": "60273c3e7a26635f555c37bf88f14004a4955abee9006e78c79a25d1eba17919"
-    },
-    {
-      "file": "20261029T153600Z-20261029T165200Z-8613257fde443dc9.json.gz",
-      "observation": "2026-10-29T15:36:00.000Z",
-      "forecast": "2026-10-29T16:52:00.000Z",
-      "sha256": "8613257fde443dc9d3114c880e9f6e055d481a61c04c6ca8ebb5a659425b6231"
-    },
-    {
-      "file": "20261029T153600Z-20261029T165700Z-d52e6df899af8a6d.json.gz",
-      "observation": "2026-10-29T15:36:00.000Z",
-      "forecast": "2026-10-29T16:57:00.000Z",
-      "sha256": "d52e6df899af8a6d8b66d2e03b24f240ed4c6a056f28ca987f3cc6fc582b5c69"
-    },
-    {
-      "file": "20261029T153600Z-20261029T170200Z-0dbbf95e1516e3f5.json.gz",
-      "observation": "2026-10-29T15:36:00.000Z",
-      "forecast": "2026-10-29T17:02:00.000Z",
-      "sha256": "0dbbf95e1516e3f589eb7174ada2cfc6725830c87d1e94608c011764aef9df5a"
-    },
-    {
-      "file": "20261029T153600Z-20261029T170700Z-30ac526d27363362.json.gz",
-      "observation": "2026-10-29T15:36:00.000Z",
-      "forecast": "2026-10-29T17:07:00.000Z",
-      "sha256": "30ac526d27363362ac5fbcd4d07cee84d235a49d841cf33d09e048e297462aaa"
-    },
     {
       "file": "20261029T201700Z-20261029T214200Z-69a8eff8d95a45a7.json.gz",
       "observation": "2026-10-29T20:17:00.000Z",
@@ -7634,6 +7598,12 @@
       "observation": "2026-11-28T14:33:00.000Z",
       "forecast": "2026-11-28T15:27:00.000Z",
       "sha256": "c17d23abc186d0789ef59e46e8979c909b4056d176fdd85f5c4f58ebecbddd10"
+    },
+    {
+      "file": "20261128T211700Z-20261128T220600Z-310d774f374c4432.json.gz",
+      "observation": "2026-11-28T21:17:00.000Z",
+      "forecast": "2026-11-28T22:06:00.000Z",
+      "sha256": "310d774f374c44323db52ea907d5c72e6be8fb6c2784331f2629879e7af25b93"
     }
   ]
 }
