@@ -1,80 +1,8 @@
 {
   "version": 1,
   "source": "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
-  "updatedAt": "2026-12-05T22:32:35.794Z",
+  "updatedAt": "2026-12-06T02:42:08.473Z",
   "frames": [
-    {
-      "file": "20261105T224200Z-20261106T000100Z-0e5974ef80e4bcb9.json.gz",
-      "observation": "2026-11-05T22:42:00.000Z",
-      "forecast": "2026-11-06T00:01:00.000Z",
-      "sha256": "0e5974ef80e4bcb9d7919c5330357ad13fbca3bfe9ad0a1282e2070b5ea25c3f"
-    },
-    {
-      "file": "20261105T224700Z-20261106T000600Z-d1d47e6e153deb2e.json.gz",
-      "observation": "2026-11-05T22:47:00.000Z",
-      "forecast": "2026-11-06T00:06:00.000Z",
-      "sha256": "d1d47e6e153deb2e16cf089e6eea0c26b921930d6fcea1973162600e31b37454"
-    },
-    {
-      "file": "20261105T225200Z-20261106T001100Z-44f86b03e5024177.json.gz",
-      "observation": "2026-11-05T22:52:00.000Z",
-      "forecast": "2026-11-06T00:11:00.000Z",
-      "sha256": "44f86b03e5024177b360595625121c2504ee160c870e7aaa4cef5c7d95639596"
-    },
-    {
-      "file": "20261105T225700Z-20261106T001700Z-b536546580cf93cc.json.gz",
-      "observation": "2026-11-05T22:57:00.000Z",
-      "forecast": "2026-11-06T00:17:00.000Z",
-      "sha256": "b536546580cf93cca4c5c35bb60835546c73808751946962d7116d11b47ff545"
-    },
-    {
-      "file": "20261105T230300Z-20261106T002200Z-0e2e482d5a516733.json.gz",
-      "observation": "2026-11-05T23:03:00.000Z",
-      "forecast": "2026-11-06T00:22:00.000Z",
-      "sha256": "0e2e482d5a5167335773233d1f47a2661e6228b5e26390002005aa1f211b6bf2"
-    },
-    {
-      "file": "20261105T230800Z-20261106T002700Z-02c89d558905af79.json.gz",
-      "observation": "2026-11-05T23:08:00.000Z",
-      "forecast": "2026-11-06T00:27:00.000Z",
-      "sha256": "02c89d558905af794a33bd3475b9058afb35a06dc4b4f86b39c810cee4a941c5"
-    },
-    {
-      "file": "20261105T231300Z-20261106T003200Z-7345dfaf5e5efc25.json.gz",
-      "observation": "2026-11-05T23:13:00.000Z",
-      "forecast": "2026-11-06T00:32:00.000Z",
-      "sha256": "7345dfaf5e5efc2543a2c4c0eb1526c89d2d84e2406fded85f1507e960f9961d"
-    },
-    {
-      "file": "20261105T231800Z-20261106T003700Z-f9837039247c51a8.json.gz",
-      "observation": "2026-11-05T23:18:00.000Z",
-      "forecast": "2026-11-06T00:37:00.000Z",
-      "sha256": "f9837039247c51a817a6f0441e85c4ec8fbf8af59e7c91bb459144226aecf51b"
-    },
-    {
-      "file": "20261105T232300Z-20261106T004200Z-ddbd53f99a456b6a.json.gz",
-      "observation": "2026-11-05T23:23:00.000Z",
-      "forecast": "2026-11-06T00:42:00.000Z",
-      "sha256": "ddbd53f99a456b6ae7af0d27ff7fb543732db7025d79ce6ce8f3696b28db3efb"
-    },
-    {
-      "file": "20261105T232800Z-20261106T004800Z-a5512ea4c010f52f.json.gz",
-      "observation": "2026-11-05T23:28:00.000Z",
-      "forecast": "2026-11-06T00:48:00.000Z",
-      "sha256": "a5512ea4c010f52fab199fddf200f0406324db56b669daa7b93ff0d047359c19"
-    },
-    {
-      "file": "20261105T233300Z-20261106T005300Z-c675002cd8ebad6e.json.gz",
-      "observation": "2026-11-05T23:33:00.000Z",
-      "forecast": "2026-11-06T00:53:00.000Z",
-      "sha256": "c675002cd8ebad6e4c31b637b0ffde9c71704cd7b27af1855ba495854f637154"
-    },
-    {
-      "file": "20261105T233800Z-20261106T005800Z-e03db5cb300657ff.json.gz",
-      "observation": "2026-11-05T23:38:00.000Z",
-      "forecast": "2026-11-06T00:58:00.000Z",
-      "sha256": "e03db5cb300657ff3714b41e08dc987f8a75f50be993c5b196635942f6006743"
-    },
     {
       "file": "20261106T024700Z-20261106T040900Z-aa728104e7b93ed1.json.gz",
       "observation": "2026-11-06T02:47:00.000Z",
@@ -6650,6 +6578,12 @@
       "observation": "2026-12-05T22:27:00.000Z",
       "forecast": "2026-12-05T23:32:00.000Z",
       "sha256": "c476ecc669ae296df089d3221763ac2565818f9788cef457481735cba539f6ad"
+    },
+    {
+      "file": "20261206T023300Z-20261206T033800Z-50ee36e5d9c161ae.json.gz",
+      "observation": "2026-12-06T02:33:00.000Z",
+      "forecast": "2026-12-06T03:38:00.000Z",
+      "sha256": "50ee36e5d9c161aebe2675636eb14a068659690dfac992caf0d27e11212d7777"
     }
   ]
 }
