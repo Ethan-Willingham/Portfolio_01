@@ -1,80 +1,8 @@
 {
   "version": 1,
   "source": "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
-  "updatedAt": "2026-12-08T00:41:26.171Z",
+  "updatedAt": "2026-12-08T08:38:52.938Z",
   "frames": [
-    {
-      "file": "20261108T021200Z-20261108T025000Z-682a1ad3328bbc98.json.gz",
-      "observation": "2026-11-08T02:12:00.000Z",
-      "forecast": "2026-11-08T02:50:00.000Z",
-      "sha256": "682a1ad3328bbc9891b878ab800aab9e7718d7f2ffb44502311133f506270eb3"
-    },
-    {
-      "file": "20261108T021700Z-20261108T025500Z-f86b786efeb0fe4b.json.gz",
-      "observation": "2026-11-08T02:17:00.000Z",
-      "forecast": "2026-11-08T02:55:00.000Z",
-      "sha256": "f86b786efeb0fe4be60cd6a1221ded1300b578106538fe11b2096e355a6a1471"
-    },
-    {
-      "file": "20261108T022200Z-20261108T030100Z-528acb3cf5258aef.json.gz",
-      "observation": "2026-11-08T02:22:00.000Z",
-      "forecast": "2026-11-08T03:01:00.000Z",
-      "sha256": "528acb3cf5258aef3196ebeba865312fa99e56832a038e7b549978ffedf576e1"
-    },
-    {
-      "file": "20261108T022800Z-20261108T030600Z-c289b90cda38652e.json.gz",
-      "observation": "2026-11-08T02:28:00.000Z",
-      "forecast": "2026-11-08T03:06:00.000Z",
-      "sha256": "c289b90cda38652e53108ac2baa8331ff91d4cffebe5f575e5fb1d63d73910b0"
-    },
-    {
-      "file": "20261108T023200Z-20261108T031100Z-9ddfedbfa53287b7.json.gz",
-      "observation": "2026-11-08T02:32:00.000Z",
-      "forecast": "2026-11-08T03:11:00.000Z",
-      "sha256": "9ddfedbfa53287b79901c0a0c9a8a19fb30352af303d5b6b392de993fc6540d8"
-    },
-    {
-      "file": "20261108T023700Z-20261108T031600Z-c87f09e96e31eb7a.json.gz",
-      "observation": "2026-11-08T02:37:00.000Z",
-      "forecast": "2026-11-08T03:16:00.000Z",
-      "sha256": "c87f09e96e31eb7aaffc6ed2c0b76f3fdf7e48de4d0850681aa585de937f026f"
-    },
-    {
-      "file": "20261108T024200Z-20261108T032100Z-04b2e69c60d344c5.json.gz",
-      "observation": "2026-11-08T02:42:00.000Z",
-      "forecast": "2026-11-08T03:21:00.000Z",
-      "sha256": "04b2e69c60d344c57cfffcc127b3517236f8a209c5c8aa0f5e274479fbe278d9"
-    },
-    {
-      "file": "20261108T024700Z-20261108T032700Z-e4e23328b6d2108d.json.gz",
-      "observation": "2026-11-08T02:47:00.000Z",
-      "forecast": "2026-11-08T03:27:00.000Z",
-      "sha256": "e4e23328b6d2108ddecb8731da807ea9761bf7d88d0b89b9c9fa8802f3bba6bf"
-    },
-    {
-      "file": "20261108T025200Z-20261108T033200Z-96052d9cac7edc43.json.gz",
-      "observation": "2026-11-08T02:52:00.000Z",
-      "forecast": "2026-11-08T03:32:00.000Z",
-      "sha256": "96052d9cac7edc43d34c38efd16ffa075697d296832820a9122abf050828fdf3"
-    },
-    {
-      "file": "20261108T025700Z-20261108T033600Z-b322349189e23588.json.gz",
-      "observation": "2026-11-08T02:57:00.000Z",
-      "forecast": "2026-11-08T03:36:00.000Z",
-      "sha256": "b322349189e2358812506df262ce293eb30b687c9382edf0318ef79afa488d5b"
-    },
-    {
-      "file": "20261108T030200Z-20261108T034100Z-939ced77538f9c32.json.gz",
-      "observation": "2026-11-08T03:02:00.000Z",
-      "forecast": "2026-11-08T03:41:00.000Z",
-      "sha256": "939ced77538f9c325d5fd6fae061ff49e57c52ea4d33d44b38ec71bdd77614c5"
-    },
-    {
-      "file": "20261108T030700Z-20261108T034600Z-45d0d53a941d0d96.json.gz",
-      "observation": "2026-11-08T03:07:00.000Z",
-      "forecast": "2026-11-08T03:46:00.000Z",
-      "sha256": "45d0d53a941d0d96c7b515a3a681226ab69ec6a96c7509db9854e28d0c322ed9"
-    },
     {
       "file": "20261108T085800Z-20261108T093400Z-28d68579d66982b2.json.gz",
       "observation": "2026-11-08T08:58:00.000Z",
@@ -6374,6 +6302,12 @@
       "observation": "2026-12-08T00:32:00.000Z",
       "forecast": "2026-12-08T01:25:00.000Z",
       "sha256": "77edeb22654e5023ba45c0f32cfafd212b218e59663f5c7c5d7c91022c4ee3e6"
+    },
+    {
+      "file": "20261208T083200Z-20261208T093000Z-f0d368865ba984ce.json.gz",
+      "observation": "2026-12-08T08:32:00.000Z",
+      "forecast": "2026-12-08T09:30:00.000Z",
+      "sha256": "f0d368865ba984ce0eb0f0267261b0ec831c71bf45d75072f07bb78e2c08950e"
     }
   ]
 }
