@@ -1,80 +1,8 @@
 {
   "version": 1,
   "source": "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
-  "updatedAt": "2026-12-17T19:03:28.309Z",
+  "updatedAt": "2026-12-17T21:58:42.709Z",
   "frames": [
-    {
-      "file": "20261117T193800Z-20261117T205400Z-dbd8b7de3eef62df.json.gz",
-      "observation": "2026-11-17T19:38:00.000Z",
-      "forecast": "2026-11-17T20:54:00.000Z",
-      "sha256": "dbd8b7de3eef62dfa6a139d77d1073e57bb74a5866e4bd35eebd1b95eafdb56e"
-    },
-    {
-      "file": "20261117T194300Z-20261117T205900Z-8613aef63dc0cfca.json.gz",
-      "observation": "2026-11-17T19:43:00.000Z",
-      "forecast": "2026-11-17T20:59:00.000Z",
-      "sha256": "8613aef63dc0cfcabd53feb9d1861e70c1cdfd82413bdb77504b5ca127013cda"
-    },
-    {
-      "file": "20261117T194800Z-20261117T210400Z-cb8f0ac258aba13d.json.gz",
-      "observation": "2026-11-17T19:48:00.000Z",
-      "forecast": "2026-11-17T21:04:00.000Z",
-      "sha256": "cb8f0ac258aba13d9a111c0794aea49cdf8fb49a16ada73c03b4a80b7a8fb260"
-    },
-    {
-      "file": "20261117T195300Z-20261117T210900Z-29e3b45489beb55e.json.gz",
-      "observation": "2026-11-17T19:53:00.000Z",
-      "forecast": "2026-11-17T21:09:00.000Z",
-      "sha256": "29e3b45489beb55ec75aea64f4ec370ef5f310ab46228a1ea1a358563219591b"
-    },
-    {
-      "file": "20261117T195800Z-20261117T211300Z-b55f96fdd40b4df8.json.gz",
-      "observation": "2026-11-17T19:58:00.000Z",
-      "forecast": "2026-11-17T21:13:00.000Z",
-      "sha256": "b55f96fdd40b4df85d75e9b962518ac5fb7c8f1378d7d8a011b00e62e23fe98f"
-    },
-    {
-      "file": "20261117T200300Z-20261117T211800Z-79a5b1a2f9f62cfc.json.gz",
-      "observation": "2026-11-17T20:03:00.000Z",
-      "forecast": "2026-11-17T21:18:00.000Z",
-      "sha256": "79a5b1a2f9f62cfc85f261671c8a7c4f5444c409a09205fb3b40d8523eed4b64"
-    },
-    {
-      "file": "20261117T200800Z-20261117T212300Z-081e0e2e58e93a74.json.gz",
-      "observation": "2026-11-17T20:08:00.000Z",
-      "forecast": "2026-11-17T21:23:00.000Z",
-      "sha256": "081e0e2e58e93a7481cdbb5e33ef4f064bccc3785d531983daa9f327968b66d8"
-    },
-    {
-      "file": "20261117T201300Z-20261117T212800Z-c6a73b75b4ebc9bf.json.gz",
-      "observation": "2026-11-17T20:13:00.000Z",
-      "forecast": "2026-11-17T21:28:00.000Z",
-      "sha256": "c6a73b75b4ebc9bfbe84821295b4c74cd1fc3056b3186f242e892b78486dd7e9"
-    },
-    {
-      "file": "20261117T201800Z-20261117T213300Z-349dda6f301795c6.json.gz",
-      "observation": "2026-11-17T20:18:00.000Z",
-      "forecast": "2026-11-17T21:33:00.000Z",
-      "sha256": "349dda6f301795c61021fe77f8dffdde27a23098212fb09180f36d74349474f5"
-    },
-    {
-      "file": "20261117T202300Z-20261117T213800Z-eee41c8b20a18337.json.gz",
-      "observation": "2026-11-17T20:23:00.000Z",
-      "forecast": "2026-11-17T21:38:00.000Z",
-      "sha256": "eee41c8b20a1833718aec38b01ae521b6b21b720c6376dd5028b841084a35f1b"
-    },
-    {
-      "file": "20261117T202800Z-20261117T214300Z-2c44f430f59f9d19.json.gz",
-      "observation": "2026-11-17T20:28:00.000Z",
-      "forecast": "2026-11-17T21:43:00.000Z",
-      "sha256": "2c44f430f59f9d191fb8e76a942d0ba9cea8f66261d972f0fdef74679cf54cdd"
-    },
-    {
-      "file": "20261117T203300Z-20261117T214700Z-44dd7032990bc952.json.gz",
-      "observation": "2026-11-17T20:33:00.000Z",
-      "forecast": "2026-11-17T21:47:00.000Z",
-      "sha256": "44dd7032990bc952b8005c4ae478ef43e2631c4d8a5add26ef0575fd920a5020"
-    },
     {
       "file": "20261118T014700Z-20261118T025900Z-ffe137c33148c0f2.json.gz",
       "observation": "2026-11-18T01:47:00.000Z",
@@ -5192,6 +5120,12 @@
       "observation": "2026-12-17T18:57:00.000Z",
       "forecast": "2026-12-17T20:11:00.000Z",
       "sha256": "fceca45c41c25f50f803bade54a46734b5f82143674ff3b3c631feb28c76e67b"
+    },
+    {
+      "file": "20261217T215300Z-20261217T230800Z-c280b97cfa806212.json.gz",
+      "observation": "2026-12-17T21:53:00.000Z",
+      "forecast": "2026-12-17T23:08:00.000Z",
+      "sha256": "c280b97cfa806212f7758eecfe2128e801bec5a2ba48e8444754388cc6491d0f"
     }
   ]
 }
