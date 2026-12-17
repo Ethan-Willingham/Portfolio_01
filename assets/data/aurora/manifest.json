@@ -1,38 +1,8 @@
 {
   "version": 1,
   "source": "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
-  "updatedAt": "2026-12-17T06:57:40.899Z",
+  "updatedAt": "2026-12-17T12:50:13.298Z",
   "frames": [
-    {
-      "file": "20261117T105300Z-20261117T121700Z-3ff2b56cf57d5fbf.json.gz",
-      "observation": "2026-11-17T10:53:00.000Z",
-      "forecast": "2026-11-17T12:17:00.000Z",
-      "sha256": "3ff2b56cf57d5fbfdf2d0cff4baa2393ac19503d51707cdf326f78fc5d5042d6"
-    },
-    {
-      "file": "20261117T110100Z-20261117T122700Z-3f00d2f63ddc06e0.json.gz",
-      "observation": "2026-11-17T11:01:00.000Z",
-      "forecast": "2026-11-17T12:27:00.000Z",
-      "sha256": "3f00d2f63ddc06e0eaec184d1c0b1a9d5c6b2e6a7e7db1b54fb6bfa51f63eea9"
-    },
-    {
-      "file": "20261117T110800Z-20261117T123200Z-a2ad203691022074.json.gz",
-      "observation": "2026-11-17T11:08:00.000Z",
-      "forecast": "2026-11-17T12:32:00.000Z",
-      "sha256": "a2ad20369102207421035d0f78f78646610db9e5ab5ff4a49c0c231bc1baf587"
-    },
-    {
-      "file": "20261117T111700Z-20261117T124200Z-38772df6f12e1870.json.gz",
-      "observation": "2026-11-17T11:17:00.000Z",
-      "forecast": "2026-11-17T12:42:00.000Z",
-      "sha256": "38772df6f12e1870734c37cf6e965039d7b5f502c1b6c4eb049dc230f09b223b"
-    },
-    {
-      "file": "20261117T112200Z-20261117T124700Z-de324d5b42d93a32.json.gz",
-      "observation": "2026-11-17T11:22:00.000Z",
-      "forecast": "2026-11-17T12:47:00.000Z",
-      "sha256": "de324d5b42d93a32a5172eca4b79ba1db8c3d960e854d253d134d125d4b471dd"
-    },
     {
       "file": "20261117T112700Z-20261117T125200Z-cfbcc03128a5e544.json.gz",
       "observation": "2026-11-17T11:27:00.000Z",
@@ -5132,6 +5102,12 @@
       "observation": "2026-12-17T06:52:00.000Z",
       "forecast": "2026-12-17T08:03:00.000Z",
       "sha256": "988ff5ae15073ebcc9e3fa146df58f948b939350720232242b2085698399565d"
+    },
+    {
+      "file": "20261217T124200Z-20261217T135700Z-6ddc783daef55c94.json.gz",
+      "observation": "2026-12-17T12:42:00.000Z",
+      "forecast": "2026-12-17T13:57:00.000Z",
+      "sha256": "6ddc783daef55c941b4d066581f2cc78197c00a88d4dd7f82413ab6a4aec4425"
     }
   ]
 }
