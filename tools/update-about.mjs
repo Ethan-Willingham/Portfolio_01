@@ -19,7 +19,8 @@
 
    Usage (from the repo root):
      node tools/update-about.mjs            # DRY RUN: show every change, write nothing
-     node tools/update-about.mjs --write    # apply all four updates to the files
+     node tools/update-about.mjs --write    # refresh the priced estimate and site history
+     node tools/update-about.mjs --write --audit   # recount private records, keep the dated estimate
      node tools/update-about.mjs --write --commit   # ...then git add+commit+push
 
    DESIGN NOTES
@@ -45,6 +46,8 @@ import { execSync } from 'node:child_process';
 const REPO = process.cwd();
 const WRITE = process.argv.includes('--write');
 const COMMIT = process.argv.includes('--commit');
+const AUDIT = process.argv.includes('--audit');
+if (AUDIT && process.argv.some(a => a.startsWith('--import-'))) throw new Error('Run the canonical import separately from the response audit');
 const F_HIST = join(REPO, 'js/git-history-data.js');
 const F_ATTR = join(REPO, 'js/git-attribution-data.js');
 const F_ABOUT = join(REPO, 'about.html');
@@ -284,26 +287,32 @@ log(`  + ${fresh.length} new commits since ${new Date(lastTs * 1000).toISOString
 log(H('3/4  TOKENS  ') + dim('deduplicated native usage + dated API prices'));
 const attr = loadData(F_ATTR);
 let stats = JSON.parse(readFileSync(F_STATS, 'utf8'));
-const usage = await collectPublishedUsage({ registry: MODEL_REGISTRY, stats, write: WRITE,
-  imports: process.argv.filter(a => a.startsWith('--import-usage=')).map(a => a.slice('--import-usage='.length)),
-  ledgerImports: process.argv.filter(a => a.startsWith('--import-ledger=')).map(a => a.slice('--import-ledger='.length)),
-  cutoff: process.env.ABOUT_USAGE_CUTOFF || new Date().toISOString() });
-stats.days = usage.days;
-stats.retainedDays = usage.retainedDays;
-if (usage.nativeDays) stats.nativeDays = usage.nativeDays;
-else delete stats.nativeDays;
-if (usage.supplement) stats.supplement = usage.supplement;
-else { delete stats.supplement; delete stats.pendingCanonical; }
-if (usage.localReportPath) log(`  private laptop handoff: ${usage.localReportPath}`);
-stats.methodology = { ...stats.methodology,
-  collector: 'native Claude messages and Codex response records, with legacy cumulative counters', collectorVersion: '2',
-  pricingVerified: MODEL_REGISTRY.verified,
-  priceMeaning: 'Standard API-equivalent estimate at dated list prices, not an invoice; excludes service-tier premiums and tool charges',
-  cacheWriteAssumption: 'Native Claude cache duration is used when recorded; otherwise five-minute writes',
-  gptLongContext: 'Deduplicated Codex response counters with the registered long-context threshold',
-  usageLedgerId: usage.evidence.ledgerId, timezone: usage.evidence.timezone };
-stats.collection = usage.evidence;
-stats.updated = today();
+// A response audit is independent of prices and pending cross-device imports.
+if (AUDIT) {
+  log('Keeping the priced estimate dated ' + stats.updated);
+  if (WRITE) execSync('node tools/about-token-audit.mjs --write', { cwd: REPO, stdio: 'inherit' });
+} else {
+  const usage = await collectPublishedUsage({ registry: MODEL_REGISTRY, stats, write: WRITE,
+    imports: process.argv.filter(a => a.startsWith('--import-usage=')).map(a => a.slice('--import-usage='.length)),
+    ledgerImports: process.argv.filter(a => a.startsWith('--import-ledger=')).map(a => a.slice('--import-ledger='.length)),
+    cutoff: process.env.ABOUT_USAGE_CUTOFF || new Date().toISOString() });
+  stats.days = usage.days;
+  stats.retainedDays = usage.retainedDays;
+  if (usage.nativeDays) stats.nativeDays = usage.nativeDays;
+  else delete stats.nativeDays;
+  if (usage.supplement) stats.supplement = usage.supplement;
+  else { delete stats.supplement; delete stats.pendingCanonical; }
+  if (usage.localReportPath) log(`  private laptop handoff: ${usage.localReportPath}`);
+  stats.methodology = { ...stats.methodology,
+    collector: 'native Claude messages and Codex response records, with legacy cumulative counters', collectorVersion: '2',
+    pricingVerified: MODEL_REGISTRY.verified,
+    priceMeaning: 'Standard API-equivalent estimate at dated list prices, not an invoice; excludes service-tier premiums and tool charges',
+    cacheWriteAssumption: 'Native Claude cache duration is used when recorded; otherwise five-minute writes',
+    gptLongContext: 'Deduplicated Codex response counters with the registered long-context threshold',
+    usageLedgerId: usage.evidence.ledgerId, timezone: usage.evidence.timezone };
+  stats.collection = usage.evidence;
+  stats.updated = today();
+}
 const cc = { daily: Object.entries(stats.days).map(([period, d]) => ({ period, totalTokens: d.totalTokens })) };
 
 const dayRows = Object.entries(stats.days);
@@ -341,7 +350,7 @@ if (cc) {
   for (const d of (cc.daily || [])) ccMap[d.period] = d.totalTokens || 0;
   const addDays = (iso, n) => { const dt = new Date(iso + 'T00:00:00Z'); dt.setUTCDate(dt.getUTCDate() + n); return dt.toISOString().slice(0, 10); };
   const idxOf = iso => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.parse(t0d + 'T00:00:00Z')) / 86400000);
-  const todayIdx = idxOf(today());
+  const todayIdx = idxOf(stats.updated);
   fuelLine = stats.daily.baseline.slice();                 // frozen baseline, never mutated
   for (let i = stats.daily.frozenLen; i <= todayIdx; i++) {
     const iso = addDays(t0d, i);
@@ -398,28 +407,26 @@ const replaceStat = (html, key, value) => {
   return html.replace(re, (_, a, b) => a + value + b);
 };
 about = replaceStat(about, 'tokens', tokStr);
+about = about.replace(/<span data-about-estimate>[^<]*<\/span>/, `<span data-about-estimate>${tokStr}</span>`);
 about = replaceStat(about, 'peak', peakStr);
 about = replaceStat(about, 'cost', costStr);
-about = about.replace(/<p data-about-token-total>[\s\S]*?<\/p>/, `<p data-about-token-total>${dispTok.toLocaleString('en-US')} tokens in total: input, cache reads, cache writes, and output.</p>`);
+about = about.replace(/<p data-about-token-total>[\s\S]*?<\/p>/, `<p data-about-token-total>My estimate of ${dispTok.toLocaleString('en-US')} tokens includes usage I can only trace to daily reports. It overlaps the count above.</p>`);
 about = about.replace(/((?:src|data-(?:history|attribution)-(?:data|script))="js\/(?:git-history(?:-data)?|git-attribution(?:-data)?)\.js)(?:\?v=[^"]+)?(")/g, '$1?v=' + hist.obj.generated + '$2');
-const stamp = new Date(today() + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+const stamp = new Date(stats.updated + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 const macStamp = new Date(stats.collection.cutoff).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'long', day: 'numeric', year: 'numeric' });
 const coverage = stats.supplement ? `Mac logs run through ${macStamp}, with newer PC usage added separately.` : 'Collected from retained Mac and PC logs.';
-const freshnessParagraph = `<p data-about-freshness>Updated ${stamp}. ${coverage} These totals cover all my projects and include earlier published estimates. Pruned logs and browser chats leave gaps. The dollar figure uses API list prices, not my bill. <a href="https://github.com/Ethan-Willingham/Portfolio_01/blob/main/tools/ABOUT-DATA.md">Sources and calculation.</a></p>`;
+const freshnessParagraph = `<p data-about-freshness>Updated ${stamp}. ${coverage} I used API list prices to estimate the cost.</p>`;
 if (!/<p data-about-freshness>[\s\S]*?<\/p>/.test(about)) throw new Error('about.html is missing the freshness marker');
 about = about.replace(/<p data-about-freshness>[\s\S]*?<\/p>/, freshnessParagraph);
-const categoryTotals = Object.values(stats.days).flatMap(d => Object.values(d.models));
-const recentTokens = categoryTotals.reduce((n, m) => n + m.totalTokens, 0);
-const cachePct = Math.round(categoryTotals.reduce((n, m) => n + m.cacheRead, 0) / recentTokens * 100);
-const outputPct = (categoryTotals.reduce((n, m) => n + m.output, 0) / recentTokens * 100).toFixed(1);
-about = about.replace(/<p data-about-token-mix>[\s\S]*?<\/p>/, `<p data-about-token-mix>Most tokens are cached text the AI reads again as we work, including files and earlier messages. Since July 23, cache reads account for ${cachePct}% of logged tokens and new output for ${outputPct}%.</p>`);
 writeFileSync(F_ABOUT, about);
-writeFileSync(F_STATS, JSON.stringify(stats, null, 2) + '\n');
+if (!AUDIT) writeFileSync(F_STATS, JSON.stringify(stats, null, 2) + '\n');
 log(ok('  wrote about.html token stats') + dim(`  ${tokStr} / ${peakStr} / ${costStr}`));
 
 // 4. search index
-execSync('node tools/build-search-index.mjs', { cwd: REPO, stdio: 'inherit' });
-log(ok('  rebuilt search-index.json'));
+if (!AUDIT) {
+  execSync('node tools/build-search-index.mjs', { cwd: REPO, stdio: 'inherit' });
+  log(ok('  rebuilt search-index.json'));
+}
 
 // 5. fail closed: a stale price, missing page, bad total, or partial generator
 // run stops here and cannot be published by the live wrapper.
@@ -429,7 +436,7 @@ log(ok('  validated every About dataset'));
 // optional commit + push
 if (COMMIT) {
   log(H('COMMIT + PUSH'));
-  const files = ['js/git-history-data.js', 'js/git-attribution-data.js', 'about.html', 'search-index.json', 'tools/about-stats.json', 'tools/about-models.json', 'tools/about-attribution-ledger.json'];
+  const files = ['assets/data/about-tokens.csv', 'js/git-history-data.js', 'js/git-attribution-data.js', 'about.html', 'search-index.json', 'tools/about-stats.json', 'tools/about-models.json', 'tools/about-attribution-ledger.json'];
   try {
     execSync('git add ' + files.map(f => JSON.stringify(f)).join(' '), { cwd: REPO, stdio: 'inherit' });
     const msg = `about: refresh build stats (+${fresh.length} commits, +${newTopics.length} posts, ${tokStr || 'tokens'})`;

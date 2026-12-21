@@ -193,6 +193,32 @@
   .gh-card-del { color: #e08a7a; }
   .gh-card-link { margin-left: auto; color: var(--accent); text-decoration: none; border-bottom: 1px solid transparent; transition: color 0.2s, border-color 0.2s; pointer-events: auto; }
   .gh-card-link:hover { color: var(--accent-hover); border-bottom-color: var(--accent-hover); }
+  #verified-tokens { scroll-margin-top: 2rem; }
+  .token-ledger { border-block: 1px solid var(--rule); margin-bottom: 1.15rem; padding: 1.25rem 0; }
+  .token-ledger .token-dates { font: 0.83rem/1.5 var(--font-mono); color: var(--text-dim); }
+  .token-ledger .token-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.65rem; margin: 0.55rem 0 1.15rem; font: 1.3rem/1.1 var(--font-heading); color: var(--text-dim); }
+  .token-ledger [data-count="total"] { font-size: clamp(1.75rem, 10vw, 3.65rem); color: var(--text-bright); letter-spacing: -0.025em; }
+  .token-ledger dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem 1rem; margin: 0; }
+  .token-ledger dt { font: 0.97rem/1.45 var(--font-body); color: var(--text-dim); }
+  .token-ledger dd { font: clamp(0.84rem, 3.6vw, 1.08rem)/1.5 var(--font-mono); margin: 0.15rem 0 0; color: var(--text); }
+  @media (max-width: 360px) {
+    .token-ledger dl { grid-template-columns: 1fr; }
+    .token-ledger dl div { display: flex; align-items: baseline; justify-content: space-between; }
+  }
+  .token-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.25rem; font-size: 0.96rem; }
+  .token-links :is(a, button) { color: var(--accent); display: inline-flex; align-items: center; min-height: 44px; }
+  .token-links button { font: inherit; background: none; border: 1px solid var(--line-mid); border-radius: 6px; padding: 0.4rem 0.85rem; cursor: pointer; }
+  @media (max-width: 440px) {
+    .token-links { gap: 0.3rem 1rem; }
+    .token-links button { width: 100%; justify-content: center; }
+  }
+  .token-links button[hidden] { display: none; }
+  .token-links button:is(:hover, :focus-visible) { border-color: var(--accent); color: var(--accent-hover); }
+  .token-status { color: var(--text-dim); font-size: 0.95rem; }
+  .token-status:empty { display: none; }
+  .token-estimate { margin-top: 1rem; border-top: 1px solid var(--rule); }
+  .token-estimate summary { cursor: pointer; padding: 0.85rem 0; font: 1.15rem/1.4 var(--font-heading); color: var(--accent); }
+  .token-estimate .gh-stat .n { color: var(--text); }
   .gh-fuel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(0.75rem, 3vw, 2rem); margin: 0 0 1.25rem; padding: 1.25rem 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
   .gh-stat { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
   .gh-stat .n { font-family: var(--font-heading); font-weight: 400; font-size: clamp(1.2rem, 5.8vw, 2.15rem); line-height: 1.1; letter-spacing: -0.015em; color: var(--accent); }
@@ -398,9 +424,10 @@
           <!-- ===== HOW IT'S MADE (from Every Push and Every Token) ===== -->
           <section class="about-section" aria-labelledby="history-title">
             <h2 class="about-section-title" id="history-title">Build history</h2>
+            <p class="about-section-note">Each dot is a commit. The orange band shows the original daily token estimates.</p>
 
             <div class="gh-wrap">
-              <div class="gh-stage" id="gh-stage" tabindex="0" aria-label="Interactive timeline of every commit to this website" data-history-data="js/git-history-data.js?v=1794501384" data-history-script="js/git-history.js?v=1794501384">
+              <div class="gh-stage" id="gh-stage" tabindex="0" aria-label="Interactive timeline of every commit to this website" data-history-data="js/git-history-data.js?v=1797892783" data-history-script="js/git-history.js?v=1797892783">
                 <canvas id="gh-canvas"></canvas>
                 <div class="gh-loading" data-history-status role="status" hidden>Loading build history...</div>
                 <div class="gh-readout" id="gh-readout"></div>
@@ -419,27 +446,51 @@
             </div>
           </section>
 
-          <section class="about-section" aria-labelledby="tokens-title">
-            <h2 class="about-section-title" id="tokens-title">Tokens</h2>
-
-            <div class="gh-fuel">
-              <div class="gh-stat"><span class="n" data-about-stat="tokens">39.9B</span><span class="l">tokens in total</span></div>
-              <div class="gh-stat"><span class="n" data-about-stat="peak">1.54B</span><span class="l">the busiest single day</span></div>
-              <div class="gh-stat"><span class="n" data-about-stat="cost">~$34,200</span><span class="l">at list prices, to date</span></div>
+          <section class="about-section" id="verified-tokens" aria-labelledby="tokens-title"
+            data-audit-cutoff="2026-12-21T22:25:00.000Z" data-csv-hash="d551ca21f56e79c78ea8e5a7e76834e6d4fa0ebd6ead6de56e7d4d839f19be98" data-evidence-hash="c130afba67814f3f0889bee0aa26b6010c633e9ac026a1a1178a4b70db58d0ae">
+            <h2 class="about-section-title" id="tokens-title">Tokens verified against my logs</h2>
+            <div class="token-ledger">
+              <div class="token-dates"><span data-count="dates">May 20, 2026 to December 21, 2026</span></div>
+              <div class="token-sum"><span data-count="total">17,311,493,308</span> tokens</div>
+              <dl>
+                <div><dt>Codex</dt><dd><span data-count="codex">15,375,800,914</span></dd></div>
+                <div><dt>Claude Code</dt><dd><span data-count="claude">1,935,692,394</span></dd></div>
+              </dl>
             </div>
 
             <div class="about-notes">
-              <p data-about-token-total>39,883,545,784 tokens in total: input, cache reads, cache writes, and output.</p>
-              <p data-about-token-mix>Most tokens are cached text the AI reads again as we work, including files and earlier messages. Since July 23, cache reads account for 96% of logged tokens and new output for 0.5%.</p>
-
-              <p data-about-freshness>Updated November 12, 2026. Mac logs run through October 20, 2026, with newer PC usage added separately. These totals cover all my projects and include earlier published estimates. Pruned logs and browser chats leave gaps. The dollar figure uses API list prices, not my bill. <a href="https://github.com/Ethan-Willingham/Portfolio_01/blob/main/tools/ABOUT-DATA.md">Sources and calculation.</a></p>
+              <p>I found <span data-count="records">119,285</span> responses across <span data-count="days">113</span> days, including work outside this site. Each response counts once.</p>
+              <p>Each time a model reads cached text, those tokens count again. Cache reads make up <span data-count="cached">96.2%</span> of the total. The models produced <span data-count="output">89,759,406</span> output tokens.</p>
+              <p>I left out usage that survives only in daily summaries. You can check the arithmetic below. Neither OpenAI nor Anthropic has certified the count.</p>
+              <div class="token-links">
+                <button type="button" hidden>Recalculate total</button>
+                <a href="assets/data/about-tokens.csv?v=d551ca21f56e" download>Daily counts (CSV)</a>
+                <a href="https://github.com/Ethan-Willingham/Portfolio_01/blob/main/tools/ABOUT-DATA.md#verified-tokens">How I counted</a>
+              </div>
+              <p class="token-status" role="status"></p>
             </div>
+
+            <details class="token-estimate">
+              <summary>Where the <span data-about-estimate>39.9B</span> estimate came from</summary>
+              <div class="gh-fuel">
+                <div class="gh-stat"><span class="n" data-about-stat="tokens">39.9B</span><span class="l">estimated tokens</span></div>
+                <div class="gh-stat"><span class="n" data-about-stat="peak">1.54B</span><span class="l">busiest day</span></div>
+                <div class="gh-stat"><span class="n" data-about-stat="cost">~$34,200</span><span class="l">at API list prices</span></div>
+              </div>
+              <div class="about-notes">
+                <p data-about-token-total>My estimate of 39,883,545,784 tokens includes usage I can only trace to daily reports. It overlaps the count above.</p>
+                <p>Daily reports through July 22 add up to 24,574,374,791 tokens. I rounded the first 47 days to 18.1 billion, which added 6,693,268 tokens and brought the estimate to 24,581,068,059. I still have individual records for <span data-count="early">939,220,026</span> tokens from that period.</p>
+                <p data-about-freshness>Updated November 12, 2026. Mac logs run through October 20, 2026, with newer PC usage added separately. I used API list prices to estimate the cost.</p>
+                <p><a href="https://github.com/Ethan-Willingham/Portfolio_01/blob/main/tools/ABOUT-DATA.md#the-original-estimate">See how the two counts differ</a></p>
+              </div>
+            </details>
           </section>
 
           <section class="about-section" aria-labelledby="attribution-title">
             <h2 class="about-section-title" id="attribution-title">Which AI built which page</h2>
 
-            <div id="ma-root" data-attribution-data="js/git-attribution-data.js?v=1794501384" data-attribution-script="js/git-attribution.js?v=1794501384" data-prompts-src="js/post-prompts-data.js">
+            <p class="about-section-note">The model totals use the earlier estimate. Each page shows the file changes I could trace to a model.</p>
+            <div id="ma-root" data-attribution-data="js/git-attribution-data.js?v=1797892783" data-attribution-script="js/git-attribution.js?v=1797892783" data-prompts-src="js/post-prompts-data.js">
               <p class="about-section-note" data-attribution-status role="status" hidden>Loading page credits...</p>
               <noscript><p class="about-section-note">Enable JavaScript to explore the page credits.</p></noscript>
             </div>
@@ -508,6 +559,7 @@
   </div>
 
   <script src="js/main.js" defer></script>
+  <script type="module" src="js/about-token-check.js?v=20261221"></script>
   <script src="js/about.js?v=20261009-audit1" defer></script>
   <script src="js/backtotop.js" defer></script>
   <script>

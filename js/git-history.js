@@ -320,7 +320,7 @@
           // chip
           var rd = new Date((DAILY_T0 + rIdx * 86400) * 1000);
           var rl1 = rd.getDate() + ' ' + MON[rd.getMonth()];
-          var rl2 = rVal > 0 ? fmtTokFull(rVal) + ' tokens' : 'no tokens that day';
+          var rl2 = rVal > 0 ? fmtTokFull(rVal) + ' tokens' : 'no count for this day';
           ctx.font = '600 11.5px "Commit Mono", ui-monospace, monospace';
           var rw1 = ctx.measureText(rl1).width;
           ctx.font = '500 11.5px "Commit Mono", ui-monospace, monospace';
@@ -391,8 +391,8 @@
     var url = DATA.repo; // commit links neutered (public history reset 2026-05-29; SHAs no longer resolve)
     var dayTok = tokensOnDay(c[IX_T]);
     var fuelLine = dayTok > 0
-      ? '<div class="gh-card-fuel">' + fmtTok(dayTok) + ' tokens spent that day</div>'
-      : (dayTok === 0 ? '' : '<div class="gh-card-fuel gh-card-byhand">built by hand</div>');
+      ? '<div class="gh-card-fuel">' + fmtTok(dayTok) + ' estimated tokens that day</div>'
+      : (dayTok === 0 || c[IX_T] >= DAILY_T0 ? '' : '<div class="gh-card-fuel gh-card-byhand">built by hand</div>');
     cardEl.innerHTML =
       '<div class="gh-card-top">' +
         '<span class="gh-card-dot" style="color:' + col + ';background:' + col + '"></span>' +

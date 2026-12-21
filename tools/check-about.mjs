@@ -3,6 +3,7 @@
    update-about.mjs and update-about-live.sh run this before anything is pushed. */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkAudit } from './about-token-audit.mjs';
 import { addUsageDays } from './about-usage-refresh.mjs';
 
 const REPO = process.cwd();
@@ -116,7 +117,9 @@ for (const [key, value] of Object.entries(expectedStats)) {
 check((about.match(/<p data-about-freshness>/g) || []).length === 1, 'about.html must contain exactly one freshness marker');
 const freshnessDate = new Date(stats.updated + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 check(about.includes(`<p data-about-freshness>Updated ${freshnessDate} `) || about.includes(`<p data-about-freshness>Updated ${freshnessDate}.`), 'about.html freshness date does not match the usage ledger');
-check(about.includes(`<p data-about-token-total>${displayTokens.toLocaleString('en-US')} tokens in total:`), 'about.html exact token total disagrees with the usage ledger');
+checkAudit(about);
+check(about.includes(`<span data-about-estimate>${expectedStats.tokens}</span>`), 'About estimate summary differs from the ledger');
+check(about.includes(`<p data-about-token-total>My estimate of ${displayTokens.toLocaleString('en-US')} tokens includes`), 'about.html exact token total disagrees with the usage ledger');
 
 check(ledger.version === 2 && ledger.residualsInitialized, 'attribution ledger migration is incomplete');
 const ledgerText = JSON.stringify(ledger);
@@ -169,6 +172,9 @@ for (const topic of hist.topics) if (['post', 'archived', 'removed'].includes(to
   check(Boolean(post), `${topic.key} has disappeared from the post history`);
   if (post) check(post.kind === topic.kind && post.href === topic.href, `${topic.key} status disagrees between its card and timeline`);
 }
+check(sum(hist.daily.slice(0, 47)) === 18093306732 && sum(hist.daily.slice(47, 83)) === 6481068059,
+  'historical daily totals no longer match the archived reports');
+check(stats.legacy.tokens === sum(hist.daily.slice(0, 83)) + 6693268, 'legacy estimate does not reconcile after rounding');
 check(Array.isArray(hist.daily) && hist.daily.length > 0, 'git-history fuel line is missing');
 check(hist.dailyMax >= Math.max(...hist.daily), 'git-history dailyMax is smaller than a daily token value');
 for (const [day, row] of Object.entries(stats.days)) {

@@ -1,9 +1,15 @@
 import { createReadStream } from 'node:fs';
+import * as zlib from 'node:zlib';
 
 // Session transcripts can exceed Node's maximum string size. Keep only the
 // current record in memory, including records spanning multiple UTF-8 chunks.
 export async function* jsonlLines(file) {
-  const input = createReadStream(file, { encoding: 'utf8' });
+  const compressed = file.endsWith('.zst');
+  if (compressed && !zlib.createZstdDecompress) throw new Error('Reading compressed Codex logs requires Node with Zstandard support');
+  const source = createReadStream(file);
+  const input = compressed ? source.pipe(zlib.createZstdDecompress()) : source;
+  if (compressed) source.on('error', error => input.destroy(error));
+  input.setEncoding('utf8');
   const parts = [];
   try {
     for await (const chunk of input) {
@@ -23,5 +29,6 @@ export async function* jsonlLines(file) {
     if (parts.length) yield parts.join('');
   } finally {
     input.destroy();
+    source.destroy();
   }
 }

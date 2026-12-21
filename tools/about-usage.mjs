@@ -9,10 +9,15 @@ const hash = s => createHash('sha256').update(s).digest('hex');
 const fields = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens'];
 const vector = u => fields.map(k => u?.[k] || 0);
 const total = u => u[0] + u[3]; // Cached input is already part of input; reasoning is part of output.
-export const localDay = ts => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts));
-export function jsonlFiles(dir) {
+const chicagoDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' });
+export const localDay = ts => chicagoDay.format(new Date(ts));
+export function jsonlFiles(dir, { compressed = false } = {}) {
   if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? jsonlFiles(join(dir, e.name)) : e.name.endsWith('.jsonl') ? [join(dir, e.name)] : []);
+  return readdirSync(dir, { withFileTypes: true }).flatMap(e => {
+    const file = join(dir, e.name);
+    if (e.isDirectory()) return jsonlFiles(file, { compressed });
+    return e.name.endsWith('.jsonl') || (compressed && e.name.endsWith('.jsonl.zst')) ? [file] : [];
+  });
 }
 async function* rows(file) {
   for await (const line of jsonlLines(file)) {
@@ -27,6 +32,7 @@ export function mergePoint(stream, point) {
   const old = stream[key];
   if (old && old.model !== point.model) throw new Error('Conflicting models for one Codex usage snapshot');
   stream[key] = old ? { ...old, initial: old.initial || point.initial } : point;
+  return !old;
 }
 export function codexDeltas(stream) {
   const result = [];
@@ -130,7 +136,7 @@ export function aggregateUsage(ledger, registry, through, cutoff, after = '') {
   }
   return Object.fromEntries(Object.entries(days).sort(([a], [b]) => a.localeCompare(b)));
 }
-export async function collectUsage({ registry, stats, write = false, imports = [], ledgerImports = [], cutoff = new Date().toISOString(), after = '', privateFile = join(homedir(), '.local/share/about-usage/native-ledger.json'), codexRoots = [join(homedir(), '.codex/sessions'), join(homedir(), '.codex/archived_sessions')], claudeRoots = [join(homedir(), '.claude/projects')], excludeSession = process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID }) {
+export async function readUsageLedger({ stats, imports = [], ledgerImports = [], cutoff = new Date().toISOString(), privateFile = join(homedir(), '.local/share/about-usage/native-ledger.json'), codexRoots = [join(homedir(), '.codex/sessions'), join(homedir(), '.codex/archived_sessions')], claudeRoots = [join(homedir(), '.claude/projects')], excludeSession = process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID }) {
   let ledger = existsSync(privateFile) ? JSON.parse(readFileSync(privateFile, 'utf8')) : { version: 1, id: randomUUID(), codex: {}, claude: {}, imports: {} };
   if (ledger.version !== 1) throw new Error('Unsupported private usage ledger');
   if (stats.methodology.usageLedgerId && stats.methodology.usageLedgerId !== hash(ledger.id)) throw new Error('Restore the private native usage ledger before refreshing this published dataset');
@@ -149,7 +155,7 @@ export async function collectUsage({ registry, stats, write = false, imports = [
     Object.assign(ledger.imports, imported.imports || {});
   }
   let files = 0, duplicates = 0;
-  for (const file of [...new Set(codexRoots.flatMap(jsonlFiles))]) {
+  for (const file of [...new Set(codexRoots.flatMap(dir => jsonlFiles(dir, { compressed: true })))]) {
     let session, inheritedUntil = 0, ordinal = 0, model, activeTurn;
     const models = new Map();
     const responses = [];
@@ -172,9 +178,8 @@ export async function collectUsage({ registry, stats, write = false, imports = [
       const loggedModel = models.get(p.turn_id || activeTurn) || model;
       if (!loggedModel) throw new Error('Codex usage has no model context');
       const stream = ledger.codex[hash(session)] ||= {};
-      const before = Object.keys(stream).length;
-      mergePoint(stream, { timestamp: row.timestamp, model: loggedModel, cumulative: vector(p.info.total_token_usage), last: p.info.last_token_usage ? vector(p.info.last_token_usage) : null });
-      if (Object.keys(stream).length === before) duplicates++;
+      const fresh = mergePoint(stream, { timestamp: row.timestamp, model: loggedModel, cumulative: vector(p.info.total_token_usage), last: p.info.last_token_usage ? vector(p.info.last_token_usage) : null });
+      if (!fresh) duplicates++;
     }
     for (const response of responses) {
       const loggedModel = models.get(response.turn);
@@ -185,7 +190,7 @@ export async function collectUsage({ registry, stats, write = false, imports = [
     }
     files++;
   }
-  for (const file of [...new Set(claudeRoots.flatMap(jsonlFiles))]) {
+  for (const file of [...new Set(claudeRoots.flatMap(dir => jsonlFiles(dir)))]) {
     for await (const row of rows(file)) {
       const m = row.message;
       if (!m?.usage || !m.id || !m.model || m.model === '<synthetic>' || row.timestamp > cutoff || row.sessionId === excludeSession) continue;
@@ -218,6 +223,13 @@ export async function collectUsage({ registry, stats, write = false, imports = [
     message.reportedCacheWrite1h = message.cacheWrite1h;
     message.cacheWrite1h = message.cacheWrite;
   }
+  return { ledger, files, duplicates };
+}
+
+export async function collectUsage(options) {
+  const { registry, stats, write = false, cutoff = new Date().toISOString(), after = '',
+    privateFile = join(homedir(), '.local/share/about-usage/native-ledger.json') } = options;
+  const { ledger, files, duplicates } = await readUsageLedger({ ...options, cutoff, privateFile });
   const days = aggregateUsage(ledger, registry, stats.legacy.through, cutoff, after);
   // Preserve the one-time pre-native snapshot only where the surviving logs cannot recover it.
   const retainedDays = stats.retainedDays || stats.days;
