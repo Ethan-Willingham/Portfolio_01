@@ -1,50 +1,8 @@
 {
   "version": 1,
   "source": "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
-  "updatedAt": "2026-12-22T19:08:53.847Z",
+  "updatedAt": "2026-12-22T23:14:04.409Z",
   "frames": [
-    {
-      "file": "20261122T175800Z-20261122T191000Z-82b1640e86114236.json.gz",
-      "observation": "2026-11-22T17:58:00.000Z",
-      "forecast": "2026-11-22T19:10:00.000Z",
-      "sha256": "82b1640e861142365ec9edec1206e07961ff5287939f3a29c801de12e1f06de7"
-    },
-    {
-      "file": "20261122T180200Z-20261122T191500Z-4f9536e91bad3e52.json.gz",
-      "observation": "2026-11-22T18:02:00.000Z",
-      "forecast": "2026-11-22T19:15:00.000Z",
-      "sha256": "4f9536e91bad3e5248b4f91be30107188bb7a65c35a8b5913b6e976221c4e927"
-    },
-    {
-      "file": "20261122T181300Z-20261122T192500Z-039869bd8c907e31.json.gz",
-      "observation": "2026-11-22T18:13:00.000Z",
-      "forecast": "2026-11-22T19:25:00.000Z",
-      "sha256": "039869bd8c907e31246edb5fd403256e9d0e0c324b20a877f3af31974b8fed00"
-    },
-    {
-      "file": "20261122T181700Z-20261122T193000Z-00706953c64d06b4.json.gz",
-      "observation": "2026-11-22T18:17:00.000Z",
-      "forecast": "2026-11-22T19:30:00.000Z",
-      "sha256": "00706953c64d06b42320f86eb225706fb330bb1fe06b500e509be402be4c523a"
-    },
-    {
-      "file": "20261122T182700Z-20261122T194100Z-0dfb670d77a220f5.json.gz",
-      "observation": "2026-11-22T18:27:00.000Z",
-      "forecast": "2026-11-22T19:41:00.000Z",
-      "sha256": "0dfb670d77a220f5825a89bf62d82816bcdd6214f3a3d737c0604f2a4a6b0f4b"
-    },
-    {
-      "file": "20261122T183300Z-20261122T194600Z-84a8d95564d7cc01.json.gz",
-      "observation": "2026-11-22T18:33:00.000Z",
-      "forecast": "2026-11-22T19:46:00.000Z",
-      "sha256": "84a8d95564d7cc01a668705e950b27e1a5ef2e5bceeecf4d25411a7454ed2bc3"
-    },
-    {
-      "file": "20261122T183700Z-20261122T195100Z-b746d16f4d37b323.json.gz",
-      "observation": "2026-11-22T18:37:00.000Z",
-      "forecast": "2026-11-22T19:51:00.000Z",
-      "sha256": "b746d16f4d37b323ebca8015347115094bf97ac536aa7df99384cecf0a5cf8e5"
-    },
     {
       "file": "20261122T224100Z-20261122T235900Z-ef54ff35d0d6a69b.json.gz",
       "observation": "2026-11-22T22:41:00.000Z",
@@ -5648,6 +5606,12 @@
       "observation": "2026-12-22T19:02:00.000Z",
       "forecast": "2026-12-22T20:23:00.000Z",
       "sha256": "96ac45727c5df3c4442375192d411d5507062834c24b61b39324d82578fb216d"
+    },
+    {
+      "file": "20261222T230700Z-20261223T003000Z-970443f8da433e05.json.gz",
+      "observation": "2026-12-22T23:07:00.000Z",
+      "forecast": "2026-12-23T00:30:00.000Z",
+      "sha256": "970443f8da433e05dfd9db17dc6b2972ec8c4f57f757abc42f489a4f544cb296"
     }
   ]
 }
