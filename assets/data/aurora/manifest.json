@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
-  "updatedAt": "2026-12-23T22:27:55.843Z",
+  "updatedAt": "2026-12-23T22:33:09.144Z",
   "frames": [
     {
       "file": "20261124T003700Z-20261124T015800Z-a7c75473b880cd50.json.gz",
@@ -5702,6 +5702,12 @@
       "observation": "2026-12-23T22:22:00.000Z",
       "forecast": "2026-12-23T23:13:00.000Z",
       "sha256": "7d659f9912a4ef131d9c8140bc58fa49899abbacf12f629e5fe4037d74e15f82"
+    },
+    {
+      "file": "20261223T222700Z-20261223T231800Z-507d1c55cb992d0a.json.gz",
+      "observation": "2026-12-23T22:27:00.000Z",
+      "forecast": "2026-12-23T23:18:00.000Z",
+      "sha256": "507d1c55cb992d0aef7e6e31006730d601b6e0328b7dab5bb5fef2d062b252ae"
     }
   ]
 }
