@@ -1,80 +1,8 @@
 {
   "version": 1,
   "source": "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
-  "updatedAt": "2026-12-25T21:47:14.739Z",
+  "updatedAt": "2026-12-26T01:02:47.009Z",
   "frames": [
-    {
-      "file": "20261125T223700Z-20261125T235100Z-f57b72962c977af5.json.gz",
-      "observation": "2026-11-25T22:37:00.000Z",
-      "forecast": "2026-11-25T23:51:00.000Z",
-      "sha256": "f57b72962c977af55fc912a318a824e1426336e6ed0ec02058d55b35b7fa2bab"
-    },
-    {
-      "file": "20261125T224200Z-20261125T235600Z-218d55f737bf87c1.json.gz",
-      "observation": "2026-11-25T22:42:00.000Z",
-      "forecast": "2026-11-25T23:56:00.000Z",
-      "sha256": "218d55f737bf87c15a0499dd78325db2d6259cb61d9391b0e7c1a4ddfa7b7002"
-    },
-    {
-      "file": "20261125T224700Z-20261126T000100Z-314efb2c548e43fc.json.gz",
-      "observation": "2026-11-25T22:47:00.000Z",
-      "forecast": "2026-11-26T00:01:00.000Z",
-      "sha256": "314efb2c548e43fcfbc8edebf4c48e9e7e3114ef9f2c45691c4c72ca61fec817"
-    },
-    {
-      "file": "20261125T225200Z-20261126T000600Z-95fd13154e0e78bc.json.gz",
-      "observation": "2026-11-25T22:52:00.000Z",
-      "forecast": "2026-11-26T00:06:00.000Z",
-      "sha256": "95fd13154e0e78bca170241c6d92ca65d35f574188d736bd00a6f6a14777f81e"
-    },
-    {
-      "file": "20261125T225700Z-20261126T001100Z-28f3ecaacd34162e.json.gz",
-      "observation": "2026-11-25T22:57:00.000Z",
-      "forecast": "2026-11-26T00:11:00.000Z",
-      "sha256": "28f3ecaacd34162eedffd59ab285410081830804bd8c67d55af155cb33d6037d"
-    },
-    {
-      "file": "20261125T230200Z-20261126T001600Z-a97dd1f669410ea3.json.gz",
-      "observation": "2026-11-25T23:02:00.000Z",
-      "forecast": "2026-11-26T00:16:00.000Z",
-      "sha256": "a97dd1f669410ea38d15d135fdfa5ef8e3bcf9c0fc0770cda45eec27d22bfc83"
-    },
-    {
-      "file": "20261125T230700Z-20261126T002100Z-edd02a1db1b2c82b.json.gz",
-      "observation": "2026-11-25T23:07:00.000Z",
-      "forecast": "2026-11-26T00:21:00.000Z",
-      "sha256": "edd02a1db1b2c82bf7340029ae2b65b8b602cf575b2dd0bb13dfe61a4fe5907b"
-    },
-    {
-      "file": "20261125T231200Z-20261126T002600Z-4bcb07259852792a.json.gz",
-      "observation": "2026-11-25T23:12:00.000Z",
-      "forecast": "2026-11-26T00:26:00.000Z",
-      "sha256": "4bcb07259852792a0c499bd4d59f7d43b31c01a562a28069ce71dd80ac538da0"
-    },
-    {
-      "file": "20261125T231700Z-20261126T003100Z-d67b99db9ea494fc.json.gz",
-      "observation": "2026-11-25T23:17:00.000Z",
-      "forecast": "2026-11-26T00:31:00.000Z",
-      "sha256": "d67b99db9ea494fc923d82f65194ac9683addf2545841abdaaf6893f0c80b6f4"
-    },
-    {
-      "file": "20261125T232200Z-20261126T003600Z-d7a6feeeb7f91dbd.json.gz",
-      "observation": "2026-11-25T23:22:00.000Z",
-      "forecast": "2026-11-26T00:36:00.000Z",
-      "sha256": "d7a6feeeb7f91dbd5f2952e440c6718325e59d31d0c0c96fcba5d1e4403cb73a"
-    },
-    {
-      "file": "20261125T232700Z-20261126T004100Z-8ac516cd96af4ca7.json.gz",
-      "observation": "2026-11-25T23:27:00.000Z",
-      "forecast": "2026-11-26T00:41:00.000Z",
-      "sha256": "8ac516cd96af4ca78660a4df53baf201c37a8a0046fef11ea1ff21d78937cf4a"
-    },
-    {
-      "file": "20261125T233200Z-20261126T004600Z-48a60583d84c3a5c.json.gz",
-      "observation": "2026-11-25T23:32:00.000Z",
-      "forecast": "2026-11-26T00:46:00.000Z",
-      "sha256": "48a60583d84c3a5c54f78daa26dda2ecb610fca3eaf4db3b8bc58ff323f65c23"
-    },
     {
       "file": "20261126T042300Z-20261126T053800Z-95f736a931664588.json.gz",
       "observation": "2026-11-26T04:23:00.000Z",
@@ -5936,6 +5864,12 @@
       "observation": "2026-12-25T21:43:00.000Z",
       "forecast": "2026-12-25T22:28:00.000Z",
       "sha256": "b2c437eab7afcabd11dbf8fb2d02f3343eacf2c1ecafb1e5e73386b4ea84d8cc"
+    },
+    {
+      "file": "20261226T005700Z-20261226T014500Z-a6cf635fc4bd9299.json.gz",
+      "observation": "2026-12-26T00:57:00.000Z",
+      "forecast": "2026-12-26T01:45:00.000Z",
+      "sha256": "a6cf635fc4bd92994e1de9ce8e835ca78598e44f374997ad5962946c7c6269ea"
     }
   ]
 }
