@@ -14,6 +14,17 @@
     if (reason === 'CARGO FULL') sfxPlay('cargo-full', { gain: 0.65 });
     else { var ds = drillSfx(); if (ds) ds.bounce(); }
   }
+  function drillBlocked(reason, tile) {
+    if (drillBlockMsgCool > 0) return;
+    var text = reason;
+    if (reason === 'CARGO FULL') {
+      var free = Math.max(0, maxCargo - cargoUsed());
+      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full. Dock to unload.';
+    }
+    miningNotice(text);
+    drillBlockMsgCool = 1.5;
+    drillBlockedSfx(reason);
+  }
   // ----- Game-side SFX shims (the wiring session, SFX_BIBLE §10) -----
   // Every one-shot / loop call site in the game funnels through these so the
   // typeof guard + try/catch live in ONE place; all are safe no-ops while
@@ -170,6 +181,7 @@
 
     // Pump pad: free refuel + auto-sell while standing on it
     if (playerOnPumpPad()) {
+      if (miningRows.length && (paydirtUsed() || cargo.length)) miningReset();
       paydirtDeposit();
       if (!sellReveal && (cargo.length > 0 || oilGallons > 0)) sellCargo(true);
       var maxF = getMaxFuel();
@@ -303,7 +315,6 @@
             if (tile.hp <= 0) {
               // Bulk earth uses its own bin and never consumes ore slots.
               var oreType = tile.type;
-              var oreDef = ORES[oreType];
               paydirtCollect(oreType, drilling.r, drilling.c);
               if (oreType !== 'dirt' && oreType !== 'stone') {
                 // Slot-based fit: a rare ore may need several slots. An empty
@@ -313,17 +324,12 @@
                   cargo.push({ type: oreType, shiny: _sh });
                   if (typeof ledgerRecordOre === 'function') ledgerRecordOre(oreType, _sh);
                   if (typeof SluiceAudio !== 'undefined' && SluiceAudio.playSfx) SluiceAudio.playSfx('ore-pickup');
-                  // ----- Change 5: floating "+$X Item" text at the tile
-                  var fwx = drilling.c * TILE + TILE / 2;
-                  var fwy = drilling.r * TILE + TILE / 2;
-                  spawnFloater(fwx, fwy,
-                    (_sh ? 'Shiny ' : '') + oreDef.label + ' +$' + cargoUnitValue({ type: oreType, shiny: _sh }),
-                    _sh ? '#ffe6a0' : floaterColorFor(oreType), true);
+                  miningOre(cargo[cargo.length - 1]);
                   // Notify (loudly!) the moment we hit max so the player
                   // knows to head back. Mining is also gated below — we
                   // refuse to start a new dig once full so no ore is wasted.
                   if (cargoUsed() >= maxCargo) {
-                    showMsg('Cargo full!', true);
+                    miningNotice('Cargo full. Dock to unload.');
                     sfxPlay('cargo-full');
                   }
                 }
@@ -1159,7 +1165,7 @@
         var blockReason = drillBlockReason(t_d, pr);
         if (blockReason) {
           if (t_d.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr, pc); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason, blockReason === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason); }
+          else drillBlocked(blockReason, t_d);
         } else {
           var _htD = drillHitTime(pr, t_d.type);
           drilling = { r: pr, c: pc, timer: _htD, hitTime: _htD, dirVec: 'd' };
@@ -1187,7 +1193,7 @@
         var blockReason2 = drillBlockReason(t_l, pr2);
         if (blockReason2) {
           if (t_l.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr2, pc2); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason2, blockReason2 === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason2); }
+          else drillBlocked(blockReason2, t_l);
         } else {
           var _htL = drillHitTime(pr2, t_l.type);
           drilling = { r: pr2, c: pc2, timer: _htL, hitTime: _htL, dirVec: 'l' };
@@ -1213,7 +1219,7 @@
         var blockReason3 = drillBlockReason(t_r, pr3);
         if (blockReason3) {
           if (t_r.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr3, pc3); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason3, blockReason3 === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason3); }
+          else drillBlocked(blockReason3, t_r);
         } else {
           var _htR = drillHitTime(pr3, t_r.type);
           drilling = { r: pr3, c: pc3, timer: _htR, hitTime: _htR, dirVec: 'r' };
@@ -1240,7 +1246,7 @@
         var blockReason4 = drillBlockReason(t_u, pr4);
         if (blockReason4) {
           if (t_u.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr4, pc4); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason4, blockReason4 === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason4); }
+          else drillBlocked(blockReason4, t_u);
         } else {
           var _htU = drillHitTime(pr4, t_u.type);
           drilling = { r: pr4, c: pc4, timer: _htU, hitTime: _htU, dirVec: 'u' };
@@ -1304,6 +1310,7 @@
     }
     if (gameOver) return;
     gameOver = true;
+    miningReset();
     deathInfo = info || null;
     deathPhaseT = 0;
     deathManifest = buildDeathManifest();

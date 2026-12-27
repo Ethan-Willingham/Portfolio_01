@@ -90,26 +90,30 @@
     for (var i = 1; i < PAYDIRT_DEPTHS.length - 1; i++) if (depth >= PAYDIRT_DEPTHS[i]) band = i;
     return PAYDIRT_TYPES[band * 2 + (kind === 'stone' ? 1 : 0)];
   }
+  function paydirtFullNotice() {
+    var text = 'Earth bin full. Dock to unload.';
+    if (typeof miningNotice === 'function') miningNotice(text, 'bin');
+    else showMsg(text, true);
+  }
   function paydirtCollect(kind, r, c) {
     var type = paydirtForTile(kind, r, c);
     if (!type || !paydirt) return 0;
     if (paydirtUsed() >= paydirtCapacity()) {
       if (!paydirtFullNotified) {
         paydirtFullNotified = true;
-        showMsg('Earth bin full. Dock to unload.', true);
+        paydirtFullNotice();
       }
       return 0;
     }
     paydirtFullNotified = false;
     paydirt.held[type.id] = (paydirt.held[type.id] || 0) + 1;
     paydirt.revision++;
-    if (!paydirt.discovered[type.id]) {
-      paydirt.discovered[type.id] = true;
-      showMsg(type.name + ' collected. Wash it at the surface sluice.');
-    }
+    var first = !paydirt.discovered[type.id];
+    if (first) paydirt.discovered[type.id] = true;
+    if (typeof miningEarth === 'function') miningEarth(type, first);
     if (paydirtUsed() >= paydirtCapacity()) {
       paydirtFullNotified = true;
-      showMsg('Earth bin full. Dock to unload.', true);
+      paydirtFullNotice();
     }
     return 1;
   }

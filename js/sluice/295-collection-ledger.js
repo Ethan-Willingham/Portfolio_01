@@ -195,18 +195,7 @@
   function seamFinishExtract() {
     if (!seamExtractTiles) return;
     var tiles = seamExtractTiles;
-    // Seam centre (world px) for the floaters.
-    var sumX = 0, sumY = 0;
-    for (var i = 0; i < tiles.length; i++) {
-      sumX += (tiles[i].c + 0.5) * TILE;
-      sumY += (tiles[i].r + 0.5) * TILE;
-    }
-    var cx = sumX / tiles.length, cy = sumY / tiles.length;
     money += SEAM_REWARD;
-    try {
-      spawnFloater(cx, cy - 10, 'CORE SAMPLE SECURED', '#ffd24a', true);
-      spawnFloater(cx, cy + 8, '+$' + SEAM_REWARD.toLocaleString(), '#FFD700', true);
-    } catch (e) {}
     // The seam tiles convert to normal gold ore, so the chamber stays
     // interesting but the event is once per save.
     for (var k = 0; k < tiles.length; k++) {
@@ -234,6 +223,8 @@
     if ((performance.now() - seamCreditsT0) / 1000 < SEAM_PLATE_PRE_S + SEAM_DISMISS_MIN_S) return false;
     seamCreditsOn = false;
     seamCreditsSparks = [];
+    // Let the player read the award after the full-screen plate has lifted.
+    miningCore();
     return true;
   }
 

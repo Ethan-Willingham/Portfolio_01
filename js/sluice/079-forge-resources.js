@@ -72,7 +72,7 @@
     if (forgeStoneSinceFlint < FORGE_FLINT_GUARANTEE && Math.random() >= FORGE_FLINT_CHANCE) return false;
     forgeStoneSinceFlint = 0;
     forgeStock.flint++;
-    showMsg('Flint found. Use the boiler striker to light coal. Both tools last.', false, { key: 'forge-flint', tag: 'BANYA' });
+    if (typeof miningFlint === 'function') miningFlint();
     sfxPlay('ore-pickup');
     saveNow('forge-flint');
     return true;

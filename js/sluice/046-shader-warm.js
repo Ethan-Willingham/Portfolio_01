@@ -240,7 +240,7 @@
 
   // Mining feedback: crack telegraphs inside their tile clip (each crack's
   // random shape and length picks its own path renderer), block-break chips,
-  // grit and dust, the rare-ore flash, ring and sparks, and pickup text.
+  // grit and dust, the rare-ore flash, ring and sparks, and optional world text.
   function shaderWarmDig(ws, ox, oy) {
     var chips = mineChips, grit = mineGrit, dust = mineDust, flashes = mineFlashes;
     try {
@@ -281,8 +281,8 @@
       mineDrawCracks(r + 1, c + 2, 'd', 1);
       mineDrawCracks(r + 1, c + 3, 'r', 0.72);
       ctx.restore();
-      drawFloaterText('+$120 Gold', (c + 3) * TILE, r * TILE - 8, '#ffd24a', 0.6);
-      drawFloaterText('Shiny Amber +$900', (c + 7) * TILE, r * TILE - 20, '#ffe6a0', 1);
+      drawFloaterText('+BOOST', (c + 3) * TILE, r * TILE - 8, '#ffd24a', 0.6);
+      drawFloaterText('DRONE DOWN', (c + 7) * TILE, r * TILE - 20, '#ffe6a0', 1);
     } finally {
       mineChips = chips; mineGrit = grit; mineDust = dust; mineFlashes = flashes;
     }

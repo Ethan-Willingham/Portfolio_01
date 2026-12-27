@@ -515,7 +515,7 @@
     ctx.fill();
   }
 
-  // Outlined world-space pickup text. Shared with the shader warm-up (046).
+  // Outlined world-space effects for optional modes. Shared with the shader warm-up (046).
   function drawFloaterText(text, x, y, color, alpha) {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -1096,12 +1096,7 @@
       if (teleportFx.t <= 0) teleportFx = null;
     }
 
-    // ---- Floating mining text ("+$X Item") ----
-    // World-space; drift up and fade out. Lifecycle managed here so we don't
-    // need a separate update step.
-    // v11.2 — when UI_NEW is on, drain the floater queue without
-    // rendering any text. Sale/depth events still occur in game logic;
-    // they're just invisible until stage 6 wires diegetic feedback.
+    // Optional non-mining effects stay with their world targets.
     if (floaters.length) {
       var dt60 = 1 / 60;             // approximate frame time
       for (var fi = floaters.length - 1; fi >= 0; fi--) {
@@ -1110,9 +1105,6 @@
         if (f.t <= 0) { floaters.splice(fi, 1); continue; }
         f.y += f.vy * dt60;
         f.vy *= 0.985;               // slow down rise
-        // v11.2 suppressed floater text under the new UI pending a
-        // diegetic-feedback pass. Ore-pickup floaters (show:true) are
-        // exempt so mining always names the ore you just collected.
         if (UI_NEW && !f.show) continue;
         // Fade in fast, hold, fade out
         var lifeProg = 1 - (f.t / f.maxT);   // 0 → 1

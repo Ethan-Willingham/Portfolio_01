@@ -194,6 +194,7 @@
     cargoFullWarnTimer = 0;
     msgAlert = false;
     floaters = [];
+    miningReset();
     autoSellFlash = null;
     msgText = '';
     msgTimer = 0;

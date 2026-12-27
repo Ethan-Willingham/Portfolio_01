@@ -694,6 +694,8 @@
     }
     updateZoomLerp(dt);
     updateCamera();
+    // Real active time, independent of frame rate and physics catch-up.
+    miningTick(Math.min(0.1, frameIntervalMs / 1000));
     perfMark('update.aux', _t1);
 
     // Always integrate the visual systems even if update() bailed early

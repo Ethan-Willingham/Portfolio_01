@@ -690,7 +690,7 @@
     }
   }
 
-  // Floating mining text effects ("+$X Item") that drift up and fade
+  // World effects for the optional combat, course and oil systems.
   var floaters = [];
   function spawnFloater(wx, wy, text, color, show) {
     floaters.push({
@@ -701,7 +701,7 @@
       vy: -22,             // initial upward speed in world px/sec
       t: 1.4,              // total lifetime in seconds
       maxT: 1.4,
-      show: !!show,        // true = render even under UI_NEW (ore pickups)
+      show: !!show,        // true = render even under UI_NEW
     });
   }
 
@@ -931,6 +931,7 @@
       }
     }
 
+    var lostOre = 0, filledCargo = false;
     for (var bi = 0; bi < blastCells.length; bi++) {
       var cell = blastCells[bi];
       var arr = world, idx = cell.r;
@@ -953,12 +954,10 @@
         if (cargoUsed() + oreSlots(oreType) <= maxCargo || cargo.length === 0) {
           var _sh = !!(tile && tile.shiny);
           cargo.push({ type: oreType, shiny: _sh });
-          var fwx = cell.c * TILE + TILE / 2;
-          var fwy = cell.r * TILE + TILE / 2;
-          spawnFloater(fwx, fwy,
-            (_sh ? 'Shiny ' : '') + oreDef.label + ' +$' + cargoUnitValue({ type: oreType, shiny: _sh }),
-            _sh ? '#ffe6a0' : floaterColorFor(oreType), true);
-          if (cargoUsed() >= maxCargo) { showMsg('Cargo full!', true); sfxPlay('cargo-full'); }
+          miningOre(cargo[cargo.length - 1]);
+          if (cargoUsed() >= maxCargo) filledCargo = true;
+        } else {
+          lostOre++;
         }
       }
       arr[idx][cell.c] = null;
@@ -968,6 +967,16 @@
       // Physical debris: reuse the mine-break chips/grit/dust per cleared
       // cell, so the blast throws colored rubble that bounces and settles.
       try { spawnMineBreak(cell.r, cell.c, tile); } catch (e) {}
+    }
+
+    // A large crate can fail to fit even if smaller finds later in the
+    // same charge get through. Report the actual loss and final space once.
+    if (filledCargo) sfxPlay('cargo-full');
+    if (lostOre) {
+      var free = Math.max(0, maxCargo - cargoUsed());
+      miningNotice(lostOre + ' ore lost. ' + (free ? free + (free === 1 ? ' slot free.' : ' slots free.') : 'Cargo full.'));
+    } else if (filledCargo) {
+      miningNotice('Cargo full. Dock to unload.');
     }
 
     // Visual effect — volumetric billows, impact glow, dust streaks.
@@ -1166,27 +1175,15 @@
     return arr;
   }
 
-  // Pick a legible floater color for an ore. Most ores look fine drawn in
-  // their native color, but a few (obsidian, coal) are nearly black and
-  // disappear against the underground background. Override those with a
-  // brighter, themed accent so the "+$X" pickup text actually reads.
-  var FLOATER_COLOR_OVERRIDE = {
-    obsidian: '#b48cd6',   // pale violet — matches obsidian's purple sheen
-    coal:     '#9ca0a8',   // light grey
-  };
-  function floaterColorFor(oreType) {
-    return FLOATER_COLOR_OVERRIDE[oreType] || ORES[oreType].color;
-  }
-
   // Returns reason string if the tile cannot be drilled, or null if OK.
   function drillBlockReason(tile, row) {
     if (!tile) return 'empty';
     // Station structural tiles are permanent
-    if (tile.type === 'foundation') return 'Foundation — solid cement';
+    if (tile.type === 'foundation') return 'Solid foundation';
     // Reinforced barrier rock — only explosives clear this band.
-    if (tile.type === 'barrier') return 'Reinforced rock — use explosives';
+    if (tile.type === 'barrier') return 'Use explosives on reinforced rock';
     // Jello — the drill bounces off. Mine around it and shove it loose.
-    if (tile.type === 'jello') return 'Too squishy to drill — dig around it';
+    if (tile.type === 'jello') return 'Dig around the slime';
     // Earth bedrock floor: the very bottom of the world. No drill gets through.
     if (tile.type === 'bedrock') return 'Impenetrable bedrock';
     // No Man's Zone substrate: fully impassable, no drill or bomb gets through.

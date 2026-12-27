@@ -472,6 +472,7 @@
     roverMode = null;
     teleportFx = null;
     floaters = [];
+    miningReset();
     cam.snap = true;
     prepareRecoveryScene();
   }

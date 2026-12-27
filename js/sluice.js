@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.10';
+  var GAME_VERSION = 'v29.3.11';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -5031,6 +5031,7 @@
     cargoFullWarnTimer = 0;
     msgAlert = false;
     floaters = [];
+    miningReset();
     autoSellFlash = null;
     msgText = '';
     msgTimer = 0;
@@ -6295,7 +6296,7 @@
 
   // Mining feedback: crack telegraphs inside their tile clip (each crack's
   // random shape and length picks its own path renderer), block-break chips,
-  // grit and dust, the rare-ore flash, ring and sparks, and pickup text.
+  // grit and dust, the rare-ore flash, ring and sparks, and optional world text.
   function shaderWarmDig(ws, ox, oy) {
     var chips = mineChips, grit = mineGrit, dust = mineDust, flashes = mineFlashes;
     try {
@@ -6336,8 +6337,8 @@
       mineDrawCracks(r + 1, c + 2, 'd', 1);
       mineDrawCracks(r + 1, c + 3, 'r', 0.72);
       ctx.restore();
-      drawFloaterText('+$120 Gold', (c + 3) * TILE, r * TILE - 8, '#ffd24a', 0.6);
-      drawFloaterText('Shiny Amber +$900', (c + 7) * TILE, r * TILE - 20, '#ffe6a0', 1);
+      drawFloaterText('+BOOST', (c + 3) * TILE, r * TILE - 8, '#ffd24a', 0.6);
+      drawFloaterText('DRONE DOWN', (c + 7) * TILE, r * TILE - 20, '#ffe6a0', 1);
     } finally {
       mineChips = chips; mineGrit = grit; mineDust = dust; mineFlashes = flashes;
     }
@@ -7322,6 +7323,7 @@
     roverMode = null;
     teleportFx = null;
     floaters = [];
+    miningReset();
     cam.snap = true;
     prepareRecoveryScene();
   }
@@ -9972,7 +9974,7 @@
     }
   }
 
-  // Floating mining text effects ("+$X Item") that drift up and fade
+  // World effects for the optional combat, course and oil systems.
   var floaters = [];
   function spawnFloater(wx, wy, text, color, show) {
     floaters.push({
@@ -9983,7 +9985,7 @@
       vy: -22,             // initial upward speed in world px/sec
       t: 1.4,              // total lifetime in seconds
       maxT: 1.4,
-      show: !!show,        // true = render even under UI_NEW (ore pickups)
+      show: !!show,        // true = render even under UI_NEW
     });
   }
 
@@ -10213,6 +10215,7 @@
       }
     }
 
+    var lostOre = 0, filledCargo = false;
     for (var bi = 0; bi < blastCells.length; bi++) {
       var cell = blastCells[bi];
       var arr = world, idx = cell.r;
@@ -10235,12 +10238,10 @@
         if (cargoUsed() + oreSlots(oreType) <= maxCargo || cargo.length === 0) {
           var _sh = !!(tile && tile.shiny);
           cargo.push({ type: oreType, shiny: _sh });
-          var fwx = cell.c * TILE + TILE / 2;
-          var fwy = cell.r * TILE + TILE / 2;
-          spawnFloater(fwx, fwy,
-            (_sh ? 'Shiny ' : '') + oreDef.label + ' +$' + cargoUnitValue({ type: oreType, shiny: _sh }),
-            _sh ? '#ffe6a0' : floaterColorFor(oreType), true);
-          if (cargoUsed() >= maxCargo) { showMsg('Cargo full!', true); sfxPlay('cargo-full'); }
+          miningOre(cargo[cargo.length - 1]);
+          if (cargoUsed() >= maxCargo) filledCargo = true;
+        } else {
+          lostOre++;
         }
       }
       arr[idx][cell.c] = null;
@@ -10250,6 +10251,16 @@
       // Physical debris: reuse the mine-break chips/grit/dust per cleared
       // cell, so the blast throws colored rubble that bounces and settles.
       try { spawnMineBreak(cell.r, cell.c, tile); } catch (e) {}
+    }
+
+    // A large crate can fail to fit even if smaller finds later in the
+    // same charge get through. Report the actual loss and final space once.
+    if (filledCargo) sfxPlay('cargo-full');
+    if (lostOre) {
+      var free = Math.max(0, maxCargo - cargoUsed());
+      miningNotice(lostOre + ' ore lost. ' + (free ? free + (free === 1 ? ' slot free.' : ' slots free.') : 'Cargo full.'));
+    } else if (filledCargo) {
+      miningNotice('Cargo full. Dock to unload.');
     }
 
     // Visual effect — volumetric billows, impact glow, dust streaks.
@@ -10448,27 +10459,15 @@
     return arr;
   }
 
-  // Pick a legible floater color for an ore. Most ores look fine drawn in
-  // their native color, but a few (obsidian, coal) are nearly black and
-  // disappear against the underground background. Override those with a
-  // brighter, themed accent so the "+$X" pickup text actually reads.
-  var FLOATER_COLOR_OVERRIDE = {
-    obsidian: '#b48cd6',   // pale violet — matches obsidian's purple sheen
-    coal:     '#9ca0a8',   // light grey
-  };
-  function floaterColorFor(oreType) {
-    return FLOATER_COLOR_OVERRIDE[oreType] || ORES[oreType].color;
-  }
-
   // Returns reason string if the tile cannot be drilled, or null if OK.
   function drillBlockReason(tile, row) {
     if (!tile) return 'empty';
     // Station structural tiles are permanent
-    if (tile.type === 'foundation') return 'Foundation — solid cement';
+    if (tile.type === 'foundation') return 'Solid foundation';
     // Reinforced barrier rock — only explosives clear this band.
-    if (tile.type === 'barrier') return 'Reinforced rock — use explosives';
+    if (tile.type === 'barrier') return 'Use explosives on reinforced rock';
     // Jello — the drill bounces off. Mine around it and shove it loose.
-    if (tile.type === 'jello') return 'Too squishy to drill — dig around it';
+    if (tile.type === 'jello') return 'Dig around the slime';
     // Earth bedrock floor: the very bottom of the world. No drill gets through.
     if (tile.type === 'bedrock') return 'Impenetrable bedrock';
     // No Man's Zone substrate: fully impassable, no drill or bomb gets through.
@@ -21658,7 +21657,7 @@
     if (forgeStoneSinceFlint < FORGE_FLINT_GUARANTEE && Math.random() >= FORGE_FLINT_CHANCE) return false;
     forgeStoneSinceFlint = 0;
     forgeStock.flint++;
-    showMsg('Flint found. Use the boiler striker to light coal. Both tools last.', false, { key: 'forge-flint', tag: 'BANYA' });
+    if (typeof miningFlint === 'function') miningFlint();
     sfxPlay('ore-pickup');
     saveNow('forge-flint');
     return true;
@@ -21693,6 +21692,17 @@
   function drillBlockedSfx(reason) {
     if (reason === 'CARGO FULL') sfxPlay('cargo-full', { gain: 0.65 });
     else { var ds = drillSfx(); if (ds) ds.bounce(); }
+  }
+  function drillBlocked(reason, tile) {
+    if (drillBlockMsgCool > 0) return;
+    var text = reason;
+    if (reason === 'CARGO FULL') {
+      var free = Math.max(0, maxCargo - cargoUsed());
+      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full. Dock to unload.';
+    }
+    miningNotice(text);
+    drillBlockMsgCool = 1.5;
+    drillBlockedSfx(reason);
   }
   // ----- Game-side SFX shims (the wiring session, SFX_BIBLE §10) -----
   // Every one-shot / loop call site in the game funnels through these so the
@@ -21850,6 +21860,7 @@
 
     // Pump pad: free refuel + auto-sell while standing on it
     if (playerOnPumpPad()) {
+      if (miningRows.length && (paydirtUsed() || cargo.length)) miningReset();
       paydirtDeposit();
       if (!sellReveal && (cargo.length > 0 || oilGallons > 0)) sellCargo(true);
       var maxF = getMaxFuel();
@@ -21983,7 +21994,6 @@
             if (tile.hp <= 0) {
               // Bulk earth uses its own bin and never consumes ore slots.
               var oreType = tile.type;
-              var oreDef = ORES[oreType];
               paydirtCollect(oreType, drilling.r, drilling.c);
               if (oreType !== 'dirt' && oreType !== 'stone') {
                 // Slot-based fit: a rare ore may need several slots. An empty
@@ -21993,17 +22003,12 @@
                   cargo.push({ type: oreType, shiny: _sh });
                   if (typeof ledgerRecordOre === 'function') ledgerRecordOre(oreType, _sh);
                   if (typeof SluiceAudio !== 'undefined' && SluiceAudio.playSfx) SluiceAudio.playSfx('ore-pickup');
-                  // ----- Change 5: floating "+$X Item" text at the tile
-                  var fwx = drilling.c * TILE + TILE / 2;
-                  var fwy = drilling.r * TILE + TILE / 2;
-                  spawnFloater(fwx, fwy,
-                    (_sh ? 'Shiny ' : '') + oreDef.label + ' +$' + cargoUnitValue({ type: oreType, shiny: _sh }),
-                    _sh ? '#ffe6a0' : floaterColorFor(oreType), true);
+                  miningOre(cargo[cargo.length - 1]);
                   // Notify (loudly!) the moment we hit max so the player
                   // knows to head back. Mining is also gated below — we
                   // refuse to start a new dig once full so no ore is wasted.
                   if (cargoUsed() >= maxCargo) {
-                    showMsg('Cargo full!', true);
+                    miningNotice('Cargo full. Dock to unload.');
                     sfxPlay('cargo-full');
                   }
                 }
@@ -22839,7 +22844,7 @@
         var blockReason = drillBlockReason(t_d, pr);
         if (blockReason) {
           if (t_d.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr, pc); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason, blockReason === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason); }
+          else drillBlocked(blockReason, t_d);
         } else {
           var _htD = drillHitTime(pr, t_d.type);
           drilling = { r: pr, c: pc, timer: _htD, hitTime: _htD, dirVec: 'd' };
@@ -22867,7 +22872,7 @@
         var blockReason2 = drillBlockReason(t_l, pr2);
         if (blockReason2) {
           if (t_l.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr2, pc2); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason2, blockReason2 === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason2); }
+          else drillBlocked(blockReason2, t_l);
         } else {
           var _htL = drillHitTime(pr2, t_l.type);
           drilling = { r: pr2, c: pc2, timer: _htL, hitTime: _htL, dirVec: 'l' };
@@ -22893,7 +22898,7 @@
         var blockReason3 = drillBlockReason(t_r, pr3);
         if (blockReason3) {
           if (t_r.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr3, pc3); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason3, blockReason3 === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason3); }
+          else drillBlocked(blockReason3, t_r);
         } else {
           var _htR = drillHitTime(pr3, t_r.type);
           drilling = { r: pr3, c: pc3, timer: _htR, hitTime: _htR, dirVec: 'r' };
@@ -22920,7 +22925,7 @@
         var blockReason4 = drillBlockReason(t_u, pr4);
         if (blockReason4) {
           if (t_u.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr4, pc4); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason4, blockReason4 === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason4); }
+          else drillBlocked(blockReason4, t_u);
         } else {
           var _htU = drillHitTime(pr4, t_u.type);
           drilling = { r: pr4, c: pc4, timer: _htU, hitTime: _htU, dirVec: 'u' };
@@ -22984,6 +22989,7 @@
     }
     if (gameOver) return;
     gameOver = true;
+    miningReset();
     deathInfo = info || null;
     deathPhaseT = 0;
     deathManifest = buildDeathManifest();
@@ -36954,7 +36960,7 @@
     ctx.fill();
   }
 
-  // Outlined world-space pickup text. Shared with the shader warm-up (046).
+  // Outlined world-space effects for optional modes. Shared with the shader warm-up (046).
   function drawFloaterText(text, x, y, color, alpha) {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -37535,12 +37541,7 @@
       if (teleportFx.t <= 0) teleportFx = null;
     }
 
-    // ---- Floating mining text ("+$X Item") ----
-    // World-space; drift up and fade out. Lifecycle managed here so we don't
-    // need a separate update step.
-    // v11.2 — when UI_NEW is on, drain the floater queue without
-    // rendering any text. Sale/depth events still occur in game logic;
-    // they're just invisible until stage 6 wires diegetic feedback.
+    // Optional non-mining effects stay with their world targets.
     if (floaters.length) {
       var dt60 = 1 / 60;             // approximate frame time
       for (var fi = floaters.length - 1; fi >= 0; fi--) {
@@ -37549,9 +37550,6 @@
         if (f.t <= 0) { floaters.splice(fi, 1); continue; }
         f.y += f.vy * dt60;
         f.vy *= 0.985;               // slow down rise
-        // v11.2 suppressed floater text under the new UI pending a
-        // diegetic-feedback pass. Ore-pickup floaters (show:true) are
-        // exempt so mining always names the ore you just collected.
         if (UI_NEW && !f.show) continue;
         // Fade in fast, hold, fade out
         var lifeProg = 1 - (f.t / f.maxT);   // 0 → 1
@@ -50085,26 +50083,30 @@
     for (var i = 1; i < PAYDIRT_DEPTHS.length - 1; i++) if (depth >= PAYDIRT_DEPTHS[i]) band = i;
     return PAYDIRT_TYPES[band * 2 + (kind === 'stone' ? 1 : 0)];
   }
+  function paydirtFullNotice() {
+    var text = 'Earth bin full. Dock to unload.';
+    if (typeof miningNotice === 'function') miningNotice(text, 'bin');
+    else showMsg(text, true);
+  }
   function paydirtCollect(kind, r, c) {
     var type = paydirtForTile(kind, r, c);
     if (!type || !paydirt) return 0;
     if (paydirtUsed() >= paydirtCapacity()) {
       if (!paydirtFullNotified) {
         paydirtFullNotified = true;
-        showMsg('Earth bin full. Dock to unload.', true);
+        paydirtFullNotice();
       }
       return 0;
     }
     paydirtFullNotified = false;
     paydirt.held[type.id] = (paydirt.held[type.id] || 0) + 1;
     paydirt.revision++;
-    if (!paydirt.discovered[type.id]) {
-      paydirt.discovered[type.id] = true;
-      showMsg(type.name + ' collected. Wash it at the surface sluice.');
-    }
+    var first = !paydirt.discovered[type.id];
+    if (first) paydirt.discovered[type.id] = true;
+    if (typeof miningEarth === 'function') miningEarth(type, first);
     if (paydirtUsed() >= paydirtCapacity()) {
       paydirtFullNotified = true;
-      showMsg('Earth bin full. Dock to unload.', true);
+      paydirtFullNotice();
     }
     return 1;
   }
@@ -67789,18 +67791,7 @@
   function seamFinishExtract() {
     if (!seamExtractTiles) return;
     var tiles = seamExtractTiles;
-    // Seam centre (world px) for the floaters.
-    var sumX = 0, sumY = 0;
-    for (var i = 0; i < tiles.length; i++) {
-      sumX += (tiles[i].c + 0.5) * TILE;
-      sumY += (tiles[i].r + 0.5) * TILE;
-    }
-    var cx = sumX / tiles.length, cy = sumY / tiles.length;
     money += SEAM_REWARD;
-    try {
-      spawnFloater(cx, cy - 10, 'CORE SAMPLE SECURED', '#ffd24a', true);
-      spawnFloater(cx, cy + 8, '+$' + SEAM_REWARD.toLocaleString(), '#FFD700', true);
-    } catch (e) {}
     // The seam tiles convert to normal gold ore, so the chamber stays
     // interesting but the event is once per save.
     for (var k = 0; k < tiles.length; k++) {
@@ -67828,6 +67819,8 @@
     if ((performance.now() - seamCreditsT0) / 1000 < SEAM_PLATE_PRE_S + SEAM_DISMISS_MIN_S) return false;
     seamCreditsOn = false;
     seamCreditsSparks = [];
+    // Let the player read the award after the full-screen plate has lifted.
+    miningCore();
     return true;
   }
 
@@ -70801,6 +70794,245 @@
       door:p3Pane,room:bathMode?'baths':sluiceStationOpen?'mill':'field',temp:Math.round(bathThermalTemperature()*10)/10,litres:Math.floor(bathWater/100),
       bulk:paydirtUsed()+paydirtStored(),slimes:jelloBodies.filter(function(b){return b.surfaceSlime;}).map(function(b){return b.surfaceSlime.id;}),weather:rain.climate.kind};
   }};
+  // Pickups belong to the instruments. The tile still shatters where the
+  // drill hits, but zoom, smoke, water and the light mask cannot touch type.
+  // A row owns one material/grade and counts only successful transfers.
+  var miningRows = [];
+  var miningDirty = false, miningRight = false;
+
+  function miningReset() {
+    miningRows.length = 0;
+    miningDirty = miningRight = false;
+    if (p3El.finds) {
+      p3El.finds.hidden = true;
+      p3El.finds.replaceChildren();
+    }
+  }
+
+  function miningAdd(key, label, art, rank, seconds, value, detail) {
+    var row = miningRows.find(function (item) { return item.key === key; });
+    if (!row) {
+      row = { key: key, label: label, art: art, rank: rank, seconds: seconds,
+        count: 0, value: 0, detail: detail, left: 0, node: null };
+      miningRows.push(row);
+      // A charge can hit nine tiles on one tick. Show the best finds first,
+      // keeping equal ranks in collection order even as quantities update.
+      miningRows.sort(function (a, b) { return b.rank - a.rank; });
+    }
+    row.count++;
+    row.value += value || 0;
+    row.left = row.seconds;
+    miningDirty = true;
+    return row;
+  }
+
+  function miningOre(unit) {
+    var type = cargoType(unit), shiny = cargoShiny(unit), value = cargoUnitValue(unit);
+    var rare = mineTier({ type: type }).tier === 'rare';
+    var row = miningAdd(type + (shiny ? ':shiny' : ''), ORES[type].label, type,
+      (shiny ? 100000 : 100) + value, shiny ? 4 : rare ? 3.3 : 2.6, value);
+    row.shiny = shiny;
+  }
+
+  function miningEarth(type, first) {
+    var row = miningAdd('bulk:' + type.id, type.name, type.kind, first ? 30 : 10,
+      first ? 3.4 : 1.7, 0, first ? 'Wash at the surface sluice' : '');
+    row.bulk = type;
+  }
+
+  function miningFlint() {
+    miningAdd('flint', 'Flint', 'flint', 20000, 3.6, 0, 'Use with the boiler striker');
+  }
+
+  function miningNotice(text, key) {
+    key = key || 'block';
+    // Holding a blocked direction must not restart a warning every frame.
+    var active = miningRows.findIndex(function (r) { return r.key === key; });
+    if (active >= 0) {
+      if (miningRows[active].label === text) return;
+      miningRows.splice(active, 1);
+    }
+    miningAdd(key, text, 'warning', 1000000, 2.8);
+  }
+
+  function miningCore() {
+    miningReset();
+    miningAdd('core', 'Core sample', 'greatseam', 1, 4, SEAM_REWARD);
+  }
+
+  // Render the actual mineral art once, without the surrounding wall. Use
+  // the ledger's sample coordinates so the same vein is recognisable in I.
+  function miningSample(row) {
+    var type = row.art;
+    var sample = document.createElement('canvas');
+    sample.width = sample.height = TILE;
+    var old = ctx;
+    try {
+      ctx = sample.getContext('2d');
+      if (row.bulk) {
+        var layer = getLayerForRegion(row.bulk.minDepth, playerTownIndex());
+        var pal = materialPalette(type, cacheLayerName(layer, type));
+        var ramp = { out: pal.bot, shadow: pal.mid, base: pal.top, light: pal.hi || pal.warm };
+        // Loose soil in a low heap, or three coarse pieces of broken stone.
+        var size = type === 'stone' ? 7 : 4;
+        for (var j = 0; j < (type === 'stone' ? 3 : 10); j++) {
+          var x = j ? 6 + j * 11 % 21 : 16;
+          drawOreGrain(x, j ? 16 + (j * 3) % 8 : 12, j ? size - 1 : size, ramp, 1, 2, j);
+        }
+      } else if (type === 'flint') {
+        var flint = { out:'#141a22', shadow:'#263648', base:'#5d7489', light:'#b0c4c8', shine:'#eaf1e0' };
+        drawOreShard(16, 15, 13, 6, -0.7, flint, 1, 1, 12);
+        drawOreShard(19, 21, 9, 3, -0.34, flint, 1, 1, 14);
+      } else {
+        var i = ledgerOreList().indexOf(type), r = 4001 + i * 37, c = 4007 + i * 53;
+        if (!drawEarlyOreAtlas(0, 0, r, c, type)) drawEarlyOreBase(0, 0, r, c, type);
+      }
+    } finally { ctx = old; }
+    return sample;
+  }
+
+  function miningRowNode(row) {
+    var el = document.createElement('div');
+    el.className = 'hc-find' + (row.shiny || row.key === 'core' ? ' precious' : '') +
+      (row.bulk && !row.detail ? ' rubble' : '') + (row.art === 'warning' ? ' blocked' : '');
+    var icon = document.createElement('i');
+    icon.setAttribute('aria-hidden', 'true');
+    if (row.art === 'warning') {
+      icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3 1 21h22ZM12 9v6m0 2v2"/></svg>';
+    } else {
+      icon.appendChild(miningSample(row));
+    }
+    el.appendChild(icon);
+    if (row.art !== 'warning' && row.key !== 'core') {
+      row.qty = document.createElement('b');
+      el.appendChild(row.qty);
+    }
+    var name = document.createElement('span');
+    if (row.shiny) {
+      var grade = document.createElement('small');
+      grade.textContent = 'Shiny';
+      name.appendChild(grade);
+    }
+    name.append(row.label);
+    if (row.detail) {
+      var hint = document.createElement('small');
+      hint.textContent = row.detail;
+      name.appendChild(hint);
+    }
+    el.appendChild(name);
+    if (row.value) {
+      row.price = document.createElement('strong');
+      el.appendChild(row.price);
+    }
+    return el;
+  }
+
+  function miningDraw(el, limit) {
+    // Keep a running count in place, including its specimen. Never replay
+    // the entrance animation for every scoop or rebuild a row per frame.
+    var n = Math.min(limit, miningRows.length);
+    // Remove retired rows first so the ones below them keep their place
+    // in the DOM and don't replay their entrance on a neighbour's exit.
+    for (var k = el.children.length - 1; k >= 0; k--) {
+      var item = el.children[k];
+      if (!miningRows.some(function (r, index) { return index < n && r.node === item; })) item.remove();
+    }
+    for (var i = 0; i < n; i++) {
+      var row = miningRows[i];
+      if (!row.node) row.node = miningRowNode(row);
+      if (row.qty) p3Text(row.qty, '+' + row.count);
+      if (row.price) p3Text(row.price, (row.key === 'core' ? '+$' : '$') + row.value.toLocaleString('en-US'));
+      row.node.classList.toggle('fading', row.left <= 0.22);
+      if (el.children[i] !== row.node) el.insertBefore(row.node, el.children[i] || null);
+    }
+    el.hidden = !n;
+    miningDirty = false;
+  }
+
+  // Positions are in the same CSS pixels as the instrument rail, outside
+  // the central drill path. The left side leaves room for the touch wheel.
+  var miningTop = 0, miningLimit = 0, miningX = 0, miningWidth = 0;
+  function miningTick(dt) {
+    // Mount the live region empty alongside the instruments before the
+    // first pickup. It inherits their visibility in menus and watch mode.
+    var el = p3El.finds;
+    if (!el && p3El.outdoors) {
+      el = p3El.finds = document.createElement('div');
+      el.id = 'hc-finds';
+      el.hidden = true;
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
+      el.setAttribute('aria-atomic', 'false');
+      p3El.outdoors.appendChild(el);
+    }
+    if (!el || !miningRows.length) return;
+    if (gameOver || gameWon || bathMode || bathFading || seamCreditsOn || p3Watch) {
+      miningReset();
+      return;
+    }
+    if (shopState !== 'closed' || ledgerOpen || cargoManifestOpen || itemWheel.open) return;
+    var short = viewH < 550 || viewW < 870;
+    var width = short ? Math.max(214, Math.min(274, viewW * 0.40 - 8)) :
+      Math.max(326, Math.min(390, viewW * 0.262));
+    width = Math.min(viewW - 20, Math.round(width));
+    var gap = short ? Math.min(viewW * 0.10, 104) : Math.min(viewW * 0.12, 240);
+    var rigX = (player.x + PLAYER_W * 0.5 - cam.x) * worldScale;
+    var rigY = (player.y + PLAYER_H * 0.5 - cam.y) * worldScale;
+    var end = isMobile ? DPAD_CX - DPAD_SIZE * 0.9 - 8 : viewW - 10;
+    var clearance = PLAYER_W * worldScale / 2 + 16;
+    // The camera stops following at the map edges. Switch sides only when
+    // needed, with a margin so the stack doesn't hop back and forth.
+    var right = rigX < width + clearance + (miningRight ? 30 : 10);
+    var x = right ? Math.min(viewW * 0.5 + gap, end - width) :
+      Math.max(10, Math.min(viewW * 0.5 - gap, rigX - clearance) - width);
+    x = Math.max(10, Math.round(x));
+    var top = short ? 60 : Math.round(viewH * 0.28);
+    var message = radioMsg.cur || radioMsg.show;
+    if (message && radioMsg.panelA > 0) top = Math.max(top, 78 + radioMsgLayout(message.text).h);
+    var bottom = Math.floor(viewH - consoleHeight() - (viewH <= 480 ? 62 : 132));
+    var pitch = short ? 44 : 66;
+    // When the rig and touch pad leave no full side lane, use only the
+    // space above the cab. Never count down behind a radio warning.
+    if (x < rigX + clearance && x + width > rigX - clearance) {
+      bottom = Math.min(bottom, rigY - PLAYER_H * worldScale / 2 - 6);
+    }
+    var limit = Math.min(4, Math.floor((bottom - top + 4) / pitch));
+    if (limit < 1 && message && radioMsg.panelA > 0) {
+      el.hidden = true;
+      return;
+    }
+    limit = Math.max(1, limit);
+    if (miningX !== x || miningWidth !== width || miningTop !== top || miningLimit !== limit ||
+        miningRight !== right || el.hidden || short !== el.classList.contains('compact')) {
+      miningX = x; miningWidth = width;
+      miningTop = top; miningRight = right; miningLimit = limit;
+      el.style.left = x + 'px';
+      el.style.width = width + 'px';
+      el.style.top = top + 'px';
+      el.classList.toggle('right', right);
+      el.classList.toggle('compact', short);
+      miningDirty = true;
+    }
+    miningAge(dt, limit);
+    if (miningDirty) miningDraw(el, limit);
+  }
+
+  function miningAge(dt, limit) {
+    // Only visible finds spend their reading time. A crowded charge gets a
+    // quicker cadence. Overflow is bounded by the number of distinct items;
+    // never throw away an unread name, count or value to make room.
+    var busy = miningRows.length > limit;
+    for (var i = Math.min(limit, miningRows.length) - 1; i >= 0; i--) {
+      var row = miningRows[i], before = row.left;
+      if (busy) row.left = Math.min(row.left, row.shiny ? 2.8 : 2.1);
+      row.left -= dt;
+      if (before > 0.22 && row.left <= 0.22) miningDirty = true;
+      if (row.left <= 0) {
+        miningRows.splice(i, 1);
+        miningDirty = true;
+      }
+    }
+  }
   /* Compact live evidence. Detailed inventories stay behind one button. */
   var perfPanel = null;
   function perfPanelSync() {
@@ -84834,6 +85066,8 @@
     }
     updateZoomLerp(dt);
     updateCamera();
+    // Real active time, independent of frame rate and physics catch-up.
+    miningTick(Math.min(0.1, frameIntervalMs / 1000));
     perfMark('update.aux', _t1);
 
     // Always integrate the visual systems even if update() bailed early
