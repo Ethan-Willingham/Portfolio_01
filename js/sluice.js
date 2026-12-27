@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.5.6';
+  var GAME_VERSION = 'v29.5.7';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -75405,6 +75405,7 @@
       '<canvas class="hold-iron" aria-hidden="true"></canvas>' +
       '<header><canvas class="hold-cart" width="48" height="36" aria-hidden="true"></canvas>' +
       '<canvas class="hold-title" width="67" height="16" aria-hidden="true"></canvas>' +
+      '<canvas class="hold-creek" aria-hidden="true"></canvas>' +
       '<div class="hold-value" title="' + sale + '" aria-label="' + sale + '">' +
       '<canvas width="24" height="18" aria-hidden="true"></canvas>' + cargoPrice(summary.sale) + '</div>' +
       '<button type="button" id="hold-exit" aria-label="Close cargo" aria-keyshortcuts="Escape i"></button></header>' +
@@ -75424,13 +75425,17 @@
       close:desk.querySelector('#hold-exit'), detail:desk.querySelector('.hold-detail'),
       bench:desk.querySelector('.hold-scene canvas')
     };
-    cargoDrawCart(desk.querySelector('.hold-cart').getContext('2d'), rows.length > 0);
     cargoDrawLettering(desk.querySelector('.hold-title'), desk.querySelector('.hold-value canvas'));
     view.case = desk.querySelector('.hold-iron');
+    view.creek = desk.querySelector('.hold-creek');
+    view.quiet = window.matchMedia('(prefers-reduced-motion: reduce)');
+    view.frame = 0;
+    view.next = performance.now() + 125;
     cargoDrawCase(view.case);
     view.buttons.forEach(function (b, i) {
       cargoDrawSample(b.querySelector('canvas'), rows[i]);
     });
+    cargoDrawCart(desk.querySelector('.hold-cart').getContext('2d'), view.buttons);
     if (rows.length) cargoManifestSelect(0, true);
     else { cargoDrawBench(view.bench, null, null); view.close.focus({preventScroll:true}); }
     desk.addEventListener('click', cargoManifestClick);
@@ -75484,13 +75489,21 @@
     return cargoManifestOpen;
   }
 
-  function cargoManifestResize() {
-    if (canvas.width === cargoView.width && canvas.height === cargoView.height) return;
-    cargoView.width = canvas.width;
-    cargoView.height = canvas.height;
-    render();
-    cargoDrawCase(cargoView.case);
-    cargoManifestSelect(cargoView.index, false);
+  function cargoManifestFrame(time) {
+    var view = cargoView;
+    if (canvas.width !== view.width || canvas.height !== view.height) {
+      view.width = canvas.width;
+      view.height = canvas.height;
+      render();
+      cargoDrawCase(view.case);
+      cargoManifestSelect(view.index, false);
+    }
+    // The little moving parts in the lid have their own clock. There is
+    // no second animation loop or timer to outlive the inspector.
+    if (time >= view.next && !view.quiet.matches && view.creek.paint) {
+      view.next = time + 125;
+      view.creek.paint(++view.frame);
+    }
   }
 
   // Tab rotates between the selected stack and Close. Arrow keys and the
@@ -75537,7 +75550,7 @@
     cargoManifestSelect(at, true);
   }
   // The tray and the illuminated weighing pan share one transparent sprite
-  // per stack. All art is painted on open or selection, never per game tick.
+  // per stack. Only the small scene on the lid moves during inspection.
   function cargoStar(c, x, y, size) {
     c.fillStyle = '#ffc04e';
     c.fillRect(x - 1, y - 1, 3, 3);
@@ -75672,16 +75685,17 @@
   }
 
   // A shop-built timber ore cart, on the lid and on the empty bench.
-  function cargoDrawCart(c, loaded) {
+  function cargoDrawCart(c, stacks) {
     function rect(color,x,y,w,h) { c.fillStyle = color; c.fillRect(x,y,w,h); }
     var ink = '#0b151c', iron = '#46525c', light = '#9da99e';
-    if (loaded) {
-      var rocks = [[10,9,'#729198'],[16,6,'#eda948'],[25,3,'#80dbcb'],[32,8,'#da7a43'],[21,10,'#ffce65']];
-      rocks.forEach(function (r) {
-        rect(ink,r[0]-2,r[1]+2,10,8); rect(ink,r[0],r[1],6,2);
-        rect(r[2],r[0]-1,r[1]+3,8,6); rect(r[2],r[0]+1,r[1]+1,4,2);
-        rect('#fff5c1',r[0],r[1]+3,3,1); rect('#17223165',r[0]+4,r[1]+3,3,6);
-      });
+    // Pile the actual finds above the rim, most valuable in front.
+    if (stacks && stacks.length) {
+      c.imageSmoothingEnabled = false;
+      var places = stacks.length === 1 ? [[13,-3,22]] : [[14,-4,20],[4,0,17],[26,0,17]];
+      for (var i = Math.min(places.length,stacks.length)-1; i >= 0; i--) {
+        var sample = stacks[i].querySelector('canvas'), place = places[i];
+        c.drawImage(sample, place[0], place[1], place[2], place[2]);
+      }
     }
     rect(ink,5,11,38,5); rect(ink,9,24,30,4); rect(ink,4,25,40,2);
     rect('#65757d',6,12,36,3); rect('#dbd1ad',7,12,34,1);
@@ -75818,7 +75832,7 @@
       if (row.shiny) { cargoStar(c,57,54,3); cargoStar(c,138,66,4); }
     } else {
       c.save(); c.translate(52,27); c.scale(2,2);
-      cargoDrawCart(c,false); c.restore();
+      cargoDrawCart(c); c.restore();
     }
     var shade = c.createLinearGradient(0,0,200,0);
     shade.addColorStop(0,'#040c12ad'); shade.addColorStop(0.32,'#040c1200');
@@ -75851,62 +75865,322 @@
     coin(1,12); coin(1,8); coin(1,4); coin(2,1); coin(11,13); coin(10,9);
   }
 
-  // The shell follows the tray height. Work in two-pixel steps, including
-  // the worn paint, split pins and ventilation cuts around the header.
+  // A single folded skin, including its silhouette. The returns meet on
+  // the same pixel grid as the rim, even at fractional browser zoom.
   function cargoDrawCase(canvas) {
-    var shell = canvas.parentNode;
-    var w = canvas.width = Math.round(shell.clientWidth/2);
-    var h = canvas.height = Math.round(shell.clientHeight/2);
-    var head = Math.round(shell.querySelector('header').offsetHeight/2);
-    var c = canvas.getContext('2d'), ink = '#0b1319';
+    var shell = canvas.parentNode, header = shell.querySelector('header');
+    var w = canvas.width = Math.round(shell.clientWidth / 2);
+    var h = canvas.height = Math.round(shell.clientHeight / 2);
+    if (w < 40 || h < 40) return;
+    var c = canvas.getContext('2d'), head = Math.round(header.offsetHeight / 2);
+    var compact = head < 33, steel = '#263b43', shadow = '#0b151d';
+    var foot = h - 4, curve = [8,6,4,3,2,2,1,1];
     function rect(color,x,y,width,height) { c.fillStyle = color; c.fillRect(x,y,width,height); }
-    function bolt(x,y) {
-      rect('#657276',x-2,y-1,5,5); rect(ink,x-3,y-1,7,3); rect(ink,x-2,y-2,5,5);
-      rect('#788182',x-1,y-2,3,4); rect('#97a09a',x-2,y-1,5,2);
-      rect('#d3c9a8',x-1,y-2,3,1); rect('#30373a',x-1,y,3,1);
-    }
-    rect(ink,0,0,w,h);
-    rect('#1e2831',2,2,w-4,h-4);
-    rect('#526368',2,2,w-4,h-7);
-    rect('#2e4149',4,4,w-8,h-11);
-    rect('#31474d',6,head+2,w-12,h-head-11);
-    rect('#496169',2,2,w-4,head-3);
-    rect('#40535a',2,head-9,w-4,9);
-    rect('#73898a',2,2,w-4,2); rect('#a0a999',6,2,w-12,1);
-    rect('#738488',2,4,2,h-10);
-    rect('#232e36',w-4,4,2,h-10);
-    rect('#142129',2,head-1,w-4,2);
-    rect('#54696c',3,head+1,w-6,1);
-    rect('#161f26',4,h-7,w-8,2);
-    rect('#58686b',5,h-5,w-10,1);
-    // Paint chips with a light-catching lower edge.
-    for (var i=0;i<w*h/48;i++) {
-      var x = Math.floor(tileHash01(i,55,31)*(w-10))+5;
-      var y = Math.floor(tileHash01(65,i,91)*(h-11))+4;
-      var width = 1 + (i%7 === 0 ? 4 : i%2);
-      rect(i%6 ? '#13263229' : '#c9d4ae20',x,y,width,1);
-      if (i%13 === 0) rect('#c9cbb330',x+1,y+1,width-1,1);
-    }
-    if (w > 268) {
-      var mid = Math.floor(w*.48), top = Math.floor(head/2)-5;
-      for (var v=0;v<3;v++) {
-        rect('#738184',mid-19,top+v*5,38,4);
-        rect('#0e181f',mid-20,top+v*5,40,3);
-        rect('#23303a',mid-19,top+v*5+2,38,1);
+    function cut(y) { return curve[y] || 0; }
+    // Offset the front casting above its dark folded-under edge. Paint
+    // each scanline all the way around the step at both ends.
+    function skin(pad, bottom, top, left, right, base, center) {
+      for (var y = pad; y < bottom-pad; y++) {
+        var dy = Math.min(y,bottom-1-y);
+        var inset = pad + cut(dy);
+        var face = y < pad + 1 ? top : y >= bottom-pad-1 ? base : center;
+        rect(face,inset,y,w-inset*2,1);
+        if (dy === pad) continue;
+        var span = 1 + cut(dy-1) - cut(dy);
+        rect(y <= 7 ? top : left,inset,y,span,1);
+        rect(y < bottom-8 ? right : base,w-inset-span,y,span,1);
       }
     }
-    for (var side=0;side<2;side++) {
-      c.save();
-      if (side) { c.translate(w,0); c.scale(-1,1); }
-      rect(ink,0,0,5,2); rect(ink,0,2,2,3); rect('#7c9092',3,3,2,2);
-      rect('#26333c',0,h-8,7,6); rect(ink,0,h-5,2,3); rect(ink,0,h-3,6,3);
-      bolt(7,8); bolt(7,h-9);
-      // Two short brass keeper plates clamp the bottom rail.
-      rect(ink,16,h-9,21,8); rect('#915027',17,h-8,19,6);
-      rect('#d8943f',17,h-8,19,3); rect('#f6c566',18,h-8,17,1);
-      rect('#7e411e',20,h-6,2,2); rect('#7e411e',31,h-6,2,2);
-      c.restore();
+    skin(0,h,shadow,shadow,shadow,shadow,shadow,shadow);
+    skin(1,h-1,'#21313b','#1c2d37','#15212b','#15212b','#1b2a33');
+    skin(0,foot,shadow,shadow,shadow,shadow,shadow,shadow);
+    skin(2,foot,'#97a99f','#526c72','#263948','#263640','#45606a');
+    skin(3,foot,'#536e70','#405963','#364c53','#587178','#30464e');
+    // Worn enamel inside a continuous rim. Most wear is at the edges.
+    var y, x, i, chip;
+    for (y = 4; y < foot-4; y++) {
+      var d = 4 + cut(Math.min(y,foot-1-y));
+      rect(y < head ? steel : '#30454c',d,y,w-2*d,1);
     }
+    rect('#16262e',4,head-1,w-8,1);
+    rect('#526569',4,head,w-8,1);
+    for (i = 0; i < w*foot/128; i++) {
+      x = 9 + Math.floor(tileHash01(i,55,31)*(w-19));
+      y = 6 + Math.floor(tileHash01(65,i,91)*(foot-12));
+      if (y < head+2) continue;
+      chip = i%8 ? 1 : 3;
+      rect(i%3 ? '#071d2928' : '#c1ccac22',x,y,chip,1);
+      if (i%11 === 0) rect('#0a1b247a',x+1,y-1,chip+1,1);
+    }
+    for (i = 0; i < w/9; i++) {
+      x = 21 + Math.floor(tileHash01(i,71,330)*(w-44));
+      rect(i%3 ? '#ccd0b43d' : '#24354169',x,2,2+i%6,1);
+      rect(i%4 ? '#9eb6ab2a' : '#0c1e2788',w-x,foot-4,i%4+1,1);
+    }
+    // Four rolled corners. The heel of each follows the outer cut, then
+    // tapers into both rails. Light always comes from the upper left.
+    var returnEdge = compact ? [18,18,17,16,15,12,11,10,9,8,7,6,5,5,4,4,3,3] :
+      [23,23,22,21,20,18,16,15,14,13,12,11,10,9,8,7,6,6,5,5,4,3,3];
+    function corner(right,bottom,index) {
+      var light = bottom ? '#344754' : '#9eaba3';
+      var bend = right ? '#384b58' : '#7d9695';
+      var edge = returnEdge;
+      function dot(color,u,v) {
+        rect(color,right ? w-1-u : u,bottom ? foot-1-v : v,1,1);
+      }
+      for (var v=1;v<edge.length;v++) for (var u=cut(v)+1;u<=edge[v];u++) {
+        var rim = Math.min(u-cut(v),v-cut(u));
+        if (rim < 1) continue;
+        var col = bottom ? '#4a6068' : '#59717a';
+        if (v === 1 || u === 1) col = '#101e26';
+        else if (u === edge[v] || u > (edge[v+1] || 0)) col = '#0e1a22';
+        else if (u === edge[v]-1 || u >= (edge[v+1] || 0)) col = bottom ? '#71898a' : '#304551';
+        else if (rim === 1 || rim === 2) col = u <= v ? bend : light;
+        else if (rim <= 3) col = u < v ? '#618087' : '#6d8283';
+        else if (u+v > 16) col = '#465b64';
+        dot(col,u,v);
+      }
+      // Recessed screw with a turned slot and a lip of unpainted steel.
+      var p = compact ? 6 : 8;
+      var cx = right ? w-1-p : p, cy = bottom ? foot-1-p : p;
+      function span(color,l,t,n) { rect(color,cx+l,cy+t,n,1); }
+      if (compact) {
+        span('#15242b',-1,-2,3);
+        for (var m=-1;m<=1;m++) {
+          span('#15242b',-2,m,5);
+          span(['#d3ceb3','#92a39d','#687776'][m+1],-1,m,3);
+          span('#223037',right?m:-m,m,1);
+        }
+        span('#15242b',-1,2,3);
+        return;
+      }
+      span('#7a9291',-2,3,5);
+      span('#12232c',-1,-3,3); span('#12232c',-1,3,3);
+      for (var k=-2;k<=2;k++) {
+        span('#12232c',Math.abs(k)===2 ? -2 : -3,k,Math.abs(k)===2 ? 5 : 7);
+        span(['#d5ceac','#9faea4','#798888','#687577','#445361'][k+2],
+          Math.abs(k)===2 ? -1 : -2,k,Math.abs(k)===2 ? 3 : 5);
+      }
+      for (var j=-1;j<=1;j++) span('#18242c',index===2 ? 0 : index===1 ? j : -j,j,1);
+      if (index===0 || index===3) {
+        dot('#344853',15,4); dot('#a4b3a9',16,5); dot('#344853',16,4);
+      }
+    }
+    corner(false,false,0); corner(true,false,1);
+    corner(false,true,2); corner(true,true,3);
+    cargoCreekArt(header.querySelector('.hold-creek'),steel);
+  }
+  // The valley in the lid. Coordinates are measured from the water
+  // wheel. Crop the woods first, then the trestle on very narrow windows.
+  function cargoCreekArt(canvas, enamel) {
+    var h = 36;
+    var w = Math.round(canvas.clientWidth * h / Math.max(1,canvas.clientHeight));
+    if (w < 34) { canvas.width = 0; canvas.paint = null; return; }
+    w = Math.min(312, Math.max(w, 60));
+    canvas.width = w; canvas.height = h;
+    var c = canvas.getContext('2d'), mid = Math.floor(w/2);
+    c.translate(mid,0);
+    var sun = computeSunY(timeOfDay), night = sun < -0.075;
+    var twilight = sun <= 0.49 && !night;
+    var snowing = weather.pcp > .08 && weatherPrecipType() === 'snow';
+    var ink = '#142933', forest = '#213e43';
+    var sky = night ? ['#192c48','#284061','#435b77','#687e8d','#9c9b9b'] :
+      twilight ? ['#4d667b','#858798','#c59089','#f9b075','#ffdf99'] :
+      ['#41718a','#6398ab','#8cb7bf','#b7d5cc','#e9dfb3'];
+    var rock = night ? '#293d59' : twilight ? '#67617a' : '#628495';
+    var face = night ? '#445775' : twilight ? '#ae7977' : '#93afba';
+    var snow = night ? '#8ba3b0' : twilight ? '#ffe1aa' : '#e0efe7';
+    var water = night ? '#315063' : '#426f78';
+    var glint = night ? '#99bac5' : twilight ? '#ffd292' : '#baded5';
+    function box(color,x,y,a,b) {
+      c.fillStyle = color;
+      c.fillRect(Math.round(x),Math.round(y),a,b);
+    }
+    function dot(color,x,y) { box(color,x,y,1,1); }
+    function fir(x,base,height,dark,lit,seed) {
+      // Broken boughs, one side catching the last light.
+      var top = base-height;
+      box(dark,x,top,1,height);
+      for (var i=2;i<height-1;i++) {
+        var reach = Math.floor(i*.235 + .65);
+        var off = (height-i+seed)%5;
+        if (off===0) reach = Math.max(0,reach-2);
+        if (off===1) reach = Math.max(0,reach-1);
+        var left = reach+(i%6===0?1:0);
+        box(dark,x-left,top+i,left+reach+1,1);
+        if (i%3 && reach) box(lit,x+(x>0?-left:reach-1),top+i,1+(i%2),1);
+      }
+    }
+    function summit(x,top,left,right,shade,light,peak) {
+      for (var y=top;y<27;y++) {
+        var d = y-top;
+        var a = Math.round(d*left + Math.sin(d*.8));
+        var b = Math.round(d*right + Math.cos(d*.53)-1);
+        var seam = Math.floor(d*.27) + (d%4===2?1:0);
+        box(shade,x-a,y,a+b+1,1);
+        box(light,x-a,y,a+seam+1,1);
+        if (!peak) continue;
+        if (d<4) box(snow,x-a,y,a+seam+1,1);
+        if (d>=3 && d<8) {
+          box(snow,x-a,y,Math.max(1,6-d),1);
+          if (d<6) box(snow,x+seam-1,y,2,1);
+          if (d<5) dot(snow,x+b-1,y);
+        }
+        if (d>=5 && d<11) box(shade,x-Math.round(1.9*(d-4)),y,d-4,1);
+      }
+    }
+    // A sky in five inks leaves a clear space for the sun over the pass.
+    for (var i=0;i<5;i++) box(sky[i],-mid,i*4,w,5);
+    box(sky[4],-mid,20,w,16);
+    if (night) {
+      for (i=0;i<36;i++) dot(i%3 ? '#718da8' : '#c4d6d5',tileHash01(i,3,88)*w-mid,1+tileHash01(i,8,11)*11);
+    }
+    var sy = night ? 6 : Math.min(15,Math.round(15-13*sun));
+    var disc = night ? '#f3e7c3' : '#fff0bc';
+    if (night) {
+      box(disc,3,sy-3,1,6); box(disc,4,sy-2,1,5); box(disc,5,sy-1,1,3);
+      box(disc,0,sy+2,4,1); box(disc,1,sy+3,3,1); dot(disc,-1,sy+1);
+    } else {
+      box(disc,1,sy-3,3,7); box(disc,0,sy-2,5,5); box(disc,-1,sy-1,7,3);
+    }
+    if (!night) {
+      [[-32,5,15],[-20,6,7],[-12,9,6],[6,4,8],[11,3,6],[39,6,11],[46,5,6]].forEach(function (s) {
+        box(twilight?'#ffce9599':'#fff9d694',s[0],s[1],s[2],1);
+      });
+    }
+    summit(-43,6,1.18,1.84,rock,face,true);
+    summit(-12,14,1.8,1.2,rock,face,false);
+    summit(43,10,2,1.3,rock,face,false);
+    summit(25,3,1.22,1.54,rock,face,true);
+    summit(11,12,1.7,1.25,night?'#253955':'#4f6573',rock,false);
+    // Distant pines, bank and the creek bending past the mill.
+    for (var x=-mid;x<=mid;x++) {
+      var distance = Math.abs(x);
+      var bank = Math.round(22-0.11*distance+Math.sin(x*.13)*1.5-tileHash01(x,744,2)*3);
+      box(night?'#213747':'#375758',x,bank,1,28-bank);
+      box(forest,x,Math.round(bank+(distance>30?2:4)),1,11);
+    }
+    for (i=0;i<12;i++) {
+      var fx = [-57,-53,-46,-43,-36,-30,14,31,36,39,47,56][i];
+      fir(fx,27,9+Math.round(tileHash01(i,732,23)*10),forest,'#3e6260',i);
+    }
+    box(ink,-mid,26,w,10);
+    for (i=0;i<10;i++) {
+      var edge = [-45,-23,-10,-7,1,6,1,-3,-12,-18][i];
+      var opposite = [67,42,30,20,22,32,38,34,27,24][i];
+      box(water,edge,26+i,opposite-edge,1);
+      box('#76a29b',edge,26+i,3,1);
+      box('#35565d',opposite-4,26+i,4,1);
+    }
+    // Braced wash box running downhill from the shed to the outlet.
+    for (i=0;i<4;i++) {
+      var post=5+i*9, level=18+i;
+      box(ink,post,level,2,11-i);
+      box('#a46745',post,level,1,8-i);
+      for (var k=0;k<4;k++) dot('#a46745',post+1+k,level+5-k);
+    }
+    for (x=-1;x<37;x++) {
+      var lip = Math.floor(16+(x+1)/8);
+      box(ink,x,lip,1,4); dot('#a86747',x,lip+2);
+      dot(snowing?snow:'#d89d66',x,lip);
+      if (x%5===0) box('#23373f',x,lip,1,4);
+    }
+    // Mill cladding, little attic, tin drip edge and divided-light panes.
+    box(ink,-32,14,29,15); box('#804632',-30,14,25,13);
+    for (i=0;i<8;i++) box(i%2?'#aa6038':'#924d34',-29+i*3,16,2,11);
+    box(ink,-33,13,30,3); box('#bb7745',-31,15,27,1);
+    box(ink,-13,6,3,6); box('#342e31',-14,6,5,2); box('#b48665',-14,5,5,1);
+    for (i=0;i<5;i++) {
+      box('#23323d',-30-i,9+i,23+i*2,1);
+      box('#605158',-28-i,10+i,20+i*2,1);
+    }
+    box(snowing?snow:'#9ca9a2',-31,9,25,1);
+    box(ink,-34,14,31,1); box('#e1ac70',-33,13,30,1);
+    for (i=0;i<5;i++) box(ink,-25-i,10+i,2+i*2,1);
+    box('#ac5b35',-26,13,4,2); box('#ffc46c',-25,12,2,2);
+    box(ink,-28,18,8,10); box('#493236',-27,19,6,8);
+    box('#c57d46',-27,19,1,8); dot('#eabb63',-22,24);
+    box(ink,-18,18,8,7); box('#f5a047',-17,19,6,5);
+    box('#ffea9b',-17,19,6,2); box('#62372c',-15,19,1,5);
+    box('#804232',-17,21,6,1); box('#cb8750',-19,25,9,1);
+    box('#fde19e',-30,17,1,2);
+    // Two different sized trees frame each side. Their outer branches
+    // meet the unpainted steel behind the title and the cash window.
+    var reach = Math.min(90,mid-1);
+    var near = Math.round(reach*.78);
+    fir(-near+7,30,25,ink,forest,1);
+    fir(near-3,30,22,ink,forest,3);
+    fir(-near+3,32,19,ink,forest,4);
+    fir(near+6,32,30,ink,forest,1);
+    for (var s=-1;s<=1;s+=2) {
+      for (i=0;i<h;i++) {
+        var taper = near - Math.max(0,8-i) + Math.min(6,Math.floor(i*.36));
+        var end = Math.min(mid,Math.max(10,taper+i%3-2));
+        box(enamel,s===1?end:-mid,i,mid-end+1,1);
+      }
+      fir(s*(near+4),32,29,enamel,enamel,1);
+      fir(s*(near-1),34,24,enamel,enamel,3);
+      fir(s*(near-7),34,17,enamel,enamel,4);
+      fir(s*(near-14),35,13,enamel,enamel,2);
+    }
+    // Keep the bottom edge of the painting continuous with the lid.
+    for (i=0;i<6;i++) {
+      var l = Math.round(-near+3+i*near/7), r = Math.round(near-i*(near-17)/5);
+      box(enamel,-mid,30+i,mid+l,1); box(enamel,r,30+i,mid-r+1,1);
+    }
+    // The rest of the mine remains paused. Only the miniature wheel,
+    // chimney and ripples move, at the pace of a hand-cranked model.
+    var fixed = document.createElement('canvas');
+    fixed.width=w; fixed.height=h;
+    fixed.getContext('2d').drawImage(canvas,0,0);
+    var wind = surfaceWind.current<0 ? -1 : 1;
+    var visitor = jelloBodies.find(function (b) { return b.surfaceSlime; });
+    var hue = visitor ? Math.round(visitor.surfaceSlime.hue) : 0;
+    canvas.paint = function (tick) {
+      c.drawImage(fixed,-mid,0);
+      for (var n=0;n<3;n++) {
+        var f = (n*5+tick)%15;
+        box(night?'#aed2de88':'#ffe0bd91',-12+wind*Math.floor(f*.84),4-Math.floor(f*.36),2+Math.floor(f/6),f<7?1:2);
+      }
+      // Spoked drive wheel on the mill wall.
+      var wx=-4, wy=23;
+      for (var a=-6;a<=6;a++) {
+        var half = Math.round(Math.sqrt(36-a*a));
+        box(ink,wx-half-1,wy+a,half*2+3,1);
+        if (Math.abs(a)===6) box('#dca363',wx-2,wy+a,5,1);
+        else {
+          var plank = Math.abs(a)===5 ? 2 : 1;
+          box('#e6a45b',wx-half,wy+a,plank,1);
+          box('#ac6935',wx+half-plank+1,wy+a,plank,1);
+        }
+      }
+      for (n=0;n<8;n++) {
+        var angle = n*Math.PI/4+tick*Math.PI/48;
+        for (var r=2;r<6;r++) dot('#ad7041',wx+r*Math.cos(angle),wy+r*Math.sin(angle));
+        dot('#f3b362',wx+6*Math.cos(angle),wy+6*Math.sin(angle));
+      }
+      box('#d08540',wx-1,wy-1,3,3); dot('#fff0b1',wx,wy);
+      for (n=0;n<8;n++) {
+        var step=(tick+3*n)%14;
+        var streamX=n<3 ? 2+step : n<6 ? 21-step : 12-step;
+        box(n%3===0?glint:'#83b1ab',streamX,28+n%7,1+n%4,1);
+      }
+      if (snowing) for (n=0;n<13;n++) {
+        var flake = (n*11+tick)%31;
+        dot('#e1efe7cf', (n*23)%68-34 + wind* Math.floor(flake/6),flake);
+      }
+      // A resident of this save peeks out from the far bank.
+      if (visitor && near>47) {
+        var base=28+(tick%61===59 ? 1 : 0);
+        box(ink,30,28,12,2);
+        box('hsl('+hue+',32%,39%)',31,base-3,9,4);
+        box('hsl('+hue+',40%,62%)',32,base-4,7,3);
+        box('hsl('+hue+',46%,76%)',33,base-5,5,1);
+        if (tick%43===35) box(ink,33,base-2,2,1);
+        else { box('#fcf9dd',33,base-3,2,2); dot(ink,33,base-2); }
+      }
+    };
+    canvas.paint(0);
   }
   // ========================================================================
   // v11.10 — Item radial wheel (UI_STYLE.md §8).
@@ -91909,7 +92183,7 @@
       cargoManifestPadHeld = manifestNow;
       // The native inspector sits over the frozen mine. Only redraw the
       // world when a resize clears the canvas while the panel is open.
-      if (cargoManifestOpen) cargoManifestResize();
+      if (cargoManifestOpen) cargoManifestFrame(time);
       if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
       return;

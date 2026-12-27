@@ -120,6 +120,26 @@ window.__menuSmoke = {
     var r=document.querySelector(selector).getBoundingClientRect(), c=canvas.getBoundingClientRect();
     return {x:r.x-c.x, y:r.y-c.y, w:r.width, h:r.height};
   },
+  caseFits: function () {
+    var shell=cargoView.case, w=shell.width, h=shell.height;
+    var bounds=shell.getBoundingClientRect();
+    var scale=document.querySelector('.hold-inspect').getBoundingClientRect();
+    if (bounds.right-scale.right<24 || bounds.bottom-scale.bottom<20) return false;
+    if (!cargoView.creek.paint || !cargoView.creek.clientWidth) return false;
+    // A continuous steel edge on both sides, with the same shoulder
+    // profile left and right. No transparent cuts inside the four bends.
+    var pixels=shell.getContext('2d').getImageData(0,0,w,h).data;
+    for(var y=0;y<h;y++) {
+      var first=-1;
+      for(var x=0;x<w;x++) {
+        var opaque=pixels[(y*w+x)*4+3]>0;
+        if(opaque && first===-1) first=x;
+        if(first!==-1 && opaque!==(x<w-first)) return false;
+      }
+      if(first<0 || first>10) return false;
+    }
+    return true;
+  },
   holdFits: function () {
     var panel=document.getElementById('hc-hold'), r=panel.getBoundingClientRect();
     if(r.left<0 || r.top<0 || r.right>innerWidth || r.bottom>innerHeight) return false;
@@ -251,6 +271,7 @@ async function cargoChecks() {
   for(const [width,height,mobile] of [[1440,900,false],[844,390,true],[667,375,true],[568,320,true]]) {
     await size(width,height,mobile);await key('Home');
     await check(`all cargo stacks and controls fit ${width}x${height}`, '__menuSmoke.holdFits()');
+    await check(`cargo rim and corners clear at ${width}x${height}`, '__menuSmoke.caseFits()');
     await shot(`cargo-last-${width}x${height}`);
   }
   await check('all 64 ore variants and 12 bulk types remain reachable', `document.querySelectorAll('[data-stack]').length===76 && !document.querySelector('.hold-detail').textContent.includes('$')`);

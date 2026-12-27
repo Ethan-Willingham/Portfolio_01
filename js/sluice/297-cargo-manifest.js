@@ -171,6 +171,7 @@
       '<canvas class="hold-iron" aria-hidden="true"></canvas>' +
       '<header><canvas class="hold-cart" width="48" height="36" aria-hidden="true"></canvas>' +
       '<canvas class="hold-title" width="67" height="16" aria-hidden="true"></canvas>' +
+      '<canvas class="hold-creek" aria-hidden="true"></canvas>' +
       '<div class="hold-value" title="' + sale + '" aria-label="' + sale + '">' +
       '<canvas width="24" height="18" aria-hidden="true"></canvas>' + cargoPrice(summary.sale) + '</div>' +
       '<button type="button" id="hold-exit" aria-label="Close cargo" aria-keyshortcuts="Escape i"></button></header>' +
@@ -190,13 +191,17 @@
       close:desk.querySelector('#hold-exit'), detail:desk.querySelector('.hold-detail'),
       bench:desk.querySelector('.hold-scene canvas')
     };
-    cargoDrawCart(desk.querySelector('.hold-cart').getContext('2d'), rows.length > 0);
     cargoDrawLettering(desk.querySelector('.hold-title'), desk.querySelector('.hold-value canvas'));
     view.case = desk.querySelector('.hold-iron');
+    view.creek = desk.querySelector('.hold-creek');
+    view.quiet = window.matchMedia('(prefers-reduced-motion: reduce)');
+    view.frame = 0;
+    view.next = performance.now() + 125;
     cargoDrawCase(view.case);
     view.buttons.forEach(function (b, i) {
       cargoDrawSample(b.querySelector('canvas'), rows[i]);
     });
+    cargoDrawCart(desk.querySelector('.hold-cart').getContext('2d'), view.buttons);
     if (rows.length) cargoManifestSelect(0, true);
     else { cargoDrawBench(view.bench, null, null); view.close.focus({preventScroll:true}); }
     desk.addEventListener('click', cargoManifestClick);
@@ -250,13 +255,21 @@
     return cargoManifestOpen;
   }
 
-  function cargoManifestResize() {
-    if (canvas.width === cargoView.width && canvas.height === cargoView.height) return;
-    cargoView.width = canvas.width;
-    cargoView.height = canvas.height;
-    render();
-    cargoDrawCase(cargoView.case);
-    cargoManifestSelect(cargoView.index, false);
+  function cargoManifestFrame(time) {
+    var view = cargoView;
+    if (canvas.width !== view.width || canvas.height !== view.height) {
+      view.width = canvas.width;
+      view.height = canvas.height;
+      render();
+      cargoDrawCase(view.case);
+      cargoManifestSelect(view.index, false);
+    }
+    // The little moving parts in the lid have their own clock. There is
+    // no second animation loop or timer to outlive the inspector.
+    if (time >= view.next && !view.quiet.matches && view.creek.paint) {
+      view.next = time + 125;
+      view.creek.paint(++view.frame);
+    }
   }
 
   // Tab rotates between the selected stack and Close. Arrow keys and the

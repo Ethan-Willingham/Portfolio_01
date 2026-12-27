@@ -297,7 +297,7 @@
       cargoManifestPadHeld = manifestNow;
       // The native inspector sits over the frozen mine. Only redraw the
       // world when a resize clears the canvas while the panel is open.
-      if (cargoManifestOpen) cargoManifestResize();
+      if (cargoManifestOpen) cargoManifestFrame(time);
       if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
       return;

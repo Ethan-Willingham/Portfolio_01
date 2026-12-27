@@ -221,26 +221,26 @@
   padding:clamp(6px,1.6cqw,16px);
 }
 #hc #hc-hold {
-  --height:384px;
+  --height:392px;
   --rim:24px;
-  --head:72px;
+  --head:80px;
   --gap:6px;
   width:min(816px,100%); height:min(var(--height),100%);
   display:grid; position:relative; isolation:isolate; grid-template-rows:var(--head) minmax(0,1fr);
   font:700 16px/1.15 'Commit Mono',Menlo,monospace; color:#f9efda;
   text-shadow:0 2px #0a1119; filter:drop-shadow(0 10px 0 #080f17a8) drop-shadow(0 14px 26px #040a10b0);
 }
-#hc #hc-hold:has(.hold-grid :nth-child(6)) { --height:458px }
+#hc #hc-hold:has(.hold-grid :nth-child(6)) { --height:466px }
 #hc #hc-hold:has(.hold-grid :nth-child(11)),
-#hc #hc-hold:has(.hold-tray:first-child .hold-grid :nth-child(6)):has(.earth .hold-grid :nth-child(6)) { --height:538px }
+#hc #hc-hold:has(.hold-tray:first-child .hold-grid :nth-child(6)):has(.earth .hold-grid :nth-child(6)) { --height:546px }
 #hc #hc-hold canvas { display:block; image-rendering:pixelated; pointer-events:none }
 #hc #hc-hold .hold-iron {
   position:absolute; inset:0; width:100%; height:100%; z-index:-1;
-  clip-path:polygon(0 8px,4px 8px,4px 4px,8px 4px,8px 0,calc(100% - 8px) 0,calc(100% - 8px) 4px,calc(100% - 4px) 4px,calc(100% - 4px) 8px,100% 8px,100% calc(100% - 8px),calc(100% - 8px) 100%,8px 100%,0 calc(100% - 8px));
 }
-#hc #hc-hold header { display:flex; align-items:center; gap:14px; padding:4px 26px 0 29px }
+#hc #hc-hold header { display:flex; align-items:center; gap:12px; padding:6px 30px 0 31px }
 #hc #hc-hold .hold-cart { width:64px; height:48px; margin-top:-6px }
-#hc #hc-hold .hold-title { width:105px; height:25px; margin:2px auto 0 0 }
+#hc #hc-hold .hold-title { width:105px; height:25px; margin:2px 0 0 }
+#hc #hc-hold .hold-creek { flex:1 1 0; min-width:0; width:0; height:calc(100% - 8px); align-self:end; margin:0 0 3px }
 #hc #hc-hold .hold-value {
   display:flex; align-items:center; gap:12px; font-size:25px; color:#ffdc77;
   background:#14232a; box-shadow:inset 0 4px #0d171c,inset 0 0 0 2px #0d171c,0 2px #6b7877;
@@ -248,11 +248,14 @@
 }
 #hc #hc-hold .hold-value canvas { width:32px; height:24px }
 #hc #hold-exit {
-  width:44px; height:44px; min-height:44px; flex:none; background:#a84930; border-radius:0;
+  width:44px; height:44px; min-height:44px; flex:none; padding:0; background:none; border-radius:0;
+}
+#hc #hold-exit::before {
+  content:""; position:absolute; inset:0; background:#a84930;
   border:3px solid #111c21; box-shadow:inset 0 3px #e28d58,inset 3px 0 #c36b40,inset 0 -5px #642f26,0 2px #7d8072;
 }
 #hc #hold-exit::after {
-  content:""; width:4px; height:4px; background:#fff0cb; margin-top:-2px;
+  content:""; position:relative; width:4px; height:4px; background:#fff0cb; margin-top:-2px;
   box-shadow:-4px -4px #fff0cb,4px -4px #fff0cb,-4px 4px #fff0cb,4px 4px #fff0cb,
     -8px -8px #fff0cb,8px -8px #fff0cb,-8px 8px #fff0cb,8px 8px #fff0cb;
 }
@@ -317,7 +320,7 @@
   line-height:1; text-shadow:2px 0 #0d141e,-2px 0 #0d141e,0 -2px #0d141e,0 2px #0d141e;
 }
 #hc #hc-hold .hold-inspect {
-  min-height:0; display:flex; flex-direction:column;
+  min-height:0; margin-right:5px; display:flex; flex-direction:column;
   border:4px solid #0d171d; box-shadow:0 3px #5c7274,inset 0 2px #394949;
   background:#142128;
 }
@@ -333,7 +336,10 @@
 #hc #hc-hold .hold-detail .earth { color:#94dcc2 }
 @container (max-height:404px) or (max-width:744px) {
   #hc #hc-hold { --head:56px; --rim:16px; --gap:5px; max-height:360px }
-  #hc #hc-hold header { padding:3px 22px 0; gap:10px }
+  #hc #hc-hold header { padding:5px 21px 0 24px; gap:8px }
+  #hc #hold-exit::before { inset:4px }
+  #hc #hold-exit::after { transform:scale(.75) }
+  #hc #hc-hold .hold-body { padding-inline:22px; padding-bottom:22px }
   #hc #hc-hold .hold-title { width:87px; height:21px }
   #hc #hc-hold .hold-cart { width:48px; height:36px }
   #hc #hc-hold .hold-value { font-size:19px; padding:5px 10px; gap:9px }
@@ -349,9 +355,10 @@
 }
 @container (max-height:330px) or (max-width:590px) {
   #hc #hc-hold { --head:52px; --rim:13px; --gap:4px }
-  #hc #hc-hold .hold-body { padding-bottom:17px; padding-top:8px }
+  #hc #hold-exit::before { inset:5px }
+  #hc #hc-hold .hold-body { padding-top:8px; padding-bottom:21px; grid-template-columns:minmax(0,1.36fr) minmax(0,1fr) }
   #hc #hc-hold .hold-qty { font-size:13px }
-  #hc #hc-hold .hold-grid > * { max-height:clamp(44px,calc((100cqh - 147px)/3),55px) }
+  #hc #hc-hold .hold-grid > * { max-height:clamp(44px,calc((100cqh - 150px)/3),55px) }
   #hc #hc-hold .hold-gauge { margin-bottom:4px }
   #hc #hc-hold .hold-gauge h3,#hc #hc-hold .hold-gauge span { font-size:13px }
   #hc #hc-hold .hold-detail h3 { font-size:15px }
@@ -361,7 +368,7 @@
   #hc #hc-hold .hold-meter::after { inset:2px }
   #hc #hc-hold .hold-tray.earth { margin-top:8px }
 }
-@container (max-height:276px) and (min-width:660px) {
+@container (max-height:276px) and (min-width:672px) {
   #hc #hc-hold .hold-grid:has(button:nth-child(6)) { grid-template-columns:repeat(7,minmax(0,1fr)) }
   #hc #hc-hold .hold-grid > i:nth-child(n+8) { display:none }
   #hc #hc-hold .hold-grid > * { max-height:49px }
@@ -370,9 +377,9 @@
   #hc #hc-hold { --height:440px; max-height:540px }
   #hc #hc-hold .hold-grid > * { max-height:53px }
   #hc #hc-hold .hold-body { grid-template-columns:100%; grid-template-rows:minmax(0,1fr) 126px; gap:10px }
-  #hc #hc-hold .hold-inspect { display:grid; grid-template-columns:47% 1fr }
+  #hc #hc-hold .hold-inspect { margin-inline:5px; display:grid; grid-template-columns:47% 1fr }
   #hc #hc-hold .hold-detail { border:0; border-left:3px solid #0c151d }
-  #hc #hc-hold header { gap:8px; padding-inline:12px }
+  #hc #hc-hold header { gap:5px; padding-inline:19px }
   #hc #hc-hold .hold-cart { display:none }
   #hc #hc-hold .hold-value canvas { display:none }
   #hc #hc-hold .hold-value { font-size:16px; padding-inline:6px }

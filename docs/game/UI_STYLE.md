@@ -129,6 +129,10 @@ visible beyond the copper rim until it reaches the floor and drains away.
 > value once, under the scale. Hover, tap or use the arrow keys to
 > inspect another stack. The coin counter shows the pump payout after
 > the boiler reserve. Keep empty wells free of instructions.
+> The lower lip is one folded steel edge. Keep the four screw heads
+> clear of the scale and close button. The cart carries the top stacks.
+> Only the miniature mill scene moves while the hold is open. Respect
+> reduced motion and keep the mine paused.
 > Run `node tools/sluice-menu-smoke.mjs --cargo` to check the inspector.
 >
 > Pause subpages place Back at the top-left. Every pause page has an X at
