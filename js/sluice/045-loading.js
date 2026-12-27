@@ -261,7 +261,7 @@
       cloudTotal++;
       if (!veilTile.dirty && !veilTile.recolorDirty) clouds++;
     }
-    return { caption: ready < total ? 'Drawing the terrain' : clouds < cloudTotal ? 'Fluffing the clouds' : 'Checking for stutters',
+    return { caption: ready < total ? 'Rendering terrain' : clouds < cloudTotal ? 'Building cloud cover' : 'Checking frame timing',
       detail: ready + '/' + total + ' terrain chunks; ' + clouds + '/' + cloudTotal + ' cloud images; ' + Math.min(6, introSettledFrames) + '/6 complete frames.',
       counts: { done: ready + clouds + Math.min(6, introSettledFrames), total: total + cloudTotal + 6, unit: 'checks' } };
   }

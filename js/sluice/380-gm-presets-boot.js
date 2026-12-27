@@ -2135,7 +2135,7 @@
       }
       gameLoadingWorldDetail = __saveEnv ? 'Restored saved mine' : 'Created a fresh mine';
       loadingTask('world', 'running', __saveEnv ? 'Restoring the saved world and rig.' : 'Generating the terrain, ore, lakes, and starting rig.',
-        null, __saveEnv ? 'Digging up your save' : 'Burying the gold');
+        null, __saveEnv ? 'Restoring your mine' : 'Seeding ore veins');
       return __saveEnv;
     };
     queueSceneLoading('Checking for a save', function (__saveEnv) {
@@ -2146,7 +2146,7 @@
           console.log('save: resumed (slot n=' + (__saveEnv.n || 0) + ', $' + money + ', depth record ' + depthRecord + 'm)');
         } catch (e) {
           gameLoadingWorldDetail = 'Save restore failed; created a fresh mine';
-          loadingTask('world', 'running', 'Save restore failed. Generating a fresh mine.', null, 'Burying the gold');
+          loadingTask('world', 'running', 'Save restore failed. Generating a fresh mine.', null, 'Seeding ore veins');
           if (window.SluiceLoading) window.SluiceLoading.environment({ saveWarning: 'Save restore failed: ' + e });
           try { console.error('save: apply failed, starting fresh:', e); } catch (_) {}
           init();

@@ -5,14 +5,14 @@ bar, a percentage and a collapsed Details control. Step lists, elapsed time,
 resource names and the full report stay inside Details. They do not repaint
 while Details is closed. Pause > Loading report keeps the report afterward.
 
-The main line follows the running task. Fast script loads share “Unpacking
-the tools” for the first half second to avoid a flash of file names.
-After that the line names the pending component. The save reader uses the
-first of the two existing preparation frames to choose “Digging up your
-save” or “Burying the gold” before the second frame builds the world.
-“Fluffing the clouds” only appears while cloud images are pending. The
-test draws, frame checks and graphics settings have separate lines. Keep
-copy short enough to fit beside the percentage. No line delays play.
+The status line names the work in progress. Use short, plain language
+from the mine or the engine. Fast script loads share “Loading Sluice”
+for the first half second, then the line names the pending component. The
+save reader uses the first of the two existing preparation frames to choose
+“Restoring your mine” or “Seeding ore veins” before the second frame builds
+the world. “Building cloud cover” appears only while cloud images are pending.
+“Rig ready” marks completed startup. Keep each line short enough to fit
+beside the percentage. No line delays play.
 
 The U in SLUICE holds a little water and gold. Tap above the letters to
 drop a nugget, inside the U to stir the gravel, or along the creek to make

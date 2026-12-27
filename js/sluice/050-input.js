@@ -203,7 +203,7 @@
       // This button lives on the explicit erase-save confirmation page.
       // Death and the R bailout still use the ordinary town respawn.
       if (!gamePaused || pauseMenuPage !== 'restart') return;
-      queueSceneLoading('Burying the gold', function () {
+      queueSceneLoading('Seeding ore veins', function () {
         gameLoadingWorldDetail = 'Created a fresh mine';
         if (sluiceStationOpen) sluiceStationToggle();
         if (cargoManifestOpen) cargoManifestToggle();

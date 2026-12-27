@@ -243,7 +243,7 @@ try{
   check('game bundle is still unavailable',!await ev('!!window.__loadingSmoke'));
   await until('SluiceLoading.report().tasks.filter(t=>t.group===0&&t.id!=="script-sluice").every(t=>t.state==="done")','support scripts did not execute');
   const stalled=await ev('SluiceLoading.report()');await sleep(350);const stalledLater=await ev('SluiceLoading.report()');
-  check('early file burst has one readable status',(await status()).text==='Unpacking the tools');
+  check('early file burst has one readable status',(await status()).text==='Loading Sluice');
   check('elapsed time never manufactures download progress',stalled.completed===stalledLater.completed && stalled.percent===stalledLater.percent && stalled.percent<100 && stalledLater.elapsedMs>stalled.elapsedMs+200 && stalledLater.tasks.find(t=>t.id==='script-sluice').state==='running');
   check('default loading view hides technical details',await ev('!document.getElementById("gm-loading-details").open && !document.getElementById("gm-loading-steps").checkVisibility() && !document.getElementById("gm-loading-elapsed").checkVisibility()'));
   await checkWater(true);
@@ -265,8 +265,8 @@ try{
   await visible('loader stays present during world warmup');await heldInput();await shot('world-warmup');
   await ev('__loadingSmoke.hold(false)');const first=await ready('fresh boot');await shot('fresh-ready');
   const firstLines=reports.at(-1).history.map(h=>h.text);
-  check('fresh boot names ore placement and drawing work',firstLines.includes('Burying the gold') && firstLines.includes('Test-driving the pixels') && !firstLines.includes('Digging up your save'));
-  check('Dig in appears only on a finished boot',reports.at(-1).history.some(h=>h.state==='revealing' && h.text==='Dig in!') && !reports.at(-1).history.some(h=>h.state==='loading' && h.text==='Dig in!'));
+  check('fresh boot names ore placement and drawing work',firstLines.includes('Seeding ore veins') && firstLines.includes('Rendering test frames') && !firstLines.includes('Restoring your mine'));
+  check('Rig ready appears only on a finished boot',reports.at(-1).history.some(h=>h.state==='revealing' && h.text==='Rig ready') && !reports.at(-1).history.some(h=>h.state==='loading' && h.text==='Rig ready'));
   check('real loading frames do not simulate hidden gameplay',first.loadingTicks>0 && first.hiddenMotion===0);
   check('arrival follows complete cache frames',first.settled>=6);
   check('orbital planet is prepared before first takeoff',first.planetReady);
@@ -297,7 +297,7 @@ try{
   await visible('returning save has an immediate loader');release('/js/sluice.js');
   const restored=await ready('returning save');check('returning load preserves the saved run',restored.money===12345);
   const returnLines=reports.at(-1).history.map(h=>h.text);
-  check('returning boot names save restoration',returnLines.includes('Digging up your save') && !returnLines.includes('Burying the gold'));
+  check('returning boot names save restoration',returnLines.includes('Restoring your mine') && !returnLines.includes('Seeding ore veins'));
 
   await click('gm-pause-btn');await click('gm-new-game-btn');
   const initializations=await ev('__loadingSmoke.state().initEvents.length');
@@ -310,7 +310,7 @@ try{
   check('new game paints loading before heavy initialization',init.active && init.state==='loading' && init.framesSinceBegin>=2);
   await heldInput();await shot('new-game-loading');
   await ev('__loadingSmoke.hold(false)');const fresh=await ready('new game');check('confirmed new game resets progress',fresh.money<12345);
-  check('confirmed restart names fresh generation',reports.at(-1).report.tasks.find(t=>t.id==='world').caption==='Burying the gold');
+  check('confirmed restart names fresh generation',reports.at(-1).report.tasks.find(t=>t.id==='world').caption==='Seeding ore veins');
   check('new scene report retains original boot and reports cached effects',await ev('SluiceLoading.reports()[0].kind==="boot" && SluiceLoading.report().total===4 && SluiceLoading.report().tasks.find(t=>t.id==="shaders").state==="skipped"'));
   await ev('__loadingSmoke.saveMarker()');
 
@@ -357,7 +357,7 @@ try{
   await until('!!window.__loadingSmoke && __loadingSmoke.state().worldReady','font test did not initialize');
   await sleep(1500);
   await visible('failed regular font does not bypass pending bold font');
-  await until('document.getElementById("gm-loading-status").textContent==="Inking the bold print"','pending font was mislabeled as physics',2400);
+  await until('document.getElementById("gm-loading-status").textContent==="Loading bold HUD font"','pending font was mislabeled as physics',2400);
   check('independent font test exercised both network paths',faultHits.some(f=>f.scenario==='independent-font-readiness'&&f.pathname===regular&&f.fault==='fail')&&held.some(h=>h.pathname===bold));
   await shot('bold-font-pending');release(bold);faults.delete(regular);await ready('independent font readiness');
 

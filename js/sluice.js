@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.5.2';
+  var GAME_VERSION = 'v29.5.3';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -5908,7 +5908,7 @@
       cloudTotal++;
       if (!veilTile.dirty && !veilTile.recolorDirty) clouds++;
     }
-    return { caption: ready < total ? 'Drawing the terrain' : clouds < cloudTotal ? 'Fluffing the clouds' : 'Checking for stutters',
+    return { caption: ready < total ? 'Rendering terrain' : clouds < cloudTotal ? 'Building cloud cover' : 'Checking frame timing',
       detail: ready + '/' + total + ' terrain chunks; ' + clouds + '/' + cloudTotal + ' cloud images; ' + Math.min(6, introSettledFrames) + '/6 complete frames.',
       counts: { done: ready + clouds + Math.min(6, introSettledFrames), total: total + cloudTotal + 6, unit: 'checks' } };
   }
@@ -7694,7 +7694,7 @@
       // This button lives on the explicit erase-save confirmation page.
       // Death and the R bailout still use the ordinary town respawn.
       if (!gamePaused || pauseMenuPage !== 'restart') return;
-      queueSceneLoading('Burying the gold', function () {
+      queueSceneLoading('Seeding ore veins', function () {
         gameLoadingWorldDetail = 'Created a fresh mine';
         if (sluiceStationOpen) sluiceStationToggle();
         if (cargoManifestOpen) cargoManifestToggle();
@@ -94868,7 +94868,7 @@
       }
       gameLoadingWorldDetail = __saveEnv ? 'Restored saved mine' : 'Created a fresh mine';
       loadingTask('world', 'running', __saveEnv ? 'Restoring the saved world and rig.' : 'Generating the terrain, ore, lakes, and starting rig.',
-        null, __saveEnv ? 'Digging up your save' : 'Burying the gold');
+        null, __saveEnv ? 'Restoring your mine' : 'Seeding ore veins');
       return __saveEnv;
     };
     queueSceneLoading('Checking for a save', function (__saveEnv) {
@@ -94879,7 +94879,7 @@
           console.log('save: resumed (slot n=' + (__saveEnv.n || 0) + ', $' + money + ', depth record ' + depthRecord + 'm)');
         } catch (e) {
           gameLoadingWorldDetail = 'Save restore failed; created a fresh mine';
-          loadingTask('world', 'running', 'Save restore failed. Generating a fresh mine.', null, 'Burying the gold');
+          loadingTask('world', 'running', 'Save restore failed. Generating a fresh mine.', null, 'Seeding ore veins');
           if (window.SluiceLoading) window.SluiceLoading.environment({ saveWarning: 'Save restore failed: ' + e });
           try { console.error('save: apply failed, starting fresh:', e); } catch (_) {}
           init();
