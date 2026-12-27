@@ -2,15 +2,23 @@
 
 The loading screen shows the engine task, one plain-language explanation
 and a percentage for the whole load. For example, “Shader warm-up” pairs
-with “Drawing effects now to reduce stutter.” Use short lines that stay
+with “Drawing blasts offscreen cuts stutter.” Use short lines that stay
 legible on a phone. The animation and captions never extend a load.
 
 The small count belongs to the active task. Show files that ran, compiled
-fire programs, attempted test draws, ready terrain chunks or ready cloud
-images. Keep terrain and cloud counts separate from the composite scene
-counter, which also tracks completed frames. Omit the count for operations
-without a reliable total. The brief ready state shows actual elapsed time.
+fire programs, attempted test draws, ready terrain chunks, cloud images
+or complete frames. The composite scene counter stays in the report.
+Draw batches update the count as they finish, even between progress ticks.
+The brief ready state shows actual elapsed time.
 The full report stays under Details and Pause > Loading report.
+
+World generation and save restoration show the grid size, calculated from
+columns times rows. Once the operation finishes, keep that size below the
+caption through reveal. The fluid solver shows the shared particle limit
+as a maximum. When scene preparation fills the nearby water, show the
+current water count beside the map size. Count type zero in the occupied
+particle slots. Snow, oil, minerals and offloaded particles do not count.
+Neither value advances the progress bar. Reset both values on a new load.
 
 Fast script loads share “JavaScript” for the first half second. The first
 of two preparation frames reads the save so the second can show either

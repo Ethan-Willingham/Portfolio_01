@@ -21,7 +21,7 @@ const probe=`
 if(location.search.indexOf('shader-failure')>=0)shaderWarmRig=function(){throw Error('Intentional drawing warm-up failure');};
 window.__loadingSmoke=(function(){
   var realLoop=loop,realInit=init,initEvents=[],revealEvents=[],lastBeginFrame=-1,loadingTicks=0,hiddenMotion=0;
-  var realResize=resize,resizeCalls=0;
+  var realResize=resize,resizeCalls=0,atReveal;
   resize=function(){if(!resolutionBatchDepth)resizeCalls++;return realResize.apply(this,arguments);};
   loop=function(t){
     if(window.__loadingTestHold && introPhase!=='done') {lastTime=t;gameRafId=requestAnimationFrame(loop);return;}
@@ -43,6 +43,9 @@ window.__loadingSmoke=(function(){
   SluiceLoading.begin=function(){lastBeginFrame=window.__loadingFrames;return realBegin.apply(this,arguments);};
   new MutationObserver(function(){
     if(document.getElementById('game-intro').dataset.state!=='revealing')return;
+    atReveal={cells:world.reduce(function(n,row){return n+row.length;},0),
+      water:liquidType.subarray(0,liquidCount).reduce(function(n,type){return n+(type===0?1:0);},0),
+      limit:LIQUID_MAX_PARTICLES};
     var before={x:player.x,y:player.y,fuel:player.fuel};
     window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',code:'ArrowRight',bubbles:true,cancelable:true}));
     requestAnimationFrame(function(){
@@ -52,7 +55,7 @@ window.__loadingSmoke=(function(){
     });
   }).observe(document.getElementById('game-intro'),{attributes:true,attributeFilter:['data-state']});
   return {
-    state:function(){return {version:GAME_VERSION,intro:introPhase,paused:gamePaused,
+    state:function(){return {version:GAME_VERSION,intro:introPhase,paused:gamePaused,atReveal:atReveal,
       x:player.x,y:player.y,fuel:player.fuel,money:money,keys:Object.keys(keys).filter(function(k){return keys[k];}),
       touch:!!touch.active,initEvents:initEvents,revealEvents:revealEvents,loadingTicks:loadingTicks,hiddenMotion:hiddenMotion,bootError:window.__bootErr || null,
       loaderActive:SluiceLoading.active(),worldReady:!!world.length,gpuWater:!!liquidWGPU,gpuJello:!!jelloWGPU,gpuSmoke:!!smokeWGPU,
@@ -122,7 +125,9 @@ window.addEventListener('DOMContentLoaded',function(){if(window.__loadingAtlasSt
     var entry={state:root.dataset.state || '',text:status ? status.textContent.trim() : '',frame:window.__loadingFrames};
     entry.plain=document.getElementById('gm-loading-meaning')?.textContent;
     entry.work=document.getElementById('gm-loading-work')?.textContent;
-    var key=entry.state+'|'+entry.text+'|'+entry.work;
+    entry.cells=document.getElementById('gm-loading-cells')?.textContent;
+    entry.water=document.getElementById('gm-loading-particles')?.textContent;
+    var key=entry.state+'|'+entry.text+'|'+entry.work+'|'+entry.cells+'|'+entry.water;
     if(key!==previous){previous=key;window.__loadingHistory.push(entry);}
     if(window.SluiceLoading && SluiceLoading.report){
       var report=SluiceLoading.report(),warm=report.tasks.find(function(t){return t.id==='shaders';});
@@ -207,6 +212,12 @@ async function ready(name,timeout=40000,paused=false){
   check(name+' report settles every real gate',report.completed===report.total && report.state==='ready' && report.tasks.every(t=>['done','fallback','skipped'].includes(t.state)));
   check(name+' reaches 100% only after preparation',report.percent===100 && await ev('document.getElementById("gm-loading-percent").textContent==="100%" && document.getElementById("gm-loading-progress").getAttribute("aria-valuenow")==="100"'));
   reports.push({name,state,loader,report,history:await ev('__loadingHistory')});
+  if(report.kind==='boot' || report.tasks.some(t=>t.caption==='Seeding ore veins')){
+    const actual=state.atReveal, reading=reports.at(-1).history.at(-1);
+    check(name+' counts the loaded grid and water separately from other particles',
+      reading.cells===actual.cells.toLocaleString('en-US') && reading.water===actual.water.toLocaleString('en-US') &&
+      report.tasks.find(t=>t.id==='scene').counts.waterParticles===actual.water && report.environment.particleLimit===actual.limit);
+  }
   return state;
 }
 async function visible(name){const s=await status();const valid=s && s.state==='loading' && s.active && s.opacity>0.95 && s.display!=='none' && s.visibility!=='hidden' && s.ancestors.every(a=>a.opacity>0.95 && a.display!=='none' && a.visibility!=='hidden') && s.ownsCenter && s.text.length>3 && s.rect.width>200 && s.rect.height>200 && !s.inert;if(!valid)console.log('LOADER '+JSON.stringify(s));check(name,valid);return s;}
@@ -281,8 +292,13 @@ try{
   const warmReadings=await ev('__loadingProgress.filter(p=>p.kind==="boot")');
   const draws=await ev('SluiceLoading.report().tasks.find(t=>t.id==="shaders").counts.total');
   const warmLines=reports.at(-1).history.filter(h=>h.text==='Shader warm-up');
-  check('shader meter uses the real pass total and explains the reason',warmLines.some(h=>parseInt(h.work)>0 && h.work.endsWith('/'+draws+' draws') && h.plain.includes('stutter')));
-  check('world generation explains ore placement',reports.at(-1).history.some(h=>h.text==='World generation' && h.plain.includes('ore veins')));
+  check('shader meter names the offscreen work and tracks real passes',warmLines.some(h=>parseInt(h.work)>0 && parseInt(h.work)<draws && h.work.endsWith('/'+draws+' draws') && h.plain.includes('offscreen') && h.plain.includes('stutter')));
+  check('map size and water count stay visible during test draws',warmLines.some(h=>h.cells===first.atReveal.cells.toLocaleString('en-US') && h.water===first.atReveal.water.toLocaleString('en-US')));
+  check('world generation gives grid size before placing ore',reports.at(-1).history.some(h=>h.text==='World generation' && h.work===first.atReveal.cells.toLocaleString('en-US')+' cells' && h.plain.includes('ore veins') && !h.water));
+  const frames=reports.at(-1).report.tasks.find(t=>t.id==='scene').counts.frames;
+  // The last complete frame can start the GPU fence in the same browser paint.
+  check('frame counter uses complete frames only',frames.done===frames.total && reports.at(-1).history.some(h=>
+    h.text==='Frame timing' && parseInt(h.work)>0 && parseInt(h.work)<frames.total && h.work.endsWith('/'+frames.total+' frames')));
   const partial=warmReadings.filter(p=>p.draws>0 && p.draws<draws);
   check('drawing progress is observable between actual passes',partial.length>0);
   check('settled step counts never move backwards during boot',warmReadings.every((p,i)=>i===0||p.completed>=warmReadings[i-1].completed));
@@ -310,6 +326,7 @@ try{
   const initializations=await ev('__loadingSmoke.state().initEvents.length');
   await ev('__loadingSmoke.hold(true)');await click('gm-restart-btn');
   await until('SluiceLoading.active()','new game did not start loader');
+  check('new game clears the old water reading before refilling',await ev('!document.getElementById("gm-loading-particles").textContent'));
   await visible('new game uses the loading screen');
   await until('__loadingSmoke.state().initEvents.length>'+initializations,'new game did not initialize');
   const reset=await ev('__loadingSmoke.state()');

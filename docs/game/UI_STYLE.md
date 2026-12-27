@@ -58,7 +58,9 @@ visible beyond the copper rim until it reaches the floor and drains away.
 > opaque cover and the cream SLUICE wordmark.
 > Under the brass progress bar, pair the technical task with a short plain
 > explanation. Use the muted teal count for work within the current task
-> and the right-aligned percentage for overall progress. Details holds
+> and the right-aligned percentage for overall progress. Keep map size
+> and resident water particles on one quiet line below the explanation
+> once each is known. Reserve room for Details on short screens. Details holds
 > the full steps, resource timings and diagnostics. The percentage tracks actual
 > completed preparation and counted work, with fixed shares for the five
 > stages. It never advances on elapsed time or reaches 100 before readiness.

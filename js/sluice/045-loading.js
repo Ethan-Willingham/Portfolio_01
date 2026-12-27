@@ -7,6 +7,7 @@
   var gameLoadingFirstReadyAt = 0;
   var gameLoadingFence = null;
   var gameLoadingStableFrames = 0;
+  var LOADING_COMPLETE_FRAMES = 6;
   var gamePhysicsBlocked = false;
   // First-use driver compilation can exceed the former eight-second gate.
   var PHYSICS_GPU_STARTUP_MS = 60000;
@@ -75,6 +76,7 @@
     if (window.SluiceLoading) {
       window.SluiceLoading.begin(label, gameLoadingAssetsReady ? 'scene' : 'boot', hasWork);
       window.SluiceLoading.environment({ version: GAME_VERSION, graphics: window.gm ? gm.activePreset : 'initializing',
+        gridCells: COLS * TOTAL_ROWS, particleLimit: LIQUID_MAX_PARTICLES,
         canvas: canvas.width + 'x' + canvas.height, water: liquidWGPU && liquidWGPU.simActive ? 'WebGPU' : 'CPU or initializing' });
     }
     if (!hasWork) loadingTask('scene', 'running', 'Preparing terrain, clouds, water, and scenery at the destination.', null, label);
@@ -240,6 +242,19 @@
     });
   }
 
+  // Count resident water only. The pool also holds snow, oil and minerals.
+  // Particle moves don't change the total and don't require a GPU readback.
+  var loadingWaterSeq = -1, loadingWaterSlots = -1, loadingWaterCount = 0;
+  function loadingWaterParticles() {
+    if (loadingWaterSeq !== liquidMutationSeq || loadingWaterSlots !== liquidCount) {
+      loadingWaterSeq = liquidMutationSeq;
+      loadingWaterSlots = liquidCount;
+      loadingWaterCount = 0;
+      for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 0) loadingWaterCount++;
+    }
+    return loadingWaterCount;
+  }
+
   function loadingCacheCounts() {
     var ready = 0, total = 0;
     var r0 = Math.floor((Math.max(0, Math.floor(cam.y / TILE)) - 1) / TERRAIN_CHUNK_TILES);
@@ -261,9 +276,14 @@
       cloudTotal++;
       if (!veilTile.dirty && !veilTile.recolorDirty) clouds++;
     }
+    var frames = Math.min(LOADING_COMPLETE_FRAMES, introSettledFrames);
+    var water = bathMode ? null : loadingWaterParticles();
     return {
-      detail: ready + '/' + total + ' terrain chunks; ' + clouds + '/' + cloudTotal + ' cloud images; ' + Math.min(6, introSettledFrames) + '/6 complete frames.',
-      counts: { done: ready + clouds + Math.min(6, introSettledFrames), total: total + cloudTotal + 6, unit: 'checks',
+      detail: ready + '/' + total + ' terrain chunks; ' + clouds + '/' + cloudTotal + ' cloud images; ' +
+        frames + '/' + LOADING_COMPLETE_FRAMES + ' complete frames.' + (water === null ? '' : ' ' + water + ' water particles.'),
+      counts: { done: ready + clouds + frames, total: total + cloudTotal + LOADING_COMPLETE_FRAMES, unit: 'checks',
+        waterParticles: water,
+        frames: { done: frames, total: LOADING_COMPLETE_FRAMES, unit: 'frames' },
         terrain: { done: ready, total: total, unit: 'chunks' },
         clouds: { done: clouds, total: cloudTotal, unit: 'images' } } };
   }
@@ -381,7 +401,7 @@
       // Require complete cache frames without expensive warmup work. A busy or
       // slower device gets a bounded fallback after readiness, never an endless
       // demand for a frame rate its selected preset cannot sustain.
-      if (introSettledFrames < 6 || (gameLoadingStableFrames < 6 &&
+      if (introSettledFrames < LOADING_COMPLETE_FRAMES || (gameLoadingStableFrames < LOADING_COMPLETE_FRAMES &&
           performance.now() - gameLoadingFirstReadyAt < 2000)) return;
       loadingSceneTask(weatherBakeWorkerFailed ? 'fallback' : 'done', ' Planet and moon prepared.' +
         (weatherBakeWorkerFailed ? ' Cloud worker unavailable; images built on the main thread.' : ''));
