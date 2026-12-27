@@ -30,8 +30,8 @@
     return false;
   }
 
-  function loadingTask(id, state, detail, counts) {
-    if (window.SluiceLoading) window.SluiceLoading.task(id, state, detail, counts);
+  function loadingTask(id, state, detail, counts, caption) {
+    if (window.SluiceLoading) window.SluiceLoading.task(id, state, detail, counts, caption);
   }
 
   function clearLoadingFence() {
@@ -77,38 +77,44 @@
       window.SluiceLoading.environment({ version: GAME_VERSION, graphics: window.gm ? gm.activePreset : 'initializing',
         canvas: canvas.width + 'x' + canvas.height, water: liquidWGPU && liquidWGPU.simActive ? 'WebGPU' : 'CPU or initializing' });
     }
-    if (!hasWork) loadingTask('scene', 'running', 'Preparing terrain, clouds, water, and scenery at the destination.');
+    if (!hasWork) loadingTask('scene', 'running', 'Preparing terrain, clouds, water, and scenery at the destination.', null, label);
     if (window.SluiceAudio) window.SluiceAudio.setPaused(true);
   }
 
   // Two animation frames let the browser paint the opaque cover before any
   // synchronous world generation. Never perform that work in a click handler.
-  function queueSceneLoading(label, work) {
+  function queueSceneLoading(label, work, prepare) {
     // The art bench builds on DOMContentLoaded and needs synchronous state.
     if (!window.SluiceLoading) {
-      work();
+      work(prepare && prepare());
       if (!gameRafId) gameRafId = demoActivity.requestFrame(function (t) { lastTime = t; loop(t); });
       return;
     }
     beginSceneLoading(label, true);
-    loadingTask('world', 'running', label + '. Generating terrain and placing the rig.');
+    loadingTask('world', 'running', label + '.', null, label);
     gameLoadingWorkPending = true;
     var ticket = gameLoadingGeneration;
+    function failed(e) {
+      gameLoadingWorkPending = false;
+      window.__bootErr = String(e) + '\n' + (e.stack || '');
+      window.SluiceLoading.fail(e, 'world');
+      console.error('Scene preparation failed:', e);
+    }
     demoActivity.requestFrame(function () {
+      if (ticket !== gameLoadingGeneration) return;
+      // Read the save on the first of the two existing frames. The browser
+      // can then show the correct action before init occupies the next frame.
+      var input;
+      try { if (prepare) input = prepare(); } catch (e) { failed(e); return; }
       demoActivity.requestFrame(function () {
         if (ticket !== gameLoadingGeneration) return;
         try {
-          work();
-          loadingTask('world', 'done', (gameLoadingWorldDetail || 'Mine prepared') + '. ' + COLS + ' columns x ' + TOTAL_ROWS + ' rows.');
+          work(input);
+          loadingTask('world', 'done', (gameLoadingWorldDetail || label) + '. ' + COLS + ' columns x ' + TOTAL_ROWS + ' rows.');
           gameLoadingWorldDetail = '';
           gameLoadingWorkPending = false;
           if (!gameRafId) gameRafId = demoActivity.requestFrame(function (t) { lastTime = t; loop(t); });
-        } catch (e) {
-          gameLoadingWorkPending = false;
-          window.__bootErr = String(e) + '\n' + (e.stack || '');
-          if (window.SluiceLoading) window.SluiceLoading.fail(e);
-          console.error('Scene preparation failed:', e);
-        }
+        } catch (e) { failed(e); }
       });
     });
   }
@@ -255,12 +261,13 @@
       cloudTotal++;
       if (!veilTile.dirty && !veilTile.recolorDirty) clouds++;
     }
-    return { detail: ready + '/' + total + ' terrain chunks; ' + clouds + '/' + cloudTotal + ' cloud images; ' + Math.min(6, introSettledFrames) + '/6 complete frames.',
+    return { caption: ready < total ? 'Drawing the terrain' : clouds < cloudTotal ? 'Fluffing the clouds' : 'Checking for stutters',
+      detail: ready + '/' + total + ' terrain chunks; ' + clouds + '/' + cloudTotal + ' cloud images; ' + Math.min(6, introSettledFrames) + '/6 complete frames.',
       counts: { done: ready + clouds + Math.min(6, introSettledFrames), total: total + cloudTotal + 6, unit: 'checks' } };
   }
   function loadingSceneTask(state, detail) {
     var cache = loadingCacheCounts();
-    loadingTask('scene', state, cache.detail + (detail || ''), cache.counts);
+    loadingTask('scene', state, cache.detail + (detail || ''), cache.counts, cache.caption);
   }
 
   function loadingCloudsReady() {
@@ -379,7 +386,6 @@
       if (window.SluiceLoading) window.SluiceLoading.environment({ cloudWorker: weatherBakeWorkerFailed ? 'main-thread fallback' : 'available',
         graphics: window.gm ? gm.activePreset : 'default', canvas: canvas.width + 'x' + canvas.height });
       startLoadingFence();
-      if (window.SluiceLoading) window.SluiceLoading.stage('Preparing the first frame');
       return;
     }
     // Stop submitting while the completed scene drains, then give the browser

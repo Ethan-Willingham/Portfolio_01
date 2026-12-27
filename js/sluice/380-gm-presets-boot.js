@@ -2123,7 +2123,7 @@
       try { console.warn('gm: ?dev boot apply failed:', e); } catch (_) {}
     }
 
-    queueSceneLoading('Preparing your mine', function () {
+    var readStartupSave = function () {
       // Persistent save (047-save.js): read the newest valid slot BEFORE init
       // (synchronous localStorage), run the normal fresh init, then overlay the
       // saved world + profile. If the overlay throws, re-init so a corrupt save
@@ -2134,7 +2134,11 @@
         try { console.warn('save: load failed, starting fresh:', e); } catch (_) {}
       }
       gameLoadingWorldDetail = __saveEnv ? 'Restored saved mine' : 'Created a fresh mine';
-      loadingTask('world', 'running', __saveEnv ? 'Restoring the saved world and rig.' : 'Generating the terrain, ore, lakes, and starting rig.');
+      loadingTask('world', 'running', __saveEnv ? 'Restoring the saved world and rig.' : 'Generating the terrain, ore, lakes, and starting rig.',
+        null, __saveEnv ? 'Digging up your save' : 'Burying the gold');
+      return __saveEnv;
+    };
+    queueSceneLoading('Checking for a save', function (__saveEnv) {
       init();
       if (__saveEnv) {
         try {
@@ -2142,6 +2146,7 @@
           console.log('save: resumed (slot n=' + (__saveEnv.n || 0) + ', $' + money + ', depth record ' + depthRecord + 'm)');
         } catch (e) {
           gameLoadingWorldDetail = 'Save restore failed; created a fresh mine';
+          loadingTask('world', 'running', 'Save restore failed. Generating a fresh mine.', null, 'Burying the gold');
           if (window.SluiceLoading) window.SluiceLoading.environment({ saveWarning: 'Save restore failed: ' + e });
           try { console.error('save: apply failed, starting fresh:', e); } catch (_) {}
           init();
@@ -2150,7 +2155,7 @@
       syncFireplacePresetPanel();
       track('game_started');
       prepareLoadingAssets();
-    });
+    }, readStartupSave);
   } catch (e) {
     window.__bootErr = String(e) + '\n' + (e.stack || '');
     if (window.SluiceLoading) window.SluiceLoading.fail(e);
