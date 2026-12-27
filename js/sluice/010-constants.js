@@ -80,7 +80,7 @@
   // speedup. Replaces the old "tile.hp -= drillLevel" integer model whose
   // ceil(hp/level) left most tiers doing nothing on common ores (a 2-HP ore
   // was maxed at level 3, so levels 4-7 bought zero speed). Deep gems stay
-  // weighty even at max drill (unobtanium hp9 ≈ 0.83s of drilling at L7) so
+  // weighty even at max drill (unobtanium hp9 ≈ 0.68s of drilling at L7) so
   // the endgame keeps some grind. Tune the curve here.
   var DRILL_SPEED = [0, 1.00, 1.25, 1.55, 1.90, 2.30, 2.75, 3.25];
   // ---- Depth hardness (v25.61) ----
@@ -96,7 +96,7 @@
   // Live-tunable from the L panel as drill.TERRAIN_HARD_* (gm facade, 360).
   var TERRAIN_HARD_START = 40;    // no change through the topsoil intro (0..40 m stays snappy)
   var TERRAIN_HARD_FULL  = 380;   // near the town floor (town is 400 m deep)
-  var TERRAIN_HARD_MAX   = 2.4;   // hit-time multiplier at/below FULL depth (L1 dirt: 0.30 -> 0.72 s)
+  var TERRAIN_HARD_MAX   = 2.4;   // hit-time multiplier at/below FULL depth (L1 dirt: 0.245 -> 0.588 s)
   var FUEL_DRAIN = 0.37;
   var DRILL_FUEL = 0.92;
   var BASE_HULL = 100;

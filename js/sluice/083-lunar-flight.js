@@ -67,16 +67,22 @@
     var ax=sy?(c+.5)*TILE-PLAYER_W/2:p.x;
     var ay=sx?(r+1)*TILE-PLAYER_H:p.y;
     if (!lunarSolid(ax,ay)) {
+      if (sy) {
+        if (d.toX==null) { d.wide=Math.abs(p.x-ax)>5; d.fromX=p.x; }
+        d.toX=ax;
+      }
       var f=Math.min(1,dt*20);
       p.x+=(ax-p.x)*f; p.y+=(ay-p.y)*f;
+      if (d.wide) d.align=Math.min(1,1.12*(p.x-d.fromX)/(ax-d.fromX));
     }
     p.vx=p.vy=0;
     var seconds=k===1? 0.23:k===2? 0.37:.44;
-    d.seconds=seconds/(1+.105*(upgrades.drillLevel-1));
+    // Lunar materials have their own base times, but fitting a head buys
+    // the same speed multiplier on either body.
+    d.seconds=seconds/drillModel(upgrades.drillLevel).speed;
     // On return the wheel must first reach the bottom of the existing cut.
-    if (d.reseating) return;
+    if (d.reseating || (d.wide && d.align<.55)) return;
     d.progress+=dt/d.seconds;
-    if (Math.random()<dt*24) lunarChips(p.x+11+sx*12,p.y+13+sy*13,LUNAR_COLORS[k],1,43);
     if (d.progress>=1) {
       lunarFracture(d);
       p.vy=sy*93; p.vx=sx*101;
@@ -120,7 +126,7 @@
     if (!lunarLift()) m.thrustLock=false;
     var up=lunarLift() && !m.thrustLock;
     if (up) down=false;
-    if (steer) p.dir=steer;
+    if (steer && !(m.dig && m.dig.dirVec==='d' && down && p.onGround)) p.dir=steer;
     var prev=p.onGround;
     var vx=steer*(prev?165:202);
     var dv=(steer?(prev?900:580):(prev?1180:170))*dt;

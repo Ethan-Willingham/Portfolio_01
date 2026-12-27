@@ -12,6 +12,9 @@ const game = vm.createContext({
   surfaceSlimeGrabEnd:noop, siphonStop:noop, saveNow:noop, drillSfx:noop, sfxPlay:noop, showMsg:noop, p3Burst:noop
 });
 const read = file => readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8');
+vm.runInContext(read('010-constants').match(/var DRILL_SPEED = .+?;/)[0],game);
+vm.runInContext(read('010-constants').match(/var ORES = \{[^]*?\n  \};/)[0],game);
+vm.runInContext(read('019-drill-profiles'),game);
 vm.runInContext(read('100-render-terrain').match(/function tileHash01\([^]*?\n  \}/)[0],game);
 for (const name of ['082-lunar-world','083-lunar-flight','151-lunar-sky','153-lunar-rock','154-lunar-orbit','185-lighting',
   '199-rocket-wash','200-rocket-plume']) vm.runInContext(read(name),game);
@@ -148,13 +151,19 @@ const pad=game.LUNAR_PAD,row=game.LUNAR_SURFACE,id=row*c+pad;
 const seen=[];
 let offset;
 Object.assign(game,{
-  ORES:{dirt:{hp:1},stone:{hp:2}}, rocketIntensity:0,gameOver:false,gameWon:false,combatReduceMotion:false,
+  rocketIntensity:0,gameOver:false,gameWon:false,combatReduceMotion:false,
   ctx:{save:noop,restore:noop,translate:x=>offset=x,fillRect:noop,beginPath:noop,ellipse:noop,fill:noop},
   drawPlayer:noop, lunarRescueFlare:noop,playerFxTick:noop,makeCutFaults:noop,
   updateRigLamp:noop,drawToothContact:noop,drawDrillFace:(s,f)=>seen.push([s.drill.r,s.x+offset,{...f}])
 });
 const rig=game.lunar.rig;
 rig.x=rig.renderX=rig.x+c*32; rig.y=rig.renderY=row*32-26;
+for (let level=1;level<=7;level++) {
+  game.upgrades.drillLevel=level;
+  game.lunarBite(rig,0,1,0);
+  assert.ok(Math.abs(game.lunar.dig.seconds*game.DRILL_SPEED[level]-.23)<1e-10);
+}
+game.upgrades.drillLevel=1;
 game.lunarBite(rig,0,1,.115);
 assert.equal(game.lunar.dig.progress,.5);
 game.lunarDrawRig(.115,rig.x-50,rig.x+50,rig.y-50,rig.y+60);

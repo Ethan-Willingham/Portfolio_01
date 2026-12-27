@@ -736,7 +736,7 @@
     // on the first firing frame as well as the first released frame.
     _ts = performance.now(); if (typeof audioUpdate === 'function') audioUpdate(dt); perfMark('update.audio', _ts);
     var _t3 = performance.now();
-    _ts = performance.now(); updateDrillAnim(dt);          perfMark('update.drillAnim', _ts);
+    _ts = performance.now(); playerFxTick(); updateDrillAnim(dt);          perfMark('update.drillAnim', _ts);
     _ts = performance.now(); updateExplosions(dt);         perfMark('update.explosions', _ts);
     _ts = performance.now(); try { updateMineFx(dt); } catch (e) {} perfMark('update.mineFx', _ts);
     _ts = performance.now(); updateTerrainClearOverlays(dt); perfMark('update.clearOverlays', _ts);

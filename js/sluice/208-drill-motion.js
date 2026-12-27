@@ -7,16 +7,23 @@
     var x = (d.c + 0.5 - dx * 0.5) * TILE, y = (d.r + 0.5 - dy * 0.5) * TILE;
     if (v == null) {
       var pivot = cabWorldPoint(17.8, 15.2);
+      // Aim at the final track position, even while straddling the rim.
+      if (dy && d.toX != null) pivot.x += d.toX - player.renderX;
       // Leave room for both shoulders of the bit on a half-overhanging rig.
       var cross = (pivot.y - y) * dx - (pivot.x - x) * dy;
       v = Math.max(-8, Math.min(8, cross * (dy ? 0.74 : 0.38)));
     }
     var def = ORES[tile.type], soft = tile.type === 'dirt';
     var rock = soft || tile.type === 'stone';
-    var pal = tile.palette || rock && materialPalette(tile.type, cacheLayerName(getLayerAt(d.r, d.c), tile.type));
+    var layer = !tile.ownDebris && getLayerAt(d.r, d.c);
+    var ice = layer && layer.requiresHeat, hot = layer && layer.dangerous;
+    var pal = tile.palette || rock && materialPalette(tile.type, cacheLayerName(layer, tile.type));
+    var level = upgrades.drillLevel || 1, model = drillModel(level);
     var s = {
       drill:d, x:x, y:y, dx:dx, dy:dy, v:v, age:0, progress:0, bite:0,
-      parked:parked, moon:!!tile.ownDebris,
+      parked:parked, moon:!!tile.ownDebris, level:level, model:model, radius:model.radius,
+      mouth:tile.ownDebris ? '#171a28' : ice ? '#122e43' : hot ? '#36130e' : '#30241b',
+      inside:tile.ownDebris ? '#0b0d17' : ice ? '#071421' : hot ? '#190805' : '#170f0c',
       soft:soft, shiny:!!tile.shiny, hard:!soft && tile.type !== 'coal' && tile.type !== 'methaneice',
       mid:rock ? pal.mid : def.color, edge:rock ? pal.warm || pal.hi : mineShade(def.color, 0.45),
       dark:rock ? pal.bot : mineShade(def.color, -0.56),
@@ -54,6 +61,14 @@
     return Math.atan2(Math.sin(to - from), Math.cos(to - from));
   }
 
+  // Measure both bearings from the nose of the rig. The shortest path
+  // between an overhead cut and a tucked wheel can go through the cab.
+  function drillSwingDelta(from, to, dir) {
+    var a = Math.atan2(Math.sin(from), dir * Math.cos(from));
+    var b = Math.atan2(Math.sin(to), dir * Math.cos(to));
+    return dir * (b - a);
+  }
+
   // Shape each piston stroke inside the existing time per hit, even on a
   // fast drill. The rock remembers cumulative HP damage across these beats.
   function drillPress(s, tile, dt) {
@@ -64,41 +79,47 @@
     s.rigX = player.renderX;
     s.age += dt;
     var turn = mtnEase(0, Math.min(0.105, d.hitTime * 0.54), s.age);
+    if (d.wide) turn = Math.min(turn, mtnEase(0, 1, d.align));
     var seated = mtnEase(0.38, 0.98, turn);
-    var load = mtnEase(0.08, 0.84, t);
-    var stroke = load - (tile.hp > 1 ? mtnEase(0.84, 1.01, t) : 0);
+    // The jaw has a short hammer stroke. The precision heads trade
+    // that impulse for an almost constant feed under load.
+    var model = s.model, jaw = s.level === 4 && s.hard;
+    var load = jaw ? mtnEase(0.28, 0.61, t) : mtnEase(0.08, 0.84, t);
+    var stroke = load - (tile.hp > 1 ? mtnEase(jaw ? 0.67 : 0.84, 1, t) : 0);
     var pressure = seated * (0.4 + 0.6 * stroke);
-    var tooth = Math.sin(a.coneSpin * 3) * 0.15 + Math.sin(a.coneSpin * 5.1) * 0.07;
-    var motion = combatReduceMotion ? 0 : 1;
+    var tooth = Math.sin(a.coneSpin * 3) * 0.14 + Math.sin(a.coneSpin * 5) * (s.level === 1 ? 0.09 : 0.035);
+    var motion = combatReduceMotion ? 0 : model.load;
     var recoil = (pressure * (s.soft ? 0.72 : 1) + tooth * seated) * motion;
-    if (s.soil) recoil *= 0.56;
+    if (s.soil) recoil *= 0.44;
     a.shift = s.dx ? -1.1 * recoil : -0.2 * recoil;
     a.pitch = (s.dy ? -s.dy * 0.056 : -0.07) * recoil;
     a.dip = s.dy ? -s.dy * 0.75 * recoil : 0.22 * recoil;
     // A shallow first bite, a long working stroke and a final push through
     // the web. The telescoping sleeve takes up the difference in reach from
     // the forward clevis to a floor, short sidewall or high ceiling.
-    var feed = (s.dx ? 2.6 : -3.3) + (s.dx ? 5.6 : 10.4) * (p * 0.7 + mtnEase(0.35, 1, p) * 0.3);
-    s.feed = feed + (stroke - 0.4) * 1.25 + tooth * motion;
-    if (s.soil) {
-      var entry = s.dx ? 1.55 : -4;
-      s.feed = entry + (9 - entry) * p + 0.24 * tooth * motion;
-    }
+    var entry = s.dx ? 0.45 : 2.7 - s.radius;
+    var feed = entry + (8.25 - entry) * (p * 0.7 + mtnEase(0.35, 1, p) * 0.3);
+    s.feed = feed + ((stroke - 0.4) * (jaw ? 2.1 : 1.18) + tooth) * motion;
+    if (s.soil) s.feed = entry + (9 - entry) * p + 0.2 * tooth * motion;
     if (d.reseating && s.mark) s.feed = s.mark.feed;
     var pivot = cabWorldPoint(17.8, 15.2);
     var tx = s.x + s.dx * s.feed - s.dy * s.v - pivot.x;
     var ty = s.y + s.dy * s.feed + s.dx * s.v - pivot.y;
-    var angle = Math.atan2(ty, tx);
-    var delta = drillAngleDelta(s.startAngle, angle);
-    // For overhead work swing out past the lamp, never through the boiler.
-    // Unwrap against the previous target so an off-axis stroke cannot
-    // change its mind halfway through the turn as the suspension moves.
-    if (s.turnDelta != null) delta = s.turnDelta + drillAngleDelta(s.turnDelta, delta);
-    else if (s.dy < 0 && Math.abs(delta) > 2.55 && delta * player.dir > 0) delta -= player.dir * Math.PI * 2;
-    s.turnDelta = delta;
+    // Aim with the moving carriage, then lock to the world-space mark.
+    // This keeps the teeth clear of the window during an offset approach.
+    var aimX = tx;
+    if (d.wide && d.align < 1) aimX += (player.renderX - d.toX) * (1 - mtnEase(0.48, 1, d.align));
+    var angle = Math.atan2(ty, aimX);
+    var delta = drillSwingDelta(s.startAngle, angle, player.dir);
+    // Fold against the nose while passing the lamp. Pay out the piston
+    // only once it points towards the face, including a quick reversal.
+    var fold = mtnEase(0.65, 1.95, Math.abs(delta));
+    var extend = turn + fold * (mtnEase(0.43, 1, turn) - turn);
+    if (d.wide) extend = Math.min(extend, mtnEase(0.40, 1, d.align));
+    var folded = s.startReach + (Math.min(s.startReach, 4.3) - s.startReach) * fold * mtnEase(0, 0.4, turn);
     a.angle = s.startAngle + delta * turn;
-    a.extension = s.startExt + (1 - s.startExt) * turn;
-    a.reach = s.startReach + (Math.hypot(tx, ty) - s.startReach) * turn;
+    a.extension = s.startExt + (1 - s.startExt) * extend;
+    a.reach = folded + (Math.hypot(aimX, ty) - folded) * extend;
     a.targetAngle = angle; a.targetExtension = 1;
     // The face cannot spark ahead of a long swing, especially overhead.
     var miss = Math.hypot(tx - a.reach * Math.cos(a.angle), ty - a.reach * Math.sin(a.angle));
@@ -106,7 +127,7 @@
     recordDrillBore(s, tile, p);
     if (s.bite > 0.7 && !tile.ownDebris && !d.reseating) throwCuttings(s, dt, tile.hp < s.hp);
     s.hp = tile.hp;
-    return 17.8 + Math.min(4, upgrades.drillLevel - 1) - pressure * (s.soft ? 2.4 : 5.5);
+    return model.spin - pressure * model.load * (s.soft ? 1.6 : jaw ? 6.2 : 4.8);
   }
 
   function drillFollowThrough(s, dt) {
@@ -127,7 +148,7 @@
     // tracks advance. Strip extension as the track bed catches up.
     var t = 1 - player.drillGlideT / player.drillGlideDur;
     var pop = mtnEase(0, 0.06, s.released), relax = mtnEase(0.06, 0.65, t);
-    var bounce = (combatReduceMotion ? 0 : 1) * pop * (1 - relax);
+    var bounce = (combatReduceMotion ? 0 : s.model.load) * pop * (1 - relax);
     if (s.soil) bounce *= 0.25;
     a.pitch = s.pitch * (1 - pop) + (s.dy || 1) * 0.059 * bounce;
     a.shift = s.shift * (1 - pop) + (s.dx ? 1.05 : 0.15) * bounce;
@@ -135,22 +156,22 @@
     var home = mtnEase(0.04, 0.85, t);
     a.angle = s.lastAngle + drillAngleDelta(s.lastAngle, Math.atan2(s.dy, s.dx)) * home;
     a.extension = 1 - 0.62 * home;
-    var ready = s.dx ? 6.5 : s.dy > 0 ? 7.4 : 11;
-    a.reach = s.lastReach + (ready - s.lastReach) * home + 2.9 * bounce;
+    var ready = s.dx ? 3.8 : (s.dy > 0 ? 10.8 : 15.2) - s.radius * 0.88;
     if (s.soil) {
-      // Stay in the furrow as the tracks take up the ram. The soil rolls
-      // back from the hub in world space, including off-centre entrances.
+      // Hold the angle of the furrow. The carriage takes up the stroke
+      // as the tracks advance, keeping the wheel on the rolling bank.
       a.angle = s.lastAngle + drillAngleDelta(s.lastAngle, a.angle) * 0.35;
       a.extension = 1 - 0.18 * home;
-      var pivot = cabWorldPoint(17.8, 15.2);
-      var x = pivot.x + Math.cos(a.angle) * a.reach - s.x;
-      var y = pivot.y + Math.sin(a.angle) * a.reach - s.y;
-      s.frontU = x * s.dx + y * s.dy;
-      s.frontV = y * s.dx - x * s.dy;
-      if (s.frontU < TILE - 3 && !s.moon && !combatReduceMotion) throwCuttings(s, dt, false);
-      return 17.8 + Math.min(4, upgrades.drillLevel - 1);
+      ready += s.dx ? 0.8 : 1.5;
     }
-    return 20 - 8 * home;
+    a.reach = s.lastReach + (ready - s.lastReach) * home + 2.9 * bounce;
+    var pivot = cabWorldPoint(17.8, 15.2);
+    var x = pivot.x + Math.cos(a.angle) * a.reach - s.x;
+    var y = pivot.y + Math.sin(a.angle) * a.reach - s.y;
+    s.frontU = x * s.dx + y * s.dy;
+    s.frontV = y * s.dx - x * s.dy;
+    if (s.soil && s.frontU < TILE - 3 && !s.moon && !combatReduceMotion) throwCuttings(s, dt, false);
+    return s.model.spin * (s.soil ? 1 : 1.12 - (0.13 + 0.33 * s.model.load) * home);
   }
 
   function spinDrill(speed, dt) {

@@ -4,7 +4,13 @@
     updatePlayerTracks(dt);
     updateRigLamp(dt);
     var a = drillAnim, tile = cutTile || (drilling && world[drilling.r] && world[drilling.r][drilling.c]);
+    if (a.facing && a.facing !== player.dir) {
+      a.angle = Math.PI - a.angle;
+      a.reach = Math.min(6.2, a.reach);
+    }
+    a.facing = player.dir;
     if (tile && !gameOver && !gameWon) {
+      a.withdraw = 0;
       if (!a.stroke || a.stroke.drill !== drilling) a.stroke = newDrillStroke(drilling, tile);
       spinDrill(drillPress(a.stroke, tile, dt), dt);
       return;
@@ -14,49 +20,45 @@
       return;
     }
     // A key release with no glide is an interrupted cut, never a break.
+    if (a.stroke && !a.stroke.released && a.extension > 0.6) a.withdraw = 0.062;
     a.stroke = null;
     var settle = Math.exp(-dt * 24);
     a.shift *= settle; a.pitch *= settle; a.dip *= settle;
     if (Math.abs(a.pitch) < 0.00001) a.shift = a.pitch = a.dip = 0;
     spinDrill(0, dt);
-    var targetA, targetE;
-    if (player.thrusting && player.fuel > 0) {
-      // Thrusting — drill points up. The whole chassis carries the bank, so
-      // the arm itself stays readable instead of double-leaning.
-      var liftFrac = Math.min(1, rocketIntensity);
-      var upAng = (player.dir > 0) ? (-Math.PI * 0.35) : (Math.PI + Math.PI * 0.35);
-      var idleAng = (player.dir > 0) ? (Math.PI * 0.45) : (Math.PI * 0.55);
-      targetA = idleAng + (upAng - idleAng) * liftFrac;
-      targetE = 0.3 * liftFrac;
-    } else if (player.onGround && Math.abs(player.vx) > 30) {
-      // Driving — point the bit forward in the direction of motion and
-      // extend partially so it reads as "ready to bite". Scales with speed
-      // so a slow nudge barely deploys the arm.
-      var driveFrac = Math.min(1, (Math.abs(player.vx) - 30) / 140);
-      targetA = (player.vx > 0) ? 0 : Math.PI;
-      targetE = 0.55 * driveFrac;
-    } else {
-      targetA = (player.dir > 0) ? (Math.PI * 0.45) : (Math.PI * 0.55);
-      targetE = 0;
+    var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
+    var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
+    var dir = player.dir, radius = drillToothRadius(upgrades.drillLevel) * 0.90;
+    var x = 5.3 + 4.3 * roll, y = (10.1 - radius - playerFxLandOffset()) * (1 - roll);
+    // A parked rig can be flush against a wall, or in a one-tile shaft.
+    // Tuck the wheel against the forward track in that space.
+    var pivot = cabWorldPoint(17.8, 15.2);
+    var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * (x + radius)) / TILE);
+    var wall = typeof lunarActive !== 'undefined' && lunarActive ? lunarAt(col, row) : tileAt(row, col);
+    if (wall != null && wall !== 0) {
+      var room = dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x);
+      x = Math.min(x, room - radius - 0.25);
+      y = 10.1 - radius - playerFxLandOffset();
+      roll = 0;
     }
-    drillAnim.targetAngle = targetA;
-    drillAnim.targetExtension = targetE;
-
-    var d = drillAngleDelta(drillAnim.angle, drillAnim.targetAngle);
-    // Airborne rocket taps make the drill pop up quickly, then settle down
-    // slowly enough that a new tap can catch it before it fully stows.
-    var airbornePose = !player.onGround;
-    var liftingDrill = player.dir > 0 ? d < 0 : d > 0;
-    var lerpRate = player.thrusting ? 28 : 14;
-    if (airbornePose) lerpRate = liftingDrill ? 24 : 2.6;
-    drillAnim.angle += d * Math.min(1, lerpRate * dt);
-
-    var extRate = player.thrusting ? 24 : 12;
-    if (airbornePose) extRate = drillAnim.targetExtension > drillAnim.extension ? 18 : 2.8;
-    drillAnim.extension += (drillAnim.targetExtension - drillAnim.extension) * Math.min(1, extRate * dt);
-
-    var rest = 7.6 + a.extension * 2.766;
-    a.reach += (rest - a.reach) * (1 - Math.exp(-dt * 29));
+    var local = Math.atan2(y, x);
+    local += (-Math.PI * 0.35 - local) * rise;
+    a.targetAngle = dir > 0 ? local : Math.PI - local;
+    a.targetExtension = 0.30 * rise + 0.55 * roll;
+    var delta = drillSwingDelta(a.angle, a.targetAngle, dir);
+    var rest = Math.hypot(x, y) + 2.4 * rise;
+    if (a.withdraw > 0) {
+      // Pull straight out of the existing socket before swinging home.
+      // A new dig can still take over immediately at any point.
+      a.withdraw = Math.max(0, a.withdraw - dt);
+      rest = Math.min(rest, 4);
+    } else {
+      var rate = rise ? 23 : player.onGround || a.extension > .12 ? 16 : 9;
+      a.angle += delta * (1 - Math.exp(-rate * dt));
+      rest -= Math.max(0, rest - 4) * mtnEase(0.45, 1.7, Math.abs(delta));
+    }
+    a.extension += (a.targetExtension - a.extension) * (1 - Math.exp(-dt * 19));
+    a.reach += (rest - a.reach) * (1 - Math.exp(-dt * 35));
     if (Math.abs(rest - a.reach) < 0.01) a.reach = rest;
   }
 
@@ -67,127 +69,11 @@
     var col = Math.floor((player.renderX + PLAYER_W / 2) / TILE);
     var startRow = Math.floor((player.renderY + PLAYER_H) / TILE);
     var endRow = startRow + 96;   // scan deep enough that the shadow persists while flying
+    var left = Math.floor((player.renderX + 1) / TILE), right = Math.floor((player.renderX + PLAYER_W - 1) / TILE);
     for (var r = startRow; r <= endRow; r++) {
-      if (tileAt(r, col) !== null) return r * TILE;
+      if (tileAt(r, col) !== null || (left !== right && tileAt(r, col === left ? right : left) !== null)) return r * TILE;
     }
     return null;
-  }
-
-  function drawPlasmaCrownTooth(headR) {
-    ctx.save();
-
-    ctx.fillStyle = '#090512';
-    ctx.beginPath();
-    ctx.moveTo(headR + 0.10, -1.46);
-    ctx.lineTo(headR + 1.78, -1.52);
-    ctx.lineTo(headR + 2.16, -0.48);
-    ctx.lineTo(headR + 2.42, 0);
-    ctx.lineTo(headR + 2.16, 0.48);
-    ctx.lineTo(headR + 1.78, 1.52);
-    ctx.lineTo(headR + 0.10, 1.46);
-    ctx.lineTo(headR + 0.44, 0);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = '#2b1740';
-    ctx.beginPath();
-    ctx.moveTo(headR + 0.34, -1.16);
-    ctx.lineTo(headR + 1.54, -1.22);
-    ctx.lineTo(headR + 1.86, -0.40);
-    ctx.lineTo(headR + 2.12, 0);
-    ctx.lineTo(headR + 1.86, 0.40);
-    ctx.lineTo(headR + 1.54, 1.22);
-    ctx.lineTo(headR + 0.34, 1.16);
-    ctx.lineTo(headR + 0.62, 0);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = '#c45cff';
-    ctx.beginPath();
-    ctx.moveTo(headR + 0.78, -0.34);
-    ctx.lineTo(headR + 1.82, -0.26);
-    ctx.lineTo(headR + 2.16, 0);
-    ctx.lineTo(headR + 1.82, 0.26);
-    ctx.lineTo(headR + 0.78, 0.34);
-    ctx.lineTo(headR + 1.06, 0);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = '#8a42ff';
-    ctx.globalAlpha = 0.82;
-    ctx.beginPath();
-    ctx.moveTo(headR + 0.42, -1.00);
-    ctx.lineTo(headR + 1.40, -0.92);
-    ctx.lineTo(headR + 1.20, -0.64);
-    ctx.lineTo(headR + 0.52, -0.68);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(headR + 0.42, 1.00);
-    ctx.lineTo(headR + 1.40, 0.92);
-    ctx.lineTo(headR + 1.20, 0.64);
-    ctx.lineTo(headR + 0.52, 0.68);
-    ctx.closePath();
-    ctx.fill();
-    ctx.globalAlpha = 1;
-
-    ctx.fillStyle = '#f9eaff';
-    ctx.fillRect(headR + 0.98, -0.09, 0.68, 0.18);
-    ctx.fillRect(headR + 1.66, -0.04, 0.26, 0.08);
-
-    ctx.strokeStyle = '#e476ff';
-    ctx.lineWidth = 0.42;
-    ctx.beginPath();
-    ctx.moveTo(headR + 0.58, -0.62);
-    ctx.lineTo(headR + 1.90, 0);
-    ctx.lineTo(headR + 0.58, 0.62);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#6ffbff';
-    ctx.lineWidth = 0.34;
-    ctx.beginPath();
-    ctx.moveTo(headR + 0.50, -1.10);
-    ctx.lineTo(headR + 1.70, -0.42);
-    ctx.moveTo(headR + 0.50, 1.10);
-    ctx.lineTo(headR + 1.70, 0.42);
-    ctx.stroke();
-
-    ctx.restore();
-  }
-
-  function drawPlasmaCrownHub(headR) {
-    ctx.save();
-    ctx.fillStyle = '#080411';
-    ctx.beginPath();
-    ctx.moveTo(0, -headR * 0.38);
-    ctx.lineTo(headR * 0.28, -headR * 0.22);
-    ctx.lineTo(headR * 0.38, 0);
-    ctx.lineTo(headR * 0.28, headR * 0.22);
-    ctx.lineTo(0, headR * 0.38);
-    ctx.lineTo(-headR * 0.28, headR * 0.22);
-    ctx.lineTo(-headR * 0.38, 0);
-    ctx.lineTo(-headR * 0.28, -headR * 0.22);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#d36bff';
-    ctx.lineWidth = 0.46;
-    ctx.stroke();
-
-    ctx.strokeStyle = '#78fbff';
-    ctx.lineWidth = 0.36;
-    ctx.beginPath();
-    ctx.moveTo(-headR * 0.24, -headR * 0.12);
-    ctx.lineTo(headR * 0.24, headR * 0.12);
-    ctx.moveTo(-headR * 0.24, headR * 0.12);
-    ctx.lineTo(headR * 0.24, -headR * 0.12);
-    ctx.stroke();
-
-    ctx.fillStyle = '#f9e6ff';
-    ctx.fillRect(-0.48, -0.48, 0.96, 0.96);
-    ctx.fillStyle = '#c45cff';
-    ctx.fillRect(-0.24, -0.24, 0.48, 0.48);
-
-    ctx.restore();
   }
 
   // Ground-cast contact shadow for the rig, drawn standalone in world space
@@ -195,6 +81,12 @@
   // the shadow shows through the translucent gel. Drops onto the first solid
   // surface below the rig; widens + fades as the rig lifts off.
   function drawPlayerShadow() {
+    var cut = drillAnim.stroke;
+    // Newly revealed ground behind a peeling bank cannot yet receive
+    // the track shadow. Land it as the last of the soil clears.
+    var groundFade = cut && cut.soil && cut.released && cut.dy > 0 ?
+      mtnEase(21, TILE, player.drillGlideTraveled) : 1;
+    if (groundFade <= 0) return;
     var shGroundY = groundYBelowPlayer();
     if (shGroundY === null) return;
     var shH = shGroundY - (player.renderY + PLAYER_H);
@@ -207,7 +99,7 @@
     var shK = shH / (TILE * 2); if (shK > 1) shK = 1;  // gone by ~2 blocks up
     if (shK >= 1) return;                              // 2+ blocks up -> no shadow
     var grip = 1 - shK;                                // 1 on the deck -> 0 at 2 blocks
-    var shA = 0.40 * grip;                             // darkens toward the deck
+    var shA = 0.40 * grip * groundFade;                             // darkens toward the deck
     var shRX = 10.5 * grip + 0.8;                      // width shrinks with the lift
     var shRY = 2.4 * grip + 0.3;                       // height shrinks with the lift
     var shCX = player.renderX + drillAnim.alignX + PLAYER_W / 2;          // world X, centred on the rig
@@ -745,470 +637,27 @@
     var pivotWorldX = pivotWorld.x + shakeX;
     var pivotWorldY = pivotWorld.y + shakeY;
     var armAngle = drillAnim.angle + (drillAnim.stroke ? 0 : bodyTilt);
-    var mountedDrillTier = drillArtTier(upgrades.drillLevel || 1);
-    var rustyDrill = mountedDrillTier <= 1;
-    var carbideDrill = mountedDrillTier === 3;
-    var tungstenDrill = mountedDrillTier === 4;
-    var diamondDrill = mountedDrillTier === 5;
-    var plasmaDrill = mountedDrillTier >= 6;
-    var crownDrill = diamondDrill || plasmaDrill;
-    var headR = 4.0 + drillAnim.extension * 0.45 + (tungstenDrill ? 0.15 : 0);
-    var shankLen = (3.6 + drillAnim.extension * 0.8) * 0.30;
-    var armLen = Math.max(1, drillAnim.reach - 2.2 - shankLen - headR * 0.28);
-    var headX = 2.2 + armLen + shankLen + headR * 0.28;
+    var level = drillArtTier(upgrades.drillLevel);
+    var headX = drillAnim.reach;
+    var radius = drillToothRadius(level) * (0.90 + 0.10 * drillAnim.extension);
 
     ctx.save();
     ctx.translate(pivotWorldX, pivotWorldY);
     ctx.rotate(armAngle);
+    drawDrillRam(ctx, level, headX, upgrades.heatLevel > 0);
+    drawDrillHead(ctx, level, headX, 0, radius, drillAnim.coneSpin, armAngle);
 
-    // Hydraulic socket / housing at the pivot — scaled up so the
-    // mounting bracket reads as substantial industrial hardware.
-    if (rustyDrill) {
-      ctx.fillStyle = '#1a0a05';
-      roundRect(ctx, -2.8, -2.8, 5.6, 5.8, 1.1, true);
-      ctx.fillStyle = '#25241c';
-      roundRect(ctx, -2.1, -2.0, 4.2, 4.3, 0.9, true);
-      ctx.fillStyle = '#5a3a22';
-      ctx.fillRect(-2.1, -2.0, 4.2, 1.0);
-      ctx.fillStyle = '#8a3d22';
-      ctx.fillRect(1.0, 0.9, 1.1, 1.0);
-      ctx.fillStyle = '#686c62';
-      ctx.beginPath();
-      ctx.arc(-0.2, 0, 0.8, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.fillStyle = '#171b19';
-      roundRect(ctx, -3.0, -3.0, 6.0, 6.0, 1.4, true);
-      ctx.fillStyle = plasmaDrill ? '#5a3a72' : (diamondDrill ? '#6f756e' : (tungstenDrill ? '#5e6666' : (carbideDrill ? '#9ca88f' : '#4a554d')));
-      ctx.fillRect(-3.0, -3.0, 6.0, 1.1);
-      ctx.fillStyle = plasmaDrill ? '#c45cff' : (diamondDrill ? '#b79a50' : (tungstenDrill ? '#737c7b' : (carbideDrill ? '#d1aa55' : '#838b80')));
-      ctx.beginPath();
-      ctx.arc(0, 0, 1.1, 0, Math.PI * 2);
-      ctx.fill();
-      if (plasmaDrill) {
-        ctx.fillStyle = '#080d16';
-        ctx.fillRect(-2.2, -0.42, 4.4, 0.84);
-        ctx.fillStyle = '#d36bff';
-        ctx.fillRect(-1.55, -0.12, 3.1, 0.24);
-        ctx.fillStyle = '#78fbff';
-        ctx.fillRect(-0.85, 0.22, 1.7, 0.18);
-      } else if (diamondDrill) {
-        ctx.fillStyle = '#101718';
-        ctx.fillRect(-2.2, -0.40, 4.4, 0.80);
-        ctx.fillStyle = '#c9b46d';
-        ctx.fillRect(-1.4, -0.16, 2.8, 0.32);
-      } else if (tungstenDrill) {
-        ctx.fillStyle = '#22292a';
-        ctx.fillRect(-2.2, -0.45, 4.4, 0.9);
-        ctx.fillStyle = '#9aa3a0';
-        ctx.fillRect(-1.5, -0.18, 3.0, 0.36);
-      } else if (carbideDrill) {
-        ctx.fillStyle = '#d8d4af';
-        ctx.fillRect(-1.0, -0.35, 2.0, 0.7);
-      }
-    }
-
-    // Telescoping arm (along +x in local frame after rotation) — wider
-    // and longer so the drill carries visual weight.
-    var armGrad = ctx.createLinearGradient(0, -1.9, 0, 1.9);
-    armGrad.addColorStop(0,   rustyDrill ? '#4a4a40' : (plasmaDrill ? '#74518e' : (diamondDrill ? '#858b82' : (tungstenDrill ? '#667071' : (carbideDrill ? '#aebba4' : '#59635a')))));
-    armGrad.addColorStop(0.5, rustyDrill ? '#262820' : (plasmaDrill ? '#28163a' : (diamondDrill ? '#343d3e' : (tungstenDrill ? '#2d3638' : (carbideDrill ? '#758773' : '#2c3430')))));
-    armGrad.addColorStop(1,   rustyDrill ? '#100e0b' : (plasmaDrill ? '#090512' : (diamondDrill ? '#121819' : (tungstenDrill ? '#0b1011' : (carbideDrill ? '#344139' : '#111413')))));
-    ctx.fillStyle = armGrad;
-    ctx.fillRect(2.2, -1.9, armLen, 3.8);
-    if (plasmaDrill) {
-      ctx.fillStyle = '#4ff8ff';
-      ctx.fillRect(2.55, -1.46, Math.max(0.6, armLen - 0.7), 0.34);
-      ctx.fillStyle = '#d36bff';
-      ctx.fillRect(2.55, 1.10, Math.max(0.6, armLen - 0.7), 0.30);
-      ctx.fillStyle = '#0b111b';
-      ctx.fillRect(2.55, -0.20, Math.max(0.6, armLen - 0.7), 0.40);
-    } else if (diamondDrill) {
-      ctx.fillStyle = '#c3b475';
-      ctx.fillRect(2.55, -1.56, Math.max(0.6, armLen - 0.7), 0.52);
-      ctx.fillStyle = '#242b2b';
-      ctx.fillRect(2.55, 1.02, Math.max(0.6, armLen - 0.7), 0.42);
-    } else if (tungstenDrill) {
-      ctx.fillStyle = '#828c8c';
-      ctx.fillRect(2.55, -1.55, Math.max(0.6, armLen - 0.7), 0.48);
-      ctx.fillStyle = '#171d1e';
-      ctx.fillRect(2.55, 0.92, Math.max(0.6, armLen - 0.7), 0.62);
-    } else if (carbideDrill) {
-      ctx.fillStyle = '#cfd6b6';
-      ctx.fillRect(2.6, -1.55, Math.max(0.6, armLen - 0.8), 0.65);
-      ctx.fillStyle = '#5a6f5e';
-      ctx.fillRect(2.6, 1.05, Math.max(0.6, armLen - 0.8), 0.42);
-    }
-    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-    ctx.lineWidth = 0.6;
-    var seams = Math.max(1, Math.floor(armLen / 3.0));
-    for (var s = 0; s < seams; s++) {
-      var sxp = 2.2 + (s + 1) * (armLen / (seams + 1));
-      ctx.beginPath();
-      ctx.moveTo(sxp, -1.9);
-      ctx.lineTo(sxp, 1.9);
-      ctx.stroke();
-    }
-    if (rustyDrill) {
-      ctx.fillStyle = '#7a3b1f';
-      ctx.fillRect(3.0, 0.9, 1.5, 0.8);
-      ctx.fillRect(2.2 + armLen - 1.4, -1.5, 1.2, 0.8);
-      ctx.fillStyle = '#9c7a3e';
-      ctx.fillRect(2.2 + armLen - 0.9, -1.8, 0.7, 3.6);
-    }
-
-    // A braided return line bows as the ram slides out of the barrel.
-    // It tucks away behind the socket at driving length.
-    if (armLen > 6.1) {
-      var slack = mtnEase(6.1, 10.8, armLen);
-      ctx.beginPath(); ctx.moveTo(1.4, 1.8);
-      ctx.bezierCurveTo(3.6, 1.8 + 4.4 * slack, armLen * 0.75, 1.8 + 2.1 * slack, armLen + 1.2, 1);
-      ctx.lineWidth = 1.45; ctx.strokeStyle = '#131715'; ctx.stroke();
-      ctx.lineWidth = 0.44; ctx.strokeStyle = plasmaDrill ? '#9775e3' : '#a48758'; ctx.stroke();
-    }
-    // The polished inner ram only clears the barrel on long strokes.
-    if (armLen > 5.6) {
-      var travel = armLen - 5.6;
-      ctx.fillStyle = '#222321'; ctx.fillRect(7.6, -1.9, travel + 0.4, 3.8);
-      ctx.fillStyle = plasmaDrill ? '#8664b0' : '#717770';
-      ctx.fillRect(7.6, -1.35, travel + 0.4, 2.2);
-      ctx.fillStyle = plasmaDrill ? '#bcfbff' : '#fff0c6';
-      ctx.fillRect(7.6, -1.1, travel + 0.4, 0.55);
-      ctx.fillStyle = '#161410'; ctx.fillRect(6.8, -2.2, 1.5, 4.4);
-      ctx.fillStyle = '#b98047'; ctx.fillRect(6.9, -1.95, 0.72, 3.55);
-    }
-    var bitStartX = 2.2 + armLen;
-    var shankGrad = ctx.createLinearGradient(bitStartX, -1.9, bitStartX, 1.9);
-    shankGrad.addColorStop(0,    rustyDrill ? '#4f4a3e' : (plasmaDrill ? '#5c3a78' : (diamondDrill ? '#68746f' : (tungstenDrill ? '#5f6869' : (carbideDrill ? '#b9c5ad' : '#5a5a62')))));
-    shankGrad.addColorStop(0.5,  rustyDrill ? '#85806f' : (plasmaDrill ? '#c66cff' : (diamondDrill ? '#b8aa72' : (tungstenDrill ? '#a1aaaa' : (carbideDrill ? '#d8c98d' : '#9a9aa2')))));
-    shankGrad.addColorStop(1,    rustyDrill ? '#34261d' : (plasmaDrill ? '#090b18' : (diamondDrill ? '#171d1d' : (tungstenDrill ? '#151a1b' : (carbideDrill ? '#6d7c6d' : '#3a3a42')))));
-    ctx.fillStyle = shankGrad;
-    ctx.fillRect(bitStartX, -1.9, shankLen + 0.5, 3.8);
-    // Dark seam where shank meets cone assembly
-    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
-    ctx.lineWidth = 0.5;
-    ctx.beginPath();
-    ctx.moveTo(bitStartX + shankLen, -1.9);
-    ctx.lineTo(bitStartX + shankLen,  1.9);
-    ctx.stroke();
-
-    // An index of worn metal breaks up the repeating tooth silhouette.
-    var cutterSpin = drillAnim.coneSpin;
-
-    var ringGrad = ctx.createRadialGradient(headX - headR * 0.25, -headR * 0.25, headR * 0.2, headX, 0, headR);
-    ringGrad.addColorStop(0, rustyDrill ? '#8e8c7f' : (plasmaDrill ? '#d36bff' : (diamondDrill ? '#aaa17e' : (tungstenDrill ? '#7d8786' : (carbideDrill ? '#d7dfca' : '#9aa098')))));
-    ringGrad.addColorStop(0.55, rustyDrill ? '#464a3f' : (plasmaDrill ? '#3b1f52' : (diamondDrill ? '#394344' : (tungstenDrill ? '#30393a' : (carbideDrill ? '#81966f' : '#515953')))));
-    ringGrad.addColorStop(1, rustyDrill ? '#15110d' : (plasmaDrill ? '#050612' : (diamondDrill ? '#080b0c' : (tungstenDrill ? '#050809' : (carbideDrill ? '#24312b' : '#171a19')))));
-    ctx.fillStyle = ringGrad;
-    ctx.beginPath();
-    ctx.arc(headX, 0, headR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#070807';
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-    if (plasmaDrill) {
-      ctx.strokeStyle = '#67fbff';
-      ctx.lineWidth = 0.78;
-      ctx.beginPath();
-      ctx.arc(headX, 0, headR - 0.42, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = '#aa4cff';
-      ctx.lineWidth = 0.44;
-      ctx.beginPath();
-      ctx.arc(headX, 0, headR - 1.08, -Math.PI * 0.86, Math.PI * 0.22);
-      ctx.arc(headX, 0, headR - 1.52, Math.PI * 0.34, Math.PI * 1.18);
-      ctx.stroke();
-    } else if (diamondDrill) {
-      ctx.strokeStyle = '#c9bd92';
-      ctx.lineWidth = 0.65;
-      ctx.beginPath();
-      ctx.arc(headX, 0, headR - 0.42, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = '#2a1f12';
-      ctx.lineWidth = 0.38;
-      ctx.beginPath();
-      ctx.arc(headX, 0, headR - 1.18, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (tungstenDrill) {
-      ctx.strokeStyle = '#111719';
-      ctx.lineWidth = 1.15;
-      ctx.beginPath();
-      ctx.arc(headX, 0, headR - 0.35, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = '#8e9896';
-      ctx.lineWidth = 0.55;
-      ctx.beginPath();
-      ctx.arc(headX, 0, headR - 0.95, -Math.PI * 0.86, Math.PI * 0.10);
-      ctx.stroke();
-    } else if (carbideDrill) {
-      ctx.strokeStyle = '#d8d4af';
-      ctx.lineWidth = 0.45;
-      ctx.beginPath();
-      ctx.arc(headX, 0, headR - 0.55, -Math.PI * 0.82, Math.PI * 0.18);
-      ctx.stroke();
-    }
-
-    ctx.save();
-    ctx.translate(headX, 0);
-    ctx.rotate(cutterSpin);
-    if (crownDrill) {
-      ctx.fillStyle = '#414b49';
-      ctx.beginPath();
-      ctx.moveTo(0, -headR * 0.56);
-      ctx.lineTo(headR * 0.40, -headR * 0.30);
-      ctx.lineTo(headR * 0.56, 0);
-      ctx.lineTo(headR * 0.40, headR * 0.30);
-      ctx.lineTo(0, headR * 0.56);
-      ctx.lineTo(-headR * 0.40, headR * 0.30);
-      ctx.lineTo(-headR * 0.56, 0);
-      ctx.lineTo(-headR * 0.40, -headR * 0.30);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = plasmaDrill ? '#d36bff' : '#b8aa72';
-      ctx.lineWidth = 0.42;
-      ctx.stroke();
-      ctx.fillStyle = plasmaDrill ? '#060912' : '#242b2b';
-      ctx.beginPath();
-      ctx.moveTo(0, -headR * 0.34);
-      ctx.lineTo(headR * 0.28, 0);
-      ctx.lineTo(0, headR * 0.34);
-      ctx.lineTo(-headR * 0.28, 0);
-      ctx.closePath();
-      ctx.fill();
-    }
-    var bladeCount = (tungstenDrill || crownDrill) ? 6 : 8;
-    for (var blade = 0; blade < bladeCount; blade++) {
-      var ba = (blade / bladeCount) * Math.PI * 2;
-      ctx.save();
-      ctx.rotate(ba);
-      var toothGrad = ctx.createLinearGradient(0, -1.0, headR + 2.1, 1.0);
-      toothGrad.addColorStop(0, rustyDrill ? '#3a2a1d' : (plasmaDrill ? '#070b12' : (diamondDrill ? '#242b2b' : (tungstenDrill ? '#202829' : (carbideDrill ? '#596856' : '#303631')))));
-      toothGrad.addColorStop(1, rustyDrill ? '#a8a696' : (plasmaDrill ? '#c45cff' : (diamondDrill ? '#d2c391' : (tungstenDrill ? '#9aa4a2' : (carbideDrill ? '#dbe1be' : '#b6bab0')))));
-      ctx.fillStyle = toothGrad;
-      ctx.beginPath();
-      if (tungstenDrill) {
-        ctx.moveTo(headR * 0.02, -1.30);
-        ctx.lineTo(headR + 2.10, -1.34);
-        ctx.lineTo(headR + 1.82, 0);
-        ctx.lineTo(headR + 2.10, 1.34);
-        ctx.lineTo(headR * 0.02, 1.30);
-      } else if (crownDrill) {
-        ctx.moveTo(headR * 0.18, -1.05);
-        ctx.lineTo(headR + 1.72, -1.06);
-        ctx.lineTo(headR + 1.48, -0.28);
-        ctx.lineTo(headR + 1.76, 0);
-        ctx.lineTo(headR + 1.48, 0.28);
-        ctx.lineTo(headR + 1.72, 1.06);
-        ctx.lineTo(headR * 0.18, 1.05);
-        ctx.lineTo(headR * 0.38, 0);
-      } else {
-        ctx.moveTo(headR * 0.18, -0.85);
-        ctx.lineTo(headR + 2.0, -1.25);
-        ctx.lineTo(headR + 1.2, 1.25);
-        ctx.lineTo(headR * 0.18, 0.85);
-      }
-      ctx.closePath();
-      ctx.fill();
-      if (!crownDrill && blade === 0) {
-        ctx.fillStyle = '#b36c31';
-        ctx.fillRect(headR * 0.56, -0.8, headR * 0.62, 1.6);
-        ctx.fillStyle = '#ffe0a0';
-        ctx.fillRect(headR * 1.18, -0.82, 0.55, 1.35);
-      }
-      if (crownDrill) {
-        ctx.fillStyle = '#151a19';
-        ctx.beginPath();
-        ctx.moveTo(headR + 0.22, -1.42);
-        ctx.lineTo(headR + 1.42, -1.66);
-        ctx.lineTo(headR + 2.08, -0.36);
-        ctx.lineTo(headR + 2.34, 0);
-        ctx.lineTo(headR + 2.08, 0.36);
-        ctx.lineTo(headR + 1.42, 1.66);
-        ctx.lineTo(headR + 0.22, 1.42);
-        ctx.lineTo(headR + 0.50, 0);
-        ctx.closePath();
-        ctx.fill();
-        var gemCx = headR + 1.46;
-        var gemD = 1.18;
-        var gemW = 1.72;
-        ctx.fillStyle = '#071318';
-        ctx.beginPath();
-        ctx.moveTo(gemCx - gemD * 0.72, -gemW * 0.74);
-        ctx.lineTo(gemCx - gemD * 0.22, -gemW * 1.03);
-        ctx.lineTo(gemCx + gemD * 0.42, -gemW * 0.94);
-        ctx.lineTo(gemCx + gemD * 0.90, -gemW * 0.36);
-        ctx.lineTo(gemCx + gemD * 1.18, 0);
-        ctx.lineTo(gemCx + gemD * 0.90, gemW * 0.36);
-        ctx.lineTo(gemCx + gemD * 0.42, gemW * 0.94);
-        ctx.lineTo(gemCx - gemD * 0.22, gemW * 1.03);
-        ctx.lineTo(gemCx - gemD * 0.72, gemW * 0.74);
-        ctx.lineTo(gemCx - gemD * 0.92, 0);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#a9f3ff';
-        ctx.beginPath();
-        ctx.moveTo(gemCx - gemD * 0.56, -gemW * 0.62);
-        ctx.lineTo(gemCx - gemD * 0.16, -gemW * 0.83);
-        ctx.lineTo(gemCx + gemD * 0.34, -gemW * 0.76);
-        ctx.lineTo(gemCx + gemD * 0.74, -gemW * 0.30);
-        ctx.lineTo(gemCx + gemD * 0.96, 0);
-        ctx.lineTo(gemCx + gemD * 0.74, gemW * 0.30);
-        ctx.lineTo(gemCx + gemD * 0.34, gemW * 0.76);
-        ctx.lineTo(gemCx - gemD * 0.16, gemW * 0.83);
-        ctx.lineTo(gemCx - gemD * 0.56, gemW * 0.62);
-        ctx.lineTo(gemCx - gemD * 0.72, 0);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.moveTo(gemCx - gemD * 0.16, -gemW * 0.83);
-        ctx.lineTo(gemCx + gemD * 0.34, -gemW * 0.76);
-        ctx.lineTo(gemCx + gemD * 0.58, -gemW * 0.26);
-        ctx.lineTo(gemCx - gemD * 0.48, -gemW * 0.26);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#48c8df';
-        ctx.beginPath();
-        ctx.moveTo(gemCx + gemD * 0.58, -gemW * 0.26);
-        ctx.lineTo(gemCx + gemD * 0.96, 0);
-        ctx.lineTo(gemCx + gemD * 0.58, gemW * 0.26);
-        ctx.lineTo(gemCx + gemD * 0.34, gemW * 0.76);
-        ctx.lineTo(gemCx + gemD * 0.04, gemW * 0.18);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#d5ffff';
-        ctx.beginPath();
-        ctx.moveTo(gemCx - gemD * 0.56, -gemW * 0.62);
-        ctx.lineTo(gemCx - gemD * 0.72, 0);
-        ctx.lineTo(gemCx - gemD * 0.56, gemW * 0.62);
-        ctx.lineTo(gemCx - gemD * 0.16, gemW * 0.83);
-        ctx.lineTo(gemCx + gemD * 0.04, gemW * 0.18);
-        ctx.lineTo(gemCx - gemD * 0.48, -gemW * 0.26);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#f7ffff';
-        ctx.beginPath();
-        ctx.moveTo(gemCx - gemD * 0.44, -gemW * 0.18);
-        ctx.lineTo(gemCx + gemD * 0.02, -gemW * 0.44);
-        ctx.lineTo(gemCx + gemD * 0.48, -gemW * 0.18);
-        ctx.lineTo(gemCx + gemD * 0.30, gemW * 0.20);
-        ctx.lineTo(gemCx - gemD * 0.30, gemW * 0.20);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(gemCx - gemD * 0.48, -gemW * 0.62, 0.76, 0.34);
-        ctx.strokeStyle = '#237e90';
-        ctx.lineWidth = 0.38;
-        ctx.beginPath();
-        ctx.moveTo(gemCx - gemD * 0.72, 0);
-        ctx.lineTo(gemCx + gemD * 0.96, 0);
-        ctx.moveTo(gemCx - gemD * 0.16, -gemW * 0.83);
-        ctx.lineTo(gemCx - gemD * 0.16, gemW * 0.83);
-        ctx.moveTo(gemCx + gemD * 0.34, -gemW * 0.76);
-        ctx.lineTo(gemCx + gemD * 0.34, gemW * 0.76);
-        ctx.moveTo(gemCx - gemD * 0.48, -gemW * 0.26);
-        ctx.lineTo(gemCx + gemD * 0.96, 0);
-        ctx.moveTo(gemCx - gemD * 0.48, -gemW * 0.26);
-        ctx.lineTo(gemCx + gemD * 0.04, gemW * 0.18);
-        ctx.stroke();
-        ctx.fillStyle = '#151a19';
-        ctx.fillRect(gemCx - gemD * 0.92, -0.18, 0.42, 0.36);
-        ctx.fillRect(gemCx + gemD * 0.86, -0.18, 0.40, 0.36);
-        ctx.fillRect(gemCx - gemD * 0.34, -gemW * 1.02, 0.52, 0.36);
-        ctx.fillRect(gemCx - gemD * 0.34, gemW * 0.82, 0.52, 0.36);
-        if (plasmaDrill) drawPlasmaCrownTooth(headR);
-      } else if (tungstenDrill) {
-        ctx.fillStyle = '#111718';
-        ctx.fillRect(headR + 1.42, -0.72, 0.46, 1.44);
-        ctx.fillStyle = '#b9c1bf';
-        ctx.fillRect(headR + 0.34, -0.86, 0.74, 0.36);
-      } else if (carbideDrill) {
-        ctx.fillStyle = '#14241f';
-        ctx.beginPath();
-        ctx.moveTo(headR + 0.82, -0.72);
-        ctx.lineTo(headR + 1.84, -0.88);
-        ctx.lineTo(headR + 1.62, 0.62);
-        ctx.lineTo(headR + 0.72, 0.70);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#dcd2a6';
-        ctx.beginPath();
-        ctx.moveTo(headR + 1.02, -0.58);
-        ctx.lineTo(headR + 1.72, -0.70);
-        ctx.lineTo(headR + 1.48, 0.46);
-        ctx.lineTo(headR + 0.88, 0.56);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#91bfa9';
-        ctx.fillRect(headR + 1.14, -0.16, 0.52, 0.30);
-      }
-      ctx.restore();
-    }
-    if (plasmaDrill) {
-      drawPlasmaCrownHub(headR);
-    } else if (diamondDrill) {
-      ctx.fillStyle = '#b8aa72';
-      ctx.beginPath();
-      ctx.moveTo(0, -headR * 0.34);
-      ctx.lineTo(headR * 0.30, 0);
-      ctx.lineTo(0, headR * 0.34);
-      ctx.lineTo(-headR * 0.30, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#151a19';
-      ctx.lineWidth = 0.34;
-      ctx.stroke();
-      ctx.fillStyle = '#151a19';
-      for (var hubBolt = 0; hubBolt < 4; hubBolt++) {
-        ctx.save();
-        ctx.rotate(Math.PI * 0.25 + hubBolt * Math.PI * 0.5);
-        ctx.fillRect(headR * 0.42, -0.14, 0.34, 0.28);
-        ctx.restore();
-      }
-      ctx.fillStyle = '#ded2a3';
-      ctx.beginPath();
-      ctx.moveTo(0, -headR * 0.16);
-      ctx.lineTo(headR * 0.14, 0);
-      ctx.lineTo(0, headR * 0.16);
-      ctx.lineTo(-headR * 0.14, 0);
-      ctx.closePath();
-      ctx.fill();
-    } else {
-      ctx.fillStyle = tungstenDrill ? '#050809' : (carbideDrill ? '#111614' : '#0b0d0c');
-      ctx.beginPath();
-      ctx.arc(0, 0, tungstenDrill ? headR * 0.31 : headR * 0.43, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = tungstenDrill ? '#6f7978' : (carbideDrill ? '#c5984e' : '#747d73');
-      var boltCount = tungstenDrill ? 8 : 6;
-      for (var bolt = 0; bolt < boltCount; bolt++) {
-        var boltA = (bolt / boltCount) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.arc(Math.cos(boltA) * headR * 0.62, Math.sin(boltA) * headR * 0.62, 0.45, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.fillStyle = tungstenDrill ? '#9aa3a0' : (carbideDrill ? '#d8d4af' : '#b8bcb2');
-      ctx.beginPath();
-      ctx.arc(0, 0, headR * 0.18, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    if (rustyDrill) {
-      ctx.fillStyle = '#8a3d22';
-      ctx.fillRect(-headR * 0.64, headR * 0.10, 1.0, 0.9);
-      ctx.fillRect(headR * 0.28, -headR * 0.56, 0.9, 0.8);
-    }
-    ctx.restore();
-
-    // A glint on the near rim turns with the arm, not with the spinning
-    // teeth. Leave the luminous plasma crown in its own palette.
-    if (!plasmaDrill && rigLamp.power > 0 && !gameOver) {
+    // The lamp stays fixed to the cab. Its reflection crosses the hub
+    // independently of the teeth, with no pulsing or flashing highlights.
+    if (level < 6 && rigLamp.power > 0 && !gameOver) {
       var lx = rigLamp.x - pivotWorldX, ly = rigLamp.y - pivotWorldY;
       var ca = Math.cos(armAngle), sa = Math.sin(armAngle);
       var glint = Math.atan2(ly * ca - lx * sa, lx * ca + ly * sa - headX);
       ctx.globalAlpha *= rigLamp.power * 0.38;
       ctx.strokeStyle = '#ffe6b0';
-      ctx.lineWidth = 0.72;
+      ctx.lineWidth = 0.57;
       ctx.beginPath();
-      ctx.arc(headX, 0, headR - 0.3, glint - 0.78, glint + 0.78);
+      ctx.arc(headX, 0, radius * 0.46, glint - 0.78, glint + 0.78);
       ctx.stroke();
     }
     ctx.restore();

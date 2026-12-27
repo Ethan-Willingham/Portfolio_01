@@ -77,29 +77,8 @@
     bombLarge: 800,         // consumable — 3×3 blast, breaks barrier + clears terrain
     reserveFuel: 100,       // consumable — emergency fuel tank, auto-deploys at empty (max 4)
   };
-  var DRILL_TIER_NAMES = ['', 'Rusty Auger Drill', 'Workshop Auger Drill', 'Carbide Tooth Drill', 'Tungsten Jaw Drill', 'Diamond Bore Drill', 'Plasma Crown Drill', 'Void Helix Drill'];
-  var DRILL_TIER_SHORT_NAMES = ['', 'RUSTY DRILL', 'WORKSHOP DRILL', 'CARBIDE DRILL', 'TUNGSTEN DRILL', 'DIAMOND DRILL', 'PLASMA DRILL', 'VOID DRILL'];
-  function drillTierName(level) {
-    if (level < 1) level = 1;
-    if (level >= DRILL_TIER_NAMES.length) return 'Drill Mk ' + level;
-    return DRILL_TIER_NAMES[level];
-  }
-  function drillTierShortName(level) {
-    if (level < 1) level = 1;
-    if (level >= DRILL_TIER_SHORT_NAMES.length) return 'MK ' + level + ' DRILL';
-    return DRILL_TIER_SHORT_NAMES[level];
-  }
   function drillArtTier(level) {
-    // Tier 1 is rusty junk; tier 2 is the clean original miner-mounted
-    // rotary drill; tier 3 upgrades the teeth; tier 4 reinforces the head;
-    // tier 5 is the rugged Diamond Bore core saw; tier 6 is Plasma Crown.
-    // Higher levels reuse Plasma Crown until their own item-art passes land.
-    if (level <= 1) return 1;
-    if (level === 2) return 2;
-    if (level === 3) return 3;
-    if (level === 4) return 4;
-    if (level === 5) return 5;
-    return 6;
+    return Math.max(1, Math.min(7, level | 0));
   }
   var money = 0;
   var cargo = [];
@@ -1664,11 +1643,11 @@
      `reach` is the distance from the cab pivot to the cutter hub.
      `stroke` holds one cut and the glide through its broken face. */
   var drillAnim = {
-    angle: Math.PI * 0.45,         // current arm angle (radians); pi/2 = down
-    targetAngle: Math.PI * 0.45,
+    angle: Math.PI * 0.19,         // current arm angle (radians); pi/2 = down
+    targetAngle: Math.PI * 0.19,
     extension: 0,                  // 0..1 how far arm is extended
     targetExtension: 0,
-    stroke: null, reach: 7.6, omega: 0,
+    stroke: null, reach: 6.2, omega: 0, facing: 0, withdraw: 0,
     shift: 0, dip: 0, pitch: 0, alignX: 0,
     coneSpin: 0,                   // accumulated rotation of cutter head (radians)
   };

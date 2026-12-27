@@ -8,7 +8,7 @@ const source = file => readFileSync(new URL('../js/sluice/' + file + '.js', impo
 let contacts, impacts;
 const g = vm.createContext({
   world:[], drillBoresDirty:false, upgrades:{}, gameOver:false, gameWon:false, combatReduceMotion:false,
-  updateRigLamp(){}, makeCutFaults(s){ s.soil=s.soft; }, getLayerAt(){}, cacheLayerName(){},
+  tileAt:()=>null, solidAt:()=>false, updateRigLamp(){}, makeCutFaults(s){ s.soil=s.soft; }, getLayerAt(){}, cacheLayerName(){},
   materialPalette:()=>({mid:'#836',hi:'#fff',bot:'#000'}), mineShade:c=>c,
   throwCuttings(s,dt,hit) { contacts++; if (hit) impacts++; }
 });
@@ -24,7 +24,7 @@ for (const [file,name] of [['040-init-resize-resolution','terrainDepthHardness']
   assert.ok(start>=0,name);
   vm.runInContext(text.slice(start,text.indexOf('\n  }',start)+4),g);
 }
-for (const file of ['128-drill-imprints','208-drill-motion','210-player']) vm.runInContext(source(file),g);
+for (const file of ['019-drill-profiles','128-drill-imprints','208-drill-motion','210-player']) vm.runInContext(source(file),g);
 const axes = {r:[1,0],l:[-1,0],u:[0,-1],d:[0,1]};
 function cut(hz,level,dir,type,offset=0,cancel=false) {
   const dt=1/hz, r=type==='stone'?385:8, c=6, [dx,dy]=axes[dir];
@@ -61,7 +61,7 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
     }
     if (cancel && s.progress>.55) break;
     d.timer-=dt;
-    if (d.timer<=0) { tile.hp--; d.timer=hitTime; }
+    if (d.timer<=0) { tile.hp--; d.timer+=hitTime; }
   }
   assert.ok(contacts>0 && stroke.bite>.99,'even a short hit seats the bit');
   assert.equal(impacts,hp-tile.hp-(cancel?0:1),'each intermediate hit sheds grit once');
@@ -70,7 +70,7 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
   if (!cancel) {
     g.world[r][c]=null;
     rig.drillGlideDir=dir;
-    rig.drillGlideDur=rig.drillGlideT=.24;
+    rig.drillGlideDur=rig.drillGlideT=g.drillModel(level).travel;
     const loaded=a.reach;
     for (let n=0;n<Math.ceil(.03/dt);n++) g.updateDrillAnim(dt);
     if (!g.combatReduceMotion) assert.ok(a.reach>loaded,'unload during hit pause');
@@ -132,6 +132,12 @@ for (const type of ['dirt','stone','diamond']) {
   let b=val(row[c].bore);
   assert.equal(b.progress,.53/hp);
   assert.ok(g.validDrillBore(b));
+  assert.equal(b.faces.d.radius,g.drillToothRadius(1));
+  const legacy=val(b);
+  delete legacy.faces.d.radius;
+  assert.ok(g.validDrillBore(legacy),'pre-upgrade saved socket');
+  legacy.faces.d.radius=Infinity;
+  assert.equal(g.validDrillBore(legacy),false);
   g.drilling=null;
   for(let i=0;i<20;i++)g.updateDrillAnim(1/60);
   assert.deepEqual(val(row[c].bore),b,'tool withdrawal cannot alter the face');
@@ -157,6 +163,7 @@ for (const type of ['dirt','stone','diamond']) {
   side.timer=side.hitTime*.21;
   g.updateDrillAnim(1/60);
   assert.deepEqual(val(tile.bore.faces.d),b.faces.d,'side cut leaves the first opening unchanged');
+  assert.equal(tile.bore.faces.l.radius,g.drillToothRadius(7),'new side takes the new head width');
   assert.ok(Math.abs(tile.bore.faces.l.progress-.26/hp)<1e-8);
   if(hp>1) {
     tile.hp--;side.timer=side.hitTime*.81;
@@ -170,3 +177,29 @@ for (const type of ['dirt','stone','diamond']) {
   assert.equal(g.saveSerializeWorld().bores,undefined,'no orphan marks after break or blast');
 }
 console.log('Bores OK: copy-on-write, fractional hits, reseating, second face, upgraded drill, reload and removal.');
+
+// Bench numbers, folded clearance and the return path must agree on both
+// facings. The old shortest-angle turn swept an overhead drill through the cab.
+for (let level=1; level<=7; level++) {
+  const head=g.drillModel(level), prior=g.drillModel(level-1);
+  assert.equal(head.speed,g.DRILL_SPEED[level]);
+  if(level>1) assert.ok(head.travel<prior.travel && head.speed>prior.speed && head.radius>prior.radius);
+  assert.equal(head.fuel, level===7?.5:1);
+  for(const dir of [-1,1]) {
+    g.drilling=null;
+    g.upgrades.drillLevel=level;
+    const p=g.player={x:dir>0?10:0,y:6,renderX:dir>0?10:0,renderY:6,dir,vx:0,vy:0,onGround:true};
+    g.tileAt=(r,c)=>c===(dir>0?1:-1)?{type:'stone'}:null;
+    const a=g.drillAnim={...idle,angle:dir>0?-1.86:Math.PI+1.86,reach:16,extension:1,withdraw:.062};
+    let last=a.angle;
+    for(let n=0;n<120;n++){
+      g.updateDrillAnim(1/120);
+      assert.ok((a.angle-last)*dir>=-1e-8,'return past the nose');
+      last=a.angle;
+    }
+    const pivot=g.cabWorldPoint(17.8,15.2), radius=head.radius*.9;
+    const hubX=pivot.x+Math.cos(a.angle)*a.reach;
+    assert.ok((dir>0?32-hubX:hubX)>=radius && pivot.y+Math.sin(a.angle)*a.reach+radius<32,'clear floor and wall');
+  }
+}
+console.log('Progression OK: speed, fuel, width, overhead return and parked clearance across seven tiers.');

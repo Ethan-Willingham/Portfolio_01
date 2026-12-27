@@ -101,62 +101,51 @@ classic Motherload curve: the deep game floods cash, so the real time cost is th
 early bootstrap. No ore is dominated (each owns a band, deeper bands carry higher
 ceilings); none is unreachable (all within 0-400, reqDrill gates sit below where that
 drill is affordable). Endgame ores stay weighty by hp + rarity: unobtanium hp9 is
-~0.83 s/hit at max drill and only ~5 tiles exist in the whole world.
+~0.68 s of active cutting at tier 7, before travel.
 
 ---
 
-## 4. Drill model (descent speed)
+## 4. Drill upgrades
 
-`s/hit = DRILL_TIME(0.30) / DRILL_SPEED[L]`. A shaft tile is mostly dirt (hp1) /
-stone (hp2); model the average shaft tile at **hp ~1.5**.
+A valley hit costs `DRILL_TIME / DRILL_SPEED[level]` seconds and removes one
+HP. The bench reports the **cutting rate**. The carriage then covers one tile
+in the travel time below. Only hard material and the timber hatch have a
+break pause. Frame rounding, lining up at an edge and seating in an old
+socket can add time. The Moon uses its own base times and the same rate
+multipliers. Low gravity controls the movement between lunar cuts.
 
-| drill L | s/hit | s/shaft-tile | reqDrill ores unlocked |
-|---|---|---|---|
-| 1 | 0.300 | 0.45 | - |
-| 2 | 0.240 | 0.36 | - |
-| 3 | 0.194 | 0.29 | sulfur, uranium, tanzanite |
-| 4 | 0.158 | 0.24 | diamond, opal, peridot |
-| 5 | 0.130 | 0.20 | painite, platinum |
-| 6 | 0.109 | 0.16 | unobtanium |
-| 7 | 0.092 | 0.14 | (max speed) |
+| Tier and head | Price | Rate | Surface hit | Travel | Break pause | New ore access |
+|---|---:|---:|---:|---:|---:|---|
+| 1 Rusty Auger | Included | 1.00× | 245 ms | 240 ms | 30 ms | Starting ores |
+| 2 Workshop Auger | $85 | 1.25× | 196 ms | 220 ms | 28 ms | — |
+| 3 Carbide Tooth | $275 | 1.55× | 158 ms | 204 ms | 25 ms | Sulfur, uranium, tanzanite |
+| 4 Tungsten Jaw | $725 | 1.90× | 129 ms | 190 ms | 22 ms | Diamond, opal, peridot |
+| 5 Diamond Bore | $2,400 | 2.30× | 107 ms | 175 ms | 18 ms | Painite, platinum |
+| 6 Plasma Crown | $6,000 | 2.75× | 89 ms | 160 ms | 12 ms | Unobtanium |
+| 7 Void Helix | $15,000 | 3.25× | 75 ms | 145 ms | 0 ms | All prior ores, half drilling fuel |
 
-Every tier is a real ~20-25% speedup AND most unlock deeper ore. No dead levels.
+The heated coil and roof swivel are independent purchases that carry across
+head changes. The coil opens permafrost and methane ice. The swivel opens
+upward drilling. A wider bit affects the cut profile within a single tile.
+It leaves the yield, cargo rules and nearby cells alone. A stopped bore
+retains its position, depth, width and fractional work per face. Fitting
+another head leaves the mark untouched until the new teeth engage.
 
-**Depth hardness (v25.61):** the s/hit above is the SURFACE time. Dirt/stone
-(the worthless shaft filler, NOT ore) get tougher with depth so an under-tiered
-drill feels the descent instead of only hitting the hard `reqDrill` walls. The
-per-hit time is multiplied by `terrainDepthHardness(depth)` (040): 1.0 through the
-topsoil intro (0..`TERRAIN_HARD_START` = 40 m), then a linear ramp to
-`TERRAIN_HARD_MAX` (2.4x) at `TERRAIN_HARD_FULL` (380 m). So a level-1 drill in dirt
-goes 0.30 s/tile at the surface to 0.72 s/tile at the floor, while a max drill stays
-0.09 to 0.22. Ore hit times are untouched (the tuned hp curve above still holds).
-The three constants live in 010 and are live-tunable as `drill.TERRAIN_HARD_*` in
-the L panel (set `MAX` to 1 to disable). Note the fuel knock-on: `fuel/tile =
-2.3 * s/tile`, so deep filler also costs more fuel per tile for an under-tiered rig.
+Only dirt and stone use the depth multiplier. It stays at 1 through 40 m,
+rises linearly to 2.4 at 380 m and stays there. A dirt hit at 380 m takes
+588 ms on tier 1 and 181 ms on tier 7. See `010-constants` for rates and
+ore gates, `019-drill-profiles` for movement and fuel, and `020-state` for prices.
 
 ---
 
-## 5. Fuel model (depth per trip is the descent limiter)
+## 5. Fuel while drilling
 
-Falling burns 0 fuel; drilling burns `DRILL_FUEL(1.5) + FUEL_DRAIN(0.8) = 2.3/s`.
-So `fuel/tile = 2.3 * s/shaft-tile`. With a teleporter to exit (the standard
-deep-run tool, $400) you can spend ~85% of a tank digging:
-`tiles/trip = 0.85 * tankCap / (fuel/tile)`.
-
-| fuel L | tank | paired drill L | fuel/tile | new tiles dug per trip |
-|---|---|---|---|---|
-| 1 | 30 | 1 | 1.04 | ~25 |
-| 2 | 55 | 2 | 0.83 | ~56 |
-| 3 | 85 | 3 | 0.67 | ~108 |
-| 4 | 120 | 4 | 0.55 | ~187 |
-| 5 | 165 | 5 | 0.45 | ~312 |
-| 6 | 220 | 6 | 0.38 | ~496 |
-| 6 | 220 | 7 | 0.32 | ~590 |
-
-Each trip you fall down the EXISTING shaft for free (400 tiles is ~17 s at
-MAX_FALL 740 px/s) to the dig face, then dig the increment above. So reaching 400
-is naturally multi-trip early (deep, fuel-limited) and collapses to ~2 trips once
-fuel/drill are high. This is the "go a little deeper each run" rhythm.
+During an active valley cut the base and tool rates are 0.37 and 0.92 fuel
+units per second. Together they cost 1.29 per second for tiers 1–6 and
+0.645 per second for the Void Helix. These are sustained rates. The final
+frame, travel, powered dives and flight have their own movement rules.
+Use the active cutting time above for estimates and budget separately for
+the return trip. Tank capacities are 55, 90, 135, 185, 245 and 330 units.
 
 ---
 
@@ -187,7 +176,7 @@ Costs from `shop.*` (`020-state.js`). `costs[L]` = price L -> L+1.
 
 | line | tiers | total to max | what each tier buys |
 |---|---|---|---|
-| drill | 1->7 | $24,770 | -20%/tier dig time + reqDrill unlocks |
+| drill | 1->7 | $24,485 | Faster cuts and travel, ore access, half drilling fuel at tier 7 |
 | fuel | 1->6 | $4,530 | +25 to +55 tank = deeper per trip |
 | cargo | 1->7 | $34,560 | +4 slots = more $/trip |
 | hull | 1->7 | $29,870 | +60 HP = magma + fall survival |
@@ -246,7 +235,7 @@ If playtest feel is off, change these (one at a time, re-measure):
    scales ALL ore density at once. Up = richer/faster, down = leaner/longer.
 4. **Upgrade pace**: `shop.drill` / `shop.fuel` / `shop.booster` arrays (020).
    Front-load cheaper to speed the early arc.
-5. **Depth-per-trip**: fuel caps `getMaxFuel` (040) and the `2.3/s` drill burn
+5. **Depth-per-trip**: fuel caps `getMaxFuel` (040) and the drilling rates in section 5
    (`DRILL_FUEL`+`FUEL_DRAIN`, 010). Bigger tanks = fewer trips.
 6. **Gate placement**: the permafrost/magma `minDepth` in `TOWN_LAYERS[0]` (015)
    set when Heated Drill / Heat Shield become mandatory.

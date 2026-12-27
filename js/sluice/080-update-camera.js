@@ -124,8 +124,8 @@
     }
 
     // ----- Drill bite-through glide (position-targeted) -----
-    // After a u/l/r tile-break we ease player.x/y by drillGlideDist over
-    // drillGlideDur seconds along an easeOutQuad curve. We don't touch
+    // On any tile break we ease player.x/y by drillGlideDist over
+    // drillGlideDur seconds along a smoothstep curve. We don't touch
     // vx/vy at all — gravity, friction, input, and collisions all keep
     // running normally underneath. Each frame we precompute the eased
     // target displacement and step toward it, but only if solidAt clears
@@ -215,7 +215,10 @@
     player.lastMoveD = moveD;
 
     var inputDir = moveR && !moveL ? 1 : (moveL && !moveR ? -1 : 0);
-    if (inputDir) player.dir = inputDir;
+    // A planted tool cannot swap shoulders when a second key is tapped.
+    var holdingCut = drilling && (drilling.dirVec === 'd' ? moveD : drilling.dirVec === 'u' ? moveU :
+      drilling.dirVec === 'l' ? moveL : moveR);
+    if (inputDir && !holdingCut && !(player.drillGlideT > 0)) player.dir = inputDir;
 
     // Pump pad: free refuel + auto-sell while standing on it
     if (playerOnPumpPad()) {
@@ -252,7 +255,8 @@
                          player.thrusting ||
                          horizontallyMoving;
     if (doingSomething) {
-      player.fuel -= FUEL_DRAIN * (nmzShear ? nmzShear.fuel : 1) * dt;
+      var fuelRate = holdingCut ? drillModel(upgrades.drillLevel).fuel : 1;
+      player.fuel -= FUEL_DRAIN * fuelRate * (nmzShear ? nmzShear.fuel : 1) * dt;
     }
     if (player.fuel <= 0) {
       player.fuel = 0;
@@ -300,26 +304,25 @@
 
     // ====== UPDATE: Drilling ======
     if (drilling) {
-      // Cancel mid-drill if the player releases the direction key.
-      // Partial damage to the tile persists so they can resume later.
-      var stillHolding = false;
-      if (drilling.dirVec === 'd') stillHolding = moveD;
-      else if (drilling.dirVec === 'u') stillHolding = moveU;
-      else if (drilling.dirVec === 'l') stillHolding = moveL;
-      else if (drilling.dirVec === 'r') stillHolding = moveR;
-      if (!stillHolding) {
+      // Only the current stroke owns the carriage. Letting go immediately
+      // releases the alignment assist, even if the block was barely touched.
+      if (!holdingCut || !getTileObj(drilling.r, drilling.c)) {
         drilling = null;
       } else {
+        seatDrillTracks(drilling, dt);
         // A returning bit must reach the old notch before the last sliver
         // can give way. The original per-hit clock runs once seated.
-        if (!drilling.reseating) drilling.timer -= dt;
+        // A fast head at the extreme rim can otherwise finish a whole
+        // stroke sideways across the cab before the tracks are lined up.
+        if (!drilling.reseating && !(drilling.wide && drilling.align < 0.55)) drilling.timer -= dt;
         // Anticipation squash: progresses 0 -> 0.12 over the drill duration.
         // Builds tension toward the break frame so the eye is primed for
         // the bigger squash spike that lands on tile-clear. Doesn't gate
         // damage (research: anticipation runs *during* the active phase).
         var drillProg = 1 - drilling.timer / drilling.hitTime;
         if (drillProg > 0) {
-          var antic = 0.05 + drillProg * 0.30;     // 0.05 -> 0.35 over the drill
+          var resistance = drilling.soft ? 0.32 : drillModel(upgrades.drillLevel).load;
+          var antic = (0.05 + drillProg * 0.30) * resistance;
           if (player.squash < antic) player.squash = antic;
         }
         // ----- Drill SFX: the grind follows the live dig -----
@@ -381,21 +384,11 @@
               var _bsfx = drillSfx();
               if (_bsfx) _bsfx.breakHit(tile.type);
 
-              // ----- Tile-break "punch-through" feel -----
-              // Three stacked effects on the break frame so the rig's bite
-              // through the tile reads with weight (research: SteamWorld
-              // Dig 2 + Hollow Knight + Drill Dozer):
-              //
-              // 1. Hit-pause — 33ms world freeze. Single biggest "weight"
-              //    perception trick in the toolbox. >50ms compounds into
-              //    perceived lag during chained drilling, so keep it tight.
-              // 2. Punch-through velocity pop — small kick in the drill
-              //    direction so the rig visibly snaps into the cleared
-              //    space instead of just standing there. Drill Dozer's
-              //    momentum carry-through is the model.
-              // 3. Squash spike — bigger than anticipation, sells the
-              //    impact moment.
-              hitPauseT = 0.03;             // brief beat — glide carries the rest
+              // Soft earth feeds continuously. A rock strike has a short
+              // dwell that diminishes with the drive, down to zero at tier 7.
+              var drive = drillModel(upgrades.drillLevel);
+              var loose = tile.type === 'dirt' && !(drillAnim.stroke && drillAnim.stroke.timber);
+              hitPauseT = loose ? 0 : drive.pause;
               // Hard alignment snap on the perpendicular axis. The soft
               // column/row-snap during DRILL_TIME doesn't always converge
               // (fast entry, partial-edge starts, etc.). Snapping at the
@@ -421,8 +414,7 @@
               // Bite-through glide (position-targeted) — applies to all four
               // directions. Position-targeted, so it can't compound with
               // gravity the way the old velocity-pop did.
-              player.drillGlideT = 0.24;
-              player.drillGlideDur = 0.24;
+              player.drillGlideT = player.drillGlideDur = drive.travel;
               player.drillGlideDir = drilling.dirVec;
               player.drillGlideDist = TILE;
               player.drillGlideTraveled = 0;
@@ -433,16 +425,18 @@
               if (drilling.dirVec === 'l') player.dir = -1;
               else if (drilling.dirVec === 'r') player.dir = 1;
               // Release squash — tactile cue for the moment of break.
-              player.squash = Math.max(player.squash, 0.25);
+              player.squash = Math.max(player.squash, drive.load * (loose ? 0.09 : 0.25));
             } else {
-              drilling.timer = drilling.hitTime;   // same tile — reuse its per-hit time
-              player.fuel -= DRILL_FUEL * dt;
+              // Keep the fraction of this frame past the hit. At low
+              // frame rates, rounding every single hit eats whole upgrades.
+              drilling.timer += drilling.hitTime;
+              player.fuel -= DRILL_FUEL * drillModel(upgrades.drillLevel).fuel * dt;
               return;
             }
           }
           drilling = null;
         } else {
-          player.fuel -= DRILL_FUEL * dt;
+          player.fuel -= DRILL_FUEL * drillModel(upgrades.drillLevel).fuel * dt;
           return;
         }
       }
@@ -560,26 +554,7 @@
     var _jelloGrip = (player.onGround && player.onJello) ? JELLO_GROUND_GRIP : 1.0;
     var acc = (player.onGround ? ACC_GROUND : flyTune.acc) * _jelloGrip;
 
-    // Gentle post-drill centering assist. It nudges the rig into a freshly
-    // opened downward shaft without injecting a big velocity spike.
-    if (player.slideTargetX != null) {
-      var dxTarget = player.slideTargetX - player.x;
-      player.slideAssistT = Math.max(0, (player.slideAssistT || 0) - dt);
-      if ((moveL && dxTarget > 0) || (moveR && dxTarget < 0) || Math.abs(dxTarget) < 0.35 || player.slideAssistT <= 0) {
-        player.slideTargetX = null;
-        player.slideAssistT = 0;
-        if (Math.abs(dxTarget) < 0.35) player.x += dxTarget;
-      } else {
-        var easeStep = Math.max(-220 * dt, Math.min(220 * dt, dxTarget * Math.min(1, dt * 20)));
-        if (!solidAt(player.x + easeStep, player.y, PLAYER_W, PLAYER_H)) {
-          player.x += easeStep;
-        } else {
-          player.slideTargetX = null;
-          player.slideAssistT = 0;
-        }
-        player.vx *= Math.pow(0.2, dt);
-      }
-    } else if (moveL !== moveR) {
+    if (moveL !== moveR) {
       // Both-held cancels out (treated as "no input") — cleaner than the
       // older "left wins" behavior and matches what most platformers do.
       var dirIn = moveR ? 1 : -1;
@@ -834,9 +809,9 @@
     // accumulates from input and respects the normal horizontal safety
     // limits, so the moment the glide ends the rig is already moving.
     var glideOwnsX = player.drillGlideT > 0 &&
-                     (player.drillGlideDir === 'l' || player.drillGlideDir === 'r');
+                     (player.drillGlideLockX != null || player.drillGlideDir === 'l' || player.drillGlideDir === 'r');
     if (glideOwnsX) {
-      // skip — glide handles player.x
+      if (player.drillGlideLockX != null) { player.x = player.drillGlideLockX; player.vx = 0; }
     } else {
     var nx = player.x + player.vx * dt;
     if (nx < 0) { nx = 0; player.vx = 0; }
@@ -911,9 +886,9 @@
 
     // Move Y
     var glideOwnsY = player.drillGlideT > 0 &&
-                     (player.drillGlideDir === 'u' || player.drillGlideDir === 'd');
+                     (player.drillGlideLockY != null || player.drillGlideDir === 'u' || player.drillGlideDir === 'd');
     if (glideOwnsY) {
-      // skip — glide handles player.y
+      if (player.drillGlideLockY != null) { player.y = player.drillGlideLockY; player.vy = 0; }
     } else {
     // Catch a narrow shaft while feathering the engine along the ceiling.
     // Steer a few pixels on a clear path. Never cross rock or widen the shaft.
@@ -1219,17 +1194,15 @@
           drilling = drillTarget(pr, pc, 'd', t_d);
           resetFlightBank();
           if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
-          // Ease the player into the target column over the drill animation
-          // so the AABB is fully within one column when the block breaks.
-          // Uses the same slideTargetX system but with a much faster ease
-          // (220 px/s cap, 20x lerp factor) so it finishes well before
-          // DRILL_TIME elapses — smooth but guaranteed.
-          var snapX = pc * TILE + (TILE - PLAYER_W) / 2;
-          if (Math.abs(snapX - player.x) <= TILE * 0.75 &&
-              !solidAt(snapX, player.y, PLAYER_W, PLAYER_H)) {
-            player.slideTargetX = snapX;
-            player.slideAssistT = DRILL_TIME * 2;
-          }
+        }
+      } else if (!moveU && !moveL && !moveR && !player.onJello && playerHasFootSupport(player.x, player.y)) {
+        // Down alone asks to enter an open shaft. A tread still on the
+        // edge can otherwise leave gravity waiting indefinitely.
+        var centerX = pc * TILE + (TILE - PLAYER_W) / 2;
+        var alignedX = player.x + (centerX - player.x) * (1 - Math.exp(-18 * dt));
+        if (!solidAt(alignedX, player.y, PLAYER_W, PLAYER_H) && !solidAt(centerX, player.y + 2, PLAYER_W, PLAYER_H)) {
+          player.x = alignedX;
+          player.vx = 0;
         }
       }
     }
@@ -1296,14 +1269,6 @@
         } else {
           drilling = drillTarget(pr4, pc4, 'u', t_u);
           resetFlightBank();
-          // Column-snap mirroring the downward-drill behavior so the rig
-          // sits cleanly under the target tile when drilling up.
-          var snapX_u = pc4 * TILE + (TILE - PLAYER_W) / 2;
-          if (Math.abs(snapX_u - player.x) <= TILE * 0.75 &&
-              !solidAt(snapX_u, player.y, PLAYER_W, PLAYER_H)) {
-            player.slideTargetX = snapX_u;
-            player.slideAssistT = DRILL_TIME * 2;
-          }
           if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
       }
@@ -1311,7 +1276,7 @@
     if (drillBlockMsgCool > 0) drillBlockMsgCool -= dt;
 
     // Direction
-    if (!inputDir) {
+    if (!inputDir && !drilling && !(player.drillGlideT > 0)) {
       if (player.vx > 10) player.dir = 1;
       if (player.vx < -10) player.dir = -1;
     }

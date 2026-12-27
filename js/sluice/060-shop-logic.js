@@ -10,7 +10,6 @@
     var cl = upgrades.cargoLevel;
     var pl = upgrades.pumpLevel || 0;
     var bl = upgrades.boosterLevel || 1;
-    var maxLvl = shop.drill.length - 1;     // shared length across the four numeric upgrades
 
     // Numeric helpers — fuel mirrors getMaxFuel(); hull and cargo stay linear.
     var fuelAt  = function (lv) {
@@ -31,32 +30,18 @@
       return m[lv];
     };
 
-    function deltaDesc(lv, label, fn) {
+    function deltaDesc(lv, label, fn, maxLvl) {
       if (lv >= maxLvl) return label + ': ' + fn(lv) + ' (max)';
       return label + ': ' + fn(lv) + ' → ' + fn(lv + 1) + '  (+' + (fn(lv + 1) - fn(lv)) + ')';
     }
 
-    // Drill: power level both speeds up mining AND unlocks tougher ores.
-    // Unlock thresholds (from ORES.reqDrill): Lv3 → uranium/tanzanite,
-    // Lv4 → diamond, Lv5 → painite, Lv6 → unobtanium. Lv1→2 is just speed.
-    var drillUnlocks = {
-      2: null,
-      3: 'uranium & tanzanite',
-      4: 'diamond',
-      5: 'painite',
-      6: 'unobtanium'
-    };
-    var drillDesc;
-    if (dl >= maxLvl) {
-      drillDesc = drillTierName(dl) + ' · Power ' + dl + ' (max) · breaks anything';
-    } else {
-      var unlock = drillUnlocks[dl + 1];
-      drillDesc = drillTierName(dl + 1) + ' · Power ' + dl + ' → ' + (dl + 1);
-      if (unlock) drillDesc += ' · unlocks ' + unlock;
-      else drillDesc += ' · faster mining';
-    }
+    // Numeric upgrades start at 1. Slot 0 is the starter, so six prices
+    // buy all seven cutters, including the helix.
+    var current = drillModel(dl), offered = drillModel(Math.min(dl + 1, shop.drill.length));
+    var drillDesc = offered.name + ' · ' + current.speed + '×' +
+      (dl < shop.drill.length ? ' → ' + offered.speed + '×' : ' (max)') + ' cut speed';
 
-    var fuelDesc = deltaDesc(fl, 'Capacity', fuelAt);
+    var fuelDesc = deltaDesc(fl, 'Capacity', fuelAt, shop.fuel.length);
     var boosterDesc = (bl >= shop.booster.length)
       ? 'Underground climb: ' + boosterAt(bl) + '% (max)'
       : 'Underground climb: ' + boosterAt(bl) + '% → ' + boosterAt(bl + 1) + '%';
@@ -75,17 +60,17 @@
     shopItems = [
       { key: 'drill',  title: 'Drill',         desc: drillDesc,                              level: dl, costs: shop.drill },
       { key: 'fuel',   title: 'Fuel Tank',     desc: fuelDesc,                               level: fl, costs: shop.fuel },
-      { key: 'hull',   title: 'Hull Plating',  desc: deltaDesc(hl, 'Hull',     hullAt),      level: hl, costs: shop.hull },
-      { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', cargoAt) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + (paydirtCapacity() + 200)), level: cl, costs: shop.cargo },
+      { key: 'hull',   title: 'Hull Plating',  desc: deltaDesc(hl, 'Hull',     hullAt, shop.hull.length),      level: hl, costs: shop.hull },
+      { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', cargoAt, shop.cargo.length) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + (paydirtCapacity() + 200)), level: cl, costs: shop.cargo },
       { key: 'booster',title: 'Booster',       desc: boosterDesc,                            level: bl, costs: shop.booster },
-      { key: 'heat',   title: 'Heated Drill',  desc: 'Required to break permafrost (200m+)', level: upgrades.heatLevel,   costs: shop.heat,   special: true },
+      { key: 'heat',   title: 'Heated Drill',  desc: 'Cuts permafrost from 200 m and methane ice', level: upgrades.heatLevel,   costs: shop.heat,   special: true },
       { key: 'shield', title: 'Heat Shield',   desc: upgrades.shieldLevel === 0
                                                        ? 'Mk 1: halves magma damage (270m+)'
                                                        : (upgrades.shieldLevel === 1
                                                           ? 'Mk 2: full magma immunity'
                                                           : 'Mk 2 · full magma immunity'),
                                                                                               level: upgrades.shieldLevel, costs: shop.shield, special: true },
-      { key: 'vert',   title: 'Vertical Drill',desc: 'Hold Up against a ceiling to drill upward', level: upgrades.vertLevel, costs: shop.vert, special: true },
+      { key: 'vert',   title: 'Roof Drill',desc: 'Hold Up against a ceiling to drill upward', level: upgrades.vertLevel, costs: shop.vert, special: true },
       { key: 'pump',   title: 'Oil Pump',      desc: pumpDesc,                                level: pl, costs: shop.pump, special: true },
       // Consumable with a hard cap (maxCount): emergency fuel tanks that
       // auto-deploy the instant the main tank runs dry. Cheap; hold up to 4.
@@ -168,9 +153,12 @@
     var label = item.title;
     if (item.key === 'heat') label = 'Heated Drill installed!';
     else if (item.key === 'shield') label = 'Heat Shield Mk ' + upgrades.shieldLevel + ' installed!';
-    else if (item.key === 'vert') label = 'Vertical Drill installed!';
+    else if (item.key === 'vert') label = 'Roof Drill installed!';
     else if (item.key === 'pump') label = 'Oil Pump Mk ' + upgrades.pumpLevel + ' installed!';
-    else if (item.key === 'drill') label = drillTierName(upgrades.drillLevel) + ' installed!';
+    else if (item.key === 'drill') {
+      label = drillModel(upgrades.drillLevel).name + ' fitted.';
+      saveNow('drill upgrade');
+    }
     else label = label + ' upgraded!';
     showMsg(label, false, SHOP_MSG);
   }
@@ -1207,7 +1195,7 @@
     }
     // Specific ore needs minimum drill level
     if (ore && ore.reqDrill && upgrades.drillLevel < ore.reqDrill) {
-      return 'Drill Lv ' + ore.reqDrill + ' required';
+      return 'Need ' + drillModel(ore.reqDrill).name + ' (tier ' + ore.reqDrill + ')';
     }
     // Cargo full: refuse to start a dig on a *valuable* tile so we don't
     // waste it. Dirt and stone still drill normally — they're rubble, not

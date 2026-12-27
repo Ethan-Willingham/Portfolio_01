@@ -160,7 +160,7 @@
       groundYBelowPlayer = function () { return player.renderY + PLAYER_H + (player.onGround ? 0 : 24); };
       rocketWake = []; rocketWash = []; rocketWashJets = [newWashJet(), newWashJet()]; rocketSparks = []; flightRings = [];
       shaderWarmWorld(ws, ox, oy);
-      for (var level = 1; level <= 6; level++) {
+      for (var level = 1; level <= 7; level++) {
         upgrades.drillLevel = level;
         upgrades.boosterLevel = level > 5 ? 5 : level;
         for (var pose = 0; pose < 6; pose++) {
@@ -777,7 +777,7 @@
         ukCatalogDraw(nsMetrics());
         ukCatalogReset();
       }
-      for (var level = 1; level <= 6; level++) {
+      for (var level = 1; level <= 7; level++) {
         ctx.globalAlpha = level % 2 ? 1 : 0.5;
         drawUpgradeIconBig('drill', 40 + level * 40, 60, 28, level);
         drawUpgradeIconBig('drill', 40 + level * 120, 180, 110, level);

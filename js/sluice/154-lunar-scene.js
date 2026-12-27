@@ -205,12 +205,16 @@
     try {
       player=p; drilling=m.dig; rocketIntensity=p.thrustSpool;
       var d=m.dig,tile=d && lunarCutTile(d),before=tile && tile.bore && tile.bore.progress;
+      playerFxTick();
       updateDrillAnim(dt,tile);
+      var cut=drillAnim.stroke;
+      if (d && cut && cut.drill===d && cut.bite>.8 && !d.reseating && !combatReduceMotion && Math.random()<dt*24) {
+        lunarChips(cut.x-cut.dy*cut.v,cut.y+cut.dx*cut.v,LUNAR_COLORS[d.k],1,43);
+      }
       if (tile && tile.bore) {
         if (tile.bore.progress!==before || m.bores[d.idx]!==tile.bore) m.dirty=true;
         m.bores[d.idx]=tile.bore;
       }
-      playerFxTick();
       lunarDrawBores(left,right,top,bottom);
       drawPlayer();
       if (m.intro) lunarCabGlint(m.entry);
@@ -379,7 +383,7 @@
     var old=player;
     try {
       player=p;
-      updateDrillAnim(dt);playerFxTick();
+      playerFxTick();updateDrillAnim(dt);
       drawRigBurn(p,clock,1-lunarEase((f-.27)/.24),false,1,46);
       if (plunge>0) {
         lunarGlow(p.x+11,p.y+23,48,'#f69138',.38*plunge);

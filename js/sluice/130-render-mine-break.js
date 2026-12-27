@@ -28,14 +28,19 @@
     var P = mineTier(tile), cx = c * TILE + TILE / 2, cy = r * TILE + TILE / 2;
     // The hit releases the last cuttings on the same tick as breakHit.
     // Blasts, slimes and other callers keep the general-purpose effect.
-    var cut = drillAnim.stroke;
+    var cut = drillAnim.stroke, cutChips = 0;
     if (cut && cut.drill === drilling && drilling.r === r && drilling.c === c && drilling.timer <= 0) {
       throwCuttings(cut, 0, true);
       if (cut.soil) return; // Loose earth peels back under the bit during travel.
+      // The plates already carry the material. Add only small debris.
+      cutChips = combatReduceMotion ? 2 : cut.level >= 5 ? 3 : 4;
+      P.grit = combatReduceMotion ? 0 : 2;
+      P.dust = combatReduceMotion ? 0 : 1;
       if (P.tier === 'rare') {
         // Keep the mineral readable as it separates under the work light.
         P.ring = 0;
-        P.flash = combatReduceMotion || (window.SluiceOptions && SluiceOptions.lowFlash) ? 0 : 0.21;
+        P.flash = combatReduceMotion || (window.SluiceOptions && SluiceOptions.lowFlash) ? 0 : 0.14;
+        P.sparks = P.flash ? 1 : 0;
         P.tint = cut.edge;
       }
     }
@@ -46,11 +51,11 @@
       var pal = materialPalette(kind, cacheLayerName(getLayerAt(r, c), kind));
       col = pal.mid; hi = pal.top; lo = pal.bot;
     }
-    var nChips = P.tier === 'rare' ? 11 : P.tier === 'soft' ? 7 : 9, i;
+    var nChips = cutChips || (P.tier === 'rare' ? 11 : P.tier === 'soft' ? 7 : 9), i;
     for (i = 0; i < nChips; i++) {
       var fx = cx + mineRand(-TILE * 0.34, TILE * 0.34), fy = cy + mineRand(-TILE * 0.34, TILE * 0.34);
       var ang = Math.atan2(fy - cy, fx - cx) + mineRand(-0.8, 0.8), sp = P.speed * mineRand(0.4, 1.35);
-      var cr = TILE * mineRand(0.045, 0.085), pn = 4 + ((Math.random() * 2) | 0), elong = mineRand(0.8, 1.35), outline = [];
+      var cr = TILE * mineRand(0.045, 0.085) * (cutChips ? 0.77 : 1), pn = 4 + ((Math.random() * 2) | 0), elong = mineRand(0.8, 1.35), outline = [];
       for (var a2 = 0; a2 < pn; a2++) { var oa = (a2 / pn) * 6.2832 + mineRand(-0.18, 0.18), rr = cr * mineRand(0.75, 1.0);
         outline.push([Math.cos(oa) * rr * elong, Math.sin(oa) * rr / Math.sqrt(elong)]); }
       mineChips.push({ x:fx, y:fy, outline:outline, r:cr, rest:false,

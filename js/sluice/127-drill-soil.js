@@ -4,12 +4,15 @@
   function drawSoilCut(s, f, moving) {
     var advance = moving ? player.drillGlideTraveled : 0;
     var open = moving ? mtnEase(0, 0.118, s.released) : 0;
-    var lip = advance + open * 3.2;
-    if (lip >= TILE + 4 || (moving && !s.texture)) return;
+    if (moving && (!s.texture || advance >= TILE)) return;
     var v = f.v + open * ((s.frontV == null ? f.v : s.frontV) - f.v);
-    var radius = 6.7 + 0.82 * f.progress + 5.7 * open;
-    var depth = (f.feed + 6.3) * f.bite;
-    var nose = moving ? Math.max(depth, s.frontU + 6.1) : depth;
+    var bit = f.radius || 6.3;
+    var radius = bit + 0.4 + 0.82 * f.progress + 5.7 * open;
+    var depth = (f.feed + bit) * f.bite;
+    var nose = moving ? Math.max(depth, s.frontU + bit * 0.97) : depth;
+    // The roof and floor pivots have different offsets. Keep a round cap
+    // on both until the bank fades, even when the piston retracts early.
+    var lip = moving ? Math.max(0, Math.min(advance + open * 3.2, nose - bit * 0.82)) : 0;
     // Trace around the circular end of the tool. Sample at equal angles
     // so the shoulders are just as round as the end, even on long cuts.
     var bank = new Path2D(), span = Math.max(0, nose - lip), cap = Math.min(span, radius);
@@ -38,14 +41,14 @@
       rim.lineTo(TILE + pad, 24); rim.lineTo(TILE + pad, -24); rim.closePath();
       ctx.save();
       ctx.clip(rim);
-      ctx.globalAlpha = 1 - mtnEase(25, 34, lip);
+      ctx.globalAlpha = 1 - mtnEase(21, 31.8, advance);
       ctx.drawImage(cutStamp, -pad, -16 - pad, TILE + 2 * pad, TILE + 2 * pad);
       ctx.restore();
     } else {
       rim.lineTo(-1, 24); rim.lineTo(-1, -24); rim.closePath();
       var recess = ctx.createLinearGradient(0, 0, depth, 0);
-      recess.addColorStop(0, s.moon ? '#151723' : '#30241b');
-      recess.addColorStop(0.72, s.moon ? '#10111b' : '#20170f');
+      recess.addColorStop(0, s.mouth);
+      recess.addColorStop(0.72, s.inside);
       recess.addColorStop(1, s.dark);
       ctx.fillStyle = recess;
       ctx.fill(rim);
@@ -53,7 +56,7 @@
       ctx.beginPath(); ctx.rect(0, v - radius, TILE, radius * 2); ctx.clip();
     }
     ctx.lineJoin = 'round';
-    ctx.globalAlpha = moving ? 1 - mtnEase(22, 32, lip) : f.bite;
+    ctx.globalAlpha = moving ? 1 - mtnEase(20, 31.8, advance) : f.bite;
     if (moving) {
       var margin = 1.7 + 1.6 * open;
       ctx.beginPath(); ctx.rect(0, v - radius - margin, TILE, radius * 2 + margin * 2); ctx.clip();

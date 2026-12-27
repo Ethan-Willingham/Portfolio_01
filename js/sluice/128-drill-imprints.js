@@ -11,6 +11,7 @@
     for (var i = 0; i < dirs.length; i++) {
       var dir = dirs[i], f = b.faces[dir];
       if (!/^[udlr]$/.test(dir) || !f || !Number.isFinite(f.v) || Math.abs(f.v) > 8 ||
+          (f.radius != null && (!Number.isFinite(f.radius) || f.radius < 5 || f.radius > 8)) ||
           !Number.isFinite(f.feed) || f.feed < -8 || f.feed > 24 ||
           !Number.isFinite(f.bite) || f.bite <= 0 || f.bite > 1 ||
           !Number.isFinite(f.progress) || f.progress <= 0 || f.progress > b.progress) return false;
@@ -23,7 +24,31 @@
     // Preserve only the fractional hit here. Whole hits are already in hp.
     // This also works if the player upgraded while away from the cut.
     var used = tile.bore ? Math.max(0, Math.min(1, tile.bore.progress * hp - (hp - tile.hp))) : 0;
-    return {r:r, c:c, dirVec:dir, hitTime:time, timer:time * (1 - used), reseating:!!tile.bore};
+    var d = {r:r, c:c, dirVec:dir, hitTime:time, timer:time * (1 - used),
+      soft:tile.type === 'dirt', reseating:!!tile.bore};
+    if (dir === 'd' || dir === 'u') {
+      var center = c * TILE + (TILE - PLAYER_W) / 2;
+      if (Math.abs(player.x - center) <= TILE / 2 && !solidAt(center, player.y, PLAYER_W, PLAYER_H)) {
+        d.fromX = player.x; d.toX = center; d.align = 0;
+        d.wide = Math.abs(d.fromX - center) > 5;
+      }
+    }
+    return d;
+  }
+
+  // Run during the hit itself. The rest of the movement loop is suspended
+  // while a direction is held, so post-movement assistance comes too late.
+  function seatDrillTracks(d, dt) {
+    player.bodyTiltRender = (player.bodyTiltRender || 0) * Math.exp(-20 * dt);
+    if (d.toX == null || d.align >= 1) return;
+    d.align = Math.min(1, d.align + dt / Math.min(0.14, Math.max(0.085, d.hitTime * 0.85)));
+    var x = d.fromX + (d.toX - d.fromX) * mtnEase(0, 1, d.align);
+    if (!solidAt(x, player.y, PLAYER_W, PLAYER_H)) {
+      player.x = player.renderX = x; player.vx = 0;
+    } else {
+      // A moving obstruction may have entered the intended track.
+      d.wide = false; d.align = 1; d.toX = null;
+    }
   }
 
   function recordDrillBore(s, tile, depth) {
@@ -47,6 +72,9 @@
     }
     // Backing the piston off between strokes cannot fill the hole back in.
     f.bite = Math.max(f.bite, s.bite);
+    // An upgrade changes only material the new wheel actually touches.
+    // An old save without a radius keeps its original contour until then.
+    f.radius = Math.max(f.radius || (f.progress ? (s.soil ? 6.3 : 6.4) : 0), s.radius);
     f.feed = Math.max(f.feed, s.feed);
     f.progress = Math.max(f.progress, depth);
     b.progress = Math.max(b.progress, s.progress);

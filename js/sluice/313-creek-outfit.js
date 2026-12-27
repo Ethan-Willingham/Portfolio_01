@@ -7,6 +7,7 @@
       return {id:id,icon:icon,name:name,detail:desc,level:lv,top:shop[id].length,price:cost,shells:0,stat:unit};
     }
     var items=[
+      component('drill','down','Drill','',''),
       {id:'pump',icon:'pump',name:['Hydrojet','Frost coil','Monsoon turbine','Monsoon turbine'][pump],
        detail:['Fire a continuous stream of anything in your tank. Hold the mouse button to sweep material, throw a visitor or build a waterfall. Includes a first fill.',
        'Freeze water as it leaves the nozzle. Make snowbanks underground, blast a tunnel full of powder, then scoop it back up.',
@@ -19,13 +20,12 @@
       {id:'recall',name:'Rescue winch',icon:'line',level:p3.recall,top:1,price:380,shells:1,
         detail:'Pull your rig back to the depot with every last piece of ore. The line also catches you when your tank runs dry underground.',
         stat:'U to return   /   20 s cooldown'},
-      component('drill','down','Auger','Cut into harder deposits and drill faster. The top tier bores through any mineral in the valley.', Math.round((DRILL_SPEED[upgrades.drillLevel]||1)*100)+'% speed   /   '+drillTierName(upgrades.drillLevel)),
       component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Tank upgrades include a refill.',maxFuel+' L in the current tank'),
       component('cargo','cargo','Cargo bay','Bring more ore home in a single expedition. Dirt travels in its own bin, separate from valuables.',maxCargo+' ore slots   /   '+paydirtCapacity()+' scoops'),
       component('booster','arrow','Lift engines','Shorter launches, harder braking, and stronger vertical thrust above and below ground.',Math.round(100*getBoosterThrustMult())+'% thrust'),
       component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. The surface yard has free repairs.',getMaxHull()+' hull strength'),
       component('vert','line','Roof drill','Hold thrust against rock to cut a new shaft upward. Useful if the way home is blocked.','Thrust into a ceiling'),
-      component('heat','sun','Thermal bit','Cut into the deep permafrost to open the path below the ice.','For frozen rock below 200 m'),
+      component('heat','sun','Heated drill','A heating coil fits your current head and stays on when you upgrade. It cuts through permafrost and methane ice.','Required from 200 to 270 m'),
       component('shield','prism','Heat shield','Reduce magma damage. The second shield makes the hull immune to molten rock.','For the volcanic layers')];
     return items;
   }
@@ -35,6 +35,8 @@
   function p3Buy() {
     var item=p3Parts().find(function(i){return i.id===p3Tab;});
     if(!item||!p3Town()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
+    // Inspecting a future head never authorises a different purchase.
+    if(p3Tab==='drill'&&p3DrillViewed!==item.level+1)return;
     money-=item.price;p3.shells-=item.shells;
     if(p3Tab==='pump'){
       p3.pump++;
@@ -52,6 +54,7 @@
     }
     sfxPlay('ui-confirm');saveNow('outfit');
     p3Message=item.name+' fitted. '+(p3Tab==='pump'?(p3.pump===2?'Chiller on. Aim and hold to spray snow.':'Aim and hold to spray. X stows the nozzle.'):'Ready to go.');
+    if(p3Tab==='drill')p3Message=drillModel(upgrades.drillLevel).name+' fitted.';
     p3Open('rig',true);
   }
   function p3Close() {
@@ -76,13 +79,82 @@
     }
     return '<svg class="hc-plate" viewBox="0 0 320 148" aria-hidden="true" fill="none" stroke="#172326" stroke-width="1.6"><path d="M12 74H308 M160 10V138" stroke="#415a5a" stroke-dasharray="4 4"/>'+spinner+art+'</svg>';
   }
-  function p3Bench(){
+  // The workbench is a catalogue, with a single installable head. Browsing
+  // never changes the fitted level, consumes money or moves the game clock.
+  var p3DrillViewed = 0;
+  function p3DrillBench(row,tier) {
+    var fitted=row.level, next=Math.min(row.top,fitted+1);
+    var selected=p3DrillViewed=tier>=1&&tier<=row.top?tier:next;
+    var current=drillModel(fitted), model=drillModel(selected);
+    var upgrade=selected===fitted+1, locked=selected>fitted+1;
+    function stage(level,title) {
+      var tool=drillModel(level);
+      return '<div><small>'+title+' · Tier '+level+'</small>'+
+        '<canvas data-assembly="'+level+'" width="440" height="244" aria-hidden="true"></canvas>'+
+        '<h3>'+tool.name+'</h3><span>'+tool.speed.toFixed(2)+'× cut speed</span></div>';
+    }
+    var rigs=stage(fitted,'Fitted');
+    if(selected!==fitted)rigs+=p3Icon('arrow')+stage(selected,locked?'Locked':upgrade?'Next':'Owned');
+    var rack='';
+    for(var t=1;t<=row.top;t++) {
+      var title='Tier '+t+' · '+drillModel(t).name+(t===fitted?' · Fitted':t<fitted?' · Owned':' · $'+shop.drill[t-1].toLocaleString('en-US'));
+      rack+='<button type="button" data-hc="drill-'+t+'" aria-pressed="'+(t===selected)+'" aria-label="'+title+'" title="'+title+'"'+
+        (t===fitted?' aria-current="true"':'')+'><canvas data-head="'+t+'" width="90" height="90" aria-hidden="true"></canvas><b>'+t+'</b></button>';
+    }
+    var price='$'+shop.drill[selected-1].toLocaleString('en-US');
+    var shortage=row.price-money, issue='';
+    var command='order', label='Install  ·  '+price, disabled=true;
+    if(upgrade){
+      if(!p3Town())issue='Return to town to install.';
+      else if(shortage>0)issue='$'+shortage.toLocaleString('en-US')+' more needed.';
+      else disabled=false;
+    }else if(locked)label='Requires tier '+(selected-1)+'  ·  '+price;
+    else if(fitted===row.top)label=selected===fitted?'Fully upgraded':'Already owned';
+    else {command='drill-'+next;label='View '+drillModel(next).name;disabled=false;}
+    var gain=Math.round((model.speed/current.speed-1)*100);
+    var extra=model.ores.length?'Unlocks '+model.ores.join(', '):
+      selected===row.top&&selected===fitted?'All ore tiers unlocked':
+      selected===1?'Starting drill':
+      selected===fitted?'Tier '+fitted+' of '+row.top:(gain>0?'+':'')+gain+'% cut speed';
+    return '<article class="hc-drill">'+
+      '<div class="hc-drill-stage">'+rigs+'</div>'+
+      '<div class="hc-drill-rack" role="group" aria-label="Preview drill tiers">'+rack+'</div>'+
+      '<div class="hc-drill-copy"><p>'+model.feature+'</p><strong>'+extra+'</strong></div>'+
+      '<div class="hc-drill-order"><button class="hc-buy" data-hc="'+command+'" '+(disabled?'disabled':'')+'>'+label+'</button>'+
+      '<p class="hc-status" role="status">'+[p3Message,issue].filter(Boolean).join(' ')+'</p></div></article>';
+  }
+
+  function p3DrawDrills() {
+    var bench=p3El.desk.querySelector('.hc-drill');
+    bench.querySelectorAll('[data-head]').forEach(function(el){
+      drawDrillHead(el.getContext('2d'),+el.dataset.head,45,45,41,-0.2);
+    });
+    var tools=bench.querySelectorAll('[data-assembly]');
+    var animate=!combatReduceMotion&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var start=performance.now();
+    // A short spin test on the bench. The same cutter and ram are on the rig.
+    function paint(now) {
+      if(!bench.isConnected)return;
+      var t=animate?Math.max(0,Math.min(1,(now-start)/1500)):0;
+      var turn=t*t*(3-2*t);
+      tools.forEach(function(el){
+        var g=el.getContext('2d'),level=+el.dataset.assembly;
+        g.clearRect(0,0,440,244);
+        drawShopDrill(g,level,220,122,406,turn*drillModel(level).spin*0.6-0.2);
+      });
+      if(animate&&t<1)requestAnimationFrame(paint);
+    }
+    paint(start);
+  }
+  function p3Bench(tier){
     var list=p3Parts(),row=list.find(function(r){return r.id===p3Tab;});
     var fitted=row.level===row.top,needed=Math.max(0,row.shells-p3.shells),cash=Math.max(0,row.price-money);
     var issue=fitted?'':!p3Town()?'Available in town.':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'Wash or sell another $'+cash.toLocaleString('en-US')+' of material.':'';
-    return '<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
+    var left='<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
       return '<button data-hc="part-'+r.id+'" aria-pressed="'+(r.id===p3Tab)+'">'+p3Icon(r.icon)+'<span>'+r.name+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+p3Price(r)+'</b></button>';
-    }).join('')+'</div><article>'+p3Specimen(row)+'<div class="over">'+(row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop')+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+row.name+'</h3><p>'+row.detail+'</p><div class="hc-stat">'+row.stat+'</div><button class="hc-buy" data-hc="order" '+(fitted||issue?'disabled':'')+'>'+(fitted?'Fully fitted':'Install  ·  '+p3Price(row))+'</button><p class="hc-status" role="status">'+(p3Message||issue)+'</p></article></div>';
+    }).join('')+'</div>';
+    if(row.id==='drill')return left+p3DrillBench(row,tier)+'</div>';
+    return left+'<article>'+p3Specimen(row)+'<div class="over">'+(row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop')+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+row.name+'</h3><p>'+row.detail+'</p><div class="hc-stat">'+row.stat+'</div><button class="hc-buy" data-hc="order" '+(fitted||issue?'disabled':'')+'>'+(fitted?'Fully fitted':'Install  ·  '+p3Price(row))+'</button><p class="hc-status" role="status">'+(p3Message||issue)+'</p></article></div>';
   }
   function p3FieldBook() {
     var h=hollowsNext();
@@ -103,7 +175,7 @@
       '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div></article></div>';
     return page;
   }
-  function p3Open(page,keep){
+  function p3Open(page,keep,tier){
     if(!p3UI || bathMode || !siphonAvailable() || sluiceStationOpen||bathFading)return;
     if(!keep)p3Message='';
     if(!p3Pane) {
@@ -120,12 +192,19 @@
       p3Btn('weather-clear','Clear','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-storm','Thunder','storm')+p3Btn('weather-snow','Snow','snow')+p3Btn('weather-squall','Squall','wind')+'</div>'+
       '<small>Wind  /  24-second gusts</small><div>'+p3Btn('wind-west','Blow west','west')+p3Btn('wind-auto','Natural','wind')+p3Btn('wind-east','Blow east','arrow')+'</div>'+
       '<small>Time of day</small><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div>'+
-      '<p>Hold Shift and aim the air hose to blow snow, smoke and water around your rig.</p></div>':p3Bench();
+      '<p>Hold Shift and aim the air hose to blow snow, smoke and water around your rig.</p></div>':p3Bench(tier);
     p3El.desk.innerHTML='<div class="hc-window '+page+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header><h2>'+title+'</h2><span>$'+money.toLocaleString('en-US')+'</span>'+p3Icon('shell')+p3.shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
       inner+'<footer>'+ (page==='book'?p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Outfit','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
       p3Btn('book','Journal','map','J')+(p3Town()?p3Btn('shop','Town shop','gear'):p3Btn('rescue','Get home','line')) )+'<span>'+(saveLastOk?GAME_VERSION:'Save failed')+'</span></footer></div>';
     var nc=p3El.desk.querySelector('.hc-list'); if(nc)nc.scrollTop=y;
-    p3El.desk.querySelector('[data-hc="close"]').focus({preventScroll:true});
+    var target=null;
+    if(page==='rig'&&p3Tab==='drill'){
+      p3DrawDrills();
+      var active=p3El.desk.querySelector('.hc-drill-rack [aria-pressed="true"]');
+      if(active.parentElement.scrollWidth>active.parentElement.clientWidth)active.scrollIntoView({block:'nearest',inline:'nearest'});
+      if(tier)target=active;
+    }
+    (target||p3El.desk.querySelector('[data-hc="close"]')).focus({preventScroll:true});
   }
   // A read-only playtest summary for smoke tests and bug reports.
   window.__creek={info:function(){

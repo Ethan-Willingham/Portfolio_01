@@ -1,6 +1,6 @@
   // Instrument rail and field book. Native hit targets keep the
   // canvas for driving, dragging a visitor or firing the nozzle.
-  var p3UI=null,p3El={},p3Tab='pump',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
+  var p3UI=null,p3El={},p3Tab='drill',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
   var p3Icons = {
     mark:'M2 4h5v4l9 7h6v4h-8L2 10z M4 14l8 6 M13 5h8l-3 4h-3z',
     shell:'M6 19Q-1 9 5 5Q12 -1 19 5Q25 10 17 19L18 21H6Z M11 18Q3 8 6 5 M13 18Q20 10 18 4 M12 18V3 M9 18L2 9 M15 18L22 9 M7 18H17',
@@ -121,6 +121,7 @@
     if(key.indexOf('wind-')===0){p4CallWind(key==='wind-west'?-1:key==='wind-east'?1:0);p3Close();}
     if(key.indexOf('weather-')===0){p3Front(key.slice(8));p3Close();}
     if(key.indexOf('part-')===0){p3Tab=key.slice(5);p3Open('rig');}
+    if(key.indexOf('drill-')===0 && p3Pane==='rig' && p3Tab==='drill')p3Open('rig',false,+key.slice(6));
     if(key==='order')p3Buy();
     p3LastHud=0;
   }

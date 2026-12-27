@@ -995,14 +995,11 @@
     // ---- Pump pad ----
     drawPumpPad();
     if (typeof drawValleyFront === 'function') drawValleyFront(worldLeft, worldRight, surfaceY);
+    // Sample the timber hatch and atlas ores, but keep luminous vein
+    // guides, the work light and fog out of the falling fragments.
+    if (cut && !cut.soil && !cut.released) sampleDrillFace(cut);
     if (typeof hollowsDraw === 'function') hollowsDraw();
-
-    // Include the timber hatch over the first dig. Keep actors, the
-    // work light and fog out of the texture on the falling fragments.
-    if (cut && !cut.soil) {
-      if (cut.released) drawCutPlates(cut);
-      else sampleDrillFace(cut);
-    }
+    if (cut && !cut.soil && cut.released) drawCutPlates(cut);
 
     // Include the hatch and atlas ores, but keep imprints out of the
     // untouched face sample. Both active and parked cuts use this pass.
@@ -1012,7 +1009,6 @@
 
     // Illuminate the terrain behind the tracks, gel and exhaust. Prepare
     // the same beam for the separate liquid layer before its draw call.
-    if (!deathSceneCapture) playerFxTick();
     drawRigLamp();
 
     // ---- No Man's Zone caution banners (wind-blown blade flags at zone mouths) ----

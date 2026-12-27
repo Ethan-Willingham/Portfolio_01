@@ -14,7 +14,7 @@
       for (var g = 0; g <= 16; g++) s.grain.push(2 * sample() - 1);
       return;
     }
-    var v = s.v, u = s.dx ? 10 : 7;
+    var v = s.v, u = s.dx ? 7 : 4;
     var ends = [[0, v], [10 + 9 * sample(), -16], [32, -12 + 11 * sample()],
       [32, 2 + 10 * sample()], [13 + 9 * sample(), 16]];
     var corners = [[0, -16], [32, -16], null, [32, 16], [0, 16]];
@@ -103,8 +103,26 @@
       // contour is curved and may recede beyond the literal tile boundary.
       var pad = 4, side = (TILE + pad * 2) * chunk.scale;
       g.drawImage(chunk.canvas, (u - pad) * chunk.scale, (v - pad) * chunk.scale, side, side, -48, -48, 96, 96);
-    } else g.drawImage(canvas, x, y, TILE * m.a, TILE * m.d, -48, -48, 96, 96);
+    } else {
+      g.clearRect(-48, -48, 96, 96);
+      g.drawImage(canvas, x, y, TILE * m.a, TILE * m.d, -48, -48, 96, 96);
+    }
     s.texture = true;
+  }
+
+  // The bevel and the missing centre of every freed plate share one path.
+  function drillSocket(f, outside) {
+    var reach = f.feed + (f.radius || 6.4), scale = (f.radius || 6.4) / 6.4;
+    var path = new Path2D();
+    if (outside) path.rect(-4, -24, 44, 48);
+    function edge(u, v) { path.lineTo(u, f.v + v * scale); }
+    path.moveTo(-1, f.v - 7.3 * scale);
+    edge(reach * 0.38, -6.5); edge(reach * 0.60, -7.45);
+    edge(reach - 1.6, -5.7); edge(reach + 0.9, -3.3);
+    edge(reach + 0.45, -1.8); edge(reach + 1.35, 0.8);
+    edge(reach - 0.7, 4.6); edge(reach * 0.72, 5.2);
+    edge(reach * 0.51, 7.35); edge(reach * 0.16, 6.8); edge(-1, 8.1);
+    return path;
   }
 
   function drawCutPlates(s) {
@@ -112,6 +130,7 @@
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     ctx.lineJoin = 'round';
+    if (!s.remnant) s.remnant = drillSocket(s.mark || s, true);
     for (var i = 0; i < s.plates.length; i++) {
       var p = s.plates[i], t = s.released / p.life;
       if (t >= 1) continue;
@@ -125,6 +144,7 @@
       ctx.rotate(p.spin * t * t);
       ctx.scale(shrink, shrink * (1 - 0.48 * t));
       ctx.translate(-p.u, -p.v);
+      ctx.clip(s.remnant, 'evenodd');
       ctx.globalAlpha = 1 - fade;
       ctx.fillStyle = s.dark;
       ctx.save(); ctx.translate(s.dy * 2, s.dx * 2); ctx.fill(p.path); ctx.restore();
@@ -175,7 +195,7 @@
       drawSoilCut(s, f, false);
       return;
     }
-    var p = f.progress, v = f.v, reach = f.feed + 6.4;
+    var p = f.progress, v = f.v, reach = f.feed + (f.radius || 6.4);
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     ctx.beginPath(); ctx.rect(0, -16, TILE, TILE); ctx.clip();
@@ -188,23 +208,17 @@
     }
     // Scalloped socket. A dark recess and a freshly chipped bevel put the
     // wheel between the two lips of the hole, even on black coal.
-    ctx.translate(0, v);
+    var socket = drillSocket(f, false);
     ctx.globalAlpha = f.bite;
-    ctx.beginPath();
-    ctx.moveTo(-1, -7.3);
-    ctx.lineTo(reach * 0.38, -6.5); ctx.lineTo(reach * 0.60, -7.45);
-    ctx.lineTo(reach - 1.6, -5.7); ctx.lineTo(reach + 0.9, -3.3);
-    ctx.lineTo(reach + 0.45, -1.8); ctx.lineTo(reach + 1.35, 0.8);
-    ctx.lineTo(reach - 0.7, 4.6); ctx.lineTo(reach * 0.72, 5.2);
-    ctx.lineTo(reach * 0.51, 7.35); ctx.lineTo(reach * 0.16, 6.8); ctx.lineTo(-1, 8.1);
-    // No glint or paint from the removed material should show through.
     var cavity = ctx.createLinearGradient(0, 0, reach, 0);
-    cavity.addColorStop(0, s.moon ? '#171a28' : '#30241b');
-    cavity.addColorStop(0.84, s.moon ? '#0b0d17' : '#170f0c');
+    cavity.addColorStop(0, s.mouth);
+    cavity.addColorStop(0.84, s.inside);
     cavity.addColorStop(1, s.dark);
-    ctx.fillStyle = cavity; ctx.fill();
-    ctx.strokeStyle = s.dark; ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.fillStyle = cavity; ctx.fill(socket);
+    ctx.strokeStyle = s.dark; ctx.lineWidth = 1.8; ctx.stroke(socket);
     ctx.globalAlpha *= 0.63;
+    ctx.translate(0, v);
+    ctx.scale(1, (f.radius || 6.4) / 6.4);
     ctx.strokeStyle = s.edge; ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.moveTo(reach * 0.38, -7.3); ctx.lineTo(reach * 0.6, -8.15);
@@ -218,25 +232,36 @@
   // Near-side contact. The two broken slivers ride over the tooth tips,
   // leaving the hub visible. Heat is confined to the cutting quadrant.
   function drawToothContact(s) {
-    if (s.released >= 0.08 || s.bite <= 0 || !s.progress) return;
+    if (s.released >= 0.065 || s.bite <= 0 || !s.progress || s.drill.reseating) return;
     var a = drillAnim, spin = a.coneSpin;
-    var cold = drillArtTier(upgrades.drillLevel) >= 6;
+    var cold = s.level >= 5, arc = s.level >= 6;
     var heat = s.hard && !combatReduceMotion && player.waterFrac < 0.35 &&
       !(window.SluiceOptions && SluiceOptions.lowFlash);
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
-    ctx.translate(s.feed + 3 * mtnEase(0, 0.06, s.released), s.v);
+    ctx.translate(s.released ? s.frontU : s.feed, s.released ? s.frontV : s.v);
+    ctx.scale(s.radius / 6.4, s.radius / 6.4);
     if (heat) {
-      var glint = 0.5 + 0.5 * Math.cos(spin * 4);
+      var glint = 0.5 + 0.5 * Math.cos(spin * (arc ? 2 : 3));
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = s.bite * (0.47 + 0.24 * glint) * (1 - s.released / 0.08);
+      ctx.globalAlpha = s.bite * (0.29 + 0.15 * glint) * (1 - s.released / 0.065);
       var glow = ctx.createRadialGradient(5, 1, 0, 5, 1, 9);
-      glow.addColorStop(0, cold ? '#5eceff' : '#ffa137');
+      glow.addColorStop(0, cold ? s.model.color : '#ffa137');
       glow.addColorStop(1, cold ? 'rgba(42,105,255,0)' : 'rgba(245,78,12,0)');
       ctx.fillStyle = glow; ctx.fillRect(-4, -8, 18, 18);
       ctx.strokeStyle = cold ? '#cffcff' : '#ffe5a0';
-      ctx.lineWidth = 1.05;
+      ctx.lineWidth = arc ? 1.1 : 0.87;
       ctx.beginPath(); ctx.arc(0, 0, 6.25, -0.64 + glint * 0.56, 0.28 + glint * 0.64); ctx.stroke();
+      if (arc) {
+        // The plasma edge leads its reflection. The helix carries a
+        // second, finer streak in the opposite direction.
+        ctx.strokeStyle = s.model.color;
+        ctx.lineWidth = 0.68;
+        ctx.beginPath(); ctx.arc(0, 0, 7.24, -1.2 + glint * 0.6, 0.2 + glint); ctx.stroke();
+        if (s.level === 7) {
+          ctx.beginPath(); ctx.arc(0, 0, 5.45, -0.2 - glint, 1.14 - glint * 0.43); ctx.stroke();
+        }
+      }
       ctx.globalCompositeOperation = 'source-over';
     }
     if (s.released) { ctx.restore(); return; }
@@ -273,13 +298,13 @@
     var quiet = combatReduceMotion || (window.SluiceOptions && SluiceOptions.lowFlash);
     var wet = player.waterFrac > 0.35;
     s.nextChip = Math.min(0, s.nextChip) + (s.soft ? 0.043 : 0.057) * (combatReduceMotion ? 2 : 1);
-    var count = strike ? (s.soil ? 4 : 5) : 2;
+    var count = combatReduceMotion ? 1 : strike ? (s.soil || s.level >= 5 ? 3 : 4) : 2;
     var dustSide = (s.serial >> 1) & 1;
     for (var i = 0; i < count; i++) {
       var id = s.serial++, a = tileHash01(s.drill.r, s.drill.c, 1280 + id);
       var b = tileHash01(s.drill.r, s.drill.c, 9821 + id);
       var side = (id & 1) ? 1 : -1;
-      var v = s.v + side * (4 + 1.8 * a);
+      var v = (s.released ? s.frontV : s.v) + side * (s.radius - 2.4 + 1.8 * a);
       var x = s.x - s.dy * v - s.dx * 1.5, y = s.y + s.dx * v - s.dy * 1.5;
       var hot = s.hard && !quiet && !wet && (id % 3 === 0 || strike && i === 1);
       var across = side * (47 + 76 * a) * (hot ? 1.48 : 1);
@@ -296,9 +321,9 @@
       mineGrit.push({x:x, y:y, vx:vx, vy:vy, size:hot ? 0.85 : 1 + 1.25 * b,
         t:0, maxT:hot ? 0.10 + a * 0.07 : 0.15 + b * 0.13,
         soil:s.soil ? s : null, shape:a,
-        color:a < 0.3 ? s.mid : s.edge, hot:hot, cold:drillArtTier(upgrades.drillLevel) >= 6,
+        color:a < 0.3 ? s.mid : s.edge, hot:hot, cold:s.level >= 5 ? s.model.color : null,
         cutting:true, timber:s.timber, stuck:false});
-      if (i === dustSide && !wet) {
+      if (i === dustSide && !wet && !combatReduceMotion && (s.level < 6 || s.soil || strike)) {
         mineDust.push({x:x, y:y, vx:vx * 0.43, vy:vy * 0.42 - 6, t:0, delay:0,
           r:3.6, r1:s.soft ? 13 : 9, maxT:s.soft ? 0.32 : 0.21, color:s.edge, cutting:true});
       }
@@ -314,7 +339,7 @@
       drawSoilClod(p, size * (0.65 + 0.58 * p.shape));
     } else if (p.hot && !p.stuck) {
       var len = Math.min(8, Math.hypot(p.vx, p.vy) * 0.046) * (1 - life);
-      ctx.fillStyle = p.cold ? '#7deaff' : '#ff9e37';
+      ctx.fillStyle = p.cold || '#ff9e37';
       ctx.beginPath(); ctx.moveTo(-len, 0); ctx.lineTo(0, -0.65);
       ctx.lineTo(size, 0); ctx.lineTo(0, 0.65); ctx.fill();
       ctx.fillStyle = p.cold ? '#effffe' : '#fff2b8';
