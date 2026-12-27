@@ -241,6 +241,7 @@
     wireSlider('gm-sfxvol', 'sfxvol', 1, false);
     wireSlider('gm-shake', 'shake', 1, false);
     wireSegment('gfx', isMobile ? 'balanced' : 'extreme', [['gm-gfx-perf', 'performance'], ['gm-gfx-bal', 'balanced'], ['gm-gfx-ext', 'extreme']]);
+    wireSegment('finds', 'panel', [['gm-finds-panel', 'panel'], ['gm-finds-rig', 'rig'], ['gm-finds-off', 'off']]);
     wireSegment('dmgflash', '1', [['gm-dmgflash-off', '0'], ['gm-dmgflash-on', '1']]);
     wireSegment('lowflash', '0', [['gm-lowflash-off', '0'], ['gm-lowflash-on', '1']]);
     wireSegment('banya', ENABLE_BATH ? '1' : '0', [['gm-banya-off', '0'], ['gm-banya-on', '1']]);

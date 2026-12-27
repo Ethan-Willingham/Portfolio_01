@@ -32,7 +32,7 @@
   function lunarMake() {
     var size=LUNAR_COLS*LUNAR_FLOOR;
     var m={rock:new Uint8Array(size), cuts:new Uint8Array(size/8), bores:Object.create(null), top:[],
-      samples:[0,0,0,0,0,0], crew:[], t:0, dust:[], pickups:[], trips:0, total:0};
+      samples:[0,0,0,0,0,0], crew:[], t:0, dust:[], pickup:null, trips:0, total:0};
     // A round trip crosses the same meridian. Cuts on either side connect.
     var craters=[[0,16,6],[26,8,3],[55,17,6],[78,6,2],[115,9,5],[138,8,3],[161,14,5]];
     var c,r,i,d,k;
@@ -196,7 +196,7 @@
       vx:0,vy:0,thrustSpool:0,divePower:0,bodyTiltRender:0,onGround:false,fuel:1,fx:{landN:0}};
     m.camX=x+PLAYER_W/2; m.camY=y+PLAYER_H; m.dig=null;
     m.intro=pos?0:LUNAR_LAND_TIME; m.depart=0; m.t=0; m.sinceSave=0; m.dirty=false;
-    m.dust=[]; m.pickups=[]; m.hidden=false; m.thrustLock=!pos;
+    m.dust=[]; m.pickup=null; m.hidden=false; m.thrustLock=!pos;
     m.friends=[]; m.cheer=0; m.sounding=false; m.notice=''; m.noticeTime=0;
     if (!pos) m.trips++;
     lunarActive=true;

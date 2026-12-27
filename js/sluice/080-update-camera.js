@@ -219,7 +219,7 @@
 
     // Pump pad: free refuel + auto-sell while standing on it
     if (playerOnPumpPad()) {
-      if (miningRows.length && (paydirtUsed() || cargo.length)) miningReset();
+      if ((miningFind || miningWarning) && (paydirtUsed() || cargo.length)) miningReset();
       paydirtDeposit();
       if (!sellReveal && (cargo.length > 0 || oilGallons > 0)) sellCargo(true);
       var maxF = getMaxFuel();

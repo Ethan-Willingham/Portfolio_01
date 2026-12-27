@@ -29,7 +29,8 @@
         pod.name+' is free!  '+m.crew.length+' of 3 pilots aboard.');
       sfxPlay('ui-confirm');
     } else if (d.k>=3) {
-      m.pickups.push({x:x,y:y,t:0,k:d.k});
+      var repeat=m.pickup && m.pickup.k===d.k;
+      m.pickup={k:d.k, count:repeat?m.pickup.count+1:1, left:1.65};
       sfxPlay('ore-pickup',{gain:.5,pitch:.9+.08*(d.k-3)});
     }
     m.dirty=true;
@@ -212,10 +213,7 @@
       b.life-=dt; b.vy+=127*dt; b.x+=b.vx*dt; b.y+=b.vy*dt;
       if (b.life<=0 || (b.vy>0 && lunarAt(Math.floor(b.x/TILE),Math.floor(b.y/TILE)))) m.dust.splice(i,1);
     }
-    for (i=m.pickups.length-1;i>=0;i--) {
-      m.pickups[i].t+=dt;
-      if (m.pickups[i].t>1.25) m.pickups.splice(i,1);
-    }
+    if (m.pickup && (m.pickup.left-=dt)<=0) m.pickup=null;
     for (i=0;i<m.crew.length;i++) {
       var friend=m.friends[i];
       if (!friend) friend=m.friends[i]={x:p.x+11,y:p.y};

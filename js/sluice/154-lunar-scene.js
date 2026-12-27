@@ -220,14 +220,6 @@
       var friend=m.friends[i];
       lunarPilot(friend.x,friend.y,m.crew[i].kind,m.t,.85,p.dir);
     }
-    for (i=0;i<m.pickups.length;i++) {
-      var item=m.pickups[i];
-      ctx.save(); ctx.globalAlpha=Math.min(1,(1.25-item.t)*3);
-      ctx.font='bold 8px '+UI_FONT; ctx.textAlign='center'; ctx.lineWidth=2;
-      var text='+1 '+LUNAR_ORES[item.k], ty=item.y-18-item.t*38;
-      ctx.strokeStyle='#101322'; ctx.strokeText(text,item.x,ty);
-      ctx.fillStyle=LUNAR_COLORS[item.k]; ctx.fillText(text,item.x,ty); ctx.restore();
-    }
   }
 
   function lunarBearing() {
@@ -255,7 +247,7 @@
     ctx.fillStyle=color; ctx.font='bold '+size+'px '+UI_FONT;
     ctx.textBaseline='middle'; ctx.textAlign=align||'left'; ctx.fillText(s,x,y);
   }
-  function lunarDisplay() {
+  function lunarDisplay(left,top,scale) {
     var m=lunar,p=m.rig,w=viewW,h=viewH,narrow=w<780,tiny=w<550;
     var gold='#ffd284',ivory='#fff7dc',steel='#a9c3d5';
     var c=lunarCol(Math.floor((p.x+11)/TILE)),below=Math.round((p.y+PLAYER_H)/TILE-m.top[c]);
@@ -272,6 +264,21 @@
       var sep=tiny?' · ':'   ·   ';
       lunarText((below<0?-below+' m up':below+' m deep')+sep+'1/6 g'+sep+m.crew.length+'/3 pilots',78,43,tiny?9:11,steel);
 
+      // Use the sample counter itself unless the player opted into a
+      // single label above the cab. The old 8px world text scaled with zoom.
+      var mode=window.SluiceOptions && window.SluiceOptions.finds, found=mode==='off'?null:m.pickup;
+      if (found && mode==='rig') {
+        var fx=(p.x+PLAYER_W/2-left)*scale,fy=(p.y-top)*scale-30;
+        if (fy>72 && fy<h-132 && (!isMobile || fx+64<DPAD_CX-DPAD_SIZE*.9)) {
+          var text='+'+found.count+' '+LUNAR_ORES[found.k];
+          ctx.save();
+          ctx.globalAlpha=Math.min(1,found.left*5);
+          ctx.font='bold 14px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle';
+          ctx.lineWidth=3; ctx.strokeStyle='#101322'; ctx.strokeText(text,fx,fy);
+          ctx.fillStyle='#fff5d7'; ctx.fillText(text,fx,fy); ctx.restore();
+          found=null;
+        }
+      }
       // Samples and the receiver are kept out of the valley inventory.
       var strip=ctx.createLinearGradient(0,h-66,0,h);
       strip.addColorStop(0,'#293846'); strip.addColorStop(.09,'#1a2733'); strip.addColorStop(1,'#0c141e');
@@ -284,7 +291,8 @@
         ctx.imageSmoothingEnabled=false;
         drawLunarSample(k,x,h-33-s/2,s);
         if (span>=95) {
-          lunarText(LUNAR_ORES[k].toUpperCase(),x+39,h-42,span>115?11:9,steel);
+          if (found && k===found.k && span>=133) lunarText('+'+found.count+' '+LUNAR_ORES[k],x+39,h-42,12,ivory);
+          else lunarText(LUNAR_ORES[k].toUpperCase(),x+39,h-42,span>115?11:9,steel);
           lunarText(String(m.samples[k]),x+39,h-23,16,LUNAR_COLORS[k]);
           // Five small bulbs, wired to the sky projector on the lander.
           if (span>107) for (var bulb=0;bulb<5;bulb++) {
@@ -292,6 +300,10 @@
             ctx.fillRect(x+71+bulb*6,h-25,4,5);
           }
         } else lunarText(String(m.samples[k]),x+26,h-32,12,LUNAR_COLORS[k]);
+        if (found && k===found.k) {
+          if (span<133) lunarText('+'+found.count,x+s/2,h-56,12,ivory,'center');
+          ctx.fillStyle=LUNAR_COLORS[k]; ctx.fillRect(x,h-5,span-8,2);
+        }
       }
       var x0=span*3+26;
       if (!tiny) {
@@ -411,7 +423,7 @@
       else if (!m.intro) {
         ctx.save();
         if (e) ctx.globalAlpha=lunarEase((e.elapsed-LUNAR_LAND_TIME)/.35);
-        lunarDisplay();
+        lunarDisplay(left,top,scale);
         ctx.restore();
       }
     } finally { ctx.restore(); ctx=old; }

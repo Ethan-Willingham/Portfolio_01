@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.5.0';
+  var GAME_VERSION = 'v29.5.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -8216,6 +8216,7 @@
   //   SluiceOptions.shakeScale   0..1 multiplier for the combat screenshake
   //                              (085-combat.js combatShakeOffset; NOT yet
   //                              consumed there, wire it in a follow-up)
+  //   SluiceOptions.finds        mining readout on the panel, by the rig or off
   //   SluiceOptions.damageFlash  red-screen hull-damage flash on/off
   //                              (140-render-maindraw.js damageFlashT draw;
   //                              NOT yet consumed there)
@@ -8245,7 +8246,7 @@
     // effect detail. Extreme remains the fresh desktop profile's default.
     var OPT_GFX_PRESET = { performance: 'low', balanced: 'high', extreme: 'extreme' };
 
-    var OPT_KEYS = ['sfxvol', 'musicvol', 'gfx', 'shake', 'dmgflash', 'lowflash', 'ponds', 'heavysmoke', 'rain'];
+    var OPT_KEYS = ['sfxvol', 'musicvol', 'gfx', 'shake', 'dmgflash', 'lowflash', 'ponds', 'heavysmoke', 'rain', 'finds'];
 
     // Non-graphics levers can wait for the later gm facade. Boot graphics are
     // resolved synchronously in 380, before world and GPU warmup begin.
@@ -8273,6 +8274,7 @@
     var opts = {
       // Live fields for the systems with no gm lever today (see banner).
       shakeScale: 1,
+      finds: 'panel',
       damageFlash: true,
       lowFlash: false,
       pondStyle: 'regular',
@@ -8311,6 +8313,8 @@
       } else if (key === 'shake') {
         var s = optClamp01(val);
         if (s !== null) opts.shakeScale = s;
+      } else if (key === 'finds') {
+        if (val === 'panel' || val === 'rig' || val === 'off') opts.finds = val;
       } else if (key === 'dmgflash') {
         opts.damageFlash = optTruthy(val);
       } else if (key === 'lowflash') {
@@ -8596,6 +8600,7 @@
     wireSlider('gm-sfxvol', 'sfxvol', 1, false);
     wireSlider('gm-shake', 'shake', 1, false);
     wireSegment('gfx', isMobile ? 'balanced' : 'extreme', [['gm-gfx-perf', 'performance'], ['gm-gfx-bal', 'balanced'], ['gm-gfx-ext', 'extreme']]);
+    wireSegment('finds', 'panel', [['gm-finds-panel', 'panel'], ['gm-finds-rig', 'rig'], ['gm-finds-off', 'off']]);
     wireSegment('dmgflash', '1', [['gm-dmgflash-off', '0'], ['gm-dmgflash-on', '1']]);
     wireSegment('lowflash', '0', [['gm-lowflash-off', '0'], ['gm-lowflash-on', '1']]);
     wireSegment('banya', ENABLE_BATH ? '1' : '0', [['gm-banya-off', '0'], ['gm-banya-on', '1']]);
@@ -10256,7 +10261,7 @@
       }
     }
 
-    var lostOre = 0, filledCargo = false;
+    var cargoStart = cargo.length, lostOre = 0, filledCargo = false;
     for (var bi = 0; bi < blastCells.length; bi++) {
       var cell = blastCells[bi];
       var arr = world, idx = cell.r;
@@ -10279,7 +10284,6 @@
         if (cargoUsed() + oreSlots(oreType) <= maxCargo || cargo.length === 0) {
           var _sh = !!(tile && tile.shiny);
           cargo.push({ type: oreType, shiny: _sh });
-          miningOre(cargo[cargo.length - 1]);
           if (cargoUsed() >= maxCargo) filledCargo = true;
         } else {
           lostOre++;
@@ -10296,6 +10300,7 @@
 
     // A large crate can fail to fit even if smaller finds later in the
     // same charge get through. Report the actual loss and final space once.
+    if (cargo.length > cargoStart) miningBlast(cargo.slice(cargoStart));
     if (filledCargo) sfxPlay('cargo-full');
     if (lostOre) {
       var free = Math.max(0, maxCargo - cargoUsed());
@@ -22485,7 +22490,7 @@
 
     // Pump pad: free refuel + auto-sell while standing on it
     if (playerOnPumpPad()) {
-      if (miningRows.length && (paydirtUsed() || cargo.length)) miningReset();
+      if ((miningFind || miningWarning) && (paydirtUsed() || cargo.length)) miningReset();
       paydirtDeposit();
       if (!sellReveal && (cargo.length > 0 || oilGallons > 0)) sellCargo(true);
       var maxF = getMaxFuel();
@@ -24015,7 +24020,7 @@
   function lunarMake() {
     var size=LUNAR_COLS*LUNAR_FLOOR;
     var m={rock:new Uint8Array(size), cuts:new Uint8Array(size/8), bores:Object.create(null), top:[],
-      samples:[0,0,0,0,0,0], crew:[], t:0, dust:[], pickups:[], trips:0, total:0};
+      samples:[0,0,0,0,0,0], crew:[], t:0, dust:[], pickup:null, trips:0, total:0};
     // A round trip crosses the same meridian. Cuts on either side connect.
     var craters=[[0,16,6],[26,8,3],[55,17,6],[78,6,2],[115,9,5],[138,8,3],[161,14,5]];
     var c,r,i,d,k;
@@ -24179,7 +24184,7 @@
       vx:0,vy:0,thrustSpool:0,divePower:0,bodyTiltRender:0,onGround:false,fuel:1,fx:{landN:0}};
     m.camX=x+PLAYER_W/2; m.camY=y+PLAYER_H; m.dig=null;
     m.intro=pos?0:LUNAR_LAND_TIME; m.depart=0; m.t=0; m.sinceSave=0; m.dirty=false;
-    m.dust=[]; m.pickups=[]; m.hidden=false; m.thrustLock=!pos;
+    m.dust=[]; m.pickup=null; m.hidden=false; m.thrustLock=!pos;
     m.friends=[]; m.cheer=0; m.sounding=false; m.notice=''; m.noticeTime=0;
     if (!pos) m.trips++;
     lunarActive=true;
@@ -24237,7 +24242,8 @@
         pod.name+' is free!  '+m.crew.length+' of 3 pilots aboard.');
       sfxPlay('ui-confirm');
     } else if (d.k>=3) {
-      m.pickups.push({x:x,y:y,t:0,k:d.k});
+      var repeat=m.pickup && m.pickup.k===d.k;
+      m.pickup={k:d.k, count:repeat?m.pickup.count+1:1, left:1.65};
       sfxPlay('ore-pickup',{gain:.5,pitch:.9+.08*(d.k-3)});
     }
     m.dirty=true;
@@ -24420,10 +24426,7 @@
       b.life-=dt; b.vy+=127*dt; b.x+=b.vx*dt; b.y+=b.vy*dt;
       if (b.life<=0 || (b.vy>0 && lunarAt(Math.floor(b.x/TILE),Math.floor(b.y/TILE)))) m.dust.splice(i,1);
     }
-    for (i=m.pickups.length-1;i>=0;i--) {
-      m.pickups[i].t+=dt;
-      if (m.pickups[i].t>1.25) m.pickups.splice(i,1);
-    }
+    if (m.pickup && (m.pickup.left-=dt)<=0) m.pickup=null;
     for (i=0;i<m.crew.length;i++) {
       var friend=m.friends[i];
       if (!friend) friend=m.friends[i]={x:p.x+11,y:p.y};
@@ -43083,14 +43086,6 @@
       var friend=m.friends[i];
       lunarPilot(friend.x,friend.y,m.crew[i].kind,m.t,.85,p.dir);
     }
-    for (i=0;i<m.pickups.length;i++) {
-      var item=m.pickups[i];
-      ctx.save(); ctx.globalAlpha=Math.min(1,(1.25-item.t)*3);
-      ctx.font='bold 8px '+UI_FONT; ctx.textAlign='center'; ctx.lineWidth=2;
-      var text='+1 '+LUNAR_ORES[item.k], ty=item.y-18-item.t*38;
-      ctx.strokeStyle='#101322'; ctx.strokeText(text,item.x,ty);
-      ctx.fillStyle=LUNAR_COLORS[item.k]; ctx.fillText(text,item.x,ty); ctx.restore();
-    }
   }
 
   function lunarBearing() {
@@ -43118,7 +43113,7 @@
     ctx.fillStyle=color; ctx.font='bold '+size+'px '+UI_FONT;
     ctx.textBaseline='middle'; ctx.textAlign=align||'left'; ctx.fillText(s,x,y);
   }
-  function lunarDisplay() {
+  function lunarDisplay(left,top,scale) {
     var m=lunar,p=m.rig,w=viewW,h=viewH,narrow=w<780,tiny=w<550;
     var gold='#ffd284',ivory='#fff7dc',steel='#a9c3d5';
     var c=lunarCol(Math.floor((p.x+11)/TILE)),below=Math.round((p.y+PLAYER_H)/TILE-m.top[c]);
@@ -43135,6 +43130,21 @@
       var sep=tiny?' · ':'   ·   ';
       lunarText((below<0?-below+' m up':below+' m deep')+sep+'1/6 g'+sep+m.crew.length+'/3 pilots',78,43,tiny?9:11,steel);
 
+      // Use the sample counter itself unless the player opted into a
+      // single label above the cab. The old 8px world text scaled with zoom.
+      var mode=window.SluiceOptions && window.SluiceOptions.finds, found=mode==='off'?null:m.pickup;
+      if (found && mode==='rig') {
+        var fx=(p.x+PLAYER_W/2-left)*scale,fy=(p.y-top)*scale-30;
+        if (fy>72 && fy<h-132 && (!isMobile || fx+64<DPAD_CX-DPAD_SIZE*.9)) {
+          var text='+'+found.count+' '+LUNAR_ORES[found.k];
+          ctx.save();
+          ctx.globalAlpha=Math.min(1,found.left*5);
+          ctx.font='bold 14px '+UI_FONT; ctx.textAlign='center'; ctx.textBaseline='middle';
+          ctx.lineWidth=3; ctx.strokeStyle='#101322'; ctx.strokeText(text,fx,fy);
+          ctx.fillStyle='#fff5d7'; ctx.fillText(text,fx,fy); ctx.restore();
+          found=null;
+        }
+      }
       // Samples and the receiver are kept out of the valley inventory.
       var strip=ctx.createLinearGradient(0,h-66,0,h);
       strip.addColorStop(0,'#293846'); strip.addColorStop(.09,'#1a2733'); strip.addColorStop(1,'#0c141e');
@@ -43147,7 +43157,8 @@
         ctx.imageSmoothingEnabled=false;
         drawLunarSample(k,x,h-33-s/2,s);
         if (span>=95) {
-          lunarText(LUNAR_ORES[k].toUpperCase(),x+39,h-42,span>115?11:9,steel);
+          if (found && k===found.k && span>=133) lunarText('+'+found.count+' '+LUNAR_ORES[k],x+39,h-42,12,ivory);
+          else lunarText(LUNAR_ORES[k].toUpperCase(),x+39,h-42,span>115?11:9,steel);
           lunarText(String(m.samples[k]),x+39,h-23,16,LUNAR_COLORS[k]);
           // Five small bulbs, wired to the sky projector on the lander.
           if (span>107) for (var bulb=0;bulb<5;bulb++) {
@@ -43155,6 +43166,10 @@
             ctx.fillRect(x+71+bulb*6,h-25,4,5);
           }
         } else lunarText(String(m.samples[k]),x+26,h-32,12,LUNAR_COLORS[k]);
+        if (found && k===found.k) {
+          if (span<133) lunarText('+'+found.count,x+s/2,h-56,12,ivory,'center');
+          ctx.fillStyle=LUNAR_COLORS[k]; ctx.fillRect(x,h-5,span-8,2);
+        }
       }
       var x0=span*3+26;
       if (!tiny) {
@@ -43274,7 +43289,7 @@
       else if (!m.intro) {
         ctx.save();
         if (e) ctx.globalAlpha=lunarEase((e.elapsed-LUNAR_LAND_TIME)/.35);
-        lunarDisplay();
+        lunarDisplay(left,top,scale);
         ctx.restore();
       }
     } finally { ctx.restore(); ctx=old; }
@@ -74962,70 +74977,76 @@
       door:p3Pane,room:bathMode?'baths':sluiceStationOpen?'mill':'field',temp:Math.round(bathThermalTemperature()*10)/10,litres:Math.floor(bathWater/100),
       bulk:paydirtUsed()+paydirtStored(),slimes:jelloBodies.filter(function(b){return b.surfaceSlime;}).map(function(b){return b.surfaceSlime.id;}),weather:rain.climate.kind};
   }};
-  // Pickups belong to the instruments. The tile still shatters where the
-  // drill hits, but zoom, smoke, water and the light mask cannot touch type.
-  // A row owns one material/grade and counts only successful transfers.
-  var miningRows = [];
-  var miningDirty = false, miningRight = false;
+  // Mining has one live readout. Cargo holds the itemised record (I).
+  // No per-tile toast queue, and no backlog to play after a charge.
+  var miningFind = null, miningWarning = null, miningDirty = false;
+  var miningMode = '', miningHalfWidth = 0, miningViewW = 0;
 
   function miningReset() {
-    miningRows.length = 0;
-    miningDirty = miningRight = false;
+    miningFind = miningWarning = null;
+    miningDirty = false;
     if (p3El.finds) {
       p3El.finds.hidden = true;
       p3El.finds.replaceChildren();
     }
   }
 
-  function miningAdd(key, label, art, rank, seconds, value, detail) {
-    var row = miningRows.find(function (item) { return item.key === key; });
-    if (!row) {
-      row = { key: key, label: label, art: art, rank: rank, seconds: seconds,
-        count: 0, value: 0, detail: detail, left: 0, node: null };
-      miningRows.push(row);
-      // A charge can hit nine tiles on one tick. Show the best finds first,
-      // keeping equal ranks in collection order even as quantities update.
-      miningRows.sort(function (a, b) { return b.rank - a.rank; });
-    }
-    row.count++;
-    row.value += value || 0;
-    row.left = row.seconds;
-    miningDirty = true;
-    return row;
-  }
-
   function miningOre(unit) {
     var type = cargoType(unit), shiny = cargoShiny(unit), value = cargoUnitValue(unit);
-    var rare = mineTier({ type: type }).tier === 'rare';
-    var row = miningAdd(type + (shiny ? ':shiny' : ''), ORES[type].label, type,
-      (shiny ? 100000 : 100) + value, shiny ? 4 : rare ? 3.3 : 2.6, value);
-    row.shiny = shiny;
+    var same = miningFind && miningFind.art === type && miningFind.shiny === shiny && !miningFind.more;
+    miningFind = {
+      art: type, label: (shiny ? 'Shiny ' : '') + ORES[type].label, shiny: shiny,
+      count: same ? miningFind.count + 1 : 1, value: same ? miningFind.value + value : value,
+      left: shiny ? 2.7 : mineTier({type:type}).tier === 'rare' ? 2.2 : 1.65
+    };
+    miningDirty = true;
+  }
+
+  // Use only the units the charge actually added. A shiny vein is always
+  // featured. For equal grades use the most valuable specimen in the cut.
+  function miningBlast(units) {
+    var best = units[0], total = 0, i;
+    for (i = 0; i < units.length; i++) {
+      var u = units[i];
+      total += cargoUnitValue(u);
+      if (cargoShiny(u) !== cargoShiny(best) ? cargoShiny(u) : cargoUnitValue(u) > cargoUnitValue(best)) best = u;
+    }
+    miningFind = null;
+    miningOre(best);
+    var count = 0;
+    for (i = 0; i < units.length; i++) {
+      if (cargoType(units[i]) === miningFind.art && cargoShiny(units[i]) === miningFind.shiny) count++;
+    }
+    miningFind.count = count;
+    miningFind.more = units.length - count;
+    miningFind.value = total;
+    if (miningFind.more) miningFind.left = 2.7;
   }
 
   function miningEarth(type, first) {
-    var row = miningAdd('bulk:' + type.id, type.name, type.kind, first ? 30 : 10,
-      first ? 3.4 : 1.7, 0, first ? 'Wash at the surface sluice' : '');
-    row.bulk = type;
+    // The Sluice counter already tracks each scoop. Only introduce a new
+    // stratum once, and never displace an ore find to do it.
+    if (!first || miningFind) return;
+    miningFind = { art:type.kind, bulk:type, label:type.name, detail:'Wash at the sluice', left:2.2 };
+    miningDirty = true;
   }
 
   function miningFlint() {
-    miningAdd('flint', 'Flint', 'flint', 20000, 3.6, 0, 'Use with the boiler striker');
+    var count = miningFind && miningFind.art === 'flint' ? miningFind.count + 1 : 1;
+    miningFind = { art:'flint', count:count, label:'Flint', detail:'Boiler striker', left:2.1 };
+    miningDirty = true;
   }
 
   function miningNotice(text, key) {
-    key = key || 'block';
-    // Holding a blocked direction must not restart a warning every frame.
-    var active = miningRows.findIndex(function (r) { return r.key === key; });
-    if (active >= 0) {
-      if (miningRows[active].label === text) return;
-      miningRows.splice(active, 1);
-    }
-    miningAdd(key, text, 'warning', 1000000, 2.8);
+    if (miningWarning && miningWarning.label === text) return;
+    miningWarning = { label:text, key:key || 'block', left:2.3 };
+    miningDirty = true;
   }
 
   function miningCore() {
     miningReset();
-    miningAdd('core', 'Core sample', 'greatseam', 1, 4, SEAM_REWARD);
+    miningFind = { art:'greatseam', label:'Core sample', value:SEAM_REWARD, reward:true, left:3 };
+    miningDirty = true;
   }
 
   // Render the actual mineral art once, without the surrounding wall. Use
@@ -75059,147 +75080,105 @@
     return sample;
   }
 
-  function miningRowNode(row) {
-    var el = document.createElement('div');
-    el.className = 'hc-find' + (row.shiny || row.key === 'core' ? ' precious' : '') +
-      (row.bulk && !row.detail ? ' rubble' : '') + (row.art === 'warning' ? ' blocked' : '');
-    var icon = document.createElement('i');
-    icon.setAttribute('aria-hidden', 'true');
-    if (row.art === 'warning') {
-      icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3 1 21h22ZM12 9v6m0 2v2"/></svg>';
-    } else {
-      icon.appendChild(miningSample(row));
-    }
-    el.appendChild(icon);
-    if (row.art !== 'warning' && row.key !== 'core') {
-      row.qty = document.createElement('b');
-      el.appendChild(row.qty);
-    }
-    var name = document.createElement('span');
-    if (row.shiny) {
-      var grade = document.createElement('small');
-      grade.textContent = 'Shiny';
-      name.appendChild(grade);
-    }
-    name.append(row.label);
-    if (row.detail) {
-      var hint = document.createElement('small');
-      hint.textContent = row.detail;
-      name.appendChild(hint);
-    }
-    el.appendChild(name);
-    if (row.value) {
-      row.price = document.createElement('strong');
-      el.appendChild(row.price);
-    }
-    return el;
+  function miningPart(el, tag, text) {
+    var part = document.createElement(tag);
+    part.textContent = text;
+    el.appendChild(part);
   }
 
-  function miningDraw(el, limit) {
-    // Keep a running count in place, including its specimen. Never replay
-    // the entrance animation for every scoop or rebuild a row per frame.
-    var n = Math.min(limit, miningRows.length);
-    // Remove retired rows first so the ones below them keep their place
-    // in the DOM and don't replay their entrance on a neighbour's exit.
-    for (var k = el.children.length - 1; k >= 0; k--) {
-      var item = el.children[k];
-      if (!miningRows.some(function (r, index) { return index < n && r.node === item; })) item.remove();
+  function miningDraw(el) {
+    miningViewW = viewW;
+    var previousArt = el.firstElementChild;
+    var find = miningMode === 'off' ? null : miningFind;
+    el.replaceChildren();
+    el.hidden = !find && !miningWarning;
+    el.classList.toggle('precious', !!(find && (find.shiny || find.reward)));
+    if (find) {
+      // A warning takes priority on a narrow screen. Give the whole ore
+      // count and value there, keeping the individual names in the hold.
+      if (miningWarning && viewW < 610 && find.value && !find.reward) {
+        miningPart(el, 'b', '+' + (find.count + (find.more || 0)) + ' ore');
+      } else {
+        var key = find.bulk ? find.bulk.id : find.art;
+        var art = previousArt && previousArt.dataset.sample === key ? previousArt : miningSample(find);
+        art.dataset.sample = key;
+        art.setAttribute('aria-hidden', 'true');
+        el.appendChild(art);
+        if (find.count && (!find.more || find.count > 1)) miningPart(el, 'b', '+' + find.count);
+        miningPart(el, 'span', find.label);
+        if (find.more) miningPart(el, 'em', '+' + find.more + ' more');
+      }
+      if (find.value) {
+        var price = (find.reward ? '+$' : '$') + find.value.toLocaleString('en-US');
+        miningPart(el, 'strong', price + (find.more ? ' total' : ''));
+      }
+      if (find.detail && !miningWarning) miningPart(el, 'em', find.detail);
     }
-    for (var i = 0; i < n; i++) {
-      var row = miningRows[i];
-      if (!row.node) row.node = miningRowNode(row);
-      if (row.qty) p3Text(row.qty, '+' + row.count);
-      if (row.price) p3Text(row.price, (row.key === 'core' ? '+$' : '$') + row.value.toLocaleString('en-US'));
-      row.node.classList.toggle('fading', row.left <= 0.22);
-      if (el.children[i] !== row.node) el.insertBefore(row.node, el.children[i] || null);
+    if (miningWarning) {
+      var warning = miningWarning.label;
+      if (find) warning = warning.replace('. Dock to unload.', '').replace(' lost. Cargo full.', ' lost.');
+      miningPart(el, 'i', warning);
     }
-    el.hidden = !n;
     miningDirty = false;
+    miningHalfWidth = 0;
   }
 
-  // Positions are in the same CSS pixels as the instrument rail, outside
-  // the central drill path. The left side leaves room for the touch wheel.
-  var miningTop = 0, miningLimit = 0, miningX = 0, miningWidth = 0;
+  // The panel line stays within the existing instrument strip. Players who
+  // prefer a label by the drill get one outlined line in CSS pixels. Fall
+  // back to the panel when the sky controls, a tool or the rig need the room.
+  function miningPosition(el) {
+    var byRig = miningMode === 'rig' && !miningWarning && !radioMsg.panelA;
+    if (byRig) {
+      if (!miningHalfWidth) miningHalfWidth = Math.ceil(el.offsetWidth / 2);
+      var x = Math.round((player.x + PLAYER_W / 2 - cam.x) * worldScale);
+      var y = Math.round((player.y - cam.y) * worldScale - Math.max(26, TILE * worldScale * 0.9));
+      var edge = isMobile ? DPAD_CX - DPAD_SIZE * 0.9 : viewW;
+      byRig = x - miningHalfWidth > 8 && x + miningHalfWidth < edge - 8 &&
+        y >= 72 && y < viewH - consoleHeight() - 78 && !(drilling && drilling.dirVec === 'u');
+      if (byRig) {
+        if (el.style.left !== x + 'px') el.style.left = x + 'px';
+        if (el.style.top !== y + 'px') el.style.top = y + 'px';
+      }
+    }
+    if (!byRig && el.style.left) {
+      el.style.removeProperty('left');
+      el.style.removeProperty('top');
+    }
+    el.classList.toggle('by-rig', !!byRig);
+  }
+
+  function miningAge(dt) {
+    if (miningFind && (miningFind.left -= dt) <= 0) { miningFind = null; miningDirty = true; }
+    if (miningWarning && (miningWarning.left -= dt) <= 0) { miningWarning = null; miningDirty = true; }
+  }
+
   function miningTick(dt) {
-    // Mount the live region empty alongside the instruments before the
-    // first pickup. It inherits their visibility in menus and watch mode.
     var el = p3El.finds;
     if (!el && p3El.outdoors) {
       el = p3El.finds = document.createElement('div');
       el.id = 'hc-finds';
       el.hidden = true;
       el.setAttribute('role', 'status');
-      el.setAttribute('aria-live', 'polite');
-      el.setAttribute('aria-atomic', 'false');
+      el.setAttribute('aria-atomic', 'true');
       p3El.outdoors.appendChild(el);
     }
-    if (!el || !miningRows.length) return;
+    if (!el || (!miningFind && !miningWarning)) return;
     if (gameOver || gameWon || bathMode || bathFading || seamCreditsOn || p3Watch) {
       miningReset();
       return;
     }
     if (shopState !== 'closed' || ledgerOpen || cargoManifestOpen || itemWheel.open) return;
-    var short = viewH < 550 || viewW < 870;
-    var width = short ? Math.max(214, Math.min(274, viewW * 0.40 - 8)) :
-      Math.max(326, Math.min(390, viewW * 0.262));
-    width = Math.min(viewW - 20, Math.round(width));
-    var gap = short ? Math.min(viewW * 0.10, 104) : Math.min(viewW * 0.12, 240);
-    var rigX = (player.x + PLAYER_W * 0.5 - cam.x) * worldScale;
-    var rigY = (player.y + PLAYER_H * 0.5 - cam.y) * worldScale;
-    var end = isMobile ? DPAD_CX - DPAD_SIZE * 0.9 - 8 : viewW - 10;
-    var clearance = PLAYER_W * worldScale / 2 + 16;
-    // The camera stops following at the map edges. Switch sides only when
-    // needed, with a margin so the stack doesn't hop back and forth.
-    var right = rigX < width + clearance + (miningRight ? 30 : 10);
-    var x = right ? Math.min(viewW * 0.5 + gap, end - width) :
-      Math.max(10, Math.min(viewW * 0.5 - gap, rigX - clearance) - width);
-    x = Math.max(10, Math.round(x));
-    var top = short ? 60 : Math.round(viewH * 0.28);
-    var message = radioMsg.cur || radioMsg.show;
-    if (message && radioMsg.panelA > 0) top = Math.max(top, 78 + radioMsgLayout(message.text).h);
-    var bottom = Math.floor(viewH - consoleHeight() - (viewH <= 480 ? 62 : 132));
-    var pitch = short ? 44 : 66;
-    // When the rig and touch pad leave no full side lane, use only the
-    // space above the cab. Never count down behind a radio warning.
-    if (x < rigX + clearance && x + width > rigX - clearance) {
-      bottom = Math.min(bottom, rigY - PLAYER_H * worldScale / 2 - 6);
-    }
-    var limit = Math.min(4, Math.floor((bottom - top + 4) / pitch));
-    if (limit < 1 && message && radioMsg.panelA > 0) {
-      el.hidden = true;
-      return;
-    }
-    limit = Math.max(1, limit);
-    if (miningX !== x || miningWidth !== width || miningTop !== top || miningLimit !== limit ||
-        miningRight !== right || el.hidden || short !== el.classList.contains('compact')) {
-      miningX = x; miningWidth = width;
-      miningTop = top; miningRight = right; miningLimit = limit;
-      el.style.left = x + 'px';
-      el.style.width = width + 'px';
-      el.style.top = top + 'px';
-      el.classList.toggle('right', right);
-      el.classList.toggle('compact', short);
+    if (miningMode !== window.SluiceOptions.finds) {
+      miningMode = window.SluiceOptions.finds;
       miningDirty = true;
     }
-    miningAge(dt, limit);
-    if (miningDirty) miningDraw(el, limit);
-  }
-
-  function miningAge(dt, limit) {
-    // Only visible finds spend their reading time. A crowded charge gets a
-    // quicker cadence. Overflow is bounded by the number of distinct items;
-    // never throw away an unread name, count or value to make room.
-    var busy = miningRows.length > limit;
-    for (var i = Math.min(limit, miningRows.length) - 1; i >= 0; i--) {
-      var row = miningRows[i], before = row.left;
-      if (busy) row.left = Math.min(row.left, row.shiny ? 2.8 : 2.1);
-      row.left -= dt;
-      if (before > 0.22 && row.left <= 0.22) miningDirty = true;
-      if (row.left <= 0) {
-        miningRows.splice(i, 1);
-        miningDirty = true;
-      }
-    }
+    miningAge(dt);
+    if (miningDirty || miningViewW !== viewW) miningDraw(el);
+    if (el.hidden) return;
+    if (miningMode === 'rig' || el.style.left) miningPosition(el);
+    var remaining = Math.max(miningFind && miningMode !== 'off' ? miningFind.left : 0,
+      miningWarning ? miningWarning.left : 0);
+    el.classList.toggle('fading', remaining < 0.2);
   }
   /* Compact live evidence. Detailed inventories stay behind one button. */
   var perfPanel = null;

@@ -15,58 +15,64 @@ vm.runInContext(effects.slice(effects.indexOf('  function mineTier('), effects.i
 for (const file of ['171-pay-dirt', '079-forge-resources', '314-mining-finds']) {
   vm.runInContext(source(file), game);
 }
-const rows = game.miningRows;
+
 for (const hz of [30, 60, 144]) {
   game.miningReset();
   game.miningOre('coal');
   let frames = 0;
-  while (rows.length && frames < hz * 5) {
-    game.miningAge(1 / hz, 4);
+  while (game.miningFind && frames < hz * 5) {
+    game.miningAge(1 / hz);
     frames++;
   }
-  assert.ok(Math.abs(frames / hz - 2.6) <= 1.01 / hz, 'consistent lifetime at ' + hz + ' Hz');
+  assert.ok(Math.abs(frames / hz - 1.65) <= 1.01 / hz, 'consistent lifetime at ' + hz + ' Hz');
 }
 
-const shiny = {type: 'copper', shiny: true};
-for (const ore of ['copper', shiny, 'coal', 'copper', shiny, 'gold', 'iron', 'coal', 'gold']) game.miningOre(ore);
-assert.equal(rows.length, 5);
-assert.equal(rows[0].key, 'copper:shiny');
-assert.equal(rows[0].count, 2);
-assert.equal(rows[0].value, game.cargoUnitValue(shiny) * 2);
-assert.equal(rows.find(r => r.key === 'copper').value, game.cargoUnitValue('copper') * 2);
-const unread = rows[1];
-game.miningAge(1, 1);
-assert.equal(unread.left, unread.seconds, 'queued finds keep their reading time');
-const shown = new Set();
-for (let f = 0; rows.length && f < 160; f++) {
-  shown.add(rows[0].key);
-  game.miningAge(0.1, 1);
-}
-assert.equal(shown.size, 5, 'a one-row display still shows each find');
-assert.equal(rows.length, 0);
+const shiny = {type:'copper', shiny:true};
+game.miningOre('copper');
+game.miningAge(0.6);
+game.miningOre('copper');
+assert.equal(game.miningFind.count, 2, 'same vein updates one line');
+assert.equal(game.miningFind.value, game.cargoUnitValue('copper') * 2);
+game.miningOre(shiny);
+assert.equal(game.miningFind.count, 1, 'different grades never inflate the count');
+assert.equal(game.miningFind.value, game.cargoUnitValue(shiny));
+const charge = ['copper', shiny, 'coal', 'copper', shiny, 'gold', 'iron', 'coal', 'gold'];
+game.miningBlast(charge);
+assert.equal(game.miningFind.art, 'copper');
+assert.equal(game.miningFind.shiny, true, 'shiny find leads a mixed blast');
+assert.equal(game.miningFind.count, 2);
+assert.equal(game.miningFind.more, 7);
+assert.equal(game.miningFind.value, charge.reduce((sum,u) => sum + game.cargoUnitValue(u),0));
+game.miningAge(3);
+assert.equal(game.miningFind, null, 'no follow-up queue after a blast');
+game.miningBlast(['gold','gold','gold']);
+assert.equal(game.miningFind.count, 3);
+assert.equal(game.miningFind.more, 0);
+game.miningReset();
 
 game.paydirtReset();
+for (let i = 0; i < 40; i++) game.paydirtCollect('dirt', game.SKY_ROWS, 0);
+assert.equal(game.paydirtUsed(), 40);
+assert.equal(game.miningFind, null, 'ordinary earth only updates the Sluice counter');
 game.paydirtCollect('stone', game.SKY_ROWS, 0);
-game.miningAge(0.5, 2);
+assert.ok(game.miningFind.detail, 'new material keeps its washing hint');
+game.miningAge(3);
 game.paydirtCollect('stone', game.SKY_ROWS, 0);
-assert.ok(rows[0].detail, 'first discovery keeps its washing hint');
-assert.equal(rows[0].count, 2);
-assert.equal(rows[0].value, 0, 'bulk material has no sale price yet');
-assert.equal(rows[0].left, rows[0].seconds);
+assert.equal(game.miningFind, null, 'known gravel stays quiet');
 game.paydirt.held.topsoil = game.paydirtCapacity() - 2;
 assert.equal(game.paydirtCollect('stone', game.SKY_ROWS, 0), 0);
-assert.equal(rows[0].key, 'bin');
-assert.equal(rows[1].count, 2, 'rejected scoop never increments the readout');
+assert.equal(game.miningWarning.key, 'bin');
+assert.equal(game.miningFind, null, 'no pickup for a rejected scoop');
 game.miningNotice('Cargo full');
-game.miningAge(1, 4);
-const warning = rows.find(r => r.key === 'block'), left = warning.left;
+game.miningAge(1);
+const left = game.miningWarning.left;
 game.miningNotice('Cargo full');
-assert.equal(rows.filter(r => r.key === 'block').length, 1);
-assert.equal(warning.left, left, 'holding a direction cannot pin the warning');
+assert.equal(game.miningWarning.left, left, 'holding a direction cannot pin a warning');
 game.forgeStoneSinceFlint = game.FORGE_FLINT_GUARANTEE - 1;
 assert.ok(game.forgeStoneDrop('stone'));
-assert.equal(rows.find(r => r.key === 'flint').count, 1);
+assert.equal(game.miningFind.count, 1);
+assert.equal(game.miningFind.art, 'flint');
 game.miningCore();
-assert.equal(rows.length, 1);
-assert.equal(rows[0].value, game.SEAM_REWARD);
-console.log('Mining checks passed for grouped finds, grades, timing, overflow, flint and the core reward.');
+assert.equal(game.miningWarning, null);
+assert.equal(game.miningFind.value, game.SEAM_REWARD);
+console.log('Mining checks passed for quiet earth, single-line finds, timing, blasts, capacity, flint and the core.');

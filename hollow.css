@@ -110,88 +110,36 @@
 @media(max-height:650px){#hc .hc-sky div{margin:4px 0 10px}#hc .hc-sky button{padding:6px;gap:6px;flex-direction:row}#hc .hc-sky button svg{width:17px;height:17px}#hc .hc-sky{padding:12px}}
 @media(max-width:840px){#hc #hc-wind{display:none}#hc .hc-sky button{font-size:12px}#hc .hc-sky div{gap:5px}}
 
-/* Mining finds sit alongside the shaft, above the lighting and effects. */
+/* The instrument strip keeps its height. Leave its upper margin clear
+   even while idle so controls never move when a find comes in. */
+#hc #hc-rail {padding-top:clamp(0px,calc(37px - var(--rail) * .3),11px)}
 #hc #hc-finds {
-  --size: clamp(18px,1.48cqw,22px);
-  --sample: 38px;
-  position: absolute;
-  pointer-events: none;
+  position:absolute;pointer-events:none;left:50%;
+  top:calc(100% - var(--rail) * .885 + 3px);
+  transform:translate(-50%,-50%);
+  display:flex;align-items:center;gap:7px;width:max-content;
+  font:700 clamp(14px,1.1cqw,17px)/1.1 var(--font-body);
+  color:var(--f);text-shadow:0 1px 2px #071014;
+  transition:opacity .19s ease-out;
 }
-#hc #hc-finds.compact {
-  --size: 16px;
-  --sample: 28px;
+#hc #hc-finds :is(b,strong,em,i,span) {white-space:nowrap;line-height:1.1}
+#hc #hc-finds canvas {width:21px;height:21px;image-rendering:pixelated;filter:drop-shadow(0 1px 1px #101415)}
+#hc #hc-finds :is(b,strong) {font:700 .95em/1 var(--font-mono);color:var(--g)}
+#hc #hc-finds strong {color:var(--a)}
+#hc #hc-finds em {font-weight:500;color:#bfdbd9}
+#hc #hc-finds i {color:#ffb387}
+#hc #hc-finds i:not(:first-child) {margin-left:3px;border-left:1px solid #829492;padding-left:10px}
+#hc #hc-finds.precious span {color:#ffe5a2}
+#hc #hc-finds.by-rig {filter:drop-shadow(0 1px 2px #080e10)}
+#hc #hc-finds.by-rig :is(b,span,strong,em) {
+  font-weight:700;paint-order:stroke fill;-webkit-text-stroke:3px #101519;
 }
-#hc .hc-find {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 54px;
-  padding: 6px 14px 6px 7px;
-  background: linear-gradient(#26373c,#172629 82%);
-  border: 1px solid #63777a;
-  border-radius: 6px;
-  box-shadow: var(--sh);
-  font-size: var(--size);
-  animation: hc-find-in 160ms ease-out;
-  transition: opacity 210ms ease-in;
+#hc #hc-finds.fading {opacity:0}
+@container(max-width:800px){
+  #hc #hc-finds {font-size:13px;gap:5px}
+  #hc #hc-finds canvas {width:19px;height:19px}
 }
-#hc .hc-find + .hc-find {margin-top:6px}
-#hc .hc-find.fading {opacity:0}
-#hc .hc-find i {
-  display: grid;
-  place-items: center;
-  position: relative;
-  width: var(--sample);
-  height: var(--sample);
-  flex: none;
-  border-radius: 4px;
-  background: radial-gradient(ellipse at center,#516366,#0d191d);
-  box-shadow: inset 0 1px 3px #050d12, 0 1px #c3e2db44;
-}
-#hc .hc-find canvas {display:block;width:100%;height:100%;image-rendering:pixelated}
-#hc .hc-find svg {width:72%;height:72%}
-#hc .hc-find.rubble {width:fit-content;margin-left:auto;padding-right:16px}
-#hc .right .hc-find.rubble {margin-left:0}
-#hc .hc-find b {color:var(--g);white-space:nowrap}
-#hc .hc-find span {font:700 1em/1.1 var(--font-body);overflow-wrap:anywhere}
-#hc .hc-find strong {color:var(--a);margin-left:auto;white-space:nowrap}
-#hc .hc-find small {color:#c3d6d5;font:600 14px/1.15 var(--font-body);letter-spacing:0;text-transform:none;margin-top:3px}
-#hc .hc-find.precious {
-  background:linear-gradient(105deg,#48371e,#2e2920 65%,#3f321c);
-  border-color:#f0bf64;
-  box-shadow:var(--sh),0 0 14px #ffc35c24;
-}
-#hc .hc-find.precious span {color:#ffedbc}
-#hc .hc-find.precious small {
-  font:700 12px/1.1 var(--font-mono);margin:0 0 2px;
-  color:#ffcf77;letter-spacing:1.5px;text-transform:uppercase;
-}
-#hc .hc-find.precious i {background:radial-gradient(#826532,#282318)}
-#hc .hc-find.precious i::after {
-  content:"";position:absolute;top:-3px;right:-3px;width:14px;height:14px;
-  background:#fff2bc;clip-path:polygon(50% 0,63% 37%,100% 50%,63% 63%,50% 100%,37% 63%,0 50%,37% 37%);
-}
-#hc .hc-find.blocked {color:#ffe1c2;border-color:#e79253;background:#36261e}
-#hc .hc-find.blocked i {color:#ffac60;background:none;box-shadow:none}
-#hc .compact .hc-find {min-height:40px;padding:3px 10px 3px 5px;gap:7px}
-#hc .compact .hc-find + .hc-find {margin-top:4px}
-#hc .compact .hc-find small {font-size:12px;margin-top:1px;line-height:1.08}
-#hc .compact .hc-find.precious small {font-size:11px;margin:0 0 1px}
-#hc .compact .hc-find.blocked span {line-height:1}
-@container (max-width:675px) {
-  #hc #hc-finds.compact {--size:15px;--sample:24px}
-  #hc .compact .hc-find {gap:5px;padding-inline:5px 8px}
-  #hc .compact .hc-find:has(strong):has(b) {
-    display:grid;grid-template-columns:var(--sample) 1fr auto;gap:1px 6px;
-  }
-  #hc .compact .hc-find:has(strong) :is(i,span) {grid-row:1 / 3}
-  #hc .compact .hc-find:has(strong) :is(b,strong) {grid-column:3;text-align:right;font-size:14px;line-height:1.05}
-}
-#hc #hc-finds.right {--enter:5px}
-@keyframes hc-find-in {from {opacity:.78;transform:translateX(var(--enter,-5px))}}
-@media (prefers-reduced-motion:reduce) {
-  #hc .hc-find {animation:none;transition:none}
-}
+@media(prefers-reduced-motion:reduce){#hc #hc-finds {transition:none}}
 
 /* Bath instruments. The two marks use the same 40 L and 30-48 C thresholds
    as service. The centre of the rail holds one instruction at a time. */

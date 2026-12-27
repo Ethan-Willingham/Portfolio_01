@@ -931,7 +931,7 @@
       }
     }
 
-    var lostOre = 0, filledCargo = false;
+    var cargoStart = cargo.length, lostOre = 0, filledCargo = false;
     for (var bi = 0; bi < blastCells.length; bi++) {
       var cell = blastCells[bi];
       var arr = world, idx = cell.r;
@@ -954,7 +954,6 @@
         if (cargoUsed() + oreSlots(oreType) <= maxCargo || cargo.length === 0) {
           var _sh = !!(tile && tile.shiny);
           cargo.push({ type: oreType, shiny: _sh });
-          miningOre(cargo[cargo.length - 1]);
           if (cargoUsed() >= maxCargo) filledCargo = true;
         } else {
           lostOre++;
@@ -971,6 +970,7 @@
 
     // A large crate can fail to fit even if smaller finds later in the
     // same charge get through. Report the actual loss and final space once.
+    if (cargo.length > cargoStart) miningBlast(cargo.slice(cargoStart));
     if (filledCargo) sfxPlay('cargo-full');
     if (lostOre) {
       var free = Math.max(0, maxCargo - cargoUsed());
