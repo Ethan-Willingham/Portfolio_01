@@ -730,6 +730,8 @@
     // The drill assembly below renders AFTER this pass pops the mirrored
     // frame, so it can use true world-space angles without having to
     // compensate for the horizontal flip.
+    if (player.divePower>.035 && !player.onGround && !drilling)
+      drawDiveJets(player,t);
     drawRigBodyPass(rigOX, rigOY, bodyTilt, sx, sy, rigFlip, 1, t, landOffset);
 
     // ===== Drill assembly (world-space pivot, no mirroring) =====

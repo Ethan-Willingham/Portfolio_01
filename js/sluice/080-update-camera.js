@@ -49,10 +49,46 @@
     f *= 0.8;
     return f < -0.8 ? -0.8 : (f > 0.8 ? 0.8 : f);
   }
+  // Down in open air runs the reverse jets. Probe the same footprint as
+  // solidAt, after steering, so an adjacent gallery can't hide a landing.
+  function poweredDive(dt, previousPower, incomingVy, activityPaid, shear) {
+    var feet = player.y + PLAYER_H;
+    var left = Math.floor(player.x / TILE), right = Math.floor((player.x + PLAYER_W - 1) / TILE);
+    var gap = 10 * TILE;
+    for (var r = Math.floor(feet / TILE); r * TILE < feet + gap; r++) {
+      if (tileAt(r, left) !== null || (right !== left && tileAt(r, right) !== null)) {
+        gap = r * TILE - feet;
+        break;
+      }
+    }
+    if (chimneyCapDropT <= 0 && feet <= chimneyCapTopY() && playerOverChimneyCap(player.x))
+      gap = Math.min(gap, chimneyCapTopY() - feet);
+
+    // Preserve ordinary drilling between bites. A powered descent can shed
+    // its own speed on approach, never the fall already in progress when
+    // Down was pressed. The regular impact and water rules still apply.
+    if (!previousPower) {
+      if (gap < TILE) return;
+      player.diveEntryVy = Math.max(190, player.vy);
+    }
+    var top = Math.max(flyTune.maxFall, Math.min(1080, flyTune.maxFall * 1.5));
+    var brakeRoom = Math.max(0, gap - top * dt);
+    var limit = Math.min(top, Math.sqrt(player.diveEntryVy * player.diveEntryVy + 2 * 2350 * brakeRoom));
+    if (!previousPower && player.vy >= limit) return;
+    var power = 1 - (1 - previousPower) * Math.exp(-24 * dt);
+    var burn = ((activityPaid ? 0 : FUEL_DRAIN) + DRILL_FUEL * .5 * power) * (shear ? shear.fuel : 1) * dt;
+    if (player.fuel < burn) return;
+    player.fuel -= burn;
+    player.divePower = power;
+    player.vy = Math.min(limit, (previousPower ? incomingVy : player.vy) + 2070 * power * dt);
+  }
+
   function update(dt) {
     softContactOrigin = null;
     if (gameOver || gameWon || shopOpen || gamePaused || bathMode || ledgerOpen || cargoManifestOpen) softContactFrame = null;
     player.jetForce = 0; // no stale exhaust pressure when an early return freezes the rig
+    var previousDive = player.divePower || 0;
+    player.divePower = 0;
     if (gameOver || gameWon || shopOpen || ledgerOpen || cargoManifestOpen) return;
     // v11.38 — ALL shop states freeze the world (was: only sub-pages).
     // Keeps the rig parked while shopping so leftover inertia doesn't
@@ -752,7 +788,8 @@
     // landing cushion is separate from these continuous movement forces.
     applyPlayerWater(dt, flyTune.gravity * gravScale);
 
-    // One world-space fall cap, including motion imparted by flowing water.
+    // Keep the incoming speed only for an uninterrupted powered dive.
+    var incomingVy = player.vy;
     if (player.vy > flyTune.maxFall) player.vy = flyTune.maxFall;
 
     // Dev probe (window.__trees / __course pattern): read-only flight state,
@@ -767,6 +804,7 @@
     _fdbg.onGround = !!player.onGround;
     _fdbg.waterFrac = player.waterFrac;
     _fdbg.waterVx = player.waterFlowVx; _fdbg.waterVy = player.waterFlowVy;
+    _fdbg.divePower = 0;
 
     // Jet audio runs after collision/drill resolution in audioUpdate().
     if (typeof hapticsUpdate === 'function') hapticsUpdate(dt);
@@ -893,6 +931,12 @@
         player.x+=Math.max(-dt*295,Math.min(deltaSlot,dt*295));
         player.vx=0;
       }
+    }
+    if (moveD && !moveU && !player.onGround && !player.onJello && !playerInMiningPose() &&
+        !player.waterFrac && player.fuel > 0 && !siphon.dump && !itemWheel.open &&
+        !gamePaused && !bathFading && !mobileLandscapeBlocked && !p3Pane && !sluiceStationOpen) {
+      poweredDive(dt, previousDive, incomingVy, doingSomething, nmzShear);
+      _fdbg.vy = player.vy; _fdbg.fuel = player.fuel;
     }
     var ny = player.y + player.vy * dt;
     var wasInAir = !player.onGround;
@@ -1141,6 +1185,8 @@
     }
     } // end of !glideOwnsY
 
+    if (player.onGround) player.divePower = 0;
+    _fdbg.divePower = player.divePower;
     softContactPrepare(dt);
 
     // Decay squash

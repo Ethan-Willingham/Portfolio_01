@@ -1195,6 +1195,11 @@
     if (_uiCtx) ctx = _uiCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+    if (lunar && lunar.homeTime && !lunarActive) {
+      var homeFade=(performance.now()-lunar.homeTime)/450;
+      if (homeFade<1) lunarCloudCover(1-lunarEase(homeFade));
+      else lunar.homeTime=0;
+    }
     siphonButtons.length=0;
 
     // D-pad (mobile) — single overlay in the bottom-RIGHT corner. Most

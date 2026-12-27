@@ -143,7 +143,7 @@
     var alt=lunarAltitude();
     if(alt>28){
       if(!p3.hints)return '';
-      if(alt>96)return 'Beyond the weather   /   Keep climbing to reach the Moon';
+      if(alt>95)return 'Moon signal   /   '+Math.max(1,Math.ceil(LUNAR_CROSSING-alt))+' m to orbit';
       return alt>62?'A faint signal overhead. Keep climbing.':'';
     }
     if(p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
@@ -204,6 +204,11 @@
     if(hide || p3Pane) return;
     var now=performance.now();if(now-p3LastHud<87)return;p3LastHud=now;
     var a=p3El;
+    // Let the instruments recede as the flight leaves the valley. The
+    // pause control and the touch pad remain usable throughout the climb.
+    var retreat=!bathMode && !combatReduceMotion?lunarEase((lunarAltitude()-116)/12):0;
+    if (retreat || a.game.style.opacity) a.game.style.opacity=retreat?String(1-retreat):'';
+    if (a.game.inert!==(retreat>.88)) a.game.inert=retreat>.88;
     a.bath.hidden=!ENABLE_BATH;
     a.outdoors.hidden=bathMode;a.warm.hidden=!bathMode;
     var height=Math.max(52,Math.round(consoleHeight()));

@@ -5,14 +5,15 @@ import { readFileSync } from 'node:fs';
 const noop = () => {};
 const game = vm.createContext({
   TILE:32, PLAYER_W:22, PLAYER_H:26, DECK_CENTER_COL:159, DECK_ROW:4, SKY_ROWS:4,
-  atob, btoa, keys:{}, dpad:{}, window:{}, cam:{}, player:{fuel:29,hull:72}, upgrades:{drillLevel:1},
+  atob, btoa, keys:{}, dpad:{}, window:{}, cam:{x:0,y:0}, viewW:1280, viewH:720, worldScale:1,
+  performance, combatReduceMotion:false, player:{fuel:29,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1},
   p3Jet:{}, siphon:{}, p4Fan:{}, p3UI:null, gamePaused:false, mobileLandscapeBlocked:false, canvas:{style:{}},
   cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
   surfaceSlimeGrabEnd:noop, siphonStop:noop, saveNow:noop, drillSfx:noop, sfxPlay:noop, showMsg:noop, p3Burst:noop
 });
 const read = file => readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8');
 vm.runInContext(read('100-render-terrain').match(/function tileHash01\([^]*?\n  \}/)[0],game);
-for (const name of ['082-lunar-world','083-lunar-flight','185-lighting']) vm.runInContext(read(name),game);
+for (const name of ['082-lunar-world','083-lunar-flight','151-lunar-sky','185-lighting']) vm.runInContext(read(name),game);
 
 const step = n => {
   for(let i=0;i<n;i++){
@@ -25,11 +26,25 @@ assert.equal(game.lunarSave(),undefined);
 assert.equal(game.lunarLog(),'');
 game.lunarBegin();
 game.keys.w=true;
-step(180);
+for (let i=0; i<60 && !game.lunar.dig; i++) step(1);
+const mid=game.lunarSave();
+assert.deepEqual([...mid.pos],[3077,294,1],'mid-flight saves resume at the pad');
+assert.ok(game.lunar.intro>0 && game.lunar.rig.y<0,'approach tracks above terrain');
+step(240);
 const p=game.lunar.rig;
 assert.equal(p.y,294,'an unbroken launch hold must not trigger another launch');
 game.keys={};
 step(2);
+game.keys={w:true};
+step(80);
+assert.ok(p.vy < -100 && p.y<80);
+game.keys={ArrowDown:true};
+step(16);
+assert.ok(p.divePower>.95 && p.vy>370,'down reverses a rising rig into a powered dive');
+for (let i=0; i<60 && !game.lunar.dig; i++) step(1);
+assert.ok(p.onGround && game.lunar.dig && p.divePower===0,'down hands over to drilling on contact');
+game.keys={};
+step(3);
 for (const pod of game.LUNAR_PODS) {
   const m=game.lunar;
   p.x=(pod.c+.5)*32-11;
@@ -70,7 +85,7 @@ game.lunarRestore(home);
 assert.equal(game.lunarActive,false);
 assert.ok(game.lunarLog().includes('Opal'));
 game.keys={};
-game.lunarBegin();step(150);
+game.lunarBegin();step(180);
 assert.equal(game.lunar.rig.y,294,'a repeat landing avoids the old borehole');
 assert.equal(game.lunar.trips,2);
 const m=game.lunar, c=game.LUNAR_COLS;
@@ -105,7 +120,7 @@ for (const file of ['128-drill-imprints','153-lunar-rock','154-lunar-scene','208
 vm.runInContext(read('020-state').match(/var drillAnim = \{[^]*?\n  \};/)[0],game);
 vm.runInContext(read('160-render-mountains').match(/function mtnEase\([^]*?\n  \}/)[0],game);
 vm.runInContext(read('180-smoke-cpu').match(/function playerLocalToWorld\([^]*?\n  \}/)[0],game);
-game.lunarBegin();
+game.lunarBegin();step(235);
 const pad=game.LUNAR_PAD,row=game.LUNAR_SURFACE,id=row*c+pad;
 const seen=[];
 let offset;
@@ -145,4 +160,24 @@ assert.equal(resumed.reseating,false);
 game.lunarBite(game.lunar.rig,0,1,.116);
 assert.equal(game.lunar.total,1);
 assert.equal(game.lunarSave().bores,undefined);
-console.log('Moon checks passed for landing, three rescues, four-way mining, wrap, partial cuts, save, home and repeat visits.');
+// Run the real powered-dive controller against an open shaft with a
+// firm floor. Approach braking cancels only the speed added by Down.
+const diveGame=vm.createContext({
+  TILE:32, PLAYER_W:22, PLAYER_H:26, chimneyCapDropT:1, flyTune:{maxFall:740},
+  tileAt:r=>r<0?null:'rock', FUEL_DRAIN:.45, DRILL_FUEL:.76
+});
+vm.runInContext(read('080-update-camera').match(/function poweredDive\([^]*?\n  \}/)[0],diveGame);
+for (const hz of [20,60,120]) for (const start of [-155,740]) {
+  const rig=diveGame.player={x:5,y:-2026,vy:start,divePower:0,fuel:55};
+  let peak=0;
+  for (let frame=0;frame<6*hz && rig.y<-26;frame++) {
+    const previous=rig.divePower, vy=rig.vy+760/hz;
+    rig.divePower=0; rig.vy=Math.min(740,vy);
+    diveGame.poweredDive(1/hz,previous,vy,false,null);
+    rig.y+=rig.vy/hz;peak=Math.max(peak,rig.vy);
+  }
+  assert.equal(peak,1080);
+  assert.ok(rig.fuel<55);
+  assert.equal(rig.vy,Math.max(190,start),'hold to brake without negating an existing fall');
+}
+console.log('Moon checks passed for orbital entry, dive, braking, landing, three rescues, four-way mining, wrap, partial cuts, save, home and repeat visits.');

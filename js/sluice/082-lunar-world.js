@@ -101,7 +101,10 @@
     if (!lunar) return undefined;
     var s='',m=lunar;
     for (var i=0;i<m.cuts.length;i++) s+=String.fromCharCode(m.cuts[i]);
-    var pos=lunarActive && !m.depart ? [m.rig.x,m.rig.y,m.rig.dir] : null;
+    // During the approach the rig is on a scripted flight path. A reload
+    // should resume on the intact pad, never mid-burn over the edge of a pit.
+    var pos=lunarActive && !m.depart ? (m.intro>0 ? [m.entry.pad,m.entry.floor,m.rig.dir] :
+      [m.rig.x,m.rig.y,m.rig.dir]) : null;
     var data={v:1,cuts:btoa(s),trips:m.trips,pos:pos};
     if (Object.keys(m.bores).length) data.bores=m.bores;
     return data;
@@ -154,6 +157,15 @@
   function lunarBegin(pos) {
     if (!lunar) lunar=lunarMake();
     var m=lunar;
+    // Carry the exact screen position, zoom and bank across the scene boundary.
+    // This is sampled before the valley rig parks or any inputs get released.
+    var entry=pos?null:{
+      x:(player.renderX+PLAYER_W/2-cam.x)*worldScale/viewW,
+      y:(player.renderY+PLAYER_H/2-cam.y)*worldScale/viewH,
+      dir:player.dir||1, tilt:player.bodyTiltRender||0,
+      zoom:worldScale, skyTime:performance.now()/1000,
+      quiet:combatReduceMotion, elapsed:0
+    };
     lightingInit(m);
     cargoManifestClearInput();
     surfaceSlimeGrabEnd(undefined,true);
@@ -163,7 +175,7 @@
     // Even a build without Moon support can load the valley here safely.
     player.x=player.renderX=(DECK_CENTER_COL+3.5)*TILE-PLAYER_W/2;
     player.y=player.renderY=DECK_ROW*TILE-PLAYER_H;
-    player.vx=player.vy=player.jetForce=player.thrustSpool=0;
+    player.vx=player.vy=player.jetForce=player.thrustSpool=player.divePower=0;
     player.drillGlideT=player.drillCooldownT=0;
     player.drillGlideDir=player.drillGlideLockX=player.drillGlideLockY=null;
     player.onGround=true; player._thrustWas=false;
@@ -178,25 +190,30 @@
     if (pos && Number.isFinite(pos[0]) && Number.isFinite(pos[1]) &&
         Math.abs(pos[0])<1e8 && pos[1]>-1200 && pos[1]<=LUNAR_FLOOR*TILE-PLAYER_H &&
         !lunarSolid(pos[0],pos[1])) { x=pos[0]; y=pos[1]; }
-    m.rig={x:x,y:y,renderX:x,renderY:y,waterFrac:0,dir:pos && pos[2]===-1?-1:1,
-      vx:0,vy:pos?0:56,thrustSpool:0,bodyTiltRender:0,onGround:false,fuel:1,fx:{landN:0}};
+    m.entry=entry; m.skyTime=entry?entry.skyTime:0;
+    if (entry) { entry.pad=x; entry.floor=LUNAR_SURFACE*TILE-PLAYER_H; }
+    m.rig={x:x,y:y,renderX:x,renderY:y,waterFrac:0,dir:entry?entry.dir:pos[2]===-1?-1:1,
+      vx:0,vy:0,thrustSpool:0,divePower:0,bodyTiltRender:0,onGround:false,fuel:1,fx:{landN:0}};
     m.camX=x+PLAYER_W/2; m.camY=y+PLAYER_H; m.dig=null;
-    m.intro=pos?0:.78; m.depart=0; m.t=0; m.sinceSave=0; m.dirty=false;
+    m.intro=pos?0:LUNAR_LAND_TIME; m.depart=0; m.t=0; m.sinceSave=0; m.dirty=false;
     m.dust=[]; m.pickups=[]; m.hidden=false; m.thrustLock=!pos;
     m.friends=[]; m.cheer=0; m.sounding=false; m.notice=''; m.noticeTime=0;
     if (!pos) m.trips++;
     lunarActive=true;
     if (p3UI) p3UI.hidden=true;
-    if (!pos) { sfxPlay('ui-confirm'); saveNow('moon landing'); }
+    if (!pos) { lunarSetApproach(m,0); saveNow('moon landing'); }
   }
   function lunarRequestReturn() {
     if (!lunarActive || lunar.depart || gamePaused || mobileLandscapeBlocked) return;
+    if (lunar.intro>0) lunarSetApproach(lunar,LUNAR_LAND_TIME);
     cargoManifestClearInput();
     lunar.depart=.001; lunar.dig=null;
+    lunar.rig.divePower=0;
     sfxPlay('ui-confirm');
   }
   function lunarHome() {
     lunarActive=false;
+    lunar.homeTime=performance.now();
     canvas.style.cursor='';
     cargoManifestClearInput();
     cam.snap=true; p3LastHud=0;

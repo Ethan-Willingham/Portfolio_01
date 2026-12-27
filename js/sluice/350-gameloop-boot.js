@@ -120,7 +120,7 @@
       // voice immediately when the drill takes over. Bite-through glides
       // and brief ground-flag flicker in a tunnel never count as flight.
       if (SluiceAudio.flight) {
-        SluiceAudio.flight({ spool: rocketJetVisible() ? 1 : 0, fx: player.fx, dt: dt });
+        SluiceAudio.flight({ spool: rocketJetVisible() ? 1 : player.divePower || 0, fx: player.fx, dt: dt });
       }
       if (inShop && drillSfxActive) {
         SluiceAudio.sfx.drill.stop(); drillSfxActive = false; drillSfxMat = null;
@@ -257,7 +257,9 @@
 
     // Keep the DOM pause button clear of the shop's BACK arrow (see above).
     syncPauseBtnForShop();
-    if (!lunarActive && lunarAltitude()>=LUNAR_CROSSING && player.vy<0 && lunarLift() &&
+    // Capture an upward crossing even if thrust was released on the last
+    // metre. A high-altitude save can still enter on the next lift input.
+    if (!lunarActive && lunarAltitude()>=LUNAR_CROSSING && (player.vy<0 || lunarLift()) &&
         !gameOver && !gameWon && !bathMode && !bathFading && !shopOpen && shopState==='closed' &&
         !ledgerOpen && !cargoManifestOpen && !sluiceStationOpen && !p3Pane && !itemWheel.open &&
         !roverMode && !softPlayEnabled && !seamCreditsOn && !seamExtractTiles) lunarBegin();

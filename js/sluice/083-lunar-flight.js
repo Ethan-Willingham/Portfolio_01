@@ -81,24 +81,56 @@
       p.vy=sy*93; p.vx=sx*101;
     }
   }
+  function lunarDown() { return keys.ArrowDown || keys.s || keys.S || dpad.down; }
+  // The last part of the approach follows a braking arc. World coordinates
+  // agree with the final tracking shot, including on a later visit when the
+  // original site has become a borehole.
+  var LUNAR_LAND_TIME=3.55;
+  function lunarSetApproach(m,t) {
+    var e=m.entry,p=m.rig;
+    var r=m.intro=Math.max(0,LUNAR_LAND_TIME-t);
+    e.elapsed=t;
+    var flight=Math.min(r,1.75);
+    var lift=e.quiet?14*lunarEase(r/LUNAR_LAND_TIME):flight*(22+184*flight);
+    p.x=p.renderX=e.pad-e.dir*lift*.39;
+    p.y=p.renderY=e.floor-lift;
+    p.vy=!e.quiet && r>0 && r<1.75?22+368*flight:0;
+    p.vx=p.vy*.39*e.dir;
+    var past=lunarEase((t-1.55)/1.23);
+    p.bodyTiltRender=e.quiet?0:e.tilt*(1-lunarEase(t/.5))+
+       e.dir*(.32*Math.sin(Math.min(1,t/2)*Math.PI)-.20*Math.sin(past*Math.PI));
+    var release=lunarEase((t-.38)/.72);
+    var brake=lunarEase((t-1.99)/.78);
+    p.thrustSpool=Math.max((1-release)*.93,brake*(.62+.38*lunarEase(r/.44))*lunarEase(r/.12));
+    p.thrusting=p.thrustSpool>.18;
+    p.onGround=r===0;
+    m.camX=p.x+11; m.camY=p.y+PLAYER_H;
+  }
   function lunarDrive(dt) {
     var m=lunar,p=m.rig;
     var left=keys.ArrowLeft||keys.a||keys.A||dpad.left;
     var right=keys.ArrowRight||keys.d||keys.D||dpad.right;
-    var down=keys.ArrowDown||keys.s||keys.S||dpad.down;
+    var down=lunarDown();
     var steer=(right?1:0)-(left?1:0);
     if (!lunarLift()) m.thrustLock=false;
     var up=lunarLift() && !m.thrustLock;
-    if (m.intro>0) { up=down=false; steer=0; }
+    if (up) down=false;
     if (steer) p.dir=steer;
     var prev=p.onGround;
     var vx=steer*(prev?165:202);
     var dv=(steer?(prev?900:580):(prev?1180:170))*dt;
     p.vx+=Math.max(-dv,Math.min(dv,vx-p.vx));
-    if (down && !up) p.vx=0;
+    // Down in clear air is a powered reversal. A short airborne gap
+    // after each drill stroke should not relight the jets in a solid seam.
+    var diving=down && !prev && !m.dig && (p.diving || !lunarSolid(p.x,p.y+TILE));
+    if (down && (!steer || prev)) p.vx=0;
+    if (diving && !p.diving) p.vy=Math.max(76,p.vy+84);
+    p.diving=diving;
+    p.divePower+=((diving?1:0)-p.divePower)*(1-Math.exp(-dt*26));
     if (up && !p.lifting && p.vy>=0) p.vy=Math.min(-49,p.vy-65);
     p.lifting=up;
-    p.vy=Math.max(-228,Math.min(265,p.vy+dt*(760/6-(up?555:0)+(down?360:0))));
+    var limit=diving?490:Math.max(265,p.vy-690*dt);
+    p.vy=Math.max(-228,Math.min(limit,p.vy+dt*(760/6-(up?555:0)+(diving?1620:down?360:0))));
     var hitX=0,hitY=0;
     var nx=p.x+p.vx*dt,ny=p.y+p.vy*dt;
     if (p.vx && lunarSolid(nx,p.y)) {
@@ -119,12 +151,13 @@
     }
     p.y=ny;
     p.onGround=hitY===1;
+    if (p.onGround || up) { p.diving=false; p.divePower=0; }
     if (down && p.onGround) lunarBite(p,0,1,dt);
     else if (up && hitY<0 && !steer) lunarBite(p,0,-1,dt);
     else if (hitX && steer===hitX && !up) lunarBite(p,steer,0,dt);
     else m.dig=null;
     p.thrusting=!!(up && !m.dig);
-    p.thrustSpool+=((p.thrusting?1:0)-p.thrustSpool)*(1-Math.exp(-dt*18));
+    p.thrustSpool=diving?0:p.thrustSpool+((p.thrusting?1:0)-p.thrustSpool)*(1-Math.exp(-dt*18));
     p.bodyTiltRender+=((p.onGround||m.dig?0:p.vx*.0014)-p.bodyTiltRender)*(1-Math.exp(-dt*9));
     if (p.onGround && Math.abs(p.vx)>50 && Math.random()<dt*17)
       lunarChips(p.x+11-p.dir*9,p.y+PLAYER_H-1,'#aebdd5',2,32);
@@ -137,7 +170,7 @@
     if (!window.SluiceAudio) return;
     if (SluiceAudio.sfx && SluiceAudio.sfx.ambience && SluiceAudio.sfx.ambience.zone())
       SluiceAudio.sfx.ambience.setZone(null);
-    if (SluiceAudio.flight) SluiceAudio.flight({spool:m.depart?0:p.thrustSpool,fx:p.fx,dt:dt});
+    if (SluiceAudio.flight) SluiceAudio.flight({spool:m.depart?lunarEase((.83-m.depart)/.5):Math.max(p.thrustSpool,p.divePower),fx:p.fx,dt:dt});
     if (ds && m.dig) {
       ds.start(LUNAR_SFX[m.dig.k]); ds.setProgress(m.dig.progress); m.sounding=true;
     } else if (ds && m.sounding) { ds.stop(); m.sounding=false; }
@@ -147,7 +180,23 @@
     var m=lunar,p=m.rig;
     lightingTick(dt,m);
     m.t+=dt; m.sinceSave+=dt; m.noticeTime-=dt; m.cheer=Math.max(0,m.cheer-dt);
-    m.intro=Math.max(0,m.intro-dt);
+    if (m.intro>0) {
+      if (!lunarLift()) m.thrustLock=false;
+      // Holding Down shortens the automatic burn on repeat visits.
+      var rate=m.entry.quiet?3.2:lunarDown()?1.85:m.trips>1?1.32:1;
+      lunarSetApproach(m,Math.min(LUNAR_LAND_TIME,m.entry.elapsed+dt*rate));
+      if (!m.intro) {
+        m.skyTime=m.entry.skyTime+LUNAR_LAND_TIME-m.t;
+        p.fx.landN++; p.fx.landVy=165;
+        sfxPlay('land-soft',{gain:.64,pitch:.86});
+      }
+      try { lunarAudio(dt); } catch (_) {}
+      return;
+    }
+    if (m.entry) {
+      m.entry.elapsed+=dt;
+      if (m.entry.elapsed>LUNAR_LAND_TIME+1.62) m.entry=null;
+    }
     if (m.depart) {
       m.depart+=dt;
       if (m.depart>1.65) { lunarHome(); return; }

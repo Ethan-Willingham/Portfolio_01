@@ -90,13 +90,13 @@
   // Viewed from a distance the same little world has polar ice, curling
   // fronts and a scattering of lit settlements just across the terminator.
   function buildLunarEarth(finish) {
-    var w = 208;
+    var w = 416;
     if (!lunarEarthWork) lunarEarthWork = lunarGlobe(w);
     var work = lunarEarthWork, d = work.img.data;
-    var end = finish ? w : Math.min(work.row + 26, w);
+    var end = finish ? w : Math.min(work.row + 20, w);
     for (var y = work.row; y < end; y++) {
       for (var x = 0; x < w; x++) {
-        var k = (y * w + x) * 4, nx = (x + 0.5 - w / 2) / 80, ny = (y + 0.5 - w / 2) / 80;
+        var k = (y * w + x) * 4, nx = (x + 0.5 - w / 2) / 160, ny = (y + 0.5 - w / 2) / 160;
         var rr = nx * nx + ny * ny, nz = Math.sqrt(Math.max(0, 1 - rr));
         var sun = -0.71 * nx - 0.53 * ny + 0.46 * nz, light = lunarEase(0.32 + sun * 2.3);
         if (rr > 1) {
@@ -329,22 +329,28 @@
     var a = ctx.globalAlpha, fade = lunarEase(p / 0.39);
     ctx.globalAlpha = a * fade;
     drawLunarStars(w, h, t, p * 0.19);
-    if (!lunarEarth) lunarEarth = buildLunarEarth(p > 0.05);
-    if (p > 0.05) {
-      var retreat = lunarEase((p - 0.05) / 0.96);
-      var r = Math.max(w, h) * (0.97 - retreat * 0.79);
-      var top = h * (0.655 + 0.42 * retreat);
-      var center = w * (0.5 + retreat * 0.22);
-      ctx.globalAlpha = a * lunarEase((p - 0.05) * 3.2);
-      ctx.drawImage(lunarEarth, center - r * 1.3, top - r * 0.3, r * 2.6, r * 2.6);
+    if (!lunarEarth) lunarEarth = buildLunarEarth(p > 0.095);
+    if (p > 0.095) {
+      var retreat = lunarEase((p - 0.05) / 0.95);
+      var size = Math.max(w,h)*2.16*(1-retreat)+Math.min(w*.43,h*.41)*1.24*retreat;
+      var center = w*(.5+.3*retreat);
+      // Track the visible edge, excluding the transparent halo. The
+      // planet recedes monotonically and never passes through the rig.
+      var top = h*.646*(1-retreat)+(h*1.015-Math.min(w*.43,h*.41)*1.24/2.6)*retreat;
+      ctx.globalAlpha=a*lunarEase((p-.095)*4.4);
+      ctx.drawImage(lunarEarth,center-size*.5,top-size*(.5-1/2.6),size,size);
     }
-    if (p > 0.10 && !lunarDisc) lunarDisc = buildLunarDisc(p > 0.22);
-    if (p > 0.22) {
-      var approach = (p - 0.22) / 0.78;
-      var diameter = h * (0.058 + 0.31 * approach * approach + 1.05 * Math.pow(approach, 9));
-      var x = w * (0.575 - 0.075 * approach), y = h * (0.16 + approach * 0.13) - diameter * 0.19;
-      ctx.globalAlpha = a * lunarEase((p - 0.22) * 6.5);
-      ctx.drawImage(lunarDisc, x - diameter / 2, y - diameter / 2, diameter, diameter);
+    if (p>.08 && !lunarDisc) lunarDisc=buildLunarDisc(p>.18);
+    if (p>.18) {
+      var approach=(p-.18)/.82;
+      var zoom=.08+.37*approach*approach+.55*Math.pow(approach,6);
+      var diameter=Math.min(h*.32,w*.28)*zoom*256/126;
+      var x=w*(.505-.131*lunarEase(approach));
+      var y=h*(.155+.089*lunarEase(approach));
+      ctx.globalAlpha=a*lunarEase((p-.18)*6.5);
+      lunarSlipstream(w,h,t,0,.68*lunarEase((p-.46)/.54));
+      ctx.drawImage(lunarDisc,x-diameter*.5,y-diameter*.5,diameter,diameter);
+      if (p>.67 && !lunarHorizonArt) lunarHorizonArt=lunarHorizonPlates();
     }
     ctx.restore();
   }

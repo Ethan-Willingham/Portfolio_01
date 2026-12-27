@@ -192,16 +192,10 @@
       ctx.fillRect(b.x,b.y,b.size,b.size);
     }
     ctx.globalAlpha=1;
-    if (p.thrustSpool>.08) {
-      var pulse=p.thrustSpool*(.86+.14*Math.sin(m.t*63));
-      lunarGlow(x,y+8,34,'#5ecaff',pulse*.54);
-      for (var s=-1;s<=1;s+=2) {
-        for (j=0;j<16*pulse;j++) {
-          var w=(3.1-j*.16)*pulse,tx=x+s*6+(s*.13-p.bodyTiltRender)*j;
-          ctx.fillStyle=j<4?'#fffcd8':j<9?'#8cf4ff':'#519aff';
-          ctx.fillRect(tx-w,y-2+j,w*2,1.1);
-        }
-      }
+    if (p.thrustSpool>.035) {
+      var coast=m.intro>0?lunarEase((m.intro-2.3)/.7):0;
+      var room=m.intro>0?Math.max(1,m.entry.floor-p.y+1):29;
+      drawRigBurn(p,m.t,p.thrustSpool,false,coast,room);
     }
     // Reuse the complete cab, tracks, suspension and articulated drill.
     // The save system and all other consumers always see the valley rig.
@@ -321,9 +315,11 @@
       var cue=m.noticeTime>0?m.notice:'';
       if (!saveLastOk) cue='Save failed. Check browser storage.';
       if (!cue && below<-12) cue='Keep flying up to return to Hollow Creek';
-      if (!cue && m.t<8 && m.crew.length===0 && Math.abs(bearing.x)<.5)
+      if (!cue && below<-3 && below>=-12 && m.t<20)
+        cue=isMobile||gpConnected?'Hold down to boost toward the surface':'Hold S or Down to boost toward the surface';
+      if (!cue && m.t<10 && m.crew.length===0 && Math.abs(bearing.x)<.5)
         cue=isMobile||gpConnected?'Hold down to dig toward the signal':'Hold S or Down to dig toward the signal';
-      if (!cue && m.t>=8 && m.t<14 && Math.abs(below)<2 && !lunarPrism()) cue='Lander log   /   Five of each mineral to light the sky';
+      if (!cue && m.t>=10 && m.t<16 && Math.abs(below)<2 && !lunarPrism()) cue='Lander log   /   Five of each mineral to light the sky';
       if (!cue && m.t<8 && m.crew.length>0 && bearing) cue='Follow the signal to another pilot';
       if (!cue && tiny && bearing) cue='Signal   '+(Math.abs(bearing.x)>.48 ?
         Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down'));
@@ -341,31 +337,48 @@
     ctx.restore();
   }
 
-  function lunarTransit(m) {
-    var w=viewW,h=viewH;
-    if (m.intro>0) {
-      ctx.save(); ctx.globalAlpha=lunarEase(m.intro/.78);
-      drawLunarApproach(w,h,1,m.t); ctx.restore();
+  // The return burns away from the actual point of departure. A deep
+  // recovery uses the same flight without needing a sky texture on load.
+  function lunarTransit(m,dt,left,top,scale) {
+    var w=viewW,h=viewH,p=m.rig,f=Math.min(1,m.depart/1.65);
+    var lift=lunarEase(f/.47), plunge=lunarEase((f-.43)/.56);
+    var depart=lunarEase(f/.28),clock=m.skyTime+m.t;
+    if (!lunarEarth) lunarEarth=buildLunarEarth(true);
+    ctx.save();ctx.globalAlpha=depart;
+    ctx.imageSmoothingEnabled=false;
+    drawLunarStars(w,h,clock,.32*lift);
+    lunarSlipstream(w,h,clock,0,.82*Math.sin(lift*Math.PI));
+    var base=Math.min(w*.43,h*.41);
+    var size=base+(combatReduceMotion?0:Math.max(h*2.2,w*1.55)*Math.pow(f,2.45));
+    var cx=w*(.705-.19*lift),cy=h*(.238+.17*lift+.6*plunge);
+    ctx.drawImage(lunarEarth,cx-size/2,cy-size/2,size,size);
+    ctx.restore();
+    var x=(p.x+11-left)*scale,y=(p.y+13-top)*scale;
+    var factor=scale;
+    if (!combatReduceMotion) {
+      x+=(w*.5-x)*lift;
+      y+=(h*(.29+.36*plunge)-y)*lift;
+      factor=scale*(1-lift)+lift*(2.6-1.17*plunge);
     }
-    if (m.depart) {
-      var f=m.depart/1.65;
-      ctx.save(); ctx.globalAlpha=lunarEase(f*4);
-      drawLunarStars(w,h,m.t,f);
-      // A save resumed under the iron shelf has not drawn the sky yet.
-      if (!lunarEarth) lunarEarth=buildLunarEarth(true);
-      var size=(.34+f*f*2.4)*Math.max(h,w*.8);
-      ctx.drawImage(lunarEarth,w*(.7-.22*f)-size/2,h*(.23+.79*f)-size/2,size,size);
-      ctx.translate(w*.5,h*(.32+.47*f));
-      var p=m.rig, old=player;
-      try {
-        player=p; ctx.scale(2.4-f,2.4-f); ctx.translate(-p.x-11,-p.y-13); drawPlayer();
-      } finally { player=old; }
-      ctx.restore();
-      if (f<.83) lunarText('HOLLOW CREEK   /   INBOUND',w/2,h*.16,13,'#f9e8c7','center');
-      if (f>.82) {
-        ctx.fillStyle='rgba(9,16,27,'+lunarEase((f-.82)/.18)+')'; ctx.fillRect(0,0,w,h);
+    ctx.save();
+    ctx.translate(x,y);ctx.scale(factor,factor);ctx.translate(-p.x-11,-p.y-13);
+    var old=player;
+    try {
+      player=p;
+      updateDrillAnim(dt);playerFxTick();
+      drawRigBurn(p,clock,1-lunarEase((f-.27)/.24),false,1,46);
+      if (plunge>0) {
+        lunarGlow(p.x+11,p.y+23,48,'#f69138',.38*plunge);
+        drawRigBurn(p,clock,plunge,true,.85,45);
       }
-    }
+      drawPlayer();
+    } finally { player=old;ctx.restore(); }
+    if (f>.7) lunarCloudCover(lunarEase((f-.7)/.29));
+  }
+  function lunarCloudCover(amount) {
+    var haze=ctx.createLinearGradient(0,0,0,viewH);
+    haze.addColorStop(0,'#132039');haze.addColorStop(.62,'#385579');haze.addColorStop(1,'#7298b7');
+    ctx.save();ctx.globalAlpha=amount;ctx.fillStyle=haze;ctx.fillRect(0,0,viewW+1,viewH+1);ctx.restore();
   }
   function drawLunarScene(dt) {
     var m=lunar, old=ctx;
@@ -378,16 +391,28 @@
       var altitude=LUNAR_SURFACE*TILE-m.camY;
       var scale=Math.min(worldScale,Math.max(1.15,(h-68)/176));
       var focus=(h-66)*(.636-.13*lunarEase(-altitude/195));
-      var left=m.camX-w/scale/2,top=m.camY-focus/scale;
+      var e=m.entry, center=w*.5, offset=m.camX-(LUNAR_PAD+.5)*TILE;
+      if (m.intro>0) {
+        var shot=lunarArrivalCamera(w,h,e,scale,focus);
+        scale=shot.scale; center=shot.x; focus=shot.y;
+        drawLunarPass(w,h,e,altitude,offset);
+      } else drawLunarSky(w,h,offset,altitude,m.skyTime+m.t);
+      var left=m.camX-center/scale,top=m.camY-focus/scale;
       var right=left+w/scale,bottom=top+h/scale;
-      drawLunarSky(w,h,m.camX-(LUNAR_PAD+.5)*TILE,altitude,m.t);
       ctx.save();
       try {
         ctx.scale(scale,scale);ctx.translate(-left,-top);
-        lunarTerrain(left,right,top,bottom);
-        lunarDrawRig(dt,left,right,top,bottom);
+        // The tracked rig clears the highest rim until the final descent.
+        if (!m.intro || e.quiet || e.elapsed>1.95) lunarTerrain(left,right,top,bottom);
+        if (e) drawLunarWash(e.pad+11,e.floor+PLAYER_H,e.elapsed-LUNAR_LAND_TIME,scale);
+        if (!m.depart) lunarDrawRig(dt,left,right,top,bottom);
       } finally { ctx.restore(); }
-      lunarDisplay();
-      lunarTransit(m);
+      if (m.depart) lunarTransit(m,dt,left,top,scale);
+      else if (!m.intro) {
+        ctx.save();
+        if (e) ctx.globalAlpha=lunarEase((e.elapsed-LUNAR_LAND_TIME)/.35);
+        lunarDisplay();
+        ctx.restore();
+      }
     } finally { ctx.restore(); ctx=old; }
   }
