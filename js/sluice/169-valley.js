@@ -485,8 +485,8 @@
       creekVillage.street(home, pad.x, sy);
       // Arching runs of copper wire hung from the eaves. Lamps have their own
       // tiny pools of light so their silhouettes remain readable during dusk.
-      stringLights(tower + 37, sy - 175, home - 33, sy - 92, 15, night, 32);
-      stringLights(home + 30, sy - 91, home + 150, sy - 72, 17, night, 25);
+      stringLights(tower + 37, sy - 175, home - 34, sy - 85, 15, night, 32);
+      stringLights(home + 32, sy - 85, home + 150, sy - 72, 17, night, 25);
       stringLights(home + 150, sy - 72, pad.x - 38, sy - 63, 18, night, 26);
       if (typeof banyaX !== 'undefined' && ENABLE_BATH && banyaX > pad.x && banyaX < pad.x + 390)
         stringLights(pad.x + 100, sy - 61, banyaX + 2, sy - 119, 30, night, 28);

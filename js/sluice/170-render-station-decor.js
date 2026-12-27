@@ -1,7 +1,12 @@
   // ====== RENDER: Station + decor drawing functions ======
 
-  // Shared material swatches for doors, workstations and the bath interior.
-  // The street exteriors and their changing light live in 169-village.
+  // ----- Building style: Frontier Soviet (v2 — outlined illustrated) -----
+  // Inspired by hand-painted pixel-art saloons reused as bureaucratic
+  // checkpoints: warm red-brown plank wood, stone foundation, arched
+  // false-front facade with a gold КОМЕНДАТУРА sign and a red star above,
+  // propaganda posters flanking a double door, smokestack and antenna
+  // poking past the arch. Every major shape gets a 1-px near-black outline
+  // (the single biggest stylistic move vs. the v1 flat-shape rebuild).
   var BLD = {
     // Wood — saturated saloon-red plank
     woodDeep:   '#2c1408',   // deepest shadow
@@ -1908,24 +1913,119 @@
     }
     // Blit under the active world transform. Dest size = cache px / ws, so the
     // sprite's internal ws-scaling cancels the transform's ws-scaling -> 1:1.
+    // A fractional camera offset would otherwise filter the already
+    // antialiased lettering a second time.
+    var smoothing = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
     ctx.drawImage(slot.canvas, ax, ay, cw / ws, ch / ws);
+    ctx.imageSmoothingEnabled = smoothing;
   }
 
+  // v11.84 — `drawStation` is a thin caching wrapper; the primitive draw
+  // lives in drawStationContent (cached via drawCachedStructure above).
   function drawStation(ti) {
     if (ti == null) ti = 0;
-    var cx = townStationCol(ti) * TILE + TILE / 2, gy = DECK_ROW * TILE;
-    if (cx + 78 < cam.x || cx - 78 > cam.x + screenW ||
-        gy + 2 < cam.y || gy - 164 > cam.y + screenH) return;
-    var saved = BLD;
-    BLD = TOWN_BLD[ti] || saved;
-    try { drawStationContent(ti); }
-    finally { BLD = saved; }
+    var cx = townStationCol(ti) * TILE + TILE / 2;
+    var groundY = DECK_ROW * TILE;
+    var savedBLD = BLD;
+    BLD = TOWN_BLD[ti] || savedBLD;
+    drawCachedStructure('station' + ti, 0,
+      cx - 74, groundY - 114, 148, 122,
+      'd' + Math.round((shopDoorT || 0) * 32) + 't' + ti,
+      function () { drawStationContent(ti); });
+    BLD = savedBLD;
+    creekVillage.shopSnow(cx, groundY);
   }
   function drawStationContent(ti) {
     if (ti == null) ti = 0;
-    var cx = townStationCol(ti) * TILE + TILE / 2, gy = DECK_ROW * TILE;
-    creekVillage.station(cx, gy);
-    drawDoubleDoor(cx - 9, gy - 34, 18, 26, performance.now() / 1000, shopDoorT);
+    // КОМЕНДАТУРА — old Western false-front saloon repurposed as a Soviet
+    // commandant's office. See helpers above for the visual vocabulary.
+    //
+    // Building bounds (world px, anchored to ground):
+    //   y = groundY-86 .. groundY-46   false-front facade (arched top, sign mid)
+    //   y = groundY-52 .. groundY-46   porch awning (overhangs the body)
+    //   y = groundY-46 .. groundY-8    wooden body (posters + double door)
+    //   y = groundY-8  .. groundY      stone foundation
+    // Width: 88 px body; awning + foundation extend a few px past.
+    var cx = townStationCol(ti) * TILE + TILE / 2;
+    var groundY = DECK_ROW * TILE;
+
+    var bx = cx - 48;
+    var W = 96;
+    var by = groundY - 86;     // top of arched facade
+    var t = performance.now() / 1000;
+
+    // Ground-cast shadow under the foundation
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.fillRect(bx - 8, groundY - 3, W + 16, 5);
+
+    // Smokestack + antenna BEHIND the facade (drawn first so the facade overlaps)
+    // Station smokestack still draws (silhouette stays) but no longer
+    // emits — the open-air fireplace is the compound's only active smoke
+    // source now. Pass `true` to re-enable.
+    drawSmokestack(bx + W - 18, by - 4, 5, 18, false);
+    drawAntenna(bx + 14, by + 4, 22, t);
+
+    // ----- False-front facade (arched top, plank body) -----
+    var fx = bx + 4, fy = by, fw = W - 8, fh = 40;
+    fillArchedFacade(fx, fy, fw, fh, 8);
+
+    // Inner trim border (darker rim 2 px inside the silhouette)
+    ctx.fillStyle = BLD.woodDeep;
+    ctx.fillRect(fx + 2, fy + 11, fw - 4, 1);                       // top inner trim
+    ctx.fillRect(fx + 2, fy + fh - 3, fw - 4, 1);                   // bottom inner trim
+    ctx.fillRect(fx + 2, fy + 11, 1, fh - 14);                      // left inner
+    ctx.fillRect(fx + fw - 3, fy + 11, 1, fh - 14);                 // right inner
+
+    // Red star centered above the sign on the arch
+    drawRedStar(fx + fw / 2, fy + 7, 5, 0);
+
+    // Gold sign board with КОМЕНДАТУРА
+    var sx = fx + 6, sy = fy + 20, sw = fw - 12, sh = 13;
+    drawSignBoard(sx, sy, sw, sh, 'КОМЕНДАТУРА');
+
+    // ----- Wood body (under the facade, behind the awning) -----
+    drawWoodPlanking(bx + 2, by + fh, W - 4, 38, 6);
+
+    // ----- Porch awning (slightly wider than body, metal cap on top) -----
+    var awnX = bx - 2, awnY = by + fh, awnW = W + 4, awnH = 6;
+    drawPorchAwning(awnX, awnY, awnW, awnH);
+    // Awning support posts at each end
+    var postH = groundY - (awnY + awnH);
+    ctx.fillStyle = BLD.outline;
+    ctx.fillRect(awnX + 1, awnY + awnH, 2, postH);
+    ctx.fillRect(awnX + awnW - 3, awnY + awnH, 2, postH);
+    ctx.fillStyle = BLD.woodDark;
+    ctx.fillRect(awnX + 1, awnY + awnH, 1, postH);
+    ctx.fillRect(awnX + awnW - 3, awnY + awnH, 1, postH);
+
+    // ----- Double doors (center) -----
+    var doorW = 18, doorH = 26;
+    var doorX = bx + Math.floor(W / 2) - Math.floor(doorW / 2);
+    var doorY = groundY - 8 - doorH;
+    drawDoubleDoor(doorX, doorY, doorW, doorH, t, shopDoorT);
+
+    // ----- Propaganda posters flanking the door -----
+    var pW = 16, pH = 18;
+    var pY = groundY - 8 - pH - 2;
+    drawPropagandaPoster(bx + 10, pY, pW, pH, 'star');
+    drawPropagandaPoster(bx + W - 10 - pW, pY, pW, pH, 'face');
+
+    // ----- Hanging oil lamp under the awning, just left of the door -----
+    drawOilLamp(doorX - 6, awnY + awnH + 2, t);
+
+    // ----- Stone foundation under the station only (compound is disabled). -----
+    drawStoneFoundation(bx - 4, groundY - 8, W + 8, 8);
+
+    // ----- Subtle rust streaks down the facade -----
+    drawRustStreak(bx + 20, by + 12, by + fh - 4, 0.30);
+    drawRustStreak(bx + W - 24, by + 16, by + fh - 8, 0.24);
+
+    // ----- Decor: oil drum + crate on the left side only -----
+    // Right-side decor removed so the fuel depot (now to the right of the
+    // station) has the 2-tile clearance required by BUILDING_STYLE §15.
+    drawCrate(bx - 14, groundY - 7, 7, 7);
+    drawOilDrum(bx - 22, groundY - 8);
   }
 
   // Open-air stone fireplace BETWEEN the КОМЕНДАТУРА station and the
@@ -2224,7 +2324,8 @@
   // v24.139 ЗАПРАВКА depot v2 replaced). The owner preferred this simpler
   // bay: a "floating" wood-shelf canopy on two iron posts over a spaced pump
   // + pay-out terminal, sky showing through the gaps, hanging oil lamp +
-  // REFUEL · DEPOSIT under the shelf. The v2 depot helpers (drawDepotCanopy /
+  // REFUEL and DEPOSIT painted above each machine.
+  // The v2 depot helpers (drawDepotCanopy /
   // drawCashBooth / drawFuelTank) stay defined as cold storage. Hit zone
   // (pumpPadRect) untouched — refuel + auto-deposit still arm there.
   function drawPumpPad() {
@@ -2236,7 +2337,7 @@
       depotX - 18, groundY - 86, W + 36, 94,
       (playerOnPumpPad() ? '1' : '0') + (player.refueling ? '1' : '0'),
       drawPumpPadContent);
-    creekVillage.depot(pad.x + pad.w / 2, groundY);
+    creekVillage.pumpSnow(pad.x + pad.w / 2, groundY);
   }
   function drawPumpPadContent() {
     var pad = pumpPadRect();
@@ -2257,6 +2358,8 @@
     var termX = pad.x + pad.w + innerGap;
     var leftPostX = pumpX - outerGap - postW;
     var rightPostX = termX + termW + outerGap;
+    var depotX = leftPostX;
+    var W = (rightPostX + postW) - leftPostX;     // 6+8+16+10+64+10+16+8+6 = 144
     var padCenterX = pad.x + pad.w / 2;
 
     var canopyY = groundY - 64;
@@ -2288,6 +2391,32 @@
       ctx.fillStyle = glow;
       ctx.fillRect(pad.x, groundY - 24, pad.w, 24);
     }
+
+    // ---------- Canopy — overhangs the posts by 8 px each side ----------
+    var canopyOverhang = 8;
+    var canopyX = depotX - canopyOverhang;
+    var canopyW = W + canopyOverhang * 2;          // 144 + 16 = 160
+    drawCanopy(canopyX, canopyY, canopyW, canopyH);
+
+    // ---------- Sign on top of the canopy ----------
+    var signW = 88, signH = 13;
+    var signX = Math.floor(padCenterX - signW / 2);
+    var signY = canopyY - signH - 2;
+    drawSignBoard(signX, signY, signW, signH, '★ ЗАПРАВКА ★');
+    // Painted on the fascia, directly above the pump and the terminal.
+    ctx.save();
+    ctx.font = 'bold 7px ' + UI_FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (var side = 0; side < 2; side++) {
+      var label = side ? 'DEPOSIT' : 'REFUEL';
+      var center = side ? termX + termW / 2 : pumpX + pumpW / 2;
+      ctx.fillStyle = BLD.woodDeep;
+      ctx.fillText(label, center, canopyY + 6, 38);
+      ctx.fillStyle = BLD.cream;
+      ctx.fillText(label, center, canopyY + 5, 38);
+    }
+    ctx.restore();
 
     drawOilLamp(padCenterX, canopyY + canopyH + 4, t);
 

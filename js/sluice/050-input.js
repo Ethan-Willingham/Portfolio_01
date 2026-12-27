@@ -454,11 +454,14 @@
 
   // Bounding box of the station building in world coords (matches drawStation).
   function isPointOnShop(wx, wy) {
-    // The outfitter’s gable narrows above the shop sign.
+    // Earth station: 96 wide × 86 tall (false-front arch + body + foundation).
+    // Generous left/right margin (~6 px) so it's easy to tap on mobile.
     var cx = nearestTownStationCol() * TILE + TILE / 2;
     var groundY = DECK_ROW * TILE;
-    var height=groundY-wy;
-    return height>=0 && height<=126 && Math.abs(wx-cx)<=Math.min(57, (126-height)*1.56);
+    var bx = cx - 48;
+    var by = groundY - 86;
+    if (wx >= bx - 6 && wx <= bx + 102 && wy >= by - 4 && wy <= groundY) return true;
+    return false;
   }
 
   function isInDpadZone(x, y) {
