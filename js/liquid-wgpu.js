@@ -8602,34 +8602,22 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   var waterRGB = mix(rp.waterColor.rgb, rp.waterFoam.rgb, foam);
   var transparency=1.;
   if(rp.reconstruction.y!=0. && aWaterEdge>.001) {
-    // Measure the moving column of water above the fragment. This also
-    // works on a fresh spill, a cut bank or a freely falling jet. No
-    // assumed waterline, and nothing shimmered onto dry terrain.
+    // Keep the glint local to the lip. Following each column to its
+    // first gap made a tiny ripple or bubble stripe the entire pool.
+    // The body instead has a smooth world-space wash, independent of
+    // the particles above it. Only the immediate rim can brighten.
     let sunny=rp.waterFoam.a;
     let inBath = rp.reconstruction.y < 0.;
-    let outdoor=1.-smoothstep(48.,186.,wp.y-rp.reconstruction.y);
+    let below=wp.y-rp.reconstruction.y;
+    let outdoor=1.-smoothstep(48.,186.,below);
     let daylight=mix(.43,.29+.71*sunny,outdoor);
-    var column=0.;
-    var filled=1.;
-    var step=1.35;
-    var cap=0.;
-    for(var tap=0;tap<7;tap++){
-      let q=vec2i(vec2f(fieldPx.x,max(0.,fieldPx.y-step*rp.dpws)));
-      filled*=smoothstep(.47*t,1.17*t,creekMass(q));
-      if(tap==0){cap=1.-filled;}
-      column+=filled;
-      step*=2.;
-    }
-    // Refine the interval containing the free surface. Two extra
-    // thickness bits suppress bands in slow, deep, still water.
-    var loDepth=1.35*exp2(floor(column)-1.);
-    var hiDepth=loDepth*2.;
-    for(var k=0;k<3;k++){
-      let mid=(loDepth+hiDepth)*.5;
-      let px=vec2i(vec2f(fieldPx.x,max(0.,fieldPx.y-mid*rp.dpws)));
-      if(creekMass(px)>=t){loDepth=mid;}else{hiDepth=mid;}
-    }
-    let depth=log2(loDepth/1.35)+1.;
+    let lip=vec2i(fieldPx-vec2f(0.,1.35*rp.dpws));
+    let across=vec2i(max(1,i32(.92*rp.dpws)),0);
+    let bound=vec2i(textureDimensions(fieldTex))-1;
+    let center=creekMass(clamp(lip,vec2i(0),bound));
+    let left=creekMass(clamp(lip-across,vec2i(0),bound));
+    let right=creekMass(clamp(lip+across,vec2i(0),bound));
+    var cap=1.-dot(smoothstep(vec3f(.47*t),vec3f(1.17*t),vec3f(left,center,right)),vec3f(.2,.6,.2));
     // A tall falling thread has very little water across it. Light its
     // exposed side and keep its colour shallow until it rejoins the pool.
     let thread = filmAlpha * (1. - smoothstep(1., 3., f.r));
@@ -8637,7 +8625,8 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
       let side = vec2i(max(vec2f(0.), in.pos.xy - vec2f(1.1, .35) * rp.dpws));
       cap = max(cap, thread * .77 * (1. - smoothstep(.3, 1.6, creekMass(side))));
     }
-    let deep=smoothstep(1.5,7.8,depth)*(1.-.76*thread);
+    let body=mix(.53,.09+.81*smoothstep(19.,88.,below),outdoor);
+    let deep=body*(1.-.84*max(thread,cap));
     let openWater=mix(vec3f(.09,.28,.47),vec3f(.13,.60,.68),daylight);
     let shade=vec3f(.045,.16,.31)+rp.waterColor.rgb*daylight*.28;
     let surface=mix(openWater,shade,deep);
@@ -8650,8 +8639,7 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let foamLight=mix(vec3f(.53,.82,.90),glint,.62);
     waterRGB=mix(surface,foamLight,clamp(foam*1.62,0.,1.));
     waterRGB=mix(waterRGB,glint,reflection);
-    // Reflection from a crest is warm. Light entering a pool loses red
-    // first, leaving a short blue-green shaft in the water itself.
+    // Preserve the moving headlamp and the view through the cab.
     let scatter = mix(vec3f(.98,.74,.37),vec3f(.29,.92,.86),rp.lampBeam.z);
     waterRGB += (1. - waterRGB) * scatter * lamp * (.20 + .46 * cap + .19 * foam + .24 * rp.lampBeam.z);
     transparency=.84+.14*deep+.15*cap;
@@ -8669,12 +8657,12 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
       let lantern = 1. - smoothstep(3., 53., lampDist);
       let sky = vec3f(.23, .75, .85) * (.67 + .33*sunny);
       let pool = mix(vec3f(.045,.22,.41), vec3f(.035,.39,.44), warmth);
-      let scatterK = smoothstep(.2, 6.6, depth) * (1. - .82 * thread);
+      let scatterK = .74 * (1. - .86 * max(cap,thread));
       waterRGB = mix(sky, pool, scatterK);
       waterRGB += (.06 + .04*flicker) * vec3f(.13,.64,.69) * (1.-scatterK);
       let sheen = cap * (.43 + .40*smoothstep(-.9, .9, flicker));
       waterRGB = mix(waterRGB, vec3f(.80, .98, 1.), min(1., sheen + 1.35*foam));
-      waterRGB = mix(waterRGB, vec3f(1., .84, .45), lantern * (.68*cap + .18*(1.-scatterK)));
+      waterRGB = mix(waterRGB, vec3f(1., .84, .45), lantern * (.75*cap + .07*thread));
       transparency = .79 + .16*scatterK + .14*cap;
     }
   }

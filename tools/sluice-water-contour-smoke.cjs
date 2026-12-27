@@ -57,6 +57,48 @@ window.__waterContourTest = {
       return { minAlpha: minAlpha, maxBlue: maxBlue, gap: gap, drop: pixels[316 * 4 + 3] };
     });
   },
+  crest: function () {
+    // Lift one narrow crest over a full pool. A change at the lip must
+    // not paint a column through the otherwise identical body underneath.
+    var g = liquidWGPU, x0 = 80 * TILE, y0 = 32;
+    var view = Object.assign(g.liquid.getView(), {
+      camX:x0, camY:0, dpws:3, creekY:16, snowLight:1, airborneSnow:null, workLamp:null, glintTime:0, windTravel:0
+    });
+    var cv = document.createElement('canvas');
+    cv.width = 330; cv.height = 330;
+    var layer = cv.getContext('2d', {willReadFrequently:true});
+    function row(y, x1, x2) {
+      for (var x=x1; x<x2; x+=1.25) {
+        var index = addLiquidParticle(0, x0+x, y, 0, 0, 0);
+        liquidDensity[index] = LIQUID_DENSITY;
+      }
+    }
+    function draw() {
+      g.uploadParticles(); g.draw(view);
+      layer.clearRect(0,0,330,330); layer.drawImage(g.renderCanvas,0,0);
+      return layer.getImageData(0,0,330,330).data;
+    }
+    var reflect = g.liquid.getReflection;
+    try {
+      // Isolate transmitted colour from any separate scene reflection.
+      if (reflect) g.liquid.getReflection = function () {return null;};
+      liquidCount = liquidOps.length = 0; liquidOpsOverflow = true; liquidMutationSeq++;
+      for (var y=y0; y<=108; y+=1.25) row(y,5,105);
+      var flat=draw();
+      for (y=y0-1.25; y>10; y-=1.25) row(y,46.25,55);
+      var peak=draw();
+      var delta=0;
+      for (y=3*(y0+6); y<300; y++) for (var x=120; x<186; x++) {
+        var offset=4*(330*y+x);
+        for (var i=0; i<4; i++) delta=Math.max(delta,Math.abs(peak[offset+i]-flat[offset+i]));
+      }
+      function at(y,c) { return 4*(330*(y*3)+150)+c; }
+      return { delta:delta, crest:peak[at(20,3)]-flat[at(20,3)], body:flat[at(65,3)],
+        gradient:flat[at(39,1)]-flat[at(98,1)] };
+    } finally {
+      if (reflect) g.liquid.getReflection = reflect;
+    }
+  },
   scene: function (surface, contact) {
     var opts = contact && typeof contact === 'object' ? contact : {};
     var row = surface ? SKY_ROWS : SKY_ROWS + 12, col = 80;
@@ -267,6 +309,11 @@ async function main() {
       const call = (fn, ...args) => page.evaluate(({ fn, args }) => window.__waterContourTest[fn](...args), { fn, args });
       console.log('Boot', await call('stop'));
       if (!cpu) {
+        const crest = await call('crest');
+        console.log('Local surface light', crest);
+        assert(crest.crest > 100 && crest.body > 125, 'The lifted crest and the submerged sample are visible');
+        assert(crest.delta < 3, 'A crest cannot cast a dark column through the pool');
+        assert(crest.gradient > 20, 'The pool keeps its broad gradient from the lip to the bed');
         const stream = await call('stream');
         console.log('Creek breakup', stream);
         for (const sample of stream) {
