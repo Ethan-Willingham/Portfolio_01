@@ -1861,126 +1861,6 @@
   // module, so the var initialiser sees it.
   var smokeDriver = SmokeFluid;
 
-  // ----- Surface wind ----------------------------------------------------
-  // Always-on breeze that drives smokeTune.wind_x. New games roll their
-  // initial tier so the surface never starts with the same wind every run.
-  // Only affects smoke — no impact on player physics.
-  // Visible to the player via windsocks rendered near both stations.
-  var surfaceWind = {
-    current: 0,
-    target: 0,
-    shiftT: 10,
-    flutter: 0,
-  };
-
-  // Wind tier state machine.
-  // Transitions:  still → calm / strong
-  //               calm  → calm-same / calm-opposite / still / strong-same
-  //               strong → calm-same (always)
-  // After a strong→calm transition, that calm can only go to still or
-  // calm-opposite (no immediate re-escalation).
-  var windTier    = 'still';   // 'still' | 'calm' | 'strong'
-  var windDir     = 1;         // current signed direction (+1 / -1)
-  var windFromStrong = false;  // true when this calm followed a strong
-  var windGustT   = 0;         // countdown to next gust check while strong
-
-  var WIND_SPLAT_VEL    = 1.0;
-  var WIND_SPLAT_RADIUS = 0.045;
-  var WIND_SPLAT_NX     = 9;
-  var WIND_FALLBACK     = 12;
-
-  // Live-tunable — read every frame so slider changes apply immediately.
-  // Effective wind_x per tier (user-tuned: magnitude × shader scale).
-  var WIND_CALM   = 0.083;   // calm stays subtle
-  var WIND_STRONG = 0.45;    // v11.74 — was 0.86; high-wind tier toned down
-  var WIND_GUST   = 0.95;    // v11.74 — was 2.15; gust peaks went way too high
-  var WIND_VISUAL_MAX = 0.45; // sock/banner full-deflect at ~strong level (tracks WIND_STRONG)
-
-  function windSetTarget(tier, dir, target, shiftT, gustT, currentScale) {
-    windTier = tier;
-    windDir = dir || (Math.random() < 0.5 ? -1 : 1);
-    surfaceWind.target = target;
-    surfaceWind.shiftT = shiftT;
-    windGustT = gustT || 0;
-    if (currentScale !== null && currentScale !== undefined) {
-      surfaceWind.current = surfaceWind.target * currentScale;
-      smokeTune.wind_x = surfaceWind.current;
-    }
-  }
-
-  function initSurfaceWind() {
-    var dir = Math.random() < 0.5 ? -1 : 1;
-    var r = Math.random();
-    windFromStrong = false;
-    surfaceWind.flutter = Math.random() * Math.PI * 2;
-    if (r < 0.22) {
-      windSetTarget('still', dir, 0, 8 + Math.random() * 35, 0, 0);
-    } else if (r < 0.58) {
-      windSetTarget('calm', dir, dir * WIND_CALM, 25 + Math.random() * 70, 0, 0.35 + Math.random() * 0.65);
-    } else if (r < 0.86) {
-      windSetTarget('strong', dir, dir * WIND_STRONG * (0.85 + Math.random() * 0.35), 22 + Math.random() * 55, 4 + Math.random() * 8, 0.45 + Math.random() * 0.45);
-    } else {
-      windSetTarget('strong', dir, dir * WIND_GUST * (0.75 + Math.random() * 0.35), 16 + Math.random() * 34, 3 + Math.random() * 6, 0.35 + Math.random() * 0.40);
-    }
-  }
-
-  function windNextTier() {
-    var r = Math.random();
-    if (windTier === 'still') {
-      windDir = Math.random() < 0.5 ? -1 : 1;
-      windFromStrong = false;
-      if (r < 0.72) {
-        windSetTarget('calm', windDir, windDir * WIND_CALM, 25 + Math.random() * 75, 0, null);
-      } else {
-        windSetTarget('strong', windDir, windDir * WIND_STRONG, 25 + Math.random() * 55, 5 + Math.random() * 9, null);
-      }
-
-    } else if (windTier === 'calm') {
-      if (windFromStrong) {
-        if (r < 0.5) {
-          windSetTarget('still', windDir, 0, 18 + Math.random() * 45, 0, null);
-        } else {
-          windDir = -windDir;
-          windSetTarget('calm', windDir, windDir * WIND_CALM, 25 + Math.random() * 75, 0, null);
-        }
-        windFromStrong = false;
-      } else {
-        if (r < 0.42) {
-          windSetTarget('calm', windDir, windDir * WIND_CALM, 25 + Math.random() * 75, 0, null);
-        } else if (r < 0.62) {
-          windDir = -windDir;
-          windSetTarget('calm', windDir, windDir * WIND_CALM, 25 + Math.random() * 75, 0, null);
-        } else if (r < 0.76) {
-          windSetTarget('still', windDir, 0, 18 + Math.random() * 45, 0, null);
-        } else {
-          windSetTarget('strong', windDir, windDir * WIND_STRONG, 25 + Math.random() * 55, 5 + Math.random() * 9, null);
-        }
-      }
-
-    } else {
-      windFromStrong = true;
-      windSetTarget('calm', windDir, windDir * WIND_CALM, 25 + Math.random() * 75, 0, null);
-    }
-  }
-
-  function updateSurfaceWind(dt) {
-    if (windTier === 'strong') {
-      windGustT -= dt;
-      if (windGustT <= 0) {
-        surfaceWind.target = windDir * (Math.random() < 0.55 ? WIND_GUST * (0.85 + Math.random() * 0.30) : WIND_STRONG * (0.85 + Math.random() * 0.35));
-        windGustT = 4 + Math.random() * 9;
-      }
-    }
-
-    surfaceWind.shiftT -= dt;
-    if (surfaceWind.shiftT <= 0) windNextTier();
-
-    var k = 1 - Math.exp(-0.35 * dt);
-    surfaceWind.current += (surfaceWind.target - surfaceWind.current) * k;
-    surfaceWind.flutter += dt * (3 + Math.abs(surfaceWind.current) * 2.5);
-    smokeTune.wind_x = surfaceWind.current;
-  }
-
   // ----- Live-tunable smoke parameters (wired to the side panel) ----------
   // All numeric. Sliders in sluice.html mutate this object directly.
   var smokeTune = {
@@ -2882,9 +2762,10 @@
   // Wind belongs to the world, not an exhaust recipe or its emission switch.
   // Refresh it for every active field, including a plume fading after equip,
   // and move the surface cutoff with the camera so cave smoke stays sheltered.
-  function smokeFluidApplyWind(driver) {
+  function smokeFluidApplyWind(driver, timeScale) {
     if (!driver || !driver.config) return;
-    driver.config.wind_x = smokeTune.wind_x;
+    // Dye is advected in normalized coordinates using simulation time.
+    driver.config.wind_x = p4WindSpeed() / (Math.max(1,smokeFluidDomainWorldW) * (timeScale || 1));
     var originY = cam.y - smokeFluidMarginWorldY;
     var surfaceY = (SKY_ROWS * TILE - originY) / Math.max(1, smokeFluidDomainWorldH);
     driver.config.wind_above_y = Math.max(0, Math.min(1, 1 - surfaceY));
@@ -2973,8 +2854,7 @@
       var sideJ = Math.sin(smokeFluidShedPhase) * 0.8;
       var velX = sideJ * smokeTune.diesel_shed_amp
                - player.dir * smokeTune.diesel_dir_force * (isActive ? 1 : 0.4)
-               - player.vx * smokeTune.diesel_vx_coupling
-               + smokeTune.wind_x;
+               - player.vx * smokeTune.diesel_vx_coupling;
       var velY = (isActive ? smokeTune.diesel_velY_active : smokeTune.diesel_velY_idle)
                + smokeTune.wind_y;
       velX *= motionScale;
@@ -3096,7 +2976,7 @@
       var smokeRun = !PERF_SMOKE_IDLE_SKIP || smokeAwakeT > 0;
       var _us5 = performance.now();
       if (smokeRun) {
-        smokeFluidApplyWind(smokeDriver);
+        smokeFluidApplyWind(smokeDriver, smokeTimeScale);
         if (smokeDriver.setMovingBodies) smokeDriver.setMovingBodies(smokeFluidMovingBodies(),
           cam.x - smokeFluidMarginWorldX, cam.y - smokeFluidMarginWorldY,
           smokeFluidDomainWorldW, smokeFluidDomainWorldH, smokeStepDt,
@@ -3253,7 +3133,7 @@
     var t = performance.now() * 0.001;
     var a = Math.max(0.10, Math.min(0.58, rate * (active ? 3.0 : 4.6)));
     var h = active ? 12 : (moving ? 9 : 6);
-    var lean = -player.dir * (1.0 + Math.abs(player.vx) * 0.010) + smokeTune.wind_x * 1.5;
+    var lean = -player.dir * (1.0 + Math.abs(player.vx) * 0.010) + (player.y < SKY_ROWS*TILE ? surfaceWind.current * 1.5 : 0);
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     var grad = ctx.createLinearGradient(ex.x, ex.y + 1.5, ex.x + lean, ex.y - h);

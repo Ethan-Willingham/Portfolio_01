@@ -1,104 +1,202 @@
-  /* The old workings. Terrain, ore and springs enter the normal world grid.
-     The same shaft you cut to get in can drain the entire pond. Only discoveries
-     and unopened springs need their own save state, never a second copy of rock. */
-  var hollowsSites = [], hollowTime = 0;
-  function hollowsLayout() {
+  /* A save owns its mine. Rebuild only its immutable room outlines, landmarks
+     and mineral traces from the seed. Dug rock, water and living residents
+     stay in the same simulation and save streams as the rest of the world. */
+  var hollowsSites = [], hollowTime = 0, hollowMapSeed = 0;
+  function hollowsLayout(seed) {
     hollowTime = 0;
-    // Offsets from the deck. The depths are intentionally staggered around the
-    // naturally generated mineral pockets. Each chamber is seven to nine tiles tall.
+    hollowMapSeed = seed >>> 0;
     hollowsSites = [
-      // name, shaft, crown, floor, radius, pearl offset, cash, vein, water type, palette
-      ['Lantern Spring',   -6,   4,   8,  8,  3,   45, 'copper',     0,  ['#072332','#137278','#65efce','#f7c369']],
-      ['The Drowned Bell', 23,  16,  21,  9, -4,   95, 'malachite',  0,  ['#101b38','#295294','#6ee8ff','#ffb650']],
-      ['The First Molt',   -8,  35,  41, 10,  4,  200, 'iron',      -1,  ['#271638','#8e3562','#ff9caf','#ffd88f']],
-      ['Glass Cathedral',  22,  72,  78, 11, -5,  350, 'turquoise',  2,  ['#091c3b','#215d83','#7adffe','#feaeec']],
-      ['Amber Orchard',    -9, 128, 134, 10,  4,  690, 'amber',      3,  ['#27121f','#934730','#ffae57','#ffed91']],
-      ['The Sleeper',      23, 236, 243, 12, -5, 1200, 'gold',      -1,  ['#1e123c','#5b399f','#c2a3ff','#6bffea']]
+      // name, offset range, roof range, height, half width, pearl offset,
+      // prize, host ore, liquid, finite discharge, palette, rumor and field note
+      ['Lantern Spring', -28,-20, 24,30, 7,9,5, 120, 'copper', 0,1700,
+        ['#062532','#087076','#70f4ce','#ffbd63'],
+        'Below the west pond, copper glows sea green. Look past 15 m.',
+        'The willow holds rain in its lanterns. Brush the hanging lights.'],
+      ['The Drowned Bell', 24,36, 51,60, 8,10,-6, 190, 'malachite', 0,1420,
+        ['#101b38','#295294','#6ee8ff','#ffb650'],
+        'Miners east of town heard a bell near 60 m. Watch for blue sparks.',
+        'A rush of air or a jet against the bronze can ring the bell.'],
+      ['The First Molt', -19,-11, 84,96, 7,10,5, 280, 'iron', -1,0,
+        ['#271638','#8e3562','#ff9caf','#ffd88f'],
+        'Pink flecks in the iron west of town. Some say they blink.',
+        'One eye in the pink shell. Fly close to see what stirs.'],
+      ['Glass Cathedral', 15,28, 129,139, 9,12,-6, 420, 'turquoise', 2,0,
+        ['#091c3b','#215d83','#7adffe','#feaeec'],
+        'Far down the east shafts, even a lamp gives off a rainbow.',
+        'Brush the heart of the window. Watch where the light goes.'],
+      ['Amber Orchard', -38,-24, 177,188, 7,11,5, 740, 'amber', 3,0,
+        ['#27121f','#934730','#ffae57','#ffed91'],
+        'A sweet smell runs along the last golden seams before the western ice.',
+        'Ripe lantern fruit spills nectar when shaken. Empty skins stay behind.'],
+      ['The Sleeper', 24,39, 244,256, 9,12,-6, 1200, 'gold', -1,600,
+        ['#1e123c','#5b399f','#c2a3ff','#6bffea'],
+        'A violet pulse in the eastern ice. Some nights it follows you home.',
+        'Its eye follows movement. Come close enough to catch a tear.']
     ].map(function (a, i) {
-      var c = DECK_CENTER_COL + a[1], base = SKY_ROWS + a[3];
-      var s = { name:a[0], c:c, crown:SKY_ROWS + a[2], base:base, w:a[4],
-        x:(c + a[5] + 0.5) * TILE, y:base * TILE - 27,
-        entryX:(c + 0.5) * TILE, entryY:SKY_ROWS * TILE,
-        depth:a[3], reward:a[6], shell:i >= 2 ? 1 : 0, index:i, ore:a[7], water:a[8],
-        pal:a[9], found:false, seeded:false, px:0, py:0, open:false, bloom:0, swing:0,
-        speed:0, awake:0, top:[], bottom:[], wall:null, flow:0, head:i===0 ? 1600 : 0 };
-      for (var d = -s.w; d <= s.w; d++) {
-        var edge = Math.abs(d) / s.w;
-        var teeth = Math.sin(2.7 * d + i * 7) * 0.65;
-        var up = Math.max(0, Math.round((a[3]-a[2]-1) * 0.76 * Math.pow(edge, 3) + teeth));
-        if (Math.abs(d) < 3) up = 0;
-        s.top.push(s.crown + up);
-        s.bottom.push(base - (edge > 0.87 ? 1 : 0));
+      var random = hollowSeed(hollowMapSeed ^ Math.imul(i+1,0x9e3779b1));
+      var c = DECK_CENTER_COL + a[1] + Math.floor(random()*(1+a[2]-a[1]));
+      var crown = SKY_ROWS + a[3] + Math.floor(random()*(1+a[4]-a[3]));
+      var base = crown + a[5], w = a[6];
+      var s = { name:a[0], c:c, crown:crown, base:base, w:w,
+        x:(c + a[7] + 0.5) * TILE, y:base * TILE - 27,
+        entryX:(c + 0.5) * TILE, entryY:crown * TILE,
+        depth:base-SKY_ROWS, reward:a[8], shell:i>=2 ? 1 : 0, index:i, ore:a[9], water:a[10],
+        head:a[11], pal:a[12], rumor:a[13], note:a[14],
+        found:false, seeded:false, traced:false, visited:false, touched:false,
+        open:false, bloom:0, swing:0, speed:0, awake:0, top:[], bottom:[], wall:null,
+        flow:0, glints:[], shoots:[], pulse:0, ring:0 };
+      s.px=s.x; s.py=s.y;
+      // The bed is the actual collision surface, including the ledges and
+      // shallow shoulders where a stream meets the pool. Leave a dry landing.
+      var bowl = [[1,1,2,2,1,1],[1,1,1,2,2,1,1,1],[],[1,2,1,1,2,1],[1,1,2,1,1],[]][i];
+      for (var d=-w; d<=w; d++) {
+        var edge=Math.abs(d)/w, slope=1+0.22*Math.sin(d*0.71+i);
+        var up = Math.round(Math.pow(edge,2.7)*(a[5]-2)*slope+random()*1.3-0.45);
+        if (Math.abs(d)<=3) up=0;
+        var pool=bowl[d+Math.floor((bowl.length-1)/2)] || 0;
+        var shelf=(edge>=0.84 ? 1 : 0)+(edge>=0.97 && (d<0)===(i%2===0) ? 1 : 0);
+        var bottom=base+pool-shelf;
+        s.top.push(Math.min(bottom-2,crown+Math.max(0,up)));
+        s.bottom.push(bottom);
       }
+      // Keep two rows of clear headroom through every change in elevation.
+      for (var k=1;k<s.top.length;k++) {
+        var limit=Math.min(s.bottom[k-1],s.bottom[k])-2;
+        s.top[k-1]=Math.min(s.top[k-1],limit);
+        s.top[k]=Math.min(s.top[k],limit);
+      }
+      hollowTraces(s,random);
+      hollowShoots(s,random);
       return s;
     });
   }
 
+  // Loose mineral threads converge on the roof and flanks. One
+  // crosses the old workings so even a narrow shaft can expose a clue.
+  function hollowTraces(s,random) {
+    var sign=s.c<DECK_CENTER_COL ? -1 : 1;
+    function trace(c0,r0,c1,r1,bow) {
+      var steps=Math.ceil(Math.hypot(c1-c0,r1-r0)*2.6);
+      for (var n=0;n<steps;n++) {
+        var t=n/steps, bend=Math.sin(t*Math.PI);
+        var x=c0+(c1-c0)*t + 0.34*Math.sin(14*t)+0.36*random();
+        var y=r0+(r1-r0)*t + bend*bow + 0.4*Math.sin(17*t) + 0.34*random();
+        var strength=0.23+0.77*t;
+        s.glints.push({c:Math.floor(x),r:Math.floor(y),x:x*TILE,y:y*TILE,
+          strength:strength, phase:random()*0.8+t*16});
+      }
+    }
+    var high=s.crown-(s.index===0?9:17);
+    trace(DECK_CENTER_COL-sign*3,high,s.c-sign*3,s.crown,-1.75);
+    // A horizontal branch lingers beside the first crosscut. A miner
+    // following the seam east or west may otherwise miss its downward bend.
+    if (s.index===0) trace(DECK_CENTER_COL-8,high+0.4,s.c+4,high+3.9,-0.9);
+    trace(s.c+sign*(s.w+8),s.crown-8,s.c+sign*2,s.crown,1.9);
+    trace(DECK_CENTER_COL-sign*3,s.base+5,s.c-sign*(s.w+0.5),s.base-3,-2.6);
+    s.traceTop=high-3;
+  }
+
+  function hollowShoots(s,random) {
+    if (s.index!==0 && s.index!==4) return;
+    var orchard=s.index===4;
+    var n=orchard ? 11 : 18;
+    for (var i=0;i<n;i++) {
+      var u=i/(n-1);
+      var x=s.entryX+(orchard ? (u-0.5)*TILE*16 : -4*TILE+(u-0.5)*196) + 5*random();
+      var k=Math.floor(x/TILE)-s.c+s.w;
+      var y=orchard ? s.top[k]*TILE : s.base*TILE-157+Math.pow(2*u-1,2)*49+random()*14;
+      var len=orchard ? 52+random()*94 : 26+random()*56;
+      len=Math.min(s.bottom[k]*TILE-44-y,len);
+      s.shoots.push({x:x,y:y,len:len,k:k,dx:0,v:0,phase:random()*6.28,
+        tipX:x,tipY:y+len,head:orchard ? 130 : 48,flow:0,ripe:false});
+    }
+  }
+
   function hollowsGenerate() {
-    hollowsLayout();
-    for (var i = 0; i < hollowsSites.length; i++) {
-      var s = hollowsSites[i];
-      for (var k = 0; k < s.top.length; k++) {
-        var c = s.c - s.w + k;
-        // Preserve the ends of unusually deep optional lakes.
-        for (var p = 0; p < surfacePonds.length; p++) {
-          var pond = surfacePonds[p];
-          if (c >= pond.cL - 1 && c <= pond.cR + 1 && SKY_ROWS + pond.d >= s.top[k]) {
-            s.top[k] = Math.min(s.bottom[k], SKY_ROWS + pond.d + 1);
-          }
+    hollowsLayout(Math.floor(Math.random()*4294967296));
+    for (var i=0;i<hollowsSites.length;i++) {
+      var s=hollowsSites[i];
+      // Absorb any older, rectangular deposit intersecting this chamber
+      // before carving. A second liquid source in the wall would reseed it.
+      for (var j=mineralDeposits.length-1;j>=0;j--) {
+        var p=mineralDeposits[j];
+        if (p.r+2<s.crown-1 || p.r>s.base+2 || p.c+4<s.c-s.w || p.c-1>s.c+s.w) continue;
+        for (var z=p.r;z<p.r+2;z++) for (var a=p.c;a<p.c+4;a++)
+          if (!world[z][a]) world[z][a]=STONE_PROTO;
+        mineralDeposits.splice(j,1);
+      }
+      for (var k=0;k<s.top.length;k++) {
+        var c=s.c-s.w+k, roof=s.top[k], floor=s.bottom[k];
+        for (var r=roof; r<floor; r++) world[r][c]=null;
+        if (!world[roof-1][c]) world[roof-1][c]=STONE_PROTO;
+        if (!world[floor][c]) world[floor][c]=STONE_PROTO;
+        // Stone keeps rain from soaking into the soil until the miner
+        // cuts a drain. Include vertical faces and both lips of the bowl.
+        var lip=Math.max(s.bottom[k-1]||0,s.bottom[k+1]||0,floor);
+        if (s.water>=0 && lip>s.base) {
+          for (r=floor;r<=lip;r++) world[r][c]=STONE_PROTO;
         }
-        var roof = s.top[k], floor = s.bottom[k];
-        if (floor <= roof || c <= 0 || c >= COLS - 1) continue;
-        for (var r = roof; r < floor; r++) world[r][c] = null;
-        if (!world[roof - 1][c]) world[roof - 1][c] = DIRT_PROTO;
-        if (!world[floor][c]) world[floor][c] = STONE_PROTO;
-        if ((k === 1 || k === s.top.length - 3 || k === s.top.length - 2) && ORES[s.ore])
-          world[floor][c] = { type:s.ore, hp:ORES[s.ore].hp };
-      }
-      if (s.water >= 0) {
-        // Mineral deposits have an actual 4 x 2 fluid footprint. Wait to seed
-        // it until a skylit connection reaches the cavern. This also avoids
-        // running an invisible fluid solver in the player’s first frame.
-        for (r = s.base; r <= s.base + 2; r++) for (c = s.c - 3; c <= s.c + 2; c++)
-          world[r][c] = (r === s.base + 2 || c === s.c - 3 || c === s.c + 2) ? STONE_PROTO : null;
+        if ((k===1 || k===s.top.length-3 || k===s.top.length-2) && ORES[s.ore])
+          world[floor][c]={type:s.ore, hp:ORES[s.ore].hp};
       }
     }
-    // A visible coal seam runs through the starter shaft. The right bank
-    // stays intact until dug, so a first load can reach the boiler.
-    var first = hollowsSites[0];
-    for (var dx = -2; dx <= 1; dx++) {
-      c = first.c + dx;
-      world[SKY_ROWS+1][c] = DIRT_PROTO;
-      world[SKY_ROWS+2][c] = dx === -2 ? DIRT_PROTO : STONE_PROTO;
-      world[SKY_ROWS+3][c] = {type:'coal', hp:ORES.coal.hp};
+    // Starter fuel remains in town, independent of the distant spring.
+    var shaft=DECK_CENTER_COL-6;
+    for (var dx=-2;dx<=1;dx++) {
+      c=shaft+dx;
+      world[SKY_ROWS+1][c]=DIRT_PROTO;
+      world[SKY_ROWS+2][c]=dx===-2?DIRT_PROTO:STONE_PROTO;
+      world[SKY_ROWS+3][c]={type:'coal',hp:ORES.coal.hp};
     }
-    world[SKY_ROWS+1][first.c+1] = {type:'coal', hp:ORES.coal.hp};
-    world[first.base][first.c+3] = STONE_PROTO;
-    world[first.base][first.c+4] = {type:'coal', hp:ORES.coal.hp};
-    world[first.base][first.c+5] = {type:'coal', hp:ORES.coal.hp};
+    world[SKY_ROWS+1][shaft+1]={type:'coal',hp:ORES.coal.hp};
   }
 
   function hollowsSave() {
-    return hollowsSites.map(function (s) { return (s.found ? 1 : 0) | (s.seeded ? 2 : 0) | (s.head << 2); });
+    return { seed:hollowMapSeed, rooms:hollowsSites.map(function(s) {
+      return { found:s.found, seeded:s.seeded, traced:s.traced, visited:s.visited,
+        touched:s.touched, head:s.head,
+        fruit:s.shoots.length ? s.shoots.map(function(b) {return b.ripe ? b.head : -1;}) : undefined };
+    })};
   }
   function hollowsRestore(a) {
-    hollowsLayout();
-    // Never regenerate terrain over an older player's excavations.
-    if (!Array.isArray(a)) { hollowsSites.length = 0; return; }
-    for (var i = 0; i < hollowsSites.length; i++) {
-      var s = hollowsSites[i];
-      s.found = !!(a[i] & 1); s.seeded = !!(a[i] & 2);
-      s.head = i===0 ? Math.min(1600, a[i] >>> 2) : 0;
+    hollowsSites=[];
+    if (!a || !Number.isInteger(a.seed) || !Array.isArray(a.rooms) || a.rooms.length!==6) return;
+    hollowsLayout(a.seed);
+    for (var i=0;i<hollowsSites.length;i++) {
+      var s=hollowsSites[i], state=a.rooms[i] || {};
+      s.found=!!state.found; s.seeded=!!state.seeded;
+      s.traced=!!state.traced; s.visited=!!state.visited; s.touched=!!state.touched;
+      s.head=Math.max(0,Math.min(s.head,state.head|0));
+      if (s.shoots.length && Array.isArray(state.fruit)) {
+        for (var j=0;j<s.shoots.length;j++) {
+          var b=s.shoots[j], count=state.fruit[j];
+          if (count>=0) { b.ripe=true; b.head=Math.min(b.head,count|0); }
+        }
+      }
     }
   }
   function hollowsFound() {
-    var n = 0;
-    for (var i = 0; i < hollowsSites.length; i++) if (hollowsSites[i].found) n++;
+    var n=0;
+    for (var i=0;i<hollowsSites.length;i++) if (hollowsSites[i].found) n++;
     return n;
   }
   function hollowsNext() {
-    for (var i = 0; i < hollowsSites.length; i++) if (!hollowsSites[i].found) return hollowsSites[i];
+    for (var i=0;i<hollowsSites.length;i++) if (!hollowsSites[i].found) return hollowsSites[i];
     return null;
+  }
+  function hollowsHint() {
+    var s=hollowsNext();
+    if (!s || !player) return '';
+    var x=player.x+PLAYER_W/2, y=player.y+PLAYER_H/2;
+    if (typeof p3!=='undefined' && p3 && p3.signal) {
+      var dx=s.x-x, dy=s.y-y, dist=Math.round(Math.hypot(dx,dy)/TILE);
+      var arrow='→↘↓↙←↖↑↗'[(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
+      return (s.visited?s.name:'Pearl')+'  '+arrow+' '+dist+' m';
+    }
+    if (s.visited) return s.name+'  ·  Pearl';
+    if (s.open) return 'A draft in the rock';
+    if (s.traced) return ['Sea-green seam','Blue sparks','Rose quartz','Prismatic seam','Amber veins','Violet pulse'][s.index];
+    return '';
   }
 
   function hollowVisible(s,pad) {
@@ -107,84 +205,172 @@
       (s.base+2)*TILE >= cam.y - pad && s.crown*TILE <= cam.y + screenH + pad;
   }
 
+  function hollowExposed(v) {
+    return tileAt(v.r,v.c) && litRingHit(v.r,v.c,1);
+  }
+
+  // Populate the bowl only on first breach. An excavated drain is allowed
+  // to empty it immediately. Store parked particles in the normal journal
+  // so a return visit can never recreate water or duplicate the harvest.
+  function hollowFill(s) {
+    if (s.water<0 || s.seeded) return;
+    s.seeded=true;
+    for (var k=0;k<s.bottom.length;k++) {
+      var bottom=s.bottom[k]*TILE;
+      if (bottom<=s.base*TILE) continue;
+      var left=(s.c-s.w+k)*TILE;
+      for (var py=s.base*TILE+(s.index===0 ? 15 : 9);py<bottom-1.5;py+=1.25) {
+        for (var px=left+1;px<left+TILE-1;px+=1.25)
+          mineralLiquidPark(s.water,px,py);
+      }
+    }
+    mineralLiquidClock=0;
+    mineralLiquidTick(0);
+  }
+  function hollowPour(tank,type,x,y,vx,vy,rate,dt) {
+    if (!tank.head) return;
+    tank.flow=Math.min(30,tank.flow+dt*rate);
+    var n=Math.min(tank.head,Math.floor(tank.flow));
+    if (n) {
+      var added=liquidToolEmit(type,n,x,y,vx,vy);
+      tank.head-=added;
+      tank.flow-=added;
+    }
+  }
+
+  // Target coordinates are absolute, shared by the drawing and contact tests.
+  function hollowSpray(x,y,r) {
+    if (typeof p3Jet==='undefined' || !p3Jet || !p3Jet.armed || !(p3Jet.force>0.15)) return 0;
+    var px=player.x+PLAYER_W/2, py=player.y+5;
+    var vx=Math.cos(p3Jet.angle), vy=Math.sin(p3Jet.angle);
+    var dx=x-px, dy=y-py, side=Math.abs(dx*vy-dy*vx), along=dx*vx+dy*vy;
+    if (along<0 || along>216 || side>=r || !liquidLineClear(px,py,x,y)) return 0;
+    return p3Jet.force*(1-side/r);
+  }
+  function hollowStir(s,x,y,dt,inside) {
+    var orchard=s.index===4;
+    for (var j=0;j<s.shoots.length;j++) {
+      var b=s.shoots[j], near=inside ? Math.max(0,1-Math.hypot(x-b.tipX,y-b.tipY)/69) : 0;
+      var spray=hollowSpray(b.tipX,b.tipY,22);
+      var load=near*(player.vx*1.9+(player.thrusting?Math.sign(b.tipX-x)*520:0));
+      if (spray) load+=spray*Math.cos(p3Jet.angle)*1200;
+      var gravity=28*84/b.len;
+      b.v+=(load+60*Math.sin(hollowTime*1.44+b.phase)-b.dx*gravity-b.v*3.5)*dt;
+      b.dx=Math.max(-b.len*0.65,Math.min(b.len*0.65,b.dx+b.v*dt));
+      b.tipX=b.x+b.dx;
+      b.tipY=b.y+Math.sqrt(b.len*b.len-b.dx*b.dx);
+      if (near>0.48 || spray>0.18) {
+        s.touched=true;
+        b.ripe=true;
+      }
+      if (b.ripe && b.head)
+        hollowPour(b,orchard?3:0,b.tipX,b.tipY+9,b.v*0.55,73,orchard?200:105,dt);
+    }
+  }
+  function hollowInteract(s,x,y,dt,inside) {
+    var i=s.index, cx=s.entryX, cy=(s.base+s.crown)*TILE*0.5;
+    if (i===0 || i===4) {
+      hollowStir(s,x,y,dt,inside);
+      if (i===0 && s.visited) {
+        var jet=43+Math.min(1,s.head/470)*63;
+        hollowPour(s,0,cx-43,s.crown*TILE+6,jet,72,445,dt);
+      }
+    } else if (i===1) {
+      var bx=cx+32, by=s.crown*TILE;
+      var mx=bx-Math.sin(s.swing)*127, my=by+Math.cos(s.swing)*127;
+      var wake=inside ? Math.max(0,1-Math.hypot(x-mx,y-my)/162) : 0;
+      var spray=hollowSpray(mx,my,55);
+      var force=(-player.vx*0.044+(player.thrusting?Math.sign(x-mx)*10:0))*wake;
+      if (spray) force-=Math.cos(p3Jet.angle)*spray*21;
+      var past=s.swing;
+      s.speed+=(force-s.swing*14-s.speed*1.43)*dt;
+      s.swing=Math.max(-0.40,Math.min(0.40,s.swing+s.speed*dt));
+      if (Math.abs(s.swing)>=0.15 && Math.abs(past)<0.15 && s.ring<=0) {
+        s.chime=hollowTime; s.ring=1.2; s.touched=true;
+        sfxPlay('ring-collect',{gain:0.43});
+      }
+      if (s.ring>0 && s.head) {
+        var lip=by+Math.cos(s.swing)*150;
+        hollowPour(s,0,bx-Math.sin(s.swing)*150,lip,-s.speed*96,89,490,dt);
+      }
+    } else if (i===2 && !s.touched) {
+      var hx=cx-68, hy=cy-6;
+      if ((inside && Math.hypot(x-hx,y-hy)<65) || hollowSpray(hx,hy,36)>0.08) {
+        var egg={seed:0.3796,hue:337,r:22};
+        if (ENABLE_JELLO && bathResidentExitClear(hx,hy,egg)) {
+          var body=surfaceSlimeBuild(hx,hy,egg);
+          if (body) {
+            s.touched=true; s.ring=1.2;
+            jelloLaunchBody(body,(x>hx?-1:1)*112,-126,{h:JELLO_H*jelloImpulseScale()});
+            sfxPlay('discovery',{gain:0.45});
+          }
+        }
+      }
+    } else if (i===3) {
+      if ((inside && Math.hypot(x-cx,y-cy)<52) || hollowSpray(cx,cy,53)>0.1) {
+        if (s.pulse<0.21) {
+          s.touched=true; s.pulse=1.9;
+          sfxPlay('ring-collect',{gain:0.3});
+        }
+      }
+    } else if (i===5) {
+      if ((inside && Math.hypot(x-cx-44,y-cy)<76) || hollowSpray(cx+44,cy,62)>0.1) s.touched=true;
+      if (s.touched && s.head) hollowPour(s,4,cx+65,cy+35,18,72,137,dt);
+    }
+  }
   function hollowsTick(dt) {
     if (!player || !world || !lightArr || !dt || bathMode || gameOver || gameWon ||
         shopOpen || gamePaused || ledgerOpen || cargoManifestOpen) return;
-    dt = Math.min(dt, 0.05);
-    hollowTime += dt;
-    var x = player.x + PLAYER_W/2, y = player.y + PLAYER_H/2;
-    for (var i = 0; i < hollowsSites.length; i++) {
-      var s = hollowsSites[i];
-      if (!hollowVisible(s, 48)) continue;
+    dt=Math.min(dt,0.05);
+    hollowTime+=dt;
+    var x=player.x+PLAYER_W/2, y=player.y+PLAYER_H/2, dirty=false;
+    for (var i=0;i<hollowsSites.length;i++) {
+      var s=hollowsSites[i];
+      if (!s.traced && y>s.traceTop*TILE && y<(s.base+8)*TILE) {
+        for (var j=0;j<s.glints.length;j++) {
+          var v=s.glints[j];
+          if (Math.abs(x-v.x)>72 || Math.abs(y-v.y)>60 || !hollowExposed(v)) continue;
+          s.traced=true; dirty=true;
+          break;
+        }
+      }
+      if (!hollowVisible(s,48)) continue;
       if (!s.open) {
         if (!lightArr[(s.base-1)*lightCols+s.c]) continue;
-        s.open = true;
-        if (!s.seeded && s.water >= 0) {
-          mineralDeposits.push({ c:s.c-2, r:s.base, type:s.water, seeded:false });
-          s.seeded = true;
-          mineralLiquidClock = 0;
-          mineralLiquidTick(0);
-        }
+        s.open=true;
+        hollowFill(s);
       }
-      // A newly opened seam briefly feeds the first pond. Emit into the
-      // same particle journal as scooped water, so emptying it or diverting
-      // the stream permanently depletes this small pressurized pocket.
-      if (s.head && y > (s.crown-1)*TILE && Math.abs(x-s.entryX)<(s.w+2)*TILE) {
-        var sx = s.entryX-81, sy = s.top[s.w-3]*TILE+5;
-        s.flow = Math.min(22, s.flow + dt*410);
-        var width = Math.max(2,Math.min(6,Math.ceil(s.head/48)));
-        var jet = 48+Math.min(1,s.head/410)*41;
-        while (s.flow >= 1 && liquidCount < LIQUID_MAX_PARTICLES && s.head > 0) {
-          var f = s.head%width;
-          var px = sx+f*1.42, py=sy+Math.floor(s.flow/width)*1.4;
-          if (solidAt(px,py,1,1)) break;
-          if (addLiquidParticle(0,px,py,jet+f*1.6,89,0)<0) break;
-          s.head--; s.flow--;
-        }
-      }
-      var inRoom = y >= s.crown*TILE - 10 && y < (s.base+2)*TILE && Math.abs(x-s.entryX) < s.w*TILE;
-      if (inRoom && !s.visited) {
-        s.visited = true;
+      var k=Math.floor(x/TILE)-s.c+s.w;
+      var inside=k>=0 && k<s.top.length && y>=s.top[k]*TILE && y<s.bottom[k]*TILE;
+      if (inside && !s.visited) {
+        dirty=true;
+        s.traced=s.visited=true;
         if (!s.found) {
-          showMsg(s.name + '   ·   Touch the pearl', false, {tag:'FOUND', key:'hollow', dur:3.8});
-          sfxPlay('discovery', {gain:0.53});
+          showMsg(s.name+'   ·   Touch the pearl',false,{tag:'FOUND',key:'hollow',dur:3.5});
+          sfxPlay('discovery',{gain:0.53});
         }
       }
-      s.bloom = Math.max(0, s.bloom - dt);
-      s.awake += ((inRoom ? 1 : 0) - s.awake) * Math.min(1,dt * 2.4);
-      var jx = x - s.entryX - (i===1 ? 56 : 0), jy = y - (s.base-2)*TILE;
-      var wake = Math.max(0, 1 - Math.hypot(jx,jy)/194);
-      var pressure = 0;
-      // Let a directed spray and an airborne rig both swing the bell.
-      if (i===1 && inRoom && typeof p3Jet!=='undefined' && p3Jet.armed && p3Jet.force>0.15) {
-        var ux=Math.cos(p3Jet.angle), uy=Math.sin(p3Jet.angle);
-        var along=-jx*ux-jy*uy, side=Math.abs(jx*uy-jy*ux);
-        if (along>0 && along<210 && side<42) pressure=-ux*p3Jet.force*13*(1-side/42);
-      }
-      var past=s.swing;
-      s.speed += (-s.swing*16 - s.speed*1.94 + pressure +
-        (-player.vx*0.025 + (player.thrusting ? Math.sign(jx)*8 : 0)) * wake) * dt;
-      s.swing = Math.max(-0.34, Math.min(0.34, s.swing + s.speed * dt));
-      if (i===1 && Math.abs(s.swing)>=0.188 && Math.abs(past)<0.188 &&
-          (!s.chime || hollowTime-s.chime>1.3)) {
-        s.chime=hollowTime;
-        sfxPlay('ring-collect',{gain:0.33});
-      }
+      s.bloom=Math.max(0,s.bloom-dt);
+      s.ring=Math.max(0,s.ring-dt);
+      s.pulse=Math.max(0,s.pulse-dt);
+      s.awake+=((inside?1:0)-s.awake)*Math.min(1,dt*2.4);
+      var touched=s.touched;
+      hollowInteract(s,x,y,dt,inside);
+      if (s.touched!==touched) dirty=true;
       if (s.found) continue;
-      s.px = s.x + Math.cos(i + hollowTime*1.52)*2;
-      s.py = s.y + Math.sin(i+hollowTime*2.43)*4;
-      var dist = Math.hypot(x-s.px,y-s.py);
-      if (!inRoom || dist > 35) continue;
-      s.found = true;
-      if(typeof p3WaterCredit==='function')p3WaterCredit(2000);
-      s.bloom = 1.9;
-      money += s.reward;
-      if (s.shell && typeof p3GrantShell === 'function') p3GrantShell(1);
-      sfxPlay('ring-collect', {gain:0.9});
-      showMsg(s.name + '   +$' + s.reward + (s.shell ? '   +1 shell' : ''), false,
-        {tag:'PEARL', key:'hollow', dur:4.3});
-      if (typeof saveNow === 'function') saveNow('hollow');
+      s.px=s.x+Math.cos(i+hollowTime*1.52)*2;
+      s.py=s.y+Math.sin(i+hollowTime*2.43)*4;
+      if (!inside || Math.hypot(x-s.px,y-s.py)>32) continue;
+      s.found=dirty=true;
+      if (typeof p3WaterCredit==='function') p3WaterCredit(2000);
+      s.bloom=1.9;
+      money+=s.reward;
+      if (s.shell && typeof p3GrantShell==='function') p3GrantShell(1);
+      sfxPlay('ring-collect',{gain:0.9});
+      showMsg(s.name+'   +$'+s.reward+(s.shell?'   +1 shell':''),false,
+        {tag:'PEARL',key:'hollow',dur:4.3});
     }
+    if (dirty && typeof saveNow==='function') saveNow('hollow');
   }
 
 
@@ -224,6 +410,158 @@
     hollowPoly(g,[0,0,w*0.18,-h*0.63,w*0.82,-h*0.77],pal[0]+'9d');
     hollowLine(g,-w*0.72,-h*0.74,0,-h,'#f1ffff',0.94);
     hollowLine(g,w*0.18,-h*0.63,0,-h*0.17,pal[2]+'94',0.8);
+    g.restore();
+  }
+
+  function hollowArc(g,x,y,r,start,end,tint,width) {
+    g.beginPath(); g.arc(x,y,r,start,end); g.lineWidth=width; g.strokeStyle=tint; g.stroke();
+  }
+  function hollowWillow(g,s,random) {
+    // An old tree leans over the spring. The thinner, unsupported roots
+    // vanish into the pool and the luminous beard moves in the rig's wake.
+    var pal=s.pal;
+    g.translate(-4*TILE,0);
+    hollowGlow(g,-5,-129,140,'#40ffbc',0.56);
+    for (var row=0;row<2;row++) {
+      for (var leaf=0;leaf<160;leaf++) {
+        var u=random()*2-1, x=u*110, y=-145+44*u*u+random()*28-row*17;
+        var h=3+random()*17, w=1+random()*4;
+        var color=row ? (leaf%3?'#0a4544':'#136d5e') : '#08363995';
+        hollowPoly(g,[x-w,y,x+4*u,y-h,x+w,y,x+3*u,y+h*0.52],color);
+        if (leaf%5===0) hollowLine(g,x-w,y,x+4*u,y-h,pal[2]+'88',0.88);
+      }
+    }
+    g.lineCap='round';
+    // Repeated tapering contours reveal twisted grain in the trunk.
+    for (var side=-1;side<=1;side+=2) {
+      for (var branch=0;branch<4;branch++) {
+        var reach=(39+branch*21)*side, high=155-branch*13;
+        for (var band=0;band<3;band++) {
+          g.beginPath(); g.moveTo(9*side-6,3);
+          g.bezierCurveTo(22,-49,-39,-61,6*side-5,-96);
+          g.quadraticCurveTo(11*side,-130,reach,-high+band*2);
+          g.strokeStyle=['#071e2c','#0c4045','#137060'][band];
+          g.lineWidth=[17,10,4][band]-branch;
+          g.stroke();
+        }
+      }
+      for (var root=0;root<6;root++) {
+        var bx=side*(31+root*10);
+        g.beginPath(); g.moveTo(side*5-9,-79);
+        g.bezierCurveTo(side*20+29,-13,bx*0.63,-25,bx,7+7*random());
+        g.lineWidth=10-root; g.strokeStyle='#061d29'; g.stroke();
+        g.strokeStyle='#176461'; g.lineWidth=1.2; g.stroke();
+      }
+    }
+    for (var vein=0;vein<10;vein++) {
+      g.beginPath(); g.moveTo(-25+vein*5,3);
+      g.bezierCurveTo(31-vein,-17,-37+vein*3,-64,vein*4-22,-102);
+      g.lineWidth=0.68+random()*1.4; g.strokeStyle=vein%3?'#135354':'#248479'; g.stroke();
+    }
+    for (var i=0;i<72;i++) {
+      var angle=random()*6.28, radius=Math.sqrt(random());
+      var lx=Math.cos(angle)*95*radius, ly=-153+Math.sin(angle)*18*radius+lx*lx*0.003;
+      hollowDisk(g,lx,ly,3+random()*6,i%4?'#0b5354':'#1b7967');
+      hollowLine(g,lx-2,ly-3,lx+2,ly-4,pal[2]+'b0',0.95);
+    }
+  }
+  function hollowLandmarks(g,s,mid,bottom) {
+    var pal=s.pal, random=hollowSeed(hollowMapSeed^s.c);
+    g.save(); g.translate(mid,bottom);
+    if (s.index===0) hollowWillow(g,s,random);
+    if (s.index===1) {
+      g.translate(32,0);
+      // The bell hangs in a drowned stone belfry. Continue the arches past
+      // the platform to dissolve their bases along the waterline.
+      for (var i=-1;i<=1;i++) {
+        g.save(); g.translate(i*178,Math.abs(i)*50);
+        for (var j=0;j<3;j++) {
+          var w=76+j*6;
+          g.strokeStyle=['#0f1c39','#26395a','#0a1530'][j];
+          g.lineWidth=9;
+          g.beginPath(); g.moveTo(-w,7); g.lineTo(-w,-116);
+          g.arc(0,-116,w,Math.PI,Math.PI*2); g.lineTo(w,7); g.stroke();
+          hollowArc(g,0,-116,w-4,Math.PI,Math.PI*2,'#6cd2ef72',1.2);
+        }
+        for (var side=-1;side<=1;side+=2) {
+          var px=side*82;
+          for (var q=0;q<6;q++) {
+            var y=-115+q*20;
+            g.fillStyle='#091632';
+            g.fillRect(px-13,y,26,18);
+            hollowLine(g,px-side*12,y,px-side*12,y+18,pal[2]+'60',1.6);
+          }
+          for (var k=0;k<3;k++) {
+            g.fillStyle=k===1?'#725842':'#2b2e40';
+            g.fillRect(px-20+2*k,-120+k*5,40-k*4,5);
+          }
+        }
+        g.restore();
+      }
+      hollowGlow(g,-3,-134,134,pal[2],0.37);
+    }
+    if (s.index===3) {
+      g.translate(0,-bottom/2);
+      // A rose window assembled from mirrored mineral shards. Leaded
+      // outlines keep its pattern legible through water and jet exhaust.
+      hollowDisk(g,0,0,109,'#061429cd');
+      var palette=['#85eeea','#86acff','#d49bff','#ffaecc','#ffc090','#fff6b9'];
+      for (var segment=0;segment<12;segment++) {
+        var tint=palette[segment%6];
+        g.rotate(Math.PI/6);
+        hollowPoly(g,[0,-8,-20,-73,0,-98,20,-73],tint+'6d');
+        hollowPoly(g,[0,-8,0,-65,20,-73,0,-98],tint+'90');
+        hollowPoly(g,[0,-26,-10,-68,0,-86,10,-68],'#13254c');
+        hollowPoly(g,[0,-45,-6,-68,0,-80,6,-68],tint);
+        hollowDisk(g,0,-69,2.7,'#fffceb');
+        hollowLine(g,-3,-14,-22,-78,tint,1.2);
+        hollowLine(g,0,-98,-20,-73,'#a0eaff',1.2);
+        hollowDisk(g,24,-90,5.7,tint+'a7');
+        hollowDisk(g,24,-90,3.3,'#0a1833');
+      }
+      for (var ring=0;ring<3;ring++)
+        hollowArc(g,0,0,98+ring*5,0,Math.PI*2,ring===1?'#243355':'#8cc9de',ring===1?4:1.3);
+      hollowDisk(g,0,0,22,'#0d2031');
+      hollowArc(g,0,0,21,0,Math.PI*2,'#d6f3ef',2);
+      hollowDisk(g,0,0,16,'#9fdffd');
+      hollowDisk(g,-3,-3,10,'#fff7e0');
+      hollowGlow(g,0,0,100,'#d6f4ff',0.69);
+    }
+    if (s.index===4) {
+      for (var cell=0;cell<135;cell++) {
+        var hx=(cell%15-7)*39, hy=-245+Math.floor(cell/15)*42+(cell%2)*21;
+        var r=6+random()*16;
+        g.beginPath();
+        for (var a=0;a<6;a++) g.lineTo(hx+r*Math.cos(a*Math.PI/3),hy+r*Math.sin(a*Math.PI/3));
+        g.closePath();
+        g.strokeStyle='#ef923251'; g.lineWidth=1.1; g.stroke();
+        g.fillStyle=cell%6===0 ? '#ffc45740' : '#42102246'; g.fill();
+        if (cell%5===0) hollowGlow(g,hx,hy,36,pal[3],0.34);
+      }
+    }
+    if (s.index===2 || s.index===5) {
+      g.translate(s.index===2 ? -68 : 44,-bottom*0.5);
+      var radius=bottom*0.52;
+      // Other shells cast off long ago in the rose quartz.
+      if (s.index===2) for (var part=0;part<44;part++) {
+        var p=part%2 ? -1 : 1;
+        var ox=p*(70+212*random()), oy=bottom*0.5-random()*27;
+        var size=6+random()*21;
+        hollowPoly(g,[ox-size,oy+size,ox-size,oy-size*0.31,ox,oy-size,
+          ox+size*0.9,oy-size*0.66,ox+size,oy+size],'#321f39');
+        hollowLine(g,ox-size,oy-size*0.31,ox,oy-size,pal[2]+'91',1.25);
+      }
+      if (s.index===5) {
+        hollowGlow(g,0,0,radius*2,pal[1],0.58);
+        for (var ray=0;ray<54;ray++) {
+          g.rotate(Math.PI/27);
+          var length=radius*(1.18+random()*0.60);
+          hollowPoly(g,[-11,-radius,0,-length,11,-radius],ray%3?'#140a31af':'#241440eb');
+          hollowLine(g,-11,-radius,0,-length,pal[2]+'77',1.1);
+          hollowDisk(g,0,-length,ray%6?1.1:3.2,pal[3]);
+        }
+      }
+    }
     g.restore();
   }
 
@@ -280,6 +618,7 @@
         hollowDisk(g,ax0,bottom-51,1.3,pal[3]);
       }
     }
+    hollowLandmarks(g,s,mid,bottom);
     // Distinctive mineral beds and a luminous rim. Keep the point of contact
     // readable for the excavator. Foreground crystals depend on live support.
     for (var tier = 0; tier < 2; tier++) {
@@ -345,7 +684,7 @@
     hollowDisk(g,-11,72,7.5,'#c79b5e');
     hollowDisk(g,-11,72,6,'#24435b');
     hollowDisk(g,-12,72,3.5,'#efcf8c');
-    g.rotate(-s.swing*1.5);
+    g.translate(0,105); g.rotate(-s.swing*1.5); g.translate(0,-105);
     hollowLine(g,0,105,0,120,'#181f2c',4);
     hollowDisk(g,0,121,6,'#aa7947');
     hollowGlow(g,0,121,22,s.pal[3],0.36+s.awake*0.38);
@@ -412,14 +751,25 @@
     return t;
   }
   function hollowShell(g,s,x,y,r) {
-    var pal = s.pal, live = s.index === 5;
+    var pal=s.pal, live=s.index===5;
     if (!s.fossil) s.fossil=hollowFossil(s,live);
     g.save(); g.translate(x,y);
     var size=r*1.28;
-    hollowGlow(g,0,0,r*1.3,pal[2],0.51);
-    g.drawImage(s.fossil,-size,-size,size*2,size*2);
+    var breath=Math.sin(hollowTime*1.1+s.awake*0.8);
+    hollowGlow(g,0,0,r*1.3,pal[2],0.42+0.13*breath);
     if (live) {
-      var blink=Math.max(0,1-Math.abs(5.15-((hollowTime+0.35)%7.15))*8);
+      g.scale(1+0.019*breath,1-0.019*breath);
+      var t=hollowTime*0.12;
+      for (var arc=0;arc<6;arc++) {
+        var angle=t+arc*Math.PI/3;
+        hollowArc(g,0,0,r*1.14,angle,angle+0.91,pal[3]+'97',1.4);
+        hollowDisk(g,r*1.14*Math.cos(angle),r*1.14*Math.sin(angle),2.4,pal[3]);
+      }
+    }
+    g.drawImage(s.fossil,-size,-size,size*2,size*2);
+    var blink=Math.max(0,1-Math.abs(5.15-((hollowTime+0.35)%7.15))*8);
+    var look=Math.atan2(player.y+PLAYER_H/2-y,player.x+PLAYER_W/2-x);
+    if (live) {
       g.translate(-r*0.055,-r*0.08);
       g.scale(1,0.024+s.awake*(1-blink)*0.98);
       hollowGlow(g,0,0,r*0.81,pal[3],0.43);
@@ -427,69 +777,145 @@
       var eye=g.createRadialGradient(-9,-9,r*0.1,0,0,r*0.40);
       eye.addColorStop(0,'#fffde1');eye.addColorStop(0.7,'#d7f5ef');eye.addColorStop(1,'#77bdbb');
       hollowDisk(g,0,0,r*0.40,eye);
-      var look = Math.atan2(player.y-y,player.x-x);
       g.translate(r*0.16*Math.cos(look),r*0.16*Math.sin(look));
-      hollowDisk(g,0,0,r*0.182,'#19102c');
-      hollowDisk(g,-5,-5,r*0.038,'#f3ffff');
+      hollowDisk(g,0,0,r*0.21,'#312548');
+      hollowDisk(g,0,0,r*0.193,'#5d48a7');
+      hollowDisk(g,0,0,r*0.132,'#0e1023');
+      hollowDisk(g,-7,-8,r*0.044,'#f3ffff');
+      hollowDisk(g,8,9,r*0.022,'#b9ffed');
+    } else if (!s.touched) {
+      // A single soft resident still curled up in the old shell.
+      g.translate(-5,-6+breath*4);
+      hollowGlow(g,0,0,41,pal[2],0.62);
+      hollowDisk(g,0,0,20+breath,'#a65a81');
+      hollowDisk(g,0,1,17+breath,'#f68dac');
+      hollowArc(g,0,0,15,3.77,4.87,'#ffcecf',1.8);
+      g.translate(3*Math.cos(look),3*Math.sin(look));
+      g.scale(1,1-blink*0.96);
+      hollowDisk(g,0,0,8.4,'#fff9e4');
+      hollowDisk(g,1.9*Math.cos(look),1.9*Math.sin(look),4.4,'#291934');
+      hollowDisk(g,-1,-2,1.4,'#ffffff');
+    } else if (s.ring>0) {
+      g.globalAlpha=s.ring/1.2;
+      hollowGlow(g,0,0,70,pal[2],0.6);
+      for (var star=0;star<14;star++) {
+        var spin=star*2.4, extent=22+(1.2-s.ring)*(26+star*3);
+        hollowDisk(g,Math.cos(spin)*extent,Math.sin(spin)*extent,2.1,pal[3]);
+      }
     }
     g.restore();
+  }
+
+  function hollowPendants(g,s) {
+    var orchard=s.index===4, pal=s.pal;
+    for (var j=0;j<s.shoots.length;j++) {
+      var b=s.shoots[j], x=b.tipX, y=b.tipY;
+      var twinkle=0.5+0.5*Math.sin(hollowTime*1.9+b.phase);
+      var tint=orchard ? pal[3] : (j%3?'#ffc05d':'#d8ff96');
+      var k=orchard ? 0.83+0.37*twinkle : 0.39+twinkle*0.18;
+      var px=b.x-b.dx*0.23, py=(b.y+y)*0.5;
+      g.beginPath(); g.moveTo(b.x,b.y); g.quadraticCurveTo(px,py,x,y);
+      g.strokeStyle=orchard?'#260f1a':'#05302a'; g.lineWidth=orchard?3.2:1.9; g.stroke();
+      g.strokeStyle=pal[2]+'92'; g.lineWidth=0.84; g.stroke();
+      for (var leaf=0;leaf<5;leaf++) {
+        var q=(leaf+1)/6, m=1-q;
+        var ax=m*m*b.x+2*q*m*px+q*q*x;
+        var ay=m*m*b.y+2*q*m*py+q*q*y;
+        var len=(leaf%2?-1:1)*(orchard?10:6);
+        hollowPoly(g,[ax,ay,ax+len,ay+7,ax+len*0.31,ay+6],leaf%2?pal[1]:pal[2]+'ac');
+      }
+      g.save(); g.translate(x,y); g.scale(k,k);
+      g.rotate(-Math.atan2(b.dx,b.len)*1.35);
+      if (!orchard || b.head) {
+        var high=0.25+0.24*twinkle+Math.min(0.34,Math.abs(b.v)*0.005);
+        if (!orchard && b.ripe) {
+          high*=b.head?1.8:0.51;
+          tint=b.head?'#d2ffeb':'#78dbbb';
+        }
+        hollowGlow(g,0,0,40,tint,high);
+        hollowGlow(g,0,0,23,tint,high*1.12);
+        hollowPoly(g,[-9,-6,-2,-13,6,-10,10,0,5,10,0,15,-7,8,-10,0],'#dd7833');
+        hollowPoly(g,[-7,-4,-4,-9,3,-8,7,-1,4,9,0,14,-7,5],tint);
+        hollowPoly(g,[-6,0,-3,-8,1,-8,-1,7],'#fff9cf');
+        hollowDisk(g,0,16,1.8,'#fff198');
+      } else {
+        hollowPoly(g,[-7,-6,0,-11,6,-7,2,6,-3,10,-4,4],'#6f392b');
+        hollowLine(g,-3,-5,-2,7,pal[2]+'bb',1);
+      }
+      hollowPoly(g,[-11,-6,-5,-13,0,-14,8,-12,11,-7,0,-9],pal[0]);
+      hollowLine(g,-6,-12,4,-12,'#ffe3a6',1.2);
+      g.restore();
+    }
+  }
+
+  function hollowPrisms(g,s,cx,y0,ht) {
+    var rainbow=['#85eeea','#86acff','#d49bff','#ffaecc','#ffc090','#fff6b9'];
+    var cy=y0+ht/2;
+    if (s.pulse>0) {
+      var f=(1.9-s.pulse)/1.9;
+      hollowGlow(g,cx,cy,166,'#fff8bf',Math.min(1,s.pulse)*0.7);
+      g.save();
+      g.translate(cx,cy);
+      g.globalAlpha=Math.sin(f*Math.PI)*0.49;
+      for (var k=0;k<24;k++) {
+        g.rotate(Math.PI/12);
+        var reach=(0.04+f*1.7)*240, spread=4+f*22;
+        hollowPoly(g,[0,0,-spread,-reach,spread,-reach],rainbow[k%6]+'88');
+        hollowArc(g,0,0,reach,4.58,4.84,rainbow[k%6],2.7);
+      }
+      g.restore();
+    }
+    for (var i=-7;i<=7;i++) {
+      if (Math.abs(i)<=1) continue;
+      var n=Math.abs(Math.sin(2.41*i));
+      var h=(28+Math.pow(n,2)*121)*Math.min(1,Math.abs(i)*0.34), sway=Math.sin(i*1.23)*0.34;
+      var px=cx+i*46, py=y0+ht+4;
+      var tx=px+Math.sin(sway)*h, ty=py-Math.cos(sway)*h;
+      var excitation=s.pulse>0 ? Math.max(0,1-Math.abs((1.9-s.pulse)*212-Math.hypot(cx-tx,cy-ty))/97) : 0;
+      var color=s.pulse && excitation ? rainbow[(i+7)%6] : s.pal[2];
+      var pal=[s.pal[0],s.pal[1],color];
+      g.globalAlpha=0.58;
+      hollowCrystal(g,px-7,py,h*0.76,11,sway-0.22,pal);
+      g.globalAlpha=0.78;
+      hollowCrystal(g,px,py,h,9+n*8,sway,pal);
+      g.globalAlpha=1;
+      hollowCrystal(g,px+2,py,h*0.44,7,sway+0.47,pal);
+      hollowGlow(g,tx,ty,28+38*excitation,color,0.42+0.42*excitation);
+    }
   }
 
   function hollowsBackground() {
     for (var i=0;i<hollowsSites.length;i++) {
       var s=hollowsSites[i];
       if (!s.open || !hollowVisible(s)) continue;
-      if (!s.wall) s.wall = hollowBackdrop(s);
-      var x0 = (s.c-s.w)*TILE, y0 = s.crown*TILE;
+      if (!s.wall) s.wall=hollowBackdrop(s);
+      var x0=(s.c-s.w)*TILE, y0=s.crown*TILE;
       var cx=s.entryX, cy=(s.crown+s.base)*TILE*0.5, ht=(s.base-s.crown)*TILE;
       ctx.save();
       // The chamber art never paints through ore, even while terrain chunks stream.
       ctx.beginPath();
       for (var v=0;v<s.top.length;v++) {
-        var y1=s.bottom[v];
-        if (s.water>=0 && v>=s.w-2 && v<=s.w+1) y1=s.base+2;
-        ctx.rect(x0+v*TILE-0.6,s.top[v]*TILE-0.6,TILE+1.2,(y1-s.top[v])*TILE+1.2);
+        ctx.rect(x0+v*TILE-0.6,s.top[v]*TILE-0.6,TILE+1.2,(s.bottom[v]-s.top[v])*TILE+1.2);
       }
       ctx.clip();
       ctx.drawImage(s.wall,x0,y0,s.wall.width/2,s.wall.height/2);
-      if (i===1) hollowBell(ctx,s,cx+56,y0,1.03);
-      if (i===2 || i===5) hollowShell(ctx,s,cx+(i===2?-68:44),cy,ht*0.46);
-      if (i===3 || i===4) {
-        for (var sp=0; sp<13;sp++) {
-          var px = x0 + 72 + sp*(s.wall.width/2-144)/12;
-          var k = Math.abs(Math.sin(2.41*sp));
-          var py = y0 + 24 + k*100;
-          if (i===3) {
-            if (sp===5 || sp===6) continue;
-            var h=20+Math.pow(k,2)*132, sway=Math.sin(sp*1.23)*0.34;
-            ctx.globalAlpha=0.58;
-            hollowCrystal(ctx,px-7,y0+ht+4,h*0.76,11,sway-0.22,s.pal);
-            ctx.globalAlpha=0.78;
-            hollowCrystal(ctx,px,y0+ht+4,h,9+k*8,sway,s.pal);
-            ctx.globalAlpha=1;
-            hollowCrystal(ctx,px+2,y0+ht+4,h*0.44,7,sway+0.47,s.pal);
-            hollowGlow(ctx,px+Math.sin(sway)*h,y0+ht-Math.cos(sway)*h,28,s.pal[2],0.45);
-          } else {
-            hollowLine(ctx,px-6,y0,px,py,s.pal[0],3);
-            hollowGlow(ctx,px,py,37,s.pal[3],0.34+0.18*Math.sin(hollowTime+sp));
-            hollowCrystal(ctx,px,py-5,15,8,Math.PI,s.pal);
-          }
-        }
-      }
-      // Dust drifts behind live smoke, the rig, and the foreground rock.
-      for (var j=0;j<41;j++) {
+      if (i===0 || i===4) hollowPendants(ctx,s);
+      if (i===1) hollowBell(ctx,s,cx+32,y0,1.4);
+      if (i===2 || i===5) hollowShell(ctx,s,cx+(i===2?-68:44),cy,ht*0.43);
+      if (i===3) hollowPrisms(ctx,s,cx,y0,ht);
+      for (var j=0;j<51;j++) {
         var t=hollowTime*0.24+j*1.87;
         var v=(Math.sin(j*13.58+1)*0.41+0.5);
-        var fx = cx + Math.sin(j*2.1)*(s.w-1)*TILE+Math.sin(t)*18;
-        var fy = y0 + (0.1+v*0.82)*ht+Math.cos(t*2)*9;
-        ctx.globalAlpha = 0.18 + Math.abs(Math.sin(t))*0.63;
-        ctx.fillStyle = j%4 ? s.pal[2] : '#e2fcf6';
-        ctx.fillRect(fx,fy,j%5===0?2:1,1);
+        var fx=cx+Math.sin(j*2.1)*(s.w-1)*TILE+Math.sin(t)*18;
+        var fy=y0+(0.1+v*0.82)*ht+Math.cos(t*2)*9;
+        var wake=Math.max(0,1-Math.hypot(player.x-fx,player.y-fy)/100);
+        ctx.globalAlpha=0.18+Math.abs(Math.sin(t))*0.63;
+        ctx.fillStyle=j%4 ? s.pal[2] : '#e2fcf6';
+        ctx.fillRect(fx+wake*12*Math.cos(j+t),fy+wake*12*Math.sin(j+t),j%5===0?2:1,1);
       }
       ctx.restore();
     }
   }
-
 
   function hollowSprig(g,s,x,y,z) {
     g.save(); g.translate(x,y); g.scale(z,z);
@@ -505,72 +931,63 @@
     g.restore();
   }
 
-  // A line of luminous flecks follows the two seams. The exploration fog
-  // naturally limits visibility to the miner's reach, and each fleck is lost
-  // as soon as its host tile breaks.
+  // Light creeps down real mineral threads. Only exposed faces catch it.
+  // A crosscut through the thread erases the glints in that cell, leaving
+  // the two sides to give away its direction and the nearer, brighter end.
   function hollowVein(g,s) {
+    if (!lightArr || cam.y+screenH<s.traceTop*TILE || cam.y>(s.base+9)*TILE) return;
     var p=s.pal;
-    var r0=Math.max(SKY_ROWS,Math.floor(cam.y/TILE));
-    var prev=s.index>=2 ? hollowsSites[s.index-2] : null;
-    if (prev) r0=Math.max(r0,prev.base+3);
-    var r1=Math.min(s.crown,Math.ceil((cam.y+screenH)/TILE));
-    if (r0>=r1 || s.entryX<cam.x-48 || s.entryX>cam.x+screenW+48) return;
-    for (var r=r0;r<r1;r++) {
-      var c=s.c, tile=tileAt(r,c);
-      if (!tile || tile.type==='foundation' || tile.type==='bedrock') continue;
-      if (r>SKY_ROWS && (!lightArr || (!litRingHit(r,c,1) && !litRingHit(r,c,2)))) continue;
-      var rx=(c+0.5)*TILE, ry=r*TILE;
-      if (r===SKY_ROWS) {
-        hollowSprig(g,s,rx,ry,1.13);
-        for (var j=0;j<6;j++) {
-          var tt=hollowTime + j*2.5;
-          var ax=rx+Math.sin(tt)*19, ay=ry-12-Math.abs(Math.sin(tt*0.36))*30;
-          hollowGlow(g,ax,ay,5,p[3],0.62);
-          hollowDisk(g,ax,ay,1.12,'#ffebae');
-        }
-      }
-      // Newly exposed rock beside a bore carries increasingly vivid
-      // fragments near the roof of a discovery, even if the bore misses it.
-      var sweep = Math.pow(0.5+0.5*Math.cos(hollowTime*2.15-r*0.79),4);
-      var xo = rx + Math.sin(r*3.26)*9;
-      hollowGlow(g,xo,ry+16,21,p[2],0.11+sweep*0.17);
-      for (j=0;j<7;j++) {
-        var x=xo+Math.sin(j*2.24+r*5.7)*5;
-        var y=ry+3+j*4.2;
-        var w = 0.9+Math.sin(j*3.3+r)*0.54;
-        if (tile.type!=='dirt' && tile.type!=='stone' && j%2) continue;
-        hollowPoly(g,[x-w,y,x+w*0.5,y-2*w,x+w,y,x-w*0.5,y+2*w],j%2?p[2]:p[2]+'99');
+    g.save();
+    for (var j=0;j<s.glints.length;j++) {
+      var v=s.glints[j];
+      if (v.x<cam.x-24 || v.x>cam.x+screenW+24 ||
+          v.y<cam.y-24 || v.y>cam.y+screenH+24 || !hollowExposed(v)) continue;
+      var pulse=Math.pow(0.5+0.5*Math.cos(v.phase-hollowTime*3.7),4);
+      var str=v.strength, x=v.x, y=v.y;
+      var dx=s.entryX-x, dy=(s.crown+1)*TILE-y;
+      var length=Math.max(1,Math.hypot(dx,dy));
+      dx/=length; dy/=length;
+      var tint=s.index===3 ? ['#ffe1ad','#92f9e4','#fea5c1'][j%3] : p[2];
+      g.globalAlpha=s.found ? 0.43 : 1;
+      hollowGlow(g,x,y,12+str*10,tint,0.14+0.14*str+0.30*pulse);
+      for (var a=-2;a<=2;a++) {
+        var b=a*(1.9+3.2*str), offset=Math.sin(a*9.4+v.phase)*3.5;
+        var fx=x+b*dx-dy*offset, fy=y+b*dy+dx*offset;
+        var r=(0.74+str*0.9)*(a===0 ? 1.35 : 0.7);
+        var h=r*(1.6+0.6*pulse);
+        hollowPoly(g,[fx-dx*h,fy-dy*h,fx-r*dy,fy+r*dx,fx+dx*h,fy+dy*h,fx+r*dy,fy-r*dx],
+          a===0 && pulse>0.56 ? '#fffeda' : tint);
       }
     }
+    g.restore();
   }
 
   function hollowSeamLight(g,s) {
     if (s.found || s.open || !lightArr) return;
-    var c0 = Math.floor((player.x+PLAYER_W/2)/TILE);
-    var r0 = Math.floor((player.y+PLAYER_H/2)/TILE);
-    if (Math.abs(c0-s.c)>s.w+2 || r0<s.crown-10 || r0>s.base+7) return;
-    var p=s.pal, t=hollowTime;
-    // The glint travels across the wall toward one particular crack.
-    var vx = s.entryX-player.x-PLAYER_W/2, vy = (s.crown+1)*TILE-player.y;
-    var d = Math.max(1,Math.hypot(vx,vy)); vx/=d; vy/=d;
+    var x=player.x+PLAYER_W/2, y=player.y+PLAYER_H/2;
+    var c=Math.floor(x/TILE), r=Math.floor(y/TILE);
+    var k=Math.max(0,Math.min(2*s.w,c-s.c+s.w));
+    var side=Math.abs(c-s.c)-s.w;
+    var distance=Math.max(1,s.top[k]-r,r-s.bottom[k],side);
+    if (distance>9) return;
+    var dx=s.entryX-x, dy=(s.crown+s.base)*TILE/2-y;
+    var len=Math.max(1,Math.hypot(dx,dy));
+    dx/=len; dy/=len;
+    var gain=Math.sqrt((10-distance)/9), p=s.pal;
     for (var a=-2;a<=2;a++) for (var b=-2;b<=2;b++) {
-      if (a*vx+b*vy < 0.42 || a*a+b*b>6) continue;
-      var c=c0+a, r=r0+b;
-      if (r<SKY_ROWS || !tileAt(r,c) || !litRingHit(r,c,1)) continue;
-      var x = (c+0.5)*TILE, y=(r+0.5)*TILE;
-      var strength = Math.max(0, Math.min(1,1-(s.crown-r)/9));
-      var k = Math.sin(c*1.53+r*2.33)*5;
-      var pulse = Math.pow(0.5+0.5*Math.sin(3.1*t + k),3);
-      var scale=0.24 + 0.6*strength;
-      hollowGlow(g,x,y,22,p[2],scale*(0.25+0.2*pulse));
-      for (var f=0;f<5;f++) {
-        var dx = (f-2)*4, dy=k+2*Math.sin(k+f);
-        var px=x+dx*vx-dy*vy, py=y+dy*vx+dx*vy;
-        g.save(); g.globalAlpha*=scale*(0.68+0.32*Math.sin(f-4.6*t));
-        hollowLine(g,px,py,px+vx*2,py+vy*2,f%2 ? p[2] : '#fffbe0',1.3);g.restore();
+      if (a*dx+b*dy<0.51 || a*a+b*b>5 || !tileAt(r+b,c+a) || !litRingHit(r+b,c+a,1)) continue;
+      var px=(c+a+0.5)*TILE, py=(r+b+0.5)*TILE;
+      var phase=Math.sin(px*0.231+py*0.136)*6;
+      var pulse=0.5+0.5*Math.cos(phase+hollowTime*3.2);
+      hollowGlow(g,px,py,24,p[2],gain*(0.14+0.24*pulse));
+      for (var q=0;q<8;q++) {
+        var ox=q*3-10, oy=phase+3*Math.sin(phase+q);
+        var fx=px+ox*dx-oy*dy, fy=py+ox*dy+oy*dx;
+        hollowLine(g,fx,fy,fx+dx*2.2,fy+dy*2.2,q%3?p[2]:'#fffcd6',gain*(1.2+0.6*pulse));
       }
     }
   }
+
   function hollowPearl(g,s) {
     var x=s.px, y=s.py;
     if (s.found) {
@@ -646,32 +1063,34 @@
       hollowSeamLight(ctx,s);
       if (!s.open || !hollowVisible(s)) continue;
       if (i===0 && s.head>0) {
-        var sx=s.entryX-78,sy=s.top[s.w-3]*TILE;
-        hollowGlow(ctx,sx,sy+2,18,s.pal[2],0.52);
+        var sx=s.entryX-43,sy=s.crown*TILE;
+        hollowGlow(ctx,sx,sy+2,26,s.pal[2],0.64);
         hollowLine(ctx,sx-4,sy,sx+6,sy+3,'#c7fff4',1.3);
       }
       for (var k=0;k<s.top.length;k++) {
-        var col=s.c-s.w+k;
-        var x = col*TILE + TILE/2;
-        if (x < cam.x-50 || x > cam.x+screenW+50 || s.top[k]===s.bottom[k]) continue;
-        if (tileAt(s.top[k]-1,col) && (k+i)%4!==0) {
-          var len = 11+Math.abs(Math.sin(11.51*k))*26;
-          var y = s.top[k]*TILE-3;
-          var d = Math.hypot(player.x-x,player.y-y-len);
-          var sw = 0.11*Math.sin(hollowTime*1.38+k)+s.swing +
-            Math.max(0, 1-d/86)*Math.max(-0.6,Math.min(0.6,player.vx/360));
-          var tx = x+Math.sin(sw)*len, ty=y+Math.cos(sw)*len;
-          hollowLine(ctx,x,y,tx,ty,s.pal[0],1.8);
-          hollowLine(ctx,x,y,tx,ty,s.pal[2]+'85',0.6);
-          var tint=k%3?s.pal[2]:s.pal[3];
+        var col=s.c-s.w+k, x=col*TILE+TILE/2;
+        if (x<cam.x-50 || x>cam.x+screenW+50) continue;
+        if (tileAt(s.top[k]-1,col) && k%3===1 && i!==4 && Math.abs(k-s.w)>2) {
+          var len=11+Math.abs(Math.sin(11.51*k))*26;
+          var y=s.top[k]*TILE-3;
+          var d=Math.hypot(player.x-x,player.y-y-len);
+          var sw=0.11*Math.sin(hollowTime*1.38+k)+s.swing+
+            Math.max(0,1-d/86)*Math.max(-0.6,Math.min(0.6,player.vx/360));
+          var tx=x+Math.sin(sw)*len, ty=y+Math.cos(sw)*len;
+          var tint=k%2?s.pal[2]:s.pal[3];
+          if (i===3 || i===5) {
+            hollowCrystal(ctx,x,y,len,5,Math.PI-sw,s.pal);
+          } else {
+            hollowLine(ctx,x,y,tx,ty,s.pal[0],1.8);
+            hollowLine(ctx,x,y,tx,ty,s.pal[2]+'85',0.6);
+            hollowDisk(ctx,tx,ty,2.5,tint);
+            hollowDisk(ctx,tx-0.4,ty-0.8,1.1,'#ffffd3');
+          }
           hollowGlow(ctx,tx,ty,20,tint,0.38+0.14*Math.cos(k+hollowTime));
-          hollowDisk(ctx,tx,ty,2.5,tint);
-          hollowDisk(ctx,tx-0.4,ty-0.8,1.1,'#ffffd3');
         }
         var floor=s.bottom[k];
-        if (tileAt(floor,col) && k%3===1 && Math.abs(x-s.x)>24) {
+        if (tileAt(floor,col) && floor<=s.base && k%3===1 && Math.abs(x-s.x)>24)
           hollowSprig(ctx,s,x,floor*TILE,0.40+0.47*Math.abs(Math.cos(k*7.3)));
-        }
       }
       hollowUpdraft(ctx,s);
       hollowPearl(ctx,s);

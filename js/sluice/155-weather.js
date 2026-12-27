@@ -574,10 +574,7 @@
     // cloud drift — base breeze + surfaceWind, integrated ONCE; each field row
     // scales the shared integral by its own drift factor at draw (high clouds
     // crawl, low clouds scud) so relative motion stays deterministic.
-    var sw = (typeof surfaceWind !== 'undefined') ? surfaceWind.current : 0;
-    var windPxS = (weatherTune.baseDrift + Math.abs(sw) * 90 * (1 + weather.wind * 1.3)) *
-                  (sw < 0 ? -1 : 1) * weatherTune.driftScale;
-    if (sw === 0) windPxS = weatherTune.baseDrift * weatherTune.driftScale;
+    var windPxS = p4WindSpeed() * (.55 + weather.wind * .32) * weatherTune.driftScale;
     weather.driftAccum += windPxS * dt;
     weather.veilDrift += windPxS * 0.30 * dt;
 

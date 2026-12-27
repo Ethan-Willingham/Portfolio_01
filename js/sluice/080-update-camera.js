@@ -1376,6 +1376,15 @@
       camFrac = SURFACE_FRAC + (DEEP_FRAC - SURFACE_FRAC) * eased;
     }
     var targetY = player.y + PLAYER_H / 2 - camFrac * screenH;
+    // Lift the framing as the rig approaches the floor of an open room.
+    // The same presence envelope eases the decorations and the camera.
+    if (!bathMode) for(var h=0;h<hollowsSites.length;h++){
+      var site=hollowsSites[h];
+      if(site.awake>.001){
+        var offset=player.y+PLAYER_H*.5-(site.crown+site.base)*TILE*.5;
+        targetY-=site.awake*Math.max(0,Math.min(screenH*.095,offset*.52));
+      }
+    }
     // During a zoom tween, screenW/screenH change every frame, which shifts
     // the player-centered target. With the normal cam lerp the camera lags
     // the moving target, so the view drifts vertically while the scale is

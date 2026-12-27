@@ -101,3 +101,16 @@
   #hc.mobile #hc-inlet button{padding:0 6px}
   #hc.mobile #hc-cold .hc-i{display:inline}
 }
+
+#hc #hc-wind{white-space:pre;font-variant-numeric:tabular-nums;min-width:88px;color:#c0d7d7;border-left:1px solid #b1cdce44;padding-left:11px}
+#hc #hc-wind.gust{color:var(--g)}
+#hc .hc-window.weather{width:min(570px,96cqw)}
+#hc .hc-sky{padding:22px 26px}
+#hc .hc-sky small{display:block;color:#efc286;font-size:11px;text-transform:uppercase;letter-spacing:1.6px;font-weight:700}
+#hc .hc-sky div{margin:8px 0 20px}
+#hc .hc-sky button{gap:9px;padding:13px 4px;min-width:0}
+#hc .hc-sky button svg{color:#a5e6df;width:25px;height:25px}
+#hc .hc-sky :is(#hc-dawn,#hc-weather-clear) svg{color:#f9c773}
+#hc .hc-sky p{font-size:14px;margin:4px 0}
+@media(max-height:650px){#hc .hc-sky div{margin:4px 0 10px}#hc .hc-sky button{padding:6px;gap:6px;flex-direction:row}#hc .hc-sky button svg{width:17px;height:17px}#hc .hc-sky{padding:12px}}
+@media(max-width:840px){#hc #hc-wind{display:none}#hc .hc-sky button{font-size:12px}#hc .hc-sky div{gap:5px}}

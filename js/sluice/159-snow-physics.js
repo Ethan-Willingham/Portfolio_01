@@ -54,28 +54,39 @@
     return parked ? snowStore(p.x, p.y, p.vx, p.vy) : snowParticle(p.x, p.y, p.vx, p.vy);
   }
   function snowSeedWorld() {
-    if (!worldSnowEnabled || rain.climate.kind !== 'snow') return;
-    // A thin dusting, laid at the new material's rest spacing. These are
-    // ordinary solver particles, including the initially parked ones.
-    var spacing = LIQUID_CELL / Math.sqrt(LIQUID_SNOW_DENSITY), base = SKY_ROWS * TILE;
-    for (var x = 3; x < COLS * TILE - 3; x += spacing) {
-      var tile = tileAt(SKY_ROWS, Math.floor(x / TILE));
-      if (!tile || tile.type === 'foundation' || !liquidWorldSolidAt(x, base + 1)) continue;
-      var layers = 2 + (wHash(Math.floor(x / 16), 0, 731) > 0.45 ? 1 : 0);
-      for (var row = 0; row < layers; row++) {
-        if (snowStore(x + (row % 2) * spacing * 0.5, base - 1.2 - (row + wHash(Math.floor(x / spacing), row, 733) * 0.35) * spacing, 0, 0)) {
-          snow.mass++; snow.emitted++;
+    if (!worldSnowEnabled) return;
+    // Rest-spaced, overlapping windrows. The road through town has been
+    // cleared, with the deepest deposits against its two shoulders.
+    var spacing=LIQUID_CELL/Math.sqrt(LIQUID_SNOW_DENSITY), base=SKY_ROWS*TILE;
+    var season=Math.floor(Math.random()*9999), home=(DECK_CENTER_COL+.5)*TILE;
+    function drift(x,period,seed) {
+      var i=Math.floor(x/period), f=x/period-i;
+      f=f*f*(3-2*f);
+      return wHash(i,season,seed)*(1-f)+wHash(i+1,season,seed)*f;
+    }
+    for (var x=3; x<COLS*TILE-3 && snow.mass<23500; x+=spacing) {
+      var tile=tileAt(SKY_ROWS,Math.floor(x/TILE));
+      if(!tile || tile.type==='foundation'||!liquidWorldSolidAt(x,base+1))continue;
+      var away=Math.abs(x-home)/TILE, scale=away<48?1:.36;
+      var lip=Math.min(Math.abs(x-DECK_LEFT_COL*TILE),Math.abs(x-(DECK_RIGHT_COL+1)*TILE));
+      var bank=drift(x,173,730)*9+drift(x,50,731)*5+drift(x,15,732)*2-3.6;
+      var layers=Math.max(0,Math.floor(scale*bank+10*Math.exp(-lip*lip/2000)));
+      for(var row=0;row<layers;row++){
+        var grit=wHash(Math.floor(x/spacing),row,733);
+        if(snowStore(x+((row&1)*.5+grit*.13)*spacing,base-.8-(row+grit*.14)*spacing,0,0)){
+          snow.mass++;snow.emitted++;
         }
       }
     }
   }
   function snowTemperature() {
-    var day = scatDayWeight(computeSunElevation(timeOfDay));
-    var opening = Math.max(0, Math.min(1, (0.55 - weather.cov) / 0.35));
-    // Dry overcast after a storm stays cold. Thaw follows the actual cloud
-    // opening, not the end of precipitation or a timer attached to the rig.
-    if (weather.pcp > 0.015 || snow.field.strength > 0.015) return -4;
-    return -4 + opening * (6 + day * 3);
+    var day=scatDayWeight(computeSunElevation(timeOfDay));
+    var opening=Math.max(0,Math.min(1,(.56-weather.cov)/.41));
+    var wet=weather.pcp;
+    if(wet>.02)return weatherPrecipType()==='snow' ? -4 : 1+wet*4;
+    // Clear cold nights preserve banks. Sunlight and warm rain both
+    // convert grains to runoff, even while a few stragglers are falling.
+    return -3.2+opening*(.65+day*6.8);
   }
   var snowSkyExposure = new Map();
   function snowOpenSky(x, y) {
@@ -472,7 +483,11 @@
   function snowSpawn(x, y, size, phase) {
     if (snow.mass >= SNOW_MASS_CAP || snow.grains.length >= SNOW_FLAKE_CAP || liquidWorldSolidAt(x, y)) return null;
     if (size === undefined) size = Math.random();
-    var p = { x: x, y: y, vx: surfaceWind.current * 35, vy: 32 + size * 42,
+    // The source lattice only supplies an offscreen flux. Each crystal has
+    // its own continuously distributed mass and relaxation time.
+    size=Math.max(.03,Math.min(1,size*.32+Math.random()*.68));
+    p4AirAt(x,y);
+    var p = { x: x, y: y, vx: p4AirX, vy: p4AirY + 22 + size * 56,
       size: size, phase: phase === undefined ? Math.random() * Math.PI * 2 : phase };
     snow.grains.push(p); snow.mass++; snow.emitted++; return p;
   }
@@ -512,7 +527,7 @@
     var left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
     var width = Math.max(0, right - left), height = Math.max(0, bottom - top);
     particleWeatherField(snow.field, rect, snow.grains, SNOW_RATE / (1100 * 53), SNOW_FLAKE_CAP,
-      intensity, surfaceWind.current * 35, [32, 53, 74], dt, snowSpawn, snowRetire);
+      intensity, p4WindSpeed(), [38, 50, 62], dt, snowSpawn, snowRetire);
     rainCatchLakes(dt, sky, left, right, snow.field.strength, SNOW_RATE);
     // Resolve the lowest falling grains first. Each landing immediately
     // becomes a contact for the grains above it; arbitrary storage order
@@ -522,17 +537,15 @@
     // once, instead of reevaluating its suspension/scale for every tiny step.
     var minerHull = player && !gameWon ? rigContactHull() : null;
     for (var i = snow.grains.length - 1; i >= 0; i--) {
-      var p = snow.grains[i], wind = surfaceWind.current * 35 + 12 * Math.sin(snow.time * 0.43 + p.y * 0.006);
-      if (p.y > surf) wind *= 0.18;
+      var p = snow.grains[i];
+      p4AirAt(p.x,p.y);
       var air = snowAirAt(p.x, p.y);
-      // Solve dv/dt = gravity + drag * (airVelocity - velocity). Different
-      // grain sizes have different mass/area ratios and terminal speeds.
-      // No prescribed arc, random launch impulse or minimum falling speed:
-      // momentum crosses the apex continuously, even in a fading updraft.
-      var fall = 32 + p.size * 42, drag = GRAVITY / fall;
-      var keep = Math.exp(-drag * dt);
-      p.vx = wind + air[0] + (p.vx - wind - air[0]) * keep;
-      p.vy = air[1] + fall + (p.vy - air[1] - fall) * keep;
+      // Light grains curl with the air. Bigger ones carry more momentum
+      // through the turn. Neither has a prescribed path or speed floor.
+      var fall=22+p.size*56, drag=1/(.072+.185*p.size*p.size);
+      var force=1-Math.exp(-drag*dt);
+      p.vx+=(p4AirX+air[0]-p.vx)*force;
+      p.vy+=(p4AirY+air[1]-air[2]+fall-p.vy)*force;
       var steps = Math.max(1, Math.ceil(Math.max(Math.abs(p.vx), Math.abs(p.vy)) * dt / 2));
       var remove = false;
       for (var step = 0; step < steps; step++) {
@@ -636,6 +649,7 @@
     for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) { active++; if (Math.abs(liquidVX[i]) + Math.abs(liquidVY[i]) > 30) moving++; }
     return { enabled: worldSnowEnabled, model: 'shared-particles', active: active, parked: snow.parked.length / 4,
       mass: active + snow.parked.length / 4 + snow.grains.length + snow.airCount, airborne: snow.grains.length, parkedAirborne: snow.airCount, moving: moving,
-      airflow: { active: snowAir.active, ms: snowAir.ms, peak: snowAir.peak },
+      airflow: { active: snowAir.active, ms: snowAir.ms, peak: snowAir.peak, fan:p4Fan.power,
+        wind:p4WindSpeed(), override:surfaceWind.pulse, cover:p4SnowCover() },
       emitted: snow.emitted, recycled: snow.recycled, melted: snow.melted, collected: snow.collected, temperature: snow.temperature };
   } };

@@ -28,8 +28,8 @@
   // death-respawn flow. All writes are synchronous and ~tens of ms; they
   // only fire at docks, on a long timer, or at exit.
 
-  var SAVE_KEY_A = 'sluice.hollow.v3.a';
-  var SAVE_KEY_B = 'sluice.hollow.v3.b';
+  var SAVE_KEY_A = 'sluice.hollow.v4.a';
+  var SAVE_KEY_B = 'sluice.hollow.v4.b';
   // Bumped 1 -> 2 on the SINGLE_TOWN relaunch (2026-06-19). The world grid is
   // serialized at WORLD_COLS width and is the source of truth on load (worldgen
   // is not re-run), so a multi-town save (3188 wide) loaded into a single-town
@@ -234,6 +234,8 @@
       rain: rainSave(),
       pondStyle: worldPondStyle,   // v27.4: the Options pond style this world was built with (old saves: regular)
       world: saveSerializeWorld(),
+      watershed: typeof watershedSave === 'function' ? watershedSave() : null,
+      breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
       creek: typeof p3Save === 'function' ? p3Save() : null,
       bathhouse: bathServiceSave(),
@@ -317,6 +319,8 @@
     surfacePonds.length = 0;
     var ponds = env.ponds || [];
     for (var i = 0; i < ponds.length; i++) surfacePonds.push({ cL: ponds[i].cL, cR: ponds[i].cR, d: ponds[i].d || 1, rainFed: ponds[i].rainFed === true, filled: false });   // v24.148 — pre-deep saves default d=1
+    if (typeof watershedRestore === 'function') watershedRestore(env.watershed);
+    p4WindRestore(env.breeze);
     worldPondStyle = POND_STYLES[env.pondStyle] ? env.pondStyle : 'regular';   // v27.4: pre-style saves were regular
     // Profile
     var p = env.profile || {};

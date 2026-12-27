@@ -16,7 +16,7 @@
   }
   function isPointOnSluice(x, y) {
     var hx = sluiceAnchorX(), ground = DECK_ROW * TILE;
-    return x >= hx - 60 && x <= hx + 294 && y >= ground - 200 && y <= ground + 8;
+    return x >= hx - 60 && x <= hx + 294 && y >= ground - (Math.abs(x-hx)<48?222:200) && y <= ground + 8;
   }
   function sluiceStationText(id, text) {
     var el = document.getElementById(id);
@@ -367,7 +367,7 @@
     siphonStop(); siphon.equipped = false;
     surfaceSlimeGrabEnd(undefined, true);
     if (sluiceStationOpen) {
-      paydirtDeposit(); sluiceStationSelect();
+      paydirtDeposit(); sluiceStationSelect(); sluiceStationLast=null;
       if (!washBed) { washBed=washCreate(); sluiceStationLast=null; }
       canvas.inert = true;
       canvas.parentNode.style.touchAction = 'auto';
@@ -435,6 +435,8 @@
       if(sluiceStationLast)head=sluiceStationLast.value?'Sold for $'+sluiceStationLast.value.toLocaleString():'Returned to storage';
       if (paydirt.tailings[type.id] && washSum(paydirt.tailings[type.id]))help='Your leftovers are in this load. Try less flow to catch more.';
       if(!count)help=paydirtStored()?'Select a stocked material to keep washing.':'Dig dirt or stone for gold. Run free gravel anytime.';
+      if(sluiceStationLast && sluiceStationLast.value && p3 && p3.cistern)
+        help='Spillway charged. Press Y outside to send '+Math.ceil(p3.cistern/100)+' L down the shaft.';
     }
     sluiceStationText('gm-sluice-status',head);
     sluiceStationText('gm-sluice-instruction',help);

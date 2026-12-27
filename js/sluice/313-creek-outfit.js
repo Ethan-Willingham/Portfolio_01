@@ -86,14 +86,18 @@
   }
   function p3FieldBook() {
     var h=hollowsNext();
-    var page='<div class="hc-pages"><article><small>Field notes  /  Hollow Creek</small><h3>'+(h?h.name:'The six pearls')+'</h3>'+
-      '<p>'+(h?(h.index===0?'Look for the turquoise outcrop beneath the mill chute. Hold S until the ceiling gives way. Try a short burst of thrust toward the pearl.':'Look for a seam '+Math.abs(h.c-DECK_CENTER_COL)+' m '+(h.c<DECK_CENTER_COL?'west':'east')+' of the town marker. There’s a signal about '+h.depth+' m below the grass.'):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
-      '<div class="hc-sites">'+hollowsSites.map(function(site,i){return '<div class="'+(site.found?'found':site===h?'next':'')+'"><b>'+(site.found?'◆':'◇')+'</b> '+(site.found||site===h?site.name:'Uncharted')+'<span>'+site.depth+' m</span></div>';}).join('')+'</div>'+
+    var page='<div class="hc-pages"><article><small>Field notes  /  Hollow Creek</small><h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
+      '<p>'+(h?(h.visited?h.note:h.rumor):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
+      '<div class="hc-sites">'+hollowsSites.map(function(site){
+        var known=site.visited||site.found;
+        return '<div class="'+(site.found?'found':site===h?'next':'')+'"><b>'+(site.found?'◆':'◇')+'</b> '+
+          (known?site.name:site.traced?'Mineral trail':'Uncharted')+'<span>'+(known?site.depth+' m':'—')+'</span></div>';
+      }).join('')+'</div>'+
       '<div class="hc-stat">'+hollowsFound()+' of '+hollowsSites.length+' pearls  ·  '+bathServed+' guests bathed</div>'+
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
       '<h4>Drive & explore</h4><p>A / D to drive, S to dig, Space or W to fly. Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
-      '<h4>Bring it home</h4><p>Park at the yellow fuel pumps to repair, sell ore and deposit soil. Press P in town to wash it. Selling fills the mill tank. Y opens the spillway above the first spring. Each pearl lights a lamp and adds 15 L of capacity. G fits upgrades. Click the red shop for explosives, supplies and exhausts.</p>'+
-      '<h4>Play with water</h4><p>Toggle F to scoop water, snow or a resting visitor. Right click to dump the whole tank and launch. R selects a tank. Equip a purchased Hydrojet with X and hold to spray. Click the clock to change the weather.</p>'+
+      '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the outfitter for supplies and exhausts.</p>'+
+      '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
       '<h4>Collect shells</h4><p>V opens the baths in town. Ring for a guest. Fill the tub with 2, drop coal with C, drag flint with F and pump the bellows with B. Keep 40 L or more at 30–48°C. Each soak earns a shell.</p>'+
       '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div></article></div>';
     return page;
@@ -111,11 +115,14 @@
     p3Pane=page;p3El.game.hidden=true;p3El.desk.hidden=false;
     var title=page==='tow'?'Recovery truck':page==='book'?'Field journal':page==='weather'?'Sky & weather':'Outfit the rig';
     var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+Math.floor(money*.10)+' (10% of your cash). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
-      '<div class="hc-front"><p>Call a short weather front or wind the sky forward to the next sunrise or sunset. The clock keeps running afterward.</p><div>'+
-      p3Btn('weather-clear','Clear skies','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-snow','Snow','snow')+'</div><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div></div>':p3Bench();
+      '<div class="hc-front hc-sky"><small>Weather</small><div>'+
+      p3Btn('weather-clear','Clear','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-storm','Thunder','storm')+p3Btn('weather-snow','Snow','snow')+p3Btn('weather-squall','Squall','wind')+'</div>'+
+      '<small>Wind  /  24-second gusts</small><div>'+p3Btn('wind-west','Blow west','west')+p3Btn('wind-auto','Natural','wind')+p3Btn('wind-east','Blow east','arrow')+'</div>'+
+      '<small>Time of day</small><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div>'+
+      '<p>Hold Shift and aim the air hose to blow snow, smoke and water around your rig.</p></div>':p3Bench();
     p3El.desk.innerHTML='<div class="hc-window '+page+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header><h2>'+title+'</h2><span>$'+money.toLocaleString('en-US')+'</span>'+p3Icon('shell')+p3.shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
       inner+'<footer>'+ (page==='book'?p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Outfit','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
-      p3Btn('book','Journal','map','J')+(p3Town()?p3Btn('shop','Town shop','gear'):p3Btn('rescue','Get home','line')) )+'<span>'+(saveLastOk?'v29.2.0':'Save failed')+'</span></footer></div>';
+      p3Btn('book','Journal','map','J')+(p3Town()?p3Btn('shop','Town shop','gear'):p3Btn('rescue','Get home','line')) )+'<span>'+(saveLastOk?'v29.3.0':'Save failed')+'</span></footer></div>';
     var nc=p3El.desk.querySelector('.hc-list'); if(nc)nc.scrollTop=y;
     p3El.desk.querySelector('[data-hc="close"]').focus({preventScroll:true});
   }

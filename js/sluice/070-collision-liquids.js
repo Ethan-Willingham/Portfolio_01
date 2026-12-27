@@ -782,6 +782,11 @@
   }
 
   function liquidApplyRocketGridWake(c, stepDt) {
+    if(p4Fan.power){
+      var pressure=p4FanForce((liquidCellGX[c]+.5)*LIQUID_CELL,(liquidCellGY[c]+.5)*LIQUID_CELL);
+      var force=pressure*stepDt/LIQUID_CELL*2650;
+      liquidCellVX[c]+=p4Fan.dx*force;liquidCellVY[c]+=p4Fan.dy*force;
+    }
     if (rocketIntensity <= 0.02 || !player || !player.thrusting) return;
     var liquidShare = 1 - Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
     if (liquidShare <= 0) return;

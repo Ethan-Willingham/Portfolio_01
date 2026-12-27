@@ -193,7 +193,8 @@
         gwFieldD[i] = 0; gwFieldV[i] = 0;
         continue;
       }
-      var T = grassJetTarget(fp, wx) + grassRigTarget(rig, wx);
+      p4AirAt(wx,surfaceY-24);
+      var T = grassJetTarget(fp, wx) + grassRigTarget(rig, wx) + p4AirX * .0044;
       if (ambAmp > 0) T += ambAmp * Math.sin(wx * ambW + ambPh);
       var d = gwFieldD[i], v = gwFieldV[i];
       v += (k * (T - d) - c * v) * dt;
@@ -497,103 +498,9 @@
     ctx.restore();
   }
 
-  // One poured-concrete station foundation panel, clipped to its tile.
-  // The shader warm-up (046) draws it off the pixel grid.
-  function drawFoundationTile(r, c, tx, ty) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(tx, ty, TILE, TILE);
-    ctx.clip();
-
-    // 1-px mortar joint frame (stoneDark) — the panel face insets
-    // by 1 px on left + right so two adjacent tiles share a 1-px
-    // dark seam between them. No top or bottom inset (foundation
-    // is a single row, so the band reads as continuous).
-    ctx.fillStyle = BLD.stoneDark;
-    ctx.fillRect(tx, ty, TILE, TILE);
-
-    // Face tone — three variants for cross-tile variation
-    var faceHash = tileHash01(r, c, 0xFA0);
-    var faceColor = faceHash > 0.66 ? '#615d56'
-                   : faceHash > 0.33 ? '#5a5650'
-                                      : '#544f48';
-    ctx.fillStyle = faceColor;
-    ctx.fillRect(tx + 1, ty, TILE - 2, TILE);
-
-    // Top wear surface (3 px lighter — foot traffic + sun bleach)
-    ctx.fillStyle = '#6f6c66';
-    ctx.fillRect(tx + 1, ty + 1, TILE - 2, 2);
-    ctx.fillStyle = '#797670';
-    ctx.fillRect(tx + 1, ty + 1, TILE - 2, 1);
-    // Brightest 1-px rim along the very top
-    ctx.fillStyle = '#8c8a85';
-    ctx.fillRect(tx + 1, ty, TILE - 2, 1);
-
-    // Bottom water-staining (darker base — moisture wicks up)
-    ctx.fillStyle = '#403d36';
-    ctx.fillRect(tx + 1, ty + TILE - 3, TILE - 2, 2);
-    ctx.fillStyle = '#322f29';
-    ctx.fillRect(tx + 1, ty + TILE - 1, TILE - 2, 1);
-
-    // Aggregate specks (5 per panel — varied tones suggest pebbles
-    // in poured concrete)
-    for (var fh = 0; fh < 5; fh++) {
-      var apX = tx + 2 + Math.floor(tileHash01(r, c, 0xFB0 + fh) * (TILE - 4));
-      var apY = ty + 5 + Math.floor(tileHash01(r, c, 0xFC0 + fh) * (TILE - 10));
-      var aColor = fh === 0 ? '#9c9994'           // bright
-                  : fh === 1 ? '#7c7972'           // mid-light
-                  : fh === 2 ? '#2a2826'           // dark
-                  : fh === 3 ? '#666260'           // mid
-                              : '#403d36';          // dim
-      ctx.fillStyle = aColor;
-      ctx.fillRect(apX, apY, 1, 1);
-    }
-
-    // Diagonal hairline crack (~20% of panels)
-    if (tileHash01(r, c, 0xFD0) > 0.80) {
-      var crX = tx + 5 + Math.floor(tileHash01(r, c, 0xFD1) * (TILE - 14));
-      var crY = ty + 6 + Math.floor(tileHash01(r, c, 0xFD2) * (TILE - 14));
-      var crLen = 6 + Math.floor(tileHash01(r, c, 0xFD3) * 5);
-      var crSlope = tileHash01(r, c, 0xFD4) > 0.5 ? 1 : -1;
-      ctx.fillStyle = '#2a2826';
-      for (var ci = 0; ci < crLen; ci++) {
-        ctx.fillRect(crX + ci, crY + Math.floor(ci * 0.5) * crSlope + (ci % 3 === 1 ? crSlope : 0), 1, 1);
-      }
-    }
-
-    // Moss / water stain patch (~12% of panels)
-    if (tileHash01(r, c, 0xFE0) > 0.88) {
-      var msX = tx + 4 + Math.floor(tileHash01(r, c, 0xFE1) * (TILE - 14));
-      var msY = ty + 10 + Math.floor(tileHash01(r, c, 0xFE2) * (TILE - 18));
-      ctx.fillStyle = 'rgba(45,60,28,0.35)';
-      ctx.fillRect(msX, msY, 6, 4);
-      ctx.fillRect(msX + 1, msY - 1, 4, 1);
-      ctx.fillRect(msX + 1, msY + 4, 4, 1);
-      ctx.fillStyle = 'rgba(30,40,18,0.45)';
-      ctx.fillRect(msX + 2, msY + 1, 2, 2);
-    }
-
-    // Weep hole at the base (~10% of panels — drainage in real
-    // concrete foundations)
-    if (tileHash01(r, c, 0xFF0) > 0.90) {
-      var whX = tx + 6 + Math.floor(tileHash01(r, c, 0xFF1) * (TILE - 14));
-      var whY = ty + TILE - 6;
-      ctx.fillStyle = '#1a1816';
-      ctx.fillRect(whX, whY, 2, 2);
-      ctx.fillStyle = BLD.rustDark;
-      ctx.fillRect(whX + 1, whY + 2, 1, 1);             // tiny rust drip
-    }
-
-    // Exposed rebar — rust streak from inside (~5% of panels)
-    if (tileHash01(r, c, 0xF80) > 0.95) {
-      var rbX = tx + TILE - 4 + Math.floor(tileHash01(r, c, 0xF81) * 2);
-      ctx.fillStyle = BLD.rustDark;
-      ctx.fillRect(rbX, ty + 5, 1, TILE - 9);
-      ctx.fillStyle = BLD.rustBase;
-      ctx.fillRect(rbX, ty + 9, 1, 5);
-    }
-
-    ctx.restore();
+  // Granite blocks under the settlement. Also used by shader warm-up.
+  function drawFoundationTile(r, col, tx, ty) {
+    creekVillage.foundation(col, tx, ty);
   }
 
   // Soft damp soil under a grass tuft. Shared with the shader warm-up (046).
@@ -736,6 +643,7 @@
     perfMark('render.lightPrepare', _fogPrepareT);
     var _renderT1 = performance.now();
     if (typeof hollowsBackground === 'function') hollowsBackground();
+    if (typeof watershedBackdrop === 'function') watershedBackdrop();
     if (!PERF_DISABLE_TERRAIN_CHUNKS) drawTerrainChunks(startRow, endRow, startCol, endCol);
     // v13.11 — cave walls are no longer a post-chunk pass. The biome wall
     // pattern is painted in the underground-bg pass BEHIND the chunks, and
@@ -1070,6 +978,7 @@
     drawLiquids();
     if (devMode) gpuProbe('liquid', _gpuLiqT, liquidGL);   // v12.13 — liquid GPU probe
     drawSurfacePondBasinOverlays(startCol, endCol);
+    if (typeof watershedDraw === 'function') watershedDraw();
     perfMark('render.liquids', _renderT3);
     var _renderT4 = performance.now();
 

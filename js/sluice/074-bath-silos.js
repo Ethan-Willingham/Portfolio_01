@@ -253,17 +253,7 @@
     var r = bathSilosExteriorRect();
     if (!r) return;
     bathSilosLayFoundation();
-    var gy = r.y + r.h;
-    ctx.save();
-    // A low copper manifold carries the three outlets back to the bath.
-    ctx.strokeStyle = BLD.outline; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(banyaX + BANYA_W - 2, gy - 22);
-    ctx.lineTo(r.x - 12, gy - 22); ctx.lineTo(r.x - 12, gy - 13); ctx.lineTo(r.x + r.w - 14, gy - 13); ctx.stroke();
-    ctx.strokeStyle = BLD.woodDark; ctx.lineWidth = 4; ctx.stroke();
-    ctx.strokeStyle = BLD.woodLight; ctx.lineWidth = 1; ctx.stroke();
-    drawStoneFoundation(r.x - 6, gy - 8, r.w + 12, 8);
-    drawBathSilos(ctx, r.x, r.y, r.w, r.h - 8, { labels: false });
-    ctx.restore();
+    creekVillage.silos(r.x, r.y + r.h, banyaX + BANYA_W);
   }
 
   // Drawing stays independent of the room/camera. The caller supplies screen

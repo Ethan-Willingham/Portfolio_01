@@ -1233,6 +1233,11 @@
         var hull = pl.hull, hn = hull ? Math.min(GS_RIG_POINTS, hull.n) : DEFAULT_RIG_HULL.length / 2;
         var hl = Infinity, ht = Infinity, hr = -Infinity, hb = -Infinity;
         gh[GS_RIG_BASE] = hn;
+        if(pl.fan && pl.fan.power){
+          gh[GS_RIG_BASE+1]=pl.fan.dx;
+          gh[GS_RIG_BASE+2]=pl.fan.dy;
+          gh[GS_RIG_BASE+3]=pl.fan.power;
+        }
         for (var hi = 0; hi < hn; hi++) {
           var hj = (hi + 1) % hn, hx, hy, hnx, hny;
           if (hull) { hx = hull.x[hi]; hy = hull.y[hi]; hnx = hull.nx[hi]; hny = hull.ny[hi]; }
@@ -5245,6 +5250,21 @@ fn gridWake(c : u32, cgx : i32, cgy : i32) {
   // Snow receives the resolved air field instead of this liquid-only cone.
   // The second material-mass plane uses the same stencil as total mass;
   // pure liquid keeps a factor of exactly one, pure snow gets zero.
+  // Aimable compressed air line. Clip the cone to real terrain, including
+  // submerged ledges. rigMeta.yzw are zero on hosts without the attachment.
+  if(gameP.rigMeta.w>.0) {
+    let mouth=gameP.player.yz+vec2f(PLAYER_W*.5,6.);
+    let aim=gameP.rigMeta.yz;
+    let delta=vec2f(wx,wy)-mouth;
+    let along=dot(delta,aim);
+    let lateral=abs(dot(delta,vec2f(aim.y,-aim.x)));
+    let width=13.+along*.19;
+    if(along>=6. && along<215. && lateral<width && wakeLineClear(mouth.x,mouth.y,wx,wy)){
+      let pressure=gameP.rigMeta.w*(1.-along/215.)*(1.-lateral/width);
+      let gust=aim*pressure*2650.*stepDt/CELL;
+      cellVelX[c]+=gust.x;cellVelY[c]+=gust.y;
+    }
+  }
   // --- rocket-plume wake: per-nozzle cone push along the exhaust dir ---
   if (gameP.rocket.x > 0.5) {
     let snowMass = f32(atomicLoad(&cellOilMass[c + ${GRID_MAX_CELLS}u]));
@@ -8509,6 +8529,50 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   let bodyK = smoothstep(t * 0.6, t * 1.6, f.r);
   let foam = clamp(f.g / max(f.r, 0.001), 0.0, 1.0) * bodyK;
   var waterRGB = mix(rp.waterColor.rgb, rp.waterFoam.rgb, foam);
+  var transparency=1.;
+  if(rp.reconstruction.y>0. && aWaterEdge>.001) {
+    // Measure the moving column of water above the fragment. This also
+    // works on a fresh spill, a cut bank or a freely falling jet. No
+    // assumed waterline, and nothing shimmered onto dry terrain.
+    let sunny=rp.waterFoam.a;
+    let outdoor=1.-smoothstep(48.,186.,wp.y-rp.reconstruction.y);
+    let daylight=mix(.43,.29+.71*sunny,outdoor);
+    var column=0.;
+    var filled=1.;
+    var step=1.35;
+    var cap=0.;
+    for(var tap=0;tap<7;tap++){
+      let q=vec2i(vec2f(fieldPx.x,max(0.,fieldPx.y-step*rp.dpws)));
+      filled*=smoothstep(.47*t,1.17*t,textureLoad(fieldTex,q,0).r);
+      if(tap==0){cap=1.-filled;}
+      column+=filled;
+      step*=2.;
+    }
+    // Refine the interval containing the free surface. Two extra
+    // thickness bits suppress bands in slow, deep, still water.
+    var loDepth=1.35*exp2(floor(column)-1.);
+    var hiDepth=loDepth*2.;
+    for(var k=0;k<3;k++){
+      let mid=(loDepth+hiDepth)*.5;
+      let px=vec2i(vec2f(fieldPx.x,max(0.,fieldPx.y-mid*rp.dpws)));
+      if(textureLoad(fieldTex,px,0).r>=t){loDepth=mid;}else{hiDepth=mid;}
+    }
+    let depth=log2(loDepth/1.35)+1.;
+    let deep=smoothstep(1.5,7.8,depth);
+    let openWater=mix(vec3f(.09,.28,.47),vec3f(.13,.60,.68),daylight);
+    let shade=vec3f(.045,.16,.31)+rp.waterColor.rgb*daylight*.28;
+    let surface=mix(openWater,shade,deep);
+    let clock=rp.reconstruction.z;
+    let drift=rp.reconstruction.w;
+    let crosswind=wp.x-drift*.135;
+    let facets=sin(crosswind*.17-clock*1.4)+.68*sin(crosswind*.39+clock*2.2)+.52*sin(wp.x*.061+clock*.7);
+    let reflection=cap*(.27+.52*smoothstep(-.55,1.48,facets)*daylight);
+    let glint=mix(vec3f(.54,.81,.96),vec3f(.93,1.,.92),sunny);
+    let foamLight=mix(vec3f(.53,.82,.90),glint,.62);
+    waterRGB=mix(surface,foamLight,clamp(foam*1.62,0.,1.));
+    waterRGB=mix(waterRGB,glint,reflection);
+    transparency=.84+.14*deep+.15*cap;
+  }
   // v25.57 bath: warm the water by its mean temperature (field A / water
   // weight). f.a is 0 with the bath off, so heatN 0 -> no tint (byte-exact
   // old look). Tint fights foam so hot churn still reads as hot, not white.
@@ -8527,7 +8591,7 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let pigmentFoam = mix(pigmentRGB, vec3<f32>(0.93, 0.91, 0.82), foam * 0.35);
     waterRGB = mix(waterRGB, pigmentFoam, pigmentFraction);
   }
-  var outA = aWaterEdge * rp.waterColor.a;
+  var outA = aWaterEdge * rp.waterColor.a * transparency;
   var outRGB = waterRGB * outA;
   // Oil composites over water.
   let oilA = aOilEdge * rp.oilColor.a;
@@ -8545,7 +8609,9 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let normal = normalize(vec3<f32>(l-r,u-d,2.4));
     let diffuse = clamp(dot(normal,normalize(vec3<f32>(-0.45,-0.65,0.8))),0.0,1.0);
     let base = mineralRGB(5u);
-    let shade = mix(base * vec3<f32>(0.94,0.94,0.94),base,0.55+diffuse*0.45);
+    let buried = textureLoad(snowTex, clamp(q - vec2<i32>(0,3*radius),lo,hi),0).r;
+    let rim = 1. - smoothstep(.32,1.35,buried);
+    let shade = mix(base*vec3f(.64,.78,.93),min(vec3f(1.),base*vec3f(1.03,1.04,1.08)),.26*diffuse+.74*rim);
     outRGB = outRGB * (1.0-snowAlpha) + shade * snowAlpha;
     outA = outA * (1.0-snowAlpha) + snowAlpha;
   }
@@ -8617,7 +8683,7 @@ fn particleVertex(vid : u32, iid : u32, grainPass : bool) -> VOut {
   out.uv  = vec2<f32>(0.0, 0.0);
   out.alpha = 0.0;
   out.drySnow = 0u;
-  out.color = rp.waterColor.rgb;
+  out.color = select(rp.waterColor.rgb,vec3f(.28,.69,.79),rp.reconstruction.y>0.);
   out.world = vec2<f32>(0.0, 0.0);
   let fl = flag[iid];
   let material = (fl & 3u) | ((fl >> 4u) & 4u);
@@ -8654,11 +8720,15 @@ fn particleVertex(vid : u32, iid : u32, grainPass : bool) -> VOut {
     out.drySnow = 1u;
     let c = corner(vid);
     let radius = f32(${LIQUID_SNOW_DIAMETER * 0.5}) * rp.dpws;
-    let off = c * radius;
+    let crystal=select(.5,f32((fl>>8u)&255u)/255.,(fl&128u)!=0u);
+    let speed=length(p.zw);
+    let dir=select(vec2f(1.,0.),p.zw/max(1.,speed),speed>1.);
+    let streak=min(1.65,speed*.0038);
+    let off=(c*radius*(.57+.96*crystal)+dir*dot(c,dir)*streak*rp.dpws);
     out.pos = vec4<f32>((scrX + off.x) / (rp.canvasW * 0.5) - 1.0,
                         1.0 - (scrY + off.y) / (rp.canvasH * 0.5), 0.0, 1.0);
     out.uv = c;
-    out.alpha = snowAlpha;
+    out.alpha = snowAlpha*select(1.,.48+.52*crystal,(fl&128u)!=0u);
     out.world = p.xy + off / max(rp.dpws, 0.001);
     // No index-based size/tint: a swap or sky-to-ground transfer must not pop.
     return out;
@@ -10984,11 +11054,11 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       instance.snowRenderFlags = dev.createBuffer({ label: 'liquid.snowFlightFlags', size: capacity * 4,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       // type 5 in bits [0:1,6], weather origin 3 in bits [2:3].
-      instance.queue.writeBuffer(instance.snowRenderFlags, 0, new Uint32Array(capacity).fill(77));
+      instance.snowFlightFlags = new Uint32Array(capacity);
       instance.snowRenderBG = dev.createBindGroup({ layout: instance.renderBGL, entries: [
         { binding: 0, resource: { buffer: instance.renderParamsBuf } },
         { binding: 1, resource: { buffer: instance.snowRenderPos } },
-        // Snow's fixed diameter/colour ignores aux; reuse the position buffer.
+        // This draw-only stream ignores aux. Reuse the position buffer.
         { binding: 2, resource: { buffer: instance.snowRenderPos } },
         { binding: 3, resource: { buffer: instance.snowRenderFlags } },
         { binding: 4, resource: { buffer: instance.paramsBuf } },
@@ -11011,7 +11081,11 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     for (var i = 0; i < count; i++) {
       var p = flakes[i], k = i * 4;
       host[k] = p.x; host[k + 1] = p.y; host[k + 2] = p.vx; host[k + 3] = p.vy;
+      // Bit 7 marks this draw-only stream. Size follows the crystal when
+      // the weather array is sorted or compacted after a landing.
+      instance.snowFlightFlags[i] = 77 | 128 | ((p.size * 255 | 0) << 8);
     }
+    instance.queue.writeBuffer(instance.snowRenderFlags, 0, instance.snowFlightFlags.buffer, 0, count*4);
     instance.queue.writeBuffer(instance.snowRenderPos, 0, host.buffer, 0, count * 16);
     return count;
   }
@@ -11076,6 +11150,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     rh[28] = LIQUID_SURF_BRIDGE;   rh[29] = LIQUID_SURF_BRIDGE_R;
     rh[30] = instance.dropletStretch; rh[31] = instance.surfaceGapBridge;
     rh[32] = instance.surfaceFromPositions ? 1 : 0;
+    rh[33]=view.creekY || 0; rh[34]=view.glintTime || 0; rh[35]=view.windTravel || 0;
     rh.fill(0,36,48);
     if(instance.materialSlip && instance.materialSlip.grainColors)rh.set(instance.materialSlip.grainColors,36);
     instance.queue.writeBuffer(instance.renderParamsBuf, 0, rh);
@@ -11826,6 +11901,37 @@ struct GrainGrid { count:u32, width:u32, height:u32, ox:u32, oy:u32, cells:u32, 
 @group(0) @binding(13) var<storage,read_write> snowCellMotion:array<atomic<u32>>;
 @group(0) @binding(14) var<storage,read> snowCellOf:array<u32>;
 fn isSnow(fl:u32)->bool { return ((fl&3u)|((fl>>4u)&4u))==5u; }
+// Same moving curl field as the weather particles. Evaluate at each
+// grain, including grains blown back into the sky by a nozzle or gust.
+fn driftCorner(c:vec2i,seed:u32)->f32 {
+  var n=(bitcast<u32>(c.x)*374761393u)^(bitcast<u32>(c.y)*668265263u)^(seed*1274126177u);
+  n=(n^(n>>13u))*1274126177u;
+  return f32(n^(n>>16u))/4294967296.;
+}
+fn snowCurl(p:vec2f,seed:u32)->vec2f {
+  let i=vec2i(floor(p));let uv=fract(p);let f=uv*uv*(3.-2.*uv);
+  let a=driftCorner(i,seed);let b=driftCorner(i+vec2i(1,0),seed);
+  let c=driftCorner(i+vec2i(0,1),seed);let d=driftCorner(i+vec2i(1,1),seed);
+  return 6.*uv.yx*(1.-uv.yx)*vec2f(c-a+(a-b-c+d)*f.x,a-b-(a-b-c+d)*f.y);
+}
+fn snowBreeze(xy:vec2f,size:f32,exposure:f32,speed:f32)->vec2f {
+  let w=airParams.wind.x;let t=airParams.wind.y;let travel=airParams.rig.w;
+  if(airParams.rig.z<=0.) { return vec2f(w+12.*sin(t*.43+xy.y*.006),0.); }
+  let alt=airParams.rig.z-xy.y;
+  if(alt< -12.){return vec2f(0.);}
+  let s=abs(w);
+  var breeze=vec2f(w,0.)+(31.+s*.285)*snowCurl((xy+vec2f(-travel*.79-13.*t,11.*t))/148.,659u)
+      +(22.+s*.14)*snowCurl((xy+vec2f(-travel-9.*t,-16.*t))/54.,233u)
+      +(9.+s*.045)*snowCurl((xy+vec2f(-travel*.92+19.*t,17.*t))/22.,914u);
+  // Loose crests scour before packed snow. Wind stress can send a
+  // light grain hopping. Once aloft, inertia carries it past the crest.
+  let stress=abs(breeze.x)*exposure;
+  let shear=smoothstep(58.+size*58.,173.+size*58.,stress);
+  let free=max(smoothstep(10.,42.,alt),smoothstep(19.,70.,speed));
+  let lift=clamp(1.-alt/27.,0.,1.)*shear*(105.-size*48.);
+  let drag=mix(.09+.72*shear,1.,free)*smoothstep(-12.,4.,alt);
+  return vec2f(breeze.x*drag,breeze.y*drag-lift);
+}
 fn grainOutsideRegion(p:vec2f)->bool {
   return p.x<gp.region.x||p.x>gp.region.z||p.y<gp.region.y||p.y>gp.region.w;
 }
@@ -11845,10 +11951,10 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
     h=(h^(h>>13u))*1274126177u;size=.3+.7*f32(h&65535u)/65535.;affine[i].x=1.;
   }
   let dt=airParams.rect.w;let flow=flowAt(p.xy);
-  let wind=airParams.wind.x+12.*sin(airParams.wind.y*.43+p.y*.006);
   let fall=32.+size*42.;let drag=600./fall;
   let exposure=clamp(affine[i].x,0.,1.);
-  let terminal=vec2f((wind+flow.x)*exposure,(flow.y-flow.z)*exposure+fall);
+  let wind=snowBreeze(p.xy,size,exposure,length(p.zw));
+  let terminal=(wind+vec2f(flow.x,flow.y-flow.z))*exposure+vec2f(0.,fall);
   let keep=exp(-drag*dt);var velocity=terminal+(p.zw-terminal)*keep;
   // Integrate the same continuous force through the entire step.
   var next=p.xy+terminal*dt+(p.zw-terminal)*(1.-keep)/drag;
@@ -11898,7 +12004,10 @@ fn contactParticle(i:u32, shield:bool, sortedRank:u32) {
   var correction=vec2f(0.);var impulse=vec2f(0.);var count=0.;var support=0.;var density=0.;
   var source=vec2f(0.,-1.);
   if(shield){
-  let flow=flowAt(p.xy);let wind=airParams.wind.x+12.*sin(airParams.wind.y*.43+p.y*.006);
+  let flow=flowAt(p.xy);
+  var wind=airParams.wind.x;
+  if(airParams.rig.z>0.){wind*=smoothstep(-12.,8.,airParams.rig.z-p.y);}
+  else{wind+=12.*sin(airParams.wind.y*.43+p.y*.006);}
   source=-vec2f(wind+flow.x,flow.y-flow.z);
   if(gameP.player.x>.5&&gameP.rocket.x>.5&&gameP.rocket.y>.01){
     source=gameP.player.yz+vec2f(PLAYER_W*.5,PLAYER_H)-p.xy;
@@ -12289,7 +12398,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     var h=instance.snowGrainHost;
     h[0]=a?a.x:0;h[1]=a?a.y:0;h[2]=a?a.cell:12;h[3]=dt;
     h[4]=64;h[5]=64;h[6]=instance.uploadedCount;h[7]=a&&a.active?1:0;
-    h[8]=a&&a.wind||0;h[9]=a&&a.clock||0;h[10]=instance.cellSize/Math.sqrt(LIQUID_SNOW_DENSITY);h[11]=a&&a.time||0;h[12]=a&&a.rigX||0;h[13]=a&&a.rigY||0;h[14]=h[15]=0;
+    h[8]=a&&a.wind||0;h[9]=a&&a.clock||0;h[10]=instance.cellSize/Math.sqrt(LIQUID_SNOW_DENSITY);h[11]=a&&a.time||0;h[12]=a&&a.rigX||0;h[13]=a&&a.rigY||0;h[14]=a&&a.surfaceY||0;h[15]=a&&a.travel||0;
     if(a&&a.active)instance.queue.writeTexture({texture:instance.snowAirTexture},a.grainField||a.field,{bytesPerRow:a.w*16},[a.w,a.h]);
     instance.queue.writeBuffer(instance.snowGrainParams,0,h);
   }

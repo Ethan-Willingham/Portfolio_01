@@ -138,7 +138,28 @@
         }
       }
 
-      // Water entry and exit are silent; the liquid visuals carry contact.
+      if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
+        var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));
+        var breeze=Math.abs(surfaceWind.current||0)*outside;
+        var jet=p4Fan.power;
+        var windGain=.17*breeze*breeze+.24*jet;
+        if(windGain>.002)sfxLoop('fall-wind',{gain:windGain,pitch:.7+.41*breeze+.7*jet,
+          filter:850+breeze*1800+jet*2500,ramp:jet>.04 ? .055 : .22});
+        // Count water in the small ring just outside the rig's hull.
+        // Hysteresis prevents a lone drop starting a chain of splashes.
+        if(worldRainEnabled && rain.waterCells!==_audio.lastCells){
+          _audio.lastCells=rain.waterCells;
+          var wet=0,px=player.x+PLAYER_W*.5,py=player.y+PLAYER_H;
+          for(var probe=-2;probe<=2;probe++)wet+=rain.waterCells[rainCell(px+probe*7,py+2)]||0;
+          var inPool=wet>(_audio.inPool?7:22);
+          if(inPool!==!!_audio.inPool&&rain.time>(_audio.splashAt||0)){
+            var impact=Math.min(1,Math.hypot(player.vx,player.vy)/290);
+            if(impact>.11||inPool)sfxPlay(inPool?'liquid-enter':'liquid-exit',{gain:.11+impact*.35});
+            _audio.splashAt=rain.time+.9;
+          }
+          _audio.inPool=inPool;
+        }
+      }
     } catch (e) { /* never break the game loop over audio */ }
   }
 
@@ -219,7 +240,9 @@
     // bail without rescheduling so the loop dies and the chips idle. resumeGame
     // re-kicks it. (pauseGame also cancels the pending handle; this is backup.)
     if (gamePaused || mobileLandscapeBlocked) { gameRafId = 0; return; }
-    var frameIntervalMs = time - lastTime;
+    // A modal can close after the timestamp of the next queued frame.
+    // Such a frame has no simulation time, never a negative timestep.
+    var frameIntervalMs = Math.max(0,time - lastTime);
     var dt = frameIntervalMs / 1000;
     if (dt > 0.1) dt = 0.1;
     lastTime = time;
@@ -639,6 +662,7 @@
     var _t0 = performance.now();
     update(dt);
     if (typeof hollowsTick === 'function') hollowsTick(dt);
+    if (typeof watershedTick === 'function') watershedTick(dt);
     if (typeof p3Tick === 'function') p3Tick(dt);
     var _t1 = performance.now();
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
@@ -699,7 +723,7 @@
     _ts = performance.now();
     var _bathPart = performance.now(); liquidToolSync(); perfMark('bath.syncReadback', _bathPart);
     _bathPart = performance.now(); mineralLiquidTick(dt); perfMark('bath.streaming', _bathPart);
-    _bathPart = performance.now(); siphonTick(dt); p3JetTick(dt); perfMark('bath.scoop', _bathPart);
+    _bathPart = performance.now(); siphonTick(dt); p3JetTick(dt); p4FanTick(dt); perfMark('bath.scoop', _bathPart);
     if (!gameOver && !gameWon) {
       _bathPart = performance.now(); skySlimeTick(dt); perfMark('bath.visitors', _bathPart);
       _bathPart = performance.now(); bathGuestTick(dt); perfMark('bath.guests', _bathPart);

@@ -653,6 +653,7 @@
           return {
             camX: cam.x, camY: cam.y,
             snowLight: scatDayWeight(computeSunElevation(timeOfDay)),
+            creekY: bathMode ? 0 : SKY_ROWS*TILE, glintTime: surfaceWind.age || 0, windTravel: surfaceWind.distance || 0,
             airborneSnow: snowDrawEnabled() ? snow.grains : null,
             dpr: dpr, worldScale: worldScale,
             canvasW: canvas.width, canvasH: canvas.height,
@@ -701,7 +702,7 @@
             // v24.125 — vx/vy feed the speed-scaled silhouette eject
             // (writeGameParams gates LIQUID_PLAYER_EJECT by rig speed).
             pl = { active: true, x: player.x, y: player.y, dir: player.dir,
-                   vx: player.vx || 0, vy: player.vy || 0, hull: rigContactHull() };
+                   vx: player.vx || 0, vy: player.vy || 0, hull: rigContactHull(), fan: bathMode ? null : p4Fan };
           }
           var rk = { active: false, intensity: 0, exDirX: 0, exDirY: 0, nozzles: null };
           if (rocketIntensity > 0.02 && player && player.thrusting) {

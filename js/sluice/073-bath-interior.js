@@ -78,6 +78,7 @@
     // The physical liner contains the water. Keep the sides visible so an
     // overflowing sheet can fall all the way to the floor before it is lost.
     c.fillStyle = BLD.woodDeep; c.fillRect(left, bottom - 11, width, screenH);
+    bathInteriorTimber(c, curve.x0 - 161, bottom - 12, 189, 14);
     // Offset outward along the true bowl normal. The water-facing edge stays
     // exactly on depthAt(), including the steep shoulders near each lip.
     bathRimBand(c, curve, 0, 24, BLD.outline);
@@ -246,6 +247,138 @@
     c.beginPath(); c.moveTo(0, -15); c.lineTo(5, -11); c.lineTo(0, -7); c.lineTo(-5, -11); c.closePath(); c.fill();
     c.restore();
   }
+  // A narrow view across the valley from the high windows. The weather
+  // uses the same accumulated drift as the air above the village.
+  function bathValleyGlazing(c, x, y, w, h, side) {
+    if (w < 50 || h < 30) return;
+    c.save();
+    c.translate(x, y);
+    bathInteriorTimber(c, -11, -10, w + 22, h + 24);
+    c.fillStyle = '#201e24'; c.fillRect(-4, -5, w + 8, h + 9);
+    c.save(); c.beginPath(); c.rect(0, 0, w, h); c.clip();
+    var altitude = Math.sin((timeOfDay - 0.25) * Math.PI * 2);
+    var day = Math.max(0, Math.min(1, altitude * 2.4 + 0.39));
+    var amber = Math.max(0, 1 - Math.abs(altitude) * 3.2);
+    function tone(a, b, sunset) {
+      var v = mtnMix(mtnRGB(a), mtnRGB(b), day);
+      return mtnCSS(sunset ? mtnMix(v, mtnRGB(sunset), amber) : v);
+    }
+    var sky = c.createLinearGradient(0, 0, 0, h * 0.8);
+    sky.addColorStop(0, tone('#0a142c', '#679ac6', '#676392'));
+    sky.addColorStop(1, tone('#385683', '#e6edf1', '#ffba76'));
+    c.fillStyle = sky; c.fillRect(0, 0, w, h);
+    if (day < 0.8) {
+      c.fillStyle = '#ffecc5'; c.globalAlpha = 0.8 - day;
+      for (var i = 0; i < 25; i++) c.fillRect(hearthArtHash(i + x) * w, hearthArtHash(18 * i) * h * 0.6, 1.7, 1.7);
+      c.globalAlpha = 1;
+    }
+    var ridge = tone('#202e50', '#7093a6', '#925971');
+    var shade = tone('#181f3c', '#456b84', '#553e64');
+    var cap = tone('#7086b0', '#f6fbff', '#ffdebe');
+    // The two windows see different sections of the same glacial range.
+    for (var j = 0; j < 6; j++) {
+      var px = w * (j - 0.2) / 5;
+      var summit = h * ((j === (side ? 1 : 3)) ? 0.13 : 0.29 + 0.34 * hearthArtHash(j * 23 + side));
+      c.save(); c.translate(px, summit); c.scale(h / 100, h / 100);
+      c.fillStyle = ridge; c.beginPath(); c.moveTo(-142, 94);
+      c.lineTo(-42, 32); c.lineTo(-31, 30); c.lineTo(-5, 4); c.lineTo(0, 0);
+      c.lineTo(26, 27); c.lineTo(39, 24); c.lineTo(117, 92); c.closePath(); c.fill();
+      c.fillStyle = shade; c.beginPath(); c.moveTo(0, 0); c.lineTo(26, 27);
+      c.lineTo(39, 24); c.lineTo(117, 92); c.lineTo(15, 92); c.lineTo(6, 28); c.fill();
+      c.fillStyle = cap; c.beginPath(); c.moveTo(-34, 31); c.lineTo(0, 0); c.lineTo(23, 25);
+      c.lineTo(8, 15); c.lineTo(7, 23); c.lineTo(0, 10); c.lineTo(-13, 26);
+      c.lineTo(-11, 16); c.closePath(); c.fill(); c.restore();
+    }
+    var pine = tone('#121833', '#23464e');
+    for (var layer = 0; layer < 2; layer++) {
+      c.fillStyle = layer ? pine : tone('#202842', '#507378');
+      c.beginPath(); c.rect(0, h * 0.87, w, h * 0.13);
+      for (var q = 0; q < w + 20; q += layer ? 17 : 8) {
+        var r = hearthArtHash(q * 32 + x);
+        var tree = h * (layer ? 0.12 + 0.51 * r * r : 0.24 + 0.17 * r);
+        var sway = (surfaceWind.current || 0) * tree * 0.085;
+        c.moveTo(q + sway, h - tree);
+        for (var s = 1; s <= 3; s++) {
+          c.lineTo(q + s * tree * 0.066, h - tree + tree * s / 3);
+          c.lineTo(q + s * tree * 0.034, h - tree + tree * s / 3);
+        }
+        for (var a = 3; a >= 1; a--) {
+          c.lineTo(q - a * tree * 0.027, h - tree + tree * a / 3);
+          c.lineTo(q - a * tree * 0.071, h - tree + tree * a / 3);
+        }
+        c.closePath();
+      }
+      c.fill();
+    }
+    var wet = weather.pcp || 0, snowing = rain.climate && rain.climate.kind === 'snow';
+    var age = surfaceWind.age || 0, drift = surfaceWind.distance || 0;
+    c.fillStyle = snowing ? '#f0fbff' : '#bfe4ff8c';
+    for (var n = 0; n < wet * w * 0.57; n++) {
+      var speed = 0.4 + hearthArtHash(n + x) * 0.6;
+      var dx = n * 197.3 + drift * speed + Math.sin(age * 2 + n) * 8;
+      var dy = n * 43.1 + age * speed * (snowing ? 59 : 308);
+      c.fillRect((dx % w + w) % w, dy % h, speed * 2.6, snowing ? speed * 2.5 : 7);
+    }
+    var mist = c.createLinearGradient(0, 0, 0, h);
+    mist.addColorStop(0, '#10182f4d'); mist.addColorStop(0.38, '#13152113');
+    mist.addColorStop(0.88, '#ffe3c51c'); mist.addColorStop(1, '#f1ffff66');
+    c.fillStyle = mist; c.fillRect(0, 0, w, h);
+    var count = Math.max(2, Math.round(w / 74));
+    for (var b = 1; b < count; b++) {
+      var bar = b * w / count;
+      c.fillStyle = '#35222a'; c.fillRect(bar - 3, 0, 6, h);
+      c.fillStyle = '#a85d43'; c.fillRect(bar - 2, 0, 1.5, h);
+    }
+    c.fillStyle = '#38232b'; c.fillRect(0, h * 0.33, w, 5);
+    c.fillStyle = '#ab6448'; c.fillRect(0, h * 0.33, w, 1);
+    c.restore();
+    bathInteriorTimber(c, -17, h + 4, w + 34, 12);
+    c.fillStyle = '#df975c'; c.fillRect(-13, h + 5, w + 26, 1.5);
+    c.restore();
+  }
+
+  // The pipework and dial sit behind the spill path. The needle follows
+  // the actual stored heat in the copper rather than a looping animation.
+  function bathSupplyWall(c, curve, floor) {
+    c.save(); c.translate(curve.x0, floor);
+    c.beginPath(); c.rect(-161, 14, 161, 214); c.clip();
+    c.fillStyle = '#2b1a21'; c.fillRect(-161, 14, 161, 214);
+    for (var i = 0; i < 10; i++) {
+      for (var j = 0; j < 5; j++) {
+        var x = -196 + j * 50 + (i % 2) * 25;
+        c.fillStyle = (i + j) % 3 ? '#43282a' : '#4f302c';
+        c.fillRect(x, 18 + i * 21, 48, 19);
+      }
+    }
+    bathInteriorTimber(c, -161, 12, 20, 215);
+    bathInteriorTimber(c, -25, 12, 24, 215);
+    c.lineJoin = 'round';
+    c.beginPath(); c.moveTo(-116, 14); c.lineTo(-116, 56); c.lineTo(-62, 56); c.lineTo(-62, 182); c.lineTo(-8, 182); c.lineTo(-8, 240);
+    c.strokeStyle = '#1b151e'; c.lineWidth = 15; c.stroke();
+    c.strokeStyle = '#9d5d36'; c.lineWidth = 10; c.stroke();
+    c.strokeStyle = '#d69b5d'; c.lineWidth = 2; c.stroke();
+    for (var k = 0; k < 2; k++) {
+      c.fillStyle = '#24222c'; c.fillRect(-71, 78 + k * 77, 18, 8);
+      c.fillStyle = '#7c807a'; c.fillRect(-70, 79 + k * 77, 16, 2);
+    }
+    c.fillStyle = '#241923'; c.fillRect(-130, 31, 28, 11);
+    c.fillStyle = '#656570'; c.fillRect(-128, 33, 24, 3);
+    hearthIronBolt(c, -116, 38, 2);
+    c.translate(-62, 121);
+    for (var r = 0; r < 4; r++) {
+      c.beginPath(); c.arc(0, 0, 26 - r * 2.5, 0, Math.PI * 2);
+      c.fillStyle = ['#241621','#b47743','#4d3024','#d8b98a'][r]; c.fill();
+    }
+    for (var m = -5; m <= 5; m++) {
+      c.save(); c.rotate(m * 0.42);
+      c.fillStyle = m > 2 ? '#a94a30' : '#5b382b'; c.fillRect(-1, -17, 2, 4);
+      c.restore();
+    }
+    c.rotate(-2.1 + 4.2 * Math.min(1, (bathThermal ? bathThermal.copperC : 20) / 200));
+    c.fillStyle = '#a33a28'; c.fillRect(-1.4, -14, 2.8, 19); hearthIronBolt(c, 0, 0, 3);
+    c.restore();
+  }
+
   function bathDrawInteriorWall(view) {
     var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
     var c = ctx, x = view ? view.x : cam.x, top = view ? view.y : cam.y;
@@ -295,10 +428,16 @@
     bathToolDrawRail(c, bounds);
     var detailScale = Math.max(0.65, 0.6 / worldScale), signY = curve.y0 - 104;
     var lintelY = signY + 17 * detailScale;
-    bathInteriorTimber(c, left, lintelY, right - left, 15 * detailScale);
+    var glassTop = bounds.top + 15, glassHeight = floor - 35 - glassTop;
+    bathValleyGlazing(c, mid - 632, glassTop, 425, glassHeight, 0);
+    bathValleyGlazing(c, mid + 207, glassTop, 218, glassHeight, 1);
+    bathInteriorTimber(c, mid - 191, lintelY, 382, 15 * detailScale);
+    for (var peg = -1; peg <= 1; peg += 2) {
+      bathInteriorTimber(c, mid + peg * 167 - 6, bounds.top + 1, 12, lintelY - bounds.top);
+    }
     // The lanterns and nameboard all mount to the same carved lintel.
     for (var k = 0; k < 2; k++) {
-      var lx = curve.x0 + (curve.x1 - curve.x0) * (k ? 0.82 : 0.18);
+      var lx = mid + (k ? 167 : -167);
       bathInteriorLantern(c, lx, lintelY + 6 * detailScale, detailScale * 1.35);
     }
     bathInteriorNameboard(c, mid, signY, detailScale);
@@ -321,6 +460,7 @@
     var landingLeft = (F.c0 - 1) * TILE, landingRight = curve.x0 - 8;
     bathInteriorTimber(c, landingLeft, floor, landingRight - landingLeft, 18);
     c.fillStyle = BLD.woodMid; c.fillRect(landingLeft, floor, landingRight - landingLeft, 2);
+    bathSupplyWall(c, curve, floor);
     c.fillStyle = BLD.woodDeep; c.fillRect(curve.x0, curve.y0 - 16, curve.x1 - curve.x0, curve.D + 24);
     bathDrawDryLiner(c, curve);
     c.restore();

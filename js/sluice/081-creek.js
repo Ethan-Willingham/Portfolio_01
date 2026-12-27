@@ -2,6 +2,7 @@
   var p3 = null, p3Jet = {}, p3Pane = '', p3Nav = true, p3Watch = false;
   var p3Spark = [], p3Loot = null, p3NextHud = 0;
   function p3Reset() {
+    p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
     p3 = { shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
     p3Gate=false;p3GateCarry=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
@@ -14,8 +15,11 @@
     surfaceSlimesSeeded = true;
     if (ENABLE_JELLO && !softPlayEnabled) surfaceSlimeBuild((DECK_LEFT_COL-5.1)*TILE, SKY_ROWS*TILE-45, {id:0, seed:0.46,hue:156,r:25});
     if (worldRainEnabled && rain.climate.first) {
-      rain.climate.duration=115;
-      rain.climate.kind='snow';
+      // Low winter sun through a break in the clouds, with powder still
+      // blowing across the pass. Every subsequent front rolls naturally.
+      Object.assign(rain.climate,{phase:2,elapsed:9,duration:48+Math.random()*28,kind:'snow',strength:.56,first:false});
+      weather.pcp=.32;
+      rainWeather();
     }
   }
   function p3Save() {
@@ -109,10 +113,12 @@
       rain.primed=snow.primed=true;
     }
     var c=rain.climate;
-    c.phase=kind==='clear'?0:2; c.kind=kind==='rain'?'rain':'snow';
-    c.first=false; c.elapsed=kind==='clear'?0:6; c.duration=kind==='clear'?122:68;
-    c.strength=kind==='rain'?0.72:0.81; c.storm=false;
-    weatherForce=-1; weatherTune.enabled=true;weatherTune.precipMode=2;
+    c.phase=kind==='clear'?0:2; c.kind=kind==='rain'||kind==='storm'?'rain':'snow';
+    c.first=false; c.run=1; c.elapsed=kind==='clear'?0:7; c.duration=kind==='clear'?122:85;
+    c.storm=kind==='storm'||kind==='squall';
+    c.strength=c.storm?1:kind==='rain' ? .78:.67;
+    if(kind==='squall')p4CallWind(Math.sign(p4WindSpeed())||1);
+    weatherForce=-1; weatherTune.enabled=true;weatherTune.precipMode=0;
     rainWeather();
     sfxPlay('ui-click');
   }
@@ -224,6 +230,7 @@
   function p3WorldDraw() {
     if (!p3 || bathMode || !player) return;
     var j=p3Jet,t=performance.now();
+    p4FanDraw();
     if(!p3Watch&&!j.armed&&!p3Pane) p3Nameplate();
     ctx.save();
     if (j.armed && p3.pump) {

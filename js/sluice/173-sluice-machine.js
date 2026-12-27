@@ -76,6 +76,62 @@
       rect(-65,base+1,130,2,'#978778');
       c.restore();
     }
+    // Inside the mill the outdoor simulation rests. The view through
+    // the panes keeps its own small, visual sample of the same front.
+    function millView(){
+      var wet=weather.pcp, cover=p4SnowCover();
+      if(wet<.01 && cover<.03)return;
+      var flakes=weatherPrecipType()==='snow', wind=p4WindSpeed();
+      var ww=888,hh=257;
+      c.save();
+      c.beginPath();
+      for(var k=0;k<5;k++){
+        var left=284+179.8*k, right=left+166;
+        c.rect(left,50,166,85);
+        var y0=110+left*.164, y1=110+right*.164;
+        c.moveTo(left,146);c.lineTo(right,146);c.lineTo(right,y1);c.lineTo(left,y0);c.closePath();
+      }
+      c.clip();
+      c.globalAlpha=wet*(phase===0 ? .26:.49);
+      rect(277,48,899,256,grad(48,300,['#24354e','#7f9dab']));
+      var count=Math.ceil(wet*(flakes?292:137));
+      var particles=b.panes||(b.panes=[]), dt=Math.max(0,Math.min(.07,t-(b.glassTime||0)));
+      b.glassTime=t;
+      for(k=0;k<count;k++){
+        var drop=particles[k];
+        if(!drop)drop=particles[k]={x:hash(k+6)*ww,y:hash(k+427)*hh,size:hash(k+324),vx:wind,vy:0};
+        var distance=.42+drop.size*.47;
+        var terminal=flakes?23+drop.size*41:508+133*drop.size;
+        p4AirAt(drop.x+sluiceAnchorX(),drop.y-280);
+        drop.vx+=(p4AirX-drop.vx)*dt*5.5;
+        drop.vy+=((flakes?p4AirY:0)+terminal-drop.vy)*dt*7;
+        drop.x=(drop.x+drop.vx*distance*dt+ww)%ww;
+        drop.y=(drop.y+drop.vy*distance*dt+hh)%hh;
+        var sx=drop.x+282, sy=drop.y+42;
+        c.globalAlpha=flakes ? .18+distance*.56:.16+distance*.21;
+        if(flakes)circle(sx,sy,.5+drop.size*1.45,'#e4f8ff');
+        else stroke([sx,sy,sx+drop.vx*.013,sy+terminal*.018],'#c7f1ff',.6+drop.size*.6);
+      }
+      for(k=0;k<5;k++){
+        var lx=285+k*179.8;
+        c.globalAlpha=cover*.84;
+        c.fillStyle=grad(135,121,['#b3dfe8a8','#afd8e100']);
+        c.fillRect(lx,120,165,16);
+        for(var h=0;h<32;h++){
+          var dx=hash(k*51+h)*166, ht=1.1+hash(k*77+h)*3.8;
+          circle(lx+dx,135,ht,'#cbedfa72');
+        }
+        if(!flakes){
+          c.globalAlpha=wet*.34;
+          for(var m=0;m<16;m++){
+            var progress=(hash(8+m+k*127)+t*(.035+.13*hash(m+61)))%1;
+            var ax=lx+hash(m+k*68)*164+progress*3;
+            stroke([ax,progress*126,ax+1,progress*126+8],'#a2d3e4',1.1);
+          }
+        }
+      }
+      c.restore();
+    }
     function plate(){
       rect(0,0,w,h,grad(0,h,['#402f26','#1d2124','#111a21']));
       for(var x=0;x<w;x+=50){
@@ -255,6 +311,27 @@
       plate(); c=target; washPlate={canvas:bg,id:key};
     }
     c.drawImage(washPlate.canvas,0,0,w,h);
+    millView();
+    // Telltale on the return pipe, wired to the outdoor spillway.
+    var tank=p3?p3.cistern:0;
+    var charge=tank/p3Capacity();
+    rect(87,299,30,108,'#573523',rim,3);
+    rect(92,303,20,99,'#17262e','#b88043',1.5);
+    if(charge>0){
+      var level=400-94*charge;
+      rect(94,level,16,400-level,grad(level,402,['#97fff5','#369cb4','#154160']));
+      for(var n=0;n<9;n++)circle(97+10*hash(n+8),400-92*charge*((t*(.31+hash(n)*.2)+n*.26)%1),.6+hash(n),'#befffc99');
+      rect(94,level,16,1,'#ebfff9');
+    }
+    for(var tick=0;tick<=10;tick++)rect(93,305+9.4*tick,tick%5?4:9,1,'#e8bc7c');
+    rect(98,306,2,93,'#cff6ff3a');
+    band(102,301,0);band(102,404,0);
+    word(102,422,12,Math.ceil(tank/100)+' L','#ffe1a2');
+    // Light the copper under each riffle while a grain falls into the pan.
+    for(i=0;i<b.flashes.length;i++){
+      var found=b.flashes[i];
+      if(found.age<.58)glow(found.x,washFloor(found.x)+26,48,'rgba(255,189,81,'+(.55*(1-found.age/.58))+')');
+    }
     // Soft lamp cones and floating motes.
     for(i=0;i<2;i++){
       x=i?1132:297;
@@ -325,7 +402,7 @@
       stream.push(x,y);
     }
     stream.push(975,brink);
-    poly(stream.concat([975,322,95,178]),grad(114,340,['#3c9cb6','#20628b','#185879','#427f9e']));
+    poly(stream.concat([975,322,95,178]),grad(114,340,['#409eae','#18667d','#174a68','#2c859a']));
     for(i=0;i<88;i++) {
       var z = (i*27.9+t*(95+f*350)*(.7+hash(i)*.35))%850;
       x=95+z; y=washFloor(x)-b.h[Math.floor(z*.1)]*(.08+hash(5*i)*.8);

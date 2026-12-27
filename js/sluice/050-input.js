@@ -20,6 +20,11 @@
         return;
       }
       if (hearthRoomKey(e)) { e.preventDefault(); return; }
+      if (bathMode && !gamePaused && e.key==='Escape') {
+        e.preventDefault();keys.Escape=false;
+        if(!e.repeat && !bathFading)bathExit();
+        return;
+      }
       if (siphonKey(e)) { e.preventDefault(); return; }
       if (!gamePaused && cargoManifestOpen) {
         e.preventDefault();
@@ -42,11 +47,6 @@
       // open, leave Escape to the game loop's shop-close handler (it polls keys[]);
       // only own Escape when nothing else does. !e.repeat so holding the key can't
       // flicker pause/resume. pauseGame/resumeGame are hoisted below in setupInput.
-      // v26.31 — the RUNNING banya scene defers the same way (bathFrame
-      // polls keys[] and exits); before this, Escape inside the bath PAUSED
-      // the frozen world instead of leaving, despite the scene caption
-      // promising ESC. While paused the handler still owns Escape (the
-      // bath's poll is frozen, so deferring there would dead-key resume).
       if (e.key === 'Escape' && !e.repeat) {
         if (gamePaused) {
           keys['Escape'] = false;
@@ -454,14 +454,11 @@
 
   // Bounding box of the station building in world coords (matches drawStation).
   function isPointOnShop(wx, wy) {
-    // Earth station: 96 wide × 86 tall (false-front arch + body + foundation).
-    // Generous left/right margin (~6 px) so it's easy to tap on mobile.
+    // The outfitter’s gable narrows above the shop sign.
     var cx = nearestTownStationCol() * TILE + TILE / 2;
     var groundY = DECK_ROW * TILE;
-    var bx = cx - 48;
-    var by = groundY - 86;
-    if (wx >= bx - 6 && wx <= bx + 102 && wy >= by - 4 && wy <= groundY) return true;
-    return false;
+    var height=groundY-wy;
+    return height>=0 && height<=126 && Math.abs(wx-cx)<=Math.min(57, (126-height)*1.56);
   }
 
   function isInDpadZone(x, y) {

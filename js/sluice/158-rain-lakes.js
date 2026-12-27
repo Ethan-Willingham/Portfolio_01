@@ -2,7 +2,7 @@
   function rainFrontDuration(phase, kind) {
     // Seconds of active outdoor play. Snowstorms leave a long, dry cloud
     // cover for play. Rain clears sooner.
-    var ranges = [[120, 210], [35, 65], kind === 'snow' ? [90, 150] : [75, 120], kind === 'snow' ? [180, 300] : [30, 60]];
+    var ranges = [[62, 126], [35, 65], kind === 'snow' ? [90, 150] : [75, 120], kind === 'snow' ? [64, 105] : [30, 60]];
     var range = ranges[phase];
     return range[0] + Math.random() * (range[1] - range[0]);
   }
@@ -32,20 +32,30 @@
     return Math.max(0, Math.min(limit - (total - rain.lakeCount), RAIN_STORAGE_CAP - total));
   }
 
+  // Cross sections run from bank to bank. Keep each contiguous at every
+  // height so that one waterline can settle across the whole catchment.
+  function rainBasinSites() {
+    return [
+      { left: Math.floor(COLS * 0.13), beds: [1, 2, 2, 3, 2, 1], line: 14 },
+      { left: DECK_CENTER_COL - 27, beds: [1, 1, 1, 1, 2, 3, 3, 2, 2, 1, 1], line: 24 },
+      { left: DECK_CENTER_COL + 27, beds: [1, 1, 2, 3, 3, 2, 2, 1, 1], line: 21 }
+    ];
+  }
+
   function rainGenerateLakes() {
-    // Three small basins, with one on either side of the town. The east basin
-    // clears the bathhouse approach. Ordinary worlds keep their pond styles.
-    var sites = [Math.floor(COLS * 0.13), DECK_LEFT_COL - 28, DECK_CENTER_COL + 27];
+    var sites = rainBasinSites();
     for (var i = 0; i < sites.length; i++) {
-      var left = sites[i], width = 6 + Math.floor(Math.random() * 3), right = left + width - 1, depth = 2;
+      var site = sites[i], beds = site.beds, left = site.left, right = left + beds.length - 1;
       if (left < 2 || right >= COLS - 2) continue;
-      for (var r = SKY_ROWS; r < SKY_ROWS + depth; r++) {
-        world[r][left - 1] = { type: 'stone', hp: ORES.stone.hp };
-        world[r][right + 1] = { type: 'stone', hp: ORES.stone.hp };
-        for (var c = left; c <= right; c++) world[r][c] = null;
+      // Stone follows the steps of the actual shoreline. Cutting away any
+      // part of this shell gives water a path into the dirt below.
+      for (var k = -1; k <= beds.length; k++) {
+        var depth = beds[k] || 0, wall = Math.max(depth, beds[k-1] || 0, beds[k+1] || 0);
+        for (var d = 0; d <= wall; d++)
+          world[SKY_ROWS+d][left+k] = d < depth ? null : STONE_PROTO;
       }
-      for (var c = left - 1; c <= right + 1; c++) world[SKY_ROWS + depth][c] = { type: 'stone', hp: ORES.stone.hp };
-      surfacePonds.push({ cL: left, cR: right, d: depth, rainFed: true, filled: false });
+      surfacePonds.push({ cL:left, cR:right, d:Math.max.apply(null, beds),
+        beds:beds, line:site.line, rainFed:true, filled:false });
     }
   }
 
@@ -54,38 +64,67 @@
     var col = Math.floor(x / TILE);
     for (var p = 0; p < surfacePonds.length; p++) {
       var lake = surfacePonds[p];
-      if (lake.rainFed && col >= lake.cL && col <= lake.cR && y < (SKY_ROWS + lake.d) * TILE) return lake;
+      if (!lake.rainFed || col < lake.cL || col > lake.cR) continue;
+      if (y < (SKY_ROWS + (lake.beds ? lake.beds[col-lake.cL] : lake.d)) * TILE) return lake;
     }
     return null;
   }
 
+  function rainLakeDepth(lake, c) {
+    if (c < lake.cL || c > lake.cR) return 0;
+    return lake.beds ? lake.beds[c-lake.cL] : lake.d;
+  }
+
   function rainLakeLined(lake) {
-    // A mined floor or wall stops the offscreen catchment approximation. Real
-    // water still falls through the opening when the lake is simulated.
-    for (var c = lake.cL - 1; c <= lake.cR + 1; c++) {
-      var floor = tileAt(SKY_ROWS + lake.d, c);
-      if (!floor || floor.type !== 'stone') return false;
-    }
-    for (var r = SKY_ROWS; r < SKY_ROWS + lake.d; r++) {
-      var left = tileAt(r, lake.cL - 1), right = tileAt(r, lake.cR + 1);
-      if (!left || !right || left.type !== 'stone' || right.type !== 'stone') return false;
+    // A mined floor or wall stops the offscreen approximation. The real
+    // particles still fall through the opening when this bank is on screen.
+    for (var c = lake.cL-1; c <= lake.cR+1; c++) {
+      var depth = rainLakeDepth(lake,c);
+      var end = Math.max(depth+1, rainLakeDepth(lake,c-1), rainLakeDepth(lake,c+1));
+      for (var d = depth; d < end; d++) {
+        var t = tileAt(SKY_ROWS+d,c);
+        if (!t || t.type !== 'stone') return false;
+      }
     }
     return true;
   }
 
-  function rainStoreInLake(lake, count) {
+  // Cache the resting lattice by horizontal span, deepest first. This also
+  // handles flat-bottomed lakes from existing saves. No virtual water level
+  // is retained: actual active + parked particles decide the next free slot.
+  function rainLakeRows(lake) {
+    if (lake.layers) return lake.layers;
     var step = LIQUID_CELL * LIQUID_PDELTA, inset = step * 0.85;
-    var left = lake.cL * TILE + inset, width = (lake.cR - lake.cL + 1) * TILE - inset * 2;
-    var columns = Math.floor(width / step), floor = (SKY_ROWS + lake.d) * TILE;
+    var rows = [], count = 0;
+    lake.startVolume = 0;
+    for (var d = lake.d; d >= 1; d--) {
+      var c0 = lake.cL, c1 = lake.cR;
+      while (c0 <= c1 && rainLakeDepth(lake,c0) < d) c0++;
+      while (c1 >= c0 && rainLakeDepth(lake,c1) < d) c1--;
+      var left = c0*TILE+inset, width = (c1-c0+1)*TILE-2*inset;
+      var columns = Math.floor(width/step);
+      if (columns <= 0) continue;
+      var low = d*TILE-inset, high = Math.max(4,(d-1)*TILE+step-inset);
+      for (var y = low; y >= high; y -= step) {
+        rows.push({ base:count, n:columns, x:left, dx:width/columns, y:SKY_ROWS*TILE+y });
+        count += columns;
+        if (y >= lake.line) lake.startVolume = count;
+      }
+    }
+    lake.capacity = count;
+    return lake.layers = rows;
+  }
+
+  function rainStoreInLake(lake, count) {
+    var rows = rainLakeRows(lake);
     var occupied = (lake.rainCount || 0) + (lake.otherCount || 0);
-    // Leave a little freeboard. Incoming visible drops can still overflow.
-    var capacity = columns * Math.floor((lake.d * TILE - 4) / step);
     var room = RAIN_STORAGE_CAP - rain.waterCount - rain.parked.length / 2 - rain.drops.length;
-    count = Math.max(0, Math.min(count, capacity - occupied, room));
-    for (var n = 0; n < count; n++) {
-      var index = occupied + n;
-      rain.parked.push(left + (index % columns + 0.5) * width / columns,
-        floor - inset - Math.floor(index / columns) * step);
+    count = Math.max(0, Math.min(count, lake.capacity - occupied, room));
+    var limit = occupied + count;
+    for (var r = 0; r < rows.length && occupied < limit; r++) {
+      var row = rows[r], end = Math.min(limit, row.base + row.n);
+      for (; occupied < end; occupied++)
+        rain.parked.push(row.x + (occupied - row.base + 0.5) * row.dx, row.y);
     }
     lake.rainCount = (lake.rainCount || 0) + count;
     rain.lakeCount += count;
@@ -98,7 +137,8 @@
       var lake = surfacePonds[i];
       if (!lake.rainFed) continue;
       lake.rainCount = lake.otherCount = lake.rainCredit = 0;
-      rainStoreInLake(lake, Math.floor(surfacePondNeed(lake) * 0.16));
+      rainLakeRows(lake);
+      rainStoreInLake(lake, lake.startVolume);
     }
   }
 

@@ -160,7 +160,7 @@ var SluiceAudio = (function () {
     'rover-pop':            { b: 'e', n: 2 },
     'hull-hit':             { b: 'e', n: 3 },
     'teleport':             { b: 'e', n: 1 },
-    // Reserved: water contact stays silent in the live game.
+    // Water entry and exit, gated by hull contact and impact speed.
     'liquid-enter':         { b: 'e', n: 2 },
     'liquid-exit':          { b: 'e', n: 2 },
     'lava-sizzle':          { b: 'e', n: 1, loop: true, ext: 'wav' },

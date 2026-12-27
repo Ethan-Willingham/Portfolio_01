@@ -38,6 +38,7 @@
     rainReset(rainNewWorldEnabled(), snowNewWorldEnabled());
     generateWorld();
     if (typeof hollowsGenerate === 'function') hollowsGenerate();
+    if (typeof watershedGenerate === 'function') watershedGenerate();
     rainSeedLakes();
     snowSeedWorld();
     lightingInit();              // seed fog-of-war from the open sky (185-lighting.js)
@@ -84,7 +85,7 @@
     // it would never appear; snapping keeps it in-region and visible.
     cam.snap = true;
     player = {
-      // Start directly over Lantern Spring, under the spillway.
+      // Start under the mill spillway, above the shallow aquifer.
       x: (DECK_CENTER_COL - 6) * TILE + TILE / 2 - PLAYER_W / 2,
       y: DECK_ROW * TILE - PLAYER_H,
       vx: 0, vy: 0,

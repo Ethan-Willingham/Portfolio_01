@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.2.0';
+  var GAME_VERSION = 'v29.3.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -2014,6 +2014,7 @@
           return {
             camX: cam.x, camY: cam.y,
             snowLight: scatDayWeight(computeSunElevation(timeOfDay)),
+            creekY: bathMode ? 0 : SKY_ROWS*TILE, glintTime: surfaceWind.age || 0, windTravel: surfaceWind.distance || 0,
             airborneSnow: snowDrawEnabled() ? snow.grains : null,
             dpr: dpr, worldScale: worldScale,
             canvasW: canvas.width, canvasH: canvas.height,
@@ -2062,7 +2063,7 @@
             // v24.125 — vx/vy feed the speed-scaled silhouette eject
             // (writeGameParams gates LIQUID_PLAYER_EJECT by rig speed).
             pl = { active: true, x: player.x, y: player.y, dir: player.dir,
-                   vx: player.vx || 0, vy: player.vy || 0, hull: rigContactHull() };
+                   vx: player.vx || 0, vy: player.vy || 0, hull: rigContactHull(), fan: bathMode ? null : p4Fan };
           }
           var rk = { active: false, intensity: 0, exDirX: 0, exDirY: 0, nozzles: null };
           if (rocketIntensity > 0.02 && player && player.thrusting) {
@@ -4850,6 +4851,7 @@
     rainReset(rainNewWorldEnabled(), snowNewWorldEnabled());
     generateWorld();
     if (typeof hollowsGenerate === 'function') hollowsGenerate();
+    if (typeof watershedGenerate === 'function') watershedGenerate();
     rainSeedLakes();
     snowSeedWorld();
     lightingInit();              // seed fog-of-war from the open sky (185-lighting.js)
@@ -4896,7 +4898,7 @@
     // it would never appear; snapping keeps it in-region and visible.
     cam.snap = true;
     player = {
-      // Start directly over Lantern Spring, under the spillway.
+      // Start under the mill spillway, above the shallow aquifer.
       x: (DECK_CENTER_COL - 6) * TILE + TILE / 2 - PLAYER_W / 2,
       y: DECK_ROW * TILE - PLAYER_H,
       vx: 0, vy: 0,
@@ -6848,8 +6850,8 @@
   // death-respawn flow. All writes are synchronous and ~tens of ms; they
   // only fire at docks, on a long timer, or at exit.
 
-  var SAVE_KEY_A = 'sluice.hollow.v3.a';
-  var SAVE_KEY_B = 'sluice.hollow.v3.b';
+  var SAVE_KEY_A = 'sluice.hollow.v4.a';
+  var SAVE_KEY_B = 'sluice.hollow.v4.b';
   // Bumped 1 -> 2 on the SINGLE_TOWN relaunch (2026-06-19). The world grid is
   // serialized at WORLD_COLS width and is the source of truth on load (worldgen
   // is not re-run), so a multi-town save (3188 wide) loaded into a single-town
@@ -7054,6 +7056,8 @@
       rain: rainSave(),
       pondStyle: worldPondStyle,   // v27.4: the Options pond style this world was built with (old saves: regular)
       world: saveSerializeWorld(),
+      watershed: typeof watershedSave === 'function' ? watershedSave() : null,
+      breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
       creek: typeof p3Save === 'function' ? p3Save() : null,
       bathhouse: bathServiceSave(),
@@ -7137,6 +7141,8 @@
     surfacePonds.length = 0;
     var ponds = env.ponds || [];
     for (var i = 0; i < ponds.length; i++) surfacePonds.push({ cL: ponds[i].cL, cR: ponds[i].cR, d: ponds[i].d || 1, rainFed: ponds[i].rainFed === true, filled: false });   // v24.148 — pre-deep saves default d=1
+    if (typeof watershedRestore === 'function') watershedRestore(env.watershed);
+    p4WindRestore(env.breeze);
     worldPondStyle = POND_STYLES[env.pondStyle] ? env.pondStyle : 'regular';   // v27.4: pre-style saves were regular
     // Profile
     var p = env.profile || {};
@@ -7454,6 +7460,11 @@
         return;
       }
       if (hearthRoomKey(e)) { e.preventDefault(); return; }
+      if (bathMode && !gamePaused && e.key==='Escape') {
+        e.preventDefault();keys.Escape=false;
+        if(!e.repeat && !bathFading)bathExit();
+        return;
+      }
       if (siphonKey(e)) { e.preventDefault(); return; }
       if (!gamePaused && cargoManifestOpen) {
         e.preventDefault();
@@ -7476,11 +7487,6 @@
       // open, leave Escape to the game loop's shop-close handler (it polls keys[]);
       // only own Escape when nothing else does. !e.repeat so holding the key can't
       // flicker pause/resume. pauseGame/resumeGame are hoisted below in setupInput.
-      // v26.31 — the RUNNING banya scene defers the same way (bathFrame
-      // polls keys[] and exits); before this, Escape inside the bath PAUSED
-      // the frozen world instead of leaving, despite the scene caption
-      // promising ESC. While paused the handler still owns Escape (the
-      // bath's poll is frozen, so deferring there would dead-key resume).
       if (e.key === 'Escape' && !e.repeat) {
         if (gamePaused) {
           keys['Escape'] = false;
@@ -7888,14 +7894,11 @@
 
   // Bounding box of the station building in world coords (matches drawStation).
   function isPointOnShop(wx, wy) {
-    // Earth station: 96 wide × 86 tall (false-front arch + body + foundation).
-    // Generous left/right margin (~6 px) so it's easy to tap on mobile.
+    // The outfitter’s gable narrows above the shop sign.
     var cx = nearestTownStationCol() * TILE + TILE / 2;
     var groundY = DECK_ROW * TILE;
-    var bx = cx - 48;
-    var by = groundY - 86;
-    if (wx >= bx - 6 && wx <= bx + 102 && wy >= by - 4 && wy <= groundY) return true;
-    return false;
+    var height=groundY-wy;
+    return height>=0 && height<=126 && Math.abs(wx-cx)<=Math.min(57, (126-height)*1.56);
   }
 
   function isInDpadZone(x, y) {
@@ -11787,6 +11790,11 @@
   }
 
   function liquidApplyRocketGridWake(c, stepDt) {
+    if(p4Fan.power){
+      var pressure=p4FanForce((liquidCellGX[c]+.5)*LIQUID_CELL,(liquidCellGY[c]+.5)*LIQUID_CELL);
+      var force=pressure*stepDt/LIQUID_CELL*2650;
+      liquidCellVX[c]+=p4Fan.dx*force;liquidCellVY[c]+=p4Fan.dy*force;
+    }
     if (rocketIntensity <= 0.02 || !player || !player.thrusting) return;
     var liquidShare = 1 - Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
     if (liquidShare <= 0) return;
@@ -14599,7 +14607,7 @@
   // reach well past col 26 (found the hard way: the tower stood in a lake,
   // its lower half hidden under the water overlay canvas). Rule: 3 cols
   // right of the rightmost left-half pond, clamped left of the deck apron.
-  var BANYA_W = 5 * TILE;               // v25.79: skinny tiered tower (160 px base)
+  var BANYA_W = 5 * TILE;               // 160 px core plus 30 px eaves on either side
   var banyaX = -1;                      // set by bathPickSite()
   var bathFoundationReady = false;
   var banyaDoorX0 = 0, banyaDoorX1 = 0;
@@ -14956,6 +14964,8 @@
         bathCamY = -1;       // snap, no cross-tower pan on the first frame
         bathMode = true;
         hearthSetView('bath');
+        // Enter empty-handed. Escape cancels a deliberate selection first.
+        hearthHand.mode='hand';hearthHand.silos=hearthHand.rack=false;
         forgeStockCargo();
         bathDoorT = 1;       // step back out through an open door
         // Drop stale outdoor smoke. Existing sky visitors keep their states;
@@ -15159,16 +15169,16 @@
     }
     // Outside: entering by tap lives in processPointerDown (050).
   }
-  // World-coord hit test for the tower, the shop's isPointOnShop pattern:
-  // generous bbox (the flared first eave is the widest part at cx +-104),
-  // no proximity gate. If the tower is on screen and you click it, you
+  // World-coord hit test for the lodge, the shop's isPointOnShop pattern:
+  // generous bbox (the ground-floor eave reaches to cx +-110),
+  // no proximity gate. If the lodge is on screen and you click it, you
   // bathe. Called from processPointerDown (050) so the d-pad exclusion and
   // the shop-state/game-over gates apply in one place.
   function isPointOnBanya(wx, wy) {
     if (!ENABLE_BATH || bathMode || bathFading || !bathPickSite()) return false;
     var cx = banyaX + BANYA_W / 2;
     var gy = SKY_ROWS * TILE;
-    return wx >= cx - 110 && wx <= cx + 110 && wy >= gy - 480 && wy <= gy;
+    return wx >= cx - 110 && wx <= cx + 110 && wy >= gy - 220 && wy <= gy;
   }
   function bathPointerMove(e) {
     if (bathToolPointerMove(e)) return;
@@ -15216,15 +15226,8 @@
     bathScrollT += (e.deltaY || 0) / Math.max(worldScale, 0.001);
   }
 
-  // ---- Exterior: the tiered tower (v25.79, owner direction) ---------------
-  // A skinny, tall, TIERED silhouette: four shrinking timber tiers with
-  // flared painted-iron skirt roofs, a tented top, copper cap and a red star.
-  // The reference is the wooden tiered towers of the Russian North (Kizhi
-  // style), which read pagoda-like from a distance while staying Russian.
-  // Paper lanterns hang from every eave tip and light with the real sun:
-  // off at noon, fading in through dusk, full at night (bathNightK).
+  // The winter lodge and its heated windows follow local sun elevation.
   var bathNightOverride = -1;   // dev: __bath.night(0..1); -1 = follow the sun
-  var bathExteriorHalo = null;
   function bathNightK() {
     if (bathNightOverride >= 0) return bathNightOverride;
     if (typeof timeOfDay !== 'number') return 0;
@@ -15235,356 +15238,10 @@
   }
   function drawBanyaExterior() {
     if (!ENABLE_BATH || bathMode || !bathPickSite()) return;
-    var gy = SKY_ROWS * TILE;                 // 128, the surface line
-    var x = banyaX, w = BANYA_W, cx = x + w / 2;
-    // Include hanging lights and the bench, even when only a roof is visible.
-    if (cx + 140 < cam.x || cx - 140 > cam.x + screenW ||
-        gy + 2 < cam.y || gy - 485 > cam.y + screenH) return;
-    var night = bathNightK();
-    var t = performance.now() * 0.001;
-    var flick = 0.9 + 0.1 * Math.sin(t * 3.1) * Math.sin(t * 1.7);
-    var lit = night > 0.02;
-
-    function warmHalo(hx, hy, radius) {
-      if (!lit) return;
-      // Bake the soft falloff once. Live lights share one small sprite rather
-      // than rebuilding gradients or drawing conspicuous concentric discs.
-      if (!bathExteriorHalo) {
-        bathExteriorHalo = document.createElement('canvas');
-        bathExteriorHalo.width = bathExteriorHalo.height = 64;
-        var haloCtx = bathExteriorHalo.getContext('2d');
-        var haloGrad = haloCtx.createRadialGradient(32, 32, 1, 32, 32, 32);
-        haloGrad.addColorStop(0, BLD.warmGlow + '36');
-        haloGrad.addColorStop(0.35, BLD.warmGlow + '18');
-        haloGrad.addColorStop(1, BLD.warmGlow + '00');
-        haloCtx.fillStyle = haloGrad; haloCtx.fillRect(0, 0, 64, 64);
-      }
-      var haloAlpha = ctx.globalAlpha;
-      ctx.globalAlpha *= night;
-      ctx.drawImage(bathExteriorHalo, hx - radius, hy - radius, radius * 2, radius * 2);
-      ctx.globalAlpha = haloAlpha;
-    }
-    function lantern(lx, ly) {
-      lx = Math.round(lx); ly = Math.round(ly);
-      ctx.fillStyle = BLD.metalDark;
-      ctx.fillRect(lx, ly, 1, 9);
-      warmHalo(lx, ly + 16, 28);
-      // Stepped paper shell, dark end caps and ribs wrapping the round body.
-      ctx.fillStyle = BLD.outline;
-      ctx.fillRect(lx - 3, ly + 8, 6, 16);
-      ctx.fillRect(lx - 5, ly + 11, 10, 10);
-      ctx.fillRect(lx - 6, ly + 13, 12, 6);
-      ctx.fillStyle = BLD.goldDark;
-      ctx.fillRect(lx - 2, ly + 10, 4, 12);
-      ctx.fillRect(lx - 4, ly + 12, 8, 8);
-      ctx.fillRect(lx - 5, ly + 14, 10, 4);
-      ctx.fillStyle = BLD.woodMid;
-      ctx.fillRect(lx - 2, ly + 11, 3, 10);
-      ctx.fillRect(lx - 4, ly + 13, 6, 6);
-      if (lit) {
-        var lampAlpha = ctx.globalAlpha;
-        ctx.globalAlpha *= night * flick;
-        ctx.fillStyle = BLD.goldBright;
-        ctx.fillRect(lx - 2, ly + 11, 3, 10);
-        ctx.fillRect(lx - 4, ly + 13, 6, 6);
-        ctx.globalAlpha = lampAlpha;
-      }
-      ctx.fillStyle = BLD.woodLight;
-      ctx.fillRect(lx - 3, ly + 13, 1, 5);
-      if (lit) {
-        var edgeAlpha = ctx.globalAlpha;
-        ctx.globalAlpha *= night;
-        ctx.fillStyle = BLD.goldPale;
-        ctx.fillRect(lx - 3, ly + 13, 1, 5);
-        ctx.globalAlpha = edgeAlpha;
-      }
-      ctx.fillStyle = BLD.goldDark;
-      ctx.fillRect(lx - 4, ly + 15, 8, 1);
-      ctx.fillRect(lx + 1, ly + 12, 1, 8);
-      ctx.fillStyle = BLD.metalBase;
-      ctx.fillRect(lx - 3, ly + 8, 6, 2);
-      ctx.fillRect(lx - 2, ly + 22, 4, 1);
-      ctx.fillStyle = BLD.metalLight;
-      ctx.fillRect(lx - 3, ly + 8, 3, 1);
-    }
-    function casing(wx, wy, ww, wh, doorway) {
-      // One carved timber vocabulary for the windows and entrance. Raised
-      // edges catch the same top-left light; the cuts stay warm and recessed.
-      ctx.fillStyle = BLD.woodDeep;
-      ctx.fillRect(wx - 5, wy - 5, ww + 10, 5);
-      ctx.fillRect(wx - 5, wy, 4, wh);
-      ctx.fillRect(wx + ww + 1, wy, 4, wh);
-      ctx.fillStyle = BLD.woodMid;
-      ctx.fillRect(wx - 4, wy - 4, ww + 8, 3);
-      ctx.fillRect(wx - 4, wy - 1, 3, wh + 1);
-      ctx.fillRect(wx + ww + 1, wy - 1, 3, wh + 1);
-      ctx.fillStyle = BLD.woodLight;
-      ctx.fillRect(wx - 4, wy - 4, ww + 7, 1);
-      ctx.fillRect(wx - 4, wy - 1, 1, wh);
-      ctx.fillRect(wx + ww + 1, wy - 1, 1, wh);
-      ctx.fillStyle = BLD.woodDark;
-      ctx.fillRect(wx - 2, wy + 2, 1, wh - 3);
-      ctx.fillRect(wx + ww + 3, wy + 2, 1, wh - 3);
-      var crown = wx + ww / 2;
-      for (var cr = 0; cr < 5; cr++) {
-        ctx.fillStyle = BLD.woodDark;
-        ctx.fillRect(crown - cr - 1, wy - 10 + cr, cr * 2 + 2, 1);
-        ctx.fillStyle = BLD.woodLight;
-        ctx.fillRect(crown - cr - 1, wy - 11 + cr, cr * 2 + 1, 1);
-      }
-      ctx.fillStyle = BLD.woodDeep;
-      ctx.fillRect(crown - 1, wy - 7, 2, 2);
-      if (!doorway) {
-        ctx.fillStyle = BLD.woodDeep;
-        ctx.fillRect(wx - 6, wy + wh, ww + 12, 5);
-        ctx.fillStyle = BLD.woodMid;
-        ctx.fillRect(wx - 5, wy + wh + 1, ww + 10, 2);
-        ctx.fillStyle = BLD.woodLight;
-        ctx.fillRect(wx - 5, wy + wh, ww + 9, 1);
-        ctx.fillStyle = BLD.woodDark;
-        ctx.fillRect(wx - 3, wy + wh + 4, 3, 2);
-        ctx.fillRect(wx + ww, wy + wh + 4, 3, 2);
-      }
-    }
-    function win(wx, wy, ww, wh, phase) {
-      warmHalo(wx + ww / 2, wy + wh / 2, ww);
-      casing(wx, wy, ww, wh, false);
-      ctx.fillStyle = BLD.metalDark;
-      ctx.fillRect(wx, wy, ww, wh);
-      if (lit) {
-        var pulse = 0.94 + 0.06 * Math.sin(t * 1.9 + phase);
-        ctx.fillStyle = 'rgba(255,206,106,' + ((0.25 + 0.6 * night) * pulse) + ')';
-        ctx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
-      } else {
-        // A small sky reflection leaves the glass darker than its casing.
-        ctx.fillStyle = BLD.metalBase;
-        ctx.fillRect(wx + 2, wy + 2, ww - 4, 3);
-        ctx.fillRect(wx + 2, wy + 5, 3, 5);
-        ctx.fillStyle = BLD.metalLight;
-        ctx.fillRect(wx + 3, wy + 2, 4, 1);
-      }
-      ctx.fillStyle = BLD.woodDeep;
-      ctx.fillRect(wx + ww / 2 - 1, wy, 2, wh);
-      ctx.fillRect(wx, wy + Math.floor(wh * 0.53), ww, 2);
-      strokeRect1(wx, wy, ww, wh, BLD.woodDeep);
-      ctx.fillStyle = BLD.woodBase;
-      ctx.fillRect(wx + ww / 2 - 1, wy + 1, 1, wh - 2);
-      ctx.fillRect(wx + 1, wy + Math.floor(wh * 0.53), ww - 2, 1);
-    }
-    function eave(yB, half) {
-      var yT = yB - 13;
-      // Weathered oxide paint shares the station canopy's red-brown ramp.
-      // Keep the right return and the folded lip dark so metal reads apart
-      // from the timber, even when both belong to the same warm family.
-      ctx.fillStyle = BLD.redDark;
-      ctx.beginPath();
-      ctx.moveTo(cx - half, yB - 9);            // flared left tip
-      ctx.lineTo(cx - half + 22, yB);
-      ctx.lineTo(cx + half - 22, yB);
-      ctx.lineTo(cx + half, yB - 9);            // flared right tip
-      ctx.lineTo(cx + half - 30, yT);
-      ctx.lineTo(cx - half + 30, yT);
-      ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = BLD.outline; ctx.lineWidth = 1; ctx.stroke();
-      ctx.fillStyle = BLD.redDeep;
-      ctx.beginPath();
-      ctx.moveTo(cx + half - 30, yT);
-      ctx.lineTo(cx + half, yB - 9);
-      ctx.lineTo(cx + half - 22, yB);
-      ctx.lineTo(cx + half - 38, yB - 3);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = BLD.redDeep;
-      ctx.fillRect(cx - half + 28, yT, half * 2 - 56, 3);
-      ctx.fillRect(cx - half + 22, yB - 3, half * 2 - 44, 3);
-      ctx.fillStyle = BLD.woodBase;
-      ctx.fillRect(cx - half + 23, yB - 4, half * 2 - 46, 1);
-      // Standing seams follow the shallow pitch instead of floating as ticks.
-      for (var ex = cx - half + 42; ex < cx + half - 34; ex += 22) {
-        var lean = (ex - cx) / Math.max(1, half - 30) * 3;
-        ctx.strokeStyle = BLD.redDeep; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(ex, yT + 3);
-        ctx.lineTo(ex + lean, yB - 4); ctx.stroke();
-        ctx.strokeStyle = BLD.woodBase;
-        ctx.beginPath(); ctx.moveTo(ex - 1, yT + 3);
-        ctx.lineTo(ex + lean - 1, yB - 5); ctx.stroke();
-      }
-      ctx.strokeStyle = BLD.redDeep; ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(cx - half + 22, yB); ctx.lineTo(cx + half - 22, yB);
-      ctx.stroke();
-      // A continuous carved fascia supports the little stepped pendants.
-      // Keep the teeth quieter than the window casings and doorway.
-      var fasciaX = cx - half + 24, fasciaW = half * 2 - 48;
-      ctx.fillStyle = BLD.woodDeep;
-      ctx.fillRect(fasciaX, yB, fasciaW, 5);
-      ctx.fillStyle = BLD.woodBase;
-      ctx.fillRect(fasciaX + 1, yB + 1, fasciaW - 2, 3);
-      ctx.fillStyle = BLD.woodMid;
-      ctx.fillRect(fasciaX + 1, yB + 1, fasciaW - 3, 1);
-      for (var fx = fasciaX + 3; fx < fasciaX + fasciaW - 6; fx += 10) {
-        ctx.fillStyle = BLD.woodDark;
-        ctx.fillRect(fx, yB + 4, 5, 2);
-        ctx.fillRect(fx + 1, yB + 6, 3, 2);
-        ctx.fillStyle = BLD.woodMid;
-        ctx.fillRect(fx, yB + 3, 1, 3);
-      }
-      ctx.fillStyle = BLD.woodDeep;
-      ctx.fillRect(fasciaX + 2, yB + 8, fasciaW - 4, 3);
-      lantern(cx - half + 4, yB - 7);
-      lantern(cx + half - 4, yB - 7);
-    }
-    function tier(half, top, height) {
-      var tx = cx - half, ty = gy - top, tw = half * 2;
-      // Quiet board faces, sparse grain and real corner posts. Suppress the
-      // shared helper's bright stripes so the casings own the lightest timber.
-      drawWoodPlanking(tx, ty, tw, height, 12);
-      for (var board = tx + 1, bi = 0; board < tx + tw - 16; board += 12, bi++) {
-        ctx.fillStyle = BLD.woodBase;
-        ctx.fillRect(board + 1, ty + 3, 1, height - 6);
-        if (bi % 3 !== 0) ctx.fillRect(board, ty + 2, 1, height - 4);
-        if (bi % 4 === 1) {
-          var grainY = ty + 22 + (bi * 13 % Math.max(1, height - 42));
-          ctx.fillStyle = BLD.woodDark;
-          ctx.fillRect(board + 5, grainY, 2, 4);
-          ctx.fillStyle = BLD.woodMid;
-          ctx.fillRect(board + 4, grainY + 3, 1, 3);
-        }
-      }
-      ctx.fillStyle = BLD.woodDark;
-      ctx.fillRect(tx + tw - 17, ty + 1, 16, height - 2);
-      ctx.fillStyle = BLD.woodBase;
-      ctx.fillRect(tx + tw - 12, ty + 2, 1, height - 4);
-      ctx.fillRect(tx + tw - 5, ty + 2, 1, height - 4);
-      // The head beam's underside and bottom rail join the vertical posts.
-      ctx.fillStyle = BLD.woodDark;
-      ctx.fillRect(tx + 1, ty + 1, tw - 2, 11);
-      ctx.fillStyle = BLD.woodDeep;
-      ctx.fillRect(tx + 1, ty + 1, tw - 2, 5);
-      ctx.fillStyle = BLD.woodDark;
-      ctx.fillRect(tx + 2, ty + 12, 5, height - 14);
-      ctx.fillRect(tx + tw - 22, ty + 12, 6, height - 14);
-      ctx.fillRect(tx + 1, ty + height - 7, tw - 2, 6);
-      ctx.fillStyle = BLD.woodMid;
-      ctx.fillRect(tx + 2, ty + 13, 2, height - 21);
-      ctx.fillRect(tx + tw - 22, ty + 13, 1, height - 21);
-      ctx.fillRect(tx + 2, ty + height - 7, tw - 19, 1);
-      ctx.fillStyle = BLD.woodDeep;
-      ctx.fillRect(tx + 6, ty + 13, 1, height - 20);
-      ctx.fillRect(tx + tw - 17, ty + 13, 1, height - 20);
-      // Small joinery pegs belong to the framing, rather than every plank.
-      ctx.fillRect(tx + 4, ty + height - 4, 2, 2);
-      ctx.fillRect(tx + tw - 21, ty + height - 4, 2, 2);
-      strokeRect1(tx, ty, tw, height, BLD.outline);
-    }
-
-    // Stone plinth + door step.
-    drawStoneFoundation(x - 6, gy - 20, w + 12, 20);
-    ctx.fillStyle = BLD.stoneDark;
-    ctx.fillRect(x + w - 13, gy - 19, 18, 18);
-    ctx.fillStyle = BLD.stoneLight;
-    ctx.fillRect(x - 5, gy - 20, w - 8, 1);
-    ctx.fillStyle = BLD.stoneDark;
-    ctx.fillRect(x - 6, gy - 10, w + 12, 1);
-    ctx.fillStyle = BLD.stoneBase;
-    ctx.fillRect(banyaDoorX0 - 6, gy - 6, (banyaDoorX1 - banyaDoorX0) + 12, 6);
-    ctx.fillStyle = BLD.stoneLight;
-    ctx.fillRect(banyaDoorX0 - 6, gy - 6, (banyaDoorX1 - banyaDoorX0) + 12, 1);
-
-    // Four tiers, bottom-up, with quiet framing and a shaded right side.
-    tier(80, 118, 98);
-    tier(66, 208, 84);
-    tier(52, 288, 74);
-    tier(38, 356, 62);
-
-    // Windows before the eaves so glow halos sit over the wood cleanly.
-    win(cx - 40, gy - 182, 22, 30, 0.4); win(cx + 18, gy - 182, 22, 30, 2.1);
-    win(cx - 11, gy - 264, 22, 30, 3.8);
-    win(cx - 8, gy - 332, 16, 26, 5.2);
-
-    eave(gy - 118, 104);
-    eave(gy - 208, 88);
-    eave(gy - 288, 72);
-    eave(gy - 356, 58);
-
-    // Tent roof, folded sheet courses, copper cap and a fixed red star.
-    ctx.fillStyle = BLD.redDark;
-    ctx.beginPath();
-    ctx.moveTo(cx - 46, gy - 365); ctx.lineTo(cx, gy - 436);
-    ctx.lineTo(cx + 46, gy - 365); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = BLD.outline; ctx.lineWidth = 1; ctx.stroke();
-    // Broad lit and shaded returns keep the red roof separate from timber.
-    ctx.fillStyle = BLD.woodBase;
-    ctx.beginPath();
-    ctx.moveTo(cx, gy - 434); ctx.lineTo(cx - 22, gy - 365);
-    ctx.lineTo(cx - 45, gy - 365); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = BLD.redDeep;
-    ctx.beginPath();
-    ctx.moveTo(cx, gy - 434); ctx.lineTo(cx + 46, gy - 365);
-    ctx.lineTo(cx + 9, gy - 365); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = BLD.redDeep; ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(cx, gy - 432); ctx.lineTo(cx - 22, gy - 368);
-    ctx.moveTo(cx + 1, gy - 432); ctx.lineTo(cx + 9, gy - 368);
-    ctx.stroke();
-    ctx.strokeStyle = BLD.woodMid;
-    ctx.beginPath();
-    ctx.moveTo(cx - 1, gy - 433); ctx.lineTo(cx - 44, gy - 365);
-    ctx.moveTo(cx - 1, gy - 432); ctx.lineTo(cx - 23, gy - 368);
-    ctx.stroke();
-    for (var course = 1; course <= 3; course++) {
-      var roofY = gy - 436 + course * 18;
-      var roofK = course * 18 / 71;
-      ctx.strokeStyle = BLD.woodDark; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(cx - 45 * roofK + 2, roofY);
-      ctx.lineTo(cx - 22 * roofK, roofY + 1); ctx.stroke();
-      ctx.strokeStyle = BLD.redDeep;
-      ctx.beginPath(); ctx.moveTo(cx - 22 * roofK, roofY + 1);
-      ctx.lineTo(cx + 44 * roofK - 1, roofY + 1); ctx.stroke();
-      ctx.fillStyle = BLD.woodMid;
-      ctx.fillRect(Math.round(cx - 42 * roofK + 2), roofY - 1, 3, 1);
-    }
-    ctx.fillStyle = BLD.outline;
-    ctx.fillRect(cx - 4, gy - 445, 8, 1);
-    ctx.fillRect(cx - 7, gy - 444, 14, 3);
-    ctx.fillRect(cx - 9, gy - 441, 18, 6);
-    ctx.fillRect(cx - 3, gy - 459, 6, 15);
-    ctx.fillStyle = BLD.goldDark;
-    ctx.fillRect(cx - 6, gy - 443, 12, 3);
-    ctx.fillRect(cx - 8, gy - 440, 16, 4);
-    ctx.fillRect(cx - 2, gy - 458, 4, 15);
-    ctx.fillStyle = BLD.goldBase;
-    ctx.fillRect(cx - 5, gy - 443, 5, 1);
-    ctx.fillRect(cx - 7, gy - 440, 6, 2);
-    ctx.fillRect(cx - 2, gy - 458, 1, 13);
-    ctx.fillStyle = BLD.goldPale;
-    ctx.fillRect(cx - 5, gy - 443, 2, 1);
-    drawRedStar(cx, gy - 466, 7, -0.08);
-
-    // Vertical «БАНЯ» board hanging under the first eave (stacked letters).
-    ctx.strokeStyle = BLD.metalDark; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(cx - 62, gy - 118); ctx.lineTo(cx - 62, gy - 112); ctx.stroke();
-    if (lit) {
-      ctx.fillStyle = 'rgba(255,184,92,' + (0.07 * night) + ')';
-      ctx.fillRect(cx - 84, gy - 116, 44, 96);
-    }
-    ctx.fillStyle = BLD.woodDeep; ctx.fillRect(cx - 76, gy - 112, 28, 88);
-    strokeRect1(cx - 76, gy - 112, 28, 88, BLD.outline);
-    ctx.fillStyle = BLD.woodMid;
-    ctx.fillRect(cx - 75, gy - 111, 26, 1);
-    ctx.fillRect(cx - 75, gy - 111, 1, 86);
-    ctx.fillStyle = BLD.woodDark;
-    ctx.fillRect(cx - 50, gy - 110, 1, 85);
-    ctx.fillRect(cx - 74, gy - 26, 25, 1);
-    ctx.fillStyle = BLD.goldBase;
-    ctx.fillRect(cx - 73, gy - 109, 2, 2);
-    ctx.fillRect(cx - 53, gy - 109, 2, 2);
-    ctx.fillStyle = lit ? BLD.goldPale : BLD.goldBright;
-    ctx.font = 'bold 16px "Commit Mono", monospace';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('Б', cx - 62, gy - 100);
-    ctx.fillText('А', cx - 62, gy - 78);
-    ctx.fillText('Н', cx - 62, gy - 56);
-    ctx.fillText('Я', cx - 62, gy - 34);
+    var gy = SKY_ROWS * TILE, cx = banyaX + BANYA_W / 2;
+    if (cx + 360 < cam.x || cx - 280 > cam.x + screenW ||
+        gy + 2 < cam.y || gy - 350 > cam.y + screenH) return;
+    creekVillage.bath(cx, gy);
 
     // Heavy stage velvet: soft fold shoulders, small gathers at the rod,
     // and weighted skirts below the ties. The cloth rests when fully open.
@@ -15674,43 +15331,6 @@
     ctx.fillStyle = BLD.goldBase;
     ctx.fillRect(banyaDoorX0 - 3, BANYA_DOOR_Y0, 3, 4);
     ctx.fillRect(banyaDoorX1, BANYA_DOOR_Y0, 3, 4);
-    casing(banyaDoorX0, BANYA_DOOR_Y0, dw, dh - 6, true);
-    lantern(banyaDoorX0 - 11, BANYA_DOOR_Y0 - 2);
-
-    // Lived-in props: a bench on the GROUND beside the tower, and a rain
-    // barrel on the plinth right of the door.
-    ctx.fillStyle = BLD.woodDeep;
-    ctx.fillRect(x - 48, gy - 9, 3, 9); ctx.fillRect(x - 24, gy - 9, 3, 9);
-    ctx.fillStyle = BLD.woodBase;
-    ctx.fillRect(x - 48, gy - 8, 1, 8); ctx.fillRect(x - 24, gy - 8, 1, 8);
-    ctx.fillStyle = BLD.outline; ctx.fillRect(x - 53, gy - 13, 36, 5);
-    ctx.fillStyle = BLD.woodMid; ctx.fillRect(x - 52, gy - 12, 34, 3);
-    ctx.fillStyle = BLD.woodLight; ctx.fillRect(x - 52, gy - 12, 33, 1);
-    ctx.fillStyle = BLD.woodDark; ctx.fillRect(x - 22, gy - 11, 4, 2);
-    ctx.fillStyle = BLD.woodDeep; ctx.fillRect(x - 52, gy - 9, 34, 1);
-
-    // Staves turn around a shaded cylinder; hoops sit proud of the wood.
-    var barrelX = cx + 68;
-    ctx.fillStyle = BLD.outline; ctx.fillRect(barrelX, gy - 40, 16, 20);
-    ctx.fillStyle = BLD.woodDark; ctx.fillRect(barrelX + 1, gy - 39, 14, 18);
-    ctx.fillStyle = BLD.woodBase; ctx.fillRect(barrelX + 2, gy - 39, 6, 18);
-    ctx.fillStyle = BLD.woodMid; ctx.fillRect(barrelX + 2, gy - 38, 1, 16);
-    ctx.fillStyle = BLD.woodDeep;
-    ctx.fillRect(barrelX + 7, gy - 38, 1, 17);
-    ctx.fillRect(barrelX + 12, gy - 38, 2, 17);
-    ctx.fillStyle = BLD.woodBase; ctx.fillRect(barrelX + 14, gy - 38, 1, 17);
-    for (var hoop = 0; hoop < 2; hoop++) {
-      var hoopY = gy - 36 + hoop * 10;
-      ctx.fillStyle = BLD.metalDark; ctx.fillRect(barrelX - 1, hoopY, 18, 3);
-      ctx.fillStyle = BLD.metalBase; ctx.fillRect(barrelX, hoopY, 16, 1);
-      ctx.fillStyle = BLD.metalLight; ctx.fillRect(barrelX, hoopY, 5, 1);
-    }
-    ctx.fillStyle = BLD.outline;
-    ctx.beginPath(); ctx.ellipse(barrelX + 8, gy - 40, 8, 3, 0, 0, 6.283); ctx.fill();
-    ctx.fillStyle = BLD.waterBase;
-    ctx.beginPath(); ctx.ellipse(barrelX + 8, gy - 40, 6, 1.5, 0, 0, 6.283); ctx.fill();
-    ctx.fillStyle = BLD.waterLight; ctx.fillRect(barrelX + 4, gy - 41, 5, 1);
-    ctx.fillStyle = BLD.woodMid; ctx.fillRect(barrelX + 1, gy - 40, 1, 2);
 
     // Warm spill on the door step while the curtain is open (drawShopDoorGlow
     // pattern at plinth size; subtle, the door is the invitation).
@@ -15732,13 +15352,13 @@
       ctx.restore();
     }
 
-    // Entry hint once the curtains have opened (tap the tower or press E).
+    // The key hint sits inside the opening, clear of the balcony.
     if (bathDoorT > 0.35 && !bathMode) {
       var pa = 0.55 + 0.35 * Math.sin(bathPromptT * 4);
       ctx.fillStyle = 'rgba(224,176,96,' + pa + ')';
       ctx.font = '12px "Commit Mono", monospace';
       ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-      ctx.fillText('enter', (banyaDoorX0 + banyaDoorX1) / 2, BANYA_DOOR_Y0 - 20);
+      ctx.fillText('V', (banyaDoorX0 + banyaDoorX1) / 2, BANYA_DOOR_Y0 + 32);
     }
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   }
@@ -16084,6 +15704,7 @@
     // The physical liner contains the water. Keep the sides visible so an
     // overflowing sheet can fall all the way to the floor before it is lost.
     c.fillStyle = BLD.woodDeep; c.fillRect(left, bottom - 11, width, screenH);
+    bathInteriorTimber(c, curve.x0 - 161, bottom - 12, 189, 14);
     // Offset outward along the true bowl normal. The water-facing edge stays
     // exactly on depthAt(), including the steep shoulders near each lip.
     bathRimBand(c, curve, 0, 24, BLD.outline);
@@ -16252,6 +15873,138 @@
     c.beginPath(); c.moveTo(0, -15); c.lineTo(5, -11); c.lineTo(0, -7); c.lineTo(-5, -11); c.closePath(); c.fill();
     c.restore();
   }
+  // A narrow view across the valley from the high windows. The weather
+  // uses the same accumulated drift as the air above the village.
+  function bathValleyGlazing(c, x, y, w, h, side) {
+    if (w < 50 || h < 30) return;
+    c.save();
+    c.translate(x, y);
+    bathInteriorTimber(c, -11, -10, w + 22, h + 24);
+    c.fillStyle = '#201e24'; c.fillRect(-4, -5, w + 8, h + 9);
+    c.save(); c.beginPath(); c.rect(0, 0, w, h); c.clip();
+    var altitude = Math.sin((timeOfDay - 0.25) * Math.PI * 2);
+    var day = Math.max(0, Math.min(1, altitude * 2.4 + 0.39));
+    var amber = Math.max(0, 1 - Math.abs(altitude) * 3.2);
+    function tone(a, b, sunset) {
+      var v = mtnMix(mtnRGB(a), mtnRGB(b), day);
+      return mtnCSS(sunset ? mtnMix(v, mtnRGB(sunset), amber) : v);
+    }
+    var sky = c.createLinearGradient(0, 0, 0, h * 0.8);
+    sky.addColorStop(0, tone('#0a142c', '#679ac6', '#676392'));
+    sky.addColorStop(1, tone('#385683', '#e6edf1', '#ffba76'));
+    c.fillStyle = sky; c.fillRect(0, 0, w, h);
+    if (day < 0.8) {
+      c.fillStyle = '#ffecc5'; c.globalAlpha = 0.8 - day;
+      for (var i = 0; i < 25; i++) c.fillRect(hearthArtHash(i + x) * w, hearthArtHash(18 * i) * h * 0.6, 1.7, 1.7);
+      c.globalAlpha = 1;
+    }
+    var ridge = tone('#202e50', '#7093a6', '#925971');
+    var shade = tone('#181f3c', '#456b84', '#553e64');
+    var cap = tone('#7086b0', '#f6fbff', '#ffdebe');
+    // The two windows see different sections of the same glacial range.
+    for (var j = 0; j < 6; j++) {
+      var px = w * (j - 0.2) / 5;
+      var summit = h * ((j === (side ? 1 : 3)) ? 0.13 : 0.29 + 0.34 * hearthArtHash(j * 23 + side));
+      c.save(); c.translate(px, summit); c.scale(h / 100, h / 100);
+      c.fillStyle = ridge; c.beginPath(); c.moveTo(-142, 94);
+      c.lineTo(-42, 32); c.lineTo(-31, 30); c.lineTo(-5, 4); c.lineTo(0, 0);
+      c.lineTo(26, 27); c.lineTo(39, 24); c.lineTo(117, 92); c.closePath(); c.fill();
+      c.fillStyle = shade; c.beginPath(); c.moveTo(0, 0); c.lineTo(26, 27);
+      c.lineTo(39, 24); c.lineTo(117, 92); c.lineTo(15, 92); c.lineTo(6, 28); c.fill();
+      c.fillStyle = cap; c.beginPath(); c.moveTo(-34, 31); c.lineTo(0, 0); c.lineTo(23, 25);
+      c.lineTo(8, 15); c.lineTo(7, 23); c.lineTo(0, 10); c.lineTo(-13, 26);
+      c.lineTo(-11, 16); c.closePath(); c.fill(); c.restore();
+    }
+    var pine = tone('#121833', '#23464e');
+    for (var layer = 0; layer < 2; layer++) {
+      c.fillStyle = layer ? pine : tone('#202842', '#507378');
+      c.beginPath(); c.rect(0, h * 0.87, w, h * 0.13);
+      for (var q = 0; q < w + 20; q += layer ? 17 : 8) {
+        var r = hearthArtHash(q * 32 + x);
+        var tree = h * (layer ? 0.12 + 0.51 * r * r : 0.24 + 0.17 * r);
+        var sway = (surfaceWind.current || 0) * tree * 0.085;
+        c.moveTo(q + sway, h - tree);
+        for (var s = 1; s <= 3; s++) {
+          c.lineTo(q + s * tree * 0.066, h - tree + tree * s / 3);
+          c.lineTo(q + s * tree * 0.034, h - tree + tree * s / 3);
+        }
+        for (var a = 3; a >= 1; a--) {
+          c.lineTo(q - a * tree * 0.027, h - tree + tree * a / 3);
+          c.lineTo(q - a * tree * 0.071, h - tree + tree * a / 3);
+        }
+        c.closePath();
+      }
+      c.fill();
+    }
+    var wet = weather.pcp || 0, snowing = rain.climate && rain.climate.kind === 'snow';
+    var age = surfaceWind.age || 0, drift = surfaceWind.distance || 0;
+    c.fillStyle = snowing ? '#f0fbff' : '#bfe4ff8c';
+    for (var n = 0; n < wet * w * 0.57; n++) {
+      var speed = 0.4 + hearthArtHash(n + x) * 0.6;
+      var dx = n * 197.3 + drift * speed + Math.sin(age * 2 + n) * 8;
+      var dy = n * 43.1 + age * speed * (snowing ? 59 : 308);
+      c.fillRect((dx % w + w) % w, dy % h, speed * 2.6, snowing ? speed * 2.5 : 7);
+    }
+    var mist = c.createLinearGradient(0, 0, 0, h);
+    mist.addColorStop(0, '#10182f4d'); mist.addColorStop(0.38, '#13152113');
+    mist.addColorStop(0.88, '#ffe3c51c'); mist.addColorStop(1, '#f1ffff66');
+    c.fillStyle = mist; c.fillRect(0, 0, w, h);
+    var count = Math.max(2, Math.round(w / 74));
+    for (var b = 1; b < count; b++) {
+      var bar = b * w / count;
+      c.fillStyle = '#35222a'; c.fillRect(bar - 3, 0, 6, h);
+      c.fillStyle = '#a85d43'; c.fillRect(bar - 2, 0, 1.5, h);
+    }
+    c.fillStyle = '#38232b'; c.fillRect(0, h * 0.33, w, 5);
+    c.fillStyle = '#ab6448'; c.fillRect(0, h * 0.33, w, 1);
+    c.restore();
+    bathInteriorTimber(c, -17, h + 4, w + 34, 12);
+    c.fillStyle = '#df975c'; c.fillRect(-13, h + 5, w + 26, 1.5);
+    c.restore();
+  }
+
+  // The pipework and dial sit behind the spill path. The needle follows
+  // the actual stored heat in the copper rather than a looping animation.
+  function bathSupplyWall(c, curve, floor) {
+    c.save(); c.translate(curve.x0, floor);
+    c.beginPath(); c.rect(-161, 14, 161, 214); c.clip();
+    c.fillStyle = '#2b1a21'; c.fillRect(-161, 14, 161, 214);
+    for (var i = 0; i < 10; i++) {
+      for (var j = 0; j < 5; j++) {
+        var x = -196 + j * 50 + (i % 2) * 25;
+        c.fillStyle = (i + j) % 3 ? '#43282a' : '#4f302c';
+        c.fillRect(x, 18 + i * 21, 48, 19);
+      }
+    }
+    bathInteriorTimber(c, -161, 12, 20, 215);
+    bathInteriorTimber(c, -25, 12, 24, 215);
+    c.lineJoin = 'round';
+    c.beginPath(); c.moveTo(-116, 14); c.lineTo(-116, 56); c.lineTo(-62, 56); c.lineTo(-62, 182); c.lineTo(-8, 182); c.lineTo(-8, 240);
+    c.strokeStyle = '#1b151e'; c.lineWidth = 15; c.stroke();
+    c.strokeStyle = '#9d5d36'; c.lineWidth = 10; c.stroke();
+    c.strokeStyle = '#d69b5d'; c.lineWidth = 2; c.stroke();
+    for (var k = 0; k < 2; k++) {
+      c.fillStyle = '#24222c'; c.fillRect(-71, 78 + k * 77, 18, 8);
+      c.fillStyle = '#7c807a'; c.fillRect(-70, 79 + k * 77, 16, 2);
+    }
+    c.fillStyle = '#241923'; c.fillRect(-130, 31, 28, 11);
+    c.fillStyle = '#656570'; c.fillRect(-128, 33, 24, 3);
+    hearthIronBolt(c, -116, 38, 2);
+    c.translate(-62, 121);
+    for (var r = 0; r < 4; r++) {
+      c.beginPath(); c.arc(0, 0, 26 - r * 2.5, 0, Math.PI * 2);
+      c.fillStyle = ['#241621','#b47743','#4d3024','#d8b98a'][r]; c.fill();
+    }
+    for (var m = -5; m <= 5; m++) {
+      c.save(); c.rotate(m * 0.42);
+      c.fillStyle = m > 2 ? '#a94a30' : '#5b382b'; c.fillRect(-1, -17, 2, 4);
+      c.restore();
+    }
+    c.rotate(-2.1 + 4.2 * Math.min(1, (bathThermal ? bathThermal.copperC : 20) / 200));
+    c.fillStyle = '#a33a28'; c.fillRect(-1.4, -14, 2.8, 19); hearthIronBolt(c, 0, 0, 3);
+    c.restore();
+  }
+
   function bathDrawInteriorWall(view) {
     var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
     var c = ctx, x = view ? view.x : cam.x, top = view ? view.y : cam.y;
@@ -16301,10 +16054,16 @@
     bathToolDrawRail(c, bounds);
     var detailScale = Math.max(0.65, 0.6 / worldScale), signY = curve.y0 - 104;
     var lintelY = signY + 17 * detailScale;
-    bathInteriorTimber(c, left, lintelY, right - left, 15 * detailScale);
+    var glassTop = bounds.top + 15, glassHeight = floor - 35 - glassTop;
+    bathValleyGlazing(c, mid - 632, glassTop, 425, glassHeight, 0);
+    bathValleyGlazing(c, mid + 207, glassTop, 218, glassHeight, 1);
+    bathInteriorTimber(c, mid - 191, lintelY, 382, 15 * detailScale);
+    for (var peg = -1; peg <= 1; peg += 2) {
+      bathInteriorTimber(c, mid + peg * 167 - 6, bounds.top + 1, 12, lintelY - bounds.top);
+    }
     // The lanterns and nameboard all mount to the same carved lintel.
     for (var k = 0; k < 2; k++) {
-      var lx = curve.x0 + (curve.x1 - curve.x0) * (k ? 0.82 : 0.18);
+      var lx = mid + (k ? 167 : -167);
       bathInteriorLantern(c, lx, lintelY + 6 * detailScale, detailScale * 1.35);
     }
     bathInteriorNameboard(c, mid, signY, detailScale);
@@ -16327,6 +16086,7 @@
     var landingLeft = (F.c0 - 1) * TILE, landingRight = curve.x0 - 8;
     bathInteriorTimber(c, landingLeft, floor, landingRight - landingLeft, 18);
     c.fillStyle = BLD.woodMid; c.fillRect(landingLeft, floor, landingRight - landingLeft, 2);
+    bathSupplyWall(c, curve, floor);
     c.fillStyle = BLD.woodDeep; c.fillRect(curve.x0, curve.y0 - 16, curve.x1 - curve.x0, curve.D + 24);
     bathDrawDryLiner(c, curve);
     c.restore();
@@ -16433,6 +16193,9 @@
     var depths = [12, 26, 42, 80, 124, 168, 216, 244, 292, 328, 365];
     var types = [0, 0, 2, 2, 2, 2, 3, 3, 4, 4, 4];
     for (var n = 0; n < depths.length; n++) {
+      // In new weather worlds the drill-opened seams supply fresh water.
+      // Leave legacy migrations and every mineral-bearing pocket untouched.
+      if (!migrating && worldRainEnabled && types[n] === 0) continue;
       var c = center + (n % 2 ? -14 : 9) + Math.floor((Math.random() - 0.5) * 12);
       var r = SKY_ROWS + depths[n];
       if (c < 2 || c + 5 >= COLS || r + 3 >= BEDROCK_ROW) continue;
@@ -17619,17 +17382,7 @@
     var r = bathSilosExteriorRect();
     if (!r) return;
     bathSilosLayFoundation();
-    var gy = r.y + r.h;
-    ctx.save();
-    // A low copper manifold carries the three outlets back to the bath.
-    ctx.strokeStyle = BLD.outline; ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.moveTo(banyaX + BANYA_W - 2, gy - 22);
-    ctx.lineTo(r.x - 12, gy - 22); ctx.lineTo(r.x - 12, gy - 13); ctx.lineTo(r.x + r.w - 14, gy - 13); ctx.stroke();
-    ctx.strokeStyle = BLD.woodDark; ctx.lineWidth = 4; ctx.stroke();
-    ctx.strokeStyle = BLD.woodLight; ctx.lineWidth = 1; ctx.stroke();
-    drawStoneFoundation(r.x - 6, gy - 8, r.w + 12, 8);
-    drawBathSilos(ctx, r.x, r.y, r.w, r.h - 8, { labels: false });
-    ctx.restore();
+    creekVillage.silos(r.x, r.y + r.h, banyaX + BANYA_W);
   }
 
   // Drawing stays independent of the room/camera. The caller supplies screen
@@ -23269,6 +23022,15 @@
       camFrac = SURFACE_FRAC + (DEEP_FRAC - SURFACE_FRAC) * eased;
     }
     var targetY = player.y + PLAYER_H / 2 - camFrac * screenH;
+    // Lift the framing as the rig approaches the floor of an open room.
+    // The same presence envelope eases the decorations and the camera.
+    if (!bathMode) for(var h=0;h<hollowsSites.length;h++){
+      var site=hollowsSites[h];
+      if(site.awake>.001){
+        var offset=player.y+PLAYER_H*.5-(site.crown+site.base)*TILE*.5;
+        targetY-=site.awake*Math.max(0,Math.min(screenH*.095,offset*.52));
+      }
+    }
     // During a zoom tween, screenW/screenH change every frame, which shifts
     // the player-centered target. With the normal cam lerp the camera lags
     // the moving target, so the view drifts vertically while the scale is
@@ -23292,6 +23054,7 @@
   var p3 = null, p3Jet = {}, p3Pane = '', p3Nav = true, p3Watch = false;
   var p3Spark = [], p3Loot = null, p3NextHud = 0;
   function p3Reset() {
+    p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
     p3 = { shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
     p3Gate=false;p3GateCarry=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
@@ -23304,8 +23067,11 @@
     surfaceSlimesSeeded = true;
     if (ENABLE_JELLO && !softPlayEnabled) surfaceSlimeBuild((DECK_LEFT_COL-5.1)*TILE, SKY_ROWS*TILE-45, {id:0, seed:0.46,hue:156,r:25});
     if (worldRainEnabled && rain.climate.first) {
-      rain.climate.duration=115;
-      rain.climate.kind='snow';
+      // Low winter sun through a break in the clouds, with powder still
+      // blowing across the pass. Every subsequent front rolls naturally.
+      Object.assign(rain.climate,{phase:2,elapsed:9,duration:48+Math.random()*28,kind:'snow',strength:.56,first:false});
+      weather.pcp=.32;
+      rainWeather();
     }
   }
   function p3Save() {
@@ -23399,10 +23165,12 @@
       rain.primed=snow.primed=true;
     }
     var c=rain.climate;
-    c.phase=kind==='clear'?0:2; c.kind=kind==='rain'?'rain':'snow';
-    c.first=false; c.elapsed=kind==='clear'?0:6; c.duration=kind==='clear'?122:68;
-    c.strength=kind==='rain'?0.72:0.81; c.storm=false;
-    weatherForce=-1; weatherTune.enabled=true;weatherTune.precipMode=2;
+    c.phase=kind==='clear'?0:2; c.kind=kind==='rain'||kind==='storm'?'rain':'snow';
+    c.first=false; c.run=1; c.elapsed=kind==='clear'?0:7; c.duration=kind==='clear'?122:85;
+    c.storm=kind==='storm'||kind==='squall';
+    c.strength=c.storm?1:kind==='rain' ? .78:.67;
+    if(kind==='squall')p4CallWind(Math.sign(p4WindSpeed())||1);
+    weatherForce=-1; weatherTune.enabled=true;weatherTune.precipMode=0;
     rainWeather();
     sfxPlay('ui-click');
   }
@@ -23514,6 +23282,7 @@
   function p3WorldDraw() {
     if (!p3 || bathMode || !player) return;
     var j=p3Jet,t=performance.now();
+    p4FanDraw();
     if(!p3Watch&&!j.armed&&!p3Pane) p3Nameplate();
     ctx.save();
     if (j.armed && p3.pump) {
@@ -33030,107 +32799,632 @@
 
     ctx.globalAlpha = savedAlpha;
   }
-  /* The old workings. Terrain, ore and springs enter the normal world grid.
-     The same shaft you cut to get in can drain the entire pond. Only discoveries
-     and unopened springs need their own save state, never a second copy of rock. */
-  var hollowsSites = [], hollowTime = 0;
-  function hollowsLayout() {
-    hollowTime = 0;
-    // Offsets from the deck. The depths are intentionally staggered around the
-    // naturally generated mineral pockets. Each chamber is seven to nine tiles tall.
-    hollowsSites = [
-      // name, shaft, crown, floor, radius, pearl offset, cash, vein, water type, palette
-      ['Lantern Spring',   -6,   4,   8,  8,  3,   45, 'copper',     0,  ['#072332','#137278','#65efce','#f7c369']],
-      ['The Drowned Bell', 23,  16,  21,  9, -4,   95, 'malachite',  0,  ['#101b38','#295294','#6ee8ff','#ffb650']],
-      ['The First Molt',   -8,  35,  41, 10,  4,  200, 'iron',      -1,  ['#271638','#8e3562','#ff9caf','#ffd88f']],
-      ['Glass Cathedral',  22,  72,  78, 11, -5,  350, 'turquoise',  2,  ['#091c3b','#215d83','#7adffe','#feaeec']],
-      ['Amber Orchard',    -9, 128, 134, 10,  4,  690, 'amber',      3,  ['#27121f','#934730','#ffae57','#ffed91']],
-      ['The Sleeper',      23, 236, 243, 12, -5, 1200, 'gold',      -1,  ['#1e123c','#5b399f','#c2a3ff','#6bffea']]
-    ].map(function (a, i) {
-      var c = DECK_CENTER_COL + a[1], base = SKY_ROWS + a[3];
-      var s = { name:a[0], c:c, crown:SKY_ROWS + a[2], base:base, w:a[4],
-        x:(c + a[5] + 0.5) * TILE, y:base * TILE - 27,
-        entryX:(c + 0.5) * TILE, entryY:SKY_ROWS * TILE,
-        depth:a[3], reward:a[6], shell:i >= 2 ? 1 : 0, index:i, ore:a[7], water:a[8],
-        pal:a[9], found:false, seeded:false, px:0, py:0, open:false, bloom:0, swing:0,
-        speed:0, awake:0, top:[], bottom:[], wall:null, flow:0, head:i===0 ? 1600 : 0 };
-      for (var d = -s.w; d <= s.w; d++) {
-        var edge = Math.abs(d) / s.w;
-        var teeth = Math.sin(2.7 * d + i * 7) * 0.65;
-        var up = Math.max(0, Math.round((a[3]-a[2]-1) * 0.76 * Math.pow(edge, 3) + teeth));
-        if (Math.abs(d) < 3) up = 0;
-        s.top.push(s.crown + up);
-        s.bottom.push(base - (edge > 0.87 ? 1 : 0));
+  // Fresh water. An intact bank holds back pressure; after the player cuts
+  // through, the direction of the cut determines where the first jet goes.
+  // Water leaving a seam is ordinary persistent, scoopable liquid.
+  var watershedPockets = [], watershedSpring = null, watershedTime = 0;
+  var watershedAbsorbed = 0;
+  var watershedShapes = [
+    // Offset from the crest to the first air and to the rock bed.
+    { roof:[1,0,0,0,1,1], bed:[2,2,3,3,3,2] },
+    { roof:[1,1,0,0,0,1,2,2], bed:[2,3,4,4,3,3,4,3] },
+    { roof:[2,2,1,0,0,0,0,1,1], bed:[3,4,4,4,4,3,4,4,2] }
+  ];
+
+  function watershedFits(c, r, w, h) {
+    if (c < 1 || c+w >= COLS || r < SKY_ROWS || r+h >= TOTAL_ROWS) return false;
+    for (var i = 0; i < hollowsSites.length; i++) {
+      var s = hollowsSites[i];
+      if (c <= s.c+s.w+2 && c+w > s.c-s.w-2 && r <= s.base+4 && r+h > s.crown-2) return false;
+    }
+    for (i = 0; i < mineralDeposits.length; i++) {
+      var p = mineralDeposits[i];
+      if (c <= p.c+4 && c+w > p.c-1 && r <= p.r+2 && r+h > p.r-1) return false;
+    }
+    for (var y = r; y < r+h; y++) for (var x = c; x < c+w; x++) {
+      var t = world[y][x];
+      if (t && (t.type === 'foundation' || t.type === 'bedrock' || t.type === 'barrier' ||
+        t.type === 'voidrock' || t.type === 'jello' || t.type === 'greatseam' || t.pondBasin)) return false;
+    }
+    return true;
+  }
+
+  function watershedPocket(c, r, kind, carve) {
+    var shape = watershedShapes[kind], roof = shape.roof, bed = shape.bed;
+    var h = Math.max.apply(null,bed), w = bed.length;
+    if (carve && !watershedFits(c-1,r-1,w+2,h+2)) return null;
+    var s = { c:c, r:r, kind:kind, w:w, h:h, open:false, nozzle:null, seal:[], faces:[],
+      reserve:1750+kind*670, credit:0 };
+    s.head = s.reserve;
+    var faces = new Map();
+    function lip(x,y,dx,dy) {
+      var col = c+x+dx, row = r+y+dy;
+      var face = { c:col,r:row,dx:dx,dy:dy };
+      // Reentrant corners can vent in either direction. Keep both flow
+      // paths and draw just one fissure, preferring a horizontal ledge.
+      s.seal.push(face);
+      var index = row*COLS+col;
+      if (dy || !faces.has(index)) faces.set(index,face);
+      if (carve) world[row][col] = STONE_PROTO;
+    }
+    for (var i = 0; i < w; i++) {
+      lip(i,roof[i],0,-1);
+      lip(i,bed[i]-1,0,1);
+      for (var j = roof[i]; j < bed[i]; j++) {
+        if (carve) world[r+j][c+i] = null;
+        if (i === 0 || roof[i-1] > j || bed[i-1] <= j) lip(i,j,-1,0);
+        if (i === w-1 || roof[i+1] > j || bed[i+1] <= j) lip(i,j,1,0);
       }
+    }
+    s.faces = Array.from(faces.values());
+    watershedPockets.push(s);
+    return s;
+  }
+
+  function watershedReset() {
+    watershedPockets = [];
+    watershedSpring = null;
+    watershedTime = 0;
+    watershedAbsorbed = rain.absorbed || 0;
+  }
+
+  function watershedFeed(head) {
+    for (var i = 0; i < surfacePonds.length; i++) {
+      var p = surfacePonds[i];
+      if (p.beds && p.cL === DECK_CENTER_COL-27)
+        watershedSpring = { lake:p, head:head, credit:0 };
+    }
+  }
+
+  function watershedGenerate() {
+    watershedReset();
+    if (!worldRainEnabled) return;
+    watershedFeed(2700);
+    var strata = [
+      [-9,6,0], [-25,11,1], [26,9,2], [3,18,0], [-44,22,2], [34,40,0],
+      [-12,55,1], [9,66,2], [-24,92,1], [28,112,2], [-16,158,0], [17,210,1]
+    ];
+    for (var i = 0; i < strata.length; i++) {
+      var a = strata[i];
+      watershedPocket(DECK_CENTER_COL+a[0], SKY_ROWS+a[1], a[2], true);
+    }
+  }
+
+  function watershedSave() {
+    return {
+      spring:watershedSpring ? watershedSpring.head : 0,
+      banks:surfacePonds.map(function (p) { return p.beds || null; }),
+      pockets:watershedPockets.map(function (s) {
+        return [s.c,s.r,s.kind,s.open ? 1 : 0,s.head,s.nozzle];
+      })
+    };
+  }
+
+  function watershedRestore(state) {
+    watershedReset();
+    if (!state || !Array.isArray(state.pockets)) return;
+    for (var i = 0; i < surfacePonds.length; i++) {
+      var lake = surfacePonds[i], beds = state.banks && state.banks[i];
+      if (Array.isArray(beds) && beds.length === lake.cR-lake.cL+1) lake.beds = beds;
+    }
+    watershedFeed(state.spring);
+    for (i = 0; i < state.pockets.length; i++) {
+      var a = state.pockets[i];
+      if (!watershedShapes[a[2]]) continue;
+      // Already released particles belong to mineralLiquidRestore. Never
+      // seal a mined wall, refill a drained cell, or repeat the initial surge.
+      var s = watershedPocket(a[0],a[1],a[2],false);
+      s.open = !!a[3]; s.head = a[4]; s.nozzle = a[5];
+    }
+  }
+
+  function watershedOpen(s) {
+    // A concave corner may touch two faces. Prefer an unobstructed exit.
+    for (var i = 0; i < s.seal.length; i++) {
+      var b = s.seal[i];
+      if (tileAt(b.r,b.c)) continue;
+      s.nozzle = b;
+      if (!tileAt(b.r+b.dy,b.c+b.dx)) break;
+    }
+    if (!s.nozzle) return;
+    s.open = true;
+    // Pool an ankle-deep layer across the ledge and a deeper swimmable
+    // pocket beneath it. Only instantiate the mass when the seal breaks.
+    var shape = watershedShapes[s.kind], step = LIQUID_CELL * LIQUID_PDELTA;
+    var line = (s.r+s.h-1)*TILE - 8;
+    for (var j = 0; j < s.w; j++) {
+      var floor = (s.r + shape.bed[j])*TILE, left = (s.c+j)*TILE;
+      for (var y = floor - 1.6; y > line; y -= step)
+        for (var x = left+1.6; x < left+TILE-1; x += step) {
+          if (!liquidPointInMiner(x,y)) mineralLiquidPark(0,x,y);
+        }
+    }
+    mineralLiquidClock = 0;
+  }
+
+  function watershedJet(s, dt, rate, x, y, vx, vy, acrossX, acrossY) {
+    if (s.head < 1 || liquidCount > LIQUID_MAX_PARTICLES-4096) return;
+    s.credit += dt * rate;
+    var n = Math.min(Math.floor(s.credit), Math.floor(s.head), 88);
+    s.credit -= Math.floor(s.credit);
+    // Pack a short, moving ribbon behind the mouth. The real solver does
+    // all subsequent acceleration, collision, diversion and mixing.
+    for (var i = 0; i < n; i++) {
+      var lateral = ((i%6)-2.5)*1.26 + (Math.random()-0.5)*0.5;
+      var back = Math.floor(i/6)*1.24;
+      var px = x + lateral*acrossX - back*acrossY;
+      var py = y + lateral*acrossY + back*acrossX;
+      if (liquidWorldSolidAt(px,py) || liquidPointInMiner(px,py)) continue;
+      var jitter = (Math.random()-0.5)*13;
+      if (addLiquidParticle(0,px,py,vx+acrossX*jitter,vy+acrossY*jitter,0) < 0) break;
+      s.head--;
+    }
+  }
+
+  function watershedTick(dt) {
+    if (!player || !lightArr || !dt || bathMode || gameOver || gameWon ||
+        shopOpen || gamePaused || ledgerOpen || cargoManifestOpen) return;
+    dt = Math.min(dt,0.05);
+    watershedTime += dt;
+    var f = watershedSpring, sky = SKY_ROWS*TILE;
+    if (f) {
+      // Recover part of the water actually absorbed by the topsoil.
+      // No timer refills a dry stream and an excavated supply cliff stays dry.
+      var absorbed = rain.absorbed || 0;
+      f.head = Math.min(3400, f.head+Math.max(0,absorbed-watershedAbsorbed)*0.18);
+      watershedAbsorbed = absorbed;
+      var lake = f.lake, lip = lake.cL*TILE;
+      if (f.head >= 1 && !lake.devEmpty && cam.y < sky+80 && lip > cam.x-24 &&
+          lip < cam.x+screenW+24 && tileAt(SKY_ROWS,lake.cL-1)) {
+        rainLakeRows(lake);
+        var space = lake.capacity - (lake.rainCount || 0) - (lake.otherCount || 0);
+        if (space > 120) {
+          var force = Math.sqrt(f.head/3400);
+          watershedJet(f,dt,74+force*190,lip+1,sky-25,49+force*38,-4,0,1);
+        }
+      }
+    }
+    for (var i = 0; i < watershedPockets.length; i++) {
+      var s = watershedPockets[i];
+      if (s.head <= 0 || (s.c-1)*TILE > cam.x+screenW || (s.c+s.w+1)*TILE < cam.x ||
+          (s.r-1)*TILE > cam.y+screenH || (s.r+s.h+1)*TILE < cam.y) continue;
+      if (!s.open && lightArr[(s.r+1)*lightCols+s.c+2]) watershedOpen(s);
+      var b = s.nozzle;
+      if (!b) continue;
+      var speed = 42+Math.sqrt(s.head/s.reserve)*166;
+      var x = (b.c+0.5)*TILE, y = (b.r+0.5)*TILE;
+      watershedJet(s,dt,speed*5.6,x,y,b.dx*speed,b.dy*speed-8,-b.dy,b.dx);
+    }
+  }
+
+  function watershedVisible(c, r, w, h) {
+    return (c+w)*TILE >= cam.x-48 && c*TILE <= cam.x+screenW+48 &&
+      (r+h)*TILE >= cam.y-48 && r*TILE <= cam.y+screenH+48;
+  }
+
+  function watershedBackdrop() {
+    for (var i = 0; i < watershedPockets.length; i++) {
+      var s = watershedPockets[i];
+      if (!s.open || !watershedVisible(s.c,s.r,s.w,s.h)) continue;
+      var shape = watershedShapes[s.kind], x = s.c*TILE, y = s.r*TILE;
+      var width = s.w*TILE, height = s.h*TILE;
+      ctx.save();
+      ctx.translate(x,y);
+      // A dark mineral stain behind the pool follows its footprint even
+      // after the player drains it or mines out the sides.
+      ctx.beginPath();
+      for (var j = 0; j < s.w; j++)
+        ctx.rect(j*TILE,shape.roof[j]*TILE,TILE,(shape.bed[j]-shape.roof[j])*TILE);
+      ctx.clip();
+      var wash = ctx.createLinearGradient(0,0,0,height);
+      wash.addColorStop(0,'#101c29'); wash.addColorStop(0.65,'#153639'); wash.addColorStop(1,'#15252b');
+      ctx.fillStyle = wash;
+      ctx.fillRect(0,0,width,height);
+      for (j = 0; j < 36; j++) {
+        var px = tileHash01(s.c,j,33)*width, py = tileHash01(s.r,j,19)*height;
+        ctx.strokeStyle = j%3 ? '#40726a45' : '#08172599';
+        ctx.lineWidth = 0.7 + tileHash01(s.c,j,444)*2;
+        ctx.beginPath(); ctx.moveTo(px-20,py+6); ctx.lineTo(px,py+1);
+        ctx.lineTo(px+11,py+2); ctx.lineTo(px+36,py-6); ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  function watershedStone(points, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(points[0],points[1]);
+    for (var i = 2; i < points.length; i+=2) ctx.lineTo(points[i],points[i+1]);
+    ctx.closePath(); ctx.fill();
+  }
+
+  function watershedReeds(x,y,scale,sway,seed,day) {
+    ctx.save();
+    ctx.translate(x,y); ctx.scale(scale,scale);
+    ctx.lineCap = 'round';
+    for (var i = 0; i < 11; i++) {
+      var offset = (tileHash01(i,seed,220)-0.5)*23;
+      var tip = offset*1.62 + sway*(1+0.25*Math.sin(i*0.75+watershedTime*3));
+      var h = (i%4 === 0 ? 31 : 16) + tileHash01(i,seed,21)*11;
+      ctx.strokeStyle = day ? (i%3 ? '#507048' : '#94a256') : (i%3 ? '#223f3f' : '#486553');
+      ctx.lineWidth = i%4 ? 1.7 : 1.1;
+      ctx.beginPath(); ctx.moveTo(offset,1); ctx.quadraticCurveTo(offset,-h*0.68,tip,-h); ctx.stroke();
+      if (i%4) continue;
+      ctx.strokeStyle = day ? '#9c5b31' : '#6d4131'; ctx.lineWidth = 3.3;
+      ctx.beginPath(); ctx.moveTo(tip,-h); ctx.lineTo(tip+(tip-offset)*0.29,-h-7); ctx.stroke();
+      ctx.strokeStyle = day ? '#e4b66e' : '#916325'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(tip-0.7+(tip-offset)*0.1,-h-3);
+      ctx.lineTo(tip-0.7+(tip-offset)*0.29,-h-7); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function watershedCliff(x,y,sway,day) {
+    ctx.save(); ctx.translate(x,y);
+    var back = !!tileAt(SKY_ROWS,Math.floor(x/TILE)-2);
+    if (back) {
+      watershedStone([-74,0,-65,-8,-60,-17,-42,-24,-40,-34,-31,-48,-14,-50,-6,-38,-5,0],
+        day ? '#343f41' : '#172632');
+      watershedStone([-72,0,-60,-16,-31,-23,-38,-5],day ? '#61716a' : '#364b51');
+      watershedStone([-40,-34,-31,-48,-16,-51,-10,-44],day ? '#899886' : '#455859');
+      watershedReeds(-49,-20,0.54,sway,9,day);
+    }
+    watershedStone([-32,3,-31,-27,-23,-36,-8,-39,0,-33,3,-30,-3,-24,1,-16,-2,3],
+      day ? '#293137' : '#161f2a');
+    watershedStone([-31,-23,-23,-36,-9,-39,-14,-32,-8,-29,-16,-20],day ? '#646e69' : '#394851');
+    watershedStone([-32,-20,-10,-24,-9,-21,-1,-19,1,-14,-31,-8],day ? '#536866' : '#2c4349');
+    watershedStone([-32,-20,-10,-24,-3,-22,-28,-17],day ? '#aac3a0' : '#516d68');
+    watershedStone([-32,-4,-20,-10,-4,-11,0,4,-31,6],day ? '#607065' : '#425652');
+    watershedStone([-29,-34,-23,-39,-11,-42,-1,-38,-4,-34,-13,-35,-17,-32],
+      day ? '#758947' : '#3d5a45');
+    watershedStone([-26,-37,-10,-42,-5,-40,-21,-37],day ? '#c5ce72' : '#6b8755');
+    if (watershedSpring.head >= 1 && !watershedSpring.lake.devEmpty) {
+      watershedStone([-9,-25,-2,-28,1,-27,2,-23,-4,-24],day ? '#459996' : '#266679');
+      ctx.fillStyle = '#aff8e4'; ctx.fillRect(-3,-26,4,1);
+    }
+    var snow = p4SnowCover();
+    if (snow > 0.04) {
+      ctx.globalAlpha = Math.min(1, snow*2.2);
+      if (back) watershedStone([-43,-33,-32,-49,-20,-53,-12,-52,-5,-39,-16,-48,-31,-46],
+        day ? '#dfe8e7' : '#798d9d');
+      watershedStone([-29,-35,-25,-40,-11,-44,-3,-42,0,-37,-15,-40],
+        day ? '#fffefa' : '#99aaae');
+      ctx.globalAlpha = 1;
+    }
+    watershedReeds(-18,-38,0.55,sway*0.92,327,day);
+    ctx.restore();
+  }
+
+  // Rock teeth, seams of lighter shale and cobbles break up the excavatable
+  // block faces. The sprite is clipped to its own tile plus a narrow lip,
+  // so one dig always removes exactly the bank the player just drilled.
+  var watershedLedges;
+  function watershedLedge(x,y,seed,turn) {
+    if (!watershedLedges) {
+      var sheet = document.createElement('canvas');
+      sheet.width = 8*64; sheet.height = 80;
+      var g = sheet.getContext('2d');
+      g.scale(2,2);
+      for (var j = 0; j < 8; j++) {
+        g.save(); g.translate(32*j,8);
+        g.beginPath(); g.rect(0,-8,32,40); g.clip();
+        var shade = g.createLinearGradient(0,0,0,26);
+        shade.addColorStop(0,'#213941bc'); shade.addColorStop(0.44,'#3b545498');
+        shade.addColorStop(1,'#56626300');
+        g.fillStyle = shade; g.fillRect(0,0,32,27);
+        for (var k = 0; k < 9; k++) {
+          var at = tileHash01(j,k,81)*37-2, top = tileHash01(j,k,98)*18;
+          g.strokeStyle = k%2 ? '#202d3575' : '#c8bf8d65';
+          g.lineWidth = k%2 ? 1.5 : 0.7;
+          g.beginPath(); g.moveTo(at-14,top+5); g.lineTo(at,top); g.lineTo(at+9,top+1);
+          g.lineTo(at+14,top-2); g.stroke();
+        }
+        for (k = 0; k < 7; k++) {
+          var px = k*5+2, py = tileHash01(j,k,112)*5;
+          var width = 2+tileHash01(j,k,811)*6, h = 1+tileHash01(j,k,788)*5;
+          g.fillStyle = ['#526464','#768275','#405454','#927e61'][(k+j)%4];
+          g.strokeStyle = '#283b3e'; g.lineWidth = 0.65;
+          g.beginPath(); g.ellipse(px,py,width,h,-0.38,0,Math.PI*2); g.fill(); g.stroke();
+          g.fillStyle = '#cfca9b96';
+          g.fillRect(px-1,py-h*0.8,width*0.6,0.8);
+        }
+        g.restore();
+      }
+      watershedLedges = sheet;
+    }
+    var v = Math.floor(tileHash01(seed,x+y,127)*7.999);
+    if (!turn) ctx.drawImage(watershedLedges,v*64,0,64,80,x,y-8,32,40);
+    else {
+      ctx.save();
+      ctx.translate(x+16,y+16); ctx.rotate(turn*Math.PI*0.5);
+      ctx.drawImage(watershedLedges,v*64,0,64,80,-16,-24,32,40);
+      ctx.restore();
+    }
+  }
+
+  function watershedShore(lake,sway,day) {
+    var y = SKY_ROWS*TILE;
+    var west = watershedSpring && watershedSpring.lake === lake;
+    var scale = lake.cL > DECK_CENTER_COL ? 0.37 : 0.83;
+    // A fern bank on the far side of the cut. Its dry topsoil remains
+    // visible as water falls; nothing paints over the live waterline.
+    for (var col = lake.cL; col <= lake.cR; col++) {
+      var x = col*TILE, m = 2+tileHash01(col,44,18)*5;
+      ctx.fillStyle = day ? '#423f2f' : '#243337';
+      ctx.fillRect(x,y,TILE,7);
+      watershedStone([x,y+3,x+9,y+4,x+12,y+8+m,x+17,y+6,x+22,y+m+5,x+32,y+5,x+32,y,x,y],
+        day ? '#444933' : '#263537');
+      watershedStone([x,y,x+11,y-m*0.55,x+23,y-1,x+32,y,x+32,y+2,x+19,y+5,x+11,y+1,x,y+2],
+        day ? '#75814d' : '#445749');
+      if (tileHash01(col,44,181) < 0.58)
+        watershedReeds(x+16,y+4,0.24+0.11*m/7,sway,col+83,day);
+    }
+    if (tileAt(SKY_ROWS,lake.cL-1)) {
+      if (west) watershedCliff(lake.cL*TILE,y,sway,day);
+      else watershedReeds(lake.cL*TILE-13,y,scale,sway,lake.cL,day);
+    }
+    if (tileAt(SKY_ROWS,lake.cR+1))
+      watershedReeds((lake.cR+1)*TILE+12,y,scale,sway,lake.cR,day);
+    for (col = lake.cL-1; col <= lake.cR+1; col++) {
+      var depth = rainLakeDepth(lake,col), base = SKY_ROWS+depth;
+      if (!tileAt(base,col)) continue;
+      var side = rainLakeDepth(lake,col+1) > depth ? 1 : rainLakeDepth(lake,col-1) > depth ? -1 : 0;
+      if (side) watershedLedge(col*TILE,base*TILE,col,side);
+      if (depth) watershedLedge(col*TILE,base*TILE,col+5,0);
+    }
+  }
+
+  function watershedVein(b,flow) {
+    ctx.save();
+    ctx.translate((b.c+0.5)*TILE,(b.r+0.5)*TILE);
+    ctx.rotate(Math.atan2(b.dx,-b.dy));
+    // A wet fissure glints while it still holds water under pressure.
+    var seed = tileHash01(b.c,b.r,65), lean = (seed-0.5)*8;
+    var phase = (watershedTime*0.9+seed)%1;
+    var glint = flow*(0.5-0.5*Math.cos(phase*Math.PI*2));
+    if (seed < 0.46) ctx.scale(-1,1);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-11+lean,14); ctx.lineTo(1+lean,6); ctx.lineTo(-3,1+lean);
+    ctx.lineTo(6+lean,-5); ctx.lineTo(8-lean,-13);
+    ctx.lineWidth = 3.6; ctx.strokeStyle = '#253234ae'; ctx.stroke();
+    ctx.lineWidth = 1.1; ctx.strokeStyle = flow ? '#6abeb3' : '#5b6962'; ctx.stroke();
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(-3,1+lean); ctx.lineTo(-9,-1+lean); ctx.lineTo(-12,-7+lean);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(193,255,252,'+glint+')';
+    ctx.fillRect(5+lean,-7,2,3); ctx.fillRect(-5,3,2,2);
+    if (flow) {
+      ctx.fillStyle = '#5ba4a49e';
+      ctx.beginPath(); ctx.ellipse(7,-9,2,1+glint*3,0.36,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#c2fffc'; ctx.fillRect(6,-11,1.1,1.1);
+    }
+    ctx.restore();
+  }
+
+  function watershedDraw() {
+    if (!worldRainEnabled || !lightArr) return;
+    ctx.save();
+    var wind = p4WindSpeed();
+    var sway = Math.max(-14,Math.min(14,wind*0.105)) + 1.2*Math.sin(watershedTime*2.3);
+    var day = computeSunY(timeOfDay) > -0.1;
+    for (var i = 0; i < surfacePonds.length; i++) {
+      var lake = surfacePonds[i];
+      if (lake.beds && watershedVisible(lake.cL-2,SKY_ROWS-2,lake.beds.length+4,lake.d+2))
+        watershedShore(lake,sway,day);
+    }
+    for (i = 0; i < watershedPockets.length; i++) {
+      var s = watershedPockets[i];
+      if (!watershedVisible(s.c,s.r,s.w,s.h)) continue;
+      for (var j = 0; j < s.faces.length; j++) {
+        var b = s.faces[j];
+        if (!tileAt(b.r,b.c)) continue;
+        if (s.open && b.dy > 0) watershedLedge(b.c*TILE,b.r*TILE,b.c,0);
+        else if ((!s.open || tileHash01(b.c,b.r,919) > 0.72) && litRingHit(b.r,b.c,1))
+          watershedVein(b,s.head/s.reserve);
+      }
+    }
+    ctx.restore();
+  }
+  /* A save owns its mine. Rebuild only its immutable room outlines, landmarks
+     and mineral traces from the seed. Dug rock, water and living residents
+     stay in the same simulation and save streams as the rest of the world. */
+  var hollowsSites = [], hollowTime = 0, hollowMapSeed = 0;
+  function hollowsLayout(seed) {
+    hollowTime = 0;
+    hollowMapSeed = seed >>> 0;
+    hollowsSites = [
+      // name, offset range, roof range, height, half width, pearl offset,
+      // prize, host ore, liquid, finite discharge, palette, rumor and field note
+      ['Lantern Spring', -28,-20, 24,30, 7,9,5, 120, 'copper', 0,1700,
+        ['#062532','#087076','#70f4ce','#ffbd63'],
+        'Below the west pond, copper glows sea green. Look past 15 m.',
+        'The willow holds rain in its lanterns. Brush the hanging lights.'],
+      ['The Drowned Bell', 24,36, 51,60, 8,10,-6, 190, 'malachite', 0,1420,
+        ['#101b38','#295294','#6ee8ff','#ffb650'],
+        'Miners east of town heard a bell near 60 m. Watch for blue sparks.',
+        'A rush of air or a jet against the bronze can ring the bell.'],
+      ['The First Molt', -19,-11, 84,96, 7,10,5, 280, 'iron', -1,0,
+        ['#271638','#8e3562','#ff9caf','#ffd88f'],
+        'Pink flecks in the iron west of town. Some say they blink.',
+        'One eye in the pink shell. Fly close to see what stirs.'],
+      ['Glass Cathedral', 15,28, 129,139, 9,12,-6, 420, 'turquoise', 2,0,
+        ['#091c3b','#215d83','#7adffe','#feaeec'],
+        'Far down the east shafts, even a lamp gives off a rainbow.',
+        'Brush the heart of the window. Watch where the light goes.'],
+      ['Amber Orchard', -38,-24, 177,188, 7,11,5, 740, 'amber', 3,0,
+        ['#27121f','#934730','#ffae57','#ffed91'],
+        'A sweet smell runs along the last golden seams before the western ice.',
+        'Ripe lantern fruit spills nectar when shaken. Empty skins stay behind.'],
+      ['The Sleeper', 24,39, 244,256, 9,12,-6, 1200, 'gold', -1,600,
+        ['#1e123c','#5b399f','#c2a3ff','#6bffea'],
+        'A violet pulse in the eastern ice. Some nights it follows you home.',
+        'Its eye follows movement. Come close enough to catch a tear.']
+    ].map(function (a, i) {
+      var random = hollowSeed(hollowMapSeed ^ Math.imul(i+1,0x9e3779b1));
+      var c = DECK_CENTER_COL + a[1] + Math.floor(random()*(1+a[2]-a[1]));
+      var crown = SKY_ROWS + a[3] + Math.floor(random()*(1+a[4]-a[3]));
+      var base = crown + a[5], w = a[6];
+      var s = { name:a[0], c:c, crown:crown, base:base, w:w,
+        x:(c + a[7] + 0.5) * TILE, y:base * TILE - 27,
+        entryX:(c + 0.5) * TILE, entryY:crown * TILE,
+        depth:base-SKY_ROWS, reward:a[8], shell:i>=2 ? 1 : 0, index:i, ore:a[9], water:a[10],
+        head:a[11], pal:a[12], rumor:a[13], note:a[14],
+        found:false, seeded:false, traced:false, visited:false, touched:false,
+        open:false, bloom:0, swing:0, speed:0, awake:0, top:[], bottom:[], wall:null,
+        flow:0, glints:[], shoots:[], pulse:0, ring:0 };
+      s.px=s.x; s.py=s.y;
+      // The bed is the actual collision surface, including the ledges and
+      // shallow shoulders where a stream meets the pool. Leave a dry landing.
+      var bowl = [[1,1,2,2,1,1],[1,1,1,2,2,1,1,1],[],[1,2,1,1,2,1],[1,1,2,1,1],[]][i];
+      for (var d=-w; d<=w; d++) {
+        var edge=Math.abs(d)/w, slope=1+0.22*Math.sin(d*0.71+i);
+        var up = Math.round(Math.pow(edge,2.7)*(a[5]-2)*slope+random()*1.3-0.45);
+        if (Math.abs(d)<=3) up=0;
+        var pool=bowl[d+Math.floor((bowl.length-1)/2)] || 0;
+        var shelf=(edge>=0.84 ? 1 : 0)+(edge>=0.97 && (d<0)===(i%2===0) ? 1 : 0);
+        var bottom=base+pool-shelf;
+        s.top.push(Math.min(bottom-2,crown+Math.max(0,up)));
+        s.bottom.push(bottom);
+      }
+      // Keep two rows of clear headroom through every change in elevation.
+      for (var k=1;k<s.top.length;k++) {
+        var limit=Math.min(s.bottom[k-1],s.bottom[k])-2;
+        s.top[k-1]=Math.min(s.top[k-1],limit);
+        s.top[k]=Math.min(s.top[k],limit);
+      }
+      hollowTraces(s,random);
+      hollowShoots(s,random);
       return s;
     });
   }
 
+  // Loose mineral threads converge on the roof and flanks. One
+  // crosses the old workings so even a narrow shaft can expose a clue.
+  function hollowTraces(s,random) {
+    var sign=s.c<DECK_CENTER_COL ? -1 : 1;
+    function trace(c0,r0,c1,r1,bow) {
+      var steps=Math.ceil(Math.hypot(c1-c0,r1-r0)*2.6);
+      for (var n=0;n<steps;n++) {
+        var t=n/steps, bend=Math.sin(t*Math.PI);
+        var x=c0+(c1-c0)*t + 0.34*Math.sin(14*t)+0.36*random();
+        var y=r0+(r1-r0)*t + bend*bow + 0.4*Math.sin(17*t) + 0.34*random();
+        var strength=0.23+0.77*t;
+        s.glints.push({c:Math.floor(x),r:Math.floor(y),x:x*TILE,y:y*TILE,
+          strength:strength, phase:random()*0.8+t*16});
+      }
+    }
+    var high=s.crown-(s.index===0?9:17);
+    trace(DECK_CENTER_COL-sign*3,high,s.c-sign*3,s.crown,-1.75);
+    // A horizontal branch lingers beside the first crosscut. A miner
+    // following the seam east or west may otherwise miss its downward bend.
+    if (s.index===0) trace(DECK_CENTER_COL-8,high+0.4,s.c+4,high+3.9,-0.9);
+    trace(s.c+sign*(s.w+8),s.crown-8,s.c+sign*2,s.crown,1.9);
+    trace(DECK_CENTER_COL-sign*3,s.base+5,s.c-sign*(s.w+0.5),s.base-3,-2.6);
+    s.traceTop=high-3;
+  }
+
+  function hollowShoots(s,random) {
+    if (s.index!==0 && s.index!==4) return;
+    var orchard=s.index===4;
+    var n=orchard ? 11 : 18;
+    for (var i=0;i<n;i++) {
+      var u=i/(n-1);
+      var x=s.entryX+(orchard ? (u-0.5)*TILE*16 : -4*TILE+(u-0.5)*196) + 5*random();
+      var k=Math.floor(x/TILE)-s.c+s.w;
+      var y=orchard ? s.top[k]*TILE : s.base*TILE-157+Math.pow(2*u-1,2)*49+random()*14;
+      var len=orchard ? 52+random()*94 : 26+random()*56;
+      len=Math.min(s.bottom[k]*TILE-44-y,len);
+      s.shoots.push({x:x,y:y,len:len,k:k,dx:0,v:0,phase:random()*6.28,
+        tipX:x,tipY:y+len,head:orchard ? 130 : 48,flow:0,ripe:false});
+    }
+  }
+
   function hollowsGenerate() {
-    hollowsLayout();
-    for (var i = 0; i < hollowsSites.length; i++) {
-      var s = hollowsSites[i];
-      for (var k = 0; k < s.top.length; k++) {
-        var c = s.c - s.w + k;
-        // Preserve the ends of unusually deep optional lakes.
-        for (var p = 0; p < surfacePonds.length; p++) {
-          var pond = surfacePonds[p];
-          if (c >= pond.cL - 1 && c <= pond.cR + 1 && SKY_ROWS + pond.d >= s.top[k]) {
-            s.top[k] = Math.min(s.bottom[k], SKY_ROWS + pond.d + 1);
-          }
+    hollowsLayout(Math.floor(Math.random()*4294967296));
+    for (var i=0;i<hollowsSites.length;i++) {
+      var s=hollowsSites[i];
+      // Absorb any older, rectangular deposit intersecting this chamber
+      // before carving. A second liquid source in the wall would reseed it.
+      for (var j=mineralDeposits.length-1;j>=0;j--) {
+        var p=mineralDeposits[j];
+        if (p.r+2<s.crown-1 || p.r>s.base+2 || p.c+4<s.c-s.w || p.c-1>s.c+s.w) continue;
+        for (var z=p.r;z<p.r+2;z++) for (var a=p.c;a<p.c+4;a++)
+          if (!world[z][a]) world[z][a]=STONE_PROTO;
+        mineralDeposits.splice(j,1);
+      }
+      for (var k=0;k<s.top.length;k++) {
+        var c=s.c-s.w+k, roof=s.top[k], floor=s.bottom[k];
+        for (var r=roof; r<floor; r++) world[r][c]=null;
+        if (!world[roof-1][c]) world[roof-1][c]=STONE_PROTO;
+        if (!world[floor][c]) world[floor][c]=STONE_PROTO;
+        // Stone keeps rain from soaking into the soil until the miner
+        // cuts a drain. Include vertical faces and both lips of the bowl.
+        var lip=Math.max(s.bottom[k-1]||0,s.bottom[k+1]||0,floor);
+        if (s.water>=0 && lip>s.base) {
+          for (r=floor;r<=lip;r++) world[r][c]=STONE_PROTO;
         }
-        var roof = s.top[k], floor = s.bottom[k];
-        if (floor <= roof || c <= 0 || c >= COLS - 1) continue;
-        for (var r = roof; r < floor; r++) world[r][c] = null;
-        if (!world[roof - 1][c]) world[roof - 1][c] = DIRT_PROTO;
-        if (!world[floor][c]) world[floor][c] = STONE_PROTO;
-        if ((k === 1 || k === s.top.length - 3 || k === s.top.length - 2) && ORES[s.ore])
-          world[floor][c] = { type:s.ore, hp:ORES[s.ore].hp };
-      }
-      if (s.water >= 0) {
-        // Mineral deposits have an actual 4 x 2 fluid footprint. Wait to seed
-        // it until a skylit connection reaches the cavern. This also avoids
-        // running an invisible fluid solver in the player’s first frame.
-        for (r = s.base; r <= s.base + 2; r++) for (c = s.c - 3; c <= s.c + 2; c++)
-          world[r][c] = (r === s.base + 2 || c === s.c - 3 || c === s.c + 2) ? STONE_PROTO : null;
+        if ((k===1 || k===s.top.length-3 || k===s.top.length-2) && ORES[s.ore])
+          world[floor][c]={type:s.ore, hp:ORES[s.ore].hp};
       }
     }
-    // A visible coal seam runs through the starter shaft. The right bank
-    // stays intact until dug, so a first load can reach the boiler.
-    var first = hollowsSites[0];
-    for (var dx = -2; dx <= 1; dx++) {
-      c = first.c + dx;
-      world[SKY_ROWS+1][c] = DIRT_PROTO;
-      world[SKY_ROWS+2][c] = dx === -2 ? DIRT_PROTO : STONE_PROTO;
-      world[SKY_ROWS+3][c] = {type:'coal', hp:ORES.coal.hp};
+    // Starter fuel remains in town, independent of the distant spring.
+    var shaft=DECK_CENTER_COL-6;
+    for (var dx=-2;dx<=1;dx++) {
+      c=shaft+dx;
+      world[SKY_ROWS+1][c]=DIRT_PROTO;
+      world[SKY_ROWS+2][c]=dx===-2?DIRT_PROTO:STONE_PROTO;
+      world[SKY_ROWS+3][c]={type:'coal',hp:ORES.coal.hp};
     }
-    world[SKY_ROWS+1][first.c+1] = {type:'coal', hp:ORES.coal.hp};
-    world[first.base][first.c+3] = STONE_PROTO;
-    world[first.base][first.c+4] = {type:'coal', hp:ORES.coal.hp};
-    world[first.base][first.c+5] = {type:'coal', hp:ORES.coal.hp};
+    world[SKY_ROWS+1][shaft+1]={type:'coal',hp:ORES.coal.hp};
   }
 
   function hollowsSave() {
-    return hollowsSites.map(function (s) { return (s.found ? 1 : 0) | (s.seeded ? 2 : 0) | (s.head << 2); });
+    return { seed:hollowMapSeed, rooms:hollowsSites.map(function(s) {
+      return { found:s.found, seeded:s.seeded, traced:s.traced, visited:s.visited,
+        touched:s.touched, head:s.head,
+        fruit:s.shoots.length ? s.shoots.map(function(b) {return b.ripe ? b.head : -1;}) : undefined };
+    })};
   }
   function hollowsRestore(a) {
-    hollowsLayout();
-    // Never regenerate terrain over an older player's excavations.
-    if (!Array.isArray(a)) { hollowsSites.length = 0; return; }
-    for (var i = 0; i < hollowsSites.length; i++) {
-      var s = hollowsSites[i];
-      s.found = !!(a[i] & 1); s.seeded = !!(a[i] & 2);
-      s.head = i===0 ? Math.min(1600, a[i] >>> 2) : 0;
+    hollowsSites=[];
+    if (!a || !Number.isInteger(a.seed) || !Array.isArray(a.rooms) || a.rooms.length!==6) return;
+    hollowsLayout(a.seed);
+    for (var i=0;i<hollowsSites.length;i++) {
+      var s=hollowsSites[i], state=a.rooms[i] || {};
+      s.found=!!state.found; s.seeded=!!state.seeded;
+      s.traced=!!state.traced; s.visited=!!state.visited; s.touched=!!state.touched;
+      s.head=Math.max(0,Math.min(s.head,state.head|0));
+      if (s.shoots.length && Array.isArray(state.fruit)) {
+        for (var j=0;j<s.shoots.length;j++) {
+          var b=s.shoots[j], count=state.fruit[j];
+          if (count>=0) { b.ripe=true; b.head=Math.min(b.head,count|0); }
+        }
+      }
     }
   }
   function hollowsFound() {
-    var n = 0;
-    for (var i = 0; i < hollowsSites.length; i++) if (hollowsSites[i].found) n++;
+    var n=0;
+    for (var i=0;i<hollowsSites.length;i++) if (hollowsSites[i].found) n++;
     return n;
   }
   function hollowsNext() {
-    for (var i = 0; i < hollowsSites.length; i++) if (!hollowsSites[i].found) return hollowsSites[i];
+    for (var i=0;i<hollowsSites.length;i++) if (!hollowsSites[i].found) return hollowsSites[i];
     return null;
+  }
+  function hollowsHint() {
+    var s=hollowsNext();
+    if (!s || !player) return '';
+    var x=player.x+PLAYER_W/2, y=player.y+PLAYER_H/2;
+    if (typeof p3!=='undefined' && p3 && p3.signal) {
+      var dx=s.x-x, dy=s.y-y, dist=Math.round(Math.hypot(dx,dy)/TILE);
+      var arrow='→↘↓↙←↖↑↗'[(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
+      return (s.visited?s.name:'Pearl')+'  '+arrow+' '+dist+' m';
+    }
+    if (s.visited) return s.name+'  ·  Pearl';
+    if (s.open) return 'A draft in the rock';
+    if (s.traced) return ['Sea-green seam','Blue sparks','Rose quartz','Prismatic seam','Amber veins','Violet pulse'][s.index];
+    return '';
   }
 
   function hollowVisible(s,pad) {
@@ -33139,84 +33433,172 @@
       (s.base+2)*TILE >= cam.y - pad && s.crown*TILE <= cam.y + screenH + pad;
   }
 
+  function hollowExposed(v) {
+    return tileAt(v.r,v.c) && litRingHit(v.r,v.c,1);
+  }
+
+  // Populate the bowl only on first breach. An excavated drain is allowed
+  // to empty it immediately. Store parked particles in the normal journal
+  // so a return visit can never recreate water or duplicate the harvest.
+  function hollowFill(s) {
+    if (s.water<0 || s.seeded) return;
+    s.seeded=true;
+    for (var k=0;k<s.bottom.length;k++) {
+      var bottom=s.bottom[k]*TILE;
+      if (bottom<=s.base*TILE) continue;
+      var left=(s.c-s.w+k)*TILE;
+      for (var py=s.base*TILE+(s.index===0 ? 15 : 9);py<bottom-1.5;py+=1.25) {
+        for (var px=left+1;px<left+TILE-1;px+=1.25)
+          mineralLiquidPark(s.water,px,py);
+      }
+    }
+    mineralLiquidClock=0;
+    mineralLiquidTick(0);
+  }
+  function hollowPour(tank,type,x,y,vx,vy,rate,dt) {
+    if (!tank.head) return;
+    tank.flow=Math.min(30,tank.flow+dt*rate);
+    var n=Math.min(tank.head,Math.floor(tank.flow));
+    if (n) {
+      var added=liquidToolEmit(type,n,x,y,vx,vy);
+      tank.head-=added;
+      tank.flow-=added;
+    }
+  }
+
+  // Target coordinates are absolute, shared by the drawing and contact tests.
+  function hollowSpray(x,y,r) {
+    if (typeof p3Jet==='undefined' || !p3Jet || !p3Jet.armed || !(p3Jet.force>0.15)) return 0;
+    var px=player.x+PLAYER_W/2, py=player.y+5;
+    var vx=Math.cos(p3Jet.angle), vy=Math.sin(p3Jet.angle);
+    var dx=x-px, dy=y-py, side=Math.abs(dx*vy-dy*vx), along=dx*vx+dy*vy;
+    if (along<0 || along>216 || side>=r || !liquidLineClear(px,py,x,y)) return 0;
+    return p3Jet.force*(1-side/r);
+  }
+  function hollowStir(s,x,y,dt,inside) {
+    var orchard=s.index===4;
+    for (var j=0;j<s.shoots.length;j++) {
+      var b=s.shoots[j], near=inside ? Math.max(0,1-Math.hypot(x-b.tipX,y-b.tipY)/69) : 0;
+      var spray=hollowSpray(b.tipX,b.tipY,22);
+      var load=near*(player.vx*1.9+(player.thrusting?Math.sign(b.tipX-x)*520:0));
+      if (spray) load+=spray*Math.cos(p3Jet.angle)*1200;
+      var gravity=28*84/b.len;
+      b.v+=(load+60*Math.sin(hollowTime*1.44+b.phase)-b.dx*gravity-b.v*3.5)*dt;
+      b.dx=Math.max(-b.len*0.65,Math.min(b.len*0.65,b.dx+b.v*dt));
+      b.tipX=b.x+b.dx;
+      b.tipY=b.y+Math.sqrt(b.len*b.len-b.dx*b.dx);
+      if (near>0.48 || spray>0.18) {
+        s.touched=true;
+        b.ripe=true;
+      }
+      if (b.ripe && b.head)
+        hollowPour(b,orchard?3:0,b.tipX,b.tipY+9,b.v*0.55,73,orchard?200:105,dt);
+    }
+  }
+  function hollowInteract(s,x,y,dt,inside) {
+    var i=s.index, cx=s.entryX, cy=(s.base+s.crown)*TILE*0.5;
+    if (i===0 || i===4) {
+      hollowStir(s,x,y,dt,inside);
+      if (i===0 && s.visited) {
+        var jet=43+Math.min(1,s.head/470)*63;
+        hollowPour(s,0,cx-43,s.crown*TILE+6,jet,72,445,dt);
+      }
+    } else if (i===1) {
+      var bx=cx+32, by=s.crown*TILE;
+      var mx=bx-Math.sin(s.swing)*127, my=by+Math.cos(s.swing)*127;
+      var wake=inside ? Math.max(0,1-Math.hypot(x-mx,y-my)/162) : 0;
+      var spray=hollowSpray(mx,my,55);
+      var force=(-player.vx*0.044+(player.thrusting?Math.sign(x-mx)*10:0))*wake;
+      if (spray) force-=Math.cos(p3Jet.angle)*spray*21;
+      var past=s.swing;
+      s.speed+=(force-s.swing*14-s.speed*1.43)*dt;
+      s.swing=Math.max(-0.40,Math.min(0.40,s.swing+s.speed*dt));
+      if (Math.abs(s.swing)>=0.15 && Math.abs(past)<0.15 && s.ring<=0) {
+        s.chime=hollowTime; s.ring=1.2; s.touched=true;
+        sfxPlay('ring-collect',{gain:0.43});
+      }
+      if (s.ring>0 && s.head) {
+        var lip=by+Math.cos(s.swing)*150;
+        hollowPour(s,0,bx-Math.sin(s.swing)*150,lip,-s.speed*96,89,490,dt);
+      }
+    } else if (i===2 && !s.touched) {
+      var hx=cx-68, hy=cy-6;
+      if ((inside && Math.hypot(x-hx,y-hy)<65) || hollowSpray(hx,hy,36)>0.08) {
+        var egg={seed:0.3796,hue:337,r:22};
+        if (ENABLE_JELLO && bathResidentExitClear(hx,hy,egg)) {
+          var body=surfaceSlimeBuild(hx,hy,egg);
+          if (body) {
+            s.touched=true; s.ring=1.2;
+            jelloLaunchBody(body,(x>hx?-1:1)*112,-126,{h:JELLO_H*jelloImpulseScale()});
+            sfxPlay('discovery',{gain:0.45});
+          }
+        }
+      }
+    } else if (i===3) {
+      if ((inside && Math.hypot(x-cx,y-cy)<52) || hollowSpray(cx,cy,53)>0.1) {
+        if (s.pulse<0.21) {
+          s.touched=true; s.pulse=1.9;
+          sfxPlay('ring-collect',{gain:0.3});
+        }
+      }
+    } else if (i===5) {
+      if ((inside && Math.hypot(x-cx-44,y-cy)<76) || hollowSpray(cx+44,cy,62)>0.1) s.touched=true;
+      if (s.touched && s.head) hollowPour(s,4,cx+65,cy+35,18,72,137,dt);
+    }
+  }
   function hollowsTick(dt) {
     if (!player || !world || !lightArr || !dt || bathMode || gameOver || gameWon ||
         shopOpen || gamePaused || ledgerOpen || cargoManifestOpen) return;
-    dt = Math.min(dt, 0.05);
-    hollowTime += dt;
-    var x = player.x + PLAYER_W/2, y = player.y + PLAYER_H/2;
-    for (var i = 0; i < hollowsSites.length; i++) {
-      var s = hollowsSites[i];
-      if (!hollowVisible(s, 48)) continue;
+    dt=Math.min(dt,0.05);
+    hollowTime+=dt;
+    var x=player.x+PLAYER_W/2, y=player.y+PLAYER_H/2, dirty=false;
+    for (var i=0;i<hollowsSites.length;i++) {
+      var s=hollowsSites[i];
+      if (!s.traced && y>s.traceTop*TILE && y<(s.base+8)*TILE) {
+        for (var j=0;j<s.glints.length;j++) {
+          var v=s.glints[j];
+          if (Math.abs(x-v.x)>72 || Math.abs(y-v.y)>60 || !hollowExposed(v)) continue;
+          s.traced=true; dirty=true;
+          break;
+        }
+      }
+      if (!hollowVisible(s,48)) continue;
       if (!s.open) {
         if (!lightArr[(s.base-1)*lightCols+s.c]) continue;
-        s.open = true;
-        if (!s.seeded && s.water >= 0) {
-          mineralDeposits.push({ c:s.c-2, r:s.base, type:s.water, seeded:false });
-          s.seeded = true;
-          mineralLiquidClock = 0;
-          mineralLiquidTick(0);
-        }
+        s.open=true;
+        hollowFill(s);
       }
-      // A newly opened seam briefly feeds the first pond. Emit into the
-      // same particle journal as scooped water, so emptying it or diverting
-      // the stream permanently depletes this small pressurized pocket.
-      if (s.head && y > (s.crown-1)*TILE && Math.abs(x-s.entryX)<(s.w+2)*TILE) {
-        var sx = s.entryX-81, sy = s.top[s.w-3]*TILE+5;
-        s.flow = Math.min(22, s.flow + dt*410);
-        var width = Math.max(2,Math.min(6,Math.ceil(s.head/48)));
-        var jet = 48+Math.min(1,s.head/410)*41;
-        while (s.flow >= 1 && liquidCount < LIQUID_MAX_PARTICLES && s.head > 0) {
-          var f = s.head%width;
-          var px = sx+f*1.42, py=sy+Math.floor(s.flow/width)*1.4;
-          if (solidAt(px,py,1,1)) break;
-          if (addLiquidParticle(0,px,py,jet+f*1.6,89,0)<0) break;
-          s.head--; s.flow--;
-        }
-      }
-      var inRoom = y >= s.crown*TILE - 10 && y < (s.base+2)*TILE && Math.abs(x-s.entryX) < s.w*TILE;
-      if (inRoom && !s.visited) {
-        s.visited = true;
+      var k=Math.floor(x/TILE)-s.c+s.w;
+      var inside=k>=0 && k<s.top.length && y>=s.top[k]*TILE && y<s.bottom[k]*TILE;
+      if (inside && !s.visited) {
+        dirty=true;
+        s.traced=s.visited=true;
         if (!s.found) {
-          showMsg(s.name + '   ·   Touch the pearl', false, {tag:'FOUND', key:'hollow', dur:3.8});
-          sfxPlay('discovery', {gain:0.53});
+          showMsg(s.name+'   ·   Touch the pearl',false,{tag:'FOUND',key:'hollow',dur:3.5});
+          sfxPlay('discovery',{gain:0.53});
         }
       }
-      s.bloom = Math.max(0, s.bloom - dt);
-      s.awake += ((inRoom ? 1 : 0) - s.awake) * Math.min(1,dt * 2.4);
-      var jx = x - s.entryX - (i===1 ? 56 : 0), jy = y - (s.base-2)*TILE;
-      var wake = Math.max(0, 1 - Math.hypot(jx,jy)/194);
-      var pressure = 0;
-      // Let a directed spray and an airborne rig both swing the bell.
-      if (i===1 && inRoom && typeof p3Jet!=='undefined' && p3Jet.armed && p3Jet.force>0.15) {
-        var ux=Math.cos(p3Jet.angle), uy=Math.sin(p3Jet.angle);
-        var along=-jx*ux-jy*uy, side=Math.abs(jx*uy-jy*ux);
-        if (along>0 && along<210 && side<42) pressure=-ux*p3Jet.force*13*(1-side/42);
-      }
-      var past=s.swing;
-      s.speed += (-s.swing*16 - s.speed*1.94 + pressure +
-        (-player.vx*0.025 + (player.thrusting ? Math.sign(jx)*8 : 0)) * wake) * dt;
-      s.swing = Math.max(-0.34, Math.min(0.34, s.swing + s.speed * dt));
-      if (i===1 && Math.abs(s.swing)>=0.188 && Math.abs(past)<0.188 &&
-          (!s.chime || hollowTime-s.chime>1.3)) {
-        s.chime=hollowTime;
-        sfxPlay('ring-collect',{gain:0.33});
-      }
+      s.bloom=Math.max(0,s.bloom-dt);
+      s.ring=Math.max(0,s.ring-dt);
+      s.pulse=Math.max(0,s.pulse-dt);
+      s.awake+=((inside?1:0)-s.awake)*Math.min(1,dt*2.4);
+      var touched=s.touched;
+      hollowInteract(s,x,y,dt,inside);
+      if (s.touched!==touched) dirty=true;
       if (s.found) continue;
-      s.px = s.x + Math.cos(i + hollowTime*1.52)*2;
-      s.py = s.y + Math.sin(i+hollowTime*2.43)*4;
-      var dist = Math.hypot(x-s.px,y-s.py);
-      if (!inRoom || dist > 35) continue;
-      s.found = true;
-      if(typeof p3WaterCredit==='function')p3WaterCredit(2000);
-      s.bloom = 1.9;
-      money += s.reward;
-      if (s.shell && typeof p3GrantShell === 'function') p3GrantShell(1);
-      sfxPlay('ring-collect', {gain:0.9});
-      showMsg(s.name + '   +$' + s.reward + (s.shell ? '   +1 shell' : ''), false,
-        {tag:'PEARL', key:'hollow', dur:4.3});
-      if (typeof saveNow === 'function') saveNow('hollow');
+      s.px=s.x+Math.cos(i+hollowTime*1.52)*2;
+      s.py=s.y+Math.sin(i+hollowTime*2.43)*4;
+      if (!inside || Math.hypot(x-s.px,y-s.py)>32) continue;
+      s.found=dirty=true;
+      if (typeof p3WaterCredit==='function') p3WaterCredit(2000);
+      s.bloom=1.9;
+      money+=s.reward;
+      if (s.shell && typeof p3GrantShell==='function') p3GrantShell(1);
+      sfxPlay('ring-collect',{gain:0.9});
+      showMsg(s.name+'   +$'+s.reward+(s.shell?'   +1 shell':''),false,
+        {tag:'PEARL',key:'hollow',dur:4.3});
     }
+    if (dirty && typeof saveNow==='function') saveNow('hollow');
   }
 
 
@@ -33256,6 +33638,158 @@
     hollowPoly(g,[0,0,w*0.18,-h*0.63,w*0.82,-h*0.77],pal[0]+'9d');
     hollowLine(g,-w*0.72,-h*0.74,0,-h,'#f1ffff',0.94);
     hollowLine(g,w*0.18,-h*0.63,0,-h*0.17,pal[2]+'94',0.8);
+    g.restore();
+  }
+
+  function hollowArc(g,x,y,r,start,end,tint,width) {
+    g.beginPath(); g.arc(x,y,r,start,end); g.lineWidth=width; g.strokeStyle=tint; g.stroke();
+  }
+  function hollowWillow(g,s,random) {
+    // An old tree leans over the spring. The thinner, unsupported roots
+    // vanish into the pool and the luminous beard moves in the rig's wake.
+    var pal=s.pal;
+    g.translate(-4*TILE,0);
+    hollowGlow(g,-5,-129,140,'#40ffbc',0.56);
+    for (var row=0;row<2;row++) {
+      for (var leaf=0;leaf<160;leaf++) {
+        var u=random()*2-1, x=u*110, y=-145+44*u*u+random()*28-row*17;
+        var h=3+random()*17, w=1+random()*4;
+        var color=row ? (leaf%3?'#0a4544':'#136d5e') : '#08363995';
+        hollowPoly(g,[x-w,y,x+4*u,y-h,x+w,y,x+3*u,y+h*0.52],color);
+        if (leaf%5===0) hollowLine(g,x-w,y,x+4*u,y-h,pal[2]+'88',0.88);
+      }
+    }
+    g.lineCap='round';
+    // Repeated tapering contours reveal twisted grain in the trunk.
+    for (var side=-1;side<=1;side+=2) {
+      for (var branch=0;branch<4;branch++) {
+        var reach=(39+branch*21)*side, high=155-branch*13;
+        for (var band=0;band<3;band++) {
+          g.beginPath(); g.moveTo(9*side-6,3);
+          g.bezierCurveTo(22,-49,-39,-61,6*side-5,-96);
+          g.quadraticCurveTo(11*side,-130,reach,-high+band*2);
+          g.strokeStyle=['#071e2c','#0c4045','#137060'][band];
+          g.lineWidth=[17,10,4][band]-branch;
+          g.stroke();
+        }
+      }
+      for (var root=0;root<6;root++) {
+        var bx=side*(31+root*10);
+        g.beginPath(); g.moveTo(side*5-9,-79);
+        g.bezierCurveTo(side*20+29,-13,bx*0.63,-25,bx,7+7*random());
+        g.lineWidth=10-root; g.strokeStyle='#061d29'; g.stroke();
+        g.strokeStyle='#176461'; g.lineWidth=1.2; g.stroke();
+      }
+    }
+    for (var vein=0;vein<10;vein++) {
+      g.beginPath(); g.moveTo(-25+vein*5,3);
+      g.bezierCurveTo(31-vein,-17,-37+vein*3,-64,vein*4-22,-102);
+      g.lineWidth=0.68+random()*1.4; g.strokeStyle=vein%3?'#135354':'#248479'; g.stroke();
+    }
+    for (var i=0;i<72;i++) {
+      var angle=random()*6.28, radius=Math.sqrt(random());
+      var lx=Math.cos(angle)*95*radius, ly=-153+Math.sin(angle)*18*radius+lx*lx*0.003;
+      hollowDisk(g,lx,ly,3+random()*6,i%4?'#0b5354':'#1b7967');
+      hollowLine(g,lx-2,ly-3,lx+2,ly-4,pal[2]+'b0',0.95);
+    }
+  }
+  function hollowLandmarks(g,s,mid,bottom) {
+    var pal=s.pal, random=hollowSeed(hollowMapSeed^s.c);
+    g.save(); g.translate(mid,bottom);
+    if (s.index===0) hollowWillow(g,s,random);
+    if (s.index===1) {
+      g.translate(32,0);
+      // The bell hangs in a drowned stone belfry. Continue the arches past
+      // the platform to dissolve their bases along the waterline.
+      for (var i=-1;i<=1;i++) {
+        g.save(); g.translate(i*178,Math.abs(i)*50);
+        for (var j=0;j<3;j++) {
+          var w=76+j*6;
+          g.strokeStyle=['#0f1c39','#26395a','#0a1530'][j];
+          g.lineWidth=9;
+          g.beginPath(); g.moveTo(-w,7); g.lineTo(-w,-116);
+          g.arc(0,-116,w,Math.PI,Math.PI*2); g.lineTo(w,7); g.stroke();
+          hollowArc(g,0,-116,w-4,Math.PI,Math.PI*2,'#6cd2ef72',1.2);
+        }
+        for (var side=-1;side<=1;side+=2) {
+          var px=side*82;
+          for (var q=0;q<6;q++) {
+            var y=-115+q*20;
+            g.fillStyle='#091632';
+            g.fillRect(px-13,y,26,18);
+            hollowLine(g,px-side*12,y,px-side*12,y+18,pal[2]+'60',1.6);
+          }
+          for (var k=0;k<3;k++) {
+            g.fillStyle=k===1?'#725842':'#2b2e40';
+            g.fillRect(px-20+2*k,-120+k*5,40-k*4,5);
+          }
+        }
+        g.restore();
+      }
+      hollowGlow(g,-3,-134,134,pal[2],0.37);
+    }
+    if (s.index===3) {
+      g.translate(0,-bottom/2);
+      // A rose window assembled from mirrored mineral shards. Leaded
+      // outlines keep its pattern legible through water and jet exhaust.
+      hollowDisk(g,0,0,109,'#061429cd');
+      var palette=['#85eeea','#86acff','#d49bff','#ffaecc','#ffc090','#fff6b9'];
+      for (var segment=0;segment<12;segment++) {
+        var tint=palette[segment%6];
+        g.rotate(Math.PI/6);
+        hollowPoly(g,[0,-8,-20,-73,0,-98,20,-73],tint+'6d');
+        hollowPoly(g,[0,-8,0,-65,20,-73,0,-98],tint+'90');
+        hollowPoly(g,[0,-26,-10,-68,0,-86,10,-68],'#13254c');
+        hollowPoly(g,[0,-45,-6,-68,0,-80,6,-68],tint);
+        hollowDisk(g,0,-69,2.7,'#fffceb');
+        hollowLine(g,-3,-14,-22,-78,tint,1.2);
+        hollowLine(g,0,-98,-20,-73,'#a0eaff',1.2);
+        hollowDisk(g,24,-90,5.7,tint+'a7');
+        hollowDisk(g,24,-90,3.3,'#0a1833');
+      }
+      for (var ring=0;ring<3;ring++)
+        hollowArc(g,0,0,98+ring*5,0,Math.PI*2,ring===1?'#243355':'#8cc9de',ring===1?4:1.3);
+      hollowDisk(g,0,0,22,'#0d2031');
+      hollowArc(g,0,0,21,0,Math.PI*2,'#d6f3ef',2);
+      hollowDisk(g,0,0,16,'#9fdffd');
+      hollowDisk(g,-3,-3,10,'#fff7e0');
+      hollowGlow(g,0,0,100,'#d6f4ff',0.69);
+    }
+    if (s.index===4) {
+      for (var cell=0;cell<135;cell++) {
+        var hx=(cell%15-7)*39, hy=-245+Math.floor(cell/15)*42+(cell%2)*21;
+        var r=6+random()*16;
+        g.beginPath();
+        for (var a=0;a<6;a++) g.lineTo(hx+r*Math.cos(a*Math.PI/3),hy+r*Math.sin(a*Math.PI/3));
+        g.closePath();
+        g.strokeStyle='#ef923251'; g.lineWidth=1.1; g.stroke();
+        g.fillStyle=cell%6===0 ? '#ffc45740' : '#42102246'; g.fill();
+        if (cell%5===0) hollowGlow(g,hx,hy,36,pal[3],0.34);
+      }
+    }
+    if (s.index===2 || s.index===5) {
+      g.translate(s.index===2 ? -68 : 44,-bottom*0.5);
+      var radius=bottom*0.52;
+      // Other shells cast off long ago in the rose quartz.
+      if (s.index===2) for (var part=0;part<44;part++) {
+        var p=part%2 ? -1 : 1;
+        var ox=p*(70+212*random()), oy=bottom*0.5-random()*27;
+        var size=6+random()*21;
+        hollowPoly(g,[ox-size,oy+size,ox-size,oy-size*0.31,ox,oy-size,
+          ox+size*0.9,oy-size*0.66,ox+size,oy+size],'#321f39');
+        hollowLine(g,ox-size,oy-size*0.31,ox,oy-size,pal[2]+'91',1.25);
+      }
+      if (s.index===5) {
+        hollowGlow(g,0,0,radius*2,pal[1],0.58);
+        for (var ray=0;ray<54;ray++) {
+          g.rotate(Math.PI/27);
+          var length=radius*(1.18+random()*0.60);
+          hollowPoly(g,[-11,-radius,0,-length,11,-radius],ray%3?'#140a31af':'#241440eb');
+          hollowLine(g,-11,-radius,0,-length,pal[2]+'77',1.1);
+          hollowDisk(g,0,-length,ray%6?1.1:3.2,pal[3]);
+        }
+      }
+    }
     g.restore();
   }
 
@@ -33312,6 +33846,7 @@
         hollowDisk(g,ax0,bottom-51,1.3,pal[3]);
       }
     }
+    hollowLandmarks(g,s,mid,bottom);
     // Distinctive mineral beds and a luminous rim. Keep the point of contact
     // readable for the excavator. Foreground crystals depend on live support.
     for (var tier = 0; tier < 2; tier++) {
@@ -33377,7 +33912,7 @@
     hollowDisk(g,-11,72,7.5,'#c79b5e');
     hollowDisk(g,-11,72,6,'#24435b');
     hollowDisk(g,-12,72,3.5,'#efcf8c');
-    g.rotate(-s.swing*1.5);
+    g.translate(0,105); g.rotate(-s.swing*1.5); g.translate(0,-105);
     hollowLine(g,0,105,0,120,'#181f2c',4);
     hollowDisk(g,0,121,6,'#aa7947');
     hollowGlow(g,0,121,22,s.pal[3],0.36+s.awake*0.38);
@@ -33444,14 +33979,25 @@
     return t;
   }
   function hollowShell(g,s,x,y,r) {
-    var pal = s.pal, live = s.index === 5;
+    var pal=s.pal, live=s.index===5;
     if (!s.fossil) s.fossil=hollowFossil(s,live);
     g.save(); g.translate(x,y);
     var size=r*1.28;
-    hollowGlow(g,0,0,r*1.3,pal[2],0.51);
-    g.drawImage(s.fossil,-size,-size,size*2,size*2);
+    var breath=Math.sin(hollowTime*1.1+s.awake*0.8);
+    hollowGlow(g,0,0,r*1.3,pal[2],0.42+0.13*breath);
     if (live) {
-      var blink=Math.max(0,1-Math.abs(5.15-((hollowTime+0.35)%7.15))*8);
+      g.scale(1+0.019*breath,1-0.019*breath);
+      var t=hollowTime*0.12;
+      for (var arc=0;arc<6;arc++) {
+        var angle=t+arc*Math.PI/3;
+        hollowArc(g,0,0,r*1.14,angle,angle+0.91,pal[3]+'97',1.4);
+        hollowDisk(g,r*1.14*Math.cos(angle),r*1.14*Math.sin(angle),2.4,pal[3]);
+      }
+    }
+    g.drawImage(s.fossil,-size,-size,size*2,size*2);
+    var blink=Math.max(0,1-Math.abs(5.15-((hollowTime+0.35)%7.15))*8);
+    var look=Math.atan2(player.y+PLAYER_H/2-y,player.x+PLAYER_W/2-x);
+    if (live) {
       g.translate(-r*0.055,-r*0.08);
       g.scale(1,0.024+s.awake*(1-blink)*0.98);
       hollowGlow(g,0,0,r*0.81,pal[3],0.43);
@@ -33459,69 +34005,145 @@
       var eye=g.createRadialGradient(-9,-9,r*0.1,0,0,r*0.40);
       eye.addColorStop(0,'#fffde1');eye.addColorStop(0.7,'#d7f5ef');eye.addColorStop(1,'#77bdbb');
       hollowDisk(g,0,0,r*0.40,eye);
-      var look = Math.atan2(player.y-y,player.x-x);
       g.translate(r*0.16*Math.cos(look),r*0.16*Math.sin(look));
-      hollowDisk(g,0,0,r*0.182,'#19102c');
-      hollowDisk(g,-5,-5,r*0.038,'#f3ffff');
+      hollowDisk(g,0,0,r*0.21,'#312548');
+      hollowDisk(g,0,0,r*0.193,'#5d48a7');
+      hollowDisk(g,0,0,r*0.132,'#0e1023');
+      hollowDisk(g,-7,-8,r*0.044,'#f3ffff');
+      hollowDisk(g,8,9,r*0.022,'#b9ffed');
+    } else if (!s.touched) {
+      // A single soft resident still curled up in the old shell.
+      g.translate(-5,-6+breath*4);
+      hollowGlow(g,0,0,41,pal[2],0.62);
+      hollowDisk(g,0,0,20+breath,'#a65a81');
+      hollowDisk(g,0,1,17+breath,'#f68dac');
+      hollowArc(g,0,0,15,3.77,4.87,'#ffcecf',1.8);
+      g.translate(3*Math.cos(look),3*Math.sin(look));
+      g.scale(1,1-blink*0.96);
+      hollowDisk(g,0,0,8.4,'#fff9e4');
+      hollowDisk(g,1.9*Math.cos(look),1.9*Math.sin(look),4.4,'#291934');
+      hollowDisk(g,-1,-2,1.4,'#ffffff');
+    } else if (s.ring>0) {
+      g.globalAlpha=s.ring/1.2;
+      hollowGlow(g,0,0,70,pal[2],0.6);
+      for (var star=0;star<14;star++) {
+        var spin=star*2.4, extent=22+(1.2-s.ring)*(26+star*3);
+        hollowDisk(g,Math.cos(spin)*extent,Math.sin(spin)*extent,2.1,pal[3]);
+      }
     }
     g.restore();
+  }
+
+  function hollowPendants(g,s) {
+    var orchard=s.index===4, pal=s.pal;
+    for (var j=0;j<s.shoots.length;j++) {
+      var b=s.shoots[j], x=b.tipX, y=b.tipY;
+      var twinkle=0.5+0.5*Math.sin(hollowTime*1.9+b.phase);
+      var tint=orchard ? pal[3] : (j%3?'#ffc05d':'#d8ff96');
+      var k=orchard ? 0.83+0.37*twinkle : 0.39+twinkle*0.18;
+      var px=b.x-b.dx*0.23, py=(b.y+y)*0.5;
+      g.beginPath(); g.moveTo(b.x,b.y); g.quadraticCurveTo(px,py,x,y);
+      g.strokeStyle=orchard?'#260f1a':'#05302a'; g.lineWidth=orchard?3.2:1.9; g.stroke();
+      g.strokeStyle=pal[2]+'92'; g.lineWidth=0.84; g.stroke();
+      for (var leaf=0;leaf<5;leaf++) {
+        var q=(leaf+1)/6, m=1-q;
+        var ax=m*m*b.x+2*q*m*px+q*q*x;
+        var ay=m*m*b.y+2*q*m*py+q*q*y;
+        var len=(leaf%2?-1:1)*(orchard?10:6);
+        hollowPoly(g,[ax,ay,ax+len,ay+7,ax+len*0.31,ay+6],leaf%2?pal[1]:pal[2]+'ac');
+      }
+      g.save(); g.translate(x,y); g.scale(k,k);
+      g.rotate(-Math.atan2(b.dx,b.len)*1.35);
+      if (!orchard || b.head) {
+        var high=0.25+0.24*twinkle+Math.min(0.34,Math.abs(b.v)*0.005);
+        if (!orchard && b.ripe) {
+          high*=b.head?1.8:0.51;
+          tint=b.head?'#d2ffeb':'#78dbbb';
+        }
+        hollowGlow(g,0,0,40,tint,high);
+        hollowGlow(g,0,0,23,tint,high*1.12);
+        hollowPoly(g,[-9,-6,-2,-13,6,-10,10,0,5,10,0,15,-7,8,-10,0],'#dd7833');
+        hollowPoly(g,[-7,-4,-4,-9,3,-8,7,-1,4,9,0,14,-7,5],tint);
+        hollowPoly(g,[-6,0,-3,-8,1,-8,-1,7],'#fff9cf');
+        hollowDisk(g,0,16,1.8,'#fff198');
+      } else {
+        hollowPoly(g,[-7,-6,0,-11,6,-7,2,6,-3,10,-4,4],'#6f392b');
+        hollowLine(g,-3,-5,-2,7,pal[2]+'bb',1);
+      }
+      hollowPoly(g,[-11,-6,-5,-13,0,-14,8,-12,11,-7,0,-9],pal[0]);
+      hollowLine(g,-6,-12,4,-12,'#ffe3a6',1.2);
+      g.restore();
+    }
+  }
+
+  function hollowPrisms(g,s,cx,y0,ht) {
+    var rainbow=['#85eeea','#86acff','#d49bff','#ffaecc','#ffc090','#fff6b9'];
+    var cy=y0+ht/2;
+    if (s.pulse>0) {
+      var f=(1.9-s.pulse)/1.9;
+      hollowGlow(g,cx,cy,166,'#fff8bf',Math.min(1,s.pulse)*0.7);
+      g.save();
+      g.translate(cx,cy);
+      g.globalAlpha=Math.sin(f*Math.PI)*0.49;
+      for (var k=0;k<24;k++) {
+        g.rotate(Math.PI/12);
+        var reach=(0.04+f*1.7)*240, spread=4+f*22;
+        hollowPoly(g,[0,0,-spread,-reach,spread,-reach],rainbow[k%6]+'88');
+        hollowArc(g,0,0,reach,4.58,4.84,rainbow[k%6],2.7);
+      }
+      g.restore();
+    }
+    for (var i=-7;i<=7;i++) {
+      if (Math.abs(i)<=1) continue;
+      var n=Math.abs(Math.sin(2.41*i));
+      var h=(28+Math.pow(n,2)*121)*Math.min(1,Math.abs(i)*0.34), sway=Math.sin(i*1.23)*0.34;
+      var px=cx+i*46, py=y0+ht+4;
+      var tx=px+Math.sin(sway)*h, ty=py-Math.cos(sway)*h;
+      var excitation=s.pulse>0 ? Math.max(0,1-Math.abs((1.9-s.pulse)*212-Math.hypot(cx-tx,cy-ty))/97) : 0;
+      var color=s.pulse && excitation ? rainbow[(i+7)%6] : s.pal[2];
+      var pal=[s.pal[0],s.pal[1],color];
+      g.globalAlpha=0.58;
+      hollowCrystal(g,px-7,py,h*0.76,11,sway-0.22,pal);
+      g.globalAlpha=0.78;
+      hollowCrystal(g,px,py,h,9+n*8,sway,pal);
+      g.globalAlpha=1;
+      hollowCrystal(g,px+2,py,h*0.44,7,sway+0.47,pal);
+      hollowGlow(g,tx,ty,28+38*excitation,color,0.42+0.42*excitation);
+    }
   }
 
   function hollowsBackground() {
     for (var i=0;i<hollowsSites.length;i++) {
       var s=hollowsSites[i];
       if (!s.open || !hollowVisible(s)) continue;
-      if (!s.wall) s.wall = hollowBackdrop(s);
-      var x0 = (s.c-s.w)*TILE, y0 = s.crown*TILE;
+      if (!s.wall) s.wall=hollowBackdrop(s);
+      var x0=(s.c-s.w)*TILE, y0=s.crown*TILE;
       var cx=s.entryX, cy=(s.crown+s.base)*TILE*0.5, ht=(s.base-s.crown)*TILE;
       ctx.save();
       // The chamber art never paints through ore, even while terrain chunks stream.
       ctx.beginPath();
       for (var v=0;v<s.top.length;v++) {
-        var y1=s.bottom[v];
-        if (s.water>=0 && v>=s.w-2 && v<=s.w+1) y1=s.base+2;
-        ctx.rect(x0+v*TILE-0.6,s.top[v]*TILE-0.6,TILE+1.2,(y1-s.top[v])*TILE+1.2);
+        ctx.rect(x0+v*TILE-0.6,s.top[v]*TILE-0.6,TILE+1.2,(s.bottom[v]-s.top[v])*TILE+1.2);
       }
       ctx.clip();
       ctx.drawImage(s.wall,x0,y0,s.wall.width/2,s.wall.height/2);
-      if (i===1) hollowBell(ctx,s,cx+56,y0,1.03);
-      if (i===2 || i===5) hollowShell(ctx,s,cx+(i===2?-68:44),cy,ht*0.46);
-      if (i===3 || i===4) {
-        for (var sp=0; sp<13;sp++) {
-          var px = x0 + 72 + sp*(s.wall.width/2-144)/12;
-          var k = Math.abs(Math.sin(2.41*sp));
-          var py = y0 + 24 + k*100;
-          if (i===3) {
-            if (sp===5 || sp===6) continue;
-            var h=20+Math.pow(k,2)*132, sway=Math.sin(sp*1.23)*0.34;
-            ctx.globalAlpha=0.58;
-            hollowCrystal(ctx,px-7,y0+ht+4,h*0.76,11,sway-0.22,s.pal);
-            ctx.globalAlpha=0.78;
-            hollowCrystal(ctx,px,y0+ht+4,h,9+k*8,sway,s.pal);
-            ctx.globalAlpha=1;
-            hollowCrystal(ctx,px+2,y0+ht+4,h*0.44,7,sway+0.47,s.pal);
-            hollowGlow(ctx,px+Math.sin(sway)*h,y0+ht-Math.cos(sway)*h,28,s.pal[2],0.45);
-          } else {
-            hollowLine(ctx,px-6,y0,px,py,s.pal[0],3);
-            hollowGlow(ctx,px,py,37,s.pal[3],0.34+0.18*Math.sin(hollowTime+sp));
-            hollowCrystal(ctx,px,py-5,15,8,Math.PI,s.pal);
-          }
-        }
-      }
-      // Dust drifts behind live smoke, the rig, and the foreground rock.
-      for (var j=0;j<41;j++) {
+      if (i===0 || i===4) hollowPendants(ctx,s);
+      if (i===1) hollowBell(ctx,s,cx+32,y0,1.4);
+      if (i===2 || i===5) hollowShell(ctx,s,cx+(i===2?-68:44),cy,ht*0.43);
+      if (i===3) hollowPrisms(ctx,s,cx,y0,ht);
+      for (var j=0;j<51;j++) {
         var t=hollowTime*0.24+j*1.87;
         var v=(Math.sin(j*13.58+1)*0.41+0.5);
-        var fx = cx + Math.sin(j*2.1)*(s.w-1)*TILE+Math.sin(t)*18;
-        var fy = y0 + (0.1+v*0.82)*ht+Math.cos(t*2)*9;
-        ctx.globalAlpha = 0.18 + Math.abs(Math.sin(t))*0.63;
-        ctx.fillStyle = j%4 ? s.pal[2] : '#e2fcf6';
-        ctx.fillRect(fx,fy,j%5===0?2:1,1);
+        var fx=cx+Math.sin(j*2.1)*(s.w-1)*TILE+Math.sin(t)*18;
+        var fy=y0+(0.1+v*0.82)*ht+Math.cos(t*2)*9;
+        var wake=Math.max(0,1-Math.hypot(player.x-fx,player.y-fy)/100);
+        ctx.globalAlpha=0.18+Math.abs(Math.sin(t))*0.63;
+        ctx.fillStyle=j%4 ? s.pal[2] : '#e2fcf6';
+        ctx.fillRect(fx+wake*12*Math.cos(j+t),fy+wake*12*Math.sin(j+t),j%5===0?2:1,1);
       }
       ctx.restore();
     }
   }
-
 
   function hollowSprig(g,s,x,y,z) {
     g.save(); g.translate(x,y); g.scale(z,z);
@@ -33537,72 +34159,63 @@
     g.restore();
   }
 
-  // A line of luminous flecks follows the two seams. The exploration fog
-  // naturally limits visibility to the miner's reach, and each fleck is lost
-  // as soon as its host tile breaks.
+  // Light creeps down real mineral threads. Only exposed faces catch it.
+  // A crosscut through the thread erases the glints in that cell, leaving
+  // the two sides to give away its direction and the nearer, brighter end.
   function hollowVein(g,s) {
+    if (!lightArr || cam.y+screenH<s.traceTop*TILE || cam.y>(s.base+9)*TILE) return;
     var p=s.pal;
-    var r0=Math.max(SKY_ROWS,Math.floor(cam.y/TILE));
-    var prev=s.index>=2 ? hollowsSites[s.index-2] : null;
-    if (prev) r0=Math.max(r0,prev.base+3);
-    var r1=Math.min(s.crown,Math.ceil((cam.y+screenH)/TILE));
-    if (r0>=r1 || s.entryX<cam.x-48 || s.entryX>cam.x+screenW+48) return;
-    for (var r=r0;r<r1;r++) {
-      var c=s.c, tile=tileAt(r,c);
-      if (!tile || tile.type==='foundation' || tile.type==='bedrock') continue;
-      if (r>SKY_ROWS && (!lightArr || (!litRingHit(r,c,1) && !litRingHit(r,c,2)))) continue;
-      var rx=(c+0.5)*TILE, ry=r*TILE;
-      if (r===SKY_ROWS) {
-        hollowSprig(g,s,rx,ry,1.13);
-        for (var j=0;j<6;j++) {
-          var tt=hollowTime + j*2.5;
-          var ax=rx+Math.sin(tt)*19, ay=ry-12-Math.abs(Math.sin(tt*0.36))*30;
-          hollowGlow(g,ax,ay,5,p[3],0.62);
-          hollowDisk(g,ax,ay,1.12,'#ffebae');
-        }
-      }
-      // Newly exposed rock beside a bore carries increasingly vivid
-      // fragments near the roof of a discovery, even if the bore misses it.
-      var sweep = Math.pow(0.5+0.5*Math.cos(hollowTime*2.15-r*0.79),4);
-      var xo = rx + Math.sin(r*3.26)*9;
-      hollowGlow(g,xo,ry+16,21,p[2],0.11+sweep*0.17);
-      for (j=0;j<7;j++) {
-        var x=xo+Math.sin(j*2.24+r*5.7)*5;
-        var y=ry+3+j*4.2;
-        var w = 0.9+Math.sin(j*3.3+r)*0.54;
-        if (tile.type!=='dirt' && tile.type!=='stone' && j%2) continue;
-        hollowPoly(g,[x-w,y,x+w*0.5,y-2*w,x+w,y,x-w*0.5,y+2*w],j%2?p[2]:p[2]+'99');
+    g.save();
+    for (var j=0;j<s.glints.length;j++) {
+      var v=s.glints[j];
+      if (v.x<cam.x-24 || v.x>cam.x+screenW+24 ||
+          v.y<cam.y-24 || v.y>cam.y+screenH+24 || !hollowExposed(v)) continue;
+      var pulse=Math.pow(0.5+0.5*Math.cos(v.phase-hollowTime*3.7),4);
+      var str=v.strength, x=v.x, y=v.y;
+      var dx=s.entryX-x, dy=(s.crown+1)*TILE-y;
+      var length=Math.max(1,Math.hypot(dx,dy));
+      dx/=length; dy/=length;
+      var tint=s.index===3 ? ['#ffe1ad','#92f9e4','#fea5c1'][j%3] : p[2];
+      g.globalAlpha=s.found ? 0.43 : 1;
+      hollowGlow(g,x,y,12+str*10,tint,0.14+0.14*str+0.30*pulse);
+      for (var a=-2;a<=2;a++) {
+        var b=a*(1.9+3.2*str), offset=Math.sin(a*9.4+v.phase)*3.5;
+        var fx=x+b*dx-dy*offset, fy=y+b*dy+dx*offset;
+        var r=(0.74+str*0.9)*(a===0 ? 1.35 : 0.7);
+        var h=r*(1.6+0.6*pulse);
+        hollowPoly(g,[fx-dx*h,fy-dy*h,fx-r*dy,fy+r*dx,fx+dx*h,fy+dy*h,fx+r*dy,fy-r*dx],
+          a===0 && pulse>0.56 ? '#fffeda' : tint);
       }
     }
+    g.restore();
   }
 
   function hollowSeamLight(g,s) {
     if (s.found || s.open || !lightArr) return;
-    var c0 = Math.floor((player.x+PLAYER_W/2)/TILE);
-    var r0 = Math.floor((player.y+PLAYER_H/2)/TILE);
-    if (Math.abs(c0-s.c)>s.w+2 || r0<s.crown-10 || r0>s.base+7) return;
-    var p=s.pal, t=hollowTime;
-    // The glint travels across the wall toward one particular crack.
-    var vx = s.entryX-player.x-PLAYER_W/2, vy = (s.crown+1)*TILE-player.y;
-    var d = Math.max(1,Math.hypot(vx,vy)); vx/=d; vy/=d;
+    var x=player.x+PLAYER_W/2, y=player.y+PLAYER_H/2;
+    var c=Math.floor(x/TILE), r=Math.floor(y/TILE);
+    var k=Math.max(0,Math.min(2*s.w,c-s.c+s.w));
+    var side=Math.abs(c-s.c)-s.w;
+    var distance=Math.max(1,s.top[k]-r,r-s.bottom[k],side);
+    if (distance>9) return;
+    var dx=s.entryX-x, dy=(s.crown+s.base)*TILE/2-y;
+    var len=Math.max(1,Math.hypot(dx,dy));
+    dx/=len; dy/=len;
+    var gain=Math.sqrt((10-distance)/9), p=s.pal;
     for (var a=-2;a<=2;a++) for (var b=-2;b<=2;b++) {
-      if (a*vx+b*vy < 0.42 || a*a+b*b>6) continue;
-      var c=c0+a, r=r0+b;
-      if (r<SKY_ROWS || !tileAt(r,c) || !litRingHit(r,c,1)) continue;
-      var x = (c+0.5)*TILE, y=(r+0.5)*TILE;
-      var strength = Math.max(0, Math.min(1,1-(s.crown-r)/9));
-      var k = Math.sin(c*1.53+r*2.33)*5;
-      var pulse = Math.pow(0.5+0.5*Math.sin(3.1*t + k),3);
-      var scale=0.24 + 0.6*strength;
-      hollowGlow(g,x,y,22,p[2],scale*(0.25+0.2*pulse));
-      for (var f=0;f<5;f++) {
-        var dx = (f-2)*4, dy=k+2*Math.sin(k+f);
-        var px=x+dx*vx-dy*vy, py=y+dy*vx+dx*vy;
-        g.save(); g.globalAlpha*=scale*(0.68+0.32*Math.sin(f-4.6*t));
-        hollowLine(g,px,py,px+vx*2,py+vy*2,f%2 ? p[2] : '#fffbe0',1.3);g.restore();
+      if (a*dx+b*dy<0.51 || a*a+b*b>5 || !tileAt(r+b,c+a) || !litRingHit(r+b,c+a,1)) continue;
+      var px=(c+a+0.5)*TILE, py=(r+b+0.5)*TILE;
+      var phase=Math.sin(px*0.231+py*0.136)*6;
+      var pulse=0.5+0.5*Math.cos(phase+hollowTime*3.2);
+      hollowGlow(g,px,py,24,p[2],gain*(0.14+0.24*pulse));
+      for (var q=0;q<8;q++) {
+        var ox=q*3-10, oy=phase+3*Math.sin(phase+q);
+        var fx=px+ox*dx-oy*dy, fy=py+ox*dy+oy*dx;
+        hollowLine(g,fx,fy,fx+dx*2.2,fy+dy*2.2,q%3?p[2]:'#fffcd6',gain*(1.2+0.6*pulse));
       }
     }
   }
+
   function hollowPearl(g,s) {
     var x=s.px, y=s.py;
     if (s.found) {
@@ -33678,32 +34291,34 @@
       hollowSeamLight(ctx,s);
       if (!s.open || !hollowVisible(s)) continue;
       if (i===0 && s.head>0) {
-        var sx=s.entryX-78,sy=s.top[s.w-3]*TILE;
-        hollowGlow(ctx,sx,sy+2,18,s.pal[2],0.52);
+        var sx=s.entryX-43,sy=s.crown*TILE;
+        hollowGlow(ctx,sx,sy+2,26,s.pal[2],0.64);
         hollowLine(ctx,sx-4,sy,sx+6,sy+3,'#c7fff4',1.3);
       }
       for (var k=0;k<s.top.length;k++) {
-        var col=s.c-s.w+k;
-        var x = col*TILE + TILE/2;
-        if (x < cam.x-50 || x > cam.x+screenW+50 || s.top[k]===s.bottom[k]) continue;
-        if (tileAt(s.top[k]-1,col) && (k+i)%4!==0) {
-          var len = 11+Math.abs(Math.sin(11.51*k))*26;
-          var y = s.top[k]*TILE-3;
-          var d = Math.hypot(player.x-x,player.y-y-len);
-          var sw = 0.11*Math.sin(hollowTime*1.38+k)+s.swing +
-            Math.max(0, 1-d/86)*Math.max(-0.6,Math.min(0.6,player.vx/360));
-          var tx = x+Math.sin(sw)*len, ty=y+Math.cos(sw)*len;
-          hollowLine(ctx,x,y,tx,ty,s.pal[0],1.8);
-          hollowLine(ctx,x,y,tx,ty,s.pal[2]+'85',0.6);
-          var tint=k%3?s.pal[2]:s.pal[3];
+        var col=s.c-s.w+k, x=col*TILE+TILE/2;
+        if (x<cam.x-50 || x>cam.x+screenW+50) continue;
+        if (tileAt(s.top[k]-1,col) && k%3===1 && i!==4 && Math.abs(k-s.w)>2) {
+          var len=11+Math.abs(Math.sin(11.51*k))*26;
+          var y=s.top[k]*TILE-3;
+          var d=Math.hypot(player.x-x,player.y-y-len);
+          var sw=0.11*Math.sin(hollowTime*1.38+k)+s.swing+
+            Math.max(0,1-d/86)*Math.max(-0.6,Math.min(0.6,player.vx/360));
+          var tx=x+Math.sin(sw)*len, ty=y+Math.cos(sw)*len;
+          var tint=k%2?s.pal[2]:s.pal[3];
+          if (i===3 || i===5) {
+            hollowCrystal(ctx,x,y,len,5,Math.PI-sw,s.pal);
+          } else {
+            hollowLine(ctx,x,y,tx,ty,s.pal[0],1.8);
+            hollowLine(ctx,x,y,tx,ty,s.pal[2]+'85',0.6);
+            hollowDisk(ctx,tx,ty,2.5,tint);
+            hollowDisk(ctx,tx-0.4,ty-0.8,1.1,'#ffffd3');
+          }
           hollowGlow(ctx,tx,ty,20,tint,0.38+0.14*Math.cos(k+hollowTime));
-          hollowDisk(ctx,tx,ty,2.5,tint);
-          hollowDisk(ctx,tx-0.4,ty-0.8,1.1,'#ffffd3');
         }
         var floor=s.bottom[k];
-        if (tileAt(floor,col) && k%3===1 && Math.abs(x-s.x)>24) {
+        if (tileAt(floor,col) && floor<=s.base && k%3===1 && Math.abs(x-s.x)>24)
           hollowSprig(ctx,s,x,floor*TILE,0.40+0.47*Math.abs(Math.cos(k*7.3)));
-        }
       }
       hollowUpdraft(ctx,s);
       hollowPearl(ctx,s);
@@ -35735,7 +36350,8 @@
         gwFieldD[i] = 0; gwFieldV[i] = 0;
         continue;
       }
-      var T = grassJetTarget(fp, wx) + grassRigTarget(rig, wx);
+      p4AirAt(wx,surfaceY-24);
+      var T = grassJetTarget(fp, wx) + grassRigTarget(rig, wx) + p4AirX * .0044;
       if (ambAmp > 0) T += ambAmp * Math.sin(wx * ambW + ambPh);
       var d = gwFieldD[i], v = gwFieldV[i];
       v += (k * (T - d) - c * v) * dt;
@@ -36039,103 +36655,9 @@
     ctx.restore();
   }
 
-  // One poured-concrete station foundation panel, clipped to its tile.
-  // The shader warm-up (046) draws it off the pixel grid.
-  function drawFoundationTile(r, c, tx, ty) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(tx, ty, TILE, TILE);
-    ctx.clip();
-
-    // 1-px mortar joint frame (stoneDark) — the panel face insets
-    // by 1 px on left + right so two adjacent tiles share a 1-px
-    // dark seam between them. No top or bottom inset (foundation
-    // is a single row, so the band reads as continuous).
-    ctx.fillStyle = BLD.stoneDark;
-    ctx.fillRect(tx, ty, TILE, TILE);
-
-    // Face tone — three variants for cross-tile variation
-    var faceHash = tileHash01(r, c, 0xFA0);
-    var faceColor = faceHash > 0.66 ? '#615d56'
-                   : faceHash > 0.33 ? '#5a5650'
-                                      : '#544f48';
-    ctx.fillStyle = faceColor;
-    ctx.fillRect(tx + 1, ty, TILE - 2, TILE);
-
-    // Top wear surface (3 px lighter — foot traffic + sun bleach)
-    ctx.fillStyle = '#6f6c66';
-    ctx.fillRect(tx + 1, ty + 1, TILE - 2, 2);
-    ctx.fillStyle = '#797670';
-    ctx.fillRect(tx + 1, ty + 1, TILE - 2, 1);
-    // Brightest 1-px rim along the very top
-    ctx.fillStyle = '#8c8a85';
-    ctx.fillRect(tx + 1, ty, TILE - 2, 1);
-
-    // Bottom water-staining (darker base — moisture wicks up)
-    ctx.fillStyle = '#403d36';
-    ctx.fillRect(tx + 1, ty + TILE - 3, TILE - 2, 2);
-    ctx.fillStyle = '#322f29';
-    ctx.fillRect(tx + 1, ty + TILE - 1, TILE - 2, 1);
-
-    // Aggregate specks (5 per panel — varied tones suggest pebbles
-    // in poured concrete)
-    for (var fh = 0; fh < 5; fh++) {
-      var apX = tx + 2 + Math.floor(tileHash01(r, c, 0xFB0 + fh) * (TILE - 4));
-      var apY = ty + 5 + Math.floor(tileHash01(r, c, 0xFC0 + fh) * (TILE - 10));
-      var aColor = fh === 0 ? '#9c9994'           // bright
-                  : fh === 1 ? '#7c7972'           // mid-light
-                  : fh === 2 ? '#2a2826'           // dark
-                  : fh === 3 ? '#666260'           // mid
-                              : '#403d36';          // dim
-      ctx.fillStyle = aColor;
-      ctx.fillRect(apX, apY, 1, 1);
-    }
-
-    // Diagonal hairline crack (~20% of panels)
-    if (tileHash01(r, c, 0xFD0) > 0.80) {
-      var crX = tx + 5 + Math.floor(tileHash01(r, c, 0xFD1) * (TILE - 14));
-      var crY = ty + 6 + Math.floor(tileHash01(r, c, 0xFD2) * (TILE - 14));
-      var crLen = 6 + Math.floor(tileHash01(r, c, 0xFD3) * 5);
-      var crSlope = tileHash01(r, c, 0xFD4) > 0.5 ? 1 : -1;
-      ctx.fillStyle = '#2a2826';
-      for (var ci = 0; ci < crLen; ci++) {
-        ctx.fillRect(crX + ci, crY + Math.floor(ci * 0.5) * crSlope + (ci % 3 === 1 ? crSlope : 0), 1, 1);
-      }
-    }
-
-    // Moss / water stain patch (~12% of panels)
-    if (tileHash01(r, c, 0xFE0) > 0.88) {
-      var msX = tx + 4 + Math.floor(tileHash01(r, c, 0xFE1) * (TILE - 14));
-      var msY = ty + 10 + Math.floor(tileHash01(r, c, 0xFE2) * (TILE - 18));
-      ctx.fillStyle = 'rgba(45,60,28,0.35)';
-      ctx.fillRect(msX, msY, 6, 4);
-      ctx.fillRect(msX + 1, msY - 1, 4, 1);
-      ctx.fillRect(msX + 1, msY + 4, 4, 1);
-      ctx.fillStyle = 'rgba(30,40,18,0.45)';
-      ctx.fillRect(msX + 2, msY + 1, 2, 2);
-    }
-
-    // Weep hole at the base (~10% of panels — drainage in real
-    // concrete foundations)
-    if (tileHash01(r, c, 0xFF0) > 0.90) {
-      var whX = tx + 6 + Math.floor(tileHash01(r, c, 0xFF1) * (TILE - 14));
-      var whY = ty + TILE - 6;
-      ctx.fillStyle = '#1a1816';
-      ctx.fillRect(whX, whY, 2, 2);
-      ctx.fillStyle = BLD.rustDark;
-      ctx.fillRect(whX + 1, whY + 2, 1, 1);             // tiny rust drip
-    }
-
-    // Exposed rebar — rust streak from inside (~5% of panels)
-    if (tileHash01(r, c, 0xF80) > 0.95) {
-      var rbX = tx + TILE - 4 + Math.floor(tileHash01(r, c, 0xF81) * 2);
-      ctx.fillStyle = BLD.rustDark;
-      ctx.fillRect(rbX, ty + 5, 1, TILE - 9);
-      ctx.fillStyle = BLD.rustBase;
-      ctx.fillRect(rbX, ty + 9, 1, 5);
-    }
-
-    ctx.restore();
+  // Granite blocks under the settlement. Also used by shader warm-up.
+  function drawFoundationTile(r, col, tx, ty) {
+    creekVillage.foundation(col, tx, ty);
   }
 
   // Soft damp soil under a grass tuft. Shared with the shader warm-up (046).
@@ -36278,6 +36800,7 @@
     perfMark('render.lightPrepare', _fogPrepareT);
     var _renderT1 = performance.now();
     if (typeof hollowsBackground === 'function') hollowsBackground();
+    if (typeof watershedBackdrop === 'function') watershedBackdrop();
     if (!PERF_DISABLE_TERRAIN_CHUNKS) drawTerrainChunks(startRow, endRow, startCol, endCol);
     // v13.11 — cave walls are no longer a post-chunk pass. The biome wall
     // pattern is painted in the underground-bg pass BEHIND the chunks, and
@@ -36612,6 +37135,7 @@
     drawLiquids();
     if (devMode) gpuProbe('liquid', _gpuLiqT, liquidGL);   // v12.13 — liquid GPU probe
     drawSurfacePondBasinOverlays(startCol, endCol);
+    if (typeof watershedDraw === 'function') watershedDraw();
     perfMark('render.liquids', _renderT3);
     var _renderT4 = performance.now();
 
@@ -39064,6 +39588,168 @@
 
     if (clipNeeded) ctx.restore();
   }
+  // The same air mass carries weather, smoke and loose powder. Velocities
+  // at every solver boundary are world pixels per second, +x down-valley.
+  var surfaceWind = {};
+  var WIND_VISUAL_MAX = 0.53, WIND_CALM = .083, WIND_GUST = .95;
+  var P4_WIND_SCALE = 252;
+  function p4WindSpeed() { return (surfaceWind.current || 0) * P4_WIND_SCALE; }
+  function p4SnowCover() { return surfaceWind.cover || 0; }
+  function initSurfaceWind() {
+    var v = (Math.random() < .5 ? -1 : 1) * (.19 + Math.random() * .16);
+    Object.assign(surfaceWind, {
+      current:v, target:v, mean:v, shiftT:6+Math.random()*7, flutter:0,
+      gust:0, gustGoal:0, gustT:1+Math.random()*2, noise:0,
+      pulse:0, override:0, distance:0, age:0, cover:worldSnowEnabled ? .46 : 0
+    });
+    smokeTune.wind_x=v;
+  }
+  function p4WindSave(){return Object.assign({}, surfaceWind);}
+  function p4WindRestore(data){
+    if(!data)return;
+    Object.keys(surfaceWind).forEach(function(k){
+      if(Number.isFinite(data[k]))surfaceWind[k]=data[k];
+    });
+    smokeTune.wind_x=surfaceWind.current;
+  }
+  // The weather glass can call a gust. Let the natural pressure change
+  // underneath it so the return to ambient wind never resets a plume.
+  function p4CallWind(dir){
+    surfaceWind.override=dir;
+    surfaceWind.pulse=dir ? 24 : 0;
+  }
+  function updateSurfaceWind(dt) {
+    if(!(dt>0))return;
+    var b=surfaceWind, front=rain.climate;
+    var wet=weather.pcp || 0, gale=front && front.storm && front.phase===2;
+    b.age+=dt;
+    if((b.shiftT-=dt)<=0) {
+      var sign=Math.random()<.37 ? -Math.sign(b.mean || 1) : Math.sign(b.mean || 1);
+      b.mean=sign*(.035+Math.random()*.35);
+      b.shiftT=8+Math.random()*19;
+    }
+    if((b.gustT-=dt)<=0) {
+      var roll=Math.random();
+      b.gustGoal=roll<.26 ? -.14*Math.random() : roll<.65 ? .08*Math.random() : .14+Math.random()*.36;
+      b.gustT=.8+Math.random()*(roll>.65 ? 3.5 : 5.8);
+    }
+    b.gust+=(b.gustGoal-b.gust)*(1-Math.exp(-dt*1.55));
+    // Mean-reverting pressure fluctuation, independent of frame rate.
+    var decay=Math.exp(-dt*2.3);
+    b.noise=b.noise*decay+(Math.random()+Math.random()-1)*Math.sqrt(1-decay*decay)*.075;
+    var prevailing=b.mean+Math.sign(b.mean)*(b.gust+wet*(gale ? .23 : .085));
+    b.pulse=Math.max(0,b.pulse-dt);
+    var bias=Math.min(1,b.pulse/3);
+    b.target=Math.max(-1,Math.min(1,prevailing*(1-bias)+b.override*(.65+b.gust*.82)*bias+b.noise));
+    b.current+=(b.target-b.current)*(1-Math.exp(-dt*(bias ? 3.6 : 2.35)));
+    b.flutter+=dt*(3+Math.abs(b.current)*5);
+    b.distance+=p4WindSpeed()*dt;
+    smokeTune.wind_x=b.current;
+    if(worldSnowEnabled){
+      var snowing=front && front.kind==='snow' ? wet : 0;
+      var melt=Math.max(0,snow.temperature)*.004+(wet-snowing)*.025;
+      b.cover=Math.min(1,Math.max(0,b.cover+dt*(snowing*.021-melt)));
+    }
+  }
+
+  // A curl field travels with the wind. Each corner has a random stream
+  // function. Its spatial derivatives give continuous, circulating air,
+  // so nearby flakes fold around each other instead of tracing parallel arcs.
+  var p4AirX=0,p4AirY=0;
+  function p4Curl(x,y,scale,amp,salt){
+    var u=x/scale,v=y/scale,i=Math.floor(u),j=Math.floor(v);
+    u-=i;v-=j;
+    var a=particleWeatherHash(i,j,salt), b=particleWeatherHash(i+1,j,salt);
+    var c=particleWeatherHash(i,j+1,salt), d=particleWeatherHash(i+1,j+1,salt);
+    var fu=u*u*(3-2*u),fv=v*v*(3-2*v),cross=a-b-c+d;
+    p4AirX+=amp*6*v*(1-v)*(c-a+cross*fu);
+    p4AirY-=amp*6*u*(1-u)*(b-a+cross*fv);
+  }
+  function p4AirAt(x,y) {
+    var b=surfaceWind,w=p4WindSpeed(),alt=SKY_ROWS*TILE-y;
+    p4AirX=p4AirY=0;
+    if(alt<=-12)return;
+    var s=Math.abs(w), travel=b.distance, age=b.age;
+    p4Curl(x-travel*.79-13*age,y+11*age,148,31+s*.285,659);
+    p4Curl(x-travel-9*age,y-16*age,54,22+s*.14,233);
+    p4Curl(x-travel*.92+19*age,y+17*age,22,9+s*.045,914);
+    var shade=Math.max(0,Math.min(1,(alt+12)/36));
+    p4AirX=(w+p4AirX)*shade;
+    p4AirY*=shade;
+  }
+
+  // The rig's little air line is always available. It can work alongside
+  // the scoop and water jet. Its outlet actually pushes the four solvers.
+  var p4Fan={x:0,y:0,dx:1,dy:0,power:0,angle:0,reach:0};
+  function p4FanTick(dt) {
+    var f=p4Fan;
+    if(!player||bathMode||gameWon||gameOver||p3Pane||!siphonAvailable()){f.power=0;return;}
+    var held=!!keys.Shift, v=held?1:0;
+    f.x=player.x+PLAYER_W*.5;f.y=player.y+6;
+    var dx=mouseCursor.x/worldScale+cam.x-f.x,dy=mouseCursor.y/worldScale+cam.y-f.y;
+    var angle=Math.atan2(dy,dx);
+    if(f.power<.018) f.angle=angle;
+    var turn=angle-f.angle;
+    f.angle+=Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-25*dt));
+    f.power+=(v-f.power)*(1-Math.exp(-15*dt));
+    if(f.power<.018){f.power=0;return;}
+    f.dx=Math.cos(f.angle);f.dy=Math.sin(f.angle);
+    f.reach=0;
+    for(var d=5;d<=245;d+=5){
+      if(liquidWorldSolidAt(f.x+f.dx*d,f.y+f.dy*d))break;
+      f.reach=d;
+    }
+    for(var i=0;i<skySlimes.length;i++){
+      var s=skySlimes[i],x=s.x-f.x,y=s.y-f.y,along=x*f.dx+y*f.dy;
+      var offset=Math.abs(x*f.dy-y*f.dx),width=s.r+11+along*.16;
+      if(along<=0||along>f.reach+s.r||offset>width)continue;
+      var thrust=dt*1800*f.power*(1-along/(270+s.r))*(1-offset/width);
+      s.vx+=f.dx*thrust;s.vy+=f.dy*thrust;s.settled=false;s._interactT=1;
+    }
+  }
+  function p4FanForce(x,y){
+    var f=p4Fan;
+    if(f.power<=0)return 0;
+    var dx=x-f.x,dy=y-f.y,u=dx*f.dx+dy*f.dy;
+    if(u<6||u>215)return 0;
+    var across=Math.abs(dx*f.dy-dy*f.dx), width=13+u*.19;
+    if(across>=width||!liquidLineClear(f.x,f.y,x,y))return 0;
+    return f.power*(1-u/215)*(1-across/width);
+  }
+  function p4FanSmoke(driver,dt,scale){
+    var f=p4Fan;
+    if(!f.power||f.reach<18||!driver||!driver.splatVelocity)return;
+    var dims=driver.simW>0&&driver.simH>0 ? {w:driver.simW,h:driver.simH} :
+      smokeWGPUResDims(driver.config.SIM_RESOLUTION,smokeFluidWidth,smokeFluidHeight);
+    for(var d=16;d<f.reach;d+=38){
+      var uv=smokeFluidWorldToUV(f.x+f.dx*d,f.y+f.dy*d);
+      if(!uv.inView)continue;
+      var strength=2350*f.power*dt*(1-d/250)/(scale||1);
+      driver.splatVelocity(uv.uvX,uv.uvY, f.dx*strength*dims.w/smokeFluidDomainWorldW,
+        -f.dy*strength*dims.h/smokeFluidDomainWorldH,smokeClassicRadius(.014+d*.00022));
+    }
+  }
+  function p4FanDraw(){
+    var f=p4Fan;
+    if(f.power<=0)return;
+    ctx.save();ctx.translate(f.x,f.y);ctx.rotate(f.angle);
+    ctx.fillStyle='#152324';ctx.fillRect(0,-4,18,8);
+    ctx.fillStyle='#e2934d';ctx.fillRect(0,-3,16,6);
+    ctx.fillStyle='#ffdda3';ctx.fillRect(2,-3,14,1);
+    ctx.fillStyle='#90cbc5';ctx.fillRect(13,-4,3,8);
+    ctx.fillStyle='#243636';ctx.beginPath();ctx.arc(0,0,5,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#c7f3ec';ctx.beginPath();ctx.arc(0,0,2,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle='#ddffff';ctx.lineWidth=1.1;
+    for(var i=0;i<8;i++){
+      var q=(surfaceWind.age*3.4+i*.381)%1, x=19+q*106;
+      if(x>=f.reach)continue;
+      ctx.globalAlpha=f.power*.65*(1-q);
+      var spread=(i%3-1)*(.6+.37*Math.sin(i*14));
+      ctx.beginPath();ctx.moveTo(x,spread*(3+q*18));
+      ctx.lineTo(Math.min(f.reach,x+5+q*12),spread*(4+q*19));ctx.stroke();
+    }
+    ctx.restore();
+  }
   /* ====== WEATHER: clouds, precipitation, storms ====== */
   // Full dynamic above-ground weather. Three subsystems share one mood-driven
   // state machine:
@@ -39640,10 +40326,7 @@
     // cloud drift — base breeze + surfaceWind, integrated ONCE; each field row
     // scales the shared integral by its own drift factor at draw (high clouds
     // crawl, low clouds scud) so relative motion stays deterministic.
-    var sw = (typeof surfaceWind !== 'undefined') ? surfaceWind.current : 0;
-    var windPxS = (weatherTune.baseDrift + Math.abs(sw) * 90 * (1 + weather.wind * 1.3)) *
-                  (sw < 0 ? -1 : 1) * weatherTune.driftScale;
-    if (sw === 0) windPxS = weatherTune.baseDrift * weatherTune.driftScale;
+    var windPxS = p4WindSpeed() * (.55 + weather.wind * .32) * weatherTune.driftScale;
     weather.driftAccum += windPxS * dt;
     weather.veilDrift += windPxS * 0.30 * dt;
 
@@ -39951,11 +40634,11 @@
   function particleWeatherField(state, rect, parts, density, cap, intensity, wind, speeds, dt, spawn, retire) {
     state.time += dt; state.wind += wind * dt; state.tick += dt;
     // Ease the source down globally, including while the camera is underground.
-    // A typical snow front takes at least half a minute to stop supplying
+    // A passing front takes several seconds to stop supplying
     // flakes. Existing visible particles always finish their own trajectories.
     intensity = Math.max(0, Math.min(1, intensity));
     if (state.strength < 0 || intensity >= state.strength) state.strength = intensity;
-    else state.strength = Math.max(intensity, state.strength - dt * (speeds[0] < 100 ? 0.02 : 0.12));
+    else state.strength = Math.max(intensity, state.strength - dt * (speeds[0] < 100 ? 0.073 : 0.12));
     // The moving world lattice selects the same scattered fraction everywhere.
     // A broad offscreen margin hides thinning even during upward flight.
     var level = state.strength * Math.min(1,
@@ -39986,7 +40669,6 @@
         var size = layer / (speeds.length - 1), phase = particleWeatherHash(c, r, salt + 3) * Math.PI * 2;
         var x = (c + particleWeatherHash(c, r, salt + 1)) * pitch + state.wind;
         var y = (r + particleWeatherHash(c, r, salt + 2)) * pitch + offsetY;
-        if (speed < 100) { x -= Math.cos(state.time * (1.4 + size) + phase) * (13 + size * 16) / (1.4 + size); y -= Math.cos(state.time * 1.7 + phase) * 9 / 1.7; }
         if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) continue;
         if (state.seen[key] || active[key]) { seen[key] = 1; continue; }
         // Prime the whole scene under its cover. During play, new weather
@@ -40206,7 +40888,13 @@
     weather.tpcp = 0;
     if (phase === 2) {
       var edge = Math.min(1, front.elapsed / 7, (front.duration - front.elapsed) / 7);
-      var gust = 0.9 + 0.07 * Math.sin(rain.time * 0.31) + 0.03 * Math.sin(rain.time * 0.071);
+      // Broken cloud cover lets sunlight through a light flurry. The wind
+      // that moves the bank also intensifies precipitation below it.
+      var gust = Math.min(1,.68+Math.abs(surfaceWind.current||0)*.48+(front.storm ? .16:0));
+      if(front.kind==='snow'&&!front.storm) {
+        weather.tcov=.26+Math.max(0,front.strength-.5)*.95+gust*.09;
+        weather.tdark=.04+Math.max(0,front.strength-.5)*.45;
+      }
       weather.tpcp = front.strength * Math.max(0, edge) * gust;
       weather.twind = front.storm ? 0.85 : 0.42;
     }
@@ -40335,7 +41023,11 @@
         if (liquidType[i] === 0) waterCells[key] = (waterCells[key] || 0) + 1;
       }
     }
-    var budget = Math.min(600, Math.max(0, LIQUID_MAX_PARTICLES - liquidCount - 4096));
+    // A partly streamed lake collapses under gravity before the rest
+    // arrives. Wake the basin together, but keep the trickle budget for
+    // scattered rain and reserve headroom for the player’s tools.
+    var space = Math.max(0, LIQUID_MAX_PARTICLES - liquidCount - 4096);
+    var budget = 600, basinBudget = liquidWGPU && liquidWGPU.simActive ? 11000 : 900;
     for (var j = rain.parked.length - 2; j >= 0; j -= 2) {
       var px = rain.parked[j], py = rain.parked[j + 1], lake = rainLakeAt(px, py);
       // Parked rain drains as well, including spills left behind the camera.
@@ -40346,13 +41038,15 @@
         continue;
       }
       if (lake) { lake.rainCount++; rain.lakeCount++; }
-      if (budget <= 0) continue;
+      var basin = lake && lake.beds;
+      if (!space || (basin ? basinBudget : budget) <= 0) continue;
       if (px < x0 || px > x1 || py < y0 || py > y1) continue;
       if (liquidWorldSolidAt(px, py)) continue;
       if (addLiquidParticle(0, px, py, 0, 0, RAIN_ORIGIN) < 0) break;
       rain.parked[j] = rain.parked[rain.parked.length - 2];
       rain.parked[j + 1] = rain.parked[rain.parked.length - 1];
-      rain.parked.length -= 2; budget--; count++;
+      rain.parked.length -= 2; space--; count++;
+      if (basin) basinBudget--; else budget--;
     }
     rain.cells = cells; rain.waterCells = waterCells; rain.waterCount = count;
     rainContactBounds.cells = cells; rainContactBounds.min = minCell; rainContactBounds.max = maxCell;
@@ -40385,7 +41079,7 @@
   function rainSpawn(x, y, size) {
     if (rain.drops.length >= RAIN_DROP_CAP || rainRoom(rainActiveLimit()) <= 0 || liquidWorldSolidAt(x, y)) return;
     if (size === undefined) size = Math.random();
-    var p = { x: x, y: y, vx: surfaceWind.current * 95,
+    var p = { x: x, y: y, vx: p4WindSpeed() * .72,
       vy: 480 + size * 330, size: size, age: 0 };
     rain.drops.push(p); rain.emitted++; return p;
   }
@@ -40428,7 +41122,7 @@
     var surf = SKY_ROWS * TILE, sky = cam.y < surf, rect = particleWeatherRect();
     var left = rect.left, right = rect.right, top = rect.top;
     var width = Math.max(0, right - left), height = Math.max(0, rect.bottom - top);
-    var wind = surfaceWind.current * 110 + 42 * Math.sin(rain.time * 0.43) + 22 * Math.sin(rain.time * 1.17);
+    var wind = p4WindSpeed() * .72;
     var density = (gpu ? 760 : 280) / (1100 * 645);
     var target = sky ? Math.min(RAIN_DROP_CAP * 0.72, density * width * height) * Math.max(rainIntensity, rain.field.strength) : 0;
     var room = rainRoom(limit);
@@ -40440,8 +41134,13 @@
       var p = rain.drops[i];
       p.age += dt;
       var air = p.y < surf;
-      var localWind = air ? wind + 22 * Math.sin(p.x * 0.006 + rain.time * 0.8) : 0;
+      if (air) p4AirAt(p.x,p.y);
+      var localWind = air ? p4AirX * .72 : 0;
       p.vx += (localWind - p.vx) * Math.min(1, dt * (air ? 1.8 : 4));
+      if(p4Fan.power){
+        var impulse=p4FanForce(p.x,p.y)*dt*4400;
+        p.vx+=p4Fan.dx*impulse;p.vy+=p4Fan.dy*impulse;
+      }
       p.vy += (480 + p.size * 330 - p.vy) * Math.min(1, dt * 3);
       var steps = Math.max(1, Math.ceil(Math.max(Math.abs(p.vx), p.vy) * dt / 3));
       var dx = p.vx * dt / steps, dy = p.vy * dt / steps, remove = false;
@@ -40868,7 +41567,7 @@
   function rainFrontDuration(phase, kind) {
     // Seconds of active outdoor play. Snowstorms leave a long, dry cloud
     // cover for play. Rain clears sooner.
-    var ranges = [[120, 210], [35, 65], kind === 'snow' ? [90, 150] : [75, 120], kind === 'snow' ? [180, 300] : [30, 60]];
+    var ranges = [[62, 126], [35, 65], kind === 'snow' ? [90, 150] : [75, 120], kind === 'snow' ? [64, 105] : [30, 60]];
     var range = ranges[phase];
     return range[0] + Math.random() * (range[1] - range[0]);
   }
@@ -40898,20 +41597,30 @@
     return Math.max(0, Math.min(limit - (total - rain.lakeCount), RAIN_STORAGE_CAP - total));
   }
 
+  // Cross sections run from bank to bank. Keep each contiguous at every
+  // height so that one waterline can settle across the whole catchment.
+  function rainBasinSites() {
+    return [
+      { left: Math.floor(COLS * 0.13), beds: [1, 2, 2, 3, 2, 1], line: 14 },
+      { left: DECK_CENTER_COL - 27, beds: [1, 1, 1, 1, 2, 3, 3, 2, 2, 1, 1], line: 24 },
+      { left: DECK_CENTER_COL + 27, beds: [1, 1, 2, 3, 3, 2, 2, 1, 1], line: 21 }
+    ];
+  }
+
   function rainGenerateLakes() {
-    // Three small basins, with one on either side of the town. The east basin
-    // clears the bathhouse approach. Ordinary worlds keep their pond styles.
-    var sites = [Math.floor(COLS * 0.13), DECK_LEFT_COL - 28, DECK_CENTER_COL + 27];
+    var sites = rainBasinSites();
     for (var i = 0; i < sites.length; i++) {
-      var left = sites[i], width = 6 + Math.floor(Math.random() * 3), right = left + width - 1, depth = 2;
+      var site = sites[i], beds = site.beds, left = site.left, right = left + beds.length - 1;
       if (left < 2 || right >= COLS - 2) continue;
-      for (var r = SKY_ROWS; r < SKY_ROWS + depth; r++) {
-        world[r][left - 1] = { type: 'stone', hp: ORES.stone.hp };
-        world[r][right + 1] = { type: 'stone', hp: ORES.stone.hp };
-        for (var c = left; c <= right; c++) world[r][c] = null;
+      // Stone follows the steps of the actual shoreline. Cutting away any
+      // part of this shell gives water a path into the dirt below.
+      for (var k = -1; k <= beds.length; k++) {
+        var depth = beds[k] || 0, wall = Math.max(depth, beds[k-1] || 0, beds[k+1] || 0);
+        for (var d = 0; d <= wall; d++)
+          world[SKY_ROWS+d][left+k] = d < depth ? null : STONE_PROTO;
       }
-      for (var c = left - 1; c <= right + 1; c++) world[SKY_ROWS + depth][c] = { type: 'stone', hp: ORES.stone.hp };
-      surfacePonds.push({ cL: left, cR: right, d: depth, rainFed: true, filled: false });
+      surfacePonds.push({ cL:left, cR:right, d:Math.max.apply(null, beds),
+        beds:beds, line:site.line, rainFed:true, filled:false });
     }
   }
 
@@ -40920,38 +41629,67 @@
     var col = Math.floor(x / TILE);
     for (var p = 0; p < surfacePonds.length; p++) {
       var lake = surfacePonds[p];
-      if (lake.rainFed && col >= lake.cL && col <= lake.cR && y < (SKY_ROWS + lake.d) * TILE) return lake;
+      if (!lake.rainFed || col < lake.cL || col > lake.cR) continue;
+      if (y < (SKY_ROWS + (lake.beds ? lake.beds[col-lake.cL] : lake.d)) * TILE) return lake;
     }
     return null;
   }
 
+  function rainLakeDepth(lake, c) {
+    if (c < lake.cL || c > lake.cR) return 0;
+    return lake.beds ? lake.beds[c-lake.cL] : lake.d;
+  }
+
   function rainLakeLined(lake) {
-    // A mined floor or wall stops the offscreen catchment approximation. Real
-    // water still falls through the opening when the lake is simulated.
-    for (var c = lake.cL - 1; c <= lake.cR + 1; c++) {
-      var floor = tileAt(SKY_ROWS + lake.d, c);
-      if (!floor || floor.type !== 'stone') return false;
-    }
-    for (var r = SKY_ROWS; r < SKY_ROWS + lake.d; r++) {
-      var left = tileAt(r, lake.cL - 1), right = tileAt(r, lake.cR + 1);
-      if (!left || !right || left.type !== 'stone' || right.type !== 'stone') return false;
+    // A mined floor or wall stops the offscreen approximation. The real
+    // particles still fall through the opening when this bank is on screen.
+    for (var c = lake.cL-1; c <= lake.cR+1; c++) {
+      var depth = rainLakeDepth(lake,c);
+      var end = Math.max(depth+1, rainLakeDepth(lake,c-1), rainLakeDepth(lake,c+1));
+      for (var d = depth; d < end; d++) {
+        var t = tileAt(SKY_ROWS+d,c);
+        if (!t || t.type !== 'stone') return false;
+      }
     }
     return true;
   }
 
-  function rainStoreInLake(lake, count) {
+  // Cache the resting lattice by horizontal span, deepest first. This also
+  // handles flat-bottomed lakes from existing saves. No virtual water level
+  // is retained: actual active + parked particles decide the next free slot.
+  function rainLakeRows(lake) {
+    if (lake.layers) return lake.layers;
     var step = LIQUID_CELL * LIQUID_PDELTA, inset = step * 0.85;
-    var left = lake.cL * TILE + inset, width = (lake.cR - lake.cL + 1) * TILE - inset * 2;
-    var columns = Math.floor(width / step), floor = (SKY_ROWS + lake.d) * TILE;
+    var rows = [], count = 0;
+    lake.startVolume = 0;
+    for (var d = lake.d; d >= 1; d--) {
+      var c0 = lake.cL, c1 = lake.cR;
+      while (c0 <= c1 && rainLakeDepth(lake,c0) < d) c0++;
+      while (c1 >= c0 && rainLakeDepth(lake,c1) < d) c1--;
+      var left = c0*TILE+inset, width = (c1-c0+1)*TILE-2*inset;
+      var columns = Math.floor(width/step);
+      if (columns <= 0) continue;
+      var low = d*TILE-inset, high = Math.max(4,(d-1)*TILE+step-inset);
+      for (var y = low; y >= high; y -= step) {
+        rows.push({ base:count, n:columns, x:left, dx:width/columns, y:SKY_ROWS*TILE+y });
+        count += columns;
+        if (y >= lake.line) lake.startVolume = count;
+      }
+    }
+    lake.capacity = count;
+    return lake.layers = rows;
+  }
+
+  function rainStoreInLake(lake, count) {
+    var rows = rainLakeRows(lake);
     var occupied = (lake.rainCount || 0) + (lake.otherCount || 0);
-    // Leave a little freeboard. Incoming visible drops can still overflow.
-    var capacity = columns * Math.floor((lake.d * TILE - 4) / step);
     var room = RAIN_STORAGE_CAP - rain.waterCount - rain.parked.length / 2 - rain.drops.length;
-    count = Math.max(0, Math.min(count, capacity - occupied, room));
-    for (var n = 0; n < count; n++) {
-      var index = occupied + n;
-      rain.parked.push(left + (index % columns + 0.5) * width / columns,
-        floor - inset - Math.floor(index / columns) * step);
+    count = Math.max(0, Math.min(count, lake.capacity - occupied, room));
+    var limit = occupied + count;
+    for (var r = 0; r < rows.length && occupied < limit; r++) {
+      var row = rows[r], end = Math.min(limit, row.base + row.n);
+      for (; occupied < end; occupied++)
+        rain.parked.push(row.x + (occupied - row.base + 0.5) * row.dx, row.y);
     }
     lake.rainCount = (lake.rainCount || 0) + count;
     rain.lakeCount += count;
@@ -40964,7 +41702,8 @@
       var lake = surfacePonds[i];
       if (!lake.rainFed) continue;
       lake.rainCount = lake.otherCount = lake.rainCredit = 0;
-      rainStoreInLake(lake, Math.floor(surfacePondNeed(lake) * 0.16));
+      rainLakeRows(lake);
+      rainStoreInLake(lake, lake.startVolume);
     }
   }
 
@@ -41102,15 +41841,16 @@
   var snowAirNozzleOps = new Float64Array(0);
   function updateSnowAir(dt) {
     var a = snowAir;
-    a.wind = surfaceWind.current * 35; a.clock = snow.time + dt;
+    a.wind = p4WindSpeed(); a.clock = surfaceWind.age;
+    a.surfaceY = SKY_ROWS * TILE; a.travel = surfaceWind.distance;
     a.rigX = player.x + PLAYER_W * 0.5; a.rigY = player.y + PLAYER_H;
     if (!worldSnowEnabled || bathMode) { if (a.active) snowAirReset(); return; }
     var firing = player.thrusting && rocketIntensity > 0.02 && !gameOver && !gameWon;
-    if (firing) a.life = 3; else a.life = Math.max(0, a.life - dt);
+    if (firing||p4Fan.power) a.life = 3; else a.life = Math.max(0, a.life - dt);
     if (a.life <= 0) { if (a.active) snowAirReset(); return; }
     var start = performance.now(), w = a.w, h = a.h, cell = a.cell;
     var ox = Math.floor((player.x + PLAYER_W * 0.5 - w * cell * 0.5) / cell) * cell;
-    var oy = Math.floor((player.y - 112) / cell) * cell;
+    var oy = Math.floor((player.y - 228) / cell) * cell;
     if (!a.active) { a.x = ox; a.y = oy; a.u.fill(0); a.v.fill(0); }
     else snowAirShift(ox, oy);
     a.active = true; a.time += dt;
@@ -41134,19 +41874,25 @@
     var steps = Math.max(1, Math.ceil(Math.min(dt, 0.05) / (1 / 90))), step = Math.min(dt, 0.05) / steps;
     // Geometry, terrain rays and inlet coefficients are constant during this
     // update. Cache Number-precision operands, retaining nozzle/cell order.
+    var airLine=p4Fan.power && p4Fan.reach>14;
+    if(airLine){
+      nozzles=nozzles.slice();
+      nozzles.push({x:p4Fan.x+14*p4Fan.dx,y:p4Fan.y+14*p4Fan.dy,line:true});
+    }
     var nozzleCapacity = nozzles.length * w * h * 4;
     if (snowAirNozzleOps.length < nozzleCapacity) snowAirNozzleOps = new Float64Array(nozzleCapacity);
     var nozzleOps = snowAirNozzleOps, nozzleOpCount = 0;
     for (var n = 0; n < nozzles.length; n++) {
         var nz = nozzles[n];
+        if(nz.line)dir={x:p4Fan.dx,y:p4Fan.dy};
         // A spreading, fading downwash reaches powder far below the visible
         // flame. Each sample still needs an unobstructed path from its nozzle.
-        var reach = 600, endX = nz.x + dir.x * reach, endY = nz.y + dir.y * reach;
+        var reach = nz.line?246:600, endX = nz.x + dir.x * reach, endY = nz.y + dir.y * reach;
         var spread = 14 + reach * 0.15;
         var c0 = Math.max(1, Math.floor((Math.min(nz.x, endX) - ox - spread) / cell));
         var c1 = Math.min(w - 2, Math.ceil((Math.max(nz.x, endX) - ox + spread) / cell));
-        var r0 = Math.max(1, Math.floor((nz.y - oy - spread) / cell));
-        var r1 = Math.min(h - 2, Math.ceil((endY - oy + spread) / cell));
+        var r0 = Math.max(1, Math.floor((Math.min(nz.y,endY) - oy - spread) / cell));
+        var r1 = Math.min(h - 2, Math.ceil((Math.max(nz.y,endY) - oy + spread) / cell));
         for (var nr = r0; nr <= r1; nr++) for (var nc = c0; nc <= c1; nc++) {
           var ni = nr * w + nc;
           if (a.solid[ni]) continue;
@@ -41156,8 +41902,8 @@
           if (along < 0 || along > reach || Math.abs(across) > width * 2 || !liquidLineClear(nz.x, nz.y, nz.x + dx, nz.y + dy)) continue;
           var fade = Math.max(0, Math.min(1, (reach - along) / 140));
           var inlet = Math.exp(-across * across / (width * width)) * fade * fade;
-          var force = (1 - Math.exp(-32 * step * inlet)) * rocketIntensity;
-          var speed = 1100 / (1 + along * 0.006);
+          var force = (1 - Math.exp(-32 * step * inlet)) * (nz.line?p4Fan.power:rocketIntensity);
+          var speed = (nz.line?840:1100) / (1 + along * 0.006);
           nozzleOps[nozzleOpCount++] = ni;
           nozzleOps[nozzleOpCount++] = force;
           nozzleOps[nozzleOpCount++] = dir.x * speed;
@@ -41214,7 +41960,7 @@
       // undisturbed snow instead of exposing the simulation's rectangle.
       var dx = ox + (bx + 0.5) * cell - player.x - PLAYER_W * 0.5;
       var dy = oy + (by + 0.5) * cell - player.y - PLAYER_H;
-      var rx = dx / 348, ry = dy / (dy < 0 ? 120 : 576);
+      var rx = dx / 348, ry = dy / (dy < 0 ? 235 : 530);
       var radius = Math.sqrt(Math.sqrt(rx * rx * rx * rx + ry * ry * ry * ry));
       var fade = Math.max(0, Math.min(1, (1 - radius) / 0.3));
       fade = fade * fade * (3 - 2 * fade);
@@ -41323,28 +42069,39 @@
     return parked ? snowStore(p.x, p.y, p.vx, p.vy) : snowParticle(p.x, p.y, p.vx, p.vy);
   }
   function snowSeedWorld() {
-    if (!worldSnowEnabled || rain.climate.kind !== 'snow') return;
-    // A thin dusting, laid at the new material's rest spacing. These are
-    // ordinary solver particles, including the initially parked ones.
-    var spacing = LIQUID_CELL / Math.sqrt(LIQUID_SNOW_DENSITY), base = SKY_ROWS * TILE;
-    for (var x = 3; x < COLS * TILE - 3; x += spacing) {
-      var tile = tileAt(SKY_ROWS, Math.floor(x / TILE));
-      if (!tile || tile.type === 'foundation' || !liquidWorldSolidAt(x, base + 1)) continue;
-      var layers = 2 + (wHash(Math.floor(x / 16), 0, 731) > 0.45 ? 1 : 0);
-      for (var row = 0; row < layers; row++) {
-        if (snowStore(x + (row % 2) * spacing * 0.5, base - 1.2 - (row + wHash(Math.floor(x / spacing), row, 733) * 0.35) * spacing, 0, 0)) {
-          snow.mass++; snow.emitted++;
+    if (!worldSnowEnabled) return;
+    // Rest-spaced, overlapping windrows. The road through town has been
+    // cleared, with the deepest deposits against its two shoulders.
+    var spacing=LIQUID_CELL/Math.sqrt(LIQUID_SNOW_DENSITY), base=SKY_ROWS*TILE;
+    var season=Math.floor(Math.random()*9999), home=(DECK_CENTER_COL+.5)*TILE;
+    function drift(x,period,seed) {
+      var i=Math.floor(x/period), f=x/period-i;
+      f=f*f*(3-2*f);
+      return wHash(i,season,seed)*(1-f)+wHash(i+1,season,seed)*f;
+    }
+    for (var x=3; x<COLS*TILE-3 && snow.mass<23500; x+=spacing) {
+      var tile=tileAt(SKY_ROWS,Math.floor(x/TILE));
+      if(!tile || tile.type==='foundation'||!liquidWorldSolidAt(x,base+1))continue;
+      var away=Math.abs(x-home)/TILE, scale=away<48?1:.36;
+      var lip=Math.min(Math.abs(x-DECK_LEFT_COL*TILE),Math.abs(x-(DECK_RIGHT_COL+1)*TILE));
+      var bank=drift(x,173,730)*9+drift(x,50,731)*5+drift(x,15,732)*2-3.6;
+      var layers=Math.max(0,Math.floor(scale*bank+10*Math.exp(-lip*lip/2000)));
+      for(var row=0;row<layers;row++){
+        var grit=wHash(Math.floor(x/spacing),row,733);
+        if(snowStore(x+((row&1)*.5+grit*.13)*spacing,base-.8-(row+grit*.14)*spacing,0,0)){
+          snow.mass++;snow.emitted++;
         }
       }
     }
   }
   function snowTemperature() {
-    var day = scatDayWeight(computeSunElevation(timeOfDay));
-    var opening = Math.max(0, Math.min(1, (0.55 - weather.cov) / 0.35));
-    // Dry overcast after a storm stays cold. Thaw follows the actual cloud
-    // opening, not the end of precipitation or a timer attached to the rig.
-    if (weather.pcp > 0.015 || snow.field.strength > 0.015) return -4;
-    return -4 + opening * (6 + day * 3);
+    var day=scatDayWeight(computeSunElevation(timeOfDay));
+    var opening=Math.max(0,Math.min(1,(.56-weather.cov)/.41));
+    var wet=weather.pcp;
+    if(wet>.02)return weatherPrecipType()==='snow' ? -4 : 1+wet*4;
+    // Clear cold nights preserve banks. Sunlight and warm rain both
+    // convert grains to runoff, even while a few stragglers are falling.
+    return -3.2+opening*(.65+day*6.8);
   }
   var snowSkyExposure = new Map();
   function snowOpenSky(x, y) {
@@ -41741,7 +42498,11 @@
   function snowSpawn(x, y, size, phase) {
     if (snow.mass >= SNOW_MASS_CAP || snow.grains.length >= SNOW_FLAKE_CAP || liquidWorldSolidAt(x, y)) return null;
     if (size === undefined) size = Math.random();
-    var p = { x: x, y: y, vx: surfaceWind.current * 35, vy: 32 + size * 42,
+    // The source lattice only supplies an offscreen flux. Each crystal has
+    // its own continuously distributed mass and relaxation time.
+    size=Math.max(.03,Math.min(1,size*.32+Math.random()*.68));
+    p4AirAt(x,y);
+    var p = { x: x, y: y, vx: p4AirX, vy: p4AirY + 22 + size * 56,
       size: size, phase: phase === undefined ? Math.random() * Math.PI * 2 : phase };
     snow.grains.push(p); snow.mass++; snow.emitted++; return p;
   }
@@ -41781,7 +42542,7 @@
     var left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
     var width = Math.max(0, right - left), height = Math.max(0, bottom - top);
     particleWeatherField(snow.field, rect, snow.grains, SNOW_RATE / (1100 * 53), SNOW_FLAKE_CAP,
-      intensity, surfaceWind.current * 35, [32, 53, 74], dt, snowSpawn, snowRetire);
+      intensity, p4WindSpeed(), [38, 50, 62], dt, snowSpawn, snowRetire);
     rainCatchLakes(dt, sky, left, right, snow.field.strength, SNOW_RATE);
     // Resolve the lowest falling grains first. Each landing immediately
     // becomes a contact for the grains above it; arbitrary storage order
@@ -41791,17 +42552,15 @@
     // once, instead of reevaluating its suspension/scale for every tiny step.
     var minerHull = player && !gameWon ? rigContactHull() : null;
     for (var i = snow.grains.length - 1; i >= 0; i--) {
-      var p = snow.grains[i], wind = surfaceWind.current * 35 + 12 * Math.sin(snow.time * 0.43 + p.y * 0.006);
-      if (p.y > surf) wind *= 0.18;
+      var p = snow.grains[i];
+      p4AirAt(p.x,p.y);
       var air = snowAirAt(p.x, p.y);
-      // Solve dv/dt = gravity + drag * (airVelocity - velocity). Different
-      // grain sizes have different mass/area ratios and terminal speeds.
-      // No prescribed arc, random launch impulse or minimum falling speed:
-      // momentum crosses the apex continuously, even in a fading updraft.
-      var fall = 32 + p.size * 42, drag = GRAVITY / fall;
-      var keep = Math.exp(-drag * dt);
-      p.vx = wind + air[0] + (p.vx - wind - air[0]) * keep;
-      p.vy = air[1] + fall + (p.vy - air[1] - fall) * keep;
+      // Light grains curl with the air. Bigger ones carry more momentum
+      // through the turn. Neither has a prescribed path or speed floor.
+      var fall=22+p.size*56, drag=1/(.072+.185*p.size*p.size);
+      var force=1-Math.exp(-drag*dt);
+      p.vx+=(p4AirX+air[0]-p.vx)*force;
+      p.vy+=(p4AirY+air[1]-air[2]+fall-p.vy)*force;
       var steps = Math.max(1, Math.ceil(Math.max(Math.abs(p.vx), Math.abs(p.vy)) * dt / 2));
       var remove = false;
       for (var step = 0; step < steps; step++) {
@@ -41905,7 +42664,8 @@
     for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) { active++; if (Math.abs(liquidVX[i]) + Math.abs(liquidVY[i]) > 30) moving++; }
     return { enabled: worldSnowEnabled, model: 'shared-particles', active: active, parked: snow.parked.length / 4,
       mass: active + snow.parked.length / 4 + snow.grains.length + snow.airCount, airborne: snow.grains.length, parkedAirborne: snow.airCount, moving: moving,
-      airflow: { active: snowAir.active, ms: snowAir.ms, peak: snowAir.peak },
+      airflow: { active: snowAir.active, ms: snowAir.ms, peak: snowAir.peak, fan:p4Fan.power,
+        wind:p4WindSpeed(), override:surfaceWind.pulse, cover:p4SnowCover() },
       emitted: snow.emitted, recycled: snow.recycled, melted: snow.melted, collected: snow.collected, temperature: snow.temperature };
   } };
   /* ---- Snow optics: one grain from sky to ground ---- */
@@ -44623,6 +45383,10 @@
     }
 
     function stringLights(x0, y0, x1, y1, drop, night, distance) {
+      // A gust lifts the middle of the span. Each little socket swings
+      // below its own anchor, with a slight lag along the line.
+      var breeze = surfaceWind.current || 0, flutter = surfaceWind.flutter || 0;
+      drop += Math.abs(breeze) * (2 * Math.sin(flutter * 0.56 + x0) - 3);
       var count = Math.max(2, Math.round((x1 - x0) / distance));
       ctx.strokeStyle = 'rgba(24,26,35,.9)';
       ctx.lineWidth = 1.25;
@@ -44634,8 +45398,9 @@
         var t = i / count,
           x = x0 + t * (x1 - x0),
           y = y0 + t * (y1 - y0) + drop * 4 * t * (1 - t);
-        ctx.fillStyle = '#312b29';
-        ctx.fillRect(x - 1, y - 0.2, 2, 3);
+        var dx = breeze * (2.4 + Math.sin(flutter * 1.2 - i * 0.62));
+        stroke(ctx, '#312b29', 2, [x, y, x + dx, y + 3]);
+        x += dx;
         dot(ctx, '#553424', x, y + 3.3, 2.1);
         dot(ctx, night > 0.46 ? '#ffda7e' : '#ffc266', x, y + 3.4, 1.52);
         halo(x, y + 3.4, 17, night * 0.88);
@@ -44646,19 +45411,14 @@
         tower = sluiceAnchorX();
       var pad = pumpPadRect();
       if (right < home - 525 || left > home + 910) return;
+      creekVillage.street(home, pad.x, sy);
       // Arching runs of copper wire hung from the eaves. Lamps have their own
       // tiny pools of light so their silhouettes remain readable during dusk.
-      stringLights(tower + 37, sy - 175, home - 33, sy - 95, 15, night, 32);
+      stringLights(tower + 37, sy - 175, home - 33, sy - 92, 15, night, 32);
       stringLights(home + 30, sy - 91, home + 150, sy - 72, 17, night, 25);
-      stringLights(home + 150, sy - 72, pad.x - 38, sy - 61, 18, night, 26);
+      stringLights(home + 150, sy - 72, pad.x - 38, sy - 63, 18, night, 26);
       if (typeof banyaX !== 'undefined' && ENABLE_BATH && banyaX > pad.x && banyaX < pad.x + 390)
         stringLights(pad.x + 100, sy - 61, banyaX + 2, sy - 119, 30, night, 28);
-      // A backing board under the canopy gives contrast to the tiny service
-      // lettering when early light fills the valley behind the pump.
-      ctx.fillStyle = '#392f2d';
-      ctx.fillRect(pad.x - 1, sy - 53, pad.w + 2, 12);
-      ctx.fillStyle = '#86583e';
-      ctx.fillRect(pad.x - 1, sy - 42, pad.w + 2, 1);
       // Weathered trestles and a runoff pipe on the rear plane.
       var x = tower + 108;
       stroke(ctx, '#261e1b', 5, [x, sy - 16, x + 71, sy - 59, x + 71, sy - 10, x, sy - 77]);
@@ -44997,7 +45757,7 @@
       if (!wheel) wheel = sheet(96, 96, 3, paintWheel);
       ctx.save();
       ctx.translate(x, sy);
-      // Flume braces and the feed pipe run down the cylinder.
+      // The flume feed pipe runs between the headhouse windows.
       stroke(ctx, '#2a2425', 8, [-12, -158, -12, -119, 6, -110, 43, -110]);
       stroke(ctx, '#8a4d30', 5.5, [-12, -158, -12, -119, 6, -110, 43, -110]);
       stroke(ctx, '#ecae62', 1.5, [-14, -157, -14, -118, 6, -108, 43, -108]);
@@ -45007,7 +45767,9 @@
         ctx.fillStyle = '#bd7643';
         ctx.fillRect(-16, -148 + 22 * v, 8, 2);
       }
-      // Oil-stained ribs and valves along the upright.
+      // Access ladder between the upper window and the headrace.
+      ctx.save();
+      ctx.translate(11, 0);
       for (var rib = 0; rib < 9; rib++) {
         var ry = -151 + rib * 14;
         stroke(ctx, '#29212a', 1.7, [9, ry, 19, ry]);
@@ -45017,6 +45779,7 @@
       stroke(ctx, '#ab8262', 1.6, [7, -152, 7, -54]);
       stroke(ctx, '#242037', 3, [20, -151, 20, -38]);
       stroke(ctx, '#b48766', 1.6, [20, -151, 20, -38]);
+      ctx.restore();
       dot(ctx, '#211d26', -10, -79, 7.6);
       dot(ctx, '#c7894b', -10, -79, 6.4);
       dot(ctx, '#443030', -10, -79, 5.4);
@@ -45034,7 +45797,7 @@
       ctx.fillStyle = '#f4bc6f';
       ctx.fillRect(54, -98, 10, 1);
       // The sluice tail empties into a gated tank. The outlet is directly
-      // over Lantern Spring. Its windows show the six actual discoveries.
+      // above the starting shaft. Its windows show the six actual discoveries.
       stroke(ctx,'#17181c',10,[244,-35,244,-62,267,-62,267,-47]);
       stroke(ctx,'#b16a39',7,[244,-35,244,-62,267,-62,267,-47]);
       stroke(ctx,'#ffce89',1.4,[242,-36,242,-64,269,-64,269,-50]);
@@ -45230,15 +45993,830 @@
   function drawValleyFront(l, r, y) {
     hollowCreekArt.front(l, r, y);
   }
+  // Hollow Creek • the buildings share a timber frame, ironwork and standing
+  // seam copper roofs. All coordinates are local to the foot of a building.
+  // Cache the detailed joinery once. Only light, weather, cloth, vapor and
+  // the working parts of the machines need to be drawn on subsequent frames.
+  var creekVillage = (function () {
+    var ink = '#201f29',
+      beam = '#482932',
+      copper = '#c0764f',
+      gold = '#e8af63';
+    var spruce = '#1a3841',
+      roof = '#2e6165',
+      edge = '#77aaa2',
+      pearl = '#fff0b6';
+    var cache = {},
+      c,
+      scene,
+      amber,
+      vapor;
+    function clamp(a) {
+      return Math.max(0, Math.min(1, a));
+    }
+    function box(color, x, y, w, h) {
+      c.fillStyle = color;
+      c.fillRect(x, y, w, h);
+    }
+    function path(points) {
+      c.beginPath();
+      c.moveTo(points[0], points[1]);
+      for (var i = 2; i < points.length; i += 2) c.lineTo(points[i], points[i + 1]);
+    }
+    function shape(color, points) {
+      path(points);
+      c.closePath();
+      c.fillStyle = color;
+      c.fill();
+    }
+    function line(color, size, points) {
+      path(points);
+      c.strokeStyle = color;
+      c.lineWidth = size;
+      c.stroke();
+    }
+    function disc(color, x, y, radius) {
+      c.beginPath();
+      c.arc(x, y, radius, 0, Math.PI * 2);
+      c.fillStyle = color;
+      c.fill();
+    }
+    function span(x, y, w, h) {
+      box(ink, x - 1, y - 1, w + 2, h + 2);
+      box(beam, x, y, w, h);
+      box('#794038', x, y, w, h - 2);
+      box('#da8750', x, y, w, 1);
+      for (var i = x + 4; i < x + w - 2; i += 19) box(gold, i, y + 2, 1, 1);
+    }
+    function post(x, y, bottom) {
+      box(ink, x - 3.5, y, 7, bottom - y);
+      box(beam, x - 2.5, y, 5, bottom - y);
+      box('#914938', x - 2.5, y, 3, bottom - y);
+      box(copper, x - 2.5, y, 1, bottom - y);
+      for (var i = y + 5; i < bottom; i += 38) {
+        box(ink, x - 3.5, i, 7, 4);
+        box('#53616a', x - 3.5, i, 6, 1);
+        box(gold, x - 1, i + 1, 1, 1);
+      }
+    }
+    function timber(x, y, w, h) {
+      box(beam, x, y, w, h);
+      for (var i = 0; i < h; i += 6) {
+        var shade = ['#904638', '#a6553f', '#9e523c', '#ae5d3f', '#9c4937'][(i / 6) % 5];
+        box(shade, x, y + i, w, Math.min(h - i, 5.5));
+        box('#c8764c', x, y + i, w, 0.65);
+        for (var j = 0; j < w - 14; j += 24) {
+          var knot = x + j + ((i * 5 + j) % 11);
+          box('#69352f88', knot, y + i + 3, 5 + (j % 7), 0.7);
+          box('#d98d5766', knot + 4, y + i + 4, 2 + (i % 5), 0.7);
+        }
+      }
+      box('#2b1e2b66', x, y, w, 8);
+      post(x + 2, y, y + h);
+      post(x + w - 2, y, y + h);
+    }
+    function stone(x, w, h) {
+      box(ink, x, -h, w, h);
+      for (var i = 0; i < h - 2; i += 5) {
+        for (var j = -i % 11; j < w - 1; j += 14) {
+          var start = Math.max(j, 1),
+            width = Math.min(j + 13, w - 1) - start;
+          if (width < 1) continue;
+          box((j + i) % 3 ? '#49454a' : '#5e5251', x + start, i + 1 - h, width, 4.5);
+          box('#918073', x + start, i + 1 - h, width, 0.9);
+        }
+      }
+      span(x - 1, -h - 3, w + 2, 3);
+    }
+    function brace(x, y, dx, dy) {
+      var points = [x, y, x + dx, y + dy];
+      line(ink, 6, points);
+      line('#734337', 4, points);
+      line(copper, 1, [x, y - 1, x + dx, y + dy - 1]);
+    }
+    // The outer roof lines double as ledges where snow settles.
+    function eave(x, y, w, h, gapLeft, gapRight, maxDepth) {
+      span(x + 2, y - 1, w - 4, 5);
+      for (var i = 5; i < w; i += 10) box('#37232b', x + i, y + 3, 4, 4);
+      shape(ink, [x - 2, y + 1, x + 9, y - h - 2, x + w - 9, y - h - 2, x + w + 2, y + 1]);
+      shape(roof, [x, y, x + 10, y - h, x + w - 10, y - h, x + w, y]);
+      for (var j = 0; j < w; j += 12) {
+        var start = x + 10 + (j / w) * (w - 20);
+        line(spruce, 2, [start, y - h, x + j, y]);
+        line(edge, 0.7, [start - 1, y - h, x + j - 1, y]);
+      }
+      box(edge, x, y - 2, w, 1.5);
+      box('#568887', x + 10, y - h, w - 20, 1.2);
+      // Leave the dormer face exposed in front of the main roof.
+      var top = y - h - 1;
+      if (gapLeft == null) scene.ledges.push([x + 10, top, x + w - 10, top, maxDepth]);
+      else {
+        scene.ledges.push([x + 10, top, gapLeft, top]);
+        scene.ledges.push([gapRight, top, x + w - 10, top]);
+      }
+    }
+    function gable(x, y, w, h) {
+      var l = x - w / 2,
+        r = x + w / 2,
+        peak = y - h;
+      c.save();
+      path([l, y, x, peak, r, y]);
+      c.closePath();
+      c.clip();
+      timber(l, peak, w, h);
+      post(x, peak, y);
+      brace(l + 6, y - 2, w * 0.45, -h * 0.62);
+      brace(r - 6, y - 2, -w * 0.45, -h * 0.62);
+      c.restore();
+      span(l, y - 2, w, 5);
+      line('#301e2bc4', 11, [l, y + 1, x, peak + 1, r, y + 1]);
+      line(ink, 10, [l - 4, y + 1, x, peak - 4, r + 4, y + 1]);
+      line(roof, 7, [l - 4, y + 1, x, peak - 4, r + 4, y + 1]);
+      line(edge, 1.8, [l - 5, y - 2, x, peak - 7, r + 5, y - 2]);
+      line('#c58354', 1.5, [l - 1, y + 3, x, peak + 1, r + 1, y + 3]);
+      scene.ledges.push([l - 5, y - 3, x, peak - 8], [x, peak - 8, r + 5, y - 3]);
+    }
+    function placard(x, y, w, text, size) {
+      var h = size + 9;
+      scene.sign = [x - w / 2, y, w, h];
+      box(ink, x - w / 2 - 2, y - 2, w + 4, h + 5);
+      box('#c7834b', x - w / 2, y, w, h);
+      box('#28202a', x - w / 2 + 1, y + 1, w - 2, h - 2);
+      box(spruce, x - w / 2 + 2, y + 2, w - 4, h - 4);
+      for (var sign = -1; sign <= 1; sign += 2) {
+        var a = x + sign * (w / 2 - 6),
+          b = y + h / 2;
+        shape(gold, [a, b - 3, a + 2, b, a, b + 3, a - 2, b]);
+      }
+      c.font = 'bold ' + size + 'px "Commit Mono", monospace';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillStyle = pearl;
+      c.fillText(text, x, y + h / 2 + 0.4, w - 20);
+    }
+    function lantern(x, y) {
+      line(ink, 1.5, [x, y - 8, x, y + 6]);
+      box(ink, x - 4, y - 4, 8, 10);
+      box('#b45836', x - 3, y - 3, 6, 8);
+      box('#ffb256', x - 2, y - 2, 4, 6);
+      shape(ink, [x - 5, y - 3, x - 2, y - 6, x + 2, y - 6, x + 5, y - 3]);
+      box(gold, x - 3, y - 5, 5, 1);
+      box(ink, x - 2, y + 6, 4, 2);
+      scene.lamps.push([x, y]);
+    }
+    function panes(x, y, w, h, lit) {
+      var light = c.createLinearGradient(0, y, 0, y + h);
+      light.addColorStop(0, lit ? '#fff6b3' : '#336070');
+      light.addColorStop(1, lit ? '#ff9a39' : '#1e303e');
+      c.beginPath();
+      c.arc(x, y + w / 2, w / 2, Math.PI, 2 * Math.PI);
+      c.lineTo(x + w / 2, y + h);
+      c.lineTo(x - w / 2, y + h);
+      c.fillStyle = light;
+      c.fill();
+      if (!lit) {
+        line('#bbe1db55', 1.5, [x - w * 0.33, y + w * 0.62, x + w * 0.08, y + w * 0.12]);
+        box('#cc783d', x - w * 0.35, y + h - 4, w * 0.2, 3);
+      }
+      box(beam, x - 0.85, y, 1.7, h);
+      box(beam, x - w / 2, y + w / 2, w, 1.7);
+      if (h - w / 2 > 10) box(beam, x - w / 2, y + h * 0.68, w, 1.5);
+    }
+    function windowFrame(x, y, w, h) {
+      for (var i = 3; i > 0; i--) {
+        var color = [null, beam, '#f1b870', ink][i];
+        disc(color, x, y + w / 2, w / 2 + i);
+        box(color, x - w / 2 - i, y + w / 2, w + i * 2, h - w / 2);
+      }
+      span(x - w / 2 - 4, y + h, w + 8, 3);
+      panes(x, y, w, h, false);
+      // Bake lit glass once as well. A small separate sprite per opening
+      // keeps the mullions aligned while allowing staggered lights.
+      var front = c,
+        glass = document.createElement('canvas');
+      glass.width = w * 2;
+      glass.height = h * 2;
+      c = glass.getContext('2d');
+      c.scale(2, 2);
+      panes(w / 2, 0, w, h, true);
+      c = front;
+      scene.windows.push([x, y, w, h, glass]);
+    }
+    function barrel(x, y, w, h) {
+      box(ink, x - w / 2 - 1, y - 1, w + 2, h + 2);
+      var round = c.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
+      round.addColorStop(0, beam);
+      round.addColorStop(0.15, '#b86840');
+      round.addColorStop(0.3, '#d3874d');
+      round.addColorStop(0.54, '#ac5639');
+      round.addColorStop(0.9, beam);
+      round.addColorStop(1, '#874438');
+      box(round, x - w / 2, y, w, h);
+      for (var a = -1.4; a < 1.5; a += 0.28) {
+        var stave = x + (Math.sin(a) * w) / 2;
+        box('#31172899', stave, y, 1, h);
+        box('#f8cc7b55', stave + 1, y, 0.6, h);
+      }
+      var hoop = h > 30 ? 5 : 2;
+      for (var j = 0; j < 2; j++) {
+        var top = j ? y + h - hoop - 3 : y + 3;
+        box(ink, x - w / 2 - 1, top - 1, w + 2, hoop + 2);
+        box(spruce, x - w / 2 - 1, top, w + 2, hoop);
+        box('#769796', x - w / 2 - 1, top, w + 2, 1);
+        box(edge, x - w / 2 + 3, top, w / 4, hoop - 0.5);
+        if (hoop > 2) for (var k = -19; k <= 19; k += 9) disc(gold, x + k, top + 2, 1);
+      }
+    }
+    function stack(x, y, h) {
+      box(ink, x - 7, y, 14, h);
+      box('#66463f', x - 5, y, 10, h);
+      for (var i = 0; i < h; i += 5) {
+        box('#976045', x - 5, y + i, 6, 4);
+        box(beam, x + (i % 2 ? -2 : 2), y + i, 1, 4);
+      }
+      span(x - 9, y, 18, 5);
+      box(edge, x - 9, y, 18, 1.5);
+    }
+    function pole(x, y) {
+      box(ink, x - 1.5, y - 27, 3, 34);
+      box(copper, x - 1, y - 27, 1, 30);
+      disc(ink, x, y - 27, 3.5);
+      disc(gold, x, y - 27, 2.4);
+      scene.flag = [x, y - 23];
+    }
+    function lodge() {
+      // Tall chimney sits behind the main pitch. The steam crest on the
+      // front gable can still be seen when the drying rail fills with snow.
+      stack(57, -217, 69);
+      stack(78, -201, 56);
+      timber(-95, -155, 190, 150);
+      stone(-99, 198, 11);
+      eave(-107, -155, 214, 28, -68, 10);
+      gable(-29, -155, 136, 54);
+      disc(ink, -29, -174, 19);
+      disc(gold, -29, -174, 17);
+      disc(spruce, -29, -174, 15.5);
+      c.lineWidth = 1.8;
+      c.strokeStyle = pearl;
+      c.beginPath();
+      c.ellipse(-29, -173, 10, 7, 0, 0.13, Math.PI - 0.13);
+      c.stroke();
+      for (var j = -1; j <= 1; j++) {
+        var x = -29 + j * 5;
+        c.beginPath();
+        c.moveTo(x, -173);
+        c.bezierCurveTo(x + 4, -177, x - 3, -179, x + 1, -184);
+        c.stroke();
+      }
+      post(9, -150, -12);
+      for (var i = 0; i < 6; i++) windowFrame(-76 + 30 * i, -144, 16, 21);
+      // A balcony with carved balusters and a rack of fresh towels.
+      span(-102, -107, 204, 6);
+      for (var a = -96; a <= 96; a += 8) {
+        box(beam, a - 2, -120, 4, 14);
+        box(copper, a - 1.5, -118, 2, 10);
+        box(gold, a - 1.5, -115, 3, 3);
+      }
+      span(-103, -122, 206, 3);
+      eave(-109, -95, 218, 10);
+      brace(-90, -55, 26, -34);
+      brace(90, -55, -26, -34);
+      for (var n = 0; n < 3; n++) windowFrame(-73 + n * 30, -61, 18, 35);
+      // The live curtain occupies [20,64] by [-80,0].
+      post(16, -89, 0);
+      post(68, -89, 0);
+      span(12, -87, 60, 6);
+      placard(-44, -90, 90, 'B A T H S', 12);
+      lantern(5, -76);
+      lantern(80, -76);
+      lantern(-102, -80);
+      lantern(102, -80);
+      barrel(86, -23, 18, 22);
+      post(-77, -12, 0);
+      post(-38, -12, 0);
+      span(-85, -14, 55, 4);
+      // Three neatly rolled towels on the slatted bench.
+      for (var r = 0; r < 3; r++) {
+        box(ink, -49, -18 - r * 3, 14, 4);
+        box(r === 1 ? '#8dd3cd' : '#efd7a3', -48, -18 - r * 3, 12, 3);
+      }
+    }
+    function outfitter() {
+      timber(-46, -76, 92, 69);
+      gable(0, -75, 107, 39);
+      pole(0, -122);
+      eave(-55, -43, 110, 7, null, null, 2.6);
+      stone(-49, 98, 8);
+      windowFrame(-29, -33, 16, 20);
+      windowFrame(29, -33, 16, 20);
+      disc(ink, 0, -88, 12);
+      disc(gold, 0, -88, 10);
+      disc(spruce, 0, -88, 8.8);
+      for (var d = -1; d <= 1; d += 2) {
+        line(copper, 2, [-5 * d, -83, 3 * d, -91]);
+        line(pearl, 2, [d, -94, 6 * d, -89]);
+      }
+      placard(0, -74, 86, 'OUTFITTER', 11);
+      barrel(-53, -17, 15, 16);
+      barrel(-66, -13, 12, 12);
+      lantern(-48, -32);
+      lantern(48, -32);
+    }
+    function fuel() {
+      brace(-69, -33, 24, -24);
+      brace(69, -33, -24, -24);
+      eave(-82, -60, 164, 11, -56, 56);
+      gable(0, -70, 109, 21);
+      placard(0, -76, 111, 'REFUEL · DEPOSIT', 9);
+      lantern(-73, -47);
+      lantern(73, -47);
+    }
+    function mill() {
+      timber(-46, -168, 79, 161);
+      stone(-50, 87, 9);
+      post(-45, -172, -5);
+      post(31, -172, -5);
+      span(-46, -109, 81, 6);
+      timber(10, -101, 96, 92);
+      stone(8, 100, 8);
+      eave(5, -99, 106, 10);
+      gable(-7, -178, 90, 36);
+      pole(-7, -222);
+      span(-55, -179, 106, 9);
+      placard(-7, -177, 70, 'SLUICE', 12);
+      brace(30, -126, 13, -17);
+      span(29, -142, 16, 4);
+      windowFrame(-29, -144, 12, 24);
+      windowFrame(5, -144, 12, 24);
+      // Brass ventilation grille above the feed hopper.
+      disc(ink, -7, -191, 8);
+      disc(gold, -7, -191, 6.5);
+      disc(roof, -7, -191, 5);
+      for (var k = -1; k <= 1; k++) box(ink, -10, -191.5 + k * 2.6, 6, 1.3);
+      lantern(-48, -156);
+      windowFrame(-27, -90, 14, 24);
+      // Raised delivery door and iron hinges under the water line.
+      box(ink, -43, -54, 32, 44);
+      for (var j = 0; j < 6; j++) box(j < 3 ? '#65382e' : '#7b4537', -41 + j * 4.8, -51, 4.25, 38);
+      for (var d = -1; d <= 1; d += 2) {
+        line(ink, 2.5, [-27 + d * 12, -46, -27 + d * 3, -19]);
+        disc(gold, -27 + d * 3, -34, 1.3);
+      }
+      span(-45, -55, 38, 4);
+      lantern(-46, -43);
+      barrel(-52, -16, 13, 15);
+      paintSluiceFlume(c);
+    }
+    function waterworks() {
+      stone(-104, 208, 9);
+      // Three cedar-stave vats, fed from above. Each has its own sight
+      // glass and outlet valve connected to the return line at the base.
+      for (var i = -1; i <= 1; i++) {
+        var x = i * 64;
+        post(x - 20, -56, -7);
+        post(x + 20, -56, -7);
+        box(ink, x - 8, -118, 16, 26);
+        box(copper, x - 6, -118, 12, 26);
+        barrel(x, -97, 53, 66);
+        box(ink, x - 27, -101, 54, 6);
+        box(roof, x - 26, -100, 52, 4);
+        box(edge, x - 25, -100, 50, 1);
+        box(ink, x + 8, -87, 12, 46);
+        box(gold, x + 9, -86, 10, 44);
+        box('#162432', x + 10, -85, 8, 42);
+        for (var j = 1; j <= 3; j++) box(pearl, x + 19, -85 + j * 10, 3, 1);
+        // Little enamel number medallion.
+        disc(ink, x - 8, -65, 11);
+        disc(gold, x - 8, -65, 9.5);
+        disc(spruce, x - 8, -65, 8.5);
+        for (var k = 0; k < i + 2; k++) box(pearl, x - 9 + 4 * k - 2 * (i + 1), -69, 2, 8);
+        box(ink, x - 5, -31, 10, 18);
+        box(copper, x - 3, -31, 6, 18);
+        disc(ink, x, -30, 8);
+        disc(spruce, x, -30, 6);
+      }
+      post(-99, -115, -8);
+      post(99, -115, -8);
+      span(-97, -107, 194, 5);
+      eave(-111, -113, 222, 14, -42, 42);
+      gable(0, -125, 84, 24);
+      placard(0, -128, 86, 'WATERWORKS', 10);
+      lantern(-97, -90);
+      lantern(97, -90);
+      pipe([-107, -62, -90, -62, -90, -17, 66, -17]);
+    }
+    function valves() {
+      for (var i = 0; i < 3; i++) {
+        var tank = bathSiloTank(i),
+          x = (i - 1) * 64;
+        var info = tank && bathSiloLiquid(tank.type) ? liquidCatalog[tank.type] : null;
+        var level = info ? clamp(tank.count / BATH_SILO_CAPACITY) : 0;
+        var rim = info && bathSilos.selected === tank.type ? '#ffe997' : '#8aaaaf';
+        if (level > 0) {
+          box(info.color, x + 10, -43 - level * 42, 8, level * 42);
+          box('#fff7e0ad', x + 10, -43 - level * 42, 8, 1.2);
+        }
+        box('#cbe6ff7a', x + 11, -84, 1.5, 41);
+        c.strokeStyle = rim;
+        c.lineWidth = 1.8;
+        c.beginPath();
+        c.arc(x, -30, 5.5, 0, Math.PI * 2);
+        c.stroke();
+        line(rim, 1.4, [x - 5, -30, x + 5, -30]);
+        disc(rim, x, -30, 1.8);
+      }
+    }
+    function pipe(points) {
+      line(ink, 9, points);
+      line('#814131', 6, points);
+      c.save();
+      c.translate(-0.5, -1.3);
+      line('#d48752', 3, points);
+      line('#f6be75', 0.9, points);
+      c.restore();
+    }
+    // A steel arch carries the hot water line over the lake. It can span
+    // different shore distances on earlier world seeds.
+    function aqueduct(width) {
+      var sections = Math.ceil(width / 41),
+        step = width / sections;
+      var rise = Math.min(42, width * 0.12);
+      function y(t) {
+        return -62 + rise * (2 * t - 1) * (2 * t - 1);
+      }
+      var points = [];
+      for (var i = 0; i <= sections; i++) {
+        var x = step * i,
+          foot = y(i / sections);
+        points.push(x, foot);
+        line(spruce, 3, [x, -63, x, foot]);
+        if (i < sections) line('#3d5154', 1.6, [x, foot, x + step, -62]);
+      }
+      line(ink, 6, points);
+      line(roof, 3.5, points);
+      line('#518983', 1.5, points);
+      pipe([0, -62, width, -62]);
+      for (var j = 0; j <= sections; j++) {
+        var at = step * j;
+        box(ink, at - 3, -68, 6, 12);
+        box(roof, at - 2, -67, 4, 10);
+        box(edge, at - 2, -67, 1.5, 10);
+        box(gold, at - 1, -64, 2, 2);
+        if (j > 0 && j < sections && j % 3 === 2) lantern(at, y(j / sections) + 8);
+      }
+      post(3, -65, 0);
+      post(width - 3, -65, 0);
+      scene.ledges.push([0, -67, width, -67]);
+    }
+
+    // The apron uses an alternating granite bond with a sandstone curb.
+    // Bake the whole repeat, then pick the correct tile even when a shaft
+    // cuts the apron short. No full canvas gradients per tile or frame.
+    var granite;
+    function makeGranite() {
+      granite = document.createElement('canvas');
+      granite.width = 16 * TILE;
+      granite.height = 2 * TILE;
+      c = granite.getContext('2d');
+      c.scale(2, 2);
+      var palette = ['#52494a', '#494348', '#544a48', '#534e52', '#5c5351'];
+      box('#292830', 0, 0, TILE * 8, TILE);
+      for (var row = 0; row < 3; row++) {
+        var y = 5 + 9 * row,
+          n = row === 1 ? 10 : 12;
+        for (var j = -1; j < n; j++) {
+          var index = (j + n) % n;
+          var left = Math.floor((TILE * 8 * j) / n) + (row === 1 ? 13 : 0);
+          var right = Math.floor((TILE * 8 * (j + 1)) / n) + (row === 1 ? 13 : 0) - 1;
+          var tone = Math.floor(tileHash01(row, index, 3) * palette.length);
+          var bevel = 1 + 2 * tileHash01(row, index, 8);
+          shape(palette[tone], [
+            left,
+            y + 1,
+            left + 1,
+            y,
+            right - 1,
+            y,
+            right,
+            y + 1,
+            right,
+            y + 7,
+            right - bevel,
+            y + 8,
+            left + 1,
+            y + 8,
+            left,
+            y + 7
+          ]);
+          line('#938079', 0.7, [left + 0.5, y + 3, left + 1, y + 0.5, right - bevel, y + 0.5]);
+          box('#372e36', left + 2, y + 7, right - left - 4, 1);
+          for (var i = 0; i < 3; i++) {
+            var x = left + 1 + (right - left - 5) * tileHash01(row, index, i + 23);
+            box(i ? '#25253466' : '#baa08666', x, y + 1.5 + tileHash01(index, row, i + 7) * 4, 1 + i, 0.75);
+          }
+        }
+      }
+      var shadow = c.createLinearGradient(0, 4, 0, TILE);
+      shadow.addColorStop(0, '#2218249d');
+      shadow.addColorStop(0.28, '#33232a14');
+      shadow.addColorStop(1, '#171522ac');
+      box(shadow, 0, 4, TILE * 8, TILE - 4);
+      for (var k = 0; k < 8; k++) {
+        box('#887061', k * TILE, 0, TILE - 1, 3.5);
+        box('#b3967a', k * TILE, 0, TILE - 2, 1);
+        box('#62443f', k * TILE, 3, TILE - 2, 1);
+        if (k === 2 || k === 6) {
+          // A small iron drain set into the masonry.
+          box(ink, k * TILE + 5, 16, 16, 7);
+          box('#747275', k * TILE + 5, 16, 16, 1);
+          for (var slot = 0; slot < 5; slot++) box('#4a565b', k * TILE + 6 + slot * 3, 17, 1.5, 5);
+        }
+      }
+    }
+    function foundation(col, x, y) {
+      if (!granite) makeGranite();
+      ctx.drawImage(granite, (col % 8) * 2 * TILE, 0, 2 * TILE, 2 * TILE, x, y, TILE, TILE);
+    }
+    function fence(width) {
+      var l = -width / 2,
+        r = width / 2;
+      span(l, -17, width, 3);
+      span(l, -8, width, 3);
+      for (var p = l + 2; p <= r; p += (width - 4) / 2) {
+        post(p, -20, 0);
+        box(ink, p - 4, -22, 8, 3);
+        box('#8b6150', p - 3, -22, 6, 1);
+      }
+      // Small alpine blooms and patches of creeping thyme break the rails.
+      for (var i = 0; i < 26; i++) {
+        var x = l + 3 + tileHash01(i, 5, width) * (width - 6);
+        var rise = 3 + tileHash01(i, 6, width) * 10,
+          lean = Math.sin(i * 3.71) * 5;
+        shape(i % 2 ? '#445449' : '#69724c', [x - 2, 0, x + lean, -rise, x + 1, 0]);
+        if (i % 6 === 0) disc(i % 4 ? '#df994d' : '#e7cc8b', x + lean, -rise, 1.3);
+      }
+      scene.ledges.push([l, -18, r, -18, 2]);
+    }
+    function street(home, pad, y) {
+      var night = bathNightK();
+      draw('rail', home + 85, y, 76, 30, fence, night, 66);
+      draw('rail', home + 220, y, 76, 30, fence, night, 66);
+      if (ENABLE_BATH && banyaX > pad + 210) draw('eastRail', pad + 151, y, 105, 30, fence, night, 94);
+    }
+
+    function lightSprite(steam) {
+      var img = document.createElement('canvas');
+      img.width = img.height = 80;
+      var g = img.getContext('2d'),
+        ramp = g.createRadialGradient(40, 40, 0, 40, 40, 40);
+      var rgb = steam ? '231,248,255' : '255,146,48';
+      ramp.addColorStop(0, 'rgba(' + rgb + ',1)');
+      ramp.addColorStop(0.5, 'rgba(' + rgb + ',' + (steam ? '0.6' : '0.23') + ')');
+      ramp.addColorStop(1, 'rgba(' + rgb + ',0)');
+      g.fillStyle = ramp;
+      g.fillRect(0, 0, 80, 80);
+      return img;
+    }
+    function glow(x, y, r, a, steam) {
+      if (a < 0.01) return;
+      if (!amber) {
+        amber = lightSprite(false);
+        vapor = lightSprite(true);
+      }
+      c.globalAlpha = a;
+      c.drawImage(steam ? vapor : amber, x - r, y - r, r * 2, r * 2);
+      c.globalAlpha = 1;
+    }
+    function windows(night, t) {
+      for (var i = 0; i < scene.windows.length; i++) {
+        var win = scene.windows[i];
+        // Stagger lights by sun elevation so each room wakes separately.
+        var k = clamp((night - 0.09 - ((i * 13 + win[0] * win[0]) % 17) / 28) * 6);
+        if (!k) continue;
+        c.globalAlpha = k;
+        c.drawImage(win[4], win[0] - win[2] / 2, win[1], win[2], win[3]);
+        glow(win[0], win[1] + win[3] / 2, win[2] * 1.9, k * 0.34, false);
+      }
+      for (var j = 0; j < scene.lamps.length; j++) {
+        var lamp = scene.lamps[j],
+          flicker = 0.94 + 0.06 * Math.sin(t * 3.2 + j) * Math.sin(4.1 * t + j);
+        box(night > 0.22 ? pearl : '#ffbd63', lamp[0] - 1.6, lamp[1] - 1.8, 3.2, 5);
+        glow(lamp[0], lamp[1], 21, flicker * (0.2 + 0.57 * night), false);
+      }
+      c.globalAlpha = 1;
+    }
+    function snow(ledge, cover, night) {
+      var x = ledge[0],
+        y = ledge[1],
+        dx = ledge[2] - x,
+        dy = ledge[3] - y;
+      var length = Math.sqrt(dx * dx + dy * dy),
+        depth = cover * (ledge[4] || (dy ? 4.8 : 5.5));
+      c.save();
+      c.translate(x, y);
+      c.rotate(Math.atan2(dy, dx));
+      var pts = [-1, 1],
+        n = Math.ceil(length / 7);
+      for (var j = 0; j <= n; j++) {
+        var h = 1 + 0.21 * Math.cos(j * 1.94 + x) + 0.18 * Math.sin(j * 0.96 + y);
+        pts.push((length * j) / n, -h * depth);
+      }
+      pts.push(length + 1, 1);
+      c.globalAlpha = Math.min(1, cover * 3);
+      shape('#90b2c5', pts);
+      c.translate(0, -0.2 - depth * 0.24);
+      shape('#f2fbff', pts);
+      if (night) {
+        c.globalAlpha *= night * 0.53;
+        shape('#364f7e', pts);
+      }
+      c.restore();
+      if (cover > 0.43 && !dy) {
+        for (var i = 8; i < length; i += 23) {
+          var tip = x + i + Math.sin(i) * 6;
+          shape('#c7e5eece', [tip - 1.4, y, tip + 1.4, y, tip, y + (cover - 0.4) * (15 + 6 * Math.sin(i * 3))]);
+        }
+      }
+    }
+    function pennant(pole, t, wind) {
+      t += pole[1] * 0.031;
+      var speed = Math.min(1, Math.abs(wind) / 90),
+        dir = wind < 0 ? -1 : 1;
+      var top = [],
+        bottom = [];
+      for (var i = 0; i <= 8; i++) {
+        var k = i / 8,
+          x = pole[0] + dir * (8 + 22 * speed) * k;
+        var y = pole[1] + k * (15 - 14 * speed) + (1 + speed * 3) * Math.sin(6 * k - 5 * t) * k;
+        top.push(x, y);
+        bottom.unshift(x, y + 10 - 7 * k);
+      }
+      shape('#ae3b29', top.concat(bottom));
+      line('#f19b4a', 1.2, top);
+      line('#ffdfa2', 2, [top[4], top[5], bottom[12], bottom[13]]);
+    }
+    function towels(t, wind) {
+      var colors = ['#dfcfad', '#7dd4c0', '#f8e5bd', '#dc8458'];
+      for (var j = 0; j < 4; j++) {
+        var x = -84 + j * 17 + (j > 1 ? 78 : 0),
+          end = -101 - (j % 2) * 4;
+        var lean = wind / 27 + Math.sin(t * 2.6 + j) * Math.min(Math.abs(wind) / 80, 2);
+        shape('#492736', [x, -122, x + 14, -122, x + lean + 14, end + 1, x + lean, end + 1]);
+        shape(colors[j], [x, -122, x + 13, -122, x + lean + 13, end, x + lean, end]);
+        line('#83433dba', 1.2, [x + lean, end - 3, x + lean + 13, end - 3]);
+        box('#fff4d080', x, -122, 13, 1.5);
+        line('#47213633', 2, [x + 2, -120, x + lean + 2, end - 0.5]);
+        line('#fff4d077', 1.2, [x + 6, -120, x + lean + 6, end - 0.5]);
+      }
+    }
+    // The front room overlooks the road. A guest in either stall is
+    // visible from outside, including a glimpse of the newly washed gel.
+    function visitors(t) {
+      for (var i = 0; i < bathGuests.length; i++) {
+        var guest = bathGuests[i],
+          slime = guest.s;
+        var x = guest.slot ? -13 : -73,
+          phase = t * 2.3 + slime.id;
+        var y = -36.5 - Math.sin(phase) * 1.3;
+        var color = slime.bathed ? 'hsl(' + (slime.hue || 155) + ',52%,67%)' : '#504452';
+        disc('#272533', x, y, 8);
+        disc(color, x, y, 7.3);
+        disc('#fff3cd99', x - 3.3, y - 3.3, 1.3);
+        if (Math.cos(phase * 0.7) > 0.987) box(ink, x - 3, y, 6, 1.3);
+        else {
+          disc('#fff1ce', x + 1, y, 3.7);
+          disc(ink, x + 1 + Math.sin(phase * 0.6) * 1.7, y, 1.8);
+        }
+        box('#fff1d259', x - 1.2, y - 3.6, 0.8, 7);
+      }
+    }
+    // Use the actual surface wind. Parcels relax towards the current gust
+    // individually, so older steam keeps its momentum across a reversal.
+    var wisps = [],
+      lastSteam = 0,
+      steamTick = 0;
+    function steam(t, wind, night) {
+      var dt = Math.max(0, Math.min(t - lastSteam, 0.08));
+      lastSteam = t;
+      steamTick += dt;
+      while (steamTick >= 0.09) {
+        steamTick -= 0.09;
+        var side = Math.sin(t * 23) > 0.5;
+        wisps.push({ x: side ? 78 : 57, y: side ? -201 : -217, v: wind * 0.06, life: 0, seed: t * 12 });
+      }
+      for (var i = wisps.length - 1; i >= 0; i--) {
+        var w = wisps[i];
+        w.life += dt;
+        var age = w.life / 2.2;
+        if (age >= 1) {
+          wisps.splice(i, 1);
+          continue;
+        }
+        w.v += (wind - w.v) * dt * 1.65;
+        w.x += (w.v + 14 * Math.sin(w.seed + t * 2)) * dt;
+        w.y -= (44 - 20 * age + 6 * Math.cos(w.seed)) * dt;
+        var r = 7 + age * 31;
+        glow(w.x, w.y, r, (0.5 - 0.12 * night) * (1 - age) * (1 - age), true);
+      }
+    }
+    function bake(id, w, h, paint, spanWidth) {
+      var sprite = document.createElement('canvas'),
+        shade = document.createElement('canvas');
+      shade.width = sprite.width = 2 * w;
+      shade.height = sprite.height = 2 * h;
+      // The mill extends to the right of its origin over the full flume.
+      scene = { sprite: sprite, shade: shade, windows: [], lamps: [], ledges: [], origin: id === 'mill' ? 76 : w / 2 };
+      c = sprite.getContext('2d');
+      c.scale(2, 2);
+      c.translate(scene.origin, h - 2);
+      c.lineJoin = 'round';
+      paint(spanWidth);
+      c = shade.getContext('2d');
+      c.drawImage(sprite, 0, 0);
+      c.globalCompositeOperation = 'source-in';
+      box('#142543', 0, 0, 2 * w, 2 * h);
+      if (scene.sign) {
+        // Backlit names stay readable after sunset.
+        var sign = scene.sign;
+        c.clearRect(2 * (scene.origin + sign[0]), 2 * (h - 2 + sign[1]), 2 * sign[2], 2 * sign[3]);
+      }
+      cache[id] = scene;
+    }
+    function draw(id, x, y, w, h, paint, night, spanWidth) {
+      // Station and mill are also painted in the camera-independent atlas.
+      var reach = id === 'bath' ? 310 : 20;
+      if (
+        id !== 'mill' &&
+        id !== 'shop' &&
+        (x + w / 2 + reach < cam.x || x - w / 2 - reach > cam.x + screenW || y + 2 < cam.y || y - h - 100 > cam.y + screenH)
+      )
+        return;
+      scene = cache[id];
+      if (!scene || scene.sprite.width !== 2 * w) bake(id, w, h, paint, spanWidth);
+      c = ctx;
+      c.save();
+      c.translate(x, y);
+      var t = performance.now() / 1000;
+      var wind = typeof p4WindSpeed === 'function' ? p4WindSpeed() : 0;
+      var cover = typeof p4SnowCover === 'function' ? p4SnowCover() : 0;
+      c.drawImage(scene.sprite, -scene.origin, 2 - h, w, h);
+      if (night > 0) {
+        c.globalAlpha = night * 0.38;
+        c.drawImage(scene.shade, -scene.origin, 2 - h, w, h);
+        c.globalAlpha = 1;
+      }
+      windows(night, t);
+      if (scene.flag) pennant(scene.flag, t, wind);
+      if (id === 'bath') {
+        visitors(t);
+        steam(t, wind, night);
+      }
+      if (id === 'tanks') valves();
+      if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night);
+      if (id === 'bath') towels(t, wind);
+      c.restore();
+    }
+    function bridge(width) {
+      c.translate(-width / 2, 0);
+      aqueduct(width);
+      for (var i = 0; i < scene.lamps.length; i++) scene.lamps[i][0] -= width / 2;
+      scene.ledges[0][0] -= width / 2;
+      scene.ledges[0][2] -= width / 2;
+    }
+    return {
+      foundation: foundation,
+      street: street,
+      station: function (x, y) {
+        draw('shop', x, y, 146, 158, outfitter, bathNightK());
+      },
+      depot: function (x, y) {
+        draw('fuel', x, y, 178, 108, fuel, bathNightK());
+      },
+      bath: function (x, y) {
+        draw('bath', x, y, 230, 229, lodge, bathNightK());
+      },
+      mill: function (x, y) {
+        draw('mill', x, y, 372, 258, mill, bathNightK());
+      },
+      silos: function (x, y, source) {
+        var start = source + 12, end = x + 1, night = bathNightK();
+        // An older seed may have placed the tanks unusually far away.
+        // Split only long crossings to bound the cached canvas dimensions.
+        var sections = Math.ceil((end - start) / 960);
+        for (var i = 0; i < sections; i++) {
+          var width = Math.round((end - start) / (sections - i));
+          var key = i === sections - 1 ? 'bridge' : 'span';
+          draw(key, start + width / 2, y, width + 12, 80, bridge, night, width);
+          start += width;
+        }
+        draw('tanks', x + 104, y, 234, 166, waterworks, night);
+      }
+    };
+  })();
   // ====== RENDER: Station + decor drawing functions ======
 
-  // ----- Building style: Frontier Soviet (v2 — outlined illustrated) -----
-  // Inspired by hand-painted pixel-art saloons reused as bureaucratic
-  // checkpoints: warm red-brown plank wood, stone foundation, arched
-  // false-front facade with a gold КОМЕНДАТУРА sign and a red star above,
-  // propaganda posters flanking a double door, smokestack and antenna
-  // poking past the arch. Every major shape gets a 1-px near-black outline
-  // (the single biggest stylistic move vs. the v1 flat-shape rebuild).
+  // Shared material swatches for doors, workstations and the bath interior.
+  // The street exteriors and their changing light live in 169-village.
   var BLD = {
     // Wood — saturated saloon-red plank
     woodDeep:   '#2c1408',   // deepest shadow
@@ -47148,110 +48726,21 @@
     ctx.drawImage(slot.canvas, ax, ay, cw / ws, ch / ws);
   }
 
-  // v11.84 — `drawStation` is a thin caching wrapper; the primitive draw
-  // lives in drawStationContent (cached via drawCachedStructure above).
   function drawStation(ti) {
     if (ti == null) ti = 0;
-    var cx = townStationCol(ti) * TILE + TILE / 2;
-    var groundY = DECK_ROW * TILE;
-    var savedBLD = BLD;
-    BLD = TOWN_BLD[ti] || savedBLD;
-    drawCachedStructure('station' + ti, 0,
-      cx - 74, groundY - 114, 148, 122,
-      'd' + Math.round((shopDoorT || 0) * 32) + 't' + ti,
-      function () { drawStationContent(ti); });
-    BLD = savedBLD;
+    var cx = townStationCol(ti) * TILE + TILE / 2, gy = DECK_ROW * TILE;
+    if (cx + 78 < cam.x || cx - 78 > cam.x + screenW ||
+        gy + 2 < cam.y || gy - 164 > cam.y + screenH) return;
+    var saved = BLD;
+    BLD = TOWN_BLD[ti] || saved;
+    try { drawStationContent(ti); }
+    finally { BLD = saved; }
   }
   function drawStationContent(ti) {
     if (ti == null) ti = 0;
-    // КОМЕНДАТУРА — old Western false-front saloon repurposed as a Soviet
-    // commandant's office. See helpers above for the visual vocabulary.
-    //
-    // Building bounds (world px, anchored to ground):
-    //   y = groundY-86 .. groundY-46   false-front facade (arched top, sign mid)
-    //   y = groundY-52 .. groundY-46   porch awning (overhangs the body)
-    //   y = groundY-46 .. groundY-8    wooden body (posters + double door)
-    //   y = groundY-8  .. groundY      stone foundation
-    // Width: 88 px body; awning + foundation extend a few px past.
-    var cx = townStationCol(ti) * TILE + TILE / 2;
-    var groundY = DECK_ROW * TILE;
-
-    var bx = cx - 48;
-    var W = 96;
-    var by = groundY - 86;     // top of arched facade
-    var t = performance.now() / 1000;
-
-    // Ground-cast shadow under the foundation
-    ctx.fillStyle = 'rgba(0,0,0,0.42)';
-    ctx.fillRect(bx - 8, groundY - 3, W + 16, 5);
-
-    // Smokestack + antenna BEHIND the facade (drawn first so the facade overlaps)
-    // Station smokestack still draws (silhouette stays) but no longer
-    // emits — the open-air fireplace is the compound's only active smoke
-    // source now. Pass `true` to re-enable.
-    drawSmokestack(bx + W - 18, by - 4, 5, 18, false);
-    drawAntenna(bx + 14, by + 4, 22, t);
-
-    // ----- False-front facade (arched top, plank body) -----
-    var fx = bx + 4, fy = by, fw = W - 8, fh = 40;
-    fillArchedFacade(fx, fy, fw, fh, 8);
-
-    // Inner trim border (darker rim 2 px inside the silhouette)
-    ctx.fillStyle = BLD.woodDeep;
-    ctx.fillRect(fx + 2, fy + 11, fw - 4, 1);                       // top inner trim
-    ctx.fillRect(fx + 2, fy + fh - 3, fw - 4, 1);                   // bottom inner trim
-    ctx.fillRect(fx + 2, fy + 11, 1, fh - 14);                      // left inner
-    ctx.fillRect(fx + fw - 3, fy + 11, 1, fh - 14);                 // right inner
-
-    // Red star centered above the sign on the arch
-    drawRedStar(fx + fw / 2, fy + 7, 5, 0);
-
-    // Gold sign board with КОМЕНДАТУРА
-    var sx = fx + 6, sy = fy + 20, sw = fw - 12, sh = 13;
-    drawSignBoard(sx, sy, sw, sh, 'КОМЕНДАТУРА');
-
-    // ----- Wood body (under the facade, behind the awning) -----
-    drawWoodPlanking(bx + 2, by + fh, W - 4, 38, 6);
-
-    // ----- Porch awning (slightly wider than body, metal cap on top) -----
-    var awnX = bx - 2, awnY = by + fh, awnW = W + 4, awnH = 6;
-    drawPorchAwning(awnX, awnY, awnW, awnH);
-    // Awning support posts at each end
-    var postH = groundY - (awnY + awnH);
-    ctx.fillStyle = BLD.outline;
-    ctx.fillRect(awnX + 1, awnY + awnH, 2, postH);
-    ctx.fillRect(awnX + awnW - 3, awnY + awnH, 2, postH);
-    ctx.fillStyle = BLD.woodDark;
-    ctx.fillRect(awnX + 1, awnY + awnH, 1, postH);
-    ctx.fillRect(awnX + awnW - 3, awnY + awnH, 1, postH);
-
-    // ----- Double doors (center) -----
-    var doorW = 18, doorH = 26;
-    var doorX = bx + Math.floor(W / 2) - Math.floor(doorW / 2);
-    var doorY = groundY - 8 - doorH;
-    drawDoubleDoor(doorX, doorY, doorW, doorH, t, shopDoorT);
-
-    // ----- Propaganda posters flanking the door -----
-    var pW = 16, pH = 18;
-    var pY = groundY - 8 - pH - 2;
-    drawPropagandaPoster(bx + 10, pY, pW, pH, 'star');
-    drawPropagandaPoster(bx + W - 10 - pW, pY, pW, pH, 'face');
-
-    // ----- Hanging oil lamp under the awning, just left of the door -----
-    drawOilLamp(doorX - 6, awnY + awnH + 2, t);
-
-    // ----- Stone foundation under the station only (compound is disabled). -----
-    drawStoneFoundation(bx - 4, groundY - 8, W + 8, 8);
-
-    // ----- Subtle rust streaks down the facade -----
-    drawRustStreak(bx + 20, by + 12, by + fh - 4, 0.30);
-    drawRustStreak(bx + W - 24, by + 16, by + fh - 8, 0.24);
-
-    // ----- Decor: oil drum + crate on the left side only -----
-    // Right-side decor removed so the fuel depot (now to the right of the
-    // station) has the 2-tile clearance required by BUILDING_STYLE §15.
-    drawCrate(bx - 14, groundY - 7, 7, 7);
-    drawOilDrum(bx - 22, groundY - 8);
+    var cx = townStationCol(ti) * TILE + TILE / 2, gy = DECK_ROW * TILE;
+    creekVillage.station(cx, gy);
+    drawDoubleDoor(cx - 9, gy - 34, 18, 26, performance.now() / 1000, shopDoorT);
   }
 
   // Open-air stone fireplace BETWEEN the КОМЕНДАТУРА station and the
@@ -47562,6 +49051,7 @@
       depotX - 18, groundY - 86, W + 36, 94,
       (playerOnPumpPad() ? '1' : '0') + (player.refueling ? '1' : '0'),
       drawPumpPadContent);
+    creekVillage.depot(pad.x + pad.w / 2, groundY);
   }
   function drawPumpPadContent() {
     var pad = pumpPadRect();
@@ -47582,8 +49072,6 @@
     var termX = pad.x + pad.w + innerGap;
     var leftPostX = pumpX - outerGap - postW;
     var rightPostX = termX + termW + outerGap;
-    var depotX = leftPostX;
-    var W = (rightPostX + postW) - leftPostX;     // 6+8+16+10+64+10+16+8+6 = 144
     var padCenterX = pad.x + pad.w / 2;
 
     var canopyY = groundY - 64;
@@ -47616,30 +49104,6 @@
       ctx.fillRect(pad.x, groundY - 24, pad.w, 24);
     }
 
-    // ---------- Canopy — overhangs the posts by 8 px each side ----------
-    var canopyOverhang = 8;
-    var canopyX = depotX - canopyOverhang;
-    var canopyW = W + canopyOverhang * 2;          // 144 + 16 = 160
-    drawCanopy(canopyX, canopyY, canopyW, canopyH);
-
-    // ---------- Sign on top of the canopy ----------
-    var signW = 88, signH = 13;
-    var signX = Math.floor(padCenterX - signW / 2);
-    var signY = canopyY - signH - 2;
-    drawSignBoard(signX, signY, signW, signH, '★ ЗАПРАВКА ★');
-    // English subtitle — anchor the centered "·" exactly at padCenterX so
-    // it lines up under the hanging lamp. "REFUEL" (6 chars) and "DEPOSIT"
-    // (7 chars) have unequal widths, so a plain `textAlign:'center'` would
-    // push the dot a couple of px off-center.
-    ctx.font = 'bold 5px ' + UI_FONT;
-    ctx.fillStyle = BLD.cream;
-    ctx.textAlign = 'left';
-    var leftWidth = ctx.measureText('REFUEL ').width;
-    var dotWidth = ctx.measureText('·').width;
-    var subStartX = padCenterX - leftWidth - dotWidth / 2;
-    ctx.fillText('REFUEL · DEPOSIT', subStartX, canopyY + canopyH + 8);
-
-    // ---------- Hanging lamp directly above the "·" between the words ----------
     drawOilLamp(padCenterX, canopyY + canopyH + 4, t);
 
     // ---------- Bobbing parking arrow above the pad ----------
@@ -48496,257 +49960,86 @@
     }
     ctx.restore();
   }
-  /* ============================================================
-     THE SLUICE - surface exterior for the bulk wash station
-     ------------------------------------------------------------
-     A surface refinement station LEFT of the home KOMENDATURA: a tall
-     riveted headworks TOWER carrying a BIG landing platform you fly up
-     and set the rig down on (the "top of the slide"), a steep riffled
-     wash channel with water running DOWN it, and a collection bin at
-     the foot (the future base-camp HOARD). Frontier Soviet, drawn from
-     the BLD helpers in 170 (hoisted) via drawCachedStructure (water
-     animates at TOWN_ANIM_FPS; the whole thing culls on its AABB).
-
-     v2 (2026-06-07): ART pass applying PIXEL_ART.md, verified by eye via
-     sluice-lab.html (node build-sluice-lab.js -> screenshot). The tower is
-     shaded as a ROUNDED CYLINDER (light|lit|base|shadow|reflected-rim) not
-     flat slabs; steel uses BLD's hue-shifted metal ramp with directional
-     light; rivets are highlight-TL/shadow-BR; the channel is real flowing
-     water (scrolling down-slope bands + froth) in a beveled trough; max
-     contrast is reserved for the focal star + sign. EVERY helper used here
-     is grep-verified to exist.
-
-     The working level-one station lives in 171, 173 and 174. It washes
-     collected dirt and stone, independent of the retired ore-refinement flag.
-
-     Steel ramp (dark->light), all from BLD's already-cool metal family:
-       core/AO = BLD.outline | shadow = metalDark | base = metalBase
-       light = metalLight | highlight/spec = metalPale
-     ============================================================ */
-
-  // Tower-centre anchor: FAR left of the home station so the tall headworks + the
-  // short bin sit far apart with a long, SHALLOW, girthy channel between them
-  // (owner: less steep + wider + room for water/ore). Town 1 is 320 cols wide with
-  // the station near centre, so ~13 tiles left is still well within town grass.
+  // The headworks and wash channel share an origin with the working
+  // waterwheel, plumbing and discovery lamps in the valley foreground.
   function sluiceAnchorX() { return stationCenterCol() * TILE + TILE / 2 - 395; }
-
   function drawSluice() {
-    var hx = sluiceAnchorX();
-    var groundY = DECK_ROW * TILE;
-    drawCachedStructure('sluice', 0, hx - 58, groundY - 198, 352, 202, paydirt && paydirt.pending ? paydirt.pending.status : 'idle', drawSluiceContent);
+    var hx = sluiceAnchorX(), groundY = DECK_ROW * TILE;
+    if (hx + 294 < cam.x || hx - 76 > cam.x + screenW ||
+        groundY + 4 < cam.y || groundY - 260 > cam.y + screenH) return;
+    drawSluiceContent();
   }
 
-  // ----- Tall riveted tower, shaded as a CYLINDER (round, not a flat slab) -----
-  function drawSluiceTower(cx, w, topY, groundY) {
-    var x = Math.round(cx - w / 2), h = groundY - topY;
-    ctx.fillStyle = BLD.outline; ctx.fillRect(x - 1, topY - 1, w + 2, h + 2);   // silhouette
-    var lw = Math.max(2, Math.round(w * 0.20)), sw = Math.max(2, Math.round(w * 0.20));
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(x, topY, w, h);                // base
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 2, topY, lw, h);           // lit band
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x, topY, 2, h);                // highlight edge
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x + w - 2 - sw, topY, sw, h);  // shadow band
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + w - 2, topY, 2, h);        // reflected rim (rounds it)
-    // Bolted seam bands every 24 px: embossed recess + lit lip + two shaded bolts.
-    for (var sy = topY + 20; sy < groundY - 12; sy += 24) {
-      ctx.fillStyle = BLD.outline;    ctx.fillRect(x + 1, sy, w - 2, 1);
-      ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 1, sy + 1, w - 2, 1);
-      var b1 = x + 5, b2 = x + w - 7;
-      ctx.fillStyle = BLD.metalDark;  ctx.fillRect(b1, sy - 3, 2, 2); ctx.fillRect(b2, sy - 3, 2, 2);
-      ctx.fillStyle = BLD.metalPale;  ctx.fillRect(b1, sy - 3, 1, 1); ctx.fillRect(b2, sy - 3, 1, 1);
-    }
-    drawRustStreak(x + 5, topY + 24, groundY - 14, 0.30);                       // weathering
-    drawRustStreak(x + w - 7, topY + 52, groundY - 16, 0.22);
-    // Flared base plinth (grounds it) + top cap collar (the platform junction) -
-    // bookends that break the long uniform shaft. Both beveled to the light.
-    var pbW = w + 10, pbx = Math.round(cx - pbW / 2), pbH = 17;
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(pbx - 1, groundY - pbH - 1, pbW + 2, pbH + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(pbx, groundY - pbH, pbW, pbH);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(pbx, groundY - pbH, pbW, 1); ctx.fillRect(pbx, groundY - pbH, 1, pbH);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(pbx + pbW - 1, groundY - pbH, 1, pbH); ctx.fillRect(pbx, groundY - 1, pbW, 1);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(pbx + 1, groundY - pbH + 7, pbW - 2, 1);   // mid seam
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(pbx + 1, groundY - pbH + 8, pbW - 2, 1);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(pbx + 3, groundY - pbH + 2, 1, 1); ctx.fillRect(pbx + pbW - 4, groundY - pbH + 2, 1, 1);
-    var capW = w + 7, capx = Math.round(cx - capW / 2), capH = 9;
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(capx - 1, topY - 1, capW + 2, capH + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(capx, topY, capW, capH);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(capx, topY, capW, 1); ctx.fillRect(capx, topY, 1, capH);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(capx + capW - 1, topY, 1, capH); ctx.fillRect(capx, topY + capH - 1, capW, 1);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(capx + 3, topY + 2, 1, 1); ctx.fillRect(capx + capW - 4, topY + 2, 1, 1);
-  }
-
-  // ----- The big landing platform: beveled iron underframe + wood deck + rail -----
-  function drawSluicePlatform(x, topY, w, h) {
-    ctx.fillStyle = BLD.outline; ctx.fillRect(x - 1, topY - 1, w + 2, h + 2);
-    var fy = topY + h - 7;                                                      // iron underframe
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(x, fy, w, 7);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x, fy, w, 1);                  // top lit edge
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x, fy + 6, w, 1);             // bottom shadow
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x + 2, fy, 1, 1); ctx.fillRect(x + w - 3, fy, 1, 1);
-    drawWoodPlanking(x, topY, w, h - 6, 7);                                     // wood deck (grained)
-    ctx.fillStyle = BLD.woodPale;   ctx.fillRect(x + 1, topY, w - 2, 1);        // sun-bleached landing top
-    strokeRect1(x, topY, w, h, BLD.outline);
-    // Low iron edge rail along the LEFT (the right stays open for the rig + chute).
-    var railY = topY - 9, railW = Math.floor(w * 0.42);
-    ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x + 2, railY, 1, 9); ctx.fillRect(x + railW, railY, 1, 9);
-    ctx.fillRect(x + 2, railY, railW - 1, 1);
-    ctx.fillRect(x + 2 + Math.floor(railW / 2), railY + 2, 1, 7);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 3, railY, railW - 3, 1);   // rail highlight
-    // Diagonal corner gussets (tower -> deck underside).
-    ctx.fillStyle = BLD.outline;
-    for (var g = 0; g < 8; g++) { ctx.fillRect(x + 7 + g, topY + h + g, 2, 1); ctx.fillRect(x + w - 9 - g, topY + h + g, 2, 1); }
-  }
-
-  // ----- Ore hopper: beveled riveted funnel, regime band, coal-dark ore heap -----
-  function drawSluiceHopper(x, y, w, h) {
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x, y, w, 1); ctx.fillRect(x, y, 1, h);   // top + left lit
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x, y + h - 1, w, 1); ctx.fillRect(x + w - 1, y, 1, h);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x, y, 1, 1);                              // spec corner
-    ctx.fillStyle = BLD.redDark;    ctx.fillRect(x, y + Math.floor(h * 0.45), w, 2);       // regime band
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x + 2, y + Math.floor(h * 0.45), 1, 1); ctx.fillRect(x + w - 3, y + Math.floor(h * 0.45), 1, 1);
-    var taper = Math.floor(w * 0.32);                                                      // taper to a chute
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(x, y + h - 5, taper, 5); ctx.fillRect(x + w - taper, y + h - 5, taper, 5);
-    ctx.fillStyle = '#1c1c1c';      ctx.fillRect(x + 3, y + 1, w - 6, 4);                  // ore heap
-    ctx.fillStyle = '#3a3a3a';      ctx.fillRect(x + 5, y + 1, 2, 1); ctx.fillRect(x + w - 8, y + 2, 2, 1);
-  }
-
-  // ----- Collection bin (the future hoard): beveled box, lid, stripe, refined heap -----
-  function drawSluiceBin(x, y, w, h) {
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x, y, w, 1); ctx.fillRect(x, y, 1, h);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x, y + h - 1, w, 1); ctx.fillRect(x + w - 1, y, 1, h);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x + 1, y + 1, 1, 1); ctx.fillRect(x + w - 2, y + 1, 1, 1);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x + 1, y + 4, w - 2, 1);                  // lid seam
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 1, y + 5, w - 2, 1);
-    ctx.fillStyle = BLD.redDark;    ctx.fillRect(x + 3, y + Math.floor(h * 0.55), w - 6, 3);  // faded stripe
-    ctx.fillStyle = BLD.redBase;    ctx.fillRect(x + 3, y + Math.floor(h * 0.55), w - 6, 1);
-    drawRedStar(x + w - 8, y + Math.floor(h * 0.55) + 5, 4, 0);
-    ctx.fillStyle = BLD.goldBase;   ctx.fillRect(x + 4, y - 3, w - 8, 5);                  // refined heap
-    ctx.fillStyle = BLD.goldBright; ctx.fillRect(x + 6, y - 3, 3, 2); ctx.fillRect(x + w - 11, y - 2, 3, 2);
-    ctx.fillStyle = BLD.goldPale;   ctx.fillRect(x + 7, y - 3, 1, 1); ctx.fillRect(x + w - 10, y - 2, 1, 1);
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(x + 4, y - 4, w - 8, 1);
-  }
-
+  // The asset atlas paints this view independently of the camera.
   function drawSluiceContent() {
-    var hx = sluiceAnchorX();
-    var groundY = DECK_ROW * TILE;
-    var t = paydirt && paydirt.pending ? paydirt.pending.elapsed : 0;
-
-    var towerW = 36;
-    var platW = 96, platH = 20;
-    var platX = hx - 48, platTopY = groundY - 177;
-    var platBottomY = platTopY + platH;
-    var hopW = 22, hopH = 18;
-    var hopX = platX + platW - 15, hopY = platTopY - 14;   // over the channel head, feeds the chute
-    var chLeft = platX + platW - 6;
-    var chRun = 200, chRight = chLeft + chRun;        // long + SHALLOW (~28 deg)
-    var chTopY = platBottomY - 2, chBottomY = groundY - 50;
-    var chGirth = 20;                                 // girthy trough: room for water + ore
-    var binW = 52, binH = 32;
-    var binX = chRight - 12, binY = groundY - binH;
-    var mp1 = chLeft + 64, mp2 = chLeft + 138;        // two legs under the long channel
-
-    ctx.fillStyle = 'rgba(0,0,0,0.42)';
-    ctx.fillRect(hx - towerW / 2 - 4, groundY - 2, towerW + 8, 4);
-    ctx.fillRect(binX - 3, groundY - 2, binW + 8, 4);
-
-    drawStoneFoundation(hx - towerW / 2 - 3, groundY - 9, towerW + 6, 9);
-    drawStoneFoundation(binX - 3, groundY - 8, binW + 7, 8);
-    drawStoneFoundation(mp1 - 5, groundY - 7, 14, 7);
-    drawStoneFoundation(mp2 - 5, groundY - 7, 14, 7);
-
-    // Channel underside Y under a given x (surface + girth). The legs' TOPS follow
-    // this slope so they seat FLUSH under the sloped flume (not flat-topped).
-    function chFloorY(cx) { return chTopY + ((cx - chLeft) / chRun) * (chBottomY - chTopY) + chGirth; }
-    function drawLeg(cx) {
-      var w = 12, lx = Math.round(cx - w / 2);
-      for (var i = 0; i < w; i++) {                              // body rises to the SLOPED underside
-        var xx = lx + i, ty = Math.round(chFloorY(xx)) - 1;
-        ctx.fillStyle = (i === 0 || i === w - 1) ? BLD.outline : (i === 1) ? BLD.metalLight : (i === w - 2) ? BLD.metalDark : BLD.metalBase;
-        ctx.fillRect(xx, ty, 1, groundY - ty);
-        ctx.fillStyle = BLD.outline; ctx.fillRect(xx, ty - 1, 1, 1);            // angled top edge
-      }
-      for (var by = Math.round(chFloorY(cx)) + 10; by < groundY - 8; by += 16) { // bolt pairs
-        ctx.fillStyle = BLD.metalPale; ctx.fillRect(lx + 2, by, 1, 1); ctx.fillRect(lx + w - 3, by, 1, 1);
-      }
-      ctx.fillStyle = BLD.outline;    ctx.fillRect(lx - 2, groundY - 4, w + 4, 4);   // base flange
-      ctx.fillStyle = BLD.metalBase;  ctx.fillRect(lx - 1, groundY - 3, w + 2, 3);
-      ctx.fillStyle = BLD.metalLight; ctx.fillRect(lx - 1, groundY - 3, w + 2, 1);
-    }
-    drawLeg(mp1);
-    drawLeg(mp2);
-
-    drawSluiceTower(hx, towerW, platBottomY - 2, groundY);
-    drawSluicePlatform(platX, platTopY, platW, platH);
-
-    drawSignBoard(platX + 5, platTopY + 4, 40, 12, 'ШЛЮЗ');
-    drawRedStar(platX + platW - 40, platTopY + 8, 5, 0.2);
-
-    drawSluiceHopper(hopX, hopY, hopW, hopH);
-    drawSluiceChannel(chLeft, chTopY, chRight, chBottomY, chGirth, t);
-
-    // ----- TOP: the flume sockets into an iron spout housing bolted under the -----
-    // platform, so the head END is fully COVERED + flush (not a square edge hanging
-    // in the air). The hopper chute feeds the housing; water boils out into the flume.
-    var hoX = chLeft - 6, hoY = chTopY - 4, hoW = 15, hoH = chGirth + 7;
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(hoX - 1, hoY - 1, hoW + 2, hoH + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(hoX, hoY, hoW, hoH);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(hoX, hoY, hoW, 1); ctx.fillRect(hoX, hoY, 1, hoH);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(hoX, hoY + hoH - 1, hoW, 1); ctx.fillRect(hoX + hoW - 1, hoY, 1, hoH);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(hoX + 2, hoY + 2, 1, 1); ctx.fillRect(hoX + 2, hoY + hoH - 3, 1, 1);
-    var hmx = hopX + Math.floor(hopW / 2), hmy = hopY + hopH;                          // chute from the hopper
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(hmx - 3, hmy, 8, hoY - hmy + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(hmx - 2, hmy, 6, hoY - hmy + 2);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(hmx - 2, hmy, 1, hoY - hmy + 2);
-    ctx.fillStyle = BLD.waterFoam;  ctx.fillRect(hoX + hoW - 3, chTopY + 1, 6, 4);     // water boils out the mouth
-    ctx.fillStyle = BLD.waterLight; ctx.fillRect(hoX + hoW - 2, chTopY + 5, 5, 2);
-
-    drawSluiceBin(binX, binY, binW, binH);
-
-    // ----- BOTTOM: an iron receiving spout caps the flume foot + sits on the bin, so -----
-    // the foot END is covered + flush; water cascades out of it down into the bin.
-    var boX = chRight - 5, boTop = chBottomY - 4, boW = 14, boH = chGirth + 7;
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(boX - 1, boTop - 1, boW + 2, boH + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(boX, boTop, boW, boH);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(boX, boTop, boW, 1); ctx.fillRect(boX, boTop, 1, boH);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(boX, boTop + boH - 1, boW, 1); ctx.fillRect(boX + boW - 1, boTop, 1, boH);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(boX + 2, boTop + 2, 1, 1); ctx.fillRect(boX + boW - 3, boTop + 2, 1, 1);
-    var spoutY = boTop + boH;                                                          // water out the spout into the bin
-    ctx.fillStyle = BLD.waterFoam;  ctx.fillRect(boX + 3, spoutY - 1, boW - 6, 3);
-    ctx.fillStyle = BLD.waterBase;  ctx.fillRect(boX + 4, spoutY, boW - 8, binY - spoutY + 4);
-    ctx.fillStyle = BLD.waterLight; ctx.fillRect(boX + 5, spoutY + 1, 2, binY - spoutY + 2);
-    ctx.fillStyle = BLD.waterFoam;  ctx.fillRect(boX + 1, binY, boW - 2, 3);           // splash in the bin
+    creekVillage.mill(sluiceAnchorX(), DECK_ROW * TILE);
   }
 
-  // An OPEN flume from (x0,y0) head down to (x1,y1) foot. Clean iron trough (a lit
-  // top rail + a shadowed floor) FULL of water that is unmistakably FLOWING: two
-  // interleaved bands of bright foam dashes scroll DOWN-slope (no static vertical
-  // bars - those read as a conveyor). The head/foot connections are drawn by the
-  // caller so the slide visibly links the hopper above + the bin below.
-  function drawSluiceChannel(x0, y0, x1, y1, girth, t) {
-    var run = x1 - x0; if (run <= 0) return;
-    var scroll = Math.floor((t * 34) % 14);
-    var waterD = Math.max(6, girth - 9);          // water sits in the OPEN TOP of the trough
-    var midD = Math.floor(waterD * 0.6);
-    var faceH = girth - waterD - 5;               // the thick front-WALL face below the water = 3D depth
-    for (var x = x0; x <= x1; x++) {
-      var topY = Math.round(y0 + ((x - x0) / run) * (y1 - y0));
-      ctx.fillStyle = BLD.outline;     ctx.fillRect(x, topY - 1, 1, 1);           // far (back) rim
-      ctx.fillStyle = BLD.waterBase;   ctx.fillRect(x, topY, 1, waterD);          // water in the open top
-      ctx.fillStyle = BLD.waterFoam;   ctx.fillRect(x, topY, 1, 1);               // surface crest
-      ctx.fillStyle = BLD.waterLight;  ctx.fillRect(x, topY + 1, 1, 1);
-      if (((x - scroll) % 14) < 3)     { ctx.fillStyle = BLD.waterFoam;  ctx.fillRect(x, topY + 2, 1, 2); }
-      if (((x - scroll + 7) % 14) < 3) { ctx.fillStyle = BLD.waterLight; ctx.fillRect(x, topY + midD, 1, 2); }
-      var wy = topY + waterD;                                                      // the FRONT WALL (3D thickness)
-      ctx.fillStyle = BLD.metalPale;   ctx.fillRect(x, wy, 1, 1);                 // bright front lip (we look over it)
-      ctx.fillStyle = BLD.metalLight;  ctx.fillRect(x, wy + 1, 1, 1);
-      ctx.fillStyle = BLD.metalBase;   ctx.fillRect(x, wy + 2, 1, faceH);         // wall face
-      ctx.fillStyle = BLD.metalDark;   ctx.fillRect(x, wy + 2 + faceH, 1, 2);     // wall underside shadow
-      ctx.fillStyle = BLD.outline;     ctx.fillRect(x, wy + 4 + faceH, 1, 1);     // wall bottom (silhouette)
+  // One fixed painting behind the flowing water and moving brasswork.
+  // Coordinates relative to the mill: water descends 109 in a run of 200.
+  function paintSluiceFlume(c) {
+    function plate(x, y, w, h) {
+      c.fillStyle = '#1f1e29'; c.fillRect(x - 1, y - 1, w + 2, h + 2);
+      c.fillStyle = '#18343d'; c.fillRect(x, y, w, h);
+      c.fillStyle = '#315558'; c.fillRect(x, y, w - 2, h - 2);
+      c.fillStyle = '#769d91'; c.fillRect(x, y, w - 1, 1); c.fillRect(x, y, 1, h - 1);
+      c.fillStyle = '#ffd884'; c.fillRect(x + 2, y + 2, 1.5, 1.5); c.fillRect(x + w - 4, y + h - 4, 1.5, 1.5);
     }
+    function strap(x, y, width) {
+      c.fillStyle = '#2b2026'; c.fillRect(x - 1, y - 1, width + 2, 5);
+      c.fillStyle = '#9e5836'; c.fillRect(x, y, width, 3);
+      c.fillStyle = '#edb36d'; c.fillRect(x, y, width, 1);
+    }
+    for (var i = 0; i < 2; i++) {
+      var x = 106 + i * 74;
+      var top = Math.round(-146 + (x - 42) * 109 / 200);
+      plate(x - 5, top, 10, -top - 4);
+      plate(x - 8, -7, 16, 6);
+      strap(x - 6, top + 11, 12); strap(x - 6, -15, 12);
+      c.fillStyle = '#243445'; c.fillRect(x - 2, top + 14, 4, -top - 33);
+    }
+    // The channel has a dark upstream lip, a translucent ribbon of water
+    // and a weathered front rail. Live foam rides this same slope.
+    c.save();
+    c.translate(42, -159);
+    c.transform(1, 109 / 200, 0, 1, 0, 0);
+    plate(0, -3, 200, 22);
+    var water = c.createLinearGradient(0, 0, 0, 12);
+    water.addColorStop(0, '#e2fffe');
+    water.addColorStop(0.18, '#8adddf');
+    water.addColorStop(0.5, '#3e9eb5');
+    water.addColorStop(1, '#225571');
+    c.fillStyle = water; c.fillRect(0, 0, 200, 12);
+    c.fillStyle = '#8fc2b7'; c.fillRect(0, 12, 200, 1.3);
+    c.fillStyle = '#d9945b'; c.fillRect(0, 18, 200, 1);
+    for (var b = 9; b < 200; b += 12) {
+      c.fillStyle = '#f5be75'; c.fillRect(b, 14.5, 1.5, 1.5);
+      c.fillStyle = '#172631'; c.fillRect(b + 2, 13.5, 0.8, 4);
+    }
+    c.restore();
+
+    // Feed hopper and the brass spout at the top of the long wash.
+    plate(40, -178, 9, 23); plate(33, -191, 22, 17);
+    c.fillStyle = '#171820'; c.fillRect(35, -188, 18, 5);
+    c.fillStyle = '#916750'; c.fillRect(38, -186, 3, 2); c.fillRect(42, -185, 4, 1);
+    strap(33, -182, 22);
+    plate(35, -163, 16, 26); strap(35, -146, 16);
+    c.fillStyle = '#bcf3ed'; c.fillRect(46, -158, 6, 3);
+    c.fillStyle = '#6dc7d4'; c.fillRect(48, -155, 4, 2);
+
+    // Catch basin. The gauge across its face reads the live reserve and
+    // the release gate above the basin is painted by the wheel controller.
+    plate(229, -32, 54, 31);
+    for (var j = 0; j < 6; j++) {
+      c.fillStyle = j % 2 ? '#924638' : '#ad593e';
+      c.fillRect(232 + j * 8, -28, 7, 22);
+    }
+    strap(228, -28, 56); strap(228, -6, 56);
+    c.fillStyle = '#f3b86a'; c.fillRect(233, -21, 44, 1.2);
+    c.fillStyle = '#61bacc'; c.fillRect(230, -34, 52, 2);
+    c.fillStyle = '#c8f2ff'; c.fillRect(234, -35, 21, 1.5);
+    plate(236, -54, 14, 19); strap(236, -40, 14);
+    c.fillStyle = '#caefed'; c.fillRect(237, -37, 11, 4);
   }
   // The inspection window uses the same coordinates as washStep. Backplate
   // and foreground are drawn separately to put the ore inside the glass.
@@ -48824,6 +50117,62 @@
       bolt(-20,base*.62);bolt(20,base*.62);
       rect(-68,base,136,14,'#51473e',rim);
       rect(-65,base+1,130,2,'#978778');
+      c.restore();
+    }
+    // Inside the mill the outdoor simulation rests. The view through
+    // the panes keeps its own small, visual sample of the same front.
+    function millView(){
+      var wet=weather.pcp, cover=p4SnowCover();
+      if(wet<.01 && cover<.03)return;
+      var flakes=weatherPrecipType()==='snow', wind=p4WindSpeed();
+      var ww=888,hh=257;
+      c.save();
+      c.beginPath();
+      for(var k=0;k<5;k++){
+        var left=284+179.8*k, right=left+166;
+        c.rect(left,50,166,85);
+        var y0=110+left*.164, y1=110+right*.164;
+        c.moveTo(left,146);c.lineTo(right,146);c.lineTo(right,y1);c.lineTo(left,y0);c.closePath();
+      }
+      c.clip();
+      c.globalAlpha=wet*(phase===0 ? .26:.49);
+      rect(277,48,899,256,grad(48,300,['#24354e','#7f9dab']));
+      var count=Math.ceil(wet*(flakes?292:137));
+      var particles=b.panes||(b.panes=[]), dt=Math.max(0,Math.min(.07,t-(b.glassTime||0)));
+      b.glassTime=t;
+      for(k=0;k<count;k++){
+        var drop=particles[k];
+        if(!drop)drop=particles[k]={x:hash(k+6)*ww,y:hash(k+427)*hh,size:hash(k+324),vx:wind,vy:0};
+        var distance=.42+drop.size*.47;
+        var terminal=flakes?23+drop.size*41:508+133*drop.size;
+        p4AirAt(drop.x+sluiceAnchorX(),drop.y-280);
+        drop.vx+=(p4AirX-drop.vx)*dt*5.5;
+        drop.vy+=((flakes?p4AirY:0)+terminal-drop.vy)*dt*7;
+        drop.x=(drop.x+drop.vx*distance*dt+ww)%ww;
+        drop.y=(drop.y+drop.vy*distance*dt+hh)%hh;
+        var sx=drop.x+282, sy=drop.y+42;
+        c.globalAlpha=flakes ? .18+distance*.56:.16+distance*.21;
+        if(flakes)circle(sx,sy,.5+drop.size*1.45,'#e4f8ff');
+        else stroke([sx,sy,sx+drop.vx*.013,sy+terminal*.018],'#c7f1ff',.6+drop.size*.6);
+      }
+      for(k=0;k<5;k++){
+        var lx=285+k*179.8;
+        c.globalAlpha=cover*.84;
+        c.fillStyle=grad(135,121,['#b3dfe8a8','#afd8e100']);
+        c.fillRect(lx,120,165,16);
+        for(var h=0;h<32;h++){
+          var dx=hash(k*51+h)*166, ht=1.1+hash(k*77+h)*3.8;
+          circle(lx+dx,135,ht,'#cbedfa72');
+        }
+        if(!flakes){
+          c.globalAlpha=wet*.34;
+          for(var m=0;m<16;m++){
+            var progress=(hash(8+m+k*127)+t*(.035+.13*hash(m+61)))%1;
+            var ax=lx+hash(m+k*68)*164+progress*3;
+            stroke([ax,progress*126,ax+1,progress*126+8],'#a2d3e4',1.1);
+          }
+        }
+      }
       c.restore();
     }
     function plate(){
@@ -49005,6 +50354,27 @@
       plate(); c=target; washPlate={canvas:bg,id:key};
     }
     c.drawImage(washPlate.canvas,0,0,w,h);
+    millView();
+    // Telltale on the return pipe, wired to the outdoor spillway.
+    var tank=p3?p3.cistern:0;
+    var charge=tank/p3Capacity();
+    rect(87,299,30,108,'#573523',rim,3);
+    rect(92,303,20,99,'#17262e','#b88043',1.5);
+    if(charge>0){
+      var level=400-94*charge;
+      rect(94,level,16,400-level,grad(level,402,['#97fff5','#369cb4','#154160']));
+      for(var n=0;n<9;n++)circle(97+10*hash(n+8),400-92*charge*((t*(.31+hash(n)*.2)+n*.26)%1),.6+hash(n),'#befffc99');
+      rect(94,level,16,1,'#ebfff9');
+    }
+    for(var tick=0;tick<=10;tick++)rect(93,305+9.4*tick,tick%5?4:9,1,'#e8bc7c');
+    rect(98,306,2,93,'#cff6ff3a');
+    band(102,301,0);band(102,404,0);
+    word(102,422,12,Math.ceil(tank/100)+' L','#ffe1a2');
+    // Light the copper under each riffle while a grain falls into the pan.
+    for(i=0;i<b.flashes.length;i++){
+      var found=b.flashes[i];
+      if(found.age<.58)glow(found.x,washFloor(found.x)+26,48,'rgba(255,189,81,'+(.55*(1-found.age/.58))+')');
+    }
     // Soft lamp cones and floating motes.
     for(i=0;i<2;i++){
       x=i?1132:297;
@@ -49075,7 +50445,7 @@
       stream.push(x,y);
     }
     stream.push(975,brink);
-    poly(stream.concat([975,322,95,178]),grad(114,340,['#3c9cb6','#20628b','#185879','#427f9e']));
+    poly(stream.concat([975,322,95,178]),grad(114,340,['#409eae','#18667d','#174a68','#2c859a']));
     for(i=0;i<88;i++) {
       var z = (i*27.9+t*(95+f*350)*(.7+hash(i)*.35))%850;
       x=95+z; y=washFloor(x)-b.h[Math.floor(z*.1)]*(.08+hash(5*i)*.8);
@@ -49217,7 +50587,7 @@
   }
   function isPointOnSluice(x, y) {
     var hx = sluiceAnchorX(), ground = DECK_ROW * TILE;
-    return x >= hx - 60 && x <= hx + 294 && y >= ground - 200 && y <= ground + 8;
+    return x >= hx - 60 && x <= hx + 294 && y >= ground - (Math.abs(x-hx)<48?222:200) && y <= ground + 8;
   }
   function sluiceStationText(id, text) {
     var el = document.getElementById(id);
@@ -49568,7 +50938,7 @@
     siphonStop(); siphon.equipped = false;
     surfaceSlimeGrabEnd(undefined, true);
     if (sluiceStationOpen) {
-      paydirtDeposit(); sluiceStationSelect();
+      paydirtDeposit(); sluiceStationSelect(); sluiceStationLast=null;
       if (!washBed) { washBed=washCreate(); sluiceStationLast=null; }
       canvas.inert = true;
       canvas.parentNode.style.touchAction = 'auto';
@@ -49636,6 +51006,8 @@
       if(sluiceStationLast)head=sluiceStationLast.value?'Sold for $'+sluiceStationLast.value.toLocaleString():'Returned to storage';
       if (paydirt.tailings[type.id] && washSum(paydirt.tailings[type.id]))help='Your leftovers are in this load. Try less flow to catch more.';
       if(!count)help=paydirtStored()?'Select a stocked material to keep washing.':'Dig dirt or stone for gold. Run free gravel anytime.';
+      if(sluiceStationLast && sluiceStationLast.value && p3 && p3.cistern)
+        help='Spillway charged. Press Y outside to send '+Math.ceil(p3.cistern/100)+' L down the shaft.';
     }
     sluiceStationText('gm-sluice-status',head);
     sluiceStationText('gm-sluice-instruction',help);
@@ -50057,17 +51429,11 @@
     if (!w) return;
     var W = FLUID_W, H = FLUID_H, C = FLUID_CELL;
     var surfaceY = SKY_ROWS * TILE;
-    // Target horizontal velocity that the wind tries to drive smoke toward.
-    // wind_x ranges roughly -4.4..4.4 — multiplier picked so a typical gust
-    // visibly carries plumes across most of the screen in a few seconds.
-    var targetU = w * WIND_FALLBACK;
+    var targetU = p4WindSpeed();
     // Pull rate toward target (1/sec). High enough that existing smoke
     // genuinely accelerates to wind speed, not just nudges sideways.
     var pullRate = 4.5;
     var k = 1 - Math.exp(-pullRate * dt);
-    // Plus a small additive force so even cells with no current velocity
-    // still get a kick (helps freshly-spawned cells start moving).
-    var addForce = w * 60 * dt;
     for (var y = 0; y < H; y++) {
       var wy = fluidGridY + y * C + C * 0.5;
       if (wy >= surfaceY) break;     // grid rows go top-down; below surface = no wind
@@ -50083,7 +51449,6 @@
         var d = fluidD[i] + fluidS[i] + fluidT[i];
         var dBoost = 1 + Math.min(2.5, d * 0.35);
         fluidU[i] += (targetU - fluidU[i]) * k * dBoost * altMul;
-        fluidU[i] += addForce * altMul;
       }
     }
   }
@@ -52407,126 +53772,6 @@
   // module, so the var initialiser sees it.
   var smokeDriver = SmokeFluid;
 
-  // ----- Surface wind ----------------------------------------------------
-  // Always-on breeze that drives smokeTune.wind_x. New games roll their
-  // initial tier so the surface never starts with the same wind every run.
-  // Only affects smoke — no impact on player physics.
-  // Visible to the player via windsocks rendered near both stations.
-  var surfaceWind = {
-    current: 0,
-    target: 0,
-    shiftT: 10,
-    flutter: 0,
-  };
-
-  // Wind tier state machine.
-  // Transitions:  still → calm / strong
-  //               calm  → calm-same / calm-opposite / still / strong-same
-  //               strong → calm-same (always)
-  // After a strong→calm transition, that calm can only go to still or
-  // calm-opposite (no immediate re-escalation).
-  var windTier    = 'still';   // 'still' | 'calm' | 'strong'
-  var windDir     = 1;         // current signed direction (+1 / -1)
-  var windFromStrong = false;  // true when this calm followed a strong
-  var windGustT   = 0;         // countdown to next gust check while strong
-
-  var WIND_SPLAT_VEL    = 1.0;
-  var WIND_SPLAT_RADIUS = 0.045;
-  var WIND_SPLAT_NX     = 9;
-  var WIND_FALLBACK     = 12;
-
-  // Live-tunable — read every frame so slider changes apply immediately.
-  // Effective wind_x per tier (user-tuned: magnitude × shader scale).
-  var WIND_CALM   = 0.083;   // calm stays subtle
-  var WIND_STRONG = 0.45;    // v11.74 — was 0.86; high-wind tier toned down
-  var WIND_GUST   = 0.95;    // v11.74 — was 2.15; gust peaks went way too high
-  var WIND_VISUAL_MAX = 0.45; // sock/banner full-deflect at ~strong level (tracks WIND_STRONG)
-
-  function windSetTarget(tier, dir, target, shiftT, gustT, currentScale) {
-    windTier = tier;
-    windDir = dir || (Math.random() < 0.5 ? -1 : 1);
-    surfaceWind.target = target;
-    surfaceWind.shiftT = shiftT;
-    windGustT = gustT || 0;
-    if (currentScale !== null && currentScale !== undefined) {
-      surfaceWind.current = surfaceWind.target * currentScale;
-      smokeTune.wind_x = surfaceWind.current;
-    }
-  }
-
-  function initSurfaceWind() {
-    var dir = Math.random() < 0.5 ? -1 : 1;
-    var r = Math.random();
-    windFromStrong = false;
-    surfaceWind.flutter = Math.random() * Math.PI * 2;
-    if (r < 0.22) {
-      windSetTarget('still', dir, 0, 8 + Math.random() * 35, 0, 0);
-    } else if (r < 0.58) {
-      windSetTarget('calm', dir, dir * WIND_CALM, 25 + Math.random() * 70, 0, 0.35 + Math.random() * 0.65);
-    } else if (r < 0.86) {
-      windSetTarget('strong', dir, dir * WIND_STRONG * (0.85 + Math.random() * 0.35), 22 + Math.random() * 55, 4 + Math.random() * 8, 0.45 + Math.random() * 0.45);
-    } else {
-      windSetTarget('strong', dir, dir * WIND_GUST * (0.75 + Math.random() * 0.35), 16 + Math.random() * 34, 3 + Math.random() * 6, 0.35 + Math.random() * 0.40);
-    }
-  }
-
-  function windNextTier() {
-    var r = Math.random();
-    if (windTier === 'still') {
-      windDir = Math.random() < 0.5 ? -1 : 1;
-      windFromStrong = false;
-      if (r < 0.72) {
-        windSetTarget('calm', windDir, windDir * WIND_CALM, 25 + Math.random() * 75, 0, null);
-      } else {
-        windSetTarget('strong', windDir, windDir * WIND_STRONG, 25 + Math.random() * 55, 5 + Math.random() * 9, null);
-      }
-
-    } else if (windTier === 'calm') {
-      if (windFromStrong) {
-        if (r < 0.5) {
-          windSetTarget('still', windDir, 0, 18 + Math.random() * 45, 0, null);
-        } else {
-          windDir = -windDir;
-          windSetTarget('calm', windDir, windDir * WIND_CALM, 25 + Math.random() * 75, 0, null);
-        }
-        windFromStrong = false;
-      } else {
-        if (r < 0.42) {
-          windSetTarget('calm', windDir, windDir * WIND_CALM, 25 + Math.random() * 75, 0, null);
-        } else if (r < 0.62) {
-          windDir = -windDir;
-          windSetTarget('calm', windDir, windDir * WIND_CALM, 25 + Math.random() * 75, 0, null);
-        } else if (r < 0.76) {
-          windSetTarget('still', windDir, 0, 18 + Math.random() * 45, 0, null);
-        } else {
-          windSetTarget('strong', windDir, windDir * WIND_STRONG, 25 + Math.random() * 55, 5 + Math.random() * 9, null);
-        }
-      }
-
-    } else {
-      windFromStrong = true;
-      windSetTarget('calm', windDir, windDir * WIND_CALM, 25 + Math.random() * 75, 0, null);
-    }
-  }
-
-  function updateSurfaceWind(dt) {
-    if (windTier === 'strong') {
-      windGustT -= dt;
-      if (windGustT <= 0) {
-        surfaceWind.target = windDir * (Math.random() < 0.55 ? WIND_GUST * (0.85 + Math.random() * 0.30) : WIND_STRONG * (0.85 + Math.random() * 0.35));
-        windGustT = 4 + Math.random() * 9;
-      }
-    }
-
-    surfaceWind.shiftT -= dt;
-    if (surfaceWind.shiftT <= 0) windNextTier();
-
-    var k = 1 - Math.exp(-0.35 * dt);
-    surfaceWind.current += (surfaceWind.target - surfaceWind.current) * k;
-    surfaceWind.flutter += dt * (3 + Math.abs(surfaceWind.current) * 2.5);
-    smokeTune.wind_x = surfaceWind.current;
-  }
-
   // ----- Live-tunable smoke parameters (wired to the side panel) ----------
   // All numeric. Sliders in sluice.html mutate this object directly.
   var smokeTune = {
@@ -53428,9 +54673,10 @@
   // Wind belongs to the world, not an exhaust recipe or its emission switch.
   // Refresh it for every active field, including a plume fading after equip,
   // and move the surface cutoff with the camera so cave smoke stays sheltered.
-  function smokeFluidApplyWind(driver) {
+  function smokeFluidApplyWind(driver, timeScale) {
     if (!driver || !driver.config) return;
-    driver.config.wind_x = smokeTune.wind_x;
+    // Dye is advected in normalized coordinates using simulation time.
+    driver.config.wind_x = p4WindSpeed() / (Math.max(1,smokeFluidDomainWorldW) * (timeScale || 1));
     var originY = cam.y - smokeFluidMarginWorldY;
     var surfaceY = (SKY_ROWS * TILE - originY) / Math.max(1, smokeFluidDomainWorldH);
     driver.config.wind_above_y = Math.max(0, Math.min(1, 1 - surfaceY));
@@ -53519,8 +54765,7 @@
       var sideJ = Math.sin(smokeFluidShedPhase) * 0.8;
       var velX = sideJ * smokeTune.diesel_shed_amp
                - player.dir * smokeTune.diesel_dir_force * (isActive ? 1 : 0.4)
-               - player.vx * smokeTune.diesel_vx_coupling
-               + smokeTune.wind_x;
+               - player.vx * smokeTune.diesel_vx_coupling;
       var velY = (isActive ? smokeTune.diesel_velY_active : smokeTune.diesel_velY_idle)
                + smokeTune.wind_y;
       velX *= motionScale;
@@ -53642,7 +54887,7 @@
       var smokeRun = !PERF_SMOKE_IDLE_SKIP || smokeAwakeT > 0;
       var _us5 = performance.now();
       if (smokeRun) {
-        smokeFluidApplyWind(smokeDriver);
+        smokeFluidApplyWind(smokeDriver, smokeTimeScale);
         if (smokeDriver.setMovingBodies) smokeDriver.setMovingBodies(smokeFluidMovingBodies(),
           cam.x - smokeFluidMarginWorldX, cam.y - smokeFluidMarginWorldY,
           smokeFluidDomainWorldW, smokeFluidDomainWorldH, smokeStepDt,
@@ -53799,7 +55044,7 @@
     var t = performance.now() * 0.001;
     var a = Math.max(0.10, Math.min(0.58, rate * (active ? 3.0 : 4.6)));
     var h = active ? 12 : (moving ? 9 : 6);
-    var lean = -player.dir * (1.0 + Math.abs(player.vx) * 0.010) + smokeTune.wind_x * 1.5;
+    var lean = -player.dir * (1.0 + Math.abs(player.vx) * 0.010) + (player.y < SKY_ROWS*TILE ? surfaceWind.current * 1.5 : 0);
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     var grad = ctx.createLinearGradient(ex.x, ex.y + 1.5, ex.x + lean, ex.y - h);
@@ -54630,6 +55875,7 @@
   // the fluid solver create the rolls; there are no constructed wake eddies.
   // Route the same world flow to both fields after their camera scroll.
   function rocketSmokeCouple(driver, dt, timeScale) {
+    if(p4Fan.power)p4FanSmoke(driver,dt,timeScale);
     if (!rocketJetVisible() || dt <= 0) return;
     var dims;
     if (driver) {
@@ -67963,6 +69209,9 @@
     cash:'M5 8l4-5h7l4 5v9l-5 4H8l-5-5z M11 8h5m-5 0c-3 0-3 4 0 4h2c3 0 3 4 0 4H8M12 7v10',
     sun:'M17 12a5 5 0 1 0-10 0a5 5 0 0 0 10 0 M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12l2 2M4 20l2-2M18 6l2-2',
     moon:'M20 15a9 9 0 1 1-11-11A9 9 0 0 0 20 15ZM17 3v6m-3-3h6',
+    wind:'M3 9h12a3 3 0 1 0-3-3M2 13h17a2.5 2.5 0 1 0-2.5-2.5M5 17h8a2 2 0 1 1-2 2',
+    storm:'M6 14a4 4 0 0 1 0-8a6 6 0 0 1 11 1a4 4 0 0 1 0 7M12 10l-4 6h5l-2 6 6-8h-6',
+    west:'M20 12H4m6-6-6 6 6 6',
     weather:'M6 15a4 4 0 0 1 1-8a6 6 0 0 1 11 1a4 4 0 0 1 0 8 M8 17l-1 3M13 17l-1 3M17 19l-1 3',
     snow:'M12 2v20M3 7l18 10M3 17L21 7 M9 4l3 3l3-3 M9 20l3-3l3 3 M3 11l4-2V5 M21 13l-4 2v4 M3 13l4 2v4 M21 11l-4-2V5',
     bath:'M2 12h20v2c0 4-3 6-6 6H8c-4 0-6-3-6-6z M6 21v1m12-1v1M7 9Q5 7 7 5M12 9c-3-3 3-4 0-7M17 9q-2-2 0-4',
@@ -67990,7 +69239,7 @@
     var root=document.createElement('div');root.id='hc';
     root.innerHTML=
       '<div id="hc-game">'+
-      '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Sunrise, sunset and weather"><i id="hc-sun"></i><span id="hc-clock"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+'</div>'+
+      '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Wind, sky and weather"><i id="hc-sun"></i><span id="hc-clock"></span><span id="hc-wind"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+'</div>'+
       '<div class="hc-right hc-group"><b id="hc-cash"></b><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
       '<div id="hc-outdoors"><div id="hc-rail">'+
       '<div id="hc-stamp">'+p3Icon('mark')+'<div>SLUICE<small>HOLLOW CREEK</small></div></div>'+
@@ -68067,6 +69316,7 @@
     if(key==='catalog'){p3Close();ledgerToggle();}
     if(key==='shop'){p3Close();if(p3Town())enterShopFloor();}
     if(key==='hints'){p3.hints=!p3.hints;p3Open('book');}
+    if(key.indexOf('wind-')===0){p4CallWind(key==='wind-west'?-1:key==='wind-east'?1:0);p3Close();}
     if(key.indexOf('weather-')===0){p3Front(key.slice(8));p3Close();}
     if(key.indexOf('part-')===0){p3Tab=key.slice(5);p3Open('rig');}
     if(key==='order')p3Buy();
@@ -68084,34 +69334,32 @@
   }
   function p3AimText() {
     if(!p3Nav)return 'Show bearing';
-    var h=hollowsNext();
-    if(!h)return 'All six pearls recovered';
-    var x=player.x+PLAYER_W*.5,y=player.y+PLAYER_H*.5;
-    var deep=y>SKY_ROWS*TILE+TILE*.65;
-    var dx=(deep?h.x:h.entryX)-x,dy=h.y-y;
-    var mark=Math.abs(dx)<TILE*1.5?(deep&&dy<0?'↑':'↓'):(dx>0?'→':'←');
-    var side=Math.round(Math.abs(dx)/TILE);
-    if(deep && side>2)mark=dx>0?(dy>TILE*2?'↘':dy<-TILE*2?'↗':'→'):(dy>TILE*2?'↙':dy<-TILE*2?'↖':'←');
-    var dist=Math.round((deep?Math.hypot(dx,dy):Math.abs(dx))/TILE);
-    return h.name+'   '+mark+' '+(!deep&&side<2?'  Dig here':dist+' m');
+    var hint=hollowsHint();
+    if(hint)return hint;
+    return !hollowsNext() ? 'All six pearls recovered' : '';
   }
   function p3Cue() {
+    if(p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
     if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   V  Bring to the baths';
     if(p3Jet.armed)return (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');
     if(siphon.equipped)return 'Scoop running   /   F to stow   ·   Right click to dump & launch';
     if(!p3.hints)return '';
     if(player.fuel<maxFuel*.23&&player.y>SKY_ROWS*TILE)return p3.recall?'U    Winch home with your cargo':'Low fuel    /    Space to climb back to town';
-    if(p3.played<6)return 'A D   Drive      S   Dig      Space   Fly      Drag the soft slime';
-    if(p3.played<12 && player.y<SKY_ROWS*TILE)return 'A visitor from the sky. Try bouncing it off the roof of your rig.';
-    if(player.y>(SKY_ROWS+2)*TILE&&!hollowsFound())return 'Find the glowing pearl   ·   F scoops water   ·   Space flies up';
-    if(hollowsFound()===1 && p3.pump<1 && player.y>(SKY_ROWS+2)*TILE && player.y<(SKY_ROWS+12)*TILE)
-      return 'Hold Space to climb the shaft   ·   Steer onto land at the top';
-    if(p3Town()&&hollowsFound()&&p3.pump<1 && money>=85)return 'Hydrojet available    /    G to outfit your rig';
+    for(var i=0;i<hollowsSites.length;i++){
+      var site=hollowsSites[i];
+      if(site.awake>.87 && !site.touched)return site.note;
+    }
+    if(p3.played<7)return 'A D   Drive      S   Dig      Space   Fly      Drag the soft slime';
+    if(p3.played<16 && player.y<SKY_ROWS*TILE)return 'Hold Shift and aim at the snow with your mouse';
+    if(p3.played<24 && player.y<SKY_ROWS*TILE)return 'Fly left past the mill to the spring    ·    F to scoop';
+    if(p3.played<42 && player.y>(SKY_ROWS+2)*TILE)return 'F   Scoop water      Right click   Dump & launch      Space   Fly';
+    if(!p3Town())return '';
     if(paydirt.pending && paydirt.pending.status==='ready')return 'P    Collect your wash at the mill';
-    if(p3Town()&&bathGuests.some(function(g){return !g.paid;})&&!bathServed)return 'V    A guest is waiting in the bathhouse';
-    if(p3.played<38&&p3Town()&&!hollowsFound())return 'Follow the turquoise seam below the mill   ·   Hold S to drill';
-    if(p3Town()&&paydirtUsed()>=2)return 'P    Wash your load at the mill';
-    if (p3.played<52 && p3Town())return 'P    Try the mill with the starter gravel';
+    if(p3.played<38)return 'Click the clock to call a squall or change the wind';
+    if(p3.played<52 && paydirtStored()+paydirtUsed()>0)return 'P    Try the mill with the starter gravel';
+    if(p3.played<68 && !bathServed && bathGuests.some(function(g){return !g.paid;}))return 'V    A guest is waiting in the bathhouse';
+    if(!p3.pump && money>=85 && !p3.jetNoted)p3.jetNoted=p3.played;
+    if(!p3.pump && p3.jetNoted && p3.played-p3.jetNoted<8)return 'Hydrojet available    /    G to outfit your rig';
     return '';
   }
   function p3BathHud() {
@@ -68155,6 +69403,9 @@
     if(bathMode){p3BathHud();return;}
     var mins=Math.floor(timeOfDay*1440)%1440;
     p3Text(a.clock,'Day '+p3.day+'  ·  '+('0'+Math.floor(mins/60)).slice(-2)+':'+('0'+mins%60).slice(-2));
+    var wind=p4WindSpeed(), speed=Math.round(Math.abs(wind)*3.6/TILE);
+    p3Text(a.wind,(speed?(wind<0?'← ':'→ ')+speed+' km/h':'Calm'));
+    a.wind.classList.toggle('gust',surfaceWind.pulse>0);
     var sym=weather.pcp>.04?(rain.climate.kind==='snow'?'snow':'weather'):computeSunY(timeOfDay)>0?'sun':'moon';
     if(a.sun.dataset.symbol!==sym){a.sun.dataset.symbol=sym;a.sun.innerHTML=p3Icon(sym);}
     var fuel=Math.round(player.fuel/maxFuel*100),hull=Math.round(player.hull/getMaxHull()*100);
@@ -68180,7 +69431,8 @@
     a.tank.hidden=!(siphonTotal()||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
     p3Text(a.tank.querySelector('span'), tank.name+' '+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
-    p3Text(a.tip.querySelector('span'),p3AimText());
+    var bearing=p3AimText();a.tip.hidden=!bearing;
+    p3Text(a.tip.querySelector('span'),bearing);
     var str=p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
   }
   // The field catalogue doubles as the rig's radio. The existing town shop
@@ -68271,14 +69523,18 @@
   }
   function p3FieldBook() {
     var h=hollowsNext();
-    var page='<div class="hc-pages"><article><small>Field notes  /  Hollow Creek</small><h3>'+(h?h.name:'The six pearls')+'</h3>'+
-      '<p>'+(h?(h.index===0?'Look for the turquoise outcrop beneath the mill chute. Hold S until the ceiling gives way. Try a short burst of thrust toward the pearl.':'Look for a seam '+Math.abs(h.c-DECK_CENTER_COL)+' m '+(h.c<DECK_CENTER_COL?'west':'east')+' of the town marker. There’s a signal about '+h.depth+' m below the grass.'):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
-      '<div class="hc-sites">'+hollowsSites.map(function(site,i){return '<div class="'+(site.found?'found':site===h?'next':'')+'"><b>'+(site.found?'◆':'◇')+'</b> '+(site.found||site===h?site.name:'Uncharted')+'<span>'+site.depth+' m</span></div>';}).join('')+'</div>'+
+    var page='<div class="hc-pages"><article><small>Field notes  /  Hollow Creek</small><h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
+      '<p>'+(h?(h.visited?h.note:h.rumor):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
+      '<div class="hc-sites">'+hollowsSites.map(function(site){
+        var known=site.visited||site.found;
+        return '<div class="'+(site.found?'found':site===h?'next':'')+'"><b>'+(site.found?'◆':'◇')+'</b> '+
+          (known?site.name:site.traced?'Mineral trail':'Uncharted')+'<span>'+(known?site.depth+' m':'—')+'</span></div>';
+      }).join('')+'</div>'+
       '<div class="hc-stat">'+hollowsFound()+' of '+hollowsSites.length+' pearls  ·  '+bathServed+' guests bathed</div>'+
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
       '<h4>Drive & explore</h4><p>A / D to drive, S to dig, Space or W to fly. Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
-      '<h4>Bring it home</h4><p>Park at the yellow fuel pumps to repair, sell ore and deposit soil. Press P in town to wash it. Selling fills the mill tank. Y opens the spillway above the first spring. Each pearl lights a lamp and adds 15 L of capacity. G fits upgrades. Click the red shop for explosives, supplies and exhausts.</p>'+
-      '<h4>Play with water</h4><p>Toggle F to scoop water, snow or a resting visitor. Right click to dump the whole tank and launch. R selects a tank. Equip a purchased Hydrojet with X and hold to spray. Click the clock to change the weather.</p>'+
+      '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the outfitter for supplies and exhausts.</p>'+
+      '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
       '<h4>Collect shells</h4><p>V opens the baths in town. Ring for a guest. Fill the tub with 2, drop coal with C, drag flint with F and pump the bellows with B. Keep 40 L or more at 30–48°C. Each soak earns a shell.</p>'+
       '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div></article></div>';
     return page;
@@ -68296,11 +69552,14 @@
     p3Pane=page;p3El.game.hidden=true;p3El.desk.hidden=false;
     var title=page==='tow'?'Recovery truck':page==='book'?'Field journal':page==='weather'?'Sky & weather':'Outfit the rig';
     var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+Math.floor(money*.10)+' (10% of your cash). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
-      '<div class="hc-front"><p>Call a short weather front or wind the sky forward to the next sunrise or sunset. The clock keeps running afterward.</p><div>'+
-      p3Btn('weather-clear','Clear skies','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-snow','Snow','snow')+'</div><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div></div>':p3Bench();
+      '<div class="hc-front hc-sky"><small>Weather</small><div>'+
+      p3Btn('weather-clear','Clear','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-storm','Thunder','storm')+p3Btn('weather-snow','Snow','snow')+p3Btn('weather-squall','Squall','wind')+'</div>'+
+      '<small>Wind  /  24-second gusts</small><div>'+p3Btn('wind-west','Blow west','west')+p3Btn('wind-auto','Natural','wind')+p3Btn('wind-east','Blow east','arrow')+'</div>'+
+      '<small>Time of day</small><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div>'+
+      '<p>Hold Shift and aim the air hose to blow snow, smoke and water around your rig.</p></div>':p3Bench();
     p3El.desk.innerHTML='<div class="hc-window '+page+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header><h2>'+title+'</h2><span>$'+money.toLocaleString('en-US')+'</span>'+p3Icon('shell')+p3.shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
       inner+'<footer>'+ (page==='book'?p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Outfit','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
-      p3Btn('book','Journal','map','J')+(p3Town()?p3Btn('shop','Town shop','gear'):p3Btn('rescue','Get home','line')) )+'<span>'+(saveLastOk?'v29.2.0':'Save failed')+'</span></footer></div>';
+      p3Btn('book','Journal','map','J')+(p3Town()?p3Btn('shop','Town shop','gear'):p3Btn('rescue','Get home','line')) )+'<span>'+(saveLastOk?'v29.3.0':'Save failed')+'</span></footer></div>';
     var nc=p3El.desk.querySelector('.hc-list'); if(nc)nc.scrollTop=y;
     p3El.desk.querySelector('[data-hc="close"]').focus({preventScroll:true});
   }
@@ -81787,7 +83046,28 @@
         }
       }
 
-      // Water entry and exit are silent; the liquid visuals carry contact.
+      if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
+        var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));
+        var breeze=Math.abs(surfaceWind.current||0)*outside;
+        var jet=p4Fan.power;
+        var windGain=.17*breeze*breeze+.24*jet;
+        if(windGain>.002)sfxLoop('fall-wind',{gain:windGain,pitch:.7+.41*breeze+.7*jet,
+          filter:850+breeze*1800+jet*2500,ramp:jet>.04 ? .055 : .22});
+        // Count water in the small ring just outside the rig's hull.
+        // Hysteresis prevents a lone drop starting a chain of splashes.
+        if(worldRainEnabled && rain.waterCells!==_audio.lastCells){
+          _audio.lastCells=rain.waterCells;
+          var wet=0,px=player.x+PLAYER_W*.5,py=player.y+PLAYER_H;
+          for(var probe=-2;probe<=2;probe++)wet+=rain.waterCells[rainCell(px+probe*7,py+2)]||0;
+          var inPool=wet>(_audio.inPool?7:22);
+          if(inPool!==!!_audio.inPool&&rain.time>(_audio.splashAt||0)){
+            var impact=Math.min(1,Math.hypot(player.vx,player.vy)/290);
+            if(impact>.11||inPool)sfxPlay(inPool?'liquid-enter':'liquid-exit',{gain:.11+impact*.35});
+            _audio.splashAt=rain.time+.9;
+          }
+          _audio.inPool=inPool;
+        }
+      }
     } catch (e) { /* never break the game loop over audio */ }
   }
 
@@ -81868,7 +83148,9 @@
     // bail without rescheduling so the loop dies and the chips idle. resumeGame
     // re-kicks it. (pauseGame also cancels the pending handle; this is backup.)
     if (gamePaused || mobileLandscapeBlocked) { gameRafId = 0; return; }
-    var frameIntervalMs = time - lastTime;
+    // A modal can close after the timestamp of the next queued frame.
+    // Such a frame has no simulation time, never a negative timestep.
+    var frameIntervalMs = Math.max(0,time - lastTime);
     var dt = frameIntervalMs / 1000;
     if (dt > 0.1) dt = 0.1;
     lastTime = time;
@@ -82288,6 +83570,7 @@
     var _t0 = performance.now();
     update(dt);
     if (typeof hollowsTick === 'function') hollowsTick(dt);
+    if (typeof watershedTick === 'function') watershedTick(dt);
     if (typeof p3Tick === 'function') p3Tick(dt);
     var _t1 = performance.now();
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
@@ -82348,7 +83631,7 @@
     _ts = performance.now();
     var _bathPart = performance.now(); liquidToolSync(); perfMark('bath.syncReadback', _bathPart);
     _bathPart = performance.now(); mineralLiquidTick(dt); perfMark('bath.streaming', _bathPart);
-    _bathPart = performance.now(); siphonTick(dt); p3JetTick(dt); perfMark('bath.scoop', _bathPart);
+    _bathPart = performance.now(); siphonTick(dt); p3JetTick(dt); p4FanTick(dt); perfMark('bath.scoop', _bathPart);
     if (!gameOver && !gameWon) {
       _bathPart = performance.now(); skySlimeTick(dt); perfMark('bath.visitors', _bathPart);
       _bathPart = performance.now(); bathGuestTick(dt); perfMark('bath.guests', _bathPart);

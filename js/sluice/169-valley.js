@@ -454,6 +454,10 @@
     }
 
     function stringLights(x0, y0, x1, y1, drop, night, distance) {
+      // A gust lifts the middle of the span. Each little socket swings
+      // below its own anchor, with a slight lag along the line.
+      var breeze = surfaceWind.current || 0, flutter = surfaceWind.flutter || 0;
+      drop += Math.abs(breeze) * (2 * Math.sin(flutter * 0.56 + x0) - 3);
       var count = Math.max(2, Math.round((x1 - x0) / distance));
       ctx.strokeStyle = 'rgba(24,26,35,.9)';
       ctx.lineWidth = 1.25;
@@ -465,8 +469,9 @@
         var t = i / count,
           x = x0 + t * (x1 - x0),
           y = y0 + t * (y1 - y0) + drop * 4 * t * (1 - t);
-        ctx.fillStyle = '#312b29';
-        ctx.fillRect(x - 1, y - 0.2, 2, 3);
+        var dx = breeze * (2.4 + Math.sin(flutter * 1.2 - i * 0.62));
+        stroke(ctx, '#312b29', 2, [x, y, x + dx, y + 3]);
+        x += dx;
         dot(ctx, '#553424', x, y + 3.3, 2.1);
         dot(ctx, night > 0.46 ? '#ffda7e' : '#ffc266', x, y + 3.4, 1.52);
         halo(x, y + 3.4, 17, night * 0.88);
@@ -477,19 +482,14 @@
         tower = sluiceAnchorX();
       var pad = pumpPadRect();
       if (right < home - 525 || left > home + 910) return;
+      creekVillage.street(home, pad.x, sy);
       // Arching runs of copper wire hung from the eaves. Lamps have their own
       // tiny pools of light so their silhouettes remain readable during dusk.
-      stringLights(tower + 37, sy - 175, home - 33, sy - 95, 15, night, 32);
+      stringLights(tower + 37, sy - 175, home - 33, sy - 92, 15, night, 32);
       stringLights(home + 30, sy - 91, home + 150, sy - 72, 17, night, 25);
-      stringLights(home + 150, sy - 72, pad.x - 38, sy - 61, 18, night, 26);
+      stringLights(home + 150, sy - 72, pad.x - 38, sy - 63, 18, night, 26);
       if (typeof banyaX !== 'undefined' && ENABLE_BATH && banyaX > pad.x && banyaX < pad.x + 390)
         stringLights(pad.x + 100, sy - 61, banyaX + 2, sy - 119, 30, night, 28);
-      // A backing board under the canopy gives contrast to the tiny service
-      // lettering when early light fills the valley behind the pump.
-      ctx.fillStyle = '#392f2d';
-      ctx.fillRect(pad.x - 1, sy - 53, pad.w + 2, 12);
-      ctx.fillStyle = '#86583e';
-      ctx.fillRect(pad.x - 1, sy - 42, pad.w + 2, 1);
       // Weathered trestles and a runoff pipe on the rear plane.
       var x = tower + 108;
       stroke(ctx, '#261e1b', 5, [x, sy - 16, x + 71, sy - 59, x + 71, sy - 10, x, sy - 77]);
@@ -828,7 +828,7 @@
       if (!wheel) wheel = sheet(96, 96, 3, paintWheel);
       ctx.save();
       ctx.translate(x, sy);
-      // Flume braces and the feed pipe run down the cylinder.
+      // The flume feed pipe runs between the headhouse windows.
       stroke(ctx, '#2a2425', 8, [-12, -158, -12, -119, 6, -110, 43, -110]);
       stroke(ctx, '#8a4d30', 5.5, [-12, -158, -12, -119, 6, -110, 43, -110]);
       stroke(ctx, '#ecae62', 1.5, [-14, -157, -14, -118, 6, -108, 43, -108]);
@@ -838,7 +838,9 @@
         ctx.fillStyle = '#bd7643';
         ctx.fillRect(-16, -148 + 22 * v, 8, 2);
       }
-      // Oil-stained ribs and valves along the upright.
+      // Access ladder between the upper window and the headrace.
+      ctx.save();
+      ctx.translate(11, 0);
       for (var rib = 0; rib < 9; rib++) {
         var ry = -151 + rib * 14;
         stroke(ctx, '#29212a', 1.7, [9, ry, 19, ry]);
@@ -848,6 +850,7 @@
       stroke(ctx, '#ab8262', 1.6, [7, -152, 7, -54]);
       stroke(ctx, '#242037', 3, [20, -151, 20, -38]);
       stroke(ctx, '#b48766', 1.6, [20, -151, 20, -38]);
+      ctx.restore();
       dot(ctx, '#211d26', -10, -79, 7.6);
       dot(ctx, '#c7894b', -10, -79, 6.4);
       dot(ctx, '#443030', -10, -79, 5.4);
@@ -865,7 +868,7 @@
       ctx.fillStyle = '#f4bc6f';
       ctx.fillRect(54, -98, 10, 1);
       // The sluice tail empties into a gated tank. The outlet is directly
-      // over Lantern Spring. Its windows show the six actual discoveries.
+      // above the starting shaft. Its windows show the six actual discoveries.
       stroke(ctx,'#17181c',10,[244,-35,244,-62,267,-62,267,-47]);
       stroke(ctx,'#b16a39',7,[244,-35,244,-62,267,-62,267,-47]);
       stroke(ctx,'#ffce89',1.4,[242,-36,242,-64,269,-64,269,-50]);

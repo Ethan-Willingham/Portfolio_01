@@ -350,6 +350,7 @@
   // the fluid solver create the rolls; there are no constructed wake eddies.
   // Route the same world flow to both fields after their camera scroll.
   function rocketSmokeCouple(driver, dt, timeScale) {
+    if(p4Fan.power)p4FanSmoke(driver,dt,timeScale);
     if (!rocketJetVisible() || dt <= 0) return;
     var dims;
     if (driver) {
