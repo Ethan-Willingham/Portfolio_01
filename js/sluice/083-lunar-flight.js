@@ -91,18 +91,22 @@
     var e=m.entry,p=m.rig;
     var r=m.intro=Math.max(0,LUNAR_LAND_TIME-t);
     e.elapsed=t;
-    var flight=Math.min(r,1.75);
+    // Round off the top of the descent. At both joins the speed is
+    // the derivative of lift, so the suspension loads progressively.
+    var blend=Math.max(0,Math.min(1,(2.15-r)/.8));
+    var flight=r<=1.35?r:1.75-.4*blend*blend;
     var lift=e.quiet?14*lunarEase(r/LUNAR_LAND_TIME):flight*(22+184*flight);
     p.x=p.renderX=e.pad-e.dir*lift*.39;
     p.y=p.renderY=e.floor-lift;
-    p.vy=!e.quiet && r>0 && r<1.75?22+368*flight:0;
+    p.vy=e.quiet || !r?0:(22+368*flight)*blend+(e.vy||0)*(1-lunarEase(t/.76));
     p.vx=p.vy*.39*e.dir;
     var past=lunarEase((t-1.55)/1.23);
     p.bodyTiltRender=e.quiet?0:e.tilt*(1-lunarEase(t/.5))+
        e.dir*(.32*Math.sin(Math.min(1,t/2)*Math.PI)-.20*Math.sin(past*Math.PI));
     var release=lunarEase((t-.38)/.72);
     var brake=lunarEase((t-1.99)/.78);
-    p.thrustSpool=Math.max((1-release)*.93,brake*(.62+.38*lunarEase(r/.44))*lunarEase(r/.12));
+    var launch=.93*(1-(1-e.spool)*(1-lunarEase(t/.21)));
+    p.thrustSpool=Math.max((1-release)*launch,brake*(.62+.38*lunarEase(r/.44))*lunarEase(r/.12));
     p.thrusting=p.thrustSpool>.18;
     p.onGround=r===0;
     m.camX=p.x+11; m.camY=p.y+PLAYER_H;

@@ -13,7 +13,7 @@ const game = vm.createContext({
 });
 const read = file => readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8');
 vm.runInContext(read('100-render-terrain').match(/function tileHash01\([^]*?\n  \}/)[0],game);
-for (const name of ['082-lunar-world','083-lunar-flight','151-lunar-sky','185-lighting']) vm.runInContext(read(name),game);
+for (const name of ['082-lunar-world','083-lunar-flight','151-lunar-sky','154-lunar-orbit','185-lighting']) vm.runInContext(read(name),game);
 
 const step = n => {
   for(let i=0;i<n;i++){
@@ -24,7 +24,23 @@ const step = n => {
 };
 assert.equal(game.lunarSave(),undefined);
 assert.equal(game.lunarLog(),'');
+// The globe should be fully framed and leave the rig a clear lane.
+for (const [w,h] of [[1280,720],[844,390],[640,280],[760,880],[2560,1080]]) {
+  const r=game.lunarArrivalRadius(w,h), x=game.lunarArrivalX(w,h);
+  assert.ok(x>r && x+r<w/2 && .35*h>r,'unclipped arrival at '+w+'x'+h);
+}
+game.player.vy=-165;
+game.player.thrustSpool=1;
 game.lunarBegin();
+assert.equal(game.lunar.rig.vy,-165,'entry preserves the climbing pose');
+const camera=game.lunarArrivalCamera(1280,720,game.lunar.entry,1,450);
+assert.deepEqual([camera.x,camera.y-13*camera.scale,camera.scale],[640,360,1]);
+const probe={entry:{...game.lunar.entry},rig:{}};
+for (let t=0;t<=game.LUNAR_LAND_TIME;t+=1/120) {
+  const prev=probe.rig.vy;
+  game.lunarSetApproach(probe,t);
+  if(t>0) assert.ok(Math.abs(prev-probe.rig.vy)<13,'smooth banking and braking');
+}
 game.keys.w=true;
 for (let i=0; i<60 && !game.lunar.dig; i++) step(1);
 const mid=game.lunarSave();

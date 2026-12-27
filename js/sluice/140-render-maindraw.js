@@ -1031,7 +1031,10 @@
 
     // ---- Rocket plume: smoke wake, ground wash, additive flame core ----
     var _rRp = performance.now();
-    try { drawRocketPlume(); } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
+    try {
+      if (lunarAltitude()>LUNAR_CROSSING-8) drawLunarAscentBurn();
+      else drawRocketPlume();
+    } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
     perfMark('render.rocketPlume', _rRp);
 
     // ---- Player ground shadow (drawn BEFORE jello so the gel covers it,

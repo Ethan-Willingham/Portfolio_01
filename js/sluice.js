@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.5.7';
+  var GAME_VERSION = 'v29.6.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -27063,8 +27063,8 @@
     var entry=pos?null:{
       x:(player.renderX+PLAYER_W/2-cam.x)*worldScale/viewW,
       y:(player.renderY+PLAYER_H/2-cam.y)*worldScale/viewH,
-      dir:player.dir||1, tilt:player.bodyTiltRender||0,
-      zoom:worldScale, skyTime:performance.now()/1000,
+      dir:player.dir||1, tilt:player.bodyTiltRender||0, vy:player.vy||0,
+      zoom:worldScale, skyTime:performance.now()/1000, spool:player.thrustSpool||0,
       quiet:combatReduceMotion, elapsed:0
     };
     lightingInit(m);
@@ -27217,18 +27217,22 @@
     var e=m.entry,p=m.rig;
     var r=m.intro=Math.max(0,LUNAR_LAND_TIME-t);
     e.elapsed=t;
-    var flight=Math.min(r,1.75);
+    // Round off the top of the descent. At both joins the speed is
+    // the derivative of lift, so the suspension loads progressively.
+    var blend=Math.max(0,Math.min(1,(2.15-r)/.8));
+    var flight=r<=1.35?r:1.75-.4*blend*blend;
     var lift=e.quiet?14*lunarEase(r/LUNAR_LAND_TIME):flight*(22+184*flight);
     p.x=p.renderX=e.pad-e.dir*lift*.39;
     p.y=p.renderY=e.floor-lift;
-    p.vy=!e.quiet && r>0 && r<1.75?22+368*flight:0;
+    p.vy=e.quiet || !r?0:(22+368*flight)*blend+(e.vy||0)*(1-lunarEase(t/.76));
     p.vx=p.vy*.39*e.dir;
     var past=lunarEase((t-1.55)/1.23);
     p.bodyTiltRender=e.quiet?0:e.tilt*(1-lunarEase(t/.5))+
        e.dir*(.32*Math.sin(Math.min(1,t/2)*Math.PI)-.20*Math.sin(past*Math.PI));
     var release=lunarEase((t-.38)/.72);
     var brake=lunarEase((t-1.99)/.78);
-    p.thrustSpool=Math.max((1-release)*.93,brake*(.62+.38*lunarEase(r/.44))*lunarEase(r/.12));
+    var launch=.93*(1-(1-e.spool)*(1-lunarEase(t/.21)));
+    p.thrustSpool=Math.max((1-release)*launch,brake*(.62+.38*lunarEase(r/.44))*lunarEase(r/.12));
     p.thrusting=p.thrustSpool>.18;
     p.onGround=r===0;
     m.camX=p.x+11; m.camY=p.y+PLAYER_H;
@@ -41994,7 +41998,10 @@
 
     // ---- Rocket plume: smoke wake, ground wash, additive flame core ----
     var _rRp = performance.now();
-    try { drawRocketPlume(); } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
+    try {
+      if (lunarAltitude()>LUNAR_CROSSING-8) drawLunarAscentBurn();
+      else drawRocketPlume();
+    } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
     perfMark('render.rocketPlume', _rRp);
 
     // ---- Player ground shadow (drawn BEFORE jello so the gel covers it,
@@ -44426,9 +44433,155 @@
 
     if (clipNeeded) ctx.restore();
   }
+  // Orthographic projection for the lunar flyby. Rows are parallels in
+  // screen space, columns are longitudes. Each longitude always sees the
+  // same sunlight. Rotating to the far side only changes the read offset,
+  // even at the poles and at the day/night line.
+  var lunarDisc, lunarDiscWork;
+  var LUNAR_TURN = 1.28;
+
+  function lunarGlobeAtlas() {
+    var size = Math.max(576, Math.min(1024, Math.ceil(viewH * dpr / 48) * 64));
+    var r = size / 2, stride = Math.ceil((Math.PI + LUNAR_TURN) * r) + 4;
+    var plate = lunarGlobe(size), map = new Uint8ClampedArray(stride * size * 4);
+    plate.stride = stride;
+    plate.r = r;
+    plate.map = map;
+    plate.lit = new Uint32Array(map.buffer);
+    plate.pixels = new Uint32Array(plate.img.data.buffer);
+    plate.u = new Uint16Array(size * size);
+    plate.arc = new Float32Array(stride);
+    plate.depth = new Float32Array(stride);
+    plate.shift = -1;
+    for (var i = 0; i < stride; i++) {
+      var angle = (i - 1) / r - Math.PI / 2 - .14;
+      plate.arc[i] = Math.sin(angle);
+      plate.depth[i] = Math.cos(angle);
+    }
+    return plate;
+  }
+
+  // Sample the same near-side map seen from the valley. If image decoding
+  // is unavailable (including file URLs without a readable origin), leave
+  // the relief and lighting intact over a field of volcanic plains.
+  function lunarAlbedo(u, v) {
+    if (!moonTexData) {
+      return 159 - 63 * lunarEase((planetNoise(u * 14, v * 7) +
+        planetNoise(u * 51, v * 25) * .17 - .54) * 12);
+    }
+    var x = u * (moonTexW - 1), y = v * (moonTexH - 1);
+    var i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+    var a = (j * moonTexW + i) * 4, b = a + moonTexW * 4;
+    return (moonTexData[a] * (1 - fx) + moonTexData[a + 4] * fx) * (1 - fy) +
+      (moonTexData[b] * (1 - fx) + moonTexData[b + 4] * fx) * fy;
+  }
+
+  // Add small relief below the resolution of the albedo map. Each crater's
+  // raised lip and shaded inner wall foreshorten with latitude and longitude.
+  function lunarRelief(plate) {
+    var r = plate.r, stride = plate.stride;
+    var slope = new Float32Array(stride * r * 2);
+    for (var i = 0; i < 5800; i++) {
+      var cx = tileHash01(i, 1, 139) * stride, cy = tileHash01(i, 2, 139) * 2 * r;
+      var latitude = cy / r - 1, cos = Math.sqrt(1 - latitude * latitude);
+      if (cos < .17) continue;
+      var radius = (1.1 + 8 * Math.pow(tileHash01(i, 3, 139), 9)) * r / 425;
+      var rx = radius / cos, ry = radius * cos;
+      var lon = cx / r - Math.PI / 2 - .14;
+      var sx = -.65 * Math.cos(lon) - .64 * Math.sin(lon);
+      var sy = -.41 * cos - latitude * (.64 * Math.cos(lon) - .65 * Math.sin(lon));
+      var depth = .16 + .38 * tileHash01(i, 4, 139);
+      for (var y = Math.max(0, Math.floor(cy - ry)); y < Math.min(r * 2, cy + ry); y++) {
+        for (var x = Math.max(0, Math.floor(cx - rx)); x < Math.min(stride, cx + rx); x++) {
+          var dx = (x - cx) / rx, dy = (y - cy) / ry, d = dx * dx + dy * dy;
+          if (d >= 1) continue;
+          var wall = d < .46 ? -.85 * lunarEase(d * 5) : .53 * (1 - d) * 2;
+          slope[y * stride + x] += depth * wall * (dx * sx + dy * sy);
+        }
+      }
+    }
+    return slope;
+  }
+
+  // Spread the map projection over the first few metres of the approach.
+  // No work, including allocation, is needed for a normal valley session.
+  function buildLunarDisc(finish) {
+    if (!lunarDiscWork) {
+      lunarDiscWork = lunarGlobeAtlas();
+      lunarDiscWork.slope = lunarRelief(lunarDiscWork);
+    }
+    var p = lunarDiscWork, r = p.r, stride = p.stride;
+    var end = finish ? 2 * r : Math.min(p.row + 16, 2 * r);
+    for (var y = p.row; y < end; y++) {
+      var ny = (y + .5 - r) / r, circle = Math.sqrt(1 - ny * ny);
+      var v = .5 + Math.asin(ny) / Math.PI;
+      for (var x = 0; x < 2 * r; x++) {
+        var nx = (x + .5 - r) / (r * circle);
+        var phi = Math.asin(Math.max(-1, Math.min(1, nx))) + Math.PI / 2;
+        p.u[y * 2 * r + x] = Math.round(1 + phi * r);
+      }
+      for (var j = 0; j < stride; j++) {
+        var u = .5 + ((j - 1) / r - Math.PI / 2 - .14) / (Math.PI * 2);
+        var i = y * stride + j, k = 4 * i;
+        var a = lunarAlbedo(u, v);
+        var sun = (.64 * p.depth[j] - .65 * p.arc[j]) * circle - .41 * ny;
+        var crags = (planetNoise(j * .27, y * .27) - .5) * .15 +
+          (tileHash01(j, y, 93) - .5) * .09 + p.slope[i];
+        var ridge = crags * (.38 + .62 * lunarEase((a - 96) / 64));
+        var incident = sun + ridge, light = lunarEase((incident + .081) * 5.5);
+        var value = Math.max(0, (a - 65) * 1.62 + 46 + ridge * 152);
+        // Ivory highlands and steel-blue seas. Cool reflected light still
+        // picks out the relief on the unlit side during the bank.
+        var day = light * (.36 + .64 * Math.sqrt(Math.max(0, incident)));
+        var night = (1 - light) * (.54 + .46 * lunarEase(.95 + sun));
+        var pearl = lunarEase((a - 106) / 70);
+        p.map[k]     = 8  + value * (day * (.86 + .21 * pearl) + night * .102);
+        p.map[k + 1] = 13 + value * (day * (.94 + .09 * pearl) + night * .135);
+        p.map[k + 2] = 29 + value * (day * (1.03 - .11 * pearl) + night * .206);
+        p.map[k + 3] = 255;
+      }
+    }
+    p.row = end;
+    if (end < 2 * r) return null;
+    p.slope = p.map = null;
+    lunarDiscWork = null;
+    return p;
+  }
+
+  function drawLunarGlobe(x, y, radius, turn, bank) {
+    var p = lunarDisc || (lunarDisc = buildLunarDisc(true));
+    var shift = Math.round(turn * p.r), width = p.r * 2;
+    if (shift !== p.shift) {
+      for (var row = 0; row < width; row++) {
+        var start = row * p.stride + shift, stop = (row + 1) * width;
+        for (var i = row * width; i < stop; i++) p.pixels[i] = p.lit[start + p.u[i]];
+      }
+      p.g.putImageData(p.img, 0, 0);
+      p.shift = shift;
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(bank);
+    ctx.scale(radius, radius);
+    ctx.imageSmoothingEnabled = true;
+    if (radius < p.r * .48) ctx.imageSmoothingQuality = 'medium';
+    var glow = ctx.createRadialGradient(-.064, -.08, .895, -.064, -.08, 1.067);
+    glow.addColorStop(0, 'rgba(212,221,255,.29)');
+    glow.addColorStop(.25, 'rgba(145,177,235,.085)');
+    glow.addColorStop(1, 'rgba(88,114,206,0)');
+    ctx.fillStyle = glow; ctx.fillRect(-1.2, -1.2, 2.4, 2.4);
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.clip();
+    ctx.drawImage(p.g.canvas, -1, -1, 2, 2);
+    var rim = ctx.createRadialGradient(0, 0, .86, 0, 0, 1);
+    rim.addColorStop(0, 'rgba(126,158,230,0)');
+    rim.addColorStop(.88, 'rgba(123,164,241,.075)');
+    rim.addColorStop(1, 'rgba(159,204,255,.39)');
+    ctx.fillStyle = rim; ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
   // The sky beyond the weather. These small art plates are baked only on
   // ascent. No dependency on the clock, weather, terrain RNG or save state.
-  var lunarStars, lunarEarth, lunarDisc, lunarRange, lunarMare;
+  var lunarStars, lunarEarth, lunarRange, lunarMare;
   var LUNAR_BG = {
     highlands: ['#303549', '#41485c', '#5d6477', '#797f91', '#9497a0'],
     basin: ['#1f2232', '#2d3142', '#404559', '#54576b', '#686b7a']
@@ -44495,7 +44648,7 @@
     }
     // A short trail in a different patch of the sky on each pass.
     var seq = Math.floor(t / 11), f = (t % 11 - 3) * 1.5;
-    if (f > 0 && f < 1) {
+    if (!combatReduceMotion && f > 0 && f < 1) {
       var headX = w * (0.28 + tileHash01(seq, 0, 850) * 0.63 - f * 0.19);
       var headY = h * (0.035 + tileHash01(seq, 1, 850) * 0.14 + f * 0.15);
       ctx.fillStyle = SKY.starBright;
@@ -44509,7 +44662,7 @@
 
   // Shade the globes a strip at a time while they are still out of sight.
   // Resuming a save or skipping ahead can finish a plate immediately.
-  var lunarEarthWork, lunarDiscWork;
+  var lunarEarthWork;
   function lunarGlobe(w) {
     var g = lunarPlate(w, w).getContext('2d');
     return {g: g, img: g.createImageData(w, w), row: 0};
@@ -44518,13 +44671,13 @@
   // Viewed from a distance the same little world has polar ice, curling
   // fronts and a scattering of lit settlements just across the terminator.
   function buildLunarEarth(finish) {
-    var w = 416;
+    var w = 572;
     if (!lunarEarthWork) lunarEarthWork = lunarGlobe(w);
     var work = lunarEarthWork, d = work.img.data;
     var end = finish ? w : Math.min(work.row + 20, w);
     for (var y = work.row; y < end; y++) {
       for (var x = 0; x < w; x++) {
-        var k = (y * w + x) * 4, nx = (x + 0.5 - w / 2) / 160, ny = (y + 0.5 - w / 2) / 160;
+        var k = (y * w + x) * 4, nx = (x + 0.5 - w / 2) / 220, ny = (y + 0.5 - w / 2) / 220;
         var rr = nx * nx + ny * ny, nz = Math.sqrt(Math.max(0, 1 - rr));
         var sun = -0.71 * nx - 0.53 * ny + 0.46 * nz, light = lunarEase(0.32 + sun * 2.3);
         if (rr > 1) {
@@ -44542,23 +44695,24 @@
           planetNoise(u * 3.7, v * 3.7) * 0.17 + planetNoise(u * 9, v * 9) * 0.07;
         var green = land > 0.53, coast = land > 0.505 && !green;
         var sand = green && (warp > 0.18 || land > 0.71);
-        var r = sand ? 171 : green ? 93 : coast ? 47 : 28;
-        var gr = sand ? 154 : green ? 139 : coast ? 156 : 97;
-        var b = sand ? 104 : green ? 112 : coast ? 182 : 174;
+        var r = sand ? 163 : green ? 79 : coast ? 36 : 16;
+        var gr = sand ? 132 : green ? 115 : coast ? 120 : 64;
+        var b = sand ? 96 : green ? 91 : coast ? 147 : 134;
         // A spiral wind field breaks up the long horizontal weather bands.
         var cx = nx + 0.32, cy = ny - 0.19, radial = cx * cx + cy * cy;
         var spin = 3.5 / (1 + radial * 20), sn = Math.sin(spin), cs = Math.cos(spin);
         var sx = cx * cs - cy * sn, sy = cy * cs + cx * sn;
         var swirl = planetNoise(sx * 3, sy * 3);
-        var cloud = planetNoise(sx * 6, sy * 19 + swirl * 4) * 0.72 +
-          planetNoise(sx * 22, sy * 37) * 0.28;
-        var frost = Math.abs(v) + warp > 2.45;
-        var veil = frost ? 0.93 : cloud > 0.64 ? 0.92 : cloud > 0.56 ? 0.63 : cloud > 0.49 ? 0.26 : 0;
-        var haze = Math.pow(1 - nz, 3), day = light * (0.64 + 0.36 * Math.max(0, sun));
+        var wisps = planetNoise(sx * 82, sy * 119 + swirl * 6);
+        var cloud = planetNoise(sx * 6, sy * 19 + swirl * 4) * 0.54 +
+          planetNoise(sx * 22, sy * 37) * 0.24 + wisps * 0.16 + tileHash01(x,y,802) * 0.06;
+        var frost = lunarEase((Math.abs(v) + warp - 2.23) * 4);
+        var veil = Math.max(frost, lunarEase((cloud - .395) * 3.4)) * .93;
+        var haze = Math.pow(1 - nz, 3), day = light * (.38 + .62 * Math.max(0, sun));
         var town = green && light < 0.35 && tileHash01(x, y, 62) > 0.956 && veil < 0.3;
-        d[k] = 12 + ((r * (1 - veil) + 201 * veil) * day) + haze * (18 + light * 63) + (town ? 157 : 0);
-        d[k + 1] = 25 + ((gr * (1 - veil) + 201 * veil) * day) + haze * (46 + light * 67) + (town ? 94 : 0);
-        d[k + 2] = 51 + ((b * (1 - veil) + 181 * veil) * day) + haze * (90 + light * 29) + (town ? 27 : 0);
+        d[k] = 8 + ((r * (1 - veil) + 210 * veil) * day) + haze * (18 + light * 49) + (town ? 157 : 0);
+        d[k + 1] = 17 + ((gr * (1 - veil) + 221 * veil) * day) + haze * (38 + light * 84) + (town ? 94 : 0);
+        d[k + 2] = 39 + ((b * (1 - veil) + 217 * veil) * day) + haze * (80 + light * 56) + (town ? 27 : 0);
         d[k + 3] = 255;
       }
     }
@@ -44566,63 +44720,6 @@
     if (end < w) return null;
     work.g.putImageData(work.img, 0, 0);
     lunarEarthWork = null;
-    return work.g.canvas;
-  }
-
-  // A relief map for the Moon on approach. Each impact has a bowl and
-  // raised rim, then the entire field is shaded once by the same low sun.
-  function lunarCraterMap(w) {
-    var relief = new Float32Array(w * w), i, x, y;
-    for (i = 0; i < 510; i++) {
-      var cx = tileHash01(i, 1, 138) * w, cy = tileHash01(i, 2, 138) * w;
-      var radius = 0.9 + 12 * Math.pow(tileHash01(i, 3, 138), 12);
-      var sq = 1.0 - (cx / w - 0.5) * (cx / w - 0.5) * 2.3;
-      for (y = Math.max(0, Math.floor(cy - radius)); y < Math.min(w, cy + radius); y++) {
-        for (x = Math.max(0, Math.floor(cx - radius)); x < Math.min(w, cx + radius); x++) {
-          var dx = (x - cx) / sq, dy = y - cy, q = Math.sqrt(dx * dx + dy * dy) / radius;
-          if (q < 1) relief[y * w + x] += radius * (q < 0.74 ? 0.29 * q * q - 0.115 : 0.17 * (1 - q));
-        }
-      }
-    }
-    return relief;
-  }
-
-  function buildLunarDisc(finish) {
-    var w = 256;
-    if (!lunarDiscWork) {
-      lunarDiscWork = lunarGlobe(w);
-      lunarDiscWork.relief = lunarCraterMap(w);
-      lunarDiscWork.row = 1;
-    }
-    var work = lunarDiscWork, data = work.img.data, relief = work.relief;
-    var end = finish ? w - 1 : Math.min(work.row + 32, w - 1);
-    for (var y = work.row; y < end; y++) {
-      for (var x = 1; x < w - 1; x++) {
-        var i = y * w + x;
-        var nx = (x - 127.5) / 126, ny = (y - 127.5) / 126;
-        var rr = nx * nx + ny * ny;
-        if (rr > 1) continue;
-        var nz = Math.sqrt(1 - rr);
-        var light = -nx * 0.72 - ny * 0.40 + nz * 0.57;
-        var height = (relief[i + 1] - relief[i - 1]) * 0.61 + (relief[i + w] - relief[i - w]) * 0.34;
-        var plains = planetNoise(nx * 3.7, ny * 3.7) * 0.8 + planetNoise(nx * 19, ny * 19) * 0.2;
-        var maria = lunarEase((plains - 0.49) * 13) * lunarEase(1.1 - ny);
-        var grain = (planetNoise(x * 0.32, y * 0.32) - 0.5) * 32 + (tileHash01(x, y, 551) - 0.5) * 14;
-        var rays = Math.atan2(ny - 0.46, nx + 0.32);
-        var streak = Math.pow(Math.max(0, Math.sin(rays * 17) * Math.sin(rays * 25)), 8) *
-          Math.max(0, 1 - Math.hypot(ny - 0.46, nx + 0.32) * 1.35);
-        var face = 176 - 73 * maria + grain + streak * 65;
-        var value = face * Math.sqrt(Math.min(1.42, Math.max(0, light + height))) * lunarEase(light * 4 + 0.5);
-        data[i * 4] = 22 + value;
-        data[i * 4 + 1] = 26 + value * 0.979;
-        data[i * 4 + 2] = 44 + value * 0.865;
-        data[i * 4 + 3] = 255;
-      }
-    }
-    work.row = end;
-    if (end < w - 1) return null;
-    work.g.putImageData(work.img, 0, 0);
-    lunarDiscWork = null;
     return work.g.canvas;
   }
 
@@ -44723,13 +44820,20 @@
     }
   }
 
+  function drawLunarEarth(x, y, size) {
+    if (!lunarEarth) lunarEarth = buildLunarEarth(true);
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(lunarEarth, x-size/2, y-size/2, size, size);
+    ctx.restore();
+  }
+
   function drawLunarSky(w, h, scrollX, altitude, t) {
     // The rock wall covers the full frame below the deepest crater.
     if (altitude < -h - 10 * TILE) return;
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     drawLunarStars(w, h, t, 0);
-    if (!lunarEarth) lunarEarth = buildLunarEarth(true);
     // One circuit of the basin must join at the meridian, even when
     // the camera position has been wrapped for a long-running save.
     var longitude = scrollX / (LUNAR_COLS * TILE);
@@ -44738,13 +44842,17 @@
     var diameter = Math.min(w * 0.43, h * 0.41);
     var x = w * 0.705 - drift * 10;
     var y = h * (0.238 + 0.33 * lunarEase(0.5 - 0.5 * Math.cos(longitude * Math.PI * 2))) + Math.max(-0.2 * h, Math.min(h * 0.12, altitude * 0.038));
-    ctx.drawImage(lunarEarth, Math.round(x - diameter / 2), Math.round(y - diameter / 2), diameter, diameter);
+    drawLunarEarth(x,y,diameter);
     if (!lunarRange) lunarRange = buildLunarRange(false);
     if (!lunarMare) lunarMare = buildLunarRange(true);
     drawLunarBand(lunarRange, w, h, drift * 50, h * 0.306 + altitude * 0.15, LUNAR_BG.highlands[1]);
     drawLunarBand(lunarMare, w, h, longitude * 1024, h * 0.343 + altitude * 0.27, LUNAR_BG.basin[2]);
     ctx.restore();
   }
+
+  // Keep an open lane alongside the limb, even in narrow windows.
+  function lunarArrivalRadius(w,h) { return Math.min(h*.31,w*.215); }
+  function lunarArrivalX(w,h) { return Math.min(w*.294, w*.5-lunarArrivalRadius(w,h)*1.14); }
 
   function drawLunarApproach(w, h, p, t) {
     if (p <= 0) return;
@@ -44754,7 +44862,7 @@
     else if (p > 0.67 && !lunarMare) lunarMare = buildLunarRange(true);
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    var a = ctx.globalAlpha, fade = lunarEase(p / 0.39);
+    var a = ctx.globalAlpha, fade = lunarEase(p / 0.315);
     ctx.globalAlpha = a * fade;
     drawLunarStars(w, h, t, p * 0.19);
     if (!lunarEarth) lunarEarth = buildLunarEarth(p > 0.095);
@@ -44766,18 +44874,18 @@
       // planet recedes monotonically and never passes through the rig.
       var top = h*.646*(1-retreat)+(h*1.015-Math.min(w*.43,h*.41)*1.24/2.6)*retreat;
       ctx.globalAlpha=a*lunarEase((p-.095)*4.4);
-      ctx.drawImage(lunarEarth,center-size*.5,top-size*(.5-1/2.6),size,size);
+      drawLunarEarth(center,top+size/2.6,size);
     }
-    if (p>.08 && !lunarDisc) lunarDisc=buildLunarDisc(p>.18);
+    if (!lunarDisc) lunarDisc=buildLunarDisc(p>.18);
     if (p>.18) {
       var approach=(p-.18)/.82;
       var zoom=.08+.37*approach*approach+.55*Math.pow(approach,6);
-      var diameter=Math.min(h*.32,w*.28)*zoom*256/126;
-      var x=w*(.505-.131*lunarEase(approach));
-      var y=h*(.155+.089*lunarEase(approach));
+      var radius=lunarArrivalRadius(w,h)*zoom;
+      var x=w*.5+(lunarArrivalX(w,h)-w*.5)*lunarEase(approach);
+      var y=h*(.16+.19*approach*approach);
       ctx.globalAlpha=a*lunarEase((p-.18)*6.5);
       lunarSlipstream(w,h,t,0,.68*lunarEase((p-.46)/.54));
-      ctx.drawImage(lunarDisc,x-diameter*.5,y-diameter*.5,diameter,diameter);
+      drawLunarGlobe(x,y,radius,.14*approach*approach,-.105);
       if (p>.67 && !lunarHorizonArt) lunarHorizonArt=lunarHorizonPlates();
     }
     ctx.restore();
@@ -44867,133 +44975,188 @@
     }
     ctx.restore();
   }
-  // The flyby looks across the same two mountain ranges as the landing.
-  // Scroll them separately on a flat strip, then bend each run of columns
-  // to the near limb of the globe. Its far edge still clips the terrain
-  // while the whole disc fits on screen.
+  // Project the landing site's actual two rock plates onto the globe.
+  // Sample each plate once on ascent. The camera path changes their
+  // projection, never the shape of the painted silhouettes.
   var lunarHorizonArt;
 
   function lunarHorizonPlates() {
     if (!lunarRange) lunarRange = buildLunarRange(false);
     if (!lunarMare) lunarMare = buildLunarRange(true);
-    var rim = lunarPlate(1024, 92), g = rim.getContext('2d');
-    g.drawImage(lunarRange, 0, 0);
-    var data = g.getImageData(0, 0, 1024, 92).data;
-    var peaks = new Uint8Array(1024);
-    for (var x = 0; x < 1024; x++) {
-      var y = 0;
-      while (y < 91 && !data[(y * 1024 + x) * 4 + 3]) y++;
-      peaks[x] = y;
-      g.fillStyle = y < peaks[x - 1] ? '#f4ceaa' : '#c3b6b5';
-      g.fillRect(x, y, 1, y < peaks[x - 1] ? 2 : 1);
+    function read(plate) {
+      var pixels = plate.getContext('2d').getImageData(0, 0, 1024, plate.height).data;
+      var peaks = new Uint8Array(1024);
+      for (var x = 0; x < 1024; x++) {
+        var y = 0;
+        while (y < plate.height - 1 && !pixels[(y * 1024 + x) * 4 + 3]) y++;
+        peaks[x] = y;
+      }
+      return {pixels:pixels, words:new Uint32Array(pixels.buffer), peaks:peaks};
     }
-    return {rim:rim, peaks:peaks, strip:lunarPlate(1024, 340), frame:lunarPlate(1, 1)};
+    return {far:read(lunarRange), near:read(lunarMare), frame:lunarPlate(1, 1)};
   }
 
-  // Sunlight spilling over a notch. A small, steady core and long tapered
-  // rays keep the glare local, including when the camera pauses on the rim.
-  function lunarHorizonSun(g, x, y, size, amount, quiet) {
-    g.save();
-    g.translate(x, y);
-    g.scale(size, size);
-    g.globalAlpha = amount * (quiet ? 0.4 : 1);
-    var halo = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-    halo.addColorStop(0, '#fff4d9');
-    halo.addColorStop(0.075, '#ffdcaf');
-    halo.addColorStop(0.19, 'rgba(255,163,91,.68)');
-    halo.addColorStop(0.52, 'rgba(243,107,65,.18)');
-    halo.addColorStop(1, 'rgba(228,86,63,0)');
-    g.fillStyle = halo;
-    g.fillRect(-1,-1,2,2);
-    if (!quiet) {
-      var ray = g.createLinearGradient(-1,0,1,0);
+  // The corona is drawn behind the silhouette. Render the diffraction
+  // spikes at display resolution so the thinnest tips stay sharp.
+  function lunarHorizonSun(x, y, size, amount, quiet, behind) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size, size);
+    ctx.globalAlpha *= amount * (quiet ? 0.38 : 1);
+    var halo = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    halo.addColorStop(0, '#fffbe3');
+    halo.addColorStop(0.055, '#ffeac4');
+    halo.addColorStop(0.135, 'rgba(255,177,102,.76)');
+    halo.addColorStop(0.42, 'rgba(245,120,68,.23)');
+    halo.addColorStop(1, 'rgba(214,76,59,0)');
+    var base = ctx.globalAlpha;
+    if (!behind) ctx.globalAlpha *= 0.46;
+    ctx.fillStyle = halo;
+    ctx.fillRect(-1,-1,2,2);
+    if (!quiet && !behind) {
+      var ray = ctx.createLinearGradient(-1,0,1,0);
       ray.addColorStop(0, 'rgba(255,146,88,0)');
-      ray.addColorStop(0.5, '#fff4d9');
+      ray.addColorStop(0.38, 'rgba(255,203,139,.77)');
+      ray.addColorStop(0.5, '#fffde9');
+      ray.addColorStop(0.62, 'rgba(255,203,139,.77)');
       ray.addColorStop(1, 'rgba(255,146,88,0)');
-      g.fillStyle = ray;
-      for (var i = 0; i < 4; i++) {
-        g.save();
-        g.rotate(i * Math.PI / 4 - 0.08);
-        g.scale(i === 0 ? 1.72 : i === 2 ? 0.68 : 0.46, i === 0 ? 0.022 : 0.012);
-        g.beginPath();
-        g.moveTo(-1,0); g.lineTo(0,-1); g.lineTo(1,0); g.lineTo(0,1);
-        g.closePath(); g.fill(); g.restore();
+      ctx.globalAlpha = base;
+      ctx.fillStyle = ray;
+      for (var i = 0; i < 6; i++) {
+        ctx.save();
+        ctx.rotate(i * Math.PI / 6 - 0.08);
+        ctx.scale(i === 0 ? 1.45 : i === 3 ? 0.59 : 0.34, i === 0 ? 0.017 : 0.009);
+        ctx.beginPath();
+        ctx.moveTo(-1,0); ctx.lineTo(0,-1); ctx.lineTo(1,0); ctx.lineTo(0,1);
+        ctx.closePath(); ctx.fill(); ctx.restore();
       }
+      ctx.fillStyle = '#fffbe2';
+      ctx.beginPath(); ctx.arc(0,0,0.032,0,Math.PI*2); ctx.fill();
     }
-    g.restore();
+    ctx.restore();
   }
 
   function drawLunarHorizon(w, h, cx, cy, r, t, fade, glint, target) {
     if (fade <= 0 || r <= 0 || h <= 0 || w <= 0 || cy - r > h * 1.15) return;
     var art = lunarHorizonArt || (lunarHorizonArt = lunarHorizonPlates());
+    if (target.mix >= 1 && !glint) {
+      drawLunarBand(lunarRange, w, h, target.farX, target.farY, LUNAR_BG.highlands[1]);
+      drawLunarBand(lunarMare, w, h, target.nearX, target.nearY, LUNAR_BG.basin[2]);
+      return;
+    }
     var quiet = combatReduceMotion || (window.SluiceOptions && window.SluiceOptions.lowFlash);
-    var zoom = lunarEase((r / h - 0.32) / 2.68);
-    var cell = Math.max(h / 320, w / 960, 1);
-    var width = Math.ceil(w / cell), height = Math.ceil(h / cell);
-    var sx = width / w, sy = height / h;
-    var frame = art.frame;
+    var frame = art.frame, width = Math.min(1280, Math.ceil(320 * w / h)), height = 320;
     if (frame.width !== width || frame.height !== height) {
       frame.width = width; frame.height = height;
+      art.g = frame.getContext('2d');
+      art.image = art.g.createImageData(width, height);
+      art.words = new Uint32Array(art.image.data.buffer);
+      art.skyline = new Int16Array(width);
     }
-    var g = frame.getContext('2d'), strip = art.strip.getContext('2d');
-    g.clearRect(0, 0, width, height);
-    g.imageSmoothingEnabled = strip.imageSmoothingEnabled = false;
-    strip.clearRect(0, 0, 1024, 340);
-    var move = quiet ? 0 : zoom + Math.sin(t * 0.45) * 0.012;
-    // Unroll the ridge into the very same columns drawn by drawLunarBand.
-    // The two depth planes meet their respective scrolls and heights
-    // independently. A dissolve here would put two Earths in the sky.
-    var mix = target.mix, arc = 1 - mix;
-    var far = Math.round((move * 37 - 48) * arc + target.farX * mix);
-    var near = Math.round((move * 125 - 148) * arc + target.nearX * mix);
-    var gap = Math.round(22 * arc + (target.nearY - target.farY) * sy * mix);
-    for (var k = -1024; k <= 1024; k += 1024) {
-      strip.drawImage(lunarRange, k - far, 0);
-      if (arc>0) {
-        strip.globalAlpha=arc;
-        strip.drawImage(art.rim, k - far, 0);
-        strip.globalAlpha=1;
-      }
-      strip.drawImage(lunarMare, k - near, gap);
-    }
-    strip.fillStyle = LUNAR_BG.basin[2];
-    strip.fillRect(0,290+gap,1024,50);
-    var R = r * sx, X = cx * sx, Y = cy * sy;
-    var unit = Math.min(1, r / h * 0.66 + 0.14);
-    var l = Math.max(0, Math.ceil(X - R)), end = Math.min(width, Math.floor(X + R));
-    if (mix>0) { l=0; end=width; }
-    if (l >= end) return;
-    var sunX = Math.round(Math.max(X - R * 0.68, Math.min(X + R * 0.68, width * 0.25)));
-    var origin = Math.floor((1024 - width) / 2);
-    var sunY, first = l, lastTop, lastBottom;
-    for (var x = l; x <= end; x++) {
-      var dx = x + 0.5 - X;
-      var chord = Math.sqrt(Math.max(0, R * R - dx * dx)) * sy / sx;
-      var top = Math.floor((Y - chord - unit * 68)*arc + target.farY*sy*mix);
-      var bottom = Math.min(height, Math.ceil(Y + chord));
-      if (x === sunX) sunY = top + art.peaks[(x + origin + far) & 1023] * unit;
-      if (x === l) { lastTop = top; lastBottom = bottom; }
-      if (x !== end && top === lastTop && bottom === lastBottom) continue;
-      var depth = lastBottom - lastTop;
-      if (depth > 0 && lastBottom > 0 && lastTop < height) {
-        var rows = Math.min(340, Math.ceil(depth / unit));
-        var visible = Math.min(depth, rows * unit);
-        g.drawImage(art.strip, origin + first, 0, x - first, rows, first, lastTop, x - first, visible);
-        if (visible < depth) {
-          g.fillStyle = LUNAR_BG.basin[2];
-          g.fillRect(first, lastTop + Math.floor(visible), x - first, depth - Math.floor(visible));
+    var out = art.image.data, words = art.words, skyline = art.skyline;
+    out.fill(0); skyline.fill(height);
+
+    // Flatten by reducing curvature continuously, so the flanks roll
+    // beyond the viewport with no exposed vertical ends. At zero curvature
+    // this is exactly the orthographic view used by drawLunarBand.
+    var mix = target.mix, arc = 1 - mix, scale = height / h;
+    var R = r * scale, X = (cx * arc + w * 0.5 * mix) * scale;
+    var top = ((cy - r) * arc + Math.round(target.farY) * mix) * scale;
+    var curvature = arc / R, step = w * scale / width;
+    var move = quiet ? 0 : lunarEase((r / h - 0.32) / 2.68);
+    // drawLunarBand rounds each plate in CSS pixels after scaling.
+    // Reproduce the same sampling origin, even on ultrawide phones.
+    var plateW = Math.ceil(1024 / scale);
+    var farX = Math.round((w - plateW) / 2 - target.farX * plateW / 1024);
+    var nearX = Math.round((w - plateW) / 2 - target.nearX * plateW / 1024);
+    var offset = 512 - w * 0.5 * scale;
+    var far = (offset + move * 37 - 48) * arc - farX * 1024 / plateW * mix;
+    var near = (offset + move * 125 - 148) * arc - nearX * 1024 / plateW * mix;
+    var gap = 22 * arc + (Math.round(target.nearY) - Math.round(target.farY)) * scale * mix;
+    var scaleX = arc + mix * 1024 / (scale * plateW);
+    var farScale = arc + mix * 92 / (scale * Math.ceil(92 / scale));
+    var nearScale = arc + mix * 290 / (scale * Math.ceil(290 / scale));
+    var unit = Math.min(1, r / h * 0.66 + 0.14) * arc + mix;
+    var lift = lunarEase((fade - 0.25) / 0.75);
+    // The foreshortened horizon resolves first. Leave the real albedo
+    // map visible a little longer over the broad, lower crater field.
+    var edge = lunarEase((fade - 0.10) / 0.45), body = lunarEase((fade - 0.22) / 0.78);
+    var maxRise = 68 * arc * unit * lift;
+    var farRock = art.far, nearRock = art.near;
+    // Compute signed radial depth and arc length in the same coordinates.
+    // Ridges and crater bowls turn with the local tangent rather than
+    // stretching into upright stripes at the ends of the horizon.
+    for (var y = Math.max(0, Math.floor(top - maxRise - 1)); y < height; y++) {
+      var dy = y + 0.5 - top, ny = 1 - dy * curvature;
+      var extent = curvature > 0 ? Math.sqrt(Math.max(0, (maxRise + dy) *
+        (2 / curvature + maxRise - dy))) : width * step;
+      var up = curvature ? lunarEase(ny * 1.6) : 0;
+      var relief = Math.max(0.001, lift * up);
+      var start = Math.max(0, Math.floor((X - extent) / step)) & ~7;
+      var end = Math.min(width, Math.ceil((X + extent) / step));
+      // Longitude changes smoothly along each scanline. Interpolate
+      // between fixed eight-pixel boundaries, keeping curvature exact.
+      var slope = up ? scaleX * up / curvature : 0;
+      var offsetX = (start + 0.5) * step - X;
+      var next = (X + offsetX * (1 - up)) * scaleX + Math.atan2(offsetX * curvature, ny) * slope;
+      var u, du;
+      for (var x = start; x < end; x++, u += du) {
+        var dx = (x + 0.5) * step - X, nx = dx * curvature;
+        if (!(x & 7)) {
+          u = next;
+          var ahead = dx + 8 * step;
+          next = (X + ahead * (1 - up)) * scaleX + Math.atan2(ahead * curvature, ny) * slope;
+          du = (next - u) * 0.125;
         }
+        var norm = Math.sqrt(nx * nx + ny * ny);
+        var depth = (2 * dy - (dy * dy + dx * dx) * curvature) / (1 + norm);
+        if (depth < -maxRise * up) continue;
+        var a = Math.floor(u + far) & 1023, b = Math.floor(u + near) & 1023;
+        // Start exactly at the disc. As the rock takes over, raise its
+        // silhouette out of that same edge. Never dissolve a second
+        // translucent skyline onto the stars above the Moon.
+        var v = 68 * arc + depth / (unit * (depth < 0 ? relief : 1));
+        var local = (v - gap) * nearScale, onMare = local >= nearRock.peaks[b];
+        var row = onMare ? Math.min(289, Math.floor(local)) : Math.min(91, Math.floor(v * farScale));
+        if (!onMare && row < farRock.peaks[a]) continue;
+        var source = onMare ? nearRock : farRock;
+        var i = row * 1024 + (onMare ? b : a), j = y * width + x;
+        var rim = y < skyline[x];
+        if (rim) skyline[x] = y;
+        if (fade >= 1 && !rim) {
+          words[j] = source.words[i];
+          continue;
+        }
+        var src = source.pixels;
+        i *= 4; j *= 4;
+        var facing = Math.max(0, Math.min(1, 0.6 * ny - 0.72 * nx));
+        var skin = lunarEase(1 - depth / 35);
+        var solar = (1 - fade) * (12 + 105 * facing + 38 * skin * up);
+        var light = rim ? arc * up * edge * (0.14 + facing * 0.75) : 0;
+        out[j] = src[i] + solar + light * 140;
+        out[j+1] = src[i+1] + solar * 0.94 + light * 105;
+        out[j+2] = src[i+2] + solar * 0.76 + light * 72;
+        out[j+3] = 255 * (body + (edge - body) * skin);
       }
-      first = x; lastTop = top; lastBottom = bottom;
     }
-    if (glint > 0 && sunY !== undefined) {
-      lunarHorizonSun(g, sunX, sunY - 1, Math.min(height * 0.22, R * 0.34), glint, quiet);
+    art.g.putImageData(art.image, 0, 0);
+    var sunX = Math.max(0, Math.min(width - 1, Math.round(
+      Math.max(X - R * 0.58, Math.min(X + R * 0.58, width * step * 0.25)) / step)));
+    var sunY = 0, weight = 0;
+    for (var k = -4; k <= 4; k++) {
+      var sample = skyline[sunX + k];
+      if (sample < height) { sunY += sample * (5 - Math.abs(k)); weight += 5 - Math.abs(k); }
     }
+    var glow = weight && glint * edge;
+    var size = Math.min(h * 0.235, r * 0.34);
+    sunX = (sunX + 0.5) * w / width;
+    sunY = (sunY / Math.max(1, weight) + 1.5 - glint * 3.5) / scale;
+    if (glow) lunarHorizonSun(sunX, sunY, size, glow, quiet, true);
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    ctx.globalAlpha *= fade;
     ctx.drawImage(frame, 0, 0, w, h);
     ctx.restore();
+    if (glow) lunarHorizonSun(sunX, sunY, size, glow, quiet, false);
   }
   // The projector takes its colours from the three sample lenses. Layer
   // the ribbons behind Earth and the peaks, with a slower veil above.
@@ -45642,7 +45805,7 @@
   function drawRigBurn(p,time,power,reverse,coast,room) {
     if (power<.03) return;
     ctx.save();
-    var k=power,angle=p.bodyTiltRender||0;
+    var k=power,angle=p.bodyTiltRender||0,opacity=ctx.globalAlpha;
     ctx.translate(p.renderX+11,p.renderY+14.56);
     ctx.rotate(angle);
     ctx.translate(0,reverse?-7:10);
@@ -45669,12 +45832,12 @@
       ctx.beginPath();ctx.moveTo(-spread*.65,0);ctx.lineTo(0,len*.43);ctx.lineTo(spread*.65,0);ctx.fill();
       if (!quiet) for (var i=0;i<5;i++) {
         var q=(time*(1.3+i*.16)+tileHash01(i,sign,111))%1;
-        ctx.globalAlpha=k*(1-q)*.7;
+        ctx.globalAlpha=opacity*k*(1-q)*.7;
         ctx.fillStyle=main;
         ctx.fillRect((tileHash01(i,sign,116)-.5)*(3+6*q),q*len,.72,1.85);
       }
       if (reverse) {
-        ctx.globalAlpha=k;
+        ctx.globalAlpha=opacity*k;
         ctx.fillStyle='#281b17';ctx.fillRect(-3,-2,6,3);
         ctx.fillStyle='#9a7755';ctx.fillRect(-2,-2,4,1);
         ctx.fillStyle='#c6faff';ctx.fillRect(-1.7,0,3.4,.9);
@@ -45682,6 +45845,32 @@
       ctx.restore();
     }
     ctx.restore();
+  }
+
+  // The booster wake thins before the valley canvas gives way to the
+  // flight camera. Carry the same pair of jets and pulse phase across.
+  function drawLunarAscentBurn() {
+    if (PERF_DISABLE_ROCKET) return;
+    var mix=lunarEase(1-(LUNAR_CROSSING-lunarAltitude())/8);
+    ctx.save();
+    try {
+      ctx.globalAlpha=1-mix;
+      if (mix<1) drawRocketPlume();
+      ctx.globalAlpha=mix;
+      drawRigBurn(player,performance.now()/1000,.93*player.thrustSpool,false,1,46);
+    } finally { ctx.restore(); }
+  }
+
+  // Reflected sunrise travels up the brass cab as it banks away from
+  // the ridge. Track the suspension and facing with the drill mount.
+  function lunarCabGlint(e) {
+    if (e.quiet || (window.SluiceOptions && window.SluiceOptions.lowFlash)) return;
+    var phase=(e.elapsed-1.34)/.92;
+    if (phase<=0 || phase>=1) return;
+    var f=lunarEase(phase), hot=Math.sin(Math.PI*phase);
+    var point=cabWorldPoint(7.4+5.2*f,8.1-3.1*f);
+    lunarGlow(point.x,point.y,10,'#ffae55',.35*hot);
+    lunarGlow(point.x,point.y,2.8,'#ffe5a1',hot*hot);
   }
 
   function drawDiveJets(p,t) {
@@ -45715,15 +45904,13 @@
   // frame the planets use exactly the same centres as the last ascent
   // frame. At the other end the range flattens into the playable skyline.
   function drawLunarOrbit(w,h,t,clock,alt,offset) {
-    var climb=lunarEase(t/1.65), bend=lunarEase((t-.26)/1.24);
-    var roll=lunarEase((t-.82)/1.34);
+    var climb=lunarEase(t/2.08), bend=lunarEase(t/1.83);
+    var roll=lunarEase((t-.82)/1.62);
     var sweep=Math.sin(climb*Math.PI);
     ctx.save();
     ctx.imageSmoothingEnabled=false;
     drawLunarStars(w,h,clock,.19*(1-climb));
     lunarSlipstream(w,h,clock,t,(.68+.32*sweep)*(1-lunarEase((t-.48)/1.25)));
-    if (!lunarDisc) lunarDisc=buildLunarDisc(true);
-    if (!lunarEarth) lunarEarth=buildLunarEarth(true);
     var homeSize=Math.min(w*.43,h*.41);
     var ed=homeSize*(1+.24*(1-climb));
     var longitude=offset/(LUNAR_COLS*TILE);
@@ -45734,22 +45921,23 @@
       ctx.save();ctx.globalAlpha*=lunarEase((climb-.5)*2);
       lunarProject(w,h,clock,drift);ctx.restore();
     }
-    ctx.drawImage(lunarEarth,Math.round(ex-ed*.5),Math.round(ey-ed*.5),ed,ed);
-    var radius=Math.min(h*.32,w*.28)+h*(.34*climb+2.34*roll);
-    var x=w*(.374-.175*sweep+.11*roll);
-    var top=h*(.244+.34*bend+.036*roll)-Math.min(h*.32,w*.28)*(1-bend);
+    drawLunarEarth(ex,ey,ed);
+    // Continue the incoming velocity at the handoff, then pass close
+    // enough that the near limb curves away under the wheels. The same
+    // projected radius and centre drive the globe and both depth planes.
+    var start=lunarArrivalRadius(w,h);
+    var radius=start+h*(.098*t*(1-bend)+.54*bend+2.15*roll);
+    var x=lunarArrivalX(w,h)*(1-roll)+w*(.485*roll-.135*sweep);
+    var top=(.35*h-start)*(1-bend)+h*(.593*bend+.027*roll-.064*t*(1-bend));
     var y=top+radius;
-    // Descent replaces the disc with terrain before its pixels become
-    // larger than the mountain silhouettes. The rim uses the same plates.
-    if (t<1.86) {
-      var size=radius*256/126;
-      ctx.save(); ctx.globalAlpha*=1-lunarEase((t-1.54)/.32);
-      ctx.drawImage(lunarDisc,x-size*.5,y-size*.5,size,size);
-      ctx.restore();
+    var visible=lunarEase((t-.85)/.72);
+    if (visible<1) {
+      var phase=lunarEase(t/1.65);
+      var turn=.14+(LUNAR_TURN-.14)*phase;
+      drawLunarGlobe(x,y,radius,turn,-.105+.5*phase);
     }
-    var visible=lunarEase((t-.77)/.85);
-    var glint=lunarEase((t-1)/.61)*(1-lunarEase((t-1.92)/.61));
-    var match=lunarEase((t-1.78)/.81);
+    var glint=lunarEase((t-1.05)/.67)*(1-lunarEase((t-1.96)/.63));
+    var match=lunarEase((t-1.64)/.95);
     drawLunarHorizon(w,h,x,y,radius,clock,visible,glint,{
       mix:match,farX:drift*50,nearX:longitude*1024,
       farY:h*.306+alt*.15,nearY:h*.343+alt*.27
@@ -45759,11 +45947,11 @@
 
   function drawLunarPass(w,h,e,alt,offset) {
     var t=e.elapsed, sky=e.skyTime+t;
-    // A short dissolve without the rolling horizon for reduced motion.
+    // With reduced motion, hold each composition still on either side
+    // of a brief fade through deep space, including the foreground rig.
     if (e.quiet) {
-      drawLunarSky(w,h,offset,0,sky);
-      ctx.save(); ctx.globalAlpha=1-lunarEase(t/2.85);
-      drawLunarApproach(w,h,1,sky);ctx.restore();
+      if (t < LUNAR_LAND_TIME * .5) drawLunarApproach(w,h,1,sky);
+      else drawLunarSky(w,h,offset,alt,sky);
       return;
     }
     if (t<2.6) drawLunarOrbit(w,h,t,sky,alt,offset);
@@ -45774,12 +45962,13 @@
   // the surface. The same camera as ordinary play takes over at touchdown.
   function lunarArrivalCamera(w,h,e,scale,focus) {
     var t=e.elapsed, x=w*.5, y=focus;
-    if (e.quiet) return {x:x,y:y,scale:scale};
-    var drift=lunarEase(t/1.32), brake=lunarEase((t-1.38)/2.17);
+    if (e.quiet) return t < LUNAR_LAND_TIME * .5 ?
+      {x:w*e.x,y:h*e.y+13*e.zoom,scale:e.zoom} : {x:x,y:y,scale:scale};
+    var drift=lunarEase(t/1.61), brake=lunarEase((t-1.35)/2.2);
     var arc=Math.sin(drift*Math.PI);
     var settle=lunarEase((t-2.19)/1.36);
-    var track=.5+(e.x-.5)*(1-drift)+.067*arc+.027*(drift-brake);
-    var height=e.y*(1-drift)+.255*drift;
+    var track=.5+(e.x-.5)*(1-drift)+(.055+.012*e.dir)*arc+.012*e.dir*(drift-brake);
+    var height=e.y*(1-drift)+.243*drift;
     var zoom=e.zoom*(1-drift)+Math.max(scale*.83,Math.min(3.5,h/238))*drift;
     zoom=zoom*(1-settle)+scale*settle;
     return {x:w*track,y:(h*height+13*zoom)*(1-brake)+focus*brake,scale:zoom};
@@ -45981,7 +46170,8 @@
     if (p.thrustSpool>.035) {
       var coast=m.intro>0?lunarEase((m.intro-2.3)/.7):0;
       var room=m.intro>0?Math.max(1,m.entry.floor-p.y+1):29;
-      drawRigBurn(p,m.t,p.thrustSpool,false,coast,room);
+      var clock=m.intro>0?m.entry.skyTime+m.entry.elapsed:m.skyTime+m.t;
+      drawRigBurn(p,clock,p.thrustSpool,false,coast,room);
     }
     // Reuse the complete cab, tracks, suspension and articulated drill.
     // The save system and all other consumers always see the valley rig.
@@ -45997,6 +46187,7 @@
       playerFxTick();
       lunarDrawBores(left,right,top,bottom);
       drawPlayer();
+      if (m.intro) lunarCabGlint(m.entry);
       if (drillAnim.stroke) drawToothContact(drillAnim.stroke);
     } finally {
       player=oldPlayer; drilling=oldDrill; rocketIntensity=oldRocket;
@@ -46027,7 +46218,7 @@
   }
   function lunarReturnHit(x,y) {
     var b=lunarReturnRect();
-    return !lunar.hidden && x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h;
+    return !lunar.intro && !lunar.depart && !lunar.hidden && x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h;
   }
   function lunarText(s,x,y,size,color,align) {
     ctx.fillStyle=color; ctx.font='bold '+size+'px '+UI_FONT;
@@ -46141,15 +46332,14 @@
     var w=viewW,h=viewH,p=m.rig,f=Math.min(1,m.depart/1.65);
     var lift=lunarEase(f/.47), plunge=lunarEase((f-.43)/.56);
     var depart=lunarEase(f/.28),clock=m.skyTime+m.t;
-    if (!lunarEarth) lunarEarth=buildLunarEarth(true);
     ctx.save();ctx.globalAlpha=depart;
     ctx.imageSmoothingEnabled=false;
-    drawLunarStars(w,h,clock,.32*lift);
+    drawLunarStars(w,h,clock,combatReduceMotion?0:.32*lift);
     lunarSlipstream(w,h,clock,0,.82*Math.sin(lift*Math.PI));
     var base=Math.min(w*.43,h*.41);
     var size=base+(combatReduceMotion?0:Math.max(h*2.2,w*1.55)*Math.pow(f,2.45));
     var cx=w*(.705-.19*lift),cy=h*(.238+.17*lift+.6*plunge);
-    ctx.drawImage(lunarEarth,cx-size/2,cy-size/2,size,size);
+    drawLunarEarth(combatReduceMotion?w*.705:cx,combatReduceMotion?h*.238:cy,size);
     ctx.restore();
     var x=(p.x+11-left)*scale,y=(p.y+13-top)*scale;
     var factor=scale;
@@ -46201,12 +46391,15 @@
       try {
         ctx.scale(scale,scale);ctx.translate(-left,-top);
         // The tracked rig clears the highest rim until the final descent.
-        if (!m.intro || e.quiet || e.elapsed>1.95) lunarTerrain(left,right,top,bottom);
+        if (!m.intro || e.elapsed>(e.quiet?LUNAR_LAND_TIME*.5:1.95)) lunarTerrain(left,right,top,bottom);
         if (e) drawLunarWash(e.pad+11,e.floor+PLAYER_H,e.elapsed-LUNAR_LAND_TIME,scale);
         if (!m.depart) lunarDrawRig(dt,left,right,top,bottom);
       } finally { ctx.restore(); }
       if (m.depart) lunarTransit(m,dt,left,top,scale);
-      else if (!m.intro) {
+      else if (m.intro && e.quiet) {
+        ctx.globalAlpha = 1 - lunarEase(Math.abs(e.elapsed/LUNAR_LAND_TIME-.5)*2);
+        ctx.fillStyle='#050817'; ctx.fillRect(0,0,w+1,h+1);
+      } else if (!m.intro) {
         ctx.save();
         if (e) ctx.globalAlpha=lunarEase((e.elapsed-LUNAR_LAND_TIME)/.35);
         lunarDisplay(left,top,scale);

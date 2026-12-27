@@ -195,7 +195,8 @@
     if (p.thrustSpool>.035) {
       var coast=m.intro>0?lunarEase((m.intro-2.3)/.7):0;
       var room=m.intro>0?Math.max(1,m.entry.floor-p.y+1):29;
-      drawRigBurn(p,m.t,p.thrustSpool,false,coast,room);
+      var clock=m.intro>0?m.entry.skyTime+m.entry.elapsed:m.skyTime+m.t;
+      drawRigBurn(p,clock,p.thrustSpool,false,coast,room);
     }
     // Reuse the complete cab, tracks, suspension and articulated drill.
     // The save system and all other consumers always see the valley rig.
@@ -211,6 +212,7 @@
       playerFxTick();
       lunarDrawBores(left,right,top,bottom);
       drawPlayer();
+      if (m.intro) lunarCabGlint(m.entry);
       if (drillAnim.stroke) drawToothContact(drillAnim.stroke);
     } finally {
       player=oldPlayer; drilling=oldDrill; rocketIntensity=oldRocket;
@@ -241,7 +243,7 @@
   }
   function lunarReturnHit(x,y) {
     var b=lunarReturnRect();
-    return !lunar.hidden && x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h;
+    return !lunar.intro && !lunar.depart && !lunar.hidden && x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h;
   }
   function lunarText(s,x,y,size,color,align) {
     ctx.fillStyle=color; ctx.font='bold '+size+'px '+UI_FONT;
@@ -355,15 +357,14 @@
     var w=viewW,h=viewH,p=m.rig,f=Math.min(1,m.depart/1.65);
     var lift=lunarEase(f/.47), plunge=lunarEase((f-.43)/.56);
     var depart=lunarEase(f/.28),clock=m.skyTime+m.t;
-    if (!lunarEarth) lunarEarth=buildLunarEarth(true);
     ctx.save();ctx.globalAlpha=depart;
     ctx.imageSmoothingEnabled=false;
-    drawLunarStars(w,h,clock,.32*lift);
+    drawLunarStars(w,h,clock,combatReduceMotion?0:.32*lift);
     lunarSlipstream(w,h,clock,0,.82*Math.sin(lift*Math.PI));
     var base=Math.min(w*.43,h*.41);
     var size=base+(combatReduceMotion?0:Math.max(h*2.2,w*1.55)*Math.pow(f,2.45));
     var cx=w*(.705-.19*lift),cy=h*(.238+.17*lift+.6*plunge);
-    ctx.drawImage(lunarEarth,cx-size/2,cy-size/2,size,size);
+    drawLunarEarth(combatReduceMotion?w*.705:cx,combatReduceMotion?h*.238:cy,size);
     ctx.restore();
     var x=(p.x+11-left)*scale,y=(p.y+13-top)*scale;
     var factor=scale;
@@ -415,12 +416,15 @@
       try {
         ctx.scale(scale,scale);ctx.translate(-left,-top);
         // The tracked rig clears the highest rim until the final descent.
-        if (!m.intro || e.quiet || e.elapsed>1.95) lunarTerrain(left,right,top,bottom);
+        if (!m.intro || e.elapsed>(e.quiet?LUNAR_LAND_TIME*.5:1.95)) lunarTerrain(left,right,top,bottom);
         if (e) drawLunarWash(e.pad+11,e.floor+PLAYER_H,e.elapsed-LUNAR_LAND_TIME,scale);
         if (!m.depart) lunarDrawRig(dt,left,right,top,bottom);
       } finally { ctx.restore(); }
       if (m.depart) lunarTransit(m,dt,left,top,scale);
-      else if (!m.intro) {
+      else if (m.intro && e.quiet) {
+        ctx.globalAlpha = 1 - lunarEase(Math.abs(e.elapsed/LUNAR_LAND_TIME-.5)*2);
+        ctx.fillStyle='#050817'; ctx.fillRect(0,0,w+1,h+1);
+      } else if (!m.intro) {
         ctx.save();
         if (e) ctx.globalAlpha=lunarEase((e.elapsed-LUNAR_LAND_TIME)/.35);
         lunarDisplay(left,top,scale);

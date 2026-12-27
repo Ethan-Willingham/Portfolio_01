@@ -162,8 +162,8 @@
     var entry=pos?null:{
       x:(player.renderX+PLAYER_W/2-cam.x)*worldScale/viewW,
       y:(player.renderY+PLAYER_H/2-cam.y)*worldScale/viewH,
-      dir:player.dir||1, tilt:player.bodyTiltRender||0,
-      zoom:worldScale, skyTime:performance.now()/1000,
+      dir:player.dir||1, tilt:player.bodyTiltRender||0, vy:player.vy||0,
+      zoom:worldScale, skyTime:performance.now()/1000, spool:player.thrustSpool||0,
       quiet:combatReduceMotion, elapsed:0
     };
     lightingInit(m);
