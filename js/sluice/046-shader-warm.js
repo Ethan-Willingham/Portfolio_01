@@ -631,6 +631,10 @@
         cam.x = Math.max(0, grassCols[g]) * TILE;
         shaderWarmWorld(ws, ox, oy);
         drawSurfaceGrassLine(cam.x, cam.x + screenW, surfaceY);
+        if (g === 1 && watershedSpring) {
+          riverFarBank(watershedSpring.lake,computeSunY(timeOfDay) > -0.1);
+          drawRiverBed(watershedSpring.lake);
+        }
       }
       cam.x = camX;
       cam.y = surfaceY - screenH * 0.9;

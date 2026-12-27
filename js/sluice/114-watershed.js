@@ -202,6 +202,11 @@
   }
 
   function watershedBackdrop() {
+    for (var p = 0; p < surfacePonds.length; p++) {
+      var lake = surfacePonds[p];
+      if (lake.rainFed && watershedVisible(lake.cL,SKY_ROWS-1,lake.cR-lake.cL+1,3))
+        riverFarBank(lake,computeSunY(timeOfDay) > -0.1);
+    }
     for (var i = 0; i < watershedPockets.length; i++) {
       var s = watershedPockets[i];
       if (!s.open || !watershedVisible(s.c,s.r,s.w,s.h)) continue;
@@ -295,69 +300,17 @@
     ctx.restore();
   }
 
-  // Rock teeth, seams of lighter shale and cobbles break up the excavatable
-  // block faces. The sprite is clipped to its own tile plus a narrow lip,
-  // so one dig always removes exactly the bank the player just drilled.
-  var watershedLedges;
-  function watershedLedge(x,y,seed,turn) {
-    if (!watershedLedges) {
-      var sheet = document.createElement('canvas');
-      sheet.width = 8*64; sheet.height = 80;
-      var g = sheet.getContext('2d');
-      g.scale(2,2);
-      for (var j = 0; j < 8; j++) {
-        g.save(); g.translate(32*j,8);
-        g.beginPath(); g.rect(0,-8,32,40); g.clip();
-        var shade = g.createLinearGradient(0,0,0,26);
-        shade.addColorStop(0,'#213941bc'); shade.addColorStop(0.44,'#3b545498');
-        shade.addColorStop(1,'#56626300');
-        g.fillStyle = shade; g.fillRect(0,0,32,27);
-        for (var k = 0; k < 9; k++) {
-          var at = tileHash01(j,k,81)*37-2, top = tileHash01(j,k,98)*18;
-          g.strokeStyle = k%2 ? '#202d3575' : '#c8bf8d65';
-          g.lineWidth = k%2 ? 1.5 : 0.7;
-          g.beginPath(); g.moveTo(at-14,top+5); g.lineTo(at,top); g.lineTo(at+9,top+1);
-          g.lineTo(at+14,top-2); g.stroke();
-        }
-        for (k = 0; k < 7; k++) {
-          var px = k*5+2, py = tileHash01(j,k,112)*5;
-          var width = 2+tileHash01(j,k,811)*6, h = 1+tileHash01(j,k,788)*5;
-          g.fillStyle = ['#526464','#768275','#405454','#927e61'][(k+j)%4];
-          g.strokeStyle = '#283b3e'; g.lineWidth = 0.65;
-          g.beginPath(); g.ellipse(px,py,width,h,-0.38,0,Math.PI*2); g.fill(); g.stroke();
-          g.fillStyle = '#cfca9b96';
-          g.fillRect(px-1,py-h*0.8,width*0.6,0.8);
-        }
-        g.restore();
-      }
-      watershedLedges = sheet;
-    }
-    var v = Math.floor(tileHash01(seed,x+y,127)*7.999);
-    if (!turn) ctx.drawImage(watershedLedges,v*64,0,64,80,x,y-8,32,40);
-    else {
-      ctx.save();
-      ctx.translate(x+16,y+16); ctx.rotate(turn*Math.PI*0.5);
-      ctx.drawImage(watershedLedges,v*64,0,64,80,-16,-24,32,40);
-      ctx.restore();
-    }
-  }
-
   function watershedShore(lake,sway,day) {
     var y = SKY_ROWS*TILE;
     var west = watershedSpring && watershedSpring.lake === lake;
     var scale = lake.cL > DECK_CENTER_COL ? 0.37 : 0.83;
-    // A fern bank on the far side of the cut. Its dry topsoil remains
-    // visible as water falls; nothing paints over the live waterline.
-    for (var col = lake.cL; col <= lake.cR; col++) {
-      var x = col*TILE, m = 2+tileHash01(col,44,18)*5;
-      ctx.fillStyle = day ? '#423f2f' : '#243337';
-      ctx.fillRect(x,y,TILE,7);
-      watershedStone([x,y+3,x+9,y+4,x+12,y+8+m,x+17,y+6,x+22,y+m+5,x+32,y+5,x+32,y,x,y],
-        day ? '#444933' : '#263537');
-      watershedStone([x,y,x+11,y-m*0.55,x+23,y-1,x+32,y,x+32,y+2,x+19,y+5,x+11,y+1,x,y+2],
-        day ? '#75814d' : '#445749');
-      if (tileHash01(col,44,181) < 0.58)
-        watershedReeds(x+16,y+4,0.24+0.11*m/7,sway,col+83,day);
+    // Cattails form little colonies with bare stretches of turf between.
+    var end = (lake.cR+1)*TILE - 10;
+    for (var x = lake.cL*TILE+16; x < end; x += 38+tileHash01(x,44,18)*58) {
+      var size = 0.25+tileHash01(x,55,22)*0.27;
+      watershedReeds(x,riverBankY(x)+2,size,sway,x,day);
+      if (x+15 < end && tileHash01(x,17,15) > 0.39)
+        watershedReeds(x+13,riverBankY(x+13)+2,size*0.65,sway,x+13,day);
     }
     if (tileAt(SKY_ROWS,lake.cL-1)) {
       if (west) watershedCliff(lake.cL*TILE,y,sway,day);
@@ -365,13 +318,6 @@
     }
     if (tileAt(SKY_ROWS,lake.cR+1))
       watershedReeds((lake.cR+1)*TILE+12,y,scale,sway,lake.cR,day);
-    for (col = lake.cL-1; col <= lake.cR+1; col++) {
-      var depth = rainLakeDepth(lake,col), base = SKY_ROWS+depth;
-      if (!tileAt(base,col)) continue;
-      var side = rainLakeDepth(lake,col+1) > depth ? 1 : rainLakeDepth(lake,col-1) > depth ? -1 : 0;
-      if (side) watershedLedge(col*TILE,base*TILE,col,side);
-      if (depth) watershedLedge(col*TILE,base*TILE,col+5,0);
-    }
   }
 
   function watershedVein(b,flow) {
@@ -402,15 +348,16 @@
   }
 
   function watershedDraw() {
-    if (!worldRainEnabled || !lightArr) return;
+    if (!lightArr) return;
     ctx.save();
     var wind = p4WindSpeed();
     var sway = Math.max(-14,Math.min(14,wind*0.105)) + 1.2*Math.sin(watershedTime*2.3);
     var day = computeSunY(timeOfDay) > -0.1;
     for (var i = 0; i < surfacePonds.length; i++) {
       var lake = surfacePonds[i];
-      if (lake.beds && watershedVisible(lake.cL-2,SKY_ROWS-2,lake.beds.length+4,lake.d+2))
+      if (lake.rainFed && watershedVisible(lake.cL-2,SKY_ROWS-2,lake.cR-lake.cL+5,lake.d+3)) {
         watershedShore(lake,sway,day);
+      }
     }
     for (i = 0; i < watershedPockets.length; i++) {
       var s = watershedPockets[i];
@@ -418,8 +365,8 @@
       for (var j = 0; j < s.faces.length; j++) {
         var b = s.faces[j];
         if (!tileAt(b.r,b.c)) continue;
-        if (s.open && b.dy > 0) watershedLedge(b.c*TILE,b.r*TILE,b.c,0);
-        else if ((!s.open || tileHash01(b.c,b.r,919) > 0.72) && litRingHit(b.r,b.c,1))
+        if (s.open && b.dy > 0) continue;
+        if ((!s.open || tileHash01(b.c,b.r,919) > 0.72) && litRingHit(b.r,b.c,1))
           watershedVein(b,s.head/s.reserve);
       }
     }

@@ -644,7 +644,10 @@
     var _renderT1 = performance.now();
     if (typeof hollowsBackground === 'function') hollowsBackground();
     if (typeof watershedBackdrop === 'function') watershedBackdrop();
-    if (!PERF_DISABLE_TERRAIN_CHUNKS) drawTerrainChunks(startRow, endRow, startCol, endCol);
+    if (!PERF_DISABLE_TERRAIN_CHUNKS) {
+      drawTerrainChunks(startRow, endRow, startCol, endCol);
+      drawRiverBeds();
+    }
     // v13.11 — cave walls are no longer a post-chunk pass. The biome wall
     // pattern is painted in the underground-bg pass BEHIND the chunks, and
     // the chunks erase their voids to transparent, so the rock simply
