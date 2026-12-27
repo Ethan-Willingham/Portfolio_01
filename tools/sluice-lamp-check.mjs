@@ -94,3 +94,43 @@ for (const gate of ['bathMode','gameOver','deathSceneCapture']) {
 rig.renderY=102;rig.waterFrac=0;
 assert.ok(step()>.8 && l.wet===0,'no underwater trail after recall');
 console.log('Lamp OK: sky, depth, motion, cuts, water, scene gates and stationary reuse.');
+
+// Trace the lamp on a long, straight cut from contact, to a fresh opening,
+// back to the next face. Measure the brightest contribution on the rock.
+function peakLight() {
+  const pixels=l.pixels.data;
+  let max=0;
+  for (let i=3;i<pixels.length;i+=4) max=Math.max(max,pixels[i]);
+  return max*l.power/255;
+}
+function sidePass(face) {
+  const key=face===1?'r':'l', col=face===1?4:2;
+  const edge=(face===1?col:col+1)*32, mount=face===1?19:3;
+  const place=d=>{rig.renderX=edge-face*d-mount;};
+  rig.renderY=208-11.3;rig.dir=face;rig.drillGlideT=0;
+  for (let row=5;row<=7;row++) walls.add(row*100+col);
+  place(3);
+  game.drilling={dirVec:key};
+  for (let i=0;i<30;i++) step();
+  const levels=[peakLight()];
+  assert.ok(levels[0]>0 && levels[0]<.045,'no flare when pressed into a wall');
+  game.drilling=null;rig.drillGlideDir=key;rig.drillGlideT=.24;
+  for (let n=0;n<=14;n++) {
+    place(35-32*n/14);
+    step();
+    levels.push(peakLight());
+  }
+  assert.ok(Math.max(...levels)<.15,'a fresh face stays quiet');
+  const held=l.power, angle=l.aim;
+  rig.drillGlideT=0;
+  for (let n=0;n<5;n++) step();
+  assert.ok(Math.abs(held-l.power)<.001 && Math.abs(angle-l.aim)<.001,'no pulse between cuts');
+  for (let n=0;n<90;n++) step();
+  assert.ok(l.power>.99,'returns to full exposure at rest');
+  walls.clear();step();
+  assert.ok(peakLight()<.03,'no bright shaft in empty air');
+  return levels;
+}
+const right=sidePass(1), left=sidePass(-1);
+assert.ok(right.every((p,i)=>Math.abs(p-left[i])<.004),'equal exposure in both directions');
+console.log('Side cuts OK: both facings, contact, glide, gaps and release.');

@@ -264,15 +264,11 @@
     g.pod.addColorStop(0, '#758075');
     g.pod.addColorStop(0.52, '#303a35');
     g.pod.addColorStop(1, '#0b0f0e');
-    g.glass = ctx.createRadialGradient(0.8, 0, 0, 0.8, 0, 11);
-    g.glass.addColorStop(0, 'rgba(255,248,193,0.86)');
-    g.glass.addColorStop(0.26, 'rgba(255,205,112,0.42)');
-    g.glass.addColorStop(0.56, 'rgba(255,172,68,0.12)');
+    g.glass = ctx.createRadialGradient(1, 0, 0, 1, 0, 8);
+    g.glass.addColorStop(0, 'rgba(255,215,136,0.41)');
+    g.glass.addColorStop(0.32, 'rgba(255,182,81,0.19)');
+    g.glass.addColorStop(0.65, 'rgba(255,158,50,0.05)');
     g.glass.addColorStop(1, 'rgba(255,145,47,0)');
-    g.bounce = ctx.createRadialGradient(0, 0, 0, 0, 0, 18);
-    g.bounce.addColorStop(0, 'rgba(255,196,100,0.42)');
-    g.bounce.addColorStop(0.43, 'rgba(255,169,60,0.20)');
-    g.bounce.addColorStop(1, 'rgba(255,137,36,0)');
     _playerGrads = g;
     return g;
   }
@@ -582,7 +578,7 @@
     // shoulder. Keep the tread contact dark, even in the deepest tunnels.
     var power = rigLamp.power;
     ctx.save();
-    ctx.globalAlpha *= 0.25 + 0.65 * power;
+    ctx.globalAlpha *= 0.24 + 0.41 * power;
     ctx.lineWidth = 0.65;
     ctx.strokeStyle = '#ffe2a5';
     ctx.beginPath();
@@ -596,27 +592,32 @@
     ctx.stroke();
     ctx.restore();
 
-    // Hood, brass rim and an inset ivory lens. The hinge swivels with the
-    // projected pool. Leave the glass visible in sun without bleaching it.
+    // Recess the amber lens in a dark hood. The glow sits behind the
+    // rim, keeping the miner's silhouette intact against a close wall.
     ctx.translate(RIG_LAMP_X, RIG_LAMP_Y);
     ctx.rotate(rigLamp.aim);
-    ctx.fillStyle = '#35261c';
-    roundRect(ctx, -2.45, -2.65, 4.65, 5.3, 1.3, true);
-    ctx.fillStyle = '#e69137';
-    ctx.fillRect(-1.4, -2.3, 3.6, 4.6);
-    ctx.fillStyle = '#fff4c4';
-    ctx.beginPath();
-    ctx.ellipse(0.85, 0, 1.78, 1.96, 0, 0, Math.PI * 2);
-    ctx.fill();
     if (power > 0) {
+      ctx.save();
       ctx.globalAlpha *= power;
       ctx.fillStyle = pgrad.glass;
-      ctx.fillRect(-11, -11, 23, 22);
-      ctx.fillStyle = '#fffff3';
-      ctx.beginPath();
-      ctx.arc(1.1, 0, 1.6, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(-7, -8, 16, 16);
+      ctx.restore();
     }
+    ctx.fillStyle = '#2d211b';
+    roundRect(ctx, -2.45, -2.5, 4.9, 5, 1.35, true);
+    ctx.fillStyle = '#a7642b';
+    roundRect(ctx, -1.35, -1.98, 3.7, 3.96, 1.1, true);
+    ctx.fillStyle = '#ecac56';
+    ctx.beginPath();
+    ctx.ellipse(0.95, 0, 1.36, 1.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha *= 0.30 + 0.62 * power;
+    ctx.fillStyle = '#ffe6ad';
+    ctx.fill();
+    ctx.fillStyle = '#fff3cd';
+    ctx.beginPath();
+    ctx.arc(1.25, -0.38, 0.68, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -1203,7 +1204,7 @@
       var lx = rigLamp.x - pivotWorldX, ly = rigLamp.y - pivotWorldY;
       var ca = Math.cos(armAngle), sa = Math.sin(armAngle);
       var glint = Math.atan2(ly * ca - lx * sa, lx * ca + ly * sa - headX);
-      ctx.globalAlpha *= rigLamp.power * 0.76;
+      ctx.globalAlpha *= rigLamp.power * 0.38;
       ctx.strokeStyle = '#ffe6b0';
       ctx.lineWidth = 0.72;
       ctx.beginPath();
