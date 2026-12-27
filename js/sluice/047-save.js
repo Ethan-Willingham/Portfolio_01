@@ -210,6 +210,17 @@
   }
 
   // ---- Envelope build / write / read ----
+  // The valley simulation is parked for the entire lunar visit. Encode
+  // that grid once, while still writing fresh cuts, crew and profile data.
+  function saveValleyGrid() {
+    if (!lunarActive) return saveSerializeWorld();
+    var parked=lunar.parkedGrid;
+    if (!parked || parked.source!==world) {
+      parked=lunar.parkedGrid={source:world, encoded:saveSerializeWorld()};
+    }
+    return parked.encoded;
+  }
+
   function saveBuild() {
     return {
       v: SAVE_VERSION,
@@ -245,7 +256,7 @@
       ponds: surfacePonds.map(function (p) { return { cL: p.cL, cR: p.cR, d: p.d || 1, rainFed: p.rainFed === true, filled: false }; }),   // v24.148 — d = lake depth
       rain: rainSave(),
       pondStyle: worldPondStyle,   // v27.4: the Options pond style this world was built with (old saves: regular)
-      world: saveSerializeWorld(),
+      world: saveValleyGrid(),
       watershed: typeof watershedSave === 'function' ? watershedSave() : null,
       breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
@@ -392,6 +403,8 @@
     resetJello();
     surfaceSlimeRestore(env.surfaceSlimes);
     lunarRestore(env.moon);
+    // Reloads skip the orbit save. Prepare the migrated grid under the loading screen.
+    if (lunarActive) saveValleyGrid();
     // Baseline the dirtiness signals so we don't immediately re-save.
     drillBoresDirty = false;
     saveLastMoney = money;

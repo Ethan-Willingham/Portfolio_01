@@ -1281,6 +1281,10 @@
       if (player.vx < -10) player.dir = -1;
     }
 
+    // Above the clouds, carry the pilot's chosen heading into orbit.
+    if (lunarAltitude()>LUNAR_START) lunarSteer(inputDir,dt);
+    else if (lunarCourse || lunarBank) lunarCourse=lunarBank=0;
+
     // ====== UPDATE: Depth + layer tracking ======
     var currentDepth = Math.max(0, Math.floor((player.y / TILE) - SKY_ROWS + 1));
     if (currentDepth > depthRecord) depthRecord = currentDepth;
@@ -1366,6 +1370,11 @@
     // (SmokeFluid.scroll is called every frame the camera moves) — that
     // hit FPS and changed how the smoke read.
     var targetX = player.x + PLAYER_W / 2 - screenW / 2;
+    // Once only sky is in frame, let the cab range across the view even
+    // at the edges of the mine. Fade back to normal framing on an abort.
+    var skyRoom = !lunarActive && lunarAltitude()>LUNAR_START ?
+      lunarEase((lunarAltitude()-LUNAR_START)/12) : 0;
+    targetX -= screenW * .18 * lunarCourse * skyRoom;
     // v10.46 — depth-aware vertical framing. When the player is at or
     // above the surface, the camera sits LOWER (so the player appears
     // high on the screen, showing more sky/atmosphere above). As they
@@ -1418,6 +1427,11 @@
     cam.y += (targetY - cam.y) * camFollow;
     // Clamp horizontally to world bounds; vertical is unclamped above the
     // surface so the camera can follow the player up into the sky.
-    if (cam.x < 0) cam.x = 0;
-    if (cam.x > COLS * TILE - screenW) cam.x = COLS * TILE - screenW;
+    if (skyRoom && isMobile) {
+      var safeX=player.x+PLAYER_W/2-screenW*lunarRightLimit(viewW,worldScale);
+      if (cam.x<safeX) cam.x+=(safeX-cam.x)*skyRoom;
+    }
+    var margin = screenW * .5 * skyRoom;
+    if (cam.x < -margin) cam.x = -margin;
+    if (cam.x > COLS * TILE - screenW + margin) cam.x = COLS * TILE - screenW + margin;
   }

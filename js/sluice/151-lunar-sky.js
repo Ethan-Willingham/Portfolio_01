@@ -399,7 +399,11 @@
 
   // Keep an open lane alongside the limb, even in narrow windows.
   function lunarArrivalRadius(w,h) { return Math.min(h*.31,w*.215); }
-  function lunarArrivalX(w,h) { return Math.min(w*.294, w*.5-lunarArrivalRadius(w,h)*1.14); }
+  function lunarArrivalX(w,h,course) {
+    var r=lunarArrivalRadius(w,h);
+    var center=Math.min(w*.294,w*.5-r*1.14);
+    return Math.max(r+w*.01,center-w*.048*(course||0));
+  }
 
   function drawLunarApproach(w, h, p, t) {
     if (p <= 0) return;
@@ -410,13 +414,14 @@
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     var a = ctx.globalAlpha, fade = lunarEase(p / 0.315);
+    var course=combatReduceMotion?0:lunarCourse;
     ctx.globalAlpha = a * fade;
     drawLunarStars(w, h, t, p * 0.19);
     if (!lunarEarth) lunarEarth = buildLunarEarth(p > 0.095);
     if (p > 0.095) {
       var retreat = lunarEase((p - 0.05) / 0.95);
       var size = Math.max(w,h)*2.16*(1-retreat)+Math.min(w*.43,h*.41)*1.24*retreat;
-      var center = w*(.5+.3*retreat);
+      var center = w*(.5+.3*retreat-.025*course);
       // Track the visible edge, excluding the transparent halo. The
       // planet recedes monotonically and never passes through the rig.
       var top = h*.646*(1-retreat)+(h*1.015-Math.min(w*.43,h*.41)*1.24/2.6)*retreat;
@@ -428,10 +433,10 @@
       var approach=(p-.18)/.82;
       var zoom=.08+.37*approach*approach+.55*Math.pow(approach,6);
       var radius=lunarArrivalRadius(w,h)*zoom;
-      var x=w*.5+(lunarArrivalX(w,h)-w*.5)*lunarEase(approach);
+      var x=w*.5+(lunarArrivalX(w,h,course)-w*.5)*lunarEase(approach);
       var y=h*(.16+.19*approach*approach);
       ctx.globalAlpha=a*lunarEase((p-.18)*6.5);
-      lunarSlipstream(w,h,t,0,.68*lunarEase((p-.46)/.54));
+      lunarSlipstream(w,h,t,0,.68*lunarEase((p-.46)/.54),lunarBank);
       drawLunarGlobe(x,y,radius,.14*approach*approach,-.105);
       if (p>.67 && !lunarHorizonArt) lunarHorizonArt=lunarHorizonPlates();
     }

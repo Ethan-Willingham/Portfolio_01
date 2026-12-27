@@ -250,7 +250,12 @@
     lastTime = time;
     if (UI_NEW && gameOver) perfBucketsRaw = {};
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
-    if (dt > 0) dt = simFrameStep(dt);
+    if (lunarActive && lunar.depart) {
+      // The camera follows elapsed time. The paused valley owes no catch-up
+      // ticks when the controls return to the pilot.
+      simDebt = 0;
+      dt = Math.min(.05,dt);
+    } else if (dt > 0) dt = simFrameStep(dt);
     lastFrameDt = dt;
     // v14.21 — fresh raw-bucket slate each frame; perfMark fills it, the
     // hitch capture below snapshots it. The EMA perfBuckets persists.
@@ -270,6 +275,12 @@
       updateZoomLerp(dt);
       lunarTick(dt);
       if (lunarActive) drawLunarScene(dt);
+      else {
+        // Paint the handoff frame at the same camera position as the landing.
+        updateCamera();
+        if (typeof p3Refresh === 'function') p3Refresh();
+        render();
+      }
       if (_perfWatching) playPerfFrame(time,frameIntervalMs,performance.now()-_playPerfCPU,1);
       gameRafId=demoActivity.requestFrame(loop);
       return;

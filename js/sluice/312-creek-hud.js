@@ -156,7 +156,7 @@
     var alt=lunarAltitude();
     if(alt>28){
       if(!p3.hints)return '';
-      if(alt>95)return 'Moon signal   /   '+Math.max(1,Math.ceil(LUNAR_CROSSING-alt))+' m to orbit';
+      if(alt>95)return '←  '+lunarRegion(lunarDestination())+'  →   /   '+Math.max(1,Math.ceil(LUNAR_CROSSING-alt))+' m to orbit';
       return alt>62?'A faint signal overhead. Keep climbing.':'';
     }
     if(p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';

@@ -89,6 +89,38 @@
     }
   }
   function lunarDown() { return keys.ArrowDown || keys.s || keys.S || dpad.down; }
+  function lunarAxis() {
+    var left=keys.ArrowLeft||keys.a||keys.A||dpad.left;
+    var right=keys.ArrowRight||keys.d||keys.D||dpad.right;
+    return (right?1:0)-(left?1:0);
+  }
+
+  // Choose a basin while the ground is out of view. After the flyby
+  // the same controls trim the landing by up to six columns. Finish
+  // aligning above the highest rim before the vertical braking burn.
+  function lunarGuide(m,dt) {
+    var e=m.entry,axis=lunarAxis();
+    lunarSteer(axis,dt);
+    if (axis) m.rig.dir=axis;
+    if (e.elapsed<1.5) {
+      e.site=lunarDestination();
+      e.bearing=lunarCourse;
+    }
+    if (e.elapsed<2.25 && (!e.quiet || e.elapsed<1.5)) {
+      var trim=Math.round(3*(lunarCourse-e.bearing));
+      var col=lunarLandingColumn(e.site+trim);
+      e.pad=(col+.5)*TILE-PLAYER_W/2;
+      e.floor=m.top[col]*TILE-PLAYER_H;
+      if (e.elapsed<1.5) {
+        e.pathX=e.pad;
+        e.pathFloor=e.floor;
+      }
+    }
+    var follow=1-Math.exp(-dt*9);
+    e.pathX+=(e.pad-e.pathX)*follow;
+    e.pathFloor+=(e.floor-e.pathFloor)*follow;
+  }
+
   // The last part of the approach follows a braking arc. World coordinates
   // agree with the final tracking shot, including on a later visit when the
   // original site has become a borehole.
@@ -102,13 +134,18 @@
     var blend=Math.max(0,Math.min(1,(2.15-r)/.8));
     var flight=r<=1.35?r:1.75-.4*blend*blend;
     var lift=e.quiet?14*lunarEase(r/LUNAR_LAND_TIME):flight*(22+184*flight);
-    p.x=p.renderX=e.pad-e.dir*lift*.39;
-    p.y=p.renderY=e.floor-lift;
+    var aligned=e.quiet?1:lunarEase((t-2.25)/.53);
+    var ground=LUNAR_SURFACE*TILE-PLAYER_H;
+    var glide=e.quiet?0:lift*.39*lunarEase((lift-72)/248);
+    p.x=p.renderX=e.pathX+(e.pad-e.pathX)*aligned-e.dir*glide;
+    var floor=e.pathFloor+(e.floor-e.pathFloor)*aligned;
+    p.y=p.renderY=ground+(floor-ground)*(e.quiet?1:lunarEase((t-1.5)/1.28))-lift;
     p.vy=e.quiet || !r?0:(22+368*flight)*blend+(e.vy||0)*(1-lunarEase(t/.76));
     p.vx=p.vy*.39*e.dir;
     var past=lunarEase((t-1.55)/1.23);
-    p.bodyTiltRender=e.quiet?0:e.tilt*(1-lunarEase(t/.5))+
-       e.dir*(.32*Math.sin(Math.min(1,t/2)*Math.PI)-.20*Math.sin(past*Math.PI));
+    var lean=lunarBank*lunarEase(t/.22)*lunarEase(r/.65);
+    var arc=e.dir*(.32*Math.sin(Math.min(1,t/2)*Math.PI)-.20*Math.sin(past*Math.PI));
+    p.bodyTiltRender=e.quiet?0:(e.tilt*(1-lunarEase(t/.5))+arc)*(1-Math.abs(lean))+.43*lean;
     var release=lunarEase((t-.38)/.72);
     var brake=lunarEase((t-1.99)/.78);
     var launch=.93*(1-(1-e.spool)*(1-lunarEase(t/.21)));
@@ -119,10 +156,8 @@
   }
   function lunarDrive(dt) {
     var m=lunar,p=m.rig;
-    var left=keys.ArrowLeft||keys.a||keys.A||dpad.left;
-    var right=keys.ArrowRight||keys.d||keys.D||dpad.right;
     var down=lunarDown();
-    var steer=(right?1:0)-(left?1:0);
+    var steer=lunarAxis();
     if (!lunarLift()) m.thrustLock=false;
     var up=lunarLift() && !m.thrustLock;
     if (up) down=false;
@@ -200,9 +235,11 @@
       if (!lunarLift()) m.thrustLock=false;
       // Holding Down shortens the automatic burn on repeat visits.
       var rate=m.entry.quiet?3.2:lunarDown()?1.85:m.trips>1?1.32:1;
+      lunarGuide(m,dt*rate);
       lunarSetApproach(m,Math.min(LUNAR_LAND_TIME,m.entry.elapsed+dt*rate));
       if (!m.intro) {
         m.skyTime=m.entry.skyTime+LUNAR_LAND_TIME-m.t;
+        if (m.entry.pad!==m.entry.firstPad) m.dirty=!saveNow('moon course');
         p.fx.landN++; p.fx.landVy=165;
         sfxPlay('land-soft',{gain:.64,pitch:.86});
       }

@@ -254,11 +254,33 @@
     ctx.fillStyle=color; ctx.font='bold '+size+'px '+UI_FONT;
     ctx.textBaseline='middle'; ctx.textAlign=align||'left'; ctx.fillText(s,x,y);
   }
+  // Three transmitter lights echo the rescue signals below. Leave an
+  // untouched flight clear and fade the bearing as the ground appears.
+  function lunarCourseCue(e,w,h) {
+    if (e.elapsed>1.95 || !p3 || !p3.hints) return;
+    if (Math.abs(lunarCourse)>.04) e.guiding=true;
+    if (!e.guiding) return;
+    ctx.save();
+    ctx.globalAlpha=lunarEase(e.elapsed/.24)*(1-lunarEase((e.elapsed-1.5)/.45));
+    ctx.translate(Math.round(w*.5),h-44);
+    ctx.fillStyle='#081120bb';
+    ctx.fillRect(-86,-7,172,39);
+    ctx.fillStyle='#668396';
+    ctx.fillRect(-54,2,108,1);
+    for (var i=-1;i<=1;i++) {
+      var pod=LUNAR_PODS[i<0?1:i>0?2:0];
+      var active=pod.c===e.site, size=active?7:3;
+      ctx.fillStyle=active?LUNAR_COLORS[pod.kind]:'#a9c3d5';
+      ctx.fillRect(54*i-(size-1)/2,2-(size-1)/2,size,size);
+    }
+    lunarText(lunarRegion(e.site).toUpperCase(),0,20,12,'#fff7dc','center');
+    ctx.restore();
+  }
   function lunarDisplay(left,top,scale) {
     var m=lunar,p=m.rig,w=viewW,h=viewH,narrow=w<780,tiny=w<550;
     var gold='#ffd284',ivory='#fff7dc',steel='#a9c3d5';
     var c=lunarCol(Math.floor((p.x+11)/TILE)),below=Math.round((p.y+PLAYER_H)/TILE-m.top[c]);
-    var name=c<20||c>=178?'The far rim':c<75?'Cinder Sea':c<108?'Tranquility Base':c<143?'Long Shadow':'Glass Basin';
+    var name=lunarRegion(c);
     var b=lunarReturnRect(), f=narrow?11:13;
     var bearing=lunarBearing();
     ctx.save();
@@ -352,7 +374,6 @@
         lunarText(cue,cx,h-96,fs,gold,'center');
       }
     }
-    if (isMobile) drawDpad(DPAD_CX,DPAD_CY);
     ctx.restore();
   }
 
@@ -396,5 +417,7 @@
         lunarDisplay(left,top,scale);
         ctx.restore();
       }
+      if (m.intro && !e.quiet && !m.hidden) lunarCourseCue(e,w,h);
+      if (isMobile && !m.hidden && !m.depart) drawDpad(DPAD_CX,DPAD_CY);
     } finally { ctx.restore(); ctx=old; }
   }

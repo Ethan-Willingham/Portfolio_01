@@ -79,12 +79,12 @@
 
   // Nearby flecks of ice describe the rig's arc around the limb. They
   // share one continuous clock across ascent and arrival.
-  function lunarSlipstream(w,h,time,t,amount) {
+  function lunarSlipstream(w,h,time,t,amount,steer) {
     if (amount<=0 || combatReduceMotion) return;
     var bank=lunarEase(t/1.26);
     ctx.save();
     ctx.translate(w*.5,h*.5);
-    ctx.rotate(bank*1.45);
+    ctx.rotate(bank*1.45+.25*(steer||0)*(1-bank));
     var box=Math.hypot(w,h);
     for(var i=0;i<86;i++){
       var z=tileHash01(i,8,4),rate=.18+z*z*.63;
@@ -110,13 +110,16 @@
     ctx.save();
     ctx.imageSmoothingEnabled=false;
     drawLunarStars(w,h,clock,.19*(1-climb));
-    lunarSlipstream(w,h,clock,t,(.68+.32*sweep)*(1-lunarEase((t-.48)/1.25)));
+    lunarSlipstream(w,h,clock,t,(.68+.32*sweep)*(1-lunarEase((t-.48)/1.25)),lunarBank);
     var homeSize=Math.min(w*.43,h*.41);
     var ed=homeSize*(1+.24*(1-climb));
-    var longitude=offset/(LUNAR_COLS*TILE);
+    // Blend in the actual landing longitude only after basin selection.
+    // Switching signals must not jump Earth across the sky.
+    var longitude=offset/(LUNAR_COLS*TILE)*lunarEase((t-1.5)/1.06);
     var drift=Math.sin(longitude*Math.PI*2);
-    var ex=w*(.8-.095*climb+.078*sweep)-drift*10*climb;
-    var ey=h*(1.015-.777*climb)+Math.min(.12*h,alt*.038)*climb;
+    var ex=w*(.8-.095*climb+.078*sweep-.025*lunarCourse*(1-climb))-drift*10*climb;
+    var latitude=lunarEase(.5-.5*Math.cos(longitude*Math.PI*2));
+    var ey=h*(1.015-.777*climb+.33*latitude)+Math.min(.12*h,alt*.038)*climb;
     if (lunarPrism() && climb>.5) {
       ctx.save();ctx.globalAlpha*=lunarEase((climb-.5)*2);
       lunarProject(w,h,clock,drift);ctx.restore();
@@ -127,7 +130,7 @@
     // projected radius and centre drive the globe and both depth planes.
     var start=lunarArrivalRadius(w,h);
     var radius=start+h*(.098*t*(1-bend)+.54*bend+2.15*roll);
-    var x=lunarArrivalX(w,h)*(1-roll)+w*(.485*roll-.135*sweep);
+    var x=lunarArrivalX(w,h,lunarCourse)*(1-roll)+w*(.485*roll-.135*sweep);
     var top=(.35*h-start)*(1-bend)+h*(.593*bend+.027*roll-.064*t*(1-bend));
     var y=top+radius;
     var visible=lunarEase((t-.85)/.72);
@@ -168,8 +171,12 @@
     var arc=Math.sin(drift*Math.PI);
     var settle=lunarEase((t-2.19)/1.36);
     var track=.5+(e.x-.5)*(1-drift)+(.055+.012*e.dir)*arc+.012*e.dir*(drift-brake);
+    // The launch frame already contains the original steering offset.
+    // Only add the change until that frame has blended out completely.
+    track+=.18*(lunarCourse-e.startCourse*(1-drift))*(1-settle);
     var height=e.y*(1-drift)+.243*drift;
     var zoom=e.zoom*(1-drift)+Math.max(scale*.83,Math.min(3.5,h/238))*drift;
     zoom=zoom*(1-settle)+scale*settle;
+    track=Math.min(track,lunarRightLimit(w,zoom));
     return {x:w*track,y:(h*height+13*zoom)*(1-brake)+focus*brake,scale:zoom};
   }

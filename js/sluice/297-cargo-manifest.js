@@ -12,11 +12,16 @@
       !seamCreditsOn && !seamExtractTiles && introPhase === 'done';
   }
 
-  function cargoManifestClearInput() {
-    for (var key in keys) keys[key] = false;
-    dpad.left = dpad.right = dpad.up = dpad.down = false;
+  function cargoManifestClearInput(keepFlight) {
+    for (var key in keys) {
+      if (keepFlight===true && /^(Arrow(Up|Down|Left|Right)|[WwAaSsDd ]|Space|Spacebar)$/.test(key)) continue;
+      keys[key] = false;
+    }
+    if (keepFlight!==true) {
+      dpad.left = dpad.right = dpad.up = dpad.down = false;
+      dpadTouchId = null;
+    }
     touch.active = false;
-    dpadTouchId = null;
     shopTapCandidate = null;
     shopDrag = null;
     restartConfirmT = 0;

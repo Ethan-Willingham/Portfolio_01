@@ -47,22 +47,26 @@
     var alpha=ctx.globalAlpha;
     ctx.save();
     ctx.globalAlpha=alpha*fade;
-    var scatter=ctx.createRadialGradient(cx,cy,r,cx,cy,r+thick*2.3);
-    scatter.addColorStop(0,'#94e7ff');
-    scatter.addColorStop(.06,'#338dffc9');
-    scatter.addColorStop(.23,'#2764c888');
-    scatter.addColorStop(.62,'#26469332');
+    // Express both shells as ordinary radial fills. Nonzero inner radii
+    // can compile a separate two-circle shader on the first reentry.
+    var outer=r+thick*2.3, edge=r/outer, band=1-edge;
+    var scatter=ctx.createRadialGradient(cx,cy,0,cx,cy,outer);
+    scatter.addColorStop(edge,'#94e7ff');
+    scatter.addColorStop(edge+.06*band,'#338dffc9');
+    scatter.addColorStop(edge+.23*band,'#2764c888');
+    scatter.addColorStop(edge+.62*band,'#26469332');
     scatter.addColorStop(1,'#17376d00');
     ctx.fillStyle=scatter;ctx.fillRect(0,0,w,h);
     // Keep the coast and cloud patterns of the globe visible through
     // the first blue haze. Fill the near field with long rolls of vapour.
     ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.clip();
-    var sea=ctx.createRadialGradient(cx,cy,Math.max(0,r-h*.72),cx,cy,r);
-    sea.addColorStop(0,'#0a2864');sea.addColorStop(.46,'#1458a0');
-    sea.addColorStop(.85,'#419bcd');sea.addColorStop(.967,'#9ad9fb');sea.addColorStop(1,'#e5ffff');
+    var depthBand=Math.min(1,h*.72/r);
+    var sea=ctx.createRadialGradient(cx,cy,0,cx,cy,r);
+    sea.addColorStop(1-depthBand,'#0a2864');sea.addColorStop(1-.54*depthBand,'#1458a0');
+    sea.addColorStop(1-.15*depthBand,'#419bcd');sea.addColorStop(1-.033*depthBand,'#9ad9fb');sea.addColorStop(1,'#e5ffff');
     ctx.fillStyle=sea;ctx.fillRect(0,0,w,h);
     ctx.imageSmoothingEnabled=true;
-    for(var i=0;i<54;i++){
+    for(var i=0;t>2.03 && i<54;i++){
       var depth=tileHash01(i,83,121);
       var a=(tileHash01(i,81,121)-.5)*2.1;
       var dx=(a-.36*close)*w;

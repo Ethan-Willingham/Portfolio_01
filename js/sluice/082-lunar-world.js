@@ -13,7 +13,35 @@
     { c:161, r:52, name:'Opal', kind:5 }
   ];
   var lunar = null, lunarActive = false;
+  var lunarCourse=0, lunarBank=0;
+  function lunarSteer(axis,dt) {
+    // Releasing the stick levels the cab without losing the selected course.
+    lunarCourse=Math.max(-1,Math.min(1,lunarCourse+axis*dt*1.42));
+    lunarBank+=(axis-lunarBank)*(1-Math.exp(-dt*12));
+  }
+  function lunarRightLimit(w,scale) {
+    // Keep the entire cab left of the touch wheel, including the drill.
+    return isMobile?Math.max(.5,(DPAD_CX-DPAD_SIZE*.93-22*scale)/w):1;
+  }
+  function lunarDestination() {
+    return LUNAR_PODS[lunarCourse<-.42?1:lunarCourse>.42?2:0].c;
+  }
+  function lunarRegion(c) {
+    return c<20||c>=178?'The far rim':c<75?'Cinder Sea':c<108?'Tranquility Base':c<143?'Long Shadow':'Glass Basin';
+  }
+  function lunarLandingColumn(c) {
+    // Aim at the transmitter. If a previous visit left a shaft, take
+    // the nearest intact lip, even after the whole crater has been dug.
+    for (var i=0;i<=LUNAR_COLS/2;i++) {
+      var left=lunarCol(c-i),right=lunarCol(c+i);
+      var a=lunarAt(left,lunar.top[left]),b=lunarAt(right,lunar.top[right]);
+      if (a && a!==6) return left;
+      if (b && b!==6) return right;
+    }
+    return 93; // Permanent lander foot.
+  }
   function lunarReset() {
+    lunarCourse=lunarBank=0;
     lunar = null;
     lunarActive = false;
   }
@@ -164,10 +192,10 @@
       y:(player.renderY+PLAYER_H/2-cam.y)*worldScale/viewH,
       dir:player.dir||1, tilt:player.bodyTiltRender||0, vy:player.vy||0,
       zoom:worldScale, skyTime:performance.now()/1000, spool:player.thrustSpool||0,
-      quiet:combatReduceMotion, elapsed:0
+      quiet:combatReduceMotion, elapsed:0, startCourse:lunarCourse
     };
     lightingInit(m);
-    cargoManifestClearInput();
+    cargoManifestClearInput(!pos);
     surfaceSlimeGrabEnd(undefined,true);
     siphon.equipped=false; siphonStop(); p3Jet.pointer=null; p3Jet.armed=false;
     devWaterStop(); p4Fan.power=0;
@@ -180,18 +208,18 @@
     player.drillGlideDir=player.drillGlideLockX=player.drillGlideLockY=null;
     player.onGround=true; player._thrustWas=false;
     resetFlightBank(); resetLandingFeedback(); drilling=null; cam.snap=true;
-    var x=(LUNAR_PAD+.5)*TILE-PLAYER_W/2, y=LUNAR_SURFACE*TILE-PLAYER_H-96;
-    // On a return visit, avoid dropping into yesterday's open shaft.
-    if (!lunarAt(LUNAR_PAD,LUNAR_SURFACE)) {
-      var pad=LUNAR_PAD-2;
-      while (!lunarAt(pad,LUNAR_SURFACE) && pad>93) pad--;
-      x=(pad+.5)*TILE-PLAYER_W/2;
-    }
+    var pad=lunarLandingColumn(pos?LUNAR_PAD:lunarDestination());
+    var x=(pad+.5)*TILE-PLAYER_W/2, y=m.top[pad]*TILE-PLAYER_H-96;
     if (pos && Number.isFinite(pos[0]) && Number.isFinite(pos[1]) &&
         Math.abs(pos[0])<1e8 && pos[1]>-1200 && pos[1]<=LUNAR_FLOOR*TILE-PLAYER_H &&
         !lunarSolid(pos[0],pos[1])) { x=pos[0]; y=pos[1]; }
     m.entry=entry; m.skyTime=entry?entry.skyTime:0;
-    if (entry) { entry.pad=x; entry.floor=LUNAR_SURFACE*TILE-PLAYER_H; }
+    if (entry) {
+      entry.pad=entry.pathX=entry.firstPad=x;
+      entry.floor=entry.pathFloor=m.top[pad]*TILE-PLAYER_H;
+      entry.site=lunarDestination();
+      entry.bearing=lunarCourse;
+    }
     m.rig={x:x,y:y,renderX:x,renderY:y,waterFrac:0,dir:entry?entry.dir:pos[2]===-1?-1:1,
       vx:0,vy:0,thrustSpool:0,divePower:0,bodyTiltRender:0,onGround:false,fuel:1,fx:{landN:0}};
     m.camX=x+PLAYER_W/2; m.camY=y+PLAYER_H; m.dig=null;
@@ -214,16 +242,20 @@
     sfxPlay('ui-confirm');
   }
   function lunarHome() {
-    lunarActive=false;
     player.bodyTiltRender=0;
     player.dir=lunar.rig.dir;
     player.onGround=true;
-    lunar.flight=null; lunar.depart=0;
     canvas.style.cursor='';
     cargoManifestClearInput();
     cam.snap=true; p3LastHud=0;
     player.lastMoveU=player.lastMoveD=player.lastMoveR=player.lastMoveL=false;
+    // With departure still set, lunarSave records a town spawn. Release
+    // the serialized valley before the first live simulation step.
     saveNow('back from the moon');
+    lunar.parkedGrid=null;
+    lunarCourse=lunarBank=0;
+    lunar.flight=null; lunar.depart=0;
+    lunarActive=false;
     showMsg(lunar.crew.length ? 'Back in town. Check your journal for the lunar crew.' :
       'Back in town. Your lunar samples are in the journal.');
   }

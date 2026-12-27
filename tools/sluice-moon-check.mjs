@@ -6,7 +6,7 @@ const noop = () => {};
 const game = vm.createContext({
   TILE:32, PLAYER_W:22, PLAYER_H:26, DECK_CENTER_COL:159, DECK_ROW:4, SKY_ROWS:4,
   atob, btoa, keys:{}, dpad:{}, window:{}, cam:{x:0,y:0}, viewW:1280, viewH:720, worldScale:1,
-  performance, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, player:{fuel:29,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1},
+  performance, isMobile:false, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, player:{fuel:29,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1},
   p3Jet:{}, siphon:{}, p4Fan:{}, p3UI:null, gamePaused:false, mobileLandscapeBlocked:false, canvas:{style:{}},
   recordLandingImpact:noop, cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
   surfaceSlimeGrabEnd:noop, siphonStop:noop, saveNow:noop, drillSfx:noop, sfxPlay:noop, showMsg:noop, p3Burst:noop
@@ -31,6 +31,7 @@ assert.equal(game.lunarLog(),'');
 // The globe should be fully framed and leave the rig a clear lane.
 for (const [w,h] of [[1280,720],[844,390],[640,280],[760,880],[2560,1080]]) {
   const r=game.lunarArrivalRadius(w,h), x=game.lunarArrivalX(w,h);
+  assert.ok(game.lunarArrivalX(w,h,1)>r,'right bank keeps the Moon in view');
   assert.ok(x>r && x+r<w/2 && .35*h>r,'unclipped arrival at '+w+'x'+h);
 }
 game.player.vy=-165;
@@ -239,4 +240,58 @@ for (const hz of [20,60,120]) for (const start of [-155,740]) {
   assert.ok(rig.fuel<55);
   assert.equal(rig.vy,Math.max(190,start),'hold to brake without negating an existing fall');
 }
-console.log('Moon checks passed for orbital entry, dive, braking, landing, three rescues, four-way mining, wrap, partial cuts, save, home and repeat visits.');
+// Test real held inputs across the boundary, a mid-pass reversal, fine
+// steering around the lander and avoiding shafts on the next visit.
+function flyCourse(axis,turn,trim,expected,hz=60) {
+  game.player.dir=axis||1;
+  game.cam.x=game.player.renderX+11-(.5+.18*axis)*1280;
+  game.cam.y=game.player.renderY+13-360;
+  game.keys={' ':true};
+  game.dpad={};
+  game.lunarSteer(axis,1);
+  game.lunarBegin();
+  const m=game.lunar, p=m.rig;
+  for(let i=0;m.intro && i<hz*4;i++) {
+    const dir=m.entry.elapsed<1.5?turn:trim;
+    game.keys.ArrowLeft=dir===-1;
+    game.dpad.right=dir===1;
+    game.lunarTick(1/hz);
+    assert.equal(game.lunarSolid(p.x,p.y),0,'clear approach');
+    const shot=game.lunarArrivalCamera(1280,720,m.entry,1,450);
+    assert.ok(shot.x>120 && shot.x<1160,'cab remains in shot');
+    if (Math.abs(m.entry.elapsed-1.4)<.51/hz && turn)
+      assert.ok(turn*(shot.x/1280-.5)>.055,'bank follows the new heading');
+  }
+  const col=Math.floor((p.x+11)/32);
+  assert.equal(col,expected);
+  assert.ok(p.onGround && p.y===m.top[col]*32-26);
+  assert.ok(game.lunarAt(col,m.top[col])>0 && game.lunarAt(col,m.top[col])<6,'can mine down');
+  assert.equal(game.lunarSave().pos[0],p.x);
+  game.lunarRequestReturn();
+  while(game.lunarActive) game.lunarTick(1/30);
+  assert.equal(game.lunarCourse,0);
+  assert.equal(game.lunarSave().pos,null);
+}
+game.lunarReset();
+flyCourse(-1,-1,0,55,30);
+game.lunarRemove(game.lunar,game.lunar.top[55]*192+55);
+flyCourse(-1,-1,0,54);
+flyCourse(-1,1,0,161,120);
+flyCourse(0,0,1,99);
+flyCourse(0,0,-1,94);
+flyCourse(0,0,0,96);
+
+// A frozen valley is encoded once for all lunar saves and the landing.
+// The very next town save must see any new excavations.
+vm.runInContext(read('047-save').match(/function saveValleyGrid\([^]*?\n  \}/)[0],game);
+let scans=0;
+game.world=[];
+game.saveSerializeWorld=()=>({revision:++scans});
+game.lunarBegin();
+assert.equal(game.saveValleyGrid().revision,1);
+game.lunarRequestReturn();
+game.saveNow=()=>{assert.equal(game.saveValleyGrid().revision,1);assert.equal(game.lunarSave().pos,null);return true;};
+while(game.lunarActive) game.lunarTick(1/30);
+assert.equal(game.lunar.parkedGrid,null);
+assert.equal(game.saveValleyGrid().revision,2);
+console.log('Moon checks passed for orbital steering, valley saves, dive, braking, landing, three rescues, four-way mining, wrap, partial cuts, save, home and repeat visits.');
