@@ -29,7 +29,7 @@ const decor = fs.readFileSync(path.join(root, 'js/sluice/170-render-station-deco
 const weatherSource = fs.readFileSync(path.join(root, 'js/sluice/155-weather.js'), 'utf8');
 const exposed = ['weatherInitSprites', 'weatherBakeSprite', 'drawWeatherClouds', 'CLOUD_CLASSES',
   'CLOUD_VARIANTS', 'cloudSprites', 'weather', 'weatherTune', 'weatherBakeWorkerFailed',
-  'weatherBuildSprite', 'weatherBuildVeil', 'veilTile', 'weatherCloudVariant', 'CLOUD_ROWS'];
+  'cloudFrame', 'weatherBuildSprite', 'weatherBuildVeil', 'veilTile', 'weatherCloudVariant', 'CLOUD_ROWS'];
 const accessors = exposed.map(n => `Object.defineProperty(globalThis, '${n}', {
   get: function() { return ${n}; }, set: function(v) { ${n} = v; }
 });`).join('\n');
@@ -39,7 +39,7 @@ vm.runInContext('(function(){var Math = globalThis.Math, Float32Array = globalTh
 c.weatherInitSprites();
 const bake = c.weatherBakeSprite;
 const counts = new Map();
-c.weatherBakeSprite = (ci, vi) => { const k = ci + ':' + vi; counts.set(k, (counts.get(k) || 0) + 1); bake(ci, vi); };
+c.weatherBakeSprite = (ci, vi, job) => { const k = ci + ':' + vi; counts.set(k, (counts.get(k) || 0) + 1); bake(ci, vi, job); };
 function draw() { c.drawWeatherClouds(960, 680, 283); }
 for (let i = 0; i < 26; i++) draw();
 for (let ci = 0; ci < c.CLOUD_CLASSES.length; ci++) {
@@ -60,6 +60,14 @@ for (let ci = 0; ci < c.CLOUD_CLASSES.length; ci++) {
       if (!x || !y || x === C.tw - 1 || y === C.th - 1) assert.equal(S.den[y*C.tw+x], 0, 'Transparent sprite gutter');
     }
     const before = Buffer.from(S.den);
+    const calm = c.weatherBuildSprite(C, vi, 1, 1, 1.6, 0, 0);
+    const gale = c.weatherBuildSprite(C, vi, 1, 1, 1.6, -.8, -.44);
+    assert(!Buffer.from(calm.den).equals(before), 'Even in still air, condensation changes the outline');
+    assert(!Buffer.from(gale.den).equals(Buffer.from(calm.den)), 'Wind adds shear beyond drift');
+    assert(!Buffer.from(calm.lum).equals(Buffer.from(gale.lum)), 'Light follows the moving surface');
+    if (!C.cirrus) assert(gale.den.some(a => a >= 250), 'An evolving bank retains its solid centre');
+    for (let x=0;x<C.tw;x++) assert(!(gale.den[x] || gale.den[gale.den.length-C.tw+x]));
+    for (let y=0;y<C.th;y++) assert(!(gale.den[y*C.tw] || gale.den[(y+1)*C.tw-1]));
     bake(ci, vi);
     assert.deepEqual(Buffer.from(S.den), before, 'Identical seed and controls produce identical geometry');
   }
@@ -100,11 +108,58 @@ for (let i = 0; i < 8; i++) draw();
 assert.notDeepEqual(Buffer.from(c.cloudSprites[1][0].img.data), colour, 'Live highlight updates with a frozen sun');
 assert.deepEqual(Buffer.from(c.cloudSprites[1][0].den), densityBefore, 'Recolour preserves density');
 counts.clear();
+// Rapid geometry-control changes still give every shape a turn.
 for (let i = 0; i < 24; i++) {
-  c.weather.morph += .25; // Invalidate faster than an entire pool can bake.
+  c.weatherTune.softness = i % 2 ? 1 : .65;
   draw();
 }
-assert.equal(counts.size, 24, 'Rapid morph changes cannot starve any variant');
+assert.equal(counts.size, 24, 'Rapid tuning changes cannot starve any variant');
+for (let i = 0; i < 30; i++) draw();
+
+// In normal play the pool is kept, only visible variants need new poses.
+// Pin camera and drift to make silhouette evolution independently measurable.
+Object.assign(c.weather, {cov:.58, driftAccum:0, rollWind:.6});
+c.weatherTune.highlight = 1;
+c.cam.x = 4432; c.cam.y = -218;
+for (let i = 0; i < 8; i++) draw();
+const visible = new Map();
+for (const [ci,row] of c.cloudSprites.entries()) for (const [vi,S] of row.entries()) {
+  if (S.seen === c.cloudFrame) visible.set(ci + ':' + vi, S);
+}
+assert(visible.size >= 3 && visible.size < 24, 'Test scene has scattered visible clouds');
+const original = [...visible.values()].map(s => Buffer.from(s.den));
+const speed = c.weatherTune.morphSpeed;
+assert(speed > 0, 'Clouds evolve by default');
+counts.clear();
+let blends = 0;
+for (let frame = 0; frame < 240; frame++) {
+  c.weather.morph += speed / 60;
+  draw();
+  const changed = c.cloudSprites.flat().filter(s => s.recolorDirty);
+  assert(changed.length <= 2, 'Each step requests at most two new blends');
+  blends += changed.filter(s => s.mix > 0 && s.mix < 1).length;
+}
+assert(blends > 20, 'Motion uses intermediate images');
+assert.deepEqual([...counts.keys()].sort(), [...visible.keys()].sort(), 'Only visible clouds receive motion jobs');
+assert([...counts.values()].every(n => n > 1), 'Every visible sprite advances repeatedly');
+for (const [index,S] of [...visible.values()].entries()) {
+  assert(S.ready && !S.dirty && S.wind > 0 && S.travel > 0, 'A moving cloud follows the breeze and stays drawable');
+  assert(!original[index].equals(Buffer.from(S.den)), 'A cloud changes silhouette without drift');
+}
+counts.clear();
+const phases = () => c.cloudSprites.flat().map(s => [s.phase,s.mix]);
+const held = phases();
+for (let i = 0; i < 10; i++) draw();
+assert.deepEqual(phases(),held,'Repeated paused renders do not advance clouds');
+c.weatherTune.morphSpeed = 0;
+for (let i = 0; i < 30; i++) { c.weather.morph += .01; draw(); }
+assert.deepEqual(phases(),held,'Zero speed freezes the current pose');
+c.weatherTune.morphSpeed = speed;
+c.cam.y = -6000;
+for (let i = 0; i < 30; i++) { c.weather.morph += .01; draw(); }
+assert.deepEqual(phases(),held,'No motion jobs above the weather');
+assert.equal(counts.size,0);
+c.cam.y = -218;
 const beforeDisable = drawn.length;
 c.weatherTune.enabled = 0;
 draw();
@@ -127,7 +182,7 @@ function reply() {
   const p = pending;
   assert(p, 'A worker request is pending');
   pending = null;
-  const data = p.veil ? c.weatherBuildVeil(p.w, p.h) : c.weatherBuildSprite(p.c, p.vi, p.softness, p.rim, p.morph);
+  const data = p.veil ? c.weatherBuildVeil(p.w, p.h) : c.weatherBuildSprite(p.c, p.vi, p.softness, p.rim, p.morph, p.wind, p.travel);
   worker.onmessage({ data });
 }
 c.weatherBakeWorkerFailed = false;
@@ -140,6 +195,38 @@ while (pending && completed < 30) { reply(); completed++; }
 assert.equal(completed, c.CLOUD_CLASSES.length * c.CLOUD_VARIANTS + 1, 'One draw starts the entire loading cast and veil');
 assert.equal(pending, null, 'Worker stops after the loading cast is complete');
 assert(c.cloudSprites.every(row => row.every(s => s.ready && !s.dirty)) && c.veilTile.ready && !c.veilTile.dirty);
+// Test a delayed worker. Starting and finishing a job must leave the
+// displayed tile alone. The next simulation tick begins the blend.
+c.introPhase = 'done';
+for (let i = 0; i < 8; i++) draw();
+c.weather.morph += speed / 60;
+draw();
+assert(pending);
+const target = c.cloudSprites[c.CLOUD_CLASSES.indexOf(pending.c)][pending.vi];
+const fixed = Buffer.from(target.img.data);
+for (let i = 0; i < 10; i++) { c.weather.morph += .016; draw(); }
+assert(fixed.equals(Buffer.from(target.img.data)), 'Delayed work holds the last complete silhouette');
+reply();
+assert(target.next && !target.recolorDirty && !target.dirty, 'Worker stages a transition without an instant swap');
+draw();
+assert(fixed.equals(Buffer.from(target.img.data)), 'A reply while paused never changes the image');
+c.weather.morph += .02;
+draw();
+assert(target.mix > 0 && target.mix < 1 && target.recolorDirty);
+draw();
+assert(!fixed.equals(Buffer.from(target.img.data)), 'A motion blend reaches the displayed image');
+for (let i = 0; i < target.den.length; i++) {
+  const a = target.den[i], b = target.next.den[i], d = target.img.data[i*4+3];
+  assert(d >= Math.min(a,b) && d <= Math.max(a,b), 'No thinning, brightening or holes between opaque frames');
+}
+assert(pending);
+const waiting = c.cloudSprites[c.CLOUD_CLASSES.indexOf(pending.c)][pending.vi];
+c.weatherTune.rimGlow = 1.5;
+draw();
+reply();
+assert(!waiting.next && waiting.dirty, 'A stale worker result cannot override new shape controls');
+c.weatherTune.rimGlow = 1;
+
 c.weatherInitSprites();
 draw();
 c.introPhase = 'done';
