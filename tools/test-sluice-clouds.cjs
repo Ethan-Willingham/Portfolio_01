@@ -29,7 +29,7 @@ const decor = fs.readFileSync(path.join(root, 'js/sluice/170-render-station-deco
 const weatherSource = fs.readFileSync(path.join(root, 'js/sluice/155-weather.js'), 'utf8');
 const exposed = ['weatherInitSprites', 'weatherBakeSprite', 'drawWeatherClouds', 'CLOUD_CLASSES',
   'CLOUD_VARIANTS', 'cloudSprites', 'weather', 'weatherTune', 'weatherBakeWorkerFailed',
-  'weatherBuildSprite', 'weatherBuildVeil', 'veilTile'];
+  'weatherBuildSprite', 'weatherBuildVeil', 'veilTile', 'weatherCloudVariant', 'CLOUD_ROWS'];
 const accessors = exposed.map(n => `Object.defineProperty(globalThis, '${n}', {
   get: function() { return ${n}; }, set: function(v) { ${n} = v; }
 });`).join('\n');
@@ -44,11 +44,18 @@ function draw() { c.drawWeatherClouds(960, 680, 283); }
 for (let i = 0; i < 26; i++) draw();
 for (let ci = 0; ci < c.CLOUD_CLASSES.length; ci++) {
   const C = c.CLOUD_CLASSES[ci];
+  const heights = [];
   for (let vi = 0; vi < c.CLOUD_VARIANTS; vi++) {
     const S = c.cloudSprites[ci][vi];
     assert(S.ready && !S.dirty, 'Every variant finishes warming');
     assert(S.den.some(a => a > 100), 'Every variant contains visible cloud');
-    if (!C.cirrus) assert(S.den.some(a => a >= 250), 'Cumulus retains an opaque core');
+    if (!C.cirrus) {
+      assert(S.den.some(a => a >= 250), 'Cumulus retains an opaque core');
+      // Ignore the transparent gutter and the faintest fringe.
+      const top = Math.floor(S.den.findIndex(a => a >= 128) / C.tw);
+      const bottom = Math.floor(S.den.findLastIndex(a => a >= 128) / C.tw);
+      heights.push(bottom - top + 1);
+    }
     for (let y = 0; y < C.th; y++) for (let x = 0; x < C.tw; x++) {
       if (!x || !y || x === C.tw - 1 || y === C.th - 1) assert.equal(S.den[y*C.tw+x], 0, 'Transparent sprite gutter');
     }
@@ -56,6 +63,24 @@ for (let ci = 0; ci < c.CLOUD_CLASSES.length; ci++) {
     bake(ci, vi);
     assert.deepEqual(Buffer.from(S.den), before, 'Identical seed and controls produce identical geometry');
   }
+  if (!C.cirrus) assert(Math.max(...heights) > 1.5 * Math.min(...heights),
+    'Each cumulus family has both low banks and tall crowns');
+}
+// Adjacent rows pass one another in the wind. No amount of drift should
+// put the same sprite beside itself in either direction.
+let previous = new Set();
+for (let j = 0; j < c.CLOUD_ROWS.length; j++) {
+  const row = new Set();
+  for (let k = -64; k < 64; k++) {
+    const v = c.weatherCloudVariant(k, j);
+    assert(Number.isInteger(v) && v >= 0 && v < c.CLOUD_VARIANTS);
+    assert(!previous.has(v), 'Adjacent altitudes have distinct silhouettes');
+    assert(v !== c.weatherCloudVariant(k - 1, j) && v !== c.weatherCloudVariant(k - 2, j),
+      'No neighbouring repeats, even with a gap');
+    row.add(v);
+  }
+  assert.equal(row.size, c.CLOUD_VARIANTS / 2);
+  previous = row;
 }
 for (let i = 0; i < 26; i++) draw();
 const bakesBefore = [...counts.values()].reduce((a,b) => a+b, 0);

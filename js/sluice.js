@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.5';
+  var GAME_VERSION = 'v29.3.6';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -40157,7 +40157,7 @@
     }
     return 1 - sum / norm;              // invert so masses are bright, creases dark
   }
-  // Plain fbm in [0,1], periodic in u — used only to warp the billow domain.
+  // Periodic value noise for the large folds and the finer edge erosion.
   function wFbm(u, ny, baseCells, seed, oct) {
     var amp = 0.5, sum = 0, norm = 0;
     for (var o = 0; o < oct; o++) {
@@ -40170,12 +40170,36 @@
   // ----- Cloud sprite pool -----
   // Three scale families, each with eight deterministic silhouettes. The
   // generous transparent gutter prevents a clipped edge under any seed.
+  // Main billows sketched as (centre x, half width, height above the base),
+  // in percent of the tile. The small banks have room to stand up on their
+  // own. The big ones spread out, sometimes with a saddle or a long shelf.
+  // The worker receives the same profiles as the synchronous baker.
   var CLOUD_CLASSES = [
     { tw: 288, th: 80, worldW: 440, contrast: 0.66, alpha: 0.56, cirrus: true, baseSeed: 41011 },
-    { tw: 288, th: 144, worldW: 285, contrast: 0.84, alpha: 0.98, cirrus: false, baseSeed: 52021 },
-    { tw: 384, th: 176, worldW: 430, contrast: 0.88, alpha: 1.00, cirrus: false, baseSeed: 63031 }
+    { tw: 288, th: 144, worldW: 285, contrast: 0.84, alpha: 0.98, cirrus: false, baseSeed: 52021,
+      forms: [
+        [[23,13,21], [37,18,35], [48,15,61], [61,12,47], [70,13,25], [82,12,10]],
+        [[19,17,10], [40,24,15], [58,19,23], [74,15,29], [85,11,11]],
+        [[18,14,18], [30,15,28], [39,14,43], [52,15,16], [70,14,32], [80,14,16]],
+        [[21,19,8], [38,14,17], [54,15,34], [65,14,61], [76,12,39], [82,11,21]],
+        [[18,12,25], [31,15,42], [47,13,24], [61,15,19], [77,20,7]],
+        [[26,12,16], [38,14,40], [54,17,56], [65,12,51], [74,12,20]],
+        [[15,11,11], [30,17,31], [47,15,22], [59,17,34], [74,14,15], [84,11,7]],
+        [[22,13,19], [34,12,56], [43,14,64], [55,15,27], [73,15,15]]
+      ] },
+    { tw: 384, th: 176, worldW: 430, contrast: 0.88, alpha: 1.00, cirrus: false, baseSeed: 63031,
+      forms: [
+        [[16,12,15], [28,14,38], [37,15,57], [48,14,46], [60,13,25], [72,14,19], [84,13,8]],
+        [[18,15,10], [36,17,22], [49,18,36], [63,13,23], [76,18,31]],
+        [[18,15,13], [33,15,30], [42,13,50], [54,14,53], [70,15,38], [81,13,17]],
+        [[18,15,8], [34,18,14], [53,17,19], [67,15,25], [80,15,13]],
+        [[20,14,20], [33,14,21], [46,19,13], [64,15,40], [73,14,57], [84,12,22]],
+        [[15,12,8], [28,15,13], [45,19,24], [57,15,32], [69,14,31], [83,14,13]],
+        [[16,13,21], [31,15,34], [43,13,29], [57,17,18], [77,22,7]],
+        [[16,12,15], [29,13,27], [40,14,41], [51,17,23], [68,13,37], [80,14,24]]
+      ] }
   ];
-  var CLOUD_VARIANTS = 8;          // seeds per class
+  var CLOUD_VARIANTS = 8;          // four per row parity, see weatherCloudVariant
   var cloudSprites = null;         // [class][variant] = { color, ctx, img, lum, den, ready, dirty }
   var cloudBakeCursor = 0;        // carry the queue position across morph invalidations
   var cloudBakeKey = -1;           // softness/rim bake-lever bucket → re-bake on change
@@ -40263,31 +40287,46 @@
     var depth = new Float32Array(tw * th);
     var detail = new Float32Array(tw * th);
     var lobes = [], li, px, py, idx;
-    var base = 0.70 + wHash(vi, 5, seed) * 0.07;
-    var tower = 0.30 + wHash(vi, 7, seed) * 0.40;
-    var count = C.cirrus ? 5 : 7;
-    for (li = 0; li < count; li++) {
-      var x = 0.16 + li / (count - 1) * 0.68;
-      x += (wHash(li, 11, seed) - 0.5) * 0.065;
-      var peak = Math.exp(-Math.pow((x - tower) / 0.25, 2));
-      var ry = C.cirrus ? 0.07 + 0.06 * wHash(li, 13, seed) :
-        0.10 + 0.19 * peak + 0.07 * wHash(li, 13, seed);
-      lobes.push({ x: x, y: C.cirrus ? 0.48 + (x - 0.5) * 0.17 : base - ry * 0.73,
-        rx: C.cirrus ? 0.14 : 0.115 + 0.060 * wHash(li, 17, seed), ry: ry,
-        z: C.cirrus ? 0.15 : 0.24 + 0.15 * wHash(li, 19, seed) });
-    }
-    if (!C.cirrus) {
-      // Smaller billows grow from the shoulders of the broad volumes. They
-      // share the same depth union, so they add cloud detail without seams.
-      for (li = 0; li < count; li++) {
-        var parent = lobes[li];
-        for (var child = 0; child < 3; child++) {
-          var angle = 3.55 + child * 0.92 + wHash(li, child + 31, seed) * 0.42;
-          var r = 0.26 + wHash(li, child + 41, seed) * 0.16;
-          lobes.push({x: parent.x + Math.cos(angle) * parent.rx * 0.82,
-            y: parent.y + Math.sin(angle) * parent.ry * 0.78,
-            rx: parent.rx * r * 1.25, ry: parent.ry * r,
-            z: parent.z * (0.57 + r * 0.30)});
+    var base = 0.70 + wHash(vi, 5, seed) * 0.05;
+    var lean = (wHash(vi, 7, seed) - 0.5) * 0.22;
+    var shear = wHash(vi, 27, seed);
+    if (C.cirrus) {
+      // A soft head fans out into wind-combed strands. Each one follows
+      // the same bend, but breaks off at its own height and distance.
+      var head = 0.24 + wHash(vi, 11, seed) * 0.52;
+      var bend = (wHash(vi, 13, seed) - 0.5) * 2.1;
+      var count = 3 + vi % 3;
+      var spread = 0.10 + 0.32 * wHash(vi, 29, seed);
+      lobes.push({ x: head, y: 0.50, rx: 0.16 + 0.17 * shear,
+        ry: 0.09 + 0.09 * (1 - shear), z: 0.178 });
+      for (li = 1; li < count; li++) {
+        lobes.push({ x: 0.32 + 0.36 * wHash(li, 15, seed),
+          y: 0.50 + (wHash(li, 17, seed) - 0.5) * spread,
+          rx: 0.19 + 0.33 * wHash(li, 19, seed),
+          ry: 0.022 + 0.043 * wHash(li, 21, seed), z: 0.115 });
+      }
+    } else {
+      var form = C.forms[vi];
+      var slope = (wHash(vi, 9, seed) - 0.5) * 0.09;
+      // A common low layer joins the bases even where the crown parts.
+      var first = form[0][0] * 0.01, last = form[form.length - 1][0] * 0.01;
+      lobes.push({ x: (first + last) * 0.5, y: base - 0.065,
+        rx: (last - first) * 0.5 + 0.065, ry: 0.116, z: 0.21 });
+      for (li = 0; li < form.length; li++) {
+        var x = form[li][0] * 0.01, rx = form[li][1] * 0.01, height = form[li][2] * 0.01;
+        var ry = height * 0.59;
+        var y = base - height + ry + (x - 0.5) * slope + (wHash(li, 11, seed) - 0.5) * 0.046;
+        // Tails lose optical depth before the edge of the tile. Only the
+        // fuller volumes grow smaller lobes, in irregular groups.
+        var mass = wClamp01((height - 0.05) / 0.32);
+        var thick = 0.095 + 0.235 * mass + 0.075 * wHash(li, 15, seed);
+        lobes.push({ x: x, y: y, rx: rx, ry: ry, z: thick });
+        var children = Math.floor(mass * 4 + wHash(li, 13, seed) * 2);
+        for (var child = 0; child < children; child++) {
+          var angle = Math.PI * (1 + (child + wHash(li, child + 31, seed)) / children);
+          var r = 0.22 + wHash(li, child + 41, seed) * 0.24;
+          lobes.push({ x: x + Math.cos(angle) * rx * 0.84, y: y + Math.sin(angle) * ry * 0.81,
+            rx: rx * r, ry: Math.min(rx * 2.2, ry) * r, z: thick * (0.53 + 0.55 * r) });
         }
       }
     }
@@ -40295,14 +40334,18 @@
     var mz = morph * 0.035;
     for (py = 0, idx = 0; py < th; py++) {
       var v = py / (th - 1);
+      var skirt = 0.82 * shear * wSmooth(wClamp01((v - base + 0.23) / 0.23));
+      var grainY = C.cirrus ? v * 1.20 : v * 0.69 + skirt * 0.17;
       for (px = 0; px < tw; px++, idx++) {
         var u = px / (tw - 1);
-        // Broad, low-amplitude erosion breaks perfect ellipses. Fine noise
-        // is confined to the edge: interiors stay quiet at gameplay scale.
-        var n = wFbm(u + mz, v * 0.53, 7, seed + 83, 3);
-        var warp = (n - 0.5) * 0.105;
-        var ux = u + warp * 0.55;
-        var vy = v + warp;
+        // Shear the higher billows a little. Stretch the finer erosion
+        // horizontally at the base so the trailing edges feather away.
+        var n = wFbm(u + mz, v * 0.51, 7, seed + 83, 4);
+        var grain = wFbm(u + mz, grainY, 14, seed + 107, 3);
+        var ux = u + (grain - 0.5) * 0.064;
+        var vy = v + (n - 0.5) * 0.12 + (grain - 0.5) * 0.053;
+        if (C.cirrus) vy += (u - head) * (lean * 4.7 + bend * (u - head)) + (n - 0.5) * 0.025;
+        else ux += (v - base) * lean + (grain - 0.5) * skirt * 0.15;
         var z = 0;
         for (li = 0; li < lobes.length; li++) {
           var L = lobes[li];
@@ -40314,6 +40357,7 @@
           var h = Math.max(0, 0.10 - Math.abs(z - lz)) / 0.10;
           z = Math.max(z, lz) + h * h * 0.025;
         }
+        if (z === 0) continue;
         var taper = wSmooth(wClamp01(u / 0.08)) * wSmooth(wClamp01((1 - u) / 0.08)) *
           wSmooth(wClamp01(v / 0.08)) * wSmooth(wClamp01((1 - v) / 0.08));
         if (!C.cirrus) {
@@ -40321,16 +40365,17 @@
           var baseY = base + 0.025 + (wVal(u * 10, 3.7, 99991, seed + 91) - 0.5) * 0.055;
           taper *= 1 - wSmooth(wClamp01((v - baseY) / 0.105));
         }
-        var billow = wBillow(u + mz, v * 0.55, 13, seed + 107, 3);
-        var erosion = (0.78 - n) * 0.09 + (0.72 - billow) * 0.035;
-        depth[idx] = Math.max(0, z - erosion) * taper;
+        var erosion = 0.036 + (0.50 - n) * 0.10 + (0.50 - grain) * (0.105 + 0.06 * skirt);
+        depth[idx] = Math.max(0, z - Math.max(0, erosion)) * taper;
         detail[idx] = n;
       }
     }
     for (py = 0, idx = 0; py < th; py++) {
+      var crown = 1 - wSmooth(wClamp01((py / th - base + 0.36) / 0.43));
+      var lightRow = Math.max(0, py - (th >> 3)) * tw;
       for (px = 0; px < tw; px++, idx++) {
         var d = depth[idx];
-        if (d <= 0.001) { S.lum[idx] = 0; S.den[idx] = 0; continue; }
+        if (d <= 0.001) continue;
         var left = depth[py * tw + Math.max(0, px - 4)];
         var right = depth[py * tw + Math.min(tw - 1, px + 4)];
         var up = depth[Math.max(0, py - 4) * tw + px];
@@ -40338,8 +40383,12 @@
         var nx = (left - right) * tw * 0.09;
         var ny = (up - down) * th * 0.09;
         var normal = (-nx * 0.35 - ny * 0.75 + 0.65) / Math.sqrt(nx * nx + ny * ny + 1);
-        var crown = 1 - wSmooth(wClamp01((py / th - 0.30) / 0.50));
-        var light = 0.38 + 0.34 * crown + 0.13 * Math.max(0, normal) + (detail[idx] - 0.5) * 0.16;
+        // A thick roll above a face screens the high light. Sample a
+        // little way toward it to shade broad folds without a contour.
+        var skyward = depth[lightRow + Math.max(0, px - (tw >> 5))];
+        var shade = wSmooth(wClamp01(0.55 + (skyward - d) * 2.8));
+        var light = 0.49 + 0.19 * crown + 0.16 * Math.max(0, normal) - 0.13 * shade +
+                    (detail[idx] - 0.5) * 0.11;
         // Transmission is broad and faint, never a bright contour around
         // every lobe. Dense interiors occlude the sun and the stars.
         var edge = Math.exp(-d * 16) * wSmooth(wClamp01(d / 0.07));
@@ -40665,6 +40714,17 @@
     }
   }
 
+  // Neighbouring altitudes drift past one another, so give them disjoint
+  // silhouettes (even and odd). Within each row, alternate pairs and
+  // shuffle each one independently. Empty and offscreen cells count too.
+  function weatherCloudVariant(k, j) {
+    var pair = Math.floor(k / 2);
+    var swap = wHash(pair, j * 257 + 23, CLOUD_FIELD_SEED) < 0.5 ? 0 : 1;
+    var side = (k & 1) ^ swap;
+    var rowSet = 1 - (j & 1);
+    return 4 * side + 2 * ((pair + j) & 1) + rowSet;
+  }
+
   // Draw every visible cloud in ONE row of the field. Far (high) rows are
   // drawn before near (low) ones by the caller.
   // One row of the field: shared row MOTION (hPar/drift → `shift`), continuous
@@ -40709,7 +40769,7 @@
       var cls;
       if (wHash(k, jy + 59, CLOUD_FIELD_SEED) < cirrusW) cls = 0;
       else cls = (wHash(k, jy + 47, CLOUD_FIELD_SEED) < 0.55 - 0.30 * wClamp01((alt - 400) / 900)) ? 2 : 1;
-      var vi = (wHash(k, jy + 23, CLOUD_FIELD_SEED) * 977 | 0) % CLOUD_VARIANTS;
+      var vi = weatherCloudVariant(k, j);
       var S = cloudSprites[cls][vi];
       if (!S || !S.ready) continue;
       var C = CLOUD_CLASSES[cls];
@@ -40724,6 +40784,8 @@
       var wW = C.worldW * scale;
       // per-cloud aspect squash — same sprite reads squat or towering
       var wH = wW * (C.th / C.tw) * (0.86 + 0.28 * wHash(k, jy + 73, CLOUD_FIELD_SEED));
+      // Compress the distant banks into the haze above the ridge.
+      wH *= 1 - 0.40 * valley;
       var x0 = (k + 0.08 + 0.84 * wHash(k, jy + 41, CLOUD_FIELD_SEED)) * R.w;
       var sx = (x0 - shift) * ws - wW * ws * 0.5;
       var top = (surfaceY - alt * altScale - cam.y) * ws - wH * ws * 0.5;
@@ -40732,7 +40794,7 @@
       if (top >= skyBottomPx || top + hPx <= 0 || sx + wPx <= 0 || sx >= cw) continue;
       // cores stay near-opaque: translucent cumulus TERRACE where they
       // overlap (repeated arc seams); merged solid masses read as one cloud
-      var instA = wClamp01(globalA * fadeA * aFade * C.alpha * (1 - 0.18 * valley));
+      var instA = wClamp01(globalA * fadeA * aFade * C.alpha * (1 - 0.45 * valley));
       ctx.globalAlpha = instA;
       // Keep the light direction consistent across the sky. Silhouette
       // variety comes from geometry, never a mirror of the baked lighting.
