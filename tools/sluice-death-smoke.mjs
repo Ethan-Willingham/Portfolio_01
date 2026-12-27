@@ -54,18 +54,18 @@ window.__deathSmoke = {
     var row=Math.floor(player.y/TILE),col=Math.floor(player.x/TILE);
     for(var r=row-5;r<row+5;r++)for(var c=col-6;c<col+7;c++)world[r][c]=null;
     for(var r=SKY_ROWS-2;r<row;r++)world[r][col]=null;
-    terrainChunkCache={};lightingInit();
+    terrainChunkCache={};terrainChunkCount=0;lightingInit();
     player.hull=0;player.vx=player.vy=0;cam.snap=true;updateCamera();
     for(var warm=0;warm<12;warm++)render();
     endGame({type:cause||'fall'});
   },
   preview: function (time) {
-    if(gameRafId)cancelAnimationFrame(gameRafId);gameRafId=0;
+    if(gameRafId)demoActivity.cancelFrame(gameRafId);gameRafId=0;
     if(time<deathSequence.duration)deathOverlay.hidden=true;
     deathSequence.pieces=[];deathSequence.physicsT=0;deathFractureSprite(deathSequence);
     deathPhaseT=time;updateDeathFragments(deathSequence);drawDeathFrame();
   },
-  continue: function () {lastTime=performance.now();gameRafId=requestAnimationFrame(loop);},
+  continue: function () {lastTime=performance.now();gameRafId=demoActivity.requestFrame(loop);},
   release: function () {deathRecover();},
   fee: function () {applyDeathPenalty();},
   pad: function (pressed) {
@@ -179,8 +179,8 @@ try {
   for(let i=0;i<30;i++){if(await ev('__deathSmoke.state().burst?.ready'))break;await sleep(10);}
   const impact=await ev('__deathSmoke.state()');
   await check('short explosion precedes the recovery screen', '__deathSmoke.state().burst.ready && __deathSmoke.state().burst.duration<=1 && document.getElementById("game-death").hidden');
-  await ev('window.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}));__deathSmoke.release()');
-  await check('recovery input cannot skip the explosion', '__deathSmoke.state().over && document.getElementById("game-death").hidden');
+  await check('recovery input cannot skip the explosion', `window.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}));
+    __deathSmoke.release(); __deathSmoke.state().over && document.getElementById("game-death").hidden`);
   await sleep(230);
   for(let i=0;i<60;i++){if(await ev('__deathSmoke.state().burst.physics>0'))break;await sleep(20);}
   await check('weather, water, slimes, sun and camera freeze while the rig breaks apart', `(()=>{const s=__deathSmoke.state();return s.worldTicks===${impact.worldTicks} && s.tod===${impact.tod} && JSON.stringify(s.cam)===${JSON.stringify(JSON.stringify(impact.cam))} && s.burst.pieces===7 && s.burst.physics>0;})()`);
@@ -208,7 +208,7 @@ try {
     document.querySelectorAll('#game-death button').length===1 && document.activeElement.id==='gm-death-return' &&
     document.getElementById('gm-death-cause').textContent==='Hard landing at 184 m.' &&
     document.getElementById('gm-death-fee').textContent==='$892' && document.getElementById('gm-death-balance').textContent==='$8,028' &&
-    document.getElementById('gm-death-cargo').textContent==='$1,205'`);
+    document.getElementById('gm-death-cargo').textContent==='$1,205 ore'`);
   await shot('death-desktop',await ev(`(()=>{const r=document.getElementById('game-canvas').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};})()`));
   await key('Tab');await key('Tab');await key('Tab');
   await check('Tab stays on recovery', "document.activeElement.id==='gm-death-return'");
@@ -286,5 +286,5 @@ try {
   if(ws) ws.close();
   if(chrome) { chrome.kill(); await new Promise(resolve=> {if(chrome.exitCode!==null) resolve();else {chrome.once('exit',resolve);setTimeout(resolve,2000);} }); }
   server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
-  fs.rmSync(profile,{recursive:true,force:true});
+  fs.rmSync(profile,{recursive:true,force:true,maxRetries:5});
 }

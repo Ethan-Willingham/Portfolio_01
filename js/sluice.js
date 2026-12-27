@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.4.1';
+  var GAME_VERSION = 'v29.4.2';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -22307,6 +22307,8 @@
     if (typeof bathFrame === 'function' && bathFrame(dt)) return;
     if (dt > 0.05) dt = 0.05;
 
+    lightingTick(dt);
+
     // Dock auto-sell reveal: advance the per-ore sequencer (it credits the bank
     // beat-by-beat) and ease the brass balance window up toward it, so a sale
     // reads as an odometer climb. cashPunch fades out after the finale beat.
@@ -24002,6 +24004,8 @@
     if (!k || k===6) return;
     m.cuts[idx>>3]|=1<<(idx&7);
     m.rock[idx]=0;
+    // Restored cuts replay before landing. Rebuild that map once, settled.
+    if (m.light) lightingOnClear(Math.floor(idx/LUNAR_COLS),idx%LUNAR_COLS,m);
     m.samples[k]++;
     m.total++;
     var pod=lunarPodAt(idx%LUNAR_COLS,Math.floor(idx/LUNAR_COLS));
@@ -24055,6 +24059,7 @@
   function lunarBegin(pos) {
     if (!lunar) lunar=lunarMake();
     var m=lunar;
+    lightingInit(m);
     cargoManifestClearInput();
     surfaceSlimeGrabEnd(undefined,true);
     siphon.equipped=false; siphonStop(); p3Jet.pointer=null; p3Jet.armed=false;
@@ -24250,6 +24255,7 @@
   }
   function lunarTick(dt) {
     var m=lunar,p=m.rig;
+    lightingTick(dt,m);
     m.t+=dt; m.sinceSave+=dt; m.noticeTime-=dt; m.cheer=Math.max(0,m.cheer-dt);
     m.intro=Math.max(0,m.intro-dt);
     if (m.depart) {
@@ -38811,15 +38817,6 @@
       if (autoSellFlash.t <= 0) autoSellFlash = null;
     }
 
-    // ====== RENDER: Darkness / fog-of-war overlay ======
-    // World-space; on top of terrain + entities, beneath the UI. Hides every
-    // cell without a path to the surface (see 185-lighting.js).
-    var _lf0 = performance.now();
-    drawDarknessOverlay(startRow, endRow, startCol, endCol);
-    if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
-    if (typeof p3WorldDraw === 'function') p3WorldDraw();
-    perfMark('render.lightFog', _lf0);
-
     // The optional whole-ground haze remains parked off since v24.53.
     // The horizon limb now draws with the sky, before the landscape.
     drawHorizonHaze();
@@ -38849,8 +38846,24 @@
     if (_uiCtx) {
       _uiCtx.setTransform(1, 0, 0, 1, 0, 0);
       _uiCtx.clearRect(0, 0, uiTopCanvas.width, uiTopCanvas.height);
-      ctx = _uiCtx;
     }
+    // Cover the liquid, snow and smoke canvases with the same moving edge
+    // as the rock. Menu blur reads the base canvas directly.
+    var _lf0 = performance.now();
+    var _blurWorld = ledgerOpen || shopOpen || shopState !== 'closed';
+    if (_uiCtx && (deathSceneCapture || !_blurWorld)) ctx = _uiCtx;
+    ctx.save();
+    ctx.imageSmoothingEnabled = !!lightTune.soft;
+    ctx.setTransform(ws, 0, 0, ws, -(cam.x - _shk.x) * ws, -(cam.y - _shk.y) * ws);
+    drawDarknessOverlay();
+    if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
+    if (_uiCtx && ctx === _uiCtx && cut) lightDrillFace(cut);
+    if (!deathSceneCapture && typeof p3WorldDraw === 'function') p3WorldDraw();
+    ctx.restore();
+    perfMark('render.lightFog', _lf0);
+    // Capture copies this layer above the GPU effects, without instruments.
+    if (deathSceneCapture) { ctx = _mainCtx; return; }
+    if (_uiCtx) ctx = _uiCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     siphonButtons.length=0;
@@ -42231,9 +42244,17 @@
       if (mastY>=top-3 && mastY<=bottom+50 && lunarAt(mastCol,m.top[mastCol]))
         drawLunarMast(px-32,mastY,m.t,col,found);
       if (py>top-60 && py<bottom+130) lunarGeode(px,py,pod,found);
-      if (!found) {
-        if (py<bottom+50 && py>top-50) drawLunarCapsule(px,py,pod);
-        // A train of pulses runs from the surface aerial to its capsule.
+      if (!found && py<bottom+50 && py>top-50) drawLunarCapsule(px,py,pod);
+    }
+    // The rock, open tubes and capsule artwork share the same discovery
+    // edge. The pulsing radio guide remains readable through uncut rock.
+    if (prepareDarknessOverlay(r0,r1,c0,c1,m)) drawDarknessOverlay();
+    for (i=0;i<LUNAR_PODS.length;i++) {
+      pod=LUNAR_PODS[i];
+      if (lunarAt(pod.c,pod.r)) {
+        px=m.camX+lunarDelta(pod.c+.5,m.camX/TILE)*TILE;
+        if (px<left-2 || px>right+2) continue;
+        sy=m.top[pod.c]*TILE; py=(pod.r+.5)*TILE; col=LUNAR_COLORS[pod.kind];
         ctx.save(); ctx.fillStyle=col;
         for (var ray=sy+((m.t*39)%24);ray<py-16;ray+=24) {
           if (ray<top || ray>bottom) continue;
@@ -48808,10 +48829,11 @@
           for (x = Math.floor(x0 / 1536) * 1536; x < x0 + w; x += 1536) g.drawImage(soil, x - x0, sy - y0);
         }
         g.globalCompositeOperation = 'destination-in';
-        // Repeated alpha multiplication keeps light cells clear while tracing
-        // the same bilinear penumbra as the main darkness pass.
+        // Match the filtered edge and the optional crisp inspection view.
+        g.imageSmoothingEnabled = !!lightTune.soft;
         for (var pass = 0; pass < 2; pass++) g.drawImage(lightFogCanvas, 0, c.r * TILE - y0, c.w * TILE, c.h * TILE);
         g.globalCompositeOperation = 'source-over';
+        g.imageSmoothingEnabled = true;
         soilSig = lightFogSig;
       }
       ctx.drawImage(soilPatch, 0, 0, w, h, x0, y0, w, h);
@@ -55050,192 +55072,333 @@
     }
   }
   // ====== LIGHTING / FOG OF WAR (connectivity reveal) ======
-  // The world starts dark. A cell is "lit" only if it is open space (air) with
-  // a path to the surface through other open space — so the surface and every
-  // tunnel/cave the miner has connected to it are revealed, while sealed
-  // pockets stay black until a drill breaks through to them. This is pure
-  // connectivity, NOT Terraria's light-decay: anything connected to the surface
-  // is FULLY lit, and stays lit forever (the world only ever opens up, so the
-  // lit set is monotonic — a cell never goes dark once revealed).
-  //
-  // Storage: lightArr[r*lightCols + c] === 1 marks a lit AIR cell. Solid tiles
-  // are never stored; at draw time a solid tile is shaded by how deep it sits
-  // from the nearest lit air cell, so you see 'reach' rock blocks past the lit
-  // edge: the rock/ore faces lining your tunnels, plus a dimmer ring beyond.
-  // Everything else is painted dark by drawDarknessOverlay().
-  //
-  // Hooks (grep these): lightingInit() runs in init() after generateWorld();
-  // lightingOnClear() runs at the end of markTerrainCleared() (covers drill,
-  // bombs, and jello tiles that dissolve during jelloCheckActivation);
-  // drawDarknessOverlay() runs in render() after the world entities.
-
-  // Live-tunable look — registered as the 'light' group in the GM facade
-  // (toggle the panel with L, or gm.set('light.darkAlpha', 0.8) in console).
+  // lightArr is the permanent, four-connected discovery map. A breakthrough
+  // reaches gameplay (springs, hollows and water clipping) in the same tick.
+  // Only the paint travels. Loading a mine reconstructs it fully settled.
   var lightTune = {
-    enabled: 1,        // 0 disables the overlay entirely (whole world visible)
-    darkAlpha: 1,      // opacity of a fully-hidden cell (1 = pure black)
-    soft: 1,           // 1 = smooth ~1-tile gradient edge; 0 = crisp tile steps
-    reach: 1.5         // how many rock blocks you see past the lit edge; the
-                       // fractional part dims the last ring (1.5 = 2nd ring @ 50%)
+    enabled: 1,
+    darkAlpha: 1,
+    soft: 1,           // 0 keeps the instantaneous tile view for inspection
+    reach: 1.5         // first rock face clear, second face in half-light
   };
+  var lightArr = null, lightCols = 0, lightRev = 0;
+  var lightPending = new Map();   // newly connected cells only, keyed by flat index
+  var lightMotion = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
 
-  var lightArr = null;     // Uint8Array, 1 = lit air cell; sized TOTAL_ROWS*lightCols
-  var lightCols = 0;       // COLS captured at alloc time (row stride for lightArr)
+  // The valley stops at the map edges. Lunar galleries meet on the other
+  // side of the meridian. The two grids never share a bit or a pending cut.
+  var lightValley;
+  function lightIndex(grid, r, c) {
+    if (r < 0 || r >= grid.rows) return -1;
+    if (c < 0 || c >= grid.cols) {
+      if (!grid.wrap) return -1;
+      c = lunarCol(c);
+    }
+    return r * grid.cols + c;
+  }
 
-  // Iterative flood over 4-connected AIR cells, marking each lit. The stack
-  // holds flat indices; the lit bit gates re-entry so every cell is visited at
-  // most once ever — breaking into a large cavern is a one-time cost, then free.
-  function lightFlood(stack) {
-    lightRev++;   // v25.40: the fog overlay caches on this (flood = the only lightArr writer)
-    var arr = lightArr, cols = lightCols, rows = TOTAL_ROWS;
-    while (stack.length) {
-      var idx = stack.pop();
-      var r = (idx / cols) | 0;
-      var c = idx - r * cols;
-      if (r > 0)        { var iu = idx - cols; if (!arr[iu] && tileAt(r - 1, c) === null) { arr[iu] = 1; stack.push(iu); } }
-      if (r < rows - 1) { var idn = idx + cols; if (!arr[idn] && tileAt(r + 1, c) === null) { arr[idn] = 1; stack.push(idn); } }
-      if (c > 0)        { var il = idx - 1;     if (!arr[il] && tileAt(r, c - 1) === null) { arr[il] = 1; stack.push(il); } }
-      if (c < cols - 1) { var ir = idx + 1;     if (!arr[ir] && tileAt(r, c + 1) === null) { arr[ir] = 1; stack.push(ir); } }
+  // Breadth first, so a bend delays the light and each fork spreads at once.
+  // Never walk through a shared corner. Enqueueing sets the bit exactly once.
+  function lightFlood(grid, queue, animate) {
+    var cols = grid.cols, arr = grid.lit, end = queue.length, steps = 0;
+    var sourceR = Math.floor(queue[0] / cols), sourceC = queue[0] % cols;
+    function visit(row, col) {
+      var id = lightIndex(grid, row, col);
+      if (id < 0 || arr[id] || !grid.air(row, id % cols)) return;
+      arr[id] = 1;
+      queue.push(id);
+    }
+    lightRev++;
+    for (var i = 0; i < queue.length; i++) {
+      var idx = queue[i], r = Math.floor(idx / cols), c = idx - r * cols;
+      if (i === end) { end = queue.length; steps++; }
+      if (animate) {
+        // Round off the diamond without skipping a turn. Each step still
+        // costs at least half a tile, even across the lunar seam.
+        var dx = Math.abs(c - sourceC);
+        if (grid.wrap) dx = Math.min(dx, cols - dx);
+        var distance = steps - 0.5 * Math.min(Math.abs(r - sourceR), dx);
+        grid.pending.set(idx, { cut: i === 0, age: -distance, gain: 0 });
+      }
+      visit(r - 1, c); visit(r + 1, c);
+      visit(r, c - 1); visit(r, c + 1);
+    }
+    // Scale the whole wave for very long passages. A hard time cap on
+    // each tile would switch the far end on in a single frame.
+    if (animate) {
+      var travel = Math.min(0.028, 0.52 / Math.max(1, steps));
+      for (i = 0; i < queue.length; i++) grid.pending.get(queue[i]).age *= travel;
     }
   }
 
-  // Build the initial lit set: the open sky is lit, and the flood spills down
-  // through any open space already connected to it (surface gaps, cave mouths).
-  // Called from init() once the world array exists.
-  function lightingInit() {
-    lightCols = COLS;
-    lightArr = new Uint8Array(TOTAL_ROWS * COLS);
+  function lightingInit(moon) {
+    var grid;
+    if (moon) {
+      grid = moon.light = {
+        cols:LUNAR_COLS, rows:LUNAR_FLOOR, sky:1, wrap:true, pending:new Map(),
+        air:function (r,c) { return !moon.rock[r * LUNAR_COLS + c]; }
+      };
+    } else {
+      lightPending.clear();
+      lightFogCull = null;
+      grid = lightValley = {
+        cols:COLS, rows:TOTAL_ROWS, sky:SKY_ROWS, wrap:false, pending:lightPending,
+        air:function (r,c) { return tileAt(r,c) === null; }
+      };
+    }
+    grid.lit = new Uint8Array(grid.rows * grid.cols);
+    if (!moon) { lightCols = grid.cols; lightArr = grid.lit; }
     var seeds = [];
-    // Row 0 is open sky across the whole world; seed every air cell in it and
-    // let the flood fill the rest of the sky band and any surface openings.
-    for (var c = 0; c < COLS; c++) {
-      if (tileAt(0, c) === null) { lightArr[c] = 1; seeds.push(c); }
+    for (var c = 0; c < grid.cols; c++) {
+      if (grid.air(0,c)) { grid.lit[c] = 1; seeds.push(c); }
     }
-    lightFlood(seeds);
+    lightFlood(grid, seeds, false);
   }
 
-  // A cell at (r,c) just became air (drilled, bombed, or a dissolved jello
-  // tile). If it now touches the lit region — or sits in the open sky band —
-  // light it and flood into whatever open space it just connected. Otherwise it
-  // stays dark until a later dig opens a path to the surface. Idempotent.
-  function lightingOnClear(r, c) {
-    if (!lightArr || r < 0 || r >= TOTAL_ROWS || c < 0 || c >= lightCols) return;
-    var idx = r * lightCols + c;
-    if (lightArr[idx]) return;                        // already lit
-    lightRev++;   // v25.40: even an UNCONNECTED clear changes the fog (graded
-                  // solid -> full-dark air), so the cached overlay must rebuild
-    var connected = (r < SKY_ROWS);                   // open sky is always lit
+  // Drill, blast, erosion and dissolved tiles all use the same path.
+  function lightingOnClear(r, c, moon) {
+    var grid = moon ? moon.light : lightValley;
+    if (!grid) return;
+    var idx = lightIndex(grid, r, c), arr = grid.lit;
+    if (idx < 0 || arr[idx] || !grid.air(r, idx % grid.cols)) return;
+    var connected = r < grid.sky || arr[idx - grid.cols] || arr[idx + grid.cols] ||
+      arr[lightIndex(grid, r, c - 1)] || arr[lightIndex(grid, r, c + 1)];
     if (!connected) {
-      if (r > 0 && lightArr[idx - lightCols]) connected = true;
-      else if (r < TOTAL_ROWS - 1 && lightArr[idx + lightCols]) connected = true;
-      else if (c > 0 && lightArr[idx - 1]) connected = true;
-      else if (c < lightCols - 1 && lightArr[idx + 1]) connected = true;
+      // A detached blast changed rock to sealed air. It must stay hidden.
+      lightRev++;
+      return;
     }
-    if (!connected) return;
-    lightArr[idx] = 1;
-    lightFlood([idx]);
+    arr[idx] = 1;
+    lightFlood(grid, [idx], lightTune.enabled && lightTune.soft && !(lightMotion && lightMotion.matches));
   }
 
-  // Is there a lit AIR cell exactly d tiles away (Chebyshev) from (r,c)? Scans
-  // only the square ring at radius d; the interior was covered by smaller d. A
-  // set lightArr bit always means air, so no tile lookup is needed here.
-  function litRingHit(r, c, d) {
-    var rows = TOTAL_ROWS, cols = lightCols, arr = lightArr;
-    var top = r - d, bot = r + d, lft = c - d, rgt = c + d;
-    for (var cc = lft; cc <= rgt; cc++) {             // top + bottom edges
-      if (cc < 0 || cc >= cols) continue;
-      if (top >= 0 && arr[top * cols + cc]) return true;
-      if (bot < rows && arr[bot * cols + cc]) return true;
+  function lightEase(t) {
+    return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+  }
+
+  // Game time only. Pauses, loading frames, extra redraws and tab switches
+  // cannot advance a reveal. A second cut leaves every earlier front intact.
+  function lightingTick(dt, moon) {
+    var pending = moon ? moon.light.pending : lightPending;
+    if (!pending.size || !(dt > 0)) return;
+    lightRev++;
+    if (!lightTune.enabled || !lightTune.soft || (lightMotion && lightMotion.matches)) {
+      pending.clear();
+      return;
     }
-    for (var rr = top + 1; rr <= bot - 1; rr++) {     // left + right edges
-      if (rr < 0 || rr >= rows) continue;
-      if (lft >= 0 && arr[rr * cols + lft]) return true;
-      if (rgt < cols && arr[rr * cols + rgt]) return true;
+    pending.forEach(function (p, idx) {
+      p.age += dt;
+      var duration = p.cut ? 0.15 : 0.19;
+      if (p.age >= duration) pending.delete(idx);
+      else p.gain = lightEase(p.age / duration);
+    });
+  }
+
+  // Springs and mineral traces ask whether a face touches known air.
+  // The crisp inspection view uses these same rings for both maps.
+  function litRingHit(r, c, d, grid) {
+    grid = grid || lightValley;
+    if (!grid) return false;
+    var lit = grid.lit;
+    for (var k = -d; k <= d; k++) {
+      if (lit[lightIndex(grid, r-d, c+k)] || lit[lightIndex(grid, r+d, c+k)] ||
+          lit[lightIndex(grid, r+k, c-d)] || lit[lightIndex(grid, r+k, c+d)]) return true;
     }
     return false;
   }
 
-  // Darkness for the cell at (r,c): 0 = fully visible, 1 = fully hidden. Lit air
-  // is 0; an unlit air cell (a still-sealed pocket) is 1, so caves stay secret
-  // until breached. A solid tile is graded by its Chebyshev distance d to the
-  // nearest lit air: the first rock ring (d=1) is always full, and reveal fades
-  // to dark at distance 'reach' (reach 1.5 => the 2nd ring sits at 50%). The
-  // open sky above the world (r<0) is always visible.
-  function lightCellShade(r, c) {
+  function lightCellShade(grid, r, c, reach) {
     if (r < 0) return 0;
-    if (r >= TOTAL_ROWS || c < 0 || c >= lightCols) return 1;
-    if (tileAt(r, c) === null) return lightArr[r * lightCols + c] ? 0 : 1;
-    var reach = lightTune.reach; if (!(reach >= 1)) reach = 1;
-    var maxD = Math.ceil(reach);
-    for (var d = 1; d <= maxD; d++) {
-      if (litRingHit(r, c, d)) {
-        var dark = d - reach;                         // d=1, reach>=1 => <=0 (full)
-        return dark <= 0 ? 0 : (dark >= 1 ? 1 : dark);
-      }
+    var id = lightIndex(grid, r, c);
+    if (id < 0) return 1;
+    if (grid.air(r, id % grid.cols)) return grid.lit[id] ? 0 : 1;
+    for (var d = 1; d <= Math.ceil(reach); d++) {
+      if (litRingHit(r, c, d, grid)) return Math.max(0, d - reach);
     }
     return 1;
   }
 
-  // The darkness overlay. Build a 1-texel-per-tile alpha map over the visible
-  // range (0 = visible, darkAlpha = hidden), then blit it up to world scale.
-  // With smoothing on, the bilinear upscale yields a ~1-tile soft gradient at
-  // every lit/dark boundary; with it off the edge is crisp tile steps. RGB is
-  // 0 everywhere so only the alpha is interpolated — no colour fringing.
+  // Soft shadows use a small world-space field. Each discovered cell sheds
+  // light with a rounded shoulder. Max-composition keeps a long wall as
+  // bright as a short one and prevents hot seams at tunnel intersections.
+  // A second, tighter footprint protects sealed air from the filtered edge.
+  var LIGHT_SAMPLES = 4;
+  var lightFalloff, lightSeal, lightReach;
+  var lightField, lightCover, lightRows;
+  function lightFootprint(radius, seal) {
+    var n = LIGHT_SAMPLES, side = n * (2 * radius + 1);
+    var values = new Uint16Array(side * side);
+    var core = seal ? 0.42 : 0.22;
+    for (var y = 0; y < side; y++) {
+      var dy = Math.max(0, Math.abs(y + 0.5 - side / 2) / n - core);
+      for (var x = 0; x < side; x++) {
+        var dx = Math.max(0, Math.abs(x + 0.5 - side / 2) / n - core);
+        var d = Math.sqrt(dx * dx + dy * dy);
+        // Preserve a clear center through the filter, especially where a
+        // one-block wall separates the rig from a sealed room. The extra
+        // range above 255 is a lower bound on visibility after smoothing.
+        // For sealed air include the half-texel that bilinear sampling
+        // reaches beyond each side, even at a diagonal saddle.
+        var strength = seal ? lightEase((0.98 - d) / 0.68) :
+          lightEase((lightReach + 1.5 - core - d) / 2) + lightEase((1.38 - d) / 0.78);
+        values[y * side + x] = Math.round(255 * strength);
+      }
+    }
+    return { radius: radius, side: side, values: values };
+  }
+
+  function lightStamp(field, w, h, col, row, stamp, gain) {
+    var x = (col - stamp.radius) * LIGHT_SAMPLES;
+    var y = (row - stamp.radius) * LIGHT_SAMPLES;
+    var side = stamp.side, values = stamp.values;
+    var x0 = Math.max(0, -x), x1 = Math.min(side, w - x);
+    var y0 = Math.max(0, -y), y1 = Math.min(side, h - y);
+    for (var j = y0; j < y1; j++) {
+      var k = (j + y) * w + x, line = j * side;
+      for (var i = x0; i < x1; i++) {
+        var v = (values[line + i] * gain + 0.5) | 0;
+        if (v > field[k + i]) field[k + i] = v;
+      }
+    }
+  }
+
+  function lightBuildField(grid, c0, r0, bw, bh, reach) {
+    if (reach !== lightReach) {
+      lightReach = reach;
+      lightFalloff = lightFootprint(Math.ceil(reach + 1), false);
+      if (!lightSeal) lightSeal = lightFootprint(2, true);
+    }
+    var w = bw * LIGHT_SAMPLES, h = bh * LIGHT_SAMPLES;
+    if (!lightField || lightField.length !== w * h) {
+      lightField = new Uint16Array(w * h);
+      lightRows = new Uint16Array(w * h);
+      lightCover = new Uint8Array(w * h);
+    } else {
+      lightField.fill(0);
+      lightCover.fill(0);
+    }
+    // Sources beyond the bitmap still illuminate the visible edge. The
+    // window moving one tile must never change an overlapping sample.
+    var pad = lightFalloff.radius;
+    var left = grid.wrap ? c0 - pad : Math.max(0, c0 - pad);
+    var right = grid.wrap ? c0 + bw + pad : Math.min(grid.cols, c0 + bw + pad);
+    var bottom = Math.min(grid.rows, r0 + bh + pad);
+    for (var r = Math.max(0, r0 - pad); r < bottom; r++) {
+      for (var c = left; c < right; c++) {
+        var idx = lightIndex(grid, r, c);
+        if (!grid.lit[idx]) {
+          if (grid.air(r, idx % grid.cols)) lightStamp(lightCover, w, h, c - c0, r - r0, lightSeal, 1);
+          continue;
+        }
+        var p = grid.pending.size && grid.pending.get(idx);
+        if (!p || p.gain > 0) lightStamp(lightField, w, h, c - c0, r - r0, lightFalloff, p ? p.gain : 1);
+        // The newly drilled rock was already in view. Only previously sealed
+        // air needs to hold back light from the other side of a thin wall.
+        if (p && !p.cut) lightStamp(lightCover, w, h, c - c0, r - r0, lightSeal, 1 - p.gain);
+      }
+    }
+    // Average in both axes to lose individual cell outlines, especially
+    // while a wave is crossing the middle of a chamber. The one-tile pad
+    // supplies the entire filter, even at a fractional viewport edge.
+    var radius = LIGHT_SAMPLES - 1, diameter = 2 * radius + 1;
+    for (var y = 0; y < h; y++) {
+      var line = y * w, sum = 0;
+      for (var x = -radius; x < w; x++) {
+        var add = line + x + radius, drop = line + x - radius - 1;
+        if (x + radius < w) sum += Math.min(lightField[add], 255 - lightCover[add]);
+        if (x > radius) sum -= Math.min(lightField[drop], 255 - lightCover[drop]);
+        if (x >= 0) lightRows[line + x] = sum;
+      }
+    }
+    for (x = 0; x < w; x++) {
+      sum = 0;
+      for (y = -radius; y < h; y++) {
+        if (y + radius < h) sum += lightRows[(y + radius) * w + x];
+        if (y > radius) sum -= lightRows[(y - radius - 1) * w + x];
+        if (y >= 0) {
+          var k = y * w + x;
+          var v = sum / (diameter * diameter);
+          // Keep sealed air fully opaque, including the bilinear footprint.
+          var light = Math.max(0, lightField[k] - 255, (v - 20) * 1.18);
+          lightField[k] = Math.min(255, (255 - lightCover[k]) * 3, light);
+        }
+      }
+    }
+  }
+
+  // Modulate only the penumbra with the cave renderer's continuous noise.
+  // The strata stay in place at fractional zoom, and both endpoints remain
+  // exact so the effect cannot expose a mineral inside an opaque region.
+  function lightSoftShade(k, x, y) {
+    var lit = lightField[k];
+    if (lit === 0 || lit === 255) return lit === 0 ? 1 : 0;
+    var shade = 1 - lit / 255;
+    var grain = 0.76 * _voidNoise2D(x * 0.80, y * 1.37, 681) +
+                0.23 * _voidNoise2D(x * 2.8, y * 3.7, 895);
+    return shade + shade * (1 - shade) * grain;
+  }
+
   var lightFogCanvas = null, lightFogCtx = null, lightFogImg = null;
-  var lightRev = 0;        // bumped by lightFlood — the only lightArr writer
-  var lightFogSig = '';    // v25.40: the fog IMAGE rebuilds only when this changes
-  var lightFogPrefix = null, lightFogCull = null;
+  var lightFogSig = '', lightFogPrefix = null, lightFogCull = null;
   var terrainHiddenChunks = 0, terrainHiddenTiles = 0;
-  function prepareDarknessOverlay(startRow, endRow, startCol, endCol) {
-    if (!lightTune.enabled || !lightArr) { lightFogCull = null; return false; }
-    var pad = 1;                                      // 1-tile margin: gradient blends in from off-screen
-    var c0 = startCol - pad, r0 = startRow - pad;
-    var bw = (endCol - startCol + 1) + pad * 2;
-    var bh = (endRow - startRow + 1) + pad * 2;
-    if (bw <= 0 || bh <= 0) { lightFogCull = null; return false; }
-    if (!lightFogCanvas) {
-      lightFogCanvas = document.createElement('canvas');
-      lightFogCtx = lightFogCanvas.getContext('2d');
+  function prepareDarknessOverlay(startRow, endRow, startCol, endCol, moon) {
+    var grid = moon ? moon.light : lightValley;
+    if (!lightTune.enabled || !grid || endRow < grid.sky || endRow < startRow || endCol < startCol) {
+      lightFogCull = null;
+      return false;
     }
-    if (lightFogCanvas.width !== bw || lightFogCanvas.height !== bh || !lightFogImg) {
-      lightFogCanvas.width = bw; lightFogCanvas.height = bh;
-      lightFogImg = lightFogCtx.createImageData(bw, bh);
-      lightFogSig = '';                               // realloc wiped the pixels: force a rebuild
-    }
-    var a = Math.round(255 * (lightTune.darkAlpha < 0 ? 0 : (lightTune.darkAlpha > 1 ? 1 : lightTune.darkAlpha)));
-    // The per-cell shade scan (~900 cells x up-to-reach ring probes) + the
-    // putImageData ran EVERY frame underground, ~all of it for an unchanged
-    // view (harness: the biggest unbucketed slice of the deep-idle frame).
-    // The fog only changes when the view window shifts a whole tile, the lit
-    // grid gains cells (lightRev — lightFlood is the only writer), or the
-    // levers move; rebuild exactly then. The blit below still runs per frame
-    // (the main canvas is cleared each frame).
-    var sig = c0 + ',' + r0 + ',' + bw + ',' + bh + ',' + lightRev + ',' + a + ',' + lightTune.reach;
+    var n = lightTune.soft ? LIGHT_SAMPLES : 1;
+    var c0 = startCol - 1, r0 = Math.max(grid.sky, startRow) - 1;
+    var bw = endCol - c0 + 2, bh = endRow - r0 + 2;
+    var w = bw * n, h = bh * n;
+    var a = Math.round(255 * Math.max(0, Math.min(1, lightTune.darkAlpha)));
+    var reach = Math.max(1, Math.min(3, lightTune.reach + (moon ? 1 : 0)));
+    var sig = [c0, r0, bw, bh, lightRev, a, reach, n, grid.wrap].join(',');
     if (sig !== lightFogSig) {
-      lightFogSig = sig;
+      if (!lightFogCanvas) {
+        lightFogCanvas = document.createElement('canvas');
+        lightFogCtx = lightFogCanvas.getContext('2d');
+      }
+      if (!lightFogImg || lightFogImg.width !== w || lightFogImg.height !== h) {
+        lightFogCanvas.width = w;
+        lightFogCanvas.height = h;
+        lightFogImg = lightFogCtx.createImageData(w, h);
+      }
+      if (n > 1) lightBuildField(grid, c0, r0, bw, bh, reach);
       var data = lightFogImg.data;
-      var p = 0;
       var stride = bw + 1, prefixSize = stride * (bh + 1);
       if (!lightFogPrefix || lightFogPrefix.length !== prefixSize) lightFogPrefix = new Uint32Array(prefixSize);
       lightFogPrefix.fill(0, 0, stride);
       for (var j = 0; j < bh; j++) {
-        var rr = r0 + j;
-        var visible = 0;
+        var rr = r0 + j, visible = 0;
         lightFogPrefix[(j + 1) * stride] = 0;
         for (var i = 0; i < bw; i++) {
-          data[p] = 0; data[p + 1] = 0; data[p + 2] = 0;
-          var sh = lightCellShade(rr, c0 + i);
-          data[p + 3] = sh <= 0 ? 0 : (sh >= 1 ? a : Math.round(a * sh));
-          visible += data[p + 3] < 255 ? 1 : 0;
+          var cc = c0 + i, clear = 0;
+          for (var y = 0; y < n; y++) {
+            var k = (j * n + y) * w + i * n;
+            for (var x = 0; x < n; x++, k++) {
+              var shade = rr < grid.sky ? 0 : n === 1 ? lightCellShade(grid, rr, cc, reach) :
+                lightSoftShade(k, (moon ? lunarCol(cc) : cc) + (x + 0.5) / n, rr + (y + 0.5) / n);
+              var alpha = Math.round(a * shade);
+              // Cool reflected light between the warm face and dark shale.
+              var blue = n > 1 ? 1 - shade : 0;
+              data[4*k] = (moon ? 7 : 0) + 15 * blue;
+              data[4*k+1] = (moon ? 10 : 0) + 23 * blue;
+              data[4*k+2] = (moon ? 25 : 0) + 40 * blue;
+              data[4*k+3] = alpha;
+              if (alpha < 255) clear = 1;
+            }
+          }
+          visible += clear;
           lightFogPrefix[(j + 1) * stride + i + 1] = visible + lightFogPrefix[j * stride + i + 1];
-          p += 4;
         }
       }
       lightFogCtx.putImageData(lightFogImg, 0, 0);
+      lightFogSig = sig;
     }
     if (!lightFogCull) lightFogCull = {};
     lightFogCull.r = r0; lightFogCull.c = c0; lightFogCull.w = bw; lightFogCull.h = bh;
-    lightFogCull.rev = lightRev; lightFogCull.arr = lightArr; lightFogCull.reach = lightTune.reach;
+    lightFogCull.rev = lightRev; lightFogCull.arr = grid.lit; lightFogCull.reach = lightTune.reach;
     lightFogCull.target = ctx.canvas; lightFogCull.cx = cam.x; lightFogCull.cy = cam.y;
     return true;
   }
@@ -55259,9 +55422,35 @@
     return p[y1 * s + x1] - p[y0 * s + x1] - p[y1 * s + x0] + p[y0 * s + x0] === 0;
   }
 
-  function drawDarknessOverlay(startRow, endRow, startCol, endCol) {
-    if (!prepareDarknessOverlay(startRow, endRow, startCol, endCol)) return;
+  // Keep the teeth readable where the shaded side of a sealed pocket
+  // touches the cut. Only erase fog on the transparent effects layer,
+  // inside the struck block and its already open approach.
+  function lightDrillFace(s) {
+    if (!lightFogCull || !lightTune.soft || !s || !s.bite) return;
+    var d = s.drill, r = d.r - s.dy, c = d.c - s.dx;
+    if (c < 0 || c >= lightCols || !lightArr[r * lightCols + c]) return;
+    var strength = s.bite * (1 - lightEase(s.released / 0.16));
+    if (strength <= 0) return;
+    var x = s.x + s.dx * s.feed - s.dy * s.v;
+    var y = s.y + s.dy * s.feed + s.dx * s.v;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(Math.min(d.c, c) * TILE, Math.min(d.r, r) * TILE,
+      (1 + Math.abs(s.dx)) * TILE, (1 + Math.abs(s.dy)) * TILE);
+    ctx.clip();
+    var bit = ctx.createRadialGradient(x, y, 5, x, y, 13);
+    bit.addColorStop(0, '#000');
+    bit.addColorStop(1, 'transparent');
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.globalAlpha = strength;
+    ctx.fillStyle = bit;
+    ctx.fillRect(x - 13, y - 13, 26, 26);
+    ctx.restore();
+  }
+
+  function drawDarknessOverlay() {
     var b = lightFogCull;
+    if (!b) return;
     ctx.save();
     ctx.imageSmoothingEnabled = !!lightTune.soft;
     ctx.drawImage(lightFogCanvas, b.c * TILE, b.r * TILE, b.w * TILE, b.h * TILE);
@@ -69695,6 +69884,8 @@
       fc.drawImage(layer,0,0,frame.width,frame.height);
       fc.restore();
     }
+    // The capture render leaves only the discovery mask on the top canvas.
+    if (!bathMode && uiTopCanvas) fc.drawImage(uiTopCanvas,0,0);
     s.frame = frame;
     var sprite = document.createElement('canvas');
     sprite.width = sprite.height = 288;
@@ -76275,6 +76466,8 @@
       var cr = cells[ci4].r, cc2 = cells[ci4].c;
       if (world[cr]) world[cr][cc2] = null;
       invalidateTerrainAround(cr, cc2);
+      // A direct blast can free a cluster without a neighbouring drill cut.
+      if (typeof lightingOnClear === 'function') lightingOnClear(cr, cc2);
     }
     terrainChunkRebuildBoostFrames = Math.max(terrainChunkRebuildBoostFrames, 3);
 

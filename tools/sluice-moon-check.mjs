@@ -12,7 +12,7 @@ const game = vm.createContext({
 });
 const read = file => readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8');
 vm.runInContext(read('100-render-terrain').match(/function tileHash01\([^]*?\n  \}/)[0],game);
-for (const name of ['082-lunar-world','083-lunar-flight']) vm.runInContext(read(name),game);
+for (const name of ['082-lunar-world','083-lunar-flight','185-lighting']) vm.runInContext(read(name),game);
 
 const step = n => {
   for(let i=0;i<n;i++){
@@ -57,6 +57,8 @@ game.lunarRestore(JSON.parse(JSON.stringify(snapshot)));
 assert.equal(game.lunarActive,true);
 assert.equal(game.lunar.samples.join(),sampleList);
 assert.equal(game.lunar.crew.length,3);
+assert.equal(game.lunar.light.pending.size,0);
+assert.ok(game.LUNAR_PODS.every(pod=>game.lunar.light.lit[pod.r*game.LUNAR_COLS+pod.c]));
 assert.equal(game.lunar.rig.x,p.x);
 assert.equal(game.lunar.rig.y,p.y);
 game.lunarRequestReturn();
@@ -72,6 +74,15 @@ game.lunarBegin();step(150);
 assert.equal(game.lunar.rig.y,294,'a repeat landing avoids the old borehole');
 assert.equal(game.lunar.trips,2);
 const m=game.lunar, c=game.LUNAR_COLS;
+// A cut on the last column must connect to the first, with no false
+// shortcut through the rock at the other end of the same row.
+m.rock[63*c]=0; m.rock[63*c+1]=0;
+game.lightingInit(m);
+assert.equal(m.light.lit[63*c],0);
+for(let r=0;r<64;r++) game.lunarRemove(m,r*c+c-1);
+assert.equal(m.light.lit[63*c+1],1);
+assert.ok(m.light.pending.get(63*c+1).age<m.light.pending.get(63*c).age);
+assert.equal(game.lightArr,null, 'lunar excavation leaves the valley alone');
 game.lunarRemove(m,63*c);
 assert.equal(game.lunarAt(-c,63),0);
 assert.equal(game.lunarAt(c,63),0);

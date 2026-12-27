@@ -87,6 +87,8 @@
     if (!k || k===6) return;
     m.cuts[idx>>3]|=1<<(idx&7);
     m.rock[idx]=0;
+    // Restored cuts replay before landing. Rebuild that map once, settled.
+    if (m.light) lightingOnClear(Math.floor(idx/LUNAR_COLS),idx%LUNAR_COLS,m);
     m.samples[k]++;
     m.total++;
     var pod=lunarPodAt(idx%LUNAR_COLS,Math.floor(idx/LUNAR_COLS));
@@ -140,6 +142,7 @@
   function lunarBegin(pos) {
     if (!lunar) lunar=lunarMake();
     var m=lunar;
+    lightingInit(m);
     cargoManifestClearInput();
     surfaceSlimeGrabEnd(undefined,true);
     siphon.equipped=false; siphonStop(); p3Jet.pointer=null; p3Jet.armed=false;

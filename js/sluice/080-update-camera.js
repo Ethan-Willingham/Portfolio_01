@@ -63,6 +63,8 @@
     if (typeof bathFrame === 'function' && bathFrame(dt)) return;
     if (dt > 0.05) dt = 0.05;
 
+    lightingTick(dt);
+
     // Dock auto-sell reveal: advance the per-ore sequencer (it credits the bank
     // beat-by-beat) and ease the brass balance window up toward it, so a sale
     // reads as an odometer climb. cashPunch fades out after the finale beat.

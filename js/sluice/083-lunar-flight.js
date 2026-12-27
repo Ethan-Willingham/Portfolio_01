@@ -142,6 +142,7 @@
   }
   function lunarTick(dt) {
     var m=lunar,p=m.rig;
+    lightingTick(dt,m);
     m.t+=dt; m.sinceSave+=dt; m.noticeTime-=dt; m.cheer=Math.max(0,m.cheer-dt);
     m.intro=Math.max(0,m.intro-dt);
     if (m.depart) {

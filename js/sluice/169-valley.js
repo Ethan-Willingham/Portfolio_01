@@ -771,10 +771,11 @@
           for (x = Math.floor(x0 / 1536) * 1536; x < x0 + w; x += 1536) g.drawImage(soil, x - x0, sy - y0);
         }
         g.globalCompositeOperation = 'destination-in';
-        // Repeated alpha multiplication keeps light cells clear while tracing
-        // the same bilinear penumbra as the main darkness pass.
+        // Match the filtered edge and the optional crisp inspection view.
+        g.imageSmoothingEnabled = !!lightTune.soft;
         for (var pass = 0; pass < 2; pass++) g.drawImage(lightFogCanvas, 0, c.r * TILE - y0, c.w * TILE, c.h * TILE);
         g.globalCompositeOperation = 'source-over';
+        g.imageSmoothingEnabled = true;
         soilSig = lightFogSig;
       }
       ctx.drawImage(soilPatch, 0, 0, w, h, x0, y0, w, h);

@@ -1135,15 +1135,6 @@
       if (autoSellFlash.t <= 0) autoSellFlash = null;
     }
 
-    // ====== RENDER: Darkness / fog-of-war overlay ======
-    // World-space; on top of terrain + entities, beneath the UI. Hides every
-    // cell without a path to the surface (see 185-lighting.js).
-    var _lf0 = performance.now();
-    drawDarknessOverlay(startRow, endRow, startCol, endCol);
-    if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
-    if (typeof p3WorldDraw === 'function') p3WorldDraw();
-    perfMark('render.lightFog', _lf0);
-
     // The optional whole-ground haze remains parked off since v24.53.
     // The horizon limb now draws with the sky, before the landscape.
     drawHorizonHaze();
@@ -1173,8 +1164,24 @@
     if (_uiCtx) {
       _uiCtx.setTransform(1, 0, 0, 1, 0, 0);
       _uiCtx.clearRect(0, 0, uiTopCanvas.width, uiTopCanvas.height);
-      ctx = _uiCtx;
     }
+    // Cover the liquid, snow and smoke canvases with the same moving edge
+    // as the rock. Menu blur reads the base canvas directly.
+    var _lf0 = performance.now();
+    var _blurWorld = ledgerOpen || shopOpen || shopState !== 'closed';
+    if (_uiCtx && (deathSceneCapture || !_blurWorld)) ctx = _uiCtx;
+    ctx.save();
+    ctx.imageSmoothingEnabled = !!lightTune.soft;
+    ctx.setTransform(ws, 0, 0, ws, -(cam.x - _shk.x) * ws, -(cam.y - _shk.y) * ws);
+    drawDarknessOverlay();
+    if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
+    if (_uiCtx && ctx === _uiCtx && cut) lightDrillFace(cut);
+    if (!deathSceneCapture && typeof p3WorldDraw === 'function') p3WorldDraw();
+    ctx.restore();
+    perfMark('render.lightFog', _lf0);
+    // Capture copies this layer above the GPU effects, without instruments.
+    if (deathSceneCapture) { ctx = _mainCtx; return; }
+    if (_uiCtx) ctx = _uiCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     siphonButtons.length=0;

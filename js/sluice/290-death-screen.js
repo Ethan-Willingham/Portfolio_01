@@ -138,6 +138,8 @@
       fc.drawImage(layer,0,0,frame.width,frame.height);
       fc.restore();
     }
+    // The capture render leaves only the discovery mask on the top canvas.
+    if (!bathMode && uiTopCanvas) fc.drawImage(uiTopCanvas,0,0);
     s.frame = frame;
     var sprite = document.createElement('canvas');
     sprite.width = sprite.height = 288;

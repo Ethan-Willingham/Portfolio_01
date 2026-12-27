@@ -430,3 +430,9 @@
   #gm-death-kept { margin-top: 10px; }
   #game-death .death-actions { padding: 12px 20px; }
 }
+@media (max-height: 360px) {
+  #game-death .death-body { padding-top: 10px; }
+  #gm-death-cause { margin: 4px 0 6px; }
+  #gm-death-kept { margin-top: 6px; }
+  #game-death .death-actions { padding-block: 8px; }
+}

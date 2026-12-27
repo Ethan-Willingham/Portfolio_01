@@ -128,9 +128,17 @@
       if (mastY>=top-3 && mastY<=bottom+50 && lunarAt(mastCol,m.top[mastCol]))
         drawLunarMast(px-32,mastY,m.t,col,found);
       if (py>top-60 && py<bottom+130) lunarGeode(px,py,pod,found);
-      if (!found) {
-        if (py<bottom+50 && py>top-50) drawLunarCapsule(px,py,pod);
-        // A train of pulses runs from the surface aerial to its capsule.
+      if (!found && py<bottom+50 && py>top-50) drawLunarCapsule(px,py,pod);
+    }
+    // The rock, open tubes and capsule artwork share the same discovery
+    // edge. The pulsing radio guide remains readable through uncut rock.
+    if (prepareDarknessOverlay(r0,r1,c0,c1,m)) drawDarknessOverlay();
+    for (i=0;i<LUNAR_PODS.length;i++) {
+      pod=LUNAR_PODS[i];
+      if (lunarAt(pod.c,pod.r)) {
+        px=m.camX+lunarDelta(pod.c+.5,m.camX/TILE)*TILE;
+        if (px<left-2 || px>right+2) continue;
+        sy=m.top[pod.c]*TILE; py=(pod.r+.5)*TILE; col=LUNAR_COLORS[pod.kind];
         ctx.save(); ctx.fillStyle=col;
         for (var ray=sy+((m.t*39)%24);ray<py-16;ray+=24) {
           if (ray<top || ray>bottom) continue;
