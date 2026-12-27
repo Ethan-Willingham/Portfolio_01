@@ -176,6 +176,15 @@ async function checkWater(moving){
   const a = await ev(picture);
   await sleep(230);
   check(moving?'water moves before the game code arrives':'water stays still with reduced motion', (a!==await ev(picture))===moving);
+  if(moving){
+    await until('!!document.querySelector(".loading-title canvas + #gm-loading-water")','worker canvas did not arrive');
+    check('the wordmark survives a late worker frame',await ev(`(()=>{
+      const live=document.getElementById('gm-loading-water'),base=live.previousElementSibling;
+      const pixels=base.getContext('2d');
+      return base.width===live.width && base.height===live.height &&
+        pixels.getImageData(94,69,1,1).data[3]===255 && pixels.getImageData(135,82,1,1).data[3]===0;
+    })()`));
+  }
 }
 async function ev(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result?.value;}
 async function until(expression,message,timeout=30000){const begin=Date.now();while(Date.now()-begin<timeout){if(await ev(expression))return;await sleep(70);}throw Error(message);}

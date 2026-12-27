@@ -6,9 +6,9 @@
     var ctx = canvas.getContext('2d');
     var time = 0, nextDrop = .16, remainder = 0, particles = [];
     var width = canvas.width, surface = 96, top = 62;
-    type.width = width; type.height = surface + 2;
+    type.width = width; type.height = canvas.height;
     var pen = type.getContext('2d');
-    var rock = new Uint8Array(width * type.height);
+    var rock = new Uint8Array(width * (surface + 2));
     var seed = 27;
     function random() {
       seed = (seed * 16807) % 2147483647;
@@ -248,6 +248,8 @@
   var canvas = document.getElementById('gm-loading-water');
   if (!canvas || !canvas.getContext('2d')) return;
   var title = canvas.parentNode, root = document.getElementById('game-intro');
+  var letters = document.createElement('canvas');
+  letters.setAttribute('aria-hidden', 'true');
   var motion = matchMedia('(prefers-reduced-motion: reduce)');
   var clock = DemoActivity.create(title);
   var scene, last, frame, worker;
@@ -264,8 +266,8 @@
   }
   function startLocal() {
     stop();
-    scene = createScene(canvas, document.createElement('canvas'));
-    if (!canvas.parentNode) title.querySelector('canvas').replaceWith(canvas);
+    scene = createScene(canvas, letters);
+    if (!canvas.parentNode) title.querySelector('#gm-loading-water').replaceWith(canvas);
     title.classList.add('is-running');
     if (!motion.matches) {
       last = clock.now();
@@ -286,6 +288,9 @@
         if (worker !== task) return;
         clock.cancelFrame(frame);
         scene = frame = null;
+        // A worker draw can precede its first composited frame. Keep the
+        // exact static glyphs underneath, without freezing any drops or waves.
+        if (!letters.parentNode) canvas.before(letters);
         canvas.replaceWith(layer);
       };
       task.onerror = function (e) {

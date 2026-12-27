@@ -37,7 +37,9 @@ packer includes it before the media blocks. The heading, progress and recovery
 controls work even if the animation never arrives. A dedicated worker paints
 the water on an OffscreenCanvas during synchronous mine setup. The first
 canvas keeps drawing until the worker produces a frame, including on browsers
-that block workers. DemoActivity suspends the simulation offscreen. It stops
+that block workers. The original letter shapes stay under the worker canvas
+so a delayed frame cannot hide the wordmark. DemoActivity suspends the
+simulation offscreen. It stops
 on reveal or failure and starts fresh on the next load. Reduced motion keeps
 one still frame, with no tap effects, progress transition or fade.
 
