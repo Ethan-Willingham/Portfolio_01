@@ -360,11 +360,16 @@
       });
     }
     function underbrush(seed, night) {
-      return sheet(96, 40, 2, function (g) {
+      return sheet(96, 44, 2, function (g) {
         var forest = night
           ? ['#08101b', '#0f1924', '#152b34', '#213849', '#495849']
           : ['#182822', '#2b472c', '#425f2f', '#7a8b39', '#ced05f'];
         var bloom = night ? ['#919374', '#997873'] : ['#f9e187', '#f78753'];
+        // A broken fringe of roots carries the leaves into the soil.
+        var fringe = [0, 38];
+        for (var i = 0; i <= 96; i += 3) fringe.push(i, 41 + hash(seed, i) * 3);
+        fringe.push(96, 38);
+        polygon(g, night ? forest[2] : forest[1], fringe);
         // Shade, leaves, sunlit leaf tips, and a few tall flowering stems.
         for (var j = 0; j < 155; j++) {
           var x = hash(seed, j) * 87 + 4;
@@ -437,6 +442,10 @@
       plant(home + 713, 183, 0, true);
       plant(home + 862, 105, 1, true);
       plant(home + 923, 146, 0, false);
+      // The cut bank dips below the brush, exposing distant scenery in
+      // excavations. Back the roots with earth until the bank takes over.
+      ctx.fillStyle = mtnCSS(mtnMix(mtnRGB(BG.surfaceBankNight), mtnRGB(BG.surfaceBankLight), day * 0.58));
+      ctx.fillRect(left - 1, sy - 0.5, right - left + 2, SURFACE_BANK_EDGE_DEPTH + 1);
       for (j = Math.floor((left - 70) / 71); j <= Math.ceil((right + 70) / 71); j++) {
         x = j * 71;
         var k = j & 3;
@@ -444,10 +453,11 @@
         // creates separation from distant moving layers when the rig is parked.
         var bed = x >= home - 410 && x <= home + 871;
         var hh = (bed ? 0.48 : 0.9) * (25 + hash(j, 3) * 29);
-        if (day < 1) ctx.drawImage(lowBrush[k + 4], x - 13, sy - hh, 97, hh + 1);
+        var height = (hh + 1) * 44 / 40; // Keep the original 40px of leaves at the same scale.
+        if (day < 1) ctx.drawImage(lowBrush[k + 4], x - 13, sy - hh, 97, height);
         if (day > 0) {
           ctx.globalAlpha = day;
-          ctx.drawImage(lowBrush[k], x - 13, sy - hh, 97, hh + 1);
+          ctx.drawImage(lowBrush[k], x - 13, sy - hh, 97, height);
           ctx.globalAlpha = 1;
         }
       }
@@ -556,7 +566,7 @@
       ctx.restore();
     }
     function background(left, right, sy) {
-      if (cam.y + screenH < sy - 218 || cam.y > sy + 8 || !mtnLight) return;
+      if (cam.y + screenH < sy - 218 || cam.y > sy + SURFACE_BANK_EDGE_DEPTH || !mtnLight) return;
       var light = mtnLight,
         day = Math.max(0, Math.min(1, light.day)),
         warmth = light.warmth;
@@ -993,7 +1003,8 @@
         var cool = ctx.createLinearGradient(0, sy - 85, 0, sy + 23);
         cool.addColorStop(0, 'rgba(2,13,42,0)');
         cool.addColorStop(0.7, 'rgba(5,17,48,.28)');
-        cool.addColorStop(1, 'rgba(5,17,50,.17)');
+        cool.addColorStop(0.8, 'rgba(5,17,50,.24)');
+        cool.addColorStop(1, 'rgba(5,17,50,0)');
         ctx.globalAlpha = night;
         ctx.fillStyle = cool;
         ctx.fillRect(left - 3, sy - 85, right - left + 6, 108);
