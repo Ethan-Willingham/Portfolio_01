@@ -72,7 +72,7 @@ function script(file) {
     .replace(shop, 'var uri = HollowFiles.image(path); if (!uri) return null; var img = new Image(); img.src = uri;');
 }
 
-const marker = '<!-- Hollow Creek media -->';
+const marker = '<!-- Bundled game media -->';
 const html = read('grand-motherload.html')
   .replace('<meta charset="UTF-8">', '')
   .replace('<head>', '<head>\n  <meta charset="UTF-8">\n  <link rel="icon" href="data:,">')

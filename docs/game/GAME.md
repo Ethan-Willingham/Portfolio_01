@@ -13,6 +13,9 @@ deep design docs are the other files in `docs/game/` (see the map at the bottom)
 
 ## The loop (what the game IS now)
 
+The game is called Sluice. Leave the town unnamed for now. Use “town” or “home”
+when giving directions, and leave the game title without a subtitle.
+
 Mobile play is landscape only. Portrait shows a rotate screen and freezes gameplay
 and held input. Returning to landscape restores play, while a manual pause stays
 paused. Loading can continue behind the rotate screen. Build and test all mobile

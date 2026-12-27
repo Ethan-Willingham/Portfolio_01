@@ -1,4 +1,4 @@
-  // Hollow Creek • local coordinates start at the foot of each building.
+  // Local coordinates start at the foot of each building.
   // Cache the detailed joinery once. Only light, weather, cloth, vapor and
   // the working parts of the machines need to be drawn on subsequent frames.
   var creekVillage = (function () {

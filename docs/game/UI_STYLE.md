@@ -80,7 +80,7 @@ visible beyond the copper rim until it reaches the floor and drains away.
 > reuse. The art bench retains synchronous initialization without a cover.
 > Verify with `DUMP=/tmp/sluice-loading node tools/sluice-loading-smoke.mjs`.
 
-> **Hollow Creek loading presentation (2026-12-27).** Cream pixel letters
+> **Loading presentation (2026-12-27).** Cream pixel letters
 > stand in a shallow creek against a dark background. Water drips into the
 > U and spills over its lower lip. Keep the brass progress bar below the
 > reflection. Commit Mono carries the status, percentage and corner labels.

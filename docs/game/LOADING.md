@@ -6,7 +6,7 @@ resource names and the full report stay inside Details. They do not repaint
 while Details is closed. Pause > Loading report keeps the report afterward.
 
 The main line follows the running task. Fast script loads share “Unpacking
-Hollow Creek” for the first half second to avoid a flash of file names.
+the tools” for the first half second to avoid a flash of file names.
 After that the line names the pending component. The save reader uses the
 first of the two existing preparation frames to choose “Digging up your
 save” or “Burying the gold” before the second frame builds the world.

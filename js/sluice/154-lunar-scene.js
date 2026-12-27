@@ -326,7 +326,7 @@
       lunarText(tiny?'Home':gpConnected?'B   Return':isMobile?'Go home':'U   Go home',b.x+b.w/2,b.y+22,f+1,'#242328','center');
       var cue=m.noticeTime>0?m.notice:'';
       if (!saveLastOk) cue='Save failed. Check browser storage.';
-      if (!cue && below<-12) cue='Keep flying up to return to Hollow Creek';
+      if (!cue && below<-12) cue='Keep flying up to get home';
       if (!cue && below<-3 && below>=-12 && m.t<20)
         cue=isMobile||gpConnected?'Hold down to boost toward the surface':'Hold S or Down to boost toward the surface';
       if (!cue && m.t<10 && m.crew.length===0 && Math.abs(bearing.x)<.5)

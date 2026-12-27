@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.5.1';
+  var GAME_VERSION = 'v29.5.2';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -23727,7 +23727,7 @@
     if (cam.x < 0) cam.x = 0;
     if (cam.x > COLS * TILE - screenW) cam.x = COLS * TILE - screenW;
   }
-  // Hollow Creek. Everything the player earns belongs to this particular valley.
+  // Everything the player earns belongs to this particular valley.
   var p3 = null, p3Jet = {}, p3Pane = '', p3Nav = true, p3Watch = false;
   var p3Spark = [], p3Loot = null, p3NextHud = 0;
   function p3Reset() {
@@ -23986,7 +23986,7 @@
       ctx.restore();
     }
   }
-  // Far side of Hollow Creek. Only an intentional climb enters this scene.
+  // The far side of the moon. Only an intentional climb enters this scene.
   // The valley stays resident. Its grid, minerals, visitors and rig are never
   // used as lunar storage. Finished cuts use one bit each. Only unfinished
   // cuts need their individual tool marks, keyed by the wrapped cell index.
@@ -24208,8 +24208,8 @@
     player.lastMoveU=player.lastMoveD=player.lastMoveR=player.lastMoveL=false;
     saveNow('back from the moon');
     for (var i=0;i<18;i++) p3Burst(player.x+11,player.y+12,LUNAR_COLORS[3+i%3]);
-    showMsg(lunar.crew.length ? 'Back at Hollow Creek. Check the journal for your lunar crew.' :
-      'Back at Hollow Creek. Lunar samples recorded in your journal.');
+    showMsg(lunar.crew.length ? 'Back in town. Check your journal for the lunar crew.' :
+      'Back in town. Your lunar samples are in the journal.');
   }
   // The unpowered acceleration here is one sixth of the stock rig's.
   // Directional cutting, including the roof, is available to every visitor.
@@ -42453,7 +42453,7 @@
       ctx.fillRect(px-span,py,span*2+1,1); ctx.fillRect(px,py-span,1,span*2+1);
     }
   }
-  // Hollow Creek's survey boat. Paint the rigid parts once, at two samples
+  // Lunar survey boat. Paint the rigid parts once, at two samples
   // per world pixel so the fine struts hold together even on the wide view.
   var lunarLanderHull;
   function lunarBuildLander() {
@@ -43192,7 +43192,7 @@
       lunarText(tiny?'Home':gpConnected?'B   Return':isMobile?'Go home':'U   Go home',b.x+b.w/2,b.y+22,f+1,'#242328','center');
       var cue=m.noticeTime>0?m.notice:'';
       if (!saveLastOk) cue='Save failed. Check browser storage.';
-      if (!cue && below<-12) cue='Keep flying up to return to Hollow Creek';
+      if (!cue && below<-12) cue='Keep flying up to get home';
       if (!cue && below<-3 && below>=-12 && m.t<20)
         cue=isMobile||gpConnected?'Hold down to boost toward the surface':'Hold S or Down to boost toward the surface';
       if (!cue && m.t<10 && m.crew.length===0 && Math.abs(bearing.x)<.5)
@@ -49028,11 +49028,11 @@
     }
     return draw;
   })();
-  // Hollow Creek • a series of painted alpine flats behind the original town.
+  // Painted alpine flats behind the town.
   // World-space details only. The water wheel is the mill's exterior flywheel,
   // driven by the wash state. No new static collisions or decorative particles
   // are inserted into the physical water, snow, exhaust or creature systems.
-  var hollowCreekArt = (function () {
+  var valleyArt = (function () {
     var tau = 2 * Math.PI;
     var mist,
       firBanks,
@@ -50092,15 +50092,15 @@
     return { background: background, soil: soilOverlay, front: foreground };
   })();
   function drawValley(l, r, y) {
-    hollowCreekArt.background(l, r, y);
+    valleyArt.background(l, r, y);
   }
   function drawValleySoil(l, r, y) {
-    hollowCreekArt.soil(l, r, y);
+    valleyArt.soil(l, r, y);
   }
   function drawValleyFront(l, r, y) {
-    hollowCreekArt.front(l, r, y);
+    valleyArt.front(l, r, y);
   }
-  // Hollow Creek • local coordinates start at the foot of each building.
+  // Local coordinates start at the foot of each building.
   // Cache the detailed joinery once. Only light, weather, cloth, vapor and
   // the working parts of the machines need to be drawn on subsequent frames.
   var creekVillage = (function () {
@@ -74589,7 +74589,7 @@
       }
     }
   }
-  // Hollow Creek's instrument rail and field book. Native hit targets keep the
+  // Instrument rail and field book. Native hit targets keep the
   // canvas for driving, dragging a visitor or firing the nozzle.
   var p3UI=null,p3El={},p3Tab='pump',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
   var p3Icons = {
@@ -74930,7 +74930,7 @@
   }
   function p3FieldBook() {
     var h=hollowsNext();
-    var page='<div class="hc-pages"><article><small>Field notes  /  Hollow Creek</small><h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
+    var page='<div class="hc-pages"><article><small>Field notes</small><h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
       '<p>'+(h?(h.visited?h.note:h.rumor):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
       '<div class="hc-sites">'+hollowsSites.map(function(site){
         var known=site.visited||site.found;

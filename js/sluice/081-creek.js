@@ -1,4 +1,4 @@
-  // Hollow Creek. Everything the player earns belongs to this particular valley.
+  // Everything the player earns belongs to this particular valley.
   var p3 = null, p3Jet = {}, p3Pane = '', p3Nav = true, p3Watch = false;
   var p3Spark = [], p3Loot = null, p3NextHud = 0;
   function p3Reset() {

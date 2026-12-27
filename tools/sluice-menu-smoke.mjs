@@ -1,5 +1,5 @@
 // Run: node tools/sluice-menu-smoke.mjs
-// Add --cargo to exercise just the native Hollow Creek cargo desk.
+// Add --cargo to exercise just the native cargo desk.
 // Optional DUMP=/tmp/sluice-menus saves screenshots outside the repository.
 // Owns a disposable Chrome for Testing profile and closes its exact process.
 import { spawn } from 'node:child_process';

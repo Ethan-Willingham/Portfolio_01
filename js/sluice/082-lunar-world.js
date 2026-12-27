@@ -1,4 +1,4 @@
-  // Far side of Hollow Creek. Only an intentional climb enters this scene.
+  // The far side of the moon. Only an intentional climb enters this scene.
   // The valley stays resident. Its grid, minerals, visitors and rig are never
   // used as lunar storage. Finished cuts use one bit each. Only unfinished
   // cuts need their individual tool marks, keyed by the wrapped cell index.
@@ -220,6 +220,6 @@
     player.lastMoveU=player.lastMoveD=player.lastMoveR=player.lastMoveL=false;
     saveNow('back from the moon');
     for (var i=0;i<18;i++) p3Burst(player.x+11,player.y+12,LUNAR_COLORS[3+i%3]);
-    showMsg(lunar.crew.length ? 'Back at Hollow Creek. Check the journal for your lunar crew.' :
-      'Back at Hollow Creek. Lunar samples recorded in your journal.');
+    showMsg(lunar.crew.length ? 'Back in town. Check your journal for the lunar crew.' :
+      'Back in town. Your lunar samples are in the journal.');
   }

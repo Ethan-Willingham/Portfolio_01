@@ -1,8 +1,8 @@
-  // Hollow Creek • a series of painted alpine flats behind the original town.
+  // Painted alpine flats behind the town.
   // World-space details only. The water wheel is the mill's exterior flywheel,
   // driven by the wash state. No new static collisions or decorative particles
   // are inserted into the physical water, snow, exhaust or creature systems.
-  var hollowCreekArt = (function () {
+  var valleyArt = (function () {
     var tau = 2 * Math.PI;
     var mist,
       firBanks,
@@ -1062,11 +1062,11 @@
     return { background: background, soil: soilOverlay, front: foreground };
   })();
   function drawValley(l, r, y) {
-    hollowCreekArt.background(l, r, y);
+    valleyArt.background(l, r, y);
   }
   function drawValleySoil(l, r, y) {
-    hollowCreekArt.soil(l, r, y);
+    valleyArt.soil(l, r, y);
   }
   function drawValleyFront(l, r, y) {
-    hollowCreekArt.front(l, r, y);
+    valleyArt.front(l, r, y);
   }

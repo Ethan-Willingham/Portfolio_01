@@ -344,7 +344,7 @@ try {
   await size(1440,900);
   await send('Page.navigate',{url:`http://127.0.0.1:${port}/grand-motherload.html?nosave=1&jello=0&tod=0.5`});
   let ready=false;
-  // The probe loads before Hollow Creek has built its world. Let boot finish
+  // The probe loads before the game has built its world. Let boot finish
   // before pausing the frame loop and carving the test excavation.
   for(let n=0;n<600;n++){
     if(await ev("!!window.__surfaceSmoke && document.querySelector('#game-intro')?.dataset.state==='ready'")){ready=true;break;}

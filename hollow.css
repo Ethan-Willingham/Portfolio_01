@@ -1,4 +1,4 @@
-/* Hollow Creek · a dark enamel dashboard, brass legends and bone type. */
+/* A dark enamel dashboard, brass legends and bone type. */
 #gm-sluice-btn{display:none!important}
 #hc{--ink:#131b1e;--a:#ffce76;--g:#93e4d1;--f:#f7f0da;--t:#adc1bf;--l:rgba(210,216,191,.22);--metal:linear-gradient(180deg,#364448 0,#243236 15%,#182327 100%);--bg:rgba(19,30,34,.93);--sh:inset 0 1px 0 #ffffff14,0 2px 0 #0d1519,0 4px 12px #070e1536;position:absolute;inset:0;z-index:8;pointer-events:none;isolation:isolate;color:var(--f);font:500 13px/1.2 'Commit Mono',Menlo,monospace;letter-spacing:0;text-align:left;container-type:inline-size;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums;--rail:96px}
 #hc *{box-sizing:border-box;text-transform:none;letter-spacing:inherit;color:inherit;font:inherit;padding:0;margin:0;line-height:1.22;white-space:normal}

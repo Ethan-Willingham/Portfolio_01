@@ -1,4 +1,4 @@
-  // Hollow Creek's instrument rail and field book. Native hit targets keep the
+  // Instrument rail and field book. Native hit targets keep the
   // canvas for driving, dragging a visitor or firing the nozzle.
   var p3UI=null,p3El={},p3Tab='pump',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
   var p3Icons = {

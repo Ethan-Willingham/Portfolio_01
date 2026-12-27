@@ -86,7 +86,7 @@
   }
   function p3FieldBook() {
     var h=hollowsNext();
-    var page='<div class="hc-pages"><article><small>Field notes  /  Hollow Creek</small><h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
+    var page='<div class="hc-pages"><article><small>Field notes</small><h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
       '<p>'+(h?(h.visited?h.note:h.rumor):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
       '<div class="hc-sites">'+hollowsSites.map(function(site){
         var known=site.visited||site.found;

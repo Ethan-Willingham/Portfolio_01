@@ -1,4 +1,4 @@
-  // Hollow Creek's survey boat. Paint the rigid parts once, at two samples
+  // Lunar survey boat. Paint the rigid parts once, at two samples
   // per world pixel so the fine struts hold together even on the wide view.
   var lunarLanderHull;
   function lunarBuildLander() {

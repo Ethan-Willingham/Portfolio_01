@@ -243,7 +243,7 @@ try{
   check('game bundle is still unavailable',!await ev('!!window.__loadingSmoke'));
   await until('SluiceLoading.report().tasks.filter(t=>t.group===0&&t.id!=="script-sluice").every(t=>t.state==="done")','support scripts did not execute');
   const stalled=await ev('SluiceLoading.report()');await sleep(350);const stalledLater=await ev('SluiceLoading.report()');
-  check('early file burst has one readable status',(await status()).text==='Unpacking Hollow Creek');
+  check('early file burst has one readable status',(await status()).text==='Unpacking the tools');
   check('elapsed time never manufactures download progress',stalled.completed===stalledLater.completed && stalled.percent===stalledLater.percent && stalled.percent<100 && stalledLater.elapsedMs>stalled.elapsedMs+200 && stalledLater.tasks.find(t=>t.id==='script-sluice').state==='running');
   check('default loading view hides technical details',await ev('!document.getElementById("gm-loading-details").open && !document.getElementById("gm-loading-steps").checkVisibility() && !document.getElementById("gm-loading-elapsed").checkVisibility()'));
   await checkWater(true);
@@ -324,7 +324,7 @@ try{
   scenario='retry-recovery';await ev('document.getElementById("gm-loading-retry").focus()');await tap('Enter','Enter');
   const retry=await ready('retry recovery');check('keyboard retry preserves the existing save',retry.money===12345);
 
-  // Hollow Creek uses R for tank selection. Exercise the tow action itself.
+  // R selects the tank. Exercise the tow action itself.
   scenario='cold-town-recovery';await ev('__loadingSmoke.recover(true)');
   await until('SluiceLoading.active()','uncached town recovery did not start loader');
   await visible('uncached town recovery covers its rebuild');await heldInput();await shot('town-recovery-loading');
