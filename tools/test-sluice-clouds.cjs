@@ -31,6 +31,7 @@ const exposed = ['weatherInitSprites', 'weatherBakeSprite', 'drawWeatherClouds',
   'CLOUD_VARIANTS', 'cloudSprites', 'weather', 'weatherTune', 'weatherBakeWorkerFailed',
   'cloudFrame', 'weatherBuildSprite', 'weatherBuildVeil', 'veilTile', 'weatherCloudVariant', 'CLOUD_ROWS',
   'weatherCloudBeam', 'weatherScatterSource', 'weatherCloudCover', 'weatherScatterLight',
+  'weatherSunShade', 'weatherProjectShade', 'weatherShadePaint',
   'updateWeather', 'weatherForce', 'weatherBootMood'];
 const accessors = exposed.map(n => `Object.defineProperty(globalThis, '${n}', {
   get: function() { return ${n}; }, set: function(v) { ${n} = v; }
@@ -208,6 +209,50 @@ c.weatherScatterLight(patch);
 assert.equal(drawn.length, priorDraws + 1, 'Only translucent coverage scatters light');
 assert.equal(c.weatherScatterSource(960, 680, 400, true, 0, 0), null, 'No new moon glow');
 assert.equal(c.weatherScatterSource(960, 680, 400, false, 1, 1), null, 'No glow in dense overcast');
+
+// The shadow follows the actual occluder even when the solar disc is
+// completely hidden. All receivers use the same field in their own space.
+function cast(p, sunY = 1, veil = 0) {
+  c.weatherSunShade = null;
+  c.weatherProjectShade(p, 960, 680, sunY, veil);
+  return c.weatherSunShade;
+}
+function bank(offset, opacity) {
+  const p = source();
+  c.weatherCloudCover(p, tile, p.x - 65 + offset, p.y - 65, p.w + 130, p.w + 130, opacity);
+  return p;
+}
+assert.equal(cast(source()), null, 'A clear disc has no shadow');
+const outside = source();
+c.weatherCloudCover(outside, tile, outside.x, outside.y, outside.w * .17, outside.w, 1);
+assert(outside.active && !cast(outside), 'A cloud outside the sun does not dim the valley');
+const thin = cast(bank(0, .2)).strength;
+const solid = cast(bank(-38, 1));
+const leftTravel = solid.travel;
+assert(thin < solid.strength && solid.strength <= 1);
+assert.equal(solid.canvas.width, 56, 'Use a bounded light map');
+const rightBank = bank(38, 1);
+const through = Buffer.from(new Uint8Array(rightBank.trans.buffer));
+const shadow = cast(rightBank);
+assert(leftTravel < 0 && shadow.travel > 0, 'The footprint moves with the bank across a buried disc');
+assert(through.equals(Buffer.from(new Uint8Array(rightBank.trans.buffer))), 'Projection preserves cloud coverage');
+const g = context();
+c.weatherShadePaint(g, 0, 0, 0);
+const streetX = shadow.matrix.e, streetY = shadow.matrix.f, streetAlpha = g.globalAlpha;
+assert(streetAlpha > 0 && streetAlpha < .08, 'Even an opaque cloud casts only a faint tint');
+c.weatherShadePaint(g, 0, 76, -17);
+assert.equal(shadow.matrix.e, streetX - 76);
+assert.equal(shadow.matrix.f, streetY + 17);
+c.weatherShadePaint(g, .74, 0, 0);
+assert(g.globalAlpha < streetAlpha && shadow.matrix.f !== streetY, 'Distant ridge receives a softer projection');
+assert.equal(cast(rightBank, 0), null, 'No sunlight on the valley at the horizon');
+assert.equal(cast(rightBank, 1, 1), null, 'No second shadow in solid overcast');
+const moonPatch = c.weatherScatterSource(960, 680, 400, true, 1, 0);
+cover(moonPatch, 1);
+assert.equal(cast(moonPatch), null, 'The moon can scatter light without casting a daylight shadow');
+c.weatherTune.rimGlow = 0;
+assert(cast(bank(0, 1)), 'A disabled silver lining does not disable occlusion');
+c.weatherTune.rimGlow = 1;
 delete c.celestialPos;
 delete c.skyGLLastDrew;
 delete c.skyGLSun;
@@ -215,6 +260,7 @@ delete c.skyGLSun;
 const beforeDisable = drawn.length;
 c.weatherTune.enabled = 0;
 draw();
+assert.equal(c.weatherSunShade, null, 'Switching off the weather clears the last shadow');
 assert.equal(drawn.length, beforeDisable, 'Weather off does no cloud drawing');
 console.log('Cloud raster, deterministic geometry, cache reuse, live colour, morph fairness and disable checks passed.');
 

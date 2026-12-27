@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.6.0';
+  var GAME_VERSION = 'v29.6.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -6737,6 +6737,19 @@
       shade.addColorStop(1, 'rgba(70,74,86,0)');
       ctx.fillStyle = shade;
       ctx.fillRect(0, 0, canvas.width, skyPx);
+      // Moving cloud shade on ridge polygons and masked building sprites.
+      // Exercise both combinations even if loading starts under clear skies.
+      var field = ctx.createPattern(sheet, 'no-repeat');
+      field.setTransform(new DOMMatrix([1.5, 0, 0.2, 1.3, 4, 4]));
+      ctx.save();
+      ctx.fillStyle = field;
+      ctx.globalAlpha = 0.06;
+      ctx.beginPath();
+      ctx.moveTo(6, 80); ctx.lineTo(52, 4); ctx.lineTo(91, 80); ctx.closePath();
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillRect(8, 5, 96, 96);
+      ctx.restore();
       sheet.width = sheet.height = 0;
     } finally {
       shopGlowT = glow; cam.x = camX; cam.y = camY;
@@ -41515,6 +41528,7 @@
 
   function render() {
     syncViewportKeys();
+    weatherSunShade = null; // Clear even if this frame skips the sky entirely.
     if (UI_NEW && gameOver && !deathSceneCapture) { drawDeathFrame(); return; }
     hearthOverlayHide();
     if (hearthFireGPU) hearthFireGPU.hide();
@@ -41897,6 +41911,20 @@
           }
         }
       }
+    }
+
+    // The exposed granite lip receives the same light as the buildings.
+    // Stop at the deck edge, leaving open shafts and buried tiles alone.
+    if (weatherSunShade && world[DECK_ROW]) {
+      ctx.save();
+      weatherShadePaint(ctx, 0, 0, 0);
+      ctx.beginPath();
+      for (var dc = startCol; dc <= endCol; dc++) {
+        var block = world[DECK_ROW][dc];
+        if (block && block.type === 'foundation') ctx.rect(dc * TILE, surfaceY, TILE, 4);
+      }
+      ctx.fill();
+      ctx.restore();
     }
 
     // Surface grass line (drawn between sky and underground, above tiles' top edge)
@@ -47478,12 +47506,12 @@
   // read the scene back from the GPU or tint a shared sprite in place.
   var cloudScatter = null, CLOUD_SCATTER_SIZE = 56;
   function weatherScatterSource(cw, ch, bottom, moon, phase, veil) {
-    if (typeof celestialPos !== 'function' || veil >= 0.99 || weatherTune.rimGlow <= 0) return null;
+    if (typeof celestialPos !== 'function' || veil >= 0.99) return null;
     var disc = !moon && typeof skyGLLastDrew !== 'undefined' && skyGLLastDrew ? skyGLSun : celestialPos(moon ? 'moon' : 'sun', cw, bottom);
     var power = disc.vis * (moon ? 0.13 * phase : 0.33) * (1 - veil) * (1 - weather.dark) *
       Math.min(1.4, weatherTune.rimGlow) * weatherTune.highlight;
     var radius = Math.min(ch * 0.155, cw * 0.13);
-    if (power < 0.002 || radius < 4 || disc.x + radius <= 0 || disc.x - radius >= cw ||
+    if ((moon ? power < 0.002 : disc.vis <= 0) || radius < 4 || disc.x + radius <= 0 || disc.x - radius >= cw ||
         disc.y + radius <= 0 || disc.y - radius >= bottom) return null;
     var n = CLOUD_SCATTER_SIZE;
     if (!cloudScatter) {
@@ -47500,7 +47528,9 @@
     }
     var P = cloudScatter;
     P.x = disc.x - radius; P.y = disc.y - radius; P.w = 2 * radius;
+    P.sun = moon ? 0 : disc.vis;
     P.power = power; P.tint = moon ? weatherPalette().moonHi : _wLastHi;
+    P.weight = P.casterX = 0;
     P.active = false;
     return P;
   }
@@ -47515,6 +47545,7 @@
     var start = Math.max(0, Math.ceil(-x0 / dx)), end = Math.min(n, Math.ceil((tw - 1 - x0) / dx));
     if (start >= end) return;
     if (!P.active) P.trans.fill(1);
+    var weight = 0;
     for (var y = 0; y < n; y++) {
       var v = y0 + y * dy;
       if (v < 0 || v >= th - 1) continue;
@@ -47525,7 +47556,34 @@
         var a = rgba[i] + (rgba[i + 4] - rgba[i]) * fx;
         var b = rgba[j] + (rgba[j + 4] - rgba[j]) * fx;
         var cover = (a + (b - a) * fy) * alpha / 255;
-        if (cover > 0) { P.trans[y * n + x] *= 1 - cover; P.active = true; }
+        if (cover > 0) {
+          var cell = y * n + x;
+          P.trans[cell] *= 1 - cover;
+          weight += cover * P.beam[cell] * P.beam[cell];
+          P.active = true;
+        }
+      }
+    }
+    // Keep following the actual bank even while the disc is completely
+    // buried. Overlapping clouds hand off in proportion to their cover.
+    P.weight += weight;
+    P.casterX += weight * (sx + w * 0.5);
+  }
+
+  function weatherDiffuse(field, n, rate) {
+    var i, j, k, v;
+    for (var pass = 0; pass < 2; pass++) {
+      var pitch = pass ? n : 1;
+      for (i = 0; i < n; i++) {
+        var base = pass ? i : i * n;
+        for (j = 0, v = 0; j < n; j++) {
+          k = base + j * pitch;
+          field[k] = v += (field[k] - v) * rate;
+        }
+        for (j = n - 1, v = 0; j >= 0; j--) {
+          k = base + j * pitch;
+          field[k] = v += (field[k] - v) * rate;
+        }
       }
     }
   }
@@ -47534,24 +47592,11 @@
   // light sideways into adjacent vapour. A clear sky or a fully occluded
   // source adds nothing. This is bounded work at every device scale.
   function weatherScatterLight(P) {
-    if (!P || !P.active) return;
+    if (!P || !P.active || P.power < 0.002) return;
     var n = CLOUD_SCATTER_SIZE, field = P.light, trans = P.trans, beam = P.beam;
-    var i, j, k, v;
+    var i, j;
     for (i = 0; i < field.length; i++) field[i] = beam[i] * trans[i];
-    for (var pass = 0; pass < 2; pass++) {
-      var pitch = pass ? n : 1;
-      for (i = 0; i < n; i++) {
-        var base = pass ? i : i * n;
-        for (j = 0, v = 0; j < n; j++) {
-          k = base + j * pitch;
-          field[k] = v += (field[k] - v) * 0.24;
-        }
-        for (j = n - 1, v = 0; j >= 0; j--) {
-          k = base + j * pitch;
-          field[k] = v += (field[k] - v) * 0.24;
-        }
-      }
-    }
+    weatherDiffuse(field, n, 0.24);
     var out = P.img.data, tint = P.tint, peak = 0;
     for (i = 0, j = 0; i < field.length; i++, j += 4) {
       var gain = (1 - trans[i]) * (beam[i] * trans[i] * 1.55 + field[i] * 1.18);
@@ -47564,6 +47609,103 @@
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'lighter';
     ctx.drawImage(P.color, P.x, P.y, P.w, P.w);
+  }
+
+  // The sun and the landscape share the same 56 x 56 transmission grid.
+  // A broad penumbra is the diffuse image of the intervening vapour. The
+  // much smaller solar disc controls how much direct light can be lost.
+  // No scene readback, second cloud animation or screen-sized light map.
+  var weatherSunShade = null;
+  function weatherProjectShade(P, cw, ch, sunY, veil) {
+    if (!P || !P.active || !P.sun || !P.weight || sunY <= 0.08 || veil >= 0.98) return;
+    var ws = dpr * worldScale, sy = SKY_ROWS * TILE;
+    if ((sy - cam.y - 235) * ws >= ch || cam.y > sy + TILE) return;
+    var n = CLOUD_SCATTER_SIZE, mid = n / 2, blocked = 0, total = 0;
+    for (var y = mid - 10; y < mid + 10; y++) {
+      for (var x = mid - 10; x < mid + 10; x++) {
+        var i = y * n + x, k = P.beam[i] * P.beam[i];
+        total += k;
+        blocked += k * (1 - P.trans[i]);
+      }
+    }
+    var strength = P.sun * (1 - veil) * (1 - weather.dark) *
+      wSmooth(wClamp01((sunY - 0.08) / 0.44)) * wSmooth(wClamp01(1.52 * blocked / total));
+    if (strength < 0.014) return;
+
+    // P.light is scratch again once the silver lining has been painted.
+    var field = P.light;
+    for (i = 0; i < field.length; i++) field[i] = 1 - P.trans[i];
+    weatherDiffuse(field, n, 0.25);
+    if (!P.shade) {
+      var c = document.createElement('canvas');
+      c.width = c.height = n;
+      var g = c.getContext('2d'), img = g.createImageData(n, n);
+      var edge = new Float32Array(n);
+      for (i = 0; i < n; i++) edge[i] = wSmooth(wClamp01(Math.min(i, n - 1 - i) / 13));
+      for (i = 0; i < img.data.length; i += 4) {
+        img.data[i] = 14; img.data[i + 1] = 32; img.data[i + 2] = 61;
+      }
+      P.shade = { canvas: c, ctx: g, img: img, edge: edge, matrix: new DOMMatrix() };
+    }
+    var S = P.shade, out = S.img.data;
+    for (y = 0, i = 0; y < n; y++) {
+      for (x = 0; x < n; x++, i++) {
+        out[4 * i + 3] = 255 * field[i] * S.edge[x] * S.edge[y];
+      }
+    }
+    S.ctx.putImageData(S.img, 0, 0);
+    S.pattern = ctx.createPattern(S.canvas, 'no-repeat');
+    if (!S.pattern) return;
+    S.strength = strength;
+    var discX = P.x + P.w * 0.5;
+    S.width = Math.min(cw * 0.98, P.w * 4.85) / ws;
+    S.travel = 0.44 * Math.tanh((P.casterX / P.weight - discX) / P.w);
+    S.center = cam.x + cw * 0.5 / ws;
+    S.sun = wClamp01(discX / cw) * 2 - 1;
+    weatherSunShade = S;
+  }
+
+  // Project one footprint onto successively more distant planes. Surface
+  // height shifts the shadow toward the sun, and the ridges intercept it
+  // at different depths. The caller supplies its local coordinate origin.
+  function weatherShadePaint(g, depth, originX, originY) {
+    var S = weatherSunShade, n = CLOUD_SCATTER_SIZE;
+    var w = S.width * (1 - depth * 0.26), h = 660 + 132 * depth;
+    var skew = -S.sun * 0.62, top = -h * (0.59 + depth * 0.075);
+    var x = S.center + S.travel * w - S.sun * (0.26 - depth * 0.10) * S.width;
+    var m = S.matrix;
+    m.a = w / n; m.c = skew * h / n; m.d = h / n;
+    m.e = x - w * 0.5 + skew * top - originX;
+    m.f = SKY_ROWS * TILE + top - originY;
+    S.pattern.setTransform(m);
+    g.globalAlpha = S.strength * (0.078 - depth * 0.013);
+    g.fillStyle = S.pattern;
+  }
+
+  // Keep the source sprite pristine. Source-atop shades only its painted
+  // pixels, so the spaces between pillars still show the distant ridges.
+  // The atlas and loading probes use their own drawing contexts.
+  function weatherShadeStructure(slot, source, x, y, w, h) {
+    var S = weatherSunShade;
+    if (!S || ctx.canvas !== canvas || x + w <= cam.x || x >= cam.x + screenW) return source;
+    var center = S.center + (S.travel - S.sun * 0.26) * S.width;
+    var margin = S.width * 0.5 + Math.abs(S.sun) * 0.62 * h;
+    if (x + w <= center - margin || x >= center + margin) return source;
+    var g = slot.cloudLight;
+    if (!g) g = slot.cloudLight = document.createElement('canvas').getContext('2d');
+    if (g.canvas.width !== source.width) g.canvas.width = source.width;
+    if (g.canvas.height !== source.height) g.canvas.height = source.height;
+    g.save();
+    g.globalCompositeOperation = 'copy';
+    g.imageSmoothingEnabled = false;
+    g.drawImage(source, 0, 0);
+    g.imageSmoothingEnabled = true;
+    g.globalCompositeOperation = 'source-atop';
+    g.scale(source.width / w, source.height / h);
+    weatherShadePaint(g, 0, x, y);
+    g.fillRect(0, 0, w, h);
+    g.restore();
+    return g.canvas;
   }
 
   // Draw every visible cloud in ONE row of the field. Far (high) rows are
@@ -47652,6 +47794,7 @@
 
   // ----- Draw: clouds (called from drawNightSkyToScreen, sky-clipped) -----
   function drawWeatherClouds(cw, ch, skyBottomPx) {
+    weatherSunShade = null;
     if (!weatherTune.enabled || PERF_DISABLE_WEATHER) return;
     if (weather.cov < 0.02 || cw <= 0 || ch <= 0) return;
     if (!cloudSprites) weatherInitSprites();
@@ -47767,6 +47910,7 @@
       weatherDrawFieldRow(j, cw, skyBottomPx, e, ws, surfaceY, altScale, thin, swell, globalA, scatter);
     }
     weatherScatterLight(scatter);
+    weatherProjectShade(scatter, cw, ch, sElev, veilA);
     ctx.restore();
     weatherAdvanceClouds();
   }
@@ -52329,12 +52473,15 @@
       if (paint) paint(g);
       return c;
     }
-    function polygon(g, color, xy) {
-      g.fillStyle = color;
-      g.beginPath();
+    function tracePolygon(g, xy) {
       g.moveTo(xy[0], xy[1]);
       for (var i = 2; i < xy.length; i += 2) g.lineTo(xy[i], xy[i + 1]);
       g.closePath();
+    }
+    function polygon(g, color, xy) {
+      g.fillStyle = color;
+      g.beginPath();
+      tracePolygon(g, xy);
       g.fill();
     }
     function stroke(g, color, width, xy) {
@@ -52393,6 +52540,9 @@
         var snow = mtnCSS(mtnMix(mtnRGB('#8492b1'), mtnMix(mtnRGB('#fafffc'), mtnRGB('#ffd8ae'), warmth), day));
         ctx.save();
         ctx.translate(dx, 0);
+        // Union each ridge before shading. Overlapping peaks in one layer
+        // must not receive the same shadow twice.
+        var ridge = weatherSunShade ? new Path2D() : null;
         for (var i = from; i <= to; i++) {
           var pk = buildMountainPeak(i, cfg.seed, step, sy + (cfg.baseYOffset || 0), cfg);
           var p = pk.pts,
@@ -52405,7 +52555,7 @@
             k = y + h * 0.29,
             l = y + h * 0.54;
           ctx.globalAlpha = 0.86;
-          polygon(ctx, shade, [
+          var outline = [
             p[0][0],
             p[0][1],
             p[1][0],
@@ -52424,7 +52574,9 @@
             sy + 4,
             p[0][0],
             sy + 4
-          ]);
+          ];
+          polygon(ctx, shade, outline);
+          if (ridge) tracePolygon(ridge, outline);
           for (var sign = -1; sign <= 1; sign += 2) {
             var a = p[3 + sign],
               b = p[3 + sign * 2],
@@ -52480,6 +52632,10 @@
               polygon(ctx, face, [a[0], a[1], a[0] + sign * 3, a[1] + h * 0.16, b[0], b[1], a[0] + sign * 1.5, sy]);
             }
           }
+        }
+        if (ridge) {
+          weatherShadePaint(ctx, cfg.parallax, dx, 0);
+          ctx.fill(ridge);
         }
         ctx.restore();
       }
@@ -52859,6 +53015,10 @@
         east,
         [149, -109, 153, -109, 165, -125, 172, -114, 179, -117, 188, -107, 175, -113, 168, -110, 166, -104, 162, -116, 153, -97]
       );
+      if (weatherSunShade) {
+        weatherShadePaint(ctx, 0.74, center, sy);
+        polygon(ctx, ctx.fillStyle, base);
+      }
       ctx.restore();
     }
     function background(left, right, sy) {
@@ -54029,7 +54189,7 @@
       }
       c.globalAlpha = 1;
     }
-    function snow(ledge, cover, night) {
+    function snow(ledge, cover, night, originX, originY) {
       var x = ledge[0],
         y = ledge[1],
         dx = ledge[2] - x,
@@ -54055,6 +54215,15 @@
         shape('#364f7e', pts);
       }
       c.restore();
+      // The top snow path survives restore in canvas coordinates. Reuse
+      // it under the building transform so shade continues up sloped roofs.
+      if (weatherSunShade && c.canvas === canvas) {
+        c.save();
+        weatherShadePaint(c, 0, originX, originY);
+        c.globalAlpha *= Math.min(1, cover * 3);
+        c.fill();
+        c.restore();
+      }
       if (cover > 0.43 && !dy) {
         for (var i = 8; i < length; i += 23) {
           var tip = x + i + Math.sin(i) * 6;
@@ -54196,7 +54365,8 @@
       var t = performance.now() / 1000;
       var wind = typeof p4WindSpeed === 'function' ? p4WindSpeed() : 0;
       var cover = typeof p4SnowCover === 'function' ? p4SnowCover() : 0;
-      c.drawImage(scene.sprite, -scene.origin, 2 - h, w, h);
+      var exterior = weatherShadeStructure(scene, scene.sprite, x - scene.origin, y + 2 - h, w, h);
+      c.drawImage(exterior, -scene.origin, 2 - h, w, h);
       if (night > 0) {
         c.globalAlpha = night * 0.38;
         c.drawImage(scene.shade, -scene.origin, 2 - h, w, h);
@@ -54208,7 +54378,7 @@
         steam(t, wind, night);
       }
       if (id === 'tanks') valves();
-      if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night);
+      if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night, x, y);
       if (id === 'bath') dryingYard(x, y, night, wind);
       c.restore();
     }
@@ -54231,7 +54401,7 @@
       c = ctx;
       c.save();
       c.translate(x, y);
-      for (var i = 0; i < ledges.length; i++) snow(ledges[i], cover, night);
+      for (var i = 0; i < ledges.length; i++) snow(ledges[i], cover, night, x, y);
       c.restore();
     }
     function bridge(width) {
@@ -56190,7 +56360,8 @@
     // antialiased lettering a second time.
     var smoothing = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(slot.canvas, ax, ay, cw / ws, ch / ws);
+    var exterior = weatherShadeStructure(slot, slot.canvas, ax, ay, cw / ws, ch / ws);
+    ctx.drawImage(exterior, ax, ay, cw / ws, ch / ws);
     ctx.imageSmoothingEnabled = smoothing;
   }
 

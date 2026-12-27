@@ -548,6 +548,7 @@
 
   function render() {
     syncViewportKeys();
+    weatherSunShade = null; // Clear even if this frame skips the sky entirely.
     if (UI_NEW && gameOver && !deathSceneCapture) { drawDeathFrame(); return; }
     hearthOverlayHide();
     if (hearthFireGPU) hearthFireGPU.hide();
@@ -930,6 +931,20 @@
           }
         }
       }
+    }
+
+    // The exposed granite lip receives the same light as the buildings.
+    // Stop at the deck edge, leaving open shafts and buried tiles alone.
+    if (weatherSunShade && world[DECK_ROW]) {
+      ctx.save();
+      weatherShadePaint(ctx, 0, 0, 0);
+      ctx.beginPath();
+      for (var dc = startCol; dc <= endCol; dc++) {
+        var block = world[DECK_ROW][dc];
+        if (block && block.type === 'foundation') ctx.rect(dc * TILE, surfaceY, TILE, 4);
+      }
+      ctx.fill();
+      ctx.restore();
     }
 
     // Surface grass line (drawn between sky and underground, above tiles' top edge)

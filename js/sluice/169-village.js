@@ -654,7 +654,7 @@
       }
       c.globalAlpha = 1;
     }
-    function snow(ledge, cover, night) {
+    function snow(ledge, cover, night, originX, originY) {
       var x = ledge[0],
         y = ledge[1],
         dx = ledge[2] - x,
@@ -680,6 +680,15 @@
         shape('#364f7e', pts);
       }
       c.restore();
+      // The top snow path survives restore in canvas coordinates. Reuse
+      // it under the building transform so shade continues up sloped roofs.
+      if (weatherSunShade && c.canvas === canvas) {
+        c.save();
+        weatherShadePaint(c, 0, originX, originY);
+        c.globalAlpha *= Math.min(1, cover * 3);
+        c.fill();
+        c.restore();
+      }
       if (cover > 0.43 && !dy) {
         for (var i = 8; i < length; i += 23) {
           var tip = x + i + Math.sin(i) * 6;
@@ -821,7 +830,8 @@
       var t = performance.now() / 1000;
       var wind = typeof p4WindSpeed === 'function' ? p4WindSpeed() : 0;
       var cover = typeof p4SnowCover === 'function' ? p4SnowCover() : 0;
-      c.drawImage(scene.sprite, -scene.origin, 2 - h, w, h);
+      var exterior = weatherShadeStructure(scene, scene.sprite, x - scene.origin, y + 2 - h, w, h);
+      c.drawImage(exterior, -scene.origin, 2 - h, w, h);
       if (night > 0) {
         c.globalAlpha = night * 0.38;
         c.drawImage(scene.shade, -scene.origin, 2 - h, w, h);
@@ -833,7 +843,7 @@
         steam(t, wind, night);
       }
       if (id === 'tanks') valves();
-      if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night);
+      if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night, x, y);
       if (id === 'bath') dryingYard(x, y, night, wind);
       c.restore();
     }
@@ -856,7 +866,7 @@
       c = ctx;
       c.save();
       c.translate(x, y);
-      for (var i = 0; i < ledges.length; i++) snow(ledges[i], cover, night);
+      for (var i = 0; i < ledges.length; i++) snow(ledges[i], cover, night, x, y);
       c.restore();
     }
     function bridge(width) {

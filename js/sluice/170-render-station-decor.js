@@ -1921,7 +1921,8 @@
     // antialiased lettering a second time.
     var smoothing = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(slot.canvas, ax, ay, cw / ws, ch / ws);
+    var exterior = weatherShadeStructure(slot, slot.canvas, ax, ay, cw / ws, ch / ws);
+    ctx.drawImage(exterior, ax, ay, cw / ws, ch / ws);
     ctx.imageSmoothingEnabled = smoothing;
   }
 

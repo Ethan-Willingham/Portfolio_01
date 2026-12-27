@@ -26,12 +26,15 @@
       if (paint) paint(g);
       return c;
     }
-    function polygon(g, color, xy) {
-      g.fillStyle = color;
-      g.beginPath();
+    function tracePolygon(g, xy) {
       g.moveTo(xy[0], xy[1]);
       for (var i = 2; i < xy.length; i += 2) g.lineTo(xy[i], xy[i + 1]);
       g.closePath();
+    }
+    function polygon(g, color, xy) {
+      g.fillStyle = color;
+      g.beginPath();
+      tracePolygon(g, xy);
       g.fill();
     }
     function stroke(g, color, width, xy) {
@@ -90,6 +93,9 @@
         var snow = mtnCSS(mtnMix(mtnRGB('#8492b1'), mtnMix(mtnRGB('#fafffc'), mtnRGB('#ffd8ae'), warmth), day));
         ctx.save();
         ctx.translate(dx, 0);
+        // Union each ridge before shading. Overlapping peaks in one layer
+        // must not receive the same shadow twice.
+        var ridge = weatherSunShade ? new Path2D() : null;
         for (var i = from; i <= to; i++) {
           var pk = buildMountainPeak(i, cfg.seed, step, sy + (cfg.baseYOffset || 0), cfg);
           var p = pk.pts,
@@ -102,7 +108,7 @@
             k = y + h * 0.29,
             l = y + h * 0.54;
           ctx.globalAlpha = 0.86;
-          polygon(ctx, shade, [
+          var outline = [
             p[0][0],
             p[0][1],
             p[1][0],
@@ -121,7 +127,9 @@
             sy + 4,
             p[0][0],
             sy + 4
-          ]);
+          ];
+          polygon(ctx, shade, outline);
+          if (ridge) tracePolygon(ridge, outline);
           for (var sign = -1; sign <= 1; sign += 2) {
             var a = p[3 + sign],
               b = p[3 + sign * 2],
@@ -177,6 +185,10 @@
               polygon(ctx, face, [a[0], a[1], a[0] + sign * 3, a[1] + h * 0.16, b[0], b[1], a[0] + sign * 1.5, sy]);
             }
           }
+        }
+        if (ridge) {
+          weatherShadePaint(ctx, cfg.parallax, dx, 0);
+          ctx.fill(ridge);
         }
         ctx.restore();
       }
@@ -556,6 +568,10 @@
         east,
         [149, -109, 153, -109, 165, -125, 172, -114, 179, -117, 188, -107, 175, -113, 168, -110, 166, -104, 162, -116, 153, -97]
       );
+      if (weatherSunShade) {
+        weatherShadePaint(ctx, 0.74, center, sy);
+        polygon(ctx, ctx.fillStyle, base);
+      }
       ctx.restore();
     }
     function background(left, right, sy) {

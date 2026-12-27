@@ -663,6 +663,19 @@
       shade.addColorStop(1, 'rgba(70,74,86,0)');
       ctx.fillStyle = shade;
       ctx.fillRect(0, 0, canvas.width, skyPx);
+      // Moving cloud shade on ridge polygons and masked building sprites.
+      // Exercise both combinations even if loading starts under clear skies.
+      var field = ctx.createPattern(sheet, 'no-repeat');
+      field.setTransform(new DOMMatrix([1.5, 0, 0.2, 1.3, 4, 4]));
+      ctx.save();
+      ctx.fillStyle = field;
+      ctx.globalAlpha = 0.06;
+      ctx.beginPath();
+      ctx.moveTo(6, 80); ctx.lineTo(52, 4); ctx.lineTo(91, 80); ctx.closePath();
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillRect(8, 5, 96, 96);
+      ctx.restore();
       sheet.width = sheet.height = 0;
     } finally {
       shopGlowT = glow; cam.x = camX; cam.y = camY;
