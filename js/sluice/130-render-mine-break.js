@@ -303,6 +303,18 @@
     }
   }
 
+  // Dirt belongs in the rounded corners where rock meets soil. Along a
+  // mined face, carry the stone past the largest contour wobble instead.
+  // drawSmoothVoids cuts the wash back to the same edge as the water.
+  function addOpenStoneFaces(path, r, c) {
+    var x = c * TILE, y = r * TILE, half = TILE / 2;
+    var pad = Math.ceil(WOBBLE_AMP_LOW + WOBBLE_AMP_HIGH);
+    if (r > SKY_ROWS && tileAt(r - 1, c) === null) path.rect(x, y - pad, TILE, half + pad);
+    if (tileAt(r + 1, c) === null) path.rect(x, y + half, TILE, half + pad);
+    if (tileAt(r, c - 1) === null) path.rect(x - pad, y, half + pad, TILE);
+    if (tileAt(r, c + 1) === null) path.rect(x + half, y, half + pad, TILE);
+  }
+
   function drawStoneDirtUnderlay(r, c, rowLayer) {
     var tx = c * TILE;
     var ty = r * TILE;
@@ -613,6 +625,7 @@
     ctx.rect(drawX, drawY, canvas.width / cacheScale, canvas.height / cacheScale);
     ctx.clip();
 
+    var stoneWash = new Path2D();
     // Pass 1: render dirt, ores, and layer decorations. Stone cells get a
     // dirt underlay first, so the rounded stone mask never exposes black
     // transparent corners inside the cached chunk.
@@ -624,6 +637,7 @@
         if (!tile) continue;
         if (tile.type === 'stone') {
           drawStoneDirtUnderlay(r, c, rowLayer);
+          addOpenStoneFaces(stoneWash, r, c);
           continue;
         }
         drawCachedTerrainBase(tile, r, c, rowLayer);
@@ -636,8 +650,8 @@
       drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd);
     }
 
-    // Pass 2: render connected stone as one rounded mass that remains inside
-    // the real stone tile footprint.
+    // Combine the exposed faces with the rounded mass for the wash only.
+    // Keep the bevel on the original outline so tile joins never get stroked.
     var contourRowStart = rowStart - 1;
     var contourRowEnd = rowEnd + 1;
     var contourColStart = colStart - 1;
@@ -646,7 +660,8 @@
     if (stonePath) {
       drawStonePatchShadow(stonePath);
       ctx.save();
-      ctx.clip(stonePath);
+      stoneWash.addPath(stonePath);
+      ctx.clip(stoneWash);
       drawUnifiedStoneWash(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
       if (!USE_CHUNK_DETAIL_FIELD) {
         for (var sr = rowStart - 1; sr <= rowEnd + 1; sr++) {

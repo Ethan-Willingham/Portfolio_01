@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.15';
+  var GAME_VERSION = 'v29.3.16';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -33399,6 +33399,7 @@
     sheet.width = (width*TILE+RIVER_BED_PAD*2)*RIVER_BED_SCALE;
     sheet.height = (height*TILE+RIVER_BED_PAD*2)*RIVER_BED_SCALE;
     return { sheet:sheet, left:left, top:top, w:width, h:height, cells:cells,
+      air:new Uint8Array((width+2)*(height+2)),
       x:left*TILE-RIVER_BED_PAD, y:top*TILE-RIVER_BED_PAD, faces:new Uint8Array(width*height) };
   }
 
@@ -33417,14 +33418,26 @@
 
   function drawRiverBed(site) {
     var bed = site._riverBed || (site._riverBed = riverBedLayout(site));
-    var changed = false;
+    // A dig under a ledge or diagonally beside it can change the contour
+    // without exposing a new gravel face. Watch one tile around the bed.
+    var changed = false, stride = bed.w+2, n = 0;
+    for (var y = bed.top-1; y <= bed.top+bed.h; y++) {
+      for (var x = bed.left-1; x <= bed.left+bed.w; x++, n++) {
+        var open = tileAt(y,x) === null ? 1 : 0;
+        if (bed.air[n] !== open) {
+          bed.air[n] = open;
+          changed = true;
+        }
+      }
+    }
     for (var i = 0; i < bed.cells.length; i++) {
       var cell = bed.cells[i], r = cell.r, c = cell.c, face = 0;
       if (terrainKindAt(r,c) === 'stone') {
         face = RIVER_STONE;
-        if (tileAt(r-1,c) === null) face |= RIVER_TOP;
-        if (cell.west && tileAt(r,c-1) === null) face |= RIVER_LEFT;
-        if (cell.east && tileAt(r,c+1) === null) face |= RIVER_RIGHT;
+        var at = (r-bed.top+1)*stride+c-bed.left+1;
+        if (bed.air[at-stride]) face |= RIVER_TOP;
+        if (cell.west && bed.air[at-1]) face |= RIVER_LEFT;
+        if (cell.east && bed.air[at+1]) face |= RIVER_RIGHT;
       }
       if (bed.faces[cell.index] !== face) {
         bed.faces[cell.index] = face;
@@ -33494,6 +33507,8 @@
     var edge = new Path2D(), floors = [], walls = [];
     for (var i = 0; i < bed.cells.length; i++) {
       var cell = bed.cells[i], c = cell.c, r = cell.r, mask = faceAt(r,c);
+      if (!mask) continue;
+      addOpenStoneFaces(rock,r,c);
       if ((mask & RIVER_TOP) && !(faceAt(r,c-1) & RIVER_TOP)) {
         var stop = c+1;
         while (faceAt(r,stop) & RIVER_TOP) stop++;
@@ -33547,6 +33562,13 @@
         }
       }
     }
+    // Trim the sediment to the same cut as the terrain. Only the loose
+    // cobbles below should stand proud of the waterline.
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = '#000';
+    g.fill(buildVoidContourPath(Math.max(SKY_ROWS,top-1),bottom+1,left-1,right+1));
+    if (top === SKY_ROWS) g.fill(buildSurfaceVoidMouthPath(left-1,right+1));
     g.restore();
 
     for (i = 0; i < walls.length; i++) {
@@ -36619,6 +36641,18 @@
     }
   }
 
+  // Dirt belongs in the rounded corners where rock meets soil. Along a
+  // mined face, carry the stone past the largest contour wobble instead.
+  // drawSmoothVoids cuts the wash back to the same edge as the water.
+  function addOpenStoneFaces(path, r, c) {
+    var x = c * TILE, y = r * TILE, half = TILE / 2;
+    var pad = Math.ceil(WOBBLE_AMP_LOW + WOBBLE_AMP_HIGH);
+    if (r > SKY_ROWS && tileAt(r - 1, c) === null) path.rect(x, y - pad, TILE, half + pad);
+    if (tileAt(r + 1, c) === null) path.rect(x, y + half, TILE, half + pad);
+    if (tileAt(r, c - 1) === null) path.rect(x - pad, y, half + pad, TILE);
+    if (tileAt(r, c + 1) === null) path.rect(x + half, y, half + pad, TILE);
+  }
+
   function drawStoneDirtUnderlay(r, c, rowLayer) {
     var tx = c * TILE;
     var ty = r * TILE;
@@ -36929,6 +36963,7 @@
     ctx.rect(drawX, drawY, canvas.width / cacheScale, canvas.height / cacheScale);
     ctx.clip();
 
+    var stoneWash = new Path2D();
     // Pass 1: render dirt, ores, and layer decorations. Stone cells get a
     // dirt underlay first, so the rounded stone mask never exposes black
     // transparent corners inside the cached chunk.
@@ -36940,6 +36975,7 @@
         if (!tile) continue;
         if (tile.type === 'stone') {
           drawStoneDirtUnderlay(r, c, rowLayer);
+          addOpenStoneFaces(stoneWash, r, c);
           continue;
         }
         drawCachedTerrainBase(tile, r, c, rowLayer);
@@ -36952,8 +36988,8 @@
       drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd);
     }
 
-    // Pass 2: render connected stone as one rounded mass that remains inside
-    // the real stone tile footprint.
+    // Combine the exposed faces with the rounded mass for the wash only.
+    // Keep the bevel on the original outline so tile joins never get stroked.
     var contourRowStart = rowStart - 1;
     var contourRowEnd = rowEnd + 1;
     var contourColStart = colStart - 1;
@@ -36962,7 +36998,8 @@
     if (stonePath) {
       drawStonePatchShadow(stonePath);
       ctx.save();
-      ctx.clip(stonePath);
+      stoneWash.addPath(stonePath);
+      ctx.clip(stoneWash);
       drawUnifiedStoneWash(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
       if (!USE_CHUNK_DETAIL_FIELD) {
         for (var sr = rowStart - 1; sr <= rowEnd + 1; sr++) {
