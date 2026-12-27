@@ -62,7 +62,11 @@ window.__loadingSmoke=(function(){
       resizeCalls:resizeCalls,canvas:[canvas.width,canvas.height],cssPixels:viewW*viewH,pixelBudget:RES_PIXEL_BUDGET,choice:SluiceOptions.graphicsChoice};},
     saveMarker:function(){money=12345;saveNow('loading smoke');return money;},
     hold:function(on){window.__loadingTestHold=on;},
-    evictTerrain:function(){terrainChunkCache={};terrainChunkCount=0;}
+    recover:function(cold){
+      if(cold){terrainChunkCache={};terrainChunkCount=0;}
+      window.__loadingTestHold=true;
+      bailoutToTown();
+    }
   };
 })();
 `;
@@ -132,7 +136,9 @@ function deliver(res,file,pathname){
   if(res.destroyed)return;
   let data=fs.readFileSync(file);
   if(pathname==='/js/sluice.js'){
-    const source=data.toString(),end=source.lastIndexOf('})();');assert.ok(end>0,'IIFE end found');
+    // Compress only the fixture's 60s deadline so the 10s delayed device is late.
+    const source=scenario==='gpu-timeout' ? data.toString().replace('var PHYSICS_GPU_STARTUP_MS = 60000;', 'var PHYSICS_GPU_STARTUP_MS = 8000;') : data.toString();
+    const end=source.lastIndexOf('})();');assert.ok(end>0,'IIFE end found');
     data=Buffer.from(source.slice(0,end)+(scenario==='art-atlas' ? atlasProbe : probe)+source.slice(end));
   }
   if(pathname==='/js/liquid-wgpu.js' && scenario==='gpu-timeout')data=Buffer.from(data.toString()+gpuDelayProbe);
@@ -216,6 +222,8 @@ try{
   assert.ok(target,'Chrome for Testing started');ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=reject;});
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(p)m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}if(m.method==='Runtime.exceptionThrown')errors.push({scenario,error:m.params.exceptionDetails});if(m.method==='Runtime.consoleAPICalled' && m.params.type==='error')errors.push({scenario,error:m.params.args});};
   await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Network.setCacheDisabled',{cacheDisabled:true});
+  // DemoActivity correctly suspends loading work if the test tab loses focus.
+  await send('Emulation.setFocusEmulationEnabled',{enabled:true});
   await send('Network.setBlockedURLs',{urls:['*googletagmanager.com*','*google-analytics.com*']});
   await send('Page.addScriptToEvaluateOnNewDocument',{source:earlyProbe});
   await size(1440,900);
@@ -230,10 +238,13 @@ try{
   const stalled=await ev('SluiceLoading.report()');await sleep(350);const stalledLater=await ev('SluiceLoading.report()');
   check('elapsed time never manufactures download progress',stalled.completed===stalledLater.completed && stalled.percent===stalledLater.percent && stalled.percent<100 && stalledLater.elapsedMs>stalled.elapsedMs+200 && stalledLater.tasks.find(t=>t.id==='script-sluice').state==='running');
   check('default loading view hides technical details',await ev('!document.getElementById("gm-loading-details").open && !document.getElementById("gm-loading-steps").checkVisibility() && !document.getElementById("gm-loading-elapsed").checkVisibility()'));
+  check('lettering and valley appear before the game code',await ev('document.querySelector(".loading-title svg").getBoundingClientRect().width>200 && document.querySelector(".loading-landscape img").naturalWidth>0'));
   check('percentage and accessible progress agree',await ev('document.getElementById("gm-loading-percent").textContent===document.getElementById("gm-loading-progress").getAttribute("aria-valuenow")+"%" && document.getElementById("gm-loading-progress").getAttribute("aria-valuemax")==="100"'));
   await ev('document.querySelector("#gm-loading-details summary").focus()');await tap('Enter','Enter');
   check('loading details opens with the keyboard',await ev('document.getElementById("gm-loading-details").open && document.getElementById("gm-loading-log").textContent.includes("js/sluice.js")'));
-  await ev('document.getElementById("gm-loading-details").open=false;document.activeElement.blur()');
+  await tap('Escape','Escape');
+  check('Escape closes the report and returns focus to Details',await ev('!document.getElementById("gm-loading-details").open && document.activeElement===document.querySelector("#gm-loading-details summary")'));
+  await ev('document.activeElement.blur()');
   await shot('cold-loading');
   await ev('window.__loadingTestHold=true');release('/js/sluice.js');
   await until('!!window.__loadingSmoke && __loadingSmoke.state().worldReady','game initialization did not reach warmup');
@@ -248,15 +259,17 @@ try{
   check('ordinary boot skips dormant GPU diagnostics and retains live slimes',!first.gpuJello && await ev('__loadingSmoke.state().cpuSlimes>0'));
   check('reveal fade blocks gameplay until it completes',first.revealEvents.some(e=>e.active) && first.revealEvents.every(e=>e.stationary && e.blocked));
   const warmReadings=await ev('__loadingProgress.filter(p=>p.kind==="boot")');
-  check('drawing progress is observable between actual passes',warmReadings.some(p=>p.draws>0&&p.draws<29));
+  const draws=await ev('SluiceLoading.report().tasks.find(t=>t.id==="shaders").counts.total');
+  const partial=warmReadings.filter(p=>p.draws>0 && p.draws<draws);
+  check('drawing progress is observable between actual passes',partial.length>0);
   check('settled step counts never move backwards during boot',warmReadings.every((p,i)=>i===0||p.completed>=warmReadings[i-1].completed));
   check('percentage follows actual work without going backwards',warmReadings.every((p,i)=>Number.isInteger(p.percent) && p.percent>=0 && p.percent<=100 && (i===0||p.percent>=warmReadings[i-1].percent)));
   check('100% is reserved for a ready scene',warmReadings.every(p=>p.percent<100 || p.state==='ready'));
-  check('partial drawing work moves the percentage',new Set(warmReadings.filter(p=>p.draws>0&&p.draws<29).map(p=>p.percent)).size>1);
+  check('partial drawing work moves the percentage',new Set(partial.map(p=>p.percent)).size>1);
   const finalTime=await ev('SluiceLoading.report().elapsedMs');await sleep(200);
   check('completed report freezes its measured duration',await ev('SluiceLoading.report().elapsedMs')===finalTime);
   await click('gm-pause-btn');await click('gm-loading-report-btn');
-  check('pause retains the detailed loading report',await ev('document.getElementById("gm-pause-card").dataset.page==="loading" && document.getElementById("gm-loading-saved-log").textContent.includes("29/29")'));
+  check('pause retains the detailed loading report',await ev(`document.getElementById("gm-pause-card").dataset.page==="loading" && document.getElementById("gm-loading-saved-log").textContent.includes("${draws}/${draws} draws succeeded")`));
   await ev('window.__copiedLoadingReport="";Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.__copiedLoadingReport=text;}}})');
   await ev('document.querySelector("[data-pause-page=loading] [data-loading-copy]").click()');
   check('copy includes actual timings and backend',await ev('__copiedLoadingReport.includes("WebGPU") && __copiedLoadingReport.includes("ms") && __copiedLoadingReport.includes(SluiceLoading.report().total+"/"+SluiceLoading.report().total)'));
@@ -291,20 +304,23 @@ try{
   scenario='retry-recovery';await ev('document.getElementById("gm-loading-retry").focus()');await tap('Enter','Enter');
   const retry=await ready('retry recovery');check('keyboard retry preserves the existing save',retry.money===12345);
 
-  scenario='cold-town-recovery';await tap('r','KeyR');
-  await ev('__loadingSmoke.evictTerrain();__loadingSmoke.hold(true)');await tap('r','KeyR');
+  // Hollow Creek uses R for tank selection. Exercise the tow action itself.
+  scenario='cold-town-recovery';await ev('__loadingSmoke.recover(true)');
   await until('SluiceLoading.active()','uncached town recovery did not start loader');
   await visible('uncached town recovery covers its rebuild');await heldInput();await shot('town-recovery-loading');
   await ev('__loadingSmoke.hold(false)');const recovered=await ready('town recovery');
   check('town recovery retains its normal fee',recovered.money===11111);
-  scenario='cached-town-recovery';const recoveryHistory=await ev('__loadingHistory.length');
-  await tap('r','KeyR');await tap('r','KeyR');await sleep(250);
-  check('cached town recovery stays immediate',!await ev('SluiceLoading.active()') && !await ev(`__loadingHistory.slice(${recoveryHistory}).some(e=>e.state==='loading')`));
+  scenario='cached-town-recovery';await ev('__loadingSmoke.recover(false)');
+  await visible('cached terrain still covers water and snow preparation');
+  await ev('__loadingSmoke.hold(false)');await ready('cached town recovery');
 
   faults.set('fonts','fail');faults.set('/assets/images/moon.jpg','fail');
+  faults.set('/assets/sluice/mill-at-dusk.webp','fail');
   await navigate('optional-assets-failure');await ready('optional resource fallback',50000);await shot('optional-fallback-ready');
   check('optional fallback exercised failed font and moon requests',faultHits.some(f=>f.scenario==='optional-assets-failure' && f.pathname.startsWith('/assets/fonts/')) && faultHits.some(f=>f.scenario==='optional-assets-failure' && f.pathname==='/assets/images/moon.jpg'));
   const assetReport=await ev('SluiceLoading.report()');
+  check('missing cover art does not block play',faultHits.some(f=>f.scenario==='optional-assets-failure' && f.pathname.endsWith('mill-at-dusk.webp')) && !await ev('SluiceLoading.active()'));
+  faults.delete('/assets/sluice/mill-at-dusk.webp');
   check('optional resource report records actual fallbacks', ['font-regular','font-bold','moon'].every(id=>assetReport.tasks.find(t=>t.id===id).state==='fallback') && assetReport.tasks.find(t=>t.id==='moon').detail.includes('procedural'));
   faults.delete('fonts');faults.delete('/assets/images/moon.jpg');
 
@@ -326,22 +342,23 @@ try{
 
   await navigate('gpu-timeout');
   await until('!!window.__gpuLoadingProbe','GPU timeout instrumentation was not exercised');
-  const cpu=await ready('GPU timeout fallback',25000);
+  await until('document.getElementById("game-intro").dataset.state==="error"','GPU timeout did not show recovery',25000);
+  const blocked=await ev('__loadingSmoke.state()');
   const gpuFirst=await ev('__gpuLoadingProbe');
-  check('GPU timeout switches to CPU and disposes current resources',!cpu.gpuWater&&!cpu.gpuJello&&!cpu.gpuSmoke&&gpuFirst.disposeTimes.length>=1&&gpuFirst.currentCanvasRemoved&&gpuFirst.disposeTimes[0]-gpuFirst.createdAt>=7800);
+  check('required GPU timeout blocks play and disposes current resources',blocked.loaderActive && !blocked.gpuWater&&!blocked.gpuJello&&!blocked.gpuSmoke&&gpuFirst.disposeTimes.length>=1&&gpuFirst.currentCanvasRemoved&&gpuFirst.disposeTimes[0]-gpuFirst.createdAt>=7800);
   const gpuReport=await ev('SluiceLoading.report()');
-  check('GPU timeout report says CPU and preserves its deadline',gpuReport.environment.water==='CPU' && gpuReport.tasks.find(t=>t.id==='water').state==='fallback' && gpuReport.tasks.find(t=>t.id==='water').detail.includes('8 s'));
-  await shot('gpu-timeout-ready');
+  check('GPU timeout reports the deadline and offers recovery',gpuReport.tasks.find(t=>t.id==='water').state==='error' && gpuReport.error.includes('8 s') && await ev('document.getElementById("gm-loading-retry").checkVisibility()'));
+  await shot('gpu-timeout-error');
   await until('__gpuLoadingProbe.settled && __gpuLoadingProbe.disposeTimes.length>=2','late GPU initialization did not receive disposal',10000);
   check('late GPU resources are removed without orphan canvases',await ev('__gpuLoadingProbe.lateDestroyed>=1 && !document.querySelector("[data-loading-gpu-probe]") && !__loadingSmoke.state().gpuWater'));
-  check('late GPU completion does not rewrite timeout history',await ev('SluiceLoading.report().tasks.find(t=>t.id==="water").state==="fallback"'));
+  check('late GPU completion does not rewrite timeout history',await ev('SluiceLoading.report().tasks.find(t=>t.id==="water").state==="error"'));
   reports.push({name:'GPU disposal',gpu:await ev('__gpuLoadingProbe')});
 
   faults.set('/js/audio.js','fail');await navigate('optional-code-failure');await ready('optional code fallback');
   check('failed audio code remains a named fallback',await ev('SluiceLoading.report().tasks.find(t=>t.id==="script-audio").state==="fallback" && SluiceLoading.report().tasks.find(t=>t.id==="script-audio").detail.includes("Sound unavailable")'));
   faults.delete('/js/audio.js');
   await navigate('shader-failure');await ready('shader warm-up fallback');
-  check('failed drawing passes stay visible in the report',await ev('SluiceLoading.report().tasks.find(t=>t.id==="shaders").state==="fallback" && SluiceLoading.report().tasks.find(t=>t.id==="shaders").detail.includes("27/29")'));
+  check('failed drawing passes stay visible in the report',await ev(`SluiceLoading.report().tasks.find(t=>t.id==="shaders").state==="fallback" && SluiceLoading.report().tasks.find(t=>t.id==="shaders").detail.includes("${draws-2}/${draws} draws succeeded")`));
 
   await ev("localStorage.setItem('sluice.opt.gfx','balanced')");
   await navigate('saved-graphics');const balanced=await ready('saved graphics');

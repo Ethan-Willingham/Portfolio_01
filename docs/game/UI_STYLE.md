@@ -55,7 +55,7 @@ TURN GRATE TO CLEAR ASH, instead of fuel/air/ash percentages. Overflow remains
 visible beyond the copper rim until it reaches the floor and drains away.
 
 > **Loading and arrival (2026-09-26, v28.103).** The initial HTML contains an
-> opaque gunmetal cover, the cream SLUICE wordmark and the drill/strata mark.
+> opaque cover and the cream SLUICE wordmark.
 > The default view shows one short status, a continuous brass progress bar and
 > a percentage. Detailed step counts, elapsed time, cache names and diagnostics
 > live inside the collapsed Details control. The percentage tracks actual
@@ -80,14 +80,13 @@ visible beyond the copper rim until it reaches the floor and drains away.
 > reuse. The art bench retains synchronous initialization without a cover.
 > Verify with `DUMP=/tmp/sluice-loading node tools/sluice-loading-smoke.mjs`.
 
-> **Loading presentation (2026-10-03).** A large, tightly set Segoe UI wordmark,
-> painted-stencil cream (`#d8d2c4`), etched brass (`#9c7a3e`), and a fine progress
-> line replace the smaller, widely tracked mono title and bright yellow bar.
-> The gunmetal field carries static engraved strata and a bore cross-section,
-> drawn inline before game code arrives. The wordmark, spacing and mining mark
-> establish the header. Desktop and landscape mobile use the same layout,
-> with reduced scale and spacing in short views. Text, real progress, reports,
-> retry behavior and reduced-motion handling retain the arrival contract above.
+> **Hollow Creek loading presentation (2026-12-27).** The cream and copper
+> station lettering sits in the sky above the rig, the mill and the creek.
+> Keep the title and the brass progress gauge clear of the skyline and
+> shoreline. Commit Mono carries the status, percentage and corner labels.
+> The illustration is optional. The inline sign, progress, report and retry
+> controls work before it loads. See [LOADING.md](LOADING.md) for framing,
+> reduced motion and offline packaging.
 
 > **Header restraint (owner instruction, 2026-10-03).** Loading and menu headers
 > use clear titles and open spacing. Do not add decorative hairlines with short

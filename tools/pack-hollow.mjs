@@ -80,6 +80,10 @@ const html = read('grand-motherload.html')
   .replace(/<meta (?:property="og:|name="twitter:)[^>]*>/g, '')
   .replace(/<div class="game-about"[\s\S]*?<\/nav>/, '')
   .replace(/<footer class="site-footer">[\s\S]*?<\/footer>/, '')
+  // Put the loading illustration in the first part of the page, ahead of
+  // the audio data blocks. Its preload link is stripped with the others.
+  .replace(/<img src="(assets\/sluice\/[\w-]+\.webp)"/g, (_, file) =>
+    '<img src="data:image/webp;base64,' + encode(file) + '"')
   .replace(/<link\b[^>]*>/g, tag => {
     if (tag.includes('href="data:,')) return tag;
     if (!tag.includes('rel="stylesheet"')) return '';

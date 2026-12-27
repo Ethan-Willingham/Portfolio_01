@@ -5,13 +5,18 @@ bar, a percentage and a collapsed Details control. Step lists, elapsed time,
 resource names and the full report stay inside Details. They do not repaint
 while Details is closed. Pause > Loading report keeps the report afterward.
 
-The cover uses dark gunmetal, the painted-stencil cream and etched-brass rim
-colors from UI_STYLE.md. A large Segoe UI wordmark sits above the mono status
-and a thin brass progress line. Static engraved strata and a bore cross-section
-give the screen its mining character. These are inline SVGs, so the first paint
-does not wait for artwork or game code. Desktop and landscape mobile share the
-composition; short views reduce the title and spacing. Details remains a native
-44px control, and its expanded report scrolls within the cover.
+The Hollow Creek cover shows the rig and the mill at dusk. The arched SLUICE
+lettering, brass gauge and live status are in the initial HTML. They work over
+a blue background even if the illustration fails. The hosted page preloads
+`assets/sluice/mill-at-dusk.webp`. The offline packer embeds the same file
+before the audio data. Keep the painting and its SVG highlights in the same
+1672 by 941 coordinate system. The fireflies, the slime's gaze and the water
+reflections follow the crop. Reduced motion shows the still painting and
+removes the progress transition and reveal fade.
+
+Desktop and landscape phones share the composition. The version sits at
+bottom left. Details is a 44px native control at bottom right. Its report
+scrolls independently. Escape closes it and returns focus to Details.
 
 The percentage measures preparation completed, not download bytes or remaining
 time. No timer advances it. A task settles when it completes, selects a working
@@ -38,7 +43,8 @@ settled and the scene is ready to reveal. Every new loading run starts fresh.
 
 The moon image never blocks scene preparation. If it is still unavailable when
 other assets settle, its procedural fallback counts as ready, and a late texture
-can replace it. Water and fire retain their bounded fallback deadlines. Ordinary
+can replace it. A required WebGPU startup timeout keeps the recovery screen
+visible. The smoke test shortens the deadline in its own test response. Ordinary
 boots skip the dormant GPU-jello diagnostic; developer boots and
 `?jellogpucheck=1` still run it. Live CPU slime physics is unchanged.
 
@@ -89,7 +95,7 @@ as reuse. The final readback still flushes the hidden canvas before release.
 
 Run `node --check js/sluice.js` and `node tools/sluice-loading-smoke.mjs` after the
 normal version bump and build. The smoke harness owns Chrome for Testing and
-checks delayed/failed scripts, font failures, CPU fallback, GPU timeouts, worker
+checks delayed/failed scripts, missing cover art, font failures, GPU timeouts, worker
 fallback, save restore, New Game, graphics changes, input lock, native report
 controls, truthful percentages, phone and landscape layouts, reduced motion,
 explicit GPU-jello diagnostics, and the art bench initialization contract.
