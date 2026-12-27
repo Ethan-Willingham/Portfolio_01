@@ -6,14 +6,15 @@ const noop = () => {};
 const game = vm.createContext({
   TILE:32, PLAYER_W:22, PLAYER_H:26, DECK_CENTER_COL:159, DECK_ROW:4, SKY_ROWS:4,
   atob, btoa, keys:{}, dpad:{}, window:{}, cam:{x:0,y:0}, viewW:1280, viewH:720, worldScale:1,
-  performance, combatReduceMotion:false, player:{fuel:29,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1},
+  performance, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, player:{fuel:29,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1},
   p3Jet:{}, siphon:{}, p4Fan:{}, p3UI:null, gamePaused:false, mobileLandscapeBlocked:false, canvas:{style:{}},
   cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
   surfaceSlimeGrabEnd:noop, siphonStop:noop, saveNow:noop, drillSfx:noop, sfxPlay:noop, showMsg:noop, p3Burst:noop
 });
 const read = file => readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8');
 vm.runInContext(read('100-render-terrain').match(/function tileHash01\([^]*?\n  \}/)[0],game);
-for (const name of ['082-lunar-world','083-lunar-flight','151-lunar-sky','154-lunar-orbit','185-lighting']) vm.runInContext(read(name),game);
+for (const name of ['082-lunar-world','083-lunar-flight','151-lunar-sky','153-lunar-rock','154-lunar-orbit','185-lighting',
+  '199-rocket-wash','200-rocket-plume']) vm.runInContext(read(name),game);
 
 const step = n => {
   for(let i=0;i<n;i++){
@@ -52,7 +53,13 @@ assert.equal(p.y,294,'an unbroken launch hold must not trigger another launch');
 game.keys={};
 step(2);
 game.keys={w:true};
-step(80);
+step(14);
+assert.ok(p.wash.grains.length>0 && p.wash.grains.every(g=>g.kind!=='dust' && !game.lunarWashSolid(g.x,g.y)));
+const speck=p.wash.grains.find(g=>g.vy<-10 && g.age<.04), vx=speck.vx, vy=speck.vy;
+step(1);
+assert.equal(speck.vx,vx,'no air drag on the Moon');
+assert.ok(Math.abs(speck.vy-vy-760/360)<1e-6,'one sixth gravity');
+step(65);
 assert.ok(p.vy < -100 && p.y<80);
 game.keys={ArrowDown:true};
 step(16);
@@ -131,7 +138,7 @@ for(const bad of [undefined,null,{}, {v:1,cuts:'!'.repeat(snapshot.cuts.length)}
 }
 // Interrupt a cut after travelling one full revolution. A reload at the
 // original meridian should find the exact same socket and remaining work.
-for (const file of ['128-drill-imprints','153-lunar-rock','154-lunar-scene','208-drill-motion','210-player'])
+for (const file of ['128-drill-imprints','154-lunar-scene','208-drill-motion','210-player'])
   vm.runInContext(read(file),game);
 vm.runInContext(read('020-state').match(/var drillAnim = \{[^]*?\n  \};/)[0],game);
 vm.runInContext(read('160-render-mountains').match(/function mtnEase\([^]*?\n  \}/)[0],game);

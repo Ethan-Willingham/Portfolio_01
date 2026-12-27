@@ -192,6 +192,7 @@
       ctx.fillRect(b.x,b.y,b.size,b.size);
     }
     ctx.globalAlpha=1;
+    if (p.wash && !PERF_DISABLE_ROCKET && rocketTune.enabled && rocketTune.wash_enabled) drawRocketWash(p.wash);
     if (p.thrustSpool>.035) {
       var coast=m.intro>0?lunarEase((m.intro-2.3)/.7):0;
       var room=m.intro>0?Math.max(1,m.entry.floor-p.y+1):29;

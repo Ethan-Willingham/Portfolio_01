@@ -208,6 +208,7 @@
     } else {
       var steps=Math.ceil(dt*100);
       for (var j=0;j<steps && !m.depart;j++) lunarDrive(dt/steps);
+      stepLunarWash(p,dt);
     }
     var f=1-Math.exp(-dt*10);
     m.camX+=(p.x+11+p.vx*.12-m.camX)*f;

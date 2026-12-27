@@ -14,6 +14,8 @@
     var main=cool?'#4bdcfe':'#ffb153',tip=cool?'#4788ff':'#ef5732';
     for (var sign=-1;sign<=1;sign+=2) {
       var len=length*(quiet?1:.95+.05*Math.sin(time*54+sign)+.035*Math.sin(time*97));
+      var hit=!reverse && p.wash && p.wash.jets[sign>0?1:0];
+      if (hit && hit.power) len=Math.min(len,hit.dist);
       ctx.save(); ctx.translate(sign*(reverse?8:6),0);
       ctx.rotate(-sign*(reverse? 0.18:.045));
       lunarGlow(0,3,14*k+2,main,(quiet? 0.2:.42)*k);

@@ -149,7 +149,7 @@
     var intensity = rocketIntensity, ignition = flightIgniteT, liveDrilling = drilling;
     var drillLevel = upgrades.drillLevel, boosterLevel = upgrades.boosterLevel;
     var angle = drillAnim.angle, extension = drillAnim.extension, spin = drillAnim.coneSpin, reach = drillAnim.reach;
-    var wake = rocketWake, wash = rocketWash, sparks = rocketSparks, rings = flightRings;
+    var wake = rocketWake, wash = rocketWash, jets = rocketWashJets, sparks = rocketSparks, rings = flightRings;
     var tilts = [0, 0, 0.18, -0.44, 0, 0.04];
     try {
       player = Object.assign({}, livePlayer);
@@ -158,7 +158,7 @@
       rocketFlameClearance = function () { return 1; };
       rocketJetVisible = function () { return player.thrusting; };
       groundYBelowPlayer = function () { return player.renderY + PLAYER_H + (player.onGround ? 0 : 24); };
-      rocketWake = []; rocketWash = []; rocketSparks = []; flightRings = [];
+      rocketWake = []; rocketWash = []; rocketWashJets = [newWashJet(), newWashJet()]; rocketSparks = []; flightRings = [];
       shaderWarmWorld(ws, ox, oy);
       for (var level = 1; level <= 6; level++) {
         upgrades.drillLevel = level;
@@ -187,7 +187,7 @@
           drillAnim.coneSpin = pose * 0.7;
           drillAnim.reach = pose === 4 ? 18 : 7.6;
           if (player.thrusting) shaderWarmParticles(x + PLAYER_W * 0.5, y + PLAYER_H);
-          else rocketWake.length = rocketWash.length = rocketSparks.length = flightRings.length = 0;
+          else { resetWashJets(); rocketWake.length = rocketWash.length = rocketSparks.length = flightRings.length = 0; }
           drawRocketPlume();
           drawPlayer();
         }
@@ -198,7 +198,7 @@
       rocketIntensity = intensity; flightIgniteT = ignition; drilling = liveDrilling;
       upgrades.drillLevel = drillLevel; upgrades.boosterLevel = boosterLevel;
       drillAnim.angle = angle; drillAnim.extension = extension; drillAnim.coneSpin = spin; drillAnim.reach = reach;
-      rocketWake = wake; rocketWash = wash; rocketSparks = sparks; flightRings = rings;
+      rocketWake = wake; rocketWash = wash; rocketWashJets = jets; rocketSparks = sparks; flightRings = rings;
     }
   }
 
@@ -207,11 +207,14 @@
     for (var k = 0; k < 3; k++) {
       rocketWake.push({ x: x - 6 + k * 6, y: y + 8 + k * 4, vx: 0, vy: 0,
         age: 0.2 + k * 0.5, life: 1.7, size: 2 + k * 4, phase: k });
-      rocketWash.push({ x: x - 10 + k * 10, y: y + 10, vx: 0, vy: 0,
-        age: 0.1 + k * 0.25, life: 0.95, size: 3 + k * 5, phase: k });
+      rocketWash.push({ x: x - 10 + k * 10, y: y + 10, vx: 180, vy: -20,
+        age: 0.08 + k * 0.05, life: 0.55, size: [2.6, 0.7, 1.2][k], phase: k,
+        kind: ['dust', 'grit', 'chip'][k], side: 1, power: 1, shade: 0, bounces: 0,
+        base: washTimber.mid, edge: washTimber.warm, dark: washTimber.bot });
       rocketSparks.push({ x: x + k * 2, y: y + 6 + k * 3, vx: 0, vy: 0,
         age: 0.04 * k, life: 0.35, size: 1 + k * 0.6 });
     }
+    Object.assign(rocketWashJets[0], { x:x, y:y + 19, nx:0, ny:-1, power:0.8, age:0.07, dist:19 });
     rocketWash.push({ x: x + 14, y: y + 2, vx: 0, vy: 0, age: 0.04, life: 0.26,
       size: 1.9, landing: true, phase: 0 });
     flightRings.push({ x: x, y: y + 6, vx: 0, vy: 0, r0: 1.8, r1: 7.5, age: 0.06,

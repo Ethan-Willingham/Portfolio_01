@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.6.1';
+  var GAME_VERSION = 'v29.6.2';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -6223,7 +6223,7 @@
     var intensity = rocketIntensity, ignition = flightIgniteT, liveDrilling = drilling;
     var drillLevel = upgrades.drillLevel, boosterLevel = upgrades.boosterLevel;
     var angle = drillAnim.angle, extension = drillAnim.extension, spin = drillAnim.coneSpin, reach = drillAnim.reach;
-    var wake = rocketWake, wash = rocketWash, sparks = rocketSparks, rings = flightRings;
+    var wake = rocketWake, wash = rocketWash, jets = rocketWashJets, sparks = rocketSparks, rings = flightRings;
     var tilts = [0, 0, 0.18, -0.44, 0, 0.04];
     try {
       player = Object.assign({}, livePlayer);
@@ -6232,7 +6232,7 @@
       rocketFlameClearance = function () { return 1; };
       rocketJetVisible = function () { return player.thrusting; };
       groundYBelowPlayer = function () { return player.renderY + PLAYER_H + (player.onGround ? 0 : 24); };
-      rocketWake = []; rocketWash = []; rocketSparks = []; flightRings = [];
+      rocketWake = []; rocketWash = []; rocketWashJets = [newWashJet(), newWashJet()]; rocketSparks = []; flightRings = [];
       shaderWarmWorld(ws, ox, oy);
       for (var level = 1; level <= 6; level++) {
         upgrades.drillLevel = level;
@@ -6261,7 +6261,7 @@
           drillAnim.coneSpin = pose * 0.7;
           drillAnim.reach = pose === 4 ? 18 : 7.6;
           if (player.thrusting) shaderWarmParticles(x + PLAYER_W * 0.5, y + PLAYER_H);
-          else rocketWake.length = rocketWash.length = rocketSparks.length = flightRings.length = 0;
+          else { resetWashJets(); rocketWake.length = rocketWash.length = rocketSparks.length = flightRings.length = 0; }
           drawRocketPlume();
           drawPlayer();
         }
@@ -6272,7 +6272,7 @@
       rocketIntensity = intensity; flightIgniteT = ignition; drilling = liveDrilling;
       upgrades.drillLevel = drillLevel; upgrades.boosterLevel = boosterLevel;
       drillAnim.angle = angle; drillAnim.extension = extension; drillAnim.coneSpin = spin; drillAnim.reach = reach;
-      rocketWake = wake; rocketWash = wash; rocketSparks = sparks; flightRings = rings;
+      rocketWake = wake; rocketWash = wash; rocketWashJets = jets; rocketSparks = sparks; flightRings = rings;
     }
   }
 
@@ -6281,11 +6281,14 @@
     for (var k = 0; k < 3; k++) {
       rocketWake.push({ x: x - 6 + k * 6, y: y + 8 + k * 4, vx: 0, vy: 0,
         age: 0.2 + k * 0.5, life: 1.7, size: 2 + k * 4, phase: k });
-      rocketWash.push({ x: x - 10 + k * 10, y: y + 10, vx: 0, vy: 0,
-        age: 0.1 + k * 0.25, life: 0.95, size: 3 + k * 5, phase: k });
+      rocketWash.push({ x: x - 10 + k * 10, y: y + 10, vx: 180, vy: -20,
+        age: 0.08 + k * 0.05, life: 0.55, size: [2.6, 0.7, 1.2][k], phase: k,
+        kind: ['dust', 'grit', 'chip'][k], side: 1, power: 1, shade: 0, bounces: 0,
+        base: washTimber.mid, edge: washTimber.warm, dark: washTimber.bot });
       rocketSparks.push({ x: x + k * 2, y: y + 6 + k * 3, vx: 0, vy: 0,
         age: 0.04 * k, life: 0.35, size: 1 + k * 0.6 });
     }
+    Object.assign(rocketWashJets[0], { x:x, y:y + 19, nx:0, ny:-1, power:0.8, age:0.07, dist:19 });
     rocketWash.push({ x: x + 14, y: y + 2, vx: 0, vy: 0, age: 0.04, life: 0.26,
       size: 1.9, landing: true, phase: 0 });
     flightRings.push({ x: x, y: y + 6, vx: 0, vy: 0, r0: 1.8, r1: 7.5, age: 0.06,
@@ -27347,6 +27350,7 @@
     } else {
       var steps=Math.ceil(dt*100);
       for (var j=0;j<steps && !m.depart;j++) lunarDrive(dt/steps);
+      stepLunarWash(p,dt);
     }
     var f=1-Math.exp(-dt*10);
     m.camX+=(p.x+11+p.vx*.12-m.camX)*f;
@@ -45844,6 +45848,8 @@
     var main=cool?'#4bdcfe':'#ffb153',tip=cool?'#4788ff':'#ef5732';
     for (var sign=-1;sign<=1;sign+=2) {
       var len=length*(quiet?1:.95+.05*Math.sin(time*54+sign)+.035*Math.sin(time*97));
+      var hit=!reverse && p.wash && p.wash.jets[sign>0?1:0];
+      if (hit && hit.power) len=Math.min(len,hit.dist);
       ctx.save(); ctx.translate(sign*(reverse?8:6),0);
       ctx.rotate(-sign*(reverse? 0.18:.045));
       lunarGlow(0,3,14*k+2,main,(quiet? 0.2:.42)*k);
@@ -46195,6 +46201,7 @@
       ctx.fillRect(b.x,b.y,b.size,b.size);
     }
     ctx.globalAlpha=1;
+    if (p.wash && !PERF_DISABLE_ROCKET && rocketTune.enabled && rocketTune.wash_enabled) drawRocketWash(p.wash);
     if (p.thrustSpool>.035) {
       var coast=m.intro>0?lunarEase((m.intro-2.3)/.7):0;
       var room=m.intro>0?Math.max(1,m.entry.floor-p.y+1):29;
@@ -63598,6 +63605,394 @@
     rigExhaustState = { owned: owned, equipped: equipped, settings: settings };
     if (typeof rigExhaustApply === 'function') rigExhaustApply();
   }
+  // Each nozzle has its own footprint. Only the moving air is attached
+  // to the rig. Loose material keeps its world position after a flyby.
+  function newWashJet() {
+    return { power:0, carry:0, age:0, x:0, y:0, nx:0, ny:0 };
+  }
+  var rocketWashJets = [newWashJet(), newWashJet()];
+  function resetWashJets() {
+    for (var i = 0; i < rocketWashJets.length; i++) {
+      var j = rocketWashJets[i];
+      j.power = j.carry = j.age = 0;
+    }
+  }
+
+  // Step along exact tile boundaries. A sampled distance can sit several
+  // pixels inside the ground and lose an entire frame's worth of grit.
+  function traceWashFace(j, x, y, dx, dy, reach, cellAt) {
+    var col = Math.floor(x / TILE), row = Math.floor(y / TILE);
+    var sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+    var stepX = dx ? TILE / Math.abs(dx) : Infinity;
+    var stepY = dy ? TILE / Math.abs(dy) : Infinity;
+    var tx = dx ? ((col + (dx > 0 ? 1 : 0)) * TILE - x) / dx : Infinity;
+    var ty = dy ? ((row + (dy > 0 ? 1 : 0)) * TILE - y) / dy : Infinity;
+    var nx = 0, ny = -1, d = 0, tile = cellAt(row, col);
+    if (tile) {
+      // Suspension and banking can tuck one nozzle just inside a lip.
+      if (dy < 0.5 || y - row * TILE > 3 || cellAt(row - 1, col)) return false;
+      y = row * TILE;
+    }
+    while (!tile) {
+      d = Math.min(tx, ty);
+      if (!(d < reach)) return false;
+      if (tx < ty) { col += sx; tx += stepX; nx = -sx; ny = 0; }
+      else { row += sy; ty += stepY; nx = 0; ny = -sy; }
+      tile = cellAt(row, col);
+    }
+    j.x = x + dx * d; j.y = y + dy * d; j.nx = nx; j.ny = ny;
+    j.dist = d; j.row = row; j.col = col; j.type = tile.type || tile;
+    return true;
+  }
+
+  // Snow and liquid already move under thrust. Use their contact grids
+  // and let the physical material take the jet in place of dry dust.
+  function washContact(j, nozzle, dir, reach) {
+    if (!traceWashFace(j, nozzle.x, nozzle.y, dir.x, dir.y, reach, tileAt)) return false;
+    var mapped = worldRainEnabled && !PERF_DISABLE_WEATHER && weatherTune.enabled;
+    for (var s = 0; s < j.dist; s += 3) {
+      var px = nozzle.x + dir.x * s, py = nozzle.y + dir.y * s;
+      if (rocketInJello(px, py) || rocketInSkySlime(px, py)) return false;
+      if (mapped && rainContactCount(rainCell(px, py)) >= 4) return false;
+    }
+    var ax = j.x + j.nx * 1.2, ay = j.y + j.ny * 1.2;
+    if (rocketInJello(ax, ay) || rocketInSkySlime(ax, ay)) return false;
+    if (worldSnowEnabled && snowBedContact(ax, ay)) return false;
+    if (mapped ? rainContactCount(rainCell(ax, ay)) >= 4 :
+        liquidCount && liquidSampleCircle(ax, ay, 6).wet > 0.18) return false;
+    return true;
+  }
+
+  // Fines share a few neutral dust tones. The denser flakes take their
+  // actual colour from the timber, packed earth, rock or mineral face.
+  var washTimber = { mid:'#79432c', bot:'#402319', top:'#ce894b', warm:'#ffdb8d' };
+  var washPaving = { mid:'#756d64', bot:'#3e3736', top:'#b1a593', hi:'#e1d7bd' };
+  function washMaterial(j) {
+    var kind = j.type;
+    if (kind === 'dirt' && j.row === DECK_ROW && j.col === sluiceShaftCol()) return washTimber;
+    if (kind === 'dirt' || kind === 'stone') return materialPalette(kind, cacheLayerName(getLayerAt(j.row, j.col), kind));
+    if (!kind || kind === 'foundation' || !ORES[kind]) return washPaving;
+    return TILE_MATERIALS[kind] ? materialPalette(kind, 'default') : ORES[kind];
+  }
+
+  // Keep cosmetic randomness out of weather and world generation.
+  var washSeed = 21873;
+  function washRand() {
+    washSeed = (Math.imul(washSeed, 1664525) + 1013904223) >>> 0;
+    return washSeed / 4294967296;
+  }
+
+  function throwWash(j, outside, dir, delay) {
+    var T = rocketTune, pal = j.material;
+    var roll = washRand(), dust = roll < 0.35, chip = roll > (pal === washPaving ? 0.965 : 0.92);
+    var size = Math.max(0, T.wash_size) * (0.68 + 0.64 * washRand());
+    var power = Math.sqrt(j.power);
+    var crest = dust && roll < 0.18;
+    // The two inner streams meet and escape mostly outboard. Banking
+    // tips the split downwind. A wall strike runs mainly down the face.
+    var tangent = -dir.x * j.ny + dir.y * j.nx;
+    var bias = outside * 0.30 * Math.abs(j.ny) + tangent * 0.88;
+    var side = washRand() < 0.5 + Math.max(-0.47, Math.min(0.47, bias)) ? 1 : -1;
+    var speed = T.wash_speed * power * (1 + (2 * washRand() - 1) * T.wash_speed_jitter);
+    speed *= (dust ? (crest ? 1.62 : 1.18) : chip ? 1.06 : 1.68) * (1 + side * tangent * 0.53);
+    var high = washRand();
+    var lift = T.wash_lift * power * (dust ? (crest ? 0.54 + high * 0.88 : 0.12 + high * 0.28) :
+      chip ? 1.25 + high * 2.76 : 0.73 + high * high * 3.62);
+    var scatter = side * washRand() * (2 + j.dist * 0.045);
+    var offset = chip ? 1.15 : 0.68;
+    var x = j.x + j.nx * offset - j.ny * scatter, y = j.y + j.ny * offset + j.nx * scatter;
+    if (rocketInSolid(x, y) || rocketInJello(x, y) || rocketInSkySlime(x, y)) return;
+    var life = T.wash_life * (0.83 + washRand() * 0.48) * (dust ? (crest ? 1.99 : 1.21) : chip ? 1.21 : 0.94);
+    var hot = pal.warm || pal.hi || pal.highlight || pal.color;
+    rocketWash.push({
+      kind:dust ? 'dust' : chip ? 'chip' : 'grit',
+      x:x, y:y, vx:j.nx * lift - j.ny * speed * side, vy:j.ny * lift + j.nx * speed * side,
+      age:-delay, life:life, power:power, phase:washRand() * 6.28,
+      size:size * (dust ? 1.32 : chip ? 0.53 : 0.32), side:side, crest:crest,
+      shade:j.shade, edge:hot, base:pal.mid || pal.base || pal.color,
+      dark:pal.bot || pal.shadow || '#423a34', bounces:0
+    });
+  }
+
+  function feedRocketWash(nozzles, dir, dt) {
+    var T = rocketTune, distance = Math.min(400, T.wash_distance);
+    if (!T.wash_enabled || !rocketJetVisible() || !(distance > 0 && T.wash_rate > 0 && dt > 0)) {
+      resetWashJets(); return;
+    }
+    var force = Math.min(1.8, Math.max(0, rocketTuneNum(player.jetForce, 0) / 880));
+    var quiet = combatReduceMotion;
+    var slots = Math.max(0, 232 - rocketWash.length);
+    for (var i = 0; i < 2; i++) {
+      var j = rocketWashJets[i];
+      if (!washContact(j, nozzles[i], dir, distance)) {
+        j.power = j.carry = j.age = 0; continue;
+      }
+      j.age += dt;
+      var near = 1 - j.dist / distance;
+      // A short impulse peels the first layer loose. The sustained
+      // wash follows the actual climb or braking force and the standoff.
+      var blast = Math.max(0, 1 - j.age / 0.115);
+      j.power = rocketIntensity * near * near * (0.63 + force * 0.49 + blast * 0.62);
+      j.material = washMaterial(j);
+      j.shade = j.material === washPaving ? 1 : j.type === 'dirt' && j.material !== TILE_MATERIALS.dirt.permafrost ? 0 : 2;
+      var yieldRate = j.material === washPaving ? 0.72 : j.type === 'dirt' ? 1 : 0.88;
+      j.carry += Math.min(3000, T.wash_rate) * 0.405 * yieldRate * j.power * (quiet ? 0.38 : 1) * dt;
+      var count = Math.floor(j.carry);
+      j.carry -= count;
+      // Stagger births within the tick so a slow frame doesn't launch
+      // a row of identical arcs. Leave headroom for independent landings.
+      // Share the last few slots between both nozzles at high rates.
+      count = Math.min(count, i ? 232 - rocketWash.length : Math.ceil(slots / 2));
+      for (var n = 0; n < count; n++) {
+        throwWash(j, i ? 1 : -1, dir, (n + washRand()) * dt / count);
+      }
+    }
+  }
+
+  function advanceWashGrain(p, dt, drag, moon) {
+    var dust = p.kind === 'dust';
+    if (dust) {
+      // A low sheet rolls up as its leading edge slows. Near the surface
+      // the same advected gusts that carry leaves and snow shear the cloud.
+      p4AirAt(p.x, p.y);
+      var turn = p.age / p.life, eddy = Math.sin(turn * 5.8 + p.phase);
+      var windX = p4AirX, windY = p4AirY;
+      if (p4Fan.power) {
+        var fan = 330 * p4FanForce(p.x, p.y);
+        windX += p4Fan.dx * fan; windY += p4Fan.dy * fan;
+      }
+      var follow = 1 - Math.exp(-drag * dt * (1.44 + 1.48 * turn));
+      p.vx += (windX + 18 * eddy - p.vx) * follow;
+      p.vy += (windY - (p.crest ? 1.1 + 0.62 * eddy : 0.42 + 0.38 * eddy) * rocketTune.wash_lift * p.power * Math.sin(turn * 4.3) - p.vy) * follow;
+    } else if (moon) {
+      p.vy += (760 / 6) * dt;
+    } else {
+      p.vy += 760 * dt;
+      p.vx *= Math.exp(-drag * dt * (p.kind === 'chip' ? 0.42 : 0.82));
+    }
+    // Split long strides so even the fastest tuned preset stops at a
+    // one-tile lip. Dust folds up a shaft wall, grit skips and settles.
+    var solid = moon ? lunarWashSolid : rocketInSolid;
+    var steps = Math.max(1, Math.ceil((Math.abs(p.vx) + Math.abs(p.vy)) * dt / 7));
+    var h = dt / steps;
+    for (var k = 0; k < steps; k++) {
+      var x = p.x + p.vx * h;
+      if (!solid(x, p.y)) p.x = x;
+      else {
+        // Resolve at the face instead of bouncing from the last
+        // sample, which can still be several pixels away at low FPS.
+        var wall = p.vx > 0 ? Math.floor(x / TILE) * TILE : (Math.floor(x / TILE) + 1) * TILE;
+        p.x = wall - Math.sign(p.vx) * 0.3;
+        if (dust) p.vy -= Math.abs(p.vx) * 0.43;
+        p.vx *= dust ? -0.09 : -0.32;
+      }
+      var y = p.y + p.vy * h;
+      if (!solid(p.x, y)) p.y = y;
+      else if (dust) p.vy *= -0.16;
+      else {
+        if (++p.bounces > 2 || Math.abs(p.vy) < 16) return false;
+        var floor = p.vy > 0 ? Math.floor(y / TILE) * TILE : (Math.floor(y / TILE) + 1) * TILE;
+        p.y = floor - Math.sign(p.vy) * 0.4;
+        p.vy *= -0.34; p.vx *= 0.64;
+      }
+    }
+    return !solid(p.x, p.y) && (moon || (!rocketInJello(p.x, p.y) && !rocketInSkySlime(p.x, p.y)));
+  }
+
+  function stepRocketWash(dt, grains, moon) {
+    var drag = rocketTuneNum(rocketTune && rocketTune.wash_drag, 1.9);
+    var write = 0;
+    for (var k = 0; k < grains.length; k++) {
+      var p = grains[k];
+      p.age += dt;
+      if (p.age >= p.life) continue;
+      if (p.landing) {
+        p.vx *= Math.exp(-drag * dt); p.vy *= Math.exp(-drag * dt * 0.5);
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        if (rocketInSolid(p.x, p.y)) continue;
+      } else if (!advanceWashGrain(p, Math.min(dt, p.age), drag, moon)) continue;
+      grains[write++] = p;
+    }
+    grains.length = write;
+  }
+
+  // During free lunar flight there is no atmosphere to sustain a curl.
+  // Use the Moon's own wrapped rock map, canted nozzles and gravity.
+  // The scripted approach already has its own timed touchdown spray.
+  function lunarWashTile(r, c) { return lunarAt(c, r); }
+  function lunarWashSolid(x, y) { return lunarAt(Math.floor(x / TILE), Math.floor(y / TILE)); }
+
+  function stepLunarWash(p, dt) {
+    var T = rocketTune;
+    var firing = p.thrusting && p.thrustSpool > 0.035 && !PERF_DISABLE_ROCKET &&
+      T.enabled && T.wash_enabled && T.wash_rate > 0 && T.wash_distance > 0;
+    if (!firing && !p.wash) return;
+    var wash = p.wash || (p.wash = { jets:[newWashJet(), newWashJet()], grains:[] });
+    var angle = p.bodyTiltRender, cs = Math.cos(angle), sn = Math.sin(angle);
+    var reach = Math.min(110, T.wash_distance);
+    for (var i = 0; i < 2; i++) {
+      var j = wash.jets[i], side = i ? 1 : -1;
+      var x = p.renderX + 11 + cs * side * 6 - sn * 10;
+      var y = p.renderY + 14.56 + sn * side * 6 + cs * 10;
+      var a = angle - side * 0.045;
+      if (!firing || !traceWashFace(j, x, y, -Math.sin(a), Math.cos(a), reach, lunarWashTile)) {
+        j.power = j.age = j.carry = 0; continue;
+      }
+      j.age += dt;
+      j.power = p.thrustSpool * Math.pow(1 - j.dist / reach, 2);
+      var tones = lunarTones[j.type];
+      j.carry += Math.min(3000, T.wash_rate) * j.power * (combatReduceMotion ? 0.075 : 0.3) * dt;
+      var count = Math.floor(j.carry);
+      j.carry -= count;
+      for (var n = 0; n < count && wash.grains.length < 150; n++) {
+        var chip = washRand() < 0.09, power = Math.sqrt(j.power);
+        var run = (j.nx || side) * (0.52 + washRand() * 0.66) * T.wash_speed * power * (chip ? 0.53 : 1);
+        var lift = (0.3 + washRand() * (chip ? 1.64 : 1.02)) * T.wash_lift * power * 1.46;
+        wash.grains.push({
+          kind:chip ? 'chip' : 'grit', side:side, x:j.x + j.nx, y:j.y + j.ny,
+          vx:j.nx * lift - j.ny * run, vy:j.ny * lift + j.nx * run,
+          age:-(n + washRand()) * dt / count, life:T.wash_life * (1.54 + washRand()),
+          phase:washRand() * 6.28, size:T.wash_size * (chip ? 0.54 : 0.28),
+          base:tones[4], edge:tones[6], dark:tones[1], bounces:0, power:power
+        });
+      }
+    }
+    stepRocketWash(dt, wash.grains, true);
+    if (!firing && !wash.grains.length) p.wash = null;
+  }
+
+  // Bake four ragged, backlit curls once under the loading cover. Air
+  // stretches the skirt flat at birth; the crown opens as it slows.
+  var washAtlas = null;
+  function buildWashAtlas() {
+    var cv = document.createElement('canvas');
+    cv.width = 80 * 4; cv.height = 56 * 3;
+    var g = cv.getContext('2d'), pixels = g.createImageData(cv.width, cv.height);
+    var data = pixels.data;
+    var shadow = [[89,54,34], [87,72,64], [63,65,73]];
+    var light = [[255,214,152], [242,215,177], [218,222,219]];
+    for (var i = 0; i < 4; i++) {
+      var salt = 650 + i * 64;
+      for (var py = 0; py < 56; py++) for (var px = 0; px < 80; px++) {
+        var x = (px - 40) / 39, y = (py - 28) / 27;
+        var a = _voidNoise2D(x * 2.7, y * 2.6, salt), b = _voidNoise2D(x * 4, y * 3, salt + 1);
+        var u = x - 0.24 + 0.15 * a, v = y + 0.16 * b;
+        var curl = 3.6 * Math.exp(-3 * (u * u + v * v));
+        var xx = u * Math.cos(curl) - v * Math.sin(curl), yy = u * Math.sin(curl) + v * Math.cos(curl);
+        var billow = _voidNoise2D(xx * 4, yy * 3, salt + 2);
+        var fray = _voidNoise2D(xx * 11, yy * 9, salt + 3) + 0.54 * _voidNoise2D(x * 26, y * 21, salt + 4);
+        var skirt = y - 0.24 + x * 0.29 + 0.12 * a;
+        var density = Math.max(1 - u * u * 2.3 - v * v * 1.95, 0.72 - x * x - 6 * skirt * skirt);
+        density = Math.max(0, density + 0.35 * billow + 0.23 * fray);
+        var alpha = Math.min(1, density * 1.18) * Math.max(0, Math.min(1, (1 - Math.max(Math.abs(x),Math.abs(y))) * 5));
+        var lit = Math.max(0, Math.min(1, 0.66 - y * 0.45 + 0.19 * billow + 0.18 * fray));
+        for (var k = 0; k < 3; k++) {
+          var at = 4 * ((py + k * 56) * cv.width + i * 80 + px);
+          for (var c = 0; c < 3; c++) data[at + c] = shadow[k][c] + (light[k][c] - shadow[k][c]) * lit;
+          data[at + 3] = alpha * 255;
+        }
+      }
+    }
+    g.putImageData(pixels, 0, 0);
+    return cv;
+  }
+
+  function washContactLight(j, cool, quiet) {
+    var T = rocketTune;
+    if (!j.power || !T.wash_impact_enabled || !T.wash_impact_size) return;
+    var close = Math.max(0, 1 - j.dist / (T.core_length * 1.6 + 1));
+    if (!close) return;
+    var pulse = quiet ? 0.41 : 0.78 + 0.06 * Math.sin(j.age * T.wash_impact_pulse_freq * 6.28);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = Math.min(1, T.wash_impact_alpha * close * j.power * pulse);
+    ctx.transform(-j.ny, j.nx, -j.nx, -j.ny, j.x, j.y);
+    ctx.scale(T.wash_impact_size * 0.83, 3.8 + close * 5.7);
+    var glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    glow.addColorStop(0, cool ? '#b5f6ffc9' : '#fff1b6d6');
+    glow.addColorStop(0.22, cool ? '#68c2ff86' : rocketRgba(T.wash_impact_r, T.wash_impact_g, T.wash_impact_b, 0.53));
+    glow.addColorStop(0.56, cool ? '#3e9cff31' : '#ff661738');
+    glow.addColorStop(1, cool ? '#3366ff00' : '#fd591000');
+    ctx.fillStyle = glow;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.scale(0.78, 0.21);
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
+
+  function drawRocketWash(moonWash) {
+    var grains = moonWash ? moonWash.grains : rocketWash;
+    var jets = moonWash ? moonWash.jets : rocketWashJets;
+    var T = rocketTune, cool = !!moonWash || upgrades.boosterLevel >= 4;
+    var quiet = combatReduceMotion || (window.SluiceOptions && window.SluiceOptions.lowFlash);
+    var warm = cool ? '#d4f7ff' : '#fff2bd', width = Math.max(0.4, 0.95 / (dpr * worldScale));
+    var strength = Math.max(0, T.wash_alpha / 0.29);
+    if (!washAtlas) washAtlas = buildWashAtlas();
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    washContactLight(jets[0], cool, quiet);
+    washContactLight(jets[1], cool, quiet);
+    // Reuse the liquid renderer's cutout, including the irregular walls
+    // of a dug shaft. Only the reflected light falls on the solid face.
+    if (!moonWash) liquidCanvasClipTerrain();
+    ctx.imageSmoothingEnabled = true;
+    for (var i = 0; !moonWash && i < grains.length; i++) {
+      var p = grains[i], t = p.age / p.life;
+      if (p.landing) {
+        var r = p.size + 3 * p.age;
+        ctx.fillStyle = rocketRgba(T.wash_r, T.wash_g, T.wash_b, 0.18 * (1 - t) * (1 - t));
+        ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.48, 0, 0, 6.2832); ctx.fill();
+      } else if (p.kind === 'dust') {
+        var fade = Math.min(1, p.age * 35) * (1 - t) * (1 - t);
+        var radius = p.size + 1.52 * T.wash_growth * p.age;
+        var rx = radius * (2.65 + 0.61 * Math.sin(p.phase) + Math.min(1, Math.abs(p.vx) / 200));
+        var ry = radius * ((p.crest ? 1.07 : 0.54) + 1.65 * Math.min(1, t * 3));
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, T.wash_alpha * p.power * fade * (p.crest ? 1.47 : 1.15));
+        ctx.translate(p.x, p.y);
+        ctx.scale(p.side, 1);
+        ctx.rotate(-T.wash_rot_speed * p.age * (0.28 + 0.37 * Math.sin(p.phase)));
+        ctx.drawImage(washAtlas, (Math.floor(p.phase * 2) % 4) * 80, p.shade * 56, 80, 56, -rx, -ry, 2 * rx, 2 * ry);
+        ctx.restore();
+      }
+    }
+    // Small fast grains draw short tapered tails. Larger flakes turn over
+    // and show a light facet, then lose their heat before the first hop.
+    for (var k = 0; k < grains.length; k++) {
+      var q = grains[k];
+      if (q.kind !== 'grit' && q.kind !== 'chip') continue;
+      var opacity = Math.min(1, (q.life - q.age) * 10, q.power * 1.3) * strength;
+      var hot = !quiet && !q.bounces && q.age < 0.054 + q.phase * 0.011;
+      var w = Math.max(width, q.size);
+      if (q.kind === 'grit') {
+        var trail = !quiet && T.wash_streak_enabled && !q.bounces && Math.abs(q.vx) + Math.abs(q.vy) > 86;
+        ctx.fillStyle = hot ? warm : q.phase < 1.8 ? q.base : q.edge;
+        if (trail) {
+          var lag = Math.min(q.age, 0.41 * T.wash_streak_length, 8 / (1 + Math.abs(q.vx) + Math.abs(q.vy)));
+          ctx.globalAlpha = Math.min(1, T.wash_streak_alpha * opacity);
+          ctx.beginPath();
+          ctx.moveTo(q.x - q.vx * lag, q.y - q.vy * lag);
+          ctx.lineTo(q.x, q.y - w * 0.54); ctx.lineTo(q.x, q.y + w * 0.54); ctx.fill();
+        }
+        ctx.globalAlpha = Math.min(1, opacity * 0.9);
+        ctx.fillRect(q.x - w * 0.5, q.y - w * 0.55, w * 1.25, w);
+      } else {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, opacity);
+        ctx.translate(q.x, q.y);
+        ctx.rotate(q.phase + q.side * q.age * (9 + q.phase * 3));
+        ctx.scale(w, w);
+        ctx.fillStyle = q.dark;
+        ctx.beginPath(); ctx.moveTo(-1, 0.1); ctx.lineTo(-0.63, -0.73); ctx.lineTo(0.74, -0.52);
+        ctx.lineTo(1, 0.17); ctx.lineTo(0.18, 0.74); ctx.lineTo(-0.64, 0.52); ctx.fill();
+        ctx.fillStyle = hot ? warm : q.edge;
+        ctx.beginPath(); ctx.moveTo(-0.63, -0.73); ctx.lineTo(0.74, -0.52);
+        ctx.lineTo(0.25, 0.04); ctx.lineTo(-1, 0.1); ctx.fill();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
   // ====== ROCKET PLUME ======
   // Independent from the diesel exhaust fluid sim. Procedural flame core,
   // additive sparks, normal-blend smoke wake, and a ground-impact wash that
@@ -63680,7 +64075,6 @@
   var rocketWake = [];
   var rocketWakeCarry = 0;
   var rocketWash = [];
-  var rocketWashCarry = 0;
 
   // ----- Flight FX state (ignition pressure curls, landing dust) -----
   // Consumes the player.fx event counters from the flight integrator (080); the
@@ -63761,7 +64155,7 @@
     rocketWash.length = 0;
     rocketSparkCarry = 0;
     rocketWakeCarry = 0;
-    rocketWashCarry = 0;
+    resetWashJets();
     rocketIntensity = 0;
     rocketSmokeNoise.fill(0);
     flightRings.length = 0;
@@ -63812,29 +64206,6 @@
     var capW = Math.max(8, rocketTuneNum(T.wake_max, 280) | 0);
     while (rocketWake.length > capW) rocketWake.shift();
   }
-
-  function spawnRocketWash(x, y, side, impact) {
-    var T = rocketTune;
-    var sp = rocketTuneNum(T.wash_speed, 380) * (0.55 + Math.random() * 0.55) * impact;
-    // Bias wash speed by rocket pointing direction so a banked rocket fans
-    // exhaust along the bank, not symmetrically around the rig.
-    var edWash = rocketExhaustDir();
-    var dirBiasW = Math.max(-1, Math.min(1, edWash.x));
-    var sideMulW = 1 + side * dirBiasW * 0.95;
-    if (sideMulW < 0.05) sideMulW = 0.05;
-    rocketWash.push({
-      x: x + (Math.random() - 0.5) * 6,
-      y: y - 0.5 + (Math.random() - 0.5) * 1.0,
-      vx: side * sp * sideMulW,
-      vy: -10 - Math.random() * 22,
-      age: 0,
-      life: rocketTuneNum(T.wash_life, 0.95) * (0.65 + Math.random() * 0.55),
-      size: rocketTuneNum(T.wash_size, 5.0) * (0.65 + Math.random() * 0.55),
-      phase: Math.random() * Math.PI * 2,
-    });
-    while (rocketWash.length > 240) rocketWash.shift();
-  }
-
 
   // Compact pressure-puff pool. Keep the existing event interface for callers.
   // The birth angle stays fixed as the puff drifts away from the moving rig.
@@ -64037,34 +64408,11 @@
         }
       }
 
-      if (T.wash_enabled) {
-        var washDist = rocketTuneNum(T.wash_distance, 220);
-        var centerNozzle = playerLocalToWorld(PLAYER_W / 2, PLAYER_H - 1);
-        var impactDist = rocketFindImpactAlong(centerNozzle.x, centerNozzle.y, exhaustDir2.x, exhaustDir2.y, washDist);
-        if (impactDist !== null) {
-          var impactX = centerNozzle.x + exhaustDir2.x * Math.max(0, impactDist - 1);
-          var impactY = centerNozzle.y + exhaustDir2.y * Math.max(0, impactDist - 1);
-          var impact = Math.max(0, 1 - impactDist / washDist);
-          impact = impact * impact;
-          var washPerpX = -exhaustDir2.y;
-          var washPerpY = exhaustDir2.x;
-          var washRate = rocketTuneNum(T.wash_rate, 220) * rocketIntensity * impact;
-          rocketWashCarry += washRate * dt;
-          var nWa = Math.min(84, Math.floor(rocketWashCarry));
-          rocketWashCarry -= nWa;
-          for (var wa = 0; wa < nWa; wa++) {
-            var sd = wa % 2 ? 1 : -1;
-            var spread = sd * (3 + Math.random() * 4);
-            spawnRocketWash(impactX + washPerpX * spread, impactY + washPerpY * spread, sd, impact);
-          }
-        } else {
-          rocketWashCarry = 0;
-        }
-      }
+      feedRocketWash(nozzles, exhaustDir2, dt);
     } else {
       rocketSparkCarry = 0;
       rocketWakeCarry = 0;
-      rocketWashCarry = 0;
+      resetWashJets();
     }
 
     // v23.33 — forward in-place compaction (was backward splice-per-dead, O(n^2)
@@ -64103,20 +64451,7 @@
     }
     rocketWake.length = wakeW;
 
-    var washDragX = rocketTuneNum(T && T.wash_drag, 1.6);
-    var washN = rocketWash.length, washW = 0;
-    for (var k = 0; k < washN; k++) {
-      var ws = rocketWash[k];
-      ws.age += dt;
-      if (ws.age > ws.life) continue;
-      ws.vx *= Math.exp(-washDragX * dt);
-      ws.vy *= Math.exp(-washDragX * 0.5 * dt);
-      ws.x += ws.vx * dt;
-      ws.y += ws.vy * dt;
-      if (rocketInSolid(ws.x, ws.y)) continue;
-      rocketWash[washW++] = ws;
-    }
-    rocketWash.length = washW;
+    stepRocketWash(dt, rocketWash, false);
 
     // Flight FX (ignition pop rings, landing dust) diff the player.fx
     // counters and advance their pools here so they share the plume's
@@ -64212,29 +64547,8 @@
       ctx.restore();
     }
 
-    // ----- Pass 2: ground wash (normal blend, drawn after wake so it sits on top) -----
-    if (T.wash_enabled && rocketWash.length) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      var washAlpha = rocketTuneNum(T.wash_alpha, 0.55);
-      var washGrowth = rocketTuneNum(T.wash_growth, 9.0);
-      var sR = T.wash_r, sG = T.wash_g, sB = T.wash_b;
-      // v23.33 — channels constant across the pass; hoist them, vary only alpha.
-      var washRgbaPrefix = 'rgba(' + rocketChan(sR) + ',' + rocketChan(sG) + ',' + rocketChan(sB) + ',';
-      for (var j = 0; j < rocketWash.length; j++) {
-        var ws = rocketWash[j];
-        if (ws.x + 60 < cam.x || ws.x - 60 > cam.x + screenW) continue;
-        if (ws.y + 60 < cam.y || ws.y - 60 > cam.y + screenH) continue;
-        var f2 = 1 - ws.age / ws.life;
-        var grown2 = ws.size + (ws.landing ? 3 : washGrowth) * ws.age;
-        ctx.fillStyle = washRgbaPrefix + Math.max(0, Math.min(1, (ws.landing ? 0.18 : washAlpha) * f2 * f2)).toFixed(3) + ')';
-        ctx.beginPath();
-        if (ws.landing) ctx.ellipse(ws.x, ws.y, grown2, grown2 * 0.48, 0, 0, Math.PI * 2);
-        else ctx.arc(ws.x, ws.y, grown2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
+    // ----- Pass 2: reflected exhaust, lifted fines and skipping grit -----
+    if (T.wash_enabled && (rocketWash.length || rocketWashJets[0].power || rocketWashJets[1].power)) drawRocketWash();
 
     // ----- Pass 3: core flame (additive) -----
     if (rocketJetVisible()) {
