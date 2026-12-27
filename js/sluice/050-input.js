@@ -452,16 +452,15 @@
     }
   }
 
-  // Bounding box of the station building in world coords (matches drawStation).
+  // Shop geometry is shared by the street, door lighting and entry checks.
+  var SHOP_HALF_W = 66, SHOP_HEIGHT = 112, SHOP_AWNING = 60;
+  var SHOP_DOOR_W = 32, SHOP_DOOR_H = 38, SHOP_SILL = 8;
+  var PUMP_CANOPY = 78;
+
   function isPointOnShop(wx, wy) {
-    // Earth station: 96 wide × 86 tall (false-front arch + body + foundation).
-    // Generous left/right margin (~6 px) so it's easy to tap on mobile.
     var cx = nearestTownStationCol() * TILE + TILE / 2;
-    var groundY = DECK_ROW * TILE;
-    var bx = cx - 48;
-    var by = groundY - 86;
-    if (wx >= bx - 6 && wx <= bx + 102 && wy >= by - 4 && wy <= groundY) return true;
-    return false;
+    var height = DECK_ROW * TILE - wy;
+    return height >= 0 && height <= SHOP_HEIGHT + 4 && Math.abs(wx - cx) <= SHOP_HALF_W + 6;
   }
 
   function isInDpadZone(x, y) {
@@ -629,8 +628,7 @@
   function getShopDoorRect() {
     var cx = nearestTownStationCol() * TILE + TILE / 2;
     var groundY = DECK_ROW * TILE;
-    var doorW = 18, doorH = 26;
-    return { x: cx - Math.floor(doorW / 2), y: groundY - 8 - doorH, w: doorW, h: doorH };
+    return { x: cx - SHOP_DOOR_W / 2, y: groundY - SHOP_SILL - SHOP_DOOR_H, w: SHOP_DOOR_W, h: SHOP_DOOR_H };
   }
   // True if the player rig is anywhere near the door — used to animate
   // the door open/close. Generous range so the door starts opening while
@@ -655,11 +653,7 @@
     if (Math.abs(pbot - deckTopY) > 2) return false;
     // Belt-and-suspenders: respect onGround flag if available
     if (typeof player.onGround === 'boolean' && !player.onGround) return false;
-    // Must be horizontally INSIDE the shop building footprint (~96 wide
-    // centered = ±48 from station center)
-    var pcx = player.x + PLAYER_W / 2;
-    if (Math.abs(pcx - stationCx) > 48) return false;
-    return true;
+    return Math.abs(player.x + PLAYER_W / 2 - stationCx) <= SHOP_HALF_W;
   }
 
   // v15.1 — Enter the shop floor. Shared by the click/tap path

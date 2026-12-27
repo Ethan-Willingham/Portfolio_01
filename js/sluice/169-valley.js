@@ -485,11 +485,11 @@
       creekVillage.street(home, pad.x, sy);
       // Arching runs of copper wire hung from the eaves. Lamps have their own
       // tiny pools of light so their silhouettes remain readable during dusk.
-      stringLights(tower + 37, sy - 175, home - 34, sy - 85, 15, night, 32);
-      stringLights(home + 32, sy - 85, home + 150, sy - 72, 17, night, 25);
-      stringLights(home + 150, sy - 72, pad.x - 38, sy - 63, 18, night, 26);
+      stringLights(tower + 37, sy - 175, home - 46, sy - SHOP_HEIGHT + 2, 15, night, 32);
+      stringLights(home + 45, sy - SHOP_HEIGHT + 2, home + 150, sy - 72, 17, night, 25);
+      stringLights(home + 150, sy - 72, pad.x - 38, sy - PUMP_CANOPY + 2, 18, night, 26);
       if (typeof banyaX !== 'undefined' && ENABLE_BATH && banyaX > pad.x && banyaX < pad.x + 390)
-        stringLights(pad.x + 100, sy - 61, banyaX + 2, sy - 119, 30, night, 28);
+        stringLights(pad.x + 100, sy - PUMP_CANOPY + 2, banyaX + 2, sy - 119, 30, night, 28);
       // Weathered trestles and a runoff pipe on the rear plane.
       var x = tower + 108;
       stroke(ctx, '#261e1b', 5, [x, sy - 16, x + 71, sy - 59, x + 71, sy - 10, x, sy - 77]);
@@ -828,7 +828,7 @@
       if (!wheel) wheel = sheet(96, 96, 3, paintWheel);
       ctx.save();
       ctx.translate(x, sy);
-      // The flume feed pipe runs between the headhouse windows.
+      // The feed pipe turns around the steel tower.
       stroke(ctx, '#2a2425', 8, [-12, -158, -12, -119, 6, -110, 43, -110]);
       stroke(ctx, '#8a4d30', 5.5, [-12, -158, -12, -119, 6, -110, 43, -110]);
       stroke(ctx, '#ecae62', 1.5, [-14, -157, -14, -118, 6, -108, 43, -108]);
@@ -838,7 +838,7 @@
         ctx.fillStyle = '#bd7643';
         ctx.fillRect(-16, -148 + 22 * v, 8, 2);
       }
-      // Access ladder between the upper window and the headrace.
+      // Access ladder to the headrace.
       ctx.save();
       ctx.translate(11, 0);
       for (var rib = 0; rib < 9; rib++) {
@@ -999,9 +999,9 @@
         ctx.fillRect(left - 3, sy - 85, right - left + 6, 108);
         ctx.globalAlpha = 1;
         if (right < home - 590 || left > home + 917) return;
-        halo(home - 15, sy - 29, 45, 0.57 * night);
-        halo(home, sy - 58, 47, 0.33 * night);
-        halo(pad.x + 32, sy - 57, 55, 0.57 * night);
+        halo(home - 43, sy - 30, 39, 0.59 * night);
+        halo(home - 23, sy - 48, 48, 0.38 * night);
+        halo(pad.x + 32, sy - PUMP_CANOPY + 23, 55, 0.57 * night);
         halo(pad.x + 32, sy - 12, 43, 0.26 * night);
         halo(home + 150, sy - 10, 49, 0.54 * night);
         if (ENABLE_BATH && banyaX > 0) {

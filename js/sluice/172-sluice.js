@@ -4,8 +4,42 @@
   function drawSluice() {
     var hx = sluiceAnchorX(), groundY = DECK_ROW * TILE;
     if (hx + 294 < cam.x || hx - 76 > cam.x + screenW ||
-        groundY + 4 < cam.y || groundY - 260 > cam.y + screenH) return;
+        groundY + TILE < cam.y || groundY - 260 > cam.y + screenH) return;
     drawSluiceContent();
+    drawSluiceHatch(groundY);
+  }
+
+  // The feed gate sits over the original dig site. The timber cover
+  // belongs to the soil tile, so drilling it leaves an open watercourse.
+  function drawSluiceHatch(groundY) {
+    var col = sluiceShaftCol(), row = world[DECK_ROW], cover = row[col];
+    ctx.save();
+    ctx.translate(col * TILE, groundY);
+    for (var side = -1; side <= 1; side += 2) {
+      var neighbor = row[col + side];
+      if (!neighbor || neighbor.type !== 'foundation') continue;
+      var edge = side < 0 ? -4 : TILE;
+      ctx.fillStyle = '#161924'; ctx.fillRect(edge, 0, 4, TILE);
+      ctx.fillStyle = '#556067'; ctx.fillRect(edge + 1, 0, 2, TILE - 2);
+      ctx.fillStyle = '#d59d59'; ctx.fillRect(edge + 1, 4, 2, 2); ctx.fillRect(edge + 1, 24, 2, 2);
+    }
+    if (cover && (cover.type === 'dirt' || cover.type === 'stone') && !cover.shiny) {
+      ctx.fillStyle = '#211e25'; ctx.fillRect(0, 0, TILE, TILE);
+      for (var slat = 0; slat < 5; slat++) {
+        var y = slat * 6;
+        ctx.fillStyle = slat % 2 ? '#563831' : '#624138'; ctx.fillRect(0, y, TILE, 5);
+        ctx.fillStyle = '#977057'; ctx.fillRect(0, y, TILE, 1);
+        ctx.fillStyle = '#2c2224'; ctx.fillRect(3, y + 2, 2, 2); ctx.fillRect(TILE - 5, y + 2, 2, 2);
+      }
+      // Two ochre cuts still point down when snow covers the deck.
+      ctx.lineWidth = 2.6;
+      for (var k = 0; k < 2; k++) {
+        var at = 8 + k * 8;
+        ctx.strokeStyle = '#f4c16c'; ctx.beginPath();
+        ctx.moveTo(9, at); ctx.lineTo(TILE / 2, at + 5); ctx.lineTo(23, at); ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   // The asset atlas paints this view independently of the camera.

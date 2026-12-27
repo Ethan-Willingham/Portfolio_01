@@ -368,6 +368,7 @@
     bathServiceRestore(env.bathhouse);
     bathRecoverLegacyWater(env.bathhouse);
     if (!env.bathhouse) bathRetireGarden(env.garden);
+    laySluiceFooting(true);
     // Re-derive world-dependent caches against the swapped grid.
     lightingInit();
     terrainChunkCache = {};

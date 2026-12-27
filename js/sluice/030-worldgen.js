@@ -25,6 +25,28 @@
     var chosen = window.SluiceOptions && window.SluiceOptions.pondStyle;
     return POND_STYLES[chosen] ? chosen : 'regular';
   }
+  // The tower's plinth sits one tile inland of the cuttable lake bank.
+  // Keep the original shop datum (DECK_LEFT_COL) for creature spawns.
+  function sluiceFootingLeft() { return Math.floor((sluiceAnchorX() - 24) / TILE); }
+  function sluiceShaftCol() { return DECK_CENTER_COL - 6; }
+
+  function laySluiceFooting(restoring) {
+    var row = world[DECK_ROW], shaft = sluiceShaftCol();
+    for (var col = sluiceFootingLeft(); col < DECK_LEFT_COL; col++) {
+      var old = row[col];
+      // In an existing valley, never close a shaft, replace a vein or
+      // overwrite a worked cell. The bank itself stays drillable too.
+      if (restoring && surfacePonds.some(function (pond) {
+        return col >= pond.cL - 1 && col <= pond.cR + 1;
+      })) continue;
+      if (restoring && (!old || old.pondBasin || old.shiny ||
+          (old.type !== 'dirt' && old.type !== 'stone') || old.hp !== ORES[old.type].hp)) continue;
+      if (col === shaft) {
+        if (!restoring) row[col] = DIRT_PROTO;
+      } else row[col] = { type: 'foundation', hp: ORES.foundation.hp };
+    }
+  }
+
   function generateWorld() {
     world = [];
     // Live soft bodies never survive a world rebuild (New Game / dev restart).
@@ -213,7 +235,7 @@
       var _pondLo = SINGLE_TOWN ? 4 : OCEAN_WIDTH + 4;            // single town has no ocean caps to skip
       var _pondHi = SINGLE_TOWN ? COLS - 4 : COLS - OCEAN_WIDTH - 4;
       // Keep the station and the bathhouse approach on solid ground.
-      var _pondDeckL = DECK_LEFT_COL - 8, _pondDeckR = DECK_CENTER_COL + 25;
+      var _pondDeckL = sluiceFootingLeft() - 1, _pondDeckR = DECK_CENTER_COL + 25;
       var _px = _pondLo + ((Math.random() * 30) | 0);
       while (_px < _pondHi - 12) {
         // Regular: small lakes, sized for LOW-END GPUs (Phase C, free-forever
@@ -268,6 +290,7 @@
         surfacePonds.push({ cL: sourceL, cR: sourceR, d: sourceD, filled: false });
       }
     }
+    laySluiceFooting(false);
     mineralLiquidGenerate(false);
   }
 

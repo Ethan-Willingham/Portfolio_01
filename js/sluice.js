@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.1';
+  var GAME_VERSION = 'v29.3.2';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -3894,6 +3894,28 @@
     var chosen = window.SluiceOptions && window.SluiceOptions.pondStyle;
     return POND_STYLES[chosen] ? chosen : 'regular';
   }
+  // The tower's plinth sits one tile inland of the cuttable lake bank.
+  // Keep the original shop datum (DECK_LEFT_COL) for creature spawns.
+  function sluiceFootingLeft() { return Math.floor((sluiceAnchorX() - 24) / TILE); }
+  function sluiceShaftCol() { return DECK_CENTER_COL - 6; }
+
+  function laySluiceFooting(restoring) {
+    var row = world[DECK_ROW], shaft = sluiceShaftCol();
+    for (var col = sluiceFootingLeft(); col < DECK_LEFT_COL; col++) {
+      var old = row[col];
+      // In an existing valley, never close a shaft, replace a vein or
+      // overwrite a worked cell. The bank itself stays drillable too.
+      if (restoring && surfacePonds.some(function (pond) {
+        return col >= pond.cL - 1 && col <= pond.cR + 1;
+      })) continue;
+      if (restoring && (!old || old.pondBasin || old.shiny ||
+          (old.type !== 'dirt' && old.type !== 'stone') || old.hp !== ORES[old.type].hp)) continue;
+      if (col === shaft) {
+        if (!restoring) row[col] = DIRT_PROTO;
+      } else row[col] = { type: 'foundation', hp: ORES.foundation.hp };
+    }
+  }
+
   function generateWorld() {
     world = [];
     // Live soft bodies never survive a world rebuild (New Game / dev restart).
@@ -4082,7 +4104,7 @@
       var _pondLo = SINGLE_TOWN ? 4 : OCEAN_WIDTH + 4;            // single town has no ocean caps to skip
       var _pondHi = SINGLE_TOWN ? COLS - 4 : COLS - OCEAN_WIDTH - 4;
       // Keep the station and the bathhouse approach on solid ground.
-      var _pondDeckL = DECK_LEFT_COL - 8, _pondDeckR = DECK_CENTER_COL + 25;
+      var _pondDeckL = sluiceFootingLeft() - 1, _pondDeckR = DECK_CENTER_COL + 25;
       var _px = _pondLo + ((Math.random() * 30) | 0);
       while (_px < _pondHi - 12) {
         // Regular: small lakes, sized for LOW-END GPUs (Phase C, free-forever
@@ -4137,6 +4159,7 @@
         surfacePonds.push({ cL: sourceL, cR: sourceR, d: sourceD, filled: false });
       }
     }
+    laySluiceFooting(false);
     mineralLiquidGenerate(false);
   }
 
@@ -7190,6 +7213,7 @@
     bathServiceRestore(env.bathhouse);
     bathRecoverLegacyWater(env.bathhouse);
     if (!env.bathhouse) bathRetireGarden(env.garden);
+    laySluiceFooting(true);
     // Re-derive world-dependent caches against the swapped grid.
     lightingInit();
     terrainChunkCache = {};
@@ -7892,16 +7916,15 @@
     }
   }
 
-  // Bounding box of the station building in world coords (matches drawStation).
+  // Shop geometry is shared by the street, door lighting and entry checks.
+  var SHOP_HALF_W = 66, SHOP_HEIGHT = 112, SHOP_AWNING = 60;
+  var SHOP_DOOR_W = 32, SHOP_DOOR_H = 38, SHOP_SILL = 8;
+  var PUMP_CANOPY = 78;
+
   function isPointOnShop(wx, wy) {
-    // Earth station: 96 wide × 86 tall (false-front arch + body + foundation).
-    // Generous left/right margin (~6 px) so it's easy to tap on mobile.
     var cx = nearestTownStationCol() * TILE + TILE / 2;
-    var groundY = DECK_ROW * TILE;
-    var bx = cx - 48;
-    var by = groundY - 86;
-    if (wx >= bx - 6 && wx <= bx + 102 && wy >= by - 4 && wy <= groundY) return true;
-    return false;
+    var height = DECK_ROW * TILE - wy;
+    return height >= 0 && height <= SHOP_HEIGHT + 4 && Math.abs(wx - cx) <= SHOP_HALF_W + 6;
   }
 
   function isInDpadZone(x, y) {
@@ -8069,8 +8092,7 @@
   function getShopDoorRect() {
     var cx = nearestTownStationCol() * TILE + TILE / 2;
     var groundY = DECK_ROW * TILE;
-    var doorW = 18, doorH = 26;
-    return { x: cx - Math.floor(doorW / 2), y: groundY - 8 - doorH, w: doorW, h: doorH };
+    return { x: cx - SHOP_DOOR_W / 2, y: groundY - SHOP_SILL - SHOP_DOOR_H, w: SHOP_DOOR_W, h: SHOP_DOOR_H };
   }
   // True if the player rig is anywhere near the door — used to animate
   // the door open/close. Generous range so the door starts opening while
@@ -8095,11 +8117,7 @@
     if (Math.abs(pbot - deckTopY) > 2) return false;
     // Belt-and-suspenders: respect onGround flag if available
     if (typeof player.onGround === 'boolean' && !player.onGround) return false;
-    // Must be horizontally INSIDE the shop building footprint (~96 wide
-    // centered = ±48 from station center)
-    var pcx = player.x + PLAYER_W / 2;
-    if (Math.abs(pcx - stationCx) > 48) return false;
-    return true;
+    return Math.abs(player.x + PLAYER_W / 2 - stationCx) <= SHOP_HALF_W;
   }
 
   // v15.1 — Enter the shop floor. Shared by the click/tap path
@@ -42077,16 +42095,19 @@
     // cleared, with the deepest deposits against its two shoulders.
     var spacing=LIQUID_CELL/Math.sqrt(LIQUID_SNOW_DENSITY), base=SKY_ROWS*TILE;
     var season=Math.floor(Math.random()*9999), home=(DECK_CENTER_COL+.5)*TILE;
+    var westLip=sluiceFootingLeft()*TILE, hatch=sluiceShaftCol();
     function drift(x,period,seed) {
       var i=Math.floor(x/period), f=x/period-i;
       f=f*f*(3-2*f);
       return wHash(i,season,seed)*(1-f)+wHash(i+1,season,seed)*f;
     }
     for (var x=3; x<COLS*TILE-3 && snow.mass<23500; x+=spacing) {
-      var tile=tileAt(SKY_ROWS,Math.floor(x/TILE));
-      if(!tile || tile.type==='foundation'||!liquidWorldSolidAt(x,base+1))continue;
+      var col=Math.floor(x/TILE), tile=tileAt(SKY_ROWS,col);
+      // Start the hatch plowed like the granite around it. Fresh snowfall
+      // can still settle or tumble through an open shaft.
+      if(col===hatch || !tile || tile.type==='foundation'||!liquidWorldSolidAt(x,base+1))continue;
       var away=Math.abs(x-home)/TILE, scale=away<48?1:.36;
-      var lip=Math.min(Math.abs(x-DECK_LEFT_COL*TILE),Math.abs(x-(DECK_RIGHT_COL+1)*TILE));
+      var lip=Math.min(Math.abs(x-westLip),Math.abs(x-(DECK_RIGHT_COL+1)*TILE));
       var bank=drift(x,173,730)*9+drift(x,50,731)*5+drift(x,15,732)*2-3.6;
       var layers=Math.max(0,Math.floor(scale*bank+10*Math.exp(-lip*lip/2000)));
       for(var row=0;row<layers;row++){
@@ -45417,11 +45438,11 @@
       creekVillage.street(home, pad.x, sy);
       // Arching runs of copper wire hung from the eaves. Lamps have their own
       // tiny pools of light so their silhouettes remain readable during dusk.
-      stringLights(tower + 37, sy - 175, home - 34, sy - 85, 15, night, 32);
-      stringLights(home + 32, sy - 85, home + 150, sy - 72, 17, night, 25);
-      stringLights(home + 150, sy - 72, pad.x - 38, sy - 63, 18, night, 26);
+      stringLights(tower + 37, sy - 175, home - 46, sy - SHOP_HEIGHT + 2, 15, night, 32);
+      stringLights(home + 45, sy - SHOP_HEIGHT + 2, home + 150, sy - 72, 17, night, 25);
+      stringLights(home + 150, sy - 72, pad.x - 38, sy - PUMP_CANOPY + 2, 18, night, 26);
       if (typeof banyaX !== 'undefined' && ENABLE_BATH && banyaX > pad.x && banyaX < pad.x + 390)
-        stringLights(pad.x + 100, sy - 61, banyaX + 2, sy - 119, 30, night, 28);
+        stringLights(pad.x + 100, sy - PUMP_CANOPY + 2, banyaX + 2, sy - 119, 30, night, 28);
       // Weathered trestles and a runoff pipe on the rear plane.
       var x = tower + 108;
       stroke(ctx, '#261e1b', 5, [x, sy - 16, x + 71, sy - 59, x + 71, sy - 10, x, sy - 77]);
@@ -45760,7 +45781,7 @@
       if (!wheel) wheel = sheet(96, 96, 3, paintWheel);
       ctx.save();
       ctx.translate(x, sy);
-      // The flume feed pipe runs between the headhouse windows.
+      // The feed pipe turns around the steel tower.
       stroke(ctx, '#2a2425', 8, [-12, -158, -12, -119, 6, -110, 43, -110]);
       stroke(ctx, '#8a4d30', 5.5, [-12, -158, -12, -119, 6, -110, 43, -110]);
       stroke(ctx, '#ecae62', 1.5, [-14, -157, -14, -118, 6, -108, 43, -108]);
@@ -45770,7 +45791,7 @@
         ctx.fillStyle = '#bd7643';
         ctx.fillRect(-16, -148 + 22 * v, 8, 2);
       }
-      // Access ladder between the upper window and the headrace.
+      // Access ladder to the headrace.
       ctx.save();
       ctx.translate(11, 0);
       for (var rib = 0; rib < 9; rib++) {
@@ -45931,9 +45952,9 @@
         ctx.fillRect(left - 3, sy - 85, right - left + 6, 108);
         ctx.globalAlpha = 1;
         if (right < home - 590 || left > home + 917) return;
-        halo(home - 15, sy - 29, 45, 0.57 * night);
-        halo(home, sy - 58, 47, 0.33 * night);
-        halo(pad.x + 32, sy - 57, 55, 0.57 * night);
+        halo(home - 43, sy - 30, 39, 0.59 * night);
+        halo(home - 23, sy - 48, 48, 0.38 * night);
+        halo(pad.x + 32, sy - PUMP_CANOPY + 23, 55, 0.57 * night);
         halo(pad.x + 32, sy - 12, 43, 0.26 * night);
         halo(home + 150, sy - 10, 49, 0.54 * night);
         if (ENABLE_BATH && banyaX > 0) {
@@ -46524,7 +46545,7 @@
     }
     function street(home, pad, y) {
       var night = bathNightK();
-      draw('rail', home + 85, y, 76, 30, fence, night, 66);
+      draw('shortRail', home + 96, y, 58, 30, fence, night, 46);
       draw('rail', home + 220, y, 76, 30, fence, night, 66);
       if (ENABLE_BATH && banyaX > pad + 210) draw('eastRail', pad + 151, y, 105, 30, fence, night, 94);
     }
@@ -46736,10 +46757,17 @@
     }
     // Weather stays live over the older shop and pump sprites even when
     // their canvases are reused between animation frames.
-    var shopLedges = [[-44, -86, 44, -86, 4], [-50, -46, 50, -46, 2]];
-    var pumpLedges = [[-80, -64, -45, -64], [-44, -80, 44, -80, 3], [45, -64, 80, -64]];
+    var shopLedges = [
+      [-63, -SHOP_HEIGHT, 63, -SHOP_HEIGHT, 4],
+      [-69, -SHOP_AWNING, 69, -SHOP_AWNING, 2.7]
+    ];
+    var pumpLedges = [
+      [-80, -PUMP_CANOPY, -47, -PUMP_CANOPY],
+      [-46, -PUMP_CANOPY - 18, 46, -PUMP_CANOPY - 18, 3],
+      [47, -PUMP_CANOPY, 80, -PUMP_CANOPY]
+    ];
     function dusting(x, y, ledges) {
-      if (x + 85 < cam.x || x - 85 > cam.x + screenW || y < cam.y || y - 100 > cam.y + screenH) return;
+      if (x + 85 < cam.x || x - 85 > cam.x + screenW || y < cam.y || y - SHOP_HEIGHT - 12 > cam.y + screenH) return;
       var cover = p4SnowCover();
       if (cover <= 0.03) return;
       var night = bathNightK();
@@ -47737,7 +47765,7 @@
     ctx.fillStyle = BLD.goldDark;
     ctx.fillRect(x + 1, y + h - 2, w - 2, 1);          // bottom shadow
     // Text — dark engraved letters
-    ctx.font = 'bold 7px ' + UI_FONT;
+    ctx.font = 'bold ' + (h >= 17 ? 10 : h >= 15 ? 8 : 7) + 'px ' + UI_FONT;
     ctx.fillStyle = BLD.woodDeep;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -47815,6 +47843,17 @@
     ctx.fillStyle = BLD.woodDeep;
     ctx.fillRect(px + 1, py + ph - 3, pw - 2, 1);
 
+    // Plank seams, rubbed brass grip and metal kick plate on each slider.
+    ctx.fillStyle = '#6c301e';
+    for (var seam = 5; seam < pw - 2; seam += 5) ctx.fillRect(px + seam, py + 3, 0.8, ph - 6);
+    ctx.fillStyle = BLD.woodDeep;
+    ctx.fillRect(px + 1, py + ph - 7, pw - 2, 5);
+    ctx.fillStyle = '#654742';
+    ctx.fillRect(px + 1, py + ph - 6, pw - 2, 3);
+    ctx.fillStyle = '#bf926f';
+    ctx.fillRect(px + 2, py + ph - 5, 1, 1);
+    ctx.fillRect(px + pw - 3, py + ph - 5, 1, 1);
+
     // Window — outer side of each half (away from seam)
     var winX = isLeft ? px + 1 : px + pw - 6;
     var winY = py + 3;
@@ -47832,7 +47871,7 @@
     // Brass handle on the INNER (seam-facing) edge
     ctx.fillStyle = BLD.goldBright;
     var handleX = isLeft ? px + pw - 2 : px + 1;
-    ctx.fillRect(handleX, py + Math.floor(ph * 0.55), 1, 1);
+    ctx.fillRect(handleX, py + Math.floor(ph * 0.5), 1.3, 5);
   }
 
   // v15.1 — Warm light spilling from the open shop door onto the deck.
@@ -48182,9 +48221,6 @@
 
   // Wide flat gas-station canopy — wooden plank top with a red trim strip
   // along the bottom edge (the "fueling station" silhouette). Outlined.
-  // COLD STORAGE since the v24.138 depot v2 (drawDepotCanopy is the live
-  // canopy); kept per the windsock precedent — swap back by calling it
-  // from drawPumpPadContent.
   function drawCanopy(x, y, w, h) {
     var woodH = Math.max(4, h - 4);
     var redH = h - woodH;
@@ -48344,7 +48380,7 @@
     ctx.font = 'bold 4px ' + UI_FONT;
     ctx.fillStyle = active ? '#5cffb0' : '#3a8060';
     ctx.textAlign = 'center';
-    ctx.fillText('01280', x + W / 2, top + 11);
+    ctx.fillText(String(Math.floor(money)).padStart(5, '0'), x + W / 2, top + 11, W - 5);
     ctx.textAlign = 'left';
     // Gold ₽ coin
     var cx2 = x + W / 2, cy2 = top + 18;
@@ -48455,8 +48491,9 @@
     ctx.fillRect(gcx + 1.5, gcy + 1.5, 1, 1);
     ctx.fillRect(gcx - 2.5, gcy - 2.5, 1, 1);
     ctx.fillRect(gcx - 2.5, gcy + 1.5, 1, 1);
-    // Red needle — sweeps when active, points down when idle
-    var needleSweep = active ? (-Math.PI / 2 + Math.PI * 1.4 * (0.5 + 0.5 * Math.sin(time * 1.6))) : (Math.PI / 2);
+    // The dial follows the rig's tank while it is on the pad.
+    var fill = active ? Math.max(0, Math.min(1, player.fuel / getMaxFuel())) : 0;
+    var needleSweep = Math.PI * (0.8 + fill * 1.4);
     ctx.strokeStyle = BLD.redBase;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -48477,7 +48514,7 @@
     ctx.font = 'bold 3px ' + UI_FONT;
     ctx.fillStyle = active ? '#5cffb0' : '#3a8060';
     ctx.textAlign = 'center';
-    ctx.fillText('01.234', x + W / 2, odoY + 4);
+    ctx.fillText(active ? Math.round(fill * 100) + '%' : '---', x + W / 2, odoY + 4, W - 6);
     ctx.textAlign = 'left';
 
     // ----- Red label panel with fuel droplet -----
@@ -48509,25 +48546,20 @@
     ctx.fillStyle = BLD.redDark;
     ctx.fillRect(x + 1, top + H - 3, W - 2, 2);
 
-    // ----- Hose curving from the right side down to a brass nozzle on a hook -----
-    var hoseStartX = x + W;
-    var hoseStartY = top + 22;
-    var hookX = x + W + 4;
-    var hookY = groundY - 12;
-    // Hose outline
-    ctx.strokeStyle = BLD.outline;
-    ctx.lineWidth = 2.4;
+    // A rubber loop hangs from its hook until a rig takes fuel.
+    var start = x + W;
+    var attached = active && player.refueling;
+    var hookX = attached ? Math.max(start + 2, player.x - 2) : start + 2;
+    var hookY = groundY - (attached ? 15 : 23);
     ctx.beginPath();
-    ctx.moveTo(hoseStartX, hoseStartY);
-    ctx.quadraticCurveTo(x + W + 8, hoseStartY + 6, hookX + 1, hookY);
-    ctx.stroke();
-    // Hose fill (dark rubber)
-    ctx.strokeStyle = '#221814';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(hoseStartX, hoseStartY);
-    ctx.quadraticCurveTo(x + W + 8, hoseStartY + 6, hookX + 1, hookY);
-    ctx.stroke();
+    ctx.moveTo(start, top + 22);
+    if (attached) {
+      ctx.bezierCurveTo(start + 5, groundY - 1, hookX - 4, groundY - 2, hookX + 2, hookY + 2);
+    } else {
+      ctx.bezierCurveTo(start + 9, groundY + 10, start + 12, groundY - 19, hookX + 2, hookY + 2);
+    }
+    ctx.strokeStyle = '#15141a'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.strokeStyle = '#66463a'; ctx.lineWidth = 1.2; ctx.stroke();
 
     // ----- Brass nozzle hanging on the hook -----
     ctx.fillStyle = BLD.outline;
@@ -48705,111 +48737,142 @@
     ctx.imageSmoothingEnabled = smoothing;
   }
 
-  // v11.84 — `drawStation` is a thin caching wrapper; the primitive draw
-  // lives in drawStationContent (cached via drawCachedStructure above).
+  // The station and pump canopy use the same bolted knee braces.
+  function drawPorchBrace(x, y, side, run) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(side, 1);
+    ctx.beginPath();
+    ctx.moveTo(0, run);
+    ctx.lineTo(run, 0);
+    ctx.strokeStyle = BLD.outline; ctx.lineWidth = 5; ctx.stroke();
+    ctx.strokeStyle = BLD.woodDark; ctx.lineWidth = 3; ctx.stroke();
+    ctx.translate(0, -1);
+    ctx.strokeStyle = BLD.woodLight; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = BLD.metalPale;
+    ctx.fillRect(2, run - 2, 1.4, 1.4); ctx.fillRect(run - 2, 2, 1.4, 1.4);
+    ctx.restore();
+  }
+
+  function drawStationWindow(x, y, night) {
+    ctx.save();
+    ctx.translate(x, y);
+    // Deep timber reveal, amber glass and a counter below the transom.
+    ctx.fillStyle = BLD.outline; ctx.fillRect(-2, -2, 28, 29);
+    ctx.fillStyle = BLD.woodPale; ctx.fillRect(-1, -1, 26, 27);
+    ctx.fillStyle = BLD.woodDeep; ctx.fillRect(0, 0, 24, 26);
+    var glass = ctx.createLinearGradient(0, 0, 0, 24);
+    glass.addColorStop(0, '#456270');
+    glass.addColorStop(1, '#192630');
+    ctx.fillStyle = glass; ctx.fillRect(1, 1, 22, 23);
+    ctx.globalAlpha = 0.09 + night * 0.91;
+    var lamp = ctx.createLinearGradient(0, 0, 0, 24);
+    lamp.addColorStop(0, '#ffe29a');
+    lamp.addColorStop(1, '#da742a');
+    ctx.fillStyle = lamp; ctx.fillRect(1, 1, 22, 23);
+    ctx.globalAlpha = 1;
+    // Spare bits and a square oil can silhouetted on the inside sill.
+    ctx.fillStyle = '#291d20';
+    ctx.fillRect(3, 17, 6, 7); ctx.fillRect(4, 15, 2, 2);
+    ctx.fillRect(14, 21, 8, 3); ctx.fillRect(17, 12, 2, 10);
+    for (var i = 0; i < 3; i++) ctx.fillRect(16 - i, 14 + i * 2.5, 4 + i * 2, 1.5);
+    ctx.fillStyle = '#c15030'; ctx.fillRect(3, 18, 6, 5);
+    ctx.fillStyle = '#fcce7d'; ctx.fillRect(4, 19, 4, 1);
+    ctx.fillStyle = '#bfdfeb51';
+    ctx.beginPath(); ctx.moveTo(2, 12); ctx.lineTo(11, 1); ctx.lineTo(16, 1); ctx.lineTo(2, 16); ctx.fill();
+    ctx.fillStyle = BLD.woodDeep;
+    ctx.fillRect(11, 0, 2, 25); ctx.fillRect(0, 7, 24, 2);
+    ctx.fillStyle = BLD.outline; ctx.fillRect(-4, 26, 32, 4);
+    ctx.fillStyle = BLD.woodLight; ctx.fillRect(-3, 26, 30, 1.4);
+    ctx.restore();
+  }
+
   function drawStation(ti) {
     if (ti == null) ti = 0;
-    var cx = townStationCol(ti) * TILE + TILE / 2;
-    var groundY = DECK_ROW * TILE;
+    var cx = townStationCol(ti) * TILE + TILE / 2, groundY = DECK_ROW * TILE;
     var savedBLD = BLD;
     BLD = TOWN_BLD[ti] || savedBLD;
-    drawCachedStructure('station' + ti, 0,
-      cx - 74, groundY - 114, 148, 122,
-      'd' + Math.round((shopDoorT || 0) * 32) + 't' + ti,
-      function () { drawStationContent(ti); });
-    BLD = savedBLD;
+    try {
+      drawCachedStructure('station' + ti, 0, cx - 96, groundY - SHOP_HEIGHT - 36, 174, SHOP_HEIGHT + 42,
+        'd' + Math.round((shopDoorT || 0) * 32) + 't' + ti, function () { drawStationContent(ti); });
+    } finally { BLD = savedBLD; }
     creekVillage.shopSnow(cx, groundY);
   }
+
   function drawStationContent(ti) {
     if (ti == null) ti = 0;
-    // КОМЕНДАТУРА — old Western false-front saloon repurposed as a Soviet
-    // commandant's office. See helpers above for the visual vocabulary.
-    //
-    // Building bounds (world px, anchored to ground):
-    //   y = groundY-86 .. groundY-46   false-front facade (arched top, sign mid)
-    //   y = groundY-52 .. groundY-46   porch awning (overhangs the body)
-    //   y = groundY-46 .. groundY-8    wooden body (posters + double door)
-    //   y = groundY-8  .. groundY      stone foundation
-    // Width: 88 px body; awning + foundation extend a few px past.
-    var cx = townStationCol(ti) * TILE + TILE / 2;
-    var groundY = DECK_ROW * TILE;
-
-    var bx = cx - 48;
-    var W = 96;
-    var by = groundY - 86;     // top of arched facade
     var t = performance.now() / 1000;
-
-    // Ground-cast shadow under the foundation
+    var top = -SHOP_HEIGHT, porch = -SHOP_AWNING, left = -SHOP_HALF_W;
+    var wide = SHOP_HALF_W * 2;
+    ctx.save();
+    ctx.translate(townStationCol(ti) * TILE + TILE / 2, DECK_ROW * TILE);
     ctx.fillStyle = 'rgba(0,0,0,0.42)';
-    ctx.fillRect(bx - 8, groundY - 3, W + 16, 5);
+    ctx.fillRect(left - 8, -3, wide + 16, 5);
+    drawSmokestack(40, top - 10, 8, 18, false);
+    drawAntenna(-46, top + 4, 28, t);
 
-    // Smokestack + antenna BEHIND the facade (drawn first so the facade overlaps)
-    // Station smokestack still draws (silhouette stays) but no longer
-    // emits — the open-air fireplace is the compound's only active smoke
-    // source now. Pass `true` to re-enable.
-    drawSmokestack(bx + W - 18, by - 4, 5, 18, false);
-    drawAntenna(bx + 14, by + 4, 22, t);
+    // Original plank false front, with a folded iron cap over the end grain.
+    fillArchedFacade(left + 4, top, wide - 8, porch - top, 7);
+    ctx.fillStyle = BLD.outline; ctx.fillRect(left + 2, top, wide - 4, 4);
+    ctx.fillStyle = BLD.metalLight; ctx.fillRect(left + 3, top, wide - 6, 1.5);
+    ctx.fillStyle = BLD.metalBase; ctx.fillRect(left + 5, top + 1.5, wide - 10, 1);
+    ctx.fillStyle = '#40190c77'; ctx.fillRect(left + 5, top + 4, wide - 10, 3);
+    drawRedStar(0, top + 14, 7, -0.06);
+    drawSignBoard(-50, top + 24, 100, 17, 'КОМЕНДАТУРА');
+    for (var side = -1; side <= 1; side += 2) {
+      var corner = side * 57;
+      ctx.fillStyle = BLD.woodDeep; ctx.fillRect(corner - 2, top + 5, 5, porch - top - 5);
+      ctx.fillStyle = BLD.woodMid; ctx.fillRect(corner - 1, top + 5, 3, porch - top - 5);
+      drawRustStreak(corner + 2, top + 16, porch - 2, 0.42);
+      for (var band = top + 6; band < porch; band += 31) {
+        ctx.fillStyle = BLD.metalDark; ctx.fillRect(corner - 4, band, 9, 4);
+        ctx.fillStyle = BLD.metalLight; ctx.fillRect(corner - 3, band, 7, 1);
+        ctx.fillStyle = BLD.goldBright; ctx.fillRect(corner, band + 1, 1.3, 1.3);
+      }
+      ctx.fillStyle = BLD.goldDark;
+      ctx.fillRect(side * 46 - 1, top + 31, 2, 2);
+    }
+    drawWoodPlanking(left + 2, porch, wide - 4, SHOP_AWNING - SHOP_SILL, 7);
+    ctx.fillStyle = 'rgba(49,24,15,0.45)';
+    ctx.fillRect(left + 2, porch + 5, wide - 4, 11);
+    drawStoneFoundation(left - 3, -SHOP_SILL, wide + 6, SHOP_SILL);
 
-    // ----- False-front facade (arched top, plank body) -----
-    var fx = bx + 4, fy = by, fw = W - 8, fh = 40;
-    fillArchedFacade(fx, fy, fw, fh, 8);
-
-    // Inner trim border (darker rim 2 px inside the silhouette)
-    ctx.fillStyle = BLD.woodDeep;
-    ctx.fillRect(fx + 2, fy + 11, fw - 4, 1);                       // top inner trim
-    ctx.fillRect(fx + 2, fy + fh - 3, fw - 4, 1);                   // bottom inner trim
-    ctx.fillRect(fx + 2, fy + 11, 1, fh - 14);                      // left inner
-    ctx.fillRect(fx + fw - 3, fy + 11, 1, fh - 14);                 // right inner
-
-    // Red star centered above the sign on the arch
-    drawRedStar(fx + fw / 2, fy + 7, 5, 0);
-
-    // Gold sign board with КОМЕНДАТУРА
-    var sx = fx + 6, sy = fy + 20, sw = fw - 12, sh = 13;
-    drawSignBoard(sx, sy, sw, sh, 'КОМЕНДАТУРА');
-
-    // ----- Wood body (under the facade, behind the awning) -----
-    drawWoodPlanking(bx + 2, by + fh, W - 4, 38, 6);
-
-    // ----- Porch awning (slightly wider than body, metal cap on top) -----
-    var awnX = bx - 2, awnY = by + fh, awnW = W + 4, awnH = 6;
-    drawPorchAwning(awnX, awnY, awnW, awnH);
-    // Awning support posts at each end
-    var postH = groundY - (awnY + awnH);
-    ctx.fillStyle = BLD.outline;
-    ctx.fillRect(awnX + 1, awnY + awnH, 2, postH);
-    ctx.fillRect(awnX + awnW - 3, awnY + awnH, 2, postH);
-    ctx.fillStyle = BLD.woodDark;
-    ctx.fillRect(awnX + 1, awnY + awnH, 1, postH);
-    ctx.fillRect(awnX + awnW - 3, awnY + awnH, 1, postH);
-
-    // ----- Double doors (center) -----
-    var doorW = 18, doorH = 26;
-    var doorX = bx + Math.floor(W / 2) - Math.floor(doorW / 2);
-    var doorY = groundY - 8 - doorH;
-    drawDoubleDoor(doorX, doorY, doorW, doorH, t, shopDoorT);
-
-    // ----- Propaganda posters flanking the door -----
-    var pW = 16, pH = 18;
-    var pY = groundY - 8 - pH - 2;
-    drawPropagandaPoster(bx + 10, pY, pW, pH, 'star');
-    drawPropagandaPoster(bx + W - 10 - pW, pY, pW, pH, 'face');
-
-    // ----- Hanging oil lamp under the awning, just left of the door -----
-    drawOilLamp(doorX - 6, awnY + awnH + 2, t);
-
-    // ----- Stone foundation under the station only (compound is disabled). -----
-    drawStoneFoundation(bx - 4, groundY - 8, W + 8, 8);
-
-    // ----- Subtle rust streaks down the facade -----
-    drawRustStreak(bx + 20, by + 12, by + fh - 4, 0.30);
-    drawRustStreak(bx + W - 24, by + 16, by + fh - 8, 0.24);
-
-    // ----- Decor: oil drum + crate on the left side only -----
-    // Right-side decor removed so the fuel depot (now to the right of the
-    // station) has the 2-tile clearance required by BUILDING_STYLE §15.
-    drawCrate(bx - 14, groundY - 7, 7, 7);
-    drawOilDrum(bx - 22, groundY - 8);
+    // The tradesman's window and the old notices share the covered porch.
+    drawStationWindow(-56, -43, bathNightK());
+    ctx.fillStyle = BLD.woodDeep; ctx.fillRect(31, -43, 26, 27);
+    ctx.fillStyle = BLD.woodDark; ctx.fillRect(32, -42, 24, 25);
+    ctx.save(); ctx.translate(34, -40); ctx.rotate(-0.065);
+    drawPropagandaPoster(0, 0, 14, 18, 'star');
+    ctx.restore();
+    ctx.save(); ctx.translate(43, -35); ctx.rotate(0.06);
+    drawPropagandaPoster(0, 0, 12, 16, 'face');
+    ctx.restore();
+    drawDoubleDoor(-SHOP_DOOR_W / 2, -SHOP_SILL - SHOP_DOOR_H, SHOP_DOOR_W, SHOP_DOOR_H, t, shopDoorT);
+    // A worn approach plate bridges the threshold down to street level.
+    ctx.fillStyle = BLD.metalDark;
+    ctx.fillRect(-16, -SHOP_SILL, 32, SHOP_SILL);
+    for (var tread = 0; tread < 3; tread++) {
+      ctx.fillStyle = tread === 0 ? '#aa8974' : '#756760';
+      ctx.fillRect(-14 - tread, -SHOP_SILL + 1 + 2.5 * tread, 28 + 2 * tread, 1.4);
+    }
+    // Rail and exposed rollers on the heavy sliding doors.
+    ctx.fillStyle = BLD.outline; ctx.fillRect(-31, -50, 62, 3);
+    ctx.fillStyle = BLD.metalLight; ctx.fillRect(-30, -50, 60, 1);
+    for (var s = -1; s <= 1; s += 2) {
+      ctx.fillStyle = BLD.metalBase;
+      ctx.fillRect(s * (10 + Math.floor(SHOP_DOOR_W * 0.5 * 0.85 * shopDoorT)) - 2, -49, 4, 4);
+      ctx.fillStyle = BLD.outline;
+      ctx.fillRect(s * 64 - 3, porch + 5, 6, SHOP_AWNING - 6);
+      ctx.fillStyle = BLD.woodMid; ctx.fillRect(s * 64 - 2, porch + 6, 3, SHOP_AWNING - 10);
+      drawPorchBrace(s * 64, porch + 6, -s, 12);
+      drawRivetedPlate(s * 64 - 3, -12, 6, 10);
+    }
+    drawPorchAwning(left - 3, porch, wide + 6, 7);
+    ctx.fillStyle = BLD.metalDark; ctx.fillRect(-24, porch + 6, 1, 5);
+    drawOilLamp(-24, porch + 10, t);
+    drawCrate(left - 16, -12, 12, 12);
+    drawOilDrum(left - 24, -9);
+    ctx.restore();
   }
 
   // Open-air stone fireplace BETWEEN the КОМЕНДАТУРА station and the
@@ -49118,7 +49181,7 @@
     var depotX = pad.x - 40;     // leftPostX — innerGap+pumpW+outerGap+postW left of the pad
     var W = pad.w + 80;          // postW+outerGap+pumpW+innerGap + pad + innerGap+termW+outerGap+postW
     drawCachedStructure('pumppad', 33,
-      depotX - 18, groundY - 86, W + 36, 94,
+      depotX - 18, groundY - PUMP_CANOPY - 24, W + 36, PUMP_CANOPY + 32,
       (playerOnPumpPad() ? '1' : '0') + (player.refueling ? '1' : '0'),
       drawPumpPadContent);
     creekVillage.pumpSnow(pad.x + pad.w / 2, groundY);
@@ -49146,13 +49209,15 @@
     var W = (rightPostX + postW) - leftPostX;     // 6+8+16+10+64+10+16+8+6 = 144
     var padCenterX = pad.x + pad.w / 2;
 
-    var canopyY = groundY - 64;
+    var canopyY = groundY - PUMP_CANOPY;
     var canopyH = 12;
     var postH = groundY - canopyY;                 // posts run from canopy to ground
 
     // ---------- Support posts (drawn FIRST so canopy overlaps them at the top) ----------
     drawSupportPost(leftPostX + postW / 2, groundY, postH);
     drawSupportPost(rightPostX + postW / 2, groundY, postH);
+    drawPorchBrace(leftPostX + postW / 2, canopyY + canopyH, 1, 20);
+    drawPorchBrace(rightPostX + postW / 2, canopyY + canopyH, -1, 20);
 
     // ---------- Old-school fuel pump (left of pad, with 10 px gap) ----------
     drawFuelPump(pumpX, groundY, t, active);
@@ -49181,9 +49246,10 @@
     var canopyX = depotX - canopyOverhang;
     var canopyW = W + canopyOverhang * 2;          // 144 + 16 = 160
     drawCanopy(canopyX, canopyY, canopyW, canopyH);
+    ctx.fillStyle = BLD.metalLight; ctx.fillRect(canopyX, canopyY - 1, canopyW, 1);
 
     // ---------- Sign on top of the canopy ----------
-    var signW = 88, signH = 13;
+    var signW = 92, signH = 15;
     var signX = Math.floor(padCenterX - signW / 2);
     var signY = canopyY - signH - 2;
     drawSignBoard(signX, signY, signW, signH, '★ ЗАПРАВКА ★');
@@ -49202,7 +49268,16 @@
     }
     ctx.restore();
 
-    drawOilLamp(padCenterX, canopyY + canopyH + 4, t);
+    // The forecourt light swings on a short chain in the same gusts
+    // as the wind sock over the sluice.
+    ctx.save();
+    ctx.translate(padCenterX, canopyY + canopyH);
+    ctx.rotate(-Math.max(-0.38, Math.min(0.38, p4WindSpeed() / 350)) + 0.035 * Math.sin(t * 3));
+    ctx.fillStyle = BLD.metalDark; ctx.fillRect(-0.75, 0, 1.5, 9);
+    ctx.fillStyle = BLD.outline; ctx.fillRect(-5, 8, 11, 2);
+    ctx.fillStyle = BLD.woodLight; ctx.fillRect(-4, 8, 9, 1);
+    drawOilLamp(0, 10, t);
+    ctx.restore();
 
     // ---------- Bobbing parking arrow above the pad ----------
     drawParkingArrow(padCenterX, groundY - 8, t, active);
@@ -50064,8 +50139,42 @@
   function drawSluice() {
     var hx = sluiceAnchorX(), groundY = DECK_ROW * TILE;
     if (hx + 294 < cam.x || hx - 76 > cam.x + screenW ||
-        groundY + 4 < cam.y || groundY - 260 > cam.y + screenH) return;
+        groundY + TILE < cam.y || groundY - 260 > cam.y + screenH) return;
     drawSluiceContent();
+    drawSluiceHatch(groundY);
+  }
+
+  // The feed gate sits over the original dig site. The timber cover
+  // belongs to the soil tile, so drilling it leaves an open watercourse.
+  function drawSluiceHatch(groundY) {
+    var col = sluiceShaftCol(), row = world[DECK_ROW], cover = row[col];
+    ctx.save();
+    ctx.translate(col * TILE, groundY);
+    for (var side = -1; side <= 1; side += 2) {
+      var neighbor = row[col + side];
+      if (!neighbor || neighbor.type !== 'foundation') continue;
+      var edge = side < 0 ? -4 : TILE;
+      ctx.fillStyle = '#161924'; ctx.fillRect(edge, 0, 4, TILE);
+      ctx.fillStyle = '#556067'; ctx.fillRect(edge + 1, 0, 2, TILE - 2);
+      ctx.fillStyle = '#d59d59'; ctx.fillRect(edge + 1, 4, 2, 2); ctx.fillRect(edge + 1, 24, 2, 2);
+    }
+    if (cover && (cover.type === 'dirt' || cover.type === 'stone') && !cover.shiny) {
+      ctx.fillStyle = '#211e25'; ctx.fillRect(0, 0, TILE, TILE);
+      for (var slat = 0; slat < 5; slat++) {
+        var y = slat * 6;
+        ctx.fillStyle = slat % 2 ? '#563831' : '#624138'; ctx.fillRect(0, y, TILE, 5);
+        ctx.fillStyle = '#977057'; ctx.fillRect(0, y, TILE, 1);
+        ctx.fillStyle = '#2c2224'; ctx.fillRect(3, y + 2, 2, 2); ctx.fillRect(TILE - 5, y + 2, 2, 2);
+      }
+      // Two ochre cuts still point down when snow covers the deck.
+      ctx.lineWidth = 2.6;
+      for (var k = 0; k < 2; k++) {
+        var at = 8 + k * 8;
+        ctx.strokeStyle = '#f4c16c'; ctx.beginPath();
+        ctx.moveTo(9, at); ctx.lineTo(TILE / 2, at + 5); ctx.lineTo(23, at); ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   // The asset atlas paints this view independently of the camera.

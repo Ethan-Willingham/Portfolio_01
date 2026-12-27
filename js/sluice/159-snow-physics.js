@@ -59,16 +59,19 @@
     // cleared, with the deepest deposits against its two shoulders.
     var spacing=LIQUID_CELL/Math.sqrt(LIQUID_SNOW_DENSITY), base=SKY_ROWS*TILE;
     var season=Math.floor(Math.random()*9999), home=(DECK_CENTER_COL+.5)*TILE;
+    var westLip=sluiceFootingLeft()*TILE, hatch=sluiceShaftCol();
     function drift(x,period,seed) {
       var i=Math.floor(x/period), f=x/period-i;
       f=f*f*(3-2*f);
       return wHash(i,season,seed)*(1-f)+wHash(i+1,season,seed)*f;
     }
     for (var x=3; x<COLS*TILE-3 && snow.mass<23500; x+=spacing) {
-      var tile=tileAt(SKY_ROWS,Math.floor(x/TILE));
-      if(!tile || tile.type==='foundation'||!liquidWorldSolidAt(x,base+1))continue;
+      var col=Math.floor(x/TILE), tile=tileAt(SKY_ROWS,col);
+      // Start the hatch plowed like the granite around it. Fresh snowfall
+      // can still settle or tumble through an open shaft.
+      if(col===hatch || !tile || tile.type==='foundation'||!liquidWorldSolidAt(x,base+1))continue;
       var away=Math.abs(x-home)/TILE, scale=away<48?1:.36;
-      var lip=Math.min(Math.abs(x-DECK_LEFT_COL*TILE),Math.abs(x-(DECK_RIGHT_COL+1)*TILE));
+      var lip=Math.min(Math.abs(x-westLip),Math.abs(x-(DECK_RIGHT_COL+1)*TILE));
       var bank=drift(x,173,730)*9+drift(x,50,731)*5+drift(x,15,732)*2-3.6;
       var layers=Math.max(0,Math.floor(scale*bank+10*Math.exp(-lip*lip/2000)));
       for(var row=0;row<layers;row++){

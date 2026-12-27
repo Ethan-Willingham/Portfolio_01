@@ -526,7 +526,7 @@
     }
     function street(home, pad, y) {
       var night = bathNightK();
-      draw('rail', home + 85, y, 76, 30, fence, night, 66);
+      draw('shortRail', home + 96, y, 58, 30, fence, night, 46);
       draw('rail', home + 220, y, 76, 30, fence, night, 66);
       if (ENABLE_BATH && banyaX > pad + 210) draw('eastRail', pad + 151, y, 105, 30, fence, night, 94);
     }
@@ -738,10 +738,17 @@
     }
     // Weather stays live over the older shop and pump sprites even when
     // their canvases are reused between animation frames.
-    var shopLedges = [[-44, -86, 44, -86, 4], [-50, -46, 50, -46, 2]];
-    var pumpLedges = [[-80, -64, -45, -64], [-44, -80, 44, -80, 3], [45, -64, 80, -64]];
+    var shopLedges = [
+      [-63, -SHOP_HEIGHT, 63, -SHOP_HEIGHT, 4],
+      [-69, -SHOP_AWNING, 69, -SHOP_AWNING, 2.7]
+    ];
+    var pumpLedges = [
+      [-80, -PUMP_CANOPY, -47, -PUMP_CANOPY],
+      [-46, -PUMP_CANOPY - 18, 46, -PUMP_CANOPY - 18, 3],
+      [47, -PUMP_CANOPY, 80, -PUMP_CANOPY]
+    ];
     function dusting(x, y, ledges) {
-      if (x + 85 < cam.x || x - 85 > cam.x + screenW || y < cam.y || y - 100 > cam.y + screenH) return;
+      if (x + 85 < cam.x || x - 85 > cam.x + screenW || y < cam.y || y - SHOP_HEIGHT - 12 > cam.y + screenH) return;
       var cover = p4SnowCover();
       if (cover <= 0.03) return;
       var night = bathNightK();
