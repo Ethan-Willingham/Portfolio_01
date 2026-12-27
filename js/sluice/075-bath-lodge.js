@@ -3,6 +3,30 @@
   var bathHouse = null, bathDesk = '', bathSpecial = '', bathLanding = false;
   var bathHand = { id:null, target:'', x:0, y:0, vx:0, vy:0, tx:0, ty:0, show:false };
   var bathDefaults = { board:754, raft:1310, bucket:1410, jets:1120, cold:1445, falls:1020, current:1110 };
+  // One painted star per physical trick. The house keeps its inlay even
+  // when the book eventually retires an old visitor from its 120 entries.
+  var bathTricks=[
+    ['dives','Springboard','Drop a guest onto the striped end of the board.'],
+    ['rings','Bell strike','Toss a guest at the hanging bell. Release before impact.'],
+    ['bubbles','Bubble lift','Install bubble jets in Build. Tap the nozzle under a guest.'],
+    ['skips','Water skip','Throw Pip low and fast across the water to get a bounce.'],
+    ['cannonballs','Cannonball','Drop a heavy guest beside a floating friend.']
+  ];
+  var bathStarFlash=null, bathTricksOpen=false;
+  function bathStarLight(g,key) {
+    if (!bathHouse) return;
+    var index=bathTricks.findIndex(function(entry){return entry[0]===key;});
+    if(index<0 || (bathHouse.stars & (1<<index)))return;
+    bathHouse.stars |= 1<<index;
+    if(!bathMode || typeof hearthToolTime==='undefined')return;
+    bathStarFlash={index:index,at:hearthToolTime,id:g.s.id};
+    if(typeof sfxPlay==='function'&&key!=='rings')sfxPlay('ui-confirm',{gain:.26,rate:1.12});
+  }
+  function bathStarsText(){
+    var n=0;
+    for(var i=0;i<bathTricks.length;i++)if(bathHouse.stars & (1<<i))n++;
+    return n+' / '+bathTricks.length;
+  }
   var bathStones = {
     salt: ['Salt', 'Guests float higher in briny water.', 'brine', 1],
     amber: ['Amber', 'Slow, syrupy water resists motion.', 'amber', 2],
@@ -42,8 +66,14 @@
       Object.keys(r).forEach(function(k){ if(/^[a-zA-Z][a-zA-Z0-9]{0,25}$/.test(k)&&typeof r[k]==='number'&&isFinite(r[k])) copy[k]=r[k]; });
       bathHouse.records[id]=copy;bathHouse.ledger.push(id);
     });
+    bathStarFlash=null; bathTricksOpen=false;
+    bathHouse.stars=Number.isInteger(old.stars)?old.stars&31:0;
+    bathTricks.forEach(function(t,i){
+      if(bathHouse.ledger.some(function(id){return bathHouse.records[id][t[0]]>0;}))
+        bathHouse.stars |= 1<<i;
+    });
     bathDesk=bathSpecial=bathDockStatus='';bathBookRefresh=0;
-    bathHand.id=null; bathHand.show=false; bathHand.target='';
+    bathHand.welcome=0; bathHand.id=null; bathHand.show=false; bathHand.target='';
     if(typeof bathLoftReset==='function')bathLoftReset(old.loft);
     if(typeof bathPlayReset==='function')bathPlayReset();
     if(typeof bathBellReset==='function')bathBellReset();
@@ -125,18 +155,37 @@
     bathRoomNote(bathUpgrade(k)||bathHouse.blend===k?d[1]:'Removed '+d[0].toLowerCase()+'.');
     sfxPlay('ui-confirm');saveNow('bath-inlay');
   }
-  function bathRestock(k) {
-    var isWater=k==='water',price=isWater?15:25;
-    if(money<price)return bathRoomNote('Earn $75 from a warm bath, or bring supplies from town.');
-    if(isWater){
-      if(bathWaterCount()>=25000)return bathRoomNote('Your water reserve is already full.');
-      bathSiloQueue(0,5000,20);
-    }else{
-      if(forgeCount('coal')>=24)return bathRoomNote('The coal bin is full.');
-      forgeGive('coal',2);
+  // The cabinet and the purchase use the same quote. Water is sold by the
+  // 50 L delivery. Coal can top off the last space without a two-piece fee.
+  function bathDelivery(k) {
+    if(k==='water'&&bathWaterCount()<25000)return {quantity:50,price:15};
+    if(k==='coal'){
+      var room=FORGE_RESERVE.coal-forgeCount('coal');
+      if(room>0)return room===1?{quantity:1,price:12}:{quantity:2,price:25};
     }
-    money-=price;sfxPlay('ui-confirm');saveNow('bath-supply');
-    bathRoomNote(isWater?'50 L of spring water delivered.':'Two pieces of coal delivered.');
+    return {quantity:0,price:0};
+  }
+  function bathRestock(k) {
+    if(k!=='water'&&k!=='coal')return;
+    var isWater=k==='water',order=bathDelivery(k);
+    if(!order.quantity)return bathRoomNote(isWater?'There is already plenty of water in reserve.':'The coal bin is full.');
+    if(money<order.price)return bathRoomNote('Earn $75 from a warm soak or bring supplies from town.');
+    if(isWater){
+      // Match the rig deposit order. Top up existing water first, then
+      // use empty tanks. Other liquids keep their own storage and heat.
+      var left=order.quantity*100;
+      for(var pass=0;pass<2&&left;pass++){
+        for(var i=0;i<BATH_SILO_COUNT&&left;i++){
+          var tank=bathSiloTank(i);
+          if(pass===0?tank.type!==0:tank.count>0)continue;
+          left-=bathSiloPut(i,0,left,BATH_LIQUID_AMBIENT);
+        }
+      }
+      if(left)bathSiloQueue(0,left,BATH_LIQUID_AMBIENT);
+    }else if(!forgeGive('coal',order.quantity))return;
+    money-=order.price;sfxPlay('ui-confirm');saveNow('bath-supply');
+    bathRoomNote(isWater?'50 L of spring water delivered.':
+      order.quantity===1?'One piece of coal delivered.':'Two pieces of coal delivered.');
   }
   function bathResident(id) {
     return jelloBodies.find(function(b){return b.surfaceSlime&&b.surfaceSlime.id===id;});

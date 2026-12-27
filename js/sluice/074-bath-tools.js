@@ -2,7 +2,7 @@
   var bathTool = { mode: '', x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0,
     railX: 0, tilt: 0, tiltV: 0, jaw: 1, pointer: null, held: null,
     valve: false, spraying: false, touchInput: null, flow: 0, output: 0, bank: 0,
-    shower: false, rope: [], grab: false, grabT: 0 };
+    shower: false, rope: [], grab: false, grabT: 0, pick: null, carry: null, place: 0, dragged: false, lifted: false };
 
   // This metered valve and the hand hose draw from the same stored particles.
   // A pending fill holds no inventory. Closing the valve only cuts the flow.
@@ -68,7 +68,7 @@
       t.held = null;
       if (!quiet) sfxPlay('ui-click');
     }
-    t.grab = false; t.grabT = 0;
+    t.grab = false; t.grabT = 0; t.place = 0; t.pick = null; t.carry = null; t.dragged = false; t.lifted = false;
   }
   function bathToolCancel() {
     if (typeof bathHandCancel === 'function') bathHandCancel();
@@ -105,6 +105,17 @@
     }
     else if (action === 'tool-valve' && bathTool.mode === 'hose') { bathTool.valve = !bathTool.valve; sfxPlay('ui-click'); }
     else if (action === 'tool-spray' && bathTool.mode === 'hose') { bathTool.shower = !bathTool.shower; sfxPlay('ui-click'); }
+  }
+  function bathClawTransfer(t, x, y) {
+    // A tap asks for placement. Keep the jaws shut while braking, otherwise
+    // a long crossing launches the passenger at the full speed of the hoist.
+    t.tx=x; t.ty=y;
+    t.place=0.95 + Math.hypot(x-t.x,y-t.y)/500;
+    t.carry=null;
+  }
+  function bathClawPlace() {
+    bathToolRelease(false);
+    saveNow('bath-drop');
   }
   function bathToolAim(e) {
     var p = bathClientToWorld(e);
@@ -156,20 +167,30 @@
     bathPtrDown = false; hearthClearBoilerHover();
     bathToolAim(e); hearthCapture(e);
     if (t.mode === 'claw') {
-      bathToolAction('tool-grip');
-      if (t.grab) t.grabT = 0.5 + Math.hypot(t.tx - t.x, t.ty - t.y) / 620;
-    }
-    else t.spraying = true;
+      // Track the intended guest until the carriage arrives. On touch,
+      // a second tap means carry the guest there before opening the jaws.
+      var w = bathClientToWorld(e);
+      t.place = 0; t.downX = e.clientX; t.downY = e.clientY;
+      t.dragged = false; t.lifted = !!t.held; t.pick = t.carry = null;
+      if (!t.held) {
+        t.pick = w && bathGuestAt(w.x, w.y);
+        bathToolAction('tool-grip');
+        t.grabT = 0.65 + Math.hypot(t.tx - t.x, t.ty - t.y) / 510;
+      }
+    } else t.spraying = true;
     return true;
   }
   function bathToolPointerMove(e) {
     var t = bathTool;
     if (!bathMode || hearthView !== 'bath' || !t.mode || gamePaused || bathFading) return false;
     if (t.pointer !== null) {
-      if (t.pointer === e.pointerId) bathToolAim(e);
+      if (t.pointer === e.pointerId) {
+        if (t.mode === 'claw' && Math.hypot(e.clientX-t.downX,e.clientY-t.downY)>7) t.dragged=true;
+        bathToolAim(e);
+      }
       return true;
     }
-    if (e.pointerType === 'touch' || e.pointerType === 'pen' || hearthPress || hearthDrag || !bathToolPointerInRoom(e)) return false;
+    if (t.place || t.pick || e.pointerType === 'touch' || e.pointerType === 'pen' || hearthPress || hearthDrag || !bathToolPointerInRoom(e)) return false;
     bathToolRememberInput(e); bathToolAim(e); hearthClearBoilerHover();
     return true;
   }
@@ -177,6 +198,16 @@
     if (bathTool.pointer === null) return false;
     if (bathTool.pointer === e.pointerId) {
       bathToolAim(e); bathTool.pointer = null; bathTool.spraying = false;
+      if (bathTool.mode === 'claw') {
+        var t=bathTool;
+        if (t.held && (t.lifted || t.dragged)) {
+          if (t.dragged && Math.hypot(t.tx-t.x,t.ty-t.y)<24) bathClawPlace();
+          else bathClawTransfer(t,t.tx,t.ty);
+        } else if (t.dragged && t.pick) {
+          // A quick swipe can end before the claw reaches its guest.
+          t.carry={x:t.tx,y:t.ty};
+        }
+      }
       if (bathTool.mode === 'hand' || bathTool.mode === 'stir') {
         if (bathTool.held) bathToolRelease(false);
         bathTool.mode = ''; canvas.style.cursor = '';
@@ -229,6 +260,10 @@
       }
       return;
     }
+    if (t.pick && t.grab && !t.pick.paid) {
+      t.tx = t.pick.s.x;
+      t.ty = t.pick.s.y - 30;
+    }
     var b = bathToolBounds(), steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
     for (var n = 0; n < steps; n++) {
       // Recoil is opposite to the last emitted jet. The carriage spring
@@ -265,15 +300,23 @@
       var best = null, distance = Infinity;
       for (var i = 0; i < bathGuests.length; i++) {
         var g = bathGuests[i], d = Math.hypot(g.s.x - t.x, g.s.y - (t.y + 30));
-        if (!g.paid && d < g.s.r + 27 && d < distance) { best = g; distance = d; }
+        if ((!t.pick || t.pick === g) && !g.paid && d < g.s.r + 27 && d < distance) { best = g; distance = d; }
       }
       if (best) {
         t.held = best; best.manual = true; best.hop = null; best.st = 'play';
         best.s.settled = false; sfxPlay('ui-confirm');
+        if (t.carry) bathClawTransfer(t,t.carry.x,t.carry.y);
       }
     }
     t.grabT = Math.max(0, t.grabT - dt);
-    if (!t.grabT || t.held) t.grab = false;
+    if (t.grab && !t.grabT && !t.held) bathSetNotice('Missed. Point the claw at a guest and tap.');
+    if (!t.grabT || t.held) { t.grab = false; t.pick = t.carry = null; }
+    if (t.place > 0 && t.held) {
+      t.place = Math.max(0,t.place-dt);
+      var passenger=t.held.s;
+      if (!t.place || (Math.hypot(t.tx-t.x,t.ty-t.y)<14 && Math.abs(passenger.vx)<48 &&
+          Math.hypot(t.x-passenger.x,t.y+32-passenger.y)<32)) bathClawPlace();
+    }
     t.jaw += ((t.held || t.grab ? 0 : 1) - t.jaw) * (1 - Math.exp(-dt * 14));
     var running = t.mode === 'hose' && (t.valve || t.spraying);
     t.flow += ((running ? 1 : 0) - t.flow) * (1 - Math.exp(-dt * (running ? 9 : 20)));
@@ -308,7 +351,7 @@
         }
       }
     }
-    if (!available) { t.valve = false; t.flow = 0; }
+    if (!available) { t.valve = false; t.spraying = false; t.flow = 0; t.bank = 0; }
   }
   function bathToolProject(x, y, vx, vy, r) {
     var b = bathToolBounds(), c = b.curve;

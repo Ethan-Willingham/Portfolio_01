@@ -529,7 +529,7 @@
     var nav = hearthNavHeight(), layout = hearthRoomLayout(), scene = layout.scene;
     // Fit the vessel on the right and leave the dry landing above the tools.
     var main = BATH_FLOORS[0], mainCurve = bathTubCurve(main,main.tubs[0]);
-    var floorY = Math.max(72, Math.min(height * 0.38, height - (height<415?261:287)));
+    var floorY = Math.max(104, Math.min(height * 0.38, height - (height<415?261:287)));
     var belowFloor = mainCurve.y0 - main.fr * TILE + layout.shoulderDepth +
       layout.outerWorldW / (HEARTH_PHI * HEARTH_PHI);
     worldScale = Math.min(scene.w / BATH_VIEW_W, layout.bodyWidth / (mainCurve.x1 - mainCurve.x0 + 80),

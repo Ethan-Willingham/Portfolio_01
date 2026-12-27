@@ -38,7 +38,7 @@
     root.innerHTML=
       '<div id="hc-game">'+
       '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Wind, sky and weather"><i id="hc-sun"></i><span id="hc-clock"></span><span id="hc-wind"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+'</div>'+
-      '<div class="hc-right hc-group"><b id="hc-cash"></b><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
+      '<div class="hc-right hc-group"><b id="hc-cash"></b><button id="hc-stock" data-hc="stock" title="Restock coal or spring water"></button><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
       '<div id="hc-outdoors"><div id="hc-rail">'+
       '<div class="hc-instruments">'+
       '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
@@ -52,7 +52,7 @@
       '<div id="hc-warm"><div id="hc-steam">'+
       '<div class="hc-reading"><div><strong id="hc-litres"></strong><small>40 L min</small></div><i><u id="hc-level"></u></i></div>'+
       '<div class="hc-reading"><div><strong id="hc-heat"></strong><small>30–48°C</small></div><i class="hc-band"><u id="hc-needle"></u></i></div>'+
-      '<div id="hc-teach" aria-live="polite"></div><div id="hc-guestlist"></div>'+
+      '<div class="bn-guide"><small id="hc-phase"></small><div id="hc-teach" aria-live="polite"></div></div><div id="hc-guestlist"></div>'+
       p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+
       p3Btn('bell','Ring bell','','','Invite a visitor from outside')+'</div></div>'+
       '</div><div id="hc-earned" role="status"></div><section id="hc-desk" hidden></section>';
@@ -87,6 +87,17 @@
   }
   function p3Action(key) {
     if (gamePaused||!p3)return;
+    if (bathMode && (key==='rig'||key==='stock')) {
+      if (!hearthHand.silos && !hearthHand.rack && !bathBusy()) {
+        var tab=key==='rig'?'stones':'supply';
+        if(bathDesk===tab)bathDeskAction('close');
+        else {
+          if(!bathDesk||bathDesk==='guests')bathDeskAction('build');
+          if(bathDesk)bathDeskAction('tab-'+tab);
+        }
+      }
+      return;
+    }
     if(key==='wash') {if(sluiceStationCanOpen()) sluiceStationToggle();else showMsg('Return to the mill at the surface to wash your haul.');}
     if(key==='scoop')siphonToggle();
     if(key==='tank')siphonCycle();
@@ -176,6 +187,8 @@
     var a = p3El, temp = bathThermalTemperature(), ready = bathCanServe();
     var guest = p3InviteCandidate(), guide = bathGuide();
     var enough = bathWater >= BATH_MIN_WATER;
+    p3Text(a.stock, a.cash.textContent);
+    a.count.parentNode.title='Choose mineral treatments';
     a.vent.hidden = (temp < 40 && !p3.vent) || !bathWater;
     p3Text(a.vent.querySelector('span'), p3.vent ? 'Close vent' : 'Cool bath');
     p3Lit(a.vent, !!p3.vent || temp > 48);
@@ -186,24 +199,45 @@
     a.level.style.width = Math.min(100, bathWater / 100) + '%';
     a.needle.style.left = Math.max(1, Math.min(99, (temp - 10) * 2)) + '%';
     var cue = guide.text;
-    if (guide.action === 'bell' && guest) cue = 'Bath ready. Ring the bell to invite a guest.';
-    if (guide.action === 'bell' && !guest) cue = 'Bath ready. Guests will jump in on their own. You can keep mining.';
-    if (typeof bathPointHint === 'function' && !bathNoticeT) cue = bathPointHint() || cue;
+    if (guide.action === 'bell' && guest) cue = 'The next guest will come in shortly. Ring the bell to invite them now.';
+    if (guide.action === 'bell' && !guest) cue = 'Waiting for the next visitor. The bath stays open while you mine.';
+    var hint = typeof bathPointHint === 'function' && !bathNoticeT && !guide.action ? bathPointHint() : '';
+    if (hint) cue = hint;
+    var phase = hearthHand.rack ? 'Fuel rack' : hearthHand.silos ? 'Liquid tanks' :
+      bathSpecial ? {brush:'Brush',paddle:'Paddle',poker:'Fire poker'}[bathSpecial] :
+      bathTool.mode==='claw' ? 'Claw' : bathTool.mode==='hose' ? (bathTool.shower?'Shower':'Hose') :
+      hearthHand.tools ? 'Tools' : !enough ? 'Fill the bath' : temp>48 ? 'Cool the bath' :
+      !ready ? (guide.lit?'Heating the water':'Light the boiler') :
+      bathGuests.some(function(g){return !g.paid&&!g.revisit;}) ? 'Bath time' :
+      bathGuests.some(function(g){return g.revisit&&!g.paid;}) ? 'Free play' : 'Ready for guests';
+    if (hint) phase='Around the room';
+    if (bathStarFlash && hearthToolTime-bathStarFlash.at<3.4 && !bathNoticeT && !hearthHand.silos && !hearthHand.rack) {
+      phase='Bath tricks   '+bathStarsText();
+      cue=p3Name(bathStarFlash.id)+' lit a star! '+bathTricks[bathStarFlash.index][1]+
+        (bathHouse.stars===31?' completes the mosaic.':' added to the guest book.');
+    }
+    // Reuse the guidance line for a payment so the transient prize never
+    // covers the bucket, a guest, or a tank that's about to be tapped.
+    if (p3Loot && p3Loot.n && performance.now()-p3Loot.t<3800 && !bathNoticeT &&
+        !hearthHand.silos && !hearthHand.rack && !bathTool.mode && !bathSpecial) {
+      phase='Soak complete';
+      cue=p3Loot.name+' paid $'+(p3Loot.n*BATH_VISIT.pay)+' and left '+
+        (p3Loot.n===1?'a pearl shell.':p3Loot.n+' pearl shells.');
+    }
+    if (bathDesk && !bathNoticeT) {
+      phase = bathDesk === 'guests' ? 'Guest book' : 'Workshop';
+      cue = bathDesk === 'guests' ? 'Keep a friend after a soak or invite a past visitor back to play.' :
+        bathDesk === 'stones' ? 'Spend shells or materials to unlock a treatment permanently.' :
+        bathDesk === 'supply' ? 'The tap and hose share your water reserves.' :
+        'Tap the room to try your new equipment. You can move it by hand.';
+    }
+    p3Text(a.phase, phase);
     p3Text(a.teach, cue);
     a.steam.classList.toggle('tray', hearthHand.rack || hearthHand.silos);
     a.bell.hidden = !guest;
     if (guest) p3Text(a.bell.querySelector('span'), 'Invite ' + p3Name(guest.id));
     p3Text(a.guestlist, bathGuests.map(function (g) {
-      var soaking = !g.paid && ready && g.st === 'soak' && bathTool.held !== g;
-      if (g.revisit && !g.paid) return p3Name(g.s.id) + '  visiting';
-      if (g.loft && !g.paid) {
-        var left = bathLofts[g.loft].count;
-        if (!left) return p3Name(g.s.id) + '  dry';
-        if (!bathLoftReady(g)) return p3Name(g.s.id) + (g.loft==='cold'?'  cooling':'  paused');
-        soaking = bathTool.held !== g && g.s.wet > 0.25;
-      }
-      return p3Name(g.s.id) + '  ' + (g.paid ? 'paid' : soaking ?
-        Math.ceil(BATH_VISIT.seconds - g.soak) + 's left' : g.soak > 0 ? 'paused' : g.st === 'wait' || g.st === 'soak' ? 'waiting' : g.st === 'play' ? 'playing' : 'arriving');
+      return p3Name(g.s.id) + '  ' + bathGuestStatus(g);
     }).join('\n') || '$' + BATH_VISIT.pay + ' + 1 shell per guest');
   }
   function p3Refresh(){
@@ -228,6 +262,7 @@
     p3UI.className=(bathMode?'inside ':'')+(p3Watch&&!bathMode?'watch ':'')+(isMobile?'mobile':'');
     p3Text(a.cash,'$'+money.toLocaleString('en-US'));p3Text(a.count,p3.shells);
     if(bathMode){p3BathHud();return;}
+    a.count.parentNode.title='Shed shells unlock special tools';
     var mins=Math.floor(timeOfDay*1440)%1440;
     p3Text(a.clock,'Day '+p3.day+'  ·  '+('0'+Math.floor(mins/60)).slice(-2)+':'+('0'+mins%60).slice(-2));
     var wind=p4WindSpeed(), speed=Math.round(Math.abs(wind)*3.6/TILE);

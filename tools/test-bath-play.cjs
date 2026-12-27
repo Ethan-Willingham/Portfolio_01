@@ -163,3 +163,28 @@ console.log('PASS raft buoyancy, wave response, paddle torque, re-entry and gues
   assert.equal(s.bathWaterCount(),9500);
 }
 console.log('PASS upper pool isolation, capsize in 70 L and pointer cancellation');
+
+{
+  const {s,step,impulses,tap} = room();
+  s.bathFixture('jets').on = s.bathFixture('raft').on = true;
+  s.liquidSampleBall = () => ({surface:Infinity,bottom:Infinity,vx:0,vy:0});
+  step(.5);tap('jets');step(.3);
+  assert.equal(s.bathPlay.jets.power,0,'a dry nozzle stays idle while waves gather elsewhere');
+  assert.equal(s.bathPlay.jets.foam.length,0);
+  assert(!impulses.length && s.bathPlay.raft.probes.every(p=>p.surface===Infinity));
+  s.liquidSampleBall = () => ({surface:s.bathWaterline(),bottom:Infinity,vx:0,vy:0});
+  step(.15);
+  assert(s.bathPlay.jets.power>0 && s.bathPlay.jets.foam.length);
+  assert(s.bathPlay.raft.probes.every(p=>Number.isFinite(p.surface)));
+}
+{
+  const {s,step,emit}=room();
+  s.worldScale=.48;
+  const b=s.bathPlay.bucket, ring={x:b.x+38,y:b.y+47};
+  assert(s.bathPlayDown(ring,22));
+  assert(s.bathPlayUp({x:ring.x+14,y:ring.y+30},22));
+  step(1.5);
+  assert.equal(emit.reduce((sum,e)=>sum+e.n,0),800,'a diagonal pull on the ring trips the latch');
+  assert.equal(s.bathFixture('bucket').x,1410);
+}
+console.log('PASS wave troughs cut off buoyancy and jets, diagonal pull tips the bucket');

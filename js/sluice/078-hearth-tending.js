@@ -26,7 +26,7 @@
   }
   function hearthTendAt(p) {
     var layout = hearthTendLayout(hearthRoomLayout()), d = layout.door;
-    if (Math.abs(p.x - d.x) <= 22 && Math.abs(p.y - d.y) <= 22) return 'door';
+    if (Math.abs(p.x - d.x) <= 26 && Math.abs(p.y - d.y) <= 23) return 'door';
     return hearthContains(layout.bellows, p.x, p.y) ? 'bellows' : '';
   }
   function hearthTipPoint(p, r) {
@@ -95,6 +95,10 @@
     if (h.tool === 'door') {
       t.raised = h.moved ? h.aim > 1.01 : !t.raised;
       if (!h.moved) t.spin = t.raised ? 3 : -1;
+      if (typeof bathSetNotice === 'function') {
+        bathSetNotice(t.raised ? 'Grille open. More air reaches the fire.' : 'Grille lowered. The fire burns more slowly.');
+        bathNoticeT = 2;
+      }
     } else if (h.tool === 'bellows') {
       if (!h.moved) {
         hearthPump('boiler'); t.air = hearthBeds.boiler.air;
@@ -235,24 +239,33 @@
       c.restore();
     }
     var hot = !!(t.hand && t.hand.tool === 'bellows');
-    var hover = !hot && hearthHand.visible && hearthContains(r, hearthHand.x, hearthHand.y);
+    var hover = !hot && hearthHand.visible && !bathToolTouchControls() && hearthContains(r, hearthHand.x, hearthHand.y);
     c.save(); c.translate(r.x, r.y); c.scale(r.w / 112, r.h / 72);
     var fold = t.fold, angle = 0.42 - 0.37 * fold;
     // A fixed iron nozzle and pivot. The leather folds between two real
     // lever positions so the displaced volume is visible through the stroke.
+    // A small timber shelf and two cast feet seat the bellows in the wall.
+    c.fillStyle = 'rgba(8,12,15,.5)'; hearthChamfer(c, 1, 58, 96, 13, 3); c.fill();
+    c.fillStyle = '#160f12'; hearthChamfer(c, 1, 54, 95, 12, 3); c.fill();
+    c.fillStyle = '#663b27'; c.fillRect(3, 56, 91, 8);
+    c.fillStyle = '#d18a53'; c.fillRect(3, 56, 91, 2);
+    c.fillStyle = '#3f211c'; c.fillRect(9, 61, 77, 1);
     c.fillStyle = BLD.outline; c.fillRect(80, 35, 35, 15);
-    c.fillStyle = BLD.metalBase; c.fillRect(83, 37, 31, 10);
-    c.fillStyle = BLD.metalLight; c.fillRect(84, 38, 29, 2);
+    c.fillStyle = '#56646b'; c.fillRect(83, 37, 31, 10);
+    c.fillStyle = '#9eaca6'; c.fillRect(84, 38, 29, 2);
+    c.fillStyle = '#27353b'; c.fillRect(83, 44, 31, 3);
     c.fillStyle = BLD.goldDark; c.fillRect(99, 34, 7, 17);
     c.fillStyle = BLD.goldBright; c.fillRect(100, 36, 2, 7);
-    c.fillStyle = BLD.outline; c.fillRect(0, 56, 97, 10);
-    c.fillStyle = '#613520'; c.fillRect(2, 57, 93, 7);
-    c.fillStyle = '#ac693d'; c.fillRect(2, 57, 93, 2);
     for (var k = 0; k < 2; k++) {
-      c.fillStyle = BLD.metalDark; c.fillRect(9 + 68*k, 58, 11, 11);
+      c.fillStyle = '#1b2025'; c.fillRect(9 + 68*k, 57, 11, 12);
+      c.fillStyle = '#815033'; c.fillRect(10 + 68*k, 58, 9, 10);
+      c.fillStyle = '#edba74'; c.fillRect(10 + 68*k, 58, 9, 1.5);
       hearthIronBolt(c, 14.5 + 68*k, 63, 2.6);
     }
     c.translate(90, 45); c.lineJoin = 'round';
+    var leather = c.createLinearGradient(-71, 0, -6, 0);
+    leather.addColorStop(0,'#7e3929'); leather.addColorStop(0.17,'#b15c39');
+    leather.addColorStop(0.65,'#7a3024'); leather.addColorStop(1,'#341e1b');
     for (var j = 0; j < 4; j++) {
       var f0 = j / 4, f1 = (j + 1) / 4, left0 = -66 + Math.sin(f0 * angle) * 6;
       var left1 = -66 + Math.sin(f1 * angle) * 6;
@@ -260,9 +273,9 @@
       c.beginPath(); c.moveTo(-6, 4 - f0 * 9); c.lineTo(left0, bottom);
       c.lineTo(left0 - 4, (top + bottom) / 2); c.lineTo(left1, top);
       c.lineTo(-6, 4 - f1 * 9); c.closePath();
-      c.fillStyle = j % 2 ? '#673025' : '#883d2b'; c.fill();
+      c.fillStyle = leather; c.fill();
       c.strokeStyle = '#28140f'; c.lineWidth = 1.6; c.stroke();
-      c.strokeStyle = '#c0754c'; c.lineWidth = 1;
+      c.strokeStyle = '#f39d65'; c.lineWidth = 1;
       c.beginPath(); c.moveTo(left1, top + 1.2); c.lineTo(-27, 5 - f1 * 16); c.stroke();
     }
     for (var side = 0; side < 2; side++) {
@@ -272,7 +285,7 @@
       hearthChamfer(c, 0, 0, 88, 9, 2);
       c.fillStyle = '#a96134'; c.fill();
       c.strokeStyle = BLD.outline; c.lineWidth = 3; c.stroke();
-      c.fillStyle = side && (hover || hot) ? '#fff5b8' : '#e9b06d'; c.fillRect(3, 1, 81, 1.5);
+      c.fillStyle = side && (hover || hot) ? '#adf9e2' : '#f6c481'; c.fillRect(3, 1, 81, side && (hover || hot) ? 3 : 1.5);
       c.fillStyle = '#71351f'; c.fillRect(5, 6, 75, 2);
       for (var j = 0; j < 2; j++) {
         var at = j ? 69 : 13;
@@ -282,6 +295,7 @@
       }
       c.restore();
     }
+    c.fillStyle = '#e2a255'; c.beginPath(); c.arc(0,0,8.7,0,Math.PI*2); c.fill();
     hearthIronBolt(c, 0, 0, 6.4);
     c.restore();
   }
@@ -292,8 +306,8 @@
     var s = Math.max(0.52, Math.min(1.3, r.w / 720));
     var top = d.hinge, foot = d.y, extent = r.w * 0.328;
     var cx = r.x + r.w / 2, bar = extent * (1 - 0.08 * Math.cos(t.angle));
-    var handle = !!(t.hand && t.hand.tool === 'door') || (hearthHand.visible &&
-      Math.abs(hearthHand.x - d.x) < 22 && Math.abs(hearthHand.y - foot) < 22);
+    var handle = !!(t.hand && t.hand.tool === 'door') || (hearthHand.visible && !bathToolTouchControls() &&
+      Math.abs(hearthHand.x - d.x) <= 26 && Math.abs(hearthHand.y - foot) <= 23);
     c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
     // Suspension straps meet the copper on the same curve as the fire.
     var f = BATH_FLOORS[0], bowl = bathTubCurve(f, f.tubs[0]);
@@ -302,8 +316,10 @@
       var upper = (bowl.y0 + bowl.depthAt(rimX) + 22 - cam.y) * worldScale;
       var width = 13 * s;
       c.fillStyle = BLD.outline; c.fillRect(x - width/2, upper, width, top - upper + 1);
-      c.fillStyle = '#373739'; c.fillRect(x - 4*s, upper + 2*s, 8*s, top - upper);
-      c.fillStyle = '#705d47'; c.fillRect(x - 4*s, upper + 2*s, 1.6*s, top - upper);
+      c.fillStyle = '#30404a'; c.fillRect(x - 4*s, upper + 2*s, 8*s, top - upper);
+      c.fillStyle = '#868e86'; c.fillRect(x - 4*s, upper + 2*s, 1.6*s, top - upper);
+      c.fillStyle = '#9b6035'; c.fillRect(x - 6*s, upper + 2*s, 12*s, 10*s);
+      c.fillStyle = '#efbd79'; c.fillRect(x - 6*s, upper + 2*s, 12*s, 2*s);
       hearthIronBolt(c, x, upper + 7*s, 2.8*s);
     }
     // The raised leaf foreshortens against the hinge axle, leaving the
@@ -317,35 +333,40 @@
         if (!j) continue;
         c.moveTo(cx + extent * j / 5 + off, top); c.lineTo(cx + bar * j / 5 + off, foot);
       }
-      c.strokeStyle = pass === 0 ? '#100f10' : pass === 1 ? '#393b3d' : '#807866';
+      c.strokeStyle = pass === 0 ? '#0e1014' : pass === 1 ? '#34414a' : '#9c9983';
       c.lineWidth = (pass === 0 ? 6.6 : pass === 1 ? 4.2 : 1) * s; c.stroke();
     }
     for (var side = -1; side <= 1; side += 2) {
       var x = cx + extent * side;
       c.fillStyle = BLD.outline; c.fillRect(x - 10 * s, top - 7 * s, 20 * s, 13 * s);
-      c.fillStyle = BLD.metalDark; c.fillRect(x - 9 * s, top - 6 * s, 18 * s, 11 * s);
-      c.fillStyle = BLD.metalLight; c.fillRect(x - 8 * s, top - 4 * s, 16 * s, 2 * s);
+      c.fillStyle = '#754527'; c.fillRect(x - 9 * s, top - 6 * s, 18 * s, 11 * s);
+      c.fillStyle = '#dea463'; c.fillRect(x - 8 * s, top - 5 * s, 16 * s, 2 * s);
       hearthIronBolt(c, x, top, 3 * s);
       hearthIronBolt(c, cx + bar * side, foot, 2.6 * s);
     }
     c.save(); c.translate(d.x, foot);
-    var size = Math.max(0.72, s); c.scale(size, size);
-    c.fillStyle = BLD.outline; hearthChamfer(c, -20, -6, 40, 12, 3); c.fill();
-    c.fillStyle = '#915228'; c.fillRect(-16, -4, 32, 8);
-    c.fillStyle = handle ? '#fff2bd' : '#edb863'; c.fillRect(-16, -3, 32, 3);
+    var size = Math.max(0.8, Math.min(1.1,s)); c.scale(size, size);
+    c.fillStyle = BLD.outline; hearthChamfer(c, -24, -8, 48, 16, 4); c.fill();
+    c.fillStyle = '#915228'; hearthChamfer(c, -22, -6, 44, 12, 3); c.fill();
+    c.fillStyle = handle ? '#9cefd3' : '#edb863'; c.fillRect(-19, -5, 38, 6);
+    c.fillStyle = handle ? '#d4fff1' : '#ffe0a2'; c.fillRect(-18, -5, 36, 2);
     for (var k = -1; k <= 1; k += 2) {
-      c.fillStyle = '#c58340'; c.fillRect(15 * k - 2, -6, 4, 12);
-      c.fillStyle = '#ffe4a0'; c.fillRect(15 * k - 2, -5, 4, 2);
+      c.fillStyle = '#65371e'; c.fillRect(16 * k - 3, -7, 6, 14);
+      c.fillStyle = '#c58340'; c.fillRect(16 * k - 2, -6, 4, 12);
+      c.fillStyle = '#ffe4a0'; c.fillRect(16 * k - 2, -5, 4, 2);
     }
     // The pull ring points toward the direction in which the door moves.
     c.scale(1, t.raised ? 1 : -1);
-    c.beginPath(); c.moveTo(-7, 4); c.lineTo(-7, 9); c.quadraticCurveTo(0, 18, 7, 9); c.lineTo(7, 4);
-    c.strokeStyle = BLD.outline; c.lineWidth = 6; c.stroke();
-    c.strokeStyle = handle ? '#ffefb8' : '#e7aa59'; c.lineWidth = 2.6; c.stroke();
+    c.beginPath(); c.moveTo(-10, 5); c.lineTo(-10, 12); c.quadraticCurveTo(0, 21, 10, 12); c.lineTo(10, 5);
+    c.strokeStyle = BLD.outline; c.lineWidth = 7; c.stroke();
+    c.strokeStyle = handle ? '#a7f5db' : '#efb561'; c.lineWidth = 3.4; c.stroke();
+    c.beginPath(); c.moveTo(-4,-2); c.lineTo(0,1); c.lineTo(4,-2);
+    c.strokeStyle = '#603823'; c.lineWidth = 2.2; c.stroke();
     c.restore();
     var tip = t.tip;
     var poker = hearthHand.mode === 'poker' || (typeof bathSpecial !== 'undefined' && bathSpecial === 'poker');
-    if (!tip && poker && !t.hand && !handle && hearthHand.visible && !hearthHand.rack && !hearthHand.silos) {
+    if (!tip && poker && !t.hand && !handle && hearthHand.visible && !bathToolTouchControls() &&
+        !hearthHand.rack && !hearthHand.silos) {
       var aim = hearthTipPoint(hearthHand, r);
       if (hearthChamberContains(aim.x, aim.y, 0)) { tip = aim; c.globalAlpha = 0.74; }
     }
@@ -359,6 +380,8 @@
       c.fillStyle = BLD.outline; hearthChamfer(c, 116, -7, 52, 14, 4); c.fill();
       c.fillStyle = BLD.woodBase; c.fillRect(119, -4, 45, 8);
       c.fillStyle = BLD.woodPale; c.fillRect(119, -3, 45, 2);
+      c.fillStyle = '#52241d';
+      for (var band = 127; band < 157; band += 5) c.fillRect(band, -3, 1.8, 7);
       c.fillStyle = BLD.goldBase; c.fillRect(117, -6, 6, 12); c.fillRect(158, -6, 4, 12);
       if (t.hot > 0.03) {
         c.strokeStyle = hearthArtColor('#ff8039', Math.min(1, t.hot * 1.5));

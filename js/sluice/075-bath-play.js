@@ -18,10 +18,27 @@
     if (typeof bathMemory !== 'function') return;
     var m = bathMemory(g);
     if (m) m[key] = Math.min(9999, (m[key] || 0) + 1);
+    if (typeof bathStarLight==='function') bathStarLight(g,key);
   }
   function bathPlayFixture(key) {
     var f = typeof bathFixture === 'function' ? bathFixture(key) : null;
     return f && f.on ? f : null;
+  }
+  // The trolley can slide past other fittings. On release it settles in
+  // the closest free stretch of rail, leaving room for the red pull cord.
+  function bathBucketBerth(x, c) {
+    var lo = c.x0 + 94, hi = c.x1 - 94, mid = (c.x0 + c.x1) / 2;
+    var falls = bathPlayFixture('falls'), cold = bathPlayFixture('cold');
+    var left = falls ? falls.x - 153 : mid - 71;
+    var right = cold ? cold.x - 139 : hi;
+    if (x <= left || x >= mid + 62 && x <= right || cold && x >= cold.x + 112) return x;
+    var choices = [left, mid + 62, right, cold ? cold.x + 112 : hi], best = Infinity, berth = x;
+    for (var i = 0; i < choices.length; i++) {
+      var p = choices[i];
+      if (p < lo || p > hi || p > left && p < mid + 62 || cold && p > right && p < cold.x + 112) continue;
+      if (Math.abs(p - x) < best) { best = Math.abs(p - x); berth = p; }
+    }
+    return berth;
   }
   function bathPlayMount(b, key, fallback, margin) {
     var f = bathPlayFixture(key), toy = bathPlay[key], c = b.curve;
@@ -31,7 +48,10 @@
     }
     var x = key === 'board' ? c.x0 - 14 :
       bathPlayClamp(isFinite(f.x) && f.x > 0 ? f.x : fallback, c.x0 + margin, c.x1 - margin);
-    if (toy && key === 'bucket') toy.mount = x;
+    if (key === 'bucket') {
+      if (!bathPlay.pick || bathPlay.pick.key !== key) f.x = x = bathBucketBerth(x, c);
+      if (toy) toy.mount = x;
+    }
     if (!toy || x !== toy.mount) {
       toy = bathPlay[key] = { x: x, mount: x, y: b.floor - 9, vx: 0, vy: 0, a: 0, w: 0 };
       if (key === 'board') { toy.q = 0; toy.speed = 0; }
@@ -131,7 +151,9 @@
     var sample = typeof liquidSampleBall === 'function' && bathWater > 0 ?
       liquidSampleBall(x, line + 3, 19, 0) : null;
     var near = sample && isFinite(sample.surface);
-    var surface = near ? bathPlayClamp(sample.surface, line - 29, line + 24) : line;
+    // No nearby water is different from running without a live solver.
+    // Otherwise a trough or a dry end of the tub supports the raft in air.
+    var surface = near ? bathPlayClamp(sample.surface, line - 29, line + 30) : sample ? Infinity : line;
     p.surface = bathWater > 0 && c.y0 + c.depthAt(x) > surface + 3 ? surface : Infinity;
     p.vx = near ? sample.vx : 0; p.vy = near ? sample.vy : 0;
   }
@@ -300,13 +322,24 @@
   // Air adds momentum, never liquid. A row of ports presses a column of
   // water upwards. Short pulses keep the mutation journal bounded on mobile.
   function bathJetsTick(t, dt, line, raft) {
-    var wet = bathWater > 0 && line < t.y - 1;
+    t.air -= dt;
+    var pulse = t.air <= 0;
+    if (pulse || t.lastX !== t.x || !bathWater) {
+      t.lastX = t.x;
+      t.line = bathWater > 0 ? line : Infinity;
+      if (bathWater > 0 && typeof liquidSampleBall === 'function') {
+        var water = liquidSampleBall(t.x, t.y - 10, 17, 0);
+        t.line = water && isFinite(water.surface) && !(water.bottom < t.y - 16) ?
+          Math.min(line + 25, water.surface) : Infinity;
+      }
+    }
+    var wet = t.line < t.y - 1;
+    if (wet) line = t.line;
     t.pulse = Math.max(0, t.pulse - dt);
     t.power = wet ? 1 + 3 * Math.min(1, t.pulse / 0.21) : 0;
+    if (pulse) t.air = Math.max(0.025, t.air + 0.125);
     if (wet) {
-      t.air -= dt;
-      if (t.air <= 0) {
-        t.air += 0.125;
+      if (pulse) {
         if (typeof liquidToolImpulse === 'function') {
           liquidToolImpulse(t.x, t.y - 7, 33, 0, -58 * t.power);
         }
@@ -335,7 +368,8 @@
   function bathJetsLift(t, g, dt, line) {
     var s = g.s, dx = s.x - t.x;
     var span = s.r + 27 + Math.max(0, t.y - s.y) * 0.08;
-    if (!t.power || Math.abs(dx) >= span || s.y + s.r < line - 5 || s.y - s.r > t.y) return;
+    if (!t.power || Math.abs(dx) >= span || s.y + s.r < Math.min(line,t.line) - 5 || s.y - s.r > t.y ||
+        typeof liquidSampleBall === 'function' && !(s.wet > 0)) return;
     var lift = t.power * (1 - Math.pow(dx / span, 2)) / bathPlayMass(s);
     if (bathTool.held !== g) {
       var thrust = (t.power > 1 ? 300 : 68) * lift * dt;
@@ -438,14 +472,14 @@
     if (bucket && Math.hypot(bucket.x - x, bucket.y - y) < 55)
       bucket.w += (vx - bucket.vx) * Math.min(dt * 10, 1) / bucket.length;
   }
-  function bathPlayDown(p, id, probe) {
+  function bathPlayDown(p, id, probe, visibleOnly) {
     if (!p || bathPlay.pick || (typeof bathGuestAt === 'function' && bathGuestAt(p.x, p.y))) return false;
-    var pad = Math.max(22, 22 / Math.max(0.1, typeof worldScale === 'number' ? worldScale : 1));
+    var pad = visibleOnly ? 12 : Math.max(22, 22 / Math.max(0.1, typeof worldScale === 'number' ? worldScale : 1));
     var key = '', arm = 0, t = bathPlay.bucket, best = Infinity;
     if (t) {
-      var d = Math.min(Math.hypot(p.x - t.x, p.y - t.y),
-        Math.hypot(p.x - t.x - 38, p.y - t.y - bathPlayClamp(p.y - t.y, 10, 47 + t.tug)));
-      if (d < Math.max(34, pad)) { key = 'bucket'; best = d; }
+      var body = Math.hypot(p.x - t.x, p.y - t.y);
+      var cord = Math.hypot(p.x - t.x - 38, p.y - t.y - bathPlayClamp(p.y - t.y, 10, 47 + t.tug));
+      if (body < Math.max(31, pad) || cord < Math.max(15, pad)) { key = 'bucket'; best = Math.min(body, cord); }
     }
     if (bathPlay.raft) {
       var q = bathRaftNearest(bathPlay.raft, p.x, p.y);
@@ -459,13 +493,14 @@
     var board = bathPlay.board;
     if (board) {
       var u = bathPlayClamp((p.x - board.x) / BATH_PLANK, 0, 1);
-      var v = Math.hypot(p.x - board.x - BATH_PLANK * u, p.y - board.y - board.q * bathBoardMode(u));
+      var v = Math.hypot(p.x - board.x - BATH_PLANK * u, p.y - board.y - 4 - board.q * bathBoardMode(u));
       if (v < pad && v < best) key = 'board';
     }
     if (!key || !bathPlayFixture(key)) return false;
     if (probe) return key;
     bathPlay.pick = { key: key, id: id, x: p.x, y: p.y, sx: p.x, sy: p.y, arm: arm,
-      mount: bathPlay[key].mount, moved: false, movedX: false, tipped: false };
+      mount: bathPlay[key].mount, moved: false, movedX: false, tipped: false,
+      cord: key === 'bucket' && cord < body && p.y > t.y + 10 };
     return true;
   }
   function bathPlayMove(p, id) {
@@ -474,16 +509,17 @@
     if (!p) return true;
     var dx = p.x - pick.sx, dy = p.y - pick.sy;
     pick.x = p.x; pick.y = p.y;
-    if (Math.hypot(dx, dy) > 8) pick.moved = true;
+    var slop = Math.max(8, 6 / Math.max(0.1, typeof worldScale === 'number' ? worldScale : 1));
+    if (Math.hypot(dx, dy) > slop) pick.moved = true;
     var key = pick.key, t = bathPlay[key];
     if (key === 'bucket' || key === 'jets') {
       var f = bathPlayFixture(key), c = bathToolBounds().curve, margin = key === 'bucket' ? 94 : 31;
       if (!f) { bathPlayCancel(); return true; }
-      if (Math.abs(dx) > 9 && !pick.tipped) pick.movedX = true;
+      if (Math.abs(dx) > slop && !pick.tipped && (!pick.cord || Math.abs(dx) > Math.abs(dy) * 1.35)) pick.movedX = true;
       if (pick.movedX) f.x = bathPlayClamp(pick.mount + dx, c.x0 + margin, c.x1 - margin);
       if (key === 'bucket') {
         if (pick.movedX) t.mount = f.x;
-        if (dy > 15 && !pick.movedX && !pick.tipped) {
+        if (dy > (pick.cord ? slop : 15) && !pick.movedX && !pick.tipped) {
           pick.tipped = true; bathBucketStart(t, c);
         }
       } else if (pick.movedX) {
@@ -496,6 +532,10 @@
     if (!bathPlayMove(p, id) || !bathPlay.pick) return false;
     var pick = bathPlay.pick, key = pick.key, t = bathPlay[key];
     if (key === 'bucket' && !pick.moved && !pick.tipped) bathBucketStart(t, bathToolBounds().curve);
+    if (key === 'bucket' && pick.movedX) {
+      var gear = bathPlayFixture(key);
+      if (gear) t.mount = gear.x = bathBucketBerth(gear.x, bathToolBounds().curve);
+    }
     if (key === 'board' && t.q < 4) t.speed += 195;
     if (key === 'raft') {
       if (!pick.moved) bathRaftKick(t, pick.sx, pick.sy, 0, 135);
@@ -507,7 +547,7 @@
     }
     if (key === 'jets' && !pick.moved) {
       t.pulse = 0.58; t.air = 0;
-      if (bathWater > 0 && bathWaterline() < t.y - 1) bathPlaySound('liquid-exit', 0.34, 1.32);
+      if (bathWater > 0 && t.line < t.y - 1) bathPlaySound('liquid-exit', 0.34, 1.32);
       else if (typeof bathSetNotice === 'function') bathSetNotice('Slide the jets under the water to start bubbling.');
     }
     bathPlayCancel();
@@ -527,23 +567,36 @@
     // A steel shoe, pinned behind the landing, holds a loaded brass coil.
     c.fillStyle = BLD.outline; c.fillRect(-26, 3, 45, 23); c.fillRect(6, 15, 83, 8);
     c.beginPath(); c.moveTo(12, 18); c.lineTo(83, 18); c.lineTo(20, 44); c.closePath();
-    c.fillStyle = BLD.metalDark; c.fill(); bathPlayStroke(c, BLD.outline, 3);
-    c.fillStyle = BLD.metalLight; c.fillRect(-21, 13, 106, 4);
+    c.fillStyle = '#1e4d58'; c.fill(); bathPlayStroke(c, BLD.outline, 3);
+    c.fillStyle = '#b17b46'; c.fillRect(-21, 13, 106, 6);
+    c.fillStyle = '#ffe0a2'; c.fillRect(-21, 13, 106, 2);
     c.beginPath(); c.moveTo(24, 22); c.lineTo(62, 22); c.lineTo(24, 36); c.closePath();
     c.fillStyle = BLD.outline; c.fill();
-    c.beginPath(); c.moveTo(49, 16);
-    var start = -4 + t.q * bathBoardMode(55 / BATH_PLANK);
-    for (var i = 1; i <= 9; i++) c.lineTo(56 + (i % 2 ? 8 : -8), 16 + (start - 16) * i / 9);
-    bathPlayStroke(c, BLD.outline, 5); bathPlayStroke(c, BLD.goldBright, 2.3);
-    c.beginPath(); c.moveTo(-23, 4.5);
-    for (var k = 0; k <= 16; k++) c.lineTo(BATH_PLANK * k / 16, 4.5 + t.q * bathBoardMode(k / 16));
-    bathPlayStroke(c, BLD.outline, 15); bathPlayStroke(c, BLD.woodDark, 10);
-    c.save(); c.translate(0,-2.1); bathPlayStroke(c, BLD.woodLight, 6);
-    c.translate(0,-1); bathPlayStroke(c, BLD.woodPale, 1.8); c.restore();
+    c.beginPath(); c.moveTo(29, 35);
+    var start = 5 + t.q * bathBoardMode(39 / BATH_PLANK);
+    for (var i = 1; i <= 7; i++) c.lineTo(39 + (i % 2 ? 10 : -10), 35 + (start - 35) * i / 7);
+    bathPlayStroke(c, BLD.outline, 5); bathPlayStroke(c, '#ffd58b', 2.3);
+    for (var layer = 0; layer < 2; layer++) {
+      var offset = layer ? 1 : 4.5;
+      c.beginPath(); c.moveTo(-23, offset);
+      for (var k = 0; k <= 16; k++) c.lineTo(BATH_PLANK * k / 16, offset + t.q * bathBoardMode(k / 16));
+      if (layer) {
+        bathPlayStroke(c, '#db9452', 6); bathPlayStroke(c, '#ffe09a', 1.9);
+      } else {
+        bathPlayStroke(c, BLD.outline, 16); bathPlayStroke(c, '#804027', 11);
+      }
+    }
+    c.fillStyle = '#593120';
+    for (var knot = 0; knot < 5; knot++) {
+      var hx = 17 + 22 * knot;
+      c.fillRect(hx, 5.5 + t.q * bathBoardMode(hx / BATH_PLANK), 8 + 5 * (knot % 2), 1.3);
+    }
     for (var j = 0; j <= 5; j++) {
       var x = BATH_PLANK - j * 6, u = x / BATH_PLANK;
-      c.fillStyle = j % 2 ? BLD.goldPale : BLD.redBase;
-      c.fillRect(x - 3, t.q * bathBoardMode(u) + 0.6, 5.8, 7.2);
+      c.save(); c.translate(x, t.q * bathBoardMode(u));
+      c.rotate(Math.atan(t.q * (3 * u - 1.5 * u * u) / BATH_PLANK));
+      c.fillStyle = j % 2 ? '#ffe49d' : '#df5436';
+      c.fillRect(-3, -0.7, 6.1, 9); c.restore();
     }
     c.fillStyle = BLD.metalDark; c.fillRect(-24, -4, 32, 16);
     c.fillStyle = BLD.metalLight; c.fillRect(-22, -4, 28, 3);
@@ -555,8 +608,12 @@
     var L = BATH_RAFT_ARM;
     c.beginPath(); c.moveTo(-L, 0); c.lineTo(L, 0);
     bathPlayStroke(c, BLD.outline, 21); bathPlayStroke(c, BLD.woodDark, 17);
-    c.fillStyle = BLD.woodMid; c.fillRect(-L, -7, 2 * L, 11);
-    c.fillStyle = BLD.woodPale; c.fillRect(-L, -7, 2 * L, 3);
+    var cedar = c.createLinearGradient(0, -8, 0, 9);
+    cedar.addColorStop(0, '#ffde92'); cedar.addColorStop(.28, '#e89a53');
+    cedar.addColorStop(.71, '#ad5930'); cedar.addColorStop(1, '#613123');
+    c.fillStyle = cedar; c.fillRect(-L, -8, 2 * L, 16);
+    c.fillStyle = '#ffe6ac'; c.fillRect(-L, -7, 2 * L, 1.4);
+    c.fillStyle = '#793e25'; c.fillRect(-L, .3, 2 * L, 1.3);
     c.fillStyle = BLD.woodDark;
     for (var k = 0; k < 6; k++) c.fillRect(-44 + k * 16, 1 + 1.4 * Math.sin(k * 5), 10, 1.3);
     for (var i = -1; i <= 1; i += 2) {
@@ -569,8 +626,9 @@
         c.beginPath(); c.moveTo(x - 2, -8); c.lineTo(x - 1, -3); bathPlayStroke(c, BLD.goldPale, 2.4);
       }
     }
-    c.fillStyle = BLD.metalDark; c.fillRect(-8, -10, 16, 20);
-    c.fillStyle = BLD.metalLight; c.fillRect(-6, -9, 12, 3); bathPlayPin(c, 0, 1, 4);
+    c.fillStyle = '#152427'; c.fillRect(-10, -10, 20, 20);
+    c.fillStyle = '#275766'; c.fillRect(-8, -9, 16, 18);
+    c.fillStyle = '#74aaa7'; c.fillRect(-7, -9, 14, 3); bathPlayPin(c, 0, 1, 4.8);
     c.restore();
     var left = t.probes[0].surface, right = t.probes[1].surface;
     if (!isFinite(left) && !isFinite(right)) return;
@@ -578,7 +636,7 @@
     c.beginPath(); c.roundRect(-L - 9, -9, L * 2 + 18, 18, 9); c.clip();
     c.rotate(-t.a);
     var y = (isFinite(left) && isFinite(right) ? (left + right) * 0.5 : Math.min(left, right)) - t.y;
-    c.globalAlpha = 0.56; c.fillStyle = BLD.waterBase; c.fillRect(-70, y, 140, 226);
+    c.globalAlpha = 0.44; c.fillStyle = '#168197'; c.fillRect(-70, y, 140, 226);
     c.globalAlpha = 0.92; c.fillStyle = BLD.waterFoam; c.fillRect(-70, y, 140, 1.9);
     c.restore();
   }
@@ -595,7 +653,10 @@
     bathPlayStroke(c, BLD.outline, 7); bathPlayStroke(c, BLD.metalLight, 3);
     c.rotate((t.dir || 1) * t.tilt);
     c.beginPath(); c.moveTo(-30, -20); c.lineTo(30, -20); c.lineTo(22, 24); c.lineTo(-22, 24); c.closePath();
-    c.fillStyle = BLD.woodMid; c.fill(); bathPlayStroke(c, BLD.outline, 5);
+    var wood = c.createLinearGradient(-27, 0, 27, 0);
+    wood.addColorStop(0, '#815337'); wood.addColorStop(.27, '#e4964d');
+    wood.addColorStop(.72, '#9e4628'); wood.addColorStop(1, '#51271e');
+    c.fillStyle = wood; c.fill(); bathPlayStroke(c, BLD.outline, 5);
     c.save(); c.clip();
     for (var i = -2; i <= 2; i++) {
       c.beginPath(); c.moveTo(i * 12 - 5, -19); c.lineTo(i * 9.2 - 4, 23);
@@ -607,8 +668,11 @@
     for (var band = 0; band < 2; band++) {
       var w = band ? 25 : 30, by = band ? 12 : -15;
       c.fillStyle = BLD.outline; c.fillRect(-w, by, w * 2, 9);
-      c.fillStyle = BLD.metalBase; c.fillRect(-w + 1, by + 2, w * 2 - 2, 5);
-      c.fillStyle = BLD.metalPale; c.fillRect(-w + 3, by + 2, w * 1.6, 1.7);
+      c.fillStyle = '#31555c'; c.fillRect(-w + 1, by + 2, w * 2 - 2, 5);
+      c.fillStyle = '#92c4c1'; c.fillRect(-w + 3, by + 2, w * 1.6, 1.7);
+      for (var rivet = -1; rivet <= 1; rivet += 2) {
+        c.fillStyle = '#f4b764'; c.fillRect(rivet * (w - 7) - 1, by + 4, 2.5, 2);
+      }
     }
     c.beginPath(); c.ellipse(0, -21, 31, 6, 0, 0, Math.PI * 2);
     c.fillStyle = BLD.woodDeep; c.fill(); bathPlayStroke(c, BLD.outline, 4); bathPlayStroke(c, BLD.woodPale, 2);
@@ -625,19 +689,27 @@
     c.beginPath(); c.moveTo(23, 1); c.quadraticCurveTo(39, 5, 38, end);
     bathPlayStroke(c, BLD.outline, 7); bathPlayStroke(c, BLD.goldPale, 3);
     c.beginPath(); c.arc(38, end, 10, 0, Math.PI * 2); bathPlayStroke(c, BLD.outline, 10);
-    bathPlayStroke(c, BLD.redBase, 6);
-    c.beginPath(); c.arc(38, end, 10, -2.8, -0.7); bathPlayStroke(c, BLD.redBright, 3);
+    bathPlayStroke(c, '#e75030', 6);
+    c.beginPath(); c.arc(38, end, 10, -2.8, -0.7); bathPlayStroke(c, '#ffcb77', 2.8);
     c.restore();
   }
   function bathJetsDraw(c, t) {
     c.save(); c.translate(t.x, t.y); c.rotate(t.a);
+    if (t.power) {
+      var glow = c.createRadialGradient(0, -6, 3, 0, -6, 37 + t.power * 3);
+      glow.addColorStop(0, 'rgba(98,245,255,' + (.24 + .12 * t.power) + ')');
+      glow.addColorStop(1, 'rgba(86,246,255,0)');
+      c.fillStyle = glow; c.fillRect(-51, -55, 102, 64);
+    }
     c.fillStyle = BLD.outline; c.fillRect(-30, -4, 60, 15);
     c.fillStyle = BLD.goldDark; c.fillRect(-28, -2, 56, 10);
     c.fillStyle = BLD.goldPale; c.fillRect(-26, -2, 52, 2);
     for (var k = -1; k <= 1; k++) {
-      c.fillStyle = BLD.metalDark; c.fillRect(k * 15 - 6, -9, 12, 14);
-      c.fillStyle = BLD.metalLight; c.fillRect(k * 15 - 4, -7, 8, 11);
-      c.fillStyle = t.power ? BLD.waterFoam : BLD.outline; c.fillRect(k * 15 - 4, -9, 8, 3);
+      c.fillStyle = '#181a22'; c.fillRect(k * 15 - 6, -9, 12, 14);
+      c.fillStyle = '#41727c'; c.fillRect(k * 15 - 4, -7, 8, 11);
+      c.fillStyle = '#8bbfba'; c.fillRect(k * 15 - 3, -7, 2, 9);
+      c.fillStyle = '#e2ac65'; c.fillRect(k * 15 - 6, -5, 12, 2);
+      c.fillStyle = t.power ? '#d5fffd' : BLD.outline; c.fillRect(k * 15 - 4, -9, 8, 3);
     }
     bathPlayPin(c, -25, 4, 2.3); bathPlayPin(c, 25, 4, 2.3);
     c.restore();

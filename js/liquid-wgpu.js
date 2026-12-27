@@ -8656,14 +8656,17 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
       let flicker = sin(1.9*clock + .26*x + wp.y*.23) + .47*sin(x*.57 - clock*2.3);
       let lampDist = abs(abs(x + 14.*slope + 5.*flicker) - 167.);
       let lantern = 1. - smoothstep(3., 53., lampDist);
-      let sky = vec3f(.23, .75, .85) * (.67 + .33*sunny);
-      let pool = mix(vec3f(.045,.22,.41), vec3f(.035,.39,.44), warmth);
+      let sky = vec3f(.46, .98, .97) * (.86 + .14*sunny);
+      let pool = mix(vec3f(.015,.33,.54), vec3f(.0,.56,.57), warmth);
       let scatterK = .74 * (1. - .86 * max(cap,thread));
       waterRGB = mix(sky, pool, scatterK);
       waterRGB += (.06 + .04*flicker) * vec3f(.13,.64,.69) * (1.-scatterK);
       if (treatment == 1.) {waterRGB = mix(waterRGB,vec3f(.19,.79,.86),.32);}
       if (treatment == 2.) {waterRGB = mix(vec3f(.97,.73,.24),vec3f(.51,.18,.045),scatterK);}
       if (treatment == 3.) {waterRGB = mix(vec3f(.82,.66,1.),vec3f(.29,.16,.62),scatterK);}
+      let wave = sin(.063*x+1.9*clock+.11*wp.y) + .65*sin(.11*x-.21*wp.y+1.3*clock);
+      let caustic = pow(max(0., .6*wave), 5.);
+      waterRGB += vec3f(.085,.135,.125)*caustic + vec3f(.22,.14,.04)*lantern*(.34+.12*flicker);
       let sheen = cap * (.43 + .40*smoothstep(-.9, .9, flicker));
       waterRGB = mix(waterRGB, vec3f(.80, .98, 1.), min(1., sheen + 1.35*foam));
       waterRGB = mix(waterRGB, vec3f(1., .84, .45), lantern * (.75*cap + .07*thread));

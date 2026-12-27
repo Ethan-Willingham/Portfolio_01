@@ -733,6 +733,10 @@
     // v11.79 — apply the platform render-scale (see RENDER_SCALE_*).
     var renderScale = isMobile ? RENDER_SCALE_MOBILE : RENDER_SCALE_DESKTOP;
     dpr = Math.min(nativeDpr, maxDpr) * renderScale;
+    // Small landscapes at 1x otherwise reduce 12px instrument labels to
+    // seven backing pixels. Preserve one pixel per CSS pixel within budget.
+    if (isMobile && cssPixels <= RES_PIXEL_BUDGET * renderScale * renderScale)
+      dpr = Math.max(1, dpr);
 
     // Render at native device pixels for crispness
     var pixelW = Math.round(viewW * dpr), pixelH = Math.round(viewH * dpr);

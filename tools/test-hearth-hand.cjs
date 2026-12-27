@@ -66,3 +66,83 @@ for (const wait of [0, 24, 72]) {
   assert.equal(s.forgeCount('coal'), 1);
   console.log('PASS forgiving edge, exact preview, momentum and cancel');
 }
+{
+  const {s, bed, box} = setup();
+  s.hearthHand.rack = true;
+  s.hearthHand.mode = 'hand';
+  assert.equal(s.hearthSelectMaterial('methaneice'), false);
+  assert(s.hearthHand.rack, 'empty bins leave the rack open');
+  assert.equal(s.hearthHand.material, 'coal');
+  assert.equal(s.hearthHand.mode, 'hand');
+  assert.match(s.bathNotice, /Out of methane ice/);
+  const p = {x:box.x + box.w / 2, y:box.y + box.h / 2};
+  for (const id of s.HEARTH_MATERIAL_ORDER) {
+    s.forgeGive(id, 1); s.hearthHand.rack = true;
+    const illustration = s.hearthRackIcon(id);
+    assert(s.hearthSelectMaterial(id));
+    assert(!s.hearthHand.rack);
+    assert(s.hearthPlaceSelected(p, true));
+    assert.equal(s.hearthHand.mode, 'hand', 'last piece releases input');
+    assert.equal(s.hearthRackIcon(id), illustration);
+    assert.equal(bed.chunks.at(-1).material, id);
+    assert.equal(s.hearthMaterialCount(id), 0);
+    assert(!s.hearthQuickFuel());
+  }
+  assert.equal(bed.chunks.length, s.HEARTH_MATERIAL_ORDER.length);
+  console.log('PASS empty bins, all six materials, stable illustrations and last-piece release');
+}
+{
+  const {s, bed, box} = setup();
+  s.forgeGive('coal', 2);
+  s.hearthHand.mode = 'hand';
+  const coal = s.hearthAddChunk('boiler', 428, 100);
+  const e = {pointerId:9, button:0, pointerType:'touch',
+    clientX:box.x + coal.x*box.w/s.HEARTH_WIDTH,
+    clientY:box.y + (coal.y-s.HEARTH_TOP)*box.h/s.HEARTH_HEIGHT + 20};
+  const before = [coal.x,coal.y];
+  assert(s.hearthPointerDown(e) && s.hearthDrag.b === coal);
+  assert(s.hearthPointerUp(e));
+  assert.deepEqual([coal.x,coal.y], before, 'a tap near the coal cannot move it');
+  assert(s.hearthLightChunk(bed,coal));
+  assert(s.hearthPointerDown(e));
+  assert(s.hearthPointerUp({...e, clientX:0, clientY:0}));
+  assert.equal(s.hearthMaterialCount('coal'), 2);
+  assert.equal(bed.chunks[0], coal);
+  assert.match(s.bathNotice,/cold, unused/);
+  console.log('PASS finger-sized coal target, steady tap and hot return refusal');
+}
+{
+  const {s, bed} = setup();
+  s.forgeGive('coal', 1);
+  const button = { action:'drop', x:20, y:200, w:140, h:50 };
+  s.hearthButtons=[button];
+  const down = {pointerId:6, button:0, pointerType:'touch', clientX:42, clientY:221};
+  const up = {...down, clientX:59, clientY:228};
+  assert(s.hearthPointerDown(down));
+  assert(s.hearthPointerMove(up));
+  assert(!s.hearthPress.dragging);
+  assert(s.hearthPointerUp(up));
+  assert.equal(bed.chunks.length, 1);
+  console.log('PASS finger drift inside Add coal still delivers one drop');
+}
+{
+  const {s, box} = setup();
+  s.forgeGive('coal', 3);
+  s.hearthSelectMaterial('coal');
+  let ghosts = 0;
+  s.BLD = {cream:'#fff'};
+  s.hearthDrawFuelGhost = () => ghosts++;
+  const canvas = new Proxy({}, {get:()=>()=>{}});
+  const e = {pointerId:7, button:0, pointerType:'touch',
+    clientX:box.x + box.w/2, clientY:box.y + box.h/2};
+  s.hearthPointerDown(e);
+  s.hearthDrawHand(canvas, {box});
+  assert.equal(ghosts, 1);
+  s.hearthPointerUp(e);
+  s.hearthDrawHand(canvas, {box});
+  assert.equal(ghosts, 1, 'lifting a finger leaves only the physical coal');
+  s.hearthPointerMove({...e, pointerType:'mouse'});
+  s.hearthDrawHand(canvas, {box});
+  assert.equal(ghosts, 2, 'mouse hover still previews the next piece');
+  console.log('PASS no lingering placement ghost after a touch');
+}

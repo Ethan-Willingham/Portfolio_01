@@ -26,9 +26,12 @@
         var immersed = skySlimeClamp((y - line + 3) / 6, 0, 1);
         // Soaked cracks wick water into the upper coat. The submerged plates
         // loosen first; their individual thickness leaves islands of hard skin.
-        var wick = 0.30 + 0.90 * skySlimeClamp((g.soak / BATH_VISIT.seconds - 0.12) / 0.60, 0, 1);
+        var wick = 0.33 + 0.90 * skySlimeClamp((g.soak / BATH_VISIT.seconds - 0.12) / 0.60, 0, 1);
+        // Thin plates can lift in the first few seconds. Dense mineral
+        // islands resist saturation, even on a completely submerged guest.
+        var uptake = Math.max(wick, 1.8 - 0.92 * plate.tough);
         var fissure = s._person && s._person.kind === 3 ? 1.16 : 1;
-        patch.wet = Math.min(1, patch.wet + dt / BATH_VISIT.seconds * fissure * (wick + immersed * (1.8 - wick)));
+        patch.wet = Math.min(1, patch.wet + dt / BATH_VISIT.seconds * fissure * (wick + immersed * (uptake - wick)));
         patch.peel = Math.max(before, bathSkinPeel(plate, patch.wet));
         if (before < 1 && patch.peel >= 1 && bathMode) bathSkinDetach(s, plate);
       }
@@ -156,7 +159,12 @@
       if (patch.peel >= 1) bathSkinDetach(s, plate);
       contact = true;
     }
-    if (!contact) return;
+    if (!contact) {
+      // Polishing bare gel still shortens the last part of a soak.
+      // There is no mineral dust or detached crust left to generate.
+      if (!rinse && s._bathMorph > 0.65) p.cleaned = (p.cleaned || 0) + work * 0.72;
+      return;
+    }
     p.cleaned = (p.cleaned || 0) + work * (rinse ? 0.63 : 1.1);
     p.dust = (p.dust || 0) + work;
     if (p.dust > 0.055) {

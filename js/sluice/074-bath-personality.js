@@ -1,11 +1,11 @@
   /* ---- Visitors. The little spring ring is also the liquid boundary. ---- */
   var BATH_PERSONALITIES = [
-    { trait: 'Skips on water', hue: 154, mass: 0.72, density: 0.51, ideal: 34, softness: 0.45 },
-    { trait: 'Heavy and soft', hue: 334, mass: 1.7, density: 0.94, ideal: 42, softness: 1 },
-    { trait: 'Brittle crust', hue: 32, mass: 1.15, density: 0.79, ideal: 39, softness: 0.23 },
-    { trait: 'Swells in water', hue: 268, mass: 0.92, density: 0.65, ideal: 37, softness: 0.64 },
-    { trait: 'Traps bubbles', hue: 193, mass: 0.85, density: 0.72, ideal: 40, softness: 0.53 },
-    { trait: 'Sticks to friends', hue: 65, mass: 0.96, density: 0.69, ideal: 36, softness: 0.78 }
+    { trait: 'Skips on water', hue: 338, mass: 0.72, density: 0.51, ideal: 34, softness: 0.45 },
+    { trait: 'Heavy and soft', hue: 197, mass: 1.7, density: 0.94, ideal: 42, softness: 1 },
+    { trait: 'Brittle crust', hue: 36, mass: 1.15, density: 0.79, ideal: 39, softness: 0.23 },
+    { trait: 'Swells in water', hue: 271, mass: 0.92, density: 0.65, ideal: 37, softness: 0.64 },
+    { trait: 'Traps bubbles', hue: 11, mass: 0.85, density: 0.72, ideal: 40, softness: 0.53 },
+    { trait: 'Sticks to friends', hue: 155, mass: 0.96, density: 0.69, ideal: 36, softness: 0.78 }
   ];
   var bathGaze = { x: 0, y: 0, life: 0 }, bathMotes = [], bathBristles = [];
   var bathBrushAge = 0, bathBrushSound = 0;
@@ -29,8 +29,9 @@
     if (!isFinite(memory.affinity)) memory.affinity = 0;
     if (!isFinite(memory.brushTrust)) memory.brushTrust = 0;
     var p = g.person = s._person = { kind: kind, t: t, memory: memory, radius: s.r,
-      mood: 'Curious', gas: 0, pulse: 0, skip: 0, skipTime: 0, surprise: 0, look: 0,
+      mood: 'Curious', gas: 0, pulse: 0, skip: 0, skipTime: 0, surprise: 0,
       dose: 0, doseC: 20, drink: 0, brush: 0, rinse: 0, pop: 0, toss: 0,
+      lather: 0, froth: 0, scrubX: 0,
       grip: false, sticky: 0, wait: 0, bob: 0, happy: false, support: null,
       flex: new Float32Array(32), speed: new Float32Array(32), push: new Float32Array(32) };
     s._bathMass = t.mass;
@@ -83,9 +84,24 @@
       stretch = Math.min(0.19, Math.hypot(tx, ty) / 360) * softness;
       var pull = Math.atan2(ty, tx);
     }
+    // Shapes settle into the same ring that contacts the water. Distinct
+    // rest strains show through as the rigid scales loosen. A held guest
+    // also sags under its weight, most noticeably with Mochi.
+    var gel = s.bathed ? 1 : s._bathMorph || 0;
+    var sag = held ? 0.075 * p.t.mass : 0;
+    var reach = p.sticky && p.partner ? Math.atan2(p.partner.y - s.y, p.partner.x - s.x) : 0;
     for (var i = 0; i < 32; i++) {
       var angle = i * Math.PI / 16, x = Math.cos(angle), y = Math.sin(angle);
       var target = stretch ? Math.cos(2 * (angle - pull)) * stretch : 0;
+      target += (y * y - x * x) * sag;
+      if (p.kind === 1) target += (x * x - y * y) * (0.048 * gel + 0.085 * p.skipTime / 0.28);
+      if (p.kind === 2 && !support && !held) target += gel * (0.096 * (x * x - y * y) + y * 0.056);
+      if (p.kind === 3) target += Math.cos(angle * 7 + 0.81) * (0.054 - 0.024 * gel);
+      if (p.kind === 4) target += 0.055 * gel * (y * y - x * x + Math.sin(3 * angle));
+      if (p.kind === 6 && p.sticky) {
+        var along = Math.max(0, Math.cos(angle - reach));
+        target += (1 - p.sticky) * 0.4 * along * along * along * along;
+      }
       if (support) {
         var px = s.x + x * s.r * 1.34, overhang = Math.max(support.x0 - px, px - support.x1);
         target += 0.23 * (x * x - y * y) + 0.19 * y;
@@ -120,12 +136,26 @@
     var s = g.s, c = bathToolBounds().curve, send = Math.min(count, p.dose);
     var cx = (c.x0 + c.x1) * 0.5;
     var x = skySlimeClamp(s.x, cx - 88, cx + 88), n = 0;
+    var live = bathMode && typeof addLiquidParticle === 'function';
+    // Over open water, the reserve drips from the lifted body and falls
+    // back under gravity. Offscreen or outside the basin, keep the safe
+    // return sites inside the liner so the parcel count survives a save.
+    var lifted = live && !g.loft && send <= 40 && s.y + s.r < bathWaterline() - 16 &&
+      s.x > c.x0 + s.r + 72 && s.x < c.x1 - s.r - 72;
     for (; n < send; n++) {
       var k = p.dose - n, dir = k % 2 ? 1 : -1;
       var px = x + dir * (s.r + 5 + (k % 31) * 1.38);
       var py = c.y0 + c.depthAt(px) - 11 - Math.floor(k / 31) * 1.38;
-      if (bathMode && typeof addLiquidParticle === 'function' &&
-          addLiquidParticle(0, px, py, dir * 18, -42, 0) >= 0) continue;
+      if (live) {
+        var dropX = px, dropY = py, vx = dir * 18, vy = -42;
+        if (lifted) {
+          var angle = dir * (0.18 + (k % 40) * 0.018);
+          dropX = s.x + Math.sin(angle) * (s.r + 8);
+          dropY = s.y + Math.cos(angle) * (s.r + 8);
+          vx += skySlimeClamp(s.vx * 0.14, -41, 41); vy = 62;
+        }
+        if (addLiquidParticle(0, dropX, dropY, vx, vy, 0) >= 0) continue;
+      }
       if (typeof mineralLiquidPark !== 'function') break;
       mineralLiquidPark(0, px, py);
     }
@@ -134,10 +164,11 @@
   }
   function bathFigTick(g, p, dt, swimming, c) {
     var s = g.s, progress = g.revisit ? 0.65 : g.soak / BATH_VISIT.seconds;
+    var bobbing = !g.loft && bathTool.held !== g && p.bob > 0 && g.st === 'soak';
     p.drink -= dt;
-    if (progress >= 0.78 || bathWater < BATH_MIN_WATER + 100 || !swimming) {
+    if (progress >= 0.78 || bathWater < BATH_MIN_WATER + 100 || (!swimming && !bobbing)) {
       if (p.dose && p.drink <= 0) { bathFigReturn(g, 40); p.drink = 0.15; }
-    } else if (bathMode && p.drink <= 0 && p.dose < 400 &&
+    } else if (swimming && bathMode && p.drink <= 0 && p.dose < 400 &&
         typeof liquidExtractRect === 'function' && typeof mineralLiquidPark === 'function') {
       p.drink = 0.32;
       var spare = Math.min(32, 400 - p.dose, bathWater - BATH_MIN_WATER - 200);
@@ -154,7 +185,7 @@
     var depth = c.y0 + c.depthAt(s.x) - 3 - bathWaterline();
     var room = Math.max(p.radius, depth * 1.43);
     var swell = (0.58 * Math.min(1, progress * 2.8) + p.dose / 800) * Math.min(1, (1 - progress) * 5);
-    var target = swimming ? Math.min(room, p.radius * (1 + swell)) : p.radius;
+    var target = swimming || bobbing ? Math.min(room, p.radius * (1 + swell)) : p.radius;
     s.r += (target - s.r) * (1 - Math.exp(-dt * 2.8));
     s._bathMass = p.t.mass * p.radius / s.r;
   }
@@ -163,6 +194,8 @@
     var s = g.s;
     if (!swimming || bathTool.held === g) return;
     p.gas = Math.min(1, p.gas + dt * (0.17 + 0.09 * s.seed + 0.16 * Math.max(0, -s._bathFlowY || 0) / 60));
+    // Even before it escapes, a growing bubble lifts Orbit's belly.
+    s.vy -= 76 * dt * p.gas * s.wet;
     if (p.gas < 1 || (!g.revisit && g.soak > BATH_VISIT.seconds - 2)) return;
     p.gas = 0; p.pulse = 0.19; p.surprise = 0.55;
     s.vy = Math.min(s.vy, -211 - 29 * s.seed);
@@ -191,6 +224,7 @@
     bathDent(q, 0, 1, kick / 38);
     bathMoteBurst(q.x, q.y + q.r, q.vx, q.vy, 9, 'bubble');
     p.memory.cannonballs = Math.min(999, (p.memory.cannonballs || 0) + 1);
+    if (typeof bathStarLight==='function') bathStarLight(g,'cannonballs');
   }
 
   function bathPersonEnter(g, s, held, p) {
@@ -207,6 +241,7 @@
     s.vy = -Math.min(121, s.vy * 0.57); s.vx *= 0.76; s.spin *= 0.75;
     p.skip++; p.skipTime = 0.28; p.surprise = 0.38;
     p.memory.skips = Math.min(9999, (p.memory.skips || 0) + 1);
+    if (typeof bathStarLight==='function') bathStarLight(g,'skips');
     bathDent(s, 0, 1, 4);
   }
 
@@ -244,6 +279,13 @@
     var toward = g.st === 'hop' && g.hop && g.hop.next === 'plunge';
     var x = fascinated ? bathGaze.x - s.x : toward || g.st === 'wait' ? 126 : s.vx;
     var y = fascinated ? bathGaze.y - s.y : toward ? 48 : s.vy * 0.6;
+    if (!fascinated && !held && p.memory.bond >= 15 && bathGuests.length === 2) {
+      var friend = bathGuests[bathGuests[0] === g ? 1 : 0];
+      if (friend.s.id === p.memory.buddy && (friend.person && friend.person.surprise > 0 ||
+          Math.sin(s.age * 1.65 + s.seed * 5) > 0.47)) {
+        x = friend.s.x - s.x; y = friend.s.y - s.y;
+      }
+    }
     var eye = s.r * s.eyeSize * 0.42 / Math.max(54, Math.hypot(x, y));
     s.pupilVX += (x * eye - s.pupilX) * 52 * dt;
     s.pupilVY += (y * eye - s.pupilY) * 52 * dt;
@@ -282,7 +324,7 @@
       if (isFinite(left + right)) wish = skySlimeClamp((left - right) * 4, -35, 35);
     }
     if (bathMode && m.affinity > 12 && bathGaze.life > 0 && Math.abs(bathGaze.y - s.y) < 76)
-      wish += skySlimeClamp((bathGaze.x - s.x) * (m.affinity / 180), -36, 36);
+      wish += skySlimeClamp((bathGaze.x - s.x) * (0.55 + m.affinity / 130), -90, 90);
     if (bathMode && m.bubbles > 0 && typeof bathPlayTarget === 'function') {
       var vent = bathPlayTarget('jets');
       if (vent && s.wet > 0.34 && (g.revisit || g.soak < 8))
@@ -307,6 +349,7 @@
       if (g.paid) continue;
       var held = bathTool.held === g;
       p.brush = Math.max(0, p.brush - dt); p.rinse = Math.max(0, p.rinse - dt);
+      p.lather = Math.max(0, p.lather - 0.43 * dt);
       p.toss = Math.max(0, p.toss - dt); p.skipTime = Math.max(0, p.skipTime - dt);
       p.pulse = Math.max(0, p.pulse - dt); p.pop = Math.max(0, p.pop - dt);
       p.wait = Math.max(0, p.wait - dt); p.surprise = Math.max(0, p.surprise - dt);
@@ -318,11 +361,14 @@
       if (p.kind === 5 && !g.loft) bathOrbitTick(g, p, dt, swimming);
       if (swimming) bathPersonSteer(g, p, dt, c);
       var preparing = g.st === 'hop' && g.hop && g.hop.next === 'plunge';
-      var resting = swimming || (p.bob > 0 && !held && !g.loft && g.st === 'soak');
+      var pool = g.loft && typeof bathLofts !== 'undefined' && bathLofts[g.loft];
+      var afloat = pool && s.wet > 0.13 && !held;
+      if (afloat) p.temp = pool.temp;
+      var resting = swimming || afloat || (p.bob > 0 && !held && !g.loft && g.st === 'soak');
       var temp = resting ? p.temp : 38;
       p.mood = held ? (Math.hypot(s.vx, s.vy) > 170 ? 'Wheee!' : 'Curious') :
-        p.surprise > 0 ? 'Surprised' : preparing ? 'Nervous' : p.brush > 0 ? 'Ticklish' :
-        temp > 48 ? 'Too hot' : temp < 30 ? 'Chilly' : resting ?
+        p.surprise > 0 ? 'Surprised' : preparing ? 'Nervous' :
+        temp > 48 ? 'Too hot' : temp < 30 ? 'Chilly' : p.brush > 0 || p.rinse > 0 ? 'Ticklish' : resting ?
         (Math.abs(temp - p.memory.comfortC) < 5 ? 'Content' : 'Relaxed') :
         g.st === 'wait' ? 'Curious' : 'Playful';
       if (bathMode && !p.happy && p.mood === 'Content' && g.soak > 4) {
@@ -359,7 +405,8 @@
       var a = (i * 2.4 + x * 0.016), k = (i * 17 % 29) / 29;
       bathMotes.push({ x: x + Math.sin(a) * 4, y: y + Math.cos(a) * 3,
         vx: vx * 0.18 + Math.cos(a) * (26 + k * 56), vy: vy * 0.18 + Math.sin(a) * 36,
-        r: 1.4 + k * 2.9, age: 0, life: kind === 'bubble' ? 1.4 : 4.8 + k * 2, type: kind });
+        r: 1.4 + k * 2.9, age: 0, life: kind === 'bubble' ? 1.4 :
+          kind === 'foam' ? 0.48 + k * 0.35 : 4.8 + k * 2, type: kind });
     }
   }
   function bathMoteTick(dt) {
@@ -367,7 +414,7 @@
     if (!bathMotes.length) return;
     var c = bathToolBounds().curve, line = bathWaterline();
     for (var i = bathMotes.length - 1; i >= 0; i--) {
-      var m = bathMotes[i], bubble = m.type === 'bubble';
+      var m = bathMotes[i], bubble = m.type === 'bubble', foam = m.type === 'foam';
       m.age += dt;
       if (m.age > m.life || (bubble && m.y <= line) || m.x < c.x0 || m.x > c.x1) {
         bathMotes.splice(i, 1); continue;
@@ -376,8 +423,21 @@
       var vx = k >= 0 ? bathThermal.vx[k] : 0, vy = k >= 0 ? bathThermal.vy[k] : 0;
       var flow = 1 - Math.exp(-dt * 3.6);
       m.vx += (vx * 0.58 - m.vx) * flow;
-      m.vy += (vy * 0.44 + (bubble ? -68 : 8 + m.r) - m.vy) * flow;
+      m.vy += (vy * 0.44 + (foam ? -32 : bubble ? -68 : 8 + m.r) - m.vy) * flow;
       m.x += m.vx * dt; m.y += m.vy * dt;
+      // Suspended dirt and free bubbles roll off a moving guest. They
+      // should not settle on an eye or drift through the soft centre.
+      for (var j = 0; j < bathGuests.length; j++) {
+        var guest = bathGuests[j], s = guest.s;
+        if (guest.loft || guest.paid) continue;
+        var dx = m.x - s.x, dy = m.y - s.y, r = s.r + 0.5 * m.r;
+        if (dx * dx + dy * dy >= r * r) continue;
+        var d = Math.hypot(dx, dy);
+        var nx = d > 0.01 ? dx / d : 1, ny = d > 0.01 ? dy / d : 0;
+        var push = skySlimeClamp(nx * (s.vx - m.vx) + ny * (s.vy - m.vy), 0, 135);
+        m.x = s.x + r * nx; m.y = s.y + r * ny;
+        m.vx += nx * push; m.vy += ny * push;
+      }
       var bottom = c.y0 + c.depthAt(m.x) - 4;
       if (m.y > bottom) { m.y = bottom; m.vy = 0; m.vx *= 0.4; }
     }
@@ -407,9 +467,9 @@
         if (!g.manual && g.st !== 'wait') continue;
         touched = true;
         var p = bathPersonState(g);
-        p.brush = 0.16;
         var work = load * Math.min(1.3, speed / 148) * dt / 13;
         if (work <= 0) continue;
+        if (speed > 18) p.brush = 0.36;
         bathDent(s, nx, ny, work * 106);
         if (g.manual) {
           var push = work * 185 / s._bathMass;
@@ -417,7 +477,15 @@
           s.vy += (skySlimeClamp(vy / 225, -1, 1) - ny * 0.28) * push;
           s.spin += skySlimeClamp((vy * nx - vx * ny) / 160, -1, 1) * work * 13;
         }
-        if (s.wet <= 0.05 || !(g.loft && typeof bathLoftReady === 'function' ? bathLoftReady(g) : bathCanServe())) continue;
+        if (s.wet <= 0.05) continue;
+        p.lather = Math.min(1, p.lather + work * 3);
+        p.scrubX += (nx - p.scrubX) * Math.min(1, work * 18);
+        p.froth += work;
+        if (p.froth > 0.08) {
+          p.froth -= 0.08;
+          if (!g.loft) bathMoteBurst(tipX, tipY - 3, vx, -180, 3, 'foam');
+        }
+        if (!(g.loft && typeof bathLoftReady === 'function' ? bathLoftReady(g) : bathCanServe())) continue;
         bathScrubPatch(g, tipX, tipY, work, false);
         p.memory.brushTrust = Math.min(1, p.memory.brushTrust + work * 0.36);
         p.memory.affinity = Math.min(100, p.memory.affinity + work * 5);
@@ -473,7 +541,7 @@
     if (p.dose) bathFigReturn(g, p.dose);
     g.s.r = p.radius;
     g.s._bathMass = p.t.mass;
-    p.sticky = p.gas = 0; p.mood = 'Happy';
+    p.sticky = p.gas = p.lather = 0; p.mood = 'Happy';
   }
   function bathJetLift(g, power, dt) {
     var p = bathPersonState(g);
@@ -499,34 +567,140 @@
     c.restore();
   }
 
-  function bathPersonBody(c, s, p) {
+  // Each coat has its own inclusion. Its colour carries through the wet
+  // stone, the bare gel, mineral treatments and the return to the valley.
+  function bathPersonMark(c, p, r, hue) {
+    c.save(); c.translate(r * 0.45, -r * 0.52);
+    c.scale(r * 0.2, r * 0.2); c.rotate(0.49);
+    c.lineJoin = 'round'; c.lineCap = 'round';
+    c.strokeStyle = 'hsl(' + hue + ',52%,26%)';
+    c.fillStyle = 'hsl(' + hue + ',89%,71%)'; c.lineWidth = 0.35;
+    c.beginPath();
+    if (p.kind === 1) {
+      // Two skimming streaks
+      c.moveTo(-1.2, -0.2); c.lineTo(1, -0.65); c.lineTo(0.47, 0.12);
+      c.lineTo(0.99, 0.26); c.lineTo(-0.75, 0.91); c.lineTo(-0.27, 0.25);
+    } else if (p.kind === 2) {
+      c.moveTo(-1.15, 0.44); c.bezierCurveTo(-1.1, -1.26, 1.12, -1.26, 1.15, 0.44);
+      c.quadraticCurveTo(0, 0.85, -1.15, 0.44);
+    } else if (p.kind === 3) {
+      c.moveTo(-0.72, 0.93); c.lineTo(-1.37, -0.32); c.lineTo(-0.45, 0.03);
+      c.lineTo(-0.08, -1.06); c.lineTo(0.38, 0.04); c.lineTo(1.32, -0.4);
+      c.lineTo(0.77, 0.91);
+    } else if (p.kind === 4) {
+      c.moveTo(0, 0.98); c.bezierCurveTo(-1.4, 0.42, -0.68, -0.48, 0, -0.98);
+      c.bezierCurveTo(0.6, -0.49, 1.47, 0.43, 0, 0.98);
+    } else if (p.kind === 5) {
+      c.arc(0, 0, 0.8, 0, Math.PI * 2);
+    } else {
+      c.moveTo(-0.91, -0.65); c.bezierCurveTo(-0.25, -0.64, -0.1, 0.14, 0.37, -0.38);
+      c.bezierCurveTo(1.05, -1.09, 1.84, 0.63, 0.89, 0.69);
+      c.bezierCurveTo(0.17, 0.76, 0.05, 0.11, -0.54, 0.54);
+      c.bezierCurveTo(-1.4, 1.23, -1.64, -0.69, -0.91, -0.65);
+    }
+    c.closePath(); c.fill(); c.stroke();
+    c.strokeStyle = '#fff9dd'; c.lineWidth = 0.29; c.beginPath();
+    if (p.kind === 5) c.ellipse(0, 0, 1.29, 0.31, -0.8, 0, Math.PI * 2);
+    else if (p.kind === 6) { c.moveTo(-1, -0.23); c.lineTo(-0.77, -0.19); }
+    else { c.moveTo(-0.39, 0.05); c.lineTo(-0.11, -0.26); }
+    c.stroke(); c.restore();
+  }
+
+  function bathPersonFace(c, s, p) {
+    var r = s.r, mood = p.mood;
+    var laughing = mood === 'Ticklish' || mood === 'Wheee!';
+    var calm = mood === 'Content' || mood === 'Happy';
+    var cold = mood === 'Chilly', worried = mood === 'Nervous' || mood === 'Too hot';
+    var startled = mood === 'Surprised';
+    var eyeY = -0.08 * r, er = s.eyeSize * r;
+    var ink = '#291932', lid = calm ? 0.83 : cold ? 0.88 : startled ? 1.09 : 1;
+    c.save(); c.lineJoin = c.lineCap = 'round';
+    if (cold) c.translate(Math.sin(s.age * 42) * r * 0.03, 0);
+    if (p.gas > 0.4) c.translate(0, -0.09 * r * p.gas);
+    if (mood === 'Ticklish') {
+      c.rotate(Math.sin(s.age * 22) * 0.11);
+      c.beginPath(); c.moveTo(-0.32*r, eyeY + 0.08*r);
+      c.quadraticCurveTo(0, eyeY - 0.35*r, 0.32*r, eyeY + 0.08*r);
+      c.strokeStyle = '#ffe8c7'; c.lineWidth = r * 0.18; c.stroke();
+      c.strokeStyle = ink; c.lineWidth = r * 0.106; c.stroke();
+    } else {
+      c.save(); c.translate(0.055*r, eyeY);
+      c.scale(startled ? 1.05 : 1, lid); c.translate(0, -eyeY);
+      if (s.blink <= 0) {
+        c.fillStyle = ink; c.beginPath();
+        c.arc(-0.055*r, eyeY, er + r*0.071, 0, Math.PI*2); c.fill();
+      }
+      skySlimeDrawRockEye(s);
+      if (s.blink <= 0) {
+        var limit = er * 0.47, scale = limit / Math.max(limit, Math.hypot(s.pupilX, s.pupilY));
+        c.fillStyle = '#fffdf2'; c.beginPath();
+        c.arc(-0.055*r + s.pupilX*scale - er*0.14, eyeY + s.pupilY*scale - er*0.17, er*0.13, 0, Math.PI*2); c.fill();
+      }
+      c.restore();
+    }
+    if (calm || laughing || mood === 'Too hot') {
+      c.fillStyle = '#ff937f';
+      for (var side = -1; side <= 1; side += 2) {
+        c.beginPath(); c.ellipse(side * 0.49*r, 0.28*r, r*0.15, r*0.082, side * 0.22, 0, Math.PI*2); c.fill();
+      }
+    }
+    c.lineWidth = r * 0.092; c.strokeStyle = ink;
+    c.beginPath();
+    if (startled) {
+      c.ellipse(0, 0.59*r, r*0.105, r*0.117, 0, 0, Math.PI*2);
+      c.fillStyle = '#663045'; c.fill();
+    } else if (laughing || mood === 'Happy') {
+      var y = r * (mood === 'Ticklish' ? 0.22 : 0.47);
+      c.moveTo(-0.24*r, y); c.quadraticCurveTo(0, y + 0.085*r, 0.24*r, y);
+      c.bezierCurveTo(0.19*r, y + 0.32*r, -0.19*r, y + 0.32*r, -0.24*r, y);
+      c.fillStyle = '#512339'; c.fill(); c.stroke();
+      c.fillStyle = '#ff9688'; c.beginPath();
+      c.ellipse(0, y + 0.15*r, 0.126*r, 0.055*r, 0, 0, Math.PI*2); c.fill();
+    } else if (cold) {
+      c.moveTo(-r*0.23, r*0.52);
+      for (var n=1; n<5; n++) c.lineTo((n-2)*r*0.115, r*(n%2 ? 0.41 : 0.52));
+    } else {
+      c.moveTo(-r*0.22, r*(worried ? 0.56 : 0.43));
+      c.quadraticCurveTo(0, r*(worried ? 0.36 : calm ? 0.75 : 0.62), r*0.22, r*(worried ? 0.56 : 0.43));
+    }
+    if (!laughing && mood !== 'Happy') c.stroke();
+    c.restore();
+  }
+
+  function bathPersonBody(c, s, p, shape) {
     var ring = bathGuestContour(s), r = s.r;
     var mix = typeof bathMix === 'function' ? bathMix() : {};
-    var hue = (isFinite(s.hue) ? s.hue : p.t.hue) + (mix.amethyst ? 80 : 0) + (mix.rare ? 23 : 0);
+    var hue = isFinite(s.hue) ? s.hue : p.t.hue;
     var soft = s.bathed ? 1 : s._bathMorph;
     c.save(); c.beginPath();
     for (var i = 0; i < ring.length; i++) c.lineTo(ring[i].x, ring[i].y);
     c.closePath();
-    var g = c.createRadialGradient(s.x - r * 0.37, s.y - r * 0.47, r * 0.14, s.x, s.y, r * 1.22);
-    g.addColorStop(0, 'hsla(' + hue + ',83%,84%,0.93)');
-    g.addColorStop(0.57, 'hsla(' + hue + ',68%,61%,' + (0.95 - 0.18 * soft) + ')');
-    g.addColorStop(1, 'hsl(' + (hue + 26) + ',55%,34%)');
+    var g = c.createRadialGradient(s.x - r * 0.41, s.y - r * 0.52, r * 0.1, s.x, s.y, r * 1.11);
+    g.addColorStop(0, 'hsla(' + (hue + 11) + ',94%,87%,.98)');
+    g.addColorStop(0.51, 'hsla(' + hue + ',87%,64%,' + (0.97 - 0.12 * soft) + ')');
+    g.addColorStop(0.86, mix.amethyst ? '#9049c7' : 'hsl(' + (hue - 16) + ',62%,39%)');
+    g.addColorStop(1, 'hsl(' + hue + ',72%,77%)');
     if (mix.rare && soft > 0.2) { c.shadowColor = 'hsl(' + hue + ',90%,74%)'; c.shadowBlur = soft * 12; }
     c.fillStyle = g; c.fill(); c.shadowBlur = 0;
-    c.lineWidth = 2.9; c.strokeStyle = '#29232b'; c.stroke();
-    c.lineWidth = 1.25; c.strokeStyle = 'hsl(' + hue + ',72%,79%)'; c.stroke();
+    c.lineWidth = 4; c.strokeStyle = '#271c2b'; c.stroke();
+    c.lineWidth = 1.45; c.strokeStyle = 'hsl(' + hue + ',87%,80%)'; c.stroke();
     c.clip(); c.translate(s.x, s.y);
     // The mineral pattern travels with the rolling body and is revealed
     // through gaps in the crust as the plates lose their grip.
     c.save(); c.rotate(s.angle);
-    var spots = mix.rare ? 12 : 7;
+    var spots = mix.rare ? 6 : 4;
     for (var i = 0; i < spots; i++) {
-      var a = i * 2.4 + s.seed * 5, d = r * (0.53 + i % 4 * 0.09);
-      var size = r * (0.055 + (i % 3) * 0.025);
+      var a = i * 2.4 + s.seed * 5, d = r * (0.66 + i % 4 * 0.044);
+      var size = r * (0.048 + (i % 3) * 0.022);
       var x = Math.cos(a) * d, y = Math.sin(a) * d;
-      c.fillStyle = mix.rare ? '#fff2ae' : mix.amethyst ? '#faacff' : 'rgba(255,255,245,.27)';
+      c.fillStyle = mix.rare ? '#fff4ae' : mix.amethyst ? '#ffc6fe' : 'rgba(255,255,245,.22)';
       c.beginPath();
-      if (mix.rare || mix.amethyst) {
+      if (mix.rare) {
+        size *= 1.25 + 0.45 * Math.sin(s.age * 5 + a * 2);
+        c.moveTo(x, y - size*1.55);
+        c.quadraticCurveTo(x, y, x + size, y); c.quadraticCurveTo(x, y, x, y + size*1.55);
+        c.quadraticCurveTo(x, y, x - size, y); c.quadraticCurveTo(x, y, x, y - size*1.55);
+      } else if (mix.amethyst) {
         c.moveTo(x, y - size * 1.8); c.lineTo(x + size, y);
         c.lineTo(x, y + size * 1.8); c.lineTo(x - size, y);
       } else c.arc(x, y, size, 0, Math.PI * 2);
@@ -539,47 +713,62 @@
         if (s._bathSkin[i].peel < 1) bathPersonPlate(c, plates[i], s._bathSkin[i], p.kind === 3);
     }
     c.restore();
-    c.fillStyle = 'rgba(255,255,247,' + (0.12 + soft * 0.54) + ')';
-    c.beginPath(); c.ellipse(-0.4 * r, -0.62 * r, 0.25 * r, 0.085 * r, -0.48, 0, Math.PI * 2); c.fill();
-    c.fillStyle = 'hsl(' + hue + ',80%,75%)';
-    c.beginPath(); c.arc(r * 0.53, -r * 0.41, 0.1 * r, 0, Math.PI * 2); c.fill();
-    var calm = p.mood === 'Content' || p.mood === 'Happy' || p.mood === 'Ticklish';
-    var worried = p.mood === 'Nervous' || p.mood === 'Too hot' || p.mood === 'Chilly';
-    var excited = p.mood === 'Wheee!' || p.mood === 'Surprised';
-    c.save();
-    if (calm) c.scale(1, 0.76);
-    if (excited) c.scale(1.13, 1.13);
-    skySlimeDrawRockEye(s);
-    c.restore();
-    c.lineWidth = r * 0.087; c.strokeStyle = '#302036'; c.lineCap = 'round';
-    c.beginPath();
-    if (excited) {
-      c.arc(0, r * 0.5, r * 0.105, 0, Math.PI * 2); c.fillStyle = '#533045'; c.fill();
-    } else {
-      c.moveTo(-r * 0.21, r * 0.42);
-      c.quadraticCurveTo(0, r * (worried ? 0.25 : calm ? 0.72 : 0.53), r * 0.21, r * 0.42);
+    if (soft < 1) {
+      var glaze = c.createLinearGradient(-0.45*r, -r, 0.45*r, r);
+      glaze.addColorStop(0, 'hsla(' + hue + ',95%,81%,' + (1 - soft)*0.52 + ')');
+      glaze.addColorStop(0.45, 'hsla(' + hue + ',74%,59%,' + (1 - soft)*0.18 + ')');
+      glaze.addColorStop(1, 'rgba(28,22,40,' + (1 - soft)*0.47 + ')');
+      c.fillStyle = glaze; c.fillRect(-2*r, -2*r, 4*r, 4*r);
     }
-    c.stroke();
-    if (calm) {
-      c.fillStyle = 'rgba(255,141,138,.82)';
-      for (var side = -1; side <= 1; side += 2) {
-        c.beginPath(); c.ellipse(side * 0.49 * r, 0.29 * r, r * 0.16, r * 0.085, 0, 0, Math.PI * 2); c.fill();
-      }
+    c.fillStyle = 'rgba(255,255,247,' + (0.21 + soft * 0.64) + ')';
+    c.beginPath(); c.ellipse(-0.44*r, -0.62*r, 0.23*r, 0.08*r, -0.57, 0, Math.PI*2); c.fill();
+    c.beginPath(); c.arc(-0.71*r, -0.35*r, 0.058*r, 0, Math.PI*2); c.fill();
+    if (soft > 0.3) {
+      c.strokeStyle = 'hsla(' + hue + ',98%,85%,' + soft*0.75 + ')'; c.lineCap = 'round';
+      c.lineWidth = 0.063*r; c.beginPath(); c.arc(0, 0, 0.77*r, 0.36, 1.23); c.stroke();
     }
+    bathPersonMark(c, p, r, hue);
+    bathGuestWash(c, s, shape);
+    bathPersonFace(c, s, p);
     c.restore();
+  }
+
+  function bathFoamPearl(c, x, y, r) {
+    c.beginPath(); c.arc(x, y, r, 0, Math.PI*2);
+    c.fillStyle = 'rgba(194,241,249,.77)'; c.fill();
+    c.lineWidth = 0.85; c.strokeStyle = '#ecffff'; c.stroke();
+    c.beginPath(); c.arc(x - r * 0.25, y - r * 0.33, r * 0.32, 0, Math.PI*2);
+    c.fillStyle = '#ffffff'; c.fill();
   }
 
   function bathPersonDraw(c) {
     c.save();
     for (var i = 0; i < bathGuests.length; i++) {
       var g = bathGuests[i], s = g.s, p = g.person;
-      if (!p || g.paid || g.loft) continue;
+      if (!p || g.paid) continue;
+      if (p.lather > 0.04) {
+        // The crest follows the most recently brushed side and slides
+        // back toward the top as the foam drains and the body rolls.
+        var crest = p.scrubX * p.lather * 0.56;
+        for (var j = -2; j <= 2; j++) {
+          var angle = crest + j * 0.255, rx = Math.sin(angle) * s.r * 0.87;
+          var ry = -Math.cos(angle) * s.r * (0.88 + 0.06 * Math.sin(s.age * 7 + j));
+          var pearl = (0.19 + 0.038 * Math.cos(j * 2)) * s.r * Math.sqrt(p.lather);
+          bathFoamPearl(c, s.x + rx, s.y + ry, pearl);
+        }
+      }
+      if (g.loft) continue;
       if (p.gas > 0.035) {
         var size = s.r * Math.sqrt(p.gas);
-        c.beginPath(); c.ellipse(s.x, s.y + s.r * 0.86, size * 0.82, size * 0.49, 0, 0, Math.PI * 2);
-        c.fillStyle = 'rgba(182,246,254,.44)'; c.fill();
-        c.lineWidth = 1.35; c.strokeStyle = '#ace7f6'; c.stroke();
-        c.beginPath(); c.ellipse(s.x - size * 0.23, s.y + s.r * 0.71, size * 0.2, size * 0.08, -0.28, 0, Math.PI * 2);
+        var bowl = bathToolBounds().curve, bottom = bowl.y0 + bowl.depthAt(s.x) - 2;
+        var y = s.y + s.r * 0.89;
+        var height = Math.min(size * 0.36, Math.max(size * 0.19, (bottom - y + size * 0.36) * 0.5));
+        var width = Math.min(s.r, 0.5 * size * Math.sqrt(size / height));
+        y = Math.max(s.y + s.r * 0.78, Math.min(bottom - height, y));
+        c.beginPath(); c.ellipse(s.x, y, width, height, 0, 0, Math.PI * 2);
+        c.fillStyle = 'rgba(127,213,247,.61)'; c.fill();
+        c.lineWidth = 1.45; c.strokeStyle = '#c7ffff'; c.stroke();
+        c.beginPath(); c.ellipse(s.x - width*0.35, y - height*0.38, width*0.29, height*0.22, -0.19, 0, Math.PI * 2);
         c.fillStyle = '#f4fffe'; c.fill();
       }
       var q = p.partner;
@@ -587,19 +776,23 @@
         var dx = q.x - s.x, dy = q.y - s.y, d = Math.hypot(dx, dy);
         var length = d - (s.r + q.r) * 0.77, width = 9 * p.sticky;
         if (length < 0.5) continue;
+        var hue = isFinite(s.hue) ? s.hue : p.t.hue;
+        var dip = dx / d * Math.min(12, length * 0.12);
         c.save(); c.translate(s.x, s.y); c.rotate(Math.atan2(dy, dx)); c.translate(s.r * 0.77, 0);
         c.beginPath(); c.moveTo(0, -width);
-        c.bezierCurveTo(length * 0.18, 0, length * 0.82, 0, length, -width);
+        c.bezierCurveTo(length*0.18, dip, length*0.82, dip, length, -width);
         c.lineTo(length, width);
-        c.bezierCurveTo(length * 0.82, width * 0.12, length * 0.18, width * 0.12, 0, width);
-        c.closePath(); c.fillStyle = 'rgba(191,227,106,.75)'; c.fill();
-        c.strokeStyle = '#eff7a5'; c.lineWidth = 1.2; c.stroke(); c.restore();
+        c.bezierCurveTo(length*0.82, dip + width*0.3, length*0.18, dip + width*0.3, 0, width);
+        c.closePath(); c.fillStyle = 'hsla(' + hue + ',75%,62%,.85)'; c.fill();
+        c.strokeStyle = 'hsl(' + hue + ',92%,87%)'; c.lineWidth = 1.2; c.stroke(); c.restore();
       }
     }
     for (var i = 0; i < bathMotes.length; i++) {
       var m = bathMotes[i], bubble = m.type === 'bubble';
+      if (m.age === 0) continue;
       c.globalAlpha = Math.min(1, (m.life - m.age) * 2);
-      c.beginPath(); c.arc(m.x, m.y, m.r * (bubble ? 1 : 1.4 - Math.min(1, m.age * 0.64)), 0, Math.PI * 2);
+      if (m.type === 'foam') { bathFoamPearl(c, m.x, m.y, m.r); continue; }
+      c.beginPath(); c.arc(m.x, m.y, m.r * (bubble ? 1 : 0.87 - Math.min(0.55, m.age * 0.48)), 0, Math.PI * 2);
       if (bubble) { c.lineWidth = 1.15; c.strokeStyle = '#d1fcff'; c.stroke(); }
       else { c.fillStyle = m.age < 1 ? 'rgba(207,175,120,.32)' : 'rgba(107,80,54,.6)'; c.fill(); }
     }

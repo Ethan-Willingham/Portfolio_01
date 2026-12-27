@@ -143,10 +143,38 @@
 
 /* Bath instruments. The two marks use the same 40 L and 30-48 C thresholds
    as service. The centre of the rail holds one instruction at a time. */
-#hc #hc-warm {position:absolute;inset:auto 0 0}
+#hc.inside {
+  --brass:#c99257;--metal:linear-gradient(#3c5961,#28434c 46%,#172c37);
+  --sh:inset 0 0 0 1px #11202b,inset 0 2px #91ccc75c,0 2px #5a331e,0 3px 0 1px #16151a,0 5px 6px #130e1344;
+  font-family:"Trebuchet MS",Verdana,sans-serif;z-index:12
+}
+#hc #hc-warm {position:absolute;inset:auto 0 0;pointer-events:auto}
+#hc #hc-stock,#hc.inside #hc-cash {display:none}
+#hc.inside #hc-stock {display:flex;font-weight:700;font-size:16px;color:#ffd583}
+#hc.inside .hc-right {top:6px;height:44px;border:1px solid var(--brass);background:var(--metal);border-radius:8px}
+#hc.inside .hc-right button {height:44px;min-width:46px}
+#hc.inside .hc-right button:hover {background:#a0ecdf1c}
+#hc.inside .hc-right button:first-of-type {border:none}
+.game-wrapper:has(#hc.inside) :is(#gm-pause-btn,#gm-fullscreen-btn) {
+  background:linear-gradient(#3c5961,#28434c 46%,#172c37);color:#ffe3a3;
+  border:1px solid #c99257;border-radius:7px;box-shadow:inset 0 0 0 1px #14242b,0 2px #472719,0 3px 0 1px #15151b
+}
+.game-wrapper:has(#hc.inside) :is(#gm-pause-btn,#gm-fullscreen-btn):hover {filter:brightness(1.25)}
+#hc .bn-guide {flex:1;min-width:0;padding:1px 0 1px 1.7cqw;border-left:1px solid #dba35f60}
+#hc #hc-phase {font-size:11px;color:#ffcd7d;margin-bottom:3px}
+#hc #hc-steam .hc-reading {font-family:"Commit Mono",Menlo,monospace}
+#hc #hc-steam .hc-reading i {border-radius:5px;box-shadow:0 1px 0 1px #7e9b9959,0 0 0 2px #08171c}
+#hc #hc-level {border-radius:4px;background:linear-gradient(#8cf2f8,#3093aa)}
+#hc #hc-needle {border-radius:2px}
+#hc #hc-steam #hc-vent {background:var(--metal);border:1px solid var(--brass);box-shadow:var(--sh)}
+#hc #hc-steam #hc-vent.lit {background:linear-gradient(#acf7ed,#53b1ab);color:#122c31}
+#hc #hc-steam #hc-bell {background:linear-gradient(#ffe7a6,#f2b35a 60%,#e18b36);border-color:#ffedb4}
+#hc #hc-steam button {border-radius:7px}
+#hc #hc-steam button:hover {filter:brightness(1.15)}
+
 #hc #hc-steam {
   display:flex;align-items:center;gap:clamp(12px,2cqw,32px);padding:0 2cqw;
-  height:74px;background:linear-gradient(#37464a,#233134 8%,#121d22);
+  height:74px;background:linear-gradient(#476469,#253f48 10%,#142735);
   border-top:2px solid #ae8456;box-shadow:0 -3px 9px #130f1490,inset 0 1px #c1cec449
 }
 #hc .hc-reading {width:clamp(122px,11.6cqw,185px);flex:none}
@@ -161,12 +189,15 @@
 #hc .hc-reading .hc-band {background:linear-gradient(90deg,#466e88 40%,#76cbb0 40% 76%,#a35741 76%)}
 #hc .hc-reading .hc-band:after {display:none}
 #hc .hc-reading #hc-needle {position:absolute;top:-3px;margin-left:-2px;width:4px;height:14px;background:#fff3cd;box-shadow:0 0 0 1px #0c181d}
-#hc #hc-teach {flex:1;line-height:1.42;font-size:clamp(12px,1.06cqw,16px);color:#f7edd3}
-#hc #hc-guestlist {white-space:pre;line-height:1.6;font-size:clamp(11px,.98cqw,15px);color:var(--g)}
+#hc #hc-teach {line-height:1.24;font-size:clamp(13px,1.18cqw,17px);color:#f7edd3}
+#hc #hc-guestlist {white-space:pre;line-height:1.5;font-weight:600;font-size:clamp(12px,1.05cqw,15px);color:var(--g)}
 #hc #hc-steam button {min-width:44px;min-height:44px;height:46px;padding:0 12px;font-size:13px}
 #hc #hc-steam button span {white-space:nowrap}
-#hc.inside .hc-right {pointer-events:none}
-#hc.inside .hc-right button {pointer-events:none}
+@container(max-width:1080px){
+ #hc #hc-phase {display:none}
+ #hc.inside #hc-stock {padding:0 8px;font-size:14px}
+ #hc.inside .hc-right button {padding:0 7px;gap:5px}
+}
 @container (max-width:1000px) {
   #hc #hc-guestlist {display:none}
   #hc #hc-steam {gap:12px}
@@ -178,7 +209,7 @@
   #hc .hc-reading strong {font-size:11px}
   #hc .hc-reading:nth-child(2) {width:93px}
   #hc #hc-steam {gap:8px;padding:0 8px}
-  #hc #hc-teach {font-size:10px;line-height:1.24}
+  #hc #hc-teach {font-size:11px;line-height:1.17}
   #hc #hc-vent svg {display:none}
 }
 @container (max-width:570px) {
@@ -191,10 +222,20 @@
 #hc.inside #hc-vent.lit {color:#112a2b}
 @media(max-height:499px) {
   #hc #hc-steam {height:52px;gap:10px}
-  #hc #hc-teach {font-size:11px;line-height:1.28}
+  #hc #hc-teach {font-size:12px;line-height:1.15}
+  #hc #hc-phase {display:none}
   #hc #hc-steam button {height:44px}
 }
-#hc #hc-steam.tray button {visibility:hidden}
+#hc.inside #hc-earned,#hc #hc-steam.tray button {display:none}
+#hc.inside:has(#hc-steam.tray) .hc-right {visibility:hidden}
+@container(max-width:620px){
+ #hc #hc-steam {gap:6px}
+ #hc #hc-teach {font-size:11px;line-height:1.15}
+ #hc .bn-guide {padding-left:6px}
+}
+@container(max-width:510px){
+ #hc #hc-steam #hc-vent:not([hidden]) ~ #hc-bell {display:none}
+}
 
 /* Cargo hatch and specimen scale. Only the stack wells scroll. */
 #hc #hc-cargo {
@@ -387,33 +428,45 @@
 }
 
 /* Brass wall tools and a drawer that keeps the live bath in view. */
-#hc #banya-rail {position:absolute;top:8px;left:50%;transform:translateX(-50%);display:flex;gap:4px}
-#hc #banya-rail button,#hc #banya-desk button {min-height:44px;border:1px solid #7d8f89;background:var(--metal);box-shadow:0 2px 3px #0005;padding:0 12px}
-#hc #banya-rail button {border-color:#9a8969;font-size:13px;gap:7px}
+#hc #banya-rail {position:absolute;top:5px;left:50%;transform:translateX(-50%);display:flex;gap:6px}
+#hc #banya-rail button,#hc #banya-desk button {min-height:44px;border:1px solid var(--brass);border-radius:7px;background:var(--metal);box-shadow:var(--sh);padding:0 12px}
+#hc #banya-rail button {font-size:15px;gap:8px;padding:0 16px}
+#hc #banya-rail svg {width:26px;height:26px;filter:drop-shadow(0 1px 1px #081824)}
+#hc #banya-rail button:active,#hc #banya-desk button:active,#hc #hc-steam button:active {transform:translateY(2px);box-shadow:inset 0 1px 3px #0a10198f}
+#hc #banya-rail button[aria-pressed=true] {background:linear-gradient(#5ec9b9,#226e70);border-color:#ffe1a2}
+#hc #banya-rail button[aria-pressed=true] span {color:white}
+#hc #banya-desk button:disabled {opacity:.65;box-shadow:none;background:#172931;border-color:#516866}
+@container (max-width:960px) {#hc #banya-rail button {font-size:13px;padding:0 11px}}
 #hc #banya-wall svg {width:22px;height:22px;flex:none;color:var(--a);display:block}
 #hc #banya-desk i span svg {color:inherit}
-#hc #banya-rail button[aria-pressed=true],#hc #banya-desk button.on {background:linear-gradient(#ffe2a2,#d49e4b);color:#2f1d0f;border-color:#ffeec7}
+#hc #banya-desk button.on {background:linear-gradient(#ffe2a2,#d49e4b);color:#2f1d0f;border-color:#ffeec7}
 #hc #banya-rail button[aria-pressed=true] svg {color:inherit}
 #hc #banya-rail button:hover,#hc #banya-desk button:hover {filter:brightness(1.18)}
-#hc #banya-desk {position:absolute;left:12px;top:60px;max-height:calc(100% - 144px);width:min(397px,53%);display:flex;flex-direction:column;pointer-events:auto;box-shadow:0 8px 24px #09060791,inset 0 0 0 3px #1b2426;background:#152023fb;border:1px solid #af9771;border-radius:6px;overflow:hidden}
+#hc #banya-desk {position:absolute;left:12px;top:60px;max-height:calc(100% - 144px);width:min(428px,53%);display:flex;flex-direction:column;pointer-events:auto;box-shadow:0 0 0 2px #6c422b,0 2px 0 4px #150f16,0 12px 30px #09060788;background:#132832fb;border:2px solid #e7b979;border-radius:9px;overflow:hidden}
 #hc .bn-heading,#hc .bn-tabs,#hc .bn-row {display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 12px}
-#hc .bn-heading {font-size:16px;color:var(--a);background:linear-gradient(#334044,#253132)}
+#hc .bn-heading {font-size:19px;color:#fff2c9;background:linear-gradient(#395961,#1c3941);border-bottom:1px solid #b58450}
 #hc .bn-heading button {font-size:12px}
-#hc .bn-tabs {padding:6px 9px}
-#hc #banya-desk .bn-tabs button {flex:1;padding:0 3px;font-size:12px}
+#hc .bn-tabs {padding:9px 10px 12px;background:#10232d}
+#hc #banya-desk .bn-tabs button {flex:1;padding:0 3px;font-size:14px}
 #hc .bn-list {overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-color:#a2835c #0f181c;scrollbar-width:thin}
 #hc .bn-row {padding:12px 13px;gap:12px;border-top:1px solid #a1c5bc22}
-#hc .bn-row.fitted {background:#77ffe709}
-#hc .bn-row>div {flex:1;font-size:12px;color:#aec9c6;line-height:1.5}
-#hc .bn-row b {display:block;color:#f9f1dc;font-size:14px;margin-bottom:3px}
-#hc .bn-row b span {font-size:11px;color:var(--g)}
-#hc .bn-row i {flex:0 0 30px;display:flex;justify-content:center}
+#hc .bn-row.fitted {background:linear-gradient(90deg,#36757559,transparent);box-shadow:inset 3px 0 #75d7bb}
+#hc .bn-row>div {flex:1;font-size:14px;color:#bfd7d6}
+#hc .bn-row>div>div {line-height:1.34}
+#hc .bn-row b {display:block;color:#f9f1dc;font-size:16px;margin-bottom:3px}
+#hc .bn-row b span {font-size:13px;color:var(--g)}
+#hc .bn-row i {flex:0 0 38px;height:38px;display:flex;justify-content:center;align-items:center;background:#0b202a;border:1px solid #9e7950;border-radius:50%}
+#hc .bn-row i:has(em) {background:transparent;border-color:transparent}
+#hc .bn-stars {display:flex;gap:4px}
+#hc #banya-desk .bn-stars svg {width:18px;height:18px;color:#93acb1}
+#hc #banya-desk .bn-stars .lit svg {color:#ffe797;fill:#ffb655;filter:drop-shadow(0 0 3px #fdc45680)}
+#hc #banya-desk .bn-tricks button {font-size:13px}
 #hc .bn-row em {display:block;width:28px;height:26px;border:2px solid #fff7;border-radius:52% 48% 60% 40%;background:radial-gradient(circle at 52% 48%,#1d2630 0 14%,#fff 16% 32%,transparent 35%),linear-gradient(150deg,hsl(var(--h) 70% 79%),hsl(var(--h) 55% 35%))}
 #hc .bn-row aside {display:flex;gap:4px;flex-direction:column}
-#hc #banya-desk aside button {min-width:76px;font-size:12px;color:var(--g);padding:0 9px}
+#hc #banya-desk aside button {min-width:83px;font-size:14px;color:#a8ecdb;padding:0 9px}
 #hc #banya-desk aside button.on {color:#291f13}
-#hc #banya-desk p {font-size:12px;line-height:1.4;padding:10px 14px;color:var(--t)}
-#hc #banya-desk .bn-status {color:var(--a);background:#10191c}
+#hc #banya-desk p {font-size:14px;line-height:1.4;padding:10px 14px;color:var(--t)}
+#hc #banya-desk .bn-status {color:#ffda98;background:#0e2028;border-top:1px solid #ba925969}
 @container(max-width:850px){
  #hc #banya-rail button {font-size:11px;padding:0 7px;gap:4px}
  #hc #banya-rail {left:48%}
@@ -438,13 +491,19 @@
  #hc #banya-rail {right:54px;left:auto;transform:none}
  #hc #banya-desk {width:min(300px,91%)}
 }
-#hc.inside {z-index:12}
 @media(max-height:500px) {
  #hc #banya-desk {top:55px;max-height:calc(100% - 59px);width:min(425px,64%)}
+ #hc:has(#banya-desk:not([hidden])) #hc-steam {justify-content:flex-end;padding-left:min(441px,67%)}
+ #hc:has(#banya-desk:not([hidden])) #hc-steam :is(.bn-guide,#hc-guestlist,#hc-bell) {display:none}
+ #hc:has(#banya-desk:not([hidden])) .hc-reading {width:min(120px,14cqw)}
+ #hc:has(#banya-desk:not([hidden])) .hc-reading small {display:none}
+ #hc:has(#banya-desk:not([hidden])) #hc-vent {display:none}
  #hc .bn-row aside {flex-direction:row}
  #hc #banya-desk p {font-size:11px;padding:5px 9px}
  #hc .bn-row {padding:5px 8px}
- #hc .bn-heading {padding:2px 9px}
+ #hc .bn-heading {padding:2px 9px;font-size:15px}
+ #hc .bn-row>div {font-size:12px}
+ #hc .bn-row b {font-size:14px}
  #hc .bn-heading span {display:none}
  #hc .bn-tabs {padding:4px 7px}
  #hc #banya-desk aside button {padding:0 5px;min-width:56px;font-size:11px}

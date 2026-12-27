@@ -1,12 +1,16 @@
   /* ---- Easy drops and aimed strikes use the same bed as direct handling. ---- */
+  function hearthEmptyNotice(material) {
+    return material === 'coal' ? 'Out of coal. Restock in Build or mine more in the valley.' :
+      'Out of ' + hearthMaterial(material).label.toLowerCase() + '. Choose another piece or mine more.';
+  }
   function hearthReleaseFuel(at, vx, vy) {
     var bed = hearthBeds.boiler, material = hearthHand.material;
     if (bed.chunks.length >= HEARTH_CAP) {
       bathSetNotice('The grate is full. Rake the ash or return cold pieces.'); return false;
     }
     if (hearthMaterialCount(material) < 1) {
-      bathSetNotice(material === 'coal' ? 'Out of coal. Mine more or choose another fuel.' :
-        'Out of ' + hearthMaterial(material).label.toLowerCase() + '. Choose another material.');
+      hearthHand.mode = 'hand';
+      bathSetNotice(hearthEmptyNotice(material));
       return false;
     }
     var body = hearthDropMaterial('boiler', at.x, at.y, material, hearthHandPreview());
@@ -14,6 +18,9 @@
     body.vx = hearthNumber(vx, 0, -440, 440); body.vy = hearthNumber(vy, 0, -360, 440);
     body.spin = body.vx * 0.018;
     hearthHand.preview = null; bathNoticeT = 0;
+    // Exhausting a stack must give the hand back to the player. A ghost
+    // with no stock would intercept attempts to pick up the piece just placed.
+    if (!hearthMaterialCount(material) || bed.chunks.length >= HEARTH_CAP) hearthHand.mode = 'hand';
     sfxPlay('debris', { gain: 0.14, rate: 1.22 }); saveNow('hearth-place');
     return true;
   }

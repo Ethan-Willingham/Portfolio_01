@@ -54,21 +54,36 @@
     ctx.save(); ctx.translate(s.x, s.y);
     ctx.transform(m.xx, m.xy, m.xy, m.yy, 0, 0);
     ctx.translate(-s.x, -s.y);
-    if (s._person && s._bathSkin) bathPersonBody(ctx, s, s._person);
+    if (s._person && s._bathSkin) bathPersonBody(ctx, s, s._person, m);
     else skySlimeDrawBody(s);
     ctx.restore();
+    if (s._person) return;
     if (!(s.wet > 0.04) || !isFinite(s._bathLine) || !s._bathSkin) return;
     // The guest is on the foreground canvas. Tint the submerged part
     // inside its own live outline so the belly sits below the meniscus.
-    var contour = bathGuestContour(s, true), y = s._bathLine;
+    var contour = bathGuestContour(s, true);
     ctx.save(); ctx.beginPath();
     for (var i = 0; i < contour.length; i++) ctx.lineTo(contour[i].x, contour[i].y);
-    ctx.closePath(); ctx.clip();
-    var wash = ctx.createLinearGradient(0, y, 0, y + 2*s.r);
-    wash.addColorStop(0, 'rgba(113,226,232,.24)'); wash.addColorStop(1, 'rgba(8,79,101,.52)');
-    ctx.fillStyle = wash; ctx.fillRect(s.x - 2*s.r, y, 4*s.r, 4*s.r);
-    ctx.fillStyle = 'rgba(209,255,244,.58)'; ctx.fillRect(s.x - 2*s.r, y, 4*s.r, 1.45/worldScale);
+    ctx.closePath(); ctx.clip(); ctx.translate(s.x, s.y);
+    bathGuestWash(ctx, s);
     ctx.restore();
+  }
+
+  function bathGuestWash(c, s, shape) {
+    if (!(s.wet > 0.04) || !isFinite(s._bathLine)) return;
+    // A loose stream passing overhead only wets a small portion of the
+    // guest. Do not paint a whole submerged body from a spray sample.
+    if (s.wet < 0.24 && s._bathLine < s.y) return;
+    c.save();
+    // Undo the area-preserving squash inside the clip so the waterline
+    // stays level. Reflections cross the gel behind the raised eye.
+    if (shape) c.transform(shape.yy, -shape.xy, -shape.xy, shape.xx, 0, 0);
+    var r = s.r, y = s._bathLine - s.y;
+    var wash = c.createLinearGradient(0, y, 0, y + 2*r);
+    wash.addColorStop(0, 'rgba(146,247,252,.22)'); wash.addColorStop(1, 'rgba(10,64,98,.46)');
+    c.fillStyle = wash; c.fillRect(-2*r, y, 4*r, 4*r);
+    c.fillStyle = 'rgba(210,255,248,.73)'; c.fillRect(-2*r, y, 4*r, 1.25/worldScale);
+    c.restore();
   }
 
   function bathGuestWall(s, nx, ny, depth, held) {

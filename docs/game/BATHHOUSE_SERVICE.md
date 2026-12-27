@@ -36,7 +36,9 @@ HTML files can differ by file path.
 3. Tap Add coal or drag a piece into the firebox. Light fire sends sparks
    toward the fuel. Once all fuel catches, Pump bellows takes its place.
    The copper warms first. One coal can heat a starter bath.
-4. Invite a visitor or let one arrive on its own. Visitors jump into at
+4. Tap the brass bell to invite a visitor. An empty, warm bath also
+   invites one available visitor after a short pause. The second place
+   stays open for a companion. Visitors jump into at
    least 40 L of fresh water at 30 to 48 C. A damper starts venting heat
    above 41 C while a guest is present. Cool bath opens the main vent.
 5. Drag a guest and release to throw. Sweep through the water to make waves.
@@ -67,6 +69,11 @@ Old residents keep their names.
   Swing the brass bell by hand or hit it with a free guest. Only a moving
   guest earns the mark in the book. Pull the bucket cord for up to 8 L,
   or slide the mount sideways. A tap also releases the bucket.
+- The five stars on the tilework remember a springboard jump, a bell
+  strike, a lift on the bubble jets, a water skip and a cannonball that
+  launches a second guest. Open Guests and choose See tricks for the moves.
+  Existing records count toward the mosaic. Each mark survives the end of
+  the visit, even after its guest retires from the book.
 - Squeeze the leather bellows or tap B. The grille handle controls airflow.
   Select Poker from Tools or press P to roll the fuel over.
 - Build (G) supplies free equipment. The cold plunge and heated cascade
@@ -79,13 +86,17 @@ Old residents keep their names.
 - Minerals unlock once per valley. Use ordinary material or shells. Fit
   salt for extra buoyancy, amber for drag, or amethyst for color. Copper
   coils, lamps, goldwork and star crystal are independent fittings.
-  Stock lets earnings pay for more water and coal without leaving the room.
+  The cash and shell counters open Stock and Minerals. A water order fills
+  matching tanks first, then empty tanks. Overflow stays in reserve. The
+  last empty coal slot costs $12 for a single piece.
 - Guests (J) remembers recent visits, tricks, favorite temperatures and
   friendships. Stay after soaking keeps paid guests around to play.
   Home sends them outside. Call back brings the same resident into the
   lodge and can bring a bonded buddy if a second spot is open. Returning
   visitors earn no extra shell or cash. Leaving ends play visits.
 
+Run `node tools/test-bath-controls.cjs` for compact layouts, rig transfers
+and claw release at 30, 60 and 144 FPS.
 Run `node tools/test-bath-lodge.cjs` for water accounting, energy, purchases,
 friendships, return visits, saved state and bell impacts. Also run
 `tools/test-bath-play.cjs`, `tools/test-bath-personality.cjs` and
@@ -187,7 +198,9 @@ provide a local `BATH_SAVE` fixture).
 
 Open Tools to use the claw or hose. Tap the selected tool again to stow it.
 While a tool is selected the mouse moves it. Tap a guest to grab, then tap
-again to drop. Grab guest and Drop guest also operate the claw. Hold over
+a destination. The claw travels there and slows before it opens. A quick
+swipe from a guest also works while the claw is crossing the room.
+Grab guest and Drop guest operate the claw at its current position. Hold over
 the tub to pour from the hose and drag to aim. Release to stop. Mouse, pen
 and touch use the same controls.
 
@@ -198,7 +211,12 @@ only submerged, unheld time counts toward its soak. Existing guest identity,
 payment, and departure rules still apply. Physical guest positions survive a
 save, but the claw releases on reload.
 
-Jet gives a fast narrow stream and Shower spreads
+Tanks shows the three storage vessels above the five hose choices. Select
+a tank to choose which liquid to take into the rig. Unload rig deposits
+every liquid that fits. Hose supply includes liquid in the rig and reserve.
+A dry choice keeps the previous selection. Space toggles the valve.
+
+Hose gives a fast narrow stream and Shower spreads
 it into five gentler streams. Sideways motion tilts the nozzle, the flexible
 hose trails behind, and the pressure ramps smoothly. Its real water particles
 hit guests, displace the bath, and spill onto the floor. The claw hub and

@@ -20,7 +20,9 @@
       if(!target && bathPlayDown(w,id))target='toy';
     }
     if(!target)return false;
-    h.target=target;h.id=id;h.x=h.tx=h.x0=w.x;h.y=h.ty=h.y0=w.y;
+    h.target=target;h.id=id;
+    if(target==='bell')h.rang=false;
+    h.x=h.tx=h.x0=w.x;h.y=h.ty=h.y0=w.y;
     h.vx=h.vy=0;h.moved=false;h.show=true;
     if(target==='cold'||target==='falls')h.start=bathFixture(target).x;
     hearthCapture(e);bathNoticeT=0;bathPtrDown=false;
@@ -45,7 +47,10 @@
     if(k==='fire'){
       if(up)hearthTendUp(hearthCSSPoint(e),id);else hearthTendMove(hearthCSSPoint(e),id);
     }else if(k==='bell'){
-      if(up && !h.moved)bathBellStrike(2.4,0);
+      if(up && (!h.moved || !h.rang)) {
+        bathBellStrike(h.moved ? (w.x<h.x0 ? -3.6 : 3.6) : 2.4,0);
+        if(!h.moved && p3InviteCandidate()) p3Invite();
+      }
     }else if(k==='toy'){
       if(up)bathPlayUp(w,id);else bathPlayMove(w,id);
     }else if(k==='falls'||k==='cold'){
@@ -63,6 +68,13 @@
   function bathLodgeTick(dt) {
     if(!bathHouse)bathHouseInit(null);
     if(!bathMode||gamePaused||bathFading)return;
+    // A warm vacant lodge greets one visitor. Waiting guests retain their
+    // outdoor identity. The second spot stays open for an invitation.
+    if (typeof p3InviteCandidate === 'function' && typeof siphon !== 'undefined' &&
+        !bathGuests.length && bathCanServe() && p3InviteCandidate()) {
+      bathHand.welcome = (bathHand.welcome || 0) + dt;
+      if (bathHand.welcome > 2.8) { p3Invite(); bathHand.welcome = 0; }
+    } else bathHand.welcome = 0;
     bathLoftTick(dt);
     if(typeof bathBellTick==='function')bathBellTick(dt);
     if(typeof bathWeatherTick==='function')bathWeatherTick(dt);
@@ -131,7 +143,7 @@
     if(lever==='door')return 'Drag the brass handle to raise or lower the fire grate.';
     var g=bathGuestAt(w.x,w.y);
     if(g)return p3Name(g.s.id)+' · '+bathTrait(g)+' · '+bathMood(g)+'. Drag and release to toss.';
-    if(bathBellAt(w))return 'Flick the bell or toss a guest into it to earn a mark in the guest book.';
+    if(bathBellAt(w))return p3InviteCandidate() ? 'Ring to welcome '+p3Name(p3InviteCandidate().id)+'.' : 'Toss a guest at the bell to record a trick.';
     var k=bathLoftHit(w)||bathPlayDown(w,null,true);
     if(k==='cold'||k==='falls')return 'Drag the rim to slide the pool. Tap to '+(!bathLofts[k].count?'fill it.':bathLofts[k].open?'close the gate.':'drain it into the bath.');
     if(k)return bathGears[k][0]+' · '+bathGears[k][1];

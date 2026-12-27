@@ -85,6 +85,12 @@ function room(water = 7000, blend = '') {
   for(let i=0;i<330;i++)s.bathPersonTick(1/60);
   assert(g.s.r>43 && g.person.dose===400,'Fig swells and absorbs a measured reserve');
   assert.equal(s.inventory+g.person.dose,9500);
+  const drops=[];
+  s.addLiquidParticle=(type,x,y,vx,vy)=>{drops.push({x,y,vx,vy});return s.inventory++;};
+  // A wave trough should not make Fig repeatedly dump and reabsorb water.
+  g.s.wet=0.03; g.st='soak'; g.person.bob=0.35;
+  for(let i=0;i<16;i++)s.bathPersonTick(1/60);
+  assert.equal(g.person.dose,400); assert(g.s.r>43);
   const copy=JSON.parse(JSON.stringify(s.bathPersonSave(g)));
   const reloaded=room(s.inventory), restored=reloaded.guest(4);
   reloaded.s.bathPersonRestore(restored,copy);
@@ -92,10 +98,18 @@ function room(water = 7000, blend = '') {
   reloaded.s.bathPersonLeave(restored); reloaded.s.bathPersonLeave(restored);
   assert.equal(restored.s.r,25);
   assert.equal(reloaded.s.inventory,9500,'the reserve is returned exactly once');
+  s.bathTool.held=g;s.bathTool.x=g.s.x;s.bathTool.y=g.s.y-=180;
+  for(let i=0;i<120;i++)s.bathPersonTick(1/60);
+  assert.equal(g.person.dose,0);assert.equal(s.inventory,9500);
+  assert.equal(drops.length,400);
+  assert(drops.every(d=>d.y>g.s.y && d.y<s.bathWaterline() && d.vy>0),
+    'a lifted Fig releases the actual water from its belly');
 }
 {
   const {s,guest}=room(), g=guest(5);
   g.s.wet=0.6;
+  g.person.gas=0.45;s.bathPersonTick(1/60);
+  assert(g.s.vy<0 && g.person.gas>0.45,'trapped gas starts lifting Orbit before the burst');
   s.bathJetLift(g,4,0.5);
   s.bathPersonTick(1/60);
   assert(g.s.vy < -180 && s.bathMotes.some(m=>m.type==='bubble'),'Orbit ejects trapped gas');
@@ -134,6 +148,46 @@ function room(water = 7000, blend = '') {
   assert.equal(next.s.bathMemory(returning).buddy,buddy.s.id);
   next.s.bathGuestTick(1/60);
   assert.equal(next.s.money,0);
+}
+{
+  const {s,guest}=room(), g=guest(2);
+  g.s.wet=1;g.s._bathLine=g.s.y-g.s.r;
+  for(let i=0;i<8*60;i++)s.bathGuestSoakTick(g,1/60);
+  assert(g.skin.some(p=>p.peel===1) && g.s._bathMorph<0.85,
+    'thick mineral plates survive eight seconds even on a fully immersed guest');
+  for(let i=0;i<10*60;i++)s.bathGuestSoakTick(g,1/60);
+  assert(g.paid && g.s._bathMorph===1);
+}
+{
+  const {s,guest}=room(), g=guest(3);
+  s.bathLofts={cold:{temp:17}}; s.bathLoftReady=()=>false;
+  g.loft='cold'; g.s.wet=0.7;
+  for(let i=0;i<30;i++){
+    s.bathBrushStroke(g.s.x,g.s.y-8,204,0,1/60);
+    s.bathPersonTick(1/60);s.bathGuestSoakTick(g,1/60);
+  }
+  assert.equal(s.bathMood(g),'Chilly'); assert.equal(g.soak,0);
+  assert(g.person.lather>0 && g.skin.every(p=>p.peel===0),
+    'lather responds to wet contact without charging for cold treatment');
+  g.loft=''; s.bathPersonTick(1/60);
+  assert.equal(s.bathMood(g),'Ticklish');
+  for(let i=0;i<180;i++)s.bathPersonTick(1/60);
+  assert.equal(g.person.lather,0);
+  s.bathMoteBurst(g.s.x,g.s.y,0,0,4,'dust');
+  s.bathMoteTick(1/60);
+  assert(s.bathMotes.every(m=>Math.hypot(m.x-g.s.x,m.y-g.s.y)>g.s.r),
+    'the current carries detached sediment around the guest');
+}
+{
+  const {s,guest}=room(), g=guest(1), other=guest(2,g.s.x+52);
+  g.s.wet=other.s.wet=0.6;
+  const m=s.bathMemory(g);
+  m.bond=21;m.buddy=2;other.person.surprise=0.44;
+  s.bathPersonTick(1/60);
+  assert(g.s.pupilVX>0,'a guest notices a surprised friend');
+  m.affinity=20;g.s.vx=0;s.bathGazeAt(g.s.x-120,g.s.y);
+  s.bathPersonTick(1/60);
+  assert(g.s.vx<0,'a familiar guest follows the hand');
 }
 {
   const {s,guest}=room(), g=guest(2);

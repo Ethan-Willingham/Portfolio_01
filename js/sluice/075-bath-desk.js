@@ -1,9 +1,6 @@
   /* ---- Wall rail and the keeper's cabinet. The room continues in view. ---- */
   var bathSymbols={
-    brush:'M4 9h16l2 5H2z M6 14l-1 6m5-6v6m4-6v6m4-6 1 6M8 9V6q4-5 8 0v3',
-    paddle:'M2 20l2 2 6-2 4-5-5-5-5 4z M11.5 12.5l9-9m-2-2 4 4 M5 18l5-5',
-    build:'M3 11l9-8 9 8M6 10v10h12V10M9 14h6m-3-3v6',
-    guests:'M12 6Q9 3 4 4v15q5-1 8 1 4-2 8-1V4q-5-1-8 2v14M6.5 9h3m5 0h3m-11 4h3m5 0h3',
+    star:'M12 1l2.7 7.9L23 12l-8.3 2.7L12 23l-2.7-8.3L1 12l8.3-3.1z',
     board:'M3 7h18v3H3zM6 11v8m-3 0h6M13 15q2 2 4 0t4 0M13 19q2 2 4 0t4 0',
     raft:'M3 8h18l-2 6H5zM5 11h14M3 18q2 2 5 0t5 0 5 0 4 0M8 8v6m8-6v6',
     jets:'M4 20v-3h16v3zM6 13a2 2 0 1 0 0-4 2 2 0 1 0 0 4M16 11a3 3 0 1 0 0-6 3 3 0 1 0 0 6M9 4v.1M11 14v.1M18 14v.1',
@@ -17,6 +14,13 @@
     close:'M6 6l12 12M18 6L6 18'
   };
   function bathSymbol(k) {
+    var art={
+      brush:'<path fill="#f5c47d" d="M5 12h14l1 9H4z"/><path fill="none" stroke="#774134" d="m8 16-1 5m5-5v5m4-5 1 5"/><path fill="#b97745" d="M8 10V7a4 4 0 0 1 8 0v3l5 1 1 4H2l1-4z"/><path fill="none" stroke="#ffe699" d="M5 12h14"/><circle fill="#86e6ec" cx="19" cy="5" r="3"/>',
+      paddle:'<path fill="#bd7241" d="M2 21l1-7 5-5 3 1 8-8 3 3-8 8 1 3-5 5-7 1z"/><path stroke="#ffe299" d="M5 19 20 4"/><path stroke="#8ae5dc" d="M4 14l6 6M17 2l5 5"/>',
+      build:'<path fill="#f2bc71" d="M4 9v12h16V9l-8-6z"/><path fill="#bc6640" d="m1 10 11-9 11 9-2 3-9-7-9 7z"/><path fill="#15656c" d="M9 21v-6a3 3 0 0 1 6 0v6z"/><path stroke="#fff7c7" d="M6 13v4m12-4v4"/>',
+      guests:'<path fill="#a85839" d="M2 5h20v17H2z"/><path fill="#fff0c3" d="M12 6Q8 3 3 4v15q5-1 9 1 4-2 9-1V4q-5-1-9 2v14"/><path stroke="#95533a" d="M6 9h3m-3 3h3m7 0h2m-2 3h2"/><path fill="#4fcac0" d="M14 4h4v6l-2-1-2 1z"/>'
+    };
+    if(art[k])return '<svg viewBox="0 0 24 24" aria-hidden="true" stroke="#47271c" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round">'+art[k]+'</svg>';
     return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+bathSymbols[k]+'"/></svg>';
   }
   function bathWallBuild(root) {
@@ -31,7 +35,8 @@
     box.addEventListener('click',function(e){
       var b=e.target.closest('[data-lodge]');if(!b||b.disabled)return;
       e.stopPropagation();e.preventDefault();
-      bathDeskAction(b.dataset.lodge);canvas.focus({preventScroll:true});
+      bathDeskAction(b.dataset.lodge);
+      if(e.detail || !bathDesk)canvas.focus({preventScroll:true});
     });
     box.addEventListener('wheel',function(e){e.stopPropagation();},{passive:true});
   }
@@ -43,12 +48,14 @@
       var same=bathSpecial===key || (key==='guests'&&bathDesk==='guests') || (key==='build'&&bathDesk&&bathDesk!=='guests');
       bathToolReset();hearthCancelDrag();hearthHand.tools=hearthHand.silos=hearthHand.rack=false;hearthHand.mode='hand';
       bathHand.show=false; bathNoticeT=0;bathDesk='';bathSpecial='';
+      if(key!=='guests'||same)bathTricksOpen=false;
       if(!same&&key!=='close'){
         if(key==='build'||key==='guests')bathDesk=key==='build'?'toys':'guests';
         else bathSpecial=key;
       }
       sfxPlay(bathDesk?'ui-open':'ui-click');
-    }else if(a[0]==='tab'){bathDesk=k;sfxPlay('ui-click');}
+    }else if(key==='tricks'){bathTricksOpen=!bathTricksOpen;sfxPlay('ui-click');}
+    else if(a[0]==='tab'){bathDesk=k;sfxPlay('ui-click');}
     else if(a[0]==='fit')bathChangeGear(k);
     else if(a[0]==='stone')bathChooseStone(k,a[2]);
     else if(a[0]==='supply')bathRestock(k);
@@ -70,7 +77,7 @@
     return '<button type="button" data-lodge="'+action+'"'+(action==='close'?' aria-label="Close"':'')+(isOn?' class="on"':'')+(disabled?' disabled':'')+'>'+label+'</button>';
   }
   function bathDeskContent() {
-    var guest=bathDesk==='guests', n=0;
+    var guest=bathDesk==='guests';
     var title=guest?'Guest book':'Bathhouse workshop';
     var h='<div class="bn-heading"><b>'+title+'</b>'+bathBtn('close',bathSymbol('close')+'<span>Close</span>')+'</div>';
     if(!guest){
@@ -81,13 +88,23 @@
     }
     h+='<div class="bn-list">';
     function row(icon,t,desc,controls,active){
-      h+='<div class="bn-row'+(active?' fitted':'')+'"><i>'+icon+'</i><div><b>'+t+'</b><div>'+desc+'</div></div><aside>'+controls+'</aside></div>';n++;
+      h+='<div class="bn-row'+(active?' fitted':'')+'"><i>'+icon+'</i><div><b>'+t+'</b><div>'+desc+'</div></div><aside>'+controls+'</aside></div>';
     }
     if(guest){
       var keep=bathHouse.hold;
       row(bathSymbol('guests'),'Stay after soaking','Friends can play until you leave. They pay only once.',bathBtn('stay',keep?'On':'Off',keep),keep);
       var next=p3InviteCandidate();
-      if(next)row(bathSymbol('water'),p3Name(next.id),'Waiting outside',bathBtn('invite','Invite'));
+      if(next)row('<em style="--h:'+Math.round(bathLimit(next.hue,0,360))+'"></em>',p3Name(next.id),'Waiting outside',bathBtn('invite','Invite'));
+      var stars='';
+      bathTricks.forEach(function(t,i){
+        stars+='<span class="'+((bathHouse.stars & (1<<i))?'lit':'')+'">'+bathSymbol('star')+'</span>';
+      });
+      h+='<div class="bn-row bn-tricks"><div><b>Bath tricks  '+bathStarsText()+'</b><div class="bn-stars">'+stars+'</div></div>'+
+        bathBtn('tricks',bathTricksOpen?'Hide tricks':'See tricks',bathTricksOpen)+'</div>';
+      if(bathTricksOpen)bathTricks.forEach(function(t,i){
+        var earned=!!(bathHouse.stars & (1<<i));
+        row(bathSymbol('star'),t[1]+(earned?' <span>Discovered</span>':''),t[2],'',earned);
+      });
       var ids=bathGuests.map(function(g){return g.s.id;}).concat(bathHouse.ledger.slice().reverse());
       if(p3.archive)p3.archive.slice().reverse().forEach(function(r){if(r.id)ids.push(r.id);});
       ids.filter(function(id,i){return ids.indexOf(id)===i;}).forEach(function(id){
@@ -95,10 +112,11 @@
         if(!g&&!body)return;
         var who=g||{s:{id:id}}, desc=bathTrait(who);
         var badge=g?(g.paid?'Leaving':g.revisit?'Playing':bathMood(g)):(record.visits||1)+((record.visits||1)===1?' visit':' visits');
-        if(record.comfortC)desc+=' · '+Math.round(record.comfortC)+'°C';
+        if(record.comfortC)desc+=' · Likes '+Math.round(record.comfortC)+'°C';
         if(record.bond>=15&&record.buddy)desc+=(record.bond>=30?'<br>Returns with ':'<br>Befriending ')+p3Name(record.buddy);
         var tricks=[];
         if(record.dives)tricks.push(record.dives+(record.dives===1?' board jump':' board jumps'));
+        if(record.bubbles)tricks.push(record.bubbles+(record.bubbles===1?' bubble lift':' bubble lifts'));
         if(record.skips)tricks.push(record.skips+(record.skips===1?' skip':' skips'));
         if(record.cannonballs)tricks.push(record.cannonballs+(record.cannonballs===1?' cannonball':' cannonballs'));
         if(record.rings)tricks.push(record.rings+(record.rings===1?' bell strike':' bell strikes'));
@@ -110,10 +128,13 @@
         row(face,p3Name(id)+' <span>'+badge+'</span>',desc,
           g?(g.revisit&&!g.paid?bathBtn('home-'+id,'Home'):''):bathBtn('call-'+id,'Call back',false,bathGuests.length>=2),!!g);
       });
-      if(n===1)h+='<p>Look for a falling star. Your first visitor will be here soon.</p>';
+      if(!ids.length&&!next)h+='<p>'+(bathCanServe()?'The next visitor will come in soon.':'Warm the water to 30°C to welcome your first guest.')+'</p>';
     }else if(bathDesk==='supply'){
-      row(bathSymbol('water'),'Spring water','50 L for the tap, pools or hose.',bathBtn('supply-water','$15'));
-      row(bathSymbol('coal'),'Boiler coal','Two pieces for the firebox.',bathBtn('supply-coal','$25'));
+      var water=bathDelivery('water'),coal=bathDelivery('coal');
+      row(bathSymbol('water'),'Spring water',water.quantity?'50 L for the tap, pools or hose.':'At least 250 L in reserve.',
+        bathBtn('supply-water',water.quantity?'$'+water.price:'Full',false,!water.quantity));
+      row(bathSymbol('coal'),'Boiler coal',coal.quantity?(coal.quantity===1?'One piece':'Two pieces')+' for the firebox.':'The coal bin is full.',
+        bathBtn('supply-coal',coal.quantity?'$'+coal.price:'Full',false,!coal.quantity));
       h+='<p>Or collect water and fuel in the valley. Each warm soak earns $75 and a shell.</p>';
     }else if(bathDesk==='stones'){
       h+='<p>Fit once, then switch for free. Choose one water treatment at a time.</p>';
@@ -133,8 +154,8 @@
       });
     }
     return h+'</div><p class="bn-status" role="status">'+(bathDockStatus && hearthToolTime<bathDockUntil?bathDockStatus:
-      guest?'Try tossing a guest at the brass bell above the sign.':
-      bathDesk==='stones'?p3.shells+' shells · Ordinary ore only':
+      guest?(bathHouse.stars===31?'All five stars are lit in the mosaic.':'Each new trick lights a star in the mosaic.'):
+      bathDesk==='stones'?p3.shells+(p3.shells===1?' shell':' shells')+' · Shiny ore stays in your cargo.':
       bathDesk==='supply'?'$'+money+' · '+Math.floor(bathWaterCount()/100)+' L · '+forgeCount('coal')+' coal':
       bathDesk==='pools'?'Each pool draws up to 10 L from storage.':'Install or remove any toy for free.')+'</p>';
   }
@@ -154,7 +175,15 @@
     var html=bathDeskContent();
     if(desk._last!==html){
       var old=desk.querySelector('.bn-list'),scroll=old&&desk.dataset.page===bathDesk?old.scrollTop:0;
+      var focus=desk.contains(document.activeElement)?document.activeElement.dataset.lodge:'';
       desk.innerHTML=html;desk._last=html;desk.querySelector('.bn-list').scrollTop=scroll;
+      if(force && bathTricksOpen && bathDesk==='guests' && desk.dataset.page==='guests' && !desk._tricks)
+        desk.querySelector('.bn-list').scrollTop=desk.querySelector('.bn-tricks').offsetTop - desk.querySelector('.bn-list').offsetTop;
+      desk._tricks=bathTricksOpen;
+      if(focus){
+        var next=desk.querySelector('[data-lodge="'+focus+'"]');
+        if(next)next.focus({preventScroll:true});
+      }
     }
     if(desk.dataset.page!==bathDesk)desk.querySelector('.bn-list').scrollTop=0;
     desk.dataset.page=bathDesk;desk.hidden=false;

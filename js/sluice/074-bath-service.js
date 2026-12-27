@@ -426,22 +426,74 @@
     for (var i = 0; i < bathGuests.length; i++) {
       var g = bathGuests[i];
       bathGuestDraw(g.s);
-      if (!g.paid && (g.st === 'soak' || g.st === 'play' || bathTool.held === g || g.st === 'wait')) {
-        var size = 1 / worldScale, y = g.s.y - g.s.r - 14 * size;
-        var name = p3Name(g.s.id), soaking = g.st === 'soak', ready = g.loft ? bathLoftReady(g) : bathCanServe();
-        ctx.save(); ctx.translate(g.s.x, y); ctx.scale(size, size);
-        ctx.font = 'bold 11px ' + UI_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        var w = Math.max(44, Math.ceil(ctx.measureText(name).width) + 12);
-        ctx.fillStyle = 'rgba(23,25,29,.88)'; ctx.fillRect(-w/2, -10, w, 18);
-        ctx.fillStyle = BLD.cream; ctx.fillText(name, 0, -1);
-        if (!g.revisit && (soaking || g.soak > 0)) {
-          ctx.fillStyle = BLD.outline; ctx.fillRect(-w/2, 6, w, 4);
-          ctx.fillStyle = ready && soaking ? '#8fe3cd' : BLD.goldPale;
-          ctx.fillRect(-w/2, 6, w * g.soak / BATH_VISIT.seconds, 3);
-        }
-        ctx.restore();
+    }
+    if (!bathMode) bathDrawGuestLabels(ctx);
+  }
+  function bathGuestStatus(g) {
+    if (g.paid) return g.revisit ? 'going home' : 'paid';
+    if (bathTool.held === g) return 'held';
+    if (g.revisit) return 'visiting';
+    if (g.st === 'hop' || g.st === 'plunge') return g.served ? 'jumping' : 'arriving';
+    if (g.st === 'wait') return 'waiting';
+    if (g.loft) {
+      var pool = bathLofts[g.loft];
+      if (pool.count <= 350) return pool.count ? 'too shallow' : 'dry';
+      if (!bathLoftReady(g)) return pool.temp > 48 ? 'too hot' : 'cooling';
+    }
+    if (!(g.s.wet > 0.25)) {
+      if (Math.abs(g.s.vy) > 54 && !g.loft) return 'airborne';
+      if (g.s._playSupport && g.s._playSupport.key === 'raft') return 'on raft';
+      return g.soak > 0 ? 'paused' : 'playing';
+    }
+    if (!g.loft) {
+      if (bathWater < BATH_MIN_WATER) return 'too shallow';
+      if (!bathCanServe()) return bathThermalTemperature() > 48 ? 'too hot' : 'too cold';
+    }
+    var left = Math.ceil(BATH_VISIT.seconds - g.soak);
+    return left > 0 ? left + 's left' : 'shedding';
+  }
+  // Labels share screen coordinates so the second one can dodge the first
+  // even as the two soft bodies touch. Draw above the brush and spray.
+  function bathDrawGuestLabels(c) {
+    c.save(); c.setTransform(dpr,0,0,dpr,0,0);
+    var width = canvas.width/dpr, tight = canvas.height/dpr < 500;
+    c.font = 'bold ' + (tight?11:13) + 'px ' + bathFace;
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    var last, h = tight ? 18 : 22;
+    for (var i = 0; i < bathGuests.length; i++) {
+      var g = bathGuests[i], s = g.s;
+      if (g.paid || g.st === 'hop' || g.st === 'plunge') continue;
+      var progress = !g.revisit && (g.soak>0 || g.st==='soak');
+      var name = p3Name(s.id), desc = bathGuestStatus(g);
+      var earning = desc.indexOf('s left') > 0 || desc === 'shedding';
+      if (width < 1001 && (earning || desc==='held' || desc.indexOf('too ')===0)) name += ' · ' + desc.replace(' left','');
+      var w = Math.max(42,Math.ceil(c.measureText(name).width)+16);
+      var x = (s.x-cam.x)*worldScale, r = s.r*worldScale;
+      var center = (s.y-cam.y)*worldScale, y = center - r - h/2 - (tight ? 4 : 8);
+      if (y < 55 + h/2 || (bathTool.held===g && bathTool.mode==='claw')) {
+        if (center < 53) continue;
+        x += (x > width*0.5 ? -1 : 1)*(w/2+r+5);
+        y = Math.max(55+h/2,center-2);
+      }
+      if ((bathSpecial==='brush'||bathSpecial==='paddle') && bathHand.show &&
+          Math.abs(bathHand.x-s.x) < s.r*2 && Math.abs(bathHand.y-s.y) < s.r*2) x -= w/2 + 9;
+      x = Math.max(4+w/2, Math.min(width-4-w/2,x));
+      if (last && Math.abs(last.y-y)<h+3 && Math.abs(last.x-x)<(last.w+w)/2+4) {
+        if (last.y-h-3>55+h/2) y=last.y-h-3;
+        else x = last.x + (x<last.x?-1:1)*((last.w+w)/2+4);
+      }
+      last = {x:x,y:y,w:w};
+      var left = Math.round(x-w/2), top = Math.round(y-h/2);
+      c.fillStyle = '#10242cf5'; c.strokeStyle = earning?'#88e1cb':'#dfb06f'; c.lineWidth = 1;
+      hearthChamfer(c,left+0.5,top+0.5,w,h,5); c.fill(); c.stroke();
+      c.fillStyle = '#fff1ce'; c.fillText(name, x,top+h/2+(progress?-1:1));
+      if (progress) {
+        c.fillStyle = '#39525a'; c.fillRect(left+5,top+h-3,w-9,3);
+        c.fillStyle = earning?'#89f8cd':'#ffd089';
+        c.fillRect(left+5,top+h-3,(w-9)*Math.min(1,g.soak/BATH_VISIT.seconds),3);
       }
     }
+    c.restore();
     for (var f = 0; f < bathFloats.length; f++) {
       var p = bathFloats[f];
       ctx.save(); ctx.globalAlpha = 1 - p.t / 2;

@@ -233,3 +233,143 @@ console.log('PASS bathhouse pools, mineral purchases, bonded guests, recall and 
   assert.equal(s.p3.shells,0);
 }
 console.log('PASS bell impact transfers momentum and survives a reload in the guest book');
+
+{
+  const {s,step}=room();
+  s.bathSiloPut(0,0,2600,20);
+  for(const k of ['cold','falls','current'])s.bathChangeGear(k);
+  s.bathLoftMove('falls',1000);
+  step(1);
+  for(const scale of [.38,.52,.97]){
+    s.worldScale=scale;
+    for(const key of ['falls','cold']){
+      const r=s.bathLofts[key],x=s.bathFixture(key).x;
+      const sign={x:x+s.bathLoftBadgeOffset(r)/scale,y:r.y+r.depth+12/scale};
+      assert.equal(s.bathLoftHit(sign),key,'the painted sign is a tap target');
+      const valve={x:x+(key==='falls'?1:-1)*(r.width/2-6),y:r.y+r.depth-14};
+      assert.equal(s.bathLoftHit(valve),key);
+    }
+    const tip=s.bathPlayTarget('board');
+    assert.equal(s.bathLoftHit(tip),'','the cascade never steals a press on the striped tip');
+    assert.equal(s.bathPlayDown(tip,null,true),'board');
+  }
+  for(const x of [1280,1370,1385,1445,1500]){
+    s.bathLoftMove('cold',x);step(.05);
+    const mount=s.bathFixture('bucket').x;
+    assert(mount<=x-139 || mount>=x+112);
+    assert(Math.abs(mount-s.bathBell.x)>60);
+  }
+  assert(s.bathWheelSpeed>3.5);
+  s.bathHouse.reverse=true;step(1/60);
+  assert(s.bathWheelSpeed>0,'the wheel coasts through a reversal');
+  step(.4);assert(s.bathWheelSpeed < -3);
+  s.bathWater=0;step(1);assert(Math.abs(s.bathWheelSpeed)<.01);
+  assert.equal(s.bathWaterCount(),600);
+}
+{
+  const {s,step}=room();
+  s.bathSiloPut(0,0,1000,20);s.bathChangeGear('cold');
+  const r=s.bathLofts.cold, x=s.bathFixture('cold').x;
+  r.speed.fill(0);
+  for(let i=0;i<2;i++){
+    const body=s.skySlimeFresh(x,0);assert(s.bathGuestAccept(body));
+    Object.assign(s.bathGuests[i],{manual:true,st:'play',hop:null,loft:'cold'});
+    Object.assign(body,{x,y:r.y+15,r:25,vx:0,vy:30});
+    if(!i){
+      step(1/60);
+      assert(r.speed[10]>0 && r.speed[6]<0 && r.speed[14]<0,'centred landings launch two waves');
+    }
+  }
+  step(.5);
+  const [a,b]=s.bathGuests.map(g=>g.s);
+  assert(Math.hypot(a.x-b.x,a.y-b.y)>49,'the two bathers make room for each other');
+  for(const p of [a,b])assert(Math.abs(x-p.x)+p.r<r.width*.5 && p.wet>.1);
+}
+console.log('PASS equipment picking, clear valves, pump inertia and two guests in one plunge');
+
+{
+  const {s,reload}=room();
+  s.money=14;
+  s.bathRestock('water');
+  assert.equal(s.bathWaterCount(),0);assert.equal(s.money,14);
+  s.money=100;
+  s.bathSiloPut(0,2,400,12);s.bathSiloPut(2,0,1000,50);
+  s.bathRestock('water');
+  assert.equal(s.money,85);
+  assert.equal(s.bathWaterCount(),6000);
+  assert.equal(s.bathSiloTank(2).count,6000,'top up the existing water before assigning an empty tank');
+  assert.equal(s.bathSiloTank(2).temp,25);
+  assert.equal(s.bathLiquidCount(2),400);
+  assert.equal(s.bathSiloTank(1).count,0);
+  assert.equal(s.bathSilos.pending[0],0);
+  s.bathSiloReset();s.bathSiloPut(0,2,300,12);
+  s.bathRestock('water');
+  assert.equal(s.bathSiloTank(1).count,5000,'use the first empty silo when no tank holds water');
+  s.bathSiloReset();
+  for(let i=0;i<3;i++)s.bathSiloPut(i,2,300,12);
+  s.bathRestock('water');reload();
+  assert.equal(s.bathSilos.pending[0],5000,'only overflow needs a queue');
+  assert.equal(s.bathWaterCount(),5000);assert.equal(s.bathLiquidCount(2),900);
+  assert.equal(s.bathSilos.pendingHeat[0],100000);
+  s.bathSiloQueue(0,20000,20);
+  const cash=s.money;s.bathRestock('water');s.bathRestock('no-such-item');
+  assert.equal(s.money,cash);assert.equal(s.bathWaterCount(),25000);
+}
+{
+  const {s}=room();
+  s.money=37;s.forgeGive('coal',21);
+  s.bathRestock('coal');
+  assert.equal(s.forgeCount('coal'),23);
+  assert.equal(s.bathDelivery('coal').price,12);
+  s.bathRestock('coal');
+  assert.equal(s.money,0);assert.equal(s.forgeCount('coal'),24);
+  s.money=25;s.bathRestock('coal');
+  assert.equal(s.money,25);assert.equal(s.forgeCount('coal'),24);
+  assert.equal(s.bathDelivery('coal').quantity,0);
+}
+console.log('PASS stock purchases use real storage, mixed tanks, overflow and the final coal slot');
+
+{
+  const {s, reload} = room();
+  // Guests with trick history predate the five stars on the tiles.
+  s.bathHouseInit({ledger:[1,2], records:{1:{dives:3,skips:1},2:{cannonballs:1}}});
+  assert.equal(s.bathStarsText(),'3 / 5');
+  const pip = {s:{id:1}};
+  s.bathPlayLearn(pip,'rings');
+  s.bathPlayLearn(pip,'rings');
+  assert.equal(s.bathStarsText(),'4 / 5');
+  assert.equal(s.bathMemory(pip).rings,2);
+  s.bathPlayLearn(pip,'bubbles');
+  assert.equal(s.bathHouse.stars,31);
+  // Retiring every original guest should not erase the house's artwork.
+  for(let i=3;i<=125;i++)s.bathMemory({s:{id:i}});
+  assert(!s.bathHouse.records[1]);
+  reload();
+  assert.equal(s.bathStarsText(),'5 / 5');
+  assert.equal(s.money,0);
+  assert.equal(s.p3.shells,0);
+  s.bathHouseInit(null);
+  assert.equal(s.bathHouse.stars,0);
+  assert.equal(s.bathStarFlash,null);
+}
+{
+  const {s} = room();
+  const g={s:{id:1,wet:.8}, st:'soak', soak:3.5};
+  assert.equal(s.bathGuestStatus(g),'15s left');
+  s.bathTool.held=g;
+  assert.equal(s.bathGuestStatus(g),'held');
+  s.bathTool.held=null;
+  s.bathThermal.meanC=29.99;
+  assert.equal(s.bathGuestStatus(g),'too cold');
+  s.bathThermal.meanC=48.01;
+  assert.equal(s.bathGuestStatus(g),'too hot');
+  s.bathThermal.meanC=40;
+  s.bathWater=3999;
+  assert.equal(s.bathGuestStatus(g),'too shallow');
+  s.bathWater=4000;
+  g.s.wet=.25;
+  assert.equal(s.bathGuestStatus(g),'paused');
+  g.revisit=true;
+  assert.equal(s.bathGuestStatus(g),'visiting');
+}
+console.log('PASS trick history, one star per discovery, ledger turnover and live soak labels');
