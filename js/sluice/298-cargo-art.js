@@ -288,3 +288,85 @@
     rect(shade,-100,0,400,112);
     c.restore();
   }
+
+  // Paint the same cut letters used on the rig. Thicken the downstrokes
+  // by one pixel to keep the enamel legible against the ironwork.
+  function cargoDrawLettering(title, coins) {
+    var c = title.getContext('2d');
+    for (var i = 0; i < 5; i++) {
+      var letter = STENCIL_FONT['CARGO'[i]];
+      for (var y = 0; y < 7; y++) for (var x = 0; x < 5; x++) {
+        if (letter[y][x] !== 'X') continue;
+        var u = 14*i + 2*x;
+        c.fillStyle = '#15232c'; c.fillRect(u,y*2+2,3,2);
+        c.fillStyle = y < 4 ? '#fff0c9' : '#dbc394'; c.fillRect(u,y*2,3,2);
+      }
+    }
+    c = coins.getContext('2d');
+    function rect(color,x,y,w,h) { c.fillStyle = color; c.fillRect(x,y,w,h); }
+    function coin(x,y) {
+      rect('#251912',x-1,y,14,4); rect('#251912',x+1,y-1,10,6);
+      rect('#9f5222',x,y+1,12,2); rect('#ed962e',x+1,y,10,4);
+      rect('#ffce50',x,y,12,2); rect('#fff399',x+2,y,8,1);
+      rect('#fff3a3',x+2,y+1,2,3); rect('#b16627',x+8,y+2,1,2);
+    }
+    coin(1,12); coin(1,8); coin(1,4); coin(2,1); coin(11,13); coin(10,9);
+  }
+
+  // The shell follows the tray height. Work in two-pixel steps, including
+  // the worn paint, split pins and ventilation cuts around the header.
+  function cargoDrawCase(canvas) {
+    var shell = canvas.parentNode;
+    var w = canvas.width = Math.round(shell.clientWidth/2);
+    var h = canvas.height = Math.round(shell.clientHeight/2);
+    var head = Math.round(shell.querySelector('header').offsetHeight/2);
+    var c = canvas.getContext('2d'), ink = '#0b1319';
+    function rect(color,x,y,width,height) { c.fillStyle = color; c.fillRect(x,y,width,height); }
+    function bolt(x,y) {
+      rect('#657276',x-2,y-1,5,5); rect(ink,x-3,y-1,7,3); rect(ink,x-2,y-2,5,5);
+      rect('#788182',x-1,y-2,3,4); rect('#97a09a',x-2,y-1,5,2);
+      rect('#d3c9a8',x-1,y-2,3,1); rect('#30373a',x-1,y,3,1);
+    }
+    rect(ink,0,0,w,h);
+    rect('#1e2831',2,2,w-4,h-4);
+    rect('#526368',2,2,w-4,h-7);
+    rect('#2e4149',4,4,w-8,h-11);
+    rect('#31474d',6,head+2,w-12,h-head-11);
+    rect('#496169',2,2,w-4,head-3);
+    rect('#40535a',2,head-9,w-4,9);
+    rect('#73898a',2,2,w-4,2); rect('#a0a999',6,2,w-12,1);
+    rect('#738488',2,4,2,h-10);
+    rect('#232e36',w-4,4,2,h-10);
+    rect('#142129',2,head-1,w-4,2);
+    rect('#54696c',3,head+1,w-6,1);
+    rect('#161f26',4,h-7,w-8,2);
+    rect('#58686b',5,h-5,w-10,1);
+    // Paint chips with a light-catching lower edge.
+    for (var i=0;i<w*h/48;i++) {
+      var x = Math.floor(tileHash01(i,55,31)*(w-10))+5;
+      var y = Math.floor(tileHash01(65,i,91)*(h-11))+4;
+      var width = 1 + (i%7 === 0 ? 4 : i%2);
+      rect(i%6 ? '#13263229' : '#c9d4ae20',x,y,width,1);
+      if (i%13 === 0) rect('#c9cbb330',x+1,y+1,width-1,1);
+    }
+    if (w > 268) {
+      var mid = Math.floor(w*.48), top = Math.floor(head/2)-5;
+      for (var v=0;v<3;v++) {
+        rect('#738184',mid-19,top+v*5,38,4);
+        rect('#0e181f',mid-20,top+v*5,40,3);
+        rect('#23303a',mid-19,top+v*5+2,38,1);
+      }
+    }
+    for (var side=0;side<2;side++) {
+      c.save();
+      if (side) { c.translate(w,0); c.scale(-1,1); }
+      rect(ink,0,0,5,2); rect(ink,0,2,2,3); rect('#7c9092',3,3,2,2);
+      rect('#26333c',0,h-8,7,6); rect(ink,0,h-5,2,3); rect(ink,0,h-3,6,3);
+      bolt(7,8); bolt(7,h-9);
+      // Two short brass keeper plates clamp the bottom rail.
+      rect(ink,16,h-9,21,8); rect('#915027',17,h-8,19,6);
+      rect('#d8943f',17,h-8,19,3); rect('#f6c566',18,h-8,17,1);
+      rect('#7e411e',20,h-6,2,2); rect('#7e411e',31,h-6,2,2);
+      c.restore();
+    }
+  }

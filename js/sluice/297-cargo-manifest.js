@@ -90,52 +90,53 @@
   function cargoPrice(n) { return '$' + cargoNumber(n); }
   function cargoCount(n, unit) { return cargoNumber(n) + ' ' + unit + (n === 1 ? '' : 's'); }
 
+  function cargoName(row) {
+    return (row.shiny ? 'Shiny ' : '') + row.label;
+  }
+
+  // Keep secondary figures off the face of the instrument. The tooltip and
+  // accessible name include the per-piece price, weight or possible find.
+  function cargoDescription(row) {
+    var text = cargoName(row) + ', ' + cargoCount(row.quantity, row.bulk ? 'scoop' : 'piece');
+    if (row.bulk) return text + ' · ' + row.depth + ' · ' + paydirtType(row.type).loot[3].name;
+    if (row.shiny) text += ' · Shiny ×' + SHINY_VALUE_MULT;
+    if (row.quantity > 1) text += ' · ' + cargoPrice(row.unitValue) + ' each';
+    return text + ' · ' + cargoPrice(row.total) + ' · ' + cargoCount(row.slots, 'slot') +
+      (row.reserve ? ' · ' + row.reserve + ' for the boiler' : '');
+  }
+
   function cargoTray(rows, bulk, used, cap) {
-    var title = bulk ? 'Bulk bin' : 'Ore';
-    var gauge = '<div class="hold-gauge' + (used >= cap ? ' full' : '') + '">' +
-      p3Icon(bulk ? 'scoop' : 'prism') + '<h3>' + title + '</h3>' +
-      '<div class="hold-meter" aria-hidden="true" style="--ticks:' + (bulk ? 30 : cap) + '">' +
-      '<i style="width:' + Math.min(100, 100 * used / cap) + '%"></i></div>' +
-      '<span><b>' + cargoNumber(used) + '</b> / ' + cargoNumber(cap) + (bulk ? ' scoops' : ' slots') + '</span></div>';
-    var slots = '';
+    var title = bulk ? 'Bulk' : 'Ore';
+    var gauge = '<div class="hold-gauge' + (used >= cap ? ' full' : '') +
+      '" title="' + cargoCount(used, bulk ? 'scoop' : 'slot') + ' of ' + cargoNumber(cap) + '">' +
+      '<h3>' + title + '</h3><div class="hold-meter" aria-hidden="true" style="--ticks:' + (bulk ? 24 : cap) + '">' +
+      '<i class="' + (used ? 'loaded' : '') + '" style="width:' + Math.min(100, 100 * used / cap) + '%"></i></div>' +
+      '<span><b>' + cargoNumber(used) + '</b>/' + cargoNumber(cap) + '</span></div>';
+    var slots = '', count = 0;
     rows.forEach(function (r, i) {
       if (!!r.bulk !== bulk) return;
-      var name = (r.shiny ? 'Shiny ' : '') + r.label;
-      var quantity = cargoCount(r.quantity, bulk ? 'scoop' : 'piece');
+      var desc = cargoDescription(r);
       slots += '<button type="button" data-stack="' + i + '" aria-pressed="false" tabindex="-1" ' +
-        'aria-label="' + name + ', ' + quantity + (bulk ? '' : ', ' + cargoPrice(r.total)) + '">' +
-        '<canvas width="40" height="40" aria-hidden="true"></canvas>' +
-        '<span class="hold-qty">×' + cargoNumber(r.quantity) + '</span>' +
-        '<span class="hold-name">' + name + '</span>' +
-        (bulk ? '' : '<b class="hold-price">' + cargoPrice(r.total) + '</b>') + '</button>';
+        'aria-label="' + desc + '"><canvas width="40" height="40" aria-hidden="true"></canvas>' +
+        (r.quantity > 1 ? '<b class="hold-qty">' + cargoNumber(r.quantity) + '</b>' : '') + '</button>';
+      count++;
     });
+    // Finish the last row of wells. Each holds one stack of any weight.
+    while (!count || count % 5) { slots += '<i aria-hidden="true"></i>'; count++; }
     return '<section class="hold-tray' + (bulk ? ' earth' : '') + '">' + gauge +
-      (slots ? '<div class="hold-grid">' + slots + '</div>' :
-        '<p class="hold-vacant">' + (bulk ? 'Drill dirt or stone to fill the bin.' : 'Mine a mineral seam to collect ore.') + '</p>') + '</section>';
+      '<div class="hold-grid">' + slots + '</div></section>';
   }
 
   function cargoDetails(row) {
-    function line(label, value) {
-      return '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>';
-    }
-    var body, grade;
-    if (row.bulk) {
-      var material = paydirtType(row.type);
-      grade = 'Unwashed';
-      body = line('Quantity', cargoCount(row.quantity, 'scoop')) +
-        line('Depth range', row.depth) + line('May yield', material.loot[3].name);
-    } else {
-      grade = row.shiny ? 'Shiny ×' + SHINY_VALUE_MULT : cargoCount(row.quantity, 'piece');
-      var slots = cargoCount(row.slots, 'slot') + (row.quantity > 1 ? ' (' + row.unitSlots + ' each)' : '');
-      body = line('Unit price', cargoPrice(row.unitValue)) +
-        line('Space used', slots) +
-        line('Stack value', cargoPrice(row.total));
-    }
-    return '<div class="hold-nameplate"><h3>' + row.label + '</h3><small>' + grade +
-      '</small></div><dl>' + body + '</dl>';
+    var value;
+    if (row.bulk) value = cargoCount(row.quantity, 'scoop');
+    else if (row.reserve) value = cargoPrice(row.total) + ' · ' + row.reserve + ' for the boiler';
+    else value = (row.quantity > 1 ? cargoNumber(row.quantity) + ' × ' + cargoPrice(row.unitValue) + ' = ' : '') +
+      '<b>' + cargoPrice(row.total) + '</b>';
+    return '<h3>' + cargoName(row) + '</h3><div' + (row.bulk ? ' class="earth"' : '') + '>' + value + '</div>';
   }
 
-  function cargoManifestSelect(index, focus) {
+  function cargoManifestSelect(index, focus, hover) {
     var view = cargoView;
     if (!view || !view.rows.length) return;
     index = Math.max(0, Math.min(view.rows.length - 1, index));
@@ -147,10 +148,11 @@
       target.tabIndex = 0;
       target.setAttribute('aria-pressed', 'true');
       view.detail.innerHTML = cargoDetails(view.rows[index]);
-      view.detail.scrollTop = 0;
+      view.detail.title = target.getAttribute('aria-label');
       cargoDrawBench(view.bench, target.querySelector('canvas'), view.rows[index]);
     }
     if (focus) target.focus({preventScroll:true});
+    if (hover) return;
     // Keep the selected specimen visible without moving the page around the game.
     var item = target.getBoundingClientRect(), tray = view.trays.getBoundingClientRect();
     if (item.top === view.buttons[0].getBoundingClientRect().top) view.trays.scrollTop = 0;
@@ -163,20 +165,21 @@
     var reserves = rows.filter(function (r) { return r.reserve; }).map(function (r) {
       return r.reserve + ' ' + r.label.toLowerCase();
     });
-    var status = reserves.length ? 'Pump sale <b>' + cargoPrice(summary.sale) + '</b> · ' +
-      reserves.join(' + ') + ' for the boiler' : 'Dock at the pump to sell ore and unload the bin.';
-    var html = '<div id="hc-hold" class="hc-window" role="dialog" aria-modal="true" aria-labelledby="hold-title">' +
+    var sale = 'Pump sale ' + cargoPrice(summary.sale) + (reserves.length ?
+      ' · ' + cargoPrice(summary.total) + ' ore · ' + reserves.join(' + ') + ' for the boiler' : '');
+    var html = '<div id="hc-hold" role="dialog" aria-modal="true" aria-label="Cargo">' +
+      '<canvas class="hold-iron" aria-hidden="true"></canvas>' +
       '<header><canvas class="hold-cart" width="48" height="36" aria-hidden="true"></canvas>' +
-      '<h2 id="hold-title">Cargo hold</h2><div class="hold-value"><small>Ore value</small><b>' + cargoPrice(summary.total) +
-      '</b></div><button type="button" id="hold-exit" aria-label="Close cargo" aria-keyshortcuts="Escape i">' +
-      p3Icon('close') + '</button></header><div class="hold-body' + (rows.length ? '' : ' vacant') + '">' +
-      '<div class="hold-trays">' + cargoTray(rows, false, summary.slots, summary.capacity) +
+      '<canvas class="hold-title" width="67" height="16" aria-hidden="true"></canvas>' +
+      '<div class="hold-value" title="' + sale + '" aria-label="' + sale + '">' +
+      '<canvas width="24" height="18" aria-hidden="true"></canvas>' + cargoPrice(summary.sale) + '</div>' +
+      '<button type="button" id="hold-exit" aria-label="Close cargo" aria-keyshortcuts="Escape i"></button></header>' +
+      '<div class="hold-body"><div class="hold-trays">' +
+      cargoTray(rows, false, summary.slots, summary.capacity) +
       cargoTray(rows, true, summary.bulk, summary.bulkCapacity) + '</div>' +
       '<div class="hold-inspect"><div class="hold-scene"><canvas width="400" height="112" aria-hidden="true"></canvas></div>' +
       '<div class="hold-detail" aria-live="polite" aria-atomic="true">' +
-      (rows.length ? '' : '<h3>Your hold is empty.</h3><p>Ore and bulk travel separately.</p>') +
-      '</div></div></div><footer><div>' + p3Icon('pump') + '<span>' + status + '</span></div>' +
-      '<div>' + p3Icon('mark') + '<span><b>' + cargoCount(summary.stored, 'scoop') + '</b> at the mill</span></div></footer></div>';
+      (rows.length ? '' : '<h3>Empty</h3>') + '</div></div></div></div>';
     desk.innerHTML = html;
     desk.hidden = false;
     p3El.game.hidden = true;
@@ -188,12 +191,24 @@
       bench:desk.querySelector('.hold-scene canvas')
     };
     cargoDrawCart(desk.querySelector('.hold-cart').getContext('2d'), rows.length > 0);
+    cargoDrawLettering(desk.querySelector('.hold-title'), desk.querySelector('.hold-value canvas'));
+    view.case = desk.querySelector('.hold-iron');
+    cargoDrawCase(view.case);
     view.buttons.forEach(function (b, i) {
       cargoDrawSample(b.querySelector('canvas'), rows[i]);
     });
     if (rows.length) cargoManifestSelect(0, true);
     else { cargoDrawBench(view.bench, null, null); view.close.focus({preventScroll:true}); }
     desk.addEventListener('click', cargoManifestClick);
+    desk.addEventListener('pointermove', cargoManifestHover);
+  }
+
+  function cargoManifestHover(e) {
+    if (e.pointerType !== 'mouse' || (!e.movementX && !e.movementY) || gamePaused || mobileLandscapeBlocked) return;
+    var b = e.target.closest('[data-stack]');
+    if (!b || !cargoView || cargoView.index === Number(b.dataset.stack)) return;
+    cargoManifestSelect(Number(b.dataset.stack), false, true);
+    if (document.activeElement !== cargoView.close) b.focus({preventScroll:true});
   }
 
   function cargoManifestClick(e) {
@@ -221,6 +236,7 @@
     } else {
       canvas.parentNode.classList.remove('inspecting-cargo');
       p3El.desk.removeEventListener('click', cargoManifestClick);
+      p3El.desk.removeEventListener('pointermove', cargoManifestHover);
       p3El.desk.hidden = true;
       p3El.desk.innerHTML = '';
       p3El.game.hidden = false;
@@ -239,6 +255,7 @@
     cargoView.width = canvas.width;
     cargoView.height = canvas.height;
     render();
+    cargoDrawCase(cargoView.case);
     cargoManifestSelect(cargoView.index, false);
   }
 

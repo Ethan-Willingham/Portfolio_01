@@ -123,14 +123,11 @@ visible beyond the copper rim until it reaches the floor and drains away.
 > detail where it would crowd a reading. This supersedes the removal of
 > these physical cues in the clarity amendment below.
 >
-> In Hollow Creek, click or tap Ore cargo or press I to inspect the hold.
-> The mine pauses. Ore stacks appear in order of value, highest first.
-> Keep shiny grades separate and show weighted slots beside the ore gauge.
-> Bulk material has its own scoop count. Selecting a stack puts its specimen
-> under the lamp and shows prices or washing details. If the boiler needs
-> coal, show the expected pump sale alongside the amount kept for fuel.
-> Scroll the trays independently. The specimen, ore value and close button
-> stay visible. Escape, I, the X or the backdrop closes the hold.
+> Click Cargo or press I to pause and inspect the hold. Keep only the
+> specimen and count in each well. Show the selected stack's name and
+> value once, under the scale. Hover, tap or use the arrow keys to
+> inspect another stack. The coin counter shows the pump payout after
+> the boiler reserve. Keep empty wells free of instructions.
 > Run `node tools/sluice-menu-smoke.mjs --cargo` to check the inspector.
 >
 > Pause subpages place Back at the top-left. Every pause page has an X at

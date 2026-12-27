@@ -265,7 +265,7 @@ bathhouse visitors and soft surface residents (`ENABLE_JELLO` on), fall damage (
 on, a bad drop can kill on bare rock), flight (ONE unified model everywhere since v25.49:
 `flyTune` + the FLY FEEL presets), the night sky/weather/mountains/trees, audio (music + the
 procedural SFX bank), save/respawn, the Great Seam endgame chamber, the Mineral Ledger,
-and the Cargo hold (click Ore cargo or press I to pause the mine, inspect ore
+and the Cargo hold (click Cargo or press I to pause the mine, inspect ore
 and bulk samples, and check the expected pump sale).
 
 **Retired wild slimes (v28.58):** glass slimes no longer spawn on pond banks or

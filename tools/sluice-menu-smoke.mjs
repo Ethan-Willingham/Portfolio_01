@@ -235,8 +235,10 @@ async function cargoChecks() {
   await click('hc-cargo');
   await check('cargo hatch opens inspector', '__menuSmoke.manifest().open');
   await check('cargo prices group regular and shiny correctly', `(() => {const m=__menuSmoke.manifest(),g=m.rows.find(r=>r.type==='gold'&&!r.shiny),s=m.rows.find(r=>r.type==='gold'&&r.shiny);return m.rows.length===4 && m.summary.quantity===8 && m.summary.slots===20 && m.summary.total===62610 && m.summary.sale===62600 && g.quantity===3 && g.unitValue===200 && g.total===600 && s.quantity===2 && s.unitValue===1000 && s.total===2000;})()`);
+  await check('trays show samples, counts and the net pump price', `document.querySelector('.hold-value').textContent==='$62,600' &&
+    [...document.querySelectorAll('[data-stack]')].every(b=>b.querySelector('canvas') && !/[a-z]/i.test(b.textContent))`);
   await key('ArrowRight');
-  await check('selected shiny premium', `document.querySelector('.hold-detail').textContent.includes('Shiny ×5') && document.querySelector('.hold-detail').textContent.includes('$2,000')`);
+  await check('selected shiny premium', `document.querySelector('.hold-detail h3').textContent==='Shiny Gold' && document.querySelector('.hold-detail').title.includes('Shiny ×5') && document.querySelector('.hold-detail').textContent.includes('$2,000')`);
   const beforeCargo=await ev('JSON.stringify({game:__menuSmoke.state(),hold:__menuSmoke.manifest()})');
   await key('ArrowUp'); await key('t','KeyT'); await key('1','Digit1'); await key('Enter'); await key('c','KeyC');
   await check('cargo browsing freezes rig and prevents other actions', `JSON.stringify({game:__menuSmoke.state(),hold:__menuSmoke.manifest()}) === ${JSON.stringify(beforeCargo)}`);
@@ -257,7 +259,7 @@ async function cargoChecks() {
   await check('touch inspects second specimen', `document.querySelector('[aria-pressed=true][data-stack]').dataset.stack==='1'`);
   await canvasClick(`__menuSmoke.holdRect('#hold-exit')`,true);
   await ev('__menuSmoke.seedCargo("empty")');await canvasClick(`__menuSmoke.holdRect('#hc-cargo')`,true);
-  await check('empty cargo remains inspectable', `__menuSmoke.manifest().open && __menuSmoke.manifest().summary.total===0 && document.getElementById('hc-hold').textContent.includes('Your hold is empty.')`);
+  await check('empty cargo remains inspectable', `__menuSmoke.manifest().open && __menuSmoke.manifest().summary.total===0 && document.querySelector('.hold-detail').textContent==='Empty' && !document.querySelector('[data-stack]')`);
   await shot('cargo-empty-phone');await key('i','KeyI');
 }
 try {

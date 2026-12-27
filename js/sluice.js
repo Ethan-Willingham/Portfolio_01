@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.4.7';
+  var GAME_VERSION = 'v29.4.8';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -71719,52 +71719,53 @@
   function cargoPrice(n) { return '$' + cargoNumber(n); }
   function cargoCount(n, unit) { return cargoNumber(n) + ' ' + unit + (n === 1 ? '' : 's'); }
 
+  function cargoName(row) {
+    return (row.shiny ? 'Shiny ' : '') + row.label;
+  }
+
+  // Keep secondary figures off the face of the instrument. The tooltip and
+  // accessible name include the per-piece price, weight or possible find.
+  function cargoDescription(row) {
+    var text = cargoName(row) + ', ' + cargoCount(row.quantity, row.bulk ? 'scoop' : 'piece');
+    if (row.bulk) return text + ' · ' + row.depth + ' · ' + paydirtType(row.type).loot[3].name;
+    if (row.shiny) text += ' · Shiny ×' + SHINY_VALUE_MULT;
+    if (row.quantity > 1) text += ' · ' + cargoPrice(row.unitValue) + ' each';
+    return text + ' · ' + cargoPrice(row.total) + ' · ' + cargoCount(row.slots, 'slot') +
+      (row.reserve ? ' · ' + row.reserve + ' for the boiler' : '');
+  }
+
   function cargoTray(rows, bulk, used, cap) {
-    var title = bulk ? 'Bulk bin' : 'Ore';
-    var gauge = '<div class="hold-gauge' + (used >= cap ? ' full' : '') + '">' +
-      p3Icon(bulk ? 'scoop' : 'prism') + '<h3>' + title + '</h3>' +
-      '<div class="hold-meter" aria-hidden="true" style="--ticks:' + (bulk ? 30 : cap) + '">' +
-      '<i style="width:' + Math.min(100, 100 * used / cap) + '%"></i></div>' +
-      '<span><b>' + cargoNumber(used) + '</b> / ' + cargoNumber(cap) + (bulk ? ' scoops' : ' slots') + '</span></div>';
-    var slots = '';
+    var title = bulk ? 'Bulk' : 'Ore';
+    var gauge = '<div class="hold-gauge' + (used >= cap ? ' full' : '') +
+      '" title="' + cargoCount(used, bulk ? 'scoop' : 'slot') + ' of ' + cargoNumber(cap) + '">' +
+      '<h3>' + title + '</h3><div class="hold-meter" aria-hidden="true" style="--ticks:' + (bulk ? 24 : cap) + '">' +
+      '<i class="' + (used ? 'loaded' : '') + '" style="width:' + Math.min(100, 100 * used / cap) + '%"></i></div>' +
+      '<span><b>' + cargoNumber(used) + '</b>/' + cargoNumber(cap) + '</span></div>';
+    var slots = '', count = 0;
     rows.forEach(function (r, i) {
       if (!!r.bulk !== bulk) return;
-      var name = (r.shiny ? 'Shiny ' : '') + r.label;
-      var quantity = cargoCount(r.quantity, bulk ? 'scoop' : 'piece');
+      var desc = cargoDescription(r);
       slots += '<button type="button" data-stack="' + i + '" aria-pressed="false" tabindex="-1" ' +
-        'aria-label="' + name + ', ' + quantity + (bulk ? '' : ', ' + cargoPrice(r.total)) + '">' +
-        '<canvas width="40" height="40" aria-hidden="true"></canvas>' +
-        '<span class="hold-qty">×' + cargoNumber(r.quantity) + '</span>' +
-        '<span class="hold-name">' + name + '</span>' +
-        (bulk ? '' : '<b class="hold-price">' + cargoPrice(r.total) + '</b>') + '</button>';
+        'aria-label="' + desc + '"><canvas width="40" height="40" aria-hidden="true"></canvas>' +
+        (r.quantity > 1 ? '<b class="hold-qty">' + cargoNumber(r.quantity) + '</b>' : '') + '</button>';
+      count++;
     });
+    // Finish the last row of wells. Each holds one stack of any weight.
+    while (!count || count % 5) { slots += '<i aria-hidden="true"></i>'; count++; }
     return '<section class="hold-tray' + (bulk ? ' earth' : '') + '">' + gauge +
-      (slots ? '<div class="hold-grid">' + slots + '</div>' :
-        '<p class="hold-vacant">' + (bulk ? 'Drill dirt or stone to fill the bin.' : 'Mine a mineral seam to collect ore.') + '</p>') + '</section>';
+      '<div class="hold-grid">' + slots + '</div></section>';
   }
 
   function cargoDetails(row) {
-    function line(label, value) {
-      return '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>';
-    }
-    var body, grade;
-    if (row.bulk) {
-      var material = paydirtType(row.type);
-      grade = 'Unwashed';
-      body = line('Quantity', cargoCount(row.quantity, 'scoop')) +
-        line('Depth range', row.depth) + line('May yield', material.loot[3].name);
-    } else {
-      grade = row.shiny ? 'Shiny ×' + SHINY_VALUE_MULT : cargoCount(row.quantity, 'piece');
-      var slots = cargoCount(row.slots, 'slot') + (row.quantity > 1 ? ' (' + row.unitSlots + ' each)' : '');
-      body = line('Unit price', cargoPrice(row.unitValue)) +
-        line('Space used', slots) +
-        line('Stack value', cargoPrice(row.total));
-    }
-    return '<div class="hold-nameplate"><h3>' + row.label + '</h3><small>' + grade +
-      '</small></div><dl>' + body + '</dl>';
+    var value;
+    if (row.bulk) value = cargoCount(row.quantity, 'scoop');
+    else if (row.reserve) value = cargoPrice(row.total) + ' · ' + row.reserve + ' for the boiler';
+    else value = (row.quantity > 1 ? cargoNumber(row.quantity) + ' × ' + cargoPrice(row.unitValue) + ' = ' : '') +
+      '<b>' + cargoPrice(row.total) + '</b>';
+    return '<h3>' + cargoName(row) + '</h3><div' + (row.bulk ? ' class="earth"' : '') + '>' + value + '</div>';
   }
 
-  function cargoManifestSelect(index, focus) {
+  function cargoManifestSelect(index, focus, hover) {
     var view = cargoView;
     if (!view || !view.rows.length) return;
     index = Math.max(0, Math.min(view.rows.length - 1, index));
@@ -71776,10 +71777,11 @@
       target.tabIndex = 0;
       target.setAttribute('aria-pressed', 'true');
       view.detail.innerHTML = cargoDetails(view.rows[index]);
-      view.detail.scrollTop = 0;
+      view.detail.title = target.getAttribute('aria-label');
       cargoDrawBench(view.bench, target.querySelector('canvas'), view.rows[index]);
     }
     if (focus) target.focus({preventScroll:true});
+    if (hover) return;
     // Keep the selected specimen visible without moving the page around the game.
     var item = target.getBoundingClientRect(), tray = view.trays.getBoundingClientRect();
     if (item.top === view.buttons[0].getBoundingClientRect().top) view.trays.scrollTop = 0;
@@ -71792,20 +71794,21 @@
     var reserves = rows.filter(function (r) { return r.reserve; }).map(function (r) {
       return r.reserve + ' ' + r.label.toLowerCase();
     });
-    var status = reserves.length ? 'Pump sale <b>' + cargoPrice(summary.sale) + '</b> · ' +
-      reserves.join(' + ') + ' for the boiler' : 'Dock at the pump to sell ore and unload the bin.';
-    var html = '<div id="hc-hold" class="hc-window" role="dialog" aria-modal="true" aria-labelledby="hold-title">' +
+    var sale = 'Pump sale ' + cargoPrice(summary.sale) + (reserves.length ?
+      ' · ' + cargoPrice(summary.total) + ' ore · ' + reserves.join(' + ') + ' for the boiler' : '');
+    var html = '<div id="hc-hold" role="dialog" aria-modal="true" aria-label="Cargo">' +
+      '<canvas class="hold-iron" aria-hidden="true"></canvas>' +
       '<header><canvas class="hold-cart" width="48" height="36" aria-hidden="true"></canvas>' +
-      '<h2 id="hold-title">Cargo hold</h2><div class="hold-value"><small>Ore value</small><b>' + cargoPrice(summary.total) +
-      '</b></div><button type="button" id="hold-exit" aria-label="Close cargo" aria-keyshortcuts="Escape i">' +
-      p3Icon('close') + '</button></header><div class="hold-body' + (rows.length ? '' : ' vacant') + '">' +
-      '<div class="hold-trays">' + cargoTray(rows, false, summary.slots, summary.capacity) +
+      '<canvas class="hold-title" width="67" height="16" aria-hidden="true"></canvas>' +
+      '<div class="hold-value" title="' + sale + '" aria-label="' + sale + '">' +
+      '<canvas width="24" height="18" aria-hidden="true"></canvas>' + cargoPrice(summary.sale) + '</div>' +
+      '<button type="button" id="hold-exit" aria-label="Close cargo" aria-keyshortcuts="Escape i"></button></header>' +
+      '<div class="hold-body"><div class="hold-trays">' +
+      cargoTray(rows, false, summary.slots, summary.capacity) +
       cargoTray(rows, true, summary.bulk, summary.bulkCapacity) + '</div>' +
       '<div class="hold-inspect"><div class="hold-scene"><canvas width="400" height="112" aria-hidden="true"></canvas></div>' +
       '<div class="hold-detail" aria-live="polite" aria-atomic="true">' +
-      (rows.length ? '' : '<h3>Your hold is empty.</h3><p>Ore and bulk travel separately.</p>') +
-      '</div></div></div><footer><div>' + p3Icon('pump') + '<span>' + status + '</span></div>' +
-      '<div>' + p3Icon('mark') + '<span><b>' + cargoCount(summary.stored, 'scoop') + '</b> at the mill</span></div></footer></div>';
+      (rows.length ? '' : '<h3>Empty</h3>') + '</div></div></div></div>';
     desk.innerHTML = html;
     desk.hidden = false;
     p3El.game.hidden = true;
@@ -71817,12 +71820,24 @@
       bench:desk.querySelector('.hold-scene canvas')
     };
     cargoDrawCart(desk.querySelector('.hold-cart').getContext('2d'), rows.length > 0);
+    cargoDrawLettering(desk.querySelector('.hold-title'), desk.querySelector('.hold-value canvas'));
+    view.case = desk.querySelector('.hold-iron');
+    cargoDrawCase(view.case);
     view.buttons.forEach(function (b, i) {
       cargoDrawSample(b.querySelector('canvas'), rows[i]);
     });
     if (rows.length) cargoManifestSelect(0, true);
     else { cargoDrawBench(view.bench, null, null); view.close.focus({preventScroll:true}); }
     desk.addEventListener('click', cargoManifestClick);
+    desk.addEventListener('pointermove', cargoManifestHover);
+  }
+
+  function cargoManifestHover(e) {
+    if (e.pointerType !== 'mouse' || (!e.movementX && !e.movementY) || gamePaused || mobileLandscapeBlocked) return;
+    var b = e.target.closest('[data-stack]');
+    if (!b || !cargoView || cargoView.index === Number(b.dataset.stack)) return;
+    cargoManifestSelect(Number(b.dataset.stack), false, true);
+    if (document.activeElement !== cargoView.close) b.focus({preventScroll:true});
   }
 
   function cargoManifestClick(e) {
@@ -71850,6 +71865,7 @@
     } else {
       canvas.parentNode.classList.remove('inspecting-cargo');
       p3El.desk.removeEventListener('click', cargoManifestClick);
+      p3El.desk.removeEventListener('pointermove', cargoManifestHover);
       p3El.desk.hidden = true;
       p3El.desk.innerHTML = '';
       p3El.game.hidden = false;
@@ -71868,6 +71884,7 @@
     cargoView.width = canvas.width;
     cargoView.height = canvas.height;
     render();
+    cargoDrawCase(cargoView.case);
     cargoManifestSelect(cargoView.index, false);
   }
 
@@ -72203,6 +72220,88 @@
     shade.addColorStop(0.68,'#040c1200'); shade.addColorStop(1,'#040c12ad');
     rect(shade,-100,0,400,112);
     c.restore();
+  }
+
+  // Paint the same cut letters used on the rig. Thicken the downstrokes
+  // by one pixel to keep the enamel legible against the ironwork.
+  function cargoDrawLettering(title, coins) {
+    var c = title.getContext('2d');
+    for (var i = 0; i < 5; i++) {
+      var letter = STENCIL_FONT['CARGO'[i]];
+      for (var y = 0; y < 7; y++) for (var x = 0; x < 5; x++) {
+        if (letter[y][x] !== 'X') continue;
+        var u = 14*i + 2*x;
+        c.fillStyle = '#15232c'; c.fillRect(u,y*2+2,3,2);
+        c.fillStyle = y < 4 ? '#fff0c9' : '#dbc394'; c.fillRect(u,y*2,3,2);
+      }
+    }
+    c = coins.getContext('2d');
+    function rect(color,x,y,w,h) { c.fillStyle = color; c.fillRect(x,y,w,h); }
+    function coin(x,y) {
+      rect('#251912',x-1,y,14,4); rect('#251912',x+1,y-1,10,6);
+      rect('#9f5222',x,y+1,12,2); rect('#ed962e',x+1,y,10,4);
+      rect('#ffce50',x,y,12,2); rect('#fff399',x+2,y,8,1);
+      rect('#fff3a3',x+2,y+1,2,3); rect('#b16627',x+8,y+2,1,2);
+    }
+    coin(1,12); coin(1,8); coin(1,4); coin(2,1); coin(11,13); coin(10,9);
+  }
+
+  // The shell follows the tray height. Work in two-pixel steps, including
+  // the worn paint, split pins and ventilation cuts around the header.
+  function cargoDrawCase(canvas) {
+    var shell = canvas.parentNode;
+    var w = canvas.width = Math.round(shell.clientWidth/2);
+    var h = canvas.height = Math.round(shell.clientHeight/2);
+    var head = Math.round(shell.querySelector('header').offsetHeight/2);
+    var c = canvas.getContext('2d'), ink = '#0b1319';
+    function rect(color,x,y,width,height) { c.fillStyle = color; c.fillRect(x,y,width,height); }
+    function bolt(x,y) {
+      rect('#657276',x-2,y-1,5,5); rect(ink,x-3,y-1,7,3); rect(ink,x-2,y-2,5,5);
+      rect('#788182',x-1,y-2,3,4); rect('#97a09a',x-2,y-1,5,2);
+      rect('#d3c9a8',x-1,y-2,3,1); rect('#30373a',x-1,y,3,1);
+    }
+    rect(ink,0,0,w,h);
+    rect('#1e2831',2,2,w-4,h-4);
+    rect('#526368',2,2,w-4,h-7);
+    rect('#2e4149',4,4,w-8,h-11);
+    rect('#31474d',6,head+2,w-12,h-head-11);
+    rect('#496169',2,2,w-4,head-3);
+    rect('#40535a',2,head-9,w-4,9);
+    rect('#73898a',2,2,w-4,2); rect('#a0a999',6,2,w-12,1);
+    rect('#738488',2,4,2,h-10);
+    rect('#232e36',w-4,4,2,h-10);
+    rect('#142129',2,head-1,w-4,2);
+    rect('#54696c',3,head+1,w-6,1);
+    rect('#161f26',4,h-7,w-8,2);
+    rect('#58686b',5,h-5,w-10,1);
+    // Paint chips with a light-catching lower edge.
+    for (var i=0;i<w*h/48;i++) {
+      var x = Math.floor(tileHash01(i,55,31)*(w-10))+5;
+      var y = Math.floor(tileHash01(65,i,91)*(h-11))+4;
+      var width = 1 + (i%7 === 0 ? 4 : i%2);
+      rect(i%6 ? '#13263229' : '#c9d4ae20',x,y,width,1);
+      if (i%13 === 0) rect('#c9cbb330',x+1,y+1,width-1,1);
+    }
+    if (w > 268) {
+      var mid = Math.floor(w*.48), top = Math.floor(head/2)-5;
+      for (var v=0;v<3;v++) {
+        rect('#738184',mid-19,top+v*5,38,4);
+        rect('#0e181f',mid-20,top+v*5,40,3);
+        rect('#23303a',mid-19,top+v*5+2,38,1);
+      }
+    }
+    for (var side=0;side<2;side++) {
+      c.save();
+      if (side) { c.translate(w,0); c.scale(-1,1); }
+      rect(ink,0,0,5,2); rect(ink,0,2,2,3); rect('#7c9092',3,3,2,2);
+      rect('#26333c',0,h-8,7,6); rect(ink,0,h-5,2,3); rect(ink,0,h-3,6,3);
+      bolt(7,8); bolt(7,h-9);
+      // Two short brass keeper plates clamp the bottom rail.
+      rect(ink,16,h-9,21,8); rect('#915027',17,h-8,19,6);
+      rect('#d8943f',17,h-8,19,3); rect('#f6c566',18,h-8,17,1);
+      rect('#7e411e',20,h-6,2,2); rect('#7e411e',31,h-6,2,2);
+      c.restore();
+    }
   }
   // ========================================================================
   // v11.10 — Item radial wheel (UI_STYLE.md §8).
@@ -74010,7 +74109,7 @@
       '<div class="hc-instruments">'+
       '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
-      '<button id="hc-cargo" data-hc="cargo" title="Inspect cargo [I]" aria-haspopup="dialog" aria-keyshortcuts="i">'+p3Icon('cargo')+'<span><small>Ore cargo</small><b id="hc-load"></b></span><kbd>I</kbd></button></div>'+
+      '<button id="hc-cargo" data-hc="cargo" title="Inspect cargo [I]" aria-haspopup="dialog" aria-keyshortcuts="i">'+p3Icon('cargo')+'<span><small>Cargo</small><b id="hc-load"></b></span><kbd>I</kbd></button></div>'+
       '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Outfit','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch (right click)')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
