@@ -40,7 +40,6 @@
       '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Wind, sky and weather"><i id="hc-sun"></i><span id="hc-clock"></span><span id="hc-wind"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+'</div>'+
       '<div class="hc-right hc-group"><b id="hc-cash"></b><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
       '<div id="hc-outdoors"><div id="hc-rail">'+
-      '<div id="hc-stamp">'+p3Icon('mark')+'<div>SLUICE<small>HOLLOW CREEK</small></div></div>'+
       '<div class="hc-instruments">'+
       '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+

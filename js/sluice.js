@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.4.4';
+  var GAME_VERSION = 'v29.4.5';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -72539,7 +72539,7 @@
 
   // Folded end plates share the viewport rim's steel and dark gasket. The
   // shallow chamfer and ventilation slots are static, cached material detail.
-  function drawConsoleMount(w, y, h, marked) {
+  function drawConsoleMount(w, y, h) {
     if (w < 32) return;
     var face = ctx.createLinearGradient(0, y, 0, y + h);
     face.addColorStop(0, UIMAT_PLATE_BASE);
@@ -72550,7 +72550,7 @@
     ctx.lineTo(w - 14, y + h - 5); ctx.lineTo(4, y + h - 5);
     ctx.closePath(); ctx.fillStyle = face; ctx.fill();
     ctx.lineWidth = 1; ctx.strokeStyle = UIT_EDGE; ctx.stroke();
-    if (!marked && w >= 64) {
+    if (w >= 64) {
       var slotW = Math.min(44, w - 32), slotX = Math.round((w - slotW) / 2);
       for (var v = 0; v < 4; v++) {
         var sy = Math.round(y + h / 2 - 11 + v * 6);
@@ -72578,9 +72578,9 @@
     ctx.fillRect(0, R.y + 1, R.viewW, 2);
     ctx.fillStyle = UIMAT_PLATE_BASE;
     ctx.fillRect(0, R.y + 3, R.viewW, 2);
-    drawConsoleMount(R.x, R.y, R.h, R.x >= 112);
+    drawConsoleMount(R.x, R.y, R.h);
     ctx.save(); ctx.translate(R.viewW, 0); ctx.scale(-1, 1);
-    drawConsoleMount(Math.max(0, R.viewW - R.x - R.w), R.y, R.h, false);
+    drawConsoleMount(Math.max(0, R.viewW - R.x - R.w), R.y, R.h);
     ctx.restore();
     ctx.fillStyle = UIMAT_PLATE_BASE;
     roundRect(ctx, R.x, R.y + 3, R.w, R.h - 6, 4, true);
@@ -72594,14 +72594,6 @@
     ctx.fillRect(0, R.y + R.h - 3, R.viewW, 2);
     ctx.fillStyle = UIT_EDGE;
     ctx.fillRect(0, R.y + R.h - 1, R.viewW, 1);
-    // Painted maker's mark sits directly on the left end plate.
-    if (R.x >= 112) {
-      ctx.save(); ctx.globalAlpha = 0.7;
-      ctx.font = '700 14px "Segoe UI", sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = UIT_BODY;
-      ctx.fillText('SLUICE', Math.round(R.x / 2), Math.round(R.y + R.h / 2 + 5));
-      ctx.restore();
-    }
     if (consoleCapStyleId !== 7) {
       drawConsoleCap(R.x, R.y, R.capW, R.h, 'left');
       drawConsoleCap(R.x + R.w - R.capW, R.y, R.capW, R.h, 'right');
@@ -73695,7 +73687,6 @@
       '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Wind, sky and weather"><i id="hc-sun"></i><span id="hc-clock"></span><span id="hc-wind"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+'</div>'+
       '<div class="hc-right hc-group"><b id="hc-cash"></b><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
       '<div id="hc-outdoors"><div id="hc-rail">'+
-      '<div id="hc-stamp">'+p3Icon('mark')+'<div>SLUICE<small>HOLLOW CREEK</small></div></div>'+
       '<div class="hc-instruments">'+
       '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
