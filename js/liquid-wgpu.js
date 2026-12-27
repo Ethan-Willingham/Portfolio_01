@@ -8042,7 +8042,7 @@ struct RenderParams {
   waterColor    : vec4<f32>,
   waterFoam     : vec4<f32>,
   oilColor      : vec4<f32>,
-  surf          : vec4<f32>,   // x = threshold, y = softness, z = splat radius scale, w = on/off
+  surf          : vec4<f32>,   // x = threshold, y = softness, z = splat radius scale, w = creek film
   bathTint      : vec4<f32>,   // v25.57 bath: rgb = hot-water tint, w = strength (0 = off)
   bridge        : vec4<f32>,   // x = contact strength, y = tap px, z = droplet stretch, w = free-space bridge
   reconstruction : vec4<f32>, // x = reconstruct water from current positions
@@ -8126,6 +8126,7 @@ struct VOut {
   @location(2)       heat   : f32,         // v25.57 bath: temperature (0 when off)
   @location(3)       pigment : vec4<f32>,
   @location(4)       snow : f32,
+  @location(5)       filmUV : vec2f,
 };
 
 fn quadCorner(vid : u32) -> vec2<f32> {
@@ -8144,6 +8145,7 @@ fn vs(@builtin(vertex_index)   vid : u32,
   var out : VOut;
   let fl = flag[iid];
   let material = ((fl & 3u) | ((fl >> 4u) & 4u));
+  out.filmUV = vec2f(2.);   // Outside the kernel for snow, oil and minerals.
   out.pigment = vec4<f32>(0.0);
   out.snow = 0.0;
   if (material >= 2u) { out.pigment = vec4<f32>(mineralRGB(material), 1.0); }
@@ -8247,18 +8249,33 @@ fn vs(@builtin(vertex_index)   vid : u32,
   let scrX = (p.x - rp.camX) * rp.dpws;
   let scrY = (p.y - rp.camY) * rp.dpws;
   let corner = quadCorner(vid);
-  let devX = scrX + corner.x * halfPx;
-  let devY = scrY + corner.y * halfPx;
+  let spd = length(p.zw);
+  var offset = corner * halfPx;
+  out.uv = corner;
+  if (rp.surf.w > 0.5 && material == 0u) {
+    // A compact second kernel follows the current velocity even when
+    // pressure support collapses. Neighbours overlap along the stream,
+    // then pinch apart into individual drops. Keep the pool kernel round.
+    // The squared falloff leaves a roughly two-world-pixel drop. Limit
+    // the extra reach to 11 ms of travel, capped even for a pump jet.
+    let across = max(1.78 * rp.dpws, 1.8);
+    let along = across + min(3.4, spd * 0.011) * rp.dpws * rp.bridge.z;
+    let dir = select(vec2f(1.,0.), p.zw / max(spd, 0.01), spd > 0.01);
+    let span = corner * max(vec2f(halfPx), vec2f(across, along));
+    offset = vec2f(dir.y, -dir.x) * span.x + dir * span.y;
+    out.uv = span / halfPx;
+    out.filmUV = span / vec2f(across, along);
+  }
+  let devX = scrX + offset.x;
+  let devY = scrY + offset.y;
   out.pos = vec4<f32>(devX / (rp.canvasW * 0.5) - 1.0,
                       1.0 - devY / (rp.canvasH * 0.5), 0.0, 1.0);
-  out.uv  = corner;
   let aer = clamp(aux[iid].y, 0.0, 1.0);
   // v24.153 — foam needs MOTION: weight aeration by current speed so
   // clusters wedged in block corners (micro-jittering at ~10 px/s, which
   // regenerates aeration forever) can never glow; real churn at 50-300
   // px/s foams fully. Kills the owner's "white around corners of blocks"
   // at the source — static water is always the base colour.
-  let spd = length(p.zw);
   let aerW = aer * clamp((spd - 12.0) / 68.0, 0.0, 1.0);
   if (isOil) {
     out.weight = vec3<f32>(0.0, 0.0, 1.0);
@@ -8279,12 +8296,16 @@ struct FieldOut {
 @fragment
 fn fs(in : VOut) -> FieldOut {
   let w = clamp(1.0 - dot(in.uv, in.uv), 0.0, 1.0);
-  if (w <= 0.0) { discard; }
-  // Additive accumulation into the field: R water, G aeration, B oil, and
-  // A = temperature-weighted (v25.57 bath). A stays 0 with the bath off, so
-  // the composite's heat tint is a no-op then.
+  // The bath and the creek never share a view. In the creek the spare
+  // temperature channel holds thin water without another texture or pass.
+  var extra = in.heat * w;
+  if (rp.surf.w > 0.5) {
+    let core = max(0., 1. - dot(in.filmUV, in.filmUV));
+    extra = core * core;
+  }
+  if (w <= 0.0 && extra <= 0.0) { discard; }
   var out : FieldOut;
-  out.density = vec4<f32>(in.weight * w, in.heat * w);
+  out.density = vec4<f32>(in.weight * w, extra);
   out.pigment = in.pigment * w;
   out.snow = in.snow * w * w;
   return out;
@@ -8394,6 +8415,13 @@ fn bridgeTap(px : vec2<f32>, off : vec2<f32>) -> f32 {
   return textureLoad(fieldTex, vec2<i32>(sp), 0).r;
 }
 
+// A single drop catches the same sky as the pool. Count its compact
+// footprint only for light, never for bridging a gap to a wall.
+fn creekMass(px : vec2i) -> f32 {
+  let sample = textureLoad(fieldTex, px, 0);
+  return max(sample.r, 2. * sample.a * rp.surf.w);
+}
+
 @fragment
 fn fs(in : VOut) -> @location(0) vec4<f32> {
   let wp = vec2<f32>(rp.camX, rp.camY) + in.pos.xy / max(rp.dpws, 0.001);
@@ -8401,6 +8429,8 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   let open = 1.0 - terrain.r;
   if (open <= 0.001) { discard; }
   var fieldPx = in.pos.xy;
+  var f = textureLoad(fieldTex, vec2i(fieldPx), 0);
+  let film = f.a * rp.surf.w;
   // Rounded cutaways can expose a few pixels inside a collision tile.
   // Continue the adjacent liquid field into just that visible sliver;
   // never add particles or transfer water across the physical wall.
@@ -8420,10 +8450,12 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
       let dist = dot(sample - wp, sample - wp);
       if (dist < best) { best = dist; nearest = sample; }
     }
-    if (best < 144.0) { fieldPx = (nearest - vec2<f32>(rp.camX, rp.camY)) * rp.dpws; }
+    if (best < 144.0) {
+      fieldPx = (nearest - vec2<f32>(rp.camX, rp.camY)) * rp.dpws;
+      fieldPx = clamp(fieldPx, vec2<f32>(0.0), vec2<f32>(rp.canvasW - 1.0, rp.canvasH - 1.0));
+      f = textureLoad(fieldTex, vec2i(fieldPx), 0);
+    }
   }
-  fieldPx = clamp(fieldPx, vec2<f32>(0.0), vec2<f32>(rp.canvasW - 1.0, rp.canvasH - 1.0));
-  let f = textureLoad(fieldTex, vec2<i32>(fieldPx), 0);
   // Contour cutaways and contact seams borrow their body from another pixel.
   // Material pigment must follow the same sample and normalization mass.
   var pigmentPx = fieldPx;
@@ -8542,6 +8574,10 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   // Let the body separate over a broad density range. Grain detail stays
   // visible through this blend rather than vanishing before a pile forms.
   let snowAlpha = smoothstep(0.58, 1.25, snowMass);
+  // Resolve the stream and pool as a single silhouette before lighting.
+  // Only the body can extend into contact seams or rounded cutaways.
+  let filmAlpha = smoothstep(.17, .71, film) * mix(.83, 1., smoothstep(.7, 2.4, film));
+  aWaterEdge = max(aWaterEdge, filmAlpha);
   if (aWaterEdge <= 0.001 && aOilEdge <= 0.001 && snowAlpha <= 0.001) { discard; }
   // Hosts without a visual contour retain their square obstacle boundary.
   if (terrainRenderRect.z <= 0.0 && compositeTerrainSolid(wp)) { discard; }
@@ -8578,7 +8614,7 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     var cap=0.;
     for(var tap=0;tap<7;tap++){
       let q=vec2i(vec2f(fieldPx.x,max(0.,fieldPx.y-step*rp.dpws)));
-      filled*=smoothstep(.47*t,1.17*t,textureLoad(fieldTex,q,0).r);
+      filled*=smoothstep(.47*t,1.17*t,creekMass(q));
       if(tap==0){cap=1.-filled;}
       column+=filled;
       step*=2.;
@@ -8590,10 +8626,17 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     for(var k=0;k<3;k++){
       let mid=(loDepth+hiDepth)*.5;
       let px=vec2i(vec2f(fieldPx.x,max(0.,fieldPx.y-mid*rp.dpws)));
-      if(textureLoad(fieldTex,px,0).r>=t){loDepth=mid;}else{hiDepth=mid;}
+      if(creekMass(px)>=t){loDepth=mid;}else{hiDepth=mid;}
     }
     let depth=log2(loDepth/1.35)+1.;
-    let deep=smoothstep(1.5,7.8,depth);
+    // A tall falling thread has very little water across it. Light its
+    // exposed side and keep its colour shallow until it rejoins the pool.
+    let thread = filmAlpha * (1. - smoothstep(1., 3., f.r));
+    if (thread > 0.) {
+      let side = vec2i(max(vec2f(0.), in.pos.xy - vec2f(1.1, .35) * rp.dpws));
+      cap = max(cap, thread * .77 * (1. - smoothstep(.3, 1.6, creekMass(side))));
+    }
+    let deep=smoothstep(1.5,7.8,depth)*(1.-.76*thread);
     let openWater=mix(vec3f(.09,.28,.47),vec3f(.13,.60,.68),daylight);
     let shade=vec3f(.045,.16,.31)+rp.waterColor.rgb*daylight*.28;
     let surface=mix(openWater,shade,deep);
@@ -8614,10 +8657,9 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     transparency *= 1. - max(.80 * glass, .78 * cab);
     waterRGB += (1. - waterRGB) * scatter * .32 * halo;
   }
-  // v25.57 bath: warm the water by its mean temperature (field A / water
-  // weight). f.a is 0 with the bath off, so heatN 0 -> no tint (byte-exact
-  // old look). Tint fights foam so hot churn still reads as hot, not white.
-  let heatN = clamp(f.a / max(f.r, 0.001), 0.0, 2.0);
+  // Bath heat is the temperature-weighted sum divided by water mass.
+  // Creek film uses the same channel and must never add a thermal tint.
+  let heatN = select(clamp(f.a / max(f.r, 0.001), 0.0, 2.0), 0., rp.surf.w > 0.5);
   // v25.95: soft thermal ramp (1 - e^-kT). Temperature in the tub is nearly
   // bimodal, so a linear tint painted a hard border; the exponential gives
   // a wide warm halo around a hot core and the interface reads as a glow.
@@ -8727,13 +8769,14 @@ fn particleVertex(vid : u32, iid : u32, grainPass : bool) -> VOut {
   out.uv  = vec2<f32>(0.0, 0.0);
   out.alpha = 0.0;
   out.drySnow = 0u;
-  out.color = select(rp.waterColor.rgb,vec3f(.28,.69,.79),rp.reconstruction.y>0.);
   out.world = vec2<f32>(0.0, 0.0);
   let fl = flag[iid];
   let material = (fl & 3u) | ((fl >> 4u) & 4u);
   // Water and grains share geometry helpers, but never storage-order blending.
   // Paint grains last so overlapping soft water drops cannot wash out an edge.
   if ((material == 5u) != grainPass) { return out; }
+  // Creek drops are already shaded with the pool in the field composite.
+  if (material == 0u && rp.surf.w > 0.5) { return out; }
   out.color = mineralRGB(material);
   let frozen = (fl >> 5u) & 1u;
   let isOil  = ((fl & 3u) | ((fl >> 4u) & 4u)) == 1u;
@@ -11182,13 +11225,13 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     rh[14] = LIQUID_WATER_FOAM_B; rh[15] = typeof view.snowLight === 'number' ? view.snowLight : 1;
     rh[16] = LIQUID_OIL_R;       rh[17] = LIQUID_OIL_G;
     rh[18] = LIQUID_OIL_B;       rh[19] = LIQUID_OIL_ALPHA;
-    // v24.113 — surface-render params (threshold, softness, splat scale, on).
+    // The surface switch selects the pipeline below. In the creek the
+    // droplet switch routes fresh water through the same field as the pool.
     rh[20] = LIQUID_SURFACE_THRESH;
     rh[21] = LIQUID_SURFACE_SOFT;
     rh[22] = LIQUID_SURFACE_RSCALE;
-    rh[23] = LIQUID_SURFACE_RENDER;
-    // v25.57 bath heat tint (lanes 24-27). Only the surface composite reads
-    // it; with the bath off the field's heat alpha is 0, so it never applies.
+    rh[23] = view.creekY > 0 && LIQUID_DROPLETS >= 0.5 ? 1 : 0;
+    // Bath heat tint (lanes 24-27). Only the surface composite reads it.
     rh[24] = LIQUID_BATH_TINT_R;   rh[25] = LIQUID_BATH_TINT_G;
     rh[26] = LIQUID_BATH_TINT_B;   rh[27] = LIQUID_BATH_TINT_STR;
     // Gap bridge, contact wetting and render-only droplet stretch (lanes 28-31).

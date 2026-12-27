@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.6';
+  var GAME_VERSION = 'v29.3.7';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -40681,7 +40681,7 @@
     if (worldRainEnabled) { precipActive = 0; return; }
     var skyVisible = (cam.y < SKY_ROWS * TILE + screenH * 0.4);
     var snow = (weatherPrecipType() === 'snow');
-    var windV = (sw * 110 * (1 + weather.wind)) * (snow ? 0.7 : 1);   // world px/s
+    var windV = (surfaceWind.current || 0) * 110 * (1 + weather.wind) * (snow ? 0.7 : 1);   // world px/s
     var targetN = skyVisible ? Math.round(weather.pcp * weatherTune.precipRate * (snow ? 520 : 900)) : 0;
     if (targetN > PRECIP_CAP) targetN = PRECIP_CAP;
     // grow / shrink the active set gently

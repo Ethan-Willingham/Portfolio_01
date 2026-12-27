@@ -647,7 +647,7 @@
     if (worldRainEnabled) { precipActive = 0; return; }
     var skyVisible = (cam.y < SKY_ROWS * TILE + screenH * 0.4);
     var snow = (weatherPrecipType() === 'snow');
-    var windV = (sw * 110 * (1 + weather.wind)) * (snow ? 0.7 : 1);   // world px/s
+    var windV = (surfaceWind.current || 0) * 110 * (1 + weather.wind) * (snow ? 0.7 : 1);   // world px/s
     var targetN = skyVisible ? Math.round(weather.pcp * weatherTune.precipRate * (snow ? 520 : 900)) : 0;
     if (targetN > PRECIP_CAP) targetN = PRECIP_CAP;
     // grow / shrink the active set gently

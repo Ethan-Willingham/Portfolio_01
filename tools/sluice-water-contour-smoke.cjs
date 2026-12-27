@@ -11,7 +11,7 @@ const root = path.resolve(__dirname, '..');
 const probe = `
 window.__waterContourTest = {
   stop: function () {
-    if (gameRafId) cancelAnimationFrame(gameRafId); gameRafId = 0;
+    if (gameRafId) demoActivity.cancelFrame(gameRafId); gameRafId = 0;
     gamePaused = false; introPhase = 'done'; devMode = false;
     lightTune.enabled = 0;
     document.body.classList.add('gm-fs');
@@ -24,6 +24,38 @@ window.__waterContourTest = {
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
     });
     return { gpu: !!(liquidWGPU && liquidWGPU.renderActive), version: GAME_VERSION };
+  },
+  stream: function () {
+    // A thin horizontal jet losing pressure, then a genuine gap and one
+    // detached drop. Draw the same particles at two camera offsets.
+    var g = liquidWGPU, x0 = 80 * TILE;
+    var view = Object.assign(g.liquid.getView(), {
+      camX: x0, camY: 0, dpws: 4, snowLight: 1, airborneSnow: null, workLamp: null, glintTime: 0, windTravel: 0
+    });
+    liquidCount = liquidOps.length = 0; liquidOpsOverflow = true; liquidMutationSeq++;
+    for (var i = 0; i <= 24; i++) {
+      var id = addLiquidParticle(0, x0 + 8 + i * 2.5, 12, 115, 0, 0);
+      liquidDensity[id] = LIQUID_DENSITY * (1 - i / 24);
+    }
+    liquidDensity[addLiquidParticle(0, x0 + 79, 12, 115, 0, 0)] = 0;
+    g.uploadParticles();
+    var strip = document.createElement('canvas');
+    strip.width = 340; strip.height = 1;
+    var ctx = strip.getContext('2d', { willReadFrequently: true });
+    return [0, 0.125].map(function (dx) {
+      view.camX = x0 + dx;
+      g.draw(view);
+      ctx.clearRect(0, 0, strip.width, 1);
+      ctx.drawImage(g.renderCanvas, 0, -48);
+      var pixels = ctx.getImageData(0, 0, strip.width, 1).data;
+      var minAlpha = 255, maxBlue = 0, gap = 0;
+      for (var x = 32; x <= 272; x++) {
+        minAlpha = Math.min(minAlpha, pixels[x * 4 + 3]);
+        maxBlue = Math.max(maxBlue, pixels[x * 4 + 2] - pixels[x * 4 + 1]);
+      }
+      for (x = 288; x < 300; x++) gap = Math.max(gap, pixels[x * 4 + 3]);
+      return { minAlpha: minAlpha, maxBlue: maxBlue, gap: gap, drop: pixels[316 * 4 + 3] };
+    });
   },
   scene: function (surface, contact) {
     var opts = contact && typeof contact === 'object' ? contact : {};
@@ -143,7 +175,10 @@ window.__waterContourTest = {
         (maskAlpha(ix, iy + 1) * (1 - fx) + maskAlpha(ix + 1, iy + 1) * fx) * fy;
     }
     var scale = dpr * worldScale;
-    var expectedAlpha = gpu ? liquidWGPU.renderParamsHost[11] * 255 : LIQUID_WATER_ALPHA * 255;
+    // Full coverage in the creek includes a depth-dependent transmission
+    // factor starting at 0.84. Shallow water can be translucent at a wall.
+    var creek = gpu && liquidWGPU.renderParamsHost[33] > 0;
+    var expectedAlpha = (gpu ? liquidWGPU.renderParamsHost[11] : LIQUID_WATER_ALPHA) * (creek ? 0.84 : 1) * 255;
     for (var sy = 0; sy < h; sy++) for (var sx = 0; sx < w; sx++) {
       var wx = cam.x + (sx + 0.5) / scale, wy = cam.y + (sy + 0.5) / scale;
       if (wx < this.col * TILE - 4 || wx > (this.col + 12) * TILE + 4 ||
@@ -224,11 +259,23 @@ async function main() {
       page.on('pageerror', e => errors.push(String(e)));
       page.on('console', m => { if (m.type() === 'error') errors.push(m.text() + ' ' + m.location().url); });
       const url = 'http://127.0.0.1:' + server.address().port;
-      await page.goto(url + '/grand-motherload.html?dev=1&nosave=1&nopause=1' + (cpu ? '&cpuwater=1' : ''), { waitUntil: 'load', timeout: 60000 });
-      await page.waitForFunction(() => window.__waterContourTest && window.gm && window.SluiceLoading && !window.SluiceLoading.active(), { timeout: 60000 });
-      if (!cpu) await page.waitForFunction(() => window.LiquidWGPU && LiquidWGPU.last && LiquidWGPU.last.renderActive, { timeout: 60000 });
+      // The shared rain and snow simulation requires the GPU, even on a clear day.
+      await page.goto(url + '/grand-motherload.html?dev=1&nosave=1&nopause=1' + (cpu ? '&cpuwater=1&snow=0&rain=0' : ''), { waitUntil: 'load', timeout: 60000 });
+      await page.waitForFunction(() => window.__bootErr || (window.__waterContourTest && window.gm && window.SluiceLoading && !window.SluiceLoading.active()), null, { timeout: 60000 });
+      assert.ifError(await page.evaluate(() => window.__bootErr || null));
+      if (!cpu) await page.waitForFunction(() => window.LiquidWGPU && LiquidWGPU.last && LiquidWGPU.last.renderActive, null, { timeout: 60000 });
       const call = (fn, ...args) => page.evaluate(({ fn, args }) => window.__waterContourTest[fn](...args), { fn, args });
       console.log('Boot', await call('stop'));
+      if (!cpu) {
+        const stream = await call('stream');
+        console.log('Creek breakup', stream);
+        for (const sample of stream) {
+          assert(sample.minAlpha > 100, 'A moving stream stays connected as pressure falls');
+          assert(sample.maxBlue < 40, 'Water keeps its teal highlights instead of switching to blue dots');
+          assert.equal(sample.gap, 0, 'A detached drop cannot fill the air behind it');
+          assert(sample.drop > 100, 'The last drop remains visible');
+        }
+      }
       console.log('Scene', await call('scene'));
       const sealed = await call('discovery', 'sealed');
       assert.equal(sealed.discovered, false, 'The fixture starts undiscovered behind a single wall');
