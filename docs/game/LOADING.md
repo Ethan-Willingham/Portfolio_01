@@ -5,14 +5,20 @@ bar, a percentage and a collapsed Details control. Step lists, elapsed time,
 resource names and the full report stay inside Details. They do not repaint
 while Details is closed. Pause > Loading report keeps the report afterward.
 
-The Hollow Creek cover shows the rig and the mill at dusk. The arched SLUICE
-lettering, brass gauge and live status are in the initial HTML. They work over
-a blue background even if the illustration fails. The hosted page preloads
-`assets/sluice/mill-at-dusk.webp`. The offline packer embeds the same file
-before the audio data. Keep the painting and its SVG highlights in the same
-1672 by 941 coordinate system. The fireflies, the slime's gaze and the water
-reflections follow the crop. Reduced motion shows the still painting and
-removes the progress transition and reveal fade.
+The U in SLUICE holds a little water and gold. Tap above the letters to
+drop a nugget, inside the U to stir the gravel, or along the creek to make
+a ripple. The letters themselves serve as the collision map. Two rows of
+coupled springs carry the waves. Everything in this scene runs locally in a
+288 by 128 pixel canvas, independent of the mine, inventory and save.
+
+`js/sluice-arrival.js` runs asynchronously on the hosted page. The offline
+packer includes it before the media blocks. The heading, progress and recovery
+controls work even if the animation never arrives. A dedicated worker paints
+the water on an OffscreenCanvas during synchronous mine setup. The first
+canvas keeps drawing until the worker produces a frame, including on browsers
+that block workers. DemoActivity suspends the simulation offscreen. It stops
+on reveal or failure and starts fresh on the next load. Reduced motion keeps
+one still frame, with no tap effects, progress transition or fade.
 
 Desktop and landscape phones share the composition. The version sits at
 bottom left. Details is a 44px native control at bottom right. Its report
@@ -95,7 +101,7 @@ as reuse. The final readback still flushes the hidden canvas before release.
 
 Run `node --check js/sluice.js` and `node tools/sluice-loading-smoke.mjs` after the
 normal version bump and build. The smoke harness owns Chrome for Testing and
-checks delayed/failed scripts, missing cover art, font failures, GPU timeouts, worker
+checks delayed/failed scripts, water motion and taps, font failures, GPU timeouts, worker
 fallback, save restore, New Game, graphics changes, input lock, native report
 controls, truthful percentages, phone and landscape layouts, reduced motion,
 explicit GPU-jello diagnostics, and the art bench initialization contract.

@@ -16,9 +16,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="manifest.json">
-  <title>Sluice · Hollow Creek · v29.4.2</title>
+  <title>Sluice · Hollow Creek · v29.4.3</title>
   <meta name="description" content="Sluice is my 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
-  <link rel="preload" as="image" href="assets/sluice/mill-at-dusk.webp" fetchpriority="high">
   <link rel="preload" href="assets/fonts/century_supra_a_regular.woff2" as="font" type="font/woff2" crossorigin>
   <!-- Preload the HUD mono (Commit Mono) so the canvas readouts are crisp from the first frame. -->
   <link rel="preload" href="assets/fonts/commit_mono_regular.woff2" as="font" type="font/woff2" crossorigin>
@@ -41,8 +40,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="hollow.css?v=v29.4.2">
-  <link rel="stylesheet" href="sluice-menu.css?v=v29.4.2">
+  <link rel="stylesheet" href="hollow.css?v=v29.4.3">
+  <link rel="stylesheet" href="sluice-menu.css?v=v29.4.3">
   <style>
     /* Page-specific overrides for the Sluice game.
        The base panel system is in style.css. */
@@ -114,20 +113,19 @@
                   inset -1px -1px 0 var(--menu-edge, #0a0c10);
     }
 
-    /* Keep the sign and the gauges in the first paint. The illustration is
-       decorative, never a condition for starting or recovering a game. */
+    /* A small, working sluice in the middle of an otherwise dark screen. */
     #game-intro {
-      --loading-ink: #fff1cf;
-      --loading-brass: #ffca73;
-      --loading-dim: #b5c9cb;
-      --loading-night: #041925;
+      --loading-ink: #f3e9d2;
+      --loading-brass: #ffc56f;
+      --loading-dim: #8f9fa1;
+      --loading-night: #0a1014;
       --loading-edge: clamp(14px, 2.4vw, 44px);
       position: absolute;
       inset: 0;
       z-index: 30;
       container: arrival / size;
       overflow: hidden;
-      background: linear-gradient(#062b41, #1a5067 44%, #0e3546 62%, var(--loading-night) 88%);
+      background: var(--loading-night);
       color: var(--loading-ink);
       font: 14px/1.4 var(--font-mono, monospace);
       text-align: left;
@@ -142,120 +140,45 @@
     #game-intro *, #game-intro *::before, #game-intro *::after { box-sizing: border-box; }
     #game-intro :focus-visible { outline: 2px solid var(--loading-brass); outline-offset: -2px; }
 
-    /* Anchor the bank at the rig's tracks. Cap side cropping to keep the
-       slime on the left and the mill on the right in the frame together. */
-    .loading-landscape {
-      position: absolute;
-      left: 34%; top: 71%;
-      width: clamp(100%, 177.7cqh, 119%);
-      transform: translate(-34%, -71%);
-      pointer-events: none;
-    }
-    #game-intro .loading-landscape img {
-      display: block;
-      width: 100%; height: auto;
-      aspect-ratio: 1672 / 941;
-      margin: 0; border-radius: 0;
-    }
-    .loading-landscape svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-    .loading-landscape img:not(.is-lit) + svg { display: none; }
-    .loading-landscape::after {
-      content: "";
-      position: absolute; inset: 0;
-      background: linear-gradient(transparent 76%, rgba(2, 18, 29, .88) 93%, var(--loading-night));
-    }
-    .loading-flies use { animation: creek-drift 4.7s ease-in-out infinite; }
-    .loading-flies use:nth-child(even) { animation-direction: reverse; animation-duration: 5.8s; }
-    .loading-flies use:nth-child(2), .loading-flies use:nth-child(5) { animation-delay: -3.2s; }
-    .loading-flies use:nth-child(3), .loading-flies use:nth-child(6) { animation-delay: -1.7s; }
-    @keyframes creek-drift {
-      0%, 100% { transform: translate(-11px, 8px); opacity: 0; }
-      24% { transform: translate(2px, -13px); opacity: .92; }
-      53% { transform: translate(18px, -7px); opacity: .35; }
-      74% { transform: translate(23px, -26px); opacity: .8; }
-      92% { opacity: 0; }
-    }
-    /* A visitor on the bank follows the nearest firefly, then blinks. */
-    .loading-eye { animation: creek-blink 4.7s linear infinite; }
-    .loading-pupil { animation: creek-watch 4.7s ease-in-out infinite; }
-    @keyframes creek-watch {
-      0%, 9%, 77%, 100% { transform: translate(6px, -1px); }
-      12%, 25% { transform: translate(-4px, -6px); }
-      57%, 74% { transform: translate(-1px, -7px); }
-    }
-    @keyframes creek-blink {
-      0%, 46%, 50%, 100% { transform: scaleY(1); }
-      48% { transform: scaleY(.06); }
-    }
-    .loading-ripples path { animation: creek-ripple 2.3s ease-in-out infinite; }
-    .loading-ripples path:nth-child(2) { animation-delay: -.75s; }
-    .loading-ripples path:nth-child(3) { animation-delay: -1.5s; }
-    @keyframes creek-ripple {
-      0% { opacity: 0; transform: translate(-12px, -2px); }
-      42% { opacity: .84; }
-      100% { opacity: 0; transform: translate(9px, 3px); }
-    }
-    .loading-brand {
-      position: absolute; left: 50%; top: 9%;
-      transform: translateX(-50%);
-      width: min(49cqw, 78cqh, 865px);
-      pointer-events: none;
-    }
-    #game-intro .loading-title { margin: 0; line-height: 1; }
-    .loading-title svg { display: block; width: 100%; }
-    #game-intro .loading-tagline {
-      display: flex; align-items: center; justify-content: center;
-      gap: 1.1em; margin: .48em auto 0;
-      color: var(--loading-ink);
-      font: bold clamp(11px, min(1.55cqw, 2.55cqh), 27px)/1.2 var(--font-mono, monospace);
-      letter-spacing: .34em; text-indent: .34em;
-      text-transform: uppercase;
-      white-space: nowrap;
-      text-shadow: 0 2px 3px #031e2f;
-    }
-    .loading-tagline::before, .loading-tagline::after {
-      content: "";
-      height: .48em; width: 22%;
-      background: var(--loading-brass);
-      clip-path: polygon(0 50%, 90% 38%, 94% 0, 100% 50%, 94% 100%, 90% 62%);
-    }
-    .loading-tagline::after { transform: rotate(180deg); }
-
     .loading-content {
       position: absolute;
-      width: min(44cqw, 620px);
-      left: 50%; bottom: 6.8%;
-      transform: translateX(-50%);
+      top: 47%; left: 50%;
+      width: min(108cqw, 110cqh, 860px);
+      transform: translate(-50%,-50%);
     }
-    .loading-readings {
-      display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-      font-size: clamp(13px, 1.15cqw, 18px);
-      text-shadow: 0 2px 4px #02101b;
-    }
-    #game-intro .loading-status { margin: 0; font: inherit; color: inherit; }
-    #gm-loading-percent { flex-shrink: 0; color: var(--loading-brass); font-weight: bold; font-variant-numeric: tabular-nums; }
-    .loading-track {
+    #game-intro .loading-title {
       position: relative;
-      margin-top: clamp(7px, 1.3cqh, 15px);
-      height: clamp(7px, 1.1cqh, 12px);
-      padding: 2px;
-      background: #071723;
-      outline: 1px solid #ad925e;
-      box-shadow: 0 2px 5px #03101d;
+      margin: 0; padding: 0;
+      aspect-ratio: 288 / 128;
+      font: bold min(14.5cqw, 14cqh, 110px)/1 var(--font-mono, monospace);
+      color: var(--loading-ink);
     }
+    .loading-title span {
+      position: absolute; left: 50%; top: 62%;
+      transform: translate(-50%, -50%);
+    }
+    #game-intro .loading-title canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      image-rendering: pixelated;
+      touch-action: none;
+    }
+    .loading-title.is-running span { visibility: hidden; }
+    .loading-meter {
+      width: min(78cqw, max(250px, 39%));
+      margin: 0 auto;
+    }
+    .loading-track { height: 3px; background: #293437; }
     .loading-fill {
-      display: block; position: relative; width: 0; height: 100%;
-      background: linear-gradient(90deg, #e49844, var(--loading-brass) 90%, #ffecab);
+      display: block; width: 0; height: 100%; background: var(--loading-brass);
       transition: width 120ms linear;
     }
-    .loading-fill::after {
-      content: "";
-      position: absolute; right: 0; top: 50%;
-      width: 10px; height: 10px;
-      transform: translate(50%, -50%) rotate(45deg);
-      background: #fff2be; border: 1px solid #fff1c4;
-      box-shadow: 0 0 8px #ffbb45, inset 0 0 0 2px #b06b29;
+    .loading-readings {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+      margin-top: clamp(8px, 1.4cqh, 14px); color: #a6b5b6;
+      font-size: clamp(12px, 1.05cqw, 15px);
     }
+    #game-intro .loading-status { margin: 0; font: inherit; color: inherit; }
+    #gm-loading-percent { flex-shrink: 0; color: var(--loading-ink); font-variant-numeric: tabular-nums; }
     #game-intro[data-state="error"] .loading-fill { background: var(--menu-red, #ec7058); }
     .loading-build, .loading-details { position: absolute; bottom: max(0px, 3.5cqh - 22px); color: var(--loading-dim); }
     .loading-build { left: var(--loading-edge); font-size: 12px; line-height: 44px; }
@@ -302,63 +225,37 @@
     #gm-loading-retry { display: block; min-height: 44px; margin: 16px auto 0; padding: 8px 18px; border: 1px solid #ffe5af; border-radius: 3px; background: var(--loading-brass); color: #231a0f; font: 700 14px/1.5 var(--font-mono, monospace); cursor: pointer; touch-action: manipulation; }
     #game-intro #gm-loading-retry:focus-visible { outline-color: #281a09; outline-offset: -5px; }
     #gm-loading-retry[hidden], .loading-note[hidden] { display: none; }
-    #game-intro:has(.loading-note:not([hidden])) .loading-landscape { opacity: .35; }
-    .loading-content:has(.loading-note:not([hidden])) {
-      bottom: 52px; width: min(86%, 540px);
-      padding: 18px 22px;
-      max-height: calc(100cqh - 64px); overflow: auto; touch-action: pan-y;
-      background: var(--loading-night);
-      border-top: 2px solid var(--loading-brass);
+    #game-intro[data-state="error"] .loading-content {
+      width: min(86%, 440px);
+      max-height: calc(100cqh - 88px);
+      overflow: auto; touch-action: pan-y;
     }
-    @container arrival (aspect-ratio < 1.5) {
-      .loading-landscape { top: 0; transform: translateX(-34%); }
-      .loading-brand { width: 52%; top: 9%; }
-    }
-    @container arrival (aspect-ratio < 1.25) {
-      .loading-landscape {
-        top: 55%; transform: translate(-34%, -55%);
-        mask-image: linear-gradient(transparent, #000 19%, #000 86%, transparent);
-      }
-      .loading-brand { top: 12%; width: 58%; }
-      .loading-content { width: min(55%, 620px); bottom: 8%; }
-    }
-    @container arrival (aspect-ratio < 1.1) {
-      .loading-brand { top: 16%; width: 75%; }
-      .loading-content { width: 80%; bottom: 12%; }
-    }
-    @container arrival (aspect-ratio > 2) {
-      .loading-brand { width: 69cqh; top: 5%; }
-    }
-    @container arrival (aspect-ratio > 2.62) {
-      .loading-landscape { width: 262cqh; left: 50%; transform: translate(-50%, -71%); mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); }
+    #game-intro[data-state="error"] .loading-content .loading-title { display: none; }
+    #game-intro[data-state="error"] .loading-content .loading-meter { width: 100%; }
+    #game-intro[data-state="error"] .loading-content .loading-status { color: var(--loading-ink); }
+    #game-intro[data-state="loading"] .loading-note {
+      margin: 14px auto 0; width: min(92cqw, 100%); font-size: 14px; text-align: center;
     }
     @container arrival (height < 520px) {
-      .loading-brand { top: 5.5%; width: min(48%, 73cqh); }
-      #game-intro .loading-tagline { margin-top: .28em; letter-spacing: .22em; text-indent: .22em; }
-      .loading-content { width: min(51%, 470px); bottom: 5.5%; }
+      #game-intro[data-state="loading"] .loading-content:has(.loading-note:not([hidden])) {
+        width: min(96cqw, 500px); top: 43%;
+      }
+      #game-intro[data-state="loading"] .loading-content:has(.loading-note:not([hidden])) .loading-title {
+        width: min(100%, max(0px, 190cqh - 318px)); margin: 0 auto;
+      }
       .loading-build { font-size: 11px; }
       .loading-details summary { font-size: 12px; }
       .loading-steps li { padding: 6px 0; }
-      .loading-landscape::after { background: linear-gradient(transparent 75%, rgba(2, 18, 29, .94) 87%, var(--loading-night) 98%); }
       #game-intro .loading-note { margin-top: 10px; font-size: 14px; }
       #gm-loading-retry { margin-top: 10px; }
-    }
-    @container arrival (aspect-ratio > 2.3) {
-      .loading-brand { top: 4%; width: 63cqh; }
-      .loading-content { bottom: 4.5%; }
-      .loading-landscape::after { background: linear-gradient(transparent 75%, rgba(2, 18, 29, .92) 84%, var(--loading-night) 92%); }
     }
     @container arrival (width < 520px) {
       .loading-detail-readings { font-size: 11px; }
       .loading-sheet { padding: 8px 12px; }
       .loading-steps li { grid-template-columns: 18px 1fr 30px 56px; gap: 5px; font-size: 11px; }
-      .loading-content { width: 80%; bottom: max(11%, 50px); }
-      .loading-brand { width: min(80%, 75cqh); }
     }
     @media (prefers-reduced-motion: reduce) {
       #game-intro, .loading-fill { transition: none; }
-      .loading-landscape svg { display: none; }
-      .loading-landscape svg * { animation: none; }
     }
 
     @media (min-width: 720px) {
@@ -698,84 +595,20 @@
                 </svg>
               </button>
               <div id="game-intro" data-state="loading" aria-label="Loading Sluice" aria-busy="true">
-                <div class="loading-landscape" aria-hidden="true">
-                  <img src="assets/sluice/mill-at-dusk.webp" width="1672" height="941" alt="" fetchpriority="high">
-                  <!-- These highlights share the painting's coordinates, including when the frame crops. -->
-                  <svg viewBox="0 0 1672 941" fill="none">
-                    <defs>
-                      <radialGradient id="gm-lamplight">
-                        <stop stop-color="#fffaac"/><stop offset=".16" stop-color="#ffcb56"/>
-                        <stop offset=".36" stop-color="#ff9e21" stop-opacity=".55"/><stop offset="1" stop-color="#ff9109" stop-opacity="0"/>
-                      </radialGradient>
-                      <g id="gm-firefly">
-                        <circle r="15" fill="url(#gm-lamplight)"/><circle r="2.3" fill="#fffbd0"/>
-                      </g>
-                    </defs>
-                    <g class="loading-flies">
-                      <use href="#gm-firefly" x="169" y="598"/>
-                      <use href="#gm-firefly" x="239" y="626"/>
-                      <use href="#gm-firefly" x="476" y="593"/>
-                      <use href="#gm-firefly" x="584" y="668"/>
-                      <use href="#gm-firefly" x="917" y="683"/>
-                      <use href="#gm-firefly" x="1412" y="709"/>
-                    </g>
-                    <g transform="translate(213.6 697.2)">
-                      <ellipse rx="16" ry="14.6" fill="#47947d"/>
-                      <path d="M-14 0q14 5 28 0" stroke="#18474a" stroke-width="2"/>
-                      <g class="loading-eye">
-                        <ellipse rx="15.8" ry="14.5" fill="#ffeacd" stroke="#456560" stroke-width="1.5"/>
-                        <g class="loading-pupil">
-                          <circle r="5.3" fill="#081e28"/>
-                          <circle cx="1.5" cy="-2" r="1.7" fill="#fff9d5"/>
-                        </g>
-                      </g>
-                    </g>
-                    <g class="loading-ripples" fill="#ffe6a5">
-                      <path d="M1001 749l54-2 8 3zM1160 755l41-1-9 3zM1341 782l43-1 12 3zM737 733l36 1-9 2z"/>
-                      <path d="M1027 765l57-2-19 4zM1154 770l28-3 17 2zM1303 755l28 1-37 2zM686 721l42 1-20 2z"/>
-                      <path d="M984 739l42-2 31 2zM1173 743l54 3-48 1zM1277 768l31-2 29 2zM1390 793l38 2-50 1z"/>
-                    </g>
-                  </svg>
-                </div>
-                <div class="loading-brand">
-                  <h2 class="loading-title" aria-label="Sluice">
-                    <!-- Hand-lettered on a shallow arc, like the raised type on the station. -->
-                    <svg viewBox="0 0 704 184" aria-hidden="true">
-                      <defs>
-                        <linearGradient id="gm-sign-face" x2="0" y2="1">
-                          <stop stop-color="#fff5d6"/><stop offset=".58" stop-color="#ffe6b3"/><stop offset="1" stop-color="#ffc36b"/>
-                        </linearGradient>
-                        <pattern id="gm-sign-grain" patternUnits="userSpaceOnUse" width="137" height="87">
-                          <path fill="#7b421f" opacity=".38" d="M5 15l5-1-2 2h-3zM22 70l3-2-1 3zM42 49l9-2-3 2zM64 7h2v2h-3zM89 23l5-1-2 2zM78 74l2-2v4zM109 56h4l-5 2zM124 4l3 1-4 1zM99 82l8-3-2 2zM36 21h1v2h-2zM9 37h2v1H9zM116 30h2v2h-2z"/>
-                          <path fill="#fffbe1" opacity=".7" d="M27 6l8-1v1zM53 50l12-2-4 2zM3 76l5-1-3 2zM76 14h3v2h-3zM96 59h5l-3 2zM68 37l2 3h-3zM114 77l8-2-5 2z"/>
-                        </pattern>
-                        <g id="gm-sign-letters">
-                          <path d="M90 17l18 15v31l-28 3-4-15-6-5-21 3-6 6v13l5 5 45 11 17 17v35l-20 20-62 8-18-15v-29l28-3 4 15 6 5 22-3 6-6v-15l-5-5-44-10-17-16V46l20-21z"/>
-                          <path d="M127 16l69-5v23l-17 5v87l20-2 6-28 23-1v49l-101 9v-23l13-5V41l-13-3z"/>
-                          <path d="M231 9l60-2v23l-10 4v78l8 7h17l7-7V33l-8-4V7l55-1v23l-11 4v88l-20 21-62 1-22-20V35l-14-3z"/>
-                          <path d="M376 6l64 1v23l-13 4v82l13 4v23l-64-1v-23l13-4V33l-13-4z"/>
-                          <path d="M478 8l61 3 20 20v33l-29-2-5-20-6-5-17-1-7 7v69l7 8 17 1 6-5 5-21 29 2v33l-20 19-61-4-22-22V28z"/>
-                          <path d="M575 14l113 10v46l-26-3-5-20-30-3v30l34 3v26l-34-3v31l32 3 6-20 26 3v48l-116-13v-23l13-3V42l-13-5z"/>
-                        </g>
-                      </defs>
-                      <g stroke-linejoin="round">
-                        <use href="#gm-sign-letters" y="9" stroke="#071d29" stroke-width="11" fill="#071d29"/>
-                        <use href="#gm-sign-letters" y="6" stroke="#bd632e" stroke-width="4" fill="#bd632e"/>
-                        <use href="#gm-sign-letters" stroke="#071d29" stroke-width="5" fill="url(#gm-sign-face)"/>
-                        <use href="#gm-sign-letters" fill="url(#gm-sign-grain)"/>
-                      </g>
-                    </svg>
-                  </h2>
-                  <p class="loading-tagline">Hollow Creek</p>
-                </div>
                 <div class="loading-content">
-                  <div class="loading-readings"><p class="loading-status" id="gm-loading-status" role="status" aria-live="polite" aria-atomic="true">Loading game files</p><span id="gm-loading-percent" aria-hidden="true">0%</span></div>
-                  <div class="loading-track" id="gm-loading-progress" role="progressbar" aria-label="Game preparation" aria-describedby="gm-loading-status" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="loading-fill" id="gm-loading-fill"></span></div>
+                  <h2 class="loading-title" aria-label="Sluice">
+                    <span>SLUICE</span>
+                    <canvas id="gm-loading-water" width="288" height="128" aria-hidden="true"></canvas>
+                  </h2>
+                  <div class="loading-meter">
+                    <div class="loading-track" id="gm-loading-progress" role="progressbar" aria-label="Game preparation" aria-describedby="gm-loading-status" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="loading-fill" id="gm-loading-fill"></span></div>
+                    <div class="loading-readings"><p class="loading-status" id="gm-loading-status" role="status" aria-live="polite" aria-atomic="true">Loading game files</p><span id="gm-loading-percent" aria-hidden="true">0%</span></div>
+                  </div>
                   <p class="loading-note" id="gm-loading-note" hidden></p>
                   <button id="gm-loading-retry" type="button" hidden>Reload game</button>
                   <noscript><p class="loading-note">Enable JavaScript to play Sluice.</p></noscript>
                 </div>
-                <span class="loading-build">v29.4.2</span>
+                <span class="loading-build">v29.4.3</span>
                 <details class="loading-details" id="gm-loading-details">
                   <summary>Details</summary>
                   <div class="loading-sheet" tabindex="0" role="region" aria-label="Loading report">
@@ -915,12 +748,6 @@
     (function () {
       var root = document.getElementById('game-intro'), area = root.parentNode;
       var loadingActivity = DemoActivity.create(area);
-      var art = root.querySelector('.loading-landscape img');
-      function lightLandscape() {
-        if (art.naturalWidth) art.classList.add('is-lit');
-      }
-      art.addEventListener('load', lightLandscape, { once: true });
-      if (art.complete) lightLandscape();
       var status = document.getElementById('gm-loading-status');
       var note = document.getElementById('gm-loading-note'), retry = document.getElementById('gm-loading-retry');
       var details = document.getElementById('gm-loading-details');
@@ -1161,6 +988,7 @@
       begin('Starting Sluice', 'boot');
     })();
   </script>
+  <script async src="js/sluice-arrival.js?v=v29.4.3"></script>
   <script>
     // TEMP verification helper — patch RAF so the game loop runs even when
     // the preview tab is hidden. Activated only via ?_rafTimer=1 query.
@@ -1313,13 +1141,13 @@
       });
     })();
   </script>
-  <script defer src="js/sluice-performance-gpu.js?v=v29.4.2"></script>
-  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v29.4.2"></script>
-  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v29.4.2"></script>
-  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v29.4.2"></script>
-  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v29.4.2"></script>
-  <script defer data-loading-task="script-audio" src="js/audio.js?v=v29.4.2"></script>
-  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v29.4.2"></script>
-  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v29.4.2"></script>
+  <script defer src="js/sluice-performance-gpu.js?v=v29.4.3"></script>
+  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v29.4.3"></script>
+  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v29.4.3"></script>
+  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v29.4.3"></script>
+  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v29.4.3"></script>
+  <script defer data-loading-task="script-audio" src="js/audio.js?v=v29.4.3"></script>
+  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v29.4.3"></script>
+  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v29.4.3"></script>
 </body>
 </html>

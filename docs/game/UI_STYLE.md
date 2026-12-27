@@ -80,13 +80,13 @@ visible beyond the copper rim until it reaches the floor and drains away.
 > reuse. The art bench retains synchronous initialization without a cover.
 > Verify with `DUMP=/tmp/sluice-loading node tools/sluice-loading-smoke.mjs`.
 
-> **Hollow Creek loading presentation (2026-12-27).** The cream and copper
-> station lettering sits in the sky above the rig, the mill and the creek.
-> Keep the title and the brass progress gauge clear of the skyline and
-> shoreline. Commit Mono carries the status, percentage and corner labels.
-> The illustration is optional. The inline sign, progress, report and retry
-> controls work before it loads. See [LOADING.md](LOADING.md) for framing,
-> reduced motion and offline packaging.
+> **Hollow Creek loading presentation (2026-12-27).** Cream pixel letters
+> stand in a shallow creek against a dark background. Water drips into the
+> U and spills over its lower lip. Keep the brass progress bar below the
+> reflection. Commit Mono carries the status, percentage and corner labels.
+> The inline heading, progress, report and retry controls work before the
+> animation loads. See [LOADING.md](LOADING.md) for touch, reduced motion
+> and offline packaging.
 
 > **Header restraint (owner instruction, 2026-10-03).** Loading and menu headers
 > use clear titles and open spacing. Do not add decorative hairlines with short

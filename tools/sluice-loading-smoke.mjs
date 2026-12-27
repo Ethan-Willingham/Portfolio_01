@@ -163,6 +163,13 @@ function send(method,params={}){
     ws.send(JSON.stringify({id,method,params}));
   });
 }
+async function checkWater(moving){
+  await until('!!document.querySelector(".loading-title.is-running")','loading canvas did not draw');
+  const picture = 'document.getElementById("gm-loading-water").toDataURL()';
+  const a = await ev(picture);
+  await sleep(230);
+  check(moving?'water moves before the game code arrives':'water stays still with reduced motion', (a!==await ev(picture))===moving);
+}
 async function ev(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result?.value;}
 async function until(expression,message,timeout=30000){const begin=Date.now();while(Date.now()-begin<timeout){if(await ev(expression))return;await sleep(70);}throw Error(message);}
 function check(name,value){assert.ok(value,name);checks++;console.log('PASS '+name);}
@@ -238,7 +245,13 @@ try{
   const stalled=await ev('SluiceLoading.report()');await sleep(350);const stalledLater=await ev('SluiceLoading.report()');
   check('elapsed time never manufactures download progress',stalled.completed===stalledLater.completed && stalled.percent===stalledLater.percent && stalled.percent<100 && stalledLater.elapsedMs>stalled.elapsedMs+200 && stalledLater.tasks.find(t=>t.id==='script-sluice').state==='running');
   check('default loading view hides technical details',await ev('!document.getElementById("gm-loading-details").open && !document.getElementById("gm-loading-steps").checkVisibility() && !document.getElementById("gm-loading-elapsed").checkVisibility()'));
-  check('lettering and valley appear before the game code',await ev('document.querySelector(".loading-title svg").getBoundingClientRect().width>200 && document.querySelector(".loading-landscape img").naturalWidth>0'));
+  await checkWater(true);
+  // Tap the space above S, well away from the automatic drops above U.
+  await ev(`(()=>{const c=document.getElementById('gm-loading-water'),r=c.getBoundingClientRect();
+    c.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,isPrimary:true,clientX:r.left+r.width*.25,clientY:r.top+r.height*.28}));})()`);
+  await until(`(()=>{const c=document.getElementById('gm-loading-water'),ctx=document.createElement('canvas').getContext('2d');ctx.drawImage(c,0,0);const pixels=ctx.getImageData(60,30,24,32).data;
+    for(let i=0;i<pixels.length;i+=4)if(pixels[i]===246&&pixels[i+1]===170)return true;return false;})()`,'tap did not drop gold',3000);
+  check('dropping ore leaves preparation alone',(await ev('SluiceLoading.report().percent'))===stalled.percent);
   check('percentage and accessible progress agree',await ev('document.getElementById("gm-loading-percent").textContent===document.getElementById("gm-loading-progress").getAttribute("aria-valuenow")+"%" && document.getElementById("gm-loading-progress").getAttribute("aria-valuemax")==="100"'));
   await ev('document.querySelector("#gm-loading-details summary").focus()');await tap('Enter','Enter');
   check('loading details opens with the keyboard',await ev('document.getElementById("gm-loading-details").open && document.getElementById("gm-loading-log").textContent.includes("js/sluice.js")'));
@@ -315,12 +328,12 @@ try{
   await ev('__loadingSmoke.hold(false)');await ready('cached town recovery');
 
   faults.set('fonts','fail');faults.set('/assets/images/moon.jpg','fail');
-  faults.set('/assets/sluice/mill-at-dusk.webp','fail');
+  faults.set('/js/sluice-arrival.js','fail');
   await navigate('optional-assets-failure');await ready('optional resource fallback',50000);await shot('optional-fallback-ready');
   check('optional fallback exercised failed font and moon requests',faultHits.some(f=>f.scenario==='optional-assets-failure' && f.pathname.startsWith('/assets/fonts/')) && faultHits.some(f=>f.scenario==='optional-assets-failure' && f.pathname==='/assets/images/moon.jpg'));
   const assetReport=await ev('SluiceLoading.report()');
-  check('missing cover art does not block play',faultHits.some(f=>f.scenario==='optional-assets-failure' && f.pathname.endsWith('mill-at-dusk.webp')) && !await ev('SluiceLoading.active()'));
-  faults.delete('/assets/sluice/mill-at-dusk.webp');
+  check('missing water animation does not block play',faultHits.some(f=>f.scenario==='optional-assets-failure' && f.pathname.endsWith('sluice-arrival.js')) && !await ev('SluiceLoading.active()'));
+  faults.delete('/js/sluice-arrival.js');
   check('optional resource report records actual fallbacks', ['font-regular','font-bold','moon'].every(id=>assetReport.tasks.find(t=>t.id===id).state==='fallback') && assetReport.tasks.find(t=>t.id==='moon').detail.includes('procedural'));
   faults.delete('fonts');faults.delete('/assets/images/moon.jpg');
 
@@ -392,6 +405,7 @@ try{
   await until('!!window.SluiceLoading','mobile loading controller is missing');
   await visible('mobile loading remains visible');
   check('mobile loading fits its stage',await ev(`(()=>{const a=document.getElementById('game-intro').getBoundingClientRect(),s=document.getElementById('gm-loading-status').getBoundingClientRect();return s.left>=a.left && s.right<=a.right && s.top>=a.top && s.bottom<=a.bottom && a.width<=innerWidth;})()`));
+  await checkWater(false);
   check('reduced motion removes loading animation',await ev(`(()=>{const e=document.getElementById('game-intro');return [e,...e.querySelectorAll('*')].every(n=>[null,'::before','::after'].every(p=>{const c=getComputedStyle(n,p);return c.animationName==='none'||parseFloat(c.animationDuration)<=0.01;}));})()`));
   await shot('mobile-reduced-loading');release('/js/sluice.js');await ready('mobile reduced motion');await shot('mobile-ready');
 
