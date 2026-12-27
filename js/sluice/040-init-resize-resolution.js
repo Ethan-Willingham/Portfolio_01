@@ -181,7 +181,9 @@
     drillAnim.targetAngle = Math.PI * 0.45;
     drillAnim.extension = 0;
     drillAnim.targetExtension = 0;
-    drillAnim.pumpPhase = 0;
+    drillAnim.stroke = null;
+    drillAnim.reach = 7.6;
+    drillAnim.alignX = drillAnim.shift = drillAnim.dip = drillAnim.pitch = drillAnim.omega = 0;
     drillAnim.coneSpin = 0;
     initSurfaceWind();
     depthRecord = 0;

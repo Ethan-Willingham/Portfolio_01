@@ -140,14 +140,12 @@
         !isFinite(player.renderX + player.renderY)) return;
     if (l.owner !== player) updateRigLamp(0);
 
-    // As with the exhaust, attach to the actual cab transform. Leave the
-    // subpixel drill shake on the bulb so it cannot jitter a distant wall.
     var face = player.dir < 0 ? -1 : 1, scale = playerBodyScale();
-    var mount = playerLocalToWorld(PLAYER_W * 0.5 + face * (RIG_LAMP_X - PLAYER_W * 0.5) * scale.x,
-      PLAYER_H - (PLAYER_H - RIG_LAMP_Y - playerFxLandOffset()) * scale.y);
+    var mount = cabWorldPoint(RIG_LAMP_X, RIG_LAMP_Y);
     // The cab sits proud of its particle collider. Use its inverse basis
     // to transmit the lens and its housing through water and piled snow.
-    var tilt = player.bodyTiltRender || 0, angle = l.aim + face * tilt;
+    var tilt = (player.bodyTiltRender || 0) + face * drillAnim.pitch;
+    var angle = l.aim + face * tilt;
     var co = Math.cos(tilt), si = Math.sin(tilt);
     l.xx = face * co / scale.x; l.xy = face * si / scale.x;
     l.yx = -si / scale.y; l.yy = co / scale.y;

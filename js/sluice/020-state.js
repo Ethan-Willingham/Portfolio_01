@@ -1658,14 +1658,14 @@
   /* ---- Drill animation state ----
      The drill arm physically extends/retracts and points in the direction
      of drilling. `extension` is a 0..1 value that lerps toward target.
-     `pumpPhase` is a fast oscillator that adds the in-and-out pumping
-     during active drilling. `angle` rotates the arm to face the drill
-     target (down/up/left/right). */
+     `reach` is the distance from the cab pivot to the cutter hub.
+     `stroke` holds one cut and the glide through its broken face. */
   var drillAnim = {
     angle: Math.PI * 0.45,         // current arm angle (radians); pi/2 = down
     targetAngle: Math.PI * 0.45,
     extension: 0,                  // 0..1 how far arm is extended
     targetExtension: 0,
-    pumpPhase: 0,
+    stroke: null, reach: 7.6, omega: 0,
+    shift: 0, dip: 0, pitch: 0, alignX: 0,
     coneSpin: 0,                   // accumulated rotation of cutter head (radians)
   };

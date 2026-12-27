@@ -904,7 +904,7 @@
 
           // Damage cracks
           var maxHp = ORES[tile.type].hp;
-          if (tile.hp < maxHp) {
+          if (tile.hp < maxHp && !(drilling && drilling.r === r && drilling.c === c)) {
             ctx.strokeStyle = 'rgba(0,0,0,0.55)';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -969,6 +969,14 @@
     if (typeof drawValleyFront === 'function') drawValleyFront(worldLeft, worldRight, surfaceY);
     if (typeof hollowsDraw === 'function') hollowsDraw();
 
+    // Include the timber hatch over the first dig. Keep actors, the
+    // work light and fog out of the texture on the falling fragments.
+    var cut = !deathSceneCapture && drillAnim.stroke;
+    if (cut) {
+      if (cut.released) drawCutPlates(cut);
+      else sampleDrillFace(cut);
+    }
+
     // Illuminate the terrain behind the tracks, gel and exhaust. Prepare
     // the same beam for the separate liquid layer before its draw call.
     if (!deathSceneCapture) playerFxTick();
@@ -1022,7 +1030,9 @@
 
     // ---- Player ----
     var _rPl = performance.now();
+    if (cut) drawDrillFace(cut);
     if (!deathSceneCapture) drawPlayer();
+    if (cut) drawToothContact(cut);
     skySlimeDraw();
     siphonDraw();
     perfMark('render.player', _rPl);
@@ -1045,20 +1055,6 @@
     // ---- Live (fuse-burning) bombs that have been dropped and are ticking
     //      down toward detonation (065 physics charges + fuse embers) ----
     if (liveBombs.length || bombSparks.length) drawLiveBombs();
-
-    // ---- Mining crack telegraph (replaces the old yellow-spark + orange-blob placeholder) ----
-    // Chiselled fractures grow from the contact face as the drill bites in; they
-    // vanish on break, when the MINE BREAK FX shatter takes over.
-    if (drilling) {
-      var dtile2 = world[drilling.r] && world[drilling.r][drilling.c];
-      if (dtile2) {
-        var maxHp2 = (ORES[dtile2.type] && ORES[dtile2.type].hp) || 1;
-        var dcyc = drilling.hitTime > 0 ? 1 - drilling.timer / drilling.hitTime : 0;
-        if (dcyc < 0) dcyc = 0; if (dcyc > 1) dcyc = 1;
-        var dprog = Math.min(1, ((maxHp2 - dtile2.hp) + dcyc) / maxHp2);
-        if (dprog > 0.06) { try { mineDrawCracks(drilling.r, drilling.c, drilling.dirVec, dprog); } catch (e) {} }
-      }
-    }
 
     // ---- Teleport flash (after activating a teleporter) ----
     if (teleportFx && teleportFx.t > 0) {

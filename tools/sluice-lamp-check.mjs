@@ -28,6 +28,8 @@ for (const [file, fn] of [['160-render-mountains','mtnEase'],['150-render-nights
   assert.ok(start>=0,fn);
   vm.runInContext(code.slice(start,code.indexOf('\n  }',start)+4),game);
 }
+vm.runInContext(source('020-state').match(/var drillAnim = \{[\s\S]*?\n  \};/)[0],game);
+vm.runInContext(source('208-drill-motion'),game);
 vm.runInContext(source('209-work-lamp'),game);
 const l=game.rigLamp;
 function step(dt=1/60) { game.updateRigLamp(dt); game.drawRigLamp(); return l.power; }
@@ -54,6 +56,16 @@ game.timeOfDay=0;
 assert.equal(step(),prev,'deep exposure independent of sky');
 rig.dir=-1;step();
 assert.equal(l.x,104);assert.ok(l.dx<0);
+// The work light rides the sprung cab, including its mirrored hinge.
+Object.assign(game.drillAnim,{shift:-1,pitch:.05,dip:.65});
+for (rig.dir of [-1,1]) {
+  step();
+  const x=8*Math.cos(.05)+6.7*Math.sin(.05)-1;
+  const y=18+8*Math.sin(.05)-6.7*Math.cos(.05)+.65;
+  assert.ok(Math.abs(l.x-rig.renderX-11-rig.dir*x)<1e-8);
+  assert.ok(Math.abs(l.y-rig.renderY-y)<1e-8);
+}
+Object.assign(game.drillAnim,{shift:0,pitch:0,dip:0});
 rig.dir=1;rig.bodyTiltRender=.28;step();
 assert.ok(Math.abs(l.dy-Math.sin(l.aim+.28))<1e-8);
 rig.bodyTiltRender=0;

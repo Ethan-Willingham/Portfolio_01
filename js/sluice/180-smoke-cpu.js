@@ -94,13 +94,7 @@
   // World-space exhaust mouth (rear top of rig). Mirrored by player.dir
   // and rotated by the flight bank so smoke stays glued to the sprite.
   function getExhaustWorldPos() {
-    // The pipe mouth lives at local x≈4. Rendering mirrors the body when
-    // facing left, moving the visible mouth to PLAYER_W-4, so we compensate.
-    var localX = player.dir > 0 ? 4 : (PLAYER_W - 4);
-    var scale = playerBodyScale();
-    localX = PLAYER_W * 0.5 + (localX - PLAYER_W * 0.5) * scale.x;
-    var localY = PLAYER_H - (PLAYER_H - 0.7 - playerFxLandOffset()) * scale.y;
-    return playerLocalToWorld(localX, localY);
+    return cabWorldPoint(4, 0.7);
   }
 
   function fluidIX(x, y) { return x + y * FLUID_W; }

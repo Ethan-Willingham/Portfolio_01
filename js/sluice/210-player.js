@@ -1,20 +1,26 @@
-  /* ---- Drill animation (update loop + cutter spin) ----
-     Lerps drillAnim.angle / .extension toward targets driven by the
-     current drilling state, and advances pumpPhase / coneSpin so the
-     cutter head visibly spins. Idle stow angle mirrors player.dir so
-     the bit hangs off the front of the rig. */
+  /* ---- Drill animation (update loop + cutter spin) ---- */
   function updateDrillAnim(dt) {
+    drillAnim.alignX = 0;
     updatePlayerTracks(dt);
     updateRigLamp(dt);
+    var a = drillAnim, tile = drilling && world[drilling.r] && world[drilling.r][drilling.c];
+    if (tile && !gameOver && !gameWon) {
+      if (!a.stroke || a.stroke.drill !== drilling) a.stroke = newDrillStroke(drilling, tile);
+      spinDrill(drillPress(a.stroke, tile, dt), dt);
+      return;
+    }
+    if (a.stroke && player.drillGlideT > 0 && player.drillGlideDir === a.stroke.drill.dirVec && !gameOver) {
+      spinDrill(drillFollowThrough(a.stroke, dt), dt);
+      return;
+    }
+    // A key release with no glide is an interrupted cut, never a break.
+    a.stroke = null;
+    var settle = Math.exp(-dt * 24);
+    a.shift *= settle; a.pitch *= settle; a.dip *= settle;
+    if (Math.abs(a.pitch) < 0.00001) a.shift = a.pitch = a.dip = 0;
+    spinDrill(0, dt);
     var targetA, targetE;
-    if (drilling) {
-      if (drilling.dirVec === 'd') targetA = Math.PI / 2;
-      else if (drilling.dirVec === 'u') targetA = -Math.PI / 2;
-      else if (drilling.dirVec === 'r') targetA = 0;
-      else if (drilling.dirVec === 'l') targetA = Math.PI;
-      else targetA = drillAnim.targetAngle;
-      targetE = 1;
-    } else if (player.thrusting && player.fuel > 0) {
+    if (player.thrusting && player.fuel > 0) {
       // Thrusting — drill points up. The whole chassis carries the bank, so
       // the arm itself stays readable instead of double-leaning.
       var liftFrac = Math.min(1, rocketIntensity);
@@ -36,26 +42,22 @@
     drillAnim.targetAngle = targetA;
     drillAnim.targetExtension = targetE;
 
-    var d = drillAnim.targetAngle - drillAnim.angle;
-    while (d > Math.PI) d -= Math.PI * 2;
-    while (d < -Math.PI) d += Math.PI * 2;
+    var d = drillAngleDelta(drillAnim.angle, drillAnim.targetAngle);
     // Airborne rocket taps make the drill pop up quickly, then settle down
     // slowly enough that a new tap can catch it before it fully stows.
-    var airbornePose = !drilling && !player.onGround;
+    var airbornePose = !player.onGround;
     var liftingDrill = player.dir > 0 ? d < 0 : d > 0;
-    var lerpRate = (player.thrusting && !drilling) ? 28 : 14;
+    var lerpRate = player.thrusting ? 28 : 14;
     if (airbornePose) lerpRate = liftingDrill ? 24 : 2.6;
     drillAnim.angle += d * Math.min(1, lerpRate * dt);
 
-    var extRate = (player.thrusting && !drilling) ? 24 : 12;
+    var extRate = player.thrusting ? 24 : 12;
     if (airbornePose) extRate = drillAnim.targetExtension > drillAnim.extension ? 18 : 2.8;
     drillAnim.extension += (drillAnim.targetExtension - drillAnim.extension) * Math.min(1, extRate * dt);
 
-    var spinRate = drilling ? 26 : 0;
-    drillAnim.coneSpin += spinRate * dt;
-    if (drillAnim.coneSpin > Math.PI * 200) drillAnim.coneSpin -= Math.PI * 200;
-    drillAnim.pumpPhase += (drilling ? 20 : 0) * dt;
-    if (drillAnim.pumpPhase > Math.PI * 200) drillAnim.pumpPhase -= Math.PI * 200;
+    var rest = 7.6 + a.extension * 2.766;
+    a.reach += (rest - a.reach) * (1 - Math.exp(-dt * 29));
+    if (Math.abs(rest - a.reach) < 0.01) a.reach = rest;
   }
 
   // v12.2 — World Y of the first solid surface directly below the rig, or
@@ -208,7 +210,7 @@
     var shA = 0.40 * grip;                             // darkens toward the deck
     var shRX = 10.5 * grip + 0.8;                      // width shrinks with the lift
     var shRY = 2.4 * grip + 0.3;                       // height shrinks with the lift
-    var shCX = player.renderX + PLAYER_W / 2;          // world X, centred on the rig
+    var shCX = player.renderX + drillAnim.alignX + PLAYER_W / 2;          // world X, centred on the rig
     var shCY = shGroundY - 0.8;                        // ride the block lip, don't sink in
     var shCol = 'rgba(0,0,0,' + shA.toFixed(3) + ')';
     var shGrad = ctx.createRadialGradient(shCX, shCY, 0, shCX, shCY, shRX);
@@ -464,7 +466,9 @@
     drawPlayerTracks();
 
     ctx.save();
-    ctx.translate(0, suspension || 0);
+    ctx.translate(11 + drillAnim.shift, 18 + (suspension || 0) + drillAnim.dip);
+    ctx.rotate(drillAnim.pitch);
+    ctx.translate(-11, -18);
 
     // ----- Heavy cast armor hull -----
     ctx.fillStyle = pgrad.hull;
@@ -686,12 +690,7 @@
   function drawPlayer() {
     var t = performance.now() / 1000;
 
-    // Drill shake offset
     var shakeX = 0, shakeY = 0;
-    if (drilling) {
-      shakeX = (Math.random() - 0.5) * 0.6;
-      shakeY = (Math.random() - 0.5) * 0.6;
-    }
     // Airframe shiver (v24.117): EVENT-driven only. Discrete moments (a bomb
     // blast nearby, 065) kick player.tremor and it decays out in ~0.3s in the
     // integrator (080); there is NO continuous source. Barely-there by design
@@ -723,7 +722,7 @@
     // so the mirror always follows the travel direction.
     var rigFlip = player.dir < 0;
 
-    var rigOX = player.renderX + shakeX;
+    var rigOX = player.renderX + drillAnim.alignX + shakeX;
     var rigOY = player.renderY + shakeY;
 
     // Main body pass. The render position follows the solved contact position
@@ -740,22 +739,10 @@
     // Drilling angles stay in true world space, while idle/thrust poses add
     // the chassis bank so the arm remains physically bolted to the rig.
     // Anchor the drill to the same solved pose used by the body above.
-    var pivotLocalX = player.dir > 0 ? PLAYER_W - 4.2 : 4.2;
-    var pivotLocalY = 15.2;
-
-    // Use the body's exact local transform so the borer stays attached
-    // through suspension travel, drill recoil and airborne stretch.
-    pivotLocalY = PLAYER_H - (PLAYER_H - pivotLocalY - landOffset) * sy;
-    pivotLocalX = PLAYER_W * 0.5 + (pivotLocalX - PLAYER_W * 0.5) * sx;
-
-    var pivotWorld = playerLocalToWorld(pivotLocalX, pivotLocalY);
+    var pivotWorld = cabWorldPoint(17.8, 15.2);
     var pivotWorldX = pivotWorld.x + shakeX;
     var pivotWorldY = pivotWorld.y + shakeY;
-    var armAngle = drillAnim.angle + (drilling ? 0 : bodyTilt);
-    // ----- Change: drill no longer pulsates in/out while drilling, and the
-    // extended length is reduced so the bit doesn't poke out so far. The
-    // pumpPhase is still tracked in case other systems want it but is no
-    // longer applied to the visible arm length.
+    var armAngle = drillAnim.angle + (drillAnim.stroke ? 0 : bodyTilt);
     var mountedDrillTier = drillArtTier(upgrades.drillLevel || 1);
     var rustyDrill = mountedDrillTier <= 1;
     var carbideDrill = mountedDrillTier === 3;
@@ -763,8 +750,10 @@
     var diamondDrill = mountedDrillTier === 5;
     var plasmaDrill = mountedDrillTier >= 6;
     var crownDrill = diamondDrill || plasmaDrill;
-    var armLen = 3.2 + drillAnim.extension * 2.4;
-    var bitLen = 3.6 + drillAnim.extension * 0.8;
+    var headR = 4.0 + drillAnim.extension * 0.45 + (tungstenDrill ? 0.15 : 0);
+    var shankLen = (3.6 + drillAnim.extension * 0.8) * 0.30;
+    var armLen = Math.max(1, drillAnim.reach - 2.2 - shankLen - headR * 0.28);
+    var headX = 2.2 + armLen + shankLen + headR * 0.28;
 
     ctx.save();
     ctx.translate(pivotWorldX, pivotWorldY);
@@ -866,19 +855,27 @@
       ctx.fillRect(2.2 + armLen - 0.9, -1.8, 0.7, 3.6);
     }
 
-    // ===== Drill bit — tricone roller style =====
-    // Two visible roller cones (the front-facing pair of a 3-cone bit;
-    // the third sits behind in the body axis and is hidden by them).
-    // Each cone is rimmed and dotted with carbide-button "spike teeth"
-    // and rotates while drilling. Steel/gunmetal coloring.
+    // A braided return line bows as the ram slides out of the barrel.
+    // It tucks away behind the socket at driving length.
+    if (armLen > 6.1) {
+      var slack = mtnEase(6.1, 10.8, armLen);
+      ctx.beginPath(); ctx.moveTo(1.4, 1.8);
+      ctx.bezierCurveTo(3.6, 1.8 + 4.4 * slack, armLen * 0.75, 1.8 + 2.1 * slack, armLen + 1.2, 1);
+      ctx.lineWidth = 1.45; ctx.strokeStyle = '#131715'; ctx.stroke();
+      ctx.lineWidth = 0.44; ctx.strokeStyle = plasmaDrill ? '#9775e3' : '#a48758'; ctx.stroke();
+    }
+    // The polished inner ram only clears the barrel on long strokes.
+    if (armLen > 5.6) {
+      var travel = armLen - 5.6;
+      ctx.fillStyle = '#222321'; ctx.fillRect(7.6, -1.9, travel + 0.4, 3.8);
+      ctx.fillStyle = plasmaDrill ? '#8664b0' : '#717770';
+      ctx.fillRect(7.6, -1.35, travel + 0.4, 2.2);
+      ctx.fillStyle = plasmaDrill ? '#bcfbff' : '#fff0c6';
+      ctx.fillRect(7.6, -1.1, travel + 0.4, 0.55);
+      ctx.fillStyle = '#161410'; ctx.fillRect(6.8, -2.2, 1.5, 4.4);
+      ctx.fillStyle = '#b98047'; ctx.fillRect(6.9, -1.95, 0.72, 3.55);
+    }
     var bitStartX = 2.2 + armLen;
-    var shankLen  = bitLen * 0.30;
-    var coneR     = 2.25 + drillAnim.extension * 0.35;
-    var coneOff   = coneR * 0.68;             // vertical offset of each cone center from axis
-    var coneCx    = bitStartX + shankLen + coneR * 0.9;
-    var coneSpin  = drillAnim.coneSpin;
-
-    // 1) Shank — short cylindrical neck connecting arm to cone assembly.
     var shankGrad = ctx.createLinearGradient(bitStartX, -1.9, bitStartX, 1.9);
     shankGrad.addColorStop(0,    rustyDrill ? '#4f4a3e' : (plasmaDrill ? '#5c3a78' : (diamondDrill ? '#68746f' : (tungstenDrill ? '#5f6869' : (carbideDrill ? '#b9c5ad' : '#5a5a62')))));
     shankGrad.addColorStop(0.5,  rustyDrill ? '#85806f' : (plasmaDrill ? '#c66cff' : (diamondDrill ? '#b8aa72' : (tungstenDrill ? '#a1aaaa' : (carbideDrill ? '#d8c98d' : '#9a9aa2')))));
@@ -893,13 +890,8 @@
     ctx.lineTo(bitStartX + shankLen,  1.9);
     ctx.stroke();
 
-    // Draw the two cones — counter-rotating for visual interest and
-    // to clearly read as two separate rolling elements, not one wheel.
-    // Rotary tunnel-borer cutter head.
-    var headR = 4.0 + drillAnim.extension * 0.45;
-    if (tungstenDrill) headR += 0.15;
-    var headX = bitStartX + shankLen + headR * 0.28;
-    var cutterSpin = drillAnim.coneSpin * 1.4;
+    // An index of worn metal breaks up the repeating tooth silhouette.
+    var cutterSpin = drillAnim.coneSpin;
 
     var ringGrad = ctx.createRadialGradient(headX - headR * 0.25, -headR * 0.25, headR * 0.2, headX, 0, headR);
     ringGrad.addColorStop(0, rustyDrill ? '#8e8c7f' : (plasmaDrill ? '#d36bff' : (diamondDrill ? '#aaa17e' : (tungstenDrill ? '#7d8786' : (carbideDrill ? '#d7dfca' : '#9aa098')))));
@@ -1015,6 +1007,12 @@
       }
       ctx.closePath();
       ctx.fill();
+      if (!crownDrill && blade === 0) {
+        ctx.fillStyle = '#b36c31';
+        ctx.fillRect(headR * 0.56, -0.8, headR * 0.62, 1.6);
+        ctx.fillStyle = '#ffe0a0';
+        ctx.fillRect(headR * 1.18, -0.82, 0.55, 1.35);
+      }
       if (crownDrill) {
         ctx.fillStyle = '#151a19';
         ctx.beginPath();

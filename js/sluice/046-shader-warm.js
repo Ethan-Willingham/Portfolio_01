@@ -148,7 +148,7 @@
     var visible = rocketJetVisible, clearance = rocketFlameClearance, ground = groundYBelowPlayer;
     var intensity = rocketIntensity, ignition = flightIgniteT, liveDrilling = drilling;
     var drillLevel = upgrades.drillLevel, boosterLevel = upgrades.boosterLevel;
-    var angle = drillAnim.angle, extension = drillAnim.extension, spin = drillAnim.coneSpin;
+    var angle = drillAnim.angle, extension = drillAnim.extension, spin = drillAnim.coneSpin, reach = drillAnim.reach;
     var wake = rocketWake, wash = rocketWash, sparks = rocketSparks, rings = flightRings;
     var tilts = [0, 0, 0.18, -0.44, 0, 0.04];
     try {
@@ -185,6 +185,7 @@
           drillAnim.angle = pose === 4 ? Math.PI * 0.5 : 0;
           drillAnim.extension = pose === 4 ? 1 : 0;
           drillAnim.coneSpin = pose * 0.7;
+          drillAnim.reach = pose === 4 ? 18 : 7.6;
           if (player.thrusting) shaderWarmParticles(x + PLAYER_W * 0.5, y + PLAYER_H);
           else rocketWake.length = rocketWash.length = rocketSparks.length = flightRings.length = 0;
           drawRocketPlume();
@@ -196,7 +197,7 @@
       rocketJetVisible = visible; rocketFlameClearance = clearance; groundYBelowPlayer = ground;
       rocketIntensity = intensity; flightIgniteT = ignition; drilling = liveDrilling;
       upgrades.drillLevel = drillLevel; upgrades.boosterLevel = boosterLevel;
-      drillAnim.angle = angle; drillAnim.extension = extension; drillAnim.coneSpin = spin;
+      drillAnim.angle = angle; drillAnim.extension = extension; drillAnim.coneSpin = spin; drillAnim.reach = reach;
       rocketWake = wake; rocketWash = wash; rocketSparks = sparks; flightRings = rings;
     }
   }
@@ -265,22 +266,18 @@
         mineFlashes[i].t = mineFlashes[i].maxT * 0.4;
       }
       drawMineFx();
-      var dirs = ['d', 'u', 'l', 'r'], progress = [0.12, 0.4, 0.72, 1];
-      for (var d = 0; d < dirs.length; d++) {
-        for (var p = 0; p < progress.length; p++) {
-          mineDrawCracks(r + (p % 2), c + 6 + d * 2 + p, dirs[d], progress[p]);
-        }
+      // Warm the clipped rock face, the split paths and the hot filings.
+      var cut = { x:c * TILE, y:r * TILE, dx:1, dy:0, drill:{ r:r, c:c },
+        v:3, bite:1, progress:0.82, released:0, hard:true, feed:6, mid:'#714735', edge:'#ca9852', dark:'#483626' };
+      makeCutFaults(cut);
+      drawDrillFace(cut);
+      drawToothContact(cut);
+      if (!drillAnim.stroke) {
+        sampleDrillFace(cut);
+        cut.released = 0.046;
+        drawCutPlates(cut);
       }
-      // A crack drawn three times larger falls back from the mask atlas to
-      // tessellation, the path renderer long jagged cracks reach in play.
-      var bx = (c + 2) * TILE, by = (r + 1) * TILE;
-      ctx.save();
-      ctx.translate(bx, by);
-      ctx.scale(3, 3);
-      ctx.translate(-bx, -by);
-      mineDrawCracks(r + 1, c + 2, 'd', 1);
-      mineDrawCracks(r + 1, c + 3, 'r', 0.72);
-      ctx.restore();
+      drawCutting({x:cut.x, y:cut.y, size:1, vx:100, vy:-60, hot:true}, 0.2);
       drawFloaterText('+BOOST', (c + 3) * TILE, r * TILE - 8, '#ffd24a', 0.6);
       drawFloaterText('DRONE DOWN', (c + 7) * TILE, r * TILE - 20, '#ffe6a0', 1);
     } finally {

@@ -273,7 +273,6 @@
         drilling = null;
       } else {
         drilling.timer -= dt;
-        drilling.shake = (drilling.shake || 0) + dt * 30;
         // Anticipation squash: progresses 0 -> 0.12 over the drill duration.
         // Builds tension toward the break frame so the eye is primed for
         // the bigger squash spike that lands on tile-clear. Doesn't gate
