@@ -216,7 +216,7 @@
     }
     Object.assign(rocketWashJets[0], { x:x, y:y + 19, nx:0, ny:-1, power:0.8, age:0.07, dist:19 });
     rocketWash.push({ x: x + 14, y: y + 2, vx: 0, vy: 0, age: 0.04, life: 0.26,
-      size: 1.9, landing: true, phase: 0 });
+      size: 1.9, landing: true, phase: 0, side: 1, shade: 1 });
     flightRings.push({ x: x, y: y + 6, vx: 0, vy: 0, r0: 1.8, r1: 7.5, age: 0.06,
       life: 0.26, w: 0.75, shock: 0, angle: 0 });
     flightRings.push({ x: x + 10, y: y + 6, vx: 0, vy: 0, r0: 1.8, r1: 7.5, age: 0.14,

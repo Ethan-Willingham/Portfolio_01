@@ -24,11 +24,11 @@
     shock_pulse_freq: 7,
     wash_enabled: true,
     wash_distance: 155,
-    wash_rate: 840,
-    wash_speed: 160,
+    wash_rate: 615,
+    wash_speed: 138,
     wash_speed_jitter: 0.4,
-    wash_lift: 35,
-    wash_life: 0.4,
+    wash_lift: 30,
+    wash_life: 0.36,
     wash_size: 2.2,
     wash_growth: 10,
     wash_drag: 1.9,
@@ -39,7 +39,7 @@
     wash_shadow: 0.35,
     wash_top_r: 1, wash_top_g: 0.85, wash_top_b: 0.55,
     wash_r: 0.67, wash_g: 0.7,  wash_b: 0.7,
-    wash_alpha: 0.29,
+    wash_alpha: 0.216,
     wash_streak_enabled: true,
     wash_streak_alpha: 0.35,
     wash_streak_length: 0.06,
@@ -227,18 +227,23 @@
   // Short, low contact wisps. Independent of rocket-wash tuning so a
   // stronger booster cannot turn a normal landing into an exhaust burst.
   function spawnLandingDust(x, y, side, strength) {
+    var px = x + side * (PLAYER_W * 0.38 + washRand() * 2);
+    var col = Math.floor(px / TILE), row = Math.floor((y + 0.1) / TILE), tile = tileAt(row, col);
+    // Each tread can land on a different material, or hang over a lip.
+    if (!tile || tile === 'wall' || tile.type === 'jello' || rocketInSolid(px, y - 1.2) ||
+        dampWashFace(px, y - 1.2, washWetGrid())) return;
+    var face = {row:row, col:col, type:tile.type, shiny:tile.shiny};
     rocketWash.push({
-      x: x + side * (PLAYER_W * 0.38 + Math.random() * 2),
-      y: y - 1.2,
-      vx: side * (18 + Math.random() * 22) * (0.5 + strength),
-      vy: -3 - Math.random() * 5,
+      x: px, y: y - 1.2, side:side, shade:washShade(face, washMaterial(face)),
+      vx: side * (18 + washRand() * 22) * (0.5 + strength),
+      vy: -3 - washRand() * 5,
       age: 0,
-      life: 0.16 + strength * 0.10 + Math.random() * 0.04,
-      size: 1.1 + strength * 0.8 + Math.random() * 0.3,
+      life: 0.16 + strength * 0.10 + washRand() * 0.04,
+      size: 1.1 + strength * 0.8 + washRand() * 0.3,
       landing: true,
-      phase: Math.random() * Math.PI * 2
+      phase: washRand() * Math.PI * 2
     });
-    while (rocketWash.length > 240) rocketWash.shift();
+    while (rocketWash.length > 150) rocketWash.shift();
   }
 
   // ----- Flight FX update: diff the fx event counters + advance the pools -----
@@ -417,7 +422,7 @@
     } else {
       rocketSparkCarry = 0;
       rocketWakeCarry = 0;
-      resetWashJets();
+      resetWashJets(dt);
     }
 
     // v23.33 — forward in-place compaction (was backward splice-per-dead, O(n^2)

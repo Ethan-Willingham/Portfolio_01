@@ -209,6 +209,7 @@
     cargoManifestClearInput();
     lunar.depart=.001; lunar.dig=null;
     lunar.rig.divePower=0;
+    lunar.rig.wash=null;
     sfxPlay('ui-confirm');
   }
   function lunarHome() {

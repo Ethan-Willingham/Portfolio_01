@@ -90,7 +90,8 @@
     gwFieldV = new Float32Array(gwFieldLen);
   }
 
-  // Grass grows on solid ground, but not on bare stone shoreline caps.
+  // Keep the jet contact visible on the timber hatch and paved deck.
+  // The meadow beside the mine still bends in the wash.
   // tileAt(SKY_ROWS, col) is the topmost ground cell; null means dug out / pond
   // pit / cave mouth. Memoised on the last column (blades march left-to-right,
   // so the tileAt lookup runs about once per column, not once per blade). Reset
@@ -100,7 +101,8 @@
     var col = Math.floor(wx / TILE);
     if (col !== _grassSupCol) {
       _grassSupCol = col;
-      _grassSupVal = col >= 0 && col < WORLD_COLS && tileAt(SKY_ROWS, col) != null &&
+      var tile = col >= 0 && col < WORLD_COLS && tileAt(SKY_ROWS, col);
+      _grassSupVal = !!tile && tile.type !== 'foundation' && col !== sluiceShaftCol() &&
         !isStoneRenderMassTile(SKY_ROWS, col);
     }
     return _grassSupVal;

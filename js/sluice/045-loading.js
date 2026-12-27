@@ -439,6 +439,9 @@
   // Recovery and teleport destinations need the same material gate as boot.
   function prepareRecoveryScene() {
     if (introPhase !== 'done') return;
+    // The destination can render before the next simulation frame.
+    rocketWash.length = 0;
+    resetWashJets();
     updateCamera();
     // A cached town can still have all of its water and snow parked elsewhere.
     // Recoveries need the material gate even when its terrain remains warm.
