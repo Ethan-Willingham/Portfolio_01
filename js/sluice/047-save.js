@@ -237,6 +237,7 @@
       watershed: typeof watershedSave === 'function' ? watershedSave() : null,
       breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
+      moon: lunarSave(),
       creek: typeof p3Save === 'function' ? p3Save() : null,
       bathhouse: bathServiceSave(),
       skySlimes: skySlimeSave(),
@@ -377,6 +378,7 @@
     // Discard retired glass bodies from old saves before restoring residents.
     resetJello();
     surfaceSlimeRestore(env.surfaceSlimes);
+    lunarRestore(env.moon);
     // Baseline the dirtiness signals so we don't immediately re-save.
     saveLastMoney = money;
     saveLastCargoN = cargo.length;
@@ -388,6 +390,7 @@
   }
 
   function saveWipe() {
+    lunarReset();
     try {
       localStorage.removeItem(SAVE_KEY_A);
       localStorage.removeItem(SAVE_KEY_B);

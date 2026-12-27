@@ -94,6 +94,7 @@
           (known?site.name:site.traced?'Mineral trail':'Uncharted')+'<span>'+(known?site.depth+' m':'—')+'</span></div>';
       }).join('')+'</div>'+
       '<div class="hc-stat">'+hollowsFound()+' of '+hollowsSites.length+' pearls  ·  '+bathServed+' guests bathed</div>'+
+      lunarLog()+
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
       '<h4>Drive & explore</h4><p>A / D to drive, S to dig, Space or W to fly. Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the red shop for supplies and exhausts.</p>'+

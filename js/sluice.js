@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.16';
+  var GAME_VERSION = 'v29.4.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -4842,6 +4842,7 @@
   /* ---- Init ---- */
 
   function init() {
+    lunarReset();
     devWaterStop();
     if (introPhase === 'done') beginSceneLoading('Preparing your mine');
     mineralLiquidReset();
@@ -6033,6 +6034,8 @@
     if (!loadingFenceReady()) return;
     clearLoadingFence();
     terrainWarmupFrames = 0;
+    // Show the restored lunar view before lifting the loading cover.
+    if (lunarActive) drawLunarScene(0);
     introPhase = 'revealing';
     var ticket = gameLoadingGeneration;
     function reveal() {
@@ -7081,6 +7084,7 @@
       watershed: typeof watershedSave === 'function' ? watershedSave() : null,
       breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
+      moon: lunarSave(),
       creek: typeof p3Save === 'function' ? p3Save() : null,
       bathhouse: bathServiceSave(),
       skySlimes: skySlimeSave(),
@@ -7221,6 +7225,7 @@
     // Discard retired glass bodies from old saves before restoring residents.
     resetJello();
     surfaceSlimeRestore(env.surfaceSlimes);
+    lunarRestore(env.moon);
     // Baseline the dirtiness signals so we don't immediately re-save.
     saveLastMoney = money;
     saveLastCargoN = cargo.length;
@@ -7232,6 +7237,7 @@
   }
 
   function saveWipe() {
+    lunarReset();
     try {
       localStorage.removeItem(SAVE_KEY_A);
       localStorage.removeItem(SAVE_KEY_B);
@@ -7468,6 +7474,16 @@
       if (mobileLandscapeBlocked) return;
       if (introPhase !== 'done') return;
       if (deathKeyDown(e)) return;
+      if (lunarActive && !gamePaused && e.key !== 'Escape') {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!e.repeat) {
+          if (/^(Arrow(Up|Down|Left|Right)|[WwAaSsDd ])$/.test(e.key)) keys[e.key]=true;
+          if (e.key==='u' || e.key==='U') lunarRequestReturn();
+          if (e.key==='z' || e.key==='Z') toggleZoom();
+          if (e.key==='h' || e.key==='H') lunar.hidden=!lunar.hidden;
+        }
+        e.preventDefault(); return;
+      }
       if (typeof p3Key==='function' && p3Key(e)) return;
       // Native menu buttons and sliders own their keyboard input while paused.
       if (gamePaused && e.key !== 'Escape') return;
@@ -7750,6 +7766,10 @@
   function handleMouseMove(e) {
     if (sluiceStationOpen || cargoManifestOpen) return;
     var p = canvasPos(e.clientX, e.clientY);
+    if (lunarActive) {
+      canvas.style.cursor=lunarReturnHit(p.x,p.y)?'pointer':'';
+      return;
+    }
     mouseCursor.x = p.x; mouseCursor.y = p.y;
     siphonPointerMove(p.x, p.y, 'mouse');
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
@@ -7768,6 +7788,11 @@
     if (gamePaused || mobileLandscapeBlocked) return;
     if (UI_NEW && gameOver) return;
     if (bathMode) return; // The room owns pointer input, including right clicks.
+    if (lunarActive) {
+      if (!right && lunarReturnHit(x,y)) lunarRequestReturn();
+      else if (!right && isInDpadZone(x,y)) { dpadTouchId=id; updateDpad(x,y); }
+      return;
+    }
     // Right click is a location-independent dump, including over buildings.
     if (right) { siphonPointerDown(x, y, id, true); return; }
     if (ledgerOpen) { ledgerPointerDown(x, y); return; }
@@ -7937,6 +7962,7 @@
 
   function processPointerMove(x, y, id) {
     if (cargoManifestOpen) return;
+    if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
     if (p3Jet.armed && (id === 'mouse' || id === p3Jet.pointer)) {
       p3Jet.x=x;p3Jet.y=y;
       if(id===p3Jet.pointer)return;
@@ -7974,6 +8000,12 @@
     }
   }
   function processPointerUp(id) {
+    if (lunarActive) {
+      if (id===dpadTouchId) {
+        dpadTouchId=null; dpad.left=dpad.right=dpad.up=dpad.down=false;
+      }
+      return;
+    }
     if (id === p3Jet.pointer) p3Jet.pointer=null;
     surfaceSlimeGrabEnd(id, false);
     siphonPointerUp(id);
@@ -8797,7 +8829,7 @@
       if (now[3] && !prev[3]) document.getElementById('gm-sluice-action').click();
       return;
     }
-    if (now[10] && !prev[10] && sluiceStationCanOpen()) { sluiceStationToggle(); return; }
+    if (!lunarActive && now[10] && !prev[10] && sluiceStationCanOpen()) { sluiceStationToggle(); return; }
 
     // ----- Directions: left stick (radial deadzone + hysteresis) OR dpad -----
     var mag = Math.sqrt(lx * lx + ly * ly);
@@ -8816,6 +8848,12 @@
     // ----- Jetpack: A (0) or RT (7, analog) -> space -----
     gpHoldSet(' ', now[0] || rt > GAMEPAD_TRIGGER_ON);
 
+    if (lunarActive) {
+      if (now[9] && !prev[9]) gpTogglePause();
+      else if (now[1] && !prev[1]) lunarRequestReturn();
+      else if (now[6] && !prev[6]) toggleZoom();
+      return;
+    }
     // ----- Pulse buttons (consume-and-clear keys in the 350 loop) -----
     gpPulse('Escape', now[1] && !prev[1], !now[1] && prev[1]);   // B: close shop/menus
     gpPulse('e',      now[3] && !prev[3], !now[3] && prev[3]);   // Y: shop/dock
@@ -23875,6 +23913,382 @@
       ctx.restore();
     }
   }
+  // Far side of Hollow Creek. Only an intentional climb enters this scene.
+  // The valley stays resident. Its grid, minerals, visitors and rig are never
+  // used as lunar storage. One packed bit per cut is enough to reconstruct it.
+  var LUNAR_START = 48, LUNAR_CROSSING = 128;
+  var LUNAR_COLS = 192, LUNAR_FLOOR = 64, LUNAR_PAD = 96, LUNAR_SURFACE = 10;
+  var LUNAR_COLORS = ['', '#d4d7e4', '#959bb6', '#7ee7ff', '#ffd377', '#cc9cff'];
+  var LUNAR_ORES = ['', 'Moon dust', 'Basalt', 'Blue ice', 'Sunstone', 'Star glass'];
+  var LUNAR_SFX = ['', 'dirt', 'basalt', 'ice', 'gold', 'crystal'];
+  var LUNAR_PODS = [
+    { c:96, r:18, name:'Mica', kind:3 },
+    { c:55, r:36, name:'Flint', kind:4 },
+    { c:161, r:52, name:'Opal', kind:5 }
+  ];
+  var lunar = null, lunarActive = false;
+  function lunarReset() {
+    lunar = null;
+    lunarActive = false;
+  }
+  function lunarCol(c) { return (c % LUNAR_COLS + LUNAR_COLS) % LUNAR_COLS; }
+  function lunarDelta(a,b) { return lunarCol(a-b+LUNAR_COLS/2)-LUNAR_COLS/2; }
+  function lunarAt(c,r) {
+    return r < 0 ? 0 : r >= LUNAR_FLOOR ? 6 : lunar.rock[r*LUNAR_COLS+lunarCol(c)];
+  }
+  function lunarPodAt(c,r) {
+    for (var i=0;i<LUNAR_PODS.length;i++) {
+      var p=LUNAR_PODS[i];
+      if (p.c===lunarCol(c) && p.r===r) return p;
+    }
+    return null;
+  }
+  function lunarMake() {
+    var size=LUNAR_COLS*LUNAR_FLOOR;
+    var m={rock:new Uint8Array(size), cuts:new Uint8Array(size/8), top:[],
+      samples:[0,0,0,0,0,0], crew:[], t:0, dust:[], pickups:[], trips:0, total:0};
+    // A round trip crosses the same meridian. Cuts on either side connect.
+    var craters=[[0,16,6],[26,8,3],[55,17,6],[78,6,2],[115,9,5],[138,8,3],[161,14,5]];
+    var c,r,i,d,k;
+    for (c=0;c<LUNAR_COLS;c++) {
+      var a=c*2*Math.PI/LUNAR_COLS;
+      var h=LUNAR_SURFACE+Math.sin(7*a)*1.1+Math.sin(18*a)*.55;
+      for (i=0;i<craters.length;i++) {
+        var bowl=craters[i];
+        var u=Math.abs(lunarDelta(c,bowl[0]))/bowl[1];
+        h+=bowl[2]*Math.max(0,1-u*u)-2.3*Math.max(0,1-Math.abs(u-1)*4);
+      }
+      var top=m.top[c]=Math.abs(c-LUNAR_PAD)<=6 ? LUNAR_SURFACE : Math.round(h);
+      for (r=top;r<LUNAR_FLOOR;r++) {
+        d=r-top;
+        k=d<5.8+1.4*Math.sin(c*.25)+tileHash01(r,c,228) ? 1 : 2;
+        // Broken shelves and winding lava tubes, preserved between visits.
+        if (d>8 && r<61 && (Math.abs(r-29-3*Math.sin(5*a)-1.2*Math.sin(11*a))<1.7+1.4*Math.cos(7*a) ||
+            Math.abs(r-46-4*Math.sin(4*a)-1.7*Math.cos(9*a))<1.9+1.6*Math.cos(12*a))) k=0;
+        m.rock[r*LUNAR_COLS+c]=k;
+      }
+    }
+    // Mineral veins, weighted by depth. Leave air alone and break up runs.
+    for (i=0;i<240;i++) {
+      c=Math.floor(tileHash01(i,14,5)*LUNAR_COLS);
+      r=m.top[c]+1+Math.floor(tileHash01(i,5,15)*(LUNAR_FLOOR-m.top[c]-1));
+      k=r<25 ? 3 : r<44 ? 4 : 5;
+      var len=2+Math.floor(5*tileHash01(i,7,4));
+      for (var j=0;j<len && r<LUNAR_FLOOR;j++) {
+        var idx=r*LUNAR_COLS+c;
+        if (m.rock[idx] && r>m.top[c]) m.rock[idx]=k;
+        if (tileHash01(i,j,88)>.5) r++;
+        else c=lunarCol(c+1);
+      }
+    }
+    // Each emergency capsule is sealed into the floor of its own geode.
+    // A drill straight down from its aerial always reaches it.
+    for (i=0;i<LUNAR_PODS.length;i++) {
+      var pod=LUNAR_PODS[i];
+      for (var dx=-5;dx<=5;dx++) for (var dy=-4;dy<=4;dy++) {
+        var dist=dx*dx/20+(dy+1)*(dy+1)/8;
+        if (dist<1.48) m.rock[(pod.r+dy)*LUNAR_COLS+pod.c+dx]=
+          dist<.92 ? 0 : tileHash01(dx,dy,i)>.44 ? pod.kind : 2;
+      }
+      m.rock[pod.r*LUNAR_COLS+pod.c]=pod.kind;
+    }
+    // Protect just the landing craft's feet, never the player's first cut.
+    for (c=91;c<=93;c++) m.rock[LUNAR_SURFACE*LUNAR_COLS+c]=6;
+    m.rock[(LUNAR_SURFACE+2)*LUNAR_COLS+LUNAR_PAD]=3;
+    return m;
+  }
+  function lunarRemove(m,idx) {
+    var k=m.rock[idx];
+    if (!k || k===6) return;
+    m.cuts[idx>>3]|=1<<(idx&7);
+    m.rock[idx]=0;
+    m.samples[k]++;
+    m.total++;
+    var pod=lunarPodAt(idx%LUNAR_COLS,Math.floor(idx/LUNAR_COLS));
+    if (pod) m.crew.push(pod);
+    return pod;
+  }
+  function lunarSave() {
+    if (!lunar) return undefined;
+    var s='',m=lunar;
+    for (var i=0;i<m.cuts.length;i++) s+=String.fromCharCode(m.cuts[i]);
+    var pos=lunarActive && !m.depart ? [m.rig.x,m.rig.y,m.rig.dir] : null;
+    return {v:1,cuts:btoa(s),trips:m.trips,pos:pos};
+  }
+  function lunarRestore(data) {
+    lunarReset();
+    if (!data || data.v!==1 || typeof data.cuts!=='string' ||
+        data.cuts.length!==LUNAR_COLS*LUNAR_FLOOR/6) return;
+    // A damaged optional record must never invalidate the player's mine.
+    var s;
+    try { s=atob(data.cuts); } catch (e) { return; }
+    if (s.length!==LUNAR_COLS*LUNAR_FLOOR/8) return;
+    var m=lunar=lunarMake();
+    for (var i=0;i<s.length;i++) {
+      var bits=s.charCodeAt(i);
+      for (var j=0;bits;bits>>=1,j++) if (bits&1) lunarRemove(m,i*8+j);
+    }
+    m.trips=Number.isSafeInteger(data.trips) && data.trips>0 ? data.trips : 1;
+    if (Array.isArray(data.pos)) lunarBegin(data.pos);
+  }
+  function lunarPrism() {
+    return lunar.samples[3]>=5 && lunar.samples[4]>=5 && lunar.samples[5]>=5;
+  }
+  function lunarLog() {
+    if (!lunar) return '';
+    var m=lunar;
+    var names=m.crew.map(function (p) { return p.name; });
+    return '<h4>Moon  /  '+m.trips+(m.trips===1?' landing':' landings')+'</h4>'+
+      '<p>'+m.total+' cuts. Blue ice '+m.samples[3]+'   ·   Sunstone '+m.samples[4]+
+      '   ·   Star glass '+m.samples[5]+'.</p><p>'+
+      (names.length?'Home from the Moon   ·   '+names.join('   ·   ')+'. ':'')+
+      (names.length<3?'The little transmitters are still calling. Fly to 128 m and follow the pulsing lines underground.':
+       'All three pilots made it back. Look for them outside the red shop.')+'</p>'+
+      (lunarPrism()?'<p>The lander is casting ribbons of light over the Moon.</p>':
+        '<p>A note on the lander reads “Five of each to light the sky.”</p>');
+  }
+
+  function lunarLift() {
+    return keys.ArrowUp || keys.w || keys.W || keys[' '] || keys.Space || keys.Spacebar || dpad.up;
+  }
+  function lunarAltitude() { return (SKY_ROWS*TILE-player.y-PLAYER_H)/TILE; }
+  function lunarBegin(pos) {
+    if (!lunar) lunar=lunarMake();
+    var m=lunar;
+    cargoManifestClearInput();
+    surfaceSlimeGrabEnd(undefined,true);
+    siphon.equipped=false; siphonStop(); p3Jet.pointer=null; p3Jet.armed=false;
+    devWaterStop(); p4Fan.power=0;
+    // Park on the intact foundation, clear of the pump's auto-sell strip.
+    // Even a build without Moon support can load the valley here safely.
+    player.x=player.renderX=(DECK_CENTER_COL+3.5)*TILE-PLAYER_W/2;
+    player.y=player.renderY=DECK_ROW*TILE-PLAYER_H;
+    player.vx=player.vy=player.jetForce=player.thrustSpool=0;
+    player.drillGlideT=player.drillCooldownT=0;
+    player.drillGlideDir=player.drillGlideLockX=player.drillGlideLockY=null;
+    player.onGround=true; player._thrustWas=false;
+    resetFlightBank(); resetLandingFeedback(); drilling=null; cam.snap=true;
+    var x=(LUNAR_PAD+.5)*TILE-PLAYER_W/2, y=LUNAR_SURFACE*TILE-PLAYER_H-96;
+    // On a return visit, avoid dropping into yesterday's open shaft.
+    if (!lunarAt(LUNAR_PAD,LUNAR_SURFACE)) {
+      var pad=LUNAR_PAD-2;
+      while (!lunarAt(pad,LUNAR_SURFACE) && pad>93) pad--;
+      x=(pad+.5)*TILE-PLAYER_W/2;
+    }
+    if (pos && Number.isFinite(pos[0]) && Number.isFinite(pos[1]) &&
+        Math.abs(pos[0])<1e8 && pos[1]>-1200 && pos[1]<=LUNAR_FLOOR*TILE-PLAYER_H &&
+        !lunarSolid(pos[0],pos[1])) { x=pos[0]; y=pos[1]; }
+    m.rig={x:x,y:y,renderX:x,renderY:y,waterFrac:0,dir:pos && pos[2]===-1?-1:1,
+      vx:0,vy:pos?0:56,thrustSpool:0,bodyTiltRender:0,onGround:false,fuel:1,fx:{landN:0}};
+    m.camX=x+PLAYER_W/2; m.camY=y+PLAYER_H; m.dig=null;
+    m.intro=pos?0:.78; m.depart=0; m.t=0; m.sinceSave=0; m.dirty=false;
+    m.dust=[]; m.pickups=[]; m.hidden=false; m.thrustLock=!pos;
+    m.friends=[]; m.cheer=0; m.sounding=false; m.notice=''; m.noticeTime=0;
+    if (!pos) m.trips++;
+    lunarActive=true;
+    if (p3UI) p3UI.hidden=true;
+    if (!pos) { sfxPlay('ui-confirm'); saveNow('moon landing'); }
+  }
+  function lunarRequestReturn() {
+    if (!lunarActive || lunar.depart || gamePaused || mobileLandscapeBlocked) return;
+    cargoManifestClearInput();
+    lunar.depart=.001; lunar.dig=null;
+    sfxPlay('ui-confirm');
+  }
+  function lunarHome() {
+    lunarActive=false;
+    canvas.style.cursor='';
+    cargoManifestClearInput();
+    cam.snap=true; p3LastHud=0;
+    player.lastMoveU=player.lastMoveD=player.lastMoveR=player.lastMoveL=false;
+    saveNow('back from the moon');
+    for (var i=0;i<18;i++) p3Burst(player.x+11,player.y+12,LUNAR_COLORS[3+i%3]);
+    showMsg(lunar.crew.length ? 'Back at Hollow Creek. Check the journal for your lunar crew.' :
+      'Back at Hollow Creek. Lunar samples recorded in your journal.');
+  }
+  // The unpowered acceleration here is one sixth of the stock rig's.
+  // Directional cutting, including the roof, is available to every visitor.
+  function lunarSolid(x,y) {
+    var l=Math.floor((x+.001)/TILE), r=Math.floor((x+PLAYER_W-.001)/TILE);
+    var a=Math.floor((y+.001)/TILE), b=Math.floor((y+PLAYER_H-.001)/TILE);
+    return lunarAt(l,a)||lunarAt(r,a)||lunarAt(l,b)||lunarAt(r,b);
+  }
+  function lunarChips(x,y,color,n,speed) {
+    var m=lunar;
+    for (var i=0;i<n && m.dust.length<170;i++) {
+      var angle=(i+Math.random())/n*Math.PI, v=speed*(.3+.7*Math.random());
+      m.dust.push({x:x,y:y,vx:v*Math.cos(angle),vy:-v*Math.sin(angle),life:.35+Math.random()*.65,
+        size:1+Math.random()*2, color:i%4===0?'#fdf3d1':color});
+    }
+  }
+  function lunarNotice(s) { lunar.notice=s; lunar.noticeTime=4.8; }
+  function lunarFracture(d) {
+    var m=lunar,x=(d.c+.5)*TILE,y=(d.r+.5)*TILE;
+    var pod=lunarRemove(m,d.r*LUNAR_COLS+lunarCol(d.c));
+    lunarChips(x,y,LUNAR_COLORS[d.k],d.k>=3?25:13,70);
+    if (d.k>=3 && m.samples[d.k]===5 && !pod) {
+      lunarNotice(lunarPrism()?'The sky projector is on. Fly up to see it!':LUNAR_ORES[d.k]+' lens lit. Five of each to light the sky.');
+      sfxPlay('ui-confirm');
+    }
+    if (pod) {
+      m.cheer=m.crew.length===3 ? 8 : 2;
+      m.sinceSave=12;
+      lunarNotice(m.crew.length===3 ? pod.name+' is free. All three pilots are coming home!' :
+        pod.name+' is free!  '+m.crew.length+' of 3 pilots aboard.');
+      sfxPlay('ui-confirm');
+    } else if (d.k>=3) {
+      m.pickups.push({x:x,y:y,t:0,k:d.k});
+      sfxPlay('ore-pickup',{gain:.5,pitch:.9+.08*(d.k-3)});
+    }
+    m.dirty=true;
+    m.dig=null;
+    var ds=drillSfx();
+    if (ds) ds.breakHit(LUNAR_SFX[d.k]);
+  }
+  // Use the face actually blocking motion, including the narrower contact
+  // when a tread straddles a shaft. Never take a diagonal or a remote cell.
+  function lunarBite(p,sx,sy,dt) {
+    var m=lunar;
+    var c=Math.floor((p.x+(sx>0 ? PLAYER_W+.1 : sx<0 ? -.1 : PLAYER_W/2))/TILE);
+    var r=Math.floor((p.y+(sy>0 ? PLAYER_H+.1 : sy<0 ? -.1 : PLAYER_H/2))/TILE);
+    if (!lunarAt(c,r)) {
+      if (sy) c=Math.floor((p.x+.01)/TILE)===c ? Math.floor((p.x+PLAYER_W-.01)/TILE) : Math.floor((p.x+.01)/TILE);
+      else r=Math.floor((p.y+.01)/TILE)===r ? Math.floor((p.y+PLAYER_H-.01)/TILE) : Math.floor((p.y+.01)/TILE);
+    }
+    var k=lunarAt(c,r);
+    if (!k || k===6) {
+      if (k===6 && m.noticeTime<=0) {
+        lunarNotice(r>=LUNAR_FLOOR?'Solid iron. Try cutting sideways.':'Lander footing. Dig beside the legs.');
+        var ds=drillSfx(); if (ds) ds.bounce();
+      }
+      m.dig=null;
+      return;
+    }
+    var dir=sy>0?'d':sy<0?'u':sx>0?'r':'l';
+    var d=m.dig;
+    if (!d || d.c!==c || d.r!==r || d.dirVec!==dir) {
+      d=m.dig={c:c,r:r,k:k,dirVec:dir,progress:0};
+    }
+    // Centre the treads in a new shaft without crossing a solid corner.
+    var ax=sy?(c+.5)*TILE-PLAYER_W/2:p.x;
+    var ay=sx?(r+1)*TILE-PLAYER_H:p.y;
+    if (!lunarSolid(ax,ay)) {
+      var f=Math.min(1,dt*20);
+      p.x+=(ax-p.x)*f; p.y+=(ay-p.y)*f;
+    }
+    p.vx=p.vy=0;
+    var seconds=k===1? 0.23:k===2? 0.37:.44;
+    d.seconds=seconds/(1+.105*(upgrades.drillLevel-1));
+    d.progress+=dt/d.seconds;
+    if (Math.random()<dt*24) lunarChips(p.x+11+sx*12,p.y+13+sy*13,LUNAR_COLORS[k],1,43);
+    if (d.progress>=1) {
+      lunarFracture(d);
+      p.vy=sy*93; p.vx=sx*101;
+    }
+  }
+  function lunarDrive(dt) {
+    var m=lunar,p=m.rig;
+    var left=keys.ArrowLeft||keys.a||keys.A||dpad.left;
+    var right=keys.ArrowRight||keys.d||keys.D||dpad.right;
+    var down=keys.ArrowDown||keys.s||keys.S||dpad.down;
+    var steer=(right?1:0)-(left?1:0);
+    if (!lunarLift()) m.thrustLock=false;
+    var up=lunarLift() && !m.thrustLock;
+    if (m.intro>0) { up=down=false; steer=0; }
+    if (steer) p.dir=steer;
+    var prev=p.onGround;
+    var vx=steer*(prev?165:202);
+    var dv=(steer?(prev?900:580):(prev?1180:170))*dt;
+    p.vx+=Math.max(-dv,Math.min(dv,vx-p.vx));
+    if (down && !up) p.vx=0;
+    if (up && !p.lifting && p.vy>=0) p.vy=Math.min(-49,p.vy-65);
+    p.lifting=up;
+    p.vy=Math.max(-228,Math.min(265,p.vy+dt*(760/6-(up?555:0)+(down?360:0))));
+    var hitX=0,hitY=0;
+    var nx=p.x+p.vx*dt,ny=p.y+p.vy*dt;
+    if (p.vx && lunarSolid(nx,p.y)) {
+      hitX=p.vx>0?1:-1;
+      nx=hitX>0?Math.floor((nx+PLAYER_W)/TILE)*TILE-PLAYER_W:Math.ceil(nx/TILE)*TILE;
+      p.vx=0;
+    }
+    p.x=nx;
+    if (p.vy && lunarSolid(p.x,ny)) {
+      hitY=p.vy>0?1:-1;
+      ny=hitY>0?Math.floor((ny+PLAYER_H)/TILE)*TILE-PLAYER_H:Math.ceil(ny/TILE)*TILE;
+      if (hitY>0 && !prev && p.vy>78) {
+        p.fx.landN++; p.fx.landVy=p.vy;
+        lunarChips(p.x+11,ny+PLAYER_H-2,'#c9d1df',15,Math.min(91,p.vy*.44));
+        sfxPlay('land-soft',{gain:.42});
+      }
+      p.vy=0;
+    }
+    p.y=ny;
+    p.onGround=hitY===1;
+    if (down && p.onGround) lunarBite(p,0,1,dt);
+    else if (up && hitY<0 && !steer) lunarBite(p,0,-1,dt);
+    else if (hitX && steer===hitX && !up) lunarBite(p,steer,0,dt);
+    else m.dig=null;
+    p.thrusting=!!(up && !m.dig);
+    p.thrustSpool+=((p.thrusting?1:0)-p.thrustSpool)*(1-Math.exp(-dt*18));
+    p.bodyTiltRender+=((p.onGround||m.dig?0:p.vx*.0014)-p.bodyTiltRender)*(1-Math.exp(-dt*9));
+    if (p.onGround && Math.abs(p.vx)>50 && Math.random()<dt*17)
+      lunarChips(p.x+11-p.dir*9,p.y+PLAYER_H-1,'#aebdd5',2,32);
+    p.renderX=p.x; p.renderY=p.y;
+    // A sustained escape burn is the scenic way back. Short hops are safe.
+    if (p.y+PLAYER_H<(LUNAR_SURFACE-24)*TILE && up) lunarRequestReturn();
+  }
+  function lunarAudio(dt) {
+    var m=lunar, p=m.rig, ds=drillSfx();
+    if (!window.SluiceAudio) return;
+    if (SluiceAudio.sfx && SluiceAudio.sfx.ambience && SluiceAudio.sfx.ambience.zone())
+      SluiceAudio.sfx.ambience.setZone(null);
+    if (SluiceAudio.flight) SluiceAudio.flight({spool:m.depart?0:p.thrustSpool,fx:p.fx,dt:dt});
+    if (ds && m.dig) {
+      ds.start(LUNAR_SFX[m.dig.k]); ds.setProgress(m.dig.progress); m.sounding=true;
+    } else if (ds && m.sounding) { ds.stop(); m.sounding=false; }
+    if (!m.depart && p.onGround && Math.abs(p.vx)>30) sfxLoop('rig-drive',{gain:.32,pitch:.8});
+  }
+  function lunarTick(dt) {
+    var m=lunar,p=m.rig;
+    m.t+=dt; m.sinceSave+=dt; m.noticeTime-=dt; m.cheer=Math.max(0,m.cheer-dt);
+    m.intro=Math.max(0,m.intro-dt);
+    if (m.depart) {
+      m.depart+=dt;
+      if (m.depart>1.65) { lunarHome(); return; }
+    } else {
+      var steps=Math.ceil(dt*100);
+      for (var j=0;j<steps && !m.depart;j++) lunarDrive(dt/steps);
+    }
+    var f=1-Math.exp(-dt*10);
+    m.camX+=(p.x+11+p.vx*.12-m.camX)*f;
+    m.camY+=(p.y+PLAYER_H-m.camY)*f;
+    for (var i=m.dust.length-1;i>=0;i--) {
+      var b=m.dust[i];
+      b.life-=dt; b.vy+=127*dt; b.x+=b.vx*dt; b.y+=b.vy*dt;
+      if (b.life<=0 || (b.vy>0 && lunarAt(Math.floor(b.x/TILE),Math.floor(b.y/TILE)))) m.dust.splice(i,1);
+    }
+    for (i=m.pickups.length-1;i>=0;i--) {
+      m.pickups[i].t+=dt;
+      if (m.pickups[i].t>1.25) m.pickups.splice(i,1);
+    }
+    for (i=0;i<m.crew.length;i++) {
+      var friend=m.friends[i];
+      if (!friend) friend=m.friends[i]={x:p.x+11,y:p.y};
+      // Queue vertically in a shaft and trail horizontally in a gallery.
+      var a=m.t*2.3+i*2.1, k=1-Math.exp(-dt*11);
+      var tx=p.x+11-p.dir*(20+14*i)+Math.cos(a)*3, ty=p.y+5+Math.sin(a)*4;
+      if (lunarAt(Math.floor(tx/TILE),Math.floor(ty/TILE))) {
+        tx=p.x+11+Math.cos(a)*7; ty=p.y-6-13*i+Math.sin(a)*3;
+        if (lunarAt(Math.floor(tx/TILE),Math.floor(ty/TILE))) ty=p.y+3;
+      }
+      friend.x+=(tx-friend.x)*k;
+      friend.y+=(ty-friend.y)*k;
+    }
+    if (m.dirty && m.sinceSave>12) {
+      m.dirty=!saveNow('lunar cut'); m.sinceSave=0;
+    }
+    try { lunarAudio(dt); } catch (e) { /* Audio can be unavailable during a device switch. */ }
+  }
   // ====== COMBAT ======
   // First combat slice (EXPANSION_PLAN P3 + a slice of P4): enemy ground
   // turrets that sit in the No Man's Zones, plus a DEFAULT auto-turret mounted
@@ -37868,6 +38282,12 @@
       // Atmosphere belongs behind the landscape. The old post-world limb
       // painted a straight stripe across the irregular bank during ascent.
       drawHorizonLimb();
+      if (lunarAltitude()>LUNAR_START) {
+        ctx.save();
+        ctx.setTransform(dpr,0,0,dpr,0,0);
+        drawLunarApproach(viewW,viewH,Math.min(1,(lunarAltitude()-LUNAR_START)/(LUNAR_CROSSING-LUNAR_START)),performance.now()/1000);
+        ctx.restore();
+      }
       perfMark('render.skyComposite', _rTs);
       ctx.setTransform(ws, 0, 0, ws, -(cam.x - _shk.x) * ws, -(cam.y - _shk.y) * ws);
 
@@ -38292,6 +38712,7 @@
 
     // ---- Player ----
     var _rPl = performance.now();
+    if (lunar && lunar.crew.length && !deathSceneCapture) drawLunarHomeCrew();
     if (cut) drawDrillFace(cut);
     if (!deathSceneCapture) drawPlayer();
     if (cut) drawToothContact(cut);
@@ -40688,6 +41109,1362 @@
 
     if (clipNeeded) ctx.restore();
   }
+  // The sky beyond the weather. These small art plates are baked only on
+  // ascent. No dependency on the clock, weather, terrain RNG or save state.
+  var lunarStars, lunarEarth, lunarDisc, lunarRange, lunarMare;
+  var LUNAR_BG = {
+    highlands: ['#303549', '#41485c', '#5d6477', '#797f91', '#9497a0'],
+    basin: ['#1f2232', '#2d3142', '#404559', '#54576b', '#686b7a']
+  };
+
+  function lunarPlate(w, h) {
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    return c;
+  }
+
+  function lunarEase(v) {
+    v = Math.max(0, Math.min(1, v));
+    return v * v * (3 - 2 * v);
+  }
+
+  // A narrow river of stars with a split dust lane. Bake the faint stars
+  // into the sky. Only the handful of bright ones need to breathe.
+  function lunarStarPlate() {
+    var w = 576, h = 288, plate = lunarPlate(w, h), g = plate.getContext('2d');
+    var img = g.createImageData(w, h), data = img.data;
+    for (var y = 0; y < h; y += 2) {
+      for (var x = 0; x < w; x += 2) {
+        var grain = planetNoise(x / 23, y / 16) + planetNoise(x / 7, y / 5) * 0.45;
+        var d = Math.abs(y + x * 0.39 - 179 + grain * 14);
+        var glow = Math.max(0, 1 - d / 74) * Math.min(1, 0.45 + d / 9) * grain;
+        for (var i = 0; i < 4; i++) {
+          var xx = x + (i & 1), yy = y + (i >> 1);
+          var n = tileHash01(xx, yy, 351), dust = n > 0.995 ? 33 : n * 2;
+          if (n > 0.951 && glow > 0.3) dust += glow * (n - 0.951) * 800;
+          var k = (yy * w + xx) * 4;
+          data[k] = 9 + glow * 10 + dust;
+          data[k + 1] = 12 + glow * 11 + dust;
+          data[k + 2] = 23 + glow * 22 + dust * 1.25;
+          data[k + 3] = 255;
+        }
+      }
+    }
+    g.putImageData(img, 0, 0);
+    var colours = [SKY.starDim, SKY.starDim, SKY.starMid, SKY.starBlue, SKY.starWarm];
+    for (var s = 0; s < 230; s++) {
+      g.fillStyle = colours[Math.floor(tileHash01(s, 1, 37) * 4.25)];
+      g.fillRect(Math.floor(tileHash01(s, 2, 37) * w), Math.floor(tileHash01(s, 3, 37) * h), 1, 1);
+    }
+    return plate;
+  }
+
+  function drawLunarStars(w, h, t, lift) {
+    if (!lunarStars) lunarStars = lunarStarPlate();
+    ctx.drawImage(lunarStars, 0, 0, w, h);
+    var a = ctx.globalAlpha, size = Math.max(1, Math.round(h / 350));
+    for (var s = 0; s < 38; s++) {
+      var x = Math.floor(tileHash01(s, 27, 946) * w);
+      var y = Math.floor((tileHash01(s, 36, 986) * h + lift * h * (1 + s % 3)) % h);
+      var pulse = 0.5 + 0.5 * Math.sin(t * (2 + s % 5) + s * 13.8);
+      ctx.globalAlpha = a * (0.42 + pulse * 0.52);
+      ctx.fillStyle = s % 7 ? SKY.starBright : SKY.starHot;
+      ctx.fillRect(x, y, size, size);
+      if (s % 7 === 0) {
+        ctx.globalAlpha = a * (0.14 + pulse * 0.15);
+        ctx.fillRect(x - size * 2, y, size * 5, size);
+        ctx.fillRect(x, y - size * 2, size, size * 5);
+      }
+    }
+    // A short trail in a different patch of the sky on each pass.
+    var seq = Math.floor(t / 11), f = (t % 11 - 3) * 1.5;
+    if (f > 0 && f < 1) {
+      var headX = w * (0.28 + tileHash01(seq, 0, 850) * 0.63 - f * 0.19);
+      var headY = h * (0.035 + tileHash01(seq, 1, 850) * 0.14 + f * 0.15);
+      ctx.fillStyle = SKY.starBright;
+      for (var j = 0; j < 24; j++) {
+        ctx.globalAlpha = a * Math.sin(f * Math.PI) * (1 - j / 24);
+        ctx.fillRect(Math.round(headX + j * size * 2), Math.round(headY - j * size), size * 2, size);
+      }
+    }
+    ctx.globalAlpha = a;
+  }
+
+  // Shade the globes a strip at a time while they are still out of sight.
+  // Resuming a save or skipping ahead can finish a plate immediately.
+  var lunarEarthWork, lunarDiscWork;
+  function lunarGlobe(w) {
+    var g = lunarPlate(w, w).getContext('2d');
+    return {g: g, img: g.createImageData(w, w), row: 0};
+  }
+
+  // Viewed from a distance the same little world has polar ice, curling
+  // fronts and a scattering of lit settlements just across the terminator.
+  function buildLunarEarth(finish) {
+    var w = 208;
+    if (!lunarEarthWork) lunarEarthWork = lunarGlobe(w);
+    var work = lunarEarthWork, d = work.img.data;
+    var end = finish ? w : Math.min(work.row + 26, w);
+    for (var y = work.row; y < end; y++) {
+      for (var x = 0; x < w; x++) {
+        var k = (y * w + x) * 4, nx = (x + 0.5 - w / 2) / 80, ny = (y + 0.5 - w / 2) / 80;
+        var rr = nx * nx + ny * ny, nz = Math.sqrt(Math.max(0, 1 - rr));
+        var sun = -0.71 * nx - 0.53 * ny + 0.46 * nz, light = lunarEase(0.32 + sun * 2.3);
+        if (rr > 1) {
+          var air = Math.exp((1 - rr) * 19) * 0.65 + Math.exp((1 - rr) * 6) * 0.35;
+          d[k] = 74; d[k + 1] = 164; d[k + 2] = 240;
+          d[k + 3] = air * (56 + 170 * light) * lunarEase((1.65 - rr) * 6);
+          continue;
+        }
+        // Project a tilted map onto the sphere. Domain warping roughens
+        // coastlines without filling the open water with single pixels.
+        var u = Math.atan2(nx * 0.94 + ny * 0.34, nz) * 2.2 + 7;
+        var v = Math.asin(ny * 0.94 - nx * 0.34) * 2.2;
+        var warp = planetNoise(u * 2.1, v * 2.1) - 0.5;
+        var land = planetNoise(u + warp * 0.6, v + warp * 0.4) * 0.76 +
+          planetNoise(u * 3.7, v * 3.7) * 0.17 + planetNoise(u * 9, v * 9) * 0.07;
+        var green = land > 0.53, coast = land > 0.505 && !green;
+        var sand = green && (warp > 0.18 || land > 0.71);
+        var r = sand ? 171 : green ? 93 : coast ? 47 : 28;
+        var gr = sand ? 154 : green ? 139 : coast ? 156 : 97;
+        var b = sand ? 104 : green ? 112 : coast ? 182 : 174;
+        // A spiral wind field breaks up the long horizontal weather bands.
+        var cx = nx + 0.32, cy = ny - 0.19, radial = cx * cx + cy * cy;
+        var spin = 3.5 / (1 + radial * 20), sn = Math.sin(spin), cs = Math.cos(spin);
+        var sx = cx * cs - cy * sn, sy = cy * cs + cx * sn;
+        var swirl = planetNoise(sx * 3, sy * 3);
+        var cloud = planetNoise(sx * 6, sy * 19 + swirl * 4) * 0.72 +
+          planetNoise(sx * 22, sy * 37) * 0.28;
+        var frost = Math.abs(v) + warp > 2.45;
+        var veil = frost ? 0.93 : cloud > 0.64 ? 0.92 : cloud > 0.56 ? 0.63 : cloud > 0.49 ? 0.26 : 0;
+        var haze = Math.pow(1 - nz, 3), day = light * (0.64 + 0.36 * Math.max(0, sun));
+        var town = green && light < 0.35 && tileHash01(x, y, 62) > 0.956 && veil < 0.3;
+        d[k] = 12 + ((r * (1 - veil) + 201 * veil) * day) + haze * (18 + light * 63) + (town ? 157 : 0);
+        d[k + 1] = 25 + ((gr * (1 - veil) + 201 * veil) * day) + haze * (46 + light * 67) + (town ? 94 : 0);
+        d[k + 2] = 51 + ((b * (1 - veil) + 181 * veil) * day) + haze * (90 + light * 29) + (town ? 27 : 0);
+        d[k + 3] = 255;
+      }
+    }
+    work.row = end;
+    if (end < w) return null;
+    work.g.putImageData(work.img, 0, 0);
+    lunarEarthWork = null;
+    return work.g.canvas;
+  }
+
+  // A relief map for the Moon on approach. Each impact has a bowl and
+  // raised rim, then the entire field is shaded once by the same low sun.
+  function lunarCraterMap(w) {
+    var relief = new Float32Array(w * w), i, x, y;
+    for (i = 0; i < 510; i++) {
+      var cx = tileHash01(i, 1, 138) * w, cy = tileHash01(i, 2, 138) * w;
+      var radius = 0.9 + 12 * Math.pow(tileHash01(i, 3, 138), 12);
+      var sq = 1.0 - (cx / w - 0.5) * (cx / w - 0.5) * 2.3;
+      for (y = Math.max(0, Math.floor(cy - radius)); y < Math.min(w, cy + radius); y++) {
+        for (x = Math.max(0, Math.floor(cx - radius)); x < Math.min(w, cx + radius); x++) {
+          var dx = (x - cx) / sq, dy = y - cy, q = Math.sqrt(dx * dx + dy * dy) / radius;
+          if (q < 1) relief[y * w + x] += radius * (q < 0.74 ? 0.29 * q * q - 0.115 : 0.17 * (1 - q));
+        }
+      }
+    }
+    return relief;
+  }
+
+  function buildLunarDisc(finish) {
+    var w = 256;
+    if (!lunarDiscWork) {
+      lunarDiscWork = lunarGlobe(w);
+      lunarDiscWork.relief = lunarCraterMap(w);
+      lunarDiscWork.row = 1;
+    }
+    var work = lunarDiscWork, data = work.img.data, relief = work.relief;
+    var end = finish ? w - 1 : Math.min(work.row + 32, w - 1);
+    for (var y = work.row; y < end; y++) {
+      for (var x = 1; x < w - 1; x++) {
+        var i = y * w + x;
+        var nx = (x - 127.5) / 126, ny = (y - 127.5) / 126;
+        var rr = nx * nx + ny * ny;
+        if (rr > 1) continue;
+        var nz = Math.sqrt(1 - rr);
+        var light = -nx * 0.72 - ny * 0.40 + nz * 0.57;
+        var height = (relief[i + 1] - relief[i - 1]) * 0.61 + (relief[i + w] - relief[i - w]) * 0.34;
+        var plains = planetNoise(nx * 3.7, ny * 3.7) * 0.8 + planetNoise(nx * 19, ny * 19) * 0.2;
+        var maria = lunarEase((plains - 0.49) * 13) * lunarEase(1.1 - ny);
+        var grain = (planetNoise(x * 0.32, y * 0.32) - 0.5) * 32 + (tileHash01(x, y, 551) - 0.5) * 14;
+        var rays = Math.atan2(ny - 0.46, nx + 0.32);
+        var streak = Math.pow(Math.max(0, Math.sin(rays * 17) * Math.sin(rays * 25)), 8) *
+          Math.max(0, 1 - Math.hypot(ny - 0.46, nx + 0.32) * 1.35);
+        var face = 176 - 73 * maria + grain + streak * 65;
+        var value = face * Math.sqrt(Math.min(1.42, Math.max(0, light + height))) * lunarEase(light * 4 + 0.5);
+        data[i * 4] = 22 + value;
+        data[i * 4 + 1] = 26 + value * 0.979;
+        data[i * 4 + 2] = 44 + value * 0.865;
+        data[i * 4 + 3] = 255;
+      }
+    }
+    work.row = end;
+    if (end < w - 1) return null;
+    work.g.putImageData(work.img, 0, 0);
+    lunarDiscWork = null;
+    return work.g.canvas;
+  }
+
+  // Two independently scrolling silhouettes. Across each range read the
+  // same ridges at increasing distance down the slope, giving long sunlit
+  // facets broken by smaller gullies. The periodic samples wrap at 1024.
+  function lunarFold(x, step, seed) {
+    var i = Math.floor(x / step), mask = 1024 / step - 1, f = x / step - i;
+    return tileHash01(i & mask, seed, 488) * (1 - f) + tileHash01((i + 1) & mask, seed, 488) * f;
+  }
+
+  function buildLunarRange(near) {
+    var w = 1024, h = near ? 290 : 92, c = lunarPlate(w, h), g = c.getContext('2d');
+    var ramp = near ? LUNAR_BG.basin : LUNAR_BG.highlands;
+    var seed = near ? 813 : 130, ridge = new Float32Array(w);
+    var x, y;
+    // Hold a lower saddle behind the landing site. Break up the primary
+    // peaks with short ridgelines and terraces on the sunward side.
+    for (x = 0; x < w; x++) {
+      var swell = lunarFold(x, 128, seed) * 0.6 + lunarFold(x, 64, seed + 1) * 0.4;
+      var saddle = Math.max(0, 1 - Math.abs(x - 540) / 150);
+      var teeth = lunarFold(x, 32, seed + 2) * 13 + lunarFold(x, 16, seed + 3) * 8 +
+        lunarFold(x, 4, seed + 4) * 4 + lunarFold(x, 2, seed + 5) * 2;
+      ridge[x] = Math.max(0, 62 - (near ? 26 : 47) * swell - teeth + saddle * (near ? 7 : 15));
+    }
+    // Each run of the same tone takes a single draw.
+    for (x = 0; x < w; x++) {
+      var bottom = near ? 57 : 77;
+      var start = Math.min(bottom - 1, Math.floor(ridge[x]));
+      var prev = -1, run = start;
+      for (y = start; y <= bottom; y++) {
+        var f = (y - start) / Math.max(1, bottom - start);
+        var shear = lunarFold(x + y, 64, seed + 6) - 0.42;
+        var u = (x - Math.round(f * (15 + shear * 36)) + w) & (w - 1);
+        var slope = (ridge[(u + 22) & 1023] - ridge[(u - 22) & 1023]) * 0.10 +
+          (ridge[(u + 4) & 1023] - ridge[(u - 4) & 1023]) * 0.18;
+        var sun = -slope + (lunarFold(x - y, 16, seed + 12) - 0.55) * 1.1 - f * 0.43;
+        var rill = lunarFold(u - (y >> 1), 8, seed + 16) - 0.5;
+        sun += rill * (near ? 0.66 : 0.42);
+        var index = sun > 1.45 ? 4 : sun > 0.38 ? 3 : sun > 0.05 ? 2 : sun > -1.0 ? 1 : 0;
+        if (y === start && slope < 0) index = 4;
+        if (prev !== index) {
+          if (prev >= 0) { g.fillStyle = ramp[prev]; g.fillRect(x, run, 1, y - run); }
+          run = y;
+          prev = index;
+        }
+      }
+      g.fillStyle = ramp[prev];
+      g.fillRect(x, run, 1, bottom - run + 1);
+      var base = near ? Math.floor(50 + lunarFold(x, 64, 25) * 6 + lunarFold(x, 16, 29) * 3) : bottom;
+      g.fillStyle = ramp[near ? 2 : 1]; g.fillRect(x, base, 1, h - base);
+    }
+    if (near) paintLunarBasin(g, ramp, w, h);
+    return c;
+  }
+
+  // Low, foreshortened impact bowls grow wider towards the observer.
+  // The crescent at the inside right is the only part in direct light.
+  function paintLunarBasin(g, ramp, w, h) {
+    for (var j = 0; j < 600; j++) {
+      var x = Math.floor(tileHash01(j, 8, 67) * w), y = 56 + Math.floor(tileHash01(j, 5, 89) * (h - 56));
+      var length = Math.floor((y - 32) * 0.25 * tileHash01(j, 7, 84));
+      g.fillStyle = ramp[tileHash01(j, 6, 94) > 0.5 ? 1 : 3];
+      g.fillRect(x, y, length, 1);
+      if (x + length >= w) g.fillRect(x - w, y, length, 1);
+    }
+    for (var row = 0; row < 9; row++) {
+      var space = 78 + row * 19, count = Math.floor(w / space);
+      for (var i = 0; i < count; i++) {
+        if (tileHash01(i, row, 62) > 0.78) continue;
+        var cy = Math.floor(59 + row * 6 + row * row * 2.2 + tileHash01(i, row, 389) * (6 + row * 0.54));
+        var cx = Math.floor((i + 0.15 + tileHash01(i, row, 985) * 0.67) * w / count);
+        var r = Math.floor((0.065 + Math.pow(tileHash01(i, row, 764), 2) * 0.26) * space);
+        for (var dx = -r; dx <= r; dx++) {
+          var col = (cx + dx + w) & (w - 1);
+          var half = Math.round(Math.sqrt(r * r - dx * dx) * 0.177);
+          var light = Math.max(0, Math.min(half, Math.round(half * (0.56 + 0.7 * dx / r))));
+          g.fillStyle = ramp[dx < 0 ? 0 : 1]; g.fillRect(col, cy - half, 1, half * 2 + 1);
+          g.fillStyle = ramp[3]; g.fillRect(col, cy + half - light, 1, light);
+          g.fillStyle = ramp[dx < 0 ? 4 : 1]; g.fillRect(col, cy - half - 1, 1, 1);
+          g.fillStyle = ramp[dx < 0 ? 3 : 1]; g.fillRect(col, cy + half, 1, 1);
+          if (dx > 0 && half > 3) { g.fillStyle = ramp[0]; g.fillRect(col, cy - half, 1, half - light + 1); }
+        }
+      }
+    }
+  }
+
+  function drawLunarBand(plate, w, h, offset, top, base) {
+    var scale = h / 320, width = Math.ceil(plate.width * scale), height = Math.ceil(plate.height * scale);
+    var x = Math.round((w - width) / 2 - offset * width / plate.width);
+    x = ((x % width) + width) % width - width;
+    var y = Math.round(top);
+    if (y >= h) return;
+    for (; x < w; x += width) ctx.drawImage(plate, x, y, width, height);
+    if (y + height < h) {
+      ctx.fillStyle = base;
+      ctx.fillRect(0, y + height, w, h - y - height);
+    }
+  }
+
+  function drawLunarSky(w, h, scrollX, altitude, t) {
+    // The rock wall covers the full frame below the deepest crater.
+    if (altitude < -h - 10 * TILE) return;
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    drawLunarStars(w, h, t, 0);
+    if (!lunarEarth) lunarEarth = buildLunarEarth(true);
+    // One circuit of the basin must join at the meridian, even when
+    // the camera position has been wrapped for a long-running save.
+    var longitude = scrollX / (LUNAR_COLS * TILE);
+    var drift = Math.sin(longitude * Math.PI * 2);
+    if (lunarPrism()) lunarProject(w,h,t,drift);
+    var diameter = Math.min(w * 0.43, h * 0.41);
+    var x = w * 0.705 - drift * 10;
+    var y = h * (0.238 + 0.33 * lunarEase(0.5 - 0.5 * Math.cos(longitude * Math.PI * 2))) + Math.max(-0.2 * h, Math.min(h * 0.12, altitude * 0.038));
+    ctx.drawImage(lunarEarth, Math.round(x - diameter / 2), Math.round(y - diameter / 2), diameter, diameter);
+    if (!lunarRange) lunarRange = buildLunarRange(false);
+    if (!lunarMare) lunarMare = buildLunarRange(true);
+    drawLunarBand(lunarRange, w, h, drift * 50, h * 0.306 + altitude * 0.15, LUNAR_BG.highlands[1]);
+    drawLunarBand(lunarMare, w, h, longitude * 1024, h * 0.343 + altitude * 0.27, LUNAR_BG.basin[2]);
+    ctx.restore();
+  }
+
+  function drawLunarApproach(w, h, p, t) {
+    if (p <= 0) return;
+    // Spread the last two bakes over the latter half of the flight, so
+    // landing only needs a few blits. Restores can still build on demand.
+    if (p > 0.49 && !lunarRange) lunarRange = buildLunarRange(false);
+    else if (p > 0.67 && !lunarMare) lunarMare = buildLunarRange(true);
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    var a = ctx.globalAlpha, fade = lunarEase(p / 0.39);
+    ctx.globalAlpha = a * fade;
+    drawLunarStars(w, h, t, p * 0.19);
+    if (!lunarEarth) lunarEarth = buildLunarEarth(p > 0.05);
+    if (p > 0.05) {
+      var retreat = lunarEase((p - 0.05) / 0.96);
+      var r = Math.max(w, h) * (0.97 - retreat * 0.79);
+      var top = h * (0.655 + 0.42 * retreat);
+      var center = w * (0.5 + retreat * 0.22);
+      ctx.globalAlpha = a * lunarEase((p - 0.05) * 3.2);
+      ctx.drawImage(lunarEarth, center - r * 1.3, top - r * 0.3, r * 2.6, r * 2.6);
+    }
+    if (p > 0.10 && !lunarDisc) lunarDisc = buildLunarDisc(p > 0.22);
+    if (p > 0.22) {
+      var approach = (p - 0.22) / 0.78;
+      var diameter = h * (0.058 + 0.31 * approach * approach + 1.05 * Math.pow(approach, 9));
+      var x = w * (0.575 - 0.075 * approach), y = h * (0.16 + approach * 0.13) - diameter * 0.19;
+      ctx.globalAlpha = a * lunarEase((p - 0.22) * 6.5);
+      ctx.drawImage(lunarDisc, x - diameter / 2, y - diameter / 2, diameter, diameter);
+    }
+    ctx.restore();
+  }
+  // The projector takes its colours from the three sample lenses. Layer
+  // the ribbons behind Earth and the peaks, with a slower veil above.
+  var lunarVeil;
+  function lunarProject(w,h,t,drift) {
+    if (!lunarVeil) lunarVeil=lunarPlate(480,144);
+    var g=lunarVeil.getContext('2d');
+    g.clearRect(0,0,480,144);
+    g.globalCompositeOperation='lighter';
+    for (var n=0;n<3;n++) {
+      var col=LUNAR_COLORS[3+n];
+      var gradient=g.createLinearGradient(0,0,0,64);
+      gradient.addColorStop(0,col+'00'); gradient.addColorStop(.64,col+'40');
+      gradient.addColorStop(.89,col+'a8'); gradient.addColorStop(1,col+'00');
+      g.fillStyle=gradient;
+      for (var i=0;i<480;i++) {
+        var a=i*.012+drift*.38;
+        var fold=Math.sin(a*2+t*.49+n*.74+1.3*Math.sin(a*3-t*.31))+
+          .37*Math.cos(a*6+.6*t+n*.25);
+        var y=Math.round(30+24*fold+Math.sin(a-t*.21)*17+n*8);
+        g.setTransform(1,0,.08,1,i-4,y-11);
+        g.globalAlpha=(.46+.34*Math.cos(a*3-t*.4))*(.62+.38*tileHash01(i,n,731));
+        g.fillRect(0,0,1.3,64);
+      }
+      g.resetTransform();
+    }
+    ctx.save(); ctx.globalCompositeOperation='lighter';
+    ctx.drawImage(lunarVeil,0,0,w,h*.56); ctx.restore();
+  }
+
+  // The capsules landed at different angles. The old pressure doors and
+  // spindles are still visible in the back wall after the pilots leave.
+  function lunarGeode(x,y,pod,found) {
+    var tint=LUNAR_COLORS[pod.kind], t=lunar.t;
+    ctx.save(); ctx.translate(x,y-29);
+    lunarGlow(0,0,128,tint,found? 0.095:.2);
+    ctx.save();
+    ctx.rotate((pod.kind-4)*.29);
+    ctx.fillStyle='#0b101f'; ctx.beginPath(); ctx.arc(0,0,45,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle='#434554';ctx.lineWidth=3;ctx.stroke();
+    ctx.lineWidth=1;ctx.strokeStyle='#716451';
+    ctx.beginPath();ctx.arc(0,0,39,0,Math.PI*2);ctx.stroke();
+    for (var n=0;n<16;n++) {
+      ctx.rotate(Math.PI/8);
+      ctx.fillStyle=n%4?'#666476':'#b49262'; ctx.fillRect(-1,-44,2,3);
+      if (n%2) { ctx.fillStyle='#292b3c';ctx.fillRect(-2,-38,4,12); }
+    }
+    ctx.fillStyle='#191d2e';ctx.beginPath();ctx.arc(0,0,28,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle='#50505a';ctx.stroke();
+    ctx.restore();
+    ctx.save(); ctx.globalAlpha=found? 0.36:.86; ctx.strokeStyle=tint;ctx.lineWidth=1.4;
+    for (var j=0;j<3;j++) {
+      ctx.beginPath();ctx.arc(0,0,35,t*.34+j*2.094,t*.34+j*2.094+1.28);ctx.stroke();
+    }
+    lunarText('0'+(pod.kind-2),0,-6,16,tint,'center');
+    ctx.restore();
+    for (var i=0;i<28;i++) {
+      var dx=tileHash01(i,pod.kind,832)*168-84;
+      var dy=32-((tileHash01(i,5,42)*94+t*(4+i%4))%94);
+      ctx.globalAlpha=.35+.26*Math.sin(i+t*1.5);
+      ctx.fillStyle=tint;ctx.fillRect(dx+2*Math.sin(t+i),dy,1.5,1.5);
+    }
+    ctx.restore();
+  }
+  function lunarRescueFlare() {
+    var m=lunar,p=m.rig;
+    if (m.cheer<=0) return;
+    var full=m.crew.length===3,elapsed=(full?8:2)-m.cheer;
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    for (var i=0;i<(full?75:20);i++) {
+      var age=elapsed-tileHash01(i,0,51)*(full?5.6:.4);
+      if (age<=0 || age>1.55) continue;
+      var d=(1-Math.exp(-age*2))*(40+90*tileHash01(i,4,71));
+      var angle=tileHash01(i,8,72)*Math.PI*2;
+      var x=p.x+11+Math.cos(angle)*d,y=p.y+10+Math.sin(angle)*d*.67-25*age;
+      ctx.globalAlpha=Math.sin(age*2);
+      ctx.fillStyle=LUNAR_COLORS[full?3+i%3:m.crew[m.crew.length-1].kind];
+      ctx.fillRect(x-2,y,5,1);ctx.fillRect(x,y-2,1,5);
+    }
+    ctx.restore();
+  }
+  // Lunar section. Geology is a continuous painting, separate from the
+  // collision grid. Only a freshly exposed rim or a find knows about tiles.
+  // Atlases are small and lazy. No work in the valley or on an ordinary boot.
+  var lunarRockSheets = [], lunarRimSheets = [], lunarSampleSheet, lunarSeams;
+  var lunarTones = [
+    ['#0d101b','#111522','#191e2f','#1c2234','#23293b','#2a3144','#353b4b'], // wall
+    ['#272e42','#494d63','#61687b','#73798b','#9298a5','#b7bbc1','#e6e5df'], // dust
+    ['#1b2031','#2e344c','#414762','#505671','#646982','#80879d','#b4baca'], // basalt
+    ['#0b1e3b','#143c6a','#235f9c','#328dc0','#50cfe8','#94f8f2','#f1fffb'], // ice
+    ['#321622','#69271b','#a54617','#ea7a20','#ffae33','#ffe676','#fffbce'], // sunstone
+    ['#170e30','#321e60','#5633a0','#8850df','#b780ff','#ebaafa','#fff3fa'], // star glass
+    ['#141622','#262737','#343643','#404050','#575765','#817e80','#b8aca3']  // iron
+  ];
+
+  // Crisp scanlines, including the shared edges of two adjoining facets.
+  function lunarFacet(g, ink, points) {
+    var lo = points[1], hi = lo, n = points.length;
+    for (var i = 3; i < n; i += 2) {
+      lo = Math.min(lo, points[i]); hi = Math.max(hi, points[i]);
+    }
+    g.fillStyle = ink;
+    for (var y = lo; y < hi; y++) {
+      var a = Infinity, b = -Infinity;
+      for (var j = n-2, k = 0; k < n; j = k, k += 2) {
+        var y0 = points[j+1], y1 = points[k+1];
+        if ((y0 > y) === (y1 > y)) continue;
+        var x = points[j] + (y+0.5-y0)*(points[k]-points[j])/(y1-y0);
+        a = Math.min(a,x); b = Math.max(b,x);
+      }
+      if (b > a) g.fillRect(Math.round(a),y,Math.round(b)-Math.round(a),1);
+    }
+  }
+
+  // Broken strata follow long folds. Clasts and fractures wrap at the sheet
+  // edges, so the faces continue through the next column and the next row.
+  function lunarRockSheet(kind) {
+    var sheet = document.createElement('canvas'), p = lunarTones[kind];
+    var wall = !kind, dust = kind === 1, iron = kind === 6;
+    var w = sheet.width = iron ? 256 : 512, h = sheet.height = iron ? 128 : 256;
+    var g = sheet.getContext('2d'), spacing = wall ? 32 : 16;
+    g.fillStyle = p[2]; g.fillRect(0,0,w,h);
+    for (var i = 0; i < h/spacing; i++) {
+      var phase = tileHash01(i,4,47)*6.28;
+      for (var x = 0; x < w; x++) {
+        var u = x * Math.PI * 2 / w;
+        var arc = 6*Math.sin(2*u) + 5*Math.sin(4*u+phase) + 2*Math.cos(9*u-phase);
+        var y = i*spacing + Math.round(arc + 1.5*tileHash01(x>>2,i,32));
+        var lip = 3*Math.cos(5*u+phase)+2*Math.sin(16*u+phase);
+        var height = Math.round(spacing*0.39 + 1.4*lip);
+        g.fillStyle = p[3];
+        g.fillRect(x,y,1,height);
+        if (y < 0) g.fillRect(x,y+h,1,height);
+        if (y+height > h) g.fillRect(x,y-h,1,height);
+        if (lip > 2) {
+          g.fillStyle = p[1];
+          g.fillRect(x,(y+h-1)%h,1,1);
+        }
+      }
+    }
+    function clast(x,y,rx,ry,tone,seed) {
+      var dx = Math.round(rx*0.5), dy = Math.max(1,Math.round(ry*0.6));
+      var m = Math.floor(seed*rx)-dx;
+      lunarFacet(g,p[tone],[x-rx,y,x+m,y-ry,x+rx,y-dy,x+dx,y+dy,x-dx,y+ry]);
+      lunarFacet(g,p[tone+1],[x-rx,y,x+m,y-ry,x+rx,y-dy,x+m,y]);
+      if (seed > 0.63) {
+        lunarFacet(g,p[tone-1],[x+m,y,x+rx,y-dy,x+dx,y+dy,x-dx,y+ry]);
+      }
+    }
+    var count = wall ? 140 : (iron ? 152 : (dust ? 920 : 615));
+    for (i = 0; i < count; i++) {
+      x = Math.floor(w*tileHash01(i,6,271)); y = Math.floor(h*tileHash01(i,2,274));
+      var size = Math.pow(tileHash01(i,3,69),3);
+      var rx = wall ? 12+Math.floor(30*size) : 2+Math.floor((dust ? 9 : 18)*size);
+      var ry = iron ? Math.ceil(rx/4) : Math.max(1,Math.round(rx*(0.22+tileHash01(i,4,76)*0.53)));
+      var seed = tileHash01(i,6,197);
+      var tone = seed < 0.28 ? 1 : (seed < 0.85 ? 2 : 3);
+      if (dust && rx <= 4 && seed > 0.95) tone = 4;
+      var wx = x < rx ? w : (x+rx > w ? -w : 0);
+      var wy = y < ry ? h : (y+ry > h ? -h : 0);
+      clast(x,y,rx,ry,tone,seed);
+      if (wx) clast(x+wx,y,rx,ry,tone,seed);
+      if (wy) clast(x,y+wy,rx,ry,tone,seed);
+      if (wx && wy) clast(x+wx,y+wy,rx,ry,tone,seed);
+    }
+    lunarRockSheets[kind] = sheet;
+    return sheet;
+  }
+
+  // A sun-bleached lip over compacted powder, a much thinner chipped highlight
+  // inside shafts, and an occlusion line on undersides and right faces.
+  function lunarRimSheet(kind) {
+    var sheet = document.createElement('canvas'), p = lunarTones[kind];
+    sheet.width = 16*TILE; sheet.height = 4*TILE;
+    var g = sheet.getContext('2d');
+    for (var face = 0; face < 4; face++) {
+      for (var i = 0; i < 16; i++) {
+        g.save();
+        g.translate((i+0.5)*TILE,(face+0.5)*TILE);
+        g.rotate(face*Math.PI/2); g.translate(-TILE/2,-TILE/2);
+        var top = face === 0, lit = top || face === 3;
+        var wide = top && kind === 1;
+        for (var x = 0; x < TILE; x++) {
+          var u = i*TILE+x;
+          var chips = tileHash01(u>>2,face,189), grain = tileHash01(u,face,231);
+          var lip = Math.floor((wide ? 7 : 2) + 2*chips + 1.8*grain + (wide ? 2.1*Math.sin(u*0.21) : 0));
+          g.fillStyle = p[lit ? 4 : 1]; g.fillRect(x,0,1,lip);
+          g.fillStyle = p[lit ? 5 : 0]; g.fillRect(x,0,1,Math.floor(lip*0.55));
+          if (top && chips+grain > 0.58) {
+            g.fillStyle = p[6]; g.fillRect(x,0,1,wide && chips > 0.45 ? 2 : 1);
+          }
+          if (chips > 0.75 && grain > 0.2) {
+            g.fillStyle = p[lit ? 2 : 0]; g.fillRect(x,lip-1,1,2);
+          }
+        }
+        if (wide && tileHash01(i,4,105) > 0.38) {
+          var a = 3 + Math.floor(tileHash01(i,3,99)*14);
+          g.fillStyle = p[6]; g.fillRect(a,3,8,2);
+          g.fillStyle = p[3]; g.fillRect(a-1,2,8,2);
+          g.fillStyle = p[2]; g.fillRect(a,2,4,1);
+          g.fillStyle = p[4]; g.fillRect(a+10,2,2,1);
+        }
+        g.restore();
+      }
+    }
+    lunarRimSheets[kind] = sheet;
+    return sheet;
+  }
+
+  // Keep the hand specimen and the seam recognizable at both scales.
+  function lunarPaintSample(g,kind,v) {
+    var p = lunarTones[kind];
+    function face(tone, points) { lunarFacet(g,p[tone],points); }
+    function dot(tone,x,y,w,h) { g.fillStyle = p[tone]; g.fillRect(x,y,w,h); }
+
+    // Needle ice. The asymmetric roof catches the light on the left.
+    function spire(x,y,lean,h,w) {
+      var a = x+lean, b = y-h;
+      face(0,[x-w,y-1,a-w-1,b+4,a,b-1,a+w+1,b+4,x+w,y-1,x,y+2]);
+      face(2,[x-w+1,y-2,a-w,b+4,a,b,a+w,b+4,x+w-1,y-1,x,y+1]);
+      face(4,[x-w+1,y-2,a-w,b+4,a+1,b+6,x,y]);
+      face(5,[a-w,b+4,a,b,a+w,b+4,a+1,b+6]);
+      face(6,[a-w,b+4,a,b,a+1,b+6]);
+      face(3,[x,y,a+1,b+6,a+w,b+4]);
+      face(5,[a-w+1,b+5,a-w+2,b+5,x-1,y-3,x-2,y-3]);
+      dot(5,a+1,b+6,1,3);
+    }
+
+    // Broken metal and powder clasts share the sunstone's broad facets.
+    function nugget(x,y,w,h) {
+      var a = x-w, b = y-h, c = x+w, d = y+h;
+      face(0,[a-1,y-2,x-2,b-1,c-1,b+1,c+1,y+1,x+2,d+1,a+1,d-1]);
+      face(2,[a,y-2,x-2,b,c-2,b+2,c,y+1,x+2,d,a+2,d-2]);
+      face(3,[a,y-2,x-2,b,x+2,y,x+2,d,a+2,d-2]);
+      face(4,[x-2,b,c-2,b+2,x+2,y,a,y-2]);
+      face(5,[x-2,b,c-2,b+2,x-2,b+3,a,y-2]);
+      face(1,[x+2,y,c,y+1,x+2,d,a+2,d-2]);
+      face(4,[x+2,y,c,y+1,x+2,d]);
+      dot(6,x-2,b+1,3,1); dot(5,a+1,y-1,1,2);
+      dot(3,x,d-2,2,1);
+    }
+    var d = v%3-1, z = v<3 ? 1 : -1;
+    var shift = v === 1 ? 0 : Math.round(5*tileHash01(v,kind,7))-2;
+    g.save(); g.translate(shift, v === 1 ? 0 : d*2);
+    if (kind === 3) {
+      if (v !== 3) spire(17,22,6+d,13-3*z,4);
+      if (v !== 5) spire(13,24,-5+d,12+4*d,4);
+      spire(15-3*d,25,8*d,20+z,5);
+      if (v !== 2) spire(19+2*d,25,3-z*2,10+2*d,3);
+      dot(4,7,24,2,2); dot(5,7,24,1,1);
+    } else if (kind === 5) {
+      var u = 16+6*d, a = 16-5*z;
+      if (v === 0 || v === 5) spire(21,23,2,16,4);
+      if (v === 2 || v === 3) spire(12,22,-4,14,4);
+      face(1,[5,14,10,9,u,3,27,13,23,21,a,29,6,20]);
+      face(3,[6,14,u,4,26,13,a,27]);
+      face(5,[6,14,u,4,14,13]);
+      face(4,[14,13,u,4,26,13]);
+      face(1,[14,13,26,13,a,27]);
+      face(2,[6,14,14,13,a,27]);
+      face(0,[14,13,u,8,21,14,a,22]);
+      face(3,[14,13,u,8,17,14,a,22]);
+      face(5,[21,14,26,13,a,27]);
+      face(4,[6,14,10,15,a,27]);
+      dot(6,13,10,1,7); dot(6,10,13,7,1);
+      dot(5,19,8,2,1); dot(6,20,9,2,1);
+      dot(5,6,21,2,2); dot(4,24,6,2,2); dot(6,24,6,1,1);
+    } else {
+      if (v !== 2) nugget(10,13+3*z,5,5);
+      if (v !== 4) nugget(20,12,6,5+d);
+      nugget(15+d,18-z,8+d,7+d);
+      if (v !== 0) nugget(23,21+d,4,4);
+      dot(4,6,22,3,2); dot(5,7,22,1,1);
+    }
+    g.restore();
+  }
+
+  // Ore in a run shares one broken vein. Each half terminates exactly on
+  // the tile boundary. Taking a single specimen severs both sides at once.
+  function lunarBuildSeams() {
+    var sheet = document.createElement('canvas');
+    sheet.width = 12*TILE; sheet.height = 3*TILE;
+    var g = sheet.getContext('2d');
+    for (var kind = 3; kind <= 5; kind++) {
+      var p = lunarTones[kind];
+      for (var i = 0; i < 12; i++) {
+        var side = i%4, j = Math.floor(i/4);
+        var x = 16+(j-1)*(side >= 2 ? -6 : 6), w = 2+j;
+        g.save(); g.translate((i+0.5)*TILE,(kind-2.5)*TILE);
+        g.rotate(side*Math.PI/2); g.translate(-TILE/2,-TILE/2);
+        lunarFacet(g,p[0],[x-w,0,x+w,0,21,11,19,16,6,17]);
+        lunarFacet(g,p[1],[x-w+1,0,x+w-1,0,19,10,15,16,7,16]);
+        lunarFacet(g,p[2],[x-1,0,x+1,0,15,8,9,14]);
+        lunarFacet(g,p[3],[x-4,6,x-2,3,9,13]);
+        lunarFacet(g,p[2],[19,5,28,11,20,9]);
+        lunarFacet(g,p[4],[19,6,24,9,20,9]);
+        g.restore();
+      }
+    }
+    lunarSeams = sheet;
+    return sheet;
+  }
+
+  function lunarSamples() {
+    var sheet = document.createElement('canvas');
+    sheet.width = 6*TILE; sheet.height = 5*TILE;
+    var g = sheet.getContext('2d');
+    for (var kind = 1; kind <= 5; kind++) {
+      if (kind >= 3) {
+        var glow = g.createRadialGradient(16,16,4,16,16,13);
+        glow.addColorStop(0,lunarTones[kind][4]+'58');
+        glow.addColorStop(1,lunarTones[kind][4]+'00');
+        g.fillStyle = glow;
+      }
+      for (var i = 0; i < 6; i++) {
+        g.save(); g.translate(i*TILE,(kind-1)*TILE);
+        if (kind >= 3) g.fillRect(0,0,TILE,TILE);
+        lunarPaintSample(g,kind,i);
+        g.restore();
+      }
+    }
+    lunarSampleSheet = sheet;
+    return sheet;
+  }
+
+  function drawLunarSample(kind,x,y,size) {
+    ctx.drawImage(lunarSampleSheet || lunarSamples(),TILE+3,(kind-1)*TILE+3,26,26,x,y,size,size);
+  }
+
+  function drawLunarWall(c,r,x,y,depth) {
+    var sheet = lunarRockSheets[0] || lunarRockSheet(0);
+    ctx.drawImage(sheet,(c&15)*TILE,(r&7)*TILE,TILE,TILE,x,y,TILE,TILE);
+  }
+
+  function drawLunarRock(c,r,x,y,depth,kind,edges,t) {
+    var sample = kind >= 3 && kind <= 5;
+    var host = sample ? (depth < 6 ? 1 : 2) : kind;
+    var sheet = lunarRockSheets[host] || lunarRockSheet(host);
+    var sx = (c*TILE)&(sheet.width-1), sy = (r*TILE)&(sheet.height-1);
+    ctx.drawImage(sheet,sx,sy,TILE,TILE,x,y,TILE,TILE);
+    // Fine ash works down through the upper basalt, softening the shelf.
+    if (host !== 6 && depth >= 3 && depth <= 9) {
+      var alpha = ctx.globalAlpha;
+      var other = 3-host;
+      ctx.globalAlpha = alpha*Math.max(0,0.4+(host === 1 ? depth-6 : 6-depth)*0.12);
+      ctx.drawImage(lunarRockSheets[other] || lunarRockSheet(other),sx,sy,TILE,TILE,x,y,TILE,TILE);
+      ctx.globalAlpha = alpha;
+    }
+    if (edges) {
+      var rim = host === 1 && depth > 0 ? 2 : host;
+      var trims = lunarRimSheets[rim] || lunarRimSheet(rim);
+      for (var side = 3; side >= 0; side--) {
+        if (!(edges & (1 << side))) continue;
+        var index = side & 1 ? r : c;
+        ctx.drawImage(trims,(index&15)*TILE,side*TILE,TILE,TILE,x,y,TILE,TILE);
+      }
+    }
+    if (!sample) return;
+    var seams = lunarSeams || lunarBuildSeams();
+    var same = (lunarAt(c,r-1) === kind ? 1 : 0) | (lunarAt(c+1,r) === kind ? 2 : 0) |
+               (lunarAt(c,r+1) === kind ? 4 : 0) | (lunarAt(c-1,r) === kind ? 8 : 0);
+    for (side = 0; side < 4; side++) {
+      if (!(same & (1 << side))) continue;
+      var seam = Math.floor(3*tileHash01(side === 1 ? lunarCol(c+1) : c,side === 2 ? r+1 : r,114+(side&1)))%3;
+      ctx.drawImage(seams,(4*seam+side)*TILE,(kind-3)*TILE,TILE,TILE,x,y,TILE,TILE);
+    }
+    var seed = tileHash01(c,r,571);
+    var v = Math.floor(seed*6)%6;
+    ctx.drawImage(lunarSampleSheet || lunarSamples(),v*TILE,(kind-1)*TILE,TILE,TILE,x,y,TILE,TILE);
+    var glint = Math.sin(t*2.1 + seed*93.7);
+    if (glint > 0.96) {
+      var px = x + (kind === 5 ? 13 : 15+(v%3-1)*2);
+      var py = y + (kind === 5 ? 13 : (kind === 4 ? 11 : 8));
+      var span = glint > 0.99 ? 3 : 1;
+      ctx.fillStyle = lunarTones[kind][6];
+      ctx.fillRect(px-span,py,span*2+1,1); ctx.fillRect(px,py-span,1,span*2+1);
+    }
+  }
+  // Hollow Creek's survey boat. Paint the rigid parts once, at two samples
+  // per world pixel so the fine struts hold together even on the wide view.
+  var lunarLanderHull;
+  function lunarBuildLander() {
+    var plate = document.createElement('canvas');
+    plate.width = 168; plate.height = 158;
+    var g = plate.getContext('2d'), b = BLD, ink = b.outline, ivory = '#fff4d4';
+    g.setTransform(2, 0, 0, 2, 84, 0);
+    function box(color, x, y, w, h) {
+      g.fillStyle = color;
+      g.fillRect(x, y, w, h);
+    }
+    function face(color, pts) {
+      g.beginPath();
+      g.moveTo(pts[0], pts[1]);
+      for (var i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+      g.fillStyle = color;
+      g.fill();
+    }
+    function rod(color, width, x, y, u, v) {
+      g.lineWidth = width;
+      g.strokeStyle = color;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(u, v); g.stroke();
+    }
+    function pivot(x, y) {
+      box(ink, x - 2, y - 1.5, 4, 3);
+      box(b.metalBase, x - 1.5, y - 1, 3, 2);
+      box(ivory, x - 1, y - 1, 1, 1);
+    }
+    function shoe(x, rear) {
+      var y = 78;
+      face(ink, [x-5,y, x-6,y-2, x-2,y-4, x+2,y-4, x+6,y-2, x+5,y]);
+      face(rear ? b.goldDark : b.goldBright, [x-5,y-2, x-2,y-3, x+2,y-3, x+5,y-2, x+4,y-1, x-4,y-1]);
+      box(rear ? b.metalBase : b.goldPale, x-4, y-2.5, 3, 1);
+      box(b.woodDark, x+2, y-2, 3, 1);
+    }
+
+    // Two dark legs behind the bell, two sprung outriggers in front.
+    for (var d = -1; d <= 1; d += 2) {
+      rod(ink, 3, d*9, 56, d*21, 75);
+      rod(b.metalLight, 1, d*9-.5, 56, d*21-.5, 75);
+      rod(b.metalDark, 2, d*18, 54, d*17, 69);
+      shoe(d*21, true);
+      rod(ink, 2.5, d*10, 56, d*32, 69);
+      rod(b.metalPale, 1, d*10, 55.5, d*32, 68.5);
+      rod(ink, 2, d*19, 56, d*29, 58);
+      rod(b.goldPale, .8, d*19, 55.5, d*29, 57.5);
+      rod(ink, 3, d*21, 43, d*35, 76);
+      rod(b.metalPale, 1.5, d*21-.25, 43, d*35-.25, 76);
+      rod(ink, 5, d*26, 55, d*30, 64);
+      rod(b.goldDark, 4, d*26, 55, d*30, 64);
+      rod(b.goldBright, 2.5, d*26-.5, 55, d*30-.5, 64);
+      rod(ivory, .8, d*26-1, 55, d*30-1, 64);
+      pivot(d*30,64); pivot(d*32,69);
+      shoe(d*35, false);
+    }
+    box(ink, -13, 55, 26, 5);
+    box(b.metalBase, -11, 58, 22, 1);
+    face(ink, [-5,58, 5,58, 6,64, 9,70, -9,70, -6,64]);
+    face(b.metalDark, [-4,60, 4,60, 7,68, -7,68]);
+    face(b.metalLight, [-4,60, -1,60, -2,68, -7,68]);
+    for (var k = 0; k < 4; k++) box(b.metalBase, -5-k/2, 61+k*2, 10+k, .75);
+    box(b.goldDark, -8, 68, 16, 1);
+    box(b.goldPale, -8, 68, 5, 1);
+
+    // Quilted foil. The folds are hand placed, so the same light catches
+    // the top-left edge of a crease and falls into its dark underside.
+    face(ink, [-26,40, 26,40, 24,55, 16,58, -17,58, -25,55]);
+    face(b.goldDark, [-25,41, 25,41, 23,54, 16,57, -17,57, -24,54]);
+    box(b.goldBase, -17, 42, 32, 14);
+    face(b.goldBright, [-24,42, -18,43, -21,49, -24,54]);
+    face(b.goldPale, [-24,43, -21,44, -22,49]);
+    face(b.woodDark, [-21,49, -17,44, -18,54]);
+    face(b.goldBase, [-21,50, -17,56, -24,53]);
+    face(b.goldPale, [-21,50, -20,54, -24,53]);
+    face(b.goldBright, [-17,43, 4,42, -6,49, -16,54]);
+    face(ivory, [-15,43, -5,43, -10,45]);
+    face(b.goldPale, [-6,43, -11,54, -13,50]);
+    face(b.goldDark, [-5,45, -7,54, -12,56]);
+    face(b.goldPale, [0,42, 13,43, 8,46]);
+    face(b.woodDark, [11,46, 15,43, 13,54]);
+    face(b.goldBright, [12,48, 15,54, 4,55]);
+    face(b.goldPale, [6,54, 8,53, 12,55]);
+    face(b.goldBright, [-12,56, -4,52, 2,56]);
+    face(b.woodDark, [16,42, 24,42, 21,47, 16,55]);
+    face(b.goldBase, [16,43, 22,45, 18,48]);
+    face(b.goldPale, [16,43, 21,45, 17,45]);
+    face(b.woodDark, [18,56, 23,48, 23,54]);
+    for (var s = -1; s <= 1; s += 2) {
+      box(b.woodDeep, s*16-1, 41, 2, 16);
+      box(b.goldPale, s*16-1, 43, .8, 11);
+      pivot(22*s, 44);
+    }
+    // Three sample bays. The individual lamps below are driven by rescues.
+    box(ink, -5, 45, 16, 9);
+    box(b.metalLight, -5, 45, 16, 1);
+    box(b.metalDark, -4, 46, 14, 7);
+    for (var n = 0; n < 3; n++) {
+      box(ink, -3+n*4, 47, 4, 5);
+      box(b.metalBase, -3+n*4, 51, 3, 1);
+    }
+    // Ladder between the near landing gear and the back leg.
+    for (var i = 0; i < 9; i++) {
+      box(ink, -12-i*.5, 45+i*3.5, 7, 2);
+      box(b.metalPale, -12-i*.5, 45+i*3.5, 7, .9);
+    }
+    for (var j = -13; j <= -6; j += 7) {
+      rod(ink, 2.5, j, 40, j-5, 74);
+      rod(b.cream, 1, j-.3, 40, j-5.3, 74);
+    }
+
+    // Radio hinge, instrument aerial and pressure vessels.
+    rod(ink, 3, -5, 18, -10, 10);
+    rod(b.metalPale, 1.5, -5.5, 18, -10.5, 10);
+    pivot(-8,13);
+    box(b.metalBase, -11, 10, 3, 3);
+    box(b.metalPale, -10, 11, 1, 3);
+    box(ink, 11, 3, 2, 19); box(b.metalPale, 11, 4, 1, 15);
+    box(b.metalLight, 7, 8, 10, 1); box(b.cream, 10, 11, 4, 1);
+    box(ink, 10, 2, 4, 4); box(b.redDeep, 11, 3, 2, 2);
+    box(ink, -5, 13, 12, 5); box(b.metalLight, -4, 14, 10, 2);
+    box(b.cream, -4, 14, 10, 1);
+    for (var side = -1; side <= 1; side += 2) {
+      var x = side*20;
+      box(ink, x-2, 21, 4, 5);
+      box(b.metalPale, x-1.5, 22, 3, 2);
+      box(b.goldDark, x-1, 24, 2, 2);
+      face(ink, [x-5,27, x-2,24, x+2,24, x+5,27, x+5,39, x-5,39]);
+      box(b.metalBase, x-4, 27, 8, 11);
+      box(b.metalLight, x-2, 25, 4, 2);
+      box(side < 0 ? ivory : b.metalPale, x-3, 26, 3, 12);
+      box(b.stonePale, x, 26, 2, 12);
+      box(b.redDark, x-4, 30, 8, 3);
+      box(b.redBright, x-3, 30, 2, 3);
+      box(ink, x-5, 36, 10, 2);
+      box(b.goldBright, x-5, 36, 6, 1);
+      box(ink, x+side*6-2, 32, 4, 5);
+      box(b.metalLight, x+side*6-2, 32, 3, 1);
+      box(b.goldDark, x+side*6-1, 33, 2, 3);
+    }
+
+    // Sloping ivory pressure cabin, two blue panes and the old boat name.
+    face(ink, [-19,26, -11,15, 10,15, 19,23, 18,39, -18,39]);
+    face(b.cream, [-18,26, -10,16, 10,16, 18,23, 17,38, -17,38]);
+    face(ivory, [-18,26, -10,16, 10,16, 13,19, -8,19, -17,30]);
+    face(b.stonePale, [9,16, 18,23, 17,37, 11,33, 13,22]);
+    face(b.metalLight, [15,22, 18,24, 17,37, 14,36]);
+    box(b.redDark, -17, 30, 34, 8);
+    box(b.redBase, -17, 30, 29, 7);
+    box(b.redBright, -17, 30, 30, 1);
+    face(ink, [-15,27, -9,19, -3,19, -3,27, -6,29, -15,29]);
+    face(ink, [-1,19, 6,19, 12,26, 12,29, 2,29, -1,27]);
+    face(b.waterBase, [-13,27, -8,20, -4,20, -4,26, -7,28, -13,28]);
+    face(b.waterBase, [0,20, 5,20, 11,27, 4,27, 0,26]);
+    face(b.metalDark, [-13,27, -4,23, -4,26, -7,28, -13,28]);
+    face(b.metalDark, [0,23, 9,25, 11,28, 3,28, 0,26]);
+    face(b.waterLight, [-9,21, -6,20, -11,25, -12,25]);
+    face(b.waterLight, [1,20, 5,20, 7,23, 3,22]);
+    box(b.waterFoam, -9, 21, 3, 1);
+    box(b.waterFoam, 1, 20, 2, 1);
+    box(b.goldPale, -10, 27, 3, 1);
+    box(b.goldPale, 3, 27, 2, 1);
+    // Six 3 by 5 paint stencils stay crisp when the player zooms out.
+    var name = [0x79cf, 0x4927, 0x5b6f, 0x7497, 0x7927, 0x79a7];
+    for (var a = 0; a < name.length; a++) {
+      for (var p = 0; p < 15; p++) {
+        if (name[a] & (1 << (14 - p))) box(ivory, -13+4*a+p%3, 31+Math.floor(p/3), 1, 1);
+      }
+    }
+    for (var r = -16; r <= 14; r += 30) {
+      box(b.redDeep, r, 33, 1, 2); box(b.cream, r, 33, 1, 1);
+    }
+    box(ink, -27, 38, 54, 5);
+    box(b.metalBase, -26, 39, 52, 3);
+    box(b.metalPale, -26, 39, 52, 1);
+    for (var bolt = -24; bolt <= 24; bolt += 6) {
+      box(b.metalDark, bolt, 40, 2, 2);
+      box(b.cream, bolt, 40, 1, 1);
+    }
+    box(b.goldPale, -15, 39, 10, 1);
+    return plate;
+  }
+
+  function lunarBeacon(x, y, color, radius) {
+    var a = ctx.globalAlpha;
+    var glow = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    glow.addColorStop(0, color);
+    glow.addColorStop(1, 'transparent');
+    ctx.fillStyle = glow;
+    ctx.globalAlpha = a * .4;
+    ctx.fillRect(x-radius, y-radius, 2*radius, 2*radius);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = color;
+    ctx.fillRect(x-1.5, y-1.5, 3, 3);
+    ctx.fillStyle = BLD.waterFoam;
+    ctx.fillRect(x-1, y-1, 1.5, 1.5);
+  }
+
+  function drawLunarLander(x, y, t, rescued) {
+    if (!lunarLanderHull) lunarLanderHull = lunarBuildLander();
+    ctx.save();
+    ctx.translate(x, y-78);
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = 'rgba(10,14,28,.28)';
+    ctx.beginPath(); ctx.ellipse(17,78,57,2.7,0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(8,78,44,1.4,0,0,Math.PI*2); ctx.fill();
+    ctx.drawImage(lunarLanderHull, -42, 0, 84, 79);
+
+    // The feed and reflector travel together on a stepped azimuth gear.
+    ctx.save();
+    ctx.translate(-10, 10);
+    ctx.rotate(-.6 + .035 * Math.round(3 * Math.sin(t * .58)));
+    ctx.strokeStyle = BLD.outline; ctx.lineWidth = 1.5;
+    ctx.fillStyle = BLD.metalPale;
+    ctx.beginPath();
+    ctx.moveTo(-9,-4); ctx.quadraticCurveTo(0,7,9,-4);
+    ctx.closePath(); ctx.stroke(); ctx.fill();
+    ctx.fillStyle = BLD.cream;
+    ctx.beginPath(); ctx.ellipse(0,-4,9,1.7,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = BLD.metalBase;
+    ctx.fillRect(-.5,-9,1,6);
+    ctx.fillStyle = BLD.goldBright; ctx.fillRect(-1.5,-10,3,2);
+    ctx.fillStyle = BLD.metalBase; ctx.fillRect(-1,0,2,2);
+    ctx.restore();
+    if (t%1 < .33) lunarBeacon(12, 4, BLD.redBright, 8);
+    for (var i = 0; i < 3; i++) {
+      if (i < rescued) lunarBeacon(-1.5+4*i, 49, BLD.waterLight, 7);
+      else {
+        ctx.fillStyle = i === rescued && t%1 < .45 ? BLD.warmGlow : BLD.redDeep;
+        ctx.fillRect(-3+4*i, 48, 3, 2);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawLunarMast(x, y, t, color, found) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = 'rgba(10,14,28,.36)';
+    ctx.beginPath(); ctx.ellipse(5,0,14,1.3,0,0,Math.PI*2); ctx.fill();
+    for (var i = -1; i <= 1; i++) {
+      ctx.beginPath(); ctx.moveTo(0,-14); ctx.lineTo(i*8,-1);
+      ctx.strokeStyle = BLD.outline; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.strokeStyle = i < 1 ? BLD.cream : BLD.metalLight;
+      ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = BLD.metalDark; ctx.fillRect(i*8-2,-2,4,2);
+      ctx.fillStyle = BLD.goldBright; ctx.fillRect(i*8-2,-2,3,1);
+    }
+    ctx.fillStyle = BLD.outline; ctx.fillRect(-1.5,-35,3,23);
+    ctx.fillStyle = BLD.metalPale; ctx.fillRect(-1,-35,1,19);
+    ctx.fillStyle = BLD.metalBase; ctx.fillRect(-5,-30,10,1); ctx.fillRect(-3,-27,6,1);
+    ctx.fillStyle = BLD.cream; ctx.fillRect(-5,-31,9,1);
+    ctx.fillStyle = BLD.outline; ctx.fillRect(-5,-22,10,10);
+    ctx.fillStyle = BLD.goldBase; ctx.fillRect(-4,-21,8,8);
+    ctx.fillStyle = BLD.goldPale; ctx.fillRect(-4,-21,8,1);
+    ctx.fillStyle = BLD.metalDark; ctx.fillRect(-3,-19,6,5);
+    ctx.fillStyle = color;
+    if (found) ctx.fillRect(-2,-17,4,1);
+    else for (var j = 0; j < 3; j++) ctx.fillRect(-2+j*1.5,-16-j,1,1+j);
+    if (found || (t+Math.abs(x*.017))%1 < .42) lunarBeacon(0,-35,color,found ? 5 : 11);
+    else { ctx.fillStyle = BLD.metalLight; ctx.fillRect(-1.5,-36.5,3,3); }
+    ctx.restore();
+  }
+  // Lunar light falls from the upper left. The little pilots carry their
+  // own lights. They go home to a glass observation tank outside the shop.
+  function lunarGlow(x,y,r,color,alpha) {
+    var g=ctx.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,color); g.addColorStop(1,color+'00');
+    ctx.save(); ctx.globalAlpha*=alpha; ctx.globalCompositeOperation='lighter';
+    ctx.fillStyle=g; ctx.fillRect(x-r,y-r,r*2,r*2); ctx.restore();
+  }
+  function lunarPilot(x,y,k,t,size,look) {
+    var col=LUNAR_COLORS[k],blink=(t+k*2.15)%4.9<.15;
+    lunarGlow(x,y,19*size,col,.25);
+    ctx.save(); ctx.translate(x,y);
+    ctx.scale(size*(1+.06*Math.sin(t*4+k)),size*(1-.06*Math.sin(t*4+k)));
+    ctx.fillStyle='#0c1222'; ctx.beginPath(); ctx.ellipse(0,0,6.7,6,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=lunarTones[k][3]; ctx.beginPath(); ctx.ellipse(0,0,6,5.3,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=col; ctx.beginPath(); ctx.ellipse(-.6,-.85,5.3,4.25,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fffdea'; ctx.fillRect(-4,-3,2,1);
+    ctx.fillStyle='#1d1b2b'; ctx.beginPath(); ctx.ellipse(look,0,3.2,blink? 0.55:3.3,0,0,Math.PI*2); ctx.fill();
+    if (!blink) {
+      ctx.fillStyle='#fffdef'; ctx.beginPath(); ctx.arc(look,0,2.7,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#162036'; ctx.beginPath(); ctx.arc(1.7*look,.1,1.7,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.fillRect(look,-1.3,1,1);
+    }
+    ctx.restore();
+  }
+  function drawLunarHomeCrew() {
+    var x=(DECK_CENTER_COL+5.36)*TILE, y=DECK_ROW*TILE-17;
+    if (x<cam.x-37 || x>cam.x+screenW+37 || y<cam.y || y>cam.y+screenH+55) return;
+    var t=performance.now()/1000;
+    ctx.save(); ctx.translate(x,y);
+    ctx.fillStyle='#1a1e28'; ctx.fillRect(-22,-7,44,7);
+    ctx.fillStyle='#694029'; ctx.fillRect(-20,-10,40,7);
+    ctx.fillStyle='#e2ac62'; ctx.fillRect(-20,-10,40,1.5);
+    for (var n=0;n<3;n++) {
+      ctx.fillStyle=lunar.samples[n+3]>=5?LUNAR_COLORS[n+3]:'#2a2730';
+      ctx.fillRect(n*6-8,-6,4,2.5);
+    }
+    ctx.fillStyle='#112635db'; ctx.strokeStyle='#c2dbd5'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(-18,-10); ctx.lineTo(-18,-20);
+    ctx.arc(0,-20,18,Math.PI,Math.PI*2); ctx.lineTo(18,-10); ctx.fill(); ctx.stroke();
+    for (var i=0;i<lunar.crew.length;i++) {
+      var px=(i-(lunar.crew.length-1)/2)*10;
+      lunarPilot(px,-15-Math.abs(Math.cos(t+i*2))*(9-Math.abs(px)*.4),lunar.crew[i].kind,t,.73,player.x>x?1:-1);
+    }
+    ctx.strokeStyle='#e0fdffad'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(0,-20,15,3.48,4.3); ctx.stroke();
+    ctx.restore();
+  }
+  function drawLunarCapsule(x,y,pod) {
+    var col=LUNAR_COLORS[pod.kind];
+    lunarGlow(x,y,46,col,.52+.14*Math.sin(lunar.t*4));
+    ctx.save(); ctx.translate(x,y);
+    ctx.fillStyle='#090f1c'; ctx.fillRect(-11,-12,22,24);
+    ctx.fillStyle='#996035'; ctx.fillRect(-12,-11,24,21);
+    ctx.fillStyle='#ffcf88'; ctx.fillRect(-12,-11,24,2);
+    ctx.fillStyle='#1c202d'; ctx.fillRect(-9,-9,18,18);
+    lunarPilot(0,0,pod.kind,lunar.t,.98,Math.sin(lunar.t));
+    ctx.fillStyle='#63341d'; ctx.fillRect(-12,10,24,3);
+    ctx.fillStyle=col; ctx.fillRect(-4,-14,8,2);
+    ctx.strokeStyle='#e5ffffad'; ctx.lineWidth=.7;
+    ctx.beginPath(); ctx.arc(0,0,8,0,Math.PI*2); ctx.stroke(); ctx.restore();
+  }
+  function lunarRockPass(c0,c1,r0,r1) {
+    var m=lunar;
+    for (var c=c0;c<=c1;c++) {
+      var cc=lunarCol(c),h=m.top[cc],x=c*TILE;
+      for (var r=Math.max(h,r0);r<=r1;r++) {
+        var k=lunarAt(c,r), y=r*TILE;
+        if (!k) { drawLunarWall(cc,r,x,y,r-h); continue; }
+        var edges=(lunarAt(c,r-1)?0:1)|(lunarAt(c+1,r)?0:2)|(lunarAt(c,r+1)?0:4)|(lunarAt(c-1,r)?0:8);
+        drawLunarRock(cc,r,x,y,r-h,k,edges,m.t);
+      }
+    }
+  }
+  var lunarSection;
+  function lunarTerrain(left,right,top,bottom) {
+    var m=lunar,p=m.rig;
+    var c0=Math.floor(left/TILE)-1,c1=Math.ceil(right/TILE)+1;
+    var r0=Math.max(0,Math.floor(top/TILE)),r1=Math.ceil(bottom/TILE);
+    // Paint the cut at integer resolution before scaling. A single scaled
+    // blit prevents hairline seams between neighbouring tiles at odd zooms.
+    var dst=ctx, x0=c0*TILE, y0=r0*TILE;
+    var width=(c1-c0+1)*TILE,height=(r1-r0+1)*TILE;
+    if (height>0) {
+      if (!lunarSection || lunarSection.width<width || lunarSection.height<height)
+        lunarSection=lunarPlate(width+64,height+64);
+      ctx=lunarSection.getContext('2d');
+      ctx.setTransform(1,0,0,1,-x0,-y0);
+      ctx.clearRect(x0,y0,width,height);
+      ctx.imageSmoothingEnabled=false;
+      try {
+        lunarRockPass(c0,c1,r0,r1);
+      } finally { ctx=dst; }
+      ctx.imageSmoothingEnabled=false;
+      ctx.drawImage(lunarSection,0,0,width,height,x0,y0,width,height);
+    }
+    for (var c=c0;c<=c1;c++) {
+      var cc=lunarCol(c),h=m.top[cc],x=c*TILE;
+      if (top>h*TILE+2 || bottom<h*TILE-110) continue;
+      if (cc===92) drawLunarLander(x+16,h*TILE,m.t,m.crew.length);
+      // Jagged low outcrops silhouetted above the dust, never over a cut.
+      if (!lunarAt(c,h) || Math.abs(cc-LUNAR_PAD)<6) continue;
+      for (var b=0;b<4;b++) {
+        var seed=tileHash01(cc,b,73);
+        var w=1+seed*seed*seed*12;
+        var lx=x+3+b*7,ly=h*TILE;
+        ctx.fillStyle='#262e41'; ctx.fillRect(lx,ly,w*1.4,1);
+        ctx.fillStyle='#5a6176'; ctx.fillRect(lx-w*.5,ly-w*.36,w,w*.36);
+        ctx.fillStyle='#939bad'; ctx.fillRect(lx-w*.36,ly-w*.6,w*.62,w*.5);
+        ctx.fillStyle='#e5e0de'; ctx.fillRect(lx-w*.36,ly-w*.6,w*.42,1);
+      }
+    }
+    // Raking light fades in the rock. Keep a broad lit field around the
+    // rig so players can read branches of a tunnel before choosing a cut.
+    var depth=p.y+PLAYER_H-LUNAR_SURFACE*TILE;
+    if (depth>0) {
+      var dark=ctx.createRadialGradient(p.x+11,p.y+12,38,p.x+11,p.y+12,247);
+      dark.addColorStop(0,'#05061900'); dark.addColorStop(.54,'#05061938'); dark.addColorStop(1,'#040718cd');
+      ctx.save(); ctx.globalAlpha=lunarEase(depth/280); ctx.fillStyle=dark;
+      ctx.fillRect(left-1,top-1,right-left+2,bottom-top+2); ctx.restore();
+      lunarGlow(p.x+11+p.dir*17,p.y+13,82,'#ffd29f',.19);
+    }
+    for (var i=0;i<LUNAR_PODS.length;i++) {
+      var pod=LUNAR_PODS[i], found=!lunarAt(pod.c,pod.r);
+      var px=m.camX+lunarDelta(pod.c+.5,m.camX/TILE)*TILE;
+      if (px<left-60 || px>right+60) continue;
+      var sy=m.top[pod.c]*TILE,py=(pod.r+.5)*TILE,col=LUNAR_COLORS[pod.kind];
+      var mastCol=pod.c-1, mastY=m.top[mastCol]*TILE;
+      if (mastY>=top-3 && mastY<=bottom+50 && lunarAt(mastCol,m.top[mastCol]))
+        drawLunarMast(px-32,mastY,m.t,col,found);
+      if (py>top-60 && py<bottom+130) lunarGeode(px,py,pod,found);
+      if (!found) {
+        if (py<bottom+50 && py>top-50) drawLunarCapsule(px,py,pod);
+        // A train of pulses runs from the surface aerial to its capsule.
+        ctx.save(); ctx.fillStyle=col;
+        for (var ray=sy+((m.t*39)%24);ray<py-16;ray+=24) {
+          if (ray<top || ray>bottom) continue;
+          ctx.globalAlpha=.62;
+          ctx.fillRect(px-1,ray,2,3); ctx.globalAlpha=.26; ctx.fillRect(px-1,ray-6,2,5);
+        }
+        ctx.restore();
+      }
+    }
+  }
+  // Map the lunar cut to the cab's piston strokes. Never look up a tile at
+  // these coordinates in the valley, or spawn grit in the parked mine.
+  function lunarCutTile(d) {
+    var type=d.k===1?'dirt':'stone', hp=ORES[type].hp;
+    if (!d.tile) {
+      var tones=lunarTones[d.k];
+      d.tile={type:type,ownDebris:true,palette:{mid:tones[3],hi:tones[6],bot:tones[0]}};
+    }
+    var progress=d.progress*hp;
+    d.tile.hp=hp-Math.floor(progress);
+    d.hitTime=d.seconds/hp;
+    d.timer=d.hitTime*(1-(progress%1));
+    return d.tile;
+  }
+  function lunarDrawRig(dt) {
+    var m=lunar,p=m.rig;
+    var x=p.x+11,y=p.y+PLAYER_H;
+    var c=Math.floor(x/TILE), r=Math.floor((y+.1)/TILE);
+    for (var j=0;j<4;j++,r++) if (lunarAt(c,r)) {
+      ctx.fillStyle='rgba(9,11,24,'+(.63-j*.15)+')';
+      ctx.beginPath(); ctx.ellipse(x+4,r*TILE,16,2.5,0,0,Math.PI*2); ctx.fill(); break;
+    }
+    for (var i=0;i<m.dust.length;i++) {
+      var b=m.dust[i]; ctx.fillStyle=b.color; ctx.globalAlpha=Math.min(1,b.life*3);
+      ctx.fillRect(b.x,b.y,b.size,b.size);
+    }
+    ctx.globalAlpha=1;
+    if (p.thrustSpool>.08) {
+      var pulse=p.thrustSpool*(.86+.14*Math.sin(m.t*63));
+      lunarGlow(x,y+8,34,'#5ecaff',pulse*.54);
+      for (var s=-1;s<=1;s+=2) {
+        for (j=0;j<16*pulse;j++) {
+          var w=(3.1-j*.16)*pulse,tx=x+s*6+(s*.13-p.bodyTiltRender)*j;
+          ctx.fillStyle=j<4?'#fffcd8':j<9?'#8cf4ff':'#519aff';
+          ctx.fillRect(tx-w,y-2+j,w*2,1.1);
+        }
+      }
+    }
+    // Reuse the complete cab, tracks, suspension and articulated drill.
+    // The save system and all other consumers always see the valley rig.
+    var oldPlayer=player, oldDrill=drilling, oldRocket=rocketIntensity;
+    try {
+      player=p; drilling=m.dig; rocketIntensity=p.thrustSpool;
+      updateDrillAnim(dt,m.dig && lunarCutTile(m.dig));
+      playerFxTick();
+      if (drillAnim.stroke) drawDrillFace(drillAnim.stroke);
+      drawPlayer();
+      if (drillAnim.stroke) drawToothContact(drillAnim.stroke);
+    } finally {
+      player=oldPlayer; drilling=oldDrill; rocketIntensity=oldRocket;
+    }
+    lunarRescueFlare();
+    for (i=0;i<m.friends.length;i++) {
+      var friend=m.friends[i];
+      lunarPilot(friend.x,friend.y,m.crew[i].kind,m.t,.85,p.dir);
+    }
+    for (i=0;i<m.pickups.length;i++) {
+      var item=m.pickups[i];
+      ctx.save(); ctx.globalAlpha=Math.min(1,(1.25-item.t)*3);
+      ctx.font='bold 8px '+UI_FONT; ctx.textAlign='center'; ctx.lineWidth=2;
+      var text='+1 '+LUNAR_ORES[item.k], ty=item.y-18-item.t*38;
+      ctx.strokeStyle='#101322'; ctx.strokeText(text,item.x,ty);
+      ctx.fillStyle=LUNAR_COLORS[item.k]; ctx.fillText(text,item.x,ty); ctx.restore();
+    }
+  }
+
+  function lunarBearing() {
+    var m=lunar,p=m.rig,dist=Infinity,best;
+    for (var i=0;i<LUNAR_PODS.length;i++) {
+      var pod=LUNAR_PODS[i];
+      if (!lunarAt(pod.c,pod.r)) continue;
+      var dx=lunarDelta(pod.c+.5,(p.x+11)/TILE), dy=pod.r+.5-(p.y+13)/TILE;
+      if (Math.hypot(dx,dy)<dist) {
+        dist=Math.hypot(dx,dy);
+        best={x:dx,y:dy,d:dist,kind:pod.kind};
+      }
+    }
+    return best;
+  }
+  function lunarReturnRect() {
+    var w=viewW<550?86:viewW<920?116:146;
+    return {x:viewW-w-12,y:viewH-56,w:w,h:46};
+  }
+  function lunarReturnHit(x,y) {
+    var b=lunarReturnRect();
+    return !lunar.hidden && x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h;
+  }
+  function lunarText(s,x,y,size,color,align) {
+    ctx.fillStyle=color; ctx.font='bold '+size+'px '+UI_FONT;
+    ctx.textBaseline='middle'; ctx.textAlign=align||'left'; ctx.fillText(s,x,y);
+  }
+  function lunarDisplay() {
+    var m=lunar,p=m.rig,w=viewW,h=viewH,narrow=w<780,tiny=w<550;
+    var gold='#ffd284',ivory='#fff7dc',steel='#a9c3d5';
+    var c=lunarCol(Math.floor((p.x+11)/TILE)),below=Math.round((p.y+PLAYER_H)/TILE-m.top[c]);
+    var name=c<20||c>=178?'The far rim':c<75?'Cinder Sea':c<108?'Tranquility Base':c<143?'Long Shadow':'Glass Basin';
+    var b=lunarReturnRect(), f=narrow?11:13;
+    var bearing=lunarBearing();
+    ctx.save();
+    if (!m.hidden) {
+      // A small enamel transceiver. Leave the eastern sky clear for Earth.
+      var plateW=Math.min(w-88,tiny?211:282);
+      ctx.fillStyle='#101c29e6'; roundRect(ctx,65,10,plateW,46,4,true);
+      ctx.fillStyle='#e1b365'; ctx.fillRect(65,14,3,38);
+      lunarText('MOON   /   '+name.toUpperCase(),78,24,tiny?10:12,ivory);
+      var sep=tiny?' · ':'   ·   ';
+      lunarText((below<0?-below+' m up':below+' m deep')+sep+'1/6 g'+sep+m.crew.length+'/3 pilots',78,43,tiny?9:11,steel);
+
+      // Samples and the receiver are kept out of the valley inventory.
+      var strip=ctx.createLinearGradient(0,h-66,0,h);
+      strip.addColorStop(0,'#293846'); strip.addColorStop(.09,'#1a2733'); strip.addColorStop(1,'#0c141e');
+      ctx.fillStyle=strip; ctx.fillRect(0,h-66,w,66);
+      ctx.fillStyle='#9da8ad'; ctx.fillRect(0,h-66,w,1);
+      ctx.fillStyle='#43505b'; ctx.fillRect(0,h-63,w,1);
+      var span=Math.min(158,(b.x-18)*(tiny? 0.97:.59)/3);
+      for (var i=0;i<3;i++) {
+        var k=i+3,x=12+i*span,s=span<95?24:34;
+        ctx.imageSmoothingEnabled=false;
+        drawLunarSample(k,x,h-33-s/2,s);
+        if (span>=95) {
+          lunarText(LUNAR_ORES[k].toUpperCase(),x+39,h-42,span>115?11:9,steel);
+          lunarText(String(m.samples[k]),x+39,h-23,16,LUNAR_COLORS[k]);
+          // Five small bulbs, wired to the sky projector on the lander.
+          if (span>107) for (var bulb=0;bulb<5;bulb++) {
+            ctx.fillStyle=bulb<m.samples[k]?LUNAR_COLORS[k]:'#46505e';
+            ctx.fillRect(x+71+bulb*6,h-25,4,5);
+          }
+        } else lunarText(String(m.samples[k]),x+26,h-32,12,LUNAR_COLORS[k]);
+      }
+      var x0=span*3+26;
+      if (!tiny) {
+        var tint=bearing?LUNAR_COLORS[bearing.kind]:'#a2ecd3';
+        ctx.save(); ctx.translate(x0+16,h-33); ctx.strokeStyle='#546a78'; ctx.lineWidth=1;
+        ctx.beginPath(); ctx.arc(0,0,17,0,Math.PI*2); ctx.stroke();
+        if (bearing) {
+          ctx.rotate(Math.atan2(bearing.y,bearing.x));
+          ctx.fillStyle=tint; ctx.beginPath(); ctx.moveTo(12,0);ctx.lineTo(-7,6);
+          ctx.lineTo(-3,0);ctx.lineTo(-7,-6);ctx.closePath();ctx.fill();
+        } else { ctx.fillStyle=tint; ctx.beginPath(); ctx.arc(0,0,5,0,Math.PI*2); ctx.fill(); }
+        ctx.restore();
+        lunarText(bearing?'SIGNAL':'CREW',x0+44,h-42,10,steel);
+        var delta=bearing && Math.abs(bearing.x)>.48 ? Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : '';
+        var vertical=bearing ? Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down') : '';
+        lunarText(bearing?(delta?delta+(narrow?'':'   /   '+vertical):vertical):'All aboard',x0+44,h-23,f,tint);
+      }
+      ctx.fillStyle='#ffcf78'; roundRect(ctx,b.x,b.y,b.w,b.h,4,true);
+      ctx.fillStyle='#b27b44'; ctx.fillRect(b.x+2,b.y+b.h-3,b.w-4,2);
+      lunarText(tiny?'Home':gpConnected?'B   Return':isMobile?'Go home':'U   Go home',b.x+b.w/2,b.y+22,f+1,'#242328','center');
+      var cue=m.noticeTime>0?m.notice:'';
+      if (!saveLastOk) cue='Save failed. Check browser storage.';
+      if (!cue && below<-12) cue='Keep flying up to return to Hollow Creek';
+      if (!cue && m.t<8 && m.crew.length===0 && Math.abs(bearing.x)<.5)
+        cue=isMobile||gpConnected?'Hold down to dig toward the signal':'Hold S or Down to dig toward the signal';
+      if (!cue && m.t>=8 && m.t<14 && Math.abs(below)<2 && !lunarPrism()) cue='Lander log   /   Five of each mineral to light the sky';
+      if (!cue && m.t<8 && m.crew.length>0 && bearing) cue='Follow the signal to another pilot';
+      if (!cue && tiny && bearing) cue='Signal   '+(Math.abs(bearing.x)>.48 ?
+        Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down'));
+      if (cue) {
+        var cx=isMobile?(w-DPAD_SIZE*1.85)/2:w/2;
+        var fs=Math.min(f,Math.floor((cx*2-38)/(.61*cue.length)));
+        if (fs<10) { fs=10; cx=w/2; }
+        ctx.font='bold '+fs+'px '+UI_FONT;
+        var width=ctx.measureText(cue).width+24;
+        ctx.fillStyle='#101b28ed';roundRect(ctx,cx-width/2,h-112,width,31,4,true);
+        lunarText(cue,cx,h-96,fs,gold,'center');
+      }
+    }
+    if (isMobile) drawDpad(DPAD_CX,DPAD_CY);
+    ctx.restore();
+  }
+
+  function lunarTransit(m) {
+    var w=viewW,h=viewH;
+    if (m.intro>0) {
+      ctx.save(); ctx.globalAlpha=lunarEase(m.intro/.78);
+      drawLunarApproach(w,h,1,m.t); ctx.restore();
+    }
+    if (m.depart) {
+      var f=m.depart/1.65;
+      ctx.save(); ctx.globalAlpha=lunarEase(f*4);
+      drawLunarStars(w,h,m.t,f);
+      // A save resumed under the iron shelf has not drawn the sky yet.
+      if (!lunarEarth) lunarEarth=buildLunarEarth(true);
+      var size=(.34+f*f*2.4)*Math.max(h,w*.8);
+      ctx.drawImage(lunarEarth,w*(.7-.22*f)-size/2,h*(.23+.79*f)-size/2,size,size);
+      ctx.translate(w*.5,h*(.32+.47*f));
+      var p=m.rig, old=player;
+      try {
+        player=p; ctx.scale(2.4-f,2.4-f); ctx.translate(-p.x-11,-p.y-13); drawPlayer();
+      } finally { player=old; }
+      ctx.restore();
+      if (f<.83) lunarText('HOLLOW CREEK   /   INBOUND',w/2,h*.16,13,'#f9e8c7','center');
+      if (f>.82) {
+        ctx.fillStyle='rgba(9,16,27,'+lunarEase((f-.82)/.18)+')'; ctx.fillRect(0,0,w,h);
+      }
+    }
+  }
+  function drawLunarScene(dt) {
+    var m=lunar, old=ctx;
+    ctx=uiTopEnsure()||old;
+    ctx.save();
+    try {
+      var w=viewW,h=viewH;
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      ctx.fillStyle='#050817'; ctx.fillRect(0,0,w+1,h+1);
+      var altitude=LUNAR_SURFACE*TILE-m.camY;
+      var scale=Math.min(worldScale,Math.max(1.15,(h-68)/176));
+      var focus=(h-66)*(.636-.13*lunarEase(-altitude/195));
+      var left=m.camX-w/scale/2,top=m.camY-focus/scale;
+      var right=left+w/scale,bottom=top+h/scale;
+      drawLunarSky(w,h,m.camX-(LUNAR_PAD+.5)*TILE,altitude,m.t);
+      ctx.save();
+      try {
+        ctx.scale(scale,scale);ctx.translate(-left,-top);
+        lunarTerrain(left,right,top,bottom);
+        lunarDrawRig(dt);
+      } finally { ctx.restore(); }
+      lunarDisplay();
+      lunarTransit(m);
+    } finally { ctx.restore(); ctx=old; }
+  }
   // The same air mass carries weather, smoke and loose powder. Velocities
   // at every solver boundary are world pixels per second, +x down-valley.
   var surfaceWind = {};
@@ -41785,7 +43562,8 @@
   /* ---- One moving weather field shared by the whole outdoor world ---- */
   function particleWeatherRect() {
     return { left: Math.max(3, cam.x - 160), right: Math.min(COLS * TILE - 3, cam.x + screenW + 160),
-      top: cam.y - 160, bottom: Math.min(SKY_ROWS * TILE - 8, cam.y + screenH + 160) };
+      // The upper stratosphere sits above the highest weather cell.
+      top: Math.max(cam.y - 160, (SKY_ROWS - 52) * TILE), bottom: Math.min(SKY_ROWS * TILE - 8, cam.y + screenH + 160) };
   }
   function particleWeatherState() { return { time: 0, wind: 0, seen: {}, tick: 0, rect: null, level: -1, strength: -1 }; }
   function particleWeatherHash(c, r, salt) {
@@ -58637,7 +60415,7 @@
     var v = Math.max(-8, Math.min(8, cross * (dy ? 0.74 : 0.38)));
     var def = ORES[tile.type], soft = tile.type === 'dirt';
     var rock = soft || tile.type === 'stone';
-    var pal = rock && materialPalette(tile.type, cacheLayerName(getLayerAt(d.r, d.c), tile.type));
+    var pal = tile.palette || rock && materialPalette(tile.type, cacheLayerName(getLayerAt(d.r, d.c), tile.type));
     var s = {
       drill:d, x:x, y:y, dx:dx, dy:dy, v:v, age:0, progress:0, bite:0,
       startAngle:drillAnim.angle, startReach:drillAnim.reach, startExt:drillAnim.extension,
@@ -58709,7 +60487,7 @@
     // The face cannot spark ahead of a long swing, especially overhead.
     var miss = Math.hypot(tx - a.reach * Math.cos(a.angle), ty - a.reach * Math.sin(a.angle));
     s.bite = seated * (1 - mtnEase(0.4, 2.6, miss));
-    if (s.bite > 0.7) throwCuttings(s, dt, tile.hp < s.hp);
+    if (s.bite > 0.7 && !tile.ownDebris) throwCuttings(s, dt, tile.hp < s.hp);
     s.hp = tile.hp;
     return 17.8 + Math.min(4, upgrades.drillLevel - 1) - pressure * (s.soft ? 2.4 : 5.5);
   }
@@ -58955,11 +60733,11 @@
     ctx.restore();
   }
   /* ---- Drill animation (update loop + cutter spin) ---- */
-  function updateDrillAnim(dt) {
+  function updateDrillAnim(dt, cutTile) {
     drillAnim.alignX = 0;
     updatePlayerTracks(dt);
     updateRigLamp(dt);
-    var a = drillAnim, tile = drilling && world[drilling.r] && world[drilling.r][drilling.c];
+    var a = drillAnim, tile = cutTile || (drilling && world[drilling.r] && world[drilling.r][drilling.c]);
     if (tile && !gameOver && !gameWon) {
       if (!a.stroke || a.stroke.drill !== drilling) a.stroke = newDrillStroke(drilling, tile);
       spinDrill(drillPress(a.stroke, tile, dt), dt);
@@ -71663,6 +73441,12 @@
     return !hollowsNext() ? 'All six pearls recovered' : '';
   }
   function p3Cue() {
+    var alt=lunarAltitude();
+    if(alt>28){
+      if(!p3.hints)return '';
+      if(alt>96)return 'Beyond the weather   /   Keep climbing to reach the Moon';
+      return alt>62?'A faint signal overhead. Keep climbing.':'';
+    }
     if(p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
     if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   V  Bring to the baths';
     if(p3Jet.armed)return (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');
@@ -71859,6 +73643,7 @@
           (known?site.name:site.traced?'Mineral trail':'Uncharted')+'<span>'+(known?site.depth+' m':'—')+'</span></div>';
       }).join('')+'</div>'+
       '<div class="hc-stat">'+hollowsFound()+' of '+hollowsSites.length+' pearls  ·  '+bathServed+' guests bathed</div>'+
+      lunarLog()+
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
       '<h4>Drive & explore</h4><p>A / D to drive, S to dig, Space or W to fly. Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the red shop for supplies and exhausts.</p>'+
@@ -85581,6 +87366,7 @@
           var zLayer = getLayerAt(Math.floor(player.y / TILE), Math.floor(player.x / TILE));
           zone = zLayer.dangerous ? 'magma' : (zRows < 60) ? 'shallow' : (zRows < 130) ? 'mid' : 'deep';
         }
+        if (lunarAltitude()>60 && !bathMode) zone=null;
         if (zone !== _audio.zone || SluiceAudio.sfx.ambience.zone() !== zone) { SluiceAudio.sfx.ambience.setZone(zone); _audio.zone = zone; }
       }
 
@@ -85615,7 +87401,7 @@
 
       if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
         var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));
-        var breeze=Math.abs(surfaceWind.current||0)*outside;
+        var breeze=Math.abs(surfaceWind.current||0)*outside*(1-lunarEase((lunarAltitude()-43)/17));
         var jet=p4Fan.power;
         var windGain=.17*breeze*breeze+.24*jet;
         if(windGain>.002)sfxLoop('fall-wind',{gain:windGain,pitch:.7+.41*breeze+.7*jet,
@@ -85731,6 +87517,20 @@
 
     // Keep the DOM pause button clear of the shop's BACK arrow (see above).
     syncPauseBtnForShop();
+    if (!lunarActive && lunarAltitude()>=LUNAR_CROSSING && player.vy<0 && lunarLift() &&
+        !gameOver && !gameWon && !bathMode && !bathFading && !shopOpen && shopState==='closed' &&
+        !ledgerOpen && !cargoManifestOpen && !sluiceStationOpen && !p3Pane && !itemWheel.open &&
+        !roverMode && !softPlayEnabled && !seamCreditsOn && !seamExtractTiles) lunarBegin();
+    if (lunarActive) {
+      gamepadTick(dt);
+      if (gamePaused || mobileLandscapeBlocked) return;
+      updateZoomLerp(dt);
+      lunarTick(dt);
+      if (lunarActive) drawLunarScene(dt);
+      if (_perfWatching) playPerfFrame(time,frameIntervalMs,performance.now()-_playPerfCPU,1);
+      gameRafId=demoActivity.requestFrame(loop);
+      return;
+    }
     sluiceStationSyncButton();
     if (typeof p3Refresh === 'function') p3Refresh();
     if (p3Pane) {

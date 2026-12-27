@@ -606,6 +606,12 @@
       // Atmosphere belongs behind the landscape. The old post-world limb
       // painted a straight stripe across the irregular bank during ascent.
       drawHorizonLimb();
+      if (lunarAltitude()>LUNAR_START) {
+        ctx.save();
+        ctx.setTransform(dpr,0,0,dpr,0,0);
+        drawLunarApproach(viewW,viewH,Math.min(1,(lunarAltitude()-LUNAR_START)/(LUNAR_CROSSING-LUNAR_START)),performance.now()/1000);
+        ctx.restore();
+      }
       perfMark('render.skyComposite', _rTs);
       ctx.setTransform(ws, 0, 0, ws, -(cam.x - _shk.x) * ws, -(cam.y - _shk.y) * ws);
 
@@ -1030,6 +1036,7 @@
 
     // ---- Player ----
     var _rPl = performance.now();
+    if (lunar && lunar.crew.length && !deathSceneCapture) drawLunarHomeCrew();
     if (cut) drawDrillFace(cut);
     if (!deathSceneCapture) drawPlayer();
     if (cut) drawToothContact(cut);

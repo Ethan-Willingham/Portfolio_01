@@ -11,7 +11,7 @@
     var v = Math.max(-8, Math.min(8, cross * (dy ? 0.74 : 0.38)));
     var def = ORES[tile.type], soft = tile.type === 'dirt';
     var rock = soft || tile.type === 'stone';
-    var pal = rock && materialPalette(tile.type, cacheLayerName(getLayerAt(d.r, d.c), tile.type));
+    var pal = tile.palette || rock && materialPalette(tile.type, cacheLayerName(getLayerAt(d.r, d.c), tile.type));
     var s = {
       drill:d, x:x, y:y, dx:dx, dy:dy, v:v, age:0, progress:0, bite:0,
       startAngle:drillAnim.angle, startReach:drillAnim.reach, startExt:drillAnim.extension,
@@ -83,7 +83,7 @@
     // The face cannot spark ahead of a long swing, especially overhead.
     var miss = Math.hypot(tx - a.reach * Math.cos(a.angle), ty - a.reach * Math.sin(a.angle));
     s.bite = seated * (1 - mtnEase(0.4, 2.6, miss));
-    if (s.bite > 0.7) throwCuttings(s, dt, tile.hp < s.hp);
+    if (s.bite > 0.7 && !tile.ownDebris) throwCuttings(s, dt, tile.hp < s.hp);
     s.hp = tile.hp;
     return 17.8 + Math.min(4, upgrades.drillLevel - 1) - pressure * (s.soft ? 2.4 : 5.5);
   }

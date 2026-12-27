@@ -1,9 +1,9 @@
   /* ---- Drill animation (update loop + cutter spin) ---- */
-  function updateDrillAnim(dt) {
+  function updateDrillAnim(dt, cutTile) {
     drillAnim.alignX = 0;
     updatePlayerTracks(dt);
     updateRigLamp(dt);
-    var a = drillAnim, tile = drilling && world[drilling.r] && world[drilling.r][drilling.c];
+    var a = drillAnim, tile = cutTile || (drilling && world[drilling.r] && world[drilling.r][drilling.c]);
     if (tile && !gameOver && !gameWon) {
       if (!a.stroke || a.stroke.drill !== drilling) a.stroke = newDrillStroke(drilling, tile);
       spinDrill(drillPress(a.stroke, tile, dt), dt);

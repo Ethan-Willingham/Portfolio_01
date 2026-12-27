@@ -1,0 +1,193 @@
+  // Far side of Hollow Creek. Only an intentional climb enters this scene.
+  // The valley stays resident. Its grid, minerals, visitors and rig are never
+  // used as lunar storage. One packed bit per cut is enough to reconstruct it.
+  var LUNAR_START = 48, LUNAR_CROSSING = 128;
+  var LUNAR_COLS = 192, LUNAR_FLOOR = 64, LUNAR_PAD = 96, LUNAR_SURFACE = 10;
+  var LUNAR_COLORS = ['', '#d4d7e4', '#959bb6', '#7ee7ff', '#ffd377', '#cc9cff'];
+  var LUNAR_ORES = ['', 'Moon dust', 'Basalt', 'Blue ice', 'Sunstone', 'Star glass'];
+  var LUNAR_SFX = ['', 'dirt', 'basalt', 'ice', 'gold', 'crystal'];
+  var LUNAR_PODS = [
+    { c:96, r:18, name:'Mica', kind:3 },
+    { c:55, r:36, name:'Flint', kind:4 },
+    { c:161, r:52, name:'Opal', kind:5 }
+  ];
+  var lunar = null, lunarActive = false;
+  function lunarReset() {
+    lunar = null;
+    lunarActive = false;
+  }
+  function lunarCol(c) { return (c % LUNAR_COLS + LUNAR_COLS) % LUNAR_COLS; }
+  function lunarDelta(a,b) { return lunarCol(a-b+LUNAR_COLS/2)-LUNAR_COLS/2; }
+  function lunarAt(c,r) {
+    return r < 0 ? 0 : r >= LUNAR_FLOOR ? 6 : lunar.rock[r*LUNAR_COLS+lunarCol(c)];
+  }
+  function lunarPodAt(c,r) {
+    for (var i=0;i<LUNAR_PODS.length;i++) {
+      var p=LUNAR_PODS[i];
+      if (p.c===lunarCol(c) && p.r===r) return p;
+    }
+    return null;
+  }
+  function lunarMake() {
+    var size=LUNAR_COLS*LUNAR_FLOOR;
+    var m={rock:new Uint8Array(size), cuts:new Uint8Array(size/8), top:[],
+      samples:[0,0,0,0,0,0], crew:[], t:0, dust:[], pickups:[], trips:0, total:0};
+    // A round trip crosses the same meridian. Cuts on either side connect.
+    var craters=[[0,16,6],[26,8,3],[55,17,6],[78,6,2],[115,9,5],[138,8,3],[161,14,5]];
+    var c,r,i,d,k;
+    for (c=0;c<LUNAR_COLS;c++) {
+      var a=c*2*Math.PI/LUNAR_COLS;
+      var h=LUNAR_SURFACE+Math.sin(7*a)*1.1+Math.sin(18*a)*.55;
+      for (i=0;i<craters.length;i++) {
+        var bowl=craters[i];
+        var u=Math.abs(lunarDelta(c,bowl[0]))/bowl[1];
+        h+=bowl[2]*Math.max(0,1-u*u)-2.3*Math.max(0,1-Math.abs(u-1)*4);
+      }
+      var top=m.top[c]=Math.abs(c-LUNAR_PAD)<=6 ? LUNAR_SURFACE : Math.round(h);
+      for (r=top;r<LUNAR_FLOOR;r++) {
+        d=r-top;
+        k=d<5.8+1.4*Math.sin(c*.25)+tileHash01(r,c,228) ? 1 : 2;
+        // Broken shelves and winding lava tubes, preserved between visits.
+        if (d>8 && r<61 && (Math.abs(r-29-3*Math.sin(5*a)-1.2*Math.sin(11*a))<1.7+1.4*Math.cos(7*a) ||
+            Math.abs(r-46-4*Math.sin(4*a)-1.7*Math.cos(9*a))<1.9+1.6*Math.cos(12*a))) k=0;
+        m.rock[r*LUNAR_COLS+c]=k;
+      }
+    }
+    // Mineral veins, weighted by depth. Leave air alone and break up runs.
+    for (i=0;i<240;i++) {
+      c=Math.floor(tileHash01(i,14,5)*LUNAR_COLS);
+      r=m.top[c]+1+Math.floor(tileHash01(i,5,15)*(LUNAR_FLOOR-m.top[c]-1));
+      k=r<25 ? 3 : r<44 ? 4 : 5;
+      var len=2+Math.floor(5*tileHash01(i,7,4));
+      for (var j=0;j<len && r<LUNAR_FLOOR;j++) {
+        var idx=r*LUNAR_COLS+c;
+        if (m.rock[idx] && r>m.top[c]) m.rock[idx]=k;
+        if (tileHash01(i,j,88)>.5) r++;
+        else c=lunarCol(c+1);
+      }
+    }
+    // Each emergency capsule is sealed into the floor of its own geode.
+    // A drill straight down from its aerial always reaches it.
+    for (i=0;i<LUNAR_PODS.length;i++) {
+      var pod=LUNAR_PODS[i];
+      for (var dx=-5;dx<=5;dx++) for (var dy=-4;dy<=4;dy++) {
+        var dist=dx*dx/20+(dy+1)*(dy+1)/8;
+        if (dist<1.48) m.rock[(pod.r+dy)*LUNAR_COLS+pod.c+dx]=
+          dist<.92 ? 0 : tileHash01(dx,dy,i)>.44 ? pod.kind : 2;
+      }
+      m.rock[pod.r*LUNAR_COLS+pod.c]=pod.kind;
+    }
+    // Protect just the landing craft's feet, never the player's first cut.
+    for (c=91;c<=93;c++) m.rock[LUNAR_SURFACE*LUNAR_COLS+c]=6;
+    m.rock[(LUNAR_SURFACE+2)*LUNAR_COLS+LUNAR_PAD]=3;
+    return m;
+  }
+  function lunarRemove(m,idx) {
+    var k=m.rock[idx];
+    if (!k || k===6) return;
+    m.cuts[idx>>3]|=1<<(idx&7);
+    m.rock[idx]=0;
+    m.samples[k]++;
+    m.total++;
+    var pod=lunarPodAt(idx%LUNAR_COLS,Math.floor(idx/LUNAR_COLS));
+    if (pod) m.crew.push(pod);
+    return pod;
+  }
+  function lunarSave() {
+    if (!lunar) return undefined;
+    var s='',m=lunar;
+    for (var i=0;i<m.cuts.length;i++) s+=String.fromCharCode(m.cuts[i]);
+    var pos=lunarActive && !m.depart ? [m.rig.x,m.rig.y,m.rig.dir] : null;
+    return {v:1,cuts:btoa(s),trips:m.trips,pos:pos};
+  }
+  function lunarRestore(data) {
+    lunarReset();
+    if (!data || data.v!==1 || typeof data.cuts!=='string' ||
+        data.cuts.length!==LUNAR_COLS*LUNAR_FLOOR/6) return;
+    // A damaged optional record must never invalidate the player's mine.
+    var s;
+    try { s=atob(data.cuts); } catch (e) { return; }
+    if (s.length!==LUNAR_COLS*LUNAR_FLOOR/8) return;
+    var m=lunar=lunarMake();
+    for (var i=0;i<s.length;i++) {
+      var bits=s.charCodeAt(i);
+      for (var j=0;bits;bits>>=1,j++) if (bits&1) lunarRemove(m,i*8+j);
+    }
+    m.trips=Number.isSafeInteger(data.trips) && data.trips>0 ? data.trips : 1;
+    if (Array.isArray(data.pos)) lunarBegin(data.pos);
+  }
+  function lunarPrism() {
+    return lunar.samples[3]>=5 && lunar.samples[4]>=5 && lunar.samples[5]>=5;
+  }
+  function lunarLog() {
+    if (!lunar) return '';
+    var m=lunar;
+    var names=m.crew.map(function (p) { return p.name; });
+    return '<h4>Moon  /  '+m.trips+(m.trips===1?' landing':' landings')+'</h4>'+
+      '<p>'+m.total+' cuts. Blue ice '+m.samples[3]+'   ·   Sunstone '+m.samples[4]+
+      '   ·   Star glass '+m.samples[5]+'.</p><p>'+
+      (names.length?'Home from the Moon   ·   '+names.join('   ·   ')+'. ':'')+
+      (names.length<3?'The little transmitters are still calling. Fly to 128 m and follow the pulsing lines underground.':
+       'All three pilots made it back. Look for them outside the red shop.')+'</p>'+
+      (lunarPrism()?'<p>The lander is casting ribbons of light over the Moon.</p>':
+        '<p>A note on the lander reads “Five of each to light the sky.”</p>');
+  }
+
+  function lunarLift() {
+    return keys.ArrowUp || keys.w || keys.W || keys[' '] || keys.Space || keys.Spacebar || dpad.up;
+  }
+  function lunarAltitude() { return (SKY_ROWS*TILE-player.y-PLAYER_H)/TILE; }
+  function lunarBegin(pos) {
+    if (!lunar) lunar=lunarMake();
+    var m=lunar;
+    cargoManifestClearInput();
+    surfaceSlimeGrabEnd(undefined,true);
+    siphon.equipped=false; siphonStop(); p3Jet.pointer=null; p3Jet.armed=false;
+    devWaterStop(); p4Fan.power=0;
+    // Park on the intact foundation, clear of the pump's auto-sell strip.
+    // Even a build without Moon support can load the valley here safely.
+    player.x=player.renderX=(DECK_CENTER_COL+3.5)*TILE-PLAYER_W/2;
+    player.y=player.renderY=DECK_ROW*TILE-PLAYER_H;
+    player.vx=player.vy=player.jetForce=player.thrustSpool=0;
+    player.drillGlideT=player.drillCooldownT=0;
+    player.drillGlideDir=player.drillGlideLockX=player.drillGlideLockY=null;
+    player.onGround=true; player._thrustWas=false;
+    resetFlightBank(); resetLandingFeedback(); drilling=null; cam.snap=true;
+    var x=(LUNAR_PAD+.5)*TILE-PLAYER_W/2, y=LUNAR_SURFACE*TILE-PLAYER_H-96;
+    // On a return visit, avoid dropping into yesterday's open shaft.
+    if (!lunarAt(LUNAR_PAD,LUNAR_SURFACE)) {
+      var pad=LUNAR_PAD-2;
+      while (!lunarAt(pad,LUNAR_SURFACE) && pad>93) pad--;
+      x=(pad+.5)*TILE-PLAYER_W/2;
+    }
+    if (pos && Number.isFinite(pos[0]) && Number.isFinite(pos[1]) &&
+        Math.abs(pos[0])<1e8 && pos[1]>-1200 && pos[1]<=LUNAR_FLOOR*TILE-PLAYER_H &&
+        !lunarSolid(pos[0],pos[1])) { x=pos[0]; y=pos[1]; }
+    m.rig={x:x,y:y,renderX:x,renderY:y,waterFrac:0,dir:pos && pos[2]===-1?-1:1,
+      vx:0,vy:pos?0:56,thrustSpool:0,bodyTiltRender:0,onGround:false,fuel:1,fx:{landN:0}};
+    m.camX=x+PLAYER_W/2; m.camY=y+PLAYER_H; m.dig=null;
+    m.intro=pos?0:.78; m.depart=0; m.t=0; m.sinceSave=0; m.dirty=false;
+    m.dust=[]; m.pickups=[]; m.hidden=false; m.thrustLock=!pos;
+    m.friends=[]; m.cheer=0; m.sounding=false; m.notice=''; m.noticeTime=0;
+    if (!pos) m.trips++;
+    lunarActive=true;
+    if (p3UI) p3UI.hidden=true;
+    if (!pos) { sfxPlay('ui-confirm'); saveNow('moon landing'); }
+  }
+  function lunarRequestReturn() {
+    if (!lunarActive || lunar.depart || gamePaused || mobileLandscapeBlocked) return;
+    cargoManifestClearInput();
+    lunar.depart=.001; lunar.dig=null;
+    sfxPlay('ui-confirm');
+  }
+  function lunarHome() {
+    lunarActive=false;
+    canvas.style.cursor='';
+    cargoManifestClearInput();
+    cam.snap=true; p3LastHud=0;
+    player.lastMoveU=player.lastMoveD=player.lastMoveR=player.lastMoveL=false;
+    saveNow('back from the moon');
+    for (var i=0;i<18;i++) p3Burst(player.x+11,player.y+12,LUNAR_COLORS[3+i%3]);
+    showMsg(lunar.crew.length ? 'Back at Hollow Creek. Check the journal for your lunar crew.' :
+      'Back at Hollow Creek. Lunar samples recorded in your journal.');
+  }

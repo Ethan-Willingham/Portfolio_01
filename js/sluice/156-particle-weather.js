@@ -1,7 +1,8 @@
   /* ---- One moving weather field shared by the whole outdoor world ---- */
   function particleWeatherRect() {
     return { left: Math.max(3, cam.x - 160), right: Math.min(COLS * TILE - 3, cam.x + screenW + 160),
-      top: cam.y - 160, bottom: Math.min(SKY_ROWS * TILE - 8, cam.y + screenH + 160) };
+      // The upper stratosphere sits above the highest weather cell.
+      top: Math.max(cam.y - 160, (SKY_ROWS - 52) * TILE), bottom: Math.min(SKY_ROWS * TILE - 8, cam.y + screenH + 160) };
   }
   function particleWeatherState() { return { time: 0, wind: 0, seen: {}, tick: 0, rect: null, level: -1, strength: -1 }; }
   function particleWeatherHash(c, r, salt) {

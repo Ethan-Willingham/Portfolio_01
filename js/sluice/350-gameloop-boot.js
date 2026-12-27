@@ -106,6 +106,7 @@
           var zLayer = getLayerAt(Math.floor(player.y / TILE), Math.floor(player.x / TILE));
           zone = zLayer.dangerous ? 'magma' : (zRows < 60) ? 'shallow' : (zRows < 130) ? 'mid' : 'deep';
         }
+        if (lunarAltitude()>60 && !bathMode) zone=null;
         if (zone !== _audio.zone || SluiceAudio.sfx.ambience.zone() !== zone) { SluiceAudio.sfx.ambience.setZone(zone); _audio.zone = zone; }
       }
 
@@ -140,7 +141,7 @@
 
       if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
         var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));
-        var breeze=Math.abs(surfaceWind.current||0)*outside;
+        var breeze=Math.abs(surfaceWind.current||0)*outside*(1-lunarEase((lunarAltitude()-43)/17));
         var jet=p4Fan.power;
         var windGain=.17*breeze*breeze+.24*jet;
         if(windGain>.002)sfxLoop('fall-wind',{gain:windGain,pitch:.7+.41*breeze+.7*jet,
@@ -256,6 +257,20 @@
 
     // Keep the DOM pause button clear of the shop's BACK arrow (see above).
     syncPauseBtnForShop();
+    if (!lunarActive && lunarAltitude()>=LUNAR_CROSSING && player.vy<0 && lunarLift() &&
+        !gameOver && !gameWon && !bathMode && !bathFading && !shopOpen && shopState==='closed' &&
+        !ledgerOpen && !cargoManifestOpen && !sluiceStationOpen && !p3Pane && !itemWheel.open &&
+        !roverMode && !softPlayEnabled && !seamCreditsOn && !seamExtractTiles) lunarBegin();
+    if (lunarActive) {
+      gamepadTick(dt);
+      if (gamePaused || mobileLandscapeBlocked) return;
+      updateZoomLerp(dt);
+      lunarTick(dt);
+      if (lunarActive) drawLunarScene(dt);
+      if (_perfWatching) playPerfFrame(time,frameIntervalMs,performance.now()-_playPerfCPU,1);
+      gameRafId=demoActivity.requestFrame(loop);
+      return;
+    }
     sluiceStationSyncButton();
     if (typeof p3Refresh === 'function') p3Refresh();
     if (p3Pane) {

@@ -387,6 +387,8 @@
     if (!loadingFenceReady()) return;
     clearLoadingFence();
     terrainWarmupFrames = 0;
+    // Show the restored lunar view before lifting the loading cover.
+    if (lunarActive) drawLunarScene(0);
     introPhase = 'revealing';
     var ticket = gameLoadingGeneration;
     function reveal() {

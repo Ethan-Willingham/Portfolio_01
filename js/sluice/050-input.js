@@ -4,6 +4,16 @@
       if (mobileLandscapeBlocked) return;
       if (introPhase !== 'done') return;
       if (deathKeyDown(e)) return;
+      if (lunarActive && !gamePaused && e.key !== 'Escape') {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!e.repeat) {
+          if (/^(Arrow(Up|Down|Left|Right)|[WwAaSsDd ])$/.test(e.key)) keys[e.key]=true;
+          if (e.key==='u' || e.key==='U') lunarRequestReturn();
+          if (e.key==='z' || e.key==='Z') toggleZoom();
+          if (e.key==='h' || e.key==='H') lunar.hidden=!lunar.hidden;
+        }
+        e.preventDefault(); return;
+      }
       if (typeof p3Key==='function' && p3Key(e)) return;
       // Native menu buttons and sliders own their keyboard input while paused.
       if (gamePaused && e.key !== 'Escape') return;
@@ -286,6 +296,10 @@
   function handleMouseMove(e) {
     if (sluiceStationOpen || cargoManifestOpen) return;
     var p = canvasPos(e.clientX, e.clientY);
+    if (lunarActive) {
+      canvas.style.cursor=lunarReturnHit(p.x,p.y)?'pointer':'';
+      return;
+    }
     mouseCursor.x = p.x; mouseCursor.y = p.y;
     siphonPointerMove(p.x, p.y, 'mouse');
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
@@ -304,6 +318,11 @@
     if (gamePaused || mobileLandscapeBlocked) return;
     if (UI_NEW && gameOver) return;
     if (bathMode) return; // The room owns pointer input, including right clicks.
+    if (lunarActive) {
+      if (!right && lunarReturnHit(x,y)) lunarRequestReturn();
+      else if (!right && isInDpadZone(x,y)) { dpadTouchId=id; updateDpad(x,y); }
+      return;
+    }
     // Right click is a location-independent dump, including over buildings.
     if (right) { siphonPointerDown(x, y, id, true); return; }
     if (ledgerOpen) { ledgerPointerDown(x, y); return; }
@@ -473,6 +492,7 @@
 
   function processPointerMove(x, y, id) {
     if (cargoManifestOpen) return;
+    if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
     if (p3Jet.armed && (id === 'mouse' || id === p3Jet.pointer)) {
       p3Jet.x=x;p3Jet.y=y;
       if(id===p3Jet.pointer)return;
@@ -510,6 +530,12 @@
     }
   }
   function processPointerUp(id) {
+    if (lunarActive) {
+      if (id===dpadTouchId) {
+        dpadTouchId=null; dpad.left=dpad.right=dpad.up=dpad.down=false;
+      }
+      return;
+    }
     if (id === p3Jet.pointer) p3Jet.pointer=null;
     surfaceSlimeGrabEnd(id, false);
     siphonPointerUp(id);

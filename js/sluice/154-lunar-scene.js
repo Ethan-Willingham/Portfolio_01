@@ -1,0 +1,364 @@
+  // Lunar light falls from the upper left. The little pilots carry their
+  // own lights. They go home to a glass observation tank outside the shop.
+  function lunarGlow(x,y,r,color,alpha) {
+    var g=ctx.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,color); g.addColorStop(1,color+'00');
+    ctx.save(); ctx.globalAlpha*=alpha; ctx.globalCompositeOperation='lighter';
+    ctx.fillStyle=g; ctx.fillRect(x-r,y-r,r*2,r*2); ctx.restore();
+  }
+  function lunarPilot(x,y,k,t,size,look) {
+    var col=LUNAR_COLORS[k],blink=(t+k*2.15)%4.9<.15;
+    lunarGlow(x,y,19*size,col,.25);
+    ctx.save(); ctx.translate(x,y);
+    ctx.scale(size*(1+.06*Math.sin(t*4+k)),size*(1-.06*Math.sin(t*4+k)));
+    ctx.fillStyle='#0c1222'; ctx.beginPath(); ctx.ellipse(0,0,6.7,6,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=lunarTones[k][3]; ctx.beginPath(); ctx.ellipse(0,0,6,5.3,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=col; ctx.beginPath(); ctx.ellipse(-.6,-.85,5.3,4.25,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fffdea'; ctx.fillRect(-4,-3,2,1);
+    ctx.fillStyle='#1d1b2b'; ctx.beginPath(); ctx.ellipse(look,0,3.2,blink? 0.55:3.3,0,0,Math.PI*2); ctx.fill();
+    if (!blink) {
+      ctx.fillStyle='#fffdef'; ctx.beginPath(); ctx.arc(look,0,2.7,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#162036'; ctx.beginPath(); ctx.arc(1.7*look,.1,1.7,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#fff'; ctx.fillRect(look,-1.3,1,1);
+    }
+    ctx.restore();
+  }
+  function drawLunarHomeCrew() {
+    var x=(DECK_CENTER_COL+5.36)*TILE, y=DECK_ROW*TILE-17;
+    if (x<cam.x-37 || x>cam.x+screenW+37 || y<cam.y || y>cam.y+screenH+55) return;
+    var t=performance.now()/1000;
+    ctx.save(); ctx.translate(x,y);
+    ctx.fillStyle='#1a1e28'; ctx.fillRect(-22,-7,44,7);
+    ctx.fillStyle='#694029'; ctx.fillRect(-20,-10,40,7);
+    ctx.fillStyle='#e2ac62'; ctx.fillRect(-20,-10,40,1.5);
+    for (var n=0;n<3;n++) {
+      ctx.fillStyle=lunar.samples[n+3]>=5?LUNAR_COLORS[n+3]:'#2a2730';
+      ctx.fillRect(n*6-8,-6,4,2.5);
+    }
+    ctx.fillStyle='#112635db'; ctx.strokeStyle='#c2dbd5'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(-18,-10); ctx.lineTo(-18,-20);
+    ctx.arc(0,-20,18,Math.PI,Math.PI*2); ctx.lineTo(18,-10); ctx.fill(); ctx.stroke();
+    for (var i=0;i<lunar.crew.length;i++) {
+      var px=(i-(lunar.crew.length-1)/2)*10;
+      lunarPilot(px,-15-Math.abs(Math.cos(t+i*2))*(9-Math.abs(px)*.4),lunar.crew[i].kind,t,.73,player.x>x?1:-1);
+    }
+    ctx.strokeStyle='#e0fdffad'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(0,-20,15,3.48,4.3); ctx.stroke();
+    ctx.restore();
+  }
+  function drawLunarCapsule(x,y,pod) {
+    var col=LUNAR_COLORS[pod.kind];
+    lunarGlow(x,y,46,col,.52+.14*Math.sin(lunar.t*4));
+    ctx.save(); ctx.translate(x,y);
+    ctx.fillStyle='#090f1c'; ctx.fillRect(-11,-12,22,24);
+    ctx.fillStyle='#996035'; ctx.fillRect(-12,-11,24,21);
+    ctx.fillStyle='#ffcf88'; ctx.fillRect(-12,-11,24,2);
+    ctx.fillStyle='#1c202d'; ctx.fillRect(-9,-9,18,18);
+    lunarPilot(0,0,pod.kind,lunar.t,.98,Math.sin(lunar.t));
+    ctx.fillStyle='#63341d'; ctx.fillRect(-12,10,24,3);
+    ctx.fillStyle=col; ctx.fillRect(-4,-14,8,2);
+    ctx.strokeStyle='#e5ffffad'; ctx.lineWidth=.7;
+    ctx.beginPath(); ctx.arc(0,0,8,0,Math.PI*2); ctx.stroke(); ctx.restore();
+  }
+  function lunarRockPass(c0,c1,r0,r1) {
+    var m=lunar;
+    for (var c=c0;c<=c1;c++) {
+      var cc=lunarCol(c),h=m.top[cc],x=c*TILE;
+      for (var r=Math.max(h,r0);r<=r1;r++) {
+        var k=lunarAt(c,r), y=r*TILE;
+        if (!k) { drawLunarWall(cc,r,x,y,r-h); continue; }
+        var edges=(lunarAt(c,r-1)?0:1)|(lunarAt(c+1,r)?0:2)|(lunarAt(c,r+1)?0:4)|(lunarAt(c-1,r)?0:8);
+        drawLunarRock(cc,r,x,y,r-h,k,edges,m.t);
+      }
+    }
+  }
+  var lunarSection;
+  function lunarTerrain(left,right,top,bottom) {
+    var m=lunar,p=m.rig;
+    var c0=Math.floor(left/TILE)-1,c1=Math.ceil(right/TILE)+1;
+    var r0=Math.max(0,Math.floor(top/TILE)),r1=Math.ceil(bottom/TILE);
+    // Paint the cut at integer resolution before scaling. A single scaled
+    // blit prevents hairline seams between neighbouring tiles at odd zooms.
+    var dst=ctx, x0=c0*TILE, y0=r0*TILE;
+    var width=(c1-c0+1)*TILE,height=(r1-r0+1)*TILE;
+    if (height>0) {
+      if (!lunarSection || lunarSection.width<width || lunarSection.height<height)
+        lunarSection=lunarPlate(width+64,height+64);
+      ctx=lunarSection.getContext('2d');
+      ctx.setTransform(1,0,0,1,-x0,-y0);
+      ctx.clearRect(x0,y0,width,height);
+      ctx.imageSmoothingEnabled=false;
+      try {
+        lunarRockPass(c0,c1,r0,r1);
+      } finally { ctx=dst; }
+      ctx.imageSmoothingEnabled=false;
+      ctx.drawImage(lunarSection,0,0,width,height,x0,y0,width,height);
+    }
+    for (var c=c0;c<=c1;c++) {
+      var cc=lunarCol(c),h=m.top[cc],x=c*TILE;
+      if (top>h*TILE+2 || bottom<h*TILE-110) continue;
+      if (cc===92) drawLunarLander(x+16,h*TILE,m.t,m.crew.length);
+      // Jagged low outcrops silhouetted above the dust, never over a cut.
+      if (!lunarAt(c,h) || Math.abs(cc-LUNAR_PAD)<6) continue;
+      for (var b=0;b<4;b++) {
+        var seed=tileHash01(cc,b,73);
+        var w=1+seed*seed*seed*12;
+        var lx=x+3+b*7,ly=h*TILE;
+        ctx.fillStyle='#262e41'; ctx.fillRect(lx,ly,w*1.4,1);
+        ctx.fillStyle='#5a6176'; ctx.fillRect(lx-w*.5,ly-w*.36,w,w*.36);
+        ctx.fillStyle='#939bad'; ctx.fillRect(lx-w*.36,ly-w*.6,w*.62,w*.5);
+        ctx.fillStyle='#e5e0de'; ctx.fillRect(lx-w*.36,ly-w*.6,w*.42,1);
+      }
+    }
+    // Raking light fades in the rock. Keep a broad lit field around the
+    // rig so players can read branches of a tunnel before choosing a cut.
+    var depth=p.y+PLAYER_H-LUNAR_SURFACE*TILE;
+    if (depth>0) {
+      var dark=ctx.createRadialGradient(p.x+11,p.y+12,38,p.x+11,p.y+12,247);
+      dark.addColorStop(0,'#05061900'); dark.addColorStop(.54,'#05061938'); dark.addColorStop(1,'#040718cd');
+      ctx.save(); ctx.globalAlpha=lunarEase(depth/280); ctx.fillStyle=dark;
+      ctx.fillRect(left-1,top-1,right-left+2,bottom-top+2); ctx.restore();
+      lunarGlow(p.x+11+p.dir*17,p.y+13,82,'#ffd29f',.19);
+    }
+    for (var i=0;i<LUNAR_PODS.length;i++) {
+      var pod=LUNAR_PODS[i], found=!lunarAt(pod.c,pod.r);
+      var px=m.camX+lunarDelta(pod.c+.5,m.camX/TILE)*TILE;
+      if (px<left-60 || px>right+60) continue;
+      var sy=m.top[pod.c]*TILE,py=(pod.r+.5)*TILE,col=LUNAR_COLORS[pod.kind];
+      var mastCol=pod.c-1, mastY=m.top[mastCol]*TILE;
+      if (mastY>=top-3 && mastY<=bottom+50 && lunarAt(mastCol,m.top[mastCol]))
+        drawLunarMast(px-32,mastY,m.t,col,found);
+      if (py>top-60 && py<bottom+130) lunarGeode(px,py,pod,found);
+      if (!found) {
+        if (py<bottom+50 && py>top-50) drawLunarCapsule(px,py,pod);
+        // A train of pulses runs from the surface aerial to its capsule.
+        ctx.save(); ctx.fillStyle=col;
+        for (var ray=sy+((m.t*39)%24);ray<py-16;ray+=24) {
+          if (ray<top || ray>bottom) continue;
+          ctx.globalAlpha=.62;
+          ctx.fillRect(px-1,ray,2,3); ctx.globalAlpha=.26; ctx.fillRect(px-1,ray-6,2,5);
+        }
+        ctx.restore();
+      }
+    }
+  }
+  // Map the lunar cut to the cab's piston strokes. Never look up a tile at
+  // these coordinates in the valley, or spawn grit in the parked mine.
+  function lunarCutTile(d) {
+    var type=d.k===1?'dirt':'stone', hp=ORES[type].hp;
+    if (!d.tile) {
+      var tones=lunarTones[d.k];
+      d.tile={type:type,ownDebris:true,palette:{mid:tones[3],hi:tones[6],bot:tones[0]}};
+    }
+    var progress=d.progress*hp;
+    d.tile.hp=hp-Math.floor(progress);
+    d.hitTime=d.seconds/hp;
+    d.timer=d.hitTime*(1-(progress%1));
+    return d.tile;
+  }
+  function lunarDrawRig(dt) {
+    var m=lunar,p=m.rig;
+    var x=p.x+11,y=p.y+PLAYER_H;
+    var c=Math.floor(x/TILE), r=Math.floor((y+.1)/TILE);
+    for (var j=0;j<4;j++,r++) if (lunarAt(c,r)) {
+      ctx.fillStyle='rgba(9,11,24,'+(.63-j*.15)+')';
+      ctx.beginPath(); ctx.ellipse(x+4,r*TILE,16,2.5,0,0,Math.PI*2); ctx.fill(); break;
+    }
+    for (var i=0;i<m.dust.length;i++) {
+      var b=m.dust[i]; ctx.fillStyle=b.color; ctx.globalAlpha=Math.min(1,b.life*3);
+      ctx.fillRect(b.x,b.y,b.size,b.size);
+    }
+    ctx.globalAlpha=1;
+    if (p.thrustSpool>.08) {
+      var pulse=p.thrustSpool*(.86+.14*Math.sin(m.t*63));
+      lunarGlow(x,y+8,34,'#5ecaff',pulse*.54);
+      for (var s=-1;s<=1;s+=2) {
+        for (j=0;j<16*pulse;j++) {
+          var w=(3.1-j*.16)*pulse,tx=x+s*6+(s*.13-p.bodyTiltRender)*j;
+          ctx.fillStyle=j<4?'#fffcd8':j<9?'#8cf4ff':'#519aff';
+          ctx.fillRect(tx-w,y-2+j,w*2,1.1);
+        }
+      }
+    }
+    // Reuse the complete cab, tracks, suspension and articulated drill.
+    // The save system and all other consumers always see the valley rig.
+    var oldPlayer=player, oldDrill=drilling, oldRocket=rocketIntensity;
+    try {
+      player=p; drilling=m.dig; rocketIntensity=p.thrustSpool;
+      updateDrillAnim(dt,m.dig && lunarCutTile(m.dig));
+      playerFxTick();
+      if (drillAnim.stroke) drawDrillFace(drillAnim.stroke);
+      drawPlayer();
+      if (drillAnim.stroke) drawToothContact(drillAnim.stroke);
+    } finally {
+      player=oldPlayer; drilling=oldDrill; rocketIntensity=oldRocket;
+    }
+    lunarRescueFlare();
+    for (i=0;i<m.friends.length;i++) {
+      var friend=m.friends[i];
+      lunarPilot(friend.x,friend.y,m.crew[i].kind,m.t,.85,p.dir);
+    }
+    for (i=0;i<m.pickups.length;i++) {
+      var item=m.pickups[i];
+      ctx.save(); ctx.globalAlpha=Math.min(1,(1.25-item.t)*3);
+      ctx.font='bold 8px '+UI_FONT; ctx.textAlign='center'; ctx.lineWidth=2;
+      var text='+1 '+LUNAR_ORES[item.k], ty=item.y-18-item.t*38;
+      ctx.strokeStyle='#101322'; ctx.strokeText(text,item.x,ty);
+      ctx.fillStyle=LUNAR_COLORS[item.k]; ctx.fillText(text,item.x,ty); ctx.restore();
+    }
+  }
+
+  function lunarBearing() {
+    var m=lunar,p=m.rig,dist=Infinity,best;
+    for (var i=0;i<LUNAR_PODS.length;i++) {
+      var pod=LUNAR_PODS[i];
+      if (!lunarAt(pod.c,pod.r)) continue;
+      var dx=lunarDelta(pod.c+.5,(p.x+11)/TILE), dy=pod.r+.5-(p.y+13)/TILE;
+      if (Math.hypot(dx,dy)<dist) {
+        dist=Math.hypot(dx,dy);
+        best={x:dx,y:dy,d:dist,kind:pod.kind};
+      }
+    }
+    return best;
+  }
+  function lunarReturnRect() {
+    var w=viewW<550?86:viewW<920?116:146;
+    return {x:viewW-w-12,y:viewH-56,w:w,h:46};
+  }
+  function lunarReturnHit(x,y) {
+    var b=lunarReturnRect();
+    return !lunar.hidden && x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h;
+  }
+  function lunarText(s,x,y,size,color,align) {
+    ctx.fillStyle=color; ctx.font='bold '+size+'px '+UI_FONT;
+    ctx.textBaseline='middle'; ctx.textAlign=align||'left'; ctx.fillText(s,x,y);
+  }
+  function lunarDisplay() {
+    var m=lunar,p=m.rig,w=viewW,h=viewH,narrow=w<780,tiny=w<550;
+    var gold='#ffd284',ivory='#fff7dc',steel='#a9c3d5';
+    var c=lunarCol(Math.floor((p.x+11)/TILE)),below=Math.round((p.y+PLAYER_H)/TILE-m.top[c]);
+    var name=c<20||c>=178?'The far rim':c<75?'Cinder Sea':c<108?'Tranquility Base':c<143?'Long Shadow':'Glass Basin';
+    var b=lunarReturnRect(), f=narrow?11:13;
+    var bearing=lunarBearing();
+    ctx.save();
+    if (!m.hidden) {
+      // A small enamel transceiver. Leave the eastern sky clear for Earth.
+      var plateW=Math.min(w-88,tiny?211:282);
+      ctx.fillStyle='#101c29e6'; roundRect(ctx,65,10,plateW,46,4,true);
+      ctx.fillStyle='#e1b365'; ctx.fillRect(65,14,3,38);
+      lunarText('MOON   /   '+name.toUpperCase(),78,24,tiny?10:12,ivory);
+      var sep=tiny?' · ':'   ·   ';
+      lunarText((below<0?-below+' m up':below+' m deep')+sep+'1/6 g'+sep+m.crew.length+'/3 pilots',78,43,tiny?9:11,steel);
+
+      // Samples and the receiver are kept out of the valley inventory.
+      var strip=ctx.createLinearGradient(0,h-66,0,h);
+      strip.addColorStop(0,'#293846'); strip.addColorStop(.09,'#1a2733'); strip.addColorStop(1,'#0c141e');
+      ctx.fillStyle=strip; ctx.fillRect(0,h-66,w,66);
+      ctx.fillStyle='#9da8ad'; ctx.fillRect(0,h-66,w,1);
+      ctx.fillStyle='#43505b'; ctx.fillRect(0,h-63,w,1);
+      var span=Math.min(158,(b.x-18)*(tiny? 0.97:.59)/3);
+      for (var i=0;i<3;i++) {
+        var k=i+3,x=12+i*span,s=span<95?24:34;
+        ctx.imageSmoothingEnabled=false;
+        drawLunarSample(k,x,h-33-s/2,s);
+        if (span>=95) {
+          lunarText(LUNAR_ORES[k].toUpperCase(),x+39,h-42,span>115?11:9,steel);
+          lunarText(String(m.samples[k]),x+39,h-23,16,LUNAR_COLORS[k]);
+          // Five small bulbs, wired to the sky projector on the lander.
+          if (span>107) for (var bulb=0;bulb<5;bulb++) {
+            ctx.fillStyle=bulb<m.samples[k]?LUNAR_COLORS[k]:'#46505e';
+            ctx.fillRect(x+71+bulb*6,h-25,4,5);
+          }
+        } else lunarText(String(m.samples[k]),x+26,h-32,12,LUNAR_COLORS[k]);
+      }
+      var x0=span*3+26;
+      if (!tiny) {
+        var tint=bearing?LUNAR_COLORS[bearing.kind]:'#a2ecd3';
+        ctx.save(); ctx.translate(x0+16,h-33); ctx.strokeStyle='#546a78'; ctx.lineWidth=1;
+        ctx.beginPath(); ctx.arc(0,0,17,0,Math.PI*2); ctx.stroke();
+        if (bearing) {
+          ctx.rotate(Math.atan2(bearing.y,bearing.x));
+          ctx.fillStyle=tint; ctx.beginPath(); ctx.moveTo(12,0);ctx.lineTo(-7,6);
+          ctx.lineTo(-3,0);ctx.lineTo(-7,-6);ctx.closePath();ctx.fill();
+        } else { ctx.fillStyle=tint; ctx.beginPath(); ctx.arc(0,0,5,0,Math.PI*2); ctx.fill(); }
+        ctx.restore();
+        lunarText(bearing?'SIGNAL':'CREW',x0+44,h-42,10,steel);
+        var delta=bearing && Math.abs(bearing.x)>.48 ? Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : '';
+        var vertical=bearing ? Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down') : '';
+        lunarText(bearing?(delta?delta+(narrow?'':'   /   '+vertical):vertical):'All aboard',x0+44,h-23,f,tint);
+      }
+      ctx.fillStyle='#ffcf78'; roundRect(ctx,b.x,b.y,b.w,b.h,4,true);
+      ctx.fillStyle='#b27b44'; ctx.fillRect(b.x+2,b.y+b.h-3,b.w-4,2);
+      lunarText(tiny?'Home':gpConnected?'B   Return':isMobile?'Go home':'U   Go home',b.x+b.w/2,b.y+22,f+1,'#242328','center');
+      var cue=m.noticeTime>0?m.notice:'';
+      if (!saveLastOk) cue='Save failed. Check browser storage.';
+      if (!cue && below<-12) cue='Keep flying up to return to Hollow Creek';
+      if (!cue && m.t<8 && m.crew.length===0 && Math.abs(bearing.x)<.5)
+        cue=isMobile||gpConnected?'Hold down to dig toward the signal':'Hold S or Down to dig toward the signal';
+      if (!cue && m.t>=8 && m.t<14 && Math.abs(below)<2 && !lunarPrism()) cue='Lander log   /   Five of each mineral to light the sky';
+      if (!cue && m.t<8 && m.crew.length>0 && bearing) cue='Follow the signal to another pilot';
+      if (!cue && tiny && bearing) cue='Signal   '+(Math.abs(bearing.x)>.48 ?
+        Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down'));
+      if (cue) {
+        var cx=isMobile?(w-DPAD_SIZE*1.85)/2:w/2;
+        var fs=Math.min(f,Math.floor((cx*2-38)/(.61*cue.length)));
+        if (fs<10) { fs=10; cx=w/2; }
+        ctx.font='bold '+fs+'px '+UI_FONT;
+        var width=ctx.measureText(cue).width+24;
+        ctx.fillStyle='#101b28ed';roundRect(ctx,cx-width/2,h-112,width,31,4,true);
+        lunarText(cue,cx,h-96,fs,gold,'center');
+      }
+    }
+    if (isMobile) drawDpad(DPAD_CX,DPAD_CY);
+    ctx.restore();
+  }
+
+  function lunarTransit(m) {
+    var w=viewW,h=viewH;
+    if (m.intro>0) {
+      ctx.save(); ctx.globalAlpha=lunarEase(m.intro/.78);
+      drawLunarApproach(w,h,1,m.t); ctx.restore();
+    }
+    if (m.depart) {
+      var f=m.depart/1.65;
+      ctx.save(); ctx.globalAlpha=lunarEase(f*4);
+      drawLunarStars(w,h,m.t,f);
+      // A save resumed under the iron shelf has not drawn the sky yet.
+      if (!lunarEarth) lunarEarth=buildLunarEarth(true);
+      var size=(.34+f*f*2.4)*Math.max(h,w*.8);
+      ctx.drawImage(lunarEarth,w*(.7-.22*f)-size/2,h*(.23+.79*f)-size/2,size,size);
+      ctx.translate(w*.5,h*(.32+.47*f));
+      var p=m.rig, old=player;
+      try {
+        player=p; ctx.scale(2.4-f,2.4-f); ctx.translate(-p.x-11,-p.y-13); drawPlayer();
+      } finally { player=old; }
+      ctx.restore();
+      if (f<.83) lunarText('HOLLOW CREEK   /   INBOUND',w/2,h*.16,13,'#f9e8c7','center');
+      if (f>.82) {
+        ctx.fillStyle='rgba(9,16,27,'+lunarEase((f-.82)/.18)+')'; ctx.fillRect(0,0,w,h);
+      }
+    }
+  }
+  function drawLunarScene(dt) {
+    var m=lunar, old=ctx;
+    ctx=uiTopEnsure()||old;
+    ctx.save();
+    try {
+      var w=viewW,h=viewH;
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      ctx.fillStyle='#050817'; ctx.fillRect(0,0,w+1,h+1);
+      var altitude=LUNAR_SURFACE*TILE-m.camY;
+      var scale=Math.min(worldScale,Math.max(1.15,(h-68)/176));
+      var focus=(h-66)*(.636-.13*lunarEase(-altitude/195));
+      var left=m.camX-w/scale/2,top=m.camY-focus/scale;
+      var right=left+w/scale,bottom=top+h/scale;
+      drawLunarSky(w,h,m.camX-(LUNAR_PAD+.5)*TILE,altitude,m.t);
+      ctx.save();
+      try {
+        ctx.scale(scale,scale);ctx.translate(-left,-top);
+        lunarTerrain(left,right,top,bottom);
+        lunarDrawRig(dt);
+      } finally { ctx.restore(); }
+      lunarDisplay();
+      lunarTransit(m);
+    } finally { ctx.restore(); ctx=old; }
+  }

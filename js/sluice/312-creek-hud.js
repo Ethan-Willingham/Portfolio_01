@@ -141,6 +141,12 @@
     return !hollowsNext() ? 'All six pearls recovered' : '';
   }
   function p3Cue() {
+    var alt=lunarAltitude();
+    if(alt>28){
+      if(!p3.hints)return '';
+      if(alt>96)return 'Beyond the weather   /   Keep climbing to reach the Moon';
+      return alt>62?'A faint signal overhead. Keep climbing.':'';
+    }
     if(p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
     if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   V  Bring to the baths';
     if(p3Jet.armed)return (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');

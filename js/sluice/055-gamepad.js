@@ -241,7 +241,7 @@
       if (now[3] && !prev[3]) document.getElementById('gm-sluice-action').click();
       return;
     }
-    if (now[10] && !prev[10] && sluiceStationCanOpen()) { sluiceStationToggle(); return; }
+    if (!lunarActive && now[10] && !prev[10] && sluiceStationCanOpen()) { sluiceStationToggle(); return; }
 
     // ----- Directions: left stick (radial deadzone + hysteresis) OR dpad -----
     var mag = Math.sqrt(lx * lx + ly * ly);
@@ -260,6 +260,12 @@
     // ----- Jetpack: A (0) or RT (7, analog) -> space -----
     gpHoldSet(' ', now[0] || rt > GAMEPAD_TRIGGER_ON);
 
+    if (lunarActive) {
+      if (now[9] && !prev[9]) gpTogglePause();
+      else if (now[1] && !prev[1]) lunarRequestReturn();
+      else if (now[6] && !prev[6]) toggleZoom();
+      return;
+    }
     // ----- Pulse buttons (consume-and-clear keys in the 350 loop) -----
     gpPulse('Escape', now[1] && !prev[1], !now[1] && prev[1]);   // B: close shop/menus
     gpPulse('e',      now[3] && !prev[3], !now[3] && prev[3]);   // Y: shop/dock
