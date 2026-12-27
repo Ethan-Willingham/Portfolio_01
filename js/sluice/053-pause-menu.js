@@ -108,7 +108,8 @@
         pauseMenuPage = 'main';
         // Enter is also the shop key. Returning focus to a button would
         // let its native Enter click reopen pause instead of entering town.
-        var target = document.getElementById('game-canvas');
+        var target = cargoView ? cargoView.buttons[cargoView.index] || cargoView.close :
+          document.getElementById('game-canvas');
         if (target && !loading) target.focus({ preventScroll: true });
       }
     }).observe(overlay, { attributes: true, attributeFilter: ['class'] });

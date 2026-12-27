@@ -248,3 +248,269 @@
   #hc #hc-steam button {height:44px}
 }
 #hc #hc-steam.tray button {visibility:hidden}
+
+/* Cargo hatch and inspection bench. The trays scroll inside the instrument,
+   leaving the value, specimen and close key in reach. */
+#hc #hc-cargo {
+  min-height:44px; display:flex; text-align:left; justify-content:center;
+  gap:clamp(5px,.78cqw,14px); padding:0 4px; border-radius:4px;
+  border:1px solid #71807b85; background:linear-gradient(#2c3c3e,#182529);
+  box-shadow:var(--sh);
+}
+#hc #hc-cargo:hover { border-color:var(--a); background:#324244 }
+#hc #hc-cargo svg { width:23px; height:23px }
+#hc #hc-cargo small { white-space:nowrap; letter-spacing:.8px }
+#hc #hc-cargo.lit b { color:var(--a) }
+#hc #hc-cargo span { flex:none }
+@container (max-width:1260px) { #hc #hc-cargo kbd { display:none } }
+@container (max-width:1040px) { #hc #hc-cargo svg { display:none } }
+@container (max-width:635px) { #hc #hc-cargo small { letter-spacing:0 } }
+
+.game-canvas-area.inspecting-cargo { touch-action:pan-y }
+.inspecting-cargo #hc #hc-earned.lit { display:none }
+#hc #hc-desk:has(#hc-hold) {
+  container-type:size; background:rgba(6,15,20,.63);
+  -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+  grid-template-rows:minmax(0,1fr); grid-template-columns:minmax(0,1fr);
+}
+#hc #hc-hold {
+  --edge:rgba(149,176,171,.28);
+  --gutter:clamp(12px,2cqw,24px);
+  --slot:111px;
+  --sans:'Helvetica Neue',Helvetica,Arial,sans-serif;
+  width:min(996px,100%); max-height:min(100%,668px); background:#19282d;
+  border-color:#96937c; box-shadow:0 14px 64px #040c13b0,0 0 0 4px #152126,0 0 0 5px #597072;
+}
+#hc #hc-hold header {
+  padding:13px var(--gutter); gap:17px; border-bottom:1px solid #0a1216;
+  background:linear-gradient(#435257 0,#304046 6%,#243237 100%);
+  box-shadow:inset 0 -1px #66726b91;
+}
+#hc #hc-hold canvas { display:block; image-rendering:pixelated; pointer-events:none }
+#hc #hc-hold .hold-cart { width:64px; height:48px; margin-top:-4px }
+#hc #hc-hold h2 { font:700 30px/1.1 var(--sans); letter-spacing:-.7px }
+#hc #hc-hold .hold-value { text-align:right; padding-right:6px }
+#hc #hc-hold small { font-size:11px; letter-spacing:1.35px; font-weight:600 }
+#hc #hc-hold .hold-value b { color:var(--a); font-size:25px; line-height:1.14 }
+#hc #hold-exit {
+  flex:none; width:44px; height:44px; min-height:44px; padding:0;
+  border:1px solid #71817b; box-shadow:var(--sh); background:var(--metal);
+}
+#hc #hold-exit svg { width:22px; height:22px; color:var(--f) }
+#hc #hold-exit:hover { border-color:var(--a); filter:brightness(1.16) }
+#hc #hc-hold .hold-body {
+  display:grid; grid-template-columns:minmax(0,1.49fr) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr); min-height:0; overflow:hidden;
+}
+#hc #hc-hold :is(.hold-trays,.hold-detail) {
+  min-height:0; overflow:auto; overscroll-behavior:contain;
+  scrollbar-color:#718684 #111d20; scrollbar-width:thin; touch-action:pan-y;
+}
+#hc #hc-hold .hold-trays {
+  padding:var(--gutter); background:#142125; display:flex;
+  flex-direction:column; justify-content:safe center;
+}
+#hc #hc-hold .hold-trays::-webkit-scrollbar { width:8px }
+#hc #hc-hold .hold-trays::-webkit-scrollbar-track { background:#10191c }
+#hc #hc-hold .hold-trays::-webkit-scrollbar-thumb { background:#758683; border:2px solid #10191c; border-radius:4px }
+#hc #hc-hold .hold-tray { --accent:var(--a); flex:none }
+#hc #hc-hold .hold-tray.earth { --accent:var(--g); margin-top:22px }
+#hc #hc-hold .hold-gauge {
+  display:flex; align-items:center; gap:10px;
+  margin:0 0 12px; font-size:14px; color:var(--t);
+}
+#hc #hc-hold .hold-gauge svg { color:var(--accent); width:22px; height:22px }
+#hc #hc-hold .hold-gauge h3 {
+  font:700 20px/1.2 var(--sans); white-space:nowrap; letter-spacing:0; margin:0;
+}
+#hc #hc-hold .hold-gauge span { white-space:nowrap }
+#hc #hc-hold .hold-gauge b { color:var(--f); font-size:16px }
+#hc #hc-hold .hold-gauge.full b { color:#ffac74 }
+#hc #hc-hold .hold-gauge.full .hold-meter i { background:#ffac74 }
+#hc #hc-hold .hold-meter {
+  flex:1; margin:0 5px; height:11px; position:relative; padding:2px;
+  background:#0a1518; border-radius:2px; box-shadow:0 1px #536566;
+}
+#hc #hc-hold .hold-meter i { background:var(--accent); display:block; height:100%; min-width:0 }
+#hc #hc-hold .hold-meter::after {
+  content:""; position:absolute; inset:2px; pointer-events:none;
+  background:linear-gradient(90deg,transparent calc(100% - 2px),#0a1518 0) 0 0 / calc(100% / var(--ticks)) 100%;
+}
+#hc #hc-hold .hold-vacant {
+  padding:24px 10px; margin:0; border:1px dashed #495d60;
+  color:#a0b4b3; border-radius:5px; font:15px/1.4 var(--sans); text-align:center;
+  background:repeating-linear-gradient(135deg,#b7dbe003 0 5px,transparent 5px 10px),#101c20;
+}
+#hc #hc-hold .hold-grid {
+  display:grid; gap:9px; grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--slot)),1fr));
+}
+#hc #hc-hold .hold-grid button {
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0;
+  padding:7px 3px 10px; min-height:44px; min-width:0; border:1px solid #435359;
+  border-radius:5px; position:relative; background:radial-gradient(ellipse at 50% 37%,#35454b,#202f35 79%);
+  box-shadow:inset 0 2px #ffffff0a,0 2px 0 #0a1519;
+  touch-action:pan-y; white-space:normal;
+}
+#hc #hc-hold .hold-grid button:only-child {
+  flex-direction:row; gap:14px; padding:9px 20px; justify-content:flex-start;
+}
+#hc #hc-hold .hold-grid button:only-child canvas { margin:0 }
+#hc #hc-hold .hold-grid button:only-child .hold-qty { position:static; order:1; background:none; padding:0; color:var(--t); font-size:15px }
+#hc #hc-hold .hold-grid button:only-child .hold-name { font-size:18px }
+#hc #hc-hold .hold-grid button:only-child .hold-price { order:2; margin:0 0 0 auto; font-size:17px }
+#hc #hc-hold .hold-grid button:hover { border-color:#b5c7bc; filter:brightness(1.12) }
+#hc #hc-hold .hold-grid button[aria-pressed=true] {
+  border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent),0 2px #080e13;
+  background:radial-gradient(ellipse at 50% 38%,#61523a,#37352c 85%);
+}
+#hc #hc-hold .earth button[aria-pressed=true] { background:radial-gradient(ellipse at 50% 38%,#365958,#233e3e 80%) }
+#hc #hc-hold .hold-grid button:focus-visible { outline:2px solid var(--f); outline-offset:2px }
+#hc #hc-hold .hold-grid canvas {
+  width:68px; height:68px; filter:drop-shadow(0 3px 0 #0a0e136b); margin:0 auto 3px;
+}
+#hc #hc-hold .hold-qty {
+  position:absolute; right:7px; top:6px; color:#f9f5e5;
+  font-size:13px; line-height:1; padding:3px; border-radius:3px; background:#102026bf;
+}
+#hc #hc-hold .hold-name { color:var(--f); font:600 15px/1.17 var(--sans); overflow-wrap:anywhere }
+#hc #hc-hold .hold-price { color:var(--a); margin-top:4px; font-size:13px }
+#hc #hc-hold .hold-inspect {
+  display:grid; grid-template-rows:minmax(0,1fr) 186px;
+  contain:size; contain-intrinsic-height:408px;
+  min-height:0; border-left:1px solid var(--edge);
+  background:#203036;
+}
+#hc #hc-hold .hold-scene {
+  overflow:hidden; min-height:0;
+  border-bottom:2px solid #b18e5d; background:#101c20;
+}
+#hc #hc-hold .hold-scene canvas { width:100%; height:100%; object-fit:cover; object-position:center }
+#hc #hc-hold .hold-detail { padding:20px var(--gutter) 18px }
+#hc #hc-hold .hold-nameplate { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+#hc #hc-hold .hold-detail h3 { font:700 27px/1.12 var(--sans); margin:0; color:var(--f) }
+#hc #hc-hold .hold-nameplate small { color:var(--a); white-space:nowrap }
+#hc #hc-hold .hold-detail dl { margin:14px 0 0; font-size:14px }
+#hc #hc-hold .hold-detail dl div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:3px; padding:7px 0 }
+#hc #hc-hold .hold-detail dt { color:var(--t) }
+#hc #hc-hold .hold-detail dd { font-weight:bold; white-space:nowrap }
+#hc #hc-hold .hold-detail dl div:last-child {
+  border-top:1px solid var(--edge); margin-top:5px; padding:12px 0 0;
+}
+#hc #hc-hold .hold-detail dl div:last-child dd { color:var(--a); font-size:17px }
+#hc #hc-hold .hold-detail p { margin:14px 0 0; color:#c4d4ce; font:15px/1.4 var(--sans) }
+#hc #hc-hold footer {
+  display:flex; justify-content:space-between; padding:15px var(--gutter);
+  gap:10px; font-size:13px; background:#1d2a2f;
+}
+#hc #hc-hold footer div { display:flex; align-items:center; gap:10px; color:#c8dad6 }
+#hc #hc-hold footer b { color:var(--f) }
+#hc #hc-hold footer div:first-child b { color:var(--a) }
+#hc #hc-hold footer div:last-child svg { color:var(--g) }
+#hc #hc-hold .vacant .hold-inspect { grid-template-rows:minmax(0,1fr) auto; contain-intrinsic-height:315px }
+#hc #hc-hold .hold-trays:has(.earth button[aria-pressed=true]) + .hold-inspect :is(.hold-nameplate small,dl div:last-child dd) { color:var(--g) }
+#hc #hc-hold .vacant .hold-detail { padding-block:22px; text-align:center }
+#hc #hc-hold .vacant .hold-detail p { margin-top:6px }
+
+@container (max-width:850px) {
+  #hc #hc-hold { --slot:95px; --gutter:15px }
+  #hc #hc-hold .hold-grid { gap:7px }
+  #hc #hc-hold .hold-grid canvas { width:53px; height:53px }
+  #hc #hc-hold .hold-gauge { gap:7px; font-size:12px }
+  #hc #hc-hold .hold-gauge h3 { font-size:17px }
+  #hc #hc-hold .hold-name { font-size:14px }
+  #hc #hc-hold .hold-value b { font-size:20px }
+  #hc #hc-hold .hold-detail h3 { font-size:23px }
+  #hc #hc-hold .hold-detail dl { font-size:12px }
+  #hc #hc-hold footer { font-size:11px }
+  #hc #hc-hold footer div { gap:6px }
+}
+@container (max-width:640px) {
+  #hc #hc-hold { --slot:86px; --gutter:10px }
+  #hc #hc-hold h2 { font-size:22px }
+  #hc #hc-hold .hold-detail dl { font-size:11px }
+  #hc #hc-hold .hold-detail h3 { font-size:20px }
+  #hc #hc-hold .hold-body { grid-template-columns:minmax(0,1.28fr) minmax(0,1fr) }
+  #hc #hc-hold .hold-grid button:only-child { gap:8px; padding:4px 9px }
+  #hc #hc-hold .hold-grid button:only-child :is(.hold-price,.hold-name,.hold-qty) { font-size:13px }
+  #hc #hc-hold .hold-gauge { font-size:11px; gap:4px }
+  #hc #hc-hold .hold-gauge svg { width:15px; height:15px }
+  #hc #hc-hold .hold-gauge b { font-size:13px }
+  #hc #hc-hold .hold-gauge h3 { font-size:15px }
+  #hc #hc-hold .hold-name { font-size:13px }
+  #hc #hc-hold .hold-qty { font-size:11px; right:3px; top:3px }
+  #hc #hc-hold .hold-price { font-size:12px }
+  #hc #hc-hold footer svg { display:none }
+}
+@container (max-height:570px) {
+  #hc #hc-hold { --gutter:12px }
+  #hc #hc-hold header { padding:5px var(--gutter); gap:12px }
+  #hc #hc-hold h2 { font-size:22px }
+  #hc #hc-hold .hold-cart { width:48px; height:36px }
+  #hc #hc-hold .hold-value { display:flex; align-items:center; gap:10px }
+  #hc #hc-hold .hold-value b { font-size:18px }
+  #hc #hc-hold .hold-gauge { margin-bottom:7px }
+  #hc #hc-hold .hold-tray.earth { margin-top:12px }
+  #hc #hc-hold .hold-grid button { padding:3px 3px 6px }
+  #hc #hc-hold .hold-price { margin-top:2px }
+  #hc #hc-hold .hold-detail, #hc #hc-hold .vacant .hold-detail { padding:10px var(--gutter) }
+  #hc #hc-hold .hold-detail dl { margin-top:5px }
+  #hc #hc-hold .hold-detail dl div { padding:3px 0 }
+  #hc #hc-hold .hold-detail dl div:last-child { padding:5px 0 0; margin-top:3px }
+  #hc #hc-hold .hold-detail dl div:last-child dd { font-size:14px }
+  #hc #hc-hold .hold-detail p, #hc #hc-hold .hold-vacant { font-size:13px }
+  #hc #hc-hold .hold-detail p { margin-top:4px }
+  #hc #hc-hold .hold-vacant { padding:14px 6px }
+  #hc #hc-hold .hold-inspect { grid-template-rows:minmax(0,1fr) 127px; contain-intrinsic-height:330px }
+  #hc #hc-hold .vacant .hold-inspect { contain-intrinsic-height:240px }
+  #hc #hc-hold .hold-gauge h3 { margin:0 }
+  #hc #hc-hold footer { padding:8px var(--gutter) }
+}
+@container (max-height:380px) {
+  #hc #hc-hold .hold-grid canvas { width:42px; height:42px; margin-bottom:1px }
+  #hc #hc-hold .hold-detail h3 { font-size:18px }
+  #hc #hc-hold .hold-inspect { grid-template-rows:minmax(0,1fr) 108px; contain-intrinsic-height:290px }
+  #hc #hc-hold .hold-detail dl { font-size:12px }
+  #hc #hc-hold .hold-nameplate { gap:4px }
+  #hc #hc-hold .hold-detail dl div:last-child dd { font-size:13px }
+  #hc #hc-hold .hold-detail { padding-block:7px }
+  #hc #hc-hold .hold-detail dl div { padding:2px 0 }
+  #hc #hc-hold .hold-detail p { font-size:12px }
+  #hc #hc-hold .hold-detail small { letter-spacing:.4px }
+  #hc #hc-hold .hold-detail dl div:last-child dd { font-size:12px }
+  #hc #hc-hold .hold-vacant { padding:10px 4px }
+  #hc #hc-hold .hold-trays { padding-block:8px }
+  #hc #hc-hold footer { padding-block:6px }
+}
+@container (max-height:380px) and (max-width:610px) {
+  #hc #hc-hold .hold-detail { padding-inline:9px }
+  #hc #hc-hold .hold-detail h3 { font-size:16px; letter-spacing:-.3px }
+  #hc #hc-hold .hold-detail dl, #hc #hc-hold .hold-detail dl div:last-child dd { font-size:11px }
+}
+@container (max-height:275px) {
+  #hc #hc-hold .hold-inspect { grid-template-rows:minmax(0,1fr) 94px }
+  #hc #hc-hold .hold-detail dl { margin-top:1px }
+  #hc #hc-hold .hold-detail dl div:last-child { margin-top:1px; padding-top:3px }
+  #hc #hc-hold .hold-detail { padding-block:4px }
+}
+@container (max-width:495px) {
+  #hc #hc-hold .hold-body { grid-template-columns:100%; grid-template-rows:minmax(0,1fr) auto }
+  #hc #hc-hold .hold-inspect, #hc #hc-hold .vacant .hold-inspect {
+    grid-template-columns:37% minmax(0,1fr); grid-template-rows:minmax(0,1fr);
+    border-top:1px solid var(--edge); contain-intrinsic-height:142px; max-height:36cqh;
+  }
+  #hc #hc-hold .hold-scene { border-bottom:0; min-height:0; max-height:none }
+  #hc #hc-hold header { padding:5px 9px; gap:6px }
+  #hc #hc-hold .hold-cart { display:none }
+  #hc #hc-hold .hold-value { display:block }
+  #hc #hc-hold .hold-value b { font-size:16px }
+  #hc #hc-hold h2 { font-size:19px }
+  #hc #hc-hold .hold-detail { padding:8px }
+  #hc #hc-hold .hold-detail dl { margin-top:4px }
+  #hc #hc-hold .hold-detail dl div { padding:4px 0 }
+  #hc #hc-hold .hold-detail dl div:last-child { margin-top:2px; padding-top:4px }
+  #hc #hc-hold .hold-detail dl div:last-child dd { font-size:13px }
+  #hc #hc-hold .hold-detail h3 { font-size:17px }
+  #hc #hc-hold .hold-nameplate { gap:2px }
+  #hc #hc-hold .hold-detail p { font-size:12px; margin-top:4px }
+  #hc #hc-hold footer { flex-wrap:wrap; padding:8px; gap:4px }
+}

@@ -1205,7 +1205,7 @@
     } else {
       // v11.3 — Console primitive. Empty bay frames; instruments land in stage 4.
       var _rCon = performance.now();
-      if (!PERF_DISABLE_CONSOLE && (shopState !== 'closed' || cargoManifestOpen || ledgerOpen)) drawConsole();
+      if (!PERF_DISABLE_CONSOLE && (shopState !== 'closed' || ledgerOpen)) drawConsole();
       perfMark('render.console', _rCon);
       // v25.37 — the dock-sale payout reveal (placards + chips + telegraph)
       // draws HERE, in the full-screen HUD pass, every frame. It used to render
@@ -1246,7 +1246,6 @@
     // Mineral Ledger: full-screen collection catalogue (295), toggled via
     // ledgerToggle(). Guarded so the build stays coherent if 295 is absent.
     if (typeof drawLedger === 'function' && ledgerOpen) drawLedger();
-    if (cargoManifestOpen) drawCargoManifest();
     // Onboarding radio bubble (057), screen-space, above the HUD.
     // Contextual directions are rendered in the instrument strip.
     // General radio messages (058): showMsg's UI_NEW surface. Same plate

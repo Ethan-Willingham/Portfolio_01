@@ -262,7 +262,31 @@
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
       return;
     }
-    if (!cargoManifestOpen && !ledgerOpen && !gamePaused) paydirtAdvance(dt);
+    // The cargo inspector owns the full frame before gameplay hotkeys,
+    // purchases, damage, or consumables can run. I also accepts polled input.
+    if (!cargoManifestOpen && (keys['i'] || keys['I'])) {
+      keys['i'] = keys['I'] = false;
+      cargoManifestToggle();
+    }
+    if (cargoManifestOpen) {
+      if (typeof gamepadTick === 'function') gamepadTick(dt);
+      var manifestNow = {};
+      for (var manifestKey in keys) {
+        manifestNow[manifestKey] = !!keys[manifestKey];
+        if (keys[manifestKey] && !cargoManifestPadHeld[manifestKey]) cargoManifestKeyDown(manifestKey);
+        keys[manifestKey] = false;
+      }
+      cargoManifestPadHeld = manifestNow;
+      // The native inspector sits over the frozen mine. Only redraw the
+      // world when a resize clears the canvas while the panel is open.
+      if (cargoManifestOpen) cargoManifestResize();
+      if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
+      gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
+      return;
+    }
+    cargoManifestPadHeld = {};
+
+    if (!ledgerOpen && !gamePaused) paydirtAdvance(dt);
     if (sluiceStationOpen) {
       if (typeof gamepadTick === 'function') gamepadTick(dt);
       sluiceStationFrame();
@@ -292,28 +316,6 @@
     if (terrainChunkRebuildBoostFrames > 0) terrainChunkRebuildBoostFrames--;
     if (dt > 1 / 45) fluidPerfStress = Math.min(2, fluidPerfStress + dt * 4);
     else if (dt < 1 / 55) fluidPerfStress = Math.max(0, fluidPerfStress - dt * 1.5);
-
-    // The cargo inspector owns the full frame before gameplay hotkeys,
-    // purchases, damage, or consumables can run. I also accepts polled input.
-    if (!cargoManifestOpen && (keys['i'] || keys['I'])) {
-      keys['i'] = keys['I'] = false;
-      cargoManifestToggle();
-    }
-    if (cargoManifestOpen) {
-      if (typeof gamepadTick === 'function') gamepadTick(dt);
-      var manifestNow = {};
-      for (var manifestKey in keys) {
-        manifestNow[manifestKey] = !!keys[manifestKey];
-        if (keys[manifestKey] && !cargoManifestPadHeld[manifestKey]) cargoManifestKeyDown(manifestKey);
-        keys[manifestKey] = false;
-      }
-      cargoManifestPadHeld = manifestNow;
-      render();
-      if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
-      gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
-      return;
-    }
-    cargoManifestPadHeld = {};
 
     // The collection page owns input and holds the mine still while browsing.
     // Poll the controller here because the normal poll is below gameplay input.

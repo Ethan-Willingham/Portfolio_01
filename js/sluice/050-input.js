@@ -7,6 +7,10 @@
       if (typeof p3Key==='function' && p3Key(e)) return;
       // Native menu buttons and sliders own their keyboard input while paused.
       if (gamePaused && e.key !== 'Escape') return;
+      if (!gamePaused && cargoManifestOpen) {
+        cargoManifestInput(e);
+        return;
+      }
       if (!gamePaused && sluiceStationOpen) {
         if (e.key === 'Tab') { e.preventDefault(); document.getElementById('gm-sluice-close').focus(); }
         if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
@@ -26,11 +30,6 @@
         return;
       }
       if (siphonKey(e)) { e.preventDefault(); return; }
-      if (!gamePaused && cargoManifestOpen) {
-        e.preventDefault();
-        if (!e.repeat) cargoManifestKeyDown(e.key);
-        return;
-      }
       if (!gamePaused && ledgerOpen) {
         e.preventDefault();
         if (!e.repeat) ledgerKeyDown(e.key);
@@ -99,7 +98,7 @@
     // Mobile play requires landscape, including iPadOS desktop-style agents.
     // Loading still warms the GPU behind the cover; ordinary simulation stops.
     var rotateScreen = document.getElementById('gm-rotate-screen');
-    var orientationControls = ['game-canvas', 'game-death', 'game-pause', 'game-intro', 'gm-pause-btn', 'gm-perf-recorder', 'gm-perf-panel', 'gm-sluice-panel', 'gm-sluice-btn'];
+    var orientationControls = ['game-canvas', 'game-death', 'game-pause', 'game-intro', 'gm-pause-btn', 'gm-perf-recorder', 'gm-perf-panel', 'gm-sluice-panel', 'gm-sluice-btn', 'hc-desk'];
     function syncMobileOrientation() {
       var blocked = isMobile && window.innerWidth <= window.innerHeight;
       if (rotateScreen) rotateScreen.hidden = !blocked;
@@ -227,12 +226,7 @@
     // outside of an open shop still works). passive:false because we call
     // preventDefault inside the handler when the shop is open.
     canvas.addEventListener('wheel', function (e) {
-      if (cargoManifestOpen) {
-        e.preventDefault();
-        var delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewH : 1);
-        cargoManifestWheel(delta);
-        return;
-      }
+      if (cargoManifestOpen) { e.preventDefault(); return; }
       handleShopWheel(e);
     }, { passive: false });
   }
@@ -290,14 +284,12 @@
     processPointerDown(p.x, p.y, 'mouse', e.button === 2);
   }
   function handleMouseMove(e) {
-    if (sluiceStationOpen) return;
+    if (sluiceStationOpen || cargoManifestOpen) return;
     var p = canvasPos(e.clientX, e.clientY);
     mouseCursor.x = p.x; mouseCursor.y = p.y;
     siphonPointerMove(p.x, p.y, 'mouse');
-    if (cargoManifestOpen) { cargoManifestPointerMove(p.x, p.y); return; }
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
-    canvas.style.cursor = bathMode ? bathRoomCursor(p) :
-      cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), p.x, p.y) ? 'pointer' : '';
+    canvas.style.cursor = bathMode ? bathRoomCursor(p) : '';
     if (itemWheel.open && itemWheel.pointerId === 'mouse') {
       updateItemWheelHover(p.x, p.y);
     }
@@ -308,18 +300,13 @@
   function handleMouseUp() { processPointerUp('mouse'); }
 
   function processPointerDown(x, y, id, right) {
-    if (sluiceStationOpen) return;
+    if (sluiceStationOpen || cargoManifestOpen) return;
     if (gamePaused || mobileLandscapeBlocked) return;
     if (UI_NEW && gameOver) return;
     if (bathMode) return; // The room owns pointer input, including right clicks.
     // Right click is a location-independent dump, including over buildings.
     if (right) { siphonPointerDown(x, y, id, true); return; }
-    if (cargoManifestOpen) { cargoManifestPointerDown(x, y); return; }
     if (ledgerOpen) { ledgerPointerDown(x, y); return; }
-    if (isMobile && cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), x, y)) {
-      cargoManifestToggle();
-      return;
-    }
     touch.active = true;
     touch.x = x;
     touch.y = y;
@@ -485,13 +472,13 @@
   }
 
   function processPointerMove(x, y, id) {
+    if (cargoManifestOpen) return;
     if (p3Jet.armed && (id === 'mouse' || id === p3Jet.pointer)) {
       p3Jet.x=x;p3Jet.y=y;
       if(id===p3Jet.pointer)return;
     }
     if (surfaceSlimeGrabMove(x / worldScale + cam.x, y / worldScale + cam.y, id)) return;
     if (siphonPointerMove(x, y, id)) return;
-    if (cargoManifestOpen) { cargoManifestPointerMove(x, y); return; }
     if (ledgerOpen) { ledgerPointerMove(x, y); return; }
     touch.x = x;
     touch.y = y;

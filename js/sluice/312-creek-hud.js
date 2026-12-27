@@ -44,7 +44,7 @@
       '<div class="hc-instruments">'+
       '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
-      '<button id="hc-cargo" data-hc="cargo" title="Open cargo manifest [I]"><small>Ore cargo</small><b></b></button></div>'+
+      '<button id="hc-cargo" data-hc="cargo" title="Inspect cargo [I]" aria-haspopup="dialog" aria-keyshortcuts="i">'+p3Icon('cargo')+'<span><small>Ore cargo</small><b id="hc-load"></b></span><kbd>I</kbd></button></div>'+
       '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Outfit','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch (right click)')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
@@ -61,7 +61,7 @@
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
     root.addEventListener('click',function(e){
       var b=e.target.closest('[data-hc]'); if(!b||b.disabled)return;
-      e.stopPropagation();p3Action(b.dataset.hc); if(!p3Pane){b.blur();canvas.focus({preventScroll:true});}
+      e.stopPropagation();p3Action(b.dataset.hc); if(!p3Pane&&!cargoManifestOpen){b.blur();canvas.focus({preventScroll:true});}
     });
     root.addEventListener('contextmenu',function(e){e.preventDefault();});
     if(!p3El.bath||!ENABLE_BATH)p3El.bath.hidden=true;
@@ -193,7 +193,8 @@
   function p3Refresh(){
     if (!p3||!player||introPhase!=='done'){if(p3UI)p3UI.hidden=true;return;}
     if(!p3UI)p3Build();
-    var hide=gameWon||gameOver||sluiceStationOpen||ledgerOpen||cargoManifestOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
+    if(cargoManifestOpen)return; // The cargo hold owns the desk until closed.
+    var hide=gameWon||gameOver||sluiceStationOpen||ledgerOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
     if(p3UI.hidden!==hide)p3UI.hidden=hide;
     if(hide || p3Pane) return;
     var now=performance.now();if(now-p3LastHud<87)return;p3LastHud=now;
@@ -218,8 +219,9 @@
     p3Lit(a.fbar,fuel<20);p3Lit(a.hbar,hull<30);
     var d=Math.floor((player.y+PLAYER_H-SKY_ROWS*TILE+.1)/TILE);
     p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');p3Text(a.depth.lastChild,(d<-1?-d:Math.max(0,d))+' m');
-    p3Text(a.cargo.lastChild,cargoUsed()+' / '+maxCargo);
-    p3Lit(a.cargo,cargoUsed()>=maxCargo);
+    var used=cargoUsed();
+    p3Text(a.load,used+' / '+maxCargo);
+    p3Lit(a.cargo,used>=maxCargo || paydirtUsed()>=paydirtCapacity());
     var count=paydirtStored()+paydirtUsed();
     p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice'+(count?' · '+count:''));
     p3Lit(a.wash,!!(count || paydirt.pending)&&sluiceStationCanOpen());

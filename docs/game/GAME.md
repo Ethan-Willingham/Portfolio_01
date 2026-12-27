@@ -265,8 +265,8 @@ bathhouse visitors and soft surface residents (`ENABLE_JELLO` on), fall damage (
 on, a bad drop can kill on bare rock), flight (ONE unified model everywhere since v25.49:
 `flyTune` + the FLY FEEL presets), the night sky/weather/mountains/trees, audio (music + the
 procedural SFX bank), save/respawn, the Great Seam endgame chamber, the Mineral Ledger,
-and the Cargo Hold inspector (click the console's Cargo hatch or press I to see
-quantities, unit prices, and haul value while the mine is paused).
+and the Cargo hold (click Ore cargo or press I to pause the mine, inspect ore
+and bulk samples, and check the expected pump sale).
 
 **Retired wild slimes (v28.58):** glass slimes no longer spawn on pond banks or
 underground. Loading an existing save removes their dormant tiles and live bodies.
@@ -304,7 +304,7 @@ Bathhouse visitors and round surface residents remain enabled and keep their sav
 | `245-ui-kit.js` | the reusable modal kit: fizzed-world backdrop + the catalog modal (tabs/list/detail/action) |
 | `250/270/275/280-shop-*.js` | the STORE modal spec + routing (250) and its workshop, exhaust and shelf item builders (270/275/280) |
 | `190-smoke-webgl.js` / `191-rig-exhaust.js` / `195-exhaust-catalog.js` | independent smoke solver instances, live rig exhaust adapter, cosmetic catalog, ownership and persistence |
-| `297-cargo-manifest.js` | current cargo inspection: grouped mineral quantities, exact prices, responsive pages, and modal input |
+| `297-cargo-manifest.js` / `298-cargo-art.js` | ore and bulk trays, pump value, inspection controls, specimen art and scale |
 | `080-update-camera.js` | movement, drilling, fuel burn, the one flight integrator, the SFX shims |
 | `157-particle-rain.js` / `158-rain-lakes.js` / `159-snow-*.js` | physical weather, finite lakes, granular snow and melting |
 | `156-render-planet.js` | pixel-art continents and oceans below the sky horizon, lit by the existing day/night cycle |

@@ -123,13 +123,15 @@ visible beyond the copper rim until it reaches the floor and drains away.
 > detail where it would crowd a reading. This supersedes the removal of
 > these physical cues in the clarity amendment below.
 >
-> Cargo is a raised hatch with a brass label and an opening chevron. Click
-> or tap it, or press I, to inspect the current haul. The shared panel kit
-> shows mineral specimens, separate regular and shiny groups, quantities,
-> weighted slots, exact unit prices, line totals, and the total haul value.
-> The mine and gameplay input stay frozen while inspecting. Escape, I,
-> the top-right X, or the backdrop closes it. Pagination keeps type legible
-> on phones and short screens; all action targets are at least 44px.
+> In Hollow Creek, click or tap Ore cargo or press I to inspect the hold.
+> The mine pauses. Ore stacks appear in order of value, highest first.
+> Keep shiny grades separate and show weighted slots beside the ore gauge.
+> Bulk material has its own scoop count. Selecting a stack puts its specimen
+> under the lamp and shows prices or washing details. If the boiler needs
+> coal, show the expected pump sale alongside the amount kept for fuel.
+> Scroll the trays independently. The specimen, ore value and close button
+> stay visible. Escape, I, the X or the backdrop closes the hold.
+> Run `node tools/sluice-menu-smoke.mjs --cargo` to check the inspector.
 >
 > Pause subpages place Back at the top-left. Every pause page has an X at
 > the top-right that resumes play without changing the save. Both controls

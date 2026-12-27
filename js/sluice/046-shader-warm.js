@@ -742,12 +742,11 @@
   }
 
   // Station store tabs while fading in and fully open, drill upgrade art for
-  // every tier at list and detail sizes, the cargo manifest and the mineral
-  // ledger, each drawn with temporary open state, then closed without animation.
+  // every tier at list and detail sizes and the mineral ledger. The native
+  // cargo panel paints its specimen canvases on demand.
   function shaderWarmMenus() {
     var modal = ukModal, modalState = ukState, openT = ukOpenT, closeT = ukCloseT;
-    var lastTab = storeLastTab, manifest = cargoManifestOpen, page = cargoManifestPage;
-    var hold = cargo, ledger = ledgerOpen;
+    var lastTab = storeLastTab, ledger = ledgerOpen;
     try {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (!modal) {
@@ -770,15 +769,6 @@
       ctx.globalAlpha = 1;
       nsDrawExhaustSwatch(RIG_EXHAUST_CATALOG[0], 80, 300, 96);
       nsDrawExhaustSwatch(rigExhaustGet('prismatic'), 200, 300, 96);
-      cargo = [];
-      var types = ['coal', 'silver', 'amber', 'gold'];
-      for (var i = 0; i < types.length; i++) {
-        if (ORES[types[i]]) cargo.push({ type: types[i], shiny: i === 2 });
-      }
-      cargoManifestOpen = true;
-      cargoManifestPage = 0;
-      drawCargoManifest();
-      cargoManifestOpen = false;
       ledgerOpen = true;
       drawLedger();
       paydirtDrawMachine(ctx, {x:0,y:0,w:700,h:250}, {phase:'washing',progress:0.55,elapsed:4,color:BLD.woodBase,quantity:100,discoveries:0});
@@ -787,6 +777,6 @@
       ukModal = modal; ukState = modalState; ukOpenT = openT; ukCloseT = closeT;
       storeLastTab = lastTab;
       UK_HIT.length = 0;
-      cargoManifestOpen = manifest; cargoManifestPage = page; cargo = hold; ledgerOpen = ledger;
+      ledgerOpen = ledger;
     }
   }

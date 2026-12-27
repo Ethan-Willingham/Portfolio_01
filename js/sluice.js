@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.14';
+  var GAME_VERSION = 'v29.3.15';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -6804,12 +6804,11 @@
   }
 
   // Station store tabs while fading in and fully open, drill upgrade art for
-  // every tier at list and detail sizes, the cargo manifest and the mineral
-  // ledger, each drawn with temporary open state, then closed without animation.
+  // every tier at list and detail sizes and the mineral ledger. The native
+  // cargo panel paints its specimen canvases on demand.
   function shaderWarmMenus() {
     var modal = ukModal, modalState = ukState, openT = ukOpenT, closeT = ukCloseT;
-    var lastTab = storeLastTab, manifest = cargoManifestOpen, page = cargoManifestPage;
-    var hold = cargo, ledger = ledgerOpen;
+    var lastTab = storeLastTab, ledger = ledgerOpen;
     try {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (!modal) {
@@ -6832,15 +6831,6 @@
       ctx.globalAlpha = 1;
       nsDrawExhaustSwatch(RIG_EXHAUST_CATALOG[0], 80, 300, 96);
       nsDrawExhaustSwatch(rigExhaustGet('prismatic'), 200, 300, 96);
-      cargo = [];
-      var types = ['coal', 'silver', 'amber', 'gold'];
-      for (var i = 0; i < types.length; i++) {
-        if (ORES[types[i]]) cargo.push({ type: types[i], shiny: i === 2 });
-      }
-      cargoManifestOpen = true;
-      cargoManifestPage = 0;
-      drawCargoManifest();
-      cargoManifestOpen = false;
       ledgerOpen = true;
       drawLedger();
       paydirtDrawMachine(ctx, {x:0,y:0,w:700,h:250}, {phase:'washing',progress:0.55,elapsed:4,color:BLD.woodBase,quantity:100,discoveries:0});
@@ -6849,7 +6839,7 @@
       ukModal = modal; ukState = modalState; ukOpenT = openT; ukCloseT = closeT;
       storeLastTab = lastTab;
       UK_HIT.length = 0;
-      cargoManifestOpen = manifest; cargoManifestPage = page; cargo = hold; ledgerOpen = ledger;
+      ledgerOpen = ledger;
     }
   }
   // ====== SAVE / PERSISTENCE (v1, persistent-profile model) ======
@@ -7481,6 +7471,10 @@
       if (typeof p3Key==='function' && p3Key(e)) return;
       // Native menu buttons and sliders own their keyboard input while paused.
       if (gamePaused && e.key !== 'Escape') return;
+      if (!gamePaused && cargoManifestOpen) {
+        cargoManifestInput(e);
+        return;
+      }
       if (!gamePaused && sluiceStationOpen) {
         if (e.key === 'Tab') { e.preventDefault(); document.getElementById('gm-sluice-close').focus(); }
         if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
@@ -7500,11 +7494,6 @@
         return;
       }
       if (siphonKey(e)) { e.preventDefault(); return; }
-      if (!gamePaused && cargoManifestOpen) {
-        e.preventDefault();
-        if (!e.repeat) cargoManifestKeyDown(e.key);
-        return;
-      }
       if (!gamePaused && ledgerOpen) {
         e.preventDefault();
         if (!e.repeat) ledgerKeyDown(e.key);
@@ -7573,7 +7562,7 @@
     // Mobile play requires landscape, including iPadOS desktop-style agents.
     // Loading still warms the GPU behind the cover; ordinary simulation stops.
     var rotateScreen = document.getElementById('gm-rotate-screen');
-    var orientationControls = ['game-canvas', 'game-death', 'game-pause', 'game-intro', 'gm-pause-btn', 'gm-perf-recorder', 'gm-perf-panel', 'gm-sluice-panel', 'gm-sluice-btn'];
+    var orientationControls = ['game-canvas', 'game-death', 'game-pause', 'game-intro', 'gm-pause-btn', 'gm-perf-recorder', 'gm-perf-panel', 'gm-sluice-panel', 'gm-sluice-btn', 'hc-desk'];
     function syncMobileOrientation() {
       var blocked = isMobile && window.innerWidth <= window.innerHeight;
       if (rotateScreen) rotateScreen.hidden = !blocked;
@@ -7701,12 +7690,7 @@
     // outside of an open shop still works). passive:false because we call
     // preventDefault inside the handler when the shop is open.
     canvas.addEventListener('wheel', function (e) {
-      if (cargoManifestOpen) {
-        e.preventDefault();
-        var delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewH : 1);
-        cargoManifestWheel(delta);
-        return;
-      }
+      if (cargoManifestOpen) { e.preventDefault(); return; }
       handleShopWheel(e);
     }, { passive: false });
   }
@@ -7764,14 +7748,12 @@
     processPointerDown(p.x, p.y, 'mouse', e.button === 2);
   }
   function handleMouseMove(e) {
-    if (sluiceStationOpen) return;
+    if (sluiceStationOpen || cargoManifestOpen) return;
     var p = canvasPos(e.clientX, e.clientY);
     mouseCursor.x = p.x; mouseCursor.y = p.y;
     siphonPointerMove(p.x, p.y, 'mouse');
-    if (cargoManifestOpen) { cargoManifestPointerMove(p.x, p.y); return; }
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
-    canvas.style.cursor = bathMode ? bathRoomCursor(p) :
-      cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), p.x, p.y) ? 'pointer' : '';
+    canvas.style.cursor = bathMode ? bathRoomCursor(p) : '';
     if (itemWheel.open && itemWheel.pointerId === 'mouse') {
       updateItemWheelHover(p.x, p.y);
     }
@@ -7782,18 +7764,13 @@
   function handleMouseUp() { processPointerUp('mouse'); }
 
   function processPointerDown(x, y, id, right) {
-    if (sluiceStationOpen) return;
+    if (sluiceStationOpen || cargoManifestOpen) return;
     if (gamePaused || mobileLandscapeBlocked) return;
     if (UI_NEW && gameOver) return;
     if (bathMode) return; // The room owns pointer input, including right clicks.
     // Right click is a location-independent dump, including over buildings.
     if (right) { siphonPointerDown(x, y, id, true); return; }
-    if (cargoManifestOpen) { cargoManifestPointerDown(x, y); return; }
     if (ledgerOpen) { ledgerPointerDown(x, y); return; }
-    if (isMobile && cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), x, y)) {
-      cargoManifestToggle();
-      return;
-    }
     touch.active = true;
     touch.x = x;
     touch.y = y;
@@ -7959,13 +7936,13 @@
   }
 
   function processPointerMove(x, y, id) {
+    if (cargoManifestOpen) return;
     if (p3Jet.armed && (id === 'mouse' || id === p3Jet.pointer)) {
       p3Jet.x=x;p3Jet.y=y;
       if(id===p3Jet.pointer)return;
     }
     if (surfaceSlimeGrabMove(x / worldScale + cam.x, y / worldScale + cam.y, id)) return;
     if (siphonPointerMove(x, y, id)) return;
-    if (cargoManifestOpen) { cargoManifestPointerMove(x, y); return; }
     if (ledgerOpen) { ledgerPointerMove(x, y); return; }
     touch.x = x;
     touch.y = y;
@@ -8432,7 +8409,8 @@
         pauseMenuPage = 'main';
         // Enter is also the shop key. Returning focus to a button would
         // let its native Enter click reopen pause instead of entering town.
-        var target = document.getElementById('game-canvas');
+        var target = cargoView ? cargoView.buttons[cargoView.index] || cargoView.close :
+          document.getElementById('game-canvas');
         if (target && !loading) target.focus({ preventScroll: true });
       }
     }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
@@ -22178,12 +22156,18 @@
     forgeStock[type] += n;
     return true;
   }
+  // Read without transferring anything so the hold and the pump agree.
+  function forgeReserveNeeded(unit) {
+    var type = cargoType(unit);
+    return ENABLE_BATH && FORGE_RESERVE[type] && forgeCargoMatches(unit, type) ?
+      Math.max(0, FORGE_RESERVE[type] - forgeStock[type]) : 0;
+  }
   function forgeStockCargo() {
     if (!ENABLE_BATH) return false;
     var added = { coal: 0, iron: 0 };
     for (var i = cargo.length - 1; i >= 0; i--) {
       var type = cargoType(cargo[i]);
-      if (!FORGE_RESERVE[type] || !forgeCargoMatches(cargo[i], type) || forgeStock[type] >= FORGE_RESERVE[type]) continue;
+      if (!forgeReserveNeeded(cargo[i])) continue;
       forgeStock[type]++; added[type]++; cargo.splice(i, 1);
     }
     if (!added.coal && !added.iron) return false;
@@ -38446,7 +38430,7 @@
     } else {
       // v11.3 — Console primitive. Empty bay frames; instruments land in stage 4.
       var _rCon = performance.now();
-      if (!PERF_DISABLE_CONSOLE && (shopState !== 'closed' || cargoManifestOpen || ledgerOpen)) drawConsole();
+      if (!PERF_DISABLE_CONSOLE && (shopState !== 'closed' || ledgerOpen)) drawConsole();
       perfMark('render.console', _rCon);
       // v25.37 — the dock-sale payout reveal (placards + chips + telegraph)
       // draws HERE, in the full-screen HUD pass, every frame. It used to render
@@ -38487,7 +38471,6 @@
     // Mineral Ledger: full-screen collection catalogue (295), toggled via
     // ledgerToggle(). Guarded so the build stays coherent if 295 is absent.
     if (typeof drawLedger === 'function' && ledgerOpen) drawLedger();
-    if (cargoManifestOpen) drawCargoManifest();
     // Onboarding radio bubble (057), screen-space, above the HUD.
     // Contextual directions are rendered in the instrument strip.
     // General radio messages (058): showMsg's UI_NEW surface. Same plate
@@ -69158,13 +69141,10 @@
   // The console hatch and I open this page. It owns input and freezes the
   // mine while open; the pause overlay remains the owner on focus loss.
   var cargoManifestOpen = false;
-  var cargoManifestPage = 0;
-  var cargoManifestHover = null;
-  var cargoManifestWheelDelta = 0;
-  var cargoManifestWheelAt = 0;
+  var cargoView = null;
 
   function cargoManifestCanOpen() {
-    return !gamePaused && !gameOver && !gameWon && !shopOpen &&
+    return !gamePaused && !mobileLandscapeBlocked && !p3Pane && !bathFading && !gameOver && !gameWon && !shopOpen &&
       shopState === 'closed' && !ledgerOpen && !itemWheel.open &&
       !(typeof sluiceStationOpen !== 'undefined' && sluiceStationOpen) &&
       !(typeof bathMode !== 'undefined' && bathMode) &&
@@ -69196,34 +69176,6 @@
     drillSfxStopT = 0;
   }
 
-  function cargoManifestToggle() {
-    if (!cargoManifestOpen && !cargoManifestCanOpen()) return false;
-    cargoManifestOpen = !cargoManifestOpen;
-    cargoManifestPage = 0;
-    cargoManifestHover = null;
-    cargoManifestWheelDelta = 0;
-    cargoManifestClearInput();
-    canvas.style.cursor = '';
-    return cargoManifestOpen;
-  }
-
-  // consoleBayLayout is logical; all pointer handlers use CSS pixels.
-  function cargoManifestButtonRect() {
-    if (!UI_NEW) return null;
-    var scale = consoleScale();
-    for (var i = 0; i < consoleBayLayout.length; i++) {
-      var L = consoleBayLayout[i];
-      if (L.bay.id !== 'cargo') continue;
-      return { x: Math.floor(L.bx * scale), y: Math.floor(L.by * scale),
-        w: Math.ceil(L.bw * scale), h: Math.ceil(L.bh * scale) };
-    }
-    return null;
-  }
-
-  function cargoManifestContains(r, x, y) {
-    return !!r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-  }
-
   function cargoManifestRows() {
     var groups = {}, rows = [];
     var oreOrder = ledgerOreList();
@@ -69236,16 +69188,18 @@
         row = groups[key] = { key: key, type: type, shiny: shiny,
           label: def ? def.label || type : 'Unknown mineral', quantity: 0,
           unitSlots: cargoUnitSlots(unit), slots: 0,
-          unitValue: cargoUnitValue(unit), total: 0,
+          unitValue: cargoUnitValue(unit), total: 0, reserve: 0,
           specimenIndex: Math.max(0, oreOrder.indexOf(type)) };
         rows.push(row);
       }
       row.quantity++;
+      if (row.reserve < forgeReserveNeeded(unit)) row.reserve++;
       row.slots += cargoUnitSlots(unit);
       row.total += cargoUnitValue(unit);
     }
     rows.sort(function (a, b) {
-      return a.specimenIndex - b.specimenIndex || Number(a.shiny) - Number(b.shiny);
+      // The largest contribution to this haul is already on the scale at open.
+      return b.total - a.total || a.specimenIndex - b.specimenIndex || Number(b.shiny) - Number(a.shiny);
     });
     // Unwashed material uses the bulk bin. It never takes mineral slots or
     // contributes a guessed sale price to the ore haul.
@@ -69262,182 +69216,503 @@
 
   function cargoManifestSummary(rows) {
     rows = rows || cargoManifestRows();
-    var total = 0;
-    for (var i = 0; i < rows.length; i++) total += rows[i].total;
-    return { quantity: cargo.length, slots: cargoUsed(), capacity: maxCargo, total: total,
+    var total = 0, withheld = 0;
+    for (var i = 0; i < rows.length; i++) {
+      total += rows[i].total;
+      if (rows[i].reserve) withheld += rows[i].unitValue * rows[i].reserve;
+    }
+    return { quantity: cargo.length, slots: cargoUsed(), capacity: maxCargo, total: total, sale: total - withheld,
       bulk: paydirtUsed(), bulkCapacity: paydirtCapacity(), stored: paydirtStored() };
   }
 
-  function cargoManifestLayout(rows) {
-    rows = rows || cargoManifestRows();
-    var compact = viewH < 420;
-    var short = viewH < 300;
-    var margin = compact ? 8 : 16;
-    var w = Math.max(200, Math.min(880, viewW - margin * 2));
-    var pad = w < 440 ? 14 : 18;
-    var wide = w >= 600;
-    var headerH = wide ? (compact ? 96 : 114) : (compact ? 78 : 98);
-    var rowH = wide ? (compact ? 60 : 72) : (short ? 74 : 94);
-    var gap = 6, footerH = 78;
-    var perPage = Math.max(1, Math.min(Math.max(1, rows.length),
-      Math.floor((viewH - margin * 2 - headerH - footerH + gap) / (rowH + gap))));
-    var pages = Math.max(1, Math.ceil(rows.length / perPage));
-    cargoManifestPage = Math.max(0, Math.min(pages - 1, cargoManifestPage));
-    var listH = perPage * rowH + (perPage - 1) * gap;
-    var h = headerH + listH + footerH;
-    var x = Math.floor((viewW - w) / 2), y = Math.floor((viewH - h) / 2);
-    var footY = y + headerH + listH;
-    return { x: x, y: y, w: w, h: h, pad: pad, wide: wide, short: short, compact: compact,
-      listX: x + pad, listY: y + headerH, listW: w - pad * 2, listH: listH,
-      rowH: rowH, gap: gap, perPage: perPage, pages: pages, footerY: footY,
-      close: { x: x + w - pad - 44, y: y + (compact ? 8 : 18), w: 44, h: 44 },
-      prev: { x: x + pad, y: footY + 28, w: 80, h: 44 },
-      next: { x: x + w - pad - 80, y: footY + 28, w: 80, h: 44 } };
+  function cargoNumber(n) { return n.toLocaleString('en-US'); }
+  function cargoPrice(n) { return '$' + cargoNumber(n); }
+  function cargoCount(n, unit) { return cargoNumber(n) + ' ' + unit + (n === 1 ? '' : 's'); }
+
+  function cargoTray(rows, bulk, used, cap) {
+    var title = bulk ? 'Bulk bin' : 'Ore';
+    var gauge = '<div class="hold-gauge' + (used >= cap ? ' full' : '') + '">' +
+      p3Icon(bulk ? 'scoop' : 'prism') + '<h3>' + title + '</h3>' +
+      '<div class="hold-meter" aria-hidden="true" style="--ticks:' + (bulk ? 30 : cap) + '">' +
+      '<i style="width:' + Math.min(100, 100 * used / cap) + '%"></i></div>' +
+      '<span><b>' + cargoNumber(used) + '</b> / ' + cargoNumber(cap) + (bulk ? ' scoops' : ' slots') + '</span></div>';
+    var slots = '';
+    rows.forEach(function (r, i) {
+      if (!!r.bulk !== bulk) return;
+      var name = (r.shiny ? 'Shiny ' : '') + r.label;
+      var quantity = cargoCount(r.quantity, bulk ? 'scoop' : 'piece');
+      slots += '<button type="button" data-stack="' + i + '" aria-pressed="false" tabindex="-1" ' +
+        'aria-label="' + name + ', ' + quantity + (bulk ? '' : ', ' + cargoPrice(r.total)) + '">' +
+        '<canvas width="40" height="40" aria-hidden="true"></canvas>' +
+        '<span class="hold-qty">×' + cargoNumber(r.quantity) + '</span>' +
+        '<span class="hold-name">' + name + '</span>' +
+        (bulk ? '' : '<b class="hold-price">' + cargoPrice(r.total) + '</b>') + '</button>';
+    });
+    return '<section class="hold-tray' + (bulk ? ' earth' : '') + '">' + gauge +
+      (slots ? '<div class="hold-grid">' + slots + '</div>' :
+        '<p class="hold-vacant">' + (bulk ? 'Drill dirt or stone to fill the bin.' : 'Mine a mineral seam to collect ore.') + '</p>') + '</section>';
   }
 
-  function cargoManifestHitAt(x, y, L) {
-    if (cargoManifestContains(L.close, x, y)) return 'close';
-    if (cargoManifestContains(L.prev, x, y)) return 'prev';
-    if (cargoManifestContains(L.next, x, y)) return 'next';
-    if (!cargoManifestContains(L, x, y)) return 'backdrop';
-    return null;
+  function cargoDetails(row) {
+    function line(label, value) {
+      return '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>';
+    }
+    var body, grade;
+    if (row.bulk) {
+      var material = paydirtType(row.type);
+      grade = 'Unwashed';
+      body = line('Quantity', cargoCount(row.quantity, 'scoop')) +
+        line('Depth range', row.depth) + line('May yield', material.loot[3].name);
+    } else {
+      grade = row.shiny ? 'Shiny ×' + SHINY_VALUE_MULT : cargoCount(row.quantity, 'piece');
+      var slots = cargoCount(row.slots, 'slot') + (row.quantity > 1 ? ' (' + row.unitSlots + ' each)' : '');
+      body = line('Unit price', cargoPrice(row.unitValue)) +
+        line('Space used', slots) +
+        line('Stack value', cargoPrice(row.total));
+    }
+    return '<div class="hold-nameplate"><h3>' + row.label + '</h3><small>' + grade +
+      '</small></div><dl>' + body + '</dl>';
   }
 
-  function cargoManifestMovePage(direction) {
-    var L = cargoManifestLayout();
-    cargoManifestPage = Math.max(0, Math.min(L.pages - 1, cargoManifestPage + direction));
+  function cargoManifestSelect(index, focus) {
+    var view = cargoView;
+    if (!view || !view.rows.length) return;
+    index = Math.max(0, Math.min(view.rows.length - 1, index));
+    var target = view.buttons[index];
+    if (view.index !== index) {
+      var old = view.buttons[view.index];
+      if (old) { old.tabIndex = -1; old.setAttribute('aria-pressed', 'false'); }
+      view.index = index;
+      target.tabIndex = 0;
+      target.setAttribute('aria-pressed', 'true');
+      view.detail.innerHTML = cargoDetails(view.rows[index]);
+      view.detail.scrollTop = 0;
+      cargoDrawBench(view.bench, target.querySelector('canvas'), view.rows[index]);
+    }
+    if (focus) target.focus({preventScroll:true});
+    // Keep the selected specimen visible without moving the page around the game.
+    var item = target.getBoundingClientRect(), tray = view.trays.getBoundingClientRect();
+    if (item.top === view.buttons[0].getBoundingClientRect().top) view.trays.scrollTop = 0;
+    else if (item.top < tray.top) view.trays.scrollTop += item.top - tray.top - 4;
+    else if (item.bottom > tray.bottom) view.trays.scrollTop += item.bottom - tray.bottom + 4;
   }
 
-  function cargoManifestPointerDown(x, y) {
-    if (!cargoManifestOpen) return false;
-    var hit = cargoManifestHitAt(x, y, cargoManifestLayout());
-    if (hit === 'close' || hit === 'backdrop') cargoManifestToggle();
-    else if (hit === 'prev') cargoManifestMovePage(-1);
-    else if (hit === 'next') cargoManifestMovePage(1);
-    return true;
+  function cargoManifestBuild() {
+    var desk = p3El.desk, rows = cargoManifestRows(), summary = cargoManifestSummary(rows);
+    var reserves = rows.filter(function (r) { return r.reserve; }).map(function (r) {
+      return r.reserve + ' ' + r.label.toLowerCase();
+    });
+    var status = reserves.length ? 'Pump sale <b>' + cargoPrice(summary.sale) + '</b> · ' +
+      reserves.join(' + ') + ' for the boiler' : 'Dock at the pump to sell ore and unload the bin.';
+    var html = '<div id="hc-hold" class="hc-window" role="dialog" aria-modal="true" aria-labelledby="hold-title">' +
+      '<header><canvas class="hold-cart" width="48" height="36" aria-hidden="true"></canvas>' +
+      '<h2 id="hold-title">Cargo hold</h2><div class="hold-value"><small>Ore value</small><b>' + cargoPrice(summary.total) +
+      '</b></div><button type="button" id="hold-exit" aria-label="Close cargo" aria-keyshortcuts="Escape i">' +
+      p3Icon('close') + '</button></header><div class="hold-body' + (rows.length ? '' : ' vacant') + '">' +
+      '<div class="hold-trays">' + cargoTray(rows, false, summary.slots, summary.capacity) +
+      cargoTray(rows, true, summary.bulk, summary.bulkCapacity) + '</div>' +
+      '<div class="hold-inspect"><div class="hold-scene"><canvas width="400" height="112" aria-hidden="true"></canvas></div>' +
+      '<div class="hold-detail" aria-live="polite" aria-atomic="true">' +
+      (rows.length ? '' : '<h3>Your hold is empty.</h3><p>Ore and bulk travel separately.</p>') +
+      '</div></div></div><footer><div>' + p3Icon('pump') + '<span>' + status + '</span></div>' +
+      '<div>' + p3Icon('mark') + '<span><b>' + cargoCount(summary.stored, 'scoop') + '</b> at the mill</span></div></footer></div>';
+    desk.innerHTML = html;
+    desk.hidden = false;
+    p3El.game.hidden = true;
+    p3UI.hidden = false;
+    var view = cargoView = {
+      rows:rows, index:-1, width:canvas.width, height:canvas.height,
+      buttons:desk.querySelectorAll('[data-stack]'), trays:desk.querySelector('.hold-trays'),
+      close:desk.querySelector('#hold-exit'), detail:desk.querySelector('.hold-detail'),
+      bench:desk.querySelector('.hold-scene canvas')
+    };
+    cargoDrawCart(desk.querySelector('.hold-cart').getContext('2d'), rows.length > 0);
+    view.buttons.forEach(function (b, i) {
+      cargoDrawSample(b.querySelector('canvas'), rows[i]);
+    });
+    if (rows.length) cargoManifestSelect(0, true);
+    else { cargoDrawBench(view.bench, null, null); view.close.focus({preventScroll:true}); }
+    desk.addEventListener('click', cargoManifestClick);
   }
 
-  function cargoManifestPointerMove(x, y) {
-    if (!cargoManifestOpen) return false;
-    cargoManifestHover = cargoManifestHitAt(x, y, cargoManifestLayout());
-    canvas.style.cursor = cargoManifestHover ? 'pointer' : '';
-    return true;
+  function cargoManifestClick(e) {
+    if (!cargoView || gamePaused || mobileLandscapeBlocked) return;
+    if (e.target === p3El.desk || e.target.closest('#hold-exit')) { cargoManifestToggle(); return; }
+    var b = e.target.closest('[data-stack]');
+    if (b) {
+      if (cargoView.index !== Number(b.dataset.stack)) sfxPlay('ui-click', {gain:0.4});
+      cargoManifestSelect(Number(b.dataset.stack), true);
+    }
+  }
+
+  function cargoManifestToggle() {
+    if (!cargoManifestOpen && !cargoManifestCanOpen()) return false;
+    cargoManifestOpen = !cargoManifestOpen;
+    cargoManifestClearInput();
+    canvas.style.cursor = '';
+    if (cargoManifestOpen) {
+      if (!p3UI) p3Build();
+      canvas.parentNode.classList.add('inspecting-cargo');
+      surfaceSlimeGrabEnd(undefined, true);
+      p3Jet.pointer = null;
+      siphonStop();
+      cargoManifestBuild();
+    } else {
+      canvas.parentNode.classList.remove('inspecting-cargo');
+      p3El.desk.removeEventListener('click', cargoManifestClick);
+      p3El.desk.hidden = true;
+      p3El.desk.innerHTML = '';
+      p3El.game.hidden = false;
+      p3LastHud = 0;
+      cargoView = null;
+      if (!gamePaused) canvas.focus({preventScroll:true});
+      lastTime = performance.now();
+      simDebt = 0;
+    }
+    sfxPlay('ui-click');
+    return cargoManifestOpen;
+  }
+
+  function cargoManifestResize() {
+    if (canvas.width === cargoView.width && canvas.height === cargoView.height) return;
+    cargoView.width = canvas.width;
+    cargoView.height = canvas.height;
+    render();
+    cargoManifestSelect(cargoView.index, false);
+  }
+
+  // Tab rotates between the selected stack and Close. Arrow keys and the
+  // controller move within the trays, including across unequal row lengths.
+  function cargoManifestInput(e) {
+    var view = cargoView;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      var button = view.buttons[view.index];
+      (button && document.activeElement === view.close ? button : view.close).focus({preventScroll:true});
+      return;
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && p3El.desk.contains(e.target)) return;
+    e.preventDefault();
+    if (!e.repeat || e.key.indexOf('Arrow') === 0) cargoManifestKeyDown(e.key);
   }
 
   function cargoManifestKeyDown(key) {
-    if (!cargoManifestOpen) return false;
-    if (key === 'Escape' || key === 'i' || key === 'I' || key === 'x' || key === 'X') cargoManifestToggle();
-    else if (key === 'ArrowLeft' || key === 'PageUp') cargoManifestMovePage(-1);
-    else if (key === 'ArrowRight' || key === 'PageDown') cargoManifestMovePage(1);
-    else if (key === 'Home') cargoManifestPage = 0;
-    else if (key === 'End') cargoManifestPage = cargoManifestLayout().pages - 1;
-    return true;
-  }
-
-  function cargoManifestWheel(delta) {
-    if (!cargoManifestOpen) return false;
-    var now = performance.now();
-    if (now - cargoManifestWheelAt < 220) return true;
-    cargoManifestWheelDelta += delta;
-    if (Math.abs(cargoManifestWheelDelta) >= 70) {
-      cargoManifestMovePage(cargoManifestWheelDelta > 0 ? 1 : -1);
-      cargoManifestWheelDelta = 0;
-      cargoManifestWheelAt = now;
-    }
-    return true;
-  }
-
-  function drawCargoManifest() {
     if (!cargoManifestOpen) return;
-    var rows = cargoManifestRows(), summary = cargoManifestSummary(rows);
-    var L = cargoManifestLayout(rows);
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.imageSmoothingEnabled = false;
-    ukFizzDraw(1);
-    ctx.fillStyle = 'rgba(9,11,16,0.5)';
-    ctx.fillRect(0, viewH - consoleHeight(), viewW, consoleHeight());
-    ukPanelBox(L.x, L.y, L.w, L.h);
-    nsText('CARGO HOLD', L.listX, L.y + (L.compact ? 14 : 23), L.w < 440 ? 18 : 24, UIT_TEXT);
-    ukButton(L.close, 'X', 'ghost', cargoManifestHover === 'close', 0, 14);
-    var summaryText = 'Ore ' + summary.slots.toLocaleString() + '/' + summary.capacity.toLocaleString() +
-      ' slots';
-    if (L.wide) summaryText += ' / Bulk ' + summary.bulk.toLocaleString() + '/' + summary.bulkCapacity.toLocaleString();
-    ukMono(summaryText, L.listX, L.y + (L.compact ? 50 : 65), 11, UIT_BODY);
-    var bulkLine = L.wide ? 'Dock to store dirt and stone. Stored at sluice: ' + summary.stored.toLocaleString() :
-      'Bulk ' + summary.bulk.toLocaleString() + '/' + summary.bulkCapacity.toLocaleString() + ' / stored ' + summary.stored.toLocaleString();
-    ukMono(ukFitText(bulkLine, L.listW, 11, true), L.listX, L.y + (L.compact ? 65 : 80), 11,
-      summary.bulk >= summary.bulkCapacity ? UIT_GOLD : UIT_DIM);
-    if (L.wide) {
-      ukMono('MATERIAL', L.listX + 56, L.listY - 10, 11, UIT_DIM);
-      ukMono('QTY', L.listX + L.listW - 246, L.listY - 10, 11, UIT_DIM, 'right');
-      ukMono('EACH', L.listX + L.listW - 128, L.listY - 10, 11, UIT_DIM, 'right');
-      ukMono('TOTAL', L.listX + L.listW - 12, L.listY - 10, 11, UIT_DIM, 'right');
+    if (key === 'Escape' || key === 'i' || key === 'I' || key === 'x' || key === 'X') {
+      cargoManifestToggle();
+      return;
+    }
+    var view = cargoView, buttons = view.buttons, at = view.index;
+    if (!buttons.length) return;
+    var dir = key === 'ArrowUp' || key === 'PageUp' ? -1 : 1;
+    if (key === 'Home') at = 0;
+    else if (key === 'End') at = buttons.length - 1;
+    else if (key === 'ArrowLeft') at--;
+    else if (key === 'ArrowRight') at++;
+    else if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'PageUp' || key === 'PageDown') {
+      var pos = buttons[at].getBoundingClientRect(), target = pos.left + pos.width / 2;
+      var distance = key.indexOf('Page') === 0 ? view.trays.clientHeight : pos.height;
+      var best = Infinity;
+      for (var i = at + dir; buttons[i]; i += dir) {
+        var box = buttons[i].getBoundingClientRect(), dy = (box.top - pos.top) * dir;
+        if (dy <= 0) continue;
+        var score = 4 * Math.abs(dy - distance) + Math.abs(box.left + box.width / 2 - target);
+        if (score < best) { best = score; at = i; }
+        if (dy > distance + pos.height) break;
+      }
+    } else return;
+    cargoManifestSelect(at, true);
+  }
+  // The tray and the illuminated weighing pan share one transparent sprite
+  // per stack. All art is painted on open or selection, never per game tick.
+  function cargoStar(c, x, y, size) {
+    c.fillStyle = '#ffc04e';
+    c.fillRect(x - 1, y - 1, 3, 3);
+    c.fillStyle = '#fff5b7';
+    c.fillRect(x - size, y, 2 * size + 1, 1);
+    c.fillRect(x, y - size, 1, 2 * size + 1);
+    c.fillStyle = '#fff';
+    c.fillRect(x, y, 1, 1);
+  }
+
+  function cargoDrawSample(canvas, row) {
+    var c = canvas.getContext('2d');
+    c.imageSmoothingEnabled = false;
+    canvas.cargoBottom = 30;
+    if (row.bulk) {
+      cargoDrawHeap(c, row);
+    } else if (ORES[row.type]) {
+      // Use the ledger's exact mineral and variant with the dirt host removed.
+      // Frame the opaque part so the smallest nuggets read as well as geodes.
+      var sample = document.createElement('canvas');
+      sample.width = sample.height = TILE;
+      var g = sample.getContext('2d', {willReadFrequently:true});
+      var fr = 4001 + row.specimenIndex * 37, fc = 4007 + row.specimenIndex * 53;
+      var saved = ctx;
+      try {
+        ctx = g;
+        if (!drawEarlyOreAtlas(0, 0, fr, fc, row.type)) {
+          oreDepositPath(0, 0, fr, fc, row.type);
+          g.clip();
+          drawEarlyOreBase(0, 0, fr, fc, row.type);
+        }
+      } finally { ctx = saved; }
+      var pixels = g.getImageData(0, 0, TILE, TILE).data;
+      var left = TILE, top = TILE, right = 0, bottom = 0;
+      for (var y = 0; y < TILE; y++) for (var x = 0; x < TILE; x++) {
+        if (pixels[(y * TILE + x) * 4 + 3] < 158) continue;
+        left = Math.min(left, x); right = Math.max(right, x);
+        top = Math.min(top, y); bottom = Math.max(bottom, y);
+      }
+      var w = right - left + 1, h = bottom - top + 1;
+      var scale = Math.min(32 / w, 28 / h);
+      var dw = Math.round(w * scale), dh = Math.round(h * scale);
+      // The mine paints separated veins through a host tile. Leave some
+      // fractured country rock behind those veins when lifting a specimen.
+      var host = ['coal','copper','magnetite','pyrite','iron','silver','cobalt','gold','cinnabar',
+        'amethyst','uranium','fossil','peridot','platinum','diamond','painite','sulfur','unobtanium','emerald'];
+      var rock = host.indexOf(row.type) >= 0;
+      if (rock) cargoDrawMatrix(c, row);
+      canvas.cargoBottom = rock ? 35 : Math.round(20 - dh / 2) + dh;
+      if (w > 0 && h > 0) c.drawImage(sample, left, top, w, h, Math.round(20 - dw / 2), Math.round(20 - dh / 2), dw, dh);
+      if (row.shiny) {
+        cargoStar(c, 31, 7, 4);
+        cargoStar(c, 6, 24, 3);
+        cargoStar(c, 27, 33, 2);
+      }
+    } else {
+      c.fillStyle = '#edf1ce'; c.font = 'bold 22px ' + UI_FONT;
+      c.fillText('?', 14, 27);
+    }
+  }
+
+  function cargoDrawMatrix(c, row) {
+    var dirt = ORES[row.type].host === 'dirt' || row.type === 'fossil';
+    var ramp = dirt ? ['#261e1b','#55362a','#784934','#976047','#bb8359','#e1ad74'] :
+      ['#111722','#242534','#343747','#505365','#717786','#a1a29a'];
+    var seed = row.specimenIndex + 51;
+    function hash(n) { return tileHash01(seed, 107, n); }
+    // The sloping top and chipped silhouette are keyed to the mineral type.
+    // Keep the cut high enough to carry the uppermost loose chips.
+    var high = ['gold','amethyst','emerald','unobtanium','diamond'].indexOf(row.type) < 0;
+    for (var x=3; x<=36; x++) {
+      var u = x-19, h = hash(x);
+      var top = Math.round((high ? 9 : 18) + Math.abs(u) * .49 + Math.max(0, Math.abs(u)-12) * 1.45 +
+        1.4 * Math.sin(x * .62 + seed) + h * 1.6);
+      var bottom = Math.round(34 - Math.max(0, Math.abs(u)-8)*.62 + h*.7);
+      for (var y=top; y<=bottom; y++) {
+        var side = u + (y-22)*.45, v = y-top;
+        var tone = v < 2 ? 4 : v < 4 ? 3 : side < -7 ? 3 : side > 10 ? 1 : 2;
+        if (y > 27+Math.abs(u-2)*.22) tone--;
+        if (hash(x*211+y) < .09) tone++;
+        if (y === bottom || x===3 || x===36) tone=0;
+        c.fillStyle = ramp[tone]; c.fillRect(x,y,1,1);
+      }
+    }
+  }
+
+  function cargoDrawHeap(c, row) {
+    // Shaded strata in the same order as PAYDIRT_TYPES. Topsoil and river
+    // gravel need their own colours, independent of the ore in their loot.
+    var ramps = [
+      '43241c 693922 93502b b9743d e79f55 89ac55', '28303b 474f5c 757e82 a19f92 d0c4aa eadab3',
+      '4a1f1c 873224 b54829 d96542 f49557 ffcc85', '191e31 2b3549 475368 68788e 97a3ae b6cad5',
+      '5d341a 935524 b87531 d69844 f4bd60 ffdf91', '393345 75647c 9c9095 cdbcb2 fceadb fff8fc',
+      '314660 526677 708b9f a0c0d0 cfe6ee edffff', '263559 375585 5083af 86bad3 c1eff9 ffffff',
+      '231f2f 373040 554958 786571 9a8985 e27041', '181d23 222833 40434e 645864 918788 c2b2aa',
+      '441f30 652638 8e3634 b8533c e58048 ffb866', '32234a 4b3e77 735bb1 9685dc cfc1ed ffe8ff'
+    ];
+    var palette = ramps[row.specimenIndex].split(' ').map(function (s) { return '#' + s; });
+    var stone = row.kind === 'stone', seed = 905;
+    function rand() { return tileHash01(row.specimenIndex, 401, seed++); }
+    function chip(x, y, r) {
+      var h = Math.max(1, Math.round(r * (row.type === 'shale' ? 0.35 : 0.72)));
+      var tone = 1 + Math.floor(rand() * 3);
+      for (var dy = -h; dy <= h; dy++) {
+        var half = Math.round(r * (1 - 0.5 * Math.pow(Math.abs(dy) / h, 2)));
+        c.fillStyle = palette[dy === h ? 0 : dy > 0 ? tone - 1 : tone];
+        c.fillRect(x - half, y + dy, half * 2, 1);
+        c.fillStyle = palette[tone + (dy === -h ? 2 : 1)];
+        c.fillRect(x - half, y + dy, dy === -h ? half * 2 - 1 : 1, 1);
+      }
+    }
+    for (var i = 0; i < 17; i++) {
+      var wide = Math.round(2 + i * 0.8 + rand() * 2);
+      var offset = Math.round(2 * Math.sin(0.49 * i));
+      for (var j = -wide; j <= wide; j++) {
+        var shade = 3 - (j > 1 ? 1 : 0) - (i > 13 ? 1 : 0);
+        c.fillStyle = palette[Math.max(0, Math.min(4, shade + Math.floor(rand() * 3) - 1))];
+        c.fillRect(20 + j + offset, 12 + i, 1, 1);
+      }
+    }
+    if (stone) {
+      [[18,12,5],[25,16,5],[13,17,4],[20,20,5],[30,22,4],[8,24,4],[13,26,3],[24,25,4],[31,27,3]].forEach(function (v) {
+        chip(v[0], v[1], v[2]);
+      });
+    }
+    for (var k = 0; k < 31; k++) {
+      var sy = 13 + Math.floor(rand() * 18);
+      var sx = Math.floor(20 + (rand() - 0.5) * (sy - 11) * 1.92);
+      c.fillStyle = palette[rand() < 0.22 ? 5 : (rand() < 0.5 ? 1 : 4)];
+      c.fillRect(sx, sy, rand() < 0.45 ? 2 : 1, 1);
+    }
+  }
+
+  // A shop-built timber ore cart, on the lid and on the empty bench.
+  function cargoDrawCart(c, loaded) {
+    function rect(color,x,y,w,h) { c.fillStyle = color; c.fillRect(x,y,w,h); }
+    var ink = '#0b151c', iron = '#46525c', light = '#9da99e';
+    if (loaded) {
+      var rocks = [[10,9,'#729198'],[16,6,'#eda948'],[25,3,'#80dbcb'],[32,8,'#da7a43'],[21,10,'#ffce65']];
+      rocks.forEach(function (r) {
+        rect(ink,r[0]-2,r[1]+2,10,8); rect(ink,r[0],r[1],6,2);
+        rect(r[2],r[0]-1,r[1]+3,8,6); rect(r[2],r[0]+1,r[1]+1,4,2);
+        rect('#fff5c1',r[0],r[1]+3,3,1); rect('#17223165',r[0]+4,r[1]+3,3,6);
+      });
+    }
+    rect(ink,5,11,38,5); rect(ink,9,24,30,4); rect(ink,4,25,40,2);
+    rect('#65757d',6,12,36,3); rect('#dbd1ad',7,12,34,1);
+    for (var y = 0; y < 10; y++) {
+      var inset = Math.floor(y / 3);
+      rect(ink,6+inset,15+y,36-inset*2,1);
+      rect(['#6c3325','#d7873f','#a65b32','#a65b32','#6c3325'][y%5],8+inset,15+y,32-inset*2,1);
+    }
+    rect('#edac54',10,17,7,1); rect('#733921',24,22,7,1);
+    rect('#9d6333',9,25,30,1);
+    [12,32].forEach(function (x) {
+      rect(ink,x,14,4,12); rect(iron,x,14,3,11); rect(light,x,16,2,1); rect(light,x,23,2,1);
+      rect(ink,x-3,27,10,5); rect(ink,x-2,26,8,7); rect(ink,x-1,25,6,9);
+      rect(iron,x-2,28,8,3); rect(iron,x-1,27,6,5); rect(light,x,27,4,1);
+      rect(ink,x,28,4,3); rect('#fab65b',x+1,28,2,2);
+    });
+    rect(ink,1,34,46,2); rect('#899898',2,34,44,1);
+  }
+
+  function cargoDrawBench(canvas, sample, row) {
+    var c = canvas.getContext('2d'), ink = '#0b1318';
+    c.save();
+    c.imageSmoothingEnabled = false;
+    // Extra wall either side lets short windows show the entire scale.
+    c.translate(100, 0);
+    function rect(color,x,y,w,h) { c.fillStyle = color; c.fillRect(x,y,w,h); }
+    function oval(color,x,y,rx,ry) {
+      c.fillStyle = color;
+      for (var i = -ry; i <= ry; i++) {
+        var dx = Math.round(rx * Math.sqrt(1 - i*i/(ry*ry)));
+        c.fillRect(x-dx,y+i,dx*2,1);
+      }
+    }
+    function bolt(x,y) {
+      rect(ink,x,y,3,3); rect('#596668',x,y,2,2); rect('#b3b193',x,y,1,1);
+    }
+    var wall = c.createLinearGradient(0,0,0,96);
+    wall.addColorStop(0,'#0a161a'); wall.addColorStop(0.64,'#283941'); wall.addColorStop(1,'#0e191e');
+    rect(wall,-100,0,400,112);
+    // Enamel panels, shadows in the joints and routed electrical cables.
+    for (var x = -80; x < 300; x += 40) {
+      rect('#050b105e',x,0,2,96); rect('#98abb615',x+2,0,1,96);
+      for (var y = 6; y < 95; y += 32) {
+        rect('#081419',x+5,y,2,2); rect('#536165',x+5,y,1,1);
+      }
+    }
+    for (var s = 0; s < 2; s++) {
+      c.save();
+      if (s) { c.translate(200,0); c.scale(-1,1); }
+      [0,1].forEach(function (k) {
+        for (var n = 10; n < 90; n++) {
+          var lineY = Math.round((s ? 8 : 3) + k*4 + (s ? 16 : 22) * Math.sin((n-11)/72*Math.PI) - n/7);
+          rect('#080f13',n,lineY,1,3); rect(k ? '#444d48' : '#524137',n,lineY,1,1);
+        }
+      });
+      rect(ink,-57,26,49,39);
+      rect('#2c3b3e',-55,28,45,35);
+      for (var vent=0;vent<7;vent++) {
+        rect('#0b171b',-52,31+4*vent,39,3);
+        rect('#465153',-51,31+4*vent,37,1);
+      }
+      rect(ink,6,0,18,95); rect('#243136',8,0,13,94);
+      rect('#485658',10,0,2,94); rect('#111c22',17,0,3,94);
+      rect('#0e171b',25,0,7,94); rect('#754730',26,0,5,94);
+      rect('#b07345',27,0,1,94); rect('#442b25',30,0,1,94);
+      [17,67].forEach(function (y) {
+        rect(ink,4,y,30,8); rect('#3f5055',5,y+1,28,5); rect('#69736c',6,y+1,26,1);
+        bolt(9,y+2); bolt(26,y+2);
+      });
+      rect('#0e181f',36,50,7,37); rect('#3f504f',37,51,5,35);
+      for (var j=0;j<11;j++) rect('#bac1a2',38,53+j*3,j%5 ? 2 : 4,1);
+      c.restore();
     }
 
-    var first = cargoManifestPage * L.perPage;
-    var end = Math.min(rows.length, first + L.perPage);
-    for (var i = first; i < end; i++) {
-      var row = rows[i];
-      var x = L.listX, y = L.listY + (i - first) * (L.rowH + L.gap);
-      ukInset(x, y, L.listW, L.rowH);
-      var sx = x + 12, sy = y + (L.wide ? Math.floor((L.rowH - TILE) / 2) : 8);
-      if (row.bulk) {
-        ctx.fillStyle = UIT_INSET_DK; ctx.fillRect(sx, sy, TILE, TILE);
-        ctx.fillStyle = row.color;
-        for (var grain = 0; grain < 9; grain++) {
-          var grainSize = row.kind === 'stone' ? 5 : 3;
-          ctx.fillRect(sx + 4 + (grain * 7 % 23), sy + 6 + (grain * 11 % 19), grainSize, grainSize);
-        }
-      } else if (ORES[row.type]) {
-        drawLedgerSpecimen(sx, sy, row.type, row.specimenIndex);
-        if (row.shiny) drawShinyTile(sx, sy, 4001 + row.specimenIndex * 37, 4007 + row.specimenIndex * 53, 0);
-      } else {
-        ukMono('?', sx + TILE / 2, sy + 23, 19, UIT_DIM, 'center');
-      }
-      ctx.strokeStyle = row.shiny ? UIT_GOLD : UIT_EDGE;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(sx - 0.5, sy - 0.5, TILE + 1, TILE + 1);
-      var ty = y + (L.wide ? 24 : L.short ? 18 : 23);
-      var nameW = L.wide ? L.listW - 330 : L.listW - 68;
-      ukMono(ukFitText(row.label, nameW, 13, true), x + 56, ty, 13, UIT_TEXT, 'left', true);
-      var detail = row.bulk ? 'Unwashed / bulk bin' : (row.shiny ? 'Shiny' : 'Regular') + ' / ' + row.unitSlots +
-        (row.unitSlots === 1 ? ' slot each' : ' slots each');
-      ukMono(ukFitText(detail, nameW, 11, true), x + 56, ty + 17, 11, row.shiny ? UIT_MONEY : UIT_DIM);
-      if (L.wide) {
-        ukMono(row.quantity.toLocaleString(), x + L.listW - 246, y + 34, 13, UIT_BODY, 'right');
-        if (row.bulk) {
-          ukMono('Wash at sluice', x + L.listW - 12, y + 34, 11, UIT_DIM, 'right');
-        } else {
-          ukMono('$' + row.unitValue.toLocaleString(), x + L.listW - 128, y + 34, 13, UIT_BODY, 'right');
-          ukMono('$' + row.total.toLocaleString(), x + L.listW - 12, y + 34, 14, UIT_MONEY, 'right');
-        }
-      } else {
-        var metaY = y + (L.short ? 51 : 64);
-        ukMono('Qty ' + row.quantity.toLocaleString(), x + 12, metaY, 11, UIT_BODY);
-        if (row.bulk) {
-          ukMono('No ore slots', x + L.listW - 12, metaY, 11, UIT_DIM, 'right');
-          ukMono('Wash at the surface sluice', x + 12, metaY + 17, 11, UIT_BODY);
-        } else {
-          ukMono('Each $' + row.unitValue.toLocaleString(), x + L.listW - 12, metaY, 11, UIT_BODY, 'right');
-          ukMono(row.slots.toLocaleString() + ' slots', x + 12, metaY + 17, 11, UIT_DIM);
-          ukMono('Total $' + row.total.toLocaleString(), x + L.listW - 12, metaY + 17, 11, UIT_MONEY, 'right');
-        }
+    // Inlaid timber counter and the pan's cast-iron housing.
+    rect('#131414',-100,87,400,25);
+    for (var board = 0; board < 4; board++) {
+      rect('#543729',-100,88+board*6,400,5); rect('#825839',-100,88+board*6,400,1);
+      for (var v=0;v<26;v++) {
+        rect(v%2 ? '#9c633a85' : '#20191a7d',Math.floor(200 * tileHash01(v,board,701)),89+board*6+v%4,2+v%17,1);
       }
     }
-    if (!rows.length) {
-      ukInset(L.listX, L.listY, L.listW, L.listH);
-      var ey = L.listY + Math.floor(L.listH / 2);
-      ukMono('Your hold is empty.', L.x + L.w / 2, ey - 3, 13, UIT_TEXT, 'center');
-      ukMonoWrap('Mine ore, dirt or stone to fill the hold.', L.x + L.w / 2, ey + 18, L.listW - 24, 11, 15, UIT_DIM, 2);
+    oval('#130f10aa',100,101,70,9);
+    if (sample) {
+      rect(ink,52,94,96,11); rect('#394449',54,92,92,11);
+      rect('#17232c',55,98,90,5); rect('#9e7041',55,102,90,1);
+      [58,127].forEach(function (x) {
+        for (var l=0;l<6;l++) rect(ink,x+l*3,95,2,5);
+      });
+      oval(ink,100,93,53,9); oval('#674329',100,91,52,8);
+      oval('#be8544',100,90,52,8); oval('#704528',100,89,52,7);
+      oval('#f1bf71',100,87,53,8); oval('#a77941',100,87,50,7);
+      oval('#594639',100,87,46,6); oval('#856c45',100,86,43,5);
+      // Enamel dial, brass bezel, painted graduations and a red pointer.
+      oval(ink,100,101,12,8); oval('#ba793a',100,101,11,7); oval('#ffe0a2',100,101,9,6);
+      for (var d=-3;d<=3;d++) rect('#514435',100+d*2,96+Math.round(d*d*.32),1,2);
+      var load = row.bulk ? row.quantity / paydirtCapacity() : row.slots / maxCargo;
+      var angle = (Math.min(load,1) - 0.5) * 2.25;
+      for (var a=0;a<7;a++) rect('#a83526',100+Math.round(a*Math.sin(angle)),103-Math.round(a*Math.cos(angle)),2,1);
+      rect(ink,99,102,3,2);
+      bolt(79,98); bolt(119,98);
     }
-
-    ukMono('ORE VALUE', L.listX, L.footerY + 20, 11, UIT_DIM);
-    ukMono('$' + summary.total.toLocaleString(), L.listX + L.listW, L.footerY + 21, 16, UIT_MONEY, 'right', true);
-    ukButton(L.prev, 'PREV', cargoManifestPage > 0 ? 'ghost' : 'locked', cargoManifestHover === 'prev', 0, 11);
-    ukButton(L.next, 'NEXT', cargoManifestPage < L.pages - 1 ? 'ghost' : 'locked', cargoManifestHover === 'next', 0, 11);
-    ukMono((cargoManifestPage + 1) + ' / ' + L.pages, L.x + L.w / 2, L.prev.y + 27, 12, UIT_BODY, 'center');
-    ctx.restore();
+    // A single warm pool of light under the wired pendant shade.
+    var beam = c.createLinearGradient(0,16,0,95);
+    beam.addColorStop(0,'#ffdc88ac'); beam.addColorStop(0.34,'#ffda743d'); beam.addColorStop(1,'#ffdf8420');
+    for (var py=19;py<91;py++) {
+      var r = Math.round(16+(py-19)*0.59);
+      rect(beam,100-r,py,r*2,1);
+    }
+    var glow = c.createRadialGradient(100,21,0,100,21,47);
+    glow.addColorStop(0,'#ffd67a9f'); glow.addColorStop(1,'#ffd67a00');
+    rect(glow,48,0,104,80);
+    rect(ink,96,0,8,9); rect('#9e7241',98,0,2,8);
+    rect(ink,91,5,18,6); rect('#bd7641',93,6,14,4);
+    for (var stripe=0;stripe<10;stripe++) {
+      var half = stripe+10;
+      rect(ink,100-half,8+stripe,half*2,1);
+      rect('#92532c',102-half,8+stripe,half*2-4,1);
+      rect('#c68945',103-half,8+stripe,half-1,1);
+      rect('#edb45e',106-half,8+stripe,3,1);
+    }
+    rect(ink,78,17,44,4); rect('#e49b43',79,17,42,2); rect('#ffce75',83,20,34,2);
+    rect('#fffbc2',86,21,28,2); rect('#fffde5',93,23,14,1);
+    for (var mote = 0; mote < 44; mote++) {
+      var my = Math.floor(26+tileHash01(mote,9,44)*57);
+      var mx = Math.floor(100+(tileHash01(mote,7,3)-.5)*my*1.24);
+      rect(mote%3 ? '#ffe39b65' : '#fff1b3c9',mx,my,1,1);
+    }
+    if (sample) {
+      oval('#201912aa',100,86,32,4);
+      // Seat even the flattest rock against the pan instead of centering
+      // its transparent padding in mid-air.
+      c.drawImage(sample,60,87 - 2 * sample.cargoBottom,80,80);
+      if (row.shiny) { cargoStar(c,57,54,3); cargoStar(c,138,66,4); }
+    } else {
+      c.save(); c.translate(52,27); c.scale(2,2);
+      cargoDrawCart(c,false); c.restore();
+    }
+    var shade = c.createLinearGradient(0,0,200,0);
+    shade.addColorStop(0,'#040c12ad'); shade.addColorStop(0.32,'#040c1200');
+    shade.addColorStop(0.68,'#040c1200'); shade.addColorStop(1,'#040c12ad');
+    rect(shade,-100,0,400,112);
+    c.restore();
   }
   // ========================================================================
   // v11.10 — Item radial wheel (UI_STYLE.md §8).
@@ -71254,7 +71529,7 @@
       '<div class="hc-instruments">'+
       '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
-      '<button id="hc-cargo" data-hc="cargo" title="Open cargo manifest [I]"><small>Ore cargo</small><b></b></button></div>'+
+      '<button id="hc-cargo" data-hc="cargo" title="Inspect cargo [I]" aria-haspopup="dialog" aria-keyshortcuts="i">'+p3Icon('cargo')+'<span><small>Ore cargo</small><b id="hc-load"></b></span><kbd>I</kbd></button></div>'+
       '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Outfit','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch (right click)')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
@@ -71271,7 +71546,7 @@
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
     root.addEventListener('click',function(e){
       var b=e.target.closest('[data-hc]'); if(!b||b.disabled)return;
-      e.stopPropagation();p3Action(b.dataset.hc); if(!p3Pane){b.blur();canvas.focus({preventScroll:true});}
+      e.stopPropagation();p3Action(b.dataset.hc); if(!p3Pane&&!cargoManifestOpen){b.blur();canvas.focus({preventScroll:true});}
     });
     root.addEventListener('contextmenu',function(e){e.preventDefault();});
     if(!p3El.bath||!ENABLE_BATH)p3El.bath.hidden=true;
@@ -71403,7 +71678,8 @@
   function p3Refresh(){
     if (!p3||!player||introPhase!=='done'){if(p3UI)p3UI.hidden=true;return;}
     if(!p3UI)p3Build();
-    var hide=gameWon||gameOver||sluiceStationOpen||ledgerOpen||cargoManifestOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
+    if(cargoManifestOpen)return; // The cargo hold owns the desk until closed.
+    var hide=gameWon||gameOver||sluiceStationOpen||ledgerOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
     if(p3UI.hidden!==hide)p3UI.hidden=hide;
     if(hide || p3Pane) return;
     var now=performance.now();if(now-p3LastHud<87)return;p3LastHud=now;
@@ -71428,8 +71704,9 @@
     p3Lit(a.fbar,fuel<20);p3Lit(a.hbar,hull<30);
     var d=Math.floor((player.y+PLAYER_H-SKY_ROWS*TILE+.1)/TILE);
     p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');p3Text(a.depth.lastChild,(d<-1?-d:Math.max(0,d))+' m');
-    p3Text(a.cargo.lastChild,cargoUsed()+' / '+maxCargo);
-    p3Lit(a.cargo,cargoUsed()>=maxCargo);
+    var used=cargoUsed();
+    p3Text(a.load,used+' / '+maxCargo);
+    p3Lit(a.cargo,used>=maxCargo || paydirtUsed()>=paydirtCapacity());
     var count=paydirtStored()+paydirtUsed();
     p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice'+(count?' · '+count:''));
     p3Lit(a.wash,!!(count || paydirt.pending)&&sluiceStationCanOpen());
@@ -85423,7 +85700,31 @@
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
       return;
     }
-    if (!cargoManifestOpen && !ledgerOpen && !gamePaused) paydirtAdvance(dt);
+    // The cargo inspector owns the full frame before gameplay hotkeys,
+    // purchases, damage, or consumables can run. I also accepts polled input.
+    if (!cargoManifestOpen && (keys['i'] || keys['I'])) {
+      keys['i'] = keys['I'] = false;
+      cargoManifestToggle();
+    }
+    if (cargoManifestOpen) {
+      if (typeof gamepadTick === 'function') gamepadTick(dt);
+      var manifestNow = {};
+      for (var manifestKey in keys) {
+        manifestNow[manifestKey] = !!keys[manifestKey];
+        if (keys[manifestKey] && !cargoManifestPadHeld[manifestKey]) cargoManifestKeyDown(manifestKey);
+        keys[manifestKey] = false;
+      }
+      cargoManifestPadHeld = manifestNow;
+      // The native inspector sits over the frozen mine. Only redraw the
+      // world when a resize clears the canvas while the panel is open.
+      if (cargoManifestOpen) cargoManifestResize();
+      if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
+      gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
+      return;
+    }
+    cargoManifestPadHeld = {};
+
+    if (!ledgerOpen && !gamePaused) paydirtAdvance(dt);
     if (sluiceStationOpen) {
       if (typeof gamepadTick === 'function') gamepadTick(dt);
       sluiceStationFrame();
@@ -85453,28 +85754,6 @@
     if (terrainChunkRebuildBoostFrames > 0) terrainChunkRebuildBoostFrames--;
     if (dt > 1 / 45) fluidPerfStress = Math.min(2, fluidPerfStress + dt * 4);
     else if (dt < 1 / 55) fluidPerfStress = Math.max(0, fluidPerfStress - dt * 1.5);
-
-    // The cargo inspector owns the full frame before gameplay hotkeys,
-    // purchases, damage, or consumables can run. I also accepts polled input.
-    if (!cargoManifestOpen && (keys['i'] || keys['I'])) {
-      keys['i'] = keys['I'] = false;
-      cargoManifestToggle();
-    }
-    if (cargoManifestOpen) {
-      if (typeof gamepadTick === 'function') gamepadTick(dt);
-      var manifestNow = {};
-      for (var manifestKey in keys) {
-        manifestNow[manifestKey] = !!keys[manifestKey];
-        if (keys[manifestKey] && !cargoManifestPadHeld[manifestKey]) cargoManifestKeyDown(manifestKey);
-        keys[manifestKey] = false;
-      }
-      cargoManifestPadHeld = manifestNow;
-      render();
-      if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
-      gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
-      return;
-    }
-    cargoManifestPadHeld = {};
 
     // The collection page owns input and holds the mine still while browsing.
     // Poll the controller here because the normal poll is below gameplay input.
