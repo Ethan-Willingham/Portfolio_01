@@ -261,13 +261,15 @@
       cloudTotal++;
       if (!veilTile.dirty && !veilTile.recolorDirty) clouds++;
     }
-    return { caption: ready < total ? 'Rendering terrain' : clouds < cloudTotal ? 'Building cloud cover' : 'Checking frame timing',
+    return {
       detail: ready + '/' + total + ' terrain chunks; ' + clouds + '/' + cloudTotal + ' cloud images; ' + Math.min(6, introSettledFrames) + '/6 complete frames.',
-      counts: { done: ready + clouds + Math.min(6, introSettledFrames), total: total + cloudTotal + 6, unit: 'checks' } };
+      counts: { done: ready + clouds + Math.min(6, introSettledFrames), total: total + cloudTotal + 6, unit: 'checks',
+        terrain: { done: ready, total: total, unit: 'chunks' },
+        clouds: { done: clouds, total: cloudTotal, unit: 'images' } } };
   }
   function loadingSceneTask(state, detail) {
     var cache = loadingCacheCounts();
-    loadingTask('scene', state, cache.detail + (detail || ''), cache.counts, cache.caption);
+    loadingTask('scene', state, cache.detail + (detail || ''), cache.counts);
   }
 
   function loadingCloudsReady() {

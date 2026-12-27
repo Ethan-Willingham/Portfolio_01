@@ -16,7 +16,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="manifest.json">
-  <title>Sluice · v29.5.4</title>
+  <title>Sluice · v29.5.5</title>
   <meta name="description" content="Sluice is my 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <link rel="preload" href="assets/fonts/century_supra_a_regular.woff2" as="font" type="font/woff2" crossorigin>
   <!-- Preload the HUD mono (Commit Mono) so the canvas readouts are crisp from the first frame. -->
@@ -40,8 +40,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="hollow.css?v=v29.5.4">
-  <link rel="stylesheet" href="sluice-menu.css?v=v29.5.4">
+  <link rel="stylesheet" href="hollow.css?v=v29.5.5">
+  <link rel="stylesheet" href="sluice-menu.css?v=v29.5.5">
   <style>
     /* Page-specific overrides for the Sluice game.
        The base panel system is in style.css. */
@@ -164,9 +164,9 @@
     }
     .loading-title.is-running span { visibility: hidden; }
     .loading-meter {
-      font-size: clamp(12px, 1.05cqw, 15px);
-      width: min(84cqw, max(250px, 39%, 30ch));
-      margin: 0 auto;
+      position: relative; left: 50%; transform: translateX(-50%);
+      font-size: clamp(12px, 1.1cqw, 15px);
+      width: min(92cqw, max(286px, 45%, 39ch));
     }
     .loading-track { height: 3px; background: #293437; }
     .loading-fill {
@@ -174,11 +174,16 @@
       transition: width 120ms linear;
     }
     .loading-readings {
-      display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
-      margin-top: clamp(8px, 1.4cqh, 14px); color: #a6b5b6;
+      display: grid; grid-template-columns: auto 1fr auto; align-items: baseline;
+      gap: 4px 1em; margin-top: clamp(8px, 1.4cqh, 14px);
+      font-variant-numeric: tabular-nums;
     }
-    #game-intro .loading-status { margin: 0; font: inherit; color: inherit; }
-    #gm-loading-percent { flex-shrink: 0; color: var(--loading-ink); font-variant-numeric: tabular-nums; }
+    #gm-loading-work { color: #8dc5c2; font-size: .94em; }
+    #gm-loading-meaning {
+      grid-column: 1 / -1; color: #a6b5b6;
+      font-size: clamp(12px, 1cqw, 14px);
+    }
+    #game-intro[data-state="error"] #gm-loading-meaning { display: none; }
     #game-intro[data-state="error"] .loading-fill { background: var(--menu-red, #ec7058); }
     .loading-build, .loading-details { position: absolute; bottom: max(0px, 3.5cqh - 22px); color: var(--loading-dim); }
     .loading-build { left: var(--loading-edge); font-size: 12px; line-height: 44px; }
@@ -241,7 +246,7 @@
         width: min(96cqw, 500px); top: 43%;
       }
       #game-intro[data-state="loading"] .loading-content:has(.loading-note:not([hidden])) .loading-title {
-        width: min(100%, max(0px, 190cqh - 318px)); margin: 0 auto;
+        width: min(100%, max(0px, 190cqh - 365px)); margin: 0 auto;
       }
       .loading-build { font-size: 11px; }
       .loading-details summary { font-size: 12px; }
@@ -601,14 +606,19 @@
                     <canvas id="gm-loading-water" width="288" height="128" aria-hidden="true"></canvas>
                   </h2>
                   <div class="loading-meter">
-                    <div class="loading-track" id="gm-loading-progress" role="progressbar" aria-label="Game preparation" aria-describedby="gm-loading-status" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="loading-fill" id="gm-loading-fill"></span></div>
-                    <div class="loading-readings"><p class="loading-status" id="gm-loading-status" role="status" aria-live="polite" aria-atomic="true">Loading Sluice</p><span id="gm-loading-percent" aria-hidden="true">0%</span></div>
+                    <div class="loading-track" id="gm-loading-progress" role="progressbar" aria-label="Game preparation" aria-describedby="gm-loading-status gm-loading-work gm-loading-meaning" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="loading-fill" id="gm-loading-fill"></span></div>
+                    <div class="loading-readings" role="status" aria-live="polite" aria-atomic="true">
+                      <span class="loading-status" id="gm-loading-status">JavaScript</span>
+                      <span id="gm-loading-work" aria-hidden="true"></span>
+                      <span id="gm-loading-percent" aria-hidden="true">0%</span>
+                      <span id="gm-loading-meaning">Loading the code that runs Sluice.</span>
+                    </div>
                   </div>
                   <p class="loading-note" id="gm-loading-note" hidden></p>
                   <button id="gm-loading-retry" type="button" hidden>Reload game</button>
                   <noscript><p class="loading-note">Enable JavaScript to play Sluice.</p></noscript>
                 </div>
-                <span class="loading-build">v29.5.4</span>
+                <span class="loading-build">v29.5.5</span>
                 <details class="loading-details" id="gm-loading-details">
                   <summary>Details</summary>
                   <div class="loading-sheet" tabindex="0" role="region" aria-label="Loading report">
@@ -758,24 +768,39 @@
       // Fixed preparation shares, not guessed seconds or download bytes.
       // Scene work gets room for its real draw/cache counters to be visible.
       var groupShares = [25, 10, 15, 45, 5];
-      // Player-facing lines follow running tasks. The diagnostic report keeps
-      // the literal resource names, measurements and fallback reasons.
+      // The upper line identifies the engine task. The lower line explains
+      // its effect in the game. Only the work counter changes within a task.
+      var counter = document.getElementById('gm-loading-work');
+      var meaning = document.getElementById('gm-loading-meaning');
       var taskStatus = {
-        'script-liquid-wgpu': 'Loading fluid engine',
-        'script-smoke-wgpu': 'Loading smoke effects',
-        'script-fire-wgpu': 'Loading fire effects',
-        'script-jello-wgpu': 'Loading slime physics',
-        'script-audio': 'Loading audio engine',
-        'script-smoke-presets': 'Loading smoke presets',
-        'script-sluice': status.textContent,
-        'font-regular': 'Loading HUD font',
-        'font-bold': 'Loading bold HUD font',
-        moon: 'Loading lunar texture',
-        water: 'Starting water physics',
-        fire: 'Compiling fire shaders',
-        shaders: 'Rendering test frames',
-        scene: 'Rendering the valley',
-        fence: 'Syncing graphics'
+        'script-sluice': [status.textContent, meaning.textContent],
+        'script-liquid-wgpu': ['Fluid simulation code', 'Loading the rules for water flow.'],
+        'script-smoke-wgpu': ['Smoke simulation code', 'Loading the rules for drifting smoke.'],
+        'script-fire-wgpu': ['Fire simulation code', 'Loading the rules for burning fuel.'],
+        'script-jello-wgpu': ['Soft-body physics code', 'Loading the rules for slime movement.'],
+        'script-audio': ['Audio engine', 'Loading the code that plays sound.'],
+        'script-smoke-presets': ['Smoke presets', 'Reading settings for smoke effects.'],
+        'font-regular': ['HUD font', 'Loading text for the gauges.'],
+        'font-bold': ['HUD font · Bold', 'Loading bold text for the gauges.'],
+        moon: ['Texture decoding', 'Reading the image used for the moon.'],
+        water: ['MLS-MPM fluid solver', 'Setting up water flow around rock.'],
+        fire: ['Combustion solver', 'Setting up how the boiler burns fuel.'],
+        shaders: ['Shader warm-up', 'Drawing effects now to reduce stutter.'],
+        scene: ['Scene rendering', 'Drawing the view around your rig.'],
+        terrain: ['Terrain cache', 'Drawing nearby ground in sections.'],
+        clouds: ['Cloud cache', 'Drawing clouds for reuse as you move.'],
+        frames: ['Frame timing', 'Measuring how fast the scene draws.'],
+        fence: ['GPU synchronization', 'Waiting for the last draw to finish.'],
+        'Checking for a save': ['Save validation', 'Looking for your latest valid save.'],
+        'Restoring your mine': ['Save restoration', 'Restoring your tunnels and equipment.'],
+        'Seeding ore veins': ['World generation', 'Carving caves and placing ore veins.'],
+        'Applying graphics': ['Graphics preset', 'Redrawing at your chosen quality.'],
+        'Preparing your mine': ['World generation', 'Building the mine and placing the rig.'],
+        'Entering bathhouse': ['Interior rendering', 'Drawing the baths and furnace.'],
+        'Returning outside': ['Exterior rendering', 'Drawing the ground outside the baths.'],
+        'Returning to town': ['Scene rendering', 'Redrawing the town around your rig.'],
+        'Rig ready': ['Rig ready', 'Startup complete.'],
+        'Ready': ['Ready', 'Scene loaded.']
       };
       var definitions = [
         ['script-liquid-wgpu', 'Water code', 0], ['script-smoke-wgpu', 'Smoke code', 0],
@@ -796,8 +821,12 @@
           child.inert = child === root ? !active() : active() || (paused && child !== pause);
         }
       }
-      function stage(text) {
-        if (root.getAttribute('data-state') === 'loading' && status.textContent !== text) status.textContent = text;
+      function stage(key, reading) {
+        if (root.getAttribute('data-state') !== 'loading') return;
+        var lines = taskStatus[key] || [key, ''];
+        if (status.textContent !== lines[0]) status.textContent = lines[0];
+        if (meaning.textContent !== lines[1]) meaning.textContent = lines[1];
+        if (counter.textContent !== (reading || '')) counter.textContent = reading || '';
       }
       function snapshot() {
         if (!run) return null;
@@ -878,10 +907,26 @@
           running[0];
       }
       function showTask(t) {
-        // Fast file loads share one readable line. Only the copy depends on
-        // this threshold. The meter always uses the completed work above.
-        if (t.group === 0 && performance.now() - run.start < 500) return stage(taskStatus['script-sluice']);
-        stage(t.caption || taskStatus[t.id] || t.label);
+        var key = t.caption || t.id, count = t.counts;
+        if (t.group === 0) {
+          // Bundle short script loads under one label. Only scripts that
+          // actually ran count as loaded here, even after a fallback.
+          var files = run.tasks.filter(function (item) { return item.group === 0; });
+          if (performance.now() - run.start < 500) key = 'script-sluice';
+          count = { done: files.filter(function (item) { return item.state === 'done'; }).length,
+            total: files.length, unit: 'files' };
+        } else if (t.id === 'scene' && count) {
+          // The overall scene gate also includes six complete frames. Keep
+          // its composite count separate from the actual cache sizes.
+          if (count.terrain.done < count.terrain.total) { key = 'terrain'; count = count.terrain; }
+          else if (count.clouds.done < count.clouds.total) { key = 'clouds'; count = count.clouds; }
+          else { key = 'frames'; count = null; }
+        } else if (t.id === 'fire' && count) {
+          count = count.programs;
+        } else if (t.id !== 'shaders') {
+          count = null;
+        }
+        stage(key, count ? count.done + '/' + count.total + ' ' + count.unit : '');
       }
       function paintDetails(data) {
         document.getElementById('gm-loading-count').textContent = data.completed + ' / ' + data.total + ' steps settled';
@@ -940,7 +985,7 @@
         root.hidden = false;
         root.setAttribute('data-state', 'loading'); root.setAttribute('aria-hidden', 'false');
         root.setAttribute('aria-busy', 'true'); area.setAttribute('aria-busy', 'true');
-        stage(text || taskStatus['script-sluice']); note.hidden = retry.hidden = true;
+        stage(text || 'script-sluice'); note.hidden = retry.hidden = true;
         syncInput(); paint(); ticker = loadingActivity.setInterval(paint, 150);
       }
       function collectResources() {
@@ -955,7 +1000,7 @@
         if (pending.length) { fail('Startup finished without a readiness result for: ' + pending.map(function (t) { return t.label; }).join(', '), pending[0].id); return; }
         var ticket = generation;
         run.state = 'ready'; run.end = performance.now(); collectResources();
-        loadingActivity.clearInterval(ticker); stage(run.kind === 'boot' ? 'Rig ready' : 'Ready'); paint();
+        loadingActivity.clearInterval(ticker); stage(run.kind === 'boot' ? 'Rig ready' : 'Ready', clock(run.end - run.start)); paint();
         root.setAttribute('data-state', 'revealing');
         var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         revealTimer = setTimeout(function () {
@@ -977,6 +1022,7 @@
         root.hidden = false; root.setAttribute('data-state', 'error');
         root.setAttribute('aria-busy', 'false'); area.setAttribute('aria-busy', 'false');
         status.textContent = 'The game could not start.';
+        counter.textContent = meaning.textContent = '';
         document.getElementById('gm-loading-current').textContent = run.error.split('\n')[0];
         note.textContent = 'Your saved run has not been erased. Copy the report or reload to try again.';
         note.hidden = retry.hidden = false; syncInput(); paint();
@@ -1021,7 +1067,7 @@
       begin('Starting Sluice', 'boot');
     })();
   </script>
-  <script async src="js/sluice-arrival.js?v=v29.5.4"></script>
+  <script async src="js/sluice-arrival.js?v=v29.5.5"></script>
   <script>
     // TEMP verification helper — patch RAF so the game loop runs even when
     // the preview tab is hidden. Activated only via ?_rafTimer=1 query.
@@ -1174,13 +1220,13 @@
       });
     })();
   </script>
-  <script defer src="js/sluice-performance-gpu.js?v=v29.5.4"></script>
-  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v29.5.4"></script>
-  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v29.5.4"></script>
-  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v29.5.4"></script>
-  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v29.5.4"></script>
-  <script defer data-loading-task="script-audio" src="js/audio.js?v=v29.5.4"></script>
-  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v29.5.4"></script>
-  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v29.5.4"></script>
+  <script defer src="js/sluice-performance-gpu.js?v=v29.5.5"></script>
+  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v29.5.5"></script>
+  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v29.5.5"></script>
+  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v29.5.5"></script>
+  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v29.5.5"></script>
+  <script defer data-loading-task="script-audio" src="js/audio.js?v=v29.5.5"></script>
+  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v29.5.5"></script>
+  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v29.5.5"></script>
 </body>
 </html>

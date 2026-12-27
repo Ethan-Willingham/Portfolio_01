@@ -1,18 +1,22 @@
 # Loading and progress
 
-The default loading screen shows SLUICE, one short status, a continuous progress
-bar, a percentage and a collapsed Details control. Step lists, elapsed time,
-resource names and the full report stay inside Details. They do not repaint
-while Details is closed. Pause > Loading report keeps the report afterward.
+The loading screen shows the engine task, one plain-language explanation
+and a percentage for the whole load. For example, “Shader warm-up” pairs
+with “Drawing effects now to reduce stutter.” Use short lines that stay
+legible on a phone. The animation and captions never extend a load.
 
-The status line names the work in progress. Use short, plain language
-from the mine or the engine. Fast script loads share “Loading Sluice”
-for the first half second, then the line names the pending component. The
-save reader uses the first of the two existing preparation frames to choose
-“Restoring your mine” or “Seeding ore veins” before the second frame builds
-the world. “Building cloud cover” appears only while cloud images are pending.
-“Rig ready” marks completed startup. Keep each line short enough to fit
-beside the percentage. No line delays play.
+The small count belongs to the active task. Show files that ran, compiled
+fire programs, attempted test draws, ready terrain chunks or ready cloud
+images. Keep terrain and cloud counts separate from the composite scene
+counter, which also tracks completed frames. Omit the count for operations
+without a reliable total. The brief ready state shows actual elapsed time.
+The full report stays under Details and Pause > Loading report.
+
+Fast script loads share “JavaScript” for the first half second. The first
+of two preparation frames reads the save so the second can show either
+“Save restoration” or “World generation” before the synchronous work.
+Technical names and explanations live together in the page controller.
+Keep the underlying task identifiers and counters independent of the copy.
 
 The U in SLUICE holds a little water and gold. Tap above the letters to
 drop a nugget, inside the U to stir the gravel, or along the creek to make

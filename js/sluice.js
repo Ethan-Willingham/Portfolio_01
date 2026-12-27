@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.5.4';
+  var GAME_VERSION = 'v29.5.5';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -5908,13 +5908,15 @@
       cloudTotal++;
       if (!veilTile.dirty && !veilTile.recolorDirty) clouds++;
     }
-    return { caption: ready < total ? 'Rendering terrain' : clouds < cloudTotal ? 'Building cloud cover' : 'Checking frame timing',
+    return {
       detail: ready + '/' + total + ' terrain chunks; ' + clouds + '/' + cloudTotal + ' cloud images; ' + Math.min(6, introSettledFrames) + '/6 complete frames.',
-      counts: { done: ready + clouds + Math.min(6, introSettledFrames), total: total + cloudTotal + 6, unit: 'checks' } };
+      counts: { done: ready + clouds + Math.min(6, introSettledFrames), total: total + cloudTotal + 6, unit: 'checks',
+        terrain: { done: ready, total: total, unit: 'chunks' },
+        clouds: { done: clouds, total: cloudTotal, unit: 'images' } } };
   }
   function loadingSceneTask(state, detail) {
     var cache = loadingCacheCounts();
-    loadingTask('scene', state, cache.detail + (detail || ''), cache.counts, cache.caption);
+    loadingTask('scene', state, cache.detail + (detail || ''), cache.counts);
   }
 
   function loadingCloudsReady() {
@@ -20299,7 +20301,8 @@
           if (generation !== hearthFireGeneration) return;
           loadingTask('fire', 'running', status.stage + '. ' + status.done + '/' + status.total + ' fire programs ready.' +
             (status.pending.length ? ' Pending: ' + status.pending.join(', ') + '.' : ''),
-            { done: status.done, total: status.total + 1, unit: 'checks' });
+            { done: status.done, total: status.total + 1, unit: 'checks',
+              programs: { done: status.done, total: status.total, unit: 'programs' } });
         } });
       window.__fire = hearthFireGPU;
       return hearthFireGPU.readyPromise;

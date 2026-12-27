@@ -25,7 +25,8 @@
           if (generation !== hearthFireGeneration) return;
           loadingTask('fire', 'running', status.stage + '. ' + status.done + '/' + status.total + ' fire programs ready.' +
             (status.pending.length ? ' Pending: ' + status.pending.join(', ') + '.' : ''),
-            { done: status.done, total: status.total + 1, unit: 'checks' });
+            { done: status.done, total: status.total + 1, unit: 'checks',
+              programs: { done: status.done, total: status.total, unit: 'programs' } });
         } });
       window.__fire = hearthFireGPU;
       return hearthFireGPU.readyPromise;

@@ -56,9 +56,10 @@ visible beyond the copper rim until it reaches the floor and drains away.
 
 > **Loading and arrival (2026-09-26, v28.103).** The initial HTML contains an
 > opaque cover and the cream SLUICE wordmark.
-> The default view shows one short status, a continuous brass progress bar and
-> a percentage. Detailed step counts, elapsed time, cache names and diagnostics
-> live inside the collapsed Details control. The percentage tracks actual
+> Under the brass progress bar, pair the technical task with a short plain
+> explanation. Use the muted teal count for work within the current task
+> and the right-aligned percentage for overall progress. Details holds
+> the full steps, resource timings and diagnostics. The percentage tracks actual
 > completed preparation and counted work, with fixed shares for the five
 > stages. It never advances on elapsed time or reaches 100 before readiness.
 > Reduced motion removes both the fill transition and the reveal fade.
