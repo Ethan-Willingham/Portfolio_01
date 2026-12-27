@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.4.5';
+  var GAME_VERSION = 'v29.4.6';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -3913,7 +3913,7 @@
       if (surfacePonds.some(function (pond) {
         return col >= pond.cL - 1 && col <= pond.cR + 1;
       })) continue;
-      if (restoring && (!old || old.pondBasin || old.shiny ||
+      if (restoring && (!old || old.pondBasin || old.shiny || old.bore ||
           (old.type !== 'dirt' && old.type !== 'stone') || old.hp !== ORES[old.type].hp)) continue;
       if (col === shaft) {
         if (!restoring) row[col] = DIRT_PROTO;
@@ -6857,7 +6857,7 @@
   // with a monotonic counter; load picks the newest slot that parses. A save
   // is one JSON envelope; the world grid rides inside it as run-length-encoded
   // bytes in base64 (palette of tile types + 'air:<clearedKind>' entries for
-  // dug-out cells, with side lists for damaged-hp and shiny exceptions).
+  // dug-out cells, with side lists for damage, drill marks and shiny exceptions).
   // Worldgen is NOT seeded (Math.random throughout), so the grid itself is
   // the source of truth; nothing is re-derived from generation on load.
   //
@@ -6888,6 +6888,7 @@
   // changes without wiping or racing the real save slots.
   var SAVE_DISABLED = false;
   try { SAVE_DISABLED = /[?&](?:nosave|softplay)=1/.test(window.location.search); } catch (e) {}
+  var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
   var saveLastDepth = -1;
@@ -6954,6 +6955,7 @@
     }
     var bytes = [];
     var hpx = [];   // [flatIdx, hp] for tiles drilled but not broken
+    var bores = []; // [flatIdx, bore] includes interrupted single-hit soil
     var shx = [];   // flatIdx list for shiny ore tiles
     var run = -1, runLen = 0;
     function flush() {
@@ -6986,6 +6988,7 @@
           var def = ORES[cell.type];
           if (def && cell.hp !== def.hp) hpx.push(flat, cell.hp);
           if (cell.shiny) shx.push(flat);
+          if (cell.bore) bores.push(flat, cell.bore);
         }
         if (idx === run) { runLen++; }
         else { flush(); run = idx; runLen = 1; }
@@ -6997,7 +7000,9 @@
     for (var i = 0; i < bytes.length; i += 8192) {
       bin += String.fromCharCode.apply(null, bytes.slice(i, i + 8192));
     }
-    return { rows: TOTAL_ROWS, cols: WORLD_COLS, pal: pal, rle: btoa(bin), hpx: hpx, shx: shx };
+    var saved = { rows: TOTAL_ROWS, cols: WORLD_COLS, pal: pal, rle: btoa(bin), hpx: hpx, shx: shx };
+    if (bores.length) saved.bores = bores;
+    return saved;
   }
 
   function saveDecodeWorld(w) {
@@ -7040,6 +7045,13 @@
     for (var s = 0; s < shx.length; s++) {
       var sr = Math.floor(shx[s] / w.cols), sc = shx[s] % w.cols;
       if (grid[sr] && grid[sr][sc]) grid[sr][sc].shiny = true;
+    }
+    var bores = w.bores;
+    if (Array.isArray(bores)) for (var iB = 0; iB + 1 < bores.length; iB += 2) {
+      var id = bores[iB], bore = bores[iB + 1];
+      if (!Number.isInteger(id) || id < 0 || id >= w.rows * w.cols || !validDrillBore(bore)) continue;
+      var br = grid[Math.floor(id / w.cols)], cell = br && br[id % w.cols];
+      if (cell && ORES[cell.type]) cell.bore = bore;
     }
     return { grid: grid, clearedKinds: clearedKinds };
   }
@@ -7106,6 +7118,7 @@
       var blob = JSON.stringify(creekParticles(saveBuild(),creekPack));
       var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
       creekWrite(key,blob);
+      drillBoresDirty = false;
       saveLastMoney = money;
       saveLastCargoN = cargo.length;
       saveLastDepth = depthRecord;
@@ -7227,6 +7240,7 @@
     surfaceSlimeRestore(env.surfaceSlimes);
     lunarRestore(env.moon);
     // Baseline the dirtiness signals so we don't immediately re-save.
+    drillBoresDirty = false;
     saveLastMoney = money;
     saveLastCargoN = cargo.length;
     saveLastDepth = depthRecord;
@@ -7243,6 +7257,7 @@
       localStorage.removeItem(SAVE_KEY_B);
     } catch (e) {}
     saveCounter = 0;
+    drillBoresDirty = false;
     saveLastMoney = -1;
     // New Game also starts a fresh ledger + a fresh seam (295). Without this
     // the in-memory seamComplete from the wiped save would lock the freshly
@@ -7342,7 +7357,7 @@
     if (saveCooldownT > 0) saveCooldownT -= dt;
     savePeriodicT += dt;
     if (gameOver || gameWon) return;
-    var dirty = (money !== saveLastMoney) ||
+    var dirty = drillBoresDirty || (money !== saveLastMoney) ||
                 (cargo.length !== saveLastCargoN) ||
                 (depthRecord !== saveLastDepth) ||
                 (saveUpgradeSum() !== saveLastUpgradeSum) || (saveGardenKey() !== saveLastGardenKey) ||
@@ -22518,7 +22533,9 @@
       if (!stillHolding) {
         drilling = null;
       } else {
-        drilling.timer -= dt;
+        // A returning bit must reach the old notch before the last sliver
+        // can give way. The original per-hit clock runs once seated.
+        if (!drilling.reseating) drilling.timer -= dt;
         // Anticipation squash: progresses 0 -> 0.12 over the drill duration.
         // Builds tension toward the break frame so the eye is primed for
         // the bigger squash spike that lands on tile-clear. Doesn't gate
@@ -23412,8 +23429,7 @@
           if (t_d.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr, pc); }
           else drillBlocked(blockReason, t_d);
         } else {
-          var _htD = drillHitTime(pr, t_d.type);
-          drilling = { r: pr, c: pc, timer: _htD, hitTime: _htD, dirVec: 'd' };
+          drilling = drillTarget(pr, pc, 'd', t_d);
           resetFlightBank();
           if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
           // Ease the player into the target column over the drill animation
@@ -23440,8 +23456,7 @@
           if (t_l.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr2, pc2); }
           else drillBlocked(blockReason2, t_l);
         } else {
-          var _htL = drillHitTime(pr2, t_l.type);
-          drilling = { r: pr2, c: pc2, timer: _htL, hitTime: _htL, dirVec: 'l' };
+          drilling = drillTarget(pr2, pc2, 'l', t_l);
           resetFlightBank();
           player.dir = -1;
           // Row-snap so the AABB sits cleanly inside the row of the
@@ -23466,8 +23481,7 @@
           if (t_r.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr3, pc3); }
           else drillBlocked(blockReason3, t_r);
         } else {
-          var _htR = drillHitTime(pr3, t_r.type);
-          drilling = { r: pr3, c: pc3, timer: _htR, hitTime: _htR, dirVec: 'r' };
+          drilling = drillTarget(pr3, pc3, 'r', t_r);
           resetFlightBank();
           player.dir = 1;
           var snapY_r = pr3 * TILE + (TILE - PLAYER_H);
@@ -23493,8 +23507,7 @@
           if (t_u.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr4, pc4); }
           else drillBlocked(blockReason4, t_u);
         } else {
-          var _htU = drillHitTime(pr4, t_u.type);
-          drilling = { r: pr4, c: pc4, timer: _htU, hitTime: _htU, dirVec: 'u' };
+          drilling = drillTarget(pr4, pc4, 'u', t_u);
           resetFlightBank();
           // Column-snap mirroring the downward-drill behavior so the rig
           // sits cleanly under the target tile when drilling up.
@@ -23917,7 +23930,8 @@
   }
   // Far side of Hollow Creek. Only an intentional climb enters this scene.
   // The valley stays resident. Its grid, minerals, visitors and rig are never
-  // used as lunar storage. One packed bit per cut is enough to reconstruct it.
+  // used as lunar storage. Finished cuts use one bit each. Only unfinished
+  // cuts need their individual tool marks, keyed by the wrapped cell index.
   var LUNAR_START = 48, LUNAR_CROSSING = 128;
   var LUNAR_COLS = 192, LUNAR_FLOOR = 64, LUNAR_PAD = 96, LUNAR_SURFACE = 10;
   var LUNAR_COLORS = ['', '#d4d7e4', '#959bb6', '#7ee7ff', '#ffd377', '#cc9cff'];
@@ -23947,7 +23961,7 @@
   }
   function lunarMake() {
     var size=LUNAR_COLS*LUNAR_FLOOR;
-    var m={rock:new Uint8Array(size), cuts:new Uint8Array(size/8), top:[],
+    var m={rock:new Uint8Array(size), cuts:new Uint8Array(size/8), bores:Object.create(null), top:[],
       samples:[0,0,0,0,0,0], crew:[], t:0, dust:[], pickups:[], trips:0, total:0};
     // A round trip crosses the same meridian. Cuts on either side connect.
     var craters=[[0,16,6],[26,8,3],[55,17,6],[78,6,2],[115,9,5],[138,8,3],[161,14,5]];
@@ -24004,6 +24018,7 @@
     if (!k || k===6) return;
     m.cuts[idx>>3]|=1<<(idx&7);
     m.rock[idx]=0;
+    delete m.bores[idx];
     // Restored cuts replay before landing. Rebuild that map once, settled.
     if (m.light) lightingOnClear(Math.floor(idx/LUNAR_COLS),idx%LUNAR_COLS,m);
     m.samples[k]++;
@@ -24017,7 +24032,9 @@
     var s='',m=lunar;
     for (var i=0;i<m.cuts.length;i++) s+=String.fromCharCode(m.cuts[i]);
     var pos=lunarActive && !m.depart ? [m.rig.x,m.rig.y,m.rig.dir] : null;
-    return {v:1,cuts:btoa(s),trips:m.trips,pos:pos};
+    var data={v:1,cuts:btoa(s),trips:m.trips,pos:pos};
+    if (Object.keys(m.bores).length) data.bores=m.bores;
+    return data;
   }
   function lunarRestore(data) {
     lunarReset();
@@ -24031,6 +24048,14 @@
     for (var i=0;i<s.length;i++) {
       var bits=s.charCodeAt(i);
       for (var j=0;bits;bits>>=1,j++) if (bits&1) lunarRemove(m,i*8+j);
+    }
+    // Cleared cells and the lander's iron feet can never have a live bore.
+    if (data.bores && typeof data.bores==='object' && !Array.isArray(data.bores)) {
+      for (var key in data.bores) {
+        var idx=+key, k=m.rock[idx];
+        if (String(idx)===key && k && k!==6 && validDrillBore(data.bores[key]))
+          m.bores[idx]=data.bores[key];
+      }
     }
     m.trips=Number.isSafeInteger(data.trips) && data.trips>0 ? data.trips : 1;
     if (Array.isArray(data.pos)) lunarBegin(data.pos);
@@ -24172,7 +24197,8 @@
     var dir=sy>0?'d':sy<0?'u':sx>0?'r':'l';
     var d=m.dig;
     if (!d || d.c!==c || d.r!==r || d.dirVec!==dir) {
-      d=m.dig={c:c,r:r,k:k,dirVec:dir,progress:0};
+      var idx=r*LUNAR_COLS+lunarCol(c), bore=m.bores[idx];
+      d=m.dig={c:c,r:r,k:k,idx:idx,dirVec:dir,progress:bore?bore.progress:0,reseating:!!bore};
     }
     // Centre the treads in a new shaft without crossing a solid corner.
     var ax=sy?(c+.5)*TILE-PLAYER_W/2:p.x;
@@ -24184,6 +24210,8 @@
     p.vx=p.vy=0;
     var seconds=k===1? 0.23:k===2? 0.37:.44;
     d.seconds=seconds/(1+.105*(upgrades.drillLevel-1));
+    // On return the wheel must first reach the bottom of the existing cut.
+    if (d.reseating) return;
     d.progress+=dt/d.seconds;
     if (Math.random()<dt*24) lunarChips(p.x+11+sx*12,p.y+13+sy*13,LUNAR_COLORS[k],1,43);
     if (d.progress>=1) {
@@ -36477,16 +36505,186 @@
     treesOnClear(r, c);
   }
 
+  // A scoop through loose earth. The same contour cuts the standing face,
+  // the saved notch and the sheet of soil that rolls back during travel.
+  // +u points into the bank, +v across it. Only the rim is displaced.
+  function drawSoilCut(s, f, moving) {
+    var advance = moving ? player.drillGlideTraveled : 0;
+    var open = moving ? mtnEase(0, 0.118, s.released) : 0;
+    var lip = advance + open * 3.2;
+    if (lip >= TILE + 4 || (moving && !s.texture)) return;
+    var v = f.v + open * ((s.frontV == null ? f.v : s.frontV) - f.v);
+    var radius = 6.7 + 0.82 * f.progress + 5.7 * open;
+    var depth = (f.feed + 6.3) * f.bite;
+    var nose = moving ? Math.max(depth, s.frontU + 6.1) : depth;
+    // Trace around the circular end of the tool. Sample at equal angles
+    // so the shoulders are just as round as the end, even on long cuts.
+    var bank = new Path2D(), span = Math.max(0, nose - lip), cap = Math.min(span, radius);
+    var root = nose - cap, flare = open * 2.25;
+    bank.moveTo(lip + open * s.grain[0], -24);
+    bank.lineTo(lip + open * s.grain[2], v - radius - flare);
+    bank.quadraticCurveTo(lip, v - radius, root, v - radius);
+    for (var i = 1; i <= 16; i++) {
+      var angle = Math.PI * i / 16, across = -Math.cos(angle);
+      var rough = (0.45 + open * 0.84) * s.grain[i] * Math.sin(angle);
+      var u = root + (cap + rough) * Math.sin(angle);
+      var y = v + (radius + rough) * across;
+      var mid = angle - Math.PI / 32, chip = Math.abs(s.grain[i - 1]) * 0.66;
+      bank.quadraticCurveTo(root + (cap - chip) * Math.sin(mid), v - (radius - chip) * Math.cos(mid), u, y);
+    }
+    bank.quadraticCurveTo(lip, v + radius, lip + open * s.grain[14], v + radius + flare);
+    bank.lineTo(lip + open * s.grain[16], 24);
+    ctx.save();
+    ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
+    var pad = moving ? 4 : 0;
+    ctx.beginPath(); ctx.rect(0, -16 - pad, TILE + pad, TILE + 2 * pad); ctx.clip();
+    var rim = new Path2D(bank);
+    if (moving) {
+      // The collision tile is already empty. Reveal that real tunnel from
+      // the cutter backwards, carrying the original dirt right to the rim.
+      rim.lineTo(TILE + pad, 24); rim.lineTo(TILE + pad, -24); rim.closePath();
+      ctx.save();
+      ctx.clip(rim);
+      ctx.globalAlpha = 1 - mtnEase(25, 34, lip);
+      ctx.drawImage(cutStamp, -pad, -16 - pad, TILE + 2 * pad, TILE + 2 * pad);
+      ctx.restore();
+    } else {
+      rim.lineTo(-1, 24); rim.lineTo(-1, -24); rim.closePath();
+      var recess = ctx.createLinearGradient(0, 0, depth, 0);
+      recess.addColorStop(0, s.moon ? '#151723' : '#30241b');
+      recess.addColorStop(0.72, s.moon ? '#10111b' : '#20170f');
+      recess.addColorStop(1, s.dark);
+      ctx.fillStyle = recess;
+      ctx.fill(rim);
+      // Limit the bevel to the bite. The rest of this bank is unworked.
+      ctx.beginPath(); ctx.rect(0, v - radius, TILE, radius * 2); ctx.clip();
+    }
+    ctx.lineJoin = 'round';
+    ctx.globalAlpha = moving ? 1 - mtnEase(22, 32, lip) : f.bite;
+    if (moving) {
+      var margin = 1.7 + 1.6 * open;
+      ctx.beginPath(); ctx.rect(0, v - radius - margin, TILE, radius * 2 + margin * 2); ctx.clip();
+    }
+    ctx.strokeStyle = s.dark; ctx.lineWidth = 2.35; ctx.stroke(bank);
+    ctx.translate(0.68, 0);
+    ctx.strokeStyle = s.mid; ctx.lineWidth = 1.42; ctx.stroke(bank);
+    ctx.globalAlpha *= moving ? 0.49 - 0.22 * open : 0.53;
+    ctx.translate(0.64, 0);
+    ctx.strokeStyle = s.edge; ctx.lineWidth = 0.66; ctx.stroke(bank);
+    ctx.restore();
+  }
+
+  // Round, two-tone clods tumble rather than throwing sharp stone facets.
+  function drawSoilClod(p, size) {
+    ctx.rotate(p.vx * p.t * 0.23);
+    ctx.scale(size, size * (0.56 + 0.47 * p.shape));
+    var split = p.shape * 0.64;
+    ctx.fillStyle = p.soil.dark;
+    ctx.beginPath(); ctx.moveTo(-0.85, 0.28);
+    ctx.quadraticCurveTo(-0.9, -0.6, -0.13, -0.69);
+    ctx.lineTo(0.23, -0.42 - split * 0.5);
+    ctx.quadraticCurveTo(1.03, -0.34, 0.77, 0.24);
+    ctx.lineTo(0.24, 0.67); ctx.lineTo(-0.42, 0.48); ctx.fill();
+    ctx.fillStyle = p.shape > 0.66 ? p.soil.edge : p.soil.mid;
+    ctx.beginPath(); ctx.moveTo(-0.85, 0.28);
+    ctx.quadraticCurveTo(-0.9, -0.6, -0.13, -0.69);
+    ctx.lineTo(0.23, -0.42 - split * 0.5); ctx.lineTo(0.67, -0.25);
+    ctx.lineTo(0.26, 0.23); ctx.fill();
+    if (p.shape < 0.4) {
+      ctx.fillStyle = p.soil.edge;
+      ctx.fillRect(-0.5, -0.52, 0.58, 0.26);
+      ctx.fillRect(1.24, -0.82, 0.44, 0.36);
+    }
+  }
+  // A bore belongs to a solid block. Only these numbers cross the save
+  // boundary. No canvases, rig coordinates, live timers or particle state.
+  var visibleDrillBores = [];
+  var drillBoreShapes = new WeakMap();
+
+  function validDrillBore(b) {
+    if (!b || !Number.isFinite(b.progress) || b.progress <= 0 || b.progress >= 1 ||
+        !b.faces || typeof b.faces !== 'object') return false;
+    var dirs = Object.keys(b.faces);
+    if (!dirs.length || dirs.length > 4) return false;
+    for (var i = 0; i < dirs.length; i++) {
+      var dir = dirs[i], f = b.faces[dir];
+      if (!/^[udlr]$/.test(dir) || !f || !Number.isFinite(f.v) || Math.abs(f.v) > 8 ||
+          !Number.isFinite(f.feed) || f.feed < -8 || f.feed > 24 ||
+          !Number.isFinite(f.bite) || f.bite <= 0 || f.bite > 1 ||
+          !Number.isFinite(f.progress) || f.progress <= 0 || f.progress > b.progress) return false;
+    }
+    return true;
+  }
+
+  function drillTarget(r, c, dir, tile) {
+    var time = drillHitTime(r, tile.type), hp = ORES[tile.type].hp;
+    // Preserve only the fractional hit here. Whole hits are already in hp.
+    // This also works if the player upgraded while away from the cut.
+    var used = tile.bore ? Math.max(0, Math.min(1, tile.bore.progress * hp - (hp - tile.hp))) : 0;
+    return {r:r, c:c, dirVec:dir, hitTime:time, timer:time * (1 - used), reseating:!!tile.bore};
+  }
+
+  function recordDrillBore(s, tile, depth) {
+    var d = s.drill;
+    if (d.reseating) {
+      if (s.bite > 0.98) d.reseating = false;
+      return;
+    }
+    if (s.progress <= 0 || s.progress >= 1 || s.bite <= 0.025 || depth <= 0) return;
+    if (!tile.ownDebris) {
+      // The first contact may be a fraction of a hit on a shared, frozen
+      // dirt or stone cell. Never mark its neighbours or a replacement.
+      if (!world[d.r] || world[d.r][d.c] !== tile) return;
+      if (Object.isFrozen(tile)) tile = world[d.r][d.c] = Object.assign({}, tile);
+      drillBoresDirty = true;
+    }
+    var b = tile.bore || (tile.bore = {progress:0, faces:{}});
+    var f = b.faces[d.dirVec];
+    if (!f) {
+      f = b.faces[d.dirVec] = {v:s.v, feed:-8, progress:0, bite:0};
+    }
+    // Backing the piston off between strokes cannot fill the hole back in.
+    f.bite = Math.max(f.bite, s.bite);
+    f.feed = Math.max(f.feed, s.feed);
+    f.progress = Math.max(f.progress, depth);
+    b.progress = Math.max(b.progress, s.progress);
+    s.mark = f;
+  }
+
+  function drawDrillBore(r, c, tile) {
+    var faces = tile.bore.faces, live = !tile.ownDebris && drillAnim.stroke;
+    for (var dir in faces) {
+      var f = faces[dir];
+      if (live && live.mark === f) {
+        drawDrillFace(live, f);
+        continue;
+      }
+      // Cache only the contour for an idle cut, never its animation,
+      // moving fragments or unwrapped lunar coordinates.
+      var shape = drillBoreShapes.get(f);
+      if (!shape) {
+        shape = drillFaceShape({r:r, c:c, dirVec:dir}, tile, f.v, true);
+        drillBoreShapes.set(f, shape);
+      }
+      drawDrillFace(shape, f);
+    }
+  }
   // A single set of fault lines supplies both the spreading cracks and the
   // silhouettes of the plates that come away when the last tooth breaks in.
   // Coordinates in this fragment are measured from the middle of the face.
   function makeCutFaults(s) {
-    if (s.dy === 1 && s.drill.r === DECK_ROW && s.drill.c === sluiceShaftCol() && s.soft && !s.shiny) {
+    if (!s.moon && s.dy === 1 && s.drill.r === DECK_ROW && s.drill.c === sluiceShaftCol() && s.soft && !s.shiny) {
       makeHatchFaults(s);
       return;
     }
-    var salt = 723;
-    function sample() { return tileHash01(s.drill.r, s.drill.c, salt++); }
+    var salt = 723, col = s.moon ? lunarCol(s.drill.c) : s.drill.c;
+    function sample() { return tileHash01(s.drill.r, col, salt++); }
+    if (s.soft) {
+      s.soil = true;
+      s.grain = [];
+      for (var g = 0; g <= 16; g++) s.grain.push(2 * sample() - 1);
+      return;
+    }
     var v = s.v, u = s.dx ? 10 : 7;
     var ends = [[0, v], [10 + 9 * sample(), -16], [32, -12 + 11 * sample()],
       [32, 2 + 10 * sample()], [13 + 9 * sample(), 16]];
@@ -36504,6 +36702,7 @@
       ray.push(ends[i]);
       rays.push(ray);
     }
+    if (s.parked) return;
     for (i = 0; i < rays.length; i++) {
       // Lose the pulverised centre and chip away each outside corner:
       // there is no square border left around the freed material.
@@ -36538,6 +36737,7 @@
       var u = i * 6, v = s.v * (1 - i * 0.21) + tileHash01(i, s.drill.c, 23) * 6 - 3;
       var split = [[u, v], [u + 1.5, v - 2.6], [u + 2.4, v + 2], [u + 4, v - 1.5], [u + 5.5, v + 0.6]];
       s.rays.push(split);
+      if (s.parked) continue;
       for (var side = -1; side <= 1; side += 2) {
         var path = new Path2D();
         path.moveTo(u, side * 16);
@@ -36561,7 +36761,20 @@
     var g = cutStamp.getContext('2d'), m = ctx.getTransform();
     var x = s.drill.c * TILE * m.a + m.e, y = s.drill.r * TILE * m.d + m.f;
     g.setTransform(s.dx, -s.dy, s.dy, s.dx, 48, 48);
-    g.drawImage(canvas, x, y, TILE * m.a, TILE * m.d, -48, -48, 96, 96);
+    if (s.soil) {
+      // Copy the terrain itself. Never bake a moving guide, ore glint or
+      // the work lamp into a sheet of soil as it falls away.
+      var cr = Math.floor(s.drill.r / TERRAIN_CHUNK_TILES), cc = Math.floor(s.drill.c / TERRAIN_CHUNK_TILES);
+      var chunk = terrainChunkCache[terrainChunkKey(cr, cc)];
+      if (!chunk || !chunk.ready || chunk.dirty) return;
+      var u = s.drill.c * TILE - cc * TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD;
+      var v = s.drill.r * TILE - cr * TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD;
+      g.clearRect(-48, -48, 96, 96);
+      // Keep four pixels of the adjoining bank around the cut. The cave
+      // contour is curved and may recede beyond the literal tile boundary.
+      var pad = 4, side = (TILE + pad * 2) * chunk.scale;
+      g.drawImage(chunk.canvas, (u - pad) * chunk.scale, (v - pad) * chunk.scale, side, side, -48, -48, 96, 96);
+    } else g.drawImage(canvas, x, y, TILE * m.a, TILE * m.d, -48, -48, 96, 96);
     s.texture = true;
   }
 
@@ -36626,14 +36839,19 @@
     ctx.fillStyle = '#160f0c'; ctx.fill();
   }
 
-  function drawDrillFace(s) {
-    if (s.released || s.bite <= 0 || s.progress <= 0) return;
-    var p = s.progress, v = s.v, reach = s.feed + 6.4;
+  function drawDrillFace(s, f) {
+    f = f || s;
+    if (s.released || f.bite <= 0 || f.progress <= 0) return;
+    if (s.soil) {
+      drawSoilCut(s, f, false);
+      return;
+    }
+    var p = f.progress, v = f.v, reach = f.feed + 6.4;
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     ctx.beginPath(); ctx.rect(0, -16, TILE, TILE); ctx.clip();
     ctx.lineJoin = 'bevel';
-    ctx.globalAlpha = s.bite * (0.54 + p * 0.4);
+    ctx.globalAlpha = f.bite * (0.54 + p * 0.4);
     for (var i = s.timber ? 0 : 1; i < s.rays.length; i++) {
       var delay = s.timber ? i * 0.17 : i === 2 ? 0 : i === 1 ? 0.14 : i === 4 ? 0.27 : 0.42;
       var amount = (p - delay) / (s.timber ? 0.29 : 0.94 - delay);
@@ -36642,7 +36860,7 @@
     // Scalloped socket. A dark recess and a freshly chipped bevel put the
     // wheel between the two lips of the hole, even on black coal.
     ctx.translate(0, v);
-    ctx.globalAlpha = s.bite * 0.86;
+    ctx.globalAlpha = f.bite;
     ctx.beginPath();
     ctx.moveTo(-1, -7.3);
     ctx.lineTo(reach * 0.38, -6.5); ctx.lineTo(reach * 0.60, -7.45);
@@ -36650,7 +36868,12 @@
     ctx.lineTo(reach + 0.45, -1.8); ctx.lineTo(reach + 1.35, 0.8);
     ctx.lineTo(reach - 0.7, 4.6); ctx.lineTo(reach * 0.72, 5.2);
     ctx.lineTo(reach * 0.51, 7.35); ctx.lineTo(reach * 0.16, 6.8); ctx.lineTo(-1, 8.1);
-    ctx.fillStyle = '#170f0c'; ctx.fill();
+    // No glint or paint from the removed material should show through.
+    var cavity = ctx.createLinearGradient(0, 0, reach, 0);
+    cavity.addColorStop(0, s.moon ? '#171a28' : '#30241b');
+    cavity.addColorStop(0.84, s.moon ? '#0b0d17' : '#170f0c');
+    cavity.addColorStop(1, s.dark);
+    ctx.fillStyle = cavity; ctx.fill();
     ctx.strokeStyle = s.dark; ctx.lineWidth = 1.8; ctx.stroke();
     ctx.globalAlpha *= 0.63;
     ctx.strokeStyle = s.edge; ctx.lineWidth = 0.85;
@@ -36689,6 +36912,18 @@
     }
     if (s.released) { ctx.restore(); return; }
     ctx.globalAlpha = s.bite;
+    if (s.soil) {
+      // A thin curl of loose material rides the outside tooth.
+      for (var sign = -1; sign <= 1; sign += 2) {
+        var wobble = 0.4 * Math.sin(spin * 4 + sign);
+        ctx.fillStyle = s.mid;
+        ctx.beginPath(); ctx.ellipse(3.4, (5.6 + wobble) * sign, 2.6, 1.15, -sign * 0.55, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = s.edge;
+        ctx.beginPath(); ctx.ellipse(3, (5.3 + wobble) * sign, 1.2, 0.46, -sign * 0.55, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
     for (var i = -1; i <= 1; i += 2) {
       var offset = 0.42 * Math.sin(spin * 3 + i);
       ctx.fillStyle = s.mid;
@@ -36709,7 +36944,7 @@
     var quiet = combatReduceMotion || (window.SluiceOptions && SluiceOptions.lowFlash);
     var wet = player.waterFrac > 0.35;
     s.nextChip = Math.min(0, s.nextChip) + (s.soft ? 0.043 : 0.057) * (combatReduceMotion ? 2 : 1);
-    var count = strike ? 5 : 2;
+    var count = strike ? (s.soil ? 4 : 5) : 2;
     var dustSide = (s.serial >> 1) & 1;
     for (var i = 0; i < count; i++) {
       var id = s.serial++, a = tileHash01(s.drill.r, s.drill.c, 1280 + id);
@@ -36720,10 +36955,18 @@
       var hot = s.hard && !quiet && !wet && (id % 3 === 0 || strike && i === 1);
       var across = side * (47 + 76 * a) * (hot ? 1.48 : 1);
       var back = (35 + 69 * b) * (strike ? 1.24 : 1);
+      if (s.soil) {
+        across *= 0.84; back *= 0.53;
+        if (s.released) {
+          x += s.dx * s.frontU;
+          y += s.dy * s.frontU;
+        }
+      }
       if (wet) { across *= 0.48; back *= 0.56; }
       var vx = -s.dy * across - s.dx * back, vy = s.dx * across - s.dy * back - 27;
       mineGrit.push({x:x, y:y, vx:vx, vy:vy, size:hot ? 0.85 : 1 + 1.25 * b,
         t:0, maxT:hot ? 0.10 + a * 0.07 : 0.15 + b * 0.13,
+        soil:s.soil ? s : null, shape:a,
         color:a < 0.3 ? s.mid : s.edge, hot:hot, cold:drillArtTier(upgrades.drillLevel) >= 6,
         cutting:true, timber:s.timber, stuck:false});
       if (i === dustSide && !wet) {
@@ -36738,7 +36981,9 @@
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(Math.atan2(p.vy, p.vx));
-    if (p.hot && !p.stuck) {
+    if (p.soil) {
+      drawSoilClod(p, size * (0.65 + 0.58 * p.shape));
+    } else if (p.hot && !p.stuck) {
       var len = Math.min(8, Math.hypot(p.vx, p.vy) * 0.046) * (1 - life);
       ctx.fillStyle = p.cold ? '#7deaff' : '#ff9e37';
       ctx.beginPath(); ctx.moveTo(-len, 0); ctx.lineTo(0, -0.65);
@@ -36789,6 +37034,7 @@
     var cut = drillAnim.stroke;
     if (cut && cut.drill === drilling && drilling.r === r && drilling.c === c && drilling.timer <= 0) {
       throwCuttings(cut, 0, true);
+      if (cut.soil) return; // Loose earth peels back under the bit during travel.
       if (P.tier === 'rare') {
         // Keep the mineral readable as it separates under the work light.
         P.ring = 0;
@@ -38341,9 +38587,15 @@
     // the chunks erase their voids to transparent, so the rock simply
     // occludes the wall. No drawCaveWalls* call here any more.
     drawTerrainClearOverlays(startRow, endRow, startCol, endCol);
+    var cut = !deathSceneCapture && drillAnim.stroke;
+    if (cut && cut.soil) {
+      if (cut.released) drawSoilCut(cut, cut.mark || cut, true);
+      else sampleDrillFace(cut);
+    }
     perfMark('render.terrain', _renderT1);
     var _renderT2 = performance.now();
     var _renderT2Tiles = _renderT2;
+    visibleDrillBores.length = 0;
 
     for (var r = startRow; r <= endRow; r++) {
       var rowDepth = r - SKY_ROWS;
@@ -38354,6 +38606,7 @@
         if (tile) {
           var tx = c * TILE;
           var ty = r * TILE;
+          if (tile.bore) visibleDrillBores.push(r, c, tile);
 
           // Earth station foundation: a poured-concrete panel per tile.
           // Each panel has a top wear surface, water-stained base, 3-tone
@@ -38592,7 +38845,7 @@
 
           // Damage cracks
           var maxHp = ORES[tile.type].hp;
-          if (tile.hp < maxHp && !(drilling && drilling.r === r && drilling.c === c)) {
+          if (!tile.bore && tile.hp < maxHp && !(drilling && drilling.r === r && drilling.c === c)) {
             ctx.strokeStyle = 'rgba(0,0,0,0.55)';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -38659,10 +38912,15 @@
 
     // Include the timber hatch over the first dig. Keep actors, the
     // work light and fog out of the texture on the falling fragments.
-    var cut = !deathSceneCapture && drillAnim.stroke;
-    if (cut) {
+    if (cut && !cut.soil) {
       if (cut.released) drawCutPlates(cut);
       else sampleDrillFace(cut);
+    }
+
+    // Include the hatch and atlas ores, but keep imprints out of the
+    // untouched face sample. Both active and parked cuts use this pass.
+    for (var ib = 0; ib < visibleDrillBores.length; ib += 3) {
+      drawDrillBore(visibleDrillBores[ib], visibleDrillBores[ib + 1], visibleDrillBores[ib + 2]);
     }
 
     // Illuminate the terrain behind the tracks, gel and exhaust. Prepare
@@ -38719,7 +38977,6 @@
     // ---- Player ----
     var _rPl = performance.now();
     if (lunar && lunar.crew.length && !deathSceneCapture) drawLunarHomeCrew();
-    if (cut) drawDrillFace(cut);
     if (!deathSceneCapture) drawPlayer();
     if (cut) drawToothContact(cut);
     skySlimeDraw();
@@ -42267,19 +42524,35 @@
   }
   // Map the lunar cut to the cab's piston strokes. Never look up a tile at
   // these coordinates in the valley, or spawn grit in the parked mine.
+  function lunarBoreTile(k,bore) {
+    var tones=lunarTones[k];
+    return {type:k===1?'dirt':'stone',ownDebris:true,bore:bore,palette:{mid:tones[3],hi:tones[6],bot:tones[0]}};
+  }
   function lunarCutTile(d) {
-    var type=d.k===1?'dirt':'stone', hp=ORES[type].hp;
-    if (!d.tile) {
-      var tones=lunarTones[d.k];
-      d.tile={type:type,ownDebris:true,palette:{mid:tones[3],hi:tones[6],bot:tones[0]}};
-    }
+    if (!d.tile) d.tile=lunarBoreTile(d.k,lunar.bores[d.idx]);
+    var hp=ORES[d.tile.type].hp;
     var progress=d.progress*hp;
     d.tile.hp=hp-Math.floor(progress);
     d.hitTime=d.seconds/hp;
     d.timer=d.hitTime*(1-(progress%1));
     return d.tile;
   }
-  function lunarDrawRig(dt) {
+  function lunarDrawBores(left,right,top,bottom) {
+    var m=lunar,c0=Math.floor(left/TILE),c1=Math.floor(right/TILE);
+    for (var key in m.bores) {
+      var idx=+key,r=Math.floor(idx/LUNAR_COLS),cc=idx%LUNAR_COLS;
+      if ((r+1)*TILE<=top || r*TILE>=bottom) continue;
+      // Keep the hash and face geometry in canonical coordinates, even
+      // when the rig approaches from the other side of the meridian.
+      for (var c=c0+lunarCol(cc-c0);c<=c1;c+=LUNAR_COLS) {
+        ctx.save();
+        ctx.translate((c-cc)*TILE,0);
+        drawDrillBore(r,cc,lunarBoreTile(m.rock[idx],m.bores[key]));
+        ctx.restore();
+      }
+    }
+  }
+  function lunarDrawRig(dt,left,right,top,bottom) {
     var m=lunar,p=m.rig;
     var x=p.x+11,y=p.y+PLAYER_H;
     var c=Math.floor(x/TILE), r=Math.floor((y+.1)/TILE);
@@ -42308,9 +42581,14 @@
     var oldPlayer=player, oldDrill=drilling, oldRocket=rocketIntensity;
     try {
       player=p; drilling=m.dig; rocketIntensity=p.thrustSpool;
-      updateDrillAnim(dt,m.dig && lunarCutTile(m.dig));
+      var d=m.dig,tile=d && lunarCutTile(d),before=tile && tile.bore && tile.bore.progress;
+      updateDrillAnim(dt,tile);
+      if (tile && tile.bore) {
+        if (tile.bore.progress!==before || m.bores[d.idx]!==tile.bore) m.dirty=true;
+        m.bores[d.idx]=tile.bore;
+      }
       playerFxTick();
-      if (drillAnim.stroke) drawDrillFace(drillAnim.stroke);
+      lunarDrawBores(left,right,top,bottom);
       drawPlayer();
       if (drillAnim.stroke) drawToothContact(drillAnim.stroke);
     } finally {
@@ -42480,7 +42758,7 @@
       try {
         ctx.scale(scale,scale);ctx.translate(-left,-top);
         lunarTerrain(left,right,top,bottom);
-        lunarDrawRig(dt);
+        lunarDrawRig(dt,left,right,top,bottom);
       } finally { ctx.restore(); }
       lunarDisplay();
       lunarTransit(m);
@@ -60756,28 +61034,41 @@
     }
   };
   // The tool works in the frame of the face being drilled. +u points into
-  // the rock, +v across it. Only the pose moves. Damage and the track bed
-  // stay on the ordinary collision and input clocks.
-  function newDrillStroke(d, tile) {
+  // the rock, +v across it. Save the cut in this frame so neither the
+  // cab nor the camera can move an existing mark.
+  function drillFaceShape(d, tile, v, parked) {
     var dx = d.dirVec === 'l' ? -1 : d.dirVec === 'r' ? 1 : 0;
     var dy = d.dirVec === 'u' ? -1 : d.dirVec === 'd' ? 1 : 0;
     var x = (d.c + 0.5 - dx * 0.5) * TILE, y = (d.r + 0.5 - dy * 0.5) * TILE;
-    var pivot = cabWorldPoint(17.8, 15.2);
-    // Leave room for both shoulders of the bit on a half-overhanging rig.
-    var cross = (pivot.y - y) * dx - (pivot.x - x) * dy;
-    var v = Math.max(-8, Math.min(8, cross * (dy ? 0.74 : 0.38)));
+    if (v == null) {
+      var pivot = cabWorldPoint(17.8, 15.2);
+      // Leave room for both shoulders of the bit on a half-overhanging rig.
+      var cross = (pivot.y - y) * dx - (pivot.x - x) * dy;
+      v = Math.max(-8, Math.min(8, cross * (dy ? 0.74 : 0.38)));
+    }
     var def = ORES[tile.type], soft = tile.type === 'dirt';
     var rock = soft || tile.type === 'stone';
     var pal = tile.palette || rock && materialPalette(tile.type, cacheLayerName(getLayerAt(d.r, d.c), tile.type));
     var s = {
       drill:d, x:x, y:y, dx:dx, dy:dy, v:v, age:0, progress:0, bite:0,
-      startAngle:drillAnim.angle, startReach:drillAnim.reach, startExt:drillAnim.extension,
+      parked:parked, moon:!!tile.ownDebris,
       soft:soft, shiny:!!tile.shiny, hard:!soft && tile.type !== 'coal' && tile.type !== 'methaneice',
       mid:rock ? pal.mid : def.color, edge:rock ? pal.warm || pal.hi : mineShade(def.color, 0.45),
       dark:rock ? pal.bot : mineShade(def.color, -0.56),
       nextChip:0, serial:0, hp:tile.hp, released:0, texture:false
     };
     makeCutFaults(s);
+    return s;
+  }
+
+  function newDrillStroke(d, tile) {
+    var b = tile.bore, previous = b && b.faces[d.dirVec];
+    var s = drillFaceShape(d, tile, previous && previous.v, false);
+    s.startAngle = drillAnim.angle; s.startReach = drillAnim.reach; s.startExt = drillAnim.extension;
+    // Work done on another side weakens this block, but a fresh entrance
+    // still starts at its own surface. A repeat cut uses the original axis.
+    s.otherWork = b ? Math.max(0, b.progress - (previous ? previous.progress : 0)) : 0;
+    s.mark = previous;
     return s;
   }
 
@@ -60803,7 +61094,8 @@
   function drillPress(s, tile, dt) {
     var a = drillAnim, d = s.drill, hp = ORES[tile.type].hp;
     var t = Math.max(0, Math.min(1, 1 - d.timer / d.hitTime));
-    var p = s.progress = Math.min(1, (hp - tile.hp + t) / hp);
+    s.progress = Math.min(1, (hp - tile.hp + t) / hp);
+    var p = Math.max(0, s.progress - s.otherWork);
     s.rigX = player.renderX;
     s.age += dt;
     var turn = mtnEase(0, Math.min(0.105, d.hitTime * 0.54), s.age);
@@ -60814,6 +61106,7 @@
     var tooth = Math.sin(a.coneSpin * 3) * 0.15 + Math.sin(a.coneSpin * 5.1) * 0.07;
     var motion = combatReduceMotion ? 0 : 1;
     var recoil = (pressure * (s.soft ? 0.72 : 1) + tooth * seated) * motion;
+    if (s.soil) recoil *= 0.56;
     a.shift = s.dx ? -1.1 * recoil : -0.2 * recoil;
     a.pitch = (s.dy ? -s.dy * 0.056 : -0.07) * recoil;
     a.dip = s.dy ? -s.dy * 0.75 * recoil : 0.22 * recoil;
@@ -60822,6 +61115,11 @@
     // the forward clevis to a floor, short sidewall or high ceiling.
     var feed = (s.dx ? 2.6 : -3.3) + (s.dx ? 5.6 : 10.4) * (p * 0.7 + mtnEase(0.35, 1, p) * 0.3);
     s.feed = feed + (stroke - 0.4) * 1.25 + tooth * motion;
+    if (s.soil) {
+      var entry = s.dx ? 1.55 : -4;
+      s.feed = entry + (9 - entry) * p + 0.24 * tooth * motion;
+    }
+    if (d.reseating && s.mark) s.feed = s.mark.feed;
     var pivot = cabWorldPoint(17.8, 15.2);
     var tx = s.x + s.dx * s.feed - s.dy * s.v - pivot.x;
     var ty = s.y + s.dy * s.feed + s.dx * s.v - pivot.y;
@@ -60840,7 +61138,8 @@
     // The face cannot spark ahead of a long swing, especially overhead.
     var miss = Math.hypot(tx - a.reach * Math.cos(a.angle), ty - a.reach * Math.sin(a.angle));
     s.bite = seated * (1 - mtnEase(0.4, 2.6, miss));
-    if (s.bite > 0.7 && !tile.ownDebris) throwCuttings(s, dt, tile.hp < s.hp);
+    recordDrillBore(s, tile, p);
+    if (s.bite > 0.7 && !tile.ownDebris && !d.reseating) throwCuttings(s, dt, tile.hp < s.hp);
     s.hp = tile.hp;
     return 17.8 + Math.min(4, upgrades.drillLevel - 1) - pressure * (s.soft ? 2.4 : 5.5);
   }
@@ -60864,6 +61163,7 @@
     var t = 1 - player.drillGlideT / player.drillGlideDur;
     var pop = mtnEase(0, 0.06, s.released), relax = mtnEase(0.06, 0.65, t);
     var bounce = (combatReduceMotion ? 0 : 1) * pop * (1 - relax);
+    if (s.soil) bounce *= 0.25;
     a.pitch = s.pitch * (1 - pop) + (s.dy || 1) * 0.059 * bounce;
     a.shift = s.shift * (1 - pop) + (s.dx ? 1.05 : 0.15) * bounce;
     a.dip = s.dip * (1 - pop) + 0.77 * s.dy * bounce;
@@ -60872,6 +61172,19 @@
     a.extension = 1 - 0.62 * home;
     var ready = s.dx ? 6.5 : s.dy > 0 ? 7.4 : 11;
     a.reach = s.lastReach + (ready - s.lastReach) * home + 2.9 * bounce;
+    if (s.soil) {
+      // Stay in the furrow as the tracks take up the ram. The soil rolls
+      // back from the hub in world space, including off-centre entrances.
+      a.angle = s.lastAngle + drillAngleDelta(s.lastAngle, a.angle) * 0.35;
+      a.extension = 1 - 0.18 * home;
+      var pivot = cabWorldPoint(17.8, 15.2);
+      var x = pivot.x + Math.cos(a.angle) * a.reach - s.x;
+      var y = pivot.y + Math.sin(a.angle) * a.reach - s.y;
+      s.frontU = x * s.dx + y * s.dy;
+      s.frontV = y * s.dx - x * s.dy;
+      if (s.frontU < TILE - 3 && !s.moon && !combatReduceMotion) throwCuttings(s, dt, false);
+      return 17.8 + Math.min(4, upgrades.drillLevel - 1);
+    }
     return 20 - 8 * home;
   }
 

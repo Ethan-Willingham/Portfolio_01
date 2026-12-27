@@ -31,6 +31,7 @@
     var cut = drillAnim.stroke;
     if (cut && cut.drill === drilling && drilling.r === r && drilling.c === c && drilling.timer <= 0) {
       throwCuttings(cut, 0, true);
+      if (cut.soil) return; // Loose earth peels back under the bit during travel.
       if (P.tier === 'rare') {
         // Keep the mineral readable as it separates under the work light.
         P.ring = 0;

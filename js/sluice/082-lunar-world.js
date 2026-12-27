@@ -1,6 +1,7 @@
   // Far side of Hollow Creek. Only an intentional climb enters this scene.
   // The valley stays resident. Its grid, minerals, visitors and rig are never
-  // used as lunar storage. One packed bit per cut is enough to reconstruct it.
+  // used as lunar storage. Finished cuts use one bit each. Only unfinished
+  // cuts need their individual tool marks, keyed by the wrapped cell index.
   var LUNAR_START = 48, LUNAR_CROSSING = 128;
   var LUNAR_COLS = 192, LUNAR_FLOOR = 64, LUNAR_PAD = 96, LUNAR_SURFACE = 10;
   var LUNAR_COLORS = ['', '#d4d7e4', '#959bb6', '#7ee7ff', '#ffd377', '#cc9cff'];
@@ -30,7 +31,7 @@
   }
   function lunarMake() {
     var size=LUNAR_COLS*LUNAR_FLOOR;
-    var m={rock:new Uint8Array(size), cuts:new Uint8Array(size/8), top:[],
+    var m={rock:new Uint8Array(size), cuts:new Uint8Array(size/8), bores:Object.create(null), top:[],
       samples:[0,0,0,0,0,0], crew:[], t:0, dust:[], pickups:[], trips:0, total:0};
     // A round trip crosses the same meridian. Cuts on either side connect.
     var craters=[[0,16,6],[26,8,3],[55,17,6],[78,6,2],[115,9,5],[138,8,3],[161,14,5]];
@@ -87,6 +88,7 @@
     if (!k || k===6) return;
     m.cuts[idx>>3]|=1<<(idx&7);
     m.rock[idx]=0;
+    delete m.bores[idx];
     // Restored cuts replay before landing. Rebuild that map once, settled.
     if (m.light) lightingOnClear(Math.floor(idx/LUNAR_COLS),idx%LUNAR_COLS,m);
     m.samples[k]++;
@@ -100,7 +102,9 @@
     var s='',m=lunar;
     for (var i=0;i<m.cuts.length;i++) s+=String.fromCharCode(m.cuts[i]);
     var pos=lunarActive && !m.depart ? [m.rig.x,m.rig.y,m.rig.dir] : null;
-    return {v:1,cuts:btoa(s),trips:m.trips,pos:pos};
+    var data={v:1,cuts:btoa(s),trips:m.trips,pos:pos};
+    if (Object.keys(m.bores).length) data.bores=m.bores;
+    return data;
   }
   function lunarRestore(data) {
     lunarReset();
@@ -114,6 +118,14 @@
     for (var i=0;i<s.length;i++) {
       var bits=s.charCodeAt(i);
       for (var j=0;bits;bits>>=1,j++) if (bits&1) lunarRemove(m,i*8+j);
+    }
+    // Cleared cells and the lander's iron feet can never have a live bore.
+    if (data.bores && typeof data.bores==='object' && !Array.isArray(data.bores)) {
+      for (var key in data.bores) {
+        var idx=+key, k=m.rock[idx];
+        if (String(idx)===key && k && k!==6 && validDrillBore(data.bores[key]))
+          m.bores[idx]=data.bores[key];
+      }
     }
     m.trips=Number.isSafeInteger(data.trips) && data.trips>0 ? data.trips : 1;
     if (Array.isArray(data.pos)) lunarBegin(data.pos);

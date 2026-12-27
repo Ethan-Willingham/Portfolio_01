@@ -659,9 +659,15 @@
     // the chunks erase their voids to transparent, so the rock simply
     // occludes the wall. No drawCaveWalls* call here any more.
     drawTerrainClearOverlays(startRow, endRow, startCol, endCol);
+    var cut = !deathSceneCapture && drillAnim.stroke;
+    if (cut && cut.soil) {
+      if (cut.released) drawSoilCut(cut, cut.mark || cut, true);
+      else sampleDrillFace(cut);
+    }
     perfMark('render.terrain', _renderT1);
     var _renderT2 = performance.now();
     var _renderT2Tiles = _renderT2;
+    visibleDrillBores.length = 0;
 
     for (var r = startRow; r <= endRow; r++) {
       var rowDepth = r - SKY_ROWS;
@@ -672,6 +678,7 @@
         if (tile) {
           var tx = c * TILE;
           var ty = r * TILE;
+          if (tile.bore) visibleDrillBores.push(r, c, tile);
 
           // Earth station foundation: a poured-concrete panel per tile.
           // Each panel has a top wear surface, water-stained base, 3-tone
@@ -910,7 +917,7 @@
 
           // Damage cracks
           var maxHp = ORES[tile.type].hp;
-          if (tile.hp < maxHp && !(drilling && drilling.r === r && drilling.c === c)) {
+          if (!tile.bore && tile.hp < maxHp && !(drilling && drilling.r === r && drilling.c === c)) {
             ctx.strokeStyle = 'rgba(0,0,0,0.55)';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -977,10 +984,15 @@
 
     // Include the timber hatch over the first dig. Keep actors, the
     // work light and fog out of the texture on the falling fragments.
-    var cut = !deathSceneCapture && drillAnim.stroke;
-    if (cut) {
+    if (cut && !cut.soil) {
       if (cut.released) drawCutPlates(cut);
       else sampleDrillFace(cut);
+    }
+
+    // Include the hatch and atlas ores, but keep imprints out of the
+    // untouched face sample. Both active and parked cuts use this pass.
+    for (var ib = 0; ib < visibleDrillBores.length; ib += 3) {
+      drawDrillBore(visibleDrillBores[ib], visibleDrillBores[ib + 1], visibleDrillBores[ib + 2]);
     }
 
     // Illuminate the terrain behind the tracks, gel and exhaust. Prepare
@@ -1037,7 +1049,6 @@
     // ---- Player ----
     var _rPl = performance.now();
     if (lunar && lunar.crew.length && !deathSceneCapture) drawLunarHomeCrew();
-    if (cut) drawDrillFace(cut);
     if (!deathSceneCapture) drawPlayer();
     if (cut) drawToothContact(cut);
     skySlimeDraw();

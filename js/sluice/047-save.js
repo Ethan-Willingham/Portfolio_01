@@ -10,7 +10,7 @@
   // with a monotonic counter; load picks the newest slot that parses. A save
   // is one JSON envelope; the world grid rides inside it as run-length-encoded
   // bytes in base64 (palette of tile types + 'air:<clearedKind>' entries for
-  // dug-out cells, with side lists for damaged-hp and shiny exceptions).
+  // dug-out cells, with side lists for damage, drill marks and shiny exceptions).
   // Worldgen is NOT seeded (Math.random throughout), so the grid itself is
   // the source of truth; nothing is re-derived from generation on load.
   //
@@ -41,6 +41,7 @@
   // changes without wiping or racing the real save slots.
   var SAVE_DISABLED = false;
   try { SAVE_DISABLED = /[?&](?:nosave|softplay)=1/.test(window.location.search); } catch (e) {}
+  var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
   var saveLastDepth = -1;
@@ -107,6 +108,7 @@
     }
     var bytes = [];
     var hpx = [];   // [flatIdx, hp] for tiles drilled but not broken
+    var bores = []; // [flatIdx, bore] includes interrupted single-hit soil
     var shx = [];   // flatIdx list for shiny ore tiles
     var run = -1, runLen = 0;
     function flush() {
@@ -139,6 +141,7 @@
           var def = ORES[cell.type];
           if (def && cell.hp !== def.hp) hpx.push(flat, cell.hp);
           if (cell.shiny) shx.push(flat);
+          if (cell.bore) bores.push(flat, cell.bore);
         }
         if (idx === run) { runLen++; }
         else { flush(); run = idx; runLen = 1; }
@@ -150,7 +153,9 @@
     for (var i = 0; i < bytes.length; i += 8192) {
       bin += String.fromCharCode.apply(null, bytes.slice(i, i + 8192));
     }
-    return { rows: TOTAL_ROWS, cols: WORLD_COLS, pal: pal, rle: btoa(bin), hpx: hpx, shx: shx };
+    var saved = { rows: TOTAL_ROWS, cols: WORLD_COLS, pal: pal, rle: btoa(bin), hpx: hpx, shx: shx };
+    if (bores.length) saved.bores = bores;
+    return saved;
   }
 
   function saveDecodeWorld(w) {
@@ -193,6 +198,13 @@
     for (var s = 0; s < shx.length; s++) {
       var sr = Math.floor(shx[s] / w.cols), sc = shx[s] % w.cols;
       if (grid[sr] && grid[sr][sc]) grid[sr][sc].shiny = true;
+    }
+    var bores = w.bores;
+    if (Array.isArray(bores)) for (var iB = 0; iB + 1 < bores.length; iB += 2) {
+      var id = bores[iB], bore = bores[iB + 1];
+      if (!Number.isInteger(id) || id < 0 || id >= w.rows * w.cols || !validDrillBore(bore)) continue;
+      var br = grid[Math.floor(id / w.cols)], cell = br && br[id % w.cols];
+      if (cell && ORES[cell.type]) cell.bore = bore;
     }
     return { grid: grid, clearedKinds: clearedKinds };
   }
@@ -259,6 +271,7 @@
       var blob = JSON.stringify(creekParticles(saveBuild(),creekPack));
       var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
       creekWrite(key,blob);
+      drillBoresDirty = false;
       saveLastMoney = money;
       saveLastCargoN = cargo.length;
       saveLastDepth = depthRecord;
@@ -380,6 +393,7 @@
     surfaceSlimeRestore(env.surfaceSlimes);
     lunarRestore(env.moon);
     // Baseline the dirtiness signals so we don't immediately re-save.
+    drillBoresDirty = false;
     saveLastMoney = money;
     saveLastCargoN = cargo.length;
     saveLastDepth = depthRecord;
@@ -396,6 +410,7 @@
       localStorage.removeItem(SAVE_KEY_B);
     } catch (e) {}
     saveCounter = 0;
+    drillBoresDirty = false;
     saveLastMoney = -1;
     // New Game also starts a fresh ledger + a fresh seam (295). Without this
     // the in-memory seamComplete from the wiped save would lock the freshly
@@ -495,7 +510,7 @@
     if (saveCooldownT > 0) saveCooldownT -= dt;
     savePeriodicT += dt;
     if (gameOver || gameWon) return;
-    var dirty = (money !== saveLastMoney) ||
+    var dirty = drillBoresDirty || (money !== saveLastMoney) ||
                 (cargo.length !== saveLastCargoN) ||
                 (depthRecord !== saveLastDepth) ||
                 (saveUpgradeSum() !== saveLastUpgradeSum) || (saveGardenKey() !== saveLastGardenKey) ||

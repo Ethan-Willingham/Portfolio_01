@@ -98,4 +98,51 @@ for(const bad of [undefined,null,{}, {v:1,cuts:'!'.repeat(snapshot.cuts.length)}
   assert.equal(game.lunarActive,false);
   assert.equal(game.lunarSave(),undefined);
 }
-console.log('Moon checks passed for landing, three rescues, four-way mining, wrap, save, home and repeat visits.');
+// Interrupt a cut after travelling one full revolution. A reload at the
+// original meridian should find the exact same socket and remaining work.
+for (const file of ['128-drill-imprints','153-lunar-rock','154-lunar-scene','208-drill-motion','210-player'])
+  vm.runInContext(read(file),game);
+vm.runInContext(read('020-state').match(/var drillAnim = \{[^]*?\n  \};/)[0],game);
+vm.runInContext(read('160-render-mountains').match(/function mtnEase\([^]*?\n  \}/)[0],game);
+vm.runInContext(read('180-smoke-cpu').match(/function playerLocalToWorld\([^]*?\n  \}/)[0],game);
+game.lunarBegin();
+const pad=game.LUNAR_PAD,row=game.LUNAR_SURFACE,id=row*c+pad;
+const seen=[];
+let offset;
+Object.assign(game,{
+  ORES:{dirt:{hp:1},stone:{hp:2}}, rocketIntensity:0,gameOver:false,gameWon:false,combatReduceMotion:false,
+  ctx:{save:noop,restore:noop,translate:x=>offset=x,fillRect:noop,beginPath:noop,ellipse:noop,fill:noop},
+  drawPlayer:noop, lunarRescueFlare:noop,playerFxTick:noop,makeCutFaults:noop,
+  updateRigLamp:noop,drawToothContact:noop,drawDrillFace:(s,f)=>seen.push([s.drill.r,s.x+offset,{...f}])
+});
+const rig=game.lunar.rig;
+rig.x=rig.renderX=rig.x+c*32; rig.y=rig.renderY=row*32-26;
+game.lunarBite(rig,0,1,.115);
+assert.equal(game.lunar.dig.progress,.5);
+game.lunarDrawRig(.115,rig.x-50,rig.x+50,rig.y-50,rig.y+60);
+assert.equal(game.lunar.dirty,true);
+const bore=JSON.parse(JSON.stringify(game.lunar.bores[id]));
+assert.equal(bore.progress,.5);
+assert.equal(bore.faces.d.bite,1);
+assert.deepEqual(seen,[[row,(pad+c+.5)*32,bore.faces.d]]);
+const partial=JSON.parse(JSON.stringify(game.lunarSave()));
+partial.pos[0]-=c*32;
+partial.bores[id+1]={progress:4};
+partial.bores[row*c+92]=bore;
+partial.bores[0]=bore;
+game.lunarRestore(partial);
+assert.deepEqual({...game.lunar.bores},{[id]:bore});
+game.lunarDrawBores(0,100,0,900);
+assert.equal(seen.length,1,'offscreen scars are culled');
+game.lunarDrawBores(0,c*32,0,900);
+assert.deepEqual(seen[1],[row,(pad+.5)*32,bore.faces.d]);
+game.lunarBite(game.lunar.rig,0,1,.02);
+const resumed=game.lunar.dig;
+assert.equal(resumed.progress,.5,'no damage before contact');
+assert.equal(game.lunarCutTile(resumed).bore,game.lunar.bores[id]);
+game.lunarDrawRig(.115,0,c*32,0,900);
+assert.equal(resumed.reseating,false);
+game.lunarBite(game.lunar.rig,0,1,.116);
+assert.equal(game.lunar.total,1);
+assert.equal(game.lunarSave().bores,undefined);
+console.log('Moon checks passed for landing, three rescues, four-way mining, wrap, partial cuts, save, home and repeat visits.');

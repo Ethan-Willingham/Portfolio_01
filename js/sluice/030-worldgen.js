@@ -41,7 +41,7 @@
       if (surfacePonds.some(function (pond) {
         return col >= pond.cL - 1 && col <= pond.cR + 1;
       })) continue;
-      if (restoring && (!old || old.pondBasin || old.shiny ||
+      if (restoring && (!old || old.pondBasin || old.shiny || old.bore ||
           (old.type !== 'dirt' && old.type !== 'stone') || old.hp !== ORES[old.type].hp)) continue;
       if (col === shaft) {
         if (!restoring) row[col] = DIRT_PROTO;

@@ -151,19 +151,35 @@
   }
   // Map the lunar cut to the cab's piston strokes. Never look up a tile at
   // these coordinates in the valley, or spawn grit in the parked mine.
+  function lunarBoreTile(k,bore) {
+    var tones=lunarTones[k];
+    return {type:k===1?'dirt':'stone',ownDebris:true,bore:bore,palette:{mid:tones[3],hi:tones[6],bot:tones[0]}};
+  }
   function lunarCutTile(d) {
-    var type=d.k===1?'dirt':'stone', hp=ORES[type].hp;
-    if (!d.tile) {
-      var tones=lunarTones[d.k];
-      d.tile={type:type,ownDebris:true,palette:{mid:tones[3],hi:tones[6],bot:tones[0]}};
-    }
+    if (!d.tile) d.tile=lunarBoreTile(d.k,lunar.bores[d.idx]);
+    var hp=ORES[d.tile.type].hp;
     var progress=d.progress*hp;
     d.tile.hp=hp-Math.floor(progress);
     d.hitTime=d.seconds/hp;
     d.timer=d.hitTime*(1-(progress%1));
     return d.tile;
   }
-  function lunarDrawRig(dt) {
+  function lunarDrawBores(left,right,top,bottom) {
+    var m=lunar,c0=Math.floor(left/TILE),c1=Math.floor(right/TILE);
+    for (var key in m.bores) {
+      var idx=+key,r=Math.floor(idx/LUNAR_COLS),cc=idx%LUNAR_COLS;
+      if ((r+1)*TILE<=top || r*TILE>=bottom) continue;
+      // Keep the hash and face geometry in canonical coordinates, even
+      // when the rig approaches from the other side of the meridian.
+      for (var c=c0+lunarCol(cc-c0);c<=c1;c+=LUNAR_COLS) {
+        ctx.save();
+        ctx.translate((c-cc)*TILE,0);
+        drawDrillBore(r,cc,lunarBoreTile(m.rock[idx],m.bores[key]));
+        ctx.restore();
+      }
+    }
+  }
+  function lunarDrawRig(dt,left,right,top,bottom) {
     var m=lunar,p=m.rig;
     var x=p.x+11,y=p.y+PLAYER_H;
     var c=Math.floor(x/TILE), r=Math.floor((y+.1)/TILE);
@@ -192,9 +208,14 @@
     var oldPlayer=player, oldDrill=drilling, oldRocket=rocketIntensity;
     try {
       player=p; drilling=m.dig; rocketIntensity=p.thrustSpool;
-      updateDrillAnim(dt,m.dig && lunarCutTile(m.dig));
+      var d=m.dig,tile=d && lunarCutTile(d),before=tile && tile.bore && tile.bore.progress;
+      updateDrillAnim(dt,tile);
+      if (tile && tile.bore) {
+        if (tile.bore.progress!==before || m.bores[d.idx]!==tile.bore) m.dirty=true;
+        m.bores[d.idx]=tile.bore;
+      }
       playerFxTick();
-      if (drillAnim.stroke) drawDrillFace(drillAnim.stroke);
+      lunarDrawBores(left,right,top,bottom);
       drawPlayer();
       if (drillAnim.stroke) drawToothContact(drillAnim.stroke);
     } finally {
@@ -364,7 +385,7 @@
       try {
         ctx.scale(scale,scale);ctx.translate(-left,-top);
         lunarTerrain(left,right,top,bottom);
-        lunarDrawRig(dt);
+        lunarDrawRig(dt,left,right,top,bottom);
       } finally { ctx.restore(); }
       lunarDisplay();
       lunarTransit(m);

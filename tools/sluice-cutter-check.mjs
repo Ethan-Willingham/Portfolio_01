@@ -7,8 +7,8 @@ import vm from 'node:vm';
 const source = file => readFileSync(new URL('../js/sluice/' + file + '.js', import.meta.url), 'utf8');
 let contacts, impacts;
 const g = vm.createContext({
-  world:[], upgrades:{}, gameOver:false, gameWon:false, combatReduceMotion:false,
-  updateRigLamp(){}, makeCutFaults(){}, getLayerAt(){}, cacheLayerName(){},
+  world:[], drillBoresDirty:false, upgrades:{}, gameOver:false, gameWon:false, combatReduceMotion:false,
+  updateRigLamp(){}, makeCutFaults(s){ s.soil=s.soft; }, getLayerAt(){}, cacheLayerName(){},
   materialPalette:()=>({mid:'#836',hi:'#fff',bot:'#000'}), mineShade:c=>c,
   throwCuttings(s,dt,hit) { contacts++; if (hit) impacts++; }
 });
@@ -24,7 +24,7 @@ for (const [file,name] of [['040-init-resize-resolution','terrainDepthHardness']
   assert.ok(start>=0,name);
   vm.runInContext(text.slice(start,text.indexOf('\n  }',start)+4),g);
 }
-for (const file of ['208-drill-motion','210-player']) vm.runInContext(source(file),g);
+for (const file of ['128-drill-imprints','208-drill-motion','210-player']) vm.runInContext(source(file),g);
 const axes = {r:[1,0],l:[-1,0],u:[0,-1],d:[0,1]};
 function cut(hz,level,dir,type,offset=0,cancel=false) {
   const dt=1/hz, r=type==='stone'?385:8, c=6, [dx,dy]=axes[dir];
@@ -78,7 +78,9 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
       g.updateDrillAnim(dt);
       assert.ok(a.stroke===stroke && a.omega>0,'keep spinning through glide');
     }
-    assert.ok(a.reach<loaded && Math.abs(g.drillAngleDelta(a.angle,Math.atan2(dy,dx)))<.01);
+    assert.ok(a.reach < loaded);
+    if (stroke.soil) assert.ok(a.extension>.8 && a.omega>15, 'keep cutting through soft ground');
+    else assert.ok(Math.abs(g.drillAngleDelta(a.angle,Math.atan2(dy,dx)))<.01);
   }
   const speed=a.omega, spin=a.coneSpin;
   g.updateDrillAnim(dt);
@@ -87,7 +89,7 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
   if (cancel) assert.equal(stroke.released,0,'cancel has no break kick');
   for (let n=0;n<hz;n++) g.updateDrillAnim(dt);
   assert.ok(a.omega===0 && Math.abs(a.shift)+Math.abs(a.pitch)+Math.abs(a.dip)<1e-6);
-  assert.equal(contacts,count,'no cuttings after release');
+  if (cancel || !stroke.soil) assert.equal(contacts,count,'no cuttings after release');
 }
 for (const hz of [30,60,120]) {
   for (let level=1;level<g.DRILL_SPEED.length;level++) {
@@ -104,3 +106,67 @@ for (const hz of [30,60,120]) {
   g.combatReduceMotion=false;
 }
 console.log('Cutter OK: four axes, edge starts, tiers, HP, cancel and glide at 30/60/120 Hz.');
+
+// The real world encoder stores imprints independently of whole-hit damage.
+const save=source('047-save');
+Object.assign(g,{atob,btoa,TOTAL_ROWS:12,WORLD_COLS:8,terrainClearedKinds:{}});
+vm.runInContext(save.slice(save.indexOf('  function saveClearedRowFlags()'),save.indexOf('  // ---- Envelope build')),g);
+const val=x=>JSON.parse(JSON.stringify(x));
+for (const type of ['dirt','stone','diamond']) {
+  const r=8,c=4,hp=g.ORES[type].hp;
+  const sample=Object.freeze({type,hp,shiny:false});
+  const row=[]; row[c]=row[c+1]=sample;
+  g.world=[];g.world[r]=row;
+  g.drillAnim={...idle};
+  g.upgrades.drillLevel=1;
+  const x=c*32+3, y=r*32-g.PLAYER_H;
+  g.player={x,y,renderX:x,renderY:y,vx:0,vy:0,dir:1,onGround:true};
+  g.drillBoresDirty=false;
+  const d=g.drilling=g.drillTarget(r,c,'d',sample);
+  g.updateDrillAnim(1/120);
+  assert.equal(row[c],sample,'no work during swing');
+  d.timer=d.hitTime*.47;
+  g.updateDrillAnim(.12);
+  assert.ok(g.drillBoresDirty && !sample.bore && row[c+1]===sample,'only one frozen cell was copied');
+  assert.equal(row[c].hp,hp);
+  let b=val(row[c].bore);
+  assert.equal(b.progress,.53/hp);
+  assert.ok(g.validDrillBore(b));
+  g.drilling=null;
+  for(let i=0;i<20;i++)g.updateDrillAnim(1/60);
+  assert.deepEqual(val(row[c].bore),b,'tool withdrawal cannot alter the face');
+  let packed=val(g.saveSerializeWorld());
+  assert.equal(packed.hpx.length,0);
+  assert.deepEqual(packed.bores,[r*g.WORLD_COLS+c,b]);
+  packed.bores.push(r*g.WORLD_COLS+c+1,{progress:.2,faces:{d:{...b.faces.d,feed:Infinity}}});
+  g.world=g.saveDecodeWorld(packed).grid;
+  const tile=g.world[r][c];
+  assert.deepEqual(val(tile.bore),b);
+  assert.equal(g.world[r][c+1].bore,undefined,'ignore malformed marks');
+  g.upgrades.drillLevel=7;
+  g.player.dir=-1;
+  const resumed=g.drilling=g.drillTarget(r,c,'d',tile);
+  assert.ok(Math.abs(resumed.timer/resumed.hitTime-.47)<1e-8,'remaining work follows the new drill speed');
+  g.updateDrillAnim(.12);
+  assert.equal(resumed.reseating,false);
+  assert.equal(g.drillAnim.stroke.v,b.faces.d.v);
+  assert.equal(g.drillAnim.stroke.feed,b.faces.d.feed);
+  assert.deepEqual(val(tile.bore),b);
+  const side=g.drilling=g.drillTarget(r,c,'l',tile);
+  g.updateDrillAnim(.1);
+  side.timer=side.hitTime*.21;
+  g.updateDrillAnim(1/60);
+  assert.deepEqual(val(tile.bore.faces.d),b.faces.d,'side cut leaves the first opening unchanged');
+  assert.ok(Math.abs(tile.bore.faces.l.progress-.26/hp)<1e-8);
+  if(hp>1) {
+    tile.hp--;side.timer=side.hitTime*.81;
+    g.updateDrillAnim(.1);
+    const reload=g.saveDecodeWorld(val(g.saveSerializeWorld())).grid[r][c];
+    const next=g.drillTarget(r,c,'l',reload);
+    assert.equal(reload.hp,hp-1);
+    assert.ok(Math.abs(next.timer/next.hitTime-.81)<1e-8,'do not double-credit completed hits');
+  }
+  g.world[r][c]=null;
+  assert.equal(g.saveSerializeWorld().bores,undefined,'no orphan marks after break or blast');
+}
+console.log('Bores OK: copy-on-write, fractional hits, reseating, second face, upgraded drill, reload and removal.');

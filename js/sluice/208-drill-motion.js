@@ -1,26 +1,39 @@
   // The tool works in the frame of the face being drilled. +u points into
-  // the rock, +v across it. Only the pose moves. Damage and the track bed
-  // stay on the ordinary collision and input clocks.
-  function newDrillStroke(d, tile) {
+  // the rock, +v across it. Save the cut in this frame so neither the
+  // cab nor the camera can move an existing mark.
+  function drillFaceShape(d, tile, v, parked) {
     var dx = d.dirVec === 'l' ? -1 : d.dirVec === 'r' ? 1 : 0;
     var dy = d.dirVec === 'u' ? -1 : d.dirVec === 'd' ? 1 : 0;
     var x = (d.c + 0.5 - dx * 0.5) * TILE, y = (d.r + 0.5 - dy * 0.5) * TILE;
-    var pivot = cabWorldPoint(17.8, 15.2);
-    // Leave room for both shoulders of the bit on a half-overhanging rig.
-    var cross = (pivot.y - y) * dx - (pivot.x - x) * dy;
-    var v = Math.max(-8, Math.min(8, cross * (dy ? 0.74 : 0.38)));
+    if (v == null) {
+      var pivot = cabWorldPoint(17.8, 15.2);
+      // Leave room for both shoulders of the bit on a half-overhanging rig.
+      var cross = (pivot.y - y) * dx - (pivot.x - x) * dy;
+      v = Math.max(-8, Math.min(8, cross * (dy ? 0.74 : 0.38)));
+    }
     var def = ORES[tile.type], soft = tile.type === 'dirt';
     var rock = soft || tile.type === 'stone';
     var pal = tile.palette || rock && materialPalette(tile.type, cacheLayerName(getLayerAt(d.r, d.c), tile.type));
     var s = {
       drill:d, x:x, y:y, dx:dx, dy:dy, v:v, age:0, progress:0, bite:0,
-      startAngle:drillAnim.angle, startReach:drillAnim.reach, startExt:drillAnim.extension,
+      parked:parked, moon:!!tile.ownDebris,
       soft:soft, shiny:!!tile.shiny, hard:!soft && tile.type !== 'coal' && tile.type !== 'methaneice',
       mid:rock ? pal.mid : def.color, edge:rock ? pal.warm || pal.hi : mineShade(def.color, 0.45),
       dark:rock ? pal.bot : mineShade(def.color, -0.56),
       nextChip:0, serial:0, hp:tile.hp, released:0, texture:false
     };
     makeCutFaults(s);
+    return s;
+  }
+
+  function newDrillStroke(d, tile) {
+    var b = tile.bore, previous = b && b.faces[d.dirVec];
+    var s = drillFaceShape(d, tile, previous && previous.v, false);
+    s.startAngle = drillAnim.angle; s.startReach = drillAnim.reach; s.startExt = drillAnim.extension;
+    // Work done on another side weakens this block, but a fresh entrance
+    // still starts at its own surface. A repeat cut uses the original axis.
+    s.otherWork = b ? Math.max(0, b.progress - (previous ? previous.progress : 0)) : 0;
+    s.mark = previous;
     return s;
   }
 
@@ -46,7 +59,8 @@
   function drillPress(s, tile, dt) {
     var a = drillAnim, d = s.drill, hp = ORES[tile.type].hp;
     var t = Math.max(0, Math.min(1, 1 - d.timer / d.hitTime));
-    var p = s.progress = Math.min(1, (hp - tile.hp + t) / hp);
+    s.progress = Math.min(1, (hp - tile.hp + t) / hp);
+    var p = Math.max(0, s.progress - s.otherWork);
     s.rigX = player.renderX;
     s.age += dt;
     var turn = mtnEase(0, Math.min(0.105, d.hitTime * 0.54), s.age);
@@ -57,6 +71,7 @@
     var tooth = Math.sin(a.coneSpin * 3) * 0.15 + Math.sin(a.coneSpin * 5.1) * 0.07;
     var motion = combatReduceMotion ? 0 : 1;
     var recoil = (pressure * (s.soft ? 0.72 : 1) + tooth * seated) * motion;
+    if (s.soil) recoil *= 0.56;
     a.shift = s.dx ? -1.1 * recoil : -0.2 * recoil;
     a.pitch = (s.dy ? -s.dy * 0.056 : -0.07) * recoil;
     a.dip = s.dy ? -s.dy * 0.75 * recoil : 0.22 * recoil;
@@ -65,6 +80,11 @@
     // the forward clevis to a floor, short sidewall or high ceiling.
     var feed = (s.dx ? 2.6 : -3.3) + (s.dx ? 5.6 : 10.4) * (p * 0.7 + mtnEase(0.35, 1, p) * 0.3);
     s.feed = feed + (stroke - 0.4) * 1.25 + tooth * motion;
+    if (s.soil) {
+      var entry = s.dx ? 1.55 : -4;
+      s.feed = entry + (9 - entry) * p + 0.24 * tooth * motion;
+    }
+    if (d.reseating && s.mark) s.feed = s.mark.feed;
     var pivot = cabWorldPoint(17.8, 15.2);
     var tx = s.x + s.dx * s.feed - s.dy * s.v - pivot.x;
     var ty = s.y + s.dy * s.feed + s.dx * s.v - pivot.y;
@@ -83,7 +103,8 @@
     // The face cannot spark ahead of a long swing, especially overhead.
     var miss = Math.hypot(tx - a.reach * Math.cos(a.angle), ty - a.reach * Math.sin(a.angle));
     s.bite = seated * (1 - mtnEase(0.4, 2.6, miss));
-    if (s.bite > 0.7 && !tile.ownDebris) throwCuttings(s, dt, tile.hp < s.hp);
+    recordDrillBore(s, tile, p);
+    if (s.bite > 0.7 && !tile.ownDebris && !d.reseating) throwCuttings(s, dt, tile.hp < s.hp);
     s.hp = tile.hp;
     return 17.8 + Math.min(4, upgrades.drillLevel - 1) - pressure * (s.soft ? 2.4 : 5.5);
   }
@@ -107,6 +128,7 @@
     var t = 1 - player.drillGlideT / player.drillGlideDur;
     var pop = mtnEase(0, 0.06, s.released), relax = mtnEase(0.06, 0.65, t);
     var bounce = (combatReduceMotion ? 0 : 1) * pop * (1 - relax);
+    if (s.soil) bounce *= 0.25;
     a.pitch = s.pitch * (1 - pop) + (s.dy || 1) * 0.059 * bounce;
     a.shift = s.shift * (1 - pop) + (s.dx ? 1.05 : 0.15) * bounce;
     a.dip = s.dip * (1 - pop) + 0.77 * s.dy * bounce;
@@ -115,6 +137,19 @@
     a.extension = 1 - 0.62 * home;
     var ready = s.dx ? 6.5 : s.dy > 0 ? 7.4 : 11;
     a.reach = s.lastReach + (ready - s.lastReach) * home + 2.9 * bounce;
+    if (s.soil) {
+      // Stay in the furrow as the tracks take up the ram. The soil rolls
+      // back from the hub in world space, including off-centre entrances.
+      a.angle = s.lastAngle + drillAngleDelta(s.lastAngle, a.angle) * 0.35;
+      a.extension = 1 - 0.18 * home;
+      var pivot = cabWorldPoint(17.8, 15.2);
+      var x = pivot.x + Math.cos(a.angle) * a.reach - s.x;
+      var y = pivot.y + Math.sin(a.angle) * a.reach - s.y;
+      s.frontU = x * s.dx + y * s.dy;
+      s.frontV = y * s.dx - x * s.dy;
+      if (s.frontU < TILE - 3 && !s.moon && !combatReduceMotion) throwCuttings(s, dt, false);
+      return 17.8 + Math.min(4, upgrades.drillLevel - 1);
+    }
     return 20 - 8 * home;
   }
 

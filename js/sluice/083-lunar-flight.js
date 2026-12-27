@@ -59,7 +59,8 @@
     var dir=sy>0?'d':sy<0?'u':sx>0?'r':'l';
     var d=m.dig;
     if (!d || d.c!==c || d.r!==r || d.dirVec!==dir) {
-      d=m.dig={c:c,r:r,k:k,dirVec:dir,progress:0};
+      var idx=r*LUNAR_COLS+lunarCol(c), bore=m.bores[idx];
+      d=m.dig={c:c,r:r,k:k,idx:idx,dirVec:dir,progress:bore?bore.progress:0,reseating:!!bore};
     }
     // Centre the treads in a new shaft without crossing a solid corner.
     var ax=sy?(c+.5)*TILE-PLAYER_W/2:p.x;
@@ -71,6 +72,8 @@
     p.vx=p.vy=0;
     var seconds=k===1? 0.23:k===2? 0.37:.44;
     d.seconds=seconds/(1+.105*(upgrades.drillLevel-1));
+    // On return the wheel must first reach the bottom of the existing cut.
+    if (d.reseating) return;
     d.progress+=dt/d.seconds;
     if (Math.random()<dt*24) lunarChips(p.x+11+sx*12,p.y+13+sy*13,LUNAR_COLORS[k],1,43);
     if (d.progress>=1) {

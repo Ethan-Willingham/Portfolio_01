@@ -274,7 +274,9 @@
       if (!stillHolding) {
         drilling = null;
       } else {
-        drilling.timer -= dt;
+        // A returning bit must reach the old notch before the last sliver
+        // can give way. The original per-hit clock runs once seated.
+        if (!drilling.reseating) drilling.timer -= dt;
         // Anticipation squash: progresses 0 -> 0.12 over the drill duration.
         // Builds tension toward the break frame so the eye is primed for
         // the bigger squash spike that lands on tile-clear. Doesn't gate
@@ -1168,8 +1170,7 @@
           if (t_d.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr, pc); }
           else drillBlocked(blockReason, t_d);
         } else {
-          var _htD = drillHitTime(pr, t_d.type);
-          drilling = { r: pr, c: pc, timer: _htD, hitTime: _htD, dirVec: 'd' };
+          drilling = drillTarget(pr, pc, 'd', t_d);
           resetFlightBank();
           if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
           // Ease the player into the target column over the drill animation
@@ -1196,8 +1197,7 @@
           if (t_l.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr2, pc2); }
           else drillBlocked(blockReason2, t_l);
         } else {
-          var _htL = drillHitTime(pr2, t_l.type);
-          drilling = { r: pr2, c: pc2, timer: _htL, hitTime: _htL, dirVec: 'l' };
+          drilling = drillTarget(pr2, pc2, 'l', t_l);
           resetFlightBank();
           player.dir = -1;
           // Row-snap so the AABB sits cleanly inside the row of the
@@ -1222,8 +1222,7 @@
           if (t_r.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr3, pc3); }
           else drillBlocked(blockReason3, t_r);
         } else {
-          var _htR = drillHitTime(pr3, t_r.type);
-          drilling = { r: pr3, c: pc3, timer: _htR, hitTime: _htR, dirVec: 'r' };
+          drilling = drillTarget(pr3, pc3, 'r', t_r);
           resetFlightBank();
           player.dir = 1;
           var snapY_r = pr3 * TILE + (TILE - PLAYER_H);
@@ -1249,8 +1248,7 @@
           if (t_u.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr4, pc4); }
           else drillBlocked(blockReason4, t_u);
         } else {
-          var _htU = drillHitTime(pr4, t_u.type);
-          drilling = { r: pr4, c: pc4, timer: _htU, hitTime: _htU, dirVec: 'u' };
+          drilling = drillTarget(pr4, pc4, 'u', t_u);
           resetFlightBank();
           // Column-snap mirroring the downward-drill behavior so the rig
           // sits cleanly under the target tile when drilling up.
