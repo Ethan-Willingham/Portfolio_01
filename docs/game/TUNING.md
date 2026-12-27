@@ -1110,15 +1110,15 @@ Clouds + rain/snow + lightning (`js/sluice/155-weather.js`). A mood machine driv
 |---|---|---|---|
 | `weather.enabled` | `1` | 0/1 | Master on/off |
 | `weather.MOOD` | `-1` | -1..5 | -1 auto; 0–5 lock clear/fair/cloudy/overcast/precip/storm |
-| `weather.driftScale` | `1` | 0–4 | surfaceWind → cloud-drift multiplier |
+| `weather.driftScale` | `1` | 0–4 | Cloud travel multiplier. Drift follows the prevailing wind with a 4.6 second time constant. |
 | `weather.baseDrift` | `6` | 0–40 | px/s gentle cloud drift in dead calm |
 | `weather.layerAlpha` | `1` | 0–1.5 | Global cloud opacity |
 | `weather.highlight` | `1` | 0–2 | Sunlit cloud-face brightness |
 | `weather.shadow` | `1` | 0–2 | Cloud-base brightness (lower = moodier) |
 | `weather.contrast` | `1` | 0.2–2.5 | Cloud internal contrast |
-| `weather.rimGlow` | `1` | 0–3 | Soft crown transmission (baked; changes queue the sprite pool, one sprite per frame) |
+| `weather.rimGlow` | `1` | 0–3 | Crown transmission and local scattering around the sun and moon. Changes queue new lighting maps. |
 | `weather.softness` | `1` | 0.2–3 | Cloud-edge feather / puff hardness (baked; a move re-bakes like rimGlow) |
-| `weather.morphSpeed` | `0.18` | 0–1 | Rate of billow growth, wind shear and evaporation. Zero holds the current shapes while they drift. |
+| `weather.morphSpeed` | `0.075` | 0–1 | Rate of billow growth, wind shear and evaporation. Zero holds the current shapes while they drift. |
 | `weather.veil` | `1` | 0–1.5 | Overcast/storm stratus-sheet strength (eases in above ~0.7 coverage; fades out on a high climb) |
 | `weather.deckDensity` | `1` | 0–1.5 | Cloud-instance density across every lane (deck-era NAME kept for preset compat) |
 | `weather.deckAltScale` | `1` | 0.6–2.4 | Multiplies every lane altitude — the whole field rides higher / lower |

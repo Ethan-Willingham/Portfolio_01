@@ -52,6 +52,8 @@ if (process.env.BASE_REF) references.push(engine(execFileSync('git',
 function same(x, y) {
   assert.deepEqual(y.lum,x.lum);
   assert.deepEqual(y.den,x.den);
+  assert.deepEqual(y.sides,x.sides);
+  assert.deepEqual(y.span,x.span);
 }
 let checks = 0;
 for (const tune of [[1,1,0], [.6,1.7,1.23], [2.4,.12,-4.8]]) {
@@ -64,8 +66,8 @@ for (const tune of [[1,1,0], [.6,1.7,1.23], [2.4,.12,-4.8]]) {
 // Use a non-zero wind and travel distance so an omitted worker input fails.
 for (let c=0; c<worker.classes; c++) for (let v=0; v<worker.variants; v++) {
   const pose = worker.advance(c,v);
-  assert.equal(pose.wind,-.375);
-  assert.equal(pose.travel,-.731-.3125*.09375);
+  assert.equal(pose.wind,-.25-.094); // Clamp the change in shear between poses.
+  assert.equal(pose.travel,-.731+(-.25+pose.wind)*.5*.09375);
   same(references[0].pose(c,v,2.125+.09375,pose.wind,pose.travel),pose);
   checks++;
 }

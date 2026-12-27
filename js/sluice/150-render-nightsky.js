@@ -109,6 +109,9 @@
   // mountains all overlay it unchanged. Falls back to the ImageData
   // path on browsers without WebGL.
   var skyGL = null;            // WebGLRenderingContext, false if unsupported, null = uninit
+  // Same projected disc for atmospheric scattering and cloud transmission.
+  // Keep it on cache hits too. The Canvas fallback uses celestialPos.
+  var skyGLSun = { x: 0, y: 0, vis: 0 };
   var skyGLLastDrew = false;   // true if the most recent sky paint was the WebGL pipeline (which paints the sun)
   var skyGLCanvas = null;
   // v11.78 — the atmospheric raymarch renders to a canvas this fraction of
@@ -836,6 +839,10 @@
     var sunOnScreen = sunVz > 0.0001 ? 1.0 : 0.0;
     var sunNDCx = sunOnScreen ? (sunVx / (sunVz * tanHalfFov * aspect)) : 999;
     var sunNDCy = sunOnScreen ? (sunVy / (sunVz * tanHalfFov)) : 999;
+    skyGLSun.x = (1 + sunNDCx) * 0.5 * cw;
+    skyGLSun.y = (1 - sunNDCy) * 0.5 * ch;
+    var sunFade = Math.max(0, Math.min(1, (sunDirY + 0.04) / 0.08));
+    skyGLSun.vis = sunOnScreen * sunFade * sunFade * (3 - 2 * sunFade);
     gl.uniform2f(skyGLU.uSunNDC, sunNDCx, sunNDCy);
     gl.uniform1f(skyGLU.uSunOnScreen, sunOnScreen);
 

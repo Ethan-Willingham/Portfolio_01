@@ -36,7 +36,7 @@
     contrast:   1.0,   // cloud internal contrast
     layerAlpha: 1.0,   // global cloud opacity
     softness:   1.0,   // cloud-edge feather (puff hardness; re-bakes on change)
-    morphSpeed: 0.18,  // active-play rate for rising and evaporating billows, 0 freezes shape
+    morphSpeed: 0.075,  // active-play rate for rising and evaporating billows, 0 freezes shape
     precipMode: 0,     // 0 weather front / 1 force rain / 2 force snow
     veil:       1.0,   // overcast/storm stratus-sheet strength
     deckDensity:  1.0, // cloud-instance density across the whole field
@@ -72,7 +72,7 @@
     tcov: 0.30, tdark: 0.04, tpcp: 0.0, twind: 0.0, // targets
     driftAccum: 0,                                   // wind-drift integral (world px; rows scale it)
     veilDrift: 0,
-    morph: 0, rollWind: 0,                           // active clock and filtered air shear
+    morph: 0, rollWind: 0, breeze: 0,                // shape clock, wind shear and bank velocity
     flash: 0, flashT: 8, dbl: 0                      // lightning
   };
   var weatherForce = -1;   // dev override: -1 auto, else locked mood index
@@ -219,7 +219,7 @@
           lum: new Uint8ClampedArray(C.tw * C.th),
           den: new Uint8ClampedArray(C.tw * C.th),
           color: c, ctx: cx, img: cx.createImageData(C.tw, C.th),
-          step: 0.090 + 0.019 * wHash(vi, 37, C.baseSeed), seen: -1, next: null,
+          step: 0.056 + 0.012 * wHash(vi, 37, C.baseSeed), seen: -1, next: null,
           ready: false, dirty: true, recolorDirty: false
         });
       }
@@ -288,12 +288,26 @@
     }
   }
 
+  // Follow a slanting ray from just inside the visible skin. The depth
+  // field is the front half of the bank, so a neighbour only intercepts
+  // light above the ray's current z. Four successively wider footprints
+  // approximate the optical path through the near folds and far towers.
+  function weatherCloudBeam(depth, i, stride, room, d) {
+    var z = d * 0.90, tau = 0;
+    if (room >= 1)  tau += 1.9 * Math.max(0, depth[i + stride] - Math.max(0, z - 0.008));
+    if (room >= 3)  tau += 2.9 * Math.max(0, depth[i + stride * 3] - Math.max(0, z - 0.023));
+    if (room >= 7)  tau += 3.6 * Math.max(0, depth[i + stride * 7] - Math.max(0, z - 0.049));
+    if (room >= 13) tau += 4.5 * Math.max(0, depth[i + stride * 13] - Math.max(0, z - 0.080));
+    return Math.exp(-tau);
+  }
+
   // Each tower has a different updraft. Smaller rolls grow out of its
   // shoulder, travel upward, curl downwind and evaporate. Keep the base at
   // its condensation altitude. Time and air travel come from active play.
   function weatherBuildSprite(C, vi, edgeSoftness, rimGlow, morph, wind, travel) {
     var tw = C.tw, th = C.th, seed = C.baseSeed + vi * 7919, size = tw * th;
-    var S = { lum: new Uint8ClampedArray(size), den: new Uint8ClampedArray(size) };
+    var S = { lum: new Uint8ClampedArray(size), den: new Uint8ClampedArray(size), sides: new Uint16Array(size),
+      span: new Uint16Array(th * 2) };
     var scratch = weatherBuildSprite.scratch;
     if (!scratch || scratch.volume.length < size) {
       scratch = weatherBuildSprite.scratch = { volume: new Float32Array(size),
@@ -309,17 +323,17 @@
     var air = wind || 0, flow = travel || 0;
     if (C.cirrus) {
       // A soft head sheds long ribbons on separate currents.
-      var head = 0.24 + wHash(vi, 11, seed) * 0.52 + 0.045 * Math.sin(t * 1.36 + vi);
-      var bend = (wHash(vi, 13, seed) - 0.5) * 2.1 + 0.39 * Math.sin(t * 1.22 + seed);
+      var head = 0.24 + wHash(vi, 11, seed) * 0.52 + 0.026 * Math.sin(t * 1.36 + vi);
+      var bend = (wHash(vi, 13, seed) - 0.5) * 2.1 + 0.25 * Math.sin(t * 1.22 + seed);
       var count = 3 + vi % 3;
       var spread = 0.10 + 0.32 * wHash(vi, 29, seed);
       weatherCloudRoll(volume, tw, th, head, 0.50, 0.16 + 0.17 * shear,
         0.09 + 0.09 * (1 - shear) + 0.025 * Math.cos(t * 1.7 + seed), 0.178);
       for (li = 1; li < count; li++) {
         var wave = t * (1 + li * 0.23) + 6.283 * wHash(li, 23, seed);
-        weatherCloudRoll(volume, tw, th, 0.32 + 0.36 * wHash(li, 15, seed) + 0.055 * Math.sin(wave),
-          0.50 + (wHash(li, 17, seed) - 0.5) * spread + 0.033 * Math.cos(wave),
-          0.19 + 0.33 * wHash(li, 19, seed) + 0.054 * Math.cos(wave * 0.7) + 0.065 * Math.abs(air),
+        weatherCloudRoll(volume, tw, th, 0.32 + 0.36 * wHash(li, 15, seed) + 0.032 * Math.sin(wave),
+          0.50 + (wHash(li, 17, seed) - 0.5) * spread + 0.023 * Math.cos(wave),
+          0.19 + 0.33 * wHash(li, 19, seed) + 0.038 * Math.cos(wave * 0.7) + 0.044 * Math.abs(air),
           0.022 + 0.043 * wHash(li, 21, seed), 0.105 + 0.030 * Math.sin(wave));
       }
     } else {
@@ -333,10 +347,13 @@
         var mass = wClamp01((height - 0.05) / 0.32);
         var phase = wHash(li, 89, seed) * Math.PI * 2;
         var rise = t * (1.16 + 0.74 * wHash(li, 79, seed)) + phase;
-        var lift = 0.72 * Math.sin(rise) + 0.28 * Math.sin(rise * 1.67 + phase);
-        height += (0.026 + 0.085 * mass) * lift - 0.67 * Math.max(0, height - 0.56);
-        x += (0.008 + 0.018 * mass) * Math.cos(rise * 0.81 + phase);
-        rx *= 1 - 0.08 * lift + 0.05 * Math.sin(rise * 1.52);
+        // A thermal passes across several neighbouring columns. A slower,
+        // broad pressure change and a local roll prevent a repeated pulse.
+        var thermal = wVal(x * 3.1 - flow * 0.45, t * 0.91, 16381, seed + 179) * 2 - 1;
+        var lift = 0.48 * Math.sin(rise) + 0.19 * Math.sin(rise * 1.67 + phase) + 0.46 * thermal;
+        height += (0.016 + 0.052 * mass) * lift - 0.67 * Math.max(0, height - 0.56);
+        x += (0.005 + 0.010 * mass) * Math.cos(rise * 0.81 + phase);
+        rx *= 1 - 0.052 * lift + 0.032 * Math.sin(rise * 1.52);
         var ry = height * 0.59;
         var y = base - height + ry + (x - 0.5) * slope + (wHash(li, 11, seed) - 0.5) * 0.046;
         var thick = 0.095 + 0.235 * mass + 0.075 * wHash(li, 15, seed);
@@ -349,7 +366,7 @@
           bloom *= bloom;
           var angle = Math.PI * (1 + (child + wHash(li, child + 31, seed)) / children);
           var r = (0.25 + wHash(li, child + 41, seed) * 0.23) * (0.55 + bloom * 0.60);
-          var span = 0.59 + 0.28 * bloom;
+          var span = 0.64 + 0.22 * bloom;
           weatherCloudRoll(volume, tw, th, x + (Math.cos(angle) * span + air * (age - 0.5) * 0.34) * rx,
             y + (Math.sin(angle) * span - (age - 0.5) * 0.34) * ry,
             rx * r, Math.min(rx * 2.2, ry) * r, thick * (0.78 * bloom));
@@ -373,7 +390,7 @@
         var ux = u + grain * (C.cirrus ? 0.064 : 0.048);
         var vy = v + n * 0.106 + grain * 0.045;
         if (C.cirrus) vy += (u - head) * (lean * 4.7 + bend * (u - head) + air * 0.16) + n * 0.025;
-        else ux += (v - base) * (lean + air * 0.105) + grain * skirt * 0.085;
+        else ux += (v - base) * (lean + air * 0.061) + grain * skirt * 0.085;
         // Sample the continuous volume after the moving erosion field
         // displaces it. Sunlight follows the resulting surface normals.
         var gx = (ux * 0.84 + 0.08) * tw, gy = (vy * 0.84 + 0.08) * th;
@@ -392,34 +409,45 @@
         detail[idx] = n + 0.5;
       }
     }
+    // Cache three incident directions per pose. Relighting can now turn
+    // through a whole day even if deformation is stopped. The two grazing
+    // directions share one 16-bit word, with dusk in the low byte.
+    var reach = Math.max(2, Math.round(th * 0.038)), rise = Math.max(1, Math.round(reach * 0.30));
+    var leftStep = -reach - rise * tw, rightStep = reach - rise * tw;
     for (py = 0, idx = 0; py < th; py++) {
-      var crown = 1 - wSmooth(wClamp01((py / th - base + 0.36) / 0.43));
-      var lightRow = Math.max(0, py - (th >> 3)) * tw;
+      var crown = 1 - wSmooth(wClamp01((py / th - base + 0.37) / 0.45));
+      var room = py / rise, first = tw, end = 0;
       for (px = 0; px < tw; px++, idx++) {
         var d = depth[idx];
         if (d <= 0.001) continue;
+        if (px < first) first = px;
+        end = px + 1;
         var left = depth[py * tw + Math.max(0, px - 4)];
         var right = depth[py * tw + Math.min(tw - 1, px + 4)];
         var up = depth[Math.max(0, py - 4) * tw + px];
         var down = depth[Math.min(th - 1, py + 4) * tw + px];
-        var nx = (left - right) * tw * 0.09;
-        var ny = (up - down) * th * 0.09;
-        var normal = (-nx * 0.35 - ny * 0.75 + 0.65) / Math.sqrt(nx * nx + ny * ny + 1);
-        // A thick roll above a face screens the high light. Sample a
-        // little way toward it to shade broad folds without a contour.
-        var skyward = depth[lightRow + Math.max(0, px - (tw >> 5))];
-        var shade = wSmooth(wClamp01(0.55 + (skyward - d) * 2.8));
-        var light = 0.49 + 0.21 * crown + 0.20 * Math.max(0, normal) - 0.17 * shade +
-                    (detail[idx] - 0.5) * 0.11;
-        // Transmission is broad and faint, never a bright contour around
-        // every lobe. Dense interiors occlude the sun and the stars.
-        var edge = Math.exp(-d * 16) * wSmooth(wClamp01(d / 0.07));
-        light += rimGlow * edge * crown * 0.10;
-        var alpha = (1 - Math.exp(-d * (C.cirrus ? 12 : 28) / softness));
+        var nx = (left - right) * tw * 0.084, ny = (up - down) * th * 0.084;
+        var inv = 1 / Math.sqrt(1 + nx * nx + ny * ny);
+        var topLight = weatherCloudBeam(depth, idx, -reach * tw, py / reach, d);
+        var west = weatherCloudBeam(depth, idx, leftStep, Math.min(px / reach, room), d);
+        var east = weatherCloudBeam(depth, idx, rightStep, Math.min((tw - 1 - px) / reach, room), d);
+        // Isotropic skylight and light scattered back into the folds from
+        // both sides keep a blue-grey shadow floor, even at grazing angles.
+        var edge = Math.exp(-d * 13) * wSmooth(wClamp01(d / 0.09));
+        var diffuse = 0.208 + 0.142 * crown + 0.062 * (west + east) + 0.092 * topLight +
+          0.084 * (detail[idx] - 0.5) + 0.021 * inv;
+        var beam = 0.137 + rimGlow * edge * 0.19;
+        var high = diffuse + topLight * beam + 0.164 * Math.max(0, (0.58 - 0.82 * ny) * inv);
+        var slope = 0.37 - ny * 0.29;
+        var l = diffuse + west * beam + 0.17 * Math.max(0, (slope - 0.88 * nx) * inv);
+        var r = diffuse + east * beam + 0.17 * Math.max(0, (slope + 0.88 * nx) * inv);
+        var alpha = 1 - Math.exp(-d * (C.cirrus ? 12 : 28) / softness);
         alpha *= wSmooth(wClamp01(d / (0.13 * softness)));
-        S.lum[idx] = wClamp01(light) * 255;
+        S.lum[idx] = wClamp01(high) * 255;
+        S.sides[idx] = Math.round(wClamp01(l) * 255) | (Math.round(wClamp01(r) * 255) << 8);
         S.den[idx] = wClamp01(alpha) * 255;
       }
+      S.span[py * 2] = first; S.span[py * 2 + 1] = end;
     }
     return S;
   }
@@ -433,7 +461,7 @@
       S.next = data;
       return;
     }
-    S.lum = data.lum; S.den = data.den;
+    S.lum = data.lum; S.den = data.den; S.sides = data.sides; S.span = data.span;
     S.phase = job ? job.phase : weather.morph;
     S.wind = S.travel = S.mix = S.progress = 0;
     S.next = null;
@@ -487,9 +515,9 @@
       var url;
       try {
         var code = [wHash, wSmooth, wClamp01, wVal, wBillow, weatherErosionField, weatherErode,
-          weatherCloudRoll, weatherBuildSprite, weatherBuildVeil]
+          weatherCloudRoll, weatherCloudBeam, weatherBuildSprite, weatherBuildVeil]
           .map(function (fn) { return fn.toString(); }).join('\n');
-        code += '\nonmessage=function(e){var p=e.data;var d=p.veil?weatherBuildVeil(p.w,p.h):weatherBuildSprite(p.c,p.vi,p.softness,p.rim,p.morph,p.wind,p.travel);postMessage(d,[d.lum.buffer,d.den.buffer]);};';
+        code += '\nonmessage=function(e){var p=e.data;var d=p.veil?weatherBuildVeil(p.w,p.h):weatherBuildSprite(p.c,p.vi,p.softness,p.rim,p.morph,p.wind,p.travel);var buffers=[d.lum.buffer,d.den.buffer];if(d.sides)buffers.push(d.sides.buffer,d.span.buffer);postMessage(d,buffers);};';
         url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
         weatherBakeWorker = new Worker(url);
         weatherBakeWorker.onmessage = function (event) {
@@ -513,7 +541,7 @@
       finally { if (url) URL.revokeObjectURL(url); }
     }
     var S = ci < 0 ? veilTile : cloudSprites[ci][vi];
-    var wind = motion ? S.wind + Math.max(-0.16, Math.min(0.16, weather.rollWind - S.wind)) : 0;
+    var wind = motion ? S.wind + Math.max(-0.094, Math.min(0.094, weather.rollWind - S.wind)) : 0;
     var job = { target: S, veil: ci < 0, key: cloudBakeKey, motion: motion,
       phase: motion ? S.phase + S.step : weather.morph, wind: wind,
       travel: motion ? S.travel + (wind + S.wind) * 0.5 * S.step : 0 };
@@ -565,7 +593,7 @@
       if (S.seen !== cloudFrame || S.dirty || !S.ready) continue;
       if (S.next) {
         S.progress = Math.min(1, S.progress + dt / S.step);
-        if (budget > 0 && (S.progress >= 1 || S.progress - S.mix >= 0.095)) {
+        if (budget > 0 && (S.progress >= 1 || S.progress - S.mix >= 0.087)) {
           // The normal lighting pass uploads the blended map before the
           // next draw. The field still needs only one blit per cloud.
           S.mix = S.progress;
@@ -573,7 +601,7 @@
           budget--;
           cloudMotionCursor = (slot + 1) % count;
           if (S.mix >= 1) {
-            S.lum = S.next.lum; S.den = S.next.den;
+            S.lum = S.next.lum; S.den = S.next.den; S.sides = S.next.sides; S.span = S.next.span;
             S.wind = S.next.wind; S.travel = S.next.travel;
             S.phase += S.step;
             S.mix = S.progress = 0; S.next = null;
@@ -584,7 +612,7 @@
     }
     if (request < 0 || weatherBakePending || veilTile.dirty) return;
     // With no Worker, leave some frames clear even in a very crowded sky.
-    if (weatherBakeWorkerFailed && weather.morph - cloudLastSync < 0.020) return;
+    if (weatherBakeWorkerFailed && weather.morph - cloudLastSync < 0.010) return;
     if (weatherQueueBake(Math.floor(request / CLOUD_VARIANTS), request % CLOUD_VARIANTS, true))
       cloudLastSync = weather.morph;
   }
@@ -611,6 +639,7 @@
   // Premultiply light by opacity before blending. The core stays solid
   // and a thinning edge cannot pick up black from a clear texel. A tiny
   // palette per tile replaces three colour ramps per pixel per update.
+  var cloudAzimuth = 0;
   function weatherRecolorTile(T, hi, sh, ct) {
     var bytes = T.img.data, lum = T.lum, den = T.den;
     if (!T.pixels) {
@@ -629,26 +658,52 @@
         rgb[j * 4 + 3] = 255;
       }
     }
-    var i, B = T.next;
+    // Interpolate the overhead and grazing solutions at the current
+    // solar angle while mixing poses. Density is independent of light.
+    var i, B = T.next, side = T.sides;
+    var shift = cloudAzimuth > 0 ? 8 : 0, amount = side ? Math.abs(cloudAzimuth) : 0;
+    var top = 128 - amount;
+    T.azimuth = cloudAzimuth;
+    // Clear retired edges in one operation. Only visit the union of
+    // occupied spans on each scanline, including the incoming pose.
+    pixels.fill(0);
+    var span = T.span, width = T.color.width, row, off, end;
     if (B && T.mix) {
       var f = Math.min(255, Math.round(T.mix * 256)), g = 256 - f;
-      var denB = B.den, lumB = B.lum;
-      for (i = 0; i < den.length; i++) {
-        var a = den[i], b = denB[i];
-        if (!(a | b)) { pixels[i] = 0; continue; }
-        if (a === b) {
-          pixels[i] = palette[(lum[i] * g + lumB[i] * f + 128) >> 8];
-          if (a < 255) bytes[i * 4 + 3] = a;
-        } else {
-          var wa = a * g, wb = b * f;
-          pixels[i] = palette[Math.round((lum[i] * wa + lumB[i] * wb) / (wa + wb))];
-          bytes[i * 4 + 3] = (wa + wb + 128) >> 8;
+      var denB = B.den, lumB = B.lum, sideB = B.sides, spanB = B.span;
+      for (row = 0, off = 0; row < span.length; row += 2, off += width) {
+        i = off + Math.min(span[row], spanB[row]);
+        end = off + Math.max(span[row + 1], spanB[row + 1]);
+        for (; i < end; i++) {
+          var a = den[i], b = denB[i];
+          if (!(a | b)) continue;
+          var v0 = lum[i], v1 = lumB[i];
+          if (amount) {
+            v0 = (top * v0 + amount * ((side[i] >> shift) & 255) + 64) >> 7;
+            v1 = (top * v1 + amount * ((sideB[i] >> shift) & 255) + 64) >> 7;
+          }
+          if (a === b) {
+            pixels[i] = palette[(v0 * g + v1 * f + 128) >> 8];
+            if (a < 255) bytes[i * 4 + 3] = a;
+          } else {
+            var wa = a * g, wb = b * f;
+            pixels[i] = palette[Math.round((v0 * wa + v1 * wb) / (wa + wb))];
+            bytes[i * 4 + 3] = (wa + wb + 128) >> 8;
+          }
         }
       }
     } else {
-      for (i = 0; i < den.length; i++) {
-        pixels[i] = palette[lum[i]];
-        bytes[i * 4 + 3] = den[i];
+      // The continuous storm veil has no transparent margins.
+      var rows = span ? span.length : 2;
+      for (row = 0, off = 0; row < rows; row += 2, off += width) {
+        i = span ? off + span[row] : 0;
+        end = span ? off + span[row + 1] : den.length;
+        for (; i < end; i++) {
+          if (!den[i]) continue;
+          var value = amount ? (top * lum[i] + amount * ((side[i] >> shift) & 255) + 64) >> 7 : lum[i];
+          pixels[i] = palette[value];
+          bytes[i * 4 + 3] = den[i];
+        }
       }
     }
     T.ctx.putImageData(T.img, 0, 0);
@@ -767,18 +822,20 @@
     weather.dark += (weather.tdark - weather.dark) * ke(8);
     weather.pcp  += (weather.tpcp  - weather.pcp)  * ke(5);
     weather.wind += (weather.twind - weather.wind) * ke(6);
+    // The valley gusts drive smoke and snow immediately. A large bank
+    // responds to the prevailing wind over several seconds. Integrate the
+    // exponential response exactly so frame rate cannot change travel.
+    var flow = p4WindSpeed(), lag = weather.breeze - flow, response = ke(4.6);
+    weather.breeze -= lag * response;
     if (weatherTune.morphSpeed > 0) {
-      var breeze = Math.max(-1, Math.min(1, p4WindSpeed() / 126));
+      var breeze = Math.max(-1, Math.min(1, flow / 126));
       weather.rollWind += (breeze - weather.rollWind) * ke(3.8);
       weather.morph += dt * weatherTune.morphSpeed * (0.79 + 0.37 * Math.abs(weather.rollWind) + 0.22 * weather.wind);
     }
 
-    // cloud drift — base breeze + surfaceWind, integrated ONCE; each field row
-    // scales the shared integral by its own drift factor at draw (high clouds
-    // crawl, low clouds scud) so relative motion stays deterministic.
-    var windPxS = p4WindSpeed() * (.55 + weather.wind * .32) * weatherTune.driftScale;
-    weather.driftAccum += windPxS * dt;
-    weather.veilDrift += windPxS * 0.30 * dt;
+    var travel = (flow * dt + lag * 4.6 * response) * (0.22 + weather.wind * 0.128) * weatherTune.driftScale;
+    weather.driftAccum += travel;
+    weather.veilDrift += travel * 0.30;
 
     // lightning (storm only)
     weather.flash *= Math.exp(-dt * 7.5);
@@ -844,12 +901,106 @@
     return 4 * side + 2 * ((pair + j) & 1) + rowSet;
   }
 
+  // A cloud can cut across the actual sun or moon. Work only in a small
+  // angular neighbourhood of that disc. All banks contribute to the same
+  // transmittance field, including partial coverage and overlap. Never
+  // read the scene back from the GPU or tint a shared sprite in place.
+  var cloudScatter = null, CLOUD_SCATTER_SIZE = 56;
+  function weatherScatterSource(cw, ch, bottom, moon, phase, veil) {
+    if (typeof celestialPos !== 'function' || veil >= 0.99 || weatherTune.rimGlow <= 0) return null;
+    var disc = !moon && typeof skyGLLastDrew !== 'undefined' && skyGLLastDrew ? skyGLSun : celestialPos(moon ? 'moon' : 'sun', cw, bottom);
+    var power = disc.vis * (moon ? 0.13 * phase : 0.33) * (1 - veil) * (1 - weather.dark) *
+      Math.min(1.4, weatherTune.rimGlow) * weatherTune.highlight;
+    var radius = Math.min(ch * 0.155, cw * 0.13);
+    if (power < 0.002 || radius < 4 || disc.x + radius <= 0 || disc.x - radius >= cw ||
+        disc.y + radius <= 0 || disc.y - radius >= bottom) return null;
+    var n = CLOUD_SCATTER_SIZE;
+    if (!cloudScatter) {
+      var c = document.createElement('canvas');
+      c.width = c.height = n;
+      var g = c.getContext('2d'), beam = new Float32Array(n * n);
+      for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) {
+        var u = (x + 0.5) * 2 / n - 1, v = (y + 0.5) * 2 / n - 1, r2 = u * u + v * v;
+        var fall = Math.max(0, 1 - r2) / (1 + r2 * 3.6);
+        beam[y * n + x] = fall * fall;
+      }
+      cloudScatter = { color: c, ctx: g, img: g.createImageData(n, n), beam: beam,
+        trans: new Float32Array(n * n), light: new Float32Array(n * n) };
+    }
+    var P = cloudScatter;
+    P.x = disc.x - radius; P.y = disc.y - radius; P.w = 2 * radius;
+    P.power = power; P.tint = moon ? weatherPalette().moonHi : _wLastHi;
+    P.active = false;
+    return P;
+  }
+
+  function weatherCloudCover(P, S, sx, sy, w, h, alpha) {
+    if (sx >= P.x + P.w || sy >= P.y + P.w || sx + w <= P.x || sy + h <= P.y) return;
+    var n = CLOUD_SCATTER_SIZE, step = P.w / n;
+    var tw = S.color.width, th = S.color.height, rgba = S.img.data;
+    var dx = step * tw / w, dy = step * th / h;
+    var x0 = (P.x + step * 0.5 - sx) * tw / w - 0.5;
+    var y0 = (P.y + step * 0.5 - sy) * th / h - 0.5;
+    var start = Math.max(0, Math.ceil(-x0 / dx)), end = Math.min(n, Math.ceil((tw - 1 - x0) / dx));
+    if (start >= end) return;
+    if (!P.active) P.trans.fill(1);
+    for (var y = 0; y < n; y++) {
+      var v = y0 + y * dy;
+      if (v < 0 || v >= th - 1) continue;
+      var row = (v | 0) * tw, fy = v - (v | 0);
+      for (var x = start; x < end; x++) {
+        var u = x0 + x * dx, fx = u - (u | 0);
+        var i = (row + (u | 0)) * 4 + 3, j = i + tw * 4;
+        var a = rgba[i] + (rgba[i + 4] - rgba[i]) * fx;
+        var b = rgba[j] + (rgba[j + 4] - rgba[j]) * fx;
+        var cover = (a + (b - a) * fy) * alpha / 255;
+        if (cover > 0) { P.trans[y * n + x] *= 1 - cover; P.active = true; }
+      }
+    }
+  }
+
+  // Separable exponential diffusion transports some of the transmitted
+  // light sideways into adjacent vapour. A clear sky or a fully occluded
+  // source adds nothing. This is bounded work at every device scale.
+  function weatherScatterLight(P) {
+    if (!P || !P.active) return;
+    var n = CLOUD_SCATTER_SIZE, field = P.light, trans = P.trans, beam = P.beam;
+    var i, j, k, v;
+    for (i = 0; i < field.length; i++) field[i] = beam[i] * trans[i];
+    for (var pass = 0; pass < 2; pass++) {
+      var pitch = pass ? n : 1;
+      for (i = 0; i < n; i++) {
+        var base = pass ? i : i * n;
+        for (j = 0, v = 0; j < n; j++) {
+          k = base + j * pitch;
+          field[k] = v += (field[k] - v) * 0.24;
+        }
+        for (j = n - 1, v = 0; j >= 0; j--) {
+          k = base + j * pitch;
+          field[k] = v += (field[k] - v) * 0.24;
+        }
+      }
+    }
+    var out = P.img.data, tint = P.tint, peak = 0;
+    for (i = 0, j = 0; i < field.length; i++, j += 4) {
+      var gain = (1 - trans[i]) * (beam[i] * trans[i] * 1.55 + field[i] * 1.18);
+      out[j] = tint[0]; out[j + 1] = tint[1]; out[j + 2] = tint[2];
+      out[j + 3] = 255 * gain * P.power;
+      if (out[j + 3] > peak) peak = out[j + 3];
+    }
+    if (!peak) return;
+    P.ctx.putImageData(P.img, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(P.color, P.x, P.y, P.w, P.w);
+  }
+
   // Draw every visible cloud in ONE row of the field. Far (high) rows are
   // drawn before near (low) ones by the caller.
   // One row of the field: shared row MOTION (hPar/drift → `shift`), continuous
   // per-cloud everything else. All randomness keys on (k, j*257 + off) so no
   // two uses collide and the field is deterministic forever.
-  function weatherDrawFieldRow(j, cw, skyBottomPx, e, ws, surfaceY, altScale, thin, swell, globalA) {
+  function weatherDrawFieldRow(j, cw, skyBottomPx, e, ws, surfaceY, altScale, thin, swell, globalA, scatter) {
     var R = CLOUD_ROWS[j];
     var jy = j * 257;
     var rowMid = R.lo + R.h * 0.5;
@@ -881,7 +1032,7 @@
       var cirrusW = wSmooth(wClamp01((alt - 1550) / 450));
       var valley = 1 - wSmooth(wClamp01((alt - 70) / 160));
       var sBaseCum = 0.34 + 0.72 * wSmooth(wClamp01((alt - 60) / 280));
-      var aFade = wClamp01((eEff - h0) / 0.07);         // clouds fade in low-hash first
+      var aFade = wSmooth(wClamp01((eEff - h0) / 0.115));         // clouds fade in low-hash first
       if (aFade <= 0.01) continue;
       // class by altitude with a dithered blend: big+mid low, mid-heavy middle,
       // cirrus from ~1.55k fully by ~2k
@@ -917,13 +1068,14 @@
       if (instA <= 0) continue;
       // Re-entering the view after a change of light must never show
       // yesterday's colours. Moving banks normally update in stage 2.
-      if (S.seen < cloudFrame - 1 && S.hi !== _wLastHi && !S.recolorDirty)
+      if (S.seen < cloudFrame - 1 && (S.hi !== _wLastHi || S.azimuth !== cloudAzimuth) && !S.recolorDirty)
         weatherRecolorSprite(cls, vi, _wLastHi, _wLastSh);
       S.seen = cloudFrame;
       ctx.globalAlpha = instA;
       // Keep the light direction consistent across the sky. Silhouette
       // variety comes from geometry, never a mirror of the baked lighting.
       ctx.drawImage(S.color, sx, top, wPx, hPx);
+      if (scatter) weatherCloudCover(scatter, S, sx, top, wPx, hPx, instA);
     }
   }
 
@@ -954,14 +1106,20 @@
     var lowSun = wClamp01(1 - sElev * 2.4);
     var controls = [weatherTune.highlight, weatherTune.shadow, weatherTune.contrast].join(':');
     var lightB = Math.round(lowSun * 80) + 128 * Math.round(weather.dark * 64) + 16384 * Math.round(dayW * 96);
-    if (lightB !== cloudLightBucket || controls !== cloudLightControls) {
+    var phase = typeof moonPhase === 'number' ? (1 - Math.cos(moonPhase * Math.PI * 2)) * 0.5 : 1;
+    var moon = sElev < 0;
+    var sideLight = Math.cos(elev) * (moon ? -0.52 * phase : 1);
+    var direct = (1 - 0.77 * weather.dark) * wSmooth(wClamp01(Math.abs(sElev) / 0.095));
+    var azimuth = Math.round(128 * sideLight * direct);
+    if (lightB !== cloudLightBucket || controls !== cloudLightControls || azimuth !== cloudAzimuth) {
+      cloudAzimuth = azimuth;
       var refreshAll = controls !== cloudLightControls;
       cloudLightBucket = lightB; cloudLightControls = controls;
       var wp = weatherPalette();
       // Sunlit crowns: white high in the sky → warm gold near the horizon (driven
       // by sun elevation so they catch dusk) → moon-silver at night.
       var dayHi = wMix(wp.sunHi, wp.sunsetHi, lowSun * dayW);
-      var hi = wMix(wMix(wp.nightBase, wp.moonHi, 0.48), dayHi, dayW);
+      var hi = wMix(wMix(wp.nightBase, wp.moonHi, 0.36 + 0.12 * phase), dayHi, dayW);
       // Shaded undersides: a cool grey high → dusky violet near the horizon →
       // deep blue at night. Kept darker + greyer than the sky so the cloud FORM
       // reads instead of blending in (the v1 sky-tinted shadow washed out).
@@ -1028,14 +1186,16 @@
 
     // Walk the field rows top (far) → bottom (near) so low clouds overlap on
     // top. Row-level screen culling keeps the walk to the 2-4 rows in view.
+    var scatter = weatherScatterSource(cw, ch, skyBottomPx, moon, phase, veilA);
     var rowMargin = 520 * ws;   // worst-case half-sprite overhang, device px
     for (var j = CLOUD_ROWS.length - 1; j >= 0; j--) {
       var R = CLOUD_ROWS[j];
       var rowTopPx = (surfaceY - (R.lo + R.h) * altScale - cam.y) * ws - rowMargin;
       var rowBotPx = (surfaceY - R.lo * altScale - cam.y) * ws + rowMargin;
       if (rowTopPx >= skyBottomPx || rowBotPx <= 0) continue;
-      weatherDrawFieldRow(j, cw, skyBottomPx, e, ws, surfaceY, altScale, thin, swell, globalA);
+      weatherDrawFieldRow(j, cw, skyBottomPx, e, ws, surfaceY, altScale, thin, swell, globalA, scatter);
     }
+    weatherScatterLight(scatter);
     ctx.restore();
     weatherAdvanceClouds();
   }

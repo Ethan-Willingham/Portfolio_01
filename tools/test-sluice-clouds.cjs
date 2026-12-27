@@ -29,7 +29,9 @@ const decor = fs.readFileSync(path.join(root, 'js/sluice/170-render-station-deco
 const weatherSource = fs.readFileSync(path.join(root, 'js/sluice/155-weather.js'), 'utf8');
 const exposed = ['weatherInitSprites', 'weatherBakeSprite', 'drawWeatherClouds', 'CLOUD_CLASSES',
   'CLOUD_VARIANTS', 'cloudSprites', 'weather', 'weatherTune', 'weatherBakeWorkerFailed',
-  'cloudFrame', 'weatherBuildSprite', 'weatherBuildVeil', 'veilTile', 'weatherCloudVariant', 'CLOUD_ROWS'];
+  'cloudFrame', 'weatherBuildSprite', 'weatherBuildVeil', 'veilTile', 'weatherCloudVariant', 'CLOUD_ROWS',
+  'weatherCloudBeam', 'weatherScatterSource', 'weatherCloudCover', 'weatherScatterLight',
+  'updateWeather', 'weatherForce', 'weatherBootMood'];
 const accessors = exposed.map(n => `Object.defineProperty(globalThis, '${n}', {
   get: function() { return ${n}; }, set: function(v) { ${n} = v; }
 });`).join('\n');
@@ -57,6 +59,7 @@ for (let ci = 0; ci < c.CLOUD_CLASSES.length; ci++) {
       heights.push(bottom - top + 1);
     }
     for (let y = 0; y < C.th; y++) for (let x = 0; x < C.tw; x++) {
+      if (S.den[y*C.tw+x]) assert(x >= S.span[2*y] && x < S.span[2*y+1], 'Raster spans contain every visible texel');
       if (!x || !y || x === C.tw - 1 || y === C.th - 1) assert.equal(S.den[y*C.tw+x], 0, 'Transparent sprite gutter');
     }
     const before = Buffer.from(S.den);
@@ -160,6 +163,55 @@ for (let i = 0; i < 30; i++) { c.weather.morph += .01; draw(); }
 assert.deepEqual(phases(),held,'No motion jobs above the weather');
 assert.equal(counts.size,0);
 c.cam.y = -218;
+// At equal elevation, only azimuth changes. Both sides use the same density.
+const sample = [...visible.values()][0];
+const density = Buffer.from(sample.den);
+c.computeSunElevation = () => Math.PI / 6;
+for (let i = 0; i < 8; i++) draw();
+const morning = Buffer.from(sample.img.data);
+c.computeSunElevation = () => 5 * Math.PI / 6;
+for (let i = 0; i < 8; i++) draw();
+assert(!morning.equals(Buffer.from(sample.img.data)), 'The lit side changes from dawn to dusk');
+assert(density.equals(Buffer.from(sample.den)) && !counts.size, 'Relighting reuses the current volume');
+c.computeSunElevation = () => Math.PI / 2;
+const ray = new Float32Array(14);
+assert.equal(c.weatherCloudBeam(ray, 0, 1, 13, .005), 1, 'Empty air casts no shadow on thin edges');
+ray[7] = .6;
+assert(c.weatherCloudBeam(ray, 0, 1, 13, .25) < .5, 'A taller fold shadows a lower surface');
+
+// A clear path and a completely blocked path have no glow. Two half
+// transparent banks transmit a quarter of the light at their intersection.
+c.celestialPos = () => ({x:300, y:180, vis:1});
+const source = () => c.weatherScatterSource(960, 680, 400, false, 1, 0);
+const tile = {color:{width:8, height:8}, img:{data:new Uint8ClampedArray(8*8*4)}};
+function cover(p, alpha) {
+  c.weatherCloudCover(p, tile, p.x - 30, p.y - 30, p.w + 60, p.w + 60, alpha);
+}
+const priorDraws = drawn.length;
+let patch = source();
+assert.equal(patch.x + patch.w / 2, 300, 'Canvas sun projection');
+cover(patch, 1);
+c.weatherScatterLight(patch);
+tile.img.data.fill(255);
+patch = source();
+cover(patch, 1);
+c.weatherScatterLight(patch);
+assert.equal(drawn.length, priorDraws);
+c.skyGLSun = {x:410, y:85, vis:1};
+c.skyGLLastDrew = true;
+patch = source();
+assert.equal(patch.x + patch.w / 2, 410, 'Use the sun position from the active sky renderer');
+cover(patch, .5);
+cover(patch, .5);
+assert(patch.trans.every(t => Math.abs(t - .25) < 1e-6));
+c.weatherScatterLight(patch);
+assert.equal(drawn.length, priorDraws + 1, 'Only translucent coverage scatters light');
+assert.equal(c.weatherScatterSource(960, 680, 400, true, 0, 0), null, 'No new moon glow');
+assert.equal(c.weatherScatterSource(960, 680, 400, false, 1, 1), null, 'No glow in dense overcast');
+delete c.celestialPos;
+delete c.skyGLLastDrew;
+delete c.skyGLSun;
+
 const beforeDisable = drawn.length;
 c.weatherTune.enabled = 0;
 draw();
@@ -235,3 +287,25 @@ assert.equal(pending, null, 'Revealed gameplay does not chain background jobs');
 draw();
 assert(pending, 'Live weather still dispatches the next bake when rendered');
 console.log('Cloud loading drains the worker queue between frames and preserves live pacing.');
+
+// Integrating the prevailing wind should give the same displacement at
+// different frame rates, including immediately after a change in direction.
+let wind = 68;
+Object.assign(c, {worldRainEnabled:false, screenW:960, screenH:680, surfaceWind:{current:.27},
+  p4WindSpeed:() => wind, weatherForce:2, weatherBootMood:2});
+Object.assign(c.weather, {pcp:0, tpcp:0, mood:2, wind:.15, twind:.15, driftAccum:0, veilDrift:0, breeze:wind});
+for (let i = 0; i < 600; i++) c.updateWeather(1/60);
+const expected = 10 * wind * (.22 + .15 * .128);
+assert(Math.abs(c.weather.driftAccum - expected) < 1e-8);
+assert(Math.abs(c.weather.veilDrift - expected * .30) < 1e-8);
+wind = -68;
+function reverse(hz) {
+  Object.assign(c.weather, {breeze:68, driftAccum:0, veilDrift:0});
+  for (let i = 0; i < hz; i++) c.updateWeather(1/hz);
+  assert(c.weather.driftAccum > 0, 'The cloud bank carries momentum through a gust');
+  for (let i = 0; i < 11*hz; i++) c.updateWeather(1/hz);
+  assert(c.weather.driftAccum < 0, 'Sustained wind eventually changes the direction of drift');
+  return c.weather.driftAccum;
+}
+assert(Math.abs(reverse(30) - reverse(60)) < 1e-8);
+console.log('Cloud self-shadow, directional light, overlapping layers and wind response passed.');
