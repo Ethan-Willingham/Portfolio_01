@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.13';
+  var GAME_VERSION = 'v29.3.14';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -2015,6 +2015,8 @@
             camX: cam.x, camY: cam.y,
             snowLight: scatDayWeight(computeSunElevation(timeOfDay)),
             workLamp: !bathMode && !gameOver && !gameWon && !deathSceneCapture ? rigLamp : null,
+            bathView: bathMode ? { mid: BATH_CX_COL * TILE + TILE, seconds: hearthToolTime,
+              warmth: Math.min(1, Math.max(0, (bathThermalTemperature() - 20) / 22)) } : null,
             creekY: bathMode ? 0 : SKY_ROWS*TILE, glintTime: surfaceWind.age || 0, windTravel: surfaceWind.distance || 0,
             airborneSnow: snowDrawEnabled() ? snow.grains : null,
             dpr: dpr, worldScale: worldScale,
@@ -7768,7 +7770,7 @@
     siphonPointerMove(p.x, p.y, 'mouse');
     if (cargoManifestOpen) { cargoManifestPointerMove(p.x, p.y); return; }
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
-    canvas.style.cursor = bathMode ? (hearthDrag ? 'grabbing' : bathBoilerHover ? (hearthHand.mode === 'hand' ? 'grab' : 'crosshair') : '') :
+    canvas.style.cursor = bathMode ? bathRoomCursor(p) :
       cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), p.x, p.y) ? 'pointer' : '';
     if (itemWheel.open && itemWheel.pointerId === 'mouse') {
       updateItemWheelHover(p.x, p.y);
@@ -14974,6 +14976,7 @@
   }
   function bathSwap(toInside) {
     if (bathFading || (toInside && !ENABLE_BATH)) return;
+    bathTapReset();
     bathToolReset();
     surfaceSlimeGrabEnd(undefined, true);
     bathFading = true;
@@ -15651,7 +15654,10 @@
       canvas.addEventListener('pointerup', bathPointerUp);
       canvas.addEventListener('pointercancel', function (e) { if (bathTool.pointer === e.pointerId) bathToolCancel(); bathPtrDown = false; hearthCancelDrag(); hearthClearBoilerHover(); });
       canvas.addEventListener('pointerleave', hearthClearBoilerHover);
-      canvas.addEventListener('lostpointercapture', function (e) { if (bathTool.pointer === e.pointerId) bathToolCancel(); });
+      canvas.addEventListener('lostpointercapture', function (e) {
+        if (bathTool.pointer === e.pointerId) bathToolCancel();
+        if ((hearthPress && hearthPress.pointer === e.pointerId) || (hearthDrag && hearthDrag.pointer === e.pointerId) || hearthHand.pointer === e.pointerId) hearthCancelDrag();
+      });
       window.addEventListener('blur', bathToolCancel);
       document.addEventListener('visibilitychange', function () { if (document.hidden) bathToolCancel(); });
       canvas.addEventListener('wheel', bathWheelScroll, { passive: false });
@@ -16033,7 +16039,7 @@
       c.fillStyle = m > 2 ? '#a94a30' : '#5b382b'; c.fillRect(-1, -17, 2, 4);
       c.restore();
     }
-    c.rotate(-2.1 + 4.2 * Math.min(1, (bathThermal ? bathThermal.copperC : 20) / 200));
+    c.rotate(-2.1 + 4.2 * Math.min(1, Math.max(0, ((bathThermal ? bathThermal.copperC : 20) - 20) / 68)));
     c.fillStyle = '#a33a28'; c.fillRect(-1.4, -14, 2.8, 19); hearthIronBolt(c, 0, 0, 3);
     c.restore();
   }
@@ -16100,8 +16106,8 @@
       bathInteriorLantern(c, lx, lintelY + 6 * detailScale, detailScale * 1.35);
     }
     bathInteriorNameboard(c, mid, signY, detailScale);
-    // Keep the old supply outlet exactly on its conserved emission point.
-    var tapX = (F.tubs[0][0] + 2) * TILE, tapY = (F.fr - 4) * TILE;
+    // The rubber seal ends at the actual origin of the jet.
+    var tap = bathTapPoint(), tapX = tap.x, tapY = tap.y;
     c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = BLD.outline; c.lineWidth = 12;
     c.beginPath(); c.moveTo(left + 16, beamY + 26); c.lineTo(left + 16, tapY - 28);
     c.lineTo(tapX - 20, tapY - 28); c.quadraticCurveTo(tapX, tapY - 28, tapX, tapY - 8);
@@ -16114,12 +16120,34 @@
       c.fillStyle = BLD.metalDark; c.fillRect(left + 8, cy, 16, 6);
       hearthIronBolt(c, left + 11, cy + 2, 1.4);
     }
-    c.fillStyle = BLD.metalDark; c.fillRect(tapX - 8, tapY - 5, 16, 6);
+    c.save(); c.translate(tapX, tapY);
+    c.fillStyle = BLD.outline; c.fillRect(-12, -20, 24, 21);
+    c.fillStyle = BLD.goldDark; c.fillRect(-9, -20, 18, 16);
+    c.fillStyle = BLD.goldBright; c.fillRect(-5, -20, 4, 16);
+    c.fillStyle = BLD.metalDark; c.fillRect(-11, -6, 22, 6);
+    c.fillStyle = BLD.metalLight; c.fillRect(-10, -6, 20, 2);
+    c.translate(0, -23);
+    c.scale(Math.max(1, 0.78 / worldScale), Math.max(1, 0.78 / worldScale));
+    c.rotate(bathTap.flow * 2.4);
+    c.beginPath(); c.arc(0, 0, 17, 0, Math.PI * 2); c.fillStyle = '#20272b'; c.fill();
+    for (var spoke = 0; spoke < 3; spoke++) {
+      c.rotate(2 * Math.PI / 3); c.fillStyle = '#9fc8c3'; c.fillRect(-2, 0, 4, 15);
+    }
+    c.lineWidth = 5; c.strokeStyle = BLD.outline; c.stroke();
+    c.lineWidth = 3; c.strokeStyle = bathTap.left ? '#92edd8' : BLD.goldPale; c.stroke();
+    hearthIronBolt(c, 0, 0, 5); c.restore();
     // The waiting landing remains level with the actual guest contacts.
     var landingLeft = (F.c0 - 1) * TILE, landingRight = curve.x0 - 8;
     bathInteriorTimber(c, landingLeft, floor, landingRight - landingLeft, 18);
     c.fillStyle = BLD.woodMid; c.fillRect(landingLeft, floor, landingRight - landingLeft, 2);
-    bathSupplyWall(c, curve, floor);
+    // Allow the instrument to clear the control rack even on a short screen.
+    var panel = hearthRoomLayout().controls;
+    var clearance = curve.x0 - cam.x - (panel.x + panel.w + 13) / worldScale;
+    if (clearance > 45) {
+      var gaugeScale = Math.min(1, clearance / 150);
+      c.save(); c.translate(curve.x0, floor); c.scale(gaugeScale, gaugeScale);
+      c.translate(-curve.x0, -floor); bathSupplyWall(c, curve, floor); c.restore();
+    }
     c.fillStyle = BLD.woodDeep; c.fillRect(curve.x0, curve.y0 - 16, curve.x1 - curve.x0, curve.D + 24);
     bathDrawDryLiner(c, curve);
     c.restore();
@@ -16571,6 +16599,146 @@
       top: curve.y0 + 25, bottom: curve.y0 + curve.D - 5, phase: 0.55,
       age: 1, duration: 2, tail: 0.1, emitted: 100, type: 0 }]);
   }
+  /* ---- Bath guests share the sky visitors' gravity, mass and eye spring. ---- */
+  var BATH_AIR_DRAG = 0.28;
+
+  function bathGuestLaunch(g) {
+    var s = g.s, c = bathToolBounds().curve;
+    var lift = Math.sqrt(2 * SKY_SLIME_GRAVITY * (g.slot ? 55 : 43));
+    var fall = Math.max(0, bathWaterline() - s.r - s.y);
+    var time = (lift + Math.sqrt(lift * lift + 2 * SKY_SLIME_GRAVITY * fall)) / SKY_SLIME_GRAVITY;
+    // Aim once, compensating for air resistance. The water and other guest
+    // can still deflect the jump, as can a grab or a jet from the hose.
+    var target = (c.x0 + c.x1) * 0.5 + (g.slot ? 4 : -84);
+    s.vx = (target - s.x) * BATH_AIR_DRAG / (1 - Math.exp(-BATH_AIR_DRAG * time));
+    s.vy = -lift; s.spin = s.vx / (s.r * 5);
+    s._impactNX = 0; s._impactNY = -1; s.squashV = -2.5;
+    s._ground = false; s.settled = false;
+    g.manual = true; g.st = 'play';
+  }
+
+  function bathGuestHit(s, nx, ny, speed) {
+    if (speed < 38 || s._impactT > 0) return;
+    s._impactT = 0.12; s._impactNX = nx; s._impactNY = ny;
+    s.squashV = Math.min(5.5, speed * 0.016);
+    if (speed > 180) skySlimeBlink(s);
+    if (bathMode && speed > 100 && s.wet < 0.25)
+      sfxPlay('jello-slap', { gain: Math.min(0.48, speed / 850), rate: 25 / s.r });
+  }
+
+  // Contact squashes the guest along the normal, preserving the area seen
+  // by both the renderer and the water solver. The spring never adds momentum.
+  function bathGuestShape(s) {
+    var n = 1 + (s.squash || 0), k = 1 / n - n;
+    var x = s._impactNX || 0, y = s._impactNY === undefined ? -1 : s._impactNY;
+    return { xx: n + k * x * x, xy: k * x * y, yy: n + k * y * y };
+  }
+
+  function bathGuestDraw(s) {
+    if (!ENABLE_JELLO) { skySlimeDrawBody(s); return; }
+    var m = bathGuestShape(s);
+    ctx.save(); ctx.translate(s.x, s.y);
+    ctx.transform(m.xx, m.xy, m.xy, m.yy, 0, 0);
+    ctx.translate(-s.x, -s.y); skySlimeDrawBody(s); ctx.restore();
+    if (!(s.wet > 0.04) || !isFinite(s._bathLine) || !s._bathSkin) return;
+    // The guest is on the foreground canvas. Tint the submerged part
+    // inside its own live outline so the belly sits below the meniscus.
+    var contour = bathGuestContour(s, true), y = s._bathLine;
+    ctx.save(); ctx.beginPath();
+    for (var i = 0; i < contour.length; i++) ctx.lineTo(contour[i].x, contour[i].y);
+    ctx.closePath(); ctx.clip();
+    var wash = ctx.createLinearGradient(0, y, 0, y + 2*s.r);
+    wash.addColorStop(0, 'rgba(113,226,232,.24)'); wash.addColorStop(1, 'rgba(8,79,101,.52)');
+    ctx.fillStyle = wash; ctx.fillRect(s.x - 2*s.r, y, 4*s.r, 4*s.r);
+    ctx.fillStyle = 'rgba(209,255,244,.58)'; ctx.fillRect(s.x - 2*s.r, y, 4*s.r, 1.45/worldScale);
+    ctx.restore();
+  }
+
+  function bathGuestWall(s, nx, ny, depth, held) {
+    if (depth <= 0) return;
+    s.x += nx * depth; s.y += ny * depth;
+    var speed = -(s.vx * nx + s.vy * ny);
+    if (speed <= 0) return;
+    var restitution = held || speed < 34 ? 0 : 0.58 * (1 - s.wet);
+    var normal = speed * (1 + restitution);
+    // Friction turns sliding into rolling. Disc inertia is m*r*r/2.
+    var slip = -s.vx * ny + s.vy * nx - s.spin * s.r;
+    var grip = skySlimeClamp(slip / 3, -normal * 0.18, normal * 0.18);
+    s.vx += nx * normal + ny * grip;
+    s.vy += ny * normal - nx * grip;
+    s.spin += 2 * grip / s.r;
+    if (ny < -0.6 && !restitution) s._ground = true;
+    bathGuestHit(s, nx, ny, speed);
+  }
+
+  function bathGuestConstrain(s, b, held) {
+    var c = b.curve, r = s.r;
+    bathGuestWall(s, 1, 0, b.left + r - s.x, held);
+    bathGuestWall(s, -1, 0, s.x - b.right + r, held);
+    bathGuestWall(s, 0, 1, b.top + 28 + r - s.y, held);
+    if (s.y + r < b.floor) return;
+    var side = s.x < (c.x0 + c.x1) / 2 ? 1 : -1;
+    var inset = side > 0 ? s.x - c.x0 : c.x1 - s.x;
+    if (inset <= 0) {
+      bathGuestWall(s, 0, -1, s.y + r - b.floor, held);
+      return;
+    }
+    // Roll over the actual lip rather than jumping from the landing to
+    // the lower edge of the liner when the guest's centre crosses the rim.
+    if (inset < r) {
+      var dy = Math.min(0, s.y - b.floor), d = Math.hypot(inset, dy);
+      bathGuestWall(s, side * inset / d, dy / d, r - d, held);
+    }
+    var slope = bathCurveSlope(c, s.x), len = Math.hypot(1, slope);
+    var depth = (s.y - c.y0 - c.depthAt(s.x)) / len + r + 3;
+    bathGuestWall(s, slope / len, -1 / len, depth, held);
+  }
+
+  function bathGuestPair(a, b) {
+    if (a.paid || b.paid || (!a.manual && !b.manual) ||
+        (!a.manual && a.st !== 'wait') || (!b.manual && b.st !== 'wait')) return;
+    var p = a.s, q = b.s, gap = p.r + q.r;
+    if (Math.hypot(q.x - p.x, q.y - p.y) >= gap) return;
+    var bounds = bathToolBounds(), invP = 1 / (p.r * p.r), invQ = 1 / (q.r * q.r);
+    var shareP = invP / (invP + invQ), shareQ = 1 - shareP;
+    a.manual = b.manual = true;
+    // Repeat positional correction where a moving guest pins a neighbour
+    // against copper. Only closing velocities receive a collision impulse.
+    for (var pass = 0; pass < 5; pass++) {
+      var dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
+      if (d >= gap - 0.01) break;
+      var nx = d > 0.001 ? dx / d : 1, ny = d > 0.001 ? dy / d : 0;
+      var dep = gap - d;
+      p.x -= nx * dep * shareP; p.y -= ny * dep * shareP;
+      q.x += nx * dep * shareQ; q.y += ny * dep * shareQ;
+      var speed = (p.vx - q.vx) * nx + (p.vy - q.vy) * ny;
+      if (speed > 0) {
+        var kick = speed * (speed < 22 ? 1 : 1.72 - 0.36 * Math.max(p.wet, q.wet));
+        p.vx -= nx * kick * shareP; p.vy -= ny * kick * shareP;
+        q.vx += nx * kick * shareQ; q.vy += ny * kick * shareQ;
+        bathGuestHit(p, -nx, -ny, speed * shareP);
+        bathGuestHit(q, nx, ny, speed * shareQ);
+      }
+      bathGuestConstrain(p, bounds, bathTool.held === a);
+      bathGuestConstrain(q, bounds, bathTool.held === b);
+    }
+  }
+
+  function bathGuestSplash(s, line, speed) {
+    if (!bathMode || speed < 68 || s._splashT > 0) return;
+    s._splashT = 0.32;
+    var impact = Math.min(speed, 440);
+    // A pair of outward, rising wakes around the descending body. Impulse
+    // only, so throwing a guest repeatedly cannot mint or drain liquid.
+    if (typeof liquidToolImpulse === 'function') {
+      for (var dir = -1; dir <= 1; dir += 2)
+        liquidToolImpulse(s.x + dir * s.r, line + 5, s.r * 1.28,
+          dir * impact * 0.32 + s.vx * 0.13, -impact * 0.62);
+    }
+    bathSplashPoof(s.x, line, impact / 310);
+    sfxPlay('liquid-enter', { gain: impact / 700, rate: 25 / s.r });
+    skySlimeBlink(s);
+  }
   /* ---- Bathhouse visitors: sky arrival, admission, a soak, and payment ---- */
   // Individual guest recipes are intentionally undecided. These are shared
   // operating resources, never a per-guest water or coal charge.
@@ -16593,6 +16761,7 @@
   function bathServiceReset() {
     bathWaterlineCache = null;
     if (typeof bathArrivalReset === 'function') bathArrivalReset();
+    bathTapReset();
     bathToolReset();
     bathThermalReset(); bathSiloReset();
     bathScalePop(); bathSteamPop();
@@ -16776,7 +16945,7 @@
     bathBeginHop(g, bathGuestQueueX(slot), F.fr * TILE - s.r, 0.7, 22, 'wait');
     if (!bathIntroSeen) {
       bathIntroSeen = true;
-      showMsg('A guest has arrived. The bathhouse has water, flint and a few lumps of coal.', false,
+      if (!bathMode) showMsg('A guest is waiting. Press V in town to visit the baths.', false,
         { key: 'bath-arrival', tag: 'BATHHOUSE' });
     }
     return true;
@@ -16795,7 +16964,7 @@
     var g = bathGuests.find(function (guest) { return guest.s.id === id && guest.st === 'wait'; });
     if (!g) return false;
     if (!bathCanServe()) {
-      bathSetNotice(bathWater < BATH_MIN_WATER ? 'Pour water into the tub with the hose.' : bathThermalTemperature() > 48 ? 'The water is too hot. Let it cool, or mix in cold water.' : 'Place fuel, cast sparks from the striker, and let the water warm.');
+      bathSetNotice(bathGuide().text);
       return false;
     }
     return bathStartGuest(g);
@@ -16903,7 +17072,7 @@
     }
     for (var i = bathGuests.length - 1; i >= 0; i--) {
       var g = bathGuests[i], s = g.s, oldX = s.x, oldY = s.y;
-      var oldContour = bathMode ? bathGuestContour(s) : null;
+      if (bathMode) g.oldContour = bathGuestContour(s, true);
       g.t += dt; s.age += dt;
       if (g.st === 'wait' && !g.paid) bathStartGuest(g);
       var physical = !!g.manual;
@@ -16911,6 +17080,11 @@
         bathToolGuestTick(g, dt);
       } else if (g.st === 'hop') {
         var h = g.hop;
+        if (h.next === 'plunge' && !h.t) {
+          // Two guests take off from separate points on the dry landing.
+          if (!g.slot) { h.tx -= 62; h.duration += 0.35; }
+          h.ty = BATH_FLOORS[0].fr * TILE - s.r;
+        }
         h.t = Math.min(h.duration, h.t + dt);
         var k = h.t / h.duration;
         s.x = h.x + (h.tx - h.x) * k;
@@ -16921,8 +17095,8 @@
           if (g.st === 'soak') { g.manual = true; physical = true; s.vx = 45; s.vy = 70; }
         }
       } else if (g.st === 'plunge') {
-        var curve = bathTubCurve(BATH_FLOORS[0], BATH_FLOORS[0].tubs[0]);
-        bathBeginHop(g, (g.slot ? 38 : 35.5) * TILE, curve.y0 - s.r - 12, 0.85, 74, 'soak');
+        bathGuestLaunch(g); physical = true;
+        bathToolGuestTick(g, dt);
       } else if (g.st === 'soak') {
         // Older scripted soaks migrate onto the same physical path.
         g.manual = true; physical = true; bathToolGuestTick(g, dt);
@@ -16938,7 +17112,12 @@
       if (!physical) s.settled = g.st === 'wait';
       skySlimeExpression(s, Math.min(dt, 1 / 60));
       if (g.st === 'soak') s.eye = 0.2 + Math.sin(g.t * 0.8) * 0.035;
-      if (bathMode) bathGuestColliders.push(bathGuestBoundary(s, oldContour, dt));
+    }
+    if (bathGuests.length === 2) bathGuestPair(bathGuests[0], bathGuests[1]);
+    if (bathMode) for (var i = 0; i < bathGuests.length; i++) {
+      var guest = bathGuests[i];
+      if (guest.st !== 'exit') bathGuestColliders.push(bathGuestBoundary(guest.s, guest.oldContour, dt));
+      guest.oldContour = null;
     }
     bathToolCollider();
   }
@@ -16946,16 +17125,20 @@
   function bathGuestHitRadius(g) {
     return Math.max(g.s.r + 10, 22 / Math.max(0.1, worldScale));
   }
-  function bathGuestPointer(x, y) {
+  function bathGuestAt(x, y, waiting) {
     // Invisible touch padding keeps small visitors easy to select. Pick the
     // nearest body when two waiting guests share that padding.
     var nearest = null, distance = Infinity;
     for (var i = 0; i < bathGuests.length; i++) {
       var g = bathGuests[i];
-      if (g.st !== 'wait') continue;
+      if (g.paid || (waiting && g.st !== 'wait')) continue;
       var d = Math.hypot(x - g.s.x, y - g.s.y);
       if (d <= bathGuestHitRadius(g) && d < distance) { nearest = g; distance = d; }
     }
+    return nearest;
+  }
+  function bathGuestPointer(x, y) {
+    var nearest = bathGuestAt(x, y, true);
     if (!nearest) return false;
     bathServe(nearest.s.id); return true;
   }
@@ -16970,10 +17153,21 @@
     ctx.restore();
     for (var i = 0; i < bathGuests.length; i++) {
       var g = bathGuests[i];
-      skySlimeDrawBody(g.s);
-      if (g.st === 'soak') {
-        ctx.fillStyle = BLD.woodDeep; ctx.fillRect(g.s.x - 22, g.s.y - g.s.r - 16, 44, 5);
-        ctx.fillStyle = BLD.goldPale; ctx.fillRect(g.s.x - 21, g.s.y - g.s.r - 15, 42 * g.soak / BATH_VISIT.seconds, 3);
+      bathGuestDraw(g.s);
+      if (!g.paid && (g.st === 'soak' || bathTool.held === g || g.st === 'wait')) {
+        var size = 1 / worldScale, y = g.s.y - g.s.r - 14 * size;
+        var name = p3Name(g.s.id), soaking = g.st === 'soak', ready = bathCanServe();
+        ctx.save(); ctx.translate(g.s.x, y); ctx.scale(size, size);
+        ctx.font = 'bold 11px ' + UI_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        var w = Math.max(44, Math.ceil(ctx.measureText(name).width) + 12);
+        ctx.fillStyle = 'rgba(23,25,29,.88)'; ctx.fillRect(-w/2, -10, w, 18);
+        ctx.fillStyle = BLD.cream; ctx.fillText(name, 0, -1);
+        if (soaking || g.soak > 0) {
+          ctx.fillStyle = BLD.outline; ctx.fillRect(-w/2, 6, w, 4);
+          ctx.fillStyle = ready && soaking ? '#8fe3cd' : BLD.goldPale;
+          ctx.fillRect(-w/2, 6, w * g.soak / BATH_VISIT.seconds, 3);
+        }
+        ctx.restore();
       }
     }
     for (var f = 0; f < bathFloats.length; f++) {
@@ -16994,26 +17188,11 @@
     hearthText(c, (perfFps || 0) + ' FPS', r.x + r.w / 2, r.y + 30, size, BLD.goldPale, 'center');
   }
   function bathDrawServiceHUD() {
-    var L = hearthRoomLayout(), meter = L.meter;
+    var L = hearthRoomLayout();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     hearthDrawNav(ctx, 'bath');
     if (devMode) bathDrawPerformance(ctx, L);
-    bathToolDrawControls(ctx, L.tools);
     bathServiceButtons = [];
-    var type = bathSilos.selected, available = hearthDevSupplies() ? 'FREE' : Math.floor(bathLiquidCount(type) / 100) + ' L';
-    hearthButton(ctx, L.water, liquidCatalog[type].name.toUpperCase() + ' / ' + available, 'liquids', true);
-    hearthText(ctx, Math.floor(bathWater / 100) + ' L / ' + bathThermalTemperature().toFixed(1) + ' C',
-      meter.x + meter.w / 2, meter.y + 9, 12, BLD.cream, 'center');
-    hearthText(ctx, bathCanServe() ? 'BATH READY' : bathWater <= 0 ? 'EMPTY TUB' : bathWater < BATH_MIN_WATER ? 'NEEDS WATER' : bathThermalTemperature() > 48 ? 'TOO HOT' : 'WARMING WATER',
-      meter.x + meter.w / 2, meter.y + 25, 10, UIT_DIM, 'center');
-    hearthText(ctx, '$' + bathFmtMoney(money), meter.x + meter.w / 2, meter.y + 41, 10, BLD.goldPale, 'center');
-    // Transient notices sit on the open wall, only as wide as their text.
-    if (bathNoticeT > 0 && L.scene.h >= 160) {
-      var width = Math.min(L.scene.w - 24, 480), x = L.scene.x + (L.scene.w - width) / 2;
-      var y = L.landscape ? 112 : 62;
-      ctx.fillStyle = BLD.woodDeep; ctx.fillRect(x - 4, y, width + 8, 38);
-      hearthWrap(ctx, bathNotice, x + 4, y + 11, width - 8, BLD.goldPale, 2);
-    }
   }
   function bathServicePointer(x, y) {
     for (var i = 0; i < bathServiceButtons.length; i++) {
@@ -17068,6 +17247,7 @@
   }
   function bathServiceRestore(data) {
     if (typeof bathArrivalReset === 'function') bathArrivalReset();
+    bathTapReset();
     bathToolReset();
     bathThermalReset(); bathSiloReset();
     bathGuests.length = 0; bathGuestColliders.length = 0; bathFloats.length = 0; bathSkinFlakes.length = 0;
@@ -17559,7 +17739,9 @@
       c.strokeStyle = SKY_SLIME_RAMP[1]; c.lineWidth = 0.6; c.stroke(); c.restore();
     }
   }
-  function bathGuestContour(s) {
+  function bathGuestContour(s, physical) {
+    // Drawing applies this same transform to the whole guest, including the eye.
+    var shape = physical && ENABLE_JELLO ? bathGuestShape(s) : null;
     var plates = s._bathSkin ? skySlimeCrustPlates(s) : null, pts = [], ca = Math.cos(s.angle), sa = Math.sin(s.angle);
     for (var n = 0; n < 32; n++) {
       var a = n / 32 * Math.PI * 2, dx = Math.cos(a), dy = Math.sin(a), soft = s.bathed ? 1 : 0;
@@ -17573,12 +17755,13 @@
       var radial = s.r * (1 + soft * (-0.06 + 0.045 * Math.sin(a * 3 + s.seed * 6.28) +
         0.025 * Math.cos(a * 5 - s.seed * 9) + (1 - (s._bathMorph || 0)) *
         (0.09 * Math.sin(s.age * 3.2 + a * 2) + Math.max(0, dy) * 0.07)));
-      pts.push({ x: s.x + dx * radial, y: s.y + dy * radial });
+      pts.push({ x: s.x + (shape ? dx * shape.xx + dy * shape.xy : dx) * radial,
+        y: s.y + (shape ? dx * shape.xy + dy * shape.yy : dy) * radial });
     }
     return pts;
   }
   function bathGuestBoundary(s, oldContour, dt) {
-    var contour = bathGuestContour(s), pts = [], hw = 0, hh = 0;
+    var contour = bathGuestContour(s, true), pts = [], hw = 0, hh = 0;
     for (var i = 0; i < contour.length; i++) {
       var p = contour[i], old = oldContour && oldContour[i];
       pts.push(p.x, p.y, old ? skySlimeClamp((p.x - old.x) / dt, -650, 650) : s.vx,
@@ -17593,7 +17776,7 @@
      one displayed litre is 100 particles. The fire solves a thin slice, so
      BATH_FIRE_SLICE_GAIN represents the rest of the furnace's depth. */
   var BATH_THERM_COLS = 12, BATH_THERM_ROWS = 6, BATH_THERM_N = 72;
-  var BATH_FIRE_SLICE_GAIN = 160, BATH_COPPER_CAPACITY = 80;
+  var BATH_FIRE_SLICE_GAIN = 220, BATH_COPPER_CAPACITY = 80;
   var BATH_THERM_CP = [4.18, 1.7, 3.9, 1.5, 0.8];
   var BATH_THERM_DENSITY = [1, 0.85, 1.05, 1.8, 2.7];
   var bathThermal = null, bathThermalUploadTarget = null, bathThermalUploadActive = false;
@@ -17833,7 +18016,7 @@
     }
     for (var b = 0; b < bottom.length; b++) {
       var cell = bottom[b][0], capacity = t.capacity[cell], waterC = 20 + t.energy[cell] / capacity;
-      var exchange = (t.copperC - waterC) * 6 * bottom[b][1] / weight * dt;
+      var exchange = (t.copperC - waterC) * 20 * bottom[b][1] / weight * dt;
       // Exact equilibrium bound prohibits an exchange from reversing the
       // temperature difference, including very small or nearly empty baths.
       var bound = (t.copperC - waterC) / (1 / capacity + 1 / BATH_COPPER_CAPACITY);
@@ -17848,10 +18031,15 @@
     }
     // A vent through the copper jacket pulls heat into the outdoor air.
     // Account for both surfaces and close the damper at bathing temperature.
-    if(p3 && p3.vent) {
+    // A thermostatic damper opens progressively during a visit. A large fire
+    // can still outrun it. The player can open the main vent for faster cooling.
+    var manual = typeof p3 !== 'undefined' && p3 && p3.vent;
+    var serving = typeof bathGuests !== 'undefined' && bathGuests.some(function (g) { return !g.paid; });
+    t.damper = serving ? Math.min(1, Math.max(0, (t.meanC - 41) / 3)) : 0;
+    if (manual || t.damper > 0) {
       if(t.meanC<=38) p3.vent=false;
       else {
-        var ventK=1-Math.exp(-.043*dt);
+        var ventK=1-Math.exp(-(manual ? 0.09 : 0.043*t.damper)*dt);
         var shellLoss=Math.max(0,t.copperC-20)*BATH_COPPER_CAPACITY*ventK;
         t.copperC-=shellLoss/BATH_COPPER_CAPACITY;
         t.airLossKJ+=shellLoss;
@@ -18024,6 +18212,53 @@
     valve: false, spraying: false, touchInput: null, flow: 0, output: 0, bank: 0,
     shower: false, rope: [], grab: false, grabT: 0 };
 
+  // This metered valve and the hand hose draw from the same stored particles.
+  // A pending fill holds no inventory. Closing the valve only cuts the flow.
+  var bathTap = { left: 0, bank: 0, flow: 0, blocked: 0, settle: 0 };
+  var BATH_FILL = 7000;
+  function bathTapPoint() {
+    var F = BATH_FLOORS[0];
+    return { x: (F.tubs[0][0] + 4) * TILE, y: (F.fr - 2.5) * TILE };
+  }
+  function bathTapReset() {
+    bathTapStop(); bathTap.flow = bathTap.settle = 0;
+  }
+  function bathTapStop() {
+    bathTap.left = bathTap.bank = bathTap.blocked = 0;
+  }
+  function bathTapToggle() {
+    if (bathTap.left) { bathTapStop(); sfxPlay('ui-click'); saveNow('bath-stop'); return; }
+    if (!bathWaterCount()) { bathSetNotice('Scoop spring water with F and bring it back in your tank.'); return; }
+    if (bathTap.settle > 0) return;
+    bathToolReset(); hearthHand.mode = 'hand'; bathNoticeT = 0;
+    bathWater = bathBasinCount();
+    bathTap.left = Math.min(bathWaterCount(), bathWater < BATH_FILL - 100 ? BATH_FILL - bathWater : 1000);
+    sfxPlay('ui-confirm');
+  }
+  function bathTapTick(dt) {
+    var tap = bathTap;
+    tap.settle = Math.max(0, tap.settle - dt);
+    tap.flow += ((tap.left ? 1 : 0) - tap.flow) * (1 - Math.exp(-dt * 13));
+    if (tap.left) {
+      var outlet = bathTapPoint();
+      tap.bank += dt * 3300 * tap.flow;
+      var wanted = Math.min(tap.left, Math.floor(tap.bank));
+      tap.bank -= Math.floor(tap.bank);
+      if (wanted) {
+        var count = bathSiloEmit(0, wanted, outlet.x, outlet.y, 175 * tap.flow, 205 + 100 * tap.flow);
+        tap.left -= count;
+        tap.blocked = count ? 0 : tap.blocked + dt;
+        if (count) tap.settle = 0.65;
+        if (!tap.left || !bathWaterCount() || tap.blocked > 0.55) {
+          if (tap.blocked > 0.55) bathSetNotice('The tap is blocked. Clear the spout and try again.');
+          bathTapStop(); saveNow('bath-fill');
+        }
+        if (count && typeof sfxLoop === 'function')
+          sfxLoop('fuel-fill', { gain: 0.32 * tap.flow, pitch: 0.83 + 0.18 * tap.flow, filter: 1650, ramp: 0.06 });
+      }
+    }
+  }
+
   function bathToolBounds() {
     var F = BATH_FLOORS[0], c = bathTubCurve(F, F.tubs[0]);
     var top = c.y0 - 182;
@@ -18047,6 +18282,7 @@
     var t = bathTool, id = t.pointer;
     t.pointer = null; t.valve = false; t.spraying = false; t.flow = 0; t.output = 0; t.bank = 0;
     t.tx = t.x; t.ty = t.y; t.vx = t.vy = 0;
+    if (t.mode === 'hand' || t.mode === 'stir') t.mode = '';
     bathToolRelease(true);
     if (id !== null) try { canvas.releasePointerCapture(id); } catch (ignore) {}
   }
@@ -18057,6 +18293,7 @@
     if (!bathMode || hearthView !== 'bath' || bathFading || gamePaused) return;
     var t = bathTool, next = t.mode === mode ? '' : mode;
     bathToolReset(); bathPtrDown = false; hearthClearBoilerHover();
+    if (next === 'hose') bathTapStop();
     t.mode = next; hearthHand.mode = 'hand'; hearthHand.rack = false;
     if (next === 'hose' && bathPour > 0) { bathSiloQueue(0, bathPour, 20); bathPour = 0; }
     bathScrollT = 1e9; bathCamY = -1;
@@ -18080,8 +18317,9 @@
     var p = bathClientToWorld(e);
     if (!p) return;
     var b = bathToolBounds();
+    if (bathTool.mode === 'hand') { p.x += bathTool.ox; p.y += bathTool.oy; }
     bathTool.tx = Math.max(b.left, Math.min(b.right, p.x));
-    bathTool.ty = Math.max(b.top + 46, Math.min(b.bottom, p.y));
+    bathTool.ty = Math.max(b.top + 46, Math.min(b.bottom, p.y - (bathTool.mode === 'claw' ? 30 : 0)));
   }
   function bathToolRememberInput(e) {
     bathTool.touchInput = e.pointerType === 'touch' || e.pointerType === 'pen';
@@ -18095,6 +18333,26 @@
       !hearthButtons.some(function (b) { return hearthContains(b, p.x, p.y); }) &&
       !(p.x >= 8 && p.x <= 52 && p.y >= 3 && p.y <= 47);
   }
+  function bathDirectGrab(e) {
+    if (bathTool.mode || !bathMode || gamePaused || bathFading || !bathMainRoomVisible()) return false;
+    var p = bathClientToWorld(e);
+    if (!p) return false;
+    var t = bathTool, guest = bathGuestAt(p.x, p.y), c = bathToolBounds().curve;
+    if (!guest && !(bathWater > 0 && p.x > c.x0 && p.x < c.x1 &&
+        p.y > c.y0 - 12 && p.y < c.y0 + c.depthAt(p.x) + 4)) return false;
+    bathPtrDown = false; hearthClearBoilerHover();
+    t.pointer = e.pointerId; t.held = guest; t.mode = guest ? 'hand' : 'stir';
+    t.x = t.tx = guest ? guest.s.x : p.x; t.y = t.ty = guest ? guest.s.y : p.y;
+    t.ox = t.x - p.x; t.oy = t.y - p.y; t.vx = t.vy = 0;
+    if (guest) {
+      guest.st = 'play'; guest.manual = true; guest.hop = null;
+      guest.s.settled = false; guest.s.squashV = -1.6;
+      sfxPlay('jello-wobble', { gain: 0.22 });
+    }
+    hearthCapture(e);
+    canvas.style.cursor = 'grabbing';
+    return true;
+  }
   function bathToolPointerDown(e) {
     var t = bathTool;
     if (!bathMode || hearthView !== 'bath' || !t.mode || gamePaused || bathFading) return false;
@@ -18104,10 +18362,11 @@
     t.pointer = e.pointerId;
     bathPtrDown = false; hearthClearBoilerHover();
     bathToolAim(e); hearthCapture(e);
-    if (!bathToolTouchControls()) {
-      if (t.mode === 'claw') bathToolAction('tool-grip');
-      else t.spraying = true;
+    if (t.mode === 'claw') {
+      bathToolAction('tool-grip');
+      if (t.grab) t.grabT = 0.5 + Math.hypot(t.tx - t.x, t.ty - t.y) / 620;
     }
+    else t.spraying = true;
     return true;
   }
   function bathToolPointerMove(e) {
@@ -18125,33 +18384,14 @@
     if (bathTool.pointer === null) return false;
     if (bathTool.pointer === e.pointerId) {
       bathToolAim(e); bathTool.pointer = null; bathTool.spraying = false;
+      if (bathTool.mode === 'hand' || bathTool.mode === 'stir') {
+        if (bathTool.held) bathToolRelease(false);
+        bathTool.mode = ''; canvas.style.cursor = '';
+      }
       try { canvas.releasePointerCapture(e.pointerId); } catch (ignore) {}
       saveNow('bath-tool');
     }
     return true;
-  }
-  function bathToolHint() {
-    var touch = bathToolTouchControls();
-    if (bathTool.mode === 'claw') return touch ?
-      'Drag to move. Tap GRAB to pick up a slime, then DROP to let go.' :
-      'Move the mouse to aim. Click to grab a slime; click again to drop it.';
-    if (bathTool.mode === 'hose') return !hearthDevSupplies() && bathLiquidCount(bathSilos.selected) < 1 ?
-      'No selected liquid. Fill a silo or bring a full rig tank.' : touch ?
-      'Drag to aim. Tap POUR to start the water; STOP turns it off.' :
-      'Move the mouse to aim. Hold click to pour; release to stop.';
-    return 'Select fuel, then click to drop it. Drag the striker to cast sparks. Pull the grate to sift ash.';
-  }
-  function bathToolDrawControls(c, slots) {
-    var t = bathTool;
-    hearthButton(c, slots[0], t.mode === 'claw' ? 'CLAW ON' : 'CLAW', 'claw', t.mode === 'claw');
-    hearthButton(c, slots[1], t.mode === 'hose' ? 'HOSE ON' : 'HOSE', 'hose', t.mode === 'hose');
-    if (t.mode === 'claw') {
-      var grip = { x: slots[2].x, y: slots[2].y, w: slots[3].x + slots[3].w - slots[2].x, h: 44 };
-      hearthButton(c, grip, t.held ? 'DROP SLIME' : 'GRAB SLIME', 'tool-grip', !!t.held);
-    } else if (t.mode === 'hose') {
-      hearthButton(c, slots[2], t.valve ? 'STOP' : 'POUR', 'tool-valve', t.valve);
-      hearthButton(c, slots[3], t.shower ? 'SHOWER' : 'JET', 'tool-spray', false);
-    }
   }
   function bathToolRopeStep(h, b) {
     var t = bathTool, rope = t.rope, n = 18, ax = t.railX, ay = b.top;
@@ -18178,7 +18418,24 @@
   }
   function bathToolTick(dt) {
     var t = bathTool; t.output = 0;
-    if (!bathMode || hearthView !== 'bath' || !t.mode || bathFading || gamePaused) return;
+    if (!bathMode || hearthView !== 'bath' || bathFading || gamePaused) return;
+    if (bathTap.left || bathTap.flow > 0.001 || bathTap.settle) bathTapTick(dt);
+    if (!t.mode) return;
+    if (t.mode === 'hand') { t.x = t.tx; t.y = t.ty; return; }
+    if (t.mode === 'stir') {
+      // Integrate once per simulation tick, independent of pointer event frequency.
+      var dx = t.tx - t.x, dy = t.ty - t.y, length = Math.hypot(dx, dy);
+      if (length < 0.25) return;
+      var step = Math.min(1, 950 * dt / length);
+      t.x += dx * step; t.y += dy * step;
+      var c = bathToolBounds().curve;
+      if (t.x > c.x0 && t.x < c.x1 && t.y >= c.y0 && t.y < c.y0 + c.depthAt(t.x)) {
+        var force = Math.min(4, 115 / length) * step;
+        if (liquidToolImpulse(t.x, t.y, 46, dx * force, dy * force) > 0)
+          bathVaporImpulse(t.x, t.y, Math.min(1, length / 18));
+      }
+      return;
+    }
     var b = bathToolBounds(), steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
     for (var n = 0; n < steps; n++) {
       t.vx += ((t.tx - t.x) * 150 - t.vx * 23) * h;
@@ -18240,6 +18497,7 @@
     // The shared silo emitter debits only accepted particles and transfers heat.
     t.output = emitted;
     if (emitted) {
+      if (typeof sfxLoop === 'function') sfxLoop('fuel-fill', { gain: 0.28 * t.flow, pitch: t.shower ? 1.2 : 1, filter: 1400 });
       for (var i = 0; i < bathGuests.length; i++) {
         var g = bathGuests[i], dx = Math.sin(t.tilt), dy = Math.cos(t.tilt);
         var along = (g.s.x - t.x) * dx + (g.s.y - t.y) * dy;
@@ -18275,13 +18533,20 @@
     for (var n = 0; n < steps; n++) {
       var inBowl = s.x > c.x0 + s.r && s.x < c.x1 - s.r;
       var wet = inBowl && bathWater > 0 ? skySlimeSubmerged(s, line, sample ? sample.bottom : Infinity) : 0;
+      s._impactT = Math.max(0, (s._impactT || 0) - h);
+      s._splashT = Math.max(0, (s._splashT || 0) - h);
+      if (s.wet < 0.05 && wet >= 0.05) bathGuestSplash(s, line, s.vy);
+      s.wet = wet;
       s.vy += SKY_SLIME_GRAVITY * (1 - wet / 0.72) * h;
       if (held) {
-        s.vx += ((t.x - s.x) * 180 - s.vx * 22) * h;
-        s.vy += ((t.y + s.r + 8 - s.y) * 180 - s.vy * 22) * h;
+        // Keep the claw compliant on its cable. A direct grab instead
+        // follows the pointer tightly, retaining velocity at release.
+        var direct = t.mode === 'hand', spring = direct ? 1450 : 180, damping = direct ? 60 : 22;
+        s.vx += ((t.x - s.x) * spring - s.vx * damping) * h;
+        s.vy += ((t.y + (direct ? 0 : s.r + 8) - s.y) * spring - s.vy * damping) * h;
       }
       var drag = Math.exp(-h * wet * (3.5 + Math.hypot(s.vx, s.vy) * 0.018));
-      s.vx = s.vx * Math.exp(-h * 0.45) * drag + s._bathFlowX * (1 - drag) * 0.08;
+      s.vx = s.vx * Math.exp(-h * BATH_AIR_DRAG) * drag + s._bathFlowX * (1 - drag) * 0.08;
       s.vy = s.vy * drag + s._bathFlowY * (1 - drag) * 0.08;
       // The hose pushes guests along its live stream; their boundary pushes water.
       if (t.mode === 'hose' && t.output > 0) {
@@ -18293,34 +18558,21 @@
         }
       }
       s.vx = Math.max(-650, Math.min(650, s.vx)); s.vy = Math.max(-650, Math.min(650, s.vy));
-      var q = bathToolProject(s.x + s.vx * h, s.y + s.vy * h, s.vx, s.vy, s.r);
-      s.x = q[0]; s.y = q[1]; s.vx = q[2]; s.vy = q[3];
-      s.wet = wet; s._ground = wet < 0.01 && Math.abs(s.vy) < 1;
-      s.angle += (s.spin || 0) * h; s.spin *= Math.exp(-wet * h * 2);
-      if (!s._bathEntryWet && wet > 0.08 && !held) {
-        s._bathEntryWet = true;
-        if (bathMode && typeof liquidToolImpulse === 'function')
-          liquidToolImpulse(s.x, line, s.r * 1.9, s.vx * 0.2, Math.min(90, Math.max(0, s.vy)) * 0.35);
-        if (bathMode) bathSplashPoof(s.x, line, 0.6);
-      }
+      s.x += s.vx * h; s.y += s.vy * h; s._ground = false;
+      bathGuestConstrain(s, b, held);
+      s.angle += s.spin * h;
+      s.spin *= Math.exp(-h * (0.22 + wet * 2 + (s._ground ? 1.8 : 0)));
+      if (s._ground) s.vx *= Math.exp(-h * 1.8);
     }
-    // Keep two guests from occupying the same fluid boundary.
-    for (var i = 0; i < bathGuests.length; i++) {
-      var other = bathGuests[i]; if (other === g) continue;
-      var dx = s.x - other.s.x, dy = s.y - other.s.y, d = Math.hypot(dx, dy), gap = s.r + other.s.r;
-      if (d > 0.01 && d < gap) {
-        var q = bathToolProject(s.x + dx / d * (gap - d), s.y + dy / d * (gap - d), s.vx, s.vy, s.r);
-        s.x = q[0]; s.y = q[1];
-      }
-    }
-    if (!held && s.wet > 0.25) {
-      g.st = 'soak';
-    } else g.st = held || s.wet > 0 || Math.hypot(s.vx, s.vy) > 10 ? 'play' : 'wait';
     s.settled = !held && Math.hypot(s.vx, s.vy) < 3;
+    // A guest resting in a dry basin can be filled around. Only a guest
+    // standing back on the landing should return to the queue for a jump.
+    var waiting = s.settled && s._ground && (s.x <= c.x0 || s.x >= c.x1);
+    g.st = waiting ? 'wait' : !held && s.wet > 0.25 ? 'soak' : 'play';
     return true;
   }
   function bathToolCollider() {
-    if (!bathMode || hearthView !== 'bath' || !bathTool.mode || bathFading) return;
+    if (!bathMode || hearthView !== 'bath' || (bathTool.mode !== 'hose' && bathTool.mode !== 'claw') || bathFading) return;
     var t = bathTool, r = t.mode === 'claw' ? 17 : 12;
     bathGuestColliders.push(bathToolCircleBoundary(t.x, t.y, r, t.vx, t.vy));
     if (t.mode === 'claw') for (var side = -1; side <= 1; side += 2) {
@@ -18349,7 +18601,7 @@
   }
   function bathToolDraw(c, preview) {
     var t = preview || bathTool;
-    if (!t.mode) return;
+    if (t.mode !== 'hose' && t.mode !== 'claw') return;
     var b = bathToolBounds(), rope = t.rope;
     c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
     if (preview) bathToolDrawRail(c, b);
@@ -20653,6 +20905,21 @@
       glow.addColorStop(1, hearthArtColor(BLD.redDeep, 0));
       c.fillStyle = glow; c.fillRect(-HEARTH_WIDTH, ceiling, HEARTH_WIDTH * 3, HEARTH_FLOOR - ceiling);
     }
+    // Local radiance follows the reacting lumps, including low embers after
+    // the volatile flame has died away. Bellows brighten the bed through its
+    // real heat release, and a cold piece casts no light when merely selected.
+    if (physical) for (var ci = 0; ci < chunks.length; ci++) {
+      var coal = chunks[ci];
+      if (!coal.lit || coal.held || coal.ash) continue;
+      var power = Math.min(1, Math.max(0, ((coal.surfaceKelvin || 300) - 530) / 550));
+      if (power < 0.04) continue;
+      var span = (80 + 135 * power) * Math.sqrt(coal.fuelShare || 1);
+      var light = c.createRadialGradient(coal.x, coal.y, 1, coal.x, coal.y, span);
+      light.addColorStop(0, hearthArtColor('#ff9627', power * 0.75));
+      light.addColorStop(0.31, hearthArtColor('#f4520b', power * 0.34));
+      light.addColorStop(1, 'rgba(148,30,3,0)');
+      c.fillStyle = light; c.fillRect(coal.x - span, coal.y - span, span*2, span*2);
+    }
     // Rear air slots feed the third-direction exchange in the GPU slice.
     // They stay visible above a low bed and disappear behind a full pile.
     for (row = 0; row < 2; row++) for (col = 24; col < HEARTH_WIDTH - 10; col += 34) {
@@ -20860,9 +21127,81 @@
     c.lineTo(mid + 16 * s, gy + 14 * s); c.lineTo(mid + 16 * s, gy + 6 * s); c.stroke();
     c.restore();
   }
+  /* ---- Easy drops and aimed strikes use the same bed as direct handling. ---- */
+  function hearthReleaseFuel(at, vx, vy) {
+    var bed = hearthBeds.boiler, material = hearthHand.material;
+    if (bed.chunks.length >= HEARTH_CAP) {
+      bathSetNotice('The grate is full. Rake the ash or return cold pieces.'); return false;
+    }
+    if (hearthMaterialCount(material) < 1) {
+      bathSetNotice(material === 'coal' ? 'Out of coal. Mine more or choose another fuel.' :
+        'Out of ' + hearthMaterial(material).label.toLowerCase() + '. Choose another material.');
+      return false;
+    }
+    var body = hearthDropMaterial('boiler', at.x, at.y, material, hearthHandPreview());
+    if (!body) { bathSetNotice('Drop the piece inside the firebox.'); return false; }
+    body.vx = hearthNumber(vx, 0, -440, 440); body.vy = hearthNumber(vy, 0, -360, 440);
+    body.spin = body.vx * 0.018;
+    hearthHand.preview = null; bathNoticeT = 0;
+    sfxPlay('debris', { gain: 0.14, rate: 1.22 }); saveNow('hearth-place');
+    return true;
+  }
+  function hearthQuickFuel() {
+    if (!bathMode || bathFading || gamePaused) return false;
+    hearthRoomLayout(); // Refresh the curved copper ceiling before a keyboard drop.
+    var bed = hearthBeds.boiler, piece = hearthHandPreview(), aim = hearthDropX();
+    // Stagger the first three starts so several fast taps form a loose cluster.
+    // Throw slightly inwards and leave gravity, spin and contact to the solver.
+    var side = bed.chunks.length % 2 ? 1 : -1;
+    var spread = bed.chunks.length < 3 ? (bed.chunks.length - 1) * 25 : side * 19;
+    var start = { x: aim + spread, y: HEARTH_TOP + piece.r + 4 };
+    if (!hearthPlacementValid(start)) {
+      start.x = aim;
+      if (!hearthPlacementValid(start)) { bathSetNotice('Make room in the firebox.'); return false; }
+    }
+    return hearthReleaseFuel(start, (aim - start.x) * 2 + (piece.seed - 0.5) * 16, 24 + piece.seed * 28);
+  }
+  function hearthQuickStrike() {
+    if (!bathMode || bathFading || gamePaused) return false;
+    var box = hearthRoomLayout().box, bed = hearthBeds.boiler;
+    var target = null, best = Infinity, alreadyLit = false;
+    for (var i = 0; i < bed.chunks.length; i++) {
+      var b = bed.chunks[i];
+      if (b.held || b.ash || !(b.fuel > 0) || hearthMaterial(b.material).role !== 'fuel') continue;
+      if (b.lit) { alreadyLit = true; continue; }
+      var score = b.y - b.r + Math.abs(b.x - HEARTH_WIDTH / 2) * 0.45;
+      if (score < best) { target = b; best = score; }
+    }
+    if (!target) {
+      bathSetNotice(alreadyLit ? 'The fire is lit. Use the bellows for more heat.' : 'Add fuel to the firebox first.');
+      return false;
+    }
+    // Find headroom under the actual copper. For a piece still in flight,
+    // cast close to its top face and give the sparks its initial velocity.
+    var x = target.x, y = target.y - target.r - 84;
+    while (y < target.y && !hearthChamberContains(x, y, 0)) y += 4;
+    if (!hearthCastSparks({ x: box.x + x * box.w / HEARTH_WIDTH,
+      y: box.y + (y - HEARTH_TOP) * box.h / HEARTH_HEIGHT }, 32, 0, target)) return false;
+    bed.strike = { x: x, y: y, time: bed.time };
+    bathNoticeT = 0;
+    return true;
+  }
+  function hearthDrawQuickStrike(c, box) {
+    var bed = hearthBeds.boiler, strike = bed.strike;
+    if (!strike) return;
+    var t = (bed.time - strike.time) / 0.42;
+    if (t >= 1) return;
+    var scale = Math.max(0.65, Math.min(1.25, box.w / HEARTH_WIDTH * 1.3));
+    c.save();
+    c.translate(box.x + strike.x * box.w / HEARTH_WIDTH, box.y + (strike.y - HEARTH_TOP) * box.h / HEARTH_HEIGHT);
+    c.rotate(-0.45 + 0.75 * (1 - Math.exp(-10 * t)));
+    c.globalAlpha = Math.min(1, (1 - t) * 2.1);
+    hearthDrawStriker(c, -8 * scale, (-3 - 16 * t * t) * scale, scale, 1.65 - 3 * Math.exp(-12 * t));
+    c.restore();
+  }
   /* ---- Fuel placement, hand-struck sparks and the travelling grate ---- */
   var hearthHand = { mode: 'fuel', material: 'coal', x: 0, y: 0, visible: false,
-    rack: false, rackPage: 0, silos: false, preview: null, pointer: null, downX: 0, downY: 0, stroke: 0, sparks: [], rake: null, ashFall: [] };
+    tools: false, rack: false, rackPage: 0, silos: false, preview: null, pointer: null, downX: 0, downY: 0, stroke: 0, sparks: [], rake: null, ashFall: [] };
   var hearthOverlayCanvas = null, hearthOverlayCtx = null;
   function hearthOverlayHide() { if (hearthOverlayCanvas) hearthOverlayCanvas.style.display = 'none'; }
   function hearthOverlayContext(fallback) {
@@ -20889,21 +21228,43 @@
     return c;
   }
   function hearthHandReset() {
-    hearthHand.pointer = null; hearthHand.visible = false; hearthHand.rack = false; hearthHand.silos = false;
+    hearthHand.tools = false; hearthHand.pointer = null; hearthHand.visible = false; hearthHand.rack = false; hearthHand.silos = false;
     hearthHand.rackPage = 0; hearthHand.preview = null; hearthHand.sparks = []; hearthHand.rake = null; hearthHand.ashFall = [];
   }
   function hearthSelectMaterial(id) {
     if (HEARTH_MATERIAL_ORDER.indexOf(id) < 0) return false;
     hearthCancelDrag(); bathToolReset(); hearthHand.material = id;
-    hearthHand.mode = 'fuel'; hearthHand.rack = false; hearthHand.preview = null;
+    hearthHand.mode = 'fuel'; hearthHand.tools = false; hearthHand.rack = false; hearthHand.preview = null;
     bathNoticeT = 0; sfxPlay('ui-click'); return true;
   }
   function hearthHandPoint(p, touch) {
     // The preview and the realized piece share this exact point and hull.
     var box = hearthRoomLayout().box, ox = touch ? 0 : 14, oy = touch ? 0 : -16;
-    return { x: (p.x + ox - box.x) * HEARTH_WIDTH / box.w,
+    var at = { x: (p.x + ox - box.x) * HEARTH_WIDTH / box.w,
       y: HEARTH_TOP + (p.y + oy - box.y) * HEARTH_HEIGHT / box.h,
       sx: p.x + ox, sy: p.y + oy };
+    if (hearthHand.mode !== 'fuel') return at;
+    // Close to the liner, tuck the whole preview against the wall. Keep
+    // far misses outside, so releasing a drag away from the fire cancels it.
+    if (!hearthPlacementPointInside(at)) {
+      var x = (p.x - box.x) * HEARTH_WIDTH / box.w;
+      var y = HEARTH_TOP + (p.y - box.y) * HEARTH_HEIGHT / box.h;
+      if (!hearthChamberContains(x, y, Math.min(16, 6 * HEARTH_WIDTH / box.w))) return at;
+      at.x = x; at.y = y;
+    }
+    var preview = hearthHandPreview();
+    preview.x = at.x; preview.y = Math.max(hearthChamberCeiling + preview.r, at.y);
+    hearthContainBody(hearthBeds.boiler, preview);
+    // In the narrow tip of either wing the two wall normals oppose one
+    // another. Slide down the cheek until the entire piece has clearance.
+    for (var n = 0; n < 4 && preview.y < HEARTH_TOP && !hearthChamberBodyContains(preview, 0.5); n++) {
+      preview.y += preview.r * 0.5;
+      hearthContainBody(hearthBeds.boiler, preview);
+    }
+    at.x = preview.x; at.y = preview.y;
+    at.sx = box.x + at.x * box.w / HEARTH_WIDTH;
+    at.sy = box.y + (at.y - HEARTH_TOP) * box.h / HEARTH_HEIGHT;
+    return at;
   }
   function hearthHandPreview() {
     var h = hearthHand, next = hearthBeds.boiler.nextId;
@@ -20920,32 +21281,37 @@
     // The contact solver separates overlapping pieces on its next steps.
     return hearthChamberBodyContains(body,0.5);
   }
-  function hearthPlaceSelected(p, touch) {
-    var at = hearthHandPoint(p, touch);
-    if (!hearthPlacementValid(at)) { bathSetNotice('Keep the whole preview inside the chamber.'); return false; }
-    var body = hearthDropMaterial('boiler', at.x, at.y, hearthHand.material, hearthHandPreview());
-    if (!body) { bathSetNotice('No ' + hearthMaterial(hearthHand.material).label.toLowerCase() + ' available, or the grate is full.'); return false; }
-    body.vx = body.vy = body.spin = 0;
-    hearthHand.preview = null; sfxPlay('debris', { gain: 0.35 }); saveNow('hearth-place'); return true;
+  function hearthPlaceSelected(p, touch, velocity) {
+    var at = hearthHandPoint(p, touch), box = hearthRoomLayout().box;
+    if (!hearthPlacementValid(at)) { bathSetNotice('Drop the piece inside the firebox.'); return false; }
+    return hearthReleaseFuel(at, velocity ? velocity.vx * HEARTH_WIDTH / box.w * 0.45 : 0,
+      velocity ? velocity.vy * HEARTH_HEIGHT / box.h * 0.45 : 0);
   }
   function hearthSelectStriker() {
     hearthCancelDrag(); bathToolReset(); hearthHand.rack = false; hearthHand.mode = 'striker';
-    bathSetNotice('Hold the flint above the fuel. Drag across it to cast sparks.');
+    bathSetNotice('Swipe above the fuel to shower it with sparks.');
   }
-  function hearthCastSparks(p, dx, dy) {
+  function hearthCastSparks(p, dx, dy, target) {
     if (!hearthHasTool('flint') || !hearthHasTool('steel')) {
-      bathSetNotice('Bring flint from mined stone. The steel striker is already here.'); return;
+      bathSetNotice('Mine stone to find flint. The striker is here.'); return false;
     }
     var box = hearthRoomLayout().box;
     var x = (p.x - box.x) * HEARTH_WIDTH / box.w, y = HEARTH_TOP + (p.y - box.y) * HEARTH_HEIGHT / box.h;
-    if (!hearthChamberContains(x, y, 3)) return;
+    if (!hearthChamberContains(x, y, 3) || hearthHand.sparks.length >= 160) return false;
     var impulse = Math.min(1.8, Math.max(0.65, Math.hypot(dx, dy) / 18));
-    for (var i = 0; i < 18 && hearthHand.sparks.length < 160; i++) {
+    var count = target ? 33 : 18;
+    for (var i = 0; i < count && hearthHand.sparks.length < 160; i++) {
       var seed = hearthSeed(hearthToolTime * 147 + i * 31);
-      hearthHand.sparks.push({ x: x, y: y, ox: x, oy: y, vx: (seed - 0.5) * 125 + Math.sign(dx) * 20,
-        vy: 45 + hearthSeed(seed * 113) * 95, life: 0.8 + seed * 0.5, energy: impulse });
+      var vx = (seed - 0.5) * 125 + Math.sign(dx) * 20, vy = 45 + hearthSeed(seed * 113) * 95;
+      if (target) {
+        // Fan out from the centre first so a nearly full spark pool still aims true.
+        vx = target.vx + (i % 2 ? -1 : 1) * (i + seed) * 7;
+        vy += Math.max(0, target.vy) + 72;
+      }
+      hearthHand.sparks.push({ x: x, y: y, ox: x, oy: y, vx: vx, vy: vy, life: 0.8 + seed * 0.5, energy: impulse });
     }
-    hearthToolPulse = 1; sfxPlay('drill-bounce', { gain: 0.25 });
+    hearthToolPulse = 1; sfxPlay('drill-bounce', { gain: target ? 0.46 : 0.25 });
+    return true;
   }
   function hearthRakeStart() {
     if (hearthHand.rake) return;
@@ -20956,6 +21322,13 @@
   }
   function hearthHandTick(dt) {
     var h = hearthHand, bed = hearthBeds.boiler, steps = Math.max(1, Math.ceil(dt * 120)), step = dt / steps;
+    // Contacts drive this second, lower clack. Suppress settling chatter.
+    if (bathMode && !bathFading && bed.impact > 0.28 && bed.impact > (bed.lastImpact || 0) &&
+        bed.time >= (bed.nextClack || 0)) {
+      sfxPlay('debris', { gain: 0.42 * bed.impact, rate: 1.1 - 0.23 * bed.impact });
+      bed.nextClack = bed.time + 0.11;
+    }
+    bed.lastImpact = bed.impact;
     for (var sub = 0; sub < steps; sub++) for (var i = h.sparks.length - 1; i >= 0; i--) {
       var s = h.sparks[i]; s.ox = s.x; s.oy = s.y; s.life -= step;
       s.vy += 520 * step; s.x += s.vx * step; s.y += s.vy * step;
@@ -21001,29 +21374,14 @@
     c.moveTo(10 + stroke * 8, -18); c.lineTo(24 + stroke * 8, -6); c.lineTo(14 + stroke * 8, 5); c.stroke();
     c.strokeStyle = BLD.metalLight; c.lineWidth = 4; c.stroke(); c.restore();
   }
-  function hearthDrawGrateControl(c, r) {
-    hearthPlate(c, r, true);
-    var x = r.x + (r.w >= 110 ? 25 : r.w / 2), y = r.y + r.h / 2;
-    var turn = hearthHand.rake ? hearthHand.rake.time / hearthHand.rake.duration * Math.PI * 2 : -0.7;
-    c.save(); c.translate(x, y);
-    c.strokeStyle = BLD.outline; c.lineWidth = 6;
-    c.beginPath(); c.arc(0, 0, 12, 0, Math.PI * 2); c.stroke();
-    c.strokeStyle = BLD.metalLight; c.lineWidth = 2; c.stroke();
-    c.rotate(turn); c.fillStyle = BLD.metalBase; c.fillRect(-12, -2, 26, 4);
-    c.fillStyle = BLD.woodDark; c.fillRect(9, -6, 8, 12);
-    c.fillStyle = hearthHand.rake ? BLD.goldPale : BLD.woodBase; c.fillRect(10, -5, 5, 9);
-    c.restore();
-    if (r.w >= 110) hearthText(c, 'GRATE', r.x + r.w - 8, y, 11, BLD.cream, 'right');
-    hearthButtons.push(Object.assign({ action: 'ash' }, r));
-  }
   function hearthFuelRackRect(L) {
-    var w = Math.min(354, L.w - 24), h = Math.min(354, L.h - 16);
+    var w = Math.min(354, L.w - 24), h = Math.min(302, L.h - 66);
     return { x: Math.max(12, Math.min(L.w - w - 12, L.bin.x)),
-      y: Math.max(8, Math.min(L.h - h - 8, L.bin.y - h - 8)), w: w, h: h };
+      y: Math.max(6, Math.min(L.h - h - 60, L.bin.y - h - 8)), w: w, h: h };
   }
   function hearthDrawFuelRack(c, L) {
     if (!hearthHand.rack) return;
-    var r = hearthFuelRackRect(L), short = r.h < 340;
+    var r = hearthFuelRackRect(L), short = r.h < 294;
     hearthPlate(c, r, true);
     hearthText(c, hearthDevSupplies() ? 'UNLIMITED MATERIALS' : 'FUEL & MINERALS', r.x + 12, r.y + 14, 11, BLD.cream);
     var half = (r.w - 18) / 2;
@@ -21053,11 +21411,14 @@
   }
   function hearthDrawHand(c, L) {
     var h = hearthHand, box = L.box;
+    hearthDrawQuickStrike(c, box);
     c.save(); c.translate(box.x, box.y); c.scale(box.w / HEARTH_WIDTH, box.h / HEARTH_HEIGHT); c.translate(0, -HEARTH_TOP);
-    c.lineWidth = 2.5;
+    c.lineWidth = Math.max(2, 1.3 * HEARTH_WIDTH / box.w);
     for (var i = 0; i < h.sparks.length; i++) {
-      var s = h.sparks[i]; c.strokeStyle = s.life > 0.35 ? BLD.cream : BLD.goldBase;
-      c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(s.x - s.vx * 0.025, s.y - s.vy * 0.025); c.stroke();
+      var s = h.sparks[i]; c.strokeStyle = BLD.goldBase;
+      c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(s.x - s.vx * 0.045, s.y - s.vy * 0.045); c.stroke();
+      c.fillStyle = s.life > 0.35 ? BLD.cream : BLD.goldPale;
+      c.fillRect(s.x - 1.7, s.y - 1.7, 3.4, 3.4);
     }
     if (h.rake) {
       var rx = h.rake.x;
@@ -21072,11 +21433,19 @@
     }
     c.restore();
     if (!h.visible || hearthDrag || h.rack || h.silos || bathTool.mode || gamePaused || bathFading) return;
-    if (hearthButtons.some(function (b) { return hearthContains(b, h.x, h.y); })) return;
+    var carrying = hearthPress && hearthPress.action === 'drop' && hearthPress.dragging;
+    if (!carrying && hearthButtons.some(function (b) { return hearthContains(b, h.x, h.y); })) return;
     if (h.mode === 'fuel') {
       var at = hearthHandPoint({ x: h.x, y: h.y }, bathToolTouchControls());
-      if (!hearthPlacementPointInside(at)) return;
-      var valid = hearthPlacementValid(at) && (hearthDevSupplies() || hearthMaterialCount(h.material) > 0);
+      if (!hearthPlacementPointInside(at)) {
+        if (carrying) {
+          hearthDrawCoal(c, hearthHandPreview(), at.sx, at.sy, Math.max(0.58, box.w / HEARTH_WIDTH), hearthToolTime);
+          c.save(); c.strokeStyle = BLD.goldPale; c.lineWidth = 1.5;
+          hearthCasingPath(c, hearthCasingProfile(box, true), true); c.stroke(); c.restore();
+        }
+        return;
+      }
+      var valid = hearthPlacementValid(at) && hearthBeds.boiler.chunks.length < HEARTH_CAP && hearthMaterialCount(h.material) > 0;
       c.save();
       c.translate(box.x, box.y); c.scale(box.w / HEARTH_WIDTH, box.h / HEARTH_HEIGHT); c.translate(0, -HEARTH_TOP);
       hearthDrawFuelGhost(c, hearthHandPreview(), at.x, at.y, hearthToolTime, valid, HEARTH_WIDTH / box.w); c.restore();
@@ -21089,12 +21458,12 @@
   }
   function hearthDrawLiquidRack(c, L) {
     if (!hearthHand.silos) return;
-    var w = Math.min(354, L.w - 24), h = Math.min(308, L.h - 16), short = h < 290;
+    var w = Math.min(354, L.w - 24), h = Math.min(308, L.h - 66), short = h < 290;
     var r = { x: Math.max(12, Math.min(L.w - w - 12, L.water.x)),
-      y: Math.max(8, Math.min(L.h - h - 8, L.water.y - h - 8)), w: w, h: h };
+      y: Math.max(6, Math.min(L.h - h - 60, L.water.y - h - 8)), w: w, h: h };
     hearthPlate(c, r, true); hearthText(c, 'LIQUID SILOS', r.x + 12, r.y + 24, 11, BLD.cream);
     hearthButton(c, { x: r.x + r.w - 82, y: r.y + 4, w: 76, h: 44 }, 'CLOSE', 'close-tray', true);
-    var tankH = short ? 48 : 82;
+    var tankH = short ? 44 : 82;
     var tanks = drawBathSilos(c, r.x + 8, r.y + 54, r.w - 16, tankH, { labels: true });
     for (var i = 0; i < tanks.length; i++) hearthButtons.push(Object.assign({ action: 'silo-' + i }, tanks[i]));
     var cols = 3, cw = (r.w - 12 - (cols - 1) * 4) / cols, choicesY = r.y + 60 + tankH;
@@ -21178,7 +21547,7 @@
     if (view !== 'bath' && view !== 'boiler') return;
     bathToolReset();
     hearthCancelDrag(); hearthView = 'bath'; hearthButtons = [];
-    bathPtrDown = false;
+    hearthHand.tools = false; bathPtrDown = false;
     // Old callers naming the boiler still land in the single shared room.
     bathScrollT = 1e9; bathCamY = -1;
   }
@@ -21217,8 +21586,20 @@
   function hearthClearAsh(kind) { if (kind === 'boiler') hearthRakeStart(); }
   function hearthRoomAction(action) {
     if (!bathMode || bathFading || gamePaused) return;
+    if (action === 'tools') {
+      var open = hearthHand.tools || bathTool.mode;
+      hearthHand.tools = !open; bathNoticeT = 0;
+      bathToolReset(); hearthHand.mode = 'hand'; sfxPlay('ui-click'); return;
+    }
+    if (action === 'fill') { hearthHand.tools = false; bathTapToggle(); return; }
+    if (action === 'drop' || action === 'light') {
+      bathToolReset(); hearthHand.tools = false; hearthHand.mode = 'hand'; bathNoticeT = 0;
+      if (action === 'drop') hearthQuickFuel();
+      else hearthQuickStrike();
+      return;
+    }
     if (action === 'close-tray') { hearthHand.rack = hearthHand.silos = false;
-    } else if (bathToolTouchControls() && (action === 'tool-valve' || action === 'tool-grip' || action === 'tool-spray')) {
+    } else if (action === 'tool-valve' || action === 'tool-grip' || action === 'tool-spray') {
       var tool = action === 'tool-grip' ? 'claw' : 'hose';
       if (bathTool.mode !== tool) bathToolSelect(tool);
       bathToolAction(action);
@@ -21241,12 +21622,12 @@
       if (!guest) { bathSetNotice('The visitor limit is full. Let a visitor leave first.'); return; }
       if (bathGuestAccept(guest)) skySlimes.splice(skySlimes.indexOf(guest), 1);
       hearthSetView('bath');
-      bathSetNotice('A test guest has arrived. Fill and warm the tub, then tap the order.');
+      bathSetNotice('A guest has arrived. Fill and warm the tub.');
     } else if (action.indexOf('fuel:') === 0) { hearthSelectMaterial(action.slice(5)); }
-    else if (action === 'fuels') { hearthHand.rack = !hearthHand.rack; hearthHand.silos = false; }
+    else if (action === 'fuels') { bathToolReset(); hearthHand.rack = !hearthHand.rack; hearthHand.silos = false; }
     else if (action === 'fuel-prev' || action === 'fuel-next') { hearthHand.rackPage = Math.max(0, Math.min(Math.ceil(HEARTH_MATERIAL_ORDER.length / 6) - 1, hearthHand.rackPage + (action === 'fuel-prev' ? -1 : 1))); }
-    else if (action === 'hand') { bathToolReset(); hearthHand.mode = 'hand'; hearthHand.rack = false; bathSetNotice('Pick up a piece to move it. Return cold, unused material outside the chamber.'); }
-    else if (action === 'liquids') { hearthHand.silos = !hearthHand.silos; hearthHand.rack = false; }
+    else if (action === 'hand') { hearthHand.tools = false; bathToolReset(); hearthHand.mode = 'hand'; hearthHand.rack = false; bathSetNotice('Pick up a piece to move it. Return cold, unused material outside the chamber.'); }
+    else if (action === 'liquids') { bathNoticeT = 0; bathToolReset(); hearthHand.silos = !hearthHand.silos; hearthHand.rack = false; }
     else if (action.indexOf('liquid:') === 0) { bathSiloSelectLiquid(Number(action.slice(7))); hearthHand.silos = false; bathToolSelect('hose'); if (!bathTool.mode) bathToolSelect('hose'); }
     else if (action.length === 6 && action.indexOf('silo-') === 0) { bathSiloSelect(Number(action.slice(5))); }
     else if (action === 'silo-store') { var moved = bathSiloDepositRig(); bathSetNotice(moved ? Math.floor(moved / 100) + ' L stored in the silos.' : 'No space for the carried liquids.'); saveNow('bath-store'); }
@@ -21254,9 +21635,12 @@
     else if (action === 'exit') { hearthCancelDrag(); bathExit(); }
     else if (action === 'bath' || action === 'boiler') hearthSetView(action);
     else if (action === 'coal') { hearthSelectMaterial('coal');
-    } else if (action === 'pump') { hearthPump('boiler'); hearthToolPulse = 1; }
+    } else if (action === 'pump') {
+      hearthPump('boiler'); hearthToolPulse = 1;
+      sfxPlay('ui-click', { gain: 0.55, rate: 0.7 });
+    }
     else if (action === 'strike') hearthStrike();
-    else if (action === 'ash') hearthClearAsh('boiler');
+    else if (action === 'ash') { bathNoticeT = 0; hearthClearAsh('boiler'); }
     else if (action === 'water') { hearthHand.silos = !hearthHand.silos; hearthHand.rack = false; }
     else if (hearthView === 'bath') bathToolAction(action);
   }
@@ -21265,7 +21649,8 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return false;
     var k = e.key.toLowerCase();
     if (k === 'escape') {
-      if (hearthDrag || hearthPress || hearthHand.pointer !== null || hearthHand.rack || hearthHand.silos || hearthHand.mode !== 'hand') { hearthCancelDrag(); hearthHand.rack = hearthHand.silos = false; hearthHand.mode = 'hand'; bathToolReset(); keys['Escape'] = false; return true; }
+      if (hearthHand.tools || bathTool.mode || hearthDrag || hearthPress || hearthHand.pointer !== null || hearthHand.rack || hearthHand.silos || hearthHand.mode !== 'hand') { hearthCancelDrag(); hearthHand.tools = hearthHand.rack = hearthHand.silos = false; hearthHand.mode = 'hand'; bathToolReset(); keys['Escape'] = false; return true; }
+      if (bathTap.left) { bathTapStop(); return true; }
       return false;
     }
     if (k === '`' || k === '~') {
@@ -21275,14 +21660,15 @@
       }
       return true;
     }
-    if (e.repeat || bathFading) return true;
-    if (k === 'c') hearthRoomAction('coal');
+    if (e.repeat || bathFading || hearthPress || hearthDrag || hearthHand.pointer !== null || bathTool.pointer !== null) return true;
+    if (hearthHand.rack || hearthHand.silos) return true;
+    if (k === 'c') hearthRoomAction(e.shiftKey ? 'coal' : 'drop');
     else if (k === 'b') hearthRoomAction('pump');
-    else if (k === 'f') hearthRoomAction('strike');
+    else if (k === 'f') hearthRoomAction(e.shiftKey ? 'strike' : 'light');
     else if (k === 'a') hearthRoomAction('ash');
     else if (k === 'e' || k === 'enter') {
       for (var i = 0; i < bathGuests.length; i++) if (bathGuests[i].st === 'wait') { bathServe(bathGuests[i].s.id); break; }
-    } else if (k === 'w') hearthRoomAction('water');
+    } else if (k === 'w') hearthRoomAction(e.shiftKey ? 'water' : 'fill');
     else if (k === '1') bathToolSelect('claw');
     else if (k === '2') bathToolSelect('hose');
     else if (k === ' ') bathToolAction(bathTool.mode === 'claw' ? 'tool-grip' : 'tool-valve');
@@ -21311,20 +21697,32 @@
     canvas.style.cursor = bathBoilerHover ? hearthHand.mode === 'hand' ? 'grab' : 'crosshair' : '';
     return r;
   }
+  function bathRoomCursor(p) {
+    if (hearthDrag || bathTool.pointer !== null || (hearthPress && hearthPress.dragging)) return 'grabbing';
+    for (var i = 0; i < hearthButtons.length; i++) if (hearthContains(hearthButtons[i], p.x, p.y)) return 'pointer';
+    if (hearthHand.rack || hearthHand.silos) return '';
+    if (bathBoilerHover) return hearthHand.mode === 'hand' ? 'grab' : 'crosshair';
+    if (bathTool.mode) return 'crosshair';
+    if (bathGuestAt(cam.x + p.x/worldScale, cam.y + p.y/worldScale)) return 'grab';
+    return '';
+  }
   function hearthPointerDown(e) {
     if (!bathMode || bathFading || gamePaused) return false;
     if (hearthDrag || hearthPress || hearthHand.pointer !== null || bathTool.pointer !== null) return true;
     bathToolRememberInput(e);
-    if (e.button > 0) { hearthHand.mode = 'hand'; hearthHand.rack = hearthHand.silos = false; return true; }
+    if (e.button > 0) { bathToolReset(); hearthHand.tools = false; hearthHand.mode = 'hand'; hearthHand.rack = hearthHand.silos = false; return true; }
     var p = hearthCSSPoint(e), L = hearthRoomLayout(), kind = 'boiler';
     hearthHand.x = p.x; hearthHand.y = p.y; hearthHand.visible = true;
     for (var i = hearthButtons.length - 1; i >= 0; i--) {
       var button = hearthButtons[i];
       if (!hearthContains(button, p.x, p.y)) continue;
-      hearthPress = { action: button.action, pointer: e.pointerId, rect: button };
+      hearthPress = { action: button.action, pointer: e.pointerId, rect: button,
+        x: p.x, y: p.y, startX: p.x, startY: p.y, time: performance.now(),
+        vx: 0, vy: 0, touch: bathToolTouchControls() };
       hearthCapture(e); return true;
     }
     if (hearthHand.rack || hearthHand.silos) { hearthHand.rack = hearthHand.silos = false; return true; }
+    if (bathDirectGrab(e)) return true;
     var box = L.box;
     var chamberPoint = {x:(p.x-box.x)*HEARTH_WIDTH/box.w,y:HEARTH_TOP+(p.y-box.y)*HEARTH_HEIGHT/box.h};
     if (hearthHand.mode === 'striker' && hearthPlacementPointInside(chamberPoint)) {
@@ -21362,6 +21760,21 @@
       return true;
     }
     if (hearthPress && hearthPress.pointer === e.pointerId) {
+      var pr = hearthPress;
+      if (pr.action === 'drop' || pr.action === 'light') {
+        var elapsed = performance.now(), seconds = Math.max(0.008, (elapsed - pr.time) / 1000);
+        if (!pr.dragging && Math.hypot(p.x - pr.startX, p.y - pr.startY) > 9) {
+          pr.dragging = true; bathToolReset(); bathNoticeT = 0;
+          hearthHand.mode = pr.action === 'drop' ? 'fuel' : 'striker';
+        }
+        if (pr.dragging && pr.action === 'light') {
+          if (Math.hypot(p.x - pr.x, p.y - pr.y) < 8) return true;
+          hearthCastSparks(p, p.x - pr.x, p.y - pr.y);
+          hearthHand.stroke += Math.hypot(p.x - pr.x, p.y - pr.y);
+        }
+        pr.vx = (p.x - pr.x) / seconds; pr.vy = (p.y - pr.y) / seconds;
+        pr.x = p.x; pr.y = p.y; pr.time = elapsed;
+      }
       if (hearthPress.clickSlop) {
         hearthPress.moved = Math.max(hearthPress.moved,
           Math.hypot(p.x - hearthPress.startX, p.y - hearthPress.startY));
@@ -21389,6 +21802,7 @@
       else { d.b.x = d.ox; d.b.y = d.oy; d.b.vx = 0; d.b.vy = 0; d.b.held = false; }
       hearthDrag = null;
     }
+    if (hearthPress && hearthPress.dragging) hearthHand.mode = 'hand';
     hearthPress = null; hearthHand.pointer = null;
     hearthClearBoilerHover();
   }
@@ -21397,7 +21811,17 @@
     if (hearthHand.pointer === e.pointerId) { hearthHand.pointer = null; if (hearthHand.stroke < 10) bathSetNotice('Drag the steel across the flint to make sparks.'); return true; }
     if (hearthPress && hearthPress.pointer === e.pointerId) {
       var pr = hearthPress, p = hearthCSSPoint(e); hearthPress = null;
-      if (pr.action === 'place') { if (!gamePaused && !bathFading && hearthHand.mode === 'fuel') hearthPlaceSelected(p, pr.touch); return true; }
+      if (pr.dragging) {
+        if (!gamePaused && !bathFading && pr.action === 'drop' && !hearthContains(pr.rect, p.x, p.y)) {
+          var decay = Math.exp(-Math.max(0, performance.now() - pr.time - 40) * 0.018);
+          hearthPlaceSelected(p, pr.touch, {vx: pr.vx * decay, vy: pr.vy * decay});
+        }
+        hearthHand.mode = 'hand'; hearthClearBoilerHover(); return true;
+      }
+      if (pr.action === 'place') {
+        if (!gamePaused && !bathFading && hearthHand.mode === 'fuel') hearthPlaceSelected(p, pr.touch);
+        return true;
+      }
       var moved = pr.clickSlop ? Math.max(pr.moved, Math.hypot(p.x - pr.startX, p.y - pr.startY)) : 0;
       hearthClearBoilerHover();
       if ((!pr.clickSlop || moved <= pr.clickSlop) && hearthContains(pr.rect, p.x, p.y)) hearthRoomAction(pr.action);
@@ -21458,7 +21882,7 @@
     var L = hearthRoomLayout(), w = L.controls.x + L.controls.w;
     // The native pause button occupies x=8..52. These individual wall plates
     // stay clear of it without laying an opaque strip over the bathhouse.
-    hearthButton(c, { x: w - 74, y: 8, w: 74, h: 44 }, 'LEAVE', 'exit', false);
+    hearthButton(c, { x: devMode ? w - 76 : 62, y: 5, w: 76, h: 44 }, 'Leave', 'exit', true);
 
   }
   function hearthWrap(c, text, x, y, width, color, maxLines) {
@@ -21481,9 +21905,9 @@
     var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
     var shoulder = bathRimPoint(curve, curve.x0 + (curve.x1 - curve.x0) * 0.06, 24);
     var outerWorldW = curve.x0 + curve.x1 - 2 * shoulder.x;
-    var cw = Math.max(96, Math.min(144, w * 0.18));
-    var controls = { x: 8, y: 0, w: cw * 2 + gap, h: h };
-    var bodyWidth = Math.max(88, w - controls.w - 48);
+    var panelWidth = Math.max(192, Math.min(317, Math.round(w * 0.276)));
+    var controls = { x: compact ? 10 : 22, y: 0, w: panelWidth, h: h };
+    var bodyWidth = Math.max(88, w - controls.w - controls.x - 48);
     var scene = { x: 0, y: 0, w: w, h: Math.max(44, h - 26) };
     var floor = (curve.y0 + curve.D + 24 - cam.y) * worldScale;
     var station = { x: 0, y: floor, w: w, h: Math.max(0, h - floor) };
@@ -21496,65 +21920,25 @@
       w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
       bowl: { x: outerX, y: outerY, w: outerW, h: outerH } };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
-    var rowGap=Math.min(50,Math.max(33,Math.floor((h-151)/4)));
-    var rowHeight=rowGap-6;
-    var cy = Math.max(58, Math.min(h - (h<500?55:92) - rowGap*4, landingY + 18));
-    var left = controls.x, right = left + cw + gap, half = (cw - gap) / 2;
-    var bin = { x: left, y: cy, w: cw, h: rowHeight };
-    var pump = { x: left, y: cy + rowGap, w: cw, h: rowHeight };
-    var action = { x: right, y: cy, w: cw, h: rowHeight };
-    var ash = { x: right, y: cy + rowGap, w: cw, h: rowHeight };
-    var tools = [
-      { x: left, y: cy + rowGap*2, w: half, h: rowHeight },
-      { x: left + half + gap, y: cy + rowGap*2, w: half, h: rowHeight },
-      { x: left, y: cy + rowGap*3, w: half, h: rowHeight },
-      { x: left + half + gap, y: cy + rowGap*3, w: half, h: rowHeight }
-    ];
-    var water = { x: right, y: cy + rowGap*2, w: cw, h: rowHeight };
-    var meter = { x: right, y: cy + rowGap*3, w: cw, h: rowHeight };
+    var footer = h < 500 ? 54 : 82;
+    gap = compact ? 4 : 7;
+    var rh = Math.max(44, Math.min(68, Math.floor((h - landingY - footer - 3 * gap - 42) / 4)));
+    var total = 4 * rh + 3 * gap, space = h - footer - total - landingY;
+    controls.h = total;
+    controls.y = Math.round(Math.max(54, Math.min(h - footer - total - 7, landingY + Math.max(13, space * 0.42))));
+    var main = Math.floor((panelWidth - gap) / 2);
+    function slot(row, col) {
+      return { x: controls.x + (col === 1 ? main + gap : 0), y: controls.y + row * (rh + gap),
+        w: col == null ? panelWidth : main, h: rh };
+    }
+    var bin = slot(1), action = slot(2), fill = slot(0), pump = slot(3, 0);
+    var tools = [slot(0, 0), slot(0, 1), slot(1, 0), slot(1, 1), slot(3, 1)];
+    var water = slot(2, 0), ash = slot(2, 1);
     if (bathMode && typeof hearthCasingProfile === 'function') hearthChamberSetLayout(box, true);
     return { w: w, h: h, top: 0, footer: h, station: station, scene: scene, box: box, controls: controls,
-      bin: bin, pump: pump, action: action, ash: ash, tools: tools, water: water, meter: meter,
+      bin: bin, pump: pump, action: action, ash: ash, tools: tools, water: water, fill: fill,
       bodyWidth: bodyWidth, outerWorldW: outerWorldW, shoulderDepth: shoulder.y - curve.y0,
       compact: compact, touch: !!isMobile, mobile: false, wide: true, side: false, landscape: false };
-  }
-  function hearthStationReadout(bed) {
-    var weight = 0, fuel = 0, air = 0, burning = 0, ash = bed.ash ? bed.ash.length : 0;
-    for (var i = 0; i < bed.chunks.length; i++) {
-      var b = bed.chunks[i]; if (b.held) continue;
-      if (b.ash) { ash++; continue; }
-      if (hearthMaterial(b.material).role !== 'fuel' || !(b.fuel > 0)) continue;
-      var share = b.fuelShare || 1;
-      weight += share; fuel += b.fuel * share;
-      if (b.lit) { burning += share; air += b.oxygen * share; }
-    }
-    if (!weight) return ash ? 'TURN GRATE TO CLEAR ASH' : 'DROP FUEL TO BEGIN';
-    if (bed.ashLoad > 0.3) return 'TURN GRATE TO CLEAR ASH';
-    if (!burning) return 'DRAG STRIKER OVER FUEL';
-    if (air / burning < 0.4) return 'WORK BELLOWS FOR AIR';
-    if (fuel / weight < 0.16) return 'EMBERS, ADD FUEL';
-    return bed.thermalKW > 0.05 ? 'FIRE HEATING COPPER' : 'FIRE CATCHING';
-  }
-  function hearthDrawFuelControl(c, r, pump) {
-    var bed = hearthBeds.boiler;
-    hearthPlate(c, r, true);
-    var ix = r.x + Math.min(26, r.w * 0.25), iy = r.y + r.h / 2;
-    if (pump) {
-      c.fillStyle = BLD.woodDark; c.fillRect(ix - 15, iy + 5, 30, 3);
-      c.fillStyle = BLD.woodMid; c.fillRect(ix - 16, iy - 9 + bed.air * 4, 32, 3);
-      c.fillStyle = BLD.woodBase; c.beginPath(); c.moveTo(ix - 13, iy - 6 + bed.air * 4);
-      c.lineTo(ix + 12, iy - 6 + bed.air * 4); c.lineTo(ix + 16, iy); c.lineTo(ix + 12, iy + 5); c.closePath(); c.fill();
-      if (r.w >= 110) hearthText(c, 'BELLOWS', r.x + r.w - 7, iy, 11, BLD.cream, 'right');
-      else hearthText(c, 'AIR', r.x + r.w - 5, iy, 11, BLD.cream, 'right');
-      hearthButtons.push(Object.assign({ action: 'pump' }, r)); return;
-    }
-    hearthDrawCoal(c, hearthHandPreview(), ix, iy - 2, 0.48, hearthToolTime);
-    var def = hearthMaterial(hearthHand.material), unlimited = hearthDevSupplies();
-    var count = unlimited ? (r.w >= 124 ? 'UNLIMITED' : 'FREE') : hearthMaterialCount(hearthHand.material);
-    var label = r.w >= 124 ? (unlimited ? 'MATERIALS' : def.label.toUpperCase()) : 'FUEL';
-    hearthText(c, label, r.x + r.w - 7, iy - 8, 11, BLD.cream, 'right');
-    hearthText(c, count + '  >', r.x + r.w - 7, iy + 9, 11, BLD.goldPale, 'right');
-    hearthButtons.push(Object.assign({ action: 'fuels' }, r));
   }
   function hearthDrawHeldFuel(c, L) {
     if (!hearthDrag) return;
@@ -21563,24 +21947,181 @@
     c.strokeStyle = BLD.goldPale; c.lineWidth = 1;
     hearthCasingPath(c, hearthCasingProfile(L.box, !L.landscape), false); c.stroke();
   }
+  // Decide the next useful action once for both the lit control and the rail.
+  function bathGuide() {
+    var bed = hearthBeds.boiler, t = bathThermalTemperature(), mode = bathTool.mode;
+    var fuel = 0, lit = 0, current = hearthHand.material, stock = hearthMaterialCount(current);
+    for (var i = 0; i < bed.chunks.length; i++) {
+      var b = bed.chunks[i];
+      if (b.held || b.ash || !(b.fuel > 0) || hearthMaterial(b.material).role !== 'fuel') continue;
+      fuel++; if (b.lit) lit++;
+    }
+    function next(action, text) { return { action: action, text: text, lit: lit, fuel: fuel }; }
+    if (hearthHand.rack) return next('', 'Pick a fuel or a mineral tint.');
+    if (hearthHand.silos) return next('', bathNoticeT ? bathNotice : 'Choose a liquid for the hose. Guests need fresh water.');
+    if (bathNoticeT > 0) return next('', bathNotice);
+    if (mode === 'hand') return next('', 'Release to throw. A guest only soaks while floating free.');
+    if (mode === 'claw') return next('', bathTool.held ? 'Move over the water and tap to release.' : 'Tap a guest to grab them. Tap Claw again to put it away.');
+    if (mode === 'hose') {
+      var name = liquidCatalog[bathSilos.selected].name;
+      if (!hearthDevSupplies() && !bathLiquidCount(bathSilos.selected)) return next('liquids', 'Out of ' + name.toLowerCase() + '. Choose another tank or scoop more outside.');
+      return next('', name + ' hose. Hold over the tub to pour. Tap Hose again to put it away.');
+    }
+    if (hearthHand.mode === 'fuel') return next('', 'Tap the firebox to place a piece. Choose Tongs in Tools to move it.');
+    if (hearthHand.mode === 'striker') return next('', 'Swipe just above the fuel to cast sparks.');
+    if (hearthHand.tools) return bed.ashLoad > 0.3 ? next('ash', 'Rake the ash to let air through the grate.') :
+      next('', 'Use the hose to pour by hand or the claw to lift a guest.');
+    if (bathTap.left) return next('', 'The tap stops on its own. Tap again to stop early.');
+    if (bathWater < BATH_MIN_WATER) {
+      if (bathTap.settle) return next('', 'Filling the copper tub.');
+      if (bathWaterCount() + bathWater < BATH_MIN_WATER) return next('', 'Need more water. Leave and scoop from the spring with F.');
+      return next('fill', bathWaterCount() + bathWater < BATH_FILL ?
+        'Fill the tub with the water in reserve.' : 'Fill the tub. The brass tap stops at 70 L.');
+    }
+    if (t > 48) return next('vent', typeof p3 !== 'undefined' && p3 && p3.vent ?
+      'Cooling to 38°C. Soaks resume at 48°C.' : 'Too hot for guests. Open the vent or mix in cold water.');
+    if (bathCanServe()) {
+      if (bathGuests.some(function (g) { return !g.paid; })) {
+        if (bathGuests.some(function (g) { return !g.paid && g.st !== 'soak'; }))
+          return next('', 'Guests jump in on their own. You can also pick them up and toss them.');
+        return next('', bathThermal.damper > 0 ? 'The damper is venting heat to keep the bath comfortable.' :
+          'Drag the water to make waves. Guests keep soaking while you mine.');
+      }
+      return next('bell', 'Bath ready. Guests hop in on their own.');
+    }
+    if (bed.ashLoad > 0.3 || (bed.chunks.length >= HEARTH_CAP && !fuel)) return next('ash', 'Open Tools and rake the ash to let air through the grate.');
+    if (!fuel) {
+      if (hearthMaterial(current).role !== 'fuel' || !stock) {
+        var available = HEARTH_MATERIAL_ORDER.some(function (id) { return hearthMaterial(id).role === 'fuel' && hearthMaterialCount(id); });
+        return available ? next('fuels', 'Choose a fuel from the rack to heat the bath.') : next('', 'Out of fuel. Mine coal and bring it back in your rig.');
+      }
+      return next('drop', 'Add one piece of ' + hearthMaterial(current).label.toLowerCase() + ' or drag it into the firebox.');
+    }
+    if (!lit) {
+      if (!hearthHasTool('flint')) return next('', 'Mine stone for flint. The steel striker is here.');
+      return hearthHand.sparks.length ? next('', 'Watch the sparks land.') : next('light', 'Light the fire or drag the striker across the fuel.');
+    }
+    if (bathGuests.some(function (g) { return !g.paid && g.st === 'soak'; }))
+      return next('pump', 'Soaking starts at 30°C. The bellows speed up heating.');
+    var waiting = bathGuests.find(function (g) { return !g.paid && g.st === 'wait'; });
+    if (waiting) return next(bed.air < 0.3 ? 'pump' : '', 'Drag ' + p3Name(waiting.s.id) + ' into the water or wait for a jump at 30°C.');
+    if (t < 30 && bed.air < 0.3) return next('pump', 'Pump the bellows for more heat. Guests jump in at 30°C.');
+    return next('', 'The fire is heating the copper. Guests jump in at 30°C.');
+  }
+
+  function bathControl(c, r, action, title, detail, active, icon) {
+    var h = hearthHand, down = hearthPress && hearthPress.action === action;
+    var hover = h.visible && !bathToolTouchControls() && hearthContains(r, h.x, h.y);
+    var fill = c.createLinearGradient(0, r.y, 0, r.y + r.h);
+    fill.addColorStop(0, active ? '#ffdfa0' : hover ? '#4b6262' : icon ? '#39494b' : '#303e41');
+    fill.addColorStop(1, active ? '#dca44d' : hover ? '#26393c' : '#192529');
+    var pressed = down ? 2 : 0;
+    c.save(); c.translate(0, pressed);
+    function plate(x, y, w, height, color) {
+      c.fillStyle = color; hearthChamfer(c, x, y, w, height, 4); c.fill();
+    }
+    plate(r.x - 1, r.y - 1, r.w + 2, r.h + 3, '#100f12');
+    plate(r.x, r.y, r.w, r.h - 1, active ? '#fff1be' : hover ? '#b6c4b2' : '#617071');
+    plate(r.x + 1, r.y + 1, r.w - 2, r.h - 3, fill);
+    var wide = r.w >= 150, x = r.x + (wide ? 51 : 35), y = r.y + r.h * 0.5;
+    var ink = active ? '#302215' : '#f5edd4';
+    if (icon) {
+      var ix = r.x + (wide ? 26 : 18);
+      c.save(); c.translate(ix, y); c.scale(wide ? 1 : 0.77, wide ? 1 : 0.77);
+      if (icon === 'water') {
+        c.beginPath(); c.moveTo(0, -16); c.bezierCurveTo(-3, -8, -12, -3, -11, 5);
+        c.bezierCurveTo(-10, 18, 10, 18, 11, 5); c.quadraticCurveTo(12, 0, 0, -16);
+        c.fillStyle = '#6ec5d3'; c.fill(); c.strokeStyle = '#17353b'; c.lineWidth = 2.4; c.stroke();
+        c.strokeStyle = '#d6ffff'; c.lineWidth = 2; c.beginPath(); c.arc(0, 4, 6.5, 1.9, 3.5); c.stroke();
+      } else if (icon === 'coal') {
+        var piece = hearthHandPreview();
+        hearthDrawCoal(c, piece, 0, 0, Math.min(0.66, 16 / piece.r), hearthToolTime);
+      } else if (icon === 'air') {
+        var air = Math.max(0, hearthBeds.boiler.air);
+        c.rotate(-0.18);
+        c.fillStyle = '#4a261e'; c.fillRect(-15, -7 + 6*air, 29, 15 - 6*air);
+        c.strokeStyle = '#150f12'; c.lineWidth = 3;
+        for (var k = 0; k < 2; k++) {
+          var lift = k ? 7 : -11 + 7 * air;
+          c.fillStyle = '#b66a37'; c.fillRect(-18, lift, 33, 5);
+          c.strokeRect(-18, lift, 33, 5);
+          c.fillStyle = '#ffc880'; c.fillRect(-16, lift+1, 29, 1);
+        }
+        c.fillStyle = '#9cb9bb'; c.fillRect(14, 0, 6, 5);
+        c.fillStyle = '#d9794c'; c.fillRect(-13, 2, 21, 2);
+      } else hearthDrawStriker(c, -2, 0, 0.74, hearthToolPulse);
+      c.restore();
+      var key = { fill:'W', drop:'C', light:'F', pump:'B' }[action];
+      var keyW = key && r.w >= 230 ? 42 : 0;
+      if (keyW) {
+        var keyX = r.x + r.w - 28;
+        c.strokeStyle = active ? '#af7d3e' : '#72847e'; c.lineWidth = 1;
+        c.strokeRect(keyX-11.5, y-11.5, 23, 23);
+        hearthText(c, key, keyX, y, 13, active ? '#503416' : '#c1d3ce', 'center');
+      }
+      var size = r.w >= 245 ? 17 : 14;
+      c.font = 'bold ' + size + 'px ' + UI_FONT;
+      c.fillStyle = ink; c.textBaseline = 'middle'; c.textAlign = 'left';
+      c.fillText(title, x, y - 8, r.x + r.w - x - keyW - 5);
+      c.fillStyle = active ? '#614321' : '#b2cbc5';
+      c.font = (wide ? 12 : 10) + 'px ' + UI_FONT; c.fillText(detail, x, y + 10, r.x + r.w - x - keyW - 4);
+    } else {
+      var size = r.w > 98 ? 13 : 11;
+      c.font = 'bold ' + size + 'px ' + UI_FONT;
+      c.fillStyle = ink; c.textBaseline = 'middle'; c.textAlign = 'center';
+      c.fillText(title, r.x + r.w/2, y, r.w - 7);
+    }
+    if (action === 'pump' && hearthBeds.boiler.air > 0.03) {
+      c.fillStyle = active ? '#594022' : '#efaf52';
+      c.fillRect(r.x + 6, r.y + r.h - 7, (r.w - 12) * hearthBeds.boiler.air, 3);
+    }
+    c.restore();
+    hearthButtons.push(Object.assign({ action: action }, r));
+  }
+
   function hearthDrawStation(c) {
     var L = hearthRoomLayout(), r = L.station, box = L.box, bed = hearthBeds.boiler;
     c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.fillStyle = BLD.woodDeep; c.fillRect(r.x, r.y, r.w, r.h);
     hearthDrawCasing(c, box, bed, bathBoilerHover, !L.landscape);
-    hearthDrawFuelControl(c, L.bin, false);
-    hearthDrawFuelControl(c, L.pump, true);
-    hearthPlate(c, L.action, hearthHand.mode === 'striker');
-    hearthDrawStriker(c, L.action.x + (L.action.w < 110 ? L.action.w / 2 : 26), L.action.y + 23, 0.7, hearthToolPulse);
-    if (L.action.w >= 110) hearthText(c, 'STRIKER', L.action.x + L.action.w - 8, L.action.y + 23, 11, BLD.cream, 'right');
-    hearthButtons.push(Object.assign({ action: 'strike' }, L.action));
-    hearthDrawGrateControl(c, L.ash);
-    if (L.wide || L.side) {
-      hearthText(c, hearthStationReadout(bed), L.controls.x + L.controls.w / 2, L.h - 10, 10, BLD.cream, 'center');
+    var rack = L.controls, guide = bathGuide(), a = guide.action;
+    var padding = L.compact ? 5 : 11;
+    bathInteriorTimber(c, rack.x - padding, rack.y - padding, rack.w + padding * 2, rack.h + padding * 2);
+    c.fillStyle = '#201916'; c.fillRect(rack.x - padding + 3, rack.y - padding + 3, rack.w + 2 * padding - 6, rack.h + 2 * padding - 6);
+    if (!L.compact) for (var post = 0; post < 2; post++) {
+      for (var stud = 0; stud < 3; stud++)
+        hearthIronBolt(c, rack.x + post * (rack.w + 12) - 6, rack.y + 4 + stud * (rack.h - 8) / 2, 2.2);
+    }
+    var name = hearthMaterial(hearthHand.material).label.toLowerCase(), dev = hearthDevSupplies();
+    var remaining = dev ? 'Unlimited' : Math.floor(bathWaterCount()/100) + ' L in reserve';
+    var stock = dev ? 'Unlimited' : hearthMaterialCount(hearthHand.material) + ' in stock';
+    var adding = bathWater >= BATH_FILL - 100;
+    var hose = bathTool.mode === 'hose', claw = bathTool.mode === 'claw';
+    if (hearthHand.tools || hose || claw) {
+      bathControl(c, L.tools[0], 'hose', hose ? 'Stow hose' : 'Hose', hose);
+      bathControl(c, L.tools[1], 'tool-spray', bathTool.shower ? 'Use jet' : 'Shower', hose && bathTool.shower);
+      bathControl(c, L.tools[2], 'claw', claw ? 'Stow claw' : 'Claw', claw);
+      if (claw) bathControl(c, L.tools[3], 'tool-grip', bathTool.held ? 'Drop guest' : 'Grab guest', !!bathTool.held);
+      else bathControl(c, L.tools[3], 'hand', 'Tongs', false);
+      bathControl(c, L.water, 'liquids', 'Tanks', a === 'liquids');
+      bathControl(c, L.ash, 'ash', hearthHand.rake ? 'Raking' : 'Rake ash', a === 'ash');
+      bathControl(c, L.pump, 'pump', 'Bellows', a === 'pump');
+      bathControl(c, L.tools[4], 'tools', 'Back', true);
     } else {
-      // Keep the sloping ironwork continuous behind the compact readings.
-      var readY = L.h >= 500 ? L.h - 12 : r.y + 8;
-      hearthText(c, hearthStationReadout(bed), r.x + r.w / 2, readY, 11, BLD.cream, 'center');
+      bathControl(c, L.fill, 'fill', bathTap.left ? 'Stop tap' : bathTap.settle ? 'Filling…' : adding ? 'Add water' : 'Fill tub', remaining, a === 'fill' || !!bathTap.left, 'water');
+      bathControl(c, L.bin, 'drop', 'Add ' + name, stock, a === 'drop' || hearthHand.mode === 'fuel', 'coal');
+      if (guide.lit && guide.fuel === guide.lit && hearthHand.mode !== 'striker') {
+        bathControl(c, L.action, 'pump', 'Pump bellows', bed.air > 0.3 ? 'Air flowing' : 'Fire lit', a === 'pump', 'air');
+      } else {
+        bathControl(c, L.action, 'light', 'Light fire', 'Flint & steel', a === 'light' || hearthHand.mode === 'striker', 'flint');
+      }
+      bathControl(c, L.pump, 'fuels', 'Fuel rack', a === 'fuels');
+      bathControl(c, L.tools[4], 'tools', 'Tools', a === 'ash');
+    }
+    if (bathMainRoomVisible()) {
+      var pt = bathTapPoint(), radius = Math.max(22, 23 * worldScale);
+      hearthButtons.push({action: 'fill', x: (pt.x - cam.x) * worldScale - radius,
+        y: (pt.y - 20 - cam.y) * worldScale - radius, w: radius * 2, h: radius * 2});
     }
     hearthDrawHeldFuel(c, L);
     c.restore();
@@ -23153,19 +23694,19 @@
     }
     siphon.equipped=false; bathEnter();
   }
+  function p3InviteCandidate() {
+    if (bathGuests.length >= bathGuestCap) return null;
+    return siphon.passenger || skySlimes.find(function (s) { return s.age > 1.2 && s.visit !== 'depart'; });
+  }
   function p3Invite() {
-    if (bathGuests.length>=bathGuestCap) return;
-    if(siphon.passenger) {
-      var guest=skySlimeHydrate(siphon.passenger);
-      if(guest && bathGuestAccept(guest)){ siphon.passenger=null; return; }
-    }
-    for (var i=0;i<skySlimes.length;i++) {
-      var s=skySlimes[i];
-      if (s.age>1.2 && s.visit!=='depart' && bathGuestAccept(s)) {
-        skySlimes.splice(i,1); sfxPlay('ui-confirm'); saveNow('guest-bell');return;
-      }
-    }
-    bathSetNotice('No visitors outside yet. Watch for a falling star.');
+    var candidate = p3InviteCandidate();
+    if (!candidate) return;
+    var carried = candidate === siphon.passenger;
+    var guest = carried ? skySlimeHydrate(candidate) : candidate;
+    if (!guest || !bathGuestAccept(guest)) return;
+    if (carried) siphon.passenger = null;
+    else skySlimes.splice(skySlimes.indexOf(guest), 1);
+    bathNoticeT = 0; sfxPlay('ui-confirm'); saveNow('guest-bell');
   }
   var p3Gate=false,p3GateCarry=0,p3Clock=null;
   function p3Capacity(){return 3600+1500*hollowsFound();}
@@ -70719,8 +71260,12 @@
       '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
       '<div id="hc-cue"></div>'+
       '</div>'+
-      '<div id="hc-warm"><div id="hc-steam"><div><small>THE BANYA</small><strong id="hc-heat"></strong></div><div id="hc-teach"></div>'+
-      '<div id="hc-guestlist"></div>'+p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+p3Btn('bell','Ring bell','','','Call in a visitor from outside')+'</div></div>'+
+      '<div id="hc-warm"><div id="hc-steam">'+
+      '<div class="hc-reading"><div><strong id="hc-litres"></strong><small>40 L min</small></div><i><u id="hc-level"></u></i></div>'+
+      '<div class="hc-reading"><div><strong id="hc-heat"></strong><small>30–48°C</small></div><i class="hc-band"><u id="hc-needle"></u></i></div>'+
+      '<div id="hc-teach" aria-live="polite"></div><div id="hc-guestlist"></div>'+
+      p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+
+      p3Btn('bell','Ring bell','','','Invite a visitor from outside')+'</div></div>'+
       '</div><div id="hc-earned" role="status"></div><section id="hc-desk" hidden></section>';
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
@@ -70830,28 +71375,30 @@
     return '';
   }
   function p3BathHud() {
-    var t=bathThermalTemperature(), litres=Math.floor(bathWater/100), info='';
-    var bed=hearthBeds.boiler;
-    var burning=bed.chunks.some(function(b){return b.lit&&!b.ash;});
-    var ready=bathCanServe(), fuel=bed.chunks.some(function(b){return !b.ash;});
-    if (bathWater<BATH_MIN_WATER) info=bathWaterCount()<4000-bathWater?'Bring water from a spring. Scoop it with F, then come back.':
-      bathTool.mode==='hose'?'Hold over the copper bowl to pour. Aim for 60–75 L.':'Press 2 for the hose. Pour at least 40 L into the copper bowl.';
-    else if(p3.vent)info='Vent open. It closes automatically at 38°C.';
-    else if(t>48)info='Too hot. Open the vent with Cool bath or add cold water.';
-    else if(ready)info='Bath ready. Guests hop in themselves. Try the claw with 1.';
-    else if(!fuel)info=bathCoalCount()?'Press C and click inside the firebox below the tub to drop coal.':'Drill a coal seam and return with the coal in your cargo bay.';
-    else if(!burning)info='Press F. Drag the striker across the coal to throw sparks.';
-    else info='Tap B to pump the bellows. Guests soak at 30–48°C.';
-    if(bathTool.mode==='claw')info=bathTool.held?'Move the claw over the bath. Click to release.':'Point at a guest and click to grab. Click again to let go.';
-    if(!bathGuests.length&&skySlimes.length&&skySlimes[0].age>1.2)info='Ring the bell to invite a visitor from outside.';
-    p3El.vent.hidden=t<40&&!p3.vent;
-    p3Text(p3El.vent.querySelector('span'),p3.vent?'Close vent':'Cool bath');
-    p3Lit(p3El.vent,!!p3.vent);
-    p3Text(p3El.heat,litres+' L  ·  '+t.toFixed(1)+'°C');p3Lit(p3El.heat,ready);
-    if(isMobile)info=info.replace('Press 2 for the hose.', 'Tap Hose.').replace('Press C and click inside the firebox below the tub to drop coal.','Pick coal, then tap the firebox below the tub.').replace('Press F.','Tap Striker.').replace('Tap B to pump the bellows.', 'Pump the bellows.').replace('Try the claw with 1.', 'Try the claw.').replace('Scoop it with F','Scoop it').replace('click','tap').replace('Click','Tap');
-    p3Text(p3El.teach,info);
-    p3El.bell.hidden=bathGuests.length>=bathGuestCap||(!skySlimes.length&&!siphon.passenger);
-    p3Text(p3El.guestlist,bathGuests.map(function(g){return p3Name(g.s.id)+'  '+(g.paid?'✓':Math.floor(100*g.soak/BATH_VISIT.seconds)+'%');}).join('   ')||'Waiting for guests');
+    var a = p3El, temp = bathThermalTemperature(), ready = bathCanServe();
+    var guest = p3InviteCandidate(), guide = bathGuide();
+    var enough = bathWater >= BATH_MIN_WATER;
+    a.vent.hidden = (temp < 40 && !p3.vent) || !bathWater;
+    p3Text(a.vent.querySelector('span'), p3.vent ? 'Close vent' : 'Cool bath');
+    p3Lit(a.vent, !!p3.vent || temp > 48);
+    p3Text(a.litres, Math.floor(bathWater / 100) + ' L');
+    p3Text(a.heat, bathWater ? temp.toFixed(1) + '°C' : 'Cold');
+    p3Lit(a.litres, enough); p3Lit(a.heat, ready);
+    a.heat.classList.toggle('hot', temp > 48);
+    a.level.style.width = Math.min(100, bathWater / 100) + '%';
+    a.needle.style.left = Math.max(1, Math.min(99, (temp - 10) * 2)) + '%';
+    var cue = guide.text;
+    if (guide.action === 'bell' && guest) cue = 'Bath ready. Ring the bell to invite a guest.';
+    if (guide.action === 'bell' && !guest) cue = 'Bath ready. Guests will jump in on their own. You can keep mining.';
+    p3Text(a.teach, cue);
+    a.steam.classList.toggle('tray', hearthHand.rack || hearthHand.silos);
+    a.bell.hidden = !guest;
+    if (guest) p3Text(a.bell.querySelector('span'), 'Invite ' + p3Name(guest.id));
+    p3Text(a.guestlist, bathGuests.map(function (g) {
+      var soaking = !g.paid && ready && g.st === 'soak' && bathTool.held !== g;
+      return p3Name(g.s.id) + '  ' + (g.paid ? 'paid' : soaking ?
+        Math.ceil(BATH_VISIT.seconds - g.soak) + 's left' : g.soak > 0 ? 'paused' : g.st === 'wait' || g.st === 'soak' ? 'waiting' : g.st === 'play' ? 'playing' : 'arriving');
+    }).join('\n') || '$' + BATH_VISIT.pay + ' + 1 shell per guest');
   }
   function p3Refresh(){
     if (!p3||!player||introPhase!=='done'){if(p3UI)p3UI.hidden=true;return;}
@@ -71002,7 +71549,7 @@
       '<h4>Drive & explore</h4><p>A / D to drive, S to dig, Space or W to fly. Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the red shop for supplies and exhausts.</p>'+
       '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
-      '<h4>Collect shells</h4><p>V opens the baths in town. Ring for a guest. Fill the tub with 2, drop coal with C, drag flint with F and pump the bellows with B. Keep 40 L or more at 30–48°C. Each soak earns a shell.</p>'+
+      '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. Each 18-second soak earns $75 and a shell, even while you mine.</p>'+
       '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div></article></div>';
     return page;
   }

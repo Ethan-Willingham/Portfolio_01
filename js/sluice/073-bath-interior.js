@@ -374,7 +374,7 @@
       c.fillStyle = m > 2 ? '#a94a30' : '#5b382b'; c.fillRect(-1, -17, 2, 4);
       c.restore();
     }
-    c.rotate(-2.1 + 4.2 * Math.min(1, (bathThermal ? bathThermal.copperC : 20) / 200));
+    c.rotate(-2.1 + 4.2 * Math.min(1, Math.max(0, ((bathThermal ? bathThermal.copperC : 20) - 20) / 68)));
     c.fillStyle = '#a33a28'; c.fillRect(-1.4, -14, 2.8, 19); hearthIronBolt(c, 0, 0, 3);
     c.restore();
   }
@@ -441,8 +441,8 @@
       bathInteriorLantern(c, lx, lintelY + 6 * detailScale, detailScale * 1.35);
     }
     bathInteriorNameboard(c, mid, signY, detailScale);
-    // Keep the old supply outlet exactly on its conserved emission point.
-    var tapX = (F.tubs[0][0] + 2) * TILE, tapY = (F.fr - 4) * TILE;
+    // The rubber seal ends at the actual origin of the jet.
+    var tap = bathTapPoint(), tapX = tap.x, tapY = tap.y;
     c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = BLD.outline; c.lineWidth = 12;
     c.beginPath(); c.moveTo(left + 16, beamY + 26); c.lineTo(left + 16, tapY - 28);
     c.lineTo(tapX - 20, tapY - 28); c.quadraticCurveTo(tapX, tapY - 28, tapX, tapY - 8);
@@ -455,12 +455,34 @@
       c.fillStyle = BLD.metalDark; c.fillRect(left + 8, cy, 16, 6);
       hearthIronBolt(c, left + 11, cy + 2, 1.4);
     }
-    c.fillStyle = BLD.metalDark; c.fillRect(tapX - 8, tapY - 5, 16, 6);
+    c.save(); c.translate(tapX, tapY);
+    c.fillStyle = BLD.outline; c.fillRect(-12, -20, 24, 21);
+    c.fillStyle = BLD.goldDark; c.fillRect(-9, -20, 18, 16);
+    c.fillStyle = BLD.goldBright; c.fillRect(-5, -20, 4, 16);
+    c.fillStyle = BLD.metalDark; c.fillRect(-11, -6, 22, 6);
+    c.fillStyle = BLD.metalLight; c.fillRect(-10, -6, 20, 2);
+    c.translate(0, -23);
+    c.scale(Math.max(1, 0.78 / worldScale), Math.max(1, 0.78 / worldScale));
+    c.rotate(bathTap.flow * 2.4);
+    c.beginPath(); c.arc(0, 0, 17, 0, Math.PI * 2); c.fillStyle = '#20272b'; c.fill();
+    for (var spoke = 0; spoke < 3; spoke++) {
+      c.rotate(2 * Math.PI / 3); c.fillStyle = '#9fc8c3'; c.fillRect(-2, 0, 4, 15);
+    }
+    c.lineWidth = 5; c.strokeStyle = BLD.outline; c.stroke();
+    c.lineWidth = 3; c.strokeStyle = bathTap.left ? '#92edd8' : BLD.goldPale; c.stroke();
+    hearthIronBolt(c, 0, 0, 5); c.restore();
     // The waiting landing remains level with the actual guest contacts.
     var landingLeft = (F.c0 - 1) * TILE, landingRight = curve.x0 - 8;
     bathInteriorTimber(c, landingLeft, floor, landingRight - landingLeft, 18);
     c.fillStyle = BLD.woodMid; c.fillRect(landingLeft, floor, landingRight - landingLeft, 2);
-    bathSupplyWall(c, curve, floor);
+    // Allow the instrument to clear the control rack even on a short screen.
+    var panel = hearthRoomLayout().controls;
+    var clearance = curve.x0 - cam.x - (panel.x + panel.w + 13) / worldScale;
+    if (clearance > 45) {
+      var gaugeScale = Math.min(1, clearance / 150);
+      c.save(); c.translate(curve.x0, floor); c.scale(gaugeScale, gaugeScale);
+      c.translate(-curve.x0, -floor); bathSupplyWall(c, curve, floor); c.restore();
+    }
     c.fillStyle = BLD.woodDeep; c.fillRect(curve.x0, curve.y0 - 16, curve.x1 - curve.x0, curve.D + 24);
     bathDrawDryLiner(c, curve);
     c.restore();

@@ -20,6 +20,7 @@
   function bathServiceReset() {
     bathWaterlineCache = null;
     if (typeof bathArrivalReset === 'function') bathArrivalReset();
+    bathTapReset();
     bathToolReset();
     bathThermalReset(); bathSiloReset();
     bathScalePop(); bathSteamPop();
@@ -203,7 +204,7 @@
     bathBeginHop(g, bathGuestQueueX(slot), F.fr * TILE - s.r, 0.7, 22, 'wait');
     if (!bathIntroSeen) {
       bathIntroSeen = true;
-      showMsg('A guest has arrived. The bathhouse has water, flint and a few lumps of coal.', false,
+      if (!bathMode) showMsg('A guest is waiting. Press V in town to visit the baths.', false,
         { key: 'bath-arrival', tag: 'BATHHOUSE' });
     }
     return true;
@@ -222,7 +223,7 @@
     var g = bathGuests.find(function (guest) { return guest.s.id === id && guest.st === 'wait'; });
     if (!g) return false;
     if (!bathCanServe()) {
-      bathSetNotice(bathWater < BATH_MIN_WATER ? 'Pour water into the tub with the hose.' : bathThermalTemperature() > 48 ? 'The water is too hot. Let it cool, or mix in cold water.' : 'Place fuel, cast sparks from the striker, and let the water warm.');
+      bathSetNotice(bathGuide().text);
       return false;
     }
     return bathStartGuest(g);
@@ -330,7 +331,7 @@
     }
     for (var i = bathGuests.length - 1; i >= 0; i--) {
       var g = bathGuests[i], s = g.s, oldX = s.x, oldY = s.y;
-      var oldContour = bathMode ? bathGuestContour(s) : null;
+      if (bathMode) g.oldContour = bathGuestContour(s, true);
       g.t += dt; s.age += dt;
       if (g.st === 'wait' && !g.paid) bathStartGuest(g);
       var physical = !!g.manual;
@@ -338,6 +339,11 @@
         bathToolGuestTick(g, dt);
       } else if (g.st === 'hop') {
         var h = g.hop;
+        if (h.next === 'plunge' && !h.t) {
+          // Two guests take off from separate points on the dry landing.
+          if (!g.slot) { h.tx -= 62; h.duration += 0.35; }
+          h.ty = BATH_FLOORS[0].fr * TILE - s.r;
+        }
         h.t = Math.min(h.duration, h.t + dt);
         var k = h.t / h.duration;
         s.x = h.x + (h.tx - h.x) * k;
@@ -348,8 +354,8 @@
           if (g.st === 'soak') { g.manual = true; physical = true; s.vx = 45; s.vy = 70; }
         }
       } else if (g.st === 'plunge') {
-        var curve = bathTubCurve(BATH_FLOORS[0], BATH_FLOORS[0].tubs[0]);
-        bathBeginHop(g, (g.slot ? 38 : 35.5) * TILE, curve.y0 - s.r - 12, 0.85, 74, 'soak');
+        bathGuestLaunch(g); physical = true;
+        bathToolGuestTick(g, dt);
       } else if (g.st === 'soak') {
         // Older scripted soaks migrate onto the same physical path.
         g.manual = true; physical = true; bathToolGuestTick(g, dt);
@@ -365,7 +371,12 @@
       if (!physical) s.settled = g.st === 'wait';
       skySlimeExpression(s, Math.min(dt, 1 / 60));
       if (g.st === 'soak') s.eye = 0.2 + Math.sin(g.t * 0.8) * 0.035;
-      if (bathMode) bathGuestColliders.push(bathGuestBoundary(s, oldContour, dt));
+    }
+    if (bathGuests.length === 2) bathGuestPair(bathGuests[0], bathGuests[1]);
+    if (bathMode) for (var i = 0; i < bathGuests.length; i++) {
+      var guest = bathGuests[i];
+      if (guest.st !== 'exit') bathGuestColliders.push(bathGuestBoundary(guest.s, guest.oldContour, dt));
+      guest.oldContour = null;
     }
     bathToolCollider();
   }
@@ -373,16 +384,20 @@
   function bathGuestHitRadius(g) {
     return Math.max(g.s.r + 10, 22 / Math.max(0.1, worldScale));
   }
-  function bathGuestPointer(x, y) {
+  function bathGuestAt(x, y, waiting) {
     // Invisible touch padding keeps small visitors easy to select. Pick the
     // nearest body when two waiting guests share that padding.
     var nearest = null, distance = Infinity;
     for (var i = 0; i < bathGuests.length; i++) {
       var g = bathGuests[i];
-      if (g.st !== 'wait') continue;
+      if (g.paid || (waiting && g.st !== 'wait')) continue;
       var d = Math.hypot(x - g.s.x, y - g.s.y);
       if (d <= bathGuestHitRadius(g) && d < distance) { nearest = g; distance = d; }
     }
+    return nearest;
+  }
+  function bathGuestPointer(x, y) {
+    var nearest = bathGuestAt(x, y, true);
     if (!nearest) return false;
     bathServe(nearest.s.id); return true;
   }
@@ -397,10 +412,21 @@
     ctx.restore();
     for (var i = 0; i < bathGuests.length; i++) {
       var g = bathGuests[i];
-      skySlimeDrawBody(g.s);
-      if (g.st === 'soak') {
-        ctx.fillStyle = BLD.woodDeep; ctx.fillRect(g.s.x - 22, g.s.y - g.s.r - 16, 44, 5);
-        ctx.fillStyle = BLD.goldPale; ctx.fillRect(g.s.x - 21, g.s.y - g.s.r - 15, 42 * g.soak / BATH_VISIT.seconds, 3);
+      bathGuestDraw(g.s);
+      if (!g.paid && (g.st === 'soak' || bathTool.held === g || g.st === 'wait')) {
+        var size = 1 / worldScale, y = g.s.y - g.s.r - 14 * size;
+        var name = p3Name(g.s.id), soaking = g.st === 'soak', ready = bathCanServe();
+        ctx.save(); ctx.translate(g.s.x, y); ctx.scale(size, size);
+        ctx.font = 'bold 11px ' + UI_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        var w = Math.max(44, Math.ceil(ctx.measureText(name).width) + 12);
+        ctx.fillStyle = 'rgba(23,25,29,.88)'; ctx.fillRect(-w/2, -10, w, 18);
+        ctx.fillStyle = BLD.cream; ctx.fillText(name, 0, -1);
+        if (soaking || g.soak > 0) {
+          ctx.fillStyle = BLD.outline; ctx.fillRect(-w/2, 6, w, 4);
+          ctx.fillStyle = ready && soaking ? '#8fe3cd' : BLD.goldPale;
+          ctx.fillRect(-w/2, 6, w * g.soak / BATH_VISIT.seconds, 3);
+        }
+        ctx.restore();
       }
     }
     for (var f = 0; f < bathFloats.length; f++) {
@@ -421,26 +447,11 @@
     hearthText(c, (perfFps || 0) + ' FPS', r.x + r.w / 2, r.y + 30, size, BLD.goldPale, 'center');
   }
   function bathDrawServiceHUD() {
-    var L = hearthRoomLayout(), meter = L.meter;
+    var L = hearthRoomLayout();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     hearthDrawNav(ctx, 'bath');
     if (devMode) bathDrawPerformance(ctx, L);
-    bathToolDrawControls(ctx, L.tools);
     bathServiceButtons = [];
-    var type = bathSilos.selected, available = hearthDevSupplies() ? 'FREE' : Math.floor(bathLiquidCount(type) / 100) + ' L';
-    hearthButton(ctx, L.water, liquidCatalog[type].name.toUpperCase() + ' / ' + available, 'liquids', true);
-    hearthText(ctx, Math.floor(bathWater / 100) + ' L / ' + bathThermalTemperature().toFixed(1) + ' C',
-      meter.x + meter.w / 2, meter.y + 9, 12, BLD.cream, 'center');
-    hearthText(ctx, bathCanServe() ? 'BATH READY' : bathWater <= 0 ? 'EMPTY TUB' : bathWater < BATH_MIN_WATER ? 'NEEDS WATER' : bathThermalTemperature() > 48 ? 'TOO HOT' : 'WARMING WATER',
-      meter.x + meter.w / 2, meter.y + 25, 10, UIT_DIM, 'center');
-    hearthText(ctx, '$' + bathFmtMoney(money), meter.x + meter.w / 2, meter.y + 41, 10, BLD.goldPale, 'center');
-    // Transient notices sit on the open wall, only as wide as their text.
-    if (bathNoticeT > 0 && L.scene.h >= 160) {
-      var width = Math.min(L.scene.w - 24, 480), x = L.scene.x + (L.scene.w - width) / 2;
-      var y = L.landscape ? 112 : 62;
-      ctx.fillStyle = BLD.woodDeep; ctx.fillRect(x - 4, y, width + 8, 38);
-      hearthWrap(ctx, bathNotice, x + 4, y + 11, width - 8, BLD.goldPale, 2);
-    }
   }
   function bathServicePointer(x, y) {
     for (var i = 0; i < bathServiceButtons.length; i++) {
@@ -495,6 +506,7 @@
   }
   function bathServiceRestore(data) {
     if (typeof bathArrivalReset === 'function') bathArrivalReset();
+    bathTapReset();
     bathToolReset();
     bathThermalReset(); bathSiloReset();
     bathGuests.length = 0; bathGuestColliders.length = 0; bathFloats.length = 0; bathSkinFlakes.length = 0;

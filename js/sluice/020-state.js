@@ -654,6 +654,8 @@
             camX: cam.x, camY: cam.y,
             snowLight: scatDayWeight(computeSunElevation(timeOfDay)),
             workLamp: !bathMode && !gameOver && !gameWon && !deathSceneCapture ? rigLamp : null,
+            bathView: bathMode ? { mid: BATH_CX_COL * TILE + TILE, seconds: hearthToolTime,
+              warmth: Math.min(1, Math.max(0, (bathThermalTemperature() - 20) / 22)) } : null,
             creekY: bathMode ? 0 : SKY_ROWS*TILE, glintTime: surfaceWind.age || 0, windTravel: surfaceWind.distance || 0,
             airborneSnow: snowDrawEnabled() ? snow.grains : null,
             dpr: dpr, worldScale: worldScale,

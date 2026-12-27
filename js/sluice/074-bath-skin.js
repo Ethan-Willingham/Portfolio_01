@@ -77,7 +77,9 @@
       c.strokeStyle = SKY_SLIME_RAMP[1]; c.lineWidth = 0.6; c.stroke(); c.restore();
     }
   }
-  function bathGuestContour(s) {
+  function bathGuestContour(s, physical) {
+    // Drawing applies this same transform to the whole guest, including the eye.
+    var shape = physical && ENABLE_JELLO ? bathGuestShape(s) : null;
     var plates = s._bathSkin ? skySlimeCrustPlates(s) : null, pts = [], ca = Math.cos(s.angle), sa = Math.sin(s.angle);
     for (var n = 0; n < 32; n++) {
       var a = n / 32 * Math.PI * 2, dx = Math.cos(a), dy = Math.sin(a), soft = s.bathed ? 1 : 0;
@@ -91,12 +93,13 @@
       var radial = s.r * (1 + soft * (-0.06 + 0.045 * Math.sin(a * 3 + s.seed * 6.28) +
         0.025 * Math.cos(a * 5 - s.seed * 9) + (1 - (s._bathMorph || 0)) *
         (0.09 * Math.sin(s.age * 3.2 + a * 2) + Math.max(0, dy) * 0.07)));
-      pts.push({ x: s.x + dx * radial, y: s.y + dy * radial });
+      pts.push({ x: s.x + (shape ? dx * shape.xx + dy * shape.xy : dx) * radial,
+        y: s.y + (shape ? dx * shape.xy + dy * shape.yy : dy) * radial });
     }
     return pts;
   }
   function bathGuestBoundary(s, oldContour, dt) {
-    var contour = bathGuestContour(s), pts = [], hw = 0, hh = 0;
+    var contour = bathGuestContour(s, true), pts = [], hw = 0, hh = 0;
     for (var i = 0; i < contour.length; i++) {
       var p = contour[i], old = oldContour && oldContour[i];
       pts.push(p.x, p.y, old ? skySlimeClamp((p.x - old.x) / dt, -650, 650) : s.vx,

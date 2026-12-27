@@ -15,11 +15,12 @@ removed parcel carries away. Temperatures are degrees Celsius, with ambient
 water and room air at 20 C.
 
 `bed.thermalKW` comes from actual combustion. The reacting fire simulates a thin
-slice of the chamber; `BATH_FIRE_SLICE_GAIN = 160` scales that slice to the
-furnace's effective depth. This is an explicit gameplay calibration, not a claim
-that the art supplies a measured building volume. Heat first enters an 80 kJ/K
-copper exchanger. The copper exchanges heat with occupied bottom cells, loses
-heat to the room and radiates. Empty furnaces and cold coals cannot warm water.
+slice of the chamber. `BATH_FIRE_SLICE_GAIN = 220` scales that slice to the
+furnace's effective depth for gameplay. Heat first enters an 80 kJ/K copper
+exchanger. It transfers heat to occupied bottom cells at 20 kW/K, capped by
+thermal equilibrium, and loses heat to the room. While an unpaid guest is
+present, the damper progressively vents heat from 41 to 44 C. The manual
+vent cools faster and closes at 38 C. Vent losses enter the air energy budget.
 
 Outside the bath, mass snapshots run once per second while energy and evaporation
 continue at 20 Hz. Empty cold baths do not scan the outdoor liquid. Entry and

@@ -593,6 +593,21 @@
       glow.addColorStop(1, hearthArtColor(BLD.redDeep, 0));
       c.fillStyle = glow; c.fillRect(-HEARTH_WIDTH, ceiling, HEARTH_WIDTH * 3, HEARTH_FLOOR - ceiling);
     }
+    // Local radiance follows the reacting lumps, including low embers after
+    // the volatile flame has died away. Bellows brighten the bed through its
+    // real heat release, and a cold piece casts no light when merely selected.
+    if (physical) for (var ci = 0; ci < chunks.length; ci++) {
+      var coal = chunks[ci];
+      if (!coal.lit || coal.held || coal.ash) continue;
+      var power = Math.min(1, Math.max(0, ((coal.surfaceKelvin || 300) - 530) / 550));
+      if (power < 0.04) continue;
+      var span = (80 + 135 * power) * Math.sqrt(coal.fuelShare || 1);
+      var light = c.createRadialGradient(coal.x, coal.y, 1, coal.x, coal.y, span);
+      light.addColorStop(0, hearthArtColor('#ff9627', power * 0.75));
+      light.addColorStop(0.31, hearthArtColor('#f4520b', power * 0.34));
+      light.addColorStop(1, 'rgba(148,30,3,0)');
+      c.fillStyle = light; c.fillRect(coal.x - span, coal.y - span, span*2, span*2);
+    }
     // Rear air slots feed the third-direction exchange in the GPU slice.
     // They stay visible above a low bed and disappear behind a full pile.
     for (row = 0; row < 2; row++) for (col = 24; col < HEARTH_WIDTH - 10; col += 34) {

@@ -8601,11 +8601,12 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   let cab = lampOn * (1. - smoothstep(.72, 1.14, length((local + vec2f(7.6,-2.3)) / vec2f(9.,9.4))));
   var waterRGB = mix(rp.waterColor.rgb, rp.waterFoam.rgb, foam);
   var transparency=1.;
-  if(rp.reconstruction.y>0. && aWaterEdge>.001) {
+  if(rp.reconstruction.y!=0. && aWaterEdge>.001) {
     // Measure the moving column of water above the fragment. This also
     // works on a fresh spill, a cut bank or a freely falling jet. No
     // assumed waterline, and nothing shimmered onto dry terrain.
     let sunny=rp.waterFoam.a;
+    let inBath = rp.reconstruction.y < 0.;
     let outdoor=1.-smoothstep(48.,186.,wp.y-rp.reconstruction.y);
     let daylight=mix(.43,.29+.71*sunny,outdoor);
     var column=0.;
@@ -8656,6 +8657,26 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     transparency=.84+.14*deep+.15*cap;
     transparency *= 1. - max(.80 * glass, .78 * cab);
     waterRGB += (1. - waterRGB) * scatter * .32 * halo;
+    if (inBath) {
+      // Two fixed lanterns above the copper. Broken highlights track the
+      // local surface and thin falling edges, including the splash at entry.
+      let warmth = rp.reconstruction.w;
+      let x = wp.x + rp.reconstruction.y;
+      let edge = vec2i(max(1, i32(2. * rp.dpws)), 0);
+      let slope = clamp(creekMass(vec2i(fieldPx) - edge) - creekMass(vec2i(fieldPx) + edge), -1., 1.);
+      let flicker = sin(1.9*clock + .26*x + wp.y*.23) + .47*sin(x*.57 - clock*2.3);
+      let lampDist = abs(abs(x + 14.*slope + 5.*flicker) - 167.);
+      let lantern = 1. - smoothstep(3., 53., lampDist);
+      let sky = vec3f(.23, .75, .85) * (.67 + .33*sunny);
+      let pool = mix(vec3f(.045,.22,.41), vec3f(.035,.39,.44), warmth);
+      let scatterK = smoothstep(.2, 6.6, depth) * (1. - .82 * thread);
+      waterRGB = mix(sky, pool, scatterK);
+      waterRGB += (.06 + .04*flicker) * vec3f(.13,.64,.69) * (1.-scatterK);
+      let sheen = cap * (.43 + .40*smoothstep(-.9, .9, flicker));
+      waterRGB = mix(waterRGB, vec3f(.80, .98, 1.), min(1., sheen + 1.35*foam));
+      waterRGB = mix(waterRGB, vec3f(1., .84, .45), lantern * (.68*cap + .18*(1.-scatterK)));
+      transparency = .79 + .16*scatterK + .14*cap;
+    }
   }
   // Bath heat is the temperature-weighted sum divided by water mass.
   // Creek film uses the same channel and must never add a thermal tint.
@@ -11230,7 +11251,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     rh[20] = LIQUID_SURFACE_THRESH;
     rh[21] = LIQUID_SURFACE_SOFT;
     rh[22] = LIQUID_SURFACE_RSCALE;
-    rh[23] = view.creekY > 0 && LIQUID_DROPLETS >= 0.5 ? 1 : 0;
+    rh[23] = (view.creekY > 0 || view.bathView) && LIQUID_DROPLETS >= 0.5 ? 1 : 0;
     // Bath heat tint (lanes 24-27). Only the surface composite reads it.
     rh[24] = LIQUID_BATH_TINT_R;   rh[25] = LIQUID_BATH_TINT_G;
     rh[26] = LIQUID_BATH_TINT_B;   rh[27] = LIQUID_BATH_TINT_STR;
@@ -11239,6 +11260,11 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     rh[30] = instance.dropletStretch; rh[31] = instance.surfaceGapBridge;
     rh[32] = instance.surfaceFromPositions ? 1 : 0;
     rh[33]=view.creekY || 0; rh[34]=view.glintTime || 0; rh[35]=view.windTravel || 0;
+    // Bath and outdoor views are disjoint. A negative datum selects the
+    // lantern reflections, leaving the shared velocity film in the alpha lane.
+    if (view.bathView) {
+      rh[33] = -view.bathView.mid; rh[34] = view.bathView.seconds; rh[35] = view.bathView.warmth;
+    }
     rh.fill(0,36,48);
     if(instance.materialSlip && instance.materialSlip.grainColors)rh.set(instance.materialSlip.grainColors,36);
     var lamp = view.workLamp;

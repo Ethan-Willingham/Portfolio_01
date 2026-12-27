@@ -30,18 +30,14 @@
 #hc #hc-inlet{max-width:77%;flex-wrap:wrap}#hc #hc-scoop svg,#hc #hc-tank svg,#hc #hc-cold svg{color:var(--g)}
 #hc #hc-tip{font-size:12px;max-width:38%;white-space:pre;font-weight:500;border:1px solid #a1967166}#hc #hc-tip span{white-space:pre-wrap}
 #hc #hc-cue{position:absolute;bottom:calc(var(--rail) + 73px);left:50%;transform:translateX(-50%);white-space:pre-wrap;text-align:center;background:#152023d6;color:#eee7d3;padding:10px 18px;font-size:13px;border:1px solid #ab967957;max-width:84%;width:max-content;line-height:1.6;box-shadow:0 4px 15px #080d121c}
-#hc #hc-warm{position:absolute;bottom:0;left:0;right:0;padding:0 16px 16px}
-#hc #hc-steam{display:flex;align-items:center;gap:24px;margin:auto;max-width:1050px;min-height:70px;padding:10px 22px;background:#221d1aea;border-radius:6px;box-shadow:0 4px 15px #0005;border:1px solid #b9996d78;color:#fbe6c6}
-#hc #hc-heat{display:block;font-size:16px;color:var(--a);margin-top:3px;white-space:nowrap}#hc #hc-heat.lit{color:var(--g)}
-#hc #hc-teach{font-size:14px;line-height:1.5;flex:1}#hc #hc-guestlist{white-space:pre-wrap;font-size:13px;color:var(--g)}
 #hc #hc-earned{position:absolute;left:50%;top:10%;translate:-50% 0;display:none;padding:14px 22px;border-radius:5px;border:1px solid #e9b96e;background:#142726f5;box-shadow:var(--sh);color:#fff1c8}
 #hc #hc-earned.lit{display:flex;align-items:center;gap:16px;animation:hc-prize 4s ease both}
 #hc #hc-earned svg{width:38px;height:38px;color:var(--g)}#hc #hc-earned b{font-size:18px}
 @keyframes hc-prize{0%{opacity:0;transform:translateY(22px)}10%,80%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-12px)}}
-@container (max-width:1170px){#hc #hc-stamp{display:none}#hc .hc-instruments{border:0;padding:0}#hc nav button{gap:6px}#hc #hc-rail{padding:0 18px;gap:4px}#hc .hc-gauges{padding:0 8px}#hc #hc-teach{font-size:12px}}
-@container (max-width:940px){#hc nav kbd,#hc #hc-inlet kbd{display:none}#hc nav button{font-size:11px}#hc #hc-steam{min-height:45px;gap:12px;padding:7px 10px}#hc #hc-guestlist{display:none}#hc #hc-cue{font-size:11px;padding:5px 12px}#hc .hc-gauges div{font-size:10px;gap:4px}#hc .hc-instruments small{font-size:9px;letter-spacing:0}}
+@container (max-width:1170px){#hc #hc-stamp{display:none}#hc .hc-instruments{border:0;padding:0}#hc nav button{gap:6px}#hc #hc-rail{padding:0 18px;gap:4px}#hc .hc-gauges{padding:0 8px}}
+@container (max-width:940px){#hc nav kbd,#hc #hc-inlet kbd{display:none}#hc nav button{font-size:11px}#hc #hc-cue{font-size:11px;padding:5px 12px}#hc .hc-gauges div{font-size:10px;gap:4px}#hc .hc-instruments small{font-size:9px;letter-spacing:0}}
 @container (max-width:800px){#hc nav button{height:40px;gap:3px;padding:2px 7px;flex-direction:column;font-size:10px}#hc .hc-i{width:15px;height:15px}#hc #hc-inlet button{font-size:11px;padding:0 7px;gap:4px}#hc #hc-skirt{left:9px;right:9px;bottom:calc(var(--rail) + 8px)}#hc #hc-tip{font-size:10px;padding:0 7px}#hc .hc-gauges i{display:none}#hc .hc-gauges{width:34%}#hc :is(#hc-depth,#hc-cargo){width:33%}#hc .hc-left,#hc .hc-right{top:7px;height:35px}#hc #hc-cash{font-size:14px;padding:0 9px}#hc #hc-clock{font-size:10px}#hc #hc-hide,#hc #hc-weather{padding:0 8px}}
-@container (max-width:635px){#hc nav{gap:3px}#hc nav button{padding:3px 6px;font-size:9px}#hc #hc-cue{bottom:calc(var(--rail) + 47px);font-size:9px;padding:3px 7px}#hc #hc-tip{display:none}#hc #hc-rail{padding:0 12px}#hc .hc-gauges div{font-size:8px}#hc .hc-gauges b{font-size:10px;width:auto}#hc .hc-instruments b:not(.hc-gauges b){font-size:12px}#hc #hc-warm{padding:5px}#hc #hc-teach,#hc #hc-heat,#hc #hc-bell{font-size:10px}#hc #hc-steam{min-height:34px;padding:3px 8px}}
+@container (max-width:635px){#hc nav{gap:3px}#hc nav button{padding:3px 6px;font-size:9px}#hc #hc-cue{bottom:calc(var(--rail) + 47px);font-size:9px;padding:3px 7px}#hc #hc-tip{display:none}#hc #hc-rail{padding:0 12px}#hc .hc-gauges div{font-size:8px}#hc .hc-gauges b{font-size:10px;width:auto}#hc .hc-instruments b:not(.hc-gauges b){font-size:12px}}
 #hc.mobile #hc-tip{display:none}#hc.mobile #hc-skirt{left:64px;right:86px}#hc.mobile #hc-inlet{max-width:100%}
 
 #hc #hc-earned{top:72px;right:22px;left:auto;translate:0 0}
@@ -75,7 +71,7 @@
 #hc .hc-front div{display:flex;gap:10px;margin-top:22px}#hc .hc-front button{padding:20px 6px;flex:1;flex-direction:column;gap:16px}#hc .hc-front button svg{width:32px;height:32px}
 @container(max-width:790px){#hc .hc-list button{font-size:12px;gap:6px;padding:8px}#hc .hc-window header,#hc .hc-window footer{padding:7px 10px;gap:8px}#hc .hc-window header>svg{margin-right:-4px}#hc .hc-window h2,#hc .hc-window h3{font-size:21px}#hc .hc-window p{font-size:13px}#hc article{padding:15px 14px}#hc .hc-plate{height:98px}#hc .hc-list b{font-size:10px}#hc .hc-window footer button{font-size:11px;gap:6px}#hc .hc-window footer kbd{display:none}}
 @container(max-width:560px){#hc .hc-pages{display:block}#hc .hc-list button{display:block;padding:7px}#hc .hc-list b{display:block;margin-top:2px}#hc .hc-list .hc-i,#hc .hc-list small,#hc .hc-window footer>span,#hc #hc-stamp,#hc #hc-clock,#hc #hc-sun,#hc .hc-gauges{display:none}#hc #hc-weather:after{content:'Sky'}#hc #hc-depth,#hc #hc-cargo{width:48%}#hc .hc-window h2{font-size:16px}#hc .hc-window header span{font-size:13px}#hc #hc-desk{padding:8px}#hc .hc-window footer button{padding:0 7px}#hc .hc-window footer svg{display:none}}
-@media(max-height:480px){#hc #hc-cue{display:none}#hc #hc-desk{padding:7px}#hc .hc-window header,#hc .hc-window footer{padding:5px 12px}#hc .hc-window button{min-height:30px}#hc .hc-plate{display:none}#hc .hc-window article{padding:10px 16px}#hc .hc-window h3{font-size:20px}#hc .hc-window .hc-buy{padding:7px;font-size:13px}#hc .hc-window .hc-stat{margin:6px 0}#hc #hc-guestlist,#hc .hc-window .over{display:none}}
+@media(max-height:480px){#hc #hc-cue{display:none}#hc #hc-desk{padding:7px}#hc .hc-window header,#hc .hc-window footer{padding:5px 12px}#hc .hc-window button{min-height:30px}#hc .hc-plate{display:none}#hc .hc-window article{padding:10px 16px}#hc .hc-window h3{font-size:20px}#hc .hc-window .hc-buy{padding:7px;font-size:13px}#hc .hc-window .hc-stat{margin:6px 0}#hc .hc-window .over{display:none}}
 
 
 #hc #hc-vent{border:1px solid #8ebdbc;border-radius:4px;background:#193735;color:#bcfaf4;flex:none}
@@ -92,11 +88,11 @@
 #hc.mobile #hc-inlet button{padding:0 8px;font-size:11px;gap:4px}
 #hc.mobile kbd{display:none}
 @media (max-height:540px){
-  #hc #hc-warm{padding:0 10px 5px}
-  #hc #hc-steam{min-height:40px;gap:10px;padding:3px 10px}
-  #hc #hc-heat,#hc #hc-teach,#hc #hc-bell,#hc #hc-vent{font-size:11px}
-  #hc #hc-bell,#hc #hc-vent{height:34px;min-height:34px;padding:0 6px}
-  #hc #hc-guestlist{display:none}
+
+
+
+
+
   #hc.mobile #hc-inlet .hc-i{display:none}
   #hc.mobile #hc-inlet button{padding:0 6px}
   #hc.mobile #hc-cold .hc-i{display:inline}
@@ -197,3 +193,58 @@
 @media (prefers-reduced-motion:reduce) {
   #hc .hc-find {animation:none;transition:none}
 }
+
+/* Bath instruments. The two marks use the same 40 L and 30-48 C thresholds
+   as service. The centre of the rail holds one instruction at a time. */
+#hc #hc-warm {position:absolute;inset:auto 0 0}
+#hc #hc-steam {
+  display:flex;align-items:center;gap:clamp(12px,2cqw,32px);padding:0 2cqw;
+  height:74px;background:linear-gradient(#37464a,#233134 8%,#121d22);
+  border-top:2px solid #ae8456;box-shadow:0 -3px 9px #130f1490,inset 0 1px #c1cec449
+}
+#hc .hc-reading {width:clamp(122px,11.6cqw,185px);flex:none}
+#hc .hc-reading div {display:flex;align-items:baseline;justify-content:space-between}
+#hc .hc-reading small {font-size:11px;letter-spacing:0;text-transform:none;white-space:nowrap}
+#hc .hc-reading strong {font-size:clamp(15px,1.25cqw,21px);color:var(--a);white-space:nowrap}
+#hc .hc-reading strong.lit {color:var(--g)}
+#hc .hc-reading strong.hot {color:#ff8f6e}
+#hc .hc-reading i {display:block;position:relative;margin-top:6px;height:8px;background:#11191d;box-shadow:0 0 0 1px #92a8a65c}
+#hc .hc-reading u {display:block;height:100%;background:#76cada}
+#hc .hc-reading i::after {content:"";position:absolute;background:#ffffe9;top:-2px;bottom:-2px;width:2px;left:40%}
+#hc .hc-reading .hc-band {background:linear-gradient(90deg,#466e88 40%,#76cbb0 40% 76%,#a35741 76%)}
+#hc .hc-reading .hc-band:after {display:none}
+#hc .hc-reading #hc-needle {position:absolute;top:-3px;margin-left:-2px;width:4px;height:14px;background:#fff3cd;box-shadow:0 0 0 1px #0c181d}
+#hc #hc-teach {flex:1;line-height:1.42;font-size:clamp(12px,1.06cqw,16px);color:#f7edd3}
+#hc #hc-guestlist {white-space:pre;line-height:1.6;font-size:clamp(11px,.98cqw,15px);color:var(--g)}
+#hc #hc-steam button {min-width:44px;min-height:44px;height:46px;padding:0 12px;font-size:13px}
+#hc #hc-steam button span {white-space:nowrap}
+#hc.inside .hc-right {pointer-events:none}
+#hc.inside .hc-right button {pointer-events:none}
+@container (max-width:1000px) {
+  #hc #hc-guestlist {display:none}
+  #hc #hc-steam {gap:12px}
+  #hc #hc-steam button {font-size:11px;padding:0 8px}
+}
+@container (max-width:765px) {
+  #hc .hc-reading {width:83px}
+  #hc .hc-reading small {font-size:9px}
+  #hc .hc-reading strong {font-size:11px}
+  #hc .hc-reading:nth-child(2) {width:93px}
+  #hc #hc-steam {gap:8px;padding:0 8px}
+  #hc #hc-teach {font-size:10px;line-height:1.24}
+  #hc #hc-vent svg {display:none}
+}
+@container (max-width:570px) {
+  #hc .hc-reading, #hc .hc-reading:nth-child(2) {width:54px}
+  #hc .hc-reading div {display:block;text-align:center}
+  #hc .hc-reading i {height:5px;margin-top:2px}
+  #hc .hc-reading #hc-needle {height:10px}
+  #hc #hc-steam button {font-size:10px;padding:0 5px}
+}
+#hc.inside #hc-vent.lit {color:#112a2b}
+@media(max-height:499px) {
+  #hc #hc-steam {height:52px;gap:10px}
+  #hc #hc-teach {font-size:11px;line-height:1.28}
+  #hc #hc-steam button {height:44px}
+}
+#hc #hc-steam.tray button {visibility:hidden}

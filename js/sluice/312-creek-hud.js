@@ -50,8 +50,12 @@
       '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
       '<div id="hc-cue"></div>'+
       '</div>'+
-      '<div id="hc-warm"><div id="hc-steam"><div><small>THE BANYA</small><strong id="hc-heat"></strong></div><div id="hc-teach"></div>'+
-      '<div id="hc-guestlist"></div>'+p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+p3Btn('bell','Ring bell','','','Call in a visitor from outside')+'</div></div>'+
+      '<div id="hc-warm"><div id="hc-steam">'+
+      '<div class="hc-reading"><div><strong id="hc-litres"></strong><small>40 L min</small></div><i><u id="hc-level"></u></i></div>'+
+      '<div class="hc-reading"><div><strong id="hc-heat"></strong><small>30–48°C</small></div><i class="hc-band"><u id="hc-needle"></u></i></div>'+
+      '<div id="hc-teach" aria-live="polite"></div><div id="hc-guestlist"></div>'+
+      p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+
+      p3Btn('bell','Ring bell','','','Invite a visitor from outside')+'</div></div>'+
       '</div><div id="hc-earned" role="status"></div><section id="hc-desk" hidden></section>';
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
@@ -161,28 +165,30 @@
     return '';
   }
   function p3BathHud() {
-    var t=bathThermalTemperature(), litres=Math.floor(bathWater/100), info='';
-    var bed=hearthBeds.boiler;
-    var burning=bed.chunks.some(function(b){return b.lit&&!b.ash;});
-    var ready=bathCanServe(), fuel=bed.chunks.some(function(b){return !b.ash;});
-    if (bathWater<BATH_MIN_WATER) info=bathWaterCount()<4000-bathWater?'Bring water from a spring. Scoop it with F, then come back.':
-      bathTool.mode==='hose'?'Hold over the copper bowl to pour. Aim for 60–75 L.':'Press 2 for the hose. Pour at least 40 L into the copper bowl.';
-    else if(p3.vent)info='Vent open. It closes automatically at 38°C.';
-    else if(t>48)info='Too hot. Open the vent with Cool bath or add cold water.';
-    else if(ready)info='Bath ready. Guests hop in themselves. Try the claw with 1.';
-    else if(!fuel)info=bathCoalCount()?'Press C and click inside the firebox below the tub to drop coal.':'Drill a coal seam and return with the coal in your cargo bay.';
-    else if(!burning)info='Press F. Drag the striker across the coal to throw sparks.';
-    else info='Tap B to pump the bellows. Guests soak at 30–48°C.';
-    if(bathTool.mode==='claw')info=bathTool.held?'Move the claw over the bath. Click to release.':'Point at a guest and click to grab. Click again to let go.';
-    if(!bathGuests.length&&skySlimes.length&&skySlimes[0].age>1.2)info='Ring the bell to invite a visitor from outside.';
-    p3El.vent.hidden=t<40&&!p3.vent;
-    p3Text(p3El.vent.querySelector('span'),p3.vent?'Close vent':'Cool bath');
-    p3Lit(p3El.vent,!!p3.vent);
-    p3Text(p3El.heat,litres+' L  ·  '+t.toFixed(1)+'°C');p3Lit(p3El.heat,ready);
-    if(isMobile)info=info.replace('Press 2 for the hose.', 'Tap Hose.').replace('Press C and click inside the firebox below the tub to drop coal.','Pick coal, then tap the firebox below the tub.').replace('Press F.','Tap Striker.').replace('Tap B to pump the bellows.', 'Pump the bellows.').replace('Try the claw with 1.', 'Try the claw.').replace('Scoop it with F','Scoop it').replace('click','tap').replace('Click','Tap');
-    p3Text(p3El.teach,info);
-    p3El.bell.hidden=bathGuests.length>=bathGuestCap||(!skySlimes.length&&!siphon.passenger);
-    p3Text(p3El.guestlist,bathGuests.map(function(g){return p3Name(g.s.id)+'  '+(g.paid?'✓':Math.floor(100*g.soak/BATH_VISIT.seconds)+'%');}).join('   ')||'Waiting for guests');
+    var a = p3El, temp = bathThermalTemperature(), ready = bathCanServe();
+    var guest = p3InviteCandidate(), guide = bathGuide();
+    var enough = bathWater >= BATH_MIN_WATER;
+    a.vent.hidden = (temp < 40 && !p3.vent) || !bathWater;
+    p3Text(a.vent.querySelector('span'), p3.vent ? 'Close vent' : 'Cool bath');
+    p3Lit(a.vent, !!p3.vent || temp > 48);
+    p3Text(a.litres, Math.floor(bathWater / 100) + ' L');
+    p3Text(a.heat, bathWater ? temp.toFixed(1) + '°C' : 'Cold');
+    p3Lit(a.litres, enough); p3Lit(a.heat, ready);
+    a.heat.classList.toggle('hot', temp > 48);
+    a.level.style.width = Math.min(100, bathWater / 100) + '%';
+    a.needle.style.left = Math.max(1, Math.min(99, (temp - 10) * 2)) + '%';
+    var cue = guide.text;
+    if (guide.action === 'bell' && guest) cue = 'Bath ready. Ring the bell to invite a guest.';
+    if (guide.action === 'bell' && !guest) cue = 'Bath ready. Guests will jump in on their own. You can keep mining.';
+    p3Text(a.teach, cue);
+    a.steam.classList.toggle('tray', hearthHand.rack || hearthHand.silos);
+    a.bell.hidden = !guest;
+    if (guest) p3Text(a.bell.querySelector('span'), 'Invite ' + p3Name(guest.id));
+    p3Text(a.guestlist, bathGuests.map(function (g) {
+      var soaking = !g.paid && ready && g.st === 'soak' && bathTool.held !== g;
+      return p3Name(g.s.id) + '  ' + (g.paid ? 'paid' : soaking ?
+        Math.ceil(BATH_VISIT.seconds - g.soak) + 's left' : g.soak > 0 ? 'paused' : g.st === 'wait' || g.st === 'soak' ? 'waiting' : g.st === 'play' ? 'playing' : 'arriving');
+    }).join('\n') || '$' + BATH_VISIT.pay + ' + 1 shell per guest');
   }
   function p3Refresh(){
     if (!p3||!player||introPhase!=='done'){if(p3UI)p3UI.hidden=true;return;}

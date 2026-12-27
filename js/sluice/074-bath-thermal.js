@@ -4,7 +4,7 @@
      one displayed litre is 100 particles. The fire solves a thin slice, so
      BATH_FIRE_SLICE_GAIN represents the rest of the furnace's depth. */
   var BATH_THERM_COLS = 12, BATH_THERM_ROWS = 6, BATH_THERM_N = 72;
-  var BATH_FIRE_SLICE_GAIN = 160, BATH_COPPER_CAPACITY = 80;
+  var BATH_FIRE_SLICE_GAIN = 220, BATH_COPPER_CAPACITY = 80;
   var BATH_THERM_CP = [4.18, 1.7, 3.9, 1.5, 0.8];
   var BATH_THERM_DENSITY = [1, 0.85, 1.05, 1.8, 2.7];
   var bathThermal = null, bathThermalUploadTarget = null, bathThermalUploadActive = false;
@@ -244,7 +244,7 @@
     }
     for (var b = 0; b < bottom.length; b++) {
       var cell = bottom[b][0], capacity = t.capacity[cell], waterC = 20 + t.energy[cell] / capacity;
-      var exchange = (t.copperC - waterC) * 6 * bottom[b][1] / weight * dt;
+      var exchange = (t.copperC - waterC) * 20 * bottom[b][1] / weight * dt;
       // Exact equilibrium bound prohibits an exchange from reversing the
       // temperature difference, including very small or nearly empty baths.
       var bound = (t.copperC - waterC) / (1 / capacity + 1 / BATH_COPPER_CAPACITY);
@@ -259,10 +259,15 @@
     }
     // A vent through the copper jacket pulls heat into the outdoor air.
     // Account for both surfaces and close the damper at bathing temperature.
-    if(p3 && p3.vent) {
+    // A thermostatic damper opens progressively during a visit. A large fire
+    // can still outrun it. The player can open the main vent for faster cooling.
+    var manual = typeof p3 !== 'undefined' && p3 && p3.vent;
+    var serving = typeof bathGuests !== 'undefined' && bathGuests.some(function (g) { return !g.paid; });
+    t.damper = serving ? Math.min(1, Math.max(0, (t.meanC - 41) / 3)) : 0;
+    if (manual || t.damper > 0) {
       if(t.meanC<=38) p3.vent=false;
       else {
-        var ventK=1-Math.exp(-.043*dt);
+        var ventK=1-Math.exp(-(manual ? 0.09 : 0.043*t.damper)*dt);
         var shellLoss=Math.max(0,t.copperC-20)*BATH_COPPER_CAPACITY*ventK;
         t.copperC-=shellLoss/BATH_COPPER_CAPACITY;
         t.airLossKJ+=shellLoss;

@@ -60,19 +60,19 @@
     }
     siphon.equipped=false; bathEnter();
   }
+  function p3InviteCandidate() {
+    if (bathGuests.length >= bathGuestCap) return null;
+    return siphon.passenger || skySlimes.find(function (s) { return s.age > 1.2 && s.visit !== 'depart'; });
+  }
   function p3Invite() {
-    if (bathGuests.length>=bathGuestCap) return;
-    if(siphon.passenger) {
-      var guest=skySlimeHydrate(siphon.passenger);
-      if(guest && bathGuestAccept(guest)){ siphon.passenger=null; return; }
-    }
-    for (var i=0;i<skySlimes.length;i++) {
-      var s=skySlimes[i];
-      if (s.age>1.2 && s.visit!=='depart' && bathGuestAccept(s)) {
-        skySlimes.splice(i,1); sfxPlay('ui-confirm'); saveNow('guest-bell');return;
-      }
-    }
-    bathSetNotice('No visitors outside yet. Watch for a falling star.');
+    var candidate = p3InviteCandidate();
+    if (!candidate) return;
+    var carried = candidate === siphon.passenger;
+    var guest = carried ? skySlimeHydrate(candidate) : candidate;
+    if (!guest || !bathGuestAccept(guest)) return;
+    if (carried) siphon.passenger = null;
+    else skySlimes.splice(skySlimes.indexOf(guest), 1);
+    bathNoticeT = 0; sfxPlay('ui-confirm'); saveNow('guest-bell');
   }
   var p3Gate=false,p3GateCarry=0,p3Clock=null;
   function p3Capacity(){return 3600+1500*hollowsFound();}

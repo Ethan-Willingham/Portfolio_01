@@ -51,9 +51,10 @@ probabilities, persistence and checks.
 
 **Bathhouse and fire room (v28.13):** sky slimes land, meander to the banya,
 wait, soak in warm water, pay, and become soft surface residents.
-New games start at noon with no soft residents or rocky visitors. The first
-rocky visitor falls after 90 seconds of play, 30 seconds before sunset, even
-during a mining trip. Later arrivals keep their surface-only schedule.
+Press V in town. W fills to 70 L, C drops fuel, F casts sparks and B
+pumps the bellows. Drag a guest to lift and throw it, or sweep through the
+water to stir. Fuel rack and Tools hold manual controls. The first rocky
+visitor falls after six seconds. Later arrivals keep their surface schedule.
 Dev mode starts with at least three soft residents on separate dry town spots,
 including when enabled during play or after loading an existing save.
 In v28.175, the left dev controls can clear every slime, add six soft residents
@@ -98,12 +99,10 @@ Since v28.97, select an existing fuel or mineral from the rack, then click to
 release the translucent cursor preview as a real piece. They collide, tumble, catch from neighboring fuel, glow,
 and burn down to ash. Bellows increase heat and fuel consumption.
 Landscape phones and desktop share the same integrated tub above the furnace,
-with the joined vessel on the right and all controls in two columns below
-the longer waiting landing on the left. The copper rim meets the waiting floor.
-Short viewports scale the joined vessel while
-keeping every control together with 44px touch targets. Tap a waiting visitor
-itself to admit it; the old guest cards and connecting lines are removed. The dry
-guest landing stays visible without switching views.
+with the joined vessel on the right and controls under the waiting landing.
+The copper rim meets the waiting floor. Short viewports scale the joined
+vessel while keeping 44px touch targets. Visitors enter a warm bath
+automatically and each nameplate tracks the guest's soak.
 The hose outlet stays outside the copper even when dragged against the liner,
 so a low aim still pours into the bowl.
 Its ceiling stays in the physical main room; liquid previously poured into
@@ -124,9 +123,8 @@ reconstruction make the burning bed more visible without increasing the grid.
 Since v28.80, the physical chamber is 896 by 256 world pixels. A broad, low
 firebox and compact controls give the basin more room. Cast ironwork, hinges
 and an ash drawer frame the opening. The copper tub rim follows the collision
-curve with outward thickness. Since v28.84, the top and bottom HUD bars are
-removed. Tools, water controls and readings sit beside the firebox on every
-active device; navigation mounts directly on the wall.
+curve with outward thickness. A bottom rail shows level, temperature and
+the next action. Navigation mounts directly on the wall.
 The tub's original catenary and water collision geometry are unchanged.
 Since v28.94, the entire furnace bowl uses golden-section proportions:
 opening width divided by depth is phi squared, and the level coal bed spans
@@ -141,8 +139,8 @@ The forge has been retired. A reusable steel striker is supplied beside the
 boiler for new and existing saves. Stone still sometimes drops durable flint
 (guaranteed within twelve stone breaks). Flint and steel light the boiler
 without being consumed. Drag the steel above the pile to cast sparks onto fuel.
-Start with three chunks for strong heat; more fuel
-extends tending capacity, and cold neighbors ignite from nearby coals. Rake
+Start with one piece for the first 70 L. More fuel increases heat output,
+and cold neighbors ignite from nearby coals. Rake
 spent ash to free space on the grate.
 
 The fuel locker automatically keeps up to 24 ordinary coal when entering the
@@ -156,8 +154,8 @@ fire output and shared water solver. Warm currents, boiling and mass-removing
 evaporation replace the old bath smoke. See [BATH_THERMAL.md](BATH_THERMAL.md) and
 [BATHHOUSE_STORAGE.md](BATHHOUSE_STORAGE.md). The
 ceiling tools follow the mouse; click to grab or drop a guest and hold click
-to pour. On touch screens, drag to aim and use the Grab/Drop or Pour/Stop
-button. HOSE switches to a flexible nozzle with Jet and Shower patterns,
+to pour. On touch screens, hold to pour, drag to aim and release to stop.
+HOSE switches to a flexible nozzle with Jet and Shower patterns,
 drawing the same stored water. Tap either active switch again to stow it.
 Guest-specific recipes and night-only opening hours are not implemented.
 See `BATHHOUSE_SERVICE.md` for controls, resource conservation, and verification.

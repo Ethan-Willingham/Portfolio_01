@@ -372,6 +372,7 @@
   }
   function bathSwap(toInside) {
     if (bathFading || (toInside && !ENABLE_BATH)) return;
+    bathTapReset();
     bathToolReset();
     surfaceSlimeGrabEnd(undefined, true);
     bathFading = true;
@@ -1049,7 +1050,10 @@
       canvas.addEventListener('pointerup', bathPointerUp);
       canvas.addEventListener('pointercancel', function (e) { if (bathTool.pointer === e.pointerId) bathToolCancel(); bathPtrDown = false; hearthCancelDrag(); hearthClearBoilerHover(); });
       canvas.addEventListener('pointerleave', hearthClearBoilerHover);
-      canvas.addEventListener('lostpointercapture', function (e) { if (bathTool.pointer === e.pointerId) bathToolCancel(); });
+      canvas.addEventListener('lostpointercapture', function (e) {
+        if (bathTool.pointer === e.pointerId) bathToolCancel();
+        if ((hearthPress && hearthPress.pointer === e.pointerId) || (hearthDrag && hearthDrag.pointer === e.pointerId) || hearthHand.pointer === e.pointerId) hearthCancelDrag();
+      });
       window.addEventListener('blur', bathToolCancel);
       document.addEventListener('visibilitychange', function () { if (document.hidden) bathToolCancel(); });
       canvas.addEventListener('wheel', bathWheelScroll, { passive: false });
