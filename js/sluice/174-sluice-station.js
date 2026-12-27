@@ -16,7 +16,7 @@
   }
   function isPointOnSluice(x, y) {
     var hx = sluiceAnchorX(), ground = DECK_ROW * TILE;
-    return x >= hx - 60 && x <= hx + 294 && y >= ground - 200 && y <= ground + 8;
+    return x >= hx - 60 && x <= hx + 305 && y >= ground - (x < hx + 64 ? 207 : 200) && y <= ground + 8;
   }
   function sluiceStationText(id, text) {
     var el = document.getElementById(id);

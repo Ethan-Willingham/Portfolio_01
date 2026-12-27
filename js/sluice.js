@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.7';
+  var GAME_VERSION = 'v29.3.8';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -15340,6 +15340,14 @@
       ctx.strokeStyle = BLD.redDeep; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(0, clothH);
       ctx.quadraticCurveTo(hemW / 2, clothH + 1.5, hemW, clothH); ctx.stroke();
+      // Pick up the woven double stripe from the towels on the balcony.
+      for (var stripe = 0; stripe < 2; stripe++) {
+        var sy = clothH - 3 - 3 * stripe;
+        ctx.strokeStyle = stripe ? '#efb563' : '#c9914f';
+        ctx.lineWidth = stripe ? 1.3 : 0.75;
+        ctx.beginPath(); ctx.moveTo(0.5, sy);
+        ctx.quadraticCurveTo(hemW / 2, sy + 1.5, hemW - 0.65, sy); ctx.stroke();
+      }
       // A shallow cord follows the bundle instead of reading as a metal bar.
       if (ct > 0.65) {
         ctx.globalAlpha = (ct - 0.65) / 0.35;
@@ -45274,6 +45282,165 @@
     info:function() { var t = surfaceTurtle; return {active:t.active, wait:surfaceTurtleWait,
       x:t.x, direction:t.dir, tucked:t.shy > 0, age:t.age}; }
   };
+  // Two drying racks on the bathhouse. A towel hangs from two fixed pegs
+  // or folds over the rail. Its six strips turn under gravity, local air
+  // pressure and their neighbours' bending forces. The hems can lag a gust.
+  var bathLaundry = (function () {
+    var steps = 6, lastAge = -1, lag = 0, tick = 1 / 90;
+    var flax = '#ffe5b7', madder = '#bf4c38', sea = '#4ba99f', indigo = '#3b627b';
+    function cloth(x, width, length, body, stripe, weight) {
+      return { x:x, width:width, length:length, body:body, stripe:stripe, weight:weight,
+        angle:new Float32Array(steps), omega:new Float32Array(steps),
+        dx:new Float32Array(steps + 1), dy:new Float32Array(steps + 1) };
+    }
+    var balcony = [
+      cloth(-83, 19, 27, flax, madder, 1.32),
+      cloth(-62, 14, 19, sea, flax, 0.96),
+      cloth(-31, 20, 31, '#f8efd8', indigo, 1.2),
+      cloth(-10, 12, 16, '#e49d56', '#953627', 0.9),
+      cloth(57, 18, 27, madder, flax, 1.28),
+      cloth(77, 12, 22, flax, sea, 1.02)
+    ];
+    var line = [
+      cloth(0.14, 17, 31, sea, '#ffe6a4', 1.05),
+      cloth(0.30, 20, 38, '#fff0cd', madder, 1.26),
+      cloth(0.49, 13, 22, '#e37f48', flax, 0.82),
+      cloth(0.68, 22, 35, '#9bd6ce', indigo, 1.08),
+      cloth(0.855, 17, 26, flax, madder, 0.93)
+    ];
+
+    function bend(towel, x, y, outside, count, wind) {
+      var a = towel.angle, v = towel.omega;
+      var px = x + towel.dx[3], py = y + towel.dy[3];
+      var fan = p4FanForce(px, py);
+      p4AirAt(px, py);
+      var exposure = outside ? 1 : 0.57;
+      var air = (0.65 * wind + 0.35 * p4AirX) * exposure;
+      var push = air + fan * p4Fan.dx * 1150;
+      var gravity = 139 * towel.weight + p4AirY * 0.35 + fan * p4Fan.dy * 960;
+      // A direct blast from below flips a hem to the lee side.
+      var lift = Math.max(0, -gravity);
+      push += lift * (air < 0 ? -0.77 : 0.77);
+      gravity = Math.max(34, gravity);
+      var gust = surfaceWind.flutter * 1.7 - x * 0.039;
+      for (var n = 0; n < count; n++) {
+        for (var j = 0; j < steps; j++) {
+          var u = (j + 1) / steps;
+          var ripple = Math.sin(gust - u * 4.2) * (Math.abs(air) * 0.31 + fan * 90);
+          var torque = (push * (0.22 + u) + ripple * u) * Math.cos(a[j]) - gravity * Math.sin(a[j]);
+          var prev = j ? a[j - 1] : 0;
+          var next = j === steps - 1 ? a[j] : a[j + 1];
+          var flex = (prev - a[j]) * 172 + (next - a[j]) * 70;
+          v[j] += tick * (torque * 0.68 / towel.weight + flex - 8.6 * v[j]);
+        }
+        for (var k = 0; k < steps; k++) {
+          a[k] = Math.max(-1.58, Math.min(1.58, a[k] + v[k] * tick));
+        }
+      }
+      for (var i = 0; i < steps; i++) {
+        towel.dx[i + 1] = towel.dx[i] + Math.sin(a[i]) * towel.length / steps;
+        towel.dy[i + 1] = towel.dy[i] + Math.cos(a[i]) * towel.length / steps;
+      }
+    }
+
+    // Trace the edges and folds on the same moving spine. Narrower folds
+    // on the back face keep the handwoven stripes attached through a turn.
+    function fabric(g, t, x, y, slope, pinned, night) {
+      g.save();
+      g.translate(x, y);
+      var width = t.width;
+      function point(i, side, start) {
+        var f = i / steps;
+        var curve = f * Math.sin(3 * f + t.angle[Math.max(0, i - 1)]) * 1.1;
+        var px = t.dx[i] + side * (width + curve);
+        var py = t.dy[i] + side * (slope * width * (1 - f) - f * 3 * Math.sin(t.angle[Math.max(0, i - 1)]));
+        // Leave the two top corners fixed and let the bottom edge belly.
+        py += f * f * (1 - 4 * side * side) * 1.15;
+        if (start) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      }
+      function band(from, to, col, outline) {
+        g.beginPath();
+        for (var i = 0; i <= steps; i++) point(i, from, !i);
+        if (to - from > 0.5) {
+          point(steps, -0.25); point(steps, 0); point(steps, 0.25);
+        }
+        for (var j = steps; j >= 0; j--) point(j, to);
+        g.closePath();
+        if (outline) {
+          g.lineWidth = 2.3; g.strokeStyle = '#30212c'; g.stroke();
+        }
+        g.fillStyle = col; g.fill();
+      }
+      function weft(i, color, size) {
+        g.beginPath(); point(i, -0.5, true); point(i, -0.25); point(i, 0); point(i, 0.25); point(i, 0.5);
+        g.strokeStyle = color; g.lineWidth = size; g.stroke();
+      }
+      band(-0.5, 0.5, t.body, true);
+      weft(steps - 1, t.stripe, t.length > 24 ? 2.1 : 1.4);
+      weft(steps, t.stripe, 1);
+      weft(0, '#fff5cd', 1.4);
+      band(-0.47, -0.34, '#78332540');
+      band(-0.29, -0.20, '#fff7df63');
+      band(0.06, 0.15, '#57243d25');
+      band(0.29, 0.4, '#fff5d748');
+      if (night) {
+        g.globalAlpha = 0.39 * night;
+        band(-0.5, 0.5, '#21355c');
+        g.globalAlpha = 1;
+      }
+      if (pinned) {
+        for (var s = -1; s <= 1; s += 2) {
+          var peg = s * (width / 2 - 2);
+          g.fillStyle = '#32202a'; g.fillRect(peg - 1.4, slope * peg - 3, 2.8, 6);
+          g.fillStyle = '#d59b58'; g.fillRect(peg - 0.8, slope * peg - 2.4, 1.4, 4.5);
+        }
+      }
+      g.restore();
+    }
+
+    function draw(g, origin, ground, wind, night, end) {
+      var age = surfaceWind.age || 0;
+      if (age < lastAge || age - lastAge > 0.35) {
+        lag = 0;
+        for (var k = 0; k < balcony.length + line.length; k++) {
+          var t = k < balcony.length ? balcony[k] : line[k - balcony.length];
+          t.omega.fill(0);
+          t.angle.fill(Math.atan2(wind * (k < balcony.length ? 0.3 : 0.55), 139 * t.weight));
+        }
+      }
+      lag += Math.min(0.08, Math.max(0, age - lastAge));
+      lastAge = age;
+      var count = Math.floor(lag / tick);
+      lag -= count * tick;
+      g.save();
+      g.lineJoin = 'round';
+      for (var i = 0; i < balcony.length; i++) {
+        var towel = balcony[i];
+        bend(towel, origin + towel.x, ground - 122, false, count, wind);
+        fabric(g, towel, towel.x, -122, 0, false, night);
+      }
+      if (end > 0) {
+        var span = end - 96;
+        var sag = 12 - 4 * Math.min(1, Math.abs(wind) / 210);
+        function height(f) { return -152 + f * 15 + 4 * sag * f * (1 - f); }
+        g.beginPath();
+        g.moveTo(96, -152);
+        g.quadraticCurveTo(96 + span / 2, -144.5 + sag * 2, end, -137);
+        g.lineWidth = 2.4; g.strokeStyle = '#322534'; g.stroke();
+        g.lineWidth = 0.85; g.strokeStyle = '#dca362'; g.stroke();
+        var skip = span < 120;
+        for (var j = 0; j < line.length; j++) {
+          if (skip && j % 2) continue;
+          var sheet = line[j], f = sheet.x, x = 96 + f * span, y = height(f);
+          bend(sheet, origin + x, ground + y, true, count, wind);
+          fabric(g, sheet, x, y, (15 + 4 * sag * (1 - 2 * f)) / span, true, night);
+        }
+      }
+      g.restore();
+    }
+    return draw;
+  })();
   // Hollow Creek • a series of painted alpine flats behind the original town.
   // World-space details only. The water wheel is the mill's exterior flywheel,
   // driven by the wash state. No new static collisions or decorative particles
@@ -46110,10 +46277,100 @@
       dot(g, '#727277', 0, 0, 4);
       stroke(g, '#a8bbbc', 1.3, [-3, 0, 3, 0]);
     }
+    // Clockwise travel up the exposed side of the elevator and down
+    // the return. All twelve cups follow one belt with two semicircular ends.
+    var elevatorTravel = 0, millSpeed = 0.44, drawer = 0;
+    // Match the five grades in the sluice close-up.
+    var finds = ['#ffca34', '#f78943', '#a2ecff', '#4de8c3', '#ff91f9'];
+    var gravel = ['#9c5940', '#6d4c3a', '#b07e54', '#6a6262', '#cea778'];
+    function bucketLift(feeding, night) {
+      var r = 8, top = -145, bottom = -32, rise = bottom - top;
+      var wrap = Math.PI * r, loop = 2 * (rise + wrap);
+      stroke(ctx, '#211b22', 3.5, [-42, bottom, -42, top]);
+      stroke(ctx, '#211b22', 3.5, [-26, bottom, -26, top]);
+      stroke(ctx, '#966d4d', 1, [-42, bottom, -42, top]);
+      stroke(ctx, '#867264', 1, [-26, bottom, -26, top]);
+      for (var i = 0; i < 2; i++) {
+        var cy = i ? bottom : top;
+        dot(ctx, '#1d1d28', -34, cy, 9.5);
+        ring(ctx, '#9d6950', -34, cy, 7, 2);
+        var a = elevatorTravel / r, dx = Math.cos(a) * 6, dy = Math.sin(a) * 6;
+        stroke(ctx, '#9f805c', 2, [-34 - dx, cy - dy, -34 + dx, cy + dy]);
+        dot(ctx, '#ffce85', -34, cy, 1.75);
+      }
+      // Connect the lower drum to the countershaft across the foot of the tower.
+      stroke(ctx, '#181921', 2, [-35, -40, 4, -51]);
+      stroke(ctx, '#181921', 2, [-32, -24, 7, -33]);
+      var dirt = paydirtStored() || feeding;
+      for (var j = 0; j < 12; j++) {
+        var k = (elevatorTravel + loop * j / 12) % loop;
+        var x, y, turn;
+        if (k < rise) { x = -42; y = bottom - k; turn = 0; }
+        else if (k < rise + wrap) {
+          turn = (k - rise) / r;
+          x = -34 - r * Math.cos(turn); y = top - r * Math.sin(turn);
+        } else if (k < 2 * rise + wrap) {
+          turn = Math.PI; x = -26; y = top + k - rise - wrap;
+        } else {
+          turn = Math.PI + (k - 2 * rise - wrap) / r;
+          x = -34 - r * Math.cos(turn); y = bottom - r * Math.sin(turn);
+        }
+        ctx.save(); ctx.translate(x, y); ctx.rotate(turn);
+        if (dirt && k < rise + 5) {
+          dot(ctx, '#241d20', -5, -3, 4.4);
+          dot(ctx, gravel[j % 5], -5, -4, 3);
+          dot(ctx, '#d89a59', -4, -6, 1.1);
+        }
+        polygon(ctx, '#211a20', [-11, -4, 2, -4, 2, 5, -8, 5]);
+        polygon(ctx, '#8d4a33', [-9, -3, 1, -3, 1, 4, -7, 4]);
+        ctx.fillStyle = '#e09c5e'; ctx.fillRect(-10, -3, 11, 1.7);
+        dot(ctx, '#2f2523', 0, 0, 1.9);
+        dot(ctx, '#cec39c', 0, 0, 0.85);
+        ctx.restore();
+      }
+      if (dirt) {
+        for (var n = 0; n < 7; n++) {
+          dot(ctx, '#271f24', -49 + n * 3.7, -23, 3.2);
+          dot(ctx, gravel[n % 5], -49 + n * 3.7, -23, 2.2);
+        }
+      }
+      halo(-33, -145, 17, night * 0.35);
+    }
+
+    function flumeLoad(bed) {
+      // Project the actual wash over the shorter outdoor trough. Resolved
+      // grains leave with the bed simulation rather than a separate timer.
+      var charge = bed.queue.length ? 1 - bed.issued / bed.queue.length : 0;
+      if (charge > 0) {
+        for (var j = 0; j < 11; j++) {
+          var x = 30 + j * 2.8, y = -198 - (1 - Math.abs(j - 5) / 6) * charge * 9;
+          ctx.fillStyle = gravel[j % 5]; ctx.fillRect(x, y, 3, -197 - y);
+          dot(ctx, '#392630', x + 1, y, 2.3);
+          dot(ctx, gravel[(j + 1) % 5], x + 1, y, 1.55);
+        }
+      }
+      for (var i = 0; i < bed.rocks.length; i++) {
+        var g = bed.rocks[i];
+        if (g.x < 95 || g.x > 975 || (g.item < 0 && g.r < 4.6)) continue;
+        var px = 52 + (g.x - 95) * 179 / 880;
+        var py = -159 + (px - 42) * 0.545 + 11 - Math.min(10, Math.max(0, (washFloor(g.x) - g.y) * .25));
+        var heavy = g.item >= 0 && g.crust <= 0;
+        var radius = heavy ? (g.item >= 3 ? 2.6 : 1.95) : g.r * .22;
+        if (heavy) dot(ctx, '#211e24', px, py, radius + 0.7);
+        var tint = heavy ? finds[g.item] : gravel[g.tint];
+        dot(ctx, tint, px, py, radius);
+        if (heavy) dot(ctx, '#fff0ad', px - 0.5, py - 0.7, 0.7);
+      }
+    }
+
     function mill(x, sy, t, speed, night) {
       if (!wheel) wheel = sheet(96, 96, 3, paintWheel);
       ctx.save();
       ctx.translate(x, sy);
+      var batch = paydirt && paydirt.pending;
+      var washing = batch && batch.status === 'washing' && washBed;
+      var ready = batch && batch.status === 'ready';
+      bucketLift(washing && washBed.issued < washBed.queue.length, night);
       // The feed pipe turns around the steel tower.
       stroke(ctx, '#2a2425', 8, [-12, -158, -12, -119, 6, -110, 43, -110]);
       stroke(ctx, '#8a4d30', 5.5, [-12, -158, -12, -119, 6, -110, 43, -110]);
@@ -46141,33 +46398,46 @@
       dot(ctx, '#c7894b', -10, -79, 6.4);
       dot(ctx, '#443030', -10, -79, 5.4);
       dot(ctx, '#ead3a5', -10, -79, 4.8);
-      var gaugeAngle = 4.0 + 0.17 * Math.sin(8 * t) + (speed ? 1.1 : 0);
+      var flow = washing ? washBed.flow : p3Gate ? 0.88 : 0.15;
+      var gaugeAngle = Math.PI * (0.82 + 1.34 * flow) + 0.065 * Math.sin(8 * t);
       stroke(ctx, '#923127', 1.25, [-10, -79, -10 + Math.cos(gaugeAngle) * 4, -79 + Math.sin(gaugeAngle) * 4]);
-      // Bearings and an adjustable spigot.
-      stroke(ctx, '#181a20', 10, [42, -111, 59, -104, 59, -96]);
-      stroke(ctx, '#87604d', 7, [42, -111, 59, -104, 59, -96]);
-      stroke(ctx, '#cfa063', 2, [42, -112, 61, -105, 61, -97]);
-      ctx.fillStyle = '#341f1a';
-      ctx.fillRect(52, -99, 14, 6);
-      ctx.fillStyle = '#cf7842';
-      ctx.fillRect(53, -98, 12, 3);
-      ctx.fillStyle = '#f4bc6f';
-      ctx.fillRect(54, -98, 10, 1);
+      // Feed the forward paddles off-centre, on the descending side.
+      stroke(ctx, '#181a20', 10, [42, -110, 67, -110, 78, -102, 78, -96]);
+      stroke(ctx, '#a75b34', 7, [42, -110, 67, -110, 78, -102, 78, -96]);
+      stroke(ctx, '#e7a960', 1.8, [41, -112, 67, -112, 80, -103, 80, -97]);
+      ctx.fillStyle = '#341f1a'; ctx.fillRect(46, -116, 6, 12); ctx.fillRect(71, -99, 14, 6);
+      ctx.fillStyle = '#c57548'; ctx.fillRect(47, -115, 4, 10); ctx.fillRect(72, -98, 12, 3);
+      ctx.fillStyle = '#f4bc6f'; ctx.fillRect(72, -98, 10, 1);
       // The sluice tail empties into a gated tank. The outlet is directly
-      // above the starting shaft. Its windows show the six actual discoveries.
+      // above the starting shaft. The six discovery lamps hang under the flume.
       stroke(ctx,'#17181c',10,[244,-35,244,-62,267,-62,267,-47]);
       stroke(ctx,'#b16a39',7,[244,-35,244,-62,267,-62,267,-47]);
       stroke(ctx,'#ffce89',1.4,[242,-36,242,-64,269,-64,269,-50]);
       ctx.fillStyle='#23222a';ctx.fillRect(260,-52,14,6);
       ctx.fillStyle=p3Gate?'#8afcf4':'#f0b663';ctx.fillRect(261,-51,12,3);
-      dot(ctx,'#3d2821',244,-62,7);ring(ctx,'#cd6547',244,-62,6,2);
-      dot(ctx,p3Gate?'#98ffd6':'#ffd783',244,-62,2);
-      ctx.fillStyle='#121f29';ctx.fillRect(232,-15,46,6);
-      ctx.fillStyle='#77e7f0';ctx.fillRect(233,-14,44*(p3?p3.cistern/p3Capacity():0),3);
+      // Red valve and graduated sight glass on the catch tank.
+      dot(ctx, '#271e24', 244, -62, 10);
+      ring(ctx, '#bb4530', 244, -62, 7.5, 3.5);
+      ring(ctx, '#fd9960', 244, -62, 8.5, 0.9);
+      for (var spoke = 0; spoke < 4; spoke++) {
+        var va = spoke * Math.PI / 2 + (p3Gate ? 0.78 : 0);
+        stroke(ctx, '#e37841', 1.9, [244, -62, 244 + Math.cos(va) * 7, -62 + Math.sin(va) * 7]);
+      }
+      dot(ctx, p3Gate ? '#98ffd6' : '#ffd783', 244, -62, 2.5);
+      ctx.fillStyle = '#141e29'; ctx.fillRect(232, -21, 48, 11);
+      var level = p3 ? Math.min(1, p3.cistern / p3Capacity()) : 0;
+      ctx.fillStyle = '#3688a3'; ctx.fillRect(234, -19, 44 * level, 7);
+      ctx.fillStyle = '#98f1f6'; ctx.fillRect(234, -19, 44 * level, 2);
+      ctx.fillStyle = '#eee2b9';
+      for (var mark = 0; mark <= 8; mark++) ctx.fillRect(234 + 5.4 * mark, -20, 1, mark % 2 ? 2 : 4);
+      // Enamel shades attached to the six discovery lamps.
       for(var z=0;z<hollowsSites.length;z++){
         var site=hollowsSites[z], px=68+z*26,py=-121+z*14.15;
         stroke(ctx,'#271f24',1.5,[px,py-12,px,py-4]);
+        ctx.fillStyle='#301f26';ctx.fillRect(px-3,py-7,6,4);
+        ctx.fillStyle='#c48c60';ctx.fillRect(px-2,py-6,4,1);
         dot(ctx,'#211920',px,py,5.1);ring(ctx,'#df985a',px,py,4.1,.9);
+        dot(ctx,'#29505a',px,py,3.4);dot(ctx,'#a2b4b4',px-1,py-1,0.9);
         if(site.found){
           halo(px,py,22,.78);
           dot(ctx,site.pal[2],px,py,3.5);dot(ctx,'#fffee8',px-1,py-1,1.55);
@@ -46176,13 +46446,13 @@
       var bx = 62,
         by = -45;
       // Narrow waterfall bends over the tips. Detached glints follow gravity.
-      var water = speed ? 8 : 5;
-      var k = 59 - water * 0.5;
-      polygon(ctx, '#58afc7', [k, -93, k + water, -93, 64 + water, -75, 58, -73]);
+      var water = 4.5 + flow * 6;
+      var k = 78 - water * 0.5;
+      polygon(ctx, '#4fa6c1', [k, -93, k + water, -93, 84 + water, -73, 76, -75]);
       for (var i = 0; i < 11; i++) {
-        var s = (t * (0.91 + hash(i, 12) * 0.32) + hash(i, 292)) % 1;
+        var s = (t * (1.8 + hash(i, 12) * 0.45) + hash(i, 292)) % 1;
         var dx = hash(i, 34) * water;
-        stroke(ctx, i % 2 ? '#c1eff5' : '#88d8e7', 0.96, [k + dx + s * 2, -93 + s * 9, k + dx + s * 3, -89 + s * 10]);
+        stroke(ctx, i % 2 ? '#c1eff5' : '#88d8e7', 1, [k + dx + s * 3, -93 + s * 12, k + dx + s * 4, -89 + s * 13]);
       }
       // Trough below the wheel and old oak end-grain supports.
       ctx.fillStyle = '#292124';
@@ -46216,8 +46486,8 @@
         var sx = hash(i, 56) * 14 - 6;
         var ax, ay;
         if (i % 3 === 0) {
-          ax = 61 + sx + n * (12 + hash(i, 39) * 24);
-          ay = -83 - 30 * n + 39 * n * n;
+          ax = 79 + sx + n * (10 + hash(i, 39) * 15);
+          ay = -79 - 23 * n + 39 * n * n;
         } else if (i % 3 === 1) {
           ax = 91 + n * (8 + hash(i, 136) * 10);
           ay = -68 + 16 * n + 44 * n * n;
@@ -46239,6 +46509,7 @@
         stroke(ctx, i % 2 ? '#8fdcf1' : '#ebffff', 1, [fx, fy, fx + run, fy + run * 0.545]);
       }
       ctx.globalAlpha = 1;
+      if (washing) flumeLoad(washBed);
       // A gleam over each timber support under the blue channel.
       for (i = 0; i < 4; i++) {
         var tab = 77 + i * 40;
@@ -46246,11 +46517,34 @@
         stroke(ctx, '#392826', 3, [tab, z, tab + 3, z - 5]);
         stroke(ctx, '#d89f60', 1.2, [tab, z - 0.5, tab + 2.8, z - 5]);
       }
-      // The signal at the lip hints that a load is ready to collect.
-      var ready = paydirt && paydirt.pending && paydirt.pending.status === 'ready';
-      if (ready) {
-        halo(261, -44, 19, 0.85);
-        dot(ctx, '#ffce48', 261, -44, 2.6);
+      // Dock bell above the collection drawer. The tray stays out until
+      // the player takes the pan, including after a save and reload.
+      ctx.fillStyle = '#211f29'; ctx.fillRect(278, -44, 5, 12);
+      ctx.fillStyle = '#c98453'; ctx.fillRect(279, -44, 2, 11);
+      dot(ctx, '#241a24', 280, -47, 6);
+      dot(ctx, ready ? '#ffda5a' : washing ? '#80e7bf' : '#814934', 280, -47, 4.5);
+      dot(ctx, '#ffeac1', 279, -49, 1);
+      if (washing || ready) halo(280, -47, 26, ready ? 0.83 + 0.14 * Math.sin(t * 4) : 0.32);
+      if (drawer > 0) {
+        ctx.save();
+        ctx.beginPath(); ctx.rect(280, -37, 26, 20); ctx.clip();
+        ctx.translate(-23 * (1 - drawer * drawer * (3 - 2 * drawer)), 0);
+        polygon(ctx, '#291f24', [279,-31,303,-31,299,-19,280,-19]);
+        polygon(ctx, '#a55a39', [281,-29,301,-29,298,-22,281,-22]);
+        ctx.fillStyle = '#fad38a'; ctx.fillRect(280, -30, 22, 2);
+        ctx.fillStyle = '#4b2d30'; ctx.fillRect(286, -26, 9, 2);
+        // Arrange the rarest finds at the lip before filling it with fines.
+        if (ready) {
+          var shown = 0;
+          for (var grade = batch.pan.length - 1; grade >= 0 && shown < 6; grade--) {
+            for (var q = 0; q < batch.pan[grade] && shown < 6; q++, shown++) {
+              dot(ctx, '#452931', 298 - 3 * shown, -32, 2.8);
+              dot(ctx, finds[grade], 298 - 3 * shown, -32, 1.8);
+              dot(ctx, '#fff4bc', 297.5 - 3 * shown, -33, 0.7);
+            }
+          }
+        }
+        ctx.restore();
       }
       halo(45, -149, 24, night * 0.45);
       ctx.restore();
@@ -46304,13 +46598,23 @@
       var now = performance.now() / 1000,
         dt = lastTick === null ? 0 : Math.min(0.06, Math.max(0, now - lastTick));
       lastTick = now;
-      var running = p3Gate || paydirt && paydirt.pending && paydirt.pending.status === 'washing';
-      if (!gamePaused) millTime += dt * (running ? 1.64 : 0.44);
+      var batch = paydirt && paydirt.pending;
+      var washing = batch && batch.status === 'washing';
+      var running = p3Gate || washing;
+      if (!gamePaused) {
+        var rate = washing && washBed ? 0.74 + Math.min(2.35, washBed.q[88] / 8400) : 0.44;
+        if (p3Gate) rate += 0.54;
+        millSpeed += (rate - millSpeed) * (1 - Math.exp(-dt * 3.1));
+        millTime += dt * millSpeed;
+        elevatorTravel = millTime * 0.64 * 9;
+        var target = batch && batch.status === 'ready' ? 1 : 0;
+        drawer += Math.max(-dt * 3.8, Math.min(dt * 3.8, target - drawer));
+      }
       var x = sluiceAnchorX(),
         day = mtnLight ? Math.max(0, Math.min(1, mtnLight.day)) : 1;
       ctx.save();
       ctx.lineJoin = 'round';
-      if (x > left - 294 && x < right + 58) mill(x, sy, millTime * 2.2, running, 1 - day);
+      if (x > left - 305 && x < right + 58) mill(x, sy, millTime * 2.2, running, 1 - day);
       lights(left, right, sy, 1 - day);
       ctx.restore();
     }
@@ -46585,6 +46889,32 @@
       disc(gold, x, y - 27, 2.4);
       scene.flag = [x, y - 23];
     }
+    function pulley(x, y) {
+      disc(ink, x, y, 5.5);
+      disc('#ad6641', x, y, 4.1);
+      disc(beam, x, y, 2.9);
+      disc(gold, x, y, 1.5);
+    }
+
+    // Coils of clean linen in a willow basket.
+    function hamper(x, y) {
+      line(ink, 2.5, [x - 9, y - 10, x - 6, y - 20, x + 6, y - 20, x + 9, y - 10]);
+      for (var i = 0; i < 3; i++) {
+        var rx = x + (i - 1) * 6, ry = y - 13 - (i === 1 ? 3 : 0);
+        disc(ink, rx, ry, 4.5);
+        disc(i ? '#fbe3b1' : '#79bda9', rx, ry, 3.6);
+        disc(i ? '#c08054' : '#407579', rx, ry, 2);
+        disc('#ffe5b5', rx + 0.4, ry, 1);
+      }
+      shape(ink, [x - 13, y - 13, x + 13, y - 13, x + 10, y, x - 10, y]);
+      for (var r = 0; r < 4; r++) {
+        var w = 9 + r * 0.66;
+        box('#9d542e', x - w, y - 3 - 3 * r, w * 2, 2.4);
+        for (var j = -w + r % 2; j < w - 2; j += 4) box('#e49f57', x + j, y - 3 - 3 * r, 2.5, 1.45);
+      }
+      box('#fdc677', x - 12, y - 12, 24, 1);
+    }
+
     function lodge() {
       stack(57, -217, 69);
       stack(78, -201, 56);
@@ -46607,6 +46937,13 @@
       box(ink, 19, -148, 24, 39);
       box('#61352c', 21, -146, 20, 37);
       box(spruce, 23, -143, 16, 15);
+      box('#bba36a', 23, -143, 7, 14);
+      box('#f4ce82', 32, -143, 7, 14);
+      box(beam, 23, -139, 16, 1.5);
+      // Wall pulley for the drying line, with the return secured to a cleat.
+      line(ink, 2.2, [89, -123, 92, -150, 96, -152]);
+      line(gold, 0.8, [89, -123, 92, -150, 96, -152]);
+      pulley(96, -152);
       box(beam, 30, -143, 2, 15);
       box('#a97249', 23, -125, 16, 1);
       disc(gold, 37, -123, 1.3);
@@ -46629,22 +46966,36 @@
       bathLettering();
       lantern(5, -76);
       lantern(80, -76);
+      // The pipe bridge enters the laundry here. Leave the curtain free.
+      pipe([98, -62, 85, -62, 85, -32, 73, -32]);
+      box(ink, 79, -54, 12, 6);
+      box('#9f724a', 80, -53, 10, 3);
+      disc(ink, 85, -44, 6.5);
+      disc('#bb5238', 85, -44, 5.3);
+      disc(beam, 85, -44, 3.7);
+      line('#f6ae68', 1.6, [81, -44, 89, -44]);
+      line('#f6ae68', 1.6, [85, -48, 85, -40]);
       barrel(86, -23, 18, 22);
       post(-77, -12, 0);
       post(-38, -12, 0);
       span(-85, -14, 55, 4);
-      // Three neatly rolled towels on the slatted bench.
+      // A folded stack on the slatted bench and a basket beside it.
       for (var r = 0; r < 3; r++) {
-        box(ink, -49, -18 - r * 3, 14, 4);
-        box(r === 1 ? '#8dd3cd' : '#efd7a3', -48, -18 - r * 3, 12, 3);
+        var y = -18 - r * 4, x = -67 + (r === 1 ? -2 : 1);
+        box(ink, x, y, 20, 5);
+        box(r === 1 ? '#66b1a8' : '#efd7a3', x + 1, y + 1, 18, 3);
+        box(r === 1 ? '#ffe8bd' : '#aa4932', x + 4, y + 1, 1.5, 3);
       }
+      hamper(-15, -1);
     }
     function mill() {
       paintSluiceTower(c);
       // Wind indicator bolted to the outside of the landing rail.
-      pole(-45, -184);
-      scene.ledges.push([-47, -178, 32, -178, 3], [33, -192, 54, -192, 3]);
+      pole(-51, -192);
+      scene.ledges.push([-53, -185, 27, -185, 3], [26, -202, 63, -202, 2]);
+      // A service lamp hangs beneath the headrace.
       paintSluiceFlume(c);
+      lantern(133, -68);
     }
     function waterworks() {
       stone(-104, 208, 9);
@@ -46950,36 +47301,75 @@
       line('#f19b4a', 1.2, top);
       line('#ffdfa2', 2, [top[4], top[5], bottom[12], bottom[13]]);
     }
-    var laundry = [[-80, -97, '#dfcfad'], [-63, -106, '#7dd4c0'], [-41, -101, '#f8e5bd'], [58, -95, '#dc8458']];
-    function towels(t, wind) {
-      for (var j = 0; j < laundry.length; j++) {
-        var x = laundry[j][0], end = laundry[j][1];
-        var lean = wind / 27 + Math.sin(t * 2.6 + j) * Math.min(Math.abs(wind) / 80, 2);
-        shape('#492736', [x, -122, x + 14, -122, x + lean + 14, end + 1, x + lean, end + 1]);
-        shape(laundry[j][2], [x, -122, x + 13, -122, x + lean + 13, end, x + lean, end]);
-        line('#83433dba', 1.2, [x + lean, end - 3, x + lean + 13, end - 3]);
-        box('#fff4d080', x, -122, 13, 1.5);
-        line('#47213633', 2, [x + 2, -120, x + lean + 2, end - 0.5]);
-        line('#fff4d077', 1.2, [x + 6, -120, x + lean + 6, end - 0.5]);
+    // The post bears directly on the bridge. A short span on an older
+    // site takes fewer towels. Never run a line through the tank vents.
+    function dryingYard(x, y, night, wind) {
+      var end = bathSilos.siteX > x ? Math.min(244, bathSilos.siteX - x - 22) : 0;
+      if (end < 185) end = 0;
+      if (end) {
+        brace(end, -94, -26, 29);
+        brace(end, -86, 17, 21);
+        post(end, -141, -64);
+        box(ink, end - 6, -72, 12, 6);
+        box(copper, end - 5, -71, 10, 2);
+        line(beam, 2, [end + 3, -137, end + 4, -102, end, -99]);
+        pulley(end, -137);
+        span(end - 6, -146, 12, 3);
+        if (night > 0) {
+          line('rgba(25,35,63,' + (0.4 * night) + ')', 6, [end, -132, end, -72]);
+        }
       }
+      bathLaundry(c, x, y, wind, night, end);
     }
     // The front room overlooks the road. A guest in either stall is
     // visible from outside, including a glimpse of the newly washed gel.
     function visitors(t) {
+      // Warm linen cupboard in the centre window, behind the two panes.
+      box(beam, -52, -40, 18, 2);
+      box('#b7724b', -52, -40, 18, 0.8);
+      for (var n = 0; n < 2; n++) {
+        var left = -51 + n * 9.5;
+        for (var row = 0; row < 3; row++) {
+          var shelf = -29.5 - row * 3.3;
+          box('#513536', left - 0.5, shelf - 0.5, 7.5, 3.5);
+          box(row === 1 ? '#699f93' : '#e0ba82', left, shelf, 6.5, 2.5);
+          box('#ffdd99', left + 4.5, shelf, 1, 2.5);
+        }
+      }
+      // A rolled cloth and a stoppered oil bottle share the upper shelf.
+      disc(beam, -48, -43.5, 3.5);
+      disc('#f1d49d', -48, -43.5, 2.7);
+      disc('#895149', -48, -43.5, 1.1);
+      box(beam, -40, -48, 3, 4);
+      box('#dc955c', -40, -48, 3, 1.3);
+      box(beam, -41.5, -45, 6, 5);
+      box('#709f96', -40.5, -44, 4, 3.5);
+      box('#ffe9b9', -40, -43.5, 1, 1.5);
       for (var i = 0; i < bathGuests.length; i++) {
         var guest = bathGuests[i],
           slime = guest.s;
         var x = guest.slot ? -13 : -73,
           phase = t * 2.3 + slime.id;
         var y = -36.5 - Math.sin(phase) * 1.3;
-        var color = slime.bathed ? 'hsl(' + (slime.hue || 155) + ',52%,67%)' : '#504452';
+        var progress = slime.bathed ? 1 : clamp(slime._bathMorph || 0);
+        var color = 'hsl(' + (slime.hue == null ? 155 : slime.hue) + ',' + (9 + progress * 48) + '%,' + (29 + progress * 39) + '%)';
         disc('#272533', x, y, 8);
         disc(color, x, y, 7.3);
         disc('#fff3cd99', x - 3.3, y - 3.3, 1.3);
-        if (Math.cos(phase * 0.7) > 0.987) box(ink, x - 3, y, 6, 1.3);
+        if (guest.st === 'soak' || Math.cos(phase * 0.7) > 0.987) box(ink, x - 3, y, 6, 1.3);
         else {
           disc('#fff1ce', x + 1, y, 3.7);
           disc(ink, x + 1 + Math.sin(phase * 0.6) * 1.7, y, 1.8);
+        }
+        if (guest.st === 'soak') {
+          box(ink, x - 5, y - 10, 10, 4);
+          box('#fff1d0', x - 4, y - 9, 8, 2.5);
+          box('#b05644', x + 1, y - 9, 1, 2.5);
+          var crest = Math.sin(phase * 1.8) * 0.85;
+          shape('#357786', [x - 9, -26, x - 9, -33, x - 4, -33 + crest,
+            x + 4, -33 - crest, x + 9, -33, x + 9, -26]);
+          line('#a8e8d9', 1.25, [x - 9, -33, x - 4, -33 + crest, x + 4, -33 - crest, x + 9, -33]);
+          line('#81bfbd', 0.8, [x + crest, -30, x + 6 + crest, -30]);
         }
         box('#fff1d259', x - 1.2, y - 3.6, 0.8, 7);
       }
@@ -47061,7 +47451,7 @@
       }
       if (id === 'tanks') valves();
       if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night);
-      if (id === 'bath') towels(t, wind);
+      if (id === 'bath') dryingYard(x, y, night, wind);
       c.restore();
     }
     // Weather stays live over the older shop and pump sprites even when
@@ -47102,7 +47492,7 @@
         draw('bath', x, y, 230, 229, lodge, bathNightK());
       },
       mill: function (x, y) {
-        draw('mill', x, y, 372, 224, mill, bathNightK());
+        draw('mill', x, y, 372, 230, mill, bathNightK());
       },
       silos: function (x, y, source) {
         var start = source + 12, end = x + 1, night = bathNightK();
@@ -50447,7 +50837,7 @@
   function sluiceAnchorX() { return stationCenterCol() * TILE + TILE / 2 - 395; }
   function drawSluice() {
     var hx = sluiceAnchorX(), groundY = DECK_ROW * TILE;
-    if (hx + 294 < cam.x || hx - 76 > cam.x + screenW ||
+    if (hx + 305 < cam.x || hx - 76 > cam.x + screenW ||
         groundY + TILE < cam.y || groundY - 260 > cam.y + screenH) return;
     drawSluiceContent();
     drawSluiceHatch(groundY);
@@ -50498,9 +50888,31 @@
     ctx = c;
     try {
       drawSluiceTower(0, 36, -159, 0);
-      drawSluicePlatform(-48, -177, 96, 20);
-      drawSignBoard(-43, -173, 40, 12, 'ШЛЮЗ');
-      drawRedStar(8, -169, 5, 0.2);
+      // The head frame is cantilevered past the masonry. Seat both
+      // knee braces on the collar, with space for the bucket return.
+      drawPorchBrace(-17, -157, -1, 24);
+      drawPorchBrace(17, -157, 1, 24);
+      drawSluicePlatform(-54, -184, 104, 27);
+      drawSignBoard(-47, -181, 52, 16, 'ШЛЮЗ');
+      drawRedStar(17, -173, 6, 0.17);
+      drawRivetedPlate(-21, -133, 42, 6);
+      // Framing behind the exposed bucket chain and its two sprockets.
+      c.fillStyle = '#29222a'; c.fillRect(-39, -149, 10, 137);
+      c.fillStyle = '#5d4a41'; c.fillRect(-37, -149, 5, 133);
+      for (var y = -139; y < -20; y += 38) {
+        c.fillStyle = BLD.metalDark; c.fillRect(-41, y, 25, 6);
+        c.fillStyle = BLD.metalLight; c.fillRect(-41, y, 25, 1.6);
+        c.fillStyle = BLD.metalPale; c.fillRect(-22, y + 2, 2, 2);
+      }
+      drawRivetedPlate(-38, -14, 17, 13);
+      drawRivetedPlate(-50, -17, 32, 5);
+      c.fillStyle = '#292129'; c.fillRect(-53, -22, 32, 7);
+      c.fillStyle = '#914632'; c.fillRect(-52, -21, 30, 4);
+      c.fillStyle = '#d38a55'; c.fillRect(-51, -21, 29, 1);
+      // Snow-darkened joints and worn paint down the intake.
+      drawRustStreak(12, -99, -48, 0.53);
+      c.fillStyle = '#7e3726'; c.fillRect(-15, -32, 13, 9);
+      c.fillStyle = '#e7c79b'; c.fillRect(-14, -31, 7, 1); c.fillRect(-14, -28, 10, 1);
     } finally { ctx = saved; }
   }
 
@@ -50559,9 +50971,6 @@
     ctx.fillRect(x + 2, railY, railW - 1, 1);
     ctx.fillRect(x + 2 + Math.floor(railW / 2), railY + 2, 1, 7);
     ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 3, railY, railW - 3, 1);   // rail highlight
-    // Diagonal corner gussets (tower -> deck underside).
-    ctx.fillStyle = BLD.outline;
-    for (var g = 0; g < 8; g++) { ctx.fillRect(x + 7 + g, topY + h + g, 2, 1); ctx.fillRect(x + w - 9 - g, topY + h + g, 2, 1); }
   }
 
   // One fixed painting behind the flowing water and moving brasswork.
@@ -50608,10 +51017,21 @@
     c.restore();
 
     // Feed hopper and the brass spout at the top of the long wash.
-    plate(40, -178, 9, 23); plate(33, -191, 22, 17);
-    c.fillStyle = '#171820'; c.fillRect(35, -188, 18, 5);
-    c.fillStyle = '#916750'; c.fillRect(38, -186, 3, 2); c.fillRect(42, -185, 4, 1);
-    strap(33, -182, 22);
+    plate(38, -181, 13, 24);
+    c.fillStyle = '#251e28';
+    c.beginPath();
+    c.moveTo(27, -198); c.lineTo(62, -198); c.lineTo(53, -175); c.lineTo(36, -175);
+    c.fill();
+    for (var row = 0; row < 17; row++) {
+      var taper = Math.floor(row * 0.4);
+      c.fillStyle = row < 3 ? '#e7a563' : '#ad573a';
+      c.fillRect(30 + taper, -194 + row, 29 - 2 * taper, 1);
+      c.fillStyle = '#703526';
+      c.fillRect(49 - taper / 2, -194 + row, 9 - taper / 2, 1);
+    }
+    plate(26, -201, 37, 7);
+    c.fillStyle = '#191d26'; c.fillRect(28, -199, 33, 3);
+    strap(34, -181, 21);
     plate(35, -163, 16, 26); strap(35, -146, 16);
     c.fillStyle = '#bcf3ed'; c.fillRect(46, -158, 6, 3);
     c.fillStyle = '#6dc7d4'; c.fillRect(48, -155, 4, 2);
@@ -51176,7 +51596,7 @@
   }
   function isPointOnSluice(x, y) {
     var hx = sluiceAnchorX(), ground = DECK_ROW * TILE;
-    return x >= hx - 60 && x <= hx + 294 && y >= ground - 200 && y <= ground + 8;
+    return x >= hx - 60 && x <= hx + 305 && y >= ground - (x < hx + 64 ? 207 : 200) && y <= ground + 8;
   }
   function sluiceStationText(id, text) {
     var el = document.getElementById(id);

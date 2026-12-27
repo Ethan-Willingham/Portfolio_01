@@ -257,6 +257,32 @@
       disc(gold, x, y - 27, 2.4);
       scene.flag = [x, y - 23];
     }
+    function pulley(x, y) {
+      disc(ink, x, y, 5.5);
+      disc('#ad6641', x, y, 4.1);
+      disc(beam, x, y, 2.9);
+      disc(gold, x, y, 1.5);
+    }
+
+    // Coils of clean linen in a willow basket.
+    function hamper(x, y) {
+      line(ink, 2.5, [x - 9, y - 10, x - 6, y - 20, x + 6, y - 20, x + 9, y - 10]);
+      for (var i = 0; i < 3; i++) {
+        var rx = x + (i - 1) * 6, ry = y - 13 - (i === 1 ? 3 : 0);
+        disc(ink, rx, ry, 4.5);
+        disc(i ? '#fbe3b1' : '#79bda9', rx, ry, 3.6);
+        disc(i ? '#c08054' : '#407579', rx, ry, 2);
+        disc('#ffe5b5', rx + 0.4, ry, 1);
+      }
+      shape(ink, [x - 13, y - 13, x + 13, y - 13, x + 10, y, x - 10, y]);
+      for (var r = 0; r < 4; r++) {
+        var w = 9 + r * 0.66;
+        box('#9d542e', x - w, y - 3 - 3 * r, w * 2, 2.4);
+        for (var j = -w + r % 2; j < w - 2; j += 4) box('#e49f57', x + j, y - 3 - 3 * r, 2.5, 1.45);
+      }
+      box('#fdc677', x - 12, y - 12, 24, 1);
+    }
+
     function lodge() {
       stack(57, -217, 69);
       stack(78, -201, 56);
@@ -279,6 +305,13 @@
       box(ink, 19, -148, 24, 39);
       box('#61352c', 21, -146, 20, 37);
       box(spruce, 23, -143, 16, 15);
+      box('#bba36a', 23, -143, 7, 14);
+      box('#f4ce82', 32, -143, 7, 14);
+      box(beam, 23, -139, 16, 1.5);
+      // Wall pulley for the drying line, with the return secured to a cleat.
+      line(ink, 2.2, [89, -123, 92, -150, 96, -152]);
+      line(gold, 0.8, [89, -123, 92, -150, 96, -152]);
+      pulley(96, -152);
       box(beam, 30, -143, 2, 15);
       box('#a97249', 23, -125, 16, 1);
       disc(gold, 37, -123, 1.3);
@@ -301,22 +334,36 @@
       bathLettering();
       lantern(5, -76);
       lantern(80, -76);
+      // The pipe bridge enters the laundry here. Leave the curtain free.
+      pipe([98, -62, 85, -62, 85, -32, 73, -32]);
+      box(ink, 79, -54, 12, 6);
+      box('#9f724a', 80, -53, 10, 3);
+      disc(ink, 85, -44, 6.5);
+      disc('#bb5238', 85, -44, 5.3);
+      disc(beam, 85, -44, 3.7);
+      line('#f6ae68', 1.6, [81, -44, 89, -44]);
+      line('#f6ae68', 1.6, [85, -48, 85, -40]);
       barrel(86, -23, 18, 22);
       post(-77, -12, 0);
       post(-38, -12, 0);
       span(-85, -14, 55, 4);
-      // Three neatly rolled towels on the slatted bench.
+      // A folded stack on the slatted bench and a basket beside it.
       for (var r = 0; r < 3; r++) {
-        box(ink, -49, -18 - r * 3, 14, 4);
-        box(r === 1 ? '#8dd3cd' : '#efd7a3', -48, -18 - r * 3, 12, 3);
+        var y = -18 - r * 4, x = -67 + (r === 1 ? -2 : 1);
+        box(ink, x, y, 20, 5);
+        box(r === 1 ? '#66b1a8' : '#efd7a3', x + 1, y + 1, 18, 3);
+        box(r === 1 ? '#ffe8bd' : '#aa4932', x + 4, y + 1, 1.5, 3);
       }
+      hamper(-15, -1);
     }
     function mill() {
       paintSluiceTower(c);
       // Wind indicator bolted to the outside of the landing rail.
-      pole(-45, -184);
-      scene.ledges.push([-47, -178, 32, -178, 3], [33, -192, 54, -192, 3]);
+      pole(-51, -192);
+      scene.ledges.push([-53, -185, 27, -185, 3], [26, -202, 63, -202, 2]);
+      // A service lamp hangs beneath the headrace.
       paintSluiceFlume(c);
+      lantern(133, -68);
     }
     function waterworks() {
       stone(-104, 208, 9);
@@ -622,36 +669,75 @@
       line('#f19b4a', 1.2, top);
       line('#ffdfa2', 2, [top[4], top[5], bottom[12], bottom[13]]);
     }
-    var laundry = [[-80, -97, '#dfcfad'], [-63, -106, '#7dd4c0'], [-41, -101, '#f8e5bd'], [58, -95, '#dc8458']];
-    function towels(t, wind) {
-      for (var j = 0; j < laundry.length; j++) {
-        var x = laundry[j][0], end = laundry[j][1];
-        var lean = wind / 27 + Math.sin(t * 2.6 + j) * Math.min(Math.abs(wind) / 80, 2);
-        shape('#492736', [x, -122, x + 14, -122, x + lean + 14, end + 1, x + lean, end + 1]);
-        shape(laundry[j][2], [x, -122, x + 13, -122, x + lean + 13, end, x + lean, end]);
-        line('#83433dba', 1.2, [x + lean, end - 3, x + lean + 13, end - 3]);
-        box('#fff4d080', x, -122, 13, 1.5);
-        line('#47213633', 2, [x + 2, -120, x + lean + 2, end - 0.5]);
-        line('#fff4d077', 1.2, [x + 6, -120, x + lean + 6, end - 0.5]);
+    // The post bears directly on the bridge. A short span on an older
+    // site takes fewer towels. Never run a line through the tank vents.
+    function dryingYard(x, y, night, wind) {
+      var end = bathSilos.siteX > x ? Math.min(244, bathSilos.siteX - x - 22) : 0;
+      if (end < 185) end = 0;
+      if (end) {
+        brace(end, -94, -26, 29);
+        brace(end, -86, 17, 21);
+        post(end, -141, -64);
+        box(ink, end - 6, -72, 12, 6);
+        box(copper, end - 5, -71, 10, 2);
+        line(beam, 2, [end + 3, -137, end + 4, -102, end, -99]);
+        pulley(end, -137);
+        span(end - 6, -146, 12, 3);
+        if (night > 0) {
+          line('rgba(25,35,63,' + (0.4 * night) + ')', 6, [end, -132, end, -72]);
+        }
       }
+      bathLaundry(c, x, y, wind, night, end);
     }
     // The front room overlooks the road. A guest in either stall is
     // visible from outside, including a glimpse of the newly washed gel.
     function visitors(t) {
+      // Warm linen cupboard in the centre window, behind the two panes.
+      box(beam, -52, -40, 18, 2);
+      box('#b7724b', -52, -40, 18, 0.8);
+      for (var n = 0; n < 2; n++) {
+        var left = -51 + n * 9.5;
+        for (var row = 0; row < 3; row++) {
+          var shelf = -29.5 - row * 3.3;
+          box('#513536', left - 0.5, shelf - 0.5, 7.5, 3.5);
+          box(row === 1 ? '#699f93' : '#e0ba82', left, shelf, 6.5, 2.5);
+          box('#ffdd99', left + 4.5, shelf, 1, 2.5);
+        }
+      }
+      // A rolled cloth and a stoppered oil bottle share the upper shelf.
+      disc(beam, -48, -43.5, 3.5);
+      disc('#f1d49d', -48, -43.5, 2.7);
+      disc('#895149', -48, -43.5, 1.1);
+      box(beam, -40, -48, 3, 4);
+      box('#dc955c', -40, -48, 3, 1.3);
+      box(beam, -41.5, -45, 6, 5);
+      box('#709f96', -40.5, -44, 4, 3.5);
+      box('#ffe9b9', -40, -43.5, 1, 1.5);
       for (var i = 0; i < bathGuests.length; i++) {
         var guest = bathGuests[i],
           slime = guest.s;
         var x = guest.slot ? -13 : -73,
           phase = t * 2.3 + slime.id;
         var y = -36.5 - Math.sin(phase) * 1.3;
-        var color = slime.bathed ? 'hsl(' + (slime.hue || 155) + ',52%,67%)' : '#504452';
+        var progress = slime.bathed ? 1 : clamp(slime._bathMorph || 0);
+        var color = 'hsl(' + (slime.hue == null ? 155 : slime.hue) + ',' + (9 + progress * 48) + '%,' + (29 + progress * 39) + '%)';
         disc('#272533', x, y, 8);
         disc(color, x, y, 7.3);
         disc('#fff3cd99', x - 3.3, y - 3.3, 1.3);
-        if (Math.cos(phase * 0.7) > 0.987) box(ink, x - 3, y, 6, 1.3);
+        if (guest.st === 'soak' || Math.cos(phase * 0.7) > 0.987) box(ink, x - 3, y, 6, 1.3);
         else {
           disc('#fff1ce', x + 1, y, 3.7);
           disc(ink, x + 1 + Math.sin(phase * 0.6) * 1.7, y, 1.8);
+        }
+        if (guest.st === 'soak') {
+          box(ink, x - 5, y - 10, 10, 4);
+          box('#fff1d0', x - 4, y - 9, 8, 2.5);
+          box('#b05644', x + 1, y - 9, 1, 2.5);
+          var crest = Math.sin(phase * 1.8) * 0.85;
+          shape('#357786', [x - 9, -26, x - 9, -33, x - 4, -33 + crest,
+            x + 4, -33 - crest, x + 9, -33, x + 9, -26]);
+          line('#a8e8d9', 1.25, [x - 9, -33, x - 4, -33 + crest, x + 4, -33 - crest, x + 9, -33]);
+          line('#81bfbd', 0.8, [x + crest, -30, x + 6 + crest, -30]);
         }
         box('#fff1d259', x - 1.2, y - 3.6, 0.8, 7);
       }
@@ -733,7 +819,7 @@
       }
       if (id === 'tanks') valves();
       if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night);
-      if (id === 'bath') towels(t, wind);
+      if (id === 'bath') dryingYard(x, y, night, wind);
       c.restore();
     }
     // Weather stays live over the older shop and pump sprites even when
@@ -774,7 +860,7 @@
         draw('bath', x, y, 230, 229, lodge, bathNightK());
       },
       mill: function (x, y) {
-        draw('mill', x, y, 372, 224, mill, bathNightK());
+        draw('mill', x, y, 372, 230, mill, bathNightK());
       },
       silos: function (x, y, source) {
         var start = source + 12, end = x + 1, night = bathNightK();

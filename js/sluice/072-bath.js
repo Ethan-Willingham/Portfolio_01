@@ -738,6 +738,14 @@
       ctx.strokeStyle = BLD.redDeep; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(0, clothH);
       ctx.quadraticCurveTo(hemW / 2, clothH + 1.5, hemW, clothH); ctx.stroke();
+      // Pick up the woven double stripe from the towels on the balcony.
+      for (var stripe = 0; stripe < 2; stripe++) {
+        var sy = clothH - 3 - 3 * stripe;
+        ctx.strokeStyle = stripe ? '#efb563' : '#c9914f';
+        ctx.lineWidth = stripe ? 1.3 : 0.75;
+        ctx.beginPath(); ctx.moveTo(0.5, sy);
+        ctx.quadraticCurveTo(hemW / 2, sy + 1.5, hemW - 0.65, sy); ctx.stroke();
+      }
       // A shallow cord follows the bundle instead of reading as a metal bar.
       if (ct > 0.65) {
         ctx.globalAlpha = (ct - 0.65) / 0.35;

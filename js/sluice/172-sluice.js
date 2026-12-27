@@ -3,7 +3,7 @@
   function sluiceAnchorX() { return stationCenterCol() * TILE + TILE / 2 - 395; }
   function drawSluice() {
     var hx = sluiceAnchorX(), groundY = DECK_ROW * TILE;
-    if (hx + 294 < cam.x || hx - 76 > cam.x + screenW ||
+    if (hx + 305 < cam.x || hx - 76 > cam.x + screenW ||
         groundY + TILE < cam.y || groundY - 260 > cam.y + screenH) return;
     drawSluiceContent();
     drawSluiceHatch(groundY);
@@ -54,9 +54,31 @@
     ctx = c;
     try {
       drawSluiceTower(0, 36, -159, 0);
-      drawSluicePlatform(-48, -177, 96, 20);
-      drawSignBoard(-43, -173, 40, 12, 'ШЛЮЗ');
-      drawRedStar(8, -169, 5, 0.2);
+      // The head frame is cantilevered past the masonry. Seat both
+      // knee braces on the collar, with space for the bucket return.
+      drawPorchBrace(-17, -157, -1, 24);
+      drawPorchBrace(17, -157, 1, 24);
+      drawSluicePlatform(-54, -184, 104, 27);
+      drawSignBoard(-47, -181, 52, 16, 'ШЛЮЗ');
+      drawRedStar(17, -173, 6, 0.17);
+      drawRivetedPlate(-21, -133, 42, 6);
+      // Framing behind the exposed bucket chain and its two sprockets.
+      c.fillStyle = '#29222a'; c.fillRect(-39, -149, 10, 137);
+      c.fillStyle = '#5d4a41'; c.fillRect(-37, -149, 5, 133);
+      for (var y = -139; y < -20; y += 38) {
+        c.fillStyle = BLD.metalDark; c.fillRect(-41, y, 25, 6);
+        c.fillStyle = BLD.metalLight; c.fillRect(-41, y, 25, 1.6);
+        c.fillStyle = BLD.metalPale; c.fillRect(-22, y + 2, 2, 2);
+      }
+      drawRivetedPlate(-38, -14, 17, 13);
+      drawRivetedPlate(-50, -17, 32, 5);
+      c.fillStyle = '#292129'; c.fillRect(-53, -22, 32, 7);
+      c.fillStyle = '#914632'; c.fillRect(-52, -21, 30, 4);
+      c.fillStyle = '#d38a55'; c.fillRect(-51, -21, 29, 1);
+      // Snow-darkened joints and worn paint down the intake.
+      drawRustStreak(12, -99, -48, 0.53);
+      c.fillStyle = '#7e3726'; c.fillRect(-15, -32, 13, 9);
+      c.fillStyle = '#e7c79b'; c.fillRect(-14, -31, 7, 1); c.fillRect(-14, -28, 10, 1);
     } finally { ctx = saved; }
   }
 
@@ -115,9 +137,6 @@
     ctx.fillRect(x + 2, railY, railW - 1, 1);
     ctx.fillRect(x + 2 + Math.floor(railW / 2), railY + 2, 1, 7);
     ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 3, railY, railW - 3, 1);   // rail highlight
-    // Diagonal corner gussets (tower -> deck underside).
-    ctx.fillStyle = BLD.outline;
-    for (var g = 0; g < 8; g++) { ctx.fillRect(x + 7 + g, topY + h + g, 2, 1); ctx.fillRect(x + w - 9 - g, topY + h + g, 2, 1); }
   }
 
   // One fixed painting behind the flowing water and moving brasswork.
@@ -164,10 +183,21 @@
     c.restore();
 
     // Feed hopper and the brass spout at the top of the long wash.
-    plate(40, -178, 9, 23); plate(33, -191, 22, 17);
-    c.fillStyle = '#171820'; c.fillRect(35, -188, 18, 5);
-    c.fillStyle = '#916750'; c.fillRect(38, -186, 3, 2); c.fillRect(42, -185, 4, 1);
-    strap(33, -182, 22);
+    plate(38, -181, 13, 24);
+    c.fillStyle = '#251e28';
+    c.beginPath();
+    c.moveTo(27, -198); c.lineTo(62, -198); c.lineTo(53, -175); c.lineTo(36, -175);
+    c.fill();
+    for (var row = 0; row < 17; row++) {
+      var taper = Math.floor(row * 0.4);
+      c.fillStyle = row < 3 ? '#e7a563' : '#ad573a';
+      c.fillRect(30 + taper, -194 + row, 29 - 2 * taper, 1);
+      c.fillStyle = '#703526';
+      c.fillRect(49 - taper / 2, -194 + row, 9 - taper / 2, 1);
+    }
+    plate(26, -201, 37, 7);
+    c.fillStyle = '#191d26'; c.fillRect(28, -199, 33, 3);
+    strap(34, -181, 21);
     plate(35, -163, 16, 26); strap(35, -146, 16);
     c.fillStyle = '#bcf3ed'; c.fillRect(46, -158, 6, 3);
     c.fillStyle = '#6dc7d4'; c.fillRect(48, -155, 4, 2);
