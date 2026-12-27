@@ -1,7 +1,7 @@
   // A scoop through loose earth. The same contour cuts the standing face,
   // the saved notch and the sheet of soil that rolls back during travel.
   // +u points into the bank, +v across it. Only the rim is displaced.
-  function drawSoilCut(s, f, moving) {
+  function drawSoilCut(s, f, moving, patch) {
     var advance = moving ? player.drillGlideTraveled : 0;
     var open = moving ? mtnEase(0, 0.118, s.released) : 0;
     if (moving && (!s.texture || advance >= TILE)) return;
@@ -17,9 +17,16 @@
     // so the shoulders are just as round as the end, even on long cuts.
     var bank = new Path2D(), span = Math.max(0, nose - lip), cap = Math.min(span, radius);
     var root = nose - cap, flare = open * 2.25;
-    bank.moveTo(lip + open * s.grain[0], -24);
-    bank.lineTo(lip + open * s.grain[2], v - radius - flare);
-    bank.quadraticCurveTo(lip, v - radius, root, v - radius);
+    if (moving) {
+      bank.moveTo(lip + open * s.grain[0], -24);
+      bank.lineTo(lip + open * s.grain[2], v - radius - flare);
+      bank.quadraticCurveTo(lip, v - radius, root, v - radius);
+    } else {
+      // The tapered shoulders cross the organic bank. Do not stroke a
+      // rectangle along the rest of the face when the cutter withdraws.
+      bank.moveTo(-6, v - radius - 2.3);
+      bank.quadraticCurveTo(-1, v - radius, root, v - radius);
+    }
     for (var i = 1; i <= 16; i++) {
       var angle = Math.PI * i / 16, across = -Math.cos(angle);
       var rough = (0.45 + open * 0.84) * s.grain[i] * Math.sin(angle);
@@ -28,14 +35,17 @@
       var mid = angle - Math.PI / 32, chip = Math.abs(s.grain[i - 1]) * 0.66;
       bank.quadraticCurveTo(root + (cap - chip) * Math.sin(mid), v - (radius - chip) * Math.cos(mid), u, y);
     }
-    bank.quadraticCurveTo(lip, v + radius, lip + open * s.grain[14], v + radius + flare);
-    bank.lineTo(lip + open * s.grain[16], 24);
+    if (moving) {
+      bank.quadraticCurveTo(lip, v + radius, lip + open * s.grain[14], v + radius + flare);
+      bank.lineTo(lip + open * s.grain[16], 24);
+    } else bank.quadraticCurveTo(-1, v + radius, -6, v + radius + 2.3);
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     var pad = moving ? 4 : 0;
-    ctx.beginPath(); ctx.rect(0, -16 - pad, TILE + pad, TILE + 2 * pad); ctx.clip();
-    var rim = new Path2D(bank);
+    var mouth = moving || s.moon ? 0 : 6;
+    ctx.beginPath(); ctx.rect(-mouth, -16 - pad, TILE + pad + mouth, TILE + 2 * pad); ctx.clip();
     if (moving) {
+      var rim = new Path2D(bank);
       // The collision tile is already empty. Reveal that real tunnel from
       // the cutter backwards, carrying the original dirt right to the rim.
       rim.lineTo(TILE + pad, 24); rim.lineTo(TILE + pad, -24); rim.closePath();
@@ -45,15 +55,7 @@
       ctx.drawImage(cutStamp, -pad, -16 - pad, TILE + 2 * pad, TILE + 2 * pad);
       ctx.restore();
     } else {
-      rim.lineTo(-1, 24); rim.lineTo(-1, -24); rim.closePath();
-      var recess = ctx.createLinearGradient(0, 0, depth, 0);
-      recess.addColorStop(0, s.mouth);
-      recess.addColorStop(0.72, s.inside);
-      recess.addColorStop(1, s.dark);
-      ctx.fillStyle = recess;
-      ctx.fill(rim);
-      // Limit the bevel to the bite. The rest of this bank is unworked.
-      ctx.beginPath(); ctx.rect(0, v - radius, TILE, radius * 2); ctx.clip();
+      openDrillCut(s, bank, depth, patch);
     }
     ctx.lineJoin = 'round';
     ctx.globalAlpha = moving ? 1 - mtnEase(20, 31.8, advance) : f.bite;
@@ -61,12 +63,23 @@
       var margin = 1.7 + 1.6 * open;
       ctx.beginPath(); ctx.rect(0, v - radius - margin, TILE, radius * 2 + margin * 2); ctx.clip();
     }
-    ctx.strokeStyle = s.dark; ctx.lineWidth = 2.35; ctx.stroke(bank);
-    ctx.translate(0.68, 0);
-    ctx.strokeStyle = s.mid; ctx.lineWidth = 1.42; ctx.stroke(bank);
-    ctx.globalAlpha *= moving ? 0.49 - 0.22 * open : 0.53;
-    ctx.translate(0.64, 0);
-    ctx.strokeStyle = s.edge; ctx.lineWidth = 0.66; ctx.stroke(bank);
+    // Fade the disturbed soil into the original rock-free lip.
+    function soilEdge(color, width) {
+      if (moving) {
+        ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(bank);
+        return;
+      }
+      var tint = ctx.createLinearGradient(0, 0, Math.max(2.8, depth * .62), 0);
+      tint.addColorStop(0, 'transparent'); tint.addColorStop(1, color);
+      ctx.strokeStyle = tint;
+      ctx.lineWidth = width; ctx.stroke(bank);
+    }
+    soilEdge(s.dark, 1.9);
+    ctx.translate(0.6, 0);
+    soilEdge(s.mid, 1.28);
+    ctx.globalAlpha *= moving ? 0.49 - 0.22 * open : 0.36;
+    ctx.translate(0.56, 0);
+    soilEdge(s.edge, 0.62);
     ctx.restore();
   }
 

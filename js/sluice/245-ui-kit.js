@@ -31,6 +31,7 @@
   //     name: 'CARBIDE DRILL',        // stencil caps, list + detail
   //     sub: 'LV 2 / 6',              // small mono line in the list row
   //     icon: function (cx, cy, px),  // draws the art at center/size
+  //     preview: function (cx, cy, w, h), // optional wider detail artwork
   //     state: 'INSTALLED . LV 2',    // small mono line under the detail name
   //     badge: 'x3',                  // corner tag on the detail art stage
   //     pips: { cur: 2, max: 6 },     // optional tier pips
@@ -793,13 +794,22 @@
       }
     }
 
-    // Keep art within its allotted space. Very short cards already show
-    // the specimen in the list, so give the text and controls priority.
-    var showArt = artH >= 32 && !minimal;
-    if (showArt) ukInset(x, artY, w, artH);
-    var acx = x + w / 2, acy = artY + artH / 2;
+    // A wide preview can share a row with its specs on short screens.
+    // Keep the existing full-width strip below for both touch actions.
+    var artX = x, artW = w;
+    var specsMin = Math.max(160, Math.round(150 * us));
+    if (it.preview && artH < 72 && cursorY - artY >= 24 && w >= specsMin + 44) {
+      artH = cursorY - artY;
+      artW = Math.min(Math.floor(w * 0.42), Math.round(artH * 1.66), w - specsMin);
+      x += artW; w -= artW;
+      var rise = Math.floor((nameY - artY) / 2);
+      nameY -= rise; subY -= rise; pipsY -= rise; statY -= rise; descY -= rise;
+    }
+    var showArt = it.preview ? artH >= 24 : artH >= 32 && !minimal;
+    if (showArt) ukInset(artX, artY, artW, artH);
+    var acx = artX + artW / 2, acy = artY + artH / 2;
     // warm banded halo behind the art (stepped alpha, pixel-friendly)
-    var haloR = Math.min(w, artH) * 0.44;
+    var haloR = Math.min(artW, artH) * 0.44;
     for (var hb = showArt ? 4 : 0; hb >= 1; hb--) {
       var hf = hb / 4;
       ctx.fillStyle = 'rgba(255,204,110,' + (0.10 * (1 - hf) * (1 - hf) + 0.012).toFixed(3) + ')';
@@ -810,7 +820,9 @@
     var artSize = Math.min(w - Math.round(40 * us), artH - Math.round(20 * us), 190);
     var idle = Math.sin(nsRoomT * 1.6) * 2 * us;
     var pop = ukArtPopT > 0 ? 1 + 0.07 * Math.sin((ukArtPopT / 0.22) * Math.PI) : 1;
-    if (it.icon && showArt) {
+    if (it.preview && showArt) {
+      it.preview(acx, acy, artW - 6, artH - 6);
+    } else if (it.icon && showArt) {
       ctx.save();
       ctx.translate(acx, acy + idle);
       ctx.scale(pop, pop);
@@ -869,6 +881,7 @@
       ukMonoWrap(it.desc, x + w / 2, descY + descPx + Math.round(2 * us),
                  w - pad * 2, descPx, descLineH, UIT_BODY, descLines);
     }
+    x = L.detX; w = L.detW;
     // secondary drill-in (ghost) sits above the action button
     if (it.children) {
       var gr = { x: x + pad, y: childY, w: pairedButtons ? Math.floor((w - pad * 2 - childGap) / 2) : w - pad * 2, h: childBtnH };

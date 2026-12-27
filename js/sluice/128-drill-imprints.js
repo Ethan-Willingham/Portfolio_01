@@ -3,6 +3,77 @@
   var visibleDrillBores = [];
   var drillBoreShapes = new WeakMap();
 
+  // The carved terrain edge is several pixels either side of the collision
+  // grid. Keep the *real* wall behind each visible cut, including animated
+  // layers, in a small reusable patch. Nothing is read back to the CPU or
+  // stored with the cell. Capture and restore on integer device pixels.
+  function captureDrillWalls(r0, r1, c0, c1) {
+    var count = 0, m, side;
+    for (var r = r0; r <= r1; r++) {
+      var row = world[r];
+      if (!row) continue;
+      for (var c = c0; c <= c1; c++) {
+        var tile = row[c];
+        if (!tile || !tile.bore || lightFogFullyCovers(r, r, c, c)) continue;
+        if (!m) {
+          m = ctx.getTransform();
+          side = Math.ceil((TILE + 12) * m.a) + 2;
+        }
+        var patch = visibleDrillBores[count];
+        if (!patch) {
+          var sheet = document.createElement('canvas');
+          sheet.width = sheet.height = 32 * Math.ceil(side / 32);
+          patch = visibleDrillBores[count] = {sheet:sheet, g:sheet.getContext('2d')};
+        }
+        // Grow in steps during a zoom instead of resizing every frame.
+        if (patch.sheet.width < side) {
+          patch.sheet.width = patch.sheet.height = 32 * Math.ceil(side / 32);
+        }
+        patch.side = side;
+        patch.x = Math.floor((c * TILE - 6) * m.a + m.e);
+        patch.y = Math.floor((r * TILE - 6) * m.d + m.f);
+        patch.r = r; patch.c = c; patch.tile = tile;
+        patch.g.clearRect(0, 0, side, side);
+        patch.g.drawImage(canvas, patch.x, patch.y, side, side, 0, 0, side, side);
+        count++;
+      }
+    }
+    visibleDrillBores.length = count;
+  }
+
+  // The sides of the opening extend into empty space. Only the nose of
+  // the cut gets a contact shadow. Its mouth stays open to the tunnel.
+  function openDrillCut(s, path, depth, patch) {
+    ctx.save();
+    ctx.clip(path);
+    if (patch) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(patch.sheet, 0, 0, patch.side, patch.side, patch.x, patch.y, patch.side, patch.side);
+      ctx.restore();
+    } else if (s.moon) {
+      // Keep the wrapped column transform. The lunar wall is an atlas
+      // rendered at the rock pass, never the sky behind the whole scene.
+      ctx.save();
+      ctx.transform(s.dx, -s.dy, s.dy, s.dx, -s.x * s.dx - s.y * s.dy, s.x * s.dy - s.y * s.dx);
+      var r = s.drill.r, c = s.drill.c;
+      ctx.imageSmoothingEnabled = false;
+      drawLunarWall(lunarCol(c), r, c * TILE, r * TILE);
+      ctx.restore();
+    } else {
+      // Isolated tile previews have no terrain pass.
+      ctx.fillStyle = s.mouth; ctx.fill(path);
+    }
+    var shade = ctx.createLinearGradient(0, 0, Math.max(1, depth), 0);
+    shade.addColorStop(0, 'rgba(6,5,9,0)');
+    shade.addColorStop(.32, 'rgba(6,5,9,0)');
+    shade.addColorStop(.76, 'rgba(6,5,9,.12)');
+    shade.addColorStop(1, 'rgba(6,5,9,.38)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, -16, TILE, TILE);
+    ctx.restore();
+  }
+
   function validDrillBore(b) {
     if (!b || !Number.isFinite(b.progress) || b.progress <= 0 || b.progress >= 1 ||
         !b.faces || typeof b.faces !== 'object') return false;
@@ -81,12 +152,12 @@
     s.mark = f;
   }
 
-  function drawDrillBore(r, c, tile) {
+  function drawDrillBore(r, c, tile, patch) {
     var faces = tile.bore.faces, live = !tile.ownDebris && drillAnim.stroke;
     for (var dir in faces) {
       var f = faces[dir];
       if (live && live.mark === f) {
-        drawDrillFace(live, f);
+        drawDrillFace(live, f, patch);
         continue;
       }
       // Cache only the contour for an idle cut, never its animation,
@@ -96,6 +167,6 @@
         shape = drillFaceShape({r:r, c:c, dirVec:dir}, tile, f.v, true);
         drillBoreShapes.set(f, shape);
       }
-      drawDrillFace(shape, f);
+      drawDrillFace(shape, f, patch);
     }
   }

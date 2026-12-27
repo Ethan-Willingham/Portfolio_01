@@ -13,25 +13,35 @@
   var workshopHoverFadeT = {};
   var shopWorkshopModalEnterT = 0;
 
-  // Same ram, cutting teeth and scale relationships as the installed tool.
-  // Small list icons omit the ram to keep the silhouette legible.
-  function drawShopDrill(g, level, cx, cy, width, spin) {
-    var reach = 18, radius = drillToothRadius(level);
+  // A parked, right-facing miner on the workbench. The shared body painter
+  // takes its pose explicitly, independent of the rig out in the field.
+  var shopDrillMount = {shift:0, dip:0, pitch:0};
+  var shopTracks = {travel:0, frameTravel:0, roadAngle:0};
+  var shopLamp = {power:0.89, aim:-0.05};
+  function drawShopDrill(g, level, cx, cy, width, height, spin) {
+    var reach = 18, angle = -0.13;
+    var scale = Math.min(width / 45, height / 28);
     g.save();
     g.translate(cx, cy);
-    g.rotate(-0.17);
-    var scale = width / 30;
     g.scale(scale, scale);
-    g.translate(-11, 0);
+    g.translate(-22, -13);
+    g.fillStyle = 'rgba(4,10,12,0.56)';
+    g.beginPath();
+    g.ellipse(11.2, 25.4, 10.8, 0.96, 0, 0, Math.PI * 2);
+    g.fill();
+    drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp);
+    g.translate(17.8, 15.2);
+    g.rotate(angle);
     drawDrillRam(g, level, reach, upgrades.heatLevel > 0);
-    drawDrillHead(g, level, reach, 0, radius, spin == null ? -0.2 : spin, -0.17);
+    drawDrillHead(g, level, reach, 0, drillToothRadius(level), spin, angle);
     g.restore();
   }
 
+  // The small inventory squares retain just the cutter silhouette.
   function drawDrillUpgradeSprite(cx, cy, size, level) {
     level = drillArtTier(level);
     if (size < 36) drawDrillHead(ctx, level, cx, cy, size * 0.53, -0.2);
-    else drawShopDrill(ctx, level, cx, cy, size * 1.22);
+    else drawShopDrill(ctx, level, cx, cy, size * 1.22, size, -0.2);
   }
 
   function drillShopTierLook(level) {

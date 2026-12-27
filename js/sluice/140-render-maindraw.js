@@ -658,6 +658,7 @@
     var _renderT1 = performance.now();
     if (typeof hollowsBackground === 'function') hollowsBackground();
     if (typeof watershedBackdrop === 'function') watershedBackdrop();
+    captureDrillWalls(startRow, endRow, startCol, endCol);
     if (!PERF_DISABLE_TERRAIN_CHUNKS) {
       drawTerrainChunks(startRow, endRow, startCol, endCol);
       drawRiverBeds();
@@ -675,7 +676,6 @@
     perfMark('render.terrain', _renderT1);
     var _renderT2 = performance.now();
     var _renderT2Tiles = _renderT2;
-    visibleDrillBores.length = 0;
 
     for (var r = startRow; r <= endRow; r++) {
       var rowDepth = r - SKY_ROWS;
@@ -686,7 +686,6 @@
         if (tile) {
           var tx = c * TILE;
           var ty = r * TILE;
-          if (tile.bore) visibleDrillBores.push(r, c, tile);
 
           // Earth station foundation: a poured-concrete panel per tile.
           // Each panel has a top wear surface, water-stained base, 3-tone
@@ -1010,8 +1009,9 @@
 
     // Include the hatch and atlas ores, but keep imprints out of the
     // untouched face sample. Both active and parked cuts use this pass.
-    for (var ib = 0; ib < visibleDrillBores.length; ib += 3) {
-      drawDrillBore(visibleDrillBores[ib], visibleDrillBores[ib + 1], visibleDrillBores[ib + 2]);
+    for (var ib = 0; ib < visibleDrillBores.length; ib++) {
+      var bore = visibleDrillBores[ib];
+      drawDrillBore(bore.r, bore.c, bore.tile, bore);
     }
 
     // Illuminate the terrain behind the tracks, gel and exhaust. Prepare

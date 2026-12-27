@@ -112,6 +112,12 @@
     var model = drillModel(tier);
     return model.ores.length ? 'Unlocks ' + model.ores.join(', ') + '.' : model.feature;
   }
+  function nsDrillPreview(tier) {
+    return function (cx, cy, width, height) {
+      var turn = combatReduceMotion ? 0 : nsRoomT * drillModel(tier).spin * 0.27;
+      drawShopDrill(ctx, tier, cx, cy, width, height, turn - 0.2);
+    };
+  }
   function nsDrillLadderItems() {
     var items = [];
     var lvl = upgrades.drillLevel || 1;
@@ -153,6 +159,7 @@
       sub: 'Tier ' + tier + ' of ' + maxTier,
       state: state,
       icon: function (cx, cy, px) { drawUpgradeIconBig('drill', cx, cy, px, tier); },
+      preview: nsDrillPreview(tier),
       stat: { label: 'CUT SPEED', cur: drillModel(tier).speed + 'X' },
       desc: nsDrillTierDesc(tier),
       priceLabel: priceLabel,
@@ -251,6 +258,7 @@
     };
     // The drill carries the first pushed level: the full tier ladder.
     if (def.key === 'drill') {
+      it.preview = nsDrillPreview(iconLevel);
       it.children = { title: 'DRILL TIERS', build: nsDrillLadderItems };
       it.childLabel = 'VIEW ALL ' + shop.drill.length + ' TIERS';
     }

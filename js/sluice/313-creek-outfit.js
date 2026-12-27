@@ -90,7 +90,7 @@
     function stage(level,title) {
       var tool=drillModel(level);
       return '<div><small>'+title+' · Tier '+level+'</small>'+
-        '<canvas data-assembly="'+level+'" width="440" height="244" aria-hidden="true"></canvas>'+
+        '<canvas data-assembly="'+level+'" width="460" height="280" role="img" aria-label="Miner with '+tool.name+(upgrades.heatLevel?' and heating coil':'')+'"></canvas>'+
         '<h3>'+tool.name+'</h3><span>'+tool.speed.toFixed(2)+'× cut speed</span></div>';
     }
     var rigs=stage(fitted,'Fitted');
@@ -139,8 +139,8 @@
       var turn=t*t*(3-2*t);
       tools.forEach(function(el){
         var g=el.getContext('2d'),level=+el.dataset.assembly;
-        g.clearRect(0,0,440,244);
-        drawShopDrill(g,level,220,122,406,turn*drillModel(level).spin*0.6-0.2);
+        g.clearRect(0,0,el.width,el.height);
+        drawShopDrill(g,level,el.width/2,el.height/2,el.width,el.height,turn*drillModel(level).spin*0.6-0.2);
       });
       if(animate&&t<1)requestAnimationFrame(paint);
     }

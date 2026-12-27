@@ -115,22 +115,13 @@
     ctx.fill();
   }
 
-  // v23.36 — static rig-part gradients built once, not every frame. drawPlayer
-  // runs every frame (the rig is always on screen) and re-created 7 gradients
-  // whose endpoints and stops are pure literals (the hull/cupola/etc.
-  // bodywork). These are drawn in the rig's LOCAL coordinate frame, and a
-  // canvas gradient's coordinates are applied in whatever user space is active
-  // at fill time, so a reused object paints identically frame to frame
-  // regardless of the rig's world position/zoom/flip. The drill bit gradients
-  // are deliberately NOT cached: their endpoints follow the live drill
-  // extension and their stops switch on drill tier. Pixel-identical.
-  // Built lazily with the main ctx (drawPlayer only ever runs in the main
-  // render pass, never with ctx swapped to a chunk canvas), and a CanvasGradient
-  // is bound to its creating context, so this stays valid for the run.
-  var _playerGrads = null;
-  function ensurePlayerGrads() {
-    if (_playerGrads) return _playerGrads;
-    var g = {};
+  // Static finishes are painted in local rig coordinates. Cache a set per
+  // drawing context, letting the Outfit canvases go when the panel closes.
+  var playerGradientCache = new WeakMap();
+  function ensurePlayerGrads(ctx) {
+    var g = playerGradientCache.get(ctx);
+    if (g) return g;
+    g = {};
     g.track = ctx.createLinearGradient(0, 18, 0, 25);
     g.track.addColorStop(0, '#2a2f2c');
     g.track.addColorStop(0.55, '#151817');
@@ -163,7 +154,7 @@
     g.glass.addColorStop(0.32, 'rgba(255,182,81,0.19)');
     g.glass.addColorStop(0.65, 'rgba(255,158,50,0.05)');
     g.glass.addColorStop(1, 'rgba(255,145,47,0)');
-    _playerGrads = g;
+    playerGradientCache.set(ctx, g);
     return g;
   }
 
@@ -290,15 +281,14 @@
     return { x: 4.6 + Math.cos(angle) * radius, y: 21.7 + Math.sin(angle) * radius, angle: angle + Math.PI * 0.5 };
   }
 
-  function drawPlayerTracks() {
-    var a = playerTrackAnim;
+  function drawPlayerTracks(ctx, a, dir, finish) {
     var pitch = PLAYER_TRACK_LENGTH / PLAYER_TRACK_LINKS;
     ctx.save();
     // The body caller already mirrored the hull. This symmetric assembly
     // keeps its own world-facing frame, including its top-left metal light.
-    if (player.dir < 0) { ctx.translate(PLAYER_W, 0); ctx.scale(-1, 1); }
+    if (dir < 0) { ctx.translate(PLAYER_W, 0); ctx.scale(-1, 1); }
     // Keep the original compact, dark track housing and plain wheel faces.
-    ctx.fillStyle = ensurePlayerGrads().track;
+    ctx.fillStyle = finish;
     roundRect(ctx, 1.3, 18.3, 19.4, 6.8, 2.2, true);
     ctx.strokeStyle = '#050606';
     ctx.lineWidth = 1;
@@ -351,15 +341,15 @@
   // draw path with an angle + alpha override. Expects the caller to have set
   // up the full body transform (translate + tilt + squash + flip); the drill
   // assembly is NOT part of this pass, it stays world-space in drawPlayer.
-  function drawPlayerRigBody(t, suspension) {
-    var pgrad = ensurePlayerGrads();
+  function drawPlayerRigBody(ctx, t, suspension, motion, tracks, dir, lamp) {
+    var pgrad = ensurePlayerGrads(ctx);
 
     // Rigid running gear stays planted while the sprung hull settles.
-    drawPlayerTracks();
+    drawPlayerTracks(ctx, tracks, dir, pgrad.track);
 
     ctx.save();
-    ctx.translate(11 + drillAnim.shift, 18 + (suspension || 0) + drillAnim.dip);
-    ctx.rotate(drillAnim.pitch);
+    ctx.translate(11 + motion.shift, 18 + (suspension || 0) + motion.dip);
+    ctx.rotate(motion.pitch);
     ctx.translate(-11, -18);
 
     // ----- Heavy cast armor hull -----
@@ -472,7 +462,7 @@
 
     // The cab catches a thin reflection on the rolled lip and rear
     // shoulder. Keep the tread contact dark, even in the deepest tunnels.
-    var power = rigLamp.power;
+    var power = lamp.power;
     ctx.save();
     ctx.globalAlpha *= 0.24 + 0.41 * power;
     ctx.lineWidth = 0.65;
@@ -491,7 +481,7 @@
     // Recess the amber lens in a dark hood. The glow sits behind the
     // rim, keeping the miner's silhouette intact against a close wall.
     ctx.translate(RIG_LAMP_X, RIG_LAMP_Y);
-    ctx.rotate(rigLamp.aim);
+    ctx.rotate(lamp.aim);
     if (power > 0) {
       ctx.save();
       ctx.globalAlpha *= power;
@@ -541,7 +531,7 @@
       ctx.translate(PLAYER_W, 0);
       ctx.scale(-1, 1);
     }
-    drawPlayerRigBody(t, suspension);
+    drawPlayerRigBody(ctx, t, suspension, drillAnim, playerTrackAnim, player.dir, rigLamp);
     ctx.restore();
   }
 

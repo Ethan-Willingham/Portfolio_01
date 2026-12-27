@@ -23,7 +23,6 @@
       drill:d, x:x, y:y, dx:dx, dy:dy, v:v, age:0, progress:0, bite:0,
       parked:parked, moon:!!tile.ownDebris, level:level, model:model, radius:model.radius,
       mouth:tile.ownDebris ? '#171a28' : ice ? '#122e43' : hot ? '#36130e' : '#30241b',
-      inside:tile.ownDebris ? '#0b0d17' : ice ? '#071421' : hot ? '#190805' : '#170f0c',
       soft:soft, shiny:!!tile.shiny, hard:!soft && tile.type !== 'coal' && tile.type !== 'methaneice',
       mid:rock ? pal.mid : def.color, edge:rock ? pal.warm || pal.hi : mineShade(def.color, 0.45),
       dark:rock ? pal.bot : mineShade(def.color, -0.56),

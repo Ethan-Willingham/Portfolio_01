@@ -112,16 +112,27 @@
 
   // The bevel and the missing centre of every freed plate share one path.
   function drillSocket(f, outside) {
-    var reach = f.feed + (f.radius || 6.4), scale = (f.radius || 6.4) / 6.4;
+    var bit = f.radius || 6.4, reach = Math.max(.25, (f.feed + bit) * f.bite);
+    // A little extra width where the shoulders entered the material,
+    // then uneven facets wrapping the actual swept radius of the teeth.
+    var span = Math.min(reach, bit), root = reach - span, v = f.v;
     var path = new Path2D();
-    if (outside) path.rect(-4, -24, 44, 48);
-    function edge(u, v) { path.lineTo(u, f.v + v * scale); }
-    path.moveTo(-1, f.v - 7.3 * scale);
-    edge(reach * 0.38, -6.5); edge(reach * 0.60, -7.45);
-    edge(reach - 1.6, -5.7); edge(reach + 0.9, -3.3);
-    edge(reach + 0.45, -1.8); edge(reach + 1.35, 0.8);
-    edge(reach - 0.7, 4.6); edge(reach * 0.72, 5.2);
-    edge(reach * 0.51, 7.35); edge(reach * 0.16, 6.8); edge(-1, 8.1);
+    if (outside) path.rect(-8, -24, 48, 48);
+    function edge(u, h) { path.lineTo(u, v + h * bit); }
+    path.moveTo(-6, v - 1.57 * bit);
+    path.quadraticCurveTo(-.75, v - 1.08 * bit, root * .5, v - 1.09 * bit);
+    edge(root + span * .21, -1.13);
+    edge(root + span * .55, -.89);
+    edge(root + span * .73, -.86);
+    edge(root + span * .94, -.49);
+    edge(root + span * .90, -.29);
+    edge(root + span * 1.07, .05);
+    edge(root + span * .94, .44);
+    edge(root + span * .65, .81);
+    edge(root + span * .45, .83);
+    edge(root + span * .23, 1.05);
+    edge(root * .62, 1.02);
+    path.quadraticCurveTo(-.9, v + 1.15 * bit, -6, v + 1.56 * bit);
     return path;
   }
 
@@ -188,44 +199,44 @@
     ctx.fillStyle = '#160f0c'; ctx.fill();
   }
 
-  function drawDrillFace(s, f) {
+  function drawDrillFace(s, f, patch) {
     f = f || s;
     if (s.released || f.bite <= 0 || f.progress <= 0) return;
     if (s.soil) {
-      drawSoilCut(s, f, false);
+      drawSoilCut(s, f, false, patch);
       return;
     }
-    var p = f.progress, v = f.v, reach = f.feed + (f.radius || 6.4);
+    var p = f.progress, reach = Math.max(.25, (f.feed + (f.radius || 6.4)) * f.bite);
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
-    ctx.beginPath(); ctx.rect(0, -16, TILE, TILE); ctx.clip();
+    var apron = s.moon ? 0 : 6;
+    ctx.beginPath(); ctx.rect(-apron, -16, TILE + apron, TILE); ctx.clip();
     ctx.lineJoin = 'bevel';
-    ctx.globalAlpha = f.bite * (0.54 + p * 0.4);
+    ctx.globalAlpha = f.bite * (0.31 + p * 0.55);
     for (var i = s.timber ? 0 : 1; i < s.rays.length; i++) {
       var delay = s.timber ? i * 0.17 : i === 2 ? 0 : i === 1 ? 0.14 : i === 4 ? 0.27 : 0.42;
       var amount = (p - delay) / (s.timber ? 0.29 : 0.94 - delay);
-      drawCutFault(s.rays[i], amount, (1.1 + p * 1.38) * Math.min(1, amount * 3), s.edge);
+      drawCutFault(s.rays[i], amount, (0.72 + p * 1.13) * Math.min(1, amount * 3), s.edge);
     }
-    // Scalloped socket. A dark recess and a freshly chipped bevel put the
-    // wheel between the two lips of the hole, even on black coal.
     var socket = drillSocket(f, false);
-    ctx.globalAlpha = f.bite;
-    var cavity = ctx.createLinearGradient(0, 0, reach, 0);
-    cavity.addColorStop(0, s.mouth);
-    cavity.addColorStop(0.84, s.inside);
-    cavity.addColorStop(1, s.dark);
-    ctx.fillStyle = cavity; ctx.fill(socket);
-    ctx.strokeStyle = s.dark; ctx.lineWidth = 1.8; ctx.stroke(socket);
-    ctx.globalAlpha *= 0.63;
-    ctx.translate(0, v);
-    ctx.scale(1, (f.radius || 6.4) / 6.4);
-    ctx.strokeStyle = s.edge; ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    ctx.moveTo(reach * 0.38, -7.3); ctx.lineTo(reach * 0.6, -8.15);
-    ctx.lineTo(reach - 1.4, -6.45); ctx.lineTo(reach + 1.6, -3.65);
-    ctx.moveTo(reach + 2, 1); ctx.lineTo(reach, 5.25); ctx.lineTo(reach * 0.72, 6.05);
-    ctx.moveTo(reach * 0.51, 8); ctx.lineTo(reach * 0.16, 7.6);
-    ctx.stroke();
+    // Bevel only the solid side. The inside of the cut shares the same
+    // parallax, mineral bands and lighting as the open tunnel.
+    var fade = Math.max(3.2, reach * .53);
+    var lip = ctx.createLinearGradient(0, 0, fade, 0);
+    lip.addColorStop(0, 'transparent'); lip.addColorStop(1, s.dark);
+    ctx.globalAlpha = .72 * f.bite;
+    ctx.strokeStyle = lip; ctx.lineWidth = 2.25; ctx.stroke(socket);
+    var glint = ctx.createLinearGradient(0, 0, fade, 0);
+    glint.addColorStop(0, 'transparent'); glint.addColorStop(1, s.edge);
+    ctx.save();
+    // Light falls on the lower shelf. Keep it on the same world side
+    // when the player turns, or when the tool reaches overhead.
+    ctx.translate(s.dy * .68 + s.dx * .26, s.dx * .68 - s.dy * .26);
+    ctx.globalAlpha = .5 * f.bite;
+    ctx.strokeStyle = glint; ctx.lineWidth = .8; ctx.stroke(socket);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+    openDrillCut(s, socket, reach, patch);
     ctx.restore();
   }
 
