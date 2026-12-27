@@ -1,0 +1,229 @@
+  // Hollow Creek's instrument rail and field book. Native hit targets keep the
+  // canvas for driving, dragging a visitor or firing the nozzle.
+  var p3UI=null,p3El={},p3Tab='pump',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
+  var p3Icons = {
+    mark:'M2 4h5v4l9 7h6v4h-8L2 10z M4 14l8 6 M13 5h8l-3 4h-3z',
+    shell:'M6 19Q-1 9 5 5Q12 -1 19 5Q25 10 17 19L18 21H6Z M11 18Q3 8 6 5 M13 18Q20 10 18 4 M12 18V3 M9 18L2 9 M15 18L22 9 M7 18H17',
+    cash:'M5 8l4-5h7l4 5v9l-5 4H8l-5-5z M11 8h5m-5 0c-3 0-3 4 0 4h2c3 0 3 4 0 4H8M12 7v10',
+    sun:'M17 12a5 5 0 1 0-10 0a5 5 0 0 0 10 0 M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12l2 2M4 20l2-2M18 6l2-2',
+    moon:'M20 15a9 9 0 1 1-11-11A9 9 0 0 0 20 15ZM17 3v6m-3-3h6',
+    weather:'M6 15a4 4 0 0 1 1-8a6 6 0 0 1 11 1a4 4 0 0 1 0 8 M8 17l-1 3M13 17l-1 3M17 19l-1 3',
+    snow:'M12 2v20M3 7l18 10M3 17L21 7 M9 4l3 3l3-3 M9 20l3-3l3 3 M3 11l4-2V5 M21 13l-4 2v4 M3 13l4 2v4 M21 11l-4-2V5',
+    bath:'M2 12h20v2c0 4-3 6-6 6H8c-4 0-6-3-6-6z M6 21v1m12-1v1M7 9Q5 7 7 5M12 9c-3-3 3-4 0-7M17 9q-2-2 0-4',
+    pump:'M4 12l12-6 3 6-12 6-3-6Z M16 7l4-2 2 5-4 1M7 18l2 4 4-2-2-4M3 12l-2 1m3 2-2 1 M10 10l2 4',
+    gear:'M14 4l-2 5 3 3 5-2c0 5-4 7-8 5l-6 6a2 2 0 0 1-3-3l6-6C6 8 10 3 14 4Z',
+    map:'M3 4L10 2l5 3 6-2v16l-6 2-5-3-7 2z M10 2v16m5-13v16',
+    scoop:'M3 5v7c0 5 3 9 9 9s9-4 9-9V5 M12 2v12l-4-4m4 4 4-4M6 16h12',
+    burst:'M12 3C10 7 5 10 5 14a7 7 0 1 0 14 0C19 10 14 7 12 3Z M9 14c0 2 1 3 2 3',
+    cargo:'M2 6L12 2l10 4v12l-10 4-10-4zM2 6l10 4 10-4m-10 4v12M7 4l10 4v5',
+    down:'M3 3l9 7 9-7M3 11l9 7 9-7',
+    locate:'M12 1v5M1 12h5m6 6v5m6-11h5 M20 12a8 8 0 1 1-16 0a8 8 0 0 1 16 0 M10 14l2-4 2 4',
+    close:'M5 5l14 14M19 5L5 19', line:'M5 13a7 7 0 1 0 14 0M5 13l4 3M12 11V2L8 6m4-4 4 4',
+    prism:'M2 10l5-6h10l5 6-10 11zM2 10h20M8 10l4 11 4-11-4-6z',
+    arrow:'M4 12h16m-6-6 6 6-6 6',
+    eye:'M2 12Q12-3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'
+  };
+  function p3Icon(name) {
+    return '<svg aria-hidden="true" class="hc-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+p3Icons[name]+'"/></svg>';
+  }
+  function p3Btn(id,label,icon,key,title) {
+    return '<button type="button" data-hc="'+id+'" id="hc-'+id+'" title="'+(title||label)+'">'+(icon?p3Icon(icon):'')+'<span>'+label+'</span>'+(key?'<kbd>'+key+'</kbd>':'')+'</button>';
+  }
+  function p3Build() {
+    if(p3UI)return;
+    var root=document.createElement('div');root.id='hc';
+    root.innerHTML=
+      '<div id="hc-game">'+
+      '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Sunrise, sunset and weather"><i id="hc-sun"></i><span id="hc-clock"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+'</div>'+
+      '<div class="hc-right hc-group"><b id="hc-cash"></b><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
+      '<div id="hc-outdoors"><div id="hc-rail">'+
+      '<div id="hc-stamp">'+p3Icon('mark')+'<div>SLUICE<small>HOLLOW CREEK</small></div></div>'+
+      '<div class="hc-instruments">'+
+      '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
+      '<div id="hc-depth"><small>Depth</small><b></b></div>'+
+      '<button id="hc-cargo" data-hc="cargo" title="Open cargo manifest [I]"><small>Ore cargo</small><b></b></button></div>'+
+      '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Outfit','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
+      '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch (right click)')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
+      '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
+      '<div id="hc-cue"></div>'+
+      '</div>'+
+      '<div id="hc-warm"><div id="hc-steam"><div><small>THE BANYA</small><strong id="hc-heat"></strong></div><div id="hc-teach"></div>'+
+      '<div id="hc-guestlist"></div>'+p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+p3Btn('bell','Ring bell','','','Call in a visitor from outside')+'</div></div>'+
+      '</div><div id="hc-earned" role="status"></div><section id="hc-desk" hidden></section>';
+    canvas.parentNode.appendChild(root);p3UI=root;
+    root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
+    root.addEventListener('click',function(e){
+      var b=e.target.closest('[data-hc]'); if(!b||b.disabled)return;
+      e.stopPropagation();p3Action(b.dataset.hc); if(!p3Pane){b.blur();canvas.focus({preventScroll:true});}
+    });
+    root.addEventListener('contextmenu',function(e){e.preventDefault();});
+    if(!p3El.bath||!ENABLE_BATH)p3El.bath.hidden=true;
+  }
+  function p3Key(e) {
+    if (!p3 || e.altKey || e.metaKey || e.ctrlKey || gamePaused || mobileLandscapeBlocked) return false;
+    var k=e.key.toLowerCase();
+    if(p3Pane) {
+      if(k==='tab'||k==='enter'||k===' ')return true;
+      if(!e.repeat && (k==='escape'||k==='g'||k==='j')) {
+        if(k==='g'&&p3Pane!=='rig')p3Open('rig');
+        else if(k==='j'&&p3Pane!=='book')p3Open('book');
+        else p3Close();
+      }
+      e.preventDefault();return true;
+    }
+    if (sluiceStationOpen || ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
+    if (bathMode) return false;
+    var actions={g:'rig',j:'book',v:'bath',h:'hide',y:'gate',n:'nav',x:'jet',u:'line',c:'cold'};
+    if (p3Jet.armed && k==='escape') {p3Jet.armed=false;p3Jet.pointer=null;e.preventDefault();return true;}
+    if(!actions[k] || (k==='c'&&!p3Jet.armed) || (k==='u'&&!p3.recall))return false;
+    e.preventDefault();if(!e.repeat)p3Action(actions[k]);return true;
+  }
+  function p3Action(key) {
+    if (gamePaused||!p3)return;
+    if(key==='wash') {if(sluiceStationCanOpen()) sluiceStationToggle();else showMsg('Return to the mill at the surface to wash your haul.');}
+    if(key==='scoop')siphonToggle();
+    if(key==='tank')siphonCycle();
+    if(key==='jet')p3ToggleJet();
+    if(key==='cold'&&p3.pump>=2)p3Jet.cooling=!p3Jet.cooling;
+    if(key==='line')p3Recall();
+    if(key==='dump')siphonDump();
+    if(key==='gate'){
+      if(!p3AtGate())showMsg('The spillway valve is at the mill.');
+      else if(!p3.cistern)showMsg('Wash soil and sell finds to fill the mill tank.');
+      else {p3Gate=!p3Gate;sfxPlay('ui-click');}
+    }
+    if(key==='dawn'||key==='dusk'){p3WindClock(key==='dawn'?.228:.728);p3Close();}
+    if(key==='bath') {if(p3Town())p3Welcome();else showMsg('Return to town to visit the bathhouse.');}
+    if(key==='bell')p3Invite();
+    if(key==='vent'){p3.vent=!p3.vent;sfxPlay('ui-click');}
+    if(key==='leave')bathExit();
+    if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg('Press H or tap the eye to bring back the instruments.');}
+    if(key==='nav')p3Nav=!p3Nav;
+    if(key==='cargo')cargoManifestToggle();
+    if(key==='rig'||key==='book'||key==='weather'||key==='almanac')p3Open(key);
+    if(key==='close')p3Close();
+    if(key==='close-tow')p3Close();
+    if(key==='rescue'){
+      if(p3.recall && p3.hold<=0 && player.y>=SKY_ROWS*TILE+2){p3Close();p3Recall();}
+      else p3Open('tow');
+    }
+    if(key==='tow-back'){p3Close();siphonStop();siphon.equipped=false;bailoutToTown();}
+    if(key==='catalog'){p3Close();ledgerToggle();}
+    if(key==='shop'){p3Close();if(p3Town())enterShopFloor();}
+    if(key==='hints'){p3.hints=!p3.hints;p3Open('book');}
+    if(key.indexOf('weather-')===0){p3Front(key.slice(8));p3Close();}
+    if(key.indexOf('part-')===0){p3Tab=key.slice(5);p3Open('rig');}
+    if(key==='order')p3Buy();
+    p3LastHud=0;
+  }
+  function p3Text(el,s){s=String(s);if(el.textContent!==s)el.textContent=s;}
+  function p3Lit(b,flag) {if(b.classList.contains('lit')!==!!flag)b.classList.toggle('lit',!!flag);}
+  function p3ShowShell(){
+    if(!p3UI)return;
+    var el=p3El.earned;
+    var count=p3Loot.n || 1;
+    var gain='+'+count+' pearl shell'+(count>1?'s':'')+(p3Loot.n?'    ·    $'+count*BATH_VISIT.pay:'');
+    el.innerHTML=p3Icon('shell')+'<div><b>'+gain+'</b><small>'+(p3Loot.name?p3Loot.name+' shed the last stone':'Found in the old workings')+'</small></div>';
+    el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit');
+  }
+  function p3AimText() {
+    if(!p3Nav)return 'Show bearing';
+    var h=hollowsNext();
+    if(!h)return 'All six pearls recovered';
+    var x=player.x+PLAYER_W*.5,y=player.y+PLAYER_H*.5;
+    var deep=y>SKY_ROWS*TILE+TILE*.65;
+    var dx=(deep?h.x:h.entryX)-x,dy=h.y-y;
+    var mark=Math.abs(dx)<TILE*1.5?(deep&&dy<0?'↑':'↓'):(dx>0?'→':'←');
+    var side=Math.round(Math.abs(dx)/TILE);
+    if(deep && side>2)mark=dx>0?(dy>TILE*2?'↘':dy<-TILE*2?'↗':'→'):(dy>TILE*2?'↙':dy<-TILE*2?'↖':'←');
+    var dist=Math.round((deep?Math.hypot(dx,dy):Math.abs(dx))/TILE);
+    return h.name+'   '+mark+' '+(!deep&&side<2?'  Dig here':dist+' m');
+  }
+  function p3Cue() {
+    if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   V  Bring to the baths';
+    if(p3Jet.armed)return (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');
+    if(siphon.equipped)return 'Scoop running   /   F to stow   ·   Right click to dump & launch';
+    if(!p3.hints)return '';
+    if(player.fuel<maxFuel*.23&&player.y>SKY_ROWS*TILE)return p3.recall?'U    Winch home with your cargo':'Low fuel    /    Space to climb back to town';
+    if(p3.played<6)return 'A D   Drive      S   Dig      Space   Fly      Drag the soft slime';
+    if(p3.played<12 && player.y<SKY_ROWS*TILE)return 'A visitor from the sky. Try bouncing it off the roof of your rig.';
+    if(player.y>(SKY_ROWS+2)*TILE&&!hollowsFound())return 'Find the glowing pearl   ·   F scoops water   ·   Space flies up';
+    if(hollowsFound()===1 && p3.pump<1 && player.y>(SKY_ROWS+2)*TILE && player.y<(SKY_ROWS+12)*TILE)
+      return 'Hold Space to climb the shaft   ·   Steer onto land at the top';
+    if(p3Town()&&hollowsFound()&&p3.pump<1 && money>=85)return 'Hydrojet available    /    G to outfit your rig';
+    if(paydirt.pending && paydirt.pending.status==='ready')return 'P    Collect your wash at the mill';
+    if(p3Town()&&bathGuests.some(function(g){return !g.paid;})&&!bathServed)return 'V    A guest is waiting in the bathhouse';
+    if(p3.played<38&&p3Town()&&!hollowsFound())return 'Follow the turquoise seam below the mill   ·   Hold S to drill';
+    if(p3Town()&&paydirtUsed()>=2)return 'P    Wash your load at the mill';
+    if (p3.played<52 && p3Town())return 'P    Try the mill with the starter gravel';
+    return '';
+  }
+  function p3BathHud() {
+    var t=bathThermalTemperature(), litres=Math.floor(bathWater/100), info='';
+    var bed=hearthBeds.boiler;
+    var burning=bed.chunks.some(function(b){return b.lit&&!b.ash;});
+    var ready=bathCanServe(), fuel=bed.chunks.some(function(b){return !b.ash;});
+    if (bathWater<BATH_MIN_WATER) info=bathWaterCount()<4000-bathWater?'Bring water from a spring. Scoop it with F, then come back.':
+      bathTool.mode==='hose'?'Hold over the copper bowl to pour. Aim for 60–75 L.':'Press 2 for the hose. Pour at least 40 L into the copper bowl.';
+    else if(p3.vent)info='Vent open. It closes automatically at 38°C.';
+    else if(t>48)info='Too hot. Open the vent with Cool bath or add cold water.';
+    else if(ready)info='Bath ready. Guests hop in themselves. Try the claw with 1.';
+    else if(!fuel)info=bathCoalCount()?'Press C and click inside the firebox below the tub to drop coal.':'Drill a coal seam and return with the coal in your cargo bay.';
+    else if(!burning)info='Press F. Drag the striker across the coal to throw sparks.';
+    else info='Tap B to pump the bellows. Guests soak at 30–48°C.';
+    if(bathTool.mode==='claw')info=bathTool.held?'Move the claw over the bath. Click to release.':'Point at a guest and click to grab. Click again to let go.';
+    if(!bathGuests.length&&skySlimes.length&&skySlimes[0].age>1.2)info='Ring the bell to invite a visitor from outside.';
+    p3El.vent.hidden=t<40&&!p3.vent;
+    p3Text(p3El.vent.querySelector('span'),p3.vent?'Close vent':'Cool bath');
+    p3Lit(p3El.vent,!!p3.vent);
+    p3Text(p3El.heat,litres+' L  ·  '+t.toFixed(1)+'°C');p3Lit(p3El.heat,ready);
+    if(isMobile)info=info.replace('Press 2 for the hose.', 'Tap Hose.').replace('Press C and click inside the firebox below the tub to drop coal.','Pick coal, then tap the firebox below the tub.').replace('Press F.','Tap Striker.').replace('Tap B to pump the bellows.', 'Pump the bellows.').replace('Try the claw with 1.', 'Try the claw.').replace('Scoop it with F','Scoop it').replace('click','tap').replace('Click','Tap');
+    p3Text(p3El.teach,info);
+    p3El.bell.hidden=bathGuests.length>=bathGuestCap||(!skySlimes.length&&!siphon.passenger);
+    p3Text(p3El.guestlist,bathGuests.map(function(g){return p3Name(g.s.id)+'  '+(g.paid?'✓':Math.floor(100*g.soak/BATH_VISIT.seconds)+'%');}).join('   ')||'Waiting for guests');
+  }
+  function p3Refresh(){
+    if (!p3||!player||introPhase!=='done'){if(p3UI)p3UI.hidden=true;return;}
+    if(!p3UI)p3Build();
+    var hide=gameWon||gameOver||sluiceStationOpen||ledgerOpen||cargoManifestOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
+    if(p3UI.hidden!==hide)p3UI.hidden=hide;
+    if(hide || p3Pane) return;
+    var now=performance.now();if(now-p3LastHud<87)return;p3LastHud=now;
+    var a=p3El;
+    a.bath.hidden=!ENABLE_BATH;
+    a.outdoors.hidden=bathMode;a.warm.hidden=!bathMode;
+    var height=Math.max(52,Math.round(consoleHeight()));
+    if(p3UI.style.getPropertyValue('--rail')!==height+'px') p3UI.style.setProperty('--rail',height+'px');
+    p3UI.className=(bathMode?'inside ':'')+(p3Watch&&!bathMode?'watch ':'')+(isMobile?'mobile':'');
+    p3Text(a.cash,'$'+money.toLocaleString('en-US'));p3Text(a.count,p3.shells);
+    if(bathMode){p3BathHud();return;}
+    var mins=Math.floor(timeOfDay*1440)%1440;
+    p3Text(a.clock,'Day '+p3.day+'  ·  '+('0'+Math.floor(mins/60)).slice(-2)+':'+('0'+mins%60).slice(-2));
+    var sym=weather.pcp>.04?(rain.climate.kind==='snow'?'snow':'weather'):computeSunY(timeOfDay)>0?'sun':'moon';
+    if(a.sun.dataset.symbol!==sym){a.sun.dataset.symbol=sym;a.sun.innerHTML=p3Icon(sym);}
+    var fuel=Math.round(player.fuel/maxFuel*100),hull=Math.round(player.hull/getMaxHull()*100);
+    p3Text(a.fuel,fuel+'%'); p3Text(a.hull,hull+'%');
+    a.fbar.style.width=fuel+'%';a.hbar.style.width=hull+'%';
+    p3Lit(a.fbar,fuel<20);p3Lit(a.hbar,hull<30);
+    var d=Math.floor((player.y+PLAYER_H-SKY_ROWS*TILE+.1)/TILE);
+    p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');p3Text(a.depth.lastChild,(d<-1?-d:Math.max(0,d))+' m');
+    p3Text(a.cargo.lastChild,cargoUsed()+' / '+maxCargo);
+    p3Lit(a.cargo,cargoUsed()>=maxCargo);
+    var count=paydirtStored()+paydirtUsed();
+    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice'+(count?' · '+count:''));
+    p3Lit(a.wash,!!(count || paydirt.pending)&&sluiceStationCanOpen());
+    var waiting=bathGuests.filter(function(g){return !g.paid;}).length;
+    p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?' · '+waiting:''));
+    p3Lit(a.scoop,siphon.equipped);p3Lit(a.jet,p3Jet.armed);p3Lit(a.cold,p3Jet.cooling);
+    a.gate.hidden=!p3AtGate()||!p3.cistern;
+    p3Text(a.gate.querySelector('span'),(p3Gate?'Close':'Spillway')+' '+Math.ceil(p3.cistern/100)+' L');
+    p3Lit(a.gate,p3Gate);
+    a.jet.hidden=!p3.pump;a.cold.hidden=!(p3.pump>=2 && p3Jet.armed);
+    a.line.hidden=!p3.recall||d<1;a.line.disabled=p3.hold>0;
+    a.dump.hidden=!(siphonTotal()||siphon.passenger);
+    a.tank.hidden=!(siphonTotal()||siphon.equipped||p3Jet.armed);
+    var tank=liquidCatalog[siphon.selected];
+    p3Text(a.tank.querySelector('span'), tank.name+' '+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
+    p3Text(a.tip.querySelector('span'),p3AimText());
+    var str=p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
+  }

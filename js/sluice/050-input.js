@@ -4,6 +4,7 @@
       if (mobileLandscapeBlocked) return;
       if (introPhase !== 'done') return;
       if (deathKeyDown(e)) return;
+      if (typeof p3Key==='function' && p3Key(e)) return;
       // Native menu buttons and sliders own their keyboard input while paused.
       if (gamePaused && e.key !== 'Escape') return;
       if (!gamePaused && sluiceStationOpen) {
@@ -78,6 +79,7 @@
     // input state any time we lose focus or visibility — also drop any
     // touch-d-pad state for the same reason.
     function clearAllInput() {
+      p3Jet.pointer=null;
       devWaterStop();
       gmTuningButtonSync();
       for (var k in keys) keys[k] = false;
@@ -145,6 +147,7 @@
     // the CPU/GPU drop to idle instead of redrawing the same frame ~120×/sec
     // forever. The loop is re-kicked (exactly once) by resumeGame.
     function pauseGame(reason) {
+      if (p3Pane && typeof p3Close==='function') p3Close();
       surfaceSlimeGrabEnd(undefined, true);
       devWaterStop();
       if (PAUSE_DISABLED) return;   // ?nopause=1 harness lever (020)
@@ -313,7 +316,7 @@
     if (right) { siphonPointerDown(x, y, id, true); return; }
     if (cargoManifestOpen) { cargoManifestPointerDown(x, y); return; }
     if (ledgerOpen) { ledgerPointerDown(x, y); return; }
-    if (cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), x, y)) {
+    if (isMobile && cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), x, y)) {
       cargoManifestToggle();
       return;
     }
@@ -336,7 +339,7 @@
       }
       return;
     }
-    if (UI_NEW && pointInItemWheelButton(x, y)) {
+    if (UI_NEW && isMobile && pointInItemWheelButton(x, y)) {
       openItemWheel(id);
       return;
     }
@@ -388,6 +391,11 @@
       return;
     }
 
+    if (!right && p3Jet.armed && siphonAvailable() && !isInDpadZone(x, y) && y < screenH * worldScale) {
+      p3Jet.x=x; p3Jet.y=y; p3Jet.pointer=id;
+      if (!siphonTotal()) showMsg('Empty nozzle. Press F and drive over water or snow.');
+      return;
+    }
     // Visible soft residents own a direct grab ahead of the building behind
     // them. HUD, menus, the liquid tool and the mobile d-pad keep priority.
     if (!right && !siphon.equipped && !isInDpadZone(x, y) && y < screenH * worldScale &&
@@ -478,6 +486,10 @@
   }
 
   function processPointerMove(x, y, id) {
+    if (p3Jet.armed && (id === 'mouse' || id === p3Jet.pointer)) {
+      p3Jet.x=x;p3Jet.y=y;
+      if(id===p3Jet.pointer)return;
+    }
     if (surfaceSlimeGrabMove(x / worldScale + cam.x, y / worldScale + cam.y, id)) return;
     if (siphonPointerMove(x, y, id)) return;
     if (cargoManifestOpen) { cargoManifestPointerMove(x, y); return; }
@@ -512,6 +524,7 @@
     }
   }
   function processPointerUp(id) {
+    if (id === p3Jet.pointer) p3Jet.pointer=null;
     surfaceSlimeGrabEnd(id, false);
     siphonPointerUp(id);
     if (cargoManifestOpen) { touch.active = false; return; }

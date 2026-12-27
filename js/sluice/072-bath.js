@@ -409,6 +409,12 @@
         bathScalePop();
         bathSteamPop();
         bathGuestColliders.length = 0;   // no stale fluid boundaries outside
+        if (bathWarp()) {
+          player.renderX=player.x; player.renderY=player.y;
+          drilling=null; player.drillGlideT=0; player.thrustSpool=0;
+          player.drillGlideLockX=player.drillGlideLockY=null;
+          resetFlightBank();
+        }
         cam.snap = true;
       }
       bathLayerVis(toInside);
@@ -418,7 +424,15 @@
       setTimeout(function () { if (ticket === bathTransitionSerial) bathFading = false; }, 240);
     }, 240);
   }
-  function bathEnter() { if (!bathMode) bathSwap(true); }
+  function bathEnter() {
+    if (!bathMode) {
+      if (siphon.passenger && bathGuests.length<bathGuestCap) {
+        var rider=skySlimeHydrate(siphon.passenger);
+        if(rider && bathGuestAccept(rider)) siphon.passenger=null;
+      }
+      p3Jet.armed=false; p3Jet.pointer=null; bathSwap(true);
+    }
+  }
   function bathExit()  { if (bathMode)  bathSwap(false); }
   function bathWarp() {
     if (typeof player === 'undefined' || !bathPickSite()) return false;
@@ -512,11 +526,11 @@
     var nav = hearthNavHeight(), layout = hearthRoomLayout(), scene = layout.scene;
     // Fit the vessel on the right and leave the dry landing above the tools.
     var main = BATH_FLOORS[0], mainCurve = bathTubCurve(main,main.tubs[0]);
-    var floorY = Math.max(88, Math.min(height * 0.38, height - 228));
+    var floorY = Math.max(72, Math.min(height * 0.38, height - (height<415?261:287)));
     var belowFloor = mainCurve.y0 - main.fr * TILE + layout.shoulderDepth +
       layout.outerWorldW / (HEARTH_PHI * HEARTH_PHI);
     worldScale = Math.min(scene.w / BATH_VIEW_W, layout.bodyWidth / (mainCurve.x1 - mainCurve.x0 + 80),
-      Math.max(44, height - floorY - 28) / belowFloor);
+      Math.max(44, height - floorY - (height<500?63:99)) / belowFloor);
     var viewportKey = width + ':' + height + ':' + nav + ':' + scene.h;
     if (bathViewportKey !== viewportKey) {
       bathToolCancel(); bathTool.rope = [];

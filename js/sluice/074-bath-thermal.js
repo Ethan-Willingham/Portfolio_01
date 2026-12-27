@@ -257,6 +257,21 @@
       if (x < 11) bathThermalMixPair(k, k + 1, dt, false);
       if (y < 5) bathThermalMixPair(k, k + 12, dt, true);
     }
+    // A vent through the copper jacket pulls heat into the outdoor air.
+    // Account for both surfaces and close the damper at bathing temperature.
+    if(p3 && p3.vent) {
+      if(t.meanC<=38) p3.vent=false;
+      else {
+        var ventK=1-Math.exp(-.043*dt);
+        var shellLoss=Math.max(0,t.copperC-20)*BATH_COPPER_CAPACITY*ventK;
+        t.copperC-=shellLoss/BATH_COPPER_CAPACITY;
+        t.airLossKJ+=shellLoss;
+        for(var vi=0;vi<t.energy.length;vi++){
+          var ventLoss=Math.max(0,t.energy[vi])*ventK;
+          t.energy[vi]-=ventLoss;t.airLossKJ+=ventLoss;
+        }
+      }
+    }
     t.steamRate.fill(0);
     for (var c = 0; c < 12; c++) {
       var s = t.surfaceCell[c]; if (s < 0 || t.capacity[s] <= 0) continue;

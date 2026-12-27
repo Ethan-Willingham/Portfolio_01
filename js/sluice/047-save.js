@@ -28,8 +28,8 @@
   // death-respawn flow. All writes are synchronous and ~tens of ms; they
   // only fire at docks, on a long timer, or at exit.
 
-  var SAVE_KEY_A = 'sluice.save.a';
-  var SAVE_KEY_B = 'sluice.save.b';
+  var SAVE_KEY_A = 'sluice.hollow.v3.a';
+  var SAVE_KEY_B = 'sluice.hollow.v3.b';
   // Bumped 1 -> 2 on the SINGLE_TOWN relaunch (2026-06-19). The world grid is
   // serialized at WORLD_COLS width and is the source of truth on load (worldgen
   // is not re-run), so a multi-town save (3188 wide) loaded into a single-town
@@ -234,6 +234,8 @@
       rain: rainSave(),
       pondStyle: worldPondStyle,   // v27.4: the Options pond style this world was built with (old saves: regular)
       world: saveSerializeWorld(),
+      hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
+      creek: typeof p3Save === 'function' ? p3Save() : null,
       bathhouse: bathServiceSave(),
       skySlimes: skySlimeSave(),
       surfaceSlimes: surfaceSlimeSave(),
@@ -251,9 +253,9 @@
       // Quitting while dead: apply the death penalty before persisting so a
       // reload cannot dodge it.
       if (gameOver) applyDeathPenalty();
-      var blob = JSON.stringify(saveBuild());
+      var blob = JSON.stringify(creekParticles(saveBuild(),creekPack));
       var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
-      localStorage.setItem(key, blob);
+      creekWrite(key,blob);
       saveLastMoney = money;
       saveLastCargoN = cargo.length;
       saveLastDepth = depthRecord;
@@ -296,7 +298,7 @@
         if (!raw) continue;
         var env = JSON.parse(raw);
         if (!env || env.v !== SAVE_VERSION || !env.world) continue;
-        if (!best || (env.n || 0) > (best.n || 0)) best = env;
+        if (!best || (env.n || 0) > (best.n || 0)) best = creekParticles(env,creekUnpack);
       } catch (e) { /* corrupt slot: the other one may still be fine */ }
     }
     if (best) saveCounter = best.n || 0;
@@ -309,6 +311,7 @@
   function saveApply(env) {
     var dec = saveDecodeWorld(env.world);
     world = dec.grid;
+    if (typeof hollowsRestore === 'function') hollowsRestore(env.hollows);
     terrainClearedKinds = dec.clearedKinds;
     // Worldgen side-outputs that must match the saved grid, not the fresh one.
     surfacePonds.length = 0;
@@ -355,6 +358,7 @@
     mineralLiquidRestore(env.mineralLiquids);
     rainRestore(env.rain);
     skySlimeRestore(env.skySlimes);
+    if (typeof p3Restore === 'function') p3Restore(env.creek);
     siphonRestore(env.siphon);
     if (siphon.passenger && skySlimes.length >= SKY_SLIME_MAX) skySlimes.length = SKY_SLIME_MAX - 1;
     bathServiceRestore(env.bathhouse);
@@ -437,7 +441,7 @@
   // The world is NOT touched.
   function respawnAtTown(ti) {
     if (ti == null || ti < 0) ti = 0;
-    player.x = (townStationCol(ti) - 4) * TILE + TILE / 2 - PLAYER_W / 2;
+    player.x = (townStationCol(ti) + 4) * TILE + TILE / 2 - PLAYER_W / 2;
     player.y = DECK_ROW * TILE - PLAYER_H;
     player.vx = 0; player.vy = 0;
     resetLandingFeedback();
@@ -507,10 +511,10 @@
   // here, and saveNow applies the death penalty first if the rig is dead.
   try {
     window.addEventListener('beforeunload', function () {
-      if (saveLastMoney !== -1 || money > 0 || cargo.length > 0 || paydirtUsed() > 0) saveNow('unload');
+      if (introPhase === 'done' && player) saveNow('unload');
     });
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden && (saveLastMoney !== -1 || money > 0 || paydirtUsed() > 0)) saveNow('hide');
+      if (document.hidden && introPhase === 'done' && player) saveNow('hide');
     });
   } catch (e) {}
 

@@ -21,20 +21,22 @@
       w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
       bowl: { x: outerX, y: outerY, w: outerW, h: outerH } };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
-    var cy = Math.max(60, Math.min(h - 218, landingY + 24));
+    var rowGap=Math.min(50,Math.max(33,Math.floor((h-151)/4)));
+    var rowHeight=rowGap-6;
+    var cy = Math.max(58, Math.min(h - (h<500?55:92) - rowGap*4, landingY + 18));
     var left = controls.x, right = left + cw + gap, half = (cw - gap) / 2;
-    var bin = { x: left, y: cy, w: cw, h: 44 };
-    var pump = { x: left, y: cy + 50, w: cw, h: 44 };
-    var action = { x: right, y: cy, w: cw, h: 44 };
-    var ash = { x: right, y: cy + 50, w: cw, h: 44 };
+    var bin = { x: left, y: cy, w: cw, h: rowHeight };
+    var pump = { x: left, y: cy + rowGap, w: cw, h: rowHeight };
+    var action = { x: right, y: cy, w: cw, h: rowHeight };
+    var ash = { x: right, y: cy + rowGap, w: cw, h: rowHeight };
     var tools = [
-      { x: left, y: cy + 100, w: half, h: 44 },
-      { x: left + half + gap, y: cy + 100, w: half, h: 44 },
-      { x: left, y: cy + 150, w: half, h: 44 },
-      { x: left + half + gap, y: cy + 150, w: half, h: 44 }
+      { x: left, y: cy + rowGap*2, w: half, h: rowHeight },
+      { x: left + half + gap, y: cy + rowGap*2, w: half, h: rowHeight },
+      { x: left, y: cy + rowGap*3, w: half, h: rowHeight },
+      { x: left + half + gap, y: cy + rowGap*3, w: half, h: rowHeight }
     ];
-    var water = { x: right, y: cy + 100, w: cw, h: 44 };
-    var meter = { x: right, y: cy + 150, w: cw, h: 44 };
+    var water = { x: right, y: cy + rowGap*2, w: cw, h: rowHeight };
+    var meter = { x: right, y: cy + rowGap*3, w: cw, h: rowHeight };
     if (bathMode && typeof hearthCasingProfile === 'function') hearthChamberSetLayout(box, true);
     return { w: w, h: h, top: 0, footer: h, station: station, scene: scene, box: box, controls: controls,
       bin: bin, pump: pump, action: action, ash: ash, tools: tools, water: water, meter: meter,

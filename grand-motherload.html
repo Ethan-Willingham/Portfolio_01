@@ -16,7 +16,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="manifest.json">
-  <title>Sluice</title>
+  <title>Sluice · Hollow Creek · v29.2.0</title>
   <meta name="description" content="Sluice is my 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <link rel="preload" href="assets/fonts/century_supra_a_regular.woff2" as="font" type="font/woff2" crossorigin>
   <!-- Preload the HUD mono (Commit Mono) so the canvas readouts are crisp from the first frame. -->
@@ -40,7 +40,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="sluice-menu.css?v=v29.0.0">
+  <link rel="stylesheet" href="hollow.css?v=v29.2.0">
+  <link rel="stylesheet" href="sluice-menu.css?v=v29.2.0">
   <style>
     /* Page-specific overrides for the Sluice game.
        The base panel system is in style.css. */
@@ -536,7 +537,7 @@
                 </svg>
                 <div class="loading-content">
                   <div class="loading-brand">
-                    <div><h2 class="loading-title">SLUICE</h2><p class="loading-tagline">Dig. Haul. Upgrade.</p></div>
+                    <div><h2 class="loading-title">SLUICE</h2><p class="loading-tagline">HOLLOW CREEK  /  PASS 03  /  v29.2.0</p></div>
                     <svg class="loading-mark" viewBox="0 0 80 96" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
                       <path class="loading-rock" d="M0 20h16l10 6h10m8 0h10l10-6h16M0 40h12l14 7h10m8 0h12l12-7h12M0 61h10l16 8h10m8 0h14l12-8h10M0 83h10l18 7h8m8 0h16l12-7h8"/>
                       <path d="M36 4h8v70l-4 6-4-6V4M32 4h16M32 12h16M36 32h8M36 54h8"/>
@@ -615,8 +616,34 @@
                     </div>
                     <div class="pause-page" data-pause-page="loading" hidden><button class="loading-copy" type="button" data-loading-copy>Copy report</button><pre class="loading-log" id="gm-loading-saved-log" tabindex="0"></pre></div>
                     <div class="pause-page" data-pause-page="controls" hidden>
-                      <section class="pause-section"><dl class="pause-bindings"><div><dt>Drive &amp; drill</dt><dd><kbd>W A S D</kbd><span>or arrow keys</span></dd></div><div><dt>Fly</dt><dd><kbd>Space</kbd></dd></div><div><dt>Pause / back</dt><dd><kbd>Esc</kbd></dd></div><div><dt>Item wheel</dt><dd><kbd>Q</kbd><span>hold, aim, release</span></dd></div><div><dt>Station shop</dt><dd><kbd>E</kbd><span>near the station</span></dd></div><div><dt>Fullscreen</dt><dd><kbd>Alt + Enter</kbd></dd></div><div><dt>Scoop</dt><dd><kbd>F</kbd><span>toggle collection below the rig</span></dd></div><div><dt>Dump / launch</dt><dd><kbd>Right mouse</kbd><span>press once to empty the tank and lift off</span></dd></div><div><dt>Fluid chamber</dt><dd><kbd>R</kbd><span>while carrying liquid</span></dd></div><div><dt>Soft slimes</dt><dd><kbd>Drag</kbd><span>lift and stretch; release while moving to toss</span></dd></div><div><dt>Bathhouse</dt><dd><kbd>E</kbd><span>enter at the door; serve in Bath</span></dd></div><div><dt>Bath / boiler / forge</dt><dd><kbd>1 / 2 / 3</kbd><span>inside the banya</span></dd></div><div><dt>Coal / bellows</dt><dd><kbd>C / B</kbd><span>at the boiler or forge</span></dd></div><div><dt>Strike / rake ash</dt><dd><kbd>F / A</kbd><span>at the boiler</span></dd></div><div><dt>Forge work</dt><dd><kbd>E</kbd><span>heat, hammer, quench, collect</span></dd></div><div><dt>Sluice</dt><dd><kbd>P</kbd><span>at the surface; wash stored dirt and stone</span></dd></div><div><dt>Cargo and bulk bin</dt><dd><kbd>I</kbd></dd></div><div><dt>Mineral ledger</dt><dd><kbd>C</kbd></dd></div></dl></section>
-                      <section class="pause-section"><p class="pause-help">Touch: use the direction pad to move and fly. Tap Items for equipment. Tap SCOOP to collect water as you move, or DUMP to empty the whole tank and launch the rig. Inside the banya, drag coal from the bunker onto the grate, or tap to drop a chunk. The forge makes a reusable steel striker from two iron: heat it, hammer it, then quench with 2 L of water. Mine stone for flint. Use flint and steel to light the boiler; bellows feed the fire. In Bath, tap ADD WATER and then a ready guest bubble.</p><p class="pause-help">Controller: left stick to move, A to fly, Start to pause.</p></section>
+                      <section class="pause-section"><dl class="pause-bindings">
+                        <div><dt>Drive &amp; drill</dt><dd><kbd>W A S D</kbd><span>or arrow keys</span></dd></div>
+                        <div><dt>Fly</dt><dd><kbd>Space</kbd><span>steer with A and D</span></dd></div>
+                        <div><dt>Slimes</dt><dd><kbd>Drag</kbd><span>release while moving to toss</span></dd></div>
+                        <div><dt>Field journal</dt><dd><kbd>J</kbd><span>discoveries, help and recovery</span></dd></div>
+                        <div><dt>Sluice</dt><dd><kbd>P</kbd><span>wash your haul in town</span></dd></div>
+                        <div><dt>Spillway</dt><dd><kbd>Y</kbd><span>release stored water at the mill</span></dd></div>
+                        <div><dt>Outfit</dt><dd><kbd>G</kbd><span>install gear in town</span></dd></div>
+                        <div><dt>Bathhouse</dt><dd><kbd>V</kbd><span>visit from town</span></dd></div>
+                        <div><dt>Town shop</dt><dd><kbd>E</kbd><span>near the shop</span></dd></div>
+                        <div><dt>Cargo</dt><dd><kbd>I</kbd></dd></div>
+                        <div><dt>Item wheel</dt><dd><kbd>Q</kbd><span>hold, aim and release</span></dd></div>
+                        <div><dt>Scoop</dt><dd><kbd>F</kbd><span>drive over water, snow or visitors</span></dd></div>
+                        <div><dt>Dump / launch</dt><dd><kbd>Right mouse</kbd><span>empty the tank for lift</span></dd></div>
+                        <div><dt>Change tank</dt><dd><kbd>R</kbd></dd></div>
+                        <div><dt>Hydrojet</dt><dd><kbd>X</kbd><span>equip, then hold to spray</span></dd></div>
+                        <div><dt>Frost coil</dt><dd><kbd>C</kbd><span>with jet equipped</span></dd></div>
+                        <div><dt>Rescue winch</dt><dd><kbd>U</kbd><span>after installation</span></dd></div>
+                        <div><dt>Bath claw / hose</dt><dd><kbd>1 / 2</kbd></dd></div>
+                        <div><dt>Coal / bellows</dt><dd><kbd>C / B</kbd><span>in the bathhouse</span></dd></div>
+                        <div><dt>Striker / rake</dt><dd><kbd>F / A</kbd><span>in the bathhouse</span></dd></div>
+                        <div><dt>Change view</dt><dd><kbd>Z</kbd></dd></div>
+                        <div><dt>Hide instruments</dt><dd><kbd>H</kbd></dd></div>
+                        <div><dt>Bearing</dt><dd><kbd>N</kbd></dd></div>
+                        <div><dt>Fullscreen</dt><dd><kbd>Alt + Enter</kbd></dd></div>
+                        <div><dt>Pause / back</dt><dd><kbd>Esc</kbd></dd></div>
+                      </dl></section>
+                      <section class="pause-section"><p class="pause-help">Click the clock to change the weather or watch the sun rise or set. Touch players can move and fly with the direction pad.</p></section>
                     </div>
                     <div class="pause-page" data-pause-page="restart" hidden>
                       <p class="pause-warning">Your mine, upgrades, cargo, and money will be erased.</p><p class="pause-help">Your options stay the same.</p>
@@ -1042,13 +1069,13 @@
       });
     })();
   </script>
-  <script defer src="js/sluice-performance-gpu.js?v=v29.0.0"></script>
-  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v29.0.0"></script>
-  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v29.0.0"></script>
-  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v29.0.0"></script>
-  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v29.0.0"></script>
-  <script defer data-loading-task="script-audio" src="js/audio.js?v=v29.0.0"></script>
-  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v29.0.0"></script>
-  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v29.0.0"></script>
+  <script defer src="js/sluice-performance-gpu.js?v=v29.2.0"></script>
+  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v29.2.0"></script>
+  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v29.2.0"></script>
+  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v29.2.0"></script>
+  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v29.2.0"></script>
+  <script defer data-loading-task="script-audio" src="js/audio.js?v=v29.2.0"></script>
+  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v29.2.0"></script>
+  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v29.2.0"></script>
 </body>
 </html>

@@ -868,6 +868,23 @@
     if (glideOwnsY) {
       // skip — glide handles player.y
     } else {
+    // Catch a narrow shaft while feathering the engine along the ceiling.
+    // Steer a few pixels on a clear path. Never cross rock or widen the shaft.
+    if (moveU && player.vy < 0 && player.y >= SKY_ROWS*TILE && !drilling) {
+      var noseY = player.y - Math.max(4, -player.vy*dt);
+      var centerX = player.x + PLAYER_W/2;
+      var slot = (Math.floor(centerX/TILE)+.5)*TILE - PLAYER_W/2;
+      var deltaSlot = slot-player.x;
+      if (Math.abs(deltaSlot) < TILE*.49 &&
+          solidAt(player.x,noseY,PLAYER_W,PLAYER_H) &&
+          !solidAt(slot,noseY,PLAYER_W,PLAYER_H) &&
+          !solidAt(slot,player.y,PLAYER_W,PLAYER_H) &&
+          (solidAt(slot-TILE,noseY,PLAYER_W,PLAYER_H) ||
+           solidAt(slot+TILE,noseY,PLAYER_W,PLAYER_H))) {
+        player.x+=Math.max(-dt*295,Math.min(deltaSlot,dt*295));
+        player.vx=0;
+      }
+    }
     var ny = player.y + player.vy * dt;
     var wasInAir = !player.onGround;
     var _wasJello = player.onJello;   // captured for jello "suspension" smoothing
@@ -1086,7 +1103,10 @@
         // Fall damage and its existing warning/audio stay intact. Suspension
         // is cosmetic; landing never freezes movement or queues a second squash.
         if (impactVy > 0 && FALL_IMPACT_FX) {
-          var fallDmg = fallDamageForImpact(impactVy) * (1 - impactCushion);
+          // A forgiving shallow apron leaves room to learn landing on a moving slime.
+          var fallDepth = ((contactY || ny+PLAYER_H)/TILE - SKY_ROWS);
+          var fallDmg = Math.max(0, Math.min(1,(fallDepth-11)/10)) *
+            Math.min(44, fallDamageForImpact(impactVy)*.48) * (1-impactCushion);
           if (fallDmg > 0) {
             player.hull -= fallDmg;
             sfxPlay('land-damage', { gain: 0.6 + 0.4 * Math.min(1, fallDmg / 60) });
@@ -1343,7 +1363,7 @@
     var depthBelowSurface = (player.y + PLAYER_H / 2) - surfaceY;
     var SURFACE_FRAC = CAMERA_SURFACE_FRAC;  // v10.64 — hoisted to module scope so celestialPos / sky shader stay in sync.
     var DEEP_FRAC    = CAMERA_DEEP_FRAC;
-    var TRANSITION_DEPTH = 32 * TILE;
+    var TRANSITION_DEPTH = 10 * TILE;
     var camFrac;
     if (depthBelowSurface <= 0) {
       camFrac = SURFACE_FRAC;

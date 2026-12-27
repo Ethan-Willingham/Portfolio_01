@@ -57,16 +57,16 @@
     pumpLevel: 0,    // 0 = no oil pump, 1+ = suction range + tank capacity
   };
   var shop = {
-    drill:  [0, 120, 350, 900, 2400, 6000, 15000],
+    drill:  [0, 85, 275, 725, 2400, 6000, 15000],
     // Fuel: 6 capacity tiers, like the other numeric upgrades. Front-loaded
     // curve (v11.35) so the first upgrade is meaningful and players aren't
     // stuck topping off a tiny tank all run.
     fuel:   [0,  50, 160, 420, 1100, 2800],
     hull:   [0, 150, 420, 1100, 3000, 7200, 18000],
-    cargo:  [0, 180, 480, 1200, 3300, 8400, 21000],
+    cargo:  [0, 95, 380, 1050, 3300, 8400, 21000],
     // Booster: 5 thrust tiers (tier 3 = today's feel). Length 5 => max level 5;
     // costs[lvl] = cost from lvl->lvl+1. Fresh runs start at tier 1 (see init()).
-    booster:[0, 200, 550, 1500, 4200],
+    booster:[0, 145, 475, 1400, 4200],
     heat:   [900],          // single purchase: heated drill
     shield: [2400, 5400],   // shield tier 1 (reduce magma dmg), tier 2 (immune)
     vert:   [1500],         // single purchase: drill upward
@@ -1571,11 +1571,11 @@
   // regardless of player altitude). v10.64.
   // v11.27 — lower frac = rig sits higher on screen = more earth visible
   // below it. User wants less sky / more earth on the surface.
-  var CAMERA_SURFACE_FRAC = 0.40;
-  var CAMERA_DEEP_FRAC    = 0.43;
+  var CAMERA_SURFACE_FRAC = 0.55;
+  var CAMERA_DEEP_FRAC    = 0.44;
   // Day/night cycle boot values. Shared by the initializers below and init() so
   // a restart resets the cycle to the same time of day as a fresh boot.
-  var TIME_OF_DAY_START = 0.5;  // Fresh runs start at noon, 120s before sunset.
+  var TIME_OF_DAY_START = 0.617;  // Late afternoon, just over a minute before sunset.
   var MOON_PHASE_START  = 0.5;  // 0 = new, 0.5 = full; steps 1/8 each in-game day
   var timeOfDay = TIME_OF_DAY_START;
   var moonPhase = MOON_PHASE_START;

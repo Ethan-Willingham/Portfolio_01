@@ -74,7 +74,7 @@
   var PLAYER_H = 26;
   var GRAVITY = 600;
   var MOVE_SPEED = 160;
-  var DRILL_TIME = 0.30;        // base seconds per drill hit at drill level 1
+  var DRILL_TIME = 0.245;        // base seconds per drill hit at drill level 1
   // Per-hit speed multiplier by drill level (1..7): a hit removes 1 HP and
   // takes DRILL_TIME / DRILL_SPEED[level]. Every tier is a real ~20-25%
   // speedup. Replaces the old "tile.hp -= drillLevel" integer model whose
@@ -97,8 +97,8 @@
   var TERRAIN_HARD_START = 40;    // no change through the topsoil intro (0..40 m stays snappy)
   var TERRAIN_HARD_FULL  = 380;   // near the town floor (town is 400 m deep)
   var TERRAIN_HARD_MAX   = 2.4;   // hit-time multiplier at/below FULL depth (L1 dirt: 0.30 -> 0.72 s)
-  var FUEL_DRAIN = 0.8;
-  var DRILL_FUEL = 1.5;
+  var FUEL_DRAIN = 0.37;
+  var DRILL_FUEL = 0.92;
   var BASE_HULL = 100;
   var UI_FONT = '"Commit Mono", ui-monospace, Consolas, monospace';
   // ---- Liquid sim tunables (water + underground oil). Every knob below is

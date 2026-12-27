@@ -241,16 +241,16 @@
     g.track.addColorStop(0.55, '#151817');
     g.track.addColorStop(1, '#070808');
     g.hull = ctx.createLinearGradient(0, 5, 0, 20);
-    g.hull.addColorStop(0, '#59634f');
-    g.hull.addColorStop(0.42, '#3e483b');
-    g.hull.addColorStop(0.78, '#242c28');
-    g.hull.addColorStop(1, '#121615');
+    g.hull.addColorStop(0, '#ffe09c');
+    g.hull.addColorStop(0.42, '#e7953c');
+    g.hull.addColorStop(0.78, '#b9521d');
+    g.hull.addColorStop(1, '#512724');
     g.collar = ctx.createLinearGradient(16, 8, 21, 15);
-    g.collar.addColorStop(0, '#4f5a50');
-    g.collar.addColorStop(1, '#171a19');
+    g.collar.addColorStop(0, '#ffd484');
+    g.collar.addColorStop(1, '#824921');
     g.cupola = ctx.createLinearGradient(0, 4, 0, 11);
-    g.cupola.addColorStop(0, '#68715f');
-    g.cupola.addColorStop(1, '#252c28');
+    g.cupola.addColorStop(0, '#ffdf91');
+    g.cupola.addColorStop(1, '#864123');
     // Upper-left light rolls around the cylinder into a cool form shadow.
     // A narrow reflected edge keeps the far side round instead of black.
     g.pipe = ctx.createLinearGradient(2.6, 0, 5.4, 0);
@@ -504,8 +504,8 @@
 
     ctx.fillStyle = '#0a0d0c';
     roundRect(ctx, 8.0, 7.4, 7.2, 1.7, 0.7, true);
-    ctx.fillStyle = 'rgba(178,188,160,0.38)';
-    ctx.fillRect(8.8, 7.75, 5.0, 0.45);
+    ctx.fillStyle = '#a8fbfe';
+    ctx.fillRect(8.4, 7.4, 6.4, 1.65);
 
     // ----- Connected rear exhaust stack -----
     // The angled collector seats the pipe in the armor. Its lower/right
@@ -572,9 +572,14 @@
     ctx.fill();
 
     // ----- Hooded white work lamp -----
-    ctx.fillStyle = '#d7dbd0';
+    var beam=ctx.createRadialGradient(19,11.3,1,19,11.3,player.y>SKY_ROWS*TILE?18:10);
+    beam.addColorStop(0,'rgba(255,217,128,0.88)');
+    beam.addColorStop(.35,'rgba(255,178,58,.32)');
+    beam.addColorStop(1,'rgba(255,196,92,0)');
+    ctx.fillStyle=beam;ctx.fillRect(1,-7,36,36);
+    ctx.fillStyle = '#ffffeb';
     ctx.beginPath();
-    ctx.arc(19.0, 11.3, 1.35, 0, Math.PI * 2);
+    ctx.arc(19.0, 11.3, 2.15, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = pgrad.cone;
     ctx.beginPath();

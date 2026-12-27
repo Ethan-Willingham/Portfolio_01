@@ -70,7 +70,7 @@
       lowFlash: false,
       pondStyle: 'regular',
       heavySmoke: false,
-      particleRain: false,
+      particleRain: true,
       particleSnow: false,
       graphicsChoice: isMobile ? 'balanced' : 'extreme',
       graphicsPreset: function () { return OPT_GFX_PRESET[opts.get('gfx')] || null; },

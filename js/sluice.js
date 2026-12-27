@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.0.0';
+  var GAME_VERSION = 'v29.2.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -225,7 +225,7 @@
   var PLAYER_H = 26;
   var GRAVITY = 600;
   var MOVE_SPEED = 160;
-  var DRILL_TIME = 0.30;        // base seconds per drill hit at drill level 1
+  var DRILL_TIME = 0.245;        // base seconds per drill hit at drill level 1
   // Per-hit speed multiplier by drill level (1..7): a hit removes 1 HP and
   // takes DRILL_TIME / DRILL_SPEED[level]. Every tier is a real ~20-25%
   // speedup. Replaces the old "tile.hp -= drillLevel" integer model whose
@@ -248,8 +248,8 @@
   var TERRAIN_HARD_START = 40;    // no change through the topsoil intro (0..40 m stays snappy)
   var TERRAIN_HARD_FULL  = 380;   // near the town floor (town is 400 m deep)
   var TERRAIN_HARD_MAX   = 2.4;   // hit-time multiplier at/below FULL depth (L1 dirt: 0.30 -> 0.72 s)
-  var FUEL_DRAIN = 0.8;
-  var DRILL_FUEL = 1.5;
+  var FUEL_DRAIN = 0.37;
+  var DRILL_FUEL = 0.92;
   var BASE_HULL = 100;
   var UI_FONT = '"Commit Mono", ui-monospace, Consolas, monospace';
   // ---- Liquid sim tunables (water + underground oil). Every knob below is
@@ -1418,16 +1418,16 @@
     pumpLevel: 0,    // 0 = no oil pump, 1+ = suction range + tank capacity
   };
   var shop = {
-    drill:  [0, 120, 350, 900, 2400, 6000, 15000],
+    drill:  [0, 85, 275, 725, 2400, 6000, 15000],
     // Fuel: 6 capacity tiers, like the other numeric upgrades. Front-loaded
     // curve (v11.35) so the first upgrade is meaningful and players aren't
     // stuck topping off a tiny tank all run.
     fuel:   [0,  50, 160, 420, 1100, 2800],
     hull:   [0, 150, 420, 1100, 3000, 7200, 18000],
-    cargo:  [0, 180, 480, 1200, 3300, 8400, 21000],
+    cargo:  [0, 95, 380, 1050, 3300, 8400, 21000],
     // Booster: 5 thrust tiers (tier 3 = today's feel). Length 5 => max level 5;
     // costs[lvl] = cost from lvl->lvl+1. Fresh runs start at tier 1 (see init()).
-    booster:[0, 200, 550, 1500, 4200],
+    booster:[0, 145, 475, 1400, 4200],
     heat:   [900],          // single purchase: heated drill
     shield: [2400, 5400],   // shield tier 1 (reduce magma dmg), tier 2 (immune)
     vert:   [1500],         // single purchase: drill upward
@@ -2932,11 +2932,11 @@
   // regardless of player altitude). v10.64.
   // v11.27 — lower frac = rig sits higher on screen = more earth visible
   // below it. User wants less sky / more earth on the surface.
-  var CAMERA_SURFACE_FRAC = 0.40;
-  var CAMERA_DEEP_FRAC    = 0.43;
+  var CAMERA_SURFACE_FRAC = 0.55;
+  var CAMERA_DEEP_FRAC    = 0.44;
   // Day/night cycle boot values. Shared by the initializers below and init() so
   // a restart resets the cycle to the same time of day as a fresh boot.
-  var TIME_OF_DAY_START = 0.5;  // Fresh runs start at noon, 120s before sunset.
+  var TIME_OF_DAY_START = 0.617;  // Late afternoon, just over a minute before sunset.
   var MOON_PHASE_START  = 0.5;  // 0 = new, 0.5 = full; steps 1/8 each in-game day
   var timeOfDay = TIME_OF_DAY_START;
   var moonPhase = MOON_PHASE_START;
@@ -4849,6 +4849,7 @@
     moonPhase = MOON_PHASE_START;
     rainReset(rainNewWorldEnabled(), snowNewWorldEnabled());
     generateWorld();
+    if (typeof hollowsGenerate === 'function') hollowsGenerate();
     rainSeedLakes();
     snowSeedWorld();
     lightingInit();              // seed fog-of-war from the open sky (185-lighting.js)
@@ -4884,6 +4885,7 @@
     upgrades = { drillLevel: 1, fuelLevel: 1, hullLevel: 1, cargoLevel: 1, heatLevel: 0, shieldLevel: 0, vertLevel: 0, pumpLevel: 0, boosterLevel: 1 };
     maxCargo = getMaxCargo();
     maxFuel = getMaxFuel();
+    if (typeof p3Reset === 'function') p3Reset();
     // Dev mode: spawn with a roomy cargo bay + a varied test haul so the
     // pump-pad auto-sell reveal can be felt without grinding (press 'Y' to
     // reload it on demand; see devLoadTestHaul in 060 + the 'Y' hotkey in 350).
@@ -4894,11 +4896,8 @@
     // it would never appear; snapping keeps it in-region and visible.
     cam.snap = true;
     player = {
-      // Spawn on the shore just LEFT of the deck so the opening view frames the
-      // surface lake -> shore -> town. stationCenterCol() = DECK_CENTER_COL - 2;
-      // DECK_LEFT_COL-3 sits ~5 tiles left of that (outside the 2.2-tile shop
-      // proximity radius) and 2 tiles right of the lake's edge (solid shore).
-      x: (DECK_LEFT_COL - 3) * TILE + TILE / 2 - PLAYER_W / 2,
+      // Start directly over Lantern Spring, under the spillway.
+      x: (DECK_CENTER_COL - 6) * TILE + TILE / 2 - PLAYER_W / 2,
       y: DECK_ROW * TILE - PLAYER_H,
       vx: 0, vy: 0,
       fuel: maxFuel,
@@ -5066,7 +5065,7 @@
   // upgrade is meaningful and the player isn't stuck at a small tank.
   function getMaxFuel() {
     var lv = upgrades.fuelLevel;
-    var caps = [0, 30, 55, 85, 120, 165, 220];
+    var caps = [0, 55, 90, 135, 185, 245, 330];
     if (lv >= caps.length) return caps[caps.length - 1];
     if (lv < 1) return caps[1];
     return caps[lv];
@@ -5604,7 +5603,7 @@
     }
     // A short landscape viewport must fit the whole touch disc above the
     // console. The drawing and hit regions both use this same size.
-    DPAD_SIZE = Math.min(DPAD_SIZE, Math.max(56, (viewH - consoleHeight() - 16) / 1.82));
+    DPAD_SIZE = Math.min(DPAD_SIZE, Math.max(56, (viewH - consoleHeight() - (isMobile?74:16)) / 1.82));
     DPAD_BTN = DPAD_SIZE * 0.38;
     DPAD_CX = viewW - DPAD_SIZE * 0.9;
     // Anchor the d-pad above the bottom console (toolbar/bays), not the
@@ -6849,8 +6848,8 @@
   // death-respawn flow. All writes are synchronous and ~tens of ms; they
   // only fire at docks, on a long timer, or at exit.
 
-  var SAVE_KEY_A = 'sluice.save.a';
-  var SAVE_KEY_B = 'sluice.save.b';
+  var SAVE_KEY_A = 'sluice.hollow.v3.a';
+  var SAVE_KEY_B = 'sluice.hollow.v3.b';
   // Bumped 1 -> 2 on the SINGLE_TOWN relaunch (2026-06-19). The world grid is
   // serialized at WORLD_COLS width and is the source of truth on load (worldgen
   // is not re-run), so a multi-town save (3188 wide) loaded into a single-town
@@ -7055,6 +7054,8 @@
       rain: rainSave(),
       pondStyle: worldPondStyle,   // v27.4: the Options pond style this world was built with (old saves: regular)
       world: saveSerializeWorld(),
+      hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
+      creek: typeof p3Save === 'function' ? p3Save() : null,
       bathhouse: bathServiceSave(),
       skySlimes: skySlimeSave(),
       surfaceSlimes: surfaceSlimeSave(),
@@ -7072,9 +7073,9 @@
       // Quitting while dead: apply the death penalty before persisting so a
       // reload cannot dodge it.
       if (gameOver) applyDeathPenalty();
-      var blob = JSON.stringify(saveBuild());
+      var blob = JSON.stringify(creekParticles(saveBuild(),creekPack));
       var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
-      localStorage.setItem(key, blob);
+      creekWrite(key,blob);
       saveLastMoney = money;
       saveLastCargoN = cargo.length;
       saveLastDepth = depthRecord;
@@ -7117,7 +7118,7 @@
         if (!raw) continue;
         var env = JSON.parse(raw);
         if (!env || env.v !== SAVE_VERSION || !env.world) continue;
-        if (!best || (env.n || 0) > (best.n || 0)) best = env;
+        if (!best || (env.n || 0) > (best.n || 0)) best = creekParticles(env,creekUnpack);
       } catch (e) { /* corrupt slot: the other one may still be fine */ }
     }
     if (best) saveCounter = best.n || 0;
@@ -7130,6 +7131,7 @@
   function saveApply(env) {
     var dec = saveDecodeWorld(env.world);
     world = dec.grid;
+    if (typeof hollowsRestore === 'function') hollowsRestore(env.hollows);
     terrainClearedKinds = dec.clearedKinds;
     // Worldgen side-outputs that must match the saved grid, not the fresh one.
     surfacePonds.length = 0;
@@ -7176,6 +7178,7 @@
     mineralLiquidRestore(env.mineralLiquids);
     rainRestore(env.rain);
     skySlimeRestore(env.skySlimes);
+    if (typeof p3Restore === 'function') p3Restore(env.creek);
     siphonRestore(env.siphon);
     if (siphon.passenger && skySlimes.length >= SKY_SLIME_MAX) skySlimes.length = SKY_SLIME_MAX - 1;
     bathServiceRestore(env.bathhouse);
@@ -7258,7 +7261,7 @@
   // The world is NOT touched.
   function respawnAtTown(ti) {
     if (ti == null || ti < 0) ti = 0;
-    player.x = (townStationCol(ti) - 4) * TILE + TILE / 2 - PLAYER_W / 2;
+    player.x = (townStationCol(ti) + 4) * TILE + TILE / 2 - PLAYER_W / 2;
     player.y = DECK_ROW * TILE - PLAYER_H;
     player.vx = 0; player.vy = 0;
     resetLandingFeedback();
@@ -7328,10 +7331,10 @@
   // here, and saveNow applies the death penalty first if the rig is dead.
   try {
     window.addEventListener('beforeunload', function () {
-      if (saveLastMoney !== -1 || money > 0 || cargo.length > 0 || paydirtUsed() > 0) saveNow('unload');
+      if (introPhase === 'done' && player) saveNow('unload');
     });
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden && (saveLastMoney !== -1 || money > 0 || paydirtUsed() > 0)) saveNow('hide');
+      if (document.hidden && introPhase === 'done' && player) saveNow('hide');
     });
   } catch (e) {}
 
@@ -7371,12 +7374,71 @@
       },
     };
   } catch (e) {}
+  // Four JS decimal strings per settled grain used more room than the terrain.
+  // Snapshot the simulation's native 32-bit floats, in little endian order,
+  // using 15 payload bits per UTF-16 unit. Avoid JSON escapes and surrogates.
+  function creekPack(a) {
+    if (!a || a.length < 64) return a;
+    var raw = new DataView(new ArrayBuffer(a.length * 4));
+    for (var i = 0; i < a.length; i++) raw.setFloat32(i*4, a[i], true);
+    var buf = new Uint16Array(8192), out = [], index = 0, bits = 0, tail = 0;
+    for (var j = 0; j < raw.byteLength; j++) {
+      tail |= raw.getUint8(j) << bits; bits += 8;
+      if (bits >= 15) {
+        buf[index++] = 0x400+(tail & 32767); tail >>>= 15; bits -= 15;
+        if (index === buf.length) { out.push(String.fromCharCode.apply(null, buf)); index = 0; }
+      }
+    }
+    if (bits) buf[index++] = 0x400+tail;
+    out.push(String.fromCharCode.apply(null, buf.subarray(0,index)));
+    return { count:a.length, data:out.join('') };
+  }
+  function creekUnpack(a) {
+    if (!a || Array.isArray(a)) return a;
+    if (typeof a.data !== 'string' || a.count < 0 || a.count > 2400000 || a.data.length !== Math.ceil(a.count*32/15)) throw Error('Invalid particle block');
+    var raw = new DataView(new ArrayBuffer(a.count*4)), index = 0, bits = 0, tail = 0;
+    for (var i = 0; i < a.data.length; i++) {
+      tail |= (a.data.charCodeAt(i) - 0x400) << bits; bits += 15;
+      while (bits >= 8 && index < raw.byteLength) {
+        raw.setUint8(index++, tail & 255); bits -= 8; tail >>>= 8;
+      }
+    }
+    var result = new Array(a.count);
+    for (var j = 0; j < a.count; j++) result[j]=raw.getFloat32(j*4,true);
+    return result;
+  }
+  function creekParticles(env,codec) {
+    if (env.rain && env.rain.enabled) {
+      env.rain.water = codec(env.rain.water);
+      if (env.rain.snow) env.rain.snow.particles = codec(env.rain.snow.particles);
+    }
+    var b = env.mineralLiquids && env.mineralLiquids.parked;
+    if (b) Object.keys(b).forEach(function(k){ b[k] = codec(b[k]); });
+    return env;
+  }
+  function creekWrite(key,blob) {
+    try { localStorage.setItem(key,blob); }
+    catch (e) {
+      if (e.name !== 'QuotaExceededError') throw e;
+      // A long-lived world may fit once but not twice. Replace the last
+      // successful slot atomically, preserving it if the replacement fails.
+      var other = key === SAVE_KEY_A ? SAVE_KEY_B : SAVE_KEY_A;
+      var prev = localStorage.getItem(key), last = localStorage.getItem(other);
+      if (!last) throw e;
+      if (prev && JSON.parse(prev).n > JSON.parse(last).n) {
+        var t = other; other = key; key = t;
+      }
+      localStorage.removeItem(key);
+      localStorage.setItem(other,blob);
+    }
+  }
   /* ---- Input ---- */
   function setupInput() {
     window.addEventListener('keydown', function (e) {
       if (mobileLandscapeBlocked) return;
       if (introPhase !== 'done') return;
       if (deathKeyDown(e)) return;
+      if (typeof p3Key==='function' && p3Key(e)) return;
       // Native menu buttons and sliders own their keyboard input while paused.
       if (gamePaused && e.key !== 'Escape') return;
       if (!gamePaused && sluiceStationOpen) {
@@ -7451,6 +7513,7 @@
     // input state any time we lose focus or visibility — also drop any
     // touch-d-pad state for the same reason.
     function clearAllInput() {
+      p3Jet.pointer=null;
       devWaterStop();
       gmTuningButtonSync();
       for (var k in keys) keys[k] = false;
@@ -7518,6 +7581,7 @@
     // the CPU/GPU drop to idle instead of redrawing the same frame ~120×/sec
     // forever. The loop is re-kicked (exactly once) by resumeGame.
     function pauseGame(reason) {
+      if (p3Pane && typeof p3Close==='function') p3Close();
       surfaceSlimeGrabEnd(undefined, true);
       devWaterStop();
       if (PAUSE_DISABLED) return;   // ?nopause=1 harness lever (020)
@@ -7686,7 +7750,7 @@
     if (right) { siphonPointerDown(x, y, id, true); return; }
     if (cargoManifestOpen) { cargoManifestPointerDown(x, y); return; }
     if (ledgerOpen) { ledgerPointerDown(x, y); return; }
-    if (cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), x, y)) {
+    if (isMobile && cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), x, y)) {
       cargoManifestToggle();
       return;
     }
@@ -7709,7 +7773,7 @@
       }
       return;
     }
-    if (UI_NEW && pointInItemWheelButton(x, y)) {
+    if (UI_NEW && isMobile && pointInItemWheelButton(x, y)) {
       openItemWheel(id);
       return;
     }
@@ -7761,6 +7825,11 @@
       return;
     }
 
+    if (!right && p3Jet.armed && siphonAvailable() && !isInDpadZone(x, y) && y < screenH * worldScale) {
+      p3Jet.x=x; p3Jet.y=y; p3Jet.pointer=id;
+      if (!siphonTotal()) showMsg('Empty nozzle. Press F and drive over water or snow.');
+      return;
+    }
     // Visible soft residents own a direct grab ahead of the building behind
     // them. HUD, menus, the liquid tool and the mobile d-pad keep priority.
     if (!right && !siphon.equipped && !isInDpadZone(x, y) && y < screenH * worldScale &&
@@ -7851,6 +7920,10 @@
   }
 
   function processPointerMove(x, y, id) {
+    if (p3Jet.armed && (id === 'mouse' || id === p3Jet.pointer)) {
+      p3Jet.x=x;p3Jet.y=y;
+      if(id===p3Jet.pointer)return;
+    }
     if (surfaceSlimeGrabMove(x / worldScale + cam.x, y / worldScale + cam.y, id)) return;
     if (siphonPointerMove(x, y, id)) return;
     if (cargoManifestOpen) { cargoManifestPointerMove(x, y); return; }
@@ -7885,6 +7958,7 @@
     }
   }
   function processPointerUp(id) {
+    if (id === p3Jet.pointer) p3Jet.pointer=null;
     surfaceSlimeGrabEnd(id, false);
     siphonPointerUp(id);
     if (cargoManifestOpen) { touch.active = false; return; }
@@ -8138,7 +8212,7 @@
       lowFlash: false,
       pondStyle: 'regular',
       heavySmoke: false,
-      particleRain: false,
+      particleRain: true,
       particleSnow: false,
       graphicsChoice: isMobile ? 'balanced' : 'extreme',
       graphicsPreset: function () { return OPT_GFX_PRESET[opts.get('gfx')] || null; },
@@ -9194,7 +9268,7 @@
     // Numeric helpers — fuel mirrors getMaxFuel(); hull and cargo stay linear.
     var fuelAt  = function (lv) {
       // v11.35 — match getMaxFuel() table.
-      var caps = [0, 30, 55, 85, 120, 165, 220];
+      var caps = [0, 55, 90, 135, 185, 245, 330];
       if (lv >= caps.length) return caps[caps.length - 1];
       if (lv < 1) return caps[1];
       return caps[lv];
@@ -14903,6 +14977,12 @@
         bathScalePop();
         bathSteamPop();
         bathGuestColliders.length = 0;   // no stale fluid boundaries outside
+        if (bathWarp()) {
+          player.renderX=player.x; player.renderY=player.y;
+          drilling=null; player.drillGlideT=0; player.thrustSpool=0;
+          player.drillGlideLockX=player.drillGlideLockY=null;
+          resetFlightBank();
+        }
         cam.snap = true;
       }
       bathLayerVis(toInside);
@@ -14912,7 +14992,15 @@
       setTimeout(function () { if (ticket === bathTransitionSerial) bathFading = false; }, 240);
     }, 240);
   }
-  function bathEnter() { if (!bathMode) bathSwap(true); }
+  function bathEnter() {
+    if (!bathMode) {
+      if (siphon.passenger && bathGuests.length<bathGuestCap) {
+        var rider=skySlimeHydrate(siphon.passenger);
+        if(rider && bathGuestAccept(rider)) siphon.passenger=null;
+      }
+      p3Jet.armed=false; p3Jet.pointer=null; bathSwap(true);
+    }
+  }
   function bathExit()  { if (bathMode)  bathSwap(false); }
   function bathWarp() {
     if (typeof player === 'undefined' || !bathPickSite()) return false;
@@ -15006,11 +15094,11 @@
     var nav = hearthNavHeight(), layout = hearthRoomLayout(), scene = layout.scene;
     // Fit the vessel on the right and leave the dry landing above the tools.
     var main = BATH_FLOORS[0], mainCurve = bathTubCurve(main,main.tubs[0]);
-    var floorY = Math.max(88, Math.min(height * 0.38, height - 228));
+    var floorY = Math.max(72, Math.min(height * 0.38, height - (height<415?261:287)));
     var belowFloor = mainCurve.y0 - main.fr * TILE + layout.shoulderDepth +
       layout.outerWorldW / (HEARTH_PHI * HEARTH_PHI);
     worldScale = Math.min(scene.w / BATH_VIEW_W, layout.bodyWidth / (mainCurve.x1 - mainCurve.x0 + 80),
-      Math.max(44, height - floorY - 28) / belowFloor);
+      Math.max(44, height - floorY - (height<500?63:99)) / belowFloor);
     var viewportKey = width + ':' + height + ':' + nav + ':' + scene.h;
     if (bathViewportKey !== viewportKey) {
       bathToolCancel(); bathTool.rope = [];
@@ -16892,7 +16980,7 @@
     bathBeginHop(g, bathGuestQueueX(slot), F.fr * TILE - s.r, 0.7, 22, 'wait');
     if (!bathIntroSeen) {
       bathIntroSeen = true;
-      showMsg('A sky slime is waiting. Bring water and coal to the banya. Click the boiler beneath the tub to tend its fire. A striker is supplied; stone sometimes drops flint.', false,
+      showMsg('A guest has arrived. The bathhouse has water, flint and a few lumps of coal.', false,
         { key: 'bath-arrival', tag: 'BATHHOUSE' });
     }
     return true;
@@ -16933,6 +17021,7 @@
     g.s.bathed = true;
     bathSplashWater(g, 65);
     bathServed++;
+    p3GrantShell(1,g.s);
     money += BATH_VISIT.pay;
     bathFloats.push({ x: g.s.x, y: g.s.y - 38, t: 0, s: '+$' + BATH_VISIT.pay });
     if (bathMode) sfxPlay('sell-total');
@@ -16977,14 +17066,21 @@
     var s = g.s;
     if (ENABLE_JELLO && s.bathed) {
       var exitX = (banyaDoorX0 + banyaDoorX1) / 2, exitY = SKY_ROWS * TILE - 38;
-      if (!bathResidentExitClear(exitX, exitY, s)) return false;
-      // A full solver or occupied door keeps the paid guest indoors until there is room.
+      // If the doorstep is occupied, try the upper windows, then the sides.
+      // Keep the resident inside if every launch path is obstructed.
+      var door=exitX, spots=[[0,0],[0,77],[62,77],[-62,77],[0,145],[122,35],[-122,35]];
+      for(var k=0;k<spots.length;k++){
+        exitX=door+spots[k][0]; exitY=SKY_ROWS*TILE-38-spots[k][1];
+        if(bathResidentExitClear(exitX,exitY,s))break;
+      }
+      if(k===spots.length)return false;
+      // A full solver keeps the paid guest indoors until there is room.
       // Retrying cannot duplicate the payment or discard their identity.
       var resident = surfaceSlimeBuild(exitX, exitY, s);
       if (!resident) return false;
       // The first resident can leave before the solver has ever ticked.
       // Encode launch history with the upcoming substep, not its stale boot value.
-      jelloLaunchBody(resident, 65, -110, { h: JELLO_H * jelloImpulseScale() });
+      jelloLaunchBody(resident, (g.slot?-1:1)*(k?118:80), -110, { h: JELLO_H * jelloImpulseScale() });
       return true;
     }
     if (skySlimes.length >= SKY_SLIME_MAX) return false;
@@ -17105,7 +17201,7 @@
     var L = hearthRoomLayout(), meter = L.meter;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     hearthDrawNav(ctx, 'bath');
-    bathDrawPerformance(ctx, L);
+    if (devMode) bathDrawPerformance(ctx, L);
     bathToolDrawControls(ctx, L.tools);
     bathServiceButtons = [];
     var type = bathSilos.selected, available = hearthDevSupplies() ? 'FREE' : Math.floor(bathLiquidCount(type) / 100) + ' L';
@@ -17962,6 +18058,21 @@
       if (x < 11) bathThermalMixPair(k, k + 1, dt, false);
       if (y < 5) bathThermalMixPair(k, k + 12, dt, true);
     }
+    // A vent through the copper jacket pulls heat into the outdoor air.
+    // Account for both surfaces and close the damper at bathing temperature.
+    if(p3 && p3.vent) {
+      if(t.meanC<=38) p3.vent=false;
+      else {
+        var ventK=1-Math.exp(-.043*dt);
+        var shellLoss=Math.max(0,t.copperC-20)*BATH_COPPER_CAPACITY*ventK;
+        t.copperC-=shellLoss/BATH_COPPER_CAPACITY;
+        t.airLossKJ+=shellLoss;
+        for(var vi=0;vi<t.energy.length;vi++){
+          var ventLoss=Math.max(0,t.energy[vi])*ventK;
+          t.energy[vi]-=ventLoss;t.airLossKJ+=ventLoss;
+        }
+      }
+    }
     t.steamRate.fill(0);
     for (var c = 0; c < 12; c++) {
       var s = t.surfaceCell[c]; if (s < 0 || t.capacity[s] <= 0) continue;
@@ -18733,6 +18844,7 @@
   function siphonTotal() { return siphon.tank.reduce(function (sum, n) { return sum + n; }, 0); }
   function siphonNotice(text) { siphon.notice = text; siphon.noticeT = 2.5; }
   function siphonToggle() {
+    p3Jet.armed=false; p3Jet.pointer=null;
     if (siphon.dump) return;
     var wasScooping = siphon.equipped && siphon.mode === 'suck';
     siphonStop(); siphon.mode = 'suck'; siphon.equipped = !wasScooping;
@@ -18742,6 +18854,7 @@
     if (!siphonAvailable() || siphon.dump) return;
     var total = siphonTotal();
     if (!total && !siphon.passenger) { siphonNotice('Tank empty. Scoop up a load first.'); return; }
+    p3Jet.armed=false; p3Jet.pointer=null;
     siphonStop(); siphon.mode = 'dump'; siphon.equipped = true;
     siphon.dump = { initial: total, sent: 0, kick: 0, age: 0, blocked: 0, carry: 0, started: false };
     siphonNotice('Dumping the whole load.');
@@ -18817,7 +18930,7 @@
     if (!siphonAvailable()) return false;
     var key = e.key.toLowerCase();
     if (key === 'f') { if (!e.repeat) siphonToggle(); return true; }
-    if (key === 'r' && (siphon.equipped || siphonTotal() > 0 || siphon.passenger)) { if (!e.repeat) siphonCycle(); return true; }
+    if (key === 'r' && !e.shiftKey) { if (!e.repeat) siphonCycle(); return true; }
     return false;
   }
   function siphonHit(button, x, y) {
@@ -18866,12 +18979,12 @@
     if (siphon.dump) { siphonDumpTick(dt); return; }
     if (siphon.mode === 'suck') {
       if (siphonTotal() >= siphon.capacity) siphonNotice('Tank full. DUMP releases the load and launches the rig.');
-      siphon.carry += 6200 * siphon.power * dt;
+      siphon.carry += (6200 + 1800*p3.pump) * siphon.power * dt;
       var count = Math.min(Math.floor(siphon.carry), siphon.capacity - siphonTotal(), 700);
       siphon.carry -= Math.floor(siphon.carry);
       if (count > 0) {
         var samples = [];
-        var taken = liquidToolExtract(a.x, a.y, 42, count, { ry: 38, fromX: a.nx, fromY: a.ny, samples: samples });
+        var taken = liquidToolExtract(a.x, a.y, 42 + p3.pump*13, count, { ry: 38 + p3.pump*10, fromX: a.nx, fromY: a.ny, samples: samples });
         var total = 0;
         for (var t = 0; t < taken.length; t++) {
           siphon.tank[t] = (siphon.tank[t] || 0) + taken[t]; total += taken[t];
@@ -18888,7 +19001,7 @@
         siphon.capture += dt;
         if (siphon.capture > 0.5) {
           var caught = skySlimeCapture(a.x, a.y, 36);
-          if (caught) { siphon.passenger = caught; siphonNotice('Passenger secured. Release it on the surface to visit the bathhouse.'); }
+          if (caught) { siphon.passenger = caught; siphonNotice('Passenger secured. Bring it to the bathhouse.'); }
           siphon.capture = 0;
         }
       }
@@ -21595,20 +21708,22 @@
       w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
       bowl: { x: outerX, y: outerY, w: outerW, h: outerH } };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
-    var cy = Math.max(60, Math.min(h - 218, landingY + 24));
+    var rowGap=Math.min(50,Math.max(33,Math.floor((h-151)/4)));
+    var rowHeight=rowGap-6;
+    var cy = Math.max(58, Math.min(h - (h<500?55:92) - rowGap*4, landingY + 18));
     var left = controls.x, right = left + cw + gap, half = (cw - gap) / 2;
-    var bin = { x: left, y: cy, w: cw, h: 44 };
-    var pump = { x: left, y: cy + 50, w: cw, h: 44 };
-    var action = { x: right, y: cy, w: cw, h: 44 };
-    var ash = { x: right, y: cy + 50, w: cw, h: 44 };
+    var bin = { x: left, y: cy, w: cw, h: rowHeight };
+    var pump = { x: left, y: cy + rowGap, w: cw, h: rowHeight };
+    var action = { x: right, y: cy, w: cw, h: rowHeight };
+    var ash = { x: right, y: cy + rowGap, w: cw, h: rowHeight };
     var tools = [
-      { x: left, y: cy + 100, w: half, h: 44 },
-      { x: left + half + gap, y: cy + 100, w: half, h: 44 },
-      { x: left, y: cy + 150, w: half, h: 44 },
-      { x: left + half + gap, y: cy + 150, w: half, h: 44 }
+      { x: left, y: cy + rowGap*2, w: half, h: rowHeight },
+      { x: left + half + gap, y: cy + rowGap*2, w: half, h: rowHeight },
+      { x: left, y: cy + rowGap*3, w: half, h: rowHeight },
+      { x: left + half + gap, y: cy + rowGap*3, w: half, h: rowHeight }
     ];
-    var water = { x: right, y: cy + 100, w: cw, h: 44 };
-    var meter = { x: right, y: cy + 150, w: cw, h: 44 };
+    var water = { x: right, y: cy + rowGap*2, w: cw, h: rowHeight };
+    var meter = { x: right, y: cy + rowGap*3, w: cw, h: rowHeight };
     if (bathMode && typeof hearthCasingProfile === 'function') hearthChamberSetLayout(box, true);
     return { w: w, h: h, top: 0, footer: h, station: station, scene: scene, box: box, controls: controls,
       bin: bin, pump: pump, action: action, ash: ash, tools: tools, water: water, meter: meter,
@@ -22646,6 +22761,23 @@
     if (glideOwnsY) {
       // skip — glide handles player.y
     } else {
+    // Catch a narrow shaft while feathering the engine along the ceiling.
+    // Steer a few pixels on a clear path. Never cross rock or widen the shaft.
+    if (moveU && player.vy < 0 && player.y >= SKY_ROWS*TILE && !drilling) {
+      var noseY = player.y - Math.max(4, -player.vy*dt);
+      var centerX = player.x + PLAYER_W/2;
+      var slot = (Math.floor(centerX/TILE)+.5)*TILE - PLAYER_W/2;
+      var deltaSlot = slot-player.x;
+      if (Math.abs(deltaSlot) < TILE*.49 &&
+          solidAt(player.x,noseY,PLAYER_W,PLAYER_H) &&
+          !solidAt(slot,noseY,PLAYER_W,PLAYER_H) &&
+          !solidAt(slot,player.y,PLAYER_W,PLAYER_H) &&
+          (solidAt(slot-TILE,noseY,PLAYER_W,PLAYER_H) ||
+           solidAt(slot+TILE,noseY,PLAYER_W,PLAYER_H))) {
+        player.x+=Math.max(-dt*295,Math.min(deltaSlot,dt*295));
+        player.vx=0;
+      }
+    }
     var ny = player.y + player.vy * dt;
     var wasInAir = !player.onGround;
     var _wasJello = player.onJello;   // captured for jello "suspension" smoothing
@@ -22864,7 +22996,10 @@
         // Fall damage and its existing warning/audio stay intact. Suspension
         // is cosmetic; landing never freezes movement or queues a second squash.
         if (impactVy > 0 && FALL_IMPACT_FX) {
-          var fallDmg = fallDamageForImpact(impactVy) * (1 - impactCushion);
+          // A forgiving shallow apron leaves room to learn landing on a moving slime.
+          var fallDepth = ((contactY || ny+PLAYER_H)/TILE - SKY_ROWS);
+          var fallDmg = Math.max(0, Math.min(1,(fallDepth-11)/10)) *
+            Math.min(44, fallDamageForImpact(impactVy)*.48) * (1-impactCushion);
           if (fallDmg > 0) {
             player.hull -= fallDmg;
             sfxPlay('land-damage', { gain: 0.6 + 0.4 * Math.min(1, fallDmg / 60) });
@@ -23121,7 +23256,7 @@
     var depthBelowSurface = (player.y + PLAYER_H / 2) - surfaceY;
     var SURFACE_FRAC = CAMERA_SURFACE_FRAC;  // v10.64 — hoisted to module scope so celestialPos / sky shader stay in sync.
     var DEEP_FRAC    = CAMERA_DEEP_FRAC;
-    var TRANSITION_DEPTH = 32 * TILE;
+    var TRANSITION_DEPTH = 10 * TILE;
     var camFrac;
     if (depthBelowSurface <= 0) {
       camFrac = SURFACE_FRAC;
@@ -23152,6 +23287,257 @@
     // surface so the camera can follow the player up into the sky.
     if (cam.x < 0) cam.x = 0;
     if (cam.x > COLS * TILE - screenW) cam.x = COLS * TILE - screenW;
+  }
+  // Hollow Creek. Everything the player earns belongs to this particular valley.
+  var p3 = null, p3Jet = {}, p3Pane = '', p3Nav = true, p3Watch = false;
+  var p3Spark = [], p3Loot = null, p3NextHud = 0;
+  function p3Reset() {
+    p3 = { shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
+    p3Gate=false;p3GateCarry=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
+    p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
+    siphon.capacity = 16000;
+    if (ENABLE_BATH) {
+      // A previous keeper left one full wash, a working striker and a bin of coal.
+      forgeStock.flint=1; forgeStock.coal=4; bathSiloPut(0,0,9500,20);
+    }
+    // A soft local for the player to meet and pick up before their very first bath.
+    surfaceSlimesSeeded = true;
+    if (ENABLE_JELLO && !softPlayEnabled) surfaceSlimeBuild((DECK_LEFT_COL-5.1)*TILE, SKY_ROWS*TILE-45, {id:0, seed:0.46,hue:156,r:25});
+    if (worldRainEnabled && rain.climate.first) {
+      rain.climate.duration=115;
+      rain.climate.kind='snow';
+    }
+  }
+  function p3Save() {
+    if (!p3) return null;
+    return Object.assign({},p3,{archive:p3.archive.slice(-24), nav:p3Nav});
+  }
+  function p3Restore(d) {
+    if (!d) return;
+    p3 = Object.assign(p3,d);
+    p3Nav = p3.nav !== false; p3Jet.cooling=false;
+    siphon.capacity = [16000,16000,25000,38000][p3.pump] || 16000;
+  }
+  function p3Name(id) {
+    var names=['Fig','Pip','Mochi','Plum','Taro','Bramble','Poppy','Miso','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Orbit','Mallow'];
+    return names[id%names.length]+(id>=names.length ? ' '+(1+Math.floor(id/names.length)) : '');
+  }
+  function p3GrantShell(n, guest) {
+    if (!p3) return;
+    p3.shells += n; p3.earned += n;
+    if (guest) {
+      p3.archive.push({name:p3Name(guest.id),id:guest.id,hue:guest.hue,day:p3.day});
+      if(p3.archive.length>24) p3.archive.shift();
+    }
+    var merge=guest && p3Loot && p3Loot.n && performance.now()-p3Loot.t<1600;
+    p3Loot = {name:guest ? (merge?p3Loot.name+' & ':'')+p3Name(guest.id) : '',
+      n:guest?(merge?p3Loot.n+1:1):0,t:performance.now(),total:p3.shells};
+    if (typeof p3ShowShell==='function') p3ShowShell();
+  }
+  function p3Town() {
+    return Math.abs(player.x-(DECK_CENTER_COL*TILE)) < TILE*29 && player.y> -TILE*14 && player.y<(SKY_ROWS+3)*TILE;
+  }
+  function p3Welcome() {
+    if (!ENABLE_BATH || bathFading || bathMode || !p3Town()) return;
+    p3Jet.armed=false; p3Jet.pointer=null;
+    if (siphon.passenger && bathGuests.length<bathGuestCap) {
+      var guest=skySlimeHydrate(siphon.passenger);
+      if (guest && bathGuestAccept(guest)) siphon.passenger=null;
+    }
+    siphon.equipped=false; bathEnter();
+  }
+  function p3Invite() {
+    if (bathGuests.length>=bathGuestCap) return;
+    if(siphon.passenger) {
+      var guest=skySlimeHydrate(siphon.passenger);
+      if(guest && bathGuestAccept(guest)){ siphon.passenger=null; return; }
+    }
+    for (var i=0;i<skySlimes.length;i++) {
+      var s=skySlimes[i];
+      if (s.age>1.2 && s.visit!=='depart' && bathGuestAccept(s)) {
+        skySlimes.splice(i,1); sfxPlay('ui-confirm'); saveNow('guest-bell');return;
+      }
+    }
+    bathSetNotice('No visitors outside yet. Watch for a falling star.');
+  }
+  var p3Gate=false,p3GateCarry=0,p3Clock=null;
+  function p3Capacity(){return 3600+1500*hollowsFound();}
+  function p3WaterCredit(n) {
+    if(p3) p3.cistern=Math.min(p3Capacity(),p3.cistern+n);
+  }
+  function p3AtGate(){
+    return Math.abs(player.x+PLAYER_W/2-sluiceAnchorX()-267)<TILE*13 &&
+      player.y<(SKY_ROWS+13)*TILE && player.y>(SKY_ROWS-14)*TILE;
+  }
+  function p3GateTick(dt){
+    if(!p3Gate)return;
+    if(!p3AtGate() || !p3.cistern){p3Gate=false;return;}
+    var x=sluiceAnchorX()+267, y=SKY_ROWS*TILE-46;
+    p3GateCarry+=dt*(1070+110*hollowsFound());
+    var n=Math.min(p3.cistern,Math.floor(p3GateCarry),125);
+    p3GateCarry-=Math.floor(p3GateCarry);
+    if(n>0){
+      var added=liquidToolEmit(0,n,x,y,0,234);
+      if(!added){p3Gate=false;showMsg('Spillway blocked. Try scooping some water first.');return;}
+      p3.cistern-=added;
+    }
+  }
+  function p3WindClock(target){
+    var span=(target-timeOfDay+1)%1;
+    p3Clock={distance:span,t:0,span:Math.min(6,Math.max(1,span*16))};
+    sfxPlay('ui-click');
+  }
+  function p3SkyStep(dt){
+    if(!p3Clock)return dt/DAY_CYCLE_SECONDS;
+    var w=p3Clock,prev=w.t; w.t=Math.min(1,w.t+dt/w.span);
+    if(w.t>=1)p3Clock=null;
+    return w.distance*.5*(Math.cos(Math.PI*prev)-Math.cos(Math.PI*w.t));
+  }
+  function p3Front(kind) {
+    if(!worldRainEnabled) {
+      worldRainEnabled=worldSnowEnabled=true;
+      rain.primed=snow.primed=true;
+    }
+    var c=rain.climate;
+    c.phase=kind==='clear'?0:2; c.kind=kind==='rain'?'rain':'snow';
+    c.first=false; c.elapsed=kind==='clear'?0:6; c.duration=kind==='clear'?122:68;
+    c.strength=kind==='rain'?0.72:0.81; c.storm=false;
+    weatherForce=-1; weatherTune.enabled=true;weatherTune.precipMode=2;
+    rainWeather();
+    sfxPlay('ui-click');
+  }
+  function p3Tick(dt) {
+    if (!p3 || gameOver || gameWon || gamePaused || shopState!=='closed') return;
+    p3.played+=dt;
+    p3.hold=Math.max(0,p3.hold-dt);
+    if (bathMode) { p3Jet.pointer=null;return; }
+    p3GateTick(dt);
+    if(p3Town() && player.onGround && player.y<=SKY_ROWS*TILE-PLAYER_H+3) {
+      // Free time for anyone who simply wants to play in the yard.
+      player.fuel=Math.min(maxFuel,player.fuel+dt*maxFuel*0.064);
+      player.hull=Math.min(getMaxHull(), player.hull+dt*5);
+    }
+    if (p3.recall && p3.hold<=0 && player.fuel<1 && player.y>SKY_ROWS*TILE) p3Recall();
+    if (p3.signal) p3Listen(dt);
+  }
+  function p3Recall() {
+    if (!p3.recall || p3.hold>0 || bathMode || !siphonAvailable()) return;
+    if (player.y<SKY_ROWS*TILE+2) {showMsg('The line works underground.');return;}
+    surfaceSlimeGrabEnd(undefined,true);
+    for (var i=0;i<24;i++)p3Burst(player.x+12,player.y+10,'#ffe19a');
+    drilling=null; player.x=(DECK_CENTER_COL+9)*TILE-PLAYER_W/2;
+    player.y=SKY_ROWS*TILE-PLAYER_H; player.vx=player.vy=0;
+    player.renderX=player.x;player.renderY=player.y;player.thrustSpool=0;
+    player.drillGlideT=0;player.drillGlideLockX=player.drillGlideLockY=null;
+    cam.snap=true; p3.hold=20;
+    for (var j=0;j<30;j++)p3Burst(player.x+12,player.y+10,'#abead8');
+    player.fuel=Math.max(12,player.fuel);sfxPlay('ui-confirm');showMsg('Winched home with the full load.');
+  }
+  function p3ToggleJet() {
+    if (!siphonAvailable() || siphon.dump) return;
+    if(!p3.pump) {p3Tab='pump';p3Open('rig');return;}
+    siphon.equipped=false;siphonStop();p3Jet.armed=!p3Jet.armed;p3Jet.pointer=null;
+    p3Jet.x=viewW*.65;p3Jet.y=viewH*.19;p3Jet.angle=-0.62;
+    sfxPlay('ui-click');
+  }
+  function p3JetTick(dt) {
+    if (!p3) return;
+    var j=p3Jet;
+    if (!siphonAvailable() || siphon.equipped) {j.pointer=null; j.armed=false;}
+    if (!j.armed) return;
+    var x=player.x+PLAYER_W*.5,y=player.y+5;
+    var target=Math.atan2(j.y/worldScale+cam.y-y,j.x/worldScale+cam.x-x);
+    j.angle+=Math.atan2(Math.sin(target-j.angle),Math.cos(target-j.angle))*(1-Math.exp(-19*dt));
+    var q=Math.cos(j.angle),v=Math.sin(j.angle), type=siphon.selected;
+    var active=j.pointer!==null && !siphon.dump;
+    if (siphon.tank[type]<=0 && siphonTotal()) {siphonCycle();type=siphon.selected;}
+    j.force+=(+(active && siphon.tank[type]>0)-j.force)*(1-Math.exp(-19*dt));
+    if (!active || !siphon.tank[type]) return;
+    var cold=j.cooling&&type===0&&p3.pump>=2;
+    var pressure=[0,490,625,820][p3.pump],rate=[0,1240,1840,3350][p3.pump];
+    var x1=x+q*18,y1=y+v*18;
+    j.carry+=dt*rate;
+    var count=Math.min(Math.floor(j.carry),siphon.tank[type],190);
+    j.carry-=Math.floor(j.carry);
+    if(!count||!liquidLineClear(x,y,x1,y1))return;
+    var n=liquidToolEmit(cold?5:type,count,x1,y1,player.vx*.55+q*pressure,player.vy*.55+v*pressure);
+    if (n) {
+      siphon.tank[type]-=n; siphon.flow=n;
+      if (p3.pump===3) {
+        player.vx-=q*n*.064;player.vy-=v*n*.09;
+      }
+      var last=0;
+      for(var z=14;z<110;z+=12) {if(liquidWorldSolidAt(x+q*z,y+v*z)) break; last=z;}
+      if(last>18) {
+        skySlimes.forEach(function(s) {
+          var dx=s.x-x,dy=s.y-y;
+          if (Math.abs(dx*v-dy*q)>s.r+5 || dx*q+dy*v<0 || dx*q+dy*v>last+s.r) return;
+          s.vx+=n*q*.34;s.vy+=n*v*.34; s._interactT=1; s.settled=false;
+        });
+      }
+    }
+  }
+  function p3Burst(x,y,color) {
+    if(p3Spark.length>75)return;
+    var a=Math.random()*6.28,s=18+Math.random()*66;
+    p3Spark.push({x:x,y:y,vx:s*Math.cos(a),vy:s*Math.sin(a),color:color,t:performance.now()});
+  }
+  function p3Listen(dt) {
+    if(Math.random()>dt*16 || player.y<SKY_ROWS*TILE || typeof hollowsNext!=='function')return;
+    var h=hollowsNext();if(!h)return;
+    var dx=h.x-player.x-12,dy=h.y-player.y-12,d=Math.hypot(dx,dy)||1;
+    if(d<16)return;
+    var px=player.x+12+dx/d*42,py=player.y+10+dy/d*42;
+    p3Burst(px,py,'#89f8dd');
+    var b=p3Spark[p3Spark.length-1]; b.vx=dx/d*58;b.vy=dy/d*58;
+  }
+  function p3Nameplate() {
+    var mx=mouseCursor.x/worldScale+cam.x, my=mouseCursor.y/worldScale+cam.y;
+    var b=surfaceSlimeGrip && surfaceSlimeGrip.body, tag, x, y;
+    if(!b)for(var i=jelloBodies.length-1;i>=0;i--){
+      var q=jelloBodies[i];
+      if(q.surfaceSlime && mx>=q.bboxL && mx<=q.bboxR && my>=q.bboxT && my<=q.bboxB && jelloPointInRing(q,mx,my)){b=q;break;}
+    }
+    if(b&&b.surfaceSlime){
+      x=b.cx; y=b.bboxT;tag=p3Name(b.surfaceSlime.id);
+    }else for(var a=0;a<skySlimes.length;a++){
+      var s=skySlimes[a];
+      if(Math.hypot(mx-s.x,my-s.y)<s.r){x=s.x;y=s.y-s.r;tag=p3Name(s.id);break;}
+    }
+    if(!tag)return;
+    ctx.save();ctx.translate(x,y);ctx.scale(1/worldScale,1/worldScale);
+    ctx.font='bold 12px '+UI_FONT;ctx.textAlign='center';ctx.textBaseline='middle';
+    var w=ctx.measureText(tag).width+24;
+    ctx.fillStyle='#132324ed';roundRect(ctx,-w/2,-35,w,24,4,true);
+    ctx.fillStyle=b?'#9ffad9':'#ffdc99';ctx.fillText(tag,0,-22);ctx.restore();
+  }
+  function p3WorldDraw() {
+    if (!p3 || bathMode || !player) return;
+    var j=p3Jet,t=performance.now();
+    if(!p3Watch&&!j.armed&&!p3Pane) p3Nameplate();
+    ctx.save();
+    if (j.armed && p3.pump) {
+      ctx.translate(player.x+PLAYER_W/2,player.y+5);ctx.rotate(j.angle);
+      var c=j.cooling?'#e0f5ff':liquidCatalog[siphon.selected].color;
+      ctx.fillStyle='#1a2023';ctx.fillRect(2,-4,17,8);
+      ctx.fillStyle='#d68a4d';ctx.fillRect(2,-3,16,6);ctx.fillStyle='#f8d693';ctx.fillRect(2,-3,16,1.4);
+      ctx.fillStyle='#213034';ctx.fillRect(13,-4,4,8);
+      ctx.fillStyle=c;ctx.fillRect(7,-2,6,3);
+      ctx.fillStyle='#162327';ctx.beginPath();ctx.arc(0,0,5,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle=c;ctx.beginPath();ctx.arc(0,0,2,0,Math.PI*2);ctx.fill();
+      ctx.globalAlpha=.58;
+      for(var n=0;n<6;n++) {ctx.fillRect(26+n*11, n*n*.15,2,1.5);}
+    }
+    ctx.restore();
+    if(p3Spark.length) {
+      ctx.save();ctx.globalCompositeOperation='lighter';
+      for(var i=p3Spark.length-1;i>=0;i--){
+        var b=p3Spark[i],age=(t-b.t)/1000;
+        if(age>.72){p3Spark.splice(i,1);continue;}
+        ctx.globalAlpha=1-age/.72;ctx.fillStyle=b.color;ctx.fillRect(b.x+b.vx*age,b.y+b.vy*age+18*age*age,2,2);
+      }
+      ctx.restore();
+    }
   }
   // ====== COMBAT ======
   // First combat slice (EXPANSION_PLAN P3 + a slice of P4): enemy ground
@@ -32644,6 +33030,686 @@
 
     ctx.globalAlpha = savedAlpha;
   }
+  /* The old workings. Terrain, ore and springs enter the normal world grid.
+     The same shaft you cut to get in can drain the entire pond. Only discoveries
+     and unopened springs need their own save state, never a second copy of rock. */
+  var hollowsSites = [], hollowTime = 0;
+  function hollowsLayout() {
+    hollowTime = 0;
+    // Offsets from the deck. The depths are intentionally staggered around the
+    // naturally generated mineral pockets. Each chamber is seven to nine tiles tall.
+    hollowsSites = [
+      // name, shaft, crown, floor, radius, pearl offset, cash, vein, water type, palette
+      ['Lantern Spring',   -6,   4,   8,  8,  3,   45, 'copper',     0,  ['#072332','#137278','#65efce','#f7c369']],
+      ['The Drowned Bell', 23,  16,  21,  9, -4,   95, 'malachite',  0,  ['#101b38','#295294','#6ee8ff','#ffb650']],
+      ['The First Molt',   -8,  35,  41, 10,  4,  200, 'iron',      -1,  ['#271638','#8e3562','#ff9caf','#ffd88f']],
+      ['Glass Cathedral',  22,  72,  78, 11, -5,  350, 'turquoise',  2,  ['#091c3b','#215d83','#7adffe','#feaeec']],
+      ['Amber Orchard',    -9, 128, 134, 10,  4,  690, 'amber',      3,  ['#27121f','#934730','#ffae57','#ffed91']],
+      ['The Sleeper',      23, 236, 243, 12, -5, 1200, 'gold',      -1,  ['#1e123c','#5b399f','#c2a3ff','#6bffea']]
+    ].map(function (a, i) {
+      var c = DECK_CENTER_COL + a[1], base = SKY_ROWS + a[3];
+      var s = { name:a[0], c:c, crown:SKY_ROWS + a[2], base:base, w:a[4],
+        x:(c + a[5] + 0.5) * TILE, y:base * TILE - 27,
+        entryX:(c + 0.5) * TILE, entryY:SKY_ROWS * TILE,
+        depth:a[3], reward:a[6], shell:i >= 2 ? 1 : 0, index:i, ore:a[7], water:a[8],
+        pal:a[9], found:false, seeded:false, px:0, py:0, open:false, bloom:0, swing:0,
+        speed:0, awake:0, top:[], bottom:[], wall:null, flow:0, head:i===0 ? 1600 : 0 };
+      for (var d = -s.w; d <= s.w; d++) {
+        var edge = Math.abs(d) / s.w;
+        var teeth = Math.sin(2.7 * d + i * 7) * 0.65;
+        var up = Math.max(0, Math.round((a[3]-a[2]-1) * 0.76 * Math.pow(edge, 3) + teeth));
+        if (Math.abs(d) < 3) up = 0;
+        s.top.push(s.crown + up);
+        s.bottom.push(base - (edge > 0.87 ? 1 : 0));
+      }
+      return s;
+    });
+  }
+
+  function hollowsGenerate() {
+    hollowsLayout();
+    for (var i = 0; i < hollowsSites.length; i++) {
+      var s = hollowsSites[i];
+      for (var k = 0; k < s.top.length; k++) {
+        var c = s.c - s.w + k;
+        // Preserve the ends of unusually deep optional lakes.
+        for (var p = 0; p < surfacePonds.length; p++) {
+          var pond = surfacePonds[p];
+          if (c >= pond.cL - 1 && c <= pond.cR + 1 && SKY_ROWS + pond.d >= s.top[k]) {
+            s.top[k] = Math.min(s.bottom[k], SKY_ROWS + pond.d + 1);
+          }
+        }
+        var roof = s.top[k], floor = s.bottom[k];
+        if (floor <= roof || c <= 0 || c >= COLS - 1) continue;
+        for (var r = roof; r < floor; r++) world[r][c] = null;
+        if (!world[roof - 1][c]) world[roof - 1][c] = DIRT_PROTO;
+        if (!world[floor][c]) world[floor][c] = STONE_PROTO;
+        if ((k === 1 || k === s.top.length - 3 || k === s.top.length - 2) && ORES[s.ore])
+          world[floor][c] = { type:s.ore, hp:ORES[s.ore].hp };
+      }
+      if (s.water >= 0) {
+        // Mineral deposits have an actual 4 x 2 fluid footprint. Wait to seed
+        // it until a skylit connection reaches the cavern. This also avoids
+        // running an invisible fluid solver in the player’s first frame.
+        for (r = s.base; r <= s.base + 2; r++) for (c = s.c - 3; c <= s.c + 2; c++)
+          world[r][c] = (r === s.base + 2 || c === s.c - 3 || c === s.c + 2) ? STONE_PROTO : null;
+      }
+    }
+    // A visible coal seam runs through the starter shaft. The right bank
+    // stays intact until dug, so a first load can reach the boiler.
+    var first = hollowsSites[0];
+    for (var dx = -2; dx <= 1; dx++) {
+      c = first.c + dx;
+      world[SKY_ROWS+1][c] = DIRT_PROTO;
+      world[SKY_ROWS+2][c] = dx === -2 ? DIRT_PROTO : STONE_PROTO;
+      world[SKY_ROWS+3][c] = {type:'coal', hp:ORES.coal.hp};
+    }
+    world[SKY_ROWS+1][first.c+1] = {type:'coal', hp:ORES.coal.hp};
+    world[first.base][first.c+3] = STONE_PROTO;
+    world[first.base][first.c+4] = {type:'coal', hp:ORES.coal.hp};
+    world[first.base][first.c+5] = {type:'coal', hp:ORES.coal.hp};
+  }
+
+  function hollowsSave() {
+    return hollowsSites.map(function (s) { return (s.found ? 1 : 0) | (s.seeded ? 2 : 0) | (s.head << 2); });
+  }
+  function hollowsRestore(a) {
+    hollowsLayout();
+    // Never regenerate terrain over an older player's excavations.
+    if (!Array.isArray(a)) { hollowsSites.length = 0; return; }
+    for (var i = 0; i < hollowsSites.length; i++) {
+      var s = hollowsSites[i];
+      s.found = !!(a[i] & 1); s.seeded = !!(a[i] & 2);
+      s.head = i===0 ? Math.min(1600, a[i] >>> 2) : 0;
+    }
+  }
+  function hollowsFound() {
+    var n = 0;
+    for (var i = 0; i < hollowsSites.length; i++) if (hollowsSites[i].found) n++;
+    return n;
+  }
+  function hollowsNext() {
+    for (var i = 0; i < hollowsSites.length; i++) if (!hollowsSites[i].found) return hollowsSites[i];
+    return null;
+  }
+
+  function hollowVisible(s,pad) {
+    pad = pad || 0;
+    return s.entryX + (s.w+1)*TILE >= cam.x - pad && s.entryX - (s.w+1)*TILE <= cam.x + screenW + pad &&
+      (s.base+2)*TILE >= cam.y - pad && s.crown*TILE <= cam.y + screenH + pad;
+  }
+
+  function hollowsTick(dt) {
+    if (!player || !world || !lightArr || !dt || bathMode || gameOver || gameWon ||
+        shopOpen || gamePaused || ledgerOpen || cargoManifestOpen) return;
+    dt = Math.min(dt, 0.05);
+    hollowTime += dt;
+    var x = player.x + PLAYER_W/2, y = player.y + PLAYER_H/2;
+    for (var i = 0; i < hollowsSites.length; i++) {
+      var s = hollowsSites[i];
+      if (!hollowVisible(s, 48)) continue;
+      if (!s.open) {
+        if (!lightArr[(s.base-1)*lightCols+s.c]) continue;
+        s.open = true;
+        if (!s.seeded && s.water >= 0) {
+          mineralDeposits.push({ c:s.c-2, r:s.base, type:s.water, seeded:false });
+          s.seeded = true;
+          mineralLiquidClock = 0;
+          mineralLiquidTick(0);
+        }
+      }
+      // A newly opened seam briefly feeds the first pond. Emit into the
+      // same particle journal as scooped water, so emptying it or diverting
+      // the stream permanently depletes this small pressurized pocket.
+      if (s.head && y > (s.crown-1)*TILE && Math.abs(x-s.entryX)<(s.w+2)*TILE) {
+        var sx = s.entryX-81, sy = s.top[s.w-3]*TILE+5;
+        s.flow = Math.min(22, s.flow + dt*410);
+        var width = Math.max(2,Math.min(6,Math.ceil(s.head/48)));
+        var jet = 48+Math.min(1,s.head/410)*41;
+        while (s.flow >= 1 && liquidCount < LIQUID_MAX_PARTICLES && s.head > 0) {
+          var f = s.head%width;
+          var px = sx+f*1.42, py=sy+Math.floor(s.flow/width)*1.4;
+          if (solidAt(px,py,1,1)) break;
+          if (addLiquidParticle(0,px,py,jet+f*1.6,89,0)<0) break;
+          s.head--; s.flow--;
+        }
+      }
+      var inRoom = y >= s.crown*TILE - 10 && y < (s.base+2)*TILE && Math.abs(x-s.entryX) < s.w*TILE;
+      if (inRoom && !s.visited) {
+        s.visited = true;
+        if (!s.found) {
+          showMsg(s.name + '   ·   Touch the pearl', false, {tag:'FOUND', key:'hollow', dur:3.8});
+          sfxPlay('discovery', {gain:0.53});
+        }
+      }
+      s.bloom = Math.max(0, s.bloom - dt);
+      s.awake += ((inRoom ? 1 : 0) - s.awake) * Math.min(1,dt * 2.4);
+      var jx = x - s.entryX - (i===1 ? 56 : 0), jy = y - (s.base-2)*TILE;
+      var wake = Math.max(0, 1 - Math.hypot(jx,jy)/194);
+      var pressure = 0;
+      // Let a directed spray and an airborne rig both swing the bell.
+      if (i===1 && inRoom && typeof p3Jet!=='undefined' && p3Jet.armed && p3Jet.force>0.15) {
+        var ux=Math.cos(p3Jet.angle), uy=Math.sin(p3Jet.angle);
+        var along=-jx*ux-jy*uy, side=Math.abs(jx*uy-jy*ux);
+        if (along>0 && along<210 && side<42) pressure=-ux*p3Jet.force*13*(1-side/42);
+      }
+      var past=s.swing;
+      s.speed += (-s.swing*16 - s.speed*1.94 + pressure +
+        (-player.vx*0.025 + (player.thrusting ? Math.sign(jx)*8 : 0)) * wake) * dt;
+      s.swing = Math.max(-0.34, Math.min(0.34, s.swing + s.speed * dt));
+      if (i===1 && Math.abs(s.swing)>=0.188 && Math.abs(past)<0.188 &&
+          (!s.chime || hollowTime-s.chime>1.3)) {
+        s.chime=hollowTime;
+        sfxPlay('ring-collect',{gain:0.33});
+      }
+      if (s.found) continue;
+      s.px = s.x + Math.cos(i + hollowTime*1.52)*2;
+      s.py = s.y + Math.sin(i+hollowTime*2.43)*4;
+      var dist = Math.hypot(x-s.px,y-s.py);
+      if (!inRoom || dist > 35) continue;
+      s.found = true;
+      if(typeof p3WaterCredit==='function')p3WaterCredit(2000);
+      s.bloom = 1.9;
+      money += s.reward;
+      if (s.shell && typeof p3GrantShell === 'function') p3GrantShell(1);
+      sfxPlay('ring-collect', {gain:0.9});
+      showMsg(s.name + '   +$' + s.reward + (s.shell ? '   +1 shell' : ''), false,
+        {tag:'PEARL', key:'hollow', dur:4.3});
+      if (typeof saveNow === 'function') saveNow('hollow');
+    }
+  }
+
+
+  function hollowSeed(z) {
+    return function () {
+      z = (Math.imul(z,1664525) + 1013904223) >>> 0;
+      return z / 4294967296;
+    };
+  }
+  function hollowPoly(g, points, color) {
+    g.fillStyle = color;
+    g.beginPath(); g.moveTo(points[0],points[1]);
+    for (var j = 2; j < points.length; j += 2) g.lineTo(points[j],points[j+1]);
+    g.closePath(); g.fill();
+  }
+  function hollowDisk(g,x,y,r,fill) {
+    g.fillStyle = fill; g.beginPath(); g.arc(x,y,r,0,Math.PI*2); g.fill();
+  }
+  function hollowLine(g,x,y,tx,ty,color,width) {
+    g.strokeStyle = color; g.lineWidth = width;
+    g.beginPath(); g.moveTo(x,y); g.lineTo(tx,ty); g.stroke();
+  }
+  function hollowGlow(g,x,y,r,tint,gain) {
+    if (gain <= 0) return;
+    var alpha = g.globalAlpha;
+    g.globalAlpha = Math.min(1, alpha*gain);
+    var grad = g.createRadialGradient(x,y,0,x,y,r);
+    grad.addColorStop(0,tint); grad.addColorStop(0.36,tint+'6e'); grad.addColorStop(1,tint+'00');
+    g.fillStyle = grad; g.fillRect(x-r,y-r,r*2,r*2);
+    g.globalAlpha = alpha;
+  }
+  function hollowCrystal(g,x,y,h,w,angle,pal) {
+    g.save(); g.translate(x,y); g.rotate(angle);
+    hollowPoly(g,[-w,0,-w*0.72,-h*0.74,0,-h,w*0.82,-h*0.77,w,0],pal[1]);
+    hollowPoly(g,[-w*0.72,-h*0.74,0,-h,w*0.82,-h*0.77,w*0.18,-h*0.63],pal[2]);
+    hollowPoly(g,[-w,0,-w*0.72,-h*0.74,w*0.18,-h*0.63,0,0],pal[2]+'6a');
+    hollowPoly(g,[0,0,w*0.18,-h*0.63,w*0.82,-h*0.77],pal[0]+'9d');
+    hollowLine(g,-w*0.72,-h*0.74,0,-h,'#f1ffff',0.94);
+    hollowLine(g,w*0.18,-h*0.63,0,-h*0.17,pal[2]+'94',0.8);
+    g.restore();
+  }
+
+  // Cache the deep rock, dust, shafts of light, and mineral shelves once
+  // per site. No canvas is allocated until the miner opens a way in.
+  function hollowBackdrop(s) {
+    var tex = document.createElement('canvas'), w = (s.w*2+1)*TILE, h = (s.base-s.crown+2)*TILE;
+    tex.width = w*2; tex.height = h*2;
+    var g = tex.getContext('2d');
+    g.scale(2,2);
+    var seed = hollowSeed(7303+s.index*99);
+    var pal = s.pal, solid = '#071222', bottom = (s.base-s.crown)*TILE;
+    var mid = w*0.5, z = bottom*0.54;
+    var bg = g.createLinearGradient(0,0,0,h);
+    bg.addColorStop(0,solid); bg.addColorStop(0.48,pal[0]); bg.addColorStop(0.70,pal[1]); bg.addColorStop(1,solid);
+    g.fillStyle = bg; g.fillRect(0,0,w,h);
+    hollowGlow(g,mid,z,w*0.43,pal[1],0.98);
+    hollowGlow(g,mid-12,bottom*0.81,bottom*0.83,pal[2],0.38);
+    // Layered stone needles, with angled facets that catch the spring's light.
+    for (var row = 0; row < 3; row++) {
+      var y0 = bottom*(0.75 + row*0.16), x = -20;
+      while (x < w) {
+        var extent = Math.abs(x-mid)/mid;
+        var rise = (0.06+Math.pow(extent,2)*0.66) * bottom;
+        var ht = rise + (0.13 + seed()*0.24)*bottom;
+        var span = (8 + row*6)*(0.7+seed()*1.5);
+        var ax = x + span * (seed()*0.62+0.54);
+        var ay = y0 - ht;
+        g.globalAlpha = [0.2,0.34,0.76][row];
+        hollowPoly(g,[x,y0+5,x,ay+ht*0.3,ax,ay,ax+span*0.15,ay+ht*0.36,x+span*1.4,y0+5],pal[0]);
+        hollowPoly(g,[ax,ay,ax+span*0.15,ay+ht*0.36,x+span*1.4,y0+5,ax+1,y0],solid);
+        hollowLine(g,x,ay+ht*0.3,ax,ay,pal[2]+'72',0.8);
+        x += span*0.65;
+      }
+      g.globalAlpha = 1;
+    }
+    // Broken light shafts have a common angle. Fade them toward the ground.
+    var lit = g.createLinearGradient(0,0,0,bottom);
+    lit.addColorStop(0,pal[2]+'04'); lit.addColorStop(0.38,pal[2]+'26'); lit.addColorStop(1,pal[2]+'02');
+    for (var beam = 0; beam < 23; beam++) {
+      var bx = mid+(seed()-0.5)*w*0.75, bw = 1+seed()*seed()*30;
+      hollowPoly(g,[bx,0,bx+bw,0,bx+bw+40,bottom,bx+30,bottom],lit);
+    }
+    if (s.index === 0 || s.index === 3) {
+      // Receding arches cut into the back wall, a suggestion of older workings.
+      for (var side = -2; side <= 2; side++) {
+        var ax0 = mid + side*50;
+        g.lineWidth = 4; g.strokeStyle = pal[0]+'6d';
+        g.beginPath(); g.moveTo(ax0-18,bottom); g.lineTo(ax0-18,bottom-40);
+        g.arc(ax0,bottom-40,18,Math.PI,2*Math.PI);
+        g.lineTo(ax0+18,bottom); g.stroke();
+        g.fillStyle=pal[0]+'83'; g.fillRect(ax0-22,bottom-42,8,3); g.fillRect(ax0+14,bottom-42,8,3);
+        hollowGlow(g,ax0,bottom-51,13,pal[3],0.34);
+        hollowDisk(g,ax0,bottom-51,1.3,pal[3]);
+      }
+    }
+    // Distinctive mineral beds and a luminous rim. Keep the point of contact
+    // readable for the excavator. Foreground crystals depend on live support.
+    for (var tier = 0; tier < 2; tier++) {
+      for (var c = 0; c < s.top.length; c++) {
+        var py = ((tier ? s.bottom[c] : s.top[c])-s.crown)*TILE;
+        var sx = c*TILE;
+        var dir = tier ? -1 : 1;
+        var edge = Math.abs(sx-mid+16)/mid;
+        var count = 4+Math.floor(seed()*3);
+        for (var tip = 0; tip < count; tip++) {
+          var height = (5+seed()*(tier?20:32))*(0.47+edge*edge);
+          var width = (5 + seed()*12);
+          var cy = py+height*dir, cx = sx+seed()*32;
+          hollowPoly(g,[cx-width,py,cx+width,py,cx+width*0.52,cy-height*dir*0.27,cx,cy],pal[0]);
+          hollowPoly(g,[cx-width,py,cx-width*0.57,py,cx,cy],solid);
+          if (seed()>0.54) hollowLine(g,cx,cy,cx+width*0.52,cy-height*dir*0.27,pal[2]+'62',0.84);
+        }
+      }
+    }
+    for (var dust = 0; dust < 1600; dust++) {
+      g.fillStyle = seed() < 0.25 ? '#dfecf716' : '#0b0d1922';
+      g.fillRect(seed()*w,seed()*bottom,1+seed()*2,1);
+    }
+    for (var i = 0; i < 8; i++) {
+      var xp = seed()*w, yp = Math.floor(seed()*4);
+      if (i%2) yp = bottom-yp;
+      hollowGlow(g,xp,yp,22+seed()*55,pal[2],0.17);
+    }
+    // Fade the lower edge so a newly drilled escape below the pool
+    // meets the original background without revealing a rectangle.
+    g.globalCompositeOperation='destination-in';
+    var fade=g.createLinearGradient(0,bottom-3,0,h);
+    fade.addColorStop(0,'#000');fade.addColorStop(0.5,'#0009');fade.addColorStop(1,'#0000');
+    g.fillStyle=fade;g.fillRect(0,0,w,h);
+    return tex;
+  }
+
+  // Each age left a different structure behind. When the bell's chamber
+  // stirs the assembly swings, right down to the lip and suspended tongue.
+  function hollowBell(g,s,x,y,z) {
+    g.save(); g.translate(x,y); g.rotate(s.swing); g.scale(z,z);
+    var brass = g.createLinearGradient(-45,0,45,0);
+    brass.addColorStop(0,'#392431'); brass.addColorStop(0.26,'#769484');
+    brass.addColorStop(0.39,'#b4844d'); brass.addColorStop(0.64,'#563039');
+    brass.addColorStop(0.9,'#333040'); brass.addColorStop(1,'#204663');
+    for (var k=-1;k<=1;k+=2) {
+      hollowLine(g,k*32,-8,k*21,53,'#101620',5);
+      for(var j=0;j<7;j++) hollowLine(g,k*(31-1.38*j),9*j,k*(33-1.38*j),9*j+2,'#c99a5e',1.1);
+    }
+    hollowPoly(g,[-27,41,27,41,28,56,37,83,47,99,47,107,-47,107,-47,99,-37,83,-28,56],brass);
+    g.fillStyle='#1c2d3c';g.fillRect(-30,36,60,8);g.fillRect(-49,99,98,7);
+    hollowLine(g,-47,99,47,99,'#e4b06b',2);
+    hollowLine(g,-47,104,47,104,'#dce4ac',1);
+    hollowPoly(g,[8,49,0,68,9,79,-5,105,1,105,12,78,4,67],'#11283b');
+    // Patina, beaten metal rims, and the builders’ eye.
+    hollowLine(g,-28,56,27,56,'#312335',3.3);
+    hollowLine(g,-28,55,27,55,'#f5d78f',1.4);
+    for (var i=-4; i<=4;i++) {
+      hollowDisk(g,i*9,91,1.7,'#34202a');
+      hollowDisk(g,i*9-0.4,90.5,0.95,'#f1cc78');
+    }
+    hollowDisk(g,-11,72,9,'#422c38');
+    hollowDisk(g,-11,72,7.5,'#c79b5e');
+    hollowDisk(g,-11,72,6,'#24435b');
+    hollowDisk(g,-12,72,3.5,'#efcf8c');
+    g.rotate(-s.swing*1.5);
+    hollowLine(g,0,105,0,120,'#181f2c',4);
+    hollowDisk(g,0,121,6,'#aa7947');
+    hollowGlow(g,0,121,22,s.pal[3],0.36+s.awake*0.38);
+    if (s.chime && hollowTime-s.chime<0.85) {
+      var progress=(hollowTime-s.chime)/0.85;
+      g.globalAlpha=0.67*(1-progress);g.lineWidth=1.15;g.strokeStyle=s.pal[3];
+      g.beginPath();g.arc(0,121,8+progress*68,0,Math.PI*2);g.stroke();
+    }
+    g.restore();
+  }
+
+  function hollowFossil(s,live) {
+    // The fossil uses the same irregular fitted geometry as the visitors.
+    // At the first molt the seam is empty, its outer plates sliding apart.
+    var t=document.createElement('canvas'); t.width=t.height=384;
+    var g=t.getContext('2d'), seed=hollowSeed(404), pal=s.pal;
+    g.translate(192,192); g.scale(2.5,2.5);
+    var plates=skySlimeCrustPlates({seed:0.3796});
+    if (live) hollowDisk(g,0,0,59,'#221838');
+    for (var i=0;i<plates.length;i++) {
+      var plate=plates[i], pt=plate.points;
+      var norm=Math.hypot(plate.x,plate.y);
+      if (!live && (norm<23 || (plate.x<-22 && plate.y>5))) continue;
+      g.save();
+      var amount=live?0:Math.max(0,7*(seed()-0.22))/norm;
+      g.translate(plate.x*amount,plate.y*amount);
+      g.beginPath();
+      for (var q=0;q<pt.length;q++) g.lineTo(pt[q].x,pt[q].y);
+      g.closePath();
+      var edge=plate.tone-2, gradient=g.createLinearGradient(plate.x-9,plate.y-13,plate.x+10,plate.y+12);
+      gradient.addColorStop(0,['#7c6987','#70557c','#806272'][edge]);
+      gradient.addColorStop(0.31,['#5b4b73','#543c67','#67415e'][edge]);
+      gradient.addColorStop(1,'#24162d');
+      g.fillStyle=gradient;g.fill();
+      g.strokeStyle=pal[0];g.lineWidth=1.2;g.stroke();
+      g.clip();
+      for (q=0;q<pt.length;q++) {
+        var a=pt[q], b=pt[(q+1)%pt.length];
+        if (Math.max(a.y,b.y)<plate.y+5) hollowLine(g,a.x+0.7,a.y+0.7,b.x+0.7,b.y+0.7,pal[2]+'9a',0.9);
+      }
+      for (q=0;q<18;q++) {
+        var x=plate.x+seed()*30-15, y=plate.y+seed()*29-14;
+        g.fillStyle=seed()>0.5?'#130f2342':'#dac4ff21';
+        g.fillRect(x,y,1.2+seed()*2,0.65);
+      }
+      g.restore();
+    }
+    for(var f=0;f<23;f++) {
+      var theta=f*2.38, age=0.8+seed()*0.2;
+      if (!live && Math.sin(theta)>0.04 && Math.cos(theta)<0) continue;
+      var rx=Math.cos(theta)*age*60, ry=Math.sin(theta)*age*60;
+      if (Math.sin(theta)<0.2 && f%2) hollowCrystal(g,rx,ry,4+seed()*11,2+seed()*2,theta+Math.PI/2,pal);
+      else hollowDisk(g,rx,ry,0.4+seed()*1.3,pal[2]+'99');
+    }
+    var shade=g.createRadialGradient(-16,-22,5,0,0,66);
+    shade.addColorStop(0,pal[2]+'26');shade.addColorStop(0.62,pal[0]+'04');shade.addColorStop(1,'#170e2680');
+    hollowDisk(g,0,0,59,shade);
+    if (!live) {
+      hollowDisk(g,-3,-3,24,pal[0]);
+      hollowDisk(g,-4,-4,21,'#120c21');
+      hollowGlow(g,-3,5,20,pal[1],0.36);
+      for (var q=0;q<5;q++) hollowCrystal(g,seed()*19-14,16,4+seed()*9,3,seed()-0.4,pal);
+    }
+    return t;
+  }
+  function hollowShell(g,s,x,y,r) {
+    var pal = s.pal, live = s.index === 5;
+    if (!s.fossil) s.fossil=hollowFossil(s,live);
+    g.save(); g.translate(x,y);
+    var size=r*1.28;
+    hollowGlow(g,0,0,r*1.3,pal[2],0.51);
+    g.drawImage(s.fossil,-size,-size,size*2,size*2);
+    if (live) {
+      var blink=Math.max(0,1-Math.abs(5.15-((hollowTime+0.35)%7.15))*8);
+      g.translate(-r*0.055,-r*0.08);
+      g.scale(1,0.024+s.awake*(1-blink)*0.98);
+      hollowGlow(g,0,0,r*0.81,pal[3],0.43);
+      hollowDisk(g,0,1,r*0.424,'#170e26');
+      var eye=g.createRadialGradient(-9,-9,r*0.1,0,0,r*0.40);
+      eye.addColorStop(0,'#fffde1');eye.addColorStop(0.7,'#d7f5ef');eye.addColorStop(1,'#77bdbb');
+      hollowDisk(g,0,0,r*0.40,eye);
+      var look = Math.atan2(player.y-y,player.x-x);
+      g.translate(r*0.16*Math.cos(look),r*0.16*Math.sin(look));
+      hollowDisk(g,0,0,r*0.182,'#19102c');
+      hollowDisk(g,-5,-5,r*0.038,'#f3ffff');
+    }
+    g.restore();
+  }
+
+  function hollowsBackground() {
+    for (var i=0;i<hollowsSites.length;i++) {
+      var s=hollowsSites[i];
+      if (!s.open || !hollowVisible(s)) continue;
+      if (!s.wall) s.wall = hollowBackdrop(s);
+      var x0 = (s.c-s.w)*TILE, y0 = s.crown*TILE;
+      var cx=s.entryX, cy=(s.crown+s.base)*TILE*0.5, ht=(s.base-s.crown)*TILE;
+      ctx.save();
+      // The chamber art never paints through ore, even while terrain chunks stream.
+      ctx.beginPath();
+      for (var v=0;v<s.top.length;v++) {
+        var y1=s.bottom[v];
+        if (s.water>=0 && v>=s.w-2 && v<=s.w+1) y1=s.base+2;
+        ctx.rect(x0+v*TILE-0.6,s.top[v]*TILE-0.6,TILE+1.2,(y1-s.top[v])*TILE+1.2);
+      }
+      ctx.clip();
+      ctx.drawImage(s.wall,x0,y0,s.wall.width/2,s.wall.height/2);
+      if (i===1) hollowBell(ctx,s,cx+56,y0,1.03);
+      if (i===2 || i===5) hollowShell(ctx,s,cx+(i===2?-68:44),cy,ht*0.46);
+      if (i===3 || i===4) {
+        for (var sp=0; sp<13;sp++) {
+          var px = x0 + 72 + sp*(s.wall.width/2-144)/12;
+          var k = Math.abs(Math.sin(2.41*sp));
+          var py = y0 + 24 + k*100;
+          if (i===3) {
+            if (sp===5 || sp===6) continue;
+            var h=20+Math.pow(k,2)*132, sway=Math.sin(sp*1.23)*0.34;
+            ctx.globalAlpha=0.58;
+            hollowCrystal(ctx,px-7,y0+ht+4,h*0.76,11,sway-0.22,s.pal);
+            ctx.globalAlpha=0.78;
+            hollowCrystal(ctx,px,y0+ht+4,h,9+k*8,sway,s.pal);
+            ctx.globalAlpha=1;
+            hollowCrystal(ctx,px+2,y0+ht+4,h*0.44,7,sway+0.47,s.pal);
+            hollowGlow(ctx,px+Math.sin(sway)*h,y0+ht-Math.cos(sway)*h,28,s.pal[2],0.45);
+          } else {
+            hollowLine(ctx,px-6,y0,px,py,s.pal[0],3);
+            hollowGlow(ctx,px,py,37,s.pal[3],0.34+0.18*Math.sin(hollowTime+sp));
+            hollowCrystal(ctx,px,py-5,15,8,Math.PI,s.pal);
+          }
+        }
+      }
+      // Dust drifts behind live smoke, the rig, and the foreground rock.
+      for (var j=0;j<41;j++) {
+        var t=hollowTime*0.24+j*1.87;
+        var v=(Math.sin(j*13.58+1)*0.41+0.5);
+        var fx = cx + Math.sin(j*2.1)*(s.w-1)*TILE+Math.sin(t)*18;
+        var fy = y0 + (0.1+v*0.82)*ht+Math.cos(t*2)*9;
+        ctx.globalAlpha = 0.18 + Math.abs(Math.sin(t))*0.63;
+        ctx.fillStyle = j%4 ? s.pal[2] : '#e2fcf6';
+        ctx.fillRect(fx,fy,j%5===0?2:1,1);
+      }
+      ctx.restore();
+    }
+  }
+
+
+  function hollowSprig(g,s,x,y,z) {
+    g.save(); g.translate(x,y); g.scale(z,z);
+    var pal = s.pal;
+    hollowGlow(g,0,-8,27,pal[2],0.35);
+    hollowCrystal(g,-2,0,15,4,-0.5,pal);
+    hollowCrystal(g,3,0,19,4,0.39,pal);
+    hollowCrystal(g,0,0,24,4,-0.06,pal);
+    for (var k = -3; k <= 3; k++) {
+      var len = 4 + Math.sin(k*4.5)*3;
+      hollowPoly(g,[k*4-3,0,k*4+2,0,k*6,-len],k%2?pal[2]:pal[1]);
+    }
+    g.restore();
+  }
+
+  // A line of luminous flecks follows the two seams. The exploration fog
+  // naturally limits visibility to the miner's reach, and each fleck is lost
+  // as soon as its host tile breaks.
+  function hollowVein(g,s) {
+    var p=s.pal;
+    var r0=Math.max(SKY_ROWS,Math.floor(cam.y/TILE));
+    var prev=s.index>=2 ? hollowsSites[s.index-2] : null;
+    if (prev) r0=Math.max(r0,prev.base+3);
+    var r1=Math.min(s.crown,Math.ceil((cam.y+screenH)/TILE));
+    if (r0>=r1 || s.entryX<cam.x-48 || s.entryX>cam.x+screenW+48) return;
+    for (var r=r0;r<r1;r++) {
+      var c=s.c, tile=tileAt(r,c);
+      if (!tile || tile.type==='foundation' || tile.type==='bedrock') continue;
+      if (r>SKY_ROWS && (!lightArr || (!litRingHit(r,c,1) && !litRingHit(r,c,2)))) continue;
+      var rx=(c+0.5)*TILE, ry=r*TILE;
+      if (r===SKY_ROWS) {
+        hollowSprig(g,s,rx,ry,1.13);
+        for (var j=0;j<6;j++) {
+          var tt=hollowTime + j*2.5;
+          var ax=rx+Math.sin(tt)*19, ay=ry-12-Math.abs(Math.sin(tt*0.36))*30;
+          hollowGlow(g,ax,ay,5,p[3],0.62);
+          hollowDisk(g,ax,ay,1.12,'#ffebae');
+        }
+      }
+      // Newly exposed rock beside a bore carries increasingly vivid
+      // fragments near the roof of a discovery, even if the bore misses it.
+      var sweep = Math.pow(0.5+0.5*Math.cos(hollowTime*2.15-r*0.79),4);
+      var xo = rx + Math.sin(r*3.26)*9;
+      hollowGlow(g,xo,ry+16,21,p[2],0.11+sweep*0.17);
+      for (j=0;j<7;j++) {
+        var x=xo+Math.sin(j*2.24+r*5.7)*5;
+        var y=ry+3+j*4.2;
+        var w = 0.9+Math.sin(j*3.3+r)*0.54;
+        if (tile.type!=='dirt' && tile.type!=='stone' && j%2) continue;
+        hollowPoly(g,[x-w,y,x+w*0.5,y-2*w,x+w,y,x-w*0.5,y+2*w],j%2?p[2]:p[2]+'99');
+      }
+    }
+  }
+
+  function hollowSeamLight(g,s) {
+    if (s.found || s.open || !lightArr) return;
+    var c0 = Math.floor((player.x+PLAYER_W/2)/TILE);
+    var r0 = Math.floor((player.y+PLAYER_H/2)/TILE);
+    if (Math.abs(c0-s.c)>s.w+2 || r0<s.crown-10 || r0>s.base+7) return;
+    var p=s.pal, t=hollowTime;
+    // The glint travels across the wall toward one particular crack.
+    var vx = s.entryX-player.x-PLAYER_W/2, vy = (s.crown+1)*TILE-player.y;
+    var d = Math.max(1,Math.hypot(vx,vy)); vx/=d; vy/=d;
+    for (var a=-2;a<=2;a++) for (var b=-2;b<=2;b++) {
+      if (a*vx+b*vy < 0.42 || a*a+b*b>6) continue;
+      var c=c0+a, r=r0+b;
+      if (r<SKY_ROWS || !tileAt(r,c) || !litRingHit(r,c,1)) continue;
+      var x = (c+0.5)*TILE, y=(r+0.5)*TILE;
+      var strength = Math.max(0, Math.min(1,1-(s.crown-r)/9));
+      var k = Math.sin(c*1.53+r*2.33)*5;
+      var pulse = Math.pow(0.5+0.5*Math.sin(3.1*t + k),3);
+      var scale=0.24 + 0.6*strength;
+      hollowGlow(g,x,y,22,p[2],scale*(0.25+0.2*pulse));
+      for (var f=0;f<5;f++) {
+        var dx = (f-2)*4, dy=k+2*Math.sin(k+f);
+        var px=x+dx*vx-dy*vy, py=y+dy*vx+dx*vy;
+        g.save(); g.globalAlpha*=scale*(0.68+0.32*Math.sin(f-4.6*t));
+        hollowLine(g,px,py,px+vx*2,py+vy*2,f%2 ? p[2] : '#fffbe0',1.3);g.restore();
+      }
+    }
+  }
+  function hollowPearl(g,s) {
+    var x=s.px, y=s.py;
+    if (s.found) {
+      if (s.bloom<=0) return;
+      // A short pulse marks the collection point. The
+      // halo decays without obscuring the next drill target.
+      var t=1-s.bloom/1.9, r=12+Math.sqrt(t)*72;
+      g.save();g.globalAlpha=(1-t)*(1-t);
+      hollowGlow(g,x,y,70,s.pal[3],0.8);
+      g.lineWidth=1.3;g.strokeStyle=s.pal[3];g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.stroke();
+      for (var i=0;i<28;i++) {
+        var a=2.4*i, reach=r*(0.42+0.53*Math.abs(Math.sin(i*43)));
+        var px=x+Math.cos(a)*reach, py=y+Math.sin(a)*reach-t*38;
+        hollowLine(g,px,py,px+Math.cos(a)*6*(1-t),py+Math.sin(a)*6*(1-t),i%3===0?'#fffde8':s.pal[3],1.6);
+      }
+      g.font='bold 12px Menlo, monospace';g.textAlign='center';
+      g.lineWidth=3.5;g.strokeStyle='#201a28';g.fillStyle='#ffea98';
+      var text='+$'+s.reward+(s.shell?'   +1 shell':'');
+      g.strokeText(text,x,y-20-t*50);g.fillText(text,x,y-20-t*50);
+      g.restore();
+      return;
+    }
+    var h=hollowTime*1.63;
+    hollowGlow(g,x,y,40+Math.sin(h)*5,s.pal[3],0.60);
+    hollowGlow(g,x,y,25,'#fff6b2',0.51);
+    g.strokeStyle='#ffe7a7';g.lineWidth=1.1;
+    g.beginPath();g.arc(x,y,13.4,h,h+1.82);g.stroke();
+    g.beginPath();g.arc(x,y,13.4,h+Math.PI,h+Math.PI+1.82);g.stroke();
+    var pearl=g.createRadialGradient(x-3.4,y-4,1,x,y,9.5);
+    pearl.addColorStop(0,'#ffffff');pearl.addColorStop(0.28,'#fffaac');
+    pearl.addColorStop(0.56,'#ffcc51');pearl.addColorStop(0.84,'#db6636');pearl.addColorStop(1,'#fff8a3');
+    hollowDisk(g,x,y,9.5,pearl);
+    for (i=0;i<5;i++) {
+      var sx=x+Math.sin(2.51*i-h)*18;
+      var sy=y+Math.cos(2.51*i-h)*18;
+      var size=1.25+Math.sin(h*2+i*1.8);
+      hollowPoly(g,[sx-size,sy,sx,sy-size*1.6,sx+size,sy,sx,sy+size*1.6],'#fffbd1');
+    }
+  }
+
+  // An updraft of gold dust marks the open chimney. Find the live exit
+  // each time so two adjoining shafts, a bomb, or a partly mined roof all
+  // give the correct visual cue. No effect on rig velocity.
+  function hollowUpdraft(g,s) {
+    if (!s.visited || player.y<(s.crown-1)*TILE) return;
+    var col=-1, ceiling=0, distance=Infinity;
+    for (var k=0;k<s.top.length;k++) {
+      var c=s.c-s.w+k, r=s.top[k]-1;
+      var dx=Math.abs((c+0.5)*TILE-s.entryX);
+      if (dx>=distance || tileAt(r,c) || tileAt(r-1,c) || tileAt(r-2,c)) continue;
+      col=c; ceiling=(r+1)*TILE; distance=dx;
+    }
+    if (col<0) return;
+    var center=(col+0.5)*TILE;
+    g.save();
+    hollowGlow(g,center,ceiling+2,25,'#ffc882',0.18);
+    for (var j=0;j<17;j++) {
+      var phase=(j*0.381966+hollowTime*(0.46+0.05*(j%4)))%1;
+      var y=ceiling+40-phase*94;
+      var x=center+(12-5*phase)*Math.sin(j*3.62+phase*2);
+      g.globalAlpha=Math.pow(Math.sin(phase*Math.PI),0.8);
+      hollowLine(g,x,y,x+0.28,y-1.5-(j%3),'#ffe8a7',0.85+j%2*0.6);
+    }
+    g.restore();
+  }
+
+  function hollowsDraw() {
+    if (!player || bathMode) return;
+    ctx.save();
+    for (var i=0;i<hollowsSites.length;i++) {
+      var s=hollowsSites[i];
+      hollowVein(ctx,s);
+      hollowSeamLight(ctx,s);
+      if (!s.open || !hollowVisible(s)) continue;
+      if (i===0 && s.head>0) {
+        var sx=s.entryX-78,sy=s.top[s.w-3]*TILE;
+        hollowGlow(ctx,sx,sy+2,18,s.pal[2],0.52);
+        hollowLine(ctx,sx-4,sy,sx+6,sy+3,'#c7fff4',1.3);
+      }
+      for (var k=0;k<s.top.length;k++) {
+        var col=s.c-s.w+k;
+        var x = col*TILE + TILE/2;
+        if (x < cam.x-50 || x > cam.x+screenW+50 || s.top[k]===s.bottom[k]) continue;
+        if (tileAt(s.top[k]-1,col) && (k+i)%4!==0) {
+          var len = 11+Math.abs(Math.sin(11.51*k))*26;
+          var y = s.top[k]*TILE-3;
+          var d = Math.hypot(player.x-x,player.y-y-len);
+          var sw = 0.11*Math.sin(hollowTime*1.38+k)+s.swing +
+            Math.max(0, 1-d/86)*Math.max(-0.6,Math.min(0.6,player.vx/360));
+          var tx = x+Math.sin(sw)*len, ty=y+Math.cos(sw)*len;
+          hollowLine(ctx,x,y,tx,ty,s.pal[0],1.8);
+          hollowLine(ctx,x,y,tx,ty,s.pal[2]+'85',0.6);
+          var tint=k%3?s.pal[2]:s.pal[3];
+          hollowGlow(ctx,tx,ty,20,tint,0.38+0.14*Math.cos(k+hollowTime));
+          hollowDisk(ctx,tx,ty,2.5,tint);
+          hollowDisk(ctx,tx-0.4,ty-0.8,1.1,'#ffffd3');
+        }
+        var floor=s.bottom[k];
+        if (tileAt(floor,col) && k%3===1 && Math.abs(x-s.x)>24) {
+          hollowSprig(ctx,s,x,floor*TILE,0.40+0.47*Math.abs(Math.cos(k*7.3)));
+        }
+      }
+      hollowUpdraft(ctx,s);
+      hollowPearl(ctx,s);
+    }
+    ctx.restore();
+  }
   function drawEarlyOreBase(tx, ty, r, c, type) {
     var salt = oreDepositSalt(type);
     var hotX = tx + 10 + tileHash01(r, c, salt + 21) * 12;
@@ -35184,6 +36250,7 @@
         drawSkyMountains(worldLeft, worldRight, surfaceY);
         perfMark('render.mountains', _rTs);
       }
+      if (typeof drawValley === 'function') drawValley(worldLeft, worldRight, surfaceY);
     }
 
     // Underground bg — drawn per-layer for visual variety
@@ -35210,6 +36277,7 @@
     prepareDarknessOverlay(startRow, endRow, startCol, endCol);
     perfMark('render.lightPrepare', _fogPrepareT);
     var _renderT1 = performance.now();
+    if (typeof hollowsBackground === 'function') hollowsBackground();
     if (!PERF_DISABLE_TERRAIN_CHUNKS) drawTerrainChunks(startRow, endRow, startCol, endCol);
     // v13.11 — cave walls are no longer a post-chunk pass. The biome wall
     // pattern is painted in the underground-bg pass BEHIND the chunks, and
@@ -35529,6 +36597,8 @@
 
     // ---- Pump pad ----
     drawPumpPad();
+    if (typeof drawValleyFront === 'function') drawValleyFront(worldLeft, worldRight, surfaceY);
+    if (typeof hollowsDraw === 'function') hollowsDraw();
 
     // ---- No Man's Zone caution banners (wind-blown blade flags at zone mouths) ----
     drawNmzBanners();
@@ -35700,6 +36770,8 @@
     // cell without a path to the surface (see 185-lighting.js).
     var _lf0 = performance.now();
     drawDarknessOverlay(startRow, endRow, startCol, endCol);
+    if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
+    if (typeof p3WorldDraw === 'function') p3WorldDraw();
     perfMark('render.lightFog', _lf0);
 
     // The optional whole-ground haze remains parked off since v24.53.
@@ -35735,7 +36807,7 @@
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    siphonHUD();
+    siphonButtons.length=0;
 
     // D-pad (mobile) — single overlay in the bottom-RIGHT corner. Most
     // players drive with their right thumb, so reach is best on that side.
@@ -35770,7 +36842,7 @@
     } else {
       // v11.3 — Console primitive. Empty bay frames; instruments land in stage 4.
       var _rCon = performance.now();
-      if (!PERF_DISABLE_CONSOLE) drawConsole();
+      if (!PERF_DISABLE_CONSOLE && (shopState !== 'closed' || cargoManifestOpen || ledgerOpen)) drawConsole();
       perfMark('render.console', _rCon);
       // v25.37 — the dock-sale payout reveal (placards + chips + telegraph)
       // draws HERE, in the full-screen HUD pass, every frame. It used to render
@@ -35782,10 +36854,10 @@
       // It self-guards to a no-op when no sale is playing.
       drawSellReveal();
       // v11.10 — Item radial wheel (button always visible; wheel only when held)
-      drawItemWheel();
+      if (itemWheel.open || isMobile) drawItemWheel();
       // v11.27 — top-left FPS + version overlay (replaces the legacy
       // bottom-right HUD readout that drawHUD used to render).
-      drawTopLeftDebug();
+      if (devMode) drawTopLeftDebug();
     }
 
     // No Man's Zone exit arrow: edge-of-screen waypoint pointing to the safe
@@ -35813,7 +36885,7 @@
     if (typeof drawLedger === 'function' && ledgerOpen) drawLedger();
     if (cargoManifestOpen) drawCargoManifest();
     // Onboarding radio bubble (057), screen-space, above the HUD.
-    if (!ledgerOpen && !cargoManifestOpen && typeof drawOnboarding === 'function') drawOnboarding();
+    // Contextual directions are rendered in the instrument strip.
     // General radio messages (058): showMsg's UI_NEW surface. Same plate
     // grammar as 057, takes its place while feedback is up.
     // Dispatched after the shop floor on purpose so purchase feedback
@@ -43095,6 +44167,1069 @@
     info:function() { var t = surfaceTurtle; return {active:t.active, wait:surfaceTurtleWait,
       x:t.x, direction:t.dir, tucked:t.shy > 0, age:t.age}; }
   };
+  // Hollow Creek • a series of painted alpine flats behind the original town.
+  // World-space details only. The water wheel is the mill's exterior flywheel,
+  // driven by the wash state. No new static collisions or decorative particles
+  // are inserted into the physical water, snow, exhaust or creature systems.
+  var hollowCreekArt = (function () {
+    var tau = 2 * Math.PI;
+    var mist,
+      firBanks,
+      nursery,
+      lowBrush,
+      firefly,
+      soil,
+      soilPatch,
+      wheel,
+      millTime = 0,
+      lastTick = null;
+    var hash = function (a, k) {
+      return tileHash01(a, k, 139351);
+    };
+    function sheet(w, h, scale, paint) {
+      var c = document.createElement('canvas');
+      c.width = Math.ceil(w * scale);
+      c.height = Math.ceil(h * scale);
+      var g = c.getContext('2d');
+      g.scale(scale, scale);
+      if (paint) paint(g);
+      return c;
+    }
+    function polygon(g, color, xy) {
+      g.fillStyle = color;
+      g.beginPath();
+      g.moveTo(xy[0], xy[1]);
+      for (var i = 2; i < xy.length; i += 2) g.lineTo(xy[i], xy[i + 1]);
+      g.closePath();
+      g.fill();
+    }
+    function stroke(g, color, width, xy) {
+      g.strokeStyle = color;
+      g.lineWidth = width;
+      g.beginPath();
+      g.moveTo(xy[0], xy[1]);
+      for (var i = 2; i < xy.length; i += 2) g.lineTo(xy[i], xy[i + 1]);
+      g.stroke();
+    }
+    function dot(g, color, x, y, r) {
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(x, y, r, 0, tau);
+      g.fill();
+    }
+    function ring(g, color, x, y, r, width) {
+      g.strokeStyle = color;
+      g.lineWidth = width;
+      g.beginPath();
+      g.arc(x, y, r, 0, tau);
+      g.stroke();
+    }
+    function halo(x, y, radius, strength) {
+      if (strength <= 0.005) return;
+      if (!firefly)
+        firefly = sheet(96, 96, 1, function (g) {
+          var v = g.createRadialGradient(48, 48, 0, 48, 48, 48);
+          v.addColorStop(0, 'rgba(255,251,206,1)');
+          v.addColorStop(0.09, 'rgba(255,221,142,.9)');
+          v.addColorStop(0.28, 'rgba(255,169,76,.48)');
+          v.addColorStop(0.6, 'rgba(255,108,48,.15)');
+          v.addColorStop(1, 'rgba(255,110,38,0)');
+          g.fillStyle = v;
+          g.fillRect(0, 0, 96, 96);
+        });
+      ctx.globalAlpha = Math.min(1, strength);
+      ctx.drawImage(firefly, x - radius, y - radius, 2 * radius, 2 * radius);
+      ctx.globalAlpha = 1;
+    }
+    // Trace bright ribs and planes on the same peaks that the mountain renderer
+    // computes. The sun switches faces across noon. Original skyline stays intact.
+    function peaks(left, right, sy, day, warmth, sun) {
+      var layers = mountainLayers();
+      var base = mtnMix(mtnRGB('#263757'), mtnRGB('#a5d9e9'), day);
+      var haze = mtnMix(base, mtnRGB('#ffbe89'), warmth * 0.62);
+      for (var j = 2; j <= 3; j++) {
+        var cfg = layers[j],
+          step = cfg.step,
+          dx = left * cfg.parallax;
+        var from = Math.floor((left - dx) / step) - 1,
+          to = Math.ceil((right - dx) / step) + 1;
+        var blue = mtnMix(mtnRGB('#26304d'), mtnRGB(j === 2 ? '#6999b2' : '#355f71'), day);
+        var face = mtnCSS(mtnMix(blue, haze, j === 2 ? 0.36 : 0.13));
+        var shade = mtnCSS(mtnMix(blue, haze, j === 2 ? 0.11 : 0.03));
+        var snow = mtnCSS(mtnMix(mtnRGB('#8492b1'), mtnMix(mtnRGB('#fafffc'), mtnRGB('#ffd8ae'), warmth), day));
+        ctx.save();
+        ctx.translate(dx, 0);
+        for (var i = from; i <= to; i++) {
+          var pk = buildMountainPeak(i, cfg.seed, step, sy + (cfg.baseYOffset || 0), cfg);
+          var p = pk.pts,
+            x = p[3][0],
+            y = p[3][1],
+            h = sy - y,
+            seed = cfg.seed + i;
+          var br = x + h * (hash(seed, 1) - 0.5) * 0.32;
+          var f = x + (br - x) * 0.47,
+            k = y + h * 0.29,
+            l = y + h * 0.54;
+          ctx.globalAlpha = 0.86;
+          polygon(ctx, shade, [
+            p[0][0],
+            p[0][1],
+            p[1][0],
+            p[1][1],
+            p[2][0],
+            p[2][1],
+            x,
+            y,
+            p[4][0],
+            p[4][1],
+            p[5][0],
+            p[5][1],
+            p[6][0],
+            p[6][1],
+            p[6][0],
+            sy + 4,
+            p[0][0],
+            sy + 4
+          ]);
+          for (var sign = -1; sign <= 1; sign += 2) {
+            var a = p[3 + sign],
+              b = p[3 + sign * 2],
+              max = sign * (a[0] - x),
+              sunlit = 0.5 + sign * sun * 0.5;
+            ctx.globalAlpha = 0.24 + 0.67 * sunlit;
+            polygon(ctx, face, [
+              x,
+              y,
+              a[0],
+              a[1],
+              b[0],
+              b[1],
+              b[0] + sign * 4,
+              sy + 4,
+              br + sign * 9,
+              sy + 4,
+              br - sign * 4,
+              l,
+              f + sign * 2,
+              k
+            ]);
+            ctx.globalAlpha = 0.16 + 0.3 * sunlit;
+            polygon(ctx, shade, [a[0], a[1], a[0] + sign * 2, l, b[0], sy + 2, br, sy + 2]);
+            if (j === 2 && h >= 79 && pk.isMajor) {
+              ctx.globalAlpha = 0.46 + 0.5 * sunlit;
+              var w = a[0] - x,
+                u = Math.min(1, (0.21 * h) / Math.max(1, a[1] - y));
+              polygon(ctx, snow, [
+                x,
+                y,
+                x + w * u,
+                y + (a[1] - y) * u,
+                x + w * u * 0.86,
+                y + (a[1] - y) * u * 0.84 + h * 0.045,
+                x + w * 0.48,
+                y + h * 0.17,
+                x + w * 0.45,
+                y + h * 0.25,
+                x + w * 0.22,
+                y + h * 0.14,
+                x + w * 0.2,
+                y + h * 0.115,
+                x + sign * 1.2,
+                y + h * 0.185,
+                x,
+                y + h * 0.105
+              ]);
+            }
+            // A scree fan on alternate flanks.
+            if (max > 8 && sign * (hash(seed, 11) - 0.5) > 0) {
+              ctx.globalAlpha = 0.35;
+              polygon(ctx, face, [a[0], a[1], a[0] + sign * 3, a[1] + h * 0.16, b[0], b[1], a[0] + sign * 1.5, sy]);
+            }
+          }
+        }
+        ctx.restore();
+      }
+      var v = ctx.createLinearGradient(0, sy - 133, 0, sy);
+      v.addColorStop(0, 'rgba(0,0,0,0)');
+      var c = 'rgba(' + Math.round(haze.r) + ',' + Math.round(haze.g) + ',' + Math.round(haze.b) + ',';
+      v.addColorStop(0.54, c + '.3)');
+      v.addColorStop(1, c + '.83)');
+      ctx.fillStyle = v;
+      ctx.fillRect(left - 8, sy - 133, right - left + 16, 135);
+    }
+
+    // Layered needles, with irregular clearings opening into the valley.
+    function fir(g, x, y, h, w, colors, seed, rich) {
+      var layers = rich ? 15 : 4;
+      g.fillStyle = colors[0];
+      g.fillRect(x - w * 0.04, y - h, w * 0.08, h);
+      for (var i = layers - 1; i >= 0; i--) {
+        var t = (i + 1) / layers,
+          b = y - h * (1 - 0.87 * t),
+          a = b - h * (0.1 + 0.13 * t);
+        var r = w * (0.105 + 0.91 * t) * (0.73 + 0.27 * hash(seed, i));
+        for (var sign = -1; sign <= 1; sign += 2) {
+          var s = sign * r * (0.65 + hash(seed, i + 29 + sign) * 0.41);
+          var tip = b - (b - a) * hash(seed, i + 17 + sign) * 0.24;
+          polygon(g, colors[1], [
+            x - sign * 0.9,
+            a,
+            x + s * 0.32,
+            a + (b - a) * 0.42,
+            x + s,
+            tip,
+            x + s * 0.67,
+            b - 1,
+            x + s * 0.78,
+            b + 1,
+            x + s * 0.49,
+            b - 1,
+            x + s * 0.3,
+            b + 2,
+            x,
+            b - 2
+          ]);
+          if (!rich) continue;
+          polygon(g, colors[sign === -1 ? 2 : 3], [
+            x,
+            a,
+            x + s * 0.35,
+            a + (b - a) * 0.5,
+            x + s,
+            tip,
+            x + s * 0.55,
+            tip - 1,
+            x + s * 0.67,
+            tip + 1,
+            x + s * 0.22,
+            tip - 2
+          ]);
+          if (sign === -1 && i % 3 !== 1)
+            stroke(g, colors[4], 0.75, [x + s * 0.96, tip - 0.2, x + s * 0.46, tip - (b - a) * 0.3]);
+        }
+      }
+    }
+    function woodline(id, night) {
+      var w = 1536,
+        h = 112;
+      return sheet(w, h, 1.5, function (g) {
+        var c = night ? (id === 0 ? '#252d4a' : '#101e31') : id === 0 ? '#416e7a' : '#214a4c';
+        var c2 = night ? (id === 0 ? '#162645' : '#0b1726') : id === 0 ? '#3b596a' : '#214449';
+        var q = g.createLinearGradient(0, 32, 0, h);
+        q.addColorStop(0, c);
+        q.addColorStop(1, c2);
+        function hill(x) {
+          var a = (x * tau) / w;
+          return (
+            h - 12 - ((id ? 9 : 24) + (id ? 7 : 13) * Math.sin(a * 3 + id * 4) + 7 * Math.cos(a * 4 + id) + 4 * Math.cos(a * 8))
+          );
+        }
+        g.fillStyle = q;
+        g.beginPath();
+        g.moveTo(0, h);
+        for (var x = 0; x <= w; x += 4) g.lineTo(x, hill(x));
+        g.lineTo(w, h);
+        g.fill();
+        for (var i = 0; i < (id ? 260 : 450); i++) {
+          var px = hash(i, id + 81) * w,
+            y = hill(px) + 4;
+          var ht =
+            4 + (id ? 40 : 22) * (0.1 + 0.9 * hash(i + 126, id)) * Math.pow(0.75 + 0.25 * Math.sin((11 * tau * px) / w), 2);
+          var wid = ht * (0.11 + 0.18 * hash(i, 3)),
+            colors = [c, hash(i, 40) > 0.54 ? q : c];
+          fir(g, px, y, ht, wid, colors, i, false);
+          if (px < wid) fir(g, px + w, y, ht, wid, colors, i, false);
+          if (px > w - wid) fir(g, px - w, y, ht, wid, colors, i, false);
+        }
+      });
+    }
+    function trees(left, right, sy, day, warmth) {
+      if (!firBanks) {
+        firBanks = [woodline(0, false), woodline(1, false), woodline(0, true), woodline(1, true)];
+        mist = sheet(1024, 66, 1, function (g) {
+          for (var i = 0; i < 26; i++) {
+            var x = 145 + hash(i, 368) * 734,
+              y = 16 + hash(i, 514) * 33;
+            var w = 5 + hash(i, 576) * 6;
+            g.save();
+            g.translate(x, y);
+            g.scale(w, 0.6 + hash(i, 133));
+            var v = g.createRadialGradient(0, 0, 0, 0, 0, 13);
+            v.addColorStop(0, 'rgba(255,248,225,.27)');
+            v.addColorStop(1, 'rgba(255,248,225,0)');
+            g.fillStyle = v;
+            g.fillRect(-13, -13, 26, 26);
+            g.restore();
+          }
+        });
+      }
+      for (var k = 0; k < 2; k++) {
+        var step = 1536,
+          ox = left * (k ? 0.115 : 0.205);
+        var off = Math.floor((left - ox - 2) / step) * step + ox;
+        for (var x = off; x < right + 2; x += step) {
+          ctx.globalAlpha = 1;
+          if (day < 1) ctx.drawImage(firBanks[k + 2], x, sy - 110, step + 0.4, 112);
+          ctx.globalAlpha = day;
+          if (day > 0) ctx.drawImage(firBanks[k], x, sy - 110, step + 0.4, 112);
+        }
+        if (k === 0) {
+          var dx = left * 0.14 + timeOfDay * 1024;
+          ctx.globalAlpha = 0.08 + 0.62 * day + 0.24 * warmth;
+          for (x = Math.floor((left - dx) / 1024) * 1024 + dx; x < right + 1; x += 1024) ctx.drawImage(mist, x, sy - 67);
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Closer stands are composed as individual sprites. Dawn, afternoon and
+    // moonlight use the same twig locations, changing only the apparent light.
+    function treeSprite(kind, night) {
+      return sheet(90, 165, 2, function (g) {
+        if (kind < 2) {
+          var pine = night
+            ? ['#101528', '#0e1725', '#182b41', '#112031', '#355470']
+            : kind
+              ? ['#281b18', '#172f2d', '#416b46', '#255144', '#7b944d']
+              : ['#392b2a', '#113433', '#376053', '#20493f', '#95aa6b'];
+          fir(g, 45, 166, 161, kind ? 34 : 39, pine, 216 + kind * 225, true);
+          return;
+        }
+        // A grove of two thin aspens with bright ochre crowns.
+        var bright = night
+          ? ['#101825', '#15283b', '#253a49', '#344756', '#52616a']
+          : kind === 2
+            ? ['#513d21', '#93601e', '#b77021', '#dd9826', '#ffcf5e']
+            : ['#1a372c', '#29533b', '#43702c', '#78943c', '#bbbd52'];
+        var seed = kind * 316;
+        for (var a = 0; a < 2; a++) {
+          var x = 36 + a * 24;
+          var top = a === 0 ? 31 : 65;
+          var bend = a === 0 ? -1 : 1;
+          var bark = night ? '#324054' : '#95836c';
+          stroke(g, bright[0], 5, [x, 166, x - 2, 128, x + 4 * bend, 92, x + bend, top]);
+          stroke(g, bark, 3, [x - 1, 166, x - 3, 128, x + 4 * bend - 1, 92, x + bend - 1, top]);
+          for (var i = 0; i < 18; i++) {
+            var y = 126 - ((127 - top) * i) / 18;
+            var bx = x + bend * (3 + 22 * hash(seed, i)) * (i & 1 ? 1 : -0.77);
+            var by = y - (11 + 18 * hash(seed, i + 40));
+            stroke(g, bright[0], 1.45, [x + bend, y, bx, by + 5]);
+            stroke(g, bright[0], 1, [x - 3, y + 26, x + 1, y + 25]);
+            for (var j = 0; j < 42; j++) {
+              var leaf = i * 133 + j + 149 * a;
+              var r = Math.sqrt(hash(seed + 45, leaf)),
+                b = tau * hash(seed, leaf);
+              var lx = Math.sin(b) * r,
+                ly = Math.cos(b) * r;
+              var color = Math.max(0, Math.min(4, Math.floor(1.61 - ly * 1.4 + hash(seed + 78, leaf) * 1.25 - lx * 0.53)));
+              dot(g, bright[color], bx + lx * 9, by + ly * 13, 1.3 + hash(seed + 332, leaf) * 2.6);
+            }
+          }
+        }
+      });
+    }
+    function underbrush(seed, night) {
+      return sheet(96, 40, 2, function (g) {
+        var forest = night
+          ? ['#08101b', '#0f1924', '#152b34', '#213849', '#495849']
+          : ['#182822', '#2b472c', '#425f2f', '#7a8b39', '#ced05f'];
+        var bloom = night ? ['#919374', '#997873'] : ['#f9e187', '#f78753'];
+        // Shade, leaves, sunlit leaf tips, and a few tall flowering stems.
+        for (var j = 0; j < 155; j++) {
+          var x = hash(seed, j) * 87 + 4;
+          var h = (0.5 + 0.5 * Math.sin(x * 0.248 + seed) + 0.4 * Math.sin(x * 0.12)) * 7 + 11;
+          var l = h * hash(seed + 2, j),
+            w = hash(seed + 10, j) * 8 - 4;
+          var y = 40 - l,
+            a = Math.min(4, Math.floor(1.25 + hash(seed + 57, j) * 1.8 - (l / h) * 0.4));
+          polygon(g, forest[a], [x - 1, 40, x + w - 1, y + 3, x + w, y, x + w + 2, y + 4, x + 2, 40]);
+          if (j % 3 !== 0) polygon(g, forest[a + 1], [x + w, y, x + w + 1.5, y + 4, x + w - 0.1, y + 6]);
+          if (j % 37 === 0) {
+            stroke(g, forest[2], 0.78, [x, 40, x + w, y - 7]);
+            dot(g, bloom[j % 2], x + w, y - 7, 1.3);
+          }
+        }
+      });
+    }
+    function groves(left, right, sy, day) {
+      if (!nursery) {
+        nursery = [];
+        lowBrush = [];
+        for (var n = 0; n <= 1; n++)
+          for (var m = 0; m < 4; m++) {
+            nursery.push(treeSprite(m, n));
+            lowBrush.push(underbrush(m + 84, n));
+          }
+      }
+      // Keep the settlement's natural clearings legible. Trees are on the
+      // bank behind the excavatable turf and use a hint of motion parallax.
+      var home = stationCenterCol() * TILE + TILE / 2;
+      var dx = (left + screenW * 0.5 - home) * 0.056;
+      function plant(x, h, kind, mirror) {
+        var w = h * (kind < 2 ? 0.53 : 0.47),
+          center = x + dx;
+        if (center + w < left || center - w > right) return;
+        ctx.save();
+        ctx.translate(center, sy + 1);
+        var breeze =
+          (0.4 + 0.3 * Math.sin(timeOfDay * tau * 51 + x)) * (typeof surfaceWind !== 'undefined' ? surfaceWind.current : 0);
+        ctx.transform(mirror ? -1 : 1, 0, -0.012 * breeze, 1, 0, 0);
+        if (day < 1) ctx.drawImage(nursery[kind + 4], -w * 0.5, -h, w, h);
+        if (day > 0) {
+          ctx.globalAlpha = day;
+          ctx.drawImage(nursery[kind], -w * 0.5, -h, w, h);
+        }
+        ctx.restore();
+      }
+      for (var j = Math.floor((left - dx - 90) / 52); j <= Math.ceil((right - dx + 90) / 52); j++) {
+        var x = j * 52 + hash(j, 114) * 35;
+        if (x > home - 540 && x < home + 958) continue;
+        var roll = hash(j, 284);
+        if (roll < 0.44) continue;
+        var ht = 74 + hash(j, 490) * 89;
+        plant(x, ht, hash(j, 81) > 0.81 ? 2 : hash(j, 35) > 0.64 ? 1 : 0, j % 2 === 0);
+        if (roll > 0.66) plant(x + 27, ht * 0.69, hash(j, 38) > 0.37 ? 1 : 3, false);
+        if (roll > 0.82) plant(x - 24, ht * 0.5, 0, true);
+      }
+      plant(home - 533, 168, 0, false);
+      plant(home - 492, 132, 1, true);
+      plant(home - 454, 88, 2, true);
+      plant(home - 268, 77, 1, false);
+      plant(home - 73, 113, 0, false);
+      plant(home - 102, 76, 2, false);
+      plant(home + 67, 85, 1, true);
+      plant(home + 201, 113, 0, true);
+      plant(home + 224, 84, 2, false);
+      plant(home + 427, 98, 0, false);
+      plant(home + 454, 136, 1, true);
+      plant(home + 504, 88, 2, false);
+      plant(home + 713, 183, 0, true);
+      plant(home + 862, 105, 1, true);
+      plant(home + 923, 146, 0, false);
+      for (j = Math.floor((left - 70) / 71); j <= Math.ceil((right + 70) / 71); j++) {
+        x = j * 71;
+        var k = j & 3;
+        // A narrow planting bed below the deck. The strip behind the player
+        // creates separation from distant moving layers when the rig is parked.
+        var bed = x >= home - 410 && x <= home + 871;
+        var hh = (bed ? 0.48 : 0.9) * (25 + hash(j, 3) * 29);
+        if (day < 1) ctx.drawImage(lowBrush[k + 4], x - 13, sy - hh, 97, hh + 1);
+        if (day > 0) {
+          ctx.globalAlpha = day;
+          ctx.drawImage(lowBrush[k], x - 13, sy - hh, 97, hh + 1);
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
+
+    function stringLights(x0, y0, x1, y1, drop, night, distance) {
+      var count = Math.max(2, Math.round((x1 - x0) / distance));
+      ctx.strokeStyle = 'rgba(24,26,35,.9)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo((x0 + x1) / 2, (y0 + y1) / 2 + drop * 2, x1, y1);
+      ctx.stroke();
+      for (var i = 1; i < count; i++) {
+        var t = i / count,
+          x = x0 + t * (x1 - x0),
+          y = y0 + t * (y1 - y0) + drop * 4 * t * (1 - t);
+        ctx.fillStyle = '#312b29';
+        ctx.fillRect(x - 1, y - 0.2, 2, 3);
+        dot(ctx, '#553424', x, y + 3.3, 2.1);
+        dot(ctx, night > 0.46 ? '#ffda7e' : '#ffc266', x, y + 3.4, 1.52);
+        halo(x, y + 3.4, 17, night * 0.88);
+      }
+    }
+    function buildings(left, right, sy, night) {
+      var home = stationCenterCol() * TILE + TILE / 2,
+        tower = sluiceAnchorX();
+      var pad = pumpPadRect();
+      if (right < home - 525 || left > home + 910) return;
+      // Arching runs of copper wire hung from the eaves. Lamps have their own
+      // tiny pools of light so their silhouettes remain readable during dusk.
+      stringLights(tower + 37, sy - 175, home - 33, sy - 95, 15, night, 32);
+      stringLights(home + 30, sy - 91, home + 150, sy - 72, 17, night, 25);
+      stringLights(home + 150, sy - 72, pad.x - 38, sy - 61, 18, night, 26);
+      if (typeof banyaX !== 'undefined' && ENABLE_BATH && banyaX > pad.x && banyaX < pad.x + 390)
+        stringLights(pad.x + 100, sy - 61, banyaX + 2, sy - 119, 30, night, 28);
+      // A backing board under the canopy gives contrast to the tiny service
+      // lettering when early light fills the valley behind the pump.
+      ctx.fillStyle = '#392f2d';
+      ctx.fillRect(pad.x - 1, sy - 53, pad.w + 2, 12);
+      ctx.fillStyle = '#86583e';
+      ctx.fillRect(pad.x - 1, sy - 42, pad.w + 2, 1);
+      // Weathered trestles and a runoff pipe on the rear plane.
+      var x = tower + 108;
+      stroke(ctx, '#261e1b', 5, [x, sy - 16, x + 71, sy - 59, x + 71, sy - 10, x, sy - 77]);
+      stroke(ctx, '#806054', 2.5, [x, sy - 17, x + 71, sy - 60, x + 71, sy - 11, x, sy - 78]);
+      stroke(ctx, '#261e1b', 7, [x + 2, sy - 76, x + 69, sy - 76]);
+      stroke(ctx, '#715045', 4, [x + 2, sy - 77, x + 69, sy - 77]);
+    }
+
+    // A pair of distant glacial spires visible from the sluice. Their faces
+    // respond to the same sun used for the snow and the atmospheric rendering.
+    // Place them on their own far layer to let the closer ridges drift across.
+    function glacier(left, right, sy, day, warm, sun) {
+      var shop = stationCenterCol() * TILE + TILE * 0.5;
+      var center = shop + 49 + (left + screenW * 0.5 - shop) * 0.74;
+      if (center - 298 > right || center + 325 < left) return;
+      var noon = mtnRGB('#7cabc3'),
+        dark = mtnRGB('#18223c');
+      var face = mtnMix(mtnMix(dark, noon, day), mtnRGB('#d2937e'), warm * 0.42);
+      var alt = mtnMix(mtnRGB('#212e4a'), mtnRGB('#a8cbd5'), day);
+      var snow = mtnMix(mtnRGB('#536480'), mtnMix(mtnRGB('#f1f8fc'), mtnRGB('#ffdea6'), warm), day);
+      var snowDark = mtnMix(face, snow, 0.48),
+        shade = mtnMix(face, mtnRGB('#28456b'), day * 0.41);
+      ctx.save();
+      ctx.translate(center, sy);
+      var base = [
+        -304, -18, -215, -78, -184, -113, -170, -110, -139, -87, -86, -113, -70, -107, -56, -113, -42, -110, -26, -133, -19,
+        -132, -6, -157, 1, -161, 7, -173, 12, -168, 22, -147, 38, -133, 55, -117, 67, -124, 82, -103, 90, -105, 102, -93, 127,
+        -108, 153, -109, 165, -125, 172, -114, 179, -117, 192, -102, 234, -91, 293, -33, 321, 6, -298, 5
+      ];
+      polygon(ctx, mtnCSS(face), base);
+      polygon(
+        ctx,
+        mtnCSS(shade),
+        [7, -173, 12, -168, 22, -147, 38, -133, 55, -117, 74, -64, 5, -25, -5, -69, 2, -84, -2, -97, 8, -124, 4, -143]
+      );
+      polygon(ctx, mtnCSS(shade), [-184, -113, -170, -110, -139, -87, -100, -39, -134, -64]);
+      polygon(ctx, mtnCSS(alt), [-184, -113, -194, -81, -222, -67, -203, -89]);
+      var lit = mtnCSS(mtnMix(face, mtnMix(alt, snow, warm * 0.6), 0.34 - 0.31 * sun));
+      polygon(ctx, lit, [7, -173, -5, -139, -4, -130, -19, -104, -32, -98, -74, -45, -49, -91, -27, -119, -17, -127]);
+      polygon(ctx, lit, [-86, -113, -126, -71, -173, -57, -139, -87]);
+      polygon(ctx, lit, [66, -123, 55, -117, 72, -69, 73, -95]);
+      polygon(ctx, lit, [164, -124, 132, -67, 105, -54, 145, -91, 153, -109]);
+      // Broken fields of snow turn each peak into a landmark.
+      var west = mtnCSS(mtnMix(snowDark, snow, 0.62 - 0.38 * sun));
+      var east = mtnCSS(mtnMix(snowDark, snow, 0.36 + 0.36 * sun));
+      polygon(
+        ctx,
+        west,
+        [-19, -132, -6, -157, 1, -161, 7, -173, 4, -145, 7, -130, 1, -142, -7, -135, -15, -121, -11, -137, -21, -124]
+      );
+      polygon(ctx, east, [7, -173, 12, -168, 22, -147, 36, -134, 26, -138, 29, -131, 16, -141, 15, -132, 10, -143, 4, -145]);
+      polygon(ctx, west, [-42, -110, -26, -133, -20, -132, -26, -122, -24, -114, -29, -119, -36, -108, -34, -114]);
+      polygon(ctx, east, [11, -129, 13, -119, 10, -113, 9, -117]);
+      polygon(
+        ctx,
+        east,
+        [-200, -95, -184, -113, -170, -110, -162, -104, -174, -106, -170, -96, -184, -108, -189, -96, -190, -101]
+      );
+      polygon(
+        ctx,
+        east,
+        [149, -109, 153, -109, 165, -125, 172, -114, 179, -117, 188, -107, 175, -113, 168, -110, 166, -104, 162, -116, 153, -97]
+      );
+      ctx.restore();
+    }
+    function background(left, right, sy) {
+      if (cam.y + screenH < sy - 218 || cam.y > sy + 8 || !mtnLight) return;
+      var light = mtnLight,
+        day = Math.max(0, Math.min(1, light.day)),
+        warmth = light.warmth;
+      var sun = Math.cos(computeSunElevation(timeOfDay));
+      ctx.save();
+      ctx.lineJoin = 'round';
+      glacier(left, right, sy, day, warmth, sun);
+      peaks(left, right, sy, day, warmth, sun);
+      trees(left, right, sy, day, warmth);
+      groves(left, right, sy, day);
+      buildings(left, right, sy, 1 - day);
+      ctx.restore();
+    }
+
+    // A dark cross-section covers only unexplored terrain, with no ore or
+    // cavity information. The existing fog texture masks the
+    // whole illustration, preserving exactly the original discovery radius.
+    var soilSig = '',
+      deepSoil;
+    function makeSoil(g) {
+      var w = 1536,
+        h = 544;
+      var bg = g.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, '#39251f');
+      bg.addColorStop(0.14, '#322124');
+      bg.addColorStop(0.34, '#1e1921');
+      bg.addColorStop(0.67, '#0e111a');
+      bg.addColorStop(1, '#000106');
+      g.fillStyle = bg;
+      g.fillRect(0, 0, w, h);
+      function height(x, j) {
+        var t = (x * tau) / w,
+          k = hash(j, 17),
+          z = j * 0.14;
+        return (
+          18 +
+          j * 16 +
+          8 * k +
+          12 * Math.cos(3 * t + z) +
+          8 * Math.sin(5 * t - z * 0.2) +
+          3 * Math.cos(13 * t + k) +
+          2 * Math.sin(34 * t - z)
+        );
+      }
+      g.lineJoin = 'round';
+      // Broken and folded shale. Keep the tone well below the value of rock
+      // close enough to mine, including when fully connected tunnels cross it.
+      for (var j = 0; j < 29; j++) {
+        var i,
+          x,
+          y,
+          up = hash(j, 48) > 0.44,
+          path = [],
+          ridge = [];
+        for (i = 0; i <= 128; i++) {
+          x = i * 12;
+          y = height(x, j) + (hash(i % 128, j) * 4 - 2);
+          path.push(x, y);
+          if (hash(i, j + 182) > 0.67) {
+            path.push(x + 4, y - 0.7);
+            ridge.push([x - 1, y + 2, x + 8, y + 0.1, x + 12, y + 1]);
+          }
+        }
+        for (i = 128; i >= 0; i--) {
+          x = i * 12;
+          path.push(x, height(x, j) + 2 + hash(i % 128, j + 197) * 6 + Math.sin((x * tau) / 384) * 2);
+        }
+        g.globalAlpha = 0.024 + hash(j, 81) * 0.088;
+        polygon(g, up ? '#040412' : '#997157', path);
+        g.globalAlpha = 0.064;
+        for (i = 0; i < ridge.length; i++) stroke(g, '#c39870', 1, ridge[i]);
+      }
+      // Lenses of rounded rock, with small basalt glints and dust.
+      for (i = 0; i < 180; i++) {
+        var x0 = w * hash(i, 13013),
+          y0 = height(x0, 1 + 25 * hash(i, 185));
+        var wide = 3 + hash(i, 118) * 15;
+        for (j = 0; j < 8; j++) {
+          x = (w + x0 + (hash(i, 154 + j) - 0.5) * wide * 6) % w;
+          y = y0 + 12 * hash(i, 58 + j);
+          var r = wide * Math.pow(hash(i, 142 + j), 3) * 0.6 + 1;
+          g.globalAlpha = 0.11;
+          polygon(g, '#00040f', [
+            x - r,
+            y,
+            x - r * 0.4,
+            y - r * 0.45,
+            x + r * 0.63,
+            y - r * 0.36,
+            x + r,
+            y - 0.25,
+            x + r * 0.56,
+            y + r * 0.2,
+            x - r * 0.8,
+            y + r * 0.25
+          ]);
+          g.globalAlpha = 0.055;
+          stroke(g, '#d5874c', 0.85, [x - r, y, x - r * 0.4, y - r * 0.45, x + r * 0.63, y - r * 0.36]);
+        }
+      }
+      g.globalAlpha = 1;
+      for (i = 0; i < 8300; i++) {
+        g.fillStyle = i % 2 ? 'rgba(255,229,160,.045)' : 'rgba(0,4,14,.13)';
+        g.fillRect(hash(i, 40) * w, hash(i, 377) * h, hash(i, 58) * 2.4 + 0.3, 1.1);
+      }
+      var fade = g.createLinearGradient(0, 0, 0, h);
+      fade.addColorStop(0, '#0000');
+      fade.addColorStop(0.48, '#0000');
+      fade.addColorStop(0.76, 'rgba(0,0,0,.75)');
+      fade.addColorStop(1, '#000');
+      g.globalCompositeOperation = 'destination-out';
+      g.fillStyle = fade;
+      g.fillRect(0, 0, w, h);
+    }
+
+    // Below the root zone, keep just a faint suggestion of bedding and
+    // fractured shale. A repeating paint tile avoids any per-pixel shader.
+    function makeDeepSoil(g) {
+      var w = 1280,
+        h = 768;
+      g.fillStyle = '#090b13';
+      g.fillRect(0, 0, w, h);
+      for (var j = 0; j < 33; j++) {
+        var ridge = [],
+          base = [],
+          crests = [];
+        var weight = 4 + hash(j, 212) * 12;
+        for (var i = 0; i <= 80; i++) {
+          var v = i % 80,
+            t = (tau * v) / 80;
+          var y =
+            (j * h) / 33 +
+            19 * Math.sin(t * 2 + j * 0.16) +
+            11 * Math.cos(5 * t + j * 0.32) +
+            5 * Math.cos(t * 10 + j * 0.11) +
+            8 * hash(v, j + 87);
+          ridge.push(i * 16, y);
+          base.push(i * 16, y + weight * (0.15 + hash(v, j + 14)));
+          if (i > 2 && i < 78 && hash(v, j + 90) > 0.75) crests.push([i * 16 - 6, y + 2, i * 16, y, i * 16 + 6, y + 2]);
+        }
+        for (i = base.length - 2; i >= 0; i -= 2) ridge.push(base[i], base[i + 1]);
+        var tint = j % 4 === 1 ? '#1e1921' : j % 4 === 3 ? '#1e2530' : '#03040a';
+        for (var dy = -h; dy <= h; dy += h) {
+          if ((j < 29 && dy < 0) || (j > 4 && dy > 0)) continue;
+          g.save();
+          g.translate(0, dy);
+          g.globalAlpha = 0.1 + hash(j, 202) * 0.15;
+          polygon(g, tint, ridge);
+          g.globalAlpha = 0.08;
+          for (i = 0; i < crests.length; i++) stroke(g, '#6c6455', 1.25, crests[i]);
+          g.restore();
+        }
+      }
+      for (var n = 0; n < 130; n++) {
+        var px = 60 + hash(n, 11) * (w - 120),
+          py = 50 + hash(n, 32) * (h - 100);
+        var r = 3 + hash(n, 117) * 14;
+        for (j = 0; j < 5; j++) {
+          var x = px + hash(n, 71 + j) * 2 * r,
+            y = py + hash(n, 261 + j) * r * 1.4;
+          polygon(g, 'rgba(0,0,8,.19)', [
+            x - r * 0.7,
+            y + r * 0.2,
+            x - r * 0.12,
+            y - 0.4 * r,
+            x + r * 0.53,
+            y - 0.55 * r,
+            x + r * 0.8,
+            y,
+            x + r * 0.2,
+            y + 0.25 * r
+          ]);
+          stroke(g, 'rgba(155,133,126,.04)', 1.5, [
+            x - r * 0.7,
+            y + r * 0.2,
+            x - r * 0.12,
+            y - 0.4 * r,
+            x + r * 0.53,
+            y - 0.55 * r
+          ]);
+          r *= 0.75;
+        }
+      }
+    }
+    function soilOverlay(left, right, sy) {
+      var c = lightFogCull;
+      if (!c || !lightTune.enabled || !lightFogCanvas || !lightFogSig || cam.y + screenH < sy || lightTune.darkAlpha < 0.99)
+        return;
+      var x0 = c.c * TILE,
+        y0 = Math.max(c.r * TILE, sy),
+        w = c.w * TILE,
+        h = (c.r + c.h) * TILE - y0;
+      if (h <= 0 || w <= 0) return;
+      // Keep one patch across tile crossings. Grow only for a larger view.
+      if (!soilPatch || soilPatch.width < w || soilPatch.height < h) {
+        soilPatch = sheet(w + 2 * TILE, c.h * TILE + 2 * TILE, 1);
+        soilSig = '';
+      }
+      if (soilSig !== lightFogSig) {
+        var g = soilPatch.getContext('2d');
+        g.clearRect(0, 0, w, h);
+        if (y0 + h > sy + 252) {
+          if (!deepSoil) deepSoil = sheet(1280, 768, 0.5, makeDeepSoil);
+          for (var y = sy + Math.floor((y0 - sy) / 768) * 768; y < y0 + h; y += 768)
+            for (var x = Math.floor(x0 / 1280) * 1280; x < x0 + w; x += 1280) g.drawImage(deepSoil, x - x0, y - y0, 1280, 768);
+        }
+        if (y0 < sy + 544) {
+          if (!soil) soil = sheet(1536, 544, 1, makeSoil);
+          for (x = Math.floor(x0 / 1536) * 1536; x < x0 + w; x += 1536) g.drawImage(soil, x - x0, sy - y0);
+        }
+        g.globalCompositeOperation = 'destination-in';
+        // Repeated alpha multiplication keeps light cells clear while tracing
+        // the same bilinear penumbra as the main darkness pass.
+        for (var pass = 0; pass < 2; pass++) g.drawImage(lightFogCanvas, 0, c.r * TILE - y0, c.w * TILE, c.h * TILE);
+        g.globalCompositeOperation = 'source-over';
+        soilSig = lightFogSig;
+      }
+      ctx.drawImage(soilPatch, 0, 0, w, h, x0, y0, w, h);
+    }
+
+    // Tread wheel and paddle details are a single cached sprite. Its rotation
+    // accumulates from elapsed time, so opening the sluice speeds it up smoothly.
+    function paintWheel(g) {
+      g.translate(48, 48);
+      var iron = '#211d28',
+        oak = '#93472b',
+        copper = '#f5a456';
+      ring(g, iron, 0, 0, 31, 9);
+      ring(g, '#793925', 0, 0, 31, 6);
+      ring(g, '#ce7b38', 0, 0, 28, 1);
+      for (var i = 0; i < 20; i++) {
+        g.save();
+        g.rotate((i * tau) / 20);
+        if (!(i % 2)) {
+          // Cedar spokes and recessed mortises.
+          stroke(g, iron, 6, [0, 31, 0, 7]);
+          stroke(g, oak, 4, [0, 31, 0, 7]);
+          stroke(g, copper, 0.8, [-1.25, 29, -1.25, 8]);
+          g.fillStyle = iron;
+          g.fillRect(-3.5, 27, 7, 5);
+          g.fillStyle = '#834327';
+          g.fillRect(-2.5, 26, 5, 4);
+        }
+        // Water catches on the outward angle of each paddle.
+        polygon(g, iron, [-3, 32, 3, 31, 5, 38, -3, 40, -6, 39]);
+        polygon(g, i % 2 ? '#7b3223' : '#8e4327', [-2, 32, 2, 32, 4, 37, -3, 39, -5, 38]);
+        stroke(g, '#d68945', 1.2, [-4, 38, 4, 36]);
+        stroke(g, '#fff2b6', 0.75, [-3, 38, 0, 37.3]);
+        g.restore();
+      }
+      ring(g, '#26191b', 0, 0, 32, 6.2);
+      ring(g, '#b55a31', 0, 0, 32, 4.2);
+      ring(g, '#e4a966', 0, 0, 33.7, 0.9);
+      ring(g, '#622d23', 0, 0, 31, 1);
+      for (i = 0; i < 20; i++) {
+        var x = Math.sin((i * tau) / 20) * 32,
+          y = Math.cos((i * tau) / 20) * 32;
+        dot(g, iron, x, y, 1.22);
+        dot(g, copper, x - 0.32, y - 0.28, 0.7);
+      }
+      dot(g, iron, 0, 0, 11);
+      dot(g, '#b06330', 0, 0, 9.6);
+      ring(g, copper, 0, 0, 7.9, 1.6);
+      dot(g, iron, 0, 0, 6);
+      dot(g, '#727277', 0, 0, 4);
+      stroke(g, '#a8bbbc', 1.3, [-3, 0, 3, 0]);
+    }
+    function mill(x, sy, t, speed, night) {
+      if (!wheel) wheel = sheet(96, 96, 3, paintWheel);
+      ctx.save();
+      ctx.translate(x, sy);
+      // Flume braces and the feed pipe run down the cylinder.
+      stroke(ctx, '#2a2425', 8, [-12, -158, -12, -119, 6, -110, 43, -110]);
+      stroke(ctx, '#8a4d30', 5.5, [-12, -158, -12, -119, 6, -110, 43, -110]);
+      stroke(ctx, '#ecae62', 1.5, [-14, -157, -14, -118, 6, -108, 43, -108]);
+      for (var v = 0; v < 2; v++) {
+        ctx.fillStyle = '#341f1a';
+        ctx.fillRect(-17, -149 + 22 * v, 10, 5);
+        ctx.fillStyle = '#bd7643';
+        ctx.fillRect(-16, -148 + 22 * v, 8, 2);
+      }
+      // Oil-stained ribs and valves along the upright.
+      for (var rib = 0; rib < 9; rib++) {
+        var ry = -151 + rib * 14;
+        stroke(ctx, '#29212a', 1.7, [9, ry, 19, ry]);
+        stroke(ctx, '#ce8c50', 0.85, [10, ry - 1, 19, ry - 1]);
+      }
+      stroke(ctx, '#242433', 3, [7, -152, 7, -54]);
+      stroke(ctx, '#ab8262', 1.6, [7, -152, 7, -54]);
+      stroke(ctx, '#242037', 3, [20, -151, 20, -38]);
+      stroke(ctx, '#b48766', 1.6, [20, -151, 20, -38]);
+      dot(ctx, '#211d26', -10, -79, 7.6);
+      dot(ctx, '#c7894b', -10, -79, 6.4);
+      dot(ctx, '#443030', -10, -79, 5.4);
+      dot(ctx, '#ead3a5', -10, -79, 4.8);
+      var gaugeAngle = 4.0 + 0.17 * Math.sin(8 * t) + (speed ? 1.1 : 0);
+      stroke(ctx, '#923127', 1.25, [-10, -79, -10 + Math.cos(gaugeAngle) * 4, -79 + Math.sin(gaugeAngle) * 4]);
+      // Bearings and an adjustable spigot.
+      stroke(ctx, '#181a20', 10, [42, -111, 59, -104, 59, -96]);
+      stroke(ctx, '#87604d', 7, [42, -111, 59, -104, 59, -96]);
+      stroke(ctx, '#cfa063', 2, [42, -112, 61, -105, 61, -97]);
+      ctx.fillStyle = '#341f1a';
+      ctx.fillRect(52, -99, 14, 6);
+      ctx.fillStyle = '#cf7842';
+      ctx.fillRect(53, -98, 12, 3);
+      ctx.fillStyle = '#f4bc6f';
+      ctx.fillRect(54, -98, 10, 1);
+      // The sluice tail empties into a gated tank. The outlet is directly
+      // over Lantern Spring. Its windows show the six actual discoveries.
+      stroke(ctx,'#17181c',10,[244,-35,244,-62,267,-62,267,-47]);
+      stroke(ctx,'#b16a39',7,[244,-35,244,-62,267,-62,267,-47]);
+      stroke(ctx,'#ffce89',1.4,[242,-36,242,-64,269,-64,269,-50]);
+      ctx.fillStyle='#23222a';ctx.fillRect(260,-52,14,6);
+      ctx.fillStyle=p3Gate?'#8afcf4':'#f0b663';ctx.fillRect(261,-51,12,3);
+      dot(ctx,'#3d2821',244,-62,7);ring(ctx,'#cd6547',244,-62,6,2);
+      dot(ctx,p3Gate?'#98ffd6':'#ffd783',244,-62,2);
+      ctx.fillStyle='#121f29';ctx.fillRect(232,-15,46,6);
+      ctx.fillStyle='#77e7f0';ctx.fillRect(233,-14,44*(p3?p3.cistern/p3Capacity():0),3);
+      for(var z=0;z<hollowsSites.length;z++){
+        var site=hollowsSites[z], px=68+z*26,py=-121+z*14.15;
+        stroke(ctx,'#271f24',1.5,[px,py-12,px,py-4]);
+        dot(ctx,'#211920',px,py,5.1);ring(ctx,'#df985a',px,py,4.1,.9);
+        if(site.found){
+          halo(px,py,22,.78);
+          dot(ctx,site.pal[2],px,py,3.5);dot(ctx,'#fffee8',px-1,py-1,1.55);
+        }
+      }
+      var bx = 62,
+        by = -45;
+      // Narrow waterfall bends over the tips. Detached glints follow gravity.
+      var water = speed ? 8 : 5;
+      var k = 59 - water * 0.5;
+      polygon(ctx, '#58afc7', [k, -93, k + water, -93, 64 + water, -75, 58, -73]);
+      for (var i = 0; i < 11; i++) {
+        var s = (t * (0.91 + hash(i, 12) * 0.32) + hash(i, 292)) % 1;
+        var dx = hash(i, 34) * water;
+        stroke(ctx, i % 2 ? '#c1eff5' : '#88d8e7', 0.96, [k + dx + s * 2, -93 + s * 9, k + dx + s * 3, -89 + s * 10]);
+      }
+      // Trough below the wheel and old oak end-grain supports.
+      ctx.fillStyle = '#292124';
+      ctx.fillRect(21, -9, 82, 9);
+      ctx.fillStyle = '#447a90';
+      ctx.fillRect(22, -8, 80, 4);
+      ctx.fillStyle = '#96d2d7';
+      ctx.fillRect(22, -8, 80, 1);
+      ctx.fillStyle = '#996247';
+      ctx.fillRect(22, -4, 80, 3);
+      stroke(ctx, '#2a1f20', 7, [43, -5, 62, -46, 81, -5]);
+      stroke(ctx, '#795446', 5, [43, -5, 62, -46, 81, -5]);
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(millTime);
+      ctx.drawImage(wheel, -48, -48, 96, 96);
+      ctx.restore();
+      // The countershaft pulley and its drive belt.
+      stroke(ctx, '#251e20', 1.5, [5, -51, 62, -50]);
+      stroke(ctx, '#251e20', 1.5, [5, -33, 62, -40]);
+      dot(ctx, '#1d1820', 5, -42, 9.5);
+      dot(ctx, '#7a4a30', 5, -42, 8.4);
+      ring(ctx, '#d89442', 5, -42, 6.8, 1.15);
+      var a = millTime * 0.64;
+      stroke(ctx, '#382019', 1.85, [5 - 6 * Math.cos(a), -42 - 6 * Math.sin(a), 5 + 6 * Math.cos(a), -42 + 6 * Math.sin(a)]);
+      dot(ctx, '#ffdd97', 5, -42, 1.6);
+      dot(ctx, '#e5ad6a', 62, -45, 2.25);
+      ctx.globalAlpha = 0.73;
+      for (i = 0; i < (speed ? 49 : 26); i++) {
+        var n = (t * (0.46 + hash(i, 22) * 0.74) + hash(i, 3)) % 1;
+        var sx = hash(i, 56) * 14 - 6;
+        var ax, ay;
+        if (i % 3 === 0) {
+          ax = 61 + sx + n * (12 + hash(i, 39) * 24);
+          ay = -83 - 30 * n + 39 * n * n;
+        } else if (i % 3 === 1) {
+          ax = 91 + n * (8 + hash(i, 136) * 10);
+          ay = -68 + 16 * n + 44 * n * n;
+        } else {
+          ax = 84 + sx + 16 * n;
+          ay = -7 - 38 * n + 38 * n * n;
+        }
+        dot(ctx, i & 1 ? '#f0fcfb' : '#88d5f2', ax, ay, 0.35 + hash(i, 17) * 0.7);
+      }
+      ctx.globalAlpha = 1;
+      // Small fast streaks on top of the longer riffle channel, including
+      // when the wash controller is idling and its cached bitmap is static.
+      for (i = 0; i < 28; i++) {
+        var u = (hash(i, 157) + t * 0.38 * (0.74 + hash(i, 646) * 0.53)) % 1;
+        var fx = 52 + u * 179,
+          fy = -159 + ((fx - 42) * 109) / 200 + hash(i, 299) * 7 + 2;
+        var run = 2 + hash(i, 811) * 5;
+        ctx.globalAlpha = 0.38 + 0.55 * Math.sin(Math.PI * u);
+        stroke(ctx, i % 2 ? '#8fdcf1' : '#ebffff', 1, [fx, fy, fx + run, fy + run * 0.545]);
+      }
+      ctx.globalAlpha = 1;
+      // A gleam over each timber support under the blue channel.
+      for (i = 0; i < 4; i++) {
+        var tab = 77 + i * 40;
+        var z = -141 + ((tab - 42) * 109) / 200;
+        stroke(ctx, '#392826', 3, [tab, z, tab + 3, z - 5]);
+        stroke(ctx, '#d89f60', 1.2, [tab, z - 0.5, tab + 2.8, z - 5]);
+      }
+      // The signal at the lip hints that a load is ready to collect.
+      var ready = paydirt && paydirt.pending && paydirt.pending.status === 'ready';
+      if (ready) {
+        halo(261, -44, 19, 0.85);
+        dot(ctx, '#ffce48', 261, -44, 2.6);
+      }
+      halo(45, -149, 24, night * 0.45);
+      ctx.restore();
+    }
+    function lights(left, right, sy, night) {
+      var home = stationCenterCol() * TILE + TILE / 2,
+        pad = pumpPadRect();
+      // A scatter of tiny summer lights around the grasses. Suppressed in snow.
+      if (night > 0.1 && !(typeof weather !== 'undefined' && weather.pcp > 0.018)) {
+        var q = timeOfDay * tau * 45;
+        for (var i = Math.floor(left / 44) - 1; i <= Math.ceil(right / 44); i++) {
+          var x = i * 44 + Math.sin(q * 0.69 + i * 82) * 9;
+          if (x > home - 67 && x < home + 896) continue;
+          var y = sy - 13 - hash(i, 225) * 33 + Math.sin(q + i * 328) * 7;
+          var power = night * Math.max(0, Math.sin(q * (2 + Math.round(hash(i, 10) * 4) / 3) + i * 273));
+          if (power < 0.05) continue;
+          halo(x, y, 6, power * 0.83);
+          ctx.globalAlpha = power;
+          dot(ctx, '#ffeca7', x, y, 0.9);
+        }
+        ctx.globalAlpha = 1;
+      }
+      if (night > 0.005) {
+        // A pooled wash of blue cools the street. Warm light is put back
+        // around the doors and over the forge, before dynamic sprites.
+        var cool = ctx.createLinearGradient(0, sy - 85, 0, sy + 23);
+        cool.addColorStop(0, 'rgba(2,13,42,0)');
+        cool.addColorStop(0.7, 'rgba(5,17,48,.28)');
+        cool.addColorStop(1, 'rgba(5,17,50,.17)');
+        ctx.globalAlpha = night;
+        ctx.fillStyle = cool;
+        ctx.fillRect(left - 3, sy - 85, right - left + 6, 108);
+        ctx.globalAlpha = 1;
+        if (right < home - 590 || left > home + 917) return;
+        halo(home - 15, sy - 29, 45, 0.57 * night);
+        halo(home, sy - 58, 47, 0.33 * night);
+        halo(pad.x + 32, sy - 57, 55, 0.57 * night);
+        halo(pad.x + 32, sy - 12, 43, 0.26 * night);
+        halo(home + 150, sy - 10, 49, 0.54 * night);
+        if (ENABLE_BATH && banyaX > 0) {
+          halo(banyaX + 62, sy - 38, 54, 0.41 * night);
+          halo(banyaX + 121, sy - 61, 58, 0.46 * night);
+          halo(banyaX + 121, sy - 14, 44, 0.25 * night);
+        }
+      }
+    }
+
+    // A broad, soft suspension lamp under the chassis separates a small
+    // dark rig from dark evergreen boughs. Fade to the original light in air
+    // and at the shaft mouth. The outline always belongs to the real sprite.
+    var worklight;
+    function bounceLight(sy, night) {
+      if (!player || deathSceneCapture || gameOver || !isFinite(player.renderX + player.renderY)) return;
+      var x = player.renderX + PLAYER_W * 0.5,
+        y = player.renderY + PLAYER_H * 0.5;
+      var power = (1 - mtnEase(94, 180, sy - y)) * (1 - mtnEase(6, 58, y - sy));
+      if (power < 0.01) return;
+      if (!worklight)
+        worklight = sheet(96, 96, 1, function (g) {
+          var v = g.createRadialGradient(48, 48, 0, 48, 48, 48);
+          v.addColorStop(0, 'rgba(255,248,194,.8)');
+          v.addColorStop(0.37, 'rgba(255,228,159,.65)');
+          v.addColorStop(0.63, 'rgba(255,196,107,.25)');
+          v.addColorStop(1, 'rgba(255,179,90,0)');
+          g.fillStyle = v;
+          g.fillRect(0, 0, 96, 96);
+        });
+      ctx.globalAlpha = (0.45 + 0.16 * night) * power;
+      ctx.drawImage(worklight, x - 33, y - 28, 66, 56);
+      ctx.globalAlpha = 1;
+    }
+    function foreground(left, right, sy) {
+      if (cam.y + screenH < sy - 205 || cam.y > sy + 25) return;
+      var now = performance.now() / 1000,
+        dt = lastTick === null ? 0 : Math.min(0.06, Math.max(0, now - lastTick));
+      lastTick = now;
+      var running = p3Gate || paydirt && paydirt.pending && paydirt.pending.status === 'washing';
+      if (!gamePaused) millTime += dt * (running ? 1.64 : 0.44);
+      var x = sluiceAnchorX(),
+        day = mtnLight ? Math.max(0, Math.min(1, mtnLight.day)) : 1;
+      ctx.save();
+      ctx.lineJoin = 'round';
+      if (x > left - 294 && x < right + 58) mill(x, sy, millTime * 2.2, running, 1 - day);
+      lights(left, right, sy, 1 - day);
+      bounceLight(sy, 1 - day);
+      ctx.restore();
+    }
+
+    return { background: background, soil: soilOverlay, front: foreground };
+  })();
+  function drawValley(l, r, y) {
+    hollowCreekArt.background(l, r, y);
+  }
+  function drawValleySoil(l, r, y) {
+    hollowCreekArt.soil(l, r, y);
+  }
+  function drawValleyFront(l, r, y) {
+    hollowCreekArt.front(l, r, y);
+  }
   // ====== RENDER: Station + decor drawing functions ======
 
   // ----- Building style: Frontier Soviet (v2 — outlined illustrated) -----
@@ -45536,11 +47671,11 @@
   function paydirtDefine(id, name, kind, band, ore, better, rareName, rareValue, exceptionalName, exceptionalValue, description) {
     var min = PAYDIRT_DEPTHS[band], max = PAYDIRT_DEPTHS[band + 1];
     var oreWeight = Math.round(600 / ((band + 1) * (band + 1)));
-    var baseValue = [1, 2, 4, 6, 10, 14][band];
+    var baseValue = [5, 9, 15, 25, 40, 70][band] + (kind === 'stone' ? 2 : 0);
     var type = { id: id, name: name, label: name, kind: kind, minDepth: min, maxDepth: max,
       depth: min + '-' + (max - 1) + ' m', color: ORES[ore].color,
       description: description, loot: [
-        { id: id + '-fines', name: 'Fine concentrate', rarity: 'common', value: baseValue, weight: 7000 },
+        { id: id + '-fines', name: 'Placer gold', rarity: 'common', value: baseValue, weight: PAYDIRT_ROLL_SCALE - oreWeight - 52 },
         { id: id + '-' + ore, name: ORES[ore].label, ore: ore, rarity: 'uncommon', value: ORES[ore].value, weight: oreWeight },
         { id: id + '-' + better, name: ORES[better].label, ore: better, rarity: 'uncommon', value: ORES[better].value, weight: 40 },
         { id: id + '-rare', name: rareName, rarity: 'rare', value: rareValue, weight: 10 },
@@ -45591,7 +47726,8 @@
     return null;
   }
   function paydirtReset() {
-    paydirt = { held: {}, stored: {}, discovered: {}, washed: {}, finds: {},
+    washBed = null;
+    paydirt = { held: {}, stored: {topsoil:8}, tailings: {}, discovered: {topsoil:true}, flow:48, lift:56, washed: {}, finds: {},
       seed: (Math.floor(Math.random() * 4294967296) >>> 0) || 1729,
       rollCounts: {}, pending: null, revision: 0 };
     paydirtFullNotified = false;
@@ -45619,7 +47755,7 @@
     if (paydirtUsed() >= paydirtCapacity()) {
       if (!paydirtFullNotified) {
         paydirtFullNotified = true;
-        showMsg('Earth bin full. Digging continues; new dirt and stone are left behind.', true);
+        showMsg('Earth bin full. Dock to unload.', true);
       }
       return 0;
     }
@@ -45632,7 +47768,7 @@
     }
     if (paydirtUsed() >= paydirtCapacity()) {
       paydirtFullNotified = true;
-      showMsg('Earth bin full. Digging continues; new dirt and stone are left behind.', true);
+      showMsg('Earth bin full. Dock to unload.', true);
     }
     return 1;
   }
@@ -45647,7 +47783,7 @@
     paydirt.held = {};
     paydirtFullNotified = false;
     paydirt.revision++;
-    showMsg(moved.toLocaleString() + ' scoops stored at the sluice.');
+    showMsg(moved.toLocaleString() + (moved === 1 ? ' scoop' : ' scoops') + ' at the sluice  [P]');
     saveNow('sluice-deposit');
     return moved;
   }
@@ -45673,136 +47809,414 @@
     }
     return null;
   }
-  function paydirtStart(id, count) {
+  // Each scoop contributes a heavy inclusion. A roll chooses what was in
+  // the ground. Whether it falls into a trap is decided by the bed below.
+  // The load and pan are counts by mineral. In-flight particles are part
+  // of the uncollected load, so a reload can put them back at the inlet.
+  function washEmpty() { return [0,0,0,0,0]; }
+  function washSum(a) { return a.reduce(function (x,y) { return x+y; }, 0); }
+  function washClamp(v,lo,hi) { return Math.min(hi, Math.max(lo,v)); }
+  function washResults(p) {
+    var type = paydirtType(p.typeId);
+    p.results = []; p.value = 0; p.rare = false;
+    for (var i = p.pan.length - 1; i >= 0; i--) {
+      var q = p.pan[i], item = type.loot[i];
+      if (!q) continue;
+      p.value += q * item.value;
+      if (i >= 3) p.rare = true;
+      p.results.push({id:item.id, name:item.label, label:item.label, ore:item.ore,
+        rarity:item.rarity, count:q, value:item.value});
+    }
+  }
+  function washBatch(id, count, load, pan) {
+    var p = {typeId:id, count:count, load:load, pan:pan, status:'ready',
+      elapsed:0, progress:1, duration:0, revision:0};
+    washResults(p);
+    return p;
+  }
+  function paydirtStart(id,count) {
     var type = paydirtType(id);
     if (!type || !paydirt || paydirt.pending) return null;
-    var available = paydirt.stored[id] || 0;
-    count = count == null ? available : Math.floor(Number(count));
-    if (!Number.isFinite(count) || count <= 0 || !available) return null;
-    count = Math.min(count, available);
-    var results = [], byId = {}, value = 0, rare = false;
-    var firstRoll = paydirt.rollCounts[id] || 0;
-    for (var i = 0; i < count; i++) {
-      var loot = paydirtRoll(type, firstRoll + i);
-      if (!loot) continue;
-      var row = byId[loot.id];
-      if (!row) {
-        row = { id: loot.id, name: loot.name, label: loot.name, ore: loot.ore,
-          rarity: loot.rarity, value: loot.value, count: 0 };
-        byId[loot.id] = row;
-        results.push(row);
-      }
-      row.count++;
-      value += loot.value;
-      if (loot.rarity === 'rare' || loot.rarity === 'exceptional') rare = true;
+    var available = paydirt.stored[id] || 0, first = paydirt.rollCounts[id] || 0;
+    count = Math.min(available, count == null ? available : paydirtSafeCount(count,available));
+    if (!count) return null;
+    // Unrecovered pieces still belong to this stockpile and keep their
+    // original identity. Fresh scoops alone advance the mineral sequence.
+    var load = washEmpty(), remaining=count, tail=paydirt.tailings[id];
+    if (tail) for (var j=0;j<load.length;j++) {
+      load[j]=Math.min(tail[j],remaining);
+      remaining-=load[j]; tail[j]-=load[j];
     }
-    results.sort(function (a, b) {
-      var rank = { common: 0, uncommon: 1, rare: 2, exceptional: 3 };
-      return rank[b.rarity] - rank[a.rarity] || b.value - a.value;
-    });
+    for (var i = 0; i < remaining; i++) {
+      var inclusion = paydirtRoll(type, first+i);
+      load[Math.max(0,type.loot.indexOf(inclusion))]++;
+    }
     paydirt.stored[id] -= count;
-    paydirt.rollCounts[id] = firstRoll + count;
-    paydirt.pending = { typeId: id, count: count, results: results, value: value, rare: rare,
-      status: 'washing', elapsed: 0, duration: 6 + Math.min(12, count / 50), progress: 0 };
+    paydirt.rollCounts[id] = first+remaining;
+    paydirt.pending = washBatch(id,count,load,washEmpty());
+    washFeed(paydirt.pending);
     paydirt.revision++;
     saveNow('sluice-start');
     return paydirt.pending;
   }
-  function paydirtAdvance(dt) {
-    var pending = paydirt && paydirt.pending;
-    if (!pending || pending.status !== 'washing' || !Number.isFinite(dt) || dt <= 0) return false;
-    pending.elapsed = Math.min(pending.duration, pending.elapsed + Math.min(dt, 0.1));
-    pending.progress = pending.elapsed / pending.duration;
-    if (pending.elapsed < pending.duration) return false;
-    pending.status = 'ready';
+  function paydirtRetry() {
+    var p = paydirt.pending;
+    if (!p || p.status !== 'ready' || washSum(p.pan) === p.count) return;
+    washFeed(p);
     paydirt.revision++;
-    showMsg('Sluice wash finished. Your concentrate is safe in the pan.');
-    saveNow('sluice-ready');
-    return true;
+    saveNow('sluice-rerun');
   }
   function paydirtClaim() {
-    var pending = paydirt && paydirt.pending;
-    if (!pending || pending.status !== 'ready') return null;
-    // Clear ownership before invoking other systems, so repeated input cannot
-    // credit a second payout while the first claim is being presented.
+    var p = paydirt.pending;
+    if (!p || p.status !== 'ready') return null;
+    if (washBed) washBed.flashes.length=0;
     paydirt.pending = null;
-    money += pending.value;
-    paydirt.washed[pending.typeId] = (paydirt.washed[pending.typeId] || 0) + pending.count;
-    for (var i = 0; i < pending.results.length; i++) {
-      var result = pending.results[i];
-      if (result.ore) {
-        for (var j = 0; j < result.count; j++) ledgerRecordOre(result.ore, false);
-      }
-      if (result.rarity === 'rare' || result.rarity === 'exceptional') {
-        var record = paydirt.finds[result.id];
-        if (!record) record = paydirt.finds[result.id] = { count: 0, firstMaterial: pending.typeId };
-        record.count += result.count;
-      }
+    money += p.value;
+    var n=washSum(p.pan),id=p.typeId;
+    if (typeof p3WaterCredit==='function') p3WaterCredit(n*300);
+    paydirt.washed[id] = (paydirt.washed[id] || 0) + n;
+    if (n < p.count) {
+      var tail = paydirt.tailings[id] || (paydirt.tailings[id] = washEmpty());
+      for (var i=0;i<tail.length;i++) tail[i] += p.load[i] - p.pan[i];
+      paydirt.stored[id] = (paydirt.stored[id] || 0) + p.count-n;
     }
+    p.results.forEach(function (item) {
+      if (item.ore) for (var j=0;j<item.count;j++) ledgerRecordOre(item.ore,false);
+      if (item.rarity === 'rare' || item.rarity === 'exceptional') {
+        var rec = paydirt.finds[item.id];
+        if (!rec) rec = paydirt.finds[item.id] = {count:0,firstMaterial:p.typeId};
+        rec.count += item.count;
+      }
+    });
     paydirt.revision++;
     saveNow('sluice-claim');
-    return pending;
+    return p;
   }
-  function paydirtSave() {
-    return paydirt ? JSON.parse(JSON.stringify(paydirt)) : null;
-  }
-  function paydirtSafeCount(value, max) {
-    return Number.isFinite(value) ? Math.max(0, Math.min(max, Math.floor(value))) : 0;
+  function paydirtSave() { return paydirt ? JSON.parse(JSON.stringify(paydirt)) : null; }
+  function paydirtSafeCount(v,max) {
+    return Number.isFinite(v) ? washClamp(Math.floor(v),0,max) : 0;
   }
   function paydirtRestore(saved) {
     paydirtReset();
     if (!saved || typeof saved !== 'object') return;
     if (Number.isFinite(saved.seed)) paydirt.seed = saved.seed >>> 0;
-    var maps = ['held', 'stored', 'washed', 'rollCounts'];
-    for (var i = 0; i < PAYDIRT_TYPES.length; i++) {
-      var id = PAYDIRT_TYPES[i].id;
-      for (var j = 0; j < maps.length; j++) {
-        var key = maps[j];
-        paydirt[key][id] = paydirtSafeCount(saved[key] && saved[key][id], 100000000);
-      }
-      if ((saved.discovered && saved.discovered[id]) || paydirt.held[id] || paydirt.stored[id] || paydirt.washed[id]) {
-        paydirt.discovered[id] = true;
-      }
-      var pool = PAYDIRT_TYPES[i].loot;
-      for (var k = 0; k < pool.length; k++) {
-        var item = pool[k], found = saved.finds && saved.finds[item.id];
-        if (item.rarity !== 'rare' && item.rarity !== 'exceptional') continue;
-        var n = paydirtSafeCount(found && found.count, 100000000);
-        if (n) paydirt.finds[item.id] = { count: n, firstMaterial: id };
-      }
-    }
-    // Existing bin contents are never deleted by a later capacity adjustment.
-    // An overfull migrated bin simply cannot collect until it is deposited.
-    var p = saved.pending, type = p && paydirtType(p.typeId);
-    if (type && paydirtSafeCount(p.count, 100000000) > 0 && Array.isArray(p.results)) {
-      var count = paydirtSafeCount(p.count, 100000000), results = [], value = 0, rare = false, remaining = count;
-      for (var a = 0; a < type.loot.length; a++) {
-        var def = type.loot[a], quantity = 0;
-        for (var b = 0; b < p.results.length; b++) {
-          if (p.results[b] && p.results[b].id === def.id) quantity += paydirtSafeCount(p.results[b].count, count);
-        }
-        quantity = Math.min(remaining, quantity);
-        if (!quantity) continue;
-        remaining -= quantity;
-        results.push({ id: def.id, name: def.name, label: def.name, ore: def.ore,
-          rarity: def.rarity, value: def.value, count: quantity });
-        value += quantity * def.value;
-        if (def.rarity === 'rare' || def.rarity === 'exceptional') rare = true;
-      }
-      results.sort(function (a, b) {
-        var rank = { common: 0, uncommon: 1, rare: 2, exceptional: 3 };
-        return rank[b.rarity] - rank[a.rarity] || b.value - a.value;
+    if (Number.isFinite(saved.flow)) paydirt.flow = washClamp(saved.flow,0,100);
+    if (Number.isFinite(saved.lift)) paydirt.lift = washClamp(saved.lift,0,100);
+    PAYDIRT_TYPES.forEach(function (type) {
+      var id = type.id;
+      ['held','stored','washed','rollCounts'].forEach(function(key) {
+        paydirt[key][id] = paydirtSafeCount(saved[key] && saved[key][id],100000000);
       });
-      var duration = 6 + Math.min(12, count / 50);
-      var elapsed = Number.isFinite(p.elapsed) ? Math.max(0, Math.min(duration, p.elapsed)) : 0;
-      if (p.status === 'ready') elapsed = duration;
-      paydirt.pending = { typeId: type.id, count: count, results: results, value: value, rare: rare,
-        status: elapsed >= duration ? 'ready' : 'washing', duration: duration, elapsed: elapsed, progress: elapsed / duration };
-      paydirt.discovered[type.id] = true;
+      if(saved.tailings && Array.isArray(saved.tailings[id])) {
+        var remaining = paydirt.stored[id], tail = paydirt.tailings[id] = washEmpty();
+        for (var i=0;i<tail.length;i++) {
+          tail[i] = paydirtSafeCount(saved.tailings[id][i],remaining);
+          remaining -= tail[i];
+        }
+      }
+      if ((saved.discovered && saved.discovered[id]) || paydirt.held[id] || paydirt.stored[id] || paydirt.washed[id]) paydirt.discovered[id] = true;
+      type.loot.slice(3).forEach(function(item) {
+        var find = saved.finds && saved.finds[item.id], n = paydirtSafeCount(find && find.count,100000000);
+        if (n) paydirt.finds[item.id] = {count:n, firstMaterial:id};
+      });
+    });
+    var p = saved.pending, t = p && paydirtType(p.typeId);
+    if (!t) return;
+    var n = paydirtSafeCount(p.count,100000000), load = washEmpty(), pan = washEmpty();
+    if (!n) return;
+    var remain = n;
+    if (Array.isArray(p.load)) {
+      for (var i=0;i<load.length;i++) {
+        load[i] = paydirtSafeCount(p.load[i],remain);
+        pan[i] = paydirtSafeCount(p.pan && p.pan[i],load[i]);
+        remain -= load[i];
+      }
+    } else if (Array.isArray(p.results)) {
+      // Accept earlier, pre-sorted pans as a batch of those same minerals.
+      t.loot.forEach(function(item,i) {
+        var line = p.results.find(function(row) { return row && row.id === item.id; });
+        load[i] = paydirtSafeCount(line && line.count,remain);
+        if (p.status === 'ready') pan[i] = load[i];
+        remain -= load[i];
+      });
     }
-    paydirt.revision = 0;
+    load[0] += remain;
+    paydirt.pending = washBatch(t.id,n,load,pan);
+    if (p.status !== 'ready' && washSum(pan) < n) washFeed(paydirt.pending);
   }
 
+  // Inlet and return tank. Local coordinates are in the machine's 1200 x
+  // 480 cutaway. Each of the 88 cells spans ten units along the incline.
+  var washBed = null;
+  function washFloor(x) { return 177 + (x - 95) * 0.164; }
+  function washCreate() {
+    var b = {
+      time:0, lag:0, wheel:0, flow:paydirt ? paydirt.flow/100 : .48, lift:paydirt ? paydirt.lift/100 : .56,
+      first:new Int16Array(64), next:new Int16Array(600), occupied:new Float32Array(88),
+      h:new Float32Array(88), v:new Float32Array(88), q:new Float32Array(89),
+      rocks:[], drops:[], flashes:[], queue:[], issued:0, done:0, feedTime:0,
+      jet:null, nozzle:600, tick:0, rattle:0, sound:0, hose:0, splat:0,
+      practice:0, active:0, fade:0, spill:0
+    };
+    b.h.fill(25); b.v.fill(250);
+    return b;
+  }
+  function washFeed(p) {
+    var b = washBed || (washBed = washCreate());
+    b.queue.length = 0; b.issued = b.done = b.feedTime = 0;
+    b.rocks = b.rocks.filter(function(g) { return g.item < 0; });
+    b.hardness = paydirtType(p.typeId).kind === 'stone' ? 1.22 : 1;
+    var group = Math.ceil((p.count - washSum(p.pan)) / 100);
+    for (var i = 0; i < p.load.length; i++) {
+      for (var n=p.load[i]-p.pan[i];n>0;n-=group) b.queue.push({item:i,n:Math.min(group,n)});
+    }
+    for (var j=b.queue.length - 1;j>0;j--) {
+      var k = Math.floor(Math.random()*(j+1)), swap = b.queue[k];
+      b.queue[k] = b.queue[j]; b.queue[j] = swap;
+    }
+    b.active = 1.95 + 0.54 * Math.sqrt(b.queue.length) + 0.07 * b.queue.length;
+    b.practice = 0;
+    p.status = 'washing'; p.elapsed = p.progress = 0;
+    p.duration = b.active / (.52 + b.flow) + 4.3; p.revision++;
+  }
+  function washDrop(b,x,y,vx,vy,size,life,kind) {
+    if (!sluiceStationOpen || b.drops.length >= 950) return;
+    b.drops.push({x:x,y:y,u:vx,v:vy,r:size,t:life,max:life,k:kind});
+  }
+  function washFroth(b,x,y,u,n) {
+    if (!sluiceStationOpen) return;
+    for(var j=0;j<n;j++) washDrop(b,x,y,u*(.3+Math.random()*.65)+(Math.random()-.5)*115,-30-110*Math.random(),.6+Math.random()*1.55,.16+Math.random()*.28,1);
+  }
+  // Finite-volume, one-way discharge with local free-surface gradients.
+  // A blade shortens the open water column above it. Upstream cells fill
+  // until the raised head overtops the blade. Bed drag damps the waves.
+  function washWater(b,dt) {
+    var f = b.flow, speed = 95 + f * 350, lip = 5.2 + b.lift * 15;
+    var depth = 13 + 31 * f, h = b.h, v = b.v, q = b.q;
+    q[0] = speed * depth;
+    for (var i = 0; i < 88; i++) {
+      var dh = h[i] - (i < 87 ? h[i+1] : depth);
+      var gate = (i+1)%10 === 0;
+      var head = Math.max(.8,h[i]-(gate ? lip*.78 : 0)-Math.min(9,b.occupied[i]));
+      v[i] = washClamp(v[i] + dt*((speed-v[i])*6 + dh*84), 22, 590);
+      q[i+1] = Math.min(head * v[i], h[i]*9 / dt);
+    }
+    if (b.jet) {
+      var cell = washClamp(Math.floor((b.jet.x-95)/10),0,87);
+      var dir = b.jet.x < b.nozzle ? -1 : 1;
+      for (i=Math.max(0,cell-3); i<=Math.min(87,cell+3); i++) {
+        var w = 1-Math.abs(i-cell)/4;
+        v[i] = washClamp(v[i]+dt*w*(dir*510+200*(i-cell)),12,600);
+        h[i] += dt*w*46;
+      }
+    }
+    for(i=0;i<88;i++) h[i] = washClamp(h[i]+dt*(q[i]-q[i+1])*.1,2,99);
+    b.spill += dt*(q[88]/125);
+    b.wheel += dt*(.15 + q[88]/8400);
+  }
+  function washRock(b, item, n) {
+    var heavy = item >= 0, r = heavy ? 5.8+Math.random()*2 + (item>=3 ? 3 : 0) : 1.8+Math.pow(Math.random(),1.6)*5.1;
+    b.rocks.push({
+      item:item,n:n,x:159+Math.random()*39,y:75+Math.random()*11,u:10+100*Math.random(),v:12,
+      r:r,age:0,density:heavy ? .74+Math.random()*.61 : .12+Math.random()*.18,
+      rot:Math.random()*6.28, spin:Math.random()*9-4.5,wet:false,
+      tint:Math.floor(Math.random()*5), crust:heavy ? (.24 + 1.58*Math.random())*b.hardness : 0
+    });
+  }
+  function washResolve(b,p,g,caught) {
+    if (g.item < 0 || !p || p.status !== 'washing') return;
+    b.done++;
+    if (!caught) return;
+    p.pan[g.item] += g.n; p.revision++;
+    washResults(p);
+    b.flashes.push({x:g.x,y:g.y,slot:p.pan[g.item]-1,age:0,v:g.n*paydirtType(p.typeId).loot[g.item].value,item:g.item});
+    if (sluiceStationOpen && b.sound <= 0) {
+      sfxPlay(g.item >= 3 ? 'ore-pickup' : 'sell-tick', {pan:(g.x-600)/640, gain:.49,rate:1.07+Math.random()*.25});
+      b.sound=.065;
+    }
+  }
+  // A one-dimensional cell list gives each pair one collision check.
+  // The apparent rock diameter includes some depth into the channel.
+  // Only the overlapping volume obstructs water or transmits an impulse.
+  function washContacts(b) {
+    var bins=b.first, next=b.next, grains=b.rocks;
+    bins.fill(-1); b.occupied.fill(0);
+    for(var i=0;i<grains.length;i++) {
+      var g=grains[i];
+      if(g.x>=975) continue;
+      var cell=Math.floor(g.x/16);
+      if(g.wet) b.occupied[washClamp(Math.floor((g.x-95)/10),0,87)] += g.r*.38;
+      for(var j=cell-1;j<=cell+1;j++) {
+        for(var k=bins[j];k>=0;k=next[k]) {
+          var other=grains[k], dx=g.x-other.x, dy=g.y-other.y;
+          var size=.72*(g.r+other.r), dist=dx*dx+dy*dy;
+          if(dist>=size*size || dist<.001)continue;
+          dist=Math.sqrt(dist); dx/=dist;dy/=dist;
+          var share=other.r*other.r/(other.r*other.r+g.r*g.r);
+          var speed=(g.u-other.u)*dx+(g.v-other.v)*dy;
+          var impulse=Math.min(94,21*(size-dist)-Math.min(speed,0)*1.05);
+          g.u+=dx*share*impulse; other.u-=dx*(1-share)*impulse;
+          g.v+=dy*share*impulse; other.v-=dy*(1-share)*impulse;
+          g.spin+=dy*.022*impulse;other.spin-=dy*.022*impulse;
+        }
+      }
+      next[i]=bins[cell]; bins[cell]=i;
+    }
+  }
+  function washRockStep(b,p,g,dt) {
+    g.age += dt;
+    var heavy = g.item >= 0 && g.crust <= 0;
+    var i = washClamp(Math.floor((g.x-95)*.1),0,87);
+    var lift = 5.2 + b.lift*15;
+    var floor = washFloor(g.x), surface = floor-b.h[i], speed=b.v[i];
+    var wet = g.x < 975 && g.y+g.r > surface;
+    if (wet && !g.wet) washFroth(b,g.x,surface,g.u,heavy ? 6 : 2);
+    g.wet = wet;
+    if (wet) {
+      var immersed = washClamp((g.y+g.r-surface)/(2*g.r),0,1);
+      var path = (g.x-95)%100;
+      if (g.crust > 0) {
+        var blast = b.jet && Math.abs(g.x-b.jet.x)<64 ? 6 : 0;
+        g.crust -= dt*immersed*(.08+speed*.005+blast+b.lift*.23);
+        if (g.crust <= 0) {
+          washFroth(b,g.x,g.y,g.u,8);
+          g.v += 58;
+          g.u *= .72;
+        }
+      }
+      var wake = Math.max(0,1-Math.abs(path-89)/29);
+      var grav = heavy ? 790*g.density : -70;
+      var drag = heavy ? 5.8 : 12;
+      var lateral = heavy ? .89 : 1.09;
+      // Turbulent eddy above the upstream heel. Its upward force rises
+      // quadratically with discharge. Fine gravel is readily suspended.
+      var agitation = speed*speed*(heavy ? .0093/g.density : .013)*wake;
+      g.u += (speed*lateral-g.u)*drag*dt*immersed;
+      g.v += dt*(980 + immersed*(grav-980-g.v*drag-agitation));
+      g.v += Math.sin(g.age*21+g.tint*3)*dt*145;
+      g.spin += dt*(g.u*.06 - g.spin)*3;
+      if (b.jet) {
+        var vx = g.x-b.jet.x, falloff = Math.max(0,1-Math.abs(vx)/58);
+        var angle = washClamp((b.jet.x-b.nozzle)/135,-1,1);
+        g.v += dt*6400*falloff;
+        g.u += dt*2600*falloff*(angle+vx/40);
+      }
+    } else g.v += 980*dt;
+    g.rot += dt*g.spin;
+    g.u = washClamp(g.u,-340,650); g.v = washClamp(g.v,-340,690);
+    var ox = g.x;
+    g.x += dt*g.u; g.y += dt*g.v;
+    if (g.x < 101+g.r) { g.x = 101+g.r; g.u=Math.abs(g.u)*.6; }
+    if (g.x < 975) {
+      floor = washFloor(g.x);
+      if (g.y + g.r > floor) {
+        g.y = floor-g.r;
+        g.v = g.u*.164-Math.abs(g.v)*.23;
+        g.u *= .96;
+      }
+      var tooth = 95 + 100*(1+Math.floor((ox-95)/100));
+      if (g.x >= tooth-g.r && tooth <= 895 && g.y+g.r > washFloor(tooth)-lift) {
+        var penetration = g.y+g.r - washFloor(tooth) + lift;
+        if (heavy && penetration > 4.5 && g.u > 0) {
+          washResolve(b,p,g,true);
+          return false;
+        }
+        g.y = washFloor(tooth)-lift-g.r;
+        g.v = -50-Math.abs(g.u)*.14;
+        g.spin -= 15;
+        washFroth(b,g.x,g.y,g.u,3);
+      }
+    }
+    if (g.y > 428 || g.x > 1195 || g.age > 11.5) {
+      washResolve(b,p,g,false);
+      return false;
+    }
+    return true;
+  }
+  function washStep(b,p,dt) {
+    b.time += dt; b.sound -= dt; b.rattle -= dt;
+    b.flow += dt*6*(paydirt.flow/100-b.flow);
+    b.lift += dt*7*(paydirt.lift/100-b.lift);
+    b.nozzle += dt*10*((b.jet ? b.jet.x : 611) - b.nozzle);
+    washContacts(b);
+    washWater(b,dt);
+    var running = p && p.status === 'washing';
+    if (running) {
+      p.elapsed += dt;
+      b.feedTime += dt*(.52 + 1.0*b.flow);
+      var target = Math.ceil(b.queue.length*Math.min(1,b.feedTime/b.active));
+      while (b.issued < target) {
+        var pack=b.queue[b.issued++];
+        washRock(b,pack.item,pack.n);
+      }
+    } else if (b.practice > 0) b.practice -= dt;
+    var pouring = running ? b.feedTime <= b.active : b.practice > 0;
+    b.fade += dt*14*((pouring ? 1 : 0)-b.fade);
+    if (pouring) {
+      b.tick += dt*(running ? Math.min(125,55+b.queue.length*1.2) : 85);
+      while (b.tick >= 1) { b.tick--; if (b.rocks.length < 470) washRock(b,-1,0); }
+      if (sluiceStationOpen && b.rattle <= 0) {
+        sfxPlay('ore-pickup',{gain:.12,rate:.62+Math.random()*.17,pan:-.5});
+        b.rattle = .29;
+      }
+    }
+    for (var i=b.rocks.length-1;i>=0;i--) {
+      if (!washRockStep(b,p,b.rocks[i],dt)) b.rocks.splice(i,1);
+    }
+    if (running) {
+      p.progress = .5 * (Math.min(1,b.feedTime/b.active) + b.done/b.queue.length);
+      if (b.done >= b.queue.length && b.feedTime >= b.active) {
+        p.status = 'ready'; p.progress = 1; paydirt.revision++;
+        if (!sluiceStationOpen) showMsg('Sluice ready  [P]');
+        saveNow('sluice-ready');
+      }
+    }
+    for (i=b.flashes.length-1;i>=0;i--) {
+      b.flashes[i].age+=dt;
+      if (b.flashes[i].age>1.15) b.flashes.splice(i,1);
+    }
+    if (!sluiceStationOpen) return;
+    // Discharge falls freely into the basin. Its launch velocity follows
+    // the last cell of the bed, so the wheel's impact point moves.
+    while (b.spill >= 1) {
+      b.spill--;
+      washDrop(b,972,319-Math.random()*b.h[87],b.v[87]*(.42+Math.random()*.55),50+Math.random()*20,2+Math.random()*2.8,.65,2);
+    }
+    b.splat += dt*(12+35*b.flow);
+    while (b.splat >= 1) {
+      b.splat--;
+      washFroth(b,126+Math.random()*43,164-b.h[5],140,2);
+      washFroth(b,1022+Math.random()*97,404,50,2);
+      var z = Math.floor(1+Math.random()*8);
+      washFroth(b,95+100*z,washFloor(95+100*z)-b.h[z*10-1],b.v[z*10],2);
+    }
+    if (b.jet) {
+      b.hose += dt*90;
+      while (b.hose >= 1) {
+        b.hose--;
+        var tx = b.jet.x, ci = washClamp(Math.floor((tx-95)*.1),0,87);
+        washFroth(b,tx,washFloor(tx)-b.h[ci],70,5);
+      }
+    }
+    for(i=b.drops.length-1;i>=0;i--) {
+      var d = b.drops[i];
+      d.v += dt*915; d.x+=dt*d.u; d.y+=dt*d.v; d.t-=dt;
+      if (d.t<=0 || d.y>412 || (d.x<975 && d.y>washFloor(d.x))) b.drops.splice(i,1);
+    }
+  }
+  function paydirtAdvance(dt) {
+    var p = paydirt && paydirt.pending;
+    if ((!p || p.status !== 'washing') && !sluiceStationOpen) return false;
+    if (!Number.isFinite(dt) || dt<=0 || !paydirt) return false;
+    var b = washBed || (washBed=washCreate());
+    b.lag += Math.min(dt,.1);
+    while (b.lag >= 1/120) {
+      washStep(b,p,1/120);
+      b.lag -= 1/120;
+    }
+    if (!sluiceStationOpen) { b.spill=0; b.drops.length=0; }
+    return p && p.status==='ready';
+  }
   // ===== Surface cut bank =====
   // Sparse roots and a soft soil shadow over a recessed earth face. The
   // face loses light and definition with depth until the existing cave wall
@@ -46334,252 +48748,457 @@
       ctx.fillStyle = BLD.outline;     ctx.fillRect(x, wy + 4 + faceH, 1, 1);     // wall bottom (silhouette)
     }
   }
-  /* Level-one wash plant, drawn from the gold-sluice demo's arrangement.
-     This is the batch's visual presentation, not a recovery simulation.
-     Counts, time and rewards belong to paydirt state. No frame scheduling,
-     randomness or inventory mutation happens here. The caller supplies active
-     elapsed time, so closing the view or suspending play cannot skip a batch.
-
-     paydirtDrawMachine(context, {x,y,w,h}, {
-       phase:'idle'|'washing'|'ready', progress:0..1, elapsed:seconds,
-       color:materialColor, quantity:batchSize, discoveries:actualFindCount,
-       reducedMotion:boolean
-     });
-     The same 960 by 340 apparatus is fitted to every viewport. */
-
-  function paydirtDrawMachine(c, box, state) {
-    if (!c || !box || !(box.w > 0) || !(box.h > 0)) return;
-    state = state || {};
-    var scale = Math.min(box.w / 960, box.h / 340);
-    var phase = state.phase || 'idle';
-    var running = phase === 'washing';
-    var ready = phase === 'ready';
-    var progress = Math.max(0, Math.min(1, Number(state.progress) || 0));
-    if (ready) progress = 1;
-    var time = state.reducedMotion ? 0 : Math.max(0, Number(state.elapsed) || 0);
-    var feed = running && progress > 0.08 && progress < 0.72;
-    var cleanout = (running && progress >= 0.86) || ready;
-    var fed = Math.max(0, Math.min(1, (progress - 0.08) / 0.64));
-    var washed = Math.max(0, Math.min(1, (progress - 0.86) / 0.14));
-    var material = state.color || BLD.woodLight;
-    var hasCharge = (Number(state.quantity) || 0) > 0 && phase !== 'idle';
-    var finds = Math.max(0, Math.min(10, Math.floor(Number(state.discoveries) || 0)));
-    var font = typeof UI_FONT === 'string' ? UI_FONT : '"Commit Mono", monospace';
-    var x0 = 100, x1 = 754, y0 = 151, y1 = 234;
-
-    function bed(x) { return y0 + (x - x0) * (y1 - y0) / (x1 - x0); }
-    function path(points) {
-      c.beginPath(); c.moveTo(points[0][0], points[0][1]);
-      for (var n = 1; n < points.length; n++) c.lineTo(points[n][0], points[n][1]);
-      c.closePath();
+  // The inspection window uses the same coordinates as washStep. Backplate
+  // and foreground are drawn separately to put the ore inside the glass.
+  var washPlate = null;
+  function paydirtDrawMachine(c,box,state) {
+    if (!c || box.w <= 0 || box.h <= 0) return;
+    var b = washBed || washCreate(), t = b.time, f = b.flow;
+    var w = 1200, h = 480, scale = Math.min(box.w/w,box.h/h);
+    var p = paydirt && paydirt.pending, q = state && state.quantity || 0;
+    var metal = '#182024', rim = '#0b141a', brass = '#d9984a', hi = '#ffe093', copper = '#a34e27';
+    var lift = 5.2+b.lift*15, slope = Math.atan(.164), jetX = b.nozzle;
+    var i,j,x,y,a,u,v,r,s;
+    var light = typeof computeSunY === 'function' ? computeSunY(timeOfDay) : .4;
+    var phase = light < -.13 ? 0 : light < .28 ? 1 : 2;
+    function mix(a,b,p) { return a+(b-a)*p; }
+    function hash(i) { var h = Math.sin(i*78.233+33.4)*45348.9; return h-Math.floor(h); }
+    function grad(y,y2,colors,horizontal) {
+      var g = horizontal ? c.createLinearGradient(y,0,y2,0) : c.createLinearGradient(0,y,0,y2);
+      for(var k=0;k<colors.length;k++) g.addColorStop(k/(colors.length-1),colors[k]);
+      return g;
     }
-    function polygon(points, fill, edge, width) {
-      path(points); c.fillStyle = fill; c.fill();
-      if (edge) { c.strokeStyle = edge; c.lineWidth = width || 1.5; c.stroke(); }
+    function glow(x,y,r,color) {
+      var g = c.createRadialGradient(x,y,0,x,y,r);
+      g.addColorStop(0,color); g.addColorStop(1,'rgba(255,193,86,0)');
+      c.fillStyle=g; c.fillRect(x-r,y-r,2*r,2*r);
     }
-    function rect(x, y, w, h, fill, edge) {
-      c.fillStyle = fill; c.fillRect(x, y, w, h);
-      if (edge) { c.strokeStyle = edge; c.lineWidth = 1.5; c.strokeRect(x, y, w, h); }
+    function rect(x,y,w,h,fill,edge,th) {
+      if (fill){ c.fillStyle=fill; c.fillRect(x,y,w,h); }
+      if(edge){ c.strokeStyle=edge; c.lineWidth=th||2; c.strokeRect(x,y,w,h); }
     }
-    function line(points, color, width) {
-      c.beginPath(); c.moveTo(points[0][0], points[0][1]);
-      for (var n = 1; n < points.length; n++) c.lineTo(points[n][0], points[n][1]);
-      c.strokeStyle = color; c.lineWidth = width || 1.5; c.stroke();
+    function circle(x,y,r,fill,edge,th) {
+      c.beginPath(); c.arc(x,y,r,0,2*Math.PI);
+      if(fill){ c.fillStyle=fill; c.fill(); }
+      if(edge){ c.strokeStyle=edge; c.lineWidth=th||2; c.stroke(); }
     }
-    function bolt(x, y) {
-      rect(x - 2, y - 2, 4, 4, BLD.metalDark);
-      rect(x - 2, y - 2, 3, 2, BLD.metalPale);
+    function trace(l) {
+      c.beginPath(); c.moveTo(l[0],l[1]);
+      for(var k=2;k<l.length;k+=2)c.lineTo(l[k],l[k+1]);
     }
-    function label(text, x, y, color) {
-      if (scale < 0.56) return;
-      c.fillStyle = color || UIT_DIM;
-      c.font = Math.max(12, 11 / scale) + 'px ' + font;
-      c.textAlign = 'center'; c.fillText(text, x, y);
+    function stroke(l,col,th) { trace(l); c.strokeStyle=col; c.lineWidth=th||1; c.stroke(); }
+    function poly(l,fill,edge,th) {
+      trace(l); c.closePath(); c.fillStyle=fill; c.fill();
+      if(edge){ c.strokeStyle=edge; c.lineWidth=th||2; c.stroke(); }
     }
-    function grain(x, y, size, color) {
-      polygon([[x-size,y],[x-size*.25,y-size],[x+size,y-size*.3],
-        [x+size*.7,y+size*.75],[x-size*.45,y+size]],color);
+    function bolt(x,y,r) {
+      r=r||3.1; circle(x,y,r,'#7c8177',rim,1.3);
+      stroke([x-r*.4,y-r*.48,x+r*.3,y-r*.48],'#ded5b8',1.1);
     }
-    function pipe(points, width) {
-      line(points, BLD.outline, width + 5);
-      line(points, BLD.metalBase, width);
-      line(points, BLD.metalLight, Math.max(2, width * 0.23));
+    function pipe(l,d) {
+      stroke(l,rim,d+5);stroke(l,'#512713',d+1);stroke(l,'#a5572e',d-4);
+      c.save(); c.translate(-1.5,-1.5);stroke(l,'#de9651',d*.46);
+      c.translate(-1.6,-1.6);stroke(l,'#ffda86',d*.09); c.restore();
     }
-
-    c.save();
-    c.beginPath(); c.rect(box.x, box.y, box.w, box.h); c.clip();
-    c.translate(box.x + (box.w - 960 * scale) * 0.5, box.y + (box.h - 340 * scale) * 0.5);
-    c.scale(scale, scale);
-    c.lineJoin = 'round'; c.lineCap = 'round';
-
-    // The return pipe connects the settling tank to the pump and head valve.
-    // It stays behind the table and trough, which makes the loop easy to trace.
-    pipe([[862,292],[862,312],[267,312],[267,278],[64,278],[64,91],[111,91],[111,127]], 9);
-    if (running) {
-      c.strokeStyle = BLD.waterLight; c.lineWidth = 2.5;
-      c.setLineDash([9, 15]); c.lineDashOffset = time * 29;
-      c.beginPath(); c.moveTo(848,312); c.lineTo(267,312); c.lineTo(267,278);
-      c.lineTo(64,278); c.lineTo(64,91); c.lineTo(111,91); c.lineTo(111,127); c.stroke();
-      c.setLineDash([]);
-    }
-
-    // Salvaged wood trestles on stone feet, with bolted steel braces.
-    var legs = [170, 470, 712];
-    for (var l = 0; l < legs.length; l++) {
-      var lx = legs[l], ly = bed(lx) + 13;
-      polygon([[lx-5,ly],[lx+8,ly+2],[lx+25,301],[lx+11,301]], BLD.woodDark, BLD.outline);
-      line([[lx-2,ly+4],[lx+16,298]], BLD.woodMid, 3);
-      polygon([[lx-10,ly+6],[lx+1,ly+6],[lx-16,301],[lx-28,301]], BLD.woodBase, BLD.outline);
-      line([[lx-8,ly+8],[lx-24,297]], BLD.woodLight, 2);
-      line([[lx-17,277],[lx+13,289]], BLD.metalDark, 5);
-      rect(lx-34,301,65,8,BLD.stoneDark,BLD.outline);
-      rect(lx-32,302,60,2,BLD.stoneLight);
-      bolt(lx-4,ly+7); bolt(lx+13,289);
-    }
-
-    // Quiet recessed shadows under the wash bed and the two receivers.
-    c.globalAlpha = 0.35;
-    polygon([[104,165],[755,248],[785,266],[132,185]], UIT_INSET_DK);
-    c.globalAlpha = 1;
-
-    // The wet bed is open in section, with a thick iron front lip.
-    polygon([[x0-4,y0-17],[x1+5,y1-17],[x1+5,y1+12],[x0-4,y0+12]], BLD.metalDark, BLD.outline, 2);
-    polygon([[x0,y0-12],[x1,y1-12],[x1,y1],[x0,y0]], BLD.waterBase);
-    if (running || ready) {
-      c.save();
-      path([[x0,y0-19],[x1,y1-19],[x1,y1],[x0,y0]]); c.clip();
-      for (var w = 0; w < 32; w++) {
-        var wx = x0 + ((w * 31 + time * 83) % (x1 - x0));
-        var wy = bed(wx) - 10 + Math.sin(w * 4.3 + time * 3) * 2;
-        c.globalAlpha = 0.3 + (w % 3) * 0.15;
-        line([[wx,wy],[wx+12+(w%4)*2,wy+1.4]],BLD.waterLight,1.5);
-      }
+    function band(x,y,ang) {
+      c.save(); c.translate(x,y); c.rotate(ang);
+      rect(-13,-5,26,10,grad(-13,13,['#292c30','#b5b2a2','#40474b'],true),rim);
       c.restore();
     }
-    line([[x0,y0-13],[x1,y1-13]], BLD.waterLight, 1.7);
+    function word(x,y,size,text,col) {
+      c.fillStyle=col; c.font='bold '+size+'px '+(typeof UI_FONT === 'string' ? UI_FONT : 'monospace');
+      c.textAlign='center'; c.fillText(text,x,y);
+    }
+    function trestle(x,y) {
+      c.save();c.translate(x,y);
+      var base=431-y;
+      for(var d=-1;d<=1;d+=2) {
+        var dx=35*d;
+        poly([-12,0,10,0,dx+12,base,dx-10,base],d===-1?'#73402a':'#452c21',rim);
+        stroke([-7,0,dx-5,base],'#ac6b3d',2);
+        stroke([3,8,dx+5,base-14],'#321d19',1.5);
+        rect(dx-12,base-13,26,14,'#40474a',rim);
+        bolt(dx,base-7);
+      }
+      rect(-31,base*.62-6,62,12,'#402f28',rim);
+      bolt(-20,base*.62);bolt(20,base*.62);
+      rect(-68,base,136,14,'#51473e',rim);
+      rect(-65,base+1,130,2,'#978778');
+      c.restore();
+    }
+    function plate(){
+      rect(0,0,w,h,grad(0,h,['#402f26','#1d2124','#111a21']));
+      for(var x=0;x<w;x+=50){
+        rect(x,0,2,h,'#120d0d');rect(x+2,0,1,h,'#57453a');
+        for(var j=0;j<10;j++)rect(x+hash(x+j)*48,hash(j*x+4)*337,1,48,'rgba(0,0,0,.2)');
+      }
+      c.save(); rect(273,10,909,296,'#151b22',rim,8);
+      c.beginPath(); c.rect(282,20,891,274); c.clip();
+      var sky = [['#071128','#244366','#9c7667'],['#532e43','#c5604d','#ffba63'],['#345b78','#80abb4','#ffd9a0']][phase];
+      rect(282,20,891,274,grad(10,244,sky));
+      var west = typeof timeOfDay === 'undefined' || timeOfDay >= .5;
+      var sunX = west ? 382 : 1045, sunY = phase===0 ? 78 : phase===1 ? 106 : 75;
+      if(!phase)for(i=0;i<125;i++)circle(285+hash(i+95)*880,20+hash(i+3)*150,.95*hash(i+5)+.22,'#d7ebfb');
+      glow(sunX,sunY,120,phase ? '#ffb966bb' : '#97cbff99');
+      circle(sunX,sunY,phase===0 ? 13 : 19,phase ? '#ffebbc' : '#bbdaea');
+      if(!phase)circle(sunX+6,sunY-5,11,'#213d57');
+      for(j=0;j<3;j++){
+        var col = [['#2d384e','#1b2840','#0f1b2e'],['#8a4944','#51333b','#202032'],['#5d747e','#344d5a','#1a2f3b']][phase][j];
+        for(i=0;i<11;i++){
+          x=238+109*i+hash(i+j)*32;
+          y=68+j*48+hash(i*3+j)*74;
+          poly([x-151,y+140,x-28,y+21,x,y,x+37,y+31,x+70,y+64,x+137,y+160,x+160,300,x-190,300],col);
+          if(j===0){
+            poly([x-38,y+32,x-28,y+21,x,y,x+37,y+31,x+13,y+20,x+6,y+24,x-4,y+17],['#455476','#de8063','#acbfc0'][phase]);
+            poly([x,y,x-9,y+17,x-31,y+39,x-11,y+40,x-80,y+104,x-151,y+140,x-28,y+21],'#111b2926');
+          }
+        }
+      }
+      for(i=0;i<94;i++){
+        x=276+i*10; y=150+hash(i+4)*81;
+        for(j=0;j<4;j++)poly([x,y+j*12,x-7-j*4,y+28+j*14,x+7+j*4,y+28+j*14],'#13222a');
+        rect(x-1.5,y+31,3,100,'#13222a');
+      }
+      for(i=0;i<12;i++) {
+        x=310+hash(i*17+3)*884;
+        poly([x,18,x+7+hash(i)*35,18,x-154,300,x-187,300],'#c7f2ff09');
+      }
+      rect(280,16,900,280,'#121d2629'); c.restore();
+      for(i=0;i<6;i++){
+        x=277+179.8*i; rect(x-5,13,10,284,'#342922',rim);
+        rect(x-4,16,2,266,'#86543a');bolt(x,27);bolt(x,146);
+      }
+      rect(276,137,905,7,'#432c23',rim);rect(276,138,905,1,'#996043');
+      rect(0,0,w,15,'#342820',rim,3);rect(0,12,w,2,'#7c4e31');
+      for(x=23;x<1198;x+=56)bolt(x,7);
+      for(i=0;i<2;i++){
+        x=i?1132:297;
+        stroke([x,4,x,64],rim,4);
+        rect(x-10,53,20,33,'#ffcf76',rim,3);
+        rect(x-5,55,9,26,'#fff2c1');
+        for(j=0;j<3;j++)rect(x-13,56+j*12,26,2,'#382318');
+        poly([x-22,54,x-9,40,x+9,40,x+22,54],'#693b26',rim);
+        rect(x-16,84,32,7,'#67311d',rim);
+        glow(x,68,83,'rgba(255,182,80,.47)');
+      }
+      rect(0,432,w,48,'#161718',rim,3);
+      // Side channels and tin patches keep the plate dry.
+      for(i=0;i<4;i++) {
+        x=89+hash(i)*205; y=295+hash(17*i+77)*100;
+        rect(x,y,18,28,'#202427',rim,1.5);
+        bolt(x+9,y+8,2.2);bolt(x+9,y+21,2.2);
+      }
+      for (i=0;i<3;i++){
+        x=232+i*5;
+        stroke([x,448,x,420,290+i*3,388,290+i*3,342],rim,5);
+        stroke([x,448,x,420,290+i*3,388,290+i*3,342],i===0?'#96562e':'#474d4c',2);
+      }
+      rect(269,316,57,37,'#393932',rim,3);
+      rect(275,321,45,25,'#182128',rim,1);
+      for (i=0;i<7;i++)rect(278+i*6,324,3,19,'#473222');
+      bolt(274,349,2);bolt(320,349,2);
 
-    // Most screened grains travel over the riffles. Heavy concentrate gathers
-    // in their sheltered pockets. These bounded marks illustrate the process;
-    // the model's actual findings alone decide whether a gold glint is drawn.
-    if (hasCharge && !ready) {
-      var visible = Math.floor(Math.min(1, fed * 4) * 54 * (1 - washed));
-      for (var g = 0; g < visible; g++) {
-        var journey = ((g * 0.61803398875 + time * 0.19) % 1);
-        var gx = 224 + journey * (x1 - 224), gy = bed(gx) - 4 - ((g*7)%9);
-        grain(gx,gy,1.3+(g%3)*0.4,g%5===0?BLD.stonePale:material);
+      rect(0,436,w,3,'#47413a');
+      for(i=0;i<32;i++){x=hash(i)*1197;rect(x,440,4,34,'#272522');}
+      trestle(185,201);trestle(826,304);
+      pipe([45,106,45,451,1139,451,1139,422],19);
+      for(x=103;x<1100;x+=123)band(x,451,Math.PI/2);
+      for(y=142;y<411;y+=83)band(45,y,0);
+      pipe([45,107,54,97,86,97,99,108,99,133],19);
+      band(99,127,0);
+      circle(45,286,34,'#4b2d21',rim,4);circle(45,286,30,brass,rim,1);
+      circle(45,286,26,grad(260,311,['#ebdcbc','#988560']),rim);
+      for(i=0;i<13;i++){
+        a=2.43+i*.38;
+        stroke([45+Math.cos(a)*17,286+Math.sin(a)*17,45+Math.cos(a)*22,286+Math.sin(a)*22],i>9?'#a32a1d':rim,2);
+      }
+      rect(919,354,257,76,grad(350,430,['#13272e','#09191e']),rim,4);
+      rect(928,363,237,63,grad(362,419,['#24454a','#1a3036']));
+      rect(90,421,170,11,'#2b2421',rim);
+      // Rail, pump body and granite counterweight.
+      rect(273,37,760,11,'#292e34',rim);
+      rect(273,37,760,2,'#9da49b');
+      for(i=0;i<29;i++)rect(281+i*26,46,10,3,'#6e6a54');
+      for(i=0;i<2;i++){
+        x=i?1012:325;
+        rect(x-13,18,26,34,'#49382d',rim);
+        bolt(x,25);bolt(x,44);
+      }
+      // Concentrate chute under the whole deck.
+      poly([176,198,899,317,701,393,408,393],'#181e23af','#10171a',4);
+      stroke([178,202,407,392,701,392,891,319],'#82603b',6);
+      stroke([182,202,408,390,699,390,888,317],'#d8954c',2);
+      stroke([309,271,445,383,556,383],'#91bad113',8);
+      for(i=0;i<8;i++){
+        x=195+100*i;y=washFloor(x);
+        stroke([x,y+10,x,y+36],'#0a151a',17);stroke([x,y+10,x,y+34],'#975f35',11);
+        stroke([x-2,y+12,x-2,y+35],'#dda858',2);
+        rect(x-9,y+29,18,7,'#755237',rim);
+      }
+      rect(359,380,364,51,'#30231d',rim,3);
+      rect(369,387,342,36,'#131b1e',rim);
+      rect(369,419,342,6,'#493525');
+      rect(365,389,4,35,'#845938');rect(711,389,4,35,'#845938');
+      for(i=0;i<2;i++){
+        x=i?705:376;
+        bolt(x,381,2.6);bolt(x,426,2.6);
+      }
+      // Brass nameplate, copper drawer handle and dark felt.
+      rect(475,376,127,7,'#674429',rim);
+      rect(487,371,105,8,'#8d5932',rim);rect(489,372,101,2,'#f1b465');
+      rect(501,378,77,6,'#463122',rim);
+      rect(356,377,370,8,'#a76230',rim);
+      rect(357,378,366,2,'#d99c58');
+      for(i=0;i<3;i++) {
+        x=390+146*i;
+        rect(x,426,15,8,'#282b28',rim);
+      }
+      // Back glass of the channel.
+      poly([94,113,975,257,975,323,94,179],'#0c242db5',rim,4);
+      stroke([95,116,975,260],'#58818a',1.6);
+    }
+    function wheel(cx,cy) {
+      c.save();c.translate(cx,cy);c.rotate(-b.wheel);
+      circle(0,0,62,'#1533417a',rim,12);circle(0,0,62,null,'#894120',7);
+      for(var i=0;i<14;i++){
+        c.rotate(Math.PI/7);
+        rect(-5,-65,10,60,'#713e22',rim);rect(-4,-60,2,43,'#bc7745');
+        poly([-7,-79,7,-64,8,-53,-5,-61,-17,-77],'#975533',rim);
+        stroke([-13,-75,-7,-75,5,-63],'#d3934d',2);
+        bolt(0,-62);
+      }
+      circle(0,0,47,null,rim,7);circle(0,0,47,null,'#4a4d4a',4);
+      circle(0,0,21,'#492c20',rim,4);circle(0,0,15,brass,rim);circle(0,0,8,'#78391b',rim);
+      c.restore();
+      poly([cx-12,cy,cx-30,425,cx+31,425,cx+12,cy],'#3a4140',rim,3);
+      circle(cx,cy,15,'#5b5c56',rim,3);bolt(cx,cy,7);
+      bolt(cx-16,411,4);bolt(cx+16,411,4);
+    }
+    function jewel(x,y,item,r,angle,tint,unwashed) {
+      c.save(); c.translate(x,y); c.rotate(angle);
+      var colors=unwashed ? ['#524235','#87512b','#e5a558'] :
+        item<0 ? [['#5d3c23','#916744','#c49060'],['#302a27','#675346','#99846b'],['#262c30','#535a5c','#889293'],['#57311e','#9a4f2a','#c38142'],['#3b332a','#635847','#a29b8a']][tint] :
+        item===4 ? ['#c75390','#ff91f9','#ffe6ff'] : item===3 ? ['#438d79','#4de8c3','#e0ffff'] :
+        item===2 ? ['#6ab3bb','#a2ecff','#f5fff9'] : item===1 ? ['#a8421a','#f78943','#ffcea1'] : ['#c27918','#ffca34','#fffb9b'];
+      var size=r;
+      c.scale(size,size);
+      poly([-1,-.23,-.24,-.97,.63,-.8,1,.18,.32,.8,-.8,.63],colors[0],item>=0?'#301e11':'#241b16',1.2/size);
+      poly([-.96,-.21,-.19,-.9,.59,-.76,.94,.15,-.09,.49,-.6,.24],colors[1]);
+      poly([-.9,-.24,-.13,-.86,.6,-.73,.1,-.45],colors[2]);
+      if(item>=0&&!unwashed)poly([.63,-.68,.93,.14,.39,.22],colors[2]);
+      if(unwashed)circle(.32,.14,.28,'#ffcf55');
+      c.restore();
+    }
+    function glint(x,y,r) {
+      poly([x-r,y,x-r*.15,y-r*.13,x,y-r*1.25,x+r*.13,y-r*.14,x+r,y,x+r*.13,y+r*.13,x,y+r,x-r*.15,y+r*.13],'#fffbe0');
+    }
+    c.save();
+    c.beginPath(); c.rect(box.x,box.y,box.w,box.h); c.clip();
+    rect(box.x,box.y,box.w,box.h,'#0e161b');
+    c.translate(box.x+(box.w-w*scale)/2,box.y+(box.h-h*scale)/2);
+    c.scale(scale,scale);
+    c.lineJoin='round';c.lineCap='round';
+    var key = phase*2 + (typeof timeOfDay!=='undefined' && timeOfDay>=.5?1:0);
+    if (!washPlate || washPlate.id !== key) {
+      var bg=document.createElement('canvas'); bg.width=1800;bg.height=720;
+      var target=c; c=bg.getContext('2d'); c.scale(1.5,1.5); c.lineJoin='round'; c.lineCap='round';
+      plate(); c=target; washPlate={canvas:bg,id:key};
+    }
+    c.drawImage(washPlate.canvas,0,0,w,h);
+    // Soft lamp cones and floating motes.
+    for(i=0;i<2;i++){
+      x=i?1132:297;
+      poly([x-11,85,x+11,85,x+76,268,x-76,268],grad(85,268,['#ffcc7320','#ffcc7300']));
+      glow(x,72,69+Math.sin(t*3+i)*4,'#ffd28637');
+      for(j=0;j<23;j++){
+        a=(hash(i*64+j+3)+t*.073)%1;
+        circle(x+44*Math.sin(33*j+t*.52+i)*(.2+a),92+155*a,.4+hash(j*31+7),a>.8?'#ffe59316':'#ffe8a875');
       }
     }
-    for (var r = 0; r < 7; r++) {
-      var rx = 302 + r * 59, ry = bed(rx), rise = cleanout ? 11 * washed : 0;
-      if (hasCharge && !ready) {
-        var captured = Math.floor(6 * fed * (1-washed));
-        for (var k = 0; k < captured; k++) grain(rx+10+(k*13)%31,bed(rx+10+(k*13)%31)-2-(k%2)*2,1.8,
-          k === 0 && r < finds ? BLD.goldBright : BLD.stoneDark);
-      }
-      polygon([[rx,ry-9-rise],[rx+5,ry-9-rise],[rx+8,ry-rise],[rx,ry-rise]], BLD.metalBase, BLD.outline);
-      line([[rx,ry-9-rise],[rx+5,ry-9-rise]],BLD.metalPale,1.5);
+    // Pressure-operated impeller.
+    for(i=0;i<7;i++) {
+      y=324+12*(.5+.5*Math.sin(i*.5+t*(4+8*f)));
+      rect(278+i*6,y,3,5, i>4 ? '#bc763d' : '#74c3c8');
     }
-
-    // Bolted front rail, dull iron with a narrow lit edge.
-    polygon([[x0-4,y0],[x1+5,y1],[x1+5,y1+12],[x0-4,y0+12]], BLD.metalBase, BLD.outline, 2);
-    line([[x0-2,y0+1],[x1+3,y1+1]], BLD.metalPale,2);
-    line([[x0-2,y0+11],[x1+3,y1+11]], BLD.metalDark,2);
-    for (var b = 124; b < x1; b += 65) bolt(b,bed(b)+6);
-    polygon([[92,124],[103,124],[103,165],[92,165]],BLD.metalBase,BLD.outline);
-    line([[93,125],[102,125]],BLD.metalPale,2);
-
-    // A counted hopper. Stone has already been broken by the drill; the mesh
-    // above the bed screens it before it reaches the riffles.
-    var hopper = [[183,54],[270,54],[270,73],[240,119],[240,129],[214,129],[214,119],[183,73]];
-    polygon(hopper,BLD.metalDark,BLD.outline,2);
-    c.save(); path(hopper); c.clip();
-    if (hasCharge && fed < 1) {
-      var top = 64 + fed * 53;
-      polygon([[184,top+7],[208,top],[232,top+5],[270,top+2],[270,125],[184,125]],material);
-      for (var h = 0; h < 36; h++) {
-        var hx = 188+(h*23)%77, hy = top+10+(h*13)%48;
-        grain(hx,hy,1.2,h%4===0?BLD.stonePale:BLD.woodDark);
+    c.save(); c.translate(45,180); c.rotate(f*5.8);
+    circle(0,0,7,'#5a2922',rim,3);
+    circle(0,0,21,null,rim,8); circle(0,0,21,null,'#9d3b22',5);
+    for(i=0;i<4;i++) {
+      c.rotate(Math.PI*.5);
+      stroke([0,6,0,21],rim,6);
+      stroke([0,6,0,21],'#bf5c30',3.5);
+      rect(-1,17,3,3,'#e2b670');
+    }
+    bolt(0,0,5); c.restore();
+    wheel(1080,322);
+    // Wake and overflow behind falling grains.
+    var brink=319-b.h[87];
+    var end=washClamp(979+b.v[87]*.31,1003,1159);
+    c.beginPath(); c.moveTo(968,brink);
+    c.quadraticCurveTo((975+end)/2,brink+3,end,412);
+    c.lineTo(982+(end-980)*.32,412);
+    c.quadraticCurveTo(983+(end-980)*.15,324,969,322);
+    c.closePath();c.fillStyle=grad(288,410,['#4ca7c6','#236e9399','#80ebf4ba']);c.fill();
+    for(i=0;i<27;i++){
+      a=(t*(1.25+hash(i))+hash(8*i))%1;
+      var branch=.4+.56*hash(i*12+14);
+      x=975+(end-975)*a*branch;y=mix(321,brink,branch)+a*a*(85+branch*b.h[87]);
+      stroke([x,y,x+(end-975)*.041*branch,y+a*(7+hash(i)*11)],i%3?'#c7fffd88':'#1a6687',1+hash(i)*2);
+    }
+    // Adjustable pump and the traveling hand jet.
+    a=mix(2.43,6.99,f)+.025*Math.sin(18*t);
+    stroke([45,286,45+19*Math.cos(a),286+19*Math.sin(a)],'#ac2922',3);
+    bolt(45,286);
+    c.save(); c.translate(jetX,43);
+    rect(-28,-13,56,25,'#7e391e',rim,2.8);rect(-27,-12,54,4,'#ed9b4e');
+    for(i=-1;i<2;i+=2)bolt(i*18,0,4);
+    var tx=b.jet?b.jet.x:jetX;
+    var ty=washFloor(tx)-b.h[washClamp(Math.floor((tx-95)/10),0,87)];
+    a=-Math.atan2(tx-jetX,ty-43);
+    c.rotate(a);
+    if(b.jet){
+      r=Math.hypot(tx-jetX,ty-43);
+      poly([-4,38,-10,r,9,r,4,38],grad(48,r,['#e0fdff','#3da7d8','#bfeaffbb']));
+      stroke([1,38,Math.sin(t*84)*4,r],'#fff',2.1);
+      for(i=0;i<11;i++){
+        u=(i*.21+3.8*t)%1;
+        x=(hash(i)*2-1)*(6+9*u);
+        stroke([x,mix(37,r-16,u),x,mix(46,r,u)],'#c8edffaf',1.8);
       }
     }
+    poly([-12,1,-7,39,7,39,12,1],grad(-10,10,['#672d19','#ffae59','#88401b'],true),rim);
+    band(0,14,0);rect(-8,33,16,8,'#26363e',rim); c.restore();
+    var stream = [];
+    for(i=0;i<88;i++){
+      x=95+10*i;
+      y=washFloor(x)-b.h[i]+Math.sin(1.6*i-t*13)*1.8+Math.sin(.44*i-t*6)*1.25;
+      stream.push(x,y);
+    }
+    stream.push(975,brink);
+    poly(stream.concat([975,322,95,178]),grad(114,340,['#3c9cb6','#20628b','#185879','#427f9e']));
+    for(i=0;i<88;i++) {
+      var z = (i*27.9+t*(95+f*350)*(.7+hash(i)*.35))%850;
+      x=95+z; y=washFloor(x)-b.h[Math.floor(z*.1)]*(.08+hash(5*i)*.8);
+      stroke([x,y,x+8+hash(i*9)*15,y+3],i%3?'#b9f1fc42':'#133e5d69',.8+hash(i)*2);
+    }
+    stroke(stream,'#bffbf9',2.8);
+    // Intake sheet from the copper outlet, with a rolling white lip.
+    var inlet=washFloor(152)-b.h[5];
+    c.save();
+    c.beginPath(); c.moveTo(91,131);
+    c.quadraticCurveTo(99,155,159,inlet+9);
+    c.lineTo(162,inlet-2);
+    c.quadraticCurveTo(118,inlet-6,108,131);
+    c.closePath();c.fillStyle=grad(130,168,['#91d8ebbb','#3b9ac393']);c.fill();
     c.restore();
-    line([[183,54],[270,54]],BLD.metalPale,3);
-    line([[184,74],[214,120],[214,129]],BLD.metalLight,3);
-    line([[269,74],[240,120],[240,129]],BLD.metalBase,4);
-    rect(206,129,42,5,BLD.metalBase,BLD.outline);
-    line([[209,135],[feed?217:244,feed?139:135]],BLD.goldDark,3);
-    line([[196,143],[258,151]],BLD.metalLight,2);
-    for (var mesh=200;mesh<256;mesh+=7) line([[mesh,140],[mesh+5,151]],BLD.metalBase,1);
-    if (feed) for (var f=0;f<9;f++) {
-      var fy = 137 + ((f * 13 + time * 67) % 22);
-      grain(218 + (f * 7) % 18,fy,1.6,material);
+    stroke([93,132,97,142,116,inlet+7], '#daf9ffab',1.5);
+    for(i=0;i<12;i++) {
+      x=96+hash(i)*16;
+      u=(t*2.7+i/11)%1;
+      stroke([x+35*u,mix(132,inlet+2,u),x+43*u+3,mix(135,inlet+4,u)],'#e0ffffba',2);
     }
-
-    // Valve, pump and the small water inlet. No water inventory is invented:
-    // this plant recirculates its own working supply and never takes bathwater.
-    rect(101,121,20,8,BLD.metalBase,BLD.outline); line([[103,122],[119,122]],BLD.metalPale,2);
-    line([[88,90],[88,77]],BLD.goldDark,4);
-    line(running?[[78,77],[98,77]]:[[81,70],[95,84]],BLD.goldBright,4);
-    if (running) {
-      polygon([[104,129],[118,129],[122,151],[102,150]],BLD.waterBase);
-      line([[108,130],[108,147]],BLD.waterLight,3);
-      for(var splash=0;splash<5;splash++) {
-        var sx=104+splash*5, sy=bed(sx)-8-Math.abs(Math.sin(time*4+splash))*4;
-        rect(sx,sy,2,1.5,BLD.waterFoam);
+    // Gravel and liberated inclusions share the same bed contacts.
+    for (var pass=0;pass<2;pass++)for(i=0;i<b.rocks.length;i++){
+      var g=b.rocks[i]; if ((g.item===-1)!==(pass===0))continue;
+      if(g.item>=0 && g.crust<=0)glow(g.x,g.y,24,'#ffc93d99');
+      jewel(g.x,g.y,g.item,g.r+(g.crust>0?3:0),g.rot,g.tint,g.crust>0);
+      if(g.item>=0 && g.crust<=0) glint(g.x-g.r*.4,g.y-g.r*.36,3+3*Math.sin(t*9+g.x*.02));
+    }
+    poly(stream.concat([975,322,95,178]),'#228ba82b');
+    for(i=0;i<88;i++) {
+      var swirl=(t*(1.3+hash(i)*2.7)+i*.593)%1;
+      var at=(i%8+1)*100+95;
+      var delta=(swirl-.18)*32;
+      x=at+delta;
+      y=washFloor(x)-lift-4-Math.sin(swirl*Math.PI)*6;
+      circle(x,y,.42+1.65*hash(i*7+91),'#b9eaf2a0');
+    }
+    // Steel riffles, slot mouths and indicator lamps.
+    for(i=0;i<8;i++) {
+      x=195+100*i; y=washFloor(x);
+      poly([x-21,y-3,x-4,y-2,x+2,y+7,x-17,y+7],'#071819');
+      poly([x-4,y+3,x-5,y-lift,x+2,y-lift+1,x+6,y+5],brass,rim);
+      stroke([x-5,y-lift,x+1,y-lift+1],hi,2.3);
+    }
+    stroke([95,177,975,321],rim,13);
+    stroke([95,177,975,321],'#5f777b',7);
+    stroke([95,174,975,318],'#c3d0c1',2);
+    c.save(); c.translate(95,186); c.rotate(slope);
+    rect(0,-4,892,20,'#41494a',rim);
+    rect(0,-2,892,2,'#798482');rect(4,11,885,2,'#242a2b');
+    for(i=0;i<23;i++)bolt(i*40+6,5);
+    c.restore();
+    for(i=0;i<b.drops.length;i++) {
+      var d=b.drops[i]; c.globalAlpha=washClamp(1.7*d.t/d.max,0,1);
+      if (d.k===1)circle(d.x,d.y,d.r,'#d9feff');
+      else stroke([d.x,d.y,d.x+d.u*.021,d.y+d.v*.021],i%4?'#75deed':'#f0ffff',d.r*.76);
+    }
+    c.globalAlpha=1;
+    // Tail basin, framed with steel.
+    rect(925,404,241,23,'#386f7f');
+    for(i=0;i<35;i++){
+      x=930+hash(i)*214;y=405+Math.sin(x*31+9*t)*4;
+      stroke([x,y,x+15,y+2],i%3?'#9ddfe3':'#75bedc',2);
+    }
+    stroke([920,361,920,430,1176,430,1176,352],rim,15);
+    stroke([920,361,920,430,1176,430,1176,352],'#617073',9);
+    for(i=0;i<6;i++)bolt(920+51*i,430);
+    // Feed hopper. The charge recedes as the gate opens.
+    poly([108,22,249,22,246,49,208,94,150,94,111,49],grad(20,100,['#a65f30','#682d19']),rim,3);
+    poly([118,30,238,30,235,45,202,83,156,83,122,45],'#211b17',rim);
+    var frac=p ? p.status==='ready'?0:1-Math.min(1,b.feedTime/b.active) : q ? 1 : 0;
+    var fill=b.practice>0 ? .6 : frac;
+    if(fill > 0) {
+      y=83-fill*48;x=201+fill*37;
+      poly([357-x,y,x,y,200,82,157,82], '#95542e');
+      for(i=0;i<48*fill;i++){
+        u=hash(i+3);y=81-u*fill*44;
+        x=178+(hash(i*2.3)*2-1)*(18+u*fill*32);
+        jewel(x+b.fade*Math.sin(t*14+i)*3,y,-1,4+3*hash(i),i,i%5,false);
       }
     }
-    rect(245,260,45,36,BLD.metalDark,BLD.outline);
-    c.beginPath(); c.arc(267,278,13,0,Math.PI*2); c.fillStyle=BLD.metalBase;c.fill();
-    c.strokeStyle=BLD.outline;c.lineWidth=2;c.stroke();
-    c.save();c.translate(267,278);c.rotate(running?time*3:0);
-    line([[-8,0],[8,0]],BLD.metalLight,3);line([[0,-8],[0,8]],BLD.metalLight,3);c.restore();
-    bolt(267,278);
-
-    // Cleanout diverts the final concentrate into its own pan. The tailings
-    // settle in the larger tank and the working water returns through the pipe.
-    polygon([[526,269],[687,269],[674,304],[539,304]],BLD.metalDark,BLD.outline,2);
-    polygon([[534,273],[679,273],[669,298],[544,298]],BLD.waterBase);
-    line([[526,269],[687,269]],BLD.metalPale,3);
-    if (cleanout) {
-      polygon([[632,264],[767,241],[769,247],[635,270]],BLD.metalBase,BLD.outline);
-      line([[633,264],[766,241]],BLD.metalLight,2);
-      if(running) line([[635,263],[760,242]],BLD.waterLight,3);
-      line([[766,230],[770,246]],BLD.metalPale,4);
-    }
-    if(hasCharge && washed>0) {
-      for(var p=0;p<28*washed;p++)grain(547+(p*19)%117,291+(p*7)%6,1.8,p%4===0?material:BLD.stonePale);
-      for(var n=0;n<finds*washed;n++){
-        var nx=560+(n*37)%91,ny=286+(n*13)%9;
-        grain(nx,ny,3.1,BLD.goldBright);rect(nx-1,ny-2,2,1,BLD.goldPale);
+    rect(102,16,152,12,'#815238',rim);rect(103,17,149,2,'#db9e67');
+    rect(144-b.fade*15,89,70-32*b.fade,8,'#657272',rim);
+    bolt(112,22);bolt(243,22);
+    // Collected minerals accumulate in the actual assay drawer.
+    var pan=p && p.pan;
+    if (pan)for(j=0;j<pan.length;j++){
+      var n=0;
+      for(i=0;i<j;i++)n+=pan[i];
+      var landed=pan[j];
+      for(i=0;i<b.flashes.length;i++)if(b.flashes[i].item===j && b.flashes[i].age<.5)landed--;
+      for(i=0;i<Math.min(landed,55);i++){
+        x=384+((i+n)*119.15)%312;y=411-Math.min(1,Math.floor((n+i)/19))*11-hash(i+66)*4;
+        jewel(x,y,j,j>2?10:7.6,hash(i+42)*1.5,0,false);
+        if((i+n)%7===0)glint(x-4,y-3,5+Math.sin(t*4+i)*3);
       }
     }
-    polygon([[781,269],[923,269],[923,307],[781,307]],BLD.metalDark,BLD.outline,2);
-    rect(785,279,134,23,BLD.waterBase);
-    if(hasCharge)polygon([[785,300-fed*9],[813,300-fed*15],[848,300-fed*10],
-      [884,300-fed*17],[919,300-fed*9],[919,303],[785,303]],material);
-    line([[781,269],[923,269]],BLD.metalPale,3);
-    line([[786,279],[918,279]],BLD.waterLight,1.5);
-    rect(785,302,134,4,BLD.metalBase);bolt(787,273);bolt(917,273);
-    if(running && !cleanout) {
-      polygon([[752,222],[761,223],[804,277],[795,277]],BLD.waterBase);
-      line([[756,225],[799,274]],BLD.waterLight,2);
-      for(var t=0;t<9;t++) {
-        var q=((time*.6+t*.13)%1);
-        grain(759+q*39,230+q*q*47,1.3,material);
+    for(i=0;i<b.flashes.length;i++) {
+      var e=b.flashes[i];
+      a=washClamp(e.age/.56,0,1);
+      if(a<1) {
+        var before=0;
+        for(j=0;j<e.item;j++)before+=pan[j];
+        var targetX=384+((before+Math.min(54,e.slot))*119.15)%312;
+        x=mix(e.x,targetX,a*a);y=mix(washFloor(e.x)+32,406,a);
+        if(a<.2)glow(e.x,washFloor(e.x)+19,35,'#ffe079a0');
+        glow(x,y,20,'#f7c95588');jewel(x,y,e.item,7,9*a,0,false);
       }
+      c.globalAlpha=washClamp((1.07-e.age)*3,0,1);
+      x=e.x;y=e.y-49-e.age*44;glow(x,e.y,46,'#ffdd599d');
+      word(x+1,y+2,19,'+$'+e.v,rim);word(x,y,19,'+$'+e.v,'#ffea86');
+      c.globalAlpha=1;
     }
-
-    // Labels stay on the apparatus and retain one arrangement at every size.
-    label('WATER',90,53);
-    label('HOPPER',226,39);
-    label(cleanout?'RIFFLES LIFTED':'RIFFLE BED',487,143);
-    if(scale >= 0.56) line([[487,150],[487,bed(487)-17]],UIMAT_WELD,1);
-    label('CONCENTRATE',606,335,ready && finds?UIT_GOLD:UIT_DIM);
-    label('TAILINGS',851,335);
-    label('RETURN WATER',388,303);
+    if(p && p.rare) glow(540,407,75,'#ffba553b');
+    // Direct controls light up under the pointer as well as on the rail.
+    if(b.hot==='pump')glow(45,181,59,'#ffe69587');
+    if(b.hot==='hopper')glow(178,55,94,'#ffdb6f72');
+    if(b.hot==='drawer')glow(542,410,174,'#ffda6048');
+    if(b.hot==='bar'){
+      for(i=0;i<8;i++)glow(195+100*i,washFloor(195+100*i)-5,22,'#ffc86980');
+    }
     c.restore();
   }
-  // Level-one wash station. Native controls share the pause menu materials.
-  // The game loop owns its clock; this view never schedules a frame or timer.
   var sluiceStationOpen = false;
   var sluiceStationSelected = null;
   var sluiceStationDOM = null;
@@ -46616,46 +49235,180 @@
     panel.id = 'gm-sluice-panel'; panel.hidden = true;
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
     panel.setAttribute('aria-labelledby', 'gm-sluice-title');
-    panel.innerHTML = '<div class="sluice-card">' +
-      '<header class="sluice-heading"><div><span class="sluice-kicker">SURFACE WORKS / LEVEL 1</span>' +
-      '<h2 id="gm-sluice-title">The sluice</h2></div><button id="gm-sluice-close" type="button">Return to mine</button></header>' +
-      '<p class="sluice-store-line" id="gm-sluice-storage"></p>' +
-      '<div class="sluice-body"><nav class="sluice-materials" aria-label="Wash material" id="gm-sluice-materials"></nav>' +
-      '<div class="sluice-workbench"><div class="sluice-machine-stage"><canvas id="gm-sluice-machine" role="img" aria-label="Inclined sluice with a feed hopper, riffles, tailings and concentrate pan"></canvas></div>' +
-      '<div class="sluice-operation"><div><strong id="gm-sluice-status" aria-live="polite"></strong><p id="gm-sluice-instruction"></p></div>' +
-      '<button id="gm-sluice-action" class="sluice-primary" type="button"></button></div>' +
-      '<progress id="gm-sluice-progress" max="1" value="0" aria-label="Wash progress"></progress>' +
-      '<section id="gm-sluice-results" class="sluice-results" hidden aria-labelledby="gm-sluice-results-title"><h3 id="gm-sluice-results-title">In the pan</h3><div id="gm-sluice-result-list"></div></section>' +
-      '<section class="sluice-pool"><h3 id="gm-sluice-material-title"></h3><p id="gm-sluice-material-copy"></p>' +
-      '<div id="gm-sluice-loot"></div><p class="sluice-fine">Chances are per scoop. Each scoop has one result; the rest washes out as tailings. Ordinary finds are paid out when you collect. Rare specimens stay in your collection.</p></section>' +
-      '<details class="sluice-collection"><summary id="gm-sluice-collection-title">Specimen collection</summary><div id="gm-sluice-collection"></div></details>' +
-      '</div></div><footer class="sluice-footer">A full bulk bin never stops digging. Dock to unload. Stored material and the pan stay safe here.</footer></div>';
-    area.appendChild(panel);
-    panel.querySelector('.sluice-heading > div').appendChild(document.getElementById('gm-sluice-storage'));
-    // Actions stay first and remain reachable when a short viewport scrolls.
-    var stage = panel.querySelector('.sluice-machine-stage');
-    stage.parentNode.insertBefore(panel.querySelector('.sluice-operation'), stage);
-    stage.parentNode.insertBefore(document.getElementById('gm-sluice-progress'), stage);
-    sluiceStationDOM = { panel: panel, entry: entry, machine: document.getElementById('gm-sluice-machine') };
-    document.getElementById('gm-sluice-close').addEventListener('click', sluiceStationToggle);
-    document.getElementById('gm-sluice-action').addEventListener('click', function () {
-      if (gamePaused || mobileLandscapeBlocked || !sluiceStationOpen) return;
-      if (paydirt.pending) {
-        if (paydirt.pending.status === 'ready') sluiceStationLast = paydirtClaim();
-      } else {
-        sluiceStationLast = null;
-        paydirtStart(sluiceStationSelected);
+    var style = document.createElement('style');
+    style.textContent = `
+      #gm-sluice-panel {
+        --brass:#f3c166;--ivory:#fff0cd;--dim:#abbbba;--blue:#73d8e3;
+        --mono:var(--font-mono,monospace);--face:var(--font-body,system-ui);
+        --gutter:clamp(10px,2vw,32px);
+        display:flex;flex-direction:column;justify-content:center;align-items:stretch;
+        background:radial-gradient(ellipse at 50% 70%, #29313a 0%, #101619 76%);
+        color:var(--ivory);overflow:hidden;padding:0;
+        font:14px/1.3 var(--face);user-select:none;-webkit-user-select:none;
       }
-      sluiceStationSignature = ''; sluiceStationRefresh();
+      #gm-sluice-panel .wash-console {
+        position:relative;display:flex;flex-direction:column;min-height:0;width:100%;
+        max-height:100%;padding:0;
+        box-shadow:0 0 60px #0009;isolation:isolate;
+        background:linear-gradient(#252e32,#141a1f);border-block:2px solid #445056;
+      }
+      #gm-sluice-panel .wash-title {
+        display:flex;align-items:center;gap:clamp(8px,1.5vw,32px);
+        padding:clamp(8px,1.4vh,20px) var(--gutter);border-bottom:2px solid #0c1114;
+        background:linear-gradient(#263034,#181e23);flex-shrink:0;
+      }
+      #gm-sluice-panel #gm-sluice-title {white-space:nowrap;color:var(--ivory);font:bold clamp(15px,1.65vw,28px)/1.15 var(--face);margin:0;}
+      #gm-sluice-panel .wash-badge {height:1.05em;width:1.05em;vertical-align:-.14em;margin-right:.5em;color:var(--brass)}
+      #gm-sluice-panel .wash-bank {margin-left:auto;color:var(--brass);font:bold clamp(14px,1.3vw,23px)/1.2 var(--mono);white-space:nowrap}
+      #gm-sluice-panel button {
+        appearance:none;min-width:0;margin:0;min-height:36px;padding:9px 14px;border:1px solid #526066;
+        font:600 clamp(12px,1vw,16px)/1.25 var(--face);border-radius:4px;
+        color:#e2e6da;background:linear-gradient(#334148,#232b30);cursor:pointer;
+        touch-action:manipulation;box-shadow:inset 0 1px #ffffff14,0 2px #090c0f;
+      }
+      #gm-sluice-panel button:hover {filter:brightness(1.18)}
+      #gm-sluice-panel button:active {transform:translateY(1px);box-shadow:none}
+      #gm-sluice-panel button:disabled {opacity:.62;cursor:default;filter:none}
+      #gm-sluice-panel :focus-visible {outline:2px solid var(--blue);outline-offset:-2px}
+      #gm-sluice-panel .wash-glass {width:100%;aspect-ratio:5/2;min-height:0;flex:0 1 auto;position:relative;background:#0e161b}
+      #gm-sluice-machine {width:100%;height:100%;display:block;touch-action:none;cursor:crosshair;position:absolute;inset:0}
+      #gm-sluice-progress {position:absolute;bottom:0;left:0;right:0;height:4px;background:#0a1011;margin:0}
+      #gm-sluice-progress i {display:block;background:var(--blue);width:0;height:100%;box-shadow:0 0 8px #6dcedaaa}
+      #gm-sluice-panel .wash-ticker {display:flex;align-items:center;background:#0c1215;color:#c3d3d1;font:clamp(12px,1.02vw,17px)/1.3 var(--mono);padding:9px var(--gutter);gap:16px;min-height:40px;flex-shrink:0;border-bottom:1px solid #424848}
+      #gm-sluice-panel .wash-led {flex-shrink:0;width:.62em;height:.62em;border-radius:50%;background:#94e5bd;box-shadow:0 0 8px #69ce9f99}
+      #gm-sluice-panel #gm-sluice-status {font-weight:bold;color:var(--brass);white-space:nowrap}
+      #gm-sluice-panel #gm-sluice-instruction {flex:1;min-width:0}
+      #gm-sluice-panel .wash-controls {display:grid;grid-template-columns:1fr 1fr 1fr 1.06fr;align-items:stretch;gap:2vw;padding:clamp(12px,2vh,26px) var(--gutter);flex-shrink:0}
+      #gm-sluice-panel .wash-control {min-width:0;display:flex;flex-direction:column;justify-content:center;gap:6px;position:relative}
+      #gm-sluice-panel .wash-dial {display:flex;justify-content:space-between;gap:5px;align-items:baseline;font:bold clamp(12px,1.1vw,18px)/1.2 var(--face);color:#fcf1d8}
+      #gm-sluice-panel output {font:clamp(12px,1.04vw,17px)/1.35 var(--mono);font-variant-numeric:tabular-nums;color:var(--brass)}
+      #gm-sluice-panel input {margin:0;display:block;width:100%;height:28px;accent-color:var(--brass);cursor:pointer;touch-action:none}
+      #gm-sluice-panel #wash-flow {accent-color:var(--blue)}
+      #gm-sluice-panel #wash-flow-val {color:var(--blue)}
+      #gm-sluice-panel #gm-sluice-materials {display:flex;align-items:center;justify-content:space-between;text-align:left;gap:6px}
+      #gm-sluice-panel #gm-sluice-materials span {display:block;font:clamp(11px,.9vw,15px)/1.3 var(--mono);font-weight:400;color:#c4c9bf;margin-top:3px}
+      #gm-sluice-panel #gm-sluice-materials strong {font:bold clamp(13px,1.18vw,20px)/1.23 var(--face)}
+      #gm-sluice-panel #gm-sluice-materials i {font-size:20px;font-style:normal}
+      #gm-sluice-panel #gm-sluice-action {
+        background:linear-gradient(#ffda84,#e7a644);border:1px solid #ffdb96;
+        font-weight:800;font-size:clamp(15px,1.3vw,22px);color:#261a0b;text-shadow:0 1px #fff3;
+        box-shadow:inset 0 1px #fff7,0 3px #774525;
+      }
+      #gm-sluice-panel #gm-sluice-action:disabled {background:#202628;border-color:#586064;color:var(--blue);opacity:1;text-shadow:none;box-shadow:inset 0 0 6px #0006}
+      #gm-sluice-panel #gm-sluice-retry {color:var(--brass);margin-left:auto;white-space:nowrap;padding:6px 14px;min-height:30px}
+      #gm-sluice-panel #wash-book {position:absolute;inset:0;z-index:2;background:#0b1116b8;display:grid;place-items:center;padding:8px}
+      #gm-sluice-panel .wash-journal {background:#182128;box-shadow:0 12px 48px #0009;width:min(580px,100%);max-height:100%;min-height:0;display:flex;flex-direction:column;border:1px solid #72786f}
+      #gm-sluice-panel .wash-journal header {display:flex;align-items:center;justify-content:space-between;padding:10px 17px;border-bottom:1px solid #3a4247;flex-shrink:0}
+      #gm-sluice-panel .wash-journal header strong {font-size:18px}
+      #gm-sluice-panel #wash-list {padding:12px 17px 17px;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
+      #gm-sluice-panel #wash-list button {display:flex;margin:6px 0;width:100%;justify-content:space-between}
+      #gm-sluice-panel #wash-list button[aria-pressed=true] {border-color:var(--brass);color:var(--brass)}
+      #gm-sluice-panel #wash-list div {display:flex;justify-content:space-between;gap:12px;font:14px/1.65 var(--mono);padding:3px 0}
+      #gm-sluice-panel #wash-list p {color:#c4d1d4;font:14px/1.55 var(--face);margin:8px 0}
+      #gm-sluice-panel #wash-list h3 {font:600 15px/1.2 var(--face);margin:16px 0 6px;color:var(--brass)}
+      @media (max-width:850px),(max-height:540px) {
+        #gm-sluice-panel {--gutter:10px}
+        #gm-sluice-panel button {padding:6px 9px;min-height:31px}
+        #gm-sluice-panel .wash-title {padding-block:5px;gap:9px}
+        #gm-sluice-panel .wash-controls {gap:12px;padding-block:7px}
+        #gm-sluice-panel .wash-ticker {padding-block:5px;gap:9px;font-size:11px;min-height:29px}
+        #gm-sluice-panel #gm-sluice-retry {padding:4px 6px;font-size:11px;min-height:26px}
+        #gm-sluice-panel .wash-control {gap:0}
+        #gm-sluice-panel input {height:23px}
+        #gm-sluice-panel .wash-dial,#gm-sluice-panel output {font-size:11px}
+        #gm-sluice-panel .wash-esc {display:none}
+        #gm-sluice-panel #gm-sluice-materials i {font-size:14px}
+        #gm-sluice-panel #gm-sluice-materials strong {font-size:12px}
+        #gm-sluice-panel #gm-sluice-materials span {font-size:10px}
+        #gm-sluice-panel #gm-sluice-action {font-size:13px}
+      }
+      @media (max-width:620px){
+        #gm-sluice-panel .wash-controls {gap:6px}
+        #gm-sluice-panel .wash-title,#gm-sluice-panel .wash-ticker {gap:7px}
+        #gm-sluice-panel #gm-sluice-materials i, #gm-sluice-panel .wash-led {display:none}
+      }
+      @media (max-width:490px){
+        #gm-sluice-panel .wash-controls {grid-template-columns:1fr 1fr;gap:11px}
+        #gm-sluice-panel .wash-title {flex-wrap:wrap}
+        #gm-sluice-panel .wash-ticker {flex-wrap:wrap}
+        #gm-sluice-panel #gm-sluice-instruction {flex-basis:100%}
+      }
+    `;
+    document.head.appendChild(style);
+    panel.innerHTML = `
+      <div class="wash-console">
+        <div class="wash-title">
+          <h2 id="gm-sluice-title"><svg class="wash-badge" viewBox="0 0 30 30" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.4" d="M2 8l13 7.2L28 8M2 15l13 7.2L28 15M2 22l13 7.2L28 22"/><path fill="currentColor" d="M15 0l6 5-6 5-6-5Z"/></svg>The sluice</h2>
+          <div class="wash-bank" id="gm-sluice-storage"></div>
+          <button type="button" id="wash-log">Finds</button>
+          <button type="button" id="gm-sluice-close">Leave<span class="wash-esc">　[Esc]</span></button>
+        </div>
+        <div class="wash-glass">
+          <canvas id="gm-sluice-machine" aria-label="Drag to aim the water jet at the material flowing over the brass traps."></canvas>
+          <div id="gm-sluice-progress" role="progressbar" aria-label="Wash progress"><i></i></div>
+        </div>
+        <div class="wash-ticker"><i class="wash-led"></i>
+          <strong id="gm-sluice-status" aria-live="polite"></strong>
+          <span id="gm-sluice-instruction"></span>
+          <button type="button" id="gm-sluice-retry" hidden>Rewash</button>
+        </div>
+        <div class="wash-controls">
+          <button type="button" id="gm-sluice-materials" title="Choose material">
+            <div><strong id="wash-material"></strong><span id="wash-count"></span></div><i>⌄</i>
+          </button>
+          <label class="wash-control"><span class="wash-dial">Flow<output id="wash-flow-val"></output></span>
+            <input type="range" min="0" max="100" id="wash-flow" aria-label="Water flow"></label>
+          <label class="wash-control"><span class="wash-dial">Riffles<output id="wash-lift-val"></output></span>
+            <input type="range" min="0" max="100" id="wash-lift" aria-label="Riffle height"></label>
+          <button type="button" id="gm-sluice-action"></button>
+        </div>
+      </div>
+      <section id="wash-book" hidden><div class="wash-journal">
+        <header><strong id="wash-list-title">Finds</strong><button type="button" id="wash-book-close">Back</button></header>
+        <div id="wash-list"></div>
+      </div></section>`;
+    area.appendChild(panel);
+    function get(id) { return document.getElementById(id); }
+    var machine = get('gm-sluice-machine');
+    sluiceStationDOM = { panel:panel, entry:entry, machine:machine, bar:get('gm-sluice-progress'), book:get('wash-book'), console:panel.querySelector('.wash-console') };
+    var dom = sluiceStationDOM;
+    get('gm-sluice-close').addEventListener('click', sluiceStationToggle);
+    get('gm-sluice-action').addEventListener('click',sluiceStationAction);
+    get('gm-sluice-retry').addEventListener('click',function(){
+      paydirtRetry(); sfxPlay('ui-confirm'); sluiceStationRefresh();
+      dom.panel.focus({preventScroll:true});
     });
+    get('gm-sluice-materials').addEventListener('click',function(){ washLog(true); });
+    get('wash-log').addEventListener('click',function(){washLog(false);});
+    get('wash-book-close').addEventListener('click',washLogClose);
+    dom.book.addEventListener('click',function(e){ if(e.target===dom.book)washLogClose(); });
+    ['flow','lift'].forEach(function(key){
+      var slider=get('wash-'+key);
+      slider.addEventListener('input',function(){
+        paydirt[key] = Number(slider.value);
+        sluiceStationSyncKnobs(); sluiceStationRefresh();
+      });
+      slider.addEventListener('change',function(){ paydirt.revision++; });
+    });
+    panel.tabIndex = -1;
     panel.addEventListener('keydown', function (e) {
       if (gamePaused || mobileLandscapeBlocked) return;
-      if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
-        e.preventDefault(); e.stopPropagation(); if (!e.repeat) sluiceStationToggle(); return;
-      }
       e.stopPropagation();
+      var key = e.key.toLowerCase();
+      if(key==='escape' || key==='p'){
+        e.preventDefault();
+        if(e.repeat)return;
+        if (!dom.book.hidden) washLogClose(); else sluiceStationToggle();
+        return;
+      }
+      if(dom.book.hidden && (key===' ' || key==='enter') && e.target.tagName!=='BUTTON'){
+        e.preventDefault();if(!e.repeat)sluiceStationAction();return;
+      }
+      if (dom.book.hidden && key==='r' && !get('gm-sluice-retry').hidden){
+        e.preventDefault();if(!e.repeat)get('gm-sluice-retry').click();return;
+      }
       if (e.key !== 'Tab') return;
-      var controls = Array.prototype.filter.call(panel.querySelectorAll('button, summary'), function (el) {
+      var controls = Array.prototype.filter.call((dom.book.hidden ? dom.console : dom.book).querySelectorAll('button,input'), function (el) {
         return !el.disabled && el.getClientRects().length;
       });
       var at = controls.indexOf(document.activeElement);
@@ -46666,20 +49419,145 @@
     ['pointerdown', 'mousedown', 'touchstart', 'wheel'].forEach(function (name) {
       panel.addEventListener(name, function (e) { e.stopPropagation(); }, { passive: true });
     });
-    var list = document.getElementById('gm-sluice-materials');
-    PAYDIRT_TYPES.forEach(function (type) {
-      var button = document.createElement('button'); button.type = 'button';
-      button.setAttribute('data-material', type.id);
-      var title = document.createElement('strong'); title.textContent = type.label;
-      var count = document.createElement('span'); count.className = 'sluice-material-count';
-      var depth = document.createElement('span'); depth.className = 'sluice-material-depth'; depth.textContent = type.depth;
-      button.appendChild(title); button.appendChild(count); button.appendChild(depth);
-      button.addEventListener('click', function () {
-        if (gamePaused || mobileLandscapeBlocked) return;
-        sluiceStationSelected = type.id; sluiceStationSignature = ''; sluiceStationRefresh();
-      });
-      list.appendChild(button);
+    function spot(e) {
+      var box=machine.getBoundingClientRect(), k=Math.min(box.width/1200,box.height/480);
+      var x=600+(e.clientX-box.left-box.width*.5)/k,y=240+(e.clientY-box.top-box.height*.5)/k;
+      if (Math.hypot(x-45,y-180)<36 || Math.hypot(x-45,y-286)<36)return 'pump';
+      if (x>102&&x<251&&y>15&&y<98&&!paydirt.pending)return 'hopper';
+      if (x>357&&x<724&&y>377&&y<432&&paydirt.pending&&paydirt.pending.status==='ready')return 'drawer';
+      if (x>106&&x<972&&y>washFloor(x)+4&&y<washFloor(x)+27)return 'bar';
+      return null;
+    }
+    function aim(e) {
+      if (!washBed) return;
+      var grip=washBed.grip;
+      if(grip && grip.id===e.pointerId) {
+        var dy=(grip.y-e.clientY)*1200/Math.max(1,machine.getBoundingClientRect().width);
+        paydirt[grip.key]=Math.round(washClamp(grip.value+dy*.72,0,100));
+        sluiceStationSyncKnobs(); sluiceStationRefresh(); return;
+      }
+      if(!washBed.jet){
+        var hot=spot(e);
+        if(washBed.hot!==hot){
+          washBed.hot=hot;
+          machine.style.cursor=hot==='pump'||hot==='bar'?'ns-resize':hot?'pointer':'crosshair';
+        }
+        return;
+      }
+      if(washBed.jet.id!==e.pointerId)return;
+      var box=machine.getBoundingClientRect(), k=Math.min(box.width/1200,box.height/480);
+      washBed.jet.x=washClamp(600+(e.clientX-box.left-box.width*.5)/k,114,953);
+    }
+    function release(e) {
+      if(!washBed)return;
+      if(washBed.jet && (e.type==='blur'||washBed.jet.id===e.pointerId))washBed.jet=null;
+      if(washBed.grip && (e.type==='blur'||washBed.grip.id===e.pointerId)){
+        washBed.grip=null;paydirt.revision++;
+      }
+      washBed.hot=null;machine.style.cursor='crosshair';
+    }
+    machine.addEventListener('pointerdown',function(e){
+      if(!washBed || washBed.jet || !sluiceStationOpen || gamePaused || e.button!==0)return;
+      e.preventDefault();
+      if (washBed.grip) return;
+      var hot=spot(e);
+      if(hot==='hopper'||hot==='drawer'){sluiceStationAction();washBed.hot=null;return;}
+      machine.setPointerCapture(e.pointerId);
+      if(hot){
+        var key=hot==='pump'?'flow':'lift';
+        washBed.hot=hot;
+        washBed.grip={id:e.pointerId,key:key,value:paydirt[key],y:e.clientY};
+        sfxPlay('ui-open',{gain:.24,rate:1.4});return;
+      }
+      washBed.jet={id:e.pointerId}; aim(e);
+      sfxPlay('jello-slap',{gain:.21,rate:1.3});
     });
+    machine.addEventListener('pointermove',aim);
+    machine.addEventListener('pointerleave',function(){
+      if(washBed && !washBed.grip){washBed.hot=null;machine.style.cursor='crosshair';}
+    });
+    ['pointerup','pointercancel','lostpointercapture'].forEach(function(k){machine.addEventListener(k,release);});
+    window.addEventListener('blur',release);
+  }
+  function washLogClose(){
+    var d=sluiceStationDOM;
+    d.book.hidden=true; d.console.inert=false;
+    d.panel.focus({preventScroll:true});
+  }
+  function washLog(materials) {
+    var d=sluiceStationDOM,list=document.getElementById('wash-list');
+    d.console.inert=true;
+    d.book.hidden=false; list.replaceChildren();
+    sluiceStationText('wash-list-title',materials?'In storage':'Finds');
+    function add(tag,text){
+      var el=document.createElement(tag);el.textContent=text;list.appendChild(el);return el;
+    }
+    function row(text,count) {
+      var line=add('div',text),n=document.createElement('strong');n.textContent=count;line.appendChild(n);
+    }
+    if(materials) {
+      add('p','Choose a stockpile. The pump recirculates its own water.');
+      PAYDIRT_TYPES.forEach(function(type) {
+        var n=paydirt.stored[type.id]||0;
+        if(!n&&!paydirt.discovered[type.id])return;
+        var btn=add('button',type.name+'   ·   '+type.depth), q=document.createElement('span');
+        btn.setAttribute('data-material',type.id);
+        btn.setAttribute('aria-pressed',String(type.id===sluiceStationSelected));
+        q.textContent=n.toLocaleString()+' scoop'+(n===1?'':'s');btn.appendChild(q);
+        btn.addEventListener('click',function(){
+          sluiceStationSelected=type.id;sluiceStationLast=null;
+          washLogClose(); sluiceStationRefresh();
+        });
+      });
+      add('p','Drill dirt or stone and return here to refill. Different layers hold different treasures.');
+    } else {
+      var p=paydirt.pending || sluiceStationLast;
+      if(p) {
+        add('h3',(paydirt.pending?'In the drawer':'Last sale')+'  ·  $'+p.value.toLocaleString());
+        p.results.forEach(function(g){row(g.label+' × '+g.count,'$'+(g.count*g.value).toLocaleString());});
+      }
+      add('h3','Specimens');
+      var known=Object.keys(paydirt.finds);
+      known.forEach(function(k){row(paydirtLoot(k).name,'× '+paydirt.finds[k].count);});
+      if (!known.length) add('p','Your rare finds will appear here after you cash out.');
+      add('h3','Washed earth');
+      var total=0;
+      PAYDIRT_TYPES.forEach(function(type){
+        var n=paydirt.washed[type.id];
+        if(n){row(type.name,n.toLocaleString()+' scoop'+(n===1?'':'s'));total+=n;}
+      });
+      if(!total)add('p','No stockpiles processed yet.');
+      add('h3','Working the sluice');
+      add('p','Hold and drag on the channel to free the gold inside the brown clods. Fast water feeds more rock, but the current can carry gold over the brass riffles. Lower the flow or raise the riffles to catch more.');
+      add('p','You can also operate the machine directly. Tap the hopper to start a wash, drag the red wheel or steel rail up and down, then tap the drawer to sell.');
+      add('p','Each scoop sold sends 3 L of wash water to the outdoor tank. Press Y under the mill to open the spillway above your mine.');
+      add('p','Missed pieces land in the tailings. Rewash them for free or sell what you caught. Leftovers return to storage. The sluice keeps running while you mine.');
+    }
+    list.scrollTop=0;
+    document.getElementById('wash-book-close').focus({preventScroll:true});
+  }
+  function sluiceStationSelect() {
+    if (paydirt.pending) sluiceStationSelected=paydirt.pending.typeId;
+    else if (!sluiceStationSelected || !paydirt.stored[sluiceStationSelected]) {
+      var stocked = PAYDIRT_TYPES.filter(function (type) { return paydirt.stored[type.id] > 0; });
+      sluiceStationSelected = (stocked[0] || PAYDIRT_TYPES[0]).id;
+    }
+  }
+  function sluiceStationAction() {
+    if (gamePaused || mobileLandscapeBlocked || !sluiceStationOpen || !sluiceStationDOM.book.hidden) return;
+    if (paydirt.pending) {
+      if (paydirt.pending.status !== 'ready') return;
+      sluiceStationLast=paydirtClaim();
+      sfxPlay(sluiceStationLast.value ? 'sell-total' : 'ui-open');
+      sluiceStationSelect();
+    } else {
+      sluiceStationLast=null;
+      if (paydirt.stored[sluiceStationSelected]) paydirtStart(sluiceStationSelected);
+      else washBed.practice=2.5;
+      sfxPlay('ui-confirm');
+    }
+    sluiceStationDOM.panel.focus({preventScroll:true});
+    sluiceStationSignature='';sluiceStationRefresh();
   }
   function sluiceStationToggle() {
     if (!sluiceStationOpen && !sluiceStationCanOpen()) return false;
@@ -46690,22 +49568,20 @@
     siphonStop(); siphon.equipped = false;
     surfaceSlimeGrabEnd(undefined, true);
     if (sluiceStationOpen) {
-      paydirtDeposit();
-      sluiceStationLast = null;
-      if (paydirt.pending) sluiceStationSelected = paydirt.pending.typeId;
-      else if (!sluiceStationSelected || !paydirt.stored[sluiceStationSelected]) {
-        var stocked = PAYDIRT_TYPES.filter(function (type) { return paydirt.stored[type.id] > 0; });
-        sluiceStationSelected = (stocked[0] || PAYDIRT_TYPES[0]).id;
-      }
+      paydirtDeposit(); sluiceStationSelect();
+      if (!washBed) { washBed=washCreate(); sluiceStationLast=null; }
       canvas.inert = true;
       canvas.parentNode.style.touchAction = 'auto';
       render();
-      sluiceStationSignature = ''; sluiceStationRefresh(); sluiceStationPaint();
-      document.getElementById('gm-sluice-close').focus({ preventScroll: true });
+      washLogClose();
+      sluiceStationSignature = ''; sluiceStationSyncKnobs(); sluiceStationRefresh(); sluiceStationPaint();
+      sfxPlay('ui-open');
     } else {
       canvas.inert = false;
       canvas.parentNode.style.touchAction = gamePaused ? 'auto' : '';
-      if (paydirt.pending) saveNow('sluice-close');
+      if (washBed) washBed.jet=washBed.grip=washBed.hot=null;
+      sfxLoop('fuel-fill',{gain:0,ramp:.11});
+      saveNow('sluice-close');
       canvas.focus({ preventScroll: true });
     }
     sluiceStationSyncButton();
@@ -46718,85 +49594,73 @@
     sluiceStationDOM.entry.hidden = !show;
     if (!show) return;
     var pending = paydirt.pending;
-    var text = pending ? (pending.status === 'ready' ? 'Sluice: pan ready [P]' : 'Sluice: washing [P]') :
-      'Sluice [P]' + (paydirtStored() + paydirtUsed() ? ' / ' + (paydirtStored() + paydirtUsed()).toLocaleString() : '');
+    var text = pending ? (pending.status === 'ready' ? 'Pan ready  [P]' : 'Washing  [P]') :
+      'Sluice  [P]' + (paydirtStored() + paydirtUsed() ? ' · ' + (paydirtStored() + paydirtUsed()).toLocaleString() : '');
     if (sluiceStationDOM.entry.textContent !== text) sluiceStationDOM.entry.textContent = text;
   }
-  function sluiceStationResultRows(target, rows) {
-    target.replaceChildren();
-    rows.forEach(function (row) {
-      var line = document.createElement('div'); line.className = 'sluice-loot-row';
-      if (row.rarity === 'rare' || row.rarity === 'exceptional') line.classList.add('sluice-rare');
-      var name = document.createElement('span'); name.textContent = row.label || row.name;
-      var value = document.createElement('strong'); value.textContent = row.detail;
-      line.appendChild(name); line.appendChild(value); target.appendChild(line);
+  function sluiceStationSyncKnobs() {
+    ['flow','lift'].forEach(function(k){
+      var el=document.getElementById('wash-'+k);
+      if(Number(el.value)!==paydirt[k])el.value=paydirt[k];
+      sluiceStationText('wash-'+k+'-val',k==='flow'?Math.round((95+3.5*paydirt.flow)*(13+.31*paydirt.flow)/240)+' L/s':(5.2+paydirt[k]*.15).toFixed(1)+' mm');
     });
   }
   function sluiceStationRefresh() {
     if (!sluiceStationOpen) return;
-    var type = paydirtType(sluiceStationSelected) || PAYDIRT_TYPES[0], pending = paydirt.pending;
-    var sig = paydirt.revision + ':' + type.id + ':' + (pending ? pending.status : '') + ':' + !!sluiceStationLast;
+    var type = paydirtType(sluiceStationSelected) || PAYDIRT_TYPES[0], p = paydirt.pending;
+    var sig=[paydirt.revision,type.id,p?p.status:'',p?p.revision:0,paydirt.flow,paydirt.lift].join('/');
     if (sig === sluiceStationSignature) return;
-    sluiceStationSignature = sig;
-    sluiceStationText('gm-sluice-storage', paydirtStored().toLocaleString() + ' scoops stored / Bulk bin ' + paydirtUsed() + '/' + paydirtCapacity() + ' / $' + money.toLocaleString());
-    var buttons = document.querySelectorAll('#gm-sluice-materials button');
-    for (var i = 0; i < buttons.length; i++) {
-      var id = buttons[i].getAttribute('data-material'), amount = paydirt.stored[id] || 0;
-      buttons[i].setAttribute('aria-pressed', id === type.id ? 'true' : 'false');
-      buttons[i].querySelector('.sluice-material-count').textContent = amount ? amount.toLocaleString() + ' scoops stored' : paydirt.discovered[id] ? 'None stored' : 'Not yet found';
+    sluiceStationSignature=sig;
+    var running=p && p.status==='washing', ready=p && p.status==='ready';
+    var count=p?p.count:paydirt.stored[type.id]||0, caught=p?washSum(p.pan):0, missed=count-caught;
+    var action=document.getElementById('gm-sluice-action'),retry=document.getElementById('gm-sluice-retry');
+    document.getElementById('gm-sluice-materials').disabled=!!p;
+    sluiceStationText('wash-material',type.label);
+    sluiceStationText('wash-count',count.toLocaleString()+' scoop'+(count===1?'':'s')+(p?'':' stored'));
+    sluiceStationText('gm-sluice-storage','$'+money.toLocaleString());
+    action.disabled=!!running;
+    action.textContent=running?'Washing…':ready?(p.value?'Sell for $'+p.value.toLocaleString():'Return to storage'):count?'Wash '+count.toLocaleString()+' scoop'+(count===1?'':'s'):'Run gravel';
+    retry.hidden=!(ready&&missed);
+    if (!retry.hidden)retry.textContent='Rewash '+missed.toLocaleString();
+    var head='Ready',help='Drag on the channel to aim the water jet. Gold settles behind the brass riffles.';
+    if(p) {
+      head=caught.toLocaleString()+' / '+p.count.toLocaleString()+' caught  ·  $'+p.value.toLocaleString();
+      if (ready) {
+        help=missed?'If you sell, the rest goes back into storage.':p.rare?p.results[0].label+' found! Open Finds to inspect.':'All caught. Your drawer is ready.';
+        if (missed && paydirt.lift<14)help='Raise the riffles and rewash.';
+        else if(missed && paydirt.flow>55)help='Try rewashing with less flow.';
+      } else if(paydirt.lift<14) help='Raise the riffles to catch the gold.';
+      else if(paydirt.flow>=64) help='High flow can carry gold over the riffles.';
+      else help='Hold and drag the jet over clods to break them apart.';
+    } else {
+      if(sluiceStationLast)head=sluiceStationLast.value?'Sold for $'+sluiceStationLast.value.toLocaleString():'Returned to storage';
+      if (paydirt.tailings[type.id] && washSum(paydirt.tailings[type.id]))help='Your leftovers are in this load. Try less flow to catch more.';
+      if(!count)help=paydirtStored()?'Select a stocked material to keep washing.':'Dig dirt or stone for gold. Run free gravel anytime.';
     }
-    sluiceStationText('gm-sluice-material-title', type.label + ' / ' + type.depth);
-    sluiceStationText('gm-sluice-material-copy', type.description);
-    sluiceStationResultRows(document.getElementById('gm-sluice-loot'), type.loot.map(function (loot) {
-      return {label:loot.label, rarity:loot.rarity, detail:(loot.weight / 100) + '% / ' + loot.rarity};
-    }));
-    var action = document.getElementById('gm-sluice-action');
-    action.disabled = !!pending && pending.status !== 'ready' || !pending && !(paydirt.stored[type.id] > 0);
-    action.textContent = pending ? pending.status === 'ready' ? 'Collect $' + pending.value.toLocaleString() : 'Washing...' :
-      'Wash ' + (paydirt.stored[type.id] || 0).toLocaleString() + ' scoops';
-    var activeType = pending ? paydirtType(pending.typeId) : type;
-    var special = pending && pending.status === 'ready' && pending.results.filter(function (row) { return row.rarity === 'rare' || row.rarity === 'exceptional'; })[0];
-    document.getElementById('gm-sluice-status').classList.toggle('sluice-rare', !!special);
-    sluiceStationText('gm-sluice-status', pending ? pending.status === 'ready' ? special ? special.label + ' found!' : 'Your pan is ready' : 'Washing ' + activeType.label.toLowerCase() :
-      sluiceStationLast ? 'Collected $' + sluiceStationLast.value.toLocaleString() : 'Ready to wash');
-    sluiceStationText('gm-sluice-instruction', pending ? pending.status === 'ready' ? 'Collect the payout and keep any rare specimens.' :
-      pending.count.toLocaleString() + ' scoops. You can return to mining while the sluice runs.' :
-      paydirt.stored[type.id] ? 'Wash this whole stack. Water recirculates; there is no running cost.' : 'Mine dirt or stone in this layer, then dock to unload.');
-    var result = pending && pending.status === 'ready' ? pending : sluiceStationLast;
-    document.getElementById('gm-sluice-results').hidden = !result;
-    if (result) {
-      sluiceStationText('gm-sluice-results-title', (sluiceStationLast ? 'Last pan' : 'In the pan') + ' / ' + result.count + ' scoops of ' + paydirtType(result.typeId).label.toLowerCase());
-      sluiceStationResultRows(document.getElementById('gm-sluice-result-list'), result.results.map(function (row) {
-        return {label:row.label,rarity:row.rarity,detail:'x' + row.count + ' / $' + (row.count * row.value).toLocaleString()};
-      }));
-      if (!result.results.length) document.getElementById('gm-sluice-result-list').textContent = 'Only tailings in this pan. The next scoop has the same chances.';
-    }
-    var collection = [];
-    Object.keys(paydirt.finds).forEach(function (id) {
-      var loot = paydirtLoot(id), find = paydirt.finds[id];
-      if (loot && find.count) collection.push({label:loot.label,rarity:loot.rarity,detail:'x' + find.count + ' / ' + loot.rarity});
-    });
-    sluiceStationText('gm-sluice-collection-title', 'Specimen collection / ' + collection.length + ' found');
-    sluiceStationResultRows(document.getElementById('gm-sluice-collection'), collection);
-    if (!collection.length) document.getElementById('gm-sluice-collection').textContent = 'Rare and exceptional finds are kept here after collecting a pan.';
+    sluiceStationText('gm-sluice-status',head);
+    sluiceStationText('gm-sluice-instruction',help);
   }
   function sluiceStationPaint() {
     if (!sluiceStationOpen || !sluiceStationDOM) return;
-    var surface = sluiceStationDOM.machine, bounds = surface.getBoundingClientRect();
-    var scale = Math.min(2, window.devicePixelRatio || 1);
-    var w = Math.max(1, Math.round(bounds.width * scale)), h = Math.max(1, Math.round(bounds.height * scale));
-    if (surface.width !== w || surface.height !== h) { surface.width = w; surface.height = h; }
-    var draw = surface.getContext('2d'); draw.setTransform(scale, 0, 0, scale, 0, 0);
-    draw.clearRect(0, 0, bounds.width, bounds.height);
-    var pending = paydirt.pending, type = paydirtType(pending ? pending.typeId : sluiceStationSelected);
-    paydirtDrawMachine(draw, {x:0,y:0,w:bounds.width,h:bounds.height}, {
-      phase:pending ? pending.status : 'idle', progress:pending ? pending.progress : 0,
-      elapsed:pending ? pending.elapsed : 0, color:type ? type.color : BLD.woodBase,
-      quantity:pending ? pending.count : type ? paydirt.stored[type.id] || 0 : 0,
-      discoveries:pending && pending.status === 'ready' ? pending.results.filter(function (row) { return row.ore === 'gold' || row.rarity === 'rare' || row.rarity === 'exceptional'; }).length : 0,
-      reducedMotion:window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    });
-    document.getElementById('gm-sluice-progress').value = pending ? pending.progress : 0;
+    var d=sluiceStationDOM,surface=d.machine,bounds=surface.getBoundingClientRect();
+    var scale=Math.min(2,window.devicePixelRatio||1,2000/Math.max(1,bounds.width));
+    var w=Math.max(1,Math.round(bounds.width*scale)),h=Math.max(1,Math.round(bounds.height*scale));
+    if(surface.width!==w||surface.height!==h){surface.width=w;surface.height=h;}
+    var draw=surface.getContext('2d');draw.setTransform(1,0,0,1,0,0);
+    var p=paydirt.pending;
+    paydirtDrawMachine(draw,{x:0,y:0,w:w,h:h},{quantity:p?p.count:paydirt.stored[sluiceStationSelected]});
+    d.bar.hidden=!p;
+    if(p){
+      var val=Math.round(p.progress*100);
+      if(d.bar.getAttribute('aria-valuenow')!==String(val)){
+        d.bar.setAttribute('aria-valuenow',val);d.bar.firstChild.style.width=val+'%';
+      }
+    }
+    if (washBed && !(washBed.nextSound > washBed.time)) {
+      washBed.nextSound=washBed.time+.1;
+      var jet=washBed.jet?1:0,flow=washBed.flow;
+      sfxLoop('fuel-fill',{gain:.044+.087*flow+.055*jet,pitch:.74+.3*flow+.16*jet,filter:670+670*flow+560*jet,ramp:.11});
+    }
   }
   function sluiceStationFrame() {
     sluiceStationRefresh(); sluiceStationPaint();
@@ -53088,16 +55952,16 @@
     g.track.addColorStop(0.55, '#151817');
     g.track.addColorStop(1, '#070808');
     g.hull = ctx.createLinearGradient(0, 5, 0, 20);
-    g.hull.addColorStop(0, '#59634f');
-    g.hull.addColorStop(0.42, '#3e483b');
-    g.hull.addColorStop(0.78, '#242c28');
-    g.hull.addColorStop(1, '#121615');
+    g.hull.addColorStop(0, '#ffe09c');
+    g.hull.addColorStop(0.42, '#e7953c');
+    g.hull.addColorStop(0.78, '#b9521d');
+    g.hull.addColorStop(1, '#512724');
     g.collar = ctx.createLinearGradient(16, 8, 21, 15);
-    g.collar.addColorStop(0, '#4f5a50');
-    g.collar.addColorStop(1, '#171a19');
+    g.collar.addColorStop(0, '#ffd484');
+    g.collar.addColorStop(1, '#824921');
     g.cupola = ctx.createLinearGradient(0, 4, 0, 11);
-    g.cupola.addColorStop(0, '#68715f');
-    g.cupola.addColorStop(1, '#252c28');
+    g.cupola.addColorStop(0, '#ffdf91');
+    g.cupola.addColorStop(1, '#864123');
     // Upper-left light rolls around the cylinder into a cool form shadow.
     // A narrow reflected edge keeps the far side round instead of black.
     g.pipe = ctx.createLinearGradient(2.6, 0, 5.4, 0);
@@ -53351,8 +56215,8 @@
 
     ctx.fillStyle = '#0a0d0c';
     roundRect(ctx, 8.0, 7.4, 7.2, 1.7, 0.7, true);
-    ctx.fillStyle = 'rgba(178,188,160,0.38)';
-    ctx.fillRect(8.8, 7.75, 5.0, 0.45);
+    ctx.fillStyle = '#a8fbfe';
+    ctx.fillRect(8.4, 7.4, 6.4, 1.65);
 
     // ----- Connected rear exhaust stack -----
     // The angled collector seats the pipe in the armor. Its lower/right
@@ -53419,9 +56283,14 @@
     ctx.fill();
 
     // ----- Hooded white work lamp -----
-    ctx.fillStyle = '#d7dbd0';
+    var beam=ctx.createRadialGradient(19,11.3,1,19,11.3,player.y>SKY_ROWS*TILE?18:10);
+    beam.addColorStop(0,'rgba(255,217,128,0.88)');
+    beam.addColorStop(.35,'rgba(255,178,58,.32)');
+    beam.addColorStop(1,'rgba(255,196,92,0)');
+    ctx.fillStyle=beam;ctx.fillRect(1,-7,36,36);
+    ctx.fillStyle = '#ffffeb';
     ctx.beginPath();
-    ctx.arc(19.0, 11.3, 1.35, 0, Math.PI * 2);
+    ctx.arc(19.0, 11.3, 2.15, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = pgrad.cone;
     ctx.beginPath();
@@ -65085,6 +67954,362 @@
       }
     }
   }
+  // Hollow Creek's instrument rail and field book. Native hit targets keep the
+  // canvas for driving, dragging a visitor or firing the nozzle.
+  var p3UI=null,p3El={},p3Tab='pump',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
+  var p3Icons = {
+    mark:'M2 4h5v4l9 7h6v4h-8L2 10z M4 14l8 6 M13 5h8l-3 4h-3z',
+    shell:'M6 19Q-1 9 5 5Q12 -1 19 5Q25 10 17 19L18 21H6Z M11 18Q3 8 6 5 M13 18Q20 10 18 4 M12 18V3 M9 18L2 9 M15 18L22 9 M7 18H17',
+    cash:'M5 8l4-5h7l4 5v9l-5 4H8l-5-5z M11 8h5m-5 0c-3 0-3 4 0 4h2c3 0 3 4 0 4H8M12 7v10',
+    sun:'M17 12a5 5 0 1 0-10 0a5 5 0 0 0 10 0 M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12l2 2M4 20l2-2M18 6l2-2',
+    moon:'M20 15a9 9 0 1 1-11-11A9 9 0 0 0 20 15ZM17 3v6m-3-3h6',
+    weather:'M6 15a4 4 0 0 1 1-8a6 6 0 0 1 11 1a4 4 0 0 1 0 8 M8 17l-1 3M13 17l-1 3M17 19l-1 3',
+    snow:'M12 2v20M3 7l18 10M3 17L21 7 M9 4l3 3l3-3 M9 20l3-3l3 3 M3 11l4-2V5 M21 13l-4 2v4 M3 13l4 2v4 M21 11l-4-2V5',
+    bath:'M2 12h20v2c0 4-3 6-6 6H8c-4 0-6-3-6-6z M6 21v1m12-1v1M7 9Q5 7 7 5M12 9c-3-3 3-4 0-7M17 9q-2-2 0-4',
+    pump:'M4 12l12-6 3 6-12 6-3-6Z M16 7l4-2 2 5-4 1M7 18l2 4 4-2-2-4M3 12l-2 1m3 2-2 1 M10 10l2 4',
+    gear:'M14 4l-2 5 3 3 5-2c0 5-4 7-8 5l-6 6a2 2 0 0 1-3-3l6-6C6 8 10 3 14 4Z',
+    map:'M3 4L10 2l5 3 6-2v16l-6 2-5-3-7 2z M10 2v16m5-13v16',
+    scoop:'M3 5v7c0 5 3 9 9 9s9-4 9-9V5 M12 2v12l-4-4m4 4 4-4M6 16h12',
+    burst:'M12 3C10 7 5 10 5 14a7 7 0 1 0 14 0C19 10 14 7 12 3Z M9 14c0 2 1 3 2 3',
+    cargo:'M2 6L12 2l10 4v12l-10 4-10-4zM2 6l10 4 10-4m-10 4v12M7 4l10 4v5',
+    down:'M3 3l9 7 9-7M3 11l9 7 9-7',
+    locate:'M12 1v5M1 12h5m6 6v5m6-11h5 M20 12a8 8 0 1 1-16 0a8 8 0 0 1 16 0 M10 14l2-4 2 4',
+    close:'M5 5l14 14M19 5L5 19', line:'M5 13a7 7 0 1 0 14 0M5 13l4 3M12 11V2L8 6m4-4 4 4',
+    prism:'M2 10l5-6h10l5 6-10 11zM2 10h20M8 10l4 11 4-11-4-6z',
+    arrow:'M4 12h16m-6-6 6 6-6 6',
+    eye:'M2 12Q12-3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'
+  };
+  function p3Icon(name) {
+    return '<svg aria-hidden="true" class="hc-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+p3Icons[name]+'"/></svg>';
+  }
+  function p3Btn(id,label,icon,key,title) {
+    return '<button type="button" data-hc="'+id+'" id="hc-'+id+'" title="'+(title||label)+'">'+(icon?p3Icon(icon):'')+'<span>'+label+'</span>'+(key?'<kbd>'+key+'</kbd>':'')+'</button>';
+  }
+  function p3Build() {
+    if(p3UI)return;
+    var root=document.createElement('div');root.id='hc';
+    root.innerHTML=
+      '<div id="hc-game">'+
+      '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Sunrise, sunset and weather"><i id="hc-sun"></i><span id="hc-clock"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+'</div>'+
+      '<div class="hc-right hc-group"><b id="hc-cash"></b><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
+      '<div id="hc-outdoors"><div id="hc-rail">'+
+      '<div id="hc-stamp">'+p3Icon('mark')+'<div>SLUICE<small>HOLLOW CREEK</small></div></div>'+
+      '<div class="hc-instruments">'+
+      '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
+      '<div id="hc-depth"><small>Depth</small><b></b></div>'+
+      '<button id="hc-cargo" data-hc="cargo" title="Open cargo manifest [I]"><small>Ore cargo</small><b></b></button></div>'+
+      '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Outfit','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
+      '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch (right click)')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
+      '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
+      '<div id="hc-cue"></div>'+
+      '</div>'+
+      '<div id="hc-warm"><div id="hc-steam"><div><small>THE BANYA</small><strong id="hc-heat"></strong></div><div id="hc-teach"></div>'+
+      '<div id="hc-guestlist"></div>'+p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+p3Btn('bell','Ring bell','','','Call in a visitor from outside')+'</div></div>'+
+      '</div><div id="hc-earned" role="status"></div><section id="hc-desk" hidden></section>';
+    canvas.parentNode.appendChild(root);p3UI=root;
+    root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
+    root.addEventListener('click',function(e){
+      var b=e.target.closest('[data-hc]'); if(!b||b.disabled)return;
+      e.stopPropagation();p3Action(b.dataset.hc); if(!p3Pane){b.blur();canvas.focus({preventScroll:true});}
+    });
+    root.addEventListener('contextmenu',function(e){e.preventDefault();});
+    if(!p3El.bath||!ENABLE_BATH)p3El.bath.hidden=true;
+  }
+  function p3Key(e) {
+    if (!p3 || e.altKey || e.metaKey || e.ctrlKey || gamePaused || mobileLandscapeBlocked) return false;
+    var k=e.key.toLowerCase();
+    if(p3Pane) {
+      if(k==='tab'||k==='enter'||k===' ')return true;
+      if(!e.repeat && (k==='escape'||k==='g'||k==='j')) {
+        if(k==='g'&&p3Pane!=='rig')p3Open('rig');
+        else if(k==='j'&&p3Pane!=='book')p3Open('book');
+        else p3Close();
+      }
+      e.preventDefault();return true;
+    }
+    if (sluiceStationOpen || ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
+    if (bathMode) return false;
+    var actions={g:'rig',j:'book',v:'bath',h:'hide',y:'gate',n:'nav',x:'jet',u:'line',c:'cold'};
+    if (p3Jet.armed && k==='escape') {p3Jet.armed=false;p3Jet.pointer=null;e.preventDefault();return true;}
+    if(!actions[k] || (k==='c'&&!p3Jet.armed) || (k==='u'&&!p3.recall))return false;
+    e.preventDefault();if(!e.repeat)p3Action(actions[k]);return true;
+  }
+  function p3Action(key) {
+    if (gamePaused||!p3)return;
+    if(key==='wash') {if(sluiceStationCanOpen()) sluiceStationToggle();else showMsg('Return to the mill at the surface to wash your haul.');}
+    if(key==='scoop')siphonToggle();
+    if(key==='tank')siphonCycle();
+    if(key==='jet')p3ToggleJet();
+    if(key==='cold'&&p3.pump>=2)p3Jet.cooling=!p3Jet.cooling;
+    if(key==='line')p3Recall();
+    if(key==='dump')siphonDump();
+    if(key==='gate'){
+      if(!p3AtGate())showMsg('The spillway valve is at the mill.');
+      else if(!p3.cistern)showMsg('Wash soil and sell finds to fill the mill tank.');
+      else {p3Gate=!p3Gate;sfxPlay('ui-click');}
+    }
+    if(key==='dawn'||key==='dusk'){p3WindClock(key==='dawn'?.228:.728);p3Close();}
+    if(key==='bath') {if(p3Town())p3Welcome();else showMsg('Return to town to visit the bathhouse.');}
+    if(key==='bell')p3Invite();
+    if(key==='vent'){p3.vent=!p3.vent;sfxPlay('ui-click');}
+    if(key==='leave')bathExit();
+    if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg('Press H or tap the eye to bring back the instruments.');}
+    if(key==='nav')p3Nav=!p3Nav;
+    if(key==='cargo')cargoManifestToggle();
+    if(key==='rig'||key==='book'||key==='weather'||key==='almanac')p3Open(key);
+    if(key==='close')p3Close();
+    if(key==='close-tow')p3Close();
+    if(key==='rescue'){
+      if(p3.recall && p3.hold<=0 && player.y>=SKY_ROWS*TILE+2){p3Close();p3Recall();}
+      else p3Open('tow');
+    }
+    if(key==='tow-back'){p3Close();siphonStop();siphon.equipped=false;bailoutToTown();}
+    if(key==='catalog'){p3Close();ledgerToggle();}
+    if(key==='shop'){p3Close();if(p3Town())enterShopFloor();}
+    if(key==='hints'){p3.hints=!p3.hints;p3Open('book');}
+    if(key.indexOf('weather-')===0){p3Front(key.slice(8));p3Close();}
+    if(key.indexOf('part-')===0){p3Tab=key.slice(5);p3Open('rig');}
+    if(key==='order')p3Buy();
+    p3LastHud=0;
+  }
+  function p3Text(el,s){s=String(s);if(el.textContent!==s)el.textContent=s;}
+  function p3Lit(b,flag) {if(b.classList.contains('lit')!==!!flag)b.classList.toggle('lit',!!flag);}
+  function p3ShowShell(){
+    if(!p3UI)return;
+    var el=p3El.earned;
+    var count=p3Loot.n || 1;
+    var gain='+'+count+' pearl shell'+(count>1?'s':'')+(p3Loot.n?'    ·    $'+count*BATH_VISIT.pay:'');
+    el.innerHTML=p3Icon('shell')+'<div><b>'+gain+'</b><small>'+(p3Loot.name?p3Loot.name+' shed the last stone':'Found in the old workings')+'</small></div>';
+    el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit');
+  }
+  function p3AimText() {
+    if(!p3Nav)return 'Show bearing';
+    var h=hollowsNext();
+    if(!h)return 'All six pearls recovered';
+    var x=player.x+PLAYER_W*.5,y=player.y+PLAYER_H*.5;
+    var deep=y>SKY_ROWS*TILE+TILE*.65;
+    var dx=(deep?h.x:h.entryX)-x,dy=h.y-y;
+    var mark=Math.abs(dx)<TILE*1.5?(deep&&dy<0?'↑':'↓'):(dx>0?'→':'←');
+    var side=Math.round(Math.abs(dx)/TILE);
+    if(deep && side>2)mark=dx>0?(dy>TILE*2?'↘':dy<-TILE*2?'↗':'→'):(dy>TILE*2?'↙':dy<-TILE*2?'↖':'←');
+    var dist=Math.round((deep?Math.hypot(dx,dy):Math.abs(dx))/TILE);
+    return h.name+'   '+mark+' '+(!deep&&side<2?'  Dig here':dist+' m');
+  }
+  function p3Cue() {
+    if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   V  Bring to the baths';
+    if(p3Jet.armed)return (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');
+    if(siphon.equipped)return 'Scoop running   /   F to stow   ·   Right click to dump & launch';
+    if(!p3.hints)return '';
+    if(player.fuel<maxFuel*.23&&player.y>SKY_ROWS*TILE)return p3.recall?'U    Winch home with your cargo':'Low fuel    /    Space to climb back to town';
+    if(p3.played<6)return 'A D   Drive      S   Dig      Space   Fly      Drag the soft slime';
+    if(p3.played<12 && player.y<SKY_ROWS*TILE)return 'A visitor from the sky. Try bouncing it off the roof of your rig.';
+    if(player.y>(SKY_ROWS+2)*TILE&&!hollowsFound())return 'Find the glowing pearl   ·   F scoops water   ·   Space flies up';
+    if(hollowsFound()===1 && p3.pump<1 && player.y>(SKY_ROWS+2)*TILE && player.y<(SKY_ROWS+12)*TILE)
+      return 'Hold Space to climb the shaft   ·   Steer onto land at the top';
+    if(p3Town()&&hollowsFound()&&p3.pump<1 && money>=85)return 'Hydrojet available    /    G to outfit your rig';
+    if(paydirt.pending && paydirt.pending.status==='ready')return 'P    Collect your wash at the mill';
+    if(p3Town()&&bathGuests.some(function(g){return !g.paid;})&&!bathServed)return 'V    A guest is waiting in the bathhouse';
+    if(p3.played<38&&p3Town()&&!hollowsFound())return 'Follow the turquoise seam below the mill   ·   Hold S to drill';
+    if(p3Town()&&paydirtUsed()>=2)return 'P    Wash your load at the mill';
+    if (p3.played<52 && p3Town())return 'P    Try the mill with the starter gravel';
+    return '';
+  }
+  function p3BathHud() {
+    var t=bathThermalTemperature(), litres=Math.floor(bathWater/100), info='';
+    var bed=hearthBeds.boiler;
+    var burning=bed.chunks.some(function(b){return b.lit&&!b.ash;});
+    var ready=bathCanServe(), fuel=bed.chunks.some(function(b){return !b.ash;});
+    if (bathWater<BATH_MIN_WATER) info=bathWaterCount()<4000-bathWater?'Bring water from a spring. Scoop it with F, then come back.':
+      bathTool.mode==='hose'?'Hold over the copper bowl to pour. Aim for 60–75 L.':'Press 2 for the hose. Pour at least 40 L into the copper bowl.';
+    else if(p3.vent)info='Vent open. It closes automatically at 38°C.';
+    else if(t>48)info='Too hot. Open the vent with Cool bath or add cold water.';
+    else if(ready)info='Bath ready. Guests hop in themselves. Try the claw with 1.';
+    else if(!fuel)info=bathCoalCount()?'Press C and click inside the firebox below the tub to drop coal.':'Drill a coal seam and return with the coal in your cargo bay.';
+    else if(!burning)info='Press F. Drag the striker across the coal to throw sparks.';
+    else info='Tap B to pump the bellows. Guests soak at 30–48°C.';
+    if(bathTool.mode==='claw')info=bathTool.held?'Move the claw over the bath. Click to release.':'Point at a guest and click to grab. Click again to let go.';
+    if(!bathGuests.length&&skySlimes.length&&skySlimes[0].age>1.2)info='Ring the bell to invite a visitor from outside.';
+    p3El.vent.hidden=t<40&&!p3.vent;
+    p3Text(p3El.vent.querySelector('span'),p3.vent?'Close vent':'Cool bath');
+    p3Lit(p3El.vent,!!p3.vent);
+    p3Text(p3El.heat,litres+' L  ·  '+t.toFixed(1)+'°C');p3Lit(p3El.heat,ready);
+    if(isMobile)info=info.replace('Press 2 for the hose.', 'Tap Hose.').replace('Press C and click inside the firebox below the tub to drop coal.','Pick coal, then tap the firebox below the tub.').replace('Press F.','Tap Striker.').replace('Tap B to pump the bellows.', 'Pump the bellows.').replace('Try the claw with 1.', 'Try the claw.').replace('Scoop it with F','Scoop it').replace('click','tap').replace('Click','Tap');
+    p3Text(p3El.teach,info);
+    p3El.bell.hidden=bathGuests.length>=bathGuestCap||(!skySlimes.length&&!siphon.passenger);
+    p3Text(p3El.guestlist,bathGuests.map(function(g){return p3Name(g.s.id)+'  '+(g.paid?'✓':Math.floor(100*g.soak/BATH_VISIT.seconds)+'%');}).join('   ')||'Waiting for guests');
+  }
+  function p3Refresh(){
+    if (!p3||!player||introPhase!=='done'){if(p3UI)p3UI.hidden=true;return;}
+    if(!p3UI)p3Build();
+    var hide=gameWon||gameOver||sluiceStationOpen||ledgerOpen||cargoManifestOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
+    if(p3UI.hidden!==hide)p3UI.hidden=hide;
+    if(hide || p3Pane) return;
+    var now=performance.now();if(now-p3LastHud<87)return;p3LastHud=now;
+    var a=p3El;
+    a.bath.hidden=!ENABLE_BATH;
+    a.outdoors.hidden=bathMode;a.warm.hidden=!bathMode;
+    var height=Math.max(52,Math.round(consoleHeight()));
+    if(p3UI.style.getPropertyValue('--rail')!==height+'px') p3UI.style.setProperty('--rail',height+'px');
+    p3UI.className=(bathMode?'inside ':'')+(p3Watch&&!bathMode?'watch ':'')+(isMobile?'mobile':'');
+    p3Text(a.cash,'$'+money.toLocaleString('en-US'));p3Text(a.count,p3.shells);
+    if(bathMode){p3BathHud();return;}
+    var mins=Math.floor(timeOfDay*1440)%1440;
+    p3Text(a.clock,'Day '+p3.day+'  ·  '+('0'+Math.floor(mins/60)).slice(-2)+':'+('0'+mins%60).slice(-2));
+    var sym=weather.pcp>.04?(rain.climate.kind==='snow'?'snow':'weather'):computeSunY(timeOfDay)>0?'sun':'moon';
+    if(a.sun.dataset.symbol!==sym){a.sun.dataset.symbol=sym;a.sun.innerHTML=p3Icon(sym);}
+    var fuel=Math.round(player.fuel/maxFuel*100),hull=Math.round(player.hull/getMaxHull()*100);
+    p3Text(a.fuel,fuel+'%'); p3Text(a.hull,hull+'%');
+    a.fbar.style.width=fuel+'%';a.hbar.style.width=hull+'%';
+    p3Lit(a.fbar,fuel<20);p3Lit(a.hbar,hull<30);
+    var d=Math.floor((player.y+PLAYER_H-SKY_ROWS*TILE+.1)/TILE);
+    p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');p3Text(a.depth.lastChild,(d<-1?-d:Math.max(0,d))+' m');
+    p3Text(a.cargo.lastChild,cargoUsed()+' / '+maxCargo);
+    p3Lit(a.cargo,cargoUsed()>=maxCargo);
+    var count=paydirtStored()+paydirtUsed();
+    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice'+(count?' · '+count:''));
+    p3Lit(a.wash,!!(count || paydirt.pending)&&sluiceStationCanOpen());
+    var waiting=bathGuests.filter(function(g){return !g.paid;}).length;
+    p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?' · '+waiting:''));
+    p3Lit(a.scoop,siphon.equipped);p3Lit(a.jet,p3Jet.armed);p3Lit(a.cold,p3Jet.cooling);
+    a.gate.hidden=!p3AtGate()||!p3.cistern;
+    p3Text(a.gate.querySelector('span'),(p3Gate?'Close':'Spillway')+' '+Math.ceil(p3.cistern/100)+' L');
+    p3Lit(a.gate,p3Gate);
+    a.jet.hidden=!p3.pump;a.cold.hidden=!(p3.pump>=2 && p3Jet.armed);
+    a.line.hidden=!p3.recall||d<1;a.line.disabled=p3.hold>0;
+    a.dump.hidden=!(siphonTotal()||siphon.passenger);
+    a.tank.hidden=!(siphonTotal()||siphon.equipped||p3Jet.armed);
+    var tank=liquidCatalog[siphon.selected];
+    p3Text(a.tank.querySelector('span'), tank.name+' '+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
+    p3Text(a.tip.querySelector('span'),p3AimText());
+    var str=p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
+  }
+  // The field catalogue doubles as the rig's radio. The existing town shop
+  // still carries consumables, exhaust cosmetics and the commodity board.
+  function p3Parts(){
+    var pump=p3.pump;
+    function component(id,icon,name,desc,unit) {
+      var lv=upgrades[id+'Level'], cost=shop[id][lv];
+      return {id:id,icon:icon,name:name,detail:desc,level:lv,top:shop[id].length,price:cost,shells:0,stat:unit};
+    }
+    var items=[
+      {id:'pump',icon:'pump',name:['Hydrojet','Frost coil','Monsoon turbine','Monsoon turbine'][pump],
+       detail:['Fire a continuous stream of anything in your tank. Hold the mouse button to sweep material, throw a visitor or build a waterfall. Includes a first fill.',
+       'Freeze water as it leaves the nozzle. Make snowbanks underground, blast a tunnel full of powder, then scoop it back up.',
+       'More than twice the original discharge. Brace against the recoil or use it to fly. Pull in whole banks of snow with the wider intake.',
+       'The big turbine is fitted. Aim downward in flight and feel the thrust. Try water and snow in the same shaft.'][pump],
+       stat:['X to equip   /   160 L tank','C to chill   /   250 L tank','High thrust   /   380 L tank','X to equip   /   C to chill'][pump],level:pump,top:3,price:[85,245,960][pump],shells:[0,1,2][pump]},
+      {id:'signal',name:'Pearl seeker',icon:'locate',level:p3.signal,top:1,price:130,shells:1,
+        detail:'A school of luminous motes drifts out of the lamp, pointing through the rock toward the next lost pearl. Follow the current.',
+        stat:'Underground   /   Always active'},
+      {id:'recall',name:'Rescue winch',icon:'line',level:p3.recall,top:1,price:380,shells:1,
+        detail:'Pull your rig back to the depot with every last piece of ore. The line also catches you when your tank runs dry underground.',
+        stat:'U to return   /   20 s cooldown'},
+      component('drill','down','Auger','Cut into harder deposits and drill faster. The top tier bores through any mineral in the valley.', Math.round((DRILL_SPEED[upgrades.drillLevel]||1)*100)+'% speed   /   '+drillTierName(upgrades.drillLevel)),
+      component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Tank upgrades include a refill.',maxFuel+' L in the current tank'),
+      component('cargo','cargo','Cargo bay','Bring more ore home in a single expedition. Dirt travels in its own bin, separate from valuables.',maxCargo+' ore slots   /   '+paydirtCapacity()+' scoops'),
+      component('booster','arrow','Lift engines','Shorter launches, harder braking, and stronger vertical thrust above and below ground.',Math.round(100*getBoosterThrustMult())+'% thrust'),
+      component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. The surface yard has free repairs.',getMaxHull()+' hull strength'),
+      component('vert','line','Roof drill','Hold thrust against rock to cut a new shaft upward. Useful if the way home is blocked.','Thrust into a ceiling'),
+      component('heat','sun','Thermal bit','Cut into the deep permafrost to open the path below the ice.','For frozen rock below 200 m'),
+      component('shield','prism','Heat shield','Reduce magma damage. The second shield makes the hull immune to molten rock.','For the volcanic layers')];
+    return items;
+  }
+  function p3Price(row) {
+    return row.level>=row.top?'Fitted':'$'+row.price.toLocaleString('en-US')+(row.shells?' + '+row.shells+' shell'+(row.shells===1?'':'s'):'');
+  }
+  function p3Buy() {
+    var item=p3Parts().find(function(i){return i.id===p3Tab;});
+    if(!item||!p3Town()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
+    money-=item.price;p3.shells-=item.shells;
+    if(p3Tab==='pump'){
+      p3.pump++;
+      siphon.capacity=[16000,16000,25000,38000][p3.pump];
+      if(p3.pump===1){
+        siphon.tank[0]+=Math.min(8500,siphon.capacity-siphonTotal());
+        if(siphon.tank[0])siphon.selected=0;
+      }
+      if(!p3Jet.armed)p3ToggleJet();
+      p3Jet.cooling=p3.pump===2;
+    } else if(p3Tab==='recall'||p3Tab==='signal')p3[p3Tab]=1;
+    else {
+      upgrades[p3Tab+'Level']++;
+      maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();player.fuel=maxFuel;
+    }
+    sfxPlay('ui-confirm');saveNow('outfit');
+    p3Message=item.name+' fitted. '+(p3Tab==='pump'?(p3.pump===2?'Chiller on. Aim and hold to spray snow.':'Aim and hold to spray. X stows the nozzle.'):'Ready to go.');
+    p3Open('rig',true);
+  }
+  function p3Close() {
+    p3Pane='';p3El.desk.hidden=true;p3El.desk.innerHTML='';p3Message='';
+    p3El.game.hidden=false;
+    p3LastHud=0;lastTime=performance.now();simDebt=0;
+    Object.keys(keys).forEach(function(key){keys[key]=false;});
+    canvas.focus({preventScroll:true});sfxPlay('ui-click');
+  }
+  function p3Specimen(row) {
+    // A copperplate drawing of the actual equipment in the shop window.
+    var id=row.id,blue=(id==='pump'&&p3.pump>0)||id==='signal',color=blue?'#9fe6da':'#f3c579';
+    var spinner='<circle cx="160" cy="74" r="48" stroke="#597675" fill="none" stroke-dasharray="2 5"/>';
+    var art='';
+    if(id==='pump'){
+      var ribs='';
+      for (var i=0;i<6;i++)ribs+='<rect x="'+(130+i*7)+'" y="58" width="4" height="32" rx="1" fill="#e8bc77"/>';
+      art='<g transform="rotate(-12 160 75)"><path d="M118 83v23q0 16 16 16h21q16 0 16-16V94" fill="none" stroke="#182025" stroke-width="13"/><path d="M118 83v23q0 16 16 16h21q16 0 16-16V94" fill="none" stroke="#9ab6b0" stroke-width="6"/><rect x="76" y="64" width="155" height="22" rx="3" fill="#a96b3d"/><path fill="#467173" d="M80 54h28l13 9v24l-13 9H80l-8-9V63Z"/><circle cx="96" cy="75" r="14" fill="#1d3038"/><path d="M96 75l7-6" stroke="#ecae62" stroke-width="3"/><circle cx="96" cy="75" r="3" fill="#fede9d"/><rect x="123" y="54" width="69" height="41" rx="4" fill="#594031"/>'+ribs+'<rect x="174" y="51" width="11" height="46" rx="3" fill="#7eb6ad"/><path d="M192 60h30l16 9v11l-16 10h-30Z" fill="#728c8b"/><path d="M196 67h25l11 6h-36Z" fill="#bedbd0"/><rect x="233" y="64" width="11" height="22" fill="#ecc06e"/><g stroke="'+color+'" stroke-width="2" stroke-dasharray="4 4"><path d="M249 71l29-5M249 75h39M249 79l29 5"/></g></g>';
+    }else{
+      var paths=p3Icons[row.icon]||p3Icons.gear;
+      art='<g transform="translate(121 35)scale(3.25)" fill="#1d3339" stroke="'+color+'" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"><path d="'+paths+'"/></g>';
+    }
+    return '<svg class="hc-plate" viewBox="0 0 320 148" aria-hidden="true" fill="none" stroke="#172326" stroke-width="1.6"><path d="M12 74H308 M160 10V138" stroke="#415a5a" stroke-dasharray="4 4"/>'+spinner+art+'</svg>';
+  }
+  function p3Bench(){
+    var list=p3Parts(),row=list.find(function(r){return r.id===p3Tab;});
+    var fitted=row.level===row.top,needed=Math.max(0,row.shells-p3.shells),cash=Math.max(0,row.price-money);
+    var issue=fitted?'':!p3Town()?'Available in town.':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'Wash or sell another $'+cash.toLocaleString('en-US')+' of material.':'';
+    return '<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
+      return '<button data-hc="part-'+r.id+'" aria-pressed="'+(r.id===p3Tab)+'">'+p3Icon(r.icon)+'<span>'+r.name+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+p3Price(r)+'</b></button>';
+    }).join('')+'</div><article>'+p3Specimen(row)+'<div class="over">'+(row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop')+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+row.name+'</h3><p>'+row.detail+'</p><div class="hc-stat">'+row.stat+'</div><button class="hc-buy" data-hc="order" '+(fitted||issue?'disabled':'')+'>'+(fitted?'Fully fitted':'Install  ·  '+p3Price(row))+'</button><p class="hc-status" role="status">'+(p3Message||issue)+'</p></article></div>';
+  }
+  function p3FieldBook() {
+    var h=hollowsNext();
+    var page='<div class="hc-pages"><article><small>Field notes  /  Hollow Creek</small><h3>'+(h?h.name:'The six pearls')+'</h3>'+
+      '<p>'+(h?(h.index===0?'Look for the turquoise outcrop beneath the mill chute. Hold S until the ceiling gives way. Try a short burst of thrust toward the pearl.':'Look for a seam '+Math.abs(h.c-DECK_CENTER_COL)+' m '+(h.c<DECK_CENTER_COL?'west':'east')+' of the town marker. There’s a signal about '+h.depth+' m below the grass.'):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
+      '<div class="hc-sites">'+hollowsSites.map(function(site,i){return '<div class="'+(site.found?'found':site===h?'next':'')+'"><b>'+(site.found?'◆':'◇')+'</b> '+(site.found||site===h?site.name:'Uncharted')+'<span>'+site.depth+' m</span></div>';}).join('')+'</div>'+
+      '<div class="hc-stat">'+hollowsFound()+' of '+hollowsSites.length+' pearls  ·  '+bathServed+' guests bathed</div>'+
+      (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
+      '<h4>Drive & explore</h4><p>A / D to drive, S to dig, Space or W to fly. Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
+      '<h4>Bring it home</h4><p>Park at the yellow fuel pumps to repair, sell ore and deposit soil. Press P in town to wash it. Selling fills the mill tank. Y opens the spillway above the first spring. Each pearl lights a lamp and adds 15 L of capacity. G fits upgrades. Click the red shop for explosives, supplies and exhausts.</p>'+
+      '<h4>Play with water</h4><p>Toggle F to scoop water, snow or a resting visitor. Right click to dump the whole tank and launch. R selects a tank. Equip a purchased Hydrojet with X and hold to spray. Click the clock to change the weather.</p>'+
+      '<h4>Collect shells</h4><p>V opens the baths in town. Ring for a guest. Fill the tub with 2, drop coal with C, drag flint with F and pump the bellows with B. Keep 40 L or more at 30–48°C. Each soak earns a shell.</p>'+
+      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div></article></div>';
+    return page;
+  }
+  function p3Open(page,keep){
+    if(!p3UI || bathMode || !siphonAvailable() || sluiceStationOpen||bathFading)return;
+    if(!keep)p3Message='';
+    if(!p3Pane) {
+      Object.keys(keys).forEach(function(k){keys[k]=false;});
+      touch.active=false;p3Jet.pointer=null;surfaceSlimeGrabEnd(undefined,true);
+      sfxPlay('ui-click');
+    }
+    var scroll=p3El.desk.querySelector('.hc-list');
+    var y=scroll?scroll.scrollTop:0;
+    p3Pane=page;p3El.game.hidden=true;p3El.desk.hidden=false;
+    var title=page==='tow'?'Recovery truck':page==='book'?'Field journal':page==='weather'?'Sky & weather':'Outfit the rig';
+    var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+Math.floor(money*.10)+' (10% of your cash). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
+      '<div class="hc-front"><p>Call a short weather front or wind the sky forward to the next sunrise or sunset. The clock keeps running afterward.</p><div>'+
+      p3Btn('weather-clear','Clear skies','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-snow','Snow','snow')+'</div><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div></div>':p3Bench();
+    p3El.desk.innerHTML='<div class="hc-window '+page+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header><h2>'+title+'</h2><span>$'+money.toLocaleString('en-US')+'</span>'+p3Icon('shell')+p3.shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
+      inner+'<footer>'+ (page==='book'?p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Outfit','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
+      p3Btn('book','Journal','map','J')+(p3Town()?p3Btn('shop','Town shop','gear'):p3Btn('rescue','Get home','line')) )+'<span>'+(saveLastOk?'v29.2.0':'Save failed')+'</span></footer></div>';
+    var nc=p3El.desk.querySelector('.hc-list'); if(nc)nc.scrollTop=y;
+    p3El.desk.querySelector('[data-hc="close"]').focus({preventScroll:true});
+  }
+  // A read-only playtest summary for smoke tests and bug reports.
+  window.__creek={info:function(){
+    return !p3?null:{version:GAME_VERSION,pearls:hollowsFound(),shells:p3.shells,guests:bathServed,jet:p3.pump,signal:p3.signal,winch:p3.recall,
+      door:p3Pane,room:bathMode?'baths':sluiceStationOpen?'mill':'field',temp:Math.round(bathThermalTemperature()*10)/10,litres:Math.floor(bathWater/100),
+      bulk:paydirtUsed()+paydirtStored(),slimes:jelloBodies.filter(function(b){return b.surfaceSlime;}).map(function(b){return b.surfaceSlime.id;}),weather:rain.climate.kind};
+  }};
   /* Compact live evidence. Detailed inventories stay behind one button. */
   var perfPanel = null;
   function perfPanelSync() {
@@ -76985,7 +80210,7 @@
      without ever feeding render deformation back into collision energy.
      These are guests, independent of the parked underground NPC brains. */
   var skySlimes = [];
-  var SKY_SLIME_FIRST_DELAY = 90; // First fall is 30s before the opening sunset.
+  var SKY_SLIME_FIRST_DELAY = 6; // First fall is 30s before the opening sunset.
   var skySlimeNext = SKY_SLIME_FIRST_DELAY;
   var skySlimeFirstArrival = true;
   var skySlimeSerial = 1;
@@ -77049,6 +80274,7 @@
     var sx = automatic ? landX + 105 + Math.random() * 55 : landX;
     var sy = isFinite(y) ? y : SKY_ROWS * TILE - 380 - Math.random() * 90;
     var s = skySlimeFresh(sx, sy);
+    s.hue = [152,338,197,36,271,11,155,211][s.id%8];
     s.vy = 125 + Math.random() * 32;
     // A diagonal arrival is legible against the vertical town silhouettes.
     var fallTime = (Math.sqrt(s.vy * s.vy + 2 * SKY_SLIME_GRAVITY *
@@ -77083,7 +80309,9 @@
 
   function skySlimeHydrate(data) {
     if (!data || !isFinite(data.x) || !isFinite(data.y)) return null;
+    var nextId=skySlimeSerial;
     var s = skySlimeFresh(data.x, data.y);
+    if (isFinite(data.id) && data.id>0) skySlimeSerial=nextId;
     Object.keys(data).forEach(function (key) {
       if (key.charAt(0) !== '_' && key !== '__proto__' && key !== 'constructor') s[key] = data[key];
     });
@@ -77558,6 +80786,7 @@
   }
 
   function skySlimeLandingX() {
+    if (skySlimeFirstArrival) return TILE*(DECK_CENTER_COL-0.3);
     if (typeof bathPickSite === 'function' && bathPickSite()) {
       // Land on the dry approach within sight of the tower. Natural ponds
       // remain water sources, not construction lots.
@@ -77647,7 +80876,7 @@
       skySlimeNext -= dt;
       if (skySlimeNext <= 0 && skySlimeSpawn()) {
         skySlimeFirstArrival = false;
-        skySlimeNext = 28 + Math.random() * 18;
+        skySlimeNext = 22 + Math.random() * 15;
       }
     }
     skySlimeVisitTick(dt);
@@ -78654,6 +81883,11 @@
     // Keep the DOM pause button clear of the shop's BACK arrow (see above).
     syncPauseBtnForShop();
     sluiceStationSyncButton();
+    if (typeof p3Refresh === 'function') p3Refresh();
+    if (p3Pane) {
+      gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
+      return;
+    }
     if (!cargoManifestOpen && !ledgerOpen && !gamePaused) paydirtAdvance(dt);
     if (sluiceStationOpen) {
       if (typeof gamepadTick === 'function') gamepadTick(dt);
@@ -78665,8 +81899,8 @@
 
     // Stage 5a — advance the day/night cycle. Pure modulo wrap; pause /
     // restart logic can be layered later if we ever want it.
-    if (!SUN.paused) timeOfDay += dt / DAY_CYCLE_SECONDS;
-    if (timeOfDay >= 1) { timeOfDay -= 1; moonPhase = (moonPhase + 0.125) % 1; }
+    if (!SUN.paused) timeOfDay += p3SkyStep(dt);
+    if (timeOfDay >= 1) { timeOfDay -= 1; if (p3) p3.day++; moonPhase = (moonPhase + 0.125) % 1; }
     if (timeOfDay < 0)  timeOfDay += 1;
 
     // v17.84 — once the intro has settled and the world has rendered, drop into
@@ -79053,6 +82287,8 @@
     softPlayTick(dt);
     var _t0 = performance.now();
     update(dt);
+    if (typeof hollowsTick === 'function') hollowsTick(dt);
+    if (typeof p3Tick === 'function') p3Tick(dt);
     var _t1 = performance.now();
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
     try { updateCombat(dt); } catch (e) { if (!window.__combatErr) { window.__combatErr = String(e) + '\n' + (e.stack||''); console.error('updateCombat threw:', e); } }
@@ -79112,7 +82348,7 @@
     _ts = performance.now();
     var _bathPart = performance.now(); liquidToolSync(); perfMark('bath.syncReadback', _bathPart);
     _bathPart = performance.now(); mineralLiquidTick(dt); perfMark('bath.streaming', _bathPart);
-    _bathPart = performance.now(); siphonTick(dt); perfMark('bath.scoop', _bathPart);
+    _bathPart = performance.now(); siphonTick(dt); p3JetTick(dt); perfMark('bath.scoop', _bathPart);
     if (!gameOver && !gameWon) {
       _bathPart = performance.now(); skySlimeTick(dt); perfMark('bath.visitors', _bathPart);
       _bathPart = performance.now(); bathGuestTick(dt); perfMark('bath.guests', _bathPart);

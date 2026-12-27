@@ -234,6 +234,11 @@
     // Keep the DOM pause button clear of the shop's BACK arrow (see above).
     syncPauseBtnForShop();
     sluiceStationSyncButton();
+    if (typeof p3Refresh === 'function') p3Refresh();
+    if (p3Pane) {
+      gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
+      return;
+    }
     if (!cargoManifestOpen && !ledgerOpen && !gamePaused) paydirtAdvance(dt);
     if (sluiceStationOpen) {
       if (typeof gamepadTick === 'function') gamepadTick(dt);
@@ -245,8 +250,8 @@
 
     // Stage 5a — advance the day/night cycle. Pure modulo wrap; pause /
     // restart logic can be layered later if we ever want it.
-    if (!SUN.paused) timeOfDay += dt / DAY_CYCLE_SECONDS;
-    if (timeOfDay >= 1) { timeOfDay -= 1; moonPhase = (moonPhase + 0.125) % 1; }
+    if (!SUN.paused) timeOfDay += p3SkyStep(dt);
+    if (timeOfDay >= 1) { timeOfDay -= 1; if (p3) p3.day++; moonPhase = (moonPhase + 0.125) % 1; }
     if (timeOfDay < 0)  timeOfDay += 1;
 
     // v17.84 — once the intro has settled and the world has rendered, drop into
@@ -633,6 +638,8 @@
     softPlayTick(dt);
     var _t0 = performance.now();
     update(dt);
+    if (typeof hollowsTick === 'function') hollowsTick(dt);
+    if (typeof p3Tick === 'function') p3Tick(dt);
     var _t1 = performance.now();
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
     try { updateCombat(dt); } catch (e) { if (!window.__combatErr) { window.__combatErr = String(e) + '\n' + (e.stack||''); console.error('updateCombat threw:', e); } }
@@ -692,7 +699,7 @@
     _ts = performance.now();
     var _bathPart = performance.now(); liquidToolSync(); perfMark('bath.syncReadback', _bathPart);
     _bathPart = performance.now(); mineralLiquidTick(dt); perfMark('bath.streaming', _bathPart);
-    _bathPart = performance.now(); siphonTick(dt); perfMark('bath.scoop', _bathPart);
+    _bathPart = performance.now(); siphonTick(dt); p3JetTick(dt); perfMark('bath.scoop', _bathPart);
     if (!gameOver && !gameWon) {
       _bathPart = performance.now(); skySlimeTick(dt); perfMark('bath.visitors', _bathPart);
       _bathPart = performance.now(); bathGuestTick(dt); perfMark('bath.guests', _bathPart);

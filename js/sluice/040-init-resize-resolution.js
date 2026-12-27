@@ -37,6 +37,7 @@
     moonPhase = MOON_PHASE_START;
     rainReset(rainNewWorldEnabled(), snowNewWorldEnabled());
     generateWorld();
+    if (typeof hollowsGenerate === 'function') hollowsGenerate();
     rainSeedLakes();
     snowSeedWorld();
     lightingInit();              // seed fog-of-war from the open sky (185-lighting.js)
@@ -72,6 +73,7 @@
     upgrades = { drillLevel: 1, fuelLevel: 1, hullLevel: 1, cargoLevel: 1, heatLevel: 0, shieldLevel: 0, vertLevel: 0, pumpLevel: 0, boosterLevel: 1 };
     maxCargo = getMaxCargo();
     maxFuel = getMaxFuel();
+    if (typeof p3Reset === 'function') p3Reset();
     // Dev mode: spawn with a roomy cargo bay + a varied test haul so the
     // pump-pad auto-sell reveal can be felt without grinding (press 'Y' to
     // reload it on demand; see devLoadTestHaul in 060 + the 'Y' hotkey in 350).
@@ -82,11 +84,8 @@
     // it would never appear; snapping keeps it in-region and visible.
     cam.snap = true;
     player = {
-      // Spawn on the shore just LEFT of the deck so the opening view frames the
-      // surface lake -> shore -> town. stationCenterCol() = DECK_CENTER_COL - 2;
-      // DECK_LEFT_COL-3 sits ~5 tiles left of that (outside the 2.2-tile shop
-      // proximity radius) and 2 tiles right of the lake's edge (solid shore).
-      x: (DECK_LEFT_COL - 3) * TILE + TILE / 2 - PLAYER_W / 2,
+      // Start directly over Lantern Spring, under the spillway.
+      x: (DECK_CENTER_COL - 6) * TILE + TILE / 2 - PLAYER_W / 2,
       y: DECK_ROW * TILE - PLAYER_H,
       vx: 0, vy: 0,
       fuel: maxFuel,
@@ -254,7 +253,7 @@
   // upgrade is meaningful and the player isn't stuck at a small tank.
   function getMaxFuel() {
     var lv = upgrades.fuelLevel;
-    var caps = [0, 30, 55, 85, 120, 165, 220];
+    var caps = [0, 55, 90, 135, 185, 245, 330];
     if (lv >= caps.length) return caps[caps.length - 1];
     if (lv < 1) return caps[1];
     return caps[lv];
@@ -792,7 +791,7 @@
     }
     // A short landscape viewport must fit the whole touch disc above the
     // console. The drawing and hit regions both use this same size.
-    DPAD_SIZE = Math.min(DPAD_SIZE, Math.max(56, (viewH - consoleHeight() - 16) / 1.82));
+    DPAD_SIZE = Math.min(DPAD_SIZE, Math.max(56, (viewH - consoleHeight() - (isMobile?74:16)) / 1.82));
     DPAD_BTN = DPAD_SIZE * 0.38;
     DPAD_CX = viewW - DPAD_SIZE * 0.9;
     // Anchor the d-pad above the bottom console (toolbar/bays), not the

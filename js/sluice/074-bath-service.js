@@ -203,7 +203,7 @@
     bathBeginHop(g, bathGuestQueueX(slot), F.fr * TILE - s.r, 0.7, 22, 'wait');
     if (!bathIntroSeen) {
       bathIntroSeen = true;
-      showMsg('A sky slime is waiting. Bring water and coal to the banya. Click the boiler beneath the tub to tend its fire. A striker is supplied; stone sometimes drops flint.', false,
+      showMsg('A guest has arrived. The bathhouse has water, flint and a few lumps of coal.', false,
         { key: 'bath-arrival', tag: 'BATHHOUSE' });
     }
     return true;
@@ -244,6 +244,7 @@
     g.s.bathed = true;
     bathSplashWater(g, 65);
     bathServed++;
+    p3GrantShell(1,g.s);
     money += BATH_VISIT.pay;
     bathFloats.push({ x: g.s.x, y: g.s.y - 38, t: 0, s: '+$' + BATH_VISIT.pay });
     if (bathMode) sfxPlay('sell-total');
@@ -288,14 +289,21 @@
     var s = g.s;
     if (ENABLE_JELLO && s.bathed) {
       var exitX = (banyaDoorX0 + banyaDoorX1) / 2, exitY = SKY_ROWS * TILE - 38;
-      if (!bathResidentExitClear(exitX, exitY, s)) return false;
-      // A full solver or occupied door keeps the paid guest indoors until there is room.
+      // If the doorstep is occupied, try the upper windows, then the sides.
+      // Keep the resident inside if every launch path is obstructed.
+      var door=exitX, spots=[[0,0],[0,77],[62,77],[-62,77],[0,145],[122,35],[-122,35]];
+      for(var k=0;k<spots.length;k++){
+        exitX=door+spots[k][0]; exitY=SKY_ROWS*TILE-38-spots[k][1];
+        if(bathResidentExitClear(exitX,exitY,s))break;
+      }
+      if(k===spots.length)return false;
+      // A full solver keeps the paid guest indoors until there is room.
       // Retrying cannot duplicate the payment or discard their identity.
       var resident = surfaceSlimeBuild(exitX, exitY, s);
       if (!resident) return false;
       // The first resident can leave before the solver has ever ticked.
       // Encode launch history with the upcoming substep, not its stale boot value.
-      jelloLaunchBody(resident, 65, -110, { h: JELLO_H * jelloImpulseScale() });
+      jelloLaunchBody(resident, (g.slot?-1:1)*(k?118:80), -110, { h: JELLO_H * jelloImpulseScale() });
       return true;
     }
     if (skySlimes.length >= SKY_SLIME_MAX) return false;
@@ -416,7 +424,7 @@
     var L = hearthRoomLayout(), meter = L.meter;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     hearthDrawNav(ctx, 'bath');
-    bathDrawPerformance(ctx, L);
+    if (devMode) bathDrawPerformance(ctx, L);
     bathToolDrawControls(ctx, L.tools);
     bathServiceButtons = [];
     var type = bathSilos.selected, available = hearthDevSupplies() ? 'FREE' : Math.floor(bathLiquidCount(type) / 100) + ' L';

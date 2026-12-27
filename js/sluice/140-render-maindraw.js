@@ -708,6 +708,7 @@
         drawSkyMountains(worldLeft, worldRight, surfaceY);
         perfMark('render.mountains', _rTs);
       }
+      if (typeof drawValley === 'function') drawValley(worldLeft, worldRight, surfaceY);
     }
 
     // Underground bg — drawn per-layer for visual variety
@@ -734,6 +735,7 @@
     prepareDarknessOverlay(startRow, endRow, startCol, endCol);
     perfMark('render.lightPrepare', _fogPrepareT);
     var _renderT1 = performance.now();
+    if (typeof hollowsBackground === 'function') hollowsBackground();
     if (!PERF_DISABLE_TERRAIN_CHUNKS) drawTerrainChunks(startRow, endRow, startCol, endCol);
     // v13.11 — cave walls are no longer a post-chunk pass. The biome wall
     // pattern is painted in the underground-bg pass BEHIND the chunks, and
@@ -1053,6 +1055,8 @@
 
     // ---- Pump pad ----
     drawPumpPad();
+    if (typeof drawValleyFront === 'function') drawValleyFront(worldLeft, worldRight, surfaceY);
+    if (typeof hollowsDraw === 'function') hollowsDraw();
 
     // ---- No Man's Zone caution banners (wind-blown blade flags at zone mouths) ----
     drawNmzBanners();
@@ -1224,6 +1228,8 @@
     // cell without a path to the surface (see 185-lighting.js).
     var _lf0 = performance.now();
     drawDarknessOverlay(startRow, endRow, startCol, endCol);
+    if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
+    if (typeof p3WorldDraw === 'function') p3WorldDraw();
     perfMark('render.lightFog', _lf0);
 
     // The optional whole-ground haze remains parked off since v24.53.
@@ -1259,7 +1265,7 @@
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    siphonHUD();
+    siphonButtons.length=0;
 
     // D-pad (mobile) — single overlay in the bottom-RIGHT corner. Most
     // players drive with their right thumb, so reach is best on that side.
@@ -1294,7 +1300,7 @@
     } else {
       // v11.3 — Console primitive. Empty bay frames; instruments land in stage 4.
       var _rCon = performance.now();
-      if (!PERF_DISABLE_CONSOLE) drawConsole();
+      if (!PERF_DISABLE_CONSOLE && (shopState !== 'closed' || cargoManifestOpen || ledgerOpen)) drawConsole();
       perfMark('render.console', _rCon);
       // v25.37 — the dock-sale payout reveal (placards + chips + telegraph)
       // draws HERE, in the full-screen HUD pass, every frame. It used to render
@@ -1306,10 +1312,10 @@
       // It self-guards to a no-op when no sale is playing.
       drawSellReveal();
       // v11.10 — Item radial wheel (button always visible; wheel only when held)
-      drawItemWheel();
+      if (itemWheel.open || isMobile) drawItemWheel();
       // v11.27 — top-left FPS + version overlay (replaces the legacy
       // bottom-right HUD readout that drawHUD used to render).
-      drawTopLeftDebug();
+      if (devMode) drawTopLeftDebug();
     }
 
     // No Man's Zone exit arrow: edge-of-screen waypoint pointing to the safe
@@ -1337,7 +1343,7 @@
     if (typeof drawLedger === 'function' && ledgerOpen) drawLedger();
     if (cargoManifestOpen) drawCargoManifest();
     // Onboarding radio bubble (057), screen-space, above the HUD.
-    if (!ledgerOpen && !cargoManifestOpen && typeof drawOnboarding === 'function') drawOnboarding();
+    // Contextual directions are rendered in the instrument strip.
     // General radio messages (058): showMsg's UI_NEW surface. Same plate
     // grammar as 057, takes its place while feedback is up.
     // Dispatched after the shop floor on purpose so purchase feedback

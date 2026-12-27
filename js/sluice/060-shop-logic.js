@@ -15,7 +15,7 @@
     // Numeric helpers — fuel mirrors getMaxFuel(); hull and cargo stay linear.
     var fuelAt  = function (lv) {
       // v11.35 — match getMaxFuel() table.
-      var caps = [0, 30, 55, 85, 120, 165, 220];
+      var caps = [0, 55, 90, 135, 185, 245, 330];
       if (lv >= caps.length) return caps[caps.length - 1];
       if (lv < 1) return caps[1];
       return caps[lv];
