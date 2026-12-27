@@ -217,6 +217,20 @@ async function boot() {
   if (await ev('__menuSmoke.state().paused')) await click('gm-resume-btn');
 }
 async function cargoChecks() {
+  // The HUD is mounted on the first gameplay frame after the intro finishes.
+  // Wait until its hatch can receive a real pointer event through the cover.
+  const hatchReady = `(() => {
+    const hatch = document.getElementById('hc-cargo');
+    if (!hatch || !hatch.offsetWidth) return false;
+    const r = hatch.getBoundingClientRect();
+    return hatch.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+  })()`;
+  for (let i=0; i<100; i++) {
+    if (await ev(hatchReady)) break;
+    if (await ev('__menuSmoke.state().paused')) await click('gm-resume-btn');
+    await sleep(100);
+  }
+  assert.ok(await ev(hatchReady), 'cargo hatch ready for a click');
   await ev('__menuSmoke.seedCargo("mixed")');
   await click('hc-cargo');
   await check('cargo hatch opens inspector', '__menuSmoke.manifest().open');
@@ -272,9 +286,15 @@ try {
   console.log(`PASS ${checks} menu checks, no browser errors`);
 } finally {
   if(ws) ws.close();
-  if(chrome) { chrome.kill(); await new Promise(resolve=> {if(chrome.exitCode!==null) resolve();else {chrome.once('exit',resolve);setTimeout(resolve,2000);} }); }
+  if (chrome?.pid && chrome.exitCode === null && chrome.signalCode === null) {
+    await new Promise(resolve => {
+      const timer = setTimeout(() => chrome.kill('SIGKILL'), 5000);
+      chrome.once('exit', () => { clearTimeout(timer); resolve(); });
+      chrome.kill();
+    });
+  }
   server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
-  fs.rmSync(profile,{recursive:true,force:true});
+  fs.rmSync(profile, { recursive:true, force:true, maxRetries:6, retryDelay:150 });
 }
 async function remainingMenus() {
   for (const [width,height] of [[844,390],[667,375]]) {
