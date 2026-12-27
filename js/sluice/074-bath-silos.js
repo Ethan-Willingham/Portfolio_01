@@ -207,7 +207,9 @@
     if (!ENABLE_BATH || !bathPickSite()) return null;
     if (!bathSilos.tanks.length) bathSiloReset();
     var width = 208, height = 146, gy = SKY_ROWS * TILE;
-    var first = Math.ceil((banyaX + BANYA_W + 32) / TILE), span = Math.ceil(width / TILE);
+    // Leave the full drying line on the pipe bridge, even on a dry map.
+    // The last pulley is 244 px east of the lodge centre, plus the brace.
+    var first = Math.ceil((banyaX + BANYA_W / 2 + 244 + 22) / TILE), span = Math.ceil(width / TILE);
     if (bathSilos.siteX < first * TILE || bathSilos.siteX + width >= COLS * TILE) bathSilos.siteX = -1;
     if (bathSilos.siteX < 0) {
       var row = world[SKY_ROWS];

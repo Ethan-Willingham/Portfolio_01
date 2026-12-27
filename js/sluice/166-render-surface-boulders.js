@@ -223,7 +223,10 @@
     surfaceBoulderDensity = treesTune.density;
     var lastX = -1e9;
     for (var c = 3; c < COLS - 3; c++) {
-      if (ENABLE_BATH && c >= DECK_CENTER_COL + 13 && c <= DECK_CENTER_COL + 23) continue;
+      if (ENABLE_BATH) {
+        var bathCol = banyaX >= 0 ? Math.floor(banyaX / TILE) : DECK_CENTER_COL + BANYA_OFFSET;
+        if (c >= bathCol - 2 && c <= bathCol + 8) continue;
+      }
       var region = regionAt(c);
       if (!region || region.kind !== REGION_TOWN) continue;
       if (Math.abs(c - townCenterCol(region.townIndex)) < TREES_TOWN_CLEAR - 2) continue;

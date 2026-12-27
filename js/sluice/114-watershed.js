@@ -70,7 +70,8 @@
   function watershedFeed(head) {
     for (var i = 0; i < surfacePonds.length; i++) {
       var p = surfacePonds[i];
-      if (p.beds && p.cL === DECK_CENTER_COL-27)
+      // The spring follows the mill pond. Saved valleys keep their old bank.
+      if (p.beds && (p.cL === DECK_CENTER_COL - 37 || p.cL === DECK_CENTER_COL - 27))
         watershedSpring = { lake:p, head:head, credit:0 };
     }
   }

@@ -37,8 +37,8 @@
   function rainBasinSites() {
     return [
       { left: Math.floor(COLS * 0.13), beds: [1, 2, 2, 3, 2, 1], line: 14 },
-      { left: DECK_CENTER_COL - 27, beds: [1, 1, 1, 1, 2, 3, 3, 2, 2, 1, 1], line: 24 },
-      { left: DECK_CENTER_COL + 27, beds: [1, 1, 2, 3, 3, 2, 2, 1, 1], line: 21 }
+      { left: DECK_CENTER_COL - 37, beds: [1, 1, 1, 1, 2, 3, 3, 2, 2, 1, 1], line: 24 },
+      { left: DECK_CENTER_COL + 31, beds: [1, 1, 2, 3, 3, 2, 2, 1, 1], line: 21 }
     ];
   }
 

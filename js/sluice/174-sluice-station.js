@@ -16,7 +16,10 @@
   }
   function isPointOnSluice(x, y) {
     var hx = sluiceAnchorX(), ground = DECK_ROW * TILE;
-    return x >= hx - 60 && x <= hx + 305 && y >= ground - (x < hx + 64 ? 207 : 200) && y <= ground + 8;
+    var dx = x - hx;
+    if (y > ground + 8 || dx < -12 || dx > 414) return false;
+    var top = dx < 113 ? -138 : dx < 360 ? sluiceLip(dx) - 9 : -50;
+    return y >= ground + top;
   }
   function sluiceStationText(id, text) {
     var el = document.getElementById(id);
@@ -329,7 +332,7 @@
       add('h3','Working the sluice');
       add('p','Hold and drag on the channel to free the gold inside the brown clods. Fast water feeds more rock, but the current can carry gold over the brass riffles. Lower the flow or raise the riffles to catch more.');
       add('p','You can also operate the machine directly. Tap the hopper to start a wash, drag the red wheel or steel rail up and down, then tap the drawer to sell.');
-      add('p','Each scoop sold sends 3 L of wash water to the outdoor tank. Press Y under the mill to open the spillway above your mine.');
+      add('p','Each scoop sold sends 3 L of wash water to the tank. Press Y near the sluice or the mine to release it over the starting shaft.');
       add('p','Missed pieces land in the tailings. Rewash them for free or sell what you caught. Leftovers return to storage. The sluice keeps running while you mine.');
     }
     list.scrollTop=0;

@@ -1,29 +1,46 @@
-// Run with node tools/sluice-footing-check.mjs. Exercise the actual deck
-// layout on a fresh site and when upgrading an excavated valley.
+// Check both banks of the new approach and the old site on save reload.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const game = vm.createContext({
-  TILE: 32, DECK_ROW: 4, DECK_CENTER_COL: 159, DECK_LEFT_COL: 155,
-  world: [], stationCenterCol: () => game.DECK_CENTER_COL - 2,
-  DIRT_PROTO: Object.freeze({type:'dirt', hp:1}),
+  TILE: 32, DECK_ROW: 4, SKY_ROWS: 4, COLS: 320, DECK_CENTER_COL: 159, DECK_LEFT_COL: 155,
+  world: [], DIRT_PROTO: Object.freeze({type:'dirt', hp:1}), STONE_PROTO: Object.freeze({type:'stone', hp:3}),
   ORES: {dirt:{hp:1}, stone:{hp:3}, foundation:{hp:999999}}
 });
-for (const file of ['030-worldgen', '172-sluice']) {
+for (const file of ['030-worldgen', '081-creek', '114-watershed', '158-rain-lakes', '172-sluice']) {
   vm.runInContext(readFileSync(new URL('../js/sluice/' + file + '.js', import.meta.url), 'utf8'), game);
 }
-
-const row = game.world[game.DECK_ROW] = Array(320).fill(game.DIRT_PROTO);
-const bank = row[143] = {type:'stone', hp:3};
-game.surfacePonds.push({cL:132, cR:142});
+const bed = readFileSync(new URL('../js/sluice/171-pay-dirt.js', import.meta.url), 'utf8');
+vm.runInContext(bed.match(/function washFloor\(x\) [^\n]+/)[0], game);
+for (let r = 4; r <= 9; r++) game.world[r] = Array(game.COLS).fill(game.DIRT_PROTO);
+const row = game.world[game.DECK_ROW];
+game.rainGenerateLakes();
 game.laySluiceFooting(false);
-assert.equal(row[143], bank);
+const lake = game.surfacePonds[1];
+assert.equal(lake.cR + 2, game.sluiceFootingLeft());
+assert.equal(row[lake.cR + 1], game.STONE_PROTO);
+game.watershedFeed(2700);
+assert.equal(game.watershedSpring.lake, lake);
+for (let col = 134; col <= 147; col++) assert.equal(row[col].type, 'foundation');
+for (let col = 148; col <= 151; col++) assert.equal(row[col], game.DIRT_PROTO);
+assert.equal(row[152].type, 'foundation');
 assert.equal(row[153], game.DIRT_PROTO, 'The first downward drill must still work at spawn');
-for (let col = 144; col <= 154; col++) {
-  if (col !== 153) assert.equal(row[col].type, 'foundation');
-}
+assert.equal(row[154].type, 'foundation');
+assert.equal(game.sluiceOutletX(), 4912);
+assert.ok(game.sluiceGrade() < 0.2);
+game.player = {x:game.sluiceAnchorX(),y:102};
+game.PLAYER_W = 22;
+assert(game.p3AtGate());
+game.player.x = 4901;
+assert(game.p3AtGate());
 
+const oldLake = {cL:132, cR:142, beds:lake.beds};
+game.surfacePonds.splice(1,1,oldLake);
+game.watershedFeed(2700);
+assert.equal(game.watershedSpring.lake, oldLake);
+row.fill(null, 132, 143);
+row[143] = game.STONE_PROTO;
 const legacy = [null, {type:'stone', hp:2}, {type:'coal', hp:3}, {type:'stone', hp:3, shiny:true}];
 row.fill(game.DIRT_PROTO, 144, 155);
 row.splice(145, legacy.length, ...legacy);
@@ -33,8 +50,9 @@ assert.equal(row[153], null, 'A drilled spillway must stay open');
 assert.deepEqual(row.slice(145,149), legacy);
 assert.equal(row[144].type, 'foundation');
 assert.equal(row[154].type, 'foundation');
-assert.equal(row[143], bank);
+assert.equal(row[143], game.STONE_PROTO);
+assert(row.slice(132,143).every(tile => tile === null));
 const once = row.slice();
 game.laySluiceFooting(true);
 assert.deepEqual(row, once);
-console.log('Sluice footing OK: tower, hatch, bank, worked terrain, repeat loads.');
+console.log('Sluice footing OK: two pads, banks, spring, gate, old pond, worked terrain and repeat loads.');

@@ -96,11 +96,11 @@ function ledger(s) { return Array.from({length:6},(_,t)=>(t<5?s.bathLiquidCount(
     TILE:32,SKY_ROWS:4,COLS:320,DECK_LEFT_COL:149,DECK_RIGHT_COL:171,banyaX:175*32,BANYA_W:160,
     world:Array.from({length:6},()=>Array.from({length:320},()=>({type:'dirt',hp:1}))),
     surfacePonds:[],terrainClearedKinds:{},invalidateTerrainAround(){},player:{x:0,y:0},PLAYER_W:22,PLAYER_H:26});
-  const r=s.bathSilosExteriorRect();assert.equal(r.x,181*32);assert.equal(r.w,208);
+  const r=s.bathSilosExteriorRect();assert.equal(r.x,186*32);assert.equal(r.w,208);
   assert(s.isPointOnBathSilos(r.x+r.w/2,r.y+r.h/2));assert(!s.isPointOnBathSilos(r.x-20,r.y));
   s.player.x=r.x;s.player.y=130;s.player.vy=20;s.bathSilosLayFoundation();
-  assert.equal(s.world[4][181].type,'foundation');assert.equal(s.world[5][181].type,'dirt');
-  assert.equal(s.world[4][180].type,'dirt');assert.equal(s.world[4][188].type,'dirt');
+  assert.equal(s.world[4][186].type,'foundation');assert.equal(s.world[5][186].type,'dirt');
+  assert.equal(s.world[4][185].type,'dirt');assert.equal(s.world[4][193].type,'dirt');
   assert.equal(s.player.y,102);assert.equal(s.player.vy,0);
   s.bathSiloReset();s.surfacePonds=[{cL:182,cR:190}];
   assert.equal(s.bathSilosExteriorRect().x,192*32,'finds dry ground beyond both lake banks');

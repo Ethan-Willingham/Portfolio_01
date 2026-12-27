@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.12';
+  var GAME_VERSION = 'v29.3.13';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -3895,18 +3895,20 @@
     var chosen = window.SluiceOptions && window.SluiceOptions.pondStyle;
     return POND_STYLES[chosen] ? chosen : 'regular';
   }
-  // The tower's plinth sits one tile inland of the cuttable lake bank.
-  // Keep the original shop datum (DECK_LEFT_COL) for creature spawns.
-  function sluiceFootingLeft() { return Math.floor((sluiceAnchorX() - 24) / TILE); }
+  // The wash house and the mine collar have separate granite pads.
+  // Four tiles of meadow between them can take snow, rain and a drill.
+  function sluiceFootingLeft() { return DECK_CENTER_COL - 25; }
+  function sluiceFootingRight() { return sluiceFootingLeft() + 13; }
   function sluiceShaftCol() { return DECK_CENTER_COL - 6; }
+  function sluiceOutletX() { return (sluiceShaftCol() + 0.5) * TILE; }
 
   function laySluiceFooting(restoring) {
     var row = world[DECK_ROW], shaft = sluiceShaftCol();
     for (var col = sluiceFootingLeft(); col < DECK_LEFT_COL; col++) {
+      if (col > sluiceFootingRight() && col < shaft - 1) continue;
       var old = row[col];
-      // In an existing valley, never close a shaft, replace a vein or
-      // overwrite a worked cell. The bank itself stays drillable too.
-      if (restoring && surfacePonds.some(function (pond) {
+      // Leave older valleys' lakes, banks, worked cells and ore intact.
+      if (surfacePonds.some(function (pond) {
         return col >= pond.cL - 1 && col <= pond.cR + 1;
       })) continue;
       if (restoring && (!old || old.pondBasin || old.shiny ||
@@ -4105,7 +4107,7 @@
       var _pondLo = SINGLE_TOWN ? 4 : OCEAN_WIDTH + 4;            // single town has no ocean caps to skip
       var _pondHi = SINGLE_TOWN ? COLS - 4 : COLS - OCEAN_WIDTH - 4;
       // Keep the station and the bathhouse approach on solid ground.
-      var _pondDeckL = sluiceFootingLeft() - 1, _pondDeckR = DECK_CENTER_COL + 25;
+      var _pondDeckL = sluiceFootingLeft() - 1, _pondDeckR = DECK_CENTER_COL + 29;
       var _px = _pondLo + ((Math.random() * 30) | 0);
       while (_px < _pondHi - 12) {
         // Regular: small lakes, sized for LOW-END GPUs (Phase C, free-forever
@@ -14627,10 +14629,9 @@
      ======================================================================= */
 
   // ---- Exterior placement (world px; groundY = SKY_ROWS * TILE = 128) ----
-  // The site is picked AFTER worldgen: surface lakes vary per seed and can
-  // reach well past col 26 (found the hard way: the tower stood in a lake,
-  // its lower half hidden under the water overlay canvas). Rule: 3 cols
-  // right of the rightmost left-half pond, clamped left of the deck apron.
+  // The bath stands on its own plinth across five tiles of snow and turf
+  // from the pump apron. The doorway, visitor landings and pipes follow it.
+  var BANYA_OFFSET = 19;
   var BANYA_W = 5 * TILE;               // 160 px core plus 30 px eaves on either side
   var banyaX = -1;                      // set by bathPickSite()
   var bathFoundationReady = false;
@@ -14644,36 +14645,39 @@
     }
     if (typeof surfacePonds === 'undefined' || typeof world === 'undefined' ||
         !world.length) return false;
-    // v25.78: the banya must be VISIBLE FROM SPAWN, no commands, no hunting
-    // (owner). Candidates sit deck-relative: just right of the depot pad
-    // first, then just left of the station cluster; a lake-safe far-left
-    // rule stays as the last resort. A slot loses only if a pond overlaps
-    // its 7-col footprint (+1 col of shore each side).
-    function pondFree(c0) {
+    var row = world[SKY_ROWS];
+    if (!row) return false;
+    var preferred = DECK_CENTER_COL + BANYA_OFFSET, oldSite = DECK_CENTER_COL + 15;
+    function siteFree(c0) {
+      if (c0 < 2 || c0 + 7 >= COLS) return false;
+      // Reserve the actual nine-tile base and keep the stone banks intact.
       for (var i = 0; i < surfacePonds.length; i++) {
         var p = surfacePonds[i];
-        if (p.cR >= c0 - 2 && p.cL <= c0 + 8) return false;
+        if (p.cR + 1 >= c0 - 2 && p.cL - 1 <= c0 + 6) return false;
       }
-      return c0 >= 2 && c0 + 8 < COLS;
-    }
-    var col = -1;
-    var cands = [DECK_CENTER_COL + 15, DECK_CENTER_COL - 30];
-    for (var k = 0; k < cands.length; k++) {
-      if (pondFree(cands[k])) { col = cands[k]; break; }
-    }
-    if (col < 0) {
-      var rightEdge = 15;
-      for (var j = 0; j < surfacePonds.length; j++) {
-        var q = surfacePonds[j];
-        if (q.cL < 70 && q.cR > rightEdge) rightEdge = q.cR;
+      // New ground beyond the old apron may already be worked in a save.
+      for (var c = Math.max(oldSite + 7, c0 - 2); c <= c0 + 6; c++) {
+        var cell = row[c];
+        if (cell && cell.type === 'foundation') continue;
+        if (!cell || cell.pondBasin || cell.shiny ||
+            (cell.type !== 'dirt' && cell.type !== 'stone') || cell.hp !== ORES[cell.type].hp) return false;
       }
-      col = Math.min(rightEdge + 3, 62);
+      return true;
+    }
+    // Slide back toward the old plinth, one tile at a time, for an earlier
+    // shoreline or shaft. Older worlds with no room here use the far bank.
+    var col = preferred;
+    while (col >= oldSite && !siteFree(col)) col--;
+    if (col < oldSite) {
+      col = preferred + 1;
+      while (col + 7 < COLS && !siteFree(col)) col++;
+      if (col + 7 >= COLS) return false;
     }
     banyaX = col * TILE;
     banyaDoorX0 = banyaX + 100;
     banyaDoorX1 = banyaX + 144;
     if (ENABLE_BATH) bathLayFoundation();
-    try { console.log('[bath] banya sited at cols ' + col + '-' + (col + 6)); } catch (e) {}
+    try { console.log('[bath] banya sited at cols ' + (col - 2) + '-' + (col + 6)); } catch (e) {}
     return true;
   }
 
@@ -14681,10 +14685,7 @@
     var row = world[SKY_ROWS];
     if (!row || banyaX < 0) return;
     var col = Math.floor(banyaX / TILE), left = col - 2, right = col + 6;
-    // Continue the nearby town apron through the bench and past the tower.
-    // Older worlds can site the banya across a lake; keep that plinth local.
-    if (left > DECK_RIGHT_COL && left <= DECK_RIGHT_COL + 8) left = DECK_RIGHT_COL + 1;
-    if (right < DECK_LEFT_COL && right >= DECK_LEFT_COL - 8) right = DECK_LEFT_COL - 1;
+    // Only reinforce the building itself. Existing paving stays in place.
     for (var c = Math.max(0, left); c <= Math.min(COLS - 1, right); c++) {
       var pond = false;
       for (var p = 0; p < surfacePonds.length; p++) {
@@ -17368,7 +17369,9 @@
     if (!ENABLE_BATH || !bathPickSite()) return null;
     if (!bathSilos.tanks.length) bathSiloReset();
     var width = 208, height = 146, gy = SKY_ROWS * TILE;
-    var first = Math.ceil((banyaX + BANYA_W + 32) / TILE), span = Math.ceil(width / TILE);
+    // Leave the full drying line on the pipe bridge, even on a dry map.
+    // The last pulley is 244 px east of the lodge centre, plus the brace.
+    var first = Math.ceil((banyaX + BANYA_W / 2 + 244 + 22) / TILE), span = Math.ceil(width / TILE);
     if (bathSilos.siteX < first * TILE || bathSilos.siteX + width >= COLS * TILE) bathSilos.siteX = -1;
     if (bathSilos.siteX < 0) {
       var row = world[SKY_ROWS];
@@ -23170,13 +23173,14 @@
     if(p3) p3.cistern=Math.min(p3Capacity(),p3.cistern+n);
   }
   function p3AtGate(){
-    return Math.abs(player.x+PLAYER_W/2-sluiceAnchorX()-267)<TILE*13 &&
+    var x = player.x + PLAYER_W / 2;
+    return x > sluiceAnchorX() - TILE && x < sluiceOutletX() + TILE * 13 &&
       player.y<(SKY_ROWS+13)*TILE && player.y>(SKY_ROWS-14)*TILE;
   }
   function p3GateTick(dt){
     if(!p3Gate)return;
     if(!p3AtGate() || !p3.cistern){p3Gate=false;return;}
-    var x=sluiceAnchorX()+267, y=SKY_ROWS*TILE-46;
+    var x=sluiceOutletX(), y=SKY_ROWS*TILE-46;
     p3GateCarry+=dt*(1070+110*hollowsFound());
     var n=Math.min(p3.cistern,Math.floor(p3GateCarry),125);
     p3GateCarry-=Math.floor(p3GateCarry);
@@ -33210,7 +33214,8 @@
   function watershedFeed(head) {
     for (var i = 0; i < surfacePonds.length; i++) {
       var p = surfacePonds[i];
-      if (p.beds && p.cL === DECK_CENTER_COL-27)
+      // The spring follows the mill pond. Saved valleys keep their old bank.
+      if (p.beds && (p.cL === DECK_CENTER_COL - 37 || p.cL === DECK_CENTER_COL - 27))
         watershedSpring = { lake:p, head:head, credit:0 };
     }
   }
@@ -42198,8 +42203,8 @@
   function rainBasinSites() {
     return [
       { left: Math.floor(COLS * 0.13), beds: [1, 2, 2, 3, 2, 1], line: 14 },
-      { left: DECK_CENTER_COL - 27, beds: [1, 1, 1, 1, 2, 3, 3, 2, 2, 1, 1], line: 24 },
-      { left: DECK_CENTER_COL + 27, beds: [1, 1, 2, 3, 3, 2, 2, 1, 1], line: 21 }
+      { left: DECK_CENTER_COL - 37, beds: [1, 1, 1, 1, 2, 3, 3, 2, 2, 1, 1], line: 24 },
+      { left: DECK_CENTER_COL + 31, beds: [1, 1, 2, 3, 3, 2, 2, 1, 1], line: 21 }
     ];
   }
 
@@ -44547,7 +44552,10 @@
     treesByCol = new Int32Array(COLS);
     var lastX = -1e9;
     for (var c = 2; c < COLS - 2; c++) {
-      if (ENABLE_BATH && c >= DECK_CENTER_COL + 13 && c <= DECK_CENTER_COL + 23) continue;
+      if (ENABLE_BATH) {
+        var bathCol = banyaX >= 0 ? Math.floor(banyaX / TILE) : DECK_CENTER_COL + BANYA_OFFSET;
+        if (c >= bathCol - 2 && c <= bathCol + 8) continue;
+      }
       var reg = regionAt(c);
       if (!reg || reg.kind === REGION_OCEAN) continue;
       var isZone = reg.kind === REGION_NOMANS;
@@ -45258,7 +45266,10 @@
     surfaceBoulderDensity = treesTune.density;
     var lastX = -1e9;
     for (var c = 3; c < COLS - 3; c++) {
-      if (ENABLE_BATH && c >= DECK_CENTER_COL + 13 && c <= DECK_CENTER_COL + 23) continue;
+      if (ENABLE_BATH) {
+        var bathCol = banyaX >= 0 ? Math.floor(banyaX / TILE) : DECK_CENTER_COL + BANYA_OFFSET;
+        if (c >= bathCol - 2 && c <= bathCol + 8) continue;
+      }
       var region = regionAt(c);
       if (!region || region.kind !== REGION_TOWN) continue;
       if (Math.abs(c - townCenterCol(region.townIndex)) < TREES_TOWN_CLEAR - 2) continue;
@@ -46106,7 +46117,7 @@
       }
       for (var j = Math.floor((left - dx - 90) / 52); j <= Math.ceil((right - dx + 90) / 52); j++) {
         var x = j * 52 + hash(j, 114) * 35;
-        if (x > home - 540 && x < home + 958) continue;
+        if (x > home - 825 && x < home + 1068) continue;
         var roll = hash(j, 284);
         if (roll < 0.44) continue;
         var ht = 74 + hash(j, 490) * 89;
@@ -46114,10 +46125,12 @@
         if (roll > 0.66) plant(x + 27, ht * 0.69, hash(j, 38) > 0.37 ? 1 : 3, false);
         if (roll > 0.82) plant(x - 24, ht * 0.5, 0, true);
       }
-      plant(home - 533, 168, 0, false);
-      plant(home - 492, 132, 1, true);
-      plant(home - 454, 88, 2, true);
-      plant(home - 268, 77, 1, false);
+      plant(home - 810, 146, 0, false);
+      plant(home - 781, 78, 2, true);
+      plant(home - 475, 97, 0, false);
+      plant(home - 303, 97, 1, true);
+      plant(home - 258, 158, 0, true);
+      plant(home - 219, 91, 2, false);
       plant(home - 73, 113, 0, false);
       plant(home - 102, 76, 2, false);
       plant(home + 67, 85, 1, true);
@@ -46125,10 +46138,10 @@
       plant(home + 224, 84, 2, false);
       plant(home + 427, 98, 0, false);
       plant(home + 454, 136, 1, true);
-      plant(home + 504, 88, 2, false);
-      plant(home + 713, 183, 0, true);
-      plant(home + 862, 105, 1, true);
-      plant(home + 923, 146, 0, false);
+      plant(home + 545, 114, 0, false);
+      plant(home + 593, 64, 2, true);
+      plant(home + 845, 121, 0, true);
+      plant(home + 1030, 121, 0, false);
       // The cut bank dips below the brush, exposing distant scenery in
       // excavations. Back the roots with earth until the bank takes over.
       ctx.fillStyle = mtnCSS(mtnMix(mtnRGB(BG.surfaceBankNight), mtnRGB(BG.surfaceBankLight), day * 0.58));
@@ -46138,7 +46151,7 @@
         var k = j & 3;
         // A narrow planting bed below the deck. The strip behind the player
         // creates separation from distant moving layers when the rig is parked.
-        var bed = x >= home - 410 && x <= home + 871;
+        var bed = (x >= home - 800 && x < home - 320) || (x >= home - 164 && x <= home + 925);
         var hh = (bed ? 0.48 : 0.9) * (25 + hash(j, 3) * 29);
         var height = (hh + 1) * 44 / 40; // Keep the original 40px of leaves at the same scale.
         if (day < 1) ctx.drawImage(lowBrush[k + 4], x - 13, sy - hh, 97, height);
@@ -46175,24 +46188,15 @@
       }
     }
     function buildings(left, right, sy, night) {
-      var home = stationCenterCol() * TILE + TILE / 2,
-        tower = sluiceAnchorX();
+      var home = stationCenterCol() * TILE + TILE / 2;
       var pad = pumpPadRect();
-      if (right < home - 525 || left > home + 910) return;
+      if (right < home - 175 || left > home + 970) return;
       creekVillage.street(home, pad.x, sy);
-      // Arching runs of copper wire hung from the eaves. Lamps have their own
-      // tiny pools of light so their silhouettes remain readable during dusk.
-      stringLights(tower + 37, sy - 175, home - 46, sy - SHOP_HEIGHT + 2, 15, night, 32);
+      // The last run of street lights stops at the shop.
       stringLights(home + 45, sy - SHOP_HEIGHT + 2, home + 150, sy - 72, 17, night, 25);
       stringLights(home + 150, sy - 72, pad.x - 38, sy - PUMP_CANOPY + 2, 18, night, 26);
       if (typeof banyaX !== 'undefined' && ENABLE_BATH && banyaX > pad.x && banyaX < pad.x + 390)
         stringLights(pad.x + 100, sy - PUMP_CANOPY + 2, banyaX + 2, sy - 119, 30, night, 28);
-      // Weathered trestles and a runoff pipe on the rear plane.
-      var x = tower + 108;
-      stroke(ctx, '#261e1b', 5, [x, sy - 16, x + 71, sy - 59, x + 71, sy - 10, x, sy - 77]);
-      stroke(ctx, '#806054', 2.5, [x, sy - 17, x + 71, sy - 60, x + 71, sy - 11, x, sy - 78]);
-      stroke(ctx, '#261e1b', 7, [x + 2, sy - 76, x + 69, sy - 76]);
-      stroke(ctx, '#715045', 4, [x + 2, sy - 77, x + 69, sy - 77]);
     }
 
     // A pair of distant glacial spires visible from the sluice. Their faces
@@ -46521,276 +46525,167 @@
       dot(g, '#727277', 0, 0, 4);
       stroke(g, '#a8bbbc', 1.3, [-3, 0, 3, 0]);
     }
-    // Clockwise travel up the exposed side of the elevator and down
-    // the return. All twelve cups follow one belt with two semicircular ends.
-    var elevatorTravel = 0, millSpeed = 0.44, drawer = 0;
-    // Match the five grades in the sluice close-up.
-    var finds = ['#ffca34', '#f78943', '#a2ecff', '#4de8c3', '#ff91f9'];
+    var millSpeed = 0.44, drawer = 0;
     var gravel = ['#9c5940', '#6d4c3a', '#b07e54', '#6a6262', '#cea778'];
-    function bucketLift(feeding, night) {
-      var r = 8, top = -145, bottom = -32, rise = bottom - top;
-      var wrap = Math.PI * r, loop = 2 * (rise + wrap);
-      stroke(ctx, '#211b22', 3.5, [-42, bottom, -42, top]);
-      stroke(ctx, '#211b22', 3.5, [-26, bottom, -26, top]);
-      stroke(ctx, '#966d4d', 1, [-42, bottom, -42, top]);
-      stroke(ctx, '#867264', 1, [-26, bottom, -26, top]);
-      for (var i = 0; i < 2; i++) {
-        var cy = i ? bottom : top;
-        dot(ctx, '#1d1d28', -34, cy, 9.5);
-        ring(ctx, '#9d6950', -34, cy, 7, 2);
-        var a = elevatorTravel / r, dx = Math.cos(a) * 6, dy = Math.sin(a) * 6;
-        stroke(ctx, '#9f805c', 2, [-34 - dx, cy - dy, -34 + dx, cy + dy]);
-        dot(ctx, '#ffce85', -34, cy, 1.75);
-      }
-      // Connect the lower drum to the countershaft across the foot of the tower.
-      stroke(ctx, '#181921', 2, [-35, -40, 4, -51]);
-      stroke(ctx, '#181921', 2, [-32, -24, 7, -33]);
-      var dirt = paydirtStored() || feeding;
-      for (var j = 0; j < 12; j++) {
-        var k = (elevatorTravel + loop * j / 12) % loop;
-        var x, y, turn;
-        if (k < rise) { x = -42; y = bottom - k; turn = 0; }
-        else if (k < rise + wrap) {
-          turn = (k - rise) / r;
-          x = -34 - r * Math.cos(turn); y = top - r * Math.sin(turn);
-        } else if (k < 2 * rise + wrap) {
-          turn = Math.PI; x = -26; y = top + k - rise - wrap;
-        } else {
-          turn = Math.PI + (k - 2 * rise - wrap) / r;
-          x = -34 - r * Math.cos(turn); y = bottom - r * Math.sin(turn);
-        }
-        ctx.save(); ctx.translate(x, y); ctx.rotate(turn);
-        if (dirt && k < rise + 5) {
-          dot(ctx, '#241d20', -5, -3, 4.4);
-          dot(ctx, gravel[j % 5], -5, -4, 3);
-          dot(ctx, '#d89a59', -4, -6, 1.1);
-        }
-        polygon(ctx, '#211a20', [-11, -4, 2, -4, 2, 5, -8, 5]);
-        polygon(ctx, '#8d4a33', [-9, -3, 1, -3, 1, 4, -7, 4]);
-        ctx.fillStyle = '#e09c5e'; ctx.fillRect(-10, -3, 11, 1.7);
-        dot(ctx, '#2f2523', 0, 0, 1.9);
-        dot(ctx, '#cec39c', 0, 0, 0.85);
-        ctx.restore();
-      }
-      if (dirt) {
-        for (var n = 0; n < 7; n++) {
-          dot(ctx, '#271f24', -49 + n * 3.7, -23, 3.2);
-          dot(ctx, gravel[n % 5], -49 + n * 3.7, -23, 2.2);
-        }
-      }
-      halo(-33, -145, 17, night * 0.35);
-    }
+    var finds = ['#ffca34', '#f78943', '#a2ecff', '#4de8c3', '#ff91f9'];
 
     function flumeLoad(bed) {
-      // Project the actual wash over the shorter outdoor trough. Resolved
-      // grains leave with the bed simulation rather than a separate timer.
-      var charge = bed.queue.length ? 1 - bed.issued / bed.queue.length : 0;
-      if (charge > 0) {
-        for (var j = 0; j < 11; j++) {
-          var x = 30 + j * 2.8, y = -198 - (1 - Math.abs(j - 5) / 6) * charge * 9;
-          ctx.fillStyle = gravel[j % 5]; ctx.fillRect(x, y, 3, -197 - y);
-          dot(ctx, '#392630', x + 1, y, 2.3);
-          dot(ctx, gravel[(j + 1) % 5], x + 1, y, 1.55);
-        }
-      }
+      // Map the actual grains in the cutaway onto the open box. Recoveries
+      // disappear here at the same instant that they land in the player's pan.
       for (var i = 0; i < bed.rocks.length; i++) {
         var g = bed.rocks[i];
         if (g.x < 95 || g.x > 975 || (g.item < 0 && g.r < 4.6)) continue;
-        var px = 52 + (g.x - 95) * 179 / 880;
-        var py = -159 + (px - 42) * 0.545 + 11 - Math.min(10, Math.max(0, (washFloor(g.x) - g.y) * .25));
+        var px = (g.x - 95) * SLUICE_RUN / 880;
+        var py = 10 - Math.min(13, Math.max(0, washFloor(g.x) - g.y) * 0.32);
         var heavy = g.item >= 0 && g.crust <= 0;
-        var radius = heavy ? (g.item >= 3 ? 2.6 : 1.95) : g.r * .22;
+        var radius = heavy ? (g.item >= 3 ? 2.5 : 1.95) : g.r * 0.25;
         if (heavy) dot(ctx, '#211e24', px, py, radius + 0.7);
-        var tint = heavy ? finds[g.item] : gravel[g.tint];
-        dot(ctx, tint, px, py, radius);
+        dot(ctx, heavy ? finds[g.item] : gravel[g.tint], px, py, radius);
         if (heavy) dot(ctx, '#fff0ad', px - 0.5, py - 0.7, 0.7);
       }
     }
 
-    function mill(x, sy, t, speed, night) {
+    function runWater(bed, t, night) {
+      var run = SLUICE_RUN, grade = sluiceGrade();
+      ctx.save();
+      ctx.translate(SLUICE_HEAD, sluiceLip(SLUICE_HEAD));
+      ctx.transform(1, grade, 0, 1, 0, 0);
+      // Eight raised riffles in the bed. Their spacing and height follow
+      // the traps in the cutaway. Slow water is trapped behind each bar.
+      var lift = bed ? 1.8 + bed.lift * 5 : 4;
+      var bar = run * 100 / 880;
+      ctx.fillStyle = night > 0.5 ? '#26434b' : '#3d6b6c';
+      ctx.fillRect(0, 3, run, 7);
+      for (var r = 1; r <= 8; r++) {
+        var at = r * bar;
+        // Coarse gravel settles in uneven pockets on the upstream side.
+        for (var g = 0; g < 6; g++) {
+          var stoneX = at - 3.5 - hash(g + r * 6, 41) * 10;
+          var stoneY = 7.8 + hash(g + r * 6, 85) * 1.7;
+          var size = 0.6 + hash(g + r * 6, 38) * 1.25;
+          dot(ctx, '#362e29', stoneX, stoneY, size + 0.5);
+          dot(ctx, gravel[(g + r) % 5], stoneX, stoneY - 0.25, size);
+        }
+        polygon(ctx, '#253335', [at - 5, 2, at, 2, at + 3, 10, at, 10]);
+        stroke(ctx, '#a99777', 1.45, [at - 4, 2, at, 10]);
+      }
+      // Sample the depth of the 88 water cells rather than moving a
+      // solid stripe under the ore. Even the idle trickle breaks on wood.
+      ctx.beginPath(); ctx.moveTo(0, 10);
+      for (var i = 0; i <= 88; i++) {
+        var depth = bed ? Math.max(4, Math.min(10, bed.h[Math.min(i,87)] * 0.30)) : 4;
+        var u = i * run / 88;
+        ctx.lineTo(u, 10 - depth + Math.sin(u * 0.3 - t * 5.1) * 0.7);
+      }
+      ctx.lineTo(run, 10); ctx.closePath();
+      ctx.fillStyle = night > 0.5 ? '#33768aa8' : '#61abb6a3'; ctx.fill();
+      if (bed) flumeLoad(bed);
+      // Short streaks converge into a little standing wave at each riffle.
+      var lit = night > 0.5 ? '#a1c4c3' : '#e2f6e7';
+      for (var j = 0; j < (bed ? 36 : 16); j++) {
+        var x = (t * (33 + hash(j, 31) * 28) + hash(j, 54) * run) % run;
+        var y = 9 - hash(j, 37) * (bed ? 6 : 3.5);
+        stroke(ctx, j % 3 ? '#8bc8ca' : lit, 0.9, [x, y, Math.min(x + 2 + hash(j, 33) * 6, run), y - 0.55]);
+      }
+      for (var z = 1; z <= 8; z++) {
+        var px = bar * z;
+        var rise = bed ? Math.min(5, bed.h[z * 10] * 0.13) : 0;
+        var crest = 10 - lift - rise + Math.sin(t * (4 + hash(z, 17) * 5) + z) * 0.95;
+        var churn = 0.5 + 0.5 * Math.sin(t * 4.3 + z * 7.34);
+        stroke(ctx, lit, 0.7 + churn * 0.55, [px - 2 - churn * 5, crest + 1, px - 2, crest, px + 1, crest + 1.7]);
+        dot(ctx, lit, px + 3 + churn * 4, crest + 2, 0.5 + churn * 0.44);
+        if (bed) {
+          var s = (t * 1.9 + z * 0.61) % 1;
+          dot(ctx, lit, px - 2 + s * 8, crest - 10 * s * (1 - s), 0.85);
+        }
+      }
+      // Small inlaid glass studs in the iron straps mark found hollows.
+      for (var h = 0; h < hollowsSites.length; h++) {
+        var site = hollowsSites[h], stud = 5.5 + h * 49;
+        dot(ctx, '#201e20', stud, 14, 2.3);
+        dot(ctx, site.found ? site.pal[2] : '#887e6a', stud, 14, 1.4);
+        if (site.found) halo(stud, 14, 10, 0.53);
+      }
+      ctx.restore();
+    }
+
+    function mill(x, sy, t, night) {
       if (!wheel) wheel = sheet(96, 96, 3, paintWheel);
-      ctx.save();
-      ctx.translate(x, sy);
+      ctx.save(); ctx.translate(x, sy);
       var batch = paydirt && paydirt.pending;
-      var washing = batch && batch.status === 'washing' && washBed;
+      var bed = batch && batch.status === 'washing' ? washBed : null;
       var ready = batch && batch.status === 'ready';
-      bucketLift(washing && washBed.issued < washBed.queue.length, night);
-      // The feed pipe turns around the steel tower.
-      stroke(ctx, '#2a2425', 8, [-12, -158, -12, -119, 6, -110, 43, -110]);
-      stroke(ctx, '#8a4d30', 5.5, [-12, -158, -12, -119, 6, -110, 43, -110]);
-      stroke(ctx, '#ecae62', 1.5, [-14, -157, -14, -118, 6, -108, 43, -108]);
-      for (var v = 0; v < 2; v++) {
-        ctx.fillStyle = '#341f1a';
-        ctx.fillRect(-17, -149 + 22 * v, 10, 5);
-        ctx.fillStyle = '#bd7643';
-        ctx.fillRect(-16, -148 + 22 * v, 8, 2);
+      var width = bed ? 4 + bed.flow * 5 : 3;
+      var water = night > 0.5 ? '#497081' : '#659fa8';
+      // The bypass turns a small wheel set under the screen.
+      polygon(ctx, water, [36, -72, 36 + width, -72, 40 + width, -51, 37, -55]);
+      for (var i = 0; i < 9; i++) {
+        var k = (t * (0.95 + hash(i, 53)) + i * 0.18) % 1;
+        var dx = 36 + width * hash(i, 91);
+        stroke(ctx, '#cae4dd', 0.85, [dx + 2 * k, -71 + k * 13, dx + 2 * k + 0.5, -67 + k * 13]);
       }
-      // Access ladder to the headrace.
-      ctx.save();
-      ctx.translate(11, 0);
-      for (var rib = 0; rib < 9; rib++) {
-        var ry = -151 + rib * 14;
-        stroke(ctx, '#29212a', 1.7, [9, ry, 19, ry]);
-        stroke(ctx, '#ce8c50', 0.85, [10, ry - 1, 19, ry - 1]);
-      }
-      stroke(ctx, '#242433', 3, [7, -152, 7, -54]);
-      stroke(ctx, '#ab8262', 1.6, [7, -152, 7, -54]);
-      stroke(ctx, '#242037', 3, [20, -151, 20, -38]);
-      stroke(ctx, '#b48766', 1.6, [20, -151, 20, -38]);
+      ctx.save(); ctx.translate(30, -32); ctx.rotate(millTime);
+      ctx.drawImage(wheel, -32, -32, 64, 64);
       ctx.restore();
-      dot(ctx, '#211d26', -10, -79, 7.6);
-      dot(ctx, '#c7894b', -10, -79, 6.4);
-      dot(ctx, '#443030', -10, -79, 5.4);
-      dot(ctx, '#ead3a5', -10, -79, 4.8);
-      var flow = washing ? washBed.flow : p3Gate ? 0.88 : 0.15;
-      var gaugeAngle = Math.PI * (0.82 + 1.34 * flow) + 0.065 * Math.sin(8 * t);
-      stroke(ctx, '#923127', 1.25, [-10, -79, -10 + Math.cos(gaugeAngle) * 4, -79 + Math.sin(gaugeAngle) * 4]);
-      // Feed the forward paddles off-centre, on the descending side.
-      stroke(ctx, '#181a20', 10, [42, -110, 67, -110, 78, -102, 78, -96]);
-      stroke(ctx, '#a75b34', 7, [42, -110, 67, -110, 78, -102, 78, -96]);
-      stroke(ctx, '#e7a960', 1.8, [41, -112, 67, -112, 80, -103, 80, -97]);
-      ctx.fillStyle = '#341f1a'; ctx.fillRect(46, -116, 6, 12); ctx.fillRect(71, -99, 14, 6);
-      ctx.fillStyle = '#c57548'; ctx.fillRect(47, -115, 4, 10); ctx.fillRect(72, -98, 12, 3);
-      ctx.fillStyle = '#f4bc6f'; ctx.fillRect(72, -98, 10, 1);
-      // The sluice tail empties into a gated tank. The outlet is directly
-      // above the starting shaft. The six discovery lamps hang under the flume.
-      stroke(ctx,'#17181c',10,[244,-35,244,-62,267,-62,267,-47]);
-      stroke(ctx,'#b16a39',7,[244,-35,244,-62,267,-62,267,-47]);
-      stroke(ctx,'#ffce89',1.4,[242,-36,242,-64,269,-64,269,-50]);
-      ctx.fillStyle='#23222a';ctx.fillRect(260,-52,14,6);
-      ctx.fillStyle=p3Gate?'#8afcf4':'#f0b663';ctx.fillRect(261,-51,12,3);
-      // Red valve and graduated sight glass on the catch tank.
-      dot(ctx, '#271e24', 244, -62, 10);
-      ring(ctx, '#bb4530', 244, -62, 7.5, 3.5);
-      ring(ctx, '#fd9960', 244, -62, 8.5, 0.9);
-      for (var spoke = 0; spoke < 4; spoke++) {
-        var va = spoke * Math.PI / 2 + (p3Gate ? 0.78 : 0);
-        stroke(ctx, '#e37841', 1.9, [244, -62, 244 + Math.cos(va) * 7, -62 + Math.sin(va) * 7]);
+      for (var d = 0; d < (bed ? 25 : 9); d++) {
+        var n = (t * (0.52 + hash(d, 12) * 0.8) + hash(d, 28)) % 1;
+        var off = hash(d, 74);
+        var sx = 42 + off * 5 + n * (10 + off * 9);
+        var ay = -55 - (9 + 7 * off) * n + (56 + off * 7) * n * n;
+        dot(ctx, d % 2 ? '#bbe7e9' : '#719eac', sx, ay, 0.4 + off * 0.53);
       }
-      dot(ctx, p3Gate ? '#98ffd6' : '#ffd783', 244, -62, 2.5);
-      ctx.fillStyle = '#141e29'; ctx.fillRect(232, -21, 48, 11);
+      var charge = bed && bed.queue.length ? 1 - bed.issued / bed.queue.length : paydirtStored() ? 0.44 : 0;
+      if (charge > 0) {
+        for (var p = 0; p < 24; p++) {
+          var xg = 68 + (p * 11) % 40, radius = 1.1 + hash(p, 8) * 1.76;
+          var yg = -100 + (xg - 60) * 0.17 - radius - charge * (1 - Math.abs(xg - 88) / 21) * (p % 5 + 1) * 2.1;
+          polygon(ctx, '#352b28', [xg-radius-1,yg, xg-1,yg-radius-1, xg+radius,yg-radius, xg+radius+1,yg+radius, xg-radius,yg+radius+0.5]);
+          dot(ctx, gravel[p % 5], xg, yg, radius);
+          dot(ctx, '#c59e72', xg - radius * 0.34, yg - radius * 0.55, radius * 0.34);
+        }
+      }
+      runWater(bed, t, night);
+      // A free fall into the settling box, with foam breaking at the lip.
+      var lip = SLUICE_HEAD + SLUICE_RUN, y = sluiceLip(lip);
+      polygon(ctx, water, [lip, y + 3, lip + 7, y + 4, lip + 15, -30, lip + 2, -30, lip, y + 8]);
+      stroke(ctx, '#b1d9d4', 1.4, [lip - 3, y + 4, lip + 4, y + 5, lip + 9, -31]);
+      for (var b = 0; b < 8; b++) {
+        var f = (t * (1.4 + hash(b, 7)) + b * 0.28) % 1;
+        dot(ctx, '#cce5db', lip + 4 + f * 15, -31 - 10 * f * (1 - f), 0.8 + hash(b, 2) * 0.68);
+      }
+      // The gauge follows the water available to the mine standpipe.
       var level = p3 ? Math.min(1, p3.cistern / p3Capacity()) : 0;
-      ctx.fillStyle = '#3688a3'; ctx.fillRect(234, -19, 44 * level, 7);
-      ctx.fillStyle = '#98f1f6'; ctx.fillRect(234, -19, 44 * level, 2);
-      ctx.fillStyle = '#eee2b9';
-      for (var mark = 0; mark <= 8; mark++) ctx.fillRect(234 + 5.4 * mark, -20, 1, mark % 2 ? 2 : 4);
-      // Enamel shades attached to the six discovery lamps.
-      for(var z=0;z<hollowsSites.length;z++){
-        var site=hollowsSites[z], px=68+z*26,py=-121+z*14.15;
-        stroke(ctx,'#271f24',1.5,[px,py-12,px,py-4]);
-        ctx.fillStyle='#301f26';ctx.fillRect(px-3,py-7,6,4);
-        ctx.fillStyle='#c48c60';ctx.fillRect(px-2,py-6,4,1);
-        dot(ctx,'#211920',px,py,5.1);ring(ctx,'#df985a',px,py,4.1,.9);
-        dot(ctx,'#29505a',px,py,3.4);dot(ctx,'#a2b4b4',px-1,py-1,0.9);
-        if(site.found){
-          halo(px,py,22,.78);
-          dot(ctx,site.pal[2],px,py,3.5);dot(ctx,'#fffee8',px-1,py-1,1.55);
-        }
-      }
-      var bx = 62,
-        by = -45;
-      // Narrow waterfall bends over the tips. Detached glints follow gravity.
-      var water = 4.5 + flow * 6;
-      var k = 78 - water * 0.5;
-      polygon(ctx, '#4fa6c1', [k, -93, k + water, -93, 84 + water, -73, 76, -75]);
-      for (var i = 0; i < 11; i++) {
-        var s = (t * (1.8 + hash(i, 12) * 0.45) + hash(i, 292)) % 1;
-        var dx = hash(i, 34) * water;
-        stroke(ctx, i % 2 ? '#c1eff5' : '#88d8e7', 1, [k + dx + s * 3, -93 + s * 12, k + dx + s * 4, -89 + s * 13]);
-      }
-      // Trough below the wheel and old oak end-grain supports.
-      ctx.fillStyle = '#292124';
-      ctx.fillRect(21, -9, 82, 9);
-      ctx.fillStyle = '#447a90';
-      ctx.fillRect(22, -8, 80, 4);
-      ctx.fillStyle = '#96d2d7';
-      ctx.fillRect(22, -8, 80, 1);
-      ctx.fillStyle = '#996247';
-      ctx.fillRect(22, -4, 80, 3);
-      stroke(ctx, '#2a1f20', 7, [43, -5, 62, -46, 81, -5]);
-      stroke(ctx, '#795446', 5, [43, -5, 62, -46, 81, -5]);
-      ctx.save();
-      ctx.translate(bx, by);
-      ctx.rotate(millTime);
-      ctx.drawImage(wheel, -48, -48, 96, 96);
-      ctx.restore();
-      // The countershaft pulley and its drive belt.
-      stroke(ctx, '#251e20', 1.5, [5, -51, 62, -50]);
-      stroke(ctx, '#251e20', 1.5, [5, -33, 62, -40]);
-      dot(ctx, '#1d1820', 5, -42, 9.5);
-      dot(ctx, '#7a4a30', 5, -42, 8.4);
-      ring(ctx, '#d89442', 5, -42, 6.8, 1.15);
-      var a = millTime * 0.64;
-      stroke(ctx, '#382019', 1.85, [5 - 6 * Math.cos(a), -42 - 6 * Math.sin(a), 5 + 6 * Math.cos(a), -42 + 6 * Math.sin(a)]);
-      dot(ctx, '#ffdd97', 5, -42, 1.6);
-      dot(ctx, '#e5ad6a', 62, -45, 2.25);
-      ctx.globalAlpha = 0.73;
-      for (i = 0; i < (speed ? 49 : 26); i++) {
-        var n = (t * (0.46 + hash(i, 22) * 0.74) + hash(i, 3)) % 1;
-        var sx = hash(i, 56) * 14 - 6;
-        var ax, ay;
-        if (i % 3 === 0) {
-          ax = 79 + sx + n * (10 + hash(i, 39) * 15);
-          ay = -79 - 23 * n + 39 * n * n;
-        } else if (i % 3 === 1) {
-          ax = 91 + n * (8 + hash(i, 136) * 10);
-          ay = -68 + 16 * n + 44 * n * n;
-        } else {
-          ax = 84 + sx + 16 * n;
-          ay = -7 - 38 * n + 38 * n * n;
-        }
-        dot(ctx, i & 1 ? '#f0fcfb' : '#88d5f2', ax, ay, 0.35 + hash(i, 17) * 0.7);
-      }
-      ctx.globalAlpha = 1;
-      // Small fast streaks on top of the longer riffle channel, including
-      // when the wash controller is idling and its cached bitmap is static.
-      for (i = 0; i < 28; i++) {
-        var u = (hash(i, 157) + t * 0.38 * (0.74 + hash(i, 646) * 0.53)) % 1;
-        var fx = 52 + u * 179,
-          fy = -159 + ((fx - 42) * 109) / 200 + hash(i, 299) * 7 + 2;
-        var run = 2 + hash(i, 811) * 5;
-        ctx.globalAlpha = 0.38 + 0.55 * Math.sin(Math.PI * u);
-        stroke(ctx, i % 2 ? '#8fdcf1' : '#ebffff', 1, [fx, fy, fx + run, fy + run * 0.545]);
-      }
-      ctx.globalAlpha = 1;
-      if (washing) flumeLoad(washBed);
-      // A gleam over each timber support under the blue channel.
-      for (i = 0; i < 4; i++) {
-        var tab = 77 + i * 40;
-        var z = -141 + ((tab - 42) * 109) / 200;
-        stroke(ctx, '#392826', 3, [tab, z, tab + 3, z - 5]);
-        stroke(ctx, '#d89f60', 1.2, [tab, z - 0.5, tab + 2.8, z - 5]);
-      }
-      // Dock bell above the collection drawer. The tray stays out until
-      // the player takes the pan, including after a save and reload.
-      ctx.fillStyle = '#211f29'; ctx.fillRect(278, -44, 5, 12);
-      ctx.fillStyle = '#c98453'; ctx.fillRect(279, -44, 2, 11);
-      dot(ctx, '#241a24', 280, -47, 6);
-      dot(ctx, ready ? '#ffda5a' : washing ? '#80e7bf' : '#814934', 280, -47, 4.5);
-      dot(ctx, '#ffeac1', 279, -49, 1);
-      if (washing || ready) halo(280, -47, 26, ready ? 0.83 + 0.14 * Math.sin(t * 4) : 0.32);
+      ctx.fillStyle = '#24232b'; ctx.fillRect(343, -21, 40, 11);
+      ctx.fillStyle = '#31596a'; ctx.fillRect(345, -19, 36, 7);
+      ctx.fillStyle = '#75c6cb'; ctx.fillRect(345, -19, 36 * level, 7);
+      ctx.fillStyle = '#dcc49e';
+      for (var mark = 0; mark <= 8; mark++) ctx.fillRect(345 + 4.4 * mark, -20, 0.8, mark % 2 ? 2 : 4);
+      // A hooded lamp burns amber once the pan is ready for collection.
+      ctx.fillStyle = '#241f25'; ctx.fillRect(383, -48, 10, 12);
+      ctx.fillStyle = ready ? '#ffce66' : bed ? '#92c2ad' : '#614232'; ctx.fillRect(385, -46, 6, 8);
+      polygon(ctx, '#332931', [380,-46,385,-51,391,-51,396,-46]);
+      stroke(ctx, '#ab8662', 1.3, [382,-46,394,-46]);
+      if (bed || ready) halo(388, -42, ready ? 28 : 14, ready ? 0.84 : 0.31);
       if (drawer > 0) {
-        ctx.save();
-        ctx.beginPath(); ctx.rect(280, -37, 26, 20); ctx.clip();
+        ctx.save(); ctx.translate(391, -29);
+        ctx.beginPath(); ctx.rect(0, -6, 26, 20); ctx.clip();
         ctx.translate(-23 * (1 - drawer * drawer * (3 - 2 * drawer)), 0);
-        polygon(ctx, '#291f24', [279,-31,303,-31,299,-19,280,-19]);
-        polygon(ctx, '#a55a39', [281,-29,301,-29,298,-22,281,-22]);
-        ctx.fillStyle = '#fad38a'; ctx.fillRect(280, -30, 22, 2);
-        ctx.fillStyle = '#4b2d30'; ctx.fillRect(286, -26, 9, 2);
-        // Arrange the rarest finds at the lip before filling it with fines.
+        polygon(ctx, '#291f24', [-2,0,22,0,18,12,-1,12]);
+        polygon(ctx, '#a55a39', [0,2,20,2,17,9,0,9]);
+        ctx.fillStyle = '#fad38a'; ctx.fillRect(-1, 1, 22, 2);
+        ctx.fillStyle = '#4b2d30'; ctx.fillRect(5, 5, 9, 2);
         if (ready) {
           var shown = 0;
           for (var grade = batch.pan.length - 1; grade >= 0 && shown < 6; grade--) {
             for (var q = 0; q < batch.pan[grade] && shown < 6; q++, shown++) {
-              dot(ctx, '#452931', 298 - 3 * shown, -32, 2.8);
-              dot(ctx, finds[grade], 298 - 3 * shown, -32, 1.8);
-              dot(ctx, '#fff4bc', 297.5 - 3 * shown, -33, 0.7);
+              dot(ctx, '#452931', 17 - 3 * shown, -1, 2.8);
+              dot(ctx, finds[grade], 17 - 3 * shown, -1, 1.8);
+              dot(ctx, '#fff4bc', 16.5 - 3 * shown, -2, 0.7);
             }
           }
         }
         ctx.restore();
       }
-      halo(45, -149, 24, night * 0.45);
       ctx.restore();
     }
     function lights(left, right, sy, night) {
@@ -46844,13 +46739,11 @@
       lastTick = now;
       var batch = paydirt && paydirt.pending;
       var washing = batch && batch.status === 'washing';
-      var running = p3Gate || washing;
       if (!gamePaused) {
         var rate = washing && washBed ? 0.74 + Math.min(2.35, washBed.q[88] / 8400) : 0.44;
         if (p3Gate) rate += 0.54;
         millSpeed += (rate - millSpeed) * (1 - Math.exp(-dt * 3.1));
         millTime += dt * millSpeed;
-        elevatorTravel = millTime * 0.64 * 9;
         var target = batch && batch.status === 'ready' ? 1 : 0;
         drawer += Math.max(-dt * 3.8, Math.min(dt * 3.8, target - drawer));
       }
@@ -46858,7 +46751,7 @@
         day = mtnLight ? Math.max(0, Math.min(1, mtnLight.day)) : 1;
       ctx.save();
       ctx.lineJoin = 'round';
-      if (x > left - 305 && x < right + 58) mill(x, sy, millTime * 2.2, running, 1 - day);
+      if (x > left - 420 && x < right + 16) mill(x, sy, millTime * 2.2, 1 - day);
       lights(left, right, sy, 1 - day);
       ctx.restore();
     }
@@ -47126,13 +47019,6 @@
       span(x - 9, y, 18, 5);
       box(edge, x - 9, y, 18, 1.5);
     }
-    function pole(x, y) {
-      box(ink, x - 1.5, y - 27, 3, 34);
-      box(copper, x - 1, y - 27, 1, 30);
-      disc(ink, x, y - 27, 3.5);
-      disc(gold, x, y - 27, 2.4);
-      scene.flag = [x, y - 23];
-    }
     function pulley(x, y) {
       disc(ink, x, y, 5.5);
       disc('#ad6641', x, y, 4.1);
@@ -47233,13 +47119,55 @@
       hamper(-15, -1);
     }
     function mill() {
-      paintSluiceTower(c);
-      // Wind indicator bolted to the outside of the landing rail.
-      pole(-51, -192);
-      scene.ledges.push([-53, -185, 27, -185, 3], [26, -202, 63, -202, 2]);
-      // A service lamp hangs beneath the headrace.
+      // A shallow tin lean-to shelters the feed screen. The open sides
+      // keep the long trough and the mountain skyline in view.
+      stone(-5, 116, 7);
+      timber(1, -121, 58, 103);
+      box('#33232a66', 3, -119, 54, 99);
+      post(5, -127, -7);
+      post(58, -127, -7);
+      post(99, -124, -7);
+      brace(98, -89, -22, -32);
+      brace(7, -89, 25, -32);
+      brace(57, -12, 41, -49);
+      span(0, -12, 107, 5);
+      span(-3, -124, 110, 5);
+      eave(-8, -127, 124, 11, null, null, 3);
+      // The name is painted directly on the rain-darkened board.
+      span(5, -117, 54, 17);
+      box('#673b2b', 7, -115, 50, 12);
+      c.save();
+      c.font = 'bold 10px ' + UI_FONT;
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = '#f6d197'; c.fillText('ШЛЮЗ', 32, -108, 46);
+      c.restore();
+      lantern(76, -112);
+
+      // Water bypass from the header to the small drive wheel.
+      pipe([15, -10, 15, -85, 39, -85, 39, -72]);
+      box(ink, 32, -75, 14, 5);
+      box('#a87d51', 33, -74, 12, 3);
+      box('#ffd48a', 34, -74, 10, 1);
+      box(ink, -3, -9, 67, 8);
+      box('#517879', 0, -8, 62, 4);
+      box('#9ebfb4', 1, -8, 61, 1);
+      brace(12, -6, 17, -28);
+      brace(48, -6, -18, -28);
+
+      // A pair of opposed braces under each trestle. Their length follows
+      // the depth of the box above them so the wash runs nearly level.
+      for (var j = 0; j < 5; j++) {
+        var foot = 119 + j * 53, top = sluiceLip(foot) + 18;
+        var spread = Math.min(22, (-top - 4) * 0.53);
+        brace(foot, top + spread, -spread, -spread * 1.16);
+        brace(foot, top + spread, spread, -spread * 0.84);
+        post(foot, top, -5);
+        span(foot - 7, -5, 14, 5);
+        box('#313338', foot - 4, top + 3, 8, 5);
+        disc('#ccaa79', foot, top + 5.5, 0.9);
+      }
       paintSluiceFlume(c);
-      lantern(133, -68);
+      scene.ledges.push([106, -98, 122, -95, 1.4], [335, -29, 356, -29, 1.6]);
     }
     function waterworks() {
       stone(-104, 208, 9);
@@ -47528,25 +47456,6 @@
         }
       }
     }
-    function pennant(pole, t, wind) {
-      t += pole[1] * 0.031;
-      var speed = Math.min(1, Math.abs(wind) / 90),
-        dir = wind < 0 ? -1 : 1;
-      var top = [],
-        bottom = [];
-      for (var i = 0; i <= 8; i++) {
-        var k = i / 8,
-          x = pole[0] + dir * (8 + 22 * speed) * k;
-        var y = pole[1] + k * (15 - 14 * speed) + (1 + speed * 3) * Math.sin(6 * k - 5 * t) * k;
-        top.push(x, y);
-        bottom.unshift(x, y + 10 - 7 * k);
-      }
-      shape('#ae3b29', top.concat(bottom));
-      line('#f19b4a', 1.2, top);
-      line('#ffdfa2', 2, [top[4], top[5], bottom[12], bottom[13]]);
-    }
-    // The post bears directly on the bridge. A short span on an older
-    // site takes fewer towels. Never run a line through the tank vents.
     function dryingYard(x, y, night, wind) {
       var end = bathSilos.siteX > x ? Math.min(244, bathSilos.siteX - x - 22) : 0;
       if (end < 185) end = 0;
@@ -47653,7 +47562,7 @@
       shade.width = sprite.width = 2 * w;
       shade.height = sprite.height = 2 * h;
       // The mill extends to the right of its origin over the full flume.
-      scene = { sprite: sprite, shade: shade, windows: [], lamps: [], ledges: [], origin: id === 'mill' ? 76 : w / 2 };
+      scene = { sprite: sprite, shade: shade, windows: [], lamps: [], ledges: [], origin: id === 'mill' ? 16 : w / 2 };
       c = sprite.getContext('2d');
       c.scale(2, 2);
       c.translate(scene.origin, h - 2);
@@ -47688,7 +47597,6 @@
         c.globalAlpha = 1;
       }
       windows(night, t);
-      if (scene.flag) pennant(scene.flag, t, wind);
       if (id === 'bath') {
         visitors(t);
         steam(t, wind, night);
@@ -47736,7 +47644,7 @@
         draw('bath', x, y, 230, 229, lodge, bathNightK());
       },
       mill: function (x, y) {
-        draw('mill', x, y, 372, 230, mill, bathNightK());
+        draw('mill', x, y, 448, 154, mill, bathNightK());
       },
       silos: function (x, y, source) {
         var start = source + 12, end = x + 1, night = bathNightK();
@@ -51080,15 +50988,44 @@
     }
     ctx.restore();
   }
-  // The headworks and wash channel share an origin with the working
-  // waterwheel, plumbing and discovery lamps in the valley foreground.
-  function sluiceAnchorX() { return stationCenterCol() * TILE + TILE / 2 - 395; }
+  // Keep the long box parallel to the actual wash bed. Its open water
+  // surface, riffles, particles, timber cradle and pick area share one grade.
+  function sluiceAnchorX() { return (sluiceFootingLeft() + 0.5) * TILE; }
+  var SLUICE_HEAD = 66, SLUICE_RUN = 294;
+  function sluiceGrade() { return (washFloor(975) - washFloor(95)) / 880; }
+  function sluiceLip(x) { return -91 + (x - SLUICE_HEAD) * sluiceGrade(); }
+
   function drawSluice() {
     var hx = sluiceAnchorX(), groundY = DECK_ROW * TILE;
-    if (hx + 305 < cam.x || hx - 76 > cam.x + screenW ||
-        groundY + TILE < cam.y || groundY - 260 > cam.y + screenH) return;
-    drawSluiceContent();
-    drawSluiceHatch(groundY);
+    if (groundY + 3 * TILE < cam.y || groundY - 156 > cam.y + screenH) return;
+    if (hx + 420 > cam.x && hx - 16 < cam.x + screenW) {
+      drawSluicePilings(groundY);
+      drawSluiceContent();
+    }
+    if (sluiceOutletX() + 65 > cam.x && sluiceOutletX() - 48 < cam.x + screenW) {
+      drawSluiceHatch(groundY);
+      drawSpillway(groundY);
+    }
+  }
+
+  // On earlier saves the mill spans part of the original pond. Use an
+  // open pier behind the water and leave the old shoreline fully playable.
+  function drawSluicePilings(groundY) {
+    var row = world[DECK_ROW];
+    for (var col = sluiceFootingLeft(); col <= sluiceFootingRight(); col++) {
+      if (row[col]) continue;
+      var depth = 1;
+      while (depth < 4 && world[DECK_ROW + depth] && !world[DECK_ROW + depth][col]) depth++;
+      var x = col * TILE, h = depth * TILE;
+      ctx.fillStyle = '#211f26'; ctx.fillRect(x, groundY - 3, TILE, 8);
+      ctx.fillStyle = '#76452e'; ctx.fillRect(x, groundY - 2, TILE, 5);
+      ctx.fillStyle = '#cd834f'; ctx.fillRect(x, groundY - 2, TILE, 1);
+      if ((col - sluiceFootingLeft()) % 2 && !row[col + 1]) continue;
+      ctx.fillStyle = '#211f26'; ctx.fillRect(x + 9, groundY + 4, 10, h - 4);
+      ctx.fillStyle = '#604336'; ctx.fillRect(x + 10, groundY + 5, 7, h - 5);
+      ctx.fillStyle = '#987052'; ctx.fillRect(x + 10, groundY + 5, 1.5, h - 5);
+      ctx.fillStyle = '#353841'; ctx.fillRect(x + 8, groundY + 9, 12, 4);
+    }
   }
 
   // The feed gate sits over the original dig site. The timber cover
@@ -51129,174 +51066,114 @@
     creekVillage.mill(sluiceAnchorX(), DECK_ROW * TILE);
   }
 
-  // Steel tower and landing in local coordinates, overlaid by the moving
-  // wheel, ladder and pipework on the foreground layer.
-  function paintSluiceTower(c) {
-    var saved = ctx;
-    ctx = c;
-    try {
-      drawSluiceTower(0, 36, -159, 0);
-      // The head frame is cantilevered past the masonry. Seat both
-      // knee braces on the collar, with space for the bucket return.
-      drawPorchBrace(-17, -157, -1, 24);
-      drawPorchBrace(17, -157, 1, 24);
-      drawSluicePlatform(-54, -184, 104, 27);
-      drawSignBoard(-47, -181, 52, 16, 'ШЛЮЗ');
-      drawRedStar(17, -173, 6, 0.17);
-      drawRivetedPlate(-21, -133, 42, 6);
-      // Framing behind the exposed bucket chain and its two sprockets.
-      c.fillStyle = '#29222a'; c.fillRect(-39, -149, 10, 137);
-      c.fillStyle = '#5d4a41'; c.fillRect(-37, -149, 5, 133);
-      for (var y = -139; y < -20; y += 38) {
-        c.fillStyle = BLD.metalDark; c.fillRect(-41, y, 25, 6);
-        c.fillStyle = BLD.metalLight; c.fillRect(-41, y, 25, 1.6);
-        c.fillStyle = BLD.metalPale; c.fillRect(-22, y + 2, 2, 2);
-      }
-      drawRivetedPlate(-38, -14, 17, 13);
-      drawRivetedPlate(-50, -17, 32, 5);
-      c.fillStyle = '#292129'; c.fillRect(-53, -22, 32, 7);
-      c.fillStyle = '#914632'; c.fillRect(-52, -21, 30, 4);
-      c.fillStyle = '#d38a55'; c.fillRect(-51, -21, 29, 1);
-      // Snow-darkened joints and worn paint down the intake.
-      drawRustStreak(12, -99, -48, 0.53);
-      c.fillStyle = '#7e3726'; c.fillRect(-15, -32, 13, 9);
-      c.fillStyle = '#e7c79b'; c.fillRect(-14, -31, 7, 1); c.fillRect(-14, -28, 10, 1);
-    } finally { ctx = saved; }
-  }
-
-  function drawSluiceTower(cx, w, topY, groundY) {
-    var x = Math.round(cx - w / 2), h = groundY - topY;
-    ctx.fillStyle = BLD.outline; ctx.fillRect(x - 1, topY - 1, w + 2, h + 2);   // silhouette
-    var lw = Math.max(2, Math.round(w * 0.20)), sw = Math.max(2, Math.round(w * 0.20));
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(x, topY, w, h);                // base
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 2, topY, lw, h);           // lit band
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x, topY, 2, h);                // highlight edge
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x + w - 2 - sw, topY, sw, h);  // shadow band
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + w - 2, topY, 2, h);        // reflected rim (rounds it)
-    // Bolted seam bands every 24 px: embossed recess + lit lip + two shaded bolts.
-    for (var sy = topY + 20; sy < groundY - 12; sy += 24) {
-      ctx.fillStyle = BLD.outline;    ctx.fillRect(x + 1, sy, w - 2, 1);
-      ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 1, sy + 1, w - 2, 1);
-      var b1 = x + 5, b2 = x + w - 7;
-      ctx.fillStyle = BLD.metalDark;  ctx.fillRect(b1, sy - 3, 2, 2); ctx.fillRect(b2, sy - 3, 2, 2);
-      ctx.fillStyle = BLD.metalPale;  ctx.fillRect(b1, sy - 3, 1, 1); ctx.fillRect(b2, sy - 3, 1, 1);
+  // Mine standpipe. The timber hatch and the actual water emitter stay
+  // aligned with an existing shaft even when the sluice is off screen.
+  function drawSpillway(groundY) {
+    ctx.save();
+    ctx.translate(sluiceOutletX(), groundY);
+    ctx.lineJoin = 'round';
+    // A bolted oak stanchion carries the overhanging pipe and valve.
+    ctx.fillStyle = '#271f22'; ctx.fillRect(-43, -58, 15, 58);
+    ctx.fillStyle = '#704032'; ctx.fillRect(-41, -57, 11, 55);
+    ctx.fillStyle = '#a86c43'; ctx.fillRect(-41, -57, 2, 54);
+    ctx.fillStyle = '#342729'; ctx.fillRect(-44, -60, 17, 5);
+    ctx.fillStyle = '#a37a56'; ctx.fillRect(-43, -59, 15, 1.5);
+    for (var band = -53; band < -5; band += 36) {
+      ctx.fillStyle = '#24222a'; ctx.fillRect(-44, band, 21, 6);
+      ctx.fillStyle = '#626064'; ctx.fillRect(-43, band + 1, 18, 3.5);
+      ctx.fillStyle = '#d0a56d'; ctx.fillRect(-41, band + 2, 1.8, 1.8);
     }
-    drawRustStreak(x + 5, topY + 24, groundY - 14, 0.30);                       // weathering
-    drawRustStreak(x + w - 7, topY + 52, groundY - 16, 0.22);
-    // Flared base plinth (grounds it) + top cap collar (the platform junction) -
-    // bookends that break the long uniform shaft. Both beveled to the light.
-    var pbW = w + 10, pbx = Math.round(cx - pbW / 2), pbH = 17;
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(pbx - 1, groundY - pbH - 1, pbW + 2, pbH + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(pbx, groundY - pbH, pbW, pbH);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(pbx, groundY - pbH, pbW, 1); ctx.fillRect(pbx, groundY - pbH, 1, pbH);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(pbx + pbW - 1, groundY - pbH, 1, pbH); ctx.fillRect(pbx, groundY - 1, pbW, 1);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(pbx + 1, groundY - pbH + 7, pbW - 2, 1);   // mid seam
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(pbx + 1, groundY - pbH + 8, pbW - 2, 1);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(pbx + 3, groundY - pbH + 2, 1, 1); ctx.fillRect(pbx + pbW - 4, groundY - pbH + 2, 1, 1);
-    var capW = w + 7, capx = Math.round(cx - capW / 2), capH = 9;
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(capx - 1, topY - 1, capW + 2, capH + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(capx, topY, capW, capH);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(capx, topY, capW, 1); ctx.fillRect(capx, topY, 1, capH);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(capx + capW - 1, topY, 1, capH); ctx.fillRect(capx, topY + capH - 1, capW, 1);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(capx + 3, topY + 2, 1, 1); ctx.fillRect(capx + capW - 4, topY + 2, 1, 1);
+    var inks = ['#211e27', '#77412d', '#ac6640', '#d59a60'];
+    for (var i = 0; i < inks.length; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-29, -1); ctx.lineTo(-29, -55); ctx.lineTo(-23, -61);
+      ctx.lineTo(-5, -61); ctx.lineTo(0, -56); ctx.lineTo(0, -49);
+      ctx.strokeStyle = inks[i]; ctx.lineWidth = [9, 6.5, 4.8, 1.2][i]; ctx.stroke();
+    }
+    ctx.fillStyle = inks[0]; ctx.fillRect(-44, -7, 25, 7);
+    ctx.fillRect(-19, -67, 6, 12);
+    ctx.fillStyle = '#a7734e'; ctx.fillRect(-18, -66, 4, 10);
+    ctx.fillStyle = '#d59a60'; ctx.fillRect(-18, -65, 4, 2);
+    ctx.fillStyle = inks[0];
+    ctx.fillRect(-35, -19, 12, 5); ctx.fillRect(-7, -52, 14, 6);
+    ctx.fillStyle = '#62666a'; ctx.fillRect(-37, -6, 16, 5);
+    ctx.fillRect(-34, -18, 10, 2); ctx.fillRect(-6, -51, 12, 3);
+    ctx.fillStyle = p3Gate ? '#a7e3df' : '#ac9d86'; ctx.fillRect(-5, -50, 10, 1.5);
+    ctx.translate(-29, -38);
+    ctx.rotate(p3Gate ? 0.75 : 0);
+    ctx.beginPath(); ctx.arc(0, 0, 7, 0, 2 * Math.PI);
+    ctx.strokeStyle = inks[0]; ctx.lineWidth = 5; ctx.stroke();
+    ctx.strokeStyle = '#a34632'; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.fillStyle = '#bc5d40'; ctx.fillRect(-7, -1, 14, 2); ctx.fillRect(-1, -7, 2, 14);
+    ctx.fillStyle = '#efc17d'; ctx.fillRect(-1.5, -1.5, 3, 3);
+    ctx.restore();
   }
 
-  // ----- The big landing platform: beveled iron underframe + wood deck + rail -----
-  function drawSluicePlatform(x, topY, w, h) {
-    ctx.fillStyle = BLD.outline; ctx.fillRect(x - 1, topY - 1, w + 2, h + 2);
-    var fy = topY + h - 7;                                                      // iron underframe
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(x, fy, w, 7);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x, fy, w, 1);                  // top lit edge
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x, fy + 6, w, 1);             // bottom shadow
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x + 2, fy, 1, 1); ctx.fillRect(x + w - 3, fy, 1, 1);
-    drawWoodPlanking(x, topY, w, h - 6, 7);                                     // wood deck (grained)
-    ctx.fillStyle = BLD.woodPale;   ctx.fillRect(x + 1, topY, w - 2, 1);        // sun-bleached landing top
-    strokeRect1(x, topY, w, h, BLD.outline);
-    // Low iron edge rail along the LEFT (the right stays open for the rig + chute).
-    var railY = topY - 9, railW = Math.floor(w * 0.42);
-    ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x + 2, railY, 1, 9); ctx.fillRect(x + railW, railY, 1, 9);
-    ctx.fillRect(x + 2, railY, railW - 1, 1);
-    ctx.fillRect(x + 2 + Math.floor(railW / 2), railY + 2, 1, 7);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 3, railY, railW - 3, 1);   // rail highlight
-  }
-
-  // One fixed painting behind the flowing water and moving brasswork.
-  // Coordinates relative to the mill: water descends 109 in a run of 200.
+  // A heavy timber box with an open, foreshortened top. The moving
+  // water, gravel and catches are painted on the same incline later.
   function paintSluiceFlume(c) {
-    function plate(x, y, w, h) {
-      c.fillStyle = '#1f1e29'; c.fillRect(x - 1, y - 1, w + 2, h + 2);
-      c.fillStyle = '#18343d'; c.fillRect(x, y, w, h);
-      c.fillStyle = '#315558'; c.fillRect(x, y, w - 2, h - 2);
-      c.fillStyle = '#769d91'; c.fillRect(x, y, w - 1, 1); c.fillRect(x, y, 1, h - 1);
-      c.fillStyle = '#ffd884'; c.fillRect(x + 2, y + 2, 1.5, 1.5); c.fillRect(x + w - 4, y + h - 4, 1.5, 1.5);
+    function rect(col, x, y, w, h) {
+      c.fillStyle = col; c.fillRect(x, y, w, h);
     }
-    function strap(x, y, width) {
-      c.fillStyle = '#2b2026'; c.fillRect(x - 1, y - 1, width + 2, 5);
-      c.fillStyle = '#9e5836'; c.fillRect(x, y, width, 3);
-      c.fillStyle = '#edb36d'; c.fillRect(x, y, width, 1);
+    function band(x, y, w, h) {
+      rect('#211f24', x, y, w, h);
+      rect('#4a5050', x + 1, y + 1, w - 2, h - 2);
+      rect('#a6987b', x + 1, y + 1, w - 2, 1);
+      rect('#cfb385', x + 2, y + h - 3.5, 1.5, 1.5);
     }
-    for (var i = 0; i < 2; i++) {
-      var x = 106 + i * 74;
-      var top = Math.round(-146 + (x - 42) * 109 / 200);
-      plate(x - 5, top, 10, -top - 4);
-      plate(x - 8, -7, 16, 6);
-      strap(x - 6, top + 11, 12); strap(x - 6, -15, 12);
-      c.fillStyle = '#243445'; c.fillRect(x - 2, top + 14, 4, -top - 33);
-    }
-    // The channel has a dark upstream lip, a translucent ribbon of water
-    // and a weathered front rail. Live foam rides this same slope.
+    var run = SLUICE_RUN;
     c.save();
-    c.translate(42, -159);
-    c.transform(1, 109 / 200, 0, 1, 0, 0);
-    plate(0, -3, 200, 22);
-    var water = c.createLinearGradient(0, 0, 0, 12);
-    water.addColorStop(0, '#e2fffe');
-    water.addColorStop(0.18, '#8adddf');
-    water.addColorStop(0.5, '#3e9eb5');
-    water.addColorStop(1, '#225571');
-    c.fillStyle = water; c.fillRect(0, 0, 200, 12);
-    c.fillStyle = '#8fc2b7'; c.fillRect(0, 12, 200, 1.3);
-    c.fillStyle = '#d9945b'; c.fillRect(0, 18, 200, 1);
-    for (var b = 9; b < 200; b += 12) {
-      c.fillStyle = '#f5be75'; c.fillRect(b, 14.5, 1.5, 1.5);
-      c.fillStyle = '#172631'; c.fillRect(b + 2, 13.5, 0.8, 4);
+    c.translate(SLUICE_HEAD, sluiceLip(SLUICE_HEAD));
+    c.transform(1, sluiceGrade(), 0, 1, 0, 0);
+    // An upstream sideboard, wet planks, moss-darkened bed and rubbed lip.
+    rect('#271f22', -4, -4, run + 6, 27);
+    rect('#895239', -3, -3, run + 4, 7);
+    rect('#d09b64', -3, -3, run + 4, 1.8);
+    rect('#563427', -2, 1, run + 2, 4);
+    rect('#2d4d49', -2, 3, run + 3, 9);
+    rect('#547579', 0, 4, run, 5);
+    for (var j = 0; j < 6; j++) {
+      var left = j * 49;
+      rect(j % 2 ? '#865034' : '#985a37', left, 11, 48, 9);
+      rect('#573126', left, 16, 48, 0.75);
+      rect('#bf8150', left, 17, 48, 0.85);
+      rect('#d99b5b', left, 11, 49, 1.5);
+      rect('#5b3626', left + 10 + j * 3, 14, 12, 0.7);
+      rect('#512e28', left + 26 - j * 2, 19, 8, 0.65);
+      band(left + 2, 9, 7, 14);
+      rect('#86837a', left + 3, 12, 1, 7);
     }
+    band(run - 6, 9, 8, 14);
     c.restore();
 
-    // Feed hopper and the brass spout at the top of the long wash.
-    plate(38, -181, 13, 24);
-    c.fillStyle = '#251e28';
-    c.beginPath();
-    c.moveTo(27, -198); c.lineTo(62, -198); c.lineTo(53, -175); c.lineTo(36, -175);
-    c.fill();
-    for (var row = 0; row < 17; row++) {
-      var taper = Math.floor(row * 0.4);
-      c.fillStyle = row < 3 ? '#e7a563' : '#ad573a';
-      c.fillRect(30 + taper, -194 + row, 29 - 2 * taper, 1);
-      c.fillStyle = '#703526';
-      c.fillRect(49 - taper / 2, -194 + row, 9 - taper / 2, 1);
+    // Slatted grizzly feeding the head. Oversize stones sit above the
+    // bars. Only the material in the player's batch moves into the box.
+    c.save();
+    c.translate(60, -104); c.transform(1, 0.17, 0, 1, 0, 0);
+    rect('#272329', 0, -2, 63, 12);
+    rect('#655648', 1, -1, 61, 9);
+    for (var n = 1; n <= 14; n++) {
+      rect('#292733', n * 4, -1, 2.6, 8);
+      rect('#b49e7e', n * 4, -1, 0.7, 7);
     }
-    plate(26, -201, 37, 7);
-    c.fillStyle = '#191d26'; c.fillRect(28, -199, 33, 3);
-    strap(34, -181, 21);
-    plate(35, -163, 16, 26); strap(35, -146, 16);
-    c.fillStyle = '#bcf3ed'; c.fillRect(46, -158, 6, 3);
-    c.fillStyle = '#6dc7d4'; c.fillRect(48, -155, 4, 2);
+    rect('#412e29', -1, 6, 65, 6);
+    rect('#a86843', 0, 7, 63, 3);
+    rect('#e7aa72', 0, 7, 63, 1);
+    band(0, 4, 6, 11); band(53, 4, 6, 11);
+    c.restore();
 
-    // Catch basin. The gauge across its face reads the live reserve and
-    // the release gate above the basin is painted by the wheel controller.
-    plate(229, -32, 54, 31);
-    for (var j = 0; j < 6; j++) {
-      c.fillStyle = j % 2 ? '#924638' : '#ad593e';
-      c.fillRect(232 + j * 8, -28, 7, 22);
+    // Covered settling box and water return, low enough to tip out a pan.
+    rect('#262028', 334, -29, 59, 29);
+    for (var slat = 0; slat < 7; slat++) {
+      var sx = 336 + 8 * slat;
+      rect(slat % 2 ? '#804331' : '#8f5437', sx, -25, 7.5, 22);
+      rect('#b47848', sx, -24, 1, 20);
     }
-    strap(228, -28, 56); strap(228, -6, 56);
-    c.fillStyle = '#f3b86a'; c.fillRect(233, -21, 44, 1.2);
-    c.fillStyle = '#61bacc'; c.fillRect(230, -34, 52, 2);
-    c.fillStyle = '#c8f2ff'; c.fillRect(234, -35, 21, 1.5);
-    plate(236, -54, 14, 19); strap(236, -40, 14);
-    c.fillStyle = '#caefed'; c.fillRect(237, -37, 11, 4);
+    band(334, -7, 59, 6); band(332, -29, 63, 6);
+    rect('#385357', 337, -31, 54, 2);
+    rect('#abcac0', 337, -31, 32, 1);
+    rect('#201f26', 386, -43, 4, 14);
+    rect('#8f6241', 387, -42, 2, 11);
   }
   // The inspection window uses the same coordinates as washStep. Backplate
   // and foreground are drawn separately to put the ore inside the glass.
@@ -51844,7 +51721,10 @@
   }
   function isPointOnSluice(x, y) {
     var hx = sluiceAnchorX(), ground = DECK_ROW * TILE;
-    return x >= hx - 60 && x <= hx + 305 && y >= ground - (x < hx + 64 ? 207 : 200) && y <= ground + 8;
+    var dx = x - hx;
+    if (y > ground + 8 || dx < -12 || dx > 414) return false;
+    var top = dx < 113 ? -138 : dx < 360 ? sluiceLip(dx) - 9 : -50;
+    return y >= ground + top;
   }
   function sluiceStationText(id, text) {
     var el = document.getElementById(id);
@@ -52157,7 +52037,7 @@
       add('h3','Working the sluice');
       add('p','Hold and drag on the channel to free the gold inside the brown clods. Fast water feeds more rock, but the current can carry gold over the brass riffles. Lower the flow or raise the riffles to catch more.');
       add('p','You can also operate the machine directly. Tap the hopper to start a wash, drag the red wheel or steel rail up and down, then tap the drawer to sell.');
-      add('p','Each scoop sold sends 3 L of wash water to the outdoor tank. Press Y under the mill to open the spillway above your mine.');
+      add('p','Each scoop sold sends 3 L of wash water to the tank. Press Y near the sluice or the mine to release it over the starting shaft.');
       add('p','Missed pieces land in the tailings. Rewash them for free or sell what you caught. Leftovers return to storage. The sluice keeps running while you mine.');
     }
     list.scrollTop=0;
@@ -70880,7 +70760,7 @@
     if(key==='line')p3Recall();
     if(key==='dump')siphonDump();
     if(key==='gate'){
-      if(!p3AtGate())showMsg('The spillway valve is at the mill.');
+      if(!p3AtGate())showMsg('The spillway valve is beside the starting shaft, west of the shop.');
       else if(!p3.cistern)showMsg('Wash soil and sell finds to fill the mill tank.');
       else {p3Gate=!p3Gate;sfxPlay('ui-click');}
     }

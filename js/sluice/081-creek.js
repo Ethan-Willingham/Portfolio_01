@@ -80,13 +80,14 @@
     if(p3) p3.cistern=Math.min(p3Capacity(),p3.cistern+n);
   }
   function p3AtGate(){
-    return Math.abs(player.x+PLAYER_W/2-sluiceAnchorX()-267)<TILE*13 &&
+    var x = player.x + PLAYER_W / 2;
+    return x > sluiceAnchorX() - TILE && x < sluiceOutletX() + TILE * 13 &&
       player.y<(SKY_ROWS+13)*TILE && player.y>(SKY_ROWS-14)*TILE;
   }
   function p3GateTick(dt){
     if(!p3Gate)return;
     if(!p3AtGate() || !p3.cistern){p3Gate=false;return;}
-    var x=sluiceAnchorX()+267, y=SKY_ROWS*TILE-46;
+    var x=sluiceOutletX(), y=SKY_ROWS*TILE-46;
     p3GateCarry+=dt*(1070+110*hollowsFound());
     var n=Math.min(p3.cistern,Math.floor(p3GateCarry),125);
     p3GateCarry-=Math.floor(p3GateCarry);

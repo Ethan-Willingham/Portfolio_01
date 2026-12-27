@@ -91,7 +91,7 @@
     if(key==='line')p3Recall();
     if(key==='dump')siphonDump();
     if(key==='gate'){
-      if(!p3AtGate())showMsg('The spillway valve is at the mill.');
+      if(!p3AtGate())showMsg('The spillway valve is beside the starting shaft, west of the shop.');
       else if(!p3.cistern)showMsg('Wash soil and sell finds to fill the mill tank.');
       else {p3Gate=!p3Gate;sfxPlay('ui-click');}
     }

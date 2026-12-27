@@ -250,13 +250,6 @@
       span(x - 9, y, 18, 5);
       box(edge, x - 9, y, 18, 1.5);
     }
-    function pole(x, y) {
-      box(ink, x - 1.5, y - 27, 3, 34);
-      box(copper, x - 1, y - 27, 1, 30);
-      disc(ink, x, y - 27, 3.5);
-      disc(gold, x, y - 27, 2.4);
-      scene.flag = [x, y - 23];
-    }
     function pulley(x, y) {
       disc(ink, x, y, 5.5);
       disc('#ad6641', x, y, 4.1);
@@ -357,13 +350,55 @@
       hamper(-15, -1);
     }
     function mill() {
-      paintSluiceTower(c);
-      // Wind indicator bolted to the outside of the landing rail.
-      pole(-51, -192);
-      scene.ledges.push([-53, -185, 27, -185, 3], [26, -202, 63, -202, 2]);
-      // A service lamp hangs beneath the headrace.
+      // A shallow tin lean-to shelters the feed screen. The open sides
+      // keep the long trough and the mountain skyline in view.
+      stone(-5, 116, 7);
+      timber(1, -121, 58, 103);
+      box('#33232a66', 3, -119, 54, 99);
+      post(5, -127, -7);
+      post(58, -127, -7);
+      post(99, -124, -7);
+      brace(98, -89, -22, -32);
+      brace(7, -89, 25, -32);
+      brace(57, -12, 41, -49);
+      span(0, -12, 107, 5);
+      span(-3, -124, 110, 5);
+      eave(-8, -127, 124, 11, null, null, 3);
+      // The name is painted directly on the rain-darkened board.
+      span(5, -117, 54, 17);
+      box('#673b2b', 7, -115, 50, 12);
+      c.save();
+      c.font = 'bold 10px ' + UI_FONT;
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = '#f6d197'; c.fillText('ШЛЮЗ', 32, -108, 46);
+      c.restore();
+      lantern(76, -112);
+
+      // Water bypass from the header to the small drive wheel.
+      pipe([15, -10, 15, -85, 39, -85, 39, -72]);
+      box(ink, 32, -75, 14, 5);
+      box('#a87d51', 33, -74, 12, 3);
+      box('#ffd48a', 34, -74, 10, 1);
+      box(ink, -3, -9, 67, 8);
+      box('#517879', 0, -8, 62, 4);
+      box('#9ebfb4', 1, -8, 61, 1);
+      brace(12, -6, 17, -28);
+      brace(48, -6, -18, -28);
+
+      // A pair of opposed braces under each trestle. Their length follows
+      // the depth of the box above them so the wash runs nearly level.
+      for (var j = 0; j < 5; j++) {
+        var foot = 119 + j * 53, top = sluiceLip(foot) + 18;
+        var spread = Math.min(22, (-top - 4) * 0.53);
+        brace(foot, top + spread, -spread, -spread * 1.16);
+        brace(foot, top + spread, spread, -spread * 0.84);
+        post(foot, top, -5);
+        span(foot - 7, -5, 14, 5);
+        box('#313338', foot - 4, top + 3, 8, 5);
+        disc('#ccaa79', foot, top + 5.5, 0.9);
+      }
       paintSluiceFlume(c);
-      lantern(133, -68);
+      scene.ledges.push([106, -98, 122, -95, 1.4], [335, -29, 356, -29, 1.6]);
     }
     function waterworks() {
       stone(-104, 208, 9);
@@ -652,25 +687,6 @@
         }
       }
     }
-    function pennant(pole, t, wind) {
-      t += pole[1] * 0.031;
-      var speed = Math.min(1, Math.abs(wind) / 90),
-        dir = wind < 0 ? -1 : 1;
-      var top = [],
-        bottom = [];
-      for (var i = 0; i <= 8; i++) {
-        var k = i / 8,
-          x = pole[0] + dir * (8 + 22 * speed) * k;
-        var y = pole[1] + k * (15 - 14 * speed) + (1 + speed * 3) * Math.sin(6 * k - 5 * t) * k;
-        top.push(x, y);
-        bottom.unshift(x, y + 10 - 7 * k);
-      }
-      shape('#ae3b29', top.concat(bottom));
-      line('#f19b4a', 1.2, top);
-      line('#ffdfa2', 2, [top[4], top[5], bottom[12], bottom[13]]);
-    }
-    // The post bears directly on the bridge. A short span on an older
-    // site takes fewer towels. Never run a line through the tank vents.
     function dryingYard(x, y, night, wind) {
       var end = bathSilos.siteX > x ? Math.min(244, bathSilos.siteX - x - 22) : 0;
       if (end < 185) end = 0;
@@ -777,7 +793,7 @@
       shade.width = sprite.width = 2 * w;
       shade.height = sprite.height = 2 * h;
       // The mill extends to the right of its origin over the full flume.
-      scene = { sprite: sprite, shade: shade, windows: [], lamps: [], ledges: [], origin: id === 'mill' ? 76 : w / 2 };
+      scene = { sprite: sprite, shade: shade, windows: [], lamps: [], ledges: [], origin: id === 'mill' ? 16 : w / 2 };
       c = sprite.getContext('2d');
       c.scale(2, 2);
       c.translate(scene.origin, h - 2);
@@ -812,7 +828,6 @@
         c.globalAlpha = 1;
       }
       windows(night, t);
-      if (scene.flag) pennant(scene.flag, t, wind);
       if (id === 'bath') {
         visitors(t);
         steam(t, wind, night);
@@ -860,7 +875,7 @@
         draw('bath', x, y, 230, 229, lodge, bathNightK());
       },
       mill: function (x, y) {
-        draw('mill', x, y, 372, 230, mill, bathNightK());
+        draw('mill', x, y, 448, 154, mill, bathNightK());
       },
       silos: function (x, y, source) {
         var start = source + 12, end = x + 1, night = bathNightK();

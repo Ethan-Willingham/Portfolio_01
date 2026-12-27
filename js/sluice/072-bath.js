@@ -27,10 +27,9 @@
      ======================================================================= */
 
   // ---- Exterior placement (world px; groundY = SKY_ROWS * TILE = 128) ----
-  // The site is picked AFTER worldgen: surface lakes vary per seed and can
-  // reach well past col 26 (found the hard way: the tower stood in a lake,
-  // its lower half hidden under the water overlay canvas). Rule: 3 cols
-  // right of the rightmost left-half pond, clamped left of the deck apron.
+  // The bath stands on its own plinth across five tiles of snow and turf
+  // from the pump apron. The doorway, visitor landings and pipes follow it.
+  var BANYA_OFFSET = 19;
   var BANYA_W = 5 * TILE;               // 160 px core plus 30 px eaves on either side
   var banyaX = -1;                      // set by bathPickSite()
   var bathFoundationReady = false;
@@ -44,36 +43,39 @@
     }
     if (typeof surfacePonds === 'undefined' || typeof world === 'undefined' ||
         !world.length) return false;
-    // v25.78: the banya must be VISIBLE FROM SPAWN, no commands, no hunting
-    // (owner). Candidates sit deck-relative: just right of the depot pad
-    // first, then just left of the station cluster; a lake-safe far-left
-    // rule stays as the last resort. A slot loses only if a pond overlaps
-    // its 7-col footprint (+1 col of shore each side).
-    function pondFree(c0) {
+    var row = world[SKY_ROWS];
+    if (!row) return false;
+    var preferred = DECK_CENTER_COL + BANYA_OFFSET, oldSite = DECK_CENTER_COL + 15;
+    function siteFree(c0) {
+      if (c0 < 2 || c0 + 7 >= COLS) return false;
+      // Reserve the actual nine-tile base and keep the stone banks intact.
       for (var i = 0; i < surfacePonds.length; i++) {
         var p = surfacePonds[i];
-        if (p.cR >= c0 - 2 && p.cL <= c0 + 8) return false;
+        if (p.cR + 1 >= c0 - 2 && p.cL - 1 <= c0 + 6) return false;
       }
-      return c0 >= 2 && c0 + 8 < COLS;
-    }
-    var col = -1;
-    var cands = [DECK_CENTER_COL + 15, DECK_CENTER_COL - 30];
-    for (var k = 0; k < cands.length; k++) {
-      if (pondFree(cands[k])) { col = cands[k]; break; }
-    }
-    if (col < 0) {
-      var rightEdge = 15;
-      for (var j = 0; j < surfacePonds.length; j++) {
-        var q = surfacePonds[j];
-        if (q.cL < 70 && q.cR > rightEdge) rightEdge = q.cR;
+      // New ground beyond the old apron may already be worked in a save.
+      for (var c = Math.max(oldSite + 7, c0 - 2); c <= c0 + 6; c++) {
+        var cell = row[c];
+        if (cell && cell.type === 'foundation') continue;
+        if (!cell || cell.pondBasin || cell.shiny ||
+            (cell.type !== 'dirt' && cell.type !== 'stone') || cell.hp !== ORES[cell.type].hp) return false;
       }
-      col = Math.min(rightEdge + 3, 62);
+      return true;
+    }
+    // Slide back toward the old plinth, one tile at a time, for an earlier
+    // shoreline or shaft. Older worlds with no room here use the far bank.
+    var col = preferred;
+    while (col >= oldSite && !siteFree(col)) col--;
+    if (col < oldSite) {
+      col = preferred + 1;
+      while (col + 7 < COLS && !siteFree(col)) col++;
+      if (col + 7 >= COLS) return false;
     }
     banyaX = col * TILE;
     banyaDoorX0 = banyaX + 100;
     banyaDoorX1 = banyaX + 144;
     if (ENABLE_BATH) bathLayFoundation();
-    try { console.log('[bath] banya sited at cols ' + col + '-' + (col + 6)); } catch (e) {}
+    try { console.log('[bath] banya sited at cols ' + (col - 2) + '-' + (col + 6)); } catch (e) {}
     return true;
   }
 
@@ -81,10 +83,7 @@
     var row = world[SKY_ROWS];
     if (!row || banyaX < 0) return;
     var col = Math.floor(banyaX / TILE), left = col - 2, right = col + 6;
-    // Continue the nearby town apron through the bench and past the tower.
-    // Older worlds can site the banya across a lake; keep that plinth local.
-    if (left > DECK_RIGHT_COL && left <= DECK_RIGHT_COL + 8) left = DECK_RIGHT_COL + 1;
-    if (right < DECK_LEFT_COL && right >= DECK_LEFT_COL - 8) right = DECK_LEFT_COL - 1;
+    // Only reinforce the building itself. Existing paving stays in place.
     for (var c = Math.max(0, left); c <= Math.min(COLS - 1, right); c++) {
       var pond = false;
       for (var p = 0; p < surfacePonds.length; p++) {
