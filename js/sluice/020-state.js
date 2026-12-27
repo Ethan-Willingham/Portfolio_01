@@ -653,6 +653,7 @@
           return {
             camX: cam.x, camY: cam.y,
             snowLight: scatDayWeight(computeSunElevation(timeOfDay)),
+            workLamp: !bathMode && !gameOver && !gameWon && !deathSceneCapture ? rigLamp : null,
             creekY: bathMode ? 0 : SKY_ROWS*TILE, glintTime: surfaceWind.age || 0, windTravel: surfaceWind.distance || 0,
             airborneSnow: snowDrawEnabled() ? snow.grains : null,
             dpr: dpr, worldScale: worldScale,

@@ -1012,30 +1012,6 @@
       }
     }
 
-    // A broad, soft suspension lamp under the chassis separates a small
-    // dark rig from dark evergreen boughs. Fade to the original light in air
-    // and at the shaft mouth. The outline always belongs to the real sprite.
-    var worklight;
-    function bounceLight(sy, night) {
-      if (!player || deathSceneCapture || gameOver || !isFinite(player.renderX + player.renderY)) return;
-      var x = player.renderX + PLAYER_W * 0.5,
-        y = player.renderY + PLAYER_H * 0.5;
-      var power = (1 - mtnEase(94, 180, sy - y)) * (1 - mtnEase(6, 58, y - sy));
-      if (power < 0.01) return;
-      if (!worklight)
-        worklight = sheet(96, 96, 1, function (g) {
-          var v = g.createRadialGradient(48, 48, 0, 48, 48, 48);
-          v.addColorStop(0, 'rgba(255,248,194,.8)');
-          v.addColorStop(0.37, 'rgba(255,228,159,.65)');
-          v.addColorStop(0.63, 'rgba(255,196,107,.25)');
-          v.addColorStop(1, 'rgba(255,179,90,0)');
-          g.fillStyle = v;
-          g.fillRect(0, 0, 96, 96);
-        });
-      ctx.globalAlpha = (0.45 + 0.16 * night) * power;
-      ctx.drawImage(worklight, x - 33, y - 28, 66, 56);
-      ctx.globalAlpha = 1;
-    }
     function foreground(left, right, sy) {
       if (cam.y + screenH < sy - 205 || cam.y > sy + 25) return;
       var now = performance.now() / 1000,
@@ -1049,7 +1025,6 @@
       ctx.lineJoin = 'round';
       if (x > left - 294 && x < right + 58) mill(x, sy, millTime * 2.2, running, 1 - day);
       lights(left, right, sy, 1 - day);
-      bounceLight(sy, 1 - day);
       ctx.restore();
     }
 

@@ -966,6 +966,11 @@
     if (typeof drawValleyFront === 'function') drawValleyFront(worldLeft, worldRight, surfaceY);
     if (typeof hollowsDraw === 'function') hollowsDraw();
 
+    // Illuminate the terrain behind the tracks, gel and exhaust. Prepare
+    // the same beam for the separate liquid layer before its draw call.
+    if (!deathSceneCapture) playerFxTick();
+    drawRigLamp();
+
     // ---- No Man's Zone caution banners (wind-blown blade flags at zone mouths) ----
     drawNmzBanners();
     if (typeof birdsDraw === 'function') birdsDraw();   // ambient surface birds (205-birds.js): in front of sky/mountains/stations, behind smoke + rig

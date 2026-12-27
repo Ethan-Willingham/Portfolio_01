@@ -5,6 +5,7 @@
      the bit hangs off the front of the rig. */
   function updateDrillAnim(dt) {
     updatePlayerTracks(dt);
+    updateRigLamp(dt);
     var targetA, targetE;
     if (drilling) {
       if (drilling.dirVec === 'd') targetA = Math.PI / 2;
@@ -263,9 +264,15 @@
     g.pod.addColorStop(0, '#758075');
     g.pod.addColorStop(0.52, '#303a35');
     g.pod.addColorStop(1, '#0b0f0e');
-    g.cone = ctx.createLinearGradient(20, 11, 27, 11);
-    g.cone.addColorStop(0, 'rgba(210,215,200,0.14)');
-    g.cone.addColorStop(1, 'rgba(210,215,200,0)');
+    g.glass = ctx.createRadialGradient(0.8, 0, 0, 0.8, 0, 11);
+    g.glass.addColorStop(0, 'rgba(255,248,193,0.86)');
+    g.glass.addColorStop(0.26, 'rgba(255,205,112,0.42)');
+    g.glass.addColorStop(0.56, 'rgba(255,172,68,0.12)');
+    g.glass.addColorStop(1, 'rgba(255,145,47,0)');
+    g.bounce = ctx.createRadialGradient(0, 0, 0, 0, 0, 18);
+    g.bounce.addColorStop(0, 'rgba(255,196,100,0.42)');
+    g.bounce.addColorStop(0.43, 'rgba(255,169,60,0.20)');
+    g.bounce.addColorStop(1, 'rgba(255,137,36,0)');
     _playerGrads = g;
     return g;
   }
@@ -285,7 +292,7 @@
   var _pfxLandDip = 0;         // hull travel in world pixels at touchdown
 
   // Advance the render-time clock and diff the landing counter. Called once
-  // at the top of drawPlayer; deltas come from performance.now() and clamp
+  // before the work lamp and rig draw; deltas come from performance.now() and clamp
   // to 50ms so a backgrounded tab cannot fast-forward the suspension recovery.
   function playerFxTick() {
     var now = performance.now();
@@ -571,24 +578,45 @@
     ctx.arc(6.0, 16.5, 0.9, 0, Math.PI * 2);
     ctx.fill();
 
-    // ----- Hooded white work lamp -----
-    var beam=ctx.createRadialGradient(19,11.3,1,19,11.3,player.y>SKY_ROWS*TILE?18:10);
-    beam.addColorStop(0,'rgba(255,217,128,0.88)');
-    beam.addColorStop(.35,'rgba(255,178,58,.32)');
-    beam.addColorStop(1,'rgba(255,196,92,0)');
-    ctx.fillStyle=beam;ctx.fillRect(1,-7,36,36);
-    ctx.fillStyle = '#ffffeb';
+    // The cab catches a thin reflection on the rolled lip and rear
+    // shoulder. Keep the tread contact dark, even in the deepest tunnels.
+    var power = rigLamp.power;
+    ctx.save();
+    ctx.globalAlpha *= 0.25 + 0.65 * power;
+    ctx.lineWidth = 0.65;
+    ctx.strokeStyle = '#ffe2a5';
     ctx.beginPath();
-    ctx.arc(19.0, 11.3, 2.15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = pgrad.cone;
+    ctx.moveTo(6.5, 9.1);
+    ctx.quadraticCurveTo(8.7, 5.4, 13.6, 4.95);
+    ctx.stroke();
+    ctx.strokeStyle = '#bfdbd5';
     ctx.beginPath();
-    ctx.moveTo(20, 10.0);
-    ctx.lineTo(27, 7.6);
-    ctx.lineTo(27, 15.0);
-    ctx.lineTo(20, 12.6);
-    ctx.closePath();
+    ctx.moveTo(2.75, 1.65); ctx.lineTo(2.75, 7.7);
+    ctx.moveTo(3.0, 17.2); ctx.lineTo(4.35, 12.25);
+    ctx.stroke();
+    ctx.restore();
+
+    // Hood, brass rim and an inset ivory lens. The hinge swivels with the
+    // projected pool. Leave the glass visible in sun without bleaching it.
+    ctx.translate(RIG_LAMP_X, RIG_LAMP_Y);
+    ctx.rotate(rigLamp.aim);
+    ctx.fillStyle = '#35261c';
+    roundRect(ctx, -2.45, -2.65, 4.65, 5.3, 1.3, true);
+    ctx.fillStyle = '#e69137';
+    ctx.fillRect(-1.4, -2.3, 3.6, 4.6);
+    ctx.fillStyle = '#fff4c4';
+    ctx.beginPath();
+    ctx.ellipse(0.85, 0, 1.78, 1.96, 0, 0, Math.PI * 2);
     ctx.fill();
+    if (power > 0) {
+      ctx.globalAlpha *= power;
+      ctx.fillStyle = pgrad.glass;
+      ctx.fillRect(-11, -11, 23, 22);
+      ctx.fillStyle = '#fffff3';
+      ctx.beginPath();
+      ctx.arc(1.1, 0, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -655,8 +683,6 @@
   }
 
   function drawPlayer() {
-    playerFxTick();
-
     var t = performance.now() / 1000;
 
     // Drill shake offset
@@ -1171,5 +1197,18 @@
     }
     ctx.restore();
 
+    // A glint on the near rim turns with the arm, not with the spinning
+    // teeth. Leave the luminous plasma crown in its own palette.
+    if (!plasmaDrill && rigLamp.power > 0 && !gameOver) {
+      var lx = rigLamp.x - pivotWorldX, ly = rigLamp.y - pivotWorldY;
+      var ca = Math.cos(armAngle), sa = Math.sin(armAngle);
+      var glint = Math.atan2(ly * ca - lx * sa, lx * ca + ly * sa - headX);
+      ctx.globalAlpha *= rigLamp.power * 0.76;
+      ctx.strokeStyle = '#ffe6b0';
+      ctx.lineWidth = 0.72;
+      ctx.beginPath();
+      ctx.arc(headX, 0, headR - 0.3, glint - 0.78, glint + 0.78);
+      ctx.stroke();
+    }
     ctx.restore();
   }

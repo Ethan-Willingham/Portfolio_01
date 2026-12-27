@@ -8049,6 +8049,10 @@ struct RenderParams {
   sandColor     : vec4<f32>,   // opt-in mineral grains, a = enabled
   goldColor     : vec4<f32>,
   blackSandColor : vec4<f32>, // optional third mineral pigment, origin 2
+  lampAxis : vec4f,            // world position, unit direction
+  lampBeam : vec4f,            // strength (zero for other hosts), reach, immersion
+  lampStops : array<vec4f,16>, // first solid face on each of the 64 light rays
+  cabBasis : vec4f,            // world offset to local coordinates at the hinge
 };
 @group(0) @binding(0) var<uniform> rp : RenderParams;
 
@@ -8059,6 +8063,26 @@ fn mineralRGB(material : u32) -> vec3<f32> {
   if (material == 3u) { return vec3<f32>(0.87, 0.61, 0.30); }
   if (material == 4u) { return vec3<f32>(0.68, 0.53, 0.80); }
   return rp.waterColor.rgb;
+}
+
+// Snow and water are composited above the world canvas. Share its shadow
+// distances rather than casting a second set of rays or reading pixels back.
+fn workLampAt(wp:vec2f) -> f32 {
+  let p = wp - rp.lampAxis.xy;
+  let axis = rp.lampAxis.zw;
+  let u = dot(p,axis);
+  if (rp.lampBeam.x <= 0. || u <= 0. || u >= rp.lampBeam.y) { return 0.; }
+  let slope = dot(p, vec2f(-axis.y,axis.x)) / u;
+  if (abs(slope) >= 1.) { return 0.; }
+  let beam = (slope + 1.) * 31.5;
+  let a = min(62u,u32(beam));
+  let b = a + 1u;
+  let depth = vec2f(rp.lampStops[a/4u][a%4u],rp.lampStops[b/4u][b%4u]);
+  let visible = smoothstep(vec2f(-2.),vec2f(1.),depth-u);
+  let width = .97 - (.31 - .28 * rp.lampBeam.z) * smoothstep(5.,29.,u);
+  let cone = 1. - smoothstep(0.,width,abs(slope));
+  let falloff = 1. - smoothstep(0.,rp.lampBeam.y,length(p));
+  return rp.lampBeam.x * cone * falloff * mix(visible.x,visible.y,beam-f32(a));
 }
 
 fn waterSurfaceSoftness() -> f32 {
@@ -8528,6 +8552,17 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   // still read as plain water.
   let bodyK = smoothstep(t * 0.6, t * 1.6, f.r);
   let foam = clamp(f.g / max(f.r, 0.001), 0.0, 1.0) * bodyK;
+  let lamp = workLampAt(wp);
+  // The particle collider is narrower than the painted cab. Transmit
+  // the glass, then feather out over the brass and the adjoining metal.
+  // Leave snow opaque beyond the cab, even with the lens buried.
+  let dp = wp - rp.lampAxis.xy;
+  let lens = length(dp - rp.lampAxis.zw);
+  let lampOn = select(0.,1.,rp.lampBeam.x > 0.);
+  let glass = lampOn * (1. - smoothstep(1.4, 3.6, lens));
+  let halo = rp.lampBeam.x * (1. - smoothstep(1.,10.,lens));
+  let local = vec2f(dot(dp,rp.cabBasis.xy),dot(dp,rp.cabBasis.zw));
+  let cab = lampOn * (1. - smoothstep(.72, 1.14, length((local + vec2f(7.6,-2.3)) / vec2f(9.,9.4))));
   var waterRGB = mix(rp.waterColor.rgb, rp.waterFoam.rgb, foam);
   var transparency=1.;
   if(rp.reconstruction.y>0. && aWaterEdge>.001) {
@@ -8571,7 +8606,13 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let foamLight=mix(vec3f(.53,.82,.90),glint,.62);
     waterRGB=mix(surface,foamLight,clamp(foam*1.62,0.,1.));
     waterRGB=mix(waterRGB,glint,reflection);
+    // Reflection from a crest is warm. Light entering a pool loses red
+    // first, leaving a short blue-green shaft in the water itself.
+    let scatter = mix(vec3f(.98,.74,.37),vec3f(.29,.92,.86),rp.lampBeam.z);
+    waterRGB += (1. - waterRGB) * scatter * lamp * (.20 + .46 * cap + .19 * foam + .24 * rp.lampBeam.z);
     transparency=.84+.14*deep+.15*cap;
+    transparency *= 1. - max(.80 * glass, .78 * cab);
+    waterRGB += (1. - waterRGB) * scatter * .32 * halo;
   }
   // v25.57 bath: warm the water by its mean temperature (field A / water
   // weight). f.a is 0 with the bath off, so heatN 0 -> no tint (byte-exact
@@ -8612,8 +8653,11 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let buried = textureLoad(snowTex, clamp(q - vec2<i32>(0,3*radius),lo,hi),0).r;
     let rim = 1. - smoothstep(.32,1.35,buried);
     let shade = mix(base*vec3f(.64,.78,.93),min(vec3f(1.),base*vec3f(1.03,1.04,1.08)),.26*diffuse+.74*rim);
-    outRGB = outRGB * (1.0-snowAlpha) + shade * snowAlpha;
-    outA = outA * (1.0-snowAlpha) + snowAlpha;
+    let exposure = max(0.,dot(normal.xy,-rp.lampAxis.zw));
+    let powder = mix(shade,vec3f(1.,.83,.52),max(.74 * halo, lamp * (.32 + .45 * exposure + .18 * rim)));
+    let cover = snowAlpha * (1. - max(.85 * glass, .87 * cab));
+    outRGB = outRGB * (1.0-cover) + powder * cover;
+    outA = outA * (1.0-cover) + cover;
   }
   return vec4<f32>(outRGB, outA) * open;
 }
@@ -8817,7 +8861,8 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   // A trace of foam tint keeps a two-pixel airborne drop legible against
   // dark terrain while preserving the base-water identity.
   let dropRGB = mix(in.color, rp.waterFoam.rgb, select(0.22, 0.0, in.drySnow != 0u));
-  return vec4<f32>(dropRGB * a, a);
+  let glint = mix(dropRGB,vec3f(1.,.87,.57),workLampAt(in.world) * .65);
+  return vec4<f32>(glint * a, a);
 }
 `;
 
@@ -10629,14 +10674,14 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     instance.renderCtx     = ctx;
     instance.renderFormat  = fmt;
 
-    // RenderParams: 8 scalars, 3 colours, surface, tint, bridge and
-    // reconstruction, 36 f32 lanes. Older shaders read only their prefix.
+    // RenderParams: 48 appearance lanes, 12 lamp controls and 64 distances.
+    // Particle-only shaders read just the prefix.
     instance.renderParamsBuf = dev.createBuffer({
       label: 'liquid.renderParams',
-      size: 192,
+      size: 124 * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
-    instance.renderParamsHost = new Float32Array(48);   // reconstruction plus opt-in grain pigments
+    instance.renderParamsHost = new Float32Array(124);
 
     // --- render bind group layout: uniform + 3 read-only particle bufs --
     var renderEntries = [
@@ -11153,6 +11198,13 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     rh[33]=view.creekY || 0; rh[34]=view.glintTime || 0; rh[35]=view.windTravel || 0;
     rh.fill(0,36,48);
     if(instance.materialSlip && instance.materialSlip.grainColors)rh.set(instance.materialSlip.grainColors,36);
+    var lamp = view.workLamp;
+    if (lamp && lamp.power > 0) {
+      rh[48] = lamp.x; rh[49] = lamp.y; rh[50] = lamp.dx; rh[51] = lamp.dy;
+      rh[52] = lamp.power; rh[53] = lamp.reach; rh[54] = lamp.wet;
+      rh.set(lamp.stops, 56);
+      rh[120] = lamp.xx; rh[121] = lamp.xy; rh[122] = lamp.yx; rh[123] = lamp.yy;
+    } else rh.fill(0, 48, 56);
     instance.queue.writeBuffer(instance.renderParamsBuf, 0, rh);
 
     // v24.113 — surface render: splat the particles into the offscreen

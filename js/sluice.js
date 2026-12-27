@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.3.2';
+  var GAME_VERSION = 'v29.3.3';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -2014,6 +2014,7 @@
           return {
             camX: cam.x, camY: cam.y,
             snowLight: scatDayWeight(computeSunElevation(timeOfDay)),
+            workLamp: !bathMode && !gameOver && !gameWon && !deathSceneCapture ? rigLamp : null,
             creekY: bathMode ? 0 : SKY_ROWS*TILE, glintTime: surfaceWind.age || 0, windTravel: surfaceWind.distance || 0,
             airborneSnow: snowDrawEnabled() ? snow.grains : null,
             dpr: dpr, worldScale: worldScale,
@@ -37144,6 +37145,11 @@
     if (typeof drawValleyFront === 'function') drawValleyFront(worldLeft, worldRight, surfaceY);
     if (typeof hollowsDraw === 'function') hollowsDraw();
 
+    // Illuminate the terrain behind the tracks, gel and exhaust. Prepare
+    // the same beam for the separate liquid layer before its draw call.
+    if (!deathSceneCapture) playerFxTick();
+    drawRigLamp();
+
     // ---- No Man's Zone caution banners (wind-blown blade flags at zone mouths) ----
     drawNmzBanners();
     if (typeof birdsDraw === 'function') birdsDraw();   // ambient surface birds (205-birds.js): in front of sky/mountains/stations, behind smoke + rig
@@ -45965,30 +45971,6 @@
       }
     }
 
-    // A broad, soft suspension lamp under the chassis separates a small
-    // dark rig from dark evergreen boughs. Fade to the original light in air
-    // and at the shaft mouth. The outline always belongs to the real sprite.
-    var worklight;
-    function bounceLight(sy, night) {
-      if (!player || deathSceneCapture || gameOver || !isFinite(player.renderX + player.renderY)) return;
-      var x = player.renderX + PLAYER_W * 0.5,
-        y = player.renderY + PLAYER_H * 0.5;
-      var power = (1 - mtnEase(94, 180, sy - y)) * (1 - mtnEase(6, 58, y - sy));
-      if (power < 0.01) return;
-      if (!worklight)
-        worklight = sheet(96, 96, 1, function (g) {
-          var v = g.createRadialGradient(48, 48, 0, 48, 48, 48);
-          v.addColorStop(0, 'rgba(255,248,194,.8)');
-          v.addColorStop(0.37, 'rgba(255,228,159,.65)');
-          v.addColorStop(0.63, 'rgba(255,196,107,.25)');
-          v.addColorStop(1, 'rgba(255,179,90,0)');
-          g.fillStyle = v;
-          g.fillRect(0, 0, 96, 96);
-        });
-      ctx.globalAlpha = (0.45 + 0.16 * night) * power;
-      ctx.drawImage(worklight, x - 33, y - 28, 66, 56);
-      ctx.globalAlpha = 1;
-    }
     function foreground(left, right, sy) {
       if (cam.y + screenH < sy - 205 || cam.y > sy + 25) return;
       var now = performance.now() / 1000,
@@ -46002,7 +45984,6 @@
       ctx.lineJoin = 'round';
       if (x > left - 294 && x < right + 58) mill(x, sy, millTime * 2.2, running, 1 - day);
       lights(left, right, sy, 1 - day);
-      bounceLight(sy, 1 - day);
       ctx.restore();
     }
 
@@ -57235,6 +57216,170 @@
     player.airTime = 0;
     player.peakFallVy = 0;
   }
+  // The lamp has a small lens on the sprung cab and a separate pool of
+  // light on the world. Neither changes the mine's discovery mask.
+  var RIG_LAMP_X = 19, RIG_LAMP_Y = 11.3;
+  var rigLamp = {
+    owner: null, aim: 0, wet: 0, power: 0, haze: 0, reach: 0,
+    x: 0, y: 0, dx: 1, dy: 0, stops: new Float32Array(64)
+  };
+
+  // One time step per drill update. Keep aiming at the cut during the
+  // glide between bites, including while excavating a vertical shaft.
+  function updateRigLamp(dt) {
+    var l = rigLamp;
+    var dir = drilling ? drilling.dirVec : player.drillGlideT > 0 && player.drillGlideDir;
+    var aim;
+    if (dir) aim = dir === 'u' ? -1.47 : dir === 'd' ? 1.53 : 0.24;
+    else if (player.onGround) aim = 0.51 - 0.27 * mtnEase(12, 155, Math.abs(player.vx));
+    else aim = 0.25 + 0.70 * mtnEase(65, 350, player.vy) - 0.65 * mtnEase(35, 240, -player.vy);
+
+    // A few stray drops at the treads should not dim the headlight.
+    var wet = mtnEase(0.16, 0.65, player.waterFrac || 0);
+    var reset = l.owner !== player || Math.abs(player.renderX - l.x) > TILE * 3 ||
+      Math.abs(player.renderY - l.y) > TILE * 3;
+    l.owner = player;
+    l.aim += (aim - l.aim) * (reset ? 1 : 1 - Math.exp(-dt * 14));
+    l.wet += (wet - l.wet) * (reset ? 1 : 1 - Math.exp(-dt * 9));
+  }
+
+  // Parameter t measures distance along the beam axis. Step exactly between
+  // cell boundaries so a thin corner casts a shadow even during fast flight.
+  function rigLampStop(x, y, vx, vy) {
+    var c = Math.floor(x / TILE), r = Math.floor(y / TILE);
+    var sx = vx > 0 ? 1 : -1, sy = vy > 0 ? 1 : -1;
+    var tx = vx ? ((c + (sx > 0 ? 1 : 0)) * TILE - x) / vx : Infinity;
+    var ty = vy ? ((r + (sy > 0 ? 1 : 0)) * TILE - y) / vy : Infinity;
+    var stepX = TILE / Math.abs(vx), stepY = TILE / Math.abs(vy);
+    var t = 0;
+    while (t < 96) {
+      if (tileAt(r, c) !== null) return t;
+      // A diagonal contact between two solid tiles is not an opening.
+      if (tx === ty && tileAt(r, c + sx) !== null) return tx;
+      if (tx < ty) { t = tx; tx += stepX; c += sx; }
+      else { t = ty; ty += stepY; r += sy; }
+    }
+    return 128;
+  }
+
+  // Project only a small patch in lamp coordinates, independent of viewport
+  // size and zoom. A first hit gets a feathered highlight across the rough
+  // rock lip. Blend radiance, never depth, across an occluding edge.
+  function rigLampFalloff(delta, haze) {
+    var edge = Math.max(0, 1 - Math.abs(delta) / (delta > 0 ? 12 : 9));
+    var air = delta < 0 ? haze : 0;
+    return air + edge * edge * (3 - 2 * edge) * (0.59 - air);
+  }
+
+  function rigLampPatch(l) {
+    if (!l.patch) {
+      l.patch = document.createElement('canvas');
+      l.patch.width = 64; l.patch.height = 80;
+      l.g = l.patch.getContext('2d');
+      l.pixels = l.g.createImageData(64, 80);
+    }
+    // Reuse the same pixels for a parked rig, zoom and camera motion.
+    // Test the local stops every draw so a fresh cut takes effect at once.
+    var dirty = l.lastWet === undefined || Math.abs(l.wet - l.lastWet) > 0.002 ||
+      Math.abs(l.haze - l.lastHaze) > 0.001 || Math.abs(l.reach - l.lastReach) > 0.05;
+    var data = l.pixels.data, stops = l.stops;
+    for (var ray = 0; ray < stops.length; ray++) {
+      var slope = ray / 31.5 - 1;
+      var stop = rigLampStop(l.x, l.y, l.dx - slope * l.dy, l.dy + slope * l.dx);
+      if (Math.abs(stop - stops[ray]) > 0.03) { stops[ray] = stop; dirty = true; }
+    }
+    if (!dirty) return;
+    l.lastWet = l.wet; l.lastHaze = l.haze; l.lastReach = l.reach;
+    // A near face bounces light around the cutter. Average across the
+    // beam so the reflection dies away when only a corner remains.
+    var weight = 0, distance = 0, offset = 0;
+    for (var k = 16; k < 48; k++) {
+      var w = 1 - mtnEase(7, 28, stops[k]);
+      weight += w;
+      distance += w * stops[k];
+      offset += w * stops[k] * (k / 31.5 - 1);
+    }
+    l.bounce = weight / 32;
+    l.bx = weight ? distance / weight : 0;
+    l.by = weight ? offset / weight : 0;
+    // Each texel spans 1.5 world pixels. A slope of -1 to +1 maps to
+    // the first through last ray, shared with workLampAt in liquid-wgpu.
+    var p = 0;
+    for (var j = 0; j < 80; j++) {
+      var v = (j - 39.5) * 1.5;
+      for (var i = 0; i < 64; i++, p += 4) {
+        var u = (i + 0.5) * 1.5;
+        var side = Math.abs(v) / u;
+        if (side >= 1 || u >= l.reach) { data[p + 3] = 0; continue; }
+        var index = (1 + v / u) * 31.5, a = Math.floor(index);
+        var hit = rigLampFalloff(u - stops[a], l.haze);
+        hit += (rigLampFalloff(u - stops[a + 1], l.haze) - hit) * (index - a);
+        var width = 0.97 - (0.31 - 0.28 * l.wet) * mtnEase(5, 29, u);
+        var beam = 1 - mtnEase(0, width, side);
+        var fade = 1 - mtnEase(0, l.reach, Math.sqrt(u * u + v * v));
+        data[p] = 255 - 78 * l.wet;
+        data[p + 1] = 152 + 55 * beam + 32 * l.wet;
+        data[p + 2] = 64 + 59 * beam + 118 * l.wet;
+        data[p + 3] = 255 * hit * beam * fade;
+      }
+    }
+    l.g.putImageData(l.pixels, 0, 0);
+  }
+
+  function drawRigLamp() {
+    var l = rigLamp;
+    l.power = 0;
+    if (!player || gameOver || gameWon || bathMode || deathSceneCapture ||
+        !isFinite(player.renderX + player.renderY)) return;
+    if (l.owner !== player) updateRigLamp(0);
+
+    // As with the exhaust, attach to the actual cab transform. Leave the
+    // subpixel drill shake on the bulb so it cannot jitter a distant wall.
+    var face = player.dir < 0 ? -1 : 1, scale = playerBodyScale();
+    var mount = playerLocalToWorld(PLAYER_W * 0.5 + face * (RIG_LAMP_X - PLAYER_W * 0.5) * scale.x,
+      PLAYER_H - (PLAYER_H - RIG_LAMP_Y - playerFxLandOffset()) * scale.y);
+    // The cab sits proud of its particle collider. Use its inverse basis
+    // to transmit the lens and its housing through water and piled snow.
+    var tilt = player.bodyTiltRender || 0, angle = l.aim + face * tilt;
+    var co = Math.cos(tilt), si = Math.sin(tilt);
+    l.xx = face * co / scale.x; l.xy = face * si / scale.x;
+    l.yx = -si / scale.y; l.yy = co / scale.y;
+    l.x = mount.x; l.y = mount.y;
+    l.dx = face * Math.cos(angle); l.dy = Math.sin(angle);
+
+    var depth = l.y - SKY_ROWS * TILE;
+    var outside = 1 - mtnEase(-12, 72, depth);
+    var day = scatDayWeight(computeSunElevation(timeOfDay));
+    var sky = day * (1 - (weatherTune.enabled ? 0.76 * weather.dark : 0));
+    var mist = weatherTune.enabled ? outside * weather.pcp : 0;
+    var height = mtnEase(26, 110, -depth);
+    var light = 1 - outside * (0.12 + 0.84 * sky);
+    // Let the room's own colours carry the scene as its light comes up.
+    for (var i = 0; i < hollowsSites.length; i++) {
+      var site = hollowsSites[i];
+      if (!(site.awake > 0)) continue;
+      var away = Math.max(Math.abs(site.entryX - l.x) - site.w * TILE,
+        site.crown * TILE - l.y, l.y - site.base * TILE);
+      light *= 1 - 0.48 * site.awake * (1 - mtnEase(0, 2 * TILE, away));
+    }
+    l.power = light * (1 - 0.67 * height) * (1 - 0.18 * l.wet);
+    l.haze = (0.155 + 0.095 * mist + 0.10 * l.wet) * (1 - 0.93 * height);
+    l.reach = 90 - 45 * l.wet - 14 * mist;
+    rigLampPatch(l);
+    ctx.save();
+    ctx.translate(l.x, l.y);
+    ctx.transform(l.dx, l.dy, -l.dy, l.dx, 0, 0);
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = l.power;
+    ctx.drawImage(l.patch, 0, -60, 96, 120);
+    if (l.bounce > 0) {
+      ctx.translate(l.bx, l.by);
+      ctx.globalAlpha *= l.bounce * (1 - 0.8 * l.wet);
+      ctx.fillStyle = ensurePlayerGrads().bounce;
+      ctx.fillRect(-18, -18, 36, 36);
+    }
+    ctx.restore();
+  }
   /* ---- Drill animation (update loop + cutter spin) ----
      Lerps drillAnim.angle / .extension toward targets driven by the
      current drilling state, and advances pumpPhase / coneSpin so the
@@ -57242,6 +57387,7 @@
      the bit hangs off the front of the rig. */
   function updateDrillAnim(dt) {
     updatePlayerTracks(dt);
+    updateRigLamp(dt);
     var targetA, targetE;
     if (drilling) {
       if (drilling.dirVec === 'd') targetA = Math.PI / 2;
@@ -57500,9 +57646,15 @@
     g.pod.addColorStop(0, '#758075');
     g.pod.addColorStop(0.52, '#303a35');
     g.pod.addColorStop(1, '#0b0f0e');
-    g.cone = ctx.createLinearGradient(20, 11, 27, 11);
-    g.cone.addColorStop(0, 'rgba(210,215,200,0.14)');
-    g.cone.addColorStop(1, 'rgba(210,215,200,0)');
+    g.glass = ctx.createRadialGradient(0.8, 0, 0, 0.8, 0, 11);
+    g.glass.addColorStop(0, 'rgba(255,248,193,0.86)');
+    g.glass.addColorStop(0.26, 'rgba(255,205,112,0.42)');
+    g.glass.addColorStop(0.56, 'rgba(255,172,68,0.12)');
+    g.glass.addColorStop(1, 'rgba(255,145,47,0)');
+    g.bounce = ctx.createRadialGradient(0, 0, 0, 0, 0, 18);
+    g.bounce.addColorStop(0, 'rgba(255,196,100,0.42)');
+    g.bounce.addColorStop(0.43, 'rgba(255,169,60,0.20)');
+    g.bounce.addColorStop(1, 'rgba(255,137,36,0)');
     _playerGrads = g;
     return g;
   }
@@ -57522,7 +57674,7 @@
   var _pfxLandDip = 0;         // hull travel in world pixels at touchdown
 
   // Advance the render-time clock and diff the landing counter. Called once
-  // at the top of drawPlayer; deltas come from performance.now() and clamp
+  // before the work lamp and rig draw; deltas come from performance.now() and clamp
   // to 50ms so a backgrounded tab cannot fast-forward the suspension recovery.
   function playerFxTick() {
     var now = performance.now();
@@ -57808,24 +57960,45 @@
     ctx.arc(6.0, 16.5, 0.9, 0, Math.PI * 2);
     ctx.fill();
 
-    // ----- Hooded white work lamp -----
-    var beam=ctx.createRadialGradient(19,11.3,1,19,11.3,player.y>SKY_ROWS*TILE?18:10);
-    beam.addColorStop(0,'rgba(255,217,128,0.88)');
-    beam.addColorStop(.35,'rgba(255,178,58,.32)');
-    beam.addColorStop(1,'rgba(255,196,92,0)');
-    ctx.fillStyle=beam;ctx.fillRect(1,-7,36,36);
-    ctx.fillStyle = '#ffffeb';
+    // The cab catches a thin reflection on the rolled lip and rear
+    // shoulder. Keep the tread contact dark, even in the deepest tunnels.
+    var power = rigLamp.power;
+    ctx.save();
+    ctx.globalAlpha *= 0.25 + 0.65 * power;
+    ctx.lineWidth = 0.65;
+    ctx.strokeStyle = '#ffe2a5';
     ctx.beginPath();
-    ctx.arc(19.0, 11.3, 2.15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = pgrad.cone;
+    ctx.moveTo(6.5, 9.1);
+    ctx.quadraticCurveTo(8.7, 5.4, 13.6, 4.95);
+    ctx.stroke();
+    ctx.strokeStyle = '#bfdbd5';
     ctx.beginPath();
-    ctx.moveTo(20, 10.0);
-    ctx.lineTo(27, 7.6);
-    ctx.lineTo(27, 15.0);
-    ctx.lineTo(20, 12.6);
-    ctx.closePath();
+    ctx.moveTo(2.75, 1.65); ctx.lineTo(2.75, 7.7);
+    ctx.moveTo(3.0, 17.2); ctx.lineTo(4.35, 12.25);
+    ctx.stroke();
+    ctx.restore();
+
+    // Hood, brass rim and an inset ivory lens. The hinge swivels with the
+    // projected pool. Leave the glass visible in sun without bleaching it.
+    ctx.translate(RIG_LAMP_X, RIG_LAMP_Y);
+    ctx.rotate(rigLamp.aim);
+    ctx.fillStyle = '#35261c';
+    roundRect(ctx, -2.45, -2.65, 4.65, 5.3, 1.3, true);
+    ctx.fillStyle = '#e69137';
+    ctx.fillRect(-1.4, -2.3, 3.6, 4.6);
+    ctx.fillStyle = '#fff4c4';
+    ctx.beginPath();
+    ctx.ellipse(0.85, 0, 1.78, 1.96, 0, 0, Math.PI * 2);
     ctx.fill();
+    if (power > 0) {
+      ctx.globalAlpha *= power;
+      ctx.fillStyle = pgrad.glass;
+      ctx.fillRect(-11, -11, 23, 22);
+      ctx.fillStyle = '#fffff3';
+      ctx.beginPath();
+      ctx.arc(1.1, 0, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -57892,8 +58065,6 @@
   }
 
   function drawPlayer() {
-    playerFxTick();
-
     var t = performance.now() / 1000;
 
     // Drill shake offset
@@ -58408,6 +58579,19 @@
     }
     ctx.restore();
 
+    // A glint on the near rim turns with the arm, not with the spinning
+    // teeth. Leave the luminous plasma crown in its own palette.
+    if (!plasmaDrill && rigLamp.power > 0 && !gameOver) {
+      var lx = rigLamp.x - pivotWorldX, ly = rigLamp.y - pivotWorldY;
+      var ca = Math.cos(armAngle), sa = Math.sin(armAngle);
+      var glint = Math.atan2(ly * ca - lx * sa, lx * ca + ly * sa - headX);
+      ctx.globalAlpha *= rigLamp.power * 0.76;
+      ctx.strokeStyle = '#ffe6b0';
+      ctx.lineWidth = 0.72;
+      ctx.beginPath();
+      ctx.arc(headX, 0, headR - 0.3, glint - 0.78, glint + 0.78);
+      ctx.stroke();
+    }
     ctx.restore();
   }
   // ===== Rover-balloon visuals =====
