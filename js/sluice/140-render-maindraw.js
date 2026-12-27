@@ -548,7 +548,7 @@
     ctx.fillRect(0, 0, viewW, viewH);
   }
 
-  function render() {
+  function render(home) {
     syncViewportKeys();
     weatherSunShade = null; // Clear even if this frame skips the sky entirely.
     if (UI_NEW && gameOver && !deathSceneCapture) { drawDeathFrame(); return; }
@@ -605,11 +605,16 @@
       var skyClipBottomPx = Math.round((Math.min(surfaceY + SURFACE_BANK_EDGE_DEPTH, worldBottom) - cam.y) * ws);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       var _rTs = performance.now();
-      if (!PERF_DISABLE_NIGHTSKY) drawNightSkyToScreen(skyBottomPx, skyClipBottomPx);
+      if (!PERF_DISABLE_NIGHTSKY) drawNightSkyToScreen(skyBottomPx, skyClipBottomPx, home);
       // Atmosphere belongs behind the landscape. The old post-world limb
       // painted a straight stripe across the irregular bank during ascent.
       drawHorizonLimb();
-      if (lunarAltitude()>LUNAR_START) {
+      if (home) {
+        ctx.save();
+        ctx.setTransform(dpr,0,0,dpr,0,0);
+        drawLunarAtmosphere(home);
+        ctx.restore();
+      } else if (lunarAltitude()>LUNAR_START) {
         ctx.save();
         ctx.setTransform(dpr,0,0,dpr,0,0);
         drawLunarApproach(viewW,viewH,Math.min(1,(lunarAltitude()-LUNAR_START)/(LUNAR_CROSSING-LUNAR_START)),performance.now()/1000);
@@ -1045,7 +1050,8 @@
     // ---- Rocket plume: smoke wake, ground wash, additive flame core ----
     var _rRp = performance.now();
     try {
-      if (lunarAltitude()>LUNAR_CROSSING-8) drawLunarAscentBurn();
+      if (home) drawLunarBrake(home);
+      else if (lunarAltitude()>LUNAR_CROSSING-8) drawLunarAscentBurn();
       else drawRocketPlume();
     } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
     perfMark('render.rocketPlume', _rRp);
@@ -1065,7 +1071,8 @@
     // ---- Player ----
     var _rPl = performance.now();
     if (lunar && lunar.crew.length && !deathSceneCapture) drawLunarHomeCrew();
-    if (!deathSceneCapture) drawPlayer();
+    if (home) drawLunarReturningCab(home);
+    else if (!deathSceneCapture) drawPlayer();
     if (cut) drawToothContact(cut);
     skySlimeDraw();
     siphonDraw();
@@ -1203,19 +1210,14 @@
     drawDarknessOverlay();
     if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
     if (_uiCtx && ctx === _uiCtx && cut) lightDrillFace(cut);
-    if (!deathSceneCapture && typeof p3WorldDraw === 'function') p3WorldDraw();
+    if (!home && !deathSceneCapture && typeof p3WorldDraw === 'function') p3WorldDraw();
     ctx.restore();
     perfMark('render.lightFog', _lf0);
     // Capture copies this layer above the GPU effects, without instruments.
-    if (deathSceneCapture) { ctx = _mainCtx; return; }
+    if (home || deathSceneCapture) { ctx = _mainCtx; return; }
     if (_uiCtx) ctx = _uiCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    if (lunar && lunar.homeTime && !lunarActive) {
-      var homeFade=(performance.now()-lunar.homeTime)/450;
-      if (homeFade<1) lunarCloudCover(1-lunarEase(homeFade));
-      else lunar.homeTime=0;
-    }
     siphonButtons.length=0;
 
     // D-pad (mobile) — single overlay in the bottom-RIGHT corner. Most

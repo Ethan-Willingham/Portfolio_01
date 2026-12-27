@@ -1924,7 +1924,7 @@
   // to [0..skyBottomPx] so it never paints over underground.
   // clipBottomPx can reveal a little more sky behind the irregular rear
   // bank. skyBottomPx stays the true horizon for atmosphere and celestials.
-  function drawNightSkyToScreen(skyBottomPx, clipBottomPx) {
+  function drawNightSkyToScreen(skyBottomPx, clipBottomPx, home) {
     if (clipBottomPx === undefined) clipBottomPx = skyBottomPx;
     var cw = canvas.width;
     var ch = canvas.height;
@@ -2051,7 +2051,8 @@
     }
 
     // The distant planet occludes stars, behind weather and the landscape.
-    drawPlanetSurface(cw, ch, skyBottomPx);
+    // The return camera has already passed this horizon on its way down.
+    if (!home) drawPlanetSurface(cw, ch, skyBottomPx);
 
     // Weather clouds — drawn last in the sky clip so they sit over the stars
     // and sun/moon (cloud occlusion), behind the parallax mountains (drawn

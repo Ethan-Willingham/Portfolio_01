@@ -181,7 +181,12 @@
     if (!window.SluiceAudio) return;
     if (SluiceAudio.sfx && SluiceAudio.sfx.ambience && SluiceAudio.sfx.ambience.zone())
       SluiceAudio.sfx.ambience.setZone(null);
-    if (SluiceAudio.flight) SluiceAudio.flight({spool:m.depart?lunarEase((.83-m.depart)/.5):Math.max(p.thrustSpool,p.divePower),fx:p.fx,dt:dt});
+    if (SluiceAudio.flight) SluiceAudio.flight({spool:m.depart?Math.max(m.flight.power,m.flight.heat*.6):Math.max(p.thrustSpool,p.divePower),fx:p.fx,dt:dt});
+    if (m.depart && !m.flight.quiet) {
+      var t=m.flight.t;
+      var air=lunarEase((t-2.02)/1.13)*(1-lunarEase((t-3.71)/1.65));
+      if (air>.001) sfxLoop('fall-wind',{gain:.75*air,pitch:.71+.61*air,filter:800+3600*air,ramp:.065});
+    }
     if (ds && m.dig) {
       ds.start(LUNAR_SFX[m.dig.k]); ds.setProgress(m.dig.progress); m.sounding=true;
     } else if (ds && m.sounding) { ds.stop(); m.sounding=false; }
@@ -209,8 +214,9 @@
       if (m.entry.elapsed>LUNAR_LAND_TIME+1.62) m.entry=null;
     }
     if (m.depart) {
-      m.depart+=dt;
-      if (m.depart>1.65) { lunarHome(); return; }
+      lunarReturnStep(m,dt);
+      if (lunarActive) { try { lunarAudio(dt); } catch (_) {} }
+      return;
     } else {
       var steps=Math.ceil(dt*100);
       for (var j=0;j<steps && !m.depart;j++) lunarDrive(dt/steps);

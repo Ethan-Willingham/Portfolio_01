@@ -356,49 +356,11 @@
     ctx.restore();
   }
 
-  // The return burns away from the actual point of departure. A deep
-  // recovery uses the same flight without needing a sky texture on load.
-  function lunarTransit(m,dt,left,top,scale) {
-    var w=viewW,h=viewH,p=m.rig,f=Math.min(1,m.depart/1.65);
-    var lift=lunarEase(f/.47), plunge=lunarEase((f-.43)/.56);
-    var depart=lunarEase(f/.28),clock=m.skyTime+m.t;
-    ctx.save();ctx.globalAlpha=depart;
-    ctx.imageSmoothingEnabled=false;
-    drawLunarStars(w,h,clock,combatReduceMotion?0:.32*lift);
-    lunarSlipstream(w,h,clock,0,.82*Math.sin(lift*Math.PI));
-    var base=Math.min(w*.43,h*.41);
-    var size=base+(combatReduceMotion?0:Math.max(h*2.2,w*1.55)*Math.pow(f,2.45));
-    var cx=w*(.705-.19*lift),cy=h*(.238+.17*lift+.6*plunge);
-    drawLunarEarth(combatReduceMotion?w*.705:cx,combatReduceMotion?h*.238:cy,size);
-    ctx.restore();
-    var x=(p.x+11-left)*scale,y=(p.y+13-top)*scale;
-    var factor=scale;
-    if (!combatReduceMotion) {
-      x+=(w*.5-x)*lift;
-      y+=(h*(.29+.36*plunge)-y)*lift;
-      factor=scale*(1-lift)+lift*(2.6-1.17*plunge);
-    }
-    ctx.save();
-    ctx.translate(x,y);ctx.scale(factor,factor);ctx.translate(-p.x-11,-p.y-13);
-    var old=player;
-    try {
-      player=p;
-      playerFxTick();updateDrillAnim(dt);
-      drawRigBurn(p,clock,1-lunarEase((f-.27)/.24),false,1,46);
-      if (plunge>0) {
-        lunarGlow(p.x+11,p.y+23,48,'#f69138',.38*plunge);
-        drawRigBurn(p,clock,plunge,true,.85,45);
-      }
-      drawPlayer();
-    } finally { player=old;ctx.restore(); }
-    if (f>.7) lunarCloudCover(lunarEase((f-.7)/.29));
-  }
-  function lunarCloudCover(amount) {
-    var haze=ctx.createLinearGradient(0,0,0,viewH);
-    haze.addColorStop(0,'#132039');haze.addColorStop(.62,'#385579');haze.addColorStop(1,'#7298b7');
-    ctx.save();ctx.globalAlpha=amount;ctx.fillStyle=haze;ctx.fillRect(0,0,viewW+1,viewH+1);ctx.restore();
-  }
   function drawLunarScene(dt) {
+    if (lunar.depart) drawLunarReturn(lunar,dt);
+    else drawLunarSurface(dt);
+  }
+  function drawLunarSurface(dt) {
     var m=lunar, old=ctx;
     ctx=uiTopEnsure()||old;
     ctx.save();
@@ -423,10 +385,9 @@
         // The tracked rig clears the highest rim until the final descent.
         if (!m.intro || e.elapsed>(e.quiet?LUNAR_LAND_TIME*.5:1.95)) lunarTerrain(left,right,top,bottom);
         if (e) drawLunarWash(e.pad+11,e.floor+PLAYER_H,e.elapsed-LUNAR_LAND_TIME,scale);
-        if (!m.depart) lunarDrawRig(dt,left,right,top,bottom);
+        lunarDrawRig(dt,left,right,top,bottom);
       } finally { ctx.restore(); }
-      if (m.depart) lunarTransit(m,dt,left,top,scale);
-      else if (m.intro && e.quiet) {
+      if (m.intro && e.quiet) {
         ctx.globalAlpha = 1 - lunarEase(Math.abs(e.elapsed/LUNAR_LAND_TIME-.5)*2);
         ctx.fillStyle='#050817'; ctx.fillRect(0,0,w+1,h+1);
       } else if (!m.intro) {

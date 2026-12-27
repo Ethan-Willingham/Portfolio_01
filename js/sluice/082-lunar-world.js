@@ -207,20 +207,23 @@
     if (!lunarActive || lunar.depart || gamePaused || mobileLandscapeBlocked) return;
     if (lunar.intro>0) lunarSetApproach(lunar,LUNAR_LAND_TIME);
     cargoManifestClearInput();
-    lunar.depart=.001; lunar.dig=null;
+    lunar.flight=lunarPlanReturn(lunar);
+    lunar.depart=.001; lunar.dig=null; lunar.entry=null;
     lunar.rig.divePower=0;
     lunar.rig.wash=null;
     sfxPlay('ui-confirm');
   }
   function lunarHome() {
     lunarActive=false;
-    lunar.homeTime=performance.now();
+    player.bodyTiltRender=0;
+    player.dir=lunar.rig.dir;
+    player.onGround=true;
+    lunar.flight=null; lunar.depart=0;
     canvas.style.cursor='';
     cargoManifestClearInput();
     cam.snap=true; p3LastHud=0;
     player.lastMoveU=player.lastMoveD=player.lastMoveR=player.lastMoveL=false;
     saveNow('back from the moon');
-    for (var i=0;i<18;i++) p3Burst(player.x+11,player.y+12,LUNAR_COLORS[3+i%3]);
     showMsg(lunar.crew.length ? 'Back in town. Check your journal for the lunar crew.' :
       'Back in town. Your lunar samples are in the journal.');
   }

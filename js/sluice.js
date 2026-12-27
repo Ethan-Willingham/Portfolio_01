@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.6.6';
+  var GAME_VERSION = 'v29.7.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -27111,20 +27111,23 @@
     if (!lunarActive || lunar.depart || gamePaused || mobileLandscapeBlocked) return;
     if (lunar.intro>0) lunarSetApproach(lunar,LUNAR_LAND_TIME);
     cargoManifestClearInput();
-    lunar.depart=.001; lunar.dig=null;
+    lunar.flight=lunarPlanReturn(lunar);
+    lunar.depart=.001; lunar.dig=null; lunar.entry=null;
     lunar.rig.divePower=0;
     lunar.rig.wash=null;
     sfxPlay('ui-confirm');
   }
   function lunarHome() {
     lunarActive=false;
-    lunar.homeTime=performance.now();
+    player.bodyTiltRender=0;
+    player.dir=lunar.rig.dir;
+    player.onGround=true;
+    lunar.flight=null; lunar.depart=0;
     canvas.style.cursor='';
     cargoManifestClearInput();
     cam.snap=true; p3LastHud=0;
     player.lastMoveU=player.lastMoveD=player.lastMoveR=player.lastMoveL=false;
     saveNow('back from the moon');
-    for (var i=0;i<18;i++) p3Burst(player.x+11,player.y+12,LUNAR_COLORS[3+i%3]);
     showMsg(lunar.crew.length ? 'Back in town. Check your journal for the lunar crew.' :
       'Back in town. Your lunar samples are in the journal.');
   }
@@ -27311,7 +27314,12 @@
     if (!window.SluiceAudio) return;
     if (SluiceAudio.sfx && SluiceAudio.sfx.ambience && SluiceAudio.sfx.ambience.zone())
       SluiceAudio.sfx.ambience.setZone(null);
-    if (SluiceAudio.flight) SluiceAudio.flight({spool:m.depart?lunarEase((.83-m.depart)/.5):Math.max(p.thrustSpool,p.divePower),fx:p.fx,dt:dt});
+    if (SluiceAudio.flight) SluiceAudio.flight({spool:m.depart?Math.max(m.flight.power,m.flight.heat*.6):Math.max(p.thrustSpool,p.divePower),fx:p.fx,dt:dt});
+    if (m.depart && !m.flight.quiet) {
+      var t=m.flight.t;
+      var air=lunarEase((t-2.02)/1.13)*(1-lunarEase((t-3.71)/1.65));
+      if (air>.001) sfxLoop('fall-wind',{gain:.75*air,pitch:.71+.61*air,filter:800+3600*air,ramp:.065});
+    }
     if (ds && m.dig) {
       ds.start(LUNAR_SFX[m.dig.k]); ds.setProgress(m.dig.progress); m.sounding=true;
     } else if (ds && m.sounding) { ds.stop(); m.sounding=false; }
@@ -27339,8 +27347,9 @@
       if (m.entry.elapsed>LUNAR_LAND_TIME+1.62) m.entry=null;
     }
     if (m.depart) {
-      m.depart+=dt;
-      if (m.depart>1.65) { lunarHome(); return; }
+      lunarReturnStep(m,dt);
+      if (lunarActive) { try { lunarAudio(dt); } catch (_) {} }
+      return;
     } else {
       var steps=Math.ceil(dt*100);
       for (var j=0;j<steps && !m.depart;j++) lunarDrive(dt/steps);
@@ -27372,6 +27381,99 @@
       m.dirty=!saveNow('lunar cut'); m.sinceSave=0;
     }
     try { lunarAudio(dt); } catch (e) { /* Audio can be unavailable during a device switch. */ }
+  }
+  // Home is one continuous flight. An underground launch first follows
+  // the open mine to the sky. The timed arc begins at the mouth of the cut.
+  var LUNAR_AIR = 3.15, LUNAR_TOUCH = 6.1, LUNAR_END = 6.55;
+
+  function lunarEscapeRoute(m) {
+    var p=m.rig, x=p.x+11, y=p.y+13, c=lunarCol(Math.floor(x/TILE)), r=Math.floor(y/TILE);
+    var path=[{x:x,y:y}];
+    if (r<m.top[c]) return path;
+    // A shortest path in open cells also works for horizontal galleries,
+    // rising cuts and shafts that cross the wrap. Never drill on recall.
+    var start=r*LUNAR_COLS+c, head=0, tail=1, goal=-1;
+    var queue=new Int32Array(m.rock.length), from=new Int32Array(queue.length);
+    from.fill(-1); from[start]=start; queue[0]=start;
+    function visit(at,prev) {
+      if (at>=0 && at<from.length && from[at]===-1 && !m.rock[at]) {
+        from[at]=prev; queue[tail++]=at;
+      }
+    }
+    while (head<tail) {
+      var id=queue[head++], col=id%LUNAR_COLS, base=id-col;
+      if (base/LUNAR_COLS<m.top[col]) { goal=id; break; }
+      visit(id-LUNAR_COLS,id);
+      visit(base+lunarCol(col-1),id);
+      visit(base+lunarCol(col+1),id);
+      visit(id+LUNAR_COLS,id);
+    }
+    if (goal===-1) return path; // Legacy save in a sealed natural cavity.
+    var reverse=[];
+    for (var n=goal;n!==start;n=from[n]) reverse.push(n);
+    reverse.push(start);
+    while (reverse.length) {
+      var cell=reverse.pop();
+      x+=lunarDelta(cell%LUNAR_COLS+.5,x/TILE)*TILE;
+      y=(Math.floor(cell/LUNAR_COLS)+.5)*TILE;
+      path.push({x:x,y:y});
+    }
+    return path;
+  }
+
+  function lunarPlanReturn(m) {
+    var p=m.rig, path=lunarEscapeRoute(m);
+    return {
+      path:path, delay:path.length>1?Math.min(2.15,.24+Math.sqrt(path.length)*.145):0,
+      quiet:combatReduceMotion, t:0, tilt:p.bodyTiltRender||0, launch:p.thrustSpool||0,
+      initialX:m.camX,initialY:m.camY, grounded:p.onGround,
+      homeX:player.x,homeY:player.y, landed:false
+    };
+  }
+
+  function lunarReturnStep(m,dt) {
+    var p=m.rig, f=m.flight;
+    m.depart+=dt*(f.quiet?5.5:lunarDown()?2.35:m.trips>1?1.14:1);
+    var t=f.t=m.depart-(f.quiet?0:f.delay);
+    if (t>=LUNAR_END) { lunarHome(); return; }
+    var rise=lunarEase(t/.95), steer=lunarEase((t-.55)/1.72);
+    var r=Math.max(0,LUNAR_TOUCH-t);
+    // Position and velocity agree throughout the final descent. The
+    // rapidly falling rig sinks into the last few metres under power.
+    f.height=f.quiet?0:r*(18+r*(29+54*r));
+    f.speed=f.quiet || !r?0:18+58*r+162*r*r;
+    f.heat=f.quiet?0:lunarEase((t-2.02)/1.02)*(1-lunarEase((t-3.49)/.97));
+    f.angle=-.81+.44*lunarEase((t-2.12)/1.74)+.37*lunarEase((t-3.86)/.94);
+    var launch=f.launch+(1-f.launch)*lunarEase(m.depart/.23);
+    f.power=f.quiet?0:Math.max(launch*(1-lunarEase((t-1.15)/.72)),
+      lunarEase((t-4.03)/.68)*(.35+.65*lunarEase(r/1.32))*lunarEase(r/.18));
+    if (t>=LUNAR_TOUCH && !f.landed) {
+      f.landed=true;
+      if (!f.quiet) {
+        player.airTime=1;
+        recordLandingImpact(154,DECK_ROW*TILE,'ground',0);
+        player.airTime=0;
+        sfxPlay('land-soft',{gain:.76,pitch:.93});
+      }
+    }
+    if (f.quiet) return;
+    var last=f.path.length-1;
+    var distance=last*(t<0?lunarEase(m.depart/f.delay):1);
+    var i=Math.floor(distance),a=f.path[i],b=f.path[Math.min(i+1,last)];
+    var lift=Math.min(1.65,Math.max(t,0));
+    var x=a.x+(b.x-a.x)*(distance-i),y=a.y+(b.y-a.y)*(distance-i)-780*lift*lift;
+    p.vx=(x-p.x-11)/Math.max(.001,dt); p.vy=(y-p.y-13)/Math.max(.001,dt);
+    // Once clear of the Moon only projected speed affects the suspension.
+    if (t>=1.65) p.vy=-470+940*lunarEase((t-1.65)/.96);
+    p.x=p.renderX=x-11; p.y=p.renderY=y-13;
+    p.onGround=false; p.thrustSpool=f.power; p.thrusting=f.power>.14;
+    p.bodyTiltRender=f.tilt*(1-lunarEase(m.depart/.38))+.46*rise*(1-steer)+
+      f.angle*.68*steer*(1-lunarEase((t-3.87)/.68));
+    // No lag on a fast bend in a tunnel. Preserve the incoming camera
+    // offsets and let them decay smoothly once the engines light.
+    var lock=1-lunarEase(m.depart/.47);
+    m.camX=x+(f.initialX-f.path[0].x)*lock;
+    m.camY=y+13+(f.initialY-f.path[0].y-13)*lock;
   }
   // ====== COMBAT ======
   // First combat slice (EXPANSION_PLAN P3 + a slice of P4): enemy ground
@@ -41587,7 +41689,7 @@
     ctx.fillRect(0, 0, viewW, viewH);
   }
 
-  function render() {
+  function render(home) {
     syncViewportKeys();
     weatherSunShade = null; // Clear even if this frame skips the sky entirely.
     if (UI_NEW && gameOver && !deathSceneCapture) { drawDeathFrame(); return; }
@@ -41644,11 +41746,16 @@
       var skyClipBottomPx = Math.round((Math.min(surfaceY + SURFACE_BANK_EDGE_DEPTH, worldBottom) - cam.y) * ws);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       var _rTs = performance.now();
-      if (!PERF_DISABLE_NIGHTSKY) drawNightSkyToScreen(skyBottomPx, skyClipBottomPx);
+      if (!PERF_DISABLE_NIGHTSKY) drawNightSkyToScreen(skyBottomPx, skyClipBottomPx, home);
       // Atmosphere belongs behind the landscape. The old post-world limb
       // painted a straight stripe across the irregular bank during ascent.
       drawHorizonLimb();
-      if (lunarAltitude()>LUNAR_START) {
+      if (home) {
+        ctx.save();
+        ctx.setTransform(dpr,0,0,dpr,0,0);
+        drawLunarAtmosphere(home);
+        ctx.restore();
+      } else if (lunarAltitude()>LUNAR_START) {
         ctx.save();
         ctx.setTransform(dpr,0,0,dpr,0,0);
         drawLunarApproach(viewW,viewH,Math.min(1,(lunarAltitude()-LUNAR_START)/(LUNAR_CROSSING-LUNAR_START)),performance.now()/1000);
@@ -42084,7 +42191,8 @@
     // ---- Rocket plume: smoke wake, ground wash, additive flame core ----
     var _rRp = performance.now();
     try {
-      if (lunarAltitude()>LUNAR_CROSSING-8) drawLunarAscentBurn();
+      if (home) drawLunarBrake(home);
+      else if (lunarAltitude()>LUNAR_CROSSING-8) drawLunarAscentBurn();
       else drawRocketPlume();
     } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
     perfMark('render.rocketPlume', _rRp);
@@ -42104,7 +42212,8 @@
     // ---- Player ----
     var _rPl = performance.now();
     if (lunar && lunar.crew.length && !deathSceneCapture) drawLunarHomeCrew();
-    if (!deathSceneCapture) drawPlayer();
+    if (home) drawLunarReturningCab(home);
+    else if (!deathSceneCapture) drawPlayer();
     if (cut) drawToothContact(cut);
     skySlimeDraw();
     siphonDraw();
@@ -42242,19 +42351,14 @@
     drawDarknessOverlay();
     if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
     if (_uiCtx && ctx === _uiCtx && cut) lightDrillFace(cut);
-    if (!deathSceneCapture && typeof p3WorldDraw === 'function') p3WorldDraw();
+    if (!home && !deathSceneCapture && typeof p3WorldDraw === 'function') p3WorldDraw();
     ctx.restore();
     perfMark('render.lightFog', _lf0);
     // Capture copies this layer above the GPU effects, without instruments.
-    if (deathSceneCapture) { ctx = _mainCtx; return; }
+    if (home || deathSceneCapture) { ctx = _mainCtx; return; }
     if (_uiCtx) ctx = _uiCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    if (lunar && lunar.homeTime && !lunarActive) {
-      var homeFade=(performance.now()-lunar.homeTime)/450;
-      if (homeFade<1) lunarCloudCover(1-lunarEase(homeFade));
-      else lunar.homeTime=0;
-    }
     siphonButtons.length=0;
 
     // D-pad (mobile) — single overlay in the bottom-RIGHT corner. Most
@@ -44381,7 +44485,7 @@
   // to [0..skyBottomPx] so it never paints over underground.
   // clipBottomPx can reveal a little more sky behind the irregular rear
   // bank. skyBottomPx stays the true horizon for atmosphere and celestials.
-  function drawNightSkyToScreen(skyBottomPx, clipBottomPx) {
+  function drawNightSkyToScreen(skyBottomPx, clipBottomPx, home) {
     if (clipBottomPx === undefined) clipBottomPx = skyBottomPx;
     var cw = canvas.width;
     var ch = canvas.height;
@@ -44508,7 +44612,8 @@
     }
 
     // The distant planet occludes stars, behind weather and the landscape.
-    drawPlanetSurface(cw, ch, skyBottomPx);
+    // The return camera has already passed this horizon on its way down.
+    if (!home) drawPlanetSurface(cw, ch, skyBottomPx);
 
     // Weather clouds — drawn last in the sky clip so they sit over the stars
     // and sun/moon (cloud occlusion), behind the parallax mountains (drawn
@@ -44668,8 +44773,12 @@
   // ascent. No dependency on the clock, weather, terrain RNG or save state.
   var lunarStars, lunarEarth, lunarRange, lunarMare;
   var LUNAR_BG = {
-    highlands: ['#303549', '#41485c', '#5d6477', '#797f91', '#9497a0'],
-    basin: ['#1f2232', '#2d3142', '#404559', '#54576b', '#686b7a']
+    highlands: ['#393e59','#444c67','#515a74','#5b657e','#667087','#79849a',
+      '#8994a9','#9ba4b6','#b6bac6','#d2c9bd','#f4d0a0'],
+    dust: ['#171b30','#232a42','#2d354e','#333b56','#3b455f','#4a546d',
+      '#5e6981','#848c9d','#a39f9f'],
+    basin: ['#191e36','#242b44','#333b56','#414963','#535d76','#6b7792',
+      '#8494ad','#a3b0c5','#c7cdd4','#e7d6be','#f6d59b']
   };
 
   function lunarPlate(w, h) {
@@ -44808,87 +44917,211 @@
     return work.g.canvas;
   }
 
-  // Two independently scrolling silhouettes. Across each range read the
-  // same ridges at increasing distance down the slope, giving long sunlit
-  // facets broken by smaller gullies. The periodic samples wrap at 1024.
+  // Silhouette of the two walls of the impact basin. Gaps between the
+  // fractured peaks of the outer wall frame Earth over the landing site.
+  var LUNAR_CREST = [
+    [0,34, 38,21, 52,24, 87,8, 116,26, 162,33, 178,26, 196,37, 245,19,
+     272,29, 302,14, 314,19, 326,17, 347,30, 372,22, 387,6, 399,2, 404,9,
+     415,8, 440,30, 453,28, 471,36, 493,41, 518,27, 529,29, 544,22,
+     566,36, 595,42, 621,36, 642,40, 665,37, 686,32, 708,15, 718,17,
+     727,8, 749,25, 762,24, 806,39, 831,32, 855,37, 909,10, 924,23,
+     954,17, 974,30, 999,26, 1024,34],
+    [0,42, 30,34, 47,36, 66,26, 99,38, 121,23, 138,18, 175,32, 209,39,
+     248,30, 269,12, 299,27, 313,29, 324,38, 355,33, 365,26, 394,28,
+     415,40, 438,36, 461,26, 483,34, 512,43, 536,40, 563,32, 582,36,
+     607,31, 632,40, 657,34, 683,21, 695,27, 713,33, 736,40, 763,30,
+     778,18, 805,22, 817,20, 839,38, 871,34, 919,40, 959,29, 977,35,
+     1008,30, 1024,42]
+  ];
+
   function lunarFold(x, step, seed) {
     var i = Math.floor(x / step), mask = 1024 / step - 1, f = x / step - i;
     return tileHash01(i & mask, seed, 488) * (1 - f) + tileHash01((i + 1) & mask, seed, 488) * f;
   }
 
+  function lunarFault(x, z, step, seed) {
+    var row = Math.floor(z / step), t = z / step - row;
+    var a = lunarFold(x, step, seed + row), b = lunarFold(x, step, seed + row + 1);
+    return Math.abs(a + (b - a) * t - 0.5);
+  }
+
+  function lunarInks(ramp) {
+    var bytes = new Uint8ClampedArray(4 * ramp.length);
+    for (var i = 0; i < ramp.length; i++) {
+      var rgb = parseInt(ramp[i].slice(1), 16);
+      bytes[i*4] = rgb >> 16;
+      bytes[i*4+1] = (rgb >> 8) & 255;
+      bytes[i*4+2] = rgb & 255;
+      bytes[i*4+3] = 255;
+    }
+    return new Uint32Array(bytes.buffer);
+  }
+
   function buildLunarRange(near) {
     var w = 1024, h = near ? 290 : 92, c = lunarPlate(w, h), g = c.getContext('2d');
-    var ramp = near ? LUNAR_BG.basin : LUNAR_BG.highlands;
-    var seed = near ? 813 : 130, ridge = new Float32Array(w);
-    var x, y;
-    // Hold a lower saddle behind the landing site. Break up the primary
-    // peaks with short ridgelines and terraces on the sunward side.
+    var ramp = lunarInks(near ? LUNAR_BG.basin : LUNAR_BG.highlands);
+    var marks = LUNAR_CREST[near ? 1 : 0], seed = near ? 813 : 130;
+    var image = g.createImageData(w, h), art = new Uint32Array(image.data.buffer);
+    art.fill(ramp[near ? 2 : 1], w * (near ? 55 : 66));
+    var floor = near ? 55 : 66, ridge = new Float32Array(w), run = new Float32Array(w);
+    var old = new Float32Array(w), line = new Float32Array(w);
+    var edge = new Uint8Array(w); edge.fill(floor);
+    var x, y, i = 0;
     for (x = 0; x < w; x++) {
-      var swell = lunarFold(x, 128, seed) * 0.6 + lunarFold(x, 64, seed + 1) * 0.4;
-      var saddle = Math.max(0, 1 - Math.abs(x - 540) / 150);
-      var teeth = lunarFold(x, 32, seed + 2) * 13 + lunarFold(x, 16, seed + 3) * 8 +
-        lunarFold(x, 4, seed + 4) * 4 + lunarFold(x, 2, seed + 5) * 2;
-      ridge[x] = Math.max(0, 62 - (near ? 26 : 47) * swell - teeth + saddle * (near ? 7 : 15));
+      if (x >= marks[i + 2]) i += 2;
+      var f = (x - marks[i]) / (marks[i + 2] - marks[i]);
+      ridge[x] = floor - 5 - marks[i+1] - (marks[i+3] - marks[i+1]) * f;
+      run[x] = (lunarFold(x, 64, seed) - 0.5) * 80 + (lunarFold(x, 32, seed + 1) - 0.5) * 22;
     }
-    // Each run of the same tone takes a single draw.
-    for (x = 0; x < w; x++) {
-      var bottom = near ? 57 : 77;
-      var start = Math.min(bottom - 1, Math.floor(ridge[x]));
-      var prev = -1, run = start;
-      for (y = start; y <= bottom; y++) {
-        var f = (y - start) / Math.max(1, bottom - start);
-        var shear = lunarFold(x + y, 64, seed + 6) - 0.42;
-        var u = (x - Math.round(f * (15 + shear * 36)) + w) & (w - 1);
-        var slope = (ridge[(u + 22) & 1023] - ridge[(u - 22) & 1023]) * 0.10 +
-          (ridge[(u + 4) & 1023] - ridge[(u - 4) & 1023]) * 0.18;
-        var sun = -slope + (lunarFold(x - y, 16, seed + 12) - 0.55) * 1.1 - f * 0.43;
-        var rill = lunarFold(u - (y >> 1), 8, seed + 16) - 0.5;
-        sun += rill * (near ? 0.66 : 0.42);
-        var index = sun > 1.45 ? 4 : sun > 0.38 ? 3 : sun > 0.05 ? 2 : sun > -1.0 ? 1 : 0;
-        if (y === start && slope < 0) index = 4;
-        if (prev !== index) {
-          if (prev >= 0) { g.fillStyle = ramp[prev]; g.fillRect(x, run, 1, y - run); }
-          run = y;
-          prev = index;
-        }
+    // Build the front slopes in depth order. Broad spurs fan out at the
+    // foot, cut at different angles by two sets of finer rock fractures.
+    // Project each row over the previous one, including its cast shadows.
+    var steps = near ? 32 : 40;
+    for (var sample = 0; sample <= steps; sample++) {
+      var t = sample / steps, z = t * 56, slope = 1 - t, bulge = 4 * t * slope;
+      var base = floor - 5 + t * 5;
+      for (x = 0; x < w; x++) {
+        var u = x + t * run[x], j = Math.floor(u);
+        var peak = ridge[j & 1023] * (1 - u + j) + ridge[(j + 1) & 1023] * (u - j);
+        var shoulder = lunarFault(x - z * 0.37, z, 32, seed + 12);
+        var ravine = lunarFault(u + z * 0.35, z * 0.7, 8, seed + 28);
+        var cuts = lunarFault(x - z * 0.72, z * 0.8, 4, seed + 52);
+        var height = peak * slope + bulge * (shoulder * 24 - 3.5);
+        height += (ravine * 8 + cuts * 3.5 - 1.9) * (slope + bulge * 0.35);
+        height += (tileHash01(x, z, seed) - 0.5) * 0.32;
+        line[x] = height;
       }
-      g.fillStyle = ramp[prev];
-      g.fillRect(x, run, 1, bottom - run + 1);
-      var base = near ? Math.floor(50 + lunarFold(x, 64, 25) * 6 + lunarFold(x, 16, 29) * 3) : bottom;
-      g.fillStyle = ramp[near ? 2 : 1]; g.fillRect(x, base, 1, h - base);
+      // Start up-sun of the seam so shadows also wrap on a full circuit.
+      var shade = -1;
+      for (x = -184; x < w; x++) {
+        var here = line[x & 1023];
+        shade = Math.max(shade - 0.24, here);
+        if (x < 0) continue;
+        var dx = (line[(x + 2) & 1023] - line[(x - 2) & 1023]) * 0.25;
+        var dz = z ? (old[x] - here) * steps / 56 : 0.4;
+        var light = (dx * 0.91 + dz * 0.11 + 0.29) / Math.sqrt(1 + dx * dx + dz * dz);
+        var dark = shade > here + 0.25;
+        var lit = dark ? 1.8 + light * 1.6 - Math.min(1, (shade - here) / 10) :
+          3.4 + 7.0 * light - t * 2.20;
+        if (near) lit = lit * (1 - 0.54*t) + 0.25*t;
+        // Abrupt shelves along the tilted bedding. The upper shoulder
+        // catches the raking sun and the step below drops into shadow.
+        var bed = here + x * 0.125 + 2.8 * Math.abs(dx);
+        var seam = bed - 8 * Math.floor(bed * 0.125);
+        if (seam < 1.15) lit += dark ? 0.7 : 0.85;
+        else if (seam < 2.3) lit -= 0.8;
+        if (here > 16 && light > 0.35 && !dark) lit += 0.34;
+        var ink = Math.max(0, Math.min(10, Math.floor(lit)));
+        var y0 = Math.max(0, Math.floor(base - here)), y1 = z ? Math.floor(base - old[x] - 5 / steps) : y0;
+        for (y = Math.max(0, Math.min(y0, y1)); y <= Math.max(y0, y1); y++) art[y * w + x] = ramp[ink];
+        if (y0 < edge[x]) edge[x] = y0;
+      }
+      var tmp = line; line = old; old = tmp;
     }
-    if (near) paintLunarBasin(g, ramp, w, h);
+    for (x = 0; x < w; x++) {
+      var up = edge[(x - 3) & 1023] - edge[(x + 3) & 1023];
+      if (up > 0) art[edge[x] * w + x] = ramp[up > 2 ? 10 : 8];
+    }
+    if (near) paintLunarBasin(art, w, h);
+    g.putImageData(image, 0, 0);
     return c;
   }
 
-  // Low, foreshortened impact bowls grow wider towards the observer.
-  // The crescent at the inside right is the only part in direct light.
-  function paintLunarBasin(g, ramp, w, h) {
-    for (var j = 0; j < 600; j++) {
-      var x = Math.floor(tileHash01(j, 8, 67) * w), y = 56 + Math.floor(tileHash01(j, 5, 89) * (h - 56));
-      var length = Math.floor((y - 32) * 0.25 * tileHash01(j, 7, 84));
-      g.fillStyle = ramp[tileHash01(j, 6, 94) > 0.5 ? 1 : 3];
-      g.fillRect(x, y, length, 1);
-      if (x + length >= w) g.fillRect(x - w, y, length, 1);
-    }
-    for (var row = 0; row < 9; row++) {
-      var space = 78 + row * 19, count = Math.floor(w / space);
-      for (var i = 0; i < count; i++) {
-        if (tileHash01(i, row, 62) > 0.78) continue;
-        var cy = Math.floor(59 + row * 6 + row * row * 2.2 + tileHash01(i, row, 389) * (6 + row * 0.54));
-        var cx = Math.floor((i + 0.15 + tileHash01(i, row, 985) * 0.67) * w / count);
-        var r = Math.floor((0.065 + Math.pow(tileHash01(i, row, 764), 2) * 0.26) * space);
-        for (var dx = -r; dx <= r; dx++) {
-          var col = (cx + dx + w) & (w - 1);
-          var half = Math.round(Math.sqrt(r * r - dx * dx) * 0.177);
-          var light = Math.max(0, Math.min(half, Math.round(half * (0.56 + 0.7 * dx / r))));
-          g.fillStyle = ramp[dx < 0 ? 0 : 1]; g.fillRect(col, cy - half, 1, half * 2 + 1);
-          g.fillStyle = ramp[3]; g.fillRect(col, cy + half - light, 1, light);
-          g.fillStyle = ramp[dx < 0 ? 4 : 1]; g.fillRect(col, cy - half - 1, 1, 1);
-          g.fillStyle = ramp[dx < 0 ? 3 : 1]; g.fillRect(col, cy + half, 1, 1);
-          if (dx > 0 && half > 3) { g.fillStyle = ramp[0]; g.fillRect(col, cy - half, 1, half - light + 1); }
+  // A low view across the ejecta. The broken outer lip catches sunlight
+  // on the left. Inside the bowl only the opposite wall sees the sun.
+  function lunarBowl(art, ink, cx, cy, r, seed) {
+    var ry = r * (0.113 + tileHash01(seed, 6, 72)*0.049 + cy * 0.00035), skew = tileHash01(seed, 18, 352) * 0.14 - 0.07;
+    var x0 = Math.floor(-r * 1.65), y0 = Math.floor(-ry * 1.68);
+    var age = tileHash01(seed, 3, 511), central = r > 38 && age < 0.45;
+    var aspect = 0.29 + tileHash01(seed, 1, 992) * 0.27;
+    var wear = r < 11 ? 0.6 : age * 0.68;
+    if (r > 27 && age < 0.55) {
+      for (var j = 0; j < 47; j++) {
+        var angle = tileHash01(j, seed, 24) * Math.PI * 2;
+        var dx = Math.cos(angle), dy = Math.sin(angle) * ry / r;
+        var length = r * (1.26 + tileHash01(j, seed, 47) * 1.3);
+        for (var along = r; along < length; along++) {
+          var sy = cy + Math.round(dy * along);
+          if (sy < 55 || sy > 285) continue;
+          if (tileHash01(j, along, 832) > (along / length) * 0.8)
+            art[sy*1024 + ((cx + Math.round(dx*along)) & 1023)] = ink[along > r * 1.42 ? 4 : 5];
         }
       }
+    }
+    for (var y = y0; y <= -y0; y++) {
+      var row = y + cy;
+      if (row < 54 || row > 287) continue;
+      for (var x = x0; x <= -x0; x++) {
+        var u = x / r, v = y / ry + u * skew;
+        if (u*u + v*v > 2.25) continue;
+        var noise = tileHash01(x, y, seed) - 0.5;
+        var d = Math.sqrt(u * u + v * v) + noise * 0.053 +
+          (0.11 + age * 0.13) * (lunarFold(x + y * 3, 8, seed + 32) - 0.5);
+        var sun = u * 0.90 + v * aspect;
+        var tone, k = row * 1024 + ((x + cx) & 1023);
+        if (d > 1.11) {
+          // Discontinuous apron, with debris shadow streaming down-sun.
+          if (d + noise * 0.45 > 1.39) continue;
+          if (sun > 0.67 && d < 1.33) tone = 1;
+          else if (noise > 0.10 && d < 1.20) tone = 4;
+          else continue;
+        } else if (d > 0.90 + age * 0.10) {
+          tone = sun < -0.48 ? 7 : sun < 0.18 ? 5 : 2;
+          if (noise > 0.32 && sun < 0.32) tone++;
+          if (d > 1.05 && noise < -0.18) tone = 3;
+        } else if (d > 0.78 - 0.32 * sun && sun > 0.12) {
+          tone = d > 0.83 ? 6 : d > 0.68 ? 5 : 3;
+          if (noise < -0.2) tone--;
+        } else {
+          tone = sun < -0.23 + age * 0.67 + 0.31 * v * v + noise * 0.09 || d > 0.76 ? 0 : 1;
+          if (central && Math.abs(u + 0.11) + Math.abs(v + 0.12) * 0.42 + noise * 0.09 < 0.18)
+            tone = u < -0.10 ? 5 : 2;
+        }
+        art[k] = ink[Math.round(tone + (3 - tone) * wear)];
+      }
+    }
+  }
+
+  function paintLunarBasin(art, w, h) {
+    var ink = lunarInks(LUNAR_BG.dust), x, y;
+    // Rolling scree at the foot of the scarps. The shadow follows the
+    // windward hills across the plain and breaks up on narrow ridges.
+    for (x = 0; x < w; x++) {
+      var edge = Math.floor(48 + lunarFold(x, 32, 646) * 6 + lunarFold(x, 8, 9) * 2);
+      var shadow = 3 + lunarFold(x - 23, 64, 366) * 7;
+      for (y = edge; y < 66; y++) {
+        var n = tileHash01(x, y, 894);
+        var shade = y - edge + 2 * n < shadow;
+        art[y * w + x] = ink[shade ? (n < 0.12 ? 2 : 1) : (n > 0.94 ? 4 : 3)];
+      }
+    }
+    // Foreshortened ridges of rock dust, with only isolated raised edges.
+    for (var i = 0; i < 3500; i++) {
+      x = Math.floor(tileHash01(i, 2, 72) * w);
+      y = 57 + Math.floor(tileHash01(i, 1, 72) * (h - 61));
+      var width = 1 + Math.floor((y * 0.096) * tileHash01(i, 3, 72));
+      var tilt = (tileHash01(i, 4, 72) - 0.5) * 0.22;
+      var tone = tileHash01(i, 5, 72) > 0.53 ? 2 : 4;
+      for (var j = 0; j < width; j++) {
+        var row = y + Math.round(j * tilt + lunarFold(x + j, 8, 43));
+        art[row * w + ((x + j) & 1023)] = ink[tone];
+      }
+    }
+    var impacts = [
+      [33,68,25], [191,82,41], [277,61,9], [330,71,25], [389,79,9],
+      [451,63,14], [557,85,17], [610,68,38], [703,78,12], [829,68,22],
+      [913,78,10], [56,106,18], [134,148,71], [299,103,42], [392,138,21],
+      [492,112,40], [699,97,36], [902,120,84], [83,225,108], [348,195,85],
+      [531,251,63], [709,174,27], [740,183,13], [932,238,111]
+    ];
+    for (i = 0; i < impacts.length; i++) {
+      var bowl = impacts[i];
+      lunarBowl(art, ink, bowl[0], bowl[1], bowl[2], 237 + i);
+    }
+    for (i = 0; i < 62; i++) {
+      x = Math.floor(tileHash01(i, 17, 862) * w);
+      y = 58 + Math.floor(tileHash01(i, 18, 862) * 214);
+      lunarBowl(art, ink, x, y, 4 + tileHash01(i, 34, 862) * y * 0.067, 163 + i);
     }
   }
 
@@ -45624,6 +45857,296 @@
       ctx.fillRect(px-span,py,span*2+1,1); ctx.fillRect(px,py-span,1,span*2+1);
     }
   }
+  // From the same point of light in the lunar sky to the curved blue
+  // horizon below the pilot. The rig and the sky switch render targets
+  // together at altitude, before the real valley emerges through cloud.
+  function lunarReturnSky(m,f) {
+    var w=viewW,h=viewH,t=f.t,clock=m.skyTime+m.t;
+    var alt=LUNAR_SURFACE*TILE-m.camY;
+    var longitude=(m.camX-(LUNAR_PAD+.5)*TILE)/(LUNAR_COLS*TILE);
+    var drift=Math.sin(longitude*Math.PI*2);
+    var depart=lunarEase(t/1.36),turn=lunarEase((t-.63)/1.84);
+    drawLunarStars(w,h,clock,.38*depart);
+    if (lunarPrism() && !turn) {
+      ctx.save();ctx.globalAlpha*=1-depart;lunarProject(w,h,clock,drift);ctx.restore();
+    }
+    // Start on the exact live parallax, including at the far meridian.
+    var diameter=Math.min(w*.43,h*.41);
+    var x=w*.705-drift*10;
+    var y=h*(.238+.33*lunarEase(.5-.5*Math.cos(longitude*Math.PI*2)))+
+      Math.max(-.2*h,Math.min(h*.12,alt*.038));
+    var q=Math.min(1.36,Math.max(0,(t-.41)/2.12));
+    var r=diameter/2.6+h*(.38*q*q+1.53*Math.pow(q,5));
+    var cx=x*(1-depart)+w*.781*depart-w*.423*lunarEase((t-1.28)/1.95);
+    var top=(y-diameter/2.6)*(1-depart)+h*(.163*depart+.438*turn-.91*lunarEase((t-2.48)/1.55));
+    var cy=top+r;
+    if (t>0) lunarSlipstream(w,h,clock,Math.max(0,t-.66),.88*depart*(1-lunarEase((t-1.56)/.7)));
+    if (t<2.46) {
+      ctx.save();ctx.translate(cx,cy);ctx.rotate(.52*turn);
+      drawLunarEarth(0,0,r*2.6);
+      ctx.restore();
+    }
+    if (t>1.68) lunarEarthLimb(w,h,cx,cy,r,t);
+    if (t<1.7) {
+      if (!lunarRange) lunarRange=buildLunarRange(false);
+      if (!lunarMare) lunarMare=buildLunarRange(true);
+      var drop=h*1.02*depart;
+      drawLunarBand(lunarRange,w,h,drift*50,h*.306+alt*.15+drop,LUNAR_BG.highlands[1]);
+      drawLunarBand(lunarMare,w,h,longitude*1024,h*.343+alt*.27+drop,LUNAR_BG.basin[2]);
+    }
+  }
+
+  // The atmosphere starts as a thin luminous edge on the spinning globe.
+  // Follow the circle all the way through the frame. A shallow shell of
+  // high clouds moves with the surface, close banks whip past the camera.
+  function lunarEarthLimb(w,h,cx,cy,r,t) {
+    var fade=lunarEase((t-1.68)/.78);
+    var close=lunarEase((t-2.26)/1.16);
+    var thick=Math.min(r*.34,h*(.09+.2*close));
+    var alpha=ctx.globalAlpha;
+    ctx.save();
+    ctx.globalAlpha=alpha*fade;
+    var scatter=ctx.createRadialGradient(cx,cy,r,cx,cy,r+thick*2.3);
+    scatter.addColorStop(0,'#94e7ff');
+    scatter.addColorStop(.06,'#338dffc9');
+    scatter.addColorStop(.23,'#2764c888');
+    scatter.addColorStop(.62,'#26469332');
+    scatter.addColorStop(1,'#17376d00');
+    ctx.fillStyle=scatter;ctx.fillRect(0,0,w,h);
+    // Keep the coast and cloud patterns of the globe visible through
+    // the first blue haze. Fill the near field with long rolls of vapour.
+    ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.clip();
+    var sea=ctx.createRadialGradient(cx,cy,Math.max(0,r-h*.72),cx,cy,r);
+    sea.addColorStop(0,'#0a2864');sea.addColorStop(.46,'#1458a0');
+    sea.addColorStop(.85,'#419bcd');sea.addColorStop(.967,'#9ad9fb');sea.addColorStop(1,'#e5ffff');
+    ctx.fillStyle=sea;ctx.fillRect(0,0,w,h);
+    ctx.imageSmoothingEnabled=true;
+    for(var i=0;i<54;i++){
+      var depth=tileHash01(i,83,121);
+      var a=(tileHash01(i,81,121)-.5)*2.1;
+      var dx=(a-.36*close)*w;
+      var theta=dx/r;
+      var gap=h*(.026+Math.pow(depth,2)*(.48+.48*close));
+      var span=(.08+.46*tileHash01(i,82,121))*(.65+depth)*w*(1+.3*close);
+      var sprite=lunarVapour(i);
+      if (!sprite || Math.abs(theta)>1.26 || gap>r*.8) continue;
+      ctx.save();
+      ctx.translate(cx+(r-gap)*Math.sin(theta),cy-(r-gap)*Math.cos(theta));
+      ctx.rotate(theta-.052);
+      ctx.globalAlpha=alpha*fade*lunarEase((t-2.03)/.58)*(.24+.6*depth);
+      var tall=span*(.063+.168*depth);
+      ctx.drawImage(sprite,-span/2,-tall/2,span,tall);
+      ctx.restore();
+    }
+    ctx.restore();
+    // Light catches the last thin slice of air at the right of the bank.
+    var sx=Math.min(.79*w,cx+.64*r), sy=cy-Math.sqrt(r*r-(sx-cx)*(sx-cx));
+    var flare=fade*(1-lunarEase((t-2.57)/.84));
+    if (flare>0) lunarHorizonSun(sx,sy-h*.012,h*.26,flare,window.SluiceOptions && window.SluiceOptions.lowFlash,false);
+  }
+
+  function lunarVapour(i) {
+    // Use the valley's own weather sprites, already tinted to local light.
+    var bank=cloudSprites && cloudSprites[i%3];
+    if (!bank || !bank.length) return null;
+    var s=bank[Math.floor(i/3)%bank.length];
+    return s && s.ready?s.color:null;
+  }
+
+  function drawLunarAtmosphere(f) {
+    if (f.quiet || f.t>=4.17) return;
+    var cloud=lunarEase((f.t-3.22)/.83);
+    ctx.save();
+    ctx.imageSmoothingEnabled=false;
+    ctx.globalAlpha=1-cloud;
+    if (cloud<1) lunarReturnSky(lunar,f);
+    ctx.restore();
+  }
+
+  function lunarAirRush(f) {
+    var t=f.t,w=viewW,h=viewH;
+    if (f.quiet || t<1.88 || t>4.92) return;
+    var speed=lunarEase((t-1.88)/.8)*(1-lunarEase((t-3.76)/1.16));
+    var quiet=window.SluiceOptions && window.SluiceOptions.lowFlash;
+    ctx.save();
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    // Three staggered banks cross the camera at different depths. Their
+    // edges leave a clear pocket around the vehicle at peak heating.
+    if (t>2.97) {
+      var mist=lunarEase((t-2.97)/.62)*(1-lunarEase((t-3.64)/.83));
+      ctx.imageSmoothingEnabled=true;
+      var fog=ctx.createLinearGradient(0,0,0,h);
+      fog.addColorStop(0,'#6faedf');fog.addColorStop(.72,'#cae9ff');fog.addColorStop(1,'#fff3e2');
+      ctx.globalAlpha=.32*mist;ctx.fillStyle=fog;ctx.fillRect(0,0,w,h);
+      for(var i=0;i<15;i++){
+        var at=3.22+i*.085, z=tileHash01(i,2,166);
+        var dy=(t-at)*(.96+z*1.56);
+        if(Math.abs(dy)>.9)continue;
+        var sprite=lunarVapour(i+7);
+        if (!sprite) continue;
+        var span=w*(.77+.7*z), high=h*(.3+.55*z);
+        var x=w*((i%2?.12:.97)-dy*.34), y=h*(.51-dy);
+        ctx.globalAlpha=mist*(.29+.32*z);
+        ctx.drawImage(sprite,x-span/2,y-high/2,span,high);
+      }
+    }
+    if (!quiet) {
+      ctx.translate(w/2,h/2);
+      ctx.rotate(f.angle);
+      ctx.fillStyle='#f1faff';
+      var size=Math.hypot(w,h);
+      for (var n=0;n<105;n++) {
+        var q=tileHash01(n,63,18);
+        var px=size*(tileHash01(n,79,18)-.5);
+        var py=size*(.5-(tileHash01(n,28,18)+t*(.56+1.45*q))%1);
+        ctx.globalAlpha=speed*(.055+.22*q)*lunarEase(Math.abs(px)/95);
+        ctx.fillRect(px,py,.6+q,h*speed*(.012+.12*q*q));
+      }
+    }
+    ctx.restore();
+  }
+  // The tracking shot is shared by the orbital and valley passes. The
+  // second camera is in world units. It converges on updateCamera's home
+  // framing before the player regains control.
+  function lunarHomeCamera(m,f) {
+    var t=f.t,w=viewW,h=viewH;
+    var scale=Math.min(worldScale,Math.max(1.15,(h-68)/176));
+    var alt=LUNAR_SURFACE*TILE-m.camY;
+    var focus=(h-66)*(.636-.13*lunarEase(-alt/195));
+    var climb=lunarEase(Math.max(0,t)/1.24);
+    var arc=lunarEase((t-1.3)/1.96);
+    var track=lunarEase((t-3.2)/2.46);
+    var approach=Math.min(3.65,Math.max(1.38,h/217));
+    var z=scale+(approach-scale)*lunarEase((t-.28)/2.18);
+    var settle=lunarEase((t-3.43)/1.29);
+    f.zoom=f.quiet?worldScale:z+(worldScale-z)*settle;
+    f.sx=w*(.5-.13*climb+.16*arc-.03*track);
+    f.sy=(focus-13*scale)*(1-climb)+h*(.32*climb+.086*arc+.144*track);
+  }
+
+  function lunarHeatTrail(f) {
+    if (f.heat<=0) return;
+    ctx.save();ctx.rotate(f.angle);
+    drawLunarPlasma(f.t,f.heat,window.SluiceOptions && window.SluiceOptions.lowFlash);
+    ctx.restore();
+  }
+
+  function drawLunarLaunch(m,dt,f) {
+    var t=f.t,w=viewW,h=viewH,p=m.rig;
+    var ctxBefore=ctx;
+    ctx=uiTopEnsure()||ctx;
+    ctx.save();
+    try {
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      ctx.fillStyle='#050817';ctx.fillRect(0,0,w+1,h+1);
+      ctx.imageSmoothingEnabled=false;
+      if (f.quiet) {
+        drawLunarSurface(dt);
+        return;
+      }
+      lunarReturnSky(m,f);
+      // Pull the foreground away faster than the distant ridges. At
+      // launch the live terrain, lighting and any bore marks stay visible.
+      var left=m.camX-f.sx/f.zoom,top=m.camY-13-f.sy/f.zoom;
+      var right=left+w/f.zoom,bottom=top+h/f.zoom;
+      ctx.save();
+      try {
+        ctx.scale(f.zoom,f.zoom);ctx.translate(-left,-top);
+        if (bottom>0) {
+          lunarTerrain(left,right,top,bottom);
+          lunarDrawBores(left,right,top,bottom);
+          if (f.grounded && f.delay===0)
+            drawLunarWash(f.path[0].x,f.path[0].y+13,t-.2,f.zoom);
+        }
+      } finally { ctx.restore(); }
+      ctx.save();
+      ctx.translate(f.sx,f.sy);ctx.scale(f.zoom,f.zoom);
+      lunarHeatTrail(f);
+      ctx.translate(-p.x-11,-p.y-13);
+      var old=player,intensity=rocketIntensity;
+      try {
+        player=p;rocketIntensity=f.power;
+        playerFxTick();updateDrillAnim(dt);
+        if (f.power>0) drawRigBurn(p,m.skyTime+m.t,f.power,false,lunarEase((t-.17)/.36),54);
+        drawPlayer();
+      } finally { player=old;rocketIntensity=intensity;ctx.restore(); }
+      lunarAirRush(f);
+    } finally { ctx.restore();ctx=ctxBefore; }
+  }
+
+  function drawLunarBrake(f) {
+    if (f.quiet) return;
+    ctx.save();
+    ctx.translate(player.x+11,player.y+13);
+    ctx.scale(f.zoom/worldScale,f.zoom/worldScale);
+    lunarHeatTrail(f);
+    ctx.restore();
+    if (f.t<3.9) return;
+    if (!PERF_DISABLE_ROCKET && rocketTune.wash_enabled) drawRocketWash();
+    drawRigBurn(player,f.t,f.power,false,0,Math.max(.01,f.height+1));
+  }
+
+  function drawLunarReturningCab(f) {
+    ctx.save();
+    var x=player.x+11,y=player.y+13;
+    ctx.translate(x,y);ctx.scale(f.zoom/worldScale,f.zoom/worldScale);ctx.translate(-x,-y);
+    drawPlayer();
+    ctx.restore();
+  }
+
+  // Render the real town, weather, landing shadow, suspension and exhaust.
+  // Keep the simulation parked on its intact foundation between frames:
+  // a save made during the burn must never restore at hypersonic speed.
+  function drawLunarDescent(m,dt,f) {
+    var h=f.height, p=player, old=ctx;
+    var dir=p.dir, spool=p.thrustSpool, thrust=p.thrusting, pose=p.bodyTiltRender;
+    var last=p.lastMoveU,force=p.jetForce;
+    try {
+      var bank=lunarEase(h/430);
+      p.x=p.renderX=f.homeX-.41*h*bank;
+      p.y=p.renderY=f.homeY-h;
+      p.dir=m.rig.dir;
+      p.vy=f.speed;p.vx=.41*f.speed*(bank+6*Math.pow(h/430,2)*Math.max(0,1-h/430));
+      p.bodyTiltRender=f.quiet?0:m.rig.bodyTiltRender-.13*Math.sin(Math.PI*lunarEase((f.t-4.15)/1.48));
+      p.onGround=h===0;
+      p.thrustSpool=f.power;p.jetForce=900*f.power;
+      // Feed the normal dust solver both booster positions. No fuel or
+      // damage tick runs during this automatic braking manoeuvre.
+      p.thrusting=p.lastMoveU=f.power>.03;
+      cam.snap=true;updateCamera();
+      if (!f.quiet) {
+        var follow=1-lunarEase((f.t-4.78)/1.18);
+        cam.x+=(p.x+11-f.sx/worldScale-cam.x)*follow;
+        cam.y+=(p.y+13-f.sy/worldScale-cam.y)*follow;
+      }
+      updateSmoke(dt);
+      playerFxTick();
+      updateDrillAnim(dt);
+      render(f);
+      ctx=uiTopEnsure()||old;
+      lunarAirRush(f);
+    } finally {
+      p.x=p.renderX=f.homeX;p.y=p.renderY=f.homeY;
+      p.vx=p.vy=0;p.onGround=true;p.dir=dir;
+      p.thrustSpool=spool;p.thrusting=thrust;p.lastMoveU=last;
+      p.bodyTiltRender=pose;p.jetForce=force;
+      ctx=old;
+    }
+  }
+
+  function drawLunarReturn(m,dt) {
+    var f=m.flight;
+    lunarHomeCamera(m,f);
+    if (f.t<LUNAR_AIR) drawLunarLaunch(m,dt,f);
+    else drawLunarDescent(m,dt,f);
+    if (f.quiet) {
+      var g=uiTopEnsure()||ctx;
+      g.save();g.setTransform(dpr,0,0,dpr,0,0);
+      g.globalAlpha=1-lunarEase(Math.abs(f.t-LUNAR_AIR)/2.84);
+      g.fillStyle='#060d20';g.fillRect(0,0,viewW+1,viewH+1);
+      g.restore();
+    }
+  }
   // Lunar survey boat. Paint the rigid parts once, at two samples
   // per world pixel so the fine struts hold together even on the wide view.
   var lunarLanderHull;
@@ -46063,6 +46586,122 @@
     zoom=zoom*(1-settle)+scale*settle;
     return {x:w*track,y:(h*height+13*zoom)*(1-brake)+focus*brake,scale:zoom};
   }
+  // Reentry, in the rig's frame of travel. The hot layer follows the
+  // blunt nose, peels away at the shoulders and rolls into two wakes.
+  // Drive the entire flow from flight time, independent of the frame rate.
+  function drawLunarPlasma(time,heat,quiet) {
+    if (!(heat>0)) return;
+    var h=Math.min(1,heat), length=24+94*h;
+    var intensity=ctx.globalAlpha*lunarEase(h*1.65)*(quiet?0.66:1);
+    var t=time*(quiet?0.64:1);
+    ctx.save();
+
+    // Diffuse light extends a little below the shock. Keep a dark channel
+    // behind the cab so its drill, chimney and silhouette stay readable.
+    ctx.globalAlpha=intensity;
+    ctx.save();
+    ctx.translate(0,10); ctx.scale(1,.66);
+    lunarGlow(0,0,24+16*h,'#ff5025',.28+.17*h);
+    lunarGlow(0,5,22,'#ffae3a',.58);
+    ctx.restore();
+
+    function plume(length,base,core,flame,tip) {
+      var g=ctx.createLinearGradient(0,16,0,-length);
+      g.addColorStop(0,base); g.addColorStop(.2,core);
+      g.addColorStop(.58,flame); g.addColorStop(1,tip);
+      return g;
+    }
+    var haze=plume(length,'#ffb164','#ff501baa','#e9286155','#f9369200');
+    var shell=plume(length,'#fff8ad','#ff9921','#fc462ca8','#ff2a7100');
+    var lining=plume(length*.74,'#fffbe4','#ffde63','#ff662978','#ff674800');
+    var flare=plume(length*.86,'#ffe5aa','#ffcd67cc','#ff71317a','#ff316a00');
+
+    for (var side=-1;side<=1;side+=2) {
+      ctx.save();
+      ctx.scale(side,1);
+      ctx.globalAlpha=intensity;
+      ctx.save();
+      ctx.translate(16,-14); ctx.scale(1,2);
+      lunarGlow(0,0,12+9*h,'#ff4427',.52*h);
+      ctx.restore();
+
+      // Wave phase travels up the wake. The outer tongues have more room
+      // to turn than the fast, narrow yellow core hugging the body.
+      var phase=t*18+side*2.1;
+      for (var band=0;band<4;band++) {
+        var width=band===0?11:band===1?6:band===2?2.65:2;
+        var offset=band===0 ? 2 : band===1 ? .15 : band===2 ? -1.2 : 3.2;
+        ctx.fillStyle=band===0?haze:band===1?shell:band===2?lining:flare;
+        ctx.globalAlpha=intensity*(band===0 ? .42*h : band===1 ? .91 : band===2 ? .88 : .78*h);
+        ctx.beginPath();
+        for (var i=0;i<=64;i++) {
+          var q=1-Math.abs(i-32)/32;
+          var a=phase-14*q+band*q*.77;
+          var roll=Math.sin(a)+.46*Math.sin(1.67*a+side);
+          var center=14.4+Math.min(1,q*7)*offset+
+            h*(Math.sin(q*5.2)*3.9+q*roll*6.2);
+          var spread=width*(.55+.45*h)*(1-q)*Math.min(1,q*6)*
+            (1+Math.sin(q*4.7)*.35+.3*roll+q*.36*Math.sin(2.43*a+band));
+          var x=center+(i<32?spread:-spread), y=10-(length+6)*q;
+          if (!i) ctx.moveTo(x,y);
+          else ctx.lineTo(x,y);
+        }
+        ctx.closePath(); ctx.fill();
+      }
+
+      // Slivers of the incandescent sheet curl outward and detach.
+      for (i=0;i<6;i++) {
+        var seed=tileHash01(i,side,492);
+        q=(t*(1.14+seed*.54)+(i+.3*seed)/6)%1;
+        x=14+q*(12+10*seed)+1.8*Math.sin(phase-8*q);
+        y=7-q*length*.87;
+        var curl=side*3.5*Math.sin(phase*.53+i)+3;
+        var tip=length*(.07+.15*seed)*Math.sin(q*Math.PI);
+        ctx.globalAlpha=intensity*h*.64*Math.sin(q*Math.PI);
+        ctx.fillStyle=seed<.5?'#ff7144':'#ff5373';
+        ctx.beginPath(); ctx.moveTo(x,y);
+        ctx.bezierCurveTo(x+1,y-.5*tip,x+curl*2,y-.62*tip,x+curl,y-tip);
+        ctx.bezierCurveTo(x+curl*1.6,y-.63*tip,x-.8,y-.6*tip,x,y);
+        ctx.fill();
+      }
+
+      // Fragments leave the shoulders with the flow, accelerating as
+      // they strip away. Fade both ends of each flight before recycling.
+      if (!quiet) for (i=0;i<26;i++) {
+        var v=tileHash01(i,side,538), fan=tileHash01(i,side,519);
+        q=(time*(1.55+.95*v)+tileHash01(i,side,554))%1;
+        x=13+7*fan+(fan*35-10)*q+2*q*Math.sin(phase*.5+i);
+        y=10-length*(q*.6+q*q*.4)*(.61+.56*v);
+        var size=(.61+v*.79)*(1-q*.5);
+        var tail=(1+8*v*v)*(.5+h*.5);
+        ctx.globalAlpha=intensity*h*lunarEase(q*11)*(1-q*q);
+        ctx.fillStyle=v>.75?'#fff7ba':fan>.5?'#ff9653':'#ff6557';
+        ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+size,y);
+        ctx.lineTo(x-(fan-.3)*tail*.37,y+tail); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // A single continuous bow across the treads. Broad amber outer skin
+    // and a pale, almost white pressure line just inside its leading edge.
+    for (var layer=0;layer<3;layer++) {
+      var r=layer===0?19:layer===1?17.1:15.6;
+      var width0=(layer===0?7:layer===1?5:2.2)*(.58+.42*h);
+      var color=layer===0?'#fc4a2e':layer===1?'#ffad2c':'#fffbd6';
+      var arc=ctx.createLinearGradient(0,-18,0,14);
+      arc.addColorStop(0,color+'00'); arc.addColorStop(.53,color+'98'); arc.addColorStop(1,color);
+      ctx.globalAlpha=intensity*(layer===0 ? .55*h : 1);
+      ctx.fillStyle=arc;
+      ctx.beginPath();
+      ctx.moveTo(-r-6,-18);
+      ctx.bezierCurveTo(-r,5,-r+1,r,0,r);
+      ctx.bezierCurveTo(r-1,r,r,5,r+6,-18);
+      ctx.bezierCurveTo(13,-3,16,r-width0,0,r-width0);
+      ctx.bezierCurveTo(-16,r-width0,-13,-3,-r-6,-18);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
   // Lunar light falls from the upper left. The little pilots carry their
   // own lights. They go home to a glass observation tank outside the shop.
   function lunarGlow(x,y,r,color,alpha) {
@@ -46421,49 +47060,11 @@
     ctx.restore();
   }
 
-  // The return burns away from the actual point of departure. A deep
-  // recovery uses the same flight without needing a sky texture on load.
-  function lunarTransit(m,dt,left,top,scale) {
-    var w=viewW,h=viewH,p=m.rig,f=Math.min(1,m.depart/1.65);
-    var lift=lunarEase(f/.47), plunge=lunarEase((f-.43)/.56);
-    var depart=lunarEase(f/.28),clock=m.skyTime+m.t;
-    ctx.save();ctx.globalAlpha=depart;
-    ctx.imageSmoothingEnabled=false;
-    drawLunarStars(w,h,clock,combatReduceMotion?0:.32*lift);
-    lunarSlipstream(w,h,clock,0,.82*Math.sin(lift*Math.PI));
-    var base=Math.min(w*.43,h*.41);
-    var size=base+(combatReduceMotion?0:Math.max(h*2.2,w*1.55)*Math.pow(f,2.45));
-    var cx=w*(.705-.19*lift),cy=h*(.238+.17*lift+.6*plunge);
-    drawLunarEarth(combatReduceMotion?w*.705:cx,combatReduceMotion?h*.238:cy,size);
-    ctx.restore();
-    var x=(p.x+11-left)*scale,y=(p.y+13-top)*scale;
-    var factor=scale;
-    if (!combatReduceMotion) {
-      x+=(w*.5-x)*lift;
-      y+=(h*(.29+.36*plunge)-y)*lift;
-      factor=scale*(1-lift)+lift*(2.6-1.17*plunge);
-    }
-    ctx.save();
-    ctx.translate(x,y);ctx.scale(factor,factor);ctx.translate(-p.x-11,-p.y-13);
-    var old=player;
-    try {
-      player=p;
-      playerFxTick();updateDrillAnim(dt);
-      drawRigBurn(p,clock,1-lunarEase((f-.27)/.24),false,1,46);
-      if (plunge>0) {
-        lunarGlow(p.x+11,p.y+23,48,'#f69138',.38*plunge);
-        drawRigBurn(p,clock,plunge,true,.85,45);
-      }
-      drawPlayer();
-    } finally { player=old;ctx.restore(); }
-    if (f>.7) lunarCloudCover(lunarEase((f-.7)/.29));
-  }
-  function lunarCloudCover(amount) {
-    var haze=ctx.createLinearGradient(0,0,0,viewH);
-    haze.addColorStop(0,'#132039');haze.addColorStop(.62,'#385579');haze.addColorStop(1,'#7298b7');
-    ctx.save();ctx.globalAlpha=amount;ctx.fillStyle=haze;ctx.fillRect(0,0,viewW+1,viewH+1);ctx.restore();
-  }
   function drawLunarScene(dt) {
+    if (lunar.depart) drawLunarReturn(lunar,dt);
+    else drawLunarSurface(dt);
+  }
+  function drawLunarSurface(dt) {
     var m=lunar, old=ctx;
     ctx=uiTopEnsure()||old;
     ctx.save();
@@ -46488,10 +47089,9 @@
         // The tracked rig clears the highest rim until the final descent.
         if (!m.intro || e.elapsed>(e.quiet?LUNAR_LAND_TIME*.5:1.95)) lunarTerrain(left,right,top,bottom);
         if (e) drawLunarWash(e.pad+11,e.floor+PLAYER_H,e.elapsed-LUNAR_LAND_TIME,scale);
-        if (!m.depart) lunarDrawRig(dt,left,right,top,bottom);
+        lunarDrawRig(dt,left,right,top,bottom);
       } finally { ctx.restore(); }
-      if (m.depart) lunarTransit(m,dt,left,top,scale);
-      else if (m.intro && e.quiet) {
+      if (m.intro && e.quiet) {
         ctx.globalAlpha = 1 - lunarEase(Math.abs(e.elapsed/LUNAR_LAND_TIME-.5)*2);
         ctx.fillStyle='#050817'; ctx.fillRect(0,0,w+1,h+1);
       } else if (!m.intro) {

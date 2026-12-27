@@ -8,7 +8,7 @@ const game = vm.createContext({
   atob, btoa, keys:{}, dpad:{}, window:{}, cam:{x:0,y:0}, viewW:1280, viewH:720, worldScale:1,
   performance, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, player:{fuel:29,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1},
   p3Jet:{}, siphon:{}, p4Fan:{}, p3UI:null, gamePaused:false, mobileLandscapeBlocked:false, canvas:{style:{}},
-  cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
+  recordLandingImpact:noop, cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
   surfaceSlimeGrabEnd:noop, siphonStop:noop, saveNow:noop, drillSfx:noop, sfxPlay:noop, showMsg:noop, p3Burst:noop
 });
 const read = file => readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8');
@@ -16,7 +16,7 @@ vm.runInContext(read('010-constants').match(/var DRILL_SPEED = .+?;/)[0],game);
 vm.runInContext(read('010-constants').match(/var ORES = \{[^]*?\n  \};/)[0],game);
 vm.runInContext(read('019-drill-profiles'),game);
 vm.runInContext(read('100-render-terrain').match(/function tileHash01\([^]*?\n  \}/)[0],game);
-for (const name of ['082-lunar-world','083-lunar-flight','151-lunar-sky','153-lunar-rock','154-lunar-orbit','185-lighting',
+for (const name of ['082-lunar-world','083-lunar-flight','084-lunar-return','151-lunar-sky','153-lunar-rock','154-lunar-orbit','185-lighting',
   '199-rocket-wash','200-rocket-plume']) vm.runInContext(read(name),game);
 
 const step = n => {
@@ -102,11 +102,36 @@ assert.equal(game.lunar.light.pending.size,0);
 assert.ok(game.LUNAR_PODS.every(pod=>game.lunar.light.lit[pod.r*game.LUNAR_COLS+pod.c]));
 assert.equal(game.lunar.rig.x,p.x);
 assert.equal(game.lunar.rig.y,p.y);
+// The only way out of this synthetic cut goes west across the world seam.
+const tunnel={rig:{x:5,y:15*32+3},top:Array(game.LUNAR_COLS).fill(10),
+  rock:new Uint8Array(game.LUNAR_COLS*64).fill(1)};
+tunnel.rock[15*game.LUNAR_COLS]=0;
+for (let r=9;r<=15;r++) tunnel.rock[(r+1)*game.LUNAR_COLS-1]=0;
+const route=game.lunarEscapeRoute(tunnel);
+assert.equal(route.at(-1).y,9.5*32);
+assert.equal(route.at(-1).x,-16,'seam crossings keep their local direction');
+assert.ok(route.slice(1).every((point,i)=>Math.abs(point.x-route[i].x)+Math.abs(point.y-route[i].y)<=32));
+
 game.lunar.rig.wash={jets:[{power:1,dist:2},{power:1,dist:4}],grains:[]};
 game.lunarRequestReturn();
 assert.equal(game.lunar.rig.wash,null,'a near-ground burn cannot clip the orbital departure');
+assert.equal(game.lunarSave().pos,null,'return saves resume in town');
+const parked=[game.player.x,game.player.y,game.player.hull,game.player.fuel];
 step(105);
+assert.ok(game.lunarActive,'the return flies through the atmosphere');
+let heated=false,braked=false,contact=false;
+for(let i=0;game.lunarActive && i<540;i++){
+  step(1);
+  const f=game.lunar.flight;
+  if(f){
+    if(f.heat>.98) heated=true;
+    if(heated&&f.height<310&&f.power>.55) braked=true;
+    if(braked&&f.landed&&f.height===0&&f.speed===0) contact=true;
+  }
+  assert.deepEqual([game.player.x,game.player.y,game.player.hull,game.player.fuel],parked);
+}
 assert.equal(game.lunarActive,false);
+assert.ok(contact,'reentry, retrofire and soft contact all occur in order');
 const home=game.lunarSave();
 assert.equal(home.pos,null);
 game.lunarRestore(home);
