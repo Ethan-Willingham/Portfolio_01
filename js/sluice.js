@@ -70,12 +70,9 @@
   // and watch real FPS, or compare a layer canvas's width x height
   // against the main canvas.
 
-  // Build version — bumped with every shipped change so playtest screenshots
-  // can be matched to a specific commit. Format is v<stage>.<iter>:
-  //   stage = current movement design stage (Stage 3 = corner correction)
-  //   iter  = sequential iteration number within that stage
-  // See archive/MOVEMENT_DESIGN.md for what each stage covers.
-  var GAME_VERSION = 'v28.214';
+  // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
+  // Bump the build version so playtest screenshots identify the build.
+  var GAME_VERSION = 'v29.0.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
