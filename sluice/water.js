@@ -1,53 +1,77 @@
 // The mine is a 6px solid mask. Water moves independently at a fixed time step.
-// A pressure direction is cached for cells with a path to the open outlet.
+// A pressure direction is cached for cells with a path to either outlet.
 // Local collisions, gravity and neighboring particles determine the actual flow.
 function mineWater(solid, onSplash) {
-  const W=240,H=140,N=W*H,step=6, max=2250;
+  const W=240,H=1260,N=W*H,step=6,max=4608;
   const distance=new Int32Array(N),queue=new Int32Array(N);
   const dx=new Float32Array(N),dy=new Float32Array(N);
-  const cols=145, rows=85, head=new Int32Array(cols*rows), next=new Int32Array(max);
+  const cols=145,rows=757,head=new Int32Array(cols*rows),next=new Int32Array(max);
+  const used=new Int32Array(max);
+  const splashAt=new Float32Array(18*95);
   const X=new Float32Array(max),Y=new Float32Array(max),U=new Float32Array(max),V=new Float32Array(max);
   const oldX=new Float32Array(max),oldY=new Float32Array(max);
   const offs=[1,-1,W,-W,W+1,-W+1,W-1,-W-1];
-  let n=0, phase=0, feed=0, drained=0, t=0;
+  const sx=[1,-1,0,0,1,1,-1,-1],sy=[0,0,1,-1,1,-1,1,-1];
+  let n=0,phase=0,feed=0,drained=0,portableFlow=0;
+  let tray=null,visited=0,occupied=0,cursor=0,time=0;
   const key=(x,y)=>(x/step|0)+(y/step|0)*W;
   const bucket=(x,y)=>(x/10|0)+(y/10|0)*cols;
-  let lift=0;
-  const atExit=(x,y)=>x>1080&&y>=595-lift&&y<830-lift;
+  const atExit=(x,y)=>x>1080&&y>=600&&y<=810;
+  const atTray=(x,y)=>tray&&(x-tray.x)**2+(y-tray.y)**2<=36*36;
+  function setSluice(point){
+    if(tray?.x===point?.x&&tray?.y===point?.y)return;
+    tray=point?{x:point.x,y:point.y}:null;
+    portableFlow=0;
+    reroute();
+  }
+  distance.fill(-1);
   function reroute(){
-    distance.fill(-1);dx.fill(0);dy.fill(0);
-    let last=0;
-    for(let y=104-lift/6;y<=122-lift/6;y++){
-      const i=y*W+180;
-      if(!solid[i]){queue[last++]=i;distance[i]=0}
+    // Reset just the previous connected component, not all nine screens.
+    for(let j=0;j<visited;j++){
+      const i=queue[j];distance[i]=-1;dx[i]=dy[i]=0;
     }
-    for(let j=0;j<last;j++){
-      const i=queue[j];
-      for(let a=0;a<8;a++){
-        const k=i+offs[a];if(solid[k]||distance[k]>=0)continue;
-        if(a>=4&&(solid[i+(a<6?1:-1)]||solid[i+(a%2?-W:W)]))continue;
-        distance[k]=distance[i]+1;queue[last++]=k;
+    visited=0;
+    for(let y=100;y<135;y++)for(let x=180;x<W;x++){
+      const i=y*W+x;
+      if(!solid[i]){queue[visited++]=i;distance[i]=0;dx[i]=1}
+    }
+    if(tray){
+      const cx=Math.floor(tray.x/step),cy=Math.floor(tray.y/step);
+      for(let y=Math.max(0,cy-6);y<=Math.min(H-1,cy+6);y++){
+        for(let x=Math.max(0,cx-6);x<=Math.min(W-1,cx+6);x++){
+          const i=y*W+x,u=tray.x-x*step-3,v=tray.y-y*step-3;
+          if(solid[i]||distance[i]>=0||u*u+v*v>36*36)continue;
+          queue[visited++]=i;distance[i]=0;
+          const d=Math.sqrt(u*u+v*v)||1;
+          dx[i]=u/d;dy[i]=v/d;
+        }
       }
     }
-    for(let j=0;j<last;j++){
-      const i=queue[j];
-      if(!distance[i]){dx[i]=1;continue}
-      let fx=0,fy=0,total=0;
+    // Both trays seed the same breadth-first search. All nearer neighbors
+    // have already been processed when a cell's current is calculated.
+    for(let j=0;j<visited;j++){
+      const i=queue[j],col=i%W,d=distance[i];
+      let fx=0,fy=0;
       for(let a=0;a<8;a++){
-        const k=i+offs[a];
-        if(distance[k]!==distance[i]-1)continue;
-        const x=k%W-i%W,y=(k/W|0)-(i/W|0);
+        const k=i+offs[a],x=sx[a],y=sy[a];
+        if(col+x<0||col+x>=W||k<0||k>=N||solid[k])continue;
         if(a>=4&&(solid[i+x]||solid[i+W*y]))continue;
-        const h=a>=4?.69:1;fx+=h*(x+dx[k]*1.4);fy+=h*(y+dy[k]*1.4);total+=h;
+        if(distance[k]<0){distance[k]=d+1;queue[visited++]=k}
+        else if(distance[k]===d-1){
+          const h=a>=4?.69:1;fx+=h*(x+dx[k]*1.4);fy+=h*(y+dy[k]*1.4);
+        }
       }
-      if(total){const length=Math.hypot(fx,fy)||1;dx[i]=fx/length;dy[i]=fy/length}
+      if(d){const length=Math.sqrt(fx*fx+fy*fy)||1;dx[i]=fx/length;dy[i]=fy/length}
     }
   }
   // Each particle enters a fixed-size neighborhood list. No per-tick objects.
   function rebuild(){
-    head.fill(-1);
+    for(let j=0;j<occupied;j++)head[used[j]]=-1;
+    occupied=0;
     for(let i=0;i<n;i++){
-      const b=bucket(X[i],Y[i]);next[i]=head[b];head[b]=i;
+      const b=bucket(X[i],Y[i]);
+      if(head[b]===-1)used[occupied++]=b;
+      next[i]=head[b];head[b]=i;
     }
   }
   function near(x,y,r=24){
@@ -65,26 +89,50 @@ function mineWater(solid, onSplash) {
     const k=key(x,y);
     return {count,u:vx/(count||1),v:vy/(count||1),dx:dx[k],dy:dy[k],distance:distance[k]};
   }
+  // Share a fixed particle budget across the whole mine. At capacity sample
+  // a rotating group, favoring still water in pockets with no drain.
+  function slot(){
+    if(n<max)return n++;
+    let best=0,lowest=Infinity;
+    for(let j=0;j<19;j++){
+      const i=cursor;
+      cursor=(cursor+1)%max;
+      const cost=U[i]*U[i]+V[i]*V[i]+(distance[key(X[i],Y[i])]>=0?1200:0);
+      if(cost<lowest){best=i;lowest=cost}
+    }
+    return best;
+  }
   function fillPocket(left,top,right,bottom){
     for(let j=0, y=top;y<bottom;j++,y+=5.82){
-      for(let x=left+(j%2)*3.34;x<right&&n<max;x+=6.7){
+      for(let x=left+(j%2)*3.34;x<right;x+=6.7){
         if(solid[key(x,y)])continue;
-        X[n]=x;Y[n]=y;U[n]=V[n]=0;n++;
+        const i=slot();
+        X[i]=x;Y[i]=y;U[i]=V[i]=0;
       }
     }
     rebuild();
   }
   function simulate(dt,gate){
-    t+=dt;feed+=gate*dt*264;
-    drained*=Math.exp(-3.9*dt);
+    time+=dt;
+    // Gradually thin a very long falling stream before reaching capacity.
+    feed+=gate*dt*Math.min(264,105+(max-n)*.08);
+    const fade=Math.exp(-3.9*dt);
+    drained*=fade;portableFlow*=fade;
     while(feed>=1){
       feed--;
       const x=220+(((phase++ * .61803398875)%1)-.5)*Math.max(10,60*gate);
-      if(n>=max)continue;
       const k=key(x,281);
       if(solid[k])continue;
-      X[n]=x;Y[n]=280+Math.random()*2;
-      U[n]=20*(Math.random()-.5);V[n]=100+gate*96;n++;
+      // Stop compressing a flooded inlet until the player digs a way out.
+      let count=0;
+      const b=bucket(x,285);
+      for(let row=b-cols;row<=b+cols;row+=cols)for(let u=row-1;u<=row+1;u++){
+        for(let i=head[u];i>=0;i=next[i])count++;
+      }
+      if(count>=28)continue;
+      const i=slot();
+      X[i]=x;Y[i]=280+Math.random()*2;
+      U[i]=20*(Math.random()-.5);V[i]=100+gate*96;
     }
     for(let i=0;i<n;i++){
       const x=oldX[i]=X[i],y=oldY[i]=Y[i],k=key(x,y);
@@ -111,8 +159,10 @@ function mineWater(solid, onSplash) {
     }
     for(let i=n-1;i>=0;i--){
       let x=X[i],y=Y[i],ox=oldX[i],oy=oldY[i];
-      if(atExit(x,y)||(lift&&x>979&&y>694)||y<269||y>830||x<12||x>1390){
-        if(atExit(x,y))drained=Math.min(1,drained+.085);
+      const upper=atExit(x,y),lower=atTray(x,y);
+      if(upper||lower||y<269||y>H*step-10||x<12||x>W*step-12){
+        if(upper)drained=Math.min(1,drained+.085);
+        else if(lower)portableFlow=Math.min(1,portableFlow+.085);
         n--;X[i]=X[n];Y[i]=Y[n];U[i]=U[n];V[i]=V[n];continue
       }
       let vx=.86*(x-ox)/dt+U[i]*.14,vy=.86*(y-oy)/dt+V[i]*.14;
@@ -121,7 +171,11 @@ function mineWater(solid, onSplash) {
         vx*=-.09;x=ox;
       }
       if(solid[key(x,y)]){
-        if(vy>192&&i%3===0)onSplash(x,oy,vx,vy);
+        // Coalesce nearby impacts, especially along the floor of a full pool.
+        if(vy>192&&i%3===0){
+          const zone=(x/80|0)+(oy/80|0)*18;
+          if(time>splashAt[zone]){splashAt[zone]=time+.095;onSplash(x,oy,vx,vy)}
+        }
         const dir=dx[k]||Math.sign(vx)|| (i%2?1:-1);
         if(vy>0)vx+=Math.min(110,vy*.45)*dir;
         vy*=-.035;y=oy;
@@ -131,26 +185,33 @@ function mineWater(solid, onSplash) {
     }
     rebuild();
   }
-  // Splat a smooth density field. Its gradient picks out the bright surface.
-  const bw=480,bh=280,field=new Float32Array(bw*bh);
+  // Splat only the view plus a few rows for the bright surface gradient.
+  // Anchor the texture to world pixels so it doesn't shimmer when panning.
+  const bw=480,bh=288,field=new Float32Array(bw*bh);
   const film=document.createElement('canvas');film.width=bw;film.height=bh;
   const fg=film.getContext('2d'),pix=fg.createImageData(bw,bh),p=pix.data;
-  function draw(g){
+  function draw(g,cameraY=0){
     if(!n)return;
+    const origin=Math.floor(cameraY/3)-4;
     field.fill(0);p.fill(0);
-    let left=480,right=0,top=280,bottom=0;
+    let left=bw,right=0,top=bh,bottom=0;
     for(let i=0;i<n;i++){
-      const x=X[i]/3,y=Y[i]/3,m=x|0,v=y|0;
+      const y=Y[i]/3-origin;
+      if(y<1||y>=bh-1)continue;
+      const x=X[i]/3,m=x|0,v=y|0;
       if(m<left)left=m;if(m>right)right=m;if(v<top)top=v;if(v>bottom)bottom=v;
-      for(let r=v-2;r<=v+3;r++){
+      for(let r=Math.max(0,v-2);r<=Math.min(bh-1,v+3);r++){
         const yy=1-(r-y)*(r-y)*.116;
         for(let c=m-2;c<=m+3;c++){
           const w=yy-(c-x)*(c-x)*.116;
-          if(w>0)field[r*bw+c]+=w*w;
+          if(w>0&&c>=0&&c<bw)field[r*bw+c]+=w*w;
         }
       }
     }
-    for(let r=top-3;r<=bottom+3;r++)for(let c=left-3;c<=right+3;c++){
+    if(top>bottom)return;
+    top=Math.max(1,top-3);bottom=Math.min(bh-2,bottom+3);
+    left=Math.max(0,left-3);right=Math.min(bw-1,right+3);
+    for(let r=top;r<=bottom;r++)for(let c=left;c<=right;c++){
       const i=r*bw+c,q=field[i];if(q<.14)continue;
       const j=i*4,edge=field[i+bw]-field[i-bw],spark=edge>.9&&q<1.34;
       let d=Math.min(1,q*.48);const a=Math.max(0,edge*.38);
@@ -159,9 +220,10 @@ function mineWater(solid, onSplash) {
       p[j+2]=spark?250:207-41*d+22*a;
       p[j+3]=Math.min(245,(q-.10)*1470);
     }
-    fg.putImageData(pix,0,0);g.drawImage(film,0,0,1440,840);
+    fg.putImageData(pix,0,0);g.drawImage(film,0,origin*3,1440,bh*3);
     g.save();g.lineCap='round';
     for(let i=0;i<n;i+=3){
+      if(Y[i]<cameraY-25||Y[i]>cameraY+865)continue;
       const x=X[i],y=Y[i],vx=U[i],vy=V[i],s=Math.abs(vx)+Math.abs(vy);
       if(s<46&&i%12)continue;
       if(vy>200&&i%5===0){
@@ -175,13 +237,21 @@ function mineWater(solid, onSplash) {
     }
     g.restore();
   }
-  function snapshot(){return {n,phase,feed,drained,x:X.slice(0,n),y:Y.slice(0,n),u:U.slice(0,n),v:V.slice(0,n)}}
-  function restore(s,raise=0){
-    lift=raise;
-    n=phase=feed=drained=0;
-    if(s){n=s.n;phase=s.phase;feed=s.feed;drained=s.drained;X.set(s.x);Y.set(s.y);U.set(s.u);V.set(s.v)}
+  function snapshot(){
+    return {n,phase,feed,drained,portableFlow,cursor,x:X.slice(0,n),y:Y.slice(0,n),u:U.slice(0,n),v:V.slice(0,n)};
+  }
+  function restore(s){
+    n=phase=feed=drained=portableFlow=cursor=time=0;
+    splashAt.fill(0);
+    if(s){
+      n=s.n;phase=s.phase;feed=s.feed;drained=s.drained;
+      portableFlow=s.portableFlow||0;cursor=s.cursor||0;
+      X.set(s.x);Y.set(s.y);U.set(s.u);V.set(s.v);
+    }
     rebuild();reroute();
   }
   head.fill(-1);
-  return {simulate,fillPocket,reroute,near,draw,snapshot,restore,get size(){return n},get flow(){return drained},get linked(){return distance[key(220,288)]>=0}};
+  return {simulate,fillPocket,reroute,near,setSluice,draw,snapshot,restore,
+    get size(){return n},get flow(){return drained},get portableFlow(){return portableFlow},
+    get linked(){return distance[key(220,288)]>=0}};
 }

@@ -1,4 +1,4 @@
-// Sluice v29.1.0 – a hillside you can cut into a gold wash.
+// Sluice v29.1.1 – a hillside you can cut into a gold wash.
 'use strict';
 const $ = id => document.getElementById(id);
 const canvas=$('game'), ctx=canvas.getContext('2d',{alpha:false});
@@ -6,30 +6,17 @@ const panel=$('panel'), audio=makeSluiceAudio();
 const W=1440, H=840, TAU=Math.PI*2, STEP=1/100;
 const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
 const {sin,cos,atan2,hypot,random}=Math;
-const keyAt=(x,y)=>(x/6|0)+(y/6|0)*240;
 const pan=x=>(x-720)/720;
-const maps=[
-  {name:'First Light',goal:6,tip:'Follow three seams down to the sluice.',
-    veins:[[464,399,.25],[679,492,.41],[884,605,.45]],walls:[]},
-  {name:'Split Rock',goal:8,tip:'Cut above the black rock or take the low road.',
-    veins:[[437,418,.45],[653,342,-.16],[621,637,.26],[881,553,.58]],
-    walls:[[[505,475],[562,427],[683,413],[763,463],[731,521],[664,558],[552,544]]]},
-  {name:'The Undertow',goal:10,tip:'Break into the flooded cavern from below.',
-    veins:[[377,465,.94],[511,618,.14],[687,488,-.49],[879,400,.13],[913,554,.9]],
-    walls:[[[436,270],[535,261],[606,339],[577,471],[532,518],[470,473],[442,388]],
-        [[671,605],[730,555],[803,547],[849,650],[819,716],[712,740],[650,708]]]},
-  {name:'High Water',goal:9,tip:'Ease the gate or dive for gold that gets away.',
-    veins:[[440,409,.35],[606,511,.45],[775,564,-.22],[930,460,-.18]],
-    walls:[[[506,270],[647,258],[789,325],[759,425],[661,451],[601,419],[564,345]]]}
-];
-const solid=new Uint8Array(240*140), hard=new Uint8Array(solid.length);
-const water=mineWater(solid,(x,y,u,v)=>spray(x,y,2,'spray',u*.4,-v*.27));
-const storeKey='sluice.pass2.best';
-let best=maps.map(()=>0);
-try{const saved=JSON.parse(localStorage.getItem(storeKey));best=best.map((_,i)=>clamp(+saved?.[i]||0,0,maps[i].veins.length*3))}catch{}
-let lift=0,pressure=0,level=0, rig, ore, score, log, undoStack, route, effects, mode, gate, pulse, time=0;
-let lastStamp,rerouting,rockSound,shake,blocked,toastTime,muted=false,ready=false;
-let pointer=null,keys=new Set(),keyTrip=false,pointed=false;
+
+const water=mineWater(solid,(x,y,u,v)=>{
+  if(y>=cameraY&&y<cameraY+H)spray(x,y,2,'spray',u*.4,-v*.27);
+});
+const SAVE='sluice.continuous.v1';
+let cameraY=0,deepest=340,rig,ore,log,awake,score,total,tray,upgrades,scooping;
+let pulse=0,trayPulse=0,mode=0,gate=0,undoStack=[],route=[],effects=[],time=0;
+let lastStamp,rerouting,rockSound=0,shake=0,blocked=0,toastTime=0,muted=false,ready=false;
+let pointer=null,pointerY=0,pointerX=0,keys=new Set(),keyTrip=false,pointed=false;
+let failedSave=false,savedTime=0,receipt=null;
 const ridge=new Image(),slate=new Image();
 ridge.src='../assets/sluice/ridge.png';
 slate.src='../assets/sluice/slate.png';
@@ -38,7 +25,7 @@ function surface(){
   const c=document.createElement('canvas'); c.width=W;c.height=H;
   return c.getContext('2d');
 }
-const land=surface(), rims=surface(), cave=surface(), outcrops=surface();
+const land=surface();
 function seeded(n){
   let s=n|0;
   return ()=>((s=(Math.imul(1664525,s)+1013904223)>>>0)/4294967296);
@@ -80,20 +67,6 @@ function makeLand(){
     line(g,x,y,x+5+rnd()*15,y-rnd()*3,['#be702c8a','#e8a24670','#76412cbf','#281b1bbb'][i%4],1+rnd()*5);
   }
   g.restore();
-  if(level){
-    g.fillStyle=level===3?fade(g,0,420,'#0a3f6aa3','#0e667a76','#09616f4f','#1e454b38'):
-                level===1?fade(g,0,390,'#9b294865','#ff701247','#ab473725','#21142935'):
-                           fade(g,0,500,'#0a1131dd','#142950b2','#21244880','#19264753');
-    g.fillRect(0,0,W,H);
-    if(level===2){
-      for(let i=0;i<102;i++)disc(g,rnd()*W,rnd()*90,rnd()*1.3,'#faefd5a6');
-      glow(g,451,111,70,'#f7eac158');disc(g,451,111,28,'#fff2cb');
-      for(const [x,y] of [[671,179],[810,177],[961,164],[1018,158]]){
-        glow(g,x,y,28,'#ff950989');
-        for(let i=-1;i<2;i++){g.fillStyle='#ffbf46';g.fillRect(x+6*i-2,y-4,4,8)}
-      }
-    }
-  }
   // Ragged granite bank around the lake.
   const bank=[[0,271],[98,267],[166,280],[286,280],[310,260],[350,256],[370,235],[399,234],[419,208],[441,194],[433,145]];
   polygon(g,[[0,166],...bank,[430,170]],'#342937');
@@ -123,82 +96,7 @@ function makeLand(){
     line(g,x-2,134,x-2,202,'#ffca79',1.5);
     disc(g,x,145,1.7,'#301d20');
   }
-  hard.fill(0);
-  const a=outcrops;a.clearRect(0,0,W,H);
-  for(const p of maps[level].walls){
-    const path=new Path2D();for(const [x,y] of p)path.lineTo(x,y);path.closePath();
-    for(let j=0;j<140;j++)for(let i=0;i<240;i++)if(a.isPointInPath(path,6*i+3,6*j+3))hard[j*240+i]=1;
-    a.save();a.lineJoin='round';
-    polygon(a,p,'#0d121e','#201819',13);
-    polygon(a,p,null,'#a1a9b7',3);
-    const cx=p.reduce((s,v)=>s+v[0],0)/p.length,cy=p.reduce((s,v)=>s+v[1],0)/p.length;
-    let core=p.map(([x,y])=>[x+(cx-x)*(.16+rnd()*.27),y+(cy-y)*(.13+rnd()*.29)]);
-    for(let i=0;i<p.length;i++){
-      const j=(i+1)%p.length;
-      polygon(a,[p[i],p[j],core[j],core[i]],['#556077','#293447','#131927','#0f1320','#222f42'][i%5],'#090d17',1.5);
-      polygon(a,[core[i],core[j],[cx+10,cy+7]],['#141c2b','#1f2637','#0e1323'][i%3]);
-    }
-    a.clip(path);
-    for(let i=0;i<190;i++){
-      let x=cx+rnd()*310-155,y=cy+rnd()*260-130,d=rnd()**2*33;
-      line(a,x,y,x+d,y-d*.42,i%2?'#bedafa24':'#10142871',.5+rnd()*3);
-    }
-    a.restore();
-  }
-}
-// A cut is a circle in the same coordinate system as the mask. Separate
-// rim and interior layers keep the borders continuous when routes overlap.
-function carve(x,y,r,record=true){
-  let cut=false;
-  for(let j=Math.max(45,(y-r)/6|0);j<=Math.min(134,(y+r)/6|0);j++){
-    const dy=j*6+3-y,rr=r*r-dy*dy;if(rr<0)continue;
-    const dx=Math.sqrt(rr);
-    for(let i=Math.max(4,Math.ceil((x-dx-3)/6));i<=Math.min(234,(x+dx-3)/6|0);i++){
-      const k=j*240+i;
-      if(solid[k]&&!hard[k]){solid[k]=0;cut=true}
-    }
-  }
-  if(!cut)return false;
-  if(record)log.push([x,y,r]);
-  const rnd=seeded(10243*x+473*y),shape=[];
-  for(let i=0;i<19;i++){
-    const a=i*TAU/19,h=(r+6+rnd()*6);
-    shape.push([x+cos(a)*h,y+sin(a)*h]);
-  }
-  polygon(rims,shape,'#53352a','#291e20',4);
-  for(let i=0;i<shape.length;i++){
-    const [xx,yy]=shape[i],[X,Y]=shape[(i+1)%shape.length];
-    const v=yy>y?'#b56b34':'#845139';
-    line(rims,xx,yy,X,Y,v,1+rnd()*3);
-    line(rims,xx,yy,xx+(x-xx)*.25,yy+(y-yy)*.25,'#352121',1+rnd()*3);
-    disc(rims,xx+rnd()*6,yy+rnd()*6,rnd()*2.5,v);
-  }
-  disc(cave,x,y,r+1,'#10141d');
-  for(let i=0;i<16;i++){
-    const a=rnd()*TAU,xx=x+cos(a)*r,yy=y+sin(a)*r;
-    line(cave,xx-2,yy+1,xx+3,yy-1,i%2?'#292129':'#39282a',rnd()*3+1);
-  }
-  return true;
-}
-function restoreMine(saved){
-  solid.fill(1);
-  for(const c of [rims,cave]){
-    c.clearRect(0,0,W,H);c.save();c.beginPath();c.rect(0,269,W,571);c.clip();
-  }
-  for(let y=275;y<=325;y+=10)carve(220,y,43,false);
-  for(let x=220;x<=330;x+=10)carve(x,323+(x-220)*.155,45,false);
-  for(let x=1020;x<=1110;x+=10)carve(x,687-lift+(x-1020)*.08,47,false);
-  for(let x=1150;x<1350;x+=25)carve(x,702-lift,97,false);
-  if(lift){
-    for(let x=1040;x<=1325;x+=19)carve(x,700+sin(x*.044)*6,91,false);
-  }
-  if(level===2){
-    for(const [x,y,r] of [[804,385,53],[843,374,77],[890,358,82],[945,361,69],[977,377,46]])carve(x,y,r,false);
-  }
-  for(const [x,y,r] of log)carve(x,y,r,false);
-  for(const c of [rims,cave])c.restore();
-  lastStamp=null;water.restore(saved,lift);rerouting=0;
-  if(!saved&&level===2)water.fillPocket(748,339,1028,462);
+  prepareReefs();
 }
 function vein(x,y,angle){
   for(const [i,u,v] of [[0,-25,7],[1,0,-10],[2,25,5]]){
@@ -209,28 +107,72 @@ function vein(x,y,angle){
 function cancelSteering(){
   keys.clear();keyTrip=false;pointer=null;
 }
-function startClaim(i){
-  level=i;lift=level===3?222:0;pressure=0;score=0;mode=gate=0;rockSound=shake=blocked=pulse=toastTime=0;
-  pointed=false;route=[];log=[];effects=[];undoStack=[];ore=[];
-  cancelSteering();$('toast').classList.remove('show');
+
+function capacity(){return [6,10,16,24][upgrades[2]]}
+function carried(){return ore.filter(q=>q.cargo).length}
+function reset(){
+  cancelSteering();flying=false;route=[];effects=[];undoStack=[];awake=[];log=[];ore=[];
+  pointed=false;tray=null;scooping=false;receipt=null;
   rig={x:330,y:340,angle:.4,speed:0,cut:0,jet:0,wet:false};
-  for(const p of maps[i].veins)vein(...p);
-  makeLand();restoreMine();
-  $('mapNo').textContent='Claim 0'+(i+1);
-  $('mapName').textContent=maps[i].name;
-  $('stars').innerHTML=ore.map(()=>'<i></i>').join('');
-  updateUI();
+  cameraY=score=total=mode=gate=anchor=here=0;deepest=340;
+  upgrades=[0,0,0];track=[{x:330,y:340,parent:0}];reindex();
+  for(const p of seams)vein(...p);
+  rebuildGround();updateUI();
+}
+function snapshot(){
+  return {rig:{...rig},length:log.length,ore:ore.map(q=>({...q})),score,total,gate,mode,deepest,
+    cameraY,awake:awake.slice(),tray:tray&&{...tray},scooping,upgrades:upgrades.slice(),
+    here,anchor,trackLength:track.length,water:water.snapshot()};
+}
+function restore(s){
+  cancelSteering();flying=false;route=[];effects=[];receipt=null;pulse=trayPulse=shake=blocked=0;
+  ({rig,ore,score,total,gate,mode,deepest,cameraY,awake,tray,scooping,upgrades,here,anchor}=s);
+  log.length=s.length;track.length=s.trackLength;reindex();rebuildGround(s.water);updateUI();
+}
+function saveMine(){
+  if(!ready)return;
+  try{
+    const snap=snapshot();
+    for(const k of ['x','y','u','v'])snap.water[k]=Array.from(snap.water[k],v=>Math.round(v*100)/100);
+    localStorage.setItem(SAVE,JSON.stringify({...snap,log,track,muted}));
+    failedSave=false;savedTime=time;
+  }catch{
+    if(!failedSave)toast('Saving unavailable in this browser');
+    failedSave=true;savedTime=time;
+  }
+}
+function openMine(){
+  makeLand();
+  let s;
+  try{s=JSON.parse(localStorage.getItem(SAVE))}catch{}
+  if(s&&s.track?.length&&s.ore?.length===seams.length*3){
+    try{
+      track=s.track;log=s.log;restore(s);
+      if(s.muted)mute();
+      pointed=true;toast('Back at '+depthAt(rig.y)+' m');return;
+    }catch(e){console.warn('Could not read mine',e)}
+  }
+  reset();
 }
 function checkpoint(){
-  undoStack.push({rig:{...rig},length:log.length,ore:ore.map(q=>({...q})),score,gate,mode,pressure,water:water.snapshot()});
-  if(undoStack.length>25)undoStack.shift();
+  undoStack.push(snapshot());
+  if(undoStack.length>18)undoStack.shift();
   $('undo').disabled=false;
 }
 function undo(){
   const s=undoStack.pop();if(!s)return;
-  cancelSteering();route=[];log.length=s.length;rig=s.rig;ore=s.ore;gate=s.gate;mode=s.mode;score=s.score;pressure=s.pressure;
-  effects=[];shake=pulse=blocked=0;restoreMine(s.water);
-  audio.event('reset');updateUI();toast('Cut undone');
+  restore(s);audio.event('reset');toast('Undone');saveMine();
+}
+function setTray(){
+  stopWinch();
+  checkpoint();const lift=tray&&hypot(tray.x-rig.x,tray.y-rig.y)<64;
+  tray=lift?null:{x:rig.x,y:rig.y,gold:0};
+  water.setSluice(tray);audio.event('gate',pan(rig.x));spray(rig.x,rig.y,15,'spark');
+  toast(lift?'Tray packed':'Tray set • Wash gold into it');updateUI();
+}
+function scoop(){
+  scooping=!scooping;audio.event('click');updateUI();
+  toast(scooping?'Scoop on • Drive through the gold':'Scoop off • Leave gold for the water');
 }
 function toggleGate(v=1){
   mode=mode===v?0:v;
@@ -251,10 +193,17 @@ function steer(dt){
   let u=held('ArrowRight','KeyD')-held('ArrowLeft','KeyA'),v=held('ArrowDown','KeyS')-held('ArrowUp','KeyW');
   const manual=!!(u||v);
   if(manual){
-    if(!keyTrip){checkpoint();keyTrip=true;route=[];pointer=null}
+    if(!keyTrip){stopWinch();checkpoint();keyTrip=true;route=[];pointer=null}
   }else{
     keyTrip=false;
-    while(route.length&&hypot(route[0].x-rig.x,route[0].y-rig.y)<3)route.shift();
+    while(route.length&&hypot(route[0].x-rig.x,route[0].y-rig.y)<3){
+      if(flying)here=route[0].node;
+      route.shift();
+    }
+    if(!route.length&&flying){
+      here=destination;flying=false;rig.speed=0;audio.event('gate',pan(rig.x));
+      if(here===0)toast('Surface bay • Winch back with H');
+    }
     if(route.length){u=route[0].x-rig.x;v=route[0].y-rig.y}
   }
   const d=hypot(u,v);
@@ -265,15 +214,18 @@ function steer(dt){
   const a=atan2(v,u);
   rig.angle+=atan2(sin(a-rig.angle),cos(a-rig.angle))*.33;
   const digging=solid[keyAt(rig.x+u*47,rig.y+v*47)];
-  const speed=digging?181:325;
+  const speed=flying?915:digging?176+upgrades[0]*53:334+upgrades[1]*103;
   const step=Math.min(manual?Infinity:d,speed*dt);
-  let x=clamp(rig.x+step*u,65,lift&&rig.y>=632?1374:1058),y=clamp(rig.y+step*v,310,754);
-  if(lift&&x>1058&&y<632)y=632;
+  let x=clamp(rig.x+step*u,65,1374),y=clamp(rig.y+step*v,310,DEPTH-68);
+  if(!flying&&x>1058&&y<859){
+    if(rig.y>=859)y=859;
+    else x=1058;
+  }
   function againstWall(x,y){
     for(let i=0;i<16;i++)if(hard[keyAt(x+cos(i*TAU/16)*37,y+sin(i*TAU/16)*37)])return true;
     return false;
   }
-  if(againstWall(x,y)){
+  if(!flying&&againstWall(x,y)){
     if(blocked<=0){
       audio.event('empty',pan(x));toast('Solid granite. Cut around the black rock.');
       spray(x+u*34,y+v*34,11,'spark');shake=2.2;
@@ -287,9 +239,11 @@ function steer(dt){
   rig.speed=hypot(x-rig.x,y-rig.y)/dt;
   rig.x=x;rig.y=y;
   rig.jet=clamp(.14+(1-v)*.31+(v<-.3?.32:0),0,1);
+  if(flying){rig.jet=1;return}
+  recordStep();deepest=Math.max(deepest,y);
   if(lastStamp&&hypot(x-lastStamp.x,y-lastStamp.y)<4)return;
   lastStamp={x,y};
-  if((!lift||x<1060)&&carve(x,y,43)){
+  if(carve(x,y,43)){
     rig.cut=.075;
     if(!rerouting)rerouting=.04;
     if(rockSound<=0){audio.event('rock',pan(x),.7);rockSound=.087+random()*.09}
@@ -297,65 +251,29 @@ function steer(dt){
     if(random()<.37)spray(x+u*41,y+v*41,2,'spark',-u*105,-v*75);
   }
 }
-function collect(q){
-  q.caught=true;score++;pulse=1;
-  const goal=maps[level].goal;
-  const win=score===goal||score===ore.length;
-  audio.event(win?'win':'gold',.62);
-  spray(q.x,q.y,win?54:15,'spark',0,win?-110:-60);
-  if(win){shake=2.3;$('toast').classList.remove('show')}
-  if(score>best[level]){
-    best[level]=score;
-    try{localStorage.setItem(storeKey,JSON.stringify(best))}catch{}
-  }
+
+function collect(q,field=false){
+  const drop=field?tray:q.cargo&&atBay()?{x:330,y:332}:{x:1200,y:673};
+  const recent=receipt&&time-receipt.at<1.55&&hypot(receipt.x-drop.x,receipt.y-drop.y)<80;
+  receipt={x:drop.x,y:drop.y,at:time,n:recent?receipt.n+1:1};
+  q.caught=true;q.cargo=false;score++;total++;
+  if(field&&tray){tray.gold++;trayPulse=1}else pulse=1;
+  audio.event('gold',pan(q.x));
+  spray(q.x,q.y,16,'spark',0,-84);
   updateUI();
-}
-// In High Water the tray can flood. A missed piece is still physical cargo
-// in the lower pool, recoverable by driving down and carrying it to the lip.
-function carried(){
-  return ore.filter(q=>q.cargo).length;
-}
-function rescue(q,dt){
-  q.spill+=dt;
-  let t=q.spill;
-  if(t<.46){
-    const f=t/.46;
-    q.x=1074+f*292;
-    q.y=q.startY+(556-q.startY)*f-59*sin(f*Math.PI);
-  }else if(t<.92){
-    const f=(t-.46)/.46;
-    q.x=1366+31*f;
-    q.y=556+154*f*f;
-  }else{
-    if(!q.splashed){
-      q.splashed=true;audio.event('splash',.83);spray(1382,701,18,'spray',-95,-82);
-    }
-    const f=Math.min(1,(t-.92)/1.16);
-    q.x=1397+(q.beach-1397)*(1-(1-f)**2);
-    q.y=710+42*Math.min(1,f*3)+sin(time*2+q.beach)*3;
-    if(hypot(q.x-rig.x,q.y-rig.y)<64){
-      q.cargo=true;q.spill=0;spray(q.x,q.y,14,'spark');audio.event('pickup',pan(q.x));
-    }
-  }
-  if(t<2.12)q.angle+=dt*10;
 }
 function moveGold(q,dt){
   if(q.caught)return;
   if(q.cargo){
-    if(hypot(rig.x-1054,rig.y-475)<67){
-      q.cargo=false;q.startY=rig.y;q.arrival=.001;q.slot=1101+ore.indexOf(q)%10*25;
+    if(atBay()||hypot(rig.x-1054,rig.y-693)<60){
+      q.x=rig.x;q.y=rig.y;collect(q);
     }
-    return;
-  }
-  if(q.spill){rescue(q,dt);return}
-  if(lift&&q.loose&&q.x>979&&q.y>694&&!q.arrival){
-    q.beach=clamp(q.x,1004,1360);q.spill=2.13;q.splashed=true;
     return;
   }
   if(q.arrival){
     q.arrival+=dt;
     const f=Math.min(1,q.arrival/.4);
-    q.x=1074+f*(q.slot-1074);q.y=q.startY+(746-lift+(q.slot-1080)*.13-q.startY)*f*f-26*sin(f*Math.PI);
+    q.x=1074+f*(q.slot-1074);q.y=q.startY+(746+(q.slot-1080)*.13-q.startY)*f*f-26*sin(f*Math.PI);
     q.angle+=dt*10;
     if(f===1)collect(q);
     return;
@@ -365,6 +283,13 @@ function moveGold(q,dt){
     q.loose=true;q.kick=.36;
     q.u=30+random()*36;q.v=-90;
     spray(q.x,q.y,11,'spark');audio.event('free',pan(q.x));shake=1.1;
+  }
+
+  if(tray&&hypot(q.x-tray.x,q.y-tray.y)<54&&(q.wet>0||water.portableFlow>.05||water.near(q.x,q.y,32).count)){
+    collect(q,true);return;
+  }
+  if(scooping&&!flying&&hypot(q.x-rig.x,q.y-rig.y)<65&&carried()<capacity()){
+    q.cargo=true;audio.event('pickup',pan(q.x));spray(q.x,q.y,8,'spark');updateUI();return;
   }
   // An extra pass with the nose of the drill can rescue a stranded piece.
   if((q.kick-=dt)<=0&&rig.speed>80){
@@ -404,13 +329,7 @@ function moveGold(q,dt){
     q.u*=flowing?.997:.93;
   }
   q.angle+=dt*q.u*.062;
-  if(q.x>=1074&&q.y>596-lift&&q.y<830-lift){
-    if(lift&&pressure>=.98){
-      q.startY=q.y;q.spill=.001;
-      q.beach=1046+26*ore.indexOf(q);
-      audio.event('empty',.8,.65);spray(q.x,q.y,8,'spray');
-      return;
-    }
+  if(q.x>=1074&&q.y>600&&q.y<810){
     q.arrival=.001;q.startY=q.y;
     const order=score+ore.filter(o=>o.arrival&&!o.caught).length-1;
     q.slot=1095+((order*3+1)%10)*25;
@@ -420,9 +339,9 @@ function separateGold(){
   // Discrete contacts keep a pile readable even when several pieces arrive
   // on the same simulation tick. Yield against walls instead of forcing a jam.
   for(let i=0;i<ore.length;i++){
-    const a=ore[i];if(!a.loose||a.arrival||a.cargo||a.spill)continue;
+    const a=ore[i];if(!a.loose||a.arrival||a.cargo)continue;
     for(let j=0;j<i;j++){
-      const b=ore[j];if(!b.loose||b.arrival||b.cargo||b.spill)continue;
+      const b=ore[j];if(!b.loose||b.arrival||b.cargo)continue;
       const dx=a.x-b.x,dy=a.y-b.y;
       const rr=(a.scale+b.scale)*10.8;
       if(dx*dx+dy*dy>rr*rr)continue;
@@ -441,18 +360,21 @@ function separateGold(){
 function simulate(dt){
   time+=dt;rockSound-=dt;blocked-=dt;shake*=.92;pulse=Math.max(0,pulse-dt*1.6);
   if(toastTime>0&&(toastTime-=dt)<=0)$('toast').classList.remove('show');
-  steer(dt);
+
+  if(pointer!==null&&(pointerY>H-37||pointerY<37)&&route.length<3){
+    addWaypoint({x:pointerX,y:cameraY+(pointerY<37?-40:H+40)},false);
+  }
+  steer(dt);followCamera(dt);wakeLakes();trayPulse=Math.max(0,trayPulse-dt*1.8);
   if(rerouting&&(rerouting-=dt)<=0){water.reroute();rerouting=0}
   gate+=clamp(mode-gate,-dt*2.1,dt*2.1);
-  if(gate||water.size)water.simulate(dt,gate);
-  if(lift)pressure=clamp(pressure+dt*(gate>.67?.405:-1.65),0,1);
-  const wet=(lift&&rig.x>990&&rig.y>692)||water.near(rig.x,rig.y,26).count>4;
+  if(gate||water.size||water.flow>.01||water.portableFlow>.01)water.simulate(dt,gate);
+  const wet=water.near(rig.x,rig.y,26).count>4;
   if(wet&&!rig.wet&&rig.speed>80){audio.event('splash',pan(rig.x));spray(rig.x,rig.y,12,'spray')}
   rig.wet=wet;
-  for(const q of ore)moveGold(q,dt);
+  for(const q of ore)if(q.loose||!solid[keyAt(q.x,q.y)])moveGold(q,dt);
   separateGold();
-  if(water.flow>.4&&random()<dt*45)spray(1085,736-lift,3,'spray',69,-96);
-  if(gate>.05&&random()<dt*46*gate)spray(233,359,4,'spray',75,-101);
+  if(cameraY<780&&water.flow>.4&&random()<dt*45)spray(1085,736,3,'spray',69,-96);
+  if(cameraY<370&&gate>.05&&random()<dt*46*gate)spray(233,359,4,'spray',75,-101);
   for(let i=effects.length-1;i>=0;i--){
     const p=effects[i];
     if((p.life-=dt)<0){effects[i]=effects[effects.length-1];effects.pop();continue}
@@ -549,19 +471,19 @@ function drawAir(g){
     line(g,x-7,y-f,x,y+1,'#43322fba',1.7);line(g,x,y+1,x+6,y-f,'#43322fba',1.7);
   }
   for(let i=0;i<65;i++){
-    const x=(i*389+time*(4+i%5))%W,y=214+i*97%610+sin(time*.6+i*67)*11;
+    const x=(i*389+time*(4+i%5))%W,y=Math.max(214,Math.floor(cameraY/840)*840)+i*97%820+sin(time*.6+i*67)*11;
     disc(g,x,y,.7+(i%3)*.49,'rgba(255,192,108,'+(.26+.22*sin(time*2+i))+')');
   }
 }
 function drawGuide(g){
   g.save();g.lineCap='round';g.lineJoin='round';
-  if(route.length){
+  if(route.length&&!flying){
     g.strokeStyle='#ffe2a7';g.lineWidth=2.6;g.setLineDash([5,11]);g.lineDashOffset=-time*25;
     g.beginPath();g.moveTo(rig.x,rig.y);for(const p of route)g.lineTo(p.x,p.y);g.stroke();
     const p=route[route.length-1];
     g.setLineDash([]);g.beginPath();g.arc(p.x,p.y,12+sin(time*6)*2,0,TAU);g.stroke();
     disc(g,p.x,p.y,3,'#fff1b4');
-  }else if(level===0&&!pointed&&!log.length){
+  }else if(!pointed&&!log.length){
     for(let i=0;i<3;i++){
       const x=392+i*13,y=366+i*5;
       g.globalAlpha=.55+.39*sin(time*4-i);
@@ -571,58 +493,37 @@ function drawGuide(g){
   }
   g.restore();
 }
-function drawPool(g){
-  const t=time;
-  const pts=[];
-  for(let x=952;x<=1412;x+=5)pts.push([x,694+sin(x*.05+t*2)*2+sin(x*.13-t*4)]);
-  pts.push([1401,751],[1377,777],[1316,789],[1050,789],[999,775],[971,749]);
-  g.save();
-  polygon(g,pts,fade(g,690,794,'#49d6d2','#0d8fa2','#0e526c','#0c344f'));
-  g.clip();
-  for(let i=0;i<143;i++){
-    const x=1428-((t*(14+i%41)+i*169)%510),y=697+Math.pow(i*53%143/143,2)*85;
-    line(g,x,y,x-9-i%21,y+sin(t*2+i),i%4?'#b0f9ea3c':'#00547074',1.4);
-  }
-  g.restore();
-  for(let i=0;i<pts.length-6;i++)line(g,...pts[i],...pts[i+1],'#b4fff7',2.3);
-  if(water.flow>.1){
-    const shine=water.flow;
-    g.save();g.globalAlpha=shine;
-    polygon(g,[[1364,613],[1388,614],[1399,694],[1374,700]],fade(g,618,698,'#0f627c','#159db9','#6becfa'));
-    for(let i=0;i<30;i++){
-      const y=(t*410+i*39)%86+613, x=1365+(y-613)*.15+i%21;
-      line(g,x,y,x+1,y+10,i%3?'#4ddaec':'#defff5',1.9);
-      const v=sin(i*81+t*7);
-      disc(g,1380+sin(i*3.72+t)*32,694-v*10,1.2+i%3,'#c9f8f9');
-    }
-    g.restore();
-  }
-  if(score===ore.length)return;
-  const red=pressure>=.98,hot=pressure>.45;
-  const tone=red?'#ff7350':hot?'#ffc661':'#82e2d8';
-  const title=red?'OVERFLOW':hot?'EASE THE GATE':'TRAY PRESSURE';
-  g.save();g.translate(1234,305);
-  g.fillStyle='#0b151cec';g.fillRect(-116,-18,232,57);
-  line(g,-115,-18,115,-18,tone,3);
-  g.font='700 19px Commit, monospace';g.fillStyle=tone;g.textAlign='center';
-  g.fillText(title,0,7);
-  for(let i=0;i<20;i++){
-    g.fillStyle=i<pressure*20?tone:'#36404a';
-    g.fillRect(-99+i*10,18,8,9);
-  }
-  g.restore();
-}
 function draw(){
   const g=ctx;
   g.save();g.scale(canvas.width/W,canvas.height/H);
   if(shake>.1&&!reduceMotion)g.translate((random()-.5)*shake,(random()-.5)*shake);
-  g.drawImage(land.canvas,0,0);g.drawImage(rims.canvas,0,0);g.drawImage(cave.canvas,0,0);
-  g.drawImage(outcrops.canvas,0,0);
-  drawAir(g);drawLake(g);
-  if(water.size)water.draw(g);
-  if(lift)drawPool(g);
-  g.save();g.translate(0,-lift);
-  drawCatcher(g,1080,738,time,score,pulse,water.flow);
+
+  g.translate(0,-Math.round(cameraY));
+  drawTerrain(g);
+  drawAir(g);if(cameraY<280)drawLake(g);
+  // Survey markings stay attached to the rock as the rig descends.
+  g.save();g.font='700 15px Commit,monospace';g.textAlign='left';
+  for(let y=340;y<DEPTH;y+=50){
+    if(y<cameraY-10||y>cameraY+H+10)continue;
+    const mark=(y-340)%250===0;
+    line(g,0,y,mark?18:8,y,mark?'#f5d59dc4':'#e7d6b775',mark?2:1.2);
+    if(mark){g.fillStyle='#ffe3abca';g.fillText(depthAt(y)+'m',23,y+5)}
+  }
+  g.restore();
+  if(water.size)water.draw(g,Math.round(cameraY));
+  if(tray&&Math.abs(tray.y-cameraY-H/2)<H/2+90){
+    if(hypot(tray.x-rig.x,tray.y-rig.y)>=70)drawFieldSluice(g,tray.x,tray.y,time,water.portableFlow,trayPulse,tray.gold);
+  }
+  if(cameraY<900){
+  if(cameraY>0){
+    line(g,1376,837,1376,861,'#1f1720',34);
+    line(g,1376,837,1376,861,'#a65721',25);
+    line(g,1370,837,1370,861,'#db873a',5);
+    line(g,1355,835,1398,835,'#2c1a16',14);
+    line(g,1357,834,1396,834,'#d98132',7);
+    line(g,1357,857,1396,857,'#612e1b',8);
+  }
+  drawCatcher(g,1080,738,time,Math.min(30,total),pulse,water.flow);
   if(water.flow>.04){
     g.save();g.globalAlpha=water.flow;
     const width=9+gate*12;
@@ -634,7 +535,7 @@ function draw(){
     }
     g.restore();
   }
-  g.restore();
+  }
   drawGuide(g);
   g.save();g.translate(rig.x,rig.y);g.rotate(rig.angle);
   const light=g.createLinearGradient(21,0,128,0);
@@ -642,85 +543,116 @@ function draw(){
   polygon(g,[[21,-5],[121,-36],[132,2],[121,32],[21,5]],light);
   glow(g,33,0,76,'#ffad4285');g.restore();
   drawRig(g,rig.x,rig.y,rig.angle,rig.jet,rig.cut>0,time,rig.speed,rig.wet);
-  for(let i=0;i<ore.length;i++)drawGold(g,ore[i],i);
-  if(lift&&carried()){
+  for(let i=0;i<ore.length;i++)if(ore[i].y>cameraY-45&&ore[i].y<cameraY+H+45)drawGold(g,ore[i],i);
+  if(carried()){
     const load=carried();
     const side=cos(rig.angle)<0?1:-1;
-    for(let i=0;i<load;i++){
+    for(let i=0;i<Math.min(load,12);i++){
       const x=rig.x+side*(19+(i%4)*5),y=rig.y-14-Math.floor(i/4)*6;
       disc(g,x,y,5,'#773508');disc(g,x,y-1,3.8,'#ffc52c');disc(g,x-1,y-2,1.8,'#fff6ad');
     }
-    const a=.5+.5*sin(time*5);
-    glow(g,1057,485,44,'rgba(255,191,54,'+(.32+.4*a)+')');
-    glint(g,1057,485,12+6*a);
   }
-  drawEffects(g);g.restore();
+  if(tray&&hypot(tray.x-rig.x,tray.y-rig.y)<70){
+    const f=1-clamp((hypot(tray.x-rig.x,tray.y-rig.y)-30)/40,0,1);
+    g.save();g.translate(tray.x,tray.y+f*21);g.scale(1-f*.2,1-f*.2);
+    drawFieldSluice(g,0,0,time,water.portableFlow,trayPulse,tray.gold);g.restore();
+  }
+  drawEffects(g);
+  if(receipt&&time-receipt.at<1.8){
+    const {x,y,n,at}=receipt,h=Math.max(y-61-(time-at)*18,cameraY+38);
+    g.save();g.globalAlpha=clamp((at+1.8-time)*2,0,1);
+    g.font='700 24px Commit,monospace';g.textAlign='center';g.lineJoin='round';
+    g.lineWidth=6;g.strokeStyle='#231917';g.fillStyle='#ffdf6a';
+    g.strokeText('+'+n+' gold',x,h);g.fillText('+'+n+' gold',x,h);
+    g.restore();
+  }
+  g.restore();
+}
+function label(id,s){
+  if($(id).textContent!==String(s))$(id).textContent=s;
 }
 function updateUI(){
-  const goal=maps[level].goal, won=score>=goal, full=score===ore.length;
-  $('scorelabel').textContent=won?'Gold caught':'Gold target';
-  $('score').textContent=score;$('quota').textContent='/ '+(won?ore.length:goal);
-  for(const [i,el] of [...$('stars').children].entries())el.className=(i<score?'on ':'')+(i>=goal?'extra':'');
-  $('next').hidden=!won;
-  if(won){
-    $('victory').textContent=full?'Clean sweep!':'Target reached';
-    $('bonus').textContent=full?'Every nugget caught':(ore.length-score)+' left in the mine';
-    $('advance').textContent=level===maps.length-1?'Results →':level===2?'Bonus claim →':'Next claim →';
-  }
+  label('score',score);label('load',carried()+' / '+capacity());
   $('gate').classList.toggle('open',mode===1);
-  $('gateText').textContent=mode===1?'Close gate':mode?'Full flow':'Open gate';
-  $('mode').classList.toggle('active',mode===.2);
-  $('mode').setAttribute('aria-pressed',mode===.2);
-  $('undo').disabled=!undoStack.length;
-  updateHint();
+  label('gateText',mode===1?'Close gate':mode?'Full flow':'Open gate');
+  for(const [id,on] of [['mode',mode===.2],['scoop',scooping],['hold',scooping]]){
+    $(id).classList.toggle('active',on);$(id).setAttribute('aria-pressed',on);
+  }
+  $('tray').classList.toggle('active',!!tray);
+  $('undo').disabled=!undoStack.length;updateHint();
 }
 function updateHint(){
-  let text='Drag through the gold to the wooden sluice.';
-  const loose=ore.filter(q=>q.loose).length;
-  if(score===ore.length)text=lift?'All gold caught. Check your best scores.':'All gold caught. Try another claim.';
-  else if(lift&&carried())text='Carrying '+carried()+'. Fly back to the glowing tray.';
-  else if(lift&&ore.some(q=>q.spill))text='Dive into the pool and drive through the gold.';
-  else if(lift&&mode===1)text='Switch to Trickle before the tray floods!';
-  else if(lift&&mode===.2)text='Use a short burst of full flow to lift gold.';
-  else if(lift&&water.linked)text='Open the gate, then ease off to Trickle.';
-  else if(blocked>0)text='Steer around the black granite.';
-  else if(mode===.2)text='Watch the trickle. Switch to full flow to lift gold.';
-  else if(water.linked&&!mode)text=loose?'Open the gate to wash your gold.':'Cut through the gold to break it loose.';
-  else if(water.linked){
-    if(water.flow<.05&&gate>.1)text='Watch the wash. Dig under any stranded gold.';
-    else text=loose<ore.length?'Cut a second branch to reach buried gold.':'Nudge stranded gold with the nose of the drill.';
+  label('depth',depthAt(rig.y)+' m');
+  label('trayText',!tray?'Set tray':hypot(rig.x-tray.x,rig.y-tray.y)<64?'Pack tray':'Move tray');
+  label('homeText',flying?'Stop':atBay()&&anchor?'Return':'Winch');
+  $('home').classList.toggle('active',flying);
+  let text='Drag through gold to the shed, or dig deeper.';
+  if(flying)text=destination===0?'Winching up through your tunnels.':'Following your old route. Steer to stop.';
+  else if(blocked>0)text='Cut around the dark granite.';
+  else if(rig.y>=DEPTH-73)text='Bedrock. Explore sideways or winch home.';
+  else if(carried()>=capacity())text='Hold full. Winch home to bank the gold.';
+  else if(carried())text='Winch home to bank your load, then return.';
+  else if(atBay()&&anchor)text='Visit the workshop or return to the dig.';
+  else if(scooping)text='Drive through gold to load your rig.';
+  else if(rig.y>870){
+    if(tray&&water.portableFlow>.1)text='Your tray is washing. Dig another branch.';
+    else if(tray&&!mode)text='Open the gate or tap an underground pool.';
+    else if(tray)text='Cut a downhill channel into the tray.';
+    else text='Set a tray below gold, or switch on Scoop.';
   }
-  else if(mode)text='Dig downhill to the wooden sluice on the right.';
-  else if(log.length)text='Connect your cut to the wooden sluice.';
-  else if(level!==0)text=maps[level].tip;
-  if($('hint').textContent!==text)$('hint').textContent=text;
+  else if(total&&water.linked&&!mode)text='Buy upgrades or keep digging below the shed.';
+  else if(water.linked&&!mode)text='Open the gate to wash your cut.';
+  else if(mode===.2)text='Try full flow to push the heavier gold.';
+  else if(water.linked)text='Keep digging. Hold the lower edge to descend.';
+  else if(mode)text='Guide water to the shed or set your own tray.';
+  else if(log.length)text='Steer with WASD or draw a route.';
+  label('hint',text);
 }
 function closePanel(){
   panel.close();canvas.focus({preventScroll:true});audio.setMuted(muted);lastFrame=performance.now();
 }
+const parts=[
+  ['Drill bit','Cut through rock faster.'],
+  ['Jet nozzles','Fly faster in open tunnels.'],
+  ['Cargo hold','Carry more gold on the rig.']
+];
+function price(i){return [4,10,18][upgrades[i]]}
 function menu(type){
-  cancelSteering();audio.setMuted(true);
+  cancelSteering();saveMine();audio.setMuted(true);
   let html='';
-  if(type==='claims'||type==='results'){
-    html='<small>Claims • Personal best</small><h1>'+(type==='results'?best.reduce((s,e)=>s+e,0)+' / '+maps.reduce((s,m)=>s+m.veins.length*3,0)+' gold caught':'Choose a claim')+'</h1>';
-    for(const [i,m] of maps.entries()){
-      html+='<button class="pick" data-map="'+i+'"><span>0'+(i+1)+' &nbsp; '+m.name+'<small>'+m.tip+'</small></span><span>'+best[i]+' / '+m.veins.length*3+'</span></button>';
+  if(type==='shop'){
+    html='<small>'+score+' gold available • '+total+' banked all time</small><h1>Workshop</h1>';
+    for(let i=0;i<parts.length;i++){
+      const cost=price(i);
+      html+='<button class="pick" data-part="'+i+'" '+(!cost||score<cost?'disabled':'')+'><span>'+parts[i][0]+' · '+upgrades[i]+'/3<small>'+parts[i][1]+'</small></span><span>'+(cost?cost+' gold':'Max')+'</span></button>';
     }
-    html+='<p>Choose a claim to start a fresh run.</p>';
+    html+='<p>Fit upgrades here at any depth.</p>';
+  }else if(type==='survey'){
+    html='<small>Mine survey • Deepest cut '+depthAt(deepest)+' m</small><h1>Your tunnels</h1><canvas id="survey" width="940" height="800" aria-label="Map of your mine"></canvas><p id="mapTip">You’re the red dot. Tap a tunnel to ride the winch.</p>';
   }else if(type==='help'){
-    html='<small>Field guide • v29.1.0</small><h1>Make the mine a sluice.</h1>'+
-      '<p><b>Cut a channel.</b> Drag a line through the gold, or click where you want to dig. Steer with the arrow keys or WASD. Black granite blocks the drill.</p>'+
-      '<p><b>Wash it out.</b> Reach the lit shed on the right. Use <span class="teal">Trickle</span> (T) to test the slope. Open the gate (Space) to carry loose gold onto the tray.</p>'+
-      '<p><b>Keep digging</b> while the water runs. Nudge stranded pieces with your drill. Undo a cut with Z or retry with R.</p>'+
-      (lift?'<p><b>High Water.</b> Ease off to Trickle when the gauge turns yellow. Dive to pick up lost gold and fly it back to the lit tray.</p>':'');
+    html='<small>Field guide • v29.1.1</small><h1>Follow the gold.</h1>'+
+      '<p><b>Dig.</b> Drag a route, tap a spot or use WASD or the arrows. Hold the screen edge to keep going up or down. Cut around dark granite.</p>'+
+      '<p><b>Wash.</b> Carve a slope to the lit shed or set a portable tray (F) below a seam. Open the gate (Space), test a trickle (T) or break into an underground pool. Water carries the gold to your tray.</p>'+
+      '<p><b>Haul.</b> Turn on Scoop (E) and drive through gold. Winch home (H) to bank it and press H again to return. Open the workshop (U) to spend it.</p>'+
+      '<p><b>Explore.</b> Click the depth to revisit a tunnel. Undo with Z. Progress saves here in this browser.</p>';
+  }else if(type==='reset'){
+    html='<small>Start over</small><h1>Erase this mine?</h1><p>Your tunnels, gold and upgrades will be lost. This cannot be undone.</p><button class="danger" id="erase">Erase my mine and start over</button>';
   }else{
-    html='<small>Claim 0'+(level+1)+' • Paused</small><h1>'+maps[level].name+'</h1><p><b>'+score+' gold caught</b> &nbsp; / &nbsp; '+maps[level].goal+' needed</p>';
+    html='<small>Paused • v29.1.1</small><h1>The Long Cut</h1><p><b>'+depthAt(deepest)+' m</b> deepest cut &nbsp; · &nbsp; <b>'+total+'</b> gold banked</p><p>'+(failedSave?'Local saving is unavailable here.':'Mine saved in this browser.')+'</p><button id="confirmReset" class="danger">Start over…</button>';
   }
-  html+='<button class="action" id="resume">Back to the mine</button>';
-  $('menuContent').innerHTML=html;
+  $('menuContent').innerHTML=html+'<button class="action" id="resume">Back to the mine</button>';
   $('resume').onclick=closePanel;
-  for(const b of panel.querySelectorAll('[data-map]'))b.onclick=()=>{closePanel();startClaim(+b.dataset.map)};
-  panel.showModal();
+  if($('confirmReset'))$('confirmReset').onclick=()=>menu('reset');
+  if($('erase'))$('erase').onclick=()=>{closePanel();reset();saveMine();audio.event('reset')};
+  for(const b of panel.querySelectorAll('[data-part]'))b.onclick=()=>{
+    const i=Number(b.dataset.part),cost=price(i);
+    if(cost&&score>=cost){
+      checkpoint();upgrades[i]++;score-=cost;updateUI();saveMine();closePanel();
+      audio.event('win');toast(parts[i][0]+' upgraded');
+    }
+  };
+  if(!panel.open)panel.showModal();
+  if(type==='survey')survey();
 }
 function mute(){
   muted=!muted;audio.setMuted(muted);
@@ -728,22 +660,17 @@ function mute(){
   $('mute').style.display=muted?'':'none';
   $('sound').setAttribute('aria-label',muted?'Enable sound':'Mute sound');
 }
-function retry(){startClaim(level);audio.event('reset')}
 function position(e){
   const rect=canvas.getBoundingClientRect();
-  return {x:(e.clientX-rect.left)*W/rect.width,y:(e.clientY-rect.top)*H/rect.height};
+  const x=(e.clientX-rect.left)*W/rect.width,y=(e.clientY-rect.top)*H/rect.height;
+  if(pointer===null||pointer===e.pointerId){pointerX=x;pointerY=y}
+  return {x,y:y+cameraY};
 }
 function addWaypoint(p,force){
-  let next=p.x>=1063&&p.y>=567-lift?{x:1058,y:693-lift}:{x:clamp(p.x,65,1058),y:clamp(p.y,310,754)};
-  if(lift){
-    const prev=route[route.length-1]||rig;
-    if(p.x>1058&&p.y>600){
-      if(prev.y<632)route.push({x:1046,y:664});
-      next={x:clamp(p.x,1059,1374),y:clamp(p.y,640,754)};
-    }else if(prev.x>1058&&next.y<632){
-      route.push({x:1046,y:655});
-    }
-  }
+  let next={x:clamp(p.x,65,1374),y:clamp(p.y,310,DEPTH-68)};
+  if(p.x>1058&&p.y<859)next={x:1058,y:p.y>557?693:next.y};
+  const prev=route[route.length-1]||rig;
+  if((next.x>1058&&prev.y<859)||(prev.x>1058&&next.y<859))route.push({x:1049,y:865});
   const last=route[route.length-1]||rig;
   if(force||hypot(next.x-last.x,next.y-last.y)>9)route.push(next);
 }
@@ -758,7 +685,7 @@ function controls(){
     const p=position(e);
     if(p.x<440&&p.y<286&&p.y>143){toggleGate();return}
     if(p.y<240)return;
-    e.preventDefault();
+    e.preventDefault();stopWinch();
     canvas.setPointerCapture(e.pointerId);cancelSteering();pointer=e.pointerId;pointed=true;
     checkpoint();route=[];addWaypoint(p,true);
   });
@@ -774,13 +701,14 @@ function controls(){
     addWaypoint(position(e),false);pointer=null;
   });
   canvas.addEventListener('lostpointercapture',e=>{if(e.pointerId===pointer)pointer=null});
-  $('claim').onclick=()=>menu('claims');
-  $('retry').onclick=retry;$('undo').onclick=undo;
+  $('surveyBtn').onclick=()=>menu('survey');
+  $('shop').onclick=()=>menu('shop');
+  $('home').onclick=winch;$('undo').onclick=undo;
+  $('scoop').onclick=$('hold').onclick=scoop;$('tray').onclick=setTray;
   $('gate').onclick=()=>toggleGate();$('mode').onclick=()=>toggleGate(.2);
   $('sound').onclick=mute;
   $('help').onclick=()=>menu('help');$('pause').onclick=()=>menu('pause');
   $('close').onclick=closePanel;
-  $('advance').onclick=()=>level<maps.length-1?startClaim(level+1):menu('results');
   panel.oncancel=e=>{e.preventDefault();closePanel()};
   panel.addEventListener('click',e=>{if(e.target===panel)closePanel()});
   const movement=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowRight','ArrowDown']);
@@ -790,10 +718,13 @@ function controls(){
     audio.unlock();
     if(movement.has(e.code)){e.preventDefault();canvas.focus({preventScroll:true});keys.add(e.code);return}
     if(e.code==='Space')e.preventDefault();
-    if(['KeyZ','KeyR','KeyM','KeyT'].includes(e.code))canvas.focus({preventScroll:true});
     if(e.repeat)return;
     switch(e.code){
-      case 'KeyR':retry();break;
+      case 'KeyH':winch();break;
+      case 'KeyE':scoop();break;
+      case 'KeyF':setTray();break;
+      case 'KeyU':menu('shop');break;
+      case 'KeyG':menu('survey');break;
       case 'Space':toggleGate();break;
       case 'KeyT':toggleGate(.2);break;
       case 'KeyM':mute();break;
@@ -801,10 +732,12 @@ function controls(){
       case 'Slash':menu('help');break;
       case 'Escape':case 'KeyP':e.preventDefault();menu('pause');break;
     }
+    if(!panel.open&&e.code!=='Tab'&&e.code!=='Enter')canvas.focus({preventScroll:true});
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
   window.addEventListener('blur',cancelSteering);
-  document.addEventListener('visibilitychange',()=>{lastFrame=performance.now();cancelSteering()});
+  window.addEventListener('pagehide',saveMine);
+  document.addEventListener('visibilitychange',()=>{lastFrame=performance.now();cancelSteering();if(document.hidden)saveMine()});
 }
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let lastFrame=0,bank=0;
@@ -815,12 +748,14 @@ function frame(now){
     bank+=dt;
     while(bank>=STEP){simulate(STEP);bank-=STEP}
     draw();updateHint();
-    audio.tick(dt,rig.cut?1:0,rig.jet,gate*.74+water.flow*.26,rig.wet,pan(rig.x));
+    if(time-savedTime>5)saveMine();
+    const stream=gate*.65*clamp(1-cameraY/1550,0,.99)+Math.max(water.flow,water.portableFlow)*.35;
+    audio.tick(dt,rig.cut?1:0,rig.jet,stream,rig.wet,pan(rig.x));
   }
   requestAnimationFrame(frame);
 }
 Promise.all([ridge.decode(),slate.decode()]).then(()=>{
-  startClaim(0);controls();ready=true;draw();$('loading').hidden=true;
+  openMine();controls();ready=true;draw();$('loading').hidden=true;
   lastFrame=performance.now();requestAnimationFrame(frame);
 }).catch(err=>{
   $('loading').textContent='The mine could not load. Reopen the full game file.';
