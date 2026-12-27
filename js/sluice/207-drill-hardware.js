@@ -218,6 +218,15 @@
       g.fillStyle = level >= 6 ? p[2] : '#fff0c9'; g.fillRect(barrel, -1.08, travel, 0.55);
       g.fillStyle = p[0]; g.fillRect(barrel, 0, travel, 0.45);
     }
+    // A second sleeve pays out of the barrel on a deep stroke. Anchor
+    // its collar to the moving sleeve, leaving the bright inner rod free.
+    if (travel > 6) {
+      var sleeve = (travel - 6) * 0.58, end = barrel + sleeve;
+      g.fillStyle = dark; g.fillRect(barrel, -2.13, sleeve, 4.26);
+      g.fillStyle = p[0]; g.fillRect(barrel, -1.58, sleeve, 3.05);
+      g.fillStyle = p[1]; g.fillRect(barrel, -1.42, sleeve, 0.8);
+      g.fillStyle = p[2]; g.fillRect(end - Math.min(1.07, sleeve), -1.91, Math.min(0.76, sleeve), 3.76);
+    }
     g.fillStyle = dark; g.fillRect(0, -2.28, barrel, 4.56);
     g.fillStyle = p[0]; g.fillRect(0, -1.72, barrel, 3.4);
     g.fillStyle = p[1]; g.fillRect(0, -1.72, barrel, 0.62);

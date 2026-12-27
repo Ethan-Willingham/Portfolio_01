@@ -1,74 +1,97 @@
-  // A scoop through loose earth. The same contour cuts the standing face,
-  // the saved notch and the sheet of soil that rolls back during travel.
-  // +u points into the bank, +v across it. Only the rim is displaced.
-  function drawSoilCut(s, f, moving, patch) {
-    var advance = moving ? player.drillGlideTraveled : 0;
-    var open = moving ? mtnEase(0, 0.118, s.released) : 0;
-    if (moving && (!s.texture || advance >= TILE)) return;
-    var v = f.v + open * ((s.frontV == null ? f.v : s.frontV) - f.v);
-    var bit = f.radius || 6.3;
-    var radius = bit + 0.4 + 0.82 * f.progress + 5.7 * open;
-    var depth = (f.feed + bit) * f.bite;
-    var nose = moving ? Math.max(depth, s.frontU + bit * 0.97) : depth;
-    // The roof and floor pivots have different offsets. Keep a round cap
-    // on both until the bank fades, even when the piston retracts early.
-    var lip = moving ? Math.max(0, Math.min(advance + open * 3.2, nose - bit * 0.82)) : 0;
-    // Trace around the circular end of the tool. Sample at equal angles
-    // so the shoulders are just as round as the end, even on long cuts.
-    var bank = new Path2D(), span = Math.max(0, nose - lip), cap = Math.min(span, radius);
-    var root = nose - cap, flare = open * 2.25;
-    if (moving) {
-      bank.moveTo(lip + open * s.grain[0], -24);
-      bank.lineTo(lip + open * s.grain[2], v - radius - flare);
-      bank.quadraticCurveTo(lip, v - radius, root, v - radius);
-    } else {
-      // The tapered shoulders cross the organic bank. Do not stroke a
-      // rectangle along the rest of the face when the cutter withdraws.
-      bank.moveTo(-6, v - radius - 2.3);
-      bank.quadraticCurveTo(-1, v - radius, root, v - radius);
+  // Sample the cut at fixed positions across the face. Each slice loses
+  // material to the teeth and to the two banks breaking away behind them.
+  // The inputs only advance, even as the piston backs off between hits.
+  // Reconstruct the very same edge from an interrupted stroke or a save.
+  function drillFront(s, f, advance) {
+    var p = f.progress, bit = f.radius || (s.soil ? 6.3 : 6.4);
+    var depth = Math.max(0, f.feed + bit) * f.bite;
+    var tip = drillLane(f.v, p), lo = Math.min(f.v, tip), hi = Math.max(f.v, tip);
+    // Evaluate each shoulder only once. In rock, flakes break away
+    // along short facets. Loose earth rolls back in a continuous wave.
+    function spread(lag) {
+      return s.soil ? mtnEase(0.21, 0.96, p) :
+        0.46 * mtnEase(0.20 + lag, 0.40 + lag, p) +
+        0.36 * mtnEase(0.45 - lag, 0.66 - lag, p) +
+        0.18 * mtnEase(0.68 + lag, 0.89 + lag, p);
     }
+    var first = spread(0), second = spread(0.10);
+    var open = mtnEase(0, 1.04, advance);
+    var front = [];
+    for (var i = 0; i <= 16; i++) {
+      var y = i * 2 - 16, grain = s.grain[i];
+      // The cutter sweeps back towards the centreline. Preserve the
+      // entrance side of the sweep when the hub moves away from it.
+      var d = Math.max(0, lo - y, y - hi);
+      var cap = bit - Math.sqrt(Math.max(0, bit * bit - d * d)) + 5 * Math.max(0, d - bit);
+      var widening = (y < 0) === (s.grain[0] < 0) ? first : second;
+      var bank = (0.21 - 0.17 * widening) * y * y + (1 - widening) * 6;
+      // Ease into the organic tunnel walls without tracing the grid.
+      var rim = Math.max(0, Math.abs(y) - 13);
+      bank += 0.94 * rim * rim;
+      var chip = grain * (s.soil ? 0.72 : 1.65);
+      var u = f.progress > 0 ? depth - Math.min(cap, bank) + chip : -6;
+      // The back wall in a lunar pocket gives way before the fracture.
+      // The valley has the track glide to finish this last stretch.
+      if (s.moon) u += mtnEase(0.78, 1, p) * Math.max(0, 31 - u);
+      if (advance) {
+        u += (36 + chip - u) * open;
+        u = Math.max(u, -6 + advance * (42 + chip));
+      }
+      front.push(Math.max(-6, u));
+    }
+    return front;
+  }
+
+  // The open side of this line always closes outside the tile. Keep that
+  // closure off the stroke, even when the cut reaches both side walls.
+  function drillContour(s, f, advance) {
+    if (s.parked && s.contour) return s.contour;
+    var u = drillFront(s, f, advance), path = new Path2D();
+    path.moveTo(-6, -20);
+    path.lineTo(u[0], -20);
+    path.lineTo(u[0], -16);
     for (var i = 1; i <= 16; i++) {
-      var angle = Math.PI * i / 16, across = -Math.cos(angle);
-      var rough = (0.45 + open * 0.84) * s.grain[i] * Math.sin(angle);
-      var u = root + (cap + rough) * Math.sin(angle);
-      var y = v + (radius + rough) * across;
-      var mid = angle - Math.PI / 32, chip = Math.abs(s.grain[i - 1]) * 0.66;
-      bank.quadraticCurveTo(root + (cap - chip) * Math.sin(mid), v - (radius - chip) * Math.cos(mid), u, y);
+      var y = 2 * i - 16;
+      if (s.soil) path.quadraticCurveTo(u[i - 1], y - 2, (u[i - 1] + u[i]) * 0.5, y - 1);
+      else path.lineTo(u[i], y);
     }
-    if (moving) {
-      bank.quadraticCurveTo(lip, v + radius, lip + open * s.grain[14], v + radius + flare);
-      bank.lineTo(lip + open * s.grain[16], 24);
-    } else bank.quadraticCurveTo(-1, v + radius, -6, v + radius + 2.3);
+    path.lineTo(u[16], 16);
+    path.lineTo(u[16], 20);
+    path.lineTo(-6, 20);
+    if (s.parked) s.contour = path;
+    return path;
+  }
+
+  function drawSoilCut(s, f, moving, patch) {
+    var advance = moving ? player.drillGlideTraveled / TILE : 0;
+    if (moving && (!s.texture || advance >= 0.96)) return;
+    // A nearly severed block can break from a fresh side before the
+    // wheel left any mark on it. Do not invent work at that entrance.
+    if (moving && !s.mark) f = {progress:0, bite:0, feed:0, v:s.axis};
+    var bank = drillContour(s, f, advance);
+    var depth = (f.feed + (f.radius || 6.3)) * f.bite;
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     var pad = moving ? 4 : 0;
     var mouth = moving || s.moon ? 0 : 6;
     ctx.beginPath(); ctx.rect(-mouth, -16 - pad, TILE + pad + mouth, TILE + 2 * pad); ctx.clip();
     if (moving) {
+      // The collision tile has cleared. Keep only the original material
+      // ahead of the wheel, including the irregular edge of the next tile.
       var rim = new Path2D(bank);
-      // The collision tile is already empty. Reveal that real tunnel from
-      // the cutter backwards, carrying the original dirt right to the rim.
-      rim.lineTo(TILE + pad, 24); rim.lineTo(TILE + pad, -24); rim.closePath();
+      rim.rect(-6, -20, TILE + 10, 40);
       ctx.save();
-      ctx.clip(rim);
-      ctx.globalAlpha = 1 - mtnEase(21, 31.8, advance);
+      ctx.clip(rim, 'evenodd');
+      ctx.globalAlpha = 1 - mtnEase(0.66, 0.95, advance);
       ctx.drawImage(cutStamp, -pad, -16 - pad, TILE + 2 * pad, TILE + 2 * pad);
       ctx.restore();
     } else {
       openDrillCut(s, bank, depth, patch);
     }
+    ctx.beginPath(); ctx.rect(0, -16, TILE, TILE); ctx.clip();
     ctx.lineJoin = 'round';
-    ctx.globalAlpha = moving ? 1 - mtnEase(20, 31.8, advance) : f.bite;
-    if (moving) {
-      var margin = 1.7 + 1.6 * open;
-      ctx.beginPath(); ctx.rect(0, v - radius - margin, TILE, radius * 2 + margin * 2); ctx.clip();
-    }
-    // Fade the disturbed soil into the original rock-free lip.
+    ctx.globalAlpha = f.bite * (1 - mtnEase(0.55, 0.91, advance));
     function soilEdge(color, width) {
-      if (moving) {
-        ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(bank);
-        return;
-      }
       var tint = ctx.createLinearGradient(0, 0, Math.max(2.8, depth * .62), 0);
       tint.addColorStop(0, 'transparent'); tint.addColorStop(1, color);
       ctx.strokeStyle = tint;
@@ -77,7 +100,7 @@
     soilEdge(s.dark, 1.9);
     ctx.translate(0.6, 0);
     soilEdge(s.mid, 1.28);
-    ctx.globalAlpha *= moving ? 0.49 - 0.22 * open : 0.36;
+    ctx.globalAlpha *= 0.36;
     ctx.translate(0.56, 0);
     soilEdge(s.edge, 0.62);
     ctx.restore();

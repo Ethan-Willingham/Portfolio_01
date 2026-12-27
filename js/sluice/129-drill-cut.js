@@ -2,16 +2,16 @@
   // silhouettes of the plates that come away when the last tooth breaks in.
   // Coordinates in this fragment are measured from the middle of the face.
   function makeCutFaults(s) {
+    var salt = 723, col = s.moon ? lunarCol(s.drill.c) : s.drill.c;
+    function sample() { return tileHash01(s.drill.r, col, salt++); }
+    s.grain = [];
+    for (var g = 0; g <= 16; g++) s.grain.push(2 * tileHash01(s.drill.r, col, 863 + g) - 1);
     if (!s.moon && s.dy === 1 && s.drill.r === DECK_ROW && s.drill.c === sluiceShaftCol() && s.soft && !s.shiny) {
       makeHatchFaults(s);
       return;
     }
-    var salt = 723, col = s.moon ? lunarCol(s.drill.c) : s.drill.c;
-    function sample() { return tileHash01(s.drill.r, col, salt++); }
     if (s.soft) {
       s.soil = true;
-      s.grain = [];
-      for (var g = 0; g <= 16; g++) s.grain.push(2 * sample() - 1);
       return;
     }
     var v = s.v, u = s.dx ? 7 : 4;
@@ -53,7 +53,7 @@
       }
       path.closePath();
       plates.push({ path:path, u:cx / pts.length, v:cy / pts.length,
-        spin:(sample() * 1.1 + 0.48) * (i < 2 ? -1 : 1), life:0.115 + 0.055 * sample() });
+        spin:(sample() * 1.1 + 0.48) * (i < 2 ? -1 : 1), scatter:0.055 * sample() });
     }
   }
 
@@ -72,7 +72,7 @@
         path.moveTo(u, side * 16);
         for (var j = 0; j < split.length; j++) path.lineTo(split[j][0], split[j][1]);
         path.lineTo(u + 5.5, side * 16); path.closePath();
-        s.plates.push({path:path, u:u + 3, v:side * 11, spin:side * (1.9 + i * 0.26), life:0.1 + i * 0.016});
+        s.plates.push({path:path, u:u + 3, v:side * 11, spin:side * (1.9 + i * 0.26), scatter:i * 0.016});
       }
     }
   }
@@ -82,14 +82,18 @@
   // No pixel readback, and no repeated copies while chewing through hard ore.
   var cutStamp = null;
   function sampleDrillFace(s) {
-    if (s.texture || s.released || s.bite < 0.6 || combatReduceMotion) return;
+    if (s.texture || s.released || (s.bite < 0.025 && !s.faces)) return;
     if (!cutStamp) {
       cutStamp = document.createElement('canvas');
       cutStamp.width = cutStamp.height = 96;
     }
     var g = cutStamp.getContext('2d'), m = ctx.getTransform();
-    var x = s.drill.c * TILE * m.a + m.e, y = s.drill.r * TILE * m.d + m.f;
+    // The terrain rim is organic. Cover four pixels beyond the grid on
+    // both axes so even a break at a chunk corner stays joined to it.
+    var pad = 4, side = TILE + pad * 2;
+    var x = (s.drill.c * TILE - pad) * m.a + m.e, y = (s.drill.r * TILE - pad) * m.d + m.f;
     g.setTransform(s.dx, -s.dy, s.dy, s.dx, 48, 48);
+    g.clearRect(-48, -48, 96, 96);
     if (s.soil) {
       // Copy the terrain itself. Never bake a moving guide, ore glint or
       // the work lamp into a sheet of soil as it falls away.
@@ -98,75 +102,97 @@
       if (!chunk || !chunk.ready || chunk.dirty) return;
       var u = s.drill.c * TILE - cc * TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD;
       var v = s.drill.r * TILE - cr * TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD;
-      g.clearRect(-48, -48, 96, 96);
-      // Keep four pixels of the adjoining bank around the cut. The cave
-      // contour is curved and may recede beyond the literal tile boundary.
-      var pad = 4, side = (TILE + pad * 2) * chunk.scale;
-      g.drawImage(chunk.canvas, (u - pad) * chunk.scale, (v - pad) * chunk.scale, side, side, -48, -48, 96, 96);
+      g.drawImage(chunk.canvas, (u - pad) * chunk.scale, (v - pad) * chunk.scale,
+        side * chunk.scale, side * chunk.scale, -48, -48, 96, 96);
     } else {
-      g.clearRect(-48, -48, 96, 96);
-      g.drawImage(canvas, x, y, TILE * m.a, TILE * m.d, -48, -48, 96, 96);
+      g.drawImage(canvas, x, y, side * m.a, side * m.d, -48, -48, 96, 96);
+    }
+    // Only the overhang blends into adjacent cells. A neighbour can
+    // change its exposed corner as soon as the collider disappears.
+    g.save();
+    g.globalCompositeOperation = 'destination-in';
+    for (var axis = 0; axis < 2; axis++) {
+      var fade = g.createLinearGradient(-48, 0, 48, 0);
+      fade.addColorStop(0, 'transparent'); fade.addColorStop(pad / side, 'black');
+      fade.addColorStop(1 - pad / side, 'black'); fade.addColorStop(1, 'transparent');
+      g.fillStyle = fade;
+      g.fillRect(-48, -48, 96, 96);
+      g.rotate(Math.PI / 2);
+    }
+    g.restore();
+    // A second approach may intersect an older cut. Mask the other
+    // entrances out of the sample once, in their own local coordinates.
+    // Separate operations preserve the union even where two cuts cross.
+    for (var dir in s.faces) {
+      if (dir === s.drill.dirVec) continue;
+      s.crossCut = true;
+      var f = s.faces[dir], other = drillFaceShape({r:s.drill.r,c:s.drill.c,dirVec:dir},
+        world[s.drill.r][s.drill.c], f.v, true);
+      g.save();
+      var scale = 96 / side;
+      g.scale(scale, scale);
+      g.transform(other.dx, other.dy, -other.dy, other.dx, -16 * other.dx, -16 * other.dy);
+      g.globalCompositeOperation = 'destination-out';
+      g.fill(drillContour(other, f, 0));
+      g.restore();
     }
     s.texture = true;
   }
 
-  // The bevel and the missing centre of every freed plate share one path.
-  function drillSocket(f, outside) {
-    var bit = f.radius || 6.4, reach = Math.max(.25, (f.feed + bit) * f.bite);
-    // A little extra width where the shoulders entered the material,
-    // then uneven facets wrapping the actual swept radius of the teeth.
-    var span = Math.min(reach, bit), root = reach - span, v = f.v;
-    var path = new Path2D();
-    if (outside) path.rect(-8, -24, 48, 48);
-    function edge(u, h) { path.lineTo(u, v + h * bit); }
-    path.moveTo(-6, v - 1.57 * bit);
-    path.quadraticCurveTo(-.75, v - 1.08 * bit, root * .5, v - 1.09 * bit);
-    edge(root + span * .21, -1.13);
-    edge(root + span * .55, -.89);
-    edge(root + span * .73, -.86);
-    edge(root + span * .94, -.49);
-    edge(root + span * .90, -.29);
-    edge(root + span * 1.07, .05);
-    edge(root + span * .94, .44);
-    edge(root + span * .65, .81);
-    edge(root + span * .45, .83);
-    edge(root + span * .23, 1.05);
-    edge(root * .62, 1.02);
-    path.quadraticCurveTo(-.9, v + 1.15 * bit, -6, v + 1.56 * bit);
-    return path;
-  }
-
   function drawCutPlates(s) {
-    if (!s.texture || s.released >= 0.17) return;
+    var advance = player.drillGlideTraveled / TILE;
+    if (!s.texture || advance >= 0.95) return;
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     ctx.lineJoin = 'round';
-    if (!s.remnant) s.remnant = drillSocket(s.mark || s, true);
+    if (!s.remnant) {
+      s.remnant = s.mark ? drillContour(s, s.mark, 0) : new Path2D();
+      s.remnant.rect(-8, -24, 48, 48);
+    }
+    // Start with the complete silhouette, right up to the neighbouring
+    // tiles. No bevel or square outline around the back of the block.
+    var split = mtnEase(0, 0.24, advance);
+    if (split < 1) {
+      ctx.save();
+      ctx.clip(s.remnant, 'evenodd');
+      ctx.globalAlpha = 1 - split;
+      ctx.drawImage(cutStamp, -4, -20, 40, 40);
+      if (s.mark && !s.crossCut) {
+        ctx.beginPath(); ctx.rect(0, -16, TILE, TILE); ctx.clip();
+        drawDrillCracks(s, s.mark);
+        ctx.strokeStyle = s.dark; ctx.lineWidth = 1.9;
+        ctx.stroke(s.remnant);
+      }
+      ctx.restore();
+    }
+    if (!split) { ctx.restore(); return; }
+    // Shed each shoulder before the back wall. All distances here
+    // are fractions of the glide, so fast heads finish the same action.
     for (var i = 0; i < s.plates.length; i++) {
-      var p = s.plates[i], t = s.released / p.life;
+      var p = s.plates[i], back = p.u / TILE;
+      var t = mtnEase(0.16 * back, 0.48 + 0.30 * back + p.scatter, advance);
       if (t >= 1) continue;
-      var fade = mtnEase(0.52, 1, t);
-      var peel = t * (2 - t), gravity = 9 * t * t;
-      var du = (p.u - 15) * 0.44 * peel + gravity * s.dy;
-      var dv = (p.v - s.v * 0.55) * 0.49 * peel + gravity * s.dx;
-      var shrink = 1 - 0.65 * peel - 0.3 * fade;
+      var fade = mtnEase(0.60, 1, t);
+      var kick = combatReduceMotion ? 0 : t;
+      var gravity = 5 * kick * kick;
+      var du = 2.6 * kick + gravity * s.dy;
+      var dv = p.v * 0.28 * kick + gravity * s.dx;
+      var shrink = 1 - 0.68 * t;
       ctx.save();
       ctx.translate(p.u + du, p.v + dv);
-      ctx.rotate(p.spin * t * t);
-      ctx.scale(shrink, shrink * (1 - 0.48 * t));
+      ctx.rotate(p.spin * kick * 0.66);
+      ctx.scale(shrink, shrink * (1 - 0.22 * kick));
       ctx.translate(-p.u, -p.v);
       ctx.clip(s.remnant, 'evenodd');
-      ctx.globalAlpha = 1 - fade;
-      ctx.fillStyle = s.dark;
-      ctx.save(); ctx.translate(s.dy * 2, s.dx * 2); ctx.fill(p.path); ctx.restore();
       ctx.clip(p.path);
-      ctx.drawImage(cutStamp, 0, -16, 32, 32);
-      // Fresh facets catch the sky on one side only.
-      ctx.globalAlpha *= 0.65;
+      ctx.globalAlpha = (1 - fade) * Math.min(1, split * 3);
+      ctx.drawImage(cutStamp, -4, -20, 40, 40);
+      // The veins stay with their original facets as they separate.
+      ctx.globalAlpha *= s.crossCut ? 0 : 0.58 * t;
       ctx.translate(-s.dy * 0.6, -s.dx * 0.6);
-      ctx.strokeStyle = s.dark; ctx.lineWidth = 1.8; ctx.stroke(p.path);
+      ctx.strokeStyle = s.dark; ctx.lineWidth = 1.5; ctx.stroke(p.path);
       ctx.translate(s.dy * 1.4, s.dx * 1.4);
-      ctx.strokeStyle = s.edge; ctx.lineWidth = 1.4; ctx.stroke(p.path);
+      ctx.strokeStyle = s.edge; ctx.lineWidth = 1.1; ctx.stroke(p.path);
       ctx.restore();
     }
     ctx.restore();
@@ -199,6 +225,18 @@
     ctx.fillStyle = '#160f0c'; ctx.fill();
   }
 
+  function drawDrillCracks(s, f) {
+    var p = f.progress;
+    ctx.save();
+    ctx.globalAlpha *= f.bite * (0.31 + p * 0.55);
+    for (var i = s.timber ? 0 : 1; i < s.rays.length; i++) {
+      var delay = s.timber ? i * 0.17 : i === 2 ? 0 : i === 1 ? 0.04 : i === 4 ? 0.17 : 0.23;
+      var amount = (p - delay) / (s.timber ? 0.29 : 0.79 - delay);
+      drawCutFault(s.rays[i], amount, (0.72 + p * 1.13) * Math.min(1, amount * 3), s.edge);
+    }
+    ctx.restore();
+  }
+
   function drawDrillFace(s, f, patch) {
     f = f || s;
     if (s.released || f.bite <= 0 || f.progress <= 0) return;
@@ -206,19 +244,14 @@
       drawSoilCut(s, f, false, patch);
       return;
     }
-    var p = f.progress, reach = Math.max(.25, (f.feed + (f.radius || 6.4)) * f.bite);
+    var reach = Math.max(.25, (f.feed + (f.radius || 6.4)) * f.bite);
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     var apron = s.moon ? 0 : 6;
     ctx.beginPath(); ctx.rect(-apron, -16, TILE + apron, TILE); ctx.clip();
     ctx.lineJoin = 'bevel';
-    ctx.globalAlpha = f.bite * (0.31 + p * 0.55);
-    for (var i = s.timber ? 0 : 1; i < s.rays.length; i++) {
-      var delay = s.timber ? i * 0.17 : i === 2 ? 0 : i === 1 ? 0.14 : i === 4 ? 0.27 : 0.42;
-      var amount = (p - delay) / (s.timber ? 0.29 : 0.94 - delay);
-      drawCutFault(s.rays[i], amount, (0.72 + p * 1.13) * Math.min(1, amount * 3), s.edge);
-    }
-    var socket = drillSocket(f, false);
+    drawDrillCracks(s, f);
+    var socket = drillContour(s, f, 0);
     // Bevel only the solid side. The inside of the cut shares the same
     // parallax, mineral bands and lighting as the open tunnel.
     var fade = Math.max(3.2, reach * .53);
@@ -316,24 +349,24 @@
       var b = tileHash01(s.drill.r, s.drill.c, 9821 + id);
       var side = (id & 1) ? 1 : -1;
       var v = (s.released ? s.frontV : s.v) + side * (s.radius - 2.4 + 1.8 * a);
-      var x = s.x - s.dy * v - s.dx * 1.5, y = s.y + s.dx * v - s.dy * 1.5;
+      var u = (s.released ? s.frontU : s.feed) - 1.5;
+      var x = s.x - s.dy * v + s.dx * u, y = s.y + s.dx * v + s.dy * u;
       var hot = s.hard && !quiet && !wet && (id % 3 === 0 || strike && i === 1);
       var across = side * (47 + 76 * a) * (hot ? 1.48 : 1);
       var back = (35 + 69 * b) * (strike ? 1.24 : 1);
-      if (s.soil) {
-        across *= 0.84; back *= 0.53;
-        if (s.released) {
-          x += s.dx * s.frontU;
-          y += s.dy * s.frontU;
-        }
-      }
+      if (s.soil) { across *= 0.84; back *= 0.53; }
+      // Guide chips back through the cut. A deeper tool has to eject
+      // them farther before they spread into the open tunnel.
+      var guide = mtnEase(0, 17, u);
+      back += 77 * guide;
+      across *= 1 - 0.58 * guide;
       if (wet) { across *= 0.48; back *= 0.56; }
       var vx = -s.dy * across - s.dx * back, vy = s.dx * across - s.dy * back - 27;
       mineGrit.push({x:x, y:y, vx:vx, vy:vy, size:hot ? 0.85 : 1 + 1.25 * b,
         t:0, maxT:hot ? 0.10 + a * 0.07 : 0.15 + b * 0.13,
         soil:s.soil ? s : null, shape:a,
         color:a < 0.3 ? s.mid : s.edge, hot:hot, cold:s.level >= 5 ? s.model.color : null,
-        cutting:true, timber:s.timber, stuck:false});
+        cutting:true, source:s.drill, timber:s.timber, stuck:false});
       if (i === dustSide && !wet && !combatReduceMotion && (s.level < 6 || s.soil || strike)) {
         mineDust.push({x:x, y:y, vx:vx * 0.43, vy:vy * 0.42 - 6, t:0, delay:0,
           r:3.6, r1:s.soft ? 13 : 9, maxT:s.soft ? 0.32 : 0.21, color:s.edge, cutting:true});

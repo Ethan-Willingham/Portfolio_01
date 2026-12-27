@@ -9,12 +9,23 @@
   // stored with the cell. Capture and restore on integer device pixels.
   function captureDrillWalls(r0, r1, c0, c1) {
     var count = 0, m, side;
+    // A neighbouring terrain chunk can still carry the old rim for a
+    // frame or two after a break. Keep the open mouth clear until that
+    // chunk catches up, even if the rig is still in the impact pause.
+    var cut = drillAnim.stroke;
+    if (cut && cut.released && cut.mark && !cut.moon) {
+      var near = terrainChunkCache[terrainChunkKey(
+        Math.floor((cut.drill.r - cut.dy) / TERRAIN_CHUNK_TILES),
+        Math.floor((cut.drill.c - cut.dx) / TERRAIN_CHUNK_TILES))];
+      if (!near || !near.dirty) cut = null;
+    } else cut = null;
     for (var r = r0; r <= r1; r++) {
       var row = world[r];
       if (!row) continue;
       for (var c = c0; c <= c1; c++) {
         var tile = row[c];
-        if (!tile || !tile.bore || lightFogFullyCovers(r, r, c, c)) continue;
+        var exit = !tile && cut && cut.drill.r === r && cut.drill.c === c;
+        if ((!exit && (!tile || !tile.bore)) || lightFogFullyCovers(r, r, c, c)) continue;
         if (!m) {
           m = ctx.getTransform();
           side = Math.ceil((TILE + 12) * m.a) + 2;
@@ -32,7 +43,7 @@
         patch.side = side;
         patch.x = Math.floor((c * TILE - 6) * m.a + m.e);
         patch.y = Math.floor((r * TILE - 6) * m.d + m.f);
-        patch.r = r; patch.c = c; patch.tile = tile;
+        patch.r = r; patch.c = c; patch.tile = tile; patch.exit = exit ? cut : null;
         patch.g.clearRect(0, 0, side, side);
         patch.g.drawImage(canvas, patch.x, patch.y, side, side, 0, 0, side, side);
         count++;
@@ -139,8 +150,11 @@
     var b = tile.bore || (tile.bore = {progress:0, faces:{}});
     var f = b.faces[d.dirVec];
     if (!f) {
-      f = b.faces[d.dirVec] = {v:s.v, feed:-8, progress:0, bite:0};
+      f = b.faces[d.dirVec] = {v:s.axis, feed:-8, progress:0, bite:0};
     }
+    // A returning stroke can change this parked contour. This includes
+    // the wrapped views of the same mark on the moon.
+    drillBoreShapes.delete(f);
     // Backing the piston off between strokes cannot fill the hole back in.
     f.bite = Math.max(f.bite, s.bite);
     // An upgrade changes only material the new wheel actually touches.
@@ -153,6 +167,15 @@
   }
 
   function drawDrillBore(r, c, tile, patch) {
+    if (patch && patch.exit) {
+      var cut = patch.exit;
+      ctx.save();
+      ctx.transform(cut.dx, cut.dy, -cut.dy, cut.dx, cut.x, cut.y);
+      ctx.beginPath(); ctx.rect(-6, -16, 7, TILE); ctx.clip();
+      openDrillCut(cut, drillContour(cut, cut.mark, 0), TILE, patch);
+      ctx.restore();
+      return;
+    }
     var faces = tile.bore.faces, live = !tile.ownDebris && drillAnim.stroke;
     for (var dir in faces) {
       var f = faces[dir];

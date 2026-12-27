@@ -20,7 +20,7 @@
     var pal = tile.palette || rock && materialPalette(tile.type, cacheLayerName(layer, tile.type));
     var level = upgrades.drillLevel || 1, model = drillModel(level);
     var s = {
-      drill:d, x:x, y:y, dx:dx, dy:dy, v:v, age:0, progress:0, bite:0,
+      drill:d, x:x, y:y, dx:dx, dy:dy, axis:v, v:v, age:0, progress:0, bite:0,
       parked:parked, moon:!!tile.ownDebris, level:level, model:model, radius:model.radius,
       mouth:tile.ownDebris ? '#171a28' : ice ? '#122e43' : hot ? '#36130e' : '#30241b',
       soft:soft, shiny:!!tile.shiny, hard:!soft && tile.type !== 'coal' && tile.type !== 'methaneice',
@@ -40,6 +40,7 @@
     // still starts at its own surface. A repeat cut uses the original axis.
     s.otherWork = b ? Math.max(0, b.progress - (previous ? previous.progress : 0)) : 0;
     s.mark = previous;
+    s.faces = b && b.faces;
     return s;
   }
 
@@ -66,6 +67,12 @@
     var a = Math.atan2(Math.sin(from), dir * Math.cos(from));
     var b = Math.atan2(Math.sin(to), dir * Math.cos(to));
     return dir * (b - a);
+  }
+
+  // Start under the pivot, then steer towards the centre of the tunnel.
+  // This path is a function of work on *this face*, including on reload.
+  function drillLane(axis, progress) {
+    return axis * (1 - 0.92 * mtnEase(0.22, 0.88, progress));
   }
 
   // Shape each piston stroke inside the existing time per hit, even on a
@@ -97,10 +104,20 @@
     // the web. The telescoping sleeve takes up the difference in reach from
     // the forward clevis to a floor, short sidewall or high ceiling.
     var entry = s.dx ? 0.45 : 2.7 - s.radius;
-    var feed = entry + (8.25 - entry) * (p * 0.7 + mtnEase(0.35, 1, p) * 0.3);
-    s.feed = feed + ((stroke - 0.4) * (jaw ? 2.1 : 1.18) + tooth) * motion;
-    if (s.soil) s.feed = entry + (9 - entry) * p + 0.2 * tooth * motion;
-    if (d.reseating && s.mark) s.feed = s.mark.feed;
+    var push = 0.43 * p + 0.57 * mtnEase(s.soft ? 0.20 : 0.09, 0.98, p);
+    var feed = entry + ((s.soil ? 16.6 : 18.4) - entry) * push;
+    var beat = (stroke - 0.4) * (jaw ? 2.1 : 1.18) + tooth;
+    s.feed = feed + (s.soil ? 0.2 * tooth : beat) * motion;
+    if (d.reseating && s.mark) {
+      // Earlier saves have a much shorter ram. Ease into the longer
+      // travel instead of skipping straight over the remaining rock.
+      s.shortfall = Math.max(0, s.feed - s.mark.feed - 1.5);
+      s.resumeAt = p;
+      s.feed = s.mark.feed;
+    } else if (s.shortfall) {
+      s.feed -= s.shortfall * (1 - mtnEase(s.resumeAt, 1, p));
+    }
+    s.v = drillLane(s.axis, p);
     var pivot = cabWorldPoint(17.8, 15.2);
     var tx = s.x + s.dx * s.feed - s.dy * s.v - pivot.x;
     var ty = s.y + s.dy * s.feed + s.dx * s.v - pivot.y;
@@ -163,7 +180,10 @@
       a.extension = 1 - 0.18 * home;
       ready += s.dx ? 0.8 : 1.5;
     }
-    a.reach = s.lastReach + (ready - s.lastReach) * home + 2.9 * bounce;
+    // Recover the longer stroke in proportion to actual travel. Retracting
+    // it early would drag the teeth backwards through a newly opened gap.
+    var advance = mtnEase(0, 1, t);
+    a.reach = s.lastReach + (ready - s.lastReach) * advance + 2.15 * bounce;
     var pivot = cabWorldPoint(17.8, 15.2);
     var x = pivot.x + Math.cos(a.angle) * a.reach - s.x;
     var y = pivot.y + Math.sin(a.angle) * a.reach - s.y;

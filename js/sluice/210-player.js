@@ -83,8 +83,8 @@
   function drawPlayerShadow() {
     var cut = drillAnim.stroke;
     // Newly revealed ground behind a peeling bank cannot yet receive
-    // the track shadow. Land it as the last of the soil clears.
-    var groundFade = cut && cut.soil && cut.released && cut.dy > 0 ?
+    // the track shadow. Land it as the last fragments clear.
+    var groundFade = cut && cut.released && cut.dy > 0 ?
       mtnEase(21, TILE, player.drillGlideTraveled) : 1;
     if (groundFade <= 0) return;
     var shGroundY = groundYBelowPlayer();

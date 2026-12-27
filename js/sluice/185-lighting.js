@@ -358,8 +358,9 @@
     if (c < 0 || c >= lightCols || !lightArr[r * lightCols + c]) return;
     var strength = s.bite * (1 - lightEase(s.released / 0.16));
     if (strength <= 0) return;
-    var x = s.x + s.dx * s.feed - s.dy * s.v;
-    var y = s.y + s.dy * s.feed + s.dx * s.v;
+    var u = s.released ? s.frontU : s.feed, v = s.released ? s.frontV : s.v;
+    var x = s.x + s.dx * u - s.dy * v;
+    var y = s.y + s.dy * u + s.dx * v;
     ctx.save();
     ctx.beginPath();
     ctx.rect(Math.min(d.c, c) * TILE, Math.min(d.r, r) * TILE,

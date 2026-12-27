@@ -8,7 +8,7 @@ const source = file => readFileSync(new URL('../js/sluice/' + file + '.js', impo
 let contacts, impacts;
 const g = vm.createContext({
   world:[], drillBoresDirty:false, upgrades:{}, gameOver:false, gameWon:false, combatReduceMotion:false,
-  tileAt:()=>null, solidAt:()=>false, updateRigLamp(){}, makeCutFaults(s){ s.soil=s.soft; }, getLayerAt(){}, cacheLayerName(){},
+  tileAt:()=>null, solidAt:()=>false, updateRigLamp(){}, makeCutFaults(s){ s.soil=s.soft; s.grain=Array.from({length:17},(_,i)=>g.tileHash01(s.drill.r,s.drill.c,863+i)*2-1); }, getLayerAt(){}, cacheLayerName(){},
   materialPalette:()=>({mid:'#836',hi:'#fff',bot:'#000'}), mineShade:c=>c,
   throwCuttings(s,dt,hit) { contacts++; if (hit) impacts++; }
 });
@@ -19,12 +19,12 @@ vm.runInContext(source('020-state').match(/var drillAnim = \{[\s\S]*?\n  \};/)[0
 const idle = {...g.drillAnim};
 for (const [file,name] of [['040-init-resize-resolution','terrainDepthHardness'],
   ['040-init-resize-resolution','drillHitTime'],['160-render-mountains','mtnEase'],
-  ['180-smoke-cpu','playerLocalToWorld']]) {
+  ['100-render-terrain','tileHash01'],['180-smoke-cpu','playerLocalToWorld']]) {
   const text=source(file), start=text.indexOf('  function '+name+'(');
   assert.ok(start>=0,name);
   vm.runInContext(text.slice(start,text.indexOf('\n  }',start)+4),g);
 }
-for (const file of ['019-drill-profiles','128-drill-imprints','208-drill-motion','210-player']) vm.runInContext(source(file),g);
+for (const file of ['019-drill-profiles','127-drill-soil','128-drill-imprints','208-drill-motion','210-player']) vm.runInContext(source(file),g);
 const axes = {r:[1,0],l:[-1,0],u:[0,-1],d:[0,1]};
 function cut(hz,level,dir,type,offset=0,cancel=false) {
   const dt=1/hz, r=type==='stone'?385:8, c=6, [dx,dy]=axes[dir];
@@ -38,7 +38,7 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
   const tile={type,hp};
   g.world[r]={[c]:tile};
   contacts=impacts=0;
-  let stroke, progress=-1;
+  let stroke, progress=-1, front;
   // As in update(), only a completed hit removes HP and restarts the clock.
   while (tile.hp>0) {
     const timer=d.timer, health=tile.hp, angle=a.angle;
@@ -59,6 +59,16 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
       const hx=pivot.x+Math.cos(a.angle)*a.reach, hy=pivot.y+Math.sin(a.angle)*a.reach;
       assert.ok(Math.hypot(hx-(x+dx*s.feed-dy*s.v),hy-(y+dy*s.feed+dx*s.v))<1e-6,'hub follows cut');
     }
+    if (s.mark) {
+      const next=g.drillFront(s,s.mark,0);
+      assert.ok(next.every((n,i)=>Number.isFinite(n) && n<32 && (!front || n>=front[i]-1e-8)),
+        'the cut only grows and leaves a back wall until the strike');
+      front=next;
+      if (s.progress>.92 && s.bite>.99) {
+        const area=next.reduce((total,u,i)=>total+Math.max(0,u)*(i===0||i===16?1:2),0);
+        assert.ok(area>g.TILE*g.TILE*.50,'remove most of the block before breakthrough');
+      }
+    }
     if (cancel && s.progress>.55) break;
     d.timer-=dt;
     if (d.timer<=0) { tile.hp--; d.timer+=hitTime; }
@@ -72,6 +82,15 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
     rig.drillGlideDir=dir;
     rig.drillGlideDur=rig.drillGlideT=g.drillModel(level).travel;
     const loaded=a.reach;
+    if (stroke.soil) {
+      for (let n=0;n<=30;n++) {
+        const next=g.drillFront(stroke,stroke.mark,n/30);
+        assert.ok(next.every((u,i)=>u>=front[i]-1e-8),'no soil returns as the rig advances');
+        if (!n) assert.deepEqual(next,front,'glide starts on the exact saved edge');
+        front=next;
+      }
+      assert.ok(front.every(u=>u>=g.TILE),'the bank clears the full width of the tunnel');
+    }
     for (let n=0;n<Math.ceil(.03/dt);n++) g.updateDrillAnim(dt);
     if (!g.combatReduceMotion) assert.ok(a.reach>loaded,'unload during hit pause');
     while ((rig.drillGlideT-=dt)>0) {
@@ -155,7 +174,8 @@ for (const type of ['dirt','stone','diamond']) {
   assert.ok(Math.abs(resumed.timer/resumed.hitTime-.47)<1e-8,'remaining work follows the new drill speed');
   g.updateDrillAnim(.12);
   assert.equal(resumed.reseating,false);
-  assert.equal(g.drillAnim.stroke.v,b.faces.d.v);
+  assert.equal(g.drillAnim.stroke.axis,b.faces.d.v);
+  assert.equal(g.drillAnim.stroke.v,g.drillLane(b.faces.d.v,b.faces.d.progress));
   assert.equal(g.drillAnim.stroke.feed,b.faces.d.feed);
   assert.deepEqual(val(tile.bore),b);
   const side=g.drilling=g.drillTarget(r,c,'l',tile);

@@ -80,11 +80,17 @@
       delay: mineRand(0, 0.05), t:0, maxT: mineRand(0.35, 0.6), size: mineRand(2, 5), rot: mineRand(0, 1.57), color: '#dffaff' });
     if (mineFlashes.length > 120) mineFlashes.splice(0, mineFlashes.length - 120);
   }
+  // Collision for the tracks still sees a solid cell until the last hit.
+  // Cuttings get to fly out of that one cell before hitting other walls.
+  function mineChipBlocked(p, x, y) {
+    if (p.source && Math.floor(x / TILE) === p.source.c && Math.floor(y / TILE) === p.source.r) return false;
+    return solidAt(x, y, 1, 1);
+  }
   function mineCollide(p, dt, rest, frict, rad) {
     rad = rad || 1; p.vy += 760 * dt;
     var nx = p.x + p.vx * dt, ny = p.y + p.vy * dt, hit = false;
-    if (solidAt(nx, p.y, 1, 1)) { nx = p.vx > 0 ? Math.floor(nx / TILE) * TILE - rad : (Math.floor(nx / TILE) + 1) * TILE + rad; p.vx = -p.vx * rest; p.vy *= frict; hit = true; }
-    if (solidAt(nx, ny, 1, 1)) { ny = p.vy > 0 ? Math.floor(ny / TILE) * TILE - rad : (Math.floor(ny / TILE) + 1) * TILE + rad; p.vy = -p.vy * rest; p.vx *= frict; hit = true; }
+    if (mineChipBlocked(p, nx, p.y)) { nx = p.vx > 0 ? Math.floor(nx / TILE) * TILE - rad : (Math.floor(nx / TILE) + 1) * TILE + rad; p.vx = -p.vx * rest; p.vy *= frict; hit = true; }
+    if (mineChipBlocked(p, nx, ny)) { ny = p.vy > 0 ? Math.floor(ny / TILE) * TILE - rad : (Math.floor(ny / TILE) + 1) * TILE + rad; p.vy = -p.vy * rest; p.vx *= frict; hit = true; }
     p.x = nx; p.y = ny; return hit;
   }
   function updateMineFx(dt) {
@@ -94,7 +100,7 @@
       if (!s.rest) { var hit = mineCollide(s, dt, 0.4, 0.6, s.r); if (hit) s.vrot = s.vrot * 0.5 + s.vx * 0.03; s.rot += s.vrot * dt;
         if (Math.abs(s.vx) + Math.abs(s.vy) < 14 && solidAt(s.x, s.y + s.r + 2, 1, 1)) { s.rest = true; s.vx = 0; s.vy = 0; s.vrot = 0; } } }
     for (i = mineGrit.length - 1; i >= 0; i--) { var gr = mineGrit[i]; gr.t += dt; if (gr.t >= gr.maxT) { mineGrit.splice(i, 1); continue; }
-      if (!gr.stuck) { mineCollide(gr, dt, 0.25, 0.5, 1); if (Math.abs(gr.vx) + Math.abs(gr.vy) < 12 && solidAt(gr.x, gr.y + 2, 1, 1)) gr.stuck = true; } }
+      if (!gr.stuck) { mineCollide(gr, dt, 0.25, 0.5, 1); if (Math.abs(gr.vx) + Math.abs(gr.vy) < 12 && mineChipBlocked(gr, gr.x, gr.y + 2)) gr.stuck = true; } }
     for (i = mineDust.length - 1; i >= 0; i--) { var d = mineDust[i]; if (d.delay > 0) { d.delay -= dt; continue; } d.t += dt; if (d.t >= d.maxT) { mineDust.splice(i, 1); continue; }
       if (d.cutting) { d.x += d.vx * dt; d.vx *= Math.exp(-dt * 9); }
       d.y += d.vy * dt; d.vy *= Math.pow(0.4, dt); d.r += (d.r1 - d.r) * Math.min(1, dt * 4); }
@@ -874,6 +880,13 @@
     terrainChunkPendingThisFrame = 0;
     terrainBatchBuilds = terrainBatchDraws = terrainDirectDraws = 0;
     terrainBatchTick++;
+    // A cut on a chunk corner can invalidate four chunks at once. Spend
+    // the first rebuild on the block under the wheel so stale rock never
+    // shows through the opening as the last pieces come loose.
+    var cut = drillAnim.stroke;
+    if (cut && !cut.moon) {
+      getTerrainChunk(Math.floor(cut.drill.r / TERRAIN_CHUNK_TILES), Math.floor(cut.drill.c / TERRAIN_CHUNK_TILES));
+    }
     var chunkR0 = Math.floor((startRow - 1) / TERRAIN_CHUNK_TILES);
     var chunkR1 = Math.floor((endRow + 1) / TERRAIN_CHUNK_TILES);
     var chunkC0 = Math.floor((startCol - 1) / TERRAIN_CHUNK_TILES);
