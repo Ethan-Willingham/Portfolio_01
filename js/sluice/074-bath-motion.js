@@ -4,11 +4,22 @@
   function bathGuestLaunch(g) {
     var s = g.s, c = bathToolBounds().curve;
     var lift = Math.sqrt(2 * SKY_SLIME_GRAVITY * (g.slot ? 55 : 43));
-    var fall = Math.max(0, bathWaterline() - s.r - s.y);
+    var p = g.person;
+    var board = bathMode && p && typeof bathPlayTarget === 'function' &&
+      (p.kind === 1 || p.memory.throws > 0 || p.memory.dives > 0) ? bathPlayTarget('board') : null;
+    if (board) lift = 126;
+    var fall = Math.max(-20, (board ? board.y : bathWaterline()) - s.r - s.y);
     var time = (lift + Math.sqrt(lift * lift + 2 * SKY_SLIME_GRAVITY * fall)) / SKY_SLIME_GRAVITY;
     // Aim once, compensating for air resistance. The water and other guest
     // can still deflect the jump, as can a grab or a jet from the hose.
-    var target = (c.x0 + c.x1) * 0.5 + (g.slot ? 4 : -84);
+    var target = board ? board.x - 33 : (c.x0 + c.x1) * 0.5 + (g.slot ? 4 : -84);
+    if (bathMode && !board && p && p.memory.cannonballs && bathGuests.length === 2) {
+      var friend = bathGuests[bathGuests[0] === g ? 1 : 0];
+      if (friend.s.wet > 0.25 && !friend.paid && !friend.loft && !bathTool.held) {
+        var side = friend.s.x < (c.x0 + c.x1) * 0.5 ? 1 : -1;
+        target = friend.s.x + side * (friend.s.r + s.r + 12);
+      }
+    }
     s.vx = (target - s.x) * BATH_AIR_DRAG / (1 - Math.exp(-BATH_AIR_DRAG * time));
     s.vy = -lift; s.spin = s.vx / (s.r * 5);
     s._impactNX = 0; s._impactNY = -1; s.squashV = -2.5;
@@ -20,6 +31,10 @@
     if (speed < 38 || s._impactT > 0) return;
     s._impactT = 0.12; s._impactNX = nx; s._impactNY = ny;
     s.squashV = Math.min(5.5, speed * 0.016);
+    if (s._person) {
+      bathDent(s, -nx, -ny, Math.min(6, speed / 48));
+      if (s._person.kind === 3 && speed > 118) bathBrittleHit(s, -nx, -ny, speed);
+    }
     if (speed > 180) skySlimeBlink(s);
     if (bathMode && speed > 100 && s.wet < 0.25)
       sfxPlay('jello-slap', { gain: Math.min(0.48, speed / 850), rate: 25 / s.r });
@@ -38,7 +53,10 @@
     var m = bathGuestShape(s);
     ctx.save(); ctx.translate(s.x, s.y);
     ctx.transform(m.xx, m.xy, m.xy, m.yy, 0, 0);
-    ctx.translate(-s.x, -s.y); skySlimeDrawBody(s); ctx.restore();
+    ctx.translate(-s.x, -s.y);
+    if (s._person && s._bathSkin) bathPersonBody(ctx, s, s._person);
+    else skySlimeDrawBody(s);
+    ctx.restore();
     if (!(s.wet > 0.04) || !isFinite(s._bathLine) || !s._bathSkin) return;
     // The guest is on the foreground canvas. Tint the submerged part
     // inside its own live outline so the belly sits below the meniscus.
@@ -58,7 +76,8 @@
     s.x += nx * depth; s.y += ny * depth;
     var speed = -(s.vx * nx + s.vy * ny);
     if (speed <= 0) return;
-    var restitution = held || speed < 34 ? 0 : 0.58 * (1 - s.wet);
+    var bounce = s._person && s._person.kind === 2 ? 0.22 : 0.58;
+    var restitution = held || speed < 34 ? 0 : bounce * (1 - s.wet);
     var normal = speed * (1 + restitution);
     // Friction turns sliding into rolling. Disc inertia is m*r*r/2.
     var slip = -s.vx * ny + s.vy * nx - s.spin * s.r;
@@ -94,11 +113,12 @@
   }
 
   function bathGuestPair(a, b) {
-    if (a.paid || b.paid || (!a.manual && !b.manual) ||
+    if (a.paid || b.paid || a.loft || b.loft || (!a.manual && !b.manual) ||
         (!a.manual && a.st !== 'wait') || (!b.manual && b.st !== 'wait')) return;
     var p = a.s, q = b.s, gap = p.r + q.r;
     if (Math.hypot(q.x - p.x, q.y - p.y) >= gap) return;
-    var bounds = bathToolBounds(), invP = 1 / (p.r * p.r), invQ = 1 / (q.r * q.r);
+    var bounds = bathToolBounds(), invP = 1 / (p.r * p.r * (p._bathMass || 1));
+    var invQ = 1 / (q.r * q.r * (q._bathMass || 1));
     var shareP = invP / (invP + invQ), shareQ = 1 - shareP;
     a.manual = b.manual = true;
     // Repeat positional correction where a moving guest pins a neighbour

@@ -164,6 +164,7 @@ var SluiceAudio = (function () {
     'liquid-enter':         { b: 'e', n: 2 },
     'liquid-exit':          { b: 'e', n: 2 },
     'lava-sizzle':          { b: 'e', n: 1, loop: true, ext: 'wav' },
+    'bath-bell':            { b: 'e', n: 1, ext: 'wav' },
     'jello-wobble':         { b: 'e', n: 3, g: 0.8 },
     'jello-churn':          { b: 'e', n: 5, g: 0.8 },
     'jello-slap':           { b: 'e', n: 6, g: 0.9 },
@@ -186,6 +187,7 @@ var SluiceAudio = (function () {
     'obstacle-hit':         { b: 'e', n: 2 },
     'ring-collect':         { b: 'e', n: 2 },
     // ZONE — the ambience beds (SFX_BIBLE §7; depth crossfade, Stable Audio)
+    'amb-banya':            { b: 'z', n: 1, loop: true, ext: 'wav' },
     'amb-surface-day':      { b: 'z', n: 1, loop: true, ext: 'wav' },
     'amb-surface-night':    { b: 'z', n: 1, loop: true, ext: 'wav' },
     'amb-rain':             { b: 'z', n: 1, loop: true, ext: 'wav' },
@@ -926,6 +928,7 @@ var SluiceAudio = (function () {
   // setZone crossfades the depth/surface bed and runs the sparse one-shot
   // emitter for it (a faint drip/settle/creak every 8 to 15 s, panned).
   var AMB_EMIT = {
+    'banya':       ['amb-oneshot-drip', 'amb-oneshot-metal-tick', 'amb-oneshot-creak'],
     'surface-day': ['amb-bird'],
     'storm':       ['thunder'],
     'shallow': ['amb-oneshot-drip', 'amb-oneshot-settle', 'amb-oneshot-pebble'],

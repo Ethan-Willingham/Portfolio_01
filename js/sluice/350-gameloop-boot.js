@@ -106,7 +106,8 @@
           var zLayer = getLayerAt(Math.floor(player.y / TILE), Math.floor(player.x / TILE));
           zone = zLayer.dangerous ? 'magma' : (zRows < 60) ? 'shallow' : (zRows < 130) ? 'mid' : 'deep';
         }
-        if (lunarAltitude()>60 && !bathMode) zone=null;
+        if (bathMode) zone='banya';
+        else if (lunarAltitude()>60) zone=null;
         if (zone !== _audio.zone || SluiceAudio.sfx.ambience.zone() !== zone) { SluiceAudio.sfx.ambience.setZone(zone); _audio.zone = zone; }
       }
 

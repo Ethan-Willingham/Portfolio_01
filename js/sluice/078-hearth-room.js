@@ -56,6 +56,7 @@
       hearthStepBed(bed); bed.bank = Math.max(0, bed.bank - HEARTH_STEP);
     }
     hearthFireTick(dt); hearthHandTick(dt);
+    if (typeof hearthTendTick === 'function') hearthTendTick(dt);
     hearthToolTime += dt;
     hearthToolPulse = Math.max(0, hearthToolPulse - dt * 3.6);
   }
@@ -102,6 +103,8 @@
   function hearthClearAsh(kind) { if (kind === 'boiler') hearthRakeStart(); }
   function hearthRoomAction(action) {
     if (!bathMode || bathFading || gamePaused) return;
+    if (action === 'poker') { bathDeskAction('poker'); return; }
+    if (typeof bathSpecial !== 'undefined' && action !== 'pump' && action !== 'ash') bathSpecial = '';
     if (action === 'tools') {
       var open = hearthHand.tools || bathTool.mode;
       hearthHand.tools = !open; bathNoticeT = 0;
@@ -164,6 +167,16 @@
     if (!bathMode || gamePaused) return false;
     if (e.metaKey || e.ctrlKey || e.altKey) return false;
     var k = e.key.toLowerCase();
+    if (k === 'v' && !e.repeat && !bathFading) { bathExit(); return true; }
+    if (typeof bathDeskAction === 'function' && !e.repeat && !bathFading) {
+      if (k === 'escape' && bathBusy()) { bathHandCancel(); return true; }
+      if (k === 'escape' && (bathDesk || bathSpecial)) { bathDeskAction('close'); return true; }
+      if (k === 'g' || k === 'j' || k === 'r' || k === 'd' || k === 'p') {
+        bathDeskAction({g:'build', j:'guests', r:'brush', d:'paddle', p:'poker'}[k]); return true;
+      }
+      if (bathBusy() || bathDesk) return true;
+      if (k === '1' || k === '2') bathSpecial = '';
+    }
     if (k === 'escape') {
       if (hearthHand.tools || bathTool.mode || hearthDrag || hearthPress || hearthHand.pointer !== null || hearthHand.rack || hearthHand.silos || hearthHand.mode !== 'hand') { hearthCancelDrag(); hearthHand.tools = hearthHand.rack = hearthHand.silos = false; hearthHand.mode = 'hand'; bathToolReset(); keys['Escape'] = false; return true; }
       if (bathTap.left) { bathTapStop(); return true; }
@@ -214,9 +227,16 @@
     return r;
   }
   function bathRoomCursor(p) {
+    if (typeof bathBusy === 'function' && bathBusy()) return 'grabbing';
     if (hearthDrag || bathTool.pointer !== null || (hearthPress && hearthPress.dragging)) return 'grabbing';
     for (var i = 0; i < hearthButtons.length; i++) if (hearthContains(hearthButtons[i], p.x, p.y)) return 'pointer';
     if (hearthHand.rack || hearthHand.silos) return '';
+    if (typeof bathBusy === 'function') {
+      if (hearthTendAt(p)) return 'grab';
+      if (bathSpecial) return 'crosshair';
+      var wp = { x:cam.x + p.x/worldScale, y:cam.y + p.y/worldScale };
+      if (bathLoftHit(wp) || bathPlayDown(wp, null, true) || bathBellAt(wp)) return 'grab';
+    }
     if (bathBoilerHover) return hearthHand.mode === 'hand' ? 'grab' : 'crosshair';
     if (bathTool.mode) return 'crosshair';
     if (bathGuestAt(cam.x + p.x/worldScale, cam.y + p.y/worldScale)) return 'grab';
@@ -225,6 +245,9 @@
   function hearthPointerDown(e) {
     if (!bathMode || bathFading || gamePaused) return false;
     if (hearthDrag || hearthPress || hearthHand.pointer !== null || bathTool.pointer !== null) return true;
+    if (typeof bathBusy === 'function' && bathBusy()) return true;
+    if (typeof bathDesk !== 'undefined' && bathDesk) { bathDeskAction('close'); return true; }
+    if (e.button > 0 && typeof bathSpecial !== 'undefined') bathSpecial='';
     bathToolRememberInput(e);
     if (e.button > 0) { bathToolReset(); hearthHand.tools = false; hearthHand.mode = 'hand'; hearthHand.rack = hearthHand.silos = false; return true; }
     var p = hearthCSSPoint(e), L = hearthRoomLayout(), kind = 'boiler';
@@ -232,12 +255,14 @@
     for (var i = hearthButtons.length - 1; i >= 0; i--) {
       var button = hearthButtons[i];
       if (!hearthContains(button, p.x, p.y)) continue;
+      if (button.action === 'pump' && typeof bathHandDown === 'function' && bathHandDown(e, p, 'pump')) return true;
       hearthPress = { action: button.action, pointer: e.pointerId, rect: button,
         x: p.x, y: p.y, startX: p.x, startY: p.y, time: performance.now(),
         vx: 0, vy: 0, touch: bathToolTouchControls() };
       hearthCapture(e); return true;
     }
     if (hearthHand.rack || hearthHand.silos) { hearthHand.rack = hearthHand.silos = false; return true; }
+    if (typeof bathHandDown === 'function' && bathHandDown(e,p,'')) return true;
     if (bathDirectGrab(e)) return true;
     var box = L.box;
     var chamberPoint = {x:(p.x-box.x)*HEARTH_WIDTH/box.w,y:HEARTH_TOP+(p.y-box.y)*HEARTH_HEIGHT/box.h};
@@ -312,6 +337,7 @@
     return true;
   }
   function hearthCancelDrag() {
+    if (typeof bathHandCancel === 'function') bathHandCancel();
     var d = hearthDrag;
     if (d) {
       if (d.fresh) { hearthRemoveChunk(d.kind, d.b.id); if (!d.b.devSupplied) forgeGive(d.b.material || 'coal', 1); }

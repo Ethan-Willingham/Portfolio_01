@@ -20,7 +20,7 @@
   }
   function bathTapToggle() {
     if (bathTap.left) { bathTapStop(); sfxPlay('ui-click'); saveNow('bath-stop'); return; }
-    if (!bathWaterCount()) { bathSetNotice('Scoop spring water with F and bring it back in your tank.'); return; }
+    if (!bathWaterCount()) { bathSetNotice('Refill under Build → Stock or scoop spring water outside with F.'); return; }
     if (bathTap.settle > 0) return;
     bathToolReset(); hearthHand.mode = 'hand'; bathNoticeT = 0;
     bathWater = bathBasinCount();
@@ -71,6 +71,7 @@
     t.grab = false; t.grabT = 0;
   }
   function bathToolCancel() {
+    if (typeof bathHandCancel === 'function') bathHandCancel();
     var t = bathTool, id = t.pointer;
     t.pointer = null; t.valve = false; t.spraying = false; t.flow = 0; t.output = 0; t.bank = 0;
     t.tx = t.x; t.ty = t.y; t.vx = t.vy = 0;
@@ -230,6 +231,14 @@
     }
     var b = bathToolBounds(), steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
     for (var n = 0; n < steps; n++) {
+      // Recoil is opposite to the last emitted jet. The carriage spring
+      // supports the hose under pressure and rings down as the valve closes.
+      if (t.mode === 'hose' && t.flow > 0) {
+        var reaction = (t.shower ? 730 : 1840) * t.flow;
+        t.vx -= Math.sin(t.tilt) * reaction * h;
+        t.vy -= Math.cos(t.tilt) * reaction * h;
+        t.tiltV += Math.sin((typeof hearthToolTime === 'number' ? hearthToolTime : 0) * 12 + t.x * 0.13) * reaction * h * 0.005;
+      }
       t.vx += ((t.tx - t.x) * 150 - t.vx * 23) * h;
       t.vy += ((t.ty - t.y) * 150 - t.vy * 23) * h;
       var speed = Math.hypot(t.vx, t.vy), limit = 620;
@@ -310,12 +319,23 @@
     return [x, y, vx, vy];
   }
   function bathToolGuestTick(g, dt) {
-    var s = g.s, t = bathTool, held = t.held === g;
+    if (typeof bathLoftGuest === 'function' && bathLoftGuest(g, dt)) return true;
+    var s = g.s, t = bathTool, held = t.held === g, person = g.person;
+    var mix = typeof bathMix === 'function' ? bathMix() : null;
+    var density = (person ? person.t.density : 0.72) / (mix ? mix.density : 1);
+    var resistance = mix ? mix.viscosity : 1;
+    if (person && person.pulse > 0) resistance *= 0.15;
     var b = bathToolBounds(), c = b.curve, line = bathWaterline();
     var sample = bathMode && typeof liquidSampleBall === 'function' ? liquidSampleBall(s.x, s.y, s.r, 0) : null;
     // Live guests read dense water beside their displaced volume. Parked
     // offscreen water retains the same conserved cavity-volume waterline.
     if (sample) line = sample.surface;
+    // Average the 4px fluid bins in world coordinates only after landing.
+    // A moving guest still feels the full displacement against this surface.
+    if (sample && person && s.wet > 0.05 && !held && Math.abs(s.vy) < 85 &&
+        Math.abs(s._bathLine - line) < 17) {
+      line += (s._bathLine - line) * Math.exp(-dt * 16);
+    }
     s._bathLine = line;
     var currentX = sample && isFinite(sample.surface) ? sample.vx : 0;
     var currentY = sample && isFinite(sample.surface) ? sample.vy : 0;
@@ -327,17 +347,22 @@
       var wet = inBowl && bathWater > 0 ? skySlimeSubmerged(s, line, sample ? sample.bottom : Infinity) : 0;
       s._impactT = Math.max(0, (s._impactT || 0) - h);
       s._splashT = Math.max(0, (s._splashT || 0) - h);
-      if (s.wet < 0.05 && wet >= 0.05) bathGuestSplash(s, line, s.vy);
+      if (s.wet < 0.05 && wet >= 0.05) {
+        bathGuestSplash(s, line, s.vy);
+        if (person) bathPersonEnter(g, s, held, person);
+      }
       s.wet = wet;
-      s.vy += SKY_SLIME_GRAVITY * (1 - wet / 0.72) * h;
+      s.vy += SKY_SLIME_GRAVITY * (1 - wet / density) * h;
       if (held) {
         // Keep the claw compliant on its cable. A direct grab instead
         // follows the pointer tightly, retaining velocity at release.
         var direct = t.mode === 'hand', spring = direct ? 1450 : 180, damping = direct ? 60 : 22;
+        var mass = s._bathMass || 1;
+        spring /= mass; damping /= Math.sqrt(mass);
         s.vx += ((t.x - s.x) * spring - s.vx * damping) * h;
         s.vy += ((t.y + (direct ? 0 : s.r + 8) - s.y) * spring - s.vy * damping) * h;
       }
-      var drag = Math.exp(-h * wet * (3.5 + Math.hypot(s.vx, s.vy) * 0.018));
+      var drag = Math.exp(-h * wet * resistance * (3.5 + Math.hypot(s.vx, s.vy) * 0.018));
       s.vx = s.vx * Math.exp(-h * BATH_AIR_DRAG) * drag + s._bathFlowX * (1 - drag) * 0.08;
       s.vy = s.vy * drag + s._bathFlowY * (1 - drag) * 0.08;
       // The hose pushes guests along its live stream; their boundary pushes water.
@@ -346,11 +371,19 @@
         var along = (s.x - t.x) * dx + (s.y - t.y) * dy;
         var across = Math.abs((s.x - t.x) * dy - (s.y - t.y) * dx);
         if (along > 15 && along < 260 && across < s.r + 14 + (t.shower ? along * 0.3 : 0)) {
-          s.vx += dx * 220 * t.flow * h; s.vy += dy * 220 * t.flow * h;
+          var impulse = 220 * t.flow * h / (s._bathMass || 1);
+          s.vx += dx * impulse; s.vy += dy * impulse;
+          if (person && typeof bathSilos !== 'undefined' && bathSilos.selected === 0 && !held && !g.revisit) {
+            person.rinse = 0.15;
+            bathScrubPatch(g, s.x - dx * s.r * 0.66, s.y - dy * s.r * 0.66,
+              h * t.flow * (t.shower ? 0.14 : 0.27), true);
+          }
         }
       }
-      s.vx = Math.max(-650, Math.min(650, s.vx)); s.vy = Math.max(-650, Math.min(650, s.vy));
+      var limit = held && t.mode === 'hand' ? 1550 : 650;
+      s.vx = Math.max(-limit, Math.min(limit, s.vx)); s.vy = Math.max(-limit, Math.min(limit, s.vy));
       s.x += s.vx * h; s.y += s.vy * h; s._ground = false;
+      if (bathMode && typeof bathBellContact === 'function') bathBellContact(g,held);
       bathGuestConstrain(s, b, held);
       s.angle += s.spin * h;
       s.spin *= Math.exp(-h * (0.22 + wet * 2 + (s._ground ? 1.8 : 0)));
@@ -360,7 +393,16 @@
     // A guest resting in a dry basin can be filled around. Only a guest
     // standing back on the landing should return to the queue for a jump.
     var waiting = s.settled && s._ground && (s.x <= c.x0 || s.x >= c.x1);
-    g.st = waiting ? 'wait' : !held && s.wet > 0.25 ? 'soak' : 'play';
+    // Do not change the activity on every crest of a wave. Actual earnings
+    // still depend on immersion. Pulling clear or grabbing cancels at once.
+    var soaking = !held && s.wet > 0.25;
+    if (person) {
+      if (soaking) person.bob = 0.42;
+      else if (held || !bathWater || !inBowl || s.y + s.r < line - 6) person.bob = 0;
+      else person.bob = Math.max(0, person.bob - dt);
+      soaking = person.bob > 0;
+    }
+    g.st = waiting ? 'wait' : soaking ? 'soak' : 'play';
     return true;
   }
   function bathToolCollider() {

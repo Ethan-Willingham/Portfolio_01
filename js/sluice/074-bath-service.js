@@ -18,6 +18,7 @@
   var bathWaterlineCache = null;
 
   function bathServiceReset() {
+    if (typeof bathHouseInit === 'function') bathHouseInit(null);
     bathWaterlineCache = null;
     if (typeof bathArrivalReset === 'function') bathArrivalReset();
     bathTapReset();
@@ -201,6 +202,7 @@
     var g = { s: s, slot: slot, st: 'arrive', t: 0, paid: false, served: false, soak: 0 };
     bathSkinInit(g);
     bathGuests.push(g);
+    if (typeof bathRecordVisit === 'function') bathRecordVisit(g);
     bathBeginHop(g, bathGuestQueueX(slot), F.fr * TILE - s.r, 0.7, 22, 'wait');
     if (!bathIntroSeen) {
       bathIntroSeen = true;
@@ -240,16 +242,21 @@
     return true;
   }
   function bathFinishGuest(g) {
-    if (g.paid) return;
-    g.paid = true;
+    if (g.paid || g.revisit) return;
+    if (typeof bathPersonLeave === 'function') bathPersonLeave(g);
+    g.loft = ''; g.paid = true;
     g.s.bathed = true;
-    bathSplashWater(g, 65);
+    var splash = bathGuests.some(function (other) { return other !== g && !other.paid; }) ?
+      Math.max(0, Math.min(65, bathWater - BATH_MIN_WATER)) : 65;
+    if (splash) bathSplashWater(g, splash);
     bathServed++;
     p3GrantShell(1,g.s);
     money += BATH_VISIT.pay;
     bathFloats.push({ x: g.s.x, y: g.s.y - 38, t: 0, s: '+$' + BATH_VISIT.pay });
     if (bathMode) sfxPlay('sell-total');
-    bathBeginHop(g, bathGuestQueueX(g.slot), BATH_FLOORS[0].fr * TILE - g.s.r, 1.1, 112, 'leave');
+    if (bathMode && typeof bathHouse !== 'undefined' && bathHouse && bathHouse.hold) {
+      g.paid = false; g.revisit = true; g.manual = true; g.st = 'play';
+    } else bathBeginHop(g, bathGuestQueueX(g.slot), BATH_FLOORS[0].fr * TILE - g.s.r, 1.1, 112, 'leave');
     saveNow('bath-payment');
   }
   function bathResidentExitClear(x, y, s) {
@@ -325,13 +332,18 @@
     bathSkinFlakeTick(dt);
     bathNoticeT = Math.max(0, bathNoticeT - dt);
     bathGuestColliders.length = 0;
+    if (bathMode) for (var j = 0; j < bathGuests.length; j++)
+      bathGuests[j].oldContour = bathGuestContour(bathGuests[j].s, true);
+    if (typeof bathLodgeTick === 'function') bathLodgeTick(dt);
+    if (typeof bathPersonTick === 'function') bathPersonTick(dt);
     for (var f = bathFloats.length - 1; f >= 0; f--) {
       bathFloats[f].t += dt;
       if (bathFloats[f].t > 2) bathFloats.splice(f, 1);
     }
     for (var i = bathGuests.length - 1; i >= 0; i--) {
       var g = bathGuests[i], s = g.s, oldX = s.x, oldY = s.y;
-      if (bathMode) g.oldContour = bathGuestContour(s, true);
+      // Reloading the valley outside the lodge also ends a play visit.
+      if (g.revisit && !g.paid && !bathMode && !bathFading && !bathLanding) bathSendHome(g);
       g.t += dt; s.age += dt;
       if (g.st === 'wait' && !g.paid) bathStartGuest(g);
       var physical = !!g.manual;
@@ -367,15 +379,16 @@
         continue;
       }
       if (!physical) { s.vx = (s.x - oldX) / dt; s.vy = (s.y - oldY) / dt; }
-      if (physical) bathGuestSoakTick(g, dt);
+      if (physical && !g.revisit) bathGuestSoakTick(g, dt);
       if (!physical) s.settled = g.st === 'wait';
       skySlimeExpression(s, Math.min(dt, 1 / 60));
       if (g.st === 'soak') s.eye = 0.2 + Math.sin(g.t * 0.8) * 0.035;
     }
     if (bathGuests.length === 2) bathGuestPair(bathGuests[0], bathGuests[1]);
+    if (bathMode && typeof bathPlayTick === 'function') bathPlayTick(dt);
     if (bathMode) for (var i = 0; i < bathGuests.length; i++) {
       var guest = bathGuests[i];
-      if (guest.st !== 'exit') bathGuestColliders.push(bathGuestBoundary(guest.s, guest.oldContour, dt));
+      if (guest.st !== 'exit' && !guest.loft) bathGuestColliders.push(bathGuestBoundary(guest.s, guest.oldContour, dt));
       guest.oldContour = null;
     }
     bathToolCollider();
@@ -413,15 +426,15 @@
     for (var i = 0; i < bathGuests.length; i++) {
       var g = bathGuests[i];
       bathGuestDraw(g.s);
-      if (!g.paid && (g.st === 'soak' || bathTool.held === g || g.st === 'wait')) {
+      if (!g.paid && (g.st === 'soak' || g.st === 'play' || bathTool.held === g || g.st === 'wait')) {
         var size = 1 / worldScale, y = g.s.y - g.s.r - 14 * size;
-        var name = p3Name(g.s.id), soaking = g.st === 'soak', ready = bathCanServe();
+        var name = p3Name(g.s.id), soaking = g.st === 'soak', ready = g.loft ? bathLoftReady(g) : bathCanServe();
         ctx.save(); ctx.translate(g.s.x, y); ctx.scale(size, size);
         ctx.font = 'bold 11px ' + UI_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         var w = Math.max(44, Math.ceil(ctx.measureText(name).width) + 12);
         ctx.fillStyle = 'rgba(23,25,29,.88)'; ctx.fillRect(-w/2, -10, w, 18);
         ctx.fillStyle = BLD.cream; ctx.fillText(name, 0, -1);
-        if (soaking || g.soak > 0) {
+        if (!g.revisit && (soaking || g.soak > 0)) {
           ctx.fillStyle = BLD.outline; ctx.fillRect(-w/2, 6, w, 4);
           ctx.fillStyle = ready && soaking ? '#8fe3cd' : BLD.goldPale;
           ctx.fillRect(-w/2, 6, w * g.soak / BATH_VISIT.seconds, 3);
@@ -467,10 +480,12 @@
     // SaveBuild serializes this before mineralLiquids. Flush floor spills
     // now so saving between drain ticks cannot restore already lost water.
     if (bathRoomReady) bathDrainFloor(true);
-    return { version: 7, layout: 1, silos: bathSiloSave(), thermal: bathThermalSave(), workshop: hearthRoomSave(), fire: bathFire, heat: bathHeat, pour: bathPour, lost: bathLostWater, served: bathServed, introSeen: bathIntroSeen,
+    return { version: 7, layout: 1, lodge: typeof bathHouseSave === 'function' ? bathHouseSave() : null,
+      silos: bathSiloSave(), thermal: bathThermalSave(), workshop: hearthRoomSave(), fire: bathFire, heat: bathHeat, pour: bathPour, lost: bathLostWater, served: bathServed, introSeen: bathIntroSeen,
       floors: bathFloorsOwned.slice(), ready: bathRoomReady, supplies: bathSupplies.slice(),
       guests: bathGuests.map(function (g) {
         return { s: skySlimeRecord(g.s), slot: g.slot, st: g.st, t: g.t, paid: g.paid,
+          revisit: !!g.revisit, loft: g.loft || '', person: typeof bathPersonSave === 'function' ? bathPersonSave(g) : null,
           served: g.served, soak: g.soak, skin: g.skin, manual: !!g.manual, hop: g.hop ? Object.assign({}, g.hop) : null };
       }) };
   }
@@ -505,6 +520,11 @@
     shifted.forEach(function (p) { mineralLiquidPark(p[0], p[1], p[2]); });
   }
   function bathServiceRestore(data) {
+    if (typeof bathHouseInit === 'function') {
+      bathHouseInit(data && data.lodge);
+      // Residents and arriving guests retain the names used in their old book.
+      if (data && !data.lodge && typeof skySlimeSerial === 'number') bathHouse.legacyThrough = skySlimeSerial - 1;
+    }
     if (typeof bathArrivalReset === 'function') bathArrivalReset();
     bathTapReset();
     bathToolReset();
@@ -565,6 +585,9 @@
       if (g.paid) s.bathed = true;
       if (g.paid && g.st === 'soak') g.st = 'leave';
       bathSkinInit(g, Array.isArray(src.skin) ? src.skin : null);
+      g.revisit = !!src.revisit;
+      g.loft = src.loft === 'cold' || src.loft === 'falls' ? src.loft : '';
+      if (typeof bathPersonRestore === 'function') bathPersonRestore(g, src.person);
       s.visit = 'inside'; bathGuests.push(g);
       // Save migrations and interrupted transitions cannot duplicate a visitor.
       for (var j = skySlimes.length - 1; j >= 0; j--) if (skySlimes[j].id === s.id) skySlimes.splice(j, 1);

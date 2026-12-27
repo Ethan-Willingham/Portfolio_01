@@ -1,0 +1,235 @@
+// Run with node tools/test-bath-lodge.cjs. Only the main tub and the fire
+// are held steady. The lodge, inventories, visits and surface bodies are live.
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const sources = ['072-bath', '074-bath-service', '074-bath-motion', '074-bath-tools',
+  '074-bath-skin', '074-bath-silos', '074-bath-thermal', '074-bath-personality',
+  '075-bath-bell', '075-bath-lodge', '075-bath-pools', '075-bath-play', '075-bath-hand', '077-hearth-materials',
+  '079-forge-resources', '081-creek', '340-jello', '347-slime-locomotion', '347-surface-slimes',
+  '348-sky-slimes'].map(name => new vm.Script(fs.readFileSync(
+    path.join(__dirname, '../js/sluice', name + '.js'), 'utf8'), { filename:name }));
+
+function room() {
+  let seed = 29, time = 0, emitted = 0;
+  const math = Object.create(Math);
+  math.random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
+  const s = {
+    Math:math, window:{ location:{ search:'' } }, performance:{ now:() => time },
+    TILE:32, SKY_ROWS:16, COLS:320, TOTAL_ROWS:500, GRAVITY:600, worldScale:0.76,
+    PLAYER_W:22, PLAYER_H:26, player:{ x:5200, y:486, vx:0, vy:0 }, tileAt:() => null,
+    ENABLE_BATH:true, ENABLE_JELLO:true, gameOver:false, gamePaused:false, gameWon:false,
+    hearthView:'bath', hearthToolTime:0, hearthTendCancel(){}, hearthRoomSave:() => null, hearthRoomRestore(){},
+    sfxPlay(){}, saveNow(){}, showMsg(){}, money:0, cargo:[],
+    cargoType:u => u.type || u, cargoShiny:u => !!u.shiny,
+    liquidCatalog:[{id:0},{id:1},{id:2}], liquidWGPU:null, liquidCount:0, mineralLiquidParked:{},
+    liquidToolSync(){}, liquidToolImpulse(){}, liquidExtractRect:() => 0, limit:Infinity,
+    liquidToolEmit(type,n,x,y,vx,vy) {
+      assert.equal(type,0);
+      assert([x,y,vx,vy].every(Number.isFinite));
+      const accepted = Math.min(s.limit,n);
+      emitted += accepted;
+      return accepted;
+    }
+  };
+  vm.createContext(s);
+  for (const script of sources) script.runInContext(s);
+  s.bathPickSite = () => true;
+  s.banyaDoorX0 = 4700; s.banyaDoorX1 = 4732;
+  s.p3 = {shells:0, earned:0, day:1, archive:[]};
+  s.bathHouseInit(null); s.bathSiloReset();
+  s.bathMode = s.bathRoomReady = true;
+  s.bathOperationsTick = s.bathToolTick = () => {};
+  s.bathWater = 7000;
+  const t = s.bathThermal;
+  t.capacity[0] = t.totalCapacity = s.bathWater * 0.0418;
+  t.energy[0] = 18 * t.totalCapacity;
+  t.temperature[0] = t.meanC = 38;
+  function reload() {
+    const water = s.bathWater; // the main tub lives in the separate liquid save
+    const save = JSON.parse(JSON.stringify(s.bathServiceSave()));
+    s.bathServiceRestore(save);
+    s.bathWater = water;
+  }
+  function step(seconds) {
+    for (let i = 0; i < Math.round(60 * seconds); i++) {
+      time += 1000 / 60;
+      s.bathGuestTick(1 / 60);
+    }
+  }
+  function total() {
+    return emitted + s.bathWaterCount() + s.bathLofts.cold.count + s.bathLofts.falls.count;
+  }
+  return {s, reload, step, total, emitted:() => emitted};
+}
+
+// The cascade draws from both the queue and tank. Its gate can only debit
+// water accepted by the particle solver, even through a blocked outlet.
+{
+  const {s, reload, step, total, emitted} = room();
+  s.bathChangeGear('falls');
+  assert(!s.bathFixture('falls').on, 'empty reserves cannot install a full pool');
+  s.bathSiloQueue(0,250,36); s.bathSiloPut(0,0,1250,20);
+  s.bathChangeGear('falls'); s.bathChangeGear('cold');
+  const falls = s.bathLofts.falls, cold = s.bathLofts.cold;
+  assert.equal(falls.count,1000); assert.equal(falls.temp,24);
+  assert.equal(cold.count,500); assert.equal(s.bathWaterCount(),0);
+  s.bathLoftMove('falls',1040);
+  s.bathThermal.copperC = 70;
+  const heat = () => falls.temp * falls.count * 0.0418 + s.bathThermal.copperC * s.BATH_COPPER_CAPACITY;
+  const original = heat();
+  step(1);
+  assert(falls.temp > 24 && cold.temp < 20);
+  assert(Math.abs(original - heat()) < 1e-7, 'heat gained in the cascade comes from the copper');
+  s.limit = 0; s.bathLoftGate('falls'); step(2);
+  assert(!falls.open && emitted() === 0 && falls.count === 1000, 'blocked outlet shuts without loss');
+  s.limit = 3; s.bathLoftGate('falls'); step(1);
+  assert(emitted() > 0 && emitted() <= 180);
+  assert.equal(s.bathThermal.pendingInlets.reduce((n,v) => n + v.count,0),emitted());
+  assert.equal(total(),1500);
+  const before = [falls.count,falls.temp,cold.count,cold.temp];
+  reload();
+  const pool = s.bathLofts.falls, plunge = s.bathLofts.cold;
+  assert.deepEqual([pool.count,pool.temp,plunge.count,plunge.temp],before);
+  assert(pool.open && !plunge.open && s.bathFixture('falls').x === 1040);
+  s.limit = Infinity; step(4);
+  assert.equal(emitted(),1000); assert(!pool.count && !pool.open);
+  s.bathChangeGear('cold');
+  assert.equal(s.bathWaterCount(),500); assert.equal(total(),1500);
+  s.bathLoftGate('falls');
+  assert.equal(pool.count,500); assert.equal(pool.temp,plunge.temp);
+  assert(!pool.open, 'first tap on an empty gate refills without pouring');
+  s.bathChangeGear('falls'); reload();
+  assert.equal(s.bathWaterCount(),500); assert.equal(total(),1500);
+}
+
+// Only warm water should advance a guest's visit. Placement and the
+// submerged guest must survive a reload independently of the lower tub.
+{
+  const {s, reload, step} = room();
+  s.bathSiloPut(0,0,2000,20);
+  s.bathChangeGear('cold'); s.bathChangeGear('falls');
+  s.bathThermal.copperC = s.bathLofts.falls.temp = 38;
+  assert(s.bathGuestAccept(s.skySlimeFresh(0,0)));
+  function place(key) {
+    const g = s.bathGuests[0];
+    Object.assign(g,{manual:true, st:'play', hop:null, loft:''});
+    Object.assign(g.s,{x:s.bathFixture(key).x, y:s.bathLofts[key].y + 20, vx:0, vy:0});
+    Object.assign(s.bathTool,{held:g, x:g.s.x, y:g.s.y});
+    step(0.1); s.bathToolRelease(true); step(1);
+    assert(g.loft === key && g.s.wet > 0.25);
+  }
+  place('cold');
+  assert.equal(s.bathGuests[0].soak,0);
+  s.bathWater = 0;
+  place('falls');
+  const progress = s.bathGuests[0].soak;
+  assert(progress > 0);
+  reload();
+  const g = s.bathGuests[0];
+  assert.equal(g.loft,'falls'); assert.equal(g.soak,progress);
+  s.bathLoftGate('falls'); step(4);
+  assert(!g.loft && !g.paid && Number.isFinite(g.s.y));
+}
+
+// Purchases consume one chosen currency. Switching or removing an owned
+// treatment must remain free after the game has been saved.
+{
+  const {s, reload} = room();
+  s.p3.shells = 2;
+  s.bathChooseStone('quartz','shell');
+  assert(!s.bathHouse.bought.quartz && s.p3.shells === 2);
+  s.bathChooseStone('amethyst','shell');
+  assert(s.bathMix().amethyst && s.p3.shells === 0);
+  s.bathSiloPut(1,2,99,28); s.bathChooseStone('salt','ore');
+  assert(!s.bathHouse.bought.salt && s.bathLiquidCount(2) === 99);
+  s.bathSiloQueue(2,11,28); s.bathChooseStone('salt','ore');
+  assert.equal(s.bathLiquidCount(2),10);
+  assert(s.bathMix().density > 1 && !s.bathMix().amethyst);
+  s.forgeGive('amber',2); s.bathChooseStone('amber','ore');
+  assert.equal(s.forgeCount('amber'),1);
+  assert(s.bathMix().viscosity > 1 && s.bathMix().density === 1);
+  const shiny = {type:'gold', shiny:true};
+  s.cargo.push(shiny); s.bathChooseStone('gold','ore');
+  assert(!s.bathUpgrade('gold'));
+  s.cargo.push('gold','copper');
+  s.bathChooseStone('gold','ore'); s.bathChooseStone('copper','ore');
+  assert.deepEqual(s.cargo,[shiny]);
+  reload();
+  assert(s.bathUpgrade('gold') && s.bathUpgrade('copper') && s.bathMix().viscosity > 1);
+  s.bathChooseStone('gold','shell'); assert(!s.bathUpgrade('gold'));
+  s.bathChooseStone('gold','ore'); assert(s.bathUpgrade('gold'));
+  s.bathChooseStone('amber','ore'); assert.equal(s.bathMix().viscosity,1);
+  s.bathChooseStone('salt','ore'); assert(s.bathMix().density > 1);
+  s.bathChooseStone('amethyst','shell'); assert(s.bathMix().amethyst);
+  assert.equal(s.forgeCount('amber'),1); assert.equal(s.bathLiquidCount(2),10);
+  assert.equal(s.p3.shells,0); assert.deepEqual(s.cargo,[shiny]);
+}
+
+// Keep two guests together through a full soak, take them out to the
+// surface, then call them back using the remembered friendship.
+{
+  const {s, reload, step} = room();
+  s.bathHouse.hold = true;
+  for (const x of [1150,1210]) {
+    const body = s.skySlimeFresh(x,0);
+    assert(s.bathGuestAccept(body));
+    const g = s.bathGuests.at(-1);
+    Object.assign(g,{st:'play', manual:true, hop:null});
+    Object.assign(body,{x, y:s.bathWaterline() + 10, r:25, vx:0, vy:0});
+  }
+  const ids = Array.from(s.bathGuests,g => g.s.id);
+  const rewards = () => [s.bathServed,s.money,s.p3.earned,s.p3.shells,s.p3.archive.length];
+  step(23);
+  const once = [2,2 * s.BATH_VISIT.pay,2,2,2];
+  assert.deepEqual(rewards(),once);
+  for (const g of s.bathGuests) {
+    const m = s.bathMemory(g);
+    assert(m.bond >= 30 && m.buddy === ids[1 - g.slot] && m.visits === 1);
+    assert(g.revisit && !g.paid && g.s.bathed);
+  }
+  reload();
+  assert(s.bathHouse.hold);
+  s.bathLodgeLeave(); step(3);
+  assert.equal(s.bathGuests.length,0);
+  assert(ids.every(id => s.bathResident(id)));
+  assert(s.bathRecall(ids[0],true));
+  assert.deepEqual(Array.from(s.bathGuests,g => g.s.id),ids);
+  assert.equal(s.jelloBodies.length,0); assert.equal(s.jelloCount,0);
+  assert(!s.bathRecall(ids[0],true));
+  step(5); reload();
+  for (const g of s.bathGuests) {
+    assert(g.revisit && g.s.bathed && g.s._bathMorph === 1);
+    assert.equal(s.bathMemory(g).visits,2);
+    assert.equal(g.person.memory,s.bathMemory(g));
+  }
+  step(22);
+  s.bathLodgeLeave(); step(3);
+  assert.equal(s.bathGuests.length,0); assert.equal(s.jelloBodies.length,2);
+  assert(ids.every(id => s.bathResident(id)));
+  assert.deepEqual(rewards(),once,'neither staying nor visiting again pays twice');
+  // One free spot allows the requested friend but keeps their buddy outdoors.
+  assert(s.bathGuestAccept(s.skySlimeFresh(0,0)));
+  assert(s.bathRecall(ids[0],true));
+  assert(!s.bathResident(ids[0]) && s.bathResident(ids[1]));
+  assert(!s.bathRecall(ids[1],false));
+  assert.equal(s.jelloCount,s.jelloTotalPoints());
+}
+console.log('PASS bathhouse pools, mineral purchases, bonded guests, recall and save/restore');
+
+{
+  const {s,step,reload}=room();
+  const body=s.skySlimeFresh(0,0);
+  assert(s.bathGuestAccept(body));
+  const g=s.bathGuests[0],b=s.bathBell;
+  Object.assign(body,{x:b.x-24,y:b.y+b.len,vx:195,vy:0});
+  g.manual=true;g.st='play';
+  s.bathBellContact(g,false);
+  assert(b.w>0 && body.vx<195);
+  assert.equal(s.bathMemory(g).rings,1);
+  step(.2);
+  assert(b.a>0);
+  reload();
+  assert.equal(s.bathHouse.records[body.id].rings,1);
+  assert.equal(s.p3.shells,0);
+}
+console.log('PASS bell impact transfers momentum and survives a reload in the guest book');

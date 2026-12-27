@@ -28,7 +28,7 @@
         }
         return;
       }
-      if (!gamePaused && (e.key === 'p' || e.key === 'P')) {
+      if (!bathMode && !gamePaused && (e.key === 'p' || e.key === 'P')) {
         e.preventDefault();
         if (!e.repeat && !sluiceStationToggle() && !sluiceStationNear()) showMsg('The sluice is at the surface station. Dock to unload your bulk bin.');
         return;

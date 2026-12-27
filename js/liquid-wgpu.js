@@ -8648,7 +8648,8 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     if (inBath) {
       // Two fixed lanterns above the copper. Broken highlights track the
       // local surface and thin falling edges, including the splash at entry.
-      let warmth = rp.reconstruction.w;
+      let treatment = floor(rp.reconstruction.w * 0.5);
+      let warmth = rp.reconstruction.w - 2. * treatment;
       let x = wp.x + rp.reconstruction.y;
       let edge = vec2i(max(1, i32(2. * rp.dpws)), 0);
       let slope = clamp(creekMass(vec2i(fieldPx) - edge) - creekMass(vec2i(fieldPx) + edge), -1., 1.);
@@ -8660,6 +8661,9 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
       let scatterK = .74 * (1. - .86 * max(cap,thread));
       waterRGB = mix(sky, pool, scatterK);
       waterRGB += (.06 + .04*flicker) * vec3f(.13,.64,.69) * (1.-scatterK);
+      if (treatment == 1.) {waterRGB = mix(waterRGB,vec3f(.19,.79,.86),.32);}
+      if (treatment == 2.) {waterRGB = mix(vec3f(.97,.73,.24),vec3f(.51,.18,.045),scatterK);}
+      if (treatment == 3.) {waterRGB = mix(vec3f(.82,.66,1.),vec3f(.29,.16,.62),scatterK);}
       let sheen = cap * (.43 + .40*smoothstep(-.9, .9, flicker));
       waterRGB = mix(waterRGB, vec3f(.80, .98, 1.), min(1., sheen + 1.35*foam));
       waterRGB = mix(waterRGB, vec3f(1., .84, .45), lantern * (.75*cap + .07*thread));
@@ -11251,7 +11255,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     // Bath and outdoor views are disjoint. A negative datum selects the
     // lantern reflections, leaving the shared velocity film in the alpha lane.
     if (view.bathView) {
-      rh[33] = -view.bathView.mid; rh[34] = view.bathView.seconds; rh[35] = view.bathView.warmth;
+      rh[33] = -view.bathView.mid; rh[34] = view.bathView.seconds; rh[35] = view.bathView.warmth + 2 * (view.bathView.treatment || 0);
     }
     rh.fill(0,36,48);
     if(instance.materialSlip && instance.materialSlip.grainColors)rh.set(instance.materialSlip.grainColors,36);

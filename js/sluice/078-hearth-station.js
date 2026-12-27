@@ -61,6 +61,11 @@
     if (hearthHand.rack) return next('', 'Pick a fuel or a mineral tint.');
     if (hearthHand.silos) return next('', bathNoticeT ? bathNotice : 'Choose a liquid for the hose. Guests need fresh water.');
     if (bathNoticeT > 0) return next('', bathNotice);
+    if (typeof bathSpecial !== 'undefined' && bathSpecial) {
+      if (bathSpecial === 'poker') return next('', 'Drag through the coals to turn them. Tap Stow poker to put it away.');
+      if (bathSpecial === 'brush') return next('', 'Scrub a warm, wet shell back and forth. Tap Brush again for bare hands.');
+      return next('', 'Sweep through the water or nudge a toy. Tap Paddle again for bare hands.');
+    }
     if (mode === 'hand') return next('', 'Release to throw. A guest only soaks while floating free.');
     if (mode === 'claw') return next('', bathTool.held ? 'Move over the water and tap to release.' : 'Tap a guest to grab them. Tap Claw again to put it away.');
     if (mode === 'hose') {
@@ -73,9 +78,14 @@
     if (hearthHand.tools) return bed.ashLoad > 0.3 ? next('ash', 'Rake the ash to let air through the grate.') :
       next('', 'Use the hose to pour by hand or the claw to lift a guest.');
     if (bathTap.left) return next('', 'The tap stops on its own. Tap again to stop early.');
+    var cooling = bathGuests.find(function (g) { return g.loft && !g.paid && !g.revisit && !bathLoftReady(g); });
+    if (cooling && bathCanServe()) return next('', 'Drag ' + p3Name(cooling.s.id) + ' back to the warm tub to keep soaking.');
+    if (bathGuests.some(function (g) { return g.revisit && !g.paid; }) &&
+        !bathGuests.some(function (g) { return !g.revisit && !g.paid; }))
+      return next('', 'Toss a friend onto the springboard. Send them home in Guests.');
     if (bathWater < BATH_MIN_WATER) {
       if (bathTap.settle) return next('', 'Filling the copper tub.');
-      if (bathWaterCount() + bathWater < BATH_MIN_WATER) return next('', 'Need more water. Leave and scoop from the spring with F.');
+      if (bathWaterCount() + bathWater < BATH_MIN_WATER) return next('', 'Get water in Build → Stock or scoop from the spring with F.');
       return next('fill', bathWaterCount() + bathWater < BATH_FILL ?
         'Fill the tub with the water in reserve.' : 'Fill the tub. The brass tap stops at 70 L.');
     }
@@ -83,8 +93,11 @@
       'Cooling to 38°C. Soaks resume at 48°C.' : 'Too hot for guests. Open the vent or mix in cold water.');
     if (bathCanServe()) {
       if (bathGuests.some(function (g) { return !g.paid; })) {
-        if (bathGuests.some(function (g) { return !g.paid && g.st !== 'soak'; }))
+        if (bathGuests.some(function (g) { return !g.paid && !g.revisit && !g.loft && g.st !== 'soak'; }))
           return next('', 'Guests jump in on their own. You can also pick them up and toss them.');
+        if (typeof bathHouse !== 'undefined' && bathHouse && bathGuests.some(function(g){
+          return !g.paid && !g.revisit && !g.loft && g.soak > 1 && g.soak < 9;
+        })) return next('', 'Try Brush. Scrub the wet crust to help it break away.');
         return next('', bathThermal.damper > 0 ? 'The damper is venting heat to keep the bath comfortable.' :
           'Drag the water to make waves. Guests keep soaking while you mine.');
       }
@@ -94,7 +107,7 @@
     if (!fuel) {
       if (hearthMaterial(current).role !== 'fuel' || !stock) {
         var available = HEARTH_MATERIAL_ORDER.some(function (id) { return hearthMaterial(id).role === 'fuel' && hearthMaterialCount(id); });
-        return available ? next('fuels', 'Choose a fuel from the rack to heat the bath.') : next('', 'Out of fuel. Mine coal and bring it back in your rig.');
+        return available ? next('fuels', 'Choose a fuel from the rack to heat the bath.') : next('', 'Get coal in Build → Stock or mine some in the valley.');
       }
       return next('drop', 'Add one piece of ' + hearthMaterial(current).label.toLowerCase() + ' or drag it into the firebox.');
     }
@@ -138,7 +151,7 @@
         var piece = hearthHandPreview();
         hearthDrawCoal(c, piece, 0, 0, Math.min(0.66, 16 / piece.r), hearthToolTime);
       } else if (icon === 'air') {
-        var air = Math.max(0, hearthBeds.boiler.air);
+        var air = Math.max(0, hearthBeds.boiler.air, typeof hearthTendSqueeze === 'function' ? hearthTendSqueeze() : 0);
         c.rotate(-0.18);
         c.fillStyle = '#4a261e'; c.fillRect(-15, -7 + 6*air, 29, 15 - 6*air);
         c.strokeStyle = '#150f12'; c.lineWidth = 3;
@@ -185,6 +198,7 @@
     c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.fillStyle = BLD.woodDeep; c.fillRect(r.x, r.y, r.w, r.h);
     hearthDrawCasing(c, box, bed, bathBoilerHover, !L.landscape);
+    if (typeof hearthTendDraw === 'function') hearthTendDraw(c, L);
     var rack = L.controls, guide = bathGuide(), a = guide.action;
     var padding = L.compact ? 5 : 11;
     bathInteriorTimber(c, rack.x - padding, rack.y - padding, rack.w + padding * 2, rack.h + padding * 2);
@@ -206,7 +220,7 @@
       else bathControl(c, L.tools[3], 'hand', 'Tongs', false);
       bathControl(c, L.water, 'liquids', 'Tanks', a === 'liquids');
       bathControl(c, L.ash, 'ash', hearthHand.rake ? 'Raking' : 'Rake ash', a === 'ash');
-      bathControl(c, L.pump, 'pump', 'Bellows', a === 'pump');
+      bathControl(c, L.pump, 'poker', 'Fire poker', false);
       bathControl(c, L.tools[4], 'tools', 'Back', true);
     } else {
       bathControl(c, L.fill, 'fill', bathTap.left ? 'Stop tap' : bathTap.settle ? 'Filling…' : adding ? 'Add water' : 'Fill tub', remaining, a === 'fill' || !!bathTap.left, 'water');
@@ -217,7 +231,8 @@
         bathControl(c, L.action, 'light', 'Light fire', 'Flint & steel', a === 'light' || hearthHand.mode === 'striker', 'flint');
       }
       bathControl(c, L.pump, 'fuels', 'Fuel rack', a === 'fuels');
-      bathControl(c, L.tools[4], 'tools', 'Tools', a === 'ash');
+      var poker = typeof bathSpecial !== 'undefined' && bathSpecial === 'poker';
+      bathControl(c, L.tools[4], poker ? 'poker' : 'tools', poker ? 'Stow poker' : 'Tools', a === 'ash' || poker);
     }
     if (bathMainRoomVisible()) {
       var pt = bathTapPoint(), radius = Math.max(22, 23 * worldScale);

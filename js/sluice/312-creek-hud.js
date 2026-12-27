@@ -56,6 +56,7 @@
       p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+
       p3Btn('bell','Ring bell','','','Invite a visitor from outside')+'</div></div>'+
       '</div><div id="hc-earned" role="status"></div><section id="hc-desk" hidden></section>';
+    if (typeof bathWallBuild === 'function') bathWallBuild(root);
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
     root.addEventListener('click',function(e){
@@ -170,6 +171,7 @@
     return '';
   }
   function p3BathHud() {
+    if (typeof bathDeskSync === 'function') bathDeskSync(false);
     var a = p3El, temp = bathThermalTemperature(), ready = bathCanServe();
     var guest = p3InviteCandidate(), guide = bathGuide();
     var enough = bathWater >= BATH_MIN_WATER;
@@ -185,12 +187,20 @@
     var cue = guide.text;
     if (guide.action === 'bell' && guest) cue = 'Bath ready. Ring the bell to invite a guest.';
     if (guide.action === 'bell' && !guest) cue = 'Bath ready. Guests will jump in on their own. You can keep mining.';
+    if (typeof bathPointHint === 'function' && !bathNoticeT) cue = bathPointHint() || cue;
     p3Text(a.teach, cue);
     a.steam.classList.toggle('tray', hearthHand.rack || hearthHand.silos);
     a.bell.hidden = !guest;
     if (guest) p3Text(a.bell.querySelector('span'), 'Invite ' + p3Name(guest.id));
     p3Text(a.guestlist, bathGuests.map(function (g) {
       var soaking = !g.paid && ready && g.st === 'soak' && bathTool.held !== g;
+      if (g.revisit && !g.paid) return p3Name(g.s.id) + '  visiting';
+      if (g.loft && !g.paid) {
+        var left = bathLofts[g.loft].count;
+        if (!left) return p3Name(g.s.id) + '  dry';
+        if (!bathLoftReady(g)) return p3Name(g.s.id) + (g.loft==='cold'?'  cooling':'  paused');
+        soaking = bathTool.held !== g && g.s.wet > 0.25;
+      }
       return p3Name(g.s.id) + '  ' + (g.paid ? 'paid' : soaking ?
         Math.ceil(BATH_VISIT.seconds - g.soak) + 's left' : g.soak > 0 ? 'paused' : g.st === 'wait' || g.st === 'soak' ? 'waiting' : g.st === 'play' ? 'playing' : 'arriving');
     }).join('\n') || '$' + BATH_VISIT.pay + ' + 1 shell per guest');
@@ -209,6 +219,7 @@
     var retreat=!bathMode && !combatReduceMotion?lunarEase((lunarAltitude()-116)/12):0;
     if (retreat || a.game.style.opacity) a.game.style.opacity=retreat?String(1-retreat):'';
     if (a.game.inert!==(retreat>.88)) a.game.inert=retreat>.88;
+    if (!bathMode && a.lodge) a.lodge.hidden=true;
     a.bath.hidden=!ENABLE_BATH;
     a.outdoors.hidden=bathMode;a.warm.hidden=!bathMode;
     var height=Math.max(52,Math.round(consoleHeight()));

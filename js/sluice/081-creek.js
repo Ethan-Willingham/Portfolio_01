@@ -33,7 +33,9 @@
     siphon.capacity = [16000,16000,25000,38000][p3.pump] || 16000;
   }
   function p3Name(id) {
-    var names=['Fig','Pip','Mochi','Plum','Taro','Bramble','Poppy','Miso','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Orbit','Mallow'];
+    var names=['Pebble','Pip','Mochi','Bramble','Fig','Orbit','Miso','Plum','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Poppy','Mallow'];
+    if (typeof bathHouse !== 'undefined' && bathHouse && id <= bathHouse.legacyThrough)
+      names=['Fig','Pip','Mochi','Plum','Taro','Bramble','Poppy','Miso','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Orbit','Mallow'];
     return names[id%names.length]+(id>=names.length ? ' '+(1+Math.floor(id/names.length)) : '');
   }
   function p3GrantShell(n, guest) {
@@ -125,6 +127,7 @@
   }
   function p3Tick(dt) {
     if (!p3 || gameOver || gameWon || gamePaused || shopState!=='closed') return;
+    if (typeof bathLandingTick === 'function') bathLandingTick();
     p3.played+=dt;
     p3.hold=Math.max(0,p3.hold-dt);
     if (bathMode) { p3Jet.pointer=null;return; }

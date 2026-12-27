@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [dest, mode] = process.argv.slice(2);
-if (!dest || !/\.html$/i.test(dest) || (mode && mode !== '--live')) {
-  throw new Error('Usage: node tools/pack-hollow.mjs <output.html> [--live]');
+if (!dest || !/\.html$/i.test(dest) || (mode && mode !== '--live' && mode !== '--bathhouse')) {
+  throw new Error('Usage: node tools/pack-hollow.mjs <output.html> [--live|--bathhouse]');
 }
 const output = path.resolve(dest);
 if (output === path.join(root, 'grand-motherload.html')) throw new Error('Choose a separate output file');
@@ -74,6 +74,8 @@ function script(file) {
 
 const marker = '<!-- Bundled game media -->';
 const html = read('grand-motherload.html')
+  .replace('<html ', mode === '--bathhouse' ? '<html data-bathhouse ' : '<html ')
+  .replace('<title>Sluice', mode === '--bathhouse' ? '<title>The Bathhouse · Sluice' : '<title>Sluice')
   .replace('<meta charset="UTF-8">', '')
   .replace('<head>', '<head>\n  <meta charset="UTF-8">\n  <link rel="icon" href="data:,">')
   .replace(/<!-- Google tag [\s\S]*?(?=<meta name="viewport")/, '')

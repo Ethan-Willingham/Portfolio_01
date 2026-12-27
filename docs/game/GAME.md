@@ -106,6 +106,11 @@ with the joined vessel on the right and controls under the waiting landing.
 The copper rim meets the waiting floor. Short viewports scale the joined
 vessel while keeping 44px touch targets. Visitors enter a warm bath
 automatically and each nameplate tracks the guest's soak.
+Press V in town to enter or leave. Brush and Paddle act on the bodies
+and water. Build fits toys, upper pools, a reversible current and mineral
+treatments. Guests keeps a book of visits, tricks and friendships. Use
+`node tools/pack-hollow.mjs Bathhouse.html --bathhouse` after building to
+open directly at the lodge with the valley accessible through Leave.
 The hose outlet stays outside the copper even when dragged against the liner,
 so a low aim still pours into the bowl.
 Its ceiling stays in the physical main room; liquid previously poured into

@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.5.5';
+  var GAME_VERSION = 'v29.5.6';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -2015,7 +2015,8 @@
             camX: cam.x, camY: cam.y,
             snowLight: scatDayWeight(computeSunElevation(timeOfDay)),
             workLamp: !bathMode && !gameOver && !gameWon && !deathSceneCapture ? rigLamp : null,
-            bathView: bathMode ? { mid: BATH_CX_COL * TILE + TILE, seconds: hearthToolTime,
+            bathView: bathMode ? { treatment: typeof bathHouse !== 'undefined' && bathHouse ?
+              ({salt:1, amber:2, amethyst:3}[bathHouse.blend] || 0) : 0, mid: BATH_CX_COL * TILE + TILE, seconds: hearthToolTime,
               warmth: Math.min(1, Math.max(0, (bathThermalTemperature() - 20) / 22)) } : null,
             creekY: bathMode ? 0 : SKY_ROWS*TILE, glintTime: surfaceWind.age || 0, windTravel: surfaceWind.distance || 0,
             airborneSnow: snowDrawEnabled() ? snow.grains : null,
@@ -7521,7 +7522,7 @@
         }
         return;
       }
-      if (!gamePaused && (e.key === 'p' || e.key === 'P')) {
+      if (!bathMode && !gamePaused && (e.key === 'p' || e.key === 'P')) {
         e.preventDefault();
         if (!e.repeat && !sluiceStationToggle() && !sluiceStationNear()) showMsg('The sluice is at the surface station. Dock to unload your bulk bin.');
         return;
@@ -12798,6 +12799,11 @@
     // while lively (see the const block in 020). The gm levers stay the
     // pristine SETTLED targets; the module mirrors carry the blend.
     liquidDampEff = LIQUID_DAMP_LIVE + (LIQUID_DAMPING - LIQUID_DAMP_LIVE) * LIQUID_CALM;
+    // The amber insert dissipates shear on both water solvers. These
+    // frame-local values are recomputed before the next outdoor step.
+    if (typeof bathHouse !== 'undefined' && bathHouse && bathMode && bathHouse.blend === 'amber') {
+      liquidGridViscEff = Math.max(liquidGridViscEff, 0.40); liquidDampEff *= 0.991;
+    }
     liquidMotionEff = LIQUID_MOTION_LIVE + (LIQUID_WATER_MOTION_SCALE - LIQUID_MOTION_LIVE) * LIQUID_CALM;
     // v26.58: ready-gated (see the raw-branch note): tests run at module
     // defaults, hosts push after Stage 8, and Stage 5 stops flaking.
@@ -15021,6 +15027,7 @@
   }
   function bathSwap(toInside) {
     if (bathFading || (toInside && !ENABLE_BATH)) return;
+    if (!toInside && typeof bathLodgeLeave === 'function') bathLodgeLeave();
     bathTapReset();
     bathToolReset();
     surfaceSlimeGrabEnd(undefined, true);
@@ -15254,6 +15261,7 @@
     return wx >= cx - 110 && wx <= cx + 110 && wy >= gy - 220 && wy <= gy;
   }
   function bathPointerMove(e) {
+    if (typeof bathHandMove === 'function' && bathHandMove(e, false)) return;
     if (bathToolPointerMove(e)) return;
     if (bathMode && hearthPointerMove(e)) return;
     if (!bathMode || !bathPtrDown) return;
@@ -15266,6 +15274,7 @@
     if (rct.height) bathScrollT -= dy * (canvas.height / rct.height) / (dpr * worldScale);
   }
   function bathPointerUp(e) {
+    if (typeof bathHandMove === 'function' && bathHandMove(e, true)) return;
     if (bathToolPointerUp(e)) return;
     if (bathMode && hearthPointerUp(e)) return;
     var wasDown = bathPtrDown;
@@ -15698,9 +15707,10 @@
       canvas.addEventListener('pointermove', bathPointerMove);
       canvas.addEventListener('pointerup', bathPointerUp);
       canvas.addEventListener('pointercancel', function (e) { if (bathTool.pointer === e.pointerId) bathToolCancel(); bathPtrDown = false; hearthCancelDrag(); hearthClearBoilerHover(); });
-      canvas.addEventListener('pointerleave', hearthClearBoilerHover);
+      canvas.addEventListener('pointerleave', function () { hearthClearBoilerHover(); if (bathHand.id === null) bathHand.show = false; });
       canvas.addEventListener('lostpointercapture', function (e) {
         if (bathTool.pointer === e.pointerId) bathToolCancel();
+        if (bathHand.id === e.pointerId) bathHandCancel();
         if ((hearthPress && hearthPress.pointer === e.pointerId) || (hearthDrag && hearthDrag.pointer === e.pointerId) || hearthHand.pointer === e.pointerId) hearthCancelDrag();
       });
       window.addEventListener('blur', bathToolCancel);
@@ -16033,6 +16043,7 @@
     mist.addColorStop(0, '#10182f4d'); mist.addColorStop(0.38, '#13152113');
     mist.addColorStop(0.88, '#ffe3c51c'); mist.addColorStop(1, '#f1ffff66');
     c.fillStyle = mist; c.fillRect(0, 0, w, h);
+    if (typeof bathWindowDew === 'function') bathWindowDew(c, w, h, side);
     var count = Math.max(2, Math.round(w / 74));
     for (var b = 1; b < count; b++) {
       var bar = b * w / count;
@@ -16150,7 +16161,8 @@
       var lx = mid + (k ? 167 : -167);
       bathInteriorLantern(c, lx, lintelY + 6 * detailScale, detailScale * 1.35);
     }
-    bathInteriorNameboard(c, mid, signY, detailScale);
+    if (view || worldScale >= 0.65) bathInteriorNameboard(c, mid, signY, detailScale);
+    if (typeof bathWallDetails === 'function') bathWallDetails(c, curve, left, floor, glassTop, glassHeight);
     // The rubber seal ends at the actual origin of the jet.
     var tap = bathTapPoint(), tapX = tap.x, tapY = tap.y;
     c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = BLD.outline; c.lineWidth = 12;
@@ -16214,9 +16226,15 @@
       if (foreground) ctx = foreground;
       ctx.setTransform(ws, 0, 0, ws, -Math.round(cam.x * ws), -Math.round(cam.y * ws));
       bathArrivalDraw(ctx);
+      if (typeof bathAtmosphere === 'function') bathAtmosphere(ctx);
+      if (typeof bathLoftDraw === 'function') bathLoftDraw(ctx);
+      if (typeof bathPlayDraw === 'function') bathPlayDraw(ctx);
+      if (typeof bathBellDraw === 'function') bathBellDraw(ctx);
       bathDrawGuests();
+      if (typeof bathPersonDraw === 'function') bathPersonDraw(ctx);
       if (typeof bathThermalDraw === 'function') bathThermalDraw(ctx);
       bathToolDraw(ctx);
+      if (typeof bathDrawHand === 'function') bathDrawHand(ctx);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       hearthButtons = [];
       hearthDrawStation(ctx);
@@ -16650,11 +16668,22 @@
   function bathGuestLaunch(g) {
     var s = g.s, c = bathToolBounds().curve;
     var lift = Math.sqrt(2 * SKY_SLIME_GRAVITY * (g.slot ? 55 : 43));
-    var fall = Math.max(0, bathWaterline() - s.r - s.y);
+    var p = g.person;
+    var board = bathMode && p && typeof bathPlayTarget === 'function' &&
+      (p.kind === 1 || p.memory.throws > 0 || p.memory.dives > 0) ? bathPlayTarget('board') : null;
+    if (board) lift = 126;
+    var fall = Math.max(-20, (board ? board.y : bathWaterline()) - s.r - s.y);
     var time = (lift + Math.sqrt(lift * lift + 2 * SKY_SLIME_GRAVITY * fall)) / SKY_SLIME_GRAVITY;
     // Aim once, compensating for air resistance. The water and other guest
     // can still deflect the jump, as can a grab or a jet from the hose.
-    var target = (c.x0 + c.x1) * 0.5 + (g.slot ? 4 : -84);
+    var target = board ? board.x - 33 : (c.x0 + c.x1) * 0.5 + (g.slot ? 4 : -84);
+    if (bathMode && !board && p && p.memory.cannonballs && bathGuests.length === 2) {
+      var friend = bathGuests[bathGuests[0] === g ? 1 : 0];
+      if (friend.s.wet > 0.25 && !friend.paid && !friend.loft && !bathTool.held) {
+        var side = friend.s.x < (c.x0 + c.x1) * 0.5 ? 1 : -1;
+        target = friend.s.x + side * (friend.s.r + s.r + 12);
+      }
+    }
     s.vx = (target - s.x) * BATH_AIR_DRAG / (1 - Math.exp(-BATH_AIR_DRAG * time));
     s.vy = -lift; s.spin = s.vx / (s.r * 5);
     s._impactNX = 0; s._impactNY = -1; s.squashV = -2.5;
@@ -16666,6 +16695,10 @@
     if (speed < 38 || s._impactT > 0) return;
     s._impactT = 0.12; s._impactNX = nx; s._impactNY = ny;
     s.squashV = Math.min(5.5, speed * 0.016);
+    if (s._person) {
+      bathDent(s, -nx, -ny, Math.min(6, speed / 48));
+      if (s._person.kind === 3 && speed > 118) bathBrittleHit(s, -nx, -ny, speed);
+    }
     if (speed > 180) skySlimeBlink(s);
     if (bathMode && speed > 100 && s.wet < 0.25)
       sfxPlay('jello-slap', { gain: Math.min(0.48, speed / 850), rate: 25 / s.r });
@@ -16684,7 +16717,10 @@
     var m = bathGuestShape(s);
     ctx.save(); ctx.translate(s.x, s.y);
     ctx.transform(m.xx, m.xy, m.xy, m.yy, 0, 0);
-    ctx.translate(-s.x, -s.y); skySlimeDrawBody(s); ctx.restore();
+    ctx.translate(-s.x, -s.y);
+    if (s._person && s._bathSkin) bathPersonBody(ctx, s, s._person);
+    else skySlimeDrawBody(s);
+    ctx.restore();
     if (!(s.wet > 0.04) || !isFinite(s._bathLine) || !s._bathSkin) return;
     // The guest is on the foreground canvas. Tint the submerged part
     // inside its own live outline so the belly sits below the meniscus.
@@ -16704,7 +16740,8 @@
     s.x += nx * depth; s.y += ny * depth;
     var speed = -(s.vx * nx + s.vy * ny);
     if (speed <= 0) return;
-    var restitution = held || speed < 34 ? 0 : 0.58 * (1 - s.wet);
+    var bounce = s._person && s._person.kind === 2 ? 0.22 : 0.58;
+    var restitution = held || speed < 34 ? 0 : bounce * (1 - s.wet);
     var normal = speed * (1 + restitution);
     // Friction turns sliding into rolling. Disc inertia is m*r*r/2.
     var slip = -s.vx * ny + s.vy * nx - s.spin * s.r;
@@ -16740,11 +16777,12 @@
   }
 
   function bathGuestPair(a, b) {
-    if (a.paid || b.paid || (!a.manual && !b.manual) ||
+    if (a.paid || b.paid || a.loft || b.loft || (!a.manual && !b.manual) ||
         (!a.manual && a.st !== 'wait') || (!b.manual && b.st !== 'wait')) return;
     var p = a.s, q = b.s, gap = p.r + q.r;
     if (Math.hypot(q.x - p.x, q.y - p.y) >= gap) return;
-    var bounds = bathToolBounds(), invP = 1 / (p.r * p.r), invQ = 1 / (q.r * q.r);
+    var bounds = bathToolBounds(), invP = 1 / (p.r * p.r * (p._bathMass || 1));
+    var invQ = 1 / (q.r * q.r * (q._bathMass || 1));
     var shareP = invP / (invP + invQ), shareQ = 1 - shareP;
     a.manual = b.manual = true;
     // Repeat positional correction where a moving guest pins a neighbour
@@ -16784,6 +16822,613 @@
     sfxPlay('liquid-enter', { gain: impact / 700, rate: 25 / s.r });
     skySlimeBlink(s);
   }
+  /* ---- Visitors. The little spring ring is also the liquid boundary. ---- */
+  var BATH_PERSONALITIES = [
+    { trait: 'Skips on water', hue: 154, mass: 0.72, density: 0.51, ideal: 34, softness: 0.45 },
+    { trait: 'Heavy and soft', hue: 334, mass: 1.7, density: 0.94, ideal: 42, softness: 1 },
+    { trait: 'Brittle crust', hue: 32, mass: 1.15, density: 0.79, ideal: 39, softness: 0.23 },
+    { trait: 'Swells in water', hue: 268, mass: 0.92, density: 0.65, ideal: 37, softness: 0.64 },
+    { trait: 'Traps bubbles', hue: 193, mass: 0.85, density: 0.72, ideal: 40, softness: 0.53 },
+    { trait: 'Sticks to friends', hue: 65, mass: 0.96, density: 0.69, ideal: 36, softness: 0.78 }
+  ];
+  var bathGaze = { x: 0, y: 0, life: 0 }, bathMotes = [], bathBristles = [];
+  var bathBrushAge = 0, bathBrushSound = 0;
+
+  function bathPersonReset() {
+    bathMotes.length = bathBristles.length = 0;
+    bathGaze.life = bathBrushAge = bathBrushSound = 0;
+  }
+  function bathGazeAt(x, y) {
+    if (isFinite(x + y)) { bathGaze.x = x; bathGaze.y = y; bathGaze.life = 2; }
+  }
+  function bathKind(g) { return 1 + (Math.max(1, Math.floor(g.s.id || 1)) - 1) % 6; }
+  function bathTrait(g) { return BATH_PERSONALITIES[bathKind(g) - 1].trait; }
+  function bathMood(g) { return g.paid ? 'Happy' : g.person ? g.person.mood : 'Curious'; }
+
+  function bathPersonState(g) {
+    if (g.person) return g.person;
+    var s = g.s, kind = bathKind(g), t = BATH_PERSONALITIES[kind - 1];
+    var memory = typeof bathMemory === 'function' ? bathMemory(g) : {};
+    if (!isFinite(memory.comfortC)) memory.comfortC = t.ideal;
+    if (!isFinite(memory.affinity)) memory.affinity = 0;
+    if (!isFinite(memory.brushTrust)) memory.brushTrust = 0;
+    var p = g.person = s._person = { kind: kind, t: t, memory: memory, radius: s.r,
+      mood: 'Curious', gas: 0, pulse: 0, skip: 0, skipTime: 0, surprise: 0, look: 0,
+      dose: 0, doseC: 20, drink: 0, brush: 0, rinse: 0, pop: 0, toss: 0,
+      grip: false, sticky: 0, wait: 0, bob: 0, happy: false, support: null,
+      flex: new Float32Array(32), speed: new Float32Array(32), push: new Float32Array(32) };
+    s._bathMass = t.mass;
+    s._restRadius = s.r;
+    return p;
+  }
+
+  function bathPersonSave(g) {
+    var p = g.person;
+    return p ? { base: p.radius, r: g.s.r, dose: p.dose, doseC: p.doseC, gas: p.gas } : null;
+  }
+  function bathPersonRestore(g, data) {
+    if (!data || g.paid) return;
+    var p = bathPersonState(g);
+    if (p.kind === 4) {
+      p.radius = g.s._restRadius = skySlimeClamp(Number(data.base) || g.s.r, 22, 27);
+      g.s.r = skySlimeClamp(Number(data.r) || p.radius, p.radius, p.radius * 2.2);
+      p.dose = skySlimeClamp(Math.floor(Number(data.dose) || 0), 0, 400);
+      p.doseC = skySlimeClamp(Number(data.doseC) || 20, 0, 100);
+    }
+    if (p.kind === 5) p.gas = skySlimeClamp(Number(data.gas) || 0, 0, 1);
+  }
+
+  // The surface has 32 radial degrees of freedom. Load spreads along the
+  // ring through damped neighbour springs. Removing the mean area change
+  // makes a dent press the sides out instead of shrinking the guest.
+  function bathDent(s, nx, ny, power) {
+    var p = s._person;
+    if (!p) return;
+    var at = Math.round(Math.atan2(ny, nx) * 16 / Math.PI);
+    for (var i = -4; i <= 4; i++) {
+      var k = (at + i + 32) % 32;
+      p.speed[k] = Math.max(-7, p.speed[k] - power * (1 - Math.abs(i) / 5) * (0.45 + p.t.softness));
+    }
+  }
+  function bathFlex(g, p, dt, held) {
+    var s = g.s, softness = p.t.softness * 0.7 + 0.3 * (s._bathMorph || 0);
+    var support = null;
+    if (!held && p.kind === 2) {
+      if (typeof bathSoftSupport === 'function') support = bathSoftSupport(s);
+      if (!support && (s._ground || g.st === 'wait')) {
+        var b = bathToolBounds();
+        if (s.x < b.curve.x0) support = { x0: b.left, x1: b.curve.x0, y: b.floor };
+      }
+    }
+    p.support = support;
+    var a = p.flex, v = p.speed, load = p.push, stretch = 0;
+    if (held) {
+      var tx = bathTool.x - s.x, ty = bathTool.y - s.y;
+      stretch = Math.min(0.19, Math.hypot(tx, ty) / 360) * softness;
+      var pull = Math.atan2(ty, tx);
+    }
+    for (var i = 0; i < 32; i++) {
+      var angle = i * Math.PI / 16, x = Math.cos(angle), y = Math.sin(angle);
+      var target = stretch ? Math.cos(2 * (angle - pull)) * stretch : 0;
+      if (support) {
+        var px = s.x + x * s.r * 1.34, overhang = Math.max(support.x0 - px, px - support.x1);
+        target += 0.23 * (x * x - y * y) + 0.19 * y;
+        // Unsupported gel pulls the centre of mass toward the free edge.
+        if (overhang > 0 && y > 0) {
+          var loadK = Math.min(1, overhang / (s.r * 0.65));
+          target += loadK * y * 0.46; s.vx += x * loadK * 7 * dt;
+        }
+      }
+      if (p.kind === 5 && y > 0) target -= y * y * p.gas * 0.19;
+      load[i] = target;
+    }
+    var steps = Math.ceil(dt * 120), h = dt / steps;
+    for (var step = 0; step < steps; step++) {
+      var area = 0;
+      for (var i = 0; i < 32; i++) {
+        var lap = a[(i + 31) % 32] + a[(i + 1) % 32] - 2 * a[i];
+        v[i] += ((load[i] - a[i]) * (370 - 225 * softness) + lap * 290 - v[i] * 15) * h;
+        area += (1 + a[i]) * (1 + a[i]);
+      }
+      var correction = (area / 32 - 1) * 0.5;
+      for (var i = 0; i < 32; i++)
+        a[i] = skySlimeClamp(a[i] + v[i] * h - correction, -0.31, 0.42);
+    }
+  }
+
+  // Fig stores actual parcels, then gives them back as it squeezes out.
+  // The reserve is serialized with the visit. Always leave a working bath.
+  function bathFigReturn(g, count) {
+    var p = g.person;
+    if (!p || !p.dose || !count) return;
+    var s = g.s, c = bathToolBounds().curve, send = Math.min(count, p.dose);
+    var cx = (c.x0 + c.x1) * 0.5;
+    var x = skySlimeClamp(s.x, cx - 88, cx + 88), n = 0;
+    for (; n < send; n++) {
+      var k = p.dose - n, dir = k % 2 ? 1 : -1;
+      var px = x + dir * (s.r + 5 + (k % 31) * 1.38);
+      var py = c.y0 + c.depthAt(px) - 11 - Math.floor(k / 31) * 1.38;
+      if (bathMode && typeof addLiquidParticle === 'function' &&
+          addLiquidParticle(0, px, py, dir * 18, -42, 0) >= 0) continue;
+      if (typeof mineralLiquidPark !== 'function') break;
+      mineralLiquidPark(0, px, py);
+    }
+    p.dose -= n; bathWater += n;
+    if (n && typeof bathThermalOnPour === 'function') bathThermalOnPour(0, n, p.doseC, x, s.y);
+  }
+  function bathFigTick(g, p, dt, swimming, c) {
+    var s = g.s, progress = g.revisit ? 0.65 : g.soak / BATH_VISIT.seconds;
+    p.drink -= dt;
+    if (progress >= 0.78 || bathWater < BATH_MIN_WATER + 100 || !swimming) {
+      if (p.dose && p.drink <= 0) { bathFigReturn(g, 40); p.drink = 0.15; }
+    } else if (bathMode && p.drink <= 0 && p.dose < 400 &&
+        typeof liquidExtractRect === 'function' && typeof mineralLiquidPark === 'function') {
+      p.drink = 0.32;
+      var spare = Math.min(32, 400 - p.dose, bathWater - BATH_MIN_WATER - 200);
+      if (spare > 0) {
+        var used = liquidExtractRect(s.x - s.r - 42, s.y - s.r, s.x + s.r + 42, s.y + s.r + 10, 0, spare);
+        if (used) {
+          p.doseC = (p.doseC * p.dose + bathThermalTemperature() * used) / (p.dose + used);
+          p.dose += used; bathWater -= used;
+        }
+      }
+    }
+    // Hydration opens folds already inside the dry coat. Extra water
+    // expands it further. Depth limits the expansion in a shallow wash.
+    var depth = c.y0 + c.depthAt(s.x) - 3 - bathWaterline();
+    var room = Math.max(p.radius, depth * 1.43);
+    var swell = (0.58 * Math.min(1, progress * 2.8) + p.dose / 800) * Math.min(1, (1 - progress) * 5);
+    var target = swimming ? Math.min(room, p.radius * (1 + swell)) : p.radius;
+    s.r += (target - s.r) * (1 - Math.exp(-dt * 2.8));
+    s._bathMass = p.t.mass * p.radius / s.r;
+  }
+
+  function bathOrbitTick(g, p, dt, swimming) {
+    var s = g.s;
+    if (!swimming || bathTool.held === g) return;
+    p.gas = Math.min(1, p.gas + dt * (0.17 + 0.09 * s.seed + 0.16 * Math.max(0, -s._bathFlowY || 0) / 60));
+    if (p.gas < 1 || (!g.revisit && g.soak > BATH_VISIT.seconds - 2)) return;
+    p.gas = 0; p.pulse = 0.19; p.surprise = 0.55;
+    s.vy = Math.min(s.vy, -211 - 29 * s.seed);
+    s.spin += s.seed < 0.5 ? -2 : 2;
+    if (!bathMode) return;
+    if (typeof liquidToolImpulse === 'function') liquidToolImpulse(s.x, s.y + s.r, s.r * 1.7, 0, 112);
+    bathMoteBurst(s.x, s.y + s.r * 0.65, 0, -42, 11, 'bubble');
+    sfxPlay('liquid-exit', { gain: 0.34, rate: 1.2 });
+  }
+
+  // A fast plunge drives a pressure wave through the water under a
+  // nearby floater. Transfer a share of the falling guest's kinetic energy.
+  function bathCannonball(g, s, p) {
+    if (!bathMode || s.vy < 234 || bathGuests.length !== 2) return;
+    var other = bathGuests[bathGuests[0] === g ? 1 : 0], q = other.s;
+    if (other.paid || other.loft || !other.manual || !other.person ||
+        q.wet < 0.24 || bathTool.held === other || q.vy < -32) return;
+    var dx = q.x - s.x, gap = Math.max(0, Math.abs(dx) - s.r - q.r);
+    if (gap > 101) return;
+    var ratio = (q.r * q.r * q._bathMass) / (s.r * s.r * s._bathMass);
+    var kick = Math.min(208, s.vy * 0.53 * (1 - gap / 136) / Math.sqrt(ratio));
+    if (kick < 54) return;
+    s.vy = Math.sqrt(Math.max(0, s.vy * s.vy - ratio * kick * kick * 1.05));
+    q.vy -= kick; q.vx += (dx < 0 ? -1 : 1) * kick * 0.2;
+    other.person.pulse = 0.21; other.person.surprise = 0.57;
+    bathDent(q, 0, 1, kick / 38);
+    bathMoteBurst(q.x, q.y + q.r, q.vx, q.vy, 9, 'bubble');
+    p.memory.cannonballs = Math.min(999, (p.memory.cannonballs || 0) + 1);
+  }
+
+  function bathPersonEnter(g, s, held, p) {
+    if (held) return;
+    if (p.toss > 0 && s.vy > 85) {
+      p.memory.throws = Math.min(999, (p.memory.throws || 0) + 1); p.toss = 0;
+      p.memory.affinity = Math.min(100, p.memory.affinity + (p.kind === 1 ? 6 : 1));
+    }
+    if (p.kind !== 1) { bathCannonball(g, s, p); return; }
+    if (p.skipTime > 0 || p.skip >= 2 || s.vy < 65 ||
+        Math.abs(s.vx) < 52 || s.vy > Math.abs(s.vx) * 4.7) return;
+    // Convert part of the incoming normal speed into a skip. A vertical
+    // drop still sinks in and slowing down ends a run of skips.
+    s.vy = -Math.min(121, s.vy * 0.57); s.vx *= 0.76; s.spin *= 0.75;
+    p.skip++; p.skipTime = 0.28; p.surprise = 0.38;
+    p.memory.skips = Math.min(9999, (p.memory.skips || 0) + 1);
+    bathDent(s, 0, 1, 4);
+  }
+
+  // A finite, tension-only adhesive bridge, with a damped snap on release.
+  function bathStick(a, b, dt) {
+    var p = a.person;
+    if (p.kind !== 6) return;
+    var s = a.s, q = b.s, dx = q.x - s.x, dy = q.y - s.y, d = Math.hypot(dx, dy);
+    var gap = d - s.r - q.r;
+    if (!a.manual || !b.manual || a.paid || b.paid || p.partner !== q) {
+      p.partner = q; p.sticky = 0;
+    }
+    if (!a.manual || !b.manual || a.paid || b.paid) return;
+    if (gap < 4 && p.wait <= 0) p.sticky = 1;
+    if (!p.sticky || d < 0.5) return;
+    if (gap > 165) {
+      p.sticky = 0; p.wait = 0.56;
+      if (bathMode) sfxPlay('jello-slap', { gain: 0.28, rate: 1.36 });
+      return;
+    }
+    var nx = dx / d, ny = dy / d;
+    var stretch = (q.vx - s.vx) * nx + (q.vy - s.vy) * ny;
+    var force = skySlimeClamp(gap * 14 + stretch * 4, 0, 1050);
+    var impulse = force * dt;
+    var pull = impulse * 625 / (s.r * s.r * s._bathMass);
+    var back = impulse * 625 / (q.r * q.r * q._bathMass);
+    s.vx += nx * pull; s.vy += ny * pull;
+    q.vx -= nx * back; q.vy -= ny * back;
+    s.spin += dt * ny * nx;
+    p.sticky = skySlimeClamp(1 - gap / 210, 0.14, 1);
+  }
+
+  function bathPersonLook(g, p, dt, held) {
+    var s = g.s, fascinated = bathMode && bathGaze.life > 0;
+    var toward = g.st === 'hop' && g.hop && g.hop.next === 'plunge';
+    var x = fascinated ? bathGaze.x - s.x : toward || g.st === 'wait' ? 126 : s.vx;
+    var y = fascinated ? bathGaze.y - s.y : toward ? 48 : s.vy * 0.6;
+    var eye = s.r * s.eyeSize * 0.42 / Math.max(54, Math.hypot(x, y));
+    s.pupilVX += (x * eye - s.pupilX) * 52 * dt;
+    s.pupilVY += (y * eye - s.pupilY) * 52 * dt;
+    if (held && !p.grip) {
+      p.skip = 0;
+      bathDent(s, 0, -1, 2);
+    }
+    if (!held && p.grip && Math.hypot(s.vx, s.vy) > 126) p.toss = 3;
+    p.grip = held;
+    if (s.vy > 128 && s.wet < 0.05 && s._bathLine - (s.y + s.r) < s.vy * 0.1)
+      skySlimeBlink(s);
+    if (toward) {
+      // Compress against the rim just before taking off.
+      var k = g.hop.t / g.hop.duration;
+      s.squashV += Math.max(0, (k - 0.83) * 6) * dt * 44;
+    }
+  }
+
+  function bathPersonSteer(g, p, dt, c) {
+    var s = g.s, m = p.memory, waterY = s.y + 0.72 * s.r;
+    var temp = typeof bathLocalTemp === 'function' ? bathLocalTemp(s.x, waterY) : bathThermalTemperature();
+    if (!isFinite(temp)) temp = bathThermalTemperature();
+    var ready = bathCanServe();
+    p.temp = temp;
+    if (ready && Math.abs(temp - m.comfortC) < 7) {
+      m.affinity = Math.min(100, m.affinity + dt * 0.53);
+      m.comfortC += (skySlimeClamp(temp, 30, 48) - m.comfortC) * dt * 0.015;
+    }
+    if (Math.abs(s.vx) > 75 || p.brush > 0) return;
+    // Sample either side before moving. Local tastes can influence where
+    // a guest relaxes, but cannot stop a safe bath from completing.
+    var wish = 0;
+    if (typeof bathLocalTemp === 'function') {
+      var left = Math.abs(m.comfortC - bathLocalTemp(s.x - 37, waterY));
+      var right = Math.abs(m.comfortC - bathLocalTemp(s.x + 37, waterY));
+      if (isFinite(left + right)) wish = skySlimeClamp((left - right) * 4, -35, 35);
+    }
+    if (bathMode && m.affinity > 12 && bathGaze.life > 0 && Math.abs(bathGaze.y - s.y) < 76)
+      wish += skySlimeClamp((bathGaze.x - s.x) * (m.affinity / 180), -36, 36);
+    if (bathMode && m.bubbles > 0 && typeof bathPlayTarget === 'function') {
+      var vent = bathPlayTarget('jets');
+      if (vent && s.wet > 0.34 && (g.revisit || g.soak < 8))
+        wish += skySlimeClamp((vent.x - s.x) * 0.65, -40, 40);
+    }
+    var mid = (c.x0 + c.x1) / 2;
+    if (s.wet < 0.33 || c.y0 + c.depthAt(s.x) - bathWaterline() < s.r * 0.85)
+      wish = skySlimeClamp((mid - s.x) * 1.4, -68, 68);
+    s.vx += wish * dt;
+  }
+
+  function bathPersonTick(dt) {
+    if (!(dt > 0) || gamePaused) return;
+    bathGaze.life = Math.max(0, bathGaze.life - dt);
+    bathBrushAge = Math.max(0, bathBrushAge - dt);
+    bathBrushSound = Math.max(0, bathBrushSound - dt);
+    bathMoteTick(dt);
+    if (!bathGuests.length) return;
+    var c = bathToolBounds().curve;
+    for (var i = 0; i < bathGuests.length; i++) {
+      var g = bathGuests[i], p = bathPersonState(g), s = g.s;
+      if (g.paid) continue;
+      var held = bathTool.held === g;
+      p.brush = Math.max(0, p.brush - dt); p.rinse = Math.max(0, p.rinse - dt);
+      p.toss = Math.max(0, p.toss - dt); p.skipTime = Math.max(0, p.skipTime - dt);
+      p.pulse = Math.max(0, p.pulse - dt); p.pop = Math.max(0, p.pop - dt);
+      p.wait = Math.max(0, p.wait - dt); p.surprise = Math.max(0, p.surprise - dt);
+      if (p.skipTime === 0 && s.wet > 0.26) p.skip = 0;
+      bathPersonLook(g, p, dt, held);
+      bathFlex(g, p, dt, held);
+      var swimming = s.wet > 0.13 && !held && g.manual && !g.loft;
+      if (p.kind === 4) bathFigTick(g, p, dt, swimming, c);
+      if (p.kind === 5 && !g.loft) bathOrbitTick(g, p, dt, swimming);
+      if (swimming) bathPersonSteer(g, p, dt, c);
+      var preparing = g.st === 'hop' && g.hop && g.hop.next === 'plunge';
+      var resting = swimming || (p.bob > 0 && !held && !g.loft && g.st === 'soak');
+      var temp = resting ? p.temp : 38;
+      p.mood = held ? (Math.hypot(s.vx, s.vy) > 170 ? 'Wheee!' : 'Curious') :
+        p.surprise > 0 ? 'Surprised' : preparing ? 'Nervous' : p.brush > 0 ? 'Ticklish' :
+        temp > 48 ? 'Too hot' : temp < 30 ? 'Chilly' : resting ?
+        (Math.abs(temp - p.memory.comfortC) < 5 ? 'Content' : 'Relaxed') :
+        g.st === 'wait' ? 'Curious' : 'Playful';
+      if (bathMode && !p.happy && p.mood === 'Content' && g.soak > 4) {
+        p.happy = true; sfxPlay('jello-wobble', { gain: 0.21, rate: 0.78 + s.seed * 0.42 });
+      }
+    }
+    if (bathGuests.length !== 2) {
+      bathGuests[0].person.sticky = 0; bathGuests[0].person.partner = null;
+      return;
+    }
+    var a = bathGuests[0], b = bathGuests[1];
+    if (a.loft || b.loft || a.paid || b.paid) {
+      a.person.sticky = b.person.sticky = 0;
+      return;
+    }
+    if (a.person.kind === 6) bathStick(a, b, dt);
+    else if (b.person.kind === 6) bathStick(b, a, dt);
+    if (a.s.wet > 0.25 && b.s.wet > 0.25 && bathCanServe() && !bathTool.held) {
+      var separation = Math.hypot(a.s.x - b.s.x, a.s.y - b.s.y);
+      for (var i = 0; i < 2; i++) {
+        var m = bathGuests[i].person.memory, buddy = bathGuests[1 - i].s.id;
+        if (m.buddy !== buddy && m.bond > 0) m.bond = Math.max(0, m.bond - dt);
+        else {
+          m.buddy = buddy; m.bond = Math.min(100, (m.bond || 0) + dt * (separation < 140 ? 2.5 : 1));
+        }
+      }
+    }
+  }
+
+  function bathMoteBurst(x, y, vx, vy, count, kind) {
+    if (!bathMode) return;
+    for (var i = 0; i < count; i++) {
+      if (bathMotes.length >= 150) bathMotes.shift();
+      var a = (i * 2.4 + x * 0.016), k = (i * 17 % 29) / 29;
+      bathMotes.push({ x: x + Math.sin(a) * 4, y: y + Math.cos(a) * 3,
+        vx: vx * 0.18 + Math.cos(a) * (26 + k * 56), vy: vy * 0.18 + Math.sin(a) * 36,
+        r: 1.4 + k * 2.9, age: 0, life: kind === 'bubble' ? 1.4 : 4.8 + k * 2, type: kind });
+    }
+  }
+  function bathMoteTick(dt) {
+    if (!bathMode) { bathMotes.length = 0; return; }
+    if (!bathMotes.length) return;
+    var c = bathToolBounds().curve, line = bathWaterline();
+    for (var i = bathMotes.length - 1; i >= 0; i--) {
+      var m = bathMotes[i], bubble = m.type === 'bubble';
+      m.age += dt;
+      if (m.age > m.life || (bubble && m.y <= line) || m.x < c.x0 || m.x > c.x1) {
+        bathMotes.splice(i, 1); continue;
+      }
+      var k = typeof bathThermalIndex === 'function' ? bathThermalIndex(m.x, m.y) : -1;
+      var vx = k >= 0 ? bathThermal.vx[k] : 0, vy = k >= 0 ? bathThermal.vy[k] : 0;
+      var flow = 1 - Math.exp(-dt * 3.6);
+      m.vx += (vx * 0.58 - m.vx) * flow;
+      m.vy += (vy * 0.44 + (bubble ? -68 : 8 + m.r) - m.vy) * flow;
+      m.x += m.vx * dt; m.y += m.vy * dt;
+      var bottom = c.y0 + c.depthAt(m.x) - 4;
+      if (m.y > bottom) { m.y = bottom; m.vy = 0; m.vx *= 0.4; }
+    }
+  }
+
+  // Bristles are individual damped cantilevers. The same displaced tip
+  // positions used for the drawing decide which mineral plates are brushed.
+  function bathBrushStroke(x, y, vx, vy, dt) {
+    if (!bathMode || gamePaused || !(dt > 0) || !isFinite(x + y + vx + vy)) return false;
+    if (!bathBrushAge) bathBristles.length = 0;
+    bathBrushAge = 0.13;
+    var speed = Math.min(680, Math.hypot(vx, vy)), touched = false;
+    for (var i = 0; i < 13; i++) {
+      var offset = (i - 6) * 3.2;
+      var strand = bathBristles[i] || (bathBristles[i] = { x: 0, y: 0, vx: 0, vy: 0 });
+      var bend = skySlimeClamp(-vx * 0.036, -15, 15);
+      var compression = skySlimeClamp(-vy * 0.023, -6, 3);
+      var tipX = x + offset + strand.x, tipY = y + strand.y - offset * offset * 0.008;
+      for (var j = 0; j < bathGuests.length; j++) {
+        var g = bathGuests[j], s = g.s;
+        if (g.paid || !g.skin || bathTool.held === g) continue;
+        var dx = tipX - s.x, dy = tipY - s.y, distance = Math.hypot(dx, dy);
+        if (distance > s.r + 4) continue;
+        var nx = distance < 1 ? 0 : dx / distance, ny = distance < 1 ? -1 : dy / distance;
+        var load = Math.min(1, (s.r + 4 - distance) / 12);
+        bend += nx * load * 9; compression -= load * 12;
+        if (!g.manual && g.st !== 'wait') continue;
+        touched = true;
+        var p = bathPersonState(g);
+        p.brush = 0.16;
+        var work = load * Math.min(1.3, speed / 148) * dt / 13;
+        if (work <= 0) continue;
+        bathDent(s, nx, ny, work * 106);
+        if (g.manual) {
+          var push = work * 185 / s._bathMass;
+          s.vx += (skySlimeClamp(vx / 180, -1, 1) - nx * 0.28) * push;
+          s.vy += (skySlimeClamp(vy / 225, -1, 1) - ny * 0.28) * push;
+          s.spin += skySlimeClamp((vy * nx - vx * ny) / 160, -1, 1) * work * 13;
+        }
+        if (s.wet <= 0.05 || !(g.loft && typeof bathLoftReady === 'function' ? bathLoftReady(g) : bathCanServe())) continue;
+        bathScrubPatch(g, tipX, tipY, work, false);
+        p.memory.brushTrust = Math.min(1, p.memory.brushTrust + work * 0.36);
+        p.memory.affinity = Math.min(100, p.memory.affinity + work * 5);
+      }
+      var steps = Math.ceil(dt * 120);
+      for (var n = 0; n < steps; n++) {
+        var h = dt / steps;
+        strand.vx += ((bend - strand.x) * 520 - strand.vx * 25) * h;
+        strand.vy += ((compression - strand.y) * 620 - strand.vy * 27) * h;
+        strand.x += strand.vx * h; strand.y += strand.vy * h;
+      }
+    }
+    // The moving tips stir a narrow wake, including when they just miss
+    // the guest. Use their bent centre, not the pointer or handle.
+    if (speed > 18 && bathWater > 0 && typeof liquidToolImpulse === 'function') {
+      var tip = bathBristles[6], curl = Math.min(4.2 * dt, 38 / Math.hypot(vx, vy));
+      if (y + tip.y > bathWaterline() - 30)
+        liquidToolImpulse(x + tip.x, y + tip.y, 27, vx * curl, vy * curl);
+    }
+    if (touched && speed > 60 && !bathBrushSound) {
+      bathBrushSound = 0.18;
+      sfxPlay('jello-churn', { gain: Math.min(0.24, speed / 1300), rate: 1.15 });
+    }
+    return touched;
+  }
+
+  function bathBrushDraw(c, x, y, vx, vy, down) {
+    c.save(); c.translate(x, y); c.lineCap = 'round';
+    for (var i = 0; i < 13; i++) {
+      var offset = (i - 6) * 3.2;
+      var tip = down && bathBristles[i];
+      var dx = tip ? tip.x : skySlimeClamp(-vx * 0.015, -8, 8);
+      var dy = (tip ? tip.y : 0) - offset * offset * 0.008;
+      c.beginPath(); c.moveTo(offset * 0.9, -23);
+      c.quadraticCurveTo(offset - dx * 0.36, -9, offset + dx, dy);
+      c.lineWidth = 4.4; c.strokeStyle = '#754c39'; c.stroke();
+      c.lineWidth = 3; c.strokeStyle = i % 3 ? '#ffda94' : '#ffeeba'; c.stroke();
+    }
+    c.beginPath(); c.moveTo(12, -29); c.lineTo(47, -59);
+    c.strokeStyle = '#301f21'; c.lineWidth = 15; c.stroke();
+    c.strokeStyle = '#aa5a33'; c.lineWidth = 11; c.stroke();
+    c.strokeStyle = '#eca766'; c.lineWidth = 4; c.stroke();
+    c.fillStyle = '#3d2524'; c.fillRect(-24, -35, 48, 15);
+    c.fillStyle = '#bc6741'; c.fillRect(-22, -33, 44, 11);
+    c.fillStyle = '#f3b26e'; c.fillRect(-21, -33, 42, 3);
+    c.fillStyle = '#e4ac58'; c.fillRect(-23, -25, 46, 4);
+    c.fillStyle = '#ffefbc'; c.fillRect(-17, -25, 8, 2);
+    c.restore();
+  }
+  function bathPersonLeave(g) {
+    var p = g.person;
+    if (!p) return;
+    if (p.dose) bathFigReturn(g, p.dose);
+    g.s.r = p.radius;
+    g.s._bathMass = p.t.mass;
+    p.sticky = p.gas = 0; p.mood = 'Happy';
+  }
+  function bathJetLift(g, power, dt) {
+    var p = bathPersonState(g);
+    if (p.kind === 5 && g.s.wet > 0.1) p.gas = Math.min(1, p.gas + dt * power * 0.53);
+  }
+
+  function bathPersonPlate(c, plate, patch, brittle) {
+    var loosen = skySlimeClamp((patch.peel - 0.11) / 0.89, 0, 1);
+    c.save(); c.translate(plate.x, plate.y);
+    c.rotate((plate.tough - 0.5) * loosen * 0.83);
+    c.scale(1 - loosen * 0.85, 1 - loosen * 0.58); c.translate(-plate.x, -plate.y);
+    skySlimeDrawPlate(c, plate, patch.wet);
+    var crack = Math.min(1, patch.wet * 2.7 + patch.peel * 0.48 + (brittle ? 0.42 : 0));
+    if (crack > 0.07) {
+      var pts = plate.points, a = pts[0], b = pts[1], x = plate.x, y = plate.y;
+      c.beginPath(); c.moveTo(a.x, a.y);
+      c.lineTo(a.x + (x - a.x) * crack * 0.78, a.y + (y - a.y) * crack * 0.52);
+      c.lineTo(a.x + (x - a.x) * crack, a.y + (y - a.y) * crack);
+      if (crack > 0.7) c.lineTo(x + (b.x - x) * (crack - 0.7) * 2, y + (b.y - y) * (crack - 0.7) * 2);
+      c.lineWidth = brittle ? 2.85 : 2.25; c.strokeStyle = '#282332'; c.stroke();
+      c.lineWidth = 1.2; c.strokeStyle = patch.wet > 0.13 ? '#95ddd5' : '#ffc777'; c.stroke();
+    }
+    c.restore();
+  }
+
+  function bathPersonBody(c, s, p) {
+    var ring = bathGuestContour(s), r = s.r;
+    var mix = typeof bathMix === 'function' ? bathMix() : {};
+    var hue = (isFinite(s.hue) ? s.hue : p.t.hue) + (mix.amethyst ? 80 : 0) + (mix.rare ? 23 : 0);
+    var soft = s.bathed ? 1 : s._bathMorph;
+    c.save(); c.beginPath();
+    for (var i = 0; i < ring.length; i++) c.lineTo(ring[i].x, ring[i].y);
+    c.closePath();
+    var g = c.createRadialGradient(s.x - r * 0.37, s.y - r * 0.47, r * 0.14, s.x, s.y, r * 1.22);
+    g.addColorStop(0, 'hsla(' + hue + ',83%,84%,0.93)');
+    g.addColorStop(0.57, 'hsla(' + hue + ',68%,61%,' + (0.95 - 0.18 * soft) + ')');
+    g.addColorStop(1, 'hsl(' + (hue + 26) + ',55%,34%)');
+    if (mix.rare && soft > 0.2) { c.shadowColor = 'hsl(' + hue + ',90%,74%)'; c.shadowBlur = soft * 12; }
+    c.fillStyle = g; c.fill(); c.shadowBlur = 0;
+    c.lineWidth = 2.9; c.strokeStyle = '#29232b'; c.stroke();
+    c.lineWidth = 1.25; c.strokeStyle = 'hsl(' + hue + ',72%,79%)'; c.stroke();
+    c.clip(); c.translate(s.x, s.y);
+    // The mineral pattern travels with the rolling body and is revealed
+    // through gaps in the crust as the plates lose their grip.
+    c.save(); c.rotate(s.angle);
+    var spots = mix.rare ? 12 : 7;
+    for (var i = 0; i < spots; i++) {
+      var a = i * 2.4 + s.seed * 5, d = r * (0.53 + i % 4 * 0.09);
+      var size = r * (0.055 + (i % 3) * 0.025);
+      var x = Math.cos(a) * d, y = Math.sin(a) * d;
+      c.fillStyle = mix.rare ? '#fff2ae' : mix.amethyst ? '#faacff' : 'rgba(255,255,245,.27)';
+      c.beginPath();
+      if (mix.rare || mix.amethyst) {
+        c.moveTo(x, y - size * 1.8); c.lineTo(x + size, y);
+        c.lineTo(x, y + size * 1.8); c.lineTo(x - size, y);
+      } else c.arc(x, y, size, 0, Math.PI * 2);
+      c.fill();
+    }
+    if (!s.bathed && soft < 1) {
+      c.scale(r / 60, r / 60);
+      var plates = skySlimeCrustPlates(s);
+      for (var i = 0; i < plates.length; i++)
+        if (s._bathSkin[i].peel < 1) bathPersonPlate(c, plates[i], s._bathSkin[i], p.kind === 3);
+    }
+    c.restore();
+    c.fillStyle = 'rgba(255,255,247,' + (0.12 + soft * 0.54) + ')';
+    c.beginPath(); c.ellipse(-0.4 * r, -0.62 * r, 0.25 * r, 0.085 * r, -0.48, 0, Math.PI * 2); c.fill();
+    c.fillStyle = 'hsl(' + hue + ',80%,75%)';
+    c.beginPath(); c.arc(r * 0.53, -r * 0.41, 0.1 * r, 0, Math.PI * 2); c.fill();
+    var calm = p.mood === 'Content' || p.mood === 'Happy' || p.mood === 'Ticklish';
+    var worried = p.mood === 'Nervous' || p.mood === 'Too hot' || p.mood === 'Chilly';
+    var excited = p.mood === 'Wheee!' || p.mood === 'Surprised';
+    c.save();
+    if (calm) c.scale(1, 0.76);
+    if (excited) c.scale(1.13, 1.13);
+    skySlimeDrawRockEye(s);
+    c.restore();
+    c.lineWidth = r * 0.087; c.strokeStyle = '#302036'; c.lineCap = 'round';
+    c.beginPath();
+    if (excited) {
+      c.arc(0, r * 0.5, r * 0.105, 0, Math.PI * 2); c.fillStyle = '#533045'; c.fill();
+    } else {
+      c.moveTo(-r * 0.21, r * 0.42);
+      c.quadraticCurveTo(0, r * (worried ? 0.25 : calm ? 0.72 : 0.53), r * 0.21, r * 0.42);
+    }
+    c.stroke();
+    if (calm) {
+      c.fillStyle = 'rgba(255,141,138,.82)';
+      for (var side = -1; side <= 1; side += 2) {
+        c.beginPath(); c.ellipse(side * 0.49 * r, 0.29 * r, r * 0.16, r * 0.085, 0, 0, Math.PI * 2); c.fill();
+      }
+    }
+    c.restore();
+  }
+
+  function bathPersonDraw(c) {
+    c.save();
+    for (var i = 0; i < bathGuests.length; i++) {
+      var g = bathGuests[i], s = g.s, p = g.person;
+      if (!p || g.paid || g.loft) continue;
+      if (p.gas > 0.035) {
+        var size = s.r * Math.sqrt(p.gas);
+        c.beginPath(); c.ellipse(s.x, s.y + s.r * 0.86, size * 0.82, size * 0.49, 0, 0, Math.PI * 2);
+        c.fillStyle = 'rgba(182,246,254,.44)'; c.fill();
+        c.lineWidth = 1.35; c.strokeStyle = '#ace7f6'; c.stroke();
+        c.beginPath(); c.ellipse(s.x - size * 0.23, s.y + s.r * 0.71, size * 0.2, size * 0.08, -0.28, 0, Math.PI * 2);
+        c.fillStyle = '#f4fffe'; c.fill();
+      }
+      var q = p.partner;
+      if (q && p.sticky && bathGuests.some(function(other) { return other.s === q && !other.paid; })) {
+        var dx = q.x - s.x, dy = q.y - s.y, d = Math.hypot(dx, dy);
+        var length = d - (s.r + q.r) * 0.77, width = 9 * p.sticky;
+        if (length < 0.5) continue;
+        c.save(); c.translate(s.x, s.y); c.rotate(Math.atan2(dy, dx)); c.translate(s.r * 0.77, 0);
+        c.beginPath(); c.moveTo(0, -width);
+        c.bezierCurveTo(length * 0.18, 0, length * 0.82, 0, length, -width);
+        c.lineTo(length, width);
+        c.bezierCurveTo(length * 0.82, width * 0.12, length * 0.18, width * 0.12, 0, width);
+        c.closePath(); c.fillStyle = 'rgba(191,227,106,.75)'; c.fill();
+        c.strokeStyle = '#eff7a5'; c.lineWidth = 1.2; c.stroke(); c.restore();
+      }
+    }
+    for (var i = 0; i < bathMotes.length; i++) {
+      var m = bathMotes[i], bubble = m.type === 'bubble';
+      c.globalAlpha = Math.min(1, (m.life - m.age) * 2);
+      c.beginPath(); c.arc(m.x, m.y, m.r * (bubble ? 1 : 1.4 - Math.min(1, m.age * 0.64)), 0, Math.PI * 2);
+      if (bubble) { c.lineWidth = 1.15; c.strokeStyle = '#d1fcff'; c.stroke(); }
+      else { c.fillStyle = m.age < 1 ? 'rgba(207,175,120,.32)' : 'rgba(107,80,54,.6)'; c.fill(); }
+    }
+    c.restore();
+  }
   /* ---- Bathhouse visitors: sky arrival, admission, a soak, and payment ---- */
   // Individual guest recipes are intentionally undecided. These are shared
   // operating resources, never a per-guest water or coal charge.
@@ -16804,6 +17449,7 @@
   var bathWaterlineCache = null;
 
   function bathServiceReset() {
+    if (typeof bathHouseInit === 'function') bathHouseInit(null);
     bathWaterlineCache = null;
     if (typeof bathArrivalReset === 'function') bathArrivalReset();
     bathTapReset();
@@ -16987,6 +17633,7 @@
     var g = { s: s, slot: slot, st: 'arrive', t: 0, paid: false, served: false, soak: 0 };
     bathSkinInit(g);
     bathGuests.push(g);
+    if (typeof bathRecordVisit === 'function') bathRecordVisit(g);
     bathBeginHop(g, bathGuestQueueX(slot), F.fr * TILE - s.r, 0.7, 22, 'wait');
     if (!bathIntroSeen) {
       bathIntroSeen = true;
@@ -17026,16 +17673,21 @@
     return true;
   }
   function bathFinishGuest(g) {
-    if (g.paid) return;
-    g.paid = true;
+    if (g.paid || g.revisit) return;
+    if (typeof bathPersonLeave === 'function') bathPersonLeave(g);
+    g.loft = ''; g.paid = true;
     g.s.bathed = true;
-    bathSplashWater(g, 65);
+    var splash = bathGuests.some(function (other) { return other !== g && !other.paid; }) ?
+      Math.max(0, Math.min(65, bathWater - BATH_MIN_WATER)) : 65;
+    if (splash) bathSplashWater(g, splash);
     bathServed++;
     p3GrantShell(1,g.s);
     money += BATH_VISIT.pay;
     bathFloats.push({ x: g.s.x, y: g.s.y - 38, t: 0, s: '+$' + BATH_VISIT.pay });
     if (bathMode) sfxPlay('sell-total');
-    bathBeginHop(g, bathGuestQueueX(g.slot), BATH_FLOORS[0].fr * TILE - g.s.r, 1.1, 112, 'leave');
+    if (bathMode && typeof bathHouse !== 'undefined' && bathHouse && bathHouse.hold) {
+      g.paid = false; g.revisit = true; g.manual = true; g.st = 'play';
+    } else bathBeginHop(g, bathGuestQueueX(g.slot), BATH_FLOORS[0].fr * TILE - g.s.r, 1.1, 112, 'leave');
     saveNow('bath-payment');
   }
   function bathResidentExitClear(x, y, s) {
@@ -17111,13 +17763,18 @@
     bathSkinFlakeTick(dt);
     bathNoticeT = Math.max(0, bathNoticeT - dt);
     bathGuestColliders.length = 0;
+    if (bathMode) for (var j = 0; j < bathGuests.length; j++)
+      bathGuests[j].oldContour = bathGuestContour(bathGuests[j].s, true);
+    if (typeof bathLodgeTick === 'function') bathLodgeTick(dt);
+    if (typeof bathPersonTick === 'function') bathPersonTick(dt);
     for (var f = bathFloats.length - 1; f >= 0; f--) {
       bathFloats[f].t += dt;
       if (bathFloats[f].t > 2) bathFloats.splice(f, 1);
     }
     for (var i = bathGuests.length - 1; i >= 0; i--) {
       var g = bathGuests[i], s = g.s, oldX = s.x, oldY = s.y;
-      if (bathMode) g.oldContour = bathGuestContour(s, true);
+      // Reloading the valley outside the lodge also ends a play visit.
+      if (g.revisit && !g.paid && !bathMode && !bathFading && !bathLanding) bathSendHome(g);
       g.t += dt; s.age += dt;
       if (g.st === 'wait' && !g.paid) bathStartGuest(g);
       var physical = !!g.manual;
@@ -17153,15 +17810,16 @@
         continue;
       }
       if (!physical) { s.vx = (s.x - oldX) / dt; s.vy = (s.y - oldY) / dt; }
-      if (physical) bathGuestSoakTick(g, dt);
+      if (physical && !g.revisit) bathGuestSoakTick(g, dt);
       if (!physical) s.settled = g.st === 'wait';
       skySlimeExpression(s, Math.min(dt, 1 / 60));
       if (g.st === 'soak') s.eye = 0.2 + Math.sin(g.t * 0.8) * 0.035;
     }
     if (bathGuests.length === 2) bathGuestPair(bathGuests[0], bathGuests[1]);
+    if (bathMode && typeof bathPlayTick === 'function') bathPlayTick(dt);
     if (bathMode) for (var i = 0; i < bathGuests.length; i++) {
       var guest = bathGuests[i];
-      if (guest.st !== 'exit') bathGuestColliders.push(bathGuestBoundary(guest.s, guest.oldContour, dt));
+      if (guest.st !== 'exit' && !guest.loft) bathGuestColliders.push(bathGuestBoundary(guest.s, guest.oldContour, dt));
       guest.oldContour = null;
     }
     bathToolCollider();
@@ -17199,15 +17857,15 @@
     for (var i = 0; i < bathGuests.length; i++) {
       var g = bathGuests[i];
       bathGuestDraw(g.s);
-      if (!g.paid && (g.st === 'soak' || bathTool.held === g || g.st === 'wait')) {
+      if (!g.paid && (g.st === 'soak' || g.st === 'play' || bathTool.held === g || g.st === 'wait')) {
         var size = 1 / worldScale, y = g.s.y - g.s.r - 14 * size;
-        var name = p3Name(g.s.id), soaking = g.st === 'soak', ready = bathCanServe();
+        var name = p3Name(g.s.id), soaking = g.st === 'soak', ready = g.loft ? bathLoftReady(g) : bathCanServe();
         ctx.save(); ctx.translate(g.s.x, y); ctx.scale(size, size);
         ctx.font = 'bold 11px ' + UI_FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         var w = Math.max(44, Math.ceil(ctx.measureText(name).width) + 12);
         ctx.fillStyle = 'rgba(23,25,29,.88)'; ctx.fillRect(-w/2, -10, w, 18);
         ctx.fillStyle = BLD.cream; ctx.fillText(name, 0, -1);
-        if (soaking || g.soak > 0) {
+        if (!g.revisit && (soaking || g.soak > 0)) {
           ctx.fillStyle = BLD.outline; ctx.fillRect(-w/2, 6, w, 4);
           ctx.fillStyle = ready && soaking ? '#8fe3cd' : BLD.goldPale;
           ctx.fillRect(-w/2, 6, w * g.soak / BATH_VISIT.seconds, 3);
@@ -17253,10 +17911,12 @@
     // SaveBuild serializes this before mineralLiquids. Flush floor spills
     // now so saving between drain ticks cannot restore already lost water.
     if (bathRoomReady) bathDrainFloor(true);
-    return { version: 7, layout: 1, silos: bathSiloSave(), thermal: bathThermalSave(), workshop: hearthRoomSave(), fire: bathFire, heat: bathHeat, pour: bathPour, lost: bathLostWater, served: bathServed, introSeen: bathIntroSeen,
+    return { version: 7, layout: 1, lodge: typeof bathHouseSave === 'function' ? bathHouseSave() : null,
+      silos: bathSiloSave(), thermal: bathThermalSave(), workshop: hearthRoomSave(), fire: bathFire, heat: bathHeat, pour: bathPour, lost: bathLostWater, served: bathServed, introSeen: bathIntroSeen,
       floors: bathFloorsOwned.slice(), ready: bathRoomReady, supplies: bathSupplies.slice(),
       guests: bathGuests.map(function (g) {
         return { s: skySlimeRecord(g.s), slot: g.slot, st: g.st, t: g.t, paid: g.paid,
+          revisit: !!g.revisit, loft: g.loft || '', person: typeof bathPersonSave === 'function' ? bathPersonSave(g) : null,
           served: g.served, soak: g.soak, skin: g.skin, manual: !!g.manual, hop: g.hop ? Object.assign({}, g.hop) : null };
       }) };
   }
@@ -17291,6 +17951,11 @@
     shifted.forEach(function (p) { mineralLiquidPark(p[0], p[1], p[2]); });
   }
   function bathServiceRestore(data) {
+    if (typeof bathHouseInit === 'function') {
+      bathHouseInit(data && data.lodge);
+      // Residents and arriving guests retain the names used in their old book.
+      if (data && !data.lodge && typeof skySlimeSerial === 'number') bathHouse.legacyThrough = skySlimeSerial - 1;
+    }
     if (typeof bathArrivalReset === 'function') bathArrivalReset();
     bathTapReset();
     bathToolReset();
@@ -17351,6 +18016,9 @@
       if (g.paid) s.bathed = true;
       if (g.paid && g.st === 'soak') g.st = 'leave';
       bathSkinInit(g, Array.isArray(src.skin) ? src.skin : null);
+      g.revisit = !!src.revisit;
+      g.loft = src.loft === 'cold' || src.loft === 'falls' ? src.loft : '';
+      if (typeof bathPersonRestore === 'function') bathPersonRestore(g, src.person);
       s.visit = 'inside'; bathGuests.push(g);
       // Save migrations and interrupted transitions cannot duplicate a visitor.
       for (var j = skySlimes.length - 1; j >= 0; j--) if (skySlimes[j].id === s.id) skySlimes.splice(j, 1);
@@ -17734,7 +18402,8 @@
         // Soaked cracks wick water into the upper coat. The submerged plates
         // loosen first; their individual thickness leaves islands of hard skin.
         var wick = 0.30 + 0.90 * skySlimeClamp((g.soak / BATH_VISIT.seconds - 0.12) / 0.60, 0, 1);
-        patch.wet = Math.min(1, patch.wet + dt / BATH_VISIT.seconds * (wick + immersed * (1.8 - wick)));
+        var fissure = s._person && s._person.kind === 3 ? 1.16 : 1;
+        patch.wet = Math.min(1, patch.wet + dt / BATH_VISIT.seconds * fissure * (wick + immersed * (1.8 - wick)));
         patch.peel = Math.max(before, bathSkinPeel(plate, patch.wet));
         if (before < 1 && patch.peel >= 1 && bathMode) bathSkinDetach(s, plate);
       }
@@ -17744,14 +18413,28 @@
   }
   function bathGuestSoakTick(g, dt) {
     var held = bathTool.held === g;
-    var earning = !g.paid && !held && g.s.wet > 0.25 && bathCanServe();
-    if (earning) { g.served = true; g.soak = Math.min(BATH_VISIT.seconds, g.soak + dt); }
-    bathSkinTick(g, dt, earning);
+    var ready = g.loft && typeof bathLoftReady === 'function' ? bathLoftReady(g) : bathCanServe();
+    var earning = !g.paid && !held && g.s.wet > 0.25 && ready;
+    var extra = g.person ? Math.min(dt * 1.4, g.person.cleaned || 0) : 0;
+    if (g.person) g.person.cleaned = 0;
+    if (earning) { g.served = true; g.soak = Math.min(BATH_VISIT.seconds, g.soak + dt + extra); }
+    // Water wicks through worked fissures faster. Keep the skin and
+    // timer together even if the player only cleans the underside.
+    bathSkinTick(g, dt + extra, earning);
     if (!g.paid && g.soak >= BATH_VISIT.seconds && g.s._bathMorph >= 0.999) bathFinishGuest(g);
   }
   function bathSkinDetach(s, plate) {
     var ca = Math.cos(s.angle), sa = Math.sin(s.angle), scale = s.r / 60;
     var dx = (plate.x * ca - plate.y * sa) * scale, dy = (plate.x * sa + plate.y * ca) * scale;
+    if (s._person && bathMode) {
+      if (s.wet > 0.04)
+        bathMoteBurst(s.x + dx, s.y + dy, s.vx, s.vy, 5, 'dust');
+      if (!s._person.pop) {
+        sfxPlay(s._person.kind === 3 ? 'debris' : 'jello-slap',
+          { gain: 0.1 + plate.tough * 0.1, rate: 1.27 - 0.28 * plate.tough });
+        s._person.pop = 0.12;
+      }
+    }
     if (bathSkinFlakes.length >= 72) bathSkinFlakes.shift();
     bathSkinFlakes.push({ x: s.x + dx, y: s.y + dy, vx: s.vx * 0.25 + dx * 1.4,
       vy: s.vy * 0.15 + dy * 0.6 - 8, angle: s.angle, spin: (plate.tough - 0.5) * 3,
@@ -17766,7 +18449,12 @@
       var f = bathSkinFlakes[i]; f.life -= dt;
       if (f.life <= 0) { bathSkinFlakes.splice(i, 1); continue; }
       var wet = bathWater > 0 && f.y > line && f.x > c.x0 && f.x < c.x1;
-      f.vy += (wet ? 18 : SKY_SLIME_GRAVITY) * dt;
+      var cell = wet && typeof bathThermalIndex === 'function' ? bathThermalIndex(f.x, f.y) : -1;
+      if (cell >= 0) {
+        f.vx += bathThermal.vx[cell] * dt * 1.4;
+        f.vy += bathThermal.vy[cell] * dt * 0.9;
+      }
+      f.vy += (wet ? 28 : SKY_SLIME_GRAVITY) * dt;
       f.vx *= Math.exp(-dt * (wet ? 2.5 : 0.2)); f.vy *= Math.exp(-dt * (wet ? 2 : 0.1));
       var q = bathToolProject(f.x + f.vx * dt, f.y + f.vy * dt, f.vx, f.vy, 2);
       f.x = q[0]; f.y = q[1]; f.vx = q[2]; f.vy = q[3]; f.angle += f.spin * dt;
@@ -17800,8 +18488,14 @@
       var radial = s.r * (1 + soft * (-0.06 + 0.045 * Math.sin(a * 3 + s.seed * 6.28) +
         0.025 * Math.cos(a * 5 - s.seed * 9) + (1 - (s._bathMorph || 0)) *
         (0.09 * Math.sin(s.age * 3.2 + a * 2) + Math.max(0, dy) * 0.07)));
-      pts.push({ x: s.x + (shape ? dx * shape.xx + dy * shape.xy : dx) * radial,
-        y: s.y + (shape ? dx * shape.xy + dy * shape.yy : dy) * radial });
+      if (s._person) radial *= 1 + s._person.flex[n];
+      var rx = dx * radial, ry = dy * radial, support = s._person && s._person.support;
+      if (support && dy > 0) {
+        var outside = Math.max(0, support.x0 - s.x - rx, s.x + rx - support.x1);
+        ry = Math.min(ry + Math.min(0.9, outside / s.r) * dy * s.r, support.y - s.y + outside);
+      }
+      pts.push({ x: s.x + (shape ? rx * shape.xx + ry * shape.xy : rx),
+        y: s.y + (shape ? rx * shape.xy + ry * shape.yy : ry) });
     }
     return pts;
   }
@@ -17814,6 +18508,50 @@
       hw = Math.max(hw, Math.abs(p.x - s.x)); hh = Math.max(hh, Math.abs(p.y - s.y));
     }
     return { x: s.x, y: s.y, hw: hw, hh: hh, vx: s.vx, vy: s.vy, mvx: s.vx, mvy: s.vy, pts: pts };
+  }
+
+  // Brush and stream both act on the plates under the contact point.
+  // Scrubbing works cracks open and water carries away their loose edges.
+  function bathScrubPatch(g, x, y, work, rinse) {
+    var s = g.s, p = g.person;
+    if (!p || !g.skin || s.bathed || !(work > 0)) return;
+    var plates = skySlimeCrustPlates(s), ca = Math.cos(s.angle), sa = Math.sin(s.angle);
+    var dx = x - s.x, dy = y - s.y, k = 60 / s.r;
+    var u = (dx * ca + dy * sa) * k, v = (dy * ca - dx * sa) * k;
+    var width = rinse ? 37 : 32, contact = false;
+    for (var i = 0; i < g.skin.length; i++) {
+      var patch = g.skin[i], plate = plates[i];
+      if (patch.peel >= 1) continue;
+      var distance = Math.hypot(plate.x - u, plate.y - v);
+      if (distance > width) continue;
+      var abrasion = work * (1 - distance / width) / (0.52 + plate.tough);
+      var vigor = rinse ? (0.55 + patch.peel * 3.5) : 1.95 + p.memory.brushTrust * 0.55;
+      patch.wet = Math.min(1, patch.wet + abrasion * vigor);
+      patch.peel = Math.max(patch.peel, bathSkinPeel(plate, patch.wet));
+      if (patch.peel >= 1) bathSkinDetach(s, plate);
+      contact = true;
+    }
+    if (!contact) return;
+    p.cleaned = (p.cleaned || 0) + work * (rinse ? 0.63 : 1.1);
+    p.dust = (p.dust || 0) + work;
+    if (p.dust > 0.055) {
+      p.dust = 0;
+      bathMoteBurst(x, y, s.vx, s.vy, 4, 'dust');
+    }
+  }
+  function bathBrittleHit(s, nx, ny, speed) {
+    if (!s._bathSkin || s.bathed) return;
+    var plates = skySlimeCrustPlates(s), ca = Math.cos(s.angle), sa = Math.sin(s.angle);
+    var dx = nx * ca + ny * sa, dy = ny * ca - nx * sa;
+    for (var i = 0; i < plates.length; i++) {
+      var patch = s._bathSkin[i], plate = plates[i];
+      if (patch.peel >= 1) continue;
+      var proximity = (plate.x * dx + plate.y * dy - 20) / 30;
+      if (proximity <= 0) continue;
+      var stress = Math.min(speed, 560) / 285 * proximity / (0.52 + plate.tough * 0.65);
+      patch.peel = Math.min(1, patch.peel + stress);
+      if (patch.peel === 1 && bathMode) bathSkinDetach(s, plate);
+    }
   }
   /* ---- Conserved bath heat, copper exchange and condensed water vapor ----
      Reduced thermal grid coupled to the existing particle momentum solver.
@@ -17837,10 +18575,10 @@
       evapCredit: new Float64Array(12), steamRate: new Float32Array(12),
       gpu: new Float32Array(296), vapor: [],
       sampleT: 0, sampleWater: -1, insideLast: false, simAcc: 0, elapsed: 0,
-      copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
+      copper: new Float64Array(12), copperFlux: new Float64Array(12), copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
       inputKJ: 0, inletKJ: 0, outflowKJ: 0, airLossKJ: 0, latentKJ: 0, vaporSensibleKJ: 0, inputKW: 0, migrationC: 0,
       pendingKJ: 0, pendingInlets: [], typeCount: new Float64Array(5), x0: 0, y0: 0, dx: 1, dy: 1, enabled: false };
-    bathThermal.temperature.fill(20); bathThermal.surfaceCell.fill(-1);
+    bathThermal.copper.fill(20); bathThermal.temperature.fill(20); bathThermal.surfaceCell.fill(-1);
   }
   bathThermalReset();
   function bathThermalTemperature() { return bathThermal.meanC; }
@@ -17864,6 +18602,14 @@
       sum += t.temperature[k] * w; weight += w;
     }
     return weight > 0 ? sum / weight : t.temperature[i];
+  }
+  // A bobbing guest's centre may rise above the water. Sample the wet
+  // surface in that column instead of reading ambient air as a cold spot.
+  function bathLocalTemp(x, y) {
+    var t = bathThermal, i = bathThermalIndex(x, y);
+    if (i >= 0 && t.water[i] > 0) return bathThermalTemperatureAt(x, y);
+    var col = Math.floor((x - t.x0) / t.dx), k = t.surfaceCell[col];
+    return k >= 0 && t.water[k] > 0 ? t.temperature[k] : t.meanC;
   }
   function bathThermalSurface(x, fallback) {
     var t = bathThermal, col = Math.floor((x - t.x0) / t.dx);
@@ -17962,7 +18708,7 @@
     var speed = vertical ? Math.abs(t.vy[a]) + Math.abs(t.vy[b]) : Math.abs(t.vx[a]) + Math.abs(t.vx[b]);
     // Molecular exchange plus unresolved mixing from measured fluid motion.
     // Warm water beneath cold water also mixes as a buoyant unstable column.
-    var rate = 0.025 + speed * 0.5 / (vertical ? t.dy : t.dx) + (vertical ? Math.max(0, tb - ta) * 0.007 : 0);
+    var rate = 0.025 + speed * 0.5 / (vertical ? t.dy : t.dx) + (vertical ? Math.max(0, tb - ta) * 0.015 : 0);
     var q = (tb - ta) * Math.min(ca, cb) * Math.min(0.22, dt * rate);
     t.energy[a] += q; t.energy[b] -= q;
   }
@@ -18044,30 +18790,81 @@
     }
     for (var cell = 0; cell < 72; cell++) t.energy[cell] += t.flowEnergy[cell];
   }
+  // One strip of copper under each fluid column. The fire solver owns
+  // the kW budget. Its live fuel positions only distribute that same input.
+  function bathCopperSync(t) {
+    // Auxiliary pools can draw heat from the common riser between thermal
+    // steps. Apply that exchange without erasing the hot and cool regions.
+    var sum = 0, strip = t.copper;
+    for (var i = 0; i < 12; i++) sum += strip[i];
+    var mean = sum / 12, delta = t.copperC - mean;
+    if (Math.abs(delta) < 1e-8) return;
+    if (delta >= 0 || mean <= 20) {
+      for (var j = 0; j < 12; j++) strip[j] += delta;
+    } else {
+      var retained = (t.copperC - 20) / (mean - 20);
+      for (var j = 0; j < 12; j++) strip[j] = 20 + (strip[j] - 20) * retained;
+    }
+  }
+  function bathCopperStep(t, bed, kw, dt) {
+    var C = BATH_COPPER_CAPACITY / 12, strip = t.copper, flux = t.copperFlux;
+    var bodies = bed.chunks, sum = 0, col;
+    bathCopperSync(t);
+    flux.fill(0);
+    if (kw > 0 && bodies && typeof HEARTH_WIDTH !== 'undefined' && typeof HEARTH_FLOOR !== 'undefined') {
+      for (var n = 0; n < bodies.length; n++) {
+        var b = bodies[n];
+        if (b.held || !b.lit || b.ash || !(b.fuel > 0) || !isFinite(b.x) || !isFinite(b.y)) continue;
+        // The chamber occupies the inner 89% of the basin. A lower flame
+        // spreads out farther before it reaches the copper.
+        var center = 6 + (b.x / HEARTH_WIDTH - 0.5) * 10.68;
+        var spread = 0.84 + 0.48 * Math.min(1, Math.max(0, b.y / HEARTH_FLOOR));
+        var power = Math.max(0, b.thermalKW || 0) ||
+          (b.fuelShare || 1) * (0.2 * (b.heat || 0) + (b.reaction || 0));
+        if (!(power > 0) || !isFinite(power)) continue;
+        for (col = 0; col < 12; col++) {
+          var distance = (col + 0.5 - center) / spread;
+          var share = power / Math.pow(1 + distance * distance, 2);
+          flux[col] += share; sum += share;
+        }
+      }
+    }
+    for (col = 0; col < 12; col++) {
+      strip[col] += kw * dt * (sum > 0 ? flux[col] / sum : 1 / 12) / C;
+      var loss = ((strip[col] - 20) * 0.10 +
+        5.67e-11 * 1.1 * (Math.pow(strip[col] + 273.15, 4) - Math.pow(293.15, 4))) * dt / 12;
+      strip[col] -= loss / C; t.airLossKJ += loss;
+    }
+    // Equal and opposite face fluxes leave hot spots after moving a coal,
+    // then spread them through the metal without creating energy.
+    var previous = 0;
+    for (col = 0; col < 12; col++) {
+      var next = col < 11 ? (strip[col + 1] - strip[col]) * Math.min(0.47, dt * 8) : 0;
+      strip[col] += next - previous; previous = next;
+    }
+    var bottom = [], weight = 0;
+    for (col = 0; col < 12; col++) for (var row = 5; row >= 0; row--) {
+      var i = row * 12 + col; if (t.capacity[i] <= 0) continue;
+      var w = 0.45 + 0.55 * Math.sin((col + 0.5) / 12 * Math.PI);
+      bottom.push([i, w]); weight += w; break;
+    }
+    var transfer = typeof bathUpgrade === 'function' && bathUpgrade('copper') ? 24 : 20;
+    for (var j = 0; j < bottom.length; j++) {
+      var cell = bottom[j][0], capacity = t.capacity[cell], waterC = 20 + t.energy[cell] / capacity;
+      col = cell % 12;
+      var exchange = (strip[col] - waterC) * Math.min(transfer * bottom[j][1] / weight * dt, 1 / (1 / capacity + 1 / C));
+      t.energy[cell] += exchange; strip[col] -= exchange / C;
+    }
+    t.copperC = 0;
+    for (col = 0; col < 12; col++) t.copperC += strip[col];
+    t.copperC /= 12;
+  }
   function bathThermalStep(dt) {
     var t = bathThermal, bed = hearthBeds.boiler;
     var reportedKW = Number(bed.thermalKW);
     var kw = (isFinite(reportedKW) ? Math.max(0, reportedKW) : 0) * BATH_FIRE_SLICE_GAIN;
     t.inputKW = kw; t.inputKJ += kw * dt;
-    t.copperC += kw * dt / BATH_COPPER_CAPACITY;
-    var copperLoss = (Math.max(0, t.copperC - 20) * 0.10 +
-      5.67e-11 * 1.1 * (Math.pow(t.copperC + 273.15, 4) - Math.pow(293.15, 4))) * dt;
-    t.copperC -= copperLoss / BATH_COPPER_CAPACITY; t.airLossKJ += copperLoss;
-    var bottom = [], weight = 0;
-    for (var col = 0; col < 12; col++) for (var row = 5; row >= 0; row--) {
-      var i = row * 12 + col; if (t.capacity[i] <= 0) continue;
-      var w = 0.45 + 0.55 * Math.sin((col + 0.5) / 12 * Math.PI);
-      bottom.push([i, w]); weight += w; break;
-    }
-    for (var b = 0; b < bottom.length; b++) {
-      var cell = bottom[b][0], capacity = t.capacity[cell], waterC = 20 + t.energy[cell] / capacity;
-      var exchange = (t.copperC - waterC) * 20 * bottom[b][1] / weight * dt;
-      // Exact equilibrium bound prohibits an exchange from reversing the
-      // temperature difference, including very small or nearly empty baths.
-      var bound = (t.copperC - waterC) / (1 / capacity + 1 / BATH_COPPER_CAPACITY);
-      exchange = bound >= 0 ? Math.min(exchange, bound) : Math.max(exchange, bound);
-      t.energy[cell] += exchange; t.copperC -= exchange / BATH_COPPER_CAPACITY;
-    }
+    bathCopperStep(t, bed, kw, dt);
     bathThermalAdvect(dt);
     for (var y = 0; y < 6; y++) for (var x = 0; x < 12; x++) {
       var k = y * 12 + x;
@@ -18087,6 +18884,7 @@
         var ventK=1-Math.exp(-(manual ? 0.09 : 0.043*t.damper)*dt);
         var shellLoss=Math.max(0,t.copperC-20)*BATH_COPPER_CAPACITY*ventK;
         t.copperC-=shellLoss/BATH_COPPER_CAPACITY;
+        for (var ci = 0; ci < 12; ci++) t.copper[ci] -= (t.copper[ci] - 20) * ventK;
         t.airLossKJ+=shellLoss;
         for(var vi=0;vi<t.energy.length;vi++){
           var ventLoss=Math.max(0,t.energy[vi])*ventK;
@@ -18102,7 +18900,11 @@
       t.energy[s] -= loss; t.airLossKJ += loss;
       // Warm-water evaporation is limited by available sensible energy.
       // At 100 C all further energy pays latent heat instead of superheating.
-      var evaporate = t.covered[c] ? 0 : 0.0004 * Math.pow(Math.max(0, temperature - 28) / 12, 2) * dt;
+      // A draft skims the warm surface. Visible steam still requires
+      // evaporating actual liquid here and paying its latent heat below.
+      var draft = Math.min(1, Math.max(0, (temperature - 28) / 10));
+      var evaporate = t.covered[c] ? 0 : (0.0004 * Math.pow(Math.max(0, temperature - 28) / 12, 2) +
+        draft * (0.001 + (bed.air || 0) * 0.0006)) * dt;
       var overBoil = Math.max(0, t.energy[s] - t.capacity[s] * 80);
       evaporate += overBoil / 2257;
       evaporate = Math.min(evaporate, t.energy[s] / 2257, t.water[s] * 0.01 * 0.05);
@@ -18125,6 +18927,22 @@
   }
   function bathThermalEvaporate() {
     var t = bathThermal;
+    // Pool sub-particle evaporation across the exposed warm surface. Debit
+    // one real parcel where demand is strongest rather than waiting for
+    // every column to emit a full 10 grams at once.
+    var eligible = 0, grams = 0, best = -1;
+    for (var x = 0; x < 12; x++) {
+      var i = t.surfaceCell[x];
+      if (i < 0 || t.covered[x] || t.evapCredit[x] >= 0.01 ||
+          t.energy[i] < 26 || t.energy[i] < 8 * t.capacity[i]) continue;
+      eligible |= 1 << x;
+      grams += t.evapCredit[x] * 1000;
+      if (best < 0 || t.evapCredit[x] > t.evapCredit[best]) best = x;
+    }
+    if (grams >= 10) {
+      for (var x = 0; x < 12; x++) if (eligible & (1 << x)) t.evapCredit[x] *= 1 - 10 / grams;
+      t.evapCredit[best] += 0.01;
+    }
     for (var col = 0; col < 12; col++) {
       var cell = t.surfaceCell[col]; if (cell < 0) { t.evapCredit[col] = 0; continue; }
       var want = Math.min(12, Math.floor(t.evapCredit[col] / 0.01));
@@ -18227,8 +19045,9 @@
   }
   function bathThermalSave() {
     var t = bathThermal;
+    bathCopperSync(t);
     return { version: 1, energy: Array.from(t.energy), capacity: Array.from(t.capacity),
-      temperature: Array.from(t.temperature), copperC: t.copperC, meanC: t.meanC,
+      temperature: Array.from(t.temperature), copper: Array.from(t.copper), copperC: t.copperC, meanC: t.meanC,
       evaporatedKg: t.evaporatedKg, latentKJ: t.latentKJ, vaporSensibleKJ: t.vaporSensibleKJ, inletKJ: t.inletKJ, outflowKJ: t.outflowKJ, airLossKJ: t.airLossKJ, inputKJ: t.inputKJ };
   }
   function bathThermalRestore(data, legacyHeat) {
@@ -18244,6 +19063,11 @@
       t.totalCapacity += t.capacity[i];
     }
     t.copperC = Math.max(20, valid(data.copperC, 1000));
+    t.copper.fill(t.copperC);
+    if (Array.isArray(data.copper) && data.copper.length === 12 &&
+        data.copper.every(function (v) { return typeof v === 'number' && v >= 20 && v <= 2000; }) &&
+        Math.abs(data.copper.reduce(function (sum, v) { return sum + v; }, 0) / 12 - t.copperC) < 1e-6)
+      t.copper.set(data.copper);
     var sum = t.energy.reduce(function (a, b) { return a + b; }, 0);
     t.meanC = t.totalCapacity > 0 ? 20 + sum / t.totalCapacity : 20;
     t.evaporatedKg = valid(data.evaporatedKg, 1e9); t.latentKJ = valid(data.latentKJ, 1e12);
@@ -18273,7 +19097,7 @@
   }
   function bathTapToggle() {
     if (bathTap.left) { bathTapStop(); sfxPlay('ui-click'); saveNow('bath-stop'); return; }
-    if (!bathWaterCount()) { bathSetNotice('Scoop spring water with F and bring it back in your tank.'); return; }
+    if (!bathWaterCount()) { bathSetNotice('Refill under Build → Stock or scoop spring water outside with F.'); return; }
     if (bathTap.settle > 0) return;
     bathToolReset(); hearthHand.mode = 'hand'; bathNoticeT = 0;
     bathWater = bathBasinCount();
@@ -18324,6 +19148,7 @@
     t.grab = false; t.grabT = 0;
   }
   function bathToolCancel() {
+    if (typeof bathHandCancel === 'function') bathHandCancel();
     var t = bathTool, id = t.pointer;
     t.pointer = null; t.valve = false; t.spraying = false; t.flow = 0; t.output = 0; t.bank = 0;
     t.tx = t.x; t.ty = t.y; t.vx = t.vy = 0;
@@ -18483,6 +19308,14 @@
     }
     var b = bathToolBounds(), steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
     for (var n = 0; n < steps; n++) {
+      // Recoil is opposite to the last emitted jet. The carriage spring
+      // supports the hose under pressure and rings down as the valve closes.
+      if (t.mode === 'hose' && t.flow > 0) {
+        var reaction = (t.shower ? 730 : 1840) * t.flow;
+        t.vx -= Math.sin(t.tilt) * reaction * h;
+        t.vy -= Math.cos(t.tilt) * reaction * h;
+        t.tiltV += Math.sin((typeof hearthToolTime === 'number' ? hearthToolTime : 0) * 12 + t.x * 0.13) * reaction * h * 0.005;
+      }
       t.vx += ((t.tx - t.x) * 150 - t.vx * 23) * h;
       t.vy += ((t.ty - t.y) * 150 - t.vy * 23) * h;
       var speed = Math.hypot(t.vx, t.vy), limit = 620;
@@ -18563,12 +19396,23 @@
     return [x, y, vx, vy];
   }
   function bathToolGuestTick(g, dt) {
-    var s = g.s, t = bathTool, held = t.held === g;
+    if (typeof bathLoftGuest === 'function' && bathLoftGuest(g, dt)) return true;
+    var s = g.s, t = bathTool, held = t.held === g, person = g.person;
+    var mix = typeof bathMix === 'function' ? bathMix() : null;
+    var density = (person ? person.t.density : 0.72) / (mix ? mix.density : 1);
+    var resistance = mix ? mix.viscosity : 1;
+    if (person && person.pulse > 0) resistance *= 0.15;
     var b = bathToolBounds(), c = b.curve, line = bathWaterline();
     var sample = bathMode && typeof liquidSampleBall === 'function' ? liquidSampleBall(s.x, s.y, s.r, 0) : null;
     // Live guests read dense water beside their displaced volume. Parked
     // offscreen water retains the same conserved cavity-volume waterline.
     if (sample) line = sample.surface;
+    // Average the 4px fluid bins in world coordinates only after landing.
+    // A moving guest still feels the full displacement against this surface.
+    if (sample && person && s.wet > 0.05 && !held && Math.abs(s.vy) < 85 &&
+        Math.abs(s._bathLine - line) < 17) {
+      line += (s._bathLine - line) * Math.exp(-dt * 16);
+    }
     s._bathLine = line;
     var currentX = sample && isFinite(sample.surface) ? sample.vx : 0;
     var currentY = sample && isFinite(sample.surface) ? sample.vy : 0;
@@ -18580,17 +19424,22 @@
       var wet = inBowl && bathWater > 0 ? skySlimeSubmerged(s, line, sample ? sample.bottom : Infinity) : 0;
       s._impactT = Math.max(0, (s._impactT || 0) - h);
       s._splashT = Math.max(0, (s._splashT || 0) - h);
-      if (s.wet < 0.05 && wet >= 0.05) bathGuestSplash(s, line, s.vy);
+      if (s.wet < 0.05 && wet >= 0.05) {
+        bathGuestSplash(s, line, s.vy);
+        if (person) bathPersonEnter(g, s, held, person);
+      }
       s.wet = wet;
-      s.vy += SKY_SLIME_GRAVITY * (1 - wet / 0.72) * h;
+      s.vy += SKY_SLIME_GRAVITY * (1 - wet / density) * h;
       if (held) {
         // Keep the claw compliant on its cable. A direct grab instead
         // follows the pointer tightly, retaining velocity at release.
         var direct = t.mode === 'hand', spring = direct ? 1450 : 180, damping = direct ? 60 : 22;
+        var mass = s._bathMass || 1;
+        spring /= mass; damping /= Math.sqrt(mass);
         s.vx += ((t.x - s.x) * spring - s.vx * damping) * h;
         s.vy += ((t.y + (direct ? 0 : s.r + 8) - s.y) * spring - s.vy * damping) * h;
       }
-      var drag = Math.exp(-h * wet * (3.5 + Math.hypot(s.vx, s.vy) * 0.018));
+      var drag = Math.exp(-h * wet * resistance * (3.5 + Math.hypot(s.vx, s.vy) * 0.018));
       s.vx = s.vx * Math.exp(-h * BATH_AIR_DRAG) * drag + s._bathFlowX * (1 - drag) * 0.08;
       s.vy = s.vy * drag + s._bathFlowY * (1 - drag) * 0.08;
       // The hose pushes guests along its live stream; their boundary pushes water.
@@ -18599,11 +19448,19 @@
         var along = (s.x - t.x) * dx + (s.y - t.y) * dy;
         var across = Math.abs((s.x - t.x) * dy - (s.y - t.y) * dx);
         if (along > 15 && along < 260 && across < s.r + 14 + (t.shower ? along * 0.3 : 0)) {
-          s.vx += dx * 220 * t.flow * h; s.vy += dy * 220 * t.flow * h;
+          var impulse = 220 * t.flow * h / (s._bathMass || 1);
+          s.vx += dx * impulse; s.vy += dy * impulse;
+          if (person && typeof bathSilos !== 'undefined' && bathSilos.selected === 0 && !held && !g.revisit) {
+            person.rinse = 0.15;
+            bathScrubPatch(g, s.x - dx * s.r * 0.66, s.y - dy * s.r * 0.66,
+              h * t.flow * (t.shower ? 0.14 : 0.27), true);
+          }
         }
       }
-      s.vx = Math.max(-650, Math.min(650, s.vx)); s.vy = Math.max(-650, Math.min(650, s.vy));
+      var limit = held && t.mode === 'hand' ? 1550 : 650;
+      s.vx = Math.max(-limit, Math.min(limit, s.vx)); s.vy = Math.max(-limit, Math.min(limit, s.vy));
       s.x += s.vx * h; s.y += s.vy * h; s._ground = false;
+      if (bathMode && typeof bathBellContact === 'function') bathBellContact(g,held);
       bathGuestConstrain(s, b, held);
       s.angle += s.spin * h;
       s.spin *= Math.exp(-h * (0.22 + wet * 2 + (s._ground ? 1.8 : 0)));
@@ -18613,7 +19470,16 @@
     // A guest resting in a dry basin can be filled around. Only a guest
     // standing back on the landing should return to the queue for a jump.
     var waiting = s.settled && s._ground && (s.x <= c.x0 || s.x >= c.x1);
-    g.st = waiting ? 'wait' : !held && s.wet > 0.25 ? 'soak' : 'play';
+    // Do not change the activity on every crest of a wave. Actual earnings
+    // still depend on immersion. Pulling clear or grabbing cancels at once.
+    var soaking = !held && s.wet > 0.25;
+    if (person) {
+      if (soaking) person.bob = 0.42;
+      else if (held || !bathWater || !inBowl || s.y + s.r < line - 6) person.bob = 0;
+      else person.bob = Math.max(0, person.bob - dt);
+      soaking = person.bob > 0;
+    }
+    g.st = waiting ? 'wait' : soaking ? 'soak' : 'play';
     return true;
   }
   function bathToolCollider() {
@@ -18908,6 +19774,1636 @@
     var tile = document.createElement('canvas'); tile.width = tile.height = 2;
     var tc = tile.getContext('2d'); tc.fillStyle = 'rgba(225,235,234,0.12)'; tc.fillRect(0, 0, 2, 2);
     c.save(); c.imageSmoothingEnabled = true; c.drawImage(tile, 0, 0, 8, 8); c.restore();
+  }
+  /* ---- Winter glass, terry cloth, copper reflections and lamp light. ---- */
+  var bathWeather=null;
+  function bathWeatherReset() {
+    bathWeather={drops:[[],[]],snow:0,damp:.12,clock:0,flutter:0,swing:0,brush:0,fire:0,splash:0};
+  }
+  function bathWeatherTick(dt) {
+    if(!bathWeather)bathWeatherReset();
+    var a=bathWeather, warm=bathLimit((bathThermalTemperature()-21)/26,0,1);
+    var cold=rain.climate && rain.climate.kind==='snow';
+    a.clock+=dt;a.snow=bathLimit(a.snow+dt*(cold&&weather.pcp>.05?weather.pcp*.13:-.008),0,1);
+    a.damp+=((.12+warm*.82)-a.damp)*(1-Math.exp(-dt*.24));
+    a.fire+=((Math.min(1,hearthBeds.boiler.thermalKW*.85))-a.fire)*(1-Math.exp(-dt*3));
+    var breeze=Math.sin(a.clock*1.9)*.04+Math.sin(a.clock*.75)*.06+(p3 && p3.vent ? .42 : 0);
+    var stirring=bathTool.mode==='stir'||bathHand.target==='paddle';
+    a.splash+=((stirring||bathTap.left||bathTool.spraying?1:.05)-a.splash)*(1-Math.exp(-dt*3));
+    a.flutter+=((breeze+a.splash*.11-a.swing)*13-a.flutter*3.5)*dt;a.swing+=dt*a.flutter;
+    if(bathHand.target==='brush' || bathHand.target==='paddle')bathVaporImpulse(bathHand.x,bathHand.y,.55);
+    for(var pane=0;pane<2;pane++){
+      var drops=a.drops[pane], width=pane?218:425;
+      if(drops.length<width/8 && (drops.length<15||Math.random()<dt*(2+a.damp*11))){
+        drops.push({x:Math.random()*width,y:Math.random(),mass:.38+Math.random()*1.75,speed:0,tail:0});
+      }
+      for(var i=drops.length-1;i>=0;i--){
+        var q=drops[i];q.mass+=dt*a.damp*.8;
+        q.speed+=dt*(Math.max(0,(q.mass-4)*.64)-2.5*q.speed);
+        q.y+=dt*q.speed;q.tail=Math.min(30,q.tail+100*dt*q.speed);
+        if(q.y>1){drops.splice(i,1);continue;}
+        if(q.speed<.01)continue;
+        for(var j=0;j<i;j++){
+          var r=drops[j];
+          if(Math.abs(r.x-q.x)>3 || Math.abs(r.y-q.y)>.04)continue;
+          q.x=(q.mass*q.x+r.mass*r.x)/(q.mass+r.mass);q.mass+=r.mass;
+          drops.splice(j,1);i--;break;
+        }
+      }
+    }
+  }
+  function bathWindowDew(c,w,h,side) {
+    var a=bathWeather;if(!a)return;
+    c.save();
+    var fog=c.createLinearGradient(0,0,0,h);
+    fog.addColorStop(0,'rgba(206,242,255,.12)');fog.addColorStop(.4,'rgba(206,242,255,.03)');
+    fog.addColorStop(1,'rgba(224,251,255,.62)');
+    c.globalAlpha=a.damp;c.fillStyle=fog;c.fillRect(0,0,w,h);
+    c.globalAlpha=.92;c.fillStyle='#ecfaff';
+    if(a.snow>.05){
+      c.beginPath();c.moveTo(0,h);
+      for(var i=0;i<=w+2;i+=2)c.lineTo(i,h-a.snow*(9+3*Math.sin(i/36)+2*Math.cos(i/12)+hearthArtHash(i)*1.5));
+      c.lineTo(w,h);c.closePath();c.fill();
+    }
+    var drops=a.drops[side];
+    for(var i=0;i<drops.length;i++){
+      var q=drops[i],r=Math.sqrt(q.mass), y=q.y*h;
+      c.globalAlpha=.45;
+      if(q.tail>1){c.fillStyle='#9bdee962';c.fillRect(q.x-r*.65,y-q.tail,1.3*r,q.tail);}
+      c.fillStyle='#183954';c.beginPath();c.ellipse(q.x,y,r,r+q.speed*3,0,0,Math.PI*2);c.fill();
+      c.fillStyle='#ecffff';c.globalAlpha=.85;c.fillRect(q.x-r*.44,y-1,r,1.3);
+    }
+    c.restore();
+  }
+  function bathGlow(c,x,y,r,color,strength) {
+    if(strength<.002)return;
+    var halo=c.createRadialGradient(x,y,0,x,y,r);
+    halo.addColorStop(0,hearthArtColor(color,strength));halo.addColorStop(.41,hearthArtColor(color,strength*.35));
+    halo.addColorStop(1,hearthArtColor(color,0));c.fillStyle=halo;c.fillRect(x-r,y-r,r*2,r*2);
+  }
+  function bathWallDetails(c,curve,left,floor,glassTop,glassHeight) {
+    var a=bathWeather;if(!a)return;
+    var mid=(curve.x0+curve.x1)/2,now=a.clock;
+    c.save();c.globalCompositeOperation='lighter';
+    // Slanted skylight falls across the waiting bench. Wind moves the
+    // snow outside, droplets travel on the glass, dust drifts inside.
+    var day=bathLimit(Math.sin((timeOfDay-.25)*Math.PI*2)*1.5+.42,0,1);
+    var sunrise=Math.cos((timeOfDay-.25)*Math.PI*2);
+    var shafts=c.createLinearGradient(0,glassTop,0,floor+95);
+    shafts.addColorStop(0,'rgba(255,230,166,.075)');shafts.addColorStop(1,'rgba(255,205,168,0)');
+    c.globalAlpha=.25+.75*day;c.fillStyle=shafts;
+    for(var i=0;i<6;i++){
+      var x=mid-630+i*71,dx=sunrise*130;
+      c.beginPath();c.moveTo(x,glassTop+7);c.lineTo(x+62,glassTop+7);
+      c.lineTo(x+dx+72,floor+68);c.lineTo(x+dx-10,floor+68);c.fill();
+    }
+    c.globalAlpha=1;
+    for(var i=0;i<39;i++){
+      var t=hearthArtHash(725+i),time=now*(.22+t*.39);
+      var x=left+12+hearthArtHash(914-i)*1250+7*Math.sin(time);
+      var y=floor-18-((t*180+now*(.8+2*t))%163);
+      c.fillStyle=hearthArtColor('#ffeab4',(.23+.17*Math.cos(i*14+time))*(.4+.6*day));
+      c.fillRect(x,y,1.5,1.5);
+    }
+    c.restore();
+    // Handwoven cloth anchored to a rod, with the free hem trailing in
+    // the warmer moving air. Each striped course shares its edge nodes.
+    var ox=left+57, y0=glassTop+33;
+    if(floor-y0<70)return;
+    c.save();c.translate(ox,y0);
+    c.fillStyle='#281916';c.fillRect(-10,-4,121,9);c.fillStyle='#bc7740';c.fillRect(-9,-2,119,4);
+    hearthIronBolt(c,-5,1,3);hearthIronBolt(c,106,1,3);
+    for(var k=0;k<2;k++){
+      var length=Math.min(floor-y0-17,k?70:88),tx=k?53:3;
+      var towel=k?'#a64230':'#33747b';
+      for(var j=0;j<9;j++){
+        var u=j/9, du=1/9;
+        function edge(v){return [tx+v*43+length*a.swing*.65+1.5*Math.sin(v*10+now*2),length+3*Math.sin(v*10+now)];}
+        var q=edge(u),r=edge(u+du);
+        function strip(from,to,color){
+          c.fillStyle=color;c.beginPath();c.moveTo(tx+u*43+(q[0]-tx-u*43)*from,q[1]*from);
+          c.lineTo(tx+(u+du)*43+(r[0]-tx-(u+du)*43)*from+.6,r[1]*from);
+          c.lineTo(tx+(u+du)*43+(r[0]-tx-(u+du)*43)*to+.6,r[1]*to);
+          c.lineTo(tx+u*43+(q[0]-tx-u*43)*to,q[1]*to);c.closePath();c.fill();
+        }
+        strip(0,1,towel);strip(.75,.77,'#ffc984');strip(.81,.89,'#fff1cb');strip(.93,.95,'#ffc984');
+        strip(.03,1,j%3===0?'rgba(40,16,30,.23)':j%3===1?'rgba(255,235,194,.10)':'rgba(71,23,13,.05)');
+        c.fillStyle='#d7c593';c.fillRect(q[0],q[1],2,5);
+      }
+    }
+    c.restore();
+    // Cedar and juniper sprigs hung from the left beam.
+    c.save();c.translate(ox+149,glassTop-14);c.rotate(.08+a.swing*.45);
+    c.fillStyle='#6f4326';c.fillRect(-2,0,4,47);
+    for(var i=0;i<28;i++){
+      var u=(i+1)/29,dir=i%2?1:-1;
+      var x=dir*(8+Math.sin(u*2.8)*17),y=20+u*48;
+      c.fillStyle=['#263f34','#55733f','#819655','#364e36'][i%4];
+      c.beginPath();c.moveTo(0,y-14);c.quadraticCurveTo(x,y-12,x,y+8);c.quadraticCurveTo(x*.1,y,0,y-14);c.fill();
+    }
+    c.fillStyle='#e9a55a';c.fillRect(-6,11,12,5);c.restore();
+  }
+  function bathAtmosphere(c) {
+    var a=bathWeather;if(!a||!bathHouse)return;
+    var curve=bathToolBounds().curve,mid=(curve.x1+curve.x0)/2,floor=curve.y0-20;
+    var glow=a.fire*(.92+.05*Math.sin(a.clock*10)+.03*Math.cos(a.clock*17));
+    var scale=Math.max(.65,.6/worldScale),ly=curve.y0-104+23*scale;
+    c.save();c.globalCompositeOperation='lighter';
+    var front=hearthBeds.boiler.chunks, total=0,sum=0;
+    for(var i=0;i<front.length;i++)if(front[i].lit){var q=front[i].heat||.1;total+=q;sum+=front[i].x*q;}
+    var source=total?mid+(sum/total/HEARTH_WIDTH-.5)*(curve.x1-curve.x0):mid;
+    bathGlow(c,source,curve.y0+curve.D+30,395,'#ff7b29',glow*.23);
+    for(var side=-1;side<=1;side+=2){
+      var x=mid+side*167, quartz=bathUpgrade('quartz');
+      bathGlow(c,x,ly,122,quartz?'#9ad9ff':'#ff942e',.235+glow*.10);
+      bathGlow(c,x,ly,49,quartz?'#dbf3ff':'#ffc562',.25);
+      if(quartz){
+        for(var j=0;j<5;j++){
+          var beam=c.createLinearGradient(x,ly,x,ly+275);
+          var color=['#81fdfe','#a1b5ff','#ffd974','#fe939e','#bbcfff'][j];
+          beam.addColorStop(0,hearthArtColor(color,.13));beam.addColorStop(1,hearthArtColor(color,0));
+          c.fillStyle=beam;c.beginPath();c.moveTo(x-6,ly);c.lineTo(x+6,ly);
+          c.lineTo(x+(j-1.65)*53,ly+270);c.lineTo(x+(j-2.4)*53,ly+270);c.fill();
+        }
+      }
+    }
+    c.restore();
+    if(bathUpgrade('gold')){bathRimBand(c,curve,6,10,'#fbc652');bathRimBand(c,curve,11,13,'#a46419');}
+    c.save();c.beginPath();bathVesselPath(c,curve,0,0);c.clip();
+    if(bathUpgrade('copper')){
+      c.strokeStyle='#6c3524';c.lineWidth=10;c.lineJoin='round';c.beginPath();
+      for(var i=0;i<=80;i++){var x=mid-198+i*4.95;c.lineTo(x,curve.y0+curve.depthAt(x)-25+11*Math.cos(i*.86));}
+      c.stroke();c.strokeStyle='#e79145';c.lineWidth=5;c.stroke();c.strokeStyle='#ffca87';c.lineWidth=1;c.stroke();
+    }
+    // Heat-grid samples carry flow beneath the reflected line. Moving a
+    // paddle or working a water jet changes where the highlights meet.
+    if(bathWater>700){
+      var t=bathThermal,line=bathWaterline();
+      c.globalCompositeOperation='lighter';c.lineWidth=1.3;c.lineCap='round';
+      for(var j=0;j<10;j++){
+        var x=mid-250+j*52,k=t.surfaceCell[j+1];if(!(k>=0))continue;
+        var flow=bathLimit(t.vx[k]*.11,-17,17),rise=bathLimit(t.vy[k]*.14,-10,10);
+        var height=Math.min(74,line-curve.y0)*(.42+.12*Math.sin(4*j+a.clock)+a.splash*.34);
+        var y=line-height+rise,dx=Math.sin(x*.019+a.clock*.87)*14+flow;
+        var glint=c.createLinearGradient(0,y,0,line+3);
+        glint.addColorStop(0,'rgba(113,223,249,0)');glint.addColorStop(.7,'rgba(109,217,249,.12)');glint.addColorStop(1,'rgba(240,255,225,0)');
+        c.strokeStyle=glint;c.beginPath();c.moveTo(x-30,line);c.quadraticCurveTo(x+dx,y,x+22,line);c.stroke();
+        c.beginPath();c.moveTo(x+2,line);c.quadraticCurveTo(x+dx-14,y-12,x+43,line);c.stroke();
+      }
+    }
+    c.restore();
+    if(bathWater>100){
+      c.save();c.globalCompositeOperation='lighter';
+      for(var i=0;i<14;i++){var x=390+i*23,a1=Math.sin(i*2.4+a.clock*.78)*.02;
+        c.fillStyle=hearthArtColor('#92bfc3',.05+a.splash*.12+a1);c.fillRect(x,floor,7+12*hearthArtHash(i),2);}
+      c.restore();
+    }
+  }
+  // A brass target on the overhead track. Impact drives both the bell and
+  // a separate spring-loaded clapper. Fingers can wind it up for a free ring.
+  var bathBell=null;
+  function bathBellReset(){
+    var b=bathToolBounds();
+    bathBell={x:(b.curve.x0+b.curve.x1)/2,y:b.top-1,len:47,a:0,w:0,clapper:0,spin:0,flash:0,lock:0};
+  }
+  function bathBellAt(p){
+    var b=bathBell;
+    return b&&Math.hypot(p.x-b.x-b.len*Math.sin(b.a),p.y-b.y-b.len*Math.cos(b.a))<Math.max(21,22/worldScale);
+  }
+  function bathBellStrike(speed,g){
+    var b=bathBell;
+    if(!b||b.lock>0)return;
+    var force=Math.min(1,Math.abs(speed)*.19);
+    b.spin-=speed*2.5;b.flash=.68;b.lock=.48;
+    if(!g)b.w+=speed;
+    sfxPlay('bath-bell',{gain:.16+force*.42,rate:1.09-.16*force});
+    if(!g)return;
+    bathPlayLearn(g,'rings');
+    if(g.person)g.person.surprise=.6;
+    bathFloats.push({x:b.x,y:b.y+79,t:0,s:p3Name(g.s.id)+'  ×'+bathMemory(g).rings});
+  }
+  function bathBellTick(dt){
+    var b=bathBell;if(!b)return;
+    // Follow the rail when a landscape viewport changes height.
+    var bounds=bathToolBounds();
+    b.y=bounds.top-1;
+    b.flash=Math.max(0,b.flash-dt);b.lock=Math.max(0,b.lock-dt);
+    var n=Math.max(1,Math.ceil(120*dt)),h=dt/n;
+    for(var i=0;i<n;i++){
+      if(bathHand.target==='bell'&&bathHand.moved){
+        var goal=bathLimit(Math.atan2(bathHand.tx-b.x,Math.max(1,bathHand.ty-b.y)),-1.14,1.14);
+        b.w+=((goal-b.a)*160-14*b.w)*h;
+        if(Math.abs(b.w)>3.5)bathBellStrike(b.w,null);
+      }
+      b.w-=h*(28*Math.sin(b.a)+1.8*b.w);
+      b.a+=b.w*h;
+      if(Math.abs(b.a)>1.25){b.a=Math.sign(b.a)*1.25;b.w*=-.54;}
+      b.spin-=(b.clapper*114+b.spin*3+b.w*4)*h;b.clapper+=b.spin*h;
+      if(Math.abs(b.clapper)>.58){b.clapper=Math.sign(b.clapper)*.58;b.spin*=-.62;}
+    }
+  }
+  function bathBellContact(g,held){
+    var b=bathBell,s=g.s;
+    if(!b||g.loft||g.paid||s.y>b.y+110||Math.abs(s.x-b.x)>108)return;
+    var ca=Math.cos(b.a),sa=Math.sin(b.a),dx=s.x-b.x-b.len*sa,dy=s.y-b.y-b.len*ca;
+    var d=Math.hypot(dx,dy),depth=s.r+14-d;
+    if(depth<=0)return;
+    var nx=d>0?dx/d:0,ny=d>0?dy/d:1,tangent=nx*ca-ny*sa;
+    var closing=b.len*b.w*tangent-s.vx*nx-s.vy*ny;
+    var inv=held?0:1/Math.max(.45,bathPlayMass(s)),bellInv=1/.56;
+    var denom=inv+tangent*tangent*bellInv;
+    if(denom<.06)return;
+    s.x+=nx*depth*inv/denom;s.y+=ny*depth*inv/denom;
+    b.a-=bathLimit(depth*tangent*bellInv/(b.len*denom),-.15,.15);
+    if(closing<=0)return;
+    var impulse=1.54*closing/denom;
+    b.w=bathLimit(b.w-impulse*tangent*bellInv/b.len,-10,10);
+    s.vx+=nx*impulse*inv;s.vy+=ny*impulse*inv;
+    if(!held)bathGuestHit(s,nx,ny,closing);
+    if(closing>58)bathBellStrike((nx<0?1:-1)*Math.min(6,closing/40),held?null:g);
+  }
+  function bathBellDraw(c){
+    var b=bathBell;if(!b)return;
+    c.save();c.translate(b.x,b.y);c.lineJoin='round';c.lineCap='round';
+    c.fillStyle='#34180f';c.fillRect(-9,-8,18,14);c.fillStyle='#be8742';c.fillRect(-7,-7,14,12);
+    hearthIronBolt(c,0,0,4);
+    c.rotate(-b.a);
+    c.fillStyle='#331910';c.fillRect(-3,1,6,b.len-8);c.fillStyle='#ecb66e';c.fillRect(-1,2,2,b.len-9);
+    c.translate(0,b.len);
+    if(b.flash>0){
+      var progress=1-b.flash/.68;
+      c.save();c.globalAlpha=1-progress;c.lineWidth=2.2;c.strokeStyle='#ffeb9e';
+      for(var j=0;j<10;j++){
+        c.rotate(Math.PI/5);c.beginPath();c.moveTo(20+36*progress,0);c.lineTo(32+28*progress,0);c.stroke();
+      }
+      c.restore();
+    }
+    c.save();c.rotate(b.clapper);c.fillStyle='#402316';c.fillRect(-2,0,4,14);
+    c.beginPath();c.arc(0,15,5,0,Math.PI*2);c.fillStyle='#e2a846';c.fill();c.strokeStyle='#34180f';c.lineWidth=2;c.stroke();c.restore();
+    var brass=c.createLinearGradient(-15,0,15,0);
+    brass.addColorStop(0,'#a95722');brass.addColorStop(.26,'#ffd15c');brass.addColorStop(.35,'#fff3a0');
+    brass.addColorStop(.57,'#efac3a');brass.addColorStop(.84,'#89401c');brass.addColorStop(1,'#ffcb67');
+    c.fillStyle=brass;c.lineWidth=3;c.strokeStyle='#31190f';c.beginPath();c.moveTo(-17,10);
+    c.bezierCurveTo(-6,1,-16,-13,0,-14);c.bezierCurveTo(16,-13,6,1,17,10);c.closePath();c.fill();c.stroke();
+    c.fillRect(-16,7,32,3);c.fillStyle='#fff4a9';c.fillRect(-14,7,23,1.5);
+    c.fillStyle='#6c391a';c.fillRect(-11,3,22,2);
+    c.restore();
+  }
+  /* ---- Wall rail and the keeper's cabinet. The room continues in view. ---- */
+  var bathSymbols={
+    brush:'M4 9h16l2 5H2z M6 14l-1 6m5-6v6m4-6v6m4-6 1 6M8 9V6q4-5 8 0v3',
+    paddle:'M2 20l2 2 6-2 4-5-5-5-5 4z M11.5 12.5l9-9m-2-2 4 4 M5 18l5-5',
+    build:'M3 11l9-8 9 8M6 10v10h12V10M9 14h6m-3-3v6',
+    guests:'M12 6Q9 3 4 4v15q5-1 8 1 4-2 8-1V4q-5-1-8 2v14M6.5 9h3m5 0h3m-11 4h3m5 0h3',
+    board:'M3 7h18v3H3zM6 11v8m-3 0h6M13 15q2 2 4 0t4 0M13 19q2 2 4 0t4 0',
+    raft:'M3 8h18l-2 6H5zM5 11h14M3 18q2 2 5 0t5 0 5 0 4 0M8 8v6m8-6v6',
+    jets:'M4 20v-3h16v3zM6 13a2 2 0 1 0 0-4 2 2 0 1 0 0 4M16 11a3 3 0 1 0 0-6 3 3 0 1 0 0 6M9 4v.1M11 14v.1M18 14v.1',
+    bucket:'M4 8h16l-3 13H7zM6 14h12M6 8a6 6 0 0 1 12 0M5 11h14',
+    cold:'M3 11h18l-3 9H6zM12 2v6M9 3l6 4m0-4L9 7M6 15h12',
+    falls:'M3 4h11v4H3zm1 10h17l-2 6H6zM8 8v4m4-4v5m4-7q4 2 4 6',
+    current:'M12 3a9 9 0 1 0 .1 0M12 3v18M3 12h18M6 6l12 12M18 6L6 18',
+    stone:'M3 9l5-6h8l5 6-9 12zM3 9h18M8 3l1 6 3 12 3-12 1-6',
+    water:'M12 2C8 8 5 10 5 14a7 7 0 0 0 14 0c0-4-3-6-7-12M9 14q0 3 3 3',
+    coal:'M3 12l4-7 9-1 5 8-3 7-10 1zM3 12l7-2 6-6m-6 6 2 6 6 3m-6-3-4 4',
+    close:'M6 6l12 12M18 6L6 18'
+  };
+  function bathSymbol(k) {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+bathSymbols[k]+'"/></svg>';
+  }
+  function bathWallBuild(root) {
+    var box=document.createElement('div');box.id='banya-wall';box.hidden=true;
+    var bar='<div id="banya-rail" aria-label="Bathhouse">';
+    ['brush','paddle','build','guests'].forEach(function(k,i){
+      bar+='<button type="button" data-lodge="'+k+'" aria-pressed="false" title="'+['Scrub the shell (R)','Make waves (D)','Build and stock the baths (G)','Guest book (J)'][i]+'">'+bathSymbol(k)+'<span>'+['Brush','Paddle','Build','Guests'][i]+'</span></button>';
+    });
+    box.innerHTML=bar+'</div><div id="banya-desk" hidden aria-label="Bathhouse cabinet"></div>';
+    root.appendChild(box);
+    p3El.lodge=box;p3El.bench=box.lastElementChild;
+    box.addEventListener('click',function(e){
+      var b=e.target.closest('[data-lodge]');if(!b||b.disabled)return;
+      e.stopPropagation();e.preventDefault();
+      bathDeskAction(b.dataset.lodge);canvas.focus({preventScroll:true});
+    });
+    box.addEventListener('wheel',function(e){e.stopPropagation();},{passive:true});
+  }
+  function bathDeskAction(key) {
+    if(!bathMode||gamePaused||bathFading||!bathHouse||bathHand.id!==null||hearthPress||hearthDrag||bathTool.pointer!==null)return;
+    var a=key.split('-'),k=a[1];
+    bathDockStatus='';
+    if(['brush','paddle','poker','guests','build','close'].indexOf(key)>=0) {
+      var same=bathSpecial===key || (key==='guests'&&bathDesk==='guests') || (key==='build'&&bathDesk&&bathDesk!=='guests');
+      bathToolReset();hearthCancelDrag();hearthHand.tools=hearthHand.silos=hearthHand.rack=false;hearthHand.mode='hand';
+      bathHand.show=false; bathNoticeT=0;bathDesk='';bathSpecial='';
+      if(!same&&key!=='close'){
+        if(key==='build'||key==='guests')bathDesk=key==='build'?'toys':'guests';
+        else bathSpecial=key;
+      }
+      sfxPlay(bathDesk?'ui-open':'ui-click');
+    }else if(a[0]==='tab'){bathDesk=k;sfxPlay('ui-click');}
+    else if(a[0]==='fit')bathChangeGear(k);
+    else if(a[0]==='stone')bathChooseStone(k,a[2]);
+    else if(a[0]==='supply')bathRestock(k);
+    else if(a[0]==='gate')bathLoftGate(k);
+    else if(key==='stay'){
+      bathHouse.hold=!bathHouse.hold;
+      if(!bathHouse.hold)bathGuests.forEach(bathSendHome);
+      saveNow('bath-stay');
+    }else if(a[0]==='home'){
+      bathSendHome(bathGuests.find(function(g){return g.s.id===+k;})); saveNow('bath-home');
+    }else if(a[0]==='call'){
+      if(bathRecall(+k,true)){
+        bathDesk=''; bathSetNotice(p3Name(+k)+' is back to play. Send friends home in Guests.');saveNow('bath-reunion');
+      }else bathRoomNote('Both places are taken. Send a friend home first.');
+    }else if(key==='invite'){p3Invite();}
+    bathDeskSync(true);
+  }
+  function bathBtn(action,label,isOn,disabled) {
+    return '<button type="button" data-lodge="'+action+'"'+(action==='close'?' aria-label="Close"':'')+(isOn?' class="on"':'')+(disabled?' disabled':'')+'>'+label+'</button>';
+  }
+  function bathDeskContent() {
+    var guest=bathDesk==='guests', n=0;
+    var title=guest?'Guest book':'Bathhouse workshop';
+    var h='<div class="bn-heading"><b>'+title+'</b>'+bathBtn('close',bathSymbol('close')+'<span>Close</span>')+'</div>';
+    if(!guest){
+      h+='<div class="bn-tabs">';
+      ['toys','pools','stones','supply'].forEach(function(page,i){
+        h+=bathBtn('tab-'+page,['Play','Pools','Minerals','Stock'][i],bathDesk===page);
+      });h+='</div>';
+    }
+    h+='<div class="bn-list">';
+    function row(icon,t,desc,controls,active){
+      h+='<div class="bn-row'+(active?' fitted':'')+'"><i>'+icon+'</i><div><b>'+t+'</b><div>'+desc+'</div></div><aside>'+controls+'</aside></div>';n++;
+    }
+    if(guest){
+      var keep=bathHouse.hold;
+      row(bathSymbol('guests'),'Stay after soaking','Friends can play until you leave. They pay only once.',bathBtn('stay',keep?'On':'Off',keep),keep);
+      var next=p3InviteCandidate();
+      if(next)row(bathSymbol('water'),p3Name(next.id),'Waiting outside',bathBtn('invite','Invite'));
+      var ids=bathGuests.map(function(g){return g.s.id;}).concat(bathHouse.ledger.slice().reverse());
+      if(p3.archive)p3.archive.slice().reverse().forEach(function(r){if(r.id)ids.push(r.id);});
+      ids.filter(function(id,i){return ids.indexOf(id)===i;}).forEach(function(id){
+        var g=bathGuests.find(function(x){return x.s.id===id;}),record=bathHouse.records[id]||{},body=bathResident(id);
+        if(!g&&!body)return;
+        var who=g||{s:{id:id}}, desc=bathTrait(who);
+        var badge=g?(g.paid?'Leaving':g.revisit?'Playing':bathMood(g)):(record.visits||1)+((record.visits||1)===1?' visit':' visits');
+        if(record.comfortC)desc+=' · '+Math.round(record.comfortC)+'°C';
+        if(record.bond>=15&&record.buddy)desc+=(record.bond>=30?'<br>Returns with ':'<br>Befriending ')+p3Name(record.buddy);
+        var tricks=[];
+        if(record.dives)tricks.push(record.dives+(record.dives===1?' board jump':' board jumps'));
+        if(record.skips)tricks.push(record.skips+(record.skips===1?' skip':' skips'));
+        if(record.cannonballs)tricks.push(record.cannonballs+(record.cannonballs===1?' cannonball':' cannonballs'));
+        if(record.rings)tricks.push(record.rings+(record.rings===1?' bell strike':' bell strikes'));
+        if(tricks.length)desc+='<br>'+tricks.join(' · ');
+        if(record.affinity>12)desc+='<br>Follows your hand';
+        if(record.brushTrust>0.25)desc+='<br>Enjoys a scrub';
+        var hue=Math.round(bathLimit(g?g.s.hue:body.surfaceSlime.hue,0,360));
+        var face='<em style="--h:'+hue+'"></em>';
+        row(face,p3Name(id)+' <span>'+badge+'</span>',desc,
+          g?(g.revisit&&!g.paid?bathBtn('home-'+id,'Home'):''):bathBtn('call-'+id,'Call back',false,bathGuests.length>=2),!!g);
+      });
+      if(n===1)h+='<p>Look for a falling star. Your first visitor will be here soon.</p>';
+    }else if(bathDesk==='supply'){
+      row(bathSymbol('water'),'Spring water','50 L for the tap, pools or hose.',bathBtn('supply-water','$15'));
+      row(bathSymbol('coal'),'Boiler coal','Two pieces for the firebox.',bathBtn('supply-coal','$25'));
+      h+='<p>Or collect water and fuel in the valley. Each warm soak earns $75 and a shell.</p>';
+    }else if(bathDesk==='stones'){
+      h+='<p>Fit once, then switch for free. Choose one water treatment at a time.</p>';
+      Object.keys(bathStones).forEach(function(k,i){
+        var d=bathStones[k],active=bathUpgrade(k)||bathHouse.blend===k, have=bathStoneSupply(k,false);
+        var unit=k==='salt'?'1 L brine':(d[2]==='amethyst'?'1 amethyst':'1 '+d[2]);
+        var buy=bathHouse.bought[k]?bathBtn('stone-'+k,active?'Remove':'Fit',active):
+          bathBtn('stone-'+k+'-ore',unit,false,!have)+bathBtn('stone-'+k+'-shell',d[3]+(d[3]===1?' shell':' shells'),false,p3.shells<d[3]);
+        row('<span style="color:'+['#a2e2f8','#ffb85f','#ca93ff','#ffffff','#fe9867','#ffd867','#9affc8'][i]+'">'+bathSymbol('stone')+'</span>',d[0],d[1],buy,active);
+      });
+    }else{
+      (bathDesk==='toys'?['board','bucket','jets','raft']:['cold','falls','current']).forEach(function(k){
+        var desc=bathGears[k], f=bathFixture(k),pool=k==='cold'||k==='falls', actions=bathBtn('fit-'+k,f.on?'Remove':'Install',f.on);
+        if(f.on&&pool)actions+=bathBtn('gate-'+k,bathLofts[k].open?'Shut gate':bathLofts[k].count>0?'Drain':'Fill');
+        var detail=f.on&&pool?(bathLofts[k].count/100).toFixed(1)+' L · '+Math.round(bathLofts[k].temp)+'°C · Drag the rim to move.':desc[1];
+        row(bathSymbol(k),desc[0],detail,actions,f.on);
+      });
+    }
+    return h+'</div><p class="bn-status" role="status">'+(bathDockStatus && hearthToolTime<bathDockUntil?bathDockStatus:
+      guest?'Try tossing a guest at the brass bell above the sign.':
+      bathDesk==='stones'?p3.shells+' shells · Ordinary ore only':
+      bathDesk==='supply'?'$'+money+' · '+Math.floor(bathWaterCount()/100)+' L · '+forgeCount('coal')+' coal':
+      bathDesk==='pools'?'Each pool draws up to 10 L from storage.':'Install or remove any toy for free.')+'</p>';
+  }
+  function bathDeskSync(force) {
+    if(typeof p3El==='undefined'||!p3El.lodge)return;
+    var root=p3El.lodge,desk=p3El.bench;
+    root.hidden=!bathMode||bathFading||gamePaused||hearthHand.rack||hearthHand.silos||!bathHouse;
+    if(root.hidden)return;
+    var active=bathSpecial||(bathDesk==='guests'?'guests':bathDesk?'build':'');
+    if(root.dataset.active!==active){
+      root.dataset.active=active;
+      root.firstElementChild.querySelectorAll('button').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.lodge===active?'true':'false');});
+    }
+    if(!bathDesk){desk.hidden=true;desk.dataset.page='';return;}
+    if(!force&&(hearthToolTime<bathBookRefresh || desk.querySelector('button:active')))return;
+    bathBookRefresh=hearthToolTime+0.6;
+    var html=bathDeskContent();
+    if(desk._last!==html){
+      var old=desk.querySelector('.bn-list'),scroll=old&&desk.dataset.page===bathDesk?old.scrollTop:0;
+      desk.innerHTML=html;desk._last=html;desk.querySelector('.bn-list').scrollTop=scroll;
+    }
+    if(desk.dataset.page!==bathDesk)desk.querySelector('.bn-list').scrollTop=0;
+    desk.dataset.page=bathDesk;desk.hidden=false;
+  }
+  /* ---- Direct gestures. Coordinates are in the same bath frame as fluid. ---- */
+  function bathBusy() {return bathHand.id!==null || hearthTendBusy();}
+  function bathHandCancel() {
+    var h=bathHand;h.id=null;h.target='';h.show=false;h.vx=h.vy=0;
+    bathPlayCancel();hearthTendCancel();
+  }
+  function bathHandDown(e,p,action) {
+    var h=bathHand, id=e.pointerId, w=bathClientToWorld(e);
+    if(!w || !bathMainRoomVisible())return false;
+    if(action==='pump' || hearthTendAt(p) || bathSpecial==='poker'){
+      if(hearthTendDown(p,id,action==='pump'?'bellows':bathSpecial==='poker'?'poker':'')){
+        hearthCapture(e);bathPtrDown=false;h.id=id;h.target='fire';return true;
+      }
+    }
+    if(action||bathTool.mode)return false;
+    var target='', guest=bathGuestAt(w.x,w.y);
+    if((bathSpecial==='brush'||bathSpecial==='paddle') && w.y<bathInteriorBottom()+20)target=bathSpecial;
+    else if(!guest){
+      target=bathBellAt(w)?'bell':bathLoftHit(w);
+      if(!target && bathPlayDown(w,id))target='toy';
+    }
+    if(!target)return false;
+    h.target=target;h.id=id;h.x=h.tx=h.x0=w.x;h.y=h.ty=h.y0=w.y;
+    h.vx=h.vy=0;h.moved=false;h.show=true;
+    if(target==='cold'||target==='falls')h.start=bathFixture(target).x;
+    hearthCapture(e);bathNoticeT=0;bathPtrDown=false;
+    return true;
+  }
+  function bathHandMove(e,up) {
+    if(!bathMode || gamePaused || bathFading)return false;
+    var h=bathHand, id=e.pointerId, w=bathClientToWorld(e);
+    if(!w)return false;
+    if(h.id!==null&&id!==h.id)return true;
+    if(!up && typeof bathGazeAt==='function')bathGazeAt(w.x,w.y);
+    if(h.id===null){
+      if(!up && (bathSpecial==='paddle'||bathSpecial==='brush')){
+        h.show=e.pointerType==='mouse'&&bathToolPointerInRoom(e)&&w.y<bathInteriorBottom()+20;
+        h.x=w.x;h.y=w.y;h.vx=h.vy=0;
+      }
+      return false;
+    }
+    if(Math.hypot(w.x-h.x0,w.y-h.y0)>8)h.moved=true;
+    h.tx=w.x;h.ty=w.y;
+    var k=h.target;
+    if(k==='fire'){
+      if(up)hearthTendUp(hearthCSSPoint(e),id);else hearthTendMove(hearthCSSPoint(e),id);
+    }else if(k==='bell'){
+      if(up && !h.moved)bathBellStrike(2.4,0);
+    }else if(k==='toy'){
+      if(up)bathPlayUp(w,id);else bathPlayMove(w,id);
+    }else if(k==='falls'||k==='cold'){
+      if(h.moved)bathLoftMove(k,h.start+w.x-h.x0);
+      else if(up)bathLoftGate(k);
+    }else if(k==='current'&&up){
+      bathHouse.reverse=!bathHouse.reverse;sfxPlay('ui-click');
+    }
+    if(up) {
+      h.id=null;h.target='';h.show=false;
+      if(k!=='fire')saveNow('bath-play');
+    }
+    return true;
+  }
+  function bathLodgeTick(dt) {
+    if(!bathHouse)bathHouseInit(null);
+    if(!bathMode||gamePaused||bathFading)return;
+    bathLoftTick(dt);
+    if(typeof bathBellTick==='function')bathBellTick(dt);
+    if(typeof bathWeatherTick==='function')bathWeatherTick(dt);
+    var h=bathHand,tool=h.target;
+    if(h.id===null || (tool!=='brush'&&tool!=='paddle'))return;
+    var n=Math.ceil(dt*100),ds=dt/n,ox=h.x,oy=h.y;
+    for(var j=0;j<n;j++){
+      h.vx+=((h.tx-h.x)*1800-h.vx*69)*ds;
+      h.vy+=((h.ty-h.y)*1800-h.vy*69)*ds;
+      var max=Math.min(1,1280/Math.max(1,Math.hypot(h.vx,h.vy)));
+      h.x+=h.vx*max*ds;h.y+=h.vy*max*ds;
+      var q=bathToolProject(h.x,h.y,h.vx,h.vy,tool==='brush'?4:15);
+      h.x=q[0];h.y=q[1];h.vx=q[2];h.vy=q[3];
+    }
+    var vx=(h.x-ox)/dt,vy=(h.y-oy)/dt;
+    if(tool==='brush') {bathBrushStroke(h.x,h.y,vx,vy,dt);return;}
+    var length=Math.hypot(vx,vy);
+    bathPlayPaddle(h.x,h.y,vx,vy,dt);
+    bathGuestColliders.push(bathToolCircleBoundary(h.x,h.y,21,vx,vy));
+    if(length>12&&bathWater>0){
+      var factor=Math.min(24*dt,135/length);
+      var hits=liquidToolImpulse(h.x,h.y,78,vx*factor,vy*factor);
+      if(hits>0){
+        bathVaporImpulse(h.x,h.y,Math.min(1,length/640));
+        if(length>170&&(!h.lap||hearthToolTime-h.lap>0.34)){
+          sfxPlay('liquid-exit',{gain:Math.min(.22,length*.00031),rate:1.16});h.lap=hearthToolTime;
+        }
+      }
+    }
+    bathGuests.forEach(function(g){
+      if(g.paid||g.loft)return;
+      var s=g.s,dx=s.x-h.x,dy=s.y-h.y,d=Math.max(1,Math.hypot(dx,dy));
+      var penetration=s.r+21-d;if(penetration<=0)return;
+      g.manual=true;g.hop=null;
+      var dv=Math.max(0,((vx-s.vx)*dx+(vy-s.vy)*dy)/d);
+      var push=Math.min(480,0.7*dv+penetration*4);
+      s.vx+=push*dx/d;s.vy+=push*dy/d;s.spin+=dt*(vx*dy-vy*dx)/d*0.45;
+      bathGuestHit(s,dx/d,dy/d,push);
+    });
+  }
+  function bathDrawHand(c) {
+    var h=bathHand;
+    if(!h.show||!bathSpecial)return;
+    if(bathSpecial==='brush'){bathBrushDraw(c,h.x,h.y,h.vx,h.vy,h.id!==null);return;}
+    if(bathSpecial!=='paddle')return;
+    c.save();c.translate(h.x,h.y);c.rotate(.42+bathLimit(h.vx/1600,-.52,.52));
+    c.lineWidth=3;c.strokeStyle='#321e18';c.fillStyle='#c37a42';c.lineJoin='round';
+    c.beginPath();c.moveTo(-15,21);c.lineTo(-15,-17);c.lineTo(-4,-31);c.lineTo(-4,-91);
+    c.lineTo(-12,-94);c.lineTo(-12,-100);c.lineTo(12,-100);c.lineTo(12,-94);
+    c.lineTo(4,-91);c.lineTo(4,-31);c.lineTo(15,-17);c.lineTo(15,21);c.closePath();c.fill();c.stroke();
+    c.fillStyle='#ffc788';c.fillRect(-3,-87,2,52);c.fillRect(-12,-14,3,32);
+    c.fillRect(-2,-22,2,40);c.fillStyle='#7f402b';c.fillRect(6,-12,3,30);
+    c.fillStyle='#664134';c.fillRect(-14,8,28,7);c.fillStyle='#edba70';c.fillRect(-14,9,28,3);
+    c.restore();
+  }
+  // Use the same picking shapes as a press. A mouse can explore the room
+  // before picking something up. Touch keeps the next recommended action.
+  function bathPointHint(){
+    var p=hearthHand;
+    if(!p.visible||bathToolTouchControls()||bathDesk||bathSpecial||bathBusy()||bathTool.mode||
+       p.mode!=='hand'||p.rack||p.silos||hearthPress||hearthDrag||!bathHouse)return '';
+    var w={x:cam.x+p.x/worldScale,y:cam.y+p.y/worldScale};
+    if(hearthButtons.some(function(b){return hearthContains(b,p.x,p.y);}))return '';
+    var lever=hearthTendAt(p);
+    if(lever==='bellows')return 'Press the bellows down and let them spring open to draw in more air.';
+    if(lever==='door')return 'Drag the brass handle to raise or lower the fire grate.';
+    var g=bathGuestAt(w.x,w.y);
+    if(g)return p3Name(g.s.id)+' · '+bathTrait(g)+' · '+bathMood(g)+'. Drag and release to toss.';
+    if(bathBellAt(w))return 'Flick the bell or toss a guest into it to earn a mark in the guest book.';
+    var k=bathLoftHit(w)||bathPlayDown(w,null,true);
+    if(k==='cold'||k==='falls')return 'Drag the rim to slide the pool. Tap to '+(!bathLofts[k].count?'fill it.':bathLofts[k].open?'close the gate.':'drain it into the bath.');
+    if(k)return bathGears[k][0]+' · '+bathGears[k][1];
+    return '';
+  }
+  /* ---- The bathhouse keeper's book. All purchases and guest identities
+     belong to the valley. Leaving the building never resets the workshop. ---- */
+  var bathHouse = null, bathDesk = '', bathSpecial = '', bathLanding = false;
+  var bathHand = { id:null, target:'', x:0, y:0, vx:0, vy:0, tx:0, ty:0, show:false };
+  var bathDefaults = { board:754, raft:1310, bucket:1410, jets:1120, cold:1445, falls:1020, current:1110 };
+  var bathStones = {
+    salt: ['Salt', 'Guests float higher in briny water.', 'brine', 1],
+    amber: ['Amber', 'Slow, syrupy water resists motion.', 'amber', 2],
+    amethyst: ['Amethyst', 'Reveal colors under the crust.', 'amethyst', 2],
+    quartz: ['Quartz lamps', 'Faceted lamp shades scatter light.', 'amethyst', 3],
+    copper: ['Copper coils', 'Transfer heat to the bath faster.', 'copper', 2],
+    gold: ['Goldwork', 'Gild the rim and fittings.', 'gold', 4],
+    rare: ['Star crystal', 'Reveal a rare luminous coat.', 'diamond', 5]
+  };
+  var bathGears = {
+    board:['Springboard','Press and release, or drop a guest on it.'],
+    bucket:['Tip bucket','Pull the cord. Drag the pail along the rail.'],
+    raft:['Cedar raft','Drop a guest on it or flip it with the paddle.'],
+    jets:['Bubble jets','Drag the nozzle or tap it for a burst.'],
+    cold:['Cold plunge','Fill from reserves. Drop in a guest to cool off.'],
+    falls:['Cascade','Fill the high pool. Open its gate to spill into the bath.'],
+    current:['River pump','Tap the wheel to reverse the current.']
+  };
+  var bathDockStatus='', bathDockUntil=0, bathBookRefresh=0;
+  function bathLimit(v,lo,hi) {return Math.max(lo,Math.min(hi,isFinite(v)?Number(v):lo));}
+  function bathHouseInit(saved) {
+    var old=saved||{};
+    bathHouse={gear:{}, records:{}, bought:{}, enabled:{}, blend:'', ledger:[], hold:!!old.hold, reverse:!!old.reverse,
+      legacyThrough:Number.isSafeInteger(old.legacyThrough)?old.legacyThrough:-1};
+    Object.keys(bathDefaults).forEach(function(k){
+      var f=old.gear && old.gear[k];
+      bathHouse.gear[k]={on:f?!!f.on:k==='board'||k==='bucket',x:f && isFinite(f.x)?bathLimit(f.x,730,1600):bathDefaults[k]};
+    });
+    Object.keys(bathStones).forEach(function(k){
+      bathHouse.bought[k]=!!(old.bought && old.bought[k]);
+      bathHouse.enabled[k]=bathHouse.bought[k]&&!!(old.enabled&&old.enabled[k]);
+    });
+    if(['salt','amber','amethyst'].indexOf(old.blend)>=0 && bathHouse.bought[old.blend]) bathHouse.blend=old.blend;
+    (old.ledger||[]).slice(-120).forEach(function(id){
+      if(!Number.isSafeInteger(id) || id<0 || !old.records || !old.records[id] || bathHouse.records[id]) return;
+      var r=old.records[id], copy={};
+      Object.keys(r).forEach(function(k){ if(/^[a-zA-Z][a-zA-Z0-9]{0,25}$/.test(k)&&typeof r[k]==='number'&&isFinite(r[k])) copy[k]=r[k]; });
+      bathHouse.records[id]=copy;bathHouse.ledger.push(id);
+    });
+    bathDesk=bathSpecial=bathDockStatus='';bathBookRefresh=0;
+    bathHand.id=null; bathHand.show=false; bathHand.target='';
+    if(typeof bathLoftReset==='function')bathLoftReset(old.loft);
+    if(typeof bathPlayReset==='function')bathPlayReset();
+    if(typeof bathBellReset==='function')bathBellReset();
+    if(typeof bathPersonReset==='function')bathPersonReset();
+    if(typeof bathWeatherReset==='function')bathWeatherReset();
+    if(typeof hearthTendCancel==='function')hearthTendCancel();
+  }
+  function bathHouseSave(){
+    if(!bathHouse)return null;
+    return Object.assign({},bathHouse,{loft:bathLoftSave()});
+  }
+  function bathFixture(k){return bathHouse?bathHouse.gear[k]:{on:false,x:bathDefaults[k]};}
+  function bathMemory(g){
+    if(!bathHouse)bathHouseInit(null);
+    var id=g.s.id, book=bathHouse;
+    if(!book.records[id]){
+      if(book.ledger.length>=120){
+        var old=book.ledger.findIndex(function(n){return !bathGuests.some(function(guest){return guest.s.id===n;});});
+        if(old>=0)delete book.records[book.ledger.splice(old,1)[0]];
+      }
+      book.ledger.push(id);
+      book.records[id]={visits:0,dives:0,bubbles:0,bond:0,affinity:0,hue:g.s.hue||0};
+    }
+    return book.records[id];
+  }
+  function bathRecordVisit(g) {
+    var m=bathMemory(g), a=bathHouse.ledger;
+    m.visits=(m.visits||0)+1; m.hue=g.s.hue||0;
+    var i=a.indexOf(g.s.id);if(i>=0)a.splice(i,1);a.push(g.s.id);
+  }
+  function bathUpgrade(k) {return !!(bathHouse && bathHouse.enabled[k]);}
+  function bathMix() {
+    var blend=bathHouse && bathHouse.blend;
+    return {density:blend==='salt'?1.24:1,viscosity:blend==='amber'?2.25:1,
+      amethyst:blend==='amethyst',rare:bathUpgrade('rare')};
+  }
+  function bathRoomNote(s) {
+    bathDockStatus=s; bathDockUntil=hearthToolTime+4.5;
+    if(!bathDesk)bathSetNotice(s);
+  }
+  function bathChangeGear(k) {
+    var f=bathFixture(k), on=!f.on;
+    if(k==='cold'||k==='falls'){
+      if(!bathLoftSet(k,on))return;
+    }
+    f.on=on;
+    bathRoomNote((on?'Installed ':'Put away ')+bathGears[k][0].toLowerCase()+'.');
+    sfxPlay(on?'ui-confirm':'ui-click');saveNow('bath-install');
+  }
+  function bathStoneSupply(k,pay) {
+    var ore=bathStones[k][2], idx;
+    if(hearthDevSupplies())return true;
+    if(ore==='brine'){
+      if(bathLiquidCount(2)<100)return false;
+      if(pay) {
+        bathSiloReserve(2,Math.max(0,100-bathSilos.pending[2]));
+        if(bathSilos.pending[2]<100)return false;
+        bathSilos.pendingHeat[2]*=1-100/bathSilos.pending[2];bathSilos.pending[2]-=100;
+      }
+      return true;
+    }
+    if(forgeResourceKnown(ore))return pay?forgeTake(ore,1):forgeCount(ore)>0;
+    idx=cargo.findIndex(function(u){return cargoType(u)===ore && !cargoShiny(u);});
+    if(idx<0)return false;
+    if(pay)cargo.splice(idx,1);
+    return true;
+  }
+  function bathChooseStone(k,method) {
+    var d=bathStones[k];if(!d)return;
+    if(!bathHouse.bought[k]){
+      if(method==='shell'){
+        if(!p3||p3.shells<d[3])return bathRoomNote('Earn shells by finishing warm soaks.');
+        p3.shells-=d[3];
+      }else if(method!=='ore'||!bathStoneSupply(k,true))return bathRoomNote('Bring ordinary ore in the rig, or use shells.');
+      bathHouse.bought[k]=true;
+    }
+    if(['salt','amber','amethyst'].indexOf(k)>=0)bathHouse.blend=bathHouse.blend===k?'':k;
+    else bathHouse.enabled[k]=!bathHouse.enabled[k];
+    bathRoomNote(bathUpgrade(k)||bathHouse.blend===k?d[1]:'Removed '+d[0].toLowerCase()+'.');
+    sfxPlay('ui-confirm');saveNow('bath-inlay');
+  }
+  function bathRestock(k) {
+    var isWater=k==='water',price=isWater?15:25;
+    if(money<price)return bathRoomNote('Earn $75 from a warm bath, or bring supplies from town.');
+    if(isWater){
+      if(bathWaterCount()>=25000)return bathRoomNote('Your water reserve is already full.');
+      bathSiloQueue(0,5000,20);
+    }else{
+      if(forgeCount('coal')>=24)return bathRoomNote('The coal bin is full.');
+      forgeGive('coal',2);
+    }
+    money-=price;sfxPlay('ui-confirm');saveNow('bath-supply');
+    bathRoomNote(isWater?'50 L of spring water delivered.':'Two pieces of coal delivered.');
+  }
+  function bathResident(id) {
+    return jelloBodies.find(function(b){return b.surfaceSlime&&b.surfaceSlime.id===id;});
+  }
+  function bathRecall(id,withBuddy) {
+    var b=bathResident(id);
+    if(!b||bathGuests.length>=bathGuestCap||!ENABLE_JELLO)return false;
+    var m=b.surfaceSlime;
+    if(bathGuests.some(function(g){return g.s.id===id;}))return false;
+    var s=skySlimeHydrate({id:id,x:b.cx,y:b.cy,r:m.radius,seed:m.seed,hue:m.hue,visit:'wander',bathed:true});
+    if(!s||!bathGuestAccept(s))return false;
+    // Move the existing identity out of the surface solver before saving.
+    // A return visit has no new crust, shell award, or cash payment.
+    jelloBodies.splice(jelloBodies.indexOf(b),1);jelloCount=jelloTotalPoints();
+    var g=bathGuests[bathGuests.length-1];g.revisit=true;g.soak=BATH_VISIT.seconds;
+    bathSkinInit(g);
+    var memory=bathMemory(g);
+    if(withBuddy && memory.bond>=30 && memory.buddy>0 && bathGuests.length<bathGuestCap)bathRecall(memory.buddy,false);
+    return true;
+  }
+  function bathSendHome(g) {
+    if(!g||!g.revisit||g.paid)return;
+    if(bathTool.held===g)bathToolRelease(true);
+    if(typeof bathPersonLeave==='function')bathPersonLeave(g);
+    g.loft='';g.paid=true;g.s.bathed=true;g.served=true;
+    bathBeginHop(g,bathGuestQueueX(g.slot),BATH_FLOORS[0].fr*TILE-g.s.r,1.1,95,'leave');
+  }
+  function bathLodgeLeave() {
+    if(!bathHouse)return;
+    bathGuests.forEach(bathSendHome);
+    bathSpecial='';bathDesk='';bathHand.show=false;bathHand.id=null;
+    if(typeof bathPlayCancel==='function')bathPlayCancel();
+    if(typeof hearthTendCancel==='function')hearthTendCancel();
+    if(typeof bathDeskSync==='function')bathDeskSync(true);
+  }
+  // The standalone Play file opens at the lodge. It keeps the full valley
+  // available through Leave, and never moves a rig parked down a mine.
+  try { bathLanding=!!(document.documentElement.hasAttribute('data-bathhouse')||/[?&]banya=1(?:&|$)/.test(location.search)); } catch(ignore){}
+  function bathLandingTick() {
+    if(!bathLanding || introPhase!=='done'||bathFading||gamePaused||!player||!p3||!ENABLE_BATH)return;
+    bathLanding=false;
+    if(!bathMode&&p3Town())p3Welcome();
+  }
+  /* ---- Banya play equipment. The saved fixtures provide mounting points.
+     Motion, contacts and the current pointer belong to this room only. ---- */
+  var bathPlay = {};
+  var BATH_PLANK = 167, BATH_RAFT_ARM = 54, BATH_RAFT_R = 9;
+  var BATH_RAFT_M = 0.76, BATH_RAFT_I = BATH_RAFT_M * BATH_RAFT_ARM * BATH_RAFT_ARM * 0.42;
+  var BATH_PAIL = 800; // 8 L, billed per accepted particle at the lip
+  function bathPlayReset() {
+    bathPlay = { board: null, raft: null, bucket: null, jets: null, pick: null };
+  }
+  bathPlayReset();
+  function bathPlayCancel() { bathPlay.pick = null; }
+  function bathPlayClamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function bathPlayMass(s) { return s.r * s.r / 625 * (s._bathMass || 1); }
+  function bathPlaySound(name, gain, rate) {
+    if (typeof sfxPlay === 'function') sfxPlay(name, { gain: gain, rate: rate });
+  }
+  function bathPlayLearn(g, key) {
+    if (typeof bathMemory !== 'function') return;
+    var m = bathMemory(g);
+    if (m) m[key] = Math.min(9999, (m[key] || 0) + 1);
+  }
+  function bathPlayFixture(key) {
+    var f = typeof bathFixture === 'function' ? bathFixture(key) : null;
+    return f && f.on ? f : null;
+  }
+  function bathPlayMount(b, key, fallback, margin) {
+    var f = bathPlayFixture(key), toy = bathPlay[key], c = b.curve;
+    if (!f) {
+      if (bathPlay.pick && bathPlay.pick.key === key) bathPlayCancel();
+      return bathPlay[key] = null;
+    }
+    var x = key === 'board' ? c.x0 - 14 :
+      bathPlayClamp(isFinite(f.x) && f.x > 0 ? f.x : fallback, c.x0 + margin, c.x1 - margin);
+    if (toy && key === 'bucket') toy.mount = x;
+    if (!toy || x !== toy.mount) {
+      toy = bathPlay[key] = { x: x, mount: x, y: b.floor - 9, vx: 0, vy: 0, a: 0, w: 0 };
+      if (key === 'board') { toy.q = 0; toy.speed = 0; }
+      if (key === 'raft') {
+        toy.y = Math.min(bathWaterline() - 2, c.y0 + c.depthAt(x) - 19);
+        toy.probes = [{}, {}]; toy.sampleT = 0; toy.splashT = 0;
+      }
+      if (key === 'jets') { toy.pulse = 0; toy.air = 0; toy.power = 0; toy.foam = []; }
+      if (key === 'bucket') {
+        toy.rail = x; toy.speed = 0; toy.tilt = 0; toy.turn = 0;
+        toy.left = 0; toy.bank = 0; toy.blocked = 0; toy.tug = 0; toy.refill = 0;
+      }
+    }
+    if (key === 'bucket') {
+      toy.top = b.top - 3;
+      toy.length = bathPlayClamp(b.floor - toy.top - 77, 52, 95);
+      toy.y = toy.top + toy.length * Math.cos(toy.a);
+    }
+    if (key === 'jets') {
+      toy.a = Math.atan(bathCurveSlope(c, x));
+      toy.y = c.y0 + c.depthAt(x) - 11 / Math.cos(toy.a);
+    }
+    return toy;
+  }
+  function bathPlayTarget(key) {
+    var t = bathPlay[key];
+    if (!t || !bathPlayFixture(key)) return null;
+    return key === 'board' ? { x: t.x + BATH_PLANK, y: t.y + t.q } : { x: t.x, y: t.y };
+  }
+  function bathSoftSupport(s) {
+    var h = s._playSupport;
+    return h && bathPlay[h.key] && typeof bathMode !== 'undefined' && bathMode ? h : null;
+  }
+
+  // Tip coordinate of the first cantilever mode. The mode's shape gives
+  // less travel and a much shorter lever arm near the iron clamp.
+  function bathBoardMode(u) { return u * u * (1.5 - 0.5 * u); }
+  function bathBoardContact(t, g, b, dt) {
+    var s = g.s, u = (s.x - t.x) / BATH_PLANK;
+    var flex = bathBoardMode(Math.min(1, Math.max(0, u)));
+    var surface = t.y + t.q * flex, overlap = s.y + s.r - surface;
+    var held = bathTool.held === g, contact = s._bathBoardTime || 0;
+    if (s._bathBoardCool > 0 || u < 0.05 || u > 1 + 0.65 * s.r / BATH_PLANK ||
+        overlap < -1.2 || s.y - Math.max(0, s.vy) * dt > surface + 2) {
+      s._bathBoardTime = 0; return;
+    }
+    var mass = bathPlayMass(s), relative = s.vy - t.speed * flex;
+    var effective = 1 / (1 / mass + flex * flex / 0.68);
+    if (relative > 0) {
+      var force = Math.min(400, relative) * effective;
+      s.vy -= force / mass; t.speed += force * flex / 0.68;
+      if (typeof bathGuestHit === 'function') bathGuestHit(s, 0, -1, relative);
+    }
+    s.y -= Math.max(0, overlap);
+    s._playSupport = { key: 'board', x0: t.x, x1: t.x + BATH_PLANK, y: surface };
+    if (held) { s._bathBoardTime = 0; return; }
+    s._bathBoardTime = contact + dt;
+    if (u < 0.43) {
+      // A slow guest walks from the stiff heel to the springy end.
+      s.vx = Math.max(65, s.vx); return;
+    }
+    s.vx *= Math.exp(-dt * 10);
+    if (bathPlay.pick && bathPlay.pick.key === 'board') return;
+    // The ratchet unloads a pre-tensioned spring on the first rebound.
+    // Landing speed, hand compression and guest mass all affect the dive.
+    if (contact < 0.27 && !(t.speed < 0 && t.q > 2 && contact > 0.05)) return;
+    var stroke = Math.max(0, t.q) * flex;
+    var launch = Math.sqrt((124 * 124 + 92 * stroke * stroke) / mass);
+    var roof = Math.sqrt(600 * Math.max(0, s.y - s.r - b.top - 28));
+    var lift = Math.min(roof, 244, launch), fall = Math.max(0, bathWaterline() - s.r - s.y);
+    var time = (lift + Math.sqrt(lift * lift + 600 * fall)) / 300;
+    var target = (b.curve.x0 + b.curve.x1) / 2 + (g.slot ? 64 : -60);
+    s.vx = bathPlayClamp((target - s.x) * 0.28 / (1 - Math.exp(-0.28 * Math.max(time, 0.35))), 135, 300);
+    s.vy = -lift; s.spin = s.vx / Math.max(15, s.r * 1.9);
+    s._bathBoardTime = 0; s._bathBoardCool = 0.52; s._playSupport = null;
+    s._ground = s.settled = false; s.squashV = -2.7;
+    t.speed = -Math.min(390, 100 + stroke * 11);
+    bathPlayLearn(g, 'dives');
+    bathPlaySound('jello-wobble', 0.44, 1.25 - 0.14 * mass);
+  }
+  function bathBoardStep(t, pick, h) {
+    var force = -158 * t.q - 5.8 * t.speed;
+    if (pick && pick.key === 'board') {
+      var load = bathPlayClamp(22 + pick.y - pick.sy, 0, 55);
+      force += (load - t.q) * 660 - t.speed * 38;
+    }
+    t.speed = bathPlayClamp(t.speed + force * h, -550, 550);
+    t.q += t.speed * h;
+    if (t.q < -26 || t.q > 46) { t.q = bathPlayClamp(t.q, -26, 46); t.speed *= -0.22; }
+  }
+
+  // The two pontoons experience separate buoyancy and drag. Integrating
+  // their moments about the centre permits a full roll under uneven loads.
+  function bathRaftProbe(t, side, line, c) {
+    var p = t.probes[side < 0 ? 0 : 1];
+    var x = t.x + side * BATH_RAFT_ARM * Math.cos(t.a);
+    var sample = typeof liquidSampleBall === 'function' && bathWater > 0 ?
+      liquidSampleBall(x, line + 3, 19, 0) : null;
+    var near = sample && isFinite(sample.surface);
+    var surface = near ? bathPlayClamp(sample.surface, line - 29, line + 24) : line;
+    p.surface = bathWater > 0 && c.y0 + c.depthAt(x) > surface + 3 ? surface : Infinity;
+    p.vx = near ? sample.vx : 0; p.vy = near ? sample.vy : 0;
+  }
+  function bathRaftKick(t, x, y, jx, jy) {
+    t.vx += jx / BATH_RAFT_M; t.vy += jy / BATH_RAFT_M;
+    t.w += ((x - t.x) * jy - (y - t.y) * jx) / BATH_RAFT_I;
+  }
+  function bathRaftWall(t, b, side) {
+    var c = b.curve, rx = side * BATH_RAFT_ARM * Math.cos(t.a), ry = side * BATH_RAFT_ARM * Math.sin(t.a);
+    var x = t.x + rx, y = t.y + ry, slope = bathCurveSlope(c, x), len = Math.hypot(1, slope);
+    var nx = slope / len, ny = -1 / len, dep = (y - c.y0 - c.depthAt(x)) / len + BATH_RAFT_R + 3;
+    if (x < c.x0 + BATH_RAFT_R) { nx = 1; ny = 0; dep = c.x0 + BATH_RAFT_R - x; }
+    if (x > c.x1 - BATH_RAFT_R) { nx = -1; ny = 0; dep = x + BATH_RAFT_R - c.x1; }
+    if (y < b.top + 28 + BATH_RAFT_R) { nx = 0; ny = 1; dep = b.top + 28 + BATH_RAFT_R - y; }
+    if (dep <= 0) return;
+    var arm = rx * ny - ry * nx, inv = 1 / BATH_RAFT_M + arm * arm / BATH_RAFT_I;
+    var speed = t.vx * nx + t.vy * ny + arm * t.w;
+    if (speed < 0) {
+      var j = -speed * (speed < -28 ? 1.32 : 1) / inv;
+      bathRaftKick(t, x, y, j * nx, j * ny);
+    }
+    t.x += dep * nx / (inv * BATH_RAFT_M); t.y += dep * ny / (inv * BATH_RAFT_M);
+    t.a += bathPlayClamp(dep * arm / (inv * BATH_RAFT_I), -0.12, 0.12);
+  }
+  function bathRaftStep(t, pick, b, h, mix) {
+    t.vy += 300 * h;
+    var ca = Math.cos(t.a), sa = Math.sin(t.a);
+    for (var side = -1; side <= 1; side += 2) {
+      var p = t.probes[side < 0 ? 0 : 1], rx = side * BATH_RAFT_ARM * ca, ry = side * BATH_RAFT_ARM * sa;
+      var wet = bathPlayClamp((t.y + ry + BATH_RAFT_R - p.surface) / (BATH_RAFT_R * 2), 0, 1);
+      if (wet <= 0) continue;
+      var vx = t.vx - t.w * ry, vy = t.vy + t.w * rx;
+      var fx = (p.vx * 0.58 - vx) * 3.3 * mix.viscosity;
+      var fy = (p.vy * 0.64 - vy) * 9.2 * mix.viscosity - 685 * mix.density;
+      bathRaftKick(t, t.x + rx, t.y + ry, fx * wet * 0.5 * BATH_RAFT_M * h,
+        fy * wet * 0.5 * BATH_RAFT_M * h);
+      if (vy > 115 && wet < 0.86 && t.splashT <= 0) {
+        t.splashT = 0.36;
+        if (typeof liquidToolImpulse === 'function') liquidToolImpulse(t.x + rx, p.surface + 4,
+          42, side * 0.28 * vy, -0.42 * vy);
+        bathPlaySound('liquid-enter', 0.24, 1.15);
+      }
+    }
+    if (pick && pick.key === 'raft') {
+      var x = t.x + pick.arm * ca, y = t.y + pick.arm * sa;
+      var dx = pick.x - x, dy = pick.y - y;
+      var ax = 610 * dx - (t.vx - t.w * (y - t.y)) * 34;
+      var ay = 610 * dy - (t.vy + t.w * (x - t.x)) * 34;
+      var pull = BATH_RAFT_M * h * Math.min(1, 8100 / Math.max(1, Math.hypot(ax, ay)));
+      bathRaftKick(t, x, y, ax * pull, ay * pull);
+    }
+    t.vx = bathPlayClamp(t.vx * Math.exp(-h * 0.36), -570, 570);
+    t.vy = bathPlayClamp(t.vy, -570, 570);
+    t.w = bathPlayClamp(t.w * Math.exp(-h * 0.62), -11, 11);
+    t.x += t.vx * h; t.y += t.vy * h; t.a += t.w * h;
+    for (var n = 0; n < 3; n++) {
+      bathRaftWall(t, b, -1); bathRaftWall(t, b, 1);
+    }
+  }
+  function bathRaftNearest(t, x, y) {
+    var ca = Math.cos(t.a), sa = Math.sin(t.a);
+    var arm = bathPlayClamp((x - t.x) * ca + (y - t.y) * sa, -BATH_RAFT_ARM, BATH_RAFT_ARM);
+    return { x: t.x + ca * arm, y: t.y + sa * arm, arm: arm };
+  }
+  function bathRaftContact(t, g, dt, c) {
+    var s = g.s, q = bathRaftNearest(t, s.x, s.y), dx = s.x - q.x, dy = s.y - q.y;
+    var d = Math.hypot(dx, dy), gap = s.r + BATH_RAFT_R;
+    if (d >= gap) { s._raftTime = 0; return; }
+    var nx = d > 0.001 ? dx / d : 0, ny = d > 0.001 ? dy / d : -1;
+    var arm = (q.x - t.x) * ny - (q.y - t.y) * nx;
+    var invGuest = bathTool.held === g ? 0 : 1 / bathPlayMass(s);
+    var inv = invGuest + 1 / BATH_RAFT_M + arm * arm / BATH_RAFT_I;
+    var closing = t.vx * nx + t.vy * ny + t.w * arm - s.vx * nx - s.vy * ny;
+    var j = Math.max(0, closing) * (closing > 35 ? 1.48 : 1) / inv;
+    s.vx += nx * j * invGuest; s.vy += ny * j * invGuest;
+    bathRaftKick(t, q.x, q.y, -nx * j, -ny * j);
+    var dp = (gap - d) / inv;
+    s.x += nx * dp * invGuest; s.y += ny * dp * invGuest;
+    t.x -= nx * dp / BATH_RAFT_M; t.y -= ny * dp / BATH_RAFT_M; t.a -= dp * arm / BATH_RAFT_I;
+    if (typeof bathGuestHit === 'function') bathGuestHit(s, nx, ny, j * invGuest);
+    if (ny < -0.75) {
+      var half = Math.abs(BATH_RAFT_ARM * Math.cos(t.a));
+      s._playSupport = { key: 'raft', x0: t.x - half, x1: t.x + half, y: q.y + ny * BATH_RAFT_R };
+      // A passenger can ride a while. In a ready bath, push off a dry
+      // deck rather than getting stuck on top of a beached raft.
+      s._raftTime = (s._raftTime || 0) + dt;
+      if (s._raftTime > 0.75 && invGuest && s.wet < 0.28 && typeof bathCanServe === 'function' && bathCanServe()) {
+        var dir = s.x > (c.x0 + c.x1) / 2 ? -1 : 1;
+        s.vx += 108 * dir; s.vy -= 82; s._raftTime = 0;
+        bathRaftKick(t, q.x, q.y, -108 * dir / invGuest, 82 / invGuest);
+      }
+    }
+  }
+
+  // A suspended, self-righting pail. The pull rope trips the latch.
+  // No water is prepaid, even if the room closes in the middle of a pour.
+  function bathBucketStart(t, c) {
+    if (t.left > 0 || t.refill > 0) return;
+    var supply = typeof bathWaterCount === 'function' ? bathWaterCount() : 0;
+    if (!supply) {
+      if (typeof bathSetNotice === 'function') bathSetNotice('The bucket is empty. Get water in Build → Stock.');
+      return;
+    }
+    t.dir = t.x < (c.x0 + c.x1) / 2 ? 1 : -1;
+    t.left = Math.min(BATH_PAIL, supply); t.blocked = t.bank = 0; t.turn = 4;
+    t.w -= t.dir * 0.82; t.tug = 16;
+    bathPlaySound('drill-bounce', 0.24, 0.82);
+  }
+  function bathBucketStep(t, pick, h) {
+    var old = t.speed;
+    t.speed += ((t.mount - t.rail) * 122 - t.speed * 20) * h;
+    t.speed = bathPlayClamp(t.speed, -520, 520); t.rail += t.speed * h;
+    // Horizontal carriage acceleration and impact with a guest excite
+    // the swing. The pail can rotate separately on its two brass pins.
+    t.w -= ((440 / t.length) * Math.sin(t.a) + 1.85 * t.w) * h +
+      (t.speed - old) * Math.cos(t.a) / t.length;
+    t.a += t.w * h;
+    if (Math.abs(t.a) > 0.82) { t.a = Math.sign(t.a) * 0.82; t.w *= -0.30; }
+    t.vx = t.speed + t.length * Math.cos(t.a) * t.w;
+    t.vy = -t.length * Math.sin(t.a) * t.w;
+    t.x = t.rail + t.length * Math.sin(t.a); t.y = t.top + t.length * Math.cos(t.a);
+    var pulled = pick && pick.key === 'bucket' && !pick.movedX ? bathPlayClamp(pick.y - pick.sy, 0, 20) : 0;
+    t.tug += (pulled - t.tug) * (1 - Math.exp(-h * 14));
+    var angle = t.left ? 2.02 : t.tug / 38;
+    t.turn += ((angle - t.tilt) * 138 - t.turn * 15) * h; t.tilt += t.turn * h;
+    t.refill = Math.max(0, t.refill - h);
+  }
+  function bathBucketPour(t, dt) {
+    if (!t.left || t.tilt < 1.04) return;
+    // The rotating lip and moving bail both contribute to the exit velocity.
+    var angle = -t.a + t.dir * t.tilt;
+    var x = 29 * t.dir * Math.cos(angle) + 21 * Math.sin(angle);
+    var y = 29 * t.dir * Math.sin(angle) - 21 * Math.cos(angle);
+    var w = t.dir * t.turn - t.w, vx = t.dir * 96 + (t.vx - w * y) * 0.38;
+    var vy = 152 + (t.vy + w * x) * 0.38;
+    t.bank += dt * Math.min(1910, 650 + (t.tilt - 1.04) * 1450);
+    var want = Math.min(t.left, Math.floor(t.bank));
+    if (!want) return;
+    t.bank -= want;
+    var n = typeof bathSiloEmit === 'function' ? bathSiloEmit(0, want, t.x + x, t.y + y, vx, vy) : 0;
+    t.left -= n; t.blocked = n ? 0 : t.blocked + dt;
+    if (n) {
+      if (typeof sfxLoop === 'function') sfxLoop('fuel-fill', { gain: 0.42, pitch: 0.79, filter: 1750, ramp: 0.04 });
+      t.w -= vx * n * 0.000005; // recoil of the moving water
+    }
+    if (!t.left || t.blocked > 0.26 || !bathWaterCount()) {
+      t.left = 0; t.refill = 0.82;
+      if (typeof saveNow === 'function') saveNow('bath-bucket');
+    }
+  }
+  function bathBucketContact(t, obj, mass, r, held) {
+    var dx = obj.x - t.x, dy = obj.y - t.y, d = Math.hypot(dx, dy);
+    if (d >= 26 + r) return;
+    if (d < 0.001) { dy = 1; d = 1; }
+    var nx = dx / d, ny = dy / d, lever = Math.cos(t.a) * nx - Math.sin(t.a) * ny;
+    var inv = held ? 0 : 1 / mass;
+    var closing = (t.vx - obj.vx) * nx + (t.vy - obj.vy) * ny;
+    var impulse = Math.min(400, Math.max(0, closing) * 1.42 / Math.max(0.45, inv + lever * lever / 1.6));
+    obj.vx += nx * impulse * inv; obj.vy += ny * impulse * inv;
+    t.w = bathPlayClamp(t.w - impulse * lever / (1.6 * t.length), -4.1, 4.1);
+    if (!held) { obj.x += nx * (26 + r - d); obj.y += ny * (26 + r - d); }
+    if (closing > 85) bathPlaySound('drill-bounce', 0.20, 1.32);
+    if (obj !== bathPlay.raft && typeof bathGuestHit === 'function') bathGuestHit(obj, nx, ny, closing);
+  }
+
+  // Air adds momentum, never liquid. A row of ports presses a column of
+  // water upwards. Short pulses keep the mutation journal bounded on mobile.
+  function bathJetsTick(t, dt, line, raft) {
+    var wet = bathWater > 0 && line < t.y - 1;
+    t.pulse = Math.max(0, t.pulse - dt);
+    t.power = wet ? 1 + 3 * Math.min(1, t.pulse / 0.21) : 0;
+    if (wet) {
+      t.air -= dt;
+      if (t.air <= 0) {
+        t.air += 0.125;
+        if (typeof liquidToolImpulse === 'function') {
+          liquidToolImpulse(t.x, t.y - 7, 33, 0, -58 * t.power);
+        }
+        var count = t.power > 1 ? 8 : 4;
+        for (var i = 0; i < count && t.foam.length < 80; i++) {
+          var edge = 38 * Math.random() - 19;
+          t.foam.push({ x: t.x + edge * Math.cos(t.a), y: t.y + edge * Math.sin(t.a) - 7,
+            vx: edge * 0.42 + Math.random() * 8 - 4, vy: -44 - 24 * Math.random() - 14 * t.power,
+            r: 1.8 + 2.4 * Math.random(), age: 0 });
+        }
+      }
+      if (raft && Math.abs(t.x - raft.x) < 95) {
+        var nearest = bathRaftNearest(raft, t.x, line);
+        if (nearest.y > line - 20 && Math.abs(t.x - nearest.x) < 36) {
+          bathRaftKick(raft, nearest.x, nearest.y, 0, -125 * t.power * dt);
+        }
+      }
+    }
+    for (var j = t.foam.length - 1; j >= 0; j--) {
+      var p = t.foam[j]; p.age += dt;
+      if (!wet || p.age > 3 || p.y < line - 5) { t.foam.splice(j, 1); continue; }
+      p.vx += Math.sin(p.y * 0.24 + p.r) * 54 * dt;
+      p.vy = Math.max(-165, p.vy - dt * 48); p.x += dt * p.vx; p.y += dt * p.vy;
+    }
+  }
+  function bathJetsLift(t, g, dt, line) {
+    var s = g.s, dx = s.x - t.x;
+    var span = s.r + 27 + Math.max(0, t.y - s.y) * 0.08;
+    if (!t.power || Math.abs(dx) >= span || s.y + s.r < line - 5 || s.y - s.r > t.y) return;
+    var lift = t.power * (1 - Math.pow(dx / span, 2)) / bathPlayMass(s);
+    if (bathTool.held !== g) {
+      var thrust = (t.power > 1 ? 300 : 68) * lift * dt;
+      s.vy -= thrust; s.vx += thrust * dx / span * 0.45;
+      s.spin += dt * lift * dx / span * 3.2;
+    }
+    if (typeof bathJetLift === 'function') bathJetLift(g, t.power, dt);
+    if (!(s._jetCool > 0)) { s._jetCool = 1.8; bathPlayLearn(g, 'bubbles'); }
+  }
+
+  // Water receives each edge's actual velocity via the same moving-boundary
+  // path as the guests on both the grid and the surface-particle solver.
+  function bathPlayHull(t, board) {
+    if (typeof bathGuestColliders === 'undefined' || bathGuestColliders.length >= 8) return;
+    var pts = [], x = t.x, y = t.y, hw = 0, hh = 0;
+    function vertex(px, py, vx, vy) {
+      hw = Math.max(hw, Math.abs(px - x)); hh = Math.max(hh, Math.abs(py - y));
+      pts.push(px, py, vx, vy);
+    }
+    if (board) {
+      x += BATH_PLANK / 2; y += t.q / 2;
+      for (var face = 0; face < 2; face++) {
+        for (var i = 0; i <= 6; i++) {
+          var u = face ? 1 - i / 6 : i / 6, bend = bathBoardMode(u);
+          vertex(t.x + BATH_PLANK * u, t.y + t.q * bend + face * 9, 0, t.speed * bend);
+        }
+      }
+    } else {
+      for (var side = -1; side <= 1; side += 2) {
+        for (var k = 0; k <= 6; k++) {
+          var a = t.a + (k / 6 - side * 0.5) * Math.PI;
+          var rx = side * BATH_RAFT_ARM * Math.cos(t.a) + BATH_RAFT_R * Math.cos(a);
+          var ry = side * BATH_RAFT_ARM * Math.sin(t.a) + BATH_RAFT_R * Math.sin(a);
+          vertex(x + rx, y + ry, t.vx - ry * t.w, t.vy + rx * t.w);
+        }
+      }
+    }
+    bathGuestColliders.push({ x: x, y: y, hw: hw, hh: hh, pts: pts, vx: t.vx, vy: t.vy });
+  }
+  function bathPlayTick(dt) {
+    if (!(dt > 0) || typeof bathMode === 'undefined' || !bathMode ||
+        typeof bathFixture !== 'function' || typeof bathToolBounds !== 'function' ||
+        (typeof bathFading !== 'undefined' && bathFading) || (typeof gamePaused !== 'undefined' && gamePaused)) return;
+    var b = bathToolBounds(), board = bathPlayMount(b, 'board');
+    var raft = bathPlayMount(b, 'raft', 1310, BATH_RAFT_ARM + BATH_RAFT_R);
+    var bucket = bathPlayMount(b, 'bucket', 1410, 94), jets = bathPlayMount(b, 'jets', 1120, 31);
+    if (!(board || bucket || raft || jets)) return;
+    dt = Math.min(0.10, dt);
+    var pick = bathPlay.pick, line = (raft || jets) ? bathWaterline() : Infinity;
+    var steps = Math.ceil(dt * 120), h = dt / steps;
+    if (raft) {
+      raft.sampleT -= dt; raft.splashT -= dt;
+      if (raft.sampleT <= 0) {
+        bathRaftProbe(raft, -1, line, b.curve); bathRaftProbe(raft, 1, line, b.curve);
+        raft.sampleT += 1 / 30;
+      }
+    }
+    var mix = raft && (typeof bathMix === 'function' ? bathMix() : { density: 1, viscosity: 1 });
+    if (jets) bathJetsTick(jets, dt, line, raft);
+    for (var n = 0; n < steps; n++) {
+      if (board) bathBoardStep(board, pick, h);
+      if (bucket) bathBucketStep(bucket, pick, h);
+      if (raft) bathRaftStep(raft, pick, b, h, mix);
+    }
+    if (bucket) bathBucketPour(bucket, dt);
+    if (typeof bathGuests !== 'undefined') for (var i = 0; i < bathGuests.length; i++) {
+      var g = bathGuests[i], s = g.s;
+      s._playSupport = null;
+      if (!g.manual || g.paid || g.loft) continue;
+      s._bathBoardCool = Math.max(0, (s._bathBoardCool || 0) - dt);
+      s._jetCool = Math.max(0, (s._jetCool || 0) - dt);
+      if (board) bathBoardContact(board, g, b, dt);
+      if (bucket) bathBucketContact(bucket, s, bathPlayMass(s), s.r, bathTool.held === g);
+      if (jets) bathJetsLift(jets, g, dt, line);
+      if (raft) bathRaftContact(raft, g, dt, b.curve);
+      if (typeof bathGuestConstrain === 'function') bathGuestConstrain(s, b, bathTool.held === g);
+    }
+    if (raft) {
+      if (bucket) bathBucketContact(bucket, raft, BATH_RAFT_M, BATH_RAFT_R, false);
+      bathRaftWall(raft, b, -1); bathRaftWall(raft, b, 1);
+      bathPlayHull(raft, false);
+    }
+    if (board) bathPlayHull(board, true);
+  }
+
+  function bathPlayPaddle(x, y, vx, vy, dt) {
+    if (!isFinite(x + y + vx + vy) || !(dt > 0)) return;
+    var t = bathPlay.raft, board = bathPlay.board, bucket = bathPlay.bucket;
+    if (t) {
+      var q = bathRaftNearest(t, x, y), d = Math.hypot(x - q.x, y - q.y);
+      if (d < 52) {
+        var scale = BATH_RAFT_M * (1 - d / 52) * Math.min(0.5, dt * 13);
+        bathRaftKick(t, q.x, q.y, scale * (vx - t.vx), scale * (vy - t.vy));
+      }
+    }
+    if (board && x >= board.x && x < board.x + BATH_PLANK + 18) {
+      var flex = bathBoardMode(Math.min(1, (x - board.x) / BATH_PLANK));
+      if (Math.abs(y - board.y - flex * board.q) < 30) board.speed += (vy - board.speed) * flex * Math.min(1, dt * 22);
+    }
+    if (bucket && Math.hypot(bucket.x - x, bucket.y - y) < 55)
+      bucket.w += (vx - bucket.vx) * Math.min(dt * 10, 1) / bucket.length;
+  }
+  function bathPlayDown(p, id, probe) {
+    if (!p || bathPlay.pick || (typeof bathGuestAt === 'function' && bathGuestAt(p.x, p.y))) return false;
+    var pad = Math.max(22, 22 / Math.max(0.1, typeof worldScale === 'number' ? worldScale : 1));
+    var key = '', arm = 0, t = bathPlay.bucket, best = Infinity;
+    if (t) {
+      var d = Math.min(Math.hypot(p.x - t.x, p.y - t.y),
+        Math.hypot(p.x - t.x - 38, p.y - t.y - bathPlayClamp(p.y - t.y, 10, 47 + t.tug)));
+      if (d < Math.max(34, pad)) { key = 'bucket'; best = d; }
+    }
+    if (bathPlay.raft) {
+      var q = bathRaftNearest(bathPlay.raft, p.x, p.y);
+      var r = Math.hypot(p.x - q.x, p.y - q.y);
+      if (r < pad && r < best) { key = 'raft'; best = r; arm = q.arm; }
+    }
+    if (bathPlay.jets) {
+      var j = bathPlay.jets, dist = Math.hypot(j.x - p.x, j.y - p.y);
+      if (dist < Math.max(pad, 31) && dist < best) { key = 'jets'; best = dist; }
+    }
+    var board = bathPlay.board;
+    if (board) {
+      var u = bathPlayClamp((p.x - board.x) / BATH_PLANK, 0, 1);
+      var v = Math.hypot(p.x - board.x - BATH_PLANK * u, p.y - board.y - board.q * bathBoardMode(u));
+      if (v < pad && v < best) key = 'board';
+    }
+    if (!key || !bathPlayFixture(key)) return false;
+    if (probe) return key;
+    bathPlay.pick = { key: key, id: id, x: p.x, y: p.y, sx: p.x, sy: p.y, arm: arm,
+      mount: bathPlay[key].mount, moved: false, movedX: false, tipped: false };
+    return true;
+  }
+  function bathPlayMove(p, id) {
+    var pick = bathPlay.pick;
+    if (!pick || pick.id !== id) return false;
+    if (!p) return true;
+    var dx = p.x - pick.sx, dy = p.y - pick.sy;
+    pick.x = p.x; pick.y = p.y;
+    if (Math.hypot(dx, dy) > 8) pick.moved = true;
+    var key = pick.key, t = bathPlay[key];
+    if (key === 'bucket' || key === 'jets') {
+      var f = bathPlayFixture(key), c = bathToolBounds().curve, margin = key === 'bucket' ? 94 : 31;
+      if (!f) { bathPlayCancel(); return true; }
+      if (Math.abs(dx) > 9 && !pick.tipped) pick.movedX = true;
+      if (pick.movedX) f.x = bathPlayClamp(pick.mount + dx, c.x0 + margin, c.x1 - margin);
+      if (key === 'bucket') {
+        if (pick.movedX) t.mount = f.x;
+        if (dy > 15 && !pick.movedX && !pick.tipped) {
+          pick.tipped = true; bathBucketStart(t, c);
+        }
+      } else if (pick.movedX) {
+        t.mount = t.x = f.x;
+      }
+    }
+    return true;
+  }
+  function bathPlayUp(p, id) {
+    if (!bathPlayMove(p, id) || !bathPlay.pick) return false;
+    var pick = bathPlay.pick, key = pick.key, t = bathPlay[key];
+    if (key === 'bucket' && !pick.moved && !pick.tipped) bathBucketStart(t, bathToolBounds().curve);
+    if (key === 'board' && t.q < 4) t.speed += 195;
+    if (key === 'raft') {
+      if (!pick.moved) bathRaftKick(t, pick.sx, pick.sy, 0, 135);
+      var f = bathPlayFixture(key);
+      if (f) {
+        var c = bathToolBounds().curve, margin = BATH_RAFT_ARM + BATH_RAFT_R;
+        f.x = t.mount = bathPlayClamp(t.x, c.x0 + margin, c.x1 - margin);
+      }
+    }
+    if (key === 'jets' && !pick.moved) {
+      t.pulse = 0.58; t.air = 0;
+      if (bathWater > 0 && bathWaterline() < t.y - 1) bathPlaySound('liquid-exit', 0.34, 1.32);
+      else if (typeof bathSetNotice === 'function') bathSetNotice('Slide the jets under the water to start bubbling.');
+    }
+    bathPlayCancel();
+    return true;
+  }
+
+  // Painted in world space on the foreground glass. Keep the waterline,
+  // direction of flex, moving hinge and grip points tied to the contacts.
+  function bathPlayPin(c, x, y, r) {
+    c.fillStyle = BLD.outline; c.beginPath(); c.arc(x, y, r + 1.4, 0, Math.PI * 2); c.fill();
+    c.fillStyle = BLD.goldBase; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+    c.fillStyle = BLD.goldPale; c.fillRect(x - r * 0.6, y - r * 0.64, r, 1.7);
+  }
+  function bathPlayStroke(c, color, width) { c.strokeStyle = color; c.lineWidth = width; c.stroke(); }
+  function bathBoardDraw(c, t) {
+    c.save(); c.translate(t.x, t.y);
+    // A steel shoe, pinned behind the landing, holds a loaded brass coil.
+    c.fillStyle = BLD.outline; c.fillRect(-26, 3, 45, 23); c.fillRect(6, 15, 83, 8);
+    c.beginPath(); c.moveTo(12, 18); c.lineTo(83, 18); c.lineTo(20, 44); c.closePath();
+    c.fillStyle = BLD.metalDark; c.fill(); bathPlayStroke(c, BLD.outline, 3);
+    c.fillStyle = BLD.metalLight; c.fillRect(-21, 13, 106, 4);
+    c.beginPath(); c.moveTo(24, 22); c.lineTo(62, 22); c.lineTo(24, 36); c.closePath();
+    c.fillStyle = BLD.outline; c.fill();
+    c.beginPath(); c.moveTo(49, 16);
+    var start = -4 + t.q * bathBoardMode(55 / BATH_PLANK);
+    for (var i = 1; i <= 9; i++) c.lineTo(56 + (i % 2 ? 8 : -8), 16 + (start - 16) * i / 9);
+    bathPlayStroke(c, BLD.outline, 5); bathPlayStroke(c, BLD.goldBright, 2.3);
+    c.beginPath(); c.moveTo(-23, 4.5);
+    for (var k = 0; k <= 16; k++) c.lineTo(BATH_PLANK * k / 16, 4.5 + t.q * bathBoardMode(k / 16));
+    bathPlayStroke(c, BLD.outline, 15); bathPlayStroke(c, BLD.woodDark, 10);
+    c.save(); c.translate(0,-2.1); bathPlayStroke(c, BLD.woodLight, 6);
+    c.translate(0,-1); bathPlayStroke(c, BLD.woodPale, 1.8); c.restore();
+    for (var j = 0; j <= 5; j++) {
+      var x = BATH_PLANK - j * 6, u = x / BATH_PLANK;
+      c.fillStyle = j % 2 ? BLD.goldPale : BLD.redBase;
+      c.fillRect(x - 3, t.q * bathBoardMode(u) + 0.6, 5.8, 7.2);
+    }
+    c.fillStyle = BLD.metalDark; c.fillRect(-24, -4, 32, 16);
+    c.fillStyle = BLD.metalLight; c.fillRect(-22, -4, 28, 3);
+    bathPlayPin(c, -13, 5, 5); bathPlayPin(c, 4, 17, 4); bathPlayPin(c, 78, 17, 3);
+    c.restore();
+  }
+  function bathRaftDraw(c, t) {
+    c.save(); c.translate(t.x, t.y); c.rotate(t.a);
+    var L = BATH_RAFT_ARM;
+    c.beginPath(); c.moveTo(-L, 0); c.lineTo(L, 0);
+    bathPlayStroke(c, BLD.outline, 21); bathPlayStroke(c, BLD.woodDark, 17);
+    c.fillStyle = BLD.woodMid; c.fillRect(-L, -7, 2 * L, 11);
+    c.fillStyle = BLD.woodPale; c.fillRect(-L, -7, 2 * L, 3);
+    c.fillStyle = BLD.woodDark;
+    for (var k = 0; k < 6; k++) c.fillRect(-44 + k * 16, 1 + 1.4 * Math.sin(k * 5), 10, 1.3);
+    for (var i = -1; i <= 1; i += 2) {
+      c.fillStyle = BLD.woodLight; c.beginPath(); c.arc(i * L, 0, 7, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(i * L, 0, 3.5, -1.4, 3); bathPlayStroke(c, BLD.woodDark, 1.4);
+      for (var j = -1; j <= 1; j++) {
+        var x = i * (L - 17) + 4.6 * j;
+        c.beginPath(); c.moveTo(x - 2, -9); c.lineTo(x + 2, 9);
+        bathPlayStroke(c, BLD.outline, 6); bathPlayStroke(c, BLD.goldBase, 3.5);
+        c.beginPath(); c.moveTo(x - 2, -8); c.lineTo(x - 1, -3); bathPlayStroke(c, BLD.goldPale, 2.4);
+      }
+    }
+    c.fillStyle = BLD.metalDark; c.fillRect(-8, -10, 16, 20);
+    c.fillStyle = BLD.metalLight; c.fillRect(-6, -9, 12, 3); bathPlayPin(c, 0, 1, 4);
+    c.restore();
+    var left = t.probes[0].surface, right = t.probes[1].surface;
+    if (!isFinite(left) && !isFinite(right)) return;
+    c.save(); c.translate(t.x, t.y); c.rotate(t.a);
+    c.beginPath(); c.roundRect(-L - 9, -9, L * 2 + 18, 18, 9); c.clip();
+    c.rotate(-t.a);
+    var y = (isFinite(left) && isFinite(right) ? (left + right) * 0.5 : Math.min(left, right)) - t.y;
+    c.globalAlpha = 0.56; c.fillStyle = BLD.waterBase; c.fillRect(-70, y, 140, 226);
+    c.globalAlpha = 0.92; c.fillStyle = BLD.waterFoam; c.fillRect(-70, y, 140, 1.9);
+    c.restore();
+  }
+  function bathBucketDraw(c, t) {
+    c.save();
+    c.fillStyle = BLD.outline; c.fillRect(t.rail - 18, t.top - 15, 36, 20);
+    c.fillStyle = BLD.goldBase; c.fillRect(t.rail - 15, t.top - 12, 30, 13);
+    bathPlayPin(c, t.rail, t.top - 7, 7);
+    c.beginPath(); c.moveTo(t.rail, t.top); c.lineTo(t.x, t.y);
+    bathPlayStroke(c, BLD.outline, 8); bathPlayStroke(c, BLD.goldBase, 4);
+    c.translate(t.x, t.y);
+    c.save(); c.rotate(-t.a);
+    c.beginPath(); c.moveTo(-23, 2); c.lineTo(-19, -29); c.lineTo(0, -46); c.lineTo(19, -29); c.lineTo(23, 2);
+    bathPlayStroke(c, BLD.outline, 7); bathPlayStroke(c, BLD.metalLight, 3);
+    c.rotate((t.dir || 1) * t.tilt);
+    c.beginPath(); c.moveTo(-30, -20); c.lineTo(30, -20); c.lineTo(22, 24); c.lineTo(-22, 24); c.closePath();
+    c.fillStyle = BLD.woodMid; c.fill(); bathPlayStroke(c, BLD.outline, 5);
+    c.save(); c.clip();
+    for (var i = -2; i <= 2; i++) {
+      c.beginPath(); c.moveTo(i * 12 - 5, -19); c.lineTo(i * 9.2 - 4, 23);
+      bathPlayStroke(c, BLD.woodDark, 2.7);
+      c.beginPath(); c.moveTo(i * 12 - 2, -18); c.lineTo(i * 9.2 - 2, 22);
+      bathPlayStroke(c, i < 1 ? BLD.woodPale : BLD.woodLight, 1.2);
+    }
+    c.fillStyle = BLD.woodDark; c.globalAlpha = 0.48; c.fillRect(13, -22, 21, 50); c.restore();
+    for (var band = 0; band < 2; band++) {
+      var w = band ? 25 : 30, by = band ? 12 : -15;
+      c.fillStyle = BLD.outline; c.fillRect(-w, by, w * 2, 9);
+      c.fillStyle = BLD.metalBase; c.fillRect(-w + 1, by + 2, w * 2 - 2, 5);
+      c.fillStyle = BLD.metalPale; c.fillRect(-w + 3, by + 2, w * 1.6, 1.7);
+    }
+    c.beginPath(); c.ellipse(0, -21, 31, 6, 0, 0, Math.PI * 2);
+    c.fillStyle = BLD.woodDeep; c.fill(); bathPlayStroke(c, BLD.outline, 4); bathPlayStroke(c, BLD.woodPale, 2);
+    var amount = t.left || (typeof bathWaterCount === 'function' && !t.refill ? Math.min(BATH_PAIL, bathWaterCount()) : 0);
+    if (amount) {
+      c.fillStyle = BLD.waterLight; c.beginPath();
+      c.ellipse(0, -20, 27, 4.3 * amount / BATH_PAIL, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = BLD.waterFoam; c.fillRect(-20, -21, 12, 1.6);
+    }
+    bathPlayPin(c, -23, 1, 3.8); bathPlayPin(c, 23, 1, 3.8);
+    c.restore();
+    // Braided pull and a bright wooden toggle distinguish the latch from the bail.
+    var end = 47 + t.tug;
+    c.beginPath(); c.moveTo(23, 1); c.quadraticCurveTo(39, 5, 38, end);
+    bathPlayStroke(c, BLD.outline, 7); bathPlayStroke(c, BLD.goldPale, 3);
+    c.beginPath(); c.arc(38, end, 10, 0, Math.PI * 2); bathPlayStroke(c, BLD.outline, 10);
+    bathPlayStroke(c, BLD.redBase, 6);
+    c.beginPath(); c.arc(38, end, 10, -2.8, -0.7); bathPlayStroke(c, BLD.redBright, 3);
+    c.restore();
+  }
+  function bathJetsDraw(c, t) {
+    c.save(); c.translate(t.x, t.y); c.rotate(t.a);
+    c.fillStyle = BLD.outline; c.fillRect(-30, -4, 60, 15);
+    c.fillStyle = BLD.goldDark; c.fillRect(-28, -2, 56, 10);
+    c.fillStyle = BLD.goldPale; c.fillRect(-26, -2, 52, 2);
+    for (var k = -1; k <= 1; k++) {
+      c.fillStyle = BLD.metalDark; c.fillRect(k * 15 - 6, -9, 12, 14);
+      c.fillStyle = BLD.metalLight; c.fillRect(k * 15 - 4, -7, 8, 11);
+      c.fillStyle = t.power ? BLD.waterFoam : BLD.outline; c.fillRect(k * 15 - 4, -9, 8, 3);
+    }
+    bathPlayPin(c, -25, 4, 2.3); bathPlayPin(c, 25, 4, 2.3);
+    c.restore();
+    for (var i = 0; i < t.foam.length; i++) {
+      var f = t.foam[i];
+      c.beginPath(); c.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      bathPlayStroke(c, BLD.waterBase, 1.8); bathPlayStroke(c, BLD.waterFoam, 1.1);
+      c.fillStyle = BLD.waterFoam; c.fillRect(f.x - 1, f.y - f.r + 1, 1.6, 1.6);
+    }
+  }
+  function bathPlayDraw(c) {
+    if (!c || !bathPlay) return;
+    c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
+    if (bathPlay.jets) bathJetsDraw(c, bathPlay.jets);
+    if (bathPlay.board) bathBoardDraw(c, bathPlay.board);
+    if (bathPlay.bucket) bathBucketDraw(c, bathPlay.bucket);
+    if (bathPlay.raft) bathRaftDraw(c, bathPlay.raft);
+    c.restore();
+  }
+  /* ---- Freestanding cedar pools. A 21-column surface carries waves along
+     the small vessels. Opening a sluice returns actual mass and heat to the
+     particle simulation below. They sit behind the main diving plane. ---- */
+  var bathLofts={}, bathWheel=0, bathLoftKeys=['falls','cold'];
+  function bathLoftReset(saved) {
+    bathWheel=0;
+    bathLoftKeys.forEach(function(key) {
+      var p=saved && saved[key], f=bathFixture(key);
+      var r=bathLofts[key]={key:key, count:p && f.on ? Math.floor(bathLimit(p.count,0,1000)):0,
+        temp:p && isFinite(p.temp)?bathLimit(p.temp,-30,100):20,open:!!(p&&f.on&&p.open),
+        y:BATH_FLOORS[0].fr*TILE-(key==='falls'?68:43),
+        width:key==='falls'?158:132,depth:key==='falls'?66:57,
+        water:new Float32Array(21),speed:new Float32Array(21),flow:0,bank:0,wait:0};
+      bathLoftMove(key,f.x);
+    });
+  }
+  function bathLoftSave() {
+    var data={};
+    bathLoftKeys.forEach(function(key) {
+      var r=bathLofts[key];data[key]={count:r.count,temp:r.temp,open:r.open};
+    });return data;
+  }
+  function bathLoftMove(key,x) {
+    var f=bathFixture(key), before=f.x;
+    f.x=key==='falls'?bathLimit(x,1000,1100):bathLimit(x,1280,1500);
+    var r=bathLofts[key];
+    if(r&&before!==f.x){
+      for(var i=0;i<=20;i++)r.speed[i]=bathLimit(r.speed[i]+(before-f.x)*(i-10)*0.4,-80,80);
+      bathGuests.forEach(function(g){if(g.loft===key)g.s.x+=f.x-before;});
+    }
+  }
+  function bathLoftFill(r) {
+    var n=Math.min(1000-r.count,bathWaterCount());
+    if(n<=0){bathRoomNote('Refill the reserve under Stock or bring back spring water.');return false;}
+    var temp=20;
+    if(!hearthDevSupplies()){
+      bathSiloReserve(0,Math.max(0,n-bathSilos.pending[0]));
+      temp=bathSilos.pendingHeat[0]/Math.max(1,bathSilos.pending[0]);
+      if(!bathTakeWater(n))return false;
+    }
+    r.temp=(r.count*r.temp+temp*n)/(r.count+n);r.count+=n;r.open=false;
+    r.speed[6]=95;r.speed[14]=-95;sfxPlay('liquid-enter',{gain:.25});
+    return true;
+  }
+  function bathLoftSet(key,on) {
+    var r=bathLofts[key];
+    if(on){
+      if(!r.count&&!bathLoftFill(r))return false;
+      if(key==='cold' && bathFixture('bucket').on && Math.abs(bathFixture('bucket').x-bathFixture('cold').x)<125)
+        bathFixture('bucket').x=1284;
+    }else{
+      if(r.count)bathSiloQueue(0,r.count,r.temp);
+      r.count=0;r.open=false;
+      bathGuests.forEach(function(g){if(g.loft===key)g.loft='';});
+    }
+    return true;
+  }
+  function bathLoftGate(key) {
+    var r=bathLofts[key];if(!r||!bathFixture(key).on)return;
+    if(!r.count){if(!bathLoftFill(r))return;}
+    else r.open=!r.open;
+    r.wait=0;sfxPlay('ui-click');saveNow('bath-sluice');
+  }
+  function bathLoftHit(p) {
+    if(!bathHouse)return '';
+    for(var i=0;i<2;i++){
+      var k=bathLoftKeys[i], f=bathFixture(k),r=bathLofts[k];
+      if(f.on&&r&&Math.abs(f.x-p.x)<=r.width/2+12&&Math.abs(p.y-r.y-r.depth*.58)<=Math.max(22/worldScale,r.depth*.63))return k;
+    }
+    var pump=bathFixture('current');
+    return pump.on&&Math.hypot(p.x-pump.x,p.y-(BATH_FLOORS[0].fr*TILE+85))<Math.max(25,22/worldScale)?'current':'';
+  }
+  function bathLoftReady(g){var r=bathLofts[g.loft];return !!r&&r.count>350&&r.temp>=30&&r.temp<=48;}
+  function bathLoftLine(r,i) {return r.y+r.depth-5-(r.depth-12)*r.count/1000+r.water[i];}
+  function bathLoftGuest(g,dt) {
+    if(!bathHouse)return false;
+    var s=g.s, held=bathTool.held===g;
+    if(!g.loft&&held){
+      for(var i=0; i<2;i++){
+        var k=bathLoftKeys[i],p=bathLofts[k],f=bathFixture(k);
+        if(f.on&&Math.abs(s.x-f.x)<p.width/2-10&&s.y>p.y-25&&s.y<p.y+p.depth)g.loft=k;
+      }
+    }
+    if(!g.loft)return false;
+    var r=bathLofts[g.loft], fixture=bathFixture(g.loft);
+    if(!r||!fixture.on||g.paid||!bathMode||(held&&(Math.abs(bathTool.x-fixture.x)>r.width*.56||
+      bathTool.y<r.y-38||bathTool.y>r.y+r.depth+21))){g.loft='';return false;}
+    var previous=s.wet||0, h=dt/Math.max(1,Math.ceil(120*dt));
+    for(var time=0;time<dt-1e-7;time+=h){
+      var idx=Math.round(bathLimit(10+(s.x-fixture.x)/r.width*20,0,20));
+      var line=bathLoftLine(r,idx);
+      s._bathLine=line;s.wet=r.count?skySlimeSubmerged(s,line,r.y+r.depth):0;
+      s.vy+=SKY_SLIME_GRAVITY*(1-s.wet/.7)*h;
+      if(held){
+        s.vx+=((bathTool.x-s.x)*1300-62*s.vx)*h;
+        s.vy+=((bathTool.y-s.y)*1300-62*s.vy)*h;
+      }
+      s.vx*=Math.exp(-(1+4*s.wet)*h);s.vy*=Math.exp(-5*s.wet*h);
+      s.x+=h*s.vx;s.y+=h*s.vy;
+      var ex=r.width*.5-s.r-3;
+      if(Math.abs(s.x-fixture.x)>ex){s.x=fixture.x+Math.sign(s.x-fixture.x)*ex;s.vx*=-.44;}
+      if(s.y>r.y+r.depth-s.r-3){s.y=r.y+r.depth-s.r-3;s.vy=-Math.max(0,s.vy)*.32;}
+      s.angle+=s.spin*h;s.spin*=Math.exp(-3*h);
+    }
+    var change=(s.wet-previous)*85;
+    r.speed[idx]=bathLimit(r.speed[idx]+change,-90,90);
+    r.speed[20-idx]=bathLimit(r.speed[20-idx]-change,-90,90);
+    if(previous<.1&&s.wet>.25)sfxPlay('liquid-enter',{gain:.28});
+    g.st=!held&&s.wet>.25?'soak':'play';g.manual=true;
+    if(r.count<150&&!held){
+      g.loft='';s.vx=(fixture.x<1184?1:-1)*205;s.vy=-90;
+    }
+    return true;
+  }
+  function bathLoftTick(dt) {
+    for(var j=0;j<2;j++){
+      var key=bathLoftKeys[j],r=bathLofts[key], f=bathFixture(key);if(!f.on)continue;
+      var n=Math.ceil(dt*90),h=dt/n,w=r.water,v=r.speed;
+      for(var t=0;t<n;t++){
+        for(var i=0;i<=20;i++)v[i]+=h*((w[Math.min(20,i+1)]+w[Math.max(0,i-1)]-2*w[i])*610-3*v[i]-5*w[i]);
+        for(var i=0;i<=20;i++)w[i]=bathLimit(w[i]+v[i]*h,-5,6);
+      }
+      // Copper riser and outdoor cold-water jacket. Equal and opposite
+      // energy leaves the boiler for the upper heated pool.
+      if(r.count && bathThermal){
+        var cap=r.count*.0418;
+        if(key==='falls'){
+          var diff=bathThermal.copperC-r.temp;
+          var transfer=diff*Math.min(dt*3.1,1/(1/cap+1/BATH_COPPER_CAPACITY));
+          r.temp+=transfer/cap;bathThermal.copperC-=transfer/BATH_COPPER_CAPACITY;
+        }else r.temp+=(12-r.temp)*(1-Math.exp(-dt*.07));
+      }
+      r.flow+=((r.open?1:0)-r.flow)*(1-Math.exp(-dt*8));
+      if(!r.open||!r.count)continue;
+      r.bank+=dt*r.flow*(200+460*Math.sqrt(r.count/1000));
+      var amount=Math.min(r.count,Math.floor(r.bank));r.bank-=Math.floor(r.bank);
+      if(!amount)continue;
+      var dir=j?-1:1,x=f.x+dir*(r.width/2+15),y=r.y+r.depth;
+      var out=liquidToolEmit(0,amount,x,y,dir*(60+r.count*.085),48);
+      if(out){bathThermalOnPour(0,out,r.temp,x,y);r.count-=out;r.wait=0;r.speed[j?0:20]+=dt*80;}
+      else r.wait+=dt;
+      if(!r.count||r.wait>1){r.open=false;saveNow('bath-cascade');}
+    }
+    var wheel=bathFixture('current');
+    if(wheel.on&&bathWater>500){
+      var side=bathHouse.reverse?-1:1,line=bathWaterline(), x=wheel.x;
+      bathWheel+=dt*side*4;
+      liquidToolImpulse(x,line+13,95,side*dt*840,-dt*70);
+      liquidToolImpulse(1280,line+28,83,-side*dt*510,-dt*190);
+      bathGuests.forEach(function(g){if(!g.loft&&g.s.wet>.2&&!g.paid&&bathTool.held!==g){
+        g.s.vx+=side*dt*(g.s.y<line+14?140:-85);g.s.spin+=side*.7*dt;
+      }});
+    }
+  }
+  function bathLoftDraw(c) {
+    if(!bathHouse)return;
+    for(var j=0;j<2;j++){
+      var k=bathLoftKeys[j], f=bathFixture(k), r=bathLofts[k];
+      if(!f.on||!r)continue;
+      var w=r.width,d=r.depth,x=f.x-w*.5,y=r.y, dir=j?-1:1;
+      c.save();c.translate(x,y);
+      var oak=c.createLinearGradient(0,0,w,0);
+      oak.addColorStop(0,'#412421');oak.addColorStop(.15,'#a25c31');oak.addColorStop(.53,'#c27a45');
+      oak.addColorStop(.86,'#995332');oak.addColorStop(1,'#482923');
+      for(var i=0;i<2;i++){
+        var px=i?w-9:9;
+        c.fillStyle='#281914';c.fillRect(px-5,bathToolBounds().top-y,10,y-bathToolBounds().top+8);
+        c.fillStyle='#ba8247';c.fillRect(px-2,bathToolBounds().top-y,4,y-bathToolBounds().top+4);
+        c.fillStyle='#261a18';c.fillRect(px-6,d,12,11);
+        c.fillStyle='#8c5033';c.fillRect(px-4,d,8,9);
+      }
+      c.lineJoin='round';c.fillStyle=oak;c.lineWidth=4;c.strokeStyle='#291719';
+      c.beginPath();c.moveTo(-4,0);c.lineTo(9,d);c.lineTo(w-9,d);c.lineTo(w+4,0);c.closePath();c.fill();c.stroke();
+      for(var col=1;col<10;col++){
+        c.strokeStyle='#442521';c.lineWidth=2;c.beginPath();
+        c.moveTo(w*col/10,0);c.lineTo(9+(w-18)*col/10,d);c.stroke();
+      }
+      c.save();c.beginPath();c.moveTo(4,4);c.lineTo(15,d-7);c.lineTo(w-15,d-7);c.lineTo(w-4,4);c.closePath();c.clip();
+      c.fillStyle='rgba(31,15,21,.54)';c.fillRect(0,0,w,d);
+      if(r.count){
+        var water=c.createLinearGradient(0,0,0,d);water.addColorStop(0,j?'#93ebff':'#88e4d5');
+        water.addColorStop(1,j?'#205780':'#176373');
+        c.fillStyle=water;c.globalAlpha=.88;c.strokeStyle='#c0faff';c.lineWidth=2;
+        c.beginPath();c.moveTo(0,d);
+        for(var i=0;i<=20;i++)c.lineTo(w*i/20,bathLoftLine(r,i)-y);
+        c.lineTo(w,d);c.fill();c.stroke();
+      }
+      c.restore();
+      c.fillStyle='#302323';c.fillRect(-6,-4,w+12,9);c.fillRect(4,d-11,w-8,13);
+      c.fillStyle=j?'#729599':'#b47c42';c.fillRect(-5,-2,w+10,5);c.fillRect(5,d-9,w-10,8);
+      c.fillStyle=j?'#c9f0eb':'#ffdc87';c.fillRect(0,-2,w,2);c.fillRect(7,d-9,w-14,2);
+      hearthIronBolt(c,12,d-6,2.6);hearthIronBolt(c,w-12,d-6,2.6);
+      var ax=j?6:w-6;
+      c.fillStyle='#2c2424';c.fillRect(ax+(j?-23:0),d-16,23,13);
+      c.fillStyle='#c5834d';c.fillRect(ax+(j?-21:0),d-14,21,7);
+      c.translate(ax,d-14);
+      c.beginPath();c.arc(0,0,13,0,Math.PI*2);c.fillStyle='#2a1c18';c.fill();
+      c.strokeStyle=r.open?'#7effe3':'#ffca75';c.lineWidth=3;c.stroke();
+      c.rotate(r.flow*1.4);c.beginPath();c.moveTo(-9,0);c.lineTo(9,0);c.moveTo(0,-9);c.lineTo(0,9);c.stroke();hearthIronBolt(c,0,0,3);
+      c.restore();
+      var px=f.x,py=y+d+14/worldScale;
+      c.save();c.translate(px,py);c.scale(1/worldScale,1/worldScale);
+      c.fillStyle='#1f191aec';c.fillRect(-38,-9,76,18);
+      hearthText(c,(r.count?Math.round(r.temp)+'°C ':'')+(r.open?'Shut':r.count?'Drain':'Fill'),0,0,11,'#ffdf96','center');c.restore();
+    }
+    var wheel=bathFixture('current');
+    if(!wheel.on)return;
+    c.save();c.translate(wheel.x,BATH_FLOORS[0].fr*TILE+85);
+    c.lineCap='round';c.beginPath();c.moveTo(-68,56);c.lineTo(-68,4);c.lineTo(0,4);c.lineTo(90,4);c.lineTo(90,66);
+    c.strokeStyle='#332322';c.lineWidth=12;c.stroke();c.strokeStyle='#b47444';c.lineWidth=7;c.stroke();
+    c.rotate(bathWheel);
+    c.fillStyle='#26252a';c.beginPath();c.arc(0,0,27,0,Math.PI*2);c.fill();
+    for(var i=0;i<8;i++){c.rotate(Math.PI/4);c.fillStyle='#8e5835';c.fillRect(-3,4,6,22);c.fillStyle='#ffc269';c.fillRect(-4,20,11,5);}
+    hearthIronBolt(c,0,0,6);c.restore();
   }
   /* ---- The siphon: separate material chambers and one passenger cradle ---- */
   var siphon = { equipped: false, mode: 'suck', tank: [0, 0, 0, 0, 0, 0], selected: 0,
@@ -21525,6 +24021,7 @@
     if (gamePaused || bathFading) { hearthOverlayHide(); return; }
     c = hearthOverlayContext(c);
     var L = hearthRoomLayout(), first = hearthButtons.length;
+    if (typeof hearthTendForeground === 'function') hearthTendForeground(c, L);
     hearthDrawHand(c, L); hearthDrawFuelRack(c, L); hearthDrawLiquidRack(c, L);
     if (hearthHand.rack || hearthHand.silos) hearthButtons = hearthButtons.slice(first);
   }
@@ -21586,6 +24083,7 @@
       hearthStepBed(bed); bed.bank = Math.max(0, bed.bank - HEARTH_STEP);
     }
     hearthFireTick(dt); hearthHandTick(dt);
+    if (typeof hearthTendTick === 'function') hearthTendTick(dt);
     hearthToolTime += dt;
     hearthToolPulse = Math.max(0, hearthToolPulse - dt * 3.6);
   }
@@ -21632,6 +24130,8 @@
   function hearthClearAsh(kind) { if (kind === 'boiler') hearthRakeStart(); }
   function hearthRoomAction(action) {
     if (!bathMode || bathFading || gamePaused) return;
+    if (action === 'poker') { bathDeskAction('poker'); return; }
+    if (typeof bathSpecial !== 'undefined' && action !== 'pump' && action !== 'ash') bathSpecial = '';
     if (action === 'tools') {
       var open = hearthHand.tools || bathTool.mode;
       hearthHand.tools = !open; bathNoticeT = 0;
@@ -21694,6 +24194,16 @@
     if (!bathMode || gamePaused) return false;
     if (e.metaKey || e.ctrlKey || e.altKey) return false;
     var k = e.key.toLowerCase();
+    if (k === 'v' && !e.repeat && !bathFading) { bathExit(); return true; }
+    if (typeof bathDeskAction === 'function' && !e.repeat && !bathFading) {
+      if (k === 'escape' && bathBusy()) { bathHandCancel(); return true; }
+      if (k === 'escape' && (bathDesk || bathSpecial)) { bathDeskAction('close'); return true; }
+      if (k === 'g' || k === 'j' || k === 'r' || k === 'd' || k === 'p') {
+        bathDeskAction({g:'build', j:'guests', r:'brush', d:'paddle', p:'poker'}[k]); return true;
+      }
+      if (bathBusy() || bathDesk) return true;
+      if (k === '1' || k === '2') bathSpecial = '';
+    }
     if (k === 'escape') {
       if (hearthHand.tools || bathTool.mode || hearthDrag || hearthPress || hearthHand.pointer !== null || hearthHand.rack || hearthHand.silos || hearthHand.mode !== 'hand') { hearthCancelDrag(); hearthHand.tools = hearthHand.rack = hearthHand.silos = false; hearthHand.mode = 'hand'; bathToolReset(); keys['Escape'] = false; return true; }
       if (bathTap.left) { bathTapStop(); return true; }
@@ -21744,9 +24254,16 @@
     return r;
   }
   function bathRoomCursor(p) {
+    if (typeof bathBusy === 'function' && bathBusy()) return 'grabbing';
     if (hearthDrag || bathTool.pointer !== null || (hearthPress && hearthPress.dragging)) return 'grabbing';
     for (var i = 0; i < hearthButtons.length; i++) if (hearthContains(hearthButtons[i], p.x, p.y)) return 'pointer';
     if (hearthHand.rack || hearthHand.silos) return '';
+    if (typeof bathBusy === 'function') {
+      if (hearthTendAt(p)) return 'grab';
+      if (bathSpecial) return 'crosshair';
+      var wp = { x:cam.x + p.x/worldScale, y:cam.y + p.y/worldScale };
+      if (bathLoftHit(wp) || bathPlayDown(wp, null, true) || bathBellAt(wp)) return 'grab';
+    }
     if (bathBoilerHover) return hearthHand.mode === 'hand' ? 'grab' : 'crosshair';
     if (bathTool.mode) return 'crosshair';
     if (bathGuestAt(cam.x + p.x/worldScale, cam.y + p.y/worldScale)) return 'grab';
@@ -21755,6 +24272,9 @@
   function hearthPointerDown(e) {
     if (!bathMode || bathFading || gamePaused) return false;
     if (hearthDrag || hearthPress || hearthHand.pointer !== null || bathTool.pointer !== null) return true;
+    if (typeof bathBusy === 'function' && bathBusy()) return true;
+    if (typeof bathDesk !== 'undefined' && bathDesk) { bathDeskAction('close'); return true; }
+    if (e.button > 0 && typeof bathSpecial !== 'undefined') bathSpecial='';
     bathToolRememberInput(e);
     if (e.button > 0) { bathToolReset(); hearthHand.tools = false; hearthHand.mode = 'hand'; hearthHand.rack = hearthHand.silos = false; return true; }
     var p = hearthCSSPoint(e), L = hearthRoomLayout(), kind = 'boiler';
@@ -21762,12 +24282,14 @@
     for (var i = hearthButtons.length - 1; i >= 0; i--) {
       var button = hearthButtons[i];
       if (!hearthContains(button, p.x, p.y)) continue;
+      if (button.action === 'pump' && typeof bathHandDown === 'function' && bathHandDown(e, p, 'pump')) return true;
       hearthPress = { action: button.action, pointer: e.pointerId, rect: button,
         x: p.x, y: p.y, startX: p.x, startY: p.y, time: performance.now(),
         vx: 0, vy: 0, touch: bathToolTouchControls() };
       hearthCapture(e); return true;
     }
     if (hearthHand.rack || hearthHand.silos) { hearthHand.rack = hearthHand.silos = false; return true; }
+    if (typeof bathHandDown === 'function' && bathHandDown(e,p,'')) return true;
     if (bathDirectGrab(e)) return true;
     var box = L.box;
     var chamberPoint = {x:(p.x-box.x)*HEARTH_WIDTH/box.w,y:HEARTH_TOP+(p.y-box.y)*HEARTH_HEIGHT/box.h};
@@ -21842,6 +24364,7 @@
     return true;
   }
   function hearthCancelDrag() {
+    if (typeof bathHandCancel === 'function') bathHandCancel();
     var d = hearthDrag;
     if (d) {
       if (d.fresh) { hearthRemoveChunk(d.kind, d.b.id); if (!d.b.devSupplied) forgeGive(d.b.material || 'coal', 1); }
@@ -22006,6 +24529,11 @@
     if (hearthHand.rack) return next('', 'Pick a fuel or a mineral tint.');
     if (hearthHand.silos) return next('', bathNoticeT ? bathNotice : 'Choose a liquid for the hose. Guests need fresh water.');
     if (bathNoticeT > 0) return next('', bathNotice);
+    if (typeof bathSpecial !== 'undefined' && bathSpecial) {
+      if (bathSpecial === 'poker') return next('', 'Drag through the coals to turn them. Tap Stow poker to put it away.');
+      if (bathSpecial === 'brush') return next('', 'Scrub a warm, wet shell back and forth. Tap Brush again for bare hands.');
+      return next('', 'Sweep through the water or nudge a toy. Tap Paddle again for bare hands.');
+    }
     if (mode === 'hand') return next('', 'Release to throw. A guest only soaks while floating free.');
     if (mode === 'claw') return next('', bathTool.held ? 'Move over the water and tap to release.' : 'Tap a guest to grab them. Tap Claw again to put it away.');
     if (mode === 'hose') {
@@ -22018,9 +24546,14 @@
     if (hearthHand.tools) return bed.ashLoad > 0.3 ? next('ash', 'Rake the ash to let air through the grate.') :
       next('', 'Use the hose to pour by hand or the claw to lift a guest.');
     if (bathTap.left) return next('', 'The tap stops on its own. Tap again to stop early.');
+    var cooling = bathGuests.find(function (g) { return g.loft && !g.paid && !g.revisit && !bathLoftReady(g); });
+    if (cooling && bathCanServe()) return next('', 'Drag ' + p3Name(cooling.s.id) + ' back to the warm tub to keep soaking.');
+    if (bathGuests.some(function (g) { return g.revisit && !g.paid; }) &&
+        !bathGuests.some(function (g) { return !g.revisit && !g.paid; }))
+      return next('', 'Toss a friend onto the springboard. Send them home in Guests.');
     if (bathWater < BATH_MIN_WATER) {
       if (bathTap.settle) return next('', 'Filling the copper tub.');
-      if (bathWaterCount() + bathWater < BATH_MIN_WATER) return next('', 'Need more water. Leave and scoop from the spring with F.');
+      if (bathWaterCount() + bathWater < BATH_MIN_WATER) return next('', 'Get water in Build → Stock or scoop from the spring with F.');
       return next('fill', bathWaterCount() + bathWater < BATH_FILL ?
         'Fill the tub with the water in reserve.' : 'Fill the tub. The brass tap stops at 70 L.');
     }
@@ -22028,8 +24561,11 @@
       'Cooling to 38°C. Soaks resume at 48°C.' : 'Too hot for guests. Open the vent or mix in cold water.');
     if (bathCanServe()) {
       if (bathGuests.some(function (g) { return !g.paid; })) {
-        if (bathGuests.some(function (g) { return !g.paid && g.st !== 'soak'; }))
+        if (bathGuests.some(function (g) { return !g.paid && !g.revisit && !g.loft && g.st !== 'soak'; }))
           return next('', 'Guests jump in on their own. You can also pick them up and toss them.');
+        if (typeof bathHouse !== 'undefined' && bathHouse && bathGuests.some(function(g){
+          return !g.paid && !g.revisit && !g.loft && g.soak > 1 && g.soak < 9;
+        })) return next('', 'Try Brush. Scrub the wet crust to help it break away.');
         return next('', bathThermal.damper > 0 ? 'The damper is venting heat to keep the bath comfortable.' :
           'Drag the water to make waves. Guests keep soaking while you mine.');
       }
@@ -22039,7 +24575,7 @@
     if (!fuel) {
       if (hearthMaterial(current).role !== 'fuel' || !stock) {
         var available = HEARTH_MATERIAL_ORDER.some(function (id) { return hearthMaterial(id).role === 'fuel' && hearthMaterialCount(id); });
-        return available ? next('fuels', 'Choose a fuel from the rack to heat the bath.') : next('', 'Out of fuel. Mine coal and bring it back in your rig.');
+        return available ? next('fuels', 'Choose a fuel from the rack to heat the bath.') : next('', 'Get coal in Build → Stock or mine some in the valley.');
       }
       return next('drop', 'Add one piece of ' + hearthMaterial(current).label.toLowerCase() + ' or drag it into the firebox.');
     }
@@ -22083,7 +24619,7 @@
         var piece = hearthHandPreview();
         hearthDrawCoal(c, piece, 0, 0, Math.min(0.66, 16 / piece.r), hearthToolTime);
       } else if (icon === 'air') {
-        var air = Math.max(0, hearthBeds.boiler.air);
+        var air = Math.max(0, hearthBeds.boiler.air, typeof hearthTendSqueeze === 'function' ? hearthTendSqueeze() : 0);
         c.rotate(-0.18);
         c.fillStyle = '#4a261e'; c.fillRect(-15, -7 + 6*air, 29, 15 - 6*air);
         c.strokeStyle = '#150f12'; c.lineWidth = 3;
@@ -22130,6 +24666,7 @@
     c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.fillStyle = BLD.woodDeep; c.fillRect(r.x, r.y, r.w, r.h);
     hearthDrawCasing(c, box, bed, bathBoilerHover, !L.landscape);
+    if (typeof hearthTendDraw === 'function') hearthTendDraw(c, L);
     var rack = L.controls, guide = bathGuide(), a = guide.action;
     var padding = L.compact ? 5 : 11;
     bathInteriorTimber(c, rack.x - padding, rack.y - padding, rack.w + padding * 2, rack.h + padding * 2);
@@ -22151,7 +24688,7 @@
       else bathControl(c, L.tools[3], 'hand', 'Tongs', false);
       bathControl(c, L.water, 'liquids', 'Tanks', a === 'liquids');
       bathControl(c, L.ash, 'ash', hearthHand.rake ? 'Raking' : 'Rake ash', a === 'ash');
-      bathControl(c, L.pump, 'pump', 'Bellows', a === 'pump');
+      bathControl(c, L.pump, 'poker', 'Fire poker', false);
       bathControl(c, L.tools[4], 'tools', 'Back', true);
     } else {
       bathControl(c, L.fill, 'fill', bathTap.left ? 'Stop tap' : bathTap.settle ? 'Filling…' : adding ? 'Add water' : 'Fill tub', remaining, a === 'fill' || !!bathTap.left, 'water');
@@ -22162,7 +24699,8 @@
         bathControl(c, L.action, 'light', 'Light fire', 'Flint & steel', a === 'light' || hearthHand.mode === 'striker', 'flint');
       }
       bathControl(c, L.pump, 'fuels', 'Fuel rack', a === 'fuels');
-      bathControl(c, L.tools[4], 'tools', 'Tools', a === 'ash');
+      var poker = typeof bathSpecial !== 'undefined' && bathSpecial === 'poker';
+      bathControl(c, L.tools[4], poker ? 'poker' : 'tools', poker ? 'Stow poker' : 'Tools', a === 'ash' || poker);
     }
     if (bathMainRoomVisible()) {
       var pt = bathTapPoint(), radius = Math.max(22, 23 * worldScale);
@@ -22170,6 +24708,375 @@
         y: (pt.y - 20 - cam.y) * worldScale - radius, w: radius * 2, h: radius * 2});
     }
     hearthDrawHeldFuel(c, L);
+    c.restore();
+  }
+  /* ---- Grille, leather bellows and poker. All use the existing boiler. ---- */
+  // Tending input is transient. A new bed starts with a raised grille and
+  // no attached hand. Momentum, air, ash and burning fuel use the bed save.
+  var HEARTH_OPEN_ANGLE = 1.48;
+  function hearthTending() {
+    var bed = hearthBeds.boiler;
+    if (!bed.tending) bed.tending = {
+      hand: null, angle: HEARTH_OPEN_ANGLE, spin: 0, raised: true,
+      fold: 0, rebound: 0, air: bed.air, embers: 0, tip: null, hot: 0, sound: 0
+    };
+    return bed.tending;
+  }
+  function hearthTendBusy() { return !!hearthTending().hand; }
+  function hearthTendSqueeze() { return hearthTending().fold; }
+  function hearthTendLayout(L) {
+    var r = L.box, panel = L.controls;
+    var end = r.x + r.w * 0.07, gap = end - (panel.x + panel.w + 15);
+    var w = Math.min(153, r.w * 0.255, Math.max(46, gap));
+    var h = Math.min(86, Math.max(44, w * 0.64));
+    var hinge = r.y + 0.055 * r.h, span = r.h * 0.816;
+    var y = hinge + span * Math.cos(hearthTending().angle);
+    return {
+      bellows: { x: end - w, y: r.y + r.h * 0.63 - h / 2, w: w, h: h },
+      door: { x: r.x + r.w * 0.784, y: y, hinge: hinge, span: span }
+    };
+  }
+  function hearthTendAt(p) {
+    var layout = hearthTendLayout(hearthRoomLayout()), d = layout.door;
+    if (Math.abs(p.x - d.x) <= 22 && Math.abs(p.y - d.y) <= 22) return 'door';
+    return hearthContains(layout.bellows, p.x, p.y) ? 'bellows' : '';
+  }
+  function hearthTipPoint(p, r) {
+    return { x: (p.x - r.x) * HEARTH_WIDTH / r.w,
+      y: HEARTH_TOP + (p.y - r.y) * HEARTH_HEIGHT / r.h };
+  }
+  function hearthTendDown(p, id, mode) {
+    if (!bathMode || bathFading || gamePaused || hearthTendBusy() || !bathMainRoomVisible()) return false;
+    var t = hearthTending(), L = hearthRoomLayout(), layout = hearthTendLayout(L);
+    var tool = mode === 'bellows' ? mode : hearthTendAt(p) || mode;
+    if (!tool) return false;
+    if (tool === 'poker') {
+      var at = hearthTipPoint(p, L.box);
+      if (!hearthChamberContains(at.x, at.y, 6)) return false;
+      t.tip = { x: at.x, y: at.y, tx: at.x, ty: at.y, vx: 0, vy: 0, release: 0 };
+    } else if (tool !== 'bellows' && tool !== 'door') return false;
+    t.hand = { id: id, tool: tool, x: p.x, y: p.y, moved: false,
+      angle: t.angle, aim: t.angle, span: layout.door.span,
+      stroke: layout.bellows.h * 0.82, dose: 0 };
+    return true;
+  }
+  function hearthTendMove(p, id) {
+    var t = hearthTending(), h = t.hand;
+    if (!h || h.id !== id) return false;
+    if (!bathMode || bathFading || gamePaused) return hearthTendCancel();
+    var dy = p.y - h.y;
+    if (h.tool === 'poker') {
+      var at = hearthTipPoint(p, hearthRoomLayout().box);
+      t.tip.tx = at.x; t.tip.ty = at.y;
+      if (Math.hypot(p.x - h.x, dy) > 2) h.moved = true;
+    } else if (Math.abs(dy) > 4 || h.moved) {
+      h.moved = true;
+      if (h.tool === 'door') {
+        h.aim = Math.acos(Math.max(Math.cos(HEARTH_OPEN_ANGLE), Math.min(1, Math.cos(h.angle) + dy / h.span)));
+      } else {
+        // A check valve delivers air only during compression. Moving the
+        // lever back up reloads the bellows for another stroke in one drag.
+        if (dy < 0) { h.y = p.y; dy = 0; }
+        var fold = Math.min(1, dy / h.stroke), push = Math.max(0, fold - t.fold);
+        t.fold = fold; t.rebound = 0;
+        if (push > 0) {
+          var bed = hearthBeds.boiler;
+          bed.air = t.air = Math.min(1, bed.air + push * 0.82);
+          h.dose += push;
+          if (h.dose >= 0.22) {
+            if (t.sound <= 0) {
+              sfxPlay('air-pulse', { gain: 0.1 + 0.14 * fold, rate: 0.78 + 0.28 * fold });
+              t.sound = 0.20;
+            }
+            h.dose %= 0.22;
+            for (var i = 0; i < bed.chunks.length; i++) {
+              var b = bed.chunks[i];
+              if (b.lit && !b.held && !b.ash) hearthSparks(bed, b.x, b.y - b.r * 0.6, 1, 0.8 + t.fold);
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+  function hearthTendUp(p, id) {
+    var t = hearthTending(), h = t.hand;
+    if (!h || h.id !== id) return false;
+    if (!bathMode || gamePaused || bathFading) return hearthTendCancel();
+    hearthTendMove(p, id);
+    if (h.tool === 'door') {
+      t.raised = h.moved ? h.aim > 1.01 : !t.raised;
+      if (!h.moved) t.spin = t.raised ? 3 : -1;
+    } else if (h.tool === 'bellows') {
+      if (!h.moved) {
+        hearthPump('boiler'); t.air = hearthBeds.boiler.air;
+        t.fold = 0.86; t.rebound = 0;
+        sfxPlay('air-pulse', { gain: 0.23, rate: 0.88 });
+      }
+    } else {
+      // Finish the last short sweep even if pointerup arrives before a frame.
+      if (h.moved) t.tip.release = 0.065;
+      else t.tip = null;
+    }
+    t.hand = null;
+    return true;
+  }
+  function hearthTendCancel() {
+    if (typeof hearthBeds === 'undefined' || !hearthBeds.boiler) return false;
+    var t = hearthTending(), active = !!t.hand;
+    t.hand = null; t.tip = null;
+    return active;
+  }
+
+  // A blunt poker on a compliant grip. Resolve impulses against the closest
+  // point of the real convex hull, including rotation at the point of contact.
+  function hearthPokerStep(t, bed, dt) {
+    var tip = t.tip;
+    tip.vx += ((tip.tx - tip.x) * 1200 - tip.vx * 54) * dt;
+    tip.vy += ((tip.ty - tip.y) * 1200 - tip.vy * 54) * dt;
+    var scale = Math.min(1, 1040 / Math.max(1, Math.hypot(tip.vx, tip.vy)));
+    tip.vx *= scale; tip.vy *= scale;
+    tip.x += tip.vx * dt; tip.y += tip.vy * dt;
+    hearthContainAsh(bed, tip, 9);
+    var speed = Math.hypot(tip.vx, tip.vy);
+    if (speed < 3) return;
+    for (var i = 0; i < bed.chunks.length; i++) {
+      var b = bed.chunks[i];
+      if (b.held || Math.hypot(b.x - tip.x, b.y - tip.y) > b.r + 12) continue;
+      var hull = hearthWorldHull(b), best = Infinity, px, py, inside = true;
+      for (var j = 0; j < hull.length; j++) {
+        var a = hull[j], end = hull[(j + 1) % hull.length];
+        var dx = end[0] - a[0], dy = end[1] - a[1], tx = tip.x - a[0], ty = tip.y - a[1];
+        if (tx * dy > ty * dx) inside = false;
+        var u = Math.max(0, Math.min(1, (dx * tx + dy * ty) / Math.max(1e-9, dx * dx + dy * dy)));
+        var distance = Math.hypot(dx * u - tx, dy * u - ty);
+        if (distance < best) { best = distance; px = a[0] + dx * u; py = a[1] + dy * u; }
+      }
+      if (!inside && best > 12) continue;
+      // Pressing directly on a lump gives the player a purchase for a shove.
+      var nx = inside || best < 0.01 ? tip.vx / speed : (px - tip.x) / best;
+      var ny = inside || best < 0.01 ? tip.vy / speed : (py - tip.y) / best;
+      var arm = (px - b.x) * ny - (py - b.y) * nx;
+      var closing = (tip.vx - b.vx) * nx + (tip.vy - b.vy) * ny - b.spin * arm;
+      if (closing <= 0) continue;
+      var impulse = Math.min(380, closing * 1.08) / (0.65 + b.invMass + arm * arm * b.invInertia);
+      b.vx += impulse * nx * b.invMass; b.vy += impulse * ny * b.invMass;
+      b.spin += impulse * arm * b.invInertia;
+      tip.vx -= impulse * nx * 0.65; tip.vy -= impulse * ny * 0.65;
+      if (b.heat > t.hot) t.hot += (b.heat - t.hot) * 0.42;
+      if (closing > 48 && t.sound <= 0) {
+        if (b.lit) hearthSparks(bed, px, py, 4, Math.min(1.5, closing / 185));
+        sfxPlay('amb-oneshot-metal-tick', { gain: 0.26, rate: 1.15 }); t.sound = 0.12;
+      }
+    }
+    for (var k = 0; k < bed.ash.length; k++) {
+      var g = bed.ash[k];
+      if (Math.hypot(g.x - tip.x, g.y - tip.y) >= 14) continue;
+      g.vx += (tip.vx * 0.34 - g.vx) * 0.42;
+      g.vy += (Math.min(-36, tip.vy * 0.28) - g.vy) * 0.42;
+    }
+  }
+  function hearthTendTick(dt) {
+    if (!(dt > 0) || !isFinite(dt) || gamePaused) return;
+    var bed = hearthBeds.boiler, t = hearthTending();
+    if (!bathMode || bathFading) hearthTendCancel();
+    var h = t.hand, holding = h && h.tool === 'door', squeezing = h && h.tool === 'bellows';
+    dt = Math.min(0.1, dt);
+    if (bed.air - t.air > 0.10 && !squeezing) { t.fold = 0.86; t.rebound = 0; }
+    var steps = Math.ceil(dt * 120), step = dt / steps;
+    t.hot *= Math.exp(-dt * 0.72);
+    t.sound = Math.max(0, t.sound - dt);
+    for (var n = 0; n < steps; n++) {
+      // Gravity lowers the iron leaf. A sprung catch holds it above the grate.
+      if (holding || t.raised) {
+        var aim = holding ? h.aim : HEARTH_OPEN_ANGLE;
+        t.spin += ((aim - t.angle) * (holding ? 510 : 144) - t.spin * (holding ? 32 : 15)) * step;
+      } else t.spin -= (23 * Math.sin(t.angle) + 3.6 * t.spin) * step;
+      t.angle += t.spin * step;
+      if (t.angle <= 0 || t.angle >= HEARTH_OPEN_ANGLE) {
+        if (Math.abs(t.spin) > 0.85 && bathMode && t.sound <= 0) {
+          sfxPlay('footstep-metal', { gain: Math.min(0.4, Math.abs(t.spin) * 0.08), rate: 0.73 });
+          t.sound = 0.13;
+        }
+        t.angle = Math.max(0, Math.min(HEARTH_OPEN_ANGLE, t.angle));
+        t.spin *= Math.abs(t.spin) > 0.3 ? -0.17 : 0;
+      }
+      if (!squeezing && t.fold > 0) {
+        t.rebound -= (t.fold * 170 + t.rebound * 17) * step;
+        t.fold = Math.max(0, t.fold + t.rebound * step);
+      }
+      if (t.tip && (t.tip.release > 0 || (h && h.tool === 'poker' && h.moved))) {
+        hearthPokerStep(t, bed, step);
+        if (t.tip.release > 0 && (t.tip.release -= step) <= 0) t.tip = null;
+      }
+    }
+    // The perforated leaf restricts the real supply but never seals the room.
+    var open = (1 - Math.cos(t.angle)) / (1 - Math.cos(HEARTH_OPEN_ANGLE));
+    if (typeof hearthFireDamper !== 'undefined') hearthFireDamper = 0.48 + 0.52 * open;
+    bed.air *= Math.exp(-dt * (1 - open) * 0.75); t.air = bed.air;
+    if (!bathMode || bathFading) return;
+    // Real reaction and draught loft occasional glowing particles even when
+    // the player isn't striking. Use the same bounded pool as impact sparks.
+    for (var i = 0; i < bed.chunks.length; i++) {
+      var b = bed.chunks[i];
+      if (b.held || !b.lit || b.ash || b.heat < 0.15) continue;
+      t.embers += dt * (b.fuelShare || 1) * b.heat * (0.7 + (b.reaction || 0) * 2 + 3 * bed.air);
+      if (t.embers >= 1) {
+        t.embers -= 1;
+        hearthSparks(bed, b.x + (hearthSeed(bed.sparkId) - 0.5) * b.r, b.y - b.r * 0.55, 1, 0.8 + bed.air);
+      }
+    }
+  }
+
+  // Fixed ironwork and bellows sit in the wall plane. The moving ironwork
+  // is drawn over the separate flame canvas with the other handheld tools.
+  function hearthTendDraw(c, L) {
+    if (!bathMainRoomVisible()) return;
+    var t = hearthTending(), r = hearthTendLayout(L).bellows;
+    if (typeof bathThermal !== 'undefined' && bathThermal.copperC > 20) {
+      var f = BATH_FLOORS[0], curve = bathTubCurve(f, f.tubs[0]);
+      c.save(); c.scale(worldScale, worldScale); c.translate(-cam.x, -cam.y);
+      var line = c.createLinearGradient(curve.x0, 0, curve.x1, 0);
+      for (var i = 0; i < 12; i++) {
+        var temp = bathThermal.copper[i], heat = Math.min(1, Math.max(0, (temp - 27) / 28));
+        line.addColorStop((i + 0.5) / 12, hearthArtColor(temp > 66 ? '#fff1a8' : '#ff8b3d', heat * 0.94));
+      }
+      // Reflect the changing temperature of the metal only on its exposed
+      // inner and outer bevels. Preserve the straps, seal and water colour.
+      bathRimBand(c, curve, 2, 5, line); bathRimBand(c, curve, 18, 20, line);
+      c.restore();
+    }
+    var hot = !!(t.hand && t.hand.tool === 'bellows');
+    var hover = !hot && hearthHand.visible && hearthContains(r, hearthHand.x, hearthHand.y);
+    c.save(); c.translate(r.x, r.y); c.scale(r.w / 112, r.h / 72);
+    var fold = t.fold, angle = 0.42 - 0.37 * fold;
+    // A fixed iron nozzle and pivot. The leather folds between two real
+    // lever positions so the displaced volume is visible through the stroke.
+    c.fillStyle = BLD.outline; c.fillRect(80, 35, 35, 15);
+    c.fillStyle = BLD.metalBase; c.fillRect(83, 37, 31, 10);
+    c.fillStyle = BLD.metalLight; c.fillRect(84, 38, 29, 2);
+    c.fillStyle = BLD.goldDark; c.fillRect(99, 34, 7, 17);
+    c.fillStyle = BLD.goldBright; c.fillRect(100, 36, 2, 7);
+    c.fillStyle = BLD.outline; c.fillRect(0, 56, 97, 10);
+    c.fillStyle = '#613520'; c.fillRect(2, 57, 93, 7);
+    c.fillStyle = '#ac693d'; c.fillRect(2, 57, 93, 2);
+    for (var k = 0; k < 2; k++) {
+      c.fillStyle = BLD.metalDark; c.fillRect(9 + 68*k, 58, 11, 11);
+      hearthIronBolt(c, 14.5 + 68*k, 63, 2.6);
+    }
+    c.translate(90, 45); c.lineJoin = 'round';
+    for (var j = 0; j < 4; j++) {
+      var f0 = j / 4, f1 = (j + 1) / 4, left0 = -66 + Math.sin(f0 * angle) * 6;
+      var left1 = -66 + Math.sin(f1 * angle) * 6;
+      var top = 5 - f1 * (11 + 66 * Math.sin(angle)), bottom = 5 - f0 * (11 + 66 * Math.sin(angle));
+      c.beginPath(); c.moveTo(-6, 4 - f0 * 9); c.lineTo(left0, bottom);
+      c.lineTo(left0 - 4, (top + bottom) / 2); c.lineTo(left1, top);
+      c.lineTo(-6, 4 - f1 * 9); c.closePath();
+      c.fillStyle = j % 2 ? '#673025' : '#883d2b'; c.fill();
+      c.strokeStyle = '#28140f'; c.lineWidth = 1.6; c.stroke();
+      c.strokeStyle = '#c0754c'; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(left1, top + 1.2); c.lineTo(-27, 5 - f1 * 16); c.stroke();
+    }
+    for (var side = 0; side < 2; side++) {
+      c.save();
+      if (side) c.rotate(angle);
+      c.translate(-85, side ? -10 : 4);
+      hearthChamfer(c, 0, 0, 88, 9, 2);
+      c.fillStyle = '#a96134'; c.fill();
+      c.strokeStyle = BLD.outline; c.lineWidth = 3; c.stroke();
+      c.fillStyle = side && (hover || hot) ? '#fff5b8' : '#e9b06d'; c.fillRect(3, 1, 81, 1.5);
+      c.fillStyle = '#71351f'; c.fillRect(5, 6, 75, 2);
+      for (var j = 0; j < 2; j++) {
+        var at = j ? 69 : 13;
+        c.fillStyle = BLD.outline; c.fillRect(at, -1, 7, 11);
+        c.fillStyle = BLD.goldDark; c.fillRect(at + 1, 0, 5, 9);
+        c.fillStyle = BLD.goldPale; c.fillRect(at + 2, 1, 2, 3);
+      }
+      c.restore();
+    }
+    hearthIronBolt(c, 0, 0, 6.4);
+    c.restore();
+  }
+
+  function hearthTendForeground(c, L) {
+    if (!bathMainRoomVisible()) return;
+    var t = hearthTending(), d = hearthTendLayout(L).door, r = L.box;
+    var s = Math.max(0.52, Math.min(1.3, r.w / 720));
+    var top = d.hinge, foot = d.y, extent = r.w * 0.328;
+    var cx = r.x + r.w / 2, bar = extent * (1 - 0.08 * Math.cos(t.angle));
+    var handle = !!(t.hand && t.hand.tool === 'door') || (hearthHand.visible &&
+      Math.abs(hearthHand.x - d.x) < 22 && Math.abs(hearthHand.y - foot) < 22);
+    c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
+    // Suspension straps meet the copper on the same curve as the fire.
+    var f = BATH_FLOORS[0], bowl = bathTubCurve(f, f.tubs[0]);
+    for (var side = -1; side <= 1; side += 2) {
+      var x = cx + extent * side, rimX = cam.x + x / worldScale;
+      var upper = (bowl.y0 + bowl.depthAt(rimX) + 22 - cam.y) * worldScale;
+      var width = 13 * s;
+      c.fillStyle = BLD.outline; c.fillRect(x - width/2, upper, width, top - upper + 1);
+      c.fillStyle = '#373739'; c.fillRect(x - 4*s, upper + 2*s, 8*s, top - upper);
+      c.fillStyle = '#705d47'; c.fillRect(x - 4*s, upper + 2*s, 1.6*s, top - upper);
+      hearthIronBolt(c, x, upper + 7*s, 2.8*s);
+    }
+    // The raised leaf foreshortens against the hinge axle, leaving the
+    // moving fuel visible. Leave a generous opening in front of the coals.
+    for (var pass = 0; pass < 3; pass++) {
+      var off = pass === 2 ? -1.45 * s : 0;
+      c.beginPath();
+      c.moveTo(cx - extent - 8 * s, top + off); c.lineTo(cx + extent + 8 * s, top + off);
+      c.moveTo(cx - bar, foot + off); c.lineTo(cx + bar, foot + off);
+      for (var j = -5; j <= 5; j++) {
+        if (!j) continue;
+        c.moveTo(cx + extent * j / 5 + off, top); c.lineTo(cx + bar * j / 5 + off, foot);
+      }
+      c.strokeStyle = pass === 0 ? '#100f10' : pass === 1 ? '#393b3d' : '#807866';
+      c.lineWidth = (pass === 0 ? 6.6 : pass === 1 ? 4.2 : 1) * s; c.stroke();
+    }
+    for (var side = -1; side <= 1; side += 2) {
+      var x = cx + extent * side;
+      c.fillStyle = BLD.outline; c.fillRect(x - 10 * s, top - 7 * s, 20 * s, 13 * s);
+      c.fillStyle = BLD.metalDark; c.fillRect(x - 9 * s, top - 6 * s, 18 * s, 11 * s);
+      c.fillStyle = BLD.metalLight; c.fillRect(x - 8 * s, top - 4 * s, 16 * s, 2 * s);
+      hearthIronBolt(c, x, top, 3 * s);
+      hearthIronBolt(c, cx + bar * side, foot, 2.6 * s);
+    }
+    c.save(); c.translate(d.x, foot);
+    var size = Math.max(0.72, s); c.scale(size, size);
+    c.fillStyle = BLD.outline; hearthChamfer(c, -20, -6, 40, 12, 3); c.fill();
+    c.fillStyle = '#915228'; c.fillRect(-16, -4, 32, 8);
+    c.fillStyle = handle ? '#fff2bd' : '#edb863'; c.fillRect(-16, -3, 32, 3);
+    for (var k = -1; k <= 1; k += 2) {
+      c.fillStyle = '#c58340'; c.fillRect(15 * k - 2, -6, 4, 12);
+      c.fillStyle = '#ffe4a0'; c.fillRect(15 * k - 2, -5, 4, 2);
+    }
+    // The pull ring points toward the direction in which the door moves.
+    c.scale(1, t.raised ? 1 : -1);
+    c.beginPath(); c.moveTo(-7, 4); c.lineTo(-7, 9); c.quadraticCurveTo(0, 18, 7, 9); c.lineTo(7, 4);
+    c.strokeStyle = BLD.outline; c.lineWidth = 6; c.stroke();
+    c.strokeStyle = handle ? '#ffefb8' : '#e7aa59'; c.lineWidth = 2.6; c.stroke();
+    c.restore();
+    var tip = t.tip;
+    var poker = hearthHand.mode === 'poker' || (typeof bathSpecial !== 'undefined' && bathSpecial === 'poker');
+    if (!tip && poker && !t.hand && !handle && hearthHand.visible && !hearthHand.rack && !hearthHand.silos) {
+      var aim = hearthTipPoint(hearthHand, r);
+      if (hearthChamberContains(aim.x, aim.y, 0)) { tip = aim; c.globalAlpha = 0.74; }
+    }
+    if (tip) {
+      c.translate(r.x + tip.x * r.w / HEARTH_WIDTH, r.y + (tip.y - HEARTH_TOP) * r.h / HEARTH_HEIGHT);
+      c.scale(s, s); c.rotate(-0.32 + Math.min(0.12, Math.max(-0.12, (tip.vy || 0) / 4800)));
+      c.beginPath(); c.moveTo(126, 0); c.lineTo(0, 0); c.lineTo(-9, 6);
+      c.strokeStyle = BLD.outline; c.lineWidth = 8; c.stroke();
+      c.strokeStyle = '#a6a399'; c.lineWidth = 4; c.stroke();
+      c.strokeStyle = '#f1dcb8'; c.lineWidth = 1; c.stroke();
+      c.fillStyle = BLD.outline; hearthChamfer(c, 116, -7, 52, 14, 4); c.fill();
+      c.fillStyle = BLD.woodBase; c.fillRect(119, -4, 45, 8);
+      c.fillStyle = BLD.woodPale; c.fillRect(119, -3, 45, 2);
+      c.fillStyle = BLD.goldBase; c.fillRect(117, -6, 6, 12); c.fillRect(158, -6, 4, 12);
+      if (t.hot > 0.03) {
+        c.strokeStyle = hearthArtColor('#ff8039', Math.min(1, t.hot * 1.5));
+        c.lineWidth = 4; c.beginPath(); c.moveTo(24, 0); c.lineTo(0, 0); c.lineTo(-9, 6); c.stroke();
+      }
+    }
     c.restore();
   }
   /* ---- Boiler supplies: saved stock, stone flint, and cargo transfer ---- */
@@ -23765,7 +26672,9 @@
     siphon.capacity = [16000,16000,25000,38000][p3.pump] || 16000;
   }
   function p3Name(id) {
-    var names=['Fig','Pip','Mochi','Plum','Taro','Bramble','Poppy','Miso','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Orbit','Mallow'];
+    var names=['Pebble','Pip','Mochi','Bramble','Fig','Orbit','Miso','Plum','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Poppy','Mallow'];
+    if (typeof bathHouse !== 'undefined' && bathHouse && id <= bathHouse.legacyThrough)
+      names=['Fig','Pip','Mochi','Plum','Taro','Bramble','Poppy','Miso','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Orbit','Mallow'];
     return names[id%names.length]+(id>=names.length ? ' '+(1+Math.floor(id/names.length)) : '');
   }
   function p3GrantShell(n, guest) {
@@ -23857,6 +26766,7 @@
   }
   function p3Tick(dt) {
     if (!p3 || gameOver || gameWon || gamePaused || shopState!=='closed') return;
+    if (typeof bathLandingTick === 'function') bathLandingTick();
     p3.played+=dt;
     p3.hold=Math.max(0,p3.hold-dt);
     if (bathMode) { p3Jet.pointer=null;return; }
@@ -74817,6 +77727,7 @@
       p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+
       p3Btn('bell','Ring bell','','','Invite a visitor from outside')+'</div></div>'+
       '</div><div id="hc-earned" role="status"></div><section id="hc-desk" hidden></section>';
+    if (typeof bathWallBuild === 'function') bathWallBuild(root);
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
     root.addEventListener('click',function(e){
@@ -74931,6 +77842,7 @@
     return '';
   }
   function p3BathHud() {
+    if (typeof bathDeskSync === 'function') bathDeskSync(false);
     var a = p3El, temp = bathThermalTemperature(), ready = bathCanServe();
     var guest = p3InviteCandidate(), guide = bathGuide();
     var enough = bathWater >= BATH_MIN_WATER;
@@ -74946,12 +77858,20 @@
     var cue = guide.text;
     if (guide.action === 'bell' && guest) cue = 'Bath ready. Ring the bell to invite a guest.';
     if (guide.action === 'bell' && !guest) cue = 'Bath ready. Guests will jump in on their own. You can keep mining.';
+    if (typeof bathPointHint === 'function' && !bathNoticeT) cue = bathPointHint() || cue;
     p3Text(a.teach, cue);
     a.steam.classList.toggle('tray', hearthHand.rack || hearthHand.silos);
     a.bell.hidden = !guest;
     if (guest) p3Text(a.bell.querySelector('span'), 'Invite ' + p3Name(guest.id));
     p3Text(a.guestlist, bathGuests.map(function (g) {
       var soaking = !g.paid && ready && g.st === 'soak' && bathTool.held !== g;
+      if (g.revisit && !g.paid) return p3Name(g.s.id) + '  visiting';
+      if (g.loft && !g.paid) {
+        var left = bathLofts[g.loft].count;
+        if (!left) return p3Name(g.s.id) + '  dry';
+        if (!bathLoftReady(g)) return p3Name(g.s.id) + (g.loft==='cold'?'  cooling':'  paused');
+        soaking = bathTool.held !== g && g.s.wet > 0.25;
+      }
       return p3Name(g.s.id) + '  ' + (g.paid ? 'paid' : soaking ?
         Math.ceil(BATH_VISIT.seconds - g.soak) + 's left' : g.soak > 0 ? 'paused' : g.st === 'wait' || g.st === 'soak' ? 'waiting' : g.st === 'play' ? 'playing' : 'arriving');
     }).join('\n') || '$' + BATH_VISIT.pay + ' + 1 shell per guest');
@@ -74970,6 +77890,7 @@
     var retreat=!bathMode && !combatReduceMotion?lunarEase((lunarAltitude()-116)/12):0;
     if (retreat || a.game.style.opacity) a.game.style.opacity=retreat?String(1-retreat):'';
     if (a.game.inert!==(retreat>.88)) a.game.inert=retreat>.88;
+    if (!bathMode && a.lodge) a.lodge.hidden=true;
     a.bath.hidden=!ENABLE_BATH;
     a.outdoors.hidden=bathMode;a.warm.hidden=!bathMode;
     var height=Math.max(52,Math.round(consoleHeight()));
@@ -88797,7 +91718,8 @@
           var zLayer = getLayerAt(Math.floor(player.y / TILE), Math.floor(player.x / TILE));
           zone = zLayer.dangerous ? 'magma' : (zRows < 60) ? 'shallow' : (zRows < 130) ? 'mid' : 'deep';
         }
-        if (lunarAltitude()>60 && !bathMode) zone=null;
+        if (bathMode) zone='banya';
+        else if (lunarAltitude()>60) zone=null;
         if (zone !== _audio.zone || SluiceAudio.sfx.ambience.zone() !== zone) { SluiceAudio.sfx.ambience.setZone(zone); _audio.zone = zone; }
       }
 

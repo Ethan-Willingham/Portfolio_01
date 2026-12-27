@@ -323,6 +323,7 @@
     mist.addColorStop(0, '#10182f4d'); mist.addColorStop(0.38, '#13152113');
     mist.addColorStop(0.88, '#ffe3c51c'); mist.addColorStop(1, '#f1ffff66');
     c.fillStyle = mist; c.fillRect(0, 0, w, h);
+    if (typeof bathWindowDew === 'function') bathWindowDew(c, w, h, side);
     var count = Math.max(2, Math.round(w / 74));
     for (var b = 1; b < count; b++) {
       var bar = b * w / count;
@@ -440,7 +441,8 @@
       var lx = mid + (k ? 167 : -167);
       bathInteriorLantern(c, lx, lintelY + 6 * detailScale, detailScale * 1.35);
     }
-    bathInteriorNameboard(c, mid, signY, detailScale);
+    if (view || worldScale >= 0.65) bathInteriorNameboard(c, mid, signY, detailScale);
+    if (typeof bathWallDetails === 'function') bathWallDetails(c, curve, left, floor, glassTop, glassHeight);
     // The rubber seal ends at the actual origin of the jet.
     var tap = bathTapPoint(), tapX = tap.x, tapY = tap.y;
     c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = BLD.outline; c.lineWidth = 12;
@@ -504,9 +506,15 @@
       if (foreground) ctx = foreground;
       ctx.setTransform(ws, 0, 0, ws, -Math.round(cam.x * ws), -Math.round(cam.y * ws));
       bathArrivalDraw(ctx);
+      if (typeof bathAtmosphere === 'function') bathAtmosphere(ctx);
+      if (typeof bathLoftDraw === 'function') bathLoftDraw(ctx);
+      if (typeof bathPlayDraw === 'function') bathPlayDraw(ctx);
+      if (typeof bathBellDraw === 'function') bathBellDraw(ctx);
       bathDrawGuests();
+      if (typeof bathPersonDraw === 'function') bathPersonDraw(ctx);
       if (typeof bathThermalDraw === 'function') bathThermalDraw(ctx);
       bathToolDraw(ctx);
+      if (typeof bathDrawHand === 'function') bathDrawHand(ctx);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       hearthButtons = [];
       hearthDrawStation(ctx);

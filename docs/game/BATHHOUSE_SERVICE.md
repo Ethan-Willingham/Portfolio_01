@@ -1,8 +1,8 @@
 # Bathhouse and integrated boiler
 
 The banya uses physical fuel pieces, manually cast sparks, stored liquids and
-a conserved thermal field as of v28.97. The visitor loop remains enabled, and
-individual guest recipes are still undecided.
+a conserved thermal field as of v28.97. Guests can complete a plain warm soak automatically.
+Play, grooming and treatments are optional.
 
 Sluice mobile play is landscape only, including the bathhouse. Portrait shows
 the rotate screen and stops gameplay and held input; returning to landscape
@@ -16,6 +16,15 @@ Since v28.16, the banya opens by default for returning profiles as well as
 new ones. A one-time `sluice.opt.banya-default=open-v1` migration replaces
 the old saved off setting. Later choices in Pause > Options > Banya persist
 normally. `?bath=0` and `?bath=1` override the setting for that page load.
+
+## Standalone bathhouse
+
+Build with `./build-sluice.sh` and `node tools/pack-hollow.mjs Bathhouse.html --bathhouse`.
+Opening the packed file, or appending `?banya=1` to the game page, enters
+the lodge after loading a valley where the rig is in town. A rig parked
+underground keeps its position. Leave or V returns to the valley.
+The regular Sluice build still opens outdoors. Browser storage for local
+HTML files can differ by file path.
 
 ## First visit
 
@@ -40,6 +49,49 @@ remain in the save without progressing or burning. Ordinary iron now sells
 normally; the fuel locker reserves up to 24 ordinary coal on entry or before a
 station sale. Shiny coal and surplus coal sell normally. Coal can also be drawn
 directly from ordinary cargo. Stored supplies survive rig recovery.
+
+## Guests and play
+
+Guest weight, buoyancy, crust and elasticity affect how the body deforms,
+pushes the water, and responds to a grab. Pip can skip off a shallow throw.
+Mochi is heavy enough to launch a neighbor on impact. Bramble sheds a
+brittle crust. Fig takes up water and swells. Orbit carries bubbles and
+Miso clings to a neighbor. The six behaviors repeat for later visitors.
+Old residents keep their names.
+
+- Brush (R) presses flexible bristles into the guest. Work back and forth
+  on wet crust in comfortable water to hasten the soak. Paddle (D) can
+  turn a raft, change the current locally and push guests and floating toys.
+  Press a tool again to return to bare hands.
+- Load the springboard by pressing its tip. Catch a guest on the rebound.
+  Swing the brass bell by hand or hit it with a free guest. Only a moving
+  guest earns the mark in the book. Pull the bucket cord for up to 8 L,
+  or slide the mount sideways. A tap also releases the bucket.
+- Squeeze the leather bellows or tap B. The grille handle controls airflow.
+  Select Poker from Tools or press P to roll the fuel over.
+- Build (G) supplies free equipment. The cold plunge and heated cascade
+  draw up to 10 L each from the reserve. Slide them along their tracks,
+  tap to open or close the gate, tap an empty pool to refill it, or remove
+  it to put its water back into storage. The raised pools have separate
+  wave surfaces. A warm cascade can support a soak with over 3.5 L.
+  Carry a guest into a raised pool to switch planes. The river wheel
+  reverses circulation in the main tub.
+- Minerals unlock once per valley. Use ordinary material or shells. Fit
+  salt for extra buoyancy, amber for drag, or amethyst for color. Copper
+  coils, lamps, goldwork and star crystal are independent fittings.
+  Stock lets earnings pay for more water and coal without leaving the room.
+- Guests (J) remembers recent visits, tricks, favorite temperatures and
+  friendships. Stay after soaking keeps paid guests around to play.
+  Home sends them outside. Call back brings the same resident into the
+  lodge and can bring a bonded buddy if a second spot is open. Returning
+  visitors earn no extra shell or cash. Leaving ends play visits.
+
+Run `node tools/test-bath-lodge.cjs` for water accounting, energy, purchases,
+friendships, return visits, saved state and bell impacts. Also run
+`tools/test-bath-play.cjs`, `tools/test-bath-personality.cjs` and
+`tools/test-bath-tending.cjs` with Node for the equipment, guest and fire
+models. In a browser check filling, W/C/F ignition, a free soak, brush
+contact, returning friends, both pool gates, and touch input in landscape.
 
 ## Direct controls
 

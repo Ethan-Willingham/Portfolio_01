@@ -278,6 +278,7 @@
     if (gamePaused || bathFading) { hearthOverlayHide(); return; }
     c = hearthOverlayContext(c);
     var L = hearthRoomLayout(), first = hearthButtons.length;
+    if (typeof hearthTendForeground === 'function') hearthTendForeground(c, L);
     hearthDrawHand(c, L); hearthDrawFuelRack(c, L); hearthDrawLiquidRack(c, L);
     if (hearthHand.rack || hearthHand.silos) hearthButtons = hearthButtons.slice(first);
   }

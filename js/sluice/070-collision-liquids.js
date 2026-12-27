@@ -1717,6 +1717,11 @@
     // while lively (see the const block in 020). The gm levers stay the
     // pristine SETTLED targets; the module mirrors carry the blend.
     liquidDampEff = LIQUID_DAMP_LIVE + (LIQUID_DAMPING - LIQUID_DAMP_LIVE) * LIQUID_CALM;
+    // The amber insert dissipates shear on both water solvers. These
+    // frame-local values are recomputed before the next outdoor step.
+    if (typeof bathHouse !== 'undefined' && bathHouse && bathMode && bathHouse.blend === 'amber') {
+      liquidGridViscEff = Math.max(liquidGridViscEff, 0.40); liquidDampEff *= 0.991;
+    }
     liquidMotionEff = LIQUID_MOTION_LIVE + (LIQUID_WATER_MOTION_SCALE - LIQUID_MOTION_LIVE) * LIQUID_CALM;
     // v26.58: ready-gated (see the raw-branch note): tests run at module
     // defaults, hosts push after Stage 8, and Stage 5 stops flaking.
