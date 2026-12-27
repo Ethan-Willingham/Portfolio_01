@@ -291,6 +291,9 @@ try{
   check('reveal fade blocks gameplay until it completes',first.revealEvents.some(e=>e.active) && first.revealEvents.every(e=>e.stationary && e.blocked));
   const warmReadings=await ev('__loadingProgress.filter(p=>p.kind==="boot")');
   const draws=await ev('SluiceLoading.report().tasks.find(t=>t.id==="shaders").counts.total');
+  const drawing=reports.at(-1).report.tasks.find(t=>t.id==='shaders');
+  check('all test draws completed successfully: '+drawing.detail.split(' Pass times')[0],
+    drawing.state==='done' && drawing.detail.startsWith(draws+'/'+draws+' draws succeeded.'));
   const warmLines=reports.at(-1).history.filter(h=>h.text==='Shader warm-up');
   check('shader meter names the offscreen work and tracks real passes',warmLines.some(h=>parseInt(h.work)>0 && parseInt(h.work)<draws && h.work.endsWith('/'+draws+' draws') && h.plain.includes('offscreen') && h.plain.includes('stutter')));
   check('map size and water count stay visible during test draws',warmLines.some(h=>h.cells===first.atReveal.cells.toLocaleString('en-US') && h.water===first.atReveal.water.toLocaleString('en-US')));

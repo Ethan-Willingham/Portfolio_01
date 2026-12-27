@@ -269,10 +269,10 @@
         mineFlashes[i].t = mineFlashes[i].maxT * 0.4;
       }
       drawMineFx();
-      // Warm the clipped rock face, the split paths and the hot filings.
-      var cut = { x:c * TILE, y:r * TILE, dx:1, dy:0, drill:{ r:r, c:c },
-        v:3, bite:1, progress:0.82, released:0, hard:true, feed:6, mid:'#714735', edge:'#ca9852', dark:'#483626' };
-      makeCutFaults(cut);
+      // Use the actual cutter profile and layer colors on a temporary face.
+      // The live tile and any saved drill marks stay untouched.
+      var cut = drillFaceShape({ r:r, c:c, dirVec:'r' }, { type:'stone', hp:ORES.stone.hp }, 3, false);
+      cut.bite = 1; cut.progress = 0.82; cut.feed = 6;
       drawDrillFace(cut);
       drawToothContact(cut);
       if (!drillAnim.stroke) {

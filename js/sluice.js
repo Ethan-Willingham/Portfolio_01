@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.6.4';
+  var GAME_VERSION = 'v29.6.5';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -6374,10 +6374,10 @@
         mineFlashes[i].t = mineFlashes[i].maxT * 0.4;
       }
       drawMineFx();
-      // Warm the clipped rock face, the split paths and the hot filings.
-      var cut = { x:c * TILE, y:r * TILE, dx:1, dy:0, drill:{ r:r, c:c },
-        v:3, bite:1, progress:0.82, released:0, hard:true, feed:6, mid:'#714735', edge:'#ca9852', dark:'#483626' };
-      makeCutFaults(cut);
+      // Use the actual cutter profile and layer colors on a temporary face.
+      // The live tile and any saved drill marks stay untouched.
+      var cut = drillFaceShape({ r:r, c:c, dirVec:'r' }, { type:'stone', hp:ORES.stone.hp }, 3, false);
+      cut.bite = 1; cut.progress = 0.82; cut.feed = 6;
       drawDrillFace(cut);
       drawToothContact(cut);
       if (!drillAnim.stroke) {
