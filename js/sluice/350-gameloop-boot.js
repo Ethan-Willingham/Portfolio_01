@@ -240,6 +240,51 @@
     try { water.queue.onSubmittedWorkDone().then(finished, finished); } catch (e) { gpuGateHead--; }
   }
 
+  /* ---- Fewer physics steps on slow phones (v29.11.1) ----
+     Snow and water take up to five solver steps a frame to keep real time,
+     and each step is dozens of small GPU jobs that a phone runs one by one.
+     Below about 36 fps every frame owed all five, so the slowest phones were
+     always given the most work. When frames are slow and the CPU has time to
+     spare, take fewer steps: snow and water move a little slower, and the
+     whole game runs faster. Every change is measured, and one that does not
+     shorten the frame is undone. Phones start at three, all that a 60 fps
+     frame ever owes, and a phone with room to spare climbs back to five.
+     `?physicssteps=N` fixes the number. */
+  var PHONE_STEPS_FIXED = +(/[?&]physicssteps=([1-5])(?:&|$)/i.exec(location.search) || [0, 0])[1];
+  var phoneSteps = { now: 3, from: 0, before: 0, settle: 45, frames: 0, ms: 0, cpu: 0, wait: 0, fails: 0 };
+  function phoneStepsSet(steps) {
+    phoneSteps.now = steps;
+    phoneSteps.settle = 12; phoneSteps.frames = phoneSteps.ms = phoneSteps.cpu = 0;
+  }
+  function phoneStepsTick(intervalMs, cpuMs) {
+    var P = phoneSteps;
+    if (!isMobile || phoneTest || !liquidWGPU || !liquidWGPU.simActive || liquidWGPU.failed) return;
+    liquidWGPU.substepCap = PHONE_STEPS_FIXED || (P.now < 5 ? P.now : 0);
+    if (PHONE_STEPS_FIXED) return;
+    // Ignore the first frames after a change, and stalls that are not play.
+    if (P.settle > 0) { P.settle--; return; }
+    if (intervalMs > 250) return;
+    P.frames++; P.ms += intervalMs; P.cpu += cpuMs;
+    if (P.wait > 0) P.wait -= intervalMs;
+    if (P.frames < 24 || P.ms < 900) return;
+    var frame = P.ms / P.frames, cpu = P.cpu / P.frames, before = P.before, from = P.from;
+    P.frames = P.ms = P.cpu = P.before = 0;
+    if (before) {
+      // Judge the last change. Fewer steps must pay, more must not cost.
+      if (P.now < from ? frame > before * 0.94 : frame > Math.max(20, before * 1.08)) {
+        // Ask again later, and less often each time it fails.
+        phoneStepsSet(from); P.wait = 20000 * Math.pow(3, Math.min(3, P.fails++)); return;
+      }
+    }
+    var next = P.now;
+    if (frame > 25 && cpu < frame * 0.75) next = P.now > 3 ? 3 : P.now > 2 ? 2 : frame > 38 ? 1 : P.now;
+    else if (frame < 18.5 && P.now < 5) next = P.now + 1;
+    if (next === P.now || (P.wait > 0 && next !== P.now)) return;
+    P.from = P.now;
+    phoneStepsSet(next);
+    P.before = frame;
+  }
+
   /* ---- Game Loop ---- */
   var ledgerPadHeld = {};
   var cargoManifestPadHeld = {};
@@ -843,6 +888,7 @@
     // arrives, or when the current record is older than 10s.
     var ft = _t5 - _t0;
     simLastCpuMs = ft;
+    phoneStepsTick(frameIntervalMs, ft);
     var _hT = Math.max(perfFrameMs * 1.6, perfFrameMs + 4);   // hitch threshold
     if (ft > _hT && (ft > perfHitch.ms || (_t5 - perfHitch.at) > 10000)) {
       perfHitch.ms = ft; perfHitch.at = _t5;
@@ -897,7 +943,8 @@
     }
     hearthFirePrepare();
     // Both smoke fields borrow the water's GPUDevice (one for the game).
-    smokeWGPU = (USE_WEBGPU_SMOKE && !isMobile && window.SmokeWGPU && liquidWGPU) ? window.SmokeWGPU.create({ liquid: liquidWGPU }) : null;
+    // Phones keep WebGL here unless ?gpusmoke=1 asks for the shared device.
+    smokeWGPU = (USE_WEBGPU_SMOKE && (!isMobile || /[?&]gpusmoke=1(?:&|$)/i.test(location.search)) && window.SmokeWGPU && liquidWGPU) ? window.SmokeWGPU.create({ liquid: liquidWGPU }) : null;
     backdropGPU = backdropGPUCreate(liquidWGPU);
     // The staged WebGPU jello port is dormant; CPU slimes remain live. Its
     // hardware diagnostic belongs in developer sessions or an explicit

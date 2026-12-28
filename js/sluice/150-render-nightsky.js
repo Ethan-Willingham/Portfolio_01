@@ -772,16 +772,29 @@
     // once per key, and skyGLPresent() copies the rows the horizon clip keeps.
     // Flying up or down used to re-run the full-screen shader every frame
     // just to move that cut.
-    var skyKey = Math.round(timeOfDay * 2400) +
-                 '|' + worldScale.toFixed(3) +
-                 '|' + rw + 'x' + rh + '|' + Math.round(moonPhase * 1000) +
+    var skyBucket = Math.round(timeOfDay * 2400);
+    var skyLook = rw + 'x' + rh + '|' + Math.round(moonPhase * 1000) +
                  '|' + (_sg.drama + _sg.twi * 3 + _sg.twiShape + _sg.sat + _sg.contrast +
                         _sg.gain + _sg.radial + _sg.ozone + _sg.multi + _sg.floor).toFixed(2);
+    var skyKey = skyBucket + '|' + skyLook;
     var skyRaw = skyGLEnsureRaw(gl, rw, rh);
+    if (skyRaw) {
+      // Finish the sky being painted before starting the next. A clock step
+      // waits its turn; a jump, a resize or a tuning change does not.
+      var paint = skyGLPaint, step = Math.abs(skyBucket - paint.bucket), rows = skyGLRowsAbove(skyBottomPx * skyS, rh);
+      step = Math.min(step, 2400 - step);
+      var jump = paint.look !== skyLook || step > 12;
+      if (!jump && (paint.from < paint.goal || skyKey === skyGLLastKey || paint.goal < rows)) {
+        skyGLPaintRows(gl, rw, rh, rows);
+        return skyGLPresent(gl, rw, rh, skyBottomPx, skyS);
+      }
+      paint.bucket = skyBucket; paint.look = skyLook; paint.from = 0; paint.whole = jump;
+      paint.goal = Math.min(rh, Math.max(rows, 1) + 16);
+    }
     // Without the texture, clip in the shader and re-render as the cut moves.
-    if (!skyRaw) skyKey += '|' + Math.round(skyBottomPx);
-    if (skyKey === skyGLLastKey) {
-      return skyRaw ? skyGLPresent(gl, rw, rh, skyBottomPx, skyS) : skyGLCanvas;
+    if (!skyRaw) {
+      skyKey += '|' + Math.round(skyBottomPx);
+      if (skyKey === skyGLLastKey) return skyGLCanvas;
     }
     skyGLLastKey = skyKey;
 
@@ -809,10 +822,12 @@
     var sunDirY = Math.sin(altitude);
     var sunDirZ = Math.cos(altitude) * Math.cos(azimuth);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, skyRaw ? skyGLRawFBO : null);
-    gl.viewport(0, 0, rw, rh);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!skyRaw) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, rw, rh);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
     gl.useProgram(skyGLProgram);
     gl.uniform2f(skyGLU.uResolution, rw, rh);
     // The texture keeps every row (yTop never exceeds the height); presenting
@@ -879,12 +894,45 @@
     gl.uniform3f(skyGLU.uG3, sg.stops[3][0], sg.stops[3][1], sg.stops[3][2]);
     gl.uniform3f(skyGLU.uG4, sg.stops[4][0], sg.stops[4][1], sg.stops[4][2]);
 
+    if (!skyRaw) {
+      bindFullscreenQuad(gl);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      return skyGLCanvas;
+    }
+    skyGLPaintRows(gl, rw, rh, rows);
+    return skyGLPresent(gl, rw, rh, skyBottomPx, skyS);
+  }
+
+  // ---- Painting the stored sky a strip at a time (v29.11.1) ----
+  // The clock moves the sky about five times a second. Raymarching all of it
+  // in one frame was a regular spike on a phone, and nearly half of the rows
+  // lay below the horizon. Paint the rows that can be seen, a sixth per
+  // frame; the canvas keeps the previous sky until the new one is whole. The
+  // shader's uniforms belong to the sky being painted, so nothing here sets
+  // them. Rows the camera uncovers are added at once.
+  var SKY_GL_STRIPS = 6;
+  var skyGLPaint = { bucket: -9999, look: '', from: 0, goal: 0, valid: 0, whole: true };
+  function skyGLRowsAbove(cut, rh) {
+    cut = Math.fround(cut);
+    return cut < 0.5 ? 0 : Math.min(rh, Math.floor(cut - 0.5) + 1);
+  }
+  function skyGLPaintRows(gl, rw, rh, rows) {
+    var paint = skyGLPaint, grew = paint.goal < rows;
+    if (grew) paint.goal = Math.min(rh, rows + 16);
+    if (paint.from >= paint.goal) return;
+    // Rows never painted before cannot wait behind an older picture.
+    var now = paint.whole || rows > paint.valid ? paint.goal : Math.min(paint.goal, paint.from + Math.ceil(paint.goal / SKY_GL_STRIPS));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, skyGLRawFBO);
+    gl.viewport(0, 0, rw, rh);
+    gl.useProgram(skyGLProgram);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, rh - now, rw, now - paint.from);
     bindFullscreenQuad(gl);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    if (!skyRaw) return skyGLCanvas;
-    skyGLRawGen++;
-    return skyGLPresent(gl, rw, rh, skyBottomPx, skyS);
+    gl.disable(gl.SCISSOR_TEST);
+    paint.from = now;
+    paint.valid = Math.max(paint.valid, now);
+    if (now >= paint.goal) { paint.whole = false; skyGLRawGen++; }
   }
 
   // ---- Horizon-independent sky cache (v27.3) ----
@@ -938,6 +986,7 @@
       if (!complete) { skyGLRawOk = false; return false; }
       skyGLRawW = rw;
       skyGLRawH = rh;
+      skyGLPaint.look = ''; skyGLPaint.valid = 0;
     }
     skyGLRawOk = true;
     return true;
@@ -949,8 +998,7 @@
       skyGLCutKey = cutKey;
       skyGLCutValue = skyBottomPx * skyS;
     }
-    var cut = Math.fround(skyGLCutValue);
-    var rows = cut < 0.5 ? 0 : Math.min(rh, Math.floor(cut - 0.5) + 1);
+    var rows = skyGLRowsAbove(skyGLCutValue, rh);
     if (rows === skyGLPresentRows && skyGLPresentGen === skyGLRawGen) return skyGLCanvas;
     skyGLPresentRows = rows;
     skyGLPresentGen = skyGLRawGen;

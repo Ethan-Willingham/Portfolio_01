@@ -63,6 +63,7 @@
   function rigExhaustOptions() {
     return { SIM_RESOLUTION: isMobile ? 112 : 224, DYE_RESOLUTION: isMobile ? 320 : 640,
       PRESSURE_ITERATIONS: isMobile ? 13 : 20, SHADING: false,
+      FEWER_PASSES: isMobile, VIEW_MARGIN: isMobile ? smokeViewMargin() : 0,
       DENSITY_DISSIPATION: 0.3, VELOCITY_DISSIPATION: 0.15, CURL: 12 };
   }
   function rigExhaustEnsure() {

@@ -2374,6 +2374,12 @@
     return !!(UI_NEW && ((shopState !== 'closed') || (gameOver && !deathSceneCapture) || gameWon));
   }
 
+  // Counts the whole world, not what is on screen, plus a short tail while
+  // the last frames wipe the canvas clear.
+  function liquidsToDraw() {
+    return liquidCount > 0 || !!(snowDrawEnabled() && snow.grains.length) || liquidWGPUIdleDrawFrames > 0;
+  }
+
   function setDomEffectLayerHidden(layer, hidden) {
     if (!layer || !layer.style) return;
     var display = hidden ? 'none' : 'block';
@@ -2382,11 +2388,14 @@
 
   function syncDomEffectLayerVisibility() {
     var hidden = uiCoversDomEffectLayers();
-    setDomEffectLayerHidden(smokeFluidCanvas, hidden || !devSmokeEnabled || (smokeWGPUDriving && !smokeLayerShown));
-    setDomEffectLayerHidden(rigExhaustCanvas, hidden || !devSmokeEnabled);
+    // The page blends every layer over the whole screen, empty or not, and
+    // each one costs a phone about a millisecond a frame. A layer leaves the
+    // page once the air has cleared or no water or snow is left to draw.
+    setDomEffectLayerHidden(smokeFluidCanvas, hidden || !devSmokeEnabled || (smokeWGPUDriving ? !smokeLayerShown : !smokeInAir()));
+    setDomEffectLayerHidden(rigExhaustCanvas, hidden || !devSmokeEnabled || rigExhaustAwake <= 0);
     setDomEffectLayerHidden(liquidGLCanvas, hidden);
     if (liquidWGPU && liquidWGPU.renderCanvas) {
-      setDomEffectLayerHidden(liquidWGPU.renderCanvas, hidden);
+      setDomEffectLayerHidden(liquidWGPU.renderCanvas, hidden || !liquidsToDraw());
     }
     return hidden;
   }

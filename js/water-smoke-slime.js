@@ -82,7 +82,7 @@
 (function () {
   'use strict';
 
-  var TOY_VERSION = 'v5.247'; // shown in the corner readout; bump with the
+  var TOY_VERSION = 'v5.248'; // shown in the corner readout; bump with the
                               // ?v= stamp on this file's script tag so a
                               // stale cache is visible at a glance
 
@@ -1895,6 +1895,10 @@
       EDGE_SHARPNESS: 0,
       OPEN_RIGHT: false,
       LIQUID_BARRIER: false,
+      // Phones (v29.11.1). Changing render target costs a phone GPU more than
+      // the pixels do, so share passes: see settle() and the pressure solve.
+      FEWER_PASSES: false,
+      VIEW_MARGIN: 0, // Share of the canvas hidden past each edge of the screen.
     };
   
     // Runtime material controls. Temperature uses the dye texture's unused
@@ -1936,6 +1940,7 @@
     }
     function gasContext() {
       if (!ready || !ext.isWebGL2) return null;
+      settle();
       ensureObstacleTexture();
       return {gl:gl,velocity:velocity,dye:dye,obstacle:obstacleTexture,obstacleRevision:obstacleRevision,wet:wetTexture,
         wetActive:wetActive,liquid:liquidTexture,liquidActive:liquidActive,liquidScale:[liquidScaleX,liquidScaleY],liquidSampleAge:liquidSampleAge,
@@ -1947,12 +1952,12 @@
     }
     var flowSample = null, flowProgram = null, flowValues = null, lastStepDt = 0;
     var temperatureSample=null,temperatureProgram=null,temperatureBytes=null,temperatureValues=null,heatSourceProgram=null;
-    var copyProgram, clearProgram, splatProgram, advectionProgram,
+    var copyProgram, clearProgram, splatProgram, splatAddProgram, pressurePairProgram, advectionProgram,
         divergenceProgram, curlProgram, vorticityProgram, pressureProgram,
         gradientSubtractProgram, scrollProgram;
     var displayMaterial;
     var openRightPrograms = null;
-    var blit;
+    var blit, merged = false;
     var blitQuadVBO = null;  // v10.88 — exposed so other helpers can restore the buffer state
     var obstacleTexture = null;
     var obstacleRevision = 0;
@@ -2121,6 +2126,27 @@
       'uniform sampler2D uTexture;\n' +
       'void main () { gl_FragColor = texture2D(uTexture, vUv); }\n';
   
+    // Two of the plain pressure steps above in one pass, written out from the
+    // field before both. `keep` is the share kept from the last frame, which
+    // otherwise takes a pass of its own. Full precision: the sum is 16 deep.
+    var PRESSURE_PAIR_FS = '\n' +
+      'precision highp float;\n' +
+      'precision highp sampler2D;\n' +
+      'varying vec2 vUv;\n' +
+      'uniform sampler2D uPressure;\n' +
+      'uniform sampler2D uDivergence;\n' +
+      'uniform vec2 texelSize;\n' +
+      'uniform float keep;\n' +
+      'float p(float x, float y) { return texture2D(uPressure, vUv + vec2(x, y) * texelSize).x; }\n' +
+      'float d(float x, float y) { return texture2D(uDivergence, vUv + vec2(x, y) * texelSize).x; }\n' +
+      'void main () {\n' +
+      '  float far = p(-2.0, 0.0) + p(2.0, 0.0) + p(0.0, -2.0) + p(0.0, 2.0);\n' +
+      '  float corners = p(-1.0, -1.0) + p(-1.0, 1.0) + p(1.0, -1.0) + p(1.0, 1.0);\n' +
+      '  float around = d(-1.0, 0.0) + d(1.0, 0.0) + d(0.0, -1.0) + d(0.0, 1.0);\n' +
+      '  float pressure = ((far + 2.0 * corners + 4.0 * p(0.0, 0.0)) * keep - around) * 0.0625 - 0.25 * d(0.0, 0.0);\n' +
+      '  gl_FragColor = vec4(pressure, 0.0, 0.0, 1.0);\n' +
+      '}\n';
+
     var CLEAR_FS = '\n' +
       'precision mediump float;\n' +
       'precision mediump sampler2D;\n' +
@@ -2146,6 +2172,19 @@
       '  vec4 base = texture2D(uTarget, vUv);\n' +
       '  float temperature = min(64.0, base.a + exp(-dot(p, p) / radius) * heat);\n' +
       '  gl_FragColor = vec4(base.rgb + splat, temperature);\n' +
+      '}\n';
+    // The same puff without the field under it, for adding in place.
+    var SPLAT_ADD_FS = '\n' +
+      'precision highp float;\n' +
+      'varying vec2 vUv;\n' +
+      'uniform float aspectRatio;\n' +
+      'uniform vec3 color;\n' +
+      'uniform vec2 point;\n' +
+      'uniform float radius;\n' +
+      'void main () {\n' +
+      '  vec2 p = vUv - point.xy;\n' +
+      '  p.x *= aspectRatio;\n' +
+      '  gl_FragColor = vec4(exp(-dot(p, p) / radius) * color, 0.0);\n' +
       '}\n';
   
     var ADVECTION_FS = '\n' +
@@ -2351,12 +2390,25 @@
       '  vec3 c = texture2D(uDye, uv).rgb;\n' +
       '  float d = max(c.r, max(c.g, c.b)); return d / (1.0 + d);\n' +
       '}\n' +
+      '#ifdef CURL_HERE\n' +
+      'vec2 at(float x, float y) { return texture2D(uVelocity, vUv + vec2(x, y) * texelSize).xy; }\n' +
+      '#endif\n' +
       'void main () {\n' +
+      '#ifdef CURL_HERE\n' +
+      '  vec2 c = at(0.0, 0.0), l = at(-1.0, 0.0), r = at(1.0, 0.0), b = at(0.0, -1.0), t = at(0.0, 1.0);\n' +
+      '  vec2 lb = at(-1.0, -1.0), lt = at(-1.0, 1.0), rb = at(1.0, -1.0), rt = at(1.0, 1.0);\n' +
+      '  float L = 0.5 * (c.y - at(-2.0, 0.0).y - lt.x + lb.x);\n' +
+      '  float R = 0.5 * (at(2.0, 0.0).y - c.y - rt.x + rb.x);\n' +
+      '  float T = 0.5 * (rt.y - lt.y - at(0.0, 2.0).x + c.x);\n' +
+      '  float B = 0.5 * (rb.y - lb.y - c.x + at(0.0, -2.0).x);\n' +
+      '  float C = 0.5 * (r.y - l.y - t.x + b.x);\n' +
+      '#else\n' +
       '  float L = texture2D(uCurl, vL).x;\n' +
       '  float R = texture2D(uCurl, vR).x;\n' +
       '  float T = texture2D(uCurl, vT).x;\n' +
       '  float B = texture2D(uCurl, vB).x;\n' +
       '  float C = texture2D(uCurl, vUv).x;\n' +
+      '#endif\n' +
       '  vec2 force = 0.5 * vec2(abs(T) - abs(B), abs(R) - abs(L));\n' +
       '  force /= length(force) + 0.0001;\n' +
       '  force *= curl * C;\n' +
@@ -2544,6 +2596,9 @@
       '  float emission = useCombustion > 0.5 ? combustionLight(vUv) : 0.0;\n' +
       '  float combustionAlpha = 0.0;\n' +
       '  if (all(equal(c, vec3(0.0))) && emission == 0.0) { gl_FragColor = vec4(0.0); return; }\n' +
+      // Fading dye never quite reaches zero. Alpha is at most the density
+      // below, so anything here rounds to a clear 8-bit pixel.
+      '  if (useCombustion < 0.5 && heatGlow <= 0.0 && max(c.r, max(c.g, c.b)) * (opticalDensity > 0.5 ? max(1.0, opticalAbsorption) : 1.0) < 0.0019) { gl_FragColor = vec4(0.0); return; }\n' +
       '#ifdef SHADING\n' +
       '  float dx = length(rc) - length(lc);\n' +
       '  float dy = length(tc) - length(bc);\n' +
@@ -2688,6 +2743,7 @@
       var rg   = ext.formatRG;
       var r    = ext.formatR;
       var filtering = ext.supportLinearFiltering ? gl.LINEAR : gl.NEAREST;
+      sliding = false; puffCount = 0;
       gl.disable(gl.BLEND);
       // A resize resets the fields. Release their previous GPU allocations.
       if (dye) { deleteFBO(dye.read); deleteFBO(dye.write); }
@@ -3047,10 +3103,15 @@
       copyProgram             = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, COPY_FS));
       clearProgram            = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, CLEAR_FS));
       splatProgram            = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, SPLAT_FS));
+      merged = !!config.FEWER_PASSES && ext.isWebGL2;
+      if (merged) {
+        splatAddProgram       = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, SPLAT_ADD_FS));
+        pressurePairProgram   = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, PRESSURE_PAIR_FS));
+      }
       advectionProgram        = new Program(baseVS, advectionFS);
       divergenceProgram       = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, DIVERGENCE_FS));
       curlProgram             = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, CURL_FS));
-      vorticityProgram        = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, VORTICITY_FS));
+      vorticityProgram        = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, VORTICITY_FS, merged ? ['CURL_HERE'] : null));
       pressureProgram         = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, PRESSURE_FS));
       gradientSubtractProgram = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, GRADIENT_SUBTRACT_FS));
       displayMaterial         = new Material(baseVS, DISPLAY_FS);
@@ -3097,6 +3158,7 @@
   
     function clear () {
       if (!ready) return;
+      sliding = false; puffCount = 0;
       movingActive = false;
       liquidActive = false;
       movingHistory = new WeakMap();
@@ -3120,6 +3182,7 @@
       if (!ready) return;
       if (dt <= 0) return;
       lastStepDt = dt;
+      settle();
       // Reacting apparatus owns one physical momentum/scalar step. Its
       // projected faces must not be stirred or advected again by a preset.
       if (gasTransport && gasTransport.ownsMomentum) { gasTransport(dt,gasContext());return; }
@@ -3147,16 +3210,18 @@
   
       gl.disable(gl.BLEND);
   
-      curlProgram.bind();
-      uniform2f(curlProgram.uniforms.texelSize, velocity.texelSizeX, velocity.texelSizeY);
-      uniform1i(curlProgram.uniforms.uVelocity, velocity.read.attach(0));
-      blit(curl);
+      if (!merged) {
+        curlProgram.bind();
+        uniform2f(curlProgram.uniforms.texelSize, velocity.texelSizeX, velocity.texelSizeY);
+        uniform1i(curlProgram.uniforms.uVelocity, velocity.read.attach(0));
+        blit(curl);
+      }
   
       vorticityProgram.bind();
       bindLiquidField(vorticityProgram.uniforms);
       uniform2f(vorticityProgram.uniforms.texelSize, velocity.texelSizeX, velocity.texelSizeY);
       uniform1i(vorticityProgram.uniforms.uVelocity, velocity.read.attach(0));
-      uniform1i(vorticityProgram.uniforms.uCurl, curl.attach(1));
+      if (!merged) uniform1i(vorticityProgram.uniforms.uCurl, curl.attach(1));
       uniform1f(vorticityProgram.uniforms.useMoving, movingActive ? 1 : 0);
       uniform1i(vorticityProgram.uniforms.uMoving, movingActive ? movingBoundary.attach(2) : attachObstacle(2));
       uniform1i(vorticityProgram.uniforms.uDye, dye.read.attach(3));
@@ -3173,11 +3238,25 @@
       uniform1i(divProgram.uniforms.uVelocity, velocity.read.attach(0));
       blit(divergence);
   
-      clearProgram.bind();
-      uniform1i(clearProgram.uniforms.uTexture, pressure.read.attach(0));
-      uniform1f(clearProgram.uniforms.value, pressureDecay);
-      blit(pressure.write);
-      pressure.swap();
+      // Sealed and open-ended apparatus need their own step at the walls.
+      var pairs = merged && !config.SOLID_PROJECTION && !config.OPEN_RIGHT ? config.PRESSURE_ITERATIONS >> 1 : 0;
+      if (pairs) {
+        pressurePairProgram.bind();
+        uniform2f(pressurePairProgram.uniforms.texelSize, velocity.texelSizeX, velocity.texelSizeY);
+        uniform1i(pressurePairProgram.uniforms.uDivergence, divergence.attach(0));
+        for (var pair = 0; pair < pairs; pair++) {
+          uniform1f(pressurePairProgram.uniforms.keep, pair ? 1 : pressureDecay);
+          uniform1i(pressurePairProgram.uniforms.uPressure, pressure.read.attach(1));
+          blit(pressure.write);
+          pressure.swap();
+        }
+      } else {
+        clearProgram.bind();
+        uniform1i(clearProgram.uniforms.uTexture, pressure.read.attach(0));
+        uniform1f(clearProgram.uniforms.value, pressureDecay);
+        blit(pressure.write);
+        pressure.swap();
+      }
   
       pProgram.bind();
       bindSolidProjection(pProgram, 2, 3);
@@ -3188,7 +3267,7 @@
       uniform1i(pProgram.uniforms.uPressure, 1);
       gl.activeTexture(gl.TEXTURE1);
       gl.viewport(0, 0, pressure.width, pressure.height);
-      for (var i = 0; i < config.PRESSURE_ITERATIONS; i++) {
+      for (var i = pairs * 2; i < config.PRESSURE_ITERATIONS; i++) {
         // Red/black SOR carries a drum stroke across the long chamber while
         // the legacy path retains one Jacobi pass per iteration.
         for (var phase = 0; phase < (config.SOLID_PROJECTION ? 2 : 1); phase++) {
@@ -3253,6 +3332,61 @@
       dye.swap();
     }
   
+    // ---- One pass for the scroll and every puff (FEWER_PASSES) ----
+    // Each puff used to copy a whole field to change a few hundred pixels,
+    // several times a frame while the rig worked. Here the frame's scroll and
+    // puffs wait, then settle() draws them into each field in one pass, a
+    // puff adding only its own patch. Whatever reads a field settles first.
+    var puffs = [], puffCount = 0, slideX = 0, slideY = 0, sliding = false;
+    function puffLater (field, uvX, uvY, aspect, radius, x, y, z) {
+      // Past exp(-14) a puff is under a millionth of its strength.
+      var reach = Math.sqrt(14 * radius), across = reach / aspect;
+      var x0 = Math.max(0, Math.floor((uvX - across) * field.width));
+      var x1 = Math.min(field.width, Math.ceil((uvX + across) * field.width));
+      var y0 = Math.max(0, Math.floor((uvY - reach) * field.height));
+      var y1 = Math.min(field.height, Math.ceil((uvY + reach) * field.height));
+      if (!(x1 > x0 && y1 > y0)) return;
+      var p = puffs[puffCount] || (puffs[puffCount] = {});
+      puffCount++;
+      p.field = field; p.uvX = uvX; p.uvY = uvY; p.aspect = aspect; p.radius = radius; p.x = x; p.y = y; p.z = z;
+      p.left = x0; p.bottom = y0; p.w = x1 - x0; p.h = y1 - y0;
+    }
+    function settle () {
+      if (!sliding && !puffCount) return;
+      settleField(dye); settleField(velocity);
+      sliding = false; puffCount = 0;
+    }
+    function settleField (field) {
+      var i, any = false;
+      for (i = 0; i < puffCount && !any; i++) any = puffs[i].field === field;
+      if (!sliding && !any) return;
+      gl.disable(gl.BLEND);
+      if (sliding) {
+        scrollProgram.bind();
+        uniform2f(scrollProgram.uniforms.offset, slideX, slideY);
+        uniform1i(scrollProgram.uniforms.uTexture, field.read.attach(0));
+        blit(field.write);
+        field.swap();
+      } else {
+        gl.viewport(0, 0, field.width, field.height);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, field.read.fbo);
+      }
+      if (!any) return;
+      splatAddProgram.bind();
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.enable(gl.SCISSOR_TEST);
+      for (i = 0; i < puffCount; i++) {
+        var p = puffs[i];
+        if (p.field !== field) continue;
+        uniform1f(splatAddProgram.uniforms.aspectRatio, p.aspect);
+        uniform2f(splatAddProgram.uniforms.point, p.uvX, p.uvY);
+        uniform3f(splatAddProgram.uniforms.color, p.x, p.y, p.z);
+        uniform1f(splatAddProgram.uniforms.radius, p.radius);
+        gl.scissor(p.left, p.bottom, p.w, p.h);
+        gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+      }
+      gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
+    }
+
     // Inject velocity without copying the dye field through a second pass.
     // Falling water uses this to entrain the air around it.
     function splatVelocity (uvX, uvY, dx, dy, splatRadius) {
@@ -3260,6 +3394,7 @@
       var rad = splatRadius != null ? splatRadius : config.SPLAT_RADIUS;
       var aspect = canvas.width / canvas.height;
       var radius = correctRadius(rad / 100.0, aspect);
+      if (merged) { puffLater(velocity, uvX, uvY, aspect, radius, dx, dy, 0); return; }
       splatProgram.bind();
       uniform1i(splatProgram.uniforms.uTarget, velocity.read.attach(0));
       uniform1f(splatProgram.uniforms.aspectRatio, aspect);
@@ -3277,9 +3412,20 @@
       splatVelocity(uvX, uvY, dx, dy, splatRadius);
       // Buoyancy adds velocity only. A zero-colour dye pass copies the field.
       if (color.r === 0 && color.g === 0 && color.b === 0) return;
+      var heat = physics.HEAT * Math.max(color.r, color.g, color.b);
+      var aspect = canvas.width / canvas.height, radius = correctRadius((splatRadius != null ? splatRadius : config.SPLAT_RADIUS) / 100.0, aspect);
+      if (merged) {
+        if (heat === 0) { puffLater(dye, uvX, uvY, aspect, radius, color.r, color.g, color.b); return; }
+        settle(); // Heat has a ceiling, which adding in place cannot apply.
+        gl.disable(gl.BLEND);
+      }
+      splatProgram.bind();
+      uniform1f(splatProgram.uniforms.aspectRatio, aspect);
+      uniform2f(splatProgram.uniforms.point, uvX, uvY);
+      uniform1f(splatProgram.uniforms.radius, radius);
       uniform1i(splatProgram.uniforms.uTarget, dye.read.attach(0));
       uniform3f(splatProgram.uniforms.color, color.r, color.g, color.b);
-      uniform1f(splatProgram.uniforms.heat, physics.HEAT * Math.max(color.r, color.g, color.b));
+      uniform1f(splatProgram.uniforms.heat, heat);
       blit(dye.write);
       dye.swap();
     }
@@ -3327,6 +3473,7 @@
       if (Math.abs(dxCamFrac) > 1.5 || Math.abs(dyCamFrac) > 1.5) return; // teleport — let it flash clear
       var ox = dxCamFrac;
       var oy = -dyCamFrac;
+      if (merged) { settle(); sliding = true; slideX = ox; slideY = oy; return; }
       gl.disable(gl.BLEND);
       scrollProgram.bind();
       uniform2f(scrollProgram.uniforms.offset, ox, oy);
@@ -3343,6 +3490,7 @@
     // context drawImage blit. v10.81.
     function displayPass () {
       if (!ready) return;
+      settle();
       gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.clearColor(0.0, 0.0, 0.0, 0.0);
@@ -3371,13 +3519,21 @@
         uniform1i(displayMaterial.uniforms.uObstacle, attachObstacle(1));
         uniform1f(displayMaterial.uniforms.useObstacle, obstacleSrcCanvas ? 1.0 : 0.0);
       }
-      blit(null);
+      if (config.VIEW_MARGIN > 0) {
+        // The canvas reaches past the screen so smoke can drift back in.
+        var mx = Math.floor(gl.drawingBufferWidth * config.VIEW_MARGIN), my = Math.floor(gl.drawingBufferHeight * config.VIEW_MARGIN);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(mx, my, gl.drawingBufferWidth - mx * 2, gl.drawingBufferHeight - my * 2);
+        blit(null);
+        gl.disable(gl.SCISSOR_TEST);
+      } else blit(null);
     }
 
     // Opt-in current-field readback for exterior pressure traction. The legacy
     // path never calls this, allocates its target, or compiles its shader.
     function sampleFlow (domainW, domainH) {
       if (!ready || !ext.isWebGL2 || !(lastStepDt > 0)) return null;
+      settle();
       if (!flowProgram) {
         flowProgram = new Program(compileShader(gl.VERTEX_SHADER, BASE_VS),
           compileShader(gl.FRAGMENT_SHADER,
@@ -3404,6 +3560,7 @@
     // footprint. Buoyancy and advection move it after injection.
     function heatSource (bounds, heat, color, minimumAlpha) {
       if(!ready || !Number.isFinite(heat) || heat===0)return;
+      settle();
       minimumAlpha=Number.isFinite(minimumAlpha)?Math.max(-1,Math.min(0,minimumAlpha)):0;
       if(!heatSourceProgram)heatSourceProgram=new Program(compileShader(gl.VERTEX_SHADER,BASE_VS),compileShader(gl.FRAGMENT_SHADER,
         'precision highp float; precision highp sampler2D; varying vec2 vUv; uniform sampler2D uDye; uniform vec2 lower; uniform vec2 upper; uniform float heat; uniform float minimumAlpha; uniform vec3 color; void main(){vec4 base=texture2D(uDye,vUv); float covered=step(lower.x,vUv.x)*step(lower.y,vUv.y)*step(vUv.x,upper.x)*step(vUv.y,upper.y); gl_FragColor=vec4(base.rgb+covered*color,clamp(base.a+covered*heat,minimumAlpha,64.0));}'));
@@ -3424,6 +3581,7 @@
       if(!ready)return null;
       if(!Number.isInteger(width) || !Number.isInteger(height) || width<1 || height<1 || width*height>500000)
         throw new Error('Invalid smoke temperature sampling grid.');
+      settle();
       minimumKelvin=Number.isFinite(minimumKelvin)?Math.max(193.15,Math.min(293.15,minimumKelvin)):293.15;
       var minimumHeat=(minimumKelvin-293.15)/100,heatRange=(1172.6-minimumKelvin)/100;
       if(!temperatureProgram){

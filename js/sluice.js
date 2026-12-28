@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.11.0';
+  var GAME_VERSION = 'v29.11.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -7069,7 +7069,7 @@
   // (no load at boot, no autosaves, no unload save). For testing worldgen
   // changes without wiping or racing the real save slots.
   var SAVE_DISABLED = false;
-  try { SAVE_DISABLED = /[?&](?:nosave|softplay)=1/.test(window.location.search); } catch (e) {}
+  try { SAVE_DISABLED = /[?&](?:nosave|softplay|phonetest)=[12]/.test(window.location.search); } catch (e) {}
   var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
@@ -13717,6 +13717,12 @@
     return !!(UI_NEW && ((shopState !== 'closed') || (gameOver && !deathSceneCapture) || gameWon));
   }
 
+  // Counts the whole world, not what is on screen, plus a short tail while
+  // the last frames wipe the canvas clear.
+  function liquidsToDraw() {
+    return liquidCount > 0 || !!(snowDrawEnabled() && snow.grains.length) || liquidWGPUIdleDrawFrames > 0;
+  }
+
   function setDomEffectLayerHidden(layer, hidden) {
     if (!layer || !layer.style) return;
     var display = hidden ? 'none' : 'block';
@@ -13725,11 +13731,14 @@
 
   function syncDomEffectLayerVisibility() {
     var hidden = uiCoversDomEffectLayers();
-    setDomEffectLayerHidden(smokeFluidCanvas, hidden || !devSmokeEnabled || (smokeWGPUDriving && !smokeLayerShown));
-    setDomEffectLayerHidden(rigExhaustCanvas, hidden || !devSmokeEnabled);
+    // The page blends every layer over the whole screen, empty or not, and
+    // each one costs a phone about a millisecond a frame. A layer leaves the
+    // page once the air has cleared or no water or snow is left to draw.
+    setDomEffectLayerHidden(smokeFluidCanvas, hidden || !devSmokeEnabled || (smokeWGPUDriving ? !smokeLayerShown : !smokeInAir()));
+    setDomEffectLayerHidden(rigExhaustCanvas, hidden || !devSmokeEnabled || rigExhaustAwake <= 0);
     setDomEffectLayerHidden(liquidGLCanvas, hidden);
     if (liquidWGPU && liquidWGPU.renderCanvas) {
-      setDomEffectLayerHidden(liquidWGPU.renderCanvas, hidden);
+      setDomEffectLayerHidden(liquidWGPU.renderCanvas, hidden || !liquidsToDraw());
     }
     return hidden;
   }
@@ -44459,16 +44468,29 @@
     // once per key, and skyGLPresent() copies the rows the horizon clip keeps.
     // Flying up or down used to re-run the full-screen shader every frame
     // just to move that cut.
-    var skyKey = Math.round(timeOfDay * 2400) +
-                 '|' + worldScale.toFixed(3) +
-                 '|' + rw + 'x' + rh + '|' + Math.round(moonPhase * 1000) +
+    var skyBucket = Math.round(timeOfDay * 2400);
+    var skyLook = rw + 'x' + rh + '|' + Math.round(moonPhase * 1000) +
                  '|' + (_sg.drama + _sg.twi * 3 + _sg.twiShape + _sg.sat + _sg.contrast +
                         _sg.gain + _sg.radial + _sg.ozone + _sg.multi + _sg.floor).toFixed(2);
+    var skyKey = skyBucket + '|' + skyLook;
     var skyRaw = skyGLEnsureRaw(gl, rw, rh);
+    if (skyRaw) {
+      // Finish the sky being painted before starting the next. A clock step
+      // waits its turn; a jump, a resize or a tuning change does not.
+      var paint = skyGLPaint, step = Math.abs(skyBucket - paint.bucket), rows = skyGLRowsAbove(skyBottomPx * skyS, rh);
+      step = Math.min(step, 2400 - step);
+      var jump = paint.look !== skyLook || step > 12;
+      if (!jump && (paint.from < paint.goal || skyKey === skyGLLastKey || paint.goal < rows)) {
+        skyGLPaintRows(gl, rw, rh, rows);
+        return skyGLPresent(gl, rw, rh, skyBottomPx, skyS);
+      }
+      paint.bucket = skyBucket; paint.look = skyLook; paint.from = 0; paint.whole = jump;
+      paint.goal = Math.min(rh, Math.max(rows, 1) + 16);
+    }
     // Without the texture, clip in the shader and re-render as the cut moves.
-    if (!skyRaw) skyKey += '|' + Math.round(skyBottomPx);
-    if (skyKey === skyGLLastKey) {
-      return skyRaw ? skyGLPresent(gl, rw, rh, skyBottomPx, skyS) : skyGLCanvas;
+    if (!skyRaw) {
+      skyKey += '|' + Math.round(skyBottomPx);
+      if (skyKey === skyGLLastKey) return skyGLCanvas;
     }
     skyGLLastKey = skyKey;
 
@@ -44496,10 +44518,12 @@
     var sunDirY = Math.sin(altitude);
     var sunDirZ = Math.cos(altitude) * Math.cos(azimuth);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, skyRaw ? skyGLRawFBO : null);
-    gl.viewport(0, 0, rw, rh);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!skyRaw) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, rw, rh);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
     gl.useProgram(skyGLProgram);
     gl.uniform2f(skyGLU.uResolution, rw, rh);
     // The texture keeps every row (yTop never exceeds the height); presenting
@@ -44566,12 +44590,45 @@
     gl.uniform3f(skyGLU.uG3, sg.stops[3][0], sg.stops[3][1], sg.stops[3][2]);
     gl.uniform3f(skyGLU.uG4, sg.stops[4][0], sg.stops[4][1], sg.stops[4][2]);
 
+    if (!skyRaw) {
+      bindFullscreenQuad(gl);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      return skyGLCanvas;
+    }
+    skyGLPaintRows(gl, rw, rh, rows);
+    return skyGLPresent(gl, rw, rh, skyBottomPx, skyS);
+  }
+
+  // ---- Painting the stored sky a strip at a time (v29.11.1) ----
+  // The clock moves the sky about five times a second. Raymarching all of it
+  // in one frame was a regular spike on a phone, and nearly half of the rows
+  // lay below the horizon. Paint the rows that can be seen, a sixth per
+  // frame; the canvas keeps the previous sky until the new one is whole. The
+  // shader's uniforms belong to the sky being painted, so nothing here sets
+  // them. Rows the camera uncovers are added at once.
+  var SKY_GL_STRIPS = 6;
+  var skyGLPaint = { bucket: -9999, look: '', from: 0, goal: 0, valid: 0, whole: true };
+  function skyGLRowsAbove(cut, rh) {
+    cut = Math.fround(cut);
+    return cut < 0.5 ? 0 : Math.min(rh, Math.floor(cut - 0.5) + 1);
+  }
+  function skyGLPaintRows(gl, rw, rh, rows) {
+    var paint = skyGLPaint, grew = paint.goal < rows;
+    if (grew) paint.goal = Math.min(rh, rows + 16);
+    if (paint.from >= paint.goal) return;
+    // Rows never painted before cannot wait behind an older picture.
+    var now = paint.whole || rows > paint.valid ? paint.goal : Math.min(paint.goal, paint.from + Math.ceil(paint.goal / SKY_GL_STRIPS));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, skyGLRawFBO);
+    gl.viewport(0, 0, rw, rh);
+    gl.useProgram(skyGLProgram);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, rh - now, rw, now - paint.from);
     bindFullscreenQuad(gl);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    if (!skyRaw) return skyGLCanvas;
-    skyGLRawGen++;
-    return skyGLPresent(gl, rw, rh, skyBottomPx, skyS);
+    gl.disable(gl.SCISSOR_TEST);
+    paint.from = now;
+    paint.valid = Math.max(paint.valid, now);
+    if (now >= paint.goal) { paint.whole = false; skyGLRawGen++; }
   }
 
   // ---- Horizon-independent sky cache (v27.3) ----
@@ -44625,6 +44682,7 @@
       if (!complete) { skyGLRawOk = false; return false; }
       skyGLRawW = rw;
       skyGLRawH = rh;
+      skyGLPaint.look = ''; skyGLPaint.valid = 0;
     }
     skyGLRawOk = true;
     return true;
@@ -44636,8 +44694,7 @@
       skyGLCutKey = cutKey;
       skyGLCutValue = skyBottomPx * skyS;
     }
-    var cut = Math.fround(skyGLCutValue);
-    var rows = cut < 0.5 ? 0 : Math.min(rh, Math.floor(cut - 0.5) + 1);
+    var rows = skyGLRowsAbove(skyGLCutValue, rh);
     if (rows === skyGLPresentRows && skyGLPresentGen === skyGLRawGen) return skyGLCanvas;
     skyGLPresentRows = rows;
     skyGLPresentGen = skyGLRawGen;
@@ -52695,8 +52752,9 @@
     return out;
   }
 
-  function mtnGPULayer(renderer, cfg) {
-    var range = mtnLayerRange(cfg), first = range.first, last = range.last;
+  function mtnGPULayer(renderer, cfg, range) {
+    range = range || mtnLayerRange(cfg);
+    var first = range.first, last = range.last;
     var baseY = SKY_ROWS * TILE + (cfg.baseYOffset || 0), gl = renderer.gl;
     var old = renderer.layers[cfg.seed];
     if (old && old.first <= first && old.last >= last && old.baseY === baseY) return old;
@@ -52760,12 +52818,74 @@
     return { top: Math.max(0, top), bottom: Math.min(canvas.height, bottom) };
   }
 
+  var MTN_PARTS = ['body', 'snow', 'rim', 'left', 'right', 'snowLeft', 'snowRight'];
+
+  // ---- Phones slide each range as a picture (v29.11.1) ----
+  // Moving the camera redrew every range in WebGL and copied the result into
+  // the game's canvas, on every frame of driving. A range only slides as the
+  // camera moves, so paint it once into a strip twice as wide as the view.
+  // Repaint a strip when the view nears its end or the light has changed,
+  // one strip a frame. The window lights still blink on their own.
+  var mtnStrips = {}, mtnStripScale = 0;
+  function mtnPaintStrip(renderer, cfg, tint, look, left, ws, w, h, maxH) {
+    var gl = renderer.gl, baseY = SKY_ROWS * TILE + (cfg.baseYOffset || 0);
+    var strip = mtnStrips[cfg.seed] || (mtnStrips[cfg.seed] = { canvas: document.createElement('canvas') });
+    var from = left - (w - canvas.width) * 0.5 / ws, c = strip.canvas;
+    // Shape every peak the world can show at once, while the game loads.
+    // Cutting new ones into triangles on the way was a hitch every few seconds.
+    var reach = w / ws + cfg.step * 2;
+    var layer = mtnGPULayer(renderer, cfg, { first: Math.floor(Math.min(from, 0) / cfg.step - reach / cfg.step),
+      last: Math.ceil((Math.max(from, WORLD_COLS * TILE * (1 - cfg.parallax)) + reach) / cfg.step) });
+    if (renderer.canvas.width !== w || renderer.canvas.height !== maxH) { renderer.canvas.width = w; renderer.canvas.height = maxH; }
+    renderer.seen = '';
+    var topY = baseY + 28 - h / ws;
+    gl.viewport(0, 0, w, maxH); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.BLEND); gl.useProgram(renderer.program); gl.enableVertexAttribArray(0);
+    gl.uniform2f(renderer.size, w, maxH); gl.uniform1f(renderer.scale, ws);
+    gl.uniform2f(renderer.shift, -from * ws, -topY * ws);
+    for (var j = 0; j < MTN_PARTS.length; j++) mtnGPUPaint(renderer, layer.batches[MTN_PARTS[j]], tint[MTN_PARTS[j] === 'body' ? 'fill' : MTN_PARTS[j]]);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    var pen = c.getContext('2d');
+    pen.globalCompositeOperation = 'copy';
+    pen.drawImage(renderer.canvas, 0, 0, w, h, 0, 0, w, h);
+    strip.from = from; strip.topY = topY; strip.ws = ws; strip.w = w; strip.look = look; strip.at = performance.now();
+    return strip;
+  }
+  function drawMountainStrips(renderer, layers, transform) {
+    var ws = transform.a, w = canvas.width * 2, heights = [], maxH = 0, spare = 1, now = performance.now(), i;
+    // While the view zooms, every frame needs new pictures. Draw directly.
+    if (mtnStripScale !== ws) { mtnStripScale = ws; return false; }
+    for (i = 0; i < layers.length; i++) {
+      heights[i] = Math.ceil((Math.max(layers[i].maxHMajor * 1.3, layers[i].maxHMinor) + 44) * ws);
+      maxH = Math.max(maxH, Math.ceil(heights[i] / 64) * 64);
+    }
+    if (w > renderer.maxSize || maxH > renderer.maxSize) return false;
+    ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+    for (i = 0; i < layers.length; i++) {
+      var cfg = layers[i], tint = mountainColors(cfg), slide = cam.x * cfg.parallax, left = -transform.e / ws - slide;
+      var look = [cfg.baseYOffset, tint.fill, tint.snow, tint.rim, tint.left, tint.right, tint.snowLeft, tint.snowRight].join();
+      var strip = mtnStrips[cfg.seed];
+      var fits = !!strip && strip.ws === ws && strip.w === w && left >= strip.from && left + canvas.width / ws <= strip.from + w / ws;
+      if (!fits || (strip.look !== look && spare && now - strip.at > 250)) {
+        if (fits) spare = 0;
+        strip = mtnPaintStrip(renderer, cfg, tint, look, left, ws, w, heights[i], maxH);
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(strip.canvas, (strip.from + slide) * ws + transform.e, Math.round(strip.topY * ws + transform.f));
+      ctx.setTransform(transform);
+      mtnEachLight(cfg, SKY_ROWS * TILE + (cfg.baseYOffset || 0), function (x, y, rgb) { ctx.fillStyle = mtnCSS(rgb); ctx.fillRect(x, y, 1, 1); });
+    }
+    ctx.restore();
+    return true;
+  }
+
   function drawMountainsGL(layers) {
     if (!MTN_GPU_ENABLED || ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over') return false;
     var renderer = initMtnGPU(); if (!renderer || renderer.gl.isContextLost()) return false;
     try {
       var gl = renderer.gl, transform = ctx.getTransform(), ws = transform.a;
       if (transform.b || transform.c || transform.d !== ws || ws <= 0) return false;
+      if (isMobile && drawMountainStrips(renderer, layers, transform)) return true;
       var band = mtnBand(layers, ws, transform.f), top = band.top, bottom = band.bottom;
       if (bottom <= top) return true;
       var ss = MTN_GPU_SUPERSAMPLE, w = Math.ceil(canvas.width * ss), h = Math.ceil((bottom - top) * ss);
@@ -52775,19 +52895,32 @@
       // fractional vertical camera move changes the visible band by one pixel.
       if (renderer.canvas.width !== w) { renderer.canvas.width = w; renderer.canvas.height = allocatedH; }
       else if (renderer.canvas.height < h) renderer.canvas.height = allocatedH;
+      // The canvas keeps its picture. Standing still, only a change of light
+      // repaints it.
+      var seen = [w, renderer.canvas.height, ws, transform.e, transform.f, top, cam.x], tints = [], n;
+      for (n = 0; n < layers.length; n++) {
+        var tint = tints[n] = mountainColors(layers[n]);
+        seen.push(layers[n].seed, tint.fill, tint.snow, tint.rim, tint.left, tint.right, tint.snowLeft, tint.snowRight);
+        mtnEachLight(layers[n], SKY_ROWS * TILE + (layers[n].baseYOffset || 0), function (lx, ly, rgb) { seen.push(lx, ly, rgb.r, rgb.g, rgb.b); });
+      }
+      seen = seen.join();
+      function show() {
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(renderer.canvas, 0, top, canvas.width, renderer.canvas.height / ss); ctx.restore();
+        return true;
+      }
+      if (seen === renderer.seen) return show();
+      renderer.seen = seen;
       gl.viewport(0, 0, w, renderer.canvas.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
       gl.disable(gl.BLEND); gl.useProgram(renderer.program); gl.enableVertexAttribArray(0);
       gl.uniform2f(renderer.size, canvas.width, renderer.canvas.height / ss); gl.uniform1f(renderer.scale, ws);
       for (var i = 0; i < layers.length; i++) {
-        var cfg = layers[i], layer = mtnGPULayer(renderer, cfg), colors = mountainColors(cfg);
+        var cfg = layers[i], layer = mtnGPULayer(renderer, cfg), colors = tints[i];
         gl.uniform2f(renderer.shift, transform.e + cam.x * cfg.parallax * ws, transform.f - top);
-        var names = ['body', 'snow', 'rim', 'left', 'right', 'snowLeft', 'snowRight'];
-        for (var j = 0; j < names.length; j++) mtnGPUPaint(renderer, layer.batches[names[j]], colors[names[j] === 'body' ? 'fill' : names[j]]);
+        for (var j = 0; j < MTN_PARTS.length; j++) mtnGPUPaint(renderer, layer.batches[MTN_PARTS[j]], colors[MTN_PARTS[j] === 'body' ? 'fill' : MTN_PARTS[j]]);
         mtnGPULights(renderer, cfg, layer.baseY, transform, top);
       }
-      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(renderer.canvas, 0, top, canvas.width, renderer.canvas.height / ss); ctx.restore();
-      return true;
+      return show();
     } catch (error) { mtnGPUFailed = true; return false; }
   }
   // ===== Sky and mountains on the water's GPU device (v29.11.0) =====
@@ -52956,7 +53089,9 @@
   var MTN_DRAW_FLOATS = 8;
 
   function backdropGPUCreate(water) {
-    if (!USE_WEBGPU_BACKDROP || isMobile || !water || !navigator.gpu || !window.GPUTextureUsage) return null;
+    // Phones keep WebGL here unless ?gpusky=1 asks for the shared device.
+    var phone = isMobile && !/[?&]gpusky=1(?:&|$)/i.test(location.search);
+    if (!USE_WEBGPU_BACKDROP || phone || !water || !navigator.gpu || !window.GPUTextureUsage) return null;
     var hub = { device: null, format: navigator.gpu.getPreferredCanvasFormat(), ready: false, failed: false,
       sky: null, mtn: null, readyPromise: null };
     hub.readyPromise = Promise.resolve(water.readyPromise).then(function () {
@@ -62483,6 +62618,10 @@
       EDGE_SHARPNESS: 0,
       OPEN_RIGHT: false,
       LIQUID_BARRIER: false,
+      // Phones (v29.11.1). Changing render target costs a phone GPU more than
+      // the pixels do, so share passes: see settle() and the pressure solve.
+      FEWER_PASSES: false,
+      VIEW_MARGIN: 0, // Share of the canvas hidden past each edge of the screen.
     };
   
     // Runtime material controls. Temperature uses the dye texture's unused
@@ -62524,6 +62663,7 @@
     }
     function gasContext() {
       if (!ready || !ext.isWebGL2) return null;
+      settle();
       ensureObstacleTexture();
       return {gl:gl,velocity:velocity,dye:dye,obstacle:obstacleTexture,obstacleRevision:obstacleRevision,wet:wetTexture,
         wetActive:wetActive,liquid:liquidTexture,liquidActive:liquidActive,liquidScale:[liquidScaleX,liquidScaleY],liquidSampleAge:liquidSampleAge,
@@ -62535,12 +62675,12 @@
     }
     var flowSample = null, flowProgram = null, flowValues = null, lastStepDt = 0;
     var temperatureSample=null,temperatureProgram=null,temperatureBytes=null,temperatureValues=null,heatSourceProgram=null;
-    var copyProgram, clearProgram, splatProgram, advectionProgram,
+    var copyProgram, clearProgram, splatProgram, splatAddProgram, pressurePairProgram, advectionProgram,
         divergenceProgram, curlProgram, vorticityProgram, pressureProgram,
         gradientSubtractProgram, scrollProgram;
     var displayMaterial;
     var openRightPrograms = null;
-    var blit;
+    var blit, merged = false;
     var blitQuadVBO = null;  // v10.88 — exposed so other helpers can restore the buffer state
     var obstacleTexture = null;
     var obstacleRevision = 0;
@@ -62709,6 +62849,27 @@
       'uniform sampler2D uTexture;\n' +
       'void main () { gl_FragColor = texture2D(uTexture, vUv); }\n';
   
+    // Two of the plain pressure steps above in one pass, written out from the
+    // field before both. `keep` is the share kept from the last frame, which
+    // otherwise takes a pass of its own. Full precision: the sum is 16 deep.
+    var PRESSURE_PAIR_FS = '\n' +
+      'precision highp float;\n' +
+      'precision highp sampler2D;\n' +
+      'varying vec2 vUv;\n' +
+      'uniform sampler2D uPressure;\n' +
+      'uniform sampler2D uDivergence;\n' +
+      'uniform vec2 texelSize;\n' +
+      'uniform float keep;\n' +
+      'float p(float x, float y) { return texture2D(uPressure, vUv + vec2(x, y) * texelSize).x; }\n' +
+      'float d(float x, float y) { return texture2D(uDivergence, vUv + vec2(x, y) * texelSize).x; }\n' +
+      'void main () {\n' +
+      '  float far = p(-2.0, 0.0) + p(2.0, 0.0) + p(0.0, -2.0) + p(0.0, 2.0);\n' +
+      '  float corners = p(-1.0, -1.0) + p(-1.0, 1.0) + p(1.0, -1.0) + p(1.0, 1.0);\n' +
+      '  float around = d(-1.0, 0.0) + d(1.0, 0.0) + d(0.0, -1.0) + d(0.0, 1.0);\n' +
+      '  float pressure = ((far + 2.0 * corners + 4.0 * p(0.0, 0.0)) * keep - around) * 0.0625 - 0.25 * d(0.0, 0.0);\n' +
+      '  gl_FragColor = vec4(pressure, 0.0, 0.0, 1.0);\n' +
+      '}\n';
+
     var CLEAR_FS = '\n' +
       'precision mediump float;\n' +
       'precision mediump sampler2D;\n' +
@@ -62734,6 +62895,19 @@
       '  vec4 base = texture2D(uTarget, vUv);\n' +
       '  float temperature = min(64.0, base.a + exp(-dot(p, p) / radius) * heat);\n' +
       '  gl_FragColor = vec4(base.rgb + splat, temperature);\n' +
+      '}\n';
+    // The same puff without the field under it, for adding in place.
+    var SPLAT_ADD_FS = '\n' +
+      'precision highp float;\n' +
+      'varying vec2 vUv;\n' +
+      'uniform float aspectRatio;\n' +
+      'uniform vec3 color;\n' +
+      'uniform vec2 point;\n' +
+      'uniform float radius;\n' +
+      'void main () {\n' +
+      '  vec2 p = vUv - point.xy;\n' +
+      '  p.x *= aspectRatio;\n' +
+      '  gl_FragColor = vec4(exp(-dot(p, p) / radius) * color, 0.0);\n' +
       '}\n';
   
     var ADVECTION_FS = '\n' +
@@ -62939,12 +63113,25 @@
       '  vec3 c = texture2D(uDye, uv).rgb;\n' +
       '  float d = max(c.r, max(c.g, c.b)); return d / (1.0 + d);\n' +
       '}\n' +
+      '#ifdef CURL_HERE\n' +
+      'vec2 at(float x, float y) { return texture2D(uVelocity, vUv + vec2(x, y) * texelSize).xy; }\n' +
+      '#endif\n' +
       'void main () {\n' +
+      '#ifdef CURL_HERE\n' +
+      '  vec2 c = at(0.0, 0.0), l = at(-1.0, 0.0), r = at(1.0, 0.0), b = at(0.0, -1.0), t = at(0.0, 1.0);\n' +
+      '  vec2 lb = at(-1.0, -1.0), lt = at(-1.0, 1.0), rb = at(1.0, -1.0), rt = at(1.0, 1.0);\n' +
+      '  float L = 0.5 * (c.y - at(-2.0, 0.0).y - lt.x + lb.x);\n' +
+      '  float R = 0.5 * (at(2.0, 0.0).y - c.y - rt.x + rb.x);\n' +
+      '  float T = 0.5 * (rt.y - lt.y - at(0.0, 2.0).x + c.x);\n' +
+      '  float B = 0.5 * (rb.y - lb.y - c.x + at(0.0, -2.0).x);\n' +
+      '  float C = 0.5 * (r.y - l.y - t.x + b.x);\n' +
+      '#else\n' +
       '  float L = texture2D(uCurl, vL).x;\n' +
       '  float R = texture2D(uCurl, vR).x;\n' +
       '  float T = texture2D(uCurl, vT).x;\n' +
       '  float B = texture2D(uCurl, vB).x;\n' +
       '  float C = texture2D(uCurl, vUv).x;\n' +
+      '#endif\n' +
       '  vec2 force = 0.5 * vec2(abs(T) - abs(B), abs(R) - abs(L));\n' +
       '  force /= length(force) + 0.0001;\n' +
       '  force *= curl * C;\n' +
@@ -63132,6 +63319,9 @@
       '  float emission = useCombustion > 0.5 ? combustionLight(vUv) : 0.0;\n' +
       '  float combustionAlpha = 0.0;\n' +
       '  if (all(equal(c, vec3(0.0))) && emission == 0.0) { gl_FragColor = vec4(0.0); return; }\n' +
+      // Fading dye never quite reaches zero. Alpha is at most the density
+      // below, so anything here rounds to a clear 8-bit pixel.
+      '  if (useCombustion < 0.5 && heatGlow <= 0.0 && max(c.r, max(c.g, c.b)) * (opticalDensity > 0.5 ? max(1.0, opticalAbsorption) : 1.0) < 0.0019) { gl_FragColor = vec4(0.0); return; }\n' +
       '#ifdef SHADING\n' +
       '  float dx = length(rc) - length(lc);\n' +
       '  float dy = length(tc) - length(bc);\n' +
@@ -63276,6 +63466,7 @@
       var rg   = ext.formatRG;
       var r    = ext.formatR;
       var filtering = ext.supportLinearFiltering ? gl.LINEAR : gl.NEAREST;
+      sliding = false; puffCount = 0;
       gl.disable(gl.BLEND);
       // A resize resets the fields. Release their previous GPU allocations.
       if (dye) { deleteFBO(dye.read); deleteFBO(dye.write); }
@@ -63635,10 +63826,15 @@
       copyProgram             = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, COPY_FS));
       clearProgram            = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, CLEAR_FS));
       splatProgram            = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, SPLAT_FS));
+      merged = !!config.FEWER_PASSES && ext.isWebGL2;
+      if (merged) {
+        splatAddProgram       = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, SPLAT_ADD_FS));
+        pressurePairProgram   = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, PRESSURE_PAIR_FS));
+      }
       advectionProgram        = new Program(baseVS, advectionFS);
       divergenceProgram       = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, DIVERGENCE_FS));
       curlProgram             = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, CURL_FS));
-      vorticityProgram        = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, VORTICITY_FS));
+      vorticityProgram        = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, VORTICITY_FS, merged ? ['CURL_HERE'] : null));
       pressureProgram         = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, PRESSURE_FS));
       gradientSubtractProgram = new Program(baseVS, compileShader(gl.FRAGMENT_SHADER, GRADIENT_SUBTRACT_FS));
       displayMaterial         = new Material(baseVS, DISPLAY_FS);
@@ -63685,6 +63881,7 @@
   
     function clear () {
       if (!ready) return;
+      sliding = false; puffCount = 0;
       movingActive = false;
       liquidActive = false;
       movingHistory = new WeakMap();
@@ -63708,6 +63905,7 @@
       if (!ready) return;
       if (dt <= 0) return;
       lastStepDt = dt;
+      settle();
       // Reacting apparatus owns one physical momentum/scalar step. Its
       // projected faces must not be stirred or advected again by a preset.
       if (gasTransport && gasTransport.ownsMomentum) { gasTransport(dt,gasContext());return; }
@@ -63735,16 +63933,18 @@
   
       gl.disable(gl.BLEND);
   
-      curlProgram.bind();
-      uniform2f(curlProgram.uniforms.texelSize, velocity.texelSizeX, velocity.texelSizeY);
-      uniform1i(curlProgram.uniforms.uVelocity, velocity.read.attach(0));
-      blit(curl);
+      if (!merged) {
+        curlProgram.bind();
+        uniform2f(curlProgram.uniforms.texelSize, velocity.texelSizeX, velocity.texelSizeY);
+        uniform1i(curlProgram.uniforms.uVelocity, velocity.read.attach(0));
+        blit(curl);
+      }
   
       vorticityProgram.bind();
       bindLiquidField(vorticityProgram.uniforms);
       uniform2f(vorticityProgram.uniforms.texelSize, velocity.texelSizeX, velocity.texelSizeY);
       uniform1i(vorticityProgram.uniforms.uVelocity, velocity.read.attach(0));
-      uniform1i(vorticityProgram.uniforms.uCurl, curl.attach(1));
+      if (!merged) uniform1i(vorticityProgram.uniforms.uCurl, curl.attach(1));
       uniform1f(vorticityProgram.uniforms.useMoving, movingActive ? 1 : 0);
       uniform1i(vorticityProgram.uniforms.uMoving, movingActive ? movingBoundary.attach(2) : attachObstacle(2));
       uniform1i(vorticityProgram.uniforms.uDye, dye.read.attach(3));
@@ -63761,11 +63961,25 @@
       uniform1i(divProgram.uniforms.uVelocity, velocity.read.attach(0));
       blit(divergence);
   
-      clearProgram.bind();
-      uniform1i(clearProgram.uniforms.uTexture, pressure.read.attach(0));
-      uniform1f(clearProgram.uniforms.value, pressureDecay);
-      blit(pressure.write);
-      pressure.swap();
+      // Sealed and open-ended apparatus need their own step at the walls.
+      var pairs = merged && !config.SOLID_PROJECTION && !config.OPEN_RIGHT ? config.PRESSURE_ITERATIONS >> 1 : 0;
+      if (pairs) {
+        pressurePairProgram.bind();
+        uniform2f(pressurePairProgram.uniforms.texelSize, velocity.texelSizeX, velocity.texelSizeY);
+        uniform1i(pressurePairProgram.uniforms.uDivergence, divergence.attach(0));
+        for (var pair = 0; pair < pairs; pair++) {
+          uniform1f(pressurePairProgram.uniforms.keep, pair ? 1 : pressureDecay);
+          uniform1i(pressurePairProgram.uniforms.uPressure, pressure.read.attach(1));
+          blit(pressure.write);
+          pressure.swap();
+        }
+      } else {
+        clearProgram.bind();
+        uniform1i(clearProgram.uniforms.uTexture, pressure.read.attach(0));
+        uniform1f(clearProgram.uniforms.value, pressureDecay);
+        blit(pressure.write);
+        pressure.swap();
+      }
   
       pProgram.bind();
       bindSolidProjection(pProgram, 2, 3);
@@ -63776,7 +63990,7 @@
       uniform1i(pProgram.uniforms.uPressure, 1);
       gl.activeTexture(gl.TEXTURE1);
       gl.viewport(0, 0, pressure.width, pressure.height);
-      for (var i = 0; i < config.PRESSURE_ITERATIONS; i++) {
+      for (var i = pairs * 2; i < config.PRESSURE_ITERATIONS; i++) {
         // Red/black SOR carries a drum stroke across the long chamber while
         // the legacy path retains one Jacobi pass per iteration.
         for (var phase = 0; phase < (config.SOLID_PROJECTION ? 2 : 1); phase++) {
@@ -63841,6 +64055,61 @@
       dye.swap();
     }
   
+    // ---- One pass for the scroll and every puff (FEWER_PASSES) ----
+    // Each puff used to copy a whole field to change a few hundred pixels,
+    // several times a frame while the rig worked. Here the frame's scroll and
+    // puffs wait, then settle() draws them into each field in one pass, a
+    // puff adding only its own patch. Whatever reads a field settles first.
+    var puffs = [], puffCount = 0, slideX = 0, slideY = 0, sliding = false;
+    function puffLater (field, uvX, uvY, aspect, radius, x, y, z) {
+      // Past exp(-14) a puff is under a millionth of its strength.
+      var reach = Math.sqrt(14 * radius), across = reach / aspect;
+      var x0 = Math.max(0, Math.floor((uvX - across) * field.width));
+      var x1 = Math.min(field.width, Math.ceil((uvX + across) * field.width));
+      var y0 = Math.max(0, Math.floor((uvY - reach) * field.height));
+      var y1 = Math.min(field.height, Math.ceil((uvY + reach) * field.height));
+      if (!(x1 > x0 && y1 > y0)) return;
+      var p = puffs[puffCount] || (puffs[puffCount] = {});
+      puffCount++;
+      p.field = field; p.uvX = uvX; p.uvY = uvY; p.aspect = aspect; p.radius = radius; p.x = x; p.y = y; p.z = z;
+      p.left = x0; p.bottom = y0; p.w = x1 - x0; p.h = y1 - y0;
+    }
+    function settle () {
+      if (!sliding && !puffCount) return;
+      settleField(dye); settleField(velocity);
+      sliding = false; puffCount = 0;
+    }
+    function settleField (field) {
+      var i, any = false;
+      for (i = 0; i < puffCount && !any; i++) any = puffs[i].field === field;
+      if (!sliding && !any) return;
+      gl.disable(gl.BLEND);
+      if (sliding) {
+        scrollProgram.bind();
+        uniform2f(scrollProgram.uniforms.offset, slideX, slideY);
+        uniform1i(scrollProgram.uniforms.uTexture, field.read.attach(0));
+        blit(field.write);
+        field.swap();
+      } else {
+        gl.viewport(0, 0, field.width, field.height);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, field.read.fbo);
+      }
+      if (!any) return;
+      splatAddProgram.bind();
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.enable(gl.SCISSOR_TEST);
+      for (i = 0; i < puffCount; i++) {
+        var p = puffs[i];
+        if (p.field !== field) continue;
+        uniform1f(splatAddProgram.uniforms.aspectRatio, p.aspect);
+        uniform2f(splatAddProgram.uniforms.point, p.uvX, p.uvY);
+        uniform3f(splatAddProgram.uniforms.color, p.x, p.y, p.z);
+        uniform1f(splatAddProgram.uniforms.radius, p.radius);
+        gl.scissor(p.left, p.bottom, p.w, p.h);
+        gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+      }
+      gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
+    }
+
     // Inject velocity without copying the dye field through a second pass.
     // Falling water uses this to entrain the air around it.
     function splatVelocity (uvX, uvY, dx, dy, splatRadius) {
@@ -63848,6 +64117,7 @@
       var rad = splatRadius != null ? splatRadius : config.SPLAT_RADIUS;
       var aspect = canvas.width / canvas.height;
       var radius = correctRadius(rad / 100.0, aspect);
+      if (merged) { puffLater(velocity, uvX, uvY, aspect, radius, dx, dy, 0); return; }
       splatProgram.bind();
       uniform1i(splatProgram.uniforms.uTarget, velocity.read.attach(0));
       uniform1f(splatProgram.uniforms.aspectRatio, aspect);
@@ -63865,9 +64135,20 @@
       splatVelocity(uvX, uvY, dx, dy, splatRadius);
       // Buoyancy adds velocity only. A zero-colour dye pass copies the field.
       if (color.r === 0 && color.g === 0 && color.b === 0) return;
+      var heat = physics.HEAT * Math.max(color.r, color.g, color.b);
+      var aspect = canvas.width / canvas.height, radius = correctRadius((splatRadius != null ? splatRadius : config.SPLAT_RADIUS) / 100.0, aspect);
+      if (merged) {
+        if (heat === 0) { puffLater(dye, uvX, uvY, aspect, radius, color.r, color.g, color.b); return; }
+        settle(); // Heat has a ceiling, which adding in place cannot apply.
+        gl.disable(gl.BLEND);
+      }
+      splatProgram.bind();
+      uniform1f(splatProgram.uniforms.aspectRatio, aspect);
+      uniform2f(splatProgram.uniforms.point, uvX, uvY);
+      uniform1f(splatProgram.uniforms.radius, radius);
       uniform1i(splatProgram.uniforms.uTarget, dye.read.attach(0));
       uniform3f(splatProgram.uniforms.color, color.r, color.g, color.b);
-      uniform1f(splatProgram.uniforms.heat, physics.HEAT * Math.max(color.r, color.g, color.b));
+      uniform1f(splatProgram.uniforms.heat, heat);
       blit(dye.write);
       dye.swap();
     }
@@ -63915,6 +64196,7 @@
       if (Math.abs(dxCamFrac) > 1.5 || Math.abs(dyCamFrac) > 1.5) return; // teleport — let it flash clear
       var ox = dxCamFrac;
       var oy = -dyCamFrac;
+      if (merged) { settle(); sliding = true; slideX = ox; slideY = oy; return; }
       gl.disable(gl.BLEND);
       scrollProgram.bind();
       uniform2f(scrollProgram.uniforms.offset, ox, oy);
@@ -63931,6 +64213,7 @@
     // context drawImage blit. v10.81.
     function displayPass () {
       if (!ready) return;
+      settle();
       gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.clearColor(0.0, 0.0, 0.0, 0.0);
@@ -63959,13 +64242,21 @@
         uniform1i(displayMaterial.uniforms.uObstacle, attachObstacle(1));
         uniform1f(displayMaterial.uniforms.useObstacle, obstacleSrcCanvas ? 1.0 : 0.0);
       }
-      blit(null);
+      if (config.VIEW_MARGIN > 0) {
+        // The canvas reaches past the screen so smoke can drift back in.
+        var mx = Math.floor(gl.drawingBufferWidth * config.VIEW_MARGIN), my = Math.floor(gl.drawingBufferHeight * config.VIEW_MARGIN);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(mx, my, gl.drawingBufferWidth - mx * 2, gl.drawingBufferHeight - my * 2);
+        blit(null);
+        gl.disable(gl.SCISSOR_TEST);
+      } else blit(null);
     }
 
     // Opt-in current-field readback for exterior pressure traction. The legacy
     // path never calls this, allocates its target, or compiles its shader.
     function sampleFlow (domainW, domainH) {
       if (!ready || !ext.isWebGL2 || !(lastStepDt > 0)) return null;
+      settle();
       if (!flowProgram) {
         flowProgram = new Program(compileShader(gl.VERTEX_SHADER, BASE_VS),
           compileShader(gl.FRAGMENT_SHADER,
@@ -63992,6 +64283,7 @@
     // footprint. Buoyancy and advection move it after injection.
     function heatSource (bounds, heat, color, minimumAlpha) {
       if(!ready || !Number.isFinite(heat) || heat===0)return;
+      settle();
       minimumAlpha=Number.isFinite(minimumAlpha)?Math.max(-1,Math.min(0,minimumAlpha)):0;
       if(!heatSourceProgram)heatSourceProgram=new Program(compileShader(gl.VERTEX_SHADER,BASE_VS),compileShader(gl.FRAGMENT_SHADER,
         'precision highp float; precision highp sampler2D; varying vec2 vUv; uniform sampler2D uDye; uniform vec2 lower; uniform vec2 upper; uniform float heat; uniform float minimumAlpha; uniform vec3 color; void main(){vec4 base=texture2D(uDye,vUv); float covered=step(lower.x,vUv.x)*step(lower.y,vUv.y)*step(vUv.x,upper.x)*step(vUv.y,upper.y); gl_FragColor=vec4(base.rgb+covered*color,clamp(base.a+covered*heat,minimumAlpha,64.0));}'));
@@ -64012,6 +64304,7 @@
       if(!ready)return null;
       if(!Number.isInteger(width) || !Number.isInteger(height) || width<1 || height<1 || width*height>500000)
         throw new Error('Invalid smoke temperature sampling grid.');
+      settle();
       minimumKelvin=Number.isFinite(minimumKelvin)?Math.max(193.15,Math.min(293.15,minimumKelvin)):293.15;
       var minimumHeat=(minimumKelvin-293.15)/100,heatRange=(1172.6-minimumKelvin)/100;
       if(!temperatureProgram){
@@ -64151,6 +64444,7 @@
   // Refresh the idle timer; called wherever dye is injected so a parked sim
   // wakes within one frame of the next emission.
   function smokeMarkActive() { smokeAwakeT = SMOKE_IDLE_HOLD; }
+  function smokeInAir() { return !PERF_SMOKE_IDLE_SKIP || smokeAwakeT > 0; }
   // True when the obstacle mask must be repainted+uploaded. Advances its
   // trackers only when it returns true; the && short-circuit in updateSmoke
   // means it is not even called while asleep, so a pan made during sleep is
@@ -64517,6 +64811,8 @@
   // seals the broad source away from the nozzle airflow, especially when
   // pressed against a ceiling. Slimes retain their moving fluid boundaries.
   function smokeFluidMovingBodies() { return jelloBodies; }
+  // The overscan's share of the smoke canvas, less a little for rounding.
+  function smokeViewMargin() { return Math.max(0, SMOKE_FLUID_OVERSCAN / (1 + SMOKE_FLUID_OVERSCAN * 2) - 0.01); }
 
   function smokeFluidUpdateDomain() {
     // v11.73 — one overscan for mobile + desktop so smoke framing is
@@ -64567,7 +64863,8 @@
     // read as a faint grid once the viewport (so the on-screen texel size)
     // is large. Mobile keeps it: small texels, no visible grid.
     return { SIM_RESOLUTION: res.sim, DYE_RESOLUTION: res.dye, DENSITY_DISSIPATION: isMobile ? 0.2 : 0.15,
-      VELOCITY_DISSIPATION: isMobile ? 0.04 : 0.03, CURL: 14, SPLAT_RADIUS: 0.18, SHADING: isMobile };
+      VELOCITY_DISSIPATION: isMobile ? 0.04 : 0.03, CURL: 14, SPLAT_RADIUS: 0.18, SHADING: isMobile,
+      FEWER_PASSES: isMobile, VIEW_MARGIN: isMobile ? smokeViewMargin() : 0 };
   }
   // Both smoke fields live on the water's GPU device (js/smoke-wgpu.js) and
   // share one canvas over the view. They keep the overscanned domain, grids
@@ -64769,7 +65066,7 @@
   function smokeFluidPaintObstacle() {
     smokeObstDbgPaints++;
     if (!smokeFluidActive) return;
-    if (isMobile) {
+    if (isMobile && !smokeWGPUDriving) {
       smokeFluidPaintObstacleGL();
       return;
     }
@@ -65332,7 +65629,7 @@
       // has cleared is not drawn, and the empty layer leaves the page.
       if (smokeAwakeT > 0) smokeDriver.displayPass();
       smokeLayerShown = smokeWGPU.present();
-    } else smokeDriver.displayPass();
+    } else if (smokeInAir()) smokeDriver.displayPass();
     perfMark('render.smoke', _ts0);
   }
 
@@ -65641,6 +65938,7 @@
   function rigExhaustOptions() {
     return { SIM_RESOLUTION: isMobile ? 112 : 224, DYE_RESOLUTION: isMobile ? 320 : 640,
       PRESSURE_ITERATIONS: isMobile ? 13 : 20, SHADING: false,
+      FEWER_PASSES: isMobile, VIEW_MARGIN: isMobile ? smokeViewMargin() : 0,
       DENSITY_DISSIPATION: 0.3, VELOCITY_DISSIPATION: 0.15, CURL: 12 };
   }
   function rigExhaustEnsure() {
@@ -94988,6 +95286,51 @@
     try { water.queue.onSubmittedWorkDone().then(finished, finished); } catch (e) { gpuGateHead--; }
   }
 
+  /* ---- Fewer physics steps on slow phones (v29.11.1) ----
+     Snow and water take up to five solver steps a frame to keep real time,
+     and each step is dozens of small GPU jobs that a phone runs one by one.
+     Below about 36 fps every frame owed all five, so the slowest phones were
+     always given the most work. When frames are slow and the CPU has time to
+     spare, take fewer steps: snow and water move a little slower, and the
+     whole game runs faster. Every change is measured, and one that does not
+     shorten the frame is undone. Phones start at three, all that a 60 fps
+     frame ever owes, and a phone with room to spare climbs back to five.
+     `?physicssteps=N` fixes the number. */
+  var PHONE_STEPS_FIXED = +(/[?&]physicssteps=([1-5])(?:&|$)/i.exec(location.search) || [0, 0])[1];
+  var phoneSteps = { now: 3, from: 0, before: 0, settle: 45, frames: 0, ms: 0, cpu: 0, wait: 0, fails: 0 };
+  function phoneStepsSet(steps) {
+    phoneSteps.now = steps;
+    phoneSteps.settle = 12; phoneSteps.frames = phoneSteps.ms = phoneSteps.cpu = 0;
+  }
+  function phoneStepsTick(intervalMs, cpuMs) {
+    var P = phoneSteps;
+    if (!isMobile || phoneTest || !liquidWGPU || !liquidWGPU.simActive || liquidWGPU.failed) return;
+    liquidWGPU.substepCap = PHONE_STEPS_FIXED || (P.now < 5 ? P.now : 0);
+    if (PHONE_STEPS_FIXED) return;
+    // Ignore the first frames after a change, and stalls that are not play.
+    if (P.settle > 0) { P.settle--; return; }
+    if (intervalMs > 250) return;
+    P.frames++; P.ms += intervalMs; P.cpu += cpuMs;
+    if (P.wait > 0) P.wait -= intervalMs;
+    if (P.frames < 24 || P.ms < 900) return;
+    var frame = P.ms / P.frames, cpu = P.cpu / P.frames, before = P.before, from = P.from;
+    P.frames = P.ms = P.cpu = P.before = 0;
+    if (before) {
+      // Judge the last change. Fewer steps must pay, more must not cost.
+      if (P.now < from ? frame > before * 0.94 : frame > Math.max(20, before * 1.08)) {
+        // Ask again later, and less often each time it fails.
+        phoneStepsSet(from); P.wait = 20000 * Math.pow(3, Math.min(3, P.fails++)); return;
+      }
+    }
+    var next = P.now;
+    if (frame > 25 && cpu < frame * 0.75) next = P.now > 3 ? 3 : P.now > 2 ? 2 : frame > 38 ? 1 : P.now;
+    else if (frame < 18.5 && P.now < 5) next = P.now + 1;
+    if (next === P.now || (P.wait > 0 && next !== P.now)) return;
+    P.from = P.now;
+    phoneStepsSet(next);
+    P.before = frame;
+  }
+
   /* ---- Game Loop ---- */
   var ledgerPadHeld = {};
   var cargoManifestPadHeld = {};
@@ -95591,6 +95934,7 @@
     // arrives, or when the current record is older than 10s.
     var ft = _t5 - _t0;
     simLastCpuMs = ft;
+    phoneStepsTick(frameIntervalMs, ft);
     var _hT = Math.max(perfFrameMs * 1.6, perfFrameMs + 4);   // hitch threshold
     if (ft > _hT && (ft > perfHitch.ms || (_t5 - perfHitch.at) > 10000)) {
       perfHitch.ms = ft; perfHitch.at = _t5;
@@ -95645,7 +95989,8 @@
     }
     hearthFirePrepare();
     // Both smoke fields borrow the water's GPUDevice (one for the game).
-    smokeWGPU = (USE_WEBGPU_SMOKE && !isMobile && window.SmokeWGPU && liquidWGPU) ? window.SmokeWGPU.create({ liquid: liquidWGPU }) : null;
+    // Phones keep WebGL here unless ?gpusmoke=1 asks for the shared device.
+    smokeWGPU = (USE_WEBGPU_SMOKE && (!isMobile || /[?&]gpusmoke=1(?:&|$)/i.test(location.search)) && window.SmokeWGPU && liquidWGPU) ? window.SmokeWGPU.create({ liquid: liquidWGPU }) : null;
     backdropGPU = backdropGPUCreate(liquidWGPU);
     // The staged WebGPU jello port is dormant; CPU slimes remain live. Its
     // hardware diagnostic belongs in developer sessions or an explicit
@@ -95653,6 +95998,156 @@
     var _wantWGPUJello = USE_WEBGPU_JELLO || devMode ||
       /[?&]jellogpucheck=1(?:&|$)/i.test((window.location && window.location.search) || '');
     jelloWGPU = (_wantWGPUJello && window.JelloWGPU && liquidWGPU) ? window.JelloWGPU.create({ liquid: liquidWGPU }) : null;
+  /* ====== PHONE TEST (?phonetest=1) ====== */
+  // A slow phone cannot be profiled from a desk, so this lets the phone find
+  // its own bottleneck. It plays a fresh, unsaved world, switches one part of
+  // the game off at a time for about two seconds each, and shows the frame
+  // rates on one screen to photograph. A second pass (?phonetest=2, opened by
+  // the first) repeats the drawing rows with smoke, sky and mountains on the
+  // water's GPU device, which phones do not use by default.
+  var phoneTest = (function () {
+    var pass = +(/[?&]phonetest=([12])(?:&|$)/i.exec(location.search) || [0, 0])[1];
+    if (!pass) return null;
+    var SETTLE = 550, MEASURE = 1500, nothing = function () {}, kept = {}, rows = [], at = -1, mark = 0;
+    var frames = 0, cpu = 0, behind = 0, behindN = 0, first = 0, last = 0, panel = null, done = false;
+
+    var spot = null;
+    function stand(x, y) {
+      spot = { x: x, y: y }; drilling = null; cam.snap = true;
+    }
+    // Play is slowest on the move: the camera slides and the rig smokes. Drive
+    // back and forth at a steady speed, turning once in every measurement.
+    function drive(now) {
+      if (!spot) stand(player.x, player.y);
+      var part = now / MEASURE % 2, out = part < 1;
+      player.x = player.renderX = spot.x + ((out ? part : 2 - part) - 0.5) * 180;
+      player.y = player.renderY = spot.y;
+      player.vx = out ? 120 : -120; player.vy = 0; player.dir = out ? 1 : -1;
+      player.fuel = Math.max(player.fuel, 20);
+    }
+    // A lit pocket at the foot of a one-tile shaft, like a freshly dug mine.
+    function mine() {
+      var row = SKY_ROWS + 26, col = DECK_LEFT_COL - 9;
+      for (var r = SKY_ROWS; r <= row; r++) for (var c = col - (r > row - 4 ? 5 : 0); c <= col + (r > row - 4 ? 5 : 0); c++) {
+        var tile = world[r] && world[r][c];
+        if (tile && tile.type !== 'foundation' && tile.type !== 'bedrock') { world[r][c] = null; markTerrainCleared(r, c, tile); }
+      }
+      stand(col * TILE, (row + 1) * TILE - PLAYER_H);
+    }
+    function lake() {
+      var pond = surfacePonds[1] || surfacePonds[0];
+      stand((pond.cL - 3) * TILE, SKY_ROWS * TILE - PLAYER_H);
+    }
+    function steps(n) { return { on: function () { liquidWGPU && (liquidWGPU.substepCap = n); }, off: function () { liquidWGPU && (liquidWGPU.substepCap = 0); } }; }
+    var physics = { on: function () { kept.a = updateLiquids; updateLiquids = nothing; }, off: function () { updateLiquids = kept.a; } };
+    var smoke = { on: function () { devSmokeEnabled = false; }, off: function () { devSmokeEnabled = true; } };
+    var mountains = { on: function () { kept.d = drawSkyMountains; drawSkyMountains = nothing; }, off: function () { drawSkyMountains = kept.d; } };
+    var sky = {
+      on: function () { kept.e = drawNightSkyToScreen; drawNightSkyToScreen = function (y) { ctx.fillStyle = '#7fb0d8'; ctx.fillRect(0, 0, canvas.width, Math.max(0, y)); }; },
+      off: function () { drawNightSkyToScreen = kept.e; }
+    };
+    var valley = {
+      on: function () { kept.f = drawValley; kept.g = drawValleyFront; drawValley = drawValleyFront = nothing; },
+      off: function () { drawValley = kept.f; drawValleyFront = kept.g; }
+    };
+    var scenery = {
+      on: function () { kept.h = [drawSluice, drawStation, drawPumpPad, drawSurfaceGrassLine, drawTrees, drawBanyaExterior]; drawSluice = drawStation = drawPumpPad = drawSurfaceGrassLine = drawTrees = drawBanyaExterior = nothing; },
+      off: function () { var h = kept.h; drawSluice = h[0]; drawStation = h[1]; drawPumpPad = h[2]; drawSurfaceGrassLine = h[3]; drawTrees = h[4]; drawBanyaExterior = h[5]; }
+    };
+    var water = { on: function () { kept.i = drawLiquids; drawLiquids = nothing; }, off: function () { drawLiquids = kept.i; } };
+    var picture = { on: function () { kept.j = render; render = nothing; }, off: function () { render = kept.j; } };
+    var plan = pass === 1 ? [
+      ['TOWN', null, null], ['everything', null], ['no physics', physics], ['physics, 2 steps', steps(2)], ['no smoke', smoke],
+      ['no mountains', mountains], ['no sky', sky], ['no valley art', valley], ['no buildings', scenery], ['no snow or water drawn', water],
+      ['nothing drawn', picture], ['everything again', null],
+      ['LAKE', null, lake], ['everything', null], ['no physics', physics], ['physics, 2 steps', steps(2)], ['no water drawn', water],
+      ['MINE', null, mine], ['everything', null], ['no smoke', smoke], ['nothing drawn', picture]
+    ] : [
+      ['TOWN, SHARED GPU', null, null], ['everything', null], ['no smoke', smoke], ['no mountains', mountains], ['no sky', sky],
+      ['MINE, SHARED GPU', null, mine], ['everything', null], ['no smoke', smoke]
+    ];
+
+    function say(text) {
+      if (!panel) {
+        panel = document.createElement('div');
+        panel.style.cssText = 'position:fixed;left:8px;top:8px;z-index:200000;padding:8px 12px;background:#16202acc;color:#fff;' +
+          'font:14px/1.35 "Commit Mono",monospace;white-space:pre;pointer-events:none;border-radius:4px;';
+        document.body.appendChild(panel);
+      }
+      panel.textContent = text;
+    }
+    function store(value) {
+      try { if (value === undefined) return JSON.parse(sessionStorage.getItem('sluice.phonetest') || '[]'); sessionStorage.setItem('sluice.phonetest', JSON.stringify(value)); } catch (e) {}
+      return [];
+    }
+    function finish() {
+      done = true;
+      var all = (pass === 2 ? store() : []).concat(rows);
+      if (pass === 1) {
+        store(all);
+        if (liquidWGPU && liquidWGPU.simActive && !liquidWGPU.failed) { location.replace(location.pathname + '?phonetest=2&gpusmoke=1&gpusky=1'); return; }
+      }
+      var device = liquidWGPU && liquidWGPU.device, info = (device && device.adapterInfo) || {};
+      var head = 'Sluice ' + GAME_VERSION + ' phone test. Please send a screenshot of this page.\n' +
+        'GPU ' + (info.vendor || '?') + ' ' + (info.architecture || '') + ' ' + (info.description || '') + '  canvas ' + canvas.width + 'x' + canvas.height +
+        '  water ' + (liquidWGPU && liquidWGPU.simActive && !liquidWGPU.failed ? 'GPU' : 'CPU') + '  shared ' + (smokeWGPUDriving ? 'yes' : 'no') + '/' + (backdropActive() ? 'yes' : 'no') +
+        '  cores ' + (navigator.hardwareConcurrency || '?') + '  memory ' + (navigator.deviceMemory || '?') + '\n';
+      // One column per place, so a single landscape screenshot holds it all.
+      var columns = [], title = '                         fps script  gpu';
+      all.forEach(function (r) {
+        if (r.length === 1) {
+          if (!columns.length || r[0] !== 'MINE' && r[0].indexOf('MINE,') !== 0) columns.push([title]);
+          columns[columns.length - 1].push(r[0]);
+          return;
+        }
+        columns[columns.length - 1].push(' ' + (r[0] + '                       ').slice(0, 22) + ('      ' + r[1].toFixed(1)).slice(-5) + ('      ' + r[2].toFixed(0)).slice(-6) + ('      ' + r[3].toFixed(0)).slice(-5));
+      });
+      gamePaused = true;
+      var size = Math.max(7, Math.min(13, Math.floor(innerHeight / 21), Math.floor(innerWidth / (columns.length * 41 * 0.61))));
+      panel.style.cssText = 'position:fixed;inset:0;z-index:200000;padding:6px 10px;background:#16202a;color:#fff;overflow:auto;' +
+        'font:' + size + 'px/1.3 "Commit Mono",monospace;white-space:pre;';
+      panel.textContent = head;
+      var table = document.createElement('div');
+      table.style.cssText = 'display:flex;gap:' + size * 1.6 + 'px;';
+      columns.forEach(function (part) { var c = document.createElement('div'); c.textContent = part.join('\n'); table.appendChild(c); });
+      panel.appendChild(table);
+      window.__phoneTest = { rows: all, head: head };
+    }
+    function begin(now) {
+      at++;
+      while (at < plan.length && plan[at].length === 3) {
+        rows.push([plan[at][0]]);
+        if (plan[at][2]) { plan[at][2](); mark = now + 2600; }
+        at++;
+      }
+      if (at >= plan.length) { finish(); return; }
+      if (plan[at][1]) plan[at][1].on();
+      mark = Math.max(mark, now) + SETTLE;
+      frames = cpu = behind = behindN = 0;
+      say('Phone test ' + pass + ' of 2: ' + (at + 1) + ' / ' + plan.length + '\nHold the phone sideways and leave this page open.');
+    }
+    var run = loop;
+    loop = function (time) {
+      if (done) return;
+      var start = performance.now();
+      if (introPhase === 'done') { startInPause = false; bootPauseFired = true; drive(start); }
+      run(time);
+      var now = performance.now();
+      if (introPhase !== 'done') { mark = now + 2500; at = -1; return; }
+      if (at < 0) { if (now > mark) begin(now); else say('Phone test ' + pass + ' of 2: getting ready\nHold the phone sideways and leave this page open.'); return; }
+      if (now < mark) { first = last = now; return; }
+      frames++; cpu += now - start; last = now;
+      var row = at;
+      if (liquidWGPU && liquidWGPU.queue && !liquidWGPU.failed) liquidWGPU.queue.onSubmittedWorkDone().then(function () {
+        if (row === at) { behind += performance.now() - now; behindN++; }
+      }, nothing);
+      if (now - mark < MEASURE) return;
+      rows.push([plan[at][0], frames * 1000 / Math.max(1, last - first), cpu / frames, behindN ? behind / behindN : 0]);
+      if (plan[at][1]) plan[at][1].off();
+      begin(now);
+    };
+    return { pass: pass, rows: rows };
+  })();
     // ====== GM TUNING FACADE (window.gm) ======
     // Phase 2 of the tuning system. Exposes a `window.gm` console facade so the
     // owner can live-tune the game from the browser console, e.g.

@@ -164,7 +164,9 @@
   var MTN_DRAW_FLOATS = 8;
 
   function backdropGPUCreate(water) {
-    if (!USE_WEBGPU_BACKDROP || isMobile || !water || !navigator.gpu || !window.GPUTextureUsage) return null;
+    // Phones keep WebGL here unless ?gpusky=1 asks for the shared device.
+    var phone = isMobile && !/[?&]gpusky=1(?:&|$)/i.test(location.search);
+    if (!USE_WEBGPU_BACKDROP || phone || !water || !navigator.gpu || !window.GPUTextureUsage) return null;
     var hub = { device: null, format: navigator.gpu.getPreferredCanvasFormat(), ready: false, failed: false,
       sky: null, mtn: null, readyPromise: null };
     hub.readyPromise = Promise.resolve(water.readyPromise).then(function () {

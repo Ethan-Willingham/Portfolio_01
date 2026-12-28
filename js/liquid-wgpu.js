@@ -600,6 +600,9 @@
   // Fused snow tick (see WGSL_SNOW_TICK_COMMON). 0 selects the separate
   // kernels: setSimParam('SNOW_TICK', 0) or boot ?wdbg=SNOW_TICK:0.
   var LIQUID_SNOW_TICK = 1;
+  // Every pass of the water solver skips snow, so with nothing but snow in the
+  // pool all of them are idle. 1 leaves them out; 0 always runs them.
+  var LIQUID_SKIP_IDLE = 1;
   // Hybrid gate: the sparse bookkeeping (extra passes, the args copy, the
   // tiny dispatches) is a FIXED ~0.35 ms/frame on desktop Metal, while the
   // dense chain's cost is LINEAR in bbox cells. Below this many cells the
@@ -14186,6 +14189,8 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     var subSteps;
     var frameSubstepCap = toyExtension && toyExtension.ready && toyExtension.maxSubsteps
       ? Math.min(LIQUID_MAX_SUBSTEPS, toyExtension.maxSubsteps) : LIQUID_MAX_SUBSTEPS;
+    // A slow phone can ask for fewer steps per frame (350-gameloop-boot.js).
+    if (instance.substepCap > 0) frameSubstepCap = Math.min(frameSubstepCap, instance.substepCap);
     if (LIQUID_FIXED_STEP) {
       // v24.124 — fixed-quantum substepping (mirrors updateLiquids): exact
       // LIQUID_SUBSTEP_DT chunks, remainder banked, excess shed past a
@@ -14300,9 +14305,10 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     // avoiding an encoder and command buffer per stage per substep. The
     // physics uniform is constant throughout this synchronous frame.
     writeSimParams(instance);
-    var hasSnow = false;
-    for (var snowIndex = 0; snowIndex < count; snowIndex++) {
-      if (L.arrays.type[snowIndex] === 5) { hasSnow = true; break; }
+    var hasSnow = false, hasLiquid = false;
+    for (var snowIndex = 0; snowIndex < count && !(hasSnow && hasLiquid); snowIndex++) {
+      if (L.arrays.type[snowIndex] === 5) hasSnow = true;
+      else hasLiquid = true;
     }
     // Shorter prediction steps limit the overlap each contact solve must remove.
     var grainSteps = materialSlip ? 1 : Math.max(1, Math.ceil(instance.stepDt / LIQUID_TIMESCALE * 480));
@@ -14312,6 +14318,9 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     // Never carry the zero-field certificate across encoders or grid mappings.
     instance.frameSparseFieldsClear = false;
     var diagnosticsSample = instance.diagnosticsActive ? beginLiquidDiagnostics(instance) : null;
+    var fusedSnow = hasSnow && instance.snowTick && LIQUID_SNOW_TICK && !materialSlip && !toyExtension && !diagnosticsSample;
+    // The fused snow ticks keep their own index, so they need no water pass.
+    var idleWater = LIQUID_SKIP_IDLE && fusedSnow && !hasLiquid && !toyMembrane && !instance.toyNativeFactory;
     try {
       if (hasSnow) runSnowBoundary(instance);
       if (toyExtension && toyExtension.ready) toyExtension.beginFrame(frameEncoder);
@@ -14319,6 +14328,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         {count:count,h:instance.stepDt,clock:instance.simulationClock + instance.stepDt * subSteps});
 
       for (var ss = 0; ss < subSteps; ss++) {
+        if (idleWater) { runSnowTicks(instance, ss, grainSteps); continue; }
         if (toyExtension && toyExtension.ready) toyExtension.beforeSubstep(frameEncoder,
           {h:instance.stepDt,substep:ss,count:count});
         if (toyMembrane) toyMembrane.beforeSubstep(frameEncoder,
@@ -14348,7 +14358,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
             materialSlip.encodeGrainContacts(frameEncoder);
             runCollide(instance,ss,true,null,true);
           }
-        }else if (hasSnow && instance.snowTick && LIQUID_SNOW_TICK && !materialSlip && !toyExtension && !diagnosticsSample) {
+        }else if (fusedSnow) {
           runSnowTicks(instance, ss, grainSteps);
         }else if (hasSnow) for (var grainStep = 0; grainStep < grainSteps; grainStep++) {
           // Terrain, rig and bowl stay on every pass; resident skins are
@@ -14372,7 +14382,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         if (hasSnow && materialSlip) materialSlip.afterGrains(frameEncoder);
       }
       // Clear the last substep's active blocks before its grid mapping moves.
-      runSparseEndClear(instance);
+      if (!idleWater) runSparseEndClear(instance);
       if (toyExtension && toyExtension.ready) toyExtension.captureFrame(frameEncoder,
         instance.simulationClock + instance.stepDt * subSteps);
       if (toyMembrane) toyMembrane.captureFrame(frameEncoder,
@@ -15267,6 +15277,8 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
             case 'BOUNCE_OIL':           LIQUID_BOUNCE_OIL = v; break;
             // Fused snow tick on/off (a dispatch-path flag, not a SimParams lane).
             case 'SNOW_TICK': LIQUID_SNOW_TICK = v ? 1 : 0; break;
+            // Leave the water passes out of a pool that holds only snow.
+            case 'SKIP_IDLE': LIQUID_SKIP_IDLE = v ? 1 : 0; break;
             // Tiled surface composite on/off, for pixel comparisons.
             case 'SURFACE_TILES': LIQUID_SURFACE_TILES = v ? 1 : 0; break;
             // v15.0 — sparse block grid on/off (a dispatch-path flag, not a

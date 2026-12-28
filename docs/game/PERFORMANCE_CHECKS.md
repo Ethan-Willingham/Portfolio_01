@@ -1,5 +1,48 @@
 # Sluice performance checks
 
+## Phones (v29.11.1)
+
+v29.11.0 left phones on their old drawing path, and a Galaxy A15 (Mali-G57)
+stayed at about 14 fps on the surface and 40 in the mine. Changing jobs is what
+costs a phone GPU: each solver dispatch, each new render target and each
+full-screen layer the page has to blend. The pixels matter much less.
+
+**Ask the phone first.** Open `grand-motherload.html?phonetest=1` on it, held
+sideways. `351-phone-test.js` plays a fresh unsaved world for about a minute,
+drives back and forth, turns off one part at a time, then reloads once with
+smoke, sky and mountains on the water's WebGPU device. The results are one
+screen to photograph: frames per second, script time, and how long the GPU
+takes to answer, for each row.
+
+A phone frame measured on an M1 Pro (891x411 at 2.625, frames back to back, so
+only the ratios carry over to a phone):
+
+| Place | v29.11.0 | v29.11.1, 2 physics steps |
+| --- | ---: | ---: |
+| Town in snow | 3.39 ms | 1.28 ms |
+| Lake | 5.05 ms | 2.39 ms |
+| Mine | 1.29 ms | 0.74 ms |
+
+- **Physics steps** (`phoneSteps` in 350). Below 36 fps every frame owed all
+  five solver steps, so the slowest phones got the most work. Phones start at
+  three and move between one and five by measuring their own frames.
+  `?physicssteps=N` fixes the number.
+- **No water, no water solver** (`SKIP_IDLE` in `liquid-wgpu.js`). With only
+  snow nearby, 20 of 46 operations a step had nothing to work on. The grains
+  land in exactly the same places without them.
+- **Fewer smoke passes** (`FEWER_PASSES` in 190, phones only). The camera
+  scroll and all of a frame's puffs share one pass per field, pressure takes
+  two steps per pass, and curl is part of the vorticity pass. 34 passes became
+  about 18. Anything new that reads `velocity` or `dye` must call `settle()`
+  first.
+- **Mountains slide** (`mtnStrips` in 162, phones only). Each range is a
+  picture twice as wide as the view, repainted near its end or when the light
+  changes. While zooming, they are drawn directly.
+- **The sky is painted in six strips**, down to the horizon only, instead of
+  all at once five times a second.
+- **Empty layers leave the page** (`syncDomEffectLayerVisibility` in 070).
+  The mine went from five blended layers to two or three.
+
 ## One GPU device, and lag that frame times hide (v29.11.0)
 
 Two measurements to run together. Neither problem shows up in the other.

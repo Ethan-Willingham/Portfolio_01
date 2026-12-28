@@ -123,8 +123,9 @@
     return out;
   }
 
-  function mtnGPULayer(renderer, cfg) {
-    var range = mtnLayerRange(cfg), first = range.first, last = range.last;
+  function mtnGPULayer(renderer, cfg, range) {
+    range = range || mtnLayerRange(cfg);
+    var first = range.first, last = range.last;
     var baseY = SKY_ROWS * TILE + (cfg.baseYOffset || 0), gl = renderer.gl;
     var old = renderer.layers[cfg.seed];
     if (old && old.first <= first && old.last >= last && old.baseY === baseY) return old;
@@ -188,12 +189,74 @@
     return { top: Math.max(0, top), bottom: Math.min(canvas.height, bottom) };
   }
 
+  var MTN_PARTS = ['body', 'snow', 'rim', 'left', 'right', 'snowLeft', 'snowRight'];
+
+  // ---- Phones slide each range as a picture (v29.11.1) ----
+  // Moving the camera redrew every range in WebGL and copied the result into
+  // the game's canvas, on every frame of driving. A range only slides as the
+  // camera moves, so paint it once into a strip twice as wide as the view.
+  // Repaint a strip when the view nears its end or the light has changed,
+  // one strip a frame. The window lights still blink on their own.
+  var mtnStrips = {}, mtnStripScale = 0;
+  function mtnPaintStrip(renderer, cfg, tint, look, left, ws, w, h, maxH) {
+    var gl = renderer.gl, baseY = SKY_ROWS * TILE + (cfg.baseYOffset || 0);
+    var strip = mtnStrips[cfg.seed] || (mtnStrips[cfg.seed] = { canvas: document.createElement('canvas') });
+    var from = left - (w - canvas.width) * 0.5 / ws, c = strip.canvas;
+    // Shape every peak the world can show at once, while the game loads.
+    // Cutting new ones into triangles on the way was a hitch every few seconds.
+    var reach = w / ws + cfg.step * 2;
+    var layer = mtnGPULayer(renderer, cfg, { first: Math.floor(Math.min(from, 0) / cfg.step - reach / cfg.step),
+      last: Math.ceil((Math.max(from, WORLD_COLS * TILE * (1 - cfg.parallax)) + reach) / cfg.step) });
+    if (renderer.canvas.width !== w || renderer.canvas.height !== maxH) { renderer.canvas.width = w; renderer.canvas.height = maxH; }
+    renderer.seen = '';
+    var topY = baseY + 28 - h / ws;
+    gl.viewport(0, 0, w, maxH); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.BLEND); gl.useProgram(renderer.program); gl.enableVertexAttribArray(0);
+    gl.uniform2f(renderer.size, w, maxH); gl.uniform1f(renderer.scale, ws);
+    gl.uniform2f(renderer.shift, -from * ws, -topY * ws);
+    for (var j = 0; j < MTN_PARTS.length; j++) mtnGPUPaint(renderer, layer.batches[MTN_PARTS[j]], tint[MTN_PARTS[j] === 'body' ? 'fill' : MTN_PARTS[j]]);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    var pen = c.getContext('2d');
+    pen.globalCompositeOperation = 'copy';
+    pen.drawImage(renderer.canvas, 0, 0, w, h, 0, 0, w, h);
+    strip.from = from; strip.topY = topY; strip.ws = ws; strip.w = w; strip.look = look; strip.at = performance.now();
+    return strip;
+  }
+  function drawMountainStrips(renderer, layers, transform) {
+    var ws = transform.a, w = canvas.width * 2, heights = [], maxH = 0, spare = 1, now = performance.now(), i;
+    // While the view zooms, every frame needs new pictures. Draw directly.
+    if (mtnStripScale !== ws) { mtnStripScale = ws; return false; }
+    for (i = 0; i < layers.length; i++) {
+      heights[i] = Math.ceil((Math.max(layers[i].maxHMajor * 1.3, layers[i].maxHMinor) + 44) * ws);
+      maxH = Math.max(maxH, Math.ceil(heights[i] / 64) * 64);
+    }
+    if (w > renderer.maxSize || maxH > renderer.maxSize) return false;
+    ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+    for (i = 0; i < layers.length; i++) {
+      var cfg = layers[i], tint = mountainColors(cfg), slide = cam.x * cfg.parallax, left = -transform.e / ws - slide;
+      var look = [cfg.baseYOffset, tint.fill, tint.snow, tint.rim, tint.left, tint.right, tint.snowLeft, tint.snowRight].join();
+      var strip = mtnStrips[cfg.seed];
+      var fits = !!strip && strip.ws === ws && strip.w === w && left >= strip.from && left + canvas.width / ws <= strip.from + w / ws;
+      if (!fits || (strip.look !== look && spare && now - strip.at > 250)) {
+        if (fits) spare = 0;
+        strip = mtnPaintStrip(renderer, cfg, tint, look, left, ws, w, heights[i], maxH);
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(strip.canvas, (strip.from + slide) * ws + transform.e, Math.round(strip.topY * ws + transform.f));
+      ctx.setTransform(transform);
+      mtnEachLight(cfg, SKY_ROWS * TILE + (cfg.baseYOffset || 0), function (x, y, rgb) { ctx.fillStyle = mtnCSS(rgb); ctx.fillRect(x, y, 1, 1); });
+    }
+    ctx.restore();
+    return true;
+  }
+
   function drawMountainsGL(layers) {
     if (!MTN_GPU_ENABLED || ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over') return false;
     var renderer = initMtnGPU(); if (!renderer || renderer.gl.isContextLost()) return false;
     try {
       var gl = renderer.gl, transform = ctx.getTransform(), ws = transform.a;
       if (transform.b || transform.c || transform.d !== ws || ws <= 0) return false;
+      if (isMobile && drawMountainStrips(renderer, layers, transform)) return true;
       var band = mtnBand(layers, ws, transform.f), top = band.top, bottom = band.bottom;
       if (bottom <= top) return true;
       var ss = MTN_GPU_SUPERSAMPLE, w = Math.ceil(canvas.width * ss), h = Math.ceil((bottom - top) * ss);
@@ -203,18 +266,31 @@
       // fractional vertical camera move changes the visible band by one pixel.
       if (renderer.canvas.width !== w) { renderer.canvas.width = w; renderer.canvas.height = allocatedH; }
       else if (renderer.canvas.height < h) renderer.canvas.height = allocatedH;
+      // The canvas keeps its picture. Standing still, only a change of light
+      // repaints it.
+      var seen = [w, renderer.canvas.height, ws, transform.e, transform.f, top, cam.x], tints = [], n;
+      for (n = 0; n < layers.length; n++) {
+        var tint = tints[n] = mountainColors(layers[n]);
+        seen.push(layers[n].seed, tint.fill, tint.snow, tint.rim, tint.left, tint.right, tint.snowLeft, tint.snowRight);
+        mtnEachLight(layers[n], SKY_ROWS * TILE + (layers[n].baseYOffset || 0), function (lx, ly, rgb) { seen.push(lx, ly, rgb.r, rgb.g, rgb.b); });
+      }
+      seen = seen.join();
+      function show() {
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(renderer.canvas, 0, top, canvas.width, renderer.canvas.height / ss); ctx.restore();
+        return true;
+      }
+      if (seen === renderer.seen) return show();
+      renderer.seen = seen;
       gl.viewport(0, 0, w, renderer.canvas.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
       gl.disable(gl.BLEND); gl.useProgram(renderer.program); gl.enableVertexAttribArray(0);
       gl.uniform2f(renderer.size, canvas.width, renderer.canvas.height / ss); gl.uniform1f(renderer.scale, ws);
       for (var i = 0; i < layers.length; i++) {
-        var cfg = layers[i], layer = mtnGPULayer(renderer, cfg), colors = mountainColors(cfg);
+        var cfg = layers[i], layer = mtnGPULayer(renderer, cfg), colors = tints[i];
         gl.uniform2f(renderer.shift, transform.e + cam.x * cfg.parallax * ws, transform.f - top);
-        var names = ['body', 'snow', 'rim', 'left', 'right', 'snowLeft', 'snowRight'];
-        for (var j = 0; j < names.length; j++) mtnGPUPaint(renderer, layer.batches[names[j]], colors[names[j] === 'body' ? 'fill' : names[j]]);
+        for (var j = 0; j < MTN_PARTS.length; j++) mtnGPUPaint(renderer, layer.batches[MTN_PARTS[j]], colors[MTN_PARTS[j] === 'body' ? 'fill' : MTN_PARTS[j]]);
         mtnGPULights(renderer, cfg, layer.baseY, transform, top);
       }
-      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(renderer.canvas, 0, top, canvas.width, renderer.canvas.height / ss); ctx.restore();
-      return true;
+      return show();
     } catch (error) { mtnGPUFailed = true; return false; }
   }

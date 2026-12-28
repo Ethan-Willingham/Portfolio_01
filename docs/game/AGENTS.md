@@ -143,12 +143,12 @@ The game is split across **fragment files in `js/sluice/`** so a session can ope
 | `155-weather.js` | Weather: mood machine (clear→fair→cloudy→overcast→precip→storm), billow-fbm cloud bakes stamped as **world-anchored altitude decks** (`CLOUD_DECKS`, v24.47 — vertical position tracks true altitude so you fly THROUGH them; lit + recoloured from the atmos-scatter cache so they catch the sunset), rain/snow precip pool, storm lightning. `drawWeatherClouds` / `drawWeatherPrecip` / `updateWeather`. Dev **N** cycles moods. Read BACKGROUND_STYLE §15. |
 | `158-horizon-atmos.js` | Horizon atmosphere: the **horizon limb** (`drawHorizonLimb`, ON) continues the sky below the nominal surface during ascent. It draws with the sky, before mountains and the recessed bank, which occlude it normally. Never move it after the world: that creates a straight stripe across the irregular bank. The parked **haze veil** stays OFF since v24.53. All in the `haze` gm group; read BACKGROUND_STYLE §16. |
 | `160-render-mountains.js` | Parallax mountain layers + strip cache (incl. the v24.46 `farLandFill` distant-land ridge — a 4th, furthest, hazy layer for horizon depth) |
-| `163-backdrop-webgpu.js` | The live desktop sky raymarch and parallax mountains on the water's WebGPU device. A WGSL copy of the sky shader in 150 and the geometry in 162: change both together. `?gpusky=0` selects WebGL |
+| `163-backdrop-webgpu.js` | The live desktop sky raymarch and parallax mountains on the water's WebGPU device. A WGSL copy of the sky shader in 150 and the geometry in 162: change both together. `?gpusky=0` selects WebGL. Phones use WebGL unless `?gpusky=1`, and slide their mountains as strips (162) |
 | `165-render-trees.js` | SURFACE TREES (v24.133): derived-from-the-grid flora, never saved (a tree stands where its ground tile at `(SKY_ROWS, c)` is solid, so felled trees persist for free). Baked sprite set (spruce/birch/bush/snag; BLD wood + outline + 3 locked flora greens + birch bark), grove-noise placement (lush towns, snag wastes, none on oceans/ponds/station compounds), sway springs + SPEED-GATED rig gusts + jet downwash + leaf wakes (debris settles on the first solid tile, falls down shafts), dig-the-ground tip-over falls (`treesOnClear` hook in `markTerrainCleared`), canopy birds launch into the 205 boids. `trees` gm group, `window.__trees`, `?treeshot=COL` / `?treefell=COL` boot levers, `[trees]` dev boot probe. TUNING §5.6. |
 | `170-render-station-decor.js` | Station + decor draw fns (incl. `drawStation`), Background palette, underground biome wall patterns |
 | `180-smoke-cpu.js` | Smoke SPH-lite CPU fallback solver (STEP/SOLVE) |
 | `185-lighting.js` | Lighting / fog-of-war (connectivity reveal): `lightArr`, `lightFlood`, `lightingInit`, `lightingOnClear`, `lightCellVisible`, `drawDarknessOverlay`, `lightTune` ('light' gm group) |
-| `190-smoke-webgl.js` | `SmokeFluid` WebGL sim (the fallback) + game-side integration for either engine, surface wind |
+| `190-smoke-webgl.js` | `SmokeFluid` WebGL sim (the fallback, and phones) + game-side integration for either engine, surface wind. Phones set `FEWER_PASSES`: read `velocity` or `dye` only after `settle()` |
 | `200-rocket-plume.js` | Rocket plume particles (jetpack exhaust) |
 | `210-player.js` | Drill animation update loop, `drawPlayerShadow`, `drawPlayer` |
 | `220-rover-console.js` | Rover-balloon visuals, Console instruments (gauges) |
@@ -168,6 +168,7 @@ The game is split across **fragment files in `js/sluice/`** so a session can ope
 | `340-jello.js` | `JELLO SOFT BODIES` (PBD / XPBD / FEM solvers + FleX per-particle contact rebuild) |
 | `345-slime-npc.js` | `SLIME NPCS` (the wild-slime brain: land wander/hop/startle + water plunge/splash/relax/exit states, waterline buoyancy, guest colliders) |
 | `350-gameloop-boot.js` | `/* ---- Game Loop` (restart, hotkeys, update+render loop), Boot helpers |
+| `351-phone-test.js` | `?phonetest=1`: the phone measures its own bottleneck and shows one screen of results. Never saves. See PERFORMANCE_CHECKS.md |
 | `360-gm-facade.js` | `GM TUNING FACADE` (`window.gm` API) |
 | `370-gm-panel.js` | `GM TUNING PANEL` (in-game slider overlay, toggle `L`) |
 | `380-gm-presets-boot.js` | `GM TUNING PRESETS` + the final boot invocation (`init()` + RAF start) |
