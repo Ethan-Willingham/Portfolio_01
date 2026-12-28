@@ -382,6 +382,36 @@
   #game-pause [data-pause-page="restart"] { display: grid; grid-template-columns: 1fr 1fr; }
   #game-pause [data-pause-page="restart"] p { grid-column: 1 / -1; }
 }
+/* The fullscreen guide uses the same frozen playfield as the rest of Pause. */
+#game-pause .pause-card[data-page="screen"] { width: 630px; }
+#game-pause .gm-screen-ways {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px;
+  font: 14px/1.4 var(--font-body, sans-serif); color: var(--menu-body);
+}
+#game-pause .gm-screen-ways > div + div { padding-left: 18px; border-left: 1px solid var(--menu-highlight); }
+#game-pause .gm-screen-ways h3 {
+  display: flex; align-items: center; gap: 7px; margin: 0 0 6px;
+  color: var(--menu-gold-hi); font: 700 15px/1.2 var(--font-body, sans-serif);
+}
+#game-pause .gm-screen-ways p { margin: 0; }
+#game-pause .gm-screen-ways b { color: var(--menu-text); font-weight: 700; }
+#game-pause .gm-screen-ways small { display: block; margin-top: 5px; color: #a6d8ce; font-size: 12px; }
+#game-pause .gm-screen-actions { display: flex; gap: 8px; }
+#game-pause .gm-screen-actions button { flex: 1; }
+@media (max-height: 440px) and (orientation: landscape) {
+  html.gm-iphone-guide #game-pause .pause-nav.pause-primary { grid-column: auto; }
+  #game-pause .pause-card[data-page="screen"] .pause-title { font-size: 17px; }
+  #game-pause .gm-screen-ways { font-size: 13px; line-height: 1.35; }
+}
+@media (max-height: 280px), (max-width: 560px) {
+  #game-pause .gm-screen-ways { column-gap: 10px; font-size: 12px; line-height: 1.25; }
+  #game-pause .gm-screen-ways > div + div { padding-left: 10px; }
+  #game-pause .gm-screen-ways h3 { font-size: 13px; margin-bottom: 3px; }
+  #game-pause .gm-screen-ways small { font-size: 11px; margin-top: 3px; }
+  #game-pause .pause-page[data-pause-page="screen"] { gap: 6px; }
+  #game-pause .gm-screen-actions button { padding: 4px 6px; }
+}
+
 /* Recovery keeps the same quiet gunmetal and brass as the pause menu. */
 #game-death {
   position: absolute;

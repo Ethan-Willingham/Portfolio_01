@@ -6,5 +6,5 @@
   "orientation": "landscape",
   "background_color": "#0a1014",
   "theme_color": "#0a1014",
-  "icons": [{"src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png"}]
+  "icons": [{"src": "assets/sluice/sluice-180.png", "sizes": "180x180", "type": "image/png"}]
 }

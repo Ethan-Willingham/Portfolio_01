@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.10.1';
+  var GAME_VERSION = 'v29.10.2';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -7860,6 +7860,16 @@
     var _gmPauseBtn = document.getElementById('gm-pause-btn');
     if (_gmPauseBtn) _gmPauseBtn.addEventListener('click', function (e) { e.stopPropagation(); pauseGame(); });
 
+    // iPhone opens the same help page from the HUD or the pause menu.
+    // Let the normal pause path release touches and freeze the simulation.
+    if (document.documentElement.classList.contains('gm-iphone-guide')) {
+      document.getElementById('gm-fullscreen-btn').addEventListener('click', function () {
+        if (mobileLandscapeBlocked || gamePaused || gameOver || introPhase !== 'done') return;
+        pauseGame();
+        if (gamePaused) pauseMenuPage = 'screen';
+      });
+    }
+
     // Touch
     canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
     canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
@@ -8567,7 +8577,7 @@
     // Match the active control scheme, including iPads with a desktop UA.
     card.querySelector('.pause-touch').hidden = !isMobile;
     card.querySelectorAll('.pause-keys, .pause-nav kbd').forEach(function (el) { el.hidden = isMobile; });
-    var titles = { main: 'Paused', options: 'Options', exhaust: 'Exhaust', controls: 'Controls', loading: 'Loading report', restart: 'Start a new game?' };
+    var titles = { main: 'Paused', screen: 'Full screen on iPhone', options: 'Options', exhaust: 'Exhaust', controls: 'Controls', loading: 'Loading report', restart: 'Start a new game?' };
     var returnFocus = 'gm-resume-btn';
     pauseMenuShowPage = function (page) {
       var previousPage = pauseMenuPage;
@@ -8599,6 +8609,23 @@
       document.getElementById(id).addEventListener('click', function () {
         if (pauseMenuPage === 'main') returnFocus = id;
         pauseMenuShowPage(page);
+      });
+    }
+    if (document.documentElement.classList.contains('gm-iphone-guide')) {
+      document.getElementById('gm-screen-help-btn').hidden = false;
+      openWith('gm-screen-help-btn', 'screen');
+      document.getElementById('gm-screen-resume').addEventListener('click', function () {
+        document.getElementById('gm-resume-btn').click();
+      });
+      var copyGame = document.getElementById('gm-copy-game');
+      copyGame.addEventListener('click', function () {
+        var link = new URL('sluice/', location.href).href;
+        function manualCopy() { window.prompt('Copy this link into Safari', link); }
+        try {
+          navigator.clipboard.writeText(link).then(function () {
+            copyGame.textContent = 'Link copied';
+          }, manualCopy);
+        } catch (e) { manualCopy(); }
       });
     }
     openWith('gm-options-btn', 'options');
@@ -8646,7 +8673,7 @@
       }
       if (visible) {
         returnFocus = 'gm-resume-btn';
-        pauseMenuShowPage('main');
+        pauseMenuShowPage(pauseMenuPage === 'screen' ? 'screen' : 'main');
       } else {
         pauseMenuPage = 'main';
         // Enter is also the shop key. Returning focus to a button would

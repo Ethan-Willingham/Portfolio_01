@@ -481,6 +481,8 @@ async function remainingMenus() {
     }
   }
   await click('gm-fullscreen-btn'); await sleep(400);
-  await check('fullscreen console stays visible', 'document.body.classList.contains("gm-fs") && document.getElementById("game-canvas").getBoundingClientRect().bottom<=innerHeight');
+  await check('iPhone fullscreen guide freezes the mine', '__menuSmoke.state().paused && __menuSmoke.state().page==="screen" && !document.body.classList.contains("gm-fs")');
   await shot('console-fullscreen-phone');
+  await click('gm-screen-resume');
+  await check('iPhone resumes in the available viewport', '!__menuSmoke.state().paused && document.getElementById("game-canvas").getBoundingClientRect().bottom<=innerHeight');
 }

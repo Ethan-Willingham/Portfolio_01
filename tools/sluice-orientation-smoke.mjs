@@ -139,6 +139,10 @@ try {
   await checkMobileFit('portrait cold boot fills the browser tab automatically');
   check('portrait cold boot finishes behind the rotate screen', await game('isMobile && mobileLandscapeBlocked && !gamePaused') && await ev("!document.getElementById('gm-rotate-screen').hidden && document.getElementById('game-canvas').inert && document.getElementById('game-intro').dataset.state==='ready'"));
   await frozen('portrait boot freezes clock, physics, supplies and sound');
+  check('Safari toolbar tip is visible while turning the phone', await ev(`(() => {
+    const t=document.querySelector('.gm-toolbar-tip .gm-safari-tab'), r=t.getBoundingClientRect();
+    return r.width>0 && r.bottom<=innerHeight && t.textContent.includes('Hide Toolbar');
+  })()`));
   await screenshot('portrait-rotate-screen');
 
   await metrics(844, 390);
@@ -146,6 +150,27 @@ try {
   const noon = await game('timeOfDay');
   await sleep(700);
   check('rotation to landscape starts normal play', await game('!mobileLandscapeBlocked && gameRafId!==0 && timeOfDay>'+noon+' && !SluiceAudio.sfxStatus().paused') && await ev("document.getElementById('gm-rotate-screen').hidden && !document.getElementById('game-canvas').inert"));
+  check('first landscape view labels the iPhone guide without covering cash', await ev(`(() => {
+    const label=document.querySelector('.gm-full-label').getBoundingClientRect();
+    return label.width>0 && document.querySelector('.hc-right').getBoundingClientRect().right<label.left;
+  })()`));
+  await tapButton('gm-fullscreen-btn');
+  await waitFor(`__orientationTest("gamePaused && gameRafId===0 && pauseMenuPage==='screen'")`, 'iPhone display guide', 3000);
+  check('guide pauses the game without faking fullscreen', await ev(`document.getElementById('game-canvas').inert &&
+    !document.body.classList.contains('gm-fs') && !document.fullscreenElement &&
+    document.querySelector('.gm-screen-ways').innerText.includes('Add to Home Screen')`));
+  await metrics(568, 218);
+  check('compact Safari instructions and Resume fit above browser controls', await ev(`(() => {
+    const b=document.querySelector('.pause-body'), r=document.getElementById('gm-screen-resume').getBoundingClientRect();
+    return b.scrollHeight<=b.clientHeight && b.scrollWidth<=b.clientWidth && r.bottom<=innerHeight && r.height>=44;
+  })()`));
+  await screenshot('iphone-full-screen');
+  await metrics(844, 390);
+  await checkMobileFit('hiding the toolbar expands the paused game to fit');
+  await tapButton('gm-screen-resume');
+  await waitFor(`__orientationTest("!gamePaused && gameRafId!==0")`, 'close iPhone guide');
+  check('corner remains a full touch target during play', await ev(`document.querySelector('.gm-full-label').getBoundingClientRect().width===0 &&
+    document.getElementById('gm-fullscreen-btn').getBoundingClientRect().width>=44`));
   const dpadPoint = await game('(function(){var r=canvas.getBoundingClientRect();return{x:r.left+DPAD_CX,y:r.top+DPAD_CY-DPAD_SIZE*.25};})()');
   await touchAt(dpadPoint.x, dpadPoint.y);
   await sleep(150);
@@ -163,6 +188,10 @@ try {
   await tapButton('gm-pause-btn');
   await waitFor('__orientationTest("gamePaused")', 'tap pause', 3000);
   check('manual pause stops the loop', await game('gamePaused && gameRafId===0'));
+  await tapButton('gm-screen-help-btn');
+  await waitFor(`__orientationTest("pauseMenuPage==='screen'")`, 'open display guide from Pause');
+  await tapButton('gm-opt-back');
+  check('leaving the guide for Pause keeps manual pause', await game("gamePaused && pauseMenuPage==='main'"));
   await metrics(390, 844);
   await metrics(844, 390);
   check('rotation preserves a manual pause and its menu', await game('gamePaused && gameRafId===0 && SluiceAudio.sfxStatus().paused') && await ev("document.getElementById('game-pause').classList.contains('is-visible')"));
@@ -198,6 +227,8 @@ try {
   await metrics(1024, 768);
   await checkMobileFit('landscape iPad auto-fits in a normal tab');
   await sleep(250);
+  check('iPad keeps its native fullscreen control', await ev(`!document.getElementById('gm-fullscreen-btn').hidden &&
+    !document.querySelector('.gm-full-label').getBoundingClientRect().width && document.getElementById('gm-screen-help-btn').hidden`));
   check('landscape iPad plays normally', await game('!mobileLandscapeBlocked && gameRafId!==0'));
 
   await send('Emulation.setTouchEmulationEnabled', { enabled: false });

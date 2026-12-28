@@ -27,7 +27,7 @@
     // Match the active control scheme, including iPads with a desktop UA.
     card.querySelector('.pause-touch').hidden = !isMobile;
     card.querySelectorAll('.pause-keys, .pause-nav kbd').forEach(function (el) { el.hidden = isMobile; });
-    var titles = { main: 'Paused', options: 'Options', exhaust: 'Exhaust', controls: 'Controls', loading: 'Loading report', restart: 'Start a new game?' };
+    var titles = { main: 'Paused', screen: 'Full screen on iPhone', options: 'Options', exhaust: 'Exhaust', controls: 'Controls', loading: 'Loading report', restart: 'Start a new game?' };
     var returnFocus = 'gm-resume-btn';
     pauseMenuShowPage = function (page) {
       var previousPage = pauseMenuPage;
@@ -59,6 +59,23 @@
       document.getElementById(id).addEventListener('click', function () {
         if (pauseMenuPage === 'main') returnFocus = id;
         pauseMenuShowPage(page);
+      });
+    }
+    if (document.documentElement.classList.contains('gm-iphone-guide')) {
+      document.getElementById('gm-screen-help-btn').hidden = false;
+      openWith('gm-screen-help-btn', 'screen');
+      document.getElementById('gm-screen-resume').addEventListener('click', function () {
+        document.getElementById('gm-resume-btn').click();
+      });
+      var copyGame = document.getElementById('gm-copy-game');
+      copyGame.addEventListener('click', function () {
+        var link = new URL('sluice/', location.href).href;
+        function manualCopy() { window.prompt('Copy this link into Safari', link); }
+        try {
+          navigator.clipboard.writeText(link).then(function () {
+            copyGame.textContent = 'Link copied';
+          }, manualCopy);
+        } catch (e) { manualCopy(); }
       });
     }
     openWith('gm-options-btn', 'options');
@@ -106,7 +123,7 @@
       }
       if (visible) {
         returnFocus = 'gm-resume-btn';
-        pauseMenuShowPage('main');
+        pauseMenuShowPage(pauseMenuPage === 'screen' ? 'screen' : 'main');
       } else {
         pauseMenuPage = 'main';
         // Enter is also the shop key. Returning focus to a button would

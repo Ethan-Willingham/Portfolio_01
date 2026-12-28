@@ -30,6 +30,13 @@ The first gesture unlocks audio. The game can run without persistent storage,
 in which case Pause warns that progress lasts only for this tab. The two v29
 save slots (`sluice.hollow.v4.a` and `.b`) remain separate from v28 saves.
 
+On iPhone, the rotation prompt shows the Safari Page Menu and Hide Toolbar
+steps. Full screen in the top right or in Pause opens the same guide without
+advancing the game. After the first action, the corner label collapses into a
+44px button. A Home Screen launch skips this guide. Safari tabs and Home
+Screen apps have separate local saves. Keep the in-tab instructions first so
+returning players can expand the view without switching saves.
+
 Run `node tools/sluice-orientation-smoke.mjs` after rebuilding. It exercises
 the public page layout, changing toolbar height, rotation while paused and
 rotation during an active bathhouse hose gesture.
