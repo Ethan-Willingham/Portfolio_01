@@ -22,6 +22,12 @@ if(location.search.indexOf('shader-failure')>=0)shaderWarmRig=function(){throw E
 window.__loadingSmoke=(function(){
   var realLoop=loop,realInit=init,initEvents=[],revealEvents=[],lastBeginFrame=-1,loadingTicks=0,hiddenMotion=0;
   var realResize=resize,resizeCalls=0,atReveal;
+  var realGenerate=generateWorld, generated=0, realPrime=weatherPrimeClouds, queuedClouds=0;
+  generateWorld=function(){generated++;return realGenerate.apply(this,arguments);};
+  weatherPrimeClouds=function(){
+    realPrime();
+    queuedClouds=weatherBakeJobs.length;
+  };
   resize=function(){if(!resolutionBatchDepth)resizeCalls++;return realResize.apply(this,arguments);};
   loop=function(t){
     if(window.__loadingTestHold && introPhase!=='done') {lastTime=t;gameRafId=requestAnimationFrame(loop);return;}
@@ -34,10 +40,10 @@ window.__loadingSmoke=(function(){
     return result;
   };
   init=function(){
-    initEvents.push({active:!!(window.SluiceLoading && SluiceLoading.active()),
+    initEvents.push({active:!!(window.SluiceLoading && SluiceLoading.active()),savedGrid:Array.isArray(arguments[0]),queuedClouds:queuedClouds,
       state:document.getElementById('game-intro').dataset.state,
       framesSinceBegin:lastBeginFrame<0 ? null : window.__loadingFrames-lastBeginFrame,preset:window.gm&&gm.activePreset});
-    return realInit();
+    return realInit.apply(this,arguments);
   };
   var realBegin=SluiceLoading.begin;
   SluiceLoading.begin=function(){lastBeginFrame=window.__loadingFrames;return realBegin.apply(this,arguments);};
@@ -55,15 +61,15 @@ window.__loadingSmoke=(function(){
     });
   }).observe(document.getElementById('game-intro'),{attributes:true,attributeFilter:['data-state']});
   return {
-    state:function(){return {version:GAME_VERSION,intro:introPhase,paused:gamePaused,atReveal:atReveal,
-      x:player.x,y:player.y,fuel:player.fuel,money:money,keys:Object.keys(keys).filter(function(k){return keys[k];}),
+    state:function(){return {version:GAME_VERSION,intro:introPhase,paused:gamePaused,atReveal:atReveal,generated:generated,
+      x:player.x,y:player.y,fuel:player.fuel,money:money,topsoil:paydirt && paydirt.stored.topsoil,keys:Object.keys(keys).filter(function(k){return keys[k];}),
       touch:!!touch.active,initEvents:initEvents,revealEvents:revealEvents,loadingTicks:loadingTicks,hiddenMotion:hiddenMotion,bootError:window.__bootErr || null,
       loaderActive:SluiceLoading.active(),worldReady:!!world.length,gpuWater:!!liquidWGPU,gpuJello:!!jelloWGPU,gpuSmoke:!!smokeWGPU,
       jelloCheck:!!(jelloWGPU && jelloWGPU.selfTestOk),cpuSlimes:jelloBodies.length,
-      stable:gameLoadingStableFrames,settled:introSettledFrames,preset:gm.activePreset,workerFailed:weatherBakeWorkerFailed,
+      settled:introSettledFrames,preset:gm.activePreset,workerFailed:weatherBakeWorkerFailed,
       planetReady:!!planetSurface && planetSurface.lightKey !== '',moonReady:!!moonPhaseDisc,moonImageReady:moonImageReady,
       resizeCalls:resizeCalls,canvas:[canvas.width,canvas.height],cssPixels:viewW*viewH,pixelBudget:RES_PIXEL_BUDGET,choice:SluiceOptions.graphicsChoice};},
-    saveMarker:function(){money=12345;saveNow('loading smoke');return money;},
+    saveMarker:function(){money=12345;paydirt.stored.topsoil=42;saveNow('loading smoke');return money;},
     hold:function(on){window.__loadingTestHold=on;},
     recover:function(cold){
       if(cold){terrainChunkCache={};terrainChunkCount=0;}
@@ -288,6 +294,9 @@ try{
   await visible('loader stays present during world warmup');await heldInput();await shot('world-warmup');
   await ev('__loadingSmoke.hold(false)');const first=await ready('fresh boot');await shot('fresh-ready');
   const firstLines=reports.at(-1).history.map(h=>h.text);
+  check('a fresh boot generates one mine',first.generated===1 && !first.initEvents[0].savedGrid);
+  check('the initial cloud set was queued before terrain generation',
+    first.initEvents[0].queuedClouds===reports.at(-1).report.tasks.find(t=>t.id==='scene').counts.clouds.total && first.initEvents[0].queuedClouds>0);
   check('fresh boot names ore placement and drawing work',firstLines.includes('World generation') && firstLines.includes('Shader warm-up') && !firstLines.includes('Save restoration'));
   check('Rig ready appears only on a finished boot',reports.at(-1).history.some(h=>h.state==='revealing' && h.text==='Rig ready') && !reports.at(-1).history.some(h=>h.state==='loading' && h.text==='Rig ready'));
   check('real loading frames do not simulate hidden gameplay',first.loadingTicks>0 && first.hiddenMotion===0);
@@ -310,7 +319,7 @@ try{
   const frames=reports.at(-1).report.tasks.find(t=>t.id==='scene').counts.frames;
   // The last complete frame can start the GPU fence in the same browser paint.
   check('frame counter uses complete frames only',frames.done===frames.total && reports.at(-1).history.some(h=>
-    h.text==='Frame timing' && parseInt(h.work)>0 && parseInt(h.work)<frames.total && h.work.endsWith('/'+frames.total+' frames')));
+    h.text==='Frame check' && parseInt(h.work)>0 && parseInt(h.work)<frames.total && h.work.endsWith('/'+frames.total+' frames')));
   const partial=warmReadings.filter(p=>p.draws>0 && p.draws<draws);
   check('drawing progress is observable between actual passes',partial.length>0);
   check('settled step counts never move backwards during boot',warmReadings.every((p,i)=>i===0||p.completed>=warmReadings[i-1].completed));
@@ -330,6 +339,8 @@ try{
   faults.set('/js/sluice.js','hold');await navigate('returning-save');
   await visible('returning save has an immediate loader');release('/js/sluice.js');
   const restored=await ready('returning save');check('returning load preserves the saved run',restored.money===12345);
+  check('restoring the mine preserves deposited paydirt',restored.topsoil===42);
+  check('restoring a save skips fresh map generation',restored.generated===0 && restored.initEvents.length===1 && restored.initEvents[0].savedGrid);
   const returnLines=reports.at(-1).history.map(h=>h.text);
   check('returning boot explains restored progress',reports.at(-1).history.some(h=>h.text==='Save restoration' && h.plain.includes('tunnels')));
   check('returning boot names save restoration',returnLines.includes('Save restoration') && !returnLines.includes('World generation'));
@@ -346,6 +357,7 @@ try{
   check('new game paints loading before heavy initialization',init.active && init.state==='loading' && init.framesSinceBegin>=2);
   await heldInput();await shot('new-game-loading');
   await ev('__loadingSmoke.hold(false)');const fresh=await ready('new game');check('confirmed new game resets progress',fresh.money<12345);
+  check('new game generates exactly one replacement mine',fresh.generated===1 && !init.savedGrid);
   check('confirmed restart names fresh generation',reports.at(-1).report.tasks.find(t=>t.id==='world').caption==='Seeding ore veins');
   check('new scene report retains original boot and reports cached effects',await ev('SluiceLoading.reports()[0].kind==="boot" && SluiceLoading.report().total===4 && SluiceLoading.report().tasks.find(t=>t.id==="shaders").state==="skipped"'));
   await ev('__loadingSmoke.saveMarker()');

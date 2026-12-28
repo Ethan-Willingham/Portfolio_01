@@ -1,6 +1,6 @@
   /* ---- Init ---- */
 
-  function init() {
+  function init(savedGrid) {
     lunarReset();
     devWaterStop();
     if (introPhase === 'done') beginSceneLoading('Preparing your mine');
@@ -37,12 +37,18 @@
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
     rainReset(rainNewWorldEnabled(), snowNewWorldEnabled());
-    generateWorld();
-    if (typeof hollowsGenerate === 'function') hollowsGenerate();
-    if (typeof watershedGenerate === 'function') watershedGenerate();
-    rainSeedLakes();
-    snowSeedWorld();
-    lightingInit();              // seed fog-of-war from the open sky (185-lighting.js)
+    if (savedGrid) {
+      // saveApply restores the lakes, weather, residents and lighting from
+      // this grid. The rig and transient systems below still need a reset.
+      world = savedGrid;
+    } else {
+      generateWorld();
+      if (typeof hollowsGenerate === 'function') hollowsGenerate();
+      if (typeof watershedGenerate === 'function') watershedGenerate();
+      rainSeedLakes();
+      snowSeedWorld();
+      lightingInit();
+    }
     terrainChunkCache = {};
     terrainChunkCount = 0;
     terrainChunkUseTick = 0;

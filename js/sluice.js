@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.8.1';
+  var GAME_VERSION = 'v29.8.2';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -3938,7 +3938,11 @@
     // Surface residents seed themselves against the new terrain.
     resetJello();
     var OCEAN_FLOOR = 8;   // ocean shelf depth; real water + horizon are a P0.6 follow-up
+    // Keep the full save grid. Below the single town every row is solid
+    // bedrock, so it needs neither region lookups nor cave smoothing.
+    var terrainEnd = SINGLE_TOWN ? Math.min(TOTAL_ROWS, SKY_ROWS + TOWN_DEPTHS[0]) : TOTAL_ROWS;
     for (var r = 0; r < TOTAL_ROWS; r++) {
+      if (r >= terrainEnd) { world.push(new Array(COLS).fill(BEDROCK_PROTO)); continue; }
       var row = [];
       for (var c = 0; c < COLS; c++) {
         if (r < SKY_ROWS) { row.push(null); continue; }
@@ -3983,28 +3987,25 @@
     // Each pass: stone tiles with <4 stone neighbors revert to dirt (trims
     // thin protrusions); dirt tiles with >=5 stone neighbors become stone
     // (fills concave nooks). Four passes settle into smooth cave-like shapes.
+    // One zero-padded snapshot for all four passes. The border counts
+    // off-map neighbors as empty, just like the sky and bedrock rows.
+    var stride = COLS + 2, isStone = new Uint8Array((terrainEnd + 2) * stride);
     for (var pass = 0; pass < 4; pass++) {
-      var isStone = [];
-      for (var sr = 0; sr < TOTAL_ROWS; sr++) {
-        var srow = [];
+      for (var sr = SKY_ROWS; sr < terrainEnd; sr++) {
+        var offset = (sr + 1) * stride + 1;
         var srRow = world[sr];
         for (var sc = 0; sc < COLS; sc++) {
-          srow.push(!!(srRow && srRow[sc] && srRow[sc].type === 'stone'));
+          isStone[offset + sc] = srRow[sc] && srRow[sc].type === 'stone' ? 1 : 0;
         }
-        isStone.push(srow);
       }
-      for (var cr = SKY_ROWS; cr < TOTAL_ROWS; cr++) {
+      for (var cr = SKY_ROWS; cr < terrainEnd; cr++) {
         for (var cc = 0; cc < COLS; cc++) {
           var cell = world[cr][cc];
           if (!cell || (cell.type !== 'stone' && cell.type !== 'dirt')) continue;
-          var stoneN = 0;
-          for (var ddr = -1; ddr <= 1; ddr++) {
-            for (var ddc = -1; ddc <= 1; ddc++) {
-              if (ddr === 0 && ddc === 0) continue;
-              var snr = isStone[cr + ddr];
-              if (snr && snr[cc + ddc]) stoneN++;
-            }
-          }
+          var at = (cr + 1) * stride + cc + 1;
+          var stoneN = isStone[at-stride-1] + isStone[at-stride] + isStone[at-stride+1] +
+            isStone[at-1] + isStone[at+1] +
+            isStone[at+stride-1] + isStone[at+stride] + isStone[at+stride+1];
           if (cell.type === 'stone' && stoneN < 4) {
             world[cr][cc] = { type: 'dirt', hp: ORES.dirt.hp };
           } else if (cell.type === 'dirt' && stoneN >= 5) {
@@ -4852,7 +4853,7 @@
   }
   /* ---- Init ---- */
 
-  function init() {
+  function init(savedGrid) {
     lunarReset();
     devWaterStop();
     if (introPhase === 'done') beginSceneLoading('Preparing your mine');
@@ -4889,12 +4890,18 @@
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
     rainReset(rainNewWorldEnabled(), snowNewWorldEnabled());
-    generateWorld();
-    if (typeof hollowsGenerate === 'function') hollowsGenerate();
-    if (typeof watershedGenerate === 'function') watershedGenerate();
-    rainSeedLakes();
-    snowSeedWorld();
-    lightingInit();              // seed fog-of-war from the open sky (185-lighting.js)
+    if (savedGrid) {
+      // saveApply restores the lakes, weather, residents and lighting from
+      // this grid. The rig and transient systems below still need a reset.
+      world = savedGrid;
+    } else {
+      generateWorld();
+      if (typeof hollowsGenerate === 'function') hollowsGenerate();
+      if (typeof watershedGenerate === 'function') watershedGenerate();
+      rainSeedLakes();
+      snowSeedWorld();
+      lightingInit();
+    }
     terrainChunkCache = {};
     terrainChunkCount = 0;
     terrainChunkUseTick = 0;
@@ -5669,7 +5676,6 @@
   var gameLoadingPauseReason = '';
   var gameLoadingFirstReadyAt = 0;
   var gameLoadingFence = null;
-  var gameLoadingStableFrames = 0;
   var LOADING_COMPLETE_FRAMES = 6;
   var gamePhysicsBlocked = false;
   // First-use driver compilation can exceed the former eight-second gate.
@@ -5732,7 +5738,6 @@
     introSettledFrames = 0;
     introWarmupFramesRun = 0;
     gameLoadingFirstReadyAt = 0;
-    gameLoadingStableFrames = 0;
     clearLoadingFence();
     terrainWarmupFrames = 3;
     clearLoadingInput();
@@ -6032,7 +6037,6 @@
     if (gameLoadingWorkPending || !gameLoadingAssetsReady || introPhase === 'revealing') return;
     clearLoadingInput();
     if (!gameLoadingFence) {
-      var warmStart = performance.now();
       updateCamera();
       treesUpdate(0);
       updateWeather(0);
@@ -6047,7 +6051,7 @@
       render();
       // First-use GPU programs compile here, under the cover (046).
       if (prepareShaderWarmup()) {
-        introSettledFrames = 0; gameLoadingStableFrames = 0;
+        introSettledFrames = 0;
         loadingSceneTask('running');
         return;
       }
@@ -6059,13 +6063,10 @@
       var ready = materialsReady && gameLoadingAssetsReady && terrainChunkPendingThisFrame === 0 && loadingCloudsReady();
       introSettledFrames = ready ? introSettledFrames + 1 : 0;
       if (ready && !gameLoadingFirstReadyAt) gameLoadingFirstReadyAt = performance.now();
-      gameLoadingStableFrames = ready && performance.now() - warmStart <= 8 ? gameLoadingStableFrames + 1 : 0;
       loadingSceneTask('running');
-      // Require complete cache frames without expensive warmup work. A busy or
-      // slower device gets a bounded fallback after readiness, never an endless
-      // demand for a frame rate its selected preset cannot sustain.
-      if (introSettledFrames < LOADING_COMPLETE_FRAMES || (gameLoadingStableFrames < LOADING_COMPLETE_FRAMES &&
-          performance.now() - gameLoadingFirstReadyAt < 2000)) return;
+      // A complete frame can take more than 8 ms on a slower device. Require
+      // consecutive complete frames, then wait for the actual GPU queues.
+      if (introSettledFrames < LOADING_COMPLETE_FRAMES) return;
       loadingSceneTask(weatherBakeWorkerFailed ? 'fallback' : 'done', ' Planet and moon prepared.' +
         (weatherBakeWorkerFailed ? ' Cloud worker unavailable; images built on the main thread.' : ''));
       if (window.SluiceLoading) window.SluiceLoading.environment({ cloudWorker: weatherBakeWorkerFailed ? 'main-thread fallback' : 'available',
@@ -7242,12 +7243,12 @@
     return best;
   }
 
-  // Apply a loaded envelope ON TOP of a fresh init(). init() already rebuilt
-  // every transient system against a fresh random world; this swaps in the
-  // saved grid + profile and re-derives the world-dependent caches.
-  function saveApply(env) {
+  // At boot, initialize the rig against the decoded mine. In-session
+  // restores already have the transient systems and only swap the grid.
+  function saveApply(env, startup) {
     var dec = saveDecodeWorld(env.world);
-    world = dec.grid;
+    if (startup) init(dec.grid);
+    else world = dec.grid;
     if (typeof hollowsRestore === 'function') hollowsRestore(env.hollows);
     terrainClearedKinds = dec.clearedKinds;
     // Worldgen side-outputs that must match the saved grid, not the fresh one.
@@ -49334,13 +49335,31 @@
   // Geometry baking is pure numeric work. Keep the same noise, resolution and
   // lighting, but run it away from the animation thread. Only completed maps
   // replace a sprite; clouds keep their previous image while a new one bakes.
-  var weatherBakeWorker = null, weatherBakePending = null, weatherBakeWorkerFailed = false;
+  var weatherBakeWorker = null, weatherBakeJobs = [], weatherBakeWorkerFailed = false;
   function weatherStopBakeWorker() {
     if (weatherBakeWorker) weatherBakeWorker.terminate();
-    weatherBakeWorker = null; weatherBakePending = null; weatherBakeWorkerFailed = true;
+    weatherBakeWorker = null; weatherBakeJobs.length = 0; weatherBakeWorkerFailed = true;
   }
-  function weatherQueueBake(ci, vi, motion) {
-    if (weatherBakePending) return false;
+  function weatherShapeKey() {
+    return Math.round(weatherTune.softness * 8) * 97 + Math.round(weatherTune.rimGlow * 8);
+  }
+  // All initial shapes use the same fixed clock. Queue the set on the one
+  // worker before world setup blocks the main thread. Messages and results
+  // stay in order. Live morphs still sample the wind one request at a time.
+  function weatherPrimeClouds() {
+    if (cloudSprites || !weatherTune.enabled || PERF_DISABLE_WEATHER || PERF_DISABLE_NIGHTSKY ||
+        weather.cov < 0.02 || typeof Worker !== 'function') return;
+    weatherInitSprites();
+    cloudBakeKey = weatherShapeKey();
+    for (var ci = 0; ci < CLOUD_CLASSES.length; ci++) {
+      for (var vi = 0; vi < CLOUD_VARIANTS; vi++) {
+        if (!weatherQueueBake(ci, vi, false, true)) return;
+      }
+    }
+    weatherQueueBake(-1, 0, false, true);
+  }
+  function weatherQueueBake(ci, vi, motion, preload) {
+    if (!preload && weatherBakeJobs.length) return false;
     if (!weatherBakeWorker && !weatherBakeWorkerFailed) {
       var url;
       try {
@@ -49351,14 +49370,15 @@
         url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
         weatherBakeWorker = new Worker(url);
         weatherBakeWorker.onmessage = function (event) {
-          var job = weatherBakePending;
+          var job = weatherBakeJobs.shift();
           if (!job) return;
           var target = job.target;
           if (job.veil) {
             target.lum = event.data.lum; target.den = event.data.den;
             target.ready = true; target.recolorDirty = true; target.dirty = false;
           } else weatherAcceptSprite(target, event.data, job);
-          weatherBakePending = null;
+          // The timeout measures a stall in the worker, not the whole batch.
+          if (weatherBakeJobs.length) { weatherBakeJobs[0].at = performance.now(); return; }
           // The loading cover needs the whole cast. Keep the worker busy
           // between frames instead of paying a frame of idle time per image.
           // Live weather retains its usual one-dispatch-per-draw pacing.
@@ -49376,13 +49396,14 @@
       phase: motion ? S.phase + S.step : weather.morph, wind: wind,
       travel: motion ? S.travel + (wind + S.wind) * 0.5 * S.step : 0 };
     if (!weatherBakeWorker) {
+      if (preload) return false;
       // Worker unavailable or blocked: the synchronous renderer is
       // still a complete fallback, including during the loading screen.
       if (ci < 0) weatherBakeVeil(); else weatherBakeSprite(ci, vi, job);
       return true;
     }
     job.at = performance.now();
-    weatherBakePending = job;
+    weatherBakeJobs.push(job);
     try {
       weatherBakeWorker.postMessage({ veil: ci < 0, w: VEIL_TW, h: VEIL_TH,
         c: ci < 0 ? null : CLOUD_CLASSES[ci], vi: vi, softness: weatherTune.softness,
@@ -49392,8 +49413,8 @@
   }
 
   function weatherQueueNextBake() {
-    if (weatherBakePending && performance.now() - weatherBakePending.at > 3000) weatherStopBakeWorker();
-    if (weatherBakePending) return;
+    if (weatherBakeJobs.length && performance.now() - weatherBakeJobs[0].at > 3000) weatherStopBakeWorker();
+    if (weatherBakeJobs.length) return;
     var bakeCount = CLOUD_CLASSES.length * CLOUD_VARIANTS;
     for (var bi = 0; bi < bakeCount; bi++) {
       var slot = (cloudBakeCursor + bi) % bakeCount;
@@ -49440,7 +49461,7 @@
       }
       if (!S.next && request < 0) request = slot;
     }
-    if (request < 0 || weatherBakePending || veilTile.dirty) return;
+    if (request < 0 || weatherBakeJobs.length || veilTile.dirty) return;
     // With no Worker, leave some frames clear even in a very crowded sky.
     if (weatherBakeWorkerFailed && weather.morph - cloudLastSync < 0.010) return;
     if (weatherQueueBake(Math.floor(request / CLOUD_VARIANTS), request % CLOUD_VARIANTS, true))
@@ -50032,7 +50053,7 @@
 
     // STAGE 1: dispatch one dirty sprite at a time. Loading waits for the
     // completed cast; live changes keep drawing each previous complete map.
-    var bakeKey = Math.round(weatherTune.softness * 8) * 97 + Math.round(weatherTune.rimGlow * 8);
+    var bakeKey = weatherShapeKey();
     cloudFrame++;
     if (bakeKey !== cloudBakeKey) {
       cloudBakeKey = bakeKey;
@@ -100704,10 +100725,12 @@
     }
 
     var readStartupSave = function () {
-      // Persistent save (047-save.js): read the newest valid slot BEFORE init
-      // (synchronous localStorage), run the normal fresh init, then overlay the
-      // saved world + profile. If the overlay throws, re-init so a corrupt save
-      // can never strand the player on a half-applied world.
+      if (window.SluiceLoading) {
+        weatherPrimeClouds();
+        if (window.SluiceAudio && SluiceAudio.prepare) SluiceAudio.prepare();
+      }
+      // Choose the grid before initialization. A failed restore still gets
+      // a complete fresh init, including generation of the replacement mine.
       var __saveEnv = null;
       try { __saveEnv = saveLoadEnvelope(); } catch (e) {
         if (window.SluiceLoading) window.SluiceLoading.environment({ saveWarning: 'Save read failed: ' + e });
@@ -100719,10 +100742,9 @@
       return __saveEnv;
     };
     queueSceneLoading('Checking for a save', function (__saveEnv) {
-      init();
       if (__saveEnv) {
         try {
-          saveApply(__saveEnv);
+          saveApply(__saveEnv, true);
           console.log('save: resumed (slot n=' + (__saveEnv.n || 0) + ', $' + money + ', depth record ' + depthRecord + 'm)');
         } catch (e) {
           gameLoadingWorldDetail = 'Save restore failed; created a fresh mine';
@@ -100731,7 +100753,7 @@
           try { console.error('save: apply failed, starting fresh:', e); } catch (_) {}
           init();
         }
-      }
+      } else init();
       syncFireplacePresetPanel();
       track('game_started');
       prepareLoadingAssets();

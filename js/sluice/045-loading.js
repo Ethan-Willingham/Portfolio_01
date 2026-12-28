@@ -6,7 +6,6 @@
   var gameLoadingPauseReason = '';
   var gameLoadingFirstReadyAt = 0;
   var gameLoadingFence = null;
-  var gameLoadingStableFrames = 0;
   var LOADING_COMPLETE_FRAMES = 6;
   var gamePhysicsBlocked = false;
   // First-use driver compilation can exceed the former eight-second gate.
@@ -69,7 +68,6 @@
     introSettledFrames = 0;
     introWarmupFramesRun = 0;
     gameLoadingFirstReadyAt = 0;
-    gameLoadingStableFrames = 0;
     clearLoadingFence();
     terrainWarmupFrames = 3;
     clearLoadingInput();
@@ -369,7 +367,6 @@
     if (gameLoadingWorkPending || !gameLoadingAssetsReady || introPhase === 'revealing') return;
     clearLoadingInput();
     if (!gameLoadingFence) {
-      var warmStart = performance.now();
       updateCamera();
       treesUpdate(0);
       updateWeather(0);
@@ -384,7 +381,7 @@
       render();
       // First-use GPU programs compile here, under the cover (046).
       if (prepareShaderWarmup()) {
-        introSettledFrames = 0; gameLoadingStableFrames = 0;
+        introSettledFrames = 0;
         loadingSceneTask('running');
         return;
       }
@@ -396,13 +393,10 @@
       var ready = materialsReady && gameLoadingAssetsReady && terrainChunkPendingThisFrame === 0 && loadingCloudsReady();
       introSettledFrames = ready ? introSettledFrames + 1 : 0;
       if (ready && !gameLoadingFirstReadyAt) gameLoadingFirstReadyAt = performance.now();
-      gameLoadingStableFrames = ready && performance.now() - warmStart <= 8 ? gameLoadingStableFrames + 1 : 0;
       loadingSceneTask('running');
-      // Require complete cache frames without expensive warmup work. A busy or
-      // slower device gets a bounded fallback after readiness, never an endless
-      // demand for a frame rate its selected preset cannot sustain.
-      if (introSettledFrames < LOADING_COMPLETE_FRAMES || (gameLoadingStableFrames < LOADING_COMPLETE_FRAMES &&
-          performance.now() - gameLoadingFirstReadyAt < 2000)) return;
+      // A complete frame can take more than 8 ms on a slower device. Require
+      // consecutive complete frames, then wait for the actual GPU queues.
+      if (introSettledFrames < LOADING_COMPLETE_FRAMES) return;
       loadingSceneTask(weatherBakeWorkerFailed ? 'fallback' : 'done', ' Planet and moon prepared.' +
         (weatherBakeWorkerFailed ? ' Cloud worker unavailable; images built on the main thread.' : ''));
       if (window.SluiceLoading) window.SluiceLoading.environment({ cloudWorker: weatherBakeWorkerFailed ? 'main-thread fallback' : 'available',

@@ -2124,10 +2124,12 @@
     }
 
     var readStartupSave = function () {
-      // Persistent save (047-save.js): read the newest valid slot BEFORE init
-      // (synchronous localStorage), run the normal fresh init, then overlay the
-      // saved world + profile. If the overlay throws, re-init so a corrupt save
-      // can never strand the player on a half-applied world.
+      if (window.SluiceLoading) {
+        weatherPrimeClouds();
+        if (window.SluiceAudio && SluiceAudio.prepare) SluiceAudio.prepare();
+      }
+      // Choose the grid before initialization. A failed restore still gets
+      // a complete fresh init, including generation of the replacement mine.
       var __saveEnv = null;
       try { __saveEnv = saveLoadEnvelope(); } catch (e) {
         if (window.SluiceLoading) window.SluiceLoading.environment({ saveWarning: 'Save read failed: ' + e });
@@ -2139,10 +2141,9 @@
       return __saveEnv;
     };
     queueSceneLoading('Checking for a save', function (__saveEnv) {
-      init();
       if (__saveEnv) {
         try {
-          saveApply(__saveEnv);
+          saveApply(__saveEnv, true);
           console.log('save: resumed (slot n=' + (__saveEnv.n || 0) + ', $' + money + ', depth record ' + depthRecord + 'm)');
         } catch (e) {
           gameLoadingWorldDetail = 'Save restore failed; created a fresh mine';
@@ -2151,7 +2152,7 @@
           try { console.error('save: apply failed, starting fresh:', e); } catch (_) {}
           init();
         }
-      }
+      } else init();
       syncFireplacePresetPanel();
       track('game_started');
       prepareLoadingAssets();

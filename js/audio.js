@@ -1202,6 +1202,9 @@ var SluiceAudio = (function () {
 
   // ===== public API =========================================================
   return {
+    // Open the device under the loading cover. Playback and the SFX bank
+    // still follow the usual game state and real input events.
+    prepare: function () { if (!ctx && !disabled && enabled && !audioInactive) ensure(); },
     unlock: unlock,
     isReady: function () { return !!ctx && !disabled; },
     isDisabled: function () { return disabled; },

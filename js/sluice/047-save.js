@@ -332,12 +332,12 @@
     return best;
   }
 
-  // Apply a loaded envelope ON TOP of a fresh init(). init() already rebuilt
-  // every transient system against a fresh random world; this swaps in the
-  // saved grid + profile and re-derives the world-dependent caches.
-  function saveApply(env) {
+  // At boot, initialize the rig against the decoded mine. In-session
+  // restores already have the transient systems and only swap the grid.
+  function saveApply(env, startup) {
     var dec = saveDecodeWorld(env.world);
-    world = dec.grid;
+    if (startup) init(dec.grid);
+    else world = dec.grid;
     if (typeof hollowsRestore === 'function') hollowsRestore(env.hollows);
     terrainClearedKinds = dec.clearedKinds;
     // Worldgen side-outputs that must match the saved grid, not the fresh one.

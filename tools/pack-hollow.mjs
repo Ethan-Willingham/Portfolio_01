@@ -32,13 +32,14 @@ function stylesheet(file) {
 
 // Store binary files as inert HTML data blocks. Decode on demand to keep the
 // audio engine's queue, memory budget, playback controls and timing intact.
-const files = new Set(['assets/images/moon.jpg']);
+const images = new Set(['assets/images/moon.jpg']);
+const audio = new Set();
 for (const [, file] of game.matchAll(/['"](assets\/shop\/[^'"]+\.png)['"]/g)) {
-  if (fs.existsSync(src(file))) files.add(file); // Optional station masks and alternate backgrounds.
+  if (fs.existsSync(src(file))) images.add(file); // Optional station masks and alternate backgrounds.
 }
 for (const folder of ['assets/sfx', 'assets/music']) {
   for (const name of fs.readdirSync(src(folder)).sort()) {
-    if (/\.(m4a|wav|ogg|mp3)$/i.test(name)) files.add(folder + '/' + name);
+    if (/\.(m4a|wav|ogg|mp3)$/i.test(name)) audio.add(folder + '/' + name);
   }
 }
 const reader = String.raw`
@@ -49,6 +50,9 @@ const HollowFiles = {
     return (path.endsWith('.png') ? 'data:image/png;base64,' : 'data:image/jpeg;base64,') + tag.textContent;
   },
   async read(path) {
+    // An early tap may unlock sound while the browser is still parsing the bank.
+    if (document.readyState === 'loading') await new Promise(done =>
+      document.addEventListener('DOMContentLoaded', done, { once: true }));
     const tag = document.getElementById('hollow:' + path.split('?')[0]);
     if (!tag) return { ok: false };
     const data = tag.textContent;
@@ -99,19 +103,25 @@ const html = read('grand-motherload.html')
   });
 
 const parts = html.split(marker);
-if (parts.length !== 2 || /googletagmanager\.com|\bgtag\(|<script\b[^>]*\ssrc="/i.test(html)) {
+if (parts.length !== 2 || !parts[1].includes('</body>') || /googletagmanager\.com|\bgtag\(|<script\b[^>]*\ssrc="/i.test(html)) {
   throw new Error('Unexpected script dependencies in grand-motherload.html');
 }
 fs.mkdirSync(path.dirname(output), { recursive: true });
 const fd = fs.openSync(output, 'w');
 try {
-  fs.writeFileSync(fd, parts[0]);
-  for (const file of files) {
+  function writeMedia(file) {
     if (!/^[\w./ -]+$/.test(file)) throw new Error('Unexpected media filename ' + file);
     fs.writeFileSync(fd, '<script type="application/octet-stream" id="hollow:' + file + '">' + encode(file) + '</script>\n');
   }
-  fs.writeFileSync(fd, parts[1]);
+  // Images are looked up synchronously. Put the large, on-demand audio
+  // blocks last so the simulation and graphics can start during parsing.
+  const end = parts[1].lastIndexOf('</body>');
+  fs.writeFileSync(fd, parts[0]);
+  images.forEach(writeMedia);
+  fs.writeFileSync(fd, parts[1].slice(0, end));
+  audio.forEach(writeMedia);
+  fs.writeFileSync(fd, parts[1].slice(end));
 } finally {
   fs.closeSync(fd);
 }
-console.log('Packed ' + files.size + ' media files into ' + output + ' (' + (fs.statSync(output).size / 1048576).toFixed(1) + ' MiB)');
+console.log('Packed ' + (images.size + audio.size) + ' media files into ' + output + ' (' + (fs.statSync(output).size / 1048576).toFixed(1) + ' MiB)');

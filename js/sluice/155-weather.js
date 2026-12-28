@@ -504,13 +504,31 @@
   // Geometry baking is pure numeric work. Keep the same noise, resolution and
   // lighting, but run it away from the animation thread. Only completed maps
   // replace a sprite; clouds keep their previous image while a new one bakes.
-  var weatherBakeWorker = null, weatherBakePending = null, weatherBakeWorkerFailed = false;
+  var weatherBakeWorker = null, weatherBakeJobs = [], weatherBakeWorkerFailed = false;
   function weatherStopBakeWorker() {
     if (weatherBakeWorker) weatherBakeWorker.terminate();
-    weatherBakeWorker = null; weatherBakePending = null; weatherBakeWorkerFailed = true;
+    weatherBakeWorker = null; weatherBakeJobs.length = 0; weatherBakeWorkerFailed = true;
   }
-  function weatherQueueBake(ci, vi, motion) {
-    if (weatherBakePending) return false;
+  function weatherShapeKey() {
+    return Math.round(weatherTune.softness * 8) * 97 + Math.round(weatherTune.rimGlow * 8);
+  }
+  // All initial shapes use the same fixed clock. Queue the set on the one
+  // worker before world setup blocks the main thread. Messages and results
+  // stay in order. Live morphs still sample the wind one request at a time.
+  function weatherPrimeClouds() {
+    if (cloudSprites || !weatherTune.enabled || PERF_DISABLE_WEATHER || PERF_DISABLE_NIGHTSKY ||
+        weather.cov < 0.02 || typeof Worker !== 'function') return;
+    weatherInitSprites();
+    cloudBakeKey = weatherShapeKey();
+    for (var ci = 0; ci < CLOUD_CLASSES.length; ci++) {
+      for (var vi = 0; vi < CLOUD_VARIANTS; vi++) {
+        if (!weatherQueueBake(ci, vi, false, true)) return;
+      }
+    }
+    weatherQueueBake(-1, 0, false, true);
+  }
+  function weatherQueueBake(ci, vi, motion, preload) {
+    if (!preload && weatherBakeJobs.length) return false;
     if (!weatherBakeWorker && !weatherBakeWorkerFailed) {
       var url;
       try {
@@ -521,14 +539,15 @@
         url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
         weatherBakeWorker = new Worker(url);
         weatherBakeWorker.onmessage = function (event) {
-          var job = weatherBakePending;
+          var job = weatherBakeJobs.shift();
           if (!job) return;
           var target = job.target;
           if (job.veil) {
             target.lum = event.data.lum; target.den = event.data.den;
             target.ready = true; target.recolorDirty = true; target.dirty = false;
           } else weatherAcceptSprite(target, event.data, job);
-          weatherBakePending = null;
+          // The timeout measures a stall in the worker, not the whole batch.
+          if (weatherBakeJobs.length) { weatherBakeJobs[0].at = performance.now(); return; }
           // The loading cover needs the whole cast. Keep the worker busy
           // between frames instead of paying a frame of idle time per image.
           // Live weather retains its usual one-dispatch-per-draw pacing.
@@ -546,13 +565,14 @@
       phase: motion ? S.phase + S.step : weather.morph, wind: wind,
       travel: motion ? S.travel + (wind + S.wind) * 0.5 * S.step : 0 };
     if (!weatherBakeWorker) {
+      if (preload) return false;
       // Worker unavailable or blocked: the synchronous renderer is
       // still a complete fallback, including during the loading screen.
       if (ci < 0) weatherBakeVeil(); else weatherBakeSprite(ci, vi, job);
       return true;
     }
     job.at = performance.now();
-    weatherBakePending = job;
+    weatherBakeJobs.push(job);
     try {
       weatherBakeWorker.postMessage({ veil: ci < 0, w: VEIL_TW, h: VEIL_TH,
         c: ci < 0 ? null : CLOUD_CLASSES[ci], vi: vi, softness: weatherTune.softness,
@@ -562,8 +582,8 @@
   }
 
   function weatherQueueNextBake() {
-    if (weatherBakePending && performance.now() - weatherBakePending.at > 3000) weatherStopBakeWorker();
-    if (weatherBakePending) return;
+    if (weatherBakeJobs.length && performance.now() - weatherBakeJobs[0].at > 3000) weatherStopBakeWorker();
+    if (weatherBakeJobs.length) return;
     var bakeCount = CLOUD_CLASSES.length * CLOUD_VARIANTS;
     for (var bi = 0; bi < bakeCount; bi++) {
       var slot = (cloudBakeCursor + bi) % bakeCount;
@@ -610,7 +630,7 @@
       }
       if (!S.next && request < 0) request = slot;
     }
-    if (request < 0 || weatherBakePending || veilTile.dirty) return;
+    if (request < 0 || weatherBakeJobs.length || veilTile.dirty) return;
     // With no Worker, leave some frames clear even in a very crowded sky.
     if (weatherBakeWorkerFailed && weather.morph - cloudLastSync < 0.010) return;
     if (weatherQueueBake(Math.floor(request / CLOUD_VARIANTS), request % CLOUD_VARIANTS, true))
@@ -1202,7 +1222,7 @@
 
     // STAGE 1: dispatch one dirty sprite at a time. Loading waits for the
     // completed cast; live changes keep drawing each previous complete map.
-    var bakeKey = Math.round(weatherTune.softness * 8) * 97 + Math.round(weatherTune.rimGlow * 8);
+    var bakeKey = weatherShapeKey();
     cloudFrame++;
     if (bakeKey !== cloudBakeKey) {
       cloudBakeKey = bakeKey;

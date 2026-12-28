@@ -26,6 +26,22 @@ of two preparation frames reads the save so the second can show either
 Technical names and explanations live together in the page controller.
 Keep the underlying task identifiers and counters independent of the copy.
 
+On a saved run, decode the grid once and pass it to initialization. Reset the
+rig and transient state, then restore the saved lakes, weather and lighting.
+Generate a mine only for a new run or after a failed restore. Single-town maps
+still contain every bedrock row. Cave smoothing stops at the solid boundary.
+
+Queue the first set of cloud images on the existing weather worker before
+reading the save. This lets it work during map setup. Each job gets its own
+timeout once it reaches the front of the queue. Live clouds still request
+one update at a time. If the worker fails, the renderer finishes the images.
+
+Open the audio device while the worker builds clouds so the first playable
+frame can reuse it. Only a real gesture unlocks the sound effects. The
+offline build places images before the scripts and audio after them. If
+a tap requests sound during parsing, the reader waits for the document
+to finish loading before it looks up the audio file.
+
 The U in SLUICE holds a little water and gold. Tap above the letters to
 drop a nugget, inside the U to stir the gravel, or along the creek to make
 a ripple. The letters themselves serve as the collision map. Two rows of
@@ -69,6 +85,10 @@ two presentation opportunities. An invalidated cache can reset its counter; the
 bar retains already observed work but reserves task completion for the real
 readiness result. The displayed percentage stays below 100 until every gate has
 settled and the scene is ready to reveal. Every new loading run starts fresh.
+
+Require six consecutive complete frames before checking the graphics queues.
+If a cache goes cold, restart the count. A complete frame counts at any
+frame rate, including on devices that take more than 8 ms to draw the scene.
 
 The moon image never blocks scene preparation. If it is still unavailable when
 other assets settle, its procedural fallback counts as ready, and a late texture
