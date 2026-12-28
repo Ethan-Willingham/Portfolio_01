@@ -53,13 +53,16 @@ try{
     else if(m.method==='Runtime.consoleAPICalled'&&m.params.type==='error')errors.push(m.params.args.map(a=>a.value||a.description));
   });
   await send('Runtime.enable');await send('Page.enable');
+  await send('Emulation.setFocusEmulationEnabled',{enabled:true});
   for(const cpu of [false,true]){
-    await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/grand-motherload.html?dev=1&nosave=1&nopause=1&jello=0&bath=0${cpu?'&cpuwater=1':''}`});
+    // Desktop snow requires WebGPU. The CPU chamber supplies its own water.
+    const backend=cpu?'&cpuwater=1&cpufire=1&snow=0&rain=0':'';
+    await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/grand-motherload.html?dev=1&nosave=1&nopause=1&jello=0&bath=0${backend}`});
     const readyUntil=Date.now()+60000;
     while(!await ev(`typeof __rigWaterTest === 'function' && __rigWaterTest("introPhase === 'done'")`)){
       if(Date.now()>readyUntil)throw Error('Game loading timed out');await pause(100);
     }
-    const boot=await game(`cancelAnimationFrame(gameRafId);gameRafId=0;gamePaused=false;devMode=false;tutorialDone=true;
+    const boot=await game(`demoActivity.cancelFrame(gameRafId);gameRafId=0;gamePaused=false;devMode=false;tutorialDone=true;
       skySlimes=[];jelloBodies=[];surfacePonds=[];keys={};
       JSON.stringify({version:GAME_VERSION,gpu:!!(liquidWGPU&&liquidWGPU.simActive)})`);
     assert.equal(JSON.parse(boot).gpu,!cpu,'requested liquid solver is active');
