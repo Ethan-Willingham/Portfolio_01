@@ -21,6 +21,7 @@ function build(source,fixture){
  var liquidWGPU=fixture.cpu?null:{simActive:true,readbackApplyGen:1};
  function particleWeatherState(){return {time:0};}function liquidToolSync(){}
  function liquidWorldSolidAt(x,y){return y>=500||(x>=680&&x<688&&y>=430);}
+ var rainContactBounds={cells:null};function rainWaterCount(key){return rain.waterCells[key]||0;}var player={vx:0,vy:0};
  function rainCell(x,y){return Math.floor(y/6)*(Math.ceil(COLS*TILE/6)+1)+Math.floor(x/6);}
  function removeLiquidParticle(i){var n=--liquidCount;for(var a of Object.values(arrays))a[i]=a[n];liquidMutationSeq++;liquidOps.push(2,i);}
  function addLiquidParticle(type,x,y,vx,vy,origin){if(liquidCount>=LIQUID_MAX_PARTICLES)return -1;var i=liquidCount++;liquidType[i]=type;liquidX[i]=x;liquidY[i]=y;liquidVX[i]=vx;liquidVY[i]=vy;liquidOrigin[i]=origin;liquidG00[i]=liquidG01[i]=liquidG10[i]=liquidG11[i]=0;liquidSleeping[i]=liquidRestFrames[i]=0;liquidMutationSeq++;liquidOps.push(1,i,x,y,vx,vy,type,origin);return i;}
@@ -52,6 +53,15 @@ const results=[];let comparisons=0;
 for(const fixture of fixtures){const before=build(sources.before,fixture),after=build(sources.after,fixture),times={before:[],after:[]};
  for(let frame=0;frame<6;frame++){
   for(const label of frame%2?['after','before']:['before','after']){const obj=label==='before'?before:after,t=performance.now();obj.scan(fixture.dt);times[label].push(performance.now()-t);}
+  // Upkeep (dt > 0) hands stored grains back column by column since v29.14.0, and thaws them in turns. So compare
+  // the snow itself, not the order it is listed in. A wet pile must still melt at the same pace.
+  if(fixture.dt){
+   const grains=o=>{const n=o.snapshot().count,a=o.arrays,out=[];for(let i=0;i<n;i++)out.push([a.liquidType[i],a.liquidX[i],a.liquidY[i],a.liquidVX[i],a.liquidVY[i],a.liquidOrigin[i]].join());return out.sort();};
+   const a=before.snapshot(),b=after.snapshot();assert.equal(b.snow.mass+b.snow.melted,a.snow.mass+a.snow.melted,fixture.name+'/'+frame+'/material');
+   if(!fixture.wet){assert.deepEqual(grains(after),grains(before),fixture.name+'/'+frame+'/grains');assert.equal(b.snow.parked.length,a.snow.parked.length);}
+   else assert(Math.abs(b.snow.melted-a.snow.melted)<=Math.max(60,a.snow.melted*.08),fixture.name+'/'+frame+'/melt '+a.snow.melted+' '+b.snow.melted);
+   comparisons++;continue;
+  }
   for(const field of fields){const a=before.arrays[field],b=after.arrays[field];assert.equal(Buffer.compare(Buffer.from(a.buffer),Buffer.from(b.buffer)),0,fixture.name+'/'+frame+'/'+field);comparisons++;}
   // The unread per-cell count map was removed. Without wet cells or open-sky
   // thaw every melt probability is zero, so the candidate may skip those draws.

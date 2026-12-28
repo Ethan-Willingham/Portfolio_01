@@ -24,6 +24,7 @@ const s = {
   liquidCount: 0, liquidWGPU: null, liquidOps: [], LIQUID_OPS_MAX: 10000, liquidMutationSeq: 0,
   rain: { intensity: 0, cells: {}, waterCells: {}, parked: [], waterCount: 0 },
   player: { x: 2700, y: 90 }, gameWon: false,
+  world: Array.from({ length: 500 }, () => Array(320).fill(null)), surfacePondBasins: [], rainContactBounds: { cells: null, min: 0 },
   rigContactHull: () => null, rigHullContains: () => false,
   snowAir: { active: false }, snowAirReset: noop, updateSnowAir: noop,
   snowAirAt: () => [0, 0, 0], liquidToolSync: noop, rainCatchLakes: noop,
@@ -33,6 +34,7 @@ const s = {
 };
 for (const key of arrays) s[key] = [];
 s.rainContactCount = key => s.rain.cells[key] || 0;
+s.rainWaterCount = key => s.rain.waterCells[key] || 0;
 s.addLiquidParticle = (type, x, y, vx, vy, origin = 3) => {
   const i = s.liquidCount++;
   [s.liquidType[i], s.liquidX[i], s.liquidY[i], s.liquidVX[i], s.liquidVY[i]] = [type, x, y, vx, vy];
@@ -50,6 +52,12 @@ for (const file of ['154-wind.js', '156-particle-weather.js', '159-snow-physics.
 }
 Object.assign(s.surfaceWind, { current: 0, distance: 0, age: 0 });
 s.snowTemperature = () => -4;
+// A steady wind over the whole test area, in the form the jets' solver leaves it.
+function steadyAir(x, y, vx, vy, lift) {
+  const a = { active: true, w: 64, h: 64, cell: 12, x: x - 384, y: y - 384, field: new Float32Array(64 * 64 * 4) };
+  for (let i = 0; i < a.field.length; i += 4) { a.field[i] = vx; a.field[i + 1] = vy; a.field[i + 2] = 1; a.field[i + 3] = lift; }
+  return a;
+}
 const staleGPU = { simActive: true, readbackApplyGen: 1, getReadbackAge: () => 1 / 60 };
 function reset() {
   s.liquidCount = 0;
@@ -219,8 +227,9 @@ conserve(1, 'continuous apex');
 // A modest updraft reduces descent continuously instead of hitting a floor.
 reset();
 // Remove local turbulence only for this constant-airflow measurement.
-const curl = s.p4Curl; s.p4Curl = noop;
-s.snowAirAt = () => [0, -20, 0];
+const curl = s.p4AirAll, still = s.snowAir;
+s.p4AirAll = parts => { curl(parts); s.windX.fill(0); s.windY.fill(0); };
+s.snowAir = steadyAir(2418, -240, 0, -20, 0);
 const fine = falling(400, -240), coarse = falling(406, -240);
 fine.size = 0; coarse.size = 1; fine.vy = coarse.vy = 0;
 s.updateSnow(1 / 120);
@@ -236,7 +245,7 @@ for (let frame = 0; frame < 120; frame++) s.updateSnow(1 / 120);
 assert.ok(Math.abs(fine.vy - 2) < 0.1 && Math.abs(coarse.vy - 58) < 0.1,
   'grain sizes converge to distinct terminal velocities relative to the moving air');
 conserve(2, 'size-dependent descent');
-s.p4Curl = curl;
+s.p4AirAll = curl; s.snowAir = still;
 
 // The atmospheric cap is independent of existing physical material. A full
 // weather budget must neither hold physical snow in place nor change its model.

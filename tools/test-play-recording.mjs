@@ -15,7 +15,7 @@ const port = Number(process.env.PORT || 8894), debugPort = port + 1000;
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2' };
 const fixture = `var recordTestReadbackAge=null;window.__recordTest={ready:function(){return introPhase==='done'&&(!startInPause||bootPauseFired)},
  ageProbe:function(on){if(on){recordTestReadbackAge=liquidWGPU.getReadbackAge;liquidWGPU.getReadbackAge=function(){return 0.25;};}else{liquidWGPU.getReadbackAge=recordTestReadbackAge;}},
- counter:function(){return saveCounter},seedSave:function(){saveNow('test');saveCounter+=17},state:function(){return {paused:gamePaused,manifest:cargoManifestOpen,ledger:ledgerOpen}},limit:function(n){playPerfLimit=n},
+ counter:function(){return saveCounter},seedSave:function(){saveNow('test');while(saveJob)saveJobStep();saveCounter+=17},state:function(){return {paused:gamePaused,manifest:cargoManifestOpen,ledger:ledgerOpen}},limit:function(n){playPerfLimit=n},
  expire:function(){playPerfTrace.started-=600001;playPerfHeartbeat()},
  summary:function(){return {seconds:playPerfTrace.seconds,events:playPerfTrace.events,
  gpu:playPerfTrace.gpu,frames:playPerfTrace.frameCount,reason:playPerfTrace.reason}}};`;

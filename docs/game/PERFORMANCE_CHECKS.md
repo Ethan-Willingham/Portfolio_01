@@ -49,6 +49,74 @@ the lake, measured from the solver's own clock:
 Anything that spends GPU or main-thread time at the lake should be tried in
 Safari's engine too. A small WKWebView tool runs it without Xcode.
 
+## Hitches (v29.14.0)
+
+The owner's Galaxy A15 had passed 30 fps everywhere and still stuttered. An
+average hides that. `tools/perf/hitches.mjs` plays a scripted trip on an
+emulated phone with the processor slowed five times, which matches the A15 on an
+M1 Pro, and reports each frame's gap beside the game's own timers. A hitch is a
+gap at least one display refresh longer than the usual one.
+
+```sh
+node tools/perf/hitches.mjs surface                  # or flight, lake, dig
+node tools/perf/hitches.mjs surface --ref=82c21e0f6  # the same trip on v29.13.0
+node tools/perf/hitches.mjs lake --warm              # a second lap, code already compiled
+```
+
+Live and new side by side, processor slowed five times:
+
+| Trip | v29.13.0 | v29.14.0 | Time lost to hitches, a second |
+| --- | ---: | ---: | ---: |
+| Town, flight and lake | 33 fps | 42 fps | 76 to 30 ms |
+| Digging | 36 fps | 50 fps | 83 to 53 ms |
+| Menus and tools | 44 fps | 51 fps | 73 to 40 ms |
+| In and out of the baths | 30 fps | 46 fps | 313 to 54 ms |
+
+What caused them, and what each fix must keep:
+
+- **Autosave.** A whole save was one stall: 172 ms in a long-played world. It is
+  now worked out in slices after the frame (`049-save-job.js`), 19 ms at most.
+  Leaving the page still saves at once. With a menu open no frame runs, so a
+  timer carries the save on. `test-save-job.cjs` digs between slices and compares
+  the result with an instant save. The first measurements missed all of this,
+  because test pages run with `nosave=1`.
+- **Clouds.** Every cloud was blended pixel by pixel fifteen times a second, 79
+  repaints a second for four clouds. Each shape is now coloured once and the
+  canvas cross-fades the two pictures (at most 3 levels in 255 different). A
+  moving cloud picks up new light with its next shape. Clouds out of sight are
+  refreshed now and then, so surfacing does not repaint them all.
+- **Dug ground.** A broken tile repainted four whole blocks. A block two tiles
+  away changes only when stone was dug, so most tiles need two or three. Changed
+  blocks are painted on a hidden canvas a turn at a time, and the block being
+  drilled is painted as if the tile were already gone, so it is ready when the
+  tile breaks. New blocks are painted ahead of the rig.
+- **Stored snow, rain and falling flakes.** Scans went over the whole world and
+  built text keys. They now use columns, numbered cells and flat arrays, with
+  bit-identical results (`snow-flake-hull`, `weather-lattice` and
+  `rain-drop-equivalence`).
+- **Doors.** The bathhouse has its own zoom, so every trip through its door
+  repeated the drawing warm-up. Finished warm-ups are remembered per zoom.
+- **Sound.** Opening the sound device held the first touch for 160 ms. It opens
+  behind the loading screen now. iOS only allows it on a touch, as before.
+- **The hitch meter.** The timers filled a fresh object every frame. V8 reworked
+  its hidden layout about a thousand times a minute. They are plain dictionaries.
+
+Things worth knowing next time:
+
+- V8 compiles against what it has seen. A field that has only held whole numbers
+  changes the object's layout with its first decimal, and code compiled for the
+  old layout is dropped. `steadyNumbers` lets shared objects hold a decimal once
+  before play. Add new player fields to the literal in `040`.
+- Loops over thousands of drops or cells belong in small functions that touch
+  only typed arrays and numbers (`rainScanLive`, `snowAirExport`). One rare call
+  inside made the whole loop eight times slower for a while.
+- Chrome shows the losses with `--js-flags=--trace-deopt`, and the layout
+  changes with `--trace-generalization`.
+- A profiler exaggerates memory cleanup: 81 ms under one, 0.4 ms without.
+- The first second of a new activity is slower while the browser compiles.
+  A hidden practice flight during loading was tried and dropped. It took 5 ms a
+  frame off that second and made loading a second longer.
+
 ## Slow phones at a lake (v29.13.0)
 
 GPU time for one second of play at the same lake, emulated phone on an M1 Pro:

@@ -170,7 +170,13 @@
       tradeGoods: {},
       // True while the rig is resting on a jello blob (movement owns grounding).
       onJello: false,
+      // Everything else play writes here. A field added later changes the
+      // object's layout under all the code compiled for it (steadyNumbers).
+      waterFrac: 0, waterFlowVx: 0, waterFlowVy: 0, divePower: 0, diveEntryVy: 0, jetForce: 0, tremor: 0,
+      jelloGroundT: 0, jelloImpactVy: 0, jelloCarryVx: undefined, jelloSurfLP: undefined,
+      slideAssistT: 0, slideTargetX: null, _groundWas: false, _thrustWas: false, _jDeepLast: 0, _jStuckT: 0, _jSplT: undefined,
     };
+    steadyNumbers(player);
     if (!player.tradeGoods) player.tradeGoods = {};
     player.renderX = player.x;
     player.renderY = player.y;

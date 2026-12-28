@@ -91,6 +91,7 @@
   function beginSceneLoading(label, hasWork) {
     gameLoadingGeneration++;
     introPhase = 'warmup';
+    rainDryWorld = null; // building a room lays tiles without reporting each
     resetFrameRateReadout();
     introSettledFrames = 0;
     introWarmupFramesRun = 0;
@@ -137,6 +138,7 @@
         if (ticket !== gameLoadingGeneration) return;
         try {
           work(input);
+          steadyWorld();
           loadingTask('world', 'done', (gameLoadingWorldDetail || label) + '. ' + COLS + ' columns x ' + TOTAL_ROWS + ' rows.');
           gameLoadingWorldDetail = '';
           gameLoadingWorkPending = false;

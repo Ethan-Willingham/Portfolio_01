@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '../..');
 const source = fs.readFileSync(path.join(root, 'js/sluice/130-render-mine-break.js'), 'utf8');
 const resize = fs.readFileSync(path.join(root, 'js/sluice/040-init-resize-resolution.js'), 'utf8');
-const start = source.indexOf('  function getTerrainChunk(');
+const start = source.indexOf('  var terrainChunkSpare = [];');
 const draw = source.indexOf('  function drawTerrainChunks(', start);
 const sync = resize.slice(resize.indexOf('  function syncTerrainChunkRenderScale('), resize.indexOf('\n  var viewW'));
 assert(start >= 0 && draw > start);
@@ -34,13 +34,20 @@ function factory(scale) {
     function renderTerrainChunk(r,c,chunk){chunk.canvas.kind='chunk';chunk.canvas.paintedScale=chunk.scale;
       chunk.dirty=false;chunk.ready=true;chunk.paintVersion=(chunk.paintVersion||0)+1;paints++;}
     function trimTerrainChunkCache(){}
+    // The painter itself, in nine turns: only what it was given last counts.
+    var COLS=46,TOTAL_ROWS=46,screenW=368,screenH=368,cam={x:8,y:8},player={vx:0,vy:0,drillGlideT:0},drilling=null,TURNS=9,turns=0;
+    function terrainChunkJob(r,c,chunk){chunk.job={turn:0};chunk.touched=false;}
+    function terrainChunkTurn(chunk){turns++;if(++chunk.job.turn<TURNS)return false;chunk.job=null;chunk.canvas.kind='chunk';chunk.canvas.paintedScale=chunk.scale;
+      chunk.dirty=false;chunk.ready=true;chunk.paintVersion=(chunk.paintVersion||0)+1;return true;}
     function lightFogFullyCovers(){return false;}
     ${sync}
     ${source.slice(start)}
     return {cache:()=>terrainChunkCache,
       scale(value){desired=value;syncTerrainChunkRenderScale();},
       mode(phase,warm,boost){introPhase=phase;terrainWarmupFrames=warm;terrainChunkRebuildBoostFrames=boost;},
-      dirty(){for(var key in terrainChunkCache)terrainChunkCache[key].dirty=true;},
+      // As invalidateTerrainAround marks them: the block with the hole in it now.
+      dirty(now){for(var key in terrainChunkCache){var k=terrainChunkCache[key];k.dirty=k.touched=true;if(key===now)k.now=true;if(k.redo)k.redo.touched=true;}},
+      pictures:()=>Object.values(terrainChunkCache).map(k=>k.canvas),turns:()=>turns,
       frame(drill){drillAnim.stroke=drill?{drill}:null;
         draws=[];drawTerrainChunks(1,46,1,46);return {rebuilds:terrainChunkRebuildsThisFrame,
         pending:terrainChunkPendingThisFrame,ready:Object.values(terrainChunkCache).filter(c=>c.ready).length,
@@ -67,11 +74,22 @@ for (const from of [1,1.5,2,2.5,3]) for (const to of [1,1.5,2,2.5,3]) {
   }
   assert.equal(pending,0);
   assert(Object.values(cache).every(c=>c.scale===to));
-  game.dirty();
+  game.dirty('3:4');
   const changed=game.frame({r:24,c:32});frames++;
   assert.equal(changed.rebuilds,1,'Mining and activation also respect the live budget');
   assert.equal(changed.pending,35);
   assert.equal(cache['3:4'].dirty,false,'A cut on a corner rebuilds the drilled chunk first');
+  // The rest keep their picture and are painted out of sight, within the time
+  // set aside for it. One that has waited long enough is painted at once.
+  let before = game.pictures(), swapped = 0, waited = 0;
+  for (; waited < 80; waited++) {
+    const frame = game.frame(); frames++;
+    assert(frame.rebuilds <= 1); assert.equal(frame.ready, 36);
+    const after = game.pictures(); swapped += after.filter((c, i) => c !== before[i]).length; before = after;
+    if (!frame.pending) break;
+  }
+  assert(waited < 60, 'Every changed block is painted soon');
+  assert(swapped > 0 && Object.values(cache).every(c => !c.dirty && !c.redo), 'Changed blocks trade places with their hidden copies');
   transitions++;
 }
 const flutter=factory(2);flutter.frame();flutter.mode('done',0,3);

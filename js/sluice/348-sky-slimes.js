@@ -74,7 +74,7 @@
     var fallTime = (Math.sqrt(s.vy * s.vy + 2 * SKY_SLIME_GRAVITY *
       Math.max(40, SKY_ROWS * TILE - s.r - sy)) - s.vy) / SKY_SLIME_GRAVITY;
     s.vx = automatic ? (landX - sx) / Math.max(0.4, fallTime) : (Math.random() - 0.5) * 95;
-    skySlimes.push(s);
+    skySlimes.push(steadyNumbers(s));
     return s;
   }
 
@@ -133,7 +133,7 @@
     if (!Array.isArray(list)) return;
     for (var i = 0; i < Math.min(SKY_SLIME_MAX, list.length); i++) {
       var s = skySlimeHydrate(list[i]);
-      if (s) skySlimes.push(s);
+      if (s) skySlimes.push(steadyNumbers(s));
     }
   }
 
@@ -165,7 +165,7 @@
     s.age = Math.max(3, s.age);
     s.entry = 0; s.settled = false; s.bounces = 0;
     s.squash = -0.1; s.squashV = 1.6;
-    skySlimes.push(s);
+    skySlimes.push(steadyNumbers(s));
     return s;
   }
 

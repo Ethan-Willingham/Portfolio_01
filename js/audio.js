@@ -308,7 +308,13 @@ var SluiceAudio = (function () {
     MUSIC_CACHE_LIMIT = 2;
     SFX_LOAD_BATCH = 3;
   }
+  // iOS wants the device made inside a touch. Elsewhere it can be made early and
+  // left silent. The first one of a visit opens the sound hardware, which froze
+  // a fast computer for 160 ms, on the player's very first touch.
+  var touchMakesDevice = touchAudio && typeof navigator !== 'undefined' && /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent);
+  var madeEarly = false;
   function resumeDevice() {
+    if (touchAudio && !userGestured) return;
     if (audioInactive || !ctx || (ctx.state !== 'suspended' && ctx.state !== 'interrupted')) return;
     try {
       var resumed = ctx.resume();
@@ -318,11 +324,19 @@ var SluiceAudio = (function () {
   var audioActivity = typeof DemoActivity !== 'undefined' && document.getElementById ?
     DemoActivity.create(document.getElementById('game-canvas') || document.body, { requireFocus: !touchAudio }) :
     { setInterval: setInterval, clearInterval: clearInterval, setTimeout: setTimeout, clearTimeout: clearTimeout };
-  function ensure() {
-    // Do not create a suspended device and queue resume promises on every
-    // frame before the first actual touch in a mobile browser.
-    if (touchAudio && !userGestured) return null;
-    if (ctx) { if (userGestured) loadAll(); return ctx; }
+  // The music asked for before the first gesture.
+  function restartMusic() {
+    if (music.mode) { var m = music.mode, id = music.townId; music.mode = null; setMusic(m, { townId: id }); }
+  }
+  function ensure(ahead) {
+    // Do not queue resume promises on every frame before the first actual
+    // touch in a mobile browser. Only prepare() may come early.
+    if (touchAudio && !userGestured && !ahead) return null;
+    if (ctx) {
+      if (userGestured) loadAll();
+      if (userGestured && madeEarly) { madeEarly = false; restartMusic(); }
+      return ctx;
+    }
     if (disabled || !supported()) { disabled = true; return null; }
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -366,9 +380,9 @@ var SluiceAudio = (function () {
 
       // Warm one opening song. Further songs decode on demand, one at a time;
       // compressed file size badly understates their decoded PCM memory.
-      if (userGestured) loadAll(); else loadTrack(TOWN_POOL[0]);
+      if (userGestured) loadAll(); else if (!touchAudio) loadTrack(TOWN_POOL[0]);
       // re-establish whatever context was requested before the gesture
-      if (music.mode) { var m = music.mode, id = music.townId; music.mode = null; setMusic(m, { townId: id }); }
+      if (touchAudio && !userGestured) madeEarly = true; else restartMusic();
     } catch (e) { disabled = true; ctx = null; }
     if (ctx && audioInactive) ctx.suspend().catch(function () {});
     return ctx;
@@ -1257,7 +1271,11 @@ var SluiceAudio = (function () {
   return {
     // Open the device under the loading cover. Playback and the SFX bank
     // still follow the usual game state and real input events.
-    prepare: function () { if (!ctx && !disabled && enabled && !audioInactive) ensure(); },
+    prepare: function () {
+      if (ctx || disabled || !enabled || audioInactive || touchMakesDevice) return;
+      // Two seconds of noise for the engine, better filled in here as well.
+      if (ensure(true)) flightBuild(null);
+    },
     unlock: unlock,
     isReady: function () { return !!ctx && !disabled; },
     isDisabled: function () { return disabled; },

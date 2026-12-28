@@ -63,6 +63,7 @@
   var saveLampT = 0;             // seconds left of the info pulse
   var saveLampFailT = 0;         // seconds left of the caution blink
   var saveLastWallMs = 0;        // Date.now() of the last successful write
+  var saveLookT = 0;             // seconds until the next look for a change
   var saveLastOk = true;         // false while the most recent write attempt failed
 
   function saveUpgradeSum() {
@@ -222,7 +223,7 @@
     return parked.encoded;
   }
 
-  function saveBuild() {
+  function saveBuild(grid) {
     return {
       v: SAVE_VERSION,
       n: ++saveCounter,
@@ -257,7 +258,7 @@
       ponds: surfacePonds.map(function (p) { return { cL: p.cL, cR: p.cR, d: p.d || 1, rainFed: p.rainFed === true, filled: false }; }),   // v24.148 — d = lake depth
       rain: rainSave(),
       pondStyle: worldPondStyle,   // v27.4: the Options pond style this world was built with (old saves: regular)
-      world: saveValleyGrid(),
+      world: grid || saveValleyGrid(),
       watershed: typeof watershedSave === 'function' ? watershedSave() : null,
       breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
@@ -271,52 +272,69 @@
     };
   }
 
-  function saveNow(reason) {
+  function saveReady(reason) {
     if (SAVE_DISABLED) return false;
     if (typeof gamePhysicsBlocked !== 'undefined' && gamePhysicsBlocked) return false;
     // An embedded browser can throw a SecurityError even on a read of
     // window.localStorage. Keep this session playable without persistence.
-    if (saveStorageBlocked || (saveRetryT > 0 && reason === 'dock')) return false;
+    return !(saveStorageBlocked || (saveRetryT > 0 && reason === 'dock'));
+  }
+  // What the last save held, so the next one waits for something to change.
+  function saveMarks() {
+    return { money: money, cargo: cargo.length, depth: depthRecord, upgrades: saveUpgradeSum(), garden: saveGardenKey(),
+      exhaust: JSON.stringify(rigExhaustSave()), paydirt: paydirt.revision };
+  }
+  function saveWrite(blob, marks, reason, ms) {
+    if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
+    var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
+    creekWrite(key,blob);
+    drillBoresDirty = false;
+    saveLastMoney = marks.money;
+    saveLastCargoN = marks.cargo;
+    saveLastDepth = marks.depth;
+    saveLastUpgradeSum = marks.upgrades;
+    saveLastGardenKey = marks.garden;
+    saveLastExhaustKey = marks.exhaust;
+    saveLastPaydirtRevision = marks.paydirt;
+    saveCooldownT = 10;
+    savePeriodicT = 0;
+    saveLampT = 3.0;          // console SAVE lamp: one steady info pulse
+    saveLampFailT = 0;
+    saveLastOk = true; saveRetryT = 0;
+    saveLastWallMs = Date.now();
+    if (typeof console !== 'undefined' && console.log) {
+      console.log('save: wrote ' + key + ' (' + Math.round(blob.length / 1024) + 'KB, ' + (Math.round(ms * 10) / 10) + 'ms, ' + (reason || 'manual') + ')');
+    }
+  }
+  function saveFailed(e) {
+    if (e.name === 'SecurityError') saveStorageBlocked = true;
+    // A denied write must not re-encode the whole valley on every frame.
+    saveRetryT = 30; savePeriodicT = 0;
+    saveLampFailT = 8;        // console SAVE lamp: caution blink on every failed write
+    saveLampT = 0;
+    saveLastOk = false;
+    if (!saveQuotaWarned) {
+      saveQuotaWarned = true;
+      try { console.warn('save: write failed', e); } catch (_) {}
+      try { showMsg('Save failed (storage full?)', true); } catch (_) {}
+    }
+  }
+  // Saves made during play are spread over frames (saveSoon in 049). Leaving
+  // the page, and a save asked for by hand, happen here and now.
+  function saveNow(reason) {
+    if (reason && reason !== 'hide' && reason !== 'manual' && introPhase === 'done' && !gameOver) return saveSoon(reason);
+    if (!saveReady(reason)) return false;
     try {
-      if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
+      saveJob = null; saveAgain = '';
       var t0 = (typeof performance !== 'undefined') ? performance.now() : 0;
       // Quitting while dead: apply the death penalty before persisting so a
       // reload cannot dodge it.
       if (gameOver) applyDeathPenalty();
       var blob = JSON.stringify(creekParticles(saveBuild(),creekPack));
-      var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
-      creekWrite(key,blob);
-      drillBoresDirty = false;
-      saveLastMoney = money;
-      saveLastCargoN = cargo.length;
-      saveLastDepth = depthRecord;
-      saveLastUpgradeSum = saveUpgradeSum();
-      saveLastGardenKey = saveGardenKey();
-      saveLastExhaustKey = JSON.stringify(rigExhaustSave());
-      saveLastPaydirtRevision = paydirt.revision;
-      saveCooldownT = 10;
-      savePeriodicT = 0;
-      saveLampT = 3.0;          // console SAVE lamp: one steady info pulse
-      saveLampFailT = 0;
-      saveLastOk = true; saveRetryT = 0;
-      saveLastWallMs = Date.now();
-      if (typeof console !== 'undefined' && console.log) {
-        var ms = t0 ? Math.round(((performance.now() - t0)) * 10) / 10 : '?';
-        console.log('save: wrote ' + key + ' (' + Math.round(blob.length / 1024) + 'KB, ' + ms + 'ms, ' + (reason || 'manual') + ')');
-      }
+      saveWrite(blob, saveMarks(), reason, t0 ? performance.now() - t0 : 0);
       return true;
     } catch (e) {
-      if (e.name === 'SecurityError') saveStorageBlocked = true;
-      // A denied write must not re-encode the whole valley on every frame.
-      saveRetryT = 30; savePeriodicT = 0;
-      saveLampFailT = 8;        // console SAVE lamp: caution blink on every failed write
-      saveLampT = 0;
-      saveLastOk = false;
-      if (!saveQuotaWarned) {
-        saveQuotaWarned = true;
-        try { console.warn('save: write failed', e); } catch (_) {}
-        try { showMsg('Save failed (storage full?)', true); } catch (_) {}
-      }
+      saveFailed(e);
       return false;
     }
   }
@@ -538,6 +556,11 @@
     if (saveRetryT > 0) saveRetryT -= dt;
     if (saveStorageBlocked || SAVE_DISABLED) return;
     if (gameOver || gameWon) return;
+    // Look for a change only when a save could follow, four times a second. The
+    // comparison writes a page of text, too much to throw away on every frame.
+    var ti = player.onGround && saveCooldownT <= 0 && typeof playerTownIndex === 'function' ? playerTownIndex() : -1;
+    if (saveJob || (ti < 0 && savePeriodicT <= 300) || (saveLookT -= dt) > 0) return;
+    saveLookT = 0.25;
     var dirty = drillBoresDirty || (money !== saveLastMoney) ||
                 (cargo.length !== saveLastCargoN) ||
                 (depthRecord !== saveLastDepth) ||
@@ -547,16 +570,9 @@
     if (!dirty) return;
     // Docked save: on solid ground inside a town, shortly after anything
     // meaningful changed (a sale, a purchase, a new record).
-    if (player.onGround && saveCooldownT <= 0) {
-      var ti = (typeof playerTownIndex === 'function') ? playerTownIndex() : -1;
-      if (ti >= 0) {
-        lastDockTown = ti;
-        saveNow('dock');
-        return;
-      }
-    }
+    if (ti >= 0) { lastDockTown = ti; saveNow('dock'); return; }
     // Background safety save (mid-expedition quit-and-resume).
-    if (savePeriodicT > 300) saveNow('periodic');
+    saveNow('periodic');
   }
 
   // Persist on tab close / hide. Synchronous localStorage writes are allowed

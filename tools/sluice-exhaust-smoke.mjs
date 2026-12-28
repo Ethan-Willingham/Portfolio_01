@@ -249,11 +249,11 @@ try {
     rigExhaustReset();money=0;saveApply(saved);
     return JSON.stringify(rigExhaustSave())===before&&money===222&&rigExhaustState.equipped===${JSON.stringify(rainbow.id)};
   })()`));
-  check('free equip immediately persists the choice in the real save slots', await game(`(function(){
+  check('free equip persists the choice in the real save slots', await game(`(function(){
     var disabled=SAVE_DISABLED;SAVE_DISABLED=false;
-    try{rigExhaustSelect(${JSON.stringify(stock.id)});var saved=saveLoadEnvelope();
+    try{rigExhaustSelect(${JSON.stringify(stock.id)});while(saveJob)saveJobStep();var saved=saveLoadEnvelope();
       if(!saved||saved.profile.rigExhaust.equipped!==${JSON.stringify(stock.id)})return false;
-      rigExhaustSelect(${JSON.stringify(rainbow.id)});saved=saveLoadEnvelope();
+      rigExhaustSelect(${JSON.stringify(rainbow.id)});while(saveJob)saveJobStep();saved=saveLoadEnvelope();
       return saved.profile.rigExhaust.equipped===${JSON.stringify(rainbow.id)}&&saved.profile.rigExhaust.owned.indexOf(${JSON.stringify(rainbow.id)})>=0;
     }finally{SAVE_DISABLED=disabled;}
   })()`));

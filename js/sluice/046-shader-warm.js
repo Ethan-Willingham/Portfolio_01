@@ -16,6 +16,9 @@
      Measurements: docs/game/PERFORMANCE_SHADER_WARMUP_2026-09-13.md. */
 
   var shaderWarmState = null;   // { key, ms, passes, errors, times }
+  // Finished warm-ups by key. The bathhouse has its own zoom, and with only the
+  // last one remembered, every trip through its door drew all of this again.
+  var shaderWarmFinished = {};
 
   function shaderWarmKey() {
     return canvas.width + ':' + canvas.height + ':' + dpr * worldScale + ':' + TERRAIN_CHUNK_RENDER_SCALE;
@@ -26,6 +29,7 @@
   // next one. This keeps the report responsive without 29 mandatory frames.
   function prepareShaderWarmup() {
     var key = shaderWarmKey();
+    if (shaderWarmFinished[key]) shaderWarmState = shaderWarmFinished[key];
     if (shaderWarmState && shaderWarmState.key === key && shaderWarmState.done) {
       var reused = shaderWarmState.generation !== gameLoadingGeneration;
       loadingTask('shaders', shaderWarmState.errors.length ? 'fallback' : reused ? 'skipped' : 'done',
@@ -42,11 +46,17 @@
         ['slime', shaderWarmSlime], ['visitors', shaderWarmVisitors], ['terrain', shaderWarmTerrain], ['scenery', shaderWarmScenery],
         ['banya', shaderWarmBanya], ['underground', shaderWarmUnderground], ['blast', shaderWarmBlast],
         ['rain', shaderWarmRain], ['snow', shaderWarmSnow], ['jets', snowAirRehearse], ['hearth', function () { hearthArtWarm(ctx); bathInteriorWarm(ctx); }],
-        ['hud', shaderWarmHud], ['death', shaderWarmDeath], ['menus', shaderWarmMenus]
+        ['hud', shaderWarmHud], ['death', shaderWarmDeath], ['menus', shaderWarmMenus],
+        // Not a drawing, but the same kind of first time: opening the sound
+        // device held the page for 160 ms on the player's first touch.
+        ['sound', function () { if (window.SluiceAudio && SluiceAudio.prepare) SluiceAudio.prepare(); }]
       ];
+      // The bathhouse shows its own room, guests, water and controls. Outdoor
+      // art there cost most of a second behind the door on a budget phone.
+      if (bathMode) passes = passes.filter(function (p) { return /^(slime|visitors|hearth|hud|menus|sound)$/.test(p[0]); });
       var jobs = [];
       for (var round = 0; round < 2; round++) for (var i = 0; i < passes.length; i++) {
-        if (round && (passes[i][0] === 'menus' || passes[i][0] === 'terrain' || passes[i][0] === 'sky')) continue;
+        if (round && (passes[i][0] === 'menus' || passes[i][0] === 'terrain' || passes[i][0] === 'sky' || passes[i][0] === 'sound')) continue;
         jobs.push({ name: passes[i][0], draw: passes[i][1], round: round });
       }
       var warm = document.createElement('canvas');
@@ -89,6 +99,7 @@
       var tr = performance.now();
       try { if (state.context) state.context.getImageData(0, 0, 1, 1); } catch (e) { state.errors.push('readback: ' + e); }
       state.times.raster = Math.round(performance.now() - tr);
+      shaderWarmFinished[key] = state;
       state.canvas.width = state.canvas.height = 0;
       delete state.canvas; delete state.context; delete state.jobs;
     }

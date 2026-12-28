@@ -53,6 +53,7 @@ const fixture = new Function('isMobile', 'liquidWGPU', `
   const soak = rainSoakAt;
   rainSoakAt = (x, y, visible) => { probes++; return soak(x, y, visible); };
   return {
+    note: rainNoteTile, // the game reports each changed tile (invalidateTerrainAround)
     lakes: surfacePonds, rain, world, liquidX, liquidOrigin,
     spawn: (DECK_CENTER_COL - 5.5) * TILE - screenW/2,
     width: screenW, tile: TILE, row: SKY_ROWS,
@@ -144,7 +145,7 @@ assert.equal(g.liquidOrigin.filter(origin => origin === 0).length, poured);
   scan(g.spawn, 1, {loose: 2});
   assert.deepEqual(g.liquidX, [near]);
   scan(g.spawn - 2, 2, {loose: 2});
-  g.world[g.row][west.cR + 1] = null;
+  g.world[g.row][west.cR + 1] = null; g.note(g.row, west.cR + 1);
   scan(g.spawn, left + 2, {loose: 2});
   assert.equal(west.catchable, false);
 }
@@ -174,7 +175,7 @@ for (const mobile of [false, true]) for (const gpu of [false, true]) {
     assert.equal(g.rain.lakeCount, total);
   }
   // A loose spill still soaks into dirt far from the camera.
-  g.world[g.row][2] = {type: 'dirt'};
+  g.world[g.row][2] = {type: 'dirt'}; g.note(g.row, 2);
   g.rain.parked.push(2.5 * g.tile, g.row * g.tile - 2);
   g.scan(g.spawn, 10, 900);
   assert.equal(g.rain.absorbed, 1);
@@ -183,13 +184,13 @@ for (const mobile of [false, true]) for (const gpu of [false, true]) {
   // Even with intact banks a saved foundation above the water can touch
   // the upper six pixels. Then expose dirt through the actual lake wall.
   const c = west.cL;
-  g.world[g.row - 1][c] = {type: 'foundation'};
+  g.world[g.row - 1][c] = {type: 'foundation'}; g.note(g.row - 1, c);
   g.rain.parked.push((c + .5) * g.tile, g.row * g.tile + 2);
   g.scan(g.spawn, 10, 900);
   assert(west.catchable);
   assert.equal(g.rain.absorbed, 2);
-  g.world[g.row - 1][c] = null;
-  g.world[g.row][c - 1] = {type: 'dirt'};
+  g.world[g.row - 1][c] = null; g.note(g.row - 1, c);
+  g.world[g.row][c - 1] = {type: 'dirt'}; g.note(g.row, c - 1);
   g.scan(g.spawn, 10, 900);
   assert(!west.catchable);
   assert(g.rain.absorbed > 2, 'exposed dirt drains the bank on the next scan');

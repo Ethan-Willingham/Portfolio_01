@@ -267,6 +267,7 @@
     sluiceStationDOM.panel.focus({preventScroll:true});
     sluiceStationSignature='';sluiceStationRefresh();
   }
+  var sluiceStationRedraw = false;
   function sluiceStationToggle() {
     if (!sluiceStationOpen && !sluiceStationCanOpen()) return false;
     setupSluiceStation();
@@ -280,7 +281,9 @@
       if (!washBed) { washBed=washCreate(); sluiceStationLast=null; }
       canvas.inert = true;
       canvas.parentNode.style.touchAction = 'auto';
-      render();
+      // The loop draws the world behind the panel once. Drawing it here, inside
+      // the tap and on top of this frame's own, stalled the browser.
+      sluiceStationRedraw = true;
       washLogClose();
       sluiceStationSignature = ''; sluiceStationSyncKnobs(); sluiceStationRefresh(); sluiceStationPaint();
       sfxPlay('ui-open');

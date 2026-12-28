@@ -214,11 +214,10 @@
       for (var vi = 0; vi < CLOUD_VARIANTS; vi++) {
         var c = document.createElement('canvas');
         c.width = C.tw; c.height = C.th;
-        var cx = c.getContext('2d');
         row.push({
           lum: new Uint8ClampedArray(C.tw * C.th),
           den: new Uint8ClampedArray(C.tw * C.th),
-          color: c, ctx: cx, img: cx.createImageData(C.tw, C.th),
+          color: c, from: { canvas: c, ctx: c.getContext('2d'), pose: null }, to: null, blend: null,
           step: 0.056 + 0.012 * wHash(vi, 37, C.baseSeed), seen: -1, next: null,
           ready: false, dirty: true, recolorDirty: false
         });
@@ -231,7 +230,7 @@
     veilTile = {
       lum: new Uint8ClampedArray(VEIL_TW * VEIL_TH),
       den: new Uint8ClampedArray(VEIL_TW * VEIL_TH),
-      color: v, ctx: vctx, img: vctx.createImageData(VEIL_TW, VEIL_TH),
+      color: v, ctx: vctx, hi: null, job: null,
       pat: null, ready: false, dirty: true, recolorDirty: false
     };
   }
@@ -624,6 +623,8 @@
             S.lum = S.next.lum; S.den = S.next.den; S.sides = S.next.sides; S.span = S.next.span;
             S.wind = S.next.wind; S.travel = S.next.travel;
             S.phase += S.step;
+            // The picture painted for that shape is now the one to leave from.
+            if (S.to) { var painted = S.to; S.to = S.from; S.from = painted; }
             S.mix = S.progress = 0; S.next = null;
           }
         }
@@ -656,82 +657,118 @@
     return _wp;
   }
   function wRGBA(c, alpha) { return 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ',' + alpha.toFixed(3) + ')'; }
-  // Premultiply light by opacity before blending. The core stays solid
-  // and a thinning edge cannot pick up black from a clear texel. A tiny
-  // palette per tile replaces three colour ramps per pixel per update.
   var cloudAzimuth = 0;
-  function weatherRecolorTile(T, hi, sh, ct) {
-    var bytes = T.img.data, lum = T.lum, den = T.den;
-    if (!T.pixels) {
-      T.pixels = new Uint32Array(bytes.buffer, bytes.byteOffset, den.length);
-      T.palette = new Uint32Array(256);
-    }
-    var pixels = T.pixels, palette = T.palette;
-    if (T.hi !== hi || T.sh !== sh || T.ct !== ct) {
-      T.hi = hi; T.sh = sh; T.ct = ct;
-      var rgb = new Uint8ClampedArray(palette.buffer);
+  // The colours of every light level between a cloud's shade and its crown.
+  var cloudPalettes = {};
+  function weatherPaletteFor(hi, sh, ct) {
+    var P = cloudPalettes[ct];
+    if (!P) P = cloudPalettes[ct] = { hi: null, sh: null, words: new Uint32Array(256) };
+    if (P.hi !== hi || P.sh !== sh) {
+      P.hi = hi; P.sh = sh;
+      var rgb = new Uint8ClampedArray(P.words.buffer);
       for (var j = 0; j < 256; j++) {
         var l = wClamp01(0.5 + (j / 255 - 0.5) * ct);
         rgb[j * 4] = (sh[0] + (hi[0] - sh[0]) * l) | 0;
         rgb[j * 4 + 1] = (sh[1] + (hi[1] - sh[1]) * l) | 0;
         rgb[j * 4 + 2] = (sh[2] + (hi[2] - sh[2]) * l) | 0;
-        rgb[j * 4 + 3] = 255;
+        rgb[j * 4 + 3] = 0;
       }
     }
-    // Interpolate the overhead and grazing solutions at the current
-    // solar angle while mixing poses. Density is independent of light.
-    var i, B = T.next, side = T.sides;
-    var shift = cloudAzimuth > 0 ? 8 : 0, amount = side ? Math.abs(cloudAzimuth) : 0;
-    var top = 128 - amount;
-    T.azimuth = cloudAzimuth;
-    // Clear retired edges in one operation. Only visit the union of
-    // occupied spans on each scanline, including the incoming pose.
-    pixels.fill(0);
-    var span = T.span, width = T.color.width, row, off, end;
-    if (B && T.mix) {
-      var f = Math.min(255, Math.round(T.mix * 256)), g = 256 - f;
-      var denB = B.den, lumB = B.lum, sideB = B.sides, spanB = B.span;
-      for (row = 0, off = 0; row < span.length; row += 2, off += width) {
-        i = off + Math.min(span[row], spanB[row]);
-        end = off + Math.max(span[row + 1], spanB[row + 1]);
-        for (; i < end; i++) {
-          var a = den[i], b = denB[i];
-          if (!(a | b)) continue;
-          var v0 = lum[i], v1 = lumB[i];
-          if (amount) {
-            v0 = (top * v0 + amount * ((side[i] >> shift) & 255) + 64) >> 7;
-            v1 = (top * v1 + amount * ((sideB[i] >> shift) & 255) + 64) >> 7;
-          }
-          if (a === b) {
-            pixels[i] = palette[(v0 * g + v1 * f + 128) >> 8];
-            if (a < 255) bytes[i * 4 + 3] = a;
-          } else {
-            var wa = a * g, wb = b * f;
-            pixels[i] = palette[Math.round((v0 * wa + v1 * wb) / (wa + wb))];
-            bytes[i * 4 + 3] = (wa + wb + 128) >> 8;
-          }
-        }
-      }
-    } else {
-      // The continuous storm veil has no transparent margins.
-      var rows = span ? span.length : 2;
-      for (row = 0, off = 0; row < rows; row += 2, off += width) {
-        i = span ? off + span[row] : 0;
-        end = span ? off + span[row + 1] : den.length;
-        for (; i < end; i++) {
-          if (!den[i]) continue;
-          var value = amount ? (top * lum[i] + amount * ((side[i] >> shift) & 255) + 64) >> 7 : lum[i];
-          pixels[i] = palette[value];
-          bytes[i * 4 + 3] = den[i];
-        }
-      }
-    }
-    T.ctx.putImageData(T.img, 0, 0);
-    if (T.pat !== undefined) T.pat = null;
-    T.recolorDirty = false;
+    return P.words;
   }
-  function weatherRecolorSprite(ci, vi, hi, sh) {
-    weatherRecolorTile(cloudSprites[ci][vi], hi, sh, weatherTune.contrast * CLOUD_CLASSES[ci].contrast);
+  // Paint rows of one pose. The overhead and grazing solutions are mixed at
+  // the current solar angle. Density is independent of light. Only the
+  // occupied span of each scanline is visited.
+  function weatherPaintRows(pixels, palette, lum, den, side, span, width, row0, row1, azimuth) {
+    var shift = azimuth > 0 ? 8 : 0, amount = side ? Math.abs(azimuth) : 0, top = 128 - amount;
+    for (var row = row0; row < row1; row++) {
+      var off = row * width, i = off + (span ? span[row * 2] : 0), end = off + (span ? span[row * 2 + 1] : width);
+      for (; i < end; i++) {
+        var a = den[i];
+        if (a) pixels[i] = palette[amount ? (top * lum[i] + amount * ((side[i] >> shift) & 255) + 64) >> 7 : lum[i]] | (a << 24);
+      }
+    }
+  }
+  // One sheet of pixels per sprite size, shared: a canvas keeps its own copy.
+  var cloudPaper = {};
+  function weatherPaper(g, width, height) {
+    var key = width + 'x' + height, P = cloudPaper[key];
+    if (!P) {
+      P = cloudPaper[key] = { img: g.createImageData(width, height), pixels: null };
+      P.pixels = new Uint32Array(P.img.data.buffer, P.img.data.byteOffset, width * height);
+    }
+    return P;
+  }
+
+  /* A cloud is always on its way from one shape to the next. Mixing the two
+     pixel by pixel, fifteen times a second for each cloud, was the costliest
+     thing on the page in open air. Colour each shape once, when it arrives,
+     and let the canvas cross-fade the two finished pictures. Both are
+     premultiplied, so the fade adds up to the same picture. */
+  function weatherTonePaint(T, pose, hi, sh, ct) {
+    var w = T.canvas.width, h = T.canvas.height, P = weatherPaper(T.ctx, w, h);
+    P.pixels.fill(0);
+    weatherPaintRows(P.pixels, weatherPaletteFor(hi, sh, ct), pose.lum, pose.den, pose.sides, pose.span, w, 0, h, cloudAzimuth);
+    T.ctx.putImageData(P.img, 0, 0);
+    T.pose = pose.den; T.hi = hi; T.sh = sh; T.ct = ct; T.azimuth = cloudAzimuth;
+  }
+  // Has the light moved on since a picture was painted? A cloud in motion gets
+  // a new shape in today's light every second or so, and fades to it. Repaint
+  // sooner only for a difference that would show in that second. slack 1 is
+  // that much; 0 is any difference at all, for clouds that hold still.
+  function weatherToneStale(T, hi, sh, ct, slack) {
+    if (T.hi === hi && T.sh === sh && T.ct === ct && T.azimuth === cloudAzimuth) return false;
+    if (!slack || T.ct !== ct || Math.abs(T.azimuth - cloudAzimuth) > 9 * slack) return true;
+    for (var c = 0; c < 3; c++) if (Math.abs(T.hi[c] - hi[c]) > 7 * slack || Math.abs(T.sh[c] - sh[c]) > 7 * slack) return true;
+    return false;
+  }
+  function weatherSlack() { return weatherTune.morphSpeed > 0 && !weatherBakeWorkerFailed ? 1 : 0; }
+  function weatherSpriteStale(S, ci, hi, sh, slack) {
+    var ct = weatherTune.contrast * CLOUD_CLASSES[ci].contrast;
+    return S.from.pose !== S.den || weatherToneStale(S.from, hi, sh, ct, slack) ||
+      !!(S.next && S.mix && (!S.to || S.to.pose !== S.next.den || weatherToneStale(S.to, hi, sh, ct, slack)));
+  }
+  function weatherCanvasLike(c) {
+    var n = document.createElement('canvas');
+    n.width = c.width; n.height = c.height;
+    return n;
+  }
+  // Bring one sprite up to date with at most this many shapes painted.
+  // Returns how many it took. It stays dirty while one is still missing.
+  function weatherRecolorSprite(ci, vi, hi, sh, turns) {
+    var S = cloudSprites[ci][vi], ct = weatherTune.contrast * CLOUD_CLASSES[ci].contrast, took = 0, slack = weatherSlack();
+    var mix = S.next ? S.mix : 0;
+    if (S.from.pose !== S.den || weatherToneStale(S.from, hi, sh, ct, slack)) {
+      if (took >= turns) return took;
+      weatherTonePaint(S.from, S, hi, sh, ct); took++;
+    }
+    if (mix) {
+      if (!S.to) { var c = weatherCanvasLike(S.from.canvas); S.to = { canvas: c, ctx: c.getContext('2d'), pose: null }; }
+      if (S.to.pose !== S.next.den || weatherToneStale(S.to, hi, sh, ct, slack)) {
+        if (took >= turns) return took;
+        weatherTonePaint(S.to, S.next, hi, sh, ct); took++;
+      }
+      if (!S.blend) { S.blend = weatherCanvasLike(S.from.canvas); S.blendCtx = S.blend.getContext('2d'); }
+      var g = S.blendCtx;
+      g.globalCompositeOperation = 'copy'; g.globalAlpha = 1 - mix; g.drawImage(S.from.canvas, 0, 0);
+      g.globalCompositeOperation = 'lighter'; g.globalAlpha = mix; g.drawImage(S.to.canvas, 0, 0);
+      S.color = S.blend;
+    } else S.color = S.from.canvas;
+    S.recolorDirty = false;
+    return took;
+  }
+  // The storm veil is one large sheet without gaps. In play, a quarter of it
+  // a frame, from the light it began with.
+  function weatherRecolorVeil(hi, sh, parts) {
+    var V = veilTile, w = VEIL_TW, h = VEIL_TH, P = weatherPaper(V.ctx, w, h), job = V.job;
+    if (!job) job = V.job = { hi: hi, sh: sh, ct: weatherTune.contrast * 0.6, row: 0 };
+    var end = Math.min(h, job.row + Math.ceil(h / parts));
+    weatherPaintRows(P.pixels, weatherPaletteFor(job.hi, job.sh, job.ct), V.lum, V.den, null, null, w, job.row, end, 0);
+    job.row = end;
+    if (end < h) return;
+    V.ctx.putImageData(P.img, 0, 0);
+    V.hi = job.hi; V.job = V.pat = null;
+    V.recolorDirty = job.hi !== hi || job.sh !== sh;
   }
 
   // ----- Precip pool (world-anchored, world px) -----
@@ -830,6 +867,7 @@
     if (!weatherTune.enabled) return;
     if (!precipParts) weatherInitPrecip();
     weatherBootMoodCheck();
+    weatherUpkeep();
     // mood timing
     if (worldRainEnabled) rainWeather();
     else if (weatherForce < 0) {
@@ -959,7 +997,7 @@
   function weatherCloudCover(P, S, sx, sy, w, h, alpha) {
     if (sx >= P.x + P.w || sy >= P.y + P.w || sx + w <= P.x || sy + h <= P.y) return;
     var n = CLOUD_SCATTER_SIZE, step = P.w / n;
-    var tw = S.color.width, th = S.color.height, rgba = S.img.data;
+    var tw = S.color.width, th = S.color.height, den = S.den, next = S.next && S.mix ? S.next.den : null, mix = S.mix;
     var dx = step * tw / w, dy = step * th / h;
     var x0 = (P.x + step * 0.5 - sx) * tw / w - 0.5;
     var y0 = (P.y + step * 0.5 - sy) * th / h - 0.5;
@@ -973,9 +1011,13 @@
       var row = (v | 0) * tw, fy = v - (v | 0);
       for (var x = start; x < end; x++) {
         var u = x0 + x * dx, fx = u - (u | 0);
-        var i = (row + (u | 0)) * 4 + 3, j = i + tw * 4;
-        var a = rgba[i] + (rgba[i + 4] - rgba[i]) * fx;
-        var b = rgba[j] + (rgba[j + 4] - rgba[j]) * fx;
+        var i = row + (u | 0), j = i + tw;
+        var a = den[i] + (den[i + 1] - den[i]) * fx;
+        var b = den[j] + (den[j + 1] - den[j]) * fx;
+        if (next) {
+          a += (next[i] + (next[i + 1] - next[i]) * fx - a) * mix;
+          b += (next[j] + (next[j + 1] - next[j]) * fx - b) * mix;
+        }
         var cover = (a + (b - a) * fy) * alpha / 255;
         if (cover > 0) {
           var cell = y * n + x;
@@ -1201,9 +1243,11 @@
       var instA = wClamp01(globalA * fadeA * aFade * C.alpha * (1 - 0.45 * valley));
       if (instA <= 0) continue;
       // Re-entering the view after a change of light must never show
-      // yesterday's colours. Moving banks normally update in stage 2.
-      if (S.seen < cloudFrame - 1 && (S.hi !== _wLastHi || S.azimuth !== cloudAzimuth) && !S.recolorDirty)
-        weatherRecolorSprite(cls, vi, _wLastHi, _wLastSh);
+      // yesterday's colours. A small difference can wait for its turn.
+      if (S.seen < cloudFrame - 1 && weatherSpriteStale(S, cls, _wLastHi, _wLastSh, weatherSlack())) {
+        if (weatherSpriteStale(S, cls, _wLastHi, _wLastSh, 3 * weatherSlack())) weatherRecolorSprite(cls, vi, _wLastHi, _wLastSh, 2);
+        else S.recolorDirty = true;
+      }
       S.seen = cloudFrame;
       ctx.globalAlpha = instA;
       // Keep the light direction consistent across the sky. Silhouette
@@ -1213,26 +1257,11 @@
     }
   }
 
-  // ----- Draw: clouds (called from drawNightSkyToScreen, sky-clipped) -----
-  function drawWeatherClouds(cw, ch, skyBottomPx) {
-    weatherSunShade = null;
-    if (!weatherTune.enabled || PERF_DISABLE_WEATHER) return;
-    if (weather.cov < 0.02 || cw <= 0 || ch <= 0) return;
-    if (!cloudSprites) weatherInitSprites();
-
-    // STAGE 1: dispatch one dirty sprite at a time. Loading waits for the
-    // completed cast; live changes keep drawing each previous complete map.
-    var bakeKey = weatherShapeKey();
-    cloudFrame++;
-    if (bakeKey !== cloudBakeKey) {
-      cloudBakeKey = bakeKey;
-      for (var mc = 0; mc < cloudSprites.length; mc++) {
-        for (var mv = 0; mv < CLOUD_VARIANTS; mv++) cloudSprites[mc][mv].dirty = true;
-      }
-    }
-    weatherQueueNextBake();
-
-    // STAGE 2 — recolour on lighting-bucket change (amortised, 4 tiles/frame)
+  // The sun or moon on the clouds: the two ends of their palette and the side
+  // it comes from, in small steps. A step marks the visible sprites it leaves
+  // too far behind.
+  var cloudLight = { up: 0, phase: 1 };
+  function weatherLight() {
     var elev = (typeof computeSunElevation === 'function') ? computeSunElevation(timeOfDay) : 0;
     var sElev = Math.sin(elev);
     var dayW = Math.max(0, Math.min(1, (typeof atmosDayWeight !== 'undefined') ? atmosDayWeight : 0));
@@ -1269,23 +1298,62 @@
       for (var rc = 0; rc < cloudSprites.length; rc++) {
         for (var rv = 0; rv < CLOUD_VARIANTS; rv++) {
           var lit = cloudSprites[rc][rv];
-          if (lit.ready && (refreshAll || lit.seen === cloudFrame - 1)) lit.recolorDirty = true;
+          if (lit.ready && !lit.recolorDirty && (refreshAll || lit.seen === cloudFrame - 1)) lit.recolorDirty = refreshAll || weatherSpriteStale(lit, rc, hi, sh, weatherSlack());
         }
       }
       if (veilTile.ready && (refreshAll || weather.cov > 0.66)) veilTile.recolorDirty = true;
     }
-    // A sprite takes about half a millisecond, and a light step marks every
-    // visible one. During play paint one per frame (two on a slower display),
-    // in turn, so each step still reaches the whole sky well before the next.
-    var recolorBudget = typeof introPhase === 'undefined' || introPhase !== 'done' ? 4 : lastFrameDt > 0.012 ? 2 : 1;
+    cloudLight.up = sElev; cloudLight.phase = phase;
+    return cloudLight;
+  }
+  // Out of sight, in the mine or indoors, the light still moves. Repaint one
+  // sprite now and then, so that coming back up does not need them all at once.
+  var cloudUnseen = 0, cloudUnseenFrame = -1, cloudUnseenTurn = 0;
+  function weatherUpkeep() {
+    if (!cloudSprites || cloudFrame !== cloudUnseenFrame) { cloudUnseenFrame = cloudFrame; cloudUnseen = 0; return; }
+    if (++cloudUnseen % 20 || !_wLastHi || weather.cov < 0.02) return;
+    if (typeof updateAtmosCacheGL === 'function') updateAtmosCacheGL();
+    weatherLight();
+    for (var n = 0, casts = cloudSprites.length * CLOUD_VARIANTS; n < casts; n++) {
+      var turn = cloudUnseenTurn, ci = Math.floor(turn / CLOUD_VARIANTS), vi = turn % CLOUD_VARIANTS, S = cloudSprites[ci][vi];
+      cloudUnseenTurn = (turn + 1) % casts;
+      if (S.ready && weatherSpriteStale(S, ci, _wLastHi, _wLastSh, 1)) { weatherRecolorSprite(ci, vi, _wLastHi, _wLastSh, 2); return; }
+    }
+  }
+
+  // ----- Draw: clouds (called from drawNightSkyToScreen, sky-clipped) -----
+  function drawWeatherClouds(cw, ch, skyBottomPx) {
+    weatherSunShade = null;
+    if (!weatherTune.enabled || PERF_DISABLE_WEATHER) return;
+    if (weather.cov < 0.02 || cw <= 0 || ch <= 0) return;
+    if (!cloudSprites) weatherInitSprites();
+
+    // STAGE 1: dispatch one dirty sprite at a time. Loading waits for the
+    // completed cast; live changes keep drawing each previous complete map.
+    var bakeKey = weatherShapeKey();
+    cloudFrame++;
+    if (bakeKey !== cloudBakeKey) {
+      cloudBakeKey = bakeKey;
+      for (var mc = 0; mc < cloudSprites.length; mc++) {
+        for (var mv = 0; mv < CLOUD_VARIANTS; mv++) cloudSprites[mc][mv].dirty = true;
+      }
+    }
+    weatherQueueNextBake();
+
+    // STAGE 2: the light of the moment, and repaints where it has moved on.
+    var L = weatherLight(), sElev = L.up, phase = L.phase, moon = sElev < 0;
+    // Painting a shape takes about half a millisecond, so during play one a
+    // frame, in turn. Blending two painted ones costs next to nothing.
+    var loadingSky = typeof introPhase === 'undefined' || introPhase !== 'done';
+    var recolorBudget = loadingSky ? 4 : 1;
     var lastHi = _wLastHi, lastSh = _wLastSh;
-    for (var q = 0, casts = cloudSprites.length * CLOUD_VARIANTS, first = cloudRecolorCursor; q < casts && recolorBudget > 0; q++) {
+    for (var q = 0, casts = cloudSprites.length * CLOUD_VARIANTS, first = cloudRecolorCursor; q < casts; q++) {
       var turn = (first + q) % casts, qc = Math.floor(turn / CLOUD_VARIANTS), qv = turn % CLOUD_VARIANTS, Q = cloudSprites[qc][qv];
-      if (Q.ready && Q.recolorDirty) { weatherRecolorSprite(qc, qv, lastHi, lastSh); recolorBudget--; cloudRecolorCursor = (turn + 1) % casts; }
+      if (!Q.ready || !Q.recolorDirty) continue;
+      var took = weatherRecolorSprite(qc, qv, lastHi, lastSh, recolorBudget);
+      if (took) { recolorBudget -= took; cloudRecolorCursor = (turn + (Q.recolorDirty ? 0 : 1)) % casts; }
     }
-    if (recolorBudget > 0 && veilTile.ready && veilTile.recolorDirty) {
-      weatherRecolorTile(veilTile, lastHi, lastSh, weatherTune.contrast * 0.6);
-    }
+    if (recolorBudget > 0 && veilTile.ready && veilTile.recolorDirty) weatherRecolorVeil(lastHi, lastSh, loadingSky ? 1 : 4);
 
     var ws = dpr * worldScale;
     var surfaceY = SKY_ROWS * TILE;
@@ -1301,7 +1369,7 @@
     var veilA = wSmooth(wClamp01((weather.cov - 0.66) / 0.24)) * weatherTune.veil *
                 wClamp01(1 - (playerAlt - VEIL_ALT_FADE0) / (VEIL_ALT_FADE1 - VEIL_ALT_FADE0));
     if (veilA > 0.01 && veilTile.ready) {
-      if (veilTile.hi !== lastHi && !veilTile.recolorDirty) weatherRecolorTile(veilTile, lastHi, lastSh, weatherTune.contrast * 0.6);
+      if (veilTile.hi !== lastHi && !veilTile.recolorDirty) weatherRecolorVeil(lastHi, lastSh, 1);
       var vwPx = VEIL_WORLD_W * ws;
       var vShift = (cam.x * 0.10 - weather.veilDrift) * ws;
       var vOff = ((vShift % vwPx) + vwPx) % vwPx;

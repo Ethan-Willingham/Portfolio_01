@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.13.0';
+  var GAME_VERSION = 'v29.14.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -1402,7 +1402,34 @@
   function drillToothRadius(level) { return drillModel(level).radius; }
   /* ---- Game State ---- */
   var world = [];
-  var cam = { x: 0, y: 0 };
+  // V8 keeps a field that has only ever held whole numbers as a whole number,
+  // and compiles against that. Its first decimal changes the object's layout,
+  // which throws away every compiled function that reads it, and slow versions
+  // run until new ones are ready. About sixty fields did that in the first
+  // seconds of play. So let each hold a decimal once, before play begins. The
+  // same goes for lists of numbers.
+  function steadyNumbers(o) {
+    for (var k in o) {
+      var v = o[k];
+      if (typeof v === 'number') { o[k] = 0.5; o[k] = v; }
+      else if (Array.isArray(v) && typeof v[0] === 'number') { var first = v[0]; v[0] = 0.5; v[0] = first; }
+    }
+    return o;
+  }
+  function steadyWorld() {
+    rainDryWorld = null; // tiles laid while loading do not report themselves
+    [cam, player, player.fx, rain, rain.plow, rain.climate, rain.field, snow, snow.field, snowAir, surfaceWind, weather,
+      p4Fan, siphon, drillAnim, SUN].concat(surfacePonds, jelloBodies, skySlimes).forEach(function (o) { if (o) steadyNumbers(o); });
+  }
+  // Soft bodies come from an engine shared with the toy page, so new ones are
+  // steadied here, once each, as they turn up.
+  var steadyBodies = typeof WeakSet === 'function' ? new WeakSet() : null;
+  function steadyNewBodies() {
+    if (steadyBodies) for (var i = 0; i < jelloBodies.length; i++) if (!steadyBodies.has(jelloBodies[i])) {
+      steadyBodies.add(jelloBodies[i]); steadyNumbers(jelloBodies[i]);
+    }
+  }
+  var cam = { x: 0.5, y: 0.5 };
   var player = {};
   var TERRAIN_CHUNK_TILES = 4;
   var TERRAIN_CHUNK_PX = TERRAIN_CHUNK_TILES * TILE;
@@ -2414,14 +2441,19 @@
   // is on every frame (dev mode or not) — the overhead is two
   // performance.now() calls + one multiply-add per measured block, which
   // is sub-microsecond and effectively free.
-  var perfBuckets = {};
+  //
+  // Plain dictionaries, not objects with a layout. A fresh one every frame,
+  // filled in a different order with zeros and decimals, had V8 rework its
+  // layouts a thousand times a minute, a hitch made by the hitch meter.
+  function perfNewBuckets() { return Object.create(null); }
+  var perfBuckets = perfNewBuckets();
   // v14.21 — raw + peak-hold companions to the EMA buckets. perfBucketsRaw is
   // this frame's unsmoothed dt per block (reset at the top of loop()), used to
   // attribute a one-frame hitch to a culprit before the EMA averages it away.
   // perfBucketsPk snaps up instantly and decays slowly so a brief spike is
   // still readable on the panel after it has passed.
-  var perfBucketsRaw = {};
-  var perfBucketsPk = {};
+  var perfBucketsRaw = perfNewBuckets();
+  var perfBucketsPk = perfNewBuckets();
   function perfMark(name, t0) {
     perfRecord(name, performance.now() - t0);
   }
@@ -5109,7 +5141,13 @@
       tradeGoods: {},
       // True while the rig is resting on a jello blob (movement owns grounding).
       onJello: false,
+      // Everything else play writes here. A field added later changes the
+      // object's layout under all the code compiled for it (steadyNumbers).
+      waterFrac: 0, waterFlowVx: 0, waterFlowVy: 0, divePower: 0, diveEntryVy: 0, jetForce: 0, tremor: 0,
+      jelloGroundT: 0, jelloImpactVy: 0, jelloCarryVx: undefined, jelloSurfLP: undefined,
+      slideAssistT: 0, slideTargetX: null, _groundWas: false, _thrustWas: false, _jDeepLast: 0, _jStuckT: 0, _jSplT: undefined,
     };
+    steadyNumbers(player);
     if (!player.tradeGoods) player.tradeGoods = {};
     player.renderX = player.x;
     player.renderY = player.y;
@@ -5855,6 +5893,7 @@
   function beginSceneLoading(label, hasWork) {
     gameLoadingGeneration++;
     introPhase = 'warmup';
+    rainDryWorld = null; // building a room lays tiles without reporting each
     resetFrameRateReadout();
     introSettledFrames = 0;
     introWarmupFramesRun = 0;
@@ -5901,6 +5940,7 @@
         if (ticket !== gameLoadingGeneration) return;
         try {
           work(input);
+          steadyWorld();
           loadingTask('world', 'done', (gameLoadingWorldDetail || label) + '. ' + COLS + ' columns x ' + TOTAL_ROWS + ' rows.');
           gameLoadingWorldDetail = '';
           gameLoadingWorkPending = false;
@@ -6299,6 +6339,9 @@
      Measurements: docs/game/PERFORMANCE_SHADER_WARMUP_2026-09-13.md. */
 
   var shaderWarmState = null;   // { key, ms, passes, errors, times }
+  // Finished warm-ups by key. The bathhouse has its own zoom, and with only the
+  // last one remembered, every trip through its door drew all of this again.
+  var shaderWarmFinished = {};
 
   function shaderWarmKey() {
     return canvas.width + ':' + canvas.height + ':' + dpr * worldScale + ':' + TERRAIN_CHUNK_RENDER_SCALE;
@@ -6309,6 +6352,7 @@
   // next one. This keeps the report responsive without 29 mandatory frames.
   function prepareShaderWarmup() {
     var key = shaderWarmKey();
+    if (shaderWarmFinished[key]) shaderWarmState = shaderWarmFinished[key];
     if (shaderWarmState && shaderWarmState.key === key && shaderWarmState.done) {
       var reused = shaderWarmState.generation !== gameLoadingGeneration;
       loadingTask('shaders', shaderWarmState.errors.length ? 'fallback' : reused ? 'skipped' : 'done',
@@ -6325,11 +6369,17 @@
         ['slime', shaderWarmSlime], ['visitors', shaderWarmVisitors], ['terrain', shaderWarmTerrain], ['scenery', shaderWarmScenery],
         ['banya', shaderWarmBanya], ['underground', shaderWarmUnderground], ['blast', shaderWarmBlast],
         ['rain', shaderWarmRain], ['snow', shaderWarmSnow], ['jets', snowAirRehearse], ['hearth', function () { hearthArtWarm(ctx); bathInteriorWarm(ctx); }],
-        ['hud', shaderWarmHud], ['death', shaderWarmDeath], ['menus', shaderWarmMenus]
+        ['hud', shaderWarmHud], ['death', shaderWarmDeath], ['menus', shaderWarmMenus],
+        // Not a drawing, but the same kind of first time: opening the sound
+        // device held the page for 160 ms on the player's first touch.
+        ['sound', function () { if (window.SluiceAudio && SluiceAudio.prepare) SluiceAudio.prepare(); }]
       ];
+      // The bathhouse shows its own room, guests, water and controls. Outdoor
+      // art there cost most of a second behind the door on a budget phone.
+      if (bathMode) passes = passes.filter(function (p) { return /^(slime|visitors|hearth|hud|menus|sound)$/.test(p[0]); });
       var jobs = [];
       for (var round = 0; round < 2; round++) for (var i = 0; i < passes.length; i++) {
-        if (round && (passes[i][0] === 'menus' || passes[i][0] === 'terrain' || passes[i][0] === 'sky')) continue;
+        if (round && (passes[i][0] === 'menus' || passes[i][0] === 'terrain' || passes[i][0] === 'sky' || passes[i][0] === 'sound')) continue;
         jobs.push({ name: passes[i][0], draw: passes[i][1], round: round });
       }
       var warm = document.createElement('canvas');
@@ -6372,6 +6422,7 @@
       var tr = performance.now();
       try { if (state.context) state.context.getImageData(0, 0, 1, 1); } catch (e) { state.errors.push('readback: ' + e); }
       state.times.raster = Math.round(performance.now() - tr);
+      shaderWarmFinished[key] = state;
       state.canvas.width = state.canvas.height = 0;
       delete state.canvas; delete state.context; delete state.jobs;
     }
@@ -7144,6 +7195,7 @@
   var saveLampT = 0;             // seconds left of the info pulse
   var saveLampFailT = 0;         // seconds left of the caution blink
   var saveLastWallMs = 0;        // Date.now() of the last successful write
+  var saveLookT = 0;             // seconds until the next look for a change
   var saveLastOk = true;         // false while the most recent write attempt failed
 
   function saveUpgradeSum() {
@@ -7303,7 +7355,7 @@
     return parked.encoded;
   }
 
-  function saveBuild() {
+  function saveBuild(grid) {
     return {
       v: SAVE_VERSION,
       n: ++saveCounter,
@@ -7338,7 +7390,7 @@
       ponds: surfacePonds.map(function (p) { return { cL: p.cL, cR: p.cR, d: p.d || 1, rainFed: p.rainFed === true, filled: false }; }),   // v24.148 — d = lake depth
       rain: rainSave(),
       pondStyle: worldPondStyle,   // v27.4: the Options pond style this world was built with (old saves: regular)
-      world: saveValleyGrid(),
+      world: grid || saveValleyGrid(),
       watershed: typeof watershedSave === 'function' ? watershedSave() : null,
       breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
@@ -7352,52 +7404,69 @@
     };
   }
 
-  function saveNow(reason) {
+  function saveReady(reason) {
     if (SAVE_DISABLED) return false;
     if (typeof gamePhysicsBlocked !== 'undefined' && gamePhysicsBlocked) return false;
     // An embedded browser can throw a SecurityError even on a read of
     // window.localStorage. Keep this session playable without persistence.
-    if (saveStorageBlocked || (saveRetryT > 0 && reason === 'dock')) return false;
+    return !(saveStorageBlocked || (saveRetryT > 0 && reason === 'dock'));
+  }
+  // What the last save held, so the next one waits for something to change.
+  function saveMarks() {
+    return { money: money, cargo: cargo.length, depth: depthRecord, upgrades: saveUpgradeSum(), garden: saveGardenKey(),
+      exhaust: JSON.stringify(rigExhaustSave()), paydirt: paydirt.revision };
+  }
+  function saveWrite(blob, marks, reason, ms) {
+    if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
+    var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
+    creekWrite(key,blob);
+    drillBoresDirty = false;
+    saveLastMoney = marks.money;
+    saveLastCargoN = marks.cargo;
+    saveLastDepth = marks.depth;
+    saveLastUpgradeSum = marks.upgrades;
+    saveLastGardenKey = marks.garden;
+    saveLastExhaustKey = marks.exhaust;
+    saveLastPaydirtRevision = marks.paydirt;
+    saveCooldownT = 10;
+    savePeriodicT = 0;
+    saveLampT = 3.0;          // console SAVE lamp: one steady info pulse
+    saveLampFailT = 0;
+    saveLastOk = true; saveRetryT = 0;
+    saveLastWallMs = Date.now();
+    if (typeof console !== 'undefined' && console.log) {
+      console.log('save: wrote ' + key + ' (' + Math.round(blob.length / 1024) + 'KB, ' + (Math.round(ms * 10) / 10) + 'ms, ' + (reason || 'manual') + ')');
+    }
+  }
+  function saveFailed(e) {
+    if (e.name === 'SecurityError') saveStorageBlocked = true;
+    // A denied write must not re-encode the whole valley on every frame.
+    saveRetryT = 30; savePeriodicT = 0;
+    saveLampFailT = 8;        // console SAVE lamp: caution blink on every failed write
+    saveLampT = 0;
+    saveLastOk = false;
+    if (!saveQuotaWarned) {
+      saveQuotaWarned = true;
+      try { console.warn('save: write failed', e); } catch (_) {}
+      try { showMsg('Save failed (storage full?)', true); } catch (_) {}
+    }
+  }
+  // Saves made during play are spread over frames (saveSoon in 049). Leaving
+  // the page, and a save asked for by hand, happen here and now.
+  function saveNow(reason) {
+    if (reason && reason !== 'hide' && reason !== 'manual' && introPhase === 'done' && !gameOver) return saveSoon(reason);
+    if (!saveReady(reason)) return false;
     try {
-      if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
+      saveJob = null; saveAgain = '';
       var t0 = (typeof performance !== 'undefined') ? performance.now() : 0;
       // Quitting while dead: apply the death penalty before persisting so a
       // reload cannot dodge it.
       if (gameOver) applyDeathPenalty();
       var blob = JSON.stringify(creekParticles(saveBuild(),creekPack));
-      var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
-      creekWrite(key,blob);
-      drillBoresDirty = false;
-      saveLastMoney = money;
-      saveLastCargoN = cargo.length;
-      saveLastDepth = depthRecord;
-      saveLastUpgradeSum = saveUpgradeSum();
-      saveLastGardenKey = saveGardenKey();
-      saveLastExhaustKey = JSON.stringify(rigExhaustSave());
-      saveLastPaydirtRevision = paydirt.revision;
-      saveCooldownT = 10;
-      savePeriodicT = 0;
-      saveLampT = 3.0;          // console SAVE lamp: one steady info pulse
-      saveLampFailT = 0;
-      saveLastOk = true; saveRetryT = 0;
-      saveLastWallMs = Date.now();
-      if (typeof console !== 'undefined' && console.log) {
-        var ms = t0 ? Math.round(((performance.now() - t0)) * 10) / 10 : '?';
-        console.log('save: wrote ' + key + ' (' + Math.round(blob.length / 1024) + 'KB, ' + ms + 'ms, ' + (reason || 'manual') + ')');
-      }
+      saveWrite(blob, saveMarks(), reason, t0 ? performance.now() - t0 : 0);
       return true;
     } catch (e) {
-      if (e.name === 'SecurityError') saveStorageBlocked = true;
-      // A denied write must not re-encode the whole valley on every frame.
-      saveRetryT = 30; savePeriodicT = 0;
-      saveLampFailT = 8;        // console SAVE lamp: caution blink on every failed write
-      saveLampT = 0;
-      saveLastOk = false;
-      if (!saveQuotaWarned) {
-        saveQuotaWarned = true;
-        try { console.warn('save: write failed', e); } catch (_) {}
-        try { showMsg('Save failed (storage full?)', true); } catch (_) {}
-      }
+      saveFailed(e);
       return false;
     }
   }
@@ -7619,6 +7688,11 @@
     if (saveRetryT > 0) saveRetryT -= dt;
     if (saveStorageBlocked || SAVE_DISABLED) return;
     if (gameOver || gameWon) return;
+    // Look for a change only when a save could follow, four times a second. The
+    // comparison writes a page of text, too much to throw away on every frame.
+    var ti = player.onGround && saveCooldownT <= 0 && typeof playerTownIndex === 'function' ? playerTownIndex() : -1;
+    if (saveJob || (ti < 0 && savePeriodicT <= 300) || (saveLookT -= dt) > 0) return;
+    saveLookT = 0.25;
     var dirty = drillBoresDirty || (money !== saveLastMoney) ||
                 (cargo.length !== saveLastCargoN) ||
                 (depthRecord !== saveLastDepth) ||
@@ -7628,16 +7702,9 @@
     if (!dirty) return;
     // Docked save: on solid ground inside a town, shortly after anything
     // meaningful changed (a sale, a purchase, a new record).
-    if (player.onGround && saveCooldownT <= 0) {
-      var ti = (typeof playerTownIndex === 'function') ? playerTownIndex() : -1;
-      if (ti >= 0) {
-        lastDockTown = ti;
-        saveNow('dock');
-        return;
-      }
-    }
+    if (ti >= 0) { lastDockTown = ti; saveNow('dock'); return; }
     // Background safety save (mid-expedition quit-and-resume).
-    if (savePeriodicT > 300) saveNow('periodic');
+    saveNow('periodic');
   }
 
   // Persist on tab close / hide. Synchronous localStorage writes are allowed
@@ -7751,6 +7818,206 @@
       localStorage.removeItem(key);
       localStorage.setItem(other,blob);
     }
+  }
+  /* ---- Saving a little at a time ----
+     A whole save is 20 to 30 ms of work on a fast computer and 100 or more on a
+     budget phone, and in town there can be one every ten seconds. So saves made
+     during play are worked out in slices, after a frame has been sent:
+       names    which dug-out cells keep a label
+       rows     the ground, a few rows at a time
+       check    again, any row that changed meanwhile
+       moment   one frame that notes everything else at the same instant
+       lists    the long lists of snow and water, packed a stretch at a time
+       write    one string to storage
+     Leaving the page still saves at once (saveNow in 047), and replaces a job
+     that is under way. Both write the same format. */
+  var saveJob = null, saveAgain = '';
+  var SAVE_SLICE_MS = 1.2;
+  var saveSeenCells = [], saveKindGrid = new Uint8Array(0), saveRowDirty = new Uint8Array(0);
+
+  function saveSoon(reason) {
+    if (!saveReady(reason)) return false;
+    if (saveJob) { saveAgain = reason; return true; }
+    var cells = TOTAL_ROWS * WORLD_COLS;
+    if (saveKindGrid.length !== cells) { saveKindGrid = new Uint8Array(cells); saveSeenCells = new Array(cells).fill(null); saveRowDirty = new Uint8Array(TOTAL_ROWS); }
+    else { saveKindGrid.fill(0); saveRowDirty.fill(0); }
+    var parked = lunarActive && lunar.parkedGrid && lunar.parkedGrid.source === world ? lunar.parkedGrid.encoded : null;
+    saveJob = { reason: reason, at: performance.now(), work: 0, phase: parked ? 'moment' : 'names', world: world, grid: parked, names: null, n: 0, r: 0,
+      rows: [], extra: [], pal: [], palOf: Object.create(null), hpOf: [], kinds: [], kindPal: [], top: Infinity, bottom: -Infinity, lists: [], text: '', marks: null };
+    if (!saveJobTimer) saveJobTimer = setTimeout(saveJobAside, 300);
+    return true;
+  }
+  // An open menu, a pause or a phone held upright stops the frames that carry a
+  // save along. What was bought there must not wait for play to go on, so a
+  // timer takes over whenever no frame has worked on it for a moment.
+  var saveJobTimer = 0, saveJobFrameAt = 0;
+  function saveJobAside() {
+    var seen = saveJobFrameAt, idle = performance.now() - seen > 250;
+    if (idle && !saveJob && saveAgain) { var again = saveAgain; saveAgain = ''; saveSoon(again); }
+    if (idle && saveJob) {
+      var until = performance.now() + 4;
+      do saveJobStep(); while (saveJob && performance.now() < until);
+      saveJobFrameAt = seen;
+    }
+    saveJobTimer = saveJob || saveAgain ? setTimeout(saveJobAside, idle && saveJob ? 16 : 300) : 0;
+  }
+  // The ground changed: one row, noted by invalidateTerrainAround.
+  function saveNoteRow(r) { if (saveJob && r >= 0 && r < saveRowDirty.length) saveRowDirty[r] = 1; }
+
+  function saveJobPal(J, key) {
+    var i = J.palOf[key];
+    if (i === undefined) { i = J.palOf[key] = J.pal.length; J.pal.push(key); }
+    return i;
+  }
+  function saveJobName(J, name) {
+    var kind = terrainClearedKinds[name], colon = name.indexOf(':'), r = +name.slice(0, colon), c = +name.slice(colon + 1);
+    if (!kind || !(r >= 0 && r < TOTAL_ROWS && c >= 0 && c < WORLD_COLS) || r % 1 || c % 1) return;
+    var k = J.kinds.indexOf(kind);
+    if (k < 0) k = J.kinds.push(kind) - 1;
+    saveKindGrid[r * WORLD_COLS + c] = k + 1;
+  }
+  // One row as runs of (palette index, length). now: read the labels as they are, not as they were noted.
+  function saveJobRow(J, r, now) {
+    var row = world[r], out = [], extra = null, run = -1, length = 0, flat = r * WORLD_COLS, lastCell = null, last = -1;
+    for (var c = 0; c <= WORLD_COLS; c++) {
+      var idx = -1;
+      if (c < WORLD_COLS) {
+        var cell = (row ? row[c] : null) || null, at = flat + c;
+        saveSeenCells[at] = cell;
+        if (!cell) {
+          var kind = now ? terrainClearedKinds[r + ':' + c] : saveKindGrid[at] ? J.kinds[saveKindGrid[at] - 1] : null;
+          idx = saveJobPal(J, 'air:' + (kind || ''));
+        } else if (cell === lastCell) idx = last;
+        else {
+          var type = cell.type;
+          idx = saveJobPal(J, type === 'jello' && cell.jellyType ? 'jello#' + cell.jellyType : type);
+          if (J.hpOf[idx] === undefined) J.hpOf[idx] = ORES[type] ? ORES[type].hp : null;
+          var worn = J.hpOf[idx] !== null && cell.hp !== J.hpOf[idx];
+          if (worn || cell.shiny || cell.bore) {
+            if (!extra) extra = { hpx: [], shx: [], bores: [] };
+            if (worn) extra.hpx.push(at, cell.hp);
+            if (cell.shiny) extra.shx.push(at);
+            if (cell.bore) extra.bores.push(at, cell.bore);
+          } else { lastCell = cell; last = idx; }
+        }
+      }
+      if (idx === run) { length++; continue; }
+      if (length) {
+        out.push(run);
+        while (length >= 128) { out.push((length & 127) | 128); length >>= 7; }
+        out.push(length);
+      }
+      run = idx; length = 1;
+    }
+    J.rows[r] = String.fromCharCode.apply(null, out); J.extra[r] = extra;
+  }
+  function saveJobGrid(J) {
+    var hpx = [], shx = [], bores = [];
+    for (var r = 0; r < TOTAL_ROWS; r++) {
+      var e = J.extra[r];
+      if (e) { hpx.push.apply(hpx, e.hpx); shx.push.apply(shx, e.shx); bores.push.apply(bores, e.bores); }
+    }
+    var saved = { rows: TOTAL_ROWS, cols: WORLD_COLS, pal: J.pal, rle: btoa(J.rows.join('')), hpx: hpx, shx: shx };
+    if (bores.length) saved.bores = bores;
+    if (lunarActive) lunar.parkedGrid = { source: world, encoded: saved };
+    return saved;
+  }
+
+  // creekPack (048), a stretch at a time: 32-bit floats as 15-bit characters.
+  var savePackFloat = new Float32Array(1), savePackBits = new Uint32Array(savePackFloat.buffer);
+  function saveListStart(a) { return { a: a, at: 0, bits: 0, tail: 0, buf: new Uint16Array(8192), used: 0, out: [] }; }
+  function saveListStep(P, count) {
+    var a = P.a, end = Math.min(a.length, P.at + count), bits = P.bits, tail = P.tail, buf = P.buf, used = P.used;
+    for (var i = P.at; i < end; i++) {
+      savePackFloat[0] = a[i];
+      var word = savePackBits[0];
+      for (var half = 0; half < 2; half++) {
+        tail |= (half ? word >>> 16 : word & 65535) << bits; bits += 16;
+        while (bits >= 15) {
+          buf[used++] = 0x400 + (tail & 32767); tail >>>= 15; bits -= 15;
+          if (used === buf.length) { P.out.push(String.fromCharCode.apply(null, buf)); used = 0; }
+        }
+      }
+    }
+    P.at = end; P.bits = bits; P.tail = tail; P.used = used;
+    if (end < a.length) return false;
+    if (bits) buf[P.used++] = 0x400 + tail;
+    P.out.push(String.fromCharCode.apply(null, buf.subarray(0, P.used)));
+    P.a = null;
+    return true;
+  }
+
+  // One piece of work. False when the rest should wait for the next frame.
+  function saveJobAdvance(J, fresh) {
+    var i, r;
+    if (J.phase === 'names') {
+      if (!J.names) { J.names = Object.keys(terrainClearedKinds); return true; }
+      for (i = 0; i < 200 && J.n < J.names.length; i++) saveJobName(J, J.names[J.n++]);
+      if (J.n >= J.names.length) { J.names = null; J.phase = 'rows'; }
+      return true;
+    }
+    if (J.phase === 'rows') {
+      for (i = 0; i < 8 && J.r < TOTAL_ROWS; i++) saveJobRow(J, J.r++, false);
+      if (J.r >= TOTAL_ROWS) { J.r = 0; J.phase = 'check'; }
+      return true;
+    }
+    if (J.phase === 'check') {
+      for (i = 0; i < 24 && J.r < TOTAL_ROWS; i++, J.r++) {
+        var row = world[J.r], flat = J.r * WORLD_COLS;
+        for (var c = 0; c < WORLD_COLS; c++) if (((row ? row[c] : null) || null) !== saveSeenCells[flat + c]) { saveJobRow(J, J.r, true); break; }
+      }
+      if (J.r >= TOTAL_ROWS) J.phase = 'moment';
+      return true;
+    }
+    if (J.phase === 'moment') {
+      if (!fresh) return false;
+      if (!J.grid) {
+        // A tile under the drill wears in place, near the rig.
+        for (r = 0; r < TOTAL_ROWS; r++) if (saveRowDirty[r] || (r >= J.top && r <= J.bottom)) saveJobRow(J, r, true);
+        J.grid = saveJobGrid(J);
+      }
+      var env = creekParticles(saveBuild(J.grid), function (a) {
+        if (!a || a.length < 64) return a;
+        // Lists are packed in one order and written in another, so number them.
+        return '@@sluice-list-' + (J.lists.push(saveListStart(a)) - 1) + '@@';
+      });
+      J.text = JSON.stringify(env); J.marks = saveMarks(); J.phase = 'lists'; J.n = 0;
+      return false;
+    }
+    if (J.phase === 'lists') {
+      if (J.n >= J.lists.length) { J.phase = 'write'; return true; }
+      if (saveListStep(J.lists[J.n], 1024)) J.n++;
+      return true;
+    }
+    if (!fresh) return false;
+    var parts = J.text.split(/"@@sluice-list-(\d+)@@"/), blob = parts[0];
+    if (parts.length !== J.lists.length * 2 + 1) throw new Error('Save lists do not line up');
+    for (i = 1; i < parts.length; i += 2) {
+      var data = J.lists[+parts[i]].out.join('');
+      blob += '{"count":' + saveListCount(data) + ',"data":"' + data + '"}' + parts[i + 1];
+    }
+    saveJob = null;
+    saveWrite(blob, J.marks, J.reason, J.work);
+    return false;
+  }
+  function saveListCount(data) { return Math.floor(data.length * 15 / 32); }
+
+  // After a frame has been sent.
+  function saveJobStep() {
+    var J = saveJob, start, fresh = true;
+    saveJobFrameAt = performance.now();
+    if (!J) {
+      if (saveAgain && saveCooldownT <= 8.5) { var again = saveAgain; saveAgain = ''; saveSoon(again); }
+      return;
+    }
+    if (J.world !== world || gameOver || SAVE_DISABLED) { saveJob = null; if (J.world !== world) saveAgain = J.reason; return; }
+    start = performance.now();
+    var at = Math.floor(player.y / TILE);
+    J.top = Math.min(J.top, at - 5); J.bottom = Math.max(J.bottom, at + 6);
+    try {
+      while (saveJob === J && saveJobAdvance(J, fresh) && performance.now() - start < SAVE_SLICE_MS) fresh = false;
+    } catch (e) { saveJob = null; saveFailed(e); }
+    J.work += performance.now() - start;
   }
   /* ---- Input ---- */
   function setupInput() {
@@ -18528,7 +18795,7 @@
     s.visit = 'depart'; s.visitT = 0; s.hopIn = 0.7;
     s.departX = s.x; s.departDir = s.x < COLS * TILE * 0.7 ? 1 : -1;
     s._ground = false; s.settled = false; s._trail = [];
-    skySlimes.push(s); // same identity leaves the building, then wanders away
+    skySlimes.push(steadyNumbers(s)); // same identity leaves the building, then wanders away
     return true;
   }
   function bathGuestTick(dt) {
@@ -40599,19 +40866,27 @@
     return chunkR + ':' + chunkC;
   }
 
-  function invalidateTerrainChunk(chunkR, chunkC) {
-    var key = terrainChunkKey(chunkR, chunkC);
-    if (terrainChunkCache[key]) terrainChunkCache[key].dirty = true;
+  function invalidateTerrainChunk(chunkR, chunkC, now) {
+    var chunk = terrainChunkCache[terrainChunkKey(chunkR, chunkC)];
+    if (!chunk) return;
+    // touched: also while it is still being painted, so it starts over.
+    chunk.dirty = chunk.touched = true;
+    if (now) chunk.now = true;
+    if (chunk.redo) chunk.redo.touched = true;
+    terrainCutTouched(chunk);
   }
 
-  function invalidateTerrainAround(r, c) {
-    var minChunkR = Math.floor((r - 2) / TERRAIN_CHUNK_TILES);
-    var maxChunkR = Math.floor((r + 2) / TERRAIN_CHUNK_TILES);
-    var minChunkC = Math.floor((c - 2) / TERRAIN_CHUNK_TILES);
-    var maxChunkC = Math.floor((c + 2) / TERRAIN_CHUNK_TILES);
-    for (var cr = minChunkR; cr <= maxChunkR; cr++) {
-      for (var cc = minChunkC; cc <= maxChunkC; cc++) {
-        invalidateTerrainChunk(cr, cc);
+  // reach: how many tiles away the picture can change. Two, unless plain dirt
+  // was dug: then a block two tiles off changes one time in fifteen, by a few
+  // dozen pixels, and repainting those was four tenths of all ground painting.
+  function invalidateTerrainAround(r, c, reach) {
+    if (reach === undefined) reach = 2;
+    saveNoteRow(r);
+    rainNoteTile(r, c);
+    var T = TERRAIN_CHUNK_TILES, ownR = Math.floor(r / T), ownC = Math.floor(c / T);
+    for (var cr = Math.floor((r - reach) / T); cr <= Math.floor((r + reach) / T); cr++) {
+      for (var cc = Math.floor((c - reach) / T); cc <= Math.floor((c + reach) / T); cc++) {
+        invalidateTerrainChunk(cr, cc, cr === ownR && cc === ownC);
       }
     }
   }
@@ -40637,7 +40912,9 @@
   function markTerrainCleared(r, c, tile) {
     var clearedKind = clearedKindForTile(r, c, tile);
     if (clearedKind) terrainClearedKinds[terrainClearKey(r, c)] = clearedKind;
-    invalidateTerrainAround(r, c);
+    var painted = terrainCutTake(r, c);
+    invalidateTerrainAround(r, c, clearedKind === 'dirt' ? 1 : 2);
+    if (painted) terrainCutPlace(painted);
     try { spawnMineBreak(r, c, tile); } catch (e) {}   // block-break FX — never let it break mining
     // Mining beside a jello cluster wakes it into a live soft body.
     if (ENABLE_JELLO) jelloCheckActivation(r, c);   // jello disabled: a save-loaded jello tile stays inert
@@ -41907,8 +42184,17 @@
     }
   }
 
+  // 'rgba(r,g,b,' plus an opacity to three places. A block paints hundreds of
+  // specks in about fifty opacities, so keep the finished strings.
+  var chunkTints = {};
+  function chunkTint(base, alpha) {
+    var kept = chunkTints[base] || (chunkTints[base] = []), step = Math.round(alpha * 1000);
+    return kept[step] || (kept[step] = base + (step / 1000).toFixed(3) + ')');
+  }
+
   // Iterate all clod cells (8px world grid) overlapping a chunk, paint each once.
-  function drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd) {
+  // part of parts: its share of the rows, so a block can be painted in turns.
+  function drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd, part, parts) {
     var wx0 = colStart * TILE;
     var wy0 = rowStart * TILE;
     var wx1 = (colEnd + 1) * TILE;
@@ -41919,6 +42205,10 @@
     var maxClodC = Math.floor((wx1 + clodReach - 1) / clod);
     var minClodR = Math.floor((wy0 - clodReach) / clod);
     var maxClodR = Math.floor((wy1 + clodReach - 1) / clod);
+    if (parts) {
+      var clodRows = maxClodR - minClodR + 1, clodFirst = minClodR;
+      minClodR = clodFirst + Math.floor(clodRows * part / parts); maxClodR = clodFirst + Math.floor(clodRows * (part + 1) / parts) - 1;
+    }
     for (var cr = minClodR; cr <= maxClodR; cr++) {
       for (var cc = minClodC; cc <= maxClodC; cc++) {
         var cx = cc * clod + clod * 0.5 + (tileHash01(cr, cc, 0xD1A8) - 0.5) * 4.2;
@@ -41932,8 +42222,8 @@
         var lineTint = layerName === 'crystal' ? 'rgba(210,185,235,' : layerName === 'permafrost' ? 'rgba(30,40,46,' : 'rgba(32,17,9,';
         var hiTint = layerName === 'crystal' ? 'rgba(225,210,255,' : layerName === 'permafrost' ? 'rgba(214,236,245,' : 'rgba(230,145,78,';
         ctx.fillStyle = h > 0.72
-          ? hiTint + (0.08 + tileHash01(cr, cc, 0xD1AC) * 0.045).toFixed(3) + ')'
-          : lineTint + (0.115 + tileHash01(cr, cc, 0xD1AD) * 0.070).toFixed(3) + ')';
+          ? chunkTint(hiTint, 0.08 + tileHash01(cr, cc, 0xD1AC) * 0.045)
+          : chunkTint(lineTint, 0.115 + tileHash01(cr, cc, 0xD1AD) * 0.070);
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx, ry, tileHash01(cr, cc, 0xD1AE) * Math.PI, 0, Math.PI * 2);
         ctx.fill();
@@ -41944,7 +42234,7 @@
   // Iterate all chip cells (15px world grid) overlapping a chunk, paint each once.
   // Caller has the unified rounded stone clip already active, so chips outside
   // the stone shape get clipped automatically by GPU. We don't add another clip.
-  function drawChunkStoneChips(rowStart, rowEnd, colStart, colEnd) {
+  function drawChunkStoneChips(rowStart, rowEnd, colStart, colEnd, part, parts) {
     var wx0 = colStart * TILE;
     var wy0 = rowStart * TILE;
     var wx1 = (colEnd + 1) * TILE;
@@ -41955,6 +42245,10 @@
     var maxChipC = Math.floor((wx1 + chipReach - 1) / chip);
     var minChipR = Math.floor((wy0 - chipReach) / chip);
     var maxChipR = Math.floor((wy1 + chipReach - 1) / chip);
+    if (parts) {
+      var chipRows = maxChipR - minChipR + 1, chipFirst = minChipR;
+      minChipR = chipFirst + Math.floor(chipRows * part / parts); maxChipR = chipFirst + Math.floor(chipRows * (part + 1) / parts) - 1;
+    }
     for (var pr = minChipR; pr <= maxChipR; pr++) {
       for (var pc = minChipC; pc <= maxChipC; pc++) {
         var cx = pc * chip + 4 + tileHash01(pr, pc, 0x51AC) * (chip - 8);
@@ -41973,8 +42267,8 @@
         var coolHi = layerName === 'crystal' ? 'rgba(195,205,255,' : layerName === 'permafrost' ? 'rgba(233,245,252,' : 'rgba(245,245,225,';
         var coolLo = layerName === 'crystal' ? 'rgba(16,18,36,' : layerName === 'permafrost' ? 'rgba(64,96,124,' : 'rgba(7,9,8,';
         ctx.fillStyle = ph > 0.58
-          ? coolHi + (0.045 + tileHash01(pr, pc, 0x51B1) * 0.030).toFixed(3) + ')'
-          : coolLo + (0.055 + tileHash01(pr, pc, 0x51B2) * 0.045).toFixed(3) + ')';
+          ? chunkTint(coolHi, 0.045 + tileHash01(pr, pc, 0x51B1) * 0.030)
+          : chunkTint(coolLo, 0.055 + tileHash01(pr, pc, 0x51B2) * 0.045);
         ctx.beginPath();
         for (var side = 0; side < sides; side++) {
           var a = rot + side / sides * Math.PI * 2;
@@ -41990,68 +42284,90 @@
     }
   }
 
-  function renderTerrainChunk(chunkR, chunkC, chunk) {
-    var oldCtx = ctx;
-    var canvas = chunk.canvas;
-    var g = chunk.ctx;
-    var cacheScale = chunk.scale || TERRAIN_CHUNK_RENDER_SCALE;
-    var worldX = chunkC * TERRAIN_CHUNK_PX;
-    var worldY = chunkR * TERRAIN_CHUNK_PX;
-    var drawX = worldX - TERRAIN_CHUNK_PAD;
-    var drawY = worldY - TERRAIN_CHUNK_PAD;
-    var rowStart = chunkR * TERRAIN_CHUNK_TILES - 1;
-    var rowEnd = rowStart + TERRAIN_CHUNK_TILES + 1;
-    var colStart = chunkC * TERRAIN_CHUNK_TILES - 1;
-    var colEnd = colStart + TERRAIN_CHUNK_TILES + 1;
-
-    ctx = g;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingEnabled = true;
-    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+  // One block of ground, in nine small turns. The turns paint the same things in
+  // the same order as painting it whole, on the block's own canvas, so they can
+  // be spread over frames (terrainAhead) or run one after the other.
+  function terrainChunkJob(chunkR, chunkC, chunk) {
+    var rowStart = chunkR * TERRAIN_CHUNK_TILES - 1, colStart = chunkC * TERRAIN_CHUNK_TILES - 1;
+    chunk.job = { turn: 0, scale: chunk.scale || TERRAIN_CHUNK_RENDER_SCALE,
+      drawX: chunkC * TERRAIN_CHUNK_PX - TERRAIN_CHUNK_PAD, drawY: chunkR * TERRAIN_CHUNK_PX - TERRAIN_CHUNK_PAD,
+      r0: rowStart, r1: rowStart + TERRAIN_CHUNK_TILES + 1, c0: colStart, c1: colStart + TERRAIN_CHUNK_TILES + 1,
+      wash: null, stone: null };
+    chunk.touched = false;
+    return chunk.job;
+  }
+  var TERRAIN_CHUNK_TURNS = 9;
+  function terrainChunkTurn(chunk) {
+    var J = chunk.job, oldCtx = ctx, canvas = chunk.canvas, scale = J.scale;
+    var rowStart = J.r0, rowEnd = J.r1, colStart = J.c0, colEnd = J.c1, turn = J.turn++;
+    ctx = chunk.ctx;
+    if (!turn) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+    }
     ctx.save();
-    ctx.setTransform(cacheScale, 0, 0, cacheScale, -drawX * cacheScale, -drawY * cacheScale);
-    ctx.beginPath();
-    ctx.rect(drawX, drawY, canvas.width / cacheScale, canvas.height / cacheScale);
-    ctx.clip();
-
-    var stoneWash = new Path2D();
-    // Pass 1: render dirt, ores, and layer decorations. Stone cells get a
-    // dirt underlay first, so the rounded stone mask never exposes black
-    // transparent corners inside the cached chunk.
-    for (var r = rowStart; r <= rowEnd; r++) {
+    try {
+      ctx.setTransform(scale, 0, 0, scale, -J.drawX * scale, -J.drawY * scale);
+      ctx.beginPath();
+      ctx.rect(J.drawX, J.drawY, canvas.width / scale, canvas.height / scale);
+      ctx.clip();
+      if (turn === 0) terrainChunkBase(J);
+      // Chunk-level dirt detail field: clouds + clods, each painted exactly once.
+      else if (turn === 1) { if (USE_CHUNK_DETAIL_FIELD) drawChunkClouds('dirt', rowStart, rowEnd, colStart, colEnd); }
+      else if (turn < 5) { if (USE_CHUNK_DETAIL_FIELD) drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd, turn - 2, 3); }
+      else {
+        if (turn === 5) {
+          // Combine the exposed faces with the rounded mass for the wash only.
+          // Keep the bevel on the original outline so tile joins never get stroked.
+          J.stone = buildUnifiedStonePatchPath(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
+          if (J.stone) { drawStonePatchShadow(J.stone); J.wash.addPath(J.stone); }
+        }
+        if (J.stone) terrainChunkStone(J, turn);
+        // v13.11: erases the chunk's cave voids to transparent (the parallax
+        // wall now shows through from the underground-bg pass behind).
+        if (turn === 8) drawSmoothVoids(rowStart, rowEnd, colStart, colEnd);
+      }
+    } finally {
+      ctx.restore();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx = oldCtx;
+    }
+    if (J.turn < TERRAIN_CHUNK_TURNS) return false;
+    chunk.job = null;
+    chunk.dirty = !!chunk.touched;
+    chunk.ready = true;
+    chunk.paintVersion = (chunk.paintVersion || 0) + 1;
+    return true;
+  }
+  // Pass 1: render dirt, ores, and layer decorations. Stone cells get a
+  // dirt underlay first, so the rounded stone mask never exposes black
+  // transparent corners inside the cached chunk.
+  function terrainChunkBase(J) {
+    J.wash = new Path2D();
+    for (var r = J.r0; r <= J.r1; r++) {
       var rowDepth = r - SKY_ROWS;
       var rowLayer = (rowDepth >= 0 && r < TOTAL_ROWS) ? getLayerForCam(rowDepth) : null;
-      for (var c = colStart; c <= colEnd; c++) {
+      for (var c = J.c0; c <= J.c1; c++) {
         var tile = getTileObj(r, c);
         if (!tile) continue;
         if (tile.type === 'stone') {
           drawStoneDirtUnderlay(r, c, rowLayer);
-          addOpenStoneFaces(stoneWash, r, c);
+          addOpenStoneFaces(J.wash, r, c);
           continue;
         }
         drawCachedTerrainBase(tile, r, c, rowLayer);
       }
     }
-
-    // Chunk-level dirt detail field: clouds + clods, each painted exactly once.
-    if (USE_CHUNK_DETAIL_FIELD) {
-      drawChunkClouds('dirt', rowStart, rowEnd, colStart, colEnd);
-      drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd);
-    }
-
-    // Combine the exposed faces with the rounded mass for the wash only.
-    // Keep the bevel on the original outline so tile joins never get stroked.
-    var contourRowStart = rowStart - 1;
-    var contourRowEnd = rowEnd + 1;
-    var contourColStart = colStart - 1;
-    var contourColEnd = colEnd + 1;
-    var stonePath = buildUnifiedStonePatchPath(contourRowStart, contourRowEnd, contourColStart, contourColEnd);
-    if (stonePath) {
-      drawStonePatchShadow(stonePath);
-      ctx.save();
-      stoneWash.addPath(stonePath);
-      ctx.clip(stoneWash);
+  }
+  // Everything inside the rounded stone outline: wash and clouds, chips in two
+  // turns, then what sits on top.
+  function terrainChunkStone(J, turn) {
+    var rowStart = J.r0, rowEnd = J.r1, colStart = J.c0, colEnd = J.c1;
+    ctx.save();
+    ctx.clip(J.wash);
+    if (turn === 5) {
       drawUnifiedStoneWash(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
       if (!USE_CHUNK_DETAIL_FIELD) {
         for (var sr = rowStart - 1; sr <= rowEnd + 1; sr++) {
@@ -42065,13 +42381,12 @@
             drawStoneMassDetail(sc * TILE, sr * TILE, sr, sc, slayerName, STONE_INTERIOR_NEIGHBORS);
           }
         }
-      }
+      } else drawChunkClouds('stone', rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
+    } else if (turn < 8) {
       // Chunk-level stone detail field: clouds + chips painted once each,
       // inside the unified rounded stone clip already active here.
-      if (USE_CHUNK_DETAIL_FIELD) {
-        drawChunkClouds('stone', rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
-        drawChunkStoneChips(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
-      }
+      if (USE_CHUNK_DETAIL_FIELD) drawChunkStoneChips(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1, turn - 6, 2);
+    } else {
       // Layer decorations (permafrost overlay, magma veins, crystal sparkle)
       // for the actual stone tiles, painted after the wash so they sit on top.
       for (var dr2 = rowStart; dr2 <= rowEnd; dr2++) {
@@ -42084,20 +42399,14 @@
           }
         }
       }
-      drawStoneEdgeRim(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1, stonePath);
-      ctx.restore();
+      drawStoneEdgeRim(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1, J.stone);
     }
-
-    // v13.11 — erases the chunk's cave voids to transparent (the parallax
-    // wall now shows through from the underground-bg pass behind).
-    drawSmoothVoids(rowStart, rowEnd, colStart, colEnd);
-
     ctx.restore();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx = oldCtx;
-    chunk.dirty = false;
-    chunk.ready = true;
-    chunk.paintVersion = (chunk.paintVersion || 0) + 1;
+  }
+  // Whole and at once, or whatever turns are left of one already begun.
+  function renderTerrainChunk(chunkR, chunkC, chunk) {
+    if (!chunk.job || chunk.touched || chunk.job.scale !== (chunk.scale || TERRAIN_CHUNK_RENDER_SCALE)) terrainChunkJob(chunkR, chunkC, chunk);
+    while (!terrainChunkTurn(chunk));
   }
 
   function trimTerrainChunkCache(visible) {
@@ -42120,43 +42429,204 @@
     chunks.sort(function (a, b) { return a.lastUsed - b.lastUsed; });
     var removeCount = Math.max(0, terrainChunkCount - limit);
     for (var i = 0; i < removeCount; i++) {
-      if (isMobile) terrainChunkCache[chunks[i].key].canvas.width = 0;
+      var old = terrainChunkCache[chunks[i].key];
+      // The next new block paints over a canvas like this one. Making and
+      // freeing them as the view moves is work for the graphics driver.
+      if (terrainChunkSpare.length < 12) terrainChunkSpare.push(old); else if (isMobile) old.canvas.width = 0;
+      if (old.redo) { terrainRedoDrop(old.redo); old.redo = null; }
       delete terrainChunkCache[chunks[i].key];
       terrainChunkCount--;
     }
   }
+  var terrainChunkSpare = [];
+  function terrainChunkNew(key) {
+    var side = Math.ceil((TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD * 2) * TERRAIN_CHUNK_RENDER_SCALE), spare = terrainChunkSpare.pop(), c = spare && spare.canvas;
+    while (spare && c.width !== side) { if (isMobile) c.width = 0; spare = terrainChunkSpare.pop(); c = spare && spare.canvas; }
+    if (!spare) { c = document.createElement('canvas'); c.width = c.height = side; }
+    terrainChunkCount++;
+    return terrainChunkCache[key] = { canvas: c, ctx: spare ? spare.ctx : c.getContext('2d'), dirty: true, touched: false, job: null,
+      scale: TERRAIN_CHUNK_RENDER_SCALE, lastUsed: 0, ready: false, now: false, redo: null, waited: 0 };
+  }
 
+  /* ---- Painting out of sight ----
+     A changed block keeps showing its picture while the new one is painted on a
+     hidden canvas, a turn at a time, and then they trade places. The block with
+     the hole in it can't wait, so that one is painted before the hole exists:
+     while the drill is still at a tile, paint the ground as it will look
+     without it. */
+  function terrainRedoNew() {
+    var side = Math.ceil((TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD * 2) * TERRAIN_CHUNK_RENDER_SCALE), spare = terrainChunkSpare.pop(), c = spare && spare.canvas;
+    while (spare && c.width !== side) { if (isMobile) c.width = 0; spare = terrainChunkSpare.pop(); c = spare && spare.canvas; }
+    if (!spare) { c = document.createElement('canvas'); c.width = c.height = side; }
+    return { canvas: c, ctx: spare ? spare.ctx : c.getContext('2d'), scale: TERRAIN_CHUNK_RENDER_SCALE,
+      job: null, touched: false, dirty: true, ready: false, paintVersion: 0 };
+  }
+  function terrainRedoDrop(redo) {
+    if (terrainChunkSpare.length < 12) terrainChunkSpare.push(redo); else if (isMobile) redo.canvas.width = 0;
+  }
+  function terrainRedoSwap(chunk, redo) {
+    var c = chunk.canvas, g = chunk.ctx;
+    chunk.canvas = redo.canvas; chunk.ctx = redo.ctx; chunk.scale = redo.scale;
+    chunk.dirty = chunk.touched = chunk.now = false; chunk.redo = null; chunk.waited = 0;
+    chunk.paintVersion = (chunk.paintVersion || 0) + 1;
+    redo.canvas = c; redo.ctx = g;
+    terrainRedoDrop(redo);
+  }
+  // One turn of a changed block. True once the new picture is up.
+  function terrainRedoTurn(chunkR, chunkC, chunk) {
+    var redo = chunk.redo;
+    if (redo && redo.scale !== TERRAIN_CHUNK_RENDER_SCALE) { terrainRedoDrop(redo); redo = null; }
+    if (!redo) redo = chunk.redo = terrainRedoNew();
+    if (!redo.job || redo.touched) terrainChunkJob(chunkR, chunkC, redo);
+    if (!terrainChunkTurn(redo)) return false;
+    terrainRedoSwap(chunk, redo);
+    return true;
+  }
+
+  var terrainCut = null, terrainCutLast = null;
+  // The tile the drill is at, or the next one along while it moves up to it.
+  function terrainCutTarget() {
+    if (drilling) return terrainCutLast = { r: drilling.r, c: drilling.c, dir: drilling.dirVec };
+    var L = terrainCutLast;
+    if (!L || !(player.drillGlideT > 0) || L.dir !== player.drillGlideDir) return null;
+    return { r: L.r + (L.dir === 'd' ? 1 : L.dir === 'u' ? -1 : 0), c: L.c + (L.dir === 'r' ? 1 : L.dir === 'l' ? -1 : 0), dir: L.dir };
+  }
+  function terrainCutDrop() {
+    if (terrainCut) for (var i = 0; i < terrainCut.list.length; i++) if (terrainCut.list[i].redo) terrainRedoDrop(terrainCut.list[i].redo);
+    terrainCut = null;
+  }
+  function terrainCutAim() {
+    var at = terrainCutTarget();
+    if (terrainCut && at && at.r === terrainCut.r && at.c === terrainCut.c && terrainCut.cache === terrainChunkCache && terrainCut.scale === TERRAIN_CHUNK_RENDER_SCALE) return;
+    var tile = at && getTileObj(at.r, at.c);
+    if (!tile || (!drilling && drillBlockReason(tile, at.r))) { if (!at || tile) terrainCutDrop(); return; }
+    terrainCutDrop();
+    var T = TERRAIN_CHUNK_TILES, kind = clearedKindForTile(at.r, at.c, tile), ownR = Math.floor(at.r / T), ownC = Math.floor(at.c / T), list = [];
+    for (var cr = Math.floor((at.r - 1) / T); cr <= Math.floor((at.r + 1) / T); cr++) for (var cc = Math.floor((at.c - 1) / T); cc <= Math.floor((at.c + 1) / T); cc++) {
+      var chunk = terrainChunkCache[terrainChunkKey(cr, cc)], own = cr === ownR && cc === ownC;
+      if (!chunk || !chunk.ready || Math.abs(chunk.scale - TERRAIN_CHUNK_RENDER_SCALE) > 0.01) continue;
+      var entry = { r: cr, c: cc, chunk: chunk, redo: null, done: false };
+      if (own) list.unshift(entry); else list.push(entry);
+    }
+    terrainCut = { r: at.r, c: at.c, kind: kind, list: list, cache: terrainChunkCache, scale: TERRAIN_CHUNK_RENDER_SCALE };
+  }
+  // Paint one turn of a block as if the tile were already gone. Nothing else
+  // runs in between, so nothing else can see the world like that.
+  function terrainCutTurn(entry) {
+    var cut = terrainCut, row = world[cut.r], tile = row[cut.c], key = terrainClearKey(cut.r, cut.c), had = terrainClearedKinds[key];
+    if (!entry.redo) entry.redo = terrainRedoNew();
+    row[cut.c] = null;
+    if (cut.kind) terrainClearedKinds[key] = cut.kind;
+    try {
+      if (!entry.redo.job || entry.redo.touched) terrainChunkJob(entry.r, entry.c, entry.redo);
+      entry.done = terrainChunkTurn(entry.redo);
+    } finally {
+      row[cut.c] = tile;
+      if (had === undefined) delete terrainClearedKinds[key]; else terrainClearedKinds[key] = had;
+    }
+  }
+  // Something else changed there: what has been painted no longer holds.
+  function terrainCutTouched(chunk) {
+    if (terrainCut) for (var i = 0; i < terrainCut.list.length; i++) if (terrainCut.list[i].chunk === chunk) {
+      terrainCut.list[i].done = false;
+      if (terrainCut.list[i].redo) terrainCut.list[i].redo.touched = true;
+    }
+  }
+  // The tile broke. Hand over what is painted, before the blocks around it are
+  // marked as changed.
+  function terrainCutTake(r, c) {
+    var cut = terrainCut;
+    if (!cut || cut.r !== r || cut.c !== c || cut.cache !== terrainChunkCache || cut.scale !== TERRAIN_CHUNK_RENDER_SCALE ||
+      (cut.kind || null) !== (terrainClearedKinds[terrainClearKey(r, c)] || null)) return null;
+    terrainCut = null;
+    return cut;
+  }
+  function terrainCutPlace(cut) {
+    for (var i = 0; i < cut.list.length; i++) {
+      var e = cut.list[i], redo = e.redo, chunk = e.chunk;
+      if (!redo) continue;
+      if (terrainChunkCache[terrainChunkKey(e.r, e.c)] !== chunk || redo.touched) { terrainRedoDrop(redo); continue; }
+      if (chunk.redo) { terrainRedoDrop(chunk.redo); chunk.redo = null; }
+      if (e.done) terrainRedoSwap(chunk, redo);
+      else chunk.redo = redo; // its last turns see the real hole
+    }
+  }
+
+  /* ---- The ground ahead ----
+     A new block used to be painted when its edge came into view, all of it in
+     that frame. Paint the ones the rig is heading for a turn or two at a time.
+     Half a second ahead covers a flight across town. */
+  var TERRAIN_AHEAD_MS = 0.7;
+  function terrainAhead() {
+    if (introPhase !== 'done') return;
+    terrainCutAim();
+    if (terrainChunkRebuildsThisFrame) return;
+    var vx = player.vx || 0, vy = player.vy || 0, P = TERRAIN_CHUNK_PX, deadline = performance.now() + TERRAIN_AHEAD_MS;
+    var c0 = Math.max(0, Math.floor((cam.x - 40 + Math.min(0, vx * 0.55)) / P)), c1 = Math.min(Math.floor((COLS * TILE - 1) / P), Math.floor((cam.x + screenW + 40 + Math.max(0, vx * 0.55)) / P));
+    var r0 = Math.max(0, Math.floor((cam.y - 40 + Math.min(0, vy * 0.4)) / P)), r1 = Math.min(Math.floor((TOTAL_ROWS * TILE - 1) / P), Math.floor((cam.y + screenH + 40 + Math.max(0, vy * 0.4)) / P));
+    do {
+      // First the block that is about to have a hole in it.
+      var cut = terrainCut, entry = null, i;
+      if (cut && cut.list.length && !cut.list[0].done) { terrainCutTurn(cut.list[0]); continue; }
+      // Then a changed one, the one waiting longest first.
+      if (terrainWaiting.length) {
+        var w = 0;
+        for (i = 1; i < terrainWaiting.length; i++) if (terrainWaiting[i].chunk.waited > terrainWaiting[w].chunk.waited) w = i;
+        if (terrainRedoTurn(terrainWaiting[w].r, terrainWaiting[w].c, terrainWaiting[w].chunk)) terrainWaiting.splice(w, 1);
+        continue;
+      }
+      if (cut) for (i = 1; i < cut.list.length && !entry; i++) if (!cut.list[i].done) entry = cut.list[i];
+      if (entry) { terrainCutTurn(entry); continue; }
+      // Then new ones. Finish one already begun before starting another,
+      // nearest first.
+      var best = null, bestR = 0, bestC = 0, score = Infinity, midC = (cam.x + screenW / 2) / P - 0.5, midR = (cam.y + screenH / 2) / P - 0.5;
+      for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) {
+        var chunk = terrainChunkCache[terrainChunkKey(r, c)];
+        if (chunk && chunk.ready) continue;
+        var s = (chunk && chunk.job ? -1000 : 0) + Math.abs(c - midC) + Math.abs(r - midR);
+        if (s < score) { score = s; best = chunk || true; bestR = r; bestC = c; }
+      }
+      if (!best) return;
+      if (best === true) best = terrainChunkNew(terrainChunkKey(bestR, bestC));
+      best.lastUsed = ++terrainChunkUseTick;
+      if (!best.job || best.touched) terrainChunkJob(bestR, bestC, best);
+      terrainChunkTurn(best);
+    } while (performance.now() < deadline);
+  }
+
+  var TERRAIN_REDO_WAIT = 14, terrainWaiting = [];
   function getTerrainChunk(chunkR, chunkC) {
     var key = terrainChunkKey(chunkR, chunkC);
     var chunk = terrainChunkCache[key];
     var needsScale = chunk && Math.abs((chunk.scale || 1) - TERRAIN_CHUNK_RENDER_SCALE) > 0.01;
-    if (!chunk) {
-      var c = document.createElement('canvas');
-      var logicalSize = TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD * 2;
-      c.width = Math.ceil(logicalSize * TERRAIN_CHUNK_RENDER_SCALE);
-      c.height = Math.ceil(logicalSize * TERRAIN_CHUNK_RENDER_SCALE);
-      chunk = terrainChunkCache[key] = {
-        canvas: c,
-        ctx: c.getContext('2d'),
-        dirty: true,
-        scale: TERRAIN_CHUNK_RENDER_SCALE,
-        lastUsed: 0,
-        ready: false
-      };
-      terrainChunkCount++;
-    }
+    if (!chunk) chunk = terrainChunkNew(key);
     chunk.lastUsed = ++terrainChunkUseTick;
     // Loading can prepare a complete view under its cover. Live zoom, resize,
     // mining and slime activation keep the ordinary bounded rebuild rate.
     var rebuildsLimit = introPhase !== 'done' && terrainWarmupFrames > 0 ? 80 : TERRAIN_CHUNK_REBUILDS_PER_FRAME;
+    // In play a changed block can wait for its hidden copy (terrainAhead),
+    // unless the hole is in it, or it has waited long enough.
+    if (chunk.ready && chunk.dirty && !chunk.now && !needsScale && introPhase === 'done' && chunk.waited < TERRAIN_REDO_WAIT) {
+      chunk.waited++;
+      terrainWaiting.push({ r: chunkR, c: chunkC, chunk: chunk });
+      return chunk;
+    }
+    if (chunk.dirty && chunk.redo && !needsScale && terrainChunkRebuildsThisFrame < rebuildsLimit) {
+      while (!terrainRedoTurn(chunkR, chunkC, chunk));
+      terrainChunkRebuildsThisFrame++;
+      return chunk;
+    }
     if ((chunk.dirty || needsScale) && terrainChunkRebuildsThisFrame < rebuildsLimit) {
+      if (chunk.redo) { terrainRedoDrop(chunk.redo); chunk.redo = null; }
       if (needsScale) {
         var logicalSize = TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD * 2;
         chunk.canvas.width = Math.ceil(logicalSize * TERRAIN_CHUNK_RENDER_SCALE);
         chunk.canvas.height = Math.ceil(logicalSize * TERRAIN_CHUNK_RENDER_SCALE);
         chunk.scale = TERRAIN_CHUNK_RENDER_SCALE;
+        chunk.job = null;
       }
       renderTerrainChunk(chunkR, chunkC, chunk);
+      chunk.now = false; chunk.waited = 0;
       terrainChunkRebuildsThisFrame++;
     }
     return chunk;
@@ -42270,6 +42740,7 @@
     }
     terrainChunkRebuildsThisFrame = 0;
     terrainChunkPendingThisFrame = 0;
+    terrainWaiting.length = 0;
     terrainBatchBuilds = terrainBatchDraws = terrainDirectDraws = 0;
     terrainBatchTick++;
     // A cut on a chunk corner can invalidate four chunks at once. Spend
@@ -42279,7 +42750,8 @@
     if (cut && !cut.moon) {
       getTerrainChunk(Math.floor(cut.drill.r / TERRAIN_CHUNK_TILES), Math.floor(cut.drill.c / TERRAIN_CHUNK_TILES));
     }
-    var chunkR0 = Math.floor((startRow - 1) / TERRAIN_CHUNK_TILES);
+    // There is no ground above row 0.
+    var chunkR0 = Math.max(0, Math.floor((startRow - 1) / TERRAIN_CHUNK_TILES));
     var chunkR1 = Math.floor((endRow + 1) / TERRAIN_CHUNK_TILES);
     var chunkC0 = Math.floor((startCol - 1) / TERRAIN_CHUNK_TILES);
     var chunkC1 = Math.floor((endCol + 1) / TERRAIN_CHUNK_TILES);
@@ -42298,17 +42770,20 @@
         if (runCount && cc % 4 === 0) {
           drawTerrainRun(cr, runStart, runCount); runCount = 0;
         }
-        var chunk = getTerrainChunk(cr, cc);
-        if (!chunk.ready || chunk.dirty || Math.abs((chunk.scale || 1) - TERRAIN_CHUNK_RENDER_SCALE) > 0.01) terrainChunkPendingThisFrame++;
-        if (!chunk.ready) {
+        // Nothing shows under full dark. Its blocks still get painted, so that
+        // opening a cave does not need them all at once, but in turns.
+        var hidden = lightFogFullyCovers(cr * TERRAIN_CHUNK_TILES, (cr + 1) * TERRAIN_CHUNK_TILES - 1,
+          cc * TERRAIN_CHUNK_TILES, (cc + 1) * TERRAIN_CHUNK_TILES - 1);
+        if (hidden) {
+          var resting = terrainChunkCache[terrainChunkKey(cr, cc)];
+          if (resting) resting.lastUsed = ++terrainChunkUseTick;
+          terrainHiddenChunks++;
           drawTerrainRun(cr, runStart, runCount); runCount = 0;
           continue;
         }
-        // Keep cache warming and invalidation unchanged so revealing a cave
-        // does not create a new burst of cold chunk builds.
-        if (lightFogFullyCovers(cr * TERRAIN_CHUNK_TILES, (cr + 1) * TERRAIN_CHUNK_TILES - 1,
-            cc * TERRAIN_CHUNK_TILES, (cc + 1) * TERRAIN_CHUNK_TILES - 1)) {
-          terrainHiddenChunks++;
+        var chunk = getTerrainChunk(cr, cc);
+        if (!chunk.ready || chunk.dirty || Math.abs((chunk.scale || 1) - TERRAIN_CHUNK_RENDER_SCALE) > 0.01) terrainChunkPendingThisFrame++;
+        if (!chunk.ready) {
           drawTerrainRun(cr, runStart, runCount); runCount = 0;
           continue;
         }
@@ -42322,6 +42797,7 @@
     }
     ctx.imageSmoothingEnabled = oldSmoothing;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = oldQuality;
+    terrainAhead();
     trimTerrainChunkCache((chunkR1 - chunkR0 + 1) * (chunkC1 - chunkC0 + 1));
     trimTerrainBatches();
   }
@@ -48541,6 +49017,43 @@
     p4AirY*=shade;
   }
 
+  // p4AirAt for a whole list of particles at once, into windX and windY. The
+  // same arithmetic in the same order. One particle at a time, the browser
+  // wraps every number it hands over in an object: with 700 flakes that was
+  // 130 KB a frame, and cleaning it up is a pause.
+  var windX = new Float64Array(1024), windY = new Float64Array(1024);
+  var windFields = { salt: new Int32Array([659, 233, 914]), scale: new Float64Array([148, 54, 22]),
+    ox: new Float64Array(3), dx: new Float64Array(3), dy: new Float64Array(3), amp: new Float64Array(3) };
+  function p4AirAll(parts) {
+    var n = parts.length, b = surfaceWind, w = p4WindSpeed(), F = windFields, imul = Math.imul, floor = Math.floor;
+    if (windX.length < n) { windX = new Float64Array(n * 2); windY = new Float64Array(n * 2); }
+    var s = Math.abs(w), travel = b.distance, age = b.age, ground = SKY_ROWS * TILE, outX = windX, outY = windY;
+    var salt = F.salt, scale = F.scale, ox = F.ox, dx = F.dx, dy = F.dy, amp = F.amp;
+    ox[0] = travel * .79; ox[1] = travel; ox[2] = travel * .92;
+    dx[0] = 13 * age; dx[1] = 9 * age; dx[2] = -(19 * age);
+    dy[0] = 11 * age; dy[1] = -(16 * age); dy[2] = 17 * age;
+    amp[0] = 31 + s * .285; amp[1] = 22 + s * .14; amp[2] = 9 + s * .045;
+    for (var k = 0; k < n; k++) {
+      var p = parts[k], px = p.x, py = p.y, alt = ground - py, ax = 0, ay = 0;
+      if (alt <= -12) { outX[k] = outY[k] = 0; continue; }
+      for (var o = 0; o < 3; o++) {
+        var u = (px - ox[o] - dx[o]) / scale[o], v = (py + dy[o]) / scale[o], i = floor(u), j = floor(v);
+        u -= i; v -= j;
+        var top = imul(j, 668265263) ^ imul(salt[o], 1274126177), low = imul(j + 1, 668265263) ^ imul(salt[o], 1274126177);
+        var left = imul(i, 374761393), right = imul(i + 1, 374761393), h;
+        h = left ^ top; h = imul(h ^ (h >>> 13), 1274126177); var ca = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        h = right ^ top; h = imul(h ^ (h >>> 13), 1274126177); var cb = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        h = left ^ low; h = imul(h ^ (h >>> 13), 1274126177); var cc = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        h = right ^ low; h = imul(h ^ (h >>> 13), 1274126177); var cd = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        var fu = u * u * (3 - 2 * u), fv = v * v * (3 - 2 * v), cross = ca - cb - cc + cd, a = amp[o];
+        ax += a * 6 * v * (1 - v) * (cc - ca + cross * fu);
+        ay -= a * 6 * u * (1 - u) * (cb - ca + cross * fv);
+      }
+      var shade = Math.max(0, Math.min(1, (alt + 12) / 36));
+      outX[k] = (w + ax) * shade; outY[k] = ay * shade;
+    }
+  }
+
   // The rig's little air line is always available. It can work alongside
   // the scoop and water jet. Its outlet actually pushes the four solvers.
   var p4Fan={x:0,y:0,dx:1,dy:0,power:0,angle:0,reach:0,
@@ -48834,11 +49347,10 @@
       for (var vi = 0; vi < CLOUD_VARIANTS; vi++) {
         var c = document.createElement('canvas');
         c.width = C.tw; c.height = C.th;
-        var cx = c.getContext('2d');
         row.push({
           lum: new Uint8ClampedArray(C.tw * C.th),
           den: new Uint8ClampedArray(C.tw * C.th),
-          color: c, ctx: cx, img: cx.createImageData(C.tw, C.th),
+          color: c, from: { canvas: c, ctx: c.getContext('2d'), pose: null }, to: null, blend: null,
           step: 0.056 + 0.012 * wHash(vi, 37, C.baseSeed), seen: -1, next: null,
           ready: false, dirty: true, recolorDirty: false
         });
@@ -48851,7 +49363,7 @@
     veilTile = {
       lum: new Uint8ClampedArray(VEIL_TW * VEIL_TH),
       den: new Uint8ClampedArray(VEIL_TW * VEIL_TH),
-      color: v, ctx: vctx, img: vctx.createImageData(VEIL_TW, VEIL_TH),
+      color: v, ctx: vctx, hi: null, job: null,
       pat: null, ready: false, dirty: true, recolorDirty: false
     };
   }
@@ -49244,6 +49756,8 @@
             S.lum = S.next.lum; S.den = S.next.den; S.sides = S.next.sides; S.span = S.next.span;
             S.wind = S.next.wind; S.travel = S.next.travel;
             S.phase += S.step;
+            // The picture painted for that shape is now the one to leave from.
+            if (S.to) { var painted = S.to; S.to = S.from; S.from = painted; }
             S.mix = S.progress = 0; S.next = null;
           }
         }
@@ -49276,82 +49790,118 @@
     return _wp;
   }
   function wRGBA(c, alpha) { return 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ',' + alpha.toFixed(3) + ')'; }
-  // Premultiply light by opacity before blending. The core stays solid
-  // and a thinning edge cannot pick up black from a clear texel. A tiny
-  // palette per tile replaces three colour ramps per pixel per update.
   var cloudAzimuth = 0;
-  function weatherRecolorTile(T, hi, sh, ct) {
-    var bytes = T.img.data, lum = T.lum, den = T.den;
-    if (!T.pixels) {
-      T.pixels = new Uint32Array(bytes.buffer, bytes.byteOffset, den.length);
-      T.palette = new Uint32Array(256);
-    }
-    var pixels = T.pixels, palette = T.palette;
-    if (T.hi !== hi || T.sh !== sh || T.ct !== ct) {
-      T.hi = hi; T.sh = sh; T.ct = ct;
-      var rgb = new Uint8ClampedArray(palette.buffer);
+  // The colours of every light level between a cloud's shade and its crown.
+  var cloudPalettes = {};
+  function weatherPaletteFor(hi, sh, ct) {
+    var P = cloudPalettes[ct];
+    if (!P) P = cloudPalettes[ct] = { hi: null, sh: null, words: new Uint32Array(256) };
+    if (P.hi !== hi || P.sh !== sh) {
+      P.hi = hi; P.sh = sh;
+      var rgb = new Uint8ClampedArray(P.words.buffer);
       for (var j = 0; j < 256; j++) {
         var l = wClamp01(0.5 + (j / 255 - 0.5) * ct);
         rgb[j * 4] = (sh[0] + (hi[0] - sh[0]) * l) | 0;
         rgb[j * 4 + 1] = (sh[1] + (hi[1] - sh[1]) * l) | 0;
         rgb[j * 4 + 2] = (sh[2] + (hi[2] - sh[2]) * l) | 0;
-        rgb[j * 4 + 3] = 255;
+        rgb[j * 4 + 3] = 0;
       }
     }
-    // Interpolate the overhead and grazing solutions at the current
-    // solar angle while mixing poses. Density is independent of light.
-    var i, B = T.next, side = T.sides;
-    var shift = cloudAzimuth > 0 ? 8 : 0, amount = side ? Math.abs(cloudAzimuth) : 0;
-    var top = 128 - amount;
-    T.azimuth = cloudAzimuth;
-    // Clear retired edges in one operation. Only visit the union of
-    // occupied spans on each scanline, including the incoming pose.
-    pixels.fill(0);
-    var span = T.span, width = T.color.width, row, off, end;
-    if (B && T.mix) {
-      var f = Math.min(255, Math.round(T.mix * 256)), g = 256 - f;
-      var denB = B.den, lumB = B.lum, sideB = B.sides, spanB = B.span;
-      for (row = 0, off = 0; row < span.length; row += 2, off += width) {
-        i = off + Math.min(span[row], spanB[row]);
-        end = off + Math.max(span[row + 1], spanB[row + 1]);
-        for (; i < end; i++) {
-          var a = den[i], b = denB[i];
-          if (!(a | b)) continue;
-          var v0 = lum[i], v1 = lumB[i];
-          if (amount) {
-            v0 = (top * v0 + amount * ((side[i] >> shift) & 255) + 64) >> 7;
-            v1 = (top * v1 + amount * ((sideB[i] >> shift) & 255) + 64) >> 7;
-          }
-          if (a === b) {
-            pixels[i] = palette[(v0 * g + v1 * f + 128) >> 8];
-            if (a < 255) bytes[i * 4 + 3] = a;
-          } else {
-            var wa = a * g, wb = b * f;
-            pixels[i] = palette[Math.round((v0 * wa + v1 * wb) / (wa + wb))];
-            bytes[i * 4 + 3] = (wa + wb + 128) >> 8;
-          }
-        }
-      }
-    } else {
-      // The continuous storm veil has no transparent margins.
-      var rows = span ? span.length : 2;
-      for (row = 0, off = 0; row < rows; row += 2, off += width) {
-        i = span ? off + span[row] : 0;
-        end = span ? off + span[row + 1] : den.length;
-        for (; i < end; i++) {
-          if (!den[i]) continue;
-          var value = amount ? (top * lum[i] + amount * ((side[i] >> shift) & 255) + 64) >> 7 : lum[i];
-          pixels[i] = palette[value];
-          bytes[i * 4 + 3] = den[i];
-        }
-      }
-    }
-    T.ctx.putImageData(T.img, 0, 0);
-    if (T.pat !== undefined) T.pat = null;
-    T.recolorDirty = false;
+    return P.words;
   }
-  function weatherRecolorSprite(ci, vi, hi, sh) {
-    weatherRecolorTile(cloudSprites[ci][vi], hi, sh, weatherTune.contrast * CLOUD_CLASSES[ci].contrast);
+  // Paint rows of one pose. The overhead and grazing solutions are mixed at
+  // the current solar angle. Density is independent of light. Only the
+  // occupied span of each scanline is visited.
+  function weatherPaintRows(pixels, palette, lum, den, side, span, width, row0, row1, azimuth) {
+    var shift = azimuth > 0 ? 8 : 0, amount = side ? Math.abs(azimuth) : 0, top = 128 - amount;
+    for (var row = row0; row < row1; row++) {
+      var off = row * width, i = off + (span ? span[row * 2] : 0), end = off + (span ? span[row * 2 + 1] : width);
+      for (; i < end; i++) {
+        var a = den[i];
+        if (a) pixels[i] = palette[amount ? (top * lum[i] + amount * ((side[i] >> shift) & 255) + 64) >> 7 : lum[i]] | (a << 24);
+      }
+    }
+  }
+  // One sheet of pixels per sprite size, shared: a canvas keeps its own copy.
+  var cloudPaper = {};
+  function weatherPaper(g, width, height) {
+    var key = width + 'x' + height, P = cloudPaper[key];
+    if (!P) {
+      P = cloudPaper[key] = { img: g.createImageData(width, height), pixels: null };
+      P.pixels = new Uint32Array(P.img.data.buffer, P.img.data.byteOffset, width * height);
+    }
+    return P;
+  }
+
+  /* A cloud is always on its way from one shape to the next. Mixing the two
+     pixel by pixel, fifteen times a second for each cloud, was the costliest
+     thing on the page in open air. Colour each shape once, when it arrives,
+     and let the canvas cross-fade the two finished pictures. Both are
+     premultiplied, so the fade adds up to the same picture. */
+  function weatherTonePaint(T, pose, hi, sh, ct) {
+    var w = T.canvas.width, h = T.canvas.height, P = weatherPaper(T.ctx, w, h);
+    P.pixels.fill(0);
+    weatherPaintRows(P.pixels, weatherPaletteFor(hi, sh, ct), pose.lum, pose.den, pose.sides, pose.span, w, 0, h, cloudAzimuth);
+    T.ctx.putImageData(P.img, 0, 0);
+    T.pose = pose.den; T.hi = hi; T.sh = sh; T.ct = ct; T.azimuth = cloudAzimuth;
+  }
+  // Has the light moved on since a picture was painted? A cloud in motion gets
+  // a new shape in today's light every second or so, and fades to it. Repaint
+  // sooner only for a difference that would show in that second. slack 1 is
+  // that much; 0 is any difference at all, for clouds that hold still.
+  function weatherToneStale(T, hi, sh, ct, slack) {
+    if (T.hi === hi && T.sh === sh && T.ct === ct && T.azimuth === cloudAzimuth) return false;
+    if (!slack || T.ct !== ct || Math.abs(T.azimuth - cloudAzimuth) > 9 * slack) return true;
+    for (var c = 0; c < 3; c++) if (Math.abs(T.hi[c] - hi[c]) > 7 * slack || Math.abs(T.sh[c] - sh[c]) > 7 * slack) return true;
+    return false;
+  }
+  function weatherSlack() { return weatherTune.morphSpeed > 0 && !weatherBakeWorkerFailed ? 1 : 0; }
+  function weatherSpriteStale(S, ci, hi, sh, slack) {
+    var ct = weatherTune.contrast * CLOUD_CLASSES[ci].contrast;
+    return S.from.pose !== S.den || weatherToneStale(S.from, hi, sh, ct, slack) ||
+      !!(S.next && S.mix && (!S.to || S.to.pose !== S.next.den || weatherToneStale(S.to, hi, sh, ct, slack)));
+  }
+  function weatherCanvasLike(c) {
+    var n = document.createElement('canvas');
+    n.width = c.width; n.height = c.height;
+    return n;
+  }
+  // Bring one sprite up to date with at most this many shapes painted.
+  // Returns how many it took. It stays dirty while one is still missing.
+  function weatherRecolorSprite(ci, vi, hi, sh, turns) {
+    var S = cloudSprites[ci][vi], ct = weatherTune.contrast * CLOUD_CLASSES[ci].contrast, took = 0, slack = weatherSlack();
+    var mix = S.next ? S.mix : 0;
+    if (S.from.pose !== S.den || weatherToneStale(S.from, hi, sh, ct, slack)) {
+      if (took >= turns) return took;
+      weatherTonePaint(S.from, S, hi, sh, ct); took++;
+    }
+    if (mix) {
+      if (!S.to) { var c = weatherCanvasLike(S.from.canvas); S.to = { canvas: c, ctx: c.getContext('2d'), pose: null }; }
+      if (S.to.pose !== S.next.den || weatherToneStale(S.to, hi, sh, ct, slack)) {
+        if (took >= turns) return took;
+        weatherTonePaint(S.to, S.next, hi, sh, ct); took++;
+      }
+      if (!S.blend) { S.blend = weatherCanvasLike(S.from.canvas); S.blendCtx = S.blend.getContext('2d'); }
+      var g = S.blendCtx;
+      g.globalCompositeOperation = 'copy'; g.globalAlpha = 1 - mix; g.drawImage(S.from.canvas, 0, 0);
+      g.globalCompositeOperation = 'lighter'; g.globalAlpha = mix; g.drawImage(S.to.canvas, 0, 0);
+      S.color = S.blend;
+    } else S.color = S.from.canvas;
+    S.recolorDirty = false;
+    return took;
+  }
+  // The storm veil is one large sheet without gaps. In play, a quarter of it
+  // a frame, from the light it began with.
+  function weatherRecolorVeil(hi, sh, parts) {
+    var V = veilTile, w = VEIL_TW, h = VEIL_TH, P = weatherPaper(V.ctx, w, h), job = V.job;
+    if (!job) job = V.job = { hi: hi, sh: sh, ct: weatherTune.contrast * 0.6, row: 0 };
+    var end = Math.min(h, job.row + Math.ceil(h / parts));
+    weatherPaintRows(P.pixels, weatherPaletteFor(job.hi, job.sh, job.ct), V.lum, V.den, null, null, w, job.row, end, 0);
+    job.row = end;
+    if (end < h) return;
+    V.ctx.putImageData(P.img, 0, 0);
+    V.hi = job.hi; V.job = V.pat = null;
+    V.recolorDirty = job.hi !== hi || job.sh !== sh;
   }
 
   // ----- Precip pool (world-anchored, world px) -----
@@ -49450,6 +50000,7 @@
     if (!weatherTune.enabled) return;
     if (!precipParts) weatherInitPrecip();
     weatherBootMoodCheck();
+    weatherUpkeep();
     // mood timing
     if (worldRainEnabled) rainWeather();
     else if (weatherForce < 0) {
@@ -49579,7 +50130,7 @@
   function weatherCloudCover(P, S, sx, sy, w, h, alpha) {
     if (sx >= P.x + P.w || sy >= P.y + P.w || sx + w <= P.x || sy + h <= P.y) return;
     var n = CLOUD_SCATTER_SIZE, step = P.w / n;
-    var tw = S.color.width, th = S.color.height, rgba = S.img.data;
+    var tw = S.color.width, th = S.color.height, den = S.den, next = S.next && S.mix ? S.next.den : null, mix = S.mix;
     var dx = step * tw / w, dy = step * th / h;
     var x0 = (P.x + step * 0.5 - sx) * tw / w - 0.5;
     var y0 = (P.y + step * 0.5 - sy) * th / h - 0.5;
@@ -49593,9 +50144,13 @@
       var row = (v | 0) * tw, fy = v - (v | 0);
       for (var x = start; x < end; x++) {
         var u = x0 + x * dx, fx = u - (u | 0);
-        var i = (row + (u | 0)) * 4 + 3, j = i + tw * 4;
-        var a = rgba[i] + (rgba[i + 4] - rgba[i]) * fx;
-        var b = rgba[j] + (rgba[j + 4] - rgba[j]) * fx;
+        var i = row + (u | 0), j = i + tw;
+        var a = den[i] + (den[i + 1] - den[i]) * fx;
+        var b = den[j] + (den[j + 1] - den[j]) * fx;
+        if (next) {
+          a += (next[i] + (next[i + 1] - next[i]) * fx - a) * mix;
+          b += (next[j] + (next[j + 1] - next[j]) * fx - b) * mix;
+        }
         var cover = (a + (b - a) * fy) * alpha / 255;
         if (cover > 0) {
           var cell = y * n + x;
@@ -49821,9 +50376,11 @@
       var instA = wClamp01(globalA * fadeA * aFade * C.alpha * (1 - 0.45 * valley));
       if (instA <= 0) continue;
       // Re-entering the view after a change of light must never show
-      // yesterday's colours. Moving banks normally update in stage 2.
-      if (S.seen < cloudFrame - 1 && (S.hi !== _wLastHi || S.azimuth !== cloudAzimuth) && !S.recolorDirty)
-        weatherRecolorSprite(cls, vi, _wLastHi, _wLastSh);
+      // yesterday's colours. A small difference can wait for its turn.
+      if (S.seen < cloudFrame - 1 && weatherSpriteStale(S, cls, _wLastHi, _wLastSh, weatherSlack())) {
+        if (weatherSpriteStale(S, cls, _wLastHi, _wLastSh, 3 * weatherSlack())) weatherRecolorSprite(cls, vi, _wLastHi, _wLastSh, 2);
+        else S.recolorDirty = true;
+      }
       S.seen = cloudFrame;
       ctx.globalAlpha = instA;
       // Keep the light direction consistent across the sky. Silhouette
@@ -49833,26 +50390,11 @@
     }
   }
 
-  // ----- Draw: clouds (called from drawNightSkyToScreen, sky-clipped) -----
-  function drawWeatherClouds(cw, ch, skyBottomPx) {
-    weatherSunShade = null;
-    if (!weatherTune.enabled || PERF_DISABLE_WEATHER) return;
-    if (weather.cov < 0.02 || cw <= 0 || ch <= 0) return;
-    if (!cloudSprites) weatherInitSprites();
-
-    // STAGE 1: dispatch one dirty sprite at a time. Loading waits for the
-    // completed cast; live changes keep drawing each previous complete map.
-    var bakeKey = weatherShapeKey();
-    cloudFrame++;
-    if (bakeKey !== cloudBakeKey) {
-      cloudBakeKey = bakeKey;
-      for (var mc = 0; mc < cloudSprites.length; mc++) {
-        for (var mv = 0; mv < CLOUD_VARIANTS; mv++) cloudSprites[mc][mv].dirty = true;
-      }
-    }
-    weatherQueueNextBake();
-
-    // STAGE 2 — recolour on lighting-bucket change (amortised, 4 tiles/frame)
+  // The sun or moon on the clouds: the two ends of their palette and the side
+  // it comes from, in small steps. A step marks the visible sprites it leaves
+  // too far behind.
+  var cloudLight = { up: 0, phase: 1 };
+  function weatherLight() {
     var elev = (typeof computeSunElevation === 'function') ? computeSunElevation(timeOfDay) : 0;
     var sElev = Math.sin(elev);
     var dayW = Math.max(0, Math.min(1, (typeof atmosDayWeight !== 'undefined') ? atmosDayWeight : 0));
@@ -49889,23 +50431,62 @@
       for (var rc = 0; rc < cloudSprites.length; rc++) {
         for (var rv = 0; rv < CLOUD_VARIANTS; rv++) {
           var lit = cloudSprites[rc][rv];
-          if (lit.ready && (refreshAll || lit.seen === cloudFrame - 1)) lit.recolorDirty = true;
+          if (lit.ready && !lit.recolorDirty && (refreshAll || lit.seen === cloudFrame - 1)) lit.recolorDirty = refreshAll || weatherSpriteStale(lit, rc, hi, sh, weatherSlack());
         }
       }
       if (veilTile.ready && (refreshAll || weather.cov > 0.66)) veilTile.recolorDirty = true;
     }
-    // A sprite takes about half a millisecond, and a light step marks every
-    // visible one. During play paint one per frame (two on a slower display),
-    // in turn, so each step still reaches the whole sky well before the next.
-    var recolorBudget = typeof introPhase === 'undefined' || introPhase !== 'done' ? 4 : lastFrameDt > 0.012 ? 2 : 1;
+    cloudLight.up = sElev; cloudLight.phase = phase;
+    return cloudLight;
+  }
+  // Out of sight, in the mine or indoors, the light still moves. Repaint one
+  // sprite now and then, so that coming back up does not need them all at once.
+  var cloudUnseen = 0, cloudUnseenFrame = -1, cloudUnseenTurn = 0;
+  function weatherUpkeep() {
+    if (!cloudSprites || cloudFrame !== cloudUnseenFrame) { cloudUnseenFrame = cloudFrame; cloudUnseen = 0; return; }
+    if (++cloudUnseen % 20 || !_wLastHi || weather.cov < 0.02) return;
+    if (typeof updateAtmosCacheGL === 'function') updateAtmosCacheGL();
+    weatherLight();
+    for (var n = 0, casts = cloudSprites.length * CLOUD_VARIANTS; n < casts; n++) {
+      var turn = cloudUnseenTurn, ci = Math.floor(turn / CLOUD_VARIANTS), vi = turn % CLOUD_VARIANTS, S = cloudSprites[ci][vi];
+      cloudUnseenTurn = (turn + 1) % casts;
+      if (S.ready && weatherSpriteStale(S, ci, _wLastHi, _wLastSh, 1)) { weatherRecolorSprite(ci, vi, _wLastHi, _wLastSh, 2); return; }
+    }
+  }
+
+  // ----- Draw: clouds (called from drawNightSkyToScreen, sky-clipped) -----
+  function drawWeatherClouds(cw, ch, skyBottomPx) {
+    weatherSunShade = null;
+    if (!weatherTune.enabled || PERF_DISABLE_WEATHER) return;
+    if (weather.cov < 0.02 || cw <= 0 || ch <= 0) return;
+    if (!cloudSprites) weatherInitSprites();
+
+    // STAGE 1: dispatch one dirty sprite at a time. Loading waits for the
+    // completed cast; live changes keep drawing each previous complete map.
+    var bakeKey = weatherShapeKey();
+    cloudFrame++;
+    if (bakeKey !== cloudBakeKey) {
+      cloudBakeKey = bakeKey;
+      for (var mc = 0; mc < cloudSprites.length; mc++) {
+        for (var mv = 0; mv < CLOUD_VARIANTS; mv++) cloudSprites[mc][mv].dirty = true;
+      }
+    }
+    weatherQueueNextBake();
+
+    // STAGE 2: the light of the moment, and repaints where it has moved on.
+    var L = weatherLight(), sElev = L.up, phase = L.phase, moon = sElev < 0;
+    // Painting a shape takes about half a millisecond, so during play one a
+    // frame, in turn. Blending two painted ones costs next to nothing.
+    var loadingSky = typeof introPhase === 'undefined' || introPhase !== 'done';
+    var recolorBudget = loadingSky ? 4 : 1;
     var lastHi = _wLastHi, lastSh = _wLastSh;
-    for (var q = 0, casts = cloudSprites.length * CLOUD_VARIANTS, first = cloudRecolorCursor; q < casts && recolorBudget > 0; q++) {
+    for (var q = 0, casts = cloudSprites.length * CLOUD_VARIANTS, first = cloudRecolorCursor; q < casts; q++) {
       var turn = (first + q) % casts, qc = Math.floor(turn / CLOUD_VARIANTS), qv = turn % CLOUD_VARIANTS, Q = cloudSprites[qc][qv];
-      if (Q.ready && Q.recolorDirty) { weatherRecolorSprite(qc, qv, lastHi, lastSh); recolorBudget--; cloudRecolorCursor = (turn + 1) % casts; }
+      if (!Q.ready || !Q.recolorDirty) continue;
+      var took = weatherRecolorSprite(qc, qv, lastHi, lastSh, recolorBudget);
+      if (took) { recolorBudget -= took; cloudRecolorCursor = (turn + (Q.recolorDirty ? 0 : 1)) % casts; }
     }
-    if (recolorBudget > 0 && veilTile.ready && veilTile.recolorDirty) {
-      weatherRecolorTile(veilTile, lastHi, lastSh, weatherTune.contrast * 0.6);
-    }
+    if (recolorBudget > 0 && veilTile.ready && veilTile.recolorDirty) weatherRecolorVeil(lastHi, lastSh, loadingSky ? 1 : 4);
 
     var ws = dpr * worldScale;
     var surfaceY = SKY_ROWS * TILE;
@@ -49921,7 +50502,7 @@
     var veilA = wSmooth(wClamp01((weather.cov - 0.66) / 0.24)) * weatherTune.veil *
                 wClamp01(1 - (playerAlt - VEIL_ALT_FADE0) / (VEIL_ALT_FADE1 - VEIL_ALT_FADE0));
     if (veilA > 0.01 && veilTile.ready) {
-      if (veilTile.hi !== lastHi && !veilTile.recolorDirty) weatherRecolorTile(veilTile, lastHi, lastSh, weatherTune.contrast * 0.6);
+      if (veilTile.hi !== lastHi && !veilTile.recolorDirty) weatherRecolorVeil(lastHi, lastSh, 1);
       var vwPx = VEIL_WORLD_W * ws;
       var vShift = (cam.x * 0.10 - weather.veilDrift) * ws;
       var vOff = ((vShift % vwPx) + vwPx) % vwPx;
@@ -50018,7 +50599,10 @@
       // The upper stratosphere sits above the highest weather cell.
       top: Math.max(cam.y - 160, (SKY_ROWS - 52) * TILE), bottom: Math.min(SKY_ROWS * TILE - 8, cam.y + screenH + 160) };
   }
-  function particleWeatherState() { return { time: 0, wind: 0, seen: {}, tick: 0, rect: null, level: -1, strength: -1 }; }
+  // seen: lattice cells already used, one byte each in a window per layer.
+  // restored: the same from a save, by name, until the first refresh.
+  function particleWeatherState() { return { time: 0, wind: 0, seen: [], restored: null, tick: 0, rect: null, level: -1, strength: -1 }; }
+  function particleWeatherWindow() { return { c0: 0, r0: 0, w: 0, h: 0, on: new Uint8Array(0), spare: new Uint8Array(0) }; }
   function particleWeatherHash(c, r, salt) {
     var n = Math.imul(c, 374761393) ^ Math.imul(r, 668265263) ^ Math.imul(salt, 1274126177);
     n = Math.imul(n ^ (n >>> 13), 1274126177);
@@ -50040,56 +50624,86 @@
     if (state.tick < 0.1 && old && Math.abs(rect.left - old.left) < 32 && Math.abs(rect.right - old.right) < 32 &&
         Math.abs(rect.top - old.top) < 32 && Math.abs(rect.bottom - old.bottom) < 32 && Math.abs(level - state.level) < 0.005) return;
     state.tick = 0; state.rect = rect; state.level = level;
-    var active = {};
     for (var i = parts.length - 1; i >= 0; i--) {
       var p = parts[i], outside = p.x < rect.left - 32 || p.x > rect.right + 32 || p.y < rect.top - 32 || p.y > rect.bottom + 32;
       var hidden = p.x < cam.x - 96 || p.x > cam.x + screenW + 96 || p.y < cam.y - 96 || p.y > cam.y + screenH + 96;
       // Physical powder and shaft water keep their own life after contact.
       if (hidden && !p.physical && p.y < SKY_ROWS * TILE - 10 && ((p.weatherRank !== undefined && p.weatherRank >= level) || outside)) {
         retire(p); parts[i] = parts[parts.length - 1]; parts.pop();
-      } else if (p.weatherKey !== undefined) active[p.weatherKey] = 1;
+      }
     }
-    if (cam.y >= SKY_ROWS * TILE || density <= 0 || level <= 0 || rect.bottom <= rect.top || rect.right <= rect.left) { state.seen = {}; return; }
-    var pitch = Math.sqrt(speeds.length / density), seen = {};
+    var windows = state.seen;
+    if (cam.y >= SKY_ROWS * TILE || density <= 0 || level <= 0 || rect.bottom <= rect.top || rect.right <= rect.left) {
+      for (var w = 0; w < windows.length; w++) windows[w].w = windows[w].h = 0;
+      state.restored = null; return;
+    }
+    // Name cells by number. Text keys for a few thousand of them, ten times a
+    // second, were a hitch of their own on a phone.
+    var pitch = Math.sqrt(speeds.length / density), restored = state.restored, next = particleWeatherNext;
     for (var layer = 0; layer < speeds.length; layer++) {
-      var speed = speeds[layer], offsetY = state.time * speed, salt = 31 + layer * 11;
-      var c0 = Math.floor((rect.left - state.wind - 24) / pitch), c1 = Math.floor((rect.right - state.wind + 24) / pitch);
-      var r0 = Math.floor((rect.top - offsetY - 6) / pitch), r1 = Math.floor((rect.bottom - offsetY + 6) / pitch);
-      for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) {
-        var rank = particleWeatherHash(c, r, salt);
+      if (!windows[layer]) windows[layer] = particleWeatherWindow();
+      var N = next[layer] || (next[layer] = { c0: 0, r0: 0, w: 0, h: 0, on: null }), offsetY = state.time * speeds[layer];
+      N.c0 = Math.floor((rect.left - state.wind - 24) / pitch); N.w = Math.floor((rect.right - state.wind + 24) / pitch) - N.c0 + 1;
+      N.r0 = Math.floor((rect.top - offsetY - 6) / pitch); N.h = Math.floor((rect.bottom - offsetY + 6) / pitch) - N.r0 + 1;
+      N.on = windows[layer].spare;
+      if (N.on.length < N.w * N.h) N.on = new Uint8Array(Math.ceil(N.w * N.h * 1.3)); else N.on.fill(0, 0, N.w * N.h);
+    }
+    // 2 marks a cell whose flake is still falling, 1 a used cell.
+    for (var k = 0; k < parts.length; k++) {
+      var living = parts[k];
+      if (living.weatherLayer === undefined) continue;
+      var L = next[living.weatherLayer], lc = living.weatherCol - L.c0, lr = living.weatherRow - L.r0;
+      if (lc >= 0 && lr >= 0 && lc < L.w && lr < L.h) L.on[lr * L.w + lc] = 2;
+    }
+    var playing = typeof introPhase !== 'undefined' && introPhase === 'done';
+    for (layer = 0; layer < speeds.length; layer++) {
+      var G = next[layer], old = windows[layer], on = G.on, was = old.on, salt = 31 + layer * 11;
+      offsetY = state.time * speeds[layer];
+      for (var row = 0; row < G.h; row++) for (var col = 0; col < G.w; col++) {
+        var c = G.c0 + col, r = G.r0 + row, spot = row * G.w + col, rank = particleWeatherHash(c, r, salt);
         if (rank >= level) continue;
-        var key = layer + ':' + c + ':' + r;
         var size = layer / (speeds.length - 1), phase = particleWeatherHash(c, r, salt + 3) * Math.PI * 2;
         var x = (c + particleWeatherHash(c, r, salt + 1)) * pitch + state.wind;
         var y = (r + particleWeatherHash(c, r, salt + 2)) * pitch + offsetY;
         if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) continue;
-        if (state.seen[key] || active[key]) { seen[key] = 1; continue; }
+        var oc = c - old.c0, or = r - old.r0;
+        if (on[spot] || (oc >= 0 && or >= 0 && oc < old.w && or < old.h && was[or * old.w + oc] === 1) ||
+            (restored && restored[layer + ':' + c + ':' + r])) { on[spot] = 1; continue; }
         // Prime the whole scene under its cover. During play, new weather
         // enters from beyond the view instead of appearing beside the rig as
         // intensity rises or the camera exposes a new part of the field.
-        if (typeof introPhase !== 'undefined' && introPhase === 'done' &&
-            x >= cam.x && x < cam.x + screenW && y >= cam.y && y < cam.y + screenH) {
-          seen[key] = 1; continue;
-        }
+        if (playing && x >= cam.x && x < cam.x + screenW && y >= cam.y && y < cam.y + screenH) { on[spot] = 1; continue; }
         var born = spawn(x, y, size, phase);
-        if (born) { born.weatherKey = key; born.weatherRank = rank; seen[key] = 1; }
+        if (born) { born.weatherLayer = layer; born.weatherCol = c; born.weatherRow = r; born.weatherRank = rank; on[spot] = 1; }
       }
+      // Remember consumed flakes until their source leaves, preserving the
+      // rig's wake and preventing a scooped or landed particle from duplicating.
+      old.spare = was; old.on = on; old.c0 = G.c0; old.r0 = G.r0; old.w = G.w; old.h = G.h;
     }
-    // Remember consumed flakes until their source leaves, preserving the
-    // rig's wake and preventing a scooped or landed particle from duplicating.
-    state.seen = seen;
+    state.restored = null;
+  }
+  var particleWeatherNext = [];
+  function particleWeatherSeen(state) {
+    if (state.restored) return Object.keys(state.restored);
+    var names = [];
+    for (var layer = 0; layer < state.seen.length; layer++) {
+      var W = state.seen[layer];
+      for (var i = 0; i < W.w * W.h; i++) if (W.on[i] === 1) names.push(layer + ':' + (W.c0 + i % W.w) + ':' + (W.r0 + Math.floor(i / W.w)));
+    }
+    return names;
   }
   function particleWeatherSave(state) {
-    return { time: state.time, wind: state.wind, strength: state.strength, seen: Object.keys(state.seen) };
+    return { time: state.time, wind: state.wind, strength: state.strength, seen: particleWeatherSeen(state) };
   }
   function particleWeatherRestore(data) {
     var state = particleWeatherState();
     if (!data || !Number.isFinite(data.time) || data.time < 0 || !Number.isFinite(data.wind)) return state;
     state.time = data.time; state.wind = data.wind;
     if (Number.isFinite(data.strength) && data.strength >= 0 && data.strength <= 1) state.strength = data.strength;
+    if (Array.isArray(data.seen)) state.restored = {};
     if (Array.isArray(data.seen)) for (var i = 0; i < Math.min(30000, data.seen.length); i++) {
       var key = data.seen[i];
-      if (typeof key === 'string' && /^[0-2]:-?\d{1,10}:-?\d{1,10}$/.test(key)) state.seen[key] = 1;
+      if (typeof key === 'string' && /^[0-2]:-?\d{1,10}:-?\d{1,10}$/.test(key)) state.restored[key] = 1;
     }
     return state;
   }
@@ -50316,14 +50930,19 @@
   }
   function rainCell(x, y) { return Math.floor(y / 6) * (Math.ceil(COLS * TILE / 6) + 1) + Math.floor(x / 6); }
 
-  var rainContactBounds = { cells: null, min: Infinity, max: -Infinity };
-  function rainContactCount(key) {
+  var rainContactBounds = { cells: null, min: Infinity, max: -Infinity, deep: false };
+  function rainContactCount(key) { return rainCellCount(rain.cells, key); }
+  function rainWaterCount(key) { return rainCellCount(rain.waterCells, key); }
+  function rainCellCount(cells, key) {
     // Falling weather usually sits above every occupied liquid cell. The
     // bounds belong to this exact completed scan; a reset or replacement
     // table takes the ordinary lookup until the next scan publishes bounds.
-    var cells = rain.cells, bounds = rainContactBounds;
-    if (bounds.cells === cells && (key < bounds.min || key > bounds.max)) return 0;
-    return cells[key] || 0;
+    var bounds = rainContactBounds, G = cells.grid;
+    if (bounds.cells === rain.cells && (key < bounds.min || key > bounds.max)) return 0;
+    if (!G) return cells[key] || 0;
+    var across = Math.ceil(COLS * TILE / 6) + 1, row = Math.floor(key / across), col = key - row * across - G.col;
+    row -= G.row;
+    return col >= 0 && col < G.w && row >= 0 && row < G.h ? cells.counts[row * G.w + col] : 0;
   }
 
   function rainUpdatePlow() {
@@ -50390,18 +51009,115 @@
     return true;
   }
 
-  // Scratch counts for one scan's window, zero between scans. Hashing every
-  // particle into the occupancy maps took over a millisecond; counting here
-  // first writes each occupied cell to them once.
-  var rainScanAll = new Uint32Array(0), rainScanWater = new Uint32Array(0), rainScanTouched = new Int32Array(0);
+  // How many particles each 6 px cell near the view holds: one flat window
+  // that play reads, and a spare the next scan fills.
+  function rainGrid() {
+    return { col: 0, row: 0, w: 0, h: 0, used: 0, all: new Uint32Array(0), water: new Uint32Array(0), touched: new Int32Array(0) };
+  }
+  var rainScanGrid = rainGrid(), rainSpareGrid = rainGrid();
+  // Which lake a point is in, by column. Asking lake by lake for every drop
+  // was half of the scan. rainPonds: each lake's switches and counts, by number.
+  var rainLakeCols = new Int8Array(0), rainLakeFloors = new Float64Array(0);
+  var rainPonds = { sealed: new Uint8Array(128), asleep: new Uint8Array(128), rain: new Int32Array(128), other: new Int32Array(128) };
+  function rainLakeTable() {
+    if (rainLakeCols.length !== COLS) { rainLakeCols = new Int8Array(COLS); rainLakeFloors = new Float64Array(COLS); }
+    rainLakeCols.fill(-1); rainLakeFloors.fill(-Infinity);
+    for (var n = 0; n < surfacePonds.length && n < 127; n++) {
+      rainPonds.sealed[n] = surfacePonds[n].rainSealed ? 1 : 0; rainPonds.asleep[n] = surfacePonds[n].rainAsleep ? 1 : 0;
+      rainPonds.rain[n] = rainPonds.other[n] = 0;
+    }
+    for (var p = surfacePonds.length - 1; p >= 0; p--) {
+      var pond = surfacePonds[p];
+      if (!pond.rainFed || p > 126) continue;
+      for (var c = Math.max(0, pond.cL); c <= pond.cR && c < COLS; c++) {
+        rainLakeCols[c] = p; rainLakeFloors[c] = (SKY_ROWS + rainLakeDepth(pond, c)) * TILE;
+      }
+    }
+  }
+  // The two loops that see every drop, thirty thousand of them near a lake.
+  // Numbers and flat arrays only: when a rare case first turned up inside, the
+  // browser dropped the compiled loop and ran a slow one, eight times as long.
+  // Drops that need more thought are only listed, last first, with 1 for one
+  // that drew the lot to soak in and 2 for one that has yet to draw.
+  var rainWindow = new Float64Array(9), rainTally = new Int32Array(3), rainPicks = new Int32Array(256), rainPickSoaks = new Uint8Array(256);
+  // Tiles that drink water (rainSoakAt), one byte each. Most drops that draw the
+  // lot touch none of them, and a lake dug open from below has thousands.
+  var rainDry = new Uint8Array(0), rainDryWorld = null;
+  function rainDryTile(r, c) {
+    var t = world[r] && world[r][c];
+    return t && (t.type === 'dirt' || t.type === 'foundation') && !t.pondBasin ? 1 : 0;
+  }
+  function rainDryReady() {
+    if (rainDryWorld === world && rainDry.length === TOTAL_ROWS * COLS) return;
+    if (rainDry.length !== TOTAL_ROWS * COLS) rainDry = new Uint8Array(TOTAL_ROWS * COLS);
+    for (var r = 0; r < TOTAL_ROWS; r++) for (var c = 0; c < COLS; c++) rainDry[r * COLS + c] = rainDryTile(r, c);
+    rainDryWorld = world;
+  }
+  // The ground changed at a tile, from invalidateTerrainAround.
+  function rainNoteTile(r, c) {
+    if (rainDryWorld === world && r >= 0 && r < TOTAL_ROWS && c >= 0 && c < COLS) rainDry[r * COLS + c] = rainDryTile(r, c);
+  }
+  // Is a drinking tile within six pixels, up, down, left or right?
+  function rainTouchesDry(dry, x, y, c, tile, across, rows) {
+    var r = Math.floor(y / tile), fx = x - c * tile, fy = y - r * tile;
+    if (r < 1 || r > rows - 2 || c < 1 || c > across - 2) return 1;
+    return dry[(fy + 6 >= tile ? r + 1 : r) * across + c] | dry[(fy < 6 ? r - 1 : r) * across + c] |
+      dry[r * across + (fx + 6 >= tile ? c + 1 : c)] | dry[r * across + (fx < 6 ? c - 1 : c)];
+  }
+  function rainPicksRoom() { if (rainPickSoaks.length < rainPicks.length) rainPickSoaks = new Uint8Array(rainPicks.length); }
+  function rainScanLive(G, n) {
+    rainPicksRoom();
+    var X = liquidX, Y = liquidY, T = liquidType, O = liquidOrigin, V = rainWindow, picks = rainPicks, soaks = rainPickSoaks, found = 0;
+    var x0 = V[0], y0 = V[1], x1 = V[2], y1 = V[3], soak = V[4], px0 = V[5], px1 = V[6], py0 = V[7], py1 = V[8];
+    var cols = rainLakeCols, floors = rainLakeFloors, sealed = rainPonds.sealed, asleep = rainPonds.asleep, rainN = rainPonds.rain, otherN = rainPonds.other;
+    var all = G.all, water = G.water, touchedCells = G.touched, touched = 0, W = G.w, row0 = G.row, col0 = G.col, count = 0, deep = 0;
+    var dry = rainDry, across = COLS, rows = TOTAL_ROWS;
+    var tile = TILE, last = COLS - 1, surf = SKY_ROWS * TILE, own = RAIN_ORIGIN, random = Math.random, floor = Math.floor;
+    for (var i = n - 1; i >= 0; i--) {
+      var type = T[i];
+      if (type === 5) continue;
+      var x = X[i], y = Y[i], c = floor(x / tile), lake = -1;
+      if (y >= surf && c >= 0 && c <= last && y < floors[c]) lake = cols[c];
+      var open = lake < 0 || sealed[lake] === 0, inside = x >= x0 && x <= x1 && y >= y0 && y <= y1, soaked = 0;
+      if (type === 0) {
+        if (x >= px0 && x <= px1 && y >= py0 && y <= py1) { soaks[found] = 2; picks[found++] = i; continue; }
+        if (open && random() < soak) soaked = rainTouchesDry(dry, x, y, c, tile, across, rows);
+      }
+      if (soaked === 1 || (O[i] === own && (!inside || (lake >= 0 && asleep[lake] === 1)))) { soaks[found] = soaked; picks[found++] = i; continue; }
+      if (O[i] === own) { count++; if (lake >= 0) rainN[lake]++; } else if (lake >= 0) otherN[lake]++;
+      if (inside) {
+        var spot = (floor(y / 6) - row0) * W + floor(x / 6) - col0;
+        if (all[spot] === 0) touchedCells[touched++] = spot;
+        all[spot]++;
+        if (type === 0) { var here = water[spot] + 1; water[spot] = here; if (here >= 10) deep = 1; }
+      }
+    }
+    rainTally[0] = count; rainTally[1] = touched; rainTally[2] = deep;
+    return found;
+  }
+  function rainScanStored(list, n) {
+    rainPicksRoom();
+    var V = rainWindow, picks = rainPicks, soaks = rainPickSoaks, found = 0, x0 = V[0], y0 = V[1], x1 = V[2], y1 = V[3], soak = V[4];
+    var cols = rainLakeCols, floors = rainLakeFloors, sealed = rainPonds.sealed, rainN = rainPonds.rain, asleep = rainPonds.asleep;
+    var dry = rainDry, across = COLS, rows = TOTAL_ROWS;
+    var tile = TILE, last = COLS - 1, surf = SKY_ROWS * TILE, random = Math.random, floor = Math.floor;
+    for (var j = n - 2; j >= 0; j -= 2) {
+      var x = list[j], y = list[j + 1], c = floor(x / tile), lake = -1, soaked = 0;
+      if (y >= surf && c >= 0 && c <= last && y < floors[c]) lake = cols[c];
+      if ((lake < 0 || sealed[lake] === 0) && random() < soak) soaked = rainTouchesDry(dry, x, y, c, tile, across, rows);
+      if (soaked === 1 || (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !(lake >= 0 && asleep[lake] === 1))) { soaks[found] = soaked; picks[found++] = j >> 1; }
+      else if (lake >= 0) rainN[lake]++;
+    }
+    return found;
+  }
   // One slow scan maintains contact occupancy and streams rain outside the
   // solver's camera window. Saved rain uses this same bounded coordinate list.
   function rainScan(dt) {
     liquidToolSync();
     var compact = typeof isMobile !== 'undefined' && isMobile;
     var gpu = liquidWGPU && liquidWGPU.simActive;
-    var cells = {}, waterCells = {}, count = 0, held = 0, margin = compact ? 144 : 220;
-    var minCell = Infinity, maxCell = -Infinity;
+    var count = 0, held = 0, margin = compact ? 144 : 220;
+    var minCell = Infinity, maxCell = -Infinity, deep = false;
     // Exponential removal gives the same drainage per second at any frame
     // rate. Individual subpixel particles disappear over several scans, so
     // a puddle subsides instead of an entire tile's water blinking away.
@@ -50453,75 +51169,89 @@
       delete rain.dampCells[mark.key];
       rain.damp[d] = rain.damp[rain.damp.length - 1]; rain.damp.pop();
     }
-    var firstCol = Math.floor(x0 / 6), firstRow = Math.floor(y0 / 6), touched = 0;
-    var gridW = Math.floor(x1 / 6) - firstCol + 1, gridSize = gridW * (Math.floor(y1 / 6) - firstRow + 1);
-    if (rainScanAll.length < gridSize) {
-      rainScanAll = new Uint32Array(gridSize); rainScanWater = new Uint32Array(gridSize); rainScanTouched = new Int32Array(gridSize);
-    }
-    for (var i = liquidCount - 1; i >= 0; i--) {
-      if (liquidType[i] === 5) continue;
-      var x = liquidX[i], y = liquidY[i], lake = rainLakeAt(x, y);
-      var plowed = liquidType[i] === 0 && held < RAIN_PLOW_CAP && rainPlowHolds(i);
+    var G = rainSpareGrid, W, size, surf = SKY_ROWS * TILE, plowing = rain.time < rain.plow.until;
+    for (var u = 0; u < G.used; u++) G.all[G.touched[u]] = G.water[G.touched[u]] = 0;
+    G.used = 0; G.col = Math.floor(x0 / 6); G.row = Math.floor(y0 / 6);
+    G.w = W = Math.floor(x1 / 6) - G.col + 1; G.h = Math.floor(y1 / 6) - G.row + 1; size = W * G.h;
+    if (G.all.length < size) { G.all = new Uint32Array(size); G.water = new Uint32Array(size); G.touched = new Int32Array(size); }
+    var all = G.all, water = G.water, touchedCells = G.touched, touched = 0;
+    rainLakeTable();
+    rainDryReady();
+    var W0 = rainWindow;
+    W0[0] = x0; W0[1] = y0; W0[2] = x1; W0[3] = y1; W0[4] = soakChance;
+    W0[5] = plowing ? rain.plow.x0 : 1; W0[6] = plowing ? rain.plow.x1 : 0; W0[7] = rain.plow.y0; W0[8] = rain.plow.y1;
+    if (rainPicks.length < liquidCount) rainPicks = new Int32Array(liquidCount * 2);
+    var picks = rainScanLive(G, liquidCount), tally = rainTally;
+    count = tally[0]; touched = tally[1]; deep = tally[2] === 1;
+    // The few that may soak in, leave, or sit before the rig's bow wave. Later
+    // slots are done with, so a removal can move the last particle into this one.
+    for (var pick = 0; pick < picks; pick++) {
+      var i = rainPicks[pick], x = liquidX[i], y = liquidY[i], type = liquidType[i], column = Math.floor(x / TILE);
+      var lake = y >= surf && y < rainLakeFloors[column] ? rainLakeCols[column] : -1;
+      var plowed = plowing && type === 0 && held < RAIN_PLOW_CAP && rainPlowHolds(i);
       if (plowed) held++;
       // Water remains absorbable after scooping/pouring. Stone lining, not
       // particle provenance or an old lake rectangle, keeps a lake sealed.
-      // Keep the same random draw order for live and parked water.
-      if (liquidType[i] === 0 && !plowed && Math.random() < soakChance &&
-          (!lake || !lake.rainSealed) && rainSoakAt(x, y, true)) {
+      if (type === 0 && !plowed && !(lake >= 0 && rainPonds.sealed[lake]) && (rainPickSoaks[pick] === 1 || (rainPickSoaks[pick] === 2 && Math.random() < soakChance)) && rainSoakAt(x, y, true)) {
         removeLiquidParticle(i); continue;
       }
-      if (lake && liquidOrigin[i] !== RAIN_ORIGIN) lake.otherCount++;
+      var inside = x >= x0 && x <= x1 && y >= y0 && y <= y1;
       if (liquidOrigin[i] === RAIN_ORIGIN) {
-        if ((lake && lake.rainAsleep) || x < x0 || x > x1 || y < y0 || y > y1) {
+        if ((lake >= 0 && rainPonds.asleep[lake]) || !inside) {
           if (rain.parked.length < RAIN_STORAGE_CAP * 2) rain.parked.push(x, y);
           removeLiquidParticle(i);
           continue;
         }
         count++;
-        if (lake) { lake.rainCount++; rain.lakeCount++; }
-      }
-      // All liquid surfaces receive raindrops, including mineral baths.
-      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) {
-        var spot = (Math.floor(y / 6) - firstRow) * gridW + Math.floor(x / 6) - firstCol;
-        if (rainScanAll[spot]++ === 0) rainScanTouched[touched++] = spot;
-        if (liquidType[i] === 0) rainScanWater[spot]++;
+        if (lake >= 0) rainPonds.rain[lake]++;
+      } else if (lake >= 0) rainPonds.other[lake]++;
+      if (inside) {
+        var spot = (Math.floor(y / 6) - G.row) * W + Math.floor(x / 6) - G.col;
+        if (all[spot]++ === 0) touchedCells[touched++] = spot;
+        if (type === 0 && ++water[spot] >= 10) deep = true;
       }
     }
-    var keyRow = rainCell(0, 6), firstKey = firstRow * keyRow + firstCol;
+    G.used = touched;
+    var across = Math.ceil(COLS * TILE / 6) + 1;
     for (var n = 0; n < touched; n++) {
-      var filled = rainScanTouched[n], key = firstKey + Math.floor(filled / gridW) * keyRow + filled % gridW;
-      cells[key] = rainScanAll[filled];
-      if (rainScanWater[filled]) waterCells[key] = rainScanWater[filled];
-      minCell = Math.min(minCell, key); maxCell = Math.max(maxCell, key);
-      rainScanAll[filled] = rainScanWater[filled] = 0;
+      var key = (G.row + Math.floor(touchedCells[n] / W)) * across + G.col + touchedCells[n] % W;
+      if (key < minCell) minCell = key;
+      if (key > maxCell) maxCell = key;
     }
     // A partly streamed lake collapses under gravity before the rest
     // arrives. Wake the basin together, but keep the trickle budget for
     // scattered rain and reserve headroom for the player’s tools.
     var space = Math.max(0, LIQUID_MAX_PARTICLES - liquidCount - 4096);
     var budget = 600, basinBudget = compact || gpu ? 11000 : 900;
-    for (var j = rain.parked.length - 2; j >= 0; j -= 2) {
-      var px = rain.parked[j], py = rain.parked[j + 1], lake = rainLakeAt(px, py);
+    if (rainPicks.length < rain.parked.length / 2) rainPicks = new Int32Array(rain.parked.length);
+    picks = rainScanStored(rain.parked, rain.parked.length);
+    for (pick = 0; pick < picks; pick++) {
+      var j = rainPicks[pick] * 2, px = rain.parked[j], py = rain.parked[j + 1], pc = Math.floor(px / TILE);
+      var at = py >= surf && py < rainLakeFloors[pc] ? rainLakeCols[pc] : -1;
       // Parked rain drains as well, including spills left behind the camera.
-      if (Math.random() < soakChance && (!lake || !lake.rainSealed) && rainSoakAt(px, py, false)) {
-        rain.parked[j] = rain.parked[rain.parked.length - 2];
-        rain.parked[j + 1] = rain.parked[rain.parked.length - 1];
-        rain.parked.length -= 2;
-        continue;
+      var gone = rainPickSoaks[pick] === 1 && rainSoakAt(px, py, false);
+      if (!gone) {
+        if (at >= 0) rainPonds.rain[at]++;
+        var basin = at >= 0 && !!surfacePonds[at].beds;
+        if (!space || (basin && rainPonds.asleep[at]) || (basin ? basinBudget : budget) <= 0) continue;
+        if (px < x0 || px > x1 || py < y0 || py > y1) continue;
+        if (liquidWorldSolidAt(px, py)) continue;
+        if (addLiquidParticle(0, px, py, 0, 0, RAIN_ORIGIN) < 0) break;
+        space--; count++;
+        if (basin) basinBudget--; else budget--;
       }
-      if (lake) { lake.rainCount++; rain.lakeCount++; }
-      var basin = lake && lake.beds;
-      if (!space || (basin && lake.rainAsleep) || (basin ? basinBudget : budget) <= 0) continue;
-      if (px < x0 || px > x1 || py < y0 || py > y1) continue;
-      if (liquidWorldSolidAt(px, py)) continue;
-      if (addLiquidParticle(0, px, py, 0, 0, RAIN_ORIGIN) < 0) break;
       rain.parked[j] = rain.parked[rain.parked.length - 2];
       rain.parked[j + 1] = rain.parked[rain.parked.length - 1];
-      rain.parked.length -= 2; space--; count++;
-      if (basin) basinBudget--; else budget--;
+      rain.parked.length -= 2;
     }
-    rain.cells = cells; rain.waterCells = waterCells; rain.waterCount = count;
-    rainContactBounds.cells = cells; rainContactBounds.min = minCell; rainContactBounds.max = maxCell;
+    rain.lakeCount = 0;
+    for (var each = 0; each < surfacePonds.length && each < 127; each++) if (surfacePonds[each].rainFed) {
+      surfacePonds[each].rainCount = rainPonds.rain[each]; surfacePonds[each].otherCount += rainPonds.other[each];
+      rain.lakeCount += rainPonds.rain[each];
+    }
+    rainSpareGrid = rainScanGrid; rainScanGrid = G;
+    rain.cells = { grid: G, counts: all }; rain.waterCells = { grid: G, counts: water }; rain.waterCount = count;
+    rainContactBounds.cells = rain.cells; rainContactBounds.min = minCell; rainContactBounds.max = maxCell; rainContactBounds.deep = deep;
   }
 
   function rainRecycle(count) {
@@ -50571,6 +51301,70 @@
     return true;
   }
 
+  // Every falling drop, in one loop, like snowFlakesFall in 159. A drop falls
+  // 25 px in a phone's frame, nine short steps, and nearly all of them are in
+  // open air. Only a path near something solid, wet or white asks in full.
+  function rainDropsFall(dt, hull, surf) {
+    var drops = rain.drops, bed = snow.bed, open = surf - 10, sideR = COLS * TILE - 2;
+    for (var b = 0; b < surfacePondBasins.length; b++) open = Math.min(open, surfacePondBasins[b].top * TILE - 6);
+    var across = Math.ceil(COLS * TILE / 6) + 1, wetTop = rainContactBounds.cells === rain.cells ? rainContactBounds.min : -Infinity;
+    var reach = snowContactRadius() * 2 + 0.01, bedTop = Infinity;
+    if (worldSnowEnabled && bed.size) bedTop = bed.snowMinY === undefined ? -Infinity : bed.snowMinY - reach;
+    var hl = hull ? hull.l : Infinity, hr = hull ? hull.r : -Infinity, ht = hull ? hull.t : Infinity, hb = hull ? hull.b : -Infinity;
+    var ageL = cam.x - screenW, ageR = cam.x + screenW * 2, ageT = cam.y - screenH * 2;
+    p4AirAll(drops);
+    for (var i = drops.length - 1; i >= 0; i--) {
+      var p = drops[i], x = p.x, y = p.y, air = y < surf, remove = false;
+      p.age += dt;
+      var vx = p.vx + ((air ? windX[i] * .72 : 0) - p.vx) * Math.min(1, dt * (air ? 1.8 : 4)), vy = p.vy;
+      if (p4Fan.power) {
+        var impulse = p4FanForce(x, y) * dt * 4400;
+        vx += p4Fan.dx * impulse; vy += p4Fan.dy * impulse;
+      }
+      vy += (480 + p.size * 330 - vy) * Math.min(1, dt * 3);
+      p.vx = vx; p.vy = vy;
+      var steps = Math.max(1, Math.ceil(Math.max(Math.abs(vx), vy) * dt / 3)), dx = vx * dt / steps, dy = vy * dt / steps;
+      var x1 = x + dx * steps, y1 = y + dy * steps, l = x < x1 ? x : x1, rt = x < x1 ? x1 : x, t = y < y1 ? y : y1, low = y < y1 ? y1 : y;
+      var clear = low < open && l >= 2 && rt < sideR && low < bedTop && (rt < hl - 1 || l > hr + 1 || low < ht - 1 || t > hb + 1) &&
+        Math.floor((low + 0.01) / 6) * across + Math.floor((rt + 0.01) / 6) < wetTop;
+      if (clear && low + 1.5 >= 0) {
+        var c0 = Math.floor((l - 0.01) / TILE), c1 = Math.floor((rt + 0.01) / TILE), r1 = Math.floor((low + 1.51) / TILE);
+        for (var r = Math.max(0, Math.floor((t + 1.49) / TILE)); r <= r1 && clear; r++) {
+          var row = world[r];
+          if (row) for (var c = c0; c <= c1; c++) if (row[c] !== null) clear = false;
+        }
+      }
+      if (clear) {
+        for (var s = 0; s < steps; s++) { x += dx; y += dy; }
+        p.x = x; p.y = y;
+        if (x >= ageL && x <= ageR && y >= ageT && p.age <= 20) continue;
+        remove = true; rain.recycled++;
+      } else {
+        for (var k = 0; k < steps; k++) {
+          var nx = p.x + dx, ny = p.y + dy;
+          var solid = liquidWorldSolidAt(nx, ny + 1.5);
+          var wet = rainContactCount(rainCell(nx, ny)) >= 4;
+          var rig = hull && rigHullContains(hull, nx, ny, 0);
+          var snowContact = worldSnowEnabled && snowBedContact(nx, ny);
+          if (solid || wet || rig || snowContact) {
+            remove = rainLand(p, p.x, p.y, wet, true);
+            // If the shared solver is full, retain this drop until it can enter.
+            break;
+          }
+          p.x = nx; p.y = ny;
+        }
+        // Hand off shaft water at the viewport edge so the usual liquid streamer
+        // carries it onward. No viewport-bottom deletion of water over a mine.
+        if (!remove && p.y > cam.y + screenH + 50 && p.y >= surf && !liquidWorldSolidAt(p.x, p.y)) {
+          remove = rainLand(p, p.x, p.y, false, false);
+        }
+        if (!remove && (p.x < 2 || p.x > sideR || p.x < ageL || p.x > ageR || p.y < ageT || p.age > 20)) {
+          remove = true; rain.recycled++;
+        }
+      }
+      if (remove) { drops[i] = drops[drops.length - 1]; drops.pop(); }
+    }
+  }
   function updateParticleRain(dt) {
     if (!worldRainEnabled || bathMode || PERF_DISABLE_WATER || PERF_DISABLE_WEATHER || !weatherTune.enabled) return;
     dt = Math.min(0.05, Math.max(0, dt));
@@ -50603,45 +51397,7 @@
       wind, [480, 645, 810], dt, rainSpawn, function () { rain.recycled++; });
     rainCatchLakes(dt, sky, left, right, rain.field.strength, 760);
     // The rig pose is fixed through all the swept contacts in this pass.
-    var hull = rain.drops.length && player && !gameWon ? rigContactHull() : null;
-    for (var i = rain.drops.length - 1; i >= 0; i--) {
-      var p = rain.drops[i];
-      p.age += dt;
-      var air = p.y < surf;
-      if (air) p4AirAt(p.x,p.y);
-      var localWind = air ? p4AirX * .72 : 0;
-      p.vx += (localWind - p.vx) * Math.min(1, dt * (air ? 1.8 : 4));
-      if(p4Fan.power){
-        var impulse=p4FanForce(p.x,p.y)*dt*4400;
-        p.vx+=p4Fan.dx*impulse;p.vy+=p4Fan.dy*impulse;
-      }
-      p.vy += (480 + p.size * 330 - p.vy) * Math.min(1, dt * 3);
-      var steps = Math.max(1, Math.ceil(Math.max(Math.abs(p.vx), p.vy) * dt / 3));
-      var dx = p.vx * dt / steps, dy = p.vy * dt / steps, remove = false;
-      for (var k = 0; k < steps; k++) {
-        var nx = p.x + dx, ny = p.y + dy;
-        var solid = liquidWorldSolidAt(nx, ny + 1.5);
-        var wet = rainContactCount(rainCell(nx, ny)) >= 4;
-        var rig = hull && rigHullContains(hull, nx, ny, 0);
-        var snowContact = worldSnowEnabled && snowBedContact(nx, ny);
-        if (solid || wet || rig || snowContact) {
-          remove = rainLand(p, p.x, p.y, wet, true);
-          // If the shared solver is full, retain this drop until it can enter.
-          break;
-        }
-        p.x = nx; p.y = ny;
-      }
-      // Hand off shaft water at the viewport edge so the usual liquid streamer
-      // carries it onward. No viewport-bottom deletion of water over a mine.
-      if (!remove && p.y > cam.y + screenH + 50 && p.y >= surf && !liquidWorldSolidAt(p.x, p.y)) {
-        remove = rainLand(p, p.x, p.y, false, false);
-      }
-      if (!remove && (p.x < 2 || p.x > COLS * TILE - 2 || p.x < cam.x - screenW ||
-          p.x > cam.x + screenW * 2 || p.y < cam.y - screenH * 2 || p.age > 20)) {
-        remove = true; rain.recycled++;
-      }
-      if (remove) { rain.drops[i] = rain.drops[rain.drops.length - 1]; rain.drops.pop(); }
-    }
+    if (rain.drops.length) rainDropsFall(dt, player && !gameWon ? rigContactHull() : null, surf);
     for (var f = rain.impacts.length - 1; f >= 0; f--) {
       rain.impacts[f].t += dt;
       if (rain.impacts[f].t > 0.34) {
@@ -51205,7 +51961,11 @@
   /* Local staggered-grid air solver for snow entrainment.
      Velocity advection + pressure projection, driven by the actual nozzles.
      No snow is emitted here: this field moves the existing particle mass. */
+  // Each pressure solve starts from the last one's answer (warm). Ten sweeps
+  // from there land as close to the exact flow as 28 from nothing did, with a
+  // fifth of the leftover error. Phones take longer steps (350).
   var snowAir = { w: 64, h: 64, cell: 12, x: 0, y: 0, active: false, life: 0,
+    sweeps: 10, longest: 1 / 90, warm: true,
     revision: 0, time: 0, ms: 0, peak: 0, trail: 0, divergenceBefore: 0, divergenceAfter: 0 };
   (function () {
     var n = snowAir.w * snowAir.h;
@@ -51216,7 +51976,7 @@
   })();
   function snowAirReset() {
     snowAir.active = false; snowAir.life = snowAir.time = snowAir.peak = snowAir.trail = 0;
-    snowAir.u.fill(0); snowAir.v.fill(0); snowAir.field.fill(0); snowAir.revision++;
+    snowAir.u.fill(0); snowAir.v.fill(0); snowAir.field.fill(0); snowAir.pressure.fill(0); snowAir.revision++;
   }
   function snowAirBilerp(a, x, y) {
     x = Math.max(0, Math.min(snowAir.w - 1.001, x)); y = Math.max(0, Math.min(snowAir.h - 1.001, y));
@@ -51233,6 +51993,13 @@
       a.tu[r * w + c] = a.u[sr * w + sc]; a.tv[r * w + c] = a.v[sr * w + sc];
     }
     a.u.set(a.tu); a.v.set(a.tv); a.x = x; a.y = y;
+    if (!a.warm) return;
+    a.tu.fill(0);
+    for (r = 0; r < h; r++) for (c = 0; c < w; c++) {
+      sc = c + dx; sr = r + dy;
+      if (sc >= 0 && sc < w && sr >= 0 && sr < h) a.tu[r * w + c] = a.pressure[sr * w + sc];
+    }
+    a.pressure.set(a.tu);
   }
   function snowAirAdvect(keep, travel) {
     var a = snowAir, w = a.w, h = a.h, u = a.u, v = a.v, tu = a.tu, tv = a.tv, right = w - 1.001, floor = h - 1.001;
@@ -51309,7 +52076,8 @@
   function snowAirProject(stencil) {
     var a = snowAir, w = a.w, h = a.h, p = a.pressure, s = a.solid, d = a.divergence;
     if (!stencil) stencil = snowAirStencil();
-    p.fill(0); var before = 0, after = 0, count = 0;
+    if (!a.warm) p.fill(0);
+    var before = 0, after = 0, count = 0;
     snowAirWalls();
     for (var y = 1; y < h - 1; y++) for (var x = 1; x < w - 1; x++) {
       var i = y * w + x;
@@ -51322,7 +52090,7 @@
     // Walking runs lets each cell reuse its left neighbour's read.
     var source = stencil.source;
     for (var c = 0; c < d.length; c++) source[c] = d[c];
-    for (var iteration = 0; iteration < 28; iteration++) for (var parity = 0; parity < 2; parity++) {
+    for (var iteration = 0; iteration < a.sweeps; iteration++) for (var parity = 0; parity < 2; parity++) {
       var runs = stencil.runs[parity], edges = stencil.edge[parity];
       var masks = stencil.mask[parity], counts = stencil.count[parity];
       var runN = parity ? stencil.runs1 : stencil.runs0, edgeN = parity ? stencil.edge1 : stencil.edge0;
@@ -51378,6 +52146,67 @@
     x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > w ? w : x1; y1 = y1 > h ? h : y1;
     return sums[y1 * row + x1] - sums[y0 * row + x1] - sums[y1 * row + x0] + sums[y0 * row + x0] !== 0;
   }
+  // The solved flow, faded toward the edge of the grid, for the grains and the
+  // flakes. Four thousand cells: numbers and flat arrays only (see rainScanLive).
+  function snowAirExport(ox, oy, rigX, rigY, time) {
+    var A = snowAir, w = A.w, h = A.h, cell = A.cell, u = A.u, v = A.v, solid = A.solid, field = A.field, grainField = A.grainField;
+    var inletU = A.inletU, inletV = A.inletV, peak = 0;
+    for (var by = 0; by < h; by++) for (var bx = 0; bx < w; bx++) {
+      var bi = by * w + bx, f = bi * 4;
+      if (solid[bi]) {
+        // Solid cells export zero in every channel. Avoid evaluating the
+        // wake's fade and gust functions for underground cells and the rig.
+        grainField[f] = grainField[f + 1] = grainField[f + 2] = grainField[f + 3] = 0;
+        field[f] = field[f + 1] = field[f + 2] = field[f + 3] = 0;
+        continue;
+      }
+      var right = bx + 1 < w ? bi + 1 : bi, down = by + 1 < h ? bi + w : bi;
+      var ux = (u[bi] + u[right]) * 0.5;
+      var vy = (v[bi] + v[down]) * 0.5;
+      // Fade the outer wake in world space before the finite grid ends.
+      // Keep nearby flurries strong, with a rounded, gradual transition to
+      // undisturbed snow instead of exposing the simulation's rectangle.
+      var dx = ox + (bx + 0.5) * cell - rigX - PLAYER_W * 0.5;
+      var dy = oy + (by + 0.5) * cell - rigY - PLAYER_H;
+      var rx = dx / 348, ry = dy / (dy < 0 ? 235 : 530);
+      var radius = Math.sqrt(Math.sqrt(rx * rx * rx * rx + ry * ry * ry * ry));
+      var fade = Math.max(0, Math.min(1, (1 - radius) / 0.3));
+      fade = fade * fade * (3 - 2 * fade);
+      var edge = Math.max(0, Math.min(1, Math.min(bx, by, w - 1 - bx, h - 1 - by) / 4));
+      edge = edge * edge * (3 - 2 * edge) * fade;
+      var inletX = (inletU[bi] + inletU[right]) * 0.5;
+      var inletY = (inletV[bi] + inletV[down]) * 0.5;
+      grainField[f] = inletX * edge; grainField[f + 1] = inletY * edge;
+      grainField[f + 2] = 1; grainField[f + 3] = 0;
+      ux *= edge; vy *= edge;
+      // Sample the projected flow itself. Suppressing its forward or
+      // opposing components removed real return eddies and required an
+      // artificial particle kick to make a plume rise behind the miner.
+      // The air grid cannot resolve grain-scale turbulent lift at the
+      // ground. Strong tangential flow scours exposed powder into the wall
+      // jet; the resolved eddies then carry it. Keep this entrainment speed
+      // separate from the projected velocity, bounded and local to a floor.
+      // No lift inside solids, under ceilings, or in still air.
+      var surface = 0;
+      for (var below = 1; below <= 3 && by + below < h; below++) {
+        if (solid[bi + below * w]) { surface = (4 - below) / 3; break; }
+      }
+      // Uneven gusts break up the smooth wall jet into overlapping puffs.
+      // World-space phases keep them independent of the rig and camera.
+      var lift = Math.min(460, Math.max(0, Math.abs(ux) - 12) * 4.8) * surface;
+      if (lift !== 0) {
+        // Zero scouring or no nearby floor makes the gust immaterial.
+        // Preserve the original multiplication order whenever lift exists.
+        var wx = ox + (bx + 0.5) * cell, wy = oy + (by + 0.5) * cell;
+        var gust = 0.72 + 0.28 * Math.sin(wx * 0.17 + wy * 0.11 + time * 9.7)
+          * Math.sin(wx * 0.071 - wy * 0.13 - time * 6.3);
+        lift = lift * gust * edge;
+      }
+      field[f] = ux; field[f + 1] = vy; field[f + 2] = 1; field[f + 3] = lift;
+      peak = Math.max(peak, Math.sqrt(ux * ux + vy * vy));
+    }
+    return peak;
+  }
   function updateSnowAir(dt) {
     var a = snowAir;
     a.wind = p4WindSpeed(); a.clock = surfaceWind.age;
@@ -51416,7 +52245,7 @@
     var tail = Math.abs(dir.x) > 0.04 ? Math.sign(dir.x) : -Math.sign(player.vx);
     // After release, keep the fading wake's last direction until it idles.
     if (firing) a.trail += (tail * bias - a.trail) * (1 - Math.exp(-10 * dt));
-    var steps = Math.max(1, Math.ceil(Math.min(dt, 0.05) / (1 / 90))), step = Math.min(dt, 0.05) / steps;
+    var steps = Math.max(1, Math.ceil(Math.min(dt, 0.05) / a.longest)), step = Math.min(dt, 0.05) / steps;
     // Geometry, terrain rays and inlet coefficients are constant during this
     // update. Cache Number-precision operands, retaining nozzle/cell order.
     var airLine=p4Fan.power && p4Fan.reach>14;
@@ -51483,61 +52312,7 @@
       if (sub === steps - 1) { a.inletU.set(a.u); a.inletV.set(a.v); }
       snowAirProject(stencil);
     }
-    a.peak = 0;
-    for (var by = 0; by < h; by++) for (var bx = 0; bx < w; bx++) {
-      var bi = by * w + bx, f = bi * 4;
-      if (a.solid[bi]) {
-        // Solid cells export zero in every channel. Avoid evaluating the
-        // wake's fade and gust functions for underground cells and the rig.
-        a.grainField[f] = a.grainField[f + 1] = a.grainField[f + 2] = a.grainField[f + 3] = 0;
-        a.field[f] = a.field[f + 1] = a.field[f + 2] = a.field[f + 3] = 0;
-        continue;
-      }
-      var right = bx + 1 < w ? bi + 1 : bi, down = by + 1 < h ? bi + w : bi;
-      var ux = (a.u[bi] + a.u[right]) * 0.5;
-      var vy = (a.v[bi] + a.v[down]) * 0.5;
-      // Fade the outer wake in world space before the finite grid ends.
-      // Keep nearby flurries strong, with a rounded, gradual transition to
-      // undisturbed snow instead of exposing the simulation's rectangle.
-      var dx = ox + (bx + 0.5) * cell - player.x - PLAYER_W * 0.5;
-      var dy = oy + (by + 0.5) * cell - player.y - PLAYER_H;
-      var rx = dx / 348, ry = dy / (dy < 0 ? 235 : 530);
-      var radius = Math.sqrt(Math.sqrt(rx * rx * rx * rx + ry * ry * ry * ry));
-      var fade = Math.max(0, Math.min(1, (1 - radius) / 0.3));
-      fade = fade * fade * (3 - 2 * fade);
-      var edge = Math.max(0, Math.min(1, Math.min(bx, by, w - 1 - bx, h - 1 - by) / 4));
-      edge = edge * edge * (3 - 2 * edge) * fade;
-      var inletX = (a.inletU[bi] + a.inletU[right]) * 0.5;
-      var inletY = (a.inletV[bi] + a.inletV[down]) * 0.5;
-      a.grainField[f] = inletX * edge; a.grainField[f + 1] = inletY * edge;
-      a.grainField[f + 2] = 1; a.grainField[f + 3] = 0;
-      ux *= edge; vy *= edge;
-      // Sample the projected flow itself. Suppressing its forward or
-      // opposing components removed real return eddies and required an
-      // artificial particle kick to make a plume rise behind the miner.
-      // The air grid cannot resolve grain-scale turbulent lift at the
-      // ground. Strong tangential flow scours exposed powder into the wall
-      // jet; the resolved eddies then carry it. Keep this entrainment speed
-      // separate from the projected velocity, bounded and local to a floor.
-      // No lift inside solids, under ceilings, or in still air.
-      var surface = 0;
-      for (var below = 1; below <= 3 && by + below < h; below++) {
-        if (a.solid[bi + below * w]) { surface = (4 - below) / 3; break; }
-      }
-      // Uneven gusts break up the smooth wall jet into overlapping puffs.
-      // World-space phases keep them independent of the rig and camera.
-      var lift = Math.min(460, Math.max(0, Math.abs(ux) - 12) * 4.8) * surface;
-      if (lift !== 0) {
-        // Zero scouring or no nearby floor makes the gust immaterial.
-        // Preserve the original multiplication order whenever lift exists.
-        var wx = ox + (bx + 0.5) * cell, wy = oy + (by + 0.5) * cell;
-        var gust = 0.72 + 0.28 * Math.sin(wx * 0.17 + wy * 0.11 + a.time * 9.7)
-          * Math.sin(wx * 0.071 - wy * 0.13 - a.time * 6.3);
-        lift = lift * gust * edge;
-      }
-      a.field[f] = ux; a.field[f + 1] = vy; a.field[f + 2] = 1; a.field[f + 3] = lift;
-      a.peak = Math.max(a.peak, Math.sqrt(ux * ux + vy * vy));
-    }
+    a.peak = snowAirExport(ox, oy, player.x, player.y, a.time);
     a.revision++; a.ms = performance.now() - start;
   }
   var snowAirSample = [0, 0, 0];
@@ -51588,6 +52363,7 @@
     snow.time = snow.tick = snow.credit = snow.active = snow.mass = 0;
     snow.emitted = snow.recycled = snow.melted = snow.collected = 0;
     snow.grains.length = snow.parked.length = 0;
+    snowColumns.head = new Int32Array(0); snowColumns.count = snowColumns.turn = 0;
     snowAirReset(); snow.field = particleWeatherState();
     snow.bed = snowEmptyBed(); snow.bedKey = null; snowSupportJob = null;
     snow.airParked = {}; snow.airCount = snow.sideCredit = snow.readbackGen = 0; snow.coverage = null; snow.primed = false; snow.temperature = -4;
@@ -51605,7 +52381,50 @@
   }
   function snowStore(x, y, vx, vy) {
     if (snow.parked.length >= SNOW_MASS_CAP * 4) return false;
-    snow.parked.push(x, y, vx || 0, vy || 0); return true;
+    snow.parked.push(x, y, vx || 0, vy || 0);
+    if (snowColumns.count === snow.parked.length / 4 - 1) snowColumnLink(snowColumns.count++);
+    return true;
+  }
+  // Stored grains, linked by column. Upkeep looks at the columns in view, not
+  // at every grain in the world: a long game stores a hundred thousand.
+  var snowColumns = { count: 0, turn: 0, head: new Int32Array(0), next: new Int32Array(0), prev: new Int32Array(0) };
+  function snowColumnOf(k) { return Math.max(0, Math.min(COLS - 1, Math.floor(snow.parked[k * 4] / TILE))); }
+  function snowColumnLink(k) {
+    var S = snowColumns, c;
+    if (S.head.length !== COLS) S.head = new Int32Array(COLS).fill(-1);
+    if (S.next.length <= k) {
+      var next = new Int32Array(Math.max(4096, k * 2)), prev = new Int32Array(next.length);
+      next.set(S.next); prev.set(S.prev); S.next = next; S.prev = prev;
+    }
+    c = snowColumnOf(k);
+    var first = S.head[c];
+    S.next[k] = first; S.prev[k] = -1; S.head[c] = k;
+    if (first >= 0) S.prev[first] = k;
+  }
+  function snowColumnUnlink(k) {
+    var S = snowColumns, before = S.prev[k], after = S.next[k];
+    if (before >= 0) S.next[before] = after; else S.head[snowColumnOf(k)] = after;
+    if (after >= 0) S.prev[after] = before;
+  }
+  function snowColumnsReady() {
+    // Anything that filled or emptied the list directly is picked up here.
+    var S = snowColumns, n = snow.parked.length / 4;
+    if (S.count === n && S.head.length === COLS) return;
+    S.head = new Int32Array(COLS).fill(-1); S.count = 0;
+    while (S.count < n) snowColumnLink(S.count++);
+  }
+  // Take stored grain k off the list. The last grain moves into its place.
+  function snowUnstore(k) {
+    var list = snow.parked, last = list.length / 4 - 1, S = snowColumns;
+    snowColumnUnlink(k);
+    if (k !== last) {
+      var before = S.prev[k] = S.prev[last], after = S.next[k] = S.next[last];
+      if (before >= 0) S.next[before] = k; else S.head[snowColumnOf(last)] = k;
+      if (after >= 0) S.prev[after] = k;
+      for (var i = 0; i < 4; i++) list[k * 4 + i] = list[last * 4 + i];
+    }
+    list.length -= 4; S.count = last;
+    return last;
   }
   function snowParticle(x, y, vx, vy) {
     if (!snowVisible(x, y)) return snowStore(x, y, vx, vy);
@@ -51684,8 +52503,25 @@
   function snowHeat(x, y) {
     // Water contact is the only local source of thaw. Tracks, exhaust,
     // foundations and proximity to the player supply no heat to snow.
-    var wet = (rain.waterCells[rainCell(x, y)] || 0) >= 10 ? 5 : 0;
+    var wet = rainWaterCount(rainCell(x, y)) >= 10 ? 5 : 0;
     return wet + (snow.temperature > 0 && snowOpenSky(x, y) ? snow.temperature * 0.007 : 0);
+  }
+  function snowThawChance(x, y, dt) {
+    var heat = snowHeat(x, y);
+    return heat > 0 ? 1 - Math.exp(-heat * dt) : 0;
+  }
+  // Thaw a share of the stored grains at each visit, for the time since their
+  // last one. The melt is the same, spread over a couple of seconds.
+  function snowThawStored(dt) {
+    var total = snow.parked.length / 4, share = Math.min(total, Math.max(600, Math.ceil(total / 16))), since = dt * total / share;
+    for (var n = 0; n < share && snow.parked.length; n++) {
+      var k = snowColumns.turn - 1;
+      if (k < 0 || k >= snow.parked.length / 4) k = snow.parked.length / 4 - 1;
+      snowColumns.turn = k;
+      var x = snow.parked[k * 4], y = snow.parked[k * 4 + 1];
+      if (Math.random() >= snowThawChance(x, y, since) || rain.waterCount + rain.parked.length / 2 >= RAIN_STORAGE_CAP) continue;
+      rain.parked.push(x, y); snow.melted++; snowUnstore(k);
+    }
   }
   function snowMeltParticle(i) {
     // Change material IN PLACE, retaining the solver's current position and
@@ -51999,6 +52835,7 @@
   // every thaw probability below is exactly zero.
   function snowThawPossible() {
     if (snow.temperature > 0) return true;
+    if (rainContactBounds.cells === rain.cells && rainContactBounds.deep !== undefined) return rainContactBounds.deep;
     for (var key in rain.waterCells) if (rain.waterCells[key] >= 10) return true;
     return false;
   }
@@ -52011,32 +52848,36 @@
     var generation = gpu ? liquidWGPU.readbackApplyGen | 0 : 0;
     var fresh = !gpu || generation !== snow.readbackGen;
     if (gpu && fresh) snow.readbackGen = generation;
-    var thaw = !!maintenanceDt && snowThawPossible(), active = 0;
+    var thaw = !!maintenanceDt && snowThawPossible(), active = 0, tidy = !!maintenanceDt || !!restoreScene;
+    var m = snowMargin(), x0 = cam.x - m, x1 = cam.x + screenW + m, y0 = cam.y - m, y1 = cam.y + screenH + m;
     for (var i = liquidCount - 1; i >= 0; i--) {
       if (liquidType[i] !== 5) continue;
-      var x = liquidX[i], y = liquidY[i];
-      if ((maintenanceDt || restoreScene) && !snowVisible(x, y) && snowStore(x, y, liquidVX[i], liquidVY[i])) { removeLiquidParticle(i); continue; }
-      // Physical snow stays in the contact solver in flight and on land.
-      // GPU readback is only for maintenance, never a motion-mode switch.
-      if (thaw && Math.random() < 1 - Math.exp(-snowHeat(x, y) * maintenanceDt) && snowMeltParticle(i)) continue;
+      if (tidy) {
+        var x = liquidX[i], y = liquidY[i];
+        if (!(x > x0 && x < x1 && y > y0 && y < y1) && snowStore(x, y, liquidVX[i], liquidVY[i])) { removeLiquidParticle(i); continue; }
+        // Physical snow stays in the contact solver in flight and on land.
+        // GPU readback is only for maintenance, never a motion-mode switch.
+        if (thaw && Math.random() < snowThawChance(x, y, maintenanceDt) && snowMeltParticle(i)) continue;
+      }
       active++;
     }
     snow.active = active;
-    var budget = Math.min(600, snowActiveCap() - active, LIQUID_MAX_PARTICLES - liquidCount - 4096);
-    for (var j = maintenanceDt || restoreScene ? snow.parked.length - 4 : -1; j >= 0; j -= 4) {
-      var px = snow.parked[j], py = snow.parked[j + 1], remove = false;
-      if (thaw && Math.random() < 1 - Math.exp(-snowHeat(px, py) * maintenanceDt) && rain.waterCount + rain.parked.length / 2 < RAIN_STORAGE_CAP) {
-        rain.parked.push(px, py); snow.melted++; remove = true;
-      } else if (budget > 0 && snowVisible(px, py) && !liquidWorldSolidAt(px, py)) {
-        if (addLiquidParticle(5, px, py, snow.parked[j + 2], snow.parked[j + 3], RAIN_ORIGIN) >= 0) {
-          budget--; snow.active++; remove = true;
+    if (tidy && snow.parked.length) {
+      snowColumnsReady();
+      var budget = Math.min(600, snowActiveCap() - active, LIQUID_MAX_PARTICLES - liquidCount - 4096);
+      var c1 = Math.min(COLS - 1, Math.floor(x1 / TILE));
+      for (var c = Math.max(0, Math.floor(x0 / TILE)); c <= c1 && budget > 0; c++) {
+        for (var k = snowColumns.head[c]; k >= 0 && budget > 0;) {
+          var px = snow.parked[k * 4], py = snow.parked[k * 4 + 1], after = snowColumns.next[k];
+          if (px > x0 && px < x1 && py > y0 && py < y1 && !liquidWorldSolidAt(px, py) &&
+              addLiquidParticle(5, px, py, snow.parked[k * 4 + 2], snow.parked[k * 4 + 3], RAIN_ORIGIN) >= 0) {
+            budget--; snow.active++;
+            if (snowUnstore(k) === after) after = k;
+          }
+          k = after;
         }
       }
-      if (remove) {
-        var tail = snow.parked.length - 4;
-        for (var k = 0; k < 4; k++) snow.parked[j + k] = snow.parked[tail + k];
-        snow.parked.length -= 4;
-      }
+      if (thaw) snowThawStored(maintenanceDt);
     }
     // Atmospheric snow keeps the storm's identity. Thawing a stored sky
     // flake here created water high overhead, then rain on the return trip.
@@ -52073,6 +52914,114 @@
     snow.grains.push(p); snow.mass++; snow.emitted++; return p;
   }
   function snowRetire(p) { snow.mass--; snow.recycled++; }
+  // Every falling flake, in one loop. Most are in open air with nothing to
+  // touch, and take the few lines at the end of the loop. One whose path comes
+  // near ground, the rig, water or the snow bed asks snowFlakeStep in full.
+  function snowFlakesFall(dt, hull) {
+    var grains = snow.grains, bed = snow.bed, a = snowAir, field = a.field, moves = 0;
+    // Resolve the lowest falling grains first. Each landing immediately
+    // becomes a contact for the grains above it; arbitrary storage order
+    // could otherwise grow the bed through an unprocessed lower grain. They
+    // are nearly in order from the last frame, so nudge them into place.
+    for (var n = 1; n < grains.length; n++) {
+      var g = grains[n], gy = g.y, at = n - 1;
+      while (at >= 0 && grains[at].y > gy) { grains[at + 1] = grains[at]; at--; }
+      grains[at + 1] = g; moves += n - 1 - at;
+      if (moves > 60000) { grains.sort(function (p, q) { return p.y - q.y; }); break; }
+    }
+    p4AirAll(grains);
+    var surf = SKY_ROWS * TILE, radius = snowContactRadius(), reach = snowContactRadius() * 2 + 0.01;
+    // Above this only a tile can stop a flake, and one outside the view is not
+    // yet near enough to the ground to settle there.
+    var open = surf - 10 - radius;
+    for (var b = 0; b < surfacePondBasins.length; b++) open = Math.min(open, surfacePondBasins[b].top * TILE - 4 - radius);
+    var bedTop = !bed.size ? Infinity : bed.snowMinY === undefined ? -Infinity : bed.snowMinY - reach;
+    var cellRow = Math.ceil(COLS * TILE / 6) + 1, wetTop = rainContactBounds.cells === rain.cells ? rainContactBounds.min : -Infinity;
+    var hl = hull ? hull.l : Infinity, hr = hull ? hull.r : -Infinity, ht = hull ? hull.t : Infinity, hb = hull ? hull.b : -Infinity;
+    var sideR = COLS * TILE - 2, floorY = TOTAL_ROWS * TILE, blown = a.active;
+    for (var i = grains.length - 1; i >= 0; i--) {
+      var p = grains[i], x = p.x, y = p.y, size = p.size, airX = 0, airY = 0, lift = 0;
+      if (blown) {
+        // snowAirAt, written out.
+        var fx = (x - a.x) / a.cell - 0.5, fy = (y - a.y) / a.cell - 0.5;
+        if (fx >= 0 && fy >= 0 && fx < a.w - 1 && fy < a.h - 1) {
+          var ix = Math.floor(fx), iy = Math.floor(fy); fx -= ix; fy -= iy;
+          for (var c = 0; c < 4; c++) {
+            var f = ((iy + (c >> 1)) * a.w + ix + (c & 1)) * 4, share = (c & 1 ? fx : 1 - fx) * (c >> 1 ? fy : 1 - fy);
+            airX += field[f] * share; airY += field[f + 1] * share; lift += field[f + 3] * share;
+          }
+        }
+      }
+      // Light grains curl with the air. Bigger ones carry more momentum
+      // through the turn. Neither has a prescribed path or speed floor.
+      var fall = 22 + size * 56, drag = 1 / (.072 + .185 * size * size), force = 1 - Math.exp(-drag * dt);
+      var vx = p.vx + (windX[i] + airX - p.vx) * force, vy = p.vy + (windY[i] + airY - lift + fall - p.vy) * force;
+      p.vx = vx; p.vy = vy;
+      var steps = Math.max(1, Math.ceil(Math.max(Math.abs(vx), Math.abs(vy)) * dt / 2)), sx = vx * dt / steps, sy = vy * dt / steps;
+      var x1 = x + sx * steps, y1 = y + sy * steps, l = x < x1 ? x : x1, rt = x < x1 ? x1 : x, t = y < y1 ? y : y1, low = y < y1 ? y1 : y;
+      var clear = low < open && l >= 2 && rt < sideR && (vy < 0 || low < bedTop) &&
+        (rt < hl - 1 || l > hr + 1 || low < ht - 1 || t > hb + 1) &&
+        Math.floor((low + 2.01) / 6) * cellRow + Math.floor((rt + 0.01) / 6) < wetTop;
+      if (clear && low + radius >= 0) {
+        // The world's few sky rows can hold a tile. A path this short crosses
+        // two of them each way at most.
+        var c0 = Math.floor((l - 0.01) / TILE), c1 = Math.floor((rt + 0.01) / TILE), r0 = Math.floor((t + radius - 0.01) / TILE), r1 = Math.floor((low + radius + 0.01) / TILE);
+        for (var r = r0 < 0 ? 0 : r0; r <= r1 && clear; r++) {
+          var row = world[r];
+          if (row && (row[c0] !== null || row[c1] !== null)) clear = false;
+        }
+      }
+      if (clear) {
+        for (var step = 0; step < steps; step++) { x += sx; y += sy; }
+        p.x = x; p.y = y;
+        if (!p.physical || snowVisible(x, y)) continue;
+      }
+      if (clear ? snowStore(p.x, p.y, vx, vy) : snowFlakeStep(p, dt, steps, hull, surf)) {
+        grains[i] = grains[grains.length - 1]; grains.pop();
+        // It may have raised the bed under the flakes still to come.
+        if (bed.size && bed.snowMinY !== undefined) bedTop = bed.snowMinY - reach;
+      }
+    }
+  }
+  // One flake near something it may touch. True when it leaves the air.
+  function snowFlakeStep(p, dt, steps, minerHull, surf) {
+    var remove = false;
+    for (var step = 0; step < steps; step++) {
+      var nx = p.x + p.vx * dt / steps, ny = p.y + p.vy * dt / steps;
+      var key = rainCell(nx, ny + 2);
+      var radius = snowContactRadius();
+      var floor = liquidWorldSolidAt(nx, ny + radius);
+      var bed = p.vy >= 0 && snowBedContact(nx, ny);
+      var contact = floor || bed || (minerHull && rigHullContains(minerHull, nx, ny, 0)) || rainContactCount(key) > 1;
+      if (contact) {
+        if (floor || bed) {
+          // Resolve the first touch, rather than parking at the start of
+          // the last swept segment (which can still be two pixels away).
+          var lo = 0, hi = 1;
+          for (var bisect = 0; bisect < 8; bisect++) {
+            var mid = (lo + hi) * 0.5;
+            var tx = p.x + (nx - p.x) * mid, ty = p.y + (ny - p.y) * mid;
+            if (liquidWorldSolidAt(tx, ty + radius) || (bed && snowBedContact(tx, ty))) hi = mid;
+            else lo = mid;
+          }
+          p.x += (nx - p.x) * lo; p.y += (ny - p.y) * lo;
+        }
+        // Dry powder's landing is inelastic. Do not inject the incoming
+        // normal momentum into pile pressure and turn it into a rebound.
+        if ((floor || bed) && p.vy > 0) p.vy = 0;
+        remove = snowLand(p, false); break;
+      }
+      p.x = nx; p.y = ny;
+    }
+    if (!remove && (p.physical || p.y > surf - 10) && !snowVisible(p.x, p.y)) {
+      remove = p.physical ? snowStore(p.x, p.y, p.vx, p.vy) : snowLand(p, true);
+    }
+    if (p.x < 2 || p.x >= COLS * TILE - 2 || p.y >= TOTAL_ROWS * TILE) {
+      p.x = Math.max(2, Math.min(COLS * TILE - 2, p.x)); p.y = Math.min(TOTAL_ROWS * TILE - 2, p.y);
+      if (!remove) { p.vx = p.vy = 0; remove = snowLand(p, true); }
+    }
+    return remove;
+  }
   function updateSnow(dt, intensity) {
     if (intensity === undefined) intensity = rain.intensity;
     // Migrate physical powder from older saves back to persistent grains.
@@ -52112,61 +53061,9 @@
     particleWeatherField(snow.field, rect, snow.grains, SNOW_RATE / (1100 * 53), SNOW_FLAKE_CAP,
       intensity * snow.plenty, p4WindSpeed(), [38, 50, 62], dt, snowSpawn, snowRetire);
     rainCatchLakes(dt, sky, left, right, snow.field.strength, SNOW_RATE / snow.plenty);
-    // Resolve the lowest falling grains first. Each landing immediately
-    // becomes a contact for the grains above it; arbitrary storage order
-    // could otherwise grow the bed through an unprocessed lower grain.
-    snow.grains.sort(function (a, b) { return a.y - b.y; });
     // The rig cannot move during this flake pass. Resolve its animated hull
     // once, instead of reevaluating its suspension/scale for every tiny step.
-    var minerHull = player && !gameWon ? rigContactHull() : null;
-    for (var i = snow.grains.length - 1; i >= 0; i--) {
-      var p = snow.grains[i];
-      p4AirAt(p.x,p.y);
-      var air = snowAirAt(p.x, p.y);
-      // Light grains curl with the air. Bigger ones carry more momentum
-      // through the turn. Neither has a prescribed path or speed floor.
-      var fall=22+p.size*56, drag=1/(.072+.185*p.size*p.size);
-      var force=1-Math.exp(-drag*dt);
-      p.vx+=(p4AirX+air[0]-p.vx)*force;
-      p.vy+=(p4AirY+air[1]-air[2]+fall-p.vy)*force;
-      var steps = Math.max(1, Math.ceil(Math.max(Math.abs(p.vx), Math.abs(p.vy)) * dt / 2));
-      var remove = false;
-      for (var step = 0; step < steps; step++) {
-        var nx = p.x + p.vx * dt / steps, ny = p.y + p.vy * dt / steps;
-        var key = rainCell(nx, ny + 2);
-        var radius = snowContactRadius();
-        var floor = liquidWorldSolidAt(nx, ny + radius);
-        var bed = p.vy >= 0 && snowBedContact(nx, ny);
-        var contact = floor || bed || (minerHull && rigHullContains(minerHull, nx, ny, 0)) || rainContactCount(key) > 1;
-        if (contact) {
-          if (floor || bed) {
-            // Resolve the first touch, rather than parking at the start of
-            // the last swept segment (which can still be two pixels away).
-            var lo = 0, hi = 1;
-            for (var bisect = 0; bisect < 8; bisect++) {
-              var mid = (lo + hi) * 0.5;
-              var tx = p.x + (nx - p.x) * mid, ty = p.y + (ny - p.y) * mid;
-              if (liquidWorldSolidAt(tx, ty + radius) || (bed && snowBedContact(tx, ty))) hi = mid;
-              else lo = mid;
-            }
-            p.x += (nx - p.x) * lo; p.y += (ny - p.y) * lo;
-          }
-          // Dry powder's landing is inelastic. Do not inject the incoming
-          // normal momentum into pile pressure and turn it into a rebound.
-          if ((floor || bed) && p.vy > 0) p.vy = 0;
-          remove = snowLand(p, false); break;
-        }
-        p.x = nx; p.y = ny;
-      }
-      if (!remove && !snowVisible(p.x, p.y) && (p.physical || p.y > surf - 10)) {
-        remove = p.physical ? snowStore(p.x, p.y, p.vx, p.vy) : snowLand(p, true);
-      }
-      if (p.x < 2 || p.x >= COLS * TILE - 2 || p.y >= TOTAL_ROWS * TILE) {
-        p.x = Math.max(2, Math.min(COLS * TILE - 2, p.x)); p.y = Math.min(TOTAL_ROWS * TILE - 2, p.y);
-        if (!remove) { p.vx = p.vy = 0; remove = snowLand(p, true); }
-      }
-      if (remove) { snow.grains[i] = snow.grains[snow.grains.length - 1]; snow.grains.pop(); }
-    }
+    snowFlakesFall(dt, player && !gameWon ? rigContactHull() : null);
     if (snowProfile) perfMark('snow.flakesCPU', snowPhaseAt);
   }
   function snowSave() {
@@ -52176,7 +53073,7 @@
     for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) particles.push(liquidX[i], liquidY[i], liquidVX[i], liquidVY[i]);
     var pack = function (p) {
       var row = [p.x, p.y, p.vx, p.vy, 1, p.physical ? 1 : 0, p.size, p.phase];
-      if (p.weatherKey !== undefined) row = row.concat(p.weatherKey.split(':').map(Number), p.weatherRank);
+      if (p.weatherLayer !== undefined) row.push(p.weatherLayer, p.weatherCol, p.weatherRow, p.weatherRank);
       return row;
     };
     return { version: 2, particles: particles, grains: snow.grains.map(pack), airParked: [], field: particleWeatherSave(snow.field) };
@@ -52216,7 +53113,7 @@
         if (p[5]) grain.physical = true;
         else weatherCount++;
         if (!p[5] && p.length === 12 && Number.isInteger(p[8]) && p[8] >= 0 && p[8] <= 2 && Number.isInteger(p[9]) && Number.isInteger(p[10]) && p[11] >= 0 && p[11] <= 1) {
-          grain.weatherKey = p[8] + ':' + p[9] + ':' + p[10]; grain.weatherRank = p[11];
+          grain.weatherLayer = p[8]; grain.weatherCol = p[9]; grain.weatherRow = p[10]; grain.weatherRank = p[11];
         }
         snow.grains.push(grain);
       }
@@ -61479,6 +62376,7 @@
     sluiceStationDOM.panel.focus({preventScroll:true});
     sluiceStationSignature='';sluiceStationRefresh();
   }
+  var sluiceStationRedraw = false;
   function sluiceStationToggle() {
     if (!sluiceStationOpen && !sluiceStationCanOpen()) return false;
     setupSluiceStation();
@@ -61492,7 +62390,9 @@
       if (!washBed) { washBed=washCreate(); sluiceStationLast=null; }
       canvas.inert = true;
       canvas.parentNode.style.touchAction = 'auto';
-      render();
+      // The loop draws the world behind the panel once. Drawing it here, inside
+      // the tap and on top of this frame's own, stalled the browser.
+      sluiceStationRedraw = true;
       washLogClose();
       sluiceStationSignature = ''; sluiceStationSyncKnobs(); sluiceStationRefresh(); sluiceStationPaint();
       sfxPlay('ui-open');
@@ -80043,8 +80943,32 @@
     }
   }
 
+  // The drive wheel is a dozen outlined shapes and two words, and changes only
+  // when a thumb moves on it. Keep its picture between changes.
+  var dpadPlate = { canvas: null, context: null, cx: NaN, cy: NaN, size: 0, scale: 0, state: -1 };
   function drawDpad(cx, cy) {
     if (shopState !== 'closed' || ledgerOpen || gameOver || itemWheel.open) return;
+    var t = ctx.getTransform(), P = dpadPlate;
+    if (t.a !== dpr || t.d !== dpr || t.b || t.c || t.e || t.f) { drawDpadWheel(cx, cy); return; }
+    var state = (dpad.up ? 1 : 0) | (dpad.right ? 2 : 0) | (dpad.down ? 4 : 0) | (dpad.left ? 8 : 0) |
+      (dpadTouchId === null ? 0 : 16) | (lunarActive ? 32 : 0) | (document.fonts && document.fonts.status !== 'loaded' ? 64 : 0);
+    // Whole device pixels, so the copy lands exactly where the drawing would.
+    var reach = Math.ceil(DPAD_SIZE * 0.92 * dpr) + 2, x0 = Math.floor(cx * dpr) - reach, y0 = Math.floor(cy * dpr) - reach;
+    if (P.state !== state || P.cx !== cx || P.cy !== cy || P.size !== DPAD_SIZE || P.scale !== dpr) {
+      if (!P.canvas) { P.canvas = document.createElement('canvas'); P.context = P.canvas.getContext('2d'); }
+      var side = reach * 2 + 1, main = ctx;
+      if (P.canvas.width !== side) P.canvas.width = P.canvas.height = side;
+      P.context.setTransform(1, 0, 0, 1, 0, 0); P.context.clearRect(0, 0, side, side);
+      P.context.setTransform(dpr, 0, 0, dpr, -x0, -y0);
+      ctx = P.context;
+      try { drawDpadWheel(cx, cy); } finally { ctx = main; }
+      P.state = state; P.cx = cx; P.cy = cy; P.size = DPAD_SIZE; P.scale = dpr;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(P.canvas, x0, y0);
+    ctx.setTransform(t);
+  }
+  function drawDpadWheel(cx, cy) {
     ctx.save();
     // Orbital arcs design: four arc segments arranged in a ring (Option B).
     var RO  = DPAD_SIZE * 0.85;   // outer radius — matches existing touch radius
@@ -93722,7 +94646,7 @@
     var fallTime = (Math.sqrt(s.vy * s.vy + 2 * SKY_SLIME_GRAVITY *
       Math.max(40, SKY_ROWS * TILE - s.r - sy)) - s.vy) / SKY_SLIME_GRAVITY;
     s.vx = automatic ? (landX - sx) / Math.max(0.4, fallTime) : (Math.random() - 0.5) * 95;
-    skySlimes.push(s);
+    skySlimes.push(steadyNumbers(s));
     return s;
   }
 
@@ -93781,7 +94705,7 @@
     if (!Array.isArray(list)) return;
     for (var i = 0; i < Math.min(SKY_SLIME_MAX, list.length); i++) {
       var s = skySlimeHydrate(list[i]);
-      if (s) skySlimes.push(s);
+      if (s) skySlimes.push(steadyNumbers(s));
     }
   }
 
@@ -93813,7 +94737,7 @@
     s.age = Math.max(3, s.age);
     s.entry = 0; s.settled = false; s.bounces = 0;
     s.squash = -0.1; s.squashV = 1.6;
-    skySlimes.push(s);
+    skySlimes.push(steadyNumbers(s));
     return s;
   }
 
@@ -95266,7 +96190,7 @@
         if(worldRainEnabled && rain.waterCells!==_audio.lastCells){
           _audio.lastCells=rain.waterCells;
           var wet=0,px=player.x+PLAYER_W*.5,py=player.y+PLAYER_H;
-          for(var probe=-2;probe<=2;probe++)wet+=rain.waterCells[rainCell(px+probe*7,py+2)]||0;
+          for(var probe=-2;probe<=2;probe++)wet+=rainWaterCount(rainCell(px+probe*7,py+2));
           var inPool=wet>(_audio.inPool?7:22);
           if(inPool!==!!_audio.inPool&&rain.time>(_audio.splashAt||0)){
             var impact=Math.min(1,Math.hypot(player.vx,player.vy)/290);
@@ -95408,8 +96332,9 @@
     { step: 1.5, snow: 0.5, thrifty: true, plain: true, sharp: 0.75 },
     { step: 2, snow: 0.67, thrifty: true, plain: true, sharp: 0.75, flakes: 0.6 }
   ];
-  // A phone's view is so narrow that half its snow was past the edges.
-  if (isMobile) SNOW_NEAR = WEATHER_NEAR = 90;
+  // A phone's view is so narrow that half its snow was past the edges. Its
+  // jets' wind takes one or two steps a frame, not three to five.
+  if (isMobile) { SNOW_NEAR = WEATHER_NEAR = 90; snowAir.sweeps = 8; snowAir.longest = 1 / 45; SAVE_SLICE_MS = TERRAIN_AHEAD_MS = 2; }
   function phoneEaseStart() { return { rung: 1, hold: 6000, wait: 20000, raised: false }; }
   var phoneEase = { place: '', lake: phoneEaseStart(), dry: phoneEaseStart(), bath: phoneEaseStart(),
     ms: 0, cpu: 0, frames: 0, skips: 0, gpu: 0, step: 1 };
@@ -95482,7 +96407,7 @@
     gameRafId = 0;
     if (!requireWaterGPU() || !requireFireGPU()) return;
     if (introPhase !== 'done') {
-      if (_perfWatching) perfBucketsRaw = {};
+      if (_perfWatching) perfBucketsRaw = perfNewBuckets();
       var _playLoadingInterval = time - lastTime;
       lastTime = time;
       lastFrameDt = 1 / 60;
@@ -95510,7 +96435,7 @@
     var dt = frameIntervalMs / 1000;
     if (dt > SIM_LONGEST) dt = SIM_LONGEST;
     lastTime = time;
-    if (UI_NEW && gameOver) perfBucketsRaw = {};
+    if (UI_NEW && gameOver) perfBucketsRaw = perfNewBuckets();
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
     if (lunarActive && lunar.depart) {
       // The camera follows elapsed time. The paused valley owes no catch-up
@@ -95521,7 +96446,7 @@
     lastFrameDt = dt;
     // v14.21 — fresh raw-bucket slate each frame; perfMark fills it, the
     // hitch capture below snapshots it. The EMA perfBuckets persists.
-    perfBucketsRaw = {};
+    perfBucketsRaw = perfNewBuckets();
 
     // Keep the DOM pause button clear of the shop's BACK arrow (see above).
     syncPauseBtnForShop();
@@ -95581,6 +96506,7 @@
     if (!ledgerOpen && !gamePaused) paydirtAdvance(dt);
     if (sluiceStationOpen) {
       if (typeof gamepadTick === 'function') gamepadTick(dt);
+      if (sluiceStationRedraw) { sluiceStationRedraw = false; render(); }
       sluiceStationFrame();
       if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
       gameRafId = gamePaused || mobileLandscapeBlocked ? 0 : demoActivity.requestFrame(loop);
@@ -96034,7 +96960,7 @@
     _ts = performance.now(); try { updateSurfacePondStreaming(); } catch (e) {} perfMark('update.pondStream', _ts);
     _ts = performance.now(); try { if (ENABLE_JELLO && typeof slimeNpcTick === 'function') slimeNpcTick(dt); } catch (e) { if (!window.__slimeNpcErr) { window.__slimeNpcErr = String(e) + '\n' + (e.stack || ''); console.error('slimeNpcTick threw:', e); } } perfMark('update.slimeNpc', _ts);
     _ts = performance.now(); surfaceSlimeTick(dt); perfMark('update.residents', _ts);
-    _ts = performance.now(); if (ENABLE_JELLO) updateJello(dt); perfMark('update.jello', _ts);
+    _ts = performance.now(); if (ENABLE_JELLO) { steadyNewBodies(); updateJello(dt); } perfMark('update.jello', _ts);
     // Fluid and drawing use this frame's same interpolated outer skin.
     _ts = performance.now(); surfaceSlimeBuildFluidGuests(); perfMark('update.fluidSkin', _ts);
     _ts = performance.now(); updateParticleRain(dt);       perfMark('update.rain', _ts);
@@ -96077,6 +97003,7 @@
     // arrives, or when the current record is older than 10s.
     var ft = _t5 - _t0;
     simLastCpuMs = ft;
+    saveJobStep();
     phoneEaseTick(frameIntervalMs, ft);
     var _hT = Math.max(perfFrameMs * 1.6, perfFrameMs + 4);   // hitch threshold
     if (ft > _hT && (ft > perfHitch.ms || (_t5 - perfHitch.at) > 10000)) {

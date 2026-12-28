@@ -529,8 +529,17 @@
     }
   }
 
+  // 'rgba(r,g,b,' plus an opacity to three places. A block paints hundreds of
+  // specks in about fifty opacities, so keep the finished strings.
+  var chunkTints = {};
+  function chunkTint(base, alpha) {
+    var kept = chunkTints[base] || (chunkTints[base] = []), step = Math.round(alpha * 1000);
+    return kept[step] || (kept[step] = base + (step / 1000).toFixed(3) + ')');
+  }
+
   // Iterate all clod cells (8px world grid) overlapping a chunk, paint each once.
-  function drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd) {
+  // part of parts: its share of the rows, so a block can be painted in turns.
+  function drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd, part, parts) {
     var wx0 = colStart * TILE;
     var wy0 = rowStart * TILE;
     var wx1 = (colEnd + 1) * TILE;
@@ -541,6 +550,10 @@
     var maxClodC = Math.floor((wx1 + clodReach - 1) / clod);
     var minClodR = Math.floor((wy0 - clodReach) / clod);
     var maxClodR = Math.floor((wy1 + clodReach - 1) / clod);
+    if (parts) {
+      var clodRows = maxClodR - minClodR + 1, clodFirst = minClodR;
+      minClodR = clodFirst + Math.floor(clodRows * part / parts); maxClodR = clodFirst + Math.floor(clodRows * (part + 1) / parts) - 1;
+    }
     for (var cr = minClodR; cr <= maxClodR; cr++) {
       for (var cc = minClodC; cc <= maxClodC; cc++) {
         var cx = cc * clod + clod * 0.5 + (tileHash01(cr, cc, 0xD1A8) - 0.5) * 4.2;
@@ -554,8 +567,8 @@
         var lineTint = layerName === 'crystal' ? 'rgba(210,185,235,' : layerName === 'permafrost' ? 'rgba(30,40,46,' : 'rgba(32,17,9,';
         var hiTint = layerName === 'crystal' ? 'rgba(225,210,255,' : layerName === 'permafrost' ? 'rgba(214,236,245,' : 'rgba(230,145,78,';
         ctx.fillStyle = h > 0.72
-          ? hiTint + (0.08 + tileHash01(cr, cc, 0xD1AC) * 0.045).toFixed(3) + ')'
-          : lineTint + (0.115 + tileHash01(cr, cc, 0xD1AD) * 0.070).toFixed(3) + ')';
+          ? chunkTint(hiTint, 0.08 + tileHash01(cr, cc, 0xD1AC) * 0.045)
+          : chunkTint(lineTint, 0.115 + tileHash01(cr, cc, 0xD1AD) * 0.070);
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx, ry, tileHash01(cr, cc, 0xD1AE) * Math.PI, 0, Math.PI * 2);
         ctx.fill();
@@ -566,7 +579,7 @@
   // Iterate all chip cells (15px world grid) overlapping a chunk, paint each once.
   // Caller has the unified rounded stone clip already active, so chips outside
   // the stone shape get clipped automatically by GPU. We don't add another clip.
-  function drawChunkStoneChips(rowStart, rowEnd, colStart, colEnd) {
+  function drawChunkStoneChips(rowStart, rowEnd, colStart, colEnd, part, parts) {
     var wx0 = colStart * TILE;
     var wy0 = rowStart * TILE;
     var wx1 = (colEnd + 1) * TILE;
@@ -577,6 +590,10 @@
     var maxChipC = Math.floor((wx1 + chipReach - 1) / chip);
     var minChipR = Math.floor((wy0 - chipReach) / chip);
     var maxChipR = Math.floor((wy1 + chipReach - 1) / chip);
+    if (parts) {
+      var chipRows = maxChipR - minChipR + 1, chipFirst = minChipR;
+      minChipR = chipFirst + Math.floor(chipRows * part / parts); maxChipR = chipFirst + Math.floor(chipRows * (part + 1) / parts) - 1;
+    }
     for (var pr = minChipR; pr <= maxChipR; pr++) {
       for (var pc = minChipC; pc <= maxChipC; pc++) {
         var cx = pc * chip + 4 + tileHash01(pr, pc, 0x51AC) * (chip - 8);
@@ -595,8 +612,8 @@
         var coolHi = layerName === 'crystal' ? 'rgba(195,205,255,' : layerName === 'permafrost' ? 'rgba(233,245,252,' : 'rgba(245,245,225,';
         var coolLo = layerName === 'crystal' ? 'rgba(16,18,36,' : layerName === 'permafrost' ? 'rgba(64,96,124,' : 'rgba(7,9,8,';
         ctx.fillStyle = ph > 0.58
-          ? coolHi + (0.045 + tileHash01(pr, pc, 0x51B1) * 0.030).toFixed(3) + ')'
-          : coolLo + (0.055 + tileHash01(pr, pc, 0x51B2) * 0.045).toFixed(3) + ')';
+          ? chunkTint(coolHi, 0.045 + tileHash01(pr, pc, 0x51B1) * 0.030)
+          : chunkTint(coolLo, 0.055 + tileHash01(pr, pc, 0x51B2) * 0.045);
         ctx.beginPath();
         for (var side = 0; side < sides; side++) {
           var a = rot + side / sides * Math.PI * 2;
@@ -612,68 +629,90 @@
     }
   }
 
-  function renderTerrainChunk(chunkR, chunkC, chunk) {
-    var oldCtx = ctx;
-    var canvas = chunk.canvas;
-    var g = chunk.ctx;
-    var cacheScale = chunk.scale || TERRAIN_CHUNK_RENDER_SCALE;
-    var worldX = chunkC * TERRAIN_CHUNK_PX;
-    var worldY = chunkR * TERRAIN_CHUNK_PX;
-    var drawX = worldX - TERRAIN_CHUNK_PAD;
-    var drawY = worldY - TERRAIN_CHUNK_PAD;
-    var rowStart = chunkR * TERRAIN_CHUNK_TILES - 1;
-    var rowEnd = rowStart + TERRAIN_CHUNK_TILES + 1;
-    var colStart = chunkC * TERRAIN_CHUNK_TILES - 1;
-    var colEnd = colStart + TERRAIN_CHUNK_TILES + 1;
-
-    ctx = g;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.imageSmoothingEnabled = true;
-    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+  // One block of ground, in nine small turns. The turns paint the same things in
+  // the same order as painting it whole, on the block's own canvas, so they can
+  // be spread over frames (terrainAhead) or run one after the other.
+  function terrainChunkJob(chunkR, chunkC, chunk) {
+    var rowStart = chunkR * TERRAIN_CHUNK_TILES - 1, colStart = chunkC * TERRAIN_CHUNK_TILES - 1;
+    chunk.job = { turn: 0, scale: chunk.scale || TERRAIN_CHUNK_RENDER_SCALE,
+      drawX: chunkC * TERRAIN_CHUNK_PX - TERRAIN_CHUNK_PAD, drawY: chunkR * TERRAIN_CHUNK_PX - TERRAIN_CHUNK_PAD,
+      r0: rowStart, r1: rowStart + TERRAIN_CHUNK_TILES + 1, c0: colStart, c1: colStart + TERRAIN_CHUNK_TILES + 1,
+      wash: null, stone: null };
+    chunk.touched = false;
+    return chunk.job;
+  }
+  var TERRAIN_CHUNK_TURNS = 9;
+  function terrainChunkTurn(chunk) {
+    var J = chunk.job, oldCtx = ctx, canvas = chunk.canvas, scale = J.scale;
+    var rowStart = J.r0, rowEnd = J.r1, colStart = J.c0, colEnd = J.c1, turn = J.turn++;
+    ctx = chunk.ctx;
+    if (!turn) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+    }
     ctx.save();
-    ctx.setTransform(cacheScale, 0, 0, cacheScale, -drawX * cacheScale, -drawY * cacheScale);
-    ctx.beginPath();
-    ctx.rect(drawX, drawY, canvas.width / cacheScale, canvas.height / cacheScale);
-    ctx.clip();
-
-    var stoneWash = new Path2D();
-    // Pass 1: render dirt, ores, and layer decorations. Stone cells get a
-    // dirt underlay first, so the rounded stone mask never exposes black
-    // transparent corners inside the cached chunk.
-    for (var r = rowStart; r <= rowEnd; r++) {
+    try {
+      ctx.setTransform(scale, 0, 0, scale, -J.drawX * scale, -J.drawY * scale);
+      ctx.beginPath();
+      ctx.rect(J.drawX, J.drawY, canvas.width / scale, canvas.height / scale);
+      ctx.clip();
+      if (turn === 0) terrainChunkBase(J);
+      // Chunk-level dirt detail field: clouds + clods, each painted exactly once.
+      else if (turn === 1) { if (USE_CHUNK_DETAIL_FIELD) drawChunkClouds('dirt', rowStart, rowEnd, colStart, colEnd); }
+      else if (turn < 5) { if (USE_CHUNK_DETAIL_FIELD) drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd, turn - 2, 3); }
+      else {
+        if (turn === 5) {
+          // Combine the exposed faces with the rounded mass for the wash only.
+          // Keep the bevel on the original outline so tile joins never get stroked.
+          J.stone = buildUnifiedStonePatchPath(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
+          if (J.stone) { drawStonePatchShadow(J.stone); J.wash.addPath(J.stone); }
+        }
+        if (J.stone) terrainChunkStone(J, turn);
+        // v13.11: erases the chunk's cave voids to transparent (the parallax
+        // wall now shows through from the underground-bg pass behind).
+        if (turn === 8) drawSmoothVoids(rowStart, rowEnd, colStart, colEnd);
+      }
+    } finally {
+      ctx.restore();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx = oldCtx;
+    }
+    if (J.turn < TERRAIN_CHUNK_TURNS) return false;
+    chunk.job = null;
+    chunk.dirty = !!chunk.touched;
+    chunk.ready = true;
+    chunk.paintVersion = (chunk.paintVersion || 0) + 1;
+    return true;
+  }
+  // Pass 1: render dirt, ores, and layer decorations. Stone cells get a
+  // dirt underlay first, so the rounded stone mask never exposes black
+  // transparent corners inside the cached chunk.
+  function terrainChunkBase(J) {
+    J.wash = new Path2D();
+    for (var r = J.r0; r <= J.r1; r++) {
       var rowDepth = r - SKY_ROWS;
       var rowLayer = (rowDepth >= 0 && r < TOTAL_ROWS) ? getLayerForCam(rowDepth) : null;
-      for (var c = colStart; c <= colEnd; c++) {
+      for (var c = J.c0; c <= J.c1; c++) {
         var tile = getTileObj(r, c);
         if (!tile) continue;
         if (tile.type === 'stone') {
           drawStoneDirtUnderlay(r, c, rowLayer);
-          addOpenStoneFaces(stoneWash, r, c);
+          addOpenStoneFaces(J.wash, r, c);
           continue;
         }
         drawCachedTerrainBase(tile, r, c, rowLayer);
       }
     }
-
-    // Chunk-level dirt detail field: clouds + clods, each painted exactly once.
-    if (USE_CHUNK_DETAIL_FIELD) {
-      drawChunkClouds('dirt', rowStart, rowEnd, colStart, colEnd);
-      drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd);
-    }
-
-    // Combine the exposed faces with the rounded mass for the wash only.
-    // Keep the bevel on the original outline so tile joins never get stroked.
-    var contourRowStart = rowStart - 1;
-    var contourRowEnd = rowEnd + 1;
-    var contourColStart = colStart - 1;
-    var contourColEnd = colEnd + 1;
-    var stonePath = buildUnifiedStonePatchPath(contourRowStart, contourRowEnd, contourColStart, contourColEnd);
-    if (stonePath) {
-      drawStonePatchShadow(stonePath);
-      ctx.save();
-      stoneWash.addPath(stonePath);
-      ctx.clip(stoneWash);
+  }
+  // Everything inside the rounded stone outline: wash and clouds, chips in two
+  // turns, then what sits on top.
+  function terrainChunkStone(J, turn) {
+    var rowStart = J.r0, rowEnd = J.r1, colStart = J.c0, colEnd = J.c1;
+    ctx.save();
+    ctx.clip(J.wash);
+    if (turn === 5) {
       drawUnifiedStoneWash(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
       if (!USE_CHUNK_DETAIL_FIELD) {
         for (var sr = rowStart - 1; sr <= rowEnd + 1; sr++) {
@@ -687,13 +726,12 @@
             drawStoneMassDetail(sc * TILE, sr * TILE, sr, sc, slayerName, STONE_INTERIOR_NEIGHBORS);
           }
         }
-      }
+      } else drawChunkClouds('stone', rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
+    } else if (turn < 8) {
       // Chunk-level stone detail field: clouds + chips painted once each,
       // inside the unified rounded stone clip already active here.
-      if (USE_CHUNK_DETAIL_FIELD) {
-        drawChunkClouds('stone', rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
-        drawChunkStoneChips(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
-      }
+      if (USE_CHUNK_DETAIL_FIELD) drawChunkStoneChips(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1, turn - 6, 2);
+    } else {
       // Layer decorations (permafrost overlay, magma veins, crystal sparkle)
       // for the actual stone tiles, painted after the wash so they sit on top.
       for (var dr2 = rowStart; dr2 <= rowEnd; dr2++) {
@@ -706,20 +744,14 @@
           }
         }
       }
-      drawStoneEdgeRim(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1, stonePath);
-      ctx.restore();
+      drawStoneEdgeRim(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1, J.stone);
     }
-
-    // v13.11 — erases the chunk's cave voids to transparent (the parallax
-    // wall now shows through from the underground-bg pass behind).
-    drawSmoothVoids(rowStart, rowEnd, colStart, colEnd);
-
     ctx.restore();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx = oldCtx;
-    chunk.dirty = false;
-    chunk.ready = true;
-    chunk.paintVersion = (chunk.paintVersion || 0) + 1;
+  }
+  // Whole and at once, or whatever turns are left of one already begun.
+  function renderTerrainChunk(chunkR, chunkC, chunk) {
+    if (!chunk.job || chunk.touched || chunk.job.scale !== (chunk.scale || TERRAIN_CHUNK_RENDER_SCALE)) terrainChunkJob(chunkR, chunkC, chunk);
+    while (!terrainChunkTurn(chunk));
   }
 
   function trimTerrainChunkCache(visible) {
@@ -742,43 +774,204 @@
     chunks.sort(function (a, b) { return a.lastUsed - b.lastUsed; });
     var removeCount = Math.max(0, terrainChunkCount - limit);
     for (var i = 0; i < removeCount; i++) {
-      if (isMobile) terrainChunkCache[chunks[i].key].canvas.width = 0;
+      var old = terrainChunkCache[chunks[i].key];
+      // The next new block paints over a canvas like this one. Making and
+      // freeing them as the view moves is work for the graphics driver.
+      if (terrainChunkSpare.length < 12) terrainChunkSpare.push(old); else if (isMobile) old.canvas.width = 0;
+      if (old.redo) { terrainRedoDrop(old.redo); old.redo = null; }
       delete terrainChunkCache[chunks[i].key];
       terrainChunkCount--;
     }
   }
+  var terrainChunkSpare = [];
+  function terrainChunkNew(key) {
+    var side = Math.ceil((TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD * 2) * TERRAIN_CHUNK_RENDER_SCALE), spare = terrainChunkSpare.pop(), c = spare && spare.canvas;
+    while (spare && c.width !== side) { if (isMobile) c.width = 0; spare = terrainChunkSpare.pop(); c = spare && spare.canvas; }
+    if (!spare) { c = document.createElement('canvas'); c.width = c.height = side; }
+    terrainChunkCount++;
+    return terrainChunkCache[key] = { canvas: c, ctx: spare ? spare.ctx : c.getContext('2d'), dirty: true, touched: false, job: null,
+      scale: TERRAIN_CHUNK_RENDER_SCALE, lastUsed: 0, ready: false, now: false, redo: null, waited: 0 };
+  }
 
+  /* ---- Painting out of sight ----
+     A changed block keeps showing its picture while the new one is painted on a
+     hidden canvas, a turn at a time, and then they trade places. The block with
+     the hole in it can't wait, so that one is painted before the hole exists:
+     while the drill is still at a tile, paint the ground as it will look
+     without it. */
+  function terrainRedoNew() {
+    var side = Math.ceil((TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD * 2) * TERRAIN_CHUNK_RENDER_SCALE), spare = terrainChunkSpare.pop(), c = spare && spare.canvas;
+    while (spare && c.width !== side) { if (isMobile) c.width = 0; spare = terrainChunkSpare.pop(); c = spare && spare.canvas; }
+    if (!spare) { c = document.createElement('canvas'); c.width = c.height = side; }
+    return { canvas: c, ctx: spare ? spare.ctx : c.getContext('2d'), scale: TERRAIN_CHUNK_RENDER_SCALE,
+      job: null, touched: false, dirty: true, ready: false, paintVersion: 0 };
+  }
+  function terrainRedoDrop(redo) {
+    if (terrainChunkSpare.length < 12) terrainChunkSpare.push(redo); else if (isMobile) redo.canvas.width = 0;
+  }
+  function terrainRedoSwap(chunk, redo) {
+    var c = chunk.canvas, g = chunk.ctx;
+    chunk.canvas = redo.canvas; chunk.ctx = redo.ctx; chunk.scale = redo.scale;
+    chunk.dirty = chunk.touched = chunk.now = false; chunk.redo = null; chunk.waited = 0;
+    chunk.paintVersion = (chunk.paintVersion || 0) + 1;
+    redo.canvas = c; redo.ctx = g;
+    terrainRedoDrop(redo);
+  }
+  // One turn of a changed block. True once the new picture is up.
+  function terrainRedoTurn(chunkR, chunkC, chunk) {
+    var redo = chunk.redo;
+    if (redo && redo.scale !== TERRAIN_CHUNK_RENDER_SCALE) { terrainRedoDrop(redo); redo = null; }
+    if (!redo) redo = chunk.redo = terrainRedoNew();
+    if (!redo.job || redo.touched) terrainChunkJob(chunkR, chunkC, redo);
+    if (!terrainChunkTurn(redo)) return false;
+    terrainRedoSwap(chunk, redo);
+    return true;
+  }
+
+  var terrainCut = null, terrainCutLast = null;
+  // The tile the drill is at, or the next one along while it moves up to it.
+  function terrainCutTarget() {
+    if (drilling) return terrainCutLast = { r: drilling.r, c: drilling.c, dir: drilling.dirVec };
+    var L = terrainCutLast;
+    if (!L || !(player.drillGlideT > 0) || L.dir !== player.drillGlideDir) return null;
+    return { r: L.r + (L.dir === 'd' ? 1 : L.dir === 'u' ? -1 : 0), c: L.c + (L.dir === 'r' ? 1 : L.dir === 'l' ? -1 : 0), dir: L.dir };
+  }
+  function terrainCutDrop() {
+    if (terrainCut) for (var i = 0; i < terrainCut.list.length; i++) if (terrainCut.list[i].redo) terrainRedoDrop(terrainCut.list[i].redo);
+    terrainCut = null;
+  }
+  function terrainCutAim() {
+    var at = terrainCutTarget();
+    if (terrainCut && at && at.r === terrainCut.r && at.c === terrainCut.c && terrainCut.cache === terrainChunkCache && terrainCut.scale === TERRAIN_CHUNK_RENDER_SCALE) return;
+    var tile = at && getTileObj(at.r, at.c);
+    if (!tile || (!drilling && drillBlockReason(tile, at.r))) { if (!at || tile) terrainCutDrop(); return; }
+    terrainCutDrop();
+    var T = TERRAIN_CHUNK_TILES, kind = clearedKindForTile(at.r, at.c, tile), ownR = Math.floor(at.r / T), ownC = Math.floor(at.c / T), list = [];
+    for (var cr = Math.floor((at.r - 1) / T); cr <= Math.floor((at.r + 1) / T); cr++) for (var cc = Math.floor((at.c - 1) / T); cc <= Math.floor((at.c + 1) / T); cc++) {
+      var chunk = terrainChunkCache[terrainChunkKey(cr, cc)], own = cr === ownR && cc === ownC;
+      if (!chunk || !chunk.ready || Math.abs(chunk.scale - TERRAIN_CHUNK_RENDER_SCALE) > 0.01) continue;
+      var entry = { r: cr, c: cc, chunk: chunk, redo: null, done: false };
+      if (own) list.unshift(entry); else list.push(entry);
+    }
+    terrainCut = { r: at.r, c: at.c, kind: kind, list: list, cache: terrainChunkCache, scale: TERRAIN_CHUNK_RENDER_SCALE };
+  }
+  // Paint one turn of a block as if the tile were already gone. Nothing else
+  // runs in between, so nothing else can see the world like that.
+  function terrainCutTurn(entry) {
+    var cut = terrainCut, row = world[cut.r], tile = row[cut.c], key = terrainClearKey(cut.r, cut.c), had = terrainClearedKinds[key];
+    if (!entry.redo) entry.redo = terrainRedoNew();
+    row[cut.c] = null;
+    if (cut.kind) terrainClearedKinds[key] = cut.kind;
+    try {
+      if (!entry.redo.job || entry.redo.touched) terrainChunkJob(entry.r, entry.c, entry.redo);
+      entry.done = terrainChunkTurn(entry.redo);
+    } finally {
+      row[cut.c] = tile;
+      if (had === undefined) delete terrainClearedKinds[key]; else terrainClearedKinds[key] = had;
+    }
+  }
+  // Something else changed there: what has been painted no longer holds.
+  function terrainCutTouched(chunk) {
+    if (terrainCut) for (var i = 0; i < terrainCut.list.length; i++) if (terrainCut.list[i].chunk === chunk) {
+      terrainCut.list[i].done = false;
+      if (terrainCut.list[i].redo) terrainCut.list[i].redo.touched = true;
+    }
+  }
+  // The tile broke. Hand over what is painted, before the blocks around it are
+  // marked as changed.
+  function terrainCutTake(r, c) {
+    var cut = terrainCut;
+    if (!cut || cut.r !== r || cut.c !== c || cut.cache !== terrainChunkCache || cut.scale !== TERRAIN_CHUNK_RENDER_SCALE ||
+      (cut.kind || null) !== (terrainClearedKinds[terrainClearKey(r, c)] || null)) return null;
+    terrainCut = null;
+    return cut;
+  }
+  function terrainCutPlace(cut) {
+    for (var i = 0; i < cut.list.length; i++) {
+      var e = cut.list[i], redo = e.redo, chunk = e.chunk;
+      if (!redo) continue;
+      if (terrainChunkCache[terrainChunkKey(e.r, e.c)] !== chunk || redo.touched) { terrainRedoDrop(redo); continue; }
+      if (chunk.redo) { terrainRedoDrop(chunk.redo); chunk.redo = null; }
+      if (e.done) terrainRedoSwap(chunk, redo);
+      else chunk.redo = redo; // its last turns see the real hole
+    }
+  }
+
+  /* ---- The ground ahead ----
+     A new block used to be painted when its edge came into view, all of it in
+     that frame. Paint the ones the rig is heading for a turn or two at a time.
+     Half a second ahead covers a flight across town. */
+  var TERRAIN_AHEAD_MS = 0.7;
+  function terrainAhead() {
+    if (introPhase !== 'done') return;
+    terrainCutAim();
+    if (terrainChunkRebuildsThisFrame) return;
+    var vx = player.vx || 0, vy = player.vy || 0, P = TERRAIN_CHUNK_PX, deadline = performance.now() + TERRAIN_AHEAD_MS;
+    var c0 = Math.max(0, Math.floor((cam.x - 40 + Math.min(0, vx * 0.55)) / P)), c1 = Math.min(Math.floor((COLS * TILE - 1) / P), Math.floor((cam.x + screenW + 40 + Math.max(0, vx * 0.55)) / P));
+    var r0 = Math.max(0, Math.floor((cam.y - 40 + Math.min(0, vy * 0.4)) / P)), r1 = Math.min(Math.floor((TOTAL_ROWS * TILE - 1) / P), Math.floor((cam.y + screenH + 40 + Math.max(0, vy * 0.4)) / P));
+    do {
+      // First the block that is about to have a hole in it.
+      var cut = terrainCut, entry = null, i;
+      if (cut && cut.list.length && !cut.list[0].done) { terrainCutTurn(cut.list[0]); continue; }
+      // Then a changed one, the one waiting longest first.
+      if (terrainWaiting.length) {
+        var w = 0;
+        for (i = 1; i < terrainWaiting.length; i++) if (terrainWaiting[i].chunk.waited > terrainWaiting[w].chunk.waited) w = i;
+        if (terrainRedoTurn(terrainWaiting[w].r, terrainWaiting[w].c, terrainWaiting[w].chunk)) terrainWaiting.splice(w, 1);
+        continue;
+      }
+      if (cut) for (i = 1; i < cut.list.length && !entry; i++) if (!cut.list[i].done) entry = cut.list[i];
+      if (entry) { terrainCutTurn(entry); continue; }
+      // Then new ones. Finish one already begun before starting another,
+      // nearest first.
+      var best = null, bestR = 0, bestC = 0, score = Infinity, midC = (cam.x + screenW / 2) / P - 0.5, midR = (cam.y + screenH / 2) / P - 0.5;
+      for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) {
+        var chunk = terrainChunkCache[terrainChunkKey(r, c)];
+        if (chunk && chunk.ready) continue;
+        var s = (chunk && chunk.job ? -1000 : 0) + Math.abs(c - midC) + Math.abs(r - midR);
+        if (s < score) { score = s; best = chunk || true; bestR = r; bestC = c; }
+      }
+      if (!best) return;
+      if (best === true) best = terrainChunkNew(terrainChunkKey(bestR, bestC));
+      best.lastUsed = ++terrainChunkUseTick;
+      if (!best.job || best.touched) terrainChunkJob(bestR, bestC, best);
+      terrainChunkTurn(best);
+    } while (performance.now() < deadline);
+  }
+
+  var TERRAIN_REDO_WAIT = 14, terrainWaiting = [];
   function getTerrainChunk(chunkR, chunkC) {
     var key = terrainChunkKey(chunkR, chunkC);
     var chunk = terrainChunkCache[key];
     var needsScale = chunk && Math.abs((chunk.scale || 1) - TERRAIN_CHUNK_RENDER_SCALE) > 0.01;
-    if (!chunk) {
-      var c = document.createElement('canvas');
-      var logicalSize = TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD * 2;
-      c.width = Math.ceil(logicalSize * TERRAIN_CHUNK_RENDER_SCALE);
-      c.height = Math.ceil(logicalSize * TERRAIN_CHUNK_RENDER_SCALE);
-      chunk = terrainChunkCache[key] = {
-        canvas: c,
-        ctx: c.getContext('2d'),
-        dirty: true,
-        scale: TERRAIN_CHUNK_RENDER_SCALE,
-        lastUsed: 0,
-        ready: false
-      };
-      terrainChunkCount++;
-    }
+    if (!chunk) chunk = terrainChunkNew(key);
     chunk.lastUsed = ++terrainChunkUseTick;
     // Loading can prepare a complete view under its cover. Live zoom, resize,
     // mining and slime activation keep the ordinary bounded rebuild rate.
     var rebuildsLimit = introPhase !== 'done' && terrainWarmupFrames > 0 ? 80 : TERRAIN_CHUNK_REBUILDS_PER_FRAME;
+    // In play a changed block can wait for its hidden copy (terrainAhead),
+    // unless the hole is in it, or it has waited long enough.
+    if (chunk.ready && chunk.dirty && !chunk.now && !needsScale && introPhase === 'done' && chunk.waited < TERRAIN_REDO_WAIT) {
+      chunk.waited++;
+      terrainWaiting.push({ r: chunkR, c: chunkC, chunk: chunk });
+      return chunk;
+    }
+    if (chunk.dirty && chunk.redo && !needsScale && terrainChunkRebuildsThisFrame < rebuildsLimit) {
+      while (!terrainRedoTurn(chunkR, chunkC, chunk));
+      terrainChunkRebuildsThisFrame++;
+      return chunk;
+    }
     if ((chunk.dirty || needsScale) && terrainChunkRebuildsThisFrame < rebuildsLimit) {
+      if (chunk.redo) { terrainRedoDrop(chunk.redo); chunk.redo = null; }
       if (needsScale) {
         var logicalSize = TERRAIN_CHUNK_PX + TERRAIN_CHUNK_PAD * 2;
         chunk.canvas.width = Math.ceil(logicalSize * TERRAIN_CHUNK_RENDER_SCALE);
         chunk.canvas.height = Math.ceil(logicalSize * TERRAIN_CHUNK_RENDER_SCALE);
         chunk.scale = TERRAIN_CHUNK_RENDER_SCALE;
+        chunk.job = null;
       }
       renderTerrainChunk(chunkR, chunkC, chunk);
+      chunk.now = false; chunk.waited = 0;
       terrainChunkRebuildsThisFrame++;
     }
     return chunk;
@@ -892,6 +1085,7 @@
     }
     terrainChunkRebuildsThisFrame = 0;
     terrainChunkPendingThisFrame = 0;
+    terrainWaiting.length = 0;
     terrainBatchBuilds = terrainBatchDraws = terrainDirectDraws = 0;
     terrainBatchTick++;
     // A cut on a chunk corner can invalidate four chunks at once. Spend
@@ -901,7 +1095,8 @@
     if (cut && !cut.moon) {
       getTerrainChunk(Math.floor(cut.drill.r / TERRAIN_CHUNK_TILES), Math.floor(cut.drill.c / TERRAIN_CHUNK_TILES));
     }
-    var chunkR0 = Math.floor((startRow - 1) / TERRAIN_CHUNK_TILES);
+    // There is no ground above row 0.
+    var chunkR0 = Math.max(0, Math.floor((startRow - 1) / TERRAIN_CHUNK_TILES));
     var chunkR1 = Math.floor((endRow + 1) / TERRAIN_CHUNK_TILES);
     var chunkC0 = Math.floor((startCol - 1) / TERRAIN_CHUNK_TILES);
     var chunkC1 = Math.floor((endCol + 1) / TERRAIN_CHUNK_TILES);
@@ -920,17 +1115,20 @@
         if (runCount && cc % 4 === 0) {
           drawTerrainRun(cr, runStart, runCount); runCount = 0;
         }
-        var chunk = getTerrainChunk(cr, cc);
-        if (!chunk.ready || chunk.dirty || Math.abs((chunk.scale || 1) - TERRAIN_CHUNK_RENDER_SCALE) > 0.01) terrainChunkPendingThisFrame++;
-        if (!chunk.ready) {
+        // Nothing shows under full dark. Its blocks still get painted, so that
+        // opening a cave does not need them all at once, but in turns.
+        var hidden = lightFogFullyCovers(cr * TERRAIN_CHUNK_TILES, (cr + 1) * TERRAIN_CHUNK_TILES - 1,
+          cc * TERRAIN_CHUNK_TILES, (cc + 1) * TERRAIN_CHUNK_TILES - 1);
+        if (hidden) {
+          var resting = terrainChunkCache[terrainChunkKey(cr, cc)];
+          if (resting) resting.lastUsed = ++terrainChunkUseTick;
+          terrainHiddenChunks++;
           drawTerrainRun(cr, runStart, runCount); runCount = 0;
           continue;
         }
-        // Keep cache warming and invalidation unchanged so revealing a cave
-        // does not create a new burst of cold chunk builds.
-        if (lightFogFullyCovers(cr * TERRAIN_CHUNK_TILES, (cr + 1) * TERRAIN_CHUNK_TILES - 1,
-            cc * TERRAIN_CHUNK_TILES, (cc + 1) * TERRAIN_CHUNK_TILES - 1)) {
-          terrainHiddenChunks++;
+        var chunk = getTerrainChunk(cr, cc);
+        if (!chunk.ready || chunk.dirty || Math.abs((chunk.scale || 1) - TERRAIN_CHUNK_RENDER_SCALE) > 0.01) terrainChunkPendingThisFrame++;
+        if (!chunk.ready) {
           drawTerrainRun(cr, runStart, runCount); runCount = 0;
           continue;
         }
@@ -944,6 +1142,7 @@
     }
     ctx.imageSmoothingEnabled = oldSmoothing;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = oldQuality;
+    terrainAhead();
     trimTerrainChunkCache((chunkR1 - chunkR0 + 1) * (chunkC1 - chunkC0 + 1));
     trimTerrainBatches();
   }

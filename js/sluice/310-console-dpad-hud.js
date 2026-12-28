@@ -118,8 +118,32 @@
     }
   }
 
+  // The drive wheel is a dozen outlined shapes and two words, and changes only
+  // when a thumb moves on it. Keep its picture between changes.
+  var dpadPlate = { canvas: null, context: null, cx: NaN, cy: NaN, size: 0, scale: 0, state: -1 };
   function drawDpad(cx, cy) {
     if (shopState !== 'closed' || ledgerOpen || gameOver || itemWheel.open) return;
+    var t = ctx.getTransform(), P = dpadPlate;
+    if (t.a !== dpr || t.d !== dpr || t.b || t.c || t.e || t.f) { drawDpadWheel(cx, cy); return; }
+    var state = (dpad.up ? 1 : 0) | (dpad.right ? 2 : 0) | (dpad.down ? 4 : 0) | (dpad.left ? 8 : 0) |
+      (dpadTouchId === null ? 0 : 16) | (lunarActive ? 32 : 0) | (document.fonts && document.fonts.status !== 'loaded' ? 64 : 0);
+    // Whole device pixels, so the copy lands exactly where the drawing would.
+    var reach = Math.ceil(DPAD_SIZE * 0.92 * dpr) + 2, x0 = Math.floor(cx * dpr) - reach, y0 = Math.floor(cy * dpr) - reach;
+    if (P.state !== state || P.cx !== cx || P.cy !== cy || P.size !== DPAD_SIZE || P.scale !== dpr) {
+      if (!P.canvas) { P.canvas = document.createElement('canvas'); P.context = P.canvas.getContext('2d'); }
+      var side = reach * 2 + 1, main = ctx;
+      if (P.canvas.width !== side) P.canvas.width = P.canvas.height = side;
+      P.context.setTransform(1, 0, 0, 1, 0, 0); P.context.clearRect(0, 0, side, side);
+      P.context.setTransform(dpr, 0, 0, dpr, -x0, -y0);
+      ctx = P.context;
+      try { drawDpadWheel(cx, cy); } finally { ctx = main; }
+      P.state = state; P.cx = cx; P.cy = cy; P.size = DPAD_SIZE; P.scale = dpr;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(P.canvas, x0, y0);
+    ctx.setTransform(t);
+  }
+  function drawDpadWheel(cx, cy) {
     ctx.save();
     // Orbital arcs design: four arc segments arranged in a ring (Option B).
     var RO  = DPAD_SIZE * 0.85;   // outer radius — matches existing touch radius

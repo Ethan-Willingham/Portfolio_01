@@ -1,6 +1,33 @@
   /* ---- Game State ---- */
   var world = [];
-  var cam = { x: 0, y: 0 };
+  // V8 keeps a field that has only ever held whole numbers as a whole number,
+  // and compiles against that. Its first decimal changes the object's layout,
+  // which throws away every compiled function that reads it, and slow versions
+  // run until new ones are ready. About sixty fields did that in the first
+  // seconds of play. So let each hold a decimal once, before play begins. The
+  // same goes for lists of numbers.
+  function steadyNumbers(o) {
+    for (var k in o) {
+      var v = o[k];
+      if (typeof v === 'number') { o[k] = 0.5; o[k] = v; }
+      else if (Array.isArray(v) && typeof v[0] === 'number') { var first = v[0]; v[0] = 0.5; v[0] = first; }
+    }
+    return o;
+  }
+  function steadyWorld() {
+    rainDryWorld = null; // tiles laid while loading do not report themselves
+    [cam, player, player.fx, rain, rain.plow, rain.climate, rain.field, snow, snow.field, snowAir, surfaceWind, weather,
+      p4Fan, siphon, drillAnim, SUN].concat(surfacePonds, jelloBodies, skySlimes).forEach(function (o) { if (o) steadyNumbers(o); });
+  }
+  // Soft bodies come from an engine shared with the toy page, so new ones are
+  // steadied here, once each, as they turn up.
+  var steadyBodies = typeof WeakSet === 'function' ? new WeakSet() : null;
+  function steadyNewBodies() {
+    if (steadyBodies) for (var i = 0; i < jelloBodies.length; i++) if (!steadyBodies.has(jelloBodies[i])) {
+      steadyBodies.add(jelloBodies[i]); steadyNumbers(jelloBodies[i]);
+    }
+  }
+  var cam = { x: 0.5, y: 0.5 };
   var player = {};
   var TERRAIN_CHUNK_TILES = 4;
   var TERRAIN_CHUNK_PX = TERRAIN_CHUNK_TILES * TILE;
@@ -1012,14 +1039,19 @@
   // is on every frame (dev mode or not) — the overhead is two
   // performance.now() calls + one multiply-add per measured block, which
   // is sub-microsecond and effectively free.
-  var perfBuckets = {};
+  //
+  // Plain dictionaries, not objects with a layout. A fresh one every frame,
+  // filled in a different order with zeros and decimals, had V8 rework its
+  // layouts a thousand times a minute, a hitch made by the hitch meter.
+  function perfNewBuckets() { return Object.create(null); }
+  var perfBuckets = perfNewBuckets();
   // v14.21 — raw + peak-hold companions to the EMA buckets. perfBucketsRaw is
   // this frame's unsmoothed dt per block (reset at the top of loop()), used to
   // attribute a one-frame hitch to a culprit before the EMA averages it away.
   // perfBucketsPk snaps up instantly and decays slowly so a brief spike is
   // still readable on the panel after it has passed.
-  var perfBucketsRaw = {};
-  var perfBucketsPk = {};
+  var perfBucketsRaw = perfNewBuckets();
+  var perfBucketsPk = perfNewBuckets();
   function perfMark(name, t0) {
     perfRecord(name, performance.now() - t0);
   }

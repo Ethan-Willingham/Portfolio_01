@@ -8,7 +8,7 @@ assert(from > 0 && to > from, 'the ladder is where this test expects it');
 // options: gpu(rung, atLake) and script are ms of one frame, cap the shortest frame the browser allows.
 function phone(options) {
   const world = vm.createContext({
-    isMobile: true, phoneTest: null, bathMode: false, liquidCount: 0, SNOW_NEAR: 180, WEATHER_NEAR: 160,
+    isMobile: true, phoneTest: null, bathMode: false, liquidCount: 0, SNOW_NEAR: 180, WEATHER_NEAR: 160, snowAir: {},
     snow: { active: 0, plenty: 1 }, reflectionShine: 1, gpuTook: 0, gpuTookN: 0, gpuGateSkips: 0,
     simLetGo: 0, simEasy: 0, simOurs: 0, liquidWGPU: { simActive: true, failed: false }
   });

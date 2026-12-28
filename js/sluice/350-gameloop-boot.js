@@ -152,7 +152,7 @@
         if(worldRainEnabled && rain.waterCells!==_audio.lastCells){
           _audio.lastCells=rain.waterCells;
           var wet=0,px=player.x+PLAYER_W*.5,py=player.y+PLAYER_H;
-          for(var probe=-2;probe<=2;probe++)wet+=rain.waterCells[rainCell(px+probe*7,py+2)]||0;
+          for(var probe=-2;probe<=2;probe++)wet+=rainWaterCount(rainCell(px+probe*7,py+2));
           var inPool=wet>(_audio.inPool?7:22);
           if(inPool!==!!_audio.inPool&&rain.time>(_audio.splashAt||0)){
             var impact=Math.min(1,Math.hypot(player.vx,player.vy)/290);
@@ -294,8 +294,9 @@
     { step: 1.5, snow: 0.5, thrifty: true, plain: true, sharp: 0.75 },
     { step: 2, snow: 0.67, thrifty: true, plain: true, sharp: 0.75, flakes: 0.6 }
   ];
-  // A phone's view is so narrow that half its snow was past the edges.
-  if (isMobile) SNOW_NEAR = WEATHER_NEAR = 90;
+  // A phone's view is so narrow that half its snow was past the edges. Its
+  // jets' wind takes one or two steps a frame, not three to five.
+  if (isMobile) { SNOW_NEAR = WEATHER_NEAR = 90; snowAir.sweeps = 8; snowAir.longest = 1 / 45; SAVE_SLICE_MS = TERRAIN_AHEAD_MS = 2; }
   function phoneEaseStart() { return { rung: 1, hold: 6000, wait: 20000, raised: false }; }
   var phoneEase = { place: '', lake: phoneEaseStart(), dry: phoneEaseStart(), bath: phoneEaseStart(),
     ms: 0, cpu: 0, frames: 0, skips: 0, gpu: 0, step: 1 };
@@ -368,7 +369,7 @@
     gameRafId = 0;
     if (!requireWaterGPU() || !requireFireGPU()) return;
     if (introPhase !== 'done') {
-      if (_perfWatching) perfBucketsRaw = {};
+      if (_perfWatching) perfBucketsRaw = perfNewBuckets();
       var _playLoadingInterval = time - lastTime;
       lastTime = time;
       lastFrameDt = 1 / 60;
@@ -396,7 +397,7 @@
     var dt = frameIntervalMs / 1000;
     if (dt > SIM_LONGEST) dt = SIM_LONGEST;
     lastTime = time;
-    if (UI_NEW && gameOver) perfBucketsRaw = {};
+    if (UI_NEW && gameOver) perfBucketsRaw = perfNewBuckets();
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
     if (lunarActive && lunar.depart) {
       // The camera follows elapsed time. The paused valley owes no catch-up
@@ -407,7 +408,7 @@
     lastFrameDt = dt;
     // v14.21 — fresh raw-bucket slate each frame; perfMark fills it, the
     // hitch capture below snapshots it. The EMA perfBuckets persists.
-    perfBucketsRaw = {};
+    perfBucketsRaw = perfNewBuckets();
 
     // Keep the DOM pause button clear of the shop's BACK arrow (see above).
     syncPauseBtnForShop();
@@ -467,6 +468,7 @@
     if (!ledgerOpen && !gamePaused) paydirtAdvance(dt);
     if (sluiceStationOpen) {
       if (typeof gamepadTick === 'function') gamepadTick(dt);
+      if (sluiceStationRedraw) { sluiceStationRedraw = false; render(); }
       sluiceStationFrame();
       if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
       gameRafId = gamePaused || mobileLandscapeBlocked ? 0 : demoActivity.requestFrame(loop);
@@ -920,7 +922,7 @@
     _ts = performance.now(); try { updateSurfacePondStreaming(); } catch (e) {} perfMark('update.pondStream', _ts);
     _ts = performance.now(); try { if (ENABLE_JELLO && typeof slimeNpcTick === 'function') slimeNpcTick(dt); } catch (e) { if (!window.__slimeNpcErr) { window.__slimeNpcErr = String(e) + '\n' + (e.stack || ''); console.error('slimeNpcTick threw:', e); } } perfMark('update.slimeNpc', _ts);
     _ts = performance.now(); surfaceSlimeTick(dt); perfMark('update.residents', _ts);
-    _ts = performance.now(); if (ENABLE_JELLO) updateJello(dt); perfMark('update.jello', _ts);
+    _ts = performance.now(); if (ENABLE_JELLO) { steadyNewBodies(); updateJello(dt); } perfMark('update.jello', _ts);
     // Fluid and drawing use this frame's same interpolated outer skin.
     _ts = performance.now(); surfaceSlimeBuildFluidGuests(); perfMark('update.fluidSkin', _ts);
     _ts = performance.now(); updateParticleRain(dt);       perfMark('update.rain', _ts);
@@ -963,6 +965,7 @@
     // arrives, or when the current record is older than 10s.
     var ft = _t5 - _t0;
     simLastCpuMs = ft;
+    saveJobStep();
     phoneEaseTick(frameIntervalMs, ft);
     var _hT = Math.max(perfFrameMs * 1.6, perfFrameMs + 4);   // hitch threshold
     if (ft > _hT && (ft > perfHitch.ms || (_t5 - perfHitch.at) > 10000)) {

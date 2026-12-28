@@ -835,19 +835,27 @@
     return chunkR + ':' + chunkC;
   }
 
-  function invalidateTerrainChunk(chunkR, chunkC) {
-    var key = terrainChunkKey(chunkR, chunkC);
-    if (terrainChunkCache[key]) terrainChunkCache[key].dirty = true;
+  function invalidateTerrainChunk(chunkR, chunkC, now) {
+    var chunk = terrainChunkCache[terrainChunkKey(chunkR, chunkC)];
+    if (!chunk) return;
+    // touched: also while it is still being painted, so it starts over.
+    chunk.dirty = chunk.touched = true;
+    if (now) chunk.now = true;
+    if (chunk.redo) chunk.redo.touched = true;
+    terrainCutTouched(chunk);
   }
 
-  function invalidateTerrainAround(r, c) {
-    var minChunkR = Math.floor((r - 2) / TERRAIN_CHUNK_TILES);
-    var maxChunkR = Math.floor((r + 2) / TERRAIN_CHUNK_TILES);
-    var minChunkC = Math.floor((c - 2) / TERRAIN_CHUNK_TILES);
-    var maxChunkC = Math.floor((c + 2) / TERRAIN_CHUNK_TILES);
-    for (var cr = minChunkR; cr <= maxChunkR; cr++) {
-      for (var cc = minChunkC; cc <= maxChunkC; cc++) {
-        invalidateTerrainChunk(cr, cc);
+  // reach: how many tiles away the picture can change. Two, unless plain dirt
+  // was dug: then a block two tiles off changes one time in fifteen, by a few
+  // dozen pixels, and repainting those was four tenths of all ground painting.
+  function invalidateTerrainAround(r, c, reach) {
+    if (reach === undefined) reach = 2;
+    saveNoteRow(r);
+    rainNoteTile(r, c);
+    var T = TERRAIN_CHUNK_TILES, ownR = Math.floor(r / T), ownC = Math.floor(c / T);
+    for (var cr = Math.floor((r - reach) / T); cr <= Math.floor((r + reach) / T); cr++) {
+      for (var cc = Math.floor((c - reach) / T); cc <= Math.floor((c + reach) / T); cc++) {
+        invalidateTerrainChunk(cr, cc, cr === ownR && cc === ownC);
       }
     }
   }
@@ -873,7 +881,9 @@
   function markTerrainCleared(r, c, tile) {
     var clearedKind = clearedKindForTile(r, c, tile);
     if (clearedKind) terrainClearedKinds[terrainClearKey(r, c)] = clearedKind;
-    invalidateTerrainAround(r, c);
+    var painted = terrainCutTake(r, c);
+    invalidateTerrainAround(r, c, clearedKind === 'dirt' ? 1 : 2);
+    if (painted) terrainCutPlace(painted);
     try { spawnMineBreak(r, c, tile); } catch (e) {}   // block-break FX — never let it break mining
     // Mining beside a jello cluster wakes it into a live soft body.
     if (ENABLE_JELLO) jelloCheckActivation(r, c);   // jello disabled: a save-loaded jello tile stays inert

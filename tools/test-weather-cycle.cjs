@@ -31,7 +31,8 @@ const s = {
   snowAirAt: () => [0, 0, 0], liquidToolSync: noop,
   tileAt: () => null, liquidWorldSolidAt: (x, y) => y >= 128,
   liquidPointInMiner: () => false, liquidLineClear: () => true,
-  mineralLiquidParkedSampleRect: () => []
+  mineralLiquidParkedSampleRect: () => [],
+  world: Array.from({ length: 500 }, () => Array(320).fill(null)), surfacePondBasins: []
 };
 for (const key of arrays) s[key] = [];
 s.addLiquidParticle = (type, x, y, vx, vy, origin = 3) => {
@@ -52,6 +53,12 @@ for (const file of ['154-wind.js', '155-weather.js', '156-particle-weather.js', 
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sluice', file), 'utf8'), s);
 }
 Object.assign(s.surfaceWind, { current: 0, distance: 0, age: 0 });
+// A steady wind over the whole test area, in the form the jets' solver leaves it.
+function steadyAir(x, y, vx, vy, lift) {
+  const a = { active: true, w: 64, h: 64, cell: 12, x: x - 384, y: y - 384, field: new Float32Array(64 * 64 * 4) };
+  for (let i = 0; i < a.field.length; i += 4) { a.field[i] = vx; a.field[i + 1] = vy; a.field[i + 2] = 1; a.field[i + 3] = lift; }
+  return a;
+}
 const plain = value => JSON.parse(JSON.stringify(value));
 function reset(snowMode = false) {
   s.liquidCount = 0;
@@ -178,7 +185,7 @@ assert.equal(s.snowTemperature(), 3, 'warm rain can thaw snow even at night');
 reset(true); setFront('snow', 3);
 s.snow.field.strength = 0;
 s.tileAt = row => row >= s.SKY_ROWS ? { type: 'foundation' } : null;
-s.snowAir.active = true; s.snowAirAt = () => [950, -600, 1000];
+s.snowAir = steadyAir(2400, 60, 950, -600, 1000);
 for (let n = 0; n < 24; n++) snowGrain(2380 + n * 1.5);
 step(8);
 assert.equal(s.snowHeat(s.player.x + 5, 127), 0, 'foundation and player proximity add no heat');
@@ -195,7 +202,7 @@ s.rainScan(0); s.snow.temperature = -4;
 assert.ok(s.snowHeat(2503, 127) > 0, 'actual water contact thaws snow even under clouds');
 assert.equal(s.snowHeat(2605, 127), 0, 'oil contact does not thaw snow');
 assert.equal(s.snowHeat(2707, 127), 0, 'mineral liquid contact does not thaw snow');
-assert.ok(s.rain.cells[s.rainCell(2605, 127)] >= 10, 'nonwater contact remains available to the rain collision path');
+assert.ok(s.rainContactCount(s.rainCell(2605, 127)) >= 10, 'nonwater contact remains available to the rain collision path');
 const wet = snowGrain(2503, 127, 17, 29);
 for (const key of ['liquidG00', 'liquidG01', 'liquidG10', 'liquidG11']) s[key][wet] = .7;
 const before = [s.liquidX[wet], s.liquidY[wet], s.liquidVX[wet], s.liquidVY[wet]];

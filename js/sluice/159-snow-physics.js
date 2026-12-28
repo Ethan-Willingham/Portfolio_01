@@ -18,6 +18,7 @@
     snow.time = snow.tick = snow.credit = snow.active = snow.mass = 0;
     snow.emitted = snow.recycled = snow.melted = snow.collected = 0;
     snow.grains.length = snow.parked.length = 0;
+    snowColumns.head = new Int32Array(0); snowColumns.count = snowColumns.turn = 0;
     snowAirReset(); snow.field = particleWeatherState();
     snow.bed = snowEmptyBed(); snow.bedKey = null; snowSupportJob = null;
     snow.airParked = {}; snow.airCount = snow.sideCredit = snow.readbackGen = 0; snow.coverage = null; snow.primed = false; snow.temperature = -4;
@@ -35,7 +36,50 @@
   }
   function snowStore(x, y, vx, vy) {
     if (snow.parked.length >= SNOW_MASS_CAP * 4) return false;
-    snow.parked.push(x, y, vx || 0, vy || 0); return true;
+    snow.parked.push(x, y, vx || 0, vy || 0);
+    if (snowColumns.count === snow.parked.length / 4 - 1) snowColumnLink(snowColumns.count++);
+    return true;
+  }
+  // Stored grains, linked by column. Upkeep looks at the columns in view, not
+  // at every grain in the world: a long game stores a hundred thousand.
+  var snowColumns = { count: 0, turn: 0, head: new Int32Array(0), next: new Int32Array(0), prev: new Int32Array(0) };
+  function snowColumnOf(k) { return Math.max(0, Math.min(COLS - 1, Math.floor(snow.parked[k * 4] / TILE))); }
+  function snowColumnLink(k) {
+    var S = snowColumns, c;
+    if (S.head.length !== COLS) S.head = new Int32Array(COLS).fill(-1);
+    if (S.next.length <= k) {
+      var next = new Int32Array(Math.max(4096, k * 2)), prev = new Int32Array(next.length);
+      next.set(S.next); prev.set(S.prev); S.next = next; S.prev = prev;
+    }
+    c = snowColumnOf(k);
+    var first = S.head[c];
+    S.next[k] = first; S.prev[k] = -1; S.head[c] = k;
+    if (first >= 0) S.prev[first] = k;
+  }
+  function snowColumnUnlink(k) {
+    var S = snowColumns, before = S.prev[k], after = S.next[k];
+    if (before >= 0) S.next[before] = after; else S.head[snowColumnOf(k)] = after;
+    if (after >= 0) S.prev[after] = before;
+  }
+  function snowColumnsReady() {
+    // Anything that filled or emptied the list directly is picked up here.
+    var S = snowColumns, n = snow.parked.length / 4;
+    if (S.count === n && S.head.length === COLS) return;
+    S.head = new Int32Array(COLS).fill(-1); S.count = 0;
+    while (S.count < n) snowColumnLink(S.count++);
+  }
+  // Take stored grain k off the list. The last grain moves into its place.
+  function snowUnstore(k) {
+    var list = snow.parked, last = list.length / 4 - 1, S = snowColumns;
+    snowColumnUnlink(k);
+    if (k !== last) {
+      var before = S.prev[k] = S.prev[last], after = S.next[k] = S.next[last];
+      if (before >= 0) S.next[before] = k; else S.head[snowColumnOf(last)] = k;
+      if (after >= 0) S.prev[after] = k;
+      for (var i = 0; i < 4; i++) list[k * 4 + i] = list[last * 4 + i];
+    }
+    list.length -= 4; S.count = last;
+    return last;
   }
   function snowParticle(x, y, vx, vy) {
     if (!snowVisible(x, y)) return snowStore(x, y, vx, vy);
@@ -114,8 +158,25 @@
   function snowHeat(x, y) {
     // Water contact is the only local source of thaw. Tracks, exhaust,
     // foundations and proximity to the player supply no heat to snow.
-    var wet = (rain.waterCells[rainCell(x, y)] || 0) >= 10 ? 5 : 0;
+    var wet = rainWaterCount(rainCell(x, y)) >= 10 ? 5 : 0;
     return wet + (snow.temperature > 0 && snowOpenSky(x, y) ? snow.temperature * 0.007 : 0);
+  }
+  function snowThawChance(x, y, dt) {
+    var heat = snowHeat(x, y);
+    return heat > 0 ? 1 - Math.exp(-heat * dt) : 0;
+  }
+  // Thaw a share of the stored grains at each visit, for the time since their
+  // last one. The melt is the same, spread over a couple of seconds.
+  function snowThawStored(dt) {
+    var total = snow.parked.length / 4, share = Math.min(total, Math.max(600, Math.ceil(total / 16))), since = dt * total / share;
+    for (var n = 0; n < share && snow.parked.length; n++) {
+      var k = snowColumns.turn - 1;
+      if (k < 0 || k >= snow.parked.length / 4) k = snow.parked.length / 4 - 1;
+      snowColumns.turn = k;
+      var x = snow.parked[k * 4], y = snow.parked[k * 4 + 1];
+      if (Math.random() >= snowThawChance(x, y, since) || rain.waterCount + rain.parked.length / 2 >= RAIN_STORAGE_CAP) continue;
+      rain.parked.push(x, y); snow.melted++; snowUnstore(k);
+    }
   }
   function snowMeltParticle(i) {
     // Change material IN PLACE, retaining the solver's current position and
@@ -429,6 +490,7 @@
   // every thaw probability below is exactly zero.
   function snowThawPossible() {
     if (snow.temperature > 0) return true;
+    if (rainContactBounds.cells === rain.cells && rainContactBounds.deep !== undefined) return rainContactBounds.deep;
     for (var key in rain.waterCells) if (rain.waterCells[key] >= 10) return true;
     return false;
   }
@@ -441,32 +503,36 @@
     var generation = gpu ? liquidWGPU.readbackApplyGen | 0 : 0;
     var fresh = !gpu || generation !== snow.readbackGen;
     if (gpu && fresh) snow.readbackGen = generation;
-    var thaw = !!maintenanceDt && snowThawPossible(), active = 0;
+    var thaw = !!maintenanceDt && snowThawPossible(), active = 0, tidy = !!maintenanceDt || !!restoreScene;
+    var m = snowMargin(), x0 = cam.x - m, x1 = cam.x + screenW + m, y0 = cam.y - m, y1 = cam.y + screenH + m;
     for (var i = liquidCount - 1; i >= 0; i--) {
       if (liquidType[i] !== 5) continue;
-      var x = liquidX[i], y = liquidY[i];
-      if ((maintenanceDt || restoreScene) && !snowVisible(x, y) && snowStore(x, y, liquidVX[i], liquidVY[i])) { removeLiquidParticle(i); continue; }
-      // Physical snow stays in the contact solver in flight and on land.
-      // GPU readback is only for maintenance, never a motion-mode switch.
-      if (thaw && Math.random() < 1 - Math.exp(-snowHeat(x, y) * maintenanceDt) && snowMeltParticle(i)) continue;
+      if (tidy) {
+        var x = liquidX[i], y = liquidY[i];
+        if (!(x > x0 && x < x1 && y > y0 && y < y1) && snowStore(x, y, liquidVX[i], liquidVY[i])) { removeLiquidParticle(i); continue; }
+        // Physical snow stays in the contact solver in flight and on land.
+        // GPU readback is only for maintenance, never a motion-mode switch.
+        if (thaw && Math.random() < snowThawChance(x, y, maintenanceDt) && snowMeltParticle(i)) continue;
+      }
       active++;
     }
     snow.active = active;
-    var budget = Math.min(600, snowActiveCap() - active, LIQUID_MAX_PARTICLES - liquidCount - 4096);
-    for (var j = maintenanceDt || restoreScene ? snow.parked.length - 4 : -1; j >= 0; j -= 4) {
-      var px = snow.parked[j], py = snow.parked[j + 1], remove = false;
-      if (thaw && Math.random() < 1 - Math.exp(-snowHeat(px, py) * maintenanceDt) && rain.waterCount + rain.parked.length / 2 < RAIN_STORAGE_CAP) {
-        rain.parked.push(px, py); snow.melted++; remove = true;
-      } else if (budget > 0 && snowVisible(px, py) && !liquidWorldSolidAt(px, py)) {
-        if (addLiquidParticle(5, px, py, snow.parked[j + 2], snow.parked[j + 3], RAIN_ORIGIN) >= 0) {
-          budget--; snow.active++; remove = true;
+    if (tidy && snow.parked.length) {
+      snowColumnsReady();
+      var budget = Math.min(600, snowActiveCap() - active, LIQUID_MAX_PARTICLES - liquidCount - 4096);
+      var c1 = Math.min(COLS - 1, Math.floor(x1 / TILE));
+      for (var c = Math.max(0, Math.floor(x0 / TILE)); c <= c1 && budget > 0; c++) {
+        for (var k = snowColumns.head[c]; k >= 0 && budget > 0;) {
+          var px = snow.parked[k * 4], py = snow.parked[k * 4 + 1], after = snowColumns.next[k];
+          if (px > x0 && px < x1 && py > y0 && py < y1 && !liquidWorldSolidAt(px, py) &&
+              addLiquidParticle(5, px, py, snow.parked[k * 4 + 2], snow.parked[k * 4 + 3], RAIN_ORIGIN) >= 0) {
+            budget--; snow.active++;
+            if (snowUnstore(k) === after) after = k;
+          }
+          k = after;
         }
       }
-      if (remove) {
-        var tail = snow.parked.length - 4;
-        for (var k = 0; k < 4; k++) snow.parked[j + k] = snow.parked[tail + k];
-        snow.parked.length -= 4;
-      }
+      if (thaw) snowThawStored(maintenanceDt);
     }
     // Atmospheric snow keeps the storm's identity. Thawing a stored sky
     // flake here created water high overhead, then rain on the return trip.
@@ -503,6 +569,114 @@
     snow.grains.push(p); snow.mass++; snow.emitted++; return p;
   }
   function snowRetire(p) { snow.mass--; snow.recycled++; }
+  // Every falling flake, in one loop. Most are in open air with nothing to
+  // touch, and take the few lines at the end of the loop. One whose path comes
+  // near ground, the rig, water or the snow bed asks snowFlakeStep in full.
+  function snowFlakesFall(dt, hull) {
+    var grains = snow.grains, bed = snow.bed, a = snowAir, field = a.field, moves = 0;
+    // Resolve the lowest falling grains first. Each landing immediately
+    // becomes a contact for the grains above it; arbitrary storage order
+    // could otherwise grow the bed through an unprocessed lower grain. They
+    // are nearly in order from the last frame, so nudge them into place.
+    for (var n = 1; n < grains.length; n++) {
+      var g = grains[n], gy = g.y, at = n - 1;
+      while (at >= 0 && grains[at].y > gy) { grains[at + 1] = grains[at]; at--; }
+      grains[at + 1] = g; moves += n - 1 - at;
+      if (moves > 60000) { grains.sort(function (p, q) { return p.y - q.y; }); break; }
+    }
+    p4AirAll(grains);
+    var surf = SKY_ROWS * TILE, radius = snowContactRadius(), reach = snowContactRadius() * 2 + 0.01;
+    // Above this only a tile can stop a flake, and one outside the view is not
+    // yet near enough to the ground to settle there.
+    var open = surf - 10 - radius;
+    for (var b = 0; b < surfacePondBasins.length; b++) open = Math.min(open, surfacePondBasins[b].top * TILE - 4 - radius);
+    var bedTop = !bed.size ? Infinity : bed.snowMinY === undefined ? -Infinity : bed.snowMinY - reach;
+    var cellRow = Math.ceil(COLS * TILE / 6) + 1, wetTop = rainContactBounds.cells === rain.cells ? rainContactBounds.min : -Infinity;
+    var hl = hull ? hull.l : Infinity, hr = hull ? hull.r : -Infinity, ht = hull ? hull.t : Infinity, hb = hull ? hull.b : -Infinity;
+    var sideR = COLS * TILE - 2, floorY = TOTAL_ROWS * TILE, blown = a.active;
+    for (var i = grains.length - 1; i >= 0; i--) {
+      var p = grains[i], x = p.x, y = p.y, size = p.size, airX = 0, airY = 0, lift = 0;
+      if (blown) {
+        // snowAirAt, written out.
+        var fx = (x - a.x) / a.cell - 0.5, fy = (y - a.y) / a.cell - 0.5;
+        if (fx >= 0 && fy >= 0 && fx < a.w - 1 && fy < a.h - 1) {
+          var ix = Math.floor(fx), iy = Math.floor(fy); fx -= ix; fy -= iy;
+          for (var c = 0; c < 4; c++) {
+            var f = ((iy + (c >> 1)) * a.w + ix + (c & 1)) * 4, share = (c & 1 ? fx : 1 - fx) * (c >> 1 ? fy : 1 - fy);
+            airX += field[f] * share; airY += field[f + 1] * share; lift += field[f + 3] * share;
+          }
+        }
+      }
+      // Light grains curl with the air. Bigger ones carry more momentum
+      // through the turn. Neither has a prescribed path or speed floor.
+      var fall = 22 + size * 56, drag = 1 / (.072 + .185 * size * size), force = 1 - Math.exp(-drag * dt);
+      var vx = p.vx + (windX[i] + airX - p.vx) * force, vy = p.vy + (windY[i] + airY - lift + fall - p.vy) * force;
+      p.vx = vx; p.vy = vy;
+      var steps = Math.max(1, Math.ceil(Math.max(Math.abs(vx), Math.abs(vy)) * dt / 2)), sx = vx * dt / steps, sy = vy * dt / steps;
+      var x1 = x + sx * steps, y1 = y + sy * steps, l = x < x1 ? x : x1, rt = x < x1 ? x1 : x, t = y < y1 ? y : y1, low = y < y1 ? y1 : y;
+      var clear = low < open && l >= 2 && rt < sideR && (vy < 0 || low < bedTop) &&
+        (rt < hl - 1 || l > hr + 1 || low < ht - 1 || t > hb + 1) &&
+        Math.floor((low + 2.01) / 6) * cellRow + Math.floor((rt + 0.01) / 6) < wetTop;
+      if (clear && low + radius >= 0) {
+        // The world's few sky rows can hold a tile. A path this short crosses
+        // two of them each way at most.
+        var c0 = Math.floor((l - 0.01) / TILE), c1 = Math.floor((rt + 0.01) / TILE), r0 = Math.floor((t + radius - 0.01) / TILE), r1 = Math.floor((low + radius + 0.01) / TILE);
+        for (var r = r0 < 0 ? 0 : r0; r <= r1 && clear; r++) {
+          var row = world[r];
+          if (row && (row[c0] !== null || row[c1] !== null)) clear = false;
+        }
+      }
+      if (clear) {
+        for (var step = 0; step < steps; step++) { x += sx; y += sy; }
+        p.x = x; p.y = y;
+        if (!p.physical || snowVisible(x, y)) continue;
+      }
+      if (clear ? snowStore(p.x, p.y, vx, vy) : snowFlakeStep(p, dt, steps, hull, surf)) {
+        grains[i] = grains[grains.length - 1]; grains.pop();
+        // It may have raised the bed under the flakes still to come.
+        if (bed.size && bed.snowMinY !== undefined) bedTop = bed.snowMinY - reach;
+      }
+    }
+  }
+  // One flake near something it may touch. True when it leaves the air.
+  function snowFlakeStep(p, dt, steps, minerHull, surf) {
+    var remove = false;
+    for (var step = 0; step < steps; step++) {
+      var nx = p.x + p.vx * dt / steps, ny = p.y + p.vy * dt / steps;
+      var key = rainCell(nx, ny + 2);
+      var radius = snowContactRadius();
+      var floor = liquidWorldSolidAt(nx, ny + radius);
+      var bed = p.vy >= 0 && snowBedContact(nx, ny);
+      var contact = floor || bed || (minerHull && rigHullContains(minerHull, nx, ny, 0)) || rainContactCount(key) > 1;
+      if (contact) {
+        if (floor || bed) {
+          // Resolve the first touch, rather than parking at the start of
+          // the last swept segment (which can still be two pixels away).
+          var lo = 0, hi = 1;
+          for (var bisect = 0; bisect < 8; bisect++) {
+            var mid = (lo + hi) * 0.5;
+            var tx = p.x + (nx - p.x) * mid, ty = p.y + (ny - p.y) * mid;
+            if (liquidWorldSolidAt(tx, ty + radius) || (bed && snowBedContact(tx, ty))) hi = mid;
+            else lo = mid;
+          }
+          p.x += (nx - p.x) * lo; p.y += (ny - p.y) * lo;
+        }
+        // Dry powder's landing is inelastic. Do not inject the incoming
+        // normal momentum into pile pressure and turn it into a rebound.
+        if ((floor || bed) && p.vy > 0) p.vy = 0;
+        remove = snowLand(p, false); break;
+      }
+      p.x = nx; p.y = ny;
+    }
+    if (!remove && (p.physical || p.y > surf - 10) && !snowVisible(p.x, p.y)) {
+      remove = p.physical ? snowStore(p.x, p.y, p.vx, p.vy) : snowLand(p, true);
+    }
+    if (p.x < 2 || p.x >= COLS * TILE - 2 || p.y >= TOTAL_ROWS * TILE) {
+      p.x = Math.max(2, Math.min(COLS * TILE - 2, p.x)); p.y = Math.min(TOTAL_ROWS * TILE - 2, p.y);
+      if (!remove) { p.vx = p.vy = 0; remove = snowLand(p, true); }
+    }
+    return remove;
+  }
   function updateSnow(dt, intensity) {
     if (intensity === undefined) intensity = rain.intensity;
     // Migrate physical powder from older saves back to persistent grains.
@@ -542,61 +716,9 @@
     particleWeatherField(snow.field, rect, snow.grains, SNOW_RATE / (1100 * 53), SNOW_FLAKE_CAP,
       intensity * snow.plenty, p4WindSpeed(), [38, 50, 62], dt, snowSpawn, snowRetire);
     rainCatchLakes(dt, sky, left, right, snow.field.strength, SNOW_RATE / snow.plenty);
-    // Resolve the lowest falling grains first. Each landing immediately
-    // becomes a contact for the grains above it; arbitrary storage order
-    // could otherwise grow the bed through an unprocessed lower grain.
-    snow.grains.sort(function (a, b) { return a.y - b.y; });
     // The rig cannot move during this flake pass. Resolve its animated hull
     // once, instead of reevaluating its suspension/scale for every tiny step.
-    var minerHull = player && !gameWon ? rigContactHull() : null;
-    for (var i = snow.grains.length - 1; i >= 0; i--) {
-      var p = snow.grains[i];
-      p4AirAt(p.x,p.y);
-      var air = snowAirAt(p.x, p.y);
-      // Light grains curl with the air. Bigger ones carry more momentum
-      // through the turn. Neither has a prescribed path or speed floor.
-      var fall=22+p.size*56, drag=1/(.072+.185*p.size*p.size);
-      var force=1-Math.exp(-drag*dt);
-      p.vx+=(p4AirX+air[0]-p.vx)*force;
-      p.vy+=(p4AirY+air[1]-air[2]+fall-p.vy)*force;
-      var steps = Math.max(1, Math.ceil(Math.max(Math.abs(p.vx), Math.abs(p.vy)) * dt / 2));
-      var remove = false;
-      for (var step = 0; step < steps; step++) {
-        var nx = p.x + p.vx * dt / steps, ny = p.y + p.vy * dt / steps;
-        var key = rainCell(nx, ny + 2);
-        var radius = snowContactRadius();
-        var floor = liquidWorldSolidAt(nx, ny + radius);
-        var bed = p.vy >= 0 && snowBedContact(nx, ny);
-        var contact = floor || bed || (minerHull && rigHullContains(minerHull, nx, ny, 0)) || rainContactCount(key) > 1;
-        if (contact) {
-          if (floor || bed) {
-            // Resolve the first touch, rather than parking at the start of
-            // the last swept segment (which can still be two pixels away).
-            var lo = 0, hi = 1;
-            for (var bisect = 0; bisect < 8; bisect++) {
-              var mid = (lo + hi) * 0.5;
-              var tx = p.x + (nx - p.x) * mid, ty = p.y + (ny - p.y) * mid;
-              if (liquidWorldSolidAt(tx, ty + radius) || (bed && snowBedContact(tx, ty))) hi = mid;
-              else lo = mid;
-            }
-            p.x += (nx - p.x) * lo; p.y += (ny - p.y) * lo;
-          }
-          // Dry powder's landing is inelastic. Do not inject the incoming
-          // normal momentum into pile pressure and turn it into a rebound.
-          if ((floor || bed) && p.vy > 0) p.vy = 0;
-          remove = snowLand(p, false); break;
-        }
-        p.x = nx; p.y = ny;
-      }
-      if (!remove && !snowVisible(p.x, p.y) && (p.physical || p.y > surf - 10)) {
-        remove = p.physical ? snowStore(p.x, p.y, p.vx, p.vy) : snowLand(p, true);
-      }
-      if (p.x < 2 || p.x >= COLS * TILE - 2 || p.y >= TOTAL_ROWS * TILE) {
-        p.x = Math.max(2, Math.min(COLS * TILE - 2, p.x)); p.y = Math.min(TOTAL_ROWS * TILE - 2, p.y);
-        if (!remove) { p.vx = p.vy = 0; remove = snowLand(p, true); }
-      }
-      if (remove) { snow.grains[i] = snow.grains[snow.grains.length - 1]; snow.grains.pop(); }
-    }
+    snowFlakesFall(dt, player && !gameWon ? rigContactHull() : null);
     if (snowProfile) perfMark('snow.flakesCPU', snowPhaseAt);
   }
   function snowSave() {
@@ -606,7 +728,7 @@
     for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) particles.push(liquidX[i], liquidY[i], liquidVX[i], liquidVY[i]);
     var pack = function (p) {
       var row = [p.x, p.y, p.vx, p.vy, 1, p.physical ? 1 : 0, p.size, p.phase];
-      if (p.weatherKey !== undefined) row = row.concat(p.weatherKey.split(':').map(Number), p.weatherRank);
+      if (p.weatherLayer !== undefined) row.push(p.weatherLayer, p.weatherCol, p.weatherRow, p.weatherRank);
       return row;
     };
     return { version: 2, particles: particles, grains: snow.grains.map(pack), airParked: [], field: particleWeatherSave(snow.field) };
@@ -646,7 +768,7 @@
         if (p[5]) grain.physical = true;
         else weatherCount++;
         if (!p[5] && p.length === 12 && Number.isInteger(p[8]) && p[8] >= 0 && p[8] <= 2 && Number.isInteger(p[9]) && Number.isInteger(p[10]) && p[11] >= 0 && p[11] <= 1) {
-          grain.weatherKey = p[8] + ':' + p[9] + ':' + p[10]; grain.weatherRank = p[11];
+          grain.weatherLayer = p[8]; grain.weatherCol = p[9]; grain.weatherRow = p[10]; grain.weatherRank = p[11];
         }
         snow.grains.push(grain);
       }

@@ -321,7 +321,7 @@
     s.visit = 'depart'; s.visitT = 0; s.hopIn = 0.7;
     s.departX = s.x; s.departDir = s.x < COLS * TILE * 0.7 ? 1 : -1;
     s._ground = false; s.settled = false; s._trail = [];
-    skySlimes.push(s); // same identity leaves the building, then wanders away
+    skySlimes.push(steadyNumbers(s)); // same identity leaves the building, then wanders away
     return true;
   }
   function bathGuestTick(dt) {

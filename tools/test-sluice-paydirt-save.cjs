@@ -32,6 +32,7 @@ var c = {
   forgeStock:{coal:0,iron:0,flint:0,steel:1}, hearthJob:{stage:'idle',hits:0},
   hearthBeds:{boiler:{fuelSeconds:0},forge:{fuelSeconds:0}}, cam:{snap:false},
   sluiceStationOpen:false, gameOver:false, gameWon:false, lunarActive:false, gamePhysicsBlocked:false,
+  setTimeout:()=>1, introPhase:'warmup', // not in play: saves are written on the spot
   getMaxCargo:function(){return 5+(c.upgrades.cargoLevel-1)*4;},
   getMaxFuel:function(){return 30;}, getMaxHull:function(){return 100;},
   rigExhaustSave:function(){return{};}, showMsg:function(){},
@@ -47,7 +48,7 @@ var c = {
 });
 vm.createContext(c);
 vm.runInContext(read('010-constants.js').match(/var ORES = \{[\s\S]*?\n  \};/)[0] +
-  read('047-save.js') + read('048-creek-storage.js') + read('171-pay-dirt.js'), c);
+  read('047-save.js') + read('048-creek-storage.js') + read('049-save-job.js') + read('171-pay-dirt.js'), c);
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
 function restore(env, startup) {
   c.money = -1; c.cargo = []; c.paydirtReset();

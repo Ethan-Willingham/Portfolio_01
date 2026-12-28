@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
 // Isolate the nozzle wash from weather and the independently aimed fan.
+// The grid query the solver uses, answered point by point.
+const withGrid = env => { const c = vm.createContext(env); c.liquidWorldSolidGrid=(out,x0,y0,step,w,h)=>{for(let r=0;r<h;r++)for(let k=0;k<w;k++)out[r*w+k]=c.liquidWorldSolidAt(x0+k*step,y0+r*step)?1:0;}; return c; };
 const stillAir = {surfaceWind:{current:0,age:0,distance:0}, p4WindSpeed:()=>0,
   p4Fan:{power:0}, SKY_ROWS:4, TILE:32};
-const ctx = vm.createContext({ performance, ...stillAir, snow:{time:0}, worldSnowEnabled:true, bathMode:false, gameOver:false, gameWon:false,
+const ctx = withGrid({ performance, ...stillAir, snow:{time:0}, worldSnowEnabled:true, bathMode:false, gameOver:false, gameWon:false,
   LIQUID_CELL:2.5, LIQUID_SNOW_DENSITY:3.2, liquidCount:0,
   player:{x:0,y:60,vx:0,vy:0,thrusting:true}, PLAYER_W:22, PLAYER_H:25, rocketIntensity:1,
   liquidWorldSolidAt:(x,y)=>y>=128&&y<160, rigContactHull:()=>null,
@@ -63,7 +65,7 @@ console.log('PASS projected nozzle flow, wall jets, recirculation, bounded floor
 for (const direction of [-1,1]) {
   const rig = {x:0,y:60,vx:direction*220,vy:0,thrusting:true};
   const angle = direction*.36;
-  const flightContext = vm.createContext({
+  const flightContext = withGrid({
     performance, ...stillAir, snow:{time:0}, worldSnowEnabled:true, bathMode:false, gameOver:false, gameWon:false,
     player:rig, PLAYER_W:22, PLAYER_H:25, rocketIntensity:1,
     liquidWorldSolidAt:(x,y)=>y>=128&&y<160,
@@ -145,7 +147,7 @@ for (let i=0; i<120; i++) {
   powder.liquidG00[i] = i*.0004; powder.liquidG11[i] = i*.0003;
   powder.liquidAeration[i] = i/300;
 }
-vm.createContext(powder);
+withGrid(powder);
 vm.runInContext(['liquidGetCell','liquidClearGrid','liquidP2G','liquidApplyRocketGridWake']
   .map(liquidFunction).join('\n'), powder);
 const sumCells = key => powder['liquidCell'+key].subarray(0,powder.liquidGridCount).reduce((sum,v)=>sum+v,0);

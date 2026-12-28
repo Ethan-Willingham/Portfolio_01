@@ -88,6 +88,43 @@
     p4AirY*=shade;
   }
 
+  // p4AirAt for a whole list of particles at once, into windX and windY. The
+  // same arithmetic in the same order. One particle at a time, the browser
+  // wraps every number it hands over in an object: with 700 flakes that was
+  // 130 KB a frame, and cleaning it up is a pause.
+  var windX = new Float64Array(1024), windY = new Float64Array(1024);
+  var windFields = { salt: new Int32Array([659, 233, 914]), scale: new Float64Array([148, 54, 22]),
+    ox: new Float64Array(3), dx: new Float64Array(3), dy: new Float64Array(3), amp: new Float64Array(3) };
+  function p4AirAll(parts) {
+    var n = parts.length, b = surfaceWind, w = p4WindSpeed(), F = windFields, imul = Math.imul, floor = Math.floor;
+    if (windX.length < n) { windX = new Float64Array(n * 2); windY = new Float64Array(n * 2); }
+    var s = Math.abs(w), travel = b.distance, age = b.age, ground = SKY_ROWS * TILE, outX = windX, outY = windY;
+    var salt = F.salt, scale = F.scale, ox = F.ox, dx = F.dx, dy = F.dy, amp = F.amp;
+    ox[0] = travel * .79; ox[1] = travel; ox[2] = travel * .92;
+    dx[0] = 13 * age; dx[1] = 9 * age; dx[2] = -(19 * age);
+    dy[0] = 11 * age; dy[1] = -(16 * age); dy[2] = 17 * age;
+    amp[0] = 31 + s * .285; amp[1] = 22 + s * .14; amp[2] = 9 + s * .045;
+    for (var k = 0; k < n; k++) {
+      var p = parts[k], px = p.x, py = p.y, alt = ground - py, ax = 0, ay = 0;
+      if (alt <= -12) { outX[k] = outY[k] = 0; continue; }
+      for (var o = 0; o < 3; o++) {
+        var u = (px - ox[o] - dx[o]) / scale[o], v = (py + dy[o]) / scale[o], i = floor(u), j = floor(v);
+        u -= i; v -= j;
+        var top = imul(j, 668265263) ^ imul(salt[o], 1274126177), low = imul(j + 1, 668265263) ^ imul(salt[o], 1274126177);
+        var left = imul(i, 374761393), right = imul(i + 1, 374761393), h;
+        h = left ^ top; h = imul(h ^ (h >>> 13), 1274126177); var ca = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        h = right ^ top; h = imul(h ^ (h >>> 13), 1274126177); var cb = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        h = left ^ low; h = imul(h ^ (h >>> 13), 1274126177); var cc = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        h = right ^ low; h = imul(h ^ (h >>> 13), 1274126177); var cd = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        var fu = u * u * (3 - 2 * u), fv = v * v * (3 - 2 * v), cross = ca - cb - cc + cd, a = amp[o];
+        ax += a * 6 * v * (1 - v) * (cc - ca + cross * fu);
+        ay -= a * 6 * u * (1 - u) * (cb - ca + cross * fv);
+      }
+      var shade = Math.max(0, Math.min(1, (alt + 12) / 36));
+      outX[k] = (w + ax) * shade; outY[k] = ay * shade;
+    }
+  }
+
   // The rig's little air line is always available. It can work alongside
   // the scoop and water jet. Its outlet actually pushes the four solvers.
   var p4Fan={x:0,y:0,dx:1,dy:0,power:0,angle:0,reach:0,

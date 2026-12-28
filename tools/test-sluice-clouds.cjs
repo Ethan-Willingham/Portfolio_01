@@ -4,20 +4,37 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const drawn = [];
-function context() {
+// Canvases hold real premultiplied pixels, so the cross-fades can be checked.
+function context(canvas) {
   return {
+    globalAlpha: 1, globalCompositeOperation: 'source-over',
     createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData() {}, save() {}, restore() {}, fillRect() {},
-    drawImage(...args) { drawn.push(args.slice(1)); },
+    putImageData(image) {
+      if (!canvas) return;
+      const d = image.data, out = canvas.pixels = new Float32Array(d.length);
+      for (let i = 0; i < d.length; i += 4) {
+        const a = d[i + 3];
+        out[i] = d[i] * a / 255; out[i + 1] = d[i + 1] * a / 255; out[i + 2] = d[i + 2] * a / 255; out[i + 3] = a;
+      }
+    },
+    save() {}, restore() {}, fillRect() {},
+    drawImage(source, ...args) {
+      if (!canvas || !source.pixels) { drawn.push(args); return; }
+      const add = this.globalCompositeOperation === 'lighter';
+      assert(add || this.globalCompositeOperation === 'copy', 'A cross-fade only copies and adds');
+      if (!add || !canvas.pixels) canvas.pixels = new Float32Array(source.pixels.length);
+      for (let i = 0; i < canvas.pixels.length; i++) canvas.pixels[i] += source.pixels[i] * this.globalAlpha;
+    },
     createPattern: () => ({ setTransform() {} }),
     createLinearGradient: () => ({ addColorStop() {} })
   };
 }
+const picture = s => Buffer.from(Uint8Array.from(s.color.pixels, v => Math.round(v)));
 const c = {
-  Math, Uint8ClampedArray, Float32Array,
+  Math, Uint8ClampedArray, Uint32Array, Float32Array,
   // Play repaints two sprites per frame at 60 Hz and one at 120 (FRAME_HZ).
   lastFrameDt: 1 / Number(process.env.FRAME_HZ || 60),
-  document: { createElement: () => ({ getContext: context }) },
+  document: { createElement: () => { const canvas = { width: 0, height: 0 }, g = context(canvas); canvas.getContext = () => g; return canvas; } },
   ctx: context(), dpr: 1, worldScale: 1, SKY_ROWS: 4, TILE: 32,
   cam: { x: 4400, y: -155 }, timeOfDay: .5, atmosDayWeight: 1,
   computeSunElevation: () => Math.PI / 2, PERF_DISABLE_WEATHER: false,
@@ -108,10 +125,10 @@ for (const coverage of [.05, .3, .58, 1]) {
 }
 assert.equal([...counts.values()].reduce((a,b) => a+b, 0), bakesBefore, 'Coverage and drift reuse geometry');
 assert(drawn.every(a => a.every(Number.isFinite)), 'All draw coordinates stay finite across long drift');
-const colour = Buffer.from(c.cloudSprites[1][0].img.data);
+const colour = picture(c.cloudSprites[1][0]);
 c.weatherTune.highlight = .4;
-for (let i = 0; i < 8; i++) draw();
-assert.notDeepEqual(Buffer.from(c.cloudSprites[1][0].img.data), colour, 'Live highlight updates with a frozen sun');
+for (let i = 0; i < 26; i++) draw(); // one a frame, all in turn
+assert.notDeepEqual(picture(c.cloudSprites[1][0]), colour, 'Live highlight updates with a frozen sun');
 assert.deepEqual(Buffer.from(c.cloudSprites[1][0].den), densityBefore, 'Recolour preserves density');
 counts.clear();
 // Rapid geometry-control changes still give every shape a turn.
@@ -171,10 +188,10 @@ const sample = [...visible.values()][0];
 const density = Buffer.from(sample.den);
 c.computeSunElevation = () => Math.PI / 6;
 for (let i = 0; i < 8; i++) draw();
-const morning = Buffer.from(sample.img.data);
+const morning = picture(sample);
 c.computeSunElevation = () => 5 * Math.PI / 6;
 for (let i = 0; i < 8; i++) draw();
-assert(!morning.equals(Buffer.from(sample.img.data)), 'The lit side changes from dawn to dusk');
+assert(!morning.equals(picture(sample)), 'The lit side changes from dawn to dusk');
 assert(density.equals(Buffer.from(sample.den)) && !counts.size, 'Relighting reuses the current volume');
 c.computeSunElevation = () => Math.PI / 2;
 const ray = new Float32Array(14);
@@ -186,7 +203,7 @@ assert(c.weatherCloudBeam(ray, 0, 1, 13, .25) < .5, 'A taller fold shadows a low
 // transparent banks transmit a quarter of the light at their intersection.
 c.celestialPos = () => ({x:300, y:180, vis:1});
 const source = () => c.weatherScatterSource(960, 680, 400, false, 1, 0);
-const tile = {color:{width:8, height:8}, img:{data:new Uint8ClampedArray(8*8*4)}};
+const tile = {color:{width:8, height:8}, den:new Uint8ClampedArray(8*8), next:null, mix:0};
 function cover(p, alpha) {
   c.weatherCloudCover(p, tile, p.x - 30, p.y - 30, p.w + 60, p.w + 60, alpha);
 }
@@ -195,7 +212,7 @@ let patch = source();
 assert.equal(patch.x + patch.w / 2, 300, 'Canvas sun projection');
 cover(patch, 1);
 c.weatherScatterLight(patch);
-tile.img.data.fill(255);
+tile.den.fill(255);
 patch = source();
 cover(patch, 1);
 c.weatherScatterLight(patch);
@@ -303,22 +320,22 @@ c.weather.morph += speed / 60;
 draw();
 assert(pending);
 const target = c.cloudSprites[c.CLOUD_CLASSES.indexOf(pending.c)][pending.vi];
-const fixed = Buffer.from(target.img.data);
+const fixed = picture(target);
 for (let i = 0; i < 10; i++) { c.weather.morph += .016; draw(); }
-assert(fixed.equals(Buffer.from(target.img.data)), 'Delayed work holds the last complete silhouette');
+assert(fixed.equals(picture(target)), 'Delayed work holds the last complete silhouette');
 reply();
 assert(target.next && !target.recolorDirty && !target.dirty, 'Worker stages a transition without an instant swap');
 draw();
-assert(fixed.equals(Buffer.from(target.img.data)), 'A reply while paused never changes the image');
+assert(fixed.equals(picture(target)), 'A reply while paused never changes the image');
 c.weather.morph += .02;
 draw();
 assert(target.mix > 0 && target.mix < 1 && target.recolorDirty);
 // Sprites take turns, so allow a thirtieth of a second.
-for (let t = 0; t < 1 / 30 - 1e-9 && fixed.equals(Buffer.from(target.img.data)); t += c.lastFrameDt) draw();
-assert(!fixed.equals(Buffer.from(target.img.data)), 'A motion blend reaches the displayed image');
+for (let t = 0; t < 1 / 30 - 1e-9 && fixed.equals(picture(target)); t += c.lastFrameDt) draw();
+assert(!fixed.equals(picture(target)), 'A motion blend reaches the displayed image');
 for (let i = 0; i < target.den.length; i++) {
-  const a = target.den[i], b = target.next.den[i], d = target.img.data[i*4+3];
-  assert(d >= Math.min(a,b) && d <= Math.max(a,b), 'No thinning, brightening or holes between opaque frames');
+  const a = target.den[i], b = target.next.den[i], d = target.color.pixels[i*4+3];
+  assert(d >= Math.min(a,b) - 1e-3 && d <= Math.max(a,b) + 1e-3, 'No thinning, brightening or holes between opaque frames');
 }
 assert(pending);
 const waiting = c.cloudSprites[c.CLOUD_CLASSES.indexOf(pending.c)][pending.vi];

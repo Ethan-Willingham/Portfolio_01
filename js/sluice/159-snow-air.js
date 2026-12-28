@@ -1,7 +1,11 @@
   /* Local staggered-grid air solver for snow entrainment.
      Velocity advection + pressure projection, driven by the actual nozzles.
      No snow is emitted here: this field moves the existing particle mass. */
+  // Each pressure solve starts from the last one's answer (warm). Ten sweeps
+  // from there land as close to the exact flow as 28 from nothing did, with a
+  // fifth of the leftover error. Phones take longer steps (350).
   var snowAir = { w: 64, h: 64, cell: 12, x: 0, y: 0, active: false, life: 0,
+    sweeps: 10, longest: 1 / 90, warm: true,
     revision: 0, time: 0, ms: 0, peak: 0, trail: 0, divergenceBefore: 0, divergenceAfter: 0 };
   (function () {
     var n = snowAir.w * snowAir.h;
@@ -12,7 +16,7 @@
   })();
   function snowAirReset() {
     snowAir.active = false; snowAir.life = snowAir.time = snowAir.peak = snowAir.trail = 0;
-    snowAir.u.fill(0); snowAir.v.fill(0); snowAir.field.fill(0); snowAir.revision++;
+    snowAir.u.fill(0); snowAir.v.fill(0); snowAir.field.fill(0); snowAir.pressure.fill(0); snowAir.revision++;
   }
   function snowAirBilerp(a, x, y) {
     x = Math.max(0, Math.min(snowAir.w - 1.001, x)); y = Math.max(0, Math.min(snowAir.h - 1.001, y));
@@ -29,6 +33,13 @@
       a.tu[r * w + c] = a.u[sr * w + sc]; a.tv[r * w + c] = a.v[sr * w + sc];
     }
     a.u.set(a.tu); a.v.set(a.tv); a.x = x; a.y = y;
+    if (!a.warm) return;
+    a.tu.fill(0);
+    for (r = 0; r < h; r++) for (c = 0; c < w; c++) {
+      sc = c + dx; sr = r + dy;
+      if (sc >= 0 && sc < w && sr >= 0 && sr < h) a.tu[r * w + c] = a.pressure[sr * w + sc];
+    }
+    a.pressure.set(a.tu);
   }
   function snowAirAdvect(keep, travel) {
     var a = snowAir, w = a.w, h = a.h, u = a.u, v = a.v, tu = a.tu, tv = a.tv, right = w - 1.001, floor = h - 1.001;
@@ -105,7 +116,8 @@
   function snowAirProject(stencil) {
     var a = snowAir, w = a.w, h = a.h, p = a.pressure, s = a.solid, d = a.divergence;
     if (!stencil) stencil = snowAirStencil();
-    p.fill(0); var before = 0, after = 0, count = 0;
+    if (!a.warm) p.fill(0);
+    var before = 0, after = 0, count = 0;
     snowAirWalls();
     for (var y = 1; y < h - 1; y++) for (var x = 1; x < w - 1; x++) {
       var i = y * w + x;
@@ -118,7 +130,7 @@
     // Walking runs lets each cell reuse its left neighbour's read.
     var source = stencil.source;
     for (var c = 0; c < d.length; c++) source[c] = d[c];
-    for (var iteration = 0; iteration < 28; iteration++) for (var parity = 0; parity < 2; parity++) {
+    for (var iteration = 0; iteration < a.sweeps; iteration++) for (var parity = 0; parity < 2; parity++) {
       var runs = stencil.runs[parity], edges = stencil.edge[parity];
       var masks = stencil.mask[parity], counts = stencil.count[parity];
       var runN = parity ? stencil.runs1 : stencil.runs0, edgeN = parity ? stencil.edge1 : stencil.edge0;
@@ -174,6 +186,67 @@
     x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > w ? w : x1; y1 = y1 > h ? h : y1;
     return sums[y1 * row + x1] - sums[y0 * row + x1] - sums[y1 * row + x0] + sums[y0 * row + x0] !== 0;
   }
+  // The solved flow, faded toward the edge of the grid, for the grains and the
+  // flakes. Four thousand cells: numbers and flat arrays only (see rainScanLive).
+  function snowAirExport(ox, oy, rigX, rigY, time) {
+    var A = snowAir, w = A.w, h = A.h, cell = A.cell, u = A.u, v = A.v, solid = A.solid, field = A.field, grainField = A.grainField;
+    var inletU = A.inletU, inletV = A.inletV, peak = 0;
+    for (var by = 0; by < h; by++) for (var bx = 0; bx < w; bx++) {
+      var bi = by * w + bx, f = bi * 4;
+      if (solid[bi]) {
+        // Solid cells export zero in every channel. Avoid evaluating the
+        // wake's fade and gust functions for underground cells and the rig.
+        grainField[f] = grainField[f + 1] = grainField[f + 2] = grainField[f + 3] = 0;
+        field[f] = field[f + 1] = field[f + 2] = field[f + 3] = 0;
+        continue;
+      }
+      var right = bx + 1 < w ? bi + 1 : bi, down = by + 1 < h ? bi + w : bi;
+      var ux = (u[bi] + u[right]) * 0.5;
+      var vy = (v[bi] + v[down]) * 0.5;
+      // Fade the outer wake in world space before the finite grid ends.
+      // Keep nearby flurries strong, with a rounded, gradual transition to
+      // undisturbed snow instead of exposing the simulation's rectangle.
+      var dx = ox + (bx + 0.5) * cell - rigX - PLAYER_W * 0.5;
+      var dy = oy + (by + 0.5) * cell - rigY - PLAYER_H;
+      var rx = dx / 348, ry = dy / (dy < 0 ? 235 : 530);
+      var radius = Math.sqrt(Math.sqrt(rx * rx * rx * rx + ry * ry * ry * ry));
+      var fade = Math.max(0, Math.min(1, (1 - radius) / 0.3));
+      fade = fade * fade * (3 - 2 * fade);
+      var edge = Math.max(0, Math.min(1, Math.min(bx, by, w - 1 - bx, h - 1 - by) / 4));
+      edge = edge * edge * (3 - 2 * edge) * fade;
+      var inletX = (inletU[bi] + inletU[right]) * 0.5;
+      var inletY = (inletV[bi] + inletV[down]) * 0.5;
+      grainField[f] = inletX * edge; grainField[f + 1] = inletY * edge;
+      grainField[f + 2] = 1; grainField[f + 3] = 0;
+      ux *= edge; vy *= edge;
+      // Sample the projected flow itself. Suppressing its forward or
+      // opposing components removed real return eddies and required an
+      // artificial particle kick to make a plume rise behind the miner.
+      // The air grid cannot resolve grain-scale turbulent lift at the
+      // ground. Strong tangential flow scours exposed powder into the wall
+      // jet; the resolved eddies then carry it. Keep this entrainment speed
+      // separate from the projected velocity, bounded and local to a floor.
+      // No lift inside solids, under ceilings, or in still air.
+      var surface = 0;
+      for (var below = 1; below <= 3 && by + below < h; below++) {
+        if (solid[bi + below * w]) { surface = (4 - below) / 3; break; }
+      }
+      // Uneven gusts break up the smooth wall jet into overlapping puffs.
+      // World-space phases keep them independent of the rig and camera.
+      var lift = Math.min(460, Math.max(0, Math.abs(ux) - 12) * 4.8) * surface;
+      if (lift !== 0) {
+        // Zero scouring or no nearby floor makes the gust immaterial.
+        // Preserve the original multiplication order whenever lift exists.
+        var wx = ox + (bx + 0.5) * cell, wy = oy + (by + 0.5) * cell;
+        var gust = 0.72 + 0.28 * Math.sin(wx * 0.17 + wy * 0.11 + time * 9.7)
+          * Math.sin(wx * 0.071 - wy * 0.13 - time * 6.3);
+        lift = lift * gust * edge;
+      }
+      field[f] = ux; field[f + 1] = vy; field[f + 2] = 1; field[f + 3] = lift;
+      peak = Math.max(peak, Math.sqrt(ux * ux + vy * vy));
+    }
+    return peak;
+  }
   function updateSnowAir(dt) {
     var a = snowAir;
     a.wind = p4WindSpeed(); a.clock = surfaceWind.age;
@@ -212,7 +285,7 @@
     var tail = Math.abs(dir.x) > 0.04 ? Math.sign(dir.x) : -Math.sign(player.vx);
     // After release, keep the fading wake's last direction until it idles.
     if (firing) a.trail += (tail * bias - a.trail) * (1 - Math.exp(-10 * dt));
-    var steps = Math.max(1, Math.ceil(Math.min(dt, 0.05) / (1 / 90))), step = Math.min(dt, 0.05) / steps;
+    var steps = Math.max(1, Math.ceil(Math.min(dt, 0.05) / a.longest)), step = Math.min(dt, 0.05) / steps;
     // Geometry, terrain rays and inlet coefficients are constant during this
     // update. Cache Number-precision operands, retaining nozzle/cell order.
     var airLine=p4Fan.power && p4Fan.reach>14;
@@ -279,61 +352,7 @@
       if (sub === steps - 1) { a.inletU.set(a.u); a.inletV.set(a.v); }
       snowAirProject(stencil);
     }
-    a.peak = 0;
-    for (var by = 0; by < h; by++) for (var bx = 0; bx < w; bx++) {
-      var bi = by * w + bx, f = bi * 4;
-      if (a.solid[bi]) {
-        // Solid cells export zero in every channel. Avoid evaluating the
-        // wake's fade and gust functions for underground cells and the rig.
-        a.grainField[f] = a.grainField[f + 1] = a.grainField[f + 2] = a.grainField[f + 3] = 0;
-        a.field[f] = a.field[f + 1] = a.field[f + 2] = a.field[f + 3] = 0;
-        continue;
-      }
-      var right = bx + 1 < w ? bi + 1 : bi, down = by + 1 < h ? bi + w : bi;
-      var ux = (a.u[bi] + a.u[right]) * 0.5;
-      var vy = (a.v[bi] + a.v[down]) * 0.5;
-      // Fade the outer wake in world space before the finite grid ends.
-      // Keep nearby flurries strong, with a rounded, gradual transition to
-      // undisturbed snow instead of exposing the simulation's rectangle.
-      var dx = ox + (bx + 0.5) * cell - player.x - PLAYER_W * 0.5;
-      var dy = oy + (by + 0.5) * cell - player.y - PLAYER_H;
-      var rx = dx / 348, ry = dy / (dy < 0 ? 235 : 530);
-      var radius = Math.sqrt(Math.sqrt(rx * rx * rx * rx + ry * ry * ry * ry));
-      var fade = Math.max(0, Math.min(1, (1 - radius) / 0.3));
-      fade = fade * fade * (3 - 2 * fade);
-      var edge = Math.max(0, Math.min(1, Math.min(bx, by, w - 1 - bx, h - 1 - by) / 4));
-      edge = edge * edge * (3 - 2 * edge) * fade;
-      var inletX = (a.inletU[bi] + a.inletU[right]) * 0.5;
-      var inletY = (a.inletV[bi] + a.inletV[down]) * 0.5;
-      a.grainField[f] = inletX * edge; a.grainField[f + 1] = inletY * edge;
-      a.grainField[f + 2] = 1; a.grainField[f + 3] = 0;
-      ux *= edge; vy *= edge;
-      // Sample the projected flow itself. Suppressing its forward or
-      // opposing components removed real return eddies and required an
-      // artificial particle kick to make a plume rise behind the miner.
-      // The air grid cannot resolve grain-scale turbulent lift at the
-      // ground. Strong tangential flow scours exposed powder into the wall
-      // jet; the resolved eddies then carry it. Keep this entrainment speed
-      // separate from the projected velocity, bounded and local to a floor.
-      // No lift inside solids, under ceilings, or in still air.
-      var surface = 0;
-      for (var below = 1; below <= 3 && by + below < h; below++) {
-        if (a.solid[bi + below * w]) { surface = (4 - below) / 3; break; }
-      }
-      // Uneven gusts break up the smooth wall jet into overlapping puffs.
-      // World-space phases keep them independent of the rig and camera.
-      var lift = Math.min(460, Math.max(0, Math.abs(ux) - 12) * 4.8) * surface;
-      if (lift !== 0) {
-        // Zero scouring or no nearby floor makes the gust immaterial.
-        // Preserve the original multiplication order whenever lift exists.
-        var wx = ox + (bx + 0.5) * cell, wy = oy + (by + 0.5) * cell;
-        var gust = 0.72 + 0.28 * Math.sin(wx * 0.17 + wy * 0.11 + a.time * 9.7)
-          * Math.sin(wx * 0.071 - wy * 0.13 - a.time * 6.3);
-        lift = lift * gust * edge;
-      }
-      a.field[f] = ux; a.field[f + 1] = vy; a.field[f + 2] = 1; a.field[f + 3] = lift;
-      a.peak = Math.max(a.peak, Math.sqrt(ux * ux + vy * vy));
-    }
+    a.peak = snowAirExport(ox, oy, player.x, player.y, a.time);
     a.revision++; a.ms = performance.now() - start;
   }
   var snowAirSample = [0, 0, 0];
