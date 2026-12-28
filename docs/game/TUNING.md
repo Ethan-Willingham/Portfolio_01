@@ -1103,22 +1103,22 @@ The 8 documented levers live in the `Resolution config` block (grep
 | `moonPhase` step | `1/8 per day` | — | Moon-phase progression |
 
 ## 5.4 Weather — clouds / precip / storms · grep `weatherTune` · tier `live` (the `weather` gm group)
-Clouds + rain/snow + lightning (`js/sluice/155-weather.js`). A mood machine drives coverage, precipitation and wind; these are the appearance controls. The September 2026 cloud rebuild uses continuous depth fields, diffuse shading and a sparse bank composition. `CLOUD_CLASSES`, `CLOUD_VARIANTS`, `CLOUD_ROWS` and `VEIL_*` are source settings. Geometry bakes one sprite per frame through a rotating queue; colour refreshes separately and responds to the live brightness and contrast controls even when the sun is paused. Dev **N** cycles moods. `PERF_DISABLE_WEATHER`, PERF ISO "no weather" and `weather.enabled` gate the system. See BACKGROUND_STYLE section 15. Screenshot boot controls: `?wmood=N` (0 clear to 5 storm), `?tod=` and `?alt=`.
+Clouds + rain/snow + lightning (`js/sluice/155-weather.js`). A mood machine drives coverage, precipitation and wind; these are the appearance controls. The September 2026 cloud rebuild uses continuous depth fields, diffuse shading and a sparse bank composition. `CLOUD_CLASSES`, `CLOUD_VARIANTS`, `CLOUD_ROWS` and `VEIL_*` are source settings. A worker prepares the next pose for each visible cloud. The moving light and opacity blend independently of the current sky palette. Brightness and contrast controls respond even when the sun is paused. Dev **N** cycles moods. `PERF_DISABLE_WEATHER`, PERF ISO "no weather" and `weather.enabled` gate the system. See BACKGROUND_STYLE section 15. Screenshot boot controls: `?wmood=N` (0 clear to 5 storm), `?tod=` and `?alt=`.
 
 **One-click presets (L panel).** The `L` panel's PRESETS section has two weather button groups (defined in `380-gm-presets-boot.js`): **`weather`** flips the sky TYPE (clear / fair / cloudy / overcast / rainfall / snowfall / thunderstorm / blizzard / dynamic) by setting `weather.MOOD` (+ precip), leaving the look dials alone; **`clouds`** are full cloud-LOOK swaps (puffy cumulus, wispy cirrus, dramatic sunset, moody overcast, soft & dreamy, fast front, golden hour, plus `cloud defaults` to reset). Pick a TYPE for cover, then a LOOK, then fine-tune the dials. All also reachable from the console via `gm.preset('name')` / `gm.presetList('weather'|'clouds')`.
 | Lever | Now | Range | Effect |
 |---|---|---|---|
 | `weather.enabled` | `1` | 0/1 | Master on/off |
 | `weather.MOOD` | `-1` | -1..5 | -1 auto; 0–5 lock clear/fair/cloudy/overcast/precip/storm |
-| `weather.driftScale` | `1` | 0–4 | surfaceWind → cloud-drift multiplier |
+| `weather.driftScale` | `1` | 0–4 | Cloud travel multiplier. Drift follows the prevailing wind with a 4.6 second time constant. |
 | `weather.baseDrift` | `6` | 0–40 | px/s gentle cloud drift in dead calm |
 | `weather.layerAlpha` | `1` | 0–1.5 | Global cloud opacity |
 | `weather.highlight` | `1` | 0–2 | Sunlit cloud-face brightness |
 | `weather.shadow` | `1` | 0–2 | Cloud-base brightness (lower = moodier) |
 | `weather.contrast` | `1` | 0.2–2.5 | Cloud internal contrast |
-| `weather.rimGlow` | `1` | 0–3 | Soft crown transmission (baked; changes queue the sprite pool, one sprite per frame) |
+| `weather.rimGlow` | `1` | 0–3 | Crown transmission and local scattering around the sun and moon. Changes queue new lighting maps. |
 | `weather.softness` | `1` | 0.2–3 | Cloud-edge feather / puff hardness (baked; a move re-bakes like rimGlow) |
-| `weather.morphSpeed` | `0` | 0–1 | Cloud shape-morph rate (0 = shapes hold, drift only; >0 re-bakes the pool round-robin on a morph bucket) |
+| `weather.morphSpeed` | `0.075` | 0–1 | Rate of billow growth, wind shear and evaporation. Zero holds the current shapes while they drift. |
 | `weather.veil` | `1` | 0–1.5 | Overcast/storm stratus-sheet strength (eases in above ~0.7 coverage; fades out on a high climb) |
 | `weather.deckDensity` | `1` | 0–1.5 | Cloud-instance density across every lane (deck-era NAME kept for preset compat) |
 | `weather.deckAltScale` | `1` | 0.6–2.4 | Multiplies every lane altitude — the whole field rides higher / lower |

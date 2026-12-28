@@ -148,8 +148,8 @@
     var visible = rocketJetVisible, clearance = rocketFlameClearance, ground = groundYBelowPlayer;
     var intensity = rocketIntensity, ignition = flightIgniteT, liveDrilling = drilling;
     var drillLevel = upgrades.drillLevel, boosterLevel = upgrades.boosterLevel;
-    var angle = drillAnim.angle, extension = drillAnim.extension, spin = drillAnim.coneSpin;
-    var wake = rocketWake, wash = rocketWash, sparks = rocketSparks, rings = flightRings;
+    var angle = drillAnim.angle, extension = drillAnim.extension, spin = drillAnim.coneSpin, reach = drillAnim.reach;
+    var wake = rocketWake, wash = rocketWash, jets = rocketWashJets, sparks = rocketSparks, rings = flightRings;
     var tilts = [0, 0, 0.18, -0.44, 0, 0.04];
     try {
       player = Object.assign({}, livePlayer);
@@ -158,9 +158,9 @@
       rocketFlameClearance = function () { return 1; };
       rocketJetVisible = function () { return player.thrusting; };
       groundYBelowPlayer = function () { return player.renderY + PLAYER_H + (player.onGround ? 0 : 24); };
-      rocketWake = []; rocketWash = []; rocketSparks = []; flightRings = [];
+      rocketWake = []; rocketWash = []; rocketWashJets = [newWashJet(), newWashJet()]; rocketSparks = []; flightRings = [];
       shaderWarmWorld(ws, ox, oy);
-      for (var level = 1; level <= 6; level++) {
+      for (var level = 1; level <= 7; level++) {
         upgrades.drillLevel = level;
         upgrades.boosterLevel = level > 5 ? 5 : level;
         for (var pose = 0; pose < 6; pose++) {
@@ -185,8 +185,9 @@
           drillAnim.angle = pose === 4 ? Math.PI * 0.5 : 0;
           drillAnim.extension = pose === 4 ? 1 : 0;
           drillAnim.coneSpin = pose * 0.7;
+          drillAnim.reach = pose === 4 ? 18 : 7.6;
           if (player.thrusting) shaderWarmParticles(x + PLAYER_W * 0.5, y + PLAYER_H);
-          else rocketWake.length = rocketWash.length = rocketSparks.length = flightRings.length = 0;
+          else { resetWashJets(); rocketWake.length = rocketWash.length = rocketSparks.length = flightRings.length = 0; }
           drawRocketPlume();
           drawPlayer();
         }
@@ -196,8 +197,8 @@
       rocketJetVisible = visible; rocketFlameClearance = clearance; groundYBelowPlayer = ground;
       rocketIntensity = intensity; flightIgniteT = ignition; drilling = liveDrilling;
       upgrades.drillLevel = drillLevel; upgrades.boosterLevel = boosterLevel;
-      drillAnim.angle = angle; drillAnim.extension = extension; drillAnim.coneSpin = spin;
-      rocketWake = wake; rocketWash = wash; rocketSparks = sparks; flightRings = rings;
+      drillAnim.angle = angle; drillAnim.extension = extension; drillAnim.coneSpin = spin; drillAnim.reach = reach;
+      rocketWake = wake; rocketWash = wash; rocketWashJets = jets; rocketSparks = sparks; flightRings = rings;
     }
   }
 
@@ -206,13 +207,16 @@
     for (var k = 0; k < 3; k++) {
       rocketWake.push({ x: x - 6 + k * 6, y: y + 8 + k * 4, vx: 0, vy: 0,
         age: 0.2 + k * 0.5, life: 1.7, size: 2 + k * 4, phase: k });
-      rocketWash.push({ x: x - 10 + k * 10, y: y + 10, vx: 0, vy: 0,
-        age: 0.1 + k * 0.25, life: 0.95, size: 3 + k * 5, phase: k });
+      rocketWash.push({ x: x - 10 + k * 10, y: y + 10, vx: 180, vy: -20,
+        age: 0.08 + k * 0.05, life: 0.55, size: [2.6, 0.7, 1.2][k], phase: k,
+        kind: ['dust', 'grit', 'chip'][k], side: 1, power: 1, shade: 0, bounces: 0,
+        base: washTimber.mid, edge: washTimber.warm, dark: washTimber.bot });
       rocketSparks.push({ x: x + k * 2, y: y + 6 + k * 3, vx: 0, vy: 0,
         age: 0.04 * k, life: 0.35, size: 1 + k * 0.6 });
     }
+    Object.assign(rocketWashJets[0], { x:x, y:y + 19, nx:0, ny:-1, power:0.8, age:0.07, dist:19 });
     rocketWash.push({ x: x + 14, y: y + 2, vx: 0, vy: 0, age: 0.04, life: 0.26,
-      size: 1.9, landing: true, phase: 0 });
+      size: 1.9, landing: true, phase: 0, side: 1, shade: 1 });
     flightRings.push({ x: x, y: y + 6, vx: 0, vy: 0, r0: 1.8, r1: 7.5, age: 0.06,
       life: 0.26, w: 0.75, shock: 0, angle: 0 });
     flightRings.push({ x: x + 10, y: y + 6, vx: 0, vy: 0, r0: 1.8, r1: 7.5, age: 0.14,
@@ -240,7 +244,7 @@
 
   // Mining feedback: crack telegraphs inside their tile clip (each crack's
   // random shape and length picks its own path renderer), block-break chips,
-  // grit and dust, the rare-ore flash, ring and sparks, and pickup text.
+  // grit and dust, the rare-ore flash, ring and sparks, and optional world text.
   function shaderWarmDig(ws, ox, oy) {
     var chips = mineChips, grit = mineGrit, dust = mineDust, flashes = mineFlashes;
     try {
@@ -265,24 +269,20 @@
         mineFlashes[i].t = mineFlashes[i].maxT * 0.4;
       }
       drawMineFx();
-      var dirs = ['d', 'u', 'l', 'r'], progress = [0.12, 0.4, 0.72, 1];
-      for (var d = 0; d < dirs.length; d++) {
-        for (var p = 0; p < progress.length; p++) {
-          mineDrawCracks(r + (p % 2), c + 6 + d * 2 + p, dirs[d], progress[p]);
-        }
+      // Use the actual cutter profile and layer colors on a temporary face.
+      // The live tile and any saved drill marks stay untouched.
+      var cut = drillFaceShape({ r:r, c:c, dirVec:'r' }, { type:'stone', hp:ORES.stone.hp }, 3, false);
+      cut.bite = 1; cut.progress = 0.82; cut.feed = 6;
+      drawDrillFace(cut);
+      drawToothContact(cut);
+      if (!drillAnim.stroke) {
+        sampleDrillFace(cut);
+        cut.released = 0.046;
+        drawCutPlates(cut);
       }
-      // A crack drawn three times larger falls back from the mask atlas to
-      // tessellation, the path renderer long jagged cracks reach in play.
-      var bx = (c + 2) * TILE, by = (r + 1) * TILE;
-      ctx.save();
-      ctx.translate(bx, by);
-      ctx.scale(3, 3);
-      ctx.translate(-bx, -by);
-      mineDrawCracks(r + 1, c + 2, 'd', 1);
-      mineDrawCracks(r + 1, c + 3, 'r', 0.72);
-      ctx.restore();
-      drawFloaterText('+$120 Gold', (c + 3) * TILE, r * TILE - 8, '#ffd24a', 0.6);
-      drawFloaterText('Shiny Amber +$900', (c + 7) * TILE, r * TILE - 20, '#ffe6a0', 1);
+      drawCutting({x:cut.x, y:cut.y, size:1, vx:100, vy:-60, hot:true}, 0.2);
+      drawFloaterText('+BOOST', (c + 3) * TILE, r * TILE - 8, '#ffd24a', 0.6);
+      drawFloaterText('DRONE DOWN', (c + 7) * TILE, r * TILE - 20, '#ffe6a0', 1);
     } finally {
       mineChips = chips; mineGrit = grit; mineDust = dust; mineFlashes = flashes;
     }
@@ -631,6 +631,10 @@
         cam.x = Math.max(0, grassCols[g]) * TILE;
         shaderWarmWorld(ws, ox, oy);
         drawSurfaceGrassLine(cam.x, cam.x + screenW, surfaceY);
+        if (g === 1 && watershedSpring) {
+          riverFarBank(watershedSpring.lake,computeSunY(timeOfDay) > -0.1);
+          drawRiverBed(watershedSpring.lake);
+        }
       }
       cam.x = camX;
       cam.y = surfaceY - screenH * 0.9;
@@ -662,6 +666,19 @@
       shade.addColorStop(1, 'rgba(70,74,86,0)');
       ctx.fillStyle = shade;
       ctx.fillRect(0, 0, canvas.width, skyPx);
+      // Moving cloud shade on ridge polygons and masked building sprites.
+      // Exercise both combinations even if loading starts under clear skies.
+      var field = ctx.createPattern(sheet, 'no-repeat');
+      field.setTransform(new DOMMatrix([1.5, 0, 0.2, 1.3, 4, 4]));
+      ctx.save();
+      ctx.fillStyle = field;
+      ctx.globalAlpha = 0.06;
+      ctx.beginPath();
+      ctx.moveTo(6, 80); ctx.lineTo(52, 4); ctx.lineTo(91, 80); ctx.closePath();
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-atop';
+      ctx.fillRect(8, 5, 96, 96);
+      ctx.restore();
       sheet.width = sheet.height = 0;
     } finally {
       shopGlowT = glow; cam.x = camX; cam.y = camY;
@@ -741,12 +758,11 @@
   }
 
   // Station store tabs while fading in and fully open, drill upgrade art for
-  // every tier at list and detail sizes, the cargo manifest and the mineral
-  // ledger, each drawn with temporary open state, then closed without animation.
+  // every tier at list and detail sizes and the mineral ledger. The native
+  // cargo panel paints its specimen canvases on demand.
   function shaderWarmMenus() {
     var modal = ukModal, modalState = ukState, openT = ukOpenT, closeT = ukCloseT;
-    var lastTab = storeLastTab, manifest = cargoManifestOpen, page = cargoManifestPage;
-    var hold = cargo, ledger = ledgerOpen;
+    var lastTab = storeLastTab, ledger = ledgerOpen;
     try {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (!modal) {
@@ -761,7 +777,7 @@
         ukCatalogDraw(nsMetrics());
         ukCatalogReset();
       }
-      for (var level = 1; level <= 6; level++) {
+      for (var level = 1; level <= 7; level++) {
         ctx.globalAlpha = level % 2 ? 1 : 0.5;
         drawUpgradeIconBig('drill', 40 + level * 40, 60, 28, level);
         drawUpgradeIconBig('drill', 40 + level * 120, 180, 110, level);
@@ -769,15 +785,6 @@
       ctx.globalAlpha = 1;
       nsDrawExhaustSwatch(RIG_EXHAUST_CATALOG[0], 80, 300, 96);
       nsDrawExhaustSwatch(rigExhaustGet('prismatic'), 200, 300, 96);
-      cargo = [];
-      var types = ['coal', 'silver', 'amber', 'gold'];
-      for (var i = 0; i < types.length; i++) {
-        if (ORES[types[i]]) cargo.push({ type: types[i], shiny: i === 2 });
-      }
-      cargoManifestOpen = true;
-      cargoManifestPage = 0;
-      drawCargoManifest();
-      cargoManifestOpen = false;
       ledgerOpen = true;
       drawLedger();
       paydirtDrawMachine(ctx, {x:0,y:0,w:700,h:250}, {phase:'washing',progress:0.55,elapsed:4,color:BLD.woodBase,quantity:100,discoveries:0});
@@ -786,6 +793,6 @@
       ukModal = modal; ukState = modalState; ukOpenT = openT; ukCloseT = closeT;
       storeLastTab = lastTab;
       UK_HIT.length = 0;
-      cargoManifestOpen = manifest; cargoManifestPage = page; cargo = hold; ledgerOpen = ledger;
+      ledgerOpen = ledger;
     }
   }

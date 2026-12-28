@@ -31,6 +31,7 @@
   //     name: 'CARBIDE DRILL',        // stencil caps, list + detail
   //     sub: 'LV 2 / 6',              // small mono line in the list row
   //     icon: function (cx, cy, px),  // draws the art at center/size
+  //     preview: function (cx, cy, w, h), // optional wider detail artwork
   //     state: 'INSTALLED . LV 2',    // small mono line under the detail name
   //     badge: 'x3',                  // corner tag on the detail art stage
   //     pips: { cur: 2, max: 6 },     // optional tier pips
@@ -106,9 +107,9 @@
     x.imageSmoothingEnabled = true;
     return { c: c, x: x, w: w, h: h };
   }
-  function ukFizzDraw(strength) {
+  function ukFizzDraw(strength, height) {
     if (strength <= 0.01) return;
-    var playH = viewH - consoleHeight();
+    var playH = height || viewH - consoleHeight();
     if (playH < 8) return;
     // Downscale the freshly-rendered world twice (1/4 then 1/8), then
     // stretch it back with bilinear sampling. Reads as a soft frost.
@@ -405,7 +406,7 @@
   function ukLayout(M) {
     var us = M.us;
     var mx = Math.round((M.portrait ? 7 : 24) * us);
-    var my = Math.round((M.portrait ? 7 : 16) * us);
+    var my = M.bottom < 300 ? 5 : Math.round((M.portrait ? 7 : 16) * us);
     // The modal is a card floating IN the fizzed world, not a takeover:
     // on landscape/desktop it stays under ~72% of the width and ~84% of
     // the playfield height so the blurred world clearly frames it.
@@ -420,8 +421,8 @@
       h = Math.min(M.bottom - my * 2, Math.round(480 * us), Math.round(M.bottom * 0.84));
       // Short landscape screens need the available field for readable
       // columns; retain the inset frame instead of shrinking the text.
-      if (M.bottom < 360) {
-        w = Math.min(viewW - mx * 2, Math.round(viewW * 0.90));
+      if (M.bottom < 360 || M.bottom === viewH) {
+        w = Math.min(viewW - mx * 2, Math.round(viewW * 0.94));
         h = M.bottom - my * 2;
       }
     }
@@ -435,7 +436,7 @@
     // The strip under the header holds the tab row at the root and the
     // breadcrumb (BACK + trail) inside a pushed level.
     var tabH = (ukModal.tabs.length > 1 || ukStackDepth() > 0)
-      ? Math.max(42, Math.round(36 * us)) : 0;
+      ? Math.max(44, Math.round(36 * us), 36 + Math.round(6 * us)) : 0;
     var bodyX = x + pad;
     var bodyY = y + headH + tabH + Math.round(8 * us);
     var bodyW = w - pad * 2;
@@ -485,7 +486,10 @@
 
     var prog = (ukCloseT >= 0) ? Math.max(0, ukCloseT / 0.15) : nsEaseOut(ukOpenT);
     UK_HIT.length = 0;
-    ukFizzDraw(prog);
+    // A docked console can leave less than one catalog row on a phone
+    // with its browser bars up. Allow the modal to cover that readout.
+    if (!M.portrait && M.bottom < 270) M.bottom = viewH;
+    ukFizzDraw(prog, M.bottom);
     UK_HIT.push({ id: 'uk:backdrop', x: 0, y: 0, w: viewW, h: M.bottom });
 
     var L = ukLayout(M);
@@ -793,13 +797,22 @@
       }
     }
 
-    // Keep art within its allotted space. Very short cards already show
-    // the specimen in the list, so give the text and controls priority.
-    var showArt = artH >= 32 && !minimal;
-    if (showArt) ukInset(x, artY, w, artH);
-    var acx = x + w / 2, acy = artY + artH / 2;
+    // A wide preview can share a row with its specs on short screens.
+    // Keep the existing full-width strip below for both touch actions.
+    var artX = x, artW = w;
+    var specsMin = Math.max(160, Math.round(150 * us));
+    if (it.preview && artH < 72 && cursorY - artY >= 24 && w >= specsMin + 44) {
+      artH = cursorY - artY;
+      artW = Math.min(Math.floor(w * 0.42), Math.round(artH * 1.66), w - specsMin);
+      x += artW; w -= artW;
+      var rise = Math.floor((nameY - artY) / 2);
+      nameY -= rise; subY -= rise; pipsY -= rise; statY -= rise; descY -= rise;
+    }
+    var showArt = it.preview ? artH >= 24 : artH >= 32 && !minimal;
+    if (showArt) ukInset(artX, artY, artW, artH);
+    var acx = artX + artW / 2, acy = artY + artH / 2;
     // warm banded halo behind the art (stepped alpha, pixel-friendly)
-    var haloR = Math.min(w, artH) * 0.44;
+    var haloR = Math.min(artW, artH) * 0.44;
     for (var hb = showArt ? 4 : 0; hb >= 1; hb--) {
       var hf = hb / 4;
       ctx.fillStyle = 'rgba(255,204,110,' + (0.10 * (1 - hf) * (1 - hf) + 0.012).toFixed(3) + ')';
@@ -810,7 +823,9 @@
     var artSize = Math.min(w - Math.round(40 * us), artH - Math.round(20 * us), 190);
     var idle = Math.sin(nsRoomT * 1.6) * 2 * us;
     var pop = ukArtPopT > 0 ? 1 + 0.07 * Math.sin((ukArtPopT / 0.22) * Math.PI) : 1;
-    if (it.icon && showArt) {
+    if (it.preview && showArt) {
+      it.preview(acx, acy, artW - 6, artH - 6);
+    } else if (it.icon && showArt) {
       ctx.save();
       ctx.translate(acx, acy + idle);
       ctx.scale(pop, pop);
@@ -869,6 +884,7 @@
       ukMonoWrap(it.desc, x + w / 2, descY + descPx + Math.round(2 * us),
                  w - pad * 2, descPx, descLineH, UIT_BODY, descLines);
     }
+    x = L.detX; w = L.detW;
     // secondary drill-in (ghost) sits above the action button
     if (it.children) {
       var gr = { x: x + pad, y: childY, w: pairedButtons ? Math.floor((w - pad * 2 - childGap) / 2) : w - pad * 2, h: childBtnH };
@@ -923,10 +939,25 @@
   // ---- input -------------------------------------------------------------
   function ukPointerDown(x, y, id) {
     if (!ukModal || ukCloseT >= 0) return true;
+    if (ukPress && ukPress.pointer !== id) return true;
     var hit = ukHitAt(x, y);
     var hid = hit ? hit.id : null;
     ukPress = { id: hid, x: x, y: y, moved: 0, pointer: id };
     if (!hid) return true;
+    if (hid.indexOf('uk:item:') === 0 || hid === 'uk:list') {
+      ukListDrag = { pointer: id, startY: y, startScroll: ukState.scroll, moved: 0 };
+    }
+    // A swipe must not select another purchase or submit an order. The
+    // canvas touch-cancel handler discards ukPress on interruptions.
+    if (id !== 'mouse') {
+      ukPress.selection = ukCurSel();
+      ukPress.tab = ukState.tab;
+      ukPress.depth = ukStackDepth();
+      return true;
+    }
+    return ukActivate(hid);
+  }
+  function ukActivate(hid) {
     if (hid === 'uk:close') { ukCatalogClose(); return true; }
     if (hid === 'uk:back') { ukPop(); return true; }
     if (hid.indexOf('uk:tab:') === 0) { ukSwitchTab(hid.slice(7)); return true; }
@@ -947,11 +978,6 @@
         }
       }
       ukCurSetSel(key);
-      ukListDrag = { pointer: id, startY: y, startScroll: ukState.scroll, moved: 0 };
-      return true;
-    }
-    if (hid === 'uk:list') {
-      ukListDrag = { pointer: id, startY: y, startScroll: ukState.scroll, moved: 0 };
       return true;
     }
     // 'uk:backdrop': close on release if it stays a tap
@@ -978,8 +1004,15 @@
   function ukPointerUp(id) {
     if (!ukModal) return;
     if (ukPress && ukPress.pointer === id) {
-      if (ukPress.id === 'uk:backdrop' && ukPress.moved < 10) ukCatalogClose();
+      var tap = ukPress;
       ukPress = null;
+      if (tap.id && tap.moved < 10 && ukCloseT < 0 && !gamePaused && !mobileLandscapeBlocked) {
+        if (tap.id === 'uk:backdrop') ukCatalogClose();
+        else if (id !== 'mouse' && tap.tab === ukState.tab && tap.selection === ukCurSel() &&
+                 tap.depth === ukStackDepth() && (ukHitAt(tap.x, tap.y) || {}).id === tap.id) {
+          ukActivate(tap.id);
+        }
+      }
     }
     if (ukListDrag && ukListDrag.pointer === id) ukListDrag = null;
   }

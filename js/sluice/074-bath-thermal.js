@@ -4,7 +4,7 @@
      one displayed litre is 100 particles. The fire solves a thin slice, so
      BATH_FIRE_SLICE_GAIN represents the rest of the furnace's depth. */
   var BATH_THERM_COLS = 12, BATH_THERM_ROWS = 6, BATH_THERM_N = 72;
-  var BATH_FIRE_SLICE_GAIN = 160, BATH_COPPER_CAPACITY = 80;
+  var BATH_FIRE_SLICE_GAIN = 220, BATH_COPPER_CAPACITY = 80;
   var BATH_THERM_CP = [4.18, 1.7, 3.9, 1.5, 0.8];
   var BATH_THERM_DENSITY = [1, 0.85, 1.05, 1.8, 2.7];
   var bathThermal = null, bathThermalUploadTarget = null, bathThermalUploadActive = false;
@@ -20,10 +20,10 @@
       evapCredit: new Float64Array(12), steamRate: new Float32Array(12),
       gpu: new Float32Array(296), vapor: [],
       sampleT: 0, sampleWater: -1, insideLast: false, simAcc: 0, elapsed: 0,
-      copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
+      copper: new Float64Array(12), copperFlux: new Float64Array(12), copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
       inputKJ: 0, inletKJ: 0, outflowKJ: 0, airLossKJ: 0, latentKJ: 0, vaporSensibleKJ: 0, inputKW: 0, migrationC: 0,
       pendingKJ: 0, pendingInlets: [], typeCount: new Float64Array(5), x0: 0, y0: 0, dx: 1, dy: 1, enabled: false };
-    bathThermal.temperature.fill(20); bathThermal.surfaceCell.fill(-1);
+    bathThermal.copper.fill(20); bathThermal.temperature.fill(20); bathThermal.surfaceCell.fill(-1);
   }
   bathThermalReset();
   function bathThermalTemperature() { return bathThermal.meanC; }
@@ -47,6 +47,14 @@
       sum += t.temperature[k] * w; weight += w;
     }
     return weight > 0 ? sum / weight : t.temperature[i];
+  }
+  // A bobbing guest's centre may rise above the water. Sample the wet
+  // surface in that column instead of reading ambient air as a cold spot.
+  function bathLocalTemp(x, y) {
+    var t = bathThermal, i = bathThermalIndex(x, y);
+    if (i >= 0 && t.water[i] > 0) return bathThermalTemperatureAt(x, y);
+    var col = Math.floor((x - t.x0) / t.dx), k = t.surfaceCell[col];
+    return k >= 0 && t.water[k] > 0 ? t.temperature[k] : t.meanC;
   }
   function bathThermalSurface(x, fallback) {
     var t = bathThermal, col = Math.floor((x - t.x0) / t.dx);
@@ -145,7 +153,7 @@
     var speed = vertical ? Math.abs(t.vy[a]) + Math.abs(t.vy[b]) : Math.abs(t.vx[a]) + Math.abs(t.vx[b]);
     // Molecular exchange plus unresolved mixing from measured fluid motion.
     // Warm water beneath cold water also mixes as a buoyant unstable column.
-    var rate = 0.025 + speed * 0.5 / (vertical ? t.dy : t.dx) + (vertical ? Math.max(0, tb - ta) * 0.007 : 0);
+    var rate = 0.025 + speed * 0.5 / (vertical ? t.dy : t.dx) + (vertical ? Math.max(0, tb - ta) * 0.015 : 0);
     var q = (tb - ta) * Math.min(ca, cb) * Math.min(0.22, dt * rate);
     t.energy[a] += q; t.energy[b] -= q;
   }
@@ -227,35 +235,107 @@
     }
     for (var cell = 0; cell < 72; cell++) t.energy[cell] += t.flowEnergy[cell];
   }
+  // One strip of copper under each fluid column. The fire solver owns
+  // the kW budget. Its live fuel positions only distribute that same input.
+  function bathCopperSync(t) {
+    // Auxiliary pools can draw heat from the common riser between thermal
+    // steps. Apply that exchange without erasing the hot and cool regions.
+    var sum = 0, strip = t.copper;
+    for (var i = 0; i < 12; i++) sum += strip[i];
+    var mean = sum / 12, delta = t.copperC - mean;
+    if (Math.abs(delta) < 1e-8) return;
+    if (delta >= 0 || mean <= 20) {
+      for (var j = 0; j < 12; j++) strip[j] += delta;
+    } else {
+      var retained = (t.copperC - 20) / (mean - 20);
+      for (var j = 0; j < 12; j++) strip[j] = 20 + (strip[j] - 20) * retained;
+    }
+  }
+  function bathCopperStep(t, bed, kw, dt) {
+    var C = BATH_COPPER_CAPACITY / 12, strip = t.copper, flux = t.copperFlux;
+    var bodies = bed.chunks, sum = 0, col;
+    bathCopperSync(t);
+    flux.fill(0);
+    if (kw > 0 && bodies && typeof HEARTH_WIDTH !== 'undefined' && typeof HEARTH_FLOOR !== 'undefined') {
+      for (var n = 0; n < bodies.length; n++) {
+        var b = bodies[n];
+        if (b.held || !b.lit || b.ash || !(b.fuel > 0) || !isFinite(b.x) || !isFinite(b.y)) continue;
+        // The chamber occupies the inner 89% of the basin. A lower flame
+        // spreads out farther before it reaches the copper.
+        var center = 6 + (b.x / HEARTH_WIDTH - 0.5) * 10.68;
+        var spread = 0.84 + 0.48 * Math.min(1, Math.max(0, b.y / HEARTH_FLOOR));
+        var power = Math.max(0, b.thermalKW || 0) ||
+          (b.fuelShare || 1) * (0.2 * (b.heat || 0) + (b.reaction || 0));
+        if (!(power > 0) || !isFinite(power)) continue;
+        for (col = 0; col < 12; col++) {
+          var distance = (col + 0.5 - center) / spread;
+          var share = power / Math.pow(1 + distance * distance, 2);
+          flux[col] += share; sum += share;
+        }
+      }
+    }
+    for (col = 0; col < 12; col++) {
+      strip[col] += kw * dt * (sum > 0 ? flux[col] / sum : 1 / 12) / C;
+      var loss = ((strip[col] - 20) * 0.10 +
+        5.67e-11 * 1.1 * (Math.pow(strip[col] + 273.15, 4) - Math.pow(293.15, 4))) * dt / 12;
+      strip[col] -= loss / C; t.airLossKJ += loss;
+    }
+    // Equal and opposite face fluxes leave hot spots after moving a coal,
+    // then spread them through the metal without creating energy.
+    var previous = 0;
+    for (col = 0; col < 12; col++) {
+      var next = col < 11 ? (strip[col + 1] - strip[col]) * Math.min(0.47, dt * 8) : 0;
+      strip[col] += next - previous; previous = next;
+    }
+    var bottom = [], weight = 0;
+    for (col = 0; col < 12; col++) for (var row = 5; row >= 0; row--) {
+      var i = row * 12 + col; if (t.capacity[i] <= 0) continue;
+      var w = 0.45 + 0.55 * Math.sin((col + 0.5) / 12 * Math.PI);
+      bottom.push([i, w]); weight += w; break;
+    }
+    var transfer = typeof bathUpgrade === 'function' && bathUpgrade('copper') ? 24 : 20;
+    for (var j = 0; j < bottom.length; j++) {
+      var cell = bottom[j][0], capacity = t.capacity[cell], waterC = 20 + t.energy[cell] / capacity;
+      col = cell % 12;
+      var exchange = (strip[col] - waterC) * Math.min(transfer * bottom[j][1] / weight * dt, 1 / (1 / capacity + 1 / C));
+      t.energy[cell] += exchange; strip[col] -= exchange / C;
+    }
+    t.copperC = 0;
+    for (col = 0; col < 12; col++) t.copperC += strip[col];
+    t.copperC /= 12;
+  }
   function bathThermalStep(dt) {
     var t = bathThermal, bed = hearthBeds.boiler;
     var reportedKW = Number(bed.thermalKW);
     var kw = (isFinite(reportedKW) ? Math.max(0, reportedKW) : 0) * BATH_FIRE_SLICE_GAIN;
     t.inputKW = kw; t.inputKJ += kw * dt;
-    t.copperC += kw * dt / BATH_COPPER_CAPACITY;
-    var copperLoss = (Math.max(0, t.copperC - 20) * 0.10 +
-      5.67e-11 * 1.1 * (Math.pow(t.copperC + 273.15, 4) - Math.pow(293.15, 4))) * dt;
-    t.copperC -= copperLoss / BATH_COPPER_CAPACITY; t.airLossKJ += copperLoss;
-    var bottom = [], weight = 0;
-    for (var col = 0; col < 12; col++) for (var row = 5; row >= 0; row--) {
-      var i = row * 12 + col; if (t.capacity[i] <= 0) continue;
-      var w = 0.45 + 0.55 * Math.sin((col + 0.5) / 12 * Math.PI);
-      bottom.push([i, w]); weight += w; break;
-    }
-    for (var b = 0; b < bottom.length; b++) {
-      var cell = bottom[b][0], capacity = t.capacity[cell], waterC = 20 + t.energy[cell] / capacity;
-      var exchange = (t.copperC - waterC) * 6 * bottom[b][1] / weight * dt;
-      // Exact equilibrium bound prohibits an exchange from reversing the
-      // temperature difference, including very small or nearly empty baths.
-      var bound = (t.copperC - waterC) / (1 / capacity + 1 / BATH_COPPER_CAPACITY);
-      exchange = bound >= 0 ? Math.min(exchange, bound) : Math.max(exchange, bound);
-      t.energy[cell] += exchange; t.copperC -= exchange / BATH_COPPER_CAPACITY;
-    }
+    bathCopperStep(t, bed, kw, dt);
     bathThermalAdvect(dt);
     for (var y = 0; y < 6; y++) for (var x = 0; x < 12; x++) {
       var k = y * 12 + x;
       if (x < 11) bathThermalMixPair(k, k + 1, dt, false);
       if (y < 5) bathThermalMixPair(k, k + 12, dt, true);
+    }
+    // A vent through the copper jacket pulls heat into the outdoor air.
+    // Account for both surfaces and close the damper at bathing temperature.
+    // A thermostatic damper opens progressively during a visit. A large fire
+    // can still outrun it. The player can open the main vent for faster cooling.
+    var manual = typeof p3 !== 'undefined' && p3 && p3.vent;
+    var serving = typeof bathGuests !== 'undefined' && bathGuests.some(function (g) { return !g.paid; });
+    t.damper = serving ? Math.min(1, Math.max(0, (t.meanC - 41) / 3)) : 0;
+    if (manual || t.damper > 0) {
+      if(t.meanC<=38) p3.vent=false;
+      else {
+        var ventK=1-Math.exp(-(manual ? 0.09 : 0.043*t.damper)*dt);
+        var shellLoss=Math.max(0,t.copperC-20)*BATH_COPPER_CAPACITY*ventK;
+        t.copperC-=shellLoss/BATH_COPPER_CAPACITY;
+        for (var ci = 0; ci < 12; ci++) t.copper[ci] -= (t.copper[ci] - 20) * ventK;
+        t.airLossKJ+=shellLoss;
+        for(var vi=0;vi<t.energy.length;vi++){
+          var ventLoss=Math.max(0,t.energy[vi])*ventK;
+          t.energy[vi]-=ventLoss;t.airLossKJ+=ventLoss;
+        }
+      }
     }
     t.steamRate.fill(0);
     for (var c = 0; c < 12; c++) {
@@ -265,7 +345,11 @@
       t.energy[s] -= loss; t.airLossKJ += loss;
       // Warm-water evaporation is limited by available sensible energy.
       // At 100 C all further energy pays latent heat instead of superheating.
-      var evaporate = t.covered[c] ? 0 : 0.0004 * Math.pow(Math.max(0, temperature - 28) / 12, 2) * dt;
+      // A draft skims the warm surface. Visible steam still requires
+      // evaporating actual liquid here and paying its latent heat below.
+      var draft = Math.min(1, Math.max(0, (temperature - 28) / 10));
+      var evaporate = t.covered[c] ? 0 : (0.0004 * Math.pow(Math.max(0, temperature - 28) / 12, 2) +
+        draft * (0.001 + (bed.air || 0) * 0.0006)) * dt;
       var overBoil = Math.max(0, t.energy[s] - t.capacity[s] * 80);
       evaporate += overBoil / 2257;
       evaporate = Math.min(evaporate, t.energy[s] / 2257, t.water[s] * 0.01 * 0.05);
@@ -288,6 +372,22 @@
   }
   function bathThermalEvaporate() {
     var t = bathThermal;
+    // Pool sub-particle evaporation across the exposed warm surface. Debit
+    // one real parcel where demand is strongest rather than waiting for
+    // every column to emit a full 10 grams at once.
+    var eligible = 0, grams = 0, best = -1;
+    for (var x = 0; x < 12; x++) {
+      var i = t.surfaceCell[x];
+      if (i < 0 || t.covered[x] || t.evapCredit[x] >= 0.01 ||
+          t.energy[i] < 26 || t.energy[i] < 8 * t.capacity[i]) continue;
+      eligible |= 1 << x;
+      grams += t.evapCredit[x] * 1000;
+      if (best < 0 || t.evapCredit[x] > t.evapCredit[best]) best = x;
+    }
+    if (grams >= 10) {
+      for (var x = 0; x < 12; x++) if (eligible & (1 << x)) t.evapCredit[x] *= 1 - 10 / grams;
+      t.evapCredit[best] += 0.01;
+    }
     for (var col = 0; col < 12; col++) {
       var cell = t.surfaceCell[col]; if (cell < 0) { t.evapCredit[col] = 0; continue; }
       var want = Math.min(12, Math.floor(t.evapCredit[col] / 0.01));
@@ -390,8 +490,9 @@
   }
   function bathThermalSave() {
     var t = bathThermal;
+    bathCopperSync(t);
     return { version: 1, energy: Array.from(t.energy), capacity: Array.from(t.capacity),
-      temperature: Array.from(t.temperature), copperC: t.copperC, meanC: t.meanC,
+      temperature: Array.from(t.temperature), copper: Array.from(t.copper), copperC: t.copperC, meanC: t.meanC,
       evaporatedKg: t.evaporatedKg, latentKJ: t.latentKJ, vaporSensibleKJ: t.vaporSensibleKJ, inletKJ: t.inletKJ, outflowKJ: t.outflowKJ, airLossKJ: t.airLossKJ, inputKJ: t.inputKJ };
   }
   function bathThermalRestore(data, legacyHeat) {
@@ -407,6 +508,11 @@
       t.totalCapacity += t.capacity[i];
     }
     t.copperC = Math.max(20, valid(data.copperC, 1000));
+    t.copper.fill(t.copperC);
+    if (Array.isArray(data.copper) && data.copper.length === 12 &&
+        data.copper.every(function (v) { return typeof v === 'number' && v >= 20 && v <= 2000; }) &&
+        Math.abs(data.copper.reduce(function (sum, v) { return sum + v; }, 0) / 12 - t.copperC) < 1e-6)
+      t.copper.set(data.copper);
     var sum = t.energy.reduce(function (a, b) { return a + b; }, 0);
     t.meanC = t.totalCapacity > 0 ? 20 + sum / t.totalCapacity : 20;
     t.evaporatedKg = valid(data.evaporatedKg, 1e9); t.latentKJ = valid(data.latentKJ, 1e12);

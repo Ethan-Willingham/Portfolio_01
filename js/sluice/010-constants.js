@@ -74,13 +74,13 @@
   var PLAYER_H = 26;
   var GRAVITY = 600;
   var MOVE_SPEED = 160;
-  var DRILL_TIME = 0.30;        // base seconds per drill hit at drill level 1
+  var DRILL_TIME = 0.245;        // base seconds per drill hit at drill level 1
   // Per-hit speed multiplier by drill level (1..7): a hit removes 1 HP and
   // takes DRILL_TIME / DRILL_SPEED[level]. Every tier is a real ~20-25%
   // speedup. Replaces the old "tile.hp -= drillLevel" integer model whose
   // ceil(hp/level) left most tiers doing nothing on common ores (a 2-HP ore
   // was maxed at level 3, so levels 4-7 bought zero speed). Deep gems stay
-  // weighty even at max drill (unobtanium hp9 ≈ 0.83s of drilling at L7) so
+  // weighty even at max drill (unobtanium hp9 ≈ 0.68s of drilling at L7) so
   // the endgame keeps some grind. Tune the curve here.
   var DRILL_SPEED = [0, 1.00, 1.25, 1.55, 1.90, 2.30, 2.75, 3.25];
   // ---- Depth hardness (v25.61) ----
@@ -96,9 +96,9 @@
   // Live-tunable from the L panel as drill.TERRAIN_HARD_* (gm facade, 360).
   var TERRAIN_HARD_START = 40;    // no change through the topsoil intro (0..40 m stays snappy)
   var TERRAIN_HARD_FULL  = 380;   // near the town floor (town is 400 m deep)
-  var TERRAIN_HARD_MAX   = 2.4;   // hit-time multiplier at/below FULL depth (L1 dirt: 0.30 -> 0.72 s)
-  var FUEL_DRAIN = 0.8;
-  var DRILL_FUEL = 1.5;
+  var TERRAIN_HARD_MAX   = 2.4;   // hit-time multiplier at/below FULL depth (L1 dirt: 0.245 -> 0.588 s)
+  var FUEL_DRAIN = 0.37;
+  var DRILL_FUEL = 0.92;
   var BASE_HULL = 100;
   var UI_FONT = '"Commit Mono", ui-monospace, Consolas, monospace';
   // ---- Liquid sim tunables (water + underground oil). Every knob below is
@@ -112,7 +112,12 @@
                                      // from this at create; the v14.29 stress test ran exactly 120k
                                      // fine on WebGPU. CPU-fallback rest cost stays ~0 via the
                                      // v24.146 whole-body freeze.
-  var LIQUID_MAX_CELLS = LIQUID_MAX_PARTICLES * 9;
+  // CPU cell IDs must fit the open-addressed hash. Leave a quarter of
+  // its slots free even for a scattered load. The previous 1,080,000-cell
+  // arrays reserved 37 MiB beyond the usable range and a full hash would
+  // probe forever before ever reaching that cap.
+  var LIQUID_HASH_BITS = 18;
+  var LIQUID_MAX_CELLS = Math.min(LIQUID_MAX_PARTICLES * 9, 3 * (1 << (LIQUID_HASH_BITS - 2)));
   // Fine dry snow, material 5 in the existing MLS-MPM solver. Close-packed
   // micrograins, soft compression, frictional slip and little rebound.
   // edit2: js/liquid-wgpu.js (GPU kernels and f32 self-test reference).

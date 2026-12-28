@@ -6,13 +6,18 @@
   var gameLoadingPauseReason = '';
   var gameLoadingFirstReadyAt = 0;
   var gameLoadingFence = null;
-  var gameLoadingStableFrames = 0;
+  var LOADING_COMPLETE_FRAMES = 6;
   var gamePhysicsBlocked = false;
   // First-use driver compilation can exceed the former eight-second gate.
   var PHYSICS_GPU_STARTUP_MS = 60000;
 
+  // Phones and tablets must be playable from the normal link, including
+  // embedded browsers without WebGPU. Keep desktop's strict solver checks.
+  // On mobile both programs share one startup budget so a slow second
+  // compiler can't strand a player after the first one finally finishes.
+  var MOBILE_PHYSICS_STARTUP_MS = 6000;
   function loadingWaterGPURequired() {
-    return USE_WEBGPU_LIQUID && !/[?&]cpuwater=1(?:&|$)/i.test(location.search);
+    return !isMobile && USE_WEBGPU_LIQUID && !/[?&]cpuwater=1(?:&|$)/i.test(location.search);
   }
   function loadingFireGPURequired() {
     return ENABLE_BATH && loadingWaterGPURequired() && !/[?&]cpufire=1(?:&|$)/i.test(location.search);
@@ -30,8 +35,8 @@
     return false;
   }
 
-  function loadingTask(id, state, detail, counts) {
-    if (window.SluiceLoading) window.SluiceLoading.task(id, state, detail, counts);
+  function loadingTask(id, state, detail, counts, caption) {
+    if (window.SluiceLoading) window.SluiceLoading.task(id, state, detail, counts, caption);
   }
 
   function clearLoadingFence() {
@@ -52,13 +57,30 @@
   }
 
   function requireWaterGPU() {
-    if (!gameLoadingAssetsReady || (!worldSnowEnabled && !loadingWaterGPURequired()) ||
-        (liquidWGPU && liquidWGPU.simActive && !liquidWGPU.failed)) return true;
+    if (!gameLoadingAssetsReady || (liquidWGPU && liquidWGPU.simActive && !liquidWGPU.failed)) return true;
+    if (isMobile) {
+      // A browser can discard the device while the phone is locked. The
+      // CPU owns inventory and the latest synchronized particle positions.
+      // Stop all shared-device work before stepping those same arrays.
+      if (liquidWGPU) {
+        hearthFireCancel();
+        abandonLoadingGPU(liquidWGPU);
+        liquidStepAcc = liquidPendingDt = 0;
+        liquidFrozenAll = false;
+        if (window.SluiceLoading) window.SluiceLoading.environment({ water: 'CPU', fire: 'CPU' });
+      }
+      return true;
+    }
+    if (!worldSnowEnabled && !loadingWaterGPURequired()) return true;
     return loadingPhysicsFailure('water', 'The GPU water solver is unavailable.');
   }
   function requireFireGPU() {
-    if (!gameLoadingAssetsReady || !loadingFireGPURequired() ||
-        (hearthFireGPU && hearthFireGPU.available && !hearthFireGPU.failed)) return true;
+    if (!gameLoadingAssetsReady || (hearthFireGPU && hearthFireGPU.available && !hearthFireGPU.failed)) return true;
+    if (isMobile && hearthFireGPU) {
+      hearthFireCancel();
+      if (window.SluiceLoading) window.SluiceLoading.environment({ fire: 'CPU' });
+    }
+    if (!loadingFireGPURequired()) return true;
     return loadingPhysicsFailure('fire', 'The GPU fire solver is unavailable.');
   }
 
@@ -68,47 +90,53 @@
     introSettledFrames = 0;
     introWarmupFramesRun = 0;
     gameLoadingFirstReadyAt = 0;
-    gameLoadingStableFrames = 0;
     clearLoadingFence();
     terrainWarmupFrames = 3;
     clearLoadingInput();
     if (window.SluiceLoading) {
       window.SluiceLoading.begin(label, gameLoadingAssetsReady ? 'scene' : 'boot', hasWork);
       window.SluiceLoading.environment({ version: GAME_VERSION, graphics: window.gm ? gm.activePreset : 'initializing',
+        gridCells: COLS * TOTAL_ROWS, particleLimit: LIQUID_MAX_PARTICLES,
         canvas: canvas.width + 'x' + canvas.height, water: liquidWGPU && liquidWGPU.simActive ? 'WebGPU' : 'CPU or initializing' });
     }
-    if (!hasWork) loadingTask('scene', 'running', 'Preparing terrain, clouds, water, and scenery at the destination.');
+    if (!hasWork) loadingTask('scene', 'running', 'Preparing terrain, clouds, water, and scenery at the destination.', null, label);
     if (window.SluiceAudio) window.SluiceAudio.setPaused(true);
   }
 
   // Two animation frames let the browser paint the opaque cover before any
   // synchronous world generation. Never perform that work in a click handler.
-  function queueSceneLoading(label, work) {
+  function queueSceneLoading(label, work, prepare) {
     // The art bench builds on DOMContentLoaded and needs synchronous state.
     if (!window.SluiceLoading) {
-      work();
+      work(prepare && prepare());
       if (!gameRafId) gameRafId = demoActivity.requestFrame(function (t) { lastTime = t; loop(t); });
       return;
     }
     beginSceneLoading(label, true);
-    loadingTask('world', 'running', label + '. Generating terrain and placing the rig.');
+    loadingTask('world', 'running', label + '.', null, label);
     gameLoadingWorkPending = true;
     var ticket = gameLoadingGeneration;
+    function failed(e) {
+      gameLoadingWorkPending = false;
+      window.__bootErr = String(e) + '\n' + (e.stack || '');
+      window.SluiceLoading.fail(e, 'world');
+      console.error('Scene preparation failed:', e);
+    }
     demoActivity.requestFrame(function () {
+      if (ticket !== gameLoadingGeneration) return;
+      // Read the save on the first of the two existing frames. The browser
+      // can then show the correct action before init occupies the next frame.
+      var input;
+      try { if (prepare) input = prepare(); } catch (e) { failed(e); return; }
       demoActivity.requestFrame(function () {
         if (ticket !== gameLoadingGeneration) return;
         try {
-          work();
-          loadingTask('world', 'done', (gameLoadingWorldDetail || 'Mine prepared') + '. ' + COLS + ' columns x ' + TOTAL_ROWS + ' rows.');
+          work(input);
+          loadingTask('world', 'done', (gameLoadingWorldDetail || label) + '. ' + COLS + ' columns x ' + TOTAL_ROWS + ' rows.');
           gameLoadingWorldDetail = '';
           gameLoadingWorkPending = false;
           if (!gameRafId) gameRafId = demoActivity.requestFrame(function (t) { lastTime = t; loop(t); });
-        } catch (e) {
-          gameLoadingWorkPending = false;
-          window.__bootErr = String(e) + '\n' + (e.stack || '');
-          if (window.SluiceLoading) window.SluiceLoading.fail(e);
-          console.error('Scene preparation failed:', e);
-        }
+        } catch (e) { failed(e); }
       });
     });
   }
@@ -192,11 +220,14 @@
     Promise.resolve(moonImagePromise).then(moonReady, moonReady);
     loadingTask('water', 'running', 'Waiting for the water backend and its startup checks.');
     loadingTask('fire', 'running', 'Waiting for the shared water GPU device.');
-    var waterReady = loadingAsset('water', water && water.readyPromise, PHYSICS_GPU_STARTUP_MS, function () {
+    var deadline = performance.now() + MOBILE_PHYSICS_STARTUP_MS;
+    function remaining() { return isMobile ? Math.max(0, deadline - performance.now()) : PHYSICS_GPU_STARTUP_MS; }
+    var waterReady = loadingAsset('water', water && water.readyPromise, remaining(), function () {
       var gpu = water && liquidWGPU === water && water.simActive && !water.failed;
+      if (!gpu && isMobile) abandonLoadingGPU(water);
       var cpuRequested = /[?&]cpuwater=1/i.test(location.search) || !USE_WEBGPU_LIQUID;
       if (window.SluiceLoading) window.SluiceLoading.environment({ water: gpu ? 'WebGPU' : 'CPU' });
-      return { ok: gpu || cpuRequested, required: loadingWaterGPURequired(), detail: gpu ? 'WebGPU water solver ready.' : cpuRequested ? 'CPU water solver selected.' : 'The GPU water solver did not become ready.' };
+      return { ok: gpu || cpuRequested, required: loadingWaterGPURequired(), detail: gpu ? 'WebGPU water solver ready.' : cpuRequested || isMobile ? 'CPU water solver selected.' : 'The GPU water solver did not become ready.' };
     }, function () { abandonLoadingGPU(water); });
     // Fire compilation depends on water's device. Its own bounded deadline
     // starts after that dependency settles, rather than expiring alongside it.
@@ -207,17 +238,20 @@
           loadingPhysicsFailure('fire', 'No shared GPU device is available.');
           return;
         }
+        if (window.SluiceLoading) window.SluiceLoading.environment({ fire: 'CPU' });
         loadingTask('fire', 'fallback', 'Using the CPU fire fallback. No shared GPU device is available.');
         return;
       }
       loadingTask('fire', 'running', 'Compiling and warming the combustion solver.');
-      return loadingAsset('fire', hearthFireReady, PHYSICS_GPU_STARTUP_MS, function () {
+      return loadingAsset('fire', hearthFireReady, remaining(), function () {
         var ready = hearthFireGPU && hearthFireGPU.available && !hearthFireGPU.failed;
+        if (!ready && isMobile && hearthFireGPU) hearthFireCancel();
         if (window.SluiceLoading) window.SluiceLoading.environment({ fire: ready ? 'WebGPU' : loadingFireGPURequired() ? 'unavailable' : 'CPU selected' });
         var startup = hearthFireGPU && hearthFireGPU.startup;
         return { ok: !!ready, required: loadingFireGPURequired(), detail: ready ? 'WebGPU combustion ready.' +
           (startup ? ' Startup: ' + startup.elapsedMs + ' ms; program times (ms): ' + JSON.stringify(startup.timings) + '.' : '') :
           /[?&]cpufire=1(?:&|$)/i.test(location.search) ? 'CPU fire solver explicitly selected.' :
+          isMobile ? 'Using CPU fire.' :
           hearthFireGPU && hearthFireGPU.errors.length ? hearthFireGPU.errors.join('; ') : 'The GPU fire solver did not become ready.' };
       }, hearthFireCancel);
     });
@@ -232,6 +266,19 @@
       introSettledFrames = 0;
       loadingTask('scene', 'running', 'Preparing terrain, clouds, water, and scenery at the destination.');
     });
+  }
+
+  // Count resident water only. The pool also holds snow, oil and minerals.
+  // Particle moves don't change the total and don't require a GPU readback.
+  var loadingWaterSeq = -1, loadingWaterSlots = -1, loadingWaterCount = 0;
+  function loadingWaterParticles() {
+    if (loadingWaterSeq !== liquidMutationSeq || loadingWaterSlots !== liquidCount) {
+      loadingWaterSeq = liquidMutationSeq;
+      loadingWaterSlots = liquidCount;
+      loadingWaterCount = 0;
+      for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 0) loadingWaterCount++;
+    }
+    return loadingWaterCount;
   }
 
   function loadingCacheCounts() {
@@ -255,8 +302,16 @@
       cloudTotal++;
       if (!veilTile.dirty && !veilTile.recolorDirty) clouds++;
     }
-    return { detail: ready + '/' + total + ' terrain chunks; ' + clouds + '/' + cloudTotal + ' cloud images; ' + Math.min(6, introSettledFrames) + '/6 complete frames.',
-      counts: { done: ready + clouds + Math.min(6, introSettledFrames), total: total + cloudTotal + 6, unit: 'checks' } };
+    var frames = Math.min(LOADING_COMPLETE_FRAMES, introSettledFrames);
+    var water = bathMode ? null : loadingWaterParticles();
+    return {
+      detail: ready + '/' + total + ' terrain chunks; ' + clouds + '/' + cloudTotal + ' cloud images; ' +
+        frames + '/' + LOADING_COMPLETE_FRAMES + ' complete frames.' + (water === null ? '' : ' ' + water + ' water particles.'),
+      counts: { done: ready + clouds + frames, total: total + cloudTotal + LOADING_COMPLETE_FRAMES, unit: 'checks',
+        waterParticles: water,
+        frames: { done: frames, total: LOADING_COMPLETE_FRAMES, unit: 'frames' },
+        terrain: { done: ready, total: total, unit: 'chunks' },
+        clouds: { done: clouds, total: cloudTotal, unit: 'images' } } };
   }
   function loadingSceneTask(state, detail) {
     var cache = loadingCacheCounts();
@@ -340,7 +395,6 @@
     if (gameLoadingWorkPending || !gameLoadingAssetsReady || introPhase === 'revealing') return;
     clearLoadingInput();
     if (!gameLoadingFence) {
-      var warmStart = performance.now();
       updateCamera();
       treesUpdate(0);
       updateWeather(0);
@@ -355,7 +409,7 @@
       render();
       // First-use GPU programs compile here, under the cover (046).
       if (prepareShaderWarmup()) {
-        introSettledFrames = 0; gameLoadingStableFrames = 0;
+        introSettledFrames = 0;
         loadingSceneTask('running');
         return;
       }
@@ -367,19 +421,15 @@
       var ready = materialsReady && gameLoadingAssetsReady && terrainChunkPendingThisFrame === 0 && loadingCloudsReady();
       introSettledFrames = ready ? introSettledFrames + 1 : 0;
       if (ready && !gameLoadingFirstReadyAt) gameLoadingFirstReadyAt = performance.now();
-      gameLoadingStableFrames = ready && performance.now() - warmStart <= 8 ? gameLoadingStableFrames + 1 : 0;
       loadingSceneTask('running');
-      // Require complete cache frames without expensive warmup work. A busy or
-      // slower device gets a bounded fallback after readiness, never an endless
-      // demand for a frame rate its selected preset cannot sustain.
-      if (introSettledFrames < 6 || (gameLoadingStableFrames < 6 &&
-          performance.now() - gameLoadingFirstReadyAt < 2000)) return;
+      // A complete frame can take more than 8 ms on a slower device. Require
+      // consecutive complete frames, then wait for the actual GPU queues.
+      if (introSettledFrames < LOADING_COMPLETE_FRAMES) return;
       loadingSceneTask(weatherBakeWorkerFailed ? 'fallback' : 'done', ' Planet and moon prepared.' +
         (weatherBakeWorkerFailed ? ' Cloud worker unavailable; images built on the main thread.' : ''));
       if (window.SluiceLoading) window.SluiceLoading.environment({ cloudWorker: weatherBakeWorkerFailed ? 'main-thread fallback' : 'available',
         graphics: window.gm ? gm.activePreset : 'default', canvas: canvas.width + 'x' + canvas.height });
       startLoadingFence();
-      if (window.SluiceLoading) window.SluiceLoading.stage('Preparing the first frame');
       return;
     }
     // Stop submitting while the completed scene drains, then give the browser
@@ -387,6 +437,8 @@
     if (!loadingFenceReady()) return;
     clearLoadingFence();
     terrainWarmupFrames = 0;
+    // Show the restored lunar view before lifting the loading cover.
+    if (lunarActive) drawLunarScene(0);
     introPhase = 'revealing';
     var ticket = gameLoadingGeneration;
     function reveal() {
@@ -409,6 +461,9 @@
   // Recovery and teleport destinations need the same material gate as boot.
   function prepareRecoveryScene() {
     if (introPhase !== 'done') return;
+    // The destination can render before the next simulation frame.
+    rocketWash.length = 0;
+    resetWashJets();
     updateCamera();
     // A cached town can still have all of its water and snow parked elsewhere.
     // Recoveries need the material gate even when its terrain remains warm.

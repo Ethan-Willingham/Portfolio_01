@@ -1,4 +1,5 @@
 // Run: node tools/sluice-menu-smoke.mjs
+// Add --cargo to exercise just the native cargo desk.
 // Optional DUMP=/tmp/sluice-menus saves screenshots outside the repository.
 // Owns a disposable Chrome for Testing profile and closes its exact process.
 import { spawn } from 'node:child_process';
@@ -11,6 +12,7 @@ import assert from 'node:assert/strict';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const port = Number(process.env.PORT || 8794), debugPort = port + 1000;
 const dump = process.env.DUMP;
+const cargoOnly = process.argv.includes('--cargo');
 if (dump) fs.mkdirSync(dump, { recursive: true });
 const profile = fs.mkdtempSync('/tmp/sluice-menu-smoke-');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -105,30 +107,54 @@ window.__menuSmoke = {
     player.x = nearestTownStationCol() * TILE - 9 * TILE;
     player.y = DECK_ROW * TILE - PLAYER_H; player.vx = player.vy = 0;
     player.fuel=maxFuel; player.hull=getMaxHull();
-    cargo=[];
+    cargo=[]; paydirt.held={}; forgeStock.coal=0;
+    if(kind === 'all') PAYDIRT_TYPES.forEach(function(type,i){paydirt.held[type.id]=i+1;});
     if(kind === 'mixed') cargo=[{type:'coal'},{type:'coal'}, {type:'gold'},{type:'gold'},{type:'gold'},
       {type:'gold',shiny:true},{type:'gold',shiny:true},{type:'unobtanium',shiny:true}];
     if(kind === 'all') ledgerOreList().forEach(function(type) {cargo.push({type:type,shiny:false},{type:type,shiny:true});});
     cam.snap=true; updateCamera();
   },
   manifest: function () { return {open:cargoManifestOpen,rows:cargoManifestRows(),summary:cargoManifestSummary(),
-    page:cargoManifestPage,layout:cargoManifestLayout(),button:cargoManifestButtonRect(),
-    fuel:player.fuel,hull:player.hull,tele:teleporters,bombs:bombsSmall,items:cargo.length}; },
-  manifestScan: function () {
-    var oldCtx=ctx,oldMono=ukMono,oldText=nsText,lines=[];
-    var c=document.createElement('canvas');c.width=canvas.width;c.height=canvas.height;ctx=c.getContext('2d');
-    ukMono=function(text,x,y,px,color,align,bold) {
-      oldMono(text,x,y,px,color,align,bold);var w=ctx.measureText(text).width;
-      lines.push({text:text,size:px,left:align==='right'?x-w:align==='center'?x-w/2:x,
-        right:align==='right'?x:align==='center'?x+w/2:x+w,top:y-px,bottom:y});
-    };
-    nsText=function(text,x,y,px,color,align) {
-      oldText(text,x,y,px,color,align);var w=nsTextW(text,px);
-      lines.push({text:text,size:px,left:align==='right'?x-w:align==='center'?x-w/2:x,
-        right:align==='right'?x:align==='center'?x+w/2:x+w,top:y,bottom:y+px});
-    };
-    try {drawCargoManifest();}finally {ctx=oldCtx;ukMono=oldMono;nsText=oldText;}
-    return lines;
+    fuel:player.fuel,hull:player.hull,tele:teleporters,bombs:bombsSmall,items:cargo.length,clock:timeOfDay}; },
+  holdRect: function (selector) {
+    var r=document.querySelector(selector).getBoundingClientRect(), c=canvas.getBoundingClientRect();
+    return {x:r.x-c.x, y:r.y-c.y, w:r.width, h:r.height};
+  },
+  caseFits: function () {
+    var shell=cargoView.case, w=shell.width, h=shell.height;
+    var bounds=shell.getBoundingClientRect();
+    var scale=document.querySelector('.hold-inspect').getBoundingClientRect();
+    if (bounds.right-scale.right<24 || bounds.bottom-scale.bottom<20) return false;
+    if (!cargoView.creek.paint || !cargoView.creek.clientWidth) return false;
+    // A continuous steel edge on both sides, with the same shoulder
+    // profile left and right. No transparent cuts inside the four bends.
+    var pixels=shell.getContext('2d').getImageData(0,0,w,h).data;
+    for(var y=0;y<h;y++) {
+      var first=-1;
+      for(var x=0;x<w;x++) {
+        var opaque=pixels[(y*w+x)*4+3]>0;
+        if(opaque && first===-1) first=x;
+        if(first!==-1 && opaque!==(x<w-first)) return false;
+      }
+      if(first<0 || first>10) return false;
+    }
+    return true;
+  },
+  holdFits: function () {
+    var panel=document.getElementById('hc-hold'), r=panel.getBoundingClientRect();
+    if(r.left<0 || r.top<0 || r.right>innerWidth || r.bottom>innerHeight) return false;
+    var buttons=panel.querySelectorAll('button');
+    for(var i=0; i<buttons.length; i++) {
+      var b=buttons[i];
+      if(b.offsetHeight<44 || b.offsetWidth<44 || b.scrollWidth>b.clientWidth+1) return false;
+    }
+    var info=panel.querySelector('.hold-detail');
+    for(var j=0;j<cargoView.rows.length;j++) {
+      cargoManifestSelect(j,false);
+      if(info.scrollHeight>info.clientHeight+1 || info.scrollWidth>info.clientWidth+1 ||
+          !info.textContent.includes(cargoView.rows[j].label)) return false;
+    }
+    return true;
   },
   seedLedger: function () { ledgerOreList().forEach(function (ore) { ledgerRecordOre(ore, false); }); },
   parkAtShop: function () { player.x = nearestTownStationCol() * TILE + TILE / 2 - PLAYER_W / 2; player.y = DECK_ROW * TILE - PLAYER_H; player.vx = player.vy = 0; player.onGround = true; },
@@ -199,7 +225,7 @@ async function shot(name, clip) {
   fs.writeFileSync(path.join(dump, name + '.png'), Buffer.from(result.data, 'base64'));
 }
 async function boot() {
-  await send('Page.navigate', { url:`http://127.0.0.1:${port}/grand-motherload.html` });
+  await send('Page.navigate', { url:`http://127.0.0.1:${port}/grand-motherload.html` + (cargoOnly ? '?nosave=1' : '') });
   let ready = false;
   for (let i=0; i<150; i++) { if (await ev('!!window.__menuSmoke')) { ready=true; break; } await sleep(100); }
   assert.ok(ready, 'game booted');
@@ -209,6 +235,53 @@ async function boot() {
   for (let i=0; i<600; i++) { if (await ev('__menuSmoke.state().intro === "done"')) break; await sleep(100); }
   assert.ok(await ev('__menuSmoke.state().intro === "done"'), 'game completed loading');
   if (await ev('__menuSmoke.state().paused')) await click('gm-resume-btn');
+}
+async function cargoChecks() {
+  // The HUD is mounted on the first gameplay frame after the intro finishes.
+  // Wait until its hatch can receive a real pointer event through the cover.
+  const hatchReady = `(() => {
+    const hatch = document.getElementById('hc-cargo');
+    if (!hatch || !hatch.offsetWidth) return false;
+    const r = hatch.getBoundingClientRect();
+    return hatch.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+  })()`;
+  for (let i=0; i<100; i++) {
+    if (await ev(hatchReady)) break;
+    if (await ev('__menuSmoke.state().paused')) await click('gm-resume-btn');
+    await sleep(100);
+  }
+  assert.ok(await ev(hatchReady), 'cargo hatch ready for a click');
+  await ev('__menuSmoke.seedCargo("mixed")');
+  await click('hc-cargo');
+  await check('cargo hatch opens inspector', '__menuSmoke.manifest().open');
+  await check('cargo prices group regular and shiny correctly', `(() => {const m=__menuSmoke.manifest(),g=m.rows.find(r=>r.type==='gold'&&!r.shiny),s=m.rows.find(r=>r.type==='gold'&&r.shiny);return m.rows.length===4 && m.summary.quantity===8 && m.summary.slots===20 && m.summary.total===62610 && m.summary.sale===62600 && g.quantity===3 && g.unitValue===200 && g.total===600 && s.quantity===2 && s.unitValue===1000 && s.total===2000;})()`);
+  await check('trays show samples, counts and the net pump price', `document.querySelector('.hold-value').textContent==='$62,600' &&
+    [...document.querySelectorAll('[data-stack]')].every(b=>b.querySelector('canvas') && !/[a-z]/i.test(b.textContent))`);
+  await key('ArrowRight');
+  await check('selected shiny premium', `document.querySelector('.hold-detail h3').textContent==='Shiny Gold' && document.querySelector('.hold-detail').title.includes('Shiny ×5') && document.querySelector('.hold-detail').textContent.includes('$2,000')`);
+  const beforeCargo=await ev('JSON.stringify({game:__menuSmoke.state(),hold:__menuSmoke.manifest()})');
+  await key('ArrowUp'); await key('t','KeyT'); await key('1','Digit1'); await key('Enter'); await key('c','KeyC');
+  await check('cargo browsing freezes rig and prevents other actions', `JSON.stringify({game:__menuSmoke.state(),hold:__menuSmoke.manifest()}) === ${JSON.stringify(beforeCargo)}`);
+  await shot('cargo-desktop');
+  await key('Escape');
+  await check('cargo Escape returns to game without pause', '!__menuSmoke.manifest().open && !__menuSmoke.state().paused');
+  await key('i','KeyI'); await click('hold-exit');
+  await check('I opens and cargo X closes', '!__menuSmoke.manifest().open && __menuSmoke.manifest().summary.total===62610');
+  await ev('__menuSmoke.seedCargo("all"); __menuSmoke.toggleCargo()');
+  for(const [width,height,mobile] of [[1440,900,false],[844,390,true],[667,375,true],[568,320,true]]) {
+    await size(width,height,mobile);await key('Home');
+    await check(`all cargo stacks and controls fit ${width}x${height}`, '__menuSmoke.holdFits()');
+    await check(`cargo rim and corners clear at ${width}x${height}`, '__menuSmoke.caseFits()');
+    await shot(`cargo-last-${width}x${height}`);
+  }
+  await check('all 64 ore variants and 12 bulk types remain reachable', `document.querySelectorAll('[data-stack]').length===76 && !document.querySelector('.hold-detail').textContent.includes('$')`);
+  await size(844,390,true); await key('Home');
+  await canvasClick(`__menuSmoke.holdRect('[data-stack="1"]')`,true);
+  await check('touch inspects second specimen', `document.querySelector('[aria-pressed=true][data-stack]').dataset.stack==='1'`);
+  await canvasClick(`__menuSmoke.holdRect('#hold-exit')`,true);
+  await ev('__menuSmoke.seedCargo("empty")');await canvasClick(`__menuSmoke.holdRect('#hc-cargo')`,true);
+  await check('empty cargo remains inspectable', `__menuSmoke.manifest().open && __menuSmoke.manifest().summary.total===0 && document.querySelector('.hold-detail').textContent==='Empty' && !document.querySelector('[data-stack]')`);
+  await shot('cargo-empty-phone');await key('i','KeyI');
 }
 try {
   await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
@@ -230,6 +303,23 @@ try {
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
   await send('Network.setBlockedURLs', { urls:['*googletagmanager.com*','*google-analytics.com*'] });
   await size(1440,900); await boot();
+  if (cargoOnly) await cargoChecks();
+  else await remainingMenus();
+  assert.deepEqual(errors, [], 'browser console and runtime errors');
+  console.log(`PASS ${checks} menu checks, no browser errors`);
+} finally {
+  if(ws) ws.close();
+  if (chrome?.pid && chrome.exitCode === null && chrome.signalCode === null) {
+    await new Promise(resolve => {
+      const timer = setTimeout(() => chrome.kill('SIGKILL'), 5000);
+      chrome.once('exit', () => { clearTimeout(timer); resolve(); });
+      chrome.kill();
+    });
+  }
+  server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
+  fs.rmSync(profile, { recursive:true, force:true, maxRetries:6, retryDelay:150 });
+}
+async function remainingMenus() {
   for (const [width,height] of [[844,390],[667,375]]) {
     await size(width,height);
     for (const zoom of ['out','in']) {
@@ -361,36 +451,7 @@ try {
   await ev('__menuSmoke.stockWheel()');
   await send('Input.dispatchKeyEvent',{type:'keyDown',key:'q',code:'KeyQ'});await sleep(200);await shot('item-wheel');
   await send('Input.dispatchKeyEvent',{type:'keyUp',key:'q',code:'KeyQ'});
-  await ev('__menuSmoke.seedCargo("mixed")');
-  await canvasClick('__menuSmoke.manifest().button');
-  await check('cargo hatch opens inspector', '__menuSmoke.manifest().open');
-  await check('cargo prices group regular and shiny correctly', `(() => {const m=__menuSmoke.manifest(),g=m.rows.find(r=>r.type==='gold'&&!r.shiny),s=m.rows.find(r=>r.type==='gold'&&r.shiny);return m.rows.length===4 && m.summary.quantity===8 && m.summary.slots===20 && m.summary.total===62610 && g.quantity===3 && g.unitValue===200 && g.total===600 && s.quantity===2 && s.unitValue===1000 && s.total===2000;})()`);
-  const beforeCargo=await ev('JSON.stringify({game:__menuSmoke.state(),hold:__menuSmoke.manifest()})');
-  await key('ArrowUp'); await key('t','KeyT'); await key('1','Digit1'); await key('Enter'); await key('c','KeyC');
-  await check('cargo browsing freezes rig and prevents other actions', `JSON.stringify({game:__menuSmoke.state(),hold:__menuSmoke.manifest()}) === ${JSON.stringify(beforeCargo)}`);
-  await shot('cargo-desktop');
-  await key('Escape');
-  await check('cargo Escape returns to game without pause', '!__menuSmoke.manifest().open && !__menuSmoke.state().paused');
-  await key('i','KeyI'); await canvasClick('__menuSmoke.manifest().layout.close');
-  await check('I opens and cargo X closes', '!__menuSmoke.manifest().open && __menuSmoke.manifest().summary.total===62610');
-  await ev('__menuSmoke.seedCargo("all"); __menuSmoke.toggleCargo()');
-  for(const [width,height,mobile] of [[1440,900,false],[844,390,true],[667,375,true],[568,320,true]]) {
-    await size(width,height,mobile);await key('Home');
-    const pageCount=await ev('__menuSmoke.manifest().layout.pages');
-    for(let page=0;page<pageCount;page++) {
-      await check(`cargo text and controls fit ${width}x${height} page ${page+1}`, `(() => {const L=__menuSmoke.manifest().layout;return L.x>=0&&L.y>=0&&L.y+L.h<=__menuSmoke.state().height&&L.close.w>=44&&L.next.h>=44&&__menuSmoke.manifestScan().every(t=>t.size>=11&&t.left>=L.x&&t.right<=L.x+L.w&&t.top>=L.y&&t.bottom<=L.y+L.h);})()`);
-      if(page<pageCount-1) await key('ArrowRight');
-    }
-    await shot(`cargo-last-${width}x${height}`);
-  }
-  await check('all 64 mineral variants remain reachable', '__menuSmoke.manifest().rows.length===64 && __menuSmoke.manifest().page===__menuSmoke.manifest().layout.pages-1');
-  await size(844,390,true);await key('Home');
-  await canvasClick('__menuSmoke.manifest().layout.next',true);
-  await check('touch pages cargo forward', '__menuSmoke.manifest().page===1');
-  await canvasClick('__menuSmoke.manifest().layout.close',true);
-  await ev('__menuSmoke.seedCargo("empty")');await canvasClick('__menuSmoke.manifest().button',true);
-  await check('empty cargo remains inspectable', '__menuSmoke.manifest().open && __menuSmoke.manifest().summary.total===0 && __menuSmoke.manifestScan().some(t=>t.text === "Your hold is empty.")');
-  await shot('cargo-empty-phone');await key('i','KeyI');
+  await cargoChecks();
   await ev('__menuSmoke.resetConsole()');
   await send('Emulation.setUserAgentOverride', { userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1' });
   await size(844,390,true,3); await boot();
@@ -422,11 +483,4 @@ try {
   await click('gm-fullscreen-btn'); await sleep(400);
   await check('fullscreen console stays visible', 'document.body.classList.contains("gm-fs") && document.getElementById("game-canvas").getBoundingClientRect().bottom<=innerHeight');
   await shot('console-fullscreen-phone');
-  assert.deepEqual(errors, [], 'browser console and runtime errors');
-  console.log(`PASS ${checks} menu checks, no browser errors`);
-} finally {
-  if(ws) ws.close();
-  if(chrome) { chrome.kill(); await new Promise(resolve=> {if(chrome.exitCode!==null) resolve();else {chrome.once('exit',resolve);setTimeout(resolve,2000);} }); }
-  server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
-  fs.rmSync(profile,{recursive:true,force:true});
 }

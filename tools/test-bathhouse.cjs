@@ -35,9 +35,10 @@ function fixture(fps = 60) {
     tileAt(r,c) { return r>=4 ? {type:'dirt'} : null; }, solidAt(x,y,w,h) { return y+h>128; },
   };
   vm.createContext(s);
-  for (const file of ['072-bath','073-bath-interior','074-bath-service','074-bath-skin','074-bath-silos','074-bath-thermal','074-bath-tools','074-bath-vapor','077-hearth-materials','077-hearth-combustion','077-hearth-fracture','077-hearth-geometry','077-hearth-physics','078-fire-bridge','078-hearth-interaction','078-hearth-room','078-hearth-station','079-forge-resources','348-sky-slimes']) vm.runInContext(fs.readFileSync('js/sluice/'+file+'.js','utf8'),s);
+  for (const file of ['072-bath','073-bath-interior','074-bath-service','074-bath-motion','074-bath-skin','074-bath-silos','074-bath-thermal','074-bath-tools','074-bath-vapor','077-hearth-materials','077-hearth-combustion','077-hearth-fracture','077-hearth-geometry','077-hearth-physics','078-fire-bridge','078-hearth-hand','078-hearth-interaction','078-hearth-room','078-hearth-station','079-forge-resources','081-creek','348-sky-slimes']) vm.runInContext(fs.readFileSync('js/sluice/'+file+'.js','utf8'),s);
   // Rig contact has its own physics suite; this fixture exercises service.
   s.skySlimeRigContact = () => null;
+  s.p3 = {shells:0, earned:0, archive:[], vent:false};
   s.bathPickSite();
   // The furnace now fits the actual copper shoulders in camera space.
   s.bathMode = true; s.bathCamPin(); s.bathMode = false;
@@ -67,6 +68,33 @@ function setBathTemperature(s, temperature = 42) {
   const t=s.bathThermal;
   for(let i=0;i<72;i++){t.energy[i]=t.capacity[i]*(temperature-20);t.temperature[i]=temperature;}
   t.meanC=temperature;t.copperC=temperature;s.bathHeat=(temperature-20)/28;
+}
+
+{
+  const {s}=fixture();
+  s.bathMode=s.bathRoomReady=true;s.bathCamPin();s.hearthHand.mode='hand';
+  s.forgeGive('coal',4);boilerTools(s);s.bathSiloPut(0,0,9500,20);
+  const press=key=>assert(s.hearthRoomKey({key}));
+  function runTap(frames) {
+    for(let i=0;i<frames;i++)s.bathTapTick(1/60);
+    s.bathWater=s.bathBasinCount();
+    assert.equal(s.bathWater+s.bathWaterCount(),9500,'valve only charges for emitted water');
+  }
+  assert.equal(s.bathGuide().action,'fill');
+  press('w');runTap(30);press('w');
+  const partial=s.bathWater;assert(partial>0 && partial<4000);
+  runTap(60);assert.equal(s.bathWater,partial,'stop closes the tap during a pour');
+  press('w');runTap(240);assert.equal(s.bathWater,7000,'resumed fill stops at the 70 L mark');
+  assert.equal(s.bathGuide().action,'drop');
+  press('c');assert.equal(s.forgeCount('coal'),3);
+  assert.equal(s.bathGuide().action,'light');
+  press('f');
+  for(let i=0;i<90;i++)s.hearthRoomTick(1/60);
+  assert(s.hearthBeds.boiler.chunks.some(b=>b.lit),'the quick strike ignites a moving piece');
+  assert.equal(s.bathGuide().action,'pump');
+  press('b');assert(s.hearthBeds.boiler.air>0.1);
+  press('w');runTap(120);assert.equal(s.bathWater,8000,'a top-up uses only 10 L');
+  console.log('PASS measured tap, stop and resume, quick fuel, ignition and bellows');
 }
 
 {
@@ -117,8 +145,11 @@ function setBathTemperature(s, temperature = 42) {
 {
   const {s}=fixture();
   const bathCol=s.banyaX/s.TILE;
-  for(let c=s.DECK_RIGHT_COL+1;c<=bathCol+6;c++)
-    assert.equal(s.world[4][c].type,'foundation','continuous apron from town through the whole banya');
+  assert.equal(bathCol,s.DECK_CENTER_COL+19);
+  for(let c=s.DECK_RIGHT_COL+1;c<bathCol-2;c++)
+    assert.equal(s.world[4][c].type,'dirt','the approach stays mineable');
+  for(let c=bathCol-2;c<=bathCol+6;c++)
+    assert.equal(s.world[4][c].type,'foundation','the whole banya has a local plinth');
   assert.equal(s.world[4][bathCol+7].type,'dirt','ground beyond the apron stays mineable');
   assert.equal(s.world[5][bathCol].type,'dirt','only the surface row is reinforced');
   s.world[4][bathCol]=null;s.terrainClearedKinds['4:'+bathCol]='dirt';
@@ -233,7 +264,7 @@ for (const fps of [30,60,144]) {
 }
 {
  const f=fixture(),s=f.s;
- s.skySlimeSpawn(); f.advance(85); s.bathMode=true;
+ s.skySlimeSpawn(); s.skySlimeNext=1e6; f.advance(85); s.bathMode=true;
  s.siphon.tank=[900,0,1234,567,890]; s.bathSupplies[0]=100; s.cargo=[{type:'coal'}];
  s.bathRoomReady=true;
  s.cargo=Array.from({length:3},()=>({type:'coal'}));
@@ -537,7 +568,7 @@ for (const dev of [false, true]) {
 
 {
   const {s}=fixture();s.bathMode=true;s.devMode=true;
-  const key=k=>s.hearthRoomKey({key:k,repeat:false});
+  const key=k=>s.hearthRoomKey({key:k,shiftKey:k==='c'||k==='f',repeat:false});
   key('c');assert.equal(s.hearthBeds.boiler.chunks.length,0,'fuel shortcut selects the preview without placing it');
   const body=s.hearthLoadCoal('boiler',160,150),box=s.hearthRoomLayout().box;
   key('b');key('f');assert.equal(s.hearthView,'bath');

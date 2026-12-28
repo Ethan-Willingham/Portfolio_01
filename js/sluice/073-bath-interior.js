@@ -41,10 +41,30 @@
     // This is the dry copper behind the liquid layer. A flat blue field made
     // a zero-litre tub look full before the hose had emitted any water.
     c.save(); c.beginPath(); bathVesselPath(c, curve, 0, 0); c.clip();
-    var shade = c.createLinearGradient(0, curve.y0 - 16, 0, curve.y0 + curve.D);
-    shade.addColorStop(0, BLD.woodDeep); shade.addColorStop(0.5, BLD.woodDark);
-    shade.addColorStop(0.88, BLD.woodBase); shade.addColorStop(1, BLD.woodMid);
-    c.fillStyle = shade; c.fillRect(curve.x0, curve.y0 - 16, curve.x1 - curve.x0, curve.D + 16);
+    var x0=curve.x0, w=curve.x1-x0, y0=curve.y0-16;
+    bathWash(c,x0,y0,w,curve.D+16,['#12212c','#2d464c','#5a685f','#304854','#0d1e32']);
+    bathTileMural(c,x0,y0,w);
+    // Glazed earthenware tiles. The dark grout and the brass border run
+    // behind the actual liquid and stay visible wherever the basin is dry.
+    var cols=24,tw=w/cols;
+    for(var row=0;row<7;row++)for(var cell=0;cell<cols;cell++){
+      var x=x0+cell*tw,y=y0+row*31,u=hearthArtHash(cell+row*91);
+      c.fillStyle='rgba(126,182,166,'+(.06+u*.12)+')';c.fillRect(x+1,y+1,tw-2,29);
+      c.fillStyle='#92c9c234';c.fillRect(x+1,y+1,tw-2,1.5);c.fillRect(x+1,y+1,1,27);
+      c.fillStyle='#1327384d';c.fillRect(x+1,y+28,tw-1,3);c.fillRect(x+tw-2,y+2,2,26);
+    }
+    bathWash(c,x0,y0,w,curve.D+16,['#110c1e80','#1a283951','#2c293637','#1b29394e','#110c1e80'],true);
+    bathWash(c,x0,y0,w,24,['#1d1823','#995638','#f0bc76','#69402e','#3d2521','#162332']);
+    c.fillStyle='#192d36';c.fillRect(x0,y0+4,w,14);
+    for(var i=0;i<40;i++){
+      var x=x0+(i+.5)*w/40,y=y0+11;
+      bathShape(c,'#a87549',[x-6,y,x,y-5,x+6,y,x,y+5]);
+      bathShape(c,'#ead09a',[x-3,y,x,y-3,x+3,y,x,y+3]);
+      c.fillStyle='#539997';c.fillRect(x+9,y-1.5,3,3);
+    }
+    bathTileStars(c,x0+w/2,y0);
+    // Amber pools of light move with the fire, separate from boiler heat.
+    for(var k=-1;k<=1;k+=2)bathGlow(c,x0+w*.5+k*167,y0+10,155,'#ffd080',.24);
     var heat = bathCopperWarmth();
     if (heat.warm > 0) {
       c.fillStyle = bathCopperTint(c, curve, BLD.redBright, heat.warm * 0.16);
@@ -54,22 +74,6 @@
       c.fillStyle = bathCopperTint(c, curve, BLD.warmGlow, heat.glow * 0.24);
       c.fillRect(curve.x0, curve.y0 - 16, curve.x1 - curve.x0, curve.D + 16);
     }
-    // Joined copper sheets and a few hammer marks read as a solid lining.
-    // They stay fixed when the real water moves across them.
-    for (var panel = 1; panel < 12; panel++) {
-      var x = curve.x0 + (curve.x1 - curve.x0) * panel / 12;
-      var bottom = curve.y0 + curve.depthAt(x);
-      c.strokeStyle = hearthArtColor(BLD.woodDeep, 0.48); c.lineWidth = 2;
-      c.beginPath(); c.moveTo(x, curve.y0 - 16); c.lineTo(x, bottom); c.stroke();
-      c.strokeStyle = hearthArtColor(BLD.woodPale, 0.16); c.lineWidth = 0.8;
-      c.beginPath(); c.moveTo(x + 2, curve.y0 - 16); c.lineTo(x + 2, bottom); c.stroke();
-      for (var mark = 0; mark < 4; mark++) {
-        var px = x - 18 - hearthArtHash(panel * 53 + mark * 11) * 38;
-        var py = curve.y0 + (bottom - curve.y0) * (0.18 + mark * 0.2);
-        c.fillStyle = hearthArtColor(BLD.woodDeep, 0.14); c.fillRect(px, py, 4, 1.5);
-        c.fillStyle = hearthArtColor(BLD.woodPale, 0.10); c.fillRect(px, py + 1.5, 3, 0.8);
-      }
-    }
     c.restore();
   }
   function bathDrawVessel(c) {
@@ -77,7 +81,8 @@
     var bottom = bathInteriorBottom(), left = cam.x - 2, width = screenW + 4;
     // The physical liner contains the water. Keep the sides visible so an
     // overflowing sheet can fall all the way to the floor before it is lost.
-    c.fillStyle = BLD.woodDeep; c.fillRect(left, bottom - 11, width, screenH);
+
+    bathInteriorTimber(c, curve.x0 - 161, bottom - 12, 189, 14);
     // Offset outward along the true bowl normal. The water-facing edge stays
     // exactly on depthAt(), including the steep shoulders near each lip.
     bathRimBand(c, curve, 0, 24, BLD.outline);
@@ -246,81 +251,124 @@
     c.beginPath(); c.moveTo(0, -15); c.lineTo(5, -11); c.lineTo(0, -7); c.lineTo(-5, -11); c.closePath(); c.fill();
     c.restore();
   }
+  function bathSupplyWall(c, curve, floor) {
+    c.save(); c.translate(curve.x0, floor);
+    c.beginPath(); c.rect(-161, 14, 161, 214); c.clip();
+    c.fillStyle = '#2b1a21'; c.fillRect(-161, 14, 161, 214);
+    for (var i = 0; i < 10; i++) {
+      for (var j = 0; j < 5; j++) {
+        var x = -196 + j * 50 + (i % 2) * 25;
+        c.fillStyle = (i + j) % 3 ? '#43282a' : '#4f302c';
+        c.fillRect(x, 18 + i * 21, 48, 19);
+      }
+    }
+    bathInteriorTimber(c, -161, 12, 20, 215);
+    bathInteriorTimber(c, -25, 12, 24, 215);
+    c.lineJoin = 'round';
+    c.beginPath(); c.moveTo(-116, 14); c.lineTo(-116, 56); c.lineTo(-62, 56); c.lineTo(-62, 182); c.lineTo(-8, 182); c.lineTo(-8, 240);
+    c.strokeStyle = '#1b151e'; c.lineWidth = 15; c.stroke();
+    c.strokeStyle = '#9d5d36'; c.lineWidth = 10; c.stroke();
+    c.strokeStyle = '#d69b5d'; c.lineWidth = 2; c.stroke();
+    for (var k = 0; k < 2; k++) {
+      c.fillStyle = '#24222c'; c.fillRect(-71, 78 + k * 77, 18, 8);
+      c.fillStyle = '#7c807a'; c.fillRect(-70, 79 + k * 77, 16, 2);
+    }
+    c.fillStyle = '#241923'; c.fillRect(-130, 31, 28, 11);
+    c.fillStyle = '#656570'; c.fillRect(-128, 33, 24, 3);
+    hearthIronBolt(c, -116, 38, 2);
+    c.translate(-62, 121);
+    for (var r = 0; r < 4; r++) {
+      c.beginPath(); c.arc(0, 0, 26 - r * 2.5, 0, Math.PI * 2);
+      c.fillStyle = ['#241621','#b47743','#4d3024','#d8b98a'][r]; c.fill();
+    }
+    for (var m = -5; m <= 5; m++) {
+      c.save(); c.rotate(m * 0.42);
+      c.fillStyle = m > 2 ? '#a94a30' : '#5b382b'; c.fillRect(-1, -17, 2, 4);
+      c.restore();
+    }
+    c.rotate(-2.1 + 4.2 * Math.min(1, Math.max(0, ((bathThermal ? bathThermal.copperC : 20) - 20) / 68)));
+    c.fillStyle = '#a33a28'; c.fillRect(-1.4, -14, 2.8, 19); hearthIronBolt(c, 0, 0, 3);
+    c.restore();
+  }
+
   function bathDrawInteriorWall(view) {
     var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
     var c = ctx, x = view ? view.x : cam.x, top = view ? view.y : cam.y;
     var width = view ? view.w : screenW, height = view ? view.h : screenH, floor = F.fr * TILE;
-    var bounds = bathToolBounds(), left = bounds.left + 18, right = bounds.right + 24;
-    var mid = (curve.x0 + curve.x1) / 2, beamY = bounds.top - 26;
+    var bounds = bathToolBounds(), mid = (curve.x0 + curve.x1) / 2;
     c.save();
     c.fillStyle = BLD.woodDeep; c.fillRect(x, top, width, height);
-    // Broad shiplap courses sit in quiet shadow behind the raised joinery.
-    c.fillStyle = hearthArtColor(BLD.woodDark, 0.6); c.fillRect(x, top, width, floor - top);
-    for (var row = Math.floor(top / 42); row * 42 < floor; row++) {
-      var by = row * 42, tint = hearthArtHash(row * 43);
-      c.fillStyle = hearthArtColor(BLD.woodBase, 0.06 + tint * 0.05);
-      c.fillRect(x, by + 2, width, 38);
-      c.fillStyle = hearthArtColor(BLD.woodDeep, 0.45); c.fillRect(x, by + 40, width, 2);
-      c.fillStyle = hearthArtColor(BLD.woodMid, 0.10); c.fillRect(x, by + 2, width, 1);
-      // Sparse grain follows the boards, never a full-height stripe pattern.
-      for (var bx = Math.floor(x / 180) * 180; bx < x + width; bx += 180) {
-        var seed = row * 91 + bx, gx = bx + 24 + hearthArtHash(seed) * 100;
-        var gy = by + 12 + hearthArtHash(seed + 7) * 18;
-        c.fillStyle = hearthArtColor(BLD.woodDeep, 0.18); c.fillRect(gx, gy, 20, 1);
-        c.fillRect(gx + 13, gy + 3, 9, 1);
+    bathAlpineRoom(c,floor);
+    var detailScale = Math.max(.85, Math.min(1.24,.74 / worldScale));
+    var glassTop = floor-220, glassHeight=190;
+    // Keep working rails slim against the valley. The carriage brings out
+    // the full depth of the channel when the hoist is in use.
+    var railY=bounds.top-8;
+    if (bathTool.mode==='hose' || bathTool.mode==='claw') bathToolDrawRail(c,bounds);
+    else {
+      c.fillStyle='#211925'; c.fillRect(655, railY-4, 968, 9);
+      c.fillStyle='#8f6946'; c.fillRect(655, railY-3, 968, 4);
+      c.fillStyle='#ebbf79'; c.fillRect(655, railY-3, 968, 1);
+      for(var xRail=655; xRail<=1612; xRail+=119) {
+        c.fillStyle='#202330'; c.fillRect(xRail-6, railY-6, 12, 13);
+        hearthIronBolt(c,xRail,railY,2.6);
       }
+      c.fillStyle='#2e2023';c.fillRect(mid-2,railY,4,11);
     }
-    // A shallow timber roof and pegged posts make the large upper wall a room.
-    var rise = Math.max(0, Math.min(100, beamY - top - 24 / worldScale));
-    c.fillStyle = hearthArtColor(BLD.woodDeep, 0.6);
-    c.beginPath(); c.moveTo(x, top); c.lineTo(x + width, top);
-    c.lineTo(x + width, beamY); c.lineTo(right, beamY);
-    c.lineTo(mid, beamY - rise); c.lineTo(left, beamY); c.lineTo(x, beamY); c.closePath(); c.fill();
-    if (rise > 30) bathInteriorTimber(c, mid - 8, beamY - rise, 16, rise + 8);
-    c.strokeStyle = BLD.woodDeep; c.lineWidth = 24; c.lineJoin = 'round';
-    c.beginPath(); c.moveTo(left, beamY); c.lineTo(mid, beamY - rise); c.lineTo(right, beamY); c.stroke();
-    c.strokeStyle = BLD.woodDark; c.lineWidth = 16; c.stroke();
-    c.strokeStyle = hearthArtColor(BLD.woodBase, 0.65); c.lineWidth = 2;
-    c.beginPath(); c.moveTo(left, beamY - 6); c.lineTo(mid, beamY - rise - 6); c.lineTo(right, beamY - 6); c.stroke();
-    bathInteriorTimber(c, left - 12, beamY, 24, floor - beamY + 18);
-    bathInteriorTimber(c, right - 12, beamY, 24, floor - beamY + 18);
-    bathInteriorTimber(c, left - 22, beamY - 7, right - left + 44, 28);
-    for (var side = 0; side < 2; side++) {
-      var px = side ? right : left, dir = side ? -1 : 1;
-      c.strokeStyle = BLD.woodDeep; c.lineWidth = 17;
-      c.beginPath(); c.moveTo(px, beamY + 74); c.quadraticCurveTo(px + dir * 26, beamY + 34, px + dir * 68, beamY + 18); c.stroke();
-      c.strokeStyle = BLD.woodDark; c.lineWidth = 11; c.stroke();
-      hearthIronBolt(c, px, beamY + 8, 2.5);
+    for(var k=0;k<2;k++){
+      var lx=mid+(k?167:-167), ly=curve.y0-101;
+      c.fillStyle='#181019';c.fillRect(lx-3,railY+3,6,ly-railY-2);
+      c.fillStyle='#d48f4d';c.fillRect(lx-1.6,railY+3,1.5,ly-railY);
+      bathInteriorLantern(c,lx,ly,detailScale*1.42);
     }
-    bathToolDrawRail(c, bounds);
-    var detailScale = Math.max(0.65, 0.6 / worldScale), signY = curve.y0 - 104;
-    var lintelY = signY + 17 * detailScale;
-    bathInteriorTimber(c, left, lintelY, right - left, 15 * detailScale);
-    // The lanterns and nameboard all mount to the same carved lintel.
-    for (var k = 0; k < 2; k++) {
-      var lx = curve.x0 + (curve.x1 - curve.x0) * (k ? 0.82 : 0.18);
-      bathInteriorLantern(c, lx, lintelY + 6 * detailScale, detailScale * 1.35);
-    }
-    bathInteriorNameboard(c, mid, signY, detailScale);
-    // Keep the old supply outlet exactly on its conserved emission point.
-    var tapX = (F.tubs[0][0] + 2) * TILE, tapY = (F.fr - 4) * TILE;
+    var roomForSign = worldScale>.63 && !['falls','cold','bucket'].some(function(key){
+      var gear = bathFixture(key);
+      return gear.on && Math.abs(gear.x-mid)<(key==='bucket'?144:195);
+    });
+    if(roomForSign)bathInteriorNameboard(c,mid,floor-56,.80);
+    if(typeof bathWallDetails==='function')bathWallDetails(c,curve,295,floor,glassTop,glassHeight);
+    // The rubber seal ends at the actual origin of the jet.
+    var tap = bathTapPoint(), tapX = tap.x, tapY = tap.y;
     c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = BLD.outline; c.lineWidth = 12;
-    c.beginPath(); c.moveTo(left + 16, beamY + 26); c.lineTo(left + 16, tapY - 28);
+    c.beginPath(); c.moveTo(652, floor-175); c.lineTo(652, tapY - 28);
     c.lineTo(tapX - 20, tapY - 28); c.quadraticCurveTo(tapX, tapY - 28, tapX, tapY - 8);
     c.lineTo(tapX, tapY); c.stroke();
     c.strokeStyle = BLD.goldDark; c.lineWidth = 8; c.stroke();
     c.strokeStyle = hearthArtColor(BLD.goldBright, 0.65); c.lineWidth = 1.5; c.stroke();
     for (var clamp = 0; clamp < 2; clamp++) {
       var cy = tapY - 50 - clamp * 72;
-      if (cy < beamY + 30) continue;
-      c.fillStyle = BLD.metalDark; c.fillRect(left + 8, cy, 16, 6);
-      hearthIronBolt(c, left + 11, cy + 2, 1.4);
+      if (cy < floor-175) continue;
+      c.fillStyle = BLD.metalDark; c.fillRect(644, cy, 16, 6);
+      hearthIronBolt(c, 648, cy + 2, 1.4);
     }
-    c.fillStyle = BLD.metalDark; c.fillRect(tapX - 8, tapY - 5, 16, 6);
+    c.save(); c.translate(tapX, tapY);
+    c.fillStyle = BLD.outline; c.fillRect(-12, -20, 24, 21);
+    c.fillStyle = BLD.goldDark; c.fillRect(-9, -20, 18, 16);
+    c.fillStyle = BLD.goldBright; c.fillRect(-5, -20, 4, 16);
+    c.fillStyle = BLD.metalDark; c.fillRect(-11, -6, 22, 6);
+    c.fillStyle = BLD.metalLight; c.fillRect(-10, -6, 20, 2);
+    c.translate(0, -23);
+    c.scale(Math.max(1, 0.78 / worldScale), Math.max(1, 0.78 / worldScale));
+    c.rotate(bathTap.flow * 2.4);
+    c.beginPath(); c.arc(0, 0, 17, 0, Math.PI * 2); c.fillStyle = '#20272b'; c.fill();
+    for (var spoke = 0; spoke < 3; spoke++) {
+      c.rotate(2 * Math.PI / 3); c.fillStyle = '#9fc8c3'; c.fillRect(-2, 0, 4, 15);
+    }
+    c.lineWidth = 5; c.strokeStyle = BLD.outline; c.stroke();
+    c.lineWidth = 3; c.strokeStyle = bathTap.left ? '#92edd8' : BLD.goldPale; c.stroke();
+    hearthIronBolt(c, 0, 0, 5); c.restore();
     // The waiting landing remains level with the actual guest contacts.
     var landingLeft = (F.c0 - 1) * TILE, landingRight = curve.x0 - 8;
     bathInteriorTimber(c, landingLeft, floor, landingRight - landingLeft, 18);
     c.fillStyle = BLD.woodMid; c.fillRect(landingLeft, floor, landingRight - landingLeft, 2);
+    // Allow the instrument to clear the control rack even on a short screen.
+    var panel = hearthRoomLayout().controls;
+    var clearance = curve.x0 - cam.x - (panel.x + panel.w + 13) / worldScale;
+    if (clearance > 45) {
+      var gaugeScale = Math.min(1, clearance / 150);
+      c.save(); c.translate(curve.x0, floor); c.scale(gaugeScale, gaugeScale);
+      c.translate(-curve.x0, -floor); bathSupplyWall(c, curve, floor); c.restore();
+    }
     c.fillStyle = BLD.woodDeep; c.fillRect(curve.x0, curve.y0 - 16, curve.x1 - curve.x0, curve.D + 24);
     bathDrawDryLiner(c, curve);
     c.restore();
@@ -342,9 +390,17 @@
       if (foreground) ctx = foreground;
       ctx.setTransform(ws, 0, 0, ws, -Math.round(cam.x * ws), -Math.round(cam.y * ws));
       bathArrivalDraw(ctx);
+      if (typeof bathAtmosphere === 'function') bathAtmosphere(ctx);
+      if (typeof bathLoftDraw === 'function') bathLoftDraw(ctx);
+      if (typeof bathPlayDraw === 'function') bathPlayDraw(ctx);
+      if (typeof bathBellDraw === 'function') bathBellDraw(ctx);
       bathDrawGuests();
+      if (typeof bathPersonDraw === 'function') bathPersonDraw(ctx);
+      if (typeof bathLoftGlass === 'function') bathLoftGlass(ctx);
       if (typeof bathThermalDraw === 'function') bathThermalDraw(ctx);
       bathToolDraw(ctx);
+      if (typeof bathDrawHand === 'function') bathDrawHand(ctx);
+      bathDrawGuestLabels(ctx);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       hearthButtons = [];
       hearthDrawStation(ctx);

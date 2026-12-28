@@ -21,7 +21,7 @@ const s = {
   introPhase: 'done', gamePaused: false, gameOver: false, gameWon: false,
   shopOpen: false, shopState: 'closed', ledgerOpen: false, cargoManifestOpen: false,
   itemWheel: { open: false }, bathMode: false, skySlimeCapture: () => null,
-  sfxPlay: noop, drilling: null
+  sfxPlay: noop, drilling: null, p3: { pump: 0 }, p3Jet: { armed: false, pointer: null }
 };
 for (const key of arrays) s[key] = [];
 s.addLiquidParticle = (type, x, y, vx, vy, origin = 0) => {
@@ -39,11 +39,12 @@ s.removeLiquidParticle = i => {
 };
 vm.createContext(s);
 for (const file of ['071-liquid-catalog', '073-liquid-deposits', '074-bath-service', '074-bath-silos',
-  '075-liquid-tool', '156-particle-weather', '159-snow-physics']) {
+  '075-liquid-tool', '154-wind', '156-particle-weather', '159-snow-physics']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sluice', file + '.js'), 'utf8'), s);
 }
 function reset() {
   s.liquidCount = 0;
+  s.p3.pump = 0; s.p3Jet.armed = false; s.p3Jet.pointer = null;
   for (const key of arrays) s[key].length = 0;
   s.liquidWorldSolidAt = () => false;
   s.SNOW_ACTIVE_CAP = 36000;
@@ -105,7 +106,10 @@ const saved = JSON.parse(JSON.stringify(s.siphonSave()));
 s.siphonRestore(saved);
 assert.deepEqual(Array.from(s.siphon.tank), [1, 0, 0, 0, 0, 3], 'six chambers survive saving');
 assert.equal(s.siphon.selected, 5, 'saved snow selection survives');
+s.p3.pump = 1; s.p3Jet.armed = true; s.p3Jet.pointer = 2;
 s.siphonDump(); s.siphonTick(.1);
+assert.equal(s.p3Jet.armed, false, 'dump stows the jet');
+assert.equal(s.p3Jet.pointer, null, 'dump releases the jet touch');
 assert.equal(s.siphonTotal(), 0, 'dump debits every released chamber');
 assert.equal(s.liquidType.filter(type => type === 5).length, 3);
 assert.equal(s.liquidType.filter(type => type === 0).length, 1, 'dump cannot turn snow into bath water');

@@ -90,7 +90,8 @@
     gwFieldV = new Float32Array(gwFieldLen);
   }
 
-  // Grass grows on solid ground, but not on bare stone shoreline caps.
+  // Keep the jet contact visible on the timber hatch and paved deck.
+  // The meadow beside the mine still bends in the wash.
   // tileAt(SKY_ROWS, col) is the topmost ground cell; null means dug out / pond
   // pit / cave mouth. Memoised on the last column (blades march left-to-right,
   // so the tileAt lookup runs about once per column, not once per blade). Reset
@@ -100,7 +101,8 @@
     var col = Math.floor(wx / TILE);
     if (col !== _grassSupCol) {
       _grassSupCol = col;
-      _grassSupVal = col >= 0 && col < WORLD_COLS && tileAt(SKY_ROWS, col) != null &&
+      var tile = col >= 0 && col < WORLD_COLS && tileAt(SKY_ROWS, col);
+      _grassSupVal = !!tile && tile.type !== 'foundation' && col !== sluiceShaftCol() &&
         !isStoneRenderMassTile(SKY_ROWS, col);
     }
     return _grassSupVal;
@@ -193,7 +195,8 @@
         gwFieldD[i] = 0; gwFieldV[i] = 0;
         continue;
       }
-      var T = grassJetTarget(fp, wx) + grassRigTarget(rig, wx);
+      p4AirAt(wx,surfaceY-24);
+      var T = grassJetTarget(fp, wx) + grassRigTarget(rig, wx) + p4AirX * .0044;
       if (ambAmp > 0) T += ambAmp * Math.sin(wx * ambW + ambPh);
       var d = gwFieldD[i], v = gwFieldV[i];
       v += (k * (T - d) - c * v) * dt;
@@ -497,103 +500,9 @@
     ctx.restore();
   }
 
-  // One poured-concrete station foundation panel, clipped to its tile.
-  // The shader warm-up (046) draws it off the pixel grid.
-  function drawFoundationTile(r, c, tx, ty) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(tx, ty, TILE, TILE);
-    ctx.clip();
-
-    // 1-px mortar joint frame (stoneDark) — the panel face insets
-    // by 1 px on left + right so two adjacent tiles share a 1-px
-    // dark seam between them. No top or bottom inset (foundation
-    // is a single row, so the band reads as continuous).
-    ctx.fillStyle = BLD.stoneDark;
-    ctx.fillRect(tx, ty, TILE, TILE);
-
-    // Face tone — three variants for cross-tile variation
-    var faceHash = tileHash01(r, c, 0xFA0);
-    var faceColor = faceHash > 0.66 ? '#615d56'
-                   : faceHash > 0.33 ? '#5a5650'
-                                      : '#544f48';
-    ctx.fillStyle = faceColor;
-    ctx.fillRect(tx + 1, ty, TILE - 2, TILE);
-
-    // Top wear surface (3 px lighter — foot traffic + sun bleach)
-    ctx.fillStyle = '#6f6c66';
-    ctx.fillRect(tx + 1, ty + 1, TILE - 2, 2);
-    ctx.fillStyle = '#797670';
-    ctx.fillRect(tx + 1, ty + 1, TILE - 2, 1);
-    // Brightest 1-px rim along the very top
-    ctx.fillStyle = '#8c8a85';
-    ctx.fillRect(tx + 1, ty, TILE - 2, 1);
-
-    // Bottom water-staining (darker base — moisture wicks up)
-    ctx.fillStyle = '#403d36';
-    ctx.fillRect(tx + 1, ty + TILE - 3, TILE - 2, 2);
-    ctx.fillStyle = '#322f29';
-    ctx.fillRect(tx + 1, ty + TILE - 1, TILE - 2, 1);
-
-    // Aggregate specks (5 per panel — varied tones suggest pebbles
-    // in poured concrete)
-    for (var fh = 0; fh < 5; fh++) {
-      var apX = tx + 2 + Math.floor(tileHash01(r, c, 0xFB0 + fh) * (TILE - 4));
-      var apY = ty + 5 + Math.floor(tileHash01(r, c, 0xFC0 + fh) * (TILE - 10));
-      var aColor = fh === 0 ? '#9c9994'           // bright
-                  : fh === 1 ? '#7c7972'           // mid-light
-                  : fh === 2 ? '#2a2826'           // dark
-                  : fh === 3 ? '#666260'           // mid
-                              : '#403d36';          // dim
-      ctx.fillStyle = aColor;
-      ctx.fillRect(apX, apY, 1, 1);
-    }
-
-    // Diagonal hairline crack (~20% of panels)
-    if (tileHash01(r, c, 0xFD0) > 0.80) {
-      var crX = tx + 5 + Math.floor(tileHash01(r, c, 0xFD1) * (TILE - 14));
-      var crY = ty + 6 + Math.floor(tileHash01(r, c, 0xFD2) * (TILE - 14));
-      var crLen = 6 + Math.floor(tileHash01(r, c, 0xFD3) * 5);
-      var crSlope = tileHash01(r, c, 0xFD4) > 0.5 ? 1 : -1;
-      ctx.fillStyle = '#2a2826';
-      for (var ci = 0; ci < crLen; ci++) {
-        ctx.fillRect(crX + ci, crY + Math.floor(ci * 0.5) * crSlope + (ci % 3 === 1 ? crSlope : 0), 1, 1);
-      }
-    }
-
-    // Moss / water stain patch (~12% of panels)
-    if (tileHash01(r, c, 0xFE0) > 0.88) {
-      var msX = tx + 4 + Math.floor(tileHash01(r, c, 0xFE1) * (TILE - 14));
-      var msY = ty + 10 + Math.floor(tileHash01(r, c, 0xFE2) * (TILE - 18));
-      ctx.fillStyle = 'rgba(45,60,28,0.35)';
-      ctx.fillRect(msX, msY, 6, 4);
-      ctx.fillRect(msX + 1, msY - 1, 4, 1);
-      ctx.fillRect(msX + 1, msY + 4, 4, 1);
-      ctx.fillStyle = 'rgba(30,40,18,0.45)';
-      ctx.fillRect(msX + 2, msY + 1, 2, 2);
-    }
-
-    // Weep hole at the base (~10% of panels — drainage in real
-    // concrete foundations)
-    if (tileHash01(r, c, 0xFF0) > 0.90) {
-      var whX = tx + 6 + Math.floor(tileHash01(r, c, 0xFF1) * (TILE - 14));
-      var whY = ty + TILE - 6;
-      ctx.fillStyle = '#1a1816';
-      ctx.fillRect(whX, whY, 2, 2);
-      ctx.fillStyle = BLD.rustDark;
-      ctx.fillRect(whX + 1, whY + 2, 1, 1);             // tiny rust drip
-    }
-
-    // Exposed rebar — rust streak from inside (~5% of panels)
-    if (tileHash01(r, c, 0xF80) > 0.95) {
-      var rbX = tx + TILE - 4 + Math.floor(tileHash01(r, c, 0xF81) * 2);
-      ctx.fillStyle = BLD.rustDark;
-      ctx.fillRect(rbX, ty + 5, 1, TILE - 9);
-      ctx.fillStyle = BLD.rustBase;
-      ctx.fillRect(rbX, ty + 9, 1, 5);
-    }
-
-    ctx.restore();
+  // Granite blocks under the settlement. Also used by shader warm-up.
+  function drawFoundationTile(r, col, tx, ty) {
+    creekVillage.foundation(col, tx, ty);
   }
 
   // Soft damp soil under a grass tuft. Shared with the shader warm-up (046).
@@ -608,7 +517,7 @@
     ctx.fill();
   }
 
-  // Outlined world-space pickup text. Shared with the shader warm-up (046).
+  // Outlined world-space effects for optional modes. Shared with the shader warm-up (046).
   function drawFloaterText(text, x, y, color, alpha) {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -639,8 +548,9 @@
     ctx.fillRect(0, 0, viewW, viewH);
   }
 
-  function render() {
+  function render(home) {
     syncViewportKeys();
+    weatherSunShade = null; // Clear even if this frame skips the sky entirely.
     if (UI_NEW && gameOver && !deathSceneCapture) { drawDeathFrame(); return; }
     hearthOverlayHide();
     if (hearthFireGPU) hearthFireGPU.hide();
@@ -695,10 +605,21 @@
       var skyClipBottomPx = Math.round((Math.min(surfaceY + SURFACE_BANK_EDGE_DEPTH, worldBottom) - cam.y) * ws);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       var _rTs = performance.now();
-      if (!PERF_DISABLE_NIGHTSKY) drawNightSkyToScreen(skyBottomPx, skyClipBottomPx);
+      if (!PERF_DISABLE_NIGHTSKY) drawNightSkyToScreen(skyBottomPx, skyClipBottomPx, home);
       // Atmosphere belongs behind the landscape. The old post-world limb
       // painted a straight stripe across the irregular bank during ascent.
       drawHorizonLimb();
+      if (home) {
+        ctx.save();
+        ctx.setTransform(dpr,0,0,dpr,0,0);
+        drawLunarAtmosphere(home);
+        ctx.restore();
+      } else if (lunarAltitude()>LUNAR_START) {
+        ctx.save();
+        ctx.setTransform(dpr,0,0,dpr,0,0);
+        drawLunarApproach(viewW,viewH,Math.min(1,(lunarAltitude()-LUNAR_START)/(LUNAR_CROSSING-LUNAR_START)),performance.now()/1000);
+        ctx.restore();
+      }
       perfMark('render.skyComposite', _rTs);
       ctx.setTransform(ws, 0, 0, ws, -(cam.x - _shk.x) * ws, -(cam.y - _shk.y) * ws);
 
@@ -708,6 +629,7 @@
         drawSkyMountains(worldLeft, worldRight, surfaceY);
         perfMark('render.mountains', _rTs);
       }
+      if (typeof drawValley === 'function') drawValley(worldLeft, worldRight, surfaceY);
     }
 
     // Underground bg — drawn per-layer for visual variety
@@ -734,12 +656,23 @@
     prepareDarknessOverlay(startRow, endRow, startCol, endCol);
     perfMark('render.lightPrepare', _fogPrepareT);
     var _renderT1 = performance.now();
-    if (!PERF_DISABLE_TERRAIN_CHUNKS) drawTerrainChunks(startRow, endRow, startCol, endCol);
+    if (typeof hollowsBackground === 'function') hollowsBackground();
+    if (typeof watershedBackdrop === 'function') watershedBackdrop();
+    captureDrillWalls(startRow, endRow, startCol, endCol);
+    if (!PERF_DISABLE_TERRAIN_CHUNKS) {
+      drawTerrainChunks(startRow, endRow, startCol, endCol);
+      drawRiverBeds();
+    }
     // v13.11 — cave walls are no longer a post-chunk pass. The biome wall
     // pattern is painted in the underground-bg pass BEHIND the chunks, and
     // the chunks erase their voids to transparent, so the rock simply
     // occludes the wall. No drawCaveWalls* call here any more.
     drawTerrainClearOverlays(startRow, endRow, startCol, endCol);
+    var cut = !deathSceneCapture && drillAnim.stroke;
+    if (cut && cut.soil) {
+      if (cut.released) drawSoilCut(cut, cut.mark || cut, true);
+      else sampleDrillFace(cut);
+    }
     perfMark('render.terrain', _renderT1);
     var _renderT2 = performance.now();
     var _renderT2Tiles = _renderT2;
@@ -991,7 +924,7 @@
 
           // Damage cracks
           var maxHp = ORES[tile.type].hp;
-          if (tile.hp < maxHp) {
+          if (!tile.bore && tile.hp < maxHp && !(drilling && drilling.r === r && drilling.c === c)) {
             ctx.strokeStyle = 'rgba(0,0,0,0.55)';
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -1004,6 +937,20 @@
           }
         }
       }
+    }
+
+    // The exposed granite lip receives the same light as the buildings.
+    // Stop at the deck edge, leaving open shafts and buried tiles alone.
+    if (weatherSunShade && world[DECK_ROW]) {
+      ctx.save();
+      weatherShadePaint(ctx, 0, 0, 0);
+      ctx.beginPath();
+      for (var dc = startCol; dc <= endCol; dc++) {
+        var block = world[DECK_ROW][dc];
+        if (block && block.type === 'foundation') ctx.rect(dc * TILE, surfaceY, TILE, 4);
+      }
+      ctx.fill();
+      ctx.restore();
     }
 
     // Surface grass line (drawn between sky and underground, above tiles' top edge)
@@ -1053,6 +1000,23 @@
 
     // ---- Pump pad ----
     drawPumpPad();
+    if (typeof drawValleyFront === 'function') drawValleyFront(worldLeft, worldRight, surfaceY);
+    // Sample the timber hatch and atlas ores, but keep luminous vein
+    // guides, the work light and fog out of the falling fragments.
+    if (cut && !cut.soil && !cut.released) sampleDrillFace(cut);
+    if (typeof hollowsDraw === 'function') hollowsDraw();
+    if (cut && !cut.soil && cut.released) drawCutPlates(cut);
+
+    // Include the hatch and atlas ores, but keep imprints out of the
+    // untouched face sample. Both active and parked cuts use this pass.
+    for (var ib = 0; ib < visibleDrillBores.length; ib++) {
+      var bore = visibleDrillBores[ib];
+      drawDrillBore(bore.r, bore.c, bore.tile, bore);
+    }
+
+    // Illuminate the terrain behind the tracks, gel and exhaust. Prepare
+    // the same beam for the separate liquid layer before its draw call.
+    drawRigLamp();
 
     // ---- No Man's Zone caution banners (wind-blown blade flags at zone mouths) ----
     drawNmzBanners();
@@ -1061,12 +1025,18 @@
 
     perfMark('render.entities', _renderT2Ent);
     var _renderT3 = performance.now();
-    // ---- Liquids: surface water ponds + underground oil pockets ----
+    // Capture the rig and its lighting before the water pass on WebGPU.
+    // Keep ordinary paint order for the composited CPU fallback.
+    var _reflectWater = window.SluiceOptions.reflections && liquidWGPU && liquidWGPU.renderActive && !bathMode;
     var _gpuLiqT = devMode ? performance.now() : 0;
-    drawLiquids();
-    if (devMode) gpuProbe('liquid', _gpuLiqT, liquidGL);   // v12.13 — liquid GPU probe
+    if (!_reflectWater) {
+      drawLiquids();
+      if (devMode) gpuProbe('liquid', _gpuLiqT, liquidGL);
+      perfMark('render.liquids', _renderT3);
+    }
     drawSurfacePondBasinOverlays(startCol, endCol);
-    perfMark('render.liquids', _renderT3);
+    if (typeof watershedDraw === 'function') watershedDraw();
+    perfMark('render.banks', _renderT3);
     var _renderT4 = performance.now();
 
     // ---- Rover reentry flame trail (drawn BEHIND player so it streaks
@@ -1084,7 +1054,11 @@
 
     // ---- Rocket plume: smoke wake, ground wash, additive flame core ----
     var _rRp = performance.now();
-    try { drawRocketPlume(); } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
+    try {
+      if (home) drawLunarBrake(home);
+      else if (lunarAltitude()>LUNAR_CROSSING-8) drawLunarAscentBurn();
+      else drawRocketPlume();
+    } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
     perfMark('render.rocketPlume', _rRp);
 
     // ---- Player ground shadow (drawn BEFORE jello so the gel covers it,
@@ -1101,7 +1075,10 @@
 
     // ---- Player ----
     var _rPl = performance.now();
-    if (!deathSceneCapture) drawPlayer();
+    if (lunar && lunar.crew.length && !deathSceneCapture) drawLunarHomeCrew();
+    if (home) drawLunarReturningCab(home);
+    else if (!deathSceneCapture) drawPlayer();
+    if (cut) drawToothContact(cut);
     skySlimeDraw();
     siphonDraw();
     perfMark('render.player', _rPl);
@@ -1124,20 +1101,6 @@
     // ---- Live (fuse-burning) bombs that have been dropped and are ticking
     //      down toward detonation (065 physics charges + fuse embers) ----
     if (liveBombs.length || bombSparks.length) drawLiveBombs();
-
-    // ---- Mining crack telegraph (replaces the old yellow-spark + orange-blob placeholder) ----
-    // Chiselled fractures grow from the contact face as the drill bites in; they
-    // vanish on break, when the MINE BREAK FX shatter takes over.
-    if (drilling) {
-      var dtile2 = world[drilling.r] && world[drilling.r][drilling.c];
-      if (dtile2) {
-        var maxHp2 = (ORES[dtile2.type] && ORES[dtile2.type].hp) || 1;
-        var dcyc = drilling.hitTime > 0 ? 1 - drilling.timer / drilling.hitTime : 0;
-        if (dcyc < 0) dcyc = 0; if (dcyc > 1) dcyc = 1;
-        var dprog = Math.min(1, ((maxHp2 - dtile2.hp) + dcyc) / maxHp2);
-        if (dprog > 0.06) { try { mineDrawCracks(drilling.r, drilling.c, drilling.dirVec, dprog); } catch (e) {} }
-      }
-    }
 
     // ---- Teleport flash (after activating a teleporter) ----
     if (teleportFx && teleportFx.t > 0) {
@@ -1175,12 +1138,16 @@
       if (teleportFx.t <= 0) teleportFx = null;
     }
 
-    // ---- Floating mining text ("+$X Item") ----
-    // World-space; drift up and fade out. Lifecycle managed here so we don't
-    // need a separate update step.
-    // v11.2 — when UI_NEW is on, drain the floater queue without
-    // rendering any text. Sale/depth events still occur in game logic;
-    // they're just invisible until stage 6 wires diegetic feedback.
+    // The reflection source excludes labels, weather and the HUD. The
+    // single shared darkness pass covers the water, rock and smoke alike.
+    if (_reflectWater) {
+      _gpuLiqT = performance.now();
+      drawLiquids();
+      if (devMode) gpuProbe('liquid', _gpuLiqT, liquidGL);
+      perfMark('render.liquids', _gpuLiqT);
+    }
+
+    // Optional non-mining effects stay with their world targets.
     if (floaters.length) {
       var dt60 = 1 / 60;             // approximate frame time
       for (var fi = floaters.length - 1; fi >= 0; fi--) {
@@ -1189,9 +1156,6 @@
         if (f.t <= 0) { floaters.splice(fi, 1); continue; }
         f.y += f.vy * dt60;
         f.vy *= 0.985;               // slow down rise
-        // v11.2 suppressed floater text under the new UI pending a
-        // diegetic-feedback pass. Ore-pickup floaters (show:true) are
-        // exempt so mining always names the ore you just collected.
         if (UI_NEW && !f.show) continue;
         // Fade in fast, hold, fade out
         var lifeProg = 1 - (f.t / f.maxT);   // 0 → 1
@@ -1218,13 +1182,6 @@
       ctx.globalAlpha = 1;
       if (autoSellFlash.t <= 0) autoSellFlash = null;
     }
-
-    // ====== RENDER: Darkness / fog-of-war overlay ======
-    // World-space; on top of terrain + entities, beneath the UI. Hides every
-    // cell without a path to the surface (see 185-lighting.js).
-    var _lf0 = performance.now();
-    drawDarknessOverlay(startRow, endRow, startCol, endCol);
-    perfMark('render.lightFog', _lf0);
 
     // The optional whole-ground haze remains parked off since v24.53.
     // The horizon limb now draws with the sky, before the landscape.
@@ -1255,11 +1212,27 @@
     if (_uiCtx) {
       _uiCtx.setTransform(1, 0, 0, 1, 0, 0);
       _uiCtx.clearRect(0, 0, uiTopCanvas.width, uiTopCanvas.height);
-      ctx = _uiCtx;
     }
+    // Cover the liquid, snow and smoke canvases with the same moving edge
+    // as the rock. Menu blur reads the base canvas directly.
+    var _lf0 = performance.now();
+    var _blurWorld = ledgerOpen || shopOpen || shopState !== 'closed';
+    if (_uiCtx && (deathSceneCapture || !_blurWorld)) ctx = _uiCtx;
+    ctx.save();
+    ctx.imageSmoothingEnabled = !!lightTune.soft;
+    ctx.setTransform(ws, 0, 0, ws, -(cam.x - _shk.x) * ws, -(cam.y - _shk.y) * ws);
+    drawDarknessOverlay();
+    if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
+    if (_uiCtx && ctx === _uiCtx && cut) lightDrillFace(cut);
+    if (!home && !deathSceneCapture && typeof p3WorldDraw === 'function') p3WorldDraw();
+    ctx.restore();
+    perfMark('render.lightFog', _lf0);
+    // Capture copies this layer above the GPU effects, without instruments.
+    if (home || deathSceneCapture) { ctx = _mainCtx; return; }
+    if (_uiCtx) ctx = _uiCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    siphonHUD();
+    siphonButtons.length=0;
 
     // D-pad (mobile) — single overlay in the bottom-RIGHT corner. Most
     // players drive with their right thumb, so reach is best on that side.
@@ -1294,7 +1267,7 @@
     } else {
       // v11.3 — Console primitive. Empty bay frames; instruments land in stage 4.
       var _rCon = performance.now();
-      if (!PERF_DISABLE_CONSOLE) drawConsole();
+      if (!PERF_DISABLE_CONSOLE && (shopState !== 'closed' || ledgerOpen)) drawConsole();
       perfMark('render.console', _rCon);
       // v25.37 — the dock-sale payout reveal (placards + chips + telegraph)
       // draws HERE, in the full-screen HUD pass, every frame. It used to render
@@ -1306,10 +1279,10 @@
       // It self-guards to a no-op when no sale is playing.
       drawSellReveal();
       // v11.10 — Item radial wheel (button always visible; wheel only when held)
-      drawItemWheel();
+      if (itemWheel.open || isMobile) drawItemWheel();
       // v11.27 — top-left FPS + version overlay (replaces the legacy
       // bottom-right HUD readout that drawHUD used to render).
-      drawTopLeftDebug();
+      if (devMode) drawTopLeftDebug();
     }
 
     // No Man's Zone exit arrow: edge-of-screen waypoint pointing to the safe
@@ -1335,9 +1308,8 @@
     // Mineral Ledger: full-screen collection catalogue (295), toggled via
     // ledgerToggle(). Guarded so the build stays coherent if 295 is absent.
     if (typeof drawLedger === 'function' && ledgerOpen) drawLedger();
-    if (cargoManifestOpen) drawCargoManifest();
     // Onboarding radio bubble (057), screen-space, above the HUD.
-    if (!ledgerOpen && !cargoManifestOpen && typeof drawOnboarding === 'function') drawOnboarding();
+    // Contextual directions are rendered in the instrument strip.
     // General radio messages (058): showMsg's UI_NEW surface. Same plate
     // grammar as 057, takes its place while feedback is up.
     // Dispatched after the shop floor on purpose so purchase feedback

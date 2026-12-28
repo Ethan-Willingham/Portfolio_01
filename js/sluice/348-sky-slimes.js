@@ -4,7 +4,7 @@
      without ever feeding render deformation back into collision energy.
      These are guests, independent of the parked underground NPC brains. */
   var skySlimes = [];
-  var SKY_SLIME_FIRST_DELAY = 90; // First fall is 30s before the opening sunset.
+  var SKY_SLIME_FIRST_DELAY = 6; // First fall is 30s before the opening sunset.
   var skySlimeNext = SKY_SLIME_FIRST_DELAY;
   var skySlimeFirstArrival = true;
   var skySlimeSerial = 1;
@@ -68,6 +68,7 @@
     var sx = automatic ? landX + 105 + Math.random() * 55 : landX;
     var sy = isFinite(y) ? y : SKY_ROWS * TILE - 380 - Math.random() * 90;
     var s = skySlimeFresh(sx, sy);
+    s.hue = [152,338,197,36,271,11,155,211][s.id%8];
     s.vy = 125 + Math.random() * 32;
     // A diagonal arrival is legible against the vertical town silhouettes.
     var fallTime = (Math.sqrt(s.vy * s.vy + 2 * SKY_SLIME_GRAVITY *
@@ -102,7 +103,9 @@
 
   function skySlimeHydrate(data) {
     if (!data || !isFinite(data.x) || !isFinite(data.y)) return null;
+    var nextId=skySlimeSerial;
     var s = skySlimeFresh(data.x, data.y);
+    if (isFinite(data.id) && data.id>0) skySlimeSerial=nextId;
     Object.keys(data).forEach(function (key) {
       if (key.charAt(0) !== '_' && key !== '__proto__' && key !== 'constructor') s[key] = data[key];
     });
@@ -577,6 +580,7 @@
   }
 
   function skySlimeLandingX() {
+    if (skySlimeFirstArrival) return TILE*(DECK_CENTER_COL-0.3);
     if (typeof bathPickSite === 'function' && bathPickSite()) {
       // Land on the dry approach within sight of the tower. Natural ponds
       // remain water sources, not construction lots.
@@ -666,7 +670,7 @@
       skySlimeNext -= dt;
       if (skySlimeNext <= 0 && skySlimeSpawn()) {
         skySlimeFirstArrival = false;
-        skySlimeNext = 28 + Math.random() * 18;
+        skySlimeNext = 22 + Math.random() * 15;
       }
     }
     skySlimeVisitTick(dt);

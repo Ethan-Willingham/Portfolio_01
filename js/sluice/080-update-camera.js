@@ -14,6 +14,17 @@
     if (reason === 'CARGO FULL') sfxPlay('cargo-full', { gain: 0.65 });
     else { var ds = drillSfx(); if (ds) ds.bounce(); }
   }
+  function drillBlocked(reason, tile) {
+    if (drillBlockMsgCool > 0) return;
+    var text = reason;
+    if (reason === 'CARGO FULL') {
+      var free = Math.max(0, maxCargo - cargoUsed());
+      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full. Dock to unload.';
+    }
+    miningNotice(text);
+    drillBlockMsgCool = 1.5;
+    drillBlockedSfx(reason);
+  }
   // ----- Game-side SFX shims (the wiring session, SFX_BIBLE §10) -----
   // Every one-shot / loop call site in the game funnels through these so the
   // typeof guard + try/catch live in ONE place; all are safe no-ops while
@@ -38,10 +49,46 @@
     f *= 0.8;
     return f < -0.8 ? -0.8 : (f > 0.8 ? 0.8 : f);
   }
+  // Down in open air runs the reverse jets. Probe the same footprint as
+  // solidAt, after steering, so an adjacent gallery can't hide a landing.
+  function poweredDive(dt, previousPower, incomingVy, activityPaid, shear) {
+    var feet = player.y + PLAYER_H;
+    var left = Math.floor(player.x / TILE), right = Math.floor((player.x + PLAYER_W - 1) / TILE);
+    var gap = 10 * TILE;
+    for (var r = Math.floor(feet / TILE); r * TILE < feet + gap; r++) {
+      if (tileAt(r, left) !== null || (right !== left && tileAt(r, right) !== null)) {
+        gap = r * TILE - feet;
+        break;
+      }
+    }
+    if (chimneyCapDropT <= 0 && feet <= chimneyCapTopY() && playerOverChimneyCap(player.x))
+      gap = Math.min(gap, chimneyCapTopY() - feet);
+
+    // Preserve ordinary drilling between bites. A powered descent can shed
+    // its own speed on approach, never the fall already in progress when
+    // Down was pressed. The regular impact and water rules still apply.
+    if (!previousPower) {
+      if (gap < TILE) return;
+      player.diveEntryVy = Math.max(190, player.vy);
+    }
+    var top = Math.max(flyTune.maxFall, Math.min(1080, flyTune.maxFall * 1.5));
+    var brakeRoom = Math.max(0, gap - top * dt);
+    var limit = Math.min(top, Math.sqrt(player.diveEntryVy * player.diveEntryVy + 2 * 2350 * brakeRoom));
+    if (!previousPower && player.vy >= limit) return;
+    var power = 1 - (1 - previousPower) * Math.exp(-24 * dt);
+    var burn = ((activityPaid ? 0 : FUEL_DRAIN) + DRILL_FUEL * .5 * power) * (shear ? shear.fuel : 1) * dt;
+    if (player.fuel < burn) return;
+    player.fuel -= burn;
+    player.divePower = power;
+    player.vy = Math.min(limit, (previousPower ? incomingVy : player.vy) + 2070 * power * dt);
+  }
+
   function update(dt) {
     softContactOrigin = null;
     if (gameOver || gameWon || shopOpen || gamePaused || bathMode || ledgerOpen || cargoManifestOpen) softContactFrame = null;
     player.jetForce = 0; // no stale exhaust pressure when an early return freezes the rig
+    var previousDive = player.divePower || 0;
+    player.divePower = 0;
     if (gameOver || gameWon || shopOpen || ledgerOpen || cargoManifestOpen) return;
     // v11.38 — ALL shop states freeze the world (was: only sub-pages).
     // Keeps the rig parked while shopping so leftover inertia doesn't
@@ -51,6 +98,8 @@
     // scene consumes the frame (docs/game/BATHHOUSE_PLAN.md, B-D11 + B6).
     if (typeof bathFrame === 'function' && bathFrame(dt)) return;
     if (dt > 0.05) dt = 0.05;
+
+    lightingTick(dt);
 
     // Dock auto-sell reveal: advance the per-ore sequencer (it credits the bank
     // beat-by-beat) and ease the brass balance window up toward it, so a sale
@@ -75,8 +124,8 @@
     }
 
     // ----- Drill bite-through glide (position-targeted) -----
-    // After a u/l/r tile-break we ease player.x/y by drillGlideDist over
-    // drillGlideDur seconds along an easeOutQuad curve. We don't touch
+    // On any tile break we ease player.x/y by drillGlideDist over
+    // drillGlideDur seconds along a smoothstep curve. We don't touch
     // vx/vy at all — gravity, friction, input, and collisions all keep
     // running normally underneath. Each frame we precompute the eased
     // target displacement and step toward it, but only if solidAt clears
@@ -166,10 +215,14 @@
     player.lastMoveD = moveD;
 
     var inputDir = moveR && !moveL ? 1 : (moveL && !moveR ? -1 : 0);
-    if (inputDir) player.dir = inputDir;
+    // A planted tool cannot swap shoulders when a second key is tapped.
+    var holdingCut = drilling && (drilling.dirVec === 'd' ? moveD : drilling.dirVec === 'u' ? moveU :
+      drilling.dirVec === 'l' ? moveL : moveR);
+    if (inputDir && !holdingCut && !(player.drillGlideT > 0)) player.dir = inputDir;
 
     // Pump pad: free refuel + auto-sell while standing on it
     if (playerOnPumpPad()) {
+      if ((miningFind || miningWarning) && (paydirtUsed() || cargo.length)) miningReset();
       paydirtDeposit();
       if (!sellReveal && (cargo.length > 0 || oilGallons > 0)) sellCargo(true);
       var maxF = getMaxFuel();
@@ -202,7 +255,8 @@
                          player.thrusting ||
                          horizontallyMoving;
     if (doingSomething) {
-      player.fuel -= FUEL_DRAIN * (nmzShear ? nmzShear.fuel : 1) * dt;
+      var fuelRate = holdingCut ? drillModel(upgrades.drillLevel).fuel : 1;
+      player.fuel -= FUEL_DRAIN * fuelRate * (nmzShear ? nmzShear.fuel : 1) * dt;
     }
     if (player.fuel <= 0) {
       player.fuel = 0;
@@ -250,25 +304,25 @@
 
     // ====== UPDATE: Drilling ======
     if (drilling) {
-      // Cancel mid-drill if the player releases the direction key.
-      // Partial damage to the tile persists so they can resume later.
-      var stillHolding = false;
-      if (drilling.dirVec === 'd') stillHolding = moveD;
-      else if (drilling.dirVec === 'u') stillHolding = moveU;
-      else if (drilling.dirVec === 'l') stillHolding = moveL;
-      else if (drilling.dirVec === 'r') stillHolding = moveR;
-      if (!stillHolding) {
+      // Only the current stroke owns the carriage. Letting go immediately
+      // releases the alignment assist, even if the block was barely touched.
+      if (!holdingCut || !getTileObj(drilling.r, drilling.c)) {
         drilling = null;
       } else {
-        drilling.timer -= dt;
-        drilling.shake = (drilling.shake || 0) + dt * 30;
+        seatDrillTracks(drilling, dt);
+        // A returning bit must reach the old notch before the last sliver
+        // can give way. The original per-hit clock runs once seated.
+        // A fast head at the extreme rim can otherwise finish a whole
+        // stroke sideways across the cab before the tracks are lined up.
+        if (!drilling.reseating && !(drilling.wide && drilling.align < 0.55)) drilling.timer -= dt;
         // Anticipation squash: progresses 0 -> 0.12 over the drill duration.
         // Builds tension toward the break frame so the eye is primed for
         // the bigger squash spike that lands on tile-clear. Doesn't gate
         // damage (research: anticipation runs *during* the active phase).
         var drillProg = 1 - drilling.timer / drilling.hitTime;
         if (drillProg > 0) {
-          var antic = 0.05 + drillProg * 0.30;     // 0.05 -> 0.35 over the drill
+          var resistance = drilling.soft ? 0.32 : drillModel(upgrades.drillLevel).load;
+          var antic = (0.05 + drillProg * 0.30) * resistance;
           if (player.squash < antic) player.squash = antic;
         }
         // ----- Drill SFX: the grind follows the live dig -----
@@ -303,7 +357,6 @@
             if (tile.hp <= 0) {
               // Bulk earth uses its own bin and never consumes ore slots.
               var oreType = tile.type;
-              var oreDef = ORES[oreType];
               paydirtCollect(oreType, drilling.r, drilling.c);
               if (oreType !== 'dirt' && oreType !== 'stone') {
                 // Slot-based fit: a rare ore may need several slots. An empty
@@ -313,17 +366,12 @@
                   cargo.push({ type: oreType, shiny: _sh });
                   if (typeof ledgerRecordOre === 'function') ledgerRecordOre(oreType, _sh);
                   if (typeof SluiceAudio !== 'undefined' && SluiceAudio.playSfx) SluiceAudio.playSfx('ore-pickup');
-                  // ----- Change 5: floating "+$X Item" text at the tile
-                  var fwx = drilling.c * TILE + TILE / 2;
-                  var fwy = drilling.r * TILE + TILE / 2;
-                  spawnFloater(fwx, fwy,
-                    (_sh ? 'Shiny ' : '') + oreDef.label + ' +$' + cargoUnitValue({ type: oreType, shiny: _sh }),
-                    _sh ? '#ffe6a0' : floaterColorFor(oreType), true);
+                  miningOre(cargo[cargo.length - 1]);
                   // Notify (loudly!) the moment we hit max so the player
                   // knows to head back. Mining is also gated below — we
                   // refuse to start a new dig once full so no ore is wasted.
                   if (cargoUsed() >= maxCargo) {
-                    showMsg('Cargo full!', true);
+                    miningNotice('Cargo full. Dock to unload.');
                     sfxPlay('cargo-full');
                   }
                 }
@@ -336,21 +384,11 @@
               var _bsfx = drillSfx();
               if (_bsfx) _bsfx.breakHit(tile.type);
 
-              // ----- Tile-break "punch-through" feel -----
-              // Three stacked effects on the break frame so the rig's bite
-              // through the tile reads with weight (research: SteamWorld
-              // Dig 2 + Hollow Knight + Drill Dozer):
-              //
-              // 1. Hit-pause — 33ms world freeze. Single biggest "weight"
-              //    perception trick in the toolbox. >50ms compounds into
-              //    perceived lag during chained drilling, so keep it tight.
-              // 2. Punch-through velocity pop — small kick in the drill
-              //    direction so the rig visibly snaps into the cleared
-              //    space instead of just standing there. Drill Dozer's
-              //    momentum carry-through is the model.
-              // 3. Squash spike — bigger than anticipation, sells the
-              //    impact moment.
-              hitPauseT = 0.03;             // brief beat — glide carries the rest
+              // Soft earth feeds continuously. A rock strike has a short
+              // dwell that diminishes with the drive, down to zero at tier 7.
+              var drive = drillModel(upgrades.drillLevel);
+              var loose = tile.type === 'dirt' && !(drillAnim.stroke && drillAnim.stroke.timber);
+              hitPauseT = loose ? 0 : drive.pause;
               // Hard alignment snap on the perpendicular axis. The soft
               // column/row-snap during DRILL_TIME doesn't always converge
               // (fast entry, partial-edge starts, etc.). Snapping at the
@@ -376,8 +414,7 @@
               // Bite-through glide (position-targeted) — applies to all four
               // directions. Position-targeted, so it can't compound with
               // gravity the way the old velocity-pop did.
-              player.drillGlideT = 0.24;
-              player.drillGlideDur = 0.24;
+              player.drillGlideT = player.drillGlideDur = drive.travel;
               player.drillGlideDir = drilling.dirVec;
               player.drillGlideDist = TILE;
               player.drillGlideTraveled = 0;
@@ -388,16 +425,18 @@
               if (drilling.dirVec === 'l') player.dir = -1;
               else if (drilling.dirVec === 'r') player.dir = 1;
               // Release squash — tactile cue for the moment of break.
-              player.squash = Math.max(player.squash, 0.25);
+              player.squash = Math.max(player.squash, drive.load * (loose ? 0.09 : 0.25));
             } else {
-              drilling.timer = drilling.hitTime;   // same tile — reuse its per-hit time
-              player.fuel -= DRILL_FUEL * dt;
+              // Keep the fraction of this frame past the hit. At low
+              // frame rates, rounding every single hit eats whole upgrades.
+              drilling.timer += drilling.hitTime;
+              player.fuel -= DRILL_FUEL * drillModel(upgrades.drillLevel).fuel * dt;
               return;
             }
           }
           drilling = null;
         } else {
-          player.fuel -= DRILL_FUEL * dt;
+          player.fuel -= DRILL_FUEL * drillModel(upgrades.drillLevel).fuel * dt;
           return;
         }
       }
@@ -515,26 +554,7 @@
     var _jelloGrip = (player.onGround && player.onJello) ? JELLO_GROUND_GRIP : 1.0;
     var acc = (player.onGround ? ACC_GROUND : flyTune.acc) * _jelloGrip;
 
-    // Gentle post-drill centering assist. It nudges the rig into a freshly
-    // opened downward shaft without injecting a big velocity spike.
-    if (player.slideTargetX != null) {
-      var dxTarget = player.slideTargetX - player.x;
-      player.slideAssistT = Math.max(0, (player.slideAssistT || 0) - dt);
-      if ((moveL && dxTarget > 0) || (moveR && dxTarget < 0) || Math.abs(dxTarget) < 0.35 || player.slideAssistT <= 0) {
-        player.slideTargetX = null;
-        player.slideAssistT = 0;
-        if (Math.abs(dxTarget) < 0.35) player.x += dxTarget;
-      } else {
-        var easeStep = Math.max(-220 * dt, Math.min(220 * dt, dxTarget * Math.min(1, dt * 20)));
-        if (!solidAt(player.x + easeStep, player.y, PLAYER_W, PLAYER_H)) {
-          player.x += easeStep;
-        } else {
-          player.slideTargetX = null;
-          player.slideAssistT = 0;
-        }
-        player.vx *= Math.pow(0.2, dt);
-      }
-    } else if (moveL !== moveR) {
+    if (moveL !== moveR) {
       // Both-held cancels out (treated as "no input") — cleaner than the
       // older "left wins" behavior and matches what most platformers do.
       var dirIn = moveR ? 1 : -1;
@@ -743,7 +763,8 @@
     // landing cushion is separate from these continuous movement forces.
     applyPlayerWater(dt, flyTune.gravity * gravScale);
 
-    // One world-space fall cap, including motion imparted by flowing water.
+    // Keep the incoming speed only for an uninterrupted powered dive.
+    var incomingVy = player.vy;
     if (player.vy > flyTune.maxFall) player.vy = flyTune.maxFall;
 
     // Dev probe (window.__trees / __course pattern): read-only flight state,
@@ -758,6 +779,7 @@
     _fdbg.onGround = !!player.onGround;
     _fdbg.waterFrac = player.waterFrac;
     _fdbg.waterVx = player.waterFlowVx; _fdbg.waterVy = player.waterFlowVy;
+    _fdbg.divePower = 0;
 
     // Jet audio runs after collision/drill resolution in audioUpdate().
     if (typeof hapticsUpdate === 'function') hapticsUpdate(dt);
@@ -787,9 +809,9 @@
     // accumulates from input and respects the normal horizontal safety
     // limits, so the moment the glide ends the rig is already moving.
     var glideOwnsX = player.drillGlideT > 0 &&
-                     (player.drillGlideDir === 'l' || player.drillGlideDir === 'r');
+                     (player.drillGlideLockX != null || player.drillGlideDir === 'l' || player.drillGlideDir === 'r');
     if (glideOwnsX) {
-      // skip — glide handles player.x
+      if (player.drillGlideLockX != null) { player.x = player.drillGlideLockX; player.vx = 0; }
     } else {
     var nx = player.x + player.vx * dt;
     if (nx < 0) { nx = 0; player.vx = 0; }
@@ -864,10 +886,33 @@
 
     // Move Y
     var glideOwnsY = player.drillGlideT > 0 &&
-                     (player.drillGlideDir === 'u' || player.drillGlideDir === 'd');
+                     (player.drillGlideLockY != null || player.drillGlideDir === 'u' || player.drillGlideDir === 'd');
     if (glideOwnsY) {
-      // skip — glide handles player.y
+      if (player.drillGlideLockY != null) { player.y = player.drillGlideLockY; player.vy = 0; }
     } else {
+    // Catch a narrow shaft while feathering the engine along the ceiling.
+    // Steer a few pixels on a clear path. Never cross rock or widen the shaft.
+    if (moveU && player.vy < 0 && player.y >= SKY_ROWS*TILE && !drilling) {
+      var noseY = player.y - Math.max(4, -player.vy*dt);
+      var centerX = player.x + PLAYER_W/2;
+      var slot = (Math.floor(centerX/TILE)+.5)*TILE - PLAYER_W/2;
+      var deltaSlot = slot-player.x;
+      if (Math.abs(deltaSlot) < TILE*.49 &&
+          solidAt(player.x,noseY,PLAYER_W,PLAYER_H) &&
+          !solidAt(slot,noseY,PLAYER_W,PLAYER_H) &&
+          !solidAt(slot,player.y,PLAYER_W,PLAYER_H) &&
+          (solidAt(slot-TILE,noseY,PLAYER_W,PLAYER_H) ||
+           solidAt(slot+TILE,noseY,PLAYER_W,PLAYER_H))) {
+        player.x+=Math.max(-dt*295,Math.min(deltaSlot,dt*295));
+        player.vx=0;
+      }
+    }
+    if (moveD && !moveU && !player.onGround && !player.onJello && !playerInMiningPose() &&
+        !player.waterFrac && player.fuel > 0 && !siphon.dump && !itemWheel.open &&
+        !gamePaused && !bathFading && !mobileLandscapeBlocked && !p3Pane && !sluiceStationOpen) {
+      poweredDive(dt, previousDive, incomingVy, doingSomething, nmzShear);
+      _fdbg.vy = player.vy; _fdbg.fuel = player.fuel;
+    }
     var ny = player.y + player.vy * dt;
     var wasInAir = !player.onGround;
     var _wasJello = player.onJello;   // captured for jello "suspension" smoothing
@@ -1086,7 +1131,10 @@
         // Fall damage and its existing warning/audio stay intact. Suspension
         // is cosmetic; landing never freezes movement or queues a second squash.
         if (impactVy > 0 && FALL_IMPACT_FX) {
-          var fallDmg = fallDamageForImpact(impactVy) * (1 - impactCushion);
+          // A forgiving shallow apron leaves room to learn landing on a moving slime.
+          var fallDepth = ((contactY || ny+PLAYER_H)/TILE - SKY_ROWS);
+          var fallDmg = Math.max(0, Math.min(1,(fallDepth-11)/10)) *
+            Math.min(44, fallDamageForImpact(impactVy)*.48) * (1-impactCushion);
           if (fallDmg > 0) {
             player.hull -= fallDmg;
             sfxPlay('land-damage', { gain: 0.6 + 0.4 * Math.min(1, fallDmg / 60) });
@@ -1112,6 +1160,8 @@
     }
     } // end of !glideOwnsY
 
+    if (player.onGround) player.divePower = 0;
+    _fdbg.divePower = player.divePower;
     softContactPrepare(dt);
 
     // Decay squash
@@ -1139,23 +1189,20 @@
         var blockReason = drillBlockReason(t_d, pr);
         if (blockReason) {
           if (t_d.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr, pc); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason, blockReason === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason); }
+          else drillBlocked(blockReason, t_d);
         } else {
-          var _htD = drillHitTime(pr, t_d.type);
-          drilling = { r: pr, c: pc, timer: _htD, hitTime: _htD, dirVec: 'd' };
+          drilling = drillTarget(pr, pc, 'd', t_d);
           resetFlightBank();
           if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
-          // Ease the player into the target column over the drill animation
-          // so the AABB is fully within one column when the block breaks.
-          // Uses the same slideTargetX system but with a much faster ease
-          // (220 px/s cap, 20x lerp factor) so it finishes well before
-          // DRILL_TIME elapses — smooth but guaranteed.
-          var snapX = pc * TILE + (TILE - PLAYER_W) / 2;
-          if (Math.abs(snapX - player.x) <= TILE * 0.75 &&
-              !solidAt(snapX, player.y, PLAYER_W, PLAYER_H)) {
-            player.slideTargetX = snapX;
-            player.slideAssistT = DRILL_TIME * 2;
-          }
+        }
+      } else if (!moveU && !moveL && !moveR && !player.onJello && playerHasFootSupport(player.x, player.y)) {
+        // Down alone asks to enter an open shaft. A tread still on the
+        // edge can otherwise leave gravity waiting indefinitely.
+        var centerX = pc * TILE + (TILE - PLAYER_W) / 2;
+        var alignedX = player.x + (centerX - player.x) * (1 - Math.exp(-18 * dt));
+        if (!solidAt(alignedX, player.y, PLAYER_W, PLAYER_H) && !solidAt(centerX, player.y + 2, PLAYER_W, PLAYER_H)) {
+          player.x = alignedX;
+          player.vx = 0;
         }
       }
     }
@@ -1167,10 +1214,9 @@
         var blockReason2 = drillBlockReason(t_l, pr2);
         if (blockReason2) {
           if (t_l.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr2, pc2); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason2, blockReason2 === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason2); }
+          else drillBlocked(blockReason2, t_l);
         } else {
-          var _htL = drillHitTime(pr2, t_l.type);
-          drilling = { r: pr2, c: pc2, timer: _htL, hitTime: _htL, dirVec: 'l' };
+          drilling = drillTarget(pr2, pc2, 'l', t_l);
           resetFlightBank();
           player.dir = -1;
           // Row-snap so the AABB sits cleanly inside the row of the
@@ -1193,10 +1239,9 @@
         var blockReason3 = drillBlockReason(t_r, pr3);
         if (blockReason3) {
           if (t_r.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr3, pc3); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason3, blockReason3 === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason3); }
+          else drillBlocked(blockReason3, t_r);
         } else {
-          var _htR = drillHitTime(pr3, t_r.type);
-          drilling = { r: pr3, c: pc3, timer: _htR, hitTime: _htR, dirVec: 'r' };
+          drilling = drillTarget(pr3, pc3, 'r', t_r);
           resetFlightBank();
           player.dir = 1;
           var snapY_r = pr3 * TILE + (TILE - PLAYER_H);
@@ -1220,19 +1265,10 @@
         var blockReason4 = drillBlockReason(t_u, pr4);
         if (blockReason4) {
           if (t_u.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr4, pc4); }
-          else if (drillBlockMsgCool <= 0) { showMsg(blockReason4, blockReason4 === 'CARGO FULL'); drillBlockMsgCool = 1.5; drillBlockedSfx(blockReason4); }
+          else drillBlocked(blockReason4, t_u);
         } else {
-          var _htU = drillHitTime(pr4, t_u.type);
-          drilling = { r: pr4, c: pc4, timer: _htU, hitTime: _htU, dirVec: 'u' };
+          drilling = drillTarget(pr4, pc4, 'u', t_u);
           resetFlightBank();
-          // Column-snap mirroring the downward-drill behavior so the rig
-          // sits cleanly under the target tile when drilling up.
-          var snapX_u = pc4 * TILE + (TILE - PLAYER_W) / 2;
-          if (Math.abs(snapX_u - player.x) <= TILE * 0.75 &&
-              !solidAt(snapX_u, player.y, PLAYER_W, PLAYER_H)) {
-            player.slideTargetX = snapX_u;
-            player.slideAssistT = DRILL_TIME * 2;
-          }
           if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
       }
@@ -1240,10 +1276,14 @@
     if (drillBlockMsgCool > 0) drillBlockMsgCool -= dt;
 
     // Direction
-    if (!inputDir) {
+    if (!inputDir && !drilling && !(player.drillGlideT > 0)) {
       if (player.vx > 10) player.dir = 1;
       if (player.vx < -10) player.dir = -1;
     }
+
+    // Above the clouds, carry the pilot's chosen heading into orbit.
+    if (lunarAltitude()>LUNAR_START) lunarSteer(inputDir,dt);
+    else if (lunarCourse || lunarBank) lunarCourse=lunarBank=0;
 
     // ====== UPDATE: Depth + layer tracking ======
     var currentDepth = Math.max(0, Math.floor((player.y / TILE) - SKY_ROWS + 1));
@@ -1284,6 +1324,7 @@
     }
     if (gameOver) return;
     gameOver = true;
+    miningReset();
     deathInfo = info || null;
     deathPhaseT = 0;
     deathManifest = buildDeathManifest();
@@ -1329,6 +1370,11 @@
     // (SmokeFluid.scroll is called every frame the camera moves) — that
     // hit FPS and changed how the smoke read.
     var targetX = player.x + PLAYER_W / 2 - screenW / 2;
+    // Once only sky is in frame, let the cab range across the view even
+    // at the edges of the mine. Fade back to normal framing on an abort.
+    var skyRoom = !lunarActive && lunarAltitude()>LUNAR_START ?
+      lunarEase((lunarAltitude()-LUNAR_START)/12) : 0;
+    targetX -= screenW * .18 * lunarCourse * skyRoom;
     // v10.46 — depth-aware vertical framing. When the player is at or
     // above the surface, the camera sits LOWER (so the player appears
     // high on the screen, showing more sky/atmosphere above). As they
@@ -1343,7 +1389,7 @@
     var depthBelowSurface = (player.y + PLAYER_H / 2) - surfaceY;
     var SURFACE_FRAC = CAMERA_SURFACE_FRAC;  // v10.64 — hoisted to module scope so celestialPos / sky shader stay in sync.
     var DEEP_FRAC    = CAMERA_DEEP_FRAC;
-    var TRANSITION_DEPTH = 32 * TILE;
+    var TRANSITION_DEPTH = 10 * TILE;
     var camFrac;
     if (depthBelowSurface <= 0) {
       camFrac = SURFACE_FRAC;
@@ -1356,6 +1402,15 @@
       camFrac = SURFACE_FRAC + (DEEP_FRAC - SURFACE_FRAC) * eased;
     }
     var targetY = player.y + PLAYER_H / 2 - camFrac * screenH;
+    // Lift the framing as the rig approaches the floor of an open room.
+    // The same presence envelope eases the decorations and the camera.
+    if (!bathMode) for(var h=0;h<hollowsSites.length;h++){
+      var site=hollowsSites[h];
+      if(site.awake>.001){
+        var offset=player.y+PLAYER_H*.5-(site.crown+site.base)*TILE*.5;
+        targetY-=site.awake*Math.max(0,Math.min(screenH*.095,offset*.52));
+      }
+    }
     // During a zoom tween, screenW/screenH change every frame, which shifts
     // the player-centered target. With the normal cam lerp the camera lags
     // the moving target, so the view drifts vertically while the scale is
@@ -1372,6 +1427,11 @@
     cam.y += (targetY - cam.y) * camFollow;
     // Clamp horizontally to world bounds; vertical is unclamped above the
     // surface so the camera can follow the player up into the sky.
-    if (cam.x < 0) cam.x = 0;
-    if (cam.x > COLS * TILE - screenW) cam.x = COLS * TILE - screenW;
+    if (skyRoom && isMobile) {
+      var safeX=player.x+PLAYER_W/2-screenW*lunarRightLimit(viewW,worldScale);
+      if (cam.x<safeX) cam.x+=(safeX-cam.x)*skyRoom;
+    }
+    var margin = screenW * .5 * skyRoom;
+    if (cam.x < -margin) cam.x = -margin;
+    if (cam.x > COLS * TILE - screenW + margin) cam.x = COLS * TILE - screenW + margin;
   }

@@ -1,252 +1,187 @@
-  /* ============================================================
-     THE SLUICE - surface exterior for the bulk wash station
-     ------------------------------------------------------------
-     A surface refinement station LEFT of the home KOMENDATURA: a tall
-     riveted headworks TOWER carrying a BIG landing platform you fly up
-     and set the rig down on (the "top of the slide"), a steep riffled
-     wash channel with water running DOWN it, and a collection bin at
-     the foot (the future base-camp HOARD). Frontier Soviet, drawn from
-     the BLD helpers in 170 (hoisted) via drawCachedStructure (water
-     animates at TOWN_ANIM_FPS; the whole thing culls on its AABB).
-
-     v2 (2026-06-07): ART pass applying PIXEL_ART.md, verified by eye via
-     sluice-lab.html (node build-sluice-lab.js -> screenshot). The tower is
-     shaded as a ROUNDED CYLINDER (light|lit|base|shadow|reflected-rim) not
-     flat slabs; steel uses BLD's hue-shifted metal ramp with directional
-     light; rivets are highlight-TL/shadow-BR; the channel is real flowing
-     water (scrolling down-slope bands + froth) in a beveled trough; max
-     contrast is reserved for the focal star + sign. EVERY helper used here
-     is grep-verified to exist.
-
-     The working level-one station lives in 171, 173 and 174. It washes
-     collected dirt and stone, independent of the retired ore-refinement flag.
-
-     Steel ramp (dark->light), all from BLD's already-cool metal family:
-       core/AO = BLD.outline | shadow = metalDark | base = metalBase
-       light = metalLight | highlight/spec = metalPale
-     ============================================================ */
-
-  // Tower-centre anchor: FAR left of the home station so the tall headworks + the
-  // short bin sit far apart with a long, SHALLOW, girthy channel between them
-  // (owner: less steep + wider + room for water/ore). Town 1 is 320 cols wide with
-  // the station near centre, so ~13 tiles left is still well within town grass.
-  function sluiceAnchorX() { return stationCenterCol() * TILE + TILE / 2 - 395; }
+  // Keep the long box parallel to the actual wash bed. Its open water
+  // surface, riffles, particles, timber cradle and pick area share one grade.
+  function sluiceAnchorX() { return (sluiceFootingLeft() + 0.5) * TILE; }
+  var SLUICE_HEAD = 66, SLUICE_RUN = 294;
+  function sluiceGrade() { return (washFloor(975) - washFloor(95)) / 880; }
+  function sluiceLip(x) { return -91 + (x - SLUICE_HEAD) * sluiceGrade(); }
 
   function drawSluice() {
-    var hx = sluiceAnchorX();
-    var groundY = DECK_ROW * TILE;
-    drawCachedStructure('sluice', 0, hx - 58, groundY - 198, 352, 202, paydirt && paydirt.pending ? paydirt.pending.status : 'idle', drawSluiceContent);
-  }
-
-  // ----- Tall riveted tower, shaded as a CYLINDER (round, not a flat slab) -----
-  function drawSluiceTower(cx, w, topY, groundY) {
-    var x = Math.round(cx - w / 2), h = groundY - topY;
-    ctx.fillStyle = BLD.outline; ctx.fillRect(x - 1, topY - 1, w + 2, h + 2);   // silhouette
-    var lw = Math.max(2, Math.round(w * 0.20)), sw = Math.max(2, Math.round(w * 0.20));
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(x, topY, w, h);                // base
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 2, topY, lw, h);           // lit band
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x, topY, 2, h);                // highlight edge
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x + w - 2 - sw, topY, sw, h);  // shadow band
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + w - 2, topY, 2, h);        // reflected rim (rounds it)
-    // Bolted seam bands every 24 px: embossed recess + lit lip + two shaded bolts.
-    for (var sy = topY + 20; sy < groundY - 12; sy += 24) {
-      ctx.fillStyle = BLD.outline;    ctx.fillRect(x + 1, sy, w - 2, 1);
-      ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 1, sy + 1, w - 2, 1);
-      var b1 = x + 5, b2 = x + w - 7;
-      ctx.fillStyle = BLD.metalDark;  ctx.fillRect(b1, sy - 3, 2, 2); ctx.fillRect(b2, sy - 3, 2, 2);
-      ctx.fillStyle = BLD.metalPale;  ctx.fillRect(b1, sy - 3, 1, 1); ctx.fillRect(b2, sy - 3, 1, 1);
+    var hx = sluiceAnchorX(), groundY = DECK_ROW * TILE;
+    if (groundY + 3 * TILE < cam.y || groundY - 156 > cam.y + screenH) return;
+    if (hx + 420 > cam.x && hx - 16 < cam.x + screenW) {
+      drawSluicePilings(groundY);
+      drawSluiceContent();
     }
-    drawRustStreak(x + 5, topY + 24, groundY - 14, 0.30);                       // weathering
-    drawRustStreak(x + w - 7, topY + 52, groundY - 16, 0.22);
-    // Flared base plinth (grounds it) + top cap collar (the platform junction) -
-    // bookends that break the long uniform shaft. Both beveled to the light.
-    var pbW = w + 10, pbx = Math.round(cx - pbW / 2), pbH = 17;
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(pbx - 1, groundY - pbH - 1, pbW + 2, pbH + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(pbx, groundY - pbH, pbW, pbH);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(pbx, groundY - pbH, pbW, 1); ctx.fillRect(pbx, groundY - pbH, 1, pbH);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(pbx + pbW - 1, groundY - pbH, 1, pbH); ctx.fillRect(pbx, groundY - 1, pbW, 1);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(pbx + 1, groundY - pbH + 7, pbW - 2, 1);   // mid seam
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(pbx + 1, groundY - pbH + 8, pbW - 2, 1);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(pbx + 3, groundY - pbH + 2, 1, 1); ctx.fillRect(pbx + pbW - 4, groundY - pbH + 2, 1, 1);
-    var capW = w + 7, capx = Math.round(cx - capW / 2), capH = 9;
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(capx - 1, topY - 1, capW + 2, capH + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(capx, topY, capW, capH);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(capx, topY, capW, 1); ctx.fillRect(capx, topY, 1, capH);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(capx + capW - 1, topY, 1, capH); ctx.fillRect(capx, topY + capH - 1, capW, 1);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(capx + 3, topY + 2, 1, 1); ctx.fillRect(capx + capW - 4, topY + 2, 1, 1);
+    if (sluiceOutletX() + 65 > cam.x && sluiceOutletX() - 48 < cam.x + screenW) {
+      drawSluiceHatch(groundY);
+      drawSpillway(groundY);
+    }
   }
 
-  // ----- The big landing platform: beveled iron underframe + wood deck + rail -----
-  function drawSluicePlatform(x, topY, w, h) {
-    ctx.fillStyle = BLD.outline; ctx.fillRect(x - 1, topY - 1, w + 2, h + 2);
-    var fy = topY + h - 7;                                                      // iron underframe
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(x, fy, w, 7);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x, fy, w, 1);                  // top lit edge
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x, fy + 6, w, 1);             // bottom shadow
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x + 2, fy, 1, 1); ctx.fillRect(x + w - 3, fy, 1, 1);
-    drawWoodPlanking(x, topY, w, h - 6, 7);                                     // wood deck (grained)
-    ctx.fillStyle = BLD.woodPale;   ctx.fillRect(x + 1, topY, w - 2, 1);        // sun-bleached landing top
-    strokeRect1(x, topY, w, h, BLD.outline);
-    // Low iron edge rail along the LEFT (the right stays open for the rig + chute).
-    var railY = topY - 9, railW = Math.floor(w * 0.42);
-    ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x + 2, railY, 1, 9); ctx.fillRect(x + railW, railY, 1, 9);
-    ctx.fillRect(x + 2, railY, railW - 1, 1);
-    ctx.fillRect(x + 2 + Math.floor(railW / 2), railY + 2, 1, 7);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 3, railY, railW - 3, 1);   // rail highlight
-    // Diagonal corner gussets (tower -> deck underside).
-    ctx.fillStyle = BLD.outline;
-    for (var g = 0; g < 8; g++) { ctx.fillRect(x + 7 + g, topY + h + g, 2, 1); ctx.fillRect(x + w - 9 - g, topY + h + g, 2, 1); }
+  // On earlier saves the mill spans part of the original pond. Use an
+  // open pier behind the water and leave the old shoreline fully playable.
+  function drawSluicePilings(groundY) {
+    var row = world[DECK_ROW];
+    for (var col = sluiceFootingLeft(); col <= sluiceFootingRight(); col++) {
+      if (row[col]) continue;
+      var depth = 1;
+      while (depth < 4 && world[DECK_ROW + depth] && !world[DECK_ROW + depth][col]) depth++;
+      var x = col * TILE, h = depth * TILE;
+      ctx.fillStyle = '#211f26'; ctx.fillRect(x, groundY - 3, TILE, 8);
+      ctx.fillStyle = '#76452e'; ctx.fillRect(x, groundY - 2, TILE, 5);
+      ctx.fillStyle = '#cd834f'; ctx.fillRect(x, groundY - 2, TILE, 1);
+      if ((col - sluiceFootingLeft()) % 2 && !row[col + 1]) continue;
+      ctx.fillStyle = '#211f26'; ctx.fillRect(x + 9, groundY + 4, 10, h - 4);
+      ctx.fillStyle = '#604336'; ctx.fillRect(x + 10, groundY + 5, 7, h - 5);
+      ctx.fillStyle = '#987052'; ctx.fillRect(x + 10, groundY + 5, 1.5, h - 5);
+      ctx.fillStyle = '#353841'; ctx.fillRect(x + 8, groundY + 9, 12, 4);
+    }
   }
 
-  // ----- Ore hopper: beveled riveted funnel, regime band, coal-dark ore heap -----
-  function drawSluiceHopper(x, y, w, h) {
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x, y, w, 1); ctx.fillRect(x, y, 1, h);   // top + left lit
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x, y + h - 1, w, 1); ctx.fillRect(x + w - 1, y, 1, h);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x, y, 1, 1);                              // spec corner
-    ctx.fillStyle = BLD.redDark;    ctx.fillRect(x, y + Math.floor(h * 0.45), w, 2);       // regime band
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x + 2, y + Math.floor(h * 0.45), 1, 1); ctx.fillRect(x + w - 3, y + Math.floor(h * 0.45), 1, 1);
-    var taper = Math.floor(w * 0.32);                                                      // taper to a chute
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(x, y + h - 5, taper, 5); ctx.fillRect(x + w - taper, y + h - 5, taper, 5);
-    ctx.fillStyle = '#1c1c1c';      ctx.fillRect(x + 3, y + 1, w - 6, 4);                  // ore heap
-    ctx.fillStyle = '#3a3a3a';      ctx.fillRect(x + 5, y + 1, 2, 1); ctx.fillRect(x + w - 8, y + 2, 2, 1);
+  // The feed gate sits over the original dig site. The timber cover
+  // belongs to the soil tile, so drilling it leaves an open watercourse.
+  function drawSluiceHatch(groundY) {
+    var col = sluiceShaftCol(), row = world[DECK_ROW], cover = row[col];
+    ctx.save();
+    ctx.translate(col * TILE, groundY);
+    for (var side = -1; side <= 1; side += 2) {
+      var neighbor = row[col + side];
+      if (!neighbor || neighbor.type !== 'foundation') continue;
+      var edge = side < 0 ? -4 : TILE;
+      ctx.fillStyle = '#161924'; ctx.fillRect(edge, 0, 4, TILE);
+      ctx.fillStyle = '#556067'; ctx.fillRect(edge + 1, 0, 2, TILE - 2);
+      ctx.fillStyle = '#d59d59'; ctx.fillRect(edge + 1, 4, 2, 2); ctx.fillRect(edge + 1, 24, 2, 2);
+    }
+    if (cover && (cover.type === 'dirt' || cover.type === 'stone') && !cover.shiny) {
+      ctx.fillStyle = '#211e25'; ctx.fillRect(0, 0, TILE, TILE);
+      for (var slat = 0; slat < 5; slat++) {
+        var y = slat * 6;
+        ctx.fillStyle = slat % 2 ? '#563831' : '#624138'; ctx.fillRect(0, y, TILE, 5);
+        ctx.fillStyle = '#977057'; ctx.fillRect(0, y, TILE, 1);
+        ctx.fillStyle = '#2c2224'; ctx.fillRect(3, y + 2, 2, 2); ctx.fillRect(TILE - 5, y + 2, 2, 2);
+      }
+      // Two ochre cuts still point down when snow covers the deck.
+      ctx.lineWidth = 2.6;
+      for (var k = 0; k < 2; k++) {
+        var at = 8 + k * 8;
+        ctx.strokeStyle = '#f4c16c'; ctx.beginPath();
+        ctx.moveTo(9, at); ctx.lineTo(TILE / 2, at + 5); ctx.lineTo(23, at); ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
-  // ----- Collection bin (the future hoard): beveled box, lid, stripe, refined heap -----
-  function drawSluiceBin(x, y, w, h) {
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x, y, w, 1); ctx.fillRect(x, y, 1, h);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x, y + h - 1, w, 1); ctx.fillRect(x + w - 1, y, 1, h);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(x + 1, y + 1, 1, 1); ctx.fillRect(x + w - 2, y + 1, 1, 1);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(x + 1, y + 4, w - 2, 1);                  // lid seam
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(x + 1, y + 5, w - 2, 1);
-    ctx.fillStyle = BLD.redDark;    ctx.fillRect(x + 3, y + Math.floor(h * 0.55), w - 6, 3);  // faded stripe
-    ctx.fillStyle = BLD.redBase;    ctx.fillRect(x + 3, y + Math.floor(h * 0.55), w - 6, 1);
-    drawRedStar(x + w - 8, y + Math.floor(h * 0.55) + 5, 4, 0);
-    ctx.fillStyle = BLD.goldBase;   ctx.fillRect(x + 4, y - 3, w - 8, 5);                  // refined heap
-    ctx.fillStyle = BLD.goldBright; ctx.fillRect(x + 6, y - 3, 3, 2); ctx.fillRect(x + w - 11, y - 2, 3, 2);
-    ctx.fillStyle = BLD.goldPale;   ctx.fillRect(x + 7, y - 3, 1, 1); ctx.fillRect(x + w - 10, y - 2, 1, 1);
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(x + 4, y - 4, w - 8, 1);
-  }
-
+  // The asset atlas paints this view independently of the camera.
   function drawSluiceContent() {
-    var hx = sluiceAnchorX();
-    var groundY = DECK_ROW * TILE;
-    var t = paydirt && paydirt.pending ? paydirt.pending.elapsed : 0;
-
-    var towerW = 36;
-    var platW = 96, platH = 20;
-    var platX = hx - 48, platTopY = groundY - 177;
-    var platBottomY = platTopY + platH;
-    var hopW = 22, hopH = 18;
-    var hopX = platX + platW - 15, hopY = platTopY - 14;   // over the channel head, feeds the chute
-    var chLeft = platX + platW - 6;
-    var chRun = 200, chRight = chLeft + chRun;        // long + SHALLOW (~28 deg)
-    var chTopY = platBottomY - 2, chBottomY = groundY - 50;
-    var chGirth = 20;                                 // girthy trough: room for water + ore
-    var binW = 52, binH = 32;
-    var binX = chRight - 12, binY = groundY - binH;
-    var mp1 = chLeft + 64, mp2 = chLeft + 138;        // two legs under the long channel
-
-    ctx.fillStyle = 'rgba(0,0,0,0.42)';
-    ctx.fillRect(hx - towerW / 2 - 4, groundY - 2, towerW + 8, 4);
-    ctx.fillRect(binX - 3, groundY - 2, binW + 8, 4);
-
-    drawStoneFoundation(hx - towerW / 2 - 3, groundY - 9, towerW + 6, 9);
-    drawStoneFoundation(binX - 3, groundY - 8, binW + 7, 8);
-    drawStoneFoundation(mp1 - 5, groundY - 7, 14, 7);
-    drawStoneFoundation(mp2 - 5, groundY - 7, 14, 7);
-
-    // Channel underside Y under a given x (surface + girth). The legs' TOPS follow
-    // this slope so they seat FLUSH under the sloped flume (not flat-topped).
-    function chFloorY(cx) { return chTopY + ((cx - chLeft) / chRun) * (chBottomY - chTopY) + chGirth; }
-    function drawLeg(cx) {
-      var w = 12, lx = Math.round(cx - w / 2);
-      for (var i = 0; i < w; i++) {                              // body rises to the SLOPED underside
-        var xx = lx + i, ty = Math.round(chFloorY(xx)) - 1;
-        ctx.fillStyle = (i === 0 || i === w - 1) ? BLD.outline : (i === 1) ? BLD.metalLight : (i === w - 2) ? BLD.metalDark : BLD.metalBase;
-        ctx.fillRect(xx, ty, 1, groundY - ty);
-        ctx.fillStyle = BLD.outline; ctx.fillRect(xx, ty - 1, 1, 1);            // angled top edge
-      }
-      for (var by = Math.round(chFloorY(cx)) + 10; by < groundY - 8; by += 16) { // bolt pairs
-        ctx.fillStyle = BLD.metalPale; ctx.fillRect(lx + 2, by, 1, 1); ctx.fillRect(lx + w - 3, by, 1, 1);
-      }
-      ctx.fillStyle = BLD.outline;    ctx.fillRect(lx - 2, groundY - 4, w + 4, 4);   // base flange
-      ctx.fillStyle = BLD.metalBase;  ctx.fillRect(lx - 1, groundY - 3, w + 2, 3);
-      ctx.fillStyle = BLD.metalLight; ctx.fillRect(lx - 1, groundY - 3, w + 2, 1);
-    }
-    drawLeg(mp1);
-    drawLeg(mp2);
-
-    drawSluiceTower(hx, towerW, platBottomY - 2, groundY);
-    drawSluicePlatform(platX, platTopY, platW, platH);
-
-    drawSignBoard(platX + 5, platTopY + 4, 40, 12, 'ШЛЮЗ');
-    drawRedStar(platX + platW - 40, platTopY + 8, 5, 0.2);
-
-    drawSluiceHopper(hopX, hopY, hopW, hopH);
-    drawSluiceChannel(chLeft, chTopY, chRight, chBottomY, chGirth, t);
-
-    // ----- TOP: the flume sockets into an iron spout housing bolted under the -----
-    // platform, so the head END is fully COVERED + flush (not a square edge hanging
-    // in the air). The hopper chute feeds the housing; water boils out into the flume.
-    var hoX = chLeft - 6, hoY = chTopY - 4, hoW = 15, hoH = chGirth + 7;
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(hoX - 1, hoY - 1, hoW + 2, hoH + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(hoX, hoY, hoW, hoH);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(hoX, hoY, hoW, 1); ctx.fillRect(hoX, hoY, 1, hoH);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(hoX, hoY + hoH - 1, hoW, 1); ctx.fillRect(hoX + hoW - 1, hoY, 1, hoH);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(hoX + 2, hoY + 2, 1, 1); ctx.fillRect(hoX + 2, hoY + hoH - 3, 1, 1);
-    var hmx = hopX + Math.floor(hopW / 2), hmy = hopY + hopH;                          // chute from the hopper
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(hmx - 3, hmy, 8, hoY - hmy + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(hmx - 2, hmy, 6, hoY - hmy + 2);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(hmx - 2, hmy, 1, hoY - hmy + 2);
-    ctx.fillStyle = BLD.waterFoam;  ctx.fillRect(hoX + hoW - 3, chTopY + 1, 6, 4);     // water boils out the mouth
-    ctx.fillStyle = BLD.waterLight; ctx.fillRect(hoX + hoW - 2, chTopY + 5, 5, 2);
-
-    drawSluiceBin(binX, binY, binW, binH);
-
-    // ----- BOTTOM: an iron receiving spout caps the flume foot + sits on the bin, so -----
-    // the foot END is covered + flush; water cascades out of it down into the bin.
-    var boX = chRight - 5, boTop = chBottomY - 4, boW = 14, boH = chGirth + 7;
-    ctx.fillStyle = BLD.outline;    ctx.fillRect(boX - 1, boTop - 1, boW + 2, boH + 2);
-    ctx.fillStyle = BLD.metalBase;  ctx.fillRect(boX, boTop, boW, boH);
-    ctx.fillStyle = BLD.metalLight; ctx.fillRect(boX, boTop, boW, 1); ctx.fillRect(boX, boTop, 1, boH);
-    ctx.fillStyle = BLD.metalDark;  ctx.fillRect(boX, boTop + boH - 1, boW, 1); ctx.fillRect(boX + boW - 1, boTop, 1, boH);
-    ctx.fillStyle = BLD.metalPale;  ctx.fillRect(boX + 2, boTop + 2, 1, 1); ctx.fillRect(boX + boW - 3, boTop + 2, 1, 1);
-    var spoutY = boTop + boH;                                                          // water out the spout into the bin
-    ctx.fillStyle = BLD.waterFoam;  ctx.fillRect(boX + 3, spoutY - 1, boW - 6, 3);
-    ctx.fillStyle = BLD.waterBase;  ctx.fillRect(boX + 4, spoutY, boW - 8, binY - spoutY + 4);
-    ctx.fillStyle = BLD.waterLight; ctx.fillRect(boX + 5, spoutY + 1, 2, binY - spoutY + 2);
-    ctx.fillStyle = BLD.waterFoam;  ctx.fillRect(boX + 1, binY, boW - 2, 3);           // splash in the bin
+    creekVillage.mill(sluiceAnchorX(), DECK_ROW * TILE);
   }
 
-  // An OPEN flume from (x0,y0) head down to (x1,y1) foot. Clean iron trough (a lit
-  // top rail + a shadowed floor) FULL of water that is unmistakably FLOWING: two
-  // interleaved bands of bright foam dashes scroll DOWN-slope (no static vertical
-  // bars - those read as a conveyor). The head/foot connections are drawn by the
-  // caller so the slide visibly links the hopper above + the bin below.
-  function drawSluiceChannel(x0, y0, x1, y1, girth, t) {
-    var run = x1 - x0; if (run <= 0) return;
-    var scroll = Math.floor((t * 34) % 14);
-    var waterD = Math.max(6, girth - 9);          // water sits in the OPEN TOP of the trough
-    var midD = Math.floor(waterD * 0.6);
-    var faceH = girth - waterD - 5;               // the thick front-WALL face below the water = 3D depth
-    for (var x = x0; x <= x1; x++) {
-      var topY = Math.round(y0 + ((x - x0) / run) * (y1 - y0));
-      ctx.fillStyle = BLD.outline;     ctx.fillRect(x, topY - 1, 1, 1);           // far (back) rim
-      ctx.fillStyle = BLD.waterBase;   ctx.fillRect(x, topY, 1, waterD);          // water in the open top
-      ctx.fillStyle = BLD.waterFoam;   ctx.fillRect(x, topY, 1, 1);               // surface crest
-      ctx.fillStyle = BLD.waterLight;  ctx.fillRect(x, topY + 1, 1, 1);
-      if (((x - scroll) % 14) < 3)     { ctx.fillStyle = BLD.waterFoam;  ctx.fillRect(x, topY + 2, 1, 2); }
-      if (((x - scroll + 7) % 14) < 3) { ctx.fillStyle = BLD.waterLight; ctx.fillRect(x, topY + midD, 1, 2); }
-      var wy = topY + waterD;                                                      // the FRONT WALL (3D thickness)
-      ctx.fillStyle = BLD.metalPale;   ctx.fillRect(x, wy, 1, 1);                 // bright front lip (we look over it)
-      ctx.fillStyle = BLD.metalLight;  ctx.fillRect(x, wy + 1, 1, 1);
-      ctx.fillStyle = BLD.metalBase;   ctx.fillRect(x, wy + 2, 1, faceH);         // wall face
-      ctx.fillStyle = BLD.metalDark;   ctx.fillRect(x, wy + 2 + faceH, 1, 2);     // wall underside shadow
-      ctx.fillStyle = BLD.outline;     ctx.fillRect(x, wy + 4 + faceH, 1, 1);     // wall bottom (silhouette)
+  // Mine standpipe. The timber hatch and the actual water emitter stay
+  // aligned with an existing shaft even when the sluice is off screen.
+  function drawSpillway(groundY) {
+    ctx.save();
+    ctx.translate(sluiceOutletX(), groundY);
+    ctx.lineJoin = 'round';
+    // A bolted oak stanchion carries the overhanging pipe and valve.
+    ctx.fillStyle = '#271f22'; ctx.fillRect(-43, -58, 15, 58);
+    ctx.fillStyle = '#704032'; ctx.fillRect(-41, -57, 11, 55);
+    ctx.fillStyle = '#a86c43'; ctx.fillRect(-41, -57, 2, 54);
+    ctx.fillStyle = '#342729'; ctx.fillRect(-44, -60, 17, 5);
+    ctx.fillStyle = '#a37a56'; ctx.fillRect(-43, -59, 15, 1.5);
+    for (var band = -53; band < -5; band += 36) {
+      ctx.fillStyle = '#24222a'; ctx.fillRect(-44, band, 21, 6);
+      ctx.fillStyle = '#626064'; ctx.fillRect(-43, band + 1, 18, 3.5);
+      ctx.fillStyle = '#d0a56d'; ctx.fillRect(-41, band + 2, 1.8, 1.8);
     }
+    var inks = ['#211e27', '#77412d', '#ac6640', '#d59a60'];
+    for (var i = 0; i < inks.length; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-29, -1); ctx.lineTo(-29, -55); ctx.lineTo(-23, -61);
+      ctx.lineTo(-5, -61); ctx.lineTo(0, -56); ctx.lineTo(0, -49);
+      ctx.strokeStyle = inks[i]; ctx.lineWidth = [9, 6.5, 4.8, 1.2][i]; ctx.stroke();
+    }
+    ctx.fillStyle = inks[0]; ctx.fillRect(-44, -7, 25, 7);
+    ctx.fillRect(-19, -67, 6, 12);
+    ctx.fillStyle = '#a7734e'; ctx.fillRect(-18, -66, 4, 10);
+    ctx.fillStyle = '#d59a60'; ctx.fillRect(-18, -65, 4, 2);
+    ctx.fillStyle = inks[0];
+    ctx.fillRect(-35, -19, 12, 5); ctx.fillRect(-7, -52, 14, 6);
+    ctx.fillStyle = '#62666a'; ctx.fillRect(-37, -6, 16, 5);
+    ctx.fillRect(-34, -18, 10, 2); ctx.fillRect(-6, -51, 12, 3);
+    ctx.fillStyle = p3Gate ? '#a7e3df' : '#ac9d86'; ctx.fillRect(-5, -50, 10, 1.5);
+    ctx.translate(-29, -38);
+    ctx.rotate(p3Gate ? 0.75 : 0);
+    ctx.beginPath(); ctx.arc(0, 0, 7, 0, 2 * Math.PI);
+    ctx.strokeStyle = inks[0]; ctx.lineWidth = 5; ctx.stroke();
+    ctx.strokeStyle = '#a34632'; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.fillStyle = '#bc5d40'; ctx.fillRect(-7, -1, 14, 2); ctx.fillRect(-1, -7, 2, 14);
+    ctx.fillStyle = '#efc17d'; ctx.fillRect(-1.5, -1.5, 3, 3);
+    ctx.restore();
+  }
+
+  // A heavy timber box with an open, foreshortened top. The moving
+  // water, gravel and catches are painted on the same incline later.
+  function paintSluiceFlume(c) {
+    function rect(col, x, y, w, h) {
+      c.fillStyle = col; c.fillRect(x, y, w, h);
+    }
+    function band(x, y, w, h) {
+      rect('#211f24', x, y, w, h);
+      rect('#4a5050', x + 1, y + 1, w - 2, h - 2);
+      rect('#a6987b', x + 1, y + 1, w - 2, 1);
+      rect('#cfb385', x + 2, y + h - 3.5, 1.5, 1.5);
+    }
+    var run = SLUICE_RUN;
+    c.save();
+    c.translate(SLUICE_HEAD, sluiceLip(SLUICE_HEAD));
+    c.transform(1, sluiceGrade(), 0, 1, 0, 0);
+    // An upstream sideboard, wet planks, moss-darkened bed and rubbed lip.
+    rect('#271f22', -4, -4, run + 6, 27);
+    rect('#895239', -3, -3, run + 4, 7);
+    rect('#d09b64', -3, -3, run + 4, 1.8);
+    rect('#563427', -2, 1, run + 2, 4);
+    rect('#2d4d49', -2, 3, run + 3, 9);
+    rect('#547579', 0, 4, run, 5);
+    for (var j = 0; j < 6; j++) {
+      var left = j * 49;
+      rect(j % 2 ? '#865034' : '#985a37', left, 11, 48, 9);
+      rect('#573126', left, 16, 48, 0.75);
+      rect('#bf8150', left, 17, 48, 0.85);
+      rect('#d99b5b', left, 11, 49, 1.5);
+      rect('#5b3626', left + 10 + j * 3, 14, 12, 0.7);
+      rect('#512e28', left + 26 - j * 2, 19, 8, 0.65);
+      band(left + 2, 9, 7, 14);
+      rect('#86837a', left + 3, 12, 1, 7);
+    }
+    band(run - 6, 9, 8, 14);
+    c.restore();
+
+    // Slatted grizzly feeding the head. Oversize stones sit above the
+    // bars. Only the material in the player's batch moves into the box.
+    c.save();
+    c.translate(60, -104); c.transform(1, 0.17, 0, 1, 0, 0);
+    rect('#272329', 0, -2, 63, 12);
+    rect('#655648', 1, -1, 61, 9);
+    for (var n = 1; n <= 14; n++) {
+      rect('#292733', n * 4, -1, 2.6, 8);
+      rect('#b49e7e', n * 4, -1, 0.7, 7);
+    }
+    rect('#412e29', -1, 6, 65, 6);
+    rect('#a86843', 0, 7, 63, 3);
+    rect('#e7aa72', 0, 7, 63, 1);
+    band(0, 4, 6, 11); band(53, 4, 6, 11);
+    c.restore();
+
+    // Covered settling box and water return, low enough to tip out a pan.
+    rect('#262028', 334, -29, 59, 29);
+    for (var slat = 0; slat < 7; slat++) {
+      var sx = 336 + 8 * slat;
+      rect(slat % 2 ? '#804331' : '#8f5437', sx, -25, 7.5, 22);
+      rect('#b47848', sx, -24, 1, 20);
+    }
+    band(334, -7, 59, 6); band(332, -29, 63, 6);
+    rect('#385357', 337, -31, 54, 2);
+    rect('#abcac0', 337, -31, 32, 1);
+    rect('#201f26', 386, -43, 4, 14);
+    rect('#8f6241', 387, -42, 2, 11);
   }

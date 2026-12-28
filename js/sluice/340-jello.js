@@ -1536,6 +1536,8 @@
       var cr = cells[ci4].r, cc2 = cells[ci4].c;
       if (world[cr]) world[cr][cc2] = null;
       invalidateTerrainAround(cr, cc2);
+      // A direct blast can free a cluster without a neighbouring drill cut.
+      if (typeof lightingOnClear === 'function') lightingOnClear(cr, cc2);
     }
     terrainChunkRebuildBoostFrames = Math.max(terrainChunkRebuildBoostFrames, 3);
 

@@ -25,13 +25,41 @@
     var chosen = window.SluiceOptions && window.SluiceOptions.pondStyle;
     return POND_STYLES[chosen] ? chosen : 'regular';
   }
+  // The wash house and the mine collar have separate granite pads.
+  // Four tiles of meadow between them can take snow, rain and a drill.
+  function sluiceFootingLeft() { return DECK_CENTER_COL - 25; }
+  function sluiceFootingRight() { return sluiceFootingLeft() + 13; }
+  function sluiceShaftCol() { return DECK_CENTER_COL - 6; }
+  function sluiceOutletX() { return (sluiceShaftCol() + 0.5) * TILE; }
+
+  function laySluiceFooting(restoring) {
+    var row = world[DECK_ROW], shaft = sluiceShaftCol();
+    for (var col = sluiceFootingLeft(); col < DECK_LEFT_COL; col++) {
+      if (col > sluiceFootingRight() && col < shaft - 1) continue;
+      var old = row[col];
+      // Leave older valleys' lakes, banks, worked cells and ore intact.
+      if (surfacePonds.some(function (pond) {
+        return col >= pond.cL - 1 && col <= pond.cR + 1;
+      })) continue;
+      if (restoring && (!old || old.pondBasin || old.shiny || old.bore ||
+          (old.type !== 'dirt' && old.type !== 'stone') || old.hp !== ORES[old.type].hp)) continue;
+      if (col === shaft) {
+        if (!restoring) row[col] = DIRT_PROTO;
+      } else row[col] = { type: 'foundation', hp: ORES.foundation.hp };
+    }
+  }
+
   function generateWorld() {
     world = [];
     // Live soft bodies never survive a world rebuild (New Game / dev restart).
     // Surface residents seed themselves against the new terrain.
     resetJello();
     var OCEAN_FLOOR = 8;   // ocean shelf depth; real water + horizon are a P0.6 follow-up
+    // Keep the full save grid. Below the single town every row is solid
+    // bedrock, so it needs neither region lookups nor cave smoothing.
+    var terrainEnd = SINGLE_TOWN ? Math.min(TOTAL_ROWS, SKY_ROWS + TOWN_DEPTHS[0]) : TOTAL_ROWS;
     for (var r = 0; r < TOTAL_ROWS; r++) {
+      if (r >= terrainEnd) { world.push(new Array(COLS).fill(BEDROCK_PROTO)); continue; }
       var row = [];
       for (var c = 0; c < COLS; c++) {
         if (r < SKY_ROWS) { row.push(null); continue; }
@@ -76,28 +104,25 @@
     // Each pass: stone tiles with <4 stone neighbors revert to dirt (trims
     // thin protrusions); dirt tiles with >=5 stone neighbors become stone
     // (fills concave nooks). Four passes settle into smooth cave-like shapes.
+    // One zero-padded snapshot for all four passes. The border counts
+    // off-map neighbors as empty, just like the sky and bedrock rows.
+    var stride = COLS + 2, isStone = new Uint8Array((terrainEnd + 2) * stride);
     for (var pass = 0; pass < 4; pass++) {
-      var isStone = [];
-      for (var sr = 0; sr < TOTAL_ROWS; sr++) {
-        var srow = [];
+      for (var sr = SKY_ROWS; sr < terrainEnd; sr++) {
+        var offset = (sr + 1) * stride + 1;
         var srRow = world[sr];
         for (var sc = 0; sc < COLS; sc++) {
-          srow.push(!!(srRow && srRow[sc] && srRow[sc].type === 'stone'));
+          isStone[offset + sc] = srRow[sc] && srRow[sc].type === 'stone' ? 1 : 0;
         }
-        isStone.push(srow);
       }
-      for (var cr = SKY_ROWS; cr < TOTAL_ROWS; cr++) {
+      for (var cr = SKY_ROWS; cr < terrainEnd; cr++) {
         for (var cc = 0; cc < COLS; cc++) {
           var cell = world[cr][cc];
           if (!cell || (cell.type !== 'stone' && cell.type !== 'dirt')) continue;
-          var stoneN = 0;
-          for (var ddr = -1; ddr <= 1; ddr++) {
-            for (var ddc = -1; ddc <= 1; ddc++) {
-              if (ddr === 0 && ddc === 0) continue;
-              var snr = isStone[cr + ddr];
-              if (snr && snr[cc + ddc]) stoneN++;
-            }
-          }
+          var at = (cr + 1) * stride + cc + 1;
+          var stoneN = isStone[at-stride-1] + isStone[at-stride] + isStone[at-stride+1] +
+            isStone[at-1] + isStone[at+1] +
+            isStone[at+stride-1] + isStone[at+stride] + isStone[at+stride+1];
           if (cell.type === 'stone' && stoneN < 4) {
             world[cr][cc] = { type: 'dirt', hp: ORES.dirt.hp };
           } else if (cell.type === 'dirt' && stoneN >= 5) {
@@ -213,7 +238,7 @@
       var _pondLo = SINGLE_TOWN ? 4 : OCEAN_WIDTH + 4;            // single town has no ocean caps to skip
       var _pondHi = SINGLE_TOWN ? COLS - 4 : COLS - OCEAN_WIDTH - 4;
       // Keep the station and the bathhouse approach on solid ground.
-      var _pondDeckL = DECK_LEFT_COL - 8, _pondDeckR = DECK_CENTER_COL + 25;
+      var _pondDeckL = sluiceFootingLeft() - 1, _pondDeckR = DECK_CENTER_COL + 29;
       var _px = _pondLo + ((Math.random() * 30) | 0);
       while (_px < _pondHi - 12) {
         // Regular: small lakes, sized for LOW-END GPUs (Phase C, free-forever
@@ -268,6 +293,7 @@
         surfacePonds.push({ cL: sourceL, cR: sourceR, d: sourceD, filled: false });
       }
     }
+    laySluiceFooting(false);
     mineralLiquidGenerate(false);
   }
 

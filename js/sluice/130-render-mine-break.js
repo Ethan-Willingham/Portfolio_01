@@ -9,56 +9,14 @@
   // 'soft', just faster/more; only 'rare' adds the bloom + sparks.
   // Drawn in world space in the entity pass (after explosions). Flat faces
   // keep the tiny chips legible; only the dust and rare-ore flash are soft.
-  // The game's existing hit-pause + squash supply the "punch"; the screen
-  // kick is intentionally left for a follow-up (needs the render transform).
+  // Drill breaks add the splitting faces from 129 and a short local
+  // release at the teeth. Blast breaks retain the original radial spray.
   var mineChips = [], mineGrit = [], mineDust = [], mineFlashes = [];
   function mineRand(a, b) { return a + Math.random() * (b - a); }
   function mineHexRGB(h) { var n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
   function mineShade(h, amt) { var c = mineHexRGB(h), f = amt < 0 ? 0 : 255, t = Math.abs(amt);
     return 'rgb(' + Math.round(c[0] + (f - c[0]) * t) + ',' + Math.round(c[1] + (f - c[1]) * t) + ',' + Math.round(c[2] + (f - c[2]) * t) + ')'; }
   function mineRgba(h, a) { var c; if (h.charAt(0) === '#') c = mineHexRGB(h); else { var m = h.match(/(\d+)\D+(\d+)\D+(\d+)/); if (!m) return h; c = [+m[1], +m[2], +m[3]]; } return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')'; }
-  // ----- Crack telegraph: chiselled fractures that grow from the contact face as the drill bites in -----
-  var mineCrackCache = {};
-  function mineCrackFor(r, c, dir) {
-    var key = r + ':' + c + ':' + dir, cached = mineCrackCache[key]; if (cached) return cached;
-    if (Object.keys(mineCrackCache).length > 150) mineCrackCache = {};
-    var seed = (r * 73856093 ^ c * 19349663 ^ ((dir ? dir.charCodeAt(0) : 100) * 2654435)) >>> 0;
-    function rng() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
-    function r0(a, b) { return a + rng() * (b - a); }
-    var ox = dir === 'l' ? TILE * 0.34 : dir === 'r' ? -TILE * 0.34 : 0, oy = dir === 'd' ? -TILE * 0.34 : dir === 'u' ? TILE * 0.34 : 0;
-    var ix = dir === 'l' ? -1 : dir === 'r' ? 1 : 0, iy = dir === 'd' ? 1 : dir === 'u' ? -1 : 0;
-    var baseAng = Math.atan2(iy || 0.001, ix || 0.001), strokes = [], lim = TILE * 0.46, main = 2 + ((rng() * 2) | 0);
-    for (var m2 = 0; m2 < main; m2++) {
-      var ang = baseAng + r0(-0.95, 0.95), segs = 4 + ((rng() * 3) | 0), seglen = (TILE * 0.72) / segs, px = ox, py = oy, pts = [[px, py]];
-      for (var s = 0; s < segs; s++) { ang += r0(-0.5, 0.5); px += Math.cos(ang) * seglen * r0(0.7, 1.2); py += Math.sin(ang) * seglen * r0(0.7, 1.2);
-        px = Math.max(-lim, Math.min(lim, px)); py = Math.max(-lim, Math.min(lim, py)); pts.push([px, py]); }
-      strokes.push(pts);
-      if (rng() < 0.7 && pts.length > 3) { var bi = 2 + ((rng() * (pts.length - 3)) | 0), bx = pts[bi][0], by = pts[bi][1], ba = ang + r0(-1.5, 1.5), bsegs = 2 + ((rng() * 2) | 0), bpts = [[bx, by]];
-        for (var b = 0; b < bsegs; b++) { ba += r0(-0.5, 0.5); bx += Math.cos(ba) * seglen * 0.7; by += Math.sin(ba) * seglen * 0.7; bx = Math.max(-lim, Math.min(lim, bx)); by = Math.max(-lim, Math.min(lim, by)); bpts.push([bx, by]); }
-        strokes.push(bpts); }
-    }
-    mineCrackCache[key] = { strokes: strokes }; return mineCrackCache[key];
-  }
-  function mineDrawCrack(cxw, cyw, pts, baseW, grow, alpha) {
-    var n = pts.length, show = Math.max(2, Math.min(n, Math.ceil(n * grow))), L = [], R = [], i;
-    for (i = 0; i < show; i++) { var p = pts[i], a = pts[Math.min(i + 1, show - 1)], b = pts[Math.max(i - 1, 0)];
-      var dx = a[0] - b[0], dy = a[1] - b[1], dl = Math.hypot(dx, dy) || 1, nx = -dy / dl, ny = dx / dl, w = baseW * (1 - i / (n - 1)) * 0.5; if (w < 0.3) w = 0.3;
-      L.push([cxw + p[0] + nx * w, cyw + p[1] + ny * w]); R.push([cxw + p[0] - nx * w, cyw + p[1] - ny * w]); }
-    ctx.beginPath(); ctx.moveTo(L[0][0], L[0][1]);
-    for (i = 1; i < L.length; i++) ctx.lineTo(L[i][0], L[i][1]);
-    for (i = R.length - 1; i >= 0; i--) ctx.lineTo(R[i][0], R[i][1]); ctx.closePath();
-    ctx.fillStyle = 'rgba(8,5,3,' + alpha + ')'; ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,' + (alpha * 0.16) + ')'; ctx.lineWidth = 0.6; ctx.beginPath();
-    ctx.moveTo(L[0][0] - 0.4, L[0][1] - 0.5); for (i = 1; i < L.length; i++) ctx.lineTo(L[i][0] - 0.4, L[i][1] - 0.5); ctx.stroke();
-  }
-  function mineDrawCracks(r, c, dir, prog) {
-    var cr = mineCrackFor(r, c, dir), dx = c * TILE + TILE / 2, dy = r * TILE + TILE / 2, grow = Math.min(1, (prog - 0.06) / 0.94);
-    ctx.save(); ctx.beginPath(); ctx.rect(c * TILE + 0.5, r * TILE + 0.5, TILE - 1, TILE - 1); ctx.clip();
-    var baseW = (TILE / 40) * (2.4 + grow * 1.4);
-    for (var ci = 0; ci < cr.strokes.length; ci++) { var sg = Math.min(1, grow * 1.25 - ci * 0.08); if (sg <= 0.05) continue;
-      mineDrawCrack(dx, dy, cr.strokes[ci], baseW, Math.max(0.12, sg), 0.34 + grow * 0.42); }
-    ctx.restore();
-  }
   function mineTier(tile) {
     var type = tile && tile.type, def = ORES[type], val = def ? def.value : 0, color = def ? def.color : '#6b4d34';
     if (type === 'dirt' || !def) return { tier:'soft', color:color, speed:42,  dust:1, grit:3, flash:0,    ring:0,   sparks:0 };
@@ -68,6 +26,24 @@
   }
   function spawnMineBreak(r, c, tile) {
     var P = mineTier(tile), cx = c * TILE + TILE / 2, cy = r * TILE + TILE / 2;
+    // The hit releases the last cuttings on the same tick as breakHit.
+    // Blasts, slimes and other callers keep the general-purpose effect.
+    var cut = drillAnim.stroke, cutChips = 0;
+    if (cut && cut.drill === drilling && drilling.r === r && drilling.c === c && drilling.timer <= 0) {
+      throwCuttings(cut, 0, true);
+      if (cut.soil) return; // Loose earth peels back under the bit during travel.
+      // The plates already carry the material. Add only small debris.
+      cutChips = combatReduceMotion ? 2 : cut.level >= 5 ? 3 : 4;
+      P.grit = combatReduceMotion ? 0 : 2;
+      P.dust = combatReduceMotion ? 0 : 1;
+      if (P.tier === 'rare') {
+        // Keep the mineral readable as it separates under the work light.
+        P.ring = 0;
+        P.flash = combatReduceMotion || (window.SluiceOptions && SluiceOptions.lowFlash) ? 0 : 0.14;
+        P.sparks = P.flash ? 1 : 0;
+        P.tint = cut.edge;
+      }
+    }
     var col = P.color, hi = mineShade(col, 0.26), lo = mineShade(col, -0.30);
     // Earth/stone fragments inherit the local stratum, including ice.
     var kind = tile && tile.type;
@@ -75,11 +51,11 @@
       var pal = materialPalette(kind, cacheLayerName(getLayerAt(r, c), kind));
       col = pal.mid; hi = pal.top; lo = pal.bot;
     }
-    var nChips = P.tier === 'rare' ? 11 : P.tier === 'soft' ? 7 : 9, i;
+    var nChips = cutChips || (P.tier === 'rare' ? 11 : P.tier === 'soft' ? 7 : 9), i;
     for (i = 0; i < nChips; i++) {
       var fx = cx + mineRand(-TILE * 0.34, TILE * 0.34), fy = cy + mineRand(-TILE * 0.34, TILE * 0.34);
       var ang = Math.atan2(fy - cy, fx - cx) + mineRand(-0.8, 0.8), sp = P.speed * mineRand(0.4, 1.35);
-      var cr = TILE * mineRand(0.045, 0.085), pn = 4 + ((Math.random() * 2) | 0), elong = mineRand(0.8, 1.35), outline = [];
+      var cr = TILE * mineRand(0.045, 0.085) * (cutChips ? 0.77 : 1), pn = 4 + ((Math.random() * 2) | 0), elong = mineRand(0.8, 1.35), outline = [];
       for (var a2 = 0; a2 < pn; a2++) { var oa = (a2 / pn) * 6.2832 + mineRand(-0.18, 0.18), rr = cr * mineRand(0.75, 1.0);
         outline.push([Math.cos(oa) * rr * elong, Math.sin(oa) * rr / Math.sqrt(elong)]); }
       mineChips.push({ x:fx, y:fy, outline:outline, r:cr, rest:false,
@@ -97,18 +73,24 @@
         t:0, maxT: mineRand(0.18, 0.28), r: TILE * 0.12, r1: TILE * mineRand(0.25, 0.34), color: hi }); }
     if (mineDust.length > 80) mineDust.splice(0, mineDust.length - 80);
     if (P.flash > 0) mineFlashes.push({ kind:'flash', x:cx, y:cy, t:0, maxT: 0.10 + P.flash * 0.05, r: TILE * (0.45 + P.flash * 0.55),
-      color: P.tier === 'rare' ? '#eafcff' : mineShade(col, 0.5), strength: P.flash, delay:0 });
+      color: P.tint || '#eafcff', strength: P.flash, delay:0 });
     if (P.ring > 0) mineFlashes.push({ kind:'ring', x:cx, y:cy, t:0, maxT: 0.16 + P.ring * 0.06, r0: TILE * 0.25, r1: TILE * (0.8 + P.ring * 0.7),
       color: P.tier === 'rare' ? '#bfefff' : mineShade(col, 0.45), width: 1 + P.ring, delay:0 });
     for (i = 0; i < P.sparks; i++) mineFlashes.push({ kind:'spark', x: cx + mineRand(-TILE * 0.4, TILE * 0.4), y: cy + mineRand(-TILE * 0.4, TILE * 0.4),
       delay: mineRand(0, 0.05), t:0, maxT: mineRand(0.35, 0.6), size: mineRand(2, 5), rot: mineRand(0, 1.57), color: '#dffaff' });
     if (mineFlashes.length > 120) mineFlashes.splice(0, mineFlashes.length - 120);
   }
+  // Collision for the tracks still sees a solid cell until the last hit.
+  // Cuttings get to fly out of that one cell before hitting other walls.
+  function mineChipBlocked(p, x, y) {
+    if (p.source && Math.floor(x / TILE) === p.source.c && Math.floor(y / TILE) === p.source.r) return false;
+    return solidAt(x, y, 1, 1);
+  }
   function mineCollide(p, dt, rest, frict, rad) {
     rad = rad || 1; p.vy += 760 * dt;
     var nx = p.x + p.vx * dt, ny = p.y + p.vy * dt, hit = false;
-    if (solidAt(nx, p.y, 1, 1)) { nx = p.vx > 0 ? Math.floor(nx / TILE) * TILE - rad : (Math.floor(nx / TILE) + 1) * TILE + rad; p.vx = -p.vx * rest; p.vy *= frict; hit = true; }
-    if (solidAt(nx, ny, 1, 1)) { ny = p.vy > 0 ? Math.floor(ny / TILE) * TILE - rad : (Math.floor(ny / TILE) + 1) * TILE + rad; p.vy = -p.vy * rest; p.vx *= frict; hit = true; }
+    if (mineChipBlocked(p, nx, p.y)) { nx = p.vx > 0 ? Math.floor(nx / TILE) * TILE - rad : (Math.floor(nx / TILE) + 1) * TILE + rad; p.vx = -p.vx * rest; p.vy *= frict; hit = true; }
+    if (mineChipBlocked(p, nx, ny)) { ny = p.vy > 0 ? Math.floor(ny / TILE) * TILE - rad : (Math.floor(ny / TILE) + 1) * TILE + rad; p.vy = -p.vy * rest; p.vx *= frict; hit = true; }
     p.x = nx; p.y = ny; return hit;
   }
   function updateMineFx(dt) {
@@ -118,8 +100,9 @@
       if (!s.rest) { var hit = mineCollide(s, dt, 0.4, 0.6, s.r); if (hit) s.vrot = s.vrot * 0.5 + s.vx * 0.03; s.rot += s.vrot * dt;
         if (Math.abs(s.vx) + Math.abs(s.vy) < 14 && solidAt(s.x, s.y + s.r + 2, 1, 1)) { s.rest = true; s.vx = 0; s.vy = 0; s.vrot = 0; } } }
     for (i = mineGrit.length - 1; i >= 0; i--) { var gr = mineGrit[i]; gr.t += dt; if (gr.t >= gr.maxT) { mineGrit.splice(i, 1); continue; }
-      if (!gr.stuck) { mineCollide(gr, dt, 0.25, 0.5, 1); if (Math.abs(gr.vx) + Math.abs(gr.vy) < 12 && solidAt(gr.x, gr.y + 2, 1, 1)) gr.stuck = true; } }
+      if (!gr.stuck) { mineCollide(gr, dt, 0.25, 0.5, 1); if (Math.abs(gr.vx) + Math.abs(gr.vy) < 12 && mineChipBlocked(gr, gr.x, gr.y + 2)) gr.stuck = true; } }
     for (i = mineDust.length - 1; i >= 0; i--) { var d = mineDust[i]; if (d.delay > 0) { d.delay -= dt; continue; } d.t += dt; if (d.t >= d.maxT) { mineDust.splice(i, 1); continue; }
+      if (d.cutting) { d.x += d.vx * dt; d.vx *= Math.exp(-dt * 9); }
       d.y += d.vy * dt; d.vy *= Math.pow(0.4, dt); d.r += (d.r1 - d.r) * Math.min(1, dt * 4); }
     for (i = mineFlashes.length - 1; i >= 0; i--) { var f = mineFlashes[i]; if (f.delay > 0) { f.delay -= dt; continue; } f.t += dt; if (f.t >= f.maxT) mineFlashes.splice(i, 1); }
   }
@@ -127,7 +110,7 @@
     if (!mineChips.length && !mineGrit.length && !mineDust.length && !mineFlashes.length) return;
     var i;
     for (i = 0; i < mineDust.length; i++) { var d = mineDust[i]; if (d.delay > 0) continue; var lifeD = Math.min(1, d.t / d.maxT);
-      var da = Math.min(1, lifeD / 0.12) * (1 - lifeD) * (1 - lifeD) * 0.14;
+      var da = Math.min(1, lifeD / 0.12) * (1 - lifeD) * (1 - lifeD) * (d.cutting ? 0.4 : 0.14);
       var gd = ctx.createRadialGradient(d.x, d.y, 0, d.x, d.y, d.r); gd.addColorStop(0, mineRgba(d.color, da)); gd.addColorStop(1, mineRgba(d.color, 0));
       ctx.fillStyle = gd; ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, 6.2832); ctx.fill(); }
     for (i = 0; i < mineChips.length; i++) { var s = mineChips[i], life = s.t / s.maxT, a = life > 0.7 ? 1 - (life - 0.7) / 0.3 : 1;
@@ -152,7 +135,9 @@
       ctx.restore(); }
     ctx.globalAlpha = 1;
     for (i = 0; i < mineGrit.length; i++) { var g2 = mineGrit[i], gritLife = g2.t / g2.maxT;
-      ctx.globalAlpha = Math.min(1, (1 - gritLife) / 0.4) * 0.75; ctx.fillStyle = g2.color;
+      ctx.globalAlpha = Math.min(1, (1 - gritLife) / 0.4);
+      if (g2.cutting) { drawCutting(g2, gritLife); continue; }
+      ctx.globalAlpha *= 0.75; ctx.fillStyle = g2.color;
       ctx.fillRect(Math.round(g2.x), Math.round(g2.y), g2.size, g2.size); }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'lighter';
@@ -160,7 +145,7 @@
       if (f.kind === 'ring') { var r2 = f.r0 + (f.r1 - f.r0) * (1 - Math.pow(1 - ft, 4)); ctx.globalAlpha = (1 - ft) * 0.8; ctx.strokeStyle = f.color; ctx.lineWidth = f.width * (1 - ft * 0.6); ctx.beginPath(); ctx.arc(f.x, f.y, r2, 0, 6.2832); ctx.stroke(); }
       else if (f.kind === 'spark') { var sa = Math.sin(ft * Math.PI), sz = f.size * (0.6 + sa * 0.6); ctx.globalAlpha = sa; ctx.strokeStyle = f.color; ctx.lineWidth = 1.4;
         ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot); ctx.beginPath(); ctx.moveTo(-sz, 0); ctx.lineTo(sz, 0); ctx.moveTo(0, -sz); ctx.lineTo(0, sz); ctx.stroke(); ctx.restore(); }
-      else { var br = f.r * (0.7 + ft * 0.5); var bg = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, br); bg.addColorStop(0, mineRgba(f.color, (1 - ft) * Math.min(1, f.strength + 0.3))); bg.addColorStop(1, mineRgba(f.color, 0));
+      else { var br = f.r * (0.7 + ft * 0.5); var bg = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, br); bg.addColorStop(0, mineRgba(f.color, (1 - ft) * Math.min(1, f.strength * 1.2))); bg.addColorStop(1, mineRgba(f.color, 0));
         ctx.globalAlpha = 1; ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(f.x, f.y, br, 0, 6.2832); ctx.fill(); } }
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
   }
@@ -328,6 +313,18 @@
         ctx.fillRect(tx + 8 + (c % 3) * 5, ty + 6 + (r % 3) * 5, 1.5, 1.5);
       }
     }
+  }
+
+  // Dirt belongs in the rounded corners where rock meets soil. Along a
+  // mined face, carry the stone past the largest contour wobble instead.
+  // drawSmoothVoids cuts the wash back to the same edge as the water.
+  function addOpenStoneFaces(path, r, c) {
+    var x = c * TILE, y = r * TILE, half = TILE / 2;
+    var pad = Math.ceil(WOBBLE_AMP_LOW + WOBBLE_AMP_HIGH);
+    if (r > SKY_ROWS && tileAt(r - 1, c) === null) path.rect(x, y - pad, TILE, half + pad);
+    if (tileAt(r + 1, c) === null) path.rect(x, y + half, TILE, half + pad);
+    if (tileAt(r, c - 1) === null) path.rect(x - pad, y, half + pad, TILE);
+    if (tileAt(r, c + 1) === null) path.rect(x + half, y, half + pad, TILE);
   }
 
   function drawStoneDirtUnderlay(r, c, rowLayer) {
@@ -640,6 +637,7 @@
     ctx.rect(drawX, drawY, canvas.width / cacheScale, canvas.height / cacheScale);
     ctx.clip();
 
+    var stoneWash = new Path2D();
     // Pass 1: render dirt, ores, and layer decorations. Stone cells get a
     // dirt underlay first, so the rounded stone mask never exposes black
     // transparent corners inside the cached chunk.
@@ -651,6 +649,7 @@
         if (!tile) continue;
         if (tile.type === 'stone') {
           drawStoneDirtUnderlay(r, c, rowLayer);
+          addOpenStoneFaces(stoneWash, r, c);
           continue;
         }
         drawCachedTerrainBase(tile, r, c, rowLayer);
@@ -663,8 +662,8 @@
       drawChunkDirtClods(rowStart, rowEnd, colStart, colEnd);
     }
 
-    // Pass 2: render connected stone as one rounded mass that remains inside
-    // the real stone tile footprint.
+    // Combine the exposed faces with the rounded mass for the wash only.
+    // Keep the bevel on the original outline so tile joins never get stroked.
     var contourRowStart = rowStart - 1;
     var contourRowEnd = rowEnd + 1;
     var contourColStart = colStart - 1;
@@ -673,7 +672,8 @@
     if (stonePath) {
       drawStonePatchShadow(stonePath);
       ctx.save();
-      ctx.clip(stonePath);
+      stoneWash.addPath(stonePath);
+      ctx.clip(stoneWash);
       drawUnifiedStoneWash(rowStart - 1, rowEnd + 1, colStart - 1, colEnd + 1);
       if (!USE_CHUNK_DETAIL_FIELD) {
         for (var sr = rowStart - 1; sr <= rowEnd + 1; sr++) {
@@ -722,8 +722,16 @@
     chunk.paintVersion = (chunk.paintVersion || 0) + 1;
   }
 
-  function trimTerrainChunkCache() {
+  function trimTerrainChunkCache(visible) {
     var limit = terrainChunkCacheLimit();
+    if (isMobile) {
+      // Retain the visible chunks plus a row and column of motion. Never
+      // evict the current view, even on a large tablet. Releasing cold
+      // backing stores immediately keeps WebKit from holding both zooms.
+      var side = Math.ceil((TERRAIN_CHUNK_PX + 2 * TERRAIN_CHUNK_PAD) * TERRAIN_CHUNK_RENDER_SCALE);
+      var byBytes = Math.floor(16 * 1024 * 1024 / (4 * side * side));
+      limit = Math.max((visible || 0) + 16, Math.min(limit, byBytes));
+    }
     if (terrainChunkCount <= limit) return;
     var chunks = [];
     for (var key in terrainChunkCache) {
@@ -734,6 +742,7 @@
     chunks.sort(function (a, b) { return a.lastUsed - b.lastUsed; });
     var removeCount = Math.max(0, terrainChunkCount - limit);
     for (var i = 0; i < removeCount; i++) {
+      if (isMobile) terrainChunkCache[chunks[i].key].canvas.width = 0;
       delete terrainChunkCache[chunks[i].key];
       terrainChunkCount--;
     }
@@ -785,8 +794,10 @@
   var terrainBatchRun = [null, null, null, null];
   var terrainBatchBuilds = 0, terrainBatchDraws = 0, terrainDirectDraws = 0;
 
+  var terrainBatchBudget = (typeof isMobile !== 'undefined' && isMobile ? 6 : 32) * 1024 * 1024;
+
   function terrainBatchMakeRoom(bytes) {
-    while (terrainBatchCount >= 24 || terrainBatchBytes + bytes > 32 * 1024 * 1024) {
+    while (terrainBatchCount >= 24 || terrainBatchBytes + bytes > terrainBatchBudget) {
       var oldest = null, tick = terrainBatchTick - 1;
       for (var key in terrainBatches) if (terrainBatches[key].tick < tick) {
         oldest = key; tick = terrainBatches[key].tick;
@@ -794,6 +805,7 @@
       // A large lit view may exceed the cache. Keep its resident strips and
       // draw the rest directly instead of evicting and rebuilding every frame.
       if (oldest === null) return false;
+      if (isMobile) terrainBatches[oldest].canvas.width = 0;
       terrainBatchBytes -= terrainBatches[oldest].bytes;
       delete terrainBatches[oldest]; terrainBatchCount--;
     }
@@ -811,6 +823,7 @@
       key = cr + ':' + cc + ':' + count;
       batch = terrainBatches[key];
       if (batch && batch.scale !== scale) {
+        if (isMobile) batch.canvas.width = 0;
         terrainBatchBytes -= batch.bytes; terrainBatchCount--;
         delete terrainBatches[key]; batch = null;
       }
@@ -859,12 +872,13 @@
   function trimTerrainBatches() {
     // Bound both texture bytes and retained source-chunk references. These
     // caches also become invalid by identity when world/zoom caches reset.
-    while (terrainBatchCount > 24 || terrainBatchBytes > 32 * 1024 * 1024) {
+    while (terrainBatchCount > 24 || terrainBatchBytes > terrainBatchBudget) {
       var oldest = null, tick = Infinity;
       for (var key in terrainBatches) if (terrainBatches[key].tick < tick) {
         oldest = key; tick = terrainBatches[key].tick;
       }
       if (oldest === null) break;
+      if (isMobile) terrainBatches[oldest].canvas.width = 0;
       terrainBatchBytes -= terrainBatches[oldest].bytes;
       delete terrainBatches[oldest]; terrainBatchCount--;
     }
@@ -880,6 +894,13 @@
     terrainChunkPendingThisFrame = 0;
     terrainBatchBuilds = terrainBatchDraws = terrainDirectDraws = 0;
     terrainBatchTick++;
+    // A cut on a chunk corner can invalidate four chunks at once. Spend
+    // the first rebuild on the block under the wheel so stale rock never
+    // shows through the opening as the last pieces come loose.
+    var cut = drillAnim.stroke;
+    if (cut && !cut.moon) {
+      getTerrainChunk(Math.floor(cut.drill.r / TERRAIN_CHUNK_TILES), Math.floor(cut.drill.c / TERRAIN_CHUNK_TILES));
+    }
     var chunkR0 = Math.floor((startRow - 1) / TERRAIN_CHUNK_TILES);
     var chunkR1 = Math.floor((endRow + 1) / TERRAIN_CHUNK_TILES);
     var chunkC0 = Math.floor((startCol - 1) / TERRAIN_CHUNK_TILES);
@@ -918,7 +939,7 @@
     }
     ctx.imageSmoothingEnabled = oldSmoothing;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = oldQuality;
-    trimTerrainChunkCache();
+    trimTerrainChunkCache((chunkR1 - chunkR0 + 1) * (chunkC1 - chunkC0 + 1));
     trimTerrainBatches();
   }
 

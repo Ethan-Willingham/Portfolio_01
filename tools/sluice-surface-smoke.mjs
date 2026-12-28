@@ -87,13 +87,16 @@ window.__surfaceSmoke = (function () {
     for(var n=0;n<60;n++) originalRender();
     return state();
   }
-  function drawAt(cx,cy,segments) {
+  function drawAt(cx,cy,segments,withValley) {
     var oldCtx=ctx, ox=cam.x, oy=cam.y;
     var c=document.createElement('canvas');c.width=1024;c.height=240;
     try {
       ctx=c.getContext('2d',{willReadFrequently:true});
       cam.x=cx;cam.y=cy;ctx.setTransform(1,0,0,1,-cx,-SKY_ROWS*TILE);
       var fn=typeof drawSurfaceTransition === 'function' ? drawSurfaceTransition : drawSurfaceDirtCap;
+      // Compare visible seams against the real backing. The isolated bank's
+      // antialiased edge is tested separately in bankSilhouette.
+      if(withValley)drawValley(cx,cx+1024,SKY_ROWS*TILE);
       for(var s=0;s<(segments || 1);s++) {
         ctx.save();ctx.beginPath();ctx.rect(cx+s*1024/(segments || 1),SKY_ROWS*TILE,1024/(segments || 1),240);ctx.clip();
         clipSurfaceBank(cx+s*1024/(segments || 1),cx+(s+1)*1024/(segments || 1),SKY_ROWS*TILE+240);
@@ -174,6 +177,23 @@ window.__surfaceSmoke = (function () {
       return {residue:residue,solid:solid};
     } finally {ctx=saved;}
   }
+  // Leave out the sky, mountains and playable terrain. Any transparency
+  // between the brush and the cut bank would show the horizon in a shaft.
+  function valleyGaps(scale,below) {
+    var saved=ctx,oldY=cam.y,sy=SKY_ROWS*TILE,c=document.createElement('canvas');
+    c.width=1024;c.height=Math.ceil((SURFACE_BANK_EDGE_DEPTH+2-below)*scale);
+    try {
+      cam.y=sy+below;
+      ctx=c.getContext('2d',{willReadFrequently:true});
+      ctx.setTransform(scale,0,0,scale,-cam.x*scale,-cam.y*scale);
+      var right=cam.x+c.width/scale;
+      drawValley(cam.x,right,sy);
+      drawUndergroundBackground(cam.x,right,cam.y,cam.y+c.height/scale,sy);
+      var data=ctx.getImageData(1,0,c.width-2,c.height).data,gaps=0;
+      for(var i=3;i<data.length;i+=4)if(data[i]!==255)gaps++;
+      return gaps;
+    } finally {ctx=saved;cam.y=oldY;}
+  }
   function limbComparison() {
     var was=limbTune.enabled,scale=dpr*worldScale;
     var sy=Math.round((SKY_ROWS*TILE-cam.y)*scale),cw=canvas.width,ch=canvas.height;
@@ -227,7 +247,7 @@ window.__surfaceSmoke = (function () {
     var silhouettes=[bankSilhouette(1.2,0),bankSilhouette(1.5,0),bankSilhouette(2.55,0),bankSilhouette(3.2142857142857144,0),bankSilhouette(2.55,137.25)];
     var a=drawAt(x,y), bytes=pixels(a);
     drawAt(x+TILE*47,y+TILE*3);
-    var again=drawAt(x,y), split=drawAt(x,y,4);
+    var again=drawAt(x,y), whole=drawAt(x,y,1,true), split=drawAt(x,y,4,true);
     var alphas=[];
     for(var row=0;row<a.height;row++) {var sum=0;for(var col=0;col<a.width;col++)sum+=bytes[(row*a.width+col)*4+3];alphas.push(sum/a.width);}
     var g=ctx, timings=[], cold=[], recolor=[], oldX=cam.x, oldY=cam.y, oldTime=timeOfDay;
@@ -245,8 +265,9 @@ window.__surfaceSmoke = (function () {
       for(var run=0;run<8;run++) {var t=performance.now();for(var n=0;n<100;n++)fn(x,x+1024);timings.push((performance.now()-t)/100);}
     } finally {ctx=g;cam.x=oldX;cam.y=oldY;timeOfDay=oldTime;}
     timings.sort(function(a,b){return a-b;});
-    return { mouth:surfaceMouths(), seamAlpha:seams, silhouettes:silhouettes, terrainUnchanged:before===JSON.stringify(world), roundTrip:compare(bytes,pixels(again)),
-      split:compare(bytes,pixels(split)), alphaRows:alphas,
+    return { mouth:surfaceMouths(), valleyGaps:[valleyGaps(1.2,0),valleyGaps(3.02,0),valleyGaps(2.55,8.125)],
+      seamAlpha:seams, silhouettes:silhouettes, terrainUnchanged:before===JSON.stringify(world), roundTrip:compare(bytes,pixels(again)),
+      split:compare(pixels(whole),pixels(split)), alphaRows:alphas,
       drawMs:{median:timings[4],max:timings[7],min:timings[0],cold:cold,paletteChange:recolor},cacheEntries:surfaceTransitionCache.size,
       surfaceImage:a.toDataURL('image/png') };
   }
@@ -317,12 +338,18 @@ try {
     if(message.method==='Runtime.consoleAPICalled' && message.params.type==='error')errors.push(message.params.args);
   };
   await send('Page.enable');await send('Runtime.enable');await send('Network.enable');
+  await send('Emulation.setFocusEmulationEnabled',{enabled:true});
   await send('Network.setBlockedURLs',{urls:['*googletagmanager.com*','*google-analytics.com*']});
   await send('Page.addScriptToEvaluateOnNewDocument',{source:'(()=>{let s=48271;Math.random=()=>((s=Math.imul(s,1664525)+1013904223>>>0)/4294967296);})();'});
   await size(1440,900);
   await send('Page.navigate',{url:`http://127.0.0.1:${port}/grand-motherload.html?nosave=1&jello=0&tod=0.5`});
   let ready=false;
-  for(let n=0;n<160;n++){if(await ev('!!window.__surfaceSmoke')){ready=true;break;}await sleep(100);}
+  // The probe loads before the game has built its world. Let boot finish
+  // before pausing the frame loop and carving the test excavation.
+  for(let n=0;n<600;n++){
+    if(await ev("!!window.__surfaceSmoke && document.querySelector('#game-intro')?.dataset.state==='ready'")){ready=true;break;}
+    await sleep(100);
+  }
   check('game booted',ready);await ev('document.fonts.ready');await ev('__surfaceSmoke.stop()');
   const initial=await scene('pit-day',{width:7,depth:5,scale:2.55});
   check('replacement renderer is built',initial.transition);
@@ -331,6 +358,7 @@ try {
   console.log('MOUTH '+JSON.stringify(diagnostic.mouth));
   check('open excavation has no foreground slivers at the sky',diagnostic.mouth.residue===0);
   check('solid surface shoulders remain opaque',diagnostic.mouth.solid===12*255);
+  check('valley brush meets the cut bank across zoom and descent',diagnostic.valleyGaps.every(n=>n===0));
   check('drawing preserves the terrain grid',diagnostic.terrainUnchanged);
   check('camera travel returns identical transition pixels',diagnostic.roundTrip.changed===0);
   check('drawing adjacent view strips preserves the same image',diagnostic.split.max<=8 && diagnostic.split.mean<0.05);

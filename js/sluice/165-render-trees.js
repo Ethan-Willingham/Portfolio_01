@@ -623,7 +623,10 @@
     treesByCol = new Int32Array(COLS);
     var lastX = -1e9;
     for (var c = 2; c < COLS - 2; c++) {
-      if (ENABLE_BATH && c >= DECK_CENTER_COL + 13 && c <= DECK_CENTER_COL + 23) continue;
+      if (ENABLE_BATH) {
+        var bathCol = banyaX >= 0 ? Math.floor(banyaX / TILE) : DECK_CENTER_COL + BANYA_OFFSET;
+        if (c >= bathCol - 2 && c <= bathCol + 8) continue;
+      }
       var reg = regionAt(c);
       if (!reg || reg.kind === REGION_OCEAN) continue;
       var isZone = reg.kind === REGION_NOMANS;

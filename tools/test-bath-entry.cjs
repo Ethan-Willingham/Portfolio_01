@@ -20,7 +20,7 @@ function fixture() {
     LIQUID_MAX_PARTICLES: 20000, worldRainEnabled: false,
     cam: { x: 700, y: 19300 }, viewW: 1000, viewH: 650, screenW: 1000, screenH: 650, worldScale: 1,
     bathThermal: { meanC: 20, totalCapacity: 0, migrationC: 0 },
-    bathToolReset() {}, bathSyncCollision() {}, hearthRoomRestore() {},
+    bathToolReset() {}, bathTapReset() {}, bathSyncCollision() {}, hearthRoomRestore() {},
     hearthRoomSave: () => ({}), hearthBeds: { boiler: { fuelSeconds: 0 } },
     skySlimeClamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)),
     skySlimes: [], skySlimeHydrate: copy, skySlimeRecord: copy, bathSkinInit() {},

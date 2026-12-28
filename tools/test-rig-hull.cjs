@@ -36,7 +36,8 @@ function filledPath(marker) {
 }
 const hull = filledPath('// ----- Heavy cast armor hull -----');
 const cab = filledPath('// ----- Low command cupola and periscope slit -----');
-const trackStart = art.indexOf('  function drawPlayerTracks()');
+const trackStart = art.indexOf('  function drawPlayerTracks(');
+assert(trackStart >= 0, 'production track painter');
 const track = art.slice(trackStart).match(/roundRect\(ctx, ([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+), true\)/);
 assert(track, 'production track rounded rectangle');
 const [tl, tt, tw, th, tr] = track.slice(1).map(Number);
@@ -109,7 +110,14 @@ const ctx = { save() { stack.push([...matrix]); }, restore() { matrix = stack.po
   scale(x, y) { matrix = multiply(matrix, [x, 0, 0, y, 0, 0]); },
   rotate(a) { matrix = multiply(matrix, [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0]); } };
 const draw = { ctx, PLAYER_W: 22, PLAYER_H: 26,
-  drawPlayerRigBody(t, dip) { rendered = localPoints(dip).map(([x, y]) =>
+  player:w.player, drillAnim:{}, playerTrackAnim:{}, rigLamp:{},
+  drawPlayerRigBody(context, t, dip, motion, tracks, dir, lamp) {
+    assert.equal(context, ctx);
+    assert.equal(motion, draw.drillAnim);
+    assert.equal(tracks, draw.playerTrackAnim);
+    assert.equal(dir, w.player.dir);
+    assert.equal(lamp, draw.rigLamp);
+    rendered = localPoints(dip).map(([x, y]) =>
     [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]]); } };
 vm.createContext(draw); vm.runInContext(art.slice(passStart, passEnd), draw);
 let poses = 0;

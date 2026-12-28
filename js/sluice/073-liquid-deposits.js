@@ -36,6 +36,9 @@
     var depths = [12, 26, 42, 80, 124, 168, 216, 244, 292, 328, 365];
     var types = [0, 0, 2, 2, 2, 2, 3, 3, 4, 4, 4];
     for (var n = 0; n < depths.length; n++) {
+      // In new weather worlds the drill-opened seams supply fresh water.
+      // Leave legacy migrations and every mineral-bearing pocket untouched.
+      if (!migrating && worldRainEnabled && types[n] === 0) continue;
       var c = center + (n % 2 ? -14 : 9) + Math.floor((Math.random() - 0.5) * 12);
       var r = SKY_ROWS + depths[n];
       if (c < 2 || c + 5 >= COLS || r + 3 >= BEDROCK_ROW) continue;

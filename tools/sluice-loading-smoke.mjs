@@ -21,7 +21,13 @@ const probe=`
 if(location.search.indexOf('shader-failure')>=0)shaderWarmRig=function(){throw Error('Intentional drawing warm-up failure');};
 window.__loadingSmoke=(function(){
   var realLoop=loop,realInit=init,initEvents=[],revealEvents=[],lastBeginFrame=-1,loadingTicks=0,hiddenMotion=0;
-  var realResize=resize,resizeCalls=0;
+  var realResize=resize,resizeCalls=0,atReveal;
+  var realGenerate=generateWorld, generated=0, realPrime=weatherPrimeClouds, queuedClouds=0;
+  generateWorld=function(){generated++;return realGenerate.apply(this,arguments);};
+  weatherPrimeClouds=function(){
+    realPrime();
+    queuedClouds=weatherBakeJobs.length;
+  };
   resize=function(){if(!resolutionBatchDepth)resizeCalls++;return realResize.apply(this,arguments);};
   loop=function(t){
     if(window.__loadingTestHold && introPhase!=='done') {lastTime=t;gameRafId=requestAnimationFrame(loop);return;}
@@ -34,15 +40,18 @@ window.__loadingSmoke=(function(){
     return result;
   };
   init=function(){
-    initEvents.push({active:!!(window.SluiceLoading && SluiceLoading.active()),
+    initEvents.push({active:!!(window.SluiceLoading && SluiceLoading.active()),savedGrid:Array.isArray(arguments[0]),queuedClouds:queuedClouds,
       state:document.getElementById('game-intro').dataset.state,
       framesSinceBegin:lastBeginFrame<0 ? null : window.__loadingFrames-lastBeginFrame,preset:window.gm&&gm.activePreset});
-    return realInit();
+    return realInit.apply(this,arguments);
   };
   var realBegin=SluiceLoading.begin;
   SluiceLoading.begin=function(){lastBeginFrame=window.__loadingFrames;return realBegin.apply(this,arguments);};
   new MutationObserver(function(){
     if(document.getElementById('game-intro').dataset.state!=='revealing')return;
+    atReveal={cells:world.reduce(function(n,row){return n+row.length;},0),
+      water:liquidType.subarray(0,liquidCount).reduce(function(n,type){return n+(type===0?1:0);},0),
+      limit:LIQUID_MAX_PARTICLES};
     var before={x:player.x,y:player.y,fuel:player.fuel};
     window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',code:'ArrowRight',bubbles:true,cancelable:true}));
     requestAnimationFrame(function(){
@@ -52,17 +61,21 @@ window.__loadingSmoke=(function(){
     });
   }).observe(document.getElementById('game-intro'),{attributes:true,attributeFilter:['data-state']});
   return {
-    state:function(){return {version:GAME_VERSION,intro:introPhase,paused:gamePaused,
-      x:player.x,y:player.y,fuel:player.fuel,money:money,keys:Object.keys(keys).filter(function(k){return keys[k];}),
+    state:function(){return {version:GAME_VERSION,intro:introPhase,paused:gamePaused,atReveal:atReveal,generated:generated,
+      x:player.x,y:player.y,fuel:player.fuel,money:money,topsoil:paydirt && paydirt.stored.topsoil,keys:Object.keys(keys).filter(function(k){return keys[k];}),
       touch:!!touch.active,initEvents:initEvents,revealEvents:revealEvents,loadingTicks:loadingTicks,hiddenMotion:hiddenMotion,bootError:window.__bootErr || null,
       loaderActive:SluiceLoading.active(),worldReady:!!world.length,gpuWater:!!liquidWGPU,gpuJello:!!jelloWGPU,gpuSmoke:!!smokeWGPU,
       jelloCheck:!!(jelloWGPU && jelloWGPU.selfTestOk),cpuSlimes:jelloBodies.length,
-      stable:gameLoadingStableFrames,settled:introSettledFrames,preset:gm.activePreset,workerFailed:weatherBakeWorkerFailed,
+      settled:introSettledFrames,preset:gm.activePreset,workerFailed:weatherBakeWorkerFailed,
       planetReady:!!planetSurface && planetSurface.lightKey !== '',moonReady:!!moonPhaseDisc,moonImageReady:moonImageReady,
       resizeCalls:resizeCalls,canvas:[canvas.width,canvas.height],cssPixels:viewW*viewH,pixelBudget:RES_PIXEL_BUDGET,choice:SluiceOptions.graphicsChoice};},
-    saveMarker:function(){money=12345;saveNow('loading smoke');return money;},
+    saveMarker:function(){money=12345;paydirt.stored.topsoil=42;saveNow('loading smoke');return money;},
     hold:function(on){window.__loadingTestHold=on;},
-    evictTerrain:function(){terrainChunkCache={};terrainChunkCount=0;}
+    recover:function(cold){
+      if(cold){terrainChunkCache={};terrainChunkCount=0;}
+      window.__loadingTestHold=true;
+      bailoutToTown();
+    }
   };
 })();
 `;
@@ -116,7 +129,11 @@ window.addEventListener('DOMContentLoaded',function(){if(window.__loadingAtlasSt
     var root=document.getElementById('game-intro'),status=document.getElementById('gm-loading-status');
     if(!root)return;
     var entry={state:root.dataset.state || '',text:status ? status.textContent.trim() : '',frame:window.__loadingFrames};
-    var key=entry.state+'|'+entry.text;
+    entry.plain=document.getElementById('gm-loading-meaning')?.textContent;
+    entry.work=document.getElementById('gm-loading-work')?.textContent;
+    entry.cells=document.getElementById('gm-loading-cells')?.textContent;
+    entry.water=document.getElementById('gm-loading-particles')?.textContent;
+    var key=entry.state+'|'+entry.text+'|'+entry.work+'|'+entry.cells+'|'+entry.water;
     if(key!==previous){previous=key;window.__loadingHistory.push(entry);}
     if(window.SluiceLoading && SluiceLoading.report){
       var report=SluiceLoading.report(),warm=report.tasks.find(function(t){return t.id==='shaders';});
@@ -132,7 +149,9 @@ function deliver(res,file,pathname){
   if(res.destroyed)return;
   let data=fs.readFileSync(file);
   if(pathname==='/js/sluice.js'){
-    const source=data.toString(),end=source.lastIndexOf('})();');assert.ok(end>0,'IIFE end found');
+    // Compress only the fixture's 60s deadline so the 10s delayed device is late.
+    const source=scenario==='gpu-timeout' ? data.toString().replace('var PHYSICS_GPU_STARTUP_MS = 60000;', 'var PHYSICS_GPU_STARTUP_MS = 8000;') : data.toString();
+    const end=source.lastIndexOf('})();');assert.ok(end>0,'IIFE end found');
     data=Buffer.from(source.slice(0,end)+(scenario==='art-atlas' ? atlasProbe : probe)+source.slice(end));
   }
   if(pathname==='/js/liquid-wgpu.js' && scenario==='gpu-timeout')data=Buffer.from(data.toString()+gpuDelayProbe);
@@ -156,6 +175,22 @@ function send(method,params={}){
     pending.set(id,{resolve:v=>{clearTimeout(timer);resolve(v);},reject:e=>{clearTimeout(timer);reject(e);}});
     ws.send(JSON.stringify({id,method,params}));
   });
+}
+async function checkWater(moving){
+  await until('!!document.querySelector(".loading-title.is-running")','loading canvas did not draw');
+  const picture = 'document.getElementById("gm-loading-water").toDataURL()';
+  const a = await ev(picture);
+  await sleep(230);
+  check(moving?'water moves before the game code arrives':'water stays still with reduced motion', (a!==await ev(picture))===moving);
+  if(moving){
+    await until('!!document.querySelector(".loading-title canvas + #gm-loading-water")','worker canvas did not arrive');
+    check('the wordmark survives a late worker frame',await ev(`(()=>{
+      const live=document.getElementById('gm-loading-water'),base=live.previousElementSibling;
+      const pixels=base.getContext('2d');
+      return base.width===live.width && base.height===live.height &&
+        pixels.getImageData(94,69,1,1).data[3]===255 && pixels.getImageData(135,82,1,1).data[3]===0;
+    })()`));
+  }
 }
 async function ev(expression){const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result?.value;}
 async function until(expression,message,timeout=30000){const begin=Date.now();while(Date.now()-begin<timeout){if(await ev(expression))return;await sleep(70);}throw Error(message);}
@@ -192,6 +227,12 @@ async function ready(name,timeout=40000,paused=false){
   check(name+' report settles every real gate',report.completed===report.total && report.state==='ready' && report.tasks.every(t=>['done','fallback','skipped'].includes(t.state)));
   check(name+' reaches 100% only after preparation',report.percent===100 && await ev('document.getElementById("gm-loading-percent").textContent==="100%" && document.getElementById("gm-loading-progress").getAttribute("aria-valuenow")==="100"'));
   reports.push({name,state,loader,report,history:await ev('__loadingHistory')});
+  if(report.kind==='boot' || report.tasks.some(t=>t.caption==='Seeding ore veins')){
+    const actual=state.atReveal, reading=reports.at(-1).history.at(-1);
+    check(name+' counts the loaded grid and water separately from other particles',
+      reading.cells===actual.cells.toLocaleString('en-US') && reading.water===actual.water.toLocaleString('en-US') &&
+      report.tasks.find(t=>t.id==='scene').counts.waterParticles===actual.water && report.environment.particleLimit===actual.limit);
+  }
   return state;
 }
 async function visible(name){const s=await status();const valid=s && s.state==='loading' && s.active && s.opacity>0.95 && s.display!=='none' && s.visibility!=='hidden' && s.ancestors.every(a=>a.opacity>0.95 && a.display!=='none' && a.visibility!=='hidden') && s.ownsCenter && s.text.length>3 && s.rect.width>200 && s.rect.height>200 && !s.inert;if(!valid)console.log('LOADER '+JSON.stringify(s));check(name,valid);return s;}
@@ -216,6 +257,8 @@ try{
   assert.ok(target,'Chrome for Testing started');ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=reject;});
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(p)m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}if(m.method==='Runtime.exceptionThrown')errors.push({scenario,error:m.params.exceptionDetails});if(m.method==='Runtime.consoleAPICalled' && m.params.type==='error')errors.push({scenario,error:m.params.args});};
   await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Network.setCacheDisabled',{cacheDisabled:true});
+  // DemoActivity correctly suspends loading work if the test tab loses focus.
+  await send('Emulation.setFocusEmulationEnabled',{enabled:true});
   await send('Network.setBlockedURLs',{urls:['*googletagmanager.com*','*google-analytics.com*']});
   await send('Page.addScriptToEvaluateOnNewDocument',{source:earlyProbe});
   await size(1440,900);
@@ -228,17 +271,52 @@ try{
   check('game bundle is still unavailable',!await ev('!!window.__loadingSmoke'));
   await until('SluiceLoading.report().tasks.filter(t=>t.group===0&&t.id!=="script-sluice").every(t=>t.state==="done")','support scripts did not execute');
   const stalled=await ev('SluiceLoading.report()');await sleep(350);const stalledLater=await ev('SluiceLoading.report()');
+  check('file stage shows executed scripts and a plain explanation',(await status()).text==='JavaScript' &&
+    await ev('document.getElementById("gm-loading-work").textContent==="6/7 files" && document.getElementById("gm-loading-meaning").textContent.includes("runs Sluice")'));
   check('elapsed time never manufactures download progress',stalled.completed===stalledLater.completed && stalled.percent===stalledLater.percent && stalled.percent<100 && stalledLater.elapsedMs>stalled.elapsedMs+200 && stalledLater.tasks.find(t=>t.id==='script-sluice').state==='running');
   check('default loading view hides technical details',await ev('!document.getElementById("gm-loading-details").open && !document.getElementById("gm-loading-steps").checkVisibility() && !document.getElementById("gm-loading-elapsed").checkVisibility()'));
+  await checkWater(true);
+  // Tap the space above S, well away from the automatic drops above U.
+  await send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const orePoint=await ev(`(()=>{
+    const c=document.getElementById('gm-loading-water'),r=c.getBoundingClientRect();
+    // Sample composited frames in the page. Polling over CDP can miss a brief drop.
+    const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+    const end=performance.now()+3000;
+    function watch(){
+      ctx.clearRect(0,0,24,32);
+      ctx.drawImage(c,-60,-30);
+      const pixels=ctx.getImageData(0,0,24,32).data;
+      for(let i=0;i<pixels.length;i+=4){
+        if(pixels[i]===246&&pixels[i+1]===170&&pixels[i+2]===54){window.__loadingGold=true;return;}
+      }
+      if(performance.now()<end)requestAnimationFrame(watch);
+    }
+    requestAnimationFrame(watch);
+    return {x:r.left+r.width*.25,y:r.top+r.height*.28};
+  })()`);
+  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[orePoint]});
+  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await until('window.__loadingGold','tap did not drop gold',3000);
+  await send('Emulation.setTouchEmulationEnabled',{enabled:false});
+  check('dropping ore leaves preparation alone',(await ev('SluiceLoading.report().percent'))===stalled.percent);
   check('percentage and accessible progress agree',await ev('document.getElementById("gm-loading-percent").textContent===document.getElementById("gm-loading-progress").getAttribute("aria-valuenow")+"%" && document.getElementById("gm-loading-progress").getAttribute("aria-valuemax")==="100"'));
   await ev('document.querySelector("#gm-loading-details summary").focus()');await tap('Enter','Enter');
   check('loading details opens with the keyboard',await ev('document.getElementById("gm-loading-details").open && document.getElementById("gm-loading-log").textContent.includes("js/sluice.js")'));
-  await ev('document.getElementById("gm-loading-details").open=false;document.activeElement.blur()');
+  await tap('Escape','Escape');
+  check('Escape closes the report and returns focus to Details',await ev('!document.getElementById("gm-loading-details").open && document.activeElement===document.querySelector("#gm-loading-details summary")'));
+  await ev('document.activeElement.blur()');
   await shot('cold-loading');
   await ev('window.__loadingTestHold=true');release('/js/sluice.js');
   await until('!!window.__loadingSmoke && __loadingSmoke.state().worldReady','game initialization did not reach warmup');
   await visible('loader stays present during world warmup');await heldInput();await shot('world-warmup');
   await ev('__loadingSmoke.hold(false)');const first=await ready('fresh boot');await shot('fresh-ready');
+  const firstLines=reports.at(-1).history.map(h=>h.text);
+  check('a fresh boot generates one mine',first.generated===1 && !first.initEvents[0].savedGrid);
+  check('the initial cloud set was queued before terrain generation',
+    first.initEvents[0].queuedClouds===reports.at(-1).report.tasks.find(t=>t.id==='scene').counts.clouds.total && first.initEvents[0].queuedClouds>0);
+  check('fresh boot names ore placement and drawing work',firstLines.includes('World generation') && firstLines.includes('Shader warm-up') && !firstLines.includes('Save restoration'));
+  check('Rig ready appears only on a finished boot',reports.at(-1).history.some(h=>h.state==='revealing' && h.text==='Rig ready') && !reports.at(-1).history.some(h=>h.state==='loading' && h.text==='Rig ready'));
   check('real loading frames do not simulate hidden gameplay',first.loadingTicks>0 && first.hiddenMotion===0);
   check('arrival follows complete cache frames',first.settled>=6);
   check('orbital planet is prepared before first takeoff',first.planetReady);
@@ -248,15 +326,28 @@ try{
   check('ordinary boot skips dormant GPU diagnostics and retains live slimes',!first.gpuJello && await ev('__loadingSmoke.state().cpuSlimes>0'));
   check('reveal fade blocks gameplay until it completes',first.revealEvents.some(e=>e.active) && first.revealEvents.every(e=>e.stationary && e.blocked));
   const warmReadings=await ev('__loadingProgress.filter(p=>p.kind==="boot")');
-  check('drawing progress is observable between actual passes',warmReadings.some(p=>p.draws>0&&p.draws<29));
+  const draws=await ev('SluiceLoading.report().tasks.find(t=>t.id==="shaders").counts.total');
+  const drawing=reports.at(-1).report.tasks.find(t=>t.id==='shaders');
+  check('all test draws completed successfully: '+drawing.detail.split(' Pass times')[0],
+    drawing.state==='done' && drawing.detail.startsWith(draws+'/'+draws+' draws succeeded.'));
+  const warmLines=reports.at(-1).history.filter(h=>h.text==='Shader warm-up');
+  check('shader meter names the offscreen work and tracks real passes',warmLines.some(h=>parseInt(h.work)>0 && parseInt(h.work)<draws && h.work.endsWith('/'+draws+' draws') && h.plain.includes('offscreen') && h.plain.includes('stutter')));
+  check('map size and water count stay visible during test draws',warmLines.some(h=>h.cells===first.atReveal.cells.toLocaleString('en-US') && h.water===first.atReveal.water.toLocaleString('en-US')));
+  check('world generation gives grid size before placing ore',reports.at(-1).history.some(h=>h.text==='World generation' && h.work===first.atReveal.cells.toLocaleString('en-US')+' cells' && h.plain.includes('ore veins') && !h.water));
+  const frames=reports.at(-1).report.tasks.find(t=>t.id==='scene').counts.frames;
+  // The last complete frame can start the GPU fence in the same browser paint.
+  check('frame counter uses complete frames only',frames.done===frames.total && reports.at(-1).history.some(h=>
+    h.text==='Frame check' && parseInt(h.work)>0 && parseInt(h.work)<frames.total && h.work.endsWith('/'+frames.total+' frames')));
+  const partial=warmReadings.filter(p=>p.draws>0 && p.draws<draws);
+  check('drawing progress is observable between actual passes',partial.length>0);
   check('settled step counts never move backwards during boot',warmReadings.every((p,i)=>i===0||p.completed>=warmReadings[i-1].completed));
   check('percentage follows actual work without going backwards',warmReadings.every((p,i)=>Number.isInteger(p.percent) && p.percent>=0 && p.percent<=100 && (i===0||p.percent>=warmReadings[i-1].percent)));
   check('100% is reserved for a ready scene',warmReadings.every(p=>p.percent<100 || p.state==='ready'));
-  check('partial drawing work moves the percentage',new Set(warmReadings.filter(p=>p.draws>0&&p.draws<29).map(p=>p.percent)).size>1);
+  check('partial drawing work moves the percentage',new Set(partial.map(p=>p.percent)).size>1);
   const finalTime=await ev('SluiceLoading.report().elapsedMs');await sleep(200);
   check('completed report freezes its measured duration',await ev('SluiceLoading.report().elapsedMs')===finalTime);
   await click('gm-pause-btn');await click('gm-loading-report-btn');
-  check('pause retains the detailed loading report',await ev('document.getElementById("gm-pause-card").dataset.page==="loading" && document.getElementById("gm-loading-saved-log").textContent.includes("29/29")'));
+  check('pause retains the detailed loading report',await ev(`document.getElementById("gm-pause-card").dataset.page==="loading" && document.getElementById("gm-loading-saved-log").textContent.includes("${draws}/${draws} draws succeeded")`));
   await ev('window.__copiedLoadingReport="";Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.__copiedLoadingReport=text;}}})');
   await ev('document.querySelector("[data-pause-page=loading] [data-loading-copy]").click()');
   check('copy includes actual timings and backend',await ev('__copiedLoadingReport.includes("WebGPU") && __copiedLoadingReport.includes("ms") && __copiedLoadingReport.includes(SluiceLoading.report().total+"/"+SluiceLoading.report().total)'));
@@ -266,11 +357,17 @@ try{
   faults.set('/js/sluice.js','hold');await navigate('returning-save');
   await visible('returning save has an immediate loader');release('/js/sluice.js');
   const restored=await ready('returning save');check('returning load preserves the saved run',restored.money===12345);
+  check('restoring the mine preserves deposited paydirt',restored.topsoil===42);
+  check('restoring a save skips fresh map generation',restored.generated===0 && restored.initEvents.length===1 && restored.initEvents[0].savedGrid);
+  const returnLines=reports.at(-1).history.map(h=>h.text);
+  check('returning boot explains restored progress',reports.at(-1).history.some(h=>h.text==='Save restoration' && h.plain.includes('tunnels')));
+  check('returning boot names save restoration',returnLines.includes('Save restoration') && !returnLines.includes('World generation'));
 
   await click('gm-pause-btn');await click('gm-new-game-btn');
   const initializations=await ev('__loadingSmoke.state().initEvents.length');
   await ev('__loadingSmoke.hold(true)');await click('gm-restart-btn');
   await until('SluiceLoading.active()','new game did not start loader');
+  check('new game clears the old water reading before refilling',await ev('!document.getElementById("gm-loading-particles").textContent'));
   await visible('new game uses the loading screen');
   await until('__loadingSmoke.state().initEvents.length>'+initializations,'new game did not initialize');
   const reset=await ev('__loadingSmoke.state()');
@@ -278,6 +375,8 @@ try{
   check('new game paints loading before heavy initialization',init.active && init.state==='loading' && init.framesSinceBegin>=2);
   await heldInput();await shot('new-game-loading');
   await ev('__loadingSmoke.hold(false)');const fresh=await ready('new game');check('confirmed new game resets progress',fresh.money<12345);
+  check('new game generates exactly one replacement mine',fresh.generated===1 && !init.savedGrid);
+  check('confirmed restart names fresh generation',reports.at(-1).report.tasks.find(t=>t.id==='world').caption==='Seeding ore veins');
   check('new scene report retains original boot and reports cached effects',await ev('SluiceLoading.reports()[0].kind==="boot" && SluiceLoading.report().total===4 && SluiceLoading.report().tasks.find(t=>t.id==="shaders").state==="skipped"'));
   await ev('__loadingSmoke.saveMarker()');
 
@@ -285,26 +384,30 @@ try{
   await until('document.getElementById("game-intro").dataset.state === "error"','failed critical bundle did not show recovery');
   const failed=await status();
   check('critical failure provides a visible retry',failed.active && failed.opacity>0.95 && await ev('document.getElementById("gm-loading-retry").getClientRects().length>0'));
+  check('failure clears the previous counter and caption',await ev('!document.getElementById("gm-loading-work").textContent && !document.getElementById("gm-loading-meaning").textContent'));
   const failureReport=await ev('SluiceLoading.report()');
   check('fatal report names the failed file without counting it as ready',failureReport.completed<failureReport.total && failureReport.error.includes('js/sluice.js') && failureReport.tasks.find(t=>t.id==='script-sluice').state==='error');
   await shot('critical-failure');faults.delete('/js/sluice.js');
   scenario='retry-recovery';await ev('document.getElementById("gm-loading-retry").focus()');await tap('Enter','Enter');
   const retry=await ready('retry recovery');check('keyboard retry preserves the existing save',retry.money===12345);
 
-  scenario='cold-town-recovery';await tap('r','KeyR');
-  await ev('__loadingSmoke.evictTerrain();__loadingSmoke.hold(true)');await tap('r','KeyR');
+  // R selects the tank. Exercise the tow action itself.
+  scenario='cold-town-recovery';await ev('__loadingSmoke.recover(true)');
   await until('SluiceLoading.active()','uncached town recovery did not start loader');
   await visible('uncached town recovery covers its rebuild');await heldInput();await shot('town-recovery-loading');
   await ev('__loadingSmoke.hold(false)');const recovered=await ready('town recovery');
   check('town recovery retains its normal fee',recovered.money===11111);
-  scenario='cached-town-recovery';const recoveryHistory=await ev('__loadingHistory.length');
-  await tap('r','KeyR');await tap('r','KeyR');await sleep(250);
-  check('cached town recovery stays immediate',!await ev('SluiceLoading.active()') && !await ev(`__loadingHistory.slice(${recoveryHistory}).some(e=>e.state==='loading')`));
+  scenario='cached-town-recovery';await ev('__loadingSmoke.recover(false)');
+  await visible('cached terrain still covers water and snow preparation');
+  await ev('__loadingSmoke.hold(false)');await ready('cached town recovery');
 
   faults.set('fonts','fail');faults.set('/assets/images/moon.jpg','fail');
+  faults.set('/js/sluice-arrival.js','fail');
   await navigate('optional-assets-failure');await ready('optional resource fallback',50000);await shot('optional-fallback-ready');
   check('optional fallback exercised failed font and moon requests',faultHits.some(f=>f.scenario==='optional-assets-failure' && f.pathname.startsWith('/assets/fonts/')) && faultHits.some(f=>f.scenario==='optional-assets-failure' && f.pathname==='/assets/images/moon.jpg'));
   const assetReport=await ev('SluiceLoading.report()');
+  check('missing water animation does not block play',faultHits.some(f=>f.scenario==='optional-assets-failure' && f.pathname.endsWith('sluice-arrival.js')) && !await ev('SluiceLoading.active()'));
+  faults.delete('/js/sluice-arrival.js');
   check('optional resource report records actual fallbacks', ['font-regular','font-bold','moon'].every(id=>assetReport.tasks.find(t=>t.id===id).state==='fallback') && assetReport.tasks.find(t=>t.id==='moon').detail.includes('procedural'));
   faults.delete('fonts');faults.delete('/assets/images/moon.jpg');
 
@@ -321,27 +424,29 @@ try{
   await until('!!window.__loadingSmoke && __loadingSmoke.state().worldReady','font test did not initialize');
   await sleep(1500);
   await visible('failed regular font does not bypass pending bold font');
+  await until('document.getElementById("gm-loading-status").textContent==="HUD font · Bold"','pending font was mislabeled as physics',2400);
   check('independent font test exercised both network paths',faultHits.some(f=>f.scenario==='independent-font-readiness'&&f.pathname===regular&&f.fault==='fail')&&held.some(h=>h.pathname===bold));
   await shot('bold-font-pending');release(bold);faults.delete(regular);await ready('independent font readiness');
 
   await navigate('gpu-timeout');
   await until('!!window.__gpuLoadingProbe','GPU timeout instrumentation was not exercised');
-  const cpu=await ready('GPU timeout fallback',25000);
+  await until('document.getElementById("game-intro").dataset.state==="error"','GPU timeout did not show recovery',25000);
+  const blocked=await ev('__loadingSmoke.state()');
   const gpuFirst=await ev('__gpuLoadingProbe');
-  check('GPU timeout switches to CPU and disposes current resources',!cpu.gpuWater&&!cpu.gpuJello&&!cpu.gpuSmoke&&gpuFirst.disposeTimes.length>=1&&gpuFirst.currentCanvasRemoved&&gpuFirst.disposeTimes[0]-gpuFirst.createdAt>=7800);
+  check('required GPU timeout blocks play and disposes current resources',blocked.loaderActive && !blocked.gpuWater&&!blocked.gpuJello&&!blocked.gpuSmoke&&gpuFirst.disposeTimes.length>=1&&gpuFirst.currentCanvasRemoved&&gpuFirst.disposeTimes[0]-gpuFirst.createdAt>=7800);
   const gpuReport=await ev('SluiceLoading.report()');
-  check('GPU timeout report says CPU and preserves its deadline',gpuReport.environment.water==='CPU' && gpuReport.tasks.find(t=>t.id==='water').state==='fallback' && gpuReport.tasks.find(t=>t.id==='water').detail.includes('8 s'));
-  await shot('gpu-timeout-ready');
+  check('GPU timeout reports the deadline and offers recovery',gpuReport.tasks.find(t=>t.id==='water').state==='error' && gpuReport.error.includes('8 s') && await ev('document.getElementById("gm-loading-retry").checkVisibility()'));
+  await shot('gpu-timeout-error');
   await until('__gpuLoadingProbe.settled && __gpuLoadingProbe.disposeTimes.length>=2','late GPU initialization did not receive disposal',10000);
   check('late GPU resources are removed without orphan canvases',await ev('__gpuLoadingProbe.lateDestroyed>=1 && !document.querySelector("[data-loading-gpu-probe]") && !__loadingSmoke.state().gpuWater'));
-  check('late GPU completion does not rewrite timeout history',await ev('SluiceLoading.report().tasks.find(t=>t.id==="water").state==="fallback"'));
+  check('late GPU completion does not rewrite timeout history',await ev('SluiceLoading.report().tasks.find(t=>t.id==="water").state==="error"'));
   reports.push({name:'GPU disposal',gpu:await ev('__gpuLoadingProbe')});
 
   faults.set('/js/audio.js','fail');await navigate('optional-code-failure');await ready('optional code fallback');
   check('failed audio code remains a named fallback',await ev('SluiceLoading.report().tasks.find(t=>t.id==="script-audio").state==="fallback" && SluiceLoading.report().tasks.find(t=>t.id==="script-audio").detail.includes("Sound unavailable")'));
   faults.delete('/js/audio.js');
   await navigate('shader-failure');await ready('shader warm-up fallback');
-  check('failed drawing passes stay visible in the report',await ev('SluiceLoading.report().tasks.find(t=>t.id==="shaders").state==="fallback" && SluiceLoading.report().tasks.find(t=>t.id==="shaders").detail.includes("27/29")'));
+  check('failed drawing passes stay visible in the report',await ev(`SluiceLoading.report().tasks.find(t=>t.id==="shaders").state==="fallback" && SluiceLoading.report().tasks.find(t=>t.id==="shaders").detail.includes("${draws-2}/${draws} draws succeeded")`));
 
   await ev("localStorage.setItem('sluice.opt.gfx','balanced')");
   await navigate('saved-graphics');const balanced=await ready('saved graphics');
@@ -357,6 +462,8 @@ try{
     await visible(choice+' graphics change stays covered');
     await sleep(100);await heldInput();await ev('__loadingSmoke.hold(false)');
     const after=await ready(choice+' graphics change',40000,true);
+    const setup=reports.at(-1).report.tasks.find(t=>t.id==='world');
+    check(choice+' graphics setup never claims to generate terrain',setup.caption==='Applying graphics' && !setup.detail.includes('Generating terrain'));
     check(choice+' applies one resize and preserves the rig',after.resizeCalls===before.resizeCalls+1 && after.x===before.x && after.y===before.y && after.fuel===before.fuel);
     check(choice+' selection matches the actual tier',after.preset===({performance:'low',balanced:'high',extreme:'extreme'})[choice]);
   }
@@ -373,8 +480,16 @@ try{
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await size(390,844,true);faults.set('/js/sluice.js','hold');await navigate('mobile-reduced-motion');
   await until('!!window.SluiceLoading','mobile loading controller is missing');
+  check('portrait shows rotation guidance and loading status',await ev(`(()=>{
+    const cover=document.getElementById('gm-rotate-screen');
+    return cover.contains(document.elementFromPoint(innerWidth/2,innerHeight/2)) &&
+      document.getElementById('gm-rotate-status').checkVisibility() && SluiceLoading.active();
+  })()`));
+  await shot('portrait-reduced-loading');await size(844,390,true);
+  await until('document.getElementById("gm-rotate-screen").hidden','rotation did not uncover mobile loading');
   await visible('mobile loading remains visible');
   check('mobile loading fits its stage',await ev(`(()=>{const a=document.getElementById('game-intro').getBoundingClientRect(),s=document.getElementById('gm-loading-status').getBoundingClientRect();return s.left>=a.left && s.right<=a.right && s.top>=a.top && s.bottom<=a.bottom && a.width<=innerWidth;})()`));
+  await checkWater(false);
   check('reduced motion removes loading animation',await ev(`(()=>{const e=document.getElementById('game-intro');return [e,...e.querySelectorAll('*')].every(n=>[null,'::before','::after'].every(p=>{const c=getComputedStyle(n,p);return c.animationName==='none'||parseFloat(c.animationDuration)<=0.01;}));})()`));
   await shot('mobile-reduced-loading');release('/js/sluice.js');await ready('mobile reduced motion');await shot('mobile-ready');
 

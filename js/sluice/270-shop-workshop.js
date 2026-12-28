@@ -36,8 +36,9 @@
       o.nextCost = o.maxed ? 0 : it.costs[lvl];
       o.pipsCur = lvl; o.pipsMax = it.costs.length;
       if (it.key === 'drill') {
-        o.statLabel = 'POWER';
-        o.cur = 'LV ' + lvl; o.next = 'LV ' + (lvl + 1);
+        o.statLabel = 'CUT SPEED';
+        o.cur = drillModel(lvl).speed + 'X';
+        o.next = o.maxed ? null : drillModel(lvl + 1).speed + 'X';
       } else if (it.key === 'fuel') {
         o.statLabel = 'CAPACITY';
         o.cur = nsUpgFuelAt(lvl); o.next = nsUpgFuelAt(lvl + 1);
@@ -66,7 +67,7 @@
     { key: 'booster',name: 'BOOSTER',        levelKey: 'boosterLevel',costs: shop.booster,isSpecial: false, section: 0 },
     { key: 'heat',   name: 'HEATED DRILL',   levelKey: 'heatLevel',   costs: shop.heat,   isSpecial: true,  section: 1 },
     { key: 'shield', name: 'HEAT SHIELD',    levelKey: 'shieldLevel', costs: shop.shield, isSpecial: true,  section: 1 },
-    { key: 'vert',   name: 'VERTICAL DRILL', levelKey: 'vertLevel',   costs: shop.vert,   isSpecial: true,  section: 1 },
+    { key: 'vert',   name: 'ROOF DRILL', levelKey: 'vertLevel',   costs: shop.vert,   isSpecial: true,  section: 1 },
     { key: 'pump',   name: 'OIL PUMP',       levelKey: 'pumpLevel',   costs: shop.pump,   isSpecial: true,  section: 1 }
   ];
   // Oil is disabled in the free-forever sandbox, so the OIL PUMP buys nothing.
@@ -77,12 +78,7 @@
   // block above the button carries the numbers).
   function nsWorkshopDesc(def, info) {
     var k = def.key;
-    if (k === 'drill') {
-      if (info.maxed) return 'Nothing in the ground can stop it.';
-      var unlocks = { 3: 'uranium and tanzanite', 4: 'diamond', 5: 'painite', 6: 'unobtanium' };
-      var u = unlocks[info.lvl + 1];
-      return u ? 'Cuts faster and unlocks ' + u + '.' : 'Cuts through rock faster.';
-    }
+    if (k === 'drill') return nsDrillTierDesc(info.maxed ? info.lvl : info.lvl + 1);
     if (k === 'fuel') return 'A bigger tank. Longer dives before the gauge forces you home.';
     if (k === 'hull') return 'Thicker plating. Shrugs off harder landings and hotter rock.';
     if (k === 'cargo') {
@@ -91,7 +87,7 @@
         'Adds 4 ore slots and 200 bulk scoops. Dirt and stone capacity: ' + bulk.toLocaleString() + ' to ' + (bulk + 200).toLocaleString() + '.';
     }
     if (k === 'booster') return 'Stronger climb thrust underground. Get back up faster.';
-    if (k === 'heat') return 'A heating coil for the drill. Required to break permafrost below 200 m.';
+    if (k === 'heat') return 'Cuts permafrost from 200 m and methane ice.';
     if (k === 'shield') return info.lvl === 0
       ? 'Ablative plating. Halves magma damage below 270 m.'
       : 'A second ablative layer. Full magma immunity.';
@@ -113,16 +109,14 @@
   // the void helix as one browsable list. The one buyable rung is the
   // next tier; everything deeper reads as aspiration with its price.
   function nsDrillTierDesc(tier) {
-    var d = [
-      'Rusty, dull, and patched. The junk you start with.',
-      'The clean shop-built rotary drill. A real tool.',
-      'Pale carbide teeth and brass precision hardware. Unlocks uranium and tanzanite.',
-      'Dark gunmetal and six blocky jaw teeth. Unlocks diamond.',
-      'A quarry-grade bore crowned with cut diamonds. Unlocks painite.',
-      'Violet plasma seams over engineered steel. Unlocks unobtanium.',
-      'The void helix. Nothing in the ground can stop it.'
-    ];
-    return d[tier - 1] || '';
+    var model = drillModel(tier);
+    return model.ores.length ? 'Unlocks ' + model.ores.join(', ') + '.' : model.feature;
+  }
+  function nsDrillPreview(tier) {
+    return function (cx, cy, width, height) {
+      var turn = combatReduceMotion ? 0 : nsRoomT * drillModel(tier).spin * 0.27;
+      drawShopDrill(ctx, tier, cx, cy, width, height, turn - 0.2);
+    };
   }
   function nsDrillLadderItems() {
     var items = [];
@@ -161,26 +155,26 @@
     }
     return {
       key: 'drilltier' + tier,
-      name: drillTierShortName(tier),
+      name: drillModel(tier).name.toUpperCase(),
       sub: 'Tier ' + tier + ' of ' + maxTier,
       state: state,
       icon: function (cx, cy, px) { drawUpgradeIconBig('drill', cx, cy, px, tier); },
-      stat: { label: 'POWER', cur: 'LV ' + tier },
+      preview: nsDrillPreview(tier),
+      stat: { label: 'CUT SPEED', cur: drillModel(tier).speed + 'X' },
       desc: nsDrillTierDesc(tier),
       priceLabel: priceLabel,
       priceTier: priceTier,
       act: act,
       onAct: function () {
-        var before = money;
+        if (!isNext || upgrades.drillLevel !== tier - 1) return { ok: false };
         buildShopItems();
         var si = null;
         for (var s = 0; s < shopItems.length; s++) {
           if (shopItems[s].key === 'drill') { si = shopItems[s]; break; }
         }
         if (si) buyUpgrade(si);
-        var ok = devMode || money < before;
-        if (!ok) return { ok: false };
-        return { ok: true, float: '+ ' + drillTierShortName(tier) };
+        if (upgrades.drillLevel !== tier) return { ok: false };
+        return { ok: true, float: '+ ' + drillModel(tier).name.toUpperCase() };
       }
     };
   }
@@ -194,7 +188,7 @@
     var name = def.name;
     if (def.key === 'drill') {
       iconLevel = info.maxed ? info.lvl : info.lvl + 1;
-      name = drillTierShortName(iconLevel);
+      name = drillModel(iconLevel).name.toUpperCase();
     }
 
     // List sub-line + detail state line.
@@ -205,6 +199,11 @@
     } else {
       sub = 'LV ' + info.lvl + ' / ' + info.pipsMax;
       if (info.maxed) state = 'FULLY UPGRADED';
+    }
+
+    if (def.key === 'drill') {
+      sub = info.maxed ? 'Tier ' + info.lvl + ' fitted' : 'Upgrade to tier ' + iconLevel;
+      state = info.maxed ? 'FULLY UPGRADED' : 'FITTED   ' + drillModel(info.lvl).name.toUpperCase();
     }
 
     // Stat block: current -> next, with a +delta when both are numbers.
@@ -244,6 +243,7 @@
       priceTier: priceTier,
       act: act,
       onAct: function () {
+        if (def.key === 'drill' && (upgrades.drillLevel !== info.lvl || info.maxed)) return { ok: false };
         var before = money;
         buildShopItems();
         var si = null;
@@ -258,6 +258,7 @@
     };
     // The drill carries the first pushed level: the full tier ladder.
     if (def.key === 'drill') {
+      it.preview = nsDrillPreview(iconLevel);
       it.children = { title: 'DRILL TIERS', build: nsDrillLadderItems };
       it.childLabel = 'VIEW ALL ' + shop.drill.length + ' TIERS';
     }

@@ -24,11 +24,11 @@
     shock_pulse_freq: 7,
     wash_enabled: true,
     wash_distance: 155,
-    wash_rate: 840,
-    wash_speed: 160,
+    wash_rate: 615,
+    wash_speed: 138,
     wash_speed_jitter: 0.4,
-    wash_lift: 35,
-    wash_life: 0.4,
+    wash_lift: 30,
+    wash_life: 0.36,
     wash_size: 2.2,
     wash_growth: 10,
     wash_drag: 1.9,
@@ -39,7 +39,7 @@
     wash_shadow: 0.35,
     wash_top_r: 1, wash_top_g: 0.85, wash_top_b: 0.55,
     wash_r: 0.67, wash_g: 0.7,  wash_b: 0.7,
-    wash_alpha: 0.29,
+    wash_alpha: 0.216,
     wash_streak_enabled: true,
     wash_streak_alpha: 0.35,
     wash_streak_length: 0.06,
@@ -80,7 +80,6 @@
   var rocketWake = [];
   var rocketWakeCarry = 0;
   var rocketWash = [];
-  var rocketWashCarry = 0;
 
   // ----- Flight FX state (ignition pressure curls, landing dust) -----
   // Consumes the player.fx event counters from the flight integrator (080); the
@@ -161,7 +160,7 @@
     rocketWash.length = 0;
     rocketSparkCarry = 0;
     rocketWakeCarry = 0;
-    rocketWashCarry = 0;
+    resetWashJets();
     rocketIntensity = 0;
     rocketSmokeNoise.fill(0);
     flightRings.length = 0;
@@ -213,29 +212,6 @@
     while (rocketWake.length > capW) rocketWake.shift();
   }
 
-  function spawnRocketWash(x, y, side, impact) {
-    var T = rocketTune;
-    var sp = rocketTuneNum(T.wash_speed, 380) * (0.55 + Math.random() * 0.55) * impact;
-    // Bias wash speed by rocket pointing direction so a banked rocket fans
-    // exhaust along the bank, not symmetrically around the rig.
-    var edWash = rocketExhaustDir();
-    var dirBiasW = Math.max(-1, Math.min(1, edWash.x));
-    var sideMulW = 1 + side * dirBiasW * 0.95;
-    if (sideMulW < 0.05) sideMulW = 0.05;
-    rocketWash.push({
-      x: x + (Math.random() - 0.5) * 6,
-      y: y - 0.5 + (Math.random() - 0.5) * 1.0,
-      vx: side * sp * sideMulW,
-      vy: -10 - Math.random() * 22,
-      age: 0,
-      life: rocketTuneNum(T.wash_life, 0.95) * (0.65 + Math.random() * 0.55),
-      size: rocketTuneNum(T.wash_size, 5.0) * (0.65 + Math.random() * 0.55),
-      phase: Math.random() * Math.PI * 2,
-    });
-    while (rocketWash.length > 240) rocketWash.shift();
-  }
-
-
   // Compact pressure-puff pool. Keep the existing event interface for callers.
   // The birth angle stays fixed as the puff drifts away from the moving rig.
   function spawnFlightRing(x, y, vx, vy, r0, r1, life, w, shock, delay) {
@@ -251,18 +227,23 @@
   // Short, low contact wisps. Independent of rocket-wash tuning so a
   // stronger booster cannot turn a normal landing into an exhaust burst.
   function spawnLandingDust(x, y, side, strength) {
+    var px = x + side * (PLAYER_W * 0.38 + washRand() * 2);
+    var col = Math.floor(px / TILE), row = Math.floor((y + 0.1) / TILE), tile = tileAt(row, col);
+    // Each tread can land on a different material, or hang over a lip.
+    if (!tile || tile === 'wall' || tile.type === 'jello' || rocketInSolid(px, y - 1.2) ||
+        dampWashFace(px, y - 1.2, washWetGrid())) return;
+    var face = {row:row, col:col, type:tile.type, shiny:tile.shiny};
     rocketWash.push({
-      x: x + side * (PLAYER_W * 0.38 + Math.random() * 2),
-      y: y - 1.2,
-      vx: side * (18 + Math.random() * 22) * (0.5 + strength),
-      vy: -3 - Math.random() * 5,
+      x: px, y: y - 1.2, side:side, shade:washShade(face, washMaterial(face)),
+      vx: side * (18 + washRand() * 22) * (0.5 + strength),
+      vy: -3 - washRand() * 5,
       age: 0,
-      life: 0.16 + strength * 0.10 + Math.random() * 0.04,
-      size: 1.1 + strength * 0.8 + Math.random() * 0.3,
+      life: 0.16 + strength * 0.10 + washRand() * 0.04,
+      size: 1.1 + strength * 0.8 + washRand() * 0.3,
       landing: true,
-      phase: Math.random() * Math.PI * 2
+      phase: washRand() * Math.PI * 2
     });
-    while (rocketWash.length > 240) rocketWash.shift();
+    while (rocketWash.length > 150) rocketWash.shift();
   }
 
   // ----- Flight FX update: diff the fx event counters + advance the pools -----
@@ -350,6 +331,7 @@
   // the fluid solver create the rolls; there are no constructed wake eddies.
   // Route the same world flow to both fields after their camera scroll.
   function rocketSmokeCouple(driver, dt, timeScale) {
+    if(p4Fan.power)p4FanSmoke(driver,dt,timeScale);
     if (!rocketJetVisible() || dt <= 0) return;
     var dims;
     if (driver) {
@@ -436,34 +418,11 @@
         }
       }
 
-      if (T.wash_enabled) {
-        var washDist = rocketTuneNum(T.wash_distance, 220);
-        var centerNozzle = playerLocalToWorld(PLAYER_W / 2, PLAYER_H - 1);
-        var impactDist = rocketFindImpactAlong(centerNozzle.x, centerNozzle.y, exhaustDir2.x, exhaustDir2.y, washDist);
-        if (impactDist !== null) {
-          var impactX = centerNozzle.x + exhaustDir2.x * Math.max(0, impactDist - 1);
-          var impactY = centerNozzle.y + exhaustDir2.y * Math.max(0, impactDist - 1);
-          var impact = Math.max(0, 1 - impactDist / washDist);
-          impact = impact * impact;
-          var washPerpX = -exhaustDir2.y;
-          var washPerpY = exhaustDir2.x;
-          var washRate = rocketTuneNum(T.wash_rate, 220) * rocketIntensity * impact;
-          rocketWashCarry += washRate * dt;
-          var nWa = Math.min(84, Math.floor(rocketWashCarry));
-          rocketWashCarry -= nWa;
-          for (var wa = 0; wa < nWa; wa++) {
-            var sd = wa % 2 ? 1 : -1;
-            var spread = sd * (3 + Math.random() * 4);
-            spawnRocketWash(impactX + washPerpX * spread, impactY + washPerpY * spread, sd, impact);
-          }
-        } else {
-          rocketWashCarry = 0;
-        }
-      }
+      feedRocketWash(nozzles, exhaustDir2, dt);
     } else {
       rocketSparkCarry = 0;
       rocketWakeCarry = 0;
-      rocketWashCarry = 0;
+      resetWashJets(dt);
     }
 
     // v23.33 — forward in-place compaction (was backward splice-per-dead, O(n^2)
@@ -502,20 +461,7 @@
     }
     rocketWake.length = wakeW;
 
-    var washDragX = rocketTuneNum(T && T.wash_drag, 1.6);
-    var washN = rocketWash.length, washW = 0;
-    for (var k = 0; k < washN; k++) {
-      var ws = rocketWash[k];
-      ws.age += dt;
-      if (ws.age > ws.life) continue;
-      ws.vx *= Math.exp(-washDragX * dt);
-      ws.vy *= Math.exp(-washDragX * 0.5 * dt);
-      ws.x += ws.vx * dt;
-      ws.y += ws.vy * dt;
-      if (rocketInSolid(ws.x, ws.y)) continue;
-      rocketWash[washW++] = ws;
-    }
-    rocketWash.length = washW;
+    stepRocketWash(dt, rocketWash, false);
 
     // Flight FX (ignition pop rings, landing dust) diff the player.fx
     // counters and advance their pools here so they share the plume's
@@ -611,29 +557,8 @@
       ctx.restore();
     }
 
-    // ----- Pass 2: ground wash (normal blend, drawn after wake so it sits on top) -----
-    if (T.wash_enabled && rocketWash.length) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      var washAlpha = rocketTuneNum(T.wash_alpha, 0.55);
-      var washGrowth = rocketTuneNum(T.wash_growth, 9.0);
-      var sR = T.wash_r, sG = T.wash_g, sB = T.wash_b;
-      // v23.33 — channels constant across the pass; hoist them, vary only alpha.
-      var washRgbaPrefix = 'rgba(' + rocketChan(sR) + ',' + rocketChan(sG) + ',' + rocketChan(sB) + ',';
-      for (var j = 0; j < rocketWash.length; j++) {
-        var ws = rocketWash[j];
-        if (ws.x + 60 < cam.x || ws.x - 60 > cam.x + screenW) continue;
-        if (ws.y + 60 < cam.y || ws.y - 60 > cam.y + screenH) continue;
-        var f2 = 1 - ws.age / ws.life;
-        var grown2 = ws.size + (ws.landing ? 3 : washGrowth) * ws.age;
-        ctx.fillStyle = washRgbaPrefix + Math.max(0, Math.min(1, (ws.landing ? 0.18 : washAlpha) * f2 * f2)).toFixed(3) + ')';
-        ctx.beginPath();
-        if (ws.landing) ctx.ellipse(ws.x, ws.y, grown2, grown2 * 0.48, 0, 0, Math.PI * 2);
-        else ctx.arc(ws.x, ws.y, grown2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
+    // ----- Pass 2: reflected exhaust, lifted fines and skipping grit -----
+    if (T.wash_enabled && (rocketWash.length || rocketWashJets[0].power || rocketWashJets[1].power)) drawRocketWash();
 
     // ----- Pass 3: core flame (additive) -----
     if (rocketJetVisible()) {

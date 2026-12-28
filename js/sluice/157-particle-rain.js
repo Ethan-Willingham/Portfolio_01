@@ -48,7 +48,13 @@
     weather.tpcp = 0;
     if (phase === 2) {
       var edge = Math.min(1, front.elapsed / 7, (front.duration - front.elapsed) / 7);
-      var gust = 0.9 + 0.07 * Math.sin(rain.time * 0.31) + 0.03 * Math.sin(rain.time * 0.071);
+      // Broken cloud cover lets sunlight through a light flurry. The wind
+      // that moves the bank also intensifies precipitation below it.
+      var gust = Math.min(1,.68+Math.abs(surfaceWind.current||0)*.48+(front.storm ? .16:0));
+      if(front.kind==='snow'&&!front.storm) {
+        weather.tcov=.26+Math.max(0,front.strength-.5)*.95+gust*.09;
+        weather.tdark=.04+Math.max(0,front.strength-.5)*.45;
+      }
       weather.tpcp = front.strength * Math.max(0, edge) * gust;
       weather.twind = front.storm ? 0.85 : 0.42;
     }
@@ -120,7 +126,11 @@
   // solver's camera window. Saved rain uses this same bounded coordinate list.
   function rainScan(dt) {
     liquidToolSync();
-    var cells = {}, waterCells = {}, count = 0, held = 0, margin = 220;
+    // A 0.85-screen streaming margin can keep a whole unseen lake
+    // (6,000+ particles) hot in town. Keep it in finite storage until
+    // the player approaches, then wake the whole basin before it appears.
+    var compact = typeof isMobile !== 'undefined' && isMobile;
+    var cells = {}, waterCells = {}, count = 0, held = 0, margin = compact ? 144 : 220;
     var minCell = Infinity, maxCell = -Infinity;
     // Exponential removal gives the same drainage per second at any frame
     // rate. Individual subpixel particles disappear over several scans, so
@@ -138,7 +148,8 @@
       for (var kind = 0; kind < stored.length; kind++) pond.otherCount += stored[kind];
       pond.catchable = rainLakeLined(pond);
       // Keep a visible lake whole, matching the solver's active-region expansion.
-      if (pond.filled && y0 < (SKY_ROWS + pond.d) * TILE && y1 > SKY_ROWS * TILE) {
+      if (pond.filled && y0 < (SKY_ROWS + pond.d) * TILE && y1 > SKY_ROWS * TILE &&
+          (!compact || (pond.cL * TILE < x1 && (pond.cR + 1) * TILE > x0))) {
         x0 = Math.min(x0, pond.cL * TILE - 8);
         x1 = Math.max(x1, (pond.cR + 1) * TILE + 8);
       }
@@ -177,7 +188,11 @@
         if (liquidType[i] === 0) waterCells[key] = (waterCells[key] || 0) + 1;
       }
     }
-    var budget = Math.min(600, Math.max(0, LIQUID_MAX_PARTICLES - liquidCount - 4096));
+    // A partly streamed lake collapses under gravity before the rest
+    // arrives. Wake the basin together, but keep the trickle budget for
+    // scattered rain and reserve headroom for the player’s tools.
+    var space = Math.max(0, LIQUID_MAX_PARTICLES - liquidCount - 4096);
+    var budget = 600, basinBudget = compact || (liquidWGPU && liquidWGPU.simActive) ? 11000 : 900;
     for (var j = rain.parked.length - 2; j >= 0; j -= 2) {
       var px = rain.parked[j], py = rain.parked[j + 1], lake = rainLakeAt(px, py);
       // Parked rain drains as well, including spills left behind the camera.
@@ -188,13 +203,15 @@
         continue;
       }
       if (lake) { lake.rainCount++; rain.lakeCount++; }
-      if (budget <= 0) continue;
+      var basin = lake && lake.beds;
+      if (!space || (basin ? basinBudget : budget) <= 0) continue;
       if (px < x0 || px > x1 || py < y0 || py > y1) continue;
       if (liquidWorldSolidAt(px, py)) continue;
       if (addLiquidParticle(0, px, py, 0, 0, RAIN_ORIGIN) < 0) break;
       rain.parked[j] = rain.parked[rain.parked.length - 2];
       rain.parked[j + 1] = rain.parked[rain.parked.length - 1];
-      rain.parked.length -= 2; budget--; count++;
+      rain.parked.length -= 2; space--; count++;
+      if (basin) basinBudget--; else budget--;
     }
     rain.cells = cells; rain.waterCells = waterCells; rain.waterCount = count;
     rainContactBounds.cells = cells; rainContactBounds.min = minCell; rainContactBounds.max = maxCell;
@@ -227,7 +244,7 @@
   function rainSpawn(x, y, size) {
     if (rain.drops.length >= RAIN_DROP_CAP || rainRoom(rainActiveLimit()) <= 0 || liquidWorldSolidAt(x, y)) return;
     if (size === undefined) size = Math.random();
-    var p = { x: x, y: y, vx: surfaceWind.current * 95,
+    var p = { x: x, y: y, vx: p4WindSpeed() * .72,
       vy: 480 + size * 330, size: size, age: 0 };
     rain.drops.push(p); rain.emitted++; return p;
   }
@@ -270,7 +287,7 @@
     var surf = SKY_ROWS * TILE, sky = cam.y < surf, rect = particleWeatherRect();
     var left = rect.left, right = rect.right, top = rect.top;
     var width = Math.max(0, right - left), height = Math.max(0, rect.bottom - top);
-    var wind = surfaceWind.current * 110 + 42 * Math.sin(rain.time * 0.43) + 22 * Math.sin(rain.time * 1.17);
+    var wind = p4WindSpeed() * .72;
     var density = (gpu ? 760 : 280) / (1100 * 645);
     var target = sky ? Math.min(RAIN_DROP_CAP * 0.72, density * width * height) * Math.max(rainIntensity, rain.field.strength) : 0;
     var room = rainRoom(limit);
@@ -282,8 +299,13 @@
       var p = rain.drops[i];
       p.age += dt;
       var air = p.y < surf;
-      var localWind = air ? wind + 22 * Math.sin(p.x * 0.006 + rain.time * 0.8) : 0;
+      if (air) p4AirAt(p.x,p.y);
+      var localWind = air ? p4AirX * .72 : 0;
       p.vx += (localWind - p.vx) * Math.min(1, dt * (air ? 1.8 : 4));
+      if(p4Fan.power){
+        var impulse=p4FanForce(p.x,p.y)*dt*4400;
+        p.vx+=p4Fan.dx*impulse;p.vy+=p4Fan.dy*impulse;
+      }
       p.vy += (480 + p.size * 330 - p.vy) * Math.min(1, dt * 3);
       var steps = Math.max(1, Math.ceil(Math.max(Math.abs(p.vx), p.vy) * dt / 3));
       var dx = p.vx * dt / steps, dy = p.vy * dt / steps, remove = false;

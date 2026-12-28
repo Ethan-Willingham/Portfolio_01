@@ -213,8 +213,8 @@
       c.beginPath(); c.ellipse(pore[0] * radius, pore[1] * radius, pr * 1.5, pr * 0.65, 0, 0, Math.PI * 2); c.fill();
     }
     // One broken cleft catches daylight. No all-round specular rim.
-    c.strokeStyle = hearthArtColor(ash > 0.45 ? BLD.cream : BLD.metalLight, ash > 0.45 ? 0.37 : 0.55);
-    c.lineWidth = Math.max(0.6, radius * 0.04);
+    c.strokeStyle = hearthArtColor(ash > 0.45 ? BLD.cream : '#b6c8cf', ash > 0.45 ? 0.37 : 0.78);
+    c.lineWidth = Math.max(0.9, radius * 0.063);
     for (i = 0; i < vertices.length; i++) {
       a = vertices[i]; b = vertices[(i + 1) % vertices.length];
       if (Math.cos(Math.atan2(a[1] + b[1], a[0] + b[0]) + angle + Math.PI * 0.73) < 0.72) continue;
@@ -573,25 +573,49 @@
     c.clip();
     var ceiling = profile ? HEARTH_TOP + (profile.ceiling - y) * HEARTH_HEIGHT / h : HEARTH_TOP;
     c.translate(x, y); c.scale(w / HEARTH_WIDTH, h / HEARTH_HEIGHT); c.translate(0,-HEARTH_TOP);
-    c.fillStyle = BLD.outline; c.fillRect(-HEARTH_WIDTH, ceiling, HEARTH_WIDTH * 3, HEARTH_FLOOR - ceiling);
-    // Soot-blackened firebrick. A few top faces survive through the carbon,
-    // keeping the cavity legible before the first spark and under a low fire.
+    c.fillStyle = '#141518'; c.fillRect(-HEARTH_WIDTH, ceiling, HEARTH_WIDTH * 3, HEARTH_FLOOR - ceiling);
+    // Firebrick picks up the cool light from the room and a narrow band
+    // of copper along its worn edges. Heat below follows the real pieces.
     var brickLeft = profile ? (profile.sides[0][0] - x) * HEARTH_WIDTH / w : 0;
     var brickRight = profile ? (profile.sides[profile.sides.length - 1][0] - x) * HEARTH_WIDTH / w : HEARTH_WIDTH;
     for (row = Math.floor(ceiling / 31); row < 7; row++) for (col = Math.floor(brickLeft / 58) - 1; col <= Math.ceil(brickRight / 58); col++) {
       var bx = col * 58 + (row % 2 ? 29 : 0), by = row * 31;
       var variation = hearthArtHash(row * 53 + col * 97 + 811);
-      c.fillStyle = hearthArtColor(variation > 0.6 ? BLD.woodDark : BLD.stoneDark, 0.12 + variation * 0.05);
+      c.fillStyle = variation > 0.82 ? '#30282a' : variation > 0.55 ? '#272426' : variation > 0.29 ? '#222226' : '#252428';
       c.fillRect(bx + 2, by + 2, 55, 28);
-      c.fillStyle = hearthArtColor(BLD.stoneBase, 0.04);
-      c.fillRect(bx + 3, by + 2, 52, 1);
+      c.fillStyle = variation > 0.7 ? '#49322d' : '#343033';
+      c.fillRect(bx + 4, by + 2, 50, 1.8);
     }
+    var soot = c.createLinearGradient(0, ceiling, 0, HEARTH_FLOOR);
+    soot.addColorStop(0, 'rgba(7,10,15,.8)');
+    soot.addColorStop(0.57, 'rgba(10,13,16,.28)');
+    soot.addColorStop(0.93, 'rgba(154,84,46,.08)');
+    soot.addColorStop(1, 'rgba(20,13,11,.35)');
+    c.fillStyle = soot; c.fillRect(brickLeft, ceiling, brickRight - brickLeft, HEARTH_FLOOR - ceiling);
     if (hot > 0.005) {
       var glow = c.createRadialGradient(HEARTH_WIDTH / 2, 180, 5, HEARTH_WIDTH / 2, 160, HEARTH_WIDTH * 0.61);
       glow.addColorStop(0, hearthArtColor(BLD.redBright, 0.24 * hot));
       glow.addColorStop(0.45, hearthArtColor(BLD.redBase, 0.12 * hot));
       glow.addColorStop(1, hearthArtColor(BLD.redDeep, 0));
       c.fillStyle = glow; c.fillRect(-HEARTH_WIDTH, ceiling, HEARTH_WIDTH * 3, HEARTH_FLOOR - ceiling);
+    }
+    // Local radiance follows the reacting lumps, including low embers after
+    // the volatile flame has died away. Bellows brighten the bed through its
+    // real heat release, and a cold piece casts no light when merely selected.
+    if (physical) for (var ci = 0; ci < chunks.length; ci++) {
+      var coal = chunks[ci];
+      if (!coal.lit || coal.held || coal.ash) continue;
+      var power = Math.min(1, Math.max(0, ((coal.surfaceKelvin || 300) - 530) / 550));
+      if (power < 0.04) continue;
+      var span = (90 + 151 * power) * Math.sqrt(coal.fuelShare || 1);
+      var spec = hearthMaterial(coal.material);
+      var tint = spec.tint > 0.85 && coal.flame > 0.04;
+      var shimmer = 0.93 + 0.045 * Math.sin(9 * time + coal.id) + 0.025 * Math.sin(17 * time + coal.seed);
+      var light = c.createRadialGradient(coal.x, coal.y, 1, coal.x, coal.y, span);
+      light.addColorStop(0, hearthArtColor(tint ? '#9eeaff' : '#ff9a29', power * shimmer * 0.84));
+      light.addColorStop(0.31, hearthArtColor(tint ? '#267bdc' : '#fb530a', power * shimmer * 0.46));
+      light.addColorStop(1, tint ? 'rgba(24,61,116,0)' : 'rgba(148,30,3,0)');
+      c.fillStyle = light; c.fillRect(coal.x - span, coal.y - span, span*2, span*2);
     }
     // Rear air slots feed the third-direction exchange in the GPU slice.
     // They stay visible above a low bed and disappear behind a full pile.

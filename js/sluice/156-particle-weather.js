@@ -1,7 +1,8 @@
   /* ---- One moving weather field shared by the whole outdoor world ---- */
   function particleWeatherRect() {
     return { left: Math.max(3, cam.x - 160), right: Math.min(COLS * TILE - 3, cam.x + screenW + 160),
-      top: cam.y - 160, bottom: Math.min(SKY_ROWS * TILE - 8, cam.y + screenH + 160) };
+      // The upper stratosphere sits above the highest weather cell.
+      top: Math.max(cam.y - 160, (SKY_ROWS - 52) * TILE), bottom: Math.min(SKY_ROWS * TILE - 8, cam.y + screenH + 160) };
   }
   function particleWeatherState() { return { time: 0, wind: 0, seen: {}, tick: 0, rect: null, level: -1, strength: -1 }; }
   function particleWeatherHash(c, r, salt) {
@@ -12,11 +13,11 @@
   function particleWeatherField(state, rect, parts, density, cap, intensity, wind, speeds, dt, spawn, retire) {
     state.time += dt; state.wind += wind * dt; state.tick += dt;
     // Ease the source down globally, including while the camera is underground.
-    // A typical snow front takes at least half a minute to stop supplying
+    // A passing front takes several seconds to stop supplying
     // flakes. Existing visible particles always finish their own trajectories.
     intensity = Math.max(0, Math.min(1, intensity));
     if (state.strength < 0 || intensity >= state.strength) state.strength = intensity;
-    else state.strength = Math.max(intensity, state.strength - dt * (speeds[0] < 100 ? 0.02 : 0.12));
+    else state.strength = Math.max(intensity, state.strength - dt * (speeds[0] < 100 ? 0.073 : 0.12));
     // The moving world lattice selects the same scattered fraction everywhere.
     // A broad offscreen margin hides thinning even during upward flight.
     var level = state.strength * Math.min(1,
@@ -47,7 +48,6 @@
         var size = layer / (speeds.length - 1), phase = particleWeatherHash(c, r, salt + 3) * Math.PI * 2;
         var x = (c + particleWeatherHash(c, r, salt + 1)) * pitch + state.wind;
         var y = (r + particleWeatherHash(c, r, salt + 2)) * pitch + offsetY;
-        if (speed < 100) { x -= Math.cos(state.time * (1.4 + size) + phase) * (13 + size * 16) / (1.4 + size); y -= Math.cos(state.time * 1.7 + phase) * 9 / 1.7; }
         if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) continue;
         if (state.seen[key] || active[key]) { seen[key] = 1; continue; }
         // Prime the whole scene under its cover. During play, new weather

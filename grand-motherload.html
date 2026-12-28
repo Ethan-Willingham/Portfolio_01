@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="js/demo-activity.js?v=1"></script>
   <meta charset="UTF-8">
   <!-- Google tag (gtag.js) -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-1NS9QT1HEM"></script>
@@ -12,18 +11,39 @@
     gtag('config', 'G-1NS9QT1HEM');
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#303931">
+  <meta name="theme-color" content="#0a1014">
+  <meta name="mobile-web-app-capable" content="yes">
+  <script>
+    // Decide before the first paint, including iPads asking for desktop pages.
+    // A narrow desktop window alone never opts in to touch controls.
+    window.sluiceTouchScreen = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+      (navigator.maxTouchPoints > 0 && matchMedia('(pointer: coarse)').matches);
+    if (window.sluiceTouchScreen) {
+      var gamePage = document.documentElement;
+      gamePage.classList.add('gm-mobile');
+      function fitGamePage() {
+        var viewport = window.visualViewport;
+        var height = viewport && viewport.scale === 1 && viewport.height || window.innerHeight;
+        if (height > 0) gamePage.style.setProperty('--game-height', Math.round(height) + 'px');
+      }
+      fitGamePage();
+      window.addEventListener('resize', fitGamePage);
+      window.addEventListener('pageshow', fitGamePage);
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', fitGamePage);
+    }
+  </script>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="manifest" href="manifest.json">
-  <title>Sluice</title>
+  <link rel="manifest" href="sluice.webmanifest">
+  <title>Sluice · v29.10.0</title>
   <meta name="description" content="Sluice is my 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <link rel="preload" href="assets/fonts/century_supra_a_regular.woff2" as="font" type="font/woff2" crossorigin>
   <!-- Preload the HUD mono (Commit Mono) so the canvas readouts are crisp from the first frame. -->
   <link rel="preload" href="assets/fonts/commit_mono_regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/commit_mono_bold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/images/moon.jpg" as="image">
-  <link rel="preload" href="kit.css" as="style">
+  <link rel="preload" href="js/sluice.js?v=v29.10.0" as="script">
   <meta property="og:title" content="Sluice">
   <meta property="og:description" content="My 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <meta property="og:type" content="website">
@@ -40,7 +60,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="sluice-menu.css?v=v28.214">
+  <link rel="stylesheet" href="hollow.css?v=v29.10.0">
+  <link rel="stylesheet" href="sluice-menu.css?v=v29.10.0">
   <style>
     /* Page-specific overrides for the Sluice game.
        The base panel system is in style.css. */
@@ -112,23 +133,22 @@
                   inset -1px -1px 0 var(--menu-edge, #0a0c10);
     }
 
-    /* Critical loading styles live here so the first paint needs no game assets.
-       Fallback colors mirror the gunmetal/brass tokens in 020-state.js. */
+    /* A small, working sluice in the middle of an otherwise dark screen. */
     #game-intro {
-      --loading-ink: #d8d2c4; /* Painted stencil, UI_STYLE.md section 4.5. */
-      --loading-brass: #9c7a3e; /* Etched brass rim, UI_STYLE.md section 4.2. */
+      --loading-ink: #f3e9d2;
+      --loading-brass: #ffc56f;
+      --loading-dim: #8f9fa1;
+      --loading-night: #0a1014;
+      --loading-edge: clamp(14px, 2.4vw, 44px);
       position: absolute;
       inset: 0;
       z-index: 30;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: auto;
-      padding: 36px;
-      background: var(--menu-inset, #14181f);
+      container: arrival / size;
+      overflow: hidden;
+      background: var(--loading-night);
       color: var(--loading-ink);
-      font-family: var(--font-mono, monospace);
-      text-align: center;
+      font: 14px/1.4 var(--font-mono, monospace);
+      text-align: left;
       opacity: 1;
       transition: opacity 180ms ease;
       touch-action: auto;
@@ -138,60 +158,146 @@
     #game-intro[data-state="revealing"] { opacity: 0; }
     #game-intro[data-state="loading"], #game-intro[data-state="error"] { transition: none; }
     #game-intro *, #game-intro *::before, #game-intro *::after { box-sizing: border-box; }
-    .loading-engraving { position: absolute; z-index: -1; bottom: 0; left: 0; width: 100%; height: 32%; min-height: 130px; color: var(--menu-highlight, #46505c); opacity: 0.3; pointer-events: none; }
-    .loading-engraving .loading-bore { stroke: var(--loading-brass); }
-    .loading-content { position: relative; width: min(100%, 560px); flex-shrink: 0; margin: auto; text-align: left; }
-    .loading-brand { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 52px; }
-    .loading-mark { display: block; flex: 0 0 auto; width: 80px; height: 96px; color: var(--loading-brass); }
-    .loading-mark .loading-rock { stroke: var(--menu-weld, #566372); }
-    #game-intro .loading-title { margin: 0; font: 700 clamp(48px, 8vw, 108px)/0.95 var(--font-body, sans-serif); letter-spacing: -0.045em; color: inherit; }
-    #game-intro .loading-tagline { margin: 16px 0 0; font-size: 12px; line-height: 1.5; letter-spacing: 0.1em; color: var(--menu-dim, #929dac); }
-    .loading-readings { display: flex; justify-content: space-between; gap: 20px; align-items: baseline; }
-    #gm-loading-percent { flex-shrink: 0; color: var(--loading-ink); font-size: 20px; line-height: 1.3; font-variant-numeric: tabular-nums; }
-    .loading-track { height: 4px; margin: 16px 0 0; overflow: hidden; background: var(--menu-panel, #252a33); }
-    .loading-fill { display: block; width: 0; height: 100%; background: var(--loading-brass); transition: width 120ms linear; }
+    #game-intro :focus-visible { outline: 2px solid var(--loading-brass); outline-offset: -2px; }
+
+    .loading-content {
+      position: absolute;
+      top: 47%; left: 50%;
+      width: min(108cqw, 110cqh, 860px);
+      transform: translate(-50%,-50%);
+    }
+    #game-intro .loading-title {
+      position: relative;
+      margin: 0; padding: 0;
+      aspect-ratio: 288 / 128;
+      font: bold min(14.5cqw, 14cqh, 110px)/1 var(--font-mono, monospace);
+      color: var(--loading-ink);
+    }
+    .loading-title span {
+      position: absolute; left: 50%; top: 62%;
+      transform: translate(-50%, -50%);
+    }
+    #game-intro .loading-title canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      image-rendering: pixelated;
+      touch-action: none;
+    }
+    .loading-title.is-running span { visibility: hidden; }
+    .loading-meter {
+      position: relative; left: 50%; transform: translateX(-50%);
+      font-size: clamp(12px, 1.1cqw, 15px);
+      width: min(92cqw, max(286px, 45%, 39ch));
+    }
+    .loading-track { height: 3px; background: #293437; }
+    .loading-fill {
+      display: block; width: 0; height: 100%; background: var(--loading-brass);
+      transition: width 120ms linear;
+    }
+    .loading-readings {
+      display: grid; grid-template-columns: auto 1fr auto; align-items: baseline;
+      gap: 4px 1em; margin-top: clamp(8px, 1.4cqh, 14px);
+      font-variant-numeric: tabular-nums;
+    }
+    #gm-loading-work { color: #8dc5c2; font-size: .94em; }
+    #gm-loading-meaning {
+      grid-column: 1 / -1; color: #a6b5b6;
+      font-size: clamp(12px, 1cqw, 14px);
+    }
+    .loading-totals {
+      position: absolute; width: 100%; margin-top: .65em;
+      display: flex; justify-content: space-between;
+      color: var(--loading-dim); font-size: clamp(11px, .94cqw, 13px);
+      font-variant-numeric: tabular-nums;
+    }
+    .loading-totals b { color: #8dc5c2; font-weight: 400; }
+    .loading-totals span:has(b:empty), .loading-content:has(.loading-note:not([hidden])) .loading-totals { display: none; }
+    #game-intro[data-state="error"] #gm-loading-meaning { display: none; }
     #game-intro[data-state="error"] .loading-fill { background: var(--menu-red, #ec7058); }
-    .loading-detail-readings { display: flex; justify-content: space-between; gap: 12px; margin: 8px 0; font-size: 11px; color: var(--menu-dim, #929dac); font-variant-numeric: tabular-nums; }
-    #game-intro .loading-measure { margin: 0 0 16px; font-size: 11px; line-height: 1.5; color: var(--menu-dim, #929dac); }
-    #game-intro .loading-status { margin: 0; color: var(--menu-body, #c9c7b8); font-size: 13px; line-height: 1.6; }
-    #game-intro .loading-current { margin: 8px 0 16px; font-size: 12px; line-height: 1.5; color: var(--menu-dim, #929dac); overflow-wrap: anywhere; }
-    #game-intro .loading-steps { list-style: none; padding: 0; margin: 0; font-size: 12px; }
-    .loading-steps li { display: grid; grid-template-columns: 24px 1fr 34px 68px; gap: 8px; align-items: center; padding: 12px 0; border-top: 1px solid var(--menu-highlight, #46505c); color: var(--menu-dim, #929dac); }
+    .loading-build, .loading-details { position: absolute; bottom: max(0px, 3.5cqh - 22px); color: var(--loading-dim); }
+    .loading-build { left: var(--loading-edge); font-size: 12px; line-height: 44px; }
+    .loading-details { right: var(--loading-edge); }
+    .loading-details summary {
+      display: flex; align-items: center; gap: 9px; cursor: pointer;
+      min-height: 44px; padding: 0 5px;
+      font-size: 13px; line-height: 1; list-style: none; touch-action: manipulation;
+    }
+    .loading-details summary::-webkit-details-marker { display: none; }
+    .loading-details summary::after {
+      content: "";
+      width: 7px; height: 7px; border: solid currentColor; border-width: 1.5px 1.5px 0 0;
+      transform: translateY(2px) rotate(-45deg);
+    }
+    .loading-details[open] summary::after { transform: translateY(-2px) rotate(135deg); }
+    .loading-details summary:hover, .loading-details[open] summary { color: var(--loading-brass); }
+    .loading-sheet {
+      position: absolute; right: 0; bottom: 100%;
+      width: min(560px, 100cqw - 2 * var(--loading-edge));
+      max-height: calc(100cqh - max(66px, 9cqh));
+      padding: 12px 20px;
+      background: var(--loading-night);
+      border: 1px solid #9c875f;
+      box-shadow: 0 6px 24px #010b14a0;
+      overflow: auto; overscroll-behavior: contain; touch-action: pan-y;
+      scrollbar-color: #617475 #162327;
+    }
+    .loading-detail-readings { display: flex; justify-content: space-between; gap: 12px; margin: 8px 0; font-size: 13px; color: var(--loading-ink); font-variant-numeric: tabular-nums; }
+    #game-intro .loading-measure { margin: 0 0 12px; font-size: 12px; line-height: 1.5; color: var(--loading-dim); }
+    #game-intro .loading-current { margin: 8px 0 16px; font-size: 12px; line-height: 1.5; color: var(--loading-dim); overflow-wrap: anywhere; }
+    #game-intro .loading-steps { list-style: none; padding: 0; margin: 0 0 10px; font-size: 12px; }
+    .loading-steps li { display: grid; grid-template-columns: 24px 1fr 42px 68px; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid #3e535b; color: var(--loading-dim); }
     .loading-steps li[hidden] { display: none; }
-    .loading-steps li[data-state="running"] { color: var(--menu-gold, #d9ad3f); }
-    .loading-steps li[data-state="done"] { color: var(--menu-body, #c9c7b8); }
+    .loading-steps li[data-state="running"] { color: var(--loading-brass); }
+    .loading-steps li[data-state="done"] { color: var(--loading-ink); }
     .loading-steps li[data-state="error"] { color: var(--menu-red, #ec7058); }
     .loading-step-number { font-size: 10px; }
     .loading-step-count, .loading-step-state { text-align: right; }
-    .loading-details { margin-top: 16px; }
-    .loading-details summary { width: fit-content; cursor: pointer; padding: 14px 8px 14px 0; min-height: 44px; font-size: 12px; line-height: 1.3; color: var(--menu-dim, #929dac); }
-    .loading-details summary::marker { color: var(--loading-brass); }
-    .loading-details summary:hover { color: var(--loading-ink); }
     #game-pause .pause-card[data-page="loading"] { width: 640px; }
     .loading-copy { min-height: 44px; padding: 8px 14px; border: 1px solid var(--menu-highlight, #46505c); color: var(--menu-text, #eee1b8); background: var(--menu-panel, #222831); font: 12px var(--font-mono, monospace); cursor: pointer; }
     #game-intro .loading-log, #game-pause .loading-log { border-radius: 0; margin: 12px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; padding: 12px; background: var(--menu-inset, #14181f); color: var(--menu-body, #c9c7b8); font: 12px/1.65 var(--font-mono, monospace); user-select: text; touch-action: pan-y; }
-    #game-intro .loading-note { margin: 16px 0 0; color: var(--menu-dim, #929dac); font-size: 12px; line-height: 1.6; }
-    #gm-loading-retry { display: block; min-height: 44px; margin: 20px 0 0; padding: 10px 20px; border: 1px solid var(--menu-gold, #d9ad3f); border-radius: 0; background: var(--menu-gold, #d9ad3f); color: var(--menu-gold-text, #241a08); font: 700 13px/1.5 var(--font-mono, monospace); cursor: pointer; }
+    #game-intro .loading-note { margin: 16px 0 0; font: 16px/1.4 var(--font-body, sans-serif); color: var(--loading-ink); }
+    #gm-loading-retry { display: block; min-height: 44px; margin: 16px auto 0; padding: 8px 18px; border: 1px solid #ffe5af; border-radius: 3px; background: var(--loading-brass); color: #231a0f; font: 700 14px/1.5 var(--font-mono, monospace); cursor: pointer; touch-action: manipulation; }
+    #game-intro #gm-loading-retry:focus-visible { outline-color: #281a09; outline-offset: -5px; }
     #gm-loading-retry[hidden], .loading-note[hidden] { display: none; }
-    #game-intro :focus-visible { outline: 2px solid var(--menu-text, #eee1b8); outline-offset: 3px; }
-    @media (max-width: 440px) {
-      #game-intro { padding: 20px; }
-      .loading-brand { gap: 16px; margin-bottom: 36px; }
-      .loading-mark { width: 48px; height: 64px; }
-      .loading-steps li { grid-template-columns: 18px 1fr 28px 60px; gap: 5px; font-size: 11px; }
+    #game-intro[data-state="error"] .loading-content {
+      width: min(86%, 440px);
+      max-height: calc(100cqh - 88px);
+      overflow: auto; touch-action: pan-y;
     }
-    @media (max-height: 540px) {
-      #game-intro { padding: 18px; }
-      .loading-engraving { opacity: 0.2; }
-      .loading-content { width: min(100%, 480px); }
-      .loading-brand { margin-bottom: 24px; }
-      .loading-mark { width: 56px; height: 68px; }
-      #game-intro .loading-title { font-size: clamp(48px, 8vw, 72px); }
-      #game-intro .loading-tagline { margin-top: 10px; }
-      .loading-details { margin-top: 8px; }
-      .loading-steps li { padding: 8px 0; }
+    #game-intro[data-state="error"] .loading-content .loading-title { display: none; }
+    #game-intro[data-state="error"] .loading-content .loading-meter { width: 100%; }
+    #game-intro[data-state="error"] .loading-content .loading-status { color: var(--loading-ink); }
+    #game-intro[data-state="loading"] .loading-note {
+      margin: 14px auto 0; width: min(92cqw, 100%); font-size: 14px; text-align: center;
     }
-    @media (prefers-reduced-motion: reduce) { #game-intro, .loading-fill { transition: none; } }
+    @container arrival (height < 520px) {
+      #game-intro[data-state="loading"] .loading-content:has(.loading-note:not([hidden])) {
+        width: min(96cqw, 500px); top: 43%;
+      }
+      #game-intro[data-state="loading"] .loading-content:has(.loading-note:not([hidden])) .loading-title {
+        width: min(100%, max(0px, 190cqh - 365px)); margin: 0 auto;
+      }
+      .loading-build { font-size: 11px; }
+      .loading-details summary { font-size: 12px; }
+      .loading-steps li { padding: 6px 0; }
+      #game-intro .loading-note { margin-top: 10px; font-size: 14px; }
+      #gm-loading-retry { margin-top: 10px; }
+    }
+    @container arrival (width < 520px) {
+      .loading-detail-readings { font-size: 11px; }
+      .loading-sheet { padding: 8px 12px; }
+      .loading-steps li { grid-template-columns: 18px 1fr 30px 56px; gap: 5px; font-size: 11px; }
+    }
+    @container arrival (width < 520px) and (height < 350px) {
+      /* Leave the totals one line above the 44px Details target. */
+      .loading-content:has(.loading-note[hidden]) {
+        top: auto; bottom: 68px; transform: translateX(-50%);
+        width: min(108cqw, 110cqh, 225cqh - 270px);
+      }
+      .loading-totals { margin-top: 4px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #game-intro, .loading-fill { transition: none; }
+    }
 
     @media (min-width: 720px) {
       /* Desktop / wide: fill the viewport, game flush to the top. */
@@ -417,6 +523,77 @@
     body.gm-fs .game-canvas-area { flex: 1 1 auto; height: auto; }
     body.gm-fs .game-controls-info { display: none !important; }
 
+
+    /* A link should open in a playable frame even in an ordinary browser tab.
+       Keep scrolling local to sheets and leave all four hardware insets free. */
+    html.gm-mobile, html.gm-mobile body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; overscroll-behavior: none; background: #0a1014 !important;
+      -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+    }
+    html.gm-mobile :is(.reading-progress,.site-footer,.game-about,.post-bottomnav) { display:none }
+    html.gm-mobile :is(.site-wrapper,.site-wrapper > main,.site-wrapper > main > article,.post-body) {
+      transform:none !important; animation:none !important; opacity:1 !important;
+      margin:0; padding:0; width:100%; max-width:none;
+    }
+    html.gm-mobile body .game-wrapper {
+      --top: env(safe-area-inset-top, 0px);
+      --right: env(safe-area-inset-right, 0px);
+      --bottom: env(safe-area-inset-bottom, 0px);
+      --left: env(safe-area-inset-left, 0px);
+      display:flex; flex-direction:column; position:fixed; inset:0 0 auto;
+      width:100%; max-width:none; height:100vh; height:var(--game-height,100dvh);
+      margin:0; padding:var(--top) var(--right) var(--bottom) var(--left);
+      box-sizing:border-box; border:none; border-radius:0; box-shadow:none;
+      background:#0a1014 !important; isolation:isolate; -webkit-tap-highlight-color:transparent;
+    }
+    html.gm-mobile body .game-wrapper .game-canvas-area {
+      flex:1 1 0; min-height:0; height:auto; width:100%;
+    }
+    html.gm-mobile .game-wrapper .game-header { top:var(--top); right:var(--right); left:var(--left); }
+    html.gm-mobile .game-wrapper .game-canvas-area::after { border:0; box-shadow:none; }
+    html.gm-mobile #gm-fullscreen-btn[hidden] { display:none }
+    html.gm-mobile .game-canvas-area[aria-busy="true"] { touch-action:pan-y; }
+    html.gm-mobile #game-canvas { touch-action:none; }
+    html.gm-mobile #gm-rotate-screen {
+      background:#0a1014; color:#f3e9d2; padding:16px; overflow:hidden;
+      z-index:100; font-family:var(--font-mono,monospace);
+    }
+    #gm-rotate-screen .gm-rotate-card {
+      max-width:360px; width:100%; display:flex; align-items:center; flex-direction:column;
+      transform:translateY(-3vh);
+    }
+    #gm-rotate-screen .gm-mark { margin:0; width:min(100%,48vh); aspect-ratio:288/128; position:relative; }
+    #gm-rotate-screen .gm-mark span {
+      position:absolute; inset:54% 0 auto; line-height:1; font-size:clamp(24px,10vw,40px);
+      font-weight:bold; letter-spacing:1px;
+    }
+    #gm-rotate-screen .gm-mark canvas { width:100%; height:100%; image-rendering:pixelated; }
+    #gm-rotate-screen .gm-mark.is-running span { visibility:hidden; }
+    #gm-rotate-screen .gm-turn { width:min(35vw,18vh,132px); margin:clamp(12px,4vh,44px) auto 22px; }
+    #gm-rotate-screen .gm-rotate-title { font-size:clamp(17px,5vw,21px); }
+    #gm-rotate-screen .gm-rotate-note { max-width:30ch; color:#a6b5b6; font-size:13px; line-height:1.55; }
+    #gm-rotate-screen .gm-wait { color:#ffc56f; font-size:13px; margin-top:clamp(16px,4vh,35px); }
+    #gm-rotate-screen .gm-ready { color:#8ed7cb; }
+    #gm-rotate-screen button {
+      min-height:44px; font:700 14px var(--font-mono,monospace);
+      color:#241a08; border:none; border-radius:4px; padding:0 18px; margin-top:12px; background:#ffc56f;
+    }
+    #gm-rotate-screen button[hidden] { display:none }
+    @media (orientation:portrait) {
+      /* During a slow download the player can already see the rotation hint. */
+      html.gm-mobile #gm-rotate-screen[hidden] { display:flex }
+      html.gm-mobile .game-header { visibility:hidden; }
+    }
+    @container arrival (height < 320px) {
+      #game-intro .loading-content { top:42%; width:min(94cqw,93cqh); }
+      #game-intro[data-state="loading"] .loading-content:has(.loading-note:not([hidden])) {
+        top:44%; max-height:calc(100cqh - 50px); overflow:auto; touch-action:pan-y;
+      }
+      #game-intro[data-state="loading"] .loading-content:has(.loading-note:not([hidden])) .loading-title { display:none; }
+      .loading-readings { margin-top:6px; }
+      .loading-totals { margin-top:5px; }
+    }
   </style>
 </head>
 <body>
@@ -470,9 +647,27 @@
               </div>
               <div id="gm-rotate-screen" hidden role="status" aria-live="polite">
                 <div class="gm-rotate-card">
-                  <p class="gm-rotate-title">Rotate your device</p>
-                  <p>Sluice plays in landscape.</p>
-                  <p class="gm-rotate-note">Your game will wait here.</p>
+                  <div class="gm-mark" aria-label="Sluice"><span>SLUICE</span><canvas width="288" height="128" aria-hidden="true"></canvas></div>
+                  <svg class="gm-turn" viewBox="0 0 124 82" fill="none" aria-hidden="true">
+                    <path d="M35 20V10Q35 3 42 3H63Q76 3 85 17L90 24M78 22L91 26L93 12" stroke="#ffc56f" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    <rect x="5" y="31" width="114" height="48" rx="9" fill="#131e24" stroke="#b5c6bf" stroke-width="3"/>
+                    <path d="M12 51v7" stroke="#8da6a8" stroke-width="3" stroke-linecap="round"/>
+                    <g shape-rendering="crispEdges">
+                      <path fill="#22394b" d="M19 38h90v34H19z"/>
+                      <path fill="#42606b" d="M19 55l13-10 7 4 9-8 14 14 18-14 13 9 6-3 10 7v9H19Z"/>
+                      <path fill="#e1e4d0" d="M40 48l8-7 7 7-7-3-3 3-1-2ZM73 47l7-6 9 6-7-2-3 2-2-2Z"/>
+                      <path fill="#142f32" d="M20 62l6-14 6 14zm11 0 3-8 4 8zm61 0 5-14 6 14zm9 0 3-9 5 9z"/>
+                      <path fill="#503b30" d="M19 63h90v9H19z"/><path fill="#ae8354" d="M19 61h90v3H19z"/>
+                      <path fill="#20292c" d="M46 57h27v6H46z"/><path stroke="#95a7a3" stroke-width="2" stroke-dasharray="3 2" d="M49 60h22"/>
+                      <path fill="#d47028" d="M46 51h24v7H46zm8-6h13v7H54z"/><path fill="#ffc45e" d="M46 51h24v2H46zm7-7h15v2H53z"/>
+                      <path fill="#21353d" d="M56 46h9v5h-9z"/><path fill="#86bdcc" d="M60 46h5v4h-5z"/>
+                      <path fill="#c9c7b8" d="M71 52h5v-2l11 5-11 4v-2h-5z"/><path stroke="#46585b" stroke-width="2" d="M80 51l-3 8m6-6-2 5"/>
+                    </g>
+                  </svg>
+                  <p class="gm-rotate-title">Turn sideways to play</p>
+                  <p class="gm-rotate-note">If the screen stays upright, turn off rotation lock.</p>
+                  <p class="gm-wait" id="gm-rotate-status">Loading your mine…</p>
+                  <button id="gm-rotate-retry" type="button" hidden>Reload game</button>
                 </div>
               </div>
               <aside id="gm-perf-panel" hidden aria-label="Live performance">
@@ -530,30 +725,39 @@
                 </svg>
               </button>
               <div id="game-intro" data-state="loading" aria-label="Loading Sluice" aria-busy="true">
-                <svg class="loading-engraving" viewBox="0 0 1600 320" preserveAspectRatio="xMidYMax slice" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
-                  <path d="M0 48h170l90 32h210l130-26h220l110 34h210l90-18h370M0 84h155l100 34h230l120-26h218l100 36h228l85-20h364M0 124h145l112 34h235l120-26h202l106 36h240l80-22h360M0 164h130l124 36h242l120-28h206l106 36h242l80-22h350M0 208h116l138 34h252l116-28h204l108 36h242l78-20h346M0 252h106l150 34h258l110-28h204l112 36h244l76-20h340"/>
-                  <path class="loading-bore" d="M1220 0v264l12 18 12-18V0M1212 24h40m-40 40h40m-40 40h40m-40 40h40m-40 40h40m-40 40h40"/>
-                </svg>
                 <div class="loading-content">
-                  <div class="loading-brand">
-                    <div><h2 class="loading-title">SLUICE</h2><p class="loading-tagline">Dig. Haul. Upgrade.</p></div>
-                    <svg class="loading-mark" viewBox="0 0 80 96" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true">
-                      <path class="loading-rock" d="M0 20h16l10 6h10m8 0h10l10-6h16M0 40h12l14 7h10m8 0h12l12-7h12M0 61h10l16 8h10m8 0h14l12-8h10M0 83h10l18 7h8m8 0h16l12-7h8"/>
-                      <path d="M36 4h8v70l-4 6-4-6V4M32 4h16M32 12h16M36 32h8M36 54h8"/>
-                    </svg>
+                  <h2 class="loading-title" aria-label="Sluice">
+                    <span>SLUICE</span>
+                    <canvas id="gm-loading-water" width="288" height="128" aria-hidden="true"></canvas>
+                  </h2>
+                  <div class="loading-meter">
+                    <div class="loading-track" id="gm-loading-progress" role="progressbar" aria-label="Game preparation" aria-describedby="gm-loading-status gm-loading-work gm-loading-meaning" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="loading-fill" id="gm-loading-fill"></span></div>
+                    <div class="loading-readings" role="status" aria-live="polite" aria-atomic="true">
+                      <span class="loading-status" id="gm-loading-status">JavaScript</span>
+                      <span id="gm-loading-work" aria-hidden="true"></span>
+                      <span id="gm-loading-percent" aria-hidden="true">0%</span>
+                      <span id="gm-loading-meaning">Loading the code that runs Sluice.</span>
+                    </div>
+                    <div class="loading-totals">
+                      <span><b id="gm-loading-cells"></b> map cells</span>
+                      <span><b id="gm-loading-particles"></b> water particles</span>
+                    </div>
                   </div>
-                  <div class="loading-readings"><p class="loading-status" id="gm-loading-status" role="status" aria-live="polite" aria-atomic="true">Loading game files</p><span id="gm-loading-percent" aria-hidden="true">0%</span></div>
-                  <div class="loading-track" id="gm-loading-progress" role="progressbar" aria-label="Game preparation" aria-describedby="gm-loading-status" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="loading-fill" id="gm-loading-fill"></span></div>
-                  <details class="loading-details" id="gm-loading-details"><summary>Details</summary>
-                  <div class="loading-detail-readings"><span id="gm-loading-count">0 / 16 steps settled</span><span id="gm-loading-elapsed">0.0 s</span></div>
-                  <p class="loading-measure">Progress tracks completed preparation, not download size or time remaining.</p>
-                  <p class="loading-current" id="gm-loading-current">Waiting for game files.</p>
-                  <ol class="loading-steps" id="gm-loading-steps"><li data-state="queued"><span class="loading-step-number">01</span><span>Game files</span><span class="loading-step-count">0/7</span><span class="loading-step-state">Waiting</span></li><li data-state="queued"><span class="loading-step-number">02</span><span>Your mine</span><span class="loading-step-count">0/1</span><span class="loading-step-state">Waiting</span></li><li data-state="queued"><span class="loading-step-number">03</span><span>Fonts, moon &amp; water</span><span class="loading-step-count">0/5</span><span class="loading-step-state">Waiting</span></li><li data-state="queued"><span class="loading-step-number">04</span><span>Scene &amp; effects</span><span class="loading-step-count">0/2</span><span class="loading-step-state">Waiting</span></li><li data-state="queued"><span class="loading-step-number">05</span><span>Graphics queue</span><span class="loading-step-count">0/1</span><span class="loading-step-state">Waiting</span></li></ol>
-                  <button type="button" class="loading-copy" data-loading-copy>Copy report</button><pre class="loading-log" id="gm-loading-log" tabindex="0"></pre></details>
                   <p class="loading-note" id="gm-loading-note" hidden></p>
                   <button id="gm-loading-retry" type="button" hidden>Reload game</button>
                   <noscript><p class="loading-note">Enable JavaScript to play Sluice.</p></noscript>
                 </div>
+                <span class="loading-build">v29.10.0</span>
+                <details class="loading-details" id="gm-loading-details">
+                  <summary>Details</summary>
+                  <div class="loading-sheet" tabindex="0" role="region" aria-label="Loading report">
+                    <div class="loading-detail-readings"><span id="gm-loading-count">0 / 16 steps settled</span><span id="gm-loading-elapsed">0.0 s</span></div>
+                    <p class="loading-measure">The percentage tracks completed work. Some steps take longer than others.</p>
+                    <p class="loading-current" id="gm-loading-current">Waiting for game files.</p>
+                    <ol class="loading-steps" id="gm-loading-steps"><li data-state="queued"><span class="loading-step-number">01</span><span>Game files</span><span class="loading-step-count">0/7</span><span class="loading-step-state">Waiting</span></li><li data-state="queued"><span class="loading-step-number">02</span><span>Your mine</span><span class="loading-step-count">0/1</span><span class="loading-step-state">Waiting</span></li><li data-state="queued"><span class="loading-step-number">03</span><span>Fonts, moon &amp; physics</span><span class="loading-step-count">0/5</span><span class="loading-step-state">Waiting</span></li><li data-state="queued"><span class="loading-step-number">04</span><span>Scene &amp; effects</span><span class="loading-step-count">0/2</span><span class="loading-step-state">Waiting</span></li><li data-state="queued"><span class="loading-step-number">05</span><span>Graphics queue</span><span class="loading-step-count">0/1</span><span class="loading-step-state">Waiting</span></li></ol>
+                    <button type="button" class="loading-copy" data-loading-copy>Copy report</button><pre class="loading-log" id="gm-loading-log" tabindex="0"></pre>
+                  </div>
+                </details>
               </div>
               <!-- The pause menu uses the same material tokens as the canvas UI.
                    Its controls stay native for keyboard and touch access. -->
@@ -582,10 +786,12 @@
                       <section class="pause-section" aria-labelledby="gm-display-title">
                         <h3 id="gm-display-title">Graphics</h3>
                         <div class="pause-setting pause-setting-wide"><div class="pause-segment" role="group" aria-labelledby="gm-display-title"><button id="gm-gfx-perf" type="button">Performance</button><button id="gm-gfx-bal" type="button">Balanced</button><button id="gm-gfx-ext" type="button">Extreme</button></div><p class="pause-note" id="gm-gfx-note">Full visual detail.</p></div>
+                        <div class="pause-setting pause-setting-switch"><div><span id="gm-reflections-label">Water reflections</span><p class="pause-note">Reflect the sky, the rig and nearby lights in pools.</p></div><div class="pause-segment" role="group" aria-labelledby="gm-reflections-label"><button id="gm-reflections-off" type="button">Off</button><button id="gm-reflections-on" type="button">On</button></div></div>
                       </section>
                       <button id="gm-exhaust-btn" class="pause-nav" type="button"><span>Exhaust</span><span class="pause-arrow" aria-hidden="true">&gt;</span></button>
                       <section class="pause-section pause-motion-section" aria-labelledby="gm-comfort-title">
                         <h3 id="gm-comfort-title">Comfort</h3>
+                        <div class="pause-setting pause-setting-wide"><span id="gm-finds-label">Mining finds</span><div class="pause-segment" role="group" aria-labelledby="gm-finds-label"><button id="gm-finds-panel" type="button">Panel</button><button id="gm-finds-rig" type="button">By drill</button><button id="gm-finds-off" type="button">Off</button></div></div>
                         <div class="pause-setting"><label for="gm-shake">Screen shake</label><output for="gm-shake" id="gm-shake-value">100%</output><input id="gm-shake" type="range" min="0" max="100" value="100"></div>
                         <div class="pause-setting pause-setting-switch"><div><span id="gm-dmgflash-label">Damage flash</span></div><div class="pause-segment" role="group" aria-labelledby="gm-dmgflash-label"><button id="gm-dmgflash-off" type="button">Off</button><button id="gm-dmgflash-on" type="button">On</button></div></div>
                         <div class="pause-setting pause-setting-switch"><div><span id="gm-lowflash-label">Reduce lightning</span></div><div class="pause-segment" role="group" aria-labelledby="gm-lowflash-label"><button id="gm-lowflash-off" type="button">Off</button><button id="gm-lowflash-on" type="button">On</button></div></div>
@@ -615,8 +821,50 @@
                     </div>
                     <div class="pause-page" data-pause-page="loading" hidden><button class="loading-copy" type="button" data-loading-copy>Copy report</button><pre class="loading-log" id="gm-loading-saved-log" tabindex="0"></pre></div>
                     <div class="pause-page" data-pause-page="controls" hidden>
-                      <section class="pause-section"><dl class="pause-bindings"><div><dt>Drive &amp; drill</dt><dd><kbd>W A S D</kbd><span>or arrow keys</span></dd></div><div><dt>Fly</dt><dd><kbd>Space</kbd></dd></div><div><dt>Pause / back</dt><dd><kbd>Esc</kbd></dd></div><div><dt>Item wheel</dt><dd><kbd>Q</kbd><span>hold, aim, release</span></dd></div><div><dt>Station shop</dt><dd><kbd>E</kbd><span>near the station</span></dd></div><div><dt>Fullscreen</dt><dd><kbd>Alt + Enter</kbd></dd></div><div><dt>Scoop</dt><dd><kbd>F</kbd><span>toggle collection below the rig</span></dd></div><div><dt>Dump / launch</dt><dd><kbd>Right mouse</kbd><span>press once to empty the tank and lift off</span></dd></div><div><dt>Fluid chamber</dt><dd><kbd>R</kbd><span>while carrying liquid</span></dd></div><div><dt>Soft slimes</dt><dd><kbd>Drag</kbd><span>lift and stretch; release while moving to toss</span></dd></div><div><dt>Bathhouse</dt><dd><kbd>E</kbd><span>enter at the door; serve in Bath</span></dd></div><div><dt>Bath / boiler / forge</dt><dd><kbd>1 / 2 / 3</kbd><span>inside the banya</span></dd></div><div><dt>Coal / bellows</dt><dd><kbd>C / B</kbd><span>at the boiler or forge</span></dd></div><div><dt>Strike / rake ash</dt><dd><kbd>F / A</kbd><span>at the boiler</span></dd></div><div><dt>Forge work</dt><dd><kbd>E</kbd><span>heat, hammer, quench, collect</span></dd></div><div><dt>Sluice</dt><dd><kbd>P</kbd><span>at the surface; wash stored dirt and stone</span></dd></div><div><dt>Cargo and bulk bin</dt><dd><kbd>I</kbd></dd></div><div><dt>Mineral ledger</dt><dd><kbd>C</kbd></dd></div></dl></section>
-                      <section class="pause-section"><p class="pause-help">Touch: use the direction pad to move and fly. Tap Items for equipment. Tap SCOOP to collect water as you move, or DUMP to empty the whole tank and launch the rig. Inside the banya, drag coal from the bunker onto the grate, or tap to drop a chunk. The forge makes a reusable steel striker from two iron: heat it, hammer it, then quench with 2 L of water. Mine stone for flint. Use flint and steel to light the boiler; bellows feed the fire. In Bath, tap ADD WATER and then a ready guest bubble.</p><p class="pause-help">Controller: left stick to move, A to fly, Start to pause.</p></section>
+                      <section class="pause-section pause-touch" hidden>
+                        <dl class="pause-bindings">
+                          <div><dt>Drive &amp; drill</dt><dd>Hold left, right or down on the pad. Keep pressing against rock to cut through.</dd></div>
+                          <div><dt>Fly</dt><dd>Hold up. Slide toward a top corner to steer as you climb.</dd></div>
+                          <div><dt>Sell &amp; refuel</dt><dd>Land at the pumps in town. Tap Cargo to check your haul.</dd></div>
+                          <div><dt>Wash soil</dt><dd>Tap Sluice in town. Pick a stockpile, start the wash and drag along the channel to aim the water.</dd></div>
+                          <div><dt>Upgrade</dt><dd>Tap Outfit to compare parts. Open Town shop for supplies and exhausts.</dd></div>
+                          <div><dt>Use supplies</dt><dd>Tap Items, then a wedge. Tap outside the wheel to cancel.</dd></div>
+                          <div><dt>Slimes</dt><dd>Drag a soft slime. Release while moving to throw it.</dd></div>
+                          <div><dt>Air hose</dt><dd>Tap Air, then hold and drag across the world. Lift to stop. Tap Air again to put it away.</dd></div>
+                          <div><dt>Scoop &amp; dump</dt><dd>Tap Scoop and drive through water or snow. Tap the tank to switch contents. Tap Dump to launch.</dd></div>
+                          <div><dt>Hydrojet</dt><dd>After installing it, tap Jet and drag to spray. The snowflake switches the frost coil on or off.</dd></div>
+                          <div><dt>Get home</dt><dd>Open Journal underground and tap Get home. A fitted winch can bring your cargo back too.</dd></div>
+                          <div><dt>View &amp; weather</dt><dd>Tap the magnifier to zoom, the eye to hide instruments or the clock to change the weather.</dd></div>
+                        </dl>
+                      </section>
+                      <section class="pause-section pause-keys"><dl class="pause-bindings">
+                        <div><dt>Drive &amp; drill</dt><dd><kbd>W A S D</kbd><span>or arrow keys</span></dd></div>
+                        <div><dt>Fly</dt><dd><kbd>Space</kbd><span>steer with A and D</span></dd></div>
+                        <div><dt>Slimes</dt><dd><kbd>Drag</kbd><span>release while moving to toss</span></dd></div>
+                        <div><dt>Field journal</dt><dd><kbd>J</kbd><span>discoveries, help and recovery</span></dd></div>
+                        <div><dt>Sluice</dt><dd><kbd>P</kbd><span>wash your haul in town</span></dd></div>
+                        <div><dt>Spillway</dt><dd><kbd>Y</kbd><span>release stored water at the mill</span></dd></div>
+                        <div><dt>Outfit</dt><dd><kbd>G</kbd><span>install gear in town</span></dd></div>
+                        <div><dt>Bathhouse</dt><dd><kbd>V</kbd><span>visit from town</span></dd></div>
+                        <div><dt>Town shop</dt><dd><kbd>E</kbd><span>near the shop</span></dd></div>
+                        <div><dt>Cargo</dt><dd><kbd>I</kbd></dd></div>
+                        <div><dt>Item wheel</dt><dd><kbd>Q</kbd><span>hold, aim and release</span></dd></div>
+                        <div><dt>Scoop</dt><dd><kbd>F</kbd><span>drive over water, snow or visitors</span></dd></div>
+                        <div><dt>Dump / launch</dt><dd><kbd>Right mouse</kbd><span>empty the tank for lift</span></dd></div>
+                        <div><dt>Change tank</dt><dd><kbd>R</kbd></dd></div>
+                        <div><dt>Hydrojet</dt><dd><kbd>X</kbd><span>equip, then hold to spray</span></dd></div>
+                        <div><dt>Frost coil</dt><dd><kbd>C</kbd><span>with jet equipped</span></dd></div>
+                        <div><dt>Rescue winch</dt><dd><kbd>U</kbd><span>after installation</span></dd></div>
+                        <div><dt>Bath claw / hose</dt><dd><kbd>1 / 2</kbd></dd></div>
+                        <div><dt>Coal / bellows</dt><dd><kbd>C / B</kbd><span>in the bathhouse</span></dd></div>
+                        <div><dt>Striker / rake</dt><dd><kbd>F / A</kbd><span>in the bathhouse</span></dd></div>
+                        <div><dt>Change view</dt><dd><kbd>Z</kbd></dd></div>
+                        <div><dt>Hide instruments</dt><dd><kbd>H</kbd></dd></div>
+                        <div><dt>Bearing</dt><dd><kbd>N</kbd></dd></div>
+                        <div><dt>Fullscreen</dt><dd><kbd>Alt + Enter</kbd></dd></div>
+                        <div><dt>Pause / back</dt><dd><kbd>Esc</kbd></dd></div>
+                      </dl></section>
+                      <section class="pause-section pause-keys"><p class="pause-help">Click the clock to change the weather or watch the sun rise or set.</p></section>
                     </div>
                     <div class="pause-page" data-pause-page="restart" hidden>
                       <p class="pause-warning">Your mine, upgrades, cargo, and money will be erased.</p><p class="pause-help">Your options stay the same.</p>
@@ -652,21 +900,78 @@
       </div>
     </footer>
   </div>
+  <script src="js/demo-activity.js?v=1"></script>
   <script>
     // This controller is inline so failed game downloads still have diagnostics.
     (function () {
       var root = document.getElementById('game-intro'), area = root.parentNode;
-      var loadingActivity = DemoActivity.create(area);
+      // A missing scheduler must still leave a way to retry the download.
+      if (!window.DemoActivity) {
+        root.dataset.state = 'error';
+        document.getElementById('gm-loading-status').textContent = 'Connection interrupted';
+        document.getElementById('gm-rotate-status').textContent = 'Connection interrupted';
+        ['gm-loading-retry', 'gm-rotate-retry'].forEach(function (id) {
+          var button = document.getElementById(id);
+          button.hidden = false;
+          button.onclick = function () { location.reload(); };
+        });
+        return;
+      }
+      var loadingActivity = DemoActivity.create(area, { requireFocus: !window.sluiceTouchScreen });
+      var rotate = document.getElementById('gm-rotate-screen');
+      var rotateStatus = document.getElementById('gm-rotate-status');
+      var rotateRetry = document.getElementById('gm-rotate-retry');
+      function showOrientation() {
+        var blocked = window.sluiceTouchScreen && innerWidth <= innerHeight;
+        rotate.hidden = !blocked;
+        syncInput();
+      }
       var status = document.getElementById('gm-loading-status');
       var note = document.getElementById('gm-loading-note'), retry = document.getElementById('gm-loading-retry');
       var details = document.getElementById('gm-loading-details');
       var progress = document.getElementById('gm-loading-progress');
       var generation = 0, revealTimer = 0, ticker = 0, run = null, history = [];
-      var groups = ['Game files', 'Your mine', 'Fonts, moon & water', 'Scene & effects', 'Graphics queue'];
+      var groups = ['Game files', 'Your mine', 'Fonts, moon & physics', 'Scene & effects', 'Graphics queue'];
       // Fixed preparation shares, not guessed seconds or download bytes.
       // Scene work gets room for its real draw/cache counters to be visible.
       var groupShares = [25, 10, 15, 45, 5];
-      var groupStatus = ['Loading game files', 'Preparing your mine', 'Preparing graphics', 'Preparing the scene', 'Finishing up'];
+      // The upper line identifies the engine task. The lower line explains
+      // its effect in the game. Only the work counter changes within a task.
+      var counter = document.getElementById('gm-loading-work');
+      var meaning = document.getElementById('gm-loading-meaning');
+      var cells = document.getElementById('gm-loading-cells');
+      var particles = document.getElementById('gm-loading-particles');
+      var number = new Intl.NumberFormat('en-US');
+      var taskStatus = {
+        'script-sluice': [status.textContent, meaning.textContent],
+        'script-liquid-wgpu': ['Fluid simulation code', 'Loading the rules for water flow.'],
+        'script-smoke-wgpu': ['Smoke simulation code', 'Loading the rules for drifting smoke.'],
+        'script-fire-wgpu': ['Fire simulation code', 'Loading the rules for burning fuel.'],
+        'script-jello-wgpu': ['Soft-body physics code', 'Loading the rules for slime movement.'],
+        'script-audio': ['Audio engine', 'Loading the code that plays sound.'],
+        'script-smoke-presets': ['Smoke presets', 'Reading settings for smoke effects.'],
+        'font-regular': ['HUD font', 'Loading text for the gauges.'],
+        'font-bold': ['HUD font · Bold', 'Loading bold text for the gauges.'],
+        moon: ['Texture decoding', 'Reading the image used for the moon.'],
+        water: ['MLS-MPM solver', 'Testing water particle collisions.'],
+        fire: ['Combustion solver', 'Compiling heat and flame physics.'],
+        shaders: ['Shader warm-up', 'Drawing blasts offscreen cuts stutter.'],
+        scene: ['Scene rendering', 'Drawing the view around your rig.'],
+        terrain: ['Terrain cache', 'Drawing nearby ground offscreen.'],
+        clouds: ['Cloud cache', 'Saving cloud shapes for reuse.'],
+        frames: ['Frame check', 'Checking terrain, water and clouds.'],
+        fence: ['GPU synchronization', 'Waiting for the last draw to finish.'],
+        'Checking for a save': ['Save validation', 'Looking for your latest valid save.'],
+        'Restoring your mine': ['Save restoration', 'Restoring your tunnels and equipment.'],
+        'Seeding ore veins': ['World generation', 'Mapping caves and ore veins.'],
+        'Applying graphics': ['Graphics preset', 'Redrawing at your chosen quality.'],
+        'Preparing your mine': ['World generation', 'Mapping caves and ore veins.'],
+        'Entering bathhouse': ['Interior rendering', 'Drawing the baths and furnace.'],
+        'Returning outside': ['Exterior rendering', 'Drawing the ground outside the baths.'],
+        'Returning to town': ['Scene rendering', 'Redrawing the town around your rig.'],
+        'Rig ready': ['Rig ready', 'Startup complete.'],
+        'Ready': ['Ready', 'Scene loaded.']
+      };
       var definitions = [
         ['script-liquid-wgpu', 'Water code', 0], ['script-smoke-wgpu', 'Smoke code', 0],
         ['script-fire-wgpu', 'Fire code', 0], ['script-jello-wgpu', 'Slime code', 0], ['script-audio', 'Audio code', 0],
@@ -681,13 +986,23 @@
       function syncInput() {
         var pause = document.getElementById('game-pause');
         var paused = pause && pause.classList.contains('is-visible');
+        var station = document.getElementById('gm-sluice-panel');
+        var stationOpen = station && !station.hidden;
+        var full = document.getElementById('gm-fullscreen-btn');
+        if (full) full.inert = !rotate.hidden || active() || paused;
         for (var i = 0; i < area.children.length; i++) {
           var child = area.children[i];
-          child.inert = child === root ? !active() : active() || (paused && child !== pause);
+          if (child === rotate) { child.inert = rotate.hidden; continue; }
+          child.inert = !rotate.hidden || (child === root ? !active() :
+            active() || (paused && child !== pause) || (child.id === 'game-canvas' && stationOpen));
         }
       }
-      function stage(text) {
-        if (root.getAttribute('data-state') === 'loading' && status.textContent !== text) status.textContent = text;
+      function stage(key, reading) {
+        if (root.getAttribute('data-state') !== 'loading') return;
+        var lines = taskStatus[key] || [key, ''];
+        if (status.textContent !== lines[0]) status.textContent = lines[0];
+        if (meaning.textContent !== lines[1]) meaning.textContent = lines[1];
+        if (counter.textContent !== (reading || '')) counter.textContent = reading || '';
       }
       function snapshot() {
         if (!run) return null;
@@ -709,14 +1024,16 @@
         result.percent = run.state === 'ready' ? 100 : Math.min(99, Math.floor(100 * completedShares / totalShares));
         return result;
       }
-      function task(id, state, detail, counts) {
+      function task(id, state, detail, counts, caption) {
         if (!run || run.end !== null) return;
         var t = run.tasks.find(function (item) { return item.id === id; });
         if (!t || settled(t) || t.state === 'error') return;
         var now = performance.now();
         if (t.start === null && state !== 'queued') t.start = now;
         if (t.state !== state || t.detail !== detail || JSON.stringify(t.counts) !== JSON.stringify(counts || null)) run.lastChange = now;
+        var started = t.state !== 'running' && state === 'running';
         t.state = state; t.detail = detail || ''; t.counts = counts || null;
+        if (caption) t.caption = caption;
         if (settled(t)) t.fraction = 1;
         else if (counts && Number.isFinite(counts.done) && Number.isFinite(counts.total) && counts.total > 0) {
           // A cache invalidation may reset a counter. Retain already observed
@@ -724,7 +1041,20 @@
           t.fraction = Math.max(t.fraction, Math.max(0, Math.min(0.99, counts.done / counts.total)));
         }
         t.end = settled(t) || state === 'error' ? now : null;
-        // Rendering is coalesced by the clock. A task's counter only changes here.
+        // Generation can finish in one frame. Keep its size and the resident
+        // water count readable while the GPU works, outside the live region.
+        if (id === 'world' && state === 'done' && mineTask(t)) {
+          cells.textContent = number.format(run.environment.gridCells);
+          var next = currentTask(run);
+          if (next) showTask(next);
+        }
+        if (id === 'scene' && counts && Number.isFinite(counts.waterParticles) && cells.textContent) {
+          var water = number.format(counts.waterParticles);
+          if (particles.textContent !== water) particles.textContent = water;
+        }
+        // Short draw batches can fit between two 150 ms progress updates.
+        // Only the task on the critical path gets to change the caption.
+        if (state === 'running' && (started || counts || id === 'world') && currentTask(run) === t) showTask(t);
       }
       function reportText(data) {
         if (!data) return 'No loading report yet.';
@@ -756,8 +1086,41 @@
           (boot && run.kind !== 'boot' ? '\n\n' + reportText(boot) : '');
       }
       function currentTask(data) {
-        return data.tasks.find(function (t) { return t.id === 'shaders' && t.state === 'running'; }) ||
-          data.tasks.find(function (t) { return t.state === 'running'; });
+        // The moon loads in parallel. Water owns the device that fire needs.
+        // Prefer the work on the critical path when several tasks overlap.
+        var running = data.tasks.filter(function (t) { return t.state === 'running'; });
+        return running.find(function (t) { return t.id === 'world' || t.id === 'shaders'; }) ||
+          running.find(function (t) { return t.group === 0 || t.id === 'water' || t.id === 'fire'; }) ||
+          running[0];
+      }
+      function mineTask(t) {
+        return t.caption === 'Seeding ore veins' || t.caption === 'Preparing your mine' || t.caption === 'Restoring your mine';
+      }
+      function showTask(t) {
+        var key = t.caption || t.id, count = t.counts;
+        if (t.group === 0) {
+          // Bundle short script loads under one label. Only scripts that
+          // actually ran count as loaded here, even after a fallback.
+          var files = run.tasks.filter(function (item) { return item.group === 0; });
+          if (performance.now() - run.start < 500) key = 'script-sluice';
+          count = { done: files.filter(function (item) { return item.state === 'done'; }).length,
+            total: files.length, unit: 'files' };
+        } else if (t.id === 'world' && mineTask(t)) {
+          return stage(key, number.format(run.environment.gridCells) + ' cells');
+        } else if (t.id === 'water' && run.environment.particleLimit) {
+          return stage(key, number.format(run.environment.particleLimit) + ' max');
+        } else if (t.id === 'scene' && count) {
+          // The overall scene gate also includes six complete frames. Keep
+          // its composite count separate from the actual cache sizes.
+          if (count.terrain.done < count.terrain.total) { key = 'terrain'; count = count.terrain; }
+          else if (count.clouds.done < count.clouds.total) { key = 'clouds'; count = count.clouds; }
+          else { key = 'frames'; count = count.frames; }
+        } else if (t.id === 'fire' && count) {
+          count = count.programs;
+        } else if (t.id !== 'shaders' && t.id !== 'fence') {
+          count = null;
+        }
+        stage(key, count ? count.done + '/' + count.total + ' ' + count.unit : '');
       }
       function paintDetails(data) {
         document.getElementById('gm-loading-count').textContent = data.completed + ' / ' + data.total + ' steps settled';
@@ -780,13 +1143,18 @@
       function paint() {
         if (!run) return;
         var data = snapshot();
+        var waiting = run.state === 'ready' ? 'Ready to play' :
+          run.state === 'error' ? 'Couldn’t load your mine.' : 'Loading your mine · ' + data.percent + '%';
+        if (rotateStatus.textContent !== waiting) rotateStatus.textContent = waiting;
+        rotateStatus.classList.toggle('gm-ready', run.state === 'ready');
+        rotateRetry.hidden = run.state !== 'error';
         progress.setAttribute('aria-valuenow', data.percent);
         progress.setAttribute('aria-valuetext', data.percent + '% of preparation complete');
         document.getElementById('gm-loading-percent').textContent = data.percent + '%';
         document.getElementById('gm-loading-fill').style.width = data.percent + '%';
         if (run.state === 'loading') {
           var current = currentTask(data);
-          if (current) stage(groupStatus[current.group]);
+          if (current) showTask(current);
           var quiet = performance.now() - run.lastChange;
           if (quiet > 8000 || data.elapsedMs > 20000) {
             note.hidden = retry.hidden = false;
@@ -799,6 +1167,8 @@
         generation++;
         clearTimeout(revealTimer); loadingActivity.clearInterval(ticker);
         if (!run || kind !== 'boot') {
+          details.open = false;
+          cells.textContent = particles.textContent = '';
           if (run) history.push(snapshot());
           if (history.length > 6) history.splice(1, 1);
           var now = performance.now();
@@ -815,10 +1185,11 @@
         root.hidden = false;
         root.setAttribute('data-state', 'loading'); root.setAttribute('aria-hidden', 'false');
         root.setAttribute('aria-busy', 'true'); area.setAttribute('aria-busy', 'true');
-        stage(text || 'Loading game files'); note.hidden = retry.hidden = true;
+        stage(text || 'script-sluice'); note.hidden = retry.hidden = true;
         syncInput(); paint(); ticker = loadingActivity.setInterval(paint, 150);
       }
       function collectResources() {
+        if (!performance.getEntriesByType) return;
         run.resources = performance.getEntriesByType('resource').filter(function (r) {
           return /\/(js\/(sluice|liquid-wgpu|smoke-wgpu|fire-wgpu|jello-wgpu|audio|smoke-presets)\.js|assets\/fonts\/commit_mono|assets\/images\/moon\.jpg)/.test(r.name);
         }).map(function (r) { return { file: new URL(r.name).pathname, durationMs: Math.round(r.duration), bytes: r.encodedBodySize }; });
@@ -830,7 +1201,7 @@
         if (pending.length) { fail('Startup finished without a readiness result for: ' + pending.map(function (t) { return t.label; }).join(', '), pending[0].id); return; }
         var ticket = generation;
         run.state = 'ready'; run.end = performance.now(); collectResources();
-        loadingActivity.clearInterval(ticker); stage('Ready'); paint();
+        loadingActivity.clearInterval(ticker); stage(run.kind === 'boot' ? 'Rig ready' : 'Ready', clock(run.end - run.start)); paint();
         root.setAttribute('data-state', 'revealing');
         var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         revealTimer = setTimeout(function () {
@@ -852,11 +1223,18 @@
         root.hidden = false; root.setAttribute('data-state', 'error');
         root.setAttribute('aria-busy', 'false'); area.setAttribute('aria-busy', 'false');
         status.textContent = 'The game could not start.';
+        counter.textContent = meaning.textContent = cells.textContent = particles.textContent = '';
         document.getElementById('gm-loading-current').textContent = run.error.split('\n')[0];
         note.textContent = 'Your saved run has not been erased. Copy the report or reload to try again.';
         note.hidden = retry.hidden = false; syncInput(); paint();
       }
       retry.addEventListener('click', function () { window.location.reload(); });
+      rotateRetry.addEventListener('click', function () { window.location.reload(); });
+      if (window.sluiceTouchScreen) {
+        showOrientation();
+        window.addEventListener('resize', showOrientation);
+        window.addEventListener('pageshow', showOrientation);
+      }
       details.addEventListener('toggle', renderReport);
       document.querySelectorAll('[data-loading-copy]').forEach(function (button) {
         button.addEventListener('click', function () {
@@ -876,11 +1254,20 @@
         else if (active() && /\/js\/sluice(?:\.js|\/)/.test(e.filename || '')) fail(e.error || e.message);
       }, true);
       window.addEventListener('unhandledrejection', function (e) {
-        if (active() && /sluice|liquid-wgpu|shaderWarm|prepareLoading/.test(String(e.reason && e.reason.stack || e.reason))) fail(e.reason);
+        // The physics gates own GPU startup errors and can switch to CPU.
+        var stack = String(e.reason && e.reason.stack || e.reason);
+        if (window.sluiceTouchScreen && /(?:liquid|fire|jello|smoke)-wgpu\.js/.test(stack)) return;
+        if (active() && /sluice|liquid-wgpu|shaderWarm|prepareLoading/.test(stack)) fail(e.reason);
       });
       window.addEventListener('keydown', function (e) {
         if (!active() || e.ctrlKey || e.metaKey || e.altKey) return;
-        if (e.target && e.target.nodeType && root.contains(e.target) && /^(BUTTON|SUMMARY|PRE)$/.test(e.target.tagName)) { e.stopPropagation(); return; }
+        if (e.key === 'Escape' && details.open) {
+          details.open = false;
+          details.querySelector('summary').focus();
+        } else if (e.target === retry || (e.target && e.target.nodeType && details.contains(e.target))) {
+          e.stopPropagation();
+          return;
+        }
         if (e.key !== 'Tab') e.preventDefault();
         e.stopImmediatePropagation();
       }, true);
@@ -890,6 +1277,7 @@
       begin('Starting Sluice', 'boot');
     })();
   </script>
+  <script async src="js/sluice-arrival.js?v=v29.10.0"></script>
   <script>
     // TEMP verification helper — patch RAF so the game loop runs even when
     // the preview tab is hidden. Activated only via ?_rafTimer=1 query.
@@ -914,6 +1302,9 @@
       var ua = navigator.userAgent;
       var isIPhone = /iPhone|iPod/.test(ua);
 
+      // The mobile frame already fills the safe viewport. Only offer
+      // expansion on devices which can also hide the browser chrome.
+      if (window.sluiceTouchScreen && (isIPhone || !(document.fullscreenEnabled || document.webkitFullscreenEnabled))) gmBtn.hidden = true;
       var cssOnlyFs = false;
       var expandIcon = gmBtn.querySelector('.gm-expand');
       var compressIcon = gmBtn.querySelector('.gm-compress');
@@ -1042,13 +1433,13 @@
       });
     })();
   </script>
-  <script defer src="js/sluice-performance-gpu.js?v=v28.214"></script>
-  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v28.214"></script>
-  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v28.214"></script>
-  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v28.214"></script>
-  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v28.214"></script>
-  <script defer data-loading-task="script-audio" src="js/audio.js?v=v28.214"></script>
-  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v28.214"></script>
-  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v28.214"></script>
+  <script defer src="js/sluice-performance-gpu.js?v=v29.10.0"></script>
+  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v29.10.0"></script>
+  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v29.10.0"></script>
+  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v29.10.0"></script>
+  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v29.10.0"></script>
+  <script defer data-loading-task="script-audio" src="js/audio.js?v=v29.10.0"></script>
+  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v29.10.0"></script>
+  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v29.10.0"></script>
 </body>
 </html>

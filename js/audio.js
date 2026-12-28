@@ -160,10 +160,11 @@ var SluiceAudio = (function () {
     'rover-pop':            { b: 'e', n: 2 },
     'hull-hit':             { b: 'e', n: 3 },
     'teleport':             { b: 'e', n: 1 },
-    // Reserved: water contact stays silent in the live game.
+    // Water entry and exit, gated by hull contact and impact speed.
     'liquid-enter':         { b: 'e', n: 2 },
     'liquid-exit':          { b: 'e', n: 2 },
     'lava-sizzle':          { b: 'e', n: 1, loop: true, ext: 'wav' },
+    'bath-bell':            { b: 'e', n: 1, ext: 'wav' },
     'jello-wobble':         { b: 'e', n: 3, g: 0.8 },
     'jello-churn':          { b: 'e', n: 5, g: 0.8 },
     'jello-slap':           { b: 'e', n: 6, g: 0.9 },
@@ -186,6 +187,7 @@ var SluiceAudio = (function () {
     'obstacle-hit':         { b: 'e', n: 2 },
     'ring-collect':         { b: 'e', n: 2 },
     // ZONE — the ambience beds (SFX_BIBLE §7; depth crossfade, Stable Audio)
+    'amb-banya':            { b: 'z', n: 1, loop: true, ext: 'wav' },
     'amb-surface-day':      { b: 'z', n: 1, loop: true, ext: 'wav' },
     'amb-surface-night':    { b: 'z', n: 1, loop: true, ext: 'wav' },
     'amb-rain':             { b: 'z', n: 1, loop: true, ext: 'wav' },
@@ -302,11 +304,27 @@ var SluiceAudio = (function () {
   }
 
   var audioInactive = false;
+  var touchAudio = typeof window !== 'undefined' && !!window.sluiceTouchScreen;
+  if (touchAudio) {
+    // A decoded cue can occupy tens of MB even when the file is only 2 MB.
+    MUSIC_CACHE_LIMIT = 2;
+    SFX_LOAD_BATCH = 3;
+  }
+  function resumeDevice() {
+    if (audioInactive || !ctx || (ctx.state !== 'suspended' && ctx.state !== 'interrupted')) return;
+    try {
+      var resumed = ctx.resume();
+      if (resumed && resumed.catch) resumed.catch(function () {});
+    } catch (e) {}
+  }
   var audioActivity = typeof DemoActivity !== 'undefined' && document.getElementById ?
-    DemoActivity.create(document.getElementById('game-canvas') || document.body) :
+    DemoActivity.create(document.getElementById('game-canvas') || document.body, { requireFocus: !touchAudio }) :
     { setInterval: setInterval, clearInterval: clearInterval, setTimeout: setTimeout, clearTimeout: clearTimeout };
   function ensure() {
-    if (ctx) { if (!audioInactive && ctx.state === 'suspended') { try { ctx.resume(); } catch (e) {} } if (userGestured) loadAll(); return ctx; }
+    // Do not create a suspended device and queue resume promises on every
+    // frame before the first actual touch in a mobile browser.
+    if (touchAudio && !userGestured) return null;
+    if (ctx) { if (userGestured) loadAll(); return ctx; }
     if (disabled || !supported()) { disabled = true; return null; }
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -359,10 +377,15 @@ var SluiceAudio = (function () {
   }
   function mkLP(hz) { var f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = hz; f.Q.value = 0.7; return f; }
 
-  function unlock() { userGestured = true; ensure(); }
+  function unlock() {
+    userGestured = true; ensure(); resumeDevice();
+    // The ambient zone may have been selected before iOS let us create
+    // the device. Rebuild that one pending loop on the first gesture.
+    if (touchAudio && ctx && amb && amb.voice && !amb.voice.playing()) amb.voice.start(AMB_CROSSFADE_S);
+  }
   if (typeof window !== 'undefined') {
-    ['pointerdown', 'touchstart', 'keydown'].forEach(function (ev) {
-      window.addEventListener(ev, unlock, { passive: true });
+    ['pointerdown', 'touchstart', 'touchend', 'keydown'].forEach(function (ev) {
+      window.addEventListener(ev, unlock, { passive: true, capture: true });
     });
   }
 
@@ -399,16 +422,19 @@ var SluiceAudio = (function () {
       return r.ok ? r.arrayBuffer() : null;
     }).then(function (ab) {
       if (!ab) { done(null); return; }
-      ctx.decodeAudioData(ab, done, function () { done(null); });
+      var result = ctx.decodeAudioData(ab, done, function () { done(null); });
+      if (result && result.catch) result.catch(function () { done(null); });
     }).catch(function () { done(null); });
   }
   function loadAll() {
     if (loadStarted || !ctx || typeof fetch === 'undefined') return;
     loadStarted = true;
     loadAllSfx();
-    loadTrack(TOWN_POOL[0]); loadTrack('death');
+    if (!touchAudio) loadTrack(TOWN_POOL[0]);
+    else if (music.mode) prepareMusicCue();
+    loadTrack('death');
     // Short event cues remain ready for immediate one-shots when supplied.
-    Object.keys(MANIFEST).filter(function (name) { return name.indexOf('event-') === 0; }).forEach(loadTrack);
+    if (!touchAudio) Object.keys(MANIFEST).filter(function (name) { return name.indexOf('event-') === 0; }).forEach(loadTrack);
   }
   function has(name) { return !!buffers[name]; }
 
@@ -423,28 +449,52 @@ var SluiceAudio = (function () {
     else for (i = 1; i <= d.n; i++) out.push(key + '_' + i + ext);
     return out;
   }
+  var requestSfx = null;
   function loadAllSfx() {
     if (sfxLoadStarted || !ctx || typeof fetch === 'undefined') return;
     sfxLoadStarted = true;
     var queue = [], inFlight = 0;
+    // Request only the current ambient bed and active machinery on phones.
+    // Forward progress on short cues still uses the same bounded decoder queue.
+    var queued = {};
+    requestSfx = function (key) {
+      var d = SFX_MANIFEST[key], n = queued[key] || 0;
+      if (!d || n >= (d.n || 1)) return;
+      var files = sfxFiles(key);
+      queued[key] = files.length;
+      // Fetch additional variations only for sounds the player actually uses.
+      for (var i = files.length - 1; i >= n; i--) queue.unshift({ key: key, file: files[i] });
+      pump();
+    };
     // Keep small UI/warning cues ahead of machinery, with large beds last.
     var order = { i: 0, a: 1, e: 2, z: 3 };
     Object.keys(SFX_MANIFEST).sort(function (a, b) { return order[SFX_MANIFEST[a].b] - order[SFX_MANIFEST[b].b]; }).forEach(function (key) {
-      sfxFiles(key).forEach(function (f) { queue.push({ key: key, file: f }); });
+      // Leave dormant modes and expensive loops out of the initial transfer.
+      if (touchAudio && (SFX_MANIFEST[key].loop ||
+          /^(footstep-|turret-|enemy-|drone-|stinger-|missile-|flak-|obstacle-|ring-)/.test(key))) return;
+      var files = sfxFiles(key);
+      queued[key] = touchAudio ? 1 : files.length;
+      for (var i = 0; i < queued[key]; i++) queue.push({ key: key, file: files[i] });
     });
     function pump() {
       while (inFlight < SFX_LOAD_BATCH && queue.length) {
         (function (job) {
           inFlight++;
-          function done() { inFlight--; pump(); }
+          var settled = false;
+          function done() {
+            // Some implementations reject the promise as well as invoking
+            // the decode error callback. Release this queue slot once.
+            if (!settled) { settled = true; inFlight--; pump(); }
+          }
           fetch(SFX_DIR + job.file + '?v=' + SFX_BANK_VERSION).then(function (r) {
             return r.ok ? r.arrayBuffer() : null;        // missing -> skip
           }).then(function (ab) {
             if (!ab) { done(); return; }
-            ctx.decodeAudioData(ab, function (buf) {
+            var result = ctx.decodeAudioData(ab, function (buf) {
               (sfxBuffers[job.key] = sfxBuffers[job.key] || []).push(buf);
               done();
             }, done);
+            if (result && result.catch) result.catch(done);
           }).catch(done);                                // swallow everything
         })(queue.shift());
       }
@@ -684,6 +734,7 @@ var SluiceAudio = (function () {
     if (!ensure() || sfxPaused) return null; opts = opts || {};
     var d = SFX_MANIFEST[name];
     if (!d) return playOne(name, opts);                  // legacy: music-manifest one-shots
+    if (touchAudio && requestSfx) requestSfx(name);
     var pool = sfxBuffers[name];
     if (!pool || !pool.length) return null;              // not loaded (yet) -> silent skip
     var pick = 0;
@@ -735,6 +786,7 @@ var SluiceAudio = (function () {
     var curRate = 1, curHz = DEPTH_LP_MAX_HZ, curGain = 1, startFade = 0.08;
     function tc(s) { return Math.max(0.005, (s || 0.05) / 3); }   // ramp seconds -> time constant
     function build() {
+      if (!src && requestSfx && !sfxHas(name)) requestSfx(name);
       if (src || !ctx || !sfxHas(name)) return !!src;
       var pool = sfxBuffers[name];
       src = ctx.createBufferSource();
@@ -926,6 +978,7 @@ var SluiceAudio = (function () {
   // setZone crossfades the depth/surface bed and runs the sparse one-shot
   // emitter for it (a faint drip/settle/creak every 8 to 15 s, panned).
   var AMB_EMIT = {
+    'banya':       ['amb-oneshot-drip', 'amb-oneshot-metal-tick', 'amb-oneshot-creak'],
     'surface-day': ['amb-bird'],
     'storm':       ['thunder'],
     'shallow': ['amb-oneshot-drip', 'amb-oneshot-settle', 'amb-oneshot-pebble'],
@@ -1199,6 +1252,9 @@ var SluiceAudio = (function () {
 
   // ===== public API =========================================================
   return {
+    // Open the device under the loading cover. Playback and the SFX bank
+    // still follow the usual game state and real input events.
+    prepare: function () { if (!ctx && !disabled && enabled && !audioInactive) ensure(); },
     unlock: unlock,
     isReady: function () { return !!ctx && !disabled; },
     isDisabled: function () { return disabled; },
@@ -1208,7 +1264,7 @@ var SluiceAudio = (function () {
       audioInactive = !!on;
       if (!ctx) return;
       if (on) { stopActionSfx(); ctx.suspend().catch(function () {}); }
-      else if (!audioInactive && ctx.state === 'suspended') ctx.resume().catch(function () {});
+      else resumeDevice();
     },
     setPaused: setPaused,
     setMusicVolume: function (v) { musicVol = clamp01(v); if (musicVolumeGate) ramp(musicVolumeGate.gain, musicVol, 0.2); },

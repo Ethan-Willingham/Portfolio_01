@@ -2,7 +2,54 @@
   var bathTool = { mode: '', x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0,
     railX: 0, tilt: 0, tiltV: 0, jaw: 1, pointer: null, held: null,
     valve: false, spraying: false, touchInput: null, flow: 0, output: 0, bank: 0,
-    shower: false, rope: [], grab: false, grabT: 0 };
+    shower: false, rope: [], grab: false, grabT: 0, pick: null, carry: null, place: 0, dragged: false, lifted: false };
+
+  // This metered valve and the hand hose draw from the same stored particles.
+  // A pending fill holds no inventory. Closing the valve only cuts the flow.
+  var bathTap = { left: 0, bank: 0, flow: 0, blocked: 0, settle: 0 };
+  var BATH_FILL = 7000;
+  function bathTapPoint() {
+    var F = BATH_FLOORS[0];
+    return { x: (F.tubs[0][0] + 4) * TILE, y: (F.fr - 2.5) * TILE };
+  }
+  function bathTapReset() {
+    bathTapStop(); bathTap.flow = bathTap.settle = 0;
+  }
+  function bathTapStop() {
+    bathTap.left = bathTap.bank = bathTap.blocked = 0;
+  }
+  function bathTapToggle() {
+    if (bathTap.left) { bathTapStop(); sfxPlay('ui-click'); saveNow('bath-stop'); return; }
+    if (!bathWaterCount()) { bathSetNotice('Refill under Build → Stock or scoop spring water outside with F.'); return; }
+    if (bathTap.settle > 0) return;
+    bathToolReset(); hearthHand.mode = 'hand'; bathNoticeT = 0;
+    bathWater = bathBasinCount();
+    bathTap.left = Math.min(bathWaterCount(), bathWater < BATH_FILL - 100 ? BATH_FILL - bathWater : 1000);
+    sfxPlay('ui-confirm');
+  }
+  function bathTapTick(dt) {
+    var tap = bathTap;
+    tap.settle = Math.max(0, tap.settle - dt);
+    tap.flow += ((tap.left ? 1 : 0) - tap.flow) * (1 - Math.exp(-dt * 13));
+    if (tap.left) {
+      var outlet = bathTapPoint();
+      tap.bank += dt * 3300 * tap.flow;
+      var wanted = Math.min(tap.left, Math.floor(tap.bank));
+      tap.bank -= Math.floor(tap.bank);
+      if (wanted) {
+        var count = bathSiloEmit(0, wanted, outlet.x, outlet.y, 175 * tap.flow, 205 + 100 * tap.flow);
+        tap.left -= count;
+        tap.blocked = count ? 0 : tap.blocked + dt;
+        if (count) tap.settle = 0.65;
+        if (!tap.left || !bathWaterCount() || tap.blocked > 0.55) {
+          if (tap.blocked > 0.55) bathSetNotice('The tap is blocked. Clear the spout and try again.');
+          bathTapStop(); saveNow('bath-fill');
+        }
+        if (count && typeof sfxLoop === 'function')
+          sfxLoop('fuel-fill', { gain: 0.32 * tap.flow, pitch: 0.83 + 0.18 * tap.flow, filter: 1650, ramp: 0.06 });
+      }
+    }
+  }
 
   function bathToolBounds() {
     var F = BATH_FLOORS[0], c = bathTubCurve(F, F.tubs[0]);
@@ -21,12 +68,14 @@
       t.held = null;
       if (!quiet) sfxPlay('ui-click');
     }
-    t.grab = false; t.grabT = 0;
+    t.grab = false; t.grabT = 0; t.place = 0; t.pick = null; t.carry = null; t.dragged = false; t.lifted = false;
   }
   function bathToolCancel() {
+    if (typeof bathHandCancel === 'function') bathHandCancel();
     var t = bathTool, id = t.pointer;
     t.pointer = null; t.valve = false; t.spraying = false; t.flow = 0; t.output = 0; t.bank = 0;
     t.tx = t.x; t.ty = t.y; t.vx = t.vy = 0;
+    if (t.mode === 'hand' || t.mode === 'stir') t.mode = '';
     bathToolRelease(true);
     if (id !== null) try { canvas.releasePointerCapture(id); } catch (ignore) {}
   }
@@ -37,6 +86,7 @@
     if (!bathMode || hearthView !== 'bath' || bathFading || gamePaused) return;
     var t = bathTool, next = t.mode === mode ? '' : mode;
     bathToolReset(); bathPtrDown = false; hearthClearBoilerHover();
+    if (next === 'hose') bathTapStop();
     t.mode = next; hearthHand.mode = 'hand'; hearthHand.rack = false;
     if (next === 'hose' && bathPour > 0) { bathSiloQueue(0, bathPour, 20); bathPour = 0; }
     bathScrollT = 1e9; bathCamY = -1;
@@ -56,12 +106,24 @@
     else if (action === 'tool-valve' && bathTool.mode === 'hose') { bathTool.valve = !bathTool.valve; sfxPlay('ui-click'); }
     else if (action === 'tool-spray' && bathTool.mode === 'hose') { bathTool.shower = !bathTool.shower; sfxPlay('ui-click'); }
   }
+  function bathClawTransfer(t, x, y) {
+    // A tap asks for placement. Keep the jaws shut while braking, otherwise
+    // a long crossing launches the passenger at the full speed of the hoist.
+    t.tx=x; t.ty=y;
+    t.place=0.95 + Math.hypot(x-t.x,y-t.y)/500;
+    t.carry=null;
+  }
+  function bathClawPlace() {
+    bathToolRelease(false);
+    saveNow('bath-drop');
+  }
   function bathToolAim(e) {
     var p = bathClientToWorld(e);
     if (!p) return;
     var b = bathToolBounds();
+    if (bathTool.mode === 'hand') { p.x += bathTool.ox; p.y += bathTool.oy; }
     bathTool.tx = Math.max(b.left, Math.min(b.right, p.x));
-    bathTool.ty = Math.max(b.top + 46, Math.min(b.bottom, p.y));
+    bathTool.ty = Math.max(b.top + 46, Math.min(b.bottom, p.y - (bathTool.mode === 'claw' ? 30 : 0)));
   }
   function bathToolRememberInput(e) {
     bathTool.touchInput = e.pointerType === 'touch' || e.pointerType === 'pen';
@@ -75,6 +137,26 @@
       !hearthButtons.some(function (b) { return hearthContains(b, p.x, p.y); }) &&
       !(p.x >= 8 && p.x <= 52 && p.y >= 3 && p.y <= 47);
   }
+  function bathDirectGrab(e) {
+    if (bathTool.mode || !bathMode || gamePaused || bathFading || !bathMainRoomVisible()) return false;
+    var p = bathClientToWorld(e);
+    if (!p) return false;
+    var t = bathTool, guest = bathGuestAt(p.x, p.y), c = bathToolBounds().curve;
+    if (!guest && !(bathWater > 0 && p.x > c.x0 && p.x < c.x1 &&
+        p.y > c.y0 - 12 && p.y < c.y0 + c.depthAt(p.x) + 4)) return false;
+    bathPtrDown = false; hearthClearBoilerHover();
+    t.pointer = e.pointerId; t.held = guest; t.mode = guest ? 'hand' : 'stir';
+    t.x = t.tx = guest ? guest.s.x : p.x; t.y = t.ty = guest ? guest.s.y : p.y;
+    t.ox = t.x - p.x; t.oy = t.y - p.y; t.vx = t.vy = 0;
+    if (guest) {
+      guest.st = 'play'; guest.manual = true; guest.hop = null;
+      guest.s.settled = false; guest.s.squashV = -1.6;
+      sfxPlay('jello-wobble', { gain: 0.22 });
+    }
+    hearthCapture(e);
+    canvas.style.cursor = 'grabbing';
+    return true;
+  }
   function bathToolPointerDown(e) {
     var t = bathTool;
     if (!bathMode || hearthView !== 'bath' || !t.mode || gamePaused || bathFading) return false;
@@ -84,20 +166,31 @@
     t.pointer = e.pointerId;
     bathPtrDown = false; hearthClearBoilerHover();
     bathToolAim(e); hearthCapture(e);
-    if (!bathToolTouchControls()) {
-      if (t.mode === 'claw') bathToolAction('tool-grip');
-      else t.spraying = true;
-    }
+    if (t.mode === 'claw') {
+      // Track the intended guest until the carriage arrives. On touch,
+      // a second tap means carry the guest there before opening the jaws.
+      var w = bathClientToWorld(e);
+      t.place = 0; t.downX = e.clientX; t.downY = e.clientY;
+      t.dragged = false; t.lifted = !!t.held; t.pick = t.carry = null;
+      if (!t.held) {
+        t.pick = w && bathGuestAt(w.x, w.y);
+        bathToolAction('tool-grip');
+        t.grabT = 0.65 + Math.hypot(t.tx - t.x, t.ty - t.y) / 510;
+      }
+    } else t.spraying = true;
     return true;
   }
   function bathToolPointerMove(e) {
     var t = bathTool;
     if (!bathMode || hearthView !== 'bath' || !t.mode || gamePaused || bathFading) return false;
     if (t.pointer !== null) {
-      if (t.pointer === e.pointerId) bathToolAim(e);
+      if (t.pointer === e.pointerId) {
+        if (t.mode === 'claw' && Math.hypot(e.clientX-t.downX,e.clientY-t.downY)>7) t.dragged=true;
+        bathToolAim(e);
+      }
       return true;
     }
-    if (e.pointerType === 'touch' || e.pointerType === 'pen' || hearthPress || hearthDrag || !bathToolPointerInRoom(e)) return false;
+    if (t.place || t.pick || e.pointerType === 'touch' || e.pointerType === 'pen' || hearthPress || hearthDrag || !bathToolPointerInRoom(e)) return false;
     bathToolRememberInput(e); bathToolAim(e); hearthClearBoilerHover();
     return true;
   }
@@ -105,33 +198,24 @@
     if (bathTool.pointer === null) return false;
     if (bathTool.pointer === e.pointerId) {
       bathToolAim(e); bathTool.pointer = null; bathTool.spraying = false;
+      if (bathTool.mode === 'claw') {
+        var t=bathTool;
+        if (t.held && (t.lifted || t.dragged)) {
+          if (t.dragged && Math.hypot(t.tx-t.x,t.ty-t.y)<24) bathClawPlace();
+          else bathClawTransfer(t,t.tx,t.ty);
+        } else if (t.dragged && t.pick) {
+          // A quick swipe can end before the claw reaches its guest.
+          t.carry={x:t.tx,y:t.ty};
+        }
+      }
+      if (bathTool.mode === 'hand' || bathTool.mode === 'stir') {
+        if (bathTool.held) bathToolRelease(false);
+        bathTool.mode = ''; canvas.style.cursor = '';
+      }
       try { canvas.releasePointerCapture(e.pointerId); } catch (ignore) {}
       saveNow('bath-tool');
     }
     return true;
-  }
-  function bathToolHint() {
-    var touch = bathToolTouchControls();
-    if (bathTool.mode === 'claw') return touch ?
-      'Drag to move. Tap GRAB to pick up a slime, then DROP to let go.' :
-      'Move the mouse to aim. Click to grab a slime; click again to drop it.';
-    if (bathTool.mode === 'hose') return !hearthDevSupplies() && bathLiquidCount(bathSilos.selected) < 1 ?
-      'No selected liquid. Fill a silo or bring a full rig tank.' : touch ?
-      'Drag to aim. Tap POUR to start the water; STOP turns it off.' :
-      'Move the mouse to aim. Hold click to pour; release to stop.';
-    return 'Select fuel, then click to drop it. Drag the striker to cast sparks. Pull the grate to sift ash.';
-  }
-  function bathToolDrawControls(c, slots) {
-    var t = bathTool;
-    hearthButton(c, slots[0], t.mode === 'claw' ? 'CLAW ON' : 'CLAW', 'claw', t.mode === 'claw');
-    hearthButton(c, slots[1], t.mode === 'hose' ? 'HOSE ON' : 'HOSE', 'hose', t.mode === 'hose');
-    if (t.mode === 'claw') {
-      var grip = { x: slots[2].x, y: slots[2].y, w: slots[3].x + slots[3].w - slots[2].x, h: 44 };
-      hearthButton(c, grip, t.held ? 'DROP SLIME' : 'GRAB SLIME', 'tool-grip', !!t.held);
-    } else if (t.mode === 'hose') {
-      hearthButton(c, slots[2], t.valve ? 'STOP' : 'POUR', 'tool-valve', t.valve);
-      hearthButton(c, slots[3], t.shower ? 'SHOWER' : 'JET', 'tool-spray', false);
-    }
   }
   function bathToolRopeStep(h, b) {
     var t = bathTool, rope = t.rope, n = 18, ax = t.railX, ay = b.top;
@@ -158,9 +242,38 @@
   }
   function bathToolTick(dt) {
     var t = bathTool; t.output = 0;
-    if (!bathMode || hearthView !== 'bath' || !t.mode || bathFading || gamePaused) return;
+    if (!bathMode || hearthView !== 'bath' || bathFading || gamePaused) return;
+    if (bathTap.left || bathTap.flow > 0.001 || bathTap.settle) bathTapTick(dt);
+    if (!t.mode) return;
+    if (t.mode === 'hand') { t.x = t.tx; t.y = t.ty; return; }
+    if (t.mode === 'stir') {
+      // Integrate once per simulation tick, independent of pointer event frequency.
+      var dx = t.tx - t.x, dy = t.ty - t.y, length = Math.hypot(dx, dy);
+      if (length < 0.25) return;
+      var step = Math.min(1, 950 * dt / length);
+      t.x += dx * step; t.y += dy * step;
+      var c = bathToolBounds().curve;
+      if (t.x > c.x0 && t.x < c.x1 && t.y >= c.y0 && t.y < c.y0 + c.depthAt(t.x)) {
+        var force = Math.min(4, 115 / length) * step;
+        if (liquidToolImpulse(t.x, t.y, 46, dx * force, dy * force) > 0)
+          bathVaporImpulse(t.x, t.y, Math.min(1, length / 18));
+      }
+      return;
+    }
+    if (t.pick && t.grab && !t.pick.paid) {
+      t.tx = t.pick.s.x;
+      t.ty = t.pick.s.y - 30;
+    }
     var b = bathToolBounds(), steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
     for (var n = 0; n < steps; n++) {
+      // Recoil is opposite to the last emitted jet. The carriage spring
+      // supports the hose under pressure and rings down as the valve closes.
+      if (t.mode === 'hose' && t.flow > 0) {
+        var reaction = (t.shower ? 730 : 1840) * t.flow;
+        t.vx -= Math.sin(t.tilt) * reaction * h;
+        t.vy -= Math.cos(t.tilt) * reaction * h;
+        t.tiltV += Math.sin((typeof hearthToolTime === 'number' ? hearthToolTime : 0) * 12 + t.x * 0.13) * reaction * h * 0.005;
+      }
       t.vx += ((t.tx - t.x) * 150 - t.vx * 23) * h;
       t.vy += ((t.ty - t.y) * 150 - t.vy * 23) * h;
       var speed = Math.hypot(t.vx, t.vy), limit = 620;
@@ -187,15 +300,23 @@
       var best = null, distance = Infinity;
       for (var i = 0; i < bathGuests.length; i++) {
         var g = bathGuests[i], d = Math.hypot(g.s.x - t.x, g.s.y - (t.y + 30));
-        if (!g.paid && d < g.s.r + 27 && d < distance) { best = g; distance = d; }
+        if ((!t.pick || t.pick === g) && !g.paid && d < g.s.r + 27 && d < distance) { best = g; distance = d; }
       }
       if (best) {
         t.held = best; best.manual = true; best.hop = null; best.st = 'play';
         best.s.settled = false; sfxPlay('ui-confirm');
+        if (t.carry) bathClawTransfer(t,t.carry.x,t.carry.y);
       }
     }
     t.grabT = Math.max(0, t.grabT - dt);
-    if (!t.grabT || t.held) t.grab = false;
+    if (t.grab && !t.grabT && !t.held) bathSetNotice('Missed. Point the claw at a guest and tap.');
+    if (!t.grabT || t.held) { t.grab = false; t.pick = t.carry = null; }
+    if (t.place > 0 && t.held) {
+      t.place = Math.max(0,t.place-dt);
+      var passenger=t.held.s;
+      if (!t.place || (Math.hypot(t.tx-t.x,t.ty-t.y)<14 && Math.abs(passenger.vx)<48 &&
+          Math.hypot(t.x-passenger.x,t.y+32-passenger.y)<32)) bathClawPlace();
+    }
     t.jaw += ((t.held || t.grab ? 0 : 1) - t.jaw) * (1 - Math.exp(-dt * 14));
     var running = t.mode === 'hose' && (t.valve || t.spraying);
     t.flow += ((running ? 1 : 0) - t.flow) * (1 - Math.exp(-dt * (running ? 9 : 20)));
@@ -220,6 +341,7 @@
     // The shared silo emitter debits only accepted particles and transfers heat.
     t.output = emitted;
     if (emitted) {
+      if (typeof sfxLoop === 'function') sfxLoop('fuel-fill', { gain: 0.28 * t.flow, pitch: t.shower ? 1.2 : 1, filter: 1400 });
       for (var i = 0; i < bathGuests.length; i++) {
         var g = bathGuests[i], dx = Math.sin(t.tilt), dy = Math.cos(t.tilt);
         var along = (g.s.x - t.x) * dx + (g.s.y - t.y) * dy;
@@ -229,7 +351,7 @@
         }
       }
     }
-    if (!available) { t.valve = false; t.flow = 0; }
+    if (!available) { t.valve = false; t.spraying = false; t.flow = 0; t.bank = 0; }
   }
   function bathToolProject(x, y, vx, vy, r) {
     var b = bathToolBounds(), c = b.curve;
@@ -240,12 +362,23 @@
     return [x, y, vx, vy];
   }
   function bathToolGuestTick(g, dt) {
-    var s = g.s, t = bathTool, held = t.held === g;
+    if (typeof bathLoftGuest === 'function' && bathLoftGuest(g, dt)) return true;
+    var s = g.s, t = bathTool, held = t.held === g, person = g.person;
+    var mix = typeof bathMix === 'function' ? bathMix() : null;
+    var density = (person ? person.t.density : 0.72) / (mix ? mix.density : 1);
+    var resistance = mix ? mix.viscosity : 1;
+    if (person && person.pulse > 0) resistance *= 0.15;
     var b = bathToolBounds(), c = b.curve, line = bathWaterline();
     var sample = bathMode && typeof liquidSampleBall === 'function' ? liquidSampleBall(s.x, s.y, s.r, 0) : null;
     // Live guests read dense water beside their displaced volume. Parked
     // offscreen water retains the same conserved cavity-volume waterline.
     if (sample) line = sample.surface;
+    // Average the 4px fluid bins in world coordinates only after landing.
+    // A moving guest still feels the full displacement against this surface.
+    if (sample && person && s.wet > 0.05 && !held && Math.abs(s.vy) < 85 &&
+        Math.abs(s._bathLine - line) < 17) {
+      line += (s._bathLine - line) * Math.exp(-dt * 16);
+    }
     s._bathLine = line;
     var currentX = sample && isFinite(sample.surface) ? sample.vx : 0;
     var currentY = sample && isFinite(sample.surface) ? sample.vy : 0;
@@ -255,13 +388,25 @@
     for (var n = 0; n < steps; n++) {
       var inBowl = s.x > c.x0 + s.r && s.x < c.x1 - s.r;
       var wet = inBowl && bathWater > 0 ? skySlimeSubmerged(s, line, sample ? sample.bottom : Infinity) : 0;
-      s.vy += SKY_SLIME_GRAVITY * (1 - wet / 0.72) * h;
-      if (held) {
-        s.vx += ((t.x - s.x) * 180 - s.vx * 22) * h;
-        s.vy += ((t.y + s.r + 8 - s.y) * 180 - s.vy * 22) * h;
+      s._impactT = Math.max(0, (s._impactT || 0) - h);
+      s._splashT = Math.max(0, (s._splashT || 0) - h);
+      if (s.wet < 0.05 && wet >= 0.05) {
+        bathGuestSplash(s, line, s.vy);
+        if (person) bathPersonEnter(g, s, held, person);
       }
-      var drag = Math.exp(-h * wet * (3.5 + Math.hypot(s.vx, s.vy) * 0.018));
-      s.vx = s.vx * Math.exp(-h * 0.45) * drag + s._bathFlowX * (1 - drag) * 0.08;
+      s.wet = wet;
+      s.vy += SKY_SLIME_GRAVITY * (1 - wet / density) * h;
+      if (held) {
+        // Keep the claw compliant on its cable. A direct grab instead
+        // follows the pointer tightly, retaining velocity at release.
+        var direct = t.mode === 'hand', spring = direct ? 1450 : 180, damping = direct ? 60 : 22;
+        var mass = s._bathMass || 1;
+        spring /= mass; damping /= Math.sqrt(mass);
+        s.vx += ((t.x - s.x) * spring - s.vx * damping) * h;
+        s.vy += ((t.y + (direct ? 0 : s.r + 8) - s.y) * spring - s.vy * damping) * h;
+      }
+      var drag = Math.exp(-h * wet * resistance * (3.5 + Math.hypot(s.vx, s.vy) * 0.018));
+      s.vx = s.vx * Math.exp(-h * BATH_AIR_DRAG) * drag + s._bathFlowX * (1 - drag) * 0.08;
       s.vy = s.vy * drag + s._bathFlowY * (1 - drag) * 0.08;
       // The hose pushes guests along its live stream; their boundary pushes water.
       if (t.mode === 'hose' && t.output > 0) {
@@ -269,38 +414,42 @@
         var along = (s.x - t.x) * dx + (s.y - t.y) * dy;
         var across = Math.abs((s.x - t.x) * dy - (s.y - t.y) * dx);
         if (along > 15 && along < 260 && across < s.r + 14 + (t.shower ? along * 0.3 : 0)) {
-          s.vx += dx * 220 * t.flow * h; s.vy += dy * 220 * t.flow * h;
+          var impulse = 220 * t.flow * h / (s._bathMass || 1);
+          s.vx += dx * impulse; s.vy += dy * impulse;
+          if (person && typeof bathSilos !== 'undefined' && bathSilos.selected === 0 && !held && !g.revisit) {
+            person.rinse = 0.15;
+            bathScrubPatch(g, s.x - dx * s.r * 0.66, s.y - dy * s.r * 0.66,
+              h * t.flow * (t.shower ? 0.14 : 0.27), true);
+          }
         }
       }
-      s.vx = Math.max(-650, Math.min(650, s.vx)); s.vy = Math.max(-650, Math.min(650, s.vy));
-      var q = bathToolProject(s.x + s.vx * h, s.y + s.vy * h, s.vx, s.vy, s.r);
-      s.x = q[0]; s.y = q[1]; s.vx = q[2]; s.vy = q[3];
-      s.wet = wet; s._ground = wet < 0.01 && Math.abs(s.vy) < 1;
-      s.angle += (s.spin || 0) * h; s.spin *= Math.exp(-wet * h * 2);
-      if (!s._bathEntryWet && wet > 0.08 && !held) {
-        s._bathEntryWet = true;
-        if (bathMode && typeof liquidToolImpulse === 'function')
-          liquidToolImpulse(s.x, line, s.r * 1.9, s.vx * 0.2, Math.min(90, Math.max(0, s.vy)) * 0.35);
-        if (bathMode) bathSplashPoof(s.x, line, 0.6);
-      }
+      var limit = held && t.mode === 'hand' ? 1550 : 650;
+      s.vx = Math.max(-limit, Math.min(limit, s.vx)); s.vy = Math.max(-limit, Math.min(limit, s.vy));
+      s.x += s.vx * h; s.y += s.vy * h; s._ground = false;
+      if (bathMode && typeof bathBellContact === 'function') bathBellContact(g,held);
+      bathGuestConstrain(s, b, held);
+      s.angle += s.spin * h;
+      s.spin *= Math.exp(-h * (0.22 + wet * 2 + (s._ground ? 1.8 : 0)));
+      if (s._ground) s.vx *= Math.exp(-h * 1.8);
     }
-    // Keep two guests from occupying the same fluid boundary.
-    for (var i = 0; i < bathGuests.length; i++) {
-      var other = bathGuests[i]; if (other === g) continue;
-      var dx = s.x - other.s.x, dy = s.y - other.s.y, d = Math.hypot(dx, dy), gap = s.r + other.s.r;
-      if (d > 0.01 && d < gap) {
-        var q = bathToolProject(s.x + dx / d * (gap - d), s.y + dy / d * (gap - d), s.vx, s.vy, s.r);
-        s.x = q[0]; s.y = q[1];
-      }
-    }
-    if (!held && s.wet > 0.25) {
-      g.st = 'soak';
-    } else g.st = held || s.wet > 0 || Math.hypot(s.vx, s.vy) > 10 ? 'play' : 'wait';
     s.settled = !held && Math.hypot(s.vx, s.vy) < 3;
+    // A guest resting in a dry basin can be filled around. Only a guest
+    // standing back on the landing should return to the queue for a jump.
+    var waiting = s.settled && s._ground && (s.x <= c.x0 || s.x >= c.x1);
+    // Do not change the activity on every crest of a wave. Actual earnings
+    // still depend on immersion. Pulling clear or grabbing cancels at once.
+    var soaking = !held && s.wet > 0.25;
+    if (person) {
+      if (soaking) person.bob = 0.42;
+      else if (held || !bathWater || !inBowl || s.y + s.r < line - 6) person.bob = 0;
+      else person.bob = Math.max(0, person.bob - dt);
+      soaking = person.bob > 0;
+    }
+    g.st = waiting ? 'wait' : soaking ? 'soak' : 'play';
     return true;
   }
   function bathToolCollider() {
-    if (!bathMode || hearthView !== 'bath' || !bathTool.mode || bathFading) return;
+    if (!bathMode || hearthView !== 'bath' || (bathTool.mode !== 'hose' && bathTool.mode !== 'claw') || bathFading) return;
     var t = bathTool, r = t.mode === 'claw' ? 17 : 12;
     bathGuestColliders.push(bathToolCircleBoundary(t.x, t.y, r, t.vx, t.vy));
     if (t.mode === 'claw') for (var side = -1; side <= 1; side += 2) {
@@ -329,7 +478,7 @@
   }
   function bathToolDraw(c, preview) {
     var t = preview || bathTool;
-    if (!t.mode) return;
+    if (t.mode !== 'hose' && t.mode !== 'claw') return;
     var b = bathToolBounds(), rope = t.rope;
     c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
     if (preview) bathToolDrawRail(c, b);

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sluice · v29.10.0</title>
+  <style>body {background:#171e20;color:#e9e4d6;font:1rem system-ui;padding:5vw} a{color:#f7c779}</style>
+</head>
+<body>
+  <p><a href="../grand-motherload.html">Play Sluice</a></p>
+  <script>
+    // The restored engine loads its textures and audio from the project root.
+    const game = new URL('../grand-motherload.html', location.href);
+    game.search = location.search;
+    game.hash = location.hash;
+    location.replace(game.href);
+  </script>
+</body>
+</html>

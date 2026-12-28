@@ -4,8 +4,23 @@
       if (mobileLandscapeBlocked) return;
       if (introPhase !== 'done') return;
       if (deathKeyDown(e)) return;
+      if (lunarActive && !gamePaused && e.key !== 'Escape') {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!e.repeat) {
+          if (/^(Arrow(Up|Down|Left|Right)|[WwAaSsDd ])$/.test(e.key)) keys[e.key]=true;
+          if (e.key==='u' || e.key==='U') lunarRequestReturn();
+          if (e.key==='z' || e.key==='Z') toggleZoom();
+          if (e.key==='h' || e.key==='H') lunar.hidden=!lunar.hidden;
+        }
+        e.preventDefault(); return;
+      }
+      if (typeof p3Key==='function' && p3Key(e)) return;
       // Native menu buttons and sliders own their keyboard input while paused.
       if (gamePaused && e.key !== 'Escape') return;
+      if (!gamePaused && cargoManifestOpen) {
+        cargoManifestInput(e);
+        return;
+      }
       if (!gamePaused && sluiceStationOpen) {
         if (e.key === 'Tab') { e.preventDefault(); document.getElementById('gm-sluice-close').focus(); }
         if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
@@ -13,18 +28,18 @@
         }
         return;
       }
-      if (!gamePaused && (e.key === 'p' || e.key === 'P')) {
+      if (!bathMode && !gamePaused && (e.key === 'p' || e.key === 'P')) {
         e.preventDefault();
         if (!e.repeat && !sluiceStationToggle() && !sluiceStationNear()) showMsg('The sluice is at the surface station. Dock to unload your bulk bin.');
         return;
       }
       if (hearthRoomKey(e)) { e.preventDefault(); return; }
-      if (siphonKey(e)) { e.preventDefault(); return; }
-      if (!gamePaused && cargoManifestOpen) {
-        e.preventDefault();
-        if (!e.repeat) cargoManifestKeyDown(e.key);
+      if (bathMode && !gamePaused && e.key==='Escape') {
+        e.preventDefault();keys.Escape=false;
+        if(!e.repeat && !bathFading)bathExit();
         return;
       }
+      if (siphonKey(e)) { e.preventDefault(); return; }
       if (!gamePaused && ledgerOpen) {
         e.preventDefault();
         if (!e.repeat) ledgerKeyDown(e.key);
@@ -41,11 +56,6 @@
       // open, leave Escape to the game loop's shop-close handler (it polls keys[]);
       // only own Escape when nothing else does. !e.repeat so holding the key can't
       // flicker pause/resume. pauseGame/resumeGame are hoisted below in setupInput.
-      // v26.31 — the RUNNING banya scene defers the same way (bathFrame
-      // polls keys[] and exits); before this, Escape inside the bath PAUSED
-      // the frozen world instead of leaving, despite the scene caption
-      // promising ESC. While paused the handler still owns Escape (the
-      // bath's poll is frozen, so deferring there would dead-key resume).
       if (e.key === 'Escape' && !e.repeat) {
         if (gamePaused) {
           keys['Escape'] = false;
@@ -78,35 +88,38 @@
     // input state any time we lose focus or visibility — also drop any
     // touch-d-pad state for the same reason.
     function clearAllInput() {
+      releaseFieldTouch();
+      p4Fan.touchArmed = false;
       devWaterStop();
       gmTuningButtonSync();
       for (var k in keys) keys[k] = false;
-      dpad.left = dpad.right = dpad.up = dpad.down = false;
-      touch.active = false;
       player.thrusting = false;
       siphon.equipped = false; siphonStop();
       // Forget any in-flight multi-touch state too — otherwise the next
       // touch after returning to the tab might look like a continuation
       // of a touch the OS already cancelled, and the d-pad would lock on.
-      dpadTouchId = null;
-      shopTapCandidate = null;
       shopDrag = null;
+      ukPress = ukListDrag = null;
+      nsDrag.active = false;
       bathToolCancel(); hearthCancelDrag(); bathPtrDown = false;
       if (itemWheel.open) closeItemWheel(false);
     }
     // Mobile play requires landscape, including iPadOS desktop-style agents.
     // Loading still warms the GPU behind the cover; ordinary simulation stops.
     var rotateScreen = document.getElementById('gm-rotate-screen');
-    var orientationControls = ['game-canvas', 'game-death', 'game-pause', 'game-intro', 'gm-pause-btn', 'gm-perf-recorder', 'gm-perf-panel', 'gm-sluice-panel', 'gm-sluice-btn'];
+    var orientationControls = ['game-canvas', 'game-death', 'game-pause', 'game-intro', 'gm-pause-btn', 'gm-perf-recorder', 'gm-perf-panel', 'gm-sluice-panel', 'gm-sluice-btn', 'hc-desk'];
     function syncMobileOrientation() {
       var blocked = isMobile && window.innerWidth <= window.innerHeight;
       if (rotateScreen) rotateScreen.hidden = !blocked;
-      for (var i = 0; i < orientationControls.length; i++) {
+      // A resize must not unfreeze controls behind the pause or loading sheet.
+      if (window.SluiceLoading) window.SluiceLoading.syncInput();
+      else for (var i = 0; i < orientationControls.length; i++) {
         var control = document.getElementById(orientationControls[i]);
         if (control) control.inert = blocked || (control === canvas && sluiceStationOpen);
       }
       if (blocked === mobileLandscapeBlocked) return;
       mobileLandscapeBlocked = blocked;
+      simDebt = 0;
       if (blocked) {
         surfaceSlimeGrabEnd(undefined, true);
         clearAllInput();
@@ -128,6 +141,13 @@
     }
     window.addEventListener('resize', syncMobileOrientation);
     window.addEventListener('orientationchange', syncMobileOrientation);
+    window.addEventListener('pageshow', syncMobileOrientation);
+    // A phone can blur for a system gesture without ever hiding the tab.
+    // Release holds without depending on the OS to deliver touchend.
+    if (isMobile) window.addEventListener('blur', function () {
+      surfaceSlimeGrabEnd(undefined, true);
+      clearAllInput(); gpReleaseAll();
+    });
     if (window.visualViewport) window.visualViewport.addEventListener('resize', syncMobileOrientation);
     syncMobileOrientation();
     // The cover owns real touches. These guards also reject delayed events
@@ -145,6 +165,7 @@
     // the CPU/GPU drop to idle instead of redrawing the same frame ~120×/sec
     // forever. The loop is re-kicked (exactly once) by resumeGame.
     function pauseGame(reason) {
+      if (p3Pane && typeof p3Close==='function') p3Close();
       surfaceSlimeGrabEnd(undefined, true);
       devWaterStop();
       if (PAUSE_DISABLED) return;   // ?nopause=1 harness lever (020)
@@ -191,7 +212,8 @@
       // This button lives on the explicit erase-save confirmation page.
       // Death and the R bailout still use the ordinary town respawn.
       if (!gamePaused || pauseMenuPage !== 'restart') return;
-      queueSceneLoading('Preparing a new mine', function () {
+      queueSceneLoading('Seeding ore veins', function () {
+        gameLoadingWorldDetail = 'Created a fresh mine';
         if (sluiceStationOpen) sluiceStationToggle();
         if (cargoManifestOpen) cargoManifestToggle();
         saveWipe();
@@ -208,9 +230,7 @@
     canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
     canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
     canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
-    // touchcancel fires when the browser interrupts a gesture (e.g. a
-    // system overlay taking focus). Treat it the same as touchend so the
-    // d-pad doesn't get stuck pressed.
+    // An interruption releases held controls without confirming a tap.
     canvas.addEventListener('touchcancel', handleTouchEnd, { passive: false });
 
     // Mouse fallback for non-mobile
@@ -224,12 +244,7 @@
     // outside of an open shop still works). passive:false because we call
     // preventDefault inside the handler when the shop is open.
     canvas.addEventListener('wheel', function (e) {
-      if (cargoManifestOpen) {
-        e.preventDefault();
-        var delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewH : 1);
-        cargoManifestWheel(delta);
-        return;
-      }
+      if (cargoManifestOpen) { e.preventDefault(); return; }
       handleShopWheel(e);
     }, { passive: false });
   }
@@ -248,6 +263,20 @@
   // To pull this off we remember which touch identifier is currently driving
   // the d-pad. dpad updates only respond to that specific touch.
   var dpadTouchId = null;
+
+  // A thumb held on the glass can outlive the scene it started in. Drop
+  // its ownership before opening a panel so late move/end events cannot
+  // drive the miner, spray or confirm a door when play resumes.
+  function releaseFieldTouch() {
+    dpadTouchId = null;
+    dpad.left = dpad.right = dpad.up = dpad.down = false;
+    shopTapCandidate = null;
+    touch.active = false;
+    p3Jet.pointer = null;
+    p4Fan.pointer = null;
+    p4Fan.power = 0;
+    if (typeof p3HeldButtons !== 'undefined') p3HeldButtons = {};
+  }
 
   // v26.20 — a press that lands ON the shop building but INSIDE the d-pad zone
   // is ambiguous: a sustained HOLD means "drive/thrust" (must not open the
@@ -275,11 +304,21 @@
     }
   }
   function handleTouchEnd(e) {
-    if (e.type === 'touchcancel') surfaceSlimeGrabEnd(undefined, true);
-    e.preventDefault();
+    var cancelled = e.type === 'touchcancel';
+    if (e.cancelable) e.preventDefault();
     for (var i = 0; i < e.changedTouches.length; i++) {
-      processPointerUp(e.changedTouches[i].identifier);
+      var id = e.changedTouches[i].identifier;
+      if (cancelled) {
+        if (ukPress && ukPress.pointer === id) ukPress = null;
+        if (ukListDrag && ukListDrag.pointer === id) ukListDrag = null;
+        if (shopDrag && shopDrag.id === id) shopDrag = null;
+        if (nsDrag.id === id) nsDrag.active = false;
+        if (shopTapCandidate && shopTapCandidate.id === id) shopTapCandidate = null;
+        surfaceSlimeGrabEnd(id, true);
+      }
+      processPointerUp(id);
     }
+    if (!e.touches.length) touch.active = false;
   }
   function handleMouseDown(e) {
     var p = canvasPos(e.clientX, e.clientY);
@@ -287,14 +326,16 @@
     processPointerDown(p.x, p.y, 'mouse', e.button === 2);
   }
   function handleMouseMove(e) {
-    if (sluiceStationOpen) return;
+    if (sluiceStationOpen || cargoManifestOpen) return;
     var p = canvasPos(e.clientX, e.clientY);
+    if (lunarActive) {
+      canvas.style.cursor=lunarReturnHit(p.x,p.y)?'pointer':'';
+      return;
+    }
     mouseCursor.x = p.x; mouseCursor.y = p.y;
     siphonPointerMove(p.x, p.y, 'mouse');
-    if (cargoManifestOpen) { cargoManifestPointerMove(p.x, p.y); return; }
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
-    canvas.style.cursor = bathMode ? (hearthDrag ? 'grabbing' : bathBoilerHover ? (hearthHand.mode === 'hand' ? 'grab' : 'crosshair') : '') :
-      cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), p.x, p.y) ? 'pointer' : '';
+    canvas.style.cursor = bathMode ? bathRoomCursor(p) : '';
     if (itemWheel.open && itemWheel.pointerId === 'mouse') {
       updateItemWheelHover(p.x, p.y);
     }
@@ -305,23 +346,34 @@
   function handleMouseUp() { processPointerUp('mouse'); }
 
   function processPointerDown(x, y, id, right) {
-    if (sluiceStationOpen) return;
+    if (introPhase !== 'done' || sluiceStationOpen || cargoManifestOpen || p3Pane || bathFading) return;
     if (gamePaused || mobileLandscapeBlocked) return;
     if (UI_NEW && gameOver) return;
     if (bathMode) return; // The room owns pointer input, including right clicks.
-    // Right click is a location-independent dump, including over buildings.
-    if (right) { siphonPointerDown(x, y, id, true); return; }
-    if (cargoManifestOpen) { cargoManifestPointerDown(x, y); return; }
-    if (ledgerOpen) { ledgerPointerDown(x, y); return; }
-    if (cargoManifestCanOpen() && cargoManifestContains(cargoManifestButtonRect(), x, y)) {
-      cargoManifestToggle();
+    if (lunarActive) {
+      if (!right && lunarReturnHit(x,y)) lunarRequestReturn();
+      else if (!right && dpadTouchId===null && isInDpadZone(x,y)) { dpadTouchId=id; updateDpad(x,y); }
       return;
     }
+    // Right click is a location-independent dump, including over buildings.
+    if (right) { siphonPointerDown(x, y, id, true); return; }
+    if (ledgerOpen) { ledgerPointerDown(x, y); return; }
     touch.active = true;
     touch.x = x;
     touch.y = y;
     touch.startX = x;
     touch.startY = y;
+
+    // The shop paints over the canvas ITEMS key. A touch in that corner
+    // belongs to the shop even when the key would be underneath it.
+    if (UI_NEW && shopState !== 'closed') {
+      handleShopInteriorPointerDown(x, y, id);
+      return;
+    }
+    if (shopOpen) {
+      handleShopPointerDown(x, y, id);
+      return;
+    }
 
     // v11.56 — Item wheel: click-toggle, not hold-release. While the wheel
     // is open a tap resolves at once — on a wedge it fires that item, on
@@ -336,22 +388,8 @@
       }
       return;
     }
-    if (UI_NEW && pointInItemWheelButton(x, y)) {
+    if (UI_NEW && isMobile && pointInItemWheelButton(x, y)) {
       openItemWheel(id);
-      return;
-    }
-
-    // v11.13 — Walk-up shop interior owns all input while open.
-    if (UI_NEW && shopState !== 'closed') {
-      handleShopInteriorPointerDown(x, y, id);
-      return;
-    }
-
-    // Shop-open path takes precedence over HUD chips so the player can
-    // freely scroll/tap inside the shop without accidentally firing a bomb
-    // by tapping near where its HUD chip used to be.
-    if (shopOpen) {
-      handleShopPointerDown(x, y, id);
       return;
     }
 
@@ -388,6 +426,19 @@
       return;
     }
 
+    if (p4Fan.touchArmed && siphonAvailable() && !isInDpadZone(x,y)) {
+      if (p4Fan.pointer === null) {
+        p4Fan.pointer = id;
+        p4Fan.aimX = x; p4Fan.aimY = y;
+      }
+      return;
+    }
+    if (!right && p3Jet.armed && siphonAvailable() && !isInDpadZone(x, y) && y < screenH * worldScale) {
+      if (p3Jet.pointer !== null) return;
+      p3Jet.x=x; p3Jet.y=y; p3Jet.pointer=id;
+      if (!siphonTotal()) showMsg(isMobile ? 'Tap Scoop and drive over water or snow.' : 'Empty nozzle. Press F and drive over water or snow.');
+      return;
+    }
     // Visible soft residents own a direct grab ahead of the building behind
     // them. HUD, menus, the liquid tool and the mobile d-pad keep priority.
     if (!right && !siphon.equipped && !isInDpadZone(x, y) && y < screenH * worldScale &&
@@ -427,6 +478,7 @@
     // and a diagonal (up + L/R) thrusts and rotates at once. It always fed the
     // same moveU/moveL/moveR as the pad (see 080), so flight feel is unchanged.
     if (isInDpadZone(x, y)) {
+      if (dpadTouchId !== null) return;
       // v26.20 — if this press also lands on the shop building, remember it as a
       // tap candidate. We still claim it as a d-pad touch below (so a HOLD drives
       // immediately and feels identical), but processPointerUp will re-interpret
@@ -435,7 +487,10 @@
       // entirely under the d-pad and the press-down path (above) is suppressed.
       if (UI_NEW && shopState === 'closed' && !gameOver && !gameWon) {
         var swx = x / worldScale + cam.x, swy = y / worldScale + cam.y;
-        if (isPointOnShop(swx, swy)) {
+        // Prefer a steering tap if there is a clear, thumb-sized patch
+        // of shop to its left. Only use the fallback for a covered door.
+        var shopLeft = (nearestTownStationCol() * TILE + TILE / 2 - SHOP_HALF_W - cam.x) * worldScale;
+        if (shopLeft > DPAD_CX - DPAD_SIZE * .91 - 44 && isPointOnShop(swx, swy)) {
           shopTapCandidate = { id: id, x: x, y: y, t: performance.now() };
         }
       }
@@ -444,16 +499,15 @@
     }
   }
 
-  // Bounding box of the station building in world coords (matches drawStation).
+  // Shop geometry is shared by the street, door lighting and entry checks.
+  var SHOP_HALF_W = 66, SHOP_HEIGHT = 112, SHOP_AWNING = 60;
+  var SHOP_DOOR_W = 32, SHOP_DOOR_H = 38, SHOP_SILL = 8;
+  var PUMP_CANOPY = 78;
+
   function isPointOnShop(wx, wy) {
-    // Earth station: 96 wide × 86 tall (false-front arch + body + foundation).
-    // Generous left/right margin (~6 px) so it's easy to tap on mobile.
     var cx = nearestTownStationCol() * TILE + TILE / 2;
-    var groundY = DECK_ROW * TILE;
-    var bx = cx - 48;
-    var by = groundY - 86;
-    if (wx >= bx - 6 && wx <= bx + 102 && wy >= by - 4 && wy <= groundY) return true;
-    return false;
+    var height = DECK_ROW * TILE - wy;
+    return height >= 0 && height <= SHOP_HEIGHT + 4 && Math.abs(wx - cx) <= SHOP_HALF_W + 6;
   }
 
   function isInDpadZone(x, y) {
@@ -468,19 +522,25 @@
     // desktop there is nothing to hold: suppressing a real mouse click there
     // just ate legitimate shop clicks. v26.20 — bail on desktop.
     if (!isMobile) return false;
-    // Match the ACTUAL d-pad footprint: updateDpad's touch radius and the drawn
-    // disc are both DPAD_SIZE * 0.85. The old full-DPAD_SIZE circle reached ~18%
-    // past the visible ring, and on a short landscape viewport that oversized
-    // ring swallowed the whole station building, killing tap-to-enter.
+    // Hit the edge of the painted bezel, not just the arrow segments.
     var lDx = x - DPAD_CX, lDy = y - DPAD_CY;
-    var r = DPAD_SIZE * 0.85;
+    var r = DPAD_SIZE * 0.91;
     return (lDx * lDx + lDy * lDy) < r * r;
   }
 
   function processPointerMove(x, y, id) {
+    if (cargoManifestOpen || sluiceStationOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
+    if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
+    if (id === p4Fan.pointer) {
+      p4Fan.aimX = x; p4Fan.aimY = y;
+      return;
+    }
+    if (p3Jet.armed && (id === 'mouse' || id === p3Jet.pointer)) {
+      p3Jet.x=x;p3Jet.y=y;
+      if(id===p3Jet.pointer)return;
+    }
     if (surfaceSlimeGrabMove(x / worldScale + cam.x, y / worldScale + cam.y, id)) return;
     if (siphonPointerMove(x, y, id)) return;
-    if (cargoManifestOpen) { cargoManifestPointerMove(x, y); return; }
     if (ledgerOpen) { ledgerPointerMove(x, y); return; }
     touch.x = x;
     touch.y = y;
@@ -512,6 +572,14 @@
     }
   }
   function processPointerUp(id) {
+    // Release the owning thumb even when a second finger opened a panel.
+    if (id === undefined || id === dpadTouchId) {
+      dpadTouchId = null;
+      dpad.left = dpad.right = dpad.up = dpad.down = false;
+    }
+    if (id === p4Fan.pointer) p4Fan.pointer = null;
+    if (id === p3Jet.pointer) p3Jet.pointer=null;
+    if (lunarActive) return;
     surfaceSlimeGrabEnd(id, false);
     siphonPointerUp(id);
     if (cargoManifestOpen) { touch.active = false; return; }
@@ -525,12 +593,6 @@
     if (shopOpen) {
       handleShopPointerUp(id);
       return;
-    }
-    // Only releasing the d-pad's owning touch clears the d-pad. Other
-    // fingers lifting (button taps, etc.) leave movement intact.
-    if (id === undefined || id === dpadTouchId) {
-      dpadTouchId = null;
-      dpad.left = dpad.right = dpad.up = dpad.down = false;
     }
     // v26.20 — resolve a shop-tap candidate: a quick, low-movement release still
     // on the building enters the shop even though the press began inside the
@@ -547,10 +609,7 @@
       }
       shopTapCandidate = null;
     }
-    // touch.active mirrors "is the mouse currently held" semantics on
-    // desktop. Always clear on mouse-up; on touch, only clear when no
-    // touches remain (we can't know that here, but it's set true on
-    // every down anyway so this is a soft truth).
+    // handleTouchEnd clears the flag after the final contact lifts.
     if (id === 'mouse' || id === undefined) touch.active = false;
   }
 
@@ -567,9 +626,10 @@
     // so a slightly-off press flipped on an adjacent arrow constantly.
     var dx = x - DPAD_CX;
     var dy = y - DPAD_CY;
-    var R = DPAD_SIZE * 0.85;        // outer touch radius (matches the visual ring)
+    var R = DPAD_SIZE * 0.85;
     var dist = Math.sqrt(dx * dx + dy * dy);
-    if (dist >= R) return;           // touch isn't in the d-pad zone
+    // Once acquired, follow the thumb past the bezel. Releasing or
+    // centering it stops motion. A sliding thumb no longer cuts thrust.
 
     // Centre-hub deadzone — stops "phantom" inputs when the finger hovers
     // over the hub. Scales with the d-pad.
@@ -616,8 +676,7 @@
   function getShopDoorRect() {
     var cx = nearestTownStationCol() * TILE + TILE / 2;
     var groundY = DECK_ROW * TILE;
-    var doorW = 18, doorH = 26;
-    return { x: cx - Math.floor(doorW / 2), y: groundY - 8 - doorH, w: doorW, h: doorH };
+    return { x: cx - SHOP_DOOR_W / 2, y: groundY - SHOP_SILL - SHOP_DOOR_H, w: SHOP_DOOR_W, h: SHOP_DOOR_H };
   }
   // True if the player rig is anywhere near the door — used to animate
   // the door open/close. Generous range so the door starts opening while
@@ -642,11 +701,7 @@
     if (Math.abs(pbot - deckTopY) > 2) return false;
     // Belt-and-suspenders: respect onGround flag if available
     if (typeof player.onGround === 'boolean' && !player.onGround) return false;
-    // Must be horizontally INSIDE the shop building footprint (~96 wide
-    // centered = ±48 from station center)
-    var pcx = player.x + PLAYER_W / 2;
-    if (Math.abs(pcx - stationCx) > 48) return false;
-    return true;
+    return Math.abs(player.x + PLAYER_W / 2 - stationCx) <= SHOP_HALF_W;
   }
 
   // v15.1 — Enter the shop floor. Shared by the click/tap path
@@ -655,6 +710,7 @@
   // trigger keys so they do not immediately re-fire.
   function enterShopFloor() {
     if (shopState !== 'closed') return;
+    releaseFieldTouch();
     shopState = 'floor';
     // The low panel thunk (SFX_BIBLE §2.11: ui-open serves open AND close;
     // nsExitShop replays it pitched down). Engine-guarded shim from 080.

@@ -106,6 +106,8 @@
           var zLayer = getLayerAt(Math.floor(player.y / TILE), Math.floor(player.x / TILE));
           zone = zLayer.dangerous ? 'magma' : (zRows < 60) ? 'shallow' : (zRows < 130) ? 'mid' : 'deep';
         }
+        if (bathMode) zone='banya';
+        else if (lunarAltitude()>60) zone=null;
         if (zone !== _audio.zone || SluiceAudio.sfx.ambience.zone() !== zone) { SluiceAudio.sfx.ambience.setZone(zone); _audio.zone = zone; }
       }
 
@@ -119,7 +121,7 @@
       // voice immediately when the drill takes over. Bite-through glides
       // and brief ground-flag flicker in a tunnel never count as flight.
       if (SluiceAudio.flight) {
-        SluiceAudio.flight({ spool: rocketJetVisible() ? 1 : 0, fx: player.fx, dt: dt });
+        SluiceAudio.flight({ spool: rocketJetVisible() ? 1 : player.divePower || 0, fx: player.fx, dt: dt });
       }
       if (inShop && drillSfxActive) {
         SluiceAudio.sfx.drill.stop(); drillSfxActive = false; drillSfxMat = null;
@@ -138,7 +140,28 @@
         }
       }
 
-      // Water entry and exit are silent; the liquid visuals carry contact.
+      if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
+        var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));
+        var breeze=Math.abs(surfaceWind.current||0)*outside*(1-lunarEase((lunarAltitude()-43)/17));
+        var jet=p4Fan.power;
+        var windGain=.17*breeze*breeze+.24*jet;
+        if(windGain>.002)sfxLoop('fall-wind',{gain:windGain,pitch:.7+.41*breeze+.7*jet,
+          filter:850+breeze*1800+jet*2500,ramp:jet>.04 ? .055 : .22});
+        // Count water in the small ring just outside the rig's hull.
+        // Hysteresis prevents a lone drop starting a chain of splashes.
+        if(worldRainEnabled && rain.waterCells!==_audio.lastCells){
+          _audio.lastCells=rain.waterCells;
+          var wet=0,px=player.x+PLAYER_W*.5,py=player.y+PLAYER_H;
+          for(var probe=-2;probe<=2;probe++)wet+=rain.waterCells[rainCell(px+probe*7,py+2)]||0;
+          var inPool=wet>(_audio.inPool?7:22);
+          if(inPool!==!!_audio.inPool&&rain.time>(_audio.splashAt||0)){
+            var impact=Math.min(1,Math.hypot(player.vx,player.vy)/290);
+            if(impact>.11||inPool)sfxPlay(inPool?'liquid-enter':'liquid-exit',{gain:.11+impact*.35});
+            _audio.splashAt=rain.time+.9;
+          }
+          _audio.inPool=inPool;
+        }
+      }
     } catch (e) { /* never break the game loop over audio */ }
   }
 
@@ -219,13 +242,20 @@
     // bail without rescheduling so the loop dies and the chips idle. resumeGame
     // re-kicks it. (pauseGame also cancels the pending handle; this is backup.)
     if (gamePaused || mobileLandscapeBlocked) { gameRafId = 0; return; }
-    var frameIntervalMs = time - lastTime;
+    // A modal can close after the timestamp of the next queued frame.
+    // Such a frame has no simulation time, never a negative timestep.
+    var frameIntervalMs = Math.max(0,time - lastTime);
     var dt = frameIntervalMs / 1000;
     if (dt > 0.1) dt = 0.1;
     lastTime = time;
     if (UI_NEW && gameOver) perfBucketsRaw = {};
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
-    if (dt > 0) dt = simFrameStep(dt);
+    if (lunarActive && lunar.depart) {
+      // The camera follows elapsed time. The paused valley owes no catch-up
+      // ticks when the controls return to the pilot.
+      simDebt = 0;
+      dt = Math.min(.05,dt);
+    } else if (dt > 0) dt = simFrameStep(dt);
     lastFrameDt = dt;
     // v14.21 — fresh raw-bucket slate each frame; perfMark fills it, the
     // hitch capture below snapshots it. The EMA perfBuckets persists.
@@ -233,8 +263,59 @@
 
     // Keep the DOM pause button clear of the shop's BACK arrow (see above).
     syncPauseBtnForShop();
+    // Capture an upward crossing even if thrust was released on the last
+    // metre. A high-altitude save can still enter on the next lift input.
+    if (!lunarActive && lunarAltitude()>=LUNAR_CROSSING && (player.vy<0 || lunarLift()) &&
+        !gameOver && !gameWon && !bathMode && !bathFading && !shopOpen && shopState==='closed' &&
+        !ledgerOpen && !cargoManifestOpen && !sluiceStationOpen && !p3Pane && !itemWheel.open &&
+        !roverMode && !softPlayEnabled && !seamCreditsOn && !seamExtractTiles) lunarBegin();
+    if (lunarActive) {
+      gamepadTick(dt);
+      if (gamePaused || mobileLandscapeBlocked) return;
+      updateZoomLerp(dt);
+      lunarTick(dt);
+      if (lunarActive) drawLunarScene(dt);
+      else {
+        // Paint the handoff frame at the same camera position as the landing.
+        updateCamera();
+        if (typeof p3Refresh === 'function') p3Refresh();
+        render();
+      }
+      if (_perfWatching) playPerfFrame(time,frameIntervalMs,performance.now()-_playPerfCPU,1);
+      gameRafId=demoActivity.requestFrame(loop);
+      return;
+    }
     sluiceStationSyncButton();
-    if (!cargoManifestOpen && !ledgerOpen && !gamePaused) paydirtAdvance(dt);
+    if (typeof p3Refresh === 'function') p3Refresh();
+    if (p3Pane) {
+      gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
+      return;
+    }
+    // The cargo inspector owns the full frame before gameplay hotkeys,
+    // purchases, damage, or consumables can run. I also accepts polled input.
+    if (!cargoManifestOpen && (keys['i'] || keys['I'])) {
+      keys['i'] = keys['I'] = false;
+      cargoManifestToggle();
+    }
+    if (cargoManifestOpen) {
+      if (typeof gamepadTick === 'function') gamepadTick(dt);
+      var manifestNow = {};
+      for (var manifestKey in keys) {
+        manifestNow[manifestKey] = !!keys[manifestKey];
+        if (keys[manifestKey] && !cargoManifestPadHeld[manifestKey]) cargoManifestKeyDown(manifestKey);
+        keys[manifestKey] = false;
+      }
+      cargoManifestPadHeld = manifestNow;
+      // The native inspector sits over the frozen mine. Only redraw the
+      // world when a resize clears the canvas while the panel is open.
+      if (cargoManifestOpen) cargoManifestFrame(time);
+      if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
+      gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
+      return;
+    }
+    cargoManifestPadHeld = {};
+
+    if (!ledgerOpen && !gamePaused) paydirtAdvance(dt);
     if (sluiceStationOpen) {
       if (typeof gamepadTick === 'function') gamepadTick(dt);
       sluiceStationFrame();
@@ -245,8 +326,8 @@
 
     // Stage 5a — advance the day/night cycle. Pure modulo wrap; pause /
     // restart logic can be layered later if we ever want it.
-    if (!SUN.paused) timeOfDay += dt / DAY_CYCLE_SECONDS;
-    if (timeOfDay >= 1) { timeOfDay -= 1; moonPhase = (moonPhase + 0.125) % 1; }
+    if (!SUN.paused) timeOfDay += p3SkyStep(dt);
+    if (timeOfDay >= 1) { timeOfDay -= 1; if (p3) p3.day++; moonPhase = (moonPhase + 0.125) % 1; }
     if (timeOfDay < 0)  timeOfDay += 1;
 
     // v17.84 — once the intro has settled and the world has rendered, drop into
@@ -264,28 +345,6 @@
     if (terrainChunkRebuildBoostFrames > 0) terrainChunkRebuildBoostFrames--;
     if (dt > 1 / 45) fluidPerfStress = Math.min(2, fluidPerfStress + dt * 4);
     else if (dt < 1 / 55) fluidPerfStress = Math.max(0, fluidPerfStress - dt * 1.5);
-
-    // The cargo inspector owns the full frame before gameplay hotkeys,
-    // purchases, damage, or consumables can run. I also accepts polled input.
-    if (!cargoManifestOpen && (keys['i'] || keys['I'])) {
-      keys['i'] = keys['I'] = false;
-      cargoManifestToggle();
-    }
-    if (cargoManifestOpen) {
-      if (typeof gamepadTick === 'function') gamepadTick(dt);
-      var manifestNow = {};
-      for (var manifestKey in keys) {
-        manifestNow[manifestKey] = !!keys[manifestKey];
-        if (keys[manifestKey] && !cargoManifestPadHeld[manifestKey]) cargoManifestKeyDown(manifestKey);
-        keys[manifestKey] = false;
-      }
-      cargoManifestPadHeld = manifestNow;
-      render();
-      if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
-      gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
-      return;
-    }
-    cargoManifestPadHeld = {};
 
     // The collection page owns input and holds the mine still while browsing.
     // Poll the controller here because the normal poll is below gameplay input.
@@ -633,6 +692,9 @@
     softPlayTick(dt);
     var _t0 = performance.now();
     update(dt);
+    if (typeof hollowsTick === 'function') hollowsTick(dt);
+    if (typeof watershedTick === 'function') watershedTick(dt);
+    if (typeof p3Tick === 'function') p3Tick(dt);
     var _t1 = performance.now();
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
     try { updateCombat(dt); } catch (e) { if (!window.__combatErr) { window.__combatErr = String(e) + '\n' + (e.stack||''); console.error('updateCombat threw:', e); } }
@@ -663,6 +725,8 @@
     }
     updateZoomLerp(dt);
     updateCamera();
+    // Real active time, independent of frame rate and physics catch-up.
+    miningTick(Math.min(0.1, frameIntervalMs / 1000));
     perfMark('update.aux', _t1);
 
     // Always integrate the visual systems even if update() bailed early
@@ -683,7 +747,7 @@
     // on the first firing frame as well as the first released frame.
     _ts = performance.now(); if (typeof audioUpdate === 'function') audioUpdate(dt); perfMark('update.audio', _ts);
     var _t3 = performance.now();
-    _ts = performance.now(); updateDrillAnim(dt);          perfMark('update.drillAnim', _ts);
+    _ts = performance.now(); playerFxTick(); updateDrillAnim(dt);          perfMark('update.drillAnim', _ts);
     _ts = performance.now(); updateExplosions(dt);         perfMark('update.explosions', _ts);
     _ts = performance.now(); try { updateMineFx(dt); } catch (e) {} perfMark('update.mineFx', _ts);
     _ts = performance.now(); updateTerrainClearOverlays(dt); perfMark('update.clearOverlays', _ts);
@@ -692,7 +756,7 @@
     _ts = performance.now();
     var _bathPart = performance.now(); liquidToolSync(); perfMark('bath.syncReadback', _bathPart);
     _bathPart = performance.now(); mineralLiquidTick(dt); perfMark('bath.streaming', _bathPart);
-    _bathPart = performance.now(); siphonTick(dt); perfMark('bath.scoop', _bathPart);
+    _bathPart = performance.now(); siphonTick(dt); p3JetTick(dt); p4FanTick(dt); perfMark('bath.scoop', _bathPart);
     if (!gameOver && !gameWon) {
       _bathPart = performance.now(); skySlimeTick(dt); perfMark('bath.visitors', _bathPart);
       _bathPart = performance.now(); bathGuestTick(dt); perfMark('bath.guests', _bathPart);
@@ -773,6 +837,15 @@
   try {
     resize();
     window.addEventListener('resize', resize);
+    // Browser chrome and safe-area changes can resize the stage without
+    // firing a window resize. Use the final content box, never a device guess.
+    if (isMobile && window.ResizeObserver) {
+      var stageObserver = new ResizeObserver(function () {
+        var box = canvas.parentElement;
+        if (box.clientWidth !== viewW || box.clientHeight !== viewH) resize();
+      });
+      stageObserver.observe(canvas.parentElement);
+    }
     setupInput();
     setupSluiceStation();
     // v14.30 — ?cpuwater=1 forces the CPU water even on HTTPS, so the
@@ -780,7 +853,15 @@
     var _wantWGPULiquid = USE_WEBGPU_LIQUID &&
       !/[?&]cpuwater=1/i.test((window.location && window.location.search) || '');
     loadingTask('water', 'running', 'Creating the water backend and running its startup checks.');
-    liquidWGPU = (_wantWGPULiquid && window.LiquidWGPU) ? window.LiquidWGPU.create(liquidWGPUOpts()) : null;
+    // Some embedded mobile browsers expose a GPU stub which throws
+    // synchronously when asked for an adapter, before returning a promise.
+    try {
+      liquidWGPU = (_wantWGPULiquid && window.LiquidWGPU && (!isMobile || navigator.gpu)) ?
+        window.LiquidWGPU.create(liquidWGPUOpts()) : null;
+    } catch (gpuError) {
+      if (!isMobile) throw gpuError;
+      liquidWGPU = null;
+    }
     hearthFirePrepare();
     // v14.8 — WebGPU smoke port, Stage 1. Created dormant; it shares the
     // liquid module's GPUDevice (one WebGPU device for the whole game).

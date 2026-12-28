@@ -1,0 +1,10 @@
+{
+  "name": "Sluice",
+  "short_name": "Sluice",
+  "start_url": "./grand-motherload.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0a1014",
+  "theme_color": "#0a1014",
+  "icons": [{"src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png"}]
+}

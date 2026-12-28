@@ -24,6 +24,9 @@
     var footer = card.querySelector('.pause-footer');
     var body = card.querySelector('.pause-body');
     var pages = card.querySelectorAll('[data-pause-page]');
+    // Match the active control scheme, including iPads with a desktop UA.
+    card.querySelector('.pause-touch').hidden = !isMobile;
+    card.querySelectorAll('.pause-keys, .pause-nav kbd').forEach(function (el) { el.hidden = isMobile; });
     var titles = { main: 'Paused', options: 'Options', exhaust: 'Exhaust', controls: 'Controls', loading: 'Loading report', restart: 'Start a new game?' };
     var returnFocus = 'gm-resume-btn';
     pauseMenuShowPage = function (page) {
@@ -108,7 +111,8 @@
         pauseMenuPage = 'main';
         // Enter is also the shop key. Returning focus to a button would
         // let its native Enter click reopen pause instead of entering town.
-        var target = document.getElementById('game-canvas');
+        var target = cargoView ? cargoView.buttons[cargoView.index] || cargoView.close :
+          document.getElementById('game-canvas');
         if (target && !loading) target.focus({ preventScroll: true });
       }
     }).observe(overlay, { attributes: true, attributeFilter: ['class'] });
@@ -240,6 +244,7 @@
     wireSlider('gm-sfxvol', 'sfxvol', 1, false);
     wireSlider('gm-shake', 'shake', 1, false);
     wireSegment('gfx', isMobile ? 'balanced' : 'extreme', [['gm-gfx-perf', 'performance'], ['gm-gfx-bal', 'balanced'], ['gm-gfx-ext', 'extreme']]);
+    wireSegment('finds', 'panel', [['gm-finds-panel', 'panel'], ['gm-finds-rig', 'rig'], ['gm-finds-off', 'off']]);
     wireSegment('dmgflash', '1', [['gm-dmgflash-off', '0'], ['gm-dmgflash-on', '1']]);
     wireSegment('lowflash', '0', [['gm-lowflash-off', '0'], ['gm-lowflash-on', '1']]);
     wireSegment('banya', ENABLE_BATH ? '1' : '0', [['gm-banya-off', '0'], ['gm-banya-on', '1']]);
@@ -249,6 +254,7 @@
     // A new game or a loaded save changes this world's ponds after the menu
     // was built, so the note refreshes whenever Options opens.
     document.getElementById('gm-options-btn').addEventListener('click', resyncPonds);
+    wireSegment('reflections', '1', [['gm-reflections-off', '0'], ['gm-reflections-on', '1']]);
     wireSegment('heavysmoke', '0', [['gm-heavysmoke-off', '0'], ['gm-heavysmoke-on', '1']]);
   }
   setupPauseMenu();

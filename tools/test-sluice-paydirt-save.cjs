@@ -31,26 +31,35 @@ var c = {
   skySlimes:[], SKY_SLIME_MAX:2, siphon:{tank:[0,0,0,0],passenger:null}, bathGuests:[], bathServed:0,
   forgeStock:{coal:0,iron:0,flint:0,steel:1}, hearthJob:{stage:'idle',hits:0},
   hearthBeds:{boiler:{fuelSeconds:0},forge:{fuelSeconds:0}}, cam:{snap:false},
-  gameOver:false, gameWon:false, gamePhysicsBlocked:false,
+  sluiceStationOpen:false, gameOver:false, gameWon:false, lunarActive:false, gamePhysicsBlocked:false,
   getMaxCargo:function(){return 5+(c.upgrades.cargoLevel-1)*4;},
   getMaxFuel:function(){return 30;}, getMaxHull:function(){return 100;},
   rigExhaustSave:function(){return{};}, showMsg:function(){},
   ledgerRecordOre:function(type){ c.ledgerData[type]={n:(c.ledgerData[type]&&c.ledgerData[type].n||0)+1,shiny:0}; }
 };
-['rainSave','bathServiceSave','skySlimeSave','surfaceSlimeSave','siphonSave','mineralLiquidSave'].forEach(function(name) {
+['rainSave','bathServiceSave','skySlimeSave','surfaceSlimeSave','siphonSave','mineralLiquidSave','p4WindSave','lunarSave'].forEach(function(name) {
   c[name] = function() { return null; };
 });
 ['rigExhaustLoad','rigExhaustReset','mineralLiquidRestore','rainRestore','skySlimeRestore','siphonRestore',
-  'bathServiceRestore','bathRecoverLegacyWater','bathRetireGarden','lightingInit','resetJello','surfaceSlimeRestore'].forEach(function(name) {
+  'bathServiceRestore','bathRecoverLegacyWater','bathRetireGarden','lightingInit','resetJello','surfaceSlimeRestore',
+  'p4WindRestore','lunarRestore','lunarReset','laySluiceFooting'].forEach(function(name) {
   c[name] = function() {};
 });
 vm.createContext(c);
 vm.runInContext(read('010-constants.js').match(/var ORES = \{[\s\S]*?\n  \};/)[0] +
-  read('047-save.js') + read('171-pay-dirt.js'), c);
+  read('047-save.js') + read('048-creek-storage.js') + read('171-pay-dirt.js'), c);
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
-function restore(env) {
+function restore(env, startup) {
   c.money = -1; c.cargo = []; c.paydirtReset();
-  c.saveApply(plain(env));
+  var initialized = 0;
+  c.init = function(grid) {
+    initialized++;
+    assert.equal(grid.length,c.TOTAL_ROWS);
+    assert.equal(grid[1][1].type,'stone');
+    c.world = grid;
+  };
+  c.saveApply(plain(env), startup);
+  assert.equal(initialized, startup ? 1 : 0);
 }
 function ready() {
   var steps = 0;
@@ -58,6 +67,12 @@ function ready() {
   assert.equal(c.paydirt.pending.status, 'ready');
 }
 c.paydirtReset(); c.paydirt.seed=12345;
+function checkStarterStock() {
+  assert.equal(c.paydirtUsed(),0);
+  assert.deepEqual(plain(c.paydirt.stored),{topsoil:8});
+}
+checkStarterStock();
+c.paydirt.stored.topsoil=0; // Isolate what gets collected and deposited below.
 for (var i=0;i<40;i++) c.paydirtCollect('dirt',1,0);
 for (i=0;i<20;i++) c.paydirtCollect('stone',1,1);
 assert.equal(c.paydirtDeposit(),60);
@@ -66,7 +81,7 @@ assert.equal(docked.paydirt.stored.topsoil,40);
 assert.equal(docked.paydirt.held.topsoil,undefined);
 assert.equal(docked.profile.money,1000);
 assert.equal(docked.cargo.length,1, 'Docking unwashed material does not sell ore in the bulk model');
-restore(docked);
+restore(docked,true);
 assert.equal(c.world[1][1].type,'stone');
 assert.equal(c.terrainClearedKinds['2:1'],'stone');
 
@@ -77,8 +92,17 @@ var mid=c.saveLoadEnvelope();
 assert(mid.paydirt.pending.elapsed > 0 && mid.paydirt.pending.elapsed < mid.paydirt.pending.duration);
 assert.equal(mid.paydirt.stored.topsoil,0);
 assert.equal(mid.paydirt.stored['river-gravel'],20);
-restore(mid);
-assert.deepEqual(plain(c.paydirt.pending),mid.paydirt.pending, 'Reload preserves the entire reserved pan');
+restore(mid,true);
+// Restart the animation with the same reserved minerals and recovered pan.
+var resumed = c.paydirt.pending;
+assert.equal(resumed.elapsed,0);
+assert.equal(resumed.progress,0);
+assert(resumed.duration > 0 && resumed.revision === 1);
+assert.deepEqual(plain(resumed),Object.assign({},mid.paydirt.pending,{
+  elapsed:0,progress:0,duration:resumed.duration,revision:1
+}), 'Reload preserves the reserved pan including any minerals already recovered');
+assert.equal(c.washBed.queue.reduce(function(sum,g){return sum+g.n;},0),
+  resumed.count-c.washSum(resumed.pan), 'Only the remaining material goes back into the sluice');
 assert.equal(c.paydirtClaim(),null);
 assert.equal(c.money,1000);
 ready();
@@ -115,7 +139,8 @@ c.paydirtStart('topsoil');
 c.paydirt.stored.shale=5;
 c.paydirtCollect('dirt',1,0);
 c.paydirtCollect('stone',1,1);
-var beforeDeathMoney=c.money;
+// Previously washed material may have left reusable tailings in storage.
+var beforeDeathMoney=c.money, beforeDeathStored=c.paydirtStored();
 c.gameOver=true; c.applyDeathPenalty._done=false;
 c.saveNow('test-dead-unload');
 var dead=c.saveLoadEnvelope();
@@ -129,16 +154,17 @@ assert.equal(c.money,dead.profile.money,'Repeated death saves cannot charge twic
 c.gameOver=false;
 restore(dead);
 assert.equal(c.paydirtUsed(),0);
-assert.equal(c.paydirtStored(),5);
+assert.equal(c.paydirtStored(),beforeDeathStored);
+assert.equal(c.paydirt.stored.shale,5);
 assert.equal(c.paydirt.pending.count,12);
 assert.equal(c.cargo.length,0);
 
 var legacy=plain(docked);
 delete legacy.paydirt;
-restore(legacy);
+restore(legacy,true);
 assert.equal(c.money,1000);
 assert.equal(c.cargo.length,1);
-assert.equal(c.paydirtUsed()+c.paydirtStored(),0);
+checkStarterStock();
 assert.equal(c.paydirt.pending,null);
 
 // A damaged newest slot falls back to the previous complete envelope.
@@ -149,6 +175,30 @@ storage.set(nextKey,'{broken');
 assert.equal(c.saveLoadEnvelope().n,valid.n);
 c.saveWipe();
 assert.equal(storage.size,0);
-assert.equal(c.paydirtUsed()+c.paydirtStored(),0);
+checkStarterStock();
 assert.equal(c.paydirt.pending,null);
+// Mobile browsers may deliver visibilitychange and pagehide in either order.
+c.introPhase='done';
+c.document.hidden=true;
+events.visibilitychange();
+events.pagehide();
+assert.equal(c.saveLoadEnvelope().n,1,'one save per hide');
+c.document.hidden=false;
+events.pageshow();
+events.visibilitychange();
+c.money+=123;
+events.pagehide();
+c.document.hidden=true;
+events.visibilitychange();
+assert.equal(c.saveLoadEnvelope().n,2,'a second life cycle may write once again');
+assert.equal(c.saveLoadEnvelope().profile.money,c.money);
+Object.defineProperty(c,'localStorage',{ get:function(){
+  var err=new Error('blocked');
+  err.name='SecurityError';
+  throw err;
+}});
+assert.equal(c.saveLoadEnvelope(),null);
+assert.equal(c.saveNow('dock'),false);
+assert.match(c.saveStatusLine(),/Storage blocked/);
+
 console.log('Sluice paydirt save checks passed: real rotating envelopes, mid-wash restore, unclaimed pan, post-claim reload, quota failure, death, legacy saves, corrupt-slot fallback and New Game.');

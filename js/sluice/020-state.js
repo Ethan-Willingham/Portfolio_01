@@ -57,16 +57,16 @@
     pumpLevel: 0,    // 0 = no oil pump, 1+ = suction range + tank capacity
   };
   var shop = {
-    drill:  [0, 120, 350, 900, 2400, 6000, 15000],
+    drill:  [0, 85, 275, 725, 2400, 6000, 15000],
     // Fuel: 6 capacity tiers, like the other numeric upgrades. Front-loaded
     // curve (v11.35) so the first upgrade is meaningful and players aren't
     // stuck topping off a tiny tank all run.
     fuel:   [0,  50, 160, 420, 1100, 2800],
     hull:   [0, 150, 420, 1100, 3000, 7200, 18000],
-    cargo:  [0, 180, 480, 1200, 3300, 8400, 21000],
+    cargo:  [0, 95, 380, 1050, 3300, 8400, 21000],
     // Booster: 5 thrust tiers (tier 3 = today's feel). Length 5 => max level 5;
     // costs[lvl] = cost from lvl->lvl+1. Fresh runs start at tier 1 (see init()).
-    booster:[0, 200, 550, 1500, 4200],
+    booster:[0, 145, 475, 1400, 4200],
     heat:   [900],          // single purchase: heated drill
     shield: [2400, 5400],   // shield tier 1 (reduce magma dmg), tier 2 (immune)
     vert:   [1500],         // single purchase: drill upward
@@ -77,29 +77,8 @@
     bombLarge: 800,         // consumable — 3×3 blast, breaks barrier + clears terrain
     reserveFuel: 100,       // consumable — emergency fuel tank, auto-deploys at empty (max 4)
   };
-  var DRILL_TIER_NAMES = ['', 'Rusty Auger Drill', 'Workshop Auger Drill', 'Carbide Tooth Drill', 'Tungsten Jaw Drill', 'Diamond Bore Drill', 'Plasma Crown Drill', 'Void Helix Drill'];
-  var DRILL_TIER_SHORT_NAMES = ['', 'RUSTY DRILL', 'WORKSHOP DRILL', 'CARBIDE DRILL', 'TUNGSTEN DRILL', 'DIAMOND DRILL', 'PLASMA DRILL', 'VOID DRILL'];
-  function drillTierName(level) {
-    if (level < 1) level = 1;
-    if (level >= DRILL_TIER_NAMES.length) return 'Drill Mk ' + level;
-    return DRILL_TIER_NAMES[level];
-  }
-  function drillTierShortName(level) {
-    if (level < 1) level = 1;
-    if (level >= DRILL_TIER_SHORT_NAMES.length) return 'MK ' + level + ' DRILL';
-    return DRILL_TIER_SHORT_NAMES[level];
-  }
   function drillArtTier(level) {
-    // Tier 1 is rusty junk; tier 2 is the clean original miner-mounted
-    // rotary drill; tier 3 upgrades the teeth; tier 4 reinforces the head;
-    // tier 5 is the rugged Diamond Bore core saw; tier 6 is Plasma Crown.
-    // Higher levels reuse Plasma Crown until their own item-art passes land.
-    if (level <= 1) return 1;
-    if (level === 2) return 2;
-    if (level === 3) return 3;
-    if (level === 4) return 4;
-    if (level === 5) return 5;
-    return 6;
+    return Math.max(1, Math.min(7, level | 0));
   }
   var money = 0;
   var cargo = [];
@@ -198,7 +177,6 @@
   // Open-addressed hash table for cell lookup (replaces Map).
   // Power-of-two size keeps slot mod cheap. Frame-stamp trick lets us
   // "clear" by bumping a counter — only O(1) per frame regardless of fill.
-  var LIQUID_HASH_BITS = 18;
   var LIQUID_HASH_SIZE = 1 << LIQUID_HASH_BITS;
   var LIQUID_HASH_MASK = LIQUID_HASH_SIZE - 1;
   var liquidHashKeys = new Int32Array(LIQUID_HASH_SIZE);
@@ -581,6 +559,7 @@
       mainCanvas: canvas,
       liquid: {
         getTerrainRenderMask: liquidTerrainRenderMask,
+        getReflection: waterReflectionView,
         maxParticles: LIQUID_MAX_PARTICLES,
         getCount: function () { return liquidCount; },
         // v14.2 — GPU-residency signal; see liquidMutationSeq + runFrame.
@@ -653,6 +632,11 @@
           return {
             camX: cam.x, camY: cam.y,
             snowLight: scatDayWeight(computeSunElevation(timeOfDay)),
+            workLamp: !bathMode && !gameOver && !gameWon && !deathSceneCapture ? rigLamp : null,
+            bathView: bathMode ? { treatment: typeof bathHouse !== 'undefined' && bathHouse ?
+              ({salt:1, amber:2, amethyst:3}[bathHouse.blend] || 0) : 0, mid: BATH_CX_COL * TILE + TILE, seconds: hearthToolTime,
+              warmth: Math.min(1, Math.max(0, (bathThermalTemperature() - 20) / 22)) } : null,
+            creekY: bathMode ? 0 : SKY_ROWS*TILE, glintTime: surfaceWind.age || 0, windTravel: surfaceWind.distance || 0,
             airborneSnow: snowDrawEnabled() ? snow.grains : null,
             dpr: dpr, worldScale: worldScale,
             canvasW: canvas.width, canvasH: canvas.height,
@@ -701,7 +685,7 @@
             // v24.125 — vx/vy feed the speed-scaled silhouette eject
             // (writeGameParams gates LIQUID_PLAYER_EJECT by rig speed).
             pl = { active: true, x: player.x, y: player.y, dir: player.dir,
-                   vx: player.vx || 0, vy: player.vy || 0, hull: rigContactHull() };
+                   vx: player.vx || 0, vy: player.vy || 0, hull: rigContactHull(), fan: bathMode ? null : p4Fan };
           }
           var rk = { active: false, intensity: 0, exDirX: 0, exDirY: 0, nozzles: null };
           if (rocketIntensity > 0.02 && player && player.thrusting) {
@@ -870,7 +854,13 @@
     if (consoleStacked()) return CONSOLE_ROW_STACKED * 2;
     return CONSOLE_HEIGHT_DESKTOP;
   }
-  function consoleHeight() { return consoleBaseHeight() * consoleScale(); }
+  function consoleHeight(outdoors) {
+    // The outdoor rail is one row, even below the old six-dial cutoff.
+    // Keep the full canvas instruments in screens which still draw them.
+    if (isMobile && viewW > viewH && viewH < 520 && (outdoors || (shopState === 'closed' && !ledgerOpen)))
+      return viewH < 400 ? 58 : 64;
+    return consoleBaseHeight() * consoleScale();
+  }
   // Slim mounts terminate the continuous instrument field. Historic end-cap
   // styles remain available in the art bench with their original 24px width.
   var CONSOLE_CAP_W = 8;
@@ -1532,8 +1522,9 @@
   var lastTime = 0;
   var depthRecord = 0;
   var gameStartedAt = 0;
-  var isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var isMobile = !!window.sluiceTouchScreen || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+    (navigator.maxTouchPoints > 0 && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   var DPAD_SIZE, DPAD_CX, DPAD_CY, DPAD_BTN;
 
   /* ---- Day/night cycle (Stage 5a) ----
@@ -1571,11 +1562,11 @@
   // regardless of player altitude). v10.64.
   // v11.27 — lower frac = rig sits higher on screen = more earth visible
   // below it. User wants less sky / more earth on the surface.
-  var CAMERA_SURFACE_FRAC = 0.40;
-  var CAMERA_DEEP_FRAC    = 0.43;
+  var CAMERA_SURFACE_FRAC = 0.55;
+  var CAMERA_DEEP_FRAC    = 0.44;
   // Day/night cycle boot values. Shared by the initializers below and init() so
   // a restart resets the cycle to the same time of day as a fresh boot.
-  var TIME_OF_DAY_START = 0.5;  // Fresh runs start at noon, 120s before sunset.
+  var TIME_OF_DAY_START = 0.617;  // Late afternoon, just over a minute before sunset.
   var MOON_PHASE_START  = 0.5;  // 0 = new, 0.5 = full; steps 1/8 each in-game day
   var timeOfDay = TIME_OF_DAY_START;
   var moonPhase = MOON_PHASE_START;
@@ -1656,14 +1647,14 @@
   /* ---- Drill animation state ----
      The drill arm physically extends/retracts and points in the direction
      of drilling. `extension` is a 0..1 value that lerps toward target.
-     `pumpPhase` is a fast oscillator that adds the in-and-out pumping
-     during active drilling. `angle` rotates the arm to face the drill
-     target (down/up/left/right). */
+     `reach` is the distance from the cab pivot to the cutter hub.
+     `stroke` holds one cut and the glide through its broken face. */
   var drillAnim = {
-    angle: Math.PI * 0.45,         // current arm angle (radians); pi/2 = down
-    targetAngle: Math.PI * 0.45,
+    angle: Math.PI * 0.19,         // current arm angle (radians); pi/2 = down
+    targetAngle: Math.PI * 0.19,
     extension: 0,                  // 0..1 how far arm is extended
     targetExtension: 0,
-    pumpPhase: 0,
+    stroke: null, reach: 6.2, omega: 0, facing: 0, withdraw: 0,
+    shift: 0, dip: 0, pitch: 0, alignX: 0,
     coneSpin: 0,                   // accumulated rotation of cutter head (radians)
   };

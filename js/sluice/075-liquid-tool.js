@@ -18,6 +18,7 @@
   function siphonTotal() { return siphon.tank.reduce(function (sum, n) { return sum + n; }, 0); }
   function siphonNotice(text) { siphon.notice = text; siphon.noticeT = 2.5; }
   function siphonToggle() {
+    p3Jet.armed=false; p3Jet.pointer=null;
     if (siphon.dump) return;
     var wasScooping = siphon.equipped && siphon.mode === 'suck';
     siphonStop(); siphon.mode = 'suck'; siphon.equipped = !wasScooping;
@@ -27,6 +28,7 @@
     if (!siphonAvailable() || siphon.dump) return;
     var total = siphonTotal();
     if (!total && !siphon.passenger) { siphonNotice('Tank empty. Scoop up a load first.'); return; }
+    p3Jet.armed=false; p3Jet.pointer=null;
     siphonStop(); siphon.mode = 'dump'; siphon.equipped = true;
     siphon.dump = { initial: total, sent: 0, kick: 0, age: 0, blocked: 0, carry: 0, started: false };
     siphonNotice('Dumping the whole load.');
@@ -102,7 +104,7 @@
     if (!siphonAvailable()) return false;
     var key = e.key.toLowerCase();
     if (key === 'f') { if (!e.repeat) siphonToggle(); return true; }
-    if (key === 'r' && (siphon.equipped || siphonTotal() > 0 || siphon.passenger)) { if (!e.repeat) siphonCycle(); return true; }
+    if (key === 'r' && !e.shiftKey) { if (!e.repeat) siphonCycle(); return true; }
     return false;
   }
   function siphonHit(button, x, y) {
@@ -151,12 +153,12 @@
     if (siphon.dump) { siphonDumpTick(dt); return; }
     if (siphon.mode === 'suck') {
       if (siphonTotal() >= siphon.capacity) siphonNotice('Tank full. DUMP releases the load and launches the rig.');
-      siphon.carry += 6200 * siphon.power * dt;
+      siphon.carry += (6200 + 1800*p3.pump) * siphon.power * dt;
       var count = Math.min(Math.floor(siphon.carry), siphon.capacity - siphonTotal(), 700);
       siphon.carry -= Math.floor(siphon.carry);
       if (count > 0) {
         var samples = [];
-        var taken = liquidToolExtract(a.x, a.y, 42, count, { ry: 38, fromX: a.nx, fromY: a.ny, samples: samples });
+        var taken = liquidToolExtract(a.x, a.y, 42 + p3.pump*13, count, { ry: 38 + p3.pump*10, fromX: a.nx, fromY: a.ny, samples: samples });
         var total = 0;
         for (var t = 0; t < taken.length; t++) {
           siphon.tank[t] = (siphon.tank[t] || 0) + taken[t]; total += taken[t];
@@ -173,7 +175,7 @@
         siphon.capture += dt;
         if (siphon.capture > 0.5) {
           var caught = skySlimeCapture(a.x, a.y, 36);
-          if (caught) { siphon.passenger = caught; siphonNotice('Passenger secured. Release it on the surface to visit the bathhouse.'); }
+          if (caught) { siphon.passenger = caught; siphonNotice('Passenger secured. Bring it to the bathhouse.'); }
           siphon.capture = 0;
         }
       }

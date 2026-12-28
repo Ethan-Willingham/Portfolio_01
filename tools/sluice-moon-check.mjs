@@ -1,0 +1,297 @@
+// node tools/sluice-moon-check.mjs. No browser, remote dependencies or save writes.
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+const noop = () => {};
+const game = vm.createContext({
+  TILE:32, PLAYER_W:22, PLAYER_H:26, DECK_CENTER_COL:159, DECK_ROW:4, SKY_ROWS:4,
+  atob, btoa, keys:{}, dpad:{}, window:{}, cam:{x:0,y:0}, viewW:1280, viewH:720, worldScale:1,
+  performance, isMobile:false, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, player:{fuel:29,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1},
+  p3Jet:{}, siphon:{}, p4Fan:{}, p3UI:null, gamePaused:false, mobileLandscapeBlocked:false, canvas:{style:{}},
+  recordLandingImpact:noop, cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
+  surfaceSlimeGrabEnd:noop, siphonStop:noop, saveNow:noop, drillSfx:noop, sfxPlay:noop, showMsg:noop, p3Burst:noop
+});
+const read = file => readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8');
+vm.runInContext(read('010-constants').match(/var DRILL_SPEED = .+?;/)[0],game);
+vm.runInContext(read('010-constants').match(/var ORES = \{[^]*?\n  \};/)[0],game);
+vm.runInContext(read('019-drill-profiles'),game);
+vm.runInContext(read('100-render-terrain').match(/function tileHash01\([^]*?\n  \}/)[0],game);
+for (const name of ['082-lunar-world','083-lunar-flight','084-lunar-return','151-lunar-sky','153-lunar-rock','154-lunar-orbit','185-lighting',
+  '199-rocket-wash','200-rocket-plume']) vm.runInContext(read(name),game);
+
+const step = n => {
+  for(let i=0;i<n;i++){
+    game.lunarTick(1/60);
+    const p=game.lunar.rig;
+    assert.equal(game.lunarSolid(p.x,p.y),0,'the rig crossed a solid face');
+  }
+};
+assert.equal(game.lunarSave(),undefined);
+assert.equal(game.lunarLog(),'');
+// The globe should be fully framed and leave the rig a clear lane.
+for (const [w,h] of [[1280,720],[844,390],[640,280],[760,880],[2560,1080]]) {
+  const r=game.lunarArrivalRadius(w,h), x=game.lunarArrivalX(w,h);
+  assert.ok(game.lunarArrivalX(w,h,1)>r,'right bank keeps the Moon in view');
+  assert.ok(x>r && x+r<w/2 && .35*h>r,'unclipped arrival at '+w+'x'+h);
+}
+game.player.vy=-165;
+game.player.thrustSpool=1;
+game.lunarBegin();
+assert.equal(game.lunar.rig.vy,-165,'entry preserves the climbing pose');
+const camera=game.lunarArrivalCamera(1280,720,game.lunar.entry,1,450);
+assert.deepEqual([camera.x,camera.y-13*camera.scale,camera.scale],[640,360,1]);
+const probe={entry:{...game.lunar.entry},rig:{}};
+for (let t=0;t<=game.LUNAR_LAND_TIME;t+=1/120) {
+  const prev=probe.rig.vy;
+  game.lunarSetApproach(probe,t);
+  if(t>0) assert.ok(Math.abs(prev-probe.rig.vy)<13,'smooth banking and braking');
+}
+game.keys.w=true;
+for (let i=0; i<60 && !game.lunar.dig; i++) step(1);
+const mid=game.lunarSave();
+assert.deepEqual([...mid.pos],[3077,294,1],'mid-flight saves resume at the pad');
+assert.ok(game.lunar.intro>0 && game.lunar.rig.y<0,'approach tracks above terrain');
+step(240);
+const p=game.lunar.rig;
+assert.equal(p.y,294,'an unbroken launch hold must not trigger another launch');
+game.keys={};
+step(2);
+game.keys={w:true};
+step(14);
+assert.ok(p.wash.grains.length>0 && p.wash.grains.every(g=>g.kind!=='dust' && !game.lunarWashSolid(g.x,g.y)));
+const speck=p.wash.grains.find(g=>g.vy<-10 && g.age<.04), vx=speck.vx, vy=speck.vy;
+step(1);
+assert.equal(speck.vx,vx,'no air drag on the Moon');
+assert.ok(Math.abs(speck.vy-vy-760/360)<1e-6,'one sixth gravity');
+step(65);
+assert.ok(p.vy < -100 && p.y<80);
+game.keys={ArrowDown:true};
+step(16);
+assert.ok(p.divePower>.95 && p.vy>370,'down reverses a rising rig into a powered dive');
+for (let i=0; i<60 && !game.lunar.dig; i++) step(1);
+assert.ok(p.onGround && game.lunar.dig && p.divePower===0,'down hands over to drilling on contact');
+game.keys={};
+step(3);
+for (const pod of game.LUNAR_PODS) {
+  const m=game.lunar;
+  p.x=(pod.c+.5)*32-11;
+  p.y=m.top[pod.c]*32-26; p.vx=p.vy=0;
+  game.keys={s:true};
+  step(60*27);
+  assert.ok(m.crew.includes(pod),'the beacon must lead to a recoverable pod');
+  assert.equal(game.lunarAt(pod.c,pod.r),0);
+  assert.equal(p.y,game.LUNAR_FLOOR*32-26);
+  const left=pod.kind===4;
+  game.keys=left?{a:true}:{d:true};
+  step(120);
+  assert.ok(left ? p.x<(pod.c-2)*32 : p.x>(pod.c+2)*32,'can cut sideways at the floor');
+  game.keys={w:true};
+  step(150);
+  assert.ok(p.y<game.LUNAR_FLOOR*32-150,'can drill a new shaft out');
+}
+assert.equal(game.lunar.crew.length,3);
+assert.ok(game.lunar.samples.slice(3).every(v=>v>0));
+assert.equal(game.player.fuel,29);
+assert.equal(game.player.hull,72);
+const snapshot=game.lunarSave(), sampleList=game.lunar.samples.join();
+assert.ok(JSON.stringify(snapshot).length<2300);
+game.lunarRestore(JSON.parse(JSON.stringify(snapshot)));
+assert.equal(game.lunarActive,true);
+assert.equal(game.lunar.samples.join(),sampleList);
+assert.equal(game.lunar.crew.length,3);
+assert.equal(game.lunar.light.pending.size,0);
+assert.ok(game.LUNAR_PODS.every(pod=>game.lunar.light.lit[pod.r*game.LUNAR_COLS+pod.c]));
+assert.equal(game.lunar.rig.x,p.x);
+assert.equal(game.lunar.rig.y,p.y);
+// The only way out of this synthetic cut goes west across the world seam.
+const tunnel={rig:{x:5,y:15*32+3},top:Array(game.LUNAR_COLS).fill(10),
+  rock:new Uint8Array(game.LUNAR_COLS*64).fill(1)};
+tunnel.rock[15*game.LUNAR_COLS]=0;
+for (let r=9;r<=15;r++) tunnel.rock[(r+1)*game.LUNAR_COLS-1]=0;
+const route=game.lunarEscapeRoute(tunnel);
+assert.equal(route.at(-1).y,9.5*32);
+assert.equal(route.at(-1).x,-16,'seam crossings keep their local direction');
+assert.ok(route.slice(1).every((point,i)=>Math.abs(point.x-route[i].x)+Math.abs(point.y-route[i].y)<=32));
+
+game.lunar.rig.wash={jets:[{power:1,dist:2},{power:1,dist:4}],grains:[]};
+game.lunarRequestReturn();
+assert.equal(game.lunar.rig.wash,null,'a near-ground burn cannot clip the orbital departure');
+assert.equal(game.lunarSave().pos,null,'return saves resume in town');
+const parked=[game.player.x,game.player.y,game.player.hull,game.player.fuel];
+step(105);
+assert.ok(game.lunarActive,'the return flies through the atmosphere');
+let heated=false,braked=false,contact=false;
+for(let i=0;game.lunarActive && i<540;i++){
+  step(1);
+  const f=game.lunar.flight;
+  if(f){
+    if(f.heat>.98) heated=true;
+    if(heated&&f.height<310&&f.power>.55) braked=true;
+    if(braked&&f.landed&&f.height===0&&f.speed===0) contact=true;
+  }
+  assert.deepEqual([game.player.x,game.player.y,game.player.hull,game.player.fuel],parked);
+}
+assert.equal(game.lunarActive,false);
+assert.ok(contact,'reentry, retrofire and soft contact all occur in order');
+const home=game.lunarSave();
+assert.equal(home.pos,null);
+game.lunarRestore(home);
+assert.equal(game.lunarActive,false);
+assert.ok(game.lunarLog().includes('Opal'));
+game.keys={};
+game.lunarBegin();step(180);
+assert.equal(game.lunar.rig.y,294,'a repeat landing avoids the old borehole');
+assert.equal(game.lunar.trips,2);
+const m=game.lunar, c=game.LUNAR_COLS;
+// A cut on the last column must connect to the first, with no false
+// shortcut through the rock at the other end of the same row.
+m.rock[63*c]=0; m.rock[63*c+1]=0;
+game.lightingInit(m);
+assert.equal(m.light.lit[63*c],0);
+for(let r=0;r<64;r++) game.lunarRemove(m,r*c+c-1);
+assert.equal(m.light.lit[63*c+1],1);
+assert.ok(m.light.pending.get(63*c+1).age<m.light.pending.get(63*c).age);
+assert.equal(game.lightArr,null, 'lunar excavation leaves the valley alone');
+game.lunarRemove(m,63*c);
+assert.equal(game.lunarAt(-c,63),0);
+assert.equal(game.lunarAt(c,63),0);
+assert.equal(game.lunarAt(0,64),6);
+for (let i=0;i<m.rock.length;i++) game.lunarRemove(m,i);
+assert.equal(game.lunarPrism(),true);
+assert.equal(game.lunarAt(92,10),6,'the lander retains its footing');
+assert.equal(game.lunar.crew.length,3);
+game.lunarRestore({...snapshot,pos:[Infinity,-1,0]});
+assert.ok(Number.isFinite(game.lunar.rig.x));
+for(const bad of [undefined,null,{}, {v:1,cuts:'!'.repeat(snapshot.cuts.length)}]) {
+  game.lunarRestore(bad);
+  assert.equal(game.lunarActive,false);
+  assert.equal(game.lunarSave(),undefined);
+}
+// Interrupt a cut after travelling one full revolution. A reload at the
+// original meridian should find the exact same socket and remaining work.
+for (const file of ['128-drill-imprints','154-lunar-scene','208-drill-motion','210-player'])
+  vm.runInContext(read(file),game);
+vm.runInContext(read('020-state').match(/var drillAnim = \{[^]*?\n  \};/)[0],game);
+vm.runInContext(read('160-render-mountains').match(/function mtnEase\([^]*?\n  \}/)[0],game);
+vm.runInContext(read('180-smoke-cpu').match(/function playerLocalToWorld\([^]*?\n  \}/)[0],game);
+game.lunarBegin();step(235);
+const pad=game.LUNAR_PAD,row=game.LUNAR_SURFACE,id=row*c+pad;
+const seen=[];
+let offset;
+Object.assign(game,{
+  rocketIntensity:0,gameOver:false,gameWon:false,combatReduceMotion:false,
+  ctx:{save:noop,restore:noop,translate:x=>offset=x,fillRect:noop,beginPath:noop,ellipse:noop,fill:noop},
+  drawPlayer:noop, lunarRescueFlare:noop,playerFxTick:noop,makeCutFaults:noop,
+  updateRigLamp:noop,drawToothContact:noop,drawDrillFace:(s,f)=>seen.push([s.drill.r,s.x+offset,{...f}])
+});
+const rig=game.lunar.rig;
+rig.x=rig.renderX=rig.x+c*32; rig.y=rig.renderY=row*32-26;
+for (let level=1;level<=7;level++) {
+  game.upgrades.drillLevel=level;
+  game.lunarBite(rig,0,1,0);
+  assert.ok(Math.abs(game.lunar.dig.seconds*game.DRILL_SPEED[level]-.23)<1e-10);
+}
+game.upgrades.drillLevel=1;
+game.lunarBite(rig,0,1,.115);
+assert.equal(game.lunar.dig.progress,.5);
+game.lunarDrawRig(.115,rig.x-50,rig.x+50,rig.y-50,rig.y+60);
+assert.equal(game.lunar.dirty,true);
+const bore=JSON.parse(JSON.stringify(game.lunar.bores[id]));
+assert.equal(bore.progress,.5);
+assert.equal(bore.faces.d.bite,1);
+assert.deepEqual(seen,[[row,(pad+c+.5)*32,bore.faces.d]]);
+const partial=JSON.parse(JSON.stringify(game.lunarSave()));
+partial.pos[0]-=c*32;
+partial.bores[id+1]={progress:4};
+partial.bores[row*c+92]=bore;
+partial.bores[0]=bore;
+game.lunarRestore(partial);
+assert.deepEqual({...game.lunar.bores},{[id]:bore});
+game.lunarDrawBores(0,100,0,900);
+assert.equal(seen.length,1,'offscreen scars are culled');
+game.lunarDrawBores(0,c*32,0,900);
+assert.deepEqual(seen[1],[row,(pad+.5)*32,bore.faces.d]);
+game.lunarBite(game.lunar.rig,0,1,.02);
+const resumed=game.lunar.dig;
+assert.equal(resumed.progress,.5,'no damage before contact');
+assert.equal(game.lunarCutTile(resumed).bore,game.lunar.bores[id]);
+game.lunarDrawRig(.115,0,c*32,0,900);
+assert.equal(resumed.reseating,false);
+game.lunarBite(game.lunar.rig,0,1,.116);
+assert.equal(game.lunar.total,1);
+assert.equal(game.lunarSave().bores,undefined);
+// Run the real powered-dive controller against an open shaft with a
+// firm floor. Approach braking cancels only the speed added by Down.
+const diveGame=vm.createContext({
+  TILE:32, PLAYER_W:22, PLAYER_H:26, chimneyCapDropT:1, flyTune:{maxFall:740},
+  tileAt:r=>r<0?null:'rock', FUEL_DRAIN:.45, DRILL_FUEL:.76
+});
+vm.runInContext(read('080-update-camera').match(/function poweredDive\([^]*?\n  \}/)[0],diveGame);
+for (const hz of [20,60,120]) for (const start of [-155,740]) {
+  const rig=diveGame.player={x:5,y:-2026,vy:start,divePower:0,fuel:55};
+  let peak=0;
+  for (let frame=0;frame<6*hz && rig.y<-26;frame++) {
+    const previous=rig.divePower, vy=rig.vy+760/hz;
+    rig.divePower=0; rig.vy=Math.min(740,vy);
+    diveGame.poweredDive(1/hz,previous,vy,false,null);
+    rig.y+=rig.vy/hz;peak=Math.max(peak,rig.vy);
+  }
+  assert.equal(peak,1080);
+  assert.ok(rig.fuel<55);
+  assert.equal(rig.vy,Math.max(190,start),'hold to brake without negating an existing fall');
+}
+// Test real held inputs across the boundary, a mid-pass reversal, fine
+// steering around the lander and avoiding shafts on the next visit.
+function flyCourse(axis,turn,trim,expected,hz=60) {
+  game.player.dir=axis||1;
+  game.cam.x=game.player.renderX+11-(.5+.18*axis)*1280;
+  game.cam.y=game.player.renderY+13-360;
+  game.keys={' ':true};
+  game.dpad={};
+  game.lunarSteer(axis,1);
+  game.lunarBegin();
+  const m=game.lunar, p=m.rig;
+  for(let i=0;m.intro && i<hz*4;i++) {
+    const dir=m.entry.elapsed<1.5?turn:trim;
+    game.keys.ArrowLeft=dir===-1;
+    game.dpad.right=dir===1;
+    game.lunarTick(1/hz);
+    assert.equal(game.lunarSolid(p.x,p.y),0,'clear approach');
+    const shot=game.lunarArrivalCamera(1280,720,m.entry,1,450);
+    assert.ok(shot.x>120 && shot.x<1160,'cab remains in shot');
+    if (Math.abs(m.entry.elapsed-1.4)<.51/hz && turn)
+      assert.ok(turn*(shot.x/1280-.5)>.055,'bank follows the new heading');
+  }
+  const col=Math.floor((p.x+11)/32);
+  assert.equal(col,expected);
+  assert.ok(p.onGround && p.y===m.top[col]*32-26);
+  assert.ok(game.lunarAt(col,m.top[col])>0 && game.lunarAt(col,m.top[col])<6,'can mine down');
+  assert.equal(game.lunarSave().pos[0],p.x);
+  game.lunarRequestReturn();
+  while(game.lunarActive) game.lunarTick(1/30);
+  assert.equal(game.lunarCourse,0);
+  assert.equal(game.lunarSave().pos,null);
+}
+game.lunarReset();
+flyCourse(-1,-1,0,55,30);
+game.lunarRemove(game.lunar,game.lunar.top[55]*192+55);
+flyCourse(-1,-1,0,54);
+flyCourse(-1,1,0,161,120);
+flyCourse(0,0,1,99);
+flyCourse(0,0,-1,94);
+flyCourse(0,0,0,96);
+
+// A frozen valley is encoded once for all lunar saves and the landing.
+// The very next town save must see any new excavations.
+vm.runInContext(read('047-save').match(/function saveValleyGrid\([^]*?\n  \}/)[0],game);
+let scans=0;
+game.world=[];
+game.saveSerializeWorld=()=>({revision:++scans});
+game.lunarBegin();
+assert.equal(game.saveValleyGrid().revision,1);
+game.lunarRequestReturn();
+game.saveNow=()=>{assert.equal(game.saveValleyGrid().revision,1);assert.equal(game.lunarSave().pos,null);return true;};
+while(game.lunarActive) game.lunarTick(1/30);
+assert.equal(game.lunar.parkedGrid,null);
+assert.equal(game.saveValleyGrid().revision,2);
+console.log('Moon checks passed for orbital steering, valley saves, dive, braking, landing, three rescues, four-way mining, wrap, partial cuts, save, home and repeat visits.');

@@ -6,11 +6,11 @@
   // cash) is charged; world and upgrades survive. "New Game" (pause-screen
   // restart button) is the only full wipe.
   //
-  // STORAGE: localStorage, two rotating slots (sluice.save.a / sluice.save.b)
+  // STORAGE: localStorage, two rotating v29 slots (sluice.hollow.v4.a / .b)
   // with a monotonic counter; load picks the newest slot that parses. A save
   // is one JSON envelope; the world grid rides inside it as run-length-encoded
   // bytes in base64 (palette of tile types + 'air:<clearedKind>' entries for
-  // dug-out cells, with side lists for damaged-hp and shiny exceptions).
+  // dug-out cells, with side lists for damage, drill marks and shiny exceptions).
   // Worldgen is NOT seeded (Math.random throughout), so the grid itself is
   // the source of truth; nothing is re-derived from generation on load.
   //
@@ -28,8 +28,8 @@
   // death-respawn flow. All writes are synchronous and ~tens of ms; they
   // only fire at docks, on a long timer, or at exit.
 
-  var SAVE_KEY_A = 'sluice.save.a';
-  var SAVE_KEY_B = 'sluice.save.b';
+  var SAVE_KEY_A = 'sluice.hollow.v4.a';
+  var SAVE_KEY_B = 'sluice.hollow.v4.b';
   // Bumped 1 -> 2 on the SINGLE_TOWN relaunch (2026-06-19). The world grid is
   // serialized at WORLD_COLS width and is the source of truth on load (worldgen
   // is not re-run), so a multi-town save (3188 wide) loaded into a single-town
@@ -41,6 +41,7 @@
   // changes without wiping or racing the real save slots.
   var SAVE_DISABLED = false;
   try { SAVE_DISABLED = /[?&](?:nosave|softplay)=1/.test(window.location.search); } catch (e) {}
+  var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
   var saveLastDepth = -1;
@@ -52,6 +53,7 @@
   var savePeriodicT = 0;         // background safety-save clock
   var saveCounter = 0;           // monotonic slot counter
   var saveQuotaWarned = false;
+  var saveStorageBlocked = false, saveRetryT = 0;
   var lastDockTown = 0;          // town index of the most recent docked save
   // v24.126: player-facing save surfacing. The console 'sys' bay (220) draws
   // a SAVE annunciator lamp from these: a steady info-blue pulse after each
@@ -107,6 +109,7 @@
     }
     var bytes = [];
     var hpx = [];   // [flatIdx, hp] for tiles drilled but not broken
+    var bores = []; // [flatIdx, bore] includes interrupted single-hit soil
     var shx = [];   // flatIdx list for shiny ore tiles
     var run = -1, runLen = 0;
     function flush() {
@@ -139,6 +142,7 @@
           var def = ORES[cell.type];
           if (def && cell.hp !== def.hp) hpx.push(flat, cell.hp);
           if (cell.shiny) shx.push(flat);
+          if (cell.bore) bores.push(flat, cell.bore);
         }
         if (idx === run) { runLen++; }
         else { flush(); run = idx; runLen = 1; }
@@ -150,7 +154,9 @@
     for (var i = 0; i < bytes.length; i += 8192) {
       bin += String.fromCharCode.apply(null, bytes.slice(i, i + 8192));
     }
-    return { rows: TOTAL_ROWS, cols: WORLD_COLS, pal: pal, rle: btoa(bin), hpx: hpx, shx: shx };
+    var saved = { rows: TOTAL_ROWS, cols: WORLD_COLS, pal: pal, rle: btoa(bin), hpx: hpx, shx: shx };
+    if (bores.length) saved.bores = bores;
+    return saved;
   }
 
   function saveDecodeWorld(w) {
@@ -194,10 +200,28 @@
       var sr = Math.floor(shx[s] / w.cols), sc = shx[s] % w.cols;
       if (grid[sr] && grid[sr][sc]) grid[sr][sc].shiny = true;
     }
+    var bores = w.bores;
+    if (Array.isArray(bores)) for (var iB = 0; iB + 1 < bores.length; iB += 2) {
+      var id = bores[iB], bore = bores[iB + 1];
+      if (!Number.isInteger(id) || id < 0 || id >= w.rows * w.cols || !validDrillBore(bore)) continue;
+      var br = grid[Math.floor(id / w.cols)], cell = br && br[id % w.cols];
+      if (cell && ORES[cell.type]) cell.bore = bore;
+    }
     return { grid: grid, clearedKinds: clearedKinds };
   }
 
   // ---- Envelope build / write / read ----
+  // The valley simulation is parked for the entire lunar visit. Encode
+  // that grid once, while still writing fresh cuts, crew and profile data.
+  function saveValleyGrid() {
+    if (!lunarActive) return saveSerializeWorld();
+    var parked=lunar.parkedGrid;
+    if (!parked || parked.source!==world) {
+      parked=lunar.parkedGrid={source:world, encoded:saveSerializeWorld()};
+    }
+    return parked.encoded;
+  }
+
   function saveBuild() {
     return {
       v: SAVE_VERSION,
@@ -233,7 +257,12 @@
       ponds: surfacePonds.map(function (p) { return { cL: p.cL, cR: p.cR, d: p.d || 1, rainFed: p.rainFed === true, filled: false }; }),   // v24.148 — d = lake depth
       rain: rainSave(),
       pondStyle: worldPondStyle,   // v27.4: the Options pond style this world was built with (old saves: regular)
-      world: saveSerializeWorld(),
+      world: saveValleyGrid(),
+      watershed: typeof watershedSave === 'function' ? watershedSave() : null,
+      breeze: p4WindSave(),
+      hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
+      moon: lunarSave(),
+      creek: typeof p3Save === 'function' ? p3Save() : null,
       bathhouse: bathServiceSave(),
       skySlimes: skySlimeSave(),
       surfaceSlimes: surfaceSlimeSave(),
@@ -245,15 +274,19 @@
   function saveNow(reason) {
     if (SAVE_DISABLED) return false;
     if (typeof gamePhysicsBlocked !== 'undefined' && gamePhysicsBlocked) return false;
-    if (typeof localStorage === 'undefined') return false;
+    // An embedded browser can throw a SecurityError even on a read of
+    // window.localStorage. Keep this session playable without persistence.
+    if (saveStorageBlocked || (saveRetryT > 0 && reason === 'dock')) return false;
     try {
+      if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
       var t0 = (typeof performance !== 'undefined') ? performance.now() : 0;
       // Quitting while dead: apply the death penalty before persisting so a
       // reload cannot dodge it.
       if (gameOver) applyDeathPenalty();
-      var blob = JSON.stringify(saveBuild());
+      var blob = JSON.stringify(creekParticles(saveBuild(),creekPack));
       var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
-      localStorage.setItem(key, blob);
+      creekWrite(key,blob);
+      drillBoresDirty = false;
       saveLastMoney = money;
       saveLastCargoN = cargo.length;
       saveLastDepth = depthRecord;
@@ -265,7 +298,7 @@
       savePeriodicT = 0;
       saveLampT = 3.0;          // console SAVE lamp: one steady info pulse
       saveLampFailT = 0;
-      saveLastOk = true;
+      saveLastOk = true; saveRetryT = 0;
       saveLastWallMs = Date.now();
       if (typeof console !== 'undefined' && console.log) {
         var ms = t0 ? Math.round(((performance.now() - t0)) * 10) / 10 : '?';
@@ -273,6 +306,9 @@
       }
       return true;
     } catch (e) {
+      if (e.name === 'SecurityError') saveStorageBlocked = true;
+      // A denied write must not re-encode the whole valley on every frame.
+      saveRetryT = 30; savePeriodicT = 0;
       saveLampFailT = 8;        // console SAVE lamp: caution blink on every failed write
       saveLampT = 0;
       saveLastOk = false;
@@ -287,7 +323,12 @@
 
   function saveLoadEnvelope() {
     if (SAVE_DISABLED) return null;
-    if (typeof localStorage === 'undefined') return null;
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
+    } catch (e) {
+      saveStorageBlocked = true;
+      return null;
+    }
     var best = null;
     var keys = [SAVE_KEY_A, SAVE_KEY_B];
     for (var i = 0; i < keys.length; i++) {
@@ -296,24 +337,27 @@
         if (!raw) continue;
         var env = JSON.parse(raw);
         if (!env || env.v !== SAVE_VERSION || !env.world) continue;
-        if (!best || (env.n || 0) > (best.n || 0)) best = env;
+        if (!best || (env.n || 0) > (best.n || 0)) best = creekParticles(env,creekUnpack);
       } catch (e) { /* corrupt slot: the other one may still be fine */ }
     }
     if (best) saveCounter = best.n || 0;
     return best;
   }
 
-  // Apply a loaded envelope ON TOP of a fresh init(). init() already rebuilt
-  // every transient system against a fresh random world; this swaps in the
-  // saved grid + profile and re-derives the world-dependent caches.
-  function saveApply(env) {
+  // At boot, initialize the rig against the decoded mine. In-session
+  // restores already have the transient systems and only swap the grid.
+  function saveApply(env, startup) {
     var dec = saveDecodeWorld(env.world);
-    world = dec.grid;
+    if (startup) init(dec.grid);
+    else world = dec.grid;
+    if (typeof hollowsRestore === 'function') hollowsRestore(env.hollows);
     terrainClearedKinds = dec.clearedKinds;
     // Worldgen side-outputs that must match the saved grid, not the fresh one.
     surfacePonds.length = 0;
     var ponds = env.ponds || [];
     for (var i = 0; i < ponds.length; i++) surfacePonds.push({ cL: ponds[i].cL, cR: ponds[i].cR, d: ponds[i].d || 1, rainFed: ponds[i].rainFed === true, filled: false });   // v24.148 — pre-deep saves default d=1
+    if (typeof watershedRestore === 'function') watershedRestore(env.watershed);
+    p4WindRestore(env.breeze);
     worldPondStyle = POND_STYLES[env.pondStyle] ? env.pondStyle : 'regular';   // v27.4: pre-style saves were regular
     // Profile
     var p = env.profile || {};
@@ -355,11 +399,13 @@
     mineralLiquidRestore(env.mineralLiquids);
     rainRestore(env.rain);
     skySlimeRestore(env.skySlimes);
+    if (typeof p3Restore === 'function') p3Restore(env.creek);
     siphonRestore(env.siphon);
     if (siphon.passenger && skySlimes.length >= SKY_SLIME_MAX) skySlimes.length = SKY_SLIME_MAX - 1;
     bathServiceRestore(env.bathhouse);
     bathRecoverLegacyWater(env.bathhouse);
     if (!env.bathhouse) bathRetireGarden(env.garden);
+    laySluiceFooting(true);
     // Re-derive world-dependent caches against the swapped grid.
     lightingInit();
     terrainChunkCache = {};
@@ -368,7 +414,11 @@
     // Discard retired glass bodies from old saves before restoring residents.
     resetJello();
     surfaceSlimeRestore(env.surfaceSlimes);
+    lunarRestore(env.moon);
+    // Reloads skip the orbit save. Prepare the migrated grid under the loading screen.
+    if (lunarActive) saveValleyGrid();
     // Baseline the dirtiness signals so we don't immediately re-save.
+    drillBoresDirty = false;
     saveLastMoney = money;
     saveLastCargoN = cargo.length;
     saveLastDepth = depthRecord;
@@ -379,11 +429,13 @@
   }
 
   function saveWipe() {
+    lunarReset();
     try {
       localStorage.removeItem(SAVE_KEY_A);
       localStorage.removeItem(SAVE_KEY_B);
     } catch (e) {}
     saveCounter = 0;
+    drillBoresDirty = false;
     saveLastMoney = -1;
     // New Game also starts a fresh ledger + a fresh seam (295). Without this
     // the in-memory seamComplete from the wiped save would lock the freshly
@@ -437,7 +489,7 @@
   // The world is NOT touched.
   function respawnAtTown(ti) {
     if (ti == null || ti < 0) ti = 0;
-    player.x = (townStationCol(ti) - 4) * TILE + TILE / 2 - PLAYER_W / 2;
+    player.x = (townStationCol(ti) + 4) * TILE + TILE / 2 - PLAYER_W / 2;
     player.y = DECK_ROW * TILE - PLAYER_H;
     player.vx = 0; player.vy = 0;
     resetLandingFeedback();
@@ -463,6 +515,7 @@
     roverMode = null;
     teleportFx = null;
     floaters = [];
+    miningReset();
     cam.snap = true;
     prepareRecoveryScene();
   }
@@ -481,8 +534,10 @@
     if (saveLampFailT > 0) { saveLampFailT -= dt; if (saveLampFailT < 0) saveLampFailT = 0; }
     if (saveCooldownT > 0) saveCooldownT -= dt;
     savePeriodicT += dt;
+    if (saveRetryT > 0) saveRetryT -= dt;
+    if (saveStorageBlocked || SAVE_DISABLED) return;
     if (gameOver || gameWon) return;
-    var dirty = (money !== saveLastMoney) ||
+    var dirty = drillBoresDirty || (money !== saveLastMoney) ||
                 (cargo.length !== saveLastCargoN) ||
                 (depthRecord !== saveLastDepth) ||
                 (saveUpgradeSum() !== saveLastUpgradeSum) || (saveGardenKey() !== saveLastGardenKey) ||
@@ -506,11 +561,17 @@
   // Persist on tab close / hide. Synchronous localStorage writes are allowed
   // here, and saveNow applies the death penalty first if the rig is dead.
   try {
-    window.addEventListener('beforeunload', function () {
-      if (saveLastMoney !== -1 || money > 0 || cargo.length > 0 || paydirtUsed() > 0) saveNow('unload');
-    });
+    // Mobile Safari may suspend or discard the tab without beforeunload.
+    // Save once, irrespective of the order of pagehide and visibilitychange.
+    var hiddenSave = false;
+    function saveOnHide() {
+      if (!hiddenSave && introPhase === 'done' && player) hiddenSave = saveNow('hide');
+    }
+    window.addEventListener('pagehide', saveOnHide);
+    window.addEventListener('pageshow', function () { hiddenSave = false; });
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden && (saveLastMoney !== -1 || money > 0 || paydirtUsed() > 0)) saveNow('hide');
+      if (document.hidden) saveOnHide();
+      else hiddenSave = false;
     });
   } catch (e) {}
 
@@ -519,6 +580,7 @@
   // stops the loop, so the text is a snapshot, not a ticking clock.
   function saveStatusLine() {
     if (SAVE_DISABLED) return 'autosave off (nosave test boot)';
+    if (saveStorageBlocked) return 'Storage blocked. Progress will last only in this tab.';
     if (!saveLastOk) return 'save failing, browser storage may be full';
     if (!saveLastWallMs) return 'autosave on, saves when you dock at a town';
     var s = Math.max(0, Math.round((Date.now() - saveLastWallMs) / 1000));

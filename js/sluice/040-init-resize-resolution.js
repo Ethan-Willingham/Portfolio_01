@@ -1,6 +1,7 @@
   /* ---- Init ---- */
 
-  function init() {
+  function init(savedGrid) {
+    lunarReset();
     devWaterStop();
     if (introPhase === 'done') beginSceneLoading('Preparing your mine');
     mineralLiquidReset();
@@ -36,10 +37,18 @@
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
     rainReset(rainNewWorldEnabled(), snowNewWorldEnabled());
-    generateWorld();
-    rainSeedLakes();
-    snowSeedWorld();
-    lightingInit();              // seed fog-of-war from the open sky (185-lighting.js)
+    if (savedGrid) {
+      // saveApply restores the lakes, weather, residents and lighting from
+      // this grid. The rig and transient systems below still need a reset.
+      world = savedGrid;
+    } else {
+      generateWorld();
+      if (typeof hollowsGenerate === 'function') hollowsGenerate();
+      if (typeof watershedGenerate === 'function') watershedGenerate();
+      rainSeedLakes();
+      snowSeedWorld();
+      lightingInit();
+    }
     terrainChunkCache = {};
     terrainChunkCount = 0;
     terrainChunkUseTick = 0;
@@ -72,6 +81,7 @@
     upgrades = { drillLevel: 1, fuelLevel: 1, hullLevel: 1, cargoLevel: 1, heatLevel: 0, shieldLevel: 0, vertLevel: 0, pumpLevel: 0, boosterLevel: 1 };
     maxCargo = getMaxCargo();
     maxFuel = getMaxFuel();
+    if (typeof p3Reset === 'function') p3Reset();
     // Dev mode: spawn with a roomy cargo bay + a varied test haul so the
     // pump-pad auto-sell reveal can be felt without grinding (press 'Y' to
     // reload it on demand; see devLoadTestHaul in 060 + the 'Y' hotkey in 350).
@@ -82,11 +92,8 @@
     // it would never appear; snapping keeps it in-region and visible.
     cam.snap = true;
     player = {
-      // Spawn on the shore just LEFT of the deck so the opening view frames the
-      // surface lake -> shore -> town. stationCenterCol() = DECK_CENTER_COL - 2;
-      // DECK_LEFT_COL-3 sits ~5 tiles left of that (outside the 2.2-tile shop
-      // proximity radius) and 2 tiles right of the lake's edge (solid shore).
-      x: (DECK_LEFT_COL - 3) * TILE + TILE / 2 - PLAYER_W / 2,
+      // Start under the mill spillway, above the shallow aquifer.
+      x: (DECK_CENTER_COL - 6) * TILE + TILE / 2 - PLAYER_W / 2,
       y: DECK_ROW * TILE - PLAYER_H,
       vx: 0, vy: 0,
       fuel: maxFuel,
@@ -177,11 +184,14 @@
     shopOpen = false;
     restartConfirmT = 0;
     clearAllSmokeVisuals();
-    drillAnim.angle = Math.PI * 0.45;
-    drillAnim.targetAngle = Math.PI * 0.45;
+    drillAnim.angle = Math.PI * 0.19;
+    drillAnim.targetAngle = drillAnim.angle;
     drillAnim.extension = 0;
     drillAnim.targetExtension = 0;
-    drillAnim.pumpPhase = 0;
+    drillAnim.stroke = null;
+    drillAnim.reach = 6.2;
+    drillAnim.facing = drillAnim.withdraw = 0;
+    drillAnim.alignX = drillAnim.shift = drillAnim.dip = drillAnim.pitch = drillAnim.omega = 0;
     drillAnim.coneSpin = 0;
     initSurfaceWind();
     depthRecord = 0;
@@ -194,6 +204,7 @@
     cargoFullWarnTimer = 0;
     msgAlert = false;
     floaters = [];
+    miningReset();
     autoSellFlash = null;
     msgText = '';
     msgTimer = 0;
@@ -254,7 +265,7 @@
   // upgrade is meaningful and the player isn't stuck at a small tank.
   function getMaxFuel() {
     var lv = upgrades.fuelLevel;
-    var caps = [0, 30, 55, 85, 120, 165, 220];
+    var caps = [0, 55, 90, 135, 185, 245, 330];
     if (lv >= caps.length) return caps[caps.length - 1];
     if (lv < 1) return caps[1];
     return caps[lv];
@@ -589,7 +600,8 @@
   function computeTargetWorldScale() {
     var TARGET_TILES_ACROSS = ZOOM_TILES[zoomMode] || ZOOM_TILES.out;
     var idealScale = (viewW / (TARGET_TILES_ACROSS * TILE));
-    return Math.max(1.2, Math.min(idealScale, 4.5));
+    var floor = isMobile && zoomMode === 'in' ? 1.55 : 1.2;
+    return Math.max(floor, Math.min(idealScale, 4.5));
   }
 
   // Zoom transition is animated by tweening from a captured "from" scale
@@ -708,11 +720,20 @@
   var TERRAIN_CHUNK_RENDER_SCALE_MAX = 3;   // ceiling — caps zoomed-in terrain sharpness
   var TERRAIN_CHUNK_RENDER_SCALE = TERRAIN_CHUNK_RENDER_SCALE_MIN; // live; set by syncTerrainChunkRenderScale
   var resolutionBatchDepth = 0, resolutionBatchPending = false;
+  var resizeRepaint = 0;
   function resize() {
     if (resolutionBatchDepth > 0) { resolutionBatchPending = true; return; }
     var wrap = canvas.parentElement;
-    viewW = wrap.clientWidth;
-    viewH = wrap.clientHeight;
+    // Safari briefly reports a collapsed rectangle during a tab restore or
+    // orientation change. Preserve the last complete canvas until layout settles.
+    var w = wrap.clientWidth, h = wrap.clientHeight;
+    if ((!w || !h) && viewW && viewH) return;
+    if (isMobile && (w !== viewW || h !== viewH)) {
+      cam.snap = true;
+      p3LastHud = 0;
+    }
+    viewW = w || Math.max(1, window.innerWidth);
+    viewH = h || Math.max(1, window.innerHeight);
     // Cap DPR by *total pixel work per frame*, not a fixed value. A flat
     // DPR cap (e.g. 1.5) means iPhone (native DPR 3) renders at 50% of
     // native resolution and looks visibly fuzzy in landscape fullscreen,
@@ -728,9 +749,14 @@
     // v11.79 — apply the platform render-scale (see RENDER_SCALE_*).
     var renderScale = isMobile ? RENDER_SCALE_MOBILE : RENDER_SCALE_DESKTOP;
     dpr = Math.min(nativeDpr, maxDpr) * renderScale;
+    // Small landscapes at 1x otherwise reduce 12px instrument labels to
+    // seven backing pixels. Preserve one pixel per CSS pixel within budget.
+    if (isMobile && cssPixels <= RES_PIXEL_BUDGET * renderScale * renderScale)
+      dpr = Math.max(1, dpr);
 
     // Render at native device pixels for crispness
     var pixelW = Math.round(viewW * dpr), pixelH = Math.round(viewH * dpr);
+    var cleared = canvas.width !== pixelW || canvas.height !== pixelH;
     if (canvas.width !== pixelW) canvas.width = pixelW;
     if (canvas.height !== pixelH) canvas.height = pixelH;
     canvas.style.width = viewW + 'px';
@@ -760,43 +786,40 @@
     screenH = viewH / worldScale;
     syncTerrainChunkRenderScale();
 
+    // Leaving a bath entered before a rotation must restore today's
+    // outdoor projection, not the dimensions of the previous orientation.
+    if (bathSaved) bathSaved = { ws: worldScale, sw: screenW, sh: screenH };
+
     // D-pad layout uses CSS-pixel coordinates so it stays a comfortable size.
     // Anchored to the BOTTOM-RIGHT — most players drive with their right thumb,
     // so reach is best on that side. The render and touch-zone code both read
     // DPAD_CX/DPAD_CY so flipping the anchor here propagates everywhere.
-    // D-pad sizing: scale by the play area's pseudo-diagonal
-    // sqrt(viewW * viewH), then trim ~30% in fullscreen so the larger
-    // viewport doesn't push the d-pad to a size that feels oversized
-    // relative to the player rig. Embedded mode keeps the original
-    // proportional size.
-    //
-    //                                            mode          DPAD     BTN
-    //   embedded portrait phone   390 ×  520  →  embedded  →   122 px   46
-    //   embedded landscape phone  700 ×  520  →  embedded  →   163 px   62
-    //   fullscreen portrait phone 390 ×  850  →  fullscreen →  108 px   41
-    //   fullscreen landscape phone 844 × 390  →  fullscreen →  108 px   41
-    //   fullscreen tablet         1024 × 768  →  fullscreen →  167 px   64
-    //
-    // Floor at 100 keeps the d-pad finger-friendly even on tiny canvases;
-    // cap at 200 prevents a huge tablet from making it dominate the screen.
+    // Scale the thumb disc with usable space, including in an ordinary tab.
+    // Its outer glow reaches .91 of this radius on each side. Leave the
+    // pause, clock and cash row above it and the rail below it clear.
+    var rail = consoleHeight(true);
     if (isMobile) {
-      var isFs = typeof document !== 'undefined' && document.body && document.body.classList.contains('gm-fs');
-      if (isFs) {
-        var dpadBase = Math.sqrt(viewW * viewH) * 0.27 * 0.7;  // ~30% smaller in fullscreen per playtest
-        DPAD_SIZE = Math.max(100, Math.min(200, dpadBase));
-      } else {
-        DPAD_SIZE = Math.min(186, viewW * 0.30);                 // smaller when not fullscreen on mobile
-      }
+      DPAD_SIZE = Math.min(viewH < 520 ? 112 : 174,
+        Math.max(72, Math.sqrt(viewW * viewH) * .185),
+        Math.max(52, (viewH - rail - 65) / 1.82));
     } else {
-      DPAD_SIZE = Math.min(170, viewW * 0.26);
+      DPAD_SIZE = Math.min(170, viewW * 0.26,
+        Math.max(56, (viewH - rail - 16) / 1.82));
     }
-    // A short landscape viewport must fit the whole touch disc above the
-    // console. The drawing and hit regions both use this same size.
-    DPAD_SIZE = Math.min(DPAD_SIZE, Math.max(56, (viewH - consoleHeight() - 16) / 1.82));
     DPAD_BTN = DPAD_SIZE * 0.38;
-    DPAD_CX = viewW - DPAD_SIZE * 0.9;
+    DPAD_CX = viewW - DPAD_SIZE * 0.9 - (isMobile ? 8 : 0);
     // Anchor the d-pad above the bottom console (toolbar/bays), not the
     // screen edge — otherwise its lower half is hidden behind the bays on
     // mobile. consoleHeight() + an 8 px gap clears it in every orientation.
-    DPAD_CY = viewH - consoleHeight() - DPAD_SIZE * 0.9 - 8;
+    DPAD_CY = viewH - rail - DPAD_SIZE * 0.9 - 8;
+    // Pause and the journal freeze the world. A backing-store resize erases
+    // that still, so paint exactly one new still once the viewport settles.
+    if (cleared && isMobile && introPhase === 'done' && (gamePaused || p3Pane) && !resizeRepaint) {
+      resizeRepaint = demoActivity.requestFrame(function () {
+        resizeRepaint = 0;
+        if (mobileLandscapeBlocked || introPhase !== 'done' || !(gamePaused || p3Pane)) return;
+        if (lunarActive) drawLunarScene(0);
+        else { updateCamera(); render(); }
+      });
+    }
   }

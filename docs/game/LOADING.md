@@ -1,17 +1,67 @@
 # Loading and progress
 
-The default loading screen shows SLUICE, one short status, a continuous progress
-bar, a percentage and a collapsed Details control. Step lists, elapsed time,
-resource names and the full report stay inside Details. They do not repaint
-while Details is closed. Pause > Loading report keeps the report afterward.
+The loading screen shows the engine task, one plain-language explanation
+and a percentage for the whole load. For example, “Shader warm-up” pairs
+with “Drawing blasts offscreen cuts stutter.” Use short lines that stay
+legible on a phone. The animation and captions never extend a load.
 
-The cover uses dark gunmetal, the painted-stencil cream and etched-brass rim
-colors from UI_STYLE.md. A large Segoe UI wordmark sits above the mono status
-and a thin brass progress line. Static engraved strata and a bore cross-section
-give the screen its mining character. These are inline SVGs, so the first paint
-does not wait for artwork or game code. Desktop and landscape mobile share the
-composition; short views reduce the title and spacing. Details remains a native
-44px control, and its expanded report scrolls within the cover.
+The small count belongs to the active task. Show files that ran, compiled
+fire programs, attempted test draws, ready terrain chunks, cloud images
+or complete frames. The composite scene counter stays in the report.
+Draw batches update the count as they finish, even between progress ticks.
+The brief ready state shows actual elapsed time.
+The full report stays under Details and Pause > Loading report.
+
+World generation and save restoration show the grid size, calculated from
+columns times rows. Once the operation finishes, keep that size below the
+caption through reveal. The fluid solver shows the shared particle limit
+as a maximum. When scene preparation fills the nearby water, show the
+current water count beside the map size. Count type zero in the occupied
+particle slots. Snow, oil, minerals and offloaded particles do not count.
+Neither value advances the progress bar. Reset both values on a new load.
+
+Fast script loads share “JavaScript” for the first half second. The first
+of two preparation frames reads the save so the second can show either
+“Save restoration” or “World generation” before the synchronous work.
+Technical names and explanations live together in the page controller.
+Keep the underlying task identifiers and counters independent of the copy.
+
+On a saved run, decode the grid once and pass it to initialization. Reset the
+rig and transient state, then restore the saved lakes, weather and lighting.
+Generate a mine only for a new run or after a failed restore. Single-town maps
+still contain every bedrock row. Cave smoothing stops at the solid boundary.
+
+Queue the first set of cloud images on the existing weather worker before
+reading the save. This lets it work during map setup. Each job gets its own
+timeout once it reaches the front of the queue. Live clouds still request
+one update at a time. If the worker fails, the renderer finishes the images.
+
+Open the audio device while the worker builds clouds so the first playable
+frame can reuse it. Only a real gesture unlocks the sound effects. The
+offline build places images before the scripts and audio after them. If
+a tap requests sound during parsing, the reader waits for the document
+to finish loading before it looks up the audio file.
+
+The U in SLUICE holds a little water and gold. Tap above the letters to
+drop a nugget, inside the U to stir the gravel, or along the creek to make
+a ripple. The letters themselves serve as the collision map. Two rows of
+coupled springs carry the waves. Everything in this scene runs locally in a
+288 by 128 pixel canvas, independent of the mine, inventory and save.
+
+`js/sluice-arrival.js` runs asynchronously on the hosted page. The offline
+packer includes it before the media blocks. The heading, progress and recovery
+controls work even if the animation never arrives. A dedicated worker paints
+the water on an OffscreenCanvas during synchronous mine setup. The first
+canvas keeps drawing until the worker produces a frame, including on browsers
+that block workers. The original letter shapes stay under the worker canvas
+so a delayed frame cannot hide the wordmark. DemoActivity suspends the
+simulation offscreen. It stops
+on reveal or failure and starts fresh on the next load. Reduced motion keeps
+one still frame, with no tap effects, progress transition or fade.
+
+Desktop and landscape phones share the composition. The version sits at
+bottom left. Details is a 44px native control at bottom right. Its report
+scrolls independently. Escape closes it and returns focus to Details.
 
 The percentage measures preparation completed, not download bytes or remaining
 time. No timer advances it. A task settles when it completes, selects a working
@@ -36,9 +86,18 @@ bar retains already observed work but reserves task completion for the real
 readiness result. The displayed percentage stays below 100 until every gate has
 settled and the scene is ready to reveal. Every new loading run starts fresh.
 
+Require six consecutive complete frames before checking the graphics queues.
+If a cache goes cold, restart the count. A complete frame counts at any
+frame rate, including on devices that take more than 8 ms to draw the scene.
+
 The moon image never blocks scene preparation. If it is still unavailable when
 other assets settle, its procedural fallback counts as ready, and a late texture
-can replace it. Water and fire retain their bounded fallback deadlines. Ordinary
+can replace it. A required desktop WebGPU startup timeout keeps the recovery
+screen visible. The smoke test shortens the deadline in its own test response.
+Phones and tablets share a six-second GPU startup budget across water and
+fire. Unavailable solvers switch to CPU automatically. Both paths are recorded
+in the report. The portrait prompt shows progress and offers the same reload
+action if a required file fails. Ordinary
 boots skip the dormant GPU-jello diagnostic; developer boots and
 `?jellogpucheck=1` still run it. Live CPU slime physics is unchanged.
 
@@ -89,7 +148,7 @@ as reuse. The final readback still flushes the hidden canvas before release.
 
 Run `node --check js/sluice.js` and `node tools/sluice-loading-smoke.mjs` after the
 normal version bump and build. The smoke harness owns Chrome for Testing and
-checks delayed/failed scripts, font failures, CPU fallback, GPU timeouts, worker
+checks delayed/failed scripts, water motion and taps, font failures, GPU timeouts, worker
 fallback, save restore, New Game, graphics changes, input lock, native report
 controls, truthful percentages, phone and landscape layouts, reduced motion,
 explicit GPU-jello diagnostics, and the art bench initialization contract.

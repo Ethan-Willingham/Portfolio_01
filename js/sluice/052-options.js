@@ -9,6 +9,7 @@
   //   SluiceOptions.shakeScale   0..1 multiplier for the combat screenshake
   //                              (085-combat.js combatShakeOffset; NOT yet
   //                              consumed there, wire it in a follow-up)
+  //   SluiceOptions.finds        mining readout on the panel, by the rig or off
   //   SluiceOptions.damageFlash  red-screen hull-damage flash on/off
   //                              (140-render-maindraw.js damageFlashT draw;
   //                              NOT yet consumed there)
@@ -38,7 +39,7 @@
     // effect detail. Extreme remains the fresh desktop profile's default.
     var OPT_GFX_PRESET = { performance: 'low', balanced: 'high', extreme: 'extreme' };
 
-    var OPT_KEYS = ['sfxvol', 'musicvol', 'gfx', 'shake', 'dmgflash', 'lowflash', 'ponds', 'heavysmoke', 'rain'];
+    var OPT_KEYS = ['sfxvol', 'musicvol', 'gfx', 'shake', 'dmgflash', 'lowflash', 'ponds', 'heavysmoke', 'rain', 'finds', 'reflections'];
 
     // Non-graphics levers can wait for the later gm facade. Boot graphics are
     // resolved synchronously in 380, before world and GPU warmup begin.
@@ -66,11 +67,13 @@
     var opts = {
       // Live fields for the systems with no gm lever today (see banner).
       shakeScale: 1,
+      finds: 'panel',
       damageFlash: true,
       lowFlash: false,
       pondStyle: 'regular',
       heavySmoke: false,
-      particleRain: false,
+      reflections: true,
+      particleRain: true,
       particleSnow: false,
       graphicsChoice: isMobile ? 'balanced' : 'extreme',
       graphicsPreset: function () { return OPT_GFX_PRESET[opts.get('gfx')] || null; },
@@ -104,6 +107,8 @@
       } else if (key === 'shake') {
         var s = optClamp01(val);
         if (s !== null) opts.shakeScale = s;
+      } else if (key === 'finds') {
+        if (val === 'panel' || val === 'rig' || val === 'off') opts.finds = val;
       } else if (key === 'dmgflash') {
         opts.damageFlash = optTruthy(val);
       } else if (key === 'lowflash') {
@@ -130,6 +135,8 @@
       } else if (key === 'rain') {
         opts.particleSnow = String(val) === 'snow';
         opts.particleRain = optTruthy(val) || opts.particleSnow; // Latched for the next world.
+      } else if (key === 'reflections') {
+        opts.reflections = optTruthy(val);
       } else if (key === 'heavysmoke') {
         opts.heavySmoke = optTruthy(val);
       }

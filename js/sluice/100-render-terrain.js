@@ -304,7 +304,9 @@
   // outside corners. Unlike the old marching-square shape, it does not bulge
   // halfway into neighboring dirt or mined-out cells.
   var SURFACE_STONE_CORNER_RADIUS = 5;
-  function buildUnifiedStonePatchPath(rowStart, rowEnd, colStart, colEnd) {
+  function buildUnifiedStonePatchPath(rowStart, rowEnd, colStart, colEnd, stoneAt) {
+    // A riverbed traces just its own surviving stone with the same rounded corners.
+    stoneAt = stoneAt || isStoneRenderMassTile;
     var outgoing = {};
     var edges = [];
 
@@ -331,12 +333,12 @@
     // edge sits a tile outside the chunk's clip, so it's never visible.
     function stoneInWindow(rr, cc) {
       if (rr < rowStart || rr > rowEnd || cc < colStart || cc > colEnd) return false;
-      return isStoneRenderMassTile(rr, cc);
+      return stoneAt(rr, cc);
     }
 
     for (var r = rowStart; r <= rowEnd; r++) {
       for (var c = colStart; c <= colEnd; c++) {
-        if (!isStoneRenderMassTile(r, c)) continue;
+        if (!stoneAt(r, c)) continue;
         var tx = c * TILE;
         var ty = r * TILE;
         if (!stoneInWindow(r - 1, c)) addEdge(tx, ty, tx + TILE, ty);

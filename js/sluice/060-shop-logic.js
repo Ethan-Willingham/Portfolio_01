@@ -10,12 +10,11 @@
     var cl = upgrades.cargoLevel;
     var pl = upgrades.pumpLevel || 0;
     var bl = upgrades.boosterLevel || 1;
-    var maxLvl = shop.drill.length - 1;     // shared length across the four numeric upgrades
 
     // Numeric helpers — fuel mirrors getMaxFuel(); hull and cargo stay linear.
     var fuelAt  = function (lv) {
       // v11.35 — match getMaxFuel() table.
-      var caps = [0, 30, 55, 85, 120, 165, 220];
+      var caps = [0, 55, 90, 135, 185, 245, 330];
       if (lv >= caps.length) return caps[caps.length - 1];
       if (lv < 1) return caps[1];
       return caps[lv];
@@ -31,32 +30,18 @@
       return m[lv];
     };
 
-    function deltaDesc(lv, label, fn) {
+    function deltaDesc(lv, label, fn, maxLvl) {
       if (lv >= maxLvl) return label + ': ' + fn(lv) + ' (max)';
       return label + ': ' + fn(lv) + ' → ' + fn(lv + 1) + '  (+' + (fn(lv + 1) - fn(lv)) + ')';
     }
 
-    // Drill: power level both speeds up mining AND unlocks tougher ores.
-    // Unlock thresholds (from ORES.reqDrill): Lv3 → uranium/tanzanite,
-    // Lv4 → diamond, Lv5 → painite, Lv6 → unobtanium. Lv1→2 is just speed.
-    var drillUnlocks = {
-      2: null,
-      3: 'uranium & tanzanite',
-      4: 'diamond',
-      5: 'painite',
-      6: 'unobtanium'
-    };
-    var drillDesc;
-    if (dl >= maxLvl) {
-      drillDesc = drillTierName(dl) + ' · Power ' + dl + ' (max) · breaks anything';
-    } else {
-      var unlock = drillUnlocks[dl + 1];
-      drillDesc = drillTierName(dl + 1) + ' · Power ' + dl + ' → ' + (dl + 1);
-      if (unlock) drillDesc += ' · unlocks ' + unlock;
-      else drillDesc += ' · faster mining';
-    }
+    // Numeric upgrades start at 1. Slot 0 is the starter, so six prices
+    // buy all seven cutters, including the helix.
+    var current = drillModel(dl), offered = drillModel(Math.min(dl + 1, shop.drill.length));
+    var drillDesc = offered.name + ' · ' + current.speed + '×' +
+      (dl < shop.drill.length ? ' → ' + offered.speed + '×' : ' (max)') + ' cut speed';
 
-    var fuelDesc = deltaDesc(fl, 'Capacity', fuelAt);
+    var fuelDesc = deltaDesc(fl, 'Capacity', fuelAt, shop.fuel.length);
     var boosterDesc = (bl >= shop.booster.length)
       ? 'Underground climb: ' + boosterAt(bl) + '% (max)'
       : 'Underground climb: ' + boosterAt(bl) + '% → ' + boosterAt(bl + 1) + '%';
@@ -75,17 +60,17 @@
     shopItems = [
       { key: 'drill',  title: 'Drill',         desc: drillDesc,                              level: dl, costs: shop.drill },
       { key: 'fuel',   title: 'Fuel Tank',     desc: fuelDesc,                               level: fl, costs: shop.fuel },
-      { key: 'hull',   title: 'Hull Plating',  desc: deltaDesc(hl, 'Hull',     hullAt),      level: hl, costs: shop.hull },
-      { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', cargoAt) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + (paydirtCapacity() + 200)), level: cl, costs: shop.cargo },
+      { key: 'hull',   title: 'Hull Plating',  desc: deltaDesc(hl, 'Hull',     hullAt, shop.hull.length),      level: hl, costs: shop.hull },
+      { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', cargoAt, shop.cargo.length) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + (paydirtCapacity() + 200)), level: cl, costs: shop.cargo },
       { key: 'booster',title: 'Booster',       desc: boosterDesc,                            level: bl, costs: shop.booster },
-      { key: 'heat',   title: 'Heated Drill',  desc: 'Required to break permafrost (200m+)', level: upgrades.heatLevel,   costs: shop.heat,   special: true },
+      { key: 'heat',   title: 'Heated Drill',  desc: 'Cuts permafrost from 200 m and methane ice', level: upgrades.heatLevel,   costs: shop.heat,   special: true },
       { key: 'shield', title: 'Heat Shield',   desc: upgrades.shieldLevel === 0
                                                        ? 'Mk 1: halves magma damage (270m+)'
                                                        : (upgrades.shieldLevel === 1
                                                           ? 'Mk 2: full magma immunity'
                                                           : 'Mk 2 · full magma immunity'),
                                                                                               level: upgrades.shieldLevel, costs: shop.shield, special: true },
-      { key: 'vert',   title: 'Vertical Drill',desc: 'Hold Up against a ceiling to drill upward', level: upgrades.vertLevel, costs: shop.vert, special: true },
+      { key: 'vert',   title: 'Roof Drill',desc: 'Hold Up against a ceiling to drill upward', level: upgrades.vertLevel, costs: shop.vert, special: true },
       { key: 'pump',   title: 'Oil Pump',      desc: pumpDesc,                                level: pl, costs: shop.pump, special: true },
       // Consumable with a hard cap (maxCount): emergency fuel tanks that
       // auto-deploy the instant the main tank runs dry. Cheap; hold up to 4.
@@ -95,24 +80,24 @@
       // Consumable: stack as many as you can afford. Each charge instantly
       // warps you back to the station. Press [T] (or tap the chip on the HUD).
       { key: 'teleporter', title: 'Teleporter',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [T] to use') + ' · returns rig to nearest station',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [T] to use') + ' · returns rig to nearest station',
         level: teleporters, costs: [shop.teleporter], consumable: true },
       // Consumable: deploy giant rover-style airbag balloons and free-fall
       // straight down, bouncing harmlessly off the bottom. Great for getting
       // deep fast.
       { key: 'balloon', title: 'Rover Balloons',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [B] to use') + ' · invincible deep drop',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [B] to use') + ' · invincible deep drop',
         level: balloons, costs: [shop.balloon], consumable: true },
       // Consumable: small explosive — clears one tile at the rig's feet.
       // Cheapest way through the reinforced barrier band at 65m.
       { key: 'bombSmall', title: 'Small Charge',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [1] to use') + ' · single-tile blast',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [1] to use') + ' · single-tile blast',
         level: bombsSmall, costs: [shop.bombSmall], consumable: true },
       // Consumable: large explosive — clears a 3×3 area. Useful for
       // punching a wider hole through the barrier or carving a fast
       // path through dense terrain below it.
       { key: 'bombLarge', title: 'Large Charge',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [2] to use') + ' · 3×3 blast',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [2] to use') + ' · 3×3 blast',
         level: bombsLarge, costs: [shop.bombLarge], consumable: true },
     ];
   }
@@ -168,9 +153,12 @@
     var label = item.title;
     if (item.key === 'heat') label = 'Heated Drill installed!';
     else if (item.key === 'shield') label = 'Heat Shield Mk ' + upgrades.shieldLevel + ' installed!';
-    else if (item.key === 'vert') label = 'Vertical Drill installed!';
+    else if (item.key === 'vert') label = 'Roof Drill installed!';
     else if (item.key === 'pump') label = 'Oil Pump Mk ' + upgrades.pumpLevel + ' installed!';
-    else if (item.key === 'drill') label = drillTierName(upgrades.drillLevel) + ' installed!';
+    else if (item.key === 'drill') {
+      label = drillModel(upgrades.drillLevel).name + ' fitted.';
+      saveNow('drill upgrade');
+    }
     else label = label + ' upgraded!';
     showMsg(label, false, SHOP_MSG);
   }
@@ -690,7 +678,7 @@
     }
   }
 
-  // Floating mining text effects ("+$X Item") that drift up and fade
+  // World effects for the optional combat, course and oil systems.
   var floaters = [];
   function spawnFloater(wx, wy, text, color, show) {
     floaters.push({
@@ -701,7 +689,7 @@
       vy: -22,             // initial upward speed in world px/sec
       t: 1.4,              // total lifetime in seconds
       maxT: 1.4,
-      show: !!show,        // true = render even under UI_NEW (ore pickups)
+      show: !!show,        // true = render even under UI_NEW
     });
   }
 
@@ -931,6 +919,7 @@
       }
     }
 
+    var cargoStart = cargo.length, lostOre = 0, filledCargo = false;
     for (var bi = 0; bi < blastCells.length; bi++) {
       var cell = blastCells[bi];
       var arr = world, idx = cell.r;
@@ -953,12 +942,9 @@
         if (cargoUsed() + oreSlots(oreType) <= maxCargo || cargo.length === 0) {
           var _sh = !!(tile && tile.shiny);
           cargo.push({ type: oreType, shiny: _sh });
-          var fwx = cell.c * TILE + TILE / 2;
-          var fwy = cell.r * TILE + TILE / 2;
-          spawnFloater(fwx, fwy,
-            (_sh ? 'Shiny ' : '') + oreDef.label + ' +$' + cargoUnitValue({ type: oreType, shiny: _sh }),
-            _sh ? '#ffe6a0' : floaterColorFor(oreType), true);
-          if (cargoUsed() >= maxCargo) { showMsg('Cargo full!', true); sfxPlay('cargo-full'); }
+          if (cargoUsed() >= maxCargo) filledCargo = true;
+        } else {
+          lostOre++;
         }
       }
       arr[idx][cell.c] = null;
@@ -968,6 +954,17 @@
       // Physical debris: reuse the mine-break chips/grit/dust per cleared
       // cell, so the blast throws colored rubble that bounces and settles.
       try { spawnMineBreak(cell.r, cell.c, tile); } catch (e) {}
+    }
+
+    // A large crate can fail to fit even if smaller finds later in the
+    // same charge get through. Report the actual loss and final space once.
+    if (cargo.length > cargoStart) miningBlast(cargo.slice(cargoStart));
+    if (filledCargo) sfxPlay('cargo-full');
+    if (lostOre) {
+      var free = Math.max(0, maxCargo - cargoUsed());
+      miningNotice(lostOre + ' ore lost. ' + (free ? free + (free === 1 ? ' slot free.' : ' slots free.') : 'Cargo full.'));
+    } else if (filledCargo) {
+      miningNotice('Cargo full. Dock to unload.');
     }
 
     // Visual effect — volumetric billows, impact glow, dust streaks.
@@ -1166,27 +1163,15 @@
     return arr;
   }
 
-  // Pick a legible floater color for an ore. Most ores look fine drawn in
-  // their native color, but a few (obsidian, coal) are nearly black and
-  // disappear against the underground background. Override those with a
-  // brighter, themed accent so the "+$X" pickup text actually reads.
-  var FLOATER_COLOR_OVERRIDE = {
-    obsidian: '#b48cd6',   // pale violet — matches obsidian's purple sheen
-    coal:     '#9ca0a8',   // light grey
-  };
-  function floaterColorFor(oreType) {
-    return FLOATER_COLOR_OVERRIDE[oreType] || ORES[oreType].color;
-  }
-
   // Returns reason string if the tile cannot be drilled, or null if OK.
   function drillBlockReason(tile, row) {
     if (!tile) return 'empty';
     // Station structural tiles are permanent
-    if (tile.type === 'foundation') return 'Foundation — solid cement';
+    if (tile.type === 'foundation') return 'Solid foundation';
     // Reinforced barrier rock — only explosives clear this band.
-    if (tile.type === 'barrier') return 'Reinforced rock — use explosives';
+    if (tile.type === 'barrier') return 'Use explosives on reinforced rock';
     // Jello — the drill bounces off. Mine around it and shove it loose.
-    if (tile.type === 'jello') return 'Too squishy to drill — dig around it';
+    if (tile.type === 'jello') return 'Dig around the slime';
     // Earth bedrock floor: the very bottom of the world. No drill gets through.
     if (tile.type === 'bedrock') return 'Impenetrable bedrock';
     // No Man's Zone substrate: fully impassable, no drill or bomb gets through.
@@ -1210,7 +1195,7 @@
     }
     // Specific ore needs minimum drill level
     if (ore && ore.reqDrill && upgrades.drillLevel < ore.reqDrill) {
-      return 'Drill Lv ' + ore.reqDrill + ' required';
+      return 'Need ' + drillModel(ore.reqDrill).name + ' (tier ' + ore.reqDrill + ')';
     }
     // Cargo full: refuse to start a dig on a *valuable* tile so we don't
     // waste it. Dirt and stone still drill normally — they're rubble, not

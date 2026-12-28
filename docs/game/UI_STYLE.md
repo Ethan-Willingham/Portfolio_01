@@ -55,10 +55,13 @@ TURN GRATE TO CLEAR ASH, instead of fuel/air/ash percentages. Overflow remains
 visible beyond the copper rim until it reaches the floor and drains away.
 
 > **Loading and arrival (2026-09-26, v28.103).** The initial HTML contains an
-> opaque gunmetal cover, the cream SLUICE wordmark and the drill/strata mark.
-> The default view shows one short status, a continuous brass progress bar and
-> a percentage. Detailed step counts, elapsed time, cache names and diagnostics
-> live inside the collapsed Details control. The percentage tracks actual
+> opaque cover and the cream SLUICE wordmark.
+> Under the brass progress bar, pair the technical task with a short plain
+> explanation. Use the muted teal count for work within the current task
+> and the right-aligned percentage for overall progress. Keep map size
+> and resident water particles on one quiet line below the explanation
+> once each is known. Reserve room for Details on short screens. Details holds
+> the full steps, resource timings and diagnostics. The percentage tracks actual
 > completed preparation and counted work, with fixed shares for the five
 > stages. It never advances on elapsed time or reaches 100 before readiness.
 > Reduced motion removes both the fill transition and the reveal fade.
@@ -80,14 +83,13 @@ visible beyond the copper rim until it reaches the floor and drains away.
 > reuse. The art bench retains synchronous initialization without a cover.
 > Verify with `DUMP=/tmp/sluice-loading node tools/sluice-loading-smoke.mjs`.
 
-> **Loading presentation (2026-10-03).** A large, tightly set Segoe UI wordmark,
-> painted-stencil cream (`#d8d2c4`), etched brass (`#9c7a3e`), and a fine progress
-> line replace the smaller, widely tracked mono title and bright yellow bar.
-> The gunmetal field carries static engraved strata and a bore cross-section,
-> drawn inline before game code arrives. The wordmark, spacing and mining mark
-> establish the header. Desktop and landscape mobile use the same layout,
-> with reduced scale and spacing in short views. Text, real progress, reports,
-> retry behavior and reduced-motion handling retain the arrival contract above.
+> **Loading presentation (2026-12-27).** Cream pixel letters
+> stand in a shallow creek against a dark background. Water drips into the
+> U and spills over its lower lip. Keep the brass progress bar below the
+> reflection. Commit Mono carries the status, percentage and corner labels.
+> The inline heading, progress, report and retry controls work before the
+> animation loads. See [LOADING.md](LOADING.md) for touch, reduced motion
+> and offline packaging.
 
 > **Header restraint (owner instruction, 2026-10-03).** Loading and menu headers
 > use clear titles and open spacing. Do not add decorative hairlines with short
@@ -124,13 +126,16 @@ visible beyond the copper rim until it reaches the floor and drains away.
 > detail where it would crowd a reading. This supersedes the removal of
 > these physical cues in the clarity amendment below.
 >
-> Cargo is a raised hatch with a brass label and an opening chevron. Click
-> or tap it, or press I, to inspect the current haul. The shared panel kit
-> shows mineral specimens, separate regular and shiny groups, quantities,
-> weighted slots, exact unit prices, line totals, and the total haul value.
-> The mine and gameplay input stay frozen while inspecting. Escape, I,
-> the top-right X, or the backdrop closes it. Pagination keeps type legible
-> on phones and short screens; all action targets are at least 44px.
+> Click Cargo or press I to pause and inspect the hold. Keep only the
+> specimen and count in each well. Show the selected stack's name and
+> value once, under the scale. Hover, tap or use the arrow keys to
+> inspect another stack. The coin counter shows the pump payout after
+> the boiler reserve. Keep empty wells free of instructions.
+> The lower lip is one folded steel edge. Keep the four screw heads
+> clear of the scale and close button. The cart carries the top stacks.
+> Only the miniature mill scene moves while the hold is open. Respect
+> reduced motion and keep the mine paused.
+> Run `node tools/sluice-menu-smoke.mjs --cargo` to check the inspector.
 >
 > Pause subpages place Back at the top-left. Every pause page has an X at
 > the top-right that resumes play without changing the save. Both controls

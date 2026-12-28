@@ -10,7 +10,8 @@ var grassSource = source.slice(source.indexOf('  // ===== Surface grass wind'), 
 assert(grassSource.includes('function updateGrassWind'), 'Grass source boundary exists');
 
 function fixture() {
-  var c = { Math: Math, Float32Array: Float32Array, WORLD_COLS: 64,
+  var c = { Math: Math, Float32Array: Float32Array, WORLD_COLS: 64, p4AirAt() {}, p4AirX: 0,
+    sluiceShaftCol: function() { return 12; },
     cam: { x: 512 }, screenW: 640, rocketIntensity: 0 };
   ['TILE', 'SKY_ROWS', 'PLAYER_W', 'PLAYER_H'].forEach(function(name) {
     var value = constants.match(new RegExp('var ' + name + ' = (\\d+);'));
@@ -23,6 +24,7 @@ function fixture() {
   c.player = { x: 800 - c.PLAYER_W / 2, y: c.surfaceY - c.PLAYER_H,
     vx: 0, vy: 0, onGround: true, squash: 0 };
   c.tileAt = function(r, col) { return c.world[r] && c.world[r][col] || null; };
+  c.isStoneRenderMassTile = function(r, col) { return c.tileAt(r, col)?.type === 'stone'; };
   c.rocketExhaustDir = function() { return { x: 0, y: 1 }; };
   c.playerLocalToWorld = function(x, y) { return { x: c.player.x + x, y: c.player.y + y }; };
   vm.createContext(c);
@@ -123,12 +125,16 @@ assert.equal(c.grassSupported(808), false, 'Ground removal invalidates cached su
 assert.equal(sample(c, 808).d, 0, 'Removed ground cannot retain a moving blade');
 assert.equal(c.grassSupported(-1), false, 'World-edge walls do not grow grass');
 assert.equal(c.grassSupported(c.WORLD_COLS * c.TILE), false, 'Outside the world has no grass');
+assert.equal(c.grassSupported(c.sluiceShaftCol() * c.TILE + 2), false, 'No grass through the hatch');
+c.world[c.SKY_ROWS][13] = {type:'foundation'};
+assert.equal(c.grassSupported(13 * c.TILE + 2), false, 'Clear paving beside the hatch');
+assert.equal(c.grassSupported(14 * c.TILE + 2), true, 'The neighbouring meadow remains live');
 
 // Exercise the real draw block after removing all surface support, including
 // the tiny ground flecks which used to remain suspended across excavations.
-var drawStart = source.indexOf('    // Surface grass line');
-var drawEnd = source.indexOf("    perfBuckets['render.tiles']", drawStart);
-var drawSource = source.slice(drawStart, drawEnd);
+var drawStart = source.indexOf('  function drawSurfaceGrassLine(');
+var drawEnd = source.indexOf('  // Outlined world-space effects', drawStart);
+var drawSource = source.slice(drawStart, drawEnd) + '\ndrawSurfaceGrassLine(worldLeft,worldRight,surfaceY);';
 var marks = 0;
 c.ctx = new Proxy({}, { get: function(target, key) {
   if (key === 'createRadialGradient') return function() { return { addColorStop: function() {} }; };

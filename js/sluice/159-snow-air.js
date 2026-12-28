@@ -112,15 +112,16 @@
   var snowAirNozzleOps = new Float64Array(0);
   function updateSnowAir(dt) {
     var a = snowAir;
-    a.wind = surfaceWind.current * 35; a.clock = snow.time + dt;
+    a.wind = p4WindSpeed(); a.clock = surfaceWind.age;
+    a.surfaceY = SKY_ROWS * TILE; a.travel = surfaceWind.distance;
     a.rigX = player.x + PLAYER_W * 0.5; a.rigY = player.y + PLAYER_H;
     if (!worldSnowEnabled || bathMode) { if (a.active) snowAirReset(); return; }
     var firing = player.thrusting && rocketIntensity > 0.02 && !gameOver && !gameWon;
-    if (firing) a.life = 3; else a.life = Math.max(0, a.life - dt);
+    if (firing||p4Fan.power) a.life = 3; else a.life = Math.max(0, a.life - dt);
     if (a.life <= 0) { if (a.active) snowAirReset(); return; }
     var start = performance.now(), w = a.w, h = a.h, cell = a.cell;
     var ox = Math.floor((player.x + PLAYER_W * 0.5 - w * cell * 0.5) / cell) * cell;
-    var oy = Math.floor((player.y - 112) / cell) * cell;
+    var oy = Math.floor((player.y - 228) / cell) * cell;
     if (!a.active) { a.x = ox; a.y = oy; a.u.fill(0); a.v.fill(0); }
     else snowAirShift(ox, oy);
     a.active = true; a.time += dt;
@@ -144,19 +145,25 @@
     var steps = Math.max(1, Math.ceil(Math.min(dt, 0.05) / (1 / 90))), step = Math.min(dt, 0.05) / steps;
     // Geometry, terrain rays and inlet coefficients are constant during this
     // update. Cache Number-precision operands, retaining nozzle/cell order.
+    var airLine=p4Fan.power && p4Fan.reach>14;
+    if(airLine){
+      nozzles=nozzles.slice();
+      nozzles.push({x:p4Fan.x+14*p4Fan.dx,y:p4Fan.y+14*p4Fan.dy,line:true});
+    }
     var nozzleCapacity = nozzles.length * w * h * 4;
     if (snowAirNozzleOps.length < nozzleCapacity) snowAirNozzleOps = new Float64Array(nozzleCapacity);
     var nozzleOps = snowAirNozzleOps, nozzleOpCount = 0;
     for (var n = 0; n < nozzles.length; n++) {
         var nz = nozzles[n];
+        if(nz.line)dir={x:p4Fan.dx,y:p4Fan.dy};
         // A spreading, fading downwash reaches powder far below the visible
         // flame. Each sample still needs an unobstructed path from its nozzle.
-        var reach = 600, endX = nz.x + dir.x * reach, endY = nz.y + dir.y * reach;
+        var reach = nz.line?246:600, endX = nz.x + dir.x * reach, endY = nz.y + dir.y * reach;
         var spread = 14 + reach * 0.15;
         var c0 = Math.max(1, Math.floor((Math.min(nz.x, endX) - ox - spread) / cell));
         var c1 = Math.min(w - 2, Math.ceil((Math.max(nz.x, endX) - ox + spread) / cell));
-        var r0 = Math.max(1, Math.floor((nz.y - oy - spread) / cell));
-        var r1 = Math.min(h - 2, Math.ceil((endY - oy + spread) / cell));
+        var r0 = Math.max(1, Math.floor((Math.min(nz.y,endY) - oy - spread) / cell));
+        var r1 = Math.min(h - 2, Math.ceil((Math.max(nz.y,endY) - oy + spread) / cell));
         for (var nr = r0; nr <= r1; nr++) for (var nc = c0; nc <= c1; nc++) {
           var ni = nr * w + nc;
           if (a.solid[ni]) continue;
@@ -166,8 +173,8 @@
           if (along < 0 || along > reach || Math.abs(across) > width * 2 || !liquidLineClear(nz.x, nz.y, nz.x + dx, nz.y + dy)) continue;
           var fade = Math.max(0, Math.min(1, (reach - along) / 140));
           var inlet = Math.exp(-across * across / (width * width)) * fade * fade;
-          var force = (1 - Math.exp(-32 * step * inlet)) * rocketIntensity;
-          var speed = 1100 / (1 + along * 0.006);
+          var force = (1 - Math.exp(-32 * step * inlet)) * (nz.line?p4Fan.power:rocketIntensity);
+          var speed = (nz.line?840:1100) / (1 + along * 0.006);
           nozzleOps[nozzleOpCount++] = ni;
           nozzleOps[nozzleOpCount++] = force;
           nozzleOps[nozzleOpCount++] = dir.x * speed;
@@ -224,7 +231,7 @@
       // undisturbed snow instead of exposing the simulation's rectangle.
       var dx = ox + (bx + 0.5) * cell - player.x - PLAYER_W * 0.5;
       var dy = oy + (by + 0.5) * cell - player.y - PLAYER_H;
-      var rx = dx / 348, ry = dy / (dy < 0 ? 120 : 576);
+      var rx = dx / 348, ry = dy / (dy < 0 ? 235 : 530);
       var radius = Math.sqrt(Math.sqrt(rx * rx * rx * rx + ry * ry * ry * ry));
       var fade = Math.max(0, Math.min(1, (1 - radius) / 0.3));
       fade = fade * fade * (3 - 2 * fade);

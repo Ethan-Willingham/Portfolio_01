@@ -545,7 +545,12 @@
   // Five tiny buffers let each pass bind its own interpolated guest pose.
   var GS_FRAME_SLOTS = LIQUID_MAX_SUBSTEPS;
 
-  var GRID_MAX_CELLS = 1 << 21;      // 2,097,152 — hard cap on grid cells
+  // Sluice phones use a smaller camera domain. All WGSL offsets and
+  // scratch buffers derive from this limit. Halving the grid saves 60 MiB
+  // without changing particle density or the capacity of a saved game.
+  // Other games sharing this module retain the full desktop grid.
+  var touchGrid = typeof window !== 'undefined' && window.sluiceTouchScreen === true;
+  var GRID_MAX_CELLS = 1 << (touchGrid ? 20 : 21);
   var WG = 256;                       // compute workgroup size
   var SCAN_BLOCKS = (GRID_MAX_CELLS + WG - 1) / WG | 0;  // 8192 prefix-sum blocks
 
@@ -1017,6 +1022,9 @@
     gh = (gh + BLOCK_W - 1) & ~(BLOCK_W - 1);
     var capped = false;
     if (gw * gh > GRID_MAX_CELLS) {
+      // On unusually wide mobile scenes the game can continue with its
+      // CPU mirror. Do that before a clamped grid can cut a moving pool.
+      if (touchGrid && instance.simActive) throw new Error('Mobile water grid exceeded its storage budget');
       // Active-region capping is a later-stage concern; the GRID_MAX_CELLS
       // cap is sized to clear a default world's whole-particle bbox. If
       // this fires, log loudly and clamp so the kernels cannot index past
@@ -1233,6 +1241,11 @@
         var hull = pl.hull, hn = hull ? Math.min(GS_RIG_POINTS, hull.n) : DEFAULT_RIG_HULL.length / 2;
         var hl = Infinity, ht = Infinity, hr = -Infinity, hb = -Infinity;
         gh[GS_RIG_BASE] = hn;
+        if(pl.fan && pl.fan.power){
+          gh[GS_RIG_BASE+1]=pl.fan.dx;
+          gh[GS_RIG_BASE+2]=pl.fan.dy;
+          gh[GS_RIG_BASE+3]=pl.fan.power;
+        }
         for (var hi = 0; hi < hn; hi++) {
           var hj = (hi + 1) % hn, hx, hy, hnx, hny;
           if (hull) { hx = hull.x[hi]; hy = hull.y[hi]; hnx = hull.nx[hi]; hny = hull.ny[hi]; }
@@ -5245,6 +5258,21 @@ fn gridWake(c : u32, cgx : i32, cgy : i32) {
   // Snow receives the resolved air field instead of this liquid-only cone.
   // The second material-mass plane uses the same stencil as total mass;
   // pure liquid keeps a factor of exactly one, pure snow gets zero.
+  // Aimable compressed air line. Clip the cone to real terrain, including
+  // submerged ledges. rigMeta.yzw are zero on hosts without the attachment.
+  if(gameP.rigMeta.w>.0) {
+    let mouth=gameP.player.yz+vec2f(PLAYER_W*.5,6.);
+    let aim=gameP.rigMeta.yz;
+    let delta=vec2f(wx,wy)-mouth;
+    let along=dot(delta,aim);
+    let lateral=abs(dot(delta,vec2f(aim.y,-aim.x)));
+    let width=13.+along*.19;
+    if(along>=6. && along<215. && lateral<width && wakeLineClear(mouth.x,mouth.y,wx,wy)){
+      let pressure=gameP.rigMeta.w*(1.-along/215.)*(1.-lateral/width);
+      let gust=aim*pressure*2650.*stepDt/CELL;
+      cellVelX[c]+=gust.x;cellVelY[c]+=gust.y;
+    }
+  }
   // --- rocket-plume wake: per-nozzle cone push along the exhaust dir ---
   if (gameP.rocket.x > 0.5) {
     let snowMass = f32(atomicLoad(&cellOilMass[c + ${GRID_MAX_CELLS}u]));
@@ -8022,13 +8050,22 @@ struct RenderParams {
   waterColor    : vec4<f32>,
   waterFoam     : vec4<f32>,
   oilColor      : vec4<f32>,
-  surf          : vec4<f32>,   // x = threshold, y = softness, z = splat radius scale, w = on/off
+  surf          : vec4<f32>,   // x = threshold, y = softness, z = splat radius scale, w = creek film
   bathTint      : vec4<f32>,   // v25.57 bath: rgb = hot-water tint, w = strength (0 = off)
   bridge        : vec4<f32>,   // x = contact strength, y = tap px, z = droplet stretch, w = free-space bridge
   reconstruction : vec4<f32>, // x = reconstruct water from current positions
   sandColor     : vec4<f32>,   // opt-in mineral grains, a = enabled
   goldColor     : vec4<f32>,
   blackSandColor : vec4<f32>, // optional third mineral pigment, origin 2
+  lampAxis : vec4f,            // world position, unit direction
+  lampBeam : vec4f,            // strength (zero for other hosts), reach, immersion
+  lampStops : array<vec4f,16>, // first solid face on each of the 64 light rays
+  cabBasis : vec4f,            // world offset to local coordinates at the hinge
+  rose : vec4f,  // rose xy, pulse timer, captured scene available
+  rig : vec4f,   // rig world xy, immersion, speed
+  history : vec4f, // previous camera xy, device scale, elapsed seconds (0 means reset)
+  wave0 : vec4f, // world xy, age, strength
+  wave1 : vec4f,
 };
 @group(0) @binding(0) var<uniform> rp : RenderParams;
 
@@ -8039,6 +8076,26 @@ fn mineralRGB(material : u32) -> vec3<f32> {
   if (material == 3u) { return vec3<f32>(0.87, 0.61, 0.30); }
   if (material == 4u) { return vec3<f32>(0.68, 0.53, 0.80); }
   return rp.waterColor.rgb;
+}
+
+// Snow and water are composited above the world canvas. Share its shadow
+// distances rather than casting a second set of rays or reading pixels back.
+fn workLampAt(wp:vec2f) -> f32 {
+  let p = wp - rp.lampAxis.xy;
+  let axis = rp.lampAxis.zw;
+  let u = dot(p,axis);
+  if (rp.lampBeam.x <= 0. || u <= 0. || u >= rp.lampBeam.y) { return 0.; }
+  let slope = dot(p, vec2f(-axis.y,axis.x)) / u;
+  if (abs(slope) >= 1.) { return 0.; }
+  let beam = (slope + 1.) * 31.5;
+  let a = min(62u,u32(beam));
+  let b = a + 1u;
+  let depth = vec2f(rp.lampStops[a/4u][a%4u],rp.lampStops[b/4u][b%4u]);
+  let visible = smoothstep(vec2f(-2.),vec2f(1.),depth-u);
+  let width = .97 - (.31 - .28 * rp.lampBeam.z) * smoothstep(5.,29.,u);
+  let cone = 1. - smoothstep(0.,width,abs(slope));
+  let falloff = 1. - smoothstep(0.,rp.lampBeam.y,length(p));
+  return rp.lampBeam.x * cone * falloff * mix(visible.x,visible.y,beam-f32(a));
 }
 
 fn waterSurfaceSoftness() -> f32 {
@@ -8082,6 +8139,7 @@ struct VOut {
   @location(2)       heat   : f32,         // v25.57 bath: temperature (0 when off)
   @location(3)       pigment : vec4<f32>,
   @location(4)       snow : f32,
+  @location(5)       filmUV : vec2f,
 };
 
 fn quadCorner(vid : u32) -> vec2<f32> {
@@ -8100,9 +8158,15 @@ fn vs(@builtin(vertex_index)   vid : u32,
   var out : VOut;
   let fl = flag[iid];
   let material = ((fl & 3u) | ((fl >> 4u) & 4u));
+  out.filmUV = vec2f(2.);   // Outside the kernel for snow, oil and minerals.
   out.pigment = vec4<f32>(0.0);
   out.snow = 0.0;
-  if (material >= 2u) { out.pigment = vec4<f32>(mineralRGB(material), 1.0); }
+  if (material >= 2u) {
+    // During a scene capture, carry the three individual mineral masses
+    // instead of their premixed colour. The total in alpha is unchanged.
+    let masses=vec3f(vec3u(material)==vec3u(2,3,4));
+    out.pigment=vec4f(select(mineralRGB(material),masses,rp.rose.w>0.),1.);
+  }
   let frozen = (fl >> 5u) & 1u;
   if (frozen != 0u) {
     out.pos    = vec4<f32>(0.0, 0.0, 0.0, 1.0);
@@ -8203,18 +8267,33 @@ fn vs(@builtin(vertex_index)   vid : u32,
   let scrX = (p.x - rp.camX) * rp.dpws;
   let scrY = (p.y - rp.camY) * rp.dpws;
   let corner = quadCorner(vid);
-  let devX = scrX + corner.x * halfPx;
-  let devY = scrY + corner.y * halfPx;
+  let spd = length(p.zw);
+  var offset = corner * halfPx;
+  out.uv = corner;
+  if (rp.surf.w > 0.5 && material == 0u) {
+    // A compact second kernel follows the current velocity even when
+    // pressure support collapses. Neighbours overlap along the stream,
+    // then pinch apart into individual drops. Keep the pool kernel round.
+    // The squared falloff leaves a roughly two-world-pixel drop. Limit
+    // the extra reach to 11 ms of travel, capped even for a pump jet.
+    let across = max(1.78 * rp.dpws, 1.8);
+    let along = across + min(3.4, spd * 0.011) * rp.dpws * rp.bridge.z;
+    let dir = select(vec2f(1.,0.), p.zw / max(spd, 0.01), spd > 0.01);
+    let span = corner * max(vec2f(halfPx), vec2f(across, along));
+    offset = vec2f(dir.y, -dir.x) * span.x + dir * span.y;
+    out.uv = span / halfPx;
+    out.filmUV = span / vec2f(across, along);
+  }
+  let devX = scrX + offset.x;
+  let devY = scrY + offset.y;
   out.pos = vec4<f32>(devX / (rp.canvasW * 0.5) - 1.0,
                       1.0 - devY / (rp.canvasH * 0.5), 0.0, 1.0);
-  out.uv  = corner;
   let aer = clamp(aux[iid].y, 0.0, 1.0);
   // v24.153 — foam needs MOTION: weight aeration by current speed so
   // clusters wedged in block corners (micro-jittering at ~10 px/s, which
   // regenerates aeration forever) can never glow; real churn at 50-300
   // px/s foams fully. Kills the owner's "white around corners of blocks"
   // at the source — static water is always the base colour.
-  let spd = length(p.zw);
   let aerW = aer * clamp((spd - 12.0) / 68.0, 0.0, 1.0);
   if (isOil) {
     out.weight = vec3<f32>(0.0, 0.0, 1.0);
@@ -8235,12 +8314,16 @@ struct FieldOut {
 @fragment
 fn fs(in : VOut) -> FieldOut {
   let w = clamp(1.0 - dot(in.uv, in.uv), 0.0, 1.0);
-  if (w <= 0.0) { discard; }
-  // Additive accumulation into the field: R water, G aeration, B oil, and
-  // A = temperature-weighted (v25.57 bath). A stays 0 with the bath off, so
-  // the composite's heat tint is a no-op then.
+  // The bath and the creek never share a view. In the creek the spare
+  // temperature channel holds thin water without another texture or pass.
+  var extra = in.heat * w;
+  if (rp.surf.w > 0.5) {
+    let core = max(0., 1. - dot(in.filmUV, in.filmUV));
+    extra = core * core;
+  }
+  if (w <= 0.0 && extra <= 0.0) { discard; }
   var out : FieldOut;
-  out.density = vec4<f32>(in.weight * w, in.heat * w);
+  out.density = vec4<f32>(in.weight * w, extra);
   out.pigment = in.pigment * w;
   out.snow = in.snow * w * w;
   return out;
@@ -8298,6 +8381,450 @@ fn fs(in : AirOut) -> @location(0) vec4<f32> {
 }
 `;
 
+  // Each column can have many separate pools. Find the first air above
+  // every connected run, including underneath a shelf or a falling drop.
+  // A thread handles 16 consecutive half-resolution rows. Only a run
+  // already in progress at the top of that slab needs a backward walk.
+  var WGSL_WATERLINES = /* wgsl */ `
+@group(0) @binding(1) var densityTex: texture_2d<f32>;
+@group(0) @binding(2) var lines: texture_storage_2d<r32float,write>;
+
+@group(0) @binding(3) var mineralTex: texture_2d<f32>;
+fn mass(x:i32, y:i32) -> f32 {
+  let q=vec2i(x,y);
+  let bulk=textureLoad(densityTex,q,0).r;
+  if(bulk<=0.){return bulk;}
+  // Oil and snow are already separate. Remove the mineral masses
+  // of nectar and lumen before fitting a water or brine surface.
+  let minerals=textureLoad(mineralTex,q,0);
+  return max(0.,bulk-minerals.g-minerals.b);
+}
+fn crossing(low:f32, high:f32, y:i32) -> f32 {
+  // Interpolate the isovalue between two pixel centres. The wet sample
+  // is at y, the dry one two rows up.
+  let t=rp.surf.x;
+  return f32(y)-1.5 + 2.*clamp((t-low)/max(high-low,.0001),0.,1.);
+}
+@compute @workgroup_size(8,8)
+fn waterlines(@builtin(global_invocation_id) id:vec3u) {
+  let size=textureDimensions(lines);
+  let y0=id.y*16u;
+  if(id.x>=size.x || y0>=size.y){return;}
+  let x=min(i32(id.x)*2+1,i32(rp.canvasW)-1);
+  let t=rp.surf.x;
+  var previous=0.;
+  var line=0.;
+  for(var j=y0;j<min(y0+16u,size.y);j++){
+    let y=min(i32(j)*2+1,i32(rp.canvasH)-1);
+    let value=mass(x,y);
+    if(value<t){
+      line=0.;
+    }else if(j==y0){
+      var wet=value;
+      let first=max(2,y-i32(rp.dpws*216.));
+      for(var k=y;k>=first;k-=2){
+        let next=mass(x,k-2);
+        if(next<t){line=crossing(next,wet,k); break;}
+        wet=next;
+      }
+    }else if(previous<t){
+      line=crossing(previous,value,y);
+    }
+    textureStore(lines,vec2i(i32(id.x),i32(j)),vec4f(line));
+    previous=value;
+  }
+}
+`;
+
+  // Fit a tangent to each connected water surface, in world units.
+  // Store the shape only. Scene colour, contact coverage and illumination
+  // always come from this frame, even under a fast camera or a moving rig.
+  var WGSL_LAKE_FIT = /* wgsl */ `
+@group(0) @binding(1) var rawLine: texture_2d<f32>;
+@group(0) @binding(2) var lastShape: texture_2d<f32>;
+@group(0) @binding(3) var lastSampler: sampler;
+@group(0) @binding(4) var nextShape: texture_storage_2d<rgba16float,write>;
+
+fn fitWater(q:vec2i, size:vec2i) -> vec4f {
+  let line=textureLoad(rawLine,q,0).r;
+  if(line<=0.){return vec4f(0.);}
+  let scale=rp.dpws;
+  let pin=vec2f(q)*2.+1.5;
+  // Test how much connected water supports this interface.
+  let band=min(size.y-1,i32((line+10.*scale)*.5));
+  var body=1.;
+  if(abs(textureLoad(rawLine,vec2i(q.x,band),0).r-line)>.6){
+    // A sheet of spray can span the screen and still be only a few
+    // pixels thick. Measure the bottom of THIS run, never the one below
+    // an air gap. The common deep-water path needs no additional taps.
+    var wet=q.y;
+    var dry=band;
+    for(var k=0;k<5 && dry-wet>1;k++){
+      let mid=(wet+dry)/2;
+      if(abs(textureLoad(rawLine,vec2i(q.x,mid),0).r-line)<.6){wet=mid;}
+      else{dry=mid;}
+    }
+    body=smoothstep(5.,10.,(f32(wet)*2.+2.5-line)/scale);
+    if(body<=0.){return vec4f(0.);}
+  }
+  // At each depth use a broad patch of this pool, independent of the
+  // height of the middle sample. A moving crest or a low air pocket by
+  // the tracks must not displace or darken a whole strip down to the bed.
+  let pitch=max(1.,1.26*scale);
+  let rigPx=(rp.rig.xy-vec2f(rp.camX,rp.camY))*scale;
+  var sum=vec2f(0.);
+  var moments=vec3f(0.);
+  var weight=0.;
+  var coverage=0.;
+  for(var i=-12;i<=12;i++){
+    let col=q.x+i32(round(f32(i)*pitch));
+    if(col<0||col>=size.x){continue;}
+    let h=textureLoad(rawLine,vec2i(col,q.y),0).r;
+    if(h<=0.){continue;}
+    let dx=f32(col-q.x)*2./scale;
+    let dy=(h-line)/scale;
+    let range=1.-smoothstep(48.,82.,abs(dy));
+    let footprint=exp2(-.0028*dx*dx)*range;
+    // Count the wet area around a dive. Estimate the optical plane
+    // from the shoulders of the wave, not the gap under the tread.
+    let delta=(vec2f(f32(col)*2.+1.5,h)-rigPx)/scale;
+    let nearCab=smoothstep(.01,.24,rp.rig.z)*(1.-smoothstep(12.,21.,abs(delta.x)))*(1.-smoothstep(15.,29.,abs(delta.y)));
+    let w=footprint*(1.-.985*nearCab);
+    weight+=w;
+    coverage+=footprint;
+    sum+=vec2f(dx,dy)*w;
+    moments+=vec3f(dx*dx,dy*dy,dx*dy)*w;
+  }
+  if(coverage<1.4 || weight<.015){return vec4f(0.);}
+  let mean=sum/weight;
+  let cov=moments/weight-vec3f(mean*mean,mean.x*mean.y);
+  let slope=cov.z/(cov.x+20.);
+  let variance=max(0.,cov.y-slope*cov.z);
+  let residual=mean.y-slope*mean.x;
+  let rough=smoothstep(1.,11.,sqrt(variance));
+  let width=smoothstep(1.6,5.4,coverage);
+  let raw=(pin.y-line)/scale;
+  let plane=raw-residual;
+  let contact=1.-smoothstep(.4,9.,max(0.,raw));
+  var depth=mix(plane,raw,contact);
+  var tilt=slope;
+  var strength=width*(1.-.30*rough)*(1.-.36*smoothstep(.22,.8,abs(slope)));
+  var motion=rough;
+  // Reproject the sample into last frame's camera, including zoom.
+  // Half-floats hold depth below the surface instead of a large world Y.
+  let previous=((vec2f(rp.camX,rp.camY)-rp.history.xy)+pin/scale)*rp.history.z;
+  let uv=(previous-.5)/(vec2f(size)*2.);
+  if(rp.history.w>0. && all(uv>vec2f(0.)) && all(uv<vec2f(1.))) {
+    let old=textureSampleLevel(lastShape,lastSampler,uv,0.);
+    let prior=old.xyz/max(.006,old.w);
+    let delta=prior.x-depth;
+    // Direct contact tracks the instantaneous rim. Below it, let a
+    // receding crest change direction continuously, even if it moves
+    // several pixels between frames. Reject jumps to another layer.
+    let inner=smoothstep(1.,12.,min(raw,prior.x));
+    let trust=smoothstep(.045,.53,old.w)*(1.-smoothstep(16.,38.,abs(delta)));
+    let keep=exp(-rp.history.w*mix(27.,15.,inner))*trust;
+    depth+=delta*keep*inner;
+    tilt=mix(tilt,prior.y,keep);
+    motion=max(rough,.49*smoothstep(.48,4.8,abs(delta))*trust);
+    motion=mix(motion,prior.z,keep);
+  }
+  // Premultiply the geometry by confidence. Bilinear reconstruction
+  // beside a dry edge cannot pull the height towards the screen origin.
+  // A former pool must not lend its reflection to an airborne thread.
+  return vec4f(depth,tilt,motion,1.)*min(strength,body);
+}
+@compute @workgroup_size(8,8)
+fn fitSurface(@builtin(global_invocation_id) id:vec3u){
+  let size=vec2i(textureDimensions(nextShape));
+  let q=vec2i(id.xy);
+  if(any(q>=size)){return;}
+  textureStore(nextShape,q,fitWater(q,size));
+}
+`;
+
+  // The near surface follows the rim. Deep rays see a much wider patch of
+  // the same pool. Estimate the long wave at 1/8 resolution, after the
+  // narrow fit has rejected spray. Store no colour and never use the broad
+  // fit as coverage or to decide whether a light ray hits water.
+  // Carry height, slope and bend with their rates at this resolution.
+  var WGSL_LAKE_SWELL = /* wgsl */ `
+@group(0) @binding(1) var nearShape: texture_2d<f32>;
+@group(0) @binding(2) var linearShape: sampler;
+@group(0) @binding(3) var swellOut: texture_storage_2d<rgba16float,write>;
+@group(0) @binding(4) var lastWave: texture_2d<f32>;
+@group(0) @binding(5) var lastRate: texture_2d<f32>;
+@group(0) @binding(6) var rateOut: texture_storage_2d<rgba16float,write>;
+
+fn smoothSwell(q:vec2i, pin:vec2f, measured:vec3f, valid:f32) {
+  let dt=rp.history.w;
+  var wave=measured;
+  var rate=vec3f(0.);
+  // Match the same point in the mine, including fractional camera pans
+  // and zoom. Both depths are offsets from this point in world units.
+  let previous=(vec2f(rp.camX,rp.camY)-rp.history.xy+pin/rp.dpws)*rp.history.z;
+  let uv=previous/(8.*vec2f(textureDimensions(lastWave)));
+  if(dt>0. && valid>.001 && all(uv>vec2f(0.)) && all(uv<vec2f(1.))){
+    let old=textureSampleLevel(lastWave,linearShape,uv,0.);
+    let speed=textureSampleLevel(lastRate,linearShape,uv,0.);
+    let norm=max(.01,old.w);
+    let prior=(old.xyz+vec3f(speed.w,0.,0.))/norm;
+    let gap=prior-measured;
+    // A larger jump here is a new pool or exposed shelf. A dry texel
+    // already wrote zero confidence, so newly wetted cells start fresh.
+    let trust=smoothstep(.12,.84,old.w)*smoothstep(.18,.91,valid)*
+              (1.-smoothstep(28.,53.,abs(gap.x)));
+    // Exact critically damped step for a constant measurement over dt.
+    // The velocity can reverse smoothly through a crest. The plane
+    // approaches a new level without ringing or storing any colour.
+    let omega=18.; // About 0.22 seconds to cover 90% of a step.
+    let decay=exp(-omega*dt);
+    let v=speed.xyz/norm;
+    let step=(v+omega*gap)*dt;
+    wave=measured+(gap+step)*(decay*trust);
+    rate=(v-omega*step)*(decay*trust);
+  }
+  // Carry the half-float rounding remainder. A settling wave can move
+  // less than one representable depth step per frame on a fast display.
+  let weighted=vec4f(wave,1.)*valid;
+  let residual=weighted.x-quantizeToF16(weighted.x);
+  textureStore(swellOut,q,weighted);
+  textureStore(rateOut,q,vec4f(rate*valid,residual));
+}
+
+@compute @workgroup_size(8,8)
+fn fitSwell(@builtin(global_invocation_id) id:vec3u) {
+  let size=textureDimensions(swellOut);
+  if(any(id.xy>=size)){return;}
+  let q=vec2i(id.xy);
+  let pin=vec2f(q)*8.+4.;
+  let dims=vec2f(textureDimensions(nearShape))*2.;
+  let scale=rp.dpws;
+  let uv=(pin-.5)/dims;
+  let center=textureSampleLevel(nearShape,linearShape,uv,0.);
+  // A coarse texel can straddle the bank. Also test the two ends of
+  // the cell before skipping an empty neighbourhood.
+  let near=vec2f(3.,3.)/dims;
+  if(center.w+textureSampleLevel(nearShape,linearShape,uv+near,0.).w+
+              textureSampleLevel(nearShape,linearShape,uv-near,0.).w<.003){
+    textureStore(swellOut,q,vec4f(0.));
+    textureStore(rateOut,q,vec4f(0.));
+    return;
+  }
+  var sum=vec2f(0.);
+  var moments=vec3f(0.);
+  var weight=0.;
+  // Symmetric quadrature. Rising lips have a smaller projected area
+  // than the water beneath them. Cap their leverage on the far plane.
+  for(var i=-14;i<=14;i++){
+    let dx=8.25*f32(i);
+    let u=uv.x+dx*scale/dims.x;
+    if(u<0. || u>1.){continue;}
+    let a=exp2(-.000212*dx*dx);
+    for(var j=-1;j<=1;j++){
+      let dy=11.*f32(j);
+      let v=uv.y+dy*scale/dims.y;
+      if(v<0.||v>1.){continue;}
+      let tap=textureSampleLevel(nearShape,linearShape,vec2f(u,v),0.);
+      let h=tap.x/max(.01,tap.w)-dy;
+      let falloff=select(.26,.48,j==0);
+      let w=a*falloff*smoothstep(.035,.74,tap.w)*smoothstep(1.,13.,h+dy);
+      weight+=w;
+      sum+=vec2f(dx,h)*w;
+      moments+=vec3f(dx*dx,h*h,dx*h)*w;
+    }
+  }
+  let divisor=max(.01,weight);
+  let avg=sum/divisor;
+  let cov=moments/divisor-vec3f(avg*avg,avg.x*avg.y);
+  let slope=cov.z/(cov.x+205.);
+  let depth=avg.y-slope*avg.x;
+  let bend=sqrt(max(0.,cov.y-slope*cov.z));
+  let valid=smoothstep(.75,5.4,weight);
+  smoothSwell(q,pin,vec3f(depth,-slope,bend),valid);
+}
+`;
+
+  // Optical surface for the side view. Distances, wavelengths and blur
+  // footprints below are in world pixels. The solver and the reflection
+  // both use the same frame's particle splats and subpixel camera.
+  var WGSL_LAKE_OPTICS = /* wgsl */ `
+@group(2) @binding(0) var litScene: texture_2d<f32>;
+@group(2) @binding(1) var surfaceY: texture_2d<f32>;
+@group(2) @binding(2) var sceneSampler: sampler;
+@group(2) @binding(3) var longWave: texture_2d<f32>;
+
+fn surfaceShape(p:vec2f) -> vec4f {
+  let q=(p-.5)/(vec2f(textureDimensions(surfaceY))*2.);
+  let v=textureSampleLevel(surfaceY,sceneSampler,q,0.);
+  return vec4f(v.xyz/max(.006,v.w),v.w);
+}
+fn sceneAt(p:vec2f) -> vec3f {
+  let rgb=textureSampleLevel(litScene,sceneSampler,p/vec2f(rp.canvasW,rp.canvasH),0.).rgb;
+  return rgb*rgb;
+}
+
+// The visible plane is foreshortened. A circular wave on it looks
+// elliptical from the rig. Two packets can cross without a reset.
+fn wakeAt(event:vec4f, pos:vec2f, level:f32) -> vec3f {
+  if(event.w<=0.){return vec3f(0.);}
+  let delta=vec2f(pos.x-event.x,(pos.y-event.y)*2.36);
+  let r=length(delta);
+  let age=event.z;
+  let path=r-122.*age;
+  let tail=1.-smoothstep(.77,2.25,age);
+  let env=exp2(-.00115*path*path)*smoothstep(0.,.13,age)*tail*event.w*
+    (1.-smoothstep(26.,65.,abs(event.y-level-35.)))*inverseSqrt(1.+r*.015);
+  // The steeper part disperses first. At distance the same ring
+  // should roll slowly through the image as its shorter ripples fade.
+  let ageK=smoothstep(.08,1.55,age);
+  let phase=path*mix(.226,.154,ageK)-.00045*path*path;
+  let wave=(sin(phase)+.125*(1.-ageK)*sin(phase*1.52+.6))*(1.-.41*ageK);
+  return vec3f(delta/max(1.,r)*wave, pow(max(0.,cos(phase)),6.))*env;
+}
+fn reflectPool(p:vec2f, wp:vec2f, foam:f32, brine:f32, body:vec3f, bulk:f32, here:vec4f) -> vec3f {
+  let silver=smoothstep(.12,.92,brine);
+  let scale=rp.dpws;
+  // Separate the optical depth from the elevation of individual fingers
+  // of spray. Integrate the low-frequency fit across a footprint rather
+  // than taking the centre of a single coarse cell near a breaking rim.
+  let spanTex=1./vec2f(textureDimensions(longWave));
+  let uv=p*spanTex*.125;
+  let sx=vec2f(1.33*spanTex.x,0.);
+  let sy=vec2f(0.,.64*spanTex.y);
+  let top=textureSampleLevel(longWave,sceneSampler,uv-sy,0.);
+  let base=textureSampleLevel(longWave,sceneSampler,uv+sy,0.);
+  let flank=textureSampleLevel(longWave,sceneSampler,uv-sx,0.)+
+            textureSampleLevel(longWave,sceneSampler,uv+sx,0.);
+  var low=.26*textureSampleLevel(longWave,sceneSampler,uv,0.)+.22*flank+.15*(top+base);
+  low.x+=.15*(top.w-base.w)*5.12/scale;
+  let wideFit=low.xyz/max(.008,low.w);
+  let available=smoothstep(.025,.65,low.w);
+  let spread=smoothstep(1.,28.,max(here.x,wideFit.x))*available;
+  let curl=smoothstep(1.,14.,wideFit.z)*available;
+  // Reconstruct the short creases with a continuous horizontal filter.
+  let dim=vec2f(textureDimensions(surfaceY));
+  let at=(p-.5)/(2.*dim);
+  let da=vec2f(1.48/dim.x,0.);
+  let db=vec2f(3.4/dim.x,0.);
+  let patchA=textureSampleLevel(surfaceY,sceneSampler,at-da,0.)+textureSampleLevel(surfaceY,sceneSampler,at+da,0.);
+  let patchB=textureSampleLevel(surfaceY,sceneSampler,at-db,0.)+textureSampleLevel(surfaceY,sceneSampler,at+db,0.);
+  let total=.22*here.w*vec4f(here.xyz,1.)+.26*patchA+.13*patchB;
+  let fine=mix(here.xyz,total.xyz/max(.008,total.w),smoothstep(.5,6.,here.x));
+  let nearDepth=max(0.,fine.x);
+  // Short creases should turn the top of the reflection. At depth
+  // let the larger wave carry it and limit a single crest's leverage.
+  let delta=nearDepth-wideFit.x;
+  let bounded=delta*inverseSqrt(1.+delta*delta*.023);
+  let opticalDepth=wideFit.x+bounded*mix(.11,.035,curl);
+  let d=clamp(mix(nearDepth,opticalDepth,spread),0.,216.);
+  let slope=mix(fine.y,wideFit.y+.085*clamp(fine.y-wideFit.y,-.32,.32),spread);
+  let support=bulk*mix(smoothstep(.035,.74,here.w),1.,spread);
+  let cabDelta=wp-rp.rig.xy;
+  let level=p.y-d*scale;
+  let reach=1.-smoothstep(145.,202.,d);
+  let t=rp.reconstruction.z;
+  let receiver=vec2f(wp.x,wp.y-d);
+  let openSky=1.-smoothstep(8.,100.,receiver.y-rp.reconstruction.y);
+  let x=wp.x-rp.reconstruction.w*.115*openSky;
+  // Confine the short pressure wake to an ellipse around the cab.
+  let speed=smoothstep(45.,280.,rp.rig.w);
+  let radius=vec2f(24.+10.*speed,31.+13.*speed);
+  let churn=smoothstep(.06,.36,rp.rig.z)*(1.-smoothstep(.36,1.,length(cabDelta/radius)));
+  let agitation=saturate(smoothstep(.04,.46,abs(slope))*.49+mix(fine.z,curl,.74*spread)*.50+
+    foam*.54+churn*.71);
+  let rough=.34+.22*openSky+.63*agitation;
+  let s=distance(receiver,rp.rose.xy)-(1.9-rp.rose.z)*212.;
+  let pulse=smoothstep(0.,.43,rp.rose.z)*exp(-s*s*.00069)*silver;
+  let wake=wakeAt(rp.wave0,wp,receiver.y)+wakeAt(rp.wave1,wp,receiver.y);
+  // Sub-pixel capillary motion only redirects the source lookup.
+  // An oblique pair keeps it from stretching a row of bright glass
+  // across the pool. The measured normal carries the larger wave.
+  let grain=vec2f(.090*x+.121*d-1.33*t, -.074*x+.091*d+.83*t);
+  let facets=vec2f(sin(grain.x)+.44*sin(1.76*grain.y),cos(grain.y)+.39*sin(1.74*grain.x));
+  let offset=facets*(.26+.51*openSky+1.28*agitation);
+  let flash=sin(s*.125+d*.29)*pulse;
+  // A recessed outdoor pool sees over the far bank. As the sightline
+  // leaves the rim, lift it by the setback from the turf. A deep shaft
+  // loses this correction before it reaches the next layer of rock.
+  let bath=rp.reconstruction.y<0.;
+  let setback=max(0.,receiver.y-rp.reconstruction.y);
+  let bank=min(32.,setback)*openSky*smoothstep(.3,6.,d);
+  // The ordinary hollows are shallow. Foreshorten the higher scenery
+  // into their existing pools. Preserve the local slope by the rim.
+  let glass=select(0.,1.,rp.rose.x>0.)*silver*
+    (1.-smoothstep(110.,185.,abs(wp.x-rp.rose.x)))*
+    (1.-smoothstep(52.,110.,abs(receiver.y-rp.rose.y-154.)));
+  // An elevated pool only has the sky above it. Use a wider
+  // reflection there so that the upper rays stay inside the frame.
+  let pitch=mix(4.15,2.12+.75*smoothstep(0.,18.,setback),openSky);
+  let ratio=select(mix(pitch,2.03,silver)+7.25*glass,4.9,bath);
+  let len=d*mix(1.5,ratio,smoothstep(0.,11.,d))+bank+d*.00255*d;
+  let strength=smoothstep(0.,16.,d);
+  let tilt=clamp(slope,-.36,.36);
+  let normal=normalize(vec2f(tilt*.3,-1.));
+  let ray=reflect(vec2f(0.,1.),normal);
+  let span=min(len,92.);
+  // In the glass basin the distant panes converge toward the
+  // window axis. Only backed-up brine near the window catches it.
+  let glassRay=(wp.x-rp.rose.x)*.78*glass*smoothstep(24.,140.,len);
+  let drift=(ray.x*span*.52+offset.x+1.36*flash+2.18*wake.x)*strength+glassRay;
+  let lift=max(0.,len+(offset.y+2.04*flash+tilt*span*.23+2.68*wake.y)*strength);
+  let src=vec2f(p.x+drift*scale,level-lift*scale);
+  // The side-view projection compresses the vertical axis by over two.
+  // Fade that edge over a proportionally wider range of source pixels.
+  let edge=vec2f(min(src.x,rp.canvasW-src.x),src.y)/scale;
+  let frame=smoothstep(vec2f(0.),vec2f(24.,56.),edge);
+  var visibility=frame.x*frame.y*support*reach*(1.-churn);
+  // A break in the bed exposes another room. A reflection must stop at
+  // the first rock face, even when two bodies of water overlap on screen.
+  for(var i=1;i<=10;i++){
+    let u=f32(i)/10.;
+    if(compositeTerrainSolid(receiver+vec2f(drift,-lift)*u)){
+      visibility*=smoothstep(.81,1.,u);
+      break;
+    }
+  }
+  // An elliptical footprint covers more of the source as wave motion
+  // increases. The longer horizontal taps collect light on folded crests.
+  let blur=scale*(.4+strength*(.29+rough*.97+len*.0027+1.15*(1.-support)));
+  let width=vec2f(blur,tilt*.6*blur);
+  let height=vec2f(.13*blur,blur*1.54);
+  let core=sceneAt(src);
+  let wide=sceneAt(src-width)+sceneAt(src+width);
+  let tall=sceneAt(src-height)+sceneAt(src+height);
+  let glints=sceneAt(src-width*3.4)+sceneAt(src+width*3.4);
+  let sample=core*.36+wide*.17+tall*.12+glints*.03;
+  let mirror=sqrt(max(vec3f(0.),sample));
+  let luminance=dot(mirror,vec3f(.2126,.7152,.0722));
+  let glimmer=smoothstep(.3,.88,luminance);
+  let tint=mix(vec3f(.80,1.01,1.08),vec3f(1.04,1.016,1.08),silver);
+  // Use the water's own scattering in shadows, with enough contrast
+  // for a dark pine or a bright lantern to read against the sky.
+  let image=mix(vec3f(luminance),mirror,1.13)*tint;
+  let reflection=image+(.17*openSky*(1.-silver))*(1.-image)*body;
+  let fog=1.-exp(-d*mix(.0084,.00215,silver));
+  // Absorption and foam vary with depth and the measured break in
+  // the surface. No painted bands pass through a still reflection.
+  let steel=mix(vec3f(.073,.169,.282),vec3f(.034,.083,.157),smoothstep(0.,130.,d));
+  let scatter=mix(vec3f(.14,.32,.49),mirror,.25);
+  let soft=mix(steel,scatter,agitation*.48);
+  let medium=mix(body,mix(soft,vec3f(.63,.83,.98),foam*.51),silver);
+  let fresnel=.56+.14*pow(1.-smoothstep(0.,95.,d),2.);
+  let reflectance=mix(fresnel+.40*glimmer,.98,silver);
+  let clarity=(1.-smoothstep(.15,.88,foam)*.49)*(1.-.4*agitation);
+  // A faint reflection of the lodge lights leaves the current warmth
+  // and mineral treatment readable in the copper tub.
+  let finish=select(mix(.32,1.,smoothstep(.2,5.,d)),.44,bath);
+  let weight=visibility*min(1.,reflectance)*(1.-fog*.69)*clarity*finish;
+  var rgb=mix(medium,reflection,weight);
+  // Keep the existing rim highlights and add light from this frame.
+  let returnLight=max(vec3f(0.),glints-.72)*.067*glimmer;
+  rgb+=returnLight*visibility*finish*(.48+.52*silver)+visibility*pulse*(1.-rgb)*(.042+.09*glimmer);
+  return clamp(rgb,vec3f(0.),vec3f(1.));
+}
+`;
+
   var WGSL_SURFACE_COMPOSITE = /* wgsl */ `
 @group(0) @binding(1) var fieldTex : texture_2d<f32>;
 @group(0) @binding(5) var snowTex : texture_2d<f32>;
@@ -8350,6 +8877,13 @@ fn bridgeTap(px : vec2<f32>, off : vec2<f32>) -> f32 {
   return textureLoad(fieldTex, vec2<i32>(sp), 0).r;
 }
 
+// A single drop catches the same sky as the pool. Count its compact
+// footprint only for light, never for bridging a gap to a wall.
+fn creekMass(px : vec2i) -> f32 {
+  let sample = textureLoad(fieldTex, px, 0);
+  return max(sample.r, 2. * sample.a * rp.surf.w);
+}
+
 @fragment
 fn fs(in : VOut) -> @location(0) vec4<f32> {
   let wp = vec2<f32>(rp.camX, rp.camY) + in.pos.xy / max(rp.dpws, 0.001);
@@ -8357,6 +8891,8 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   let open = 1.0 - terrain.r;
   if (open <= 0.001) { discard; }
   var fieldPx = in.pos.xy;
+  var f = textureLoad(fieldTex, vec2i(fieldPx), 0);
+  let film = f.a * rp.surf.w;
   // Rounded cutaways can expose a few pixels inside a collision tile.
   // Continue the adjacent liquid field into just that visible sliver;
   // never add particles or transfer water across the physical wall.
@@ -8376,10 +8912,12 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
       let dist = dot(sample - wp, sample - wp);
       if (dist < best) { best = dist; nearest = sample; }
     }
-    if (best < 144.0) { fieldPx = (nearest - vec2<f32>(rp.camX, rp.camY)) * rp.dpws; }
+    if (best < 144.0) {
+      fieldPx = (nearest - vec2<f32>(rp.camX, rp.camY)) * rp.dpws;
+      fieldPx = clamp(fieldPx, vec2<f32>(0.0), vec2<f32>(rp.canvasW - 1.0, rp.canvasH - 1.0));
+      f = textureLoad(fieldTex, vec2i(fieldPx), 0);
+    }
   }
-  fieldPx = clamp(fieldPx, vec2<f32>(0.0), vec2<f32>(rp.canvasW - 1.0, rp.canvasH - 1.0));
-  let f = textureLoad(fieldTex, vec2<i32>(fieldPx), 0);
   // Contour cutaways and contact seams borrow their body from another pixel.
   // Material pigment must follow the same sample and normalization mass.
   var pigmentPx = fieldPx;
@@ -8498,6 +9036,10 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   // Let the body separate over a broad density range. Grain detail stays
   // visible through this blend rather than vanishing before a pile forms.
   let snowAlpha = smoothstep(0.58, 1.25, snowMass);
+  // Resolve the stream and pool as a single silhouette before lighting.
+  // Only the body can extend into contact seams or rounded cutaways.
+  let filmAlpha = smoothstep(.17, .71, film) * mix(.83, 1., smoothstep(.7, 2.4, film));
+  aWaterEdge = max(aWaterEdge, filmAlpha);
   if (aWaterEdge <= 0.001 && aOilEdge <= 0.001 && snowAlpha <= 0.001) { discard; }
   // Hosts without a visual contour retain their square obstacle boundary.
   if (terrainRenderRect.z <= 0.0 && compositeTerrainSolid(wp)) { discard; }
@@ -8508,11 +9050,94 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   // still read as plain water.
   let bodyK = smoothstep(t * 0.6, t * 1.6, f.r);
   let foam = clamp(f.g / max(f.r, 0.001), 0.0, 1.0) * bodyK;
+  let lamp = workLampAt(wp);
+  // The particle collider is narrower than the painted cab. Transmit
+  // the glass, then feather out over the brass and the adjoining metal.
+  // Leave snow opaque beyond the cab, even with the lens buried.
+  let dp = wp - rp.lampAxis.xy;
+  let lens = length(dp - rp.lampAxis.zw);
+  let lampOn = select(0.,1.,rp.lampBeam.x > 0.);
+  let glass = lampOn * (1. - smoothstep(1.4, 3.6, lens));
+  let halo = rp.lampBeam.x * (1. - smoothstep(1.,10.,lens));
+  let local = vec2f(dot(dp,rp.cabBasis.xy),dot(dp,rp.cabBasis.zw));
+  let cab = lampOn * (1. - smoothstep(.72, 1.14, length((local + vec2f(7.6,-2.3)) / vec2f(9.,9.4))));
   var waterRGB = mix(rp.waterColor.rgb, rp.waterFoam.rgb, foam);
-  // v25.57 bath: warm the water by its mean temperature (field A / water
-  // weight). f.a is 0 with the bath off, so heatN 0 -> no tint (byte-exact
-  // old look). Tint fights foam so hot churn still reads as hot, not white.
-  let heatN = clamp(f.a / max(f.r, 0.001), 0.0, 2.0);
+  var transparency=1.;
+  if(rp.reconstruction.y!=0. && aWaterEdge>.001) {
+    // Keep the glint local to the lip. Following each column to its
+    // first gap made a tiny ripple or bubble stripe the entire pool.
+    // The body instead has a smooth world-space wash, independent of
+    // the particles above it. Only the immediate rim can brighten.
+    let sunny=rp.waterFoam.a;
+    let inBath = rp.reconstruction.y < 0.;
+    let below=wp.y-rp.reconstruction.y;
+    let outdoor=1.-smoothstep(48.,186.,below);
+    let daylight=mix(.43,.29+.71*sunny,outdoor);
+    let lip=vec2i(fieldPx-vec2f(0.,1.35*rp.dpws));
+    let across=vec2i(max(1,i32(.92*rp.dpws)),0);
+    let bound=vec2i(textureDimensions(fieldTex))-1;
+    let center=creekMass(clamp(lip,vec2i(0),bound));
+    let left=creekMass(clamp(lip-across,vec2i(0),bound));
+    let right=creekMass(clamp(lip+across,vec2i(0),bound));
+    var cap=1.-dot(smoothstep(vec3f(.47*t),vec3f(1.17*t),vec3f(left,center,right)),vec3f(.2,.6,.2));
+    // A tall falling thread has very little water across it. Light its
+    // exposed side and keep its colour shallow until it rejoins the pool.
+    let thread = filmAlpha * (1. - smoothstep(1., 3., f.r));
+    if (thread > 0.) {
+      let side = vec2i(max(vec2f(0.), in.pos.xy - vec2f(1.1, .35) * rp.dpws));
+      cap = max(cap, thread * .77 * (1. - smoothstep(.3, 1.6, creekMass(side))));
+    }
+    let body=mix(.53,.09+.81*smoothstep(19.,88.,below),outdoor);
+    let deep=body*(1.-.84*max(thread,cap));
+    let openWater=mix(vec3f(.09,.28,.47),vec3f(.13,.60,.68),daylight);
+    let shade=vec3f(.045,.16,.31)+rp.waterColor.rgb*daylight*.28;
+    let surface=mix(openWater,shade,deep);
+    let clock=rp.reconstruction.z;
+    let drift=rp.reconstruction.w;
+    let crosswind=wp.x-drift*.135;
+    let facets=sin(crosswind*.17-clock*1.4)+.68*sin(crosswind*.39+clock*2.2)+.52*sin(wp.x*.061+clock*.7);
+    let reflection=cap*(.27+.52*smoothstep(-.55,1.48,facets)*daylight);
+    let glint=mix(vec3f(.54,.81,.96),vec3f(.93,1.,.92),sunny);
+    let foamLight=mix(vec3f(.53,.82,.90),glint,.62);
+    waterRGB=mix(surface,foamLight,clamp(foam*1.62,0.,1.));
+    waterRGB=mix(waterRGB,glint,reflection);
+    // Preserve the moving headlamp and the view through the cab.
+    let scatter = mix(vec3f(.98,.74,.37),vec3f(.29,.92,.86),rp.lampBeam.z);
+    waterRGB += (1. - waterRGB) * scatter * lamp * (.20 + .46 * cap + .19 * foam + .24 * rp.lampBeam.z);
+    transparency=.84+.14*deep+.15*cap;
+    transparency *= 1. - max(.80 * glass, .78 * cab);
+    waterRGB += (1. - waterRGB) * scatter * .32 * halo;
+    if (inBath) {
+      // Two fixed lanterns above the copper. Broken highlights track the
+      // local surface and thin falling edges, including the splash at entry.
+      let treatment = floor(rp.reconstruction.w * 0.5);
+      let warmth = rp.reconstruction.w - 2. * treatment;
+      let x = wp.x + rp.reconstruction.y;
+      let edge = vec2i(max(1, i32(2. * rp.dpws)), 0);
+      let slope = clamp(creekMass(vec2i(fieldPx) - edge) - creekMass(vec2i(fieldPx) + edge), -1., 1.);
+      let flicker = sin(1.9*clock + .26*x + wp.y*.23) + .47*sin(x*.57 - clock*2.3);
+      let lampDist = abs(abs(x + 14.*slope + 5.*flicker) - 167.);
+      let lantern = 1. - smoothstep(3., 53., lampDist);
+      let sky = vec3f(.46, .98, .97) * (.86 + .14*sunny);
+      let pool = mix(vec3f(.015,.33,.54), vec3f(.0,.56,.57), warmth);
+      let scatterK = .74 * (1. - .86 * max(cap,thread));
+      waterRGB = mix(sky, pool, scatterK);
+      waterRGB += (.06 + .04*flicker) * vec3f(.13,.64,.69) * (1.-scatterK);
+      if (treatment == 1.) {waterRGB = mix(waterRGB,vec3f(.19,.79,.86),.32);}
+      if (treatment == 2.) {waterRGB = mix(vec3f(.97,.73,.24),vec3f(.51,.18,.045),scatterK);}
+      if (treatment == 3.) {waterRGB = mix(vec3f(.82,.66,1.),vec3f(.29,.16,.62),scatterK);}
+      let wave = sin(.063*x+1.9*clock+.11*wp.y) + .65*sin(.11*x-.21*wp.y+1.3*clock);
+      let caustic = pow(max(0., .6*wave), 5.);
+      waterRGB += vec3f(.085,.135,.125)*caustic + vec3f(.22,.14,.04)*lantern*(.34+.12*flicker);
+      let sheen = cap * (.43 + .40*smoothstep(-.9, .9, flicker));
+      waterRGB = mix(waterRGB, vec3f(.80, .98, 1.), min(1., sheen + 1.35*foam));
+      waterRGB = mix(waterRGB, vec3f(1., .84, .45), lantern * (.75*cap + .07*thread));
+      transparency = .79 + .16*scatterK + .14*cap;
+    }
+  }
+  // Bath heat is the temperature-weighted sum divided by water mass.
+  // Creek film uses the same channel and must never add a thermal tint.
+  let heatN = select(clamp(f.a / max(f.r, 0.001), 0.0, 2.0), 0., rp.surf.w > 0.5);
   // v25.95: soft thermal ramp (1 - e^-kT). Temperature in the tub is nearly
   // bimodal, so a linear tint painted a hard border; the exponential gives
   // a wide warm halo around a hot core and the interface reads as a glow.
@@ -8520,14 +9145,36 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   let midRGB = mix(rp.waterColor.rgb, rp.bathTint.rgb, 0.45) * 1.08;
   waterRGB = mix(waterRGB, midRGB, clamp(warmK * 1.6, 0.0, 1.0));
   waterRGB = mix(waterRGB, rp.bathTint.rgb, clamp(warmK * warmK, 0.0, 1.0));
-  let pigment = textureLoad(pigmentTex, vec2<i32>(pigmentPx), 0);
+  let mineral = textureLoad(pigmentTex, vec2<i32>(pigmentPx), 0);
+  var pigment = mineral;
+  if (rp.rose.w>0.) {
+    let rgb=mineral.r*mineralRGB(2u)+mineral.g*mineralRGB(3u)+mineral.b*mineralRGB(4u);
+    pigment=vec4f(rgb,mineral.a);
+  }
   if (pigment.a > 0.001) {
     let pigmentFraction = clamp(pigment.a / max(pigmentMass, 0.001), 0.0, 1.0);
     let pigmentRGB = pigment.rgb / pigment.a;
     let pigmentFoam = mix(pigmentRGB, vec3<f32>(0.93, 0.91, 0.82), foam * 0.35);
     waterRGB = mix(waterRGB, pigmentFoam, pigmentFraction);
   }
-  var outA = aWaterEdge * rp.waterColor.a;
+  // Reflection affects colour only. Keep the live contact, spray, lamp
+  // transparency and cutaway coverage exactly as in the ordinary draw.
+  let waterShare=1.-saturate((mineral.g+mineral.b)/max(.001,pigmentMass));
+  if(rp.rose.w>0. && aWaterEdge>.01 && f.r>t-s && waterShare>.001){
+    let shape=surfaceShape(fieldPx);
+    let receiver=waterShare*smoothstep(.008,.23,shape.w);
+    let bulk=smoothstep(t-s,t,f.r);
+    if(receiver>0.){
+      let brine=saturate(mineral.r/max(.001,pigmentMass));
+      let glossy=reflectPool(fieldPx,wp,foam,brine,waterRGB,bulk,shape);
+      // Reintroduce only the light covered by the reflection. Airborne
+      // water already has the lamp and needs no second application.
+      let beamTint=mix(vec3f(1.,.81,.48),vec3f(.35,.83,.97),rp.lampBeam.z);
+      let nearLight=lamp*(.12+.24*rp.lampBeam.z)+.25*halo;
+      waterRGB=mix(waterRGB,mix(glossy,beamTint,min(.66,nearLight)),receiver);
+    }
+  }
+  var outA = aWaterEdge * rp.waterColor.a * transparency;
   var outRGB = waterRGB * outA;
   // Oil composites over water.
   let oilA = aOilEdge * rp.oilColor.a;
@@ -8545,11 +9192,125 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let normal = normalize(vec3<f32>(l-r,u-d,2.4));
     let diffuse = clamp(dot(normal,normalize(vec3<f32>(-0.45,-0.65,0.8))),0.0,1.0);
     let base = mineralRGB(5u);
-    let shade = mix(base * vec3<f32>(0.94,0.94,0.94),base,0.55+diffuse*0.45);
-    outRGB = outRGB * (1.0-snowAlpha) + shade * snowAlpha;
-    outA = outA * (1.0-snowAlpha) + snowAlpha;
+    let buried = textureLoad(snowTex, clamp(q - vec2<i32>(0,3*radius),lo,hi),0).r;
+    let rim = 1. - smoothstep(.32,1.35,buried);
+    let shade = mix(base*vec3f(.64,.78,.93),min(vec3f(1.),base*vec3f(1.03,1.04,1.08)),.26*diffuse+.74*rim);
+    let exposure = max(0.,dot(normal.xy,-rp.lampAxis.zw));
+    let powder = mix(shade,vec3f(1.,.83,.52),max(.74 * halo, lamp * (.32 + .45 * exposure + .18 * rim)));
+    let cover = snowAlpha * (1. - max(.85 * glass, .87 * cab));
+    outRGB = outRGB * (1.0-cover) + powder * cover;
+    outA = outA * (1.0-cover) + cover;
   }
   return vec4<f32>(outRGB, outA) * open;
+}
+
+// A second path for the rose and the moving work lamp. Cast a fan from
+// each source. Each strip follows its first hit on a supported
+// brine surface. Adjacent strips can cross, concentrating the return.
+// No extra texture, readback, drawing of the world or feedback loop.
+struct LightStrip {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) tint: vec3f,
+  @location(2) intensity: f32
+};
+@vertex
+fn returnVS(@builtin(vertex_index) id:u32, @builtin(instance_index) rayIndex:u32) -> LightStrip {
+  var out:LightStrip;
+  out.pos=vec4f(-2.,-2.,0.,1.);
+  let lamp=rayIndex>=288u;
+  let camera=vec2f(rp.camX,rp.camY);
+  let emitter=(select(rp.rose.xy,rp.lampAxis.xy,lamp)-camera)*rp.dpws;
+  var dir=vec2f((f32(rayIndex)-143.5)*.011,1.);
+  if(lamp){
+    let axis=rp.lampAxis.zw;
+    dir=axis+vec2f(-axis.y,axis.x)*((f32(rayIndex)-335.5)/48.);
+    if(dir.y<.08){return out;}
+  }
+  let size=vec2f(rp.canvasW,rp.canvasH);
+  let ray=normalize(dir);
+  let glass=emitter+ray*select(70.,1.,lamp)*rp.dpws;
+  if(any(glass<vec2f(0.)) || any(glass>=size)){return out;}
+  // First intersection. Reject ejected beads and air pockets by
+  // asking for a continuous surface on both sides of the contact.
+  var hit=vec2f(0.);
+  for(var step=0;step<46;step++){
+    let probe=emitter+dir*select(69.+5.*f32(step),2.+2.*f32(step),lamp)*rp.dpws;
+    if(probe.y>=size.y){break;}
+    if(any(probe<vec2f(0.)) || probe.x>=size.x){continue;}
+    let field=surfaceShape(probe);
+    if(field.w<.22 || field.x<-.45 || field.x>8.){continue;}
+    let top=probe.y-field.x*rp.dpws;
+    if(top<=emitter.y){return out;}
+    hit=vec2f(emitter.x+(top-emitter.y)*dir.x/dir.y,top);
+    break;
+  }
+  if(hit.y<=0. || hit.x<0. || hit.x>=size.x || hit.y+5.*rp.dpws>=size.y){return out;}
+  let foot=hit+vec2f(0.,5.*rp.dpws);
+  let minerals=textureLoad(pigmentTex,vec2i(foot),0);
+  if(minerals.r<.4 || minerals.r<minerals.g+minerals.b){return out;}
+  let contact=surfaceShape(foot);
+  if(contact.w<.12){return out;}
+  let x=hit.x/rp.dpws+rp.camX;
+  let age=1.9-rp.rose.z;
+  let travel=length(hit-emitter)/rp.dpws;
+  let front=age*212.-travel;
+  let pulse=select(smoothstep(0.,.27,rp.rose.z)*smoothstep(-14.,12.,front),0.,lamp);
+  let wave=sin(.13*front)*exp(-.013*max(front,0.))*pulse;
+  let time=rp.reconstruction.z;
+  let point=camera+hit/rp.dpws;
+  // A tap can be far in front of the window. Only turn its beam when
+  // the ring reaches the ray's actual point of incidence on the brine.
+  let ring=wakeAt(rp.wave0,point,point.y)+wakeAt(rp.wave1,point,point.y);
+  let slope=clamp(contact.y,-.42,.42)+.032*sin(x*.104-time*1.24)+
+      .012*sin(x*.243+time*1.87)+wave*.109+.151*ring.x;
+  let bounce=reflect(ray,normalize(vec2f(slope,-1.)));
+  if(bounce.y>-.12){return out;}
+  let col=sqrt(sceneAt(glass)*.5+(sceneAt(glass-ray*5.*rp.dpws)+sceneAt(glass+ray*5.*rp.dpws))*.25);
+  let bright=max(col.r,max(col.g,col.b));
+  let chroma=max(vec3f(.055),col-(min(col.r,min(col.g,col.b))*.76));
+  out.tint=normalize(chroma)*1.2;
+  let energy=smoothstep(.2,.86,bright);
+  let crest=saturate(ring.z+.52*abs(ring.x));
+  var amp=.014+(.089+.186*pulse+.22*crest)*energy;
+  var extent=72.+energy*68.+pulse*92.+crest*68.;
+  if(lamp){
+    // Reuse the 64 shadow stops of the headlight. Turning the cab,
+    // mining the bank or dipping the lens changes the reflected fan.
+    let beam=workLampAt(camera+hit/rp.dpws);
+    if(beam<.012){return out;}
+    out.tint=vec3f(1.,.81,.44);
+    amp=beam*.21;
+    extent=max(0.,rp.lampBeam.y-travel)*1.2;
+  }
+  // A ray intercepted by a pillar must not light the next room.
+  for(var k=1;k<=12;k++){
+    let distance=extent*f32(k)/12.;
+    if(compositeTerrainSolid(point+bounce*distance)){
+      extent=distance;
+      break;
+    }
+  }
+  // Trace both edges of the ray footprint. Narrow crossings light
+  // overlapping dust more strongly without whitening the entire lake.
+  let corners=array<vec2f,6>(vec2f(-1,0),vec2f(1,0),vec2f(1,1),vec2f(-1,0),vec2f(1,1),vec2f(-1,1));
+  out.uv=corners[id];
+  let width=2.65+out.uv.y*8.7;
+  let offset=bounce*extent*out.uv.y+vec2f(-bounce.y,bounce.x)*out.uv.x*width;
+  let xy=hit+offset*rp.dpws;
+  out.intensity=amp*smoothstep(.13,.87,contact.w);
+  out.pos=vec4f((xy/size*2.-1.)*vec2f(1.,-1.),0.,1.);
+  return out;
+}
+@fragment
+fn returnFS(in:LightStrip) -> @location(0) vec4f {
+  let wp=vec2f(rp.camX,rp.camY)+in.pos.xy/rp.dpws;
+  let off=abs(in.uv.x);
+  let brush=(1.-smoothstep(.02,1.,off))*(1.-in.uv.y)*(1.-in.uv.y*.67);
+  let open=terrainRenderOpen(wp)*smoothstep(11.,22.,length(wp-rp.rig.xy));
+  let focus=1.-smoothstep(.0,.09,in.uv.y);
+  let a=in.intensity*brush*open*(1.+focus*.54);
+  return vec4f(in.tint*a,a);
 }
 `;
 
@@ -8617,13 +9378,14 @@ fn particleVertex(vid : u32, iid : u32, grainPass : bool) -> VOut {
   out.uv  = vec2<f32>(0.0, 0.0);
   out.alpha = 0.0;
   out.drySnow = 0u;
-  out.color = rp.waterColor.rgb;
   out.world = vec2<f32>(0.0, 0.0);
   let fl = flag[iid];
   let material = (fl & 3u) | ((fl >> 4u) & 4u);
   // Water and grains share geometry helpers, but never storage-order blending.
   // Paint grains last so overlapping soft water drops cannot wash out an edge.
   if ((material == 5u) != grainPass) { return out; }
+  // Creek drops are already shaded with the pool in the field composite.
+  if (material == 0u && rp.surf.w > 0.5) { return out; }
   out.color = mineralRGB(material);
   let frozen = (fl >> 5u) & 1u;
   let isOil  = ((fl & 3u) | ((fl >> 4u) & 4u)) == 1u;
@@ -8654,11 +9416,15 @@ fn particleVertex(vid : u32, iid : u32, grainPass : bool) -> VOut {
     out.drySnow = 1u;
     let c = corner(vid);
     let radius = f32(${LIQUID_SNOW_DIAMETER * 0.5}) * rp.dpws;
-    let off = c * radius;
+    let crystal=select(.5,f32((fl>>8u)&255u)/255.,(fl&128u)!=0u);
+    let speed=length(p.zw);
+    let dir=select(vec2f(1.,0.),p.zw/max(1.,speed),speed>1.);
+    let streak=min(1.65,speed*.0038);
+    let off=(c*radius*(.57+.96*crystal)+dir*dot(c,dir)*streak*rp.dpws);
     out.pos = vec4<f32>((scrX + off.x) / (rp.canvasW * 0.5) - 1.0,
                         1.0 - (scrY + off.y) / (rp.canvasH * 0.5), 0.0, 1.0);
     out.uv = c;
-    out.alpha = snowAlpha;
+    out.alpha = snowAlpha*select(1.,.48+.52*crystal,(fl&128u)!=0u);
     out.world = p.xy + off / max(rp.dpws, 0.001);
     // No index-based size/tint: a swap or sky-to-ground transfer must not pop.
     return out;
@@ -8747,7 +9513,8 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   // A trace of foam tint keeps a two-pixel airborne drop legible against
   // dark terrain while preserving the base-water identity.
   let dropRGB = mix(in.color, rp.waterFoam.rgb, select(0.22, 0.0, in.drySnow != 0u));
-  return vec4<f32>(dropRGB * a, a);
+  let glint = mix(dropRGB,vec3f(1.,.87,.57),workLampAt(in.world) * .65);
+  return vec4<f32>(glint * a, a);
 }
 `;
 
@@ -10559,14 +11326,14 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     instance.renderCtx     = ctx;
     instance.renderFormat  = fmt;
 
-    // RenderParams: 8 scalars, 3 colours, surface, tint, bridge and
-    // reconstruction, 36 f32 lanes. Older shaders read only their prefix.
+    // RenderParams: 48 appearance lanes, 76 lamp lanes and 20 reflection lanes.
+    // Particle-only shaders read just the prefix.
     instance.renderParamsBuf = dev.createBuffer({
       label: 'liquid.renderParams',
-      size: 192,
+      size: 144 * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
-    instance.renderParamsHost = new Float32Array(48);   // reconstruction plus opt-in grain pigments
+    instance.renderParamsHost = new Float32Array(144);
 
     // --- render bind group layout: uniform + 3 read-only particle bufs --
     var renderEntries = [
@@ -10717,18 +11484,38 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       instance.surfCompositeBGL = dev.createBindGroupLayout({
         label: 'liquid.surfCompositeBGL',
         entries: [
-          { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+          { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
           { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
-          { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
-          { binding: 3, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
-          { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+          { binding: 2, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+          { binding: 3, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+          { binding: 4, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
           { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } }
         ]
       });
-      var compMod = dev.createShaderModule({ code: WGSL_TERRAIN_RENDER + WGSL_SURFACE_COMMON + WGSL_SURFACE_COMPOSITE });
+      instance.lakeBGL=dev.createBindGroupLayout({label:'liquid.lakeOptics',entries:[
+        {binding:0,visibility:GPUShaderStage.FRAGMENT|GPUShaderStage.VERTEX,texture:{}},
+        {binding:1,visibility:GPUShaderStage.FRAGMENT|GPUShaderStage.VERTEX,texture:{}},
+        {binding:2,visibility:GPUShaderStage.FRAGMENT|GPUShaderStage.VERTEX,sampler:{}},
+        {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{}}
+      ]});
+      if (instance.liquid && instance.liquid.getReflection) {
+        var survey=dev.createShaderModule({label:'liquid.waterlines', code:WGSL_SURFACE_COMMON+WGSL_WATERLINES});
+        instance.lakeSurvey=dev.createComputePipeline({label:'liquid.waterlines',layout:'auto',
+          compute:{module:survey,entryPoint:'waterlines'}});
+        var fit=dev.createShaderModule({label:'liquid.fitSurface', code:WGSL_SURFACE_COMMON+WGSL_LAKE_FIT});
+        instance.lakeFit=dev.createComputePipeline({label:'liquid.fitSurface',layout:'auto',
+          compute:{module:fit,entryPoint:'fitSurface'}});
+        var swell=dev.createShaderModule({label:'liquid.fitSwell', code:WGSL_SURFACE_COMMON+WGSL_LAKE_SWELL});
+        instance.lakeSwell=dev.createComputePipeline({label:'liquid.fitSwell',layout:'auto',
+          compute:{module:swell,entryPoint:'fitSwell'}});
+      }
+      var compMod = dev.createShaderModule({ label:'liquid.opticalSurface',
+        code: WGSL_TERRAIN_RENDER + WGSL_SURFACE_COMMON + WGSL_LAKE_OPTICS + WGSL_SURFACE_COMPOSITE });
+      var surfaceLayout = dev.createPipelineLayout({bindGroupLayouts:[
+        instance.surfCompositeBGL, instance.terrainRenderBGL, instance.lakeBGL]});
       instance.surfCompositePipeline = dev.createRenderPipeline({
         label: 'liquid.surfComposite',
-        layout: dev.createPipelineLayout({ bindGroupLayouts: [instance.surfCompositeBGL, instance.terrainRenderBGL] }),
+        layout: surfaceLayout,
         vertex: { module: compMod, entryPoint: 'vs' },
         fragment: {
           module: compMod,
@@ -10743,6 +11530,18 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         },
         primitive: { topology: 'triangle-list' }
       });
+      if (instance.lakeSurvey) {
+        instance.lakeReturn=dev.createRenderPipeline({
+          label:'liquid.glassReturn',layout:surfaceLayout,
+          vertex:{module:compMod,entryPoint:'returnVS'},
+          fragment:{module:compMod,entryPoint:'returnFS',targets:[{
+            format:fmt,blend:{
+              color:{srcFactor:'one',dstFactor:'one-minus-src-alpha',operation:'add'},
+              alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha',operation:'add'}
+            }
+          }]}, primitive:{topology:'triangle-list'}
+        });
+      }
       instance.surfReady = true;
     } catch (eSurf) {
       instance.surfReady = false;
@@ -10793,6 +11592,113 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     }
   }
 
+  function dropLakeTargets(instance) {
+    if (instance.lakeScene) instance.lakeScene.destroy();
+    if (instance.lakeLines) instance.lakeLines.destroy();
+    if (instance.swellTex) instance.swellTex.forEach(function(tex){tex.destroy();});
+    if (instance.swellRate) instance.swellRate.forEach(function(tex){tex.destroy();});
+    instance.swellTex=instance.swellRate=null;
+    if (instance.lakeShape) instance.lakeShape.forEach(function(tex){tex.destroy();});
+    instance.lakeShape=null;
+    instance.lakeLast=null;
+    instance.lakeIndex=0;
+  }
+
+  // The shape buffers trade roles each frame, without copying them or
+  // rebinding textures. Other hosts bind one neutral texel and skip the work.
+  function lakeTargets(instance,cw,ch) {
+    var dev=instance.device;
+    dropLakeTargets(instance);
+    if (!instance.lakeSurvey) cw=ch=1;
+    instance.lakeScene=dev.createTexture({label:'liquid.litWorld',size:[cw,ch],format:'rgba8unorm',
+      usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST|GPUTextureUsage.RENDER_ATTACHMENT});
+    var size=[Math.ceil(cw/2),Math.ceil(ch/2)];
+    var usage=GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.STORAGE_BINDING;
+    var scene=instance.lakeScene.createView(), sampler=instance.terrainRenderSampler;
+    instance.lakeShape=[];
+    instance.lakeViews=[];
+    instance.lakeFits=[];
+    instance.swellGroups=[];
+    instance.swellTex=[];
+    instance.swellRate=[];
+    var small=[Math.ceil(cw/8),Math.ceil(ch/8)];
+    var views=[], broad=[], rates=[];
+    for (var i=0;i<(instance.lakeSurvey?2:1);i++) {
+      var tex=dev.createTexture({label:'liquid.lakeShape'+i,size:size,format:'rgba16float',usage:usage});
+      instance.lakeShape.push(tex);
+      views.push(tex.createView());
+      var wave=dev.createTexture({label:'liquid.longWave'+i,size:small,format:'rgba16float',usage:usage});
+      instance.swellTex.push(wave);
+      broad.push(wave.createView());
+      if (instance.lakeSurvey) {
+        var speed=dev.createTexture({label:'liquid.waveRate'+i,size:small,format:'rgba16float',usage:usage});
+        instance.swellRate.push(speed);
+        rates.push(speed.createView());
+      }
+      instance.lakeViews.push(dev.createBindGroup({label:'liquid.optics'+i,layout:instance.lakeBGL,entries:[
+        {binding:0,resource:scene},{binding:1,resource:views[i]},{binding:2,resource:sampler},
+        {binding:3,resource:broad[i]}
+      ]}));
+    }
+    if (!instance.lakeSurvey) return;
+    instance.lakeLines=dev.createTexture({label:'liquid.runHeights',size:size,format:'r32float',usage:usage});
+    var lines=instance.lakeLines.createView();
+    var params={buffer:instance.renderParamsBuf};
+    instance.lakeSurveyBG=dev.createBindGroup({label:'liquid.waterlines',layout:instance.lakeSurvey.getBindGroupLayout(0),entries:[
+      {binding:0,resource:params},{binding:1,resource:instance.surfTexView},{binding:2,resource:lines},
+      {binding:3,resource:instance.surfPigmentTexView}
+    ]});
+    for (var j=0;j<2;j++) {
+      instance.lakeFits.push(dev.createBindGroup({label:'liquid.fit'+j,layout:instance.lakeFit.getBindGroupLayout(0),entries:[
+        {binding:0,resource:params},{binding:1,resource:lines},{binding:2,resource:views[1-j]},
+        {binding:3,resource:sampler},{binding:4,resource:views[j]}
+      ]}));
+      instance.swellGroups.push(dev.createBindGroup({label:'liquid.longWave'+j,layout:instance.lakeSwell.getBindGroupLayout(0),entries:[
+        {binding:0,resource:params},{binding:1,resource:views[j]},
+        {binding:2,resource:sampler},{binding:3,resource:broad[j]},
+        {binding:4,resource:broad[1-j]},{binding:5,resource:rates[1-j]},
+        {binding:6,resource:rates[j]}
+      ]}));
+    }
+  }
+
+  function captureLakeScene(instance,cw,ch) {
+    var source=instance.mainCanvas;
+    if (!instance.lakeSurvey || !source || source.width!==cw || source.height!==ch || instance.lakeBlocked) return false;
+    var lake=instance.liquid.getReflection();
+    if (!lake) return false;
+    try {
+      instance.queue.copyExternalImageToTexture({source:source},{texture:instance.lakeScene},[cw,ch]);
+    } catch(e) {
+      // A tainted source should cost the reflection, never the solver.
+      instance.lakeBlocked=true;
+      console.warn('Sluice: scene capture unavailable',e);
+      return false;
+    }
+    var rh=instance.renderParamsHost;
+    rh[124]=lake.x; rh[125]=lake.y; rh[126]=lake.pulse; rh[127]=1;
+    rh[128]=lake.rigX; rh[129]=lake.rigY;
+    rh[130]=lake.wet || 0; rh[131]=lake.speed || 0;
+    var last=instance.lakeLast;
+    if (last && last.world===lake.world) {
+      var dt=lake.time-last.time;
+      if (dt>=0 && dt<.115) {
+        rh[132]=last.x; rh[133]=last.y; rh[134]=last.scale;
+        rh[135]=Math.max(.000001,dt);
+      }
+    }
+    instance.lakeLast={world:lake.world,time:lake.time,x:rh[0],y:rh[1],scale:rh[2]};
+    instance.lakeIndex=1-instance.lakeIndex;
+    if (lake.waves) for(var j=0;j<2;j++){
+      var wave=lake.waves[j];
+      if (!wave || lake.time-wave.at>2.25) continue;
+      var off=136+j*4;
+      rh[off]=wave.x; rh[off+1]=wave.y;
+      rh[off+2]=lake.time-wave.at; rh[off+3]=wave.strength;
+    }
+    return true;
+  }
+
   // (Re)create the offscreen field texture + the composite bind group when
   // the canvas size changes. Returns true when the surface path is usable.
   function ensureSurfaceTargets(instance, cw, ch) {
@@ -10837,6 +11743,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         size: [Math.max(1,cw),Math.max(1,ch)], format: 'r16float',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
       instance.surfSnowView = instance.surfSnowTex.createView();
+      lakeTargets(instance,cw,ch);
       instance.surfTexW = cw;
       instance.surfTexH = ch;
       instance.surfCompositeBG = instance.device.createBindGroup({
@@ -10984,11 +11891,11 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       instance.snowRenderFlags = dev.createBuffer({ label: 'liquid.snowFlightFlags', size: capacity * 4,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       // type 5 in bits [0:1,6], weather origin 3 in bits [2:3].
-      instance.queue.writeBuffer(instance.snowRenderFlags, 0, new Uint32Array(capacity).fill(77));
+      instance.snowFlightFlags = new Uint32Array(capacity);
       instance.snowRenderBG = dev.createBindGroup({ layout: instance.renderBGL, entries: [
         { binding: 0, resource: { buffer: instance.renderParamsBuf } },
         { binding: 1, resource: { buffer: instance.snowRenderPos } },
-        // Snow's fixed diameter/colour ignores aux; reuse the position buffer.
+        // This draw-only stream ignores aux. Reuse the position buffer.
         { binding: 2, resource: { buffer: instance.snowRenderPos } },
         { binding: 3, resource: { buffer: instance.snowRenderFlags } },
         { binding: 4, resource: { buffer: instance.paramsBuf } },
@@ -11011,7 +11918,11 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     for (var i = 0; i < count; i++) {
       var p = flakes[i], k = i * 4;
       host[k] = p.x; host[k + 1] = p.y; host[k + 2] = p.vx; host[k + 3] = p.vy;
+      // Bit 7 marks this draw-only stream. Size follows the crystal when
+      // the weather array is sorted or compacted after a landing.
+      instance.snowFlightFlags[i] = 77 | 128 | ((p.size * 255 | 0) << 8);
     }
+    instance.queue.writeBuffer(instance.snowRenderFlags, 0, instance.snowFlightFlags.buffer, 0, count*4);
     instance.queue.writeBuffer(instance.snowRenderPos, 0, host.buffer, 0, count * 16);
     return count;
   }
@@ -11063,28 +11974,44 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     rh[14] = LIQUID_WATER_FOAM_B; rh[15] = typeof view.snowLight === 'number' ? view.snowLight : 1;
     rh[16] = LIQUID_OIL_R;       rh[17] = LIQUID_OIL_G;
     rh[18] = LIQUID_OIL_B;       rh[19] = LIQUID_OIL_ALPHA;
-    // v24.113 — surface-render params (threshold, softness, splat scale, on).
+    // The surface switch selects the pipeline below. In the creek the
+    // droplet switch routes fresh water through the same field as the pool.
     rh[20] = LIQUID_SURFACE_THRESH;
     rh[21] = LIQUID_SURFACE_SOFT;
     rh[22] = LIQUID_SURFACE_RSCALE;
-    rh[23] = LIQUID_SURFACE_RENDER;
-    // v25.57 bath heat tint (lanes 24-27). Only the surface composite reads
-    // it; with the bath off the field's heat alpha is 0, so it never applies.
+    rh[23] = (view.creekY > 0 || view.bathView) && LIQUID_DROPLETS >= 0.5 ? 1 : 0;
+    // Bath heat tint (lanes 24-27). Only the surface composite reads it.
     rh[24] = LIQUID_BATH_TINT_R;   rh[25] = LIQUID_BATH_TINT_G;
     rh[26] = LIQUID_BATH_TINT_B;   rh[27] = LIQUID_BATH_TINT_STR;
     // Gap bridge, contact wetting and render-only droplet stretch (lanes 28-31).
     rh[28] = LIQUID_SURF_BRIDGE;   rh[29] = LIQUID_SURF_BRIDGE_R;
     rh[30] = instance.dropletStretch; rh[31] = instance.surfaceGapBridge;
     rh[32] = instance.surfaceFromPositions ? 1 : 0;
+    rh[33]=view.creekY || 0; rh[34]=view.glintTime || 0; rh[35]=view.windTravel || 0;
+    // Bath and outdoor views are disjoint. A negative datum selects the
+    // lantern reflections, leaving the shared velocity film in the alpha lane.
+    if (view.bathView) {
+      rh[33] = -view.bathView.mid; rh[34] = view.bathView.seconds; rh[35] = view.bathView.warmth + 2 * (view.bathView.treatment || 0);
+    }
     rh.fill(0,36,48);
     if(instance.materialSlip && instance.materialSlip.grainColors)rh.set(instance.materialSlip.grainColors,36);
-    instance.queue.writeBuffer(instance.renderParamsBuf, 0, rh);
+    var lamp = view.workLamp;
+    if (lamp && lamp.power > 0) {
+      rh[48] = lamp.x; rh[49] = lamp.y; rh[50] = lamp.dx; rh[51] = lamp.dy;
+      rh[52] = lamp.power; rh[53] = lamp.reach; rh[54] = lamp.wet;
+      rh.set(lamp.stops, 56);
+      rh[120] = lamp.xx; rh[121] = lamp.xy; rh[122] = lamp.yx; rh[123] = lamp.yy;
+    } else rh.fill(0, 48, 56);
 
     // v24.113 — surface render: splat the particles into the offscreen
     // density field, then composite it through the threshold. Falls back
     // to the legacy per-particle discs when toggled off or unavailable.
     var useSurface = LIQUID_SURFACE_RENDER >= 0.5 &&
       ensureSurfaceTargets(instance, cw, ch);
+    rh.fill(0,124);
+    var reflect=useSurface && count>0 && captureLakeScene(instance,cw,ch);
+    if (!reflect) instance.lakeLast=null;
+    instance.queue.writeBuffer(instance.renderParamsBuf, 0, rh);
 
     var snowCount = uploadAirborneSnow(instance, view.airborneSnow);
     var enc = dev.createCommandEncoder({ label: 'liquid.runRender' });
@@ -11127,6 +12054,23 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         fieldPass.draw(6, snowCount);
       }
       fieldPass.end();
+      if (reflect) {
+        var survey=enc.beginComputePass({label:'liquid.waterlines'});
+        survey.setPipeline(instance.lakeSurvey);
+        survey.setBindGroup(0,instance.lakeSurveyBG);
+        survey.dispatchWorkgroups(Math.ceil(cw/16),Math.ceil(ch/256));
+        survey.end();
+        var fit=enc.beginComputePass({label:'liquid.fitSurface'});
+        fit.setPipeline(instance.lakeFit);
+        fit.setBindGroup(0,instance.lakeFits[instance.lakeIndex]);
+        fit.dispatchWorkgroups(Math.ceil(cw/16),Math.ceil(ch/16));
+        fit.end();
+        var swell=enc.beginComputePass({label:'liquid.fitSwell'});
+        swell.setPipeline(instance.lakeSwell);
+        swell.setBindGroup(0,instance.swellGroups[instance.lakeIndex]);
+        swell.dispatchWorkgroups(Math.ceil(cw/64),Math.ceil(ch/64));
+        swell.end();
+      }
       var compPass = enc.beginRenderPass({
         label: 'liquid.surfCompositePass',
         colorAttachments: [{
@@ -11139,7 +12083,13 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       compPass.setPipeline(instance.surfCompositePipeline);
       compPass.setBindGroup(0, instance.surfCompositeBG);
       compPass.setBindGroup(1, instance.terrainRenderBG);
+      compPass.setBindGroup(2, instance.lakeViews[instance.lakeIndex]);
       compPass.draw(3);
+      if (reflect && (rh[124]>0 || rh[52]>.05)) {
+        compPass.setPipeline(instance.lakeReturn);
+        if (rh[124]>0) compPass.draw(6,288);
+        if (rh[52]>.05) compPass.draw(6,96,0,288);
+      }
       // Droplets blend over the composite in this same pass, in the same
       // order, so the full canvas is not reloaded and stored a second time.
       if (LIQUID_DROPLETS >= 0.5 && instance.surfDropletPipeline && instance.surfGrainPipeline &&
@@ -11826,6 +12776,37 @@ struct GrainGrid { count:u32, width:u32, height:u32, ox:u32, oy:u32, cells:u32, 
 @group(0) @binding(13) var<storage,read_write> snowCellMotion:array<atomic<u32>>;
 @group(0) @binding(14) var<storage,read> snowCellOf:array<u32>;
 fn isSnow(fl:u32)->bool { return ((fl&3u)|((fl>>4u)&4u))==5u; }
+// Same moving curl field as the weather particles. Evaluate at each
+// grain, including grains blown back into the sky by a nozzle or gust.
+fn driftCorner(c:vec2i,seed:u32)->f32 {
+  var n=(bitcast<u32>(c.x)*374761393u)^(bitcast<u32>(c.y)*668265263u)^(seed*1274126177u);
+  n=(n^(n>>13u))*1274126177u;
+  return f32(n^(n>>16u))/4294967296.;
+}
+fn snowCurl(p:vec2f,seed:u32)->vec2f {
+  let i=vec2i(floor(p));let uv=fract(p);let f=uv*uv*(3.-2.*uv);
+  let a=driftCorner(i,seed);let b=driftCorner(i+vec2i(1,0),seed);
+  let c=driftCorner(i+vec2i(0,1),seed);let d=driftCorner(i+vec2i(1,1),seed);
+  return 6.*uv.yx*(1.-uv.yx)*vec2f(c-a+(a-b-c+d)*f.x,a-b-(a-b-c+d)*f.y);
+}
+fn snowBreeze(xy:vec2f,size:f32,exposure:f32,speed:f32)->vec2f {
+  let w=airParams.wind.x;let t=airParams.wind.y;let travel=airParams.rig.w;
+  if(airParams.rig.z<=0.) { return vec2f(w+12.*sin(t*.43+xy.y*.006),0.); }
+  let alt=airParams.rig.z-xy.y;
+  if(alt< -12.){return vec2f(0.);}
+  let s=abs(w);
+  var breeze=vec2f(w,0.)+(31.+s*.285)*snowCurl((xy+vec2f(-travel*.79-13.*t,11.*t))/148.,659u)
+      +(22.+s*.14)*snowCurl((xy+vec2f(-travel-9.*t,-16.*t))/54.,233u)
+      +(9.+s*.045)*snowCurl((xy+vec2f(-travel*.92+19.*t,17.*t))/22.,914u);
+  // Loose crests scour before packed snow. Wind stress can send a
+  // light grain hopping. Once aloft, inertia carries it past the crest.
+  let stress=abs(breeze.x)*exposure;
+  let shear=smoothstep(58.+size*58.,173.+size*58.,stress);
+  let free=max(smoothstep(10.,42.,alt),smoothstep(19.,70.,speed));
+  let lift=clamp(1.-alt/27.,0.,1.)*shear*(105.-size*48.);
+  let drag=mix(.09+.72*shear,1.,free)*smoothstep(-12.,4.,alt);
+  return vec2f(breeze.x*drag,breeze.y*drag-lift);
+}
 fn grainOutsideRegion(p:vec2f)->bool {
   return p.x<gp.region.x||p.x>gp.region.z||p.y<gp.region.y||p.y>gp.region.w;
 }
@@ -11845,10 +12826,10 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
     h=(h^(h>>13u))*1274126177u;size=.3+.7*f32(h&65535u)/65535.;affine[i].x=1.;
   }
   let dt=airParams.rect.w;let flow=flowAt(p.xy);
-  let wind=airParams.wind.x+12.*sin(airParams.wind.y*.43+p.y*.006);
   let fall=32.+size*42.;let drag=600./fall;
   let exposure=clamp(affine[i].x,0.,1.);
-  let terminal=vec2f((wind+flow.x)*exposure,(flow.y-flow.z)*exposure+fall);
+  let wind=snowBreeze(p.xy,size,exposure,length(p.zw));
+  let terminal=(wind+vec2f(flow.x,flow.y-flow.z))*exposure+vec2f(0.,fall);
   let keep=exp(-drag*dt);var velocity=terminal+(p.zw-terminal)*keep;
   // Integrate the same continuous force through the entire step.
   var next=p.xy+terminal*dt+(p.zw-terminal)*(1.-keep)/drag;
@@ -11898,7 +12879,10 @@ fn contactParticle(i:u32, shield:bool, sortedRank:u32) {
   var correction=vec2f(0.);var impulse=vec2f(0.);var count=0.;var support=0.;var density=0.;
   var source=vec2f(0.,-1.);
   if(shield){
-  let flow=flowAt(p.xy);let wind=airParams.wind.x+12.*sin(airParams.wind.y*.43+p.y*.006);
+  let flow=flowAt(p.xy);
+  var wind=airParams.wind.x;
+  if(airParams.rig.z>0.){wind*=smoothstep(-12.,8.,airParams.rig.z-p.y);}
+  else{wind+=12.*sin(airParams.wind.y*.43+p.y*.006);}
   source=-vec2f(wind+flow.x,flow.y-flow.z);
   if(gameP.player.x>.5&&gameP.rocket.x>.5&&gameP.rocket.y>.01){
     source=gameP.player.yz+vec2f(PLAYER_W*.5,PLAYER_H)-p.xy;
@@ -12289,7 +13273,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     var h=instance.snowGrainHost;
     h[0]=a?a.x:0;h[1]=a?a.y:0;h[2]=a?a.cell:12;h[3]=dt;
     h[4]=64;h[5]=64;h[6]=instance.uploadedCount;h[7]=a&&a.active?1:0;
-    h[8]=a&&a.wind||0;h[9]=a&&a.clock||0;h[10]=instance.cellSize/Math.sqrt(LIQUID_SNOW_DENSITY);h[11]=a&&a.time||0;h[12]=a&&a.rigX||0;h[13]=a&&a.rigY||0;h[14]=h[15]=0;
+    h[8]=a&&a.wind||0;h[9]=a&&a.clock||0;h[10]=instance.cellSize/Math.sqrt(LIQUID_SNOW_DENSITY);h[11]=a&&a.time||0;h[12]=a&&a.rigX||0;h[13]=a&&a.rigY||0;h[14]=a&&a.surfaceY||0;h[15]=a&&a.travel||0;
     if(a&&a.active)instance.queue.writeTexture({texture:instance.snowAirTexture},a.grainField||a.field,{bytesPerRow:a.w*16},[a.w,a.h]);
     instance.queue.writeBuffer(instance.snowGrainParams,0,h);
   }
@@ -13578,6 +14562,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
         }
         if (instance.simParamsBuf) { try { instance.simParamsBuf.destroy(); } catch (_) {} }
         if (instance.renderParamsBuf) { try { instance.renderParamsBuf.destroy(); } catch (_) {} }
+        dropLakeTargets(instance);
         if (instance.surfSnowTex) { try { instance.surfSnowTex.destroy(); } catch (_) {} }
         if (instance.surfSupportTex) { try { instance.surfSupportTex.destroy(); } catch (_) {} }
         if (instance.surfAirArgs) { try { instance.surfAirArgs.destroy(); } catch (_) {} }

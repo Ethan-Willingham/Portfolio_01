@@ -1,8 +1,8 @@
 # Bathhouse and integrated boiler
 
 The banya uses physical fuel pieces, manually cast sparks, stored liquids and
-a conserved thermal field as of v28.97. The visitor loop remains enabled, and
-individual guest recipes are still undecided.
+a conserved thermal field as of v28.97. Guests can complete a plain warm soak automatically.
+Play, grooming and treatments are optional.
 
 Sluice mobile play is landscape only, including the bathhouse. Portrait shows
 the rotate screen and stops gameplay and held input; returning to landscape
@@ -17,21 +17,33 @@ new ones. A one-time `sluice.opt.banya-default=open-v1` migration replaces
 the old saved off setting. Later choices in Pause > Options > Banya persist
 normally. `?bath=0` and `?bath=1` override the setting for that page load.
 
+## Standalone bathhouse
+
+Build with `./build-sluice.sh` and `node tools/pack-hollow.mjs Bathhouse.html --bathhouse`.
+Opening the packed file, or appending `?banya=1` to the game page, enters
+the lodge after loading a valley where the rig is in town. A rig parked
+underground keeps its position. Leave or V returns to the valley.
+The regular Sluice build still opens outdoors. Browser storage for local
+HTML files can differ by file path.
+
 ## First visit
 
-1. Mine coal. Break stone for flint, which is guaranteed after twelve eligible
-   misses. The boiler already has a reusable steel striker.
-2. Scoop water into the rig tank. The bath needs at least 40 L and holds 450 L.
-3. Enter the banya. The main room fills the viewport around a wide catenary tub,
-   with a copper lining, curved rows of bolts, and the boiler built beneath it.
-4. Tend the boiler beneath the bath on every device.
-   Select a material, position its translucent preview and click to release it.
-   Select the flint and steel, then drag above the pile to cast sparks onto fuel.
-   Work the bellows for more heat and turn the grate crank to sift pale ash.
-5. Open the liquid control, select water and aim the hose into the tub. Hold to
-   pour (use POUR on touch). Three silos beside the building store carried liquids.
-   Waiting visitors jump in automatically once the bath has at least 40 L
-   at 30 to 48 C. They soak, shed their crust, pay, and return outside.
+1. Press V in town to enter. New games supply 95 L of water, four pieces
+   of coal, flint and a reusable steel striker.
+2. Tap Fill tub or the brass valve above the rim. The tap draws real water
+   from storage, stops at 70 L and can be stopped early. Subsequent top-ups
+   pour up to 10 L. Scoop more at the spring when the reserve runs out.
+3. Tap Add coal or drag a piece into the firebox. Light fire sends sparks
+   toward the fuel. Once all fuel catches, Pump bellows takes its place.
+   The copper warms first. One coal can heat a starter bath.
+4. Tap the brass bell to invite a visitor. An empty, warm bath also
+   invites one available visitor after a short pause. The second place
+   stays open for a companion. Visitors jump into at
+   least 40 L of fresh water at 30 to 48 C. A damper starts venting heat
+   above 41 C while a guest is present. Cool bath opens the main vent.
+5. Drag a guest and release to throw. Sweep through the water to make waves.
+   A warm, unheld guest earns $75 and one shell after an 18-second soak.
+   You can go mining while guests soak.
 
 The forge and its crafting requirement are retired. New and returning games
 receive a supplied striker. Old stored iron, forge fuel, and unfinished work
@@ -39,6 +51,58 @@ remain in the save without progressing or burning. Ordinary iron now sells
 normally; the fuel locker reserves up to 24 ordinary coal on entry or before a
 station sale. Shiny coal and surplus coal sell normally. Coal can also be drawn
 directly from ordinary cargo. Stored supplies survive rig recovery.
+
+## Guests and play
+
+Guest weight, buoyancy, crust and elasticity affect how the body deforms,
+pushes the water, and responds to a grab. Pip can skip off a shallow throw.
+Mochi is heavy enough to launch a neighbor on impact. Bramble sheds a
+brittle crust. Fig takes up water and swells. Orbit carries bubbles and
+Miso clings to a neighbor. The six behaviors repeat for later visitors.
+Old residents keep their names.
+
+- Brush (R) presses flexible bristles into the guest. Work back and forth
+  on wet crust in comfortable water to hasten the soak. Paddle (D) can
+  turn a raft, change the current locally and push guests and floating toys.
+  Press a tool again to return to bare hands.
+- Load the springboard by pressing its tip. Catch a guest on the rebound.
+  Swing the brass bell by hand or hit it with a free guest. Only a moving
+  guest earns the mark in the book. Pull the bucket cord for up to 8 L,
+  or slide the mount sideways. A tap also releases the bucket.
+- The five stars on the tilework remember a springboard jump, a bell
+  strike, a lift on the bubble jets, a water skip and a cannonball that
+  launches a second guest. Open Guests and choose See tricks for the moves.
+  Existing records count toward the mosaic. Each mark survives the end of
+  the visit, even after its guest retires from the book.
+- Squeeze the leather bellows or tap B. The grille handle controls airflow.
+  Select Poker from Tools or press P to roll the fuel over.
+- Build (G) supplies free equipment. The cold plunge and heated cascade
+  draw up to 10 L each from the reserve. Slide them along their tracks,
+  tap to open or close the gate, tap an empty pool to refill it, or remove
+  it to put its water back into storage. The raised pools have separate
+  wave surfaces. A warm cascade can support a soak with over 3.5 L.
+  Carry a guest into a raised pool to switch planes. The river wheel
+  reverses circulation in the main tub.
+- Minerals unlock once per valley. Use ordinary material or shells. Fit
+  salt for extra buoyancy, amber for drag, or amethyst for color. Copper
+  coils, lamps, goldwork and star crystal are independent fittings.
+  The cash and shell counters open Stock and Minerals. A water order fills
+  matching tanks first, then empty tanks. Overflow stays in reserve. The
+  last empty coal slot costs $12 for a single piece.
+- Guests (J) remembers recent visits, tricks, favorite temperatures and
+  friendships. Stay after soaking keeps paid guests around to play.
+  Home sends them outside. Call back brings the same resident into the
+  lodge and can bring a bonded buddy if a second spot is open. Returning
+  visitors earn no extra shell or cash. Leaving ends play visits.
+
+Run `node tools/test-bath-controls.cjs` for compact layouts, rig transfers
+and claw release at 30, 60 and 144 FPS.
+Run `node tools/test-bath-lodge.cjs` for water accounting, energy, purchases,
+friendships, return visits, saved state and bell impacts. Also run
+`tools/test-bath-play.cjs`, `tools/test-bath-personality.cjs` and
+`tools/test-bath-tending.cjs` with Node for the equipment, guest and fire
+models. In a browser check filling, W/C/F ignition, a free soak, brush
+contact, returning friends, both pool gates, and touch input in landscape.
 
 ## Direct controls
 
@@ -55,36 +119,26 @@ additives that tint nearby hot fire green or turquoise. They remain recoverable.
 These identities already exist in the mine. No new ore or disabled oil deposit
 was enabled. Valuable material is consumed only when deliberately placed.
 
-Select TONGS in the material rack, or right-click, to move existing pieces.
-Returning cold unused material outside the chamber refunds its own identity.
-A burning piece stays in the chamber. Cancellation restores unfinished drags.
-Select the striker and drag above the pile: sparks travel, fall and ignite only
-fuel they contact. Clicking the tool or clicking once in the chamber cannot
-light the whole bed. The grate crank sends teeth across the bottom, jostling
-actual fuel bodies while pale ash sifts through the slots.
+With empty hands, drag existing pieces to move them. To leave placement
+mode, select Tongs under Tools, right-click or press Escape. Returning cold
+unused material outside the chamber refunds its own identity. A burning piece
+stays in the chamber. Drag from Light fire across the fuel to cast sparks by
+hand. Only sparks that hit combustible material can ignite it. The grate
+crank jostles actual fuel bodies while pale ash sifts through the slots.
 
-- C: select coal for placement.
-- B: work the bellows.
-- F: select flint and steel, then drag to strike.
-- A: turn the travelling grate.
-- E / Enter: admit a ready visitor immediately; waiting visitors also enter on their own.
-- W: open the liquid stores and selection tray.
-- Escape: stow the selected tool or close a tray, then leave the bath.
+- W starts or stops a measured fill. Shift+W opens Tanks.
+- C drops one piece of the selected material. Shift+C selects manual coal placement.
+- F strikes over unlit fuel. Shift+F selects the striker for manual use.
+- B works the bellows. A rakes ash.
+- E or Enter admits a ready visitor immediately.
+- Escape stows a tool, closes a tray or stops a running tap before leaving.
 
-The room gives its full height to the bathhouse, with no top or bottom HUD
-bar since v28.84. Navigation buttons mount directly on the timber wall.
-Since v28.161, the tub and its integrated furnace sit on the right. The top
-of the copper rim meets the waiting floor, which extends across fourteen tiles
-on the left. Two control columns sit below that landing: materials, bellows,
-claw and hose alongside the striker, grate, liquid selection and bath readings.
-The same arrangement serves desktop, landscape phones and tablets.
-Every tool is available in the same view. Selecting the hose exposes POUR/STOP
-and JET/SHOWER; selecting the claw exposes GRAB/DROP. Short viewports scale the
-joined copper tub and furnace and adapt the left columns. Controls retain targets
-at least 44px wide and tall. Waiting visitors have invisible touch padding
-of the same minimum size. The guest cards and their connecting lines are removed
-since v28.154. The dry guest landing stays visible. Version and FPS remain
-beside Pause on the wall.
+The joined copper vessel and furnace sit to the right of the dry landing.
+The main controls under the landing have 44 px minimum touch targets.
+Fuel rack and Tools give access to manual controls. The bottom rail shows
+water level, temperature and one prompt for the current state. The name over
+each guest tracks soak progress. Desktop, landscape phones and tablets use
+the same layout.
 Liquid and material trays have separate CLOSE buttons and block input to
 covered controls. Since v28.80, a 896 by 256 chamber
 replaces the narrow firebox. Since v28.90, smooth refractory cheeks sweep
@@ -112,17 +166,14 @@ gestures leave the bath fixed. There is no separate boiler screen or camera tran
 
 Enable dev mode with backtick, including inside the banya, or load `?dev=1`.
 Coal, methane ice, amber, sulfur, copper and malachite are all available without
-limit, alongside liquids, flint and steel. The desktop material control reads
-MATERIALS / UNLIMITED in dev mode; its rack lists every item as FREE under
-UNLIMITED MATERIALS. Dev placement and pouring leave real stock and cargo
+limit, alongside liquids, flint and steel. Dev placement and pouring leave real stock and cargo
 unchanged. Supplies return to their ordinary counts when dev mode is turned off.
 Created particles and physical fuel still
 follow the simulation and save rules. Dev material cannot refund itself into
 real stock after reloading. Prepare and Guest buttons and their T/G shortcuts
 have been removed. The older console fixture actions remain for test harnesses.
-The boiler fixture does not fill the tub. Dev mode still requires opening the
-hose to add liquid; selecting it or entering the room leaves the valve shut.
-Legacy automatic-fill reservations remain stored until the hose uses them.
+The boiler fixture leaves the tub dry. The tap and hose both draw from the
+same reserves, including legacy water queued in an older save.
 Bath save v7 moves liquid from older tubs into the silos once because older
 saves do not identify automatic fills separately from manual hose pours.
 Amounts, liquid identities and stored heat are retained; full silos keep the
@@ -145,15 +196,13 @@ provide a local `BATH_SAVE` fixture).
 
 ## Ceiling claw and hose (v28.73)
 
-The same rail has CLAW and HOSE switches on every device. Tap the selected switch again to
-stow it. Only the selected tool and its ceiling carriage are visible. While a
-tool is selected, the mouse moves it without holding a button. Click to grab a
-slime and click again to drop it. Hold the mouse button to pour water; release
-to stop. Moving over the control rails leaves the tool in place.
-
-On a phone or with a pen, drag to position the tool without activating it.
-Tap GRAB SLIME to catch, then DROP SLIME to release. Tap POUR to start the hose,
-move it with one finger, then tap STOP. No two-finger gesture is needed.
+Open Tools to use the claw or hose. Tap the selected tool again to stow it.
+While a tool is selected the mouse moves it. Tap a guest to grab, then tap
+a destination. The claw travels there and slows before it opens. A quick
+swipe from a guest also works while the claw is crossing the room.
+Grab guest and Drop guest operate the claw at its current position. Hold over
+the tub to pour from the hose and drag to aim. Release to stop. Mouse, pen
+and touch use the same controls.
 
 The claw keeps holding between gestures, so you can reposition your hand.
 Guests handled this way use gravity, buoyancy, curved-liner contacts,
@@ -162,8 +211,12 @@ only submerged, unheld time counts toward its soak. Existing guest identity,
 payment, and departure rules still apply. Physical guest positions survive a
 save, but the claw releases on reload.
 
-The POUR button can also keep the valve open between gestures on a computer;
-STOP closes it. JET gives a fast narrow stream and SHOWER spreads
+Tanks shows the three storage vessels above the five hose choices. Select
+a tank to choose which liquid to take into the rig. Unload rig deposits
+every liquid that fits. Hose supply includes liquid in the rig and reserve.
+A dry choice keeps the previous selection. Space toggles the valve.
+
+Hose gives a fast narrow stream and Shower spreads
 it into five gentler streams. Sideways motion tilts the nozzle, the flexible
 hose trails behind, and the pressure ramps smoothly. Its real water particles
 hit guests, displace the bath, and spill onto the floor. The claw hub and
@@ -264,10 +317,9 @@ through the solver mutation journal, including parked offscreen spills. No
 spill returns to the tank or survives a save. The supplied striker removes the former forge quenching cost.
 
 Two rocky visitors can roam outdoors, counting a carried visitor toward that
-limit. Two more visitors can wait or bathe inside. An eighteen-second warm soak pays $75. These are initial service
-values, not guest recipes. New games begin at noon without visitors. The first
-rocky visitor falls after 90 seconds of play, 30 seconds before sunset, even
-while the rig is mining. Later arrivals retain their surface-distance rules.
+limit. Two more visitors can wait or bathe inside. An eighteen-second warm
+soak pays $75 and one shell. The first visitor falls after six seconds
+of play. Later arrivals retain their surface-distance rules.
 Service remains available throughout the day and night.
 
 ## Bath-born residents (v28.57)

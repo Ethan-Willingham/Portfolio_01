@@ -13,6 +13,9 @@ deep design docs are the other files in `docs/game/` (see the map at the bottom)
 
 ## The loop (what the game IS now)
 
+The game is called Sluice. Leave the town unnamed for now. Use “town” or “home”
+when giving directions, and leave the game title without a subtitle.
+
 Mobile play is landscape only. Portrait shows a rotate screen and freezes gameplay
 and held input. Returning to landscape restores play, while a manual pause stays
 paused. Loading can continue behind the rotate screen. Build and test all mobile
@@ -20,6 +23,16 @@ views in landscape; portrait checks verify the orientation gate. Narrow desktop
 windows retain their responsive layouts.
 Landscape mobile uses the desktop presentation. Viewport size controls scale and
 spacing, and touch controls keep 44px targets without changing the arrangement.
+As of v29.10.0 the public link fills the visible phone viewport on entry.
+The game fits inside display cutouts and resizes when browser bars move. Hold
+the right pad to steer, fly or drill. A second finger can aim a selected tool.
+The first gesture unlocks audio. The game can run without persistent storage,
+in which case Pause warns that progress lasts only for this tab. The two v29
+save slots (`sluice.hollow.v4.a` and `.b`) remain separate from v28 saves.
+
+Run `node tools/sluice-orientation-smoke.mjs` after rebuilding. It exercises
+the public page layout, changing toolbar height, rotation while paused and
+rotation during an active bathhouse hose gesture.
 
 Dig down through one town, collect ore plus bulk dirt and stone, fly up to the surface
 station to sell, unload, refuel and upgrade, then go deeper. The free level-one sluice
@@ -51,9 +64,10 @@ probabilities, persistence and checks.
 
 **Bathhouse and fire room (v28.13):** sky slimes land, meander to the banya,
 wait, soak in warm water, pay, and become soft surface residents.
-New games start at noon with no soft residents or rocky visitors. The first
-rocky visitor falls after 90 seconds of play, 30 seconds before sunset, even
-during a mining trip. Later arrivals keep their surface-only schedule.
+Press V in town. W fills to 70 L, C drops fuel, F casts sparks and B
+pumps the bellows. Drag a guest to lift and throw it, or sweep through the
+water to stir. Fuel rack and Tools hold manual controls. The first rocky
+visitor falls after six seconds. Later arrivals keep their surface schedule.
 Dev mode starts with at least three soft residents on separate dry town spots,
 including when enabled during play or after loading an existing save.
 In v28.175, the left dev controls can clear every slime, add six soft residents
@@ -98,12 +112,15 @@ Since v28.97, select an existing fuel or mineral from the rack, then click to
 release the translucent cursor preview as a real piece. They collide, tumble, catch from neighboring fuel, glow,
 and burn down to ash. Bellows increase heat and fuel consumption.
 Landscape phones and desktop share the same integrated tub above the furnace,
-with the joined vessel on the right and all controls in two columns below
-the longer waiting landing on the left. The copper rim meets the waiting floor.
-Short viewports scale the joined vessel while
-keeping every control together with 44px touch targets. Tap a waiting visitor
-itself to admit it; the old guest cards and connecting lines are removed. The dry
-guest landing stays visible without switching views.
+with the joined vessel on the right and controls under the waiting landing.
+The copper rim meets the waiting floor. Short viewports scale the joined
+vessel while keeping 44px touch targets. Visitors enter a warm bath
+automatically and each nameplate tracks the guest's soak.
+Press V in town to enter or leave. Brush and Paddle act on the bodies
+and water. Build fits toys, upper pools, a reversible current and mineral
+treatments. Guests keeps a book of visits, tricks and friendships. Use
+`node tools/pack-hollow.mjs Bathhouse.html --bathhouse` after building to
+open directly at the lodge with the valley accessible through Leave.
 The hose outlet stays outside the copper even when dragged against the liner,
 so a low aim still pours into the bowl.
 Its ceiling stays in the physical main room; liquid previously poured into
@@ -124,9 +141,8 @@ reconstruction make the burning bed more visible without increasing the grid.
 Since v28.80, the physical chamber is 896 by 256 world pixels. A broad, low
 firebox and compact controls give the basin more room. Cast ironwork, hinges
 and an ash drawer frame the opening. The copper tub rim follows the collision
-curve with outward thickness. Since v28.84, the top and bottom HUD bars are
-removed. Tools, water controls and readings sit beside the firebox on every
-active device; navigation mounts directly on the wall.
+curve with outward thickness. A bottom rail shows level, temperature and
+the next action. Navigation mounts directly on the wall.
 The tub's original catenary and water collision geometry are unchanged.
 Since v28.94, the entire furnace bowl uses golden-section proportions:
 opening width divided by depth is phi squared, and the level coal bed spans
@@ -141,8 +157,8 @@ The forge has been retired. A reusable steel striker is supplied beside the
 boiler for new and existing saves. Stone still sometimes drops durable flint
 (guaranteed within twelve stone breaks). Flint and steel light the boiler
 without being consumed. Drag the steel above the pile to cast sparks onto fuel.
-Start with three chunks for strong heat; more fuel
-extends tending capacity, and cold neighbors ignite from nearby coals. Rake
+Start with one piece for the first 70 L. More fuel increases heat output,
+and cold neighbors ignite from nearby coals. Rake
 spent ash to free space on the grate.
 
 The fuel locker automatically keeps up to 24 ordinary coal when entering the
@@ -156,8 +172,8 @@ fire output and shared water solver. Warm currents, boiling and mass-removing
 evaporation replace the old bath smoke. See [BATH_THERMAL.md](BATH_THERMAL.md) and
 [BATHHOUSE_STORAGE.md](BATHHOUSE_STORAGE.md). The
 ceiling tools follow the mouse; click to grab or drop a guest and hold click
-to pour. On touch screens, drag to aim and use the Grab/Drop or Pour/Stop
-button. HOSE switches to a flexible nozzle with Jet and Shower patterns,
+to pour. On touch screens, hold to pour, drag to aim and release to stop.
+HOSE switches to a flexible nozzle with Jet and Shower patterns,
 drawing the same stored water. Tap either active switch again to stow it.
 Guest-specific recipes and night-only opening hours are not implemented.
 See `BATHHOUSE_SERVICE.md` for controls, resource conservation, and verification.
@@ -192,10 +208,9 @@ recovery. Frames, inputs, snow/slime state, CPU costs and supported sampled GPU
 pass timings stay in the trace. `?perfrec=1` enables the controls and starts
 automatically. Keep the tab open until saving. See [PLAY_RECORDING.md](PLAY_RECORDING.md).
 
-**Particle weather:** pause > Options > World > Particle weather > Rain first or
-Snow first selects the next world's opening weather. Both then cycle through
-sunshine, gathering clouds, rain or snow, and 3 to 5 minutes of dry cloudy
-weather after snowstorms. Rain clouds clear after 30 to 60 seconds. Rain can
+**Particle weather:** The v29 valley opens with a brief snow front when
+weather is enabled. The regular cycle includes sunshine, gathering clouds,
+rain or snow, and 64 to 105 seconds of cloudy weather after snowstorms. Rain clouds clear after 30 to 60 seconds. Rain can
 bring thunder and lightning. Existing rain
 and snow saves join the mixed cycle while preserving their material and front.
 Passing showers feed three finite stone-lined lakes. Drops become collectable
@@ -203,17 +218,25 @@ water, soak into dirt and town foundations, and fall down open shafts. See
 [PARTICLE_RAIN.md](PARTICLE_RAIN.md) for storage and verification.
 Snow uses independent grain contacts within the existing particle storage.
 The same grains and velocities persist through lifting, flight and landing.
-Snow physics requires WebGPU.
+Full grain contact physics requires WebGPU.
 Since v28.132, shorter snow predictions use two contacts per grain tick and
 refresh shielding once per water quantum. At ordinary settings this reduces
 ten contact solves to six per quantum while retaining every boundary solve.
-Since v28.127, ordinary water and fire also require their GPU solvers. First-use
+On desktop, ordinary water and fire also require their GPU solvers. First-use
 GPU startup gets up to sixty seconds per gate, with pending fire programs and
 compilation times in the Loading report. Failure or device loss stops play and
 save writes instead of selecting CPU fallback. Explicit `?cpuwater=1` and
 `?cpufire=1` comparisons remain available for diagnostics.
-Tracks, jets and blasts move the actual grains. Snow melts only on contact with water or as the clouds part over exposed
-snow; player proximity, foundations, jets and tools add no heat. The scoop stores
+
+On phones and tablets water and fire share a six-second WebGPU startup budget.
+If a solver is unavailable, times out or loses its device during play, its CPU
+fallback takes over automatically. On CPU the game uses simpler grid physics
+for snow and limits catch-up steps in busy water scenes. It keeps the same
+particles for scooping, pouring, thawing and saving.
+
+Tracks, jets and blasts move the actual grains. Contact with water, warm rain
+and clearing skies can thaw snow. Player proximity, foundations, jets and tools
+add no heat. The scoop stores
 and releases snow as snow. Down still reaches the dirt to drill. See
 [PARTICLE_SNOW.md](PARTICLE_SNOW.md).
 
@@ -267,8 +290,8 @@ bathhouse visitors and soft surface residents (`ENABLE_JELLO` on), fall damage (
 on, a bad drop can kill on bare rock), flight (ONE unified model everywhere since v25.49:
 `flyTune` + the FLY FEEL presets), the night sky/weather/mountains/trees, audio (music + the
 procedural SFX bank), save/respawn, the Great Seam endgame chamber, the Mineral Ledger,
-and the Cargo Hold inspector (click the console's Cargo hatch or press I to see
-quantities, unit prices, and haul value while the mine is paused).
+and the Cargo hold (click Cargo or press I to pause the mine, inspect ore
+and bulk samples, and check the expected pump sale).
 
 **Retired wild slimes (v28.58):** glass slimes no longer spawn on pond banks or
 underground. Loading an existing save removes their dormant tiles and live bodies.
@@ -306,7 +329,7 @@ Bathhouse visitors and round surface residents remain enabled and keep their sav
 | `245-ui-kit.js` | the reusable modal kit: fizzed-world backdrop + the catalog modal (tabs/list/detail/action) |
 | `250/270/275/280-shop-*.js` | the STORE modal spec + routing (250) and its workshop, exhaust and shelf item builders (270/275/280) |
 | `190-smoke-webgl.js` / `191-rig-exhaust.js` / `195-exhaust-catalog.js` | independent smoke solver instances, live rig exhaust adapter, cosmetic catalog, ownership and persistence |
-| `297-cargo-manifest.js` | current cargo inspection: grouped mineral quantities, exact prices, responsive pages, and modal input |
+| `297-cargo-manifest.js` / `298-cargo-art.js` | ore and bulk trays, pump value, inspection controls, specimen art and scale |
 | `080-update-camera.js` | movement, drilling, fuel burn, the one flight integrator, the SFX shims |
 | `157-particle-rain.js` / `158-rain-lakes.js` / `159-snow-*.js` | physical weather, finite lakes, granular snow and melting |
 | `156-render-planet.js` | pixel-art continents and oceans below the sky horizon, lit by the existing day/night cycle |

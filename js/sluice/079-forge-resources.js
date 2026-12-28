@@ -50,12 +50,18 @@
     forgeStock[type] += n;
     return true;
   }
+  // Read without transferring anything so the hold and the pump agree.
+  function forgeReserveNeeded(unit) {
+    var type = cargoType(unit);
+    return ENABLE_BATH && FORGE_RESERVE[type] && forgeCargoMatches(unit, type) ?
+      Math.max(0, FORGE_RESERVE[type] - forgeStock[type]) : 0;
+  }
   function forgeStockCargo() {
     if (!ENABLE_BATH) return false;
     var added = { coal: 0, iron: 0 };
     for (var i = cargo.length - 1; i >= 0; i--) {
       var type = cargoType(cargo[i]);
-      if (!FORGE_RESERVE[type] || !forgeCargoMatches(cargo[i], type) || forgeStock[type] >= FORGE_RESERVE[type]) continue;
+      if (!forgeReserveNeeded(cargo[i])) continue;
       forgeStock[type]++; added[type]++; cargo.splice(i, 1);
     }
     if (!added.coal && !added.iron) return false;
@@ -72,7 +78,7 @@
     if (forgeStoneSinceFlint < FORGE_FLINT_GUARANTEE && Math.random() >= FORGE_FLINT_CHANCE) return false;
     forgeStoneSinceFlint = 0;
     forgeStock.flint++;
-    showMsg('Flint found. Use the boiler striker to light coal. Both tools last.', false, { key: 'forge-flint', tag: 'BANYA' });
+    if (typeof miningFlint === 'function') miningFlint();
     sfxPlay('ore-pickup');
     saveNow('forge-flint');
     return true;
