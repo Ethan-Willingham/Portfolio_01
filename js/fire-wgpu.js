@@ -5,7 +5,11 @@
  */
 (function () {
   'use strict';
-  var CAP = 48, STEP = 1 / 60;
+  var CAP = 48, STEP = 1 / 60, SWEEPS = 20;
+  // With nobody in the room the same fire runs in steps twice as long, with
+  // fewer pressure sweeps, for about a quarter of the GPU jobs. That alone
+  // burns fuel a tenth faster, so its clock runs a tenth slower to match.
+  var FAR_STEP = 1 / 30, FAR_SWEEPS = 6, FAR_PACE = 0.9;
   var shader = `
 struct Gas { a: vec4f, b: vec4f }
 struct Body { a: vec4f, b: vec4f, c: vec4f, d: vec4f }
@@ -362,7 +366,7 @@ fn light(g:Gas)->vec3f {
     for (var chamberRow=0;chamberRow<h;chamberRow++) chamberRows[chamberRow]=chamberInset(top+(chamberRow+.5)*height/h);
     var sim = { available: false, failed: false, width: w, height: h, bufferBytes: n*148+(w+h)*32+64+CAP*564+2048, steps: 0, submissions: 0,
       mirrored: 0, cpuMs: 0, debug: 0, errors: [], outputKW: 0, gasKg: 0, sootKg: 0, gasBurnKgPerSecond: 0 };
-    var buffers = [], pipelines = {}, groups = {}, gasIndex = 0, velIndex = 0, bank = 0, time = 0;
+    var buffers = [], pipelines = {}, groups = {}, gasIndex = 0, velIndex = 0, bank = 0, time = 0, stepS = STEP, sweeps = SWEEPS, pace = 1;
     var slots = new Array(CAP).fill(null), masks = new Int32Array(n * 2), lists = new Uint32Array(n), uniform = new Float32Array(16+CAP*28);
     var rbPending = false, revision = 0, resetGeneration = 0, signature = '', contacts = new Uint32Array(CAP*2), geometryFresh = true;
     var radiationViews = new Float32Array(CAP);
@@ -447,7 +451,7 @@ fn light(g:Gas)->vec3f {
       pass.end();
     }
     function uploadUniform(air, damper) {
-      uniform.set([w,h,STEP,time,meters/w,(meters/w)*(height*0.0025/h)*0.04,air,damper,sim.debug,300,top,height,sim.ashLoad||0,worldWidth,left,chamber?1:0]);
+      uniform.set([w,h,stepS,time,meters/w,(meters/w)*(height*0.0025/h)*0.04,air,damper,sim.debug,300,top,height,sim.ashLoad||0,worldWidth,left,chamber?1:0]);
       for (var b=0;b<CAP;b++) {
         var body=slots[b], o=16+b*28;
         var material = body && body.materialData || (body && body.material === 'wood' ? {pyro:[450,850],release:2.4,charHeat:1,volatile:0.76,role:'fuel',flame:[1,.5,.12],tint:0} : {pyro:[540,1050],release:1.75,charHeat:1,volatile:0.28,role:'fuel',flame:[1,.48,.1],tint:0});
@@ -563,14 +567,14 @@ fn light(g:Gas)->vec3f {
       return true;
     }
     function mirror(enc) {
-      if(rbPending)return;rbPending=true;
+      if(rbPending)return;rbPending=true;var took=stepS, rate=pace;
       var savedSlots=slots.slice(), savedRevision=revision, gen=resetGeneration;
       enc.copyBufferToBuffer(bodies[0],0,rb,0,CAP*64);enc.copyBufferToBuffer(statsBuffer,0,rb,CAP*64,64*16);
       return function(){rb.mapAsync(GPUMapMode.READ).then(function(){
         if(lost)return;var data=new Float32Array(rb.getMappedRange().slice(0));rb.unmap();rbPending=false;
         if(gen!==resetGeneration||savedRevision!==revision)return;
         var heat=0;for(var k=0;k<64;k++)heat+=data[CAP*16+k*4];
-        sim.outputKW=heat/STEP;sim.gasKg=0;sim.sootKg=0;sim.gasBurnKgPerSecond=0;
+        sim.outputKW=heat/took;sim.gasKg=0;sim.sootKg=0;sim.gasBurnKgPerSecond=0;
         for(var k=0;k<64;k++){sim.gasBurnKgPerSecond+=data[CAP*16+k*4+1];sim.gasKg+=data[CAP*16+k*4+2];sim.sootKg+=data[CAP*16+k*4+3];}
         for(var b=0;b<CAP;b++){
           var body=savedSlots[b];if(!body||slots[b]!==body)continue;var o=b*16;
@@ -587,12 +591,14 @@ fn light(g:Gas)->vec3f {
           body.lit=!(body.materialData && body.materialData.role === 'additive')&&!body.ash&&(body.coreKelvin>600||body.surfaceKelvin>700);
           body.stage=body.materialData && body.materialData.role === 'additive'?(body.heat>.25?'hot additive':'additive'):body.ash?(body.heat>0.18?'cooling ash':'ash'):body.moisture>0.008&&body.heat>0.15?'drying':!body.lit?(body.heat>0.15?'warming':'cold'):body.oxygen<0.35?'smoldering':body.volatile>0.0001?'flaming':body.fuel>0.12?'coke':'embers';
         }
+        sim.outputKW*=rate;
         sim.mirrored++;
       }).catch(function(e){rbPending=false;if(!lost){sim.errors.push(String(e));sim.failed=true;sim.available=false;}});};
     }
     sim.step=function(dt,chunks,controls){
       if(!sim.available||sim.failed)return false;var start=performance.now();controls=controls||{};
-      bank=Math.min(0.10,bank+Math.max(0,Math.min(0.10,dt)));var count=Math.min(4,Math.floor((bank+1e-8)/STEP));
+      stepS=controls.far?FAR_STEP:STEP;sweeps=controls.far?FAR_SWEEPS:SWEEPS;pace=controls.far?FAR_PACE:1;
+      bank=Math.min(0.10,bank+Math.max(0,Math.min(0.10,dt))*pace);var count=Math.min(4,Math.floor((bank+1e-8)/stepS));
       if(!count)return true;
       var remapped=geometry(chunks);
       uploadUniform(controls.air||0,controls.damper==null?1:controls.damper);
@@ -601,13 +607,13 @@ fn light(g:Gas)->vec3f {
       if(remapped){run(enc,'remap');gasIndex=1-gasIndex;}
       for(var s=0;s<count;s++){
         run(enc,'advectVelocity');velIndex=1-velIndex;run(enc,'diverge');
-        for(var k=0;k<20;k++)run(enc,'pressureStep',k%2);
+        for(var k=0;k<sweeps;k++)run(enc,'pressureStep',k%2);
         run(enc,'project',0);velIndex=1-velIndex;
         for(var k=0;k<8;k++){run(enc,'transport');gasIndex=1-gasIndex;}
         // Both exchanges see the same gas and body snapshots.
         run(enc,'solid');run(enc,'react');gasIndex=1-gasIndex;velIndex=1-velIndex;
         enc.copyBufferToBuffer(bodies[1],0,bodies[0],0,CAP*64);
-        sim.steps++;time+=STEP;bank-=STEP;
+        sim.steps++;time+=stepS;bank-=stepS;
       }
       run(enc,'reduce');var after=mirror(enc);device.queue.submit([enc.finish()]);sim.submissions++;if(after)after();
       ignition.clear();quenches.clear();sim.cpuMs=performance.now()-start;return true;

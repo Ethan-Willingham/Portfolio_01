@@ -2,7 +2,8 @@
   // Type 5 is dry snow, origin 3 is weather. No column banks, synthetic
   // plow wedges, terrain replacement or separate rig support simulation.
   var worldSnowEnabled = false;
-  var snow = { field: particleWeatherState(), time: 0, tick: 0, credit: 0, primed: false, grains: [], parked: [],
+  // plenty: how much falls near the view. Only a struggling phone lowers it.
+  var snow = { plenty: 1, field: particleWeatherState(), time: 0, tick: 0, credit: 0, primed: false, grains: [], parked: [],
     bed: snowEmptyBed(), bedKey: null, airParked: {}, airCount: 0, coverage: null, sideCredit: 0, readbackGen: 0, active: 0, mass: 0, emitted: 0, recycled: 0, melted: 0, collected: 0, temperature: -4 };
   var snowSupportJob = null;
 
@@ -22,8 +23,15 @@
     snow.airParked = {}; snow.airCount = snow.sideCredit = snow.readbackGen = 0; snow.coverage = null; snow.primed = false; snow.temperature = -4;
   }
   function snowActiveCap() { return SNOW_ACTIVE_CAP; }
+  // Grains this far outside the view stay in the solver, the rest are parked.
+  // Phones keep fewer (350), except in fast flight, to have the ground ready.
+  var SNOW_NEAR = 180;
+  function snowMargin() {
+    return SNOW_NEAR < 180 ? Math.min(180, SNOW_NEAR + 0.25 * Math.max(Math.abs(player.vx), Math.abs(player.vy))) : 180;
+  }
   function snowVisible(x, y) {
-    return x > cam.x - 180 && x < cam.x + screenW + 180 && y > cam.y - 180 && y < cam.y + screenH + 180;
+    var m = snowMargin();
+    return x > cam.x - m && x < cam.x + screenW + m && y > cam.y - m && y < cam.y + screenH + m;
   }
   function snowStore(x, y, vx, vy) {
     if (snow.parked.length >= SNOW_MASS_CAP * 4) return false;
@@ -532,8 +540,8 @@
     var left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
     var width = Math.max(0, right - left), height = Math.max(0, bottom - top);
     particleWeatherField(snow.field, rect, snow.grains, SNOW_RATE / (1100 * 53), SNOW_FLAKE_CAP,
-      intensity, p4WindSpeed(), [38, 50, 62], dt, snowSpawn, snowRetire);
-    rainCatchLakes(dt, sky, left, right, snow.field.strength, SNOW_RATE);
+      intensity * snow.plenty, p4WindSpeed(), [38, 50, 62], dt, snowSpawn, snowRetire);
+    rainCatchLakes(dt, sky, left, right, snow.field.strength, SNOW_RATE / snow.plenty);
     // Resolve the lowest falling grains first. Each landing immediately
     // becomes a contact for the grains above it; arbitrary storage order
     // could otherwise grow the bed through an unprocessed lower grain.

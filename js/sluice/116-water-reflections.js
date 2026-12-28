@@ -2,13 +2,16 @@
   // neither the controller nor any liquid source has to know about mirrors.
   var reflectedWorld = null, reflectedWet = 0, reflectedEntry = -1;
   var reflectionWaves = [];
+  // Strength, 0 to 1. Only a struggling phone fades it (phoneEaseApply in 350);
+  // the player's own switch is never touched.
+  var reflectionShine = 1;
   function waterReflectionView() {
-    if (!window.SluiceOptions.reflections || ctx.canvas !== canvas || liquidCount < 12) return null;
+    if (!window.SluiceOptions.reflections || reflectionShine <= 0 || ctx.canvas !== canvas || liquidCount < 12) return null;
     if (bathMode) {
       // The alpine room has its own clock. Its wall is already painted,
       // but guests, controls and the furnace overlay are separate layers.
       reflectedWorld = null;
-      return { world: bathHouse, time: hearthToolTime, x: 0, y: 0, pulse: 0,
+      return { world: bathHouse, time: hearthToolTime, shine: reflectionShine, x: 0, y: 0, pulse: 0,
         rigX: -10000, rigY: -10000, wet: 0, speed: 0 };
     }
     var wet = player.waterFrac || 0;
@@ -38,7 +41,7 @@
           liquidY[i] < y0 || liquidY[i] > y1) continue;
       var rose = hollowsSites[3];
       var lit = rose && rose.open && hollowVisible(rose);
-      return { world: hollowsSites, time: hollowTime, waves: reflectionWaves,
+      return { world: hollowsSites, time: hollowTime, shine: reflectionShine, waves: reflectionWaves,
         x: lit ? rose.entryX : 0, y: lit ? (rose.crown + rose.base) * TILE * .5 : 0,
         pulse: lit && !window.SluiceOptions.lowFlash ? rose.pulse : 0,
         wet: wet, speed: Math.hypot(player.vx, player.vy),

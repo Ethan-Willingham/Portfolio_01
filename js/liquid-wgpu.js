@@ -3960,22 +3960,24 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
       // 3x3 stencil by one. +/-2 covers the worst case; a 5-cell span still
       // overlaps at most 2 blocks per axis, so the 4 atomicOrs below hold.
       // Lean steps reuse these marks, so they reach LEAN_REACH instead: a
-      // 17-cell span, which still overlaps at most 2 blocks per axis.
+      // 29-cell span, up to 3 blocks per axis.
       '  let bx0 = u32(clamp(mgx - ' + reach + ', 0, i32(gp.gridW) - 1)) >> 4u;\n' +
       '  let by0 = u32(clamp(mgy - ' + reach + ', 0, i32(gp.gridH) - 1)) >> 4u;\n' +
       '  let bx1 = u32(clamp(mgx + ' + reach + ', 0, i32(gp.gridW) - 1)) >> 4u;\n' +
       '  let by1 = u32(clamp(mgy + ' + reach + ', 0, i32(gp.gridH) - 1)) >> 4u;\n' +
+      (reach > 8 ?
+      '  for (var my = by0; my <= by1; my = my + 1u) { for (var mx = bx0; mx <= bx1; mx = mx + 1u) { markBlock(my * bw + mx); } }\n' :
       '  markBlock(by0 * bw + bx0);\n' +
       '  if (bx1 != bx0) { markBlock(by0 * bw + bx1); }\n' +
       '  if (by1 != by0) {\n' +
       '    markBlock(by1 * bw + bx0);\n' +
       '    if (bx1 != bx0) { markBlock(by1 * bw + bx1); }\n' +
-      '  }\n' : '') +
+      '  }\n') : '') +
       '}\n';
   }
   var WGSL_COUNT = countKernel(false);
   var WGSL_COUNT_MARK = countKernel(true);
-  var LEAN_REACH = 8;
+  var LEAN_REACH = 14;
 
   // Snow contacts never consume ordinary liquid neighbors. Reuse the same
   // grid and scans between water steps, with identical snow membership and
@@ -8192,7 +8194,7 @@ struct RenderParams {
   lampBeam : vec4f,            // strength (zero for other hosts), reach, immersion
   lampStops : array<vec4f,16>, // first solid face on each of the 64 light rays
   cabBasis : vec4f,            // world offset to local coordinates at the hinge
-  rose : vec4f,  // rose xy, pulse timer, captured scene available
+  rose : vec4f,  // rose xy, pulse timer, strength of the reflection (0 = none captured)
   rig : vec4f,   // rig world xy, immersion, speed
   history : vec4f, // previous camera xy, device scale, elapsed seconds (0 means reset)
   wave0 : vec4f, // world xy, age, strength
@@ -9378,7 +9380,7 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   let waterShare=1.-saturate((mineral.g+mineral.b)/max(.001,pigmentMass));
   if(rp.rose.w>0. && aWaterEdge>.01 && f.r>t-s && waterShare>.001){
     let shape=surfaceShape(fieldPx);
-    let receiver=waterShare*smoothstep(.008,.23,shape.w);
+    let receiver=rp.rose.w*waterShare*smoothstep(.008,.23,shape.w);
     let bulk=smoothstep(t-s,t,f.r);
     if(receiver>0.){
       let brine=saturate(mineral.r/max(.001,pigmentMass));
@@ -11437,8 +11439,8 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
      particle sits in which cell, whether any knots need spreading. None of
      it changes much from one step to the next, and on a phone every small
      GPU job costs about the same whatever its size. So one full step does
-     the bookkeeping and the next few reuse it. The motion itself is the
-     same solver at the same step length. Water moves at most
+     the bookkeeping and the next five reuse it, or two at double step
+     length. The motion itself is the same solver. Water moves at most
      LIQUID_MAX_VEL, two cells a step, and the full step marks blocks
      LEAN_REACH cells around each particle, so its marks still hold. The calm
      field, which only gates the rest brake, waits for the next full step. */
@@ -12061,7 +12063,8 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       console.warn('Sluice: scene capture unavailable',e);
       return false;
     }
-    rh[124]=lake.x; rh[125]=lake.y; rh[126]=lake.pulse; rh[127]=1;
+    // The last lane is how strong the reflection is, so a host can fade it.
+    rh[124]=lake.x; rh[125]=lake.y; rh[126]=lake.pulse; rh[127]=lake.shine>0?Math.min(1,lake.shine):1;
     rh[128]=lake.rigX; rh[129]=lake.rigY;
     rh[130]=lake.wet || 0; rh[131]=lake.speed || 0;
     var last=instance.lakeLast;
@@ -12323,6 +12326,9 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     // canvas size automatically — no reconfigure needed on resize.
     var cw = (view.canvasW | 0) || cv.width;
     var ch = (view.canvasH | 0) || cv.height;
+    // A phone short of fill rate draws its water smaller; the page scales it.
+    var drawScale = view.canvasW && instance.drawScale > 0 && instance.drawScale < 1 ? instance.drawScale : 1;
+    if (drawScale < 1) { cw = Math.max(1, Math.round(cw * drawScale)); ch = Math.max(1, Math.round(ch * drawScale)); }
     if (cv.width !== cw)  cv.width  = cw;
     if (cv.height !== ch) cv.height = ch;
     liquidWGPUPositionDOM(instance, view);
@@ -12340,6 +12346,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     var dpws = (typeof view.dpws === 'number')
       ? view.dpws
       : ((view.dpr || 1) * (view.worldScale || 1));
+    dpws *= drawScale;
     var sizeBase = LIQUID_RENDER_SIZE_BASE * dpws;
     var rh = instance.renderParamsHost;
     rh[0] = view.camX || 0;
@@ -13669,14 +13676,18 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     instance.snowInitMotionBG=dev.createBindGroup({layout:initBGL,entries:initBinds});
     buildSnowTick(instance);
   }
-  function prepareSnowGrains(instance,dt) {
+  function prepareSnowGrains(instance,dt,reuse) {
     buildSnowGrainPipeline(instance);
     var a=instance.liquid&&instance.liquid.getSnowAir?instance.liquid.getSnowAir():null;
     var h=instance.snowGrainHost;
-    h[0]=a?a.x:0;h[1]=a?a.y:0;h[2]=a?a.cell:12;h[3]=dt;
+    // A thrifty host does not solve the air every frame. Between solves the
+    // last field stays where it was worked out.
+    var held=instance.snowAirHeld=!!(reuse&&a&&a.active&&h[7]);
+    if(!held){h[0]=a?a.x:0;h[1]=a?a.y:0;}
+    h[2]=a?a.cell:12;h[3]=dt;
     h[4]=64;h[5]=64;h[6]=instance.uploadedCount;h[7]=a&&a.active?1:0;
     h[8]=a&&a.wind||0;h[9]=a&&a.clock||0;h[10]=instance.cellSize/Math.sqrt(LIQUID_SNOW_DENSITY);h[11]=a&&a.time||0;h[12]=a&&a.rigX||0;h[13]=a&&a.rigY||0;h[14]=a&&a.surfaceY||0;h[15]=a&&a.travel||0;
-    if(a&&a.active)instance.queue.writeTexture({texture:instance.snowAirTexture},a.grainField||a.field,{bytesPerRow:a.w*16},[a.w,a.h]);
+    if(a&&a.active&&!held)instance.queue.writeTexture({texture:instance.snowAirTexture},a.grainField||a.field,{bytesPerRow:a.w*16},[a.w,a.h]);
     instance.queue.writeBuffer(instance.snowGrainParams,0,h);
   }
   function runSnowGrains(instance,kind,substepSlot,initMotion,terrainOnly) {
@@ -14255,8 +14266,12 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
   }
 
   // All of one liquid quantum's grain ticks. The last tick's second contact
-  // also refreshes shielding, as in the separate path.
-  function runSnowTicks(instance, substepSlot, ticks) {
+  // also refreshes shielding, as in the separate path. Working out how
+  // sheltered each grain lies costs half as much as the rest of a tick and
+  // changes slowly, so a lean host refreshes it every fourth tick and on the
+  // frame's last, the one that gets drawn. `after` is how many ticks this
+  // frame still owes once these are done.
+  function runSnowTicks(instance, substepSlot, ticks, after) {
     if (ticks < 1) return;
     var count = instance.uploadedCount, slot = substepSlot | 0, tick = instance.snowTick;
     var pass = liquidEncoder(instance, 'liquid.snowTicks').beginComputePass({ label: 'snow.ticks' });
@@ -14267,8 +14282,9 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
       pass.dispatchWorkgroups(groups);
     }
     for (var i = 0; i < ticks; i++) {
+      var left = ticks - 1 - i, refresh = instance.leanSteps > 0 ? (left + after) % 4 === 0 : left === 0;
       run('predict', wide); run('allocate', wide); run('scatter', wide); run('contact', wide);
-      run(i === ticks - 1 ? 'shield' : 'settle', wide); run('guests', wide); run('escape', Math.ceil(count / 64));
+      run(refresh ? 'shield' : 'settle', wide); run('guests', wide); run('escape', Math.ceil(count / 64));
     }
     pass.end();
   }
@@ -14442,19 +14458,25 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     // Every step gets its share of the frame's ticks, the last ones at the end.
     var snowTotal = fusedSnow && instance.snowRate > 0 ?
       Math.max(1, Math.round(subSteps * Math.min(instance.snowRate, grainSteps))) : subSteps * grainSteps;
-    function snowDue(step) { return Math.floor((step + 1) * snowTotal / subSteps) - Math.floor(step * snowTotal / subSteps); }
-    if (hasSnow) prepareSnowGrains(instance, subSteps * instance.stepDt / LIQUID_TIMESCALE / snowTotal);
+    function snowBy(steps) { return Math.floor(steps * snowTotal / subSteps); }
+    function snowTicks(step) { runSnowTicks(instance, step, snowBy(step + 1) - snowBy(step), snowTotal - snowBy(step + 1)); }
+    // The snow's own air and the spacing pass follow slow changes, so a host
+    // short of time runs them about 15 times a second, not every frame.
+    instance.extrasAge = (instance.extrasAge || 0) + subSteps * instance.stepDt / LIQUID_TIMESCALE;
+    var skipExtras = !!instance.thrifty && instance.extrasAge < 0.06;
+    if (!skipExtras) instance.extrasAge = 0;
+    if (hasSnow) prepareSnowGrains(instance, subSteps * instance.stepDt / LIQUID_TIMESCALE / snowTotal, skipExtras);
     // The fused snow ticks keep their own index, so they need no water pass.
     var idleWater = LIQUID_SKIP_IDLE && fusedSnow && !hasLiquid && !toyMembrane && !instance.toyNativeFactory;
     try {
-      if (hasSnow) runSnowBoundary(instance);
+      if (hasSnow && !instance.snowAirHeld) runSnowBoundary(instance);
       if (toyExtension && toyExtension.ready) toyExtension.beginFrame(frameEncoder);
       if (toyMembrane) toyMembrane.beginFrame(frameEncoder,
         {count:count,h:instance.stepDt,clock:instance.simulationClock + instance.stepDt * subSteps});
 
       var leanAfter = hasOil || diagnosticsSample ? 0 : leanRun(instance);
       for (var ss = 0; ss < subSteps; ss++) {
-        if (idleWater) { runSnowTicks(instance, ss, snowDue(ss)); continue; }
+        if (idleWater) { snowTicks(ss); continue; }
         var lean = leanAfter > 0 && ss % (leanAfter + 1) !== 0;
         if (toyExtension && toyExtension.ready) toyExtension.beforeSubstep(frameEncoder,
           {h:instance.stepDt,substep:ss,count:count});
@@ -14464,9 +14486,9 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         else {
           // Later full steps in a lean frame only need fresh marks. Spacing,
           // and the cell index it reads, run once a frame.
-          var marksOnly = leanAfter > 0 && ss > 0 && useSparse(instance);
+          var marksOnly = leanAfter > 0 && (ss > 0 || skipExtras) && useSparse(instance);
           buildGrid(instance, ss > 0, false, marksOnly);
-          if (!marksOnly) runDeclump(instance);
+          if (!marksOnly && !skipExtras) runDeclump(instance);
         }
         if (toyExtension && toyExtension.ready) toyExtension.constrain(frameEncoder);
         runP2G(instance);
@@ -14492,7 +14514,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
             runCollide(instance,ss,true,null,true);
           }
         }else if (fusedSnow) {
-          runSnowTicks(instance, ss, snowDue(ss));
+          snowTicks(ss);
         }else if (hasSnow) for (var grainStep = 0; grainStep < grainSteps; grainStep++) {
           // Terrain, rig and bowl stay on every pass; resident skins are
           // projected once, after the tick's final contact.

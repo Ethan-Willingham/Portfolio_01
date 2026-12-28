@@ -49,7 +49,8 @@
     var bed = hearthBeds.boiler;
     if (!hearthFireOwns(bed)) return;
     hearthFireGPU.setChamber(hearthChamberOutline);
-    if (hearthFireBed !== bed) { hearthFireGPU.reset(); hearthFireBed = bed; hearthFireIdle = 0; hearthFireSleeping = false; }
+    // A fresh field has no plume to vent, so a cold furnace sleeps at once.
+    if (hearthFireBed !== bed) { hearthFireGPU.reset(); hearthFireBed = bed; hearthFireIdle = 6; hearthFireSleeping = true; }
     // Empty and cold furnaces use no simulation submissions. A cooling plume
     // gets time to vent after the last fuel body has been raked out.
     var active = bed.chunks.some(function (b) { return b.lit || b.heat > 0.015; });
@@ -67,7 +68,8 @@
       hearthWorldHull(body);
     }
     hearthFireGPU.ashLoad = bed.ashLoad;
-    hearthFireGPU.step(dt, bed.chunks, { air: bed.air, damper: hearthFireDamper });
+    hearthFireGPU.step(dt, bed.chunks, { air: bed.air, damper: hearthFireDamper,
+      far: typeof bathMode !== 'undefined' && !bathMode });
   }
   function hearthFireDraw(c, bed, x, y, w, h) {
     if (!hearthFireOwns(bed) || !bathMode || gamePaused || bathFading || !c.canvas || c.canvas !== canvas && c.canvas !== uiTopCanvas) return false;

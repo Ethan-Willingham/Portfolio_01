@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.12.0';
+  var GAME_VERSION = 'v29.13.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -1962,11 +1962,11 @@
       // layer natively, exactly like the CPU renderer's liquidGLCanvas.
       mainCanvas: canvas,
       // Water keeps real time at any frame rate. Phones share one step's
-      // bookkeeping with the next two and tick the snow once a step instead
-      // of three times, twice once they prove quick enough (phoneEaseTick in
-      // 350). None of it changes how fast anything moves.
+      // bookkeeping with the next five and tick the snow once a step instead
+      // of three times. phoneEaseTick (350) sets the rest from how the phone
+      // copes. None of it changes how fast anything moves.
       frameSteps: LIQUID_MAX_SUBSTEPS,
-      leanSteps: isMobile ? 2 : 0,
+      leanSteps: isMobile ? 5 : 0,
       snowRate: isMobile ? 1 : 0,
       liquid: {
         getTerrainRenderMask: liquidTerrainRenderMask,
@@ -24046,7 +24046,8 @@
     var bed = hearthBeds.boiler;
     if (!hearthFireOwns(bed)) return;
     hearthFireGPU.setChamber(hearthChamberOutline);
-    if (hearthFireBed !== bed) { hearthFireGPU.reset(); hearthFireBed = bed; hearthFireIdle = 0; hearthFireSleeping = false; }
+    // A fresh field has no plume to vent, so a cold furnace sleeps at once.
+    if (hearthFireBed !== bed) { hearthFireGPU.reset(); hearthFireBed = bed; hearthFireIdle = 6; hearthFireSleeping = true; }
     // Empty and cold furnaces use no simulation submissions. A cooling plume
     // gets time to vent after the last fuel body has been raked out.
     var active = bed.chunks.some(function (b) { return b.lit || b.heat > 0.015; });
@@ -24064,7 +24065,8 @@
       hearthWorldHull(body);
     }
     hearthFireGPU.ashLoad = bed.ashLoad;
-    hearthFireGPU.step(dt, bed.chunks, { air: bed.air, damper: hearthFireDamper });
+    hearthFireGPU.step(dt, bed.chunks, { air: bed.air, damper: hearthFireDamper,
+      far: typeof bathMode !== 'undefined' && !bathMode });
   }
   function hearthFireDraw(c, bed, x, y, w, h) {
     if (!hearthFireOwns(bed) || !bathMode || gamePaused || bathFading || !c.canvas || c.canvas !== canvas && c.canvas !== uiTopCanvas) return false;
@@ -39713,13 +39715,16 @@
   // neither the controller nor any liquid source has to know about mirrors.
   var reflectedWorld = null, reflectedWet = 0, reflectedEntry = -1;
   var reflectionWaves = [];
+  // Strength, 0 to 1. Only a struggling phone fades it (phoneEaseApply in 350);
+  // the player's own switch is never touched.
+  var reflectionShine = 1;
   function waterReflectionView() {
-    if (!window.SluiceOptions.reflections || ctx.canvas !== canvas || liquidCount < 12) return null;
+    if (!window.SluiceOptions.reflections || reflectionShine <= 0 || ctx.canvas !== canvas || liquidCount < 12) return null;
     if (bathMode) {
       // The alpine room has its own clock. Its wall is already painted,
       // but guests, controls and the furnace overlay are separate layers.
       reflectedWorld = null;
-      return { world: bathHouse, time: hearthToolTime, x: 0, y: 0, pulse: 0,
+      return { world: bathHouse, time: hearthToolTime, shine: reflectionShine, x: 0, y: 0, pulse: 0,
         rigX: -10000, rigY: -10000, wet: 0, speed: 0 };
     }
     var wet = player.waterFrac || 0;
@@ -39749,7 +39754,7 @@
           liquidY[i] < y0 || liquidY[i] > y1) continue;
       var rose = hollowsSites[3];
       var lit = rose && rose.open && hollowVisible(rose);
-      return { world: hollowsSites, time: hollowTime, waves: reflectionWaves,
+      return { world: hollowsSites, time: hollowTime, shine: reflectionShine, waves: reflectionWaves,
         x: lit ? rose.entryX : 0, y: lit ? (rose.crown + rose.base) * TILE * .5 : 0,
         pulse: lit && !window.SluiceOptions.lowFlash ? rose.pulse : 0,
         wet: wet, speed: Math.hypot(player.vx, player.vy),
@@ -50007,8 +50012,9 @@
     ctx.restore();
   }
   /* ---- One moving weather field shared by the whole outdoor world ---- */
+  var WEATHER_NEAR = 160; // how far to each side of the view it keeps falling
   function particleWeatherRect() {
-    return { left: Math.max(3, cam.x - 160), right: Math.min(COLS * TILE - 3, cam.x + screenW + 160),
+    return { left: Math.max(3, cam.x - WEATHER_NEAR), right: Math.min(COLS * TILE - 3, cam.x + screenW + WEATHER_NEAR),
       // The upper stratosphere sits above the highest weather cell.
       top: Math.max(cam.y - 160, (SKY_ROWS - 52) * TILE), bottom: Math.min(SKY_ROWS * TILE - 8, cam.y + screenH + 160) };
   }
@@ -51566,7 +51572,8 @@
   // Type 5 is dry snow, origin 3 is weather. No column banks, synthetic
   // plow wedges, terrain replacement or separate rig support simulation.
   var worldSnowEnabled = false;
-  var snow = { field: particleWeatherState(), time: 0, tick: 0, credit: 0, primed: false, grains: [], parked: [],
+  // plenty: how much falls near the view. Only a struggling phone lowers it.
+  var snow = { plenty: 1, field: particleWeatherState(), time: 0, tick: 0, credit: 0, primed: false, grains: [], parked: [],
     bed: snowEmptyBed(), bedKey: null, airParked: {}, airCount: 0, coverage: null, sideCredit: 0, readbackGen: 0, active: 0, mass: 0, emitted: 0, recycled: 0, melted: 0, collected: 0, temperature: -4 };
   var snowSupportJob = null;
 
@@ -51586,8 +51593,15 @@
     snow.airParked = {}; snow.airCount = snow.sideCredit = snow.readbackGen = 0; snow.coverage = null; snow.primed = false; snow.temperature = -4;
   }
   function snowActiveCap() { return SNOW_ACTIVE_CAP; }
+  // Grains this far outside the view stay in the solver, the rest are parked.
+  // Phones keep fewer (350), except in fast flight, to have the ground ready.
+  var SNOW_NEAR = 180;
+  function snowMargin() {
+    return SNOW_NEAR < 180 ? Math.min(180, SNOW_NEAR + 0.25 * Math.max(Math.abs(player.vx), Math.abs(player.vy))) : 180;
+  }
   function snowVisible(x, y) {
-    return x > cam.x - 180 && x < cam.x + screenW + 180 && y > cam.y - 180 && y < cam.y + screenH + 180;
+    var m = snowMargin();
+    return x > cam.x - m && x < cam.x + screenW + m && y > cam.y - m && y < cam.y + screenH + m;
   }
   function snowStore(x, y, vx, vy) {
     if (snow.parked.length >= SNOW_MASS_CAP * 4) return false;
@@ -52096,8 +52110,8 @@
     var left = rect.left, right = rect.right, top = rect.top, bottom = rect.bottom;
     var width = Math.max(0, right - left), height = Math.max(0, bottom - top);
     particleWeatherField(snow.field, rect, snow.grains, SNOW_RATE / (1100 * 53), SNOW_FLAKE_CAP,
-      intensity, p4WindSpeed(), [38, 50, 62], dt, snowSpawn, snowRetire);
-    rainCatchLakes(dt, sky, left, right, snow.field.strength, SNOW_RATE);
+      intensity * snow.plenty, p4WindSpeed(), [38, 50, 62], dt, snowSpawn, snowRetire);
+    rainCatchLakes(dt, sky, left, right, snow.field.strength, SNOW_RATE / snow.plenty);
     // Resolve the lowest falling grains first. Each landing immediately
     // becomes a contact for the grains above it; arbitrary storage order
     // could otherwise grow the bed through an unprocessed lower grain.
@@ -95342,6 +95356,8 @@
   var GPU_GATE = !/[?&]gpugate=0(?:&|$)/i.test(location.search);
   var gpuGateSent = new Float64Array(32), gpuGateHead = 0, gpuGateTail = 0, gpuGateEpoch = 0;
   var gpuGateSkips = 0, gpuGateStrikes = 0;
+  // How long the GPU worked on each frame, for the phone ladder below.
+  var gpuDoneAt = 0, gpuTook = 0, gpuTookN = 0;
   function gpuGateWait(now) {
     var waiting = gpuGateHead - gpuGateTail;
     if (!GPU_GATE || waiting < 2) return false;
@@ -95360,38 +95376,92 @@
   function gpuGateMark() {
     var water = liquidWGPU, epoch = gpuGateEpoch;
     if (!GPU_GATE || !water || !water.queue || water.failed || gpuGateHead - gpuGateTail >= 31) return;
-    gpuGateSent[gpuGateHead++ & 31] = performance.now();
-    function finished() { if (epoch === gpuGateEpoch) { gpuGateTail++; gpuGateStrikes = 0; } }
+    var sent = gpuGateSent[gpuGateHead++ & 31] = performance.now();
+    function finished() {
+      if (epoch !== gpuGateEpoch) return;
+      var now = performance.now();
+      gpuTook += now - Math.max(sent, gpuDoneAt); gpuTookN++;
+      gpuDoneAt = now; gpuGateTail++; gpuGateStrikes = 0;
+    }
     try { water.queue.onSubmittedWorkDone().then(finished, finished); } catch (e) { gpuGateHead--; }
   }
 
   /* ---- What a slow phone gives up instead of water speed ----
      Water and snow always cover the frame's whole time (OWNER RULE, 010).
-     When a phone cannot pay for that, work them out more coarsely: fewer,
-     longer snow ticks settle piles a little flatter, and steps half as long
-     again soften splashes and leave a lake about a pixel lower. A block of
-     water still lands at the same moment. Double steps do not pass that
-     check, so the ladder ends here. Phones start on the second rung. */
-  var PHONE_WATER = [{ step: 1, snow: 2 }, { step: 1, snow: 1 }, { step: 1.5, snow: 1 }, { step: 1.5, snow: 0.5 }];
-  var phoneEase = { rung: 1, ms: 0, frames: 0, hold: 6000, wait: 20000, raised: false };
-  function phoneEaseTick(intervalMs) {
+     When a phone's GPU cannot pay for that, make the lake lighter, least
+     visible first. The last rung costs about half of the second:
+       step     length of a water step. A falling block still lands and a pile
+                still spreads at the same moment. A lake lies about a pixel
+                lower at 1.5 and four at 2, and ripples less.
+       snow     snow ticks for each water step. Fewer settle piles flatter.
+       thrifty  the snow's own air and the water's spacing 15 times a second.
+       plain    no reflections.
+       sharp    size of the water picture, which the page stretches back up.
+       flakes   how much snow falls.
+     Phones start on the second rung. A lake, dry ground and the bathhouse
+     each keep their own, so a phone that eased off at a lake is ready the
+     moment it returns, and play elsewhere keeps its detail. */
+  var PHONE_WATER = [
+    { step: 1, snow: 2 },
+    { step: 1, snow: 1, thrifty: true },
+    { step: 1.5, snow: 1, thrifty: true },
+    { step: 1.5, snow: 0.5, thrifty: true, plain: true, sharp: 0.75 },
+    { step: 2, snow: 0.67, thrifty: true, plain: true, sharp: 0.75, flakes: 0.6 }
+  ];
+  // A phone's view is so narrow that half its snow was past the edges.
+  if (isMobile) SNOW_NEAR = WEATHER_NEAR = 90;
+  function phoneEaseStart() { return { rung: 1, hold: 6000, wait: 20000, raised: false }; }
+  var phoneEase = { place: '', lake: phoneEaseStart(), dry: phoneEaseStart(), bath: phoneEaseStart(),
+    ms: 0, cpu: 0, frames: 0, skips: 0, gpu: 0, step: 1 };
+  function phoneEaseApply(rung, seconds) {
+    var water = liquidWGPU, E = phoneEase, R = PHONE_WATER[rung];
+    water.snowRate = R.snow;
+    water.thrifty = !!R.thrifty;
+    snow.plenty = R.flakes || 1;
+    // Ease the step length, so a lake settles to its new level instead of
+    // dropping. The bath keeps full steps: its level is read off the tub.
+    var step = bathMode ? 1 : R.step, most = seconds * 0.8;
+    E.step += Math.max(-most, Math.min(most, step - E.step));
+    water.stepScale = bathMode ? 1 : E.step;
+    // Reflections fade. Their picture is the size of the screen, so the water
+    // only shrinks once they are gone.
+    reflectionShine = Math.max(0, Math.min(1, reflectionShine + (R.plain ? -seconds : seconds)));
+    water.drawScale = reflectionShine > 0 ? 1 : R.sharp || 1;
+  }
+  function phoneEaseTick(intervalMs, cpuMs) {
     var water = liquidWGPU, E = phoneEase;
     if (!isMobile || phoneTest || !water || !water.simActive || water.failed) return;
-    water.snowRate = PHONE_WATER[E.rung].snow;
-    water.stepScale = bathMode ? 1 : PHONE_WATER[E.rung].step;
+    var place = bathMode ? 'bath' : liquidCount - snow.active > (E.place === 'lake' ? 900 : 1500) ? 'lake' : 'dry';
+    var P = E[place], last = PHONE_WATER.length - 1;
+    if (place !== E.place) {
+      // The first lake starts from how busy dry ground kept the GPU, and the
+      // place changes before the lake is in view. A wrong guess climbs back.
+      if (place === 'lake' && !P.seen) P.rung = Math.max(P.rung, E.gpu > 12 ? 3 : E.gpu > 8 ? 2 : 1);
+      P.seen = true; E.place = place;
+      E.ms = E.cpu = E.frames = gpuTook = gpuTookN = 0; E.skips = gpuGateSkips;
+    }
+    phoneEaseApply(P.rung, Math.min(0.1, intervalMs / 1000));
     if (intervalMs > 400) return; // a pause, not play
-    E.ms += intervalMs; E.frames++; E.hold -= intervalMs;
+    E.ms += intervalMs; E.cpu += cpuMs; E.frames++; P.hold -= intervalMs;
     if (E.ms < 700 || E.frames < 5) return;
-    var frame = E.ms / E.frames, last = PHONE_WATER.length - 1;
-    E.ms = E.frames = 0;
-    if (frame > 40 && E.rung < last) {
+    var frame = E.ms / E.frames, cpu = E.cpu / E.frames;
+    // A browser can hold a phone at 30 frames a second to save its battery,
+    // and script can be the slow part. Lighter water helps neither, so look
+    // at the GPU's own time. Unknown, only very long frames count. Script that
+    // waits for the GPU looks slow too, but then the gate above skips frames.
+    var gpu = gpuTookN ? gpuTook / gpuTookN : frame > 40 ? frame : 0;
+    var held = frame > 25 && gpu > 14 && (cpu < frame * 0.8 || gpuGateSkips - E.skips > 1);
+    E.ms = E.cpu = E.frames = gpuTook = gpuTookN = 0; E.skips = gpuGateSkips; E.gpu = gpu;
+    if (!held) last = frame > 40 ? 2 : 0; // nothing the player would miss
+    if (P.rung < last) {
       // Long frames owe more steps, which makes them longer. Get out fast.
-      E.rung = Math.min(last, E.rung + (frame > 75 ? 2 : 1));
+      P.rung = Math.min(last, P.rung + (frame > 75 ? 2 : 1));
+      if (frame > 75) E.step = PHONE_WATER[P.rung].step;
       if (frame > 75 && simLetGo <= 0) { simLetGo = 1.2; simEasy = simOurs = 0; }
-      if (E.raised) E.wait = Math.min(180000, E.wait * 3);
-      E.raised = false; E.hold = E.wait;
-    } else if (frame < 21 && E.rung > 0 && E.hold <= 0) {
-      E.rung--; E.raised = true; E.hold = 6000;
+      if (P.raised) P.wait = Math.min(180000, P.wait * 3);
+      P.raised = false; P.hold = P.wait;
+    } else if (P.rung > 0 && P.hold <= 0 && gpu < 11 && (frame < 21 || (P.rung > 1 && gpu < frame * 0.4))) {
+      P.rung--; P.raised = true; P.hold = 6000;
     }
   }
 
@@ -96007,7 +96077,7 @@
     // arrives, or when the current record is older than 10s.
     var ft = _t5 - _t0;
     simLastCpuMs = ft;
-    phoneEaseTick(frameIntervalMs);
+    phoneEaseTick(frameIntervalMs, ft);
     var _hT = Math.max(perfFrameMs * 1.6, perfFrameMs + 4);   // hitch threshold
     if (ft > _hT && (ft > perfHitch.ms || (_t5 - perfHitch.at) > 10000)) {
       perfHitch.ms = ft; perfHitch.at = _t5;
@@ -96103,20 +96173,22 @@
       var pond = surfacePonds[1] || surfacePonds[0];
       stand((pond.cL - 3) * TILE, SKY_ROWS * TILE - PLAYER_H);
     }
-    function waterSet(lean, snow, step) {
-      if (liquidWGPU) { liquidWGPU.leanSteps = lean; liquidWGPU.snowRate = snow; liquidWGPU.stepScale = step; }
+    function waterSet(lean, ticks, step, thrifty) {
+      if (liquidWGPU) { liquidWGPU.leanSteps = lean; liquidWGPU.snowRate = ticks; liquidWGPU.stepScale = step; liquidWGPU.thrifty = !!thrifty; }
     }
-    var coarse = { on: function () { waterSet(2, 0.5, 1.5); }, off: function () { waterSet(2, 1, 1); } };
+    // The rung play starts on, and the last one it can fall back to.
+    function rung(n) { if (liquidWGPU) { phoneEaseApply(n, 10); } }
+    var coarse = { on: function () { rung(PHONE_WATER.length - 1); }, off: function () { rung(1); } };
     var mirror = { on: function () { kept.k = window.SluiceOptions.reflections; window.SluiceOptions.reflections = false; }, off: function () { window.SluiceOptions.reflections = kept.k; } };
     // Eight frames of 1/24 s handed over at once, then wait for the GPU.
     var busy = false, resume = false;
     function price() {
-      var water = liquidWGPU, runs = [['desktop detail', 0, 3, 1], ['phone detail', 2, 1, 1], ['coarsest', 2, 0.5, 1.5], ['water, no snow', 2, 0, 1]], n = 0;
+      var water = liquidWGPU, runs = [['desktop detail', 0, 3, 1], ['phone detail', 5, 1, 1, true], ['lightest', 5, 0.67, 2, true], ['water, no snow', 5, 0, 1, true]], n = 0;
       if (!water || !water.simActive || water.failed) return;
       busy = true; rows.push(['WATER, ms a second']);
       function next() {
-        if (n >= runs.length) { waterSet(2, 1, 1); busy = false; mark = performance.now() + 400; return; }
-        var r = runs[n++], i; waterSet(r[1], r[2] || 0.01, r[3]);
+        if (n >= runs.length) { waterSet(5, 1, 1, true); busy = false; mark = performance.now() + 400; return; }
+        var r = runs[n++], i; waterSet(r[1], r[2] || 0.01, r[3], r[4]);
         for (i = 0; i < 2; i++) updateLiquids(1 / 24);
         water.queue.onSubmittedWorkDone().then(function () {
           var from = performance.now();
@@ -96144,10 +96216,10 @@
     var water = { on: function () { kept.i = drawLiquids; drawLiquids = nothing; }, off: function () { drawLiquids = kept.i; } };
     var picture = { on: function () { kept.j = render; render = nothing; }, off: function () { render = kept.j; } };
     var plan = pass === 1 ? [
-      ['TOWN', null, null], ['everything', null], ['no physics', physics], ['coarsest water', coarse], ['no smoke', smoke],
+      ['TOWN', null, null], ['everything', null], ['no physics', physics], ['lightest water', coarse], ['no smoke', smoke],
       ['no mountains', mountains], ['no sky', sky], ['no valley art', valley], ['no buildings', scenery], ['no snow or water drawn', water],
       ['nothing drawn', picture], ['everything again', null],
-      ['LAKE', null, lake], ['everything', null], ['no physics', physics], ['coarsest water', coarse], ['no reflections', mirror], ['no water drawn', water], [null, null, price],
+      ['LAKE', null, lake], ['everything', null], ['no physics', physics], ['lightest water', coarse], ['no reflections', mirror], ['no water drawn', water], [null, null, price],
       ['MINE', null, mine], ['everything', null], ['no smoke', smoke], ['nothing drawn', picture]
     ] : [
       ['TOWN, SHARED GPU', null, null], ['everything', null], ['no smoke', smoke], ['no mountains', mountains], ['no sky', sky],
@@ -96224,7 +96296,7 @@
       run(time);
       var now = performance.now();
       if (introPhase !== 'done') { mark = now + 2500; at = -1; return; }
-      if (at < 0) { if (now > mark) begin(now); else say('Phone test ' + pass + ' of 2: getting ready\nHold the phone sideways and leave this page open.'); return; }
+      if (at < 0) { if (now > mark) { rung(1); begin(now); } else say('Phone test ' + pass + ' of 2: getting ready\nHold the phone sideways and leave this page open.'); return; }
       if (now < mark) { first = last = now; return; }
       frames++; cpu += now - start; last = now;
       var row = at;

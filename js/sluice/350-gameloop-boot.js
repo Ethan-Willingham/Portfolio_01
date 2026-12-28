@@ -242,6 +242,8 @@
   var GPU_GATE = !/[?&]gpugate=0(?:&|$)/i.test(location.search);
   var gpuGateSent = new Float64Array(32), gpuGateHead = 0, gpuGateTail = 0, gpuGateEpoch = 0;
   var gpuGateSkips = 0, gpuGateStrikes = 0;
+  // How long the GPU worked on each frame, for the phone ladder below.
+  var gpuDoneAt = 0, gpuTook = 0, gpuTookN = 0;
   function gpuGateWait(now) {
     var waiting = gpuGateHead - gpuGateTail;
     if (!GPU_GATE || waiting < 2) return false;
@@ -260,38 +262,92 @@
   function gpuGateMark() {
     var water = liquidWGPU, epoch = gpuGateEpoch;
     if (!GPU_GATE || !water || !water.queue || water.failed || gpuGateHead - gpuGateTail >= 31) return;
-    gpuGateSent[gpuGateHead++ & 31] = performance.now();
-    function finished() { if (epoch === gpuGateEpoch) { gpuGateTail++; gpuGateStrikes = 0; } }
+    var sent = gpuGateSent[gpuGateHead++ & 31] = performance.now();
+    function finished() {
+      if (epoch !== gpuGateEpoch) return;
+      var now = performance.now();
+      gpuTook += now - Math.max(sent, gpuDoneAt); gpuTookN++;
+      gpuDoneAt = now; gpuGateTail++; gpuGateStrikes = 0;
+    }
     try { water.queue.onSubmittedWorkDone().then(finished, finished); } catch (e) { gpuGateHead--; }
   }
 
   /* ---- What a slow phone gives up instead of water speed ----
      Water and snow always cover the frame's whole time (OWNER RULE, 010).
-     When a phone cannot pay for that, work them out more coarsely: fewer,
-     longer snow ticks settle piles a little flatter, and steps half as long
-     again soften splashes and leave a lake about a pixel lower. A block of
-     water still lands at the same moment. Double steps do not pass that
-     check, so the ladder ends here. Phones start on the second rung. */
-  var PHONE_WATER = [{ step: 1, snow: 2 }, { step: 1, snow: 1 }, { step: 1.5, snow: 1 }, { step: 1.5, snow: 0.5 }];
-  var phoneEase = { rung: 1, ms: 0, frames: 0, hold: 6000, wait: 20000, raised: false };
-  function phoneEaseTick(intervalMs) {
+     When a phone's GPU cannot pay for that, make the lake lighter, least
+     visible first. The last rung costs about half of the second:
+       step     length of a water step. A falling block still lands and a pile
+                still spreads at the same moment. A lake lies about a pixel
+                lower at 1.5 and four at 2, and ripples less.
+       snow     snow ticks for each water step. Fewer settle piles flatter.
+       thrifty  the snow's own air and the water's spacing 15 times a second.
+       plain    no reflections.
+       sharp    size of the water picture, which the page stretches back up.
+       flakes   how much snow falls.
+     Phones start on the second rung. A lake, dry ground and the bathhouse
+     each keep their own, so a phone that eased off at a lake is ready the
+     moment it returns, and play elsewhere keeps its detail. */
+  var PHONE_WATER = [
+    { step: 1, snow: 2 },
+    { step: 1, snow: 1, thrifty: true },
+    { step: 1.5, snow: 1, thrifty: true },
+    { step: 1.5, snow: 0.5, thrifty: true, plain: true, sharp: 0.75 },
+    { step: 2, snow: 0.67, thrifty: true, plain: true, sharp: 0.75, flakes: 0.6 }
+  ];
+  // A phone's view is so narrow that half its snow was past the edges.
+  if (isMobile) SNOW_NEAR = WEATHER_NEAR = 90;
+  function phoneEaseStart() { return { rung: 1, hold: 6000, wait: 20000, raised: false }; }
+  var phoneEase = { place: '', lake: phoneEaseStart(), dry: phoneEaseStart(), bath: phoneEaseStart(),
+    ms: 0, cpu: 0, frames: 0, skips: 0, gpu: 0, step: 1 };
+  function phoneEaseApply(rung, seconds) {
+    var water = liquidWGPU, E = phoneEase, R = PHONE_WATER[rung];
+    water.snowRate = R.snow;
+    water.thrifty = !!R.thrifty;
+    snow.plenty = R.flakes || 1;
+    // Ease the step length, so a lake settles to its new level instead of
+    // dropping. The bath keeps full steps: its level is read off the tub.
+    var step = bathMode ? 1 : R.step, most = seconds * 0.8;
+    E.step += Math.max(-most, Math.min(most, step - E.step));
+    water.stepScale = bathMode ? 1 : E.step;
+    // Reflections fade. Their picture is the size of the screen, so the water
+    // only shrinks once they are gone.
+    reflectionShine = Math.max(0, Math.min(1, reflectionShine + (R.plain ? -seconds : seconds)));
+    water.drawScale = reflectionShine > 0 ? 1 : R.sharp || 1;
+  }
+  function phoneEaseTick(intervalMs, cpuMs) {
     var water = liquidWGPU, E = phoneEase;
     if (!isMobile || phoneTest || !water || !water.simActive || water.failed) return;
-    water.snowRate = PHONE_WATER[E.rung].snow;
-    water.stepScale = bathMode ? 1 : PHONE_WATER[E.rung].step;
+    var place = bathMode ? 'bath' : liquidCount - snow.active > (E.place === 'lake' ? 900 : 1500) ? 'lake' : 'dry';
+    var P = E[place], last = PHONE_WATER.length - 1;
+    if (place !== E.place) {
+      // The first lake starts from how busy dry ground kept the GPU, and the
+      // place changes before the lake is in view. A wrong guess climbs back.
+      if (place === 'lake' && !P.seen) P.rung = Math.max(P.rung, E.gpu > 12 ? 3 : E.gpu > 8 ? 2 : 1);
+      P.seen = true; E.place = place;
+      E.ms = E.cpu = E.frames = gpuTook = gpuTookN = 0; E.skips = gpuGateSkips;
+    }
+    phoneEaseApply(P.rung, Math.min(0.1, intervalMs / 1000));
     if (intervalMs > 400) return; // a pause, not play
-    E.ms += intervalMs; E.frames++; E.hold -= intervalMs;
+    E.ms += intervalMs; E.cpu += cpuMs; E.frames++; P.hold -= intervalMs;
     if (E.ms < 700 || E.frames < 5) return;
-    var frame = E.ms / E.frames, last = PHONE_WATER.length - 1;
-    E.ms = E.frames = 0;
-    if (frame > 40 && E.rung < last) {
+    var frame = E.ms / E.frames, cpu = E.cpu / E.frames;
+    // A browser can hold a phone at 30 frames a second to save its battery,
+    // and script can be the slow part. Lighter water helps neither, so look
+    // at the GPU's own time. Unknown, only very long frames count. Script that
+    // waits for the GPU looks slow too, but then the gate above skips frames.
+    var gpu = gpuTookN ? gpuTook / gpuTookN : frame > 40 ? frame : 0;
+    var held = frame > 25 && gpu > 14 && (cpu < frame * 0.8 || gpuGateSkips - E.skips > 1);
+    E.ms = E.cpu = E.frames = gpuTook = gpuTookN = 0; E.skips = gpuGateSkips; E.gpu = gpu;
+    if (!held) last = frame > 40 ? 2 : 0; // nothing the player would miss
+    if (P.rung < last) {
       // Long frames owe more steps, which makes them longer. Get out fast.
-      E.rung = Math.min(last, E.rung + (frame > 75 ? 2 : 1));
+      P.rung = Math.min(last, P.rung + (frame > 75 ? 2 : 1));
+      if (frame > 75) E.step = PHONE_WATER[P.rung].step;
       if (frame > 75 && simLetGo <= 0) { simLetGo = 1.2; simEasy = simOurs = 0; }
-      if (E.raised) E.wait = Math.min(180000, E.wait * 3);
-      E.raised = false; E.hold = E.wait;
-    } else if (frame < 21 && E.rung > 0 && E.hold <= 0) {
-      E.rung--; E.raised = true; E.hold = 6000;
+      if (P.raised) P.wait = Math.min(180000, P.wait * 3);
+      P.raised = false; P.hold = P.wait;
+    } else if (P.rung > 0 && P.hold <= 0 && gpu < 11 && (frame < 21 || (P.rung > 1 && gpu < frame * 0.4))) {
+      P.rung--; P.raised = true; P.hold = 6000;
     }
   }
 
@@ -907,7 +963,7 @@
     // arrives, or when the current record is older than 10s.
     var ft = _t5 - _t0;
     simLastCpuMs = ft;
-    phoneEaseTick(frameIntervalMs);
+    phoneEaseTick(frameIntervalMs, ft);
     var _hT = Math.max(perfFrameMs * 1.6, perfFrameMs + 4);   // hitch threshold
     if (ft > _hT && (ft > perfHitch.ms || (_t5 - perfHitch.at) > 10000)) {
       perfHitch.ms = ft; perfHitch.at = _t5;

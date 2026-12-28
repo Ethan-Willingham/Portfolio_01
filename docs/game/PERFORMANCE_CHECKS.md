@@ -17,16 +17,15 @@ the lake, measured from the solver's own clock:
   `LIQUID_LONGEST_FRAME` (0.15 s). The game runs long frames in slices of 0.05 s
   or less, and the water takes up to 25 steps in one go (`frameSteps`).
 - **Lean steps** (`leanSteps` in `liquid-wgpu.js`, phones). One full step finds
-  the wet blocks and the next two reuse them. Spacing runs once a frame. Six
-  steps went from 263 GPU jobs to 130. Replayed from one frozen moment, lean
+  the wet blocks and the next five reuse them (v29.13.0, two before). Spacing
+  runs once a frame. Six steps went from 263 GPU jobs to 124. Replayed from one
+  frozen moment, lean
   steps land closer to full ones than full ones do to a second run of themselves.
 - **Direct dispatches.** On grids of up to 512 blocks every block is dispatched
   and unused ones return at once. An indirect dispatch makes the browser add a
   checking pass of its own.
-- **The ladder** (`PHONE_WATER` in 350). What a slow phone gives up is detail:
-  fewer, longer snow ticks (piles settle flatter), then steps 1.5 times as long
-  (a lake sits 1 px lower, splashes are softer, a falling block still lands at
-  0.77 s). Double steps land it at 0.97 s, so they are not on the ladder.
+- **The ladder** (`PHONE_WATER` in 350). What a slow phone gives up is detail,
+  never speed. See "Slow phones at a lake" below.
 - **Getting unstuck.** Long frames owe more steps, which keeps frames long.
   After a second of that `simUnstick` lets go of the debt until the GPU has
   worked off its queue. The backlog gate now runs on phones too, so that queue
@@ -49,6 +48,47 @@ the lake, measured from the solver's own clock:
 
 Anything that spends GPU or main-thread time at the lake should be tried in
 Safari's engine too. A small WKWebView tool runs it without Xcode.
+
+## Slow phones at a lake (v29.13.0)
+
+GPU time for one second of play at the same lake, emulated phone on an M1 Pro:
+
+| | v29.12.0 | v29.13.0 |
+| --- | ---: | ---: |
+| Starting detail | 79 ms | 72 ms, nothing visible changed |
+| Lightest | 51 ms | 36 ms |
+
+- **Reflections are not the problem.** They were the first suspect, and cost
+  about 6% of a lake frame here. The physics is nearly all of the rest, and at
+  the starting detail snow costs more of it than water does.
+- **Free savings, every phone.** Snow 90 px past the view is simulated instead
+  of 180 (`SNOW_NEAR`), which was half of it on a phone's narrow view. How
+  sheltered each grain lies is refreshed every fourth tick: over 7 piles the
+  height, width and blown share matched to within 1%. `thrifty` runs the snow's
+  air and the water's spacing pass 15 times a second: drops bunch up exactly as
+  often as before.
+- **Then the ladder.** Longer steps, fewer snow ticks, no reflections, a smaller
+  water picture, less snowfall, in that order. At double steps a falling block
+  is within 1 px of normal after 0.2, 0.35, 0.5 and 0.65 s, a collapsing pile
+  spreads as fast, and nothing gets through rock. A lake lies about 4 px lower.
+  An older note here said double steps fall late. That was splash noise.
+- **When it moves.** Down when frames pass 25 ms and the GPU is the reason. A
+  battery saver holding the browser at 30 fps, or slow script, changes nothing
+  the player would miss. Lakes, dry ground and the bathhouse keep separate
+  rungs, and the first lake starts from how busy the GPU was in town.
+- **On an imitation slow phone** (processor 4x slower, every GPU job 0.35 ms
+  longer) v29.12.0 sat at 15 fps for 9 seconds after reaching a lake. This one
+  is at 42 fps within 4 seconds and holds 60, with water at full speed.
+- `tools/test-phone-ladder.cjs` checks those rules without a browser.
+
+**The furnace fire runs even when nobody is in the bathhouse.** It has to, since
+it burns coal and heats the tub, but a lit furnace sent 2,000 GPU jobs a second
+from anywhere in the world, a third of a lake. Away from the bathhouse it now
+takes 30 steps a second with 6 pressure sweeps instead of 60 with 20
+(`FAR_STEP` in `fire-wgpu.js`). That alone burned fuel a tenth faster, so its
+clock runs a tenth slower. Beds of 1, 2, 4 and 10 pieces kept their fuel within
+3% of the full fire over 90 to 120 s. A cold furnace also sleeps at once. It
+used to run for the first 5 seconds of every game.
 
 ## Phones (v29.11.1)
 

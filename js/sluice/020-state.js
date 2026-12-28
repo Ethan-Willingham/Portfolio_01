@@ -560,11 +560,11 @@
       // layer natively, exactly like the CPU renderer's liquidGLCanvas.
       mainCanvas: canvas,
       // Water keeps real time at any frame rate. Phones share one step's
-      // bookkeeping with the next two and tick the snow once a step instead
-      // of three times, twice once they prove quick enough (phoneEaseTick in
-      // 350). None of it changes how fast anything moves.
+      // bookkeeping with the next five and tick the snow once a step instead
+      // of three times. phoneEaseTick (350) sets the rest from how the phone
+      // copes. None of it changes how fast anything moves.
       frameSteps: LIQUID_MAX_SUBSTEPS,
-      leanSteps: isMobile ? 2 : 0,
+      leanSteps: isMobile ? 5 : 0,
       snowRate: isMobile ? 1 : 0,
       liquid: {
         getTerrainRenderMask: liquidTerrainRenderMask,

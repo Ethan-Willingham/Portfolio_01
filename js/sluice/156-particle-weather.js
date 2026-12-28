@@ -1,6 +1,7 @@
   /* ---- One moving weather field shared by the whole outdoor world ---- */
+  var WEATHER_NEAR = 160; // how far to each side of the view it keeps falling
   function particleWeatherRect() {
-    return { left: Math.max(3, cam.x - 160), right: Math.min(COLS * TILE - 3, cam.x + screenW + 160),
+    return { left: Math.max(3, cam.x - WEATHER_NEAR), right: Math.min(COLS * TILE - 3, cam.x + screenW + WEATHER_NEAR),
       // The upper stratosphere sits above the highest weather cell.
       top: Math.max(cam.y - 160, (SKY_ROWS - 52) * TILE), bottom: Math.min(SKY_ROWS * TILE - 8, cam.y + screenH + 160) };
   }

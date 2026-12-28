@@ -40,20 +40,22 @@
       var pond = surfacePonds[1] || surfacePonds[0];
       stand((pond.cL - 3) * TILE, SKY_ROWS * TILE - PLAYER_H);
     }
-    function waterSet(lean, snow, step) {
-      if (liquidWGPU) { liquidWGPU.leanSteps = lean; liquidWGPU.snowRate = snow; liquidWGPU.stepScale = step; }
+    function waterSet(lean, ticks, step, thrifty) {
+      if (liquidWGPU) { liquidWGPU.leanSteps = lean; liquidWGPU.snowRate = ticks; liquidWGPU.stepScale = step; liquidWGPU.thrifty = !!thrifty; }
     }
-    var coarse = { on: function () { waterSet(2, 0.5, 1.5); }, off: function () { waterSet(2, 1, 1); } };
+    // The rung play starts on, and the last one it can fall back to.
+    function rung(n) { if (liquidWGPU) { phoneEaseApply(n, 10); } }
+    var coarse = { on: function () { rung(PHONE_WATER.length - 1); }, off: function () { rung(1); } };
     var mirror = { on: function () { kept.k = window.SluiceOptions.reflections; window.SluiceOptions.reflections = false; }, off: function () { window.SluiceOptions.reflections = kept.k; } };
     // Eight frames of 1/24 s handed over at once, then wait for the GPU.
     var busy = false, resume = false;
     function price() {
-      var water = liquidWGPU, runs = [['desktop detail', 0, 3, 1], ['phone detail', 2, 1, 1], ['coarsest', 2, 0.5, 1.5], ['water, no snow', 2, 0, 1]], n = 0;
+      var water = liquidWGPU, runs = [['desktop detail', 0, 3, 1], ['phone detail', 5, 1, 1, true], ['lightest', 5, 0.67, 2, true], ['water, no snow', 5, 0, 1, true]], n = 0;
       if (!water || !water.simActive || water.failed) return;
       busy = true; rows.push(['WATER, ms a second']);
       function next() {
-        if (n >= runs.length) { waterSet(2, 1, 1); busy = false; mark = performance.now() + 400; return; }
-        var r = runs[n++], i; waterSet(r[1], r[2] || 0.01, r[3]);
+        if (n >= runs.length) { waterSet(5, 1, 1, true); busy = false; mark = performance.now() + 400; return; }
+        var r = runs[n++], i; waterSet(r[1], r[2] || 0.01, r[3], r[4]);
         for (i = 0; i < 2; i++) updateLiquids(1 / 24);
         water.queue.onSubmittedWorkDone().then(function () {
           var from = performance.now();
@@ -81,10 +83,10 @@
     var water = { on: function () { kept.i = drawLiquids; drawLiquids = nothing; }, off: function () { drawLiquids = kept.i; } };
     var picture = { on: function () { kept.j = render; render = nothing; }, off: function () { render = kept.j; } };
     var plan = pass === 1 ? [
-      ['TOWN', null, null], ['everything', null], ['no physics', physics], ['coarsest water', coarse], ['no smoke', smoke],
+      ['TOWN', null, null], ['everything', null], ['no physics', physics], ['lightest water', coarse], ['no smoke', smoke],
       ['no mountains', mountains], ['no sky', sky], ['no valley art', valley], ['no buildings', scenery], ['no snow or water drawn', water],
       ['nothing drawn', picture], ['everything again', null],
-      ['LAKE', null, lake], ['everything', null], ['no physics', physics], ['coarsest water', coarse], ['no reflections', mirror], ['no water drawn', water], [null, null, price],
+      ['LAKE', null, lake], ['everything', null], ['no physics', physics], ['lightest water', coarse], ['no reflections', mirror], ['no water drawn', water], [null, null, price],
       ['MINE', null, mine], ['everything', null], ['no smoke', smoke], ['nothing drawn', picture]
     ] : [
       ['TOWN, SHARED GPU', null, null], ['everything', null], ['no smoke', smoke], ['no mountains', mountains], ['no sky', sky],
@@ -161,7 +163,7 @@
       run(time);
       var now = performance.now();
       if (introPhase !== 'done') { mark = now + 2500; at = -1; return; }
-      if (at < 0) { if (now > mark) begin(now); else say('Phone test ' + pass + ' of 2: getting ready\nHold the phone sideways and leave this page open.'); return; }
+      if (at < 0) { if (now > mark) { rung(1); begin(now); } else say('Phone test ' + pass + ' of 2: getting ready\nHold the phone sideways and leave this page open.'); return; }
       if (now < mark) { first = last = now; return; }
       frames++; cpu += now - start; last = now;
       var row = at;
