@@ -595,6 +595,35 @@
     return t === 'wall' || t !== null;
   }
 
+  // liquidWorldSolidAt over a regular grid of points, row by row. Neighbouring
+  // points usually share a tile, so each tile is read once. Rows that a curved
+  // pond basin or the bath can answer still ask the complete question.
+  function liquidWorldSolidGrid(out, x0, y0, step, w, h) {
+    if (surfaceBasinByCol === null || surfaceBasinByColVer !== surfacePondBasins.length) rebuildSurfaceBasinByCol();
+    var top = Infinity, bottom = -Infinity, bath = typeof bathSolidAt === 'function' ? (BATH_TOP_ROW - 1) * TILE : Infinity;
+    for (var b = 0; b < surfacePondBasins.length; b++) {
+      var pool = surfacePondBasins[b];
+      if (pool.right * TILE + TILE < x0 || pool.left * TILE > x0 + w * step) continue;
+      top = Math.min(top, pool.top * TILE - 4); bottom = Math.max(bottom, (pool.top + pool.maxDepth + 1) * TILE);
+    }
+    var last = null;
+    for (var r = 0; r < h; r++) {
+      var y = y0 + r * step, base = r * w, c;
+      if ((y >= top && y <= bottom) || y >= bath) {
+        for (c = 0; c < w; c++) out[base + c] = liquidWorldSolidAt(x0 + c * step, y) ? 1 : 0;
+        last = null;
+        continue;
+      }
+      var row = Math.floor(y / TILE);
+      if (row === last) { out.copyWithin(base, base - w, base); continue; }
+      last = row;
+      for (c = 0; c < w;) {
+        var col = Math.floor((x0 + c * step) / TILE), solid = tileAt(row, col) !== null ? 1 : 0;
+        do { out[base + c] = solid; c++; } while (c < w && Math.floor((x0 + c * step) / TILE) === col);
+      }
+    }
+  }
+
   function liquidCountSurfaceParticles(fluidType) {
     var origin = liquidSurfaceOriginForType(fluidType);
     var count = 0;

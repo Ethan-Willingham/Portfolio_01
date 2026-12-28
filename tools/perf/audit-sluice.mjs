@@ -8,6 +8,9 @@
 // callback interval is that frame's cost; GANESH=1 forces Chrome's Ganesh raster
 // backend, the one in the Windows traces. TRACE_CATEGORIES overrides TRACE=1's.
 // PROFILE=0 omits CPU sampling when measuring normal frame delivery.
+// PACE=120 opens frames on a fixed 120 Hz grid (headless Chrome otherwise stops
+// at 60). One compositor frame is requested per slot; a frame that misses its
+// slot waits for the next one, as it would on a display.
 // BOOT_SECONDS=90 permits the game's 60-second GPU startup gates; failure saves state.
 // FLIGHT_ROUTE=town uses the fuel/hull-checked corridor with town-flight-fixture.js.
 // QUERY=snow=1 EXHAUST=copperhead SCENES=town measures a normal snow world
@@ -103,7 +106,9 @@ if(process.env.DRY_RUN==='1'){
     minimumCombinedParticles:Number(process.env.PARTICLE_MIN??5000),liquidRef,liquidSourcePath,liquidSHA256,smokeRef,smokeSourcePath,smokeSHA256,out},null,2));
   process.exit(0);
 }
-const experiment=process.env.EXPERIMENT?fs.readFileSync(process.env.EXPERIMENT,'utf8'):'';
+const experiment=process.env.EXPERIMENT?process.env.EXPERIMENT.split(',').map(f=>fs.readFileSync(f,'utf8')).join('\n'):'';
+const pace=Number(process.env.PACE||0);
+assert(!pace||(pace>=30&&pace<=240),'PACE must be 30 to 240 frames per second');
 const canvasOptions=process.env.CANVAS_OPTIONS?JSON.parse(process.env.CANVAS_OPTIONS):null;
 const electron=process.env.ELECTRON==='1', headed=electron||process.env.HEADED==='1';
 const audioProbe=String.raw`window.__audioAudit=function(){var tracks=Object.keys(buffers).map(function(name){var b=buffers[name];return {name:name,seconds:b.duration,bytes:b.length*b.numberOfChannels*4};});return {state:ctx&&ctx.state,tracks:tracks,decodedBytes:tracks.reduce(function(s,t){return s+t.bytes;},0),heap:performance.memory&&performance.memory.usedJSHeapSize};};`;
@@ -181,7 +186,7 @@ window.__audit=(function(){
       microsteps:outerTicks?jelloMicrosteps:0,contacts:outerTicks?jelloContactsThisFrame:0};
     var frameFixture=(record||window.__auditTimeline)&&window.__slimeSnowFixture?__slimeSnowFixture.frame():null;
     if(window.__auditTimeline)timelineFrame({at:t,dt:dt,cpu:cpu,focus:document.hasFocus(),visible:!document.hidden,slimes:window.__auditJelloTiming,fixture:frameFixture});
-    if(record&&introPhase==='done')rows.push({variant:window.__auditVariant||null,at:t,tod:timeOfDay,dt:dt,cpu:cpu,x:player.x,y:player.y,cx:cam.x,cy:cam.y,vx:player.vx,vy:player.vy,ground:player.onGround,fuel:player.fuel,hull:player.hull,focus:document.hasFocus(),visible:!document.hidden,maskWidth:smokeObstWaterCanvas&&smokeObstWaterCanvas.width,maskHeight:smokeObstWaterCanvas&&smokeObstWaterCanvas.height,buckets:Object.assign({},perfBucketsRaw),chunks:terrainChunkRebuildsThisFrame,heap:performance.memory?performance.memory.usedJSHeapSize:0});
+    if(record&&introPhase==='done')rows.push({variant:window.__auditVariant||null,at:t,tod:timeOfDay,dt:dt,cpu:cpu,x:player.x,y:player.y,cx:cam.x,cy:cam.y,vx:player.vx,vy:player.vy,ground:player.onGround,fuel:player.fuel,hull:player.hull,focus:document.hasFocus(),visible:!document.hidden,maskWidth:smokeObstWaterCanvas&&smokeObstWaterCanvas.width,maskHeight:smokeObstWaterCanvas&&smokeObstWaterCanvas.height,buckets:Object.assign({},perfBucketsRaw),chunks:terrainChunkRebuildsThisFrame,gated:typeof gpuGateSkips==='number'?gpuGateSkips:0,heap:performance.memory?performance.memory.usedJSHeapSize:0});
     if(record&&introPhase==='done'){
       rows[rows.length-1].slimes=Object.assign({awake:jelloBodies.filter(function(b){return !b.sleeping&&!b.frozen;}).length},window.__auditJelloTiming);
       if(window.__slimeSnowFixture)rows[rows.length-1].fixture=frameFixture;
@@ -278,6 +283,20 @@ const prelude=String.raw`
 addEventListener('DOMContentLoaded',()=>{document.body.classList.add('gm-fs');document.body.appendChild(document.querySelector('.game-wrapper'));let css=document.createElement('style');css.textContent='#game-pause,.game-header,#gm-perf-badge,#gm-pause-btn{display:none!important}.game-wrapper{max-width:none!important}.game-canvas-area{width:100%!important;height:100%!important}';document.head.appendChild(css);dispatchEvent(new Event('resize'));});
 })();
 `;
+// Frames open on a fixed grid. The timer only waits for the slot; the native
+// callback still runs the page, so every slot is one real compositor frame.
+const pacer=pace?String.raw`
+(()=>{const native=window.requestAnimationFrame.bind(window),period=1000/${pace};
+let queue=[],serial=0,armed=false,slot=0;
+function open(){native(t=>{armed=false;const run=queue;queue=[];
+  const now=performance.now();slot=Math.max(slot+period,Math.floor(now/period)*period);
+  for(const f of run)if(!f.gone)f.cb(t);});}
+window.requestAnimationFrame=cb=>{const f={id:++serial,cb,gone:false};queue.push(f);
+  if(!armed){armed=true;const wait=slot+period-performance.now();if(wait>.3)setTimeout(open,wait-.2);else open();}
+  return f.id;};
+window.cancelAnimationFrame=id=>{for(const f of queue)if(f.id===id)f.gone=true;};
+})();
+`:'';
 const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.m4a':'audio/mp4','.svg':'image/svg+xml'};
 const server=http.createServer((req,res)=>{try{const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname),file=path.resolve(root,'.'+pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}let data=fs.readFileSync(file);if(pathname==='/js/sluice.js'){let src=bundleSource.toString(),end=src.lastIndexOf('})();');data=Buffer.from(src.slice(0,end)+probe+src.slice(end));}if(pathname==='/js/liquid-wgpu.js'&&liquidSource)data=liquidSource;if(pathname==='/js/smoke-wgpu.js')data=smokeSource;if(pathname==='/js/fire-wgpu.js')data=fireSource;if(pathname==='/js/audio.js')data=Buffer.from(audioSource.toString().replace('  // ===== public API',audioProbe+'\n  // ===== public API'));res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(data);}catch(e){res.writeHead(500);res.end(String(e));}});
 let chrome,ws,seq=0;const pending=new Map(),errors=[];
@@ -345,7 +364,7 @@ try{
   await new Promise(r=>server.listen(port,'127.0.0.1',r));
   const executable=electron?(process.env.ELECTRON_EXE||path.join(root,'desktop/node_modules/electron/dist/electron.exe')):process.env.CHROME||(process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':path.join(os.homedir(),'.local/bin/agent-chrome-for-testing'));
   const positioned=process.env.WINDOW_X!==undefined,fullscreen=process.env.FULLSCREEN!=='0';
-  const args=[...(headed?(fullscreen&&!positioned?['--start-fullscreen']:[]):['--headless=new']),'--mute-audio',...(process.env.NOVSYNC==='1'?['--disable-gpu-vsync','--disable-frame-rate-limit']:[]),...(process.env.GANESH==='1'?['--disable-features=SkiaGraphite']:[]),'--enable-precise-memory-info','--enable-unsafe-webgpu','--use-angle='+(process.platform==='win32'?'d3d11':process.platform==='darwin'?'metal':'vulkan'),'--no-first-run','--user-data-dir='+browserProfile,'--remote-debugging-port='+debugPort];
+  const args=[...(headed?(fullscreen&&!positioned?['--start-fullscreen']:[]):['--headless=new']),'--mute-audio',...(process.env.NOVSYNC==='1'||pace?['--disable-gpu-vsync','--disable-frame-rate-limit']:[]),...(process.env.GANESH==='1'?['--disable-features=SkiaGraphite']:[]),'--enable-precise-memory-info','--enable-unsafe-webgpu','--use-angle='+(process.platform==='win32'?'d3d11':process.platform==='darwin'?'metal':'vulkan'),'--no-first-run','--user-data-dir='+browserProfile,'--remote-debugging-port='+debugPort];
   if(electron)args.push(path.join(root,'desktop'),'--fullscreen','--profile='+browserProfile,'--audit-url=http://127.0.0.1:'+port+'/grand-motherload.html');else args.push('about:blank');
   chrome=spawn(executable,args,{stdio:'ignore',windowsHide:!headed,env:{...process.env,ELECTRON_RUN_AS_NODE:undefined}});
   fs.writeFileSync(path.join(out,'browser-pid.txt'),String(chrome.pid));
@@ -369,11 +388,11 @@ try{
     windowInfo=await browserCall('Browser.getWindowBounds',{windowId});
   }
   fs.writeFileSync(path.join(out,'display.json'),JSON.stringify({windowInfo,requestedRefreshHz:process.env.REFRESH_HZ ? Number(process.env.REFRESH_HZ) : null,screen:await ev('({x:screenX,y:screenY,width:screen.width,height:screen.height,availLeft:screen.availLeft,availTop:screen.availTop,dpr:devicePixelRatio})')},null,2));
-  fs.writeFileSync(path.join(out,'environment.json'),JSON.stringify({browser:await send('Browser.getVersion'),cpu:os.cpus()[0].model,logicalCores:os.cpus().length,platform:os.platform(),root,revision:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),bundleRef,bundleSourcePath,audioRef,audioSHA256,liquidRef,liquidSourcePath,liquidSHA256,smokeRef,smokeSourcePath,smokeSHA256,fireRef,fireSourcePath,fireSHA256,simulationHz:Number(process.env.SIM_HZ)||null,softCase:process.env.SOFT_CASE||'pile',flightRoute:process.env.FLIGHT_ROUTE||'flyover',query:process.env.QUERY??null,bootSeconds,runs,timeModes:runs.map(r=>({scene:r.id,timeMode:r.timeMode,scheduler:r.scheduler})),exhaust:process.env.EXHAUST||null,seconds,timeline,recoverySeconds:recovery,scenes,viewport,headed,electron,canvasOptions,clockRunning:process.env.CLOCK==='1',initialTimeOfDay:process.env.TOD?Number(process.env.TOD):null,overlay:process.env.OVERLAY==='1',residentCount,savedGraphics:process.env.SAVED||null,warmupSeconds:Number(process.env.WARMUP||3),experiment:process.env.EXPERIMENT||null,isolate:process.env.ISOLATE||null,preset:process.env.PRESET||'default',disabled:process.env.DISABLE||null,audio:process.env.AUDIO==='1',gpuTiming:gpu,cpuSampling,novsync:process.env.NOVSYNC==='1',ganesh:process.env.GANESH==='1'},null,2));
+  fs.writeFileSync(path.join(out,'environment.json'),JSON.stringify({browser:await send('Browser.getVersion'),cpu:os.cpus()[0].model,logicalCores:os.cpus().length,platform:os.platform(),root,revision:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),bundleRef,bundleSourcePath,audioRef,audioSHA256,liquidRef,liquidSourcePath,liquidSHA256,smokeRef,smokeSourcePath,smokeSHA256,fireRef,fireSourcePath,fireSHA256,simulationHz:Number(process.env.SIM_HZ)||null,softCase:process.env.SOFT_CASE||'pile',flightRoute:process.env.FLIGHT_ROUTE||'flyover',query:process.env.QUERY??null,bootSeconds,runs,timeModes:runs.map(r=>({scene:r.id,timeMode:r.timeMode,scheduler:r.scheduler})),exhaust:process.env.EXHAUST||null,seconds,timeline,recoverySeconds:recovery,scenes,viewport,headed,electron,canvasOptions,clockRunning:process.env.CLOCK==='1',initialTimeOfDay:process.env.TOD?Number(process.env.TOD):null,overlay:process.env.OVERLAY==='1',residentCount,savedGraphics:process.env.SAVED||null,warmupSeconds:Number(process.env.WARMUP||3),experiment:process.env.EXPERIMENT||null,isolate:process.env.ISOLATE||null,preset:process.env.PRESET||'default',disabled:process.env.DISABLE||null,audio:process.env.AUDIO==='1',gpuTiming:gpu,cpuSampling,novsync:process.env.NOVSYNC==='1',pace:pace||null,ganesh:process.env.GANESH==='1'},null,2));
   // Desktop loading waits for focus. A headless tab can start unfocused.
   if(!headed)await send('Emulation.setFocusEmulationEnabled',{enabled:true});
   await send('Emulation.setDeviceMetricsOverride',viewport);
-  await send('Page.addScriptToEvaluateOnNewDocument',{source:prelude+'window.__auditTimeline='+timeline+';window.__auditExhaust='+JSON.stringify(process.env.EXHAUST||'')+';window.__runningClock='+(process.env.CLOCK==='1')+';window.__keepOverlay='+(process.env.OVERLAY==='1')+';window.__initialTOD='+JSON.stringify(process.env.TOD?Number(process.env.TOD):null)+';window.__isolateStage='+JSON.stringify(process.env.ISOLATE||'')+';window.__auditGPU='+gpu+';'+(canvasOptions?`{const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,options){return original.call(this,type,this.id==='game-canvas'&&type==='2d'?${JSON.stringify(canvasOptions)}:options);};}`:'')+(gpu?'('+installGPUAudit.toString()+')();':'')+(process.env.SAVED?`localStorage.setItem('sluice.opt.gfx',${JSON.stringify(process.env.SAVED)});`:'')});
+  await send('Page.addScriptToEvaluateOnNewDocument',{source:prelude+pacer+'window.__auditTimeline='+timeline+';window.__auditExhaust='+JSON.stringify(process.env.EXHAUST||'')+';window.__runningClock='+(process.env.CLOCK==='1')+';window.__keepOverlay='+(process.env.OVERLAY==='1')+';window.__initialTOD='+JSON.stringify(process.env.TOD?Number(process.env.TOD):null)+';window.__isolateStage='+JSON.stringify(process.env.ISOLATE||'')+';window.__auditGPU='+gpu+';'+(canvasOptions?`{const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,options){return original.call(this,type,this.id==='game-canvas'&&type==='2d'?${JSON.stringify(canvasOptions)}:options);};}`:'')+(gpu?'('+installGPUAudit.toString()+')();':'')+(process.env.SAVED?`localStorage.setItem('sluice.opt.gfx',${JSON.stringify(process.env.SAVED)});`:'')});
   await send('Page.addScriptToEvaluateOnNewDocument',{source:'window.__auditResidentCount='+residentCount+';window.__auditSoftCase='+JSON.stringify(process.env.SOFT_CASE||'pile')+';window.__auditSimHz='+JSON.stringify(Number(process.env.SIM_HZ)||0)+';'});
   for(const run of runs){
     const scene=run.scene,artifact=run.id;

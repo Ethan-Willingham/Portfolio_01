@@ -16,7 +16,7 @@ function engine(text,optimized) {
     rainSoakAt:()=>false,liquidWorldSolidAt:()=>false};
   return new Function(...Object.keys(env),`
     ${section(text,'  function rainCell(', '  function rainUpdatePlow(')}
-    ${section(text,'  function rainScan(', '  function rainRecycle(')}
+    ${section(text,optimized?'  var rainScanAll = ':'  function rainScan(', '  function rainRecycle(')}
     return {rain,cam,key:rainCell,query:${optimized?'rainContactCount':'key => rain.cells[key] || 0'},
       set(points){liquidCount=points.length; for(let i=0;i<points.length;i++){
         liquidX[i]=points[i][0];liquidY[i]=points[i][1];liquidType[i]=points[i][2];liquidOrigin[i]=0;

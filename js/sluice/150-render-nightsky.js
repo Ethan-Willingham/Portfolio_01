@@ -1069,8 +1069,11 @@
   // pixel; STARS use this so they match the foreground tile granularity.
   // Floor 2 so even at the smallest zoom stars never go finer than the
   // foreground.
+  // A zoom crosses several of these units in half a second. The stars on
+  // screen stay as they are until it settles, then rebuild once.
   function nightSkyPixUnit() {
     var ws = (dpr || 1) * (worldScale || 1);
+    if (worldScale !== targetWorldScale && nightSkyStarsTex) return nightSkyStarsTex._pix;
     return Math.max(2, Math.round(ws));
   }
 
@@ -1416,20 +1419,24 @@
   // ON TOP of the gradient with a transparent background, so the gradient
   // shows through everywhere the stars don't paint.
   //
-  // Splitting this out of the gradient build is the OTHER load-bearing
-  // perf win: the ~5k fillRects of the three star tiers now happen only
-  // on resize/zoom, not on every altitude bucket transition during a
-  // jetpack ascent.
-  function buildNightSkyStars(w, h) {
-    var c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    var g = c.getContext('2d');
-    g.imageSmoothingEnabled = false;
-
-    var pix = nightSkyPixUnit();
+  // Every speck fills whole cells of `pix` device pixels, so the texture
+  // holds one pixel per cell and is drawn enlarged without smoothing. Painted
+  // at full size it was 20 MB and tens of thousands of fillRects, a 10 ms
+  // hitch at the end of every zoom.
+  function buildNightSkyStars(w, h, pix) {
     var cols = Math.ceil(w / pix);
     var rows = Math.ceil(h / pix);
+    var c = document.createElement('canvas');
+    c.width = cols;
+    c.height = rows;
+    var g = c.getContext('2d');
+    var img = g.createImageData(cols, rows), cells = new Uint32Array(img.data.buffer);
+    function ink(hex) {
+      var rgb = nightSkyHexRGB(hex);
+      return (255 << 24 | rgb.b << 16 | rgb.g << 8 | rgb.r) >>> 0;
+    }
+    var warmGas = ink(SKY.nebulaWarm), coolGas = ink(SKY.nebulaCool), dim = ink(SKY.starDim), mid = ink(SKY.starMid);
+    var bright = ink(SKY.starBright), blue = ink(SKY.starBlue), warm = ink(SKY.starWarm);
 
     // ---- Faint painted nebula band ----
     var bandRand = nightSkyRand(0xC0DE0817);
@@ -1446,59 +1453,61 @@
       var perp = bandRand() + bandRand() - 1;
       var lx = (u - 0.5) * bandLen;
       var ly = perp * bandHalfThk;
-      var px = bandCx + cosA * lx - sinA * ly;
-      var py = bandCy + sinA * lx + cosA * ly;
-      var cx = Math.floor(px / pix) * pix;
-      var cy = Math.floor(py / pix) * pix;
-      if (cx < 0 || cx >= w || cy < 0 || cy >= h) continue;
+      var cx = Math.floor((bandCx + cosA * lx - sinA * ly) / pix);
+      var cy = Math.floor((bandCy + sinA * lx + cosA * ly) / pix);
+      if (cx < 0 || cx >= cols || cy < 0 || cy >= rows) continue;
       var falloff = 1 - Math.min(1, Math.abs(perp));
       if (bandRand() > falloff * 0.6) continue;
       var coreness = 1 - Math.abs(u - 0.5) * 1.7;
-      var col = (coreness > 0.25 && bandRand() < 0.55) ? SKY.nebulaWarm : SKY.nebulaCool;
-      g.fillStyle = col;
-      g.fillRect(cx, cy, pix, pix);
+      cells[cy * cols + cx] = (coreness > 0.25 && bandRand() < 0.55) ? warmGas : coolGas;
     }
 
     // ---- Three-tier baked star field ----
-    var starRand = nightSkyRand(0x57A88E11);
+    var starRand = nightSkyRand(0x57A88E11), at, roll;
 
     // Tier 1 — dim background fill
-    var t1Count = Math.floor((cols * rows) / 28);
-    for (var s1 = 0; s1 < t1Count; s1++) {
-      var sx1 = (Math.floor(starRand() * cols)) * pix;
-      var sy1 = (Math.floor(starRand() * rows)) * pix;
-      if (starRand() > 0.30) continue;
-      g.fillStyle = SKY.starDim;
-      g.fillRect(sx1, sy1, pix, pix);
+    for (var s1 = Math.floor((cols * rows) / 28); s1 > 0; s1--) {
+      at = Math.floor(starRand() * cols);
+      at += Math.floor(starRand() * rows) * cols;
+      if (starRand() <= 0.30) cells[at] = dim;
     }
     // Tier 2 — medium, sparser, rare blue/warm
-    var t2Count = Math.floor((cols * rows) / 220);
-    for (var s2 = 0; s2 < t2Count; s2++) {
-      var sx2 = (Math.floor(starRand() * cols)) * pix;
-      var sy2 = (Math.floor(starRand() * rows)) * pix;
-      var t2Roll = starRand();
-      var col2;
-      if (t2Roll < 0.62)      col2 = SKY.starMid;
-      else if (t2Roll < 0.84) col2 = SKY.starBlue;
-      else                    col2 = SKY.starWarm;
-      g.fillStyle = col2;
-      g.fillRect(sx2, sy2, pix, pix);
+    for (var s2 = Math.floor((cols * rows) / 220); s2 > 0; s2--) {
+      at = Math.floor(starRand() * cols);
+      at += Math.floor(starRand() * rows) * cols;
+      roll = starRand();
+      cells[at] = roll < 0.62 ? mid : roll < 0.84 ? blue : warm;
     }
     // Tier 3 — bright, rare, larger cores
-    var t3Count = Math.max(8, Math.floor((cols * rows) / 1800));
-    for (var s3 = 0; s3 < t3Count; s3++) {
-      var sx3 = (Math.floor(starRand() * cols)) * pix;
-      var sy3 = (Math.floor(starRand() * rows)) * pix;
-      var t3Roll = starRand();
-      var col3;
-      if (t3Roll < 0.55)      col3 = SKY.starBright;
-      else if (t3Roll < 0.80) col3 = SKY.starBlue;
-      else                    col3 = SKY.starWarm;
-      g.fillStyle = col3;
-      g.fillRect(sx3, sy3, pix * 2, pix * 2);
+    for (var s3 = Math.max(8, Math.floor((cols * rows) / 1800)); s3 > 0; s3--) {
+      var col = Math.floor(starRand() * cols), row = Math.floor(starRand() * rows);
+      roll = starRand();
+      var core = roll < 0.55 ? bright : roll < 0.80 ? blue : warm;
+      at = row * cols + col;
+      cells[at] = core;
+      if (col + 1 < cols) cells[at + 1] = core;
+      if (row + 1 < rows) { cells[at + cols] = core; if (col + 1 < cols) cells[at + cols + 1] = core; }
     }
 
+    g.putImageData(img, 0, 0);
+    c._w = w; c._h = h; c._pix = pix;
     return c;
+  }
+
+  // One field per zoom level, both made while loading, so neither nightfall
+  // nor a zoom at night has to stop and paint one.
+  var nightSkyStarSet = {};
+  function prepareNightSkyStars(w, h) {
+    if (nightSkyStarSet.w !== w || nightSkyStarSet.h !== h) nightSkyStarSet = {w: w, h: h};
+    var set = nightSkyStarSet, pix = nightSkyPixUnit();
+    if (introPhase !== 'done' && !set.both) {
+      set.both = true;
+      for (var mode in ZOOM_TILES) {
+        var unit = Math.max(2, Math.round((dpr || 1) * computeTargetWorldScale(mode)));
+        if (!set[unit]) set[unit] = buildNightSkyStars(w, h, unit);
+      }
+    }
+    nightSkyStarsTex = set[pix] || (set[pix] = buildNightSkyStars(w, h, pix));
   }
 
   function ensureNightSkyTwinklers(w, h) {
@@ -1929,17 +1938,12 @@
     var cw = canvas.width;
     var ch = canvas.height;
     if (cw <= 0 || ch <= 0) return;
-    var pixUnit = nightSkyPixUnit();
+    var sunElev = computeSunElevation(timeOfDay);
+    var starWeight = scatStarWeight(sunElev);
 
-    // Stars + nebula — rebuild only on viewport size or pixUnit (zoom)
-    // change. Altitude does NOT trigger this rebuild.
-    if (!nightSkyStarsTex || nightSkyStarsTex._w !== cw ||
-        nightSkyStarsTex._h !== ch || nightSkyStarsTex._pix !== pixUnit) {
-      nightSkyStarsTex = buildNightSkyStars(cw, ch);
-      nightSkyStarsTex._w = cw;
-      nightSkyStarsTex._h = ch;
-      nightSkyStarsTex._pix = pixUnit;
-    }
+    // Stars + nebula. A new viewport size paints them again, once they are
+    // out; altitude never does.
+    if (introPhase !== 'done' || starWeight > 0.001) prepareNightSkyStars(cw, ch);
 
     // Update the JS-side atmosphere cache (single horizon + zenith
     // scatter eval) every frame. This is what downstream mountain
@@ -1948,10 +1952,9 @@
     // sky is doing whether WebGL or fallback owns the paint.
     updateAtmosCacheGL();
 
-    var sunElev = computeSunElevation(timeOfDay);
     var biomeT = computeSkyBiomeT();
 
-    ensureNightSkyTwinklers(cw, ch);
+    if (starWeight > 0.001) ensureNightSkyTwinklers(cw, ch);
 
     var clipNeeded = (clipBottomPx < ch);
     if (clipNeeded) {
@@ -1968,10 +1971,13 @@
     // ImageData path on a coarse bucket so we still get something.
     ctx.imageSmoothingEnabled = false;
     var _gpuSkyT = devMode ? performance.now() : 0;
-    var glCanvas = renderSkyGL(cw, ch, skyBottomPx);
+    // The water's GPU device draws the same raymarch without a WebGL context
+    // (163). WebGL remains the fallback.
+    var gpuCanvas = typeof renderSkyWGPU === 'function' ? renderSkyWGPU(cw, ch, skyBottomPx) : null;
+    var glCanvas = gpuCanvas || renderSkyGL(cw, ch, skyBottomPx);
     // v12.5 — sky GPU probe. renderSkyGL early-returns on a cache hit, so this
     // reads ~0 when parked and jumps to the real raymarch cost while flying.
-    if (devMode) gpuProbe('sky', _gpuSkyT, skyGL);
+    if (devMode && !gpuCanvas) gpuProbe('sky', _gpuSkyT, skyGL);
     if (glCanvas) {
       // v11.78 — the GL sky renders at reduced internal resolution
       // (SKY_GL_RES_SCALE); upscale it with smoothing so the half-res
@@ -2012,13 +2018,12 @@
     // a smooth handoff. The static stars texture is reused; we just
     // gate its alpha here so we don't have to rebuild on every elevation
     // change.
-    var starWeight = scatStarWeight(sunElev);
     if (starWeight > 0.001) {
       ctx.save();
       // v25.34 — NIGHT_SKY.intensity is the master dimmer over the whole baked
       // star + nebula layer, on top of the twilight starWeight fade.
       ctx.globalAlpha = starWeight * NIGHT_SKY.intensity;
-      ctx.drawImage(nightSkyStarsTex, 0, 0);
+      ctx.drawImage(nightSkyStarsTex, 0, 0, nightSkyStarsTex.width * nightSkyStarsTex._pix, nightSkyStarsTex.height * nightSkyStarsTex._pix);
       ctx.restore();
     }
 

@@ -126,6 +126,10 @@
   var limbBuf = null, limbBufCtx = null;
   function drawHorizonLimb() {
     if (!limbTune.enabled || PERF_DISABLE_NIGHTSKY) return;
+    // The raymarched sky now stops at the horizon, so it has nothing below the
+    // line to continue: compositing those empty rows changed no pixel and cost
+    // an offscreen pass per frame. Only the 2D fallback still has them.
+    if (skyGLLastDrew) return;
     var cw = canvas.width, ch = canvas.height;
     if (cw <= 0 || ch <= 0) return;
     var sy = Math.round((SKY_ROWS * TILE - cam.y) * dpr * worldScale);  // surface line, device px
@@ -139,11 +143,8 @@
     var bandH = Math.round(ch * limbTune.band * lean);
     if (bandH < 2) return;
 
-    // Source = whichever texture painted the sky this frame. Both are
-    // full-canvas mappings; the GL canvas runs at a reduced internal
-    // resolution (SKY_GL_RES_SCALE), so scale the source rect to match.
-    var src = (skyGLLastDrew && skyGLCanvas && skyGLCanvas.width > 1) ? skyGLCanvas
-            : (nightSkyGradientTex || null);
+    // A full-canvas mapping, whatever resolution the texture has.
+    var src = nightSkyGradientTex || null;
     if (!src || src.height < 2) return;
     var sxScale = src.width / cw, syScale = src.height / ch;
     var srcY = sy * syScale;

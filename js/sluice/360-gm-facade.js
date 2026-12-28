@@ -2251,8 +2251,8 @@
       gm.smoke = smokeTune;
       // Runtime material changes preserve the existing GPU fluid domain.
       gm.smokePhysics = function (values, seconds) {
-        if (values === undefined) return SmokeFluid.getPhysics();
-        return SmokeFluid.setPhysics(values, seconds);
+        if (values === undefined) return smokeDriver.getPhysics();
+        return smokeDriver.setPhysics(values, seconds);
       };
       gm.fireplace = fireplaceTune;
       gm.rocket = rocketTune;

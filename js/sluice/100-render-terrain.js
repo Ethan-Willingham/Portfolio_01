@@ -1229,7 +1229,7 @@
         at++;
       }
     }
-    if (changed) entry.path = buildVoidContourPathUncached(startRow, endRow, startCol, endCol, revealedOnly);
+    if (changed) entry.path = buildVoidContourPathUncached(startRow, endRow, startCol, endCol, revealedOnly, cells);
     if (index !== 0) {
       if (index > 0) voidContourCache.splice(index, 1);
       voidContourCache.unshift(entry);
@@ -1238,18 +1238,26 @@
     return entry.path;
   }
 
-  function buildVoidContourPathUncached(startRow, endRow, startCol, endCol, revealedOnly) {
+  // The window's edges and corners live in flat arrays. Flight rebuilds this
+  // outline every few tiles; string-keyed corner maps made that a visible
+  // spike. cells is the window's void map, row by row, when the caller has it.
+  function buildVoidContourPathUncached(startRow, endRow, startCol, endCol, revealedOnly, cells) {
     var path = new Path2D();
     var T = TILE;
+    var rows = endRow - startRow + 1, cols = endCol - startCol + 1;
+    if (!(rows > 0 && cols > 0)) return path;
 
-    // Boundary detector: out-of-rect counts as solid so loops close locally.
-    function isVoidIn(r, c) {
-      if (r < startRow || r > endRow || c < startCol || c > endCol) return false;
-      return tileAt(r, c) === null && (!revealedOnly || lightArr[r * lightCols + c]);
+    // Boundary detector: a solid border around the window closes loops locally.
+    var stride = cols + 2, open = new Uint8Array(stride * (rows + 2)), voids = 0;
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        if (cells ? cells[r * cols + c] : tileAt(startRow + r, startCol + c) === null &&
+            (!revealedOnly || lightArr[(startRow + r) * lightCols + startCol + c])) {
+          open[(r + 1) * stride + c + 1] = 1; voids++;
+        }
+      }
     }
-    function isSolidIn(r, c) {
-      return !isVoidIn(r, c);
-    }
+    if (!voids) return path;
 
     // Edge dirs: 0=Right(+X), 1=Down(+Y), 2=Left(-X), 3=Up(-Y).
     // With void on the walker's left (left-perp = (-dy, dx)):
@@ -1260,13 +1268,9 @@
     //   solid right: RIGHT wall, walks D from (c+1, r) to (c+1, r+1)
     //   solid below: BOTTOM wall, walks L from (c+1, r+1) to (c, r+1)
     //   solid left:  LEFT wall, walks U from (c, r+1) to (c, r)
-
-    var edges = [];
-    var outAt = {};
-    var inAt  = {};
-    var saddleCorners = {};
-
-    function ckey(cc, cr) { return cc + ',' + cr; }
+    // A corner is touched by at most two walls out and two in (a saddle).
+    var corners = (cols + 1) * (rows + 1), outs = new Int32Array(corners * 2).fill(-1), ins = new Int32Array(corners * 2).fill(-1);
+    var edges = [], cornerRow = cols + 1;
 
     function emitSoftVoidCorner(path, turn) {
       var ex = turn.entry[0], ey = turn.entry[1];
@@ -1282,54 +1286,33 @@
       path.quadraticCurveTo(ctrlX, ctrlY, xx, xy);
     }
 
-    function addEdge(dir, sc, sr, ec, er, vr, vc) {
-      var idx = edges.length;
-      edges.push({
-        dir: dir, sc: sc, sr: sr, ec: ec, er: er,
-        vr: vr, vc: vc, used: false, next: -1
-      });
-      var sk = ckey(sc, sr), ek = ckey(ec, er);
-      (outAt[sk] = outAt[sk] || []).push(idx);
-      (inAt[ek]  = inAt[ek]  || []).push(idx);
-      return idx;
+    function addEdge(dir, sc, sr, ec, er, tile) {
+      var idx = edges.length, from = (sr * cornerRow + sc) * 2, to = (er * cornerRow + ec) * 2;
+      edges.push({ dir: dir, sc: sc + startCol, sr: sr + startRow, corner: from, tile: tile, used: false, next: -1 });
+      if (outs[from] < 0) outs[from] = idx; else outs[from + 1] = idx;
+      if (ins[to] < 0) ins[to] = idx; else ins[to + 1] = idx;
     }
 
-    for (var r = startRow; r <= endRow; r++) {
-      for (var c = startCol; c <= endCol; c++) {
-        if (!isVoidIn(r, c)) continue;
-        if (isSolidIn(r - 1, c)) addEdge(0, c,     r,     c + 1, r,     r, c);
-        if (isSolidIn(r, c + 1)) addEdge(1, c + 1, r,     c + 1, r + 1, r, c);
-        if (isSolidIn(r + 1, c)) addEdge(2, c + 1, r + 1, c,     r + 1, r, c);
-        if (isSolidIn(r, c - 1)) addEdge(3, c,     r + 1, c,     r,     r, c);
+    for (r = 0; r < rows; r++) {
+      for (c = 0; c < cols; c++) {
+        var at = (r + 1) * stride + c + 1;
+        if (!open[at]) continue;
+        if (!open[at - stride]) addEdge(0, c,     r,     c + 1, r,     at);
+        if (!open[at + 1])      addEdge(1, c + 1, r,     c + 1, r + 1, at);
+        if (!open[at + stride]) addEdge(2, c + 1, r + 1, c,     r + 1, at);
+        if (!open[at - 1])      addEdge(3, c,     r + 1, c,     r,     at);
       }
     }
-
-    if (!edges.length) return path;
 
     // Pair incoming → outgoing at every corner. Non-saddle: 1 in + 1 out,
     // trivial. Saddle: 2 + 2, match by void tile so the two caves stay split.
-    for (var k in outAt) {
-      if (!Object.prototype.hasOwnProperty.call(outAt, k)) continue;
-      var ins  = inAt[k]  || [];
-      var outs = outAt[k] || [];
-      if (ins.length === 1 && outs.length === 1) {
-        edges[ins[0]].next = outs[0];
-        continue;
-      }
-      if (ins.length >= 2 && outs.length >= 2) saddleCorners[k] = true;
-      for (var ii = 0; ii < ins.length; ii++) {
-        var ie = edges[ins[ii]];
-        if (ie.next !== -1) continue;
-        for (var jj = 0; jj < outs.length; jj++) {
-          var oe = edges[outs[jj]];
-          if (oe.vr === ie.vr && oe.vc === ie.vc) {
-            var taken = false;
-            for (var kk = 0; kk < ins.length; kk++) {
-              if (edges[ins[kk]].next === outs[jj]) { taken = true; break; }
-            }
-            if (!taken) { ie.next = outs[jj]; break; }
-          }
-        }
+    for (var k = 0; k < outs.length; k += 2) {
+      if (outs[k] < 0) continue;
+      if (outs[k + 1] < 0 && ins[k + 1] < 0) { if (ins[k] >= 0) edges[ins[k]].next = outs[k]; continue; }
+      for (var ii = 0; ii < 2; ii++) {
+        if (ins[k + ii] < 0) continue;
+        var ie = edges[ins[k + ii]];
+        for (var jj = 0; jj < 2; jj++) if (outs[k + jj] >= 0 && edges[outs[k + jj]].tile === ie.tile) { ie.next = outs[k + jj]; break; }
       }
     }
 
@@ -1382,7 +1365,7 @@
         turns.push({
           entry: [ex, ey], exit: [xx, xy], corner: [Cx, Cy],
           runDir: prevE.dir, nextDir: thisE.dir,
-          saddle: !!saddleCorners[ckey(thisE.sc, thisE.sr)]
+          saddle: ins[thisE.corner + 1] >= 0 && outs[thisE.corner + 1] >= 0
         });
       }
       if (turns.length === 0) continue;

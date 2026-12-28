@@ -596,10 +596,11 @@
 
   // Compute the ideal worldScale for the current viewport + zoom mode.
   // Pure function — does not mutate state.
-  function computeTargetWorldScale() {
-    var TARGET_TILES_ACROSS = ZOOM_TILES[zoomMode] || ZOOM_TILES.out;
+  function computeTargetWorldScale(mode) {
+    mode = mode || zoomMode;
+    var TARGET_TILES_ACROSS = ZOOM_TILES[mode] || ZOOM_TILES.out;
     var idealScale = (viewW / (TARGET_TILES_ACROSS * TILE));
-    var floor = isMobile && zoomMode === 'in' ? 1.55 : 1.2;
+    var floor = isMobile && mode === 'in' ? 1.55 : 1.2;
     return Math.max(floor, Math.min(idealScale, 4.5));
   }
 

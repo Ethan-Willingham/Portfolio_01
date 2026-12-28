@@ -155,11 +155,12 @@
   function abandonLoadingGPU(water) {
     if (!water || liquidWGPU !== water) return;
     var jello = jelloWGPU, smoke = smokeWGPU;
-    liquidWGPU = jelloWGPU = smokeWGPU = null;
+    smokeWGPURetire();
+    liquidWGPU = jelloWGPU = smokeWGPU = backdropGPU = null;
     function dispose() {
       water.failed = true;
       if (jello) { jello.failed = true; jello.simActive = false; }
-      if (smoke) { smoke.failed = true; smoke.simActive = false; }
+      if (smoke) smoke.failed = true;
       try { if (smoke && smoke.dispose) smoke.dispose(); } catch (e) {}
       try { water.dispose(); } catch (e) {}
     }
@@ -223,7 +224,13 @@
     loadingTask('fire', 'running', 'Waiting for the shared water GPU device.');
     var deadline = performance.now() + MOBILE_PHYSICS_STARTUP_MS;
     function remaining() { return isMobile ? Math.max(0, deadline - performance.now()) : PHYSICS_GPU_STARTUP_MS; }
-    var waterReady = loadingAsset('water', water && water.readyPromise, remaining(), function () {
+    // The smoke, sky and mountain programs compile on the same device. Settle
+    // them here too, so the scene warms up with the engines it will play with.
+    var smoke = smokeWGPU, backdrop = backdropGPU;
+    var backends = water && water.readyPromise.then(function () {
+      return Promise.all([smoke && smoke.readyPromise, backdrop && backdrop.readyPromise]);
+    });
+    var waterReady = loadingAsset('water', backends, remaining(), function () {
       var gpu = water && liquidWGPU === water && water.simActive && !water.failed;
       if (!gpu && isMobile) abandonLoadingGPU(water);
       var cpuRequested = /[?&]cpuwater=1/i.test(location.search) || !USE_WEBGPU_LIQUID;

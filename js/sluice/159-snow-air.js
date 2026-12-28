@@ -30,6 +30,30 @@
     }
     a.u.set(a.tu); a.v.set(a.tv); a.x = x; a.y = y;
   }
+  function snowAirAdvect(keep, travel) {
+    var a = snowAir, w = a.w, h = a.h, u = a.u, v = a.v, tu = a.tu, tv = a.tv, right = w - 1.001, floor = h - 1.001;
+    for (var r = 0; r < h; r++) for (var c = 0; c < w; c++) {
+      var i = r * w + c, crossV, crossU;
+      if (c > 0 && c < w - 1 && r > 0 && r < h - 1) {
+        // These staggered samples always lie at exact half-cell offsets.
+        // Retain the bilinear arithmetic order, without clamping/flooring.
+        crossV = (v[i - 1] * 0.5 + v[i] * 0.5) * 0.5 +
+          (v[i + w - 1] * 0.5 + v[i + w] * 0.5) * 0.5;
+        crossU = (u[i - w] * 0.5 + u[i - w + 1] * 0.5) * 0.5 +
+          (u[i] * 0.5 + u[i + 1] * 0.5) * 0.5;
+      } else {
+        crossV = snowAirBilerp(v, c - 0.5, r + 0.5);
+        crossU = snowAirBilerp(u, c + 0.5, r - 0.5);
+      }
+      // snowAirBilerp, written out: this pair runs for every cell and step.
+      var x = Math.max(0, Math.min(right, c - u[i] * travel)), y = Math.max(0, Math.min(floor, r - crossV * travel));
+      var ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, k = iy * w + ix;
+      tu[i] = ((u[k] * (1 - fx) + u[k + 1] * fx) * (1 - fy) + (u[k + w] * (1 - fx) + u[k + w + 1] * fx) * fy) * keep;
+      x = Math.max(0, Math.min(right, c - crossU * travel)); y = Math.max(0, Math.min(floor, r - v[i] * travel));
+      ix = Math.floor(x); iy = Math.floor(y); fx = x - ix; fy = y - iy; k = iy * w + ix;
+      tv[i] = ((v[k] * (1 - fx) + v[k + 1] * fx) * (1 - fy) + (v[k + w] * (1 - fx) + v[k + w + 1] * fx) * fy) * keep;
+    }
+  }
   function snowAirWalls() {
     var a = snowAir, w = a.w;
     for (var y = 1; y < a.h; y++) for (var x = 1; x < w; x++) {
@@ -41,27 +65,32 @@
   function snowAirStencil() {
     var a = snowAir, w = a.w, h = a.h, s = a.solid;
     // Wall geometry is fixed across every substep of this frame.
-    // Assemble each parity once, including a branch-free four-neighbor list.
+    // Assemble each parity once: runs of cells open on all four sides (first
+    // and last index, every other cell between), then the cells beside walls.
     // Same-parity cells never read each other, so the two lists can run in
     // sequence without changing Gauss-Seidel's dependency or addition order.
     var stencil = a.projectStencil;
     if (!stencil || stencil.size !== w * h) {
-      stencil = a.projectStencil = { size: w * h, open: [], edge: [], mask: [], count: [] };
+      stencil = a.projectStencil = { size: w * h, runs: [], edge: [], mask: [], count: [], source: new Float64Array(w * h) };
       for (var side = 0; side < 2; side++) {
-        stencil.open[side] = new Int32Array(w * h);
+        stencil.runs[side] = new Int32Array(w * h * 2);
         stencil.edge[side] = new Int32Array(w * h);
         stencil.mask[side] = new Uint8Array(w * h);
         stencil.count[side] = new Uint8Array(w * h);
       }
     }
-    var open0 = 0, open1 = 0, edge0 = 0, edge1 = 0;
+    var runs0 = 0, runs1 = 0, edge0 = 0, edge1 = 0;
     for (var sy = 1; sy < h - 1; sy++) for (var sx = 1; sx < w - 1; sx++) {
       var si = sy * w + sx;
       if (s[si]) continue;
       var parity = (sx + sy + 1) & 1;
       var mask = (!s[si - 1] ? 1 : 0) | (!s[si + 1] ? 2 : 0) |
         (!s[si - w] ? 4 : 0) | (!s[si + w] ? 8 : 0);
-      if (mask === 15) stencil.open[parity][parity ? open1++ : open0++] = si;
+      if (mask === 15) {
+        var runs = stencil.runs[parity], tail = parity ? runs1 : runs0;
+        if (tail && runs[tail - 1] === si - 2) runs[tail - 1] = si;
+        else { runs[tail] = runs[tail + 1] = si; if (parity) runs1 += 2; else runs0 += 2; }
+      }
       else if (mask) {
         var at = parity ? edge1++ : edge0++;
         stencil.edge[parity][at] = si; stencil.mask[parity][at] = mask;
@@ -69,7 +98,7 @@
           ((mask >> 2) & 1) + ((mask >> 3) & 1);
       }
     }
-    stencil.open0 = open0; stencil.open1 = open1;
+    stencil.runs0 = runs0; stencil.runs1 = runs1;
     stencil.edge0 = edge0; stencil.edge1 = edge1;
     return stencil;
   }
@@ -86,16 +115,24 @@
     }
     // Red/black Gauss-Seidel, zero-pressure open border and zero normal
     // flow on solid faces. The Poisson stencil matches the MAC divergence.
+    // Walking runs lets each cell reuse its left neighbour's read.
+    var source = stencil.source;
+    for (var c = 0; c < d.length; c++) source[c] = d[c];
     for (var iteration = 0; iteration < 28; iteration++) for (var parity = 0; parity < 2; parity++) {
-      var open = stencil.open[parity], edges = stencil.edge[parity];
+      var runs = stencil.runs[parity], edges = stencil.edge[parity];
       var masks = stencil.mask[parity], counts = stencil.count[parity];
-      var openN = parity ? stencil.open1 : stencil.open0, edgeN = parity ? stencil.edge1 : stencil.edge0;
-      for (var k = 0; k < openN; k++) {
-        var j = open[k];
-        p[j] = (0 + p[j - 1] + p[j + 1] + p[j - w] + p[j + w] - d[j]) / 4;
+      var runN = parity ? stencil.runs1 : stencil.runs0, edgeN = parity ? stencil.edge1 : stencil.edge0;
+      for (var n = 0; n < runN; n += 2) {
+        var j = runs[n], end = runs[n + 1], left = p[j - 1];
+        for (; j <= end; j += 2) {
+          var right = p[j + 1];
+          p[j] = (left + right + p[j - w] + p[j + w] - source[j]) * 0.25;
+          left = right;
+        }
       }
       for (var k = 0; k < edgeN; k++) {
-        var j = edges[k], mask = masks[k], sum = 0;
+        var mask = masks[k], sum = 0;
+        j = edges[k];
         if (mask & 1) sum += p[j - 1];
         if (mask & 2) sum += p[j + 1];
         if (mask & 4) sum += p[j - w];
@@ -117,6 +154,26 @@
     a.divergenceAfter = Math.sqrt(after / Math.max(1, count));
   }
   var snowAirNozzleOps = new Float64Array(0);
+  // Running totals of solid cells, for constant-time box counts.
+  var snowAirWallSums = null;
+  function snowAirWallCounts() {
+    var a = snowAir, w = a.w, h = a.h, sums = snowAirWallSums || (snowAirWallSums = new Int32Array((w + 1) * (h + 1)));
+    for (var y = 0; y < h; y++) {
+      var run = 0, at = (y + 1) * (w + 1) + 1, from = y * w;
+      for (var x = 0; x < w; x++) { run += a.solid[from + x]; sums[at + x] = sums[at + x - w - 1] + run; }
+    }
+    return sums;
+  }
+  // Is any terrain near the box around a ray? A solid tile spans at least two
+  // cell centers each way, so three cells of margin cannot miss one the ray
+  // samples. The caller still walks every ray this cannot rule out.
+  function snowAirMayBlock(sums, gx, gy, c, r) {
+    var w = snowAir.w, h = snowAir.h, row = w + 1;
+    var x0 = Math.floor(Math.min(gx, c)) - 3, x1 = Math.ceil(Math.max(gx, c)) + 4;
+    var y0 = Math.floor(Math.min(gy, r)) - 3, y1 = Math.ceil(Math.max(gy, r)) + 4;
+    x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > w ? w : x1; y1 = y1 > h ? h : y1;
+    return sums[y1 * row + x1] - sums[y0 * row + x1] - sums[y1 * row + x0] + sums[y0 * row + x0] !== 0;
+  }
   function updateSnowAir(dt) {
     var a = snowAir;
     a.wind = p4WindSpeed(); a.clock = surfaceWind.age;
@@ -142,10 +199,7 @@
     else snowAirShift(ox, oy);
     a.active = true; a.time += dt;
     var minerHull = player && !gameWon ? rigContactHull() : null;
-    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
-      var wx = ox + (x + 0.5) * cell, wy = oy + (y + 0.5) * cell;
-      a.solid[y * w + x] = liquidWorldSolidAt(wx, wy) || (minerHull && rigHullContains(minerHull, wx, wy, 0)) ? 1 : 0;
-    }
+    liquidWorldSolidGrid(a.solid, ox + 0.5 * cell, oy + 0.5 * cell, cell, w, h);
     var nozzles = firing ? rocketNozzles() : [], dir = rocketExhaustDir();
     // Read the same bank as the visible jets. In horizontal flight, powder
     // should stream into the exhaust's wake, not leap ahead of the miner.
@@ -169,6 +223,16 @@
     var nozzleCapacity = nozzles.length * w * h * 4;
     if (snowAirNozzleOps.length < nozzleCapacity) snowAirNozzleOps = new Float64Array(nozzleCapacity);
     var nozzleOps = snowAirNozzleOps, nozzleOpCount = 0;
+    // Most rays cross open air. Count the terrain cells before the rig joins
+    // them, so a ray with none near its path skips the walk along it.
+    var walls = nozzles.length ? snowAirWallCounts() : null;
+    if (minerHull) {
+      var hx0 = Math.max(0, Math.floor((minerHull.l - ox) / cell) - 1), hx1 = Math.min(w - 1, Math.ceil((minerHull.r - ox) / cell) + 1);
+      var hy0 = Math.max(0, Math.floor((minerHull.t - oy) / cell) - 1), hy1 = Math.min(h - 1, Math.ceil((minerHull.b - oy) / cell) + 1);
+      for (var y = hy0; y <= hy1; y++) for (var x = hx0; x <= hx1; x++) {
+        if (!a.solid[y * w + x] && rigHullContains(minerHull, ox + (x + 0.5) * cell, oy + (y + 0.5) * cell, 0)) a.solid[y * w + x] = 1;
+      }
+    }
     for (var n = 0; n < nozzles.length; n++) {
         var nz = nozzles[n];
         if(nz.line)dir={x:p4Fan.dx,y:p4Fan.dy};
@@ -186,7 +250,8 @@
           var dx = ox + (nc + 0.5) * cell - nz.x, dy = oy + (nr + 0.5) * cell - nz.y;
           var along = dx * dir.x + dy * dir.y, across = dx * -dir.y + dy * dir.x;
           var width = 12 + along * 0.15;
-          if (along < 0 || along > reach || Math.abs(across) > width * 2 || !liquidLineClear(nz.x, nz.y, nz.x + dx, nz.y + dy)) continue;
+          if (along < 0 || along > reach || Math.abs(across) > width * 2 ||
+              (snowAirMayBlock(walls, (nz.x - ox) / cell, (nz.y - oy) / cell, nc, nr) && !liquidLineClear(nz.x, nz.y, nz.x + dx, nz.y + dy))) continue;
           var fade = Math.max(0, Math.min(1, (reach - along) / 140));
           var inlet = Math.exp(-across * across / (width * width)) * fade * fade;
           var force = (1 - Math.exp(-32 * step * inlet)) * (nz.line?p4Fan.power:rocketIntensity);
@@ -200,24 +265,7 @@
     var stencil = snowAirStencil();
     for (var sub = 0; sub < steps; sub++) {
       // Advect each velocity component from its own staggered face position.
-      var keep = Math.exp(-0.75 * step), travel = step / cell;
-      for (var r = 0; r < h; r++) for (var c = 0; c < w; c++) {
-        var i = r * w + c;
-        var crossV, crossU;
-        if (c > 0 && c < w - 1 && r > 0 && r < h - 1) {
-          // These staggered samples always lie at exact half-cell offsets.
-          // Retain the bilinear arithmetic order, without clamping/flooring.
-          crossV = (a.v[i - 1] * 0.5 + a.v[i] * 0.5) * 0.5 +
-            (a.v[i + w - 1] * 0.5 + a.v[i + w] * 0.5) * 0.5;
-          crossU = (a.u[i - w] * 0.5 + a.u[i - w + 1] * 0.5) * 0.5 +
-            (a.u[i] * 0.5 + a.u[i + 1] * 0.5) * 0.5;
-        } else {
-          crossV = snowAirBilerp(a.v, c - 0.5, r + 0.5);
-          crossU = snowAirBilerp(a.u, c + 0.5, r - 0.5);
-        }
-        a.tu[i] = snowAirBilerp(a.u, c - a.u[i] * travel, r - crossV * travel) * keep;
-        a.tv[i] = snowAirBilerp(a.v, c - crossU * travel, r - a.v[i] * travel) * keep;
-      }
+      snowAirAdvect(Math.exp(-0.75 * step), step / cell);
       a.u.set(a.tu); a.v.set(a.tv);
       // Finite nozzle inlet. The pressure solve turns its downward momentum
       // into wall jets; advection carries their shear and returning eddies.
@@ -301,4 +349,18 @@
       out[2] += a.field[i + 3] * weight;
     }
     return out;
+  }
+  // The jets' air solver first runs when the rig takes off, and its first calls
+  // cost several milliseconds each while the browser compiles them. Run it on
+  // an idle field behind the loading screen instead. See prepareShaderWarmup.
+  function snowAirRehearse() {
+    if (!worldSnowEnabled || bathMode || snowAir.active) return;
+    var a = snowAir, thrusting = player.thrusting, rocket = rocketIntensity, revision = a.revision;
+    try {
+      player.thrusting = true; rocketIntensity = 1;
+      for (var i = 0; i < 14; i++) updateSnowAir(1 / 120);
+    } finally {
+      player.thrusting = thrusting; rocketIntensity = rocket;
+      snowAirReset(); a.revision = revision;
+    }
   }

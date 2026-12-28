@@ -4,15 +4,17 @@
   // moving bodies still update separately at their existing cadence.
   var smokeTerrainMask = null;
   var smokeTerrainMaskBuilds = 0;
-  function smokeTerrainMaskPaint(oc, domainX, domainY, sxScale, syScale) {
+  // Returns the cached bitmap with its place in the world, or null when the
+  // caller has to paint the mask directly.
+  function smokeTerrainMaskUpdate(domainX, domainY, sxScale, syScale) {
     // A zoom changes the sampling scale every frame. Use the direct painter
     // during that short transition instead of repeatedly allocating bitmaps.
-    if (worldScale !== targetWorldScale) return false;
+    if (worldScale !== targetWorldScale) return null;
     // Keep the direct edge coverage at the world's hard side/bottom limits.
     // A filtered cached tile edge can otherwise leave isolated half-covered
     // pixels where the mask meets a completely empty off-world column.
     if (domainX < 0 || domainX + smokeFluidDomainWorldW > COLS * TILE ||
-        domainY + smokeFluidDomainWorldH > TOTAL_ROWS * TILE) return false;
+        domainY + smokeFluidDomainWorldH > TOTAL_ROWS * TILE) return null;
     var step = 4;
     var c0 = Math.floor(domainX / (TILE * step)) * step - 2;
     var r0 = Math.floor(domainY / (TILE * step)) * step - 2;
@@ -23,7 +25,7 @@
     // the cached image follows the camera at fractional pixel positions.
     var sx = sxScale * 2, sy = syScale * 2;
     var w = Math.ceil(cols * TILE * sx), h = Math.ceil(rows * TILE * sy);
-    if (!(w > 0 && h > 0) || w > 4096 || h > 4096 || cols * rows > 65536) return false;
+    if (!(w > 0 && h > 0) || w > 4096 || h > 4096 || cols * rows > 65536) return null;
     var left = Math.max(0, c0), right = Math.min(COLS - 1, c1);
     var path = buildVoidContourPath(r0, r1, left, right);
     var m = smokeTerrainMask;
@@ -32,7 +34,7 @@
     if (!m) {
       var cv = document.createElement('canvas');
       var mc = cv.getContext('2d');
-      if (!mc) return false;
+      if (!mc) return null;
       m = smokeTerrainMask = { canvas: cv, ctx: mc };
     }
     if (!m.cells || m.cells.length !== cols * rows) {
@@ -102,10 +104,16 @@
         mc.restore();
       }
       smokeTerrainMaskBuilds++;
+      m.x = x; m.y = y; m.version = smokeTerrainMaskBuilds;
     }
+    return m;
+  }
+  function smokeTerrainMaskPaint(oc, domainX, domainY, sxScale, syScale) {
+    var m = smokeTerrainMaskUpdate(domainX, domainY, sxScale, syScale);
+    if (!m) return false;
     oc.save();
     oc.imageSmoothingEnabled = true;
-    oc.drawImage(m.canvas, (x - domainX) * sxScale, (y - domainY) * syScale,
+    oc.drawImage(m.canvas, (m.x - domainX) * sxScale, (m.y - domainY) * syScale,
       m.canvas.width / 2, m.canvas.height / 2);
     oc.restore();
     return true;

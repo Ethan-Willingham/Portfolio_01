@@ -42,7 +42,7 @@ export function installGPUAudit(){
         q.read.mapAsync(GPUMapMode.READ).then(()=>{
           const times=new BigUint64Array(q.read.getMappedRange()),passes=[];
           for(let i=0;i<q.names.length;i++)passes.push({name:q.names[i],ms:Number(times[i*2+1]-times[i*2])/1e6});
-          if(window.__auditRecording)__gpuAudit.rows.push({name:q.label,ms:passes.reduce((s,p)=>s+p.ms,0),passes});
+          if(window.__auditRecording)__gpuAudit.rows.push({name:q.label,at:performance.now(),ms:passes.reduce((s,p)=>s+p.ms,0),passes});
           q.read.unmap();dispose();
         }).catch(e=>{__gpuAudit.errors.push(String(e));dispose();});
       }

@@ -1274,13 +1274,14 @@
       }
       if (veilTile.ready && (refreshAll || weather.cov > 0.66)) veilTile.recolorDirty = true;
     }
-    var recolorBudget = 4;
+    // A sprite takes about half a millisecond, and a light step marks every
+    // visible one. During play paint one per frame (two on a slower display),
+    // in turn, so each step still reaches the whole sky well before the next.
+    var recolorBudget = typeof introPhase === 'undefined' || introPhase !== 'done' ? 4 : lastFrameDt > 0.012 ? 2 : 1;
     var lastHi = _wLastHi, lastSh = _wLastSh;
-    for (var qc = 0; qc < cloudSprites.length && recolorBudget > 0; qc++) {
-      for (var qv = 0; qv < CLOUD_VARIANTS && recolorBudget > 0; qv++) {
-        var Q = cloudSprites[qc][qv];
-        if (Q.ready && Q.recolorDirty) { weatherRecolorSprite(qc, qv, lastHi, lastSh); recolorBudget--; }
-      }
+    for (var q = 0, casts = cloudSprites.length * CLOUD_VARIANTS, first = cloudRecolorCursor; q < casts && recolorBudget > 0; q++) {
+      var turn = (first + q) % casts, qc = Math.floor(turn / CLOUD_VARIANTS), qv = turn % CLOUD_VARIANTS, Q = cloudSprites[qc][qv];
+      if (Q.ready && Q.recolorDirty) { weatherRecolorSprite(qc, qv, lastHi, lastSh); recolorBudget--; cloudRecolorCursor = (turn + 1) % casts; }
     }
     if (recolorBudget > 0 && veilTile.ready && veilTile.recolorDirty) {
       weatherRecolorTile(veilTile, lastHi, lastSh, weatherTune.contrast * 0.6);
@@ -1335,7 +1336,7 @@
     ctx.restore();
     weatherAdvanceClouds();
   }
-  var _wLastHi = null, _wLastSh = null;
+  var _wLastHi = null, _wLastSh = null, cloudRecolorCursor = 0;
 
   // ----- Draw: precipitation + lightning (drops world-anchored; flash full-screen) -----
   function drawWeatherPrecip(cw, ch) {

@@ -1025,7 +1025,7 @@ The 8 documented levers live in the `Resolution config` block (grep
 **5 more resolution levers outside that block:**
 | Lever | Where | Now | Range | Effect |
 |---|---|---|---|---|
-| `SKY_GL_RES_SCALE` | `RENDER: Night sky` | `0.5` | 0.25–1.0 | WebGL atmosphere renders at this fraction then upscales. Perf: ~quadratic |
+| `SKY_GL_RES_SCALE` | `RENDER: Night sky` | `0.5` | 0.25–1.0 | The atmosphere (WebGPU, or its WebGL fallback) renders at this fraction then upscales. Perf: ~quadratic |
 | `PRIMARY_STEPS` | sky fragment shader | `24` | 12–48 | Atmospheric raymarch primary steps. Perf |
 | `LIGHT_STEPS` | sky fragment shader | `4` | 2–8 | Light-march steps per primary step. Perf |
 | `nightSkyPixUnit()` floor | `RENDER: Night sky` | `2` | 1–4 | Min world-px size of stars (chunkier pixel-art sky) |

@@ -137,7 +137,7 @@ try {
   await ev(`document.querySelector('[data-panel="smoke"]').click()`);await sleep(100);await screenshot('phone-library');
   check('phone library fits the viewport',await ev(`(()=>{const r=document.getElementById('toy-panel-smoke').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;})()`));
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
-  await send('Page.navigate',{url:`http://127.0.0.1:${port}/grand-motherload.html?dev=1&nosave=1&nopause=1&tod=0.35`});
+  await send('Page.navigate',{url:`http://127.0.0.1:${port}/grand-motherload.html?dev=1&nosave=1&nopause=1&tod=0.35&gpusmoke=0`});
   for(let i=0;i<300;i++){if(await ev(`typeof __gameSmokeTest==='function' && __gameSmokeTest("introPhase === 'done'")`))break;await sleep(100);}
   check('Sluice boots with the shared smoke engine and live material API',await ev(`typeof gm.smokePhysics==='function' && __gameSmokeTest("introPhase==='done' && smokeFluidActive && SmokeFluid.isReady()")`));
   check('Sluice can change material without restarting its world',await ev(`__gameSmokeTest(\`(function(){

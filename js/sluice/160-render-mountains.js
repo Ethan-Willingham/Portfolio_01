@@ -329,6 +329,7 @@
   function drawSkyMountains(worldLeft, worldRight, surfaceY) {
     updateMountainLight(performance.now());
     var layers = mountainLayers();
+    if (typeof drawMountainsWGPU === 'function' && drawMountainsWGPU(layers)) return;
     if (typeof drawMountainsGL === 'function' && drawMountainsGL(layers)) return;
     for (var i = 0; i < layers.length; i++) drawMountainLayer(layers[i]);
   }

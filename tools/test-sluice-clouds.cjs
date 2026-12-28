@@ -15,6 +15,8 @@ function context() {
 }
 const c = {
   Math, Uint8ClampedArray, Float32Array,
+  // Play repaints two sprites per frame at 60 Hz and one at 120 (FRAME_HZ).
+  lastFrameDt: 1 / Number(process.env.FRAME_HZ || 60),
   document: { createElement: () => ({ getContext: context }) },
   ctx: context(), dpr: 1, worldScale: 1, SKY_ROWS: 4, TILE: 32,
   cam: { x: 4400, y: -155 }, timeOfDay: .5, atmosDayWeight: 1,
@@ -311,7 +313,8 @@ assert(fixed.equals(Buffer.from(target.img.data)), 'A reply while paused never c
 c.weather.morph += .02;
 draw();
 assert(target.mix > 0 && target.mix < 1 && target.recolorDirty);
-draw();
+// Sprites take turns, so allow a thirtieth of a second.
+for (let t = 0; t < 1 / 30 - 1e-9 && fixed.equals(Buffer.from(target.img.data)); t += c.lastFrameDt) draw();
 assert(!fixed.equals(Buffer.from(target.img.data)), 'A motion blend reaches the displayed image');
 for (let i = 0; i < target.den.length; i++) {
   const a = target.den[i], b = target.next.den[i], d = target.img.data[i*4+3];

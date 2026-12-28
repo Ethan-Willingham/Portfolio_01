@@ -24,6 +24,7 @@ const probe = `
 window.__surfaceSmoke = (function () {
   var originalRender = render;
   var originalSkyRenderer = renderSkyGL;
+  var originalSkyWGPU = typeof renderSkyWGPU === 'function' ? renderSkyWGPU : null;
   var originalLimb = drawHorizonLimb, limbCalls=0, limbComposites=0;
   drawHorizonLimb=function() {
     var savedDraw=ctx.drawImage;
@@ -32,7 +33,7 @@ window.__surfaceSmoke = (function () {
   };
   var centerCol = 80;
   function state() { return { version:GAME_VERSION, tile:TILE, surfaceY:SKY_ROWS*TILE,
-    cam:{x:cam.x,y:cam.y}, width:viewW,height:viewH,scale:worldScale,day:timeOfDay,skyPath:skyGLLastDrew ? 'WebGL' : '2D',
+    cam:{x:cam.x,y:cam.y}, width:viewW,height:viewH,scale:worldScale,day:timeOfDay,skyPath:skyGLLastDrew ? 'raymarched' : '2D',
     transition:typeof drawSurfaceTransition === 'function',
     bankClip:typeof clipSurfaceBank === 'function',
     bankEdgeDepth:typeof SURFACE_BANK_EDGE_DEPTH === 'number' ? SURFACE_BANK_EDGE_DEPTH : null,
@@ -54,6 +55,7 @@ window.__surfaceSmoke = (function () {
   }
   function specimen(o) {
     renderSkyGL=o.fallback ? function(){return null;} : originalSkyRenderer;
+    if(originalSkyWGPU)renderSkyWGPU=o.fallback ? function(){return null;} : originalSkyWGPU;
     var depth=o.depth || 5, width=o.width || 7, deep=o.deep || 0;
     var c0=centerCol-Math.floor(width/2), c1=c0+width;
     for(var r=0;r<SKY_ROWS+100;r++) {
@@ -237,7 +239,7 @@ window.__surfaceSmoke = (function () {
       }
       return {scale:scale,skyFraction:sy/ch,tod:timeOfDay,samples:samples,
         configuredEnabled:was,expectedBand:expectedBand,onCalls:onCalls,onComposites:onComposites,offComposites:offComposites,
-        skyPath:skyGLLastDrew ? 'WebGL' : '2D',changed:changed,maxDelta:max,meanDelta:samples ? sum/samples : 0,
+        skyPath:skyGLLastDrew ? 'raymarched' : '2D',changed:changed,maxDelta:max,meanDelta:samples ? sum/samples : 0,
         changedByRow:rows,bankSamples:bankSamples,bankChanged:bankChanged,bankMaxDelta:bankMax};
     } finally {limbTune.enabled=was;originalRender();}
   }
@@ -401,7 +403,8 @@ try {
     console.log('ASCENT '+JSON.stringify({name,...result}));
   }
   reports.push({ascent});
-  check('ascent comparisons exercise the enabled atmosphere compositor',ascent.every(a=>a.configuredEnabled===1 && a.onCalls===4 && a.offComposites===0 && (a.expectedBand>=2 ? a.onComposites===4 : a.onComposites===0)));
+  // The raymarched sky ends at the horizon. Only the 2D fallback has rows to continue.
+  check('ascent comparisons exercise the enabled atmosphere compositor',ascent.every(a=>a.configuredEnabled===1 && a.onCalls===4 && a.offComposites===0 && (a.expectedBand>=2 && a.skyPath==='2D' ? a.onComposites===4 : a.onComposites===0)));
   if(!process.env.BASELINE) {
     check('ascent atmosphere preserves open sky above the irregular bank',ascent.every(a=>a.samples>500 && a.changed===0));
     check('ascent atmosphere preserves the recessed cave bank',ascent.every(a=>a.bankSamples>500 && a.bankChanged===0));

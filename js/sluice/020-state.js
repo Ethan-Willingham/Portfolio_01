@@ -539,13 +539,14 @@
   // to WebGL/CPU on their own no matter what these flags say.
   // WebGPU WATER is ON for an A/B against the CPU water under the v14.29
   // big-pond stress test; load with ?cpuwater=1 to force CPU water even on
-  // HTTPS, so the comparison can be flipped on one device. WebGPU SMOKE
-  // stays OFF — the WebGL SmokeFluid renders better (WebGPU smoke was
-  // broken on prod).
+  // HTTPS, so the comparison can be flipped on one device. Desktop smoke
+  // runs on the same device since v29.11.0; ?gpusmoke=0 keeps it on WebGL.
+  // Phones stay on WebGL smoke. Their shorter startup budget is spent on
+  // water and fire.
   var USE_WEBGPU_LIQUID = true;   // WebGPU water — only takes effect in a secure context
-  var USE_WEBGPU_SMOKE  = false;  // WebGPU smoke — kept off; WebGL SmokeFluid renders better
+  var USE_WEBGPU_SMOKE  = !/[?&]gpusmoke=0(?:&|$)/i.test((window.location && window.location.search) || '');
   var liquidWGPU = null;          // WebGPU liquid solver; created at boot when USE_WEBGPU_LIQUID (+ secure context)
-  var smokeWGPU = null;           // WebGPU smoke sim; shares the liquid device, created when USE_WEBGPU_SMOKE
+  var smokeWGPU = null;           // both smoke fields on the liquid's device, created when USE_WEBGPU_SMOKE
   var USE_WEBGPU_JELLO = false;   // WebGPU jello inner loop — staged port (js/jello-wgpu.js), default OFF.
                                   // Stage 1 only boots the module + its self-test; nothing reads results yet.
   var jelloWGPU = null;           // Dormant GPU diagnostic; created for the GPU flag, dev mode, or ?jellogpucheck=1
@@ -1041,6 +1042,7 @@
   var gpuBucketsPeak = {};
   var _smokeProbeGL = null;
   function smokeProbeGL() {
+    if (smokeWGPUDriving) return null;
     if (!_smokeProbeGL && smokeFluidCanvas) {
       try {
         _smokeProbeGL = smokeFluidCanvas.getContext('webgl2') ||

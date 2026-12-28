@@ -103,26 +103,38 @@
     } catch (error) { mtnGPUFailed = true; return null; }
   }
 
-  function mtnGPULayer(renderer, cfg) {
-    var first = Math.floor((cam.x * (1 - cfg.parallax) - cfg.step * 2) / cfg.step);
-    var last = Math.ceil((cam.x * (1 - cfg.parallax) + screenW + cfg.step * 2) / cfg.step);
-    var baseY = SKY_ROWS * TILE + (cfg.baseYOffset || 0), gl = renderer.gl;
-    var old = renderer.layers[cfg.seed];
-    if (old && old.first <= first && old.last >= last && old.baseY === baseY) return old;
-    first -= MTN_CACHE_MARGIN; last += MTN_CACHE_MARGIN;
-    var paths = buildMtnPeakPaths(cfg, baseY, first, last, MtnRecordedPath);
-    var layer = { first: first, last: last, baseY: baseY, batches: {} };
+  // Peaks a layer needs for this view. Parallax moves the layer under the camera.
+  function mtnLayerRange(cfg) {
+    return { first: Math.floor((cam.x * (1 - cfg.parallax) - cfg.step * 2) / cfg.step),
+      last: Math.ceil((cam.x * (1 - cfg.parallax) + screenW + cfg.step * 2) / cfg.step) };
+  }
+  // Triangles for every painted part of one layer, shared by both renderers.
+  function mtnLayerTriangles(cfg, baseY, first, last) {
+    var paths = buildMtnPeakPaths(cfg, baseY, first, last, MtnRecordedPath), out = {};
     var names = ['body', 'snow', 'rim', 'left', 'right', 'snowLeft', 'snowRight'];
     for (var i = 0; i < names.length; i++) {
-      var name = names[i], tris = [], lines = paths[name].lines;
+      var name = names[i], tris = out[name] = [], lines = paths[name].lines;
       for (var j = 0; j < lines.length; j++) {
         if (name === 'body' || name === 'snow') mtnTriangulate(tris, lines[j]);
         else mtnStrokeTriangles(tris, lines[j], name === 'rim' ? (cfg.rimWidth || 1) :
           name === 'left' || name === 'right' ? (cfg.moonRimWidth || 1) : 0.7);
       }
+    }
+    return out;
+  }
+
+  function mtnGPULayer(renderer, cfg) {
+    var range = mtnLayerRange(cfg), first = range.first, last = range.last;
+    var baseY = SKY_ROWS * TILE + (cfg.baseYOffset || 0), gl = renderer.gl;
+    var old = renderer.layers[cfg.seed];
+    if (old && old.first <= first && old.last >= last && old.baseY === baseY) return old;
+    first -= MTN_CACHE_MARGIN; last += MTN_CACHE_MARGIN;
+    var tris = mtnLayerTriangles(cfg, baseY, first, last);
+    var layer = { first: first, last: last, baseY: baseY, batches: {} };
+    for (var name in tris) {
       var buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tris), gl.STATIC_DRAW);
-      layer.batches[name] = { buffer: buffer, count: tris.length / 2 };
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tris[name]), gl.STATIC_DRAW);
+      layer.batches[name] = { buffer: buffer, count: tris[name].length / 2 };
     }
     if (old) for (var k in old.batches) gl.deleteBuffer(old.batches[k].buffer);
     renderer.layers[cfg.seed] = layer; return layer;
@@ -136,27 +148,44 @@
     gl.drawArrays(gl.TRIANGLES, 0, batch.count);
   }
 
-  function mtnGPULights(renderer, cfg, baseY, transform, top) {
+  // Outpost windows blink on whole world pixels. Calls paint(x, y, rgb) for
+  // each one lit now, in the order they are drawn.
+  function mtnEachLight(cfg, baseY, paint) {
     if (!cfg.distantLights) return;
-    var gl = renderer.gl, now = performance.now(), ox = cam.x * cfg.parallax;
-    var first = Math.floor((cam.x * (1 - cfg.parallax) - cfg.step * 2) / cfg.step);
-    var last = Math.ceil((cam.x * (1 - cfg.parallax) + screenW + cfg.step * 2) / cfg.step);
-    // Keep the original world-pixel rounding and draw order between layers.
-    gl.uniform2f(renderer.shift, transform.e, transform.f - top);
-    for (var idx = first; idx <= last; idx++) {
+    var now = performance.now(), ox = cam.x * cfg.parallax, range = mtnLayerRange(cfg);
+    for (var idx = range.first; idx <= range.last; idx++) {
       if (tileHash01(idx, cfg.seed, 0xA711) <= cfg.minorRatio || tileHash01(idx, cfg.seed, 0xF710) > 0.28) continue;
       var phase = Math.floor(tileHash01(idx, cfg.seed, 0xF711) * 4);
       if (((Math.floor(now / 500) + phase) & 1) !== 0) continue;
       var h = cfg.minHMajor + tileHash01(idx, cfg.seed, 0xA710) * (cfg.maxHMajor - cfg.minHMajor);
       if (tileHash01(idx, cfg.seed, 0xA712) > 0.80) h *= 1.30;
-      var x = Math.floor(idx * cfg.step + cfg.step * 0.5 +
-        (tileHash01(idx, cfg.seed, 0xA713) - 0.5) * cfg.step * 0.22 + ox);
-      var y = Math.floor(baseY - h) - 1;
+      paint(Math.floor(idx * cfg.step + cfg.step * 0.5 +
+        (tileHash01(idx, cfg.seed, 0xA713) - 0.5) * cfg.step * 0.22 + ox), Math.floor(baseY - h) - 1,
+        mtnRGB(tileHash01(idx, cfg.seed, 0xF712) < 0.6 ? BG.distantLight : BG.distantWindow));
+    }
+  }
+
+  function mtnGPULights(renderer, cfg, baseY, transform, top) {
+    if (!cfg.distantLights) return;
+    var gl = renderer.gl;
+    // Keep the original world-pixel rounding and draw order between layers.
+    gl.uniform2f(renderer.shift, transform.e, transform.f - top);
+    mtnEachLight(cfg, baseY, function (x, y, rgb) {
       gl.bindBuffer(gl.ARRAY_BUFFER, renderer.lights);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([x,y,x+1,y,x,y+1,x,y+1,x+1,y,x+1,y+1]), gl.STREAM_DRAW);
-      var rgb = mtnRGB(tileHash01(idx, cfg.seed, 0xF712) < 0.6 ? BG.distantLight : BG.distantWindow);
       mtnGPUPaint(renderer, { buffer: renderer.lights, count: 6 }, mtnCSS(rgb));
+    });
+  }
+
+  // Device rows the layers can touch, clipped to the canvas.
+  function mtnBand(layers, ws, f) {
+    var top = canvas.height, bottom = 0;
+    for (var i = 0; i < layers.length; i++) {
+      var cfg = layers[i], base = SKY_ROWS * TILE + (cfg.baseYOffset || 0);
+      top = Math.min(top, Math.floor((base - Math.max(cfg.maxHMajor * 1.3, cfg.maxHMinor) - 16) * ws + f));
+      bottom = Math.max(bottom, Math.ceil((base + 28) * ws + f));
     }
+    return { top: Math.max(0, top), bottom: Math.min(canvas.height, bottom) };
   }
 
   function drawMountainsGL(layers) {
@@ -165,13 +194,7 @@
     try {
       var gl = renderer.gl, transform = ctx.getTransform(), ws = transform.a;
       if (transform.b || transform.c || transform.d !== ws || ws <= 0) return false;
-      var top = canvas.height, bottom = 0;
-      for (var i = 0; i < layers.length; i++) {
-        var cfg = layers[i], base = SKY_ROWS * TILE + (cfg.baseYOffset || 0);
-        top = Math.min(top, Math.floor((base - Math.max(cfg.maxHMajor * 1.3, cfg.maxHMinor) - 16) * ws + transform.f));
-        bottom = Math.max(bottom, Math.ceil((base + 28) * ws + transform.f));
-      }
-      top = Math.max(0, top); bottom = Math.min(canvas.height, bottom);
+      var band = mtnBand(layers, ws, transform.f), top = band.top, bottom = band.bottom;
       if (bottom <= top) return true;
       var ss = MTN_GPU_SUPERSAMPLE, w = Math.ceil(canvas.width * ss), h = Math.ceil((bottom - top) * ss);
       if (w > renderer.maxSize || h > renderer.maxSize) return false;

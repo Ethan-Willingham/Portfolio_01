@@ -18,6 +18,8 @@
     plate.arc = new Float32Array(stride);
     plate.depth = new Float32Array(stride);
     plate.shift = -1;
+    plate.crater = 0;
+    plate.slope = new Float32Array(stride * size);
     for (var i = 0; i < stride; i++) {
       var angle = (i - 1) / r - Math.PI / 2 - .14;
       plate.arc[i] = Math.sin(angle);
@@ -43,10 +45,9 @@
 
   // Add small relief below the resolution of the albedo map. Each crater's
   // raised lip and shaded inner wall foreshorten with latitude and longitude.
-  function lunarRelief(plate) {
-    var r = plate.r, stride = plate.stride;
-    var slope = new Float32Array(stride * r * 2);
-    for (var i = 0; i < 5800; i++) {
+  function lunarRelief(plate, end) {
+    var r = plate.r, stride = plate.stride, slope = plate.slope;
+    for (var i = plate.crater; i < end; i++) {
       var cx = tileHash01(i, 1, 139) * stride, cy = tileHash01(i, 2, 139) * 2 * r;
       var latitude = cy / r - 1, cos = Math.sqrt(1 - latitude * latitude);
       if (cos < .17) continue;
@@ -65,18 +66,27 @@
         }
       }
     }
-    return slope;
+    plate.crater = end;
   }
 
-  // Spread the map projection over the first few metres of the approach.
-  // No work, including allocation, is needed for a normal valley session.
-  function buildLunarDisc(finish) {
+  // Spread the craters and the map projection over the first few metres of
+  // the approach. A step is 100 craters, then one row. No work, including
+  // allocation, is needed for a normal valley session.
+  function lunarDiscLeft() {
+    var p = lunarDiscWork;
+    return p ? Math.ceil((5800 - p.crater) / 100) + 2 * p.r - p.row : 1100;
+  }
+  function buildLunarDisc(steps) {
     if (!lunarDiscWork) {
       lunarDiscWork = lunarGlobeAtlas();
-      lunarDiscWork.slope = lunarRelief(lunarDiscWork);
+      if (steps) return null;
     }
     var p = lunarDiscWork, r = p.r, stride = p.stride;
-    var end = finish ? 2 * r : Math.min(p.row + 16, 2 * r);
+    if (p.crater < 5800) {
+      lunarRelief(p, steps ? Math.min(5800, p.crater + steps * 100) : 5800);
+      if (steps) return null;
+    }
+    var end = steps ? Math.min(p.row + steps, 2 * r) : 2 * r;
     for (var y = p.row; y < end; y++) {
       var ny = (y + .5 - r) / r, circle = Math.sqrt(1 - ny * ny);
       var v = .5 + Math.asin(ny) / Math.PI;
@@ -114,7 +124,7 @@
   }
 
   function drawLunarGlobe(x, y, radius, turn, bank) {
-    var p = lunarDisc || (lunarDisc = buildLunarDisc(true));
+    var p = lunarDisc || (lunarDisc = buildLunarDisc());
     var shift = Math.round(turn * p.r), width = p.r * 2;
     if (shift !== p.shift) {
       for (var row = 0; row < width; row++) {

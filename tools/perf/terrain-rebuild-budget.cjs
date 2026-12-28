@@ -16,7 +16,7 @@ function factory(scale) {
     var terrainChunkCache={},terrainChunkCount=0,terrainChunkUseTick=0;
     var terrainChunkRebuildsThisFrame=0,terrainChunkPendingThisFrame=0,terrainHiddenChunks=0;
     var terrainWarmupFrames=2,terrainChunkRebuildBoostFrames=0,introPhase='warmup';
-    var drillAnim={stroke:null},isMobile=false;
+    var drillAnim={stroke:null},isMobile=false,dpr=1,worldScale=1;
     var paints=0,draws=[];
     function context(){return {imageSmoothingEnabled:false,imageSmoothingQuality:'low',
       clearRect(){},drawImage(cv,...args){

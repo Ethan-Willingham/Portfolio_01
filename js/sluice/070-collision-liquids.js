@@ -2382,7 +2382,7 @@
 
   function syncDomEffectLayerVisibility() {
     var hidden = uiCoversDomEffectLayers();
-    setDomEffectLayerHidden(smokeFluidCanvas, hidden || !devSmokeEnabled);
+    setDomEffectLayerHidden(smokeFluidCanvas, hidden || !devSmokeEnabled || (smokeWGPUDriving && !smokeLayerShown));
     setDomEffectLayerHidden(rigExhaustCanvas, hidden || !devSmokeEnabled);
     setDomEffectLayerHidden(liquidGLCanvas, hidden);
     if (liquidWGPU && liquidWGPU.renderCanvas) {

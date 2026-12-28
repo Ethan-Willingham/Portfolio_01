@@ -595,6 +595,11 @@
   var BLOCK_MAX = GRID_MAX_CELLS / BLOCK_CELLS | 0;   // 8192 blocks
   var BLOCK_BITMAP_WORDS = BLOCK_MAX >> 5;            // 256 u32 = 1 KB
   var LIQUID_SPARSE = 1;              // live via setSimParam('SPARSE', 0/1)
+  // Draw the surface composite by occupied tile. 0 covers the whole canvas.
+  var LIQUID_SURFACE_TILES = 1;
+  // Fused snow tick (see WGSL_SNOW_TICK_COMMON). 0 selects the separate
+  // kernels: setSimParam('SNOW_TICK', 0) or boot ?wdbg=SNOW_TICK:0.
+  var LIQUID_SNOW_TICK = 1;
   // Hybrid gate: the sparse bookkeeping (extra passes, the args copy, the
   // tiny dispatches) is a FIXED ~0.35 ms/frame on desktop Metal, while the
   // dense chain's cost is LINEAR in bbox cells. Below this many cells the
@@ -5859,9 +5864,26 @@ fn gridSolid(gx : i32, gy : i32) -> bool {
   return terrainSolidAt((f32(gx) + 0.5) * CELL, (f32(gy) + 0.5) * CELL);
 }
 
-// v26.64: is this row OPEN sideways from cell c0? Walk up to 16 cells
+// Four gridSolid probes with their mask words fetched together.
+fn cellSolid4(gx : vec4<i32>, gy : vec4<i32>) -> vec4<bool> {
+  let px = (vec4<f32>(gx) + 0.5) * CELL;
+  let py = (vec4<f32>(gy) + 0.5) * CELL;
+  let tc = vec4<i32>(floor(px / gp.worldTile)) - bitcast<i32>(gp.tileOrigC);
+  let tr = vec4<i32>(floor(py / gp.worldTile)) - bitcast<i32>(gp.tileOrigR);
+  let inside = (tc >= vec4<i32>(0)) & (tr >= vec4<i32>(0)) & (tc < vec4<i32>(i32(gp.tileW))) & (tr < vec4<i32>(i32(gp.tileH)));
+  let index = select(vec4<u32>(0u), vec4<u32>(tr) * gp.tileW + vec4<u32>(tc), inside);
+  let word = vec4<u32>(terrainMask[index.x >> 5u], terrainMask[index.y >> 5u], terrainMask[index.z >> 5u], terrainMask[index.w >> 5u]);
+  var solid = inside & (((word >> (index & vec4<u32>(31u))) & vec4<u32>(1u)) != vec4<u32>(0u));
+  // Curved bath walls exist only in the bathhouse.
+  if (sp.bowls[0].w > 0.0 || sp.bowls[1].w > 0.0 || sp.bowls[2].w > 0.0 || sp.bowls[3].w > 0.0 || sp.bowls[4].w > 0.0) {
+    for (var lane = 0u; lane < 4u; lane = lane + 1u) { solid[lane] = solid[lane] || bowlSolid(px[lane], py[lane]); }
+  }
+  return solid;
+}
+
+// v26.64: is this row OPEN sideways from cell c0? Look up to 16 cells
 // left and right at the row: hitting solid terrain confines that side;
-// running out of water into open air opens it. The walk is clamped to
+// running out of water into open air opens it. The look is clamped to
 // the active window (index arithmetic past the edge would wrap rows);
 // the cap treats the unknown as confined, erring toward settling.
 fn rowOpen(c0 : u32, cgx : i32, cgy : i32) -> bool {
@@ -5876,46 +5898,35 @@ fn rowOpen(c0 : u32, cgx : i32, cgy : i32) -> bool {
   // painted wall's edge column is phantom air: centre outside the
   // paint, particles pushed out). v26.67 tried an 8-cell cap; it cut
   // the ledge drain rate to a quarter (fewer seeds, slower front), so
-  // 16 stays; the lazy above-row load still halves the walk's loads.
-  let waterFloor = 3.0 * FIXED_SCALE;
+  // 16 stays.
+  // v29.11.0: the walk is evaluated four cells at a time. A cell at k is
+  // open air when k and k + 1 are both low and nothing solid lies within
+  // k + 2, which is what the cell-by-cell walk decided. Bed cells near
+  // the middle of a pool used to hold the pass up for 32 chained steps.
   let colW = c0 % gp.gridW;
-  let capL = min(16u, colW);
-  var kL = 1u;
-  loop {
-    if (kL > capL) { break; }
-    if (gridSolid(cgx - i32(kL), cgy)) { break; }
-    var mL = f32(cellMass[c0 - kL]);
-    if (mL < waterFloor && c0 - kL >= gp.gridW) { mL = mL + f32(cellMass[c0 - kL - gp.gridW]); }
-    if (mL < waterFloor) {
-      if (kL == capL) { break; }
-      if (gridSolid(cgx - i32(kL) - 1, cgy)) { break; }
-      var mL2 = f32(cellMass[c0 - kL - 1u]);
-      if (mL2 < waterFloor && c0 - kL - 1u >= gp.gridW) { mL2 = mL2 + f32(cellMass[c0 - kL - 1u - gp.gridW]); }
-      if (mL2 < waterFloor) {
-        if (gridSolid(cgx - i32(kL) - 2, cgy)) { break; }
-        return true;
-      }
+  for (var side = -1; side <= 1; side = side + 2) {
+    let cap = select(min(16u, gp.gridW - 1u - colW), min(16u, colW), side < 0);
+    // Cells before the first solid one, looking no further than cap + 2.
+    var free = 0u;
+    for (; free < cap + 2u; free = free + 4u) {
+      let wall = cellSolid4(vec4<i32>(cgx) + side * (vec4<i32>(i32(free)) + vec4<i32>(1, 2, 3, 4)), vec4<i32>(cgy));
+      if (any(wall)) { free = free + select(select(select(3u, 2u, wall.z), 1u, wall.y), 0u, wall.x); break; }
     }
-    kL = kL + 1u;
-  }
-  let capR = min(16u, gp.gridW - 1u - colW);
-  var kR = 1u;
-  loop {
-    if (kR > capR) { break; }
-    if (gridSolid(cgx + i32(kR), cgy)) { break; }
-    var mR = f32(cellMass[c0 + kR]);
-    if (mR < waterFloor && c0 + kR >= gp.gridW) { mR = mR + f32(cellMass[c0 + kR - gp.gridW]); }
-    if (mR < waterFloor) {
-      if (kR == capR) { break; }
-      if (gridSolid(cgx + i32(kR) + 1, cgy)) { break; }
-      var mR2 = f32(cellMass[c0 + kR + 1u]);
-      if (mR2 < waterFloor && c0 + kR + 1u >= gp.gridW) { mR2 = mR2 + f32(cellMass[c0 + kR + 1u - gp.gridW]); }
-      if (mR2 < waterFloor) {
-        if (gridSolid(cgx + i32(kR) + 2, cgy)) { break; }
-        return true;
-      }
+    free = min(free, cap + 2u);
+    if (free < 3u) { continue; }
+    // k + 2 <= free and k + 1 <= cap.
+    let reach = min(cap, free - 1u);
+    var carry = false;
+    for (var k = 1u; k <= reach; k = k + 4u) {
+      let at = vec4<u32>(vec4<i32>(i32(c0)) + side * vec4<i32>(i32(k), i32(k) + 1, i32(k) + 2, i32(k) + 3));
+      let used = vec4<u32>(k, k + 1u, k + 2u, k + 3u) <= vec4<u32>(reach);
+      let bed = vec4<f32>(vec4<i32>(cellMass[at.x], cellMass[at.y], cellMass[at.z], cellMass[at.w]));
+      let above = at - vec4<u32>(gp.gridW);
+      let upper = select(vec4<f32>(0.0), vec4<f32>(vec4<i32>(cellMass[above.x], cellMass[above.y], cellMass[above.z], cellMass[above.w])), at >= vec4<u32>(gp.gridW));
+      let low = used & (bed + upper < vec4<f32>(3.0 * FIXED_SCALE)) & (bed < vec4<f32>(3.0 * FIXED_SCALE));
+      if ((carry && low.x) || any(low.xyz & low.yzw)) { return true; }
+      carry = low.w;
     }
-    kR = kR + 1u;
   }
   return false;
 }
@@ -5949,10 +5960,11 @@ fn rowOpen(c0 : u32, cgx : i32, cgy : i32) -> bool {
     vx = vx * (-bounceIn);
     vy = vy * (-bounceIn);
   } else {
-    let leftSolid  = gridSolid(cgx - 1, cgy);
-    let rightSolid = gridSolid(cgx + 1, cgy);
-    let upSolid    = gridSolid(cgx, cgy - 1);
-    let downSolid  = gridSolid(cgx, cgy + 1);
+    let around     = cellSolid4(vec4<i32>(cgx - 1, cgx + 1, cgx, cgx), vec4<i32>(cgy, cgy, cgy - 1, cgy + 1));
+    let leftSolid  = around.x;
+    let rightSolid = around.y;
+    let upSolid    = around.z;
+    let downSolid  = around.w;
     let bEdge = -bounceEdge;
     // Reflect the velocity component heading into a solid neighbour.
     if (leftSolid  && vx < 0.0) { vx = vx * bEdge; }
@@ -6073,12 +6085,16 @@ fn rowOpen(c0 : u32, cgx : i32, cgy : i32) -> bool {
       // one-tile pond (13 cells) this brakes the bottom half; in a lake
       // it is a thin skin.
       var reachW = 0.0;
-      if (gridSolid(cgx, cgy + 2)) { reachW = 0.60; }
-      else if (gridSolid(cgx, cgy + 3)) { reachW = 0.42; }
-      else if (gridSolid(cgx, cgy + 4)) { reachW = 0.28; }
-      else if (gridSolid(cgx, cgy + 5)) { reachW = 0.18; }
-      else if (gridSolid(cgx, cgy + 6)) { reachW = 0.11; }
-      else if (gridSolid(cgx, cgy + 7)) { reachW = 0.06; }
+      let below = cellSolid4(vec4<i32>(cgx), vec4<i32>(cgy) + vec4<i32>(2, 3, 4, 5));
+      if (below.x) { reachW = 0.60; }
+      else if (below.y) { reachW = 0.42; }
+      else if (below.z) { reachW = 0.28; }
+      else if (below.w) { reachW = 0.18; }
+      else {
+        let deeper = cellSolid4(vec4<i32>(cgx), vec4<i32>(cgy) + vec4<i32>(6, 7, 7, 7));
+        if (deeper.x) { reachW = 0.11; }
+        else if (deeper.y) { reachW = 0.06; }
+      }
       if (reachW > 0.0) {
         // v26.63: a cell with DEEP WATER ABOVE it is a basin's bottom
         // skin, not a free-running sheet, and a basin's bottom boundary
@@ -7715,6 +7731,62 @@ fn liquidCompactFallback(@builtin(global_invocation_id) gid : vec3<u32>) {
   }
   if (!nearMiner && !nearBowl) {`)+WGSL_LIQUID_COLLIDE.slice(liquidExitEnd);
 
+  // The game's own liquid collision: the text above with a cheaper way to ask
+  // the same question, and one workgroup per blocked particle in its fallback.
+  // Machine and toy variants keep patching the plain text.
+  var WGSL_NEAR_WALLS = /* wgsl */ `
+// Terrain and rig close enough for this particle's step to touch, read once.
+// Most particles have neither, and one near a wall tests its ring against four
+// tile bits instead of reading the terrain again for every probe. Curved bath
+// walls, long steps and invalid positions keep the complete probe.
+struct NearWalls { first : vec2<f32>, bits : u32, plain : bool, miner : bool };
+fn wallTile(tile : vec2<i32>) -> u32 {
+  if (any(tile < vec2<i32>(0)) || tile.x >= i32(gp.tileW) || tile.y >= i32(gp.tileH)) { return 0u; }
+  let index = u32(tile.y) * gp.tileW + u32(tile.x);
+  return (terrainMask[index >> 5u] >> (index & 31u)) & 1u;
+}
+fn nearWalls(a : vec2<f32>, b : vec2<f32>, r : f32) -> NearWalls {
+  let unknown = NearWalls(vec2<f32>(0.0), 0u, false, false);
+  if (sp.bowls[0].w > 0.0 || sp.bowls[1].w > 0.0 || sp.bowls[2].w > 0.0 || sp.bowls[3].w > 0.0 || sp.bowls[4].w > 0.0) { return unknown; }
+  if (any(a != a) || any(b != b) || any(abs(a) > vec2<f32>(1e8)) || any(abs(b) > vec2<f32>(1e8)) || gp.worldTile <= 0.0) { return unknown; }
+  // A nudge moves at most 0.9 r before the ring is tested again.
+  let reach = vec2<f32>(r * 2.0 + 0.01);
+  let low = min(a, b) - reach; let high = max(a, b) + reach;
+  let first = floor(low / gp.worldTile); let last = floor(high / gp.worldTile);
+  if (any(last - first > vec2<f32>(1.0))) { return unknown; }
+  let tile = vec2<i32>(first) - vec2<i32>(bitcast<i32>(gp.tileOrigC), bitcast<i32>(gp.tileOrigR));
+  let bits = wallTile(tile) | (wallTile(tile + vec2<i32>(1, 0)) << 1u) |
+    (wallTile(tile + vec2<i32>(0, 1)) << 2u) | (wallTile(tile + vec2<i32>(1, 1)) << 3u);
+  let miner = gameP.player.x >= 0.5 && gameP.rigMeta.x >= 3.0 && all(high >= gameP.rigBounds.xy) && all(low <= gameP.rigBounds.zw);
+  return NearWalls(first, bits, true, miner);
+}
+fn ringHits(walls : NearWalls, x : f32, y : f32, r : f32) -> bool {
+  if (!walls.plain) { return solidRing(x, y, r); }
+  if (walls.bits != 0u) {
+    let column = floor(vec4<f32>(x, x - r, x + r, x) / gp.worldTile) - walls.first.x;
+    let row = floor(vec4<f32>(y + r, y, y, y - r) / gp.worldTile) - walls.first.y;
+    if (any(((vec4<u32>(walls.bits) >> vec4<u32>(row * 2.0 + column)) & vec4<u32>(1u)) != vec4<u32>(0u))) { return true; }
+  }
+  return walls.miner && (pointInMiner(x, y + r) || pointInMiner(x - r, y) || pointInMiner(x + r, y) || pointInMiner(x, y - r));
+}
+`;
+  function liquidGameCollide() {
+    var source = WGSL_LIQUID_COLLIDE;
+    var start = source.indexOf('  var moveHit = false;'), end = source.indexOf('  if (minerContains(vec2<f32>(x, y), r)) {', start);
+    var march = '  if (moveDist > 0.001) {';
+    if (start < 0 || end <= start || source.slice(start, end).split(march).length !== 2) throw new Error('liquid collide source differs');
+    var response = '  let walls = nearWalls(vec2<f32>(prevX, prevY), vec2<f32>(x, y), r);\n' +
+      source.slice(start, end).replace(/\bsolidRing\(/g, 'ringHits(walls, ').replace(march,
+        '  if (walls.plain && walls.bits == 0u && !walls.miner) {\n    // Nothing to touch along this step.\n  } else if (moveDist > 0.001) {');
+    source = source.slice(0, start) + response + source.slice(end);
+    var at = source.indexOf('fn guestExitClear(');
+    return source.slice(0, at) + WGSL_NEAR_WALLS + source.slice(at) + WGSL_GUEST_ESCAPE +
+      guestEscapeEntry('liquidEscape', 'liquidFallbackCount', 'liquidFallbackIndices', '',
+        '    let r = COLLIDE_RADIUS;\n    let material = ((fl & 3u) | ((fl >> 4u) & 4u));\n' +
+        '    let bounce = select(select(sp.coll.x, sp.coll.y, material == 1u), f32(' + LIQUID_SNOW_BOUNCE + '), material == 5u);\n',
+        WGSL_LIQUID_RESPONSE + WGSL_LIQUID_FINALIZE);
+  }
+
   /* ---- WGSL — min-separation (anti-clump) pass (v24.185) --------------
    * Runs once per substep right after buildGrid (fresh count-sort grid). For
    * each OVER-DENSE particle (a knot), walk its 3x3 grid cells and push it away
@@ -7808,29 +7880,40 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
         h = (h ^ (h >> 16u)) * 2246822519u;
         phase = f32((h ^ (h >> 13u)) & 65535u) / 65536.0;
       }
-      for (var k = 0u; k < samples; k = k + 1u) {
-        let slot = min(u32((f32(k) + phase) * stride), cn - 1u);
-        let j = sortedIdx[st + slot];
-        if (j == i || ((flag[j]&3u)|((flag[j]>>4u)&4u)) == 5u) { continue; }
-        let d = p - pos[j].xy;
-        let dd = dot(d, d);
-        if (dd < dmin2) {
-          if (dd > 1e-8) {
-            if (!dense) { continue; }
-            let dist = sqrt(dd);
-            push = push + (d / dist) * (DMIN - dist) * (0.5 * stride);
-          } else {
-            // Prolonged compression can put particles at the exact same
-            // position. Skipping distance zero made that stack permanent:
-            // every member then gathered the same velocity forever. Give
-            // only coincident pairs a stable, opposite separation direction.
-            var pair = min(i, j) * 747796405u + max(i, j) * 2891336453u;
-            pair = (pair ^ (pair >> 16u)) * 2246822519u;
-            pair = pair ^ (pair >> 13u);
-            let axis = vec2<f32>(f32(pair & 65535u) + 0.5, f32(pair >> 16u) + 0.5) / 32768.0 - 1.0;
-            let unit = normalize(axis) * select(-1.0, 1.0, i < j);
-            push = push + unit * (DMIN * 0.5 * stride);
-          }
+      // Four neighbours are fetched and tested together. One at a time, the
+      // longest lane in a packed knot held the pass up for a thousand chained
+      // reads. Pairs, order and weights are unchanged.
+      for (var k = 0u; k < samples; k = k + 4u) {
+        let at4 = vec4<u32>(k) + vec4<u32>(0u, 1u, 2u, 3u);
+        let slot4 = min(vec4<u32>((vec4<f32>(at4) + phase) * stride), vec4<u32>(cn - 1u)) + st;
+        let id4 = vec4<u32>(sortedIdx[slot4.x], sortedIdx[slot4.y], sortedIdx[slot4.z], sortedIdx[slot4.w]);
+        let q4 = mat4x2<f32>(pos[id4.x].xy, pos[id4.y].xy, pos[id4.z].xy, pos[id4.w].xy);
+        let fl4 = vec4<u32>(flag[id4.x], flag[id4.y], flag[id4.z], flag[id4.w]);
+        let dx4 = p.x - vec4<f32>(q4[0].x, q4[1].x, q4[2].x, q4[3].x);
+        let dy4 = p.y - vec4<f32>(q4[0].y, q4[1].y, q4[2].y, q4[3].y);
+        let dd4 = dx4 * dx4 + dy4 * dy4;
+        let near4 = (at4 < vec4<u32>(samples)) & (id4 != vec4<u32>(i)) & (dd4 < vec4<f32>(dmin2)) &
+          (((fl4 & vec4<u32>(3u)) | ((fl4 >> vec4<u32>(4u)) & vec4<u32>(4u))) != vec4<u32>(5u));
+        let apart4 = near4 & (dd4 > vec4<f32>(1e-8));
+        let dist4 = sqrt(max(dd4, vec4<f32>(1e-8)));
+        let w4 = select(vec4<f32>(0.0), (DMIN - dist4) / dist4, apart4 & vec4<bool>(dense));
+        push = push + vec2<f32>(dot(dx4, w4), dot(dy4, w4)) * (0.5 * stride);
+        // Coincident pairs are rare; only they need the per-pair direction.
+        let same4 = near4 & !apart4;
+        if (!any(same4)) { continue; }
+        for (var lane = 0u; lane < 4u; lane = lane + 1u) {
+          if (!same4[lane]) { continue; }
+          // Prolonged compression can put particles at the exact same
+          // position. Skipping distance zero made that stack permanent:
+          // every member then gathered the same velocity forever. Give
+          // only coincident pairs a stable, opposite separation direction.
+          let j = id4[lane];
+          var pair = min(i, j) * 747796405u + max(i, j) * 2891336453u;
+          pair = (pair ^ (pair >> 16u)) * 2246822519u;
+          pair = pair ^ (pair >> 13u);
+          let axis = vec2<f32>(f32(pair & 65535u) + 0.5, f32(pair >> 16u) + 0.5) / 32768.0 - 1.0;
+          let unit = normalize(axis) * select(-1.0, 1.0, i < j);
+          push = push + unit * (DMIN * 0.5 * stride);
         }
       }
     }
@@ -8142,15 +8225,8 @@ struct VOut {
   @location(5)       filmUV : vec2f,
 };
 
-fn quadCorner(vid : u32) -> vec2<f32> {
-  var c = vec2<f32>(-1.0, -1.0);
-  if (vid == 1u) { c = vec2<f32>( 1.0, -1.0); }
-  else if (vid == 2u) { c = vec2<f32>(-1.0,  1.0); }
-  else if (vid == 3u) { c = vec2<f32>(-1.0,  1.0); }
-  else if (vid == 4u) { c = vec2<f32>( 1.0, -1.0); }
-  else if (vid == 5u) { c = vec2<f32>( 1.0,  1.0); }
-  return c;
-}
+// Four-vertex strip: the same two triangles, a third less vertex work.
+fn quadCorner(vid : u32) -> vec2<f32> { return vec2<f32>(f32(vid & 1u), f32(vid >> 1u)) * 2.0 - 1.0; }
 
 @vertex
 fn vs(@builtin(vertex_index)   vid : u32,
@@ -8381,6 +8457,96 @@ fn fs(in : AirOut) -> @location(0) vec4<f32> {
 }
 `;
 
+  /* ---- Surface tiles (v29.11.0) --------------------------------------
+   * The composite and the lake passes covered the whole canvas although water
+   * is usually a small part of it. Empty pixels still paid for the terrain
+   * lookups and contact searches before they were discarded. Mark the 32 px
+   * tiles this frame's splats can affect, then visit only those.
+   *
+   * A pixel can borrow water from up to 12 world px away (rounded cutaways);
+   * tiles grow by that plus the widest splat, so skipped pixels are exactly
+   * the ones that were discarded. One flake peaks at 0.34 and snow appears at
+   * 0.58, so a tile needs two overlapping flakes before it can show any.
+   *
+   * tiles[0 .. n)  frames since the tile could show anything, 0 = now
+   * tiles[n .. 2n) the same, counted only while the lake passes run. Their
+   *                textures alternate between two frames, so a tile is still
+   *                visited twice after its water leaves, to write zeros. */
+  var SURFACE_TILE = 32;
+  var WGSL_SURFACE_TILES = /* wgsl */ `
+@group(0) @binding(1) var<storage, read> pos : array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> flag : array<u32>;
+@group(0) @binding(3) var<storage, read_write> marks : array<atomic<u32>>;
+@group(0) @binding(4) var<storage, read_write> tiles : array<u32>;
+// Tiles across and down including a border of \`reach\` tiles, reach, particles.
+@group(0) @binding(5) var<uniform> span : vec4<u32>;
+fn tileIndex(tile : vec2<i32>) -> i32 {
+  let t = tile + vec2<i32>(i32(span.z));
+  if (any(t < vec2<i32>(0)) || t.x >= i32(span.x) || t.y >= i32(span.y)) { return -1; }
+  return t.y * i32(span.x) + t.x;
+}
+@compute @workgroup_size(256)
+fn mark(@builtin(global_invocation_id) id : vec3<u32>) {
+  let i = id.x;
+  if (i >= span.w) { return; }
+  let fl = flag[i];
+  if ((fl & 32u) != 0u) { return; }
+  let at = (pos[i].xy - vec2<f32>(rp.camX, rp.camY)) * rp.dpws;
+  if (!all(abs(at) < vec2<f32>(1e6))) { return; }
+  if (((fl & 3u) | ((fl >> 4u) & 4u)) == 5u) {
+    let r = vec2<f32>(3.2 * rp.dpws + 1.0);
+    let lo = vec2<i32>(floor((at - r) / ${SURFACE_TILE}.0)); let hi = vec2<i32>(floor((at + r) / ${SURFACE_TILE}.0));
+    for (var y = lo.y; y <= hi.y; y = y + 1) { for (var x = lo.x; x <= hi.x; x = x + 1) {
+      let t = tileIndex(vec2<i32>(x, y));
+      if (t >= 0) { atomicAdd(&marks[u32(t) * 2u + 1u], 1u); }
+    } }
+    return;
+  }
+  let t = tileIndex(vec2<i32>(floor(at / ${SURFACE_TILE}.0)));
+  if (t >= 0) { atomicStore(&marks[u32(t) * 2u], 1u); }
+}
+@compute @workgroup_size(256)
+fn grow(@builtin(global_invocation_id) id : vec3<u32>) {
+  let t = id.x; let n = span.x * span.y;
+  if (t >= n) { return; }
+  let at = vec2<i32>(i32(t % span.x), i32(t / span.x)); let k = i32(span.z);
+  var live = atomicLoad(&marks[t * 2u + 1u]) >= 2u;
+  for (var y = max(0, at.y - k); y <= min(i32(span.y) - 1, at.y + k); y = y + 1) {
+    for (var x = max(0, at.x - k); x <= min(i32(span.x) - 1, at.x + k); x = x + 1) {
+      if (atomicLoad(&marks[u32(y * i32(span.x) + x) * 2u]) != 0u) { live = true; }
+    }
+  }
+  tiles[t] = select(min(tiles[t] + 1u, 3u), 0u, live);
+  if (rp.rose.w > 0.0) { tiles[t + n] = select(min(tiles[t + n] + 1u, 3u), 0u, live); }
+}
+@compute @workgroup_size(256)
+fn reset(@builtin(global_invocation_id) id : vec3<u32>) {
+  if (id.x < span.x * span.y * 2u) { atomicStore(&marks[id.x], 0u); }
+}
+`;
+  // Readers. Lake passes skip tiles whose stored shape is already empty.
+  var WGSL_SURFACE_TILE_LAKE = /* wgsl */ `
+@group(1) @binding(0) var<storage, read> tiles : array<u32>;
+@group(1) @binding(1) var<uniform> span : vec4<u32>;
+fn tileAsleep(tile : vec2<u32>) -> bool {
+  return tiles[span.x * span.y + (tile.y + span.z) * span.x + tile.x + span.z] > 2u;
+}
+`;
+  var WGSL_SURFACE_TILE_QUADS = /* wgsl */ `
+@group(3) @binding(0) var<storage, read> tiles : array<u32>;
+@group(3) @binding(1) var<uniform> span : vec4<u32>;
+@vertex
+fn vsTiles(@builtin(vertex_index) vid : u32, @builtin(instance_index) iid : u32) -> VOut {
+  var out : VOut;
+  let across = span.x - 2u * span.z;
+  let tile = vec2<u32>(iid % across, iid / across);
+  if (tiles[(tile.y + span.z) * span.x + tile.x + span.z] != 0u) { out.pos = vec4<f32>(-2.0, -2.0, 0.0, 1.0); return out; }
+  let xy = vec2<f32>(tile + vec2<u32>(vid & 1u, vid >> 1u)) * ${SURFACE_TILE}.0;
+  out.pos = vec4<f32>(xy.x / rp.canvasW * 2.0 - 1.0, 1.0 - xy.y / rp.canvasH * 2.0, 0.0, 1.0);
+  return out;
+}
+`;
+
   // Each column can have many separate pools. Find the first air above
   // every connected run, including underneath a shelf or a falling drop.
   // A thread handles 16 consecutive half-resolution rows. Only a run
@@ -8410,6 +8576,7 @@ fn waterlines(@builtin(global_invocation_id) id:vec3u) {
   let size=textureDimensions(lines);
   let y0=id.y*16u;
   if(id.x>=size.x || y0>=size.y){return;}
+  if(tileAsleep(vec2u(id.x/16u,id.y))){return;}
   let x=min(i32(id.x)*2+1,i32(rp.canvasW)-1);
   let t=rp.surf.x;
   var previous=0.;
@@ -8538,7 +8705,7 @@ fn fitWater(q:vec2i, size:vec2i) -> vec4f {
 fn fitSurface(@builtin(global_invocation_id) id:vec3u){
   let size=vec2i(textureDimensions(nextShape));
   let q=vec2i(id.xy);
-  if(any(q>=size)){return;}
+  if(any(q>=size) || tileAsleep(id.xy/16u)){return;}
   textureStore(nextShape,q,fitWater(q,size));
 }
 `;
@@ -8595,7 +8762,7 @@ fn smoothSwell(q:vec2i, pin:vec2f, measured:vec3f, valid:f32) {
 @compute @workgroup_size(8,8)
 fn fitSwell(@builtin(global_invocation_id) id:vec3u) {
   let size=textureDimensions(swellOut);
-  if(any(id.xy>=size)){return;}
+  if(any(id.xy>=size) || tileAsleep(id.xy/4u)){return;}
   let q=vec2i(id.xy);
   let pin=vec2f(q)*8.+4.;
   let dims=vec2f(textureDimensions(nearShape))*2.;
@@ -9362,15 +9529,8 @@ fn dropletTerrainSolid(wp : vec2<f32>) -> bool {
   return ((word >> (idx & 31u)) & 1u) != 0u;
 }
 
-fn corner(vid : u32) -> vec2<f32> {
-  var c = vec2<f32>(-1.0, -1.0);
-  if (vid == 1u) { c = vec2<f32>( 1.0, -1.0); }
-  else if (vid == 2u) { c = vec2<f32>(-1.0,  1.0); }
-  else if (vid == 3u) { c = vec2<f32>(-1.0,  1.0); }
-  else if (vid == 4u) { c = vec2<f32>( 1.0, -1.0); }
-  else if (vid == 5u) { c = vec2<f32>( 1.0,  1.0); }
-  return c;
-}
+// Four-vertex strip: the same two triangles, a third less vertex work.
+fn corner(vid : u32) -> vec2<f32> { return vec2<f32>(f32(vid & 1u), f32(vid >> 1u)) * 2.0 - 1.0; }
 
 fn particleVertex(vid : u32, iid : u32, grainPass : bool) -> VOut {
   var out : VOut;
@@ -10681,8 +10841,9 @@ struct P2GParams {
     var liquidFallbackLayout=dev.createPipelineLayout({bindGroupLayouts:[liquidFallbackBGL]});
     var liquidBGL = dev.createBindGroupLayout({label:'liquid.primaryBGL',entries:liquidEntries});
     var liquidLayout = dev.createPipelineLayout({bindGroupLayouts:[liquidBGL]});
+    instance.liquidEscapeWide = !instance.toyNativeFactory;
     var liquidModule = dev.createShaderModule({code:toyNativeShader(instance, WGSL_GAME_PARAMS+WGSL_COLLIDE_PRELUDE+
-      WGSL_GUEST_GEOMETRY+WGSL_SIM_PARAMS+simBind(6)+WGSL_LIQUID_COLLIDE)});
+      WGSL_GUEST_GEOMETRY+WGSL_SIM_PARAMS+simBind(6)+(instance.liquidEscapeWide ? liquidGameCollide() : WGSL_LIQUID_COLLIDE))});
     instance.collidePipe = {
       collide: dev.createComputePipeline({
         label: 'liquid.collideMove',
@@ -10813,7 +10974,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
           layout:liquidFallbackLayout,compute:{module:module,entryPoint:'liquidCompactFallback'}}) : null};
     };
     instance.collidePipe.liquidResetFallback = dev.createComputePipeline({label:'liquid.resetFallback',layout:liquidLayout,compute:{module:liquidModule,entryPoint:'resetLiquidFallback'}});
-    instance.collidePipe.liquidFallback = dev.createComputePipeline({label:'liquid.fallback',layout:liquidFallbackLayout,compute:{module:liquidModule,entryPoint:'liquidCompactFallback'}});
+    instance.collidePipe.liquidFallback = dev.createComputePipeline({label:'liquid.fallback',layout:liquidFallbackLayout,compute:{module:liquidModule,entryPoint:instance.liquidEscapeWide ? 'liquidEscape' : 'liquidCompactFallback'}});
     var snowEntries = bglEntries.slice();
     snowEntries.push({binding:9,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}});
     snowEntries.push({binding:10,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}},{binding:11,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}});
@@ -11173,7 +11334,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         ? instance.pressureModel.collisionFallbackPipeline : null;
       cp.setPipeline(machineFallback || instance.collidePipe.liquidFallback);
       cp.setBindGroup(0,instance.liquidFallbackBGs[substepSlot | 0] || instance.liquidFallbackBGs[0]);
-      cp.dispatchWorkgroups(Math.ceil(count / 32));
+      cp.dispatchWorkgroups(Math.ceil(count / (!machineFallback && instance.liquidEscapeWide ? 64 : 32)));
       cp.end();
     }
     if (instance.diagnosticsFrame) captureLiquidDiagnosticsBatch(instance, enc, !!snowOnly, false);
@@ -11203,9 +11364,9 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       .replace('let dense = aux[i].x >= ODEN;',
         'let dense = ((fl & 3u) | ((fl >> 4u) & 4u)) == 0u || aux[i].x >= ODEN;')
       .replace('let p = pos[i].xy;', 'let p = before[i].xy;')
-      .replace('let d = p - pos[j].xy;', 'let d = p - before[j].xy;')
-      .replace('if (j == i || ((flag[j]&3u)|((flag[j]>>4u)&4u)) == 5u)',
-        'if (j == i || (flag[j] & 128u) != 0u || ((flag[j]&3u)|((flag[j]>>4u)&4u)) == 5u)')
+      .replace('mat4x2<f32>(pos[id4.x].xy, pos[id4.y].xy, pos[id4.z].xy, pos[id4.w].xy)',
+        'mat4x2<f32>(before[id4.x].xy, before[id4.y].xy, before[id4.z].xy, before[id4.w].xy)')
+      .replace('let near4 = ', 'let near4 = ((fl4 & vec4<u32>(128u)) == vec4<u32>(0u)) & ')
       .replace('  mv.x = clamp(mv.x, -CELL, CELL);\n  mv.y = clamp(mv.y, -CELL, CELL);',
         '  let travel = length(mv);\n  if (travel > DMIN * 0.25) { mv = mv * (DMIN * 0.25 / travel); }');
     var entries = [{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } }];
@@ -11455,9 +11616,14 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
               alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } }
           }]
         },
-        primitive: { topology: 'triangle-list' }
+        primitive: { topology: 'triangle-strip' }
       };
       instance.surfFieldPipeline = dev.createRenderPipeline(fieldDescriptor);
+      // Most scenes hold no mineral liquid. Leaving its target out of the pass
+      // saves nearly half of the splat pass's memory traffic. The texture keeps
+      // the zeros it was last cleared to (see runRender).
+      instance.surfFieldNoPigment = dev.createRenderPipeline(Object.assign({}, fieldDescriptor, { label: 'liquid.surfFieldPlain',
+        fragment: Object.assign({}, fieldDescriptor.fragment, { targets: [fieldDescriptor.fragment.targets[0], null, fieldDescriptor.fragment.targets[2]] }) }));
       if (instance.surfaceFromPositions) {
         var supportMod = dev.createShaderModule({ code: toyNativeShader(instance, WGSL_SURFACE_COMMON + WGSL_SURFACE_SUPPORT) });
         instance.surfSupportPipeline = dev.createRenderPipeline({
@@ -11499,18 +11665,19 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         {binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{}}
       ]});
       if (instance.liquid && instance.liquid.getReflection) {
-        var survey=dev.createShaderModule({label:'liquid.waterlines', code:WGSL_SURFACE_COMMON+WGSL_WATERLINES});
+        var survey=dev.createShaderModule({label:'liquid.waterlines', code:WGSL_SURFACE_COMMON+WGSL_SURFACE_TILE_LAKE+WGSL_WATERLINES});
         instance.lakeSurvey=dev.createComputePipeline({label:'liquid.waterlines',layout:'auto',
           compute:{module:survey,entryPoint:'waterlines'}});
-        var fit=dev.createShaderModule({label:'liquid.fitSurface', code:WGSL_SURFACE_COMMON+WGSL_LAKE_FIT});
+        var fit=dev.createShaderModule({label:'liquid.fitSurface', code:WGSL_SURFACE_COMMON+WGSL_SURFACE_TILE_LAKE+WGSL_LAKE_FIT});
         instance.lakeFit=dev.createComputePipeline({label:'liquid.fitSurface',layout:'auto',
           compute:{module:fit,entryPoint:'fitSurface'}});
-        var swell=dev.createShaderModule({label:'liquid.fitSwell', code:WGSL_SURFACE_COMMON+WGSL_LAKE_SWELL});
+        var swell=dev.createShaderModule({label:'liquid.fitSwell', code:WGSL_SURFACE_COMMON+WGSL_SURFACE_TILE_LAKE+WGSL_LAKE_SWELL});
         instance.lakeSwell=dev.createComputePipeline({label:'liquid.fitSwell',layout:'auto',
           compute:{module:swell,entryPoint:'fitSwell'}});
       }
+      buildSurfaceTiles(instance);
       var compMod = dev.createShaderModule({ label:'liquid.opticalSurface',
-        code: WGSL_TERRAIN_RENDER + WGSL_SURFACE_COMMON + WGSL_LAKE_OPTICS + WGSL_SURFACE_COMPOSITE });
+        code: WGSL_TERRAIN_RENDER + WGSL_SURFACE_COMMON + WGSL_LAKE_OPTICS + WGSL_SURFACE_COMPOSITE + WGSL_SURFACE_TILE_QUADS });
       var surfaceLayout = dev.createPipelineLayout({bindGroupLayouts:[
         instance.surfCompositeBGL, instance.terrainRenderBGL, instance.lakeBGL]});
       instance.surfCompositePipeline = dev.createRenderPipeline({
@@ -11529,6 +11696,16 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
           }]
         },
         primitive: { topology: 'triangle-list' }
+      });
+      instance.surfTilePipeline = dev.createRenderPipeline({
+        label: 'liquid.surfTiles',
+        layout: dev.createPipelineLayout({bindGroupLayouts:[
+          instance.surfCompositeBGL, instance.terrainRenderBGL, instance.lakeBGL, instance.surfTiles.readBGL]}),
+        vertex: { module: compMod, entryPoint: 'vsTiles' },
+        fragment: { module: compMod, entryPoint: 'fs', targets: [{ format: fmt, blend: {
+          color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } } }] },
+        primitive: { topology: 'triangle-strip' }
       });
       if (instance.lakeSurvey) {
         instance.lakeReturn=dev.createRenderPipeline({
@@ -11580,7 +11757,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
             }
           }]
         },
-        primitive: { topology: 'triangle-list' }
+        primitive: { topology: 'triangle-strip' }
       }); }
       instance.surfDropletPipeline = particlePipeline('liquid.surfDroplets', 'vs');
       instance.surfGrainPipeline = particlePipeline('liquid.surfGrains', 'vsGrains');
@@ -11590,6 +11767,92 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       instance.surfDropletBGL = null;
       try { console.log('LiquidWGPU: droplet pipeline build failed (' + ((eDrop && eDrop.message) || eDrop) + ')'); } catch (_) {}
     }
+  }
+
+  function buildSurfaceTiles(instance) {
+    var dev = instance.device, C = GPUShaderStage.COMPUTE;
+    var bgl = dev.createBindGroupLayout({ label: 'liquid.surfaceTiles', entries: [
+      { binding: 0, visibility: C, buffer: { type: 'uniform' } }, { binding: 1, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: C, buffer: { type: 'read-only-storage' } }, { binding: 3, visibility: C, buffer: { type: 'storage' } },
+      { binding: 4, visibility: C, buffer: { type: 'storage' } }, { binding: 5, visibility: C, buffer: { type: 'uniform' } }] });
+    var layout = dev.createPipelineLayout({ bindGroupLayouts: [bgl] });
+    var module = dev.createShaderModule({ label: 'liquid.surfaceTiles', code: WGSL_SURFACE_COMMON + WGSL_SURFACE_TILES });
+    var tiles = instance.surfTiles = { bgl: bgl, span: new Uint32Array(8), groups: null,
+      bind: function (pos, flag, stream) { return dev.createBindGroup({ label: 'liquid.surfaceTiles', layout: bgl,
+        entries: [instance.renderParamsBuf, pos, flag, tiles.marks, tiles.state, tiles.spans[stream]].map(function (buffer, i) { return { binding: i, resource: { buffer: buffer } }; }) }); },
+      readBGL: dev.createBindGroupLayout({ label: 'liquid.surfaceTileQuads', entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } }] }),
+      // Resident particles, then draw-only flakes: same tiles, different counts.
+      spans: [0, 1].map(function (i) { return dev.createBuffer({ label: 'liquid.surfaceTileSpan' + i, size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); }) };
+    ['mark', 'grow', 'reset'].forEach(function (name) {
+      tiles[name] = dev.createComputePipeline({ label: 'liquid.tiles.' + name, layout: layout, compute: { module: module, entryPoint: name } });
+    });
+  }
+
+  // Size the tile grid for this canvas and view, and bind its buffers. Splat
+  // reach mirrors WGSL_SURFACE_FIELD's vertex shader, corner included.
+  function surfaceTilesReady(instance, cw, ch, count, flakes) {
+    var tiles = instance.surfTiles, rh = instance.renderParamsHost, dev = instance.device;
+    if (!tiles || !instance.surfTilePipeline || instance.toyNativeFactory || instance.materialSlip) return false;
+    var scale = rh[2], half = 0.75 * Math.max(rh[5], rh[6]) * rh[22];
+    if (rh[32] > 0.5) half = Math.max(half, 3.6 * scale);
+    half = Math.max(half, 0.8);
+    var across = Math.max(half, 1.78 * scale, 1.8), along = Math.max(half, Math.max(1.78 * scale, 1.8) + 3.4 * scale * Math.max(0, rh[30]));
+    var reach = Math.ceil((Math.max(12 * scale, 3 * Math.max(1, rh[29])) + Math.sqrt(across * across + along * along) + 2) / SURFACE_TILE);
+    var w = Math.ceil(cw / SURFACE_TILE) + 2 * reach, h = Math.ceil(ch / SURFACE_TILE) + 2 * reach;
+    if (!(reach > 0 && reach < 16)) return false;
+    if (tiles.w !== w || tiles.h !== h || tiles.reach !== reach || tiles.field !== instance.surfTexView) {
+      if (tiles.marks) { tiles.marks.destroy(); tiles.state.destroy(); }
+      // A new grid starts at zero, so every tile is visited until it settles.
+      tiles.marks = dev.createBuffer({ label: 'liquid.surfaceTileMarks', size: w * h * 8, usage: GPUBufferUsage.STORAGE });
+      tiles.state = dev.createBuffer({ label: 'liquid.surfaceTileState', size: w * h * 8, usage: GPUBufferUsage.STORAGE });
+      tiles.w = w; tiles.h = h; tiles.reach = reach; tiles.field = instance.surfTexView; tiles.flakes = null;
+      tiles.quads = dev.createBindGroup({ layout: tiles.readBGL, entries: [{ binding: 0, resource: { buffer: tiles.state } }, { binding: 1, resource: { buffer: tiles.spans[0] } }] });
+      tiles.lake = instance.lakeSurvey ? [instance.lakeSurvey, instance.lakeFit, instance.lakeSwell].map(function (pipeline) {
+        return dev.createBindGroup({ layout: pipeline.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: tiles.state } }, { binding: 1, resource: { buffer: tiles.spans[0] } }] });
+      }) : null;
+      tiles.groups = [tiles.bind(instance.buf.pos, instance.buf.flag, 0), null];
+    }
+    if (flakes > 0 && tiles.flakes !== instance.snowRenderPos) {
+      tiles.flakes = instance.snowRenderPos; tiles.groups[1] = tiles.bind(instance.snowRenderPos, instance.snowRenderFlags, 1);
+    }
+    tiles.span.set([w, h, reach, count, w, h, reach, flakes]);
+    instance.queue.writeBuffer(tiles.spans[0], 0, tiles.span, 0, 4);
+    instance.queue.writeBuffer(tiles.spans[1], 0, tiles.span, 4, 4);
+    return true;
+  }
+  function markSurfaceTiles(instance, enc, count, flakes) {
+    var tiles = instance.surfTiles, pass = enc.beginComputePass({ label: 'liquid.surfaceTiles' }), cells = tiles.w * tiles.h;
+    pass.setPipeline(tiles.mark);
+    if (count > 0) { pass.setBindGroup(0, tiles.groups[0]); pass.dispatchWorkgroups(Math.ceil(count / 256)); }
+    if (flakes > 0) { pass.setBindGroup(0, tiles.groups[1]); pass.dispatchWorkgroups(Math.ceil(flakes / 256)); }
+    pass.setBindGroup(0, tiles.groups[0]);
+    pass.setPipeline(tiles.grow); pass.dispatchWorkgroups(Math.ceil(cells / 256));
+    pass.setPipeline(tiles.reset); pass.dispatchWorkgroups(Math.ceil(cells * 2 / 256));
+    pass.end();
+  }
+  // Which optional materials the pool holds: minerals (2 to 4) and snow (5).
+  // Particles only change type through the mirror, whose sequence number
+  // moves with every change. The GPU can keep a removed particle until its
+  // next step, so a material is only dropped after a few frames without it.
+  // Hosts without a mirror keep every draw.
+  function surfaceMaterials(instance) {
+    var L = instance.liquid, seq = L && typeof L.getMutationSeq === 'function' ? L.getMutationSeq() : null;
+    var seen = instance.surfMaterials || (instance.surfMaterials = { seq: -1, n: -1, hasMinerals: true, hasSnow: true, mineralFrames: 8, snowFrames: 8, minerals: true, snow: true });
+    if (seq === null || !L.arrays || !L.arrays.type || instance.toyNativeFactory || instance.materialSlip) return seen;
+    var n = L.getCount() | 0, type = L.arrays.type;
+    if (seen.seq !== seq || seen.n !== n) {
+      seen.seq = seq; seen.n = n; seen.hasMinerals = seen.hasSnow = false;
+      for (var i = 0; i < n && !(seen.hasMinerals && seen.hasSnow); i++) {
+        if (type[i] === 5) seen.hasSnow = true;
+        else if (type[i] >= 2) seen.hasMinerals = true;
+      }
+    }
+    seen.mineralFrames = seen.hasMinerals ? 8 : Math.max(0, seen.mineralFrames - 1);
+    seen.snowFrames = seen.hasSnow ? 8 : Math.max(0, seen.snowFrames - 1);
+    seen.minerals = seen.mineralFrames > 0; seen.snow = seen.snowFrames > 0;
+    return seen;
   }
 
   function dropLakeTargets(instance) {
@@ -12009,13 +12272,23 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     var useSurface = LIQUID_SURFACE_RENDER >= 0.5 &&
       ensureSurfaceTargets(instance, cw, ch);
     rh.fill(0,124);
-    var reflect=useSurface && count>0 && captureLakeScene(instance,cw,ch);
+    var snowCount = uploadAirborneSnow(instance, view.airborneSnow);
+    // The lake passes skip sleeping tiles, so they need this frame's marks.
+    var tiled = useSurface && surfaceTilesReady(instance, cw, ch, count, snowCount);
+    var reflect=tiled && count>0 && captureLakeScene(instance,cw,ch);
     if (!reflect) instance.lakeLast=null;
     instance.queue.writeBuffer(instance.renderParamsBuf, 0, rh);
 
-    var snowCount = uploadAirborneSnow(instance, view.airborneSnow);
     var enc = dev.createCommandEncoder({ label: 'liquid.runRender' });
     if (useSurface) {
+      if (tiled) markSurfaceTiles(instance, enc, count, snowCount);
+      var held = surfaceMaterials(instance);
+      var pigment = !instance.surfFieldNoPigment || (instance.surfaceFromPositions && !!instance.surfSupportPipeline) || held.minerals;
+      if (!pigment && instance.surfPigmentLive !== instance.surfPigmentTexView) {
+        enc.beginRenderPass({ label: 'liquid.pigmentClear', colorAttachments: [{ view: instance.surfPigmentTexView,
+          clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }] }).end();
+        instance.surfPigmentLive = instance.surfPigmentTexView;
+      } else if (pigment) instance.surfPigmentLive = null;
       var reconstruct = instance.surfaceFromPositions && !!instance.surfSupportPipeline;
       if (reconstruct) {
         var supportPass = enc.beginRenderPass({ label: 'liquid.positionSupportPass',
@@ -12023,7 +12296,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
             clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }] });
         supportPass.setPipeline(instance.surfSupportPipeline);
         supportPass.setBindGroup(0, instance.renderBG);
-        if (count > 0) supportPass.draw(6, count);
+        if (count > 0) supportPass.draw(4, count);
         supportPass.end();
       }
       var fieldPass = enc.beginRenderPass({
@@ -12033,7 +12306,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
           clearValue: { r: 0, g: 0, b: 0, a: 0 },
           loadOp: 'clear',
           storeOp: 'store'
-        }, {
+        }, !pigment ? null : {
           view: instance.surfPigmentTexView,
           clearValue: { r: 0, g: 0, b: 0, a: 0 },
           loadOp: 'clear',
@@ -12044,30 +12317,30 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         }]
       });
       if (count > 0) {
-        fieldPass.setPipeline(reconstruct ? instance.surfReconstructPipeline : instance.surfFieldPipeline);
+        fieldPass.setPipeline(reconstruct ? instance.surfReconstructPipeline : pigment ? instance.surfFieldPipeline : instance.surfFieldNoPigment);
         fieldPass.setBindGroup(0, reconstruct ? instance.surfReconstructBG : instance.renderBG);
-        fieldPass.draw(6, count);
+        fieldPass.draw(4, count);
       }
       if (snowCount > 0) {
-        fieldPass.setPipeline(instance.surfFieldPipeline);
+        fieldPass.setPipeline(pigment ? instance.surfFieldPipeline : instance.surfFieldNoPigment);
         fieldPass.setBindGroup(0, instance.snowRenderBG);
-        fieldPass.draw(6, snowCount);
+        fieldPass.draw(4, snowCount);
       }
       fieldPass.end();
       if (reflect) {
         var survey=enc.beginComputePass({label:'liquid.waterlines'});
         survey.setPipeline(instance.lakeSurvey);
-        survey.setBindGroup(0,instance.lakeSurveyBG);
+        survey.setBindGroup(0,instance.lakeSurveyBG);survey.setBindGroup(1,instance.surfTiles.lake[0]);
         survey.dispatchWorkgroups(Math.ceil(cw/16),Math.ceil(ch/256));
         survey.end();
         var fit=enc.beginComputePass({label:'liquid.fitSurface'});
         fit.setPipeline(instance.lakeFit);
-        fit.setBindGroup(0,instance.lakeFits[instance.lakeIndex]);
+        fit.setBindGroup(0,instance.lakeFits[instance.lakeIndex]);fit.setBindGroup(1,instance.surfTiles.lake[1]);
         fit.dispatchWorkgroups(Math.ceil(cw/16),Math.ceil(ch/16));
         fit.end();
         var swell=enc.beginComputePass({label:'liquid.fitSwell'});
         swell.setPipeline(instance.lakeSwell);
-        swell.setBindGroup(0,instance.swellGroups[instance.lakeIndex]);
+        swell.setBindGroup(0,instance.swellGroups[instance.lakeIndex]);swell.setBindGroup(1,instance.surfTiles.lake[2]);
         swell.dispatchWorkgroups(Math.ceil(cw/64),Math.ceil(ch/64));
         swell.end();
       }
@@ -12084,7 +12357,11 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       compPass.setBindGroup(0, instance.surfCompositeBG);
       compPass.setBindGroup(1, instance.terrainRenderBG);
       compPass.setBindGroup(2, instance.lakeViews[instance.lakeIndex]);
-      compPass.draw(3);
+      if (tiled && LIQUID_SURFACE_TILES) {
+        compPass.setPipeline(instance.surfTilePipeline);
+        compPass.setBindGroup(3, instance.surfTiles.quads);
+        compPass.draw(4, Math.ceil(cw / SURFACE_TILE) * Math.ceil(ch / SURFACE_TILE));
+      } else compPass.draw(3);
       if (reflect && (rh[124]>0 || rh[52]>.05)) {
         compPass.setPipeline(instance.lakeReturn);
         if (rh[124]>0) compPass.draw(6,288);
@@ -12097,14 +12374,16 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         compPass.setPipeline(instance.surfDropletPipeline);
         compPass.setBindGroup(0, instance.surfDropletBG);
         compPass.setBindGroup(1, instance.terrainRenderBG);
-        if (count > 0) compPass.draw(6, count);
+        // In the creek view the field already shades every water drop, and oil
+        // never draws one. Without minerals this draw would emit nothing.
+        if (count > 0 && (rh[23] < 0.5 || held.minerals)) compPass.draw(4, count);
         // Keep the original grain footprint and pile-density fade. Only the
         // blend order changes, including grains sharing a pool with droplets.
         compPass.setPipeline(instance.surfGrainPipeline);
-        if (count > 0) compPass.draw(6, count);
+        if (count > 0 && held.snow) compPass.draw(4, count);
         if (snowCount > 0 && instance.snowDropletBG) {
           compPass.setBindGroup(0, instance.snowDropletBG);
-          compPass.draw(6, snowCount);
+          compPass.draw(4, snowCount);
         }
       }
       compPass.end();
@@ -13266,6 +13545,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     var initBinds=binds.filter(function(e){return [0,2,5,6].indexOf(e.binding)>=0;});
     initBinds.push({binding:14,resource:{buffer:instance.buf.cellOf}});
     instance.snowInitMotionBG=dev.createBindGroup({layout:initBGL,entries:initBinds});
+    buildSnowTick(instance);
   }
   function prepareSnowGrains(instance,dt) {
     buildSnowGrainPipeline(instance);
@@ -13296,6 +13576,578 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     pass.dispatchWorkgroups(Math.ceil(instance.uploadedCount/256));
     if (substepSlot === undefined) pass.end();
     else runCollide(instance, substepSlot, true, pass, terrainOnly);
+  }
+
+  /* ---- Fused snow tick (v29.11.0) ------------------------------------
+   * One grain tick is: predict, resolve terrain, index, contact, resolve
+   * terrain, contact (or shield), resolve terrain and resident skins. The
+   * separate kernels above take 23 dispatches and two buffer copies per tick,
+   * and each dispatch waits for the one before it. Every step except the
+   * index and the contacts touches only its own grain, so those steps join
+   * the dispatch before them here. Seven dispatches remain:
+   *
+   *   predict   force, terrain, then count the grain into its cell
+   *   allocate  first grain in each cell reserves the cell's slots
+   *   scatter   index and position snapshot in slot order
+   *   contact   first contact, terrain, how far each cell's grains strayed
+   *   settle    second contact or shield, terrain; marks grains near a skin
+   *   guests    resident skins, queueing grains whose nearest face is blocked
+   *   escape    one workgroup per queued grain; also empties the index
+   *
+   * The physics per grain is the text or arithmetic of the kernels above. An
+   * atomic slot allocator replaces the block bitmap and three prefix-scan
+   * passes: contacts only need each cell's grains to be contiguous. The index
+   * has its own buffers, zero between ticks, so the water grid is untouched.
+   * The separate kernels stay as the fallback while these compile, and for
+   * curved boundaries, mixed materials and native toy extensions. */
+  var WGSL_SNOW_TICK_BINDINGS = {
+    fallbackCount: '@group(0) @binding(7) var<storage, read_write> snowFallbackCount : array<atomic<u32>>;\n',
+    fallbackIndices: '@group(0) @binding(8) var<storage, read_write> snowFallbackIndices : array<u32>;\n',
+    primary: '@group(0) @binding(9) var<storage, read_write> snowPrimaryCache : array<SnowPrimaryCache>;\n',
+    affine: '@group(0) @binding(10) var<storage, read_write> affine : array<vec4f>;\n',
+    air: '@group(0) @binding(11) var<uniform> airParams : GrainParams;\n@group(0) @binding(12) var air : texture_2d<f32>;\n',
+    airParams: '@group(0) @binding(11) var<uniform> airParams : GrainParams;\n',
+    cellsAtomic: '@group(0) @binding(13) var<storage, read_write> snowCells : array<atomic<u32>>;\n',
+    cells: '@group(0) @binding(13) var<storage, read_write> snowCells : array<vec2u>;\n',
+    motionAtomic: '@group(0) @binding(14) var<storage, read_write> snowMotion : array<atomic<u32>>;\n',
+    motion: '@group(0) @binding(14) var<storage, read_write> snowMotion : array<u32>;\n',
+    cellOf: '@group(0) @binding(15) var<storage, read_write> cellOf : array<u32>;\n',
+    sorted: '@group(0) @binding(16) var<storage, read_write> sortedIdx : array<u32>;\n',
+    first: '@group(0) @binding(17) var<storage, read_write> snapshotA : array<vec4f>;\n',
+    second: '@group(0) @binding(18) var<storage, read_write> snapshotB : array<vec4f>;\n',
+    tally: '@group(0) @binding(19) var<storage, read_write> snowTally : array<atomic<u32>>;\n',
+    grains: '@group(0) @binding(20) var<uniform> snowIndexed : vec4u;\n'
+  };
+  var WGSL_SNOW_TICK_COMMON = /* wgsl */ `
+struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f };
+const NO_CELL : u32 = 0xffffffffu;
+const NEAR_SKIN : f32 = -1.0;
+const GRAIN_RADIUS : f32 = 2.5 / sqrt(3.2) * 0.5;
+fn isSnow(fl:u32)->bool { return ((fl&3u)|((fl>>4u)&4u))==5u; }
+fn gridOrigin()->vec2i { return vec2i(bitcast<i32>(gp.originX),bitcast<i32>(gp.originY)); }
+fn flatCell(p:vec2f)->u32 {
+  let c=clamp(vec2i(floor(p/CELL))-gridOrigin(),vec2i(0),vec2i(i32(gp.gridW),i32(gp.gridH))-vec2i(1));
+  return u32(c.y)*gp.gridW+u32(c.x);
+}
+`;
+  // The same axis sweep and bisection as the separate snow kernel. A sweep
+  // spans far less than a tile, so the four tiles it can touch are read once
+  // and all eight ring probes are tested together against those bits.
+  var WGSL_SNOW_TICK_SWEEP = /* wgsl */ `
+struct GrainTiles { first:vec2f, bits:u32, known:bool };
+struct GrainMove { p:vec2f, velocity:vec2f, support:f32 };
+fn tileSolid(tile:vec2i)->u32 {
+  if(any(tile<vec2i(0))||tile.x>=i32(gp.tileW)||tile.y>=i32(gp.tileH)){return 0u;}
+  let index=u32(tile.y)*gp.tileW+u32(tile.x);
+  return (terrainMask[index>>5u]>>(index&31u))&1u;
+}
+fn grainTiles(a:vec2f,b:vec2f)->GrainTiles {
+  if(any(a!=a)||any(b!=b)||any(abs(a)>vec2f(1e8))||any(abs(b)>vec2f(1e8))||gp.worldTile<=0.){return GrainTiles(vec2f(0.),0u,false);}
+  let reach=vec2f(GRAIN_RADIUS+.01);
+  let first=floor((min(a,b)-reach)/gp.worldTile);let last=floor((max(a,b)+reach)/gp.worldTile);
+  if(any(last-first>vec2f(1.))){return GrainTiles(vec2f(0.),0u,false);}
+  let tile=vec2i(first)-vec2i(bitcast<i32>(gp.tileOrigC),bitcast<i32>(gp.tileOrigR));
+  return GrainTiles(first,tileSolid(tile)|(tileSolid(tile+vec2i(1,0))<<1u)|(tileSolid(tile+vec2i(0,1))<<2u)|(tileSolid(tile+vec2i(1,1))<<3u),true);
+}
+fn grainRingSolid(tiles:GrainTiles,c:vec2f)->bool {
+  let r=GRAIN_RADIUS;let d=r*0.70710678;
+  let ax=c.x+vec4f(0.,0.,-r,r);let ay=c.y+vec4f(r,-r,0.,0.);
+  let bx=c.x+vec4f(-d,d,-d,d);let by=c.y+vec4f(-d,-d,d,d);
+  if(!tiles.known){
+    for(var i=0u;i<4u;i++){if(terrainSolidAt(ax[i],ay[i])||terrainSolidAt(bx[i],by[i])){return true;}}
+    return false;
+  }
+  let a=vec4u((floor(ay/gp.worldTile)-tiles.first.y)*2.+floor(ax/gp.worldTile)-tiles.first.x);
+  let b=vec4u((floor(by/gp.worldTile)-tiles.first.y)*2.+floor(bx/gp.worldTile)-tiles.first.x);
+  return any((((vec4u(tiles.bits)>>a)|(vec4u(tiles.bits)>>b))&vec4u(1u))!=vec4u(0u));
+}
+fn grainSweep(origin:vec2f,state:vec4f,resting:f32)->GrainMove {
+  var p=origin;var velocity=state.zw;var support=resting;
+  let tiles=grainTiles(origin,state.xy);
+  for(var axis=0u;axis<2u;axis++){
+    let start=p[axis];let delta=state[axis]-start;
+    if(delta==0.){continue;}
+    let steps=max(1u,u32(ceil(abs(delta)/max(0.25,GRAIN_RADIUS*0.5))));
+    var clear=start;
+    if(tiles.known&&tiles.bits==0u){
+      // Keep the sampled endpoint's rounding; it can differ from state[axis].
+      clear=start+delta/f32(steps);
+      if(steps>1u){clear=start+delta*f32(steps)/f32(steps);}
+    }else{
+      var step=1u;var blocked=start;var candidate=start+delta/f32(steps);var refining=0u;
+      loop {
+        var test=p;test[axis]=candidate;
+        if(grainRingSolid(tiles,test)){blocked=candidate;refining=max(refining,1u);}
+        else{clear=candidate;}
+        if(refining!=0u){
+          if(refining>=9u){break;}
+          refining+=1u;candidate=(clear+blocked)*0.5;
+        }else{
+          step+=1u;if(step>steps){break;}
+          candidate=start+delta*f32(step)/f32(steps);
+        }
+      }
+      if(refining!=0u){
+        let normal=select(1.0,-1.0,delta>0.0);
+        let inward=velocity[axis]*normal;
+        if(inward<0.0){
+          velocity[axis]=velocity[axis]-inward*normal;
+          let tangent=1u-axis;
+          velocity[tangent]=sign(velocity[tangent])*max(0.0,abs(velocity[tangent])+inward*0.35);
+        }
+        if(axis==1u&&normal<0.0){support=1.0;}
+      }
+    }
+    p[axis]=clear;
+  }
+  // Reuse the normal-only moving-hull projection once, outside all sweeps.
+  let projected=projectMiner(p,velocity,GRAIN_RADIUS);
+  if(projected.y<p.y){support=1.0;}
+  return GrainMove(projected.xy,projected.zw,support);
+}
+`;
+  function snowTickReplace(source, from, to) {
+    if (source.split(from).length !== 2) throw new Error('snow tick source differs: ' + from.slice(0, 60));
+    return source.replace(from, function () { return to; });
+  }
+  // World limits, speed limit and bath bowl: the separate kernels' own text.
+  function snowTickFinish() {
+    return snowTickReplace(snowTickReplace(snowNoGuestState + snowNoGuestTail + WGSL_SNOW_FINALIZE,
+      '  pos[i] = bowlProject(vec4<f32>(p, velocity),radius);', '  let settled = bowlProject(vec4<f32>(p, velocity),radius);\n  pos[i] = settled;'),
+      'vec4<f32>(aux[i].x, support, p)', 'vec4<f32>(density, support, p)');
+  }
+  function snowTickRest() {
+    return '\nfn grainRest(i:u32,fl:u32,moved:GrainMove,density:f32)->vec4f {\n' +
+      '  let radius=GRAIN_RADIUS;let r=radius;var p=moved.p;var velocity=moved.velocity;var support=moved.support;\n' +
+      '  var x=p.x;var y=p.y;var vx=velocity.x;var vy=velocity.y;\n' + snowTickFinish() + '  return settled;\n}\n';
+  }
+  // Force, wind and air helpers are taken from the separate grain kernels.
+  function snowTickPart(from, to) {
+    var a = WGSL_SNOW_GRAINS.indexOf(from), b = WGSL_SNOW_GRAINS.indexOf(to, a);
+    if (a < 0 || b <= a) throw new Error('snow tick source differs: ' + from.slice(0, 60));
+    return WGSL_SNOW_GRAINS.slice(a, b).replace(/gp\.tile\b/g, 'gp.worldTile').replace(/gp\.cols\b/g, 'gp.worldCols').replace(/gp\.rows\b/g, 'gp.worldRows');
+  }
+  function snowTickPredict() {
+    var body = snowTickPart('  let p=pos[i];if(grainOutsideRegion(p.xy)){return;}var size', '  pos[i]=vec4f(next,velocity);aux[i]')
+      .replace('if(grainOutsideRegion(p.xy)){return;}', '');
+    return /* wgsl */ `
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  let i=id.x;if(i>=gp.count){return;}
+  let fl=flag[i];if(!isSnow(fl)){cellOf[i]=NO_CELL;return;}
+  var settledAt=pos[i].xy;
+  if((fl&32u)==0u&&!outOfRegion(settledAt)){
+` + body + /* wgsl */ `
+    affine[i]=vec4f(exposure,0.,0.,size);
+    if(outOfRegion(next)){
+      pos[i]=vec4f(next,velocity);aux[i]=vec4f(aux[i].x,0.,p.xy);flag[i]=fl&~0x00ffff10u;settledAt=next;
+    }else{settledAt=grainRest(i,fl,grainSweep(p.xy,vec4f(next,velocity),0.),aux[i].x).xy;}
+  }
+  if(outOfRegion(settledAt)){cellOf[i]=NO_CELL;affine[i].z=0.;return;}
+  let cell=flatCell(settledAt);cellOf[i]=cell;
+  affine[i].z=f32(atomicAdd(&snowCells[cell*2u],1u));
+  atomicAdd(&snowTally[0],1u);
+}
+`;
+  }
+  var WGSL_SNOW_TICK_ALLOCATE = /* wgsl */ `
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  let i=id.x;if(i>=gp.count){return;}
+  let cell=cellOf[i];if(cell==NO_CELL||affine[i].z!=0.){return;}
+  atomicStore(&snowCells[cell*2u+1u],atomicAdd(&snowTally[1],atomicLoad(&snowCells[cell*2u])));
+}
+`;
+  var WGSL_SNOW_TICK_SCATTER = /* wgsl */ `
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  let i=id.x;if(i==0u){atomicStore(&snowFallbackCount[0],0u);}
+  if(i>=gp.count){return;}
+  let cell=cellOf[i];if(cell==NO_CELL){return;}
+  let slot=snowCells[cell].y+u32(affine[i].z);sortedIdx[slot]=i;snapshotA[slot]=pos[i];
+}
+`;
+  // Pair response of contactParticle's spatial path: same cells, strata and
+  // order of accumulation. A row's cells are fetched together and samples four
+  // at a time, so a lane no longer waits on one chained read after another.
+  // still: the first contact follows the index directly, so nothing has moved
+  // and cells out of reach are skipped before they are read.
+  function snowTickContact(snapshot, still, shield) {
+    var cell = LIQUID_CELL_DEFAULT;
+    return /* wgsl */ `
+struct GrainContact { shift:vec2f, velocity:vec2f, support:f32, density:f32, occlusion:f32 };
+fn grainContact(rank:u32,i:u32,p:vec4f)->GrainContact {
+  let diameter=airParams.wind.z;let origin=gridOrigin();
+  let cell=vec2i(floor(p.xy*gp.invCell))-origin;
+  var correction=vec2f(0.);var impulse=vec2f(0.);var count=0.;var support=0.;var density=0.;var occlusion=0.;
+` + (shield ? /* wgsl */ `
+  let flow=flowAt(p.xy);
+  var wind=airParams.wind.x;
+  if(airParams.rig.z>0.){wind*=smoothstep(-12.,8.,airParams.rig.z-p.y);}
+  else{wind+=12.*sin(airParams.wind.y*.43+p.y*.006);}
+  var source=-vec2f(wind+flow.x,flow.y-flow.z);
+  if(gameP.player.x>.5&&gameP.rocket.x>.5&&gameP.rocket.y>.01){
+    source=gameP.player.yz+vec2f(PLAYER_W*.5,PLAYER_H)-p.xy;
+  }
+  if(length(source)<.0001){source=vec2f(0.,-1.);}else{source=normalize(source);}
+  let reach=diameter*2.5;let beam=diameter*.7;let base=max(2.5,reach);
+` : '  let base=diameter;\n') + /* wgsl */ `
+  let wide=i32(gp.gridW);let high=i32(gp.gridH);
+  let columns=vec4i(cell.x)+vec4i(-2,-1,0,1);let last=cell.x+2;
+  let open4=(columns>=vec4i(0))&(columns<vec4i(wide));let open=last>=0&&last<wide;
+  // Gap from the grain to each column. Border cells hold every stray past them.
+  let left4=select((vec4f(columns)+f32(origin.x))*${cell},vec4f(-1e20),columns==vec4i(0));
+  let right4=select((vec4f(columns)+f32(origin.x))*${cell}+${cell},vec4f(1e20),columns==vec4i(wide-1));
+  let left=select((f32(last)+f32(origin.x))*${cell},-1e20,last==0);
+  let right=select((f32(last)+f32(origin.x))*${cell}+${cell},1e20,last==wide-1);
+  let gapX4=max(max(left4-p.x,p.x-right4),vec4f(0.));let gapX=max(max(left-p.x,p.x-right),0.);
+  for(var y=-2;y<=2;y++){
+    let row=cell.y+y;if(row<0||row>=high){continue;}
+    let top=select((f32(row)+f32(origin.y))*${cell},-1e20,row==0);
+    let bottom=select((f32(row)+f32(origin.y))*${cell}+${cell},1e20,row==high-1);
+    let gapY=max(max(top-p.y,p.y-bottom),0.);
+` + (still ? /* wgsl */ `
+    let within=(base+.01)*(base+.01);if(gapY*gapY>within){continue;}
+    let near4=open4&(gapX4*gapX4+gapY*gapY<=vec4f(within));let nearLast=open&&gapX*gapX+gapY*gapY<=within;
+    if(!any(near4)&&!nearLast){continue;}
+` : '') + /* wgsl */ `
+    let at=vec4u(columns+vec4i(row*wide));let atLast=u32(last+row*wide);
+    let ca=snowCells[at.x];let cb=snowCells[at.y];let cc=snowCells[at.z];let cd=snowCells[at.w];let heldLast=snowCells[atLast];
+    let held4=vec4u(ca.x,cb.x,cc.x,cd.x);let start4=vec4u(ca.y,cb.y,cc.y,cd.y);
+` + (still ? /* wgsl */ `
+    let hit4=near4&(held4!=vec4u(0u));let hitLast=nearLast&&heldLast.x!=0u;
+` : /* wgsl */ `
+    let filled4=open4&(held4!=vec4u(0u));let filledLast=open&&heldLast.x!=0u;
+    if(!any(filled4)&&!filledLast){continue;}
+    let radius4=vec4f(base)+bitcast<vec4f>(vec4u(snowMotion[at.x],snowMotion[at.y],snowMotion[at.z],snowMotion[at.w]))+.01;
+    let radiusLast=base+bitcast<f32>(snowMotion[atLast])+.01;
+    let hit4=filled4&(gapX4*gapX4+gapY*gapY<=radius4*radius4);let hitLast=filledLast&&gapX*gapX+gapY*gapY<=radiusLast*radiusLast;
+`) + /* wgsl */ `
+    for(var x=0u;x<5u;x++){
+      if(!select(hit4[x&3u],hitLast,x==4u)){continue;}
+      let index=select(at[x&3u],atLast,x==4u);
+      let n=select(held4[x&3u],heldLast.x,x==4u);let start=select(start4[x&3u],heldLast.y,x==4u);
+      let own=rank>=start&&rank-start<n;
+      let other=n-select(0u,1u,own);if(other==0u){continue;}
+      // Dense buckets read two representatives from each of eight strata.
+      let packed=other>16u;var phase=0.;
+      if(packed){var h=i*747796405u+index*2891336453u;h=(h^(h>>16u))*2246822519u;phase=f32(h&65535u)/65536.;}
+      let total=select(other,16u,packed);
+      for(var b=0u;b<total;b+=4u){
+        var slot=vec4u(b)+vec4u(0u,1u,2u,3u);var weight=vec4f(1.);
+        let used=slot<vec4u(total);
+        if(packed){
+          let k=slot>>vec4u(1u);let lo=k*other/vec4u(8u);let span=(k+vec4u(1u))*other/vec4u(8u)-lo;
+          let population=vec4f(span);weight=population/2.;
+          let offset=select(vec4f(phase),vec4f(1.-phase),(slot&vec4u(1u))==vec4u(1u));
+          slot=lo+min(vec4u(offset*population),span-vec4u(1u));
+        }
+        if(own){slot+=select(vec4u(0u),vec4u(1u),slot>=vec4u(rank-start));}
+        let seat=slot+vec4u(start);
+        let q=mat4x4f(${snapshot}[seat.x],${snapshot}[seat.y],${snapshot}[seat.z],${snapshot}[seat.w]);
+        let dx=p.x-vec4f(q[0].x,q[1].x,q[2].x,q[3].x);let dy=p.y-vec4f(q[0].y,q[1].y,q[2].y,q[3].y);
+        let d2=dx*dx+dy*dy;
+` + (shield ? /* wgsl */ `
+        let away=sqrt(d2);
+        density+=dot(select(vec4f(0.),(1.-away/2.5)*weight,used&(d2<vec4f(6.25))),vec4f(1.));
+        let along=-(dx*source.x+dy*source.y);let across=abs(dx*source.y-dy*source.x);
+        occlusion+=dot(select(vec4f(0.),(1.-across/beam)*(1.-away/reach)*weight,
+          used&(along>vec4f(0.))&(across<vec4f(beam))&(d2<vec4f(reach*reach))),vec4f(1.));
+` : '') + /* wgsl */ `
+        let touch=used&(d2<vec4f(diameter*diameter));
+        if(!any(touch)){continue;}
+        for(var lane=0u;lane<4u;lane++){
+          if(!touch[lane]){continue;}
+          var normal=vec2f(0.);var distance=0.;
+          if(d2[lane]>1e-10){distance=sqrt(d2[lane]);normal=vec2f(dx[lane],dy[lane])/distance;}
+          else{
+            let j=sortedIdx[seat[lane]];
+            var h=min(i,j)*747796405u+max(i,j)*2891336453u;h=(h^(h>>16u))*2246822519u;
+            let angle=f32(h&65535u)*.000095875262;normal=vec2f(cos(angle),sin(angle))*select(-1.,1.,i<j);
+          }
+          let share=weight[lane];
+          correction+=normal*(diameter-distance)*.5*share;count+=share;
+          let relative=p.zw-q[lane].zw;let closing=min(0.,dot(relative,normal));let normalImpulse=-closing*.5;
+          let tangent=relative-normal*dot(relative,normal);let tangentSpeed=length(tangent);
+          impulse+=(normal*normalImpulse-tangent*min(.5,.35*normalImpulse/max(tangentSpeed,.00001)))*share;
+          if(normal.y<-.35){support=max(support,-normal.y);}
+        }
+      }
+    }
+  }
+  let scale=1./max(1.,count*.5);
+  let shift=correction*scale;
+  var velocity=p.zw+impulse*scale;
+  let constraint=shift/airParams.rect.w;let constraint2=dot(constraint,constraint);
+  let inward=dot(velocity,constraint);
+  // Reconcile blocked motion with velocity, without creating outward energy.
+  if(inward<0.&&constraint2>1e-12){velocity+=constraint*min(1.,-inward/constraint2);}
+  return GrainContact(shift,velocity,support,density,occlusion);
+}
+`;
+  }
+  var WGSL_SNOW_TICK_CONTACT = /* wgsl */ `
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  let rank=id.x;if(rank>=snowIndexed.x){return;}
+  let i=sortedIdx[rank];let fl=flag[i];let p=snapshotA[rank];
+  if((fl&32u)!=0u){snapshotB[rank]=p;return;}
+  let c=grainContact(rank,i,p);let carried=aux[i];
+  let state=vec4f(p.xy+c.shift,c.velocity);let support=max(carried.y,c.support);
+  var next=state;
+  if(outOfRegion(state.xy)){pos[i]=state;aux[i]=vec4f(carried.x,support,p.xy);}
+  else{next=grainRest(i,fl,grainSweep(p.xy,state,support),carried.x);}
+  snapshotB[rank]=next;
+  // The second contact keeps this index. Record how far grains strayed from
+  // their cell, so it still looks everywhere they can be.
+  let cell=flatCell(p.xy);let c2=vec2i(i32(cell%gp.gridW),i32(cell/gp.gridW));
+  var low=(vec2f(c2)+vec2f(gridOrigin()))*CELL;var high=low+vec2f(CELL);
+  if(c2.x==0){low.x=-1e20;}if(c2.y==0){low.y=-1e20;}
+  if(c2.x==i32(gp.gridW)-1){high.x=1e20;}if(c2.y==i32(gp.gridH)-1){high.y=1e20;}
+  let stray=max(max(low-next.xy,next.xy-high),vec2f(0.));
+  if(any(stray!=vec2f(0.))){atomicMax(&snowMotion[cell],bitcast<u32>(length(stray)));}
+}
+`;
+  function snowTickSettle(shield) {
+    return /* wgsl */ `
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  let rank=id.x;if(rank>=snowIndexed.x){return;}
+  let i=sortedIdx[rank];affine[i].z=0.;
+  let fl=flag[i];let p=snapshotB[rank];if((fl&32u)!=0u||outOfRegion(p.xy)){return;}
+  let c=grainContact(rank,i,p);let carried=aux[i];
+  let state=vec4f(p.xy+c.shift,c.velocity);let support=max(carried.y,c.support);
+` + (shield ? '  let density=1.+c.density;affine[i].x=exp(-c.occlusion);\n' : '  let density=carried.x;\n') + /* wgsl */ `
+  if(outOfRegion(state.xy)){pos[i]=state;aux[i]=vec4f(density,support,p.xy);return;}
+  let moved=grainSweep(p.xy,state,support);
+  for(var gi=0;gi<${GS_MAX_GUESTS};gi++){
+    let a=gameP.guests[gi*2];let b=gameP.guests[gi*2+1];let padding=select(4.0,0.0,b.x>1.5);
+    if(b.x>=0.5&&abs(moved.p.x-a.x)<=a.z+padding&&abs(moved.p.y-a.y)<=a.w+padding){
+      pos[i]=vec4f(moved.p,moved.velocity);aux[i]=vec4f(density,moved.support,moved.p);affine[i].z=NEAR_SKIN;return;
+    }
+  }
+  _=grainRest(i,fl,moved,density);
+}
+`;
+  }
+  function snowTickGuests() {
+    var union = snowTickReplace(snowCompactUnion, '      atomicMax(&snowDispatchArgs[0], pending / 32u + 1u);\n', '');
+    return /* wgsl */ `
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id:vec3u) {
+  let i=id.x;
+  // The contacts are done with this tick's totals. The next tick counts again.
+  if(i==0u){atomicStore(&snowTally[0],0u);atomicStore(&snowTally[1],0u);}
+  if(i>=gp.count){return;}
+  let fl=flag[i];if(!isSnow(fl)||affine[i].z!=NEAR_SKIN){return;}
+  let state=pos[i];var p=state.xy;var velocity=state.zw;var support=aux[i].y;
+  let radius=GRAIN_RADIUS;let r=radius;
+  var x=p.x;var y=p.y;var vx=velocity.x;var vy=velocity.y;
+` + union + WGSL_SNOW_FINALIZE + '}\n';
+  }
+  // A blocked grain may have to try eighty routes out of a skin. One lane
+  // walking them in turn held up the whole pass, so a workgroup tries them all
+  // at once. The choice between clear routes keeps the original order.
+  var WGSL_GUEST_ESCAPE = /* wgsl */ `
+struct GuestExit { face : vec4<f32>, distance2 : f32, clear : u32 };
+var<workgroup> exitPending : u32;
+var<workgroup> exitFound : u32;
+var<workgroup> exitTries : array<GuestExit, ${GS_MAX_GUESTS * GS_RING}>;
+fn guestExitTry(n : u32, insideMask : u32, x : f32, y : f32, r : f32, midpoint : bool) -> GuestExit {
+  let none = GuestExit(vec4<f32>(0.0), 0.0, 0u);
+  var rings = insideMask;
+  for (var skip = n / ${GS_RING}u; skip > 0u; skip = skip - 1u) { rings = rings & (rings - 1u); }
+  if (rings == 0u) { return none; }
+  let ring = i32(firstTrailingBit(rings));
+  let edge = i32(n % ${GS_RING}u);
+  let size = i32(gameP.guests[ring * 2 + 1].y);
+  if (edge >= size) { return none; }
+  let pa = gameP.guestPts[ring * ${GS_RING} + edge];
+  let pb = gameP.guestPts[ring * ${GS_RING} + select(edge - 1, size - 1, edge == 0)];
+  var face = (pa + pb) * 0.5;
+  if (!midpoint) {
+    let ex = pb.x - pa.x;
+    let ey = pb.y - pa.y;
+    let el2 = max(ex * ex + ey * ey, 1e-6);
+    face = pa + (pb - pa) * clamp(((x - pa.x) * ex + (y - pa.y) * ey) / el2, 0.0, 1.0);
+  }
+  let ddx = face.x - x;
+  let ddy = face.y - y;
+  let dd2 = ddx * ddx + ddy * ddy;
+  if (dd2 < 1e-6) { return none; }
+  let dl = sqrt(dd2);
+  let tx = face.x + ddx / dl * 0.5;
+  let ty = face.y + ddy / dl * 0.5;
+  if (guestAnyContainsPoint(tx, ty) || !guestExitClear(x, y, tx, ty, r)) { return none; }
+  return GuestExit(face, dd2, 1u);
+}
+`;
+  function guestEscapeEntry(name, count, indices, start, begin, respond) {
+    var choose = /* wgsl */ `
+      for (var n = 0u; n < width; n = n + 1u) {
+        let route = exitTries[n];
+        if (route.clear != 0u && guestCandidateWins(route.distance2, route.face.x, route.face.y, route.face.z, route.face.w,
+                                                    best, choice.x, choice.y, choice.z, choice.w)) {
+          best = route.distance2; choice = route.face;
+        }
+      }
+`;
+    return /* wgsl */ `
+@compute @workgroup_size(64)
+fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(num_workgroups) groups : vec3<u32>,
+    @builtin(local_invocation_index) lane : u32, @builtin(global_invocation_id) own : vec3<u32>) {
+` + start + '  if (lane == 0u) { exitPending = atomicLoad(&' + count + '[0]); }\n' + /* wgsl */ `
+  let pending = workgroupUniformLoad(&exitPending);
+  for (var entry = group.x; entry < pending; entry = entry + groups.x) {
+    let i = ` + indices + /* wgsl */ `[entry];
+    let fl = flag[i];
+    let state = pos[i];
+    let cached = snowPrimaryCache[entry];
+    var x=state.x;var y=state.y;var vx=state.z;var vy=state.w;
+` + begin + /* wgsl */ `
+    let width = countOneBits(cached.insideMask) * ${GS_RING}u;
+    var best = 1e9;
+    var choice = vec4<f32>(x, y, 0.0, 0.0);
+    for (var n = lane; n < width; n = n + 64u) { exitTries[n] = guestExitTry(n, cached.insideMask, x, y, r, false); }
+    workgroupBarrier();
+    if (lane == 0u) {` + choose + /* wgsl */ `
+      exitFound = select(0u, 1u, best < 1e9);
+    }
+    if (workgroupUniformLoad(&exitFound) == 0u) {
+      // A floor pinch can block the closest point on every edge. Retry the
+      // edge midpoints, rejecting every midpoint hidden inside another guest.
+      choice = cached.face;
+      for (var n = lane; n < width; n = n + 64u) { exitTries[n] = guestExitTry(n, cached.insideMask, x, y, r, true); }
+      workgroupBarrier();
+      if (lane == 0u) {` + choose + /* wgsl */ `
+      }
+    }
+    if (lane == 0u) {
+      let terrainX=x;let terrainY=y;let terrainVX=vx;let terrainVY=vy;
+      var guestProjected=false;
+      let guestSoft=cached.soft != 0u;
+      let canProject=best < 1e9;
+      let gPX=choice.x;let gPY=choice.y;let gFVX=choice.z;let gFVY=choice.w;
+      let gdep=select(cached.geometry.y, sqrt(best), canProject);
+      let gnx=select(cached.geometry.z, (gPX - x) / gdep, canProject);
+      let gny=select(cached.geometry.w, (gPY - y) / gdep, canProject);
+      let gtx=select(cached.destination.x, gPX + gnx * 0.5, canProject);
+      let gty=select(cached.destination.y, gPY + gny * 0.5, canProject);
+      {
+` + respond + /* wgsl */ `
+    }
+    workgroupBarrier();
+  }
+}
+`;
+  }
+  function snowTickEscape() {
+    return WGSL_GUEST_ESCAPE + guestEscapeEntry('main', 'snowFallbackCount', 'snowFallbackIndices',
+      // Every indexed grain empties its own cell, so the index is zero again.
+      '  if (own.x < gp.count) {\n    let cell = cellOf[own.x];\n    if (cell != NO_CELL) { snowCells[cell] = vec2u(0u); snowMotion[cell] = 0u; }\n  }\n',
+      '    var p = state.xy;var velocity = state.zw;var support = aux[i].y;\n    let radius = GRAIN_RADIUS;let r = radius;\n',
+      WGSL_SNOW_RESPONSE + WGSL_SNOW_FINALIZE);
+  }
+
+  // Per kernel: bindings used, then the shader. Every layout stays within ten
+  // storage buffers, which the sparse grid already requires.
+  function snowTickKernels() {
+    var B = WGSL_SNOW_TICK_BINDINGS, rest = WGSL_SNOW_TICK_SWEEP + snowTickRest();
+    var wind = snowTickPart('fn driftCorner(', 'fn grainOutsideRegion('), flow = snowTickPart('fn flowAt(', '@compute');
+    return {
+      predict: [['affine', 'air', 'cellsAtomic', 'cellOf', 'tally'], rest + wind + flow + snowTickPredict()],
+      allocate: [['affine', 'cellsAtomic', 'cellOf', 'tally'], WGSL_SNOW_TICK_ALLOCATE],
+      scatter: [['fallbackCount', 'affine', 'cells', 'cellOf', 'sorted', 'first'], WGSL_SNOW_TICK_SCATTER],
+      contact: [['airParams', 'cells', 'motionAtomic', 'sorted', 'first', 'second', 'grains'], rest + snowTickContact('snapshotA', true, false) + WGSL_SNOW_TICK_CONTACT],
+      settle: [['affine', 'airParams', 'cells', 'motion', 'sorted', 'second', 'grains'], rest + snowTickContact('snapshotB', false, false) + snowTickSettle(false)],
+      shield: [['affine', 'air', 'cells', 'motion', 'sorted', 'second', 'grains'], rest + flow + snowTickContact('snapshotB', false, true) + snowTickSettle(true)],
+      guests: [['fallbackCount', 'fallbackIndices', 'primary', 'affine', 'tally'], snowTickGuests()],
+      escape: [['fallbackCount', 'fallbackIndices', 'primary', 'cells', 'motion', 'cellOf'], snowTickEscape()]
+    };
+  }
+
+  function buildSnowTick(instance) {
+    if (instance.snowTickStarted) return;
+    instance.snowTickStarted = true;
+    instance.snowTick = null; instance.snowTickError = null;
+    instance.snowTickReady = Promise.resolve(false);
+    if (!LIQUID_SNOW_TICK || !instance.sparseCapable || instance.curveBoundary || instance.toyNativeFactory) return;
+    var dev = instance.device, scopeOpen = false, pipelines = [];
+    function failed(error) {
+      instance.snowTickError = String(error && error.message || error).slice(0, 240);
+      try { console.warn('LiquidWGPU: fused snow tick unavailable, separate kernels stay: ' + instance.snowTickError); } catch (_) {}
+      return false;
+    }
+    try {
+      dev.pushErrorScope('validation'); scopeOpen = true;
+      var kernels = snowTickKernels(), names = Object.keys(kernels), n = instance.maxParticles;
+      var from = WGSL_SNOW_COLLIDE.indexOf('fn terrainSolidAt('), to = WGSL_SNOW_COLLIDE.indexOf('\n@compute', WGSL_SNOW_COLLIDE.indexOf('fn guestExitClear('));
+      if (from < 0 || to <= from) throw new Error('snow tick helpers differ');
+      var header = WGSL_GAME_PARAMS + WGSL_COLLIDE_PRELUDE + WGSL_GUEST_GEOMETRY + WGSL_SIM_PARAMS + simBind(6) +
+        WGSL_SNOW_PRIMARY_CACHE.replace(/@group[^\n]*\n/, '') + WGSL_SNOW_COLLIDE.slice(from, to) + WGSL_SNOW_TICK_COMMON;
+      var storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
+      function make(label, size, usage) { return dev.createBuffer({ label: label, size: size, usage: storage | (usage || 0) }); }
+      // Zero when created, and emptied by the last kernel of every tick.
+      instance.buf.snowCells = make('snow.cells', GRID_MAX_CELLS * 8);
+      instance.buf.snowMotion = make('snow.cellMotion', GRID_MAX_CELLS * 4);
+      instance.buf.snowTally = make('snow.tally', 16, GPUBufferUsage.UNIFORM);
+      instance.buf.snowAfter = make('snow.secondSnapshot', n * 16);
+      var b = instance.buf;
+      var buffers = { 0: instance.paramsBuf, 1: b.pos, 2: b.aux, 3: b.flag, 4: b.terrainMask, 6: instance.simParamsBuf, 7: b.snowFallbackCount,
+        8: b.snowFallbackIndices, 9: b.snowFallbackPrimary, 10: b.affine, 11: instance.snowGrainParams, 13: b.snowCells, 14: b.snowMotion,
+        15: b.cellOf, 16: b.sortedIdx, 17: b.snowBefore, 18: b.snowAfter, 19: b.snowTally, 20: b.snowTally };
+      var uniform = { 0: 1, 5: 1, 6: 1, 11: 1, 20: 1 }, shared = { allocate: [0], scatter: [0, 1] };
+      var tick = {};
+      names.forEach(function (name) {
+        var declared = kernels[name][0].map(function (key) { return WGSL_SNOW_TICK_BINDINGS[key]; }).join('');
+        var used = (shared[name] || [0, 1, 2, 3, 4, 5, 6]).slice();
+        declared.replace(/@binding\((\d+)\)/g, function (_, binding) { used.push(+binding); });
+        var layout = dev.createBindGroupLayout({ label: 'snow.tick.' + name, entries: used.map(function (binding) {
+          var entry = { binding: binding, visibility: GPUShaderStage.COMPUTE };
+          if (binding === 12) entry.texture = { sampleType: 'unfilterable-float' };
+          else entry.buffer = { type: uniform[binding] ? 'uniform' : binding === 4 ? 'read-only-storage' : 'storage' };
+          return entry;
+        }) });
+        var groups = instance.gameParamsBufs.map(function (game, slot) {
+          return dev.createBindGroup({ label: 'snow.tick.' + name + '.' + slot, layout: layout, entries: used.map(function (binding) {
+            return { binding: binding, resource: binding === 12 ? instance.snowProjectedAir.createView() : { buffer: binding === 5 ? game : buffers[binding] } };
+          }) });
+        });
+        var descriptor = { label: 'snow.tick.' + name, layout: dev.createPipelineLayout({ bindGroupLayouts: [layout] }),
+          compute: { module: dev.createShaderModule({ label: 'snow.tick.' + name, code: header + declared + kernels[name][1] }), entryPoint: 'main' } };
+        pipelines.push((dev.createComputePipelineAsync ? dev.createComputePipelineAsync(descriptor) : Promise.resolve(dev.createComputePipeline(descriptor)))
+          .then(function (pipeline) { tick[name] = { pipeline: pipeline, groups: groups }; }));
+      });
+      var validation = dev.popErrorScope(); scopeOpen = false;
+      instance.snowTickReady = Promise.all([validation].concat(pipelines)).then(function (results) {
+        if (results[0]) return failed(results[0]);
+        if (instance.device !== dev) return false;
+        instance.snowTick = tick;
+        return true;
+      }).catch(failed);
+    } catch (error) {
+      pipelines.forEach(function (p) { p.catch(function () {}); });
+      if (scopeOpen) dev.popErrorScope().catch(function () {});
+      failed(error);
+    }
+  }
+
+  // All of one liquid quantum's grain ticks. The last tick's second contact
+  // also refreshes shielding, as in the separate path.
+  function runSnowTicks(instance, substepSlot, ticks) {
+    var count = instance.uploadedCount, slot = substepSlot | 0, tick = instance.snowTick;
+    var pass = liquidEncoder(instance, 'liquid.snowTicks').beginComputePass({ label: 'snow.ticks' });
+    var wide = Math.ceil(count / 256);
+    function run(name, groups) {
+      pass.setPipeline(tick[name].pipeline);
+      pass.setBindGroup(0, tick[name].groups[slot] || tick[name].groups[0]);
+      pass.dispatchWorkgroups(groups);
+    }
+    for (var i = 0; i < ticks; i++) {
+      run('predict', wide); run('allocate', wide); run('scatter', wide); run('contact', wide);
+      run(i === ticks - 1 ? 'shield' : 'settle', wide); run('guests', wide); run('escape', Math.ceil(count / 64));
+    }
+    pass.end();
   }
 
   function runFrame(instance, dt) {
@@ -13496,6 +14348,8 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
             materialSlip.encodeGrainContacts(frameEncoder);
             runCollide(instance,ss,true,null,true);
           }
+        }else if (hasSnow && instance.snowTick && LIQUID_SNOW_TICK && !materialSlip && !toyExtension && !diagnosticsSample) {
+          runSnowTicks(instance, ss, grainSteps);
         }else if (hasSnow) for (var grainStep = 0; grainStep < grainSteps; grainStep++) {
           // Terrain, rig and bowl stay on every pass; resident skins are
           // projected once, after the tick's final contact.
@@ -14411,6 +15265,10 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
             // terrain restitution
             case 'BOUNCE_WATER':         LIQUID_BOUNCE_WATER = v; break;
             case 'BOUNCE_OIL':           LIQUID_BOUNCE_OIL = v; break;
+            // Fused snow tick on/off (a dispatch-path flag, not a SimParams lane).
+            case 'SNOW_TICK': LIQUID_SNOW_TICK = v ? 1 : 0; break;
+            // Tiled surface composite on/off, for pixel comparisons.
+            case 'SURFACE_TILES': LIQUID_SURFACE_TILES = v ? 1 : 0; break;
             // v15.0 — sparse block grid on/off (a dispatch-path flag, not a
             // SimParams lane). Live A/B: 1 = sparse active-block chain
             // (shipping default), 0 = the dense full-bbox chain. A

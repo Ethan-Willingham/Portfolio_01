@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.10.7';
+  var GAME_VERSION = 'v29.11.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -1936,13 +1936,14 @@
   // to WebGL/CPU on their own no matter what these flags say.
   // WebGPU WATER is ON for an A/B against the CPU water under the v14.29
   // big-pond stress test; load with ?cpuwater=1 to force CPU water even on
-  // HTTPS, so the comparison can be flipped on one device. WebGPU SMOKE
-  // stays OFF — the WebGL SmokeFluid renders better (WebGPU smoke was
-  // broken on prod).
+  // HTTPS, so the comparison can be flipped on one device. Desktop smoke
+  // runs on the same device since v29.11.0; ?gpusmoke=0 keeps it on WebGL.
+  // Phones stay on WebGL smoke. Their shorter startup budget is spent on
+  // water and fire.
   var USE_WEBGPU_LIQUID = true;   // WebGPU water — only takes effect in a secure context
-  var USE_WEBGPU_SMOKE  = false;  // WebGPU smoke — kept off; WebGL SmokeFluid renders better
+  var USE_WEBGPU_SMOKE  = !/[?&]gpusmoke=0(?:&|$)/i.test((window.location && window.location.search) || '');
   var liquidWGPU = null;          // WebGPU liquid solver; created at boot when USE_WEBGPU_LIQUID (+ secure context)
-  var smokeWGPU = null;           // WebGPU smoke sim; shares the liquid device, created when USE_WEBGPU_SMOKE
+  var smokeWGPU = null;           // both smoke fields on the liquid's device, created when USE_WEBGPU_SMOKE
   var USE_WEBGPU_JELLO = false;   // WebGPU jello inner loop — staged port (js/jello-wgpu.js), default OFF.
                                   // Stage 1 only boots the module + its self-test; nothing reads results yet.
   var jelloWGPU = null;           // Dormant GPU diagnostic; created for the GPU flag, dev mode, or ?jellogpucheck=1
@@ -2438,6 +2439,7 @@
   var gpuBucketsPeak = {};
   var _smokeProbeGL = null;
   function smokeProbeGL() {
+    if (smokeWGPUDriving) return null;
     if (!_smokeProbeGL && smokeFluidCanvas) {
       try {
         _smokeProbeGL = smokeFluidCanvas.getContext('webgl2') ||
@@ -4521,6 +4523,35 @@
     return t === 'wall' || t !== null;
   }
 
+  // liquidWorldSolidAt over a regular grid of points, row by row. Neighbouring
+  // points usually share a tile, so each tile is read once. Rows that a curved
+  // pond basin or the bath can answer still ask the complete question.
+  function liquidWorldSolidGrid(out, x0, y0, step, w, h) {
+    if (surfaceBasinByCol === null || surfaceBasinByColVer !== surfacePondBasins.length) rebuildSurfaceBasinByCol();
+    var top = Infinity, bottom = -Infinity, bath = typeof bathSolidAt === 'function' ? (BATH_TOP_ROW - 1) * TILE : Infinity;
+    for (var b = 0; b < surfacePondBasins.length; b++) {
+      var pool = surfacePondBasins[b];
+      if (pool.right * TILE + TILE < x0 || pool.left * TILE > x0 + w * step) continue;
+      top = Math.min(top, pool.top * TILE - 4); bottom = Math.max(bottom, (pool.top + pool.maxDepth + 1) * TILE);
+    }
+    var last = null;
+    for (var r = 0; r < h; r++) {
+      var y = y0 + r * step, base = r * w, c;
+      if ((y >= top && y <= bottom) || y >= bath) {
+        for (c = 0; c < w; c++) out[base + c] = liquidWorldSolidAt(x0 + c * step, y) ? 1 : 0;
+        last = null;
+        continue;
+      }
+      var row = Math.floor(y / TILE);
+      if (row === last) { out.copyWithin(base, base - w, base); continue; }
+      last = row;
+      for (c = 0; c < w;) {
+        var col = Math.floor((x0 + c * step) / TILE), solid = tileAt(row, col) !== null ? 1 : 0;
+        do { out[base + c] = solid; c++; } while (c < w && Math.floor((x0 + c * step) / TILE) === col);
+      }
+    }
+  }
+
   function liquidCountSurfaceParticles(fluidType) {
     var origin = liquidSurfaceOriginForType(fluidType);
     var count = 0;
@@ -5492,10 +5523,11 @@
 
   // Compute the ideal worldScale for the current viewport + zoom mode.
   // Pure function — does not mutate state.
-  function computeTargetWorldScale() {
-    var TARGET_TILES_ACROSS = ZOOM_TILES[zoomMode] || ZOOM_TILES.out;
+  function computeTargetWorldScale(mode) {
+    mode = mode || zoomMode;
+    var TARGET_TILES_ACROSS = ZOOM_TILES[mode] || ZOOM_TILES.out;
     var idealScale = (viewW / (TARGET_TILES_ACROSS * TILE));
-    var floor = isMobile && zoomMode === 'in' ? 1.55 : 1.2;
+    var floor = isMobile && mode === 'in' ? 1.55 : 1.2;
     return Math.max(floor, Math.min(idealScale, 4.5));
   }
 
@@ -5875,11 +5907,12 @@
   function abandonLoadingGPU(water) {
     if (!water || liquidWGPU !== water) return;
     var jello = jelloWGPU, smoke = smokeWGPU;
-    liquidWGPU = jelloWGPU = smokeWGPU = null;
+    smokeWGPURetire();
+    liquidWGPU = jelloWGPU = smokeWGPU = backdropGPU = null;
     function dispose() {
       water.failed = true;
       if (jello) { jello.failed = true; jello.simActive = false; }
-      if (smoke) { smoke.failed = true; smoke.simActive = false; }
+      if (smoke) smoke.failed = true;
       try { if (smoke && smoke.dispose) smoke.dispose(); } catch (e) {}
       try { water.dispose(); } catch (e) {}
     }
@@ -5943,7 +5976,13 @@
     loadingTask('fire', 'running', 'Waiting for the shared water GPU device.');
     var deadline = performance.now() + MOBILE_PHYSICS_STARTUP_MS;
     function remaining() { return isMobile ? Math.max(0, deadline - performance.now()) : PHYSICS_GPU_STARTUP_MS; }
-    var waterReady = loadingAsset('water', water && water.readyPromise, remaining(), function () {
+    // The smoke, sky and mountain programs compile on the same device. Settle
+    // them here too, so the scene warms up with the engines it will play with.
+    var smoke = smokeWGPU, backdrop = backdropGPU;
+    var backends = water && water.readyPromise.then(function () {
+      return Promise.all([smoke && smoke.readyPromise, backdrop && backdrop.readyPromise]);
+    });
+    var waterReady = loadingAsset('water', backends, remaining(), function () {
       var gpu = water && liquidWGPU === water && water.simActive && !water.failed;
       if (!gpu && isMobile) abandonLoadingGPU(water);
       var cpuRequested = /[?&]cpuwater=1/i.test(location.search) || !USE_WEBGPU_LIQUID;
@@ -6233,7 +6272,7 @@
         ['sky', shaderWarmSky], ['rig', shaderWarmRig], ['shadow', shaderWarmShadow], ['dig', shaderWarmDig],
         ['slime', shaderWarmSlime], ['visitors', shaderWarmVisitors], ['terrain', shaderWarmTerrain], ['scenery', shaderWarmScenery],
         ['banya', shaderWarmBanya], ['underground', shaderWarmUnderground], ['blast', shaderWarmBlast],
-        ['rain', shaderWarmRain], ['snow', shaderWarmSnow], ['hearth', function () { hearthArtWarm(ctx); bathInteriorWarm(ctx); }],
+        ['rain', shaderWarmRain], ['snow', shaderWarmSnow], ['jets', snowAirRehearse], ['hearth', function () { hearthArtWarm(ctx); bathInteriorWarm(ctx); }],
         ['hud', shaderWarmHud], ['death', shaderWarmDeath], ['menus', shaderWarmMenus]
       ];
       var jobs = [];
@@ -11071,6 +11110,7 @@
       var rad = isLarge ? 0.045 : 0.025;
       smokeDriver.splat(uv.uvX, uv.uvY, 0, 0.09, { r: 0.30, g: 0.26, b: 0.22 }, rad);
       smokeDriver.splat(uv.uvX, uv.uvY, 0, 0.05, { r: 0.50, g: 0.36, b: 0.18 }, rad * 0.5);
+      smokeMarkActive();   // a blast can be the only smoke in a quiet mine
     } catch (e) {}
   }
 
@@ -13685,7 +13725,7 @@
 
   function syncDomEffectLayerVisibility() {
     var hidden = uiCoversDomEffectLayers();
-    setDomEffectLayerHidden(smokeFluidCanvas, hidden || !devSmokeEnabled);
+    setDomEffectLayerHidden(smokeFluidCanvas, hidden || !devSmokeEnabled || (smokeWGPUDriving && !smokeLayerShown));
     setDomEffectLayerHidden(rigExhaustCanvas, hidden || !devSmokeEnabled);
     setDomEffectLayerHidden(liquidGLCanvas, hidden);
     if (liquidWGPU && liquidWGPU.renderCanvas) {
@@ -34425,7 +34465,7 @@
         at++;
       }
     }
-    if (changed) entry.path = buildVoidContourPathUncached(startRow, endRow, startCol, endCol, revealedOnly);
+    if (changed) entry.path = buildVoidContourPathUncached(startRow, endRow, startCol, endCol, revealedOnly, cells);
     if (index !== 0) {
       if (index > 0) voidContourCache.splice(index, 1);
       voidContourCache.unshift(entry);
@@ -34434,18 +34474,26 @@
     return entry.path;
   }
 
-  function buildVoidContourPathUncached(startRow, endRow, startCol, endCol, revealedOnly) {
+  // The window's edges and corners live in flat arrays. Flight rebuilds this
+  // outline every few tiles; string-keyed corner maps made that a visible
+  // spike. cells is the window's void map, row by row, when the caller has it.
+  function buildVoidContourPathUncached(startRow, endRow, startCol, endCol, revealedOnly, cells) {
     var path = new Path2D();
     var T = TILE;
+    var rows = endRow - startRow + 1, cols = endCol - startCol + 1;
+    if (!(rows > 0 && cols > 0)) return path;
 
-    // Boundary detector: out-of-rect counts as solid so loops close locally.
-    function isVoidIn(r, c) {
-      if (r < startRow || r > endRow || c < startCol || c > endCol) return false;
-      return tileAt(r, c) === null && (!revealedOnly || lightArr[r * lightCols + c]);
+    // Boundary detector: a solid border around the window closes loops locally.
+    var stride = cols + 2, open = new Uint8Array(stride * (rows + 2)), voids = 0;
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        if (cells ? cells[r * cols + c] : tileAt(startRow + r, startCol + c) === null &&
+            (!revealedOnly || lightArr[(startRow + r) * lightCols + startCol + c])) {
+          open[(r + 1) * stride + c + 1] = 1; voids++;
+        }
+      }
     }
-    function isSolidIn(r, c) {
-      return !isVoidIn(r, c);
-    }
+    if (!voids) return path;
 
     // Edge dirs: 0=Right(+X), 1=Down(+Y), 2=Left(-X), 3=Up(-Y).
     // With void on the walker's left (left-perp = (-dy, dx)):
@@ -34456,13 +34504,9 @@
     //   solid right: RIGHT wall, walks D from (c+1, r) to (c+1, r+1)
     //   solid below: BOTTOM wall, walks L from (c+1, r+1) to (c, r+1)
     //   solid left:  LEFT wall, walks U from (c, r+1) to (c, r)
-
-    var edges = [];
-    var outAt = {};
-    var inAt  = {};
-    var saddleCorners = {};
-
-    function ckey(cc, cr) { return cc + ',' + cr; }
+    // A corner is touched by at most two walls out and two in (a saddle).
+    var corners = (cols + 1) * (rows + 1), outs = new Int32Array(corners * 2).fill(-1), ins = new Int32Array(corners * 2).fill(-1);
+    var edges = [], cornerRow = cols + 1;
 
     function emitSoftVoidCorner(path, turn) {
       var ex = turn.entry[0], ey = turn.entry[1];
@@ -34478,54 +34522,33 @@
       path.quadraticCurveTo(ctrlX, ctrlY, xx, xy);
     }
 
-    function addEdge(dir, sc, sr, ec, er, vr, vc) {
-      var idx = edges.length;
-      edges.push({
-        dir: dir, sc: sc, sr: sr, ec: ec, er: er,
-        vr: vr, vc: vc, used: false, next: -1
-      });
-      var sk = ckey(sc, sr), ek = ckey(ec, er);
-      (outAt[sk] = outAt[sk] || []).push(idx);
-      (inAt[ek]  = inAt[ek]  || []).push(idx);
-      return idx;
+    function addEdge(dir, sc, sr, ec, er, tile) {
+      var idx = edges.length, from = (sr * cornerRow + sc) * 2, to = (er * cornerRow + ec) * 2;
+      edges.push({ dir: dir, sc: sc + startCol, sr: sr + startRow, corner: from, tile: tile, used: false, next: -1 });
+      if (outs[from] < 0) outs[from] = idx; else outs[from + 1] = idx;
+      if (ins[to] < 0) ins[to] = idx; else ins[to + 1] = idx;
     }
 
-    for (var r = startRow; r <= endRow; r++) {
-      for (var c = startCol; c <= endCol; c++) {
-        if (!isVoidIn(r, c)) continue;
-        if (isSolidIn(r - 1, c)) addEdge(0, c,     r,     c + 1, r,     r, c);
-        if (isSolidIn(r, c + 1)) addEdge(1, c + 1, r,     c + 1, r + 1, r, c);
-        if (isSolidIn(r + 1, c)) addEdge(2, c + 1, r + 1, c,     r + 1, r, c);
-        if (isSolidIn(r, c - 1)) addEdge(3, c,     r + 1, c,     r,     r, c);
+    for (r = 0; r < rows; r++) {
+      for (c = 0; c < cols; c++) {
+        var at = (r + 1) * stride + c + 1;
+        if (!open[at]) continue;
+        if (!open[at - stride]) addEdge(0, c,     r,     c + 1, r,     at);
+        if (!open[at + 1])      addEdge(1, c + 1, r,     c + 1, r + 1, at);
+        if (!open[at + stride]) addEdge(2, c + 1, r + 1, c,     r + 1, at);
+        if (!open[at - 1])      addEdge(3, c,     r + 1, c,     r,     at);
       }
     }
-
-    if (!edges.length) return path;
 
     // Pair incoming → outgoing at every corner. Non-saddle: 1 in + 1 out,
     // trivial. Saddle: 2 + 2, match by void tile so the two caves stay split.
-    for (var k in outAt) {
-      if (!Object.prototype.hasOwnProperty.call(outAt, k)) continue;
-      var ins  = inAt[k]  || [];
-      var outs = outAt[k] || [];
-      if (ins.length === 1 && outs.length === 1) {
-        edges[ins[0]].next = outs[0];
-        continue;
-      }
-      if (ins.length >= 2 && outs.length >= 2) saddleCorners[k] = true;
-      for (var ii = 0; ii < ins.length; ii++) {
-        var ie = edges[ins[ii]];
-        if (ie.next !== -1) continue;
-        for (var jj = 0; jj < outs.length; jj++) {
-          var oe = edges[outs[jj]];
-          if (oe.vr === ie.vr && oe.vc === ie.vc) {
-            var taken = false;
-            for (var kk = 0; kk < ins.length; kk++) {
-              if (edges[ins[kk]].next === outs[jj]) { taken = true; break; }
-            }
-            if (!taken) { ie.next = outs[jj]; break; }
-          }
-        }
+    for (var k = 0; k < outs.length; k += 2) {
+      if (outs[k] < 0) continue;
+      if (outs[k + 1] < 0 && ins[k + 1] < 0) { if (ins[k] >= 0) edges[ins[k]].next = outs[k]; continue; }
+      for (var ii = 0; ii < 2; ii++) {
+        if (ins[k + ii] < 0) continue;
+        var ie = edges[ins[k + ii]];
+        for (var jj = 0; jj < 2; jj++) if (outs[k + jj] >= 0 && edges[outs[k + jj]].tile === ie.tile) { ie.next = outs[k + jj]; break; }
       }
     }
 
@@ -34578,7 +34601,7 @@
         turns.push({
           entry: [ex, ey], exit: [xx, xy], corner: [Cx, Cy],
           runDir: prevE.dir, nextDir: thisE.dir,
-          saddle: !!saddleCorners[ckey(thisE.sc, thisE.sr)]
+          saddle: ins[thisE.corner + 1] >= 0 && outs[thisE.corner + 1] >= 0
         });
       }
       if (turns.length === 0) continue;
@@ -42072,7 +42095,7 @@
   }
 
   // Cache short runs of neighbouring chunks at their ORIGINAL bitmap scale.
-  // The final draw retains high-quality filtering and the fractional camera
+  // The final draw keeps its own filtering and the fractional camera
   // transform. Integer cache scales permit an unfiltered, pixel-aligned copy;
   // fractional scales retain the direct path to avoid resampling their seams.
   var terrainBatches = {};
@@ -42195,7 +42218,12 @@
     var oldSmoothing = ctx.imageSmoothingEnabled;
     var oldQuality = ctx.imageSmoothingQuality;
     ctx.imageSmoothingEnabled = true;
-    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+    // Enlarging with "high" runs a 16-sample filter for every pixel, which
+    // cost 5 ms of GPU time a frame when zoomed in. Plain filtering takes
+    // 0.3 ms and looks the same on this art (62 dB, at most 10 levels in 255).
+    // Shrinking keeps "high": it reads a mipmap and is just as cheap.
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality =
+      (dpr || 1) * (worldScale || 1) >= TERRAIN_CHUNK_RENDER_SCALE - 0.01 ? 'low' : 'high';
     for (var cr = chunkR0; cr <= chunkR1; cr++) {
       var runCount = 0, runStart = chunkC0;
       for (var cc = chunkC0; cc <= chunkC1; cc++) {
@@ -44728,8 +44756,11 @@
   // pixel; STARS use this so they match the foreground tile granularity.
   // Floor 2 so even at the smallest zoom stars never go finer than the
   // foreground.
+  // A zoom crosses several of these units in half a second. The stars on
+  // screen stay as they are until it settles, then rebuild once.
   function nightSkyPixUnit() {
     var ws = (dpr || 1) * (worldScale || 1);
+    if (worldScale !== targetWorldScale && nightSkyStarsTex) return nightSkyStarsTex._pix;
     return Math.max(2, Math.round(ws));
   }
 
@@ -45075,20 +45106,24 @@
   // ON TOP of the gradient with a transparent background, so the gradient
   // shows through everywhere the stars don't paint.
   //
-  // Splitting this out of the gradient build is the OTHER load-bearing
-  // perf win: the ~5k fillRects of the three star tiers now happen only
-  // on resize/zoom, not on every altitude bucket transition during a
-  // jetpack ascent.
-  function buildNightSkyStars(w, h) {
-    var c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    var g = c.getContext('2d');
-    g.imageSmoothingEnabled = false;
-
-    var pix = nightSkyPixUnit();
+  // Every speck fills whole cells of `pix` device pixels, so the texture
+  // holds one pixel per cell and is drawn enlarged without smoothing. Painted
+  // at full size it was 20 MB and tens of thousands of fillRects, a 10 ms
+  // hitch at the end of every zoom.
+  function buildNightSkyStars(w, h, pix) {
     var cols = Math.ceil(w / pix);
     var rows = Math.ceil(h / pix);
+    var c = document.createElement('canvas');
+    c.width = cols;
+    c.height = rows;
+    var g = c.getContext('2d');
+    var img = g.createImageData(cols, rows), cells = new Uint32Array(img.data.buffer);
+    function ink(hex) {
+      var rgb = nightSkyHexRGB(hex);
+      return (255 << 24 | rgb.b << 16 | rgb.g << 8 | rgb.r) >>> 0;
+    }
+    var warmGas = ink(SKY.nebulaWarm), coolGas = ink(SKY.nebulaCool), dim = ink(SKY.starDim), mid = ink(SKY.starMid);
+    var bright = ink(SKY.starBright), blue = ink(SKY.starBlue), warm = ink(SKY.starWarm);
 
     // ---- Faint painted nebula band ----
     var bandRand = nightSkyRand(0xC0DE0817);
@@ -45105,59 +45140,61 @@
       var perp = bandRand() + bandRand() - 1;
       var lx = (u - 0.5) * bandLen;
       var ly = perp * bandHalfThk;
-      var px = bandCx + cosA * lx - sinA * ly;
-      var py = bandCy + sinA * lx + cosA * ly;
-      var cx = Math.floor(px / pix) * pix;
-      var cy = Math.floor(py / pix) * pix;
-      if (cx < 0 || cx >= w || cy < 0 || cy >= h) continue;
+      var cx = Math.floor((bandCx + cosA * lx - sinA * ly) / pix);
+      var cy = Math.floor((bandCy + sinA * lx + cosA * ly) / pix);
+      if (cx < 0 || cx >= cols || cy < 0 || cy >= rows) continue;
       var falloff = 1 - Math.min(1, Math.abs(perp));
       if (bandRand() > falloff * 0.6) continue;
       var coreness = 1 - Math.abs(u - 0.5) * 1.7;
-      var col = (coreness > 0.25 && bandRand() < 0.55) ? SKY.nebulaWarm : SKY.nebulaCool;
-      g.fillStyle = col;
-      g.fillRect(cx, cy, pix, pix);
+      cells[cy * cols + cx] = (coreness > 0.25 && bandRand() < 0.55) ? warmGas : coolGas;
     }
 
     // ---- Three-tier baked star field ----
-    var starRand = nightSkyRand(0x57A88E11);
+    var starRand = nightSkyRand(0x57A88E11), at, roll;
 
     // Tier 1 — dim background fill
-    var t1Count = Math.floor((cols * rows) / 28);
-    for (var s1 = 0; s1 < t1Count; s1++) {
-      var sx1 = (Math.floor(starRand() * cols)) * pix;
-      var sy1 = (Math.floor(starRand() * rows)) * pix;
-      if (starRand() > 0.30) continue;
-      g.fillStyle = SKY.starDim;
-      g.fillRect(sx1, sy1, pix, pix);
+    for (var s1 = Math.floor((cols * rows) / 28); s1 > 0; s1--) {
+      at = Math.floor(starRand() * cols);
+      at += Math.floor(starRand() * rows) * cols;
+      if (starRand() <= 0.30) cells[at] = dim;
     }
     // Tier 2 — medium, sparser, rare blue/warm
-    var t2Count = Math.floor((cols * rows) / 220);
-    for (var s2 = 0; s2 < t2Count; s2++) {
-      var sx2 = (Math.floor(starRand() * cols)) * pix;
-      var sy2 = (Math.floor(starRand() * rows)) * pix;
-      var t2Roll = starRand();
-      var col2;
-      if (t2Roll < 0.62)      col2 = SKY.starMid;
-      else if (t2Roll < 0.84) col2 = SKY.starBlue;
-      else                    col2 = SKY.starWarm;
-      g.fillStyle = col2;
-      g.fillRect(sx2, sy2, pix, pix);
+    for (var s2 = Math.floor((cols * rows) / 220); s2 > 0; s2--) {
+      at = Math.floor(starRand() * cols);
+      at += Math.floor(starRand() * rows) * cols;
+      roll = starRand();
+      cells[at] = roll < 0.62 ? mid : roll < 0.84 ? blue : warm;
     }
     // Tier 3 — bright, rare, larger cores
-    var t3Count = Math.max(8, Math.floor((cols * rows) / 1800));
-    for (var s3 = 0; s3 < t3Count; s3++) {
-      var sx3 = (Math.floor(starRand() * cols)) * pix;
-      var sy3 = (Math.floor(starRand() * rows)) * pix;
-      var t3Roll = starRand();
-      var col3;
-      if (t3Roll < 0.55)      col3 = SKY.starBright;
-      else if (t3Roll < 0.80) col3 = SKY.starBlue;
-      else                    col3 = SKY.starWarm;
-      g.fillStyle = col3;
-      g.fillRect(sx3, sy3, pix * 2, pix * 2);
+    for (var s3 = Math.max(8, Math.floor((cols * rows) / 1800)); s3 > 0; s3--) {
+      var col = Math.floor(starRand() * cols), row = Math.floor(starRand() * rows);
+      roll = starRand();
+      var core = roll < 0.55 ? bright : roll < 0.80 ? blue : warm;
+      at = row * cols + col;
+      cells[at] = core;
+      if (col + 1 < cols) cells[at + 1] = core;
+      if (row + 1 < rows) { cells[at + cols] = core; if (col + 1 < cols) cells[at + cols + 1] = core; }
     }
 
+    g.putImageData(img, 0, 0);
+    c._w = w; c._h = h; c._pix = pix;
     return c;
+  }
+
+  // One field per zoom level, both made while loading, so neither nightfall
+  // nor a zoom at night has to stop and paint one.
+  var nightSkyStarSet = {};
+  function prepareNightSkyStars(w, h) {
+    if (nightSkyStarSet.w !== w || nightSkyStarSet.h !== h) nightSkyStarSet = {w: w, h: h};
+    var set = nightSkyStarSet, pix = nightSkyPixUnit();
+    if (introPhase !== 'done' && !set.both) {
+      set.both = true;
+      for (var mode in ZOOM_TILES) {
+        var unit = Math.max(2, Math.round((dpr || 1) * computeTargetWorldScale(mode)));
+        if (!set[unit]) set[unit] = buildNightSkyStars(w, h, unit);
+      }
+    }
+    nightSkyStarsTex = set[pix] || (set[pix] = buildNightSkyStars(w, h, pix));
   }
 
   function ensureNightSkyTwinklers(w, h) {
@@ -45588,17 +45625,12 @@
     var cw = canvas.width;
     var ch = canvas.height;
     if (cw <= 0 || ch <= 0) return;
-    var pixUnit = nightSkyPixUnit();
+    var sunElev = computeSunElevation(timeOfDay);
+    var starWeight = scatStarWeight(sunElev);
 
-    // Stars + nebula — rebuild only on viewport size or pixUnit (zoom)
-    // change. Altitude does NOT trigger this rebuild.
-    if (!nightSkyStarsTex || nightSkyStarsTex._w !== cw ||
-        nightSkyStarsTex._h !== ch || nightSkyStarsTex._pix !== pixUnit) {
-      nightSkyStarsTex = buildNightSkyStars(cw, ch);
-      nightSkyStarsTex._w = cw;
-      nightSkyStarsTex._h = ch;
-      nightSkyStarsTex._pix = pixUnit;
-    }
+    // Stars + nebula. A new viewport size paints them again, once they are
+    // out; altitude never does.
+    if (introPhase !== 'done' || starWeight > 0.001) prepareNightSkyStars(cw, ch);
 
     // Update the JS-side atmosphere cache (single horizon + zenith
     // scatter eval) every frame. This is what downstream mountain
@@ -45607,10 +45639,9 @@
     // sky is doing whether WebGL or fallback owns the paint.
     updateAtmosCacheGL();
 
-    var sunElev = computeSunElevation(timeOfDay);
     var biomeT = computeSkyBiomeT();
 
-    ensureNightSkyTwinklers(cw, ch);
+    if (starWeight > 0.001) ensureNightSkyTwinklers(cw, ch);
 
     var clipNeeded = (clipBottomPx < ch);
     if (clipNeeded) {
@@ -45627,10 +45658,13 @@
     // ImageData path on a coarse bucket so we still get something.
     ctx.imageSmoothingEnabled = false;
     var _gpuSkyT = devMode ? performance.now() : 0;
-    var glCanvas = renderSkyGL(cw, ch, skyBottomPx);
+    // The water's GPU device draws the same raymarch without a WebGL context
+    // (163). WebGL remains the fallback.
+    var gpuCanvas = typeof renderSkyWGPU === 'function' ? renderSkyWGPU(cw, ch, skyBottomPx) : null;
+    var glCanvas = gpuCanvas || renderSkyGL(cw, ch, skyBottomPx);
     // v12.5 — sky GPU probe. renderSkyGL early-returns on a cache hit, so this
     // reads ~0 when parked and jumps to the real raymarch cost while flying.
-    if (devMode) gpuProbe('sky', _gpuSkyT, skyGL);
+    if (devMode && !gpuCanvas) gpuProbe('sky', _gpuSkyT, skyGL);
     if (glCanvas) {
       // v11.78 — the GL sky renders at reduced internal resolution
       // (SKY_GL_RES_SCALE); upscale it with smoothing so the half-res
@@ -45671,13 +45705,12 @@
     // a smooth handoff. The static stars texture is reused; we just
     // gate its alpha here so we don't have to rebuild on every elevation
     // change.
-    var starWeight = scatStarWeight(sunElev);
     if (starWeight > 0.001) {
       ctx.save();
       // v25.34 — NIGHT_SKY.intensity is the master dimmer over the whole baked
       // star + nebula layer, on top of the twilight starWeight fade.
       ctx.globalAlpha = starWeight * NIGHT_SKY.intensity;
-      ctx.drawImage(nightSkyStarsTex, 0, 0);
+      ctx.drawImage(nightSkyStarsTex, 0, 0, nightSkyStarsTex.width * nightSkyStarsTex._pix, nightSkyStarsTex.height * nightSkyStarsTex._pix);
       ctx.restore();
     }
 
@@ -45741,6 +45774,8 @@
     plate.arc = new Float32Array(stride);
     plate.depth = new Float32Array(stride);
     plate.shift = -1;
+    plate.crater = 0;
+    plate.slope = new Float32Array(stride * size);
     for (var i = 0; i < stride; i++) {
       var angle = (i - 1) / r - Math.PI / 2 - .14;
       plate.arc[i] = Math.sin(angle);
@@ -45766,10 +45801,9 @@
 
   // Add small relief below the resolution of the albedo map. Each crater's
   // raised lip and shaded inner wall foreshorten with latitude and longitude.
-  function lunarRelief(plate) {
-    var r = plate.r, stride = plate.stride;
-    var slope = new Float32Array(stride * r * 2);
-    for (var i = 0; i < 5800; i++) {
+  function lunarRelief(plate, end) {
+    var r = plate.r, stride = plate.stride, slope = plate.slope;
+    for (var i = plate.crater; i < end; i++) {
       var cx = tileHash01(i, 1, 139) * stride, cy = tileHash01(i, 2, 139) * 2 * r;
       var latitude = cy / r - 1, cos = Math.sqrt(1 - latitude * latitude);
       if (cos < .17) continue;
@@ -45788,18 +45822,27 @@
         }
       }
     }
-    return slope;
+    plate.crater = end;
   }
 
-  // Spread the map projection over the first few metres of the approach.
-  // No work, including allocation, is needed for a normal valley session.
-  function buildLunarDisc(finish) {
+  // Spread the craters and the map projection over the first few metres of
+  // the approach. A step is 100 craters, then one row. No work, including
+  // allocation, is needed for a normal valley session.
+  function lunarDiscLeft() {
+    var p = lunarDiscWork;
+    return p ? Math.ceil((5800 - p.crater) / 100) + 2 * p.r - p.row : 1100;
+  }
+  function buildLunarDisc(steps) {
     if (!lunarDiscWork) {
       lunarDiscWork = lunarGlobeAtlas();
-      lunarDiscWork.slope = lunarRelief(lunarDiscWork);
+      if (steps) return null;
     }
     var p = lunarDiscWork, r = p.r, stride = p.stride;
-    var end = finish ? 2 * r : Math.min(p.row + 16, 2 * r);
+    if (p.crater < 5800) {
+      lunarRelief(p, steps ? Math.min(5800, p.crater + steps * 100) : 5800);
+      if (steps) return null;
+    }
+    var end = steps ? Math.min(p.row + steps, 2 * r) : 2 * r;
     for (var y = p.row; y < end; y++) {
       var ny = (y + .5 - r) / r, circle = Math.sqrt(1 - ny * ny);
       var v = .5 + Math.asin(ny) / Math.PI;
@@ -45837,7 +45880,7 @@
   }
 
   function drawLunarGlobe(x, y, radius, turn, bank) {
-    var p = lunarDisc || (lunarDisc = buildLunarDisc(true));
+    var p = lunarDisc || (lunarDisc = buildLunarDisc());
     var shift = Math.round(turn * p.r), width = p.r * 2;
     if (shift !== p.shift) {
       for (var row = 0; row < width; row++) {
@@ -45890,12 +45933,31 @@
     return v * v * (3 - 2 * v);
   }
 
+  // The plates are painted during the climb, never all in one frame. The
+  // painters below take a number of steps and return null until they are
+  // done, or finish at once when called without one. A bake gets about a
+  // quarter of each frame, and more only if the rig climbs so fast that the
+  // art would first show (at approach `due`) before it is ready.
+  var lunarBakeP = 0, lunarBakeRate = 0;
+  function lunarBake(p, due, left, paint) {
+    var frames = Math.max(1, (due - p) / Math.max(1e-5, lunarBakeRate));
+    var until = performance.now() + simNominal * 250, art = paint(Math.max(1, Math.ceil(left / frames)));
+    while (!art && performance.now() < until) art = paint(1);
+    return art;
+  }
+
   // A narrow river of stars with a split dust lane. Bake the faint stars
   // into the sky. Only the handful of bright ones need to breathe.
-  function lunarStarPlate() {
-    var w = 576, h = 288, plate = lunarPlate(w, h), g = plate.getContext('2d');
-    var img = g.createImageData(w, h), data = img.data;
-    for (var y = 0; y < h; y += 2) {
+  var lunarStarWork;
+  function buildLunarStars(steps) {
+    var w = 576, h = 288;
+    if (!lunarStarWork) {
+      var art = lunarPlate(w, h).getContext('2d');
+      lunarStarWork = {g: art, img: art.createImageData(w, h), row: 0};
+    }
+    var g = lunarStarWork.g, img = lunarStarWork.img, data = img.data;
+    var end = steps ? Math.min(h, lunarStarWork.row + steps * 2) : h;
+    for (var y = lunarStarWork.row; y < end; y += 2) {
       for (var x = 0; x < w; x += 2) {
         var grain = planetNoise(x / 23, y / 16) + planetNoise(x / 7, y / 5) * 0.45;
         var d = Math.abs(y + x * 0.39 - 179 + grain * 14);
@@ -45912,17 +45974,20 @@
         }
       }
     }
+    lunarStarWork.row = end;
+    if (end < h) return null;
     g.putImageData(img, 0, 0);
     var colours = [SKY.starDim, SKY.starDim, SKY.starMid, SKY.starBlue, SKY.starWarm];
     for (var s = 0; s < 230; s++) {
       g.fillStyle = colours[Math.floor(tileHash01(s, 1, 37) * 4.25)];
       g.fillRect(Math.floor(tileHash01(s, 2, 37) * w), Math.floor(tileHash01(s, 3, 37) * h), 1, 1);
     }
-    return plate;
+    lunarStarWork = null;
+    return g.canvas;
   }
 
   function drawLunarStars(w, h, t, lift) {
-    if (!lunarStars) lunarStars = lunarStarPlate();
+    if (!lunarStars) lunarStars = buildLunarStars();
     ctx.drawImage(lunarStars, 0, 0, w, h);
     var a = ctx.globalAlpha, size = Math.max(1, Math.round(h / 350));
     for (var s = 0; s < 38; s++) {
@@ -45952,7 +46017,7 @@
     ctx.globalAlpha = a;
   }
 
-  // Shade the globes a strip at a time while they are still out of sight.
+  // Shade the globes a few rows at a time while they are still out of sight.
   // Resuming a save or skipping ahead can finish a plate immediately.
   var lunarEarthWork;
   function lunarGlobe(w) {
@@ -45962,11 +46027,11 @@
 
   // Viewed from a distance the same little world has polar ice, curling
   // fronts and a scattering of lit settlements just across the terminator.
-  function buildLunarEarth(finish) {
+  function buildLunarEarth(steps) {
     var w = 572;
     if (!lunarEarthWork) lunarEarthWork = lunarGlobe(w);
     var work = lunarEarthWork, d = work.img.data;
-    var end = finish ? w : Math.min(work.row + 20, w);
+    var end = steps ? Math.min(work.row + steps, w) : w;
     for (var y = work.row; y < end; y++) {
       for (var x = 0; x < w; x++) {
         var k = (y * w + x) * 4, nx = (x + 0.5 - w / 2) / 220, ny = (y + 0.5 - w / 2) / 220;
@@ -46055,74 +46120,97 @@
     return new Uint32Array(bytes.buffer);
   }
 
-  function buildLunarRange(near) {
-    var w = 1024, h = near ? 290 : 92, c = lunarPlate(w, h), g = c.getContext('2d');
-    var ramp = lunarInks(near ? LUNAR_BG.basin : LUNAR_BG.highlands);
-    var marks = LUNAR_CREST[near ? 1 : 0], seed = near ? 813 : 130;
-    var image = g.createImageData(w, h), art = new Uint32Array(image.data.buffer);
-    art.fill(ramp[near ? 2 : 1], w * (near ? 55 : 66));
-    var floor = near ? 55 : 66, ridge = new Float32Array(w), run = new Float32Array(w);
-    var old = new Float32Array(w), line = new Float32Array(w);
-    var edge = new Uint8Array(w); edge.fill(floor);
-    var x, y, i = 0;
-    for (x = 0; x < w; x++) {
+  // A step is one depth of the slopes, then one part of the basin floor.
+  var lunarRangeWork = {};
+  function buildLunarRange(near, steps) {
+    var w = 1024, h = near ? 290 : 92, work = lunarRangeWork[near];
+    if (!work) {
+      var g = lunarPlate(w, h).getContext('2d'), image = g.createImageData(w, h);
+      work = lunarRangeWork[near] = {g: g, image: image, art: new Uint32Array(image.data.buffer),
+        ramp: lunarInks(near ? LUNAR_BG.basin : LUNAR_BG.highlands), seed: near ? 813 : 130,
+        floor: near ? 55 : 66, ridge: new Float32Array(w), run: new Float32Array(w),
+        old: new Float32Array(w), line: new Float32Array(w), edge: new Uint8Array(w), step: 0};
+      lunarRangeCrest(work, near);
+    }
+    var slopes = near ? 33 : 41, all = lunarRangeSteps(near);
+    for (var end = steps ? Math.min(all, work.step + steps) : all; work.step < end; work.step++) {
+      if (work.step < slopes) lunarRangeSlope(work, near, work.step, slopes - 1);
+      else if (work.step === slopes) lunarRangeRim(work);
+      else paintLunarBasin(work.art, w, h, work.step - slopes - 1);
+    }
+    if (work.step < all) return null;
+    work.g.putImageData(work.image, 0, 0);
+    lunarRangeWork[near] = null;
+    work.g.canvas.ink = work.art;
+    return work.g.canvas;
+  }
+  function lunarRangeSteps(near) { return near ? 34 + 8 + LUNAR_IMPACTS.length + 4 : 42; }
+
+  function lunarRangeCrest(work, near) {
+    var w = 1024, marks = LUNAR_CREST[near ? 1 : 0], floor = work.floor, seed = work.seed;
+    work.art.fill(work.ramp[near ? 2 : 1], w * floor);
+    work.edge.fill(floor);
+    for (var x = 0, i = 0; x < w; x++) {
       if (x >= marks[i + 2]) i += 2;
       var f = (x - marks[i]) / (marks[i + 2] - marks[i]);
-      ridge[x] = floor - 5 - marks[i+1] - (marks[i+3] - marks[i+1]) * f;
-      run[x] = (lunarFold(x, 64, seed) - 0.5) * 80 + (lunarFold(x, 32, seed + 1) - 0.5) * 22;
+      work.ridge[x] = floor - 5 - marks[i+1] - (marks[i+3] - marks[i+1]) * f;
+      work.run[x] = (lunarFold(x, 64, seed) - 0.5) * 80 + (lunarFold(x, 32, seed + 1) - 0.5) * 22;
     }
-    // Build the front slopes in depth order. Broad spurs fan out at the
-    // foot, cut at different angles by two sets of finer rock fractures.
-    // Project each row over the previous one, including its cast shadows.
-    var steps = near ? 32 : 40;
-    for (var sample = 0; sample <= steps; sample++) {
-      var t = sample / steps, z = t * 56, slope = 1 - t, bulge = 4 * t * slope;
-      var base = floor - 5 + t * 5;
-      for (x = 0; x < w; x++) {
-        var u = x + t * run[x], j = Math.floor(u);
-        var peak = ridge[j & 1023] * (1 - u + j) + ridge[(j + 1) & 1023] * (u - j);
-        var shoulder = lunarFault(x - z * 0.37, z, 32, seed + 12);
-        var ravine = lunarFault(u + z * 0.35, z * 0.7, 8, seed + 28);
-        var cuts = lunarFault(x - z * 0.72, z * 0.8, 4, seed + 52);
-        var height = peak * slope + bulge * (shoulder * 24 - 3.5);
-        height += (ravine * 8 + cuts * 3.5 - 1.9) * (slope + bulge * 0.35);
-        height += (tileHash01(x, z, seed) - 0.5) * 0.32;
-        line[x] = height;
-      }
-      // Start up-sun of the seam so shadows also wrap on a full circuit.
-      var shade = -1;
-      for (x = -184; x < w; x++) {
-        var here = line[x & 1023];
-        shade = Math.max(shade - 0.24, here);
-        if (x < 0) continue;
-        var dx = (line[(x + 2) & 1023] - line[(x - 2) & 1023]) * 0.25;
-        var dz = z ? (old[x] - here) * steps / 56 : 0.4;
-        var light = (dx * 0.91 + dz * 0.11 + 0.29) / Math.sqrt(1 + dx * dx + dz * dz);
-        var dark = shade > here + 0.25;
-        var lit = dark ? 1.8 + light * 1.6 - Math.min(1, (shade - here) / 10) :
-          3.4 + 7.0 * light - t * 2.20;
-        if (near) lit = lit * (1 - 0.54*t) + 0.25*t;
-        // Abrupt shelves along the tilted bedding. The upper shoulder
-        // catches the raking sun and the step below drops into shadow.
-        var bed = here + x * 0.125 + 2.8 * Math.abs(dx);
-        var seam = bed - 8 * Math.floor(bed * 0.125);
-        if (seam < 1.15) lit += dark ? 0.7 : 0.85;
-        else if (seam < 2.3) lit -= 0.8;
-        if (here > 16 && light > 0.35 && !dark) lit += 0.34;
-        var ink = Math.max(0, Math.min(10, Math.floor(lit)));
-        var y0 = Math.max(0, Math.floor(base - here)), y1 = z ? Math.floor(base - old[x] - 5 / steps) : y0;
-        for (y = Math.max(0, Math.min(y0, y1)); y <= Math.max(y0, y1); y++) art[y * w + x] = ramp[ink];
-        if (y0 < edge[x]) edge[x] = y0;
-      }
-      var tmp = line; line = old; old = tmp;
-    }
+  }
+
+  // Build the front slopes in depth order. Broad spurs fan out at the
+  // foot, cut at different angles by two sets of finer rock fractures.
+  // Project each row over the previous one, including its cast shadows.
+  function lunarRangeSlope(work, near, sample, steps) {
+    var w = 1024, floor = work.floor, seed = work.seed, ridge = work.ridge, run = work.run;
+    var art = work.art, ramp = work.ramp, edge = work.edge, old = work.old, line = work.line, x, y;
+    var t = sample / steps, z = t * 56, slope = 1 - t, bulge = 4 * t * slope;
+    var base = floor - 5 + t * 5;
     for (x = 0; x < w; x++) {
-      var up = edge[(x - 3) & 1023] - edge[(x + 3) & 1023];
-      if (up > 0) art[edge[x] * w + x] = ramp[up > 2 ? 10 : 8];
+      var u = x + t * run[x], j = Math.floor(u);
+      var peak = ridge[j & 1023] * (1 - u + j) + ridge[(j + 1) & 1023] * (u - j);
+      var shoulder = lunarFault(x - z * 0.37, z, 32, seed + 12);
+      var ravine = lunarFault(u + z * 0.35, z * 0.7, 8, seed + 28);
+      var cuts = lunarFault(x - z * 0.72, z * 0.8, 4, seed + 52);
+      var height = peak * slope + bulge * (shoulder * 24 - 3.5);
+      height += (ravine * 8 + cuts * 3.5 - 1.9) * (slope + bulge * 0.35);
+      height += (tileHash01(x, z, seed) - 0.5) * 0.32;
+      line[x] = height;
     }
-    if (near) paintLunarBasin(art, w, h);
-    g.putImageData(image, 0, 0);
-    return c;
+    // Start up-sun of the seam so shadows also wrap on a full circuit.
+    var shade = -1;
+    for (x = -184; x < w; x++) {
+      var here = line[x & 1023];
+      shade = Math.max(shade - 0.24, here);
+      if (x < 0) continue;
+      var dx = (line[(x + 2) & 1023] - line[(x - 2) & 1023]) * 0.25;
+      var dz = z ? (old[x] - here) * steps / 56 : 0.4;
+      var light = (dx * 0.91 + dz * 0.11 + 0.29) / Math.sqrt(1 + dx * dx + dz * dz);
+      var dark = shade > here + 0.25;
+      var lit = dark ? 1.8 + light * 1.6 - Math.min(1, (shade - here) / 10) :
+        3.4 + 7.0 * light - t * 2.20;
+      if (near) lit = lit * (1 - 0.54*t) + 0.25*t;
+      // Abrupt shelves along the tilted bedding. The upper shoulder
+      // catches the raking sun and the step below drops into shadow.
+      var bed = here + x * 0.125 + 2.8 * Math.abs(dx);
+      var seam = bed - 8 * Math.floor(bed * 0.125);
+      if (seam < 1.15) lit += dark ? 0.7 : 0.85;
+      else if (seam < 2.3) lit -= 0.8;
+      if (here > 16 && light > 0.35 && !dark) lit += 0.34;
+      var ink = Math.max(0, Math.min(10, Math.floor(lit)));
+      var y0 = Math.max(0, Math.floor(base - here)), y1 = z ? Math.floor(base - old[x] - 5 / steps) : y0;
+      for (y = Math.max(0, Math.min(y0, y1)); y <= Math.max(y0, y1); y++) art[y * w + x] = ramp[ink];
+      if (y0 < edge[x]) edge[x] = y0;
+    }
+    work.line = old; work.old = line;
+  }
+
+  function lunarRangeRim(work) {
+    var w = 1024, edge = work.edge;
+    for (var x = 0; x < w; x++) {
+      var up = edge[(x - 3) & 1023] - edge[(x + 3) & 1023];
+      if (up > 0) work.art[edge[x] * w + x] = work.ramp[up > 2 ? 10 : 8];
+    }
   }
 
   // A low view across the ejecta. The broken outer lip catches sunlight
@@ -46180,11 +46268,21 @@
     }
   }
 
-  function paintLunarBasin(art, w, h) {
+  var LUNAR_IMPACTS = [
+    [33,68,25], [191,82,41], [277,61,9], [330,71,25], [389,79,9],
+    [451,63,14], [557,85,17], [610,68,38], [703,78,12], [829,68,22],
+    [913,78,10], [56,106,18], [134,148,71], [299,103,42], [392,138,21],
+    [492,112,40], [699,97,36], [902,120,84], [83,225,108], [348,195,85],
+    [531,251,63], [709,174,27], [740,183,13], [932,238,111]
+  ];
+
+  // Part 0 is the scree, 1 to 7 the ridges, then each large impact in turn
+  // and the small ones in four groups. Later parts paint over earlier ones.
+  function paintLunarBasin(art, w, h, part) {
     var ink = lunarInks(LUNAR_BG.dust), x, y;
     // Rolling scree at the foot of the scarps. The shadow follows the
     // windward hills across the plain and breaks up on narrow ridges.
-    for (x = 0; x < w; x++) {
+    if (part === 0) for (x = 0; x < w; x++) {
       var edge = Math.floor(48 + lunarFold(x, 32, 646) * 6 + lunarFold(x, 8, 9) * 2);
       var shadow = 3 + lunarFold(x - 23, 64, 366) * 7;
       for (y = edge; y < 66; y++) {
@@ -46194,7 +46292,7 @@
       }
     }
     // Foreshortened ridges of rock dust, with only isolated raised edges.
-    for (var i = 0; i < 3500; i++) {
+    if (part > 0 && part < 8) for (var i = part * 500 - 500; i < part * 500; i++) {
       x = Math.floor(tileHash01(i, 2, 72) * w);
       y = 57 + Math.floor(tileHash01(i, 1, 72) * (h - 61));
       var width = 1 + Math.floor((y * 0.096) * tileHash01(i, 3, 72));
@@ -46205,18 +46303,12 @@
         art[row * w + ((x + j) & 1023)] = ink[tone];
       }
     }
-    var impacts = [
-      [33,68,25], [191,82,41], [277,61,9], [330,71,25], [389,79,9],
-      [451,63,14], [557,85,17], [610,68,38], [703,78,12], [829,68,22],
-      [913,78,10], [56,106,18], [134,148,71], [299,103,42], [392,138,21],
-      [492,112,40], [699,97,36], [902,120,84], [83,225,108], [348,195,85],
-      [531,251,63], [709,174,27], [740,183,13], [932,238,111]
-    ];
-    for (i = 0; i < impacts.length; i++) {
-      var bowl = impacts[i];
-      lunarBowl(art, ink, bowl[0], bowl[1], bowl[2], 237 + i);
+    var large = part - 8, small = large - LUNAR_IMPACTS.length;
+    if (large >= 0 && small < 0) {
+      var bowl = LUNAR_IMPACTS[large];
+      lunarBowl(art, ink, bowl[0], bowl[1], bowl[2], 237 + large);
     }
-    for (i = 0; i < 62; i++) {
+    if (small >= 0) for (i = small * 16; i < Math.min(62, small * 16 + 16); i++) {
       x = Math.floor(tileHash01(i, 17, 862) * w);
       y = 58 + Math.floor(tileHash01(i, 18, 862) * 214);
       lunarBowl(art, ink, x, y, 4 + tileHash01(i, 34, 862) * y * 0.067, 163 + i);
@@ -46237,7 +46329,7 @@
   }
 
   function drawLunarEarth(x, y, size) {
-    if (!lunarEarth) lunarEarth = buildLunarEarth(true);
+    if (!lunarEarth) lunarEarth = buildLunarEarth();
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(lunarEarth, x-size/2, y-size/2, size, size);
@@ -46275,18 +46367,22 @@
   }
 
   function drawLunarApproach(w, h, p, t) {
-    if (p <= 0) return;
-    // Spread the last two bakes over the latter half of the flight, so
-    // landing only needs a few blits. Restores can still build on demand.
-    if (p > 0.49 && !lunarRange) lunarRange = buildLunarRange(false);
-    else if (p > 0.67 && !lunarMare) lunarMare = buildLunarRange(true);
+    if (p <= 0) { lunarBakeP = 0; return; }
+    lunarBakeRate = Math.max(p - lunarBakeP, lunarBakeRate * 0.95); lunarBakeP = p;
+    // One bake at a time, in the order the climb needs them, so landing only
+    // needs a few blits. Restores can still build on demand.
+    if (!lunarStars) lunarStars = lunarBake(p, 0.03, 144, buildLunarStars);
+    else if (!lunarEarth) lunarEarth = lunarBake(p, 0.09, 572 - (lunarEarthWork ? lunarEarthWork.row : 0), buildLunarEarth);
+    else if (!lunarDisc) lunarDisc = lunarBake(p, 0.175, lunarDiscLeft(), buildLunarDisc);
+    else if (p > 0.49 && !lunarRange) lunarRange = lunarBake(p, 0.66, lunarRangeSteps(false), function (n) { return buildLunarRange(false, n); });
+    else if (p > 0.67 && !lunarMare) lunarMare = lunarBake(p, 0.96, lunarRangeSteps(true), function (n) { return buildLunarRange(true, n); });
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     var a = ctx.globalAlpha, fade = lunarEase(p / 0.315);
     var course=combatReduceMotion?0:lunarCourse;
     ctx.globalAlpha = a * fade;
-    drawLunarStars(w, h, t, p * 0.19);
-    if (!lunarEarth) lunarEarth = buildLunarEarth(p > 0.095);
+    // Under a third of a percent visible until the plate is ready.
+    if (lunarStars || p > 0.03) drawLunarStars(w, h, t, p * 0.19);
     if (p > 0.095) {
       var retreat = lunarEase((p - 0.05) / 0.95);
       var size = Math.max(w,h)*2.16*(1-retreat)+Math.min(w*.43,h*.41)*1.24*retreat;
@@ -46297,7 +46393,6 @@
       ctx.globalAlpha=a*lunarEase((p-.095)*4.4);
       drawLunarEarth(center,top+size/2.6,size);
     }
-    if (!lunarDisc) lunarDisc=buildLunarDisc(p>.18);
     if (p>.18) {
       var approach=(p-.18)/.82;
       var zoom=.08+.37*approach*approach+.55*Math.pow(approach,6);
@@ -46307,7 +46402,7 @@
       ctx.globalAlpha=a*lunarEase((p-.18)*6.5);
       lunarSlipstream(w,h,t,0,.68*lunarEase((p-.46)/.54),lunarBank);
       drawLunarGlobe(x,y,radius,.14*approach*approach,-.105);
-      if (p>.67 && !lunarHorizonArt) lunarHorizonArt=lunarHorizonPlates();
+      if (lunarRange && lunarMare && !lunarHorizonArt) lunarHorizonArt=lunarHorizonPlates();
     }
     ctx.restore();
   }
@@ -46408,14 +46503,15 @@
     if (!lunarRange) lunarRange = buildLunarRange(false);
     if (!lunarMare) lunarMare = buildLunarRange(true);
     function read(plate) {
-      var pixels = plate.getContext('2d').getImageData(0, 0, 1024, plate.height).data;
+      // The painter's own pixels: reading them back from the GPU stalls it.
+      var pixels = new Uint8ClampedArray(plate.ink.buffer);
       var peaks = new Uint8Array(1024);
       for (var x = 0; x < 1024; x++) {
         var y = 0;
         while (y < plate.height - 1 && !pixels[(y * 1024 + x) * 4 + 3]) y++;
         peaks[x] = y;
       }
-      return {pixels:pixels, words:new Uint32Array(pixels.buffer), peaks:peaks};
+      return {pixels:pixels, words:plate.ink, peaks:peaks};
     }
     return {far:read(lunarRange), near:read(lunarMare), frame:lunarPlate(1, 1)};
   }
@@ -49682,13 +49778,14 @@
       }
       if (veilTile.ready && (refreshAll || weather.cov > 0.66)) veilTile.recolorDirty = true;
     }
-    var recolorBudget = 4;
+    // A sprite takes about half a millisecond, and a light step marks every
+    // visible one. During play paint one per frame (two on a slower display),
+    // in turn, so each step still reaches the whole sky well before the next.
+    var recolorBudget = typeof introPhase === 'undefined' || introPhase !== 'done' ? 4 : lastFrameDt > 0.012 ? 2 : 1;
     var lastHi = _wLastHi, lastSh = _wLastSh;
-    for (var qc = 0; qc < cloudSprites.length && recolorBudget > 0; qc++) {
-      for (var qv = 0; qv < CLOUD_VARIANTS && recolorBudget > 0; qv++) {
-        var Q = cloudSprites[qc][qv];
-        if (Q.ready && Q.recolorDirty) { weatherRecolorSprite(qc, qv, lastHi, lastSh); recolorBudget--; }
-      }
+    for (var q = 0, casts = cloudSprites.length * CLOUD_VARIANTS, first = cloudRecolorCursor; q < casts && recolorBudget > 0; q++) {
+      var turn = (first + q) % casts, qc = Math.floor(turn / CLOUD_VARIANTS), qv = turn % CLOUD_VARIANTS, Q = cloudSprites[qc][qv];
+      if (Q.ready && Q.recolorDirty) { weatherRecolorSprite(qc, qv, lastHi, lastSh); recolorBudget--; cloudRecolorCursor = (turn + 1) % casts; }
     }
     if (recolorBudget > 0 && veilTile.ready && veilTile.recolorDirty) {
       weatherRecolorTile(veilTile, lastHi, lastSh, weatherTune.contrast * 0.6);
@@ -49743,7 +49840,7 @@
     ctx.restore();
     weatherAdvanceClouds();
   }
-  var _wLastHi = null, _wLastSh = null;
+  var _wLastHi = null, _wLastSh = null, cloudRecolorCursor = 0;
 
   // ----- Draw: precipitation + lightning (drops world-anchored; flash full-screen) -----
   function drawWeatherPrecip(cw, ch) {
@@ -49952,7 +50049,24 @@
     var key = clock + ':' + Math.round(moonPhase * 1000) + ':' + SUN.altitude_deg + ':' + SUN.azimuth_deg +
       ':' + Math.round(air.r / 4) + ':' + Math.round(air.g / 4) + ':' + Math.round(air.b / 4);
     if (P.lightKey === key) return;
-    P.lightKey = key;
+    // While the clock runs, the light steps about five times a second. Paint
+    // the next picture a few rows per frame behind the one on screen. A first
+    // picture, a jump in time or a new moon phase paints at once.
+    var job = P.painting, step = Math.abs(clock - P.lightClock);
+    if (!job) {
+      job = { key: key, clock: clock, moon: moonPhase, light: planetLight(clock), at: P.top * P.canvas.width };
+      if (P.lightKey && P.lightMoon === moonPhase && Math.min(step, 1 - step) < 3.5 / 2400) P.painting = job;
+    }
+    var end = P.painting ? Math.min(P.material.length, job.at + Math.ceil((P.material.length - P.top * P.canvas.width) / 8)) : P.material.length;
+    paintPlanetSurface(P, job.light, job.at, end);
+    job.at = end;
+    if (end < P.material.length) return;
+    P.painting = null;
+    P.lightKey = job.key; P.lightClock = job.clock; P.lightMoon = job.moon;
+    P.ctx.putImageData(P.img, 0, 0);
+  }
+
+  function planetLight(clock) {
     var arc = computeSunElevation(clock);
     var altitude = Math.sin(arc) * SUN.altitude_deg * Math.PI / 180;
     var azimuth = Math.cos(arc) * SUN.azimuth_deg * Math.PI / 180;
@@ -49965,8 +50079,14 @@
     var landNight = nightSkyHexRGB(SKY.planetLandNight), land = nightSkyHexRGB(SKY.planetLand);
     var coast = nightSkyHexRGB(SKY.planetCoast), cloud = nightSkyHexRGB(SKY.planetCloud);
     var warm = nightSkyHexRGB(SKY.planetDusk);
-    var bytes = P.img.data;
-    for (var i = P.top * P.canvas.width; i < P.material.length; i++) {
+    return { sx: sx, sy: sy, sz: sz, day: day, dusk: dusk, moon: moon, oceanNight: oceanNight, ocean: ocean, landNight: landNight,
+      land: land, coast: coast, cloud: cloud, warm: warm, air: { r: atmosHorizonRGB.r, g: atmosHorizonRGB.g, b: atmosHorizonRGB.b } };
+  }
+  function paintPlanetSurface(P, L, from, end) {
+    var sx = L.sx, sy = L.sy, sz = L.sz, day = L.day, dusk = L.dusk, moon = L.moon, air = L.air;
+    var oceanNight = L.oceanNight, ocean = L.ocean, landNight = L.landNight, land = L.land;
+    var coast = L.coast, cloud = L.cloud, warm = L.warm, bytes = P.img.data;
+    for (var i = from; i < end; i++) {
       if (!P.material[i]) continue;
       var isLand = P.material[i] === 2, night = isLand ? landNight : oceanNight;
       var base = isLand ? land : ocean;
@@ -50002,7 +50122,6 @@
       valueB += (air.b - valueB) * haze;
       bytes[at + 2] = Math.round(valueB);
     }
-    P.ctx.putImageData(P.img, 0, 0);
   }
 
   function drawPlanetSurface(cw, ch, skyBottomPx) {
@@ -50154,6 +50273,10 @@
     return true;
   }
 
+  // Scratch counts for one scan's window, zero between scans. Hashing every
+  // particle into the occupancy maps took over a millisecond; counting here
+  // first writes each occupied cell to them once.
+  var rainScanAll = new Uint32Array(0), rainScanWater = new Uint32Array(0), rainScanTouched = new Int32Array(0);
   // One slow scan maintains contact occupancy and streams rain outside the
   // solver's camera window. Saved rain uses this same bounded coordinate list.
   function rainScan(dt) {
@@ -50213,6 +50336,11 @@
       delete rain.dampCells[mark.key];
       rain.damp[d] = rain.damp[rain.damp.length - 1]; rain.damp.pop();
     }
+    var firstCol = Math.floor(x0 / 6), firstRow = Math.floor(y0 / 6), touched = 0;
+    var gridW = Math.floor(x1 / 6) - firstCol + 1, gridSize = gridW * (Math.floor(y1 / 6) - firstRow + 1);
+    if (rainScanAll.length < gridSize) {
+      rainScanAll = new Uint32Array(gridSize); rainScanWater = new Uint32Array(gridSize); rainScanTouched = new Int32Array(gridSize);
+    }
     for (var i = liquidCount - 1; i >= 0; i--) {
       if (liquidType[i] === 5) continue;
       var x = liquidX[i], y = liquidY[i], lake = rainLakeAt(x, y);
@@ -50237,11 +50365,18 @@
       }
       // All liquid surfaces receive raindrops, including mineral baths.
       if (x >= x0 && x <= x1 && y >= y0 && y <= y1) {
-        var key = rainCell(x, y);
-        cells[key] = (cells[key] || 0) + 1;
-        minCell = Math.min(minCell, key); maxCell = Math.max(maxCell, key);
-        if (liquidType[i] === 0) waterCells[key] = (waterCells[key] || 0) + 1;
+        var spot = (Math.floor(y / 6) - firstRow) * gridW + Math.floor(x / 6) - firstCol;
+        if (rainScanAll[spot]++ === 0) rainScanTouched[touched++] = spot;
+        if (liquidType[i] === 0) rainScanWater[spot]++;
       }
+    }
+    var keyRow = rainCell(0, 6), firstKey = firstRow * keyRow + firstCol;
+    for (var n = 0; n < touched; n++) {
+      var filled = rainScanTouched[n], key = firstKey + Math.floor(filled / gridW) * keyRow + filled % gridW;
+      cells[key] = rainScanAll[filled];
+      if (rainScanWater[filled]) waterCells[key] = rainScanWater[filled];
+      minCell = Math.min(minCell, key); maxCell = Math.max(maxCell, key);
+      rainScanAll[filled] = rainScanWater[filled] = 0;
     }
     // A partly streamed lake collapses under gravity before the rest
     // arrives. Wake the basin together, but keep the trickle budget for
@@ -50723,6 +50858,10 @@
   var limbBuf = null, limbBufCtx = null;
   function drawHorizonLimb() {
     if (!limbTune.enabled || PERF_DISABLE_NIGHTSKY) return;
+    // The raymarched sky now stops at the horizon, so it has nothing below the
+    // line to continue: compositing those empty rows changed no pixel and cost
+    // an offscreen pass per frame. Only the 2D fallback still has them.
+    if (skyGLLastDrew) return;
     var cw = canvas.width, ch = canvas.height;
     if (cw <= 0 || ch <= 0) return;
     var sy = Math.round((SKY_ROWS * TILE - cam.y) * dpr * worldScale);  // surface line, device px
@@ -50736,11 +50875,8 @@
     var bandH = Math.round(ch * limbTune.band * lean);
     if (bandH < 2) return;
 
-    // Source = whichever texture painted the sky this frame. Both are
-    // full-canvas mappings; the GL canvas runs at a reduced internal
-    // resolution (SKY_GL_RES_SCALE), so scale the source rect to match.
-    var src = (skyGLLastDrew && skyGLCanvas && skyGLCanvas.width > 1) ? skyGLCanvas
-            : (nightSkyGradientTex || null);
+    // A full-canvas mapping, whatever resolution the texture has.
+    var src = nightSkyGradientTex || null;
     if (!src || src.height < 2) return;
     var sxScale = src.width / cw, syScale = src.height / ch;
     var srcY = sy * syScale;
@@ -50981,6 +51117,30 @@
     }
     a.u.set(a.tu); a.v.set(a.tv); a.x = x; a.y = y;
   }
+  function snowAirAdvect(keep, travel) {
+    var a = snowAir, w = a.w, h = a.h, u = a.u, v = a.v, tu = a.tu, tv = a.tv, right = w - 1.001, floor = h - 1.001;
+    for (var r = 0; r < h; r++) for (var c = 0; c < w; c++) {
+      var i = r * w + c, crossV, crossU;
+      if (c > 0 && c < w - 1 && r > 0 && r < h - 1) {
+        // These staggered samples always lie at exact half-cell offsets.
+        // Retain the bilinear arithmetic order, without clamping/flooring.
+        crossV = (v[i - 1] * 0.5 + v[i] * 0.5) * 0.5 +
+          (v[i + w - 1] * 0.5 + v[i + w] * 0.5) * 0.5;
+        crossU = (u[i - w] * 0.5 + u[i - w + 1] * 0.5) * 0.5 +
+          (u[i] * 0.5 + u[i + 1] * 0.5) * 0.5;
+      } else {
+        crossV = snowAirBilerp(v, c - 0.5, r + 0.5);
+        crossU = snowAirBilerp(u, c + 0.5, r - 0.5);
+      }
+      // snowAirBilerp, written out: this pair runs for every cell and step.
+      var x = Math.max(0, Math.min(right, c - u[i] * travel)), y = Math.max(0, Math.min(floor, r - crossV * travel));
+      var ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, k = iy * w + ix;
+      tu[i] = ((u[k] * (1 - fx) + u[k + 1] * fx) * (1 - fy) + (u[k + w] * (1 - fx) + u[k + w + 1] * fx) * fy) * keep;
+      x = Math.max(0, Math.min(right, c - crossU * travel)); y = Math.max(0, Math.min(floor, r - v[i] * travel));
+      ix = Math.floor(x); iy = Math.floor(y); fx = x - ix; fy = y - iy; k = iy * w + ix;
+      tv[i] = ((v[k] * (1 - fx) + v[k + 1] * fx) * (1 - fy) + (v[k + w] * (1 - fx) + v[k + w + 1] * fx) * fy) * keep;
+    }
+  }
   function snowAirWalls() {
     var a = snowAir, w = a.w;
     for (var y = 1; y < a.h; y++) for (var x = 1; x < w; x++) {
@@ -50992,27 +51152,32 @@
   function snowAirStencil() {
     var a = snowAir, w = a.w, h = a.h, s = a.solid;
     // Wall geometry is fixed across every substep of this frame.
-    // Assemble each parity once, including a branch-free four-neighbor list.
+    // Assemble each parity once: runs of cells open on all four sides (first
+    // and last index, every other cell between), then the cells beside walls.
     // Same-parity cells never read each other, so the two lists can run in
     // sequence without changing Gauss-Seidel's dependency or addition order.
     var stencil = a.projectStencil;
     if (!stencil || stencil.size !== w * h) {
-      stencil = a.projectStencil = { size: w * h, open: [], edge: [], mask: [], count: [] };
+      stencil = a.projectStencil = { size: w * h, runs: [], edge: [], mask: [], count: [], source: new Float64Array(w * h) };
       for (var side = 0; side < 2; side++) {
-        stencil.open[side] = new Int32Array(w * h);
+        stencil.runs[side] = new Int32Array(w * h * 2);
         stencil.edge[side] = new Int32Array(w * h);
         stencil.mask[side] = new Uint8Array(w * h);
         stencil.count[side] = new Uint8Array(w * h);
       }
     }
-    var open0 = 0, open1 = 0, edge0 = 0, edge1 = 0;
+    var runs0 = 0, runs1 = 0, edge0 = 0, edge1 = 0;
     for (var sy = 1; sy < h - 1; sy++) for (var sx = 1; sx < w - 1; sx++) {
       var si = sy * w + sx;
       if (s[si]) continue;
       var parity = (sx + sy + 1) & 1;
       var mask = (!s[si - 1] ? 1 : 0) | (!s[si + 1] ? 2 : 0) |
         (!s[si - w] ? 4 : 0) | (!s[si + w] ? 8 : 0);
-      if (mask === 15) stencil.open[parity][parity ? open1++ : open0++] = si;
+      if (mask === 15) {
+        var runs = stencil.runs[parity], tail = parity ? runs1 : runs0;
+        if (tail && runs[tail - 1] === si - 2) runs[tail - 1] = si;
+        else { runs[tail] = runs[tail + 1] = si; if (parity) runs1 += 2; else runs0 += 2; }
+      }
       else if (mask) {
         var at = parity ? edge1++ : edge0++;
         stencil.edge[parity][at] = si; stencil.mask[parity][at] = mask;
@@ -51020,7 +51185,7 @@
           ((mask >> 2) & 1) + ((mask >> 3) & 1);
       }
     }
-    stencil.open0 = open0; stencil.open1 = open1;
+    stencil.runs0 = runs0; stencil.runs1 = runs1;
     stencil.edge0 = edge0; stencil.edge1 = edge1;
     return stencil;
   }
@@ -51037,16 +51202,24 @@
     }
     // Red/black Gauss-Seidel, zero-pressure open border and zero normal
     // flow on solid faces. The Poisson stencil matches the MAC divergence.
+    // Walking runs lets each cell reuse its left neighbour's read.
+    var source = stencil.source;
+    for (var c = 0; c < d.length; c++) source[c] = d[c];
     for (var iteration = 0; iteration < 28; iteration++) for (var parity = 0; parity < 2; parity++) {
-      var open = stencil.open[parity], edges = stencil.edge[parity];
+      var runs = stencil.runs[parity], edges = stencil.edge[parity];
       var masks = stencil.mask[parity], counts = stencil.count[parity];
-      var openN = parity ? stencil.open1 : stencil.open0, edgeN = parity ? stencil.edge1 : stencil.edge0;
-      for (var k = 0; k < openN; k++) {
-        var j = open[k];
-        p[j] = (0 + p[j - 1] + p[j + 1] + p[j - w] + p[j + w] - d[j]) / 4;
+      var runN = parity ? stencil.runs1 : stencil.runs0, edgeN = parity ? stencil.edge1 : stencil.edge0;
+      for (var n = 0; n < runN; n += 2) {
+        var j = runs[n], end = runs[n + 1], left = p[j - 1];
+        for (; j <= end; j += 2) {
+          var right = p[j + 1];
+          p[j] = (left + right + p[j - w] + p[j + w] - source[j]) * 0.25;
+          left = right;
+        }
       }
       for (var k = 0; k < edgeN; k++) {
-        var j = edges[k], mask = masks[k], sum = 0;
+        var mask = masks[k], sum = 0;
+        j = edges[k];
         if (mask & 1) sum += p[j - 1];
         if (mask & 2) sum += p[j + 1];
         if (mask & 4) sum += p[j - w];
@@ -51068,6 +51241,26 @@
     a.divergenceAfter = Math.sqrt(after / Math.max(1, count));
   }
   var snowAirNozzleOps = new Float64Array(0);
+  // Running totals of solid cells, for constant-time box counts.
+  var snowAirWallSums = null;
+  function snowAirWallCounts() {
+    var a = snowAir, w = a.w, h = a.h, sums = snowAirWallSums || (snowAirWallSums = new Int32Array((w + 1) * (h + 1)));
+    for (var y = 0; y < h; y++) {
+      var run = 0, at = (y + 1) * (w + 1) + 1, from = y * w;
+      for (var x = 0; x < w; x++) { run += a.solid[from + x]; sums[at + x] = sums[at + x - w - 1] + run; }
+    }
+    return sums;
+  }
+  // Is any terrain near the box around a ray? A solid tile spans at least two
+  // cell centers each way, so three cells of margin cannot miss one the ray
+  // samples. The caller still walks every ray this cannot rule out.
+  function snowAirMayBlock(sums, gx, gy, c, r) {
+    var w = snowAir.w, h = snowAir.h, row = w + 1;
+    var x0 = Math.floor(Math.min(gx, c)) - 3, x1 = Math.ceil(Math.max(gx, c)) + 4;
+    var y0 = Math.floor(Math.min(gy, r)) - 3, y1 = Math.ceil(Math.max(gy, r)) + 4;
+    x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > w ? w : x1; y1 = y1 > h ? h : y1;
+    return sums[y1 * row + x1] - sums[y0 * row + x1] - sums[y1 * row + x0] + sums[y0 * row + x0] !== 0;
+  }
   function updateSnowAir(dt) {
     var a = snowAir;
     a.wind = p4WindSpeed(); a.clock = surfaceWind.age;
@@ -51093,10 +51286,7 @@
     else snowAirShift(ox, oy);
     a.active = true; a.time += dt;
     var minerHull = player && !gameWon ? rigContactHull() : null;
-    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
-      var wx = ox + (x + 0.5) * cell, wy = oy + (y + 0.5) * cell;
-      a.solid[y * w + x] = liquidWorldSolidAt(wx, wy) || (minerHull && rigHullContains(minerHull, wx, wy, 0)) ? 1 : 0;
-    }
+    liquidWorldSolidGrid(a.solid, ox + 0.5 * cell, oy + 0.5 * cell, cell, w, h);
     var nozzles = firing ? rocketNozzles() : [], dir = rocketExhaustDir();
     // Read the same bank as the visible jets. In horizontal flight, powder
     // should stream into the exhaust's wake, not leap ahead of the miner.
@@ -51120,6 +51310,16 @@
     var nozzleCapacity = nozzles.length * w * h * 4;
     if (snowAirNozzleOps.length < nozzleCapacity) snowAirNozzleOps = new Float64Array(nozzleCapacity);
     var nozzleOps = snowAirNozzleOps, nozzleOpCount = 0;
+    // Most rays cross open air. Count the terrain cells before the rig joins
+    // them, so a ray with none near its path skips the walk along it.
+    var walls = nozzles.length ? snowAirWallCounts() : null;
+    if (minerHull) {
+      var hx0 = Math.max(0, Math.floor((minerHull.l - ox) / cell) - 1), hx1 = Math.min(w - 1, Math.ceil((minerHull.r - ox) / cell) + 1);
+      var hy0 = Math.max(0, Math.floor((minerHull.t - oy) / cell) - 1), hy1 = Math.min(h - 1, Math.ceil((minerHull.b - oy) / cell) + 1);
+      for (var y = hy0; y <= hy1; y++) for (var x = hx0; x <= hx1; x++) {
+        if (!a.solid[y * w + x] && rigHullContains(minerHull, ox + (x + 0.5) * cell, oy + (y + 0.5) * cell, 0)) a.solid[y * w + x] = 1;
+      }
+    }
     for (var n = 0; n < nozzles.length; n++) {
         var nz = nozzles[n];
         if(nz.line)dir={x:p4Fan.dx,y:p4Fan.dy};
@@ -51137,7 +51337,8 @@
           var dx = ox + (nc + 0.5) * cell - nz.x, dy = oy + (nr + 0.5) * cell - nz.y;
           var along = dx * dir.x + dy * dir.y, across = dx * -dir.y + dy * dir.x;
           var width = 12 + along * 0.15;
-          if (along < 0 || along > reach || Math.abs(across) > width * 2 || !liquidLineClear(nz.x, nz.y, nz.x + dx, nz.y + dy)) continue;
+          if (along < 0 || along > reach || Math.abs(across) > width * 2 ||
+              (snowAirMayBlock(walls, (nz.x - ox) / cell, (nz.y - oy) / cell, nc, nr) && !liquidLineClear(nz.x, nz.y, nz.x + dx, nz.y + dy))) continue;
           var fade = Math.max(0, Math.min(1, (reach - along) / 140));
           var inlet = Math.exp(-across * across / (width * width)) * fade * fade;
           var force = (1 - Math.exp(-32 * step * inlet)) * (nz.line?p4Fan.power:rocketIntensity);
@@ -51151,24 +51352,7 @@
     var stencil = snowAirStencil();
     for (var sub = 0; sub < steps; sub++) {
       // Advect each velocity component from its own staggered face position.
-      var keep = Math.exp(-0.75 * step), travel = step / cell;
-      for (var r = 0; r < h; r++) for (var c = 0; c < w; c++) {
-        var i = r * w + c;
-        var crossV, crossU;
-        if (c > 0 && c < w - 1 && r > 0 && r < h - 1) {
-          // These staggered samples always lie at exact half-cell offsets.
-          // Retain the bilinear arithmetic order, without clamping/flooring.
-          crossV = (a.v[i - 1] * 0.5 + a.v[i] * 0.5) * 0.5 +
-            (a.v[i + w - 1] * 0.5 + a.v[i + w] * 0.5) * 0.5;
-          crossU = (a.u[i - w] * 0.5 + a.u[i - w + 1] * 0.5) * 0.5 +
-            (a.u[i] * 0.5 + a.u[i + 1] * 0.5) * 0.5;
-        } else {
-          crossV = snowAirBilerp(a.v, c - 0.5, r + 0.5);
-          crossU = snowAirBilerp(a.u, c + 0.5, r - 0.5);
-        }
-        a.tu[i] = snowAirBilerp(a.u, c - a.u[i] * travel, r - crossV * travel) * keep;
-        a.tv[i] = snowAirBilerp(a.v, c - crossU * travel, r - a.v[i] * travel) * keep;
-      }
+      snowAirAdvect(Math.exp(-0.75 * step), step / cell);
       a.u.set(a.tu); a.v.set(a.tv);
       // Finite nozzle inlet. The pressure solve turns its downward momentum
       // into wall jets; advection carries their shear and returning eddies.
@@ -51252,6 +51436,20 @@
       out[2] += a.field[i + 3] * weight;
     }
     return out;
+  }
+  // The jets' air solver first runs when the rig takes off, and its first calls
+  // cost several milliseconds each while the browser compiles them. Run it on
+  // an idle field behind the loading screen instead. See prepareShaderWarmup.
+  function snowAirRehearse() {
+    if (!worldSnowEnabled || bathMode || snowAir.active) return;
+    var a = snowAir, thrusting = player.thrusting, rocket = rocketIntensity, revision = a.revision;
+    try {
+      player.thrusting = true; rocketIntensity = 1;
+      for (var i = 0; i < 14; i++) updateSnowAir(1 / 120);
+    } finally {
+      player.thrusting = thrusting; rocketIntensity = rocket;
+      snowAirReset(); a.revision = revision;
+    }
   }
   /* ---- Snow weather feeding persistent WebGPU grain physics ---- */
   // Type 5 is dry snow, origin 3 is weather. No column banks, synthetic
@@ -52278,6 +52476,7 @@
   function drawSkyMountains(worldLeft, worldRight, surfaceY) {
     updateMountainLight(performance.now());
     var layers = mountainLayers();
+    if (typeof drawMountainsWGPU === 'function' && drawMountainsWGPU(layers)) return;
     if (typeof drawMountainsGL === 'function' && drawMountainsGL(layers)) return;
     for (var i = 0; i < layers.length; i++) drawMountainLayer(layers[i]);
   }
@@ -52476,26 +52675,38 @@
     } catch (error) { mtnGPUFailed = true; return null; }
   }
 
-  function mtnGPULayer(renderer, cfg) {
-    var first = Math.floor((cam.x * (1 - cfg.parallax) - cfg.step * 2) / cfg.step);
-    var last = Math.ceil((cam.x * (1 - cfg.parallax) + screenW + cfg.step * 2) / cfg.step);
-    var baseY = SKY_ROWS * TILE + (cfg.baseYOffset || 0), gl = renderer.gl;
-    var old = renderer.layers[cfg.seed];
-    if (old && old.first <= first && old.last >= last && old.baseY === baseY) return old;
-    first -= MTN_CACHE_MARGIN; last += MTN_CACHE_MARGIN;
-    var paths = buildMtnPeakPaths(cfg, baseY, first, last, MtnRecordedPath);
-    var layer = { first: first, last: last, baseY: baseY, batches: {} };
+  // Peaks a layer needs for this view. Parallax moves the layer under the camera.
+  function mtnLayerRange(cfg) {
+    return { first: Math.floor((cam.x * (1 - cfg.parallax) - cfg.step * 2) / cfg.step),
+      last: Math.ceil((cam.x * (1 - cfg.parallax) + screenW + cfg.step * 2) / cfg.step) };
+  }
+  // Triangles for every painted part of one layer, shared by both renderers.
+  function mtnLayerTriangles(cfg, baseY, first, last) {
+    var paths = buildMtnPeakPaths(cfg, baseY, first, last, MtnRecordedPath), out = {};
     var names = ['body', 'snow', 'rim', 'left', 'right', 'snowLeft', 'snowRight'];
     for (var i = 0; i < names.length; i++) {
-      var name = names[i], tris = [], lines = paths[name].lines;
+      var name = names[i], tris = out[name] = [], lines = paths[name].lines;
       for (var j = 0; j < lines.length; j++) {
         if (name === 'body' || name === 'snow') mtnTriangulate(tris, lines[j]);
         else mtnStrokeTriangles(tris, lines[j], name === 'rim' ? (cfg.rimWidth || 1) :
           name === 'left' || name === 'right' ? (cfg.moonRimWidth || 1) : 0.7);
       }
+    }
+    return out;
+  }
+
+  function mtnGPULayer(renderer, cfg) {
+    var range = mtnLayerRange(cfg), first = range.first, last = range.last;
+    var baseY = SKY_ROWS * TILE + (cfg.baseYOffset || 0), gl = renderer.gl;
+    var old = renderer.layers[cfg.seed];
+    if (old && old.first <= first && old.last >= last && old.baseY === baseY) return old;
+    first -= MTN_CACHE_MARGIN; last += MTN_CACHE_MARGIN;
+    var tris = mtnLayerTriangles(cfg, baseY, first, last);
+    var layer = { first: first, last: last, baseY: baseY, batches: {} };
+    for (var name in tris) {
       var buffer = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tris), gl.STATIC_DRAW);
-      layer.batches[name] = { buffer: buffer, count: tris.length / 2 };
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tris[name]), gl.STATIC_DRAW);
+      layer.batches[name] = { buffer: buffer, count: tris[name].length / 2 };
     }
     if (old) for (var k in old.batches) gl.deleteBuffer(old.batches[k].buffer);
     renderer.layers[cfg.seed] = layer; return layer;
@@ -52509,27 +52720,44 @@
     gl.drawArrays(gl.TRIANGLES, 0, batch.count);
   }
 
-  function mtnGPULights(renderer, cfg, baseY, transform, top) {
+  // Outpost windows blink on whole world pixels. Calls paint(x, y, rgb) for
+  // each one lit now, in the order they are drawn.
+  function mtnEachLight(cfg, baseY, paint) {
     if (!cfg.distantLights) return;
-    var gl = renderer.gl, now = performance.now(), ox = cam.x * cfg.parallax;
-    var first = Math.floor((cam.x * (1 - cfg.parallax) - cfg.step * 2) / cfg.step);
-    var last = Math.ceil((cam.x * (1 - cfg.parallax) + screenW + cfg.step * 2) / cfg.step);
-    // Keep the original world-pixel rounding and draw order between layers.
-    gl.uniform2f(renderer.shift, transform.e, transform.f - top);
-    for (var idx = first; idx <= last; idx++) {
+    var now = performance.now(), ox = cam.x * cfg.parallax, range = mtnLayerRange(cfg);
+    for (var idx = range.first; idx <= range.last; idx++) {
       if (tileHash01(idx, cfg.seed, 0xA711) <= cfg.minorRatio || tileHash01(idx, cfg.seed, 0xF710) > 0.28) continue;
       var phase = Math.floor(tileHash01(idx, cfg.seed, 0xF711) * 4);
       if (((Math.floor(now / 500) + phase) & 1) !== 0) continue;
       var h = cfg.minHMajor + tileHash01(idx, cfg.seed, 0xA710) * (cfg.maxHMajor - cfg.minHMajor);
       if (tileHash01(idx, cfg.seed, 0xA712) > 0.80) h *= 1.30;
-      var x = Math.floor(idx * cfg.step + cfg.step * 0.5 +
-        (tileHash01(idx, cfg.seed, 0xA713) - 0.5) * cfg.step * 0.22 + ox);
-      var y = Math.floor(baseY - h) - 1;
+      paint(Math.floor(idx * cfg.step + cfg.step * 0.5 +
+        (tileHash01(idx, cfg.seed, 0xA713) - 0.5) * cfg.step * 0.22 + ox), Math.floor(baseY - h) - 1,
+        mtnRGB(tileHash01(idx, cfg.seed, 0xF712) < 0.6 ? BG.distantLight : BG.distantWindow));
+    }
+  }
+
+  function mtnGPULights(renderer, cfg, baseY, transform, top) {
+    if (!cfg.distantLights) return;
+    var gl = renderer.gl;
+    // Keep the original world-pixel rounding and draw order between layers.
+    gl.uniform2f(renderer.shift, transform.e, transform.f - top);
+    mtnEachLight(cfg, baseY, function (x, y, rgb) {
       gl.bindBuffer(gl.ARRAY_BUFFER, renderer.lights);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([x,y,x+1,y,x,y+1,x,y+1,x+1,y,x+1,y+1]), gl.STREAM_DRAW);
-      var rgb = mtnRGB(tileHash01(idx, cfg.seed, 0xF712) < 0.6 ? BG.distantLight : BG.distantWindow);
       mtnGPUPaint(renderer, { buffer: renderer.lights, count: 6 }, mtnCSS(rgb));
+    });
+  }
+
+  // Device rows the layers can touch, clipped to the canvas.
+  function mtnBand(layers, ws, f) {
+    var top = canvas.height, bottom = 0;
+    for (var i = 0; i < layers.length; i++) {
+      var cfg = layers[i], base = SKY_ROWS * TILE + (cfg.baseYOffset || 0);
+      top = Math.min(top, Math.floor((base - Math.max(cfg.maxHMajor * 1.3, cfg.maxHMinor) - 16) * ws + f));
+      bottom = Math.max(bottom, Math.ceil((base + 28) * ws + f));
     }
+    return { top: Math.max(0, top), bottom: Math.min(canvas.height, bottom) };
   }
 
   function drawMountainsGL(layers) {
@@ -52538,13 +52766,7 @@
     try {
       var gl = renderer.gl, transform = ctx.getTransform(), ws = transform.a;
       if (transform.b || transform.c || transform.d !== ws || ws <= 0) return false;
-      var top = canvas.height, bottom = 0;
-      for (var i = 0; i < layers.length; i++) {
-        var cfg = layers[i], base = SKY_ROWS * TILE + (cfg.baseYOffset || 0);
-        top = Math.min(top, Math.floor((base - Math.max(cfg.maxHMajor * 1.3, cfg.maxHMinor) - 16) * ws + transform.f));
-        bottom = Math.max(bottom, Math.ceil((base + 28) * ws + transform.f));
-      }
-      top = Math.max(0, top); bottom = Math.min(canvas.height, bottom);
+      var band = mtnBand(layers, ws, transform.f), top = band.top, bottom = band.bottom;
       if (bottom <= top) return true;
       var ss = MTN_GPU_SUPERSAMPLE, w = Math.ceil(canvas.width * ss), h = Math.ceil((bottom - top) * ss);
       if (w > renderer.maxSize || h > renderer.maxSize) return false;
@@ -52567,6 +52789,408 @@
       ctx.drawImage(renderer.canvas, 0, top, canvas.width, renderer.canvas.height / ss); ctx.restore();
       return true;
     } catch (error) { mtnGPUFailed = true; return false; }
+  }
+  // ===== Sky and mountains on the water's GPU device (v29.11.0) =====
+  // Chrome runs WebGL, WebGPU and Canvas commands on one GPU thread. On macOS,
+  // leaving a WebGL context waits until its queued work has been scheduled, so
+  // each frame the sky or mountains drew through WebGL could stall behind the
+  // water and smoke. Here the same raymarch (150) and the same triangles (162)
+  // run on the water's WebGPU device, which never needs that wait.
+  //
+  // The WebGL versions stay for browsers without WebGPU, for phones, and as
+  // the fallback if this device fails. `?gpusky=0` selects them for testing.
+  var USE_WEBGPU_BACKDROP = !/[?&]gpusky=0(?:&|$)/i.test(location.search);
+  var backdropGPU = null;
+
+  // WGSL copy of SKY_GL_FS. gl_FragCoord counts rows from the bottom, so `fc`
+  // flips the row. Keep the two shaders' math and constants in step.
+  var SKY_WGSL = [
+    'struct Sky {',
+    '  res : vec2f, sunNDC : vec2f,',
+    '  sunDir : vec3f, sunOnScreen : f32,',
+    '  fovY : f32, pitch : f32, aspect : f32, sunIntensity : f32,',
+    '  discSize : f32, mieG : f32, moonVis : f32, moonGlow : f32,',
+    '  moonNDC : vec2f, moonDiscPx : f32, moonGlowStr : f32,',
+    '  moonColor : vec3f, moonGlowSize : f32,',
+    '  drama : f32, sat : f32, ozone : f32, multi : f32,',
+    '  gain : f32, floorLum : f32, contrast : f32, radial : f32,',
+    '  twi : f32, twiShape : f32, pad0 : f32, pad1 : f32,',
+    '  g : array<vec4f, 5>,',
+    '}',
+    '@group(0) @binding(0) var<uniform> S : Sky;',
+    'const PI : f32 = 3.14159265;',
+    'const PLANET : f32 = ' + SKY_PLANET_RADIUS.toFixed(1) + ';',
+    'const OBSERVER : f32 = ' + SKY_OBSERVER_ALTITUDE.toFixed(1) + ';',
+    'const ATMOS : f32 = 80.0;',
+    'const RAYLEIGH = vec3f(0.0058, 0.0135, 0.0331);',
+    'const MIE : f32 = 0.021;',
+    'const OZONE = vec3f(0.00065, 0.00188, 0.000085);',
+    '@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {',
+    '  return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);',
+    '}',
+    'fn soft(a : f32, b : f32, x : f32) -> f32 {',
+    '  let t = clamp((x - a) / (b - a), 0.0, 1.0);',
+    '  return t * t * (3.0 - 2.0 * t);',
+    '}',
+    'fn rayleighDensity(h : f32) -> f32 { return exp(-max(h, 0.0) / 8.0); }',
+    'fn mieDensity(h : f32) -> f32 {',
+    '  let a = max(h, 0.0);',
+    '  return exp(a / -1.2) + 0.07 * exp(a / -8.0);',
+    '}',
+    'fn ozoneDensity(h : f32) -> f32 {',
+    '  return max(0.0, 1.0 - abs(clamp(h / ATMOS, 0.0, 1.0) - 0.33) / 0.35);',
+    '}',
+    'fn lightMarch(start : f32, mu : f32) -> vec3f {',
+    '  let stepSize = max((ATMOS - start) / max(mu + 0.15, 0.04), 0.0) / 4.0;',
+    '  var od = vec3f(0.0);',
+    '  for (var i = 0; i < 4; i++) {',
+    '    let h = start + (f32(i) + 0.5) * stepSize * mu;',
+    '    if (h < 0.0 || h > ATMOS) { continue; }',
+    '    od += vec3f(rayleighDensity(h), mieDensity(h), ozoneDensity(h)) * stepSize;',
+    '  }',
+    '  return od;',
+    '}',
+    'fn aces(x : vec3f) -> vec3f {',
+    '  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));',
+    '}',
+    'fn ramp(q : f32) -> vec3f {',
+    '  let p = clamp(q, 0.0, 1.0) * 4.0;',
+    '  if (p < 1.0) { return mix(S.g[0].rgb, S.g[1].rgb, soft(0.0, 1.0, p)); }',
+    '  if (p < 2.0) { return mix(S.g[1].rgb, S.g[2].rgb, soft(0.0, 1.0, p - 1.0)); }',
+    '  if (p < 3.0) { return mix(S.g[2].rgb, S.g[3].rgb, soft(0.0, 1.0, p - 2.0)); }',
+    '  return mix(S.g[3].rgb, S.g[4].rgb, soft(0.0, 1.0, p - 3.0));',
+    '}',
+    '@fragment fn fs(@builtin(position) at : vec4f) -> @location(0) vec4f {',
+    '  let fc = vec2f(at.x, S.res.y - at.y);',
+    '  let ndc = (fc / S.res) * 2.0 - 1.0;',
+    '  let t = tan(S.fovY * 0.5);',
+    '  let view = vec3f(ndc.x * t * S.aspect, ndc.y * t, 1.0);',
+    '  let c = cos(S.pitch); let s = sin(S.pitch);',
+    '  let ray = normalize(vec3f(view.x, c * view.y + s * view.z, -s * view.y + c * view.z));',
+    '  let sun = normalize(S.sunDir);',
+    '  let elevation = sun.y;',
+    '  let skyLight = S.sunIntensity * soft(-0.16, 0.06, elevation);',
+    '  let directLight = S.sunIntensity * soft(-0.08, 0.03, elevation);',
+    '  let Ro = PLANET + OBSERVER;',
+    '  let Ra = PLANET + ATMOS;',
+    '  let bq = Ro * ray.y;',
+    '  var rayEnd = -bq + sqrt(max(bq * bq - Ro * Ro + Ra * Ra, 0.0));',
+    '  if (ray.y < 0.0) {',
+    '    let disc = bq * bq - Ro * Ro + PLANET * PLANET;',
+    '    if (disc > 0.0) {',
+    '      let ground = -bq - sqrt(disc);',
+    '      if (ground > 0.0) { rayEnd = min(rayEnd, ground); }',
+    '    }',
+    '  }',
+    '  let stepSize = rayEnd / 24.0;',
+    '  var viewOD = vec3f(0.0);',
+    '  var sumR = vec3f(0.0);',
+    '  var sumM = vec3f(0.0);',
+    '  let mu = dot(ray, sun);',
+    '  let gg = S.mieG * S.mieG;',
+    '  let phaseR = 3.0 / (16.0 * PI) * (1.0 + mu * mu);',
+    '  let phaseM = 3.0 * (1.0 - gg) * (1.0 + mu * mu) /',
+    '    ((8.0 * PI) * (2.0 + gg) * pow(max(1.0 + gg - 2.0 * S.mieG * mu, 1e-4), 1.5));',
+    '  for (var i = 0; i < 24; i++) {',
+    '    let tt = (f32(i) + 0.5) * stepSize;',
+    '    let h = sqrt(Ro * Ro + 2.0 * bq * tt + tt * tt) - PLANET;',
+    '    if (h < 0.0 || h > ATMOS) { break; }',
+    '    let fade = soft(0.0, 2.0, h);',
+    '    let d = vec3f(rayleighDensity(h), mieDensity(h), ozoneDensity(h)) * fade;',
+    '    viewOD += d * stepSize;',
+    // No sunlight reaches this branch at night; the view depth above still
+    // dims the moon.
+    '    if (skyLight > 0.0) {',
+    '      let sunOD = lightMarch(h, sun.y);',
+    '      let tau = RAYLEIGH * (sunOD.x + viewOD.x) + MIE * (sunOD.y + viewOD.y) +',
+    '        OZONE * S.ozone * (sunOD.z + viewOD.z);',
+    '      let floorElevation = mix(0.0, -0.16, clamp(h / ATMOS, 0.0, 1.0));',
+    '      let lit = soft(floorElevation - 0.02, floorElevation + 0.02, elevation);',
+    '      let through = exp(-tau) * lit * stepSize;',
+    '      sumR += d.x * through;',
+    '      sumM += d.y * through;',
+    '    }',
+    '  }',
+    '  var scattered = skyLight * (phaseR * RAYLEIGH * sumR + phaseM * MIE * sumM);',
+    '  scattered += S.multi * skyLight * (RAYLEIGH * sumR + MIE * sumM) * (1.0 / (4.0 * PI)) * 9.0;',
+    '  let viewT = exp(-(RAYLEIGH * viewOD.x + MIE * viewOD.y + OZONE * S.ozone * viewOD.z));',
+    '  let sunUp = soft(-0.04, 0.04, sun.y);',
+    '  let radius = 0.005 * max(S.discSize, 0.1);',
+    '  let distRad = length((ndc - S.sunNDC) * S.res * 0.5) / max(S.res.y / max(S.fovY, 1e-4), 1e-4);',
+    '  let q = distRad / max(radius * 0.7, 1e-5);',
+    '  let shape = (exp(-q * q) * soft(radius * 1.3, radius * 0.2, distRad) +',
+    '    0.25 * exp(-distRad / max(radius * 18.0, 1e-5))) * S.sunOnScreen;',
+    '  var color = scattered + vec3f(1.0, 0.97, 0.92) * directLight * 12.0 * shape * viewT * sunUp;',
+    '  let halo = exp(-length((ndc - S.moonNDC) * S.res * 0.5) / max(S.moonDiscPx * S.moonGlowSize, 1.0));',
+    '  color += S.moonColor * halo * S.moonVis * S.moonGlow * S.moonGlowStr * viewT;',
+    '  let base = pow(aces(color), vec3f(1.0 / 2.2));',
+    '  let twilight = pow(1.0 - soft(0.0, S.twi, abs(elevation)), max(S.twiShape, 0.25));',
+    '  let drama = clamp(S.drama, 0.0, 2.0) * twilight;',
+    '  var outc = base;',
+    '  if (drama > 0.001) {',
+    '    let ang = acos(clamp(mu, -1.0, 1.0)) / PI;',
+    '    let vert = soft(0.0, 1.0, clamp(ray.y * 1.20 + 0.06, 0.0, 1.0));',
+    '    let lum = max(scattered.r, max(scattered.g, scattered.b));',
+    '    var grade = ramp(mix(vert, ang, S.radial)) * pow(lum * S.gain + S.floorLum, S.contrast);',
+    '    grade += S.g[0].rgb * (shape * directLight * 5.0) * viewT * sunUp;',
+    '    outc = mix(base, pow(grade / (1.0 + grade), vec3f(1.0 / 2.2)), drama);',
+    '    let grey = dot(outc, vec3f(0.2126, 0.7152, 0.0722));',
+    '    outc = clamp(mix(vec3f(grey), outc, mix(1.0, S.sat, drama)), vec3f(0.0), vec3f(1.0));',
+    '    let noise = fract(52.9829189 * fract(dot(fc, vec2f(0.06711056, 0.00583715))));',
+    '    outc += (noise - 0.5) * (1.5 / 255.0) * drama;',
+    '  }',
+    '  return vec4f(outc, 1.0);',
+    '}'
+  ].join('\n');
+
+  // One instance record per draw: shift.xy, scale, target size.xy, color.rgb.
+  var MTN_WGSL = [
+    'struct Out { @builtin(position) at : vec4f, @location(0) @interpolate(flat) color : vec3f }',
+    '@vertex fn vs(@location(0) pos : vec2f, @location(1) place : vec4f, @location(2) tone : vec4f) -> Out {',
+    '  let p = pos * place.z + place.xy;',
+    '  return Out(vec4f(p.x / place.w * 2.0 - 1.0, 1.0 - p.y / tone.x * 2.0, 0.0, 1.0), tone.yzw);',
+    '}',
+    '@fragment fn fs(@location(0) @interpolate(flat) color : vec3f) -> @location(0) vec4f { return vec4f(color, 1.0); }'
+  ].join('\n');
+  var MTN_BATCHES = ['body', 'snow', 'rim', 'left', 'right', 'snowLeft', 'snowRight'];
+  var MTN_DRAW_FLOATS = 8;
+
+  function backdropGPUCreate(water) {
+    if (!USE_WEBGPU_BACKDROP || isMobile || !water || !navigator.gpu || !window.GPUTextureUsage) return null;
+    var hub = { device: null, format: navigator.gpu.getPreferredCanvasFormat(), ready: false, failed: false,
+      sky: null, mtn: null, readyPromise: null };
+    hub.readyPromise = Promise.resolve(water.readyPromise).then(function () {
+      var device = water.device;
+      if (!device || water.failed) { hub.failed = true; return false; }
+      hub.device = device;
+      device.lost.then(function () { hub.failed = true; hub.ready = false; });
+      var skyModule = device.createShaderModule({ label: 'sluice-sky', code: SKY_WGSL });
+      var mtnModule = device.createShaderModule({ label: 'sluice-mountains', code: MTN_WGSL });
+      return Promise.all([
+        device.createRenderPipelineAsync({ label: 'sluice-sky', layout: 'auto',
+          vertex: { module: skyModule, entryPoint: 'vs' },
+          fragment: { module: skyModule, entryPoint: 'fs', targets: [{ format: hub.format }] },
+          primitive: { topology: 'triangle-list' } }),
+        device.createRenderPipelineAsync({ label: 'sluice-mountains', layout: 'auto',
+          vertex: { module: mtnModule, entryPoint: 'vs', buffers: [
+            { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
+            { arrayStride: MTN_DRAW_FLOATS * 4, stepMode: 'instance', attributes: [
+              { shaderLocation: 1, offset: 0, format: 'float32x4' }, { shaderLocation: 2, offset: 16, format: 'float32x4' }] }] },
+          fragment: { module: mtnModule, entryPoint: 'fs', targets: [{ format: hub.format }] },
+          primitive: { topology: 'triangle-list' }, multisample: { count: 4 } })
+      ]).then(function (pipes) {
+        if (hub.failed) return false;
+        hub.sky = backdropSky(hub, pipes[0]);
+        hub.mtn = backdropMountains(hub, pipes[1]);
+        hub.ready = true;
+        return true;
+      });
+    }).catch(function (error) {
+      hub.failed = true;
+      console.warn('[sluice] WebGPU backdrop unavailable, using WebGL:', error && error.message);
+      return false;
+    });
+    return hub;
+  }
+
+  function backdropCanvas(hub, alphaMode) {
+    var canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 2;
+    var context = canvas.getContext('webgpu');
+    if (!context) throw new Error('no WebGPU canvas');
+    context.configure({ device: hub.device, format: hub.format, alphaMode: alphaMode });
+    return { canvas: canvas, context: context };
+  }
+  function backdropActive() { return !!(backdropGPU && backdropGPU.ready && !backdropGPU.failed); }
+
+  // ---- Sky ----
+  function backdropSky(hub, pipe) {
+    var target = backdropCanvas(hub, 'opaque');
+    var uniforms = hub.device.createBuffer({ label: 'sky-uniforms', size: 224, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    function still() {
+      var c = document.createElement('canvas');
+      return { canvas: c, context: c.getContext('2d', { alpha: false }), key: '', rows: 0, sun: { x: 0, y: 0, vis: 0 } };
+    }
+    var cut = document.createElement('canvas');
+    return { target: target, pipe: pipe, uniforms: uniforms, values: new Float32Array(56),
+      bind: hub.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniforms } }] }),
+      front: still(), back: still(), cut: cut, cutContext: cut.getContext('2d'), cutFrom: null, cutKey: '', cutRows: -1 };
+  }
+
+  // Everything the raymarch depends on. The clock bucket is kept apart so a
+  // normal clock step can be told from a jump. renderSkyGL also keys on the
+  // zoom, but no input uses it: that repainted the sky all through a zoom.
+  function backdropSkyLook(rw, rh) {
+    var g = SKY_SUNSET_GRADE;
+    return rw + 'x' + rh + '|' + Math.round(moonPhase * 1000) + '|' +
+      (g.drama + g.twi * 3 + g.twiShape + g.sat + g.contrast + g.gain + g.radial + g.ozone + g.multi + g.floor).toFixed(2);
+  }
+
+  // Same camera, sun and moon inputs as renderSkyGL.
+  function backdropSkyInputs(out, sun, cw, ch, rw, rh, skyBottomPx) {
+    var fovY = SUN.fovY_deg * Math.PI / 180, pitch = SUN.pitch_deg * Math.PI / 180;
+    var aspect = cw / Math.max(1, ch), arc = computeSunElevation(timeOfDay);
+    var altitude = Math.sin(arc) * SUN.altitude_deg * Math.PI / 180;
+    var azimuth = Math.cos(arc) * SUN.azimuth_deg * Math.PI / 180;
+    var x = Math.cos(altitude) * Math.sin(azimuth), y = Math.sin(altitude), z = Math.cos(altitude) * Math.cos(azimuth);
+    var cP = Math.cos(pitch), sP = Math.sin(pitch), vy = cP * y - sP * z, vz = sP * y + cP * z;
+    var half = Math.tan(fovY * 0.5), front = vz > 0.0001;
+    var nx = front ? x / (vz * half * aspect) : 999, ny = front ? vy / (vz * half) : 999;
+    var fade = Math.max(0, Math.min(1, (y + 0.04) / 0.08));
+    sun.x = (1 + nx) * 0.5 * cw; sun.y = (1 - ny) * 0.5 * ch;
+    sun.vis = (front ? 1 : 0) * fade * fade * (3 - 2 * fade);
+    var moon = celestialPos('moon', cw, skyBottomPx), g = SKY_SUNSET_GRADE, m = MOON_TUNE;
+    out.set([rw, rh, nx, ny, x, y, z, front ? 1 : 0, fovY, pitch, aspect, SUN.intensity,
+      SUN.discSize, SUN.mieG, moon.vis, (1 - Math.cos(moonPhase * Math.PI * 2)) * 0.5,
+      (moon.x / cw) * 2 - 1, 1 - (moon.y / ch) * 2, m.size * SKY_GL_RES_SCALE, m.glowStrength,
+      m.glowR, m.glowG, m.glowB, m.glowSize, g.drama, g.sat, g.ozone, g.multi,
+      g.gain, g.floor, g.contrast, g.radial, g.twi, g.twiShape, 0, 0]);
+    for (var i = 0; i < 5; i++) out.set(g.stops[i], 36 + i * 4);
+  }
+
+  // Draw rows [from, to) of a still with the uniforms currently loaded.
+  function backdropSkyRows(sky, still, from, to) {
+    var device = backdropGPU.device, rw = still.canvas.width;
+    var encoder = device.createCommandEncoder();
+    var pass = encoder.beginRenderPass({ colorAttachments: [{ view: sky.target.context.getCurrentTexture().createView(),
+      loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+    pass.setPipeline(sky.pipe); pass.setBindGroup(0, sky.bind);
+    pass.setScissorRect(0, from, rw, to - from); pass.draw(3); pass.end();
+    device.queue.submit([encoder.finish()]);
+    still.context.drawImage(sky.target.canvas, 0, from, rw, to - from, 0, from, rw, to - from);
+    still.rows = to;
+  }
+
+  // The sky changes about five times a second as the clock runs. Painting a
+  // whole new one in a single frame was a small, regular GPU spike, so the
+  // next sky is painted a strip at a time behind the one on screen, then
+  // swapped in. A jump in time, size or tuning paints everything at once.
+  // Rows under the horizon are only painted once the camera can see them.
+  var SKY_STRIPS = 6;
+  function renderSkyWGPU(cw, ch, skyBottomPx) {
+    if (!backdropActive()) return null;
+    var sky = backdropGPU.sky, scale = SKY_GL_RES_SCALE;
+    var rw = Math.max(2, Math.round(cw * scale)), rh = Math.max(2, Math.round(ch * scale));
+    var look = backdropSkyLook(rw, rh), bucket = Math.round(timeOfDay * 2400), key = bucket + '|' + look;
+    // The shader kept rows whose center is above the cut, compared as float32.
+    var at = Math.fround(skyBottomPx * scale), rows = at < 0.5 ? 0 : Math.min(rh, Math.floor(at - 0.5) + 1);
+    var spare = Math.min(rh, Math.max(rows, 1) + 24), front = sky.front, back = sky.back;
+    if (sky.target.canvas.width !== rw || sky.target.canvas.height !== rh) {
+      [sky.target.canvas, front.canvas, back.canvas, sky.cut].forEach(function (c) { c.width = rw; c.height = rh; });
+      front.context.imageSmoothingEnabled = back.context.imageSmoothingEnabled = sky.cutContext.imageSmoothingEnabled = false;
+      front.key = back.key = sky.cutKey = ''; sky.loaded = '';
+    }
+    function load(still, stillKey, stillBucket) {
+      backdropSkyInputs(sky.values, still.sun, cw, ch, rw, rh, skyBottomPx);
+      still.key = stillKey; still.bucket = stillBucket; still.look = look; still.rows = 0;
+      still.values = still.values || new Float32Array(56); still.values.set(sky.values);
+    }
+    function paint(still, to) {
+      if (to <= still.rows) return;
+      if (sky.loaded !== still.key) { backdropGPU.device.queue.writeBuffer(sky.uniforms, 0, still.values); sky.loaded = still.key; }
+      backdropSkyRows(sky, still, still.rows, to);
+    }
+    var step = Math.abs(bucket - front.bucket); step = Math.min(step, 2400 - step);
+    if (front.key !== key && (!front.key || front.look !== look || step > 3)) { load(front, key, bucket); back.key = ''; }
+    else if (front.key !== key) {
+      if (!back.key || back.look !== look) load(back, key, bucket);
+      paint(back, Math.min(spare, back.rows + Math.ceil(spare / SKY_STRIPS)));
+      if (back.rows >= spare) { sky.front = back; sky.back = front; front.key = ''; front = back; }
+    }
+    if (front.rows < rows) paint(front, spare);
+    skyGLSun = front.sun;
+    if (rows >= rh) return front.canvas;
+    // Below the horizon the sky stays transparent, as the clipped shader left it.
+    if (sky.cutKey !== front.key || sky.cutRows !== rows) {
+      sky.cutContext.clearRect(0, 0, rw, rh);
+      if (rows > 0) sky.cutContext.drawImage(front.canvas, 0, 0, rw, rows, 0, 0, rw, rows);
+      sky.cutKey = front.key; sky.cutRows = rows;
+    }
+    return sky.cut;
+  }
+
+  // ---- Mountains ----
+  function backdropMountains(hub, pipe) {
+    return { target: backdropCanvas(hub, 'premultiplied'), pipe: pipe, layers: {}, msaa: null, width: 0, height: 0,
+      draws: new Float32Array(MTN_DRAW_FLOATS * 64), drawBuffer: null, lights: new Float32Array(12 * 32), lightBuffer: null };
+  }
+
+  function backdropLayer(mtn, cfg) {
+    var baseY = SKY_ROWS * TILE + (cfg.baseYOffset || 0), range = mtnLayerRange(cfg), old = mtn.layers[cfg.seed];
+    if (old && old.first <= range.first && old.last >= range.last && old.baseY === baseY) return old;
+    var first = range.first - MTN_CACHE_MARGIN, last = range.last + MTN_CACHE_MARGIN;
+    var tris = mtnLayerTriangles(cfg, baseY, first, last), data = [], batches = {};
+    for (var i = 0; i < MTN_BATCHES.length; i++) {
+      var name = MTN_BATCHES[i];
+      batches[name] = { first: data.length / 2, count: tris[name].length / 2 };
+      for (var j = 0; j < tris[name].length; j++) data.push(tris[name][j]);
+    }
+    var bytes = new Float32Array(data), device = backdropGPU.device;
+    var buffer = device.createBuffer({ label: 'mountains', size: Math.max(8, bytes.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(buffer, 0, bytes);
+    if (old) old.buffer.destroy();
+    return mtn.layers[cfg.seed] = { first: first, last: last, baseY: baseY, buffer: buffer, batches: batches };
+  }
+
+  function drawMountainsWGPU(layers) {
+    if (!backdropActive() || ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over') return false;
+    var transform = ctx.getTransform(), ws = transform.a;
+    if (transform.b || transform.c || transform.d !== ws || ws <= 0) return false;
+    var mtn = backdropGPU.mtn, device = backdropGPU.device, band = mtnBand(layers, ws, transform.f), i, j;
+    if (band.bottom <= band.top) return true;
+    var w = canvas.width, h = band.bottom - band.top, max = device.limits.maxTextureDimension2D;
+    if (w > max || h > max) return false;
+    if (mtn.width !== w || mtn.height < h) {
+      // Grow in steps, so a camera move of one pixel never reallocates.
+      mtn.target.canvas.width = mtn.width = w; mtn.target.canvas.height = mtn.height = Math.min(max, Math.ceil(h / 64) * 64);
+      if (mtn.msaa) mtn.msaa.destroy();
+      mtn.msaa = device.createTexture({ label: 'mountain-msaa', size: [w, mtn.height], sampleCount: 4, format: backdropGPU.format,
+        // Samples live only inside the pass. Where supported, keep them in tile
+        // memory instead of allocating and touching a full multisample texture.
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | (GPUTextureUsage.TRANSIENT_ATTACHMENT || 0) });
+      mtn.msaaView = mtn.msaa.createView();
+    }
+    var list = [], lights = 0;
+    function add(buffer, first, count, x, y, color) {
+      if (!color || !count) return;
+      var at = list.length * MTN_DRAW_FLOATS, d = mtn.draws, rgb = typeof color === 'string' ? color.match(/[\d.]+/g) : [color.r, color.g, color.b];
+      if (at + MTN_DRAW_FLOATS > d.length) { mtn.draws = new Float32Array(d.length * 2); mtn.draws.set(d); d = mtn.draws; mtn.drawBuffer = null; }
+      d[at] = x; d[at + 1] = y; d[at + 2] = ws; d[at + 3] = w; d[at + 4] = mtn.height;
+      d[at + 5] = rgb[0] / 255; d[at + 6] = rgb[1] / 255; d[at + 7] = rgb[2] / 255;
+      list.push({ buffer: buffer, first: first, count: count });
+    }
+    for (i = 0; i < layers.length; i++) {
+      var cfg = layers[i], layer = backdropLayer(mtn, cfg), colors = mountainColors(cfg);
+      var x = transform.e + cam.x * cfg.parallax * ws, y = transform.f - band.top;
+      for (j = 0; j < MTN_BATCHES.length; j++) {
+        var batch = layer.batches[MTN_BATCHES[j]];
+        add(layer.buffer, batch.first, batch.count, x, y, colors[MTN_BATCHES[j] === 'body' ? 'fill' : MTN_BATCHES[j]]);
+      }
+      mtnEachLight(cfg, layer.baseY, function (lx, ly, rgb) {
+        if ((lights + 1) * 12 > mtn.lights.length) return;
+        mtn.lights.set([lx, ly, lx + 1, ly, lx, ly + 1, lx, ly + 1, lx + 1, ly, lx + 1, ly + 1], lights * 12);
+        add(null, lights * 6, 6, transform.e, y, rgb); lights++;
+      });
+    }
+    if (!mtn.drawBuffer) mtn.drawBuffer = device.createBuffer({ label: 'mountain-draws', size: mtn.draws.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    if (!mtn.lightBuffer) mtn.lightBuffer = device.createBuffer({ label: 'mountain-lights', size: mtn.lights.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(mtn.drawBuffer, 0, mtn.draws, 0, list.length * MTN_DRAW_FLOATS);
+    if (lights) device.queue.writeBuffer(mtn.lightBuffer, 0, mtn.lights, 0, lights * 12);
+    var encoder = device.createCommandEncoder();
+    var pass = encoder.beginRenderPass({ colorAttachments: [{ view: mtn.msaaView, resolveTarget: mtn.target.context.getCurrentTexture().createView(),
+      loadOp: 'clear', storeOp: 'discard', clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
+    pass.setPipeline(mtn.pipe); pass.setVertexBuffer(1, mtn.drawBuffer);
+    pass.setScissorRect(0, 0, w, h);
+    var bound = false;
+    for (i = 0; i < list.length; i++) {
+      var draw = list[i], buffer = draw.buffer || mtn.lightBuffer;
+      if (buffer !== bound) { pass.setVertexBuffer(0, buffer); bound = buffer; }
+      pass.draw(draw.count, 1, draw.first, i);
+    }
+    pass.end(); device.queue.submit([encoder.finish()]);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(mtn.target.canvas, 0, 0, w, h, 0, band.top, w, h); ctx.restore();
+    return true;
   }
 
   // ====== SURFACE TREES (165) ======
@@ -61677,15 +62301,17 @@
   // moving bodies still update separately at their existing cadence.
   var smokeTerrainMask = null;
   var smokeTerrainMaskBuilds = 0;
-  function smokeTerrainMaskPaint(oc, domainX, domainY, sxScale, syScale) {
+  // Returns the cached bitmap with its place in the world, or null when the
+  // caller has to paint the mask directly.
+  function smokeTerrainMaskUpdate(domainX, domainY, sxScale, syScale) {
     // A zoom changes the sampling scale every frame. Use the direct painter
     // during that short transition instead of repeatedly allocating bitmaps.
-    if (worldScale !== targetWorldScale) return false;
+    if (worldScale !== targetWorldScale) return null;
     // Keep the direct edge coverage at the world's hard side/bottom limits.
     // A filtered cached tile edge can otherwise leave isolated half-covered
     // pixels where the mask meets a completely empty off-world column.
     if (domainX < 0 || domainX + smokeFluidDomainWorldW > COLS * TILE ||
-        domainY + smokeFluidDomainWorldH > TOTAL_ROWS * TILE) return false;
+        domainY + smokeFluidDomainWorldH > TOTAL_ROWS * TILE) return null;
     var step = 4;
     var c0 = Math.floor(domainX / (TILE * step)) * step - 2;
     var r0 = Math.floor(domainY / (TILE * step)) * step - 2;
@@ -61696,7 +62322,7 @@
     // the cached image follows the camera at fractional pixel positions.
     var sx = sxScale * 2, sy = syScale * 2;
     var w = Math.ceil(cols * TILE * sx), h = Math.ceil(rows * TILE * sy);
-    if (!(w > 0 && h > 0) || w > 4096 || h > 4096 || cols * rows > 65536) return false;
+    if (!(w > 0 && h > 0) || w > 4096 || h > 4096 || cols * rows > 65536) return null;
     var left = Math.max(0, c0), right = Math.min(COLS - 1, c1);
     var path = buildVoidContourPath(r0, r1, left, right);
     var m = smokeTerrainMask;
@@ -61705,7 +62331,7 @@
     if (!m) {
       var cv = document.createElement('canvas');
       var mc = cv.getContext('2d');
-      if (!mc) return false;
+      if (!mc) return null;
       m = smokeTerrainMask = { canvas: cv, ctx: mc };
     }
     if (!m.cells || m.cells.length !== cols * rows) {
@@ -61775,10 +62401,16 @@
         mc.restore();
       }
       smokeTerrainMaskBuilds++;
+      m.x = x; m.y = y; m.version = smokeTerrainMaskBuilds;
     }
+    return m;
+  }
+  function smokeTerrainMaskPaint(oc, domainX, domainY, sxScale, syScale) {
+    var m = smokeTerrainMaskUpdate(domainX, domainY, sxScale, syScale);
+    if (!m) return false;
     oc.save();
     oc.imageSmoothingEnabled = true;
-    oc.drawImage(m.canvas, (x - domainX) * sxScale, (y - domainY) * syScale,
+    oc.drawImage(m.canvas, (m.x - domainX) * sxScale, (m.y - domainY) * syScale,
       m.canvas.width / 2, m.canvas.height / 2);
     oc.restore();
     return true;
@@ -63535,6 +64167,7 @@
   var smokeObstWaterBins = null;     // continuous particle density, reused on repaint
   var smokeObstWaterVY = null;       // density-weighted falling-water velocity
   var smokeObstWaterCanvas = null, smokeObstWaterCtx = null, smokeObstWaterImage = null;
+  var smokeObstWaterVersion = 0, smokeObstWaterDrawn = 0;   // pixels built, and the build the canvas holds
   var smokeObstWaterCache = null;
   var smokeObstWaterPrefix = null;
   var smokeObstWaterDirtyLeft = null, smokeObstWaterDirtyRight = null;
@@ -63643,13 +64276,9 @@
   var smokeFluidDomainCssW = 0;
   var smokeFluidDomainCssH = 0;
 
-  // v14.14 — Stage 6 — WebGPU smoke go-live. Once the WebGPU smoke port
-  // (js/smoke-wgpu.js) has its shared device + pipelines ready, it drives
-  // the smoke instead of the inlined WebGL SmokeFluid — the whole frame
-  // then runs on one graphics API (WebGPU + Canvas2D, zero WebGL), which
-  // removes the WebGPU<->WebGL interleave the perf hunt was chasing. Set
-  // SMOKE_WGPU_GOLIVE = false to force the WebGL SmokeFluid back.
-  var SMOKE_WGPU_GOLIVE = true;
+  // On desktop the smoke runs on the water's WebGPU device (js/smoke-wgpu.js)
+  // once its programs are ready. WebGL SmokeFluid stays for phones, browsers
+  // without WebGPU, and ?gpusmoke=0.
   var smokeWGPUDriving = false;          // true once the WebGPU smoke is the driver
   // The active smoke backend. Defaults to the WebGL SmokeFluid; smokeWGPU
   // takes over in smokeWGPUEnsure(). Every runtime smoke call (splat,
@@ -63843,6 +64472,19 @@
 
   function smokeFluidPositionDOM() {
     if (!smokeFluidCanvas) return;
+    if (smokeWGPUDriving) {
+      // This canvas is the view itself. The overscan is simulated but never
+      // drawn, and the console strip is left out of the draw, so the browser
+      // has no oversized layer or clip path to composite.
+      var px = isMobile ? SMOKE_RENDER_SCALE_MOBILE : SMOKE_RENDER_SCALE_DESKTOP;
+      var part = 1 / (1 + SMOKE_FLUID_OVERSCAN * 2), edge = SMOKE_FLUID_OVERSCAN * part;
+      smokeWGPU.view(Math.max(64, Math.round(viewW * px)), Math.max(64, Math.round(viewH * px)),
+        [edge, edge, part, part], consoleHeight() * px);
+      smokeFluidCanvas.style.left = smokeFluidCanvas.style.top = '0';
+      smokeFluidCanvas.style.width = viewW + 'px';
+      smokeFluidCanvas.style.height = viewH + 'px';
+      return;
+    }
     // Smoke canvas covers the full sim domain (viewport + overscan).
     // Center it on the viewport so the parent's overflow:hidden clips
     // the margin. Pure CSS — no per-frame JS layout cost.
@@ -63919,80 +64561,64 @@
     var mx = Math.round(res * ar);
     return (w > h) ? { w: mx, h: mn } : { w: mn, h: mx };
   }
-  function smokeWGPUApplyRes(w, h) {
-    var sres = smokeFluidScaledRes();
-    var sim = smokeWGPUResDims(sres.sim, w, h);
-    var dye = smokeWGPUResDims(sres.dye, w, h);
-    smokeWGPU.resize(sim.w, sim.h, dye.w, dye.h);
+  function smokeFluidOptions(res) {
+    // v11.60: SHADING is off on desktop. The shading pass differentiates the
+    // bilinear-filtered dye; the gradient kinks at every dye-texel boundary
+    // read as a faint grid once the viewport (so the on-screen texel size)
+    // is large. Mobile keeps it: small texels, no visible grid.
+    return { SIM_RESOLUTION: res.sim, DYE_RESOLUTION: res.dye, DENSITY_DISSIPATION: isMobile ? 0.2 : 0.15,
+      VELOCITY_DISSIPATION: isMobile ? 0.04 : 0.03, CURL: 14, SPLAT_RADIUS: 0.18, SHADING: isMobile };
   }
-  // v14.14 — Stage 6: the WebGPU-smoke twin of smokeFluidEnsure()'s WebGL
-  // setup. Adopts the WebGPU module's output canvas as the DOM-composited
-  // smoke layer (z-index 5, the same slot as the WebGL smoke canvas),
-  // sizes its sim/dye textures, and builds the obstacle silhouette
-  // canvas. Returns true (the GPU smoke is ready to drive).
+  // Both smoke fields live on the water's GPU device (js/smoke-wgpu.js) and
+  // share one canvas over the view. They keep the overscanned domain, grids
+  // and mask of the WebGL engine; only the drawing surface is smaller.
+  var smokeLayerShown = false;
   function smokeWGPUEnsure() {
-    if (!smokeFluidCanvas) {
+    var pxScale = isMobile ? SMOKE_RENDER_SCALE_MOBILE : SMOKE_RENDER_SCALE_DESKTOP;
+    var w = Math.max(64, Math.round(smokeFluidDomainCssW * pxScale));
+    var h = Math.max(64, Math.round(smokeFluidDomainCssH * pxScale));
+    if (smokeWGPUDriving && w === smokeFluidWidth && h === smokeFluidHeight) return true;
+    var options = smokeFluidOptions(smokeFluidScaledRes());
+    if (!smokeWGPUDriving) {
+      if (!smokeWGPU.ambient.init({ width: w, height: h }, options)) return false;
       smokeFluidCanvas = smokeWGPU.renderCanvas;
-      var pxScale = isMobile ? SMOKE_RENDER_SCALE_MOBILE : SMOKE_RENDER_SCALE_DESKTOP;
-      var w = Math.max(64, Math.round(smokeFluidDomainCssW * pxScale));
-      var h = Math.max(64, Math.round(smokeFluidDomainCssH * pxScale));
-      smokeFluidCanvas.width = w;
-      smokeFluidCanvas.height = h;
-      smokeFluidWidth = w;
-      smokeFluidHeight = h;
-      // DOM-insert as a sibling of the main canvas — z-index 5, the smoke
-      // layer the browser composites natively (same slot + CSS as the
-      // WebGL smoke canvas; see smokeFluidEnsure()).
-      smokeFluidCanvas.style.cssText =
-        'position:absolute;pointer-events:none;z-index:5;display:block;';
-      if (canvas && canvas.parentElement) {
-        canvas.parentElement.appendChild(smokeFluidCanvas);
-      }
-      smokeFluidPositionDOM();
-      smokeWGPUApplyRes(w, h);
-      // Obstacle silhouette canvas — desktop 768x576 / mobile 320x240,
-      // exactly as the WebGL path. smokeFluidPaintObstacle() drives it.
-      smokeFluidObstacleW = isMobile ? 320 : 768;
-      smokeFluidObstacleH = isMobile ? 240 : 576;
+      smokeFluidCanvas.setAttribute('aria-hidden', 'true');
+      smokeFluidCanvas.style.cssText = 'position:absolute;pointer-events:none;z-index:5;display:block;';
+      if (canvas && canvas.parentElement) canvas.parentElement.appendChild(smokeFluidCanvas);
+      smokeFluidObstacleW = 768; smokeFluidObstacleH = 576;
       smokeFluidObstacleCanvas = document.createElement('canvas');
       smokeFluidObstacleCanvas.width = smokeFluidObstacleW;
       smokeFluidObstacleCanvas.height = smokeFluidObstacleH;
       smokeFluidObstacleCtx = smokeFluidObstacleCanvas.getContext('2d');
-      smokeDriver = smokeWGPU;
-      smokeWGPUDriving = true;
-      smokeFluidActive = true;
-      try {
-        console.log('SmokeWGPU Stage 6: WebGPU smoke LIVE — ' + w + 'x' + h +
-          ' output canvas DOM-composited at z-index 5; the WebGL SmokeFluid ' +
-          'is bypassed (single-API frame).');
-      } catch (_) {}
+      smokeDriver = smokeWGPU.ambient;
+      smokeWGPUDriving = smokeFluidActive = true;
+    } else {
+      smokeDriver.config.SIM_RESOLUTION = options.SIM_RESOLUTION;
+      smokeDriver.config.DYE_RESOLUTION = options.DYE_RESOLUTION;
+      smokeDriver.resize(w, h);
     }
-    // Track viewport size — resize the canvas + sim textures on change.
-    var pxScale2 = isMobile ? SMOKE_RENDER_SCALE_MOBILE : SMOKE_RENDER_SCALE_DESKTOP;
-    var nw = Math.max(64, Math.round(smokeFluidDomainCssW * pxScale2));
-    var nh = Math.max(64, Math.round(smokeFluidDomainCssH * pxScale2));
-    if (nw !== smokeFluidWidth || nh !== smokeFluidHeight) {
-      smokeFluidWidth = nw; smokeFluidHeight = nh;
-      smokeFluidCanvas.width = nw;
-      smokeFluidCanvas.height = nh;
-      smokeWGPUApplyRes(nw, nh);
-    }
+    smokeFluidWidth = w; smokeFluidHeight = h;
+    smokeFluidPositionDOM();
     return true;
+  }
+  // The device can only disappear on a phone without ending the session.
+  // Hand both fields back to WebGL, starting from clear air.
+  function smokeWGPURetire() {
+    if (!smokeWGPUDriving) return;
+    if (smokeFluidCanvas && smokeFluidCanvas.parentNode) smokeFluidCanvas.parentNode.removeChild(smokeFluidCanvas);
+    smokeWGPUDriving = smokeFluidActive = smokeLayerShown = false;
+    smokeFluidCanvas = rigExhaustCanvas = rigExhaustContext = rigExhaustFluid = null;
+    smokeFluidWidth = smokeFluidHeight = 0;
+    smokeDriver = SmokeFluid;
+    smokeObstPrevCamX = NaN;
   }
   function smokeFluidEnsure() {
     if (smokeFluidDisabled) return false;
     if (!SmokeFluid) return false;
     smokeFluidUpdateDomain();
-    // v14.14 — Stage 6: the WebGPU smoke port drives the smoke once its
-    // shared device + pipelines + output canvas are ready (single-API
-    // frame). updateSmoke() only reaches here when smokeWGPU is
-    // ready-or-dead, so this is stable. renderCanvas can be null if the
-    // module built its pipelines but the webgpu output canvas failed —
-    // in that case fall through to the WebGL SmokeFluid below.
-    if (SMOKE_WGPU_GOLIVE && smokeWGPU && smokeWGPU.available &&
-        smokeWGPU.pipelinesReady && !smokeWGPU.failed && smokeWGPU.renderCanvas) {
-      return smokeWGPUEnsure();
-    }
+    // updateSmoke() waits until the WebGPU engine is ready or has failed,
+    // so the choice between the engines is made once.
+    if (smokeWGPU && smokeWGPU.pipelinesReady && !smokeWGPU.failed && smokeWGPUEnsure()) return true;
     if (!smokeFluidCanvas) {
       smokeFluidCanvas = document.createElement('canvas');
       var pxScale = isMobile ? SMOKE_RENDER_SCALE_MOBILE : SMOKE_RENDER_SCALE_DESKTOP;
@@ -64013,17 +64639,7 @@
         canvas.parentElement.appendChild(smokeFluidCanvas);
       }
       smokeFluidPositionDOM();
-      var sres = smokeFluidScaledRes();
-      // v11.60 — SHADING off on desktop. The shading pass differentiates the
-      // bilinear-filtered dye; the gradient kinks at every dye-texel boundary
-      // read as a faint grid once the viewport (so the on-screen texel size)
-      // is large. Mobile keeps it — small texels, no visible grid.
-      var opts = isMobile
-        ? { SIM_RESOLUTION: sres.sim, DYE_RESOLUTION: sres.dye, DENSITY_DISSIPATION: 0.2,
-            VELOCITY_DISSIPATION: 0.04, CURL: 14, SPLAT_RADIUS: 0.18, SHADING: true }
-        : { SIM_RESOLUTION: sres.sim, DYE_RESOLUTION: sres.dye, DENSITY_DISSIPATION: 0.15,
-            VELOCITY_DISSIPATION: 0.03, CURL: 14, SPLAT_RADIUS: 0.18, SHADING: false };
-      if (!SmokeFluid.init(smokeFluidCanvas, opts)) {
+      if (!SmokeFluid.init(smokeFluidCanvas, smokeFluidOptions(smokeFluidScaledRes()))) {
         smokeFluidDisabled = true;
         smokeFluidCanvas = null;
         console.warn('SmokeFluid init failed — falling back to SPH grid sim.');
@@ -64160,8 +64776,6 @@
     var _opd0 = performance.now();
     var oc = smokeFluidObstacleCtx;
     var ow = smokeFluidObstacleW, oh = smokeFluidObstacleH;
-    oc.setTransform(1, 0, 0, 1, 0, 0);
-    oc.clearRect(0, 0, ow, oh);
     var domainX = cam.x - smokeFluidMarginWorldX;
     var domainY = cam.y - smokeFluidMarginWorldY;
     var sxScale = ow / smokeFluidDomainWorldW;
@@ -64172,7 +64786,14 @@
     var endRow = Math.floor((domainY + smokeFluidDomainWorldH) / TILE) + 1;
 
     var _terrainMaskT = performance.now();
-    if (!smokeTerrainMaskPaint(oc, domainX, domainY, sxScale, syScale)) {
+    // The WebGPU engine draws the cached rock bitmap into its own mask. Only
+    // the moments without a cached bitmap still go through this canvas.
+    var rock = smokeWGPUDriving ? smokeTerrainMaskUpdate(domainX, domainY, sxScale, syScale) : null;
+    if (!rock) {
+      oc.setTransform(1, 0, 0, 1, 0, 0);
+      oc.clearRect(0, 0, ow, oh);
+    }
+    if (!rock && !smokeTerrainMaskPaint(oc, domainX, domainY, sxScale, syScale)) {
       // Pass 1 — opaque coverage for every tile that has any visual material.
       // Use sub-pixel positions (no Math.floor) so the obstacle edge moves
       // continuously with the camera. If we snapped to integer pixels here,
@@ -64253,9 +64874,10 @@
 
     // The rig material shares terrain, but water enters its live coupling
     // field instead of deleting dye through the ambient smoke's water mask.
-    if (rigExhaustFluid && rigExhaustNeedsStep())
+    if (!rock && rigExhaustFluid && rigExhaustNeedsStep())
       rigExhaustFluid.setObstacleAlpha(smokeFluidObstacleCanvas);
 
+    var wetRect = null;
     // Pass 4: water still blocks smoke using the asynchronous CPU mirror.
     // Reconstruct a continuous density mask instead of switching whole 8 px
     // squares between clear, rim and solid. Those switches punched visible
@@ -64417,7 +65039,7 @@
             rgba[bi * 4 + 3] = Math.round(255 * coverage * (1 - 0.6 * falling));
           }
         }
-        smokeObstWaterCtx.putImageData(smokeObstWaterImage, 0, 0);
+        smokeObstWaterVersion++;
         if (canCache) {
           var frozenCopy = cached && cached.frozen.length === liquidCount ? cached.frozen : new Uint8Array(liquidCount);
           for (var fi = 0; fi < liquidCount; fi++) frozenCopy[fi] = liquidFrozen[fi];
@@ -64428,19 +65050,33 @@
         smokeObstWaterRememberPrefix(priorPrefix, prefixStart,
           prefixXWords, prefixYWords, prefixVYWords, liquidCount);
       }
-      oc.save();
-      oc.imageSmoothingEnabled = true;
       // A density sample is at a pixel's centre, hence the half-cell offset.
-      oc.drawImage(smokeObstWaterCanvas,
-        (originX - BIN * 0.5 - domainX) * sxScale, (originY - BIN * 0.5 - domainY) * syScale,
-        binsW * BIN * sxScale, binsH * BIN * syScale);
-      oc.restore();
+      var wetX = (originX - BIN * 0.5 - domainX) * sxScale, wetY = (originY - BIN * 0.5 - domainY) * syScale;
+      var wetW = binsW * BIN * sxScale, wetH = binsH * BIN * syScale;
+      if (rock) wetRect = [wetX / ow, wetY / oh, (wetX + wetW) / ow, (wetY + wetH) / oh];
+      else {
+        if (smokeObstWaterDrawn !== smokeObstWaterVersion) {
+          smokeObstWaterCtx.putImageData(smokeObstWaterImage, 0, 0);
+          smokeObstWaterDrawn = smokeObstWaterVersion;
+        }
+        oc.save();
+        oc.imageSmoothingEnabled = true;
+        oc.drawImage(smokeObstWaterCanvas, wetX, wetY, wetW, wetH);
+        oc.restore();
+      }
       smokeObstDbgSrc = 'mirror';
     }
 
     perfMark('update.smokeObstacleDraw', _opd0);
     var _opu0 = performance.now();
-    smokeDriver.setObstacleAlpha(smokeFluidObstacleCanvas);
+    if (rock) {
+      var rockX = (rock.x - domainX) * sxScale / ow, rockY = (rock.y - domainY) * syScale / oh;
+      smokeWGPU.paintMask(ow, oh, rock.canvas, rock.version,
+        [rockX, rockY, rockX + rock.canvas.width / 2 / ow, rockY + rock.canvas.height / 2 / oh],
+        wetRect && smokeObstWaterImage, smokeObstWaterVersion, wetRect);
+      smokeWGPU.ambient.setMasked(true);
+      smokeWGPU.exhaust.setMasked(true);
+    } else smokeDriver.setObstacleAlpha(smokeFluidObstacleCanvas);
     perfMark('update.smokeObstacleUpload', _opu0);
   }
 
@@ -64691,7 +65327,12 @@
     // is run the display shader. CSS positioning is constant unless
     // the viewport resizes; resize() updates it.
     var _ts0 = performance.now();
-    smokeDriver.displayPass();
+    if (smokeWGPUDriving) {
+      // One submission carries both fields' steps and this drawing. Air that
+      // has cleared is not drawn, and the empty layer leaves the page.
+      if (smokeAwakeT > 0) smokeDriver.displayPass();
+      smokeLayerShown = smokeWGPU.present();
+    } else smokeDriver.displayPass();
     perfMark('render.smoke', _ts0);
   }
 
@@ -64702,13 +65343,9 @@
     if (!PERF_DISABLE_ROCKET) updateRocketPlume(dt);
     perfMark('update.smokeRocketPlume', _us1);
     if (PERF_DISABLE_SMOKE_FLUID) return;   // fluid sim gated separately
-    // v14.14 — Stage 6: if WebGPU smoke is intended but its shared device
-    // is still initialising, render no smoke this frame — do NOT spin up
-    // the SPH fallback (that is reserved for when GPU smoke truly fails).
-    if (SMOKE_WGPU_GOLIVE && smokeWGPU && !smokeWGPU.failed &&
-        !(smokeWGPU.available && smokeWGPU.pipelinesReady)) {
-      return;
-    }
+    // While the shared device or the smoke programs are still starting,
+    // draw no smoke. Starting WebGL now would choose the engine too early.
+    if (smokeWGPU && !smokeWGPU.failed && !smokeWGPU.pipelinesReady) return;
     // Prefer the GPU path (WebGPU smoke, else the WebGL SmokeFluid). Falls
     // through to the SPH grid below only if neither GPU path can run.
     if (smokeFluidEnsure()) {
@@ -64954,7 +65591,7 @@
 
   function rigExhaustAvailable() {
     return !!(rigExhaustFluid && rigExhaustFluid.isReady() && !rigExhaustFailed &&
-      rigExhaustContext && !rigExhaustContext.isContextLost());
+      (smokeWGPUDriving || (rigExhaustContext && !rigExhaustContext.isContextLost())));
   }
   function rigExhaustGL() { return rigExhaustContext; }
   function rigExhaustIsCustom() {
@@ -65000,8 +65637,23 @@
     // A new source can wake in a stationary world. Refresh its terrain mask.
     smokeObstPrevCamX = NaN;
   }
+  var rigExhaustW = 0, rigExhaustH = 0;
+  function rigExhaustOptions() {
+    return { SIM_RESOLUTION: isMobile ? 112 : 224, DYE_RESOLUTION: isMobile ? 320 : 640,
+      PRESSURE_ITERATIONS: isMobile ? 13 : 20, SHADING: false,
+      DENSITY_DISSIPATION: 0.3, VELOCITY_DISSIPATION: 0.15, CURL: 12 };
+  }
   function rigExhaustEnsure() {
     if (rigExhaustFailed || !smokeFluidCanvas || !SmokeFluid.create) return false;
+    if (!rigExhaustFluid && smokeWGPUDriving) {
+      // The second field of the shared engine. It has no canvas or context
+      // of its own, and its programs were compiled with the first field's.
+      rigExhaustFluid = smokeWGPU.exhaust;
+      rigExhaustFluid.init({ width: smokeFluidWidth, height: smokeFluidHeight }, rigExhaustOptions());
+      rigExhaustW = smokeFluidWidth; rigExhaustH = smokeFluidHeight;
+      rigExhaustApply(true);
+      smokeObstPrevCamX = NaN;
+    }
     if (!rigExhaustFluid) {
       rigExhaustCanvas = document.createElement('canvas');
       rigExhaustCanvas.width = smokeFluidWidth;
@@ -65009,11 +65661,8 @@
       rigExhaustCanvas.setAttribute('aria-hidden', 'true');
       rigExhaustCanvas.style.cssText = 'position:absolute;pointer-events:none;z-index:5;display:block;';
       rigExhaustFluid = SmokeFluid.create();
-      if (!rigExhaustFluid.init(rigExhaustCanvas, {
-        SIM_RESOLUTION: isMobile ? 112 : 224, DYE_RESOLUTION: isMobile ? 320 : 640,
-        PRESSURE_ITERATIONS: isMobile ? 13 : 20, SHADING: false,
-        DENSITY_DISSIPATION: 0.3, VELOCITY_DISSIPATION: 0.15, CURL: 12
-      })) {
+      rigExhaustW = smokeFluidWidth; rigExhaustH = smokeFluidHeight;
+      if (!rigExhaustFluid.init(rigExhaustCanvas, rigExhaustOptions())) {
         rigExhaustFailed = true; rigExhaustCanvas = null; rigExhaustFluid = null;
         return false;
       }
@@ -65042,7 +65691,8 @@
       rigExhaustApply(true);
       smokeObstPrevCamX = NaN;
     }
-    if (rigExhaustCanvas.width !== smokeFluidWidth || rigExhaustCanvas.height !== smokeFluidHeight) {
+    if (rigExhaustW !== smokeFluidWidth || rigExhaustH !== smokeFluidHeight) {
+      rigExhaustW = smokeFluidWidth; rigExhaustH = smokeFluidHeight;
       rigExhaustFluid.resize(smokeFluidWidth, smokeFluidHeight);
       rigExhaustPrevX = rigExhaustPrevY = null;
       rigExhaustDirty = true;
@@ -65111,7 +65761,9 @@
     if (rigExhaustAwake <= 0) { rigExhaustFluid.clear(); rigExhaustDirty = true; }
   }
   function rigExhaustDraw() {
-    if (rigExhaustAvailable() && rigExhaustDirty) {
+    // The shared canvas is redrawn every frame, so a plume stays listed for
+    // as long as it is in the air. A WebGL canvas keeps its last picture.
+    if (rigExhaustAvailable() && (smokeWGPUDriving ? rigExhaustAwake > 0 : rigExhaustDirty)) {
       rigExhaustFluid.displayPass();
       rigExhaustDirty = false;
     }
@@ -93606,6 +94258,28 @@
     ctx.beginPath(); ctx.arc(ex + px, ey + py, er * 0.44, 0, Math.PI * 2); ctx.fill();
   }
 
+  // A canvas filter runs over everything the clip lets through. Unclipped, a
+  // wake a few dozen pixels wide blurred the whole screen twice a frame, and
+  // every arriving slime cost a third of the GPU until it landed. Clip to
+  // whole pixels just past the widest blur; the wake itself is unchanged.
+  function skySlimeClipWake(trail) {
+    var m = ctx.getTransform(), x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (var i = 0; i < trail.length; i++) {
+      var p = trail[i], w = p.r * 1.13;
+      for (var c = 0; c < 4; c++) {
+        var x = p.x + (c & 1 ? w : -w), y = p.y + (c & 2 ? w : -w);
+        var px = m.a * x + m.c * y + m.e, py = m.b * x + m.d * y + m.f;
+        if (px < x0) x0 = px; if (px > x1) x1 = px;
+        if (py < y0) y0 = py; if (py > y1) y1 = py;
+      }
+    }
+    x0 = Math.max(0, Math.floor(x0) - 12); y0 = Math.max(0, Math.floor(y0) - 12);
+    x1 = Math.min(canvas.width, Math.ceil(x1) + 12); y1 = Math.min(canvas.height, Math.ceil(y1) + 12);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath(); ctx.rect(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0)); ctx.clip();
+    ctx.setTransform(m);
+  }
+
   function skySlimeDraw() {
     ctx.save();
     for (var i = 0; i < skySlimes.length; i++) {
@@ -93631,6 +94305,7 @@
       // string of visible beads, especially against the pale daytime sky.
       if (trail.length > 1) {
         var first = trail[0], last = trail[trail.length - 1];
+        ctx.save(); skySlimeClipWake(trail);
         for (var layer = 0; layer < 2; layer++) {
           ctx.filter = layer ? 'blur(0.6px)' : 'blur(2.8px)';
           var wake = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
@@ -93652,7 +94327,7 @@
           }
           ctx.closePath(); ctx.fill();
         }
-        ctx.filter = 'none';
+        ctx.restore();
       }
       ctx.globalAlpha = 1;
       skySlimeDrawBody(s);
@@ -94279,6 +94954,40 @@
     return step;
   }
 
+  /* ---- GPU backlog gate (v29.11.0) ----
+     Nothing else stops frames piling up behind a busy GPU: the loop keeps
+     handing over new ones on time while the picture falls 20 or more frames
+     behind the controls. Watch how many frames the GPU has not finished and
+     let one display slot pass when that reaches about 26 ms worth. The player
+     sees a single repeated frame, and the controls stay current. A GPU that
+     keeps up has one or two frames in hand and never gets here.
+     `?gpugate=0` turns it off. */
+  var GPU_GATE = !/[?&]gpugate=0(?:&|$)/i.test(location.search);
+  var gpuGateSent = new Float64Array(32), gpuGateHead = 0, gpuGateTail = 0, gpuGateEpoch = 0;
+  var gpuGateSkips = 0, gpuGateStrikes = 0;
+  function gpuGateWait(now) {
+    var waiting = gpuGateHead - gpuGateTail;
+    if (!GPU_GATE || waiting < 2) return false;
+    var slot = simNominal * 1000, age = now - gpuGateSent[gpuGateTail & 31];
+    if (waiting < Math.max(3, Math.ceil(26 / slot)) && age < Math.max(40, slot * 3.5)) return false;
+    if (age > 400) {
+      // A stall, a lost device or a missed callback must never hold the game.
+      // Forget these frames, and give up on the gate if it keeps happening.
+      gpuGateEpoch++; gpuGateHead = gpuGateTail = 0;
+      if (++gpuGateStrikes > 2) GPU_GATE = false;
+      return false;
+    }
+    gpuGateSkips++;
+    return true;
+  }
+  function gpuGateMark() {
+    var water = liquidWGPU, epoch = gpuGateEpoch;
+    if (!GPU_GATE || isMobile || !water || !water.queue || water.failed || gpuGateHead - gpuGateTail >= 31) return;
+    gpuGateSent[gpuGateHead++ & 31] = performance.now();
+    function finished() { if (epoch === gpuGateEpoch) { gpuGateTail++; gpuGateStrikes = 0; } }
+    try { water.queue.onSubmittedWorkDone().then(finished, finished); } catch (e) { gpuGateHead--; }
+  }
+
   /* ---- Game Loop ---- */
   var ledgerPadHeld = {};
   var cargoManifestPadHeld = {};
@@ -94315,6 +95024,8 @@
     // bail without rescheduling so the loop dies and the chips idle. resumeGame
     // re-kicks it. (pauseGame also cancels the pending handle; this is backup.)
     if (gamePaused || mobileLandscapeBlocked) { gameRafId = 0; return; }
+    // The next frame picks up this slot's time through its longer interval.
+    if (gpuGateWait(performance.now())) { gameRafId = demoActivity.requestFrame(loop); return; }
     // A modal can close after the timestamp of the next queued frame.
     // Such a frame has no simulation time, never a negative timestep.
     var frameIntervalMs = Math.max(0,time - lastTime);
@@ -94850,6 +95561,7 @@
     // v11.80 — render PERF_STRESS times so the true frame cost surfaces past
     // a vsync cap. Default 1 = normal; ?stress=N multiplies it.
     for (var _sk = 0; _sk < PERF_STRESS; _sk++) render();
+    gpuGateMark();
     var _t5 = performance.now();
     perfRecord('update.main', _t1 - _t0);
     perfRecord('render.total', _t5 - _t4);
@@ -94932,11 +95644,9 @@
       liquidWGPU = null;
     }
     hearthFirePrepare();
-    // v14.8 — WebGPU smoke port, Stage 1. Created dormant; it shares the
-    // liquid module's GPUDevice (one WebGPU device for the whole game).
-    // v14.28+ — smoke stays on WebGL (USE_WEBGPU_SMOKE off); only the water
-    // uses WebGPU, for the big-pond A/B test.
-    smokeWGPU = (USE_WEBGPU_SMOKE && window.SmokeWGPU) ? window.SmokeWGPU.create({ liquid: liquidWGPU }) : null;
+    // Both smoke fields borrow the water's GPUDevice (one for the game).
+    smokeWGPU = (USE_WEBGPU_SMOKE && !isMobile && window.SmokeWGPU && liquidWGPU) ? window.SmokeWGPU.create({ liquid: liquidWGPU }) : null;
+    backdropGPU = backdropGPUCreate(liquidWGPU);
     // The staged WebGPU jello port is dormant; CPU slimes remain live. Its
     // hardware diagnostic belongs in developer sessions or an explicit
     // ?jellogpucheck=1 boot, instead of compiling and testing on every visit.
@@ -97196,8 +97906,8 @@
       gm.smoke = smokeTune;
       // Runtime material changes preserve the existing GPU fluid domain.
       gm.smokePhysics = function (values, seconds) {
-        if (values === undefined) return SmokeFluid.getPhysics();
-        return SmokeFluid.setPhysics(values, seconds);
+        if (values === undefined) return smokeDriver.getPhysics();
+        return smokeDriver.setPhysics(values, seconds);
       };
       gm.fireplace = fireplaceTune;
       gm.rocket = rocketTune;

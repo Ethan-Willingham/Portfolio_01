@@ -135,6 +135,10 @@
     return true;
   }
 
+  // Scratch counts for one scan's window, zero between scans. Hashing every
+  // particle into the occupancy maps took over a millisecond; counting here
+  // first writes each occupied cell to them once.
+  var rainScanAll = new Uint32Array(0), rainScanWater = new Uint32Array(0), rainScanTouched = new Int32Array(0);
   // One slow scan maintains contact occupancy and streams rain outside the
   // solver's camera window. Saved rain uses this same bounded coordinate list.
   function rainScan(dt) {
@@ -194,6 +198,11 @@
       delete rain.dampCells[mark.key];
       rain.damp[d] = rain.damp[rain.damp.length - 1]; rain.damp.pop();
     }
+    var firstCol = Math.floor(x0 / 6), firstRow = Math.floor(y0 / 6), touched = 0;
+    var gridW = Math.floor(x1 / 6) - firstCol + 1, gridSize = gridW * (Math.floor(y1 / 6) - firstRow + 1);
+    if (rainScanAll.length < gridSize) {
+      rainScanAll = new Uint32Array(gridSize); rainScanWater = new Uint32Array(gridSize); rainScanTouched = new Int32Array(gridSize);
+    }
     for (var i = liquidCount - 1; i >= 0; i--) {
       if (liquidType[i] === 5) continue;
       var x = liquidX[i], y = liquidY[i], lake = rainLakeAt(x, y);
@@ -218,11 +227,18 @@
       }
       // All liquid surfaces receive raindrops, including mineral baths.
       if (x >= x0 && x <= x1 && y >= y0 && y <= y1) {
-        var key = rainCell(x, y);
-        cells[key] = (cells[key] || 0) + 1;
-        minCell = Math.min(minCell, key); maxCell = Math.max(maxCell, key);
-        if (liquidType[i] === 0) waterCells[key] = (waterCells[key] || 0) + 1;
+        var spot = (Math.floor(y / 6) - firstRow) * gridW + Math.floor(x / 6) - firstCol;
+        if (rainScanAll[spot]++ === 0) rainScanTouched[touched++] = spot;
+        if (liquidType[i] === 0) rainScanWater[spot]++;
       }
+    }
+    var keyRow = rainCell(0, 6), firstKey = firstRow * keyRow + firstCol;
+    for (var n = 0; n < touched; n++) {
+      var filled = rainScanTouched[n], key = firstKey + Math.floor(filled / gridW) * keyRow + filled % gridW;
+      cells[key] = rainScanAll[filled];
+      if (rainScanWater[filled]) waterCells[key] = rainScanWater[filled];
+      minCell = Math.min(minCell, key); maxCell = Math.max(maxCell, key);
+      rainScanAll[filled] = rainScanWater[filled] = 0;
     }
     // A partly streamed lake collapses under gravity before the rest
     // arrives. Wake the basin together, but keep the trickle budget for

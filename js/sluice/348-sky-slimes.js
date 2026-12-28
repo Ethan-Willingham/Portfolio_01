@@ -976,6 +976,28 @@
     ctx.beginPath(); ctx.arc(ex + px, ey + py, er * 0.44, 0, Math.PI * 2); ctx.fill();
   }
 
+  // A canvas filter runs over everything the clip lets through. Unclipped, a
+  // wake a few dozen pixels wide blurred the whole screen twice a frame, and
+  // every arriving slime cost a third of the GPU until it landed. Clip to
+  // whole pixels just past the widest blur; the wake itself is unchanged.
+  function skySlimeClipWake(trail) {
+    var m = ctx.getTransform(), x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (var i = 0; i < trail.length; i++) {
+      var p = trail[i], w = p.r * 1.13;
+      for (var c = 0; c < 4; c++) {
+        var x = p.x + (c & 1 ? w : -w), y = p.y + (c & 2 ? w : -w);
+        var px = m.a * x + m.c * y + m.e, py = m.b * x + m.d * y + m.f;
+        if (px < x0) x0 = px; if (px > x1) x1 = px;
+        if (py < y0) y0 = py; if (py > y1) y1 = py;
+      }
+    }
+    x0 = Math.max(0, Math.floor(x0) - 12); y0 = Math.max(0, Math.floor(y0) - 12);
+    x1 = Math.min(canvas.width, Math.ceil(x1) + 12); y1 = Math.min(canvas.height, Math.ceil(y1) + 12);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath(); ctx.rect(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0)); ctx.clip();
+    ctx.setTransform(m);
+  }
+
   function skySlimeDraw() {
     ctx.save();
     for (var i = 0; i < skySlimes.length; i++) {
@@ -1001,6 +1023,7 @@
       // string of visible beads, especially against the pale daytime sky.
       if (trail.length > 1) {
         var first = trail[0], last = trail[trail.length - 1];
+        ctx.save(); skySlimeClipWake(trail);
         for (var layer = 0; layer < 2; layer++) {
           ctx.filter = layer ? 'blur(0.6px)' : 'blur(2.8px)';
           var wake = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
@@ -1022,7 +1045,7 @@
           }
           ctx.closePath(); ctx.fill();
         }
-        ctx.filter = 'none';
+        ctx.restore();
       }
       ctx.globalAlpha = 1;
       skySlimeDrawBody(s);

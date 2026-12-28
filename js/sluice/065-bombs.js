@@ -294,6 +294,7 @@
       var rad = isLarge ? 0.045 : 0.025;
       smokeDriver.splat(uv.uvX, uv.uvY, 0, 0.09, { r: 0.30, g: 0.26, b: 0.22 }, rad);
       smokeDriver.splat(uv.uvX, uv.uvY, 0, 0.05, { r: 0.50, g: 0.36, b: 0.18 }, rad * 0.5);
+      smokeMarkActive();   // a blast can be the only smoke in a quiet mine
     } catch (e) {}
   }
 

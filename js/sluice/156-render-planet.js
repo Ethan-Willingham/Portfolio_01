@@ -71,7 +71,24 @@
     var key = clock + ':' + Math.round(moonPhase * 1000) + ':' + SUN.altitude_deg + ':' + SUN.azimuth_deg +
       ':' + Math.round(air.r / 4) + ':' + Math.round(air.g / 4) + ':' + Math.round(air.b / 4);
     if (P.lightKey === key) return;
-    P.lightKey = key;
+    // While the clock runs, the light steps about five times a second. Paint
+    // the next picture a few rows per frame behind the one on screen. A first
+    // picture, a jump in time or a new moon phase paints at once.
+    var job = P.painting, step = Math.abs(clock - P.lightClock);
+    if (!job) {
+      job = { key: key, clock: clock, moon: moonPhase, light: planetLight(clock), at: P.top * P.canvas.width };
+      if (P.lightKey && P.lightMoon === moonPhase && Math.min(step, 1 - step) < 3.5 / 2400) P.painting = job;
+    }
+    var end = P.painting ? Math.min(P.material.length, job.at + Math.ceil((P.material.length - P.top * P.canvas.width) / 8)) : P.material.length;
+    paintPlanetSurface(P, job.light, job.at, end);
+    job.at = end;
+    if (end < P.material.length) return;
+    P.painting = null;
+    P.lightKey = job.key; P.lightClock = job.clock; P.lightMoon = job.moon;
+    P.ctx.putImageData(P.img, 0, 0);
+  }
+
+  function planetLight(clock) {
     var arc = computeSunElevation(clock);
     var altitude = Math.sin(arc) * SUN.altitude_deg * Math.PI / 180;
     var azimuth = Math.cos(arc) * SUN.azimuth_deg * Math.PI / 180;
@@ -84,8 +101,14 @@
     var landNight = nightSkyHexRGB(SKY.planetLandNight), land = nightSkyHexRGB(SKY.planetLand);
     var coast = nightSkyHexRGB(SKY.planetCoast), cloud = nightSkyHexRGB(SKY.planetCloud);
     var warm = nightSkyHexRGB(SKY.planetDusk);
-    var bytes = P.img.data;
-    for (var i = P.top * P.canvas.width; i < P.material.length; i++) {
+    return { sx: sx, sy: sy, sz: sz, day: day, dusk: dusk, moon: moon, oceanNight: oceanNight, ocean: ocean, landNight: landNight,
+      land: land, coast: coast, cloud: cloud, warm: warm, air: { r: atmosHorizonRGB.r, g: atmosHorizonRGB.g, b: atmosHorizonRGB.b } };
+  }
+  function paintPlanetSurface(P, L, from, end) {
+    var sx = L.sx, sy = L.sy, sz = L.sz, day = L.day, dusk = L.dusk, moon = L.moon, air = L.air;
+    var oceanNight = L.oceanNight, ocean = L.ocean, landNight = L.landNight, land = L.land;
+    var coast = L.coast, cloud = L.cloud, warm = L.warm, bytes = P.img.data;
+    for (var i = from; i < end; i++) {
       if (!P.material[i]) continue;
       var isLand = P.material[i] === 2, night = isLand ? landNight : oceanNight;
       var base = isLand ? land : ocean;
@@ -121,7 +144,6 @@
       valueB += (air.b - valueB) * haze;
       bytes[at + 2] = Math.round(valueB);
     }
-    P.ctx.putImageData(P.img, 0, 0);
   }
 
   function drawPlanetSurface(cw, ch, skyBottomPx) {

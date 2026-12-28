@@ -21,6 +21,7 @@ function build(source,fixture){
  var PLAYER_W=32,PLAYER_H=30,rocketIntensity=fixture.intensity;
  var rayCalls=0;
  function liquidWorldSolidAt(x,y){return fixture.terrain==='floor'?y>=500:fixture.terrain==='wall'?x>=550:fixture.terrain==='corner'?(x>=550||y>=500):false;}
+ function liquidWorldSolidGrid(out,x0,y0,step,w,h){for(var r=0;r<h;r++)for(var c=0;c<w;c++)out[r*w+c]=liquidWorldSolidAt(x0+c*step,y0+r*step)?1:0;}
  function liquidPointInMiner(x,y){return x>=player.x+4&&x<=player.x+28&&y>=player.y+3&&y<=player.y+29;}
  function rocketNozzles(){return fixture.nozzles;}
  function rocketExhaustDir(){return fixture.direction;}

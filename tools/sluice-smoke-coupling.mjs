@@ -92,7 +92,9 @@ try {
   });
   await send('Runtime.enable'); await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: `http://127.0.0.1:${port}/grand-motherload.html?nosave=1&nopause=1&tod=0.35` });
+  // Reads the solver's WebGL fields, so it runs the WebGL fallback. The GPU
+  // solver is compared with it in perf/smoke-webgpu-parity.mjs.
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/grand-motherload.html?nosave=1&nopause=1&tod=0.35&gpusmoke=0` });
   for (let i = 0; i < 300; i++) {
     if (await evaluate(`typeof __smokeCouplingTest==='function' && __smokeCouplingTest("introPhase==='done' && SmokeFluid.isReady() && rigExhaustAvailable()")`)) break;
     await sleep(100);
@@ -100,7 +102,7 @@ try {
   check('game boots with both smoke solvers and the coupling helpers', await game(`
     introPhase==='done' && SmokeFluid.isReady() && rigExhaustAvailable() &&
     typeof rocketSmokeCouple==='function' && typeof smokeFluidMovingBodies==='function'`));
-  await game(`cancelAnimationFrame(gameRafId);gameRafId=0;
+  await game(`demoActivity.cancelFrame(gameRafId);gameRafId=0;
     gameOver=false;gameWon=false;shopOpen=false;shopState='closed';ledgerOpen=false;cargoManifestOpen=false;
     roverMode=false;drilling=null;PERF_DISABLE_ROCKET=false;PERF_DISABLE_SMOKE_FLUID=false;rocketTune.enabled=true;
     player.drillGlideT=0;player.lastMoveU=true;player.thrusting=true;player.fuel=100;player.vx=player.vy=0;

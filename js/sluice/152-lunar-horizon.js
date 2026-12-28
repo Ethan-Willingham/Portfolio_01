@@ -7,14 +7,15 @@
     if (!lunarRange) lunarRange = buildLunarRange(false);
     if (!lunarMare) lunarMare = buildLunarRange(true);
     function read(plate) {
-      var pixels = plate.getContext('2d').getImageData(0, 0, 1024, plate.height).data;
+      // The painter's own pixels: reading them back from the GPU stalls it.
+      var pixels = new Uint8ClampedArray(plate.ink.buffer);
       var peaks = new Uint8Array(1024);
       for (var x = 0; x < 1024; x++) {
         var y = 0;
         while (y < plate.height - 1 && !pixels[(y * 1024 + x) * 4 + 3]) y++;
         peaks[x] = y;
       }
-      return {pixels:pixels, words:new Uint32Array(pixels.buffer), peaks:peaks};
+      return {pixels:pixels, words:plate.ink, peaks:peaks};
     }
     return {far:read(lunarRange), near:read(lunarMare), frame:lunarPlate(1, 1)};
   }

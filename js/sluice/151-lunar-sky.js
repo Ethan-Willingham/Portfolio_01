@@ -21,12 +21,31 @@
     return v * v * (3 - 2 * v);
   }
 
+  // The plates are painted during the climb, never all in one frame. The
+  // painters below take a number of steps and return null until they are
+  // done, or finish at once when called without one. A bake gets about a
+  // quarter of each frame, and more only if the rig climbs so fast that the
+  // art would first show (at approach `due`) before it is ready.
+  var lunarBakeP = 0, lunarBakeRate = 0;
+  function lunarBake(p, due, left, paint) {
+    var frames = Math.max(1, (due - p) / Math.max(1e-5, lunarBakeRate));
+    var until = performance.now() + simNominal * 250, art = paint(Math.max(1, Math.ceil(left / frames)));
+    while (!art && performance.now() < until) art = paint(1);
+    return art;
+  }
+
   // A narrow river of stars with a split dust lane. Bake the faint stars
   // into the sky. Only the handful of bright ones need to breathe.
-  function lunarStarPlate() {
-    var w = 576, h = 288, plate = lunarPlate(w, h), g = plate.getContext('2d');
-    var img = g.createImageData(w, h), data = img.data;
-    for (var y = 0; y < h; y += 2) {
+  var lunarStarWork;
+  function buildLunarStars(steps) {
+    var w = 576, h = 288;
+    if (!lunarStarWork) {
+      var art = lunarPlate(w, h).getContext('2d');
+      lunarStarWork = {g: art, img: art.createImageData(w, h), row: 0};
+    }
+    var g = lunarStarWork.g, img = lunarStarWork.img, data = img.data;
+    var end = steps ? Math.min(h, lunarStarWork.row + steps * 2) : h;
+    for (var y = lunarStarWork.row; y < end; y += 2) {
       for (var x = 0; x < w; x += 2) {
         var grain = planetNoise(x / 23, y / 16) + planetNoise(x / 7, y / 5) * 0.45;
         var d = Math.abs(y + x * 0.39 - 179 + grain * 14);
@@ -43,17 +62,20 @@
         }
       }
     }
+    lunarStarWork.row = end;
+    if (end < h) return null;
     g.putImageData(img, 0, 0);
     var colours = [SKY.starDim, SKY.starDim, SKY.starMid, SKY.starBlue, SKY.starWarm];
     for (var s = 0; s < 230; s++) {
       g.fillStyle = colours[Math.floor(tileHash01(s, 1, 37) * 4.25)];
       g.fillRect(Math.floor(tileHash01(s, 2, 37) * w), Math.floor(tileHash01(s, 3, 37) * h), 1, 1);
     }
-    return plate;
+    lunarStarWork = null;
+    return g.canvas;
   }
 
   function drawLunarStars(w, h, t, lift) {
-    if (!lunarStars) lunarStars = lunarStarPlate();
+    if (!lunarStars) lunarStars = buildLunarStars();
     ctx.drawImage(lunarStars, 0, 0, w, h);
     var a = ctx.globalAlpha, size = Math.max(1, Math.round(h / 350));
     for (var s = 0; s < 38; s++) {
@@ -83,7 +105,7 @@
     ctx.globalAlpha = a;
   }
 
-  // Shade the globes a strip at a time while they are still out of sight.
+  // Shade the globes a few rows at a time while they are still out of sight.
   // Resuming a save or skipping ahead can finish a plate immediately.
   var lunarEarthWork;
   function lunarGlobe(w) {
@@ -93,11 +115,11 @@
 
   // Viewed from a distance the same little world has polar ice, curling
   // fronts and a scattering of lit settlements just across the terminator.
-  function buildLunarEarth(finish) {
+  function buildLunarEarth(steps) {
     var w = 572;
     if (!lunarEarthWork) lunarEarthWork = lunarGlobe(w);
     var work = lunarEarthWork, d = work.img.data;
-    var end = finish ? w : Math.min(work.row + 20, w);
+    var end = steps ? Math.min(work.row + steps, w) : w;
     for (var y = work.row; y < end; y++) {
       for (var x = 0; x < w; x++) {
         var k = (y * w + x) * 4, nx = (x + 0.5 - w / 2) / 220, ny = (y + 0.5 - w / 2) / 220;
@@ -186,74 +208,97 @@
     return new Uint32Array(bytes.buffer);
   }
 
-  function buildLunarRange(near) {
-    var w = 1024, h = near ? 290 : 92, c = lunarPlate(w, h), g = c.getContext('2d');
-    var ramp = lunarInks(near ? LUNAR_BG.basin : LUNAR_BG.highlands);
-    var marks = LUNAR_CREST[near ? 1 : 0], seed = near ? 813 : 130;
-    var image = g.createImageData(w, h), art = new Uint32Array(image.data.buffer);
-    art.fill(ramp[near ? 2 : 1], w * (near ? 55 : 66));
-    var floor = near ? 55 : 66, ridge = new Float32Array(w), run = new Float32Array(w);
-    var old = new Float32Array(w), line = new Float32Array(w);
-    var edge = new Uint8Array(w); edge.fill(floor);
-    var x, y, i = 0;
-    for (x = 0; x < w; x++) {
+  // A step is one depth of the slopes, then one part of the basin floor.
+  var lunarRangeWork = {};
+  function buildLunarRange(near, steps) {
+    var w = 1024, h = near ? 290 : 92, work = lunarRangeWork[near];
+    if (!work) {
+      var g = lunarPlate(w, h).getContext('2d'), image = g.createImageData(w, h);
+      work = lunarRangeWork[near] = {g: g, image: image, art: new Uint32Array(image.data.buffer),
+        ramp: lunarInks(near ? LUNAR_BG.basin : LUNAR_BG.highlands), seed: near ? 813 : 130,
+        floor: near ? 55 : 66, ridge: new Float32Array(w), run: new Float32Array(w),
+        old: new Float32Array(w), line: new Float32Array(w), edge: new Uint8Array(w), step: 0};
+      lunarRangeCrest(work, near);
+    }
+    var slopes = near ? 33 : 41, all = lunarRangeSteps(near);
+    for (var end = steps ? Math.min(all, work.step + steps) : all; work.step < end; work.step++) {
+      if (work.step < slopes) lunarRangeSlope(work, near, work.step, slopes - 1);
+      else if (work.step === slopes) lunarRangeRim(work);
+      else paintLunarBasin(work.art, w, h, work.step - slopes - 1);
+    }
+    if (work.step < all) return null;
+    work.g.putImageData(work.image, 0, 0);
+    lunarRangeWork[near] = null;
+    work.g.canvas.ink = work.art;
+    return work.g.canvas;
+  }
+  function lunarRangeSteps(near) { return near ? 34 + 8 + LUNAR_IMPACTS.length + 4 : 42; }
+
+  function lunarRangeCrest(work, near) {
+    var w = 1024, marks = LUNAR_CREST[near ? 1 : 0], floor = work.floor, seed = work.seed;
+    work.art.fill(work.ramp[near ? 2 : 1], w * floor);
+    work.edge.fill(floor);
+    for (var x = 0, i = 0; x < w; x++) {
       if (x >= marks[i + 2]) i += 2;
       var f = (x - marks[i]) / (marks[i + 2] - marks[i]);
-      ridge[x] = floor - 5 - marks[i+1] - (marks[i+3] - marks[i+1]) * f;
-      run[x] = (lunarFold(x, 64, seed) - 0.5) * 80 + (lunarFold(x, 32, seed + 1) - 0.5) * 22;
+      work.ridge[x] = floor - 5 - marks[i+1] - (marks[i+3] - marks[i+1]) * f;
+      work.run[x] = (lunarFold(x, 64, seed) - 0.5) * 80 + (lunarFold(x, 32, seed + 1) - 0.5) * 22;
     }
-    // Build the front slopes in depth order. Broad spurs fan out at the
-    // foot, cut at different angles by two sets of finer rock fractures.
-    // Project each row over the previous one, including its cast shadows.
-    var steps = near ? 32 : 40;
-    for (var sample = 0; sample <= steps; sample++) {
-      var t = sample / steps, z = t * 56, slope = 1 - t, bulge = 4 * t * slope;
-      var base = floor - 5 + t * 5;
-      for (x = 0; x < w; x++) {
-        var u = x + t * run[x], j = Math.floor(u);
-        var peak = ridge[j & 1023] * (1 - u + j) + ridge[(j + 1) & 1023] * (u - j);
-        var shoulder = lunarFault(x - z * 0.37, z, 32, seed + 12);
-        var ravine = lunarFault(u + z * 0.35, z * 0.7, 8, seed + 28);
-        var cuts = lunarFault(x - z * 0.72, z * 0.8, 4, seed + 52);
-        var height = peak * slope + bulge * (shoulder * 24 - 3.5);
-        height += (ravine * 8 + cuts * 3.5 - 1.9) * (slope + bulge * 0.35);
-        height += (tileHash01(x, z, seed) - 0.5) * 0.32;
-        line[x] = height;
-      }
-      // Start up-sun of the seam so shadows also wrap on a full circuit.
-      var shade = -1;
-      for (x = -184; x < w; x++) {
-        var here = line[x & 1023];
-        shade = Math.max(shade - 0.24, here);
-        if (x < 0) continue;
-        var dx = (line[(x + 2) & 1023] - line[(x - 2) & 1023]) * 0.25;
-        var dz = z ? (old[x] - here) * steps / 56 : 0.4;
-        var light = (dx * 0.91 + dz * 0.11 + 0.29) / Math.sqrt(1 + dx * dx + dz * dz);
-        var dark = shade > here + 0.25;
-        var lit = dark ? 1.8 + light * 1.6 - Math.min(1, (shade - here) / 10) :
-          3.4 + 7.0 * light - t * 2.20;
-        if (near) lit = lit * (1 - 0.54*t) + 0.25*t;
-        // Abrupt shelves along the tilted bedding. The upper shoulder
-        // catches the raking sun and the step below drops into shadow.
-        var bed = here + x * 0.125 + 2.8 * Math.abs(dx);
-        var seam = bed - 8 * Math.floor(bed * 0.125);
-        if (seam < 1.15) lit += dark ? 0.7 : 0.85;
-        else if (seam < 2.3) lit -= 0.8;
-        if (here > 16 && light > 0.35 && !dark) lit += 0.34;
-        var ink = Math.max(0, Math.min(10, Math.floor(lit)));
-        var y0 = Math.max(0, Math.floor(base - here)), y1 = z ? Math.floor(base - old[x] - 5 / steps) : y0;
-        for (y = Math.max(0, Math.min(y0, y1)); y <= Math.max(y0, y1); y++) art[y * w + x] = ramp[ink];
-        if (y0 < edge[x]) edge[x] = y0;
-      }
-      var tmp = line; line = old; old = tmp;
-    }
+  }
+
+  // Build the front slopes in depth order. Broad spurs fan out at the
+  // foot, cut at different angles by two sets of finer rock fractures.
+  // Project each row over the previous one, including its cast shadows.
+  function lunarRangeSlope(work, near, sample, steps) {
+    var w = 1024, floor = work.floor, seed = work.seed, ridge = work.ridge, run = work.run;
+    var art = work.art, ramp = work.ramp, edge = work.edge, old = work.old, line = work.line, x, y;
+    var t = sample / steps, z = t * 56, slope = 1 - t, bulge = 4 * t * slope;
+    var base = floor - 5 + t * 5;
     for (x = 0; x < w; x++) {
-      var up = edge[(x - 3) & 1023] - edge[(x + 3) & 1023];
-      if (up > 0) art[edge[x] * w + x] = ramp[up > 2 ? 10 : 8];
+      var u = x + t * run[x], j = Math.floor(u);
+      var peak = ridge[j & 1023] * (1 - u + j) + ridge[(j + 1) & 1023] * (u - j);
+      var shoulder = lunarFault(x - z * 0.37, z, 32, seed + 12);
+      var ravine = lunarFault(u + z * 0.35, z * 0.7, 8, seed + 28);
+      var cuts = lunarFault(x - z * 0.72, z * 0.8, 4, seed + 52);
+      var height = peak * slope + bulge * (shoulder * 24 - 3.5);
+      height += (ravine * 8 + cuts * 3.5 - 1.9) * (slope + bulge * 0.35);
+      height += (tileHash01(x, z, seed) - 0.5) * 0.32;
+      line[x] = height;
     }
-    if (near) paintLunarBasin(art, w, h);
-    g.putImageData(image, 0, 0);
-    return c;
+    // Start up-sun of the seam so shadows also wrap on a full circuit.
+    var shade = -1;
+    for (x = -184; x < w; x++) {
+      var here = line[x & 1023];
+      shade = Math.max(shade - 0.24, here);
+      if (x < 0) continue;
+      var dx = (line[(x + 2) & 1023] - line[(x - 2) & 1023]) * 0.25;
+      var dz = z ? (old[x] - here) * steps / 56 : 0.4;
+      var light = (dx * 0.91 + dz * 0.11 + 0.29) / Math.sqrt(1 + dx * dx + dz * dz);
+      var dark = shade > here + 0.25;
+      var lit = dark ? 1.8 + light * 1.6 - Math.min(1, (shade - here) / 10) :
+        3.4 + 7.0 * light - t * 2.20;
+      if (near) lit = lit * (1 - 0.54*t) + 0.25*t;
+      // Abrupt shelves along the tilted bedding. The upper shoulder
+      // catches the raking sun and the step below drops into shadow.
+      var bed = here + x * 0.125 + 2.8 * Math.abs(dx);
+      var seam = bed - 8 * Math.floor(bed * 0.125);
+      if (seam < 1.15) lit += dark ? 0.7 : 0.85;
+      else if (seam < 2.3) lit -= 0.8;
+      if (here > 16 && light > 0.35 && !dark) lit += 0.34;
+      var ink = Math.max(0, Math.min(10, Math.floor(lit)));
+      var y0 = Math.max(0, Math.floor(base - here)), y1 = z ? Math.floor(base - old[x] - 5 / steps) : y0;
+      for (y = Math.max(0, Math.min(y0, y1)); y <= Math.max(y0, y1); y++) art[y * w + x] = ramp[ink];
+      if (y0 < edge[x]) edge[x] = y0;
+    }
+    work.line = old; work.old = line;
+  }
+
+  function lunarRangeRim(work) {
+    var w = 1024, edge = work.edge;
+    for (var x = 0; x < w; x++) {
+      var up = edge[(x - 3) & 1023] - edge[(x + 3) & 1023];
+      if (up > 0) work.art[edge[x] * w + x] = work.ramp[up > 2 ? 10 : 8];
+    }
   }
 
   // A low view across the ejecta. The broken outer lip catches sunlight
@@ -311,11 +356,21 @@
     }
   }
 
-  function paintLunarBasin(art, w, h) {
+  var LUNAR_IMPACTS = [
+    [33,68,25], [191,82,41], [277,61,9], [330,71,25], [389,79,9],
+    [451,63,14], [557,85,17], [610,68,38], [703,78,12], [829,68,22],
+    [913,78,10], [56,106,18], [134,148,71], [299,103,42], [392,138,21],
+    [492,112,40], [699,97,36], [902,120,84], [83,225,108], [348,195,85],
+    [531,251,63], [709,174,27], [740,183,13], [932,238,111]
+  ];
+
+  // Part 0 is the scree, 1 to 7 the ridges, then each large impact in turn
+  // and the small ones in four groups. Later parts paint over earlier ones.
+  function paintLunarBasin(art, w, h, part) {
     var ink = lunarInks(LUNAR_BG.dust), x, y;
     // Rolling scree at the foot of the scarps. The shadow follows the
     // windward hills across the plain and breaks up on narrow ridges.
-    for (x = 0; x < w; x++) {
+    if (part === 0) for (x = 0; x < w; x++) {
       var edge = Math.floor(48 + lunarFold(x, 32, 646) * 6 + lunarFold(x, 8, 9) * 2);
       var shadow = 3 + lunarFold(x - 23, 64, 366) * 7;
       for (y = edge; y < 66; y++) {
@@ -325,7 +380,7 @@
       }
     }
     // Foreshortened ridges of rock dust, with only isolated raised edges.
-    for (var i = 0; i < 3500; i++) {
+    if (part > 0 && part < 8) for (var i = part * 500 - 500; i < part * 500; i++) {
       x = Math.floor(tileHash01(i, 2, 72) * w);
       y = 57 + Math.floor(tileHash01(i, 1, 72) * (h - 61));
       var width = 1 + Math.floor((y * 0.096) * tileHash01(i, 3, 72));
@@ -336,18 +391,12 @@
         art[row * w + ((x + j) & 1023)] = ink[tone];
       }
     }
-    var impacts = [
-      [33,68,25], [191,82,41], [277,61,9], [330,71,25], [389,79,9],
-      [451,63,14], [557,85,17], [610,68,38], [703,78,12], [829,68,22],
-      [913,78,10], [56,106,18], [134,148,71], [299,103,42], [392,138,21],
-      [492,112,40], [699,97,36], [902,120,84], [83,225,108], [348,195,85],
-      [531,251,63], [709,174,27], [740,183,13], [932,238,111]
-    ];
-    for (i = 0; i < impacts.length; i++) {
-      var bowl = impacts[i];
-      lunarBowl(art, ink, bowl[0], bowl[1], bowl[2], 237 + i);
+    var large = part - 8, small = large - LUNAR_IMPACTS.length;
+    if (large >= 0 && small < 0) {
+      var bowl = LUNAR_IMPACTS[large];
+      lunarBowl(art, ink, bowl[0], bowl[1], bowl[2], 237 + large);
     }
-    for (i = 0; i < 62; i++) {
+    if (small >= 0) for (i = small * 16; i < Math.min(62, small * 16 + 16); i++) {
       x = Math.floor(tileHash01(i, 17, 862) * w);
       y = 58 + Math.floor(tileHash01(i, 18, 862) * 214);
       lunarBowl(art, ink, x, y, 4 + tileHash01(i, 34, 862) * y * 0.067, 163 + i);
@@ -368,7 +417,7 @@
   }
 
   function drawLunarEarth(x, y, size) {
-    if (!lunarEarth) lunarEarth = buildLunarEarth(true);
+    if (!lunarEarth) lunarEarth = buildLunarEarth();
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(lunarEarth, x-size/2, y-size/2, size, size);
@@ -406,18 +455,22 @@
   }
 
   function drawLunarApproach(w, h, p, t) {
-    if (p <= 0) return;
-    // Spread the last two bakes over the latter half of the flight, so
-    // landing only needs a few blits. Restores can still build on demand.
-    if (p > 0.49 && !lunarRange) lunarRange = buildLunarRange(false);
-    else if (p > 0.67 && !lunarMare) lunarMare = buildLunarRange(true);
+    if (p <= 0) { lunarBakeP = 0; return; }
+    lunarBakeRate = Math.max(p - lunarBakeP, lunarBakeRate * 0.95); lunarBakeP = p;
+    // One bake at a time, in the order the climb needs them, so landing only
+    // needs a few blits. Restores can still build on demand.
+    if (!lunarStars) lunarStars = lunarBake(p, 0.03, 144, buildLunarStars);
+    else if (!lunarEarth) lunarEarth = lunarBake(p, 0.09, 572 - (lunarEarthWork ? lunarEarthWork.row : 0), buildLunarEarth);
+    else if (!lunarDisc) lunarDisc = lunarBake(p, 0.175, lunarDiscLeft(), buildLunarDisc);
+    else if (p > 0.49 && !lunarRange) lunarRange = lunarBake(p, 0.66, lunarRangeSteps(false), function (n) { return buildLunarRange(false, n); });
+    else if (p > 0.67 && !lunarMare) lunarMare = lunarBake(p, 0.96, lunarRangeSteps(true), function (n) { return buildLunarRange(true, n); });
     ctx.save();
     ctx.imageSmoothingEnabled = false;
     var a = ctx.globalAlpha, fade = lunarEase(p / 0.315);
     var course=combatReduceMotion?0:lunarCourse;
     ctx.globalAlpha = a * fade;
-    drawLunarStars(w, h, t, p * 0.19);
-    if (!lunarEarth) lunarEarth = buildLunarEarth(p > 0.095);
+    // Under a third of a percent visible until the plate is ready.
+    if (lunarStars || p > 0.03) drawLunarStars(w, h, t, p * 0.19);
     if (p > 0.095) {
       var retreat = lunarEase((p - 0.05) / 0.95);
       var size = Math.max(w,h)*2.16*(1-retreat)+Math.min(w*.43,h*.41)*1.24*retreat;
@@ -428,7 +481,6 @@
       ctx.globalAlpha=a*lunarEase((p-.095)*4.4);
       drawLunarEarth(center,top+size/2.6,size);
     }
-    if (!lunarDisc) lunarDisc=buildLunarDisc(p>.18);
     if (p>.18) {
       var approach=(p-.18)/.82;
       var zoom=.08+.37*approach*approach+.55*Math.pow(approach,6);
@@ -438,7 +490,7 @@
       ctx.globalAlpha=a*lunarEase((p-.18)*6.5);
       lunarSlipstream(w,h,t,0,.68*lunarEase((p-.46)/.54),lunarBank);
       drawLunarGlobe(x,y,radius,.14*approach*approach,-.105);
-      if (p>.67 && !lunarHorizonArt) lunarHorizonArt=lunarHorizonPlates();
+      if (lunarRange && lunarMare && !lunarHorizonArt) lunarHorizonArt=lunarHorizonPlates();
     }
     ctx.restore();
   }

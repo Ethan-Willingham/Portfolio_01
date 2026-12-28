@@ -1750,6 +1750,7 @@
   var smokeObstWaterBins = null;     // continuous particle density, reused on repaint
   var smokeObstWaterVY = null;       // density-weighted falling-water velocity
   var smokeObstWaterCanvas = null, smokeObstWaterCtx = null, smokeObstWaterImage = null;
+  var smokeObstWaterVersion = 0, smokeObstWaterDrawn = 0;   // pixels built, and the build the canvas holds
   var smokeObstWaterCache = null;
   var smokeObstWaterPrefix = null;
   var smokeObstWaterDirtyLeft = null, smokeObstWaterDirtyRight = null;
@@ -1858,13 +1859,9 @@
   var smokeFluidDomainCssW = 0;
   var smokeFluidDomainCssH = 0;
 
-  // v14.14 — Stage 6 — WebGPU smoke go-live. Once the WebGPU smoke port
-  // (js/smoke-wgpu.js) has its shared device + pipelines ready, it drives
-  // the smoke instead of the inlined WebGL SmokeFluid — the whole frame
-  // then runs on one graphics API (WebGPU + Canvas2D, zero WebGL), which
-  // removes the WebGPU<->WebGL interleave the perf hunt was chasing. Set
-  // SMOKE_WGPU_GOLIVE = false to force the WebGL SmokeFluid back.
-  var SMOKE_WGPU_GOLIVE = true;
+  // On desktop the smoke runs on the water's WebGPU device (js/smoke-wgpu.js)
+  // once its programs are ready. WebGL SmokeFluid stays for phones, browsers
+  // without WebGPU, and ?gpusmoke=0.
   var smokeWGPUDriving = false;          // true once the WebGPU smoke is the driver
   // The active smoke backend. Defaults to the WebGL SmokeFluid; smokeWGPU
   // takes over in smokeWGPUEnsure(). Every runtime smoke call (splat,
@@ -2058,6 +2055,19 @@
 
   function smokeFluidPositionDOM() {
     if (!smokeFluidCanvas) return;
+    if (smokeWGPUDriving) {
+      // This canvas is the view itself. The overscan is simulated but never
+      // drawn, and the console strip is left out of the draw, so the browser
+      // has no oversized layer or clip path to composite.
+      var px = isMobile ? SMOKE_RENDER_SCALE_MOBILE : SMOKE_RENDER_SCALE_DESKTOP;
+      var part = 1 / (1 + SMOKE_FLUID_OVERSCAN * 2), edge = SMOKE_FLUID_OVERSCAN * part;
+      smokeWGPU.view(Math.max(64, Math.round(viewW * px)), Math.max(64, Math.round(viewH * px)),
+        [edge, edge, part, part], consoleHeight() * px);
+      smokeFluidCanvas.style.left = smokeFluidCanvas.style.top = '0';
+      smokeFluidCanvas.style.width = viewW + 'px';
+      smokeFluidCanvas.style.height = viewH + 'px';
+      return;
+    }
     // Smoke canvas covers the full sim domain (viewport + overscan).
     // Center it on the viewport so the parent's overflow:hidden clips
     // the margin. Pure CSS — no per-frame JS layout cost.
@@ -2134,80 +2144,64 @@
     var mx = Math.round(res * ar);
     return (w > h) ? { w: mx, h: mn } : { w: mn, h: mx };
   }
-  function smokeWGPUApplyRes(w, h) {
-    var sres = smokeFluidScaledRes();
-    var sim = smokeWGPUResDims(sres.sim, w, h);
-    var dye = smokeWGPUResDims(sres.dye, w, h);
-    smokeWGPU.resize(sim.w, sim.h, dye.w, dye.h);
+  function smokeFluidOptions(res) {
+    // v11.60: SHADING is off on desktop. The shading pass differentiates the
+    // bilinear-filtered dye; the gradient kinks at every dye-texel boundary
+    // read as a faint grid once the viewport (so the on-screen texel size)
+    // is large. Mobile keeps it: small texels, no visible grid.
+    return { SIM_RESOLUTION: res.sim, DYE_RESOLUTION: res.dye, DENSITY_DISSIPATION: isMobile ? 0.2 : 0.15,
+      VELOCITY_DISSIPATION: isMobile ? 0.04 : 0.03, CURL: 14, SPLAT_RADIUS: 0.18, SHADING: isMobile };
   }
-  // v14.14 — Stage 6: the WebGPU-smoke twin of smokeFluidEnsure()'s WebGL
-  // setup. Adopts the WebGPU module's output canvas as the DOM-composited
-  // smoke layer (z-index 5, the same slot as the WebGL smoke canvas),
-  // sizes its sim/dye textures, and builds the obstacle silhouette
-  // canvas. Returns true (the GPU smoke is ready to drive).
+  // Both smoke fields live on the water's GPU device (js/smoke-wgpu.js) and
+  // share one canvas over the view. They keep the overscanned domain, grids
+  // and mask of the WebGL engine; only the drawing surface is smaller.
+  var smokeLayerShown = false;
   function smokeWGPUEnsure() {
-    if (!smokeFluidCanvas) {
+    var pxScale = isMobile ? SMOKE_RENDER_SCALE_MOBILE : SMOKE_RENDER_SCALE_DESKTOP;
+    var w = Math.max(64, Math.round(smokeFluidDomainCssW * pxScale));
+    var h = Math.max(64, Math.round(smokeFluidDomainCssH * pxScale));
+    if (smokeWGPUDriving && w === smokeFluidWidth && h === smokeFluidHeight) return true;
+    var options = smokeFluidOptions(smokeFluidScaledRes());
+    if (!smokeWGPUDriving) {
+      if (!smokeWGPU.ambient.init({ width: w, height: h }, options)) return false;
       smokeFluidCanvas = smokeWGPU.renderCanvas;
-      var pxScale = isMobile ? SMOKE_RENDER_SCALE_MOBILE : SMOKE_RENDER_SCALE_DESKTOP;
-      var w = Math.max(64, Math.round(smokeFluidDomainCssW * pxScale));
-      var h = Math.max(64, Math.round(smokeFluidDomainCssH * pxScale));
-      smokeFluidCanvas.width = w;
-      smokeFluidCanvas.height = h;
-      smokeFluidWidth = w;
-      smokeFluidHeight = h;
-      // DOM-insert as a sibling of the main canvas — z-index 5, the smoke
-      // layer the browser composites natively (same slot + CSS as the
-      // WebGL smoke canvas; see smokeFluidEnsure()).
-      smokeFluidCanvas.style.cssText =
-        'position:absolute;pointer-events:none;z-index:5;display:block;';
-      if (canvas && canvas.parentElement) {
-        canvas.parentElement.appendChild(smokeFluidCanvas);
-      }
-      smokeFluidPositionDOM();
-      smokeWGPUApplyRes(w, h);
-      // Obstacle silhouette canvas — desktop 768x576 / mobile 320x240,
-      // exactly as the WebGL path. smokeFluidPaintObstacle() drives it.
-      smokeFluidObstacleW = isMobile ? 320 : 768;
-      smokeFluidObstacleH = isMobile ? 240 : 576;
+      smokeFluidCanvas.setAttribute('aria-hidden', 'true');
+      smokeFluidCanvas.style.cssText = 'position:absolute;pointer-events:none;z-index:5;display:block;';
+      if (canvas && canvas.parentElement) canvas.parentElement.appendChild(smokeFluidCanvas);
+      smokeFluidObstacleW = 768; smokeFluidObstacleH = 576;
       smokeFluidObstacleCanvas = document.createElement('canvas');
       smokeFluidObstacleCanvas.width = smokeFluidObstacleW;
       smokeFluidObstacleCanvas.height = smokeFluidObstacleH;
       smokeFluidObstacleCtx = smokeFluidObstacleCanvas.getContext('2d');
-      smokeDriver = smokeWGPU;
-      smokeWGPUDriving = true;
-      smokeFluidActive = true;
-      try {
-        console.log('SmokeWGPU Stage 6: WebGPU smoke LIVE — ' + w + 'x' + h +
-          ' output canvas DOM-composited at z-index 5; the WebGL SmokeFluid ' +
-          'is bypassed (single-API frame).');
-      } catch (_) {}
+      smokeDriver = smokeWGPU.ambient;
+      smokeWGPUDriving = smokeFluidActive = true;
+    } else {
+      smokeDriver.config.SIM_RESOLUTION = options.SIM_RESOLUTION;
+      smokeDriver.config.DYE_RESOLUTION = options.DYE_RESOLUTION;
+      smokeDriver.resize(w, h);
     }
-    // Track viewport size — resize the canvas + sim textures on change.
-    var pxScale2 = isMobile ? SMOKE_RENDER_SCALE_MOBILE : SMOKE_RENDER_SCALE_DESKTOP;
-    var nw = Math.max(64, Math.round(smokeFluidDomainCssW * pxScale2));
-    var nh = Math.max(64, Math.round(smokeFluidDomainCssH * pxScale2));
-    if (nw !== smokeFluidWidth || nh !== smokeFluidHeight) {
-      smokeFluidWidth = nw; smokeFluidHeight = nh;
-      smokeFluidCanvas.width = nw;
-      smokeFluidCanvas.height = nh;
-      smokeWGPUApplyRes(nw, nh);
-    }
+    smokeFluidWidth = w; smokeFluidHeight = h;
+    smokeFluidPositionDOM();
     return true;
+  }
+  // The device can only disappear on a phone without ending the session.
+  // Hand both fields back to WebGL, starting from clear air.
+  function smokeWGPURetire() {
+    if (!smokeWGPUDriving) return;
+    if (smokeFluidCanvas && smokeFluidCanvas.parentNode) smokeFluidCanvas.parentNode.removeChild(smokeFluidCanvas);
+    smokeWGPUDriving = smokeFluidActive = smokeLayerShown = false;
+    smokeFluidCanvas = rigExhaustCanvas = rigExhaustContext = rigExhaustFluid = null;
+    smokeFluidWidth = smokeFluidHeight = 0;
+    smokeDriver = SmokeFluid;
+    smokeObstPrevCamX = NaN;
   }
   function smokeFluidEnsure() {
     if (smokeFluidDisabled) return false;
     if (!SmokeFluid) return false;
     smokeFluidUpdateDomain();
-    // v14.14 — Stage 6: the WebGPU smoke port drives the smoke once its
-    // shared device + pipelines + output canvas are ready (single-API
-    // frame). updateSmoke() only reaches here when smokeWGPU is
-    // ready-or-dead, so this is stable. renderCanvas can be null if the
-    // module built its pipelines but the webgpu output canvas failed —
-    // in that case fall through to the WebGL SmokeFluid below.
-    if (SMOKE_WGPU_GOLIVE && smokeWGPU && smokeWGPU.available &&
-        smokeWGPU.pipelinesReady && !smokeWGPU.failed && smokeWGPU.renderCanvas) {
-      return smokeWGPUEnsure();
-    }
+    // updateSmoke() waits until the WebGPU engine is ready or has failed,
+    // so the choice between the engines is made once.
+    if (smokeWGPU && smokeWGPU.pipelinesReady && !smokeWGPU.failed && smokeWGPUEnsure()) return true;
     if (!smokeFluidCanvas) {
       smokeFluidCanvas = document.createElement('canvas');
       var pxScale = isMobile ? SMOKE_RENDER_SCALE_MOBILE : SMOKE_RENDER_SCALE_DESKTOP;
@@ -2228,17 +2222,7 @@
         canvas.parentElement.appendChild(smokeFluidCanvas);
       }
       smokeFluidPositionDOM();
-      var sres = smokeFluidScaledRes();
-      // v11.60 — SHADING off on desktop. The shading pass differentiates the
-      // bilinear-filtered dye; the gradient kinks at every dye-texel boundary
-      // read as a faint grid once the viewport (so the on-screen texel size)
-      // is large. Mobile keeps it — small texels, no visible grid.
-      var opts = isMobile
-        ? { SIM_RESOLUTION: sres.sim, DYE_RESOLUTION: sres.dye, DENSITY_DISSIPATION: 0.2,
-            VELOCITY_DISSIPATION: 0.04, CURL: 14, SPLAT_RADIUS: 0.18, SHADING: true }
-        : { SIM_RESOLUTION: sres.sim, DYE_RESOLUTION: sres.dye, DENSITY_DISSIPATION: 0.15,
-            VELOCITY_DISSIPATION: 0.03, CURL: 14, SPLAT_RADIUS: 0.18, SHADING: false };
-      if (!SmokeFluid.init(smokeFluidCanvas, opts)) {
+      if (!SmokeFluid.init(smokeFluidCanvas, smokeFluidOptions(smokeFluidScaledRes()))) {
         smokeFluidDisabled = true;
         smokeFluidCanvas = null;
         console.warn('SmokeFluid init failed — falling back to SPH grid sim.');
@@ -2375,8 +2359,6 @@
     var _opd0 = performance.now();
     var oc = smokeFluidObstacleCtx;
     var ow = smokeFluidObstacleW, oh = smokeFluidObstacleH;
-    oc.setTransform(1, 0, 0, 1, 0, 0);
-    oc.clearRect(0, 0, ow, oh);
     var domainX = cam.x - smokeFluidMarginWorldX;
     var domainY = cam.y - smokeFluidMarginWorldY;
     var sxScale = ow / smokeFluidDomainWorldW;
@@ -2387,7 +2369,14 @@
     var endRow = Math.floor((domainY + smokeFluidDomainWorldH) / TILE) + 1;
 
     var _terrainMaskT = performance.now();
-    if (!smokeTerrainMaskPaint(oc, domainX, domainY, sxScale, syScale)) {
+    // The WebGPU engine draws the cached rock bitmap into its own mask. Only
+    // the moments without a cached bitmap still go through this canvas.
+    var rock = smokeWGPUDriving ? smokeTerrainMaskUpdate(domainX, domainY, sxScale, syScale) : null;
+    if (!rock) {
+      oc.setTransform(1, 0, 0, 1, 0, 0);
+      oc.clearRect(0, 0, ow, oh);
+    }
+    if (!rock && !smokeTerrainMaskPaint(oc, domainX, domainY, sxScale, syScale)) {
       // Pass 1 — opaque coverage for every tile that has any visual material.
       // Use sub-pixel positions (no Math.floor) so the obstacle edge moves
       // continuously with the camera. If we snapped to integer pixels here,
@@ -2468,9 +2457,10 @@
 
     // The rig material shares terrain, but water enters its live coupling
     // field instead of deleting dye through the ambient smoke's water mask.
-    if (rigExhaustFluid && rigExhaustNeedsStep())
+    if (!rock && rigExhaustFluid && rigExhaustNeedsStep())
       rigExhaustFluid.setObstacleAlpha(smokeFluidObstacleCanvas);
 
+    var wetRect = null;
     // Pass 4: water still blocks smoke using the asynchronous CPU mirror.
     // Reconstruct a continuous density mask instead of switching whole 8 px
     // squares between clear, rim and solid. Those switches punched visible
@@ -2632,7 +2622,7 @@
             rgba[bi * 4 + 3] = Math.round(255 * coverage * (1 - 0.6 * falling));
           }
         }
-        smokeObstWaterCtx.putImageData(smokeObstWaterImage, 0, 0);
+        smokeObstWaterVersion++;
         if (canCache) {
           var frozenCopy = cached && cached.frozen.length === liquidCount ? cached.frozen : new Uint8Array(liquidCount);
           for (var fi = 0; fi < liquidCount; fi++) frozenCopy[fi] = liquidFrozen[fi];
@@ -2643,19 +2633,33 @@
         smokeObstWaterRememberPrefix(priorPrefix, prefixStart,
           prefixXWords, prefixYWords, prefixVYWords, liquidCount);
       }
-      oc.save();
-      oc.imageSmoothingEnabled = true;
       // A density sample is at a pixel's centre, hence the half-cell offset.
-      oc.drawImage(smokeObstWaterCanvas,
-        (originX - BIN * 0.5 - domainX) * sxScale, (originY - BIN * 0.5 - domainY) * syScale,
-        binsW * BIN * sxScale, binsH * BIN * syScale);
-      oc.restore();
+      var wetX = (originX - BIN * 0.5 - domainX) * sxScale, wetY = (originY - BIN * 0.5 - domainY) * syScale;
+      var wetW = binsW * BIN * sxScale, wetH = binsH * BIN * syScale;
+      if (rock) wetRect = [wetX / ow, wetY / oh, (wetX + wetW) / ow, (wetY + wetH) / oh];
+      else {
+        if (smokeObstWaterDrawn !== smokeObstWaterVersion) {
+          smokeObstWaterCtx.putImageData(smokeObstWaterImage, 0, 0);
+          smokeObstWaterDrawn = smokeObstWaterVersion;
+        }
+        oc.save();
+        oc.imageSmoothingEnabled = true;
+        oc.drawImage(smokeObstWaterCanvas, wetX, wetY, wetW, wetH);
+        oc.restore();
+      }
       smokeObstDbgSrc = 'mirror';
     }
 
     perfMark('update.smokeObstacleDraw', _opd0);
     var _opu0 = performance.now();
-    smokeDriver.setObstacleAlpha(smokeFluidObstacleCanvas);
+    if (rock) {
+      var rockX = (rock.x - domainX) * sxScale / ow, rockY = (rock.y - domainY) * syScale / oh;
+      smokeWGPU.paintMask(ow, oh, rock.canvas, rock.version,
+        [rockX, rockY, rockX + rock.canvas.width / 2 / ow, rockY + rock.canvas.height / 2 / oh],
+        wetRect && smokeObstWaterImage, smokeObstWaterVersion, wetRect);
+      smokeWGPU.ambient.setMasked(true);
+      smokeWGPU.exhaust.setMasked(true);
+    } else smokeDriver.setObstacleAlpha(smokeFluidObstacleCanvas);
     perfMark('update.smokeObstacleUpload', _opu0);
   }
 
@@ -2906,7 +2910,12 @@
     // is run the display shader. CSS positioning is constant unless
     // the viewport resizes; resize() updates it.
     var _ts0 = performance.now();
-    smokeDriver.displayPass();
+    if (smokeWGPUDriving) {
+      // One submission carries both fields' steps and this drawing. Air that
+      // has cleared is not drawn, and the empty layer leaves the page.
+      if (smokeAwakeT > 0) smokeDriver.displayPass();
+      smokeLayerShown = smokeWGPU.present();
+    } else smokeDriver.displayPass();
     perfMark('render.smoke', _ts0);
   }
 
@@ -2917,13 +2926,9 @@
     if (!PERF_DISABLE_ROCKET) updateRocketPlume(dt);
     perfMark('update.smokeRocketPlume', _us1);
     if (PERF_DISABLE_SMOKE_FLUID) return;   // fluid sim gated separately
-    // v14.14 — Stage 6: if WebGPU smoke is intended but its shared device
-    // is still initialising, render no smoke this frame — do NOT spin up
-    // the SPH fallback (that is reserved for when GPU smoke truly fails).
-    if (SMOKE_WGPU_GOLIVE && smokeWGPU && !smokeWGPU.failed &&
-        !(smokeWGPU.available && smokeWGPU.pipelinesReady)) {
-      return;
-    }
+    // While the shared device or the smoke programs are still starting,
+    // draw no smoke. Starting WebGL now would choose the engine too early.
+    if (smokeWGPU && !smokeWGPU.failed && !smokeWGPU.pipelinesReady) return;
     // Prefer the GPU path (WebGPU smoke, else the WebGL SmokeFluid). Falls
     // through to the SPH grid below only if neither GPU path can run.
     if (smokeFluidEnsure()) {

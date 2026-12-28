@@ -13,7 +13,7 @@
 
   function rigExhaustAvailable() {
     return !!(rigExhaustFluid && rigExhaustFluid.isReady() && !rigExhaustFailed &&
-      rigExhaustContext && !rigExhaustContext.isContextLost());
+      (smokeWGPUDriving || (rigExhaustContext && !rigExhaustContext.isContextLost())));
   }
   function rigExhaustGL() { return rigExhaustContext; }
   function rigExhaustIsCustom() {
@@ -59,8 +59,23 @@
     // A new source can wake in a stationary world. Refresh its terrain mask.
     smokeObstPrevCamX = NaN;
   }
+  var rigExhaustW = 0, rigExhaustH = 0;
+  function rigExhaustOptions() {
+    return { SIM_RESOLUTION: isMobile ? 112 : 224, DYE_RESOLUTION: isMobile ? 320 : 640,
+      PRESSURE_ITERATIONS: isMobile ? 13 : 20, SHADING: false,
+      DENSITY_DISSIPATION: 0.3, VELOCITY_DISSIPATION: 0.15, CURL: 12 };
+  }
   function rigExhaustEnsure() {
     if (rigExhaustFailed || !smokeFluidCanvas || !SmokeFluid.create) return false;
+    if (!rigExhaustFluid && smokeWGPUDriving) {
+      // The second field of the shared engine. It has no canvas or context
+      // of its own, and its programs were compiled with the first field's.
+      rigExhaustFluid = smokeWGPU.exhaust;
+      rigExhaustFluid.init({ width: smokeFluidWidth, height: smokeFluidHeight }, rigExhaustOptions());
+      rigExhaustW = smokeFluidWidth; rigExhaustH = smokeFluidHeight;
+      rigExhaustApply(true);
+      smokeObstPrevCamX = NaN;
+    }
     if (!rigExhaustFluid) {
       rigExhaustCanvas = document.createElement('canvas');
       rigExhaustCanvas.width = smokeFluidWidth;
@@ -68,11 +83,8 @@
       rigExhaustCanvas.setAttribute('aria-hidden', 'true');
       rigExhaustCanvas.style.cssText = 'position:absolute;pointer-events:none;z-index:5;display:block;';
       rigExhaustFluid = SmokeFluid.create();
-      if (!rigExhaustFluid.init(rigExhaustCanvas, {
-        SIM_RESOLUTION: isMobile ? 112 : 224, DYE_RESOLUTION: isMobile ? 320 : 640,
-        PRESSURE_ITERATIONS: isMobile ? 13 : 20, SHADING: false,
-        DENSITY_DISSIPATION: 0.3, VELOCITY_DISSIPATION: 0.15, CURL: 12
-      })) {
+      rigExhaustW = smokeFluidWidth; rigExhaustH = smokeFluidHeight;
+      if (!rigExhaustFluid.init(rigExhaustCanvas, rigExhaustOptions())) {
         rigExhaustFailed = true; rigExhaustCanvas = null; rigExhaustFluid = null;
         return false;
       }
@@ -101,7 +113,8 @@
       rigExhaustApply(true);
       smokeObstPrevCamX = NaN;
     }
-    if (rigExhaustCanvas.width !== smokeFluidWidth || rigExhaustCanvas.height !== smokeFluidHeight) {
+    if (rigExhaustW !== smokeFluidWidth || rigExhaustH !== smokeFluidHeight) {
+      rigExhaustW = smokeFluidWidth; rigExhaustH = smokeFluidHeight;
       rigExhaustFluid.resize(smokeFluidWidth, smokeFluidHeight);
       rigExhaustPrevX = rigExhaustPrevY = null;
       rigExhaustDirty = true;
@@ -170,7 +183,9 @@
     if (rigExhaustAwake <= 0) { rigExhaustFluid.clear(); rigExhaustDirty = true; }
   }
   function rigExhaustDraw() {
-    if (rigExhaustAvailable() && rigExhaustDirty) {
+    // The shared canvas is redrawn every frame, so a plume stays listed for
+    // as long as it is in the air. A WebGL canvas keeps its last picture.
+    if (rigExhaustAvailable() && (smokeWGPUDriving ? rigExhaustAwake > 0 : rigExhaustDirty)) {
       rigExhaustFluid.displayPass();
       rigExhaustDirty = false;
     }

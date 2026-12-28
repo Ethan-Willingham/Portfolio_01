@@ -70,7 +70,7 @@ async function settleScene() {
       if(performance.now()>deadline)throw Error('Recovery scene did not finish loading');
       renderLoadingScene();await new Promise(requestAnimationFrame);
     }
-    cancelAnimationFrame(gameRafId);gameRafId=0;
+    demoActivity.cancelFrame(gameRafId);gameRafId=0;
   })()`);
 }
 function check(label, condition) { assert.ok(condition, label); console.log('PASS ' + label); }
@@ -160,7 +160,9 @@ try {
   });
   await send('Runtime.enable'); await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: `http://127.0.0.1:${port}/grand-motherload.html?nosave=1&nopause=1&tod=0.35` });
+  // Reads the solver's WebGL fields, so it runs the WebGL fallback. The GPU
+  // solver is compared with it in perf/smoke-webgpu-parity.mjs.
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/grand-motherload.html?nosave=1&nopause=1&tod=0.35&gpusmoke=0` });
   for (let i = 0; i < 300; i++) {
     if (await ev(`typeof __exhaustTest==='function' && __exhaustTest("introPhase==='done'")`)) break;
     await sleep(100);
@@ -168,7 +170,7 @@ try {
   check('normal game boots with exhaust catalog', await game("introPhase==='done' && typeof rigExhaustPurchase==='function' && SmokeFluid.isReady()"));
   await ev("document.body.classList.add('gm-fs');document.body.appendChild(document.querySelector('.game-wrapper'));window.dispatchEvent(new Event('resize'));window.scrollTo(0,0)");
   await sleep(500);
-  await game('cancelAnimationFrame(gameRafId);gameRafId=0;devMode=false;rigExhaustReset();');
+  await game('demoActivity.cancelFrame(gameRafId);gameRafId=0;devMode=false;rigExhaustReset();');
   const catalog = await game('RIG_EXHAUST_CATALOG');
   const paid = catalog.filter(item => item.price > 0), stock = catalog.find(item => item.price === 0);
   const rainbow = catalog.find(item => item.id === 'prismatic');
@@ -511,7 +513,7 @@ try {
   check('Enter reopens the exhaust page from its focused options button', await game("gamePaused&&pauseMenuPage==='exhaust'"));
   await clickNative('gm-exhaust-restore');
   check('native restore button restores the selected visual defaults', await game(`rigExhaustSettings().tuning.mass===rigExhaustGet().tuning.mass&&rigExhaustSettings().appearance.sharpness===0&&rigExhaustSettings().appearance.lifetime===1`));
-  await clickNative('gm-menu-close'); await game('cancelAnimationFrame(gameRafId);gameRafId=0;');
+  await clickNative('gm-menu-close'); await game('demoActivity.cancelFrame(gameRafId);gameRafId=0;');
 
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -529,7 +531,7 @@ try {
   })()`));
   await screenshot('settings-phone'); await clickNative('gm-exhaust-restore');
   check('phone restore resets the live visual settings', await game('rigExhaustSettings().appearance.sharpness===0&&rigExhaustSettings().appearance.lifetime===1'));
-  await clickNative('gm-menu-close'); await game('cancelAnimationFrame(gameRafId);gameRafId=0;');
+  await clickNative('gm-menu-close'); await game('demoActivity.cancelFrame(gameRafId);gameRafId=0;');
   await openStore();
   await selectStoreItem(stock.id); await clickHit('uk:act');
   check('phone can switch back to stock without purchase', await game(`rigExhaustState.equipped===${JSON.stringify(stock.id)}`));
@@ -540,7 +542,7 @@ try {
     return Array.from(page.querySelectorAll('input')).every(function(e){return e.disabled;})&&
       document.getElementById('gm-exhaust-restore').disabled&&document.getElementById('gm-exhaust-note').textContent.includes('Store');
   })()`));
-  await clickNative('gm-menu-close'); await game('cancelAnimationFrame(gameRafId);gameRafId=0;PAUSE_DISABLED=true;');
+  await clickNative('gm-menu-close'); await game('demoActivity.cancelFrame(gameRafId);gameRafId=0;PAUSE_DISABLED=true;');
   check('new game clears purchased cosmetics and custom settings', await game(`(function(){
     rigExhaustSelect(${JSON.stringify(rainbow.id)});rigExhaustSetSetting('appearance','lifetime',2);
     if(!Object.keys(rigExhaustSave().settings).length)return false;

@@ -1,5 +1,64 @@
 # Sluice performance checks
 
+## One GPU device, and lag that frame times hide (v29.11.0)
+
+Two measurements to run together. Neither problem shows up in the other.
+
+```sh
+# Frame delivery on a fixed 120 Hz grid, and how far the picture trails the
+# controls. Read gpuLag and the rows' dt in human-flyover.json.
+env EXPERIMENT=tools/perf/valley-flight.js,tools/perf/gpu-lag-probe.js PACE=120 \
+  QUERY=snow=1 EXHAUST=copperhead SCENES=human-flyover FLIGHT_ROUTE=town TOD=.2 CLOCK=1 \
+  SECONDS=12 PROFILE=0 WIDTH=1512 HEIGHT=860 DPR=2 node tools/perf/audit-sluice.mjs
+
+# GPU watts, clock and time per process beside it (Apple silicon, no sudo)
+clang -fobjc-arc -framework Foundation -framework IOKit -o /tmp/gpu-power tools/perf/mac-gpu-power.m
+/tmp/gpu-power 100 > /tmp/power.jsonl
+```
+
+Compare with v29.10.6 by adding `BUNDLE_REF=2f931e5e2 LIQUID_REF=2f931e5e2
+SMOKE_REF=2f931e5e2`. M1 Pro, 3024x1720, headless Chrome 148, v29.10.6
+against v29.11.0:
+
+| Scene | Frames per second | Late frames in 9 s | Longest gap |
+| --- | ---: | ---: | ---: |
+| Lake flight at sunrise with snow, smoke, exhaust and reflections | 106.9 to 119.9 | 157 to 6 | 36.7 to 17.1 ms |
+| Town, zoomed in | 89.0 to 120.0 | 84 to 0 | 100.0 to 11.9 ms |
+
+What caused the stutter, in the order it was found:
+
+- **WebGL beside WebGPU.** On macOS each WebGL context switch waited for the
+  queued work. Smoke, sky and mountains now use the water's WebGPU device
+  (`js/smoke-wgpu.js`, `163-backdrop-webgpu.js`). WebGL remains the fallback.
+- **A GPU ten frames behind.** Chrome blocks once 64 command buffers are
+  waiting. Snow runs seven combined passes per tick instead of 23, the
+  collision and spacing passes read four neighbours at a time, and the water
+  surface draws only the 32 px tiles that hold liquid.
+- **Blurring the whole screen for a small sprite.** `ctx.filter` covers
+  everything the clip allows. A falling visitor's wake blurred 5 megapixels
+  twice a frame and took the GPU from 4 W to 18 W until it landed. Clip to the
+  sprite before setting a canvas filter.
+- **`imageSmoothingQuality = 'high'` when enlarging.** It runs 16 samples per
+  pixel: 5 ms a frame for the zoomed-in ground, against 0.3 ms for `'low'` with
+  no visible difference. When shrinking, `'high'` reads a mipmap and is cheap.
+- **Work done all at once.** The star field, planet, clouds and the moon's art
+  are now spread over frames, drawn at their own resolution, or made while
+  loading.
+
+If the GPU still cannot keep up, the backlog gate (350) lets one display slot
+pass when about 26 ms of frames are unfinished. A machine that keeps up never
+reaches it. Under an artificial overload it held the frame rate and cut the lag
+from about 400 ms to 20 ms.
+
+Switches for comparison, all from one build: `?gpusmoke=0`, `?gpusky=0` and
+`?gpugate=0`, plus `?wdbg=SNOW_TICK:0` and `?wdbg=SURFACE_TILES:0`.
+
+Traps met on the way: page focus pauses the game, so headless tools need
+`Emulation.setFocusEmulationEnabled`. `cancelAnimationFrame(gameRafId)` no
+longer stops the loop, use `demoActivity.cancelFrame`. A test killed on a
+timeout can leave a browser running flat out, which ruins later timings. One
+CDP message cannot carry more than a few thousand rows.
+
 ## Flying, swimming and drilling underground (v29.10.6)
 
 Run the following from the repository root with WebGPU enabled.

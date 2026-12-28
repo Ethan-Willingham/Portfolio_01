@@ -206,6 +206,40 @@
     return step;
   }
 
+  /* ---- GPU backlog gate (v29.11.0) ----
+     Nothing else stops frames piling up behind a busy GPU: the loop keeps
+     handing over new ones on time while the picture falls 20 or more frames
+     behind the controls. Watch how many frames the GPU has not finished and
+     let one display slot pass when that reaches about 26 ms worth. The player
+     sees a single repeated frame, and the controls stay current. A GPU that
+     keeps up has one or two frames in hand and never gets here.
+     `?gpugate=0` turns it off. */
+  var GPU_GATE = !/[?&]gpugate=0(?:&|$)/i.test(location.search);
+  var gpuGateSent = new Float64Array(32), gpuGateHead = 0, gpuGateTail = 0, gpuGateEpoch = 0;
+  var gpuGateSkips = 0, gpuGateStrikes = 0;
+  function gpuGateWait(now) {
+    var waiting = gpuGateHead - gpuGateTail;
+    if (!GPU_GATE || waiting < 2) return false;
+    var slot = simNominal * 1000, age = now - gpuGateSent[gpuGateTail & 31];
+    if (waiting < Math.max(3, Math.ceil(26 / slot)) && age < Math.max(40, slot * 3.5)) return false;
+    if (age > 400) {
+      // A stall, a lost device or a missed callback must never hold the game.
+      // Forget these frames, and give up on the gate if it keeps happening.
+      gpuGateEpoch++; gpuGateHead = gpuGateTail = 0;
+      if (++gpuGateStrikes > 2) GPU_GATE = false;
+      return false;
+    }
+    gpuGateSkips++;
+    return true;
+  }
+  function gpuGateMark() {
+    var water = liquidWGPU, epoch = gpuGateEpoch;
+    if (!GPU_GATE || isMobile || !water || !water.queue || water.failed || gpuGateHead - gpuGateTail >= 31) return;
+    gpuGateSent[gpuGateHead++ & 31] = performance.now();
+    function finished() { if (epoch === gpuGateEpoch) { gpuGateTail++; gpuGateStrikes = 0; } }
+    try { water.queue.onSubmittedWorkDone().then(finished, finished); } catch (e) { gpuGateHead--; }
+  }
+
   /* ---- Game Loop ---- */
   var ledgerPadHeld = {};
   var cargoManifestPadHeld = {};
@@ -242,6 +276,8 @@
     // bail without rescheduling so the loop dies and the chips idle. resumeGame
     // re-kicks it. (pauseGame also cancels the pending handle; this is backup.)
     if (gamePaused || mobileLandscapeBlocked) { gameRafId = 0; return; }
+    // The next frame picks up this slot's time through its longer interval.
+    if (gpuGateWait(performance.now())) { gameRafId = demoActivity.requestFrame(loop); return; }
     // A modal can close after the timestamp of the next queued frame.
     // Such a frame has no simulation time, never a negative timestep.
     var frameIntervalMs = Math.max(0,time - lastTime);
@@ -777,6 +813,7 @@
     // v11.80 — render PERF_STRESS times so the true frame cost surfaces past
     // a vsync cap. Default 1 = normal; ?stress=N multiplies it.
     for (var _sk = 0; _sk < PERF_STRESS; _sk++) render();
+    gpuGateMark();
     var _t5 = performance.now();
     perfRecord('update.main', _t1 - _t0);
     perfRecord('render.total', _t5 - _t4);
@@ -859,11 +896,9 @@
       liquidWGPU = null;
     }
     hearthFirePrepare();
-    // v14.8 — WebGPU smoke port, Stage 1. Created dormant; it shares the
-    // liquid module's GPUDevice (one WebGPU device for the whole game).
-    // v14.28+ — smoke stays on WebGL (USE_WEBGPU_SMOKE off); only the water
-    // uses WebGPU, for the big-pond A/B test.
-    smokeWGPU = (USE_WEBGPU_SMOKE && window.SmokeWGPU) ? window.SmokeWGPU.create({ liquid: liquidWGPU }) : null;
+    // Both smoke fields borrow the water's GPUDevice (one for the game).
+    smokeWGPU = (USE_WEBGPU_SMOKE && !isMobile && window.SmokeWGPU && liquidWGPU) ? window.SmokeWGPU.create({ liquid: liquidWGPU }) : null;
+    backdropGPU = backdropGPUCreate(liquidWGPU);
     // The staged WebGPU jello port is dormant; CPU slimes remain live. Its
     // hardware diagnostic belongs in developer sessions or an explicit
     // ?jellogpucheck=1 boot, instead of compiling and testing on every visit.

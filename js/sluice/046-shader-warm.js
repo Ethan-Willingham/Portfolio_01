@@ -41,7 +41,7 @@
         ['sky', shaderWarmSky], ['rig', shaderWarmRig], ['shadow', shaderWarmShadow], ['dig', shaderWarmDig],
         ['slime', shaderWarmSlime], ['visitors', shaderWarmVisitors], ['terrain', shaderWarmTerrain], ['scenery', shaderWarmScenery],
         ['banya', shaderWarmBanya], ['underground', shaderWarmUnderground], ['blast', shaderWarmBlast],
-        ['rain', shaderWarmRain], ['snow', shaderWarmSnow], ['hearth', function () { hearthArtWarm(ctx); bathInteriorWarm(ctx); }],
+        ['rain', shaderWarmRain], ['snow', shaderWarmSnow], ['jets', snowAirRehearse], ['hearth', function () { hearthArtWarm(ctx); bathInteriorWarm(ctx); }],
         ['hud', shaderWarmHud], ['death', shaderWarmDeath], ['menus', shaderWarmMenus]
       ];
       var jobs = [];

@@ -178,7 +178,9 @@ try {
   await sleep(9000);
   // Stop sampling before exporting the CPU profile. Export/serialization can
   // stall the inspected renderer and must not become a fake gameplay hitch.
-  const result=await ev('__motion.stop()');
+  // A fast build records more rows than one CDP message can carry.
+  const result=await ev('(()=>{const r=__motion.stop();window.__motionRows=r.rows;r.rowCount=r.rows.length;r.rows=[];return r;})()');
+  for(let i=0;i<result.rowCount;i+=500)result.rows.push(...await ev('__motionRows.slice('+i+','+(i+500)+')'));
   const profileData=await send('Profiler.stop');fs.writeFileSync(path.join(out,mode+'.cpuprofile'),JSON.stringify(profileData.profile));
   result.errors=errors;fs.writeFileSync(path.join(out,mode+'.json'),JSON.stringify(result));
   const shot=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(out,mode+'.png'),Buffer.from(shot.data,'base64'));
