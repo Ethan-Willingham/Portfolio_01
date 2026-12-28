@@ -2,9 +2,11 @@
   // A slow phone cannot be profiled from a desk, so this lets the phone find
   // its own bottleneck. It plays a fresh, unsaved world, switches one part of
   // the game off at a time for about two seconds each, and shows the frame
-  // rates on one screen to photograph. A second pass (?phonetest=2, opened by
-  // the first) repeats the drawing rows with smoke, sky and mountains on the
-  // water's GPU device, which phones do not use by default.
+  // rates on one screen to photograph. At the lake it also times the water by
+  // itself: how many ms of GPU one second of it costs, which decides the rung
+  // of PHONE_WATER (350) a phone can hold. A second pass (?phonetest=2, opened
+  // by the first) repeats the drawing rows with smoke, sky and mountains on
+  // the water's GPU device, which phones do not use by default.
   var phoneTest = (function () {
     var pass = +(/[?&]phonetest=([12])(?:&|$)/i.exec(location.search) || [0, 0])[1];
     if (!pass) return null;
@@ -38,7 +40,29 @@
       var pond = surfacePonds[1] || surfacePonds[0];
       stand((pond.cL - 3) * TILE, SKY_ROWS * TILE - PLAYER_H);
     }
-    function steps(n) { return { on: function () { liquidWGPU && (liquidWGPU.substepCap = n); }, off: function () { liquidWGPU && (liquidWGPU.substepCap = 0); } }; }
+    function waterSet(lean, snow, step) {
+      if (liquidWGPU) { liquidWGPU.leanSteps = lean; liquidWGPU.snowRate = snow; liquidWGPU.stepScale = step; }
+    }
+    var coarse = { on: function () { waterSet(2, 0.5, 1.5); }, off: function () { waterSet(2, 1, 1); } };
+    var mirror = { on: function () { kept.k = window.SluiceOptions.reflections; window.SluiceOptions.reflections = false; }, off: function () { window.SluiceOptions.reflections = kept.k; } };
+    // Eight frames of 1/24 s handed over at once, then wait for the GPU.
+    var busy = false, resume = false;
+    function price() {
+      var water = liquidWGPU, runs = [['desktop detail', 0, 3, 1], ['phone detail', 2, 1, 1], ['coarsest', 2, 0.5, 1.5], ['water, no snow', 2, 0, 1]], n = 0;
+      if (!water || !water.simActive || water.failed) return;
+      busy = true; rows.push(['WATER, ms a second']);
+      function next() {
+        if (n >= runs.length) { waterSet(2, 1, 1); busy = false; mark = performance.now() + 400; return; }
+        var r = runs[n++], i; waterSet(r[1], r[2] || 0.01, r[3]);
+        for (i = 0; i < 2; i++) updateLiquids(1 / 24);
+        water.queue.onSubmittedWorkDone().then(function () {
+          var from = performance.now();
+          for (i = 0; i < 8; i++) updateLiquids(1 / 24);
+          return water.queue.onSubmittedWorkDone().then(function () { rows.push([r[0], (performance.now() - from) * 3]); next(); });
+        }).catch(function () { busy = false; });
+      }
+      next();
+    }
     var physics = { on: function () { kept.a = updateLiquids; updateLiquids = nothing; }, off: function () { updateLiquids = kept.a; } };
     var smoke = { on: function () { devSmokeEnabled = false; }, off: function () { devSmokeEnabled = true; } };
     var mountains = { on: function () { kept.d = drawSkyMountains; drawSkyMountains = nothing; }, off: function () { drawSkyMountains = kept.d; } };
@@ -57,10 +81,10 @@
     var water = { on: function () { kept.i = drawLiquids; drawLiquids = nothing; }, off: function () { drawLiquids = kept.i; } };
     var picture = { on: function () { kept.j = render; render = nothing; }, off: function () { render = kept.j; } };
     var plan = pass === 1 ? [
-      ['TOWN', null, null], ['everything', null], ['no physics', physics], ['physics, 2 steps', steps(2)], ['no smoke', smoke],
+      ['TOWN', null, null], ['everything', null], ['no physics', physics], ['coarsest water', coarse], ['no smoke', smoke],
       ['no mountains', mountains], ['no sky', sky], ['no valley art', valley], ['no buildings', scenery], ['no snow or water drawn', water],
       ['nothing drawn', picture], ['everything again', null],
-      ['LAKE', null, lake], ['everything', null], ['no physics', physics], ['physics, 2 steps', steps(2)], ['no water drawn', water],
+      ['LAKE', null, lake], ['everything', null], ['no physics', physics], ['coarsest water', coarse], ['no reflections', mirror], ['no water drawn', water], [null, null, price],
       ['MINE', null, mine], ['everything', null], ['no smoke', smoke], ['nothing drawn', picture]
     ] : [
       ['TOWN, SHARED GPU', null, null], ['everything', null], ['no smoke', smoke], ['no mountains', mountains], ['no sky', sky],
@@ -96,11 +120,11 @@
       var columns = [], title = '                         fps script  gpu';
       all.forEach(function (r) {
         if (r.length === 1) {
-          if (!columns.length || r[0] !== 'MINE' && r[0].indexOf('MINE,') !== 0) columns.push([title]);
+          if (!columns.length || !/^(MINE|WATER)/.test(r[0])) columns.push([title]);
           columns[columns.length - 1].push(r[0]);
           return;
         }
-        columns[columns.length - 1].push(' ' + (r[0] + '                       ').slice(0, 22) + ('      ' + r[1].toFixed(1)).slice(-5) + ('      ' + r[2].toFixed(0)).slice(-6) + ('      ' + r[3].toFixed(0)).slice(-5));
+        columns[columns.length - 1].push(' ' + (r[0] + '                       ').slice(0, 22) + ('      ' + r[1].toFixed(r.length > 2 ? 1 : 0)).slice(-5) + (r.length > 2 ? ('      ' + r[2].toFixed(0)).slice(-6) + ('      ' + r[3].toFixed(0)).slice(-5) : ''));
       });
       gamePaused = true;
       var size = Math.max(7, Math.min(13, Math.floor(innerHeight / 21), Math.floor(innerWidth / (columns.length * 41 * 0.61))));
@@ -116,9 +140,10 @@
     function begin(now) {
       at++;
       while (at < plan.length && plan[at].length === 3) {
-        rows.push([plan[at][0]]);
+        if (plan[at][0]) rows.push([plan[at][0]]);
         if (plan[at][2]) { plan[at][2](); mark = now + 2600; }
         at++;
+        if (busy) { resume = true; return; }
       }
       if (at >= plan.length) { finish(); return; }
       if (plan[at][1]) plan[at][1].on();
@@ -129,7 +154,9 @@
     var run = loop;
     loop = function (time) {
       if (done) return;
+      if (busy) { gameRafId = demoActivity.requestFrame(loop); return; }
       var start = performance.now();
+      if (resume) { resume = false; at--; begin(start); if (done) return; }
       if (introPhase === 'done') { startInPause = false; bootPauseFired = true; drive(start); }
       run(time);
       var now = performance.now();

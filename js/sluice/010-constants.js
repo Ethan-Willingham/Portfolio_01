@@ -176,7 +176,13 @@
                                          // 60fps = 120 steps/s). At 240/s our clamped pressure corrected 2x
                                          // as often as he tuned for = the popcorn limit cycle; 120/s halves
                                          // that. Paired with the LIQUID_GRAVITY drop above. edit² with js/liquid-wgpu.js.
-  var LIQUID_MAX_SUBSTEPS = 5;           // cap so a slow frame can't run away on cost. edit² with js/liquid-wgpu.js.
+  // OWNER RULE (2026-12-28): water never runs slow, on any device, at any
+  // frame rate. Simulated time is not a performance lever. A frame may be as
+  // long as LIQUID_LONGEST_FRAME and takes every step that time needs. If a
+  // device cannot afford them, make a step cheaper or draw less. A tab that
+  // was asleep or a loading stall longer than this is a pause, not slow water.
+  var LIQUID_LONGEST_FRAME = 0.15;
+  var LIQUID_MAX_SUBSTEPS = 25;          // 0.15 s of steps at LIQUID_TIMESCALE
   // v24.124 FIXED-QUANTUM SUBSTEPPING (the 120 Hz "firecracker" fix): the old
   // split (stepDt = totalDt / ceil(totalDt/QUANTUM)) put every vsync rate
   // exactly ON a ceil boundary (1/240 divides both 1/60 and 1/120), so real
@@ -208,8 +214,7 @@
   // wall-clock gravity is about 479 px/s². Splash trajectories and per-step
   // v26.53 quiet-water physics are unchanged; only their playback rate
   // changes. Awake water averages about 2.77 substeps per 60 Hz frame.
-  // MAX_SUBSTEPS still caps slow frames, so weak devices self-throttle
-  // rather than paying more. 1 = the old slo-mo.
+  // Slow frames take more of them, up to MAX_SUBSTEPS. 1 = the old slo-mo.
   // gm water.TIMESCALE (live); boot A/B ?wdbg=TIMESCALE:1.
   // edit² with js/liquid-wgpu.js (module twin + its runFrame).
   var LIQUID_TIMESCALE = 1.38366702;

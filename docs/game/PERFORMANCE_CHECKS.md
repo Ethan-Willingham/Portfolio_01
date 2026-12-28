@@ -1,5 +1,55 @@
 # Sluice performance checks
 
+## Water keeps its speed (OWNER RULE, v29.12.0)
+
+Water never runs slow, on any device, at any frame rate. Before v29.12.0 four
+separate limits dropped simulated time on slow machines. Share of normal speed at
+the lake, measured from the solver's own clock:
+
+| Frames a second | v29.11.1 | v29.12.0 |
+| ---: | ---: | ---: |
+| 60 | 100% | 100% |
+| 30 | 90%, or 54% on a phone held at 30 | 100% |
+| 24 | 71%, or 14 to 43% on a slow phone | 100% |
+| 15 | 45% | 100% |
+
+- **The clock.** `simFrameStep` (350) simulates every frame's real time up to
+  `LIQUID_LONGEST_FRAME` (0.15 s). The game runs long frames in slices of 0.05 s
+  or less, and the water takes up to 25 steps in one go (`frameSteps`).
+- **Lean steps** (`leanSteps` in `liquid-wgpu.js`, phones). One full step finds
+  the wet blocks and the next two reuse them. Spacing runs once a frame. Six
+  steps went from 263 GPU jobs to 130. Replayed from one frozen moment, lean
+  steps land closer to full ones than full ones do to a second run of themselves.
+- **Direct dispatches.** On grids of up to 512 blocks every block is dispatched
+  and unused ones return at once. An indirect dispatch makes the browser add a
+  checking pass of its own.
+- **The ladder** (`PHONE_WATER` in 350). What a slow phone gives up is detail:
+  fewer, longer snow ticks (piles settle flatter), then steps 1.5 times as long
+  (a lake sits 1 px lower, splashes are softer, a falling block still lands at
+  0.77 s). Double steps land it at 0.97 s, so they are not on the ladder.
+- **Getting unstuck.** Long frames owe more steps, which keeps frames long.
+  After a second of that `simUnstick` lets go of the debt until the GPU has
+  worked off its queue. The backlog gate now runs on phones too, so that queue
+  stays short. On an imitation slow phone (processor 4x slower, every GPU job
+  0.3 ms longer) v29.11.1 settled at 38 to 52 fps with water at 23 to 38% of
+  its speed, v29.12.0 at 59 fps with water at 100%. Both take about six seconds
+  to settle after arriving at a lake.
+- **Phones stay on the GPU.** One whose programs miss the 6 s startup budget
+  starts on the CPU solver and hands over when they are ready
+  (`lateLoadingGPU`). A device lost while the phone was locked is asked for
+  again (`retryLoadingGPU`). It used to stay on the CPU for the whole visit.
+- **The exception.** A phone whose browser has no WebGPU cannot keep a lake at
+  full speed: a step takes a budget phone's processor about 20 ms and a second
+  of water needs 166. It gets 18 ms a frame.
+- **Safari waits for the lake's picture.** `copyExternalImageToTexture` from a
+  2D canvas reads it back there, and stops the game until the GPU has finished
+  the physics: 3.5 ms a frame on an M1 Pro, 12 with slower physics, against 0.1
+  in Chrome. When the call proves to wait, the lake uses the last frame's
+  picture, shifted by the camera (`sendLakePicture`).
+
+Anything that spends GPU or main-thread time at the lake should be tried in
+Safari's engine too. A small WKWebView tool runs it without Xcode.
+
 ## Phones (v29.11.1)
 
 v29.11.0 left phones on their old drawing path, and a Galaxy A15 (Mali-G57)
@@ -12,7 +62,9 @@ sideways. `351-phone-test.js` plays a fresh unsaved world for about a minute,
 drives back and forth, turns off one part at a time, then reloads once with
 smoke, sky and mountains on the water's WebGPU device. The results are one
 screen to photograph: frames per second, script time, and how long the GPU
-takes to answer, for each row.
+takes to answer, for each row. "WATER, ms a second" is what one second of lake
+water costs that phone's GPU at each level of detail. Above about 600 it cannot
+also draw at 30 frames a second. An M1 Pro reads 167, 102, 65 and 74.
 
 A phone frame measured on an M1 Pro (891x411 at 2.625, frames back to back, so
 only the ratios carry over to a phone):
@@ -23,10 +75,6 @@ only the ratios carry over to a phone):
 | Lake | 5.05 ms | 2.39 ms |
 | Mine | 1.29 ms | 0.74 ms |
 
-- **Physics steps** (`phoneSteps` in 350). Below 36 fps every frame owed all
-  five solver steps, so the slowest phones got the most work. Phones start at
-  three and move between one and five by measuring their own frames.
-  `?physicssteps=N` fixes the number.
 - **No water, no water solver** (`SKIP_IDLE` in `liquid-wgpu.js`). With only
   snow nearby, 20 of 46 operations a step had nothing to work on. The grains
   land in exactly the same places without them.

@@ -543,7 +543,10 @@
   // A single buffer cannot be rewritten between command buffers that are
   // batched into one queue.submit: every pass would see the final write.
   // Five tiny buffers let each pass bind its own interpolated guest pose.
+  // One slot per step a frame may take: five unless the host asks for more.
+  // The game asks for enough to keep real time down to 7 frames a second.
   var GS_FRAME_SLOTS = LIQUID_MAX_SUBSTEPS;
+  function frameSlots(instance) { return instance.gameParamsBufs ? instance.gameParamsBufs.length : instance.frameSteps || GS_FRAME_SLOTS; }
 
   // Sluice phones use a smaller camera domain. All WGSL offsets and
   // scratch buffers derive from this limit. Halving the grid saves 60 MiB
@@ -801,7 +804,8 @@
     // one fixed substep; writeGameParams() fills every slot before the
     // per-frame GPU chain.
     instance.gameParamsBufs = [];
-    for (var gpb = 0; gpb < GS_FRAME_SLOTS; gpb++) {
+    var slotCount = instance.frameSteps || LIQUID_MAX_SUBSTEPS;
+    for (var gpb = 0; gpb < slotCount; gpb++) {
       instance.gameParamsBufs.push(dev.createBuffer({
         label: 'liquid.gameParams.' + gpb,
         size: GS_PARAM_LANES * 4,
@@ -812,9 +816,9 @@
     instance.gameParamsBuf = instance.gameParamsBufs[0];
     // 15 legacy vec4 lanes + guest meta + guest ring vertices, sized from
     // the GS_* constants (v26.09; see the derivation at GS_META_BASE).
-    instance.gameParamsHost = new Float32Array(GS_PARAM_LANES * GS_FRAME_SLOTS);
+    instance.gameParamsHost = new Float32Array(GS_PARAM_LANES * slotCount);
     if (instance.curveBoundaryFactory) instance.curveBoundary = instance.curveBoundaryFactory(instance,
-      {slots:GS_FRAME_SLOTS});
+      {slots:slotCount});
     // v14.26 — SimParams uniform: the live-tunable fluid-feel physics
     // constants every compute kernel reads. 94 vec4 = 1504 bytes, including
     // five curved bath liners and the bounded bath thermal field. See WGSL_SIM_PARAMS for the lane layout. simParamsHost
@@ -1217,15 +1221,16 @@
     if (!allGh || !bufs) return;
     var slots = subSteps | 0;
     if (slots < 1) slots = 1;
-    if (slots > GS_FRAME_SLOTS) slots = GS_FRAME_SLOTS;
+    var allSlots = frameSlots(instance);
+    if (slots > allSlots) slots = allSlots;
     var hook = instance.liquid && instance.liquid.getGameState;
     var gs = (typeof hook === 'function') ? hook() : null;
     if (instance.curveBoundary) instance.curveBoundary.prepare(gs,
-      {steps:slots,writeSlots:activeSlotsOnly?slots:GS_FRAME_SLOTS,h:instance.stepDt || LIQUID_SUBSTEP_DT,
+      {steps:slots,writeSlots:activeSlotsOnly?slots:allSlots,h:instance.stepDt || LIQUID_SUBSTEP_DT,
        clock:instance.simulationClock,seconds:slots*(instance.stepDt || LIQUID_SUBSTEP_DT)});
     // Every live reader uses slot zero or a substep below slots. Prepare each
     // used slot before its commands; standalone fixtures still populate all five.
-    for (var slot = 0; slot < (activeSlotsOnly ? slots : GS_FRAME_SLOTS); slot++) {
+    for (var slot = 0; slot < (activeSlotsOnly ? slots : allSlots); slot++) {
       var gh = allGh.subarray(slot * GS_PARAM_LANES, (slot + 1) * GS_PARAM_LANES);
       gh.fill(0);
       // The host supplies the latest ring pose plus world-px/s face
@@ -1519,6 +1524,14 @@
     // byte-exact; hosts push 1 after the boot self-tests).
     sh[56] = LIQUID_CALM_LOCAL;  sh[57] = LIQUID_REACH_FLOOR;
     sh[58] = 0; sh[59] = 0;
+    if (instance.stepScale > 1) {
+      // Longer steps: a factor kept per step compounds, a share taken per
+      // step adds up, so each acts as strongly per second as before.
+      var m = instance.stepScale;
+      [5,7,10,11,14,15,16,17,18,29,33,35].forEach(function (lane) { sh[lane] = Math.pow(Math.max(0, sh[lane]), m); });
+      [4,6,26,48,51,52].forEach(function (lane) { sh[lane] = 1 - Math.pow(1 - Math.min(0.99, Math.max(0, sh[lane])), m); });
+      sh[34] *= m;
+    }
     sh.fill(0,60); if(instance.bathBowls)sh.set(instance.bathBowls,60);
     if (instance.bathThermal) sh.set(instance.bathThermal, 80);
     instance.queue.writeBuffer(instance.simParamsBuf, 0, sh);
@@ -1599,7 +1612,7 @@ struct Grid {head:vec4u,tail:vec4u};
 @group(0) @binding(12) var<storage,read_write> heat:array<atomic<i32>>;
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_id) lid:vec3u,@builtin(workgroup_id) wid:vec3u){
-  let blk=blocks[wid.x];let bw=gp.head.y>>4u;
+  let blk=blocks[wid.x];if(blk==0xffffffffu){return;}let bw=gp.head.y>>4u;
   let i=((blk/bw)*16u+(lid.x>>4u))*gp.head.y+(blk%bw)*16u+(lid.x&15u);
   atomicStore(&count[i],0u);
   if(i>=gp.tail.y){return;}
@@ -1630,7 +1643,7 @@ fn main(@builtin(local_invocation_id) lid:vec3u,@builtin(workgroup_id) wid:vec3u
     }
   }
 
-  function buildGrid(instance, clearPrev, snowOnly) {
+  function buildGrid(instance, clearPrev, snowOnly, marksOnly) {
     if (!instance.gridReady) return;
     var g = instance.grid;
     if (!g || g.cells <= 0) return;
@@ -1664,26 +1677,26 @@ fn main(@builtin(local_invocation_id) lid:vec3u,@builtin(workgroup_id) wid:vec3u
       var cpA = encS.beginComputePass({ label: 'liquid.gridSparseMark' });
       if(clearPrev && instance.sparseClearFusion && (!instance.frameEncoder || !instance.frameSparseFieldsClear)) {
         cpA.setPipeline(instance.sparseClearFusion.pipeline);cpA.setBindGroup(0,instance.sparseClearFusion.group);
-        cpA.dispatchWorkgroupsIndirect(instance.buf.blockDispatch,0);
+        dispatchBlocks(instance, cpA);
         if(instance.frameEncoder)instance.frameSparseFieldsClear=true;
       }else if (clearPrev) {
         cpA.setPipeline(P.clearCountSparse);
         cpA.setBindGroup(0, instance.bg.grid);
-        cpA.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+        dispatchBlocks(instance, cpA);
         // Snow index/contact passes leave liquid fields untouched. Only a
         // later P2G/grid2 write invalidates their earlier zeroing.
         if (!instance.frameEncoder || !instance.frameSparseFieldsClear) {
           cpA.setPipeline(instance.p2gPipe.clearSparse);
           cpA.setBindGroup(0, instance.p2gBG);
-          cpA.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+          dispatchBlocks(instance, cpA);
           cpA.setPipeline(instance.grid2Pipe.clearGrid2Sparse);
           cpA.setBindGroup(0, instance.gridUpdateBG);
-          cpA.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+          dispatchBlocks(instance, cpA);
           // v25.56 BATH B1: pressure-layout share (cellHeat).
           if (instance.grid2Pipe.heatClearSparse) {
             cpA.setPipeline(instance.grid2Pipe.heatClearSparse);
             cpA.setBindGroup(0, instance.pressureBG);
-            cpA.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+            dispatchBlocks(instance, cpA);
           }
           if (instance.frameEncoder) instance.frameSparseFieldsClear = true;
         }
@@ -1716,6 +1729,7 @@ fn main(@builtin(local_invocation_id) lid:vec3u,@builtin(workgroup_id) wid:vec3u
       // writable storage while the indirect dispatch consumes these arguments.
       encS.copyBufferToBuffer(instance.buf.blockMeta, 0,
                               instance.buf.blockDispatch, 0, 16);
+      if (marksOnly) { liquidSubmit(instance, encS); return; }
       // Pass B — the sparse count-sort scan + scatter, sized by the GPU.
       var cpS = encS.beginComputePass({ label: 'liquid.gridSparseScan' });
       cpS.setBindGroup(0, instance.bg.grid);
@@ -1724,7 +1738,7 @@ fn main(@builtin(local_invocation_id) lid:vec3u,@builtin(workgroup_id) wid:vec3u
       cpS.setPipeline(P.scanBlocksSparse);
       cpS.dispatchWorkgroups(1);
       cpS.setPipeline(P.scanAddSparse);
-      cpS.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+      dispatchBlocks(instance, cpS);
       if (count > 0) {
         cpS.setPipeline(snowOnly ? P.scatterSnow : toyGrid ? toyGrid.scatter.pipeline : P.scatter);
         if (!snowOnly && toyGrid) cpS.setBindGroup(0, toyGrid.scatter.group);
@@ -3920,7 +3934,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   //    the stencil spans at most 2 blocks per axis). Marking from the
   //    CLAMPED cell keeps it consistent with cellOf; every cell any grid
   //    kernel can WRITE for this particle lies inside a marked block.
-  function countKernel(mark) {
+  function countKernel(mark, reach) {
+    reach = reach || 2;
     return '\n@compute @workgroup_size(256)\n' +
       'fn main(@builtin(global_invocation_id) gid : vec3<u32>) {\n' +
       '  let i = gid.x;\n' +
@@ -3944,10 +3959,12 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
       // may move a particle up to one cell before P2G splats, shifting the
       // 3x3 stencil by one. +/-2 covers the worst case; a 5-cell span still
       // overlaps at most 2 blocks per axis, so the 4 atomicOrs below hold.
-      '  let bx0 = u32(clamp(mgx - 2, 0, i32(gp.gridW) - 1)) >> 4u;\n' +
-      '  let by0 = u32(clamp(mgy - 2, 0, i32(gp.gridH) - 1)) >> 4u;\n' +
-      '  let bx1 = u32(clamp(mgx + 2, 0, i32(gp.gridW) - 1)) >> 4u;\n' +
-      '  let by1 = u32(clamp(mgy + 2, 0, i32(gp.gridH) - 1)) >> 4u;\n' +
+      // Lean steps reuse these marks, so they reach LEAN_REACH instead: a
+      // 17-cell span, which still overlaps at most 2 blocks per axis.
+      '  let bx0 = u32(clamp(mgx - ' + reach + ', 0, i32(gp.gridW) - 1)) >> 4u;\n' +
+      '  let by0 = u32(clamp(mgy - ' + reach + ', 0, i32(gp.gridH) - 1)) >> 4u;\n' +
+      '  let bx1 = u32(clamp(mgx + ' + reach + ', 0, i32(gp.gridW) - 1)) >> 4u;\n' +
+      '  let by1 = u32(clamp(mgy + ' + reach + ', 0, i32(gp.gridH) - 1)) >> 4u;\n' +
       '  markBlock(by0 * bw + bx0);\n' +
       '  if (bx1 != bx0) { markBlock(by0 * bw + bx1); }\n' +
       '  if (by1 != by0) {\n' +
@@ -3958,6 +3975,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   }
   var WGSL_COUNT = countKernel(false);
   var WGSL_COUNT_MARK = countKernel(true);
+  var LEAN_REACH = 8;
 
   // Snow contacts never consume ordinary liquid neighbors. Reuse the same
   // grid and scans between water steps, with identical snow membership and
@@ -4000,7 +4018,19 @@ fn main(@builtin(local_invocation_id) lid : vec3<u32>) {
 }
 `;
 
-  var WGSL_BLOCK_COMPACT = /* wgsl */ `
+  // An indirect dispatch makes the browser add a checking pass of its own,
+  // and phones pay for each. Small grids dispatch every block instead, and
+  // the unused ones return at once.
+  var DIRECT_BLOCKS = 512;
+  function dispatchBlocks(instance, pass) {
+    var every = instance.grid.cells >> 8;
+    if (every <= DIRECT_BLOCKS && !instance.indirectBlocks) pass.dispatchWorkgroups(every);
+    else pass.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+  }
+  var WGSL_BLOCK_COMPACT = `
+const NO_BLOCK : u32 = 0xffffffffu;
+const DIRECT_BLOCKS : u32 = ${DIRECT_BLOCKS}u;
+` + /* wgsl */ `
 var<workgroup> wsum : array<u32, 256>;
 
 @compute @workgroup_size(256)
@@ -4034,6 +4064,16 @@ fn main(@builtin(local_invocation_id) lid : vec3<u32>) {
     o = o + 1u;
   }
   if (lx == 255u) { atomicStore(&blockMeta[0], wsum[lx]); }
+  // A direct dispatch covers every block of a small grid. Mark the rest.
+  let every = gp.cells >> 8u;
+  if (every <= DIRECT_BLOCKS) {
+    var k = lx;
+    loop {
+      if (k >= every) { break; }
+      if (k >= wsum[255]) { blockList[k] = NO_BLOCK; }
+      k = k + 256u;
+    }
+  }
 }
 `;
 
@@ -4141,6 +4181,7 @@ fn main(@builtin(local_invocation_id) lid : vec3<u32>,
         @builtin(workgroup_id)        wid : vec3<u32>) {
   let lx  = lid.x;
   let blk = blockList[wid.x];
+  if (blk == 0xffffffffu) { return; }
   let bw  = gp.gridW >> 4u;
   let i = ((blk / bw) * 16u + (lx >> 4u)) * gp.gridW
         +  (blk % bw) * 16u + (lx & 15u);
@@ -4158,6 +4199,7 @@ fn main(@builtin(local_invocation_id) lid : vec3<u32>,
 fn main(@builtin(local_invocation_id) lid : vec3<u32>,
         @builtin(workgroup_id)        wid : vec3<u32>) {
   let blk = blockList[wid.x];
+  if (blk == 0xffffffffu) { return; }
   let bw  = gp.gridW >> 4u;
   let i = ((blk / bw) * 16u + (lid.x >> 4u)) * gp.gridW
         +  (blk % bw) * 16u + (lid.x & 15u);
@@ -4396,11 +4438,13 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
 // then atomicAdd'd into the fixed-point accumulator.
 fn splat(cell : u32, w : f32, oilWeight : f32, snowWeight : f32, aer : f32, cvx : f32, cvy : f32) {
   atomicAdd(&cellMass[cell],     encodeFx(w));
-  atomicAdd(&cellOilMass[cell],  encodeFx(oilWeight * w));
+  // Plain water carries no oil and, once calm, no foam. Adding their zeros
+  // was two of every five atomic writes, the slowest part of this kernel.
+  if (oilWeight > 0.0) { atomicAdd(&cellOilMass[cell], encodeFx(oilWeight * w)); }
   if (snowWeight > 0.0) {
     atomicAdd(&cellOilMass[cell + ${GRID_MAX_CELLS}u], encodeFx(w));
   }
-  atomicAdd(&cellAeration[cell], encodeFx(w * aer));
+  if (aer != 0.0) { atomicAdd(&cellAeration[cell], encodeFx(w * aer)); }
   atomicAdd(&cellVX[cell],       encodeFx(w * cvx));
   atomicAdd(&cellVY[cell],       encodeFx(w * cvy));
 }
@@ -4503,6 +4547,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
       'fn main(@builtin(local_invocation_id) lid : vec3<u32>,\n' +
       '        @builtin(workgroup_id)        wid : vec3<u32>) {\n' +
       '  let blk = blockList[wid.x];\n' +
+      '  if (blk == 0xffffffffu) { return; }\n' +
       '  let bw  = gp.gridW >> 4u;\n' +
       '  let c = ((blk / bw) * 16u + (lid.x >> 4u)) * gp.gridW\n' +
       '        +  (blk % bw) * 16u + (lid.x & 15u);\n' + body + '}\n';
@@ -8152,6 +8197,7 @@ struct RenderParams {
   history : vec4f, // previous camera xy, device scale, elapsed seconds (0 means reset)
   wave0 : vec4f, // world xy, age, strength
   wave1 : vec4f,
+  picture : vec4f, // where litScene sits: device px offset, and its scale over this frame's
 };
 @group(0) @binding(0) var<uniform> rp : RenderParams;
 
@@ -8830,7 +8876,7 @@ fn surfaceShape(p:vec2f) -> vec4f {
   return vec4f(v.xyz/max(.006,v.w),v.w);
 }
 fn sceneAt(p:vec2f) -> vec3f {
-  let rgb=textureSampleLevel(litScene,sceneSampler,p/vec2f(rp.canvasW,rp.canvasH),0.).rgb;
+  let rgb=textureSampleLevel(litScene,sceneSampler,(p*rp.picture.z+rp.picture.xy)/vec2f(rp.canvasW,rp.canvasH),0.).rgb;
   return rgb*rgb;
 }
 
@@ -9816,7 +9862,7 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
     instance.sparseGridOK = false;
     if (instance.sparseCapable) {
       try {
-        instance.pipe.countCellsMark   = pipe('liquid.countCellsMark',   WGSL_COUNT_MARK);
+        instance.pipe.countCellsMark   = pipe('liquid.countCellsMark',   instance.leanSteps ? countKernel(true, LEAN_REACH) : WGSL_COUNT_MARK);
         instance.pipe.bitmapReset      = pipe('liquid.bitmapReset',      WGSL_BITMAP_RESET);
         instance.pipe.blockCompact     = pipe('liquid.blockCompact',     WGSL_BLOCK_COMPACT);
         instance.pipe.scanLocalSparse  = pipe('liquid.scanLocalSparse',  WGSL_SCAN_LOCAL_SPARSE);
@@ -10180,7 +10226,7 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
       entries: pBgEntries
     });
     instance.gridUpdateBGs = [];
-    for (var gbs = 0; gbs < GS_FRAME_SLOTS; gbs++) {
+    for (var gbs = 0; gbs < frameSlots(instance); gbs++) {
       var uBgEntries = [
         { binding: 0, resource: { buffer: instance.paramsBuf } },
         { binding: 1, resource: { buffer: instance.buf.cellMass } },
@@ -10473,7 +10519,7 @@ struct P2GParams {
    *                 friction on the resolved velocity (v14.3)
    * Assumes runP2G() already populated cellMass/cellOilMass/cellAeration/
    * cellVX/cellVY for the current grid. */
-  function runGrid2(instance, substepSlot, liveChain) {
+  function runGrid2(instance, substepSlot, liveChain, lean) {
     if (!instance.grid2Ready) return;
     var g = instance.grid;
     if (!g || g.cells <= 0) return;
@@ -10525,18 +10571,18 @@ struct P2GParams {
       var hnSparse = sparse && P.heatNormalizeSparse;
       cp.setPipeline(hnSparse ? P.heatNormalizeSparse : P.heatNormalize);
       cp.setBindGroup(0, instance.pressureBG);
-      if (hnSparse) { cp.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0); }
+      if (hnSparse) { dispatchBlocks(instance, cp); }
       else { cp.dispatchWorkgroups(cellGroups); }
     }
 
     // 2c. cell-state pass (per-cell calm field), LIVE CHAIN ONLY: the
     //     numbered test harness calls runGrid2 without liveChain, so
     //     the fr() references stay exact.
-    if (liveChain && LIQUID_CALM_LOCAL > 0 && instance.cellStatePipe) {
+    if (liveChain && !lean && LIQUID_CALM_LOCAL > 0 && instance.cellStatePipe) {
       var csSp = sparse && instance.cellStatePipeSparse;
       cp.setPipeline(csSp ? instance.cellStatePipeSparse : instance.cellStatePipe);
       cp.setBindGroup(0, csSp ? instance.cellStateBGSparse : instance.cellStateBG);
-      if (csSp) { cp.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0); }
+      if (csSp) { dispatchBlocks(instance, cp); }
       else { cp.dispatchWorkgroups(cellGroups); }
     }
 
@@ -10545,7 +10591,7 @@ struct P2GParams {
     cp.setPipeline(sparse ? P.gridUpdateSparse : P.gridUpdate);
     var gridUpdateBG = instance.gridUpdateBGs && instance.gridUpdateBGs[substepSlot | 0];
     cp.setBindGroup(0, gridUpdateBG || instance.gridUpdateBG);
-    if (sparse) { cp.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0); }
+    if (sparse) { dispatchBlocks(instance, cp); }
     else { cp.dispatchWorkgroups(cellGroups); }
 
     if (airModel) {
@@ -10560,7 +10606,7 @@ struct P2GParams {
     if (!airModel || !airModel.handlesGridBoundary) {
       cp.setPipeline(sparse ? P.gridBoundarySparse : P.gridBoundary);
       cp.setBindGroup(0, instance.gridBoundaryBG);
-      if (sparse) { cp.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0); }
+      if (sparse) { dispatchBlocks(instance, cp); }
       else { cp.dispatchWorkgroups(cellGroups); }
     }
 
@@ -10589,25 +10635,25 @@ struct P2GParams {
     var enc = liquidEncoder(instance, 'liquid.sparseEndClear');
     var cp = enc.beginComputePass({ label: 'liquid.sparseEndClear' });
     if(instance.sparseClearFusion && (!instance.frameEncoder || !instance.frameSparseFieldsClear)) {
-      cp.setPipeline(instance.sparseClearFusion.pipeline);cp.setBindGroup(0,instance.sparseClearFusion.group);cp.dispatchWorkgroupsIndirect(instance.buf.blockDispatch,0);
+      cp.setPipeline(instance.sparseClearFusion.pipeline);cp.setBindGroup(0,instance.sparseClearFusion.group);dispatchBlocks(instance, cp);
       if(instance.frameEncoder)instance.frameSparseFieldsClear=true;
     }else {
     cp.setPipeline(instance.pipe.clearCountSparse);
     cp.setBindGroup(0, instance.bg.grid);
-    cp.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+    dispatchBlocks(instance, cp);
     if (!instance.frameEncoder || !instance.frameSparseFieldsClear) {
       cp.setPipeline(instance.p2gPipe.clearSparse);
       cp.setBindGroup(0, instance.p2gBG);
-      cp.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+      dispatchBlocks(instance, cp);
       cp.setPipeline(instance.grid2Pipe.clearGrid2Sparse);
       cp.setBindGroup(0, instance.gridUpdateBG);
-      cp.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+      dispatchBlocks(instance, cp);
       // v25.56 BATH B1: pressure-layout share (cellHeat). Always cleared
       // when the pipe exists so a bath toggled off leaves no stale field.
       if (instance.grid2Pipe.heatClearSparse) {
         cp.setPipeline(instance.grid2Pipe.heatClearSparse);
         cp.setBindGroup(0, instance.pressureBG);
-        cp.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+        dispatchBlocks(instance, cp);
       }
       if (instance.frameEncoder) instance.frameSparseFieldsClear = true;
     }
@@ -11001,7 +11047,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     if (snowTerrainSource === WGSL_SNOW_COLLIDE) throw new Error('snow terrain-only kernel unavailable');
     instance.collidePipe.snowTerrain = dev.createComputePipeline({label:'snow.collideTerrain',layout:snowLayout,compute:{module:dev.createShaderModule({code:WGSL_GAME_PARAMS+WGSL_COLLIDE_PRELUDE+WGSL_GUEST_GEOMETRY+WGSL_SIM_PARAMS+simBind(6)+snowTerrainSource}),entryPoint:'main'}});
     instance.collideBGs = [];
-    for (var cbs = 0; cbs < GS_FRAME_SLOTS; cbs++) {
+    for (var cbs = 0; cbs < frameSlots(instance); cbs++) {
       instance.collideBGs.push(dev.createBindGroup({
         label: 'liquid.collideBG.' + cbs,
         layout: bgl,
@@ -11386,6 +11432,37 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       entries: buffers.map(function (buffer, index) { return { binding: index, resource: { buffer: buffer } }; }) });
   }
 
+  /* ---- Lean steps ----
+     Most of a water step is bookkeeping: which blocks are wet, which
+     particle sits in which cell, whether any knots need spreading. None of
+     it changes much from one step to the next, and on a phone every small
+     GPU job costs about the same whatever its size. So one full step does
+     the bookkeeping and the next few reuse it. The motion itself is the
+     same solver at the same step length. Water moves at most
+     LIQUID_MAX_VEL, two cells a step, and the full step marks blocks
+     LEAN_REACH cells around each particle, so its marks still hold. The calm
+     field, which only gates the rest brake, waits for the next full step. */
+  function leanRun(instance) {
+    if (!instance.leanSteps || instance.toyNativeExtension || instance.toyMembrane || instance.materialSlip ||
+        instance.particleRegularization || (instance.pressureModel && instance.pressureModel.enabled) || !(LIQUID_MAX_VEL > 0)) return 0;
+    var cells = Math.ceil(LIQUID_MAX_VEL * instance.stepDt / instance.cellSize);
+    return Math.max(0, Math.min(instance.leanSteps, Math.floor((LEAN_REACH - 2) / cells) - 1));
+  }
+  // Zero what the last step wrote, in the blocks it marked.
+  function runLeanClear(instance) {
+    if (!useSparse(instance)) return; // The dense chain clears as it goes.
+    var enc = liquidEncoder(instance, 'liquid.leanClear'), cp = enc.beginComputePass({ label: 'liquid.leanClear' });
+    function run(pipeline, group) {
+      cp.setPipeline(pipeline); cp.setBindGroup(0, group);
+      dispatchBlocks(instance, cp);
+    }
+    run(instance.p2gPipe.clearSparse, instance.p2gBG);
+    run(instance.grid2Pipe.clearGrid2Sparse, instance.gridUpdateBG);
+    if (LIQUID_BATH_ON && instance.grid2Pipe.heatClearSparse) run(instance.grid2Pipe.heatClearSparse, instance.pressureBG);
+    cp.end();
+    liquidSubmit(instance, enc);
+  }
+
   function runDeclump(instance) {
     if (!instance.declumpReady || !LIQUID_DECLUMP_ON) return;
     var count = instance.uploadedCount | 0;
@@ -11490,14 +11567,14 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     instance.renderCtx     = ctx;
     instance.renderFormat  = fmt;
 
-    // RenderParams: 48 appearance lanes, 76 lamp lanes and 20 reflection lanes.
+    // RenderParams: 48 appearance lanes, 76 lamp lanes and 24 reflection lanes.
     // Particle-only shaders read just the prefix.
     instance.renderParamsBuf = dev.createBuffer({
       label: 'liquid.renderParams',
-      size: 144 * 4,
+      size: 148 * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
-    instance.renderParamsHost = new Float32Array(144);
+    instance.renderParamsHost = new Float32Array(148);
 
     // --- render bind group layout: uniform + 3 read-only particle bufs --
     var renderEntries = [
@@ -11928,20 +12005,62 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     }
   }
 
+  /* ---- The lake's picture, one frame late where asking now would wait ----
+     The lake reflects the finished scene, so it needs the game's canvas as a
+     texture. Chrome copies it on the GPU in 0.1 ms. Safari reads it back and
+     sends it again, and the read waits for all GPU work before it, physics
+     included: 3.5 ms a frame on an M1 Pro and 12 with slower physics, with
+     the whole game stopped. When the call proves to wait, keep a copy of each
+     scene and upload it at the start of the next frame, long after the GPU
+     finished it. The shader shifts it by the camera's move since. A host that
+     never calls beginFrame keeps the direct copy. */
+  function beginLakePicture(instance) {
+    instance.hostFrame = (instance.hostFrame | 0) + 1;
+    var held = instance.lakeHeld;
+    if (!held || !held.taken) return;
+    held.taken = false;
+    if (!instance.lakeScene || instance.lakeBlocked || performance.now() - held.at > 250 ||
+        instance.lakeScene.width !== held.canvas.width || instance.lakeScene.height !== held.canvas.height) return;
+    try {
+      instance.queue.copyExternalImageToTexture({source:held.canvas},{texture:instance.lakeScene},[held.canvas.width,held.canvas.height]);
+      held.shown = {frame:instance.hostFrame,texture:instance.lakeScene,x:held.x,y:held.y,scale:held.scale};
+    } catch (e) { instance.lakeLate = false; }
+  }
+  function sendLakePicture(instance,source,cw,ch,rh) {
+    rh[144]=rh[145]=0; rh[146]=1;
+    var held=instance.lakeHeld, shown=held&&held.shown;
+    if (instance.lakeLate) {
+      if (!held) { held=instance.lakeHeld={canvas:document.createElement('canvas')}; held.pen=held.canvas.getContext('2d'); }
+      if (held.canvas.width!==cw || held.canvas.height!==ch) { held.canvas.width=cw; held.canvas.height=ch; }
+      held.pen.globalCompositeOperation='copy'; held.pen.drawImage(source,0,0);
+      held.taken=true; held.at=performance.now(); held.x=rh[0]; held.y=rh[1]; held.scale=rh[2];
+      if (shown && shown.frame===instance.hostFrame && shown.texture===instance.lakeScene) {
+        rh[144]=(rh[0]-shown.x)*shown.scale; rh[145]=(rh[1]-shown.y)*shown.scale; rh[146]=shown.scale/rh[2];
+        return;
+      }
+    }
+    var asked=performance.now();
+    instance.queue.copyExternalImageToTexture({source:source},{texture:instance.lakeScene},[cw,ch]);
+    if (instance.lakeLate || !instance.hostFrame) return;
+    // One slow call is a hitch. Six of eight is a browser that waits.
+    if (performance.now()-asked>=1) instance.lakeWaits=(instance.lakeWaits | 0)+1;
+    instance.lakeAsked=(instance.lakeAsked | 0)+1;
+    if (instance.lakeAsked>=8) { instance.lakeLate=instance.lakeWaits>=6; instance.lakeWaits=instance.lakeAsked=0; }
+  }
   function captureLakeScene(instance,cw,ch) {
     var source=instance.mainCanvas;
     if (!instance.lakeSurvey || !source || source.width!==cw || source.height!==ch || instance.lakeBlocked) return false;
     var lake=instance.liquid.getReflection();
     if (!lake) return false;
+    var rh=instance.renderParamsHost;
     try {
-      instance.queue.copyExternalImageToTexture({source:source},{texture:instance.lakeScene},[cw,ch]);
+      sendLakePicture(instance,source,cw,ch,rh);
     } catch(e) {
       // A tainted source should cost the reflection, never the solver.
       instance.lakeBlocked=true;
       console.warn('Sluice: scene capture unavailable',e);
       return false;
     }
-    var rh=instance.renderParamsHost;
     rh[124]=lake.x; rh[125]=lake.y; rh[126]=lake.pulse; rh[127]=1;
     rh[128]=lake.rigX; rh[129]=lake.rigY;
     rh[130]=lake.wet || 0; rh[131]=lake.speed || 0;
@@ -14138,6 +14257,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
   // All of one liquid quantum's grain ticks. The last tick's second contact
   // also refreshes shielding, as in the separate path.
   function runSnowTicks(instance, substepSlot, ticks) {
+    if (ticks < 1) return;
     var count = instance.uploadedCount, slot = substepSlot | 0, tick = instance.snowTick;
     var pass = liquidEncoder(instance, 'liquid.snowTicks').beginComputePass({ label: 'snow.ticks' });
     var wide = Math.ceil(count / 256);
@@ -14178,7 +14298,8 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     if(timingAudit)timingAudit.calls++;
     if (!isFinite(dt) || dt <= 0.0005) {if(timingAudit)timingAudit.ignoredCalls++;return;}
     if(timingAudit)timingAudit.inputHostSeconds+=dt;
-    if (dt > 0.05) {if(timingAudit)timingAudit.clampedHostSeconds+=dt-0.05;dt = 0.05;}
+    var longest = instance.frameSteps ? instance.frameSteps * LIQUID_SUBSTEP_DT / LIQUID_TIMESCALE : 0.05;
+    if (dt > longest) {if(timingAudit)timingAudit.clampedHostSeconds+=dt-longest;dt = longest;}
     if(timingAudit)timingAudit.acceptedHostSeconds+=dt;
     // v24.10 — substep the sim like saharan's Water demo. Equilibrium column
     // compression scales as stepDt², so advancing the chain in N small
@@ -14188,9 +14309,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     // splashes feel identical. The uniform carries stepDt = dt/N.
     var subSteps;
     var frameSubstepCap = toyExtension && toyExtension.ready && toyExtension.maxSubsteps
-      ? Math.min(LIQUID_MAX_SUBSTEPS, toyExtension.maxSubsteps) : LIQUID_MAX_SUBSTEPS;
-    // A slow phone can ask for fewer steps per frame (350-gameloop-boot.js).
-    if (instance.substepCap > 0) frameSubstepCap = Math.min(frameSubstepCap, instance.substepCap);
+      ? Math.min(LIQUID_MAX_SUBSTEPS, toyExtension.maxSubsteps) : instance.frameSteps || LIQUID_MAX_SUBSTEPS;
     if (LIQUID_FIXED_STEP) {
       // v24.124 — fixed-quantum substepping (mirrors updateLiquids): exact
       // LIQUID_SUBSTEP_DT chunks, remainder banked, excess shed past a
@@ -14198,15 +14317,16 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
       // equilibrium never moves with frame jitter. v25.29 — dt banks
       // x TIMESCALE (sim playback rate; the bank holds SIM seconds), shed
       // cap scaled with it so the bank still holds ~one 60 Hz frame.
+      var quantum = LIQUID_SUBSTEP_DT * (instance.stepScale > 1 ? instance.stepScale : 1);
       liquidStepAcc += dt * LIQUID_TIMESCALE;
-      subSteps = Math.floor(liquidStepAcc / LIQUID_SUBSTEP_DT);
+      subSteps = Math.floor(liquidStepAcc / quantum);
       if (subSteps > frameSubstepCap) subSteps = frameSubstepCap;
-      liquidStepAcc -= subSteps * LIQUID_SUBSTEP_DT;
-      var remainderCap=LIQUID_SUBSTEP_DT * 2 * LIQUID_TIMESCALE;
+      liquidStepAcc -= subSteps * quantum;
+      var remainderCap=quantum * 2 * LIQUID_TIMESCALE;
       if(instance.retainSubquantumRemainder)remainderCap=Math.max(remainderCap,LIQUID_SUBSTEP_DT);
       if (liquidStepAcc > remainderCap) {if(timingAudit)timingAudit.fixedOverflowSimulationSeconds+=liquidStepAcc-remainderCap;liquidStepAcc = remainderCap;}
       if (subSteps <= 0) return;        // banked — nothing to advance this frame
-      instance.stepDt = LIQUID_SUBSTEP_DT;   // computeGridBounds pushes this into the uniform
+      instance.stepDt = quantum;   // computeGridBounds pushes this into the uniform
     } else {
       subSteps = Math.ceil(dt * LIQUID_TIMESCALE / LIQUID_SUBSTEP_DT);
       if (subSteps < 1) subSteps = 1;
@@ -14305,20 +14425,25 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     // avoiding an encoder and command buffer per stage per substep. The
     // physics uniform is constant throughout this synchronous frame.
     writeSimParams(instance);
-    var hasSnow = false, hasLiquid = false;
-    for (var snowIndex = 0; snowIndex < count && !(hasSnow && hasLiquid); snowIndex++) {
-      if (L.arrays.type[snowIndex] === 5) hasSnow = true;
-      else hasLiquid = true;
+    var hasSnow = false, hasLiquid = false, hasOil = false;
+    for (var snowIndex = 0; snowIndex < count && !(hasSnow && hasLiquid && hasOil); snowIndex++) {
+      var kind = L.arrays.type[snowIndex];
+      if (kind === 5) hasSnow = true;
+      else { hasLiquid = true; if (kind === 1) hasOil = true; }
     }
     // Shorter prediction steps limit the overlap each contact solve must remove.
     var grainSteps = materialSlip ? 1 : Math.max(1, Math.ceil(instance.stepDt / LIQUID_TIMESCALE * 480));
-    if (hasSnow) prepareSnowGrains(instance, instance.stepDt / LIQUID_TIMESCALE / grainSteps);
     var frameEncoder = instance.device.createCommandEncoder({ label: 'liquid.frame' });
     instance.frameEncoder = frameEncoder;
     // Never carry the zero-field certificate across encoders or grid mappings.
     instance.frameSparseFieldsClear = false;
     var diagnosticsSample = instance.diagnosticsActive ? beginLiquidDiagnostics(instance) : null;
     var fusedSnow = hasSnow && instance.snowTick && LIQUID_SNOW_TICK && !materialSlip && !toyExtension && !diagnosticsSample;
+    // Every step gets its share of the frame's ticks, the last ones at the end.
+    var snowTotal = fusedSnow && instance.snowRate > 0 ?
+      Math.max(1, Math.round(subSteps * Math.min(instance.snowRate, grainSteps))) : subSteps * grainSteps;
+    function snowDue(step) { return Math.floor((step + 1) * snowTotal / subSteps) - Math.floor(step * snowTotal / subSteps); }
+    if (hasSnow) prepareSnowGrains(instance, subSteps * instance.stepDt / LIQUID_TIMESCALE / snowTotal);
     // The fused snow ticks keep their own index, so they need no water pass.
     var idleWater = LIQUID_SKIP_IDLE && fusedSnow && !hasLiquid && !toyMembrane && !instance.toyNativeFactory;
     try {
@@ -14327,19 +14452,27 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
       if (toyMembrane) toyMembrane.beginFrame(frameEncoder,
         {count:count,h:instance.stepDt,clock:instance.simulationClock + instance.stepDt * subSteps});
 
+      var leanAfter = hasOil || diagnosticsSample ? 0 : leanRun(instance);
       for (var ss = 0; ss < subSteps; ss++) {
-        if (idleWater) { runSnowTicks(instance, ss, grainSteps); continue; }
+        if (idleWater) { runSnowTicks(instance, ss, snowDue(ss)); continue; }
+        var lean = leanAfter > 0 && ss % (leanAfter + 1) !== 0;
         if (toyExtension && toyExtension.ready) toyExtension.beforeSubstep(frameEncoder,
           {h:instance.stepDt,substep:ss,count:count});
         if (toyMembrane) toyMembrane.beforeSubstep(frameEncoder,
           {h:instance.stepDt,substep:ss,count:count});
-        buildGrid(instance, ss > 0);
-        runDeclump(instance);
+        if (lean) runLeanClear(instance);
+        else {
+          // Later full steps in a lean frame only need fresh marks. Spacing,
+          // and the cell index it reads, run once a frame.
+          var marksOnly = leanAfter > 0 && ss > 0 && useSparse(instance);
+          buildGrid(instance, ss > 0, false, marksOnly);
+          if (!marksOnly) runDeclump(instance);
+        }
         if (toyExtension && toyExtension.ready) toyExtension.constrain(frameEncoder);
         runP2G(instance);
         if (materialSlip) materialSlip.encode(frameEncoder);
         else {
-          runGrid2(instance, ss, true);
+          runGrid2(instance, ss, true, lean);
           runG2P(instance);
         }
         if (toyExtension && toyExtension.ready) {
@@ -14359,7 +14492,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
             runCollide(instance,ss,true,null,true);
           }
         }else if (fusedSnow) {
-          runSnowTicks(instance, ss, grainSteps);
+          runSnowTicks(instance, ss, snowDue(ss));
         }else if (hasSnow) for (var grainStep = 0; grainStep < grainSteps; grainStep++) {
           // Terrain, rig and bowl stay on every pass; resident skins are
           // projected once, after the tick's final contact.
@@ -14497,7 +14630,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     if (sparse) {
       cp.setPipeline(P.normalizeSparse);
       cp.setBindGroup(0, instance.p2gBG);
-      cp.dispatchWorkgroupsIndirect(instance.buf.blockDispatch, 0);
+      dispatchBlocks(instance, cp);
     } else {
       cp.setPipeline(P.normalize);
       cp.setBindGroup(0, instance.p2gBG);
@@ -14752,6 +14885,11 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
       stage: STAGE,
       opts: opts,
       liquid: liquid,
+      // Steps one frame may take, and lean steps after each full one.
+      frameSteps: (opts && opts.frameSteps) | 0, leanSteps: (opts && opts.leanSteps) | 0,
+      // Snow ticks per step, 0 for the solver's own three. Ticks always add up
+      // to the frame's whole time, so fewer means coarser piles, never slower snow.
+      snowRate: (opts && opts.snowRate) || 0,
       maxParticles: (liquid && liquid.maxParticles) || 40000,
       cellSize: (liquid && liquid.cellSize) || LIQUID_CELL_DEFAULT,
       // Sim sub-step (s). Fixed to 1/60 for the Stage-3 self-test; the
@@ -14917,7 +15055,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
       // Opt-in pressure companions decode the exact selected native uniform,
       // rather than duplicating lane constants or interpolating another pose.
       getGuestUniformLayout: function () {
-        return Object.freeze({lanes:GS_PARAM_LANES,slots:GS_FRAME_SLOTS,
+        return Object.freeze({lanes:GS_PARAM_LANES,slots:frameSlots(instance),
           maxGuests:GS_MAX_GUESTS,ringPoints:GS_RING,
           metaBase:GS_META_BASE,ringBase:GS_RING_BASE});
       },
@@ -15028,6 +15166,8 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         instance.queue.writeBuffer(instance.paramsBuf, 0, instance.paramsHost, 0, 1);
         return count;
       },
+      // Call first thing in a frame, before anything is drawn or simulated.
+      beginFrame: function () { if (instance.renderActive) beginLakePicture(instance); },
       update: function (dt) {
         if (!instance.simActive || instance.materialStateError) return;
         try {

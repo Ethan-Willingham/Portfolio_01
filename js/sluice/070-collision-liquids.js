@@ -2117,7 +2117,7 @@
     var stepDt = dt;
     if (liquidPendingDt > 0) {
       stepDt += liquidPendingDt;
-      if (stepDt > 0.05) stepDt = 0.05;
+      if (stepDt > LIQUID_LONGEST_FRAME) stepDt = LIQUID_LONGEST_FRAME;
       liquidPendingDt = 0;
       // debug meter — a merged catch-up step lands ~3x a normal frame's dt
       // in one go (compression error scales with stepDt^2); flag it.
@@ -2227,7 +2227,7 @@
     if (PERF_DISABLE_WATER) return;   // v11.75 — optimization-session toggle
     if (!liquidCount && !oilSuckFx.length) return;
     if (!isFinite(dt) || dt <= 0.0005) return;
-    if (dt > 0.05) dt = 0.05;
+    if (dt > LIQUID_LONGEST_FRAME) dt = LIQUID_LONGEST_FRAME;
     // v24.145 — whole-body freeze: time does not pass for frozen water. No
     // stepping, no banked catch-up dt (the old idle-skip heartbeat fired a
     // merged step every ~200 ms at full sleep, re-kicking the EOS forever).
@@ -2277,7 +2277,7 @@
       liquidPendingDt = 0;
       if (totalDt > dt * 1.5) liquidDbgHeartbeat = 45;   // debug meter: merged catch-up step
     }
-    if (totalDt > 0.05) totalDt = 0.05;
+    if (totalDt > LIQUID_LONGEST_FRAME) totalDt = LIQUID_LONGEST_FRAME;
     liquidDbgLastDtMs = totalDt * 1000;
     if (LIQUID_FIXED_STEP) {
       // v24.124 fixed-quantum substepping — constant stepDt, remainder
@@ -2300,10 +2300,12 @@
       if (stepDt <= 0.0005) return;
     }
 
-    // Slow CPU solvers can otherwise spend the next five substeps paying
-    // for the previous frame's delay. Keep each quantum stable and shed
-    // catch-up time before the next touch or animation has to wait for it.
-    var cpuDeadline = isMobile && LIQUID_FIXED_STEP ? performance.now() + 7 : Infinity;
+    // The one path that cannot promise real time: a phone whose browser has no
+    // WebGPU. A step at a lake takes a budget phone's processor 20 ms and a
+    // second of water needs 166 of them. It gets 18 ms a frame (7 before),
+    // which keeps play above 20 frames a second. A phone with WebGPU never
+    // stays here: see lateLoadingGPU and retryLoadingGPU (045).
+    var cpuDeadline = isMobile && LIQUID_FIXED_STEP ? performance.now() + 18 : Infinity;
     var _lts;
     for (var s = 0; s < steps; s++) {
       if (s && isMobile && performance.now() >= cpuDeadline) break;

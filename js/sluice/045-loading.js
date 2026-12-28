@@ -59,15 +59,19 @@
   function requireWaterGPU() {
     if (!gameLoadingAssetsReady || (liquidWGPU && liquidWGPU.simActive && !liquidWGPU.failed)) return true;
     if (isMobile) {
+      // Still preparing: lateLoadingGPU hands over once it is ready.
+      if (liquidWGPU && !liquidWGPU.simActive && !liquidWGPU.failed) return true;
       // A browser can discard the device while the phone is locked. The
       // CPU owns inventory and the latest synchronized particle positions.
-      // Stop all shared-device work before stepping those same arrays.
+      // Stop all shared-device work before stepping those same arrays, then
+      // ask for a new device: the CPU cannot keep a lake at its real speed.
       if (liquidWGPU) {
         hearthFireCancel();
         abandonLoadingGPU(liquidWGPU);
         liquidStepAcc = liquidPendingDt = 0;
         liquidFrozenAll = false;
         if (window.SluiceLoading) window.SluiceLoading.environment({ water: 'CPU', fire: 'CPU' });
+        retryLoadingGPU();
       }
       return true;
     }
@@ -152,6 +156,38 @@
       Promise.resolve(promise).then(done, done);
     });
   }
+  // Some embedded mobile browsers expose a GPU stub which throws
+  // synchronously when asked for an adapter, before returning a promise.
+  function createWaterGPU() {
+    if (!USE_WEBGPU_LIQUID || /[?&]cpuwater=1/i.test(location.search) || !window.LiquidWGPU || (isMobile && !navigator.gpu)) return null;
+    try { return window.LiquidWGPU.create(liquidWGPUOpts()); }
+    catch (gpuError) {
+      if (!isMobile) throw gpuError;
+      return null;
+    }
+  }
+  var waterGPURetries = 0;
+  function retryLoadingGPU() {
+    if (waterGPURetries >= 3) return;
+    waterGPURetries++;
+    setTimeout(function () {
+      if (liquidWGPU) return;
+      liquidWGPU = createWaterGPU();
+      lateLoadingGPU(liquidWGPU);
+    }, 400);
+  }
+  // A phone whose water programs miss the startup budget begins on the CPU
+  // solver and hands over the moment they are ready. Giving up instead left
+  // it, for the whole visit, on a solver too slow to keep water at its speed.
+  function lateLoadingGPU(water) {
+    if (!water || liquidWGPU !== water) return;
+    function settled() {
+      if (liquidWGPU !== water) return;
+      if (!water.simActive || water.failed) { abandonLoadingGPU(water); return; }
+      if (window.SluiceLoading) window.SluiceLoading.environment({ water: 'WebGPU, joined late' });
+    }
+    Promise.resolve(water.readyPromise).then(settled, settled);
+  }
   function abandonLoadingGPU(water) {
     if (!water || liquidWGPU !== water) return;
     var jello = jelloWGPU, smoke = smokeWGPU;
@@ -230,13 +266,17 @@
     var backends = water && water.readyPromise.then(function () {
       return Promise.all([smoke && smoke.readyPromise, backdrop && backdrop.readyPromise]);
     });
+    var waterLate = false;
     var waterReady = loadingAsset('water', backends, remaining(), function () {
       var gpu = water && liquidWGPU === water && water.simActive && !water.failed;
-      if (!gpu && isMobile) abandonLoadingGPU(water);
+      if (!gpu && isMobile && !waterLate) abandonLoadingGPU(water);
       var cpuRequested = /[?&]cpuwater=1/i.test(location.search) || !USE_WEBGPU_LIQUID;
       if (window.SluiceLoading) window.SluiceLoading.environment({ water: gpu ? 'WebGPU' : 'CPU' });
       return { ok: gpu || cpuRequested, required: loadingWaterGPURequired(), detail: gpu ? 'WebGPU water solver ready.' : cpuRequested || isMobile ? 'CPU water solver selected.' : 'The GPU water solver did not become ready.' };
-    }, function () { abandonLoadingGPU(water); });
+    }, function () {
+      waterLate = isMobile;
+      if (waterLate) lateLoadingGPU(water); else abandonLoadingGPU(water);
+    });
     // Fire compilation depends on water's device. Its own bounded deadline
     // starts after that dependency settles, rather than expiring alongside it.
     var fireReady = waterReady.then(function () {

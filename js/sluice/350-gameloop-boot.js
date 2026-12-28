@@ -184,23 +184,48 @@
      A late frame used to hand the next frame its whole missed interval:
      more water quanta, slime microsteps and flake sweeps, which made that
      frame late too, until play settled near 30 FPS. Each frame now
-     simulates one nominal frame (the median recent interval, so a steady
-     60 Hz display or a sustained lower rate still runs in real time). Owed
-     time is repaid as one extra nominal frame, only after an on-time frame
-     that left CPU to spare; whole frames keep the slime ticks whole. Owed
-     time beyond four frames (a stall) is dropped, as the old 0.05 s solver
-     clamps dropped it. */
+     simulates one nominal frame (the median recent interval, so any steady
+     rate down to 7 a second runs in real time). Owed time is repaid as one
+     extra nominal frame, after an on-time frame that left CPU to spare, or
+     at once when two frames are owed: play and water must keep real time on
+     a machine that never has any to spare. Whole frames keep the slime ticks
+     whole. Owed time beyond four frames is a stall and is dropped. */
+  var SIM_LONGEST = LIQUID_LONGEST_FRAME;
   var simDebt = 0, simIntervals = new Float64Array(32), simSorted = new Float64Array(32), simIntervalN = 0;
   var simNominal = 1 / 60, simLastInterval = 0, simLastCpuMs = 0;
+  // Long frames owe more water steps, and paying for those can keep frames
+  // long on a machine that would hold a good rate if it ever got back to one.
+  // After a second of that, let go of what is owed until the GPU has worked
+  // off the long frames it was already given, and see. When the queue is empty
+  // and frames are still long, the water is not the cause: stop asking.
+  var simStuck = 0, simPatience = 1, simLetGo = 0, simEasy = 0, simOurs = 0;
+  function simUnstick(interval) {
+    if (simLetGo > 0) {
+      var queued = gpuGateHead - gpuGateTail > 1;
+      simLetGo -= interval;
+      simEasy = interval < 0.05 && !queued ? simEasy + 1 : 0;
+      simOurs = interval > 0.07 && !queued ? simOurs + 1 : 0;
+      if (simEasy >= 3) simLetGo = 0;
+      if (simOurs >= 3) { simLetGo = 0; simPatience = 60; }
+      return true;
+    }
+    if (interval > 0.07) simStuck += interval;
+    else { simStuck = Math.max(0, simStuck - interval * 4); if (simStuck === 0) simPatience = Math.max(1, simPatience - interval); }
+    if (simStuck <= simPatience) return false;
+    simLetGo = 1.2; simStuck = simEasy = simOurs = 0; simPatience = Math.min(60, simPatience * 2);
+    return true;
+  }
   function simFrameStep(interval) {
     simIntervals[simIntervalN & 31] = interval; simIntervalN++;
-    if (simIntervalN >= 32 && (simIntervalN & 7) === 0) {
-      simSorted.set(simIntervals); simSorted.sort();
-      simNominal = Math.min(1 / 30, Math.max(1 / 240, simSorted[16]));
+    if (simUnstick(interval)) { simDebt = 0; simLastInterval = interval; return Math.min(interval, 1 / 30); }
+    if (simIntervalN >= 8 && (simIntervalN & 7) === 0) {
+      var have = Math.min(32, simIntervalN), seen = simSorted.subarray(0, have);
+      seen.set(simIntervals.subarray(0, have)); seen.sort();
+      simNominal = Math.min(SIM_LONGEST, Math.max(1 / 240, seen[have >> 1]));
     }
     var spare = simLastInterval <= simNominal * 1.25 && simLastCpuMs <= simNominal * 600;
-    simDebt = Math.min(simDebt + interval, simNominal * 4);
-    var step = Math.min(simDebt, simNominal * (spare ? 2 : 1));
+    simDebt = Math.min(simDebt + interval, Math.max(simNominal * 4, SIM_LONGEST));
+    var step = Math.min(simDebt, SIM_LONGEST, simNominal * (spare || simDebt > simNominal * 2.5 ? 2 : 1));
     simDebt -= step;
     simLastInterval = interval;
     return step;
@@ -234,55 +259,40 @@
   }
   function gpuGateMark() {
     var water = liquidWGPU, epoch = gpuGateEpoch;
-    if (!GPU_GATE || isMobile || !water || !water.queue || water.failed || gpuGateHead - gpuGateTail >= 31) return;
+    if (!GPU_GATE || !water || !water.queue || water.failed || gpuGateHead - gpuGateTail >= 31) return;
     gpuGateSent[gpuGateHead++ & 31] = performance.now();
     function finished() { if (epoch === gpuGateEpoch) { gpuGateTail++; gpuGateStrikes = 0; } }
     try { water.queue.onSubmittedWorkDone().then(finished, finished); } catch (e) { gpuGateHead--; }
   }
 
-  /* ---- Fewer physics steps on slow phones (v29.11.1) ----
-     Snow and water take up to five solver steps a frame to keep real time,
-     and each step is dozens of small GPU jobs that a phone runs one by one.
-     Below about 36 fps every frame owed all five, so the slowest phones were
-     always given the most work. When frames are slow and the CPU has time to
-     spare, take fewer steps: snow and water move a little slower, and the
-     whole game runs faster. Every change is measured, and one that does not
-     shorten the frame is undone. Phones start at three, all that a 60 fps
-     frame ever owes, and a phone with room to spare climbs back to five.
-     `?physicssteps=N` fixes the number. */
-  var PHONE_STEPS_FIXED = +(/[?&]physicssteps=([1-5])(?:&|$)/i.exec(location.search) || [0, 0])[1];
-  var phoneSteps = { now: 3, from: 0, before: 0, settle: 45, frames: 0, ms: 0, cpu: 0, wait: 0, fails: 0 };
-  function phoneStepsSet(steps) {
-    phoneSteps.now = steps;
-    phoneSteps.settle = 12; phoneSteps.frames = phoneSteps.ms = phoneSteps.cpu = 0;
-  }
-  function phoneStepsTick(intervalMs, cpuMs) {
-    var P = phoneSteps;
-    if (!isMobile || phoneTest || !liquidWGPU || !liquidWGPU.simActive || liquidWGPU.failed) return;
-    liquidWGPU.substepCap = PHONE_STEPS_FIXED || (P.now < 5 ? P.now : 0);
-    if (PHONE_STEPS_FIXED) return;
-    // Ignore the first frames after a change, and stalls that are not play.
-    if (P.settle > 0) { P.settle--; return; }
-    if (intervalMs > 250) return;
-    P.frames++; P.ms += intervalMs; P.cpu += cpuMs;
-    if (P.wait > 0) P.wait -= intervalMs;
-    if (P.frames < 24 || P.ms < 900) return;
-    var frame = P.ms / P.frames, cpu = P.cpu / P.frames, before = P.before, from = P.from;
-    P.frames = P.ms = P.cpu = P.before = 0;
-    if (before) {
-      // Judge the last change. Fewer steps must pay, more must not cost.
-      if (P.now < from ? frame > before * 0.94 : frame > Math.max(20, before * 1.08)) {
-        // Ask again later, and less often each time it fails.
-        phoneStepsSet(from); P.wait = 20000 * Math.pow(3, Math.min(3, P.fails++)); return;
-      }
+  /* ---- What a slow phone gives up instead of water speed ----
+     Water and snow always cover the frame's whole time (OWNER RULE, 010).
+     When a phone cannot pay for that, work them out more coarsely: fewer,
+     longer snow ticks settle piles a little flatter, and steps half as long
+     again soften splashes and leave a lake about a pixel lower. A block of
+     water still lands at the same moment. Double steps do not pass that
+     check, so the ladder ends here. Phones start on the second rung. */
+  var PHONE_WATER = [{ step: 1, snow: 2 }, { step: 1, snow: 1 }, { step: 1.5, snow: 1 }, { step: 1.5, snow: 0.5 }];
+  var phoneEase = { rung: 1, ms: 0, frames: 0, hold: 6000, wait: 20000, raised: false };
+  function phoneEaseTick(intervalMs) {
+    var water = liquidWGPU, E = phoneEase;
+    if (!isMobile || phoneTest || !water || !water.simActive || water.failed) return;
+    water.snowRate = PHONE_WATER[E.rung].snow;
+    water.stepScale = bathMode ? 1 : PHONE_WATER[E.rung].step;
+    if (intervalMs > 400) return; // a pause, not play
+    E.ms += intervalMs; E.frames++; E.hold -= intervalMs;
+    if (E.ms < 700 || E.frames < 5) return;
+    var frame = E.ms / E.frames, last = PHONE_WATER.length - 1;
+    E.ms = E.frames = 0;
+    if (frame > 40 && E.rung < last) {
+      // Long frames owe more steps, which makes them longer. Get out fast.
+      E.rung = Math.min(last, E.rung + (frame > 75 ? 2 : 1));
+      if (frame > 75 && simLetGo <= 0) { simLetGo = 1.2; simEasy = simOurs = 0; }
+      if (E.raised) E.wait = Math.min(180000, E.wait * 3);
+      E.raised = false; E.hold = E.wait;
+    } else if (frame < 21 && E.rung > 0 && E.hold <= 0) {
+      E.rung--; E.raised = true; E.hold = 6000;
     }
-    var next = P.now;
-    if (frame > 25 && cpu < frame * 0.75) next = P.now > 3 ? 3 : P.now > 2 ? 2 : frame > 38 ? 1 : P.now;
-    else if (frame < 18.5 && P.now < 5) next = P.now + 1;
-    if (next === P.now || (P.wait > 0 && next !== P.now)) return;
-    P.from = P.now;
-    phoneStepsSet(next);
-    P.before = frame;
   }
 
   /* ---- Game Loop ---- */
@@ -323,11 +333,12 @@
     if (gamePaused || mobileLandscapeBlocked) { gameRafId = 0; return; }
     // The next frame picks up this slot's time through its longer interval.
     if (gpuGateWait(performance.now())) { gameRafId = demoActivity.requestFrame(loop); return; }
+    if (liquidWGPU && liquidWGPU.beginFrame) liquidWGPU.beginFrame();
     // A modal can close after the timestamp of the next queued frame.
     // Such a frame has no simulation time, never a negative timestep.
     var frameIntervalMs = Math.max(0,time - lastTime);
     var dt = frameIntervalMs / 1000;
-    if (dt > 0.1) dt = 0.1;
+    if (dt > SIM_LONGEST) dt = SIM_LONGEST;
     lastTime = time;
     if (UI_NEW && gameOver) perfBucketsRaw = {};
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
@@ -771,8 +782,14 @@
     // the older WebGL fallback.
     syncDomEffectLayerVisibility();
 
-    softPlayTick(dt);
+    // The game's own systems take at most 0.05 s at a time and used to drop
+    // the rest. A longer frame runs them in slices, and the water, which
+    // steps on its own clock, gets the whole frame at the end.
+    var frameTime = dt, slices = Math.max(1, Math.ceil(dt / 0.05 - 1e-6));
+    dt = frameTime / slices;
     var _t0 = performance.now();
+    for (var slice = 0; slice < slices; slice++) {
+    softPlayTick(dt);
     update(dt);
     if (typeof hollowsTick === 'function') hollowsTick(dt);
     if (typeof watershedTick === 'function') watershedTick(dt);
@@ -808,7 +825,7 @@
     updateZoomLerp(dt);
     updateCamera();
     // Real active time, independent of frame rate and physics catch-up.
-    miningTick(Math.min(0.1, frameIntervalMs / 1000));
+    if (slice === 0) miningTick(Math.min(0.1, frameIntervalMs / 1000));
     perfMark('update.aux', _t1);
 
     // Always integrate the visual systems even if update() bailed early
@@ -823,7 +840,7 @@
     _ts = performance.now(); if (typeof surfaceBouldersUpdate === 'function') surfaceBouldersUpdate(dt); perfMark('update.boulders', _ts);
     _ts = performance.now(); try { updateWeather(dt); } catch (e) { if (!window.__weatherErr) { window.__weatherErr = String(e) + '\n' + (e.stack||''); console.error('updateWeather threw:', e); } } perfMark('update.weather', _ts);
     _ts = performance.now();
-    try { if (!bathMode) updateSmoke(dt); } catch (e) { if (!window.__smokeErr) { window.__smokeErr = String(e) + '\n' + (e.stack||''); console.error('updateSmoke threw:', e); } }
+    try { if (!bathMode && slice === slices - 1) updateSmoke(frameTime); } catch (e) { if (!window.__smokeErr) { window.__smokeErr = String(e) + '\n' + (e.stack||''); console.error('updateSmoke threw:', e); } }
     perfMark('update.smoke', _ts);
     // Plume intensity is now current, so the voice and drawn flame agree
     // on the first firing frame as well as the first released frame.
@@ -852,6 +869,8 @@
     _ts = performance.now(); surfaceSlimeBuildFluidGuests(); perfMark('update.fluidSkin', _ts);
     _ts = performance.now(); updateParticleRain(dt);       perfMark('update.rain', _ts);
     if (devMode || devWaterHeld) devControlsTick(dt);
+    }
+    dt = frameTime;
     _ts = performance.now(); updateLiquids(dt);            perfMark('update.liquids', _ts);
     _ts = performance.now(); slimeAudioUpdate(dt); perfMark('update.slimeAudio', _ts);
     var _t4 = performance.now();
@@ -888,7 +907,7 @@
     // arrives, or when the current record is older than 10s.
     var ft = _t5 - _t0;
     simLastCpuMs = ft;
-    phoneStepsTick(frameIntervalMs, ft);
+    phoneEaseTick(frameIntervalMs);
     var _hT = Math.max(perfFrameMs * 1.6, perfFrameMs + 4);   // hitch threshold
     if (ft > _hT && (ft > perfHitch.ms || (_t5 - perfHitch.at) > 10000)) {
       perfHitch.ms = ft; perfHitch.at = _t5;
@@ -929,18 +948,8 @@
     setupSluiceStation();
     // v14.30 — ?cpuwater=1 forces the CPU water even on HTTPS, so the
     // WebGPU-vs-CPU water A/B can be flipped on one device via the URL.
-    var _wantWGPULiquid = USE_WEBGPU_LIQUID &&
-      !/[?&]cpuwater=1/i.test((window.location && window.location.search) || '');
     loadingTask('water', 'running', 'Creating the water backend and running its startup checks.');
-    // Some embedded mobile browsers expose a GPU stub which throws
-    // synchronously when asked for an adapter, before returning a promise.
-    try {
-      liquidWGPU = (_wantWGPULiquid && window.LiquidWGPU && (!isMobile || navigator.gpu)) ?
-        window.LiquidWGPU.create(liquidWGPUOpts()) : null;
-    } catch (gpuError) {
-      if (!isMobile) throw gpuError;
-      liquidWGPU = null;
-    }
+    liquidWGPU = createWaterGPU();
     hearthFirePrepare();
     // Both smoke fields borrow the water's GPUDevice (one for the game).
     // Phones keep WebGL here unless ?gpusmoke=1 asks for the shared device.

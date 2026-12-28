@@ -47,6 +47,13 @@ Loading may continue behind the rotate screen. Test portrait only to verify this
 gate; do not build or maintain active portrait gameplay layouts unless the owner
 explicitly changes this policy. Narrow or tall desktop windows remain supported.
 
+**Sluice water speed (owner instruction, 2026-12-28): never slow, on any device.**
+Water always runs at its normal real-time speed, whatever the frame rate. Simulated
+time is not a performance lever. When a device cannot afford the physics, make a
+step cheaper, work it out more coarsely or draw less. Check changes to the solver,
+the game clock or the frame loop with the water speed table in
+`docs/game/PERFORMANCE_CHECKS.md`.
+
 **Sluice mobile presentation (owner instruction, 2026-10-01): match desktop.**
 Use the same scene composition, controls, trays and menus on landscape mobile
 and desktop at the same viewport size. Adapt spacing and scale to the viewport,
