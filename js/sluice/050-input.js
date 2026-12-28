@@ -221,7 +221,7 @@
         resumeGame();
       });
     });
-    // v17.83 — manual pause button (top-left, under the version/FPS readout).
+    // Manual pause button at the top left.
     // stopPropagation so the press can't also register as a game click.
     var _gmPauseBtn = document.getElementById('gm-pause-btn');
     if (_gmPauseBtn) _gmPauseBtn.addEventListener('click', function (e) { e.stopPropagation(); pauseGame(); });

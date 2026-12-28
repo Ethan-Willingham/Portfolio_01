@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.10.6';
+  var GAME_VERSION = 'v29.10.7';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -2357,10 +2357,39 @@
     return devMode || (DEBUG_PERF_ON_MOBILE && typeof isMobile !== 'undefined' && isMobile);
   }
 
-  // ----- Perf overlay state (dev mode only) -----
+  // ----- Game frame rate and performance overlay state -----
   var perfFps = 0;
   var perfFrameMs = 0;
   var perfFrameSamples = [];
+  var buildReadout = document.getElementById('gm-build-readout');
+  var buildFps = document.getElementById('gm-build-fps');
+  var nextBuildFpsAt = 0;
+  if (buildReadout) document.getElementById('gm-build-version').textContent = GAME_VERSION;
+
+  function resetFrameRateReadout() {
+    perfFrameSamples.length = 0;
+    nextBuildFpsAt = 0;
+    if (buildReadout && !buildReadout.hidden) buildReadout.hidden = true;
+  }
+
+  function sampleFrameRate(time) {
+    var previous = perfFrameSamples[perfFrameSamples.length - 1];
+    perfFrameSamples.push(time);
+    while (perfFrameSamples.length > 1 && perfFrameSamples[0] < time - 1000) perfFrameSamples.shift();
+    perfFps = perfFrameSamples.length - 1;
+    // Observed callback reference, reset when the display context changes.
+    perfFpsCap = Math.max(perfFpsCap, perfFps);
+
+    if (!buildReadout || time < nextBuildFpsAt || previous === undefined) return;
+    // Keep the last interval if a slow frame used the entire sample window.
+    var elapsed = time - (perfFps ? perfFrameSamples[0] : previous);
+    if (elapsed < 500) return;
+    var reading = Math.round(1000 * (perfFps || 1) / elapsed) + ' FPS';
+    if (buildFps.textContent !== reading) buildFps.textContent = reading;
+    if (buildReadout.hidden) buildReadout.hidden = false;
+    nextBuildFpsAt = time + 500;
+  }
+
   var perfChunkRebuilds = 0;
   var perfUpdateMs = 0;
   var perfRenderMs = 0;
@@ -2525,7 +2554,7 @@
     if (key === perfDisplayKey) return;
     if (perfDisplayKey) {
       perfFpsCap = 0;
-      perfFrameSamples.length = 0;
+      resetFrameRateReadout();
       perfIntervalRingFilled = 0;
     }
     perfDisplayKey = key;
@@ -3113,6 +3142,7 @@
       heapBytes: performance.memory ? performance.memory.usedJSHeapSize : null };
   }
   function playPerfPause(paused, reason) {
+    if (paused) resetFrameRateReadout();
     perfLiveInterrupt();
     playPerfEvent(paused ? 'pause' : 'resume', { reason: reason || null });
     if (!playPerfActive) return;
@@ -5777,6 +5807,7 @@
   function beginSceneLoading(label, hasWork) {
     gameLoadingGeneration++;
     introPhase = 'warmup';
+    resetFrameRateReadout();
     introSettledFrames = 0;
     introWarmupFramesRun = 0;
     gameLoadingFirstReadyAt = 0;
@@ -7853,7 +7884,7 @@
         resumeGame();
       });
     });
-    // v17.83 — manual pause button (top-left, under the version/FPS readout).
+    // Manual pause button at the top left.
     // stopPropagation so the press can't also register as a game click.
     var _gmPauseBtn = document.getElementById('gm-pause-btn');
     if (_gmPauseBtn) _gmPauseBtn.addEventListener('click', function (e) { e.stopPropagation(); pauseGame(); });
@@ -43477,9 +43508,6 @@
       drawSellReveal();
       // v11.10 — Item radial wheel (button always visible; wheel only when held)
       if (itemWheel.open || isMobile) drawItemWheel();
-      // v11.27 — top-left FPS + version overlay (replaces the legacy
-      // bottom-right HUD readout that drawHUD used to render).
-      if (devMode) drawTopLeftDebug();
     }
 
     // No Man's Zone exit arrow: edge-of-screen waypoint pointing to the safe
@@ -78997,27 +79025,6 @@
     }
   }
 
-  // v11.27 — small persistent FPS + version display in top-left.
-  // Tucked in stencil paint so it blends with the rest of the UI.
-  function drawTopLeftDebug() {
-    if (!UI_NEW || viewportPanelOpen) return;
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.imageSmoothingEnabled = false;
-    var v = GAME_VERSION || '';
-    var fps = (perfFps || 0) + ' FPS';
-    // Status sits beside the pause key in the same housing and text palette.
-    ctx.font = '400 11px ' + UI_FONT;
-    var plateW = Math.ceil(Math.max(ctx.measureText(v).width, ctx.measureText(fps).width)) + 16;
-    ctx.fillStyle = UIT_EDGE;
-    roundRect(ctx, 60, 10, plateW, 44, 3, true);
-    ctx.fillStyle = UIT_PANEL;
-    roundRect(ctx, 61, 11, plateW - 2, 42, 2, true);
-    consoleText(v, 68, 27, 11, UIT_BODY);
-    consoleText(fps, 68, 44, 11, UIT_DIM);
-    ctx.restore();
-  }
-
   function drawDpad(cx, cy) {
     if (shopState !== 'closed' || ledgerOpen || gameOver || itemWheel.open) return;
     ctx.save();
@@ -93713,7 +93720,7 @@
     gmDevControlsEl.id = 'gmDevControls';
     gmDevControlsEl.setAttribute('role', 'group');
     gmDevControlsEl.setAttribute('aria-label', 'Developer scene controls');
-    gmDevControlsEl.style.cssText = 'position:fixed;left:8px;top:max(76px,calc(42% - 120px));' +
+    gmDevControlsEl.style.cssText = 'position:fixed;left:8px;top:max(94px,calc(42% - 120px));' +
       'width:min(232px,calc(100vw - 16px));max-height:calc(100dvh - 156px);overflow:auto;' +
       'display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;box-sizing:border-box;' +
       'z-index:100000;background:var(--d-bg);border:1px solid var(--d-rule);pointer-events:auto;';
@@ -94347,11 +94354,13 @@
         if (typeof p3Refresh === 'function') p3Refresh();
         render();
       }
+      sampleFrameRate(performance.now());
       if (_perfWatching) playPerfFrame(time,frameIntervalMs,performance.now()-_playPerfCPU,1);
       gameRafId=demoActivity.requestFrame(loop);
       return;
     }
     if (typeof p3Refresh === 'function') p3Refresh();
+    if (perfFrameSamples.length && (p3Pane || cargoManifestOpen || sluiceStationOpen || ledgerOpen)) resetFrameRateReadout();
     if (p3Pane) {
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
       return;
@@ -94863,11 +94872,7 @@
     }
     perfPushFrame(_t5 - _t0, frameIntervalMs);
     perfChunkRebuilds = terrainChunkRebuildsThisFrame;
-    perfFrameSamples.push(_t5);
-    while (perfFrameSamples.length > 1 && perfFrameSamples[0] < _t5 - 1000) perfFrameSamples.shift();
-    perfFps = perfFrameSamples.length > 1 ? perfFrameSamples.length - 1 : 0;
-    // Observed callback reference, reset when the display context changes.
-    perfFpsCap = Math.max(perfFpsCap, perfFps);
+    if (!gamePaused) sampleFrameRate(_t5);
     // v14.21 — hitch capture. A hitch is a frame well past the smoothed CPU
     // cost; record the worst one and a top-6 raw-bucket snapshot so the
     // overlay can attribute it. Replace the stored hitch when a worse one

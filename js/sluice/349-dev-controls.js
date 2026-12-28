@@ -53,7 +53,7 @@
     gmDevControlsEl.id = 'gmDevControls';
     gmDevControlsEl.setAttribute('role', 'group');
     gmDevControlsEl.setAttribute('aria-label', 'Developer scene controls');
-    gmDevControlsEl.style.cssText = 'position:fixed;left:8px;top:max(76px,calc(42% - 120px));' +
+    gmDevControlsEl.style.cssText = 'position:fixed;left:8px;top:max(94px,calc(42% - 120px));' +
       'width:min(232px,calc(100vw - 16px));max-height:calc(100dvh - 156px);overflow:auto;' +
       'display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;box-sizing:border-box;' +
       'z-index:100000;background:var(--d-bg);border:1px solid var(--d-rule);pointer-events:auto;';

@@ -349,6 +349,30 @@
 #gm-pause-btn { position: absolute; top: 10px; left: 10px; z-index: 8; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--menu-highlight); border-radius: 3px; background: linear-gradient(var(--menu-selected), var(--menu-panel)); box-shadow: 0 2px 4px rgba(10,12,16,0.25), inset 0 -2px 0 var(--menu-inset); color: var(--menu-body); cursor: pointer; }
 #gm-pause-btn:hover { color: var(--menu-text); border-color: var(--menu-dim); }
 #gm-pause-btn svg { display: block; width: 16px; height: 16px; fill: currentColor; }
+#gm-build-readout {
+  position: absolute;
+  top: 60px;
+  left: 10px;
+  z-index: 8;
+  display: flex;
+  gap: 7px;
+  padding: 3px 6px;
+  border: 1px solid var(--menu-highlight);
+  border-radius: 3px;
+  background: var(--menu-panel);
+  color: var(--menu-body);
+  font: 12px/1.2 var(--font-mono);
+  white-space: nowrap;
+  pointer-events: none;
+}
+#gm-build-readout[hidden], .gm-panel-open #gm-build-readout, .inspecting-cargo #gm-build-readout { display: none; }
+#gm-build-fps {
+  min-width: 7ch;
+  padding-left: 7px;
+  border-left: 1px solid var(--menu-highlight);
+  color: var(--menu-text);
+  text-align: right;
+}
 @media (max-width: 520px) {
   #game-pause { padding: 12px; }
   #game-pause .pause-header { padding: 20px 18px 10px; }

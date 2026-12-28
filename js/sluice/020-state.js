@@ -960,10 +960,39 @@
     return devMode || (DEBUG_PERF_ON_MOBILE && typeof isMobile !== 'undefined' && isMobile);
   }
 
-  // ----- Perf overlay state (dev mode only) -----
+  // ----- Game frame rate and performance overlay state -----
   var perfFps = 0;
   var perfFrameMs = 0;
   var perfFrameSamples = [];
+  var buildReadout = document.getElementById('gm-build-readout');
+  var buildFps = document.getElementById('gm-build-fps');
+  var nextBuildFpsAt = 0;
+  if (buildReadout) document.getElementById('gm-build-version').textContent = GAME_VERSION;
+
+  function resetFrameRateReadout() {
+    perfFrameSamples.length = 0;
+    nextBuildFpsAt = 0;
+    if (buildReadout && !buildReadout.hidden) buildReadout.hidden = true;
+  }
+
+  function sampleFrameRate(time) {
+    var previous = perfFrameSamples[perfFrameSamples.length - 1];
+    perfFrameSamples.push(time);
+    while (perfFrameSamples.length > 1 && perfFrameSamples[0] < time - 1000) perfFrameSamples.shift();
+    perfFps = perfFrameSamples.length - 1;
+    // Observed callback reference, reset when the display context changes.
+    perfFpsCap = Math.max(perfFpsCap, perfFps);
+
+    if (!buildReadout || time < nextBuildFpsAt || previous === undefined) return;
+    // Keep the last interval if a slow frame used the entire sample window.
+    var elapsed = time - (perfFps ? perfFrameSamples[0] : previous);
+    if (elapsed < 500) return;
+    var reading = Math.round(1000 * (perfFps || 1) / elapsed) + ' FPS';
+    if (buildFps.textContent !== reading) buildFps.textContent = reading;
+    if (buildReadout.hidden) buildReadout.hidden = false;
+    nextBuildFpsAt = time + 500;
+  }
+
   var perfChunkRebuilds = 0;
   var perfUpdateMs = 0;
   var perfRenderMs = 0;
@@ -1128,7 +1157,7 @@
     if (key === perfDisplayKey) return;
     if (perfDisplayKey) {
       perfFpsCap = 0;
-      perfFrameSamples.length = 0;
+      resetFrameRateReadout();
       perfIntervalRingFilled = 0;
     }
     perfDisplayKey = key;

@@ -281,11 +281,13 @@
         if (typeof p3Refresh === 'function') p3Refresh();
         render();
       }
+      sampleFrameRate(performance.now());
       if (_perfWatching) playPerfFrame(time,frameIntervalMs,performance.now()-_playPerfCPU,1);
       gameRafId=demoActivity.requestFrame(loop);
       return;
     }
     if (typeof p3Refresh === 'function') p3Refresh();
+    if (perfFrameSamples.length && (p3Pane || cargoManifestOpen || sluiceStationOpen || ledgerOpen)) resetFrameRateReadout();
     if (p3Pane) {
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
       return;
@@ -797,11 +799,7 @@
     }
     perfPushFrame(_t5 - _t0, frameIntervalMs);
     perfChunkRebuilds = terrainChunkRebuildsThisFrame;
-    perfFrameSamples.push(_t5);
-    while (perfFrameSamples.length > 1 && perfFrameSamples[0] < _t5 - 1000) perfFrameSamples.shift();
-    perfFps = perfFrameSamples.length > 1 ? perfFrameSamples.length - 1 : 0;
-    // Observed callback reference, reset when the display context changes.
-    perfFpsCap = Math.max(perfFpsCap, perfFps);
+    if (!gamePaused) sampleFrameRate(_t5);
     // v14.21 — hitch capture. A hitch is a frame well past the smoothed CPU
     // cost; record the worst one and a top-6 raw-bucket snapshot so the
     // overlay can attribute it. Replace the stored hitch when a worse one

@@ -1276,9 +1276,6 @@
       drawSellReveal();
       // v11.10 — Item radial wheel (button always visible; wheel only when held)
       if (itemWheel.open || isMobile) drawItemWheel();
-      // v11.27 — top-left FPS + version overlay (replaces the legacy
-      // bottom-right HUD readout that drawHUD used to render).
-      if (devMode) drawTopLeftDebug();
     }
 
     // No Man's Zone exit arrow: edge-of-screen waypoint pointing to the safe

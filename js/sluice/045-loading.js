@@ -87,6 +87,7 @@
   function beginSceneLoading(label, hasWork) {
     gameLoadingGeneration++;
     introPhase = 'warmup';
+    resetFrameRateReadout();
     introSettledFrames = 0;
     introWarmupFramesRun = 0;
     gameLoadingFirstReadyAt = 0;

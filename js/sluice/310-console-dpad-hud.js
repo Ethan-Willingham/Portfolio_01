@@ -118,27 +118,6 @@
     }
   }
 
-  // v11.27 — small persistent FPS + version display in top-left.
-  // Tucked in stencil paint so it blends with the rest of the UI.
-  function drawTopLeftDebug() {
-    if (!UI_NEW || viewportPanelOpen) return;
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.imageSmoothingEnabled = false;
-    var v = GAME_VERSION || '';
-    var fps = (perfFps || 0) + ' FPS';
-    // Status sits beside the pause key in the same housing and text palette.
-    ctx.font = '400 11px ' + UI_FONT;
-    var plateW = Math.ceil(Math.max(ctx.measureText(v).width, ctx.measureText(fps).width)) + 16;
-    ctx.fillStyle = UIT_EDGE;
-    roundRect(ctx, 60, 10, plateW, 44, 3, true);
-    ctx.fillStyle = UIT_PANEL;
-    roundRect(ctx, 61, 11, plateW - 2, 42, 2, true);
-    consoleText(v, 68, 27, 11, UIT_BODY);
-    consoleText(fps, 68, 44, 11, UIT_DIM);
-    ctx.restore();
-  }
-
   function drawDpad(cx, cy) {
     if (shopState !== 'closed' || ledgerOpen || gameOver || itemWheel.open) return;
     ctx.save();

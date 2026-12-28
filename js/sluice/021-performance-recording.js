@@ -55,6 +55,7 @@
       heapBytes: performance.memory ? performance.memory.usedJSHeapSize : null };
   }
   function playPerfPause(paused, reason) {
+    if (paused) resetFrameRateReadout();
     perfLiveInterrupt();
     playPerfEvent(paused ? 'pause' : 'resume', { reason: reason || null });
     if (!playPerfActive) return;
