@@ -99,6 +99,147 @@ window.__waterContourTest = {
       if (reflect) g.liquid.getReflection = reflect;
     }
   },
+  optics: function () {
+    var g=liquidWGPU, x0=80*TILE, y0=-110;
+    var view=Object.assign(g.liquid.getView(), {
+      camX:x0, camY:y0, dpws:3, airborneSnow:null, workLamp:null, snowLight:1, glintTime:0, windTravel:0
+    });
+    var strip=document.createElement('canvas');
+    strip.width=555; strip.height=630;
+    var layer=strip.getContext('2d',{willReadFrequently:true});
+    var source=g.mainCanvas.getContext('2d');
+    var original=g.liquid.getReflection;
+    var testWorld={};
+    function parcel(m,x,y,v) {
+      var i=addLiquidParticle(m,x+x0,y+y0,v,0,0);
+      liquidDensity[i]=LIQUID_DENSITY;
+    }
+    function read(color) {
+      source.fillStyle=color; source.fillRect(0,0,canvas.width,canvas.height);
+      g.draw(view);
+      layer.clearRect(0,0,555,630); layer.drawImage(g.renderCanvas,0,0);
+      return layer.getImageData(0,0,555,630).data;
+    }
+    source.save(); source.resetTransform();
+    try {
+      // Project a changing test card into the same water, with an air
+      // pocket under the rig and two high-pressure jets above the pool.
+      g.liquid.getReflection=function(){
+        return {world:testWorld,time:0,x:0,y:0,pulse:0,rigX:x0+90,rigY:y0+139,wet:1,speed:140};
+      };
+      liquidCount=liquidOps.length=0; liquidOpsOverflow=true; liquidMutationSeq++;
+      for(var x=8;x<174;x+=1.25) {
+        for(var y=128;y<205;y+=1.25) {
+          if(y<151 && Math.abs(x-90)<11)continue;
+          // One cutaway holds brine, fresh water and non-water minerals.
+          parcel(x<108?2:x<132?0:x<152?3:4,x,y,0);
+        }
+        for(var j=0;j<2;j++){
+          parcel(0,x,35+1.25*j,175);
+          parcel(2,x,65+1.25*j,175);
+        }
+      }
+      g.uploadParticles();
+      return [0,.167].map(function(offset) {
+        view.camX=x0+offset; view.camY=y0+offset;
+        var hot=read('#ff9012'), cold=read('#1a37ff');
+        function area(l,t,r,b) {
+          var wet=0, delta=0;
+          for(var y=t*3;y<b*3;y++)for(var x=l*3;x<r*3;x++) {
+            var p=(555*y+x)*4;
+            if(hot[p+3]<80) continue;
+            wet++; delta+=Math.max(Math.abs(hot[p]-cold[p]),Math.abs(hot[p+2]-cold[p+2]));
+          }
+          return [wet,Math.round(delta/Math.max(1,wet))];
+        }
+        // A constant light on calm water may fade with depth. It must
+        // not produce bright repeating bands inside the lake. Compare the
+        // center of each strip to the rows three world pixels on either side.
+        var neutral=read('#525252'), peak=0;
+        for(var y=142*3;y<190*3;y++){
+          var lift=0;
+          for(var x=24*3;x<55*3;x++) {
+            var p=(555*y+x)*4+1, step=555*9*4;
+            lift+=neutral[p]-.5*(neutral[p-step]+neutral[p+step]);
+          }
+          peak=Math.max(peak,lift/(31*3));
+        }
+        // The render switch may change RGB only, even on a moving camera.
+        var mirror=g.liquid.getReflection, plain, alphaDelta=0;
+        g.liquid.getReflection=function(){return null;};
+        try { plain=read('#1a37ff'); } finally { g.liquid.getReflection=mirror; }
+        for(var i=3;i<plain.length;i+=4)alphaDelta=Math.max(alphaDelta,Math.abs(plain[i]-cold[i]));
+        return {alphaDelta:alphaDelta, water:area(20,32,160,39), brine:area(20,62,160,69), pocket:area(86,131,94,143),
+          below:area(85,164,95,174), beside:area(25,164,35,174), fresh:area(114,164,125,174),
+          nectar:area(137,164,147,174), lumen:area(156,164,166,174), band:peak};
+      });
+    } finally {
+      source.restore(); g.liquid.getReflection=original;
+    }
+  },
+  settling: function (hz) {
+    // Measure the reflected image, independent of the motion of foam.
+    // One noisy reading should barely shift a stripe of light. A lasting
+    // change should carry it smoothly to the new height at any frame rate.
+    var g=liquidWGPU, x0=80*TILE, y0=-110, time=0, worldId={};
+    var view=Object.assign(g.liquid.getView(), {
+      camX:x0, camY:y0, dpws:3, airborneSnow:null, workLamp:null,
+      snowLight:1, glintTime:0, windTravel:0
+    });
+    var original=g.liquid.getReflection, source=g.mainCanvas.getContext('2d');
+    var strip=document.createElement('canvas');
+    strip.width=30; strip.height=222;
+    var layer=strip.getContext('2d',{willReadFrequently:true});
+    function level(top) {
+      liquidCount=liquidOps.length=0; liquidOpsOverflow=true; liquidMutationSeq++;
+      for(var x=8;x<200;x+=1.25) for(var y=top;y<210;y+=1.25) {
+        var i=addLiquidParticle(2,x0+x,y0+y,0,0,0);
+        liquidDensity[i]=LIQUID_DENSITY;
+      }
+      g.uploadParticles();
+    }
+    function draw() {
+      time+=1/hz;
+      g.draw(view);
+      layer.clearRect(0,0,30,222);
+      layer.drawImage(g.renderCanvas,-285,-378);
+      var data=layer.getImageData(0,0,30,222).data;
+      var mass=0, weighted=0;
+      for(var y=53;y<222;y++) for(var x=0;x<30;x++) {
+        var value=Math.max(0,data[4*(30*y+x)+1]-80);
+        weighted+=y*value; mass+=value;
+      }
+      return {y:weighted/(3*mass), air:data[4*(30*12+15)+3]};
+    }
+    source.save(); source.resetTransform();
+    try {
+      source.fillStyle='#000'; source.fillRect(0,0,canvas.width,canvas.height);
+      source.fillStyle='#00ff00'; source.fillRect(0,165,canvas.width,42);
+      g.liquid.getReflection=function(){
+        return {world:worldId,time:time,x:0,y:0,pulse:0,rigX:x0-100,rigY:y0,wet:0,speed:0};
+      };
+      level(130);
+      var rest=draw().y;
+      level(136.25);
+      var dip=draw(), peak=Math.abs(dip.y-rest);
+      level(130);
+      for(var i=0;i<Math.round(.45*hz);i++) peak=Math.max(peak,Math.abs(draw().y-rest));
+      level(136.25);
+      var prev=rest, move=0, back=0, sample=0;
+      for(i=1;i<=Math.round(.6*hz);i++){
+        var next=draw().y;
+        move=Math.max(move,next-prev); back=Math.max(back,prev-next);
+        if(i===Math.round(.1*hz)) sample=next-rest;
+        prev=next;
+      }
+      // A new world must never inherit the previous mine's tilt or motion.
+      level(130); worldId={};
+      return {hz:hz, spike:peak, step:prev-rest, travel:sample, maxStep:move,
+        backward:back, dry:dip.air, reset:Math.abs(draw().y-rest)};
+    } finally {
+      source.restore(); g.liquid.getReflection=original;
+    }
+  },
   scene: function (surface, contact) {
     var opts = contact && typeof contact === 'object' ? contact : {};
     var row = surface ? SKY_ROWS : SKY_ROWS + 12, col = 80;
@@ -280,6 +421,13 @@ async function main() {
   const end = bundle.lastIndexOf('})();'); assert(end > 0);
   const server = http.createServer((req, res) => {
     const name = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    // This fixture has no music dependency, including in sparse checkouts.
+    if (name === '/js/audio.js') {
+      const audio = fs.readFileSync(path.join(root,'js/audio.js'),'utf8');
+      res.setHeader('Content-Type','text/javascript');
+      res.end(audio.replace('function loadTrack(name) {', 'function loadTrack(name) { return;'));
+      return;
+    }
     if (name === '/js/liquid-wgpu.js' && liquidSource) { res.setHeader('Content-Type', 'text/javascript'); res.end(liquidSource); return; }
     if (name === '/js/sluice.js') {
       res.setHeader('Content-Type', 'text/javascript'); res.end(bundle.slice(0, end) + probe + bundle.slice(end)); return;
@@ -314,6 +462,35 @@ async function main() {
         assert(crest.crest > 100 && crest.body > 125, 'The lifted crest and the submerged sample are visible');
         assert(crest.delta < 3, 'A crest cannot cast a dark column through the pool');
         assert(crest.gradient > 20, 'The pool keeps its broad gradient from the lip to the bed');
+        const optics = await call('optics');
+        console.log('Moving reflection', optics);
+        for (const {alphaDelta, water, brine, pocket, below, beside, fresh, nectar, lumen, band} of optics) {
+          assert.equal(alphaDelta,0,'Reflections preserve the silhouette of every liquid');
+          assert(band<3,'Uniform light cannot paint bright horizontal bands in the pool');
+          assert(fresh[0]>800 && fresh[1]>65,'Fresh water reacts to the changing light');
+          for(const [wet, response] of [nectar,lumen]) {
+            assert(wet>800 && response<3,'Nectar and lumen retain their own color beside a reflective pool');
+          }
+          for (const [wet, response] of [water,brine]) {
+            assert(wet > 1500 && response < 3, 'Neither jet reflects the test card above the lake');
+          }
+          assert.equal(pocket[0], 0, 'The open air behind the cab stays clear');
+          assert(beside[0] > 800 && beside[1] > 120, 'The open pool reflects the changing scene');
+          assert(below[0] > 800 && below[1] > .72*beside[1], 'The image continues below the cab without a dark stripe');
+        }
+        const settling = [];
+        for (const hz of [30,60,120]) settling.push(await call('settling',hz));
+        console.log('Settling',settling);
+        for (const {hz,spike,step,travel,maxStep,backward,dry,reset} of settling) {
+          assert(step>8 && step<10,'The reflected stripe follows a sustained 6.25 px level change');
+          assert(spike<step*.22 && (hz<60 || spike<1),'A single bad sample cannot jerk the image');
+          assert(maxStep<step*.22 && backward<.09,'The stripe glides to rest without snapping or ringing');
+          assert(travel>step*.18 && travel<step*.64,'The reflection is already responding after 100 ms');
+          assert.equal(dry,0,'The exposed air clears in the first frame of the dip');
+          assert(reset<.1,'A new world starts without a residual wave');
+        }
+        const travel = settling.map(frame=>frame.travel);
+        assert(Math.max(...travel)-Math.min(...travel)<.7,'Response time is consistent at 30, 60 and 120 Hz');
         const stream = await call('stream');
         console.log('Creek breakup', stream);
         for (const sample of stream) {

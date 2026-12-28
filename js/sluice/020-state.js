@@ -560,6 +560,7 @@
       mainCanvas: canvas,
       liquid: {
         getTerrainRenderMask: liquidTerrainRenderMask,
+        getReflection: waterReflectionView,
         maxParticles: LIQUID_MAX_PARTICLES,
         getCount: function () { return liquidCount; },
         // v14.2 — GPU-residency signal; see liquidMutationSeq + runFrame.

@@ -1025,13 +1025,18 @@
 
     perfMark('render.entities', _renderT2Ent);
     var _renderT3 = performance.now();
-    // ---- Liquids: surface water ponds + underground oil pockets ----
+    // Capture the rig and its lighting before the water pass on WebGPU.
+    // Keep ordinary paint order for the composited CPU fallback.
+    var _reflectWater = window.SluiceOptions.reflections && liquidWGPU && liquidWGPU.renderActive && !bathMode;
     var _gpuLiqT = devMode ? performance.now() : 0;
-    drawLiquids();
-    if (devMode) gpuProbe('liquid', _gpuLiqT, liquidGL);   // v12.13 — liquid GPU probe
+    if (!_reflectWater) {
+      drawLiquids();
+      if (devMode) gpuProbe('liquid', _gpuLiqT, liquidGL);
+      perfMark('render.liquids', _renderT3);
+    }
     drawSurfacePondBasinOverlays(startCol, endCol);
     if (typeof watershedDraw === 'function') watershedDraw();
-    perfMark('render.liquids', _renderT3);
+    perfMark('render.banks', _renderT3);
     var _renderT4 = performance.now();
 
     // ---- Rover reentry flame trail (drawn BEHIND player so it streaks
@@ -1131,6 +1136,15 @@
       ctx.stroke();
       ctx.restore();
       if (teleportFx.t <= 0) teleportFx = null;
+    }
+
+    // The reflection source excludes labels, weather and the HUD. The
+    // single shared darkness pass covers the water, rock and smoke alike.
+    if (_reflectWater) {
+      _gpuLiqT = performance.now();
+      drawLiquids();
+      if (devMode) gpuProbe('liquid', _gpuLiqT, liquidGL);
+      perfMark('render.liquids', _gpuLiqT);
     }
 
     // Optional non-mining effects stay with their world targets.

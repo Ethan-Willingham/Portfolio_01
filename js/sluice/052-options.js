@@ -39,7 +39,7 @@
     // effect detail. Extreme remains the fresh desktop profile's default.
     var OPT_GFX_PRESET = { performance: 'low', balanced: 'high', extreme: 'extreme' };
 
-    var OPT_KEYS = ['sfxvol', 'musicvol', 'gfx', 'shake', 'dmgflash', 'lowflash', 'ponds', 'heavysmoke', 'rain', 'finds'];
+    var OPT_KEYS = ['sfxvol', 'musicvol', 'gfx', 'shake', 'dmgflash', 'lowflash', 'ponds', 'heavysmoke', 'rain', 'finds', 'reflections'];
 
     // Non-graphics levers can wait for the later gm facade. Boot graphics are
     // resolved synchronously in 380, before world and GPU warmup begin.
@@ -72,6 +72,7 @@
       lowFlash: false,
       pondStyle: 'regular',
       heavySmoke: false,
+      reflections: true,
       particleRain: true,
       particleSnow: false,
       graphicsChoice: isMobile ? 'balanced' : 'extreme',
@@ -134,6 +135,8 @@
       } else if (key === 'rain') {
         opts.particleSnow = String(val) === 'snow';
         opts.particleRain = optTruthy(val) || opts.particleSnow; // Latched for the next world.
+      } else if (key === 'reflections') {
+        opts.reflections = optTruthy(val);
       } else if (key === 'heavysmoke') {
         opts.heavySmoke = optTruthy(val);
       }

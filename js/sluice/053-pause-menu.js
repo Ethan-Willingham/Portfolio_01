@@ -251,6 +251,7 @@
     // A new game or a loaded save changes this world's ponds after the menu
     // was built, so the note refreshes whenever Options opens.
     document.getElementById('gm-options-btn').addEventListener('click', resyncPonds);
+    wireSegment('reflections', '1', [['gm-reflections-off', '0'], ['gm-reflections-on', '1']]);
     wireSegment('heavysmoke', '0', [['gm-heavysmoke-off', '0'], ['gm-heavysmoke-on', '1']]);
   }
   setupPauseMenu();
