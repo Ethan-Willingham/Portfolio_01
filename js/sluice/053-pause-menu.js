@@ -123,7 +123,7 @@
       }
       if (visible) {
         returnFocus = 'gm-resume-btn';
-        pauseMenuShowPage(pauseMenuPage === 'screen' ? 'screen' : 'main');
+        pauseMenuShowPage('main');
       } else {
         pauseMenuPage = 'main';
         // Enter is also the shop key. Returning focus to a button would

@@ -226,16 +226,6 @@
     var _gmPauseBtn = document.getElementById('gm-pause-btn');
     if (_gmPauseBtn) _gmPauseBtn.addEventListener('click', function (e) { e.stopPropagation(); pauseGame(); });
 
-    // iPhone opens the same help page from the HUD or the pause menu.
-    // Let the normal pause path release touches and freeze the simulation.
-    if (document.documentElement.classList.contains('gm-iphone-guide')) {
-      document.getElementById('gm-fullscreen-btn').addEventListener('click', function () {
-        if (mobileLandscapeBlocked || gamePaused || gameOver || introPhase !== 'done') return;
-        pauseGame();
-        if (gamePaused) pauseMenuPage = 'screen';
-      });
-    }
-
     // Touch
     canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
     canvas.addEventListener('touchmove', handleTouchMove, { passive: false });

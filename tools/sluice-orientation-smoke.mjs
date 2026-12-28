@@ -139,9 +139,9 @@ try {
   await checkMobileFit('portrait cold boot fills the browser tab automatically');
   check('portrait cold boot finishes behind the rotate screen', await game('isMobile && mobileLandscapeBlocked && !gamePaused') && await ev("!document.getElementById('gm-rotate-screen').hidden && document.getElementById('game-canvas').inert && document.getElementById('game-intro').dataset.state==='ready'"));
   await frozen('portrait boot freezes clock, physics, supplies and sound');
-  check('Safari toolbar tip is visible while turning the phone', await ev(`(() => {
-    const t=document.querySelector('.gm-toolbar-tip .gm-safari-tab'), r=t.getBoundingClientRect();
-    return r.width>0 && r.bottom<=innerHeight && t.textContent.includes('Hide Toolbar');
+  check('rotate screen explains the landscape Full screen button', await ev(`(() => {
+    const t=document.querySelector('.gm-toolbar-tip'), r=t.getBoundingClientRect();
+    return r.width>0 && r.bottom<=innerHeight && t.textContent.includes('Full screen');
   })()`));
   await screenshot('portrait-rotate-screen');
 
@@ -150,14 +150,68 @@ try {
   const noon = await game('timeOfDay');
   await sleep(700);
   check('rotation to landscape starts normal play', await game('!mobileLandscapeBlocked && gameRafId!==0 && timeOfDay>'+noon+' && !SluiceAudio.sfxStatus().paused') && await ev("document.getElementById('gm-rotate-screen').hidden && !document.getElementById('game-canvas').inert"));
-  check('first landscape view labels the iPhone guide without covering cash', await ev(`(() => {
+  check('first landscape view labels Full screen without covering cash', await ev(`(() => {
     const label=document.querySelector('.gm-full-label').getBoundingClientRect();
     return label.width>0 && document.querySelector('.hc-right').getBoundingClientRect().right<label.left;
   })()`));
+  // Emulate an iPhone tab with toolbar space reserved and no element
+  // fullscreen. Dispatch a real touch drag, then simulate the viewport gain
+  // separately, since headless Chromium has no iPhone browser toolbar.
+  await ev(`Object.defineProperty(document,'fullscreenEnabled',{value:false,configurable:true});
+    Object.defineProperty(screen,'height',{value:390,configurable:true});
+    Object.defineProperty(screen,'width',{value:844,configurable:true});true`);
+  await metrics(844, 318);
   await tapButton('gm-fullscreen-btn');
-  await waitFor(`__orientationTest("gamePaused && gameRafId===0 && pauseMenuPage==='screen'")`, 'iPhone display guide', 3000);
-  check('guide pauses the game without faking fullscreen', await ev(`document.getElementById('game-canvas').inert &&
-    !document.body.classList.contains('gm-fs') && !document.fullscreenElement &&
+  await waitFor("document.body.classList.contains('gm-fs') && !document.getElementById('gm-toolbar-swipe').hidden", 'iPhone page mode', 3000);
+  check('Full screen expands in place with the simulation still running',
+    await game('!gamePaused && gameRafId!==0 && !canvas.inert') &&
+    await ev(`document.querySelector('body > .game-wrapper') &&
+      document.getElementById('gm-fullscreen-btn').getAttribute('aria-pressed')==='true'`));
+  await screenshot('iphone-swipe');
+  const start = await ev(`(() => {
+    const b=document.getElementById('gm-toolbar-swipe'), r=b.getBoundingClientRect();
+    const x=r.left+r.width/2, y=r.top+r.height/2;
+    return b.contains(document.elementFromPoint(x,y)) && r.height>=44 && {x,y,scrollY};
+  })()`);
+  assert(start, 'swipe prompt is reachable');
+  await touchAt(start.x, start.y);
+  for (let dy=6; dy<=66; dy+=6) {
+    await send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:[{x:start.x,y:start.y-dy,id:1}]});
+    await sleep(18);
+  }
+  await send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+  await waitFor('scrollY>'+ (start.scrollY+15), 'native document scroll', 2500);
+  check('swiping scrolls only the document behind the fixed game',
+    await ev("document.getElementById('game-canvas').getBoundingClientRect().top===0") &&
+    await game('!touch.active && !player.thrusting && !gamePaused && dpadTouchId===null'));
+  await waitFor("document.querySelector('#gm-toolbar-swipe.is-tip')", 'toolbar still showing', 3000);
+  check('an unchanged viewport gets a brief Safari hint that lets touches through',
+    await ev(`(() => {
+      const hint=document.getElementById('gm-toolbar-swipe');
+      return getComputedStyle(hint).pointerEvents==='none' && hint.innerText.includes('Hide Toolbar');
+    })()`));
+  await metrics(844, 390);
+  check('expanded game uses the extra toolbar space and retires the prompt', await ev(`(() => {
+    const r=document.getElementById('game-canvas').getBoundingClientRect();
+    return r.top===0 && r.bottom===390 && document.getElementById('gm-toolbar-swipe').hidden;
+  })()`));
+  const fullPad = await game('({x:DPAD_CX,y:DPAD_CY-DPAD_SIZE*.25})');
+  await touchAt(fullPad.x, fullPad.y);
+  await sleep(130);
+  check('the flight control stays aligned after the document scrolls', await game('touch.active && dpad.up'));
+  await send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]});
+  await tapButton('gm-fullscreen-btn');
+  await waitFor("!document.body.classList.contains('gm-fs') && scrollY===0", 'exit page mode');
+  await checkMobileFit('a second tap restores the original tab layout');
+  await tapButton('gm-fullscreen-btn');
+  check('no swipe needed with the entire screen already available',
+    await ev("document.body.classList.contains('gm-fs') && document.getElementById('gm-toolbar-swipe').hidden && scrollY===0"));
+  await tapButton('gm-fullscreen-btn');
+  await tapButton('gm-pause-btn');
+  await waitFor(`__orientationTest("gamePaused && pauseMenuPage==='main'")`, 'open Pause after fullscreen');
+  await tapButton('gm-screen-help-btn');
+  await waitFor(`__orientationTest("gamePaused && gameRafId===0 && pauseMenuPage==='screen'")`, 'optional fullscreen help', 3000);
+  check('optional browser instructions remain available under Pause', await ev(`document.getElementById('game-canvas').inert &&
     document.querySelector('.gm-screen-ways').innerText.includes('Add to Home Screen')`));
   await metrics(568, 218);
   check('compact Safari instructions and Resume fit above browser controls', await ev(`(() => {

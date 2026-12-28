@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.10.2';
+  var GAME_VERSION = 'v29.10.3';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -7860,16 +7860,6 @@
     var _gmPauseBtn = document.getElementById('gm-pause-btn');
     if (_gmPauseBtn) _gmPauseBtn.addEventListener('click', function (e) { e.stopPropagation(); pauseGame(); });
 
-    // iPhone opens the same help page from the HUD or the pause menu.
-    // Let the normal pause path release touches and freeze the simulation.
-    if (document.documentElement.classList.contains('gm-iphone-guide')) {
-      document.getElementById('gm-fullscreen-btn').addEventListener('click', function () {
-        if (mobileLandscapeBlocked || gamePaused || gameOver || introPhase !== 'done') return;
-        pauseGame();
-        if (gamePaused) pauseMenuPage = 'screen';
-      });
-    }
-
     // Touch
     canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
     canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
@@ -8673,7 +8663,7 @@
       }
       if (visible) {
         returnFocus = 'gm-resume-btn';
-        pauseMenuShowPage(pauseMenuPage === 'screen' ? 'screen' : 'main');
+        pauseMenuShowPage('main');
       } else {
         pauseMenuPage = 'main';
         // Enter is also the shop key. Returning focus to a button would
