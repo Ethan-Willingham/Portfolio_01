@@ -223,6 +223,8 @@
     // Sample the rounded hull and flat track base. Forces distribute to the
     // actual skin edge's two material nodes.
     for (var pass = 0; pass < 6; pass++) {
+      var rigBefore = softContactReport.contacts, skinBefore = softContactReport.selfContacts;
+      var repaired = false;
       for (var bi = 0; bi < count; bi++) {
         var b = active[bi];
         if (!softContactBody(b) || b.frozen) continue;
@@ -264,12 +266,18 @@
         // Contact and the baseline's orientation constraint must converge
         // together. Leaving contact as the final mover can mirror a thin
         // edge cell until the next material tick, even with a clear hull.
-        jelloLimitOrientation(b);
+        if (jelloLimitOrientation(b)) repaired = true;
         for (var wi = 0; wi < b.n; wi++) {
-          if (jelloWorldSolidAt(b.px[wi], b.py[wi])) jelloCollidePointWorld(b, wi, h);
+          if (!jelloWorldSolidAt(b.px[wi], b.py[wi])) continue;
+          jelloCollidePointWorld(b, wi, h);
+          repaired = true;
         }
         softContactSkin(b);
       }
+      // The rig moves between passes only through contact. Once a complete
+      // pass leaves it and every skin unchanged, all remaining tests repeat.
+      if (!repaired && rigBefore === softContactReport.contacts &&
+          skinBefore === softContactReport.selfContacts) break;
     }
   }
 

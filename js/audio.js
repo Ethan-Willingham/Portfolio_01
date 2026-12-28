@@ -1185,12 +1185,17 @@ var SluiceAudio = (function () {
 
     // The jet opens smoothly and releases cleanly. There is no separate
     // ignition impact, and motion adds no gain or pitch rise.
-    var engF = 110 + spool * 10;
-    var jetRamp = spool > 0 ? 0.09 : 0.015;
-    fset(fl.engOsc.frequency, engF, 0.08);
-    fset(fl.engOG.gain, FLIGHT_ENGINE_GAIN * 0.12 * spool, jetRamp);
-    fset(fl.engNG.gain, FLIGHT_ENGINE_GAIN * 0.5 * spool, jetRamp);
-    fset(fl.bodyG.gain, FLIGHT_ENGINE_GAIN * 0.22 * spool, jetRamp);
+    // A Web Audio target keeps ramping on its own. Repeating it every
+    // frame queues automation even while the context waits for a gesture.
+    // The watchdog zeros the gains, so always restore them on resume.
+    if (resumed || spool !== fl.spool) {
+      var jetRamp = spool > 0 ? 0.09 : 0.015;
+      fset(fl.engOsc.frequency, 110 + spool * 10, 0.08);
+      fset(fl.engOG.gain, FLIGHT_ENGINE_GAIN * 0.12 * spool, jetRamp);
+      fset(fl.engNG.gain, FLIGHT_ENGINE_GAIN * 0.5 * spool, jetRamp);
+      fset(fl.bodyG.gain, FLIGHT_ENGINE_GAIN * 0.22 * spool, jetRamp);
+      fl.spool = spool;
+    }
     // events: the fx counters only ever increment; diff with last-seen
     var fx = st.fx || {};
     if ((fx.boomN | 0) > fl.seen.boom) { fl.seen.boom = fx.boomN | 0; flightBoom(); }

@@ -122,6 +122,19 @@
     return false;
   }
 
+  // rainLakeLined checks the stepped walls and floor. A six-pixel
+  // drainage probe from inside can otherwise reach only the cavity or
+  // the row immediately above it. Check those tiles once per scan, so a
+  // changed wall or an obstruction in a saved lake takes effect at once.
+  function rainLakeInteriorClear(pond) {
+    for (var c = pond.cL; c <= pond.cR; c++) {
+      var depth = rainLakeDepth(pond, c);
+      if (!Number.isInteger(depth) || depth < 0 || depth > pond.d) return false;
+      for (var d = -1; d < depth; d++) if (tileAt(SKY_ROWS + d, c)) return false;
+    }
+    return true;
+  }
+
   // One slow scan maintains contact occupancy and streams rain outside the
   // solver's camera window. Saved rain uses this same bounded coordinate list.
   function rainScan(dt) {
@@ -146,6 +159,7 @@
         (pond.cR + 1) * TILE, (SKY_ROWS + pond.d) * TILE);
       for (var kind = 0; kind < stored.length; kind++) pond.otherCount += stored[kind];
       pond.catchable = rainLakeLined(pond);
+      pond.rainSealed = pond.catchable && rainLakeInteriorClear(pond);
       // The solver's broad window spans both town lakes. Store intact basins
       // until they reach the weather strip, then keep them awake a little
       // farther on departure so a turn at the bank can't churn the whole lake.
@@ -187,7 +201,9 @@
       if (plowed) held++;
       // Water remains absorbable after scooping/pouring. Stone lining, not
       // particle provenance or an old lake rectangle, keeps a lake sealed.
-      if (liquidType[i] === 0 && !plowed && Math.random() < soakChance && rainSoakAt(x, y, true)) {
+      // Keep the same random draw order for live and parked water.
+      if (liquidType[i] === 0 && !plowed && Math.random() < soakChance &&
+          (!lake || !lake.rainSealed) && rainSoakAt(x, y, true)) {
         removeLiquidParticle(i); continue;
       }
       if (lake && liquidOrigin[i] !== RAIN_ORIGIN) lake.otherCount++;
@@ -216,7 +232,7 @@
     for (var j = rain.parked.length - 2; j >= 0; j -= 2) {
       var px = rain.parked[j], py = rain.parked[j + 1], lake = rainLakeAt(px, py);
       // Parked rain drains as well, including spills left behind the camera.
-      if (Math.random() < soakChance && rainSoakAt(px, py, false)) {
+      if (Math.random() < soakChance && (!lake || !lake.rainSealed) && rainSoakAt(px, py, false)) {
         rain.parked[j] = rain.parked[rain.parked.length - 2];
         rain.parked[j + 1] = rain.parked[rain.parked.length - 1];
         rain.parked.length -= 2;

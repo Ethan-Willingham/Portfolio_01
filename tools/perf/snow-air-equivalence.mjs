@@ -11,7 +11,7 @@ function fixture(source) {
   const world = {floor:128,wall:Infinity,roof:false,angle:0};
   const player = {x:0,y:60,vx:0,vy:0,thrusting:true};
   const env = {performance, surfaceWind:{current:0,age:0,distance:0}, p4WindSpeed:()=>0,
-    SKY_ROWS:4,TILE:32,p4Fan:{power:0},snow:{time:0}, worldSnowEnabled:true,
+    SKY_ROWS:4,TILE:32,p4Fan:{power:0},snow:{time:0,active:1,grains:[]},cam:{y:-200},siphon:{tank:[]},worldSnowEnabled:true,
     bathMode:false,gameOver:false,gameWon:false,player,PLAYER_W:22,PLAYER_H:25,rocketIntensity:1,
     liquidWorldSolidAt:(x,y)=>y>=world.floor || (x>world.wall && y>world.floor-170) || (world.roof && y< -10 && y> -45),
     liquidPointInMiner:(x,y)=>x>player.x&&x<player.x+22&&y>player.y&&y<player.y+20,
@@ -64,6 +64,35 @@ for(const f of [a,b]) {
 }
 for(const key of ['u','v','pressure','divergence'])assert.deepEqual(new Uint8Array(b.air[key].buffer),new Uint8Array(a.air[key].buffer),`signed-zero ${key}`);
 console.log(`PASS ${frames} complete airflow frames, 120 random wall grids and subnormal flow: byte-identical fields, pressure, velocities and lifecycle.`);
+// A deep gallery with no grains has no consumer for snow pressure.
+// Contact, airborne flakes or returning to the surface must resume the field.
+{
+  const f=fixture(candidate);
+  f.world.floor=1900; f.player.y=1810; f.env.cam.y=1500;
+  f.env.snow.active=0;
+  f.update(1/60);
+  assert.equal(f.air.active,false);
+  f.env.snow.active=1;
+  f.update(1/60);
+  assert(f.air.active && f.air.peak>0,'restored deep snow receives jet flow');
+  f.env.snow.active=0;
+  f.env.snow.grains.push({});
+  f.update(1/60);
+  assert(f.air.active && f.air.peak>0,'airborne grain keeps the field alive');
+  f.env.snow.grains.pop();
+  f.env.siphon.tank[5]=24;
+  f.player.thrusting=false;
+  f.update(1/60);
+  assert(f.air.active && f.air.life>0,'a carried load preserves the wake after thrust');
+  f.env.siphon.tank[5]=0;
+  f.player.thrusting=true;
+  f.update(1/60);
+  assert(!f.air.active && f.air.peak===0 && f.air.ms===0);
+  f.env.cam.y=400;
+  f.update(1/60);
+  assert(f.air.active,'wake before returning to the surface');
+  console.log('PASS empty gallery, deep snow, airborne grain, siphon wake and surface return');
+}
 if(process.env.BENCH==='1') {
   const timed=(source,ground)=>{
     const f=fixture(source);if(!ground)f.world.floor=10000;

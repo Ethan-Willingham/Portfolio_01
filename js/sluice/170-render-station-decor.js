@@ -310,15 +310,24 @@
   // wall canvas. v13.11 — the underground-bg pass fills each biome band
   // with this pattern (parallax on its own matrix); terrain chunks erase
   // their voids so it shows through as the cave wall.
-  var biomeWallFillCache = {};
+  var biomeWallFillCache = Object.create(null);
   function getBiomeWallFill(layerName) {
-    if (Object.prototype.hasOwnProperty.call(biomeWallFillCache, layerName)) {
-      return biomeWallFillCache[layerName];
+    var entry = biomeWallFillCache[layerName];
+    if (!entry) {
+      var img = getBiomeWallPattern(layerName);
+      entry = biomeWallFillCache[layerName] = {
+        fill: img ? ctx.createPattern(img, 'repeat') : null, matrix: new DOMMatrix()
+      };
     }
-    var img = getBiomeWallPattern(layerName);
-    var fill = img ? ctx.createPattern(img, 'repeat') : null;
-    biomeWallFillCache[layerName] = fill;
-    return fill;
+    // The band and its blend share one pattern. Update its parallax once
+    // per camera position, including when only the edge of a band appears.
+    if (entry.fill && (entry.x !== cam.x || entry.y !== cam.y)) {
+      entry.x = cam.x; entry.y = cam.y;
+      entry.matrix.e = entry.x * (1 - BIOME_WALL_PARALLAX_X);
+      entry.matrix.f = entry.y * (1 - BIOME_WALL_PARALLAX_Y);
+      entry.fill.setTransform(entry.matrix);
+    }
+    return entry.fill;
   }
 
   function newBiomeWallCanvas() {
@@ -491,6 +500,7 @@
   var BIOME_WALL_BLEND_DEPTH = TILE * 6;
   var biomeWallBlendMasks = {};
   var biomeWallBlendCanvas = null;
+  var biomeWallBlendState = {};
 
   function getBiomeWallBlendMask(seed) {
     if (biomeWallBlendMasks[seed]) return biomeWallBlendMasks[seed];
@@ -527,10 +537,6 @@
       if (bottom <= top) continue;
       var upperFill = getBiomeWallFill(upper), lowerFill = getBiomeWallFill(lower);
       if (!upperFill || !lowerFill) continue;
-      var matrix = new DOMMatrix([1, 0, 0, 1,
-        cam.x * (1 - BIOME_WALL_PARALLAX_X), cam.y * (1 - BIOME_WALL_PARALLAX_Y)]);
-      upperFill.setTransform(matrix); lowerFill.setTransform(matrix);
-
       // Match the main canvas's device-pixel grid, including fractional
       // zoom and shake. Otherwise the narrow composite can leave a seam
       // against the same texture drawn directly above and below it.
@@ -539,30 +545,46 @@
       var y0 = Math.floor(top * scale + tr.f), y1 = Math.ceil(bottom * scale + tr.f);
       var left = (x0 - tr.e) / scale, width = (x1 - x0) / scale;
       top = (y0 - tr.f) / scale; bottom = (y1 - tr.f) / scale;
-      if (!biomeWallBlendCanvas) biomeWallBlendCanvas = document.createElement('canvas');
+      if (!biomeWallBlendCanvas) {
+        biomeWallBlendCanvas = document.createElement('canvas');
+        biomeWallBlendCanvas.addEventListener('contextrestored', function () { biomeWallBlendState = {}; });
+      }
       var c = biomeWallBlendCanvas;
       // Reserve a whole band, even when just its edge is visible. Grow
       // only for a larger viewport/scale, never on each pixel of descent.
       var reserveW = Math.ceil((worldRight - worldLeft) * scale) + 2;
       var reserveH = Math.ceil(BIOME_WALL_BLEND_DEPTH * scale) + 2;
-      if (c.width < reserveW) c.width = reserveW;
-      if (c.height < reserveH) c.height = reserveH;
-      var g = c.getContext('2d');
-      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, x1 - x0, y1 - y0);
-      g.setTransform(scale, 0, 0, scale, tr.e - x0, tr.f - y0);
-      g.imageSmoothingEnabled = false;
-      g.fillStyle = lowerFill;
-      g.fillRect(left, top, width, bottom - top);
+      var state = biomeWallBlendState;
+      if (c.width < reserveW) { c.width = reserveW; state.fill = null; }
+      if (c.height < reserveH) { c.height = reserveH; state.fill = null; }
       var mask = getBiomeWallBlendMask(upper === 'topsoil' ? 677 : upper === 'subsoil' ? 691 : 709);
-      mask.setTransform(new DOMMatrix([1, 0, 0, 1, 0, bandTop - TILE]));
-      g.globalCompositeOperation = 'destination-in';
-      g.fillStyle = mask; g.fillRect(left, top, width, bottom - top);
-      g.globalCompositeOperation = 'source-over';
+      // Keep the last masked strip in this same canvas while the rig stops
+      // to drill. Compare the full transform, including subpixel motion and
+      // camera shake, so even a small parallax change gets a fresh strip.
+      var tx = tr.e - x0, ty = tr.f - y0, w = x1 - x0, h = y1 - y0;
+      if (state.fill !== lowerFill || state.mask !== mask || state.bandTop !== bandTop ||
+          state.x !== cam.x || state.y !== cam.y || state.scale !== scale ||
+          state.tx !== tx || state.ty !== ty || state.w !== w || state.h !== h) {
+        var g = c.getContext('2d');
+        g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h);
+        g.setTransform(scale, 0, 0, scale, tx, ty);
+        g.imageSmoothingEnabled = false;
+        g.fillStyle = lowerFill;
+        g.fillRect(left, top, width, bottom - top);
+        if (state.mask !== mask || state.bandTop !== bandTop)
+          mask.setTransform(new DOMMatrix([1, 0, 0, 1, 0, bandTop - TILE]));
+        g.globalCompositeOperation = 'destination-in';
+        g.fillStyle = mask; g.fillRect(left, top, width, bottom - top);
+        g.globalCompositeOperation = 'source-over';
+        state.fill = lowerFill; state.mask = mask; state.bandTop = bandTop;
+        state.x = cam.x; state.y = cam.y; state.scale = scale;
+        state.tx = tx; state.ty = ty; state.w = w; state.h = h;
+      }
 
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.fillStyle = upperFill; ctx.fillRect(left, top, width, bottom - top);
-      ctx.drawImage(c, 0, 0, x1 - x0, y1 - y0, left, top, width, bottom - top);
+      ctx.drawImage(c, 0, 0, w, h, left, top, width, bottom - top);
       ctx.restore();
     }
   }

@@ -1,6 +1,6 @@
 // node tools/perf/rain-lake-streaming.mjs
-// Exercise the game's real pond selection, rain ledger and scoop at zero
-// elapsed time. Stub particle storage and omit snow and minerals. No GPU needed.
+// Exercise pond selection, drainage, the rain ledger and scoop.
+// Stub particle storage and omit snow and minerals. No GPU needed.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
@@ -49,15 +49,20 @@ const fixture = new Function('isMobile', 'liquidWGPU', `
   worldRainEnabled = true;
   rainGenerateLakes();
   rainSeedLakes();
+  let probes = 0;
+  const soak = rainSoakAt;
+  rainSoakAt = (x, y, visible) => { probes++; return soak(x, y, visible); };
   return {
     lakes: surfacePonds, rain, world, liquidX, liquidOrigin,
     spawn: (DECK_CENTER_COL - 5.5) * TILE - screenW/2,
     width: screenW, tile: TILE, row: SKY_ROWS,
     get mutations() { return mutations; },
-    scan(x) {
+    get probes() { return probes; },
+    scan(x, dt = 0, y = -200) {
       cam.x = x;
+      cam.y = y;
       updateSurfacePondStreaming();
-      rainScan(0);
+      rainScan(dt);
     },
     scoop: liquidToolExtract, pour: liquidToolEmit, rows: rainLakeRows
   };
@@ -157,4 +162,37 @@ for (const gpu of [false, true]) {
   const {g, scan} = game(false, false);
   for (let n = 0; n < left + right; n += 900) scan(g.spawn, Math.min(n + 900, left + right));
 }
-console.log('PASS', scans, 'lake streaming scans, seeded particles per lake', volume);
+// Force the drain probability to one. Water inside a verified stone basin
+// needs no individual soil probes, even while moving or deep underground.
+for (const mobile of [false, true]) for (const gpu of [false, true]) {
+  const {g, west, westEdge} = game(mobile, gpu);
+  const total = g.rain.parked.length / 2;
+  for (const [cx, cy] of [[g.spawn, 900], [westEdge - 60, -200], [westEdge - 95, -200], [westEdge, 900]]) {
+    g.scan(cx, 10, cy);
+    assert.equal(g.probes, 0, 'intact basin skips redundant drainage checks');
+    assert.equal(g.rain.waterCount + g.rain.parked.length / 2, total);
+    assert.equal(g.rain.lakeCount, total);
+  }
+  // A loose spill still soaks into dirt far from the camera.
+  g.world[g.row][2] = {type: 'dirt'};
+  g.rain.parked.push(2.5 * g.tile, g.row * g.tile - 2);
+  g.scan(g.spawn, 10, 900);
+  assert.equal(g.rain.absorbed, 1);
+  assert.equal(g.probes, 1);
+
+  // Even with intact banks a saved foundation above the water can touch
+  // the upper six pixels. Then expose dirt through the actual lake wall.
+  const c = west.cL;
+  g.world[g.row - 1][c] = {type: 'foundation'};
+  g.rain.parked.push((c + .5) * g.tile, g.row * g.tile + 2);
+  g.scan(g.spawn, 10, 900);
+  assert(west.catchable);
+  assert.equal(g.rain.absorbed, 2);
+  g.world[g.row - 1][c] = null;
+  g.world[g.row][c - 1] = {type: 'dirt'};
+  g.scan(g.spawn, 10, 900);
+  assert(!west.catchable);
+  assert(g.rain.absorbed > 2, 'exposed dirt drains the bank on the next scan');
+  assert.equal(g.rain.parked.length / 2 + g.rain.absorbed, total + 2);
+}
+console.log('PASS', scans, 'streaming scans and drainage on desktop and mobile, CPU and GPU modes. Seeded particles per lake', volume);

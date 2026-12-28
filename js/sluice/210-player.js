@@ -264,21 +264,30 @@
 
   // Arc-length parameterization of the complete belt: top run, nose, contact
   // run, heel. Positive travel sends the bottom shoes backward under the rig.
-  function playerTrackPoint(distance) {
+  function drawPlayerTrackLink(ctx, distance, pitch) {
     var run = PLAYER_TRACK_RUN, radius = PLAYER_TRACK_RADIUS;
     var arc = Math.PI * radius;
     var d = ((distance % PLAYER_TRACK_LENGTH) + PLAYER_TRACK_LENGTH) % PLAYER_TRACK_LENGTH;
-    if (d < run) return { x: 4.6 + d, y: 21.7 - radius, angle: 0 };
-    d -= run;
-    if (d < arc) {
-      var angle = d / radius - Math.PI * 0.5;
-      return { x: 17.4 + Math.cos(angle) * radius, y: 21.7 + Math.sin(angle) * radius, angle: angle + Math.PI * 0.5 };
+    var bottom = d >= run + arc;
+    if (bottom) { d -= run; d -= arc; }
+    // A half turn leaves a solid rectangle unchanged. Only the curved
+    // ends need their own canvas transform, even during a blurred pass.
+    if (d < run) {
+      var x = bottom ? 17.4 - d : 4.6 + d;
+      var y = bottom ? 21.7 + radius : 21.7 - radius;
+      ctx.fillStyle = bottom ? '#2a2f2c' : '#3c413c';
+      ctx.fillRect(x - pitch * 0.36, y - 0.42, pitch * 0.72, 0.84);
+      return;
     }
-    d -= arc;
-    if (d < run) return { x: 17.4 - d, y: 21.7 + radius, angle: Math.PI };
-    d -= run;
-    var angle = d / radius + Math.PI * 0.5;
-    return { x: 4.6 + Math.cos(angle) * radius, y: 21.7 + Math.sin(angle) * radius, angle: angle + Math.PI * 0.5 };
+    var angle = (d - run) / radius + (bottom ? 0.5 : -0.5) * Math.PI;
+    var tilt = angle + Math.PI * 0.5;
+    var light = -Math.sin(tilt) * 0.45 + Math.cos(tilt) * 0.8;
+    ctx.save();
+    ctx.translate((bottom ? 4.6 : 17.4) + Math.cos(angle) * radius, 21.7 + Math.sin(angle) * radius);
+    ctx.rotate(tilt);
+    ctx.fillStyle = light > 0.35 ? '#3c413c' : '#2a2f2c';
+    ctx.fillRect(-pitch * 0.36, -0.42, pitch * 0.72, 0.84);
+    ctx.restore();
   }
 
   function drawPlayerTracks(ctx, a, dir, finish) {
@@ -292,7 +301,7 @@
     roundRect(ctx, 1.3, 18.3, 19.4, 6.8, 2.2, true);
     ctx.strokeStyle = '#050606';
     ctx.lineWidth = 1;
-    roundRect(ctx, 1.3, 18.3, 19.4, 6.8, 2.2, false, true);
+    ctx.stroke();
     ctx.fillStyle = '#262d28';
     roundRect(ctx, 2.2, 19.0, 17.6, 5.5, 1.6, true);
 
@@ -308,14 +317,7 @@
       var offset = sample === 0 ? 0 : ((sample - 1) / 3 - 0.5) * exposure * (a.frameTravel < 0 ? -1 : 1);
       ctx.globalAlpha = alpha * weight;
       for (var link = 0; link < PLAYER_TRACK_LINKS; link++) {
-        var pt = playerTrackPoint(link * pitch + a.travel + offset);
-        var light = -Math.sin(pt.angle) * 0.45 + Math.cos(pt.angle) * 0.8;
-        ctx.save(); ctx.translate(pt.x, pt.y); ctx.rotate(pt.angle);
-        // Low-contrast tread marks carry the motion without bright metal
-        // plates competing with the hull. The five wheels cover the web.
-        ctx.fillStyle = light > 0.35 ? '#3c413c' : '#2a2f2c';
-        ctx.fillRect(-pitch * 0.36, -0.42, pitch * 0.72, 0.84);
-        ctx.restore();
+        drawPlayerTrackLink(ctx, link * pitch + a.travel + offset, pitch);
       }
     }
     ctx.globalAlpha = alpha;

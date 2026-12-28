@@ -22,7 +22,8 @@ function engine(text) {
     player:{x:550,y:80,vx:0,vy:0,squash:0,dir:1,thrustSpool:1,bodyTiltRender:0},gameWon:false,
     particleWeatherRect:()=>({left:0,right:1200,top:-300,bottom:128}),particleWeatherField:()=>{},rainCatchLakes:()=>{},
     liquidWorldSolidAt:(x,y)=>y>=128||(x>780&&x<805&&y>60),
-    snowAirAt:(x,y)=>[(x>300&&x<650)?-15:0,(x>300&&x<650)?-30:0],updateSnowAir:()=>{},
+    snowAirAt:(x,y)=>[(x>300&&x<650)?-15:0,(x>300&&x<650)?-30:0,0],updateSnowAir:()=>{},
+    p4AirAt:()=>{},p4WindSpeed:()=>12,p4AirX:12,p4AirY:0,
     rainCell:(x,y)=>Math.floor(y/6)*1708+Math.floor(x/6),rainContactCount:()=>0};
   const api=new Function(...Object.keys(env),`
     var drilling=false,_pfxLandAge=0,_pfxLandDip=0,playerBodyScaleValue={x:1,y:1};
@@ -53,6 +54,7 @@ for(let trial=0;trial<24;trial++) {
         squash:frame%8===0?.3:0,dir:frame%9<4?-1:1,bodyTiltRender:Math.sin(frame*.15)*.35});
       f.control(frame,trial===23);f.update(dt,0);
     }
+    assert(b.snow.grains.every(p=>Number.isFinite(p.x+p.y+p.vx+p.vy)), "finite flake motion");
     assert.deepEqual(b.snow.grains,a.snow.grains,`${trial}/${frame} flake states and order`);
     assert.deepEqual(b.landed,a.landed,`${trial}/${frame} contact states`);checks++;
   }

@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.10.5';
+  var GAME_VERSION = 'v29.10.6';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -42565,9 +42565,6 @@
           }
           var wallFill = PERF_DISABLE_CAVE_WALLS ? null : getBiomeWallFill(L.name);
           if (wallFill) {
-            wallFill.setTransform(new DOMMatrix([1, 0, 0, 1,
-              cam.x * (1 - BIOME_WALL_PARALLAX_X),
-              cam.y * (1 - BIOME_WALL_PARALLAX_Y)]));
             ctx.fillStyle = wallFill;
             ctx.imageSmoothingEnabled = false;
             ctx.fillRect(worldLeft, visTop, screenW, visBot - visTop);
@@ -50116,6 +50113,19 @@
     return false;
   }
 
+  // rainLakeLined checks the stepped walls and floor. A six-pixel
+  // drainage probe from inside can otherwise reach only the cavity or
+  // the row immediately above it. Check those tiles once per scan, so a
+  // changed wall or an obstruction in a saved lake takes effect at once.
+  function rainLakeInteriorClear(pond) {
+    for (var c = pond.cL; c <= pond.cR; c++) {
+      var depth = rainLakeDepth(pond, c);
+      if (!Number.isInteger(depth) || depth < 0 || depth > pond.d) return false;
+      for (var d = -1; d < depth; d++) if (tileAt(SKY_ROWS + d, c)) return false;
+    }
+    return true;
+  }
+
   // One slow scan maintains contact occupancy and streams rain outside the
   // solver's camera window. Saved rain uses this same bounded coordinate list.
   function rainScan(dt) {
@@ -50140,6 +50150,7 @@
         (pond.cR + 1) * TILE, (SKY_ROWS + pond.d) * TILE);
       for (var kind = 0; kind < stored.length; kind++) pond.otherCount += stored[kind];
       pond.catchable = rainLakeLined(pond);
+      pond.rainSealed = pond.catchable && rainLakeInteriorClear(pond);
       // The solver's broad window spans both town lakes. Store intact basins
       // until they reach the weather strip, then keep them awake a little
       // farther on departure so a turn at the bank can't churn the whole lake.
@@ -50181,7 +50192,9 @@
       if (plowed) held++;
       // Water remains absorbable after scooping/pouring. Stone lining, not
       // particle provenance or an old lake rectangle, keeps a lake sealed.
-      if (liquidType[i] === 0 && !plowed && Math.random() < soakChance && rainSoakAt(x, y, true)) {
+      // Keep the same random draw order for live and parked water.
+      if (liquidType[i] === 0 && !plowed && Math.random() < soakChance &&
+          (!lake || !lake.rainSealed) && rainSoakAt(x, y, true)) {
         removeLiquidParticle(i); continue;
       }
       if (lake && liquidOrigin[i] !== RAIN_ORIGIN) lake.otherCount++;
@@ -50210,7 +50223,7 @@
     for (var j = rain.parked.length - 2; j >= 0; j -= 2) {
       var px = rain.parked[j], py = rain.parked[j + 1], lake = rainLakeAt(px, py);
       // Parked rain drains as well, including spills left behind the camera.
-      if (Math.random() < soakChance && rainSoakAt(px, py, false)) {
+      if (Math.random() < soakChance && (!lake || !lake.rainSealed) && rainSoakAt(px, py, false)) {
         rain.parked[j] = rain.parked[rain.parked.length - 2];
         rain.parked[j + 1] = rain.parked[rain.parked.length - 1];
         rain.parked.length -= 2;
@@ -51032,7 +51045,16 @@
     a.wind = p4WindSpeed(); a.clock = surfaceWind.age;
     a.surfaceY = SKY_ROWS * TILE; a.travel = surfaceWind.distance;
     a.rigX = player.x + PLAYER_W * 0.5; a.rigY = player.y + PLAYER_H;
-    if (!worldSnowEnabled || bathMode) { if (a.active) snowAirReset(); return; }
+    // Keep the wake for a siphon load poured just after the jet cuts out.
+    // Leave a full grid of approach distance above a deep, empty gallery.
+    // Water, smoke and the fan have separate solvers and keep running.
+    if (!worldSnowEnabled || bathMode ||
+        (snow.active === 0 && !snow.grains.length && !siphon.tank[5] &&
+          cam.y > a.surfaceY + a.h * a.cell)) {
+      if (a.active) snowAirReset();
+      a.ms = 0;
+      return;
+    }
     var firing = player.thrusting && rocketIntensity > 0.02 && !gameOver && !gameWon;
     if (firing||p4Fan.power) a.life = 3; else a.life = Math.max(0, a.life - dt);
     if (a.life <= 0) { if (a.active) snowAirReset(); return; }
@@ -51710,8 +51732,6 @@
       }
     }
     var snowProfile = perfLive.enabled || playPerfActive, snowPhaseAt = snowProfile ? performance.now() : 0;
-    updateSnowAir(dt);
-    if (snowProfile) perfMark('snow.airCPU', snowPhaseAt);
     snow.time += dt; snow.temperature = snowTemperature();
     snow.tick += dt;
     snowSkyExposure.clear();
@@ -51728,6 +51748,10 @@
     if (snowProfile) snowPhaseAt = performance.now();
     if (maintenanceDt || liveCPUContact) snowScan(dt, maintenanceDt, gpuMirror);
     if (snowProfile) { perfMark('snow.scanCPU', snowPhaseAt); snowPhaseAt = performance.now(); }
+    // Restore nearby snow first so a newly arrived grain gets airflow
+    // immediately, including snow carried into a deep mine.
+    updateSnowAir(dt);
+    if (snowProfile) { perfMark('snow.airCPU', snowPhaseAt); snowPhaseAt = performance.now(); }
     if (gpuMirror) snowSupportJobStep(SNOW_SUPPORT_SLICE_MS);
     if (snowProfile) { perfMark('snow.supportCPU', snowPhaseAt); snowPhaseAt = performance.now(); }
     if (maintenanceDt) snow.tick = 0;
@@ -56578,15 +56602,24 @@
   // wall canvas. v13.11 — the underground-bg pass fills each biome band
   // with this pattern (parallax on its own matrix); terrain chunks erase
   // their voids so it shows through as the cave wall.
-  var biomeWallFillCache = {};
+  var biomeWallFillCache = Object.create(null);
   function getBiomeWallFill(layerName) {
-    if (Object.prototype.hasOwnProperty.call(biomeWallFillCache, layerName)) {
-      return biomeWallFillCache[layerName];
+    var entry = biomeWallFillCache[layerName];
+    if (!entry) {
+      var img = getBiomeWallPattern(layerName);
+      entry = biomeWallFillCache[layerName] = {
+        fill: img ? ctx.createPattern(img, 'repeat') : null, matrix: new DOMMatrix()
+      };
     }
-    var img = getBiomeWallPattern(layerName);
-    var fill = img ? ctx.createPattern(img, 'repeat') : null;
-    biomeWallFillCache[layerName] = fill;
-    return fill;
+    // The band and its blend share one pattern. Update its parallax once
+    // per camera position, including when only the edge of a band appears.
+    if (entry.fill && (entry.x !== cam.x || entry.y !== cam.y)) {
+      entry.x = cam.x; entry.y = cam.y;
+      entry.matrix.e = entry.x * (1 - BIOME_WALL_PARALLAX_X);
+      entry.matrix.f = entry.y * (1 - BIOME_WALL_PARALLAX_Y);
+      entry.fill.setTransform(entry.matrix);
+    }
+    return entry.fill;
   }
 
   function newBiomeWallCanvas() {
@@ -56759,6 +56792,7 @@
   var BIOME_WALL_BLEND_DEPTH = TILE * 6;
   var biomeWallBlendMasks = {};
   var biomeWallBlendCanvas = null;
+  var biomeWallBlendState = {};
 
   function getBiomeWallBlendMask(seed) {
     if (biomeWallBlendMasks[seed]) return biomeWallBlendMasks[seed];
@@ -56795,10 +56829,6 @@
       if (bottom <= top) continue;
       var upperFill = getBiomeWallFill(upper), lowerFill = getBiomeWallFill(lower);
       if (!upperFill || !lowerFill) continue;
-      var matrix = new DOMMatrix([1, 0, 0, 1,
-        cam.x * (1 - BIOME_WALL_PARALLAX_X), cam.y * (1 - BIOME_WALL_PARALLAX_Y)]);
-      upperFill.setTransform(matrix); lowerFill.setTransform(matrix);
-
       // Match the main canvas's device-pixel grid, including fractional
       // zoom and shake. Otherwise the narrow composite can leave a seam
       // against the same texture drawn directly above and below it.
@@ -56807,30 +56837,46 @@
       var y0 = Math.floor(top * scale + tr.f), y1 = Math.ceil(bottom * scale + tr.f);
       var left = (x0 - tr.e) / scale, width = (x1 - x0) / scale;
       top = (y0 - tr.f) / scale; bottom = (y1 - tr.f) / scale;
-      if (!biomeWallBlendCanvas) biomeWallBlendCanvas = document.createElement('canvas');
+      if (!biomeWallBlendCanvas) {
+        biomeWallBlendCanvas = document.createElement('canvas');
+        biomeWallBlendCanvas.addEventListener('contextrestored', function () { biomeWallBlendState = {}; });
+      }
       var c = biomeWallBlendCanvas;
       // Reserve a whole band, even when just its edge is visible. Grow
       // only for a larger viewport/scale, never on each pixel of descent.
       var reserveW = Math.ceil((worldRight - worldLeft) * scale) + 2;
       var reserveH = Math.ceil(BIOME_WALL_BLEND_DEPTH * scale) + 2;
-      if (c.width < reserveW) c.width = reserveW;
-      if (c.height < reserveH) c.height = reserveH;
-      var g = c.getContext('2d');
-      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, x1 - x0, y1 - y0);
-      g.setTransform(scale, 0, 0, scale, tr.e - x0, tr.f - y0);
-      g.imageSmoothingEnabled = false;
-      g.fillStyle = lowerFill;
-      g.fillRect(left, top, width, bottom - top);
+      var state = biomeWallBlendState;
+      if (c.width < reserveW) { c.width = reserveW; state.fill = null; }
+      if (c.height < reserveH) { c.height = reserveH; state.fill = null; }
       var mask = getBiomeWallBlendMask(upper === 'topsoil' ? 677 : upper === 'subsoil' ? 691 : 709);
-      mask.setTransform(new DOMMatrix([1, 0, 0, 1, 0, bandTop - TILE]));
-      g.globalCompositeOperation = 'destination-in';
-      g.fillStyle = mask; g.fillRect(left, top, width, bottom - top);
-      g.globalCompositeOperation = 'source-over';
+      // Keep the last masked strip in this same canvas while the rig stops
+      // to drill. Compare the full transform, including subpixel motion and
+      // camera shake, so even a small parallax change gets a fresh strip.
+      var tx = tr.e - x0, ty = tr.f - y0, w = x1 - x0, h = y1 - y0;
+      if (state.fill !== lowerFill || state.mask !== mask || state.bandTop !== bandTop ||
+          state.x !== cam.x || state.y !== cam.y || state.scale !== scale ||
+          state.tx !== tx || state.ty !== ty || state.w !== w || state.h !== h) {
+        var g = c.getContext('2d');
+        g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h);
+        g.setTransform(scale, 0, 0, scale, tx, ty);
+        g.imageSmoothingEnabled = false;
+        g.fillStyle = lowerFill;
+        g.fillRect(left, top, width, bottom - top);
+        if (state.mask !== mask || state.bandTop !== bandTop)
+          mask.setTransform(new DOMMatrix([1, 0, 0, 1, 0, bandTop - TILE]));
+        g.globalCompositeOperation = 'destination-in';
+        g.fillStyle = mask; g.fillRect(left, top, width, bottom - top);
+        g.globalCompositeOperation = 'source-over';
+        state.fill = lowerFill; state.mask = mask; state.bandTop = bandTop;
+        state.x = cam.x; state.y = cam.y; state.scale = scale;
+        state.tx = tx; state.ty = ty; state.w = w; state.h = h;
+      }
 
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.fillStyle = upperFill; ctx.fillRect(left, top, width, bottom - top);
-      ctx.drawImage(c, 0, 0, x1 - x0, y1 - y0, left, top, width, bottom - top);
+      ctx.drawImage(c, 0, 0, w, h, left, top, width, bottom - top);
       ctx.restore();
     }
   }
@@ -61846,7 +61892,7 @@
     var movingVerts = new Float32Array(0);
     var movingHistory = new WeakMap();
     var liquidTexture = null, liquidActive = false, liquidSampleAge = 0;
-    var liquidFieldW = 0, liquidFieldH = 0;
+    var liquidFieldW = 0, liquidFieldH = 0, liquidTextureDirty = false;
     var liquidScaleX = 0, liquidScaleY = 0;
     var liquidField = new Float32Array(0), liquidPixels = new Uint8Array(0);
     var liquidWeightsX = new Float32Array(3), liquidWeightsY = new Float32Array(3);
@@ -62802,8 +62848,10 @@
       if (!ready || !count || domainW <= 0 || domainH <= 0) return;
       var w = Math.max(2, Math.min(256, Math.ceil(domainW / 5)));
       var h = Math.max(2, Math.min(192, Math.ceil(domainH / 5)));
-      var changed = w !== liquidFieldW || h !== liquidFieldH;
-      if (changed) {
+      if (w !== liquidFieldW || h !== liquidFieldH) {
+        // A resize can land on a frame with every sample offscreen. Keep
+        // the texture resize pending until the next actual upload.
+        liquidTextureDirty = true;
         liquidFieldW = w; liquidFieldH = h;
         liquidField = new Float32Array(w * h * 3);
         liquidPixels = new Uint8Array(w * h * 4);
@@ -62846,7 +62894,15 @@
       var maxSpeed = 600;
       liquidScaleX = maxSpeed / domainW; liquidScaleY = maxSpeed / domainH;
       for (var j = 0, k = 0; j < liquidField.length; j += 3, k += 4) {
-        var n = liquidField[j], density = n / rest;
+        var n = liquidField[j];
+        if (n === 0) {
+          // Neutral flow and zero coverage. Clear pixels left by the
+          // previous camera position without normalizing an empty cell.
+          liquidPixels[k] = liquidPixels[k + 1] = 128;
+          liquidPixels[k + 2] = liquidPixels[k + 3] = 0;
+          continue;
+        }
+        var density = n / rest;
         var dx = n > 0.0001 ? liquidField[j + 1] / n : 0;
         var dy = n > 0.0001 ? liquidField[j + 2] / n : 0;
         liquidPixels[k] = Math.round(128 + 127 * Math.max(-1, Math.min(1, dx / maxSpeed)));
@@ -62863,11 +62919,13 @@
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        changed = true;
+        liquidTextureDirty = true;
       } else gl.bindTexture(gl.TEXTURE_2D, liquidTexture);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      if (changed) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, liquidPixels);
-      else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, liquidPixels);
+      if (liquidTextureDirty) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, liquidPixels);
+        liquidTextureDirty = false;
+      } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, liquidPixels);
     }
 
     function bindLiquidField (uniforms) {
@@ -68047,21 +68105,30 @@
 
   // Arc-length parameterization of the complete belt: top run, nose, contact
   // run, heel. Positive travel sends the bottom shoes backward under the rig.
-  function playerTrackPoint(distance) {
+  function drawPlayerTrackLink(ctx, distance, pitch) {
     var run = PLAYER_TRACK_RUN, radius = PLAYER_TRACK_RADIUS;
     var arc = Math.PI * radius;
     var d = ((distance % PLAYER_TRACK_LENGTH) + PLAYER_TRACK_LENGTH) % PLAYER_TRACK_LENGTH;
-    if (d < run) return { x: 4.6 + d, y: 21.7 - radius, angle: 0 };
-    d -= run;
-    if (d < arc) {
-      var angle = d / radius - Math.PI * 0.5;
-      return { x: 17.4 + Math.cos(angle) * radius, y: 21.7 + Math.sin(angle) * radius, angle: angle + Math.PI * 0.5 };
+    var bottom = d >= run + arc;
+    if (bottom) { d -= run; d -= arc; }
+    // A half turn leaves a solid rectangle unchanged. Only the curved
+    // ends need their own canvas transform, even during a blurred pass.
+    if (d < run) {
+      var x = bottom ? 17.4 - d : 4.6 + d;
+      var y = bottom ? 21.7 + radius : 21.7 - radius;
+      ctx.fillStyle = bottom ? '#2a2f2c' : '#3c413c';
+      ctx.fillRect(x - pitch * 0.36, y - 0.42, pitch * 0.72, 0.84);
+      return;
     }
-    d -= arc;
-    if (d < run) return { x: 17.4 - d, y: 21.7 + radius, angle: Math.PI };
-    d -= run;
-    var angle = d / radius + Math.PI * 0.5;
-    return { x: 4.6 + Math.cos(angle) * radius, y: 21.7 + Math.sin(angle) * radius, angle: angle + Math.PI * 0.5 };
+    var angle = (d - run) / radius + (bottom ? 0.5 : -0.5) * Math.PI;
+    var tilt = angle + Math.PI * 0.5;
+    var light = -Math.sin(tilt) * 0.45 + Math.cos(tilt) * 0.8;
+    ctx.save();
+    ctx.translate((bottom ? 4.6 : 17.4) + Math.cos(angle) * radius, 21.7 + Math.sin(angle) * radius);
+    ctx.rotate(tilt);
+    ctx.fillStyle = light > 0.35 ? '#3c413c' : '#2a2f2c';
+    ctx.fillRect(-pitch * 0.36, -0.42, pitch * 0.72, 0.84);
+    ctx.restore();
   }
 
   function drawPlayerTracks(ctx, a, dir, finish) {
@@ -68075,7 +68142,7 @@
     roundRect(ctx, 1.3, 18.3, 19.4, 6.8, 2.2, true);
     ctx.strokeStyle = '#050606';
     ctx.lineWidth = 1;
-    roundRect(ctx, 1.3, 18.3, 19.4, 6.8, 2.2, false, true);
+    ctx.stroke();
     ctx.fillStyle = '#262d28';
     roundRect(ctx, 2.2, 19.0, 17.6, 5.5, 1.6, true);
 
@@ -68091,14 +68158,7 @@
       var offset = sample === 0 ? 0 : ((sample - 1) / 3 - 0.5) * exposure * (a.frameTravel < 0 ? -1 : 1);
       ctx.globalAlpha = alpha * weight;
       for (var link = 0; link < PLAYER_TRACK_LINKS; link++) {
-        var pt = playerTrackPoint(link * pitch + a.travel + offset);
-        var light = -Math.sin(pt.angle) * 0.45 + Math.cos(pt.angle) * 0.8;
-        ctx.save(); ctx.translate(pt.x, pt.y); ctx.rotate(pt.angle);
-        // Low-contrast tread marks carry the motion without bright metal
-        // plates competing with the hull. The five wheels cover the web.
-        ctx.fillStyle = light > 0.35 ? '#3c413c' : '#2a2f2c';
-        ctx.fillRect(-pitch * 0.36, -0.42, pitch * 0.72, 0.84);
-        ctx.restore();
+        drawPlayerTrackLink(ctx, link * pitch + a.travel + offset, pitch);
       }
     }
     ctx.globalAlpha = alpha;
@@ -88960,6 +89020,8 @@
     // Sample the rounded hull and flat track base. Forces distribute to the
     // actual skin edge's two material nodes.
     for (var pass = 0; pass < 6; pass++) {
+      var rigBefore = softContactReport.contacts, skinBefore = softContactReport.selfContacts;
+      var repaired = false;
       for (var bi = 0; bi < count; bi++) {
         var b = active[bi];
         if (!softContactBody(b) || b.frozen) continue;
@@ -89001,12 +89063,18 @@
         // Contact and the baseline's orientation constraint must converge
         // together. Leaving contact as the final mover can mirror a thin
         // edge cell until the next material tick, even with a clear hull.
-        jelloLimitOrientation(b);
+        if (jelloLimitOrientation(b)) repaired = true;
         for (var wi = 0; wi < b.n; wi++) {
-          if (jelloWorldSolidAt(b.px[wi], b.py[wi])) jelloCollidePointWorld(b, wi, h);
+          if (!jelloWorldSolidAt(b.px[wi], b.py[wi])) continue;
+          jelloCollidePointWorld(b, wi, h);
+          repaired = true;
         }
         softContactSkin(b);
       }
+      // The rig moves between passes only through contact. Once a complete
+      // pass leaves it and every skin unchanged, all remaining tests repeat.
+      if (!repaired && rigBefore === softContactReport.contacts &&
+          skinBefore === softContactReport.selfContacts) break;
     }
   }
 

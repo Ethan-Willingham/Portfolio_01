@@ -1,5 +1,33 @@
 # Sluice performance checks
 
+## Flying, swimming and drilling underground (v29.10.6)
+
+Run the following from the repository root with WebGPU enabled.
+
+```sh
+env EXPERIMENT=tools/perf/mine-flight.js QUERY=snow=1 EXHAUST=copperhead \
+  SCENES=human-flyover FLIGHT_ROUTE=mine SECONDS=24 PROFILE=0 \
+  WIDTH=1440 HEIGHT=900 DPR=1.25 node tools/perf/audit-sluice.mjs
+```
+
+The fixture opens a shaft, fills a pool and places four slimes. Keyboard
+events then fly the rig, enter the pool and drill the banks. Check
+`mineFlight` in `human-flyover.json`. The `combined` count requires a moving
+rig in discovered air, smoke and exhaust draws, an awake slime in view and
+a fresh WebGPU reflection capture. Compare `immersed`, `cuts`, remaining
+liquid and slime contacts too. Drilling different exits changes drainage.
+Use the surface route below to test falling snow with all those effects.
+
+For a stationary comparison, run
+`env SCENES=cave SECONDS=14 PROFILE=0 WIDTH=1440 HEIGHT=900 DPR=1.25 node tools/perf/audit-sluice.mjs`.
+The cave and deep tests now connect their chambers to the sky and rebuild
+the discovery map. Older screenshots showing only the fog measured a
+different workload. Inspect the screenshot with each new fixture.
+
+To compare with v29.10.5, add `BUNDLE_REF=dc164ba89 AUDIO_REF=dc164ba89`
+after `env` on each route. The two switches select the game and audio
+scripts independently. Keep the same test harness and alternate build order.
+
 ## Snowy flight over both lakes (v29.10.4)
 
 Run from the repository root on an otherwise idle GPU. The fixture places six

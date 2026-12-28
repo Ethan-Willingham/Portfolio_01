@@ -135,7 +135,7 @@
     var movingVerts = new Float32Array(0);
     var movingHistory = new WeakMap();
     var liquidTexture = null, liquidActive = false, liquidSampleAge = 0;
-    var liquidFieldW = 0, liquidFieldH = 0;
+    var liquidFieldW = 0, liquidFieldH = 0, liquidTextureDirty = false;
     var liquidScaleX = 0, liquidScaleY = 0;
     var liquidField = new Float32Array(0), liquidPixels = new Uint8Array(0);
     var liquidWeightsX = new Float32Array(3), liquidWeightsY = new Float32Array(3);
@@ -1091,8 +1091,10 @@
       if (!ready || !count || domainW <= 0 || domainH <= 0) return;
       var w = Math.max(2, Math.min(256, Math.ceil(domainW / 5)));
       var h = Math.max(2, Math.min(192, Math.ceil(domainH / 5)));
-      var changed = w !== liquidFieldW || h !== liquidFieldH;
-      if (changed) {
+      if (w !== liquidFieldW || h !== liquidFieldH) {
+        // A resize can land on a frame with every sample offscreen. Keep
+        // the texture resize pending until the next actual upload.
+        liquidTextureDirty = true;
         liquidFieldW = w; liquidFieldH = h;
         liquidField = new Float32Array(w * h * 3);
         liquidPixels = new Uint8Array(w * h * 4);
@@ -1135,7 +1137,15 @@
       var maxSpeed = 600;
       liquidScaleX = maxSpeed / domainW; liquidScaleY = maxSpeed / domainH;
       for (var j = 0, k = 0; j < liquidField.length; j += 3, k += 4) {
-        var n = liquidField[j], density = n / rest;
+        var n = liquidField[j];
+        if (n === 0) {
+          // Neutral flow and zero coverage. Clear pixels left by the
+          // previous camera position without normalizing an empty cell.
+          liquidPixels[k] = liquidPixels[k + 1] = 128;
+          liquidPixels[k + 2] = liquidPixels[k + 3] = 0;
+          continue;
+        }
+        var density = n / rest;
         var dx = n > 0.0001 ? liquidField[j + 1] / n : 0;
         var dy = n > 0.0001 ? liquidField[j + 2] / n : 0;
         liquidPixels[k] = Math.round(128 + 127 * Math.max(-1, Math.min(1, dx / maxSpeed)));
@@ -1152,11 +1162,13 @@
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        changed = true;
+        liquidTextureDirty = true;
       } else gl.bindTexture(gl.TEXTURE_2D, liquidTexture);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      if (changed) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, liquidPixels);
-      else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, liquidPixels);
+      if (liquidTextureDirty) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, liquidPixels);
+        liquidTextureDirty = false;
+      } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, liquidPixels);
     }
 
     function bindLiquidField (uniforms) {

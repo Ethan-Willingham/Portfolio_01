@@ -14,13 +14,17 @@ const server = createServer(async (req, res) => {
     const name = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
     if (name === '/__sfx-test') {
       res.setHeader('Content-Type', 'text/html');
-      return res.end('<!doctype html><body><button>Start audio</button><script src="/js/audio.js"></script>');
+      return res.end('<!doctype html><body><button>Start audio</button><script src="/js/demo-activity.js"></script><script src="/js/audio.js"></script>');
     }
     const filename = path.resolve(root, '.' + name);
     if (!filename.startsWith(root)) { res.writeHead(403); return res.end(); }
     let data = await readFile(filename);
-    if (name === '/js/audio.js') data = Buffer.from(data.toString().replace('function playSfx(name, opts) {',
-      'function playSfx(name, opts) { window.__sfxCalls.push({name:name, gain:opts && opts.gain, pan:opts && opts.pan, rate:opts && opts.rate});'));
+    // The generated bank omits separately supplied effects such as the two
+    // bathhouse WAVs. Wait for the actual production manifest on both pages.
+    if (name === '/js/audio.js') data = Buffer.from(data.toString()
+      .replace('  // ===== public API', '  window.__sfxFiles = Object.keys(SFX_MANIFEST).flatMap(sfxFiles);\n  // ===== public API')
+      .replace('function playSfx(name, opts) {',
+        'function playSfx(name, opts) { window.__sfxCalls.push({name:name, gain:opts && opts.gain, pan:opts && opts.pan, rate:opts && opts.rate});'));
     // Game state access exists only in this test server's response, never the shipped bundle.
     if (name === '/js/sluice.js') data = Buffer.from(data.toString().replace(/\}\)\(\);\s*$/, `
       window.__sfxGameTest = {
@@ -193,9 +197,12 @@ try {
   page.on('response', r => { if (r.url().includes('/assets/sfx/') && !r.ok()) missing.push(r.url()); });
   await page.goto(origin + '/__sfx-test');
   await page.getByRole('button').click();
-  await page.waitForFunction(n => SluiceAudio.sfxLoadedCount() === n, bank.sounds.length, { timeout: 60000 });
+  const files = await page.evaluate(() => window.__sfxFiles);
+  const roster = new Set(files);
+  for (const sound of bank.sounds) assert(roster.has(sound.file), sound.file);
+  await page.waitForFunction(n => SluiceAudio.sfxLoadedCount() === n, files.length, { timeout: 60000 });
   assert.deepEqual(missing, []);
-  console.log('Loaded all', bank.sounds.length, 'variants through the production loader');
+  console.log('Loaded all', files.length, 'variants through the production loader');
   const decode = await page.evaluate(async sounds => {
     const ctx = new OfflineAudioContext(1, 1, 24000), results = [];
     for (const s of sounds) {
@@ -266,6 +273,21 @@ try {
   await page.evaluate(() => { __flightState.spool = 1; });
   await page.waitForTimeout(300);
   assert(await page.evaluate(() => __peak()) > .001, 'Shared jet is silent under thrust');
+  const redundantTargets = await page.evaluate(() => {
+    const target = AudioParam.prototype.setTargetAtTime;
+    let writes = 0;
+    AudioParam.prototype.setTargetAtTime = function (...args) {
+      writes++;
+      return target.apply(this, args);
+    };
+    try {
+      for (let i = 0; i < 600; i++) SluiceAudio.flight(__flightState);
+      return writes;
+    } finally {
+      AudioParam.prototype.setTargetAtTime = target;
+    }
+  });
+  assert.equal(redundantTargets, 0, 'Steady thrust queued duplicate audio ramps');
   const starts = await page.evaluate(() => __oscStarts);
   await page.evaluate(() => { __flightState.fx.igniteN = 10; __flightState.climb = 0; });
   await page.waitForTimeout(200);
@@ -289,6 +311,15 @@ try {
     'Jet grows louder with airspeed/climb: ' + JSON.stringify(jetLevels));
   assert(Math.max(...jetLevels.map(s=>s.peak)) < .05, 'Jet is louder than a subtle background cue: ' + JSON.stringify(jetLevels));
   console.log('Quiet jet at rest, moderate climb and fast climb:', JSON.stringify(jetLevels));
+  await page.evaluate(() => clearInterval(__flightTimer));
+  await page.waitForTimeout(750);
+  assert(await page.evaluate(() => __peak()) < .0001, 'Jet watchdog failed to silence thrust');
+  await page.evaluate(() => {
+    SluiceAudio.flight(__flightState);
+    window.__flightTimer = setInterval(() => SluiceAudio.flight(__flightState), 25);
+  });
+  await page.waitForTimeout(200);
+  assert(await page.evaluate(() => __peak()) > .001, 'Same thrust failed to resume after watchdog');
   await page.evaluate(() => { __flightState.spool = 0; SluiceAudio.flight(__flightState); });
   // Includes the analyser's 46 ms history and the compressor's lookahead.
   await page.waitForTimeout(110);
@@ -304,7 +335,7 @@ try {
   assert.equal(await page.locator('#gm-vol').inputValue(), '60');
   assert.equal(await page.locator('#gm-musicvol').inputValue(), '65');
   await page.locator('#gm-resume-btn').click();
-  await page.waitForFunction(n => SluiceAudio.sfxLoadedCount() === n, bank.sounds.length, {timeout:60000});
+  await page.waitForFunction(n => SluiceAudio.sfxLoadedCount() === n, files.length, {timeout:60000});
   await page.evaluate(() => { SluiceAudio.setMusicVolume(0); __sfxGameTest.place(12); __sfxGameTest.drill('stone'); });
   await page.waitForTimeout(120);
   assert.equal(await page.evaluate(() => SluiceAudio.sfxStatus().drill), 'stone');

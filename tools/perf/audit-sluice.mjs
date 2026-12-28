@@ -47,6 +47,9 @@ const bundleRef=process.env.BUNDLE_REF||null;
 assert(!(bundleRef&&process.env.BUNDLE_SOURCE),'BUNDLE_REF and BUNDLE_SOURCE are mutually exclusive');
 assert(!process.env.BUNDLE_SOURCE||path.isAbsolute(process.env.BUNDLE_SOURCE),'BUNDLE_SOURCE must be an absolute path');
 const bundleSourcePath=bundleRef?null:process.env.BUNDLE_SOURCE||path.join(root,'js/sluice.js');
+const audioRef=process.env.AUDIO_REF||null;
+const audioSource=audioRef?execFileSync('git',['show',audioRef+':js/audio.js'],{cwd:root,maxBuffer:4*1024*1024}):fs.readFileSync(path.join(root,'js/audio.js'));
+const audioSHA256=createHash('sha256').update(audioSource).digest('hex');
 const liquidRef=process.env.LIQUID_REF||null;
 assert(!(liquidRef&&process.env.LIQUID_SOURCE),'LIQUID_REF and LIQUID_SOURCE are mutually exclusive');
 assert(!process.env.LIQUID_SOURCE||path.isAbsolute(process.env.LIQUID_SOURCE),'LIQUID_SOURCE must be an absolute path');
@@ -107,6 +110,12 @@ const audioProbe=String.raw`window.__audioAudit=function(){var tracks=Object.key
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const browserProfile=fs.mkdtempSync(path.join(os.tmpdir(),'sluice-audit-chrome-'));
 const probe=String.raw`
+function auditOpenShaft(col, bottom) {
+  for (var r = SKY_ROWS; r <= bottom; r++) world[r][col] = null;
+  terrainChunkCache = {}; terrainChunkCount = 0;
+  lightingInit();
+  if (!lightArr[bottom * lightCols + col]) throw Error('Unlit audit shaft');
+}
 ${fixtureSource}
 ${experiment}
 window.__audit=(function(){
@@ -251,6 +260,8 @@ window.__audit=(function(){
         for(var r=rr;r<Math.min(rr+40,TOTAL_ROWS-3);r++){var run=0;for(var c=10;c<COLS-10;c++){
           run=!world[r][c]&&!world[r-1][c]?run+1:0;if(run>best){best=run;pinX=(c-run*.5)*TILE;pinY=(r-1)*TILE;}
         }} if(!best)throw Error('No cave');flying=true;
+        // A teleport into a sealed pocket leaves the entire screen under fog.
+        auditOpenShaft(Math.floor(pinX/TILE),Math.floor(pinY/TILE));
       }
       for(var k in keys)keys[k]=false;
       player.x=pinX;player.y=pinY;player.renderX=pinX;player.renderY=pinY;player.vx=move?(flying?flyTune.speed:200):0;player.vy=0;
@@ -268,7 +279,7 @@ addEventListener('DOMContentLoaded',()=>{document.body.classList.add('gm-fs');do
 })();
 `;
 const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.m4a':'audio/mp4','.svg':'image/svg+xml'};
-const server=http.createServer((req,res)=>{try{const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname),file=path.resolve(root,'.'+pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}let data=fs.readFileSync(file);if(pathname==='/js/sluice.js'){let src=bundleSource.toString(),end=src.lastIndexOf('})();');data=Buffer.from(src.slice(0,end)+probe+src.slice(end));}if(pathname==='/js/liquid-wgpu.js'&&liquidSource)data=liquidSource;if(pathname==='/js/smoke-wgpu.js')data=smokeSource;if(pathname==='/js/fire-wgpu.js')data=fireSource;if(pathname==='/js/audio.js')data=Buffer.from(data.toString().replace('  // ===== public API',audioProbe+'\n  // ===== public API'));res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(data);}catch(e){res.writeHead(500);res.end(String(e));}});
+const server=http.createServer((req,res)=>{try{const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname),file=path.resolve(root,'.'+pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}let data=fs.readFileSync(file);if(pathname==='/js/sluice.js'){let src=bundleSource.toString(),end=src.lastIndexOf('})();');data=Buffer.from(src.slice(0,end)+probe+src.slice(end));}if(pathname==='/js/liquid-wgpu.js'&&liquidSource)data=liquidSource;if(pathname==='/js/smoke-wgpu.js')data=smokeSource;if(pathname==='/js/fire-wgpu.js')data=fireSource;if(pathname==='/js/audio.js')data=Buffer.from(audioSource.toString().replace('  // ===== public API',audioProbe+'\n  // ===== public API'));res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(data);}catch(e){res.writeHead(500);res.end(String(e));}});
 let chrome,ws,seq=0;const pending=new Map(),errors=[];
 let traceStream=null,timelineArtifact=null;
 async function browserCall(method,params={}){const endpoint=await(await fetch('http://127.0.0.1:'+debugPort+'/json/version')).json();return new Promise((resolve,reject)=>{const socket=new WebSocket(endpoint.webSocketDebuggerUrl);socket.onopen=()=>socket.send(JSON.stringify({id:1,method,params}));socket.onerror=reject;socket.onmessage=e=>{const m=JSON.parse(e.data);if(m.id===1){socket.close();m.error?reject(Error(JSON.stringify(m.error))):resolve(m.result);}};});}
@@ -358,7 +369,7 @@ try{
     windowInfo=await browserCall('Browser.getWindowBounds',{windowId});
   }
   fs.writeFileSync(path.join(out,'display.json'),JSON.stringify({windowInfo,requestedRefreshHz:process.env.REFRESH_HZ ? Number(process.env.REFRESH_HZ) : null,screen:await ev('({x:screenX,y:screenY,width:screen.width,height:screen.height,availLeft:screen.availLeft,availTop:screen.availTop,dpr:devicePixelRatio})')},null,2));
-  fs.writeFileSync(path.join(out,'environment.json'),JSON.stringify({browser:await send('Browser.getVersion'),cpu:os.cpus()[0].model,logicalCores:os.cpus().length,platform:os.platform(),root,revision:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),bundleRef,bundleSourcePath,liquidRef,liquidSourcePath,liquidSHA256,smokeRef,smokeSourcePath,smokeSHA256,fireRef,fireSourcePath,fireSHA256,simulationHz:Number(process.env.SIM_HZ)||null,softCase:process.env.SOFT_CASE||'pile',flightRoute:process.env.FLIGHT_ROUTE||'flyover',query:process.env.QUERY??null,bootSeconds,runs,timeModes:runs.map(r=>({scene:r.id,timeMode:r.timeMode,scheduler:r.scheduler})),exhaust:process.env.EXHAUST||null,seconds,timeline,recoverySeconds:recovery,scenes,viewport,headed,electron,canvasOptions,clockRunning:process.env.CLOCK==='1',initialTimeOfDay:process.env.TOD?Number(process.env.TOD):null,overlay:process.env.OVERLAY==='1',residentCount,savedGraphics:process.env.SAVED||null,warmupSeconds:Number(process.env.WARMUP||3),experiment:process.env.EXPERIMENT||null,isolate:process.env.ISOLATE||null,preset:process.env.PRESET||'default',disabled:process.env.DISABLE||null,audio:process.env.AUDIO==='1',gpuTiming:gpu,cpuSampling,novsync:process.env.NOVSYNC==='1',ganesh:process.env.GANESH==='1'},null,2));
+  fs.writeFileSync(path.join(out,'environment.json'),JSON.stringify({browser:await send('Browser.getVersion'),cpu:os.cpus()[0].model,logicalCores:os.cpus().length,platform:os.platform(),root,revision:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),bundleRef,bundleSourcePath,audioRef,audioSHA256,liquidRef,liquidSourcePath,liquidSHA256,smokeRef,smokeSourcePath,smokeSHA256,fireRef,fireSourcePath,fireSHA256,simulationHz:Number(process.env.SIM_HZ)||null,softCase:process.env.SOFT_CASE||'pile',flightRoute:process.env.FLIGHT_ROUTE||'flyover',query:process.env.QUERY??null,bootSeconds,runs,timeModes:runs.map(r=>({scene:r.id,timeMode:r.timeMode,scheduler:r.scheduler})),exhaust:process.env.EXHAUST||null,seconds,timeline,recoverySeconds:recovery,scenes,viewport,headed,electron,canvasOptions,clockRunning:process.env.CLOCK==='1',initialTimeOfDay:process.env.TOD?Number(process.env.TOD):null,overlay:process.env.OVERLAY==='1',residentCount,savedGraphics:process.env.SAVED||null,warmupSeconds:Number(process.env.WARMUP||3),experiment:process.env.EXPERIMENT||null,isolate:process.env.ISOLATE||null,preset:process.env.PRESET||'default',disabled:process.env.DISABLE||null,audio:process.env.AUDIO==='1',gpuTiming:gpu,cpuSampling,novsync:process.env.NOVSYNC==='1',ganesh:process.env.GANESH==='1'},null,2));
   // Desktop loading waits for focus. A headless tab can start unfocused.
   if(!headed)await send('Emulation.setFocusEmulationEnabled',{enabled:true});
   await send('Emulation.setDeviceMetricsOverride',viewport);
@@ -406,6 +417,7 @@ try{
     result.windowEnd=await browserCall('Browser.getWindowForTarget',{targetId:target.id});
     if(inputEvents)result.inputEvents=inputEvents;
     result.bundleSHA256=createHash('sha256').update(bundleSource).digest('hex');
+    result.audioRef=audioRef; result.audioSHA256=audioSHA256;
     result.smokeRef=smokeRef; result.smokeSourcePath=smokeSourcePath; result.smokeSHA256=smokeSHA256;result.fireRef=fireRef;result.fireSourcePath=fireSourcePath;result.fireSHA256=fireSHA256; result.bundleSourcePath=bundleSourcePath; result.bundleRef=bundleRef; result.liquidRef=liquidRef; result.liquidSourcePath=liquidSourcePath; result.liquidSHA256=liquidSHA256; result.simulationHz=Number(process.env.SIM_HZ)||null; result.timerDriven=run.scheduler==='timer'; result.timeMode=run.timeMode; result.scheduler=run.scheduler; result.variant=run.variant; result.query=run.query; result.warmed=warmed; result.captureSeconds=seconds; result.flightRoute=process.env.FLIGHT_ROUTE||'flyover';
     if(presentation&&presentation.exitCode===null)await new Promise(resolve=>{presentation.once('exit',resolve);setTimeout(()=>{if(presentation.exitCode===null)presentation.kill();resolve();},5000);});
     let profile;if(cpuSampling){profile=(await send('Profiler.stop')).profile;fs.writeFileSync(path.join(out,artifact+'.cpuprofile'),JSON.stringify(profile));}

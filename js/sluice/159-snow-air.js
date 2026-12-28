@@ -122,7 +122,16 @@
     a.wind = p4WindSpeed(); a.clock = surfaceWind.age;
     a.surfaceY = SKY_ROWS * TILE; a.travel = surfaceWind.distance;
     a.rigX = player.x + PLAYER_W * 0.5; a.rigY = player.y + PLAYER_H;
-    if (!worldSnowEnabled || bathMode) { if (a.active) snowAirReset(); return; }
+    // Keep the wake for a siphon load poured just after the jet cuts out.
+    // Leave a full grid of approach distance above a deep, empty gallery.
+    // Water, smoke and the fan have separate solvers and keep running.
+    if (!worldSnowEnabled || bathMode ||
+        (snow.active === 0 && !snow.grains.length && !siphon.tank[5] &&
+          cam.y > a.surfaceY + a.h * a.cell)) {
+      if (a.active) snowAirReset();
+      a.ms = 0;
+      return;
+    }
     var firing = player.thrusting && rocketIntensity > 0.02 && !gameOver && !gameWon;
     if (firing||p4Fan.power) a.life = 3; else a.life = Math.max(0, a.life - dt);
     if (a.life <= 0) { if (a.active) snowAirReset(); return; }

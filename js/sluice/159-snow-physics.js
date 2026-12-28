@@ -505,8 +505,6 @@
       }
     }
     var snowProfile = perfLive.enabled || playPerfActive, snowPhaseAt = snowProfile ? performance.now() : 0;
-    updateSnowAir(dt);
-    if (snowProfile) perfMark('snow.airCPU', snowPhaseAt);
     snow.time += dt; snow.temperature = snowTemperature();
     snow.tick += dt;
     snowSkyExposure.clear();
@@ -523,6 +521,10 @@
     if (snowProfile) snowPhaseAt = performance.now();
     if (maintenanceDt || liveCPUContact) snowScan(dt, maintenanceDt, gpuMirror);
     if (snowProfile) { perfMark('snow.scanCPU', snowPhaseAt); snowPhaseAt = performance.now(); }
+    // Restore nearby snow first so a newly arrived grain gets airflow
+    // immediately, including snow carried into a deep mine.
+    updateSnowAir(dt);
+    if (snowProfile) { perfMark('snow.airCPU', snowPhaseAt); snowPhaseAt = performance.now(); }
     if (gpuMirror) snowSupportJobStep(SNOW_SUPPORT_SLICE_MS);
     if (snowProfile) { perfMark('snow.supportCPU', snowPhaseAt); snowPhaseAt = performance.now(); }
     if (maintenanceDt) snow.tick = 0;

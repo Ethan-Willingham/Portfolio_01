@@ -364,9 +364,6 @@
           }
           var wallFill = PERF_DISABLE_CAVE_WALLS ? null : getBiomeWallFill(L.name);
           if (wallFill) {
-            wallFill.setTransform(new DOMMatrix([1, 0, 0, 1,
-              cam.x * (1 - BIOME_WALL_PARALLAX_X),
-              cam.y * (1 - BIOME_WALL_PARALLAX_Y)]));
             ctx.fillStyle = wallFill;
             ctx.imageSmoothingEnabled = false;
             ctx.fillRect(worldLeft, visTop, screenW, visBot - visTop);

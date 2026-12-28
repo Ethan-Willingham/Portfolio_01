@@ -3,7 +3,11 @@
 export async function humanInputRoute(send,seconds,kind='surface'){
   if(kind==='town')return townFlightRoute(send,seconds);
   if(kind==='flyover')return flyoverRoute(send,seconds);
-  const gestures=kind==='slimes'?[
+  const gestures=kind==='mine'?[
+    [2.8,['ArrowRight']],[.9,['ArrowDown']],[.58,['ArrowUp']],
+    [1.5,['ArrowLeft','ArrowUp']],[1.65,['ArrowLeft']],[.85,['ArrowDown']],
+    [.75,['ArrowUp']],[1.1,['ArrowRight','ArrowUp']],[1.55,['ArrowRight']],[.32,[]]
+  ]:kind==='slimes'?[
     [.8,['ArrowRight']],[.12,['ArrowRight','ArrowUp']],[.55,['ArrowRight']],
     [.23,[]],[.46,['ArrowLeft']],[.9,['ArrowRight']],[.23,['ArrowLeft']],
     [.14,['ArrowUp']],[.47,['ArrowRight']],[.41,[]],[1.1,['ArrowLeft']],
