@@ -18,6 +18,7 @@
       keys[key] = false;
     }
     if (keepFlight!==true) {
+      if (typeof releaseFieldTouch === 'function') releaseFieldTouch();
       dpad.left = dpad.right = dpad.up = dpad.down = false;
       dpadTouchId = null;
     }

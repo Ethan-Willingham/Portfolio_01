@@ -37,7 +37,7 @@
   }
   function itemWheelButtonRect() {
     var ch = consoleHeight();
-    var bw = 56, bh = 44;
+    var bw = isMobile && viewW < 630 ? 48 : 56, bh = 44;
     return { x: 8, y: viewH - ch - bh - 6, w: bw, h: bh };
   }
   function pointInItemWheelButton(x, y) {
@@ -46,14 +46,18 @@
     return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
   }
   function openItemWheel(id) {
-    var r = itemWheelButtonRect();
+    if (isMobile) releaseFieldTouch();
     itemWheel.open = true;
+    positionItemWheel();
+    itemWheel.pointerId = id;
+    itemWheel.hover = -1;
+  }
+  function positionItemWheel() {
+    var r = itemWheelButtonRect();
     itemWheel.cx = r.x + r.w + ITEM_WHEEL_R + 4;
     itemWheel.cy = r.y + r.h / 2 - 12;
     itemWheel.cy = Math.max(ITEM_WHEEL_R + 8, Math.min(viewH - ITEM_WHEEL_R - 8, itemWheel.cy));
     if (itemWheel.cx + ITEM_WHEEL_R > viewW - 8) itemWheel.cx = viewW - 8 - ITEM_WHEEL_R;
-    itemWheel.pointerId = id;
-    itemWheel.hover = -1;
   }
   function updateItemWheelHover(px, py) {
     itemWheel.px = px; itemWheel.py = py;
@@ -89,7 +93,7 @@
     var r = itemWheelButtonRect();
     ctx.save();
     drawConsoleKey(r.x, r.y, r.w, r.h, itemWheel.open);
-    consoleText('ITEMS', r.x + r.w / 2, r.y + 14, 11, UIT_DIM, 'center');
+    consoleText('ITEMS', r.x + r.w / 2, r.y + 14, 11, isMobile ? UIT_BODY : UIT_DIM, 'center');
     var total = teleporters + balloons + bombsSmall + bombsLarge;
     consoleText('' + total, r.x + r.w / 2, r.y + 35, 18, total > 0 ? UIT_TEXT : UIT_DIM, 'center', true);
     ctx.restore();
@@ -241,11 +245,12 @@
   }
 
   function drawItemWheel() {
-    if (!UI_NEW) return;
+    if (!UI_NEW || shopState !== 'closed' || ledgerOpen) return;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
     if (!itemWheel.open) { drawItemWheelButton(); ctx.restore(); return; }
+    if (isMobile) positionItemWheel();
     // Dim backdrop so the wheel pops
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(0, 0, viewW, viewH);

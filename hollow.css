@@ -519,6 +519,33 @@
  #hc.inside .hc-right {display:none}
 }
 
+/* The stage can be much shorter than the screen on a notched phone.
+   Keep the trays on top of the readings and scroll the desk by touch. */
+.game-canvas-area:has(#banya-desk:not([hidden])) { touch-action:pan-y }
+#hc.inside { container-type:size }
+@container (max-height: 320px) {
+  #hc.inside #hc-steam.tray { visibility:hidden }
+  #hc.inside #banya-desk { max-height:calc(100% - 60px); top:54px; }
+  #hc.inside #banya-desk .bn-heading { flex-shrink:0; padding:1px 8px; }
+  #hc.inside #banya-desk .bn-tabs { flex-shrink:0; padding:2px 7px; }
+  #hc.inside #banya-desk .bn-status { padding:3px 9px; }
+  #hc.inside #banya-desk .bn-heading button { min-width:44px }
+}
+@container (height < 249px) {
+  #hc.inside #hc-warm { left:max(228px, 29cqw + 14px) }
+  #hc.inside #hc-steam { height:50px; gap:6px; padding:0 5px }
+  #hc.inside .hc-reading, #hc.inside .hc-reading:nth-child(2) {width:48px}
+  #hc.inside .hc-reading small, #hc.inside #hc-vent svg {display:none}
+  #hc.inside #hc-steam .bn-guide {max-height:46px; overflow:auto; touch-action:pan-y}
+  #hc.inside #hc-teach {font-size:11px}
+  #hc.inside #banya-desk .bn-status {flex:none; max-height:30px; overflow:auto; line-height:1.15}
+  #hc.inside #banya-desk:not([data-page="guests"]) .bn-heading {
+    position:absolute; top:2px; right:4px; padding:0; background:none; border:none;
+  }
+  #hc.inside #banya-desk:not([data-page="guests"]) .bn-heading b {display:none}
+  #hc.inside #banya-desk .bn-tabs {padding-right:52px}
+  #hc.inside #banya-desk .bn-tabs button {min-width:44px}
+}
 /* Drill comparison and stock rack, shared by desktop and landscape play. */
 #hc .hc-window.rig button { min-height:44px; min-width:44px }
 #hc .hc-window article.hc-drill {
@@ -604,4 +631,94 @@
   #hc .hc-drill-order:has(.hc-status:not(:empty)) { display:grid; grid-template-columns:1fr 1fr; gap:8px; align-items:center }
   #hc .hc-drill-order .hc-buy { font-size:12px }
   #hc .hc-drill-order .hc-status { margin:0 }
+}
+
+/* Outdoor touch controls. Keep the instrument rail and the four town
+   actions together. The centre of the sky has room for one readout, so
+   a mining find replaces the hint without covering the rig or thumb pad. */
+#hc.mobile:not(.inside) #hc-game {
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  grid-template-rows:46px;align-items:center;column-gap:7px;
+  margin:8px 60px 0;
+}
+#hc.mobile #hc-outdoors,#hc.mobile #hc-skirt {display:contents}
+#hc.mobile:not(.inside) :is(.hc-left,.hc-right) {position:static;height:46px;grid-row:1}
+#hc.mobile:not(.inside) .hc-left {grid-column:1}
+#hc.mobile:not(.inside) .hc-right {grid-column:3}
+#hc.mobile:not(.inside) #hc-game button {min-width:44px;min-height:44px}
+#hc.mobile:not(.inside) #hc-game :is(.hc-left,.hc-right) button {padding:0 9px;gap:6px}
+#hc.mobile:not(.inside) :is(#hc-hide,#hc-zoom) svg {width:19px;height:19px}
+#hc.mobile :is(#hc-finds:not(.by-rig),#hc-cue,#hc-tip) {
+  display:flex;position:static;grid-area:1/2;justify-self:center;
+  justify-content:center;transform:none;max-width:100%;width:fit-content;
+  padding:5px 10px;white-space:normal;text-align:center;
+  border:1px solid #94a49790;border-radius:6px;background:#121e23e6;
+  font:600 12px/1.25 'Commit Mono',Menlo,monospace;
+}
+#hc.mobile #hc-finds:not(.by-rig) {flex-wrap:wrap;gap:3px 6px;padding:4px 6px}
+#hc.mobile #hc-outdoors:has(#hc-finds:not([hidden]):not(.by-rig)) :is(#hc-cue,#hc-tip) {display:none}
+#hc.mobile #hc-inlet {
+  position:absolute;bottom:calc(var(--rail) + 5px);left:71px;
+  width:max-content;max-width:calc(50% - 104px);gap:0;
+}
+#hc.mobile #hc-inlet button {flex:auto;padding:0 8px;font-size:12px;gap:5px;line-height:1.2}
+#hc.mobile #hc-inlet button span {white-space:pre-line}
+#hc.mobile #hc-inlet #hc-air svg {color:var(--g)}
+#hc.mobile #hc-inlet #hc-air.lit svg {color:#3d2d18}
+#hc.mobile #hc-rail {padding-block:0}
+#hc.mobile #hc-rail nav button {height:clamp(44px,calc(var(--rail) * .55),66px)}
+#hc.mobile #hc-rail nav span {white-space:nowrap}
+@container(max-width:980px) {
+  #hc.mobile:not(.inside) #hc-wind {display:none}
+  #hc.mobile .hc-gauges {display:block;padding:0 6px}
+  #hc.mobile #hc-inlet button {font-size:11px;padding:0 5px}
+  #hc.mobile #hc-inlet button .hc-i {display:none}
+  #hc.mobile #hc-inlet #hc-cold .hc-i {display:inline;width:19px;height:19px}
+  #hc.mobile #hc-rail {padding-inline:14px}
+  #hc.mobile nav {gap:4px}
+  #hc.mobile nav button {padding-inline:7px}
+}
+@container(max-width:740px) {
+  #hc.mobile:not(.inside) #hc-game {margin:8px 57px 0;column-gap:4px}
+  #hc.mobile:not(.inside) #hc-game :is(.hc-left,.hc-right) button {padding-inline:6px;gap:3px}
+  #hc.mobile:not(.inside) #hc-clock {font-size:11px}
+  #hc.mobile #hc-inlet button {padding-inline:3px}
+  #hc.mobile :is(#hc-cue,#hc-tip,#hc-finds:not(.by-rig)) {font-size:11px;padding:4px 5px}
+  #hc.mobile .hc-gauges {width:auto;min-width:82px;padding:0 4px}
+  #hc.mobile .hc-gauges div {font-size:10px;letter-spacing:0;justify-content:space-between}
+  #hc.mobile .hc-gauges b {font-size:11px}
+  #hc.mobile .hc-instruments b:not(.hc-gauges b) {font-size:12px}
+}
+@container(max-width:660px) {
+  #hc.mobile #hc-wind,#hc.mobile #hc-sun,#hc.mobile #hc-clock {display:none}
+  #hc.mobile #hc-weather:after {content:'Sky'}
+  #hc.mobile #hc-inlet {left:63px;max-width:max(186px,calc(50% - 92px))}
+  #hc.mobile #hc-inlet button {font-size:10px;padding-inline:2px}
+  #hc.mobile #hc-rail {padding-inline:12px}
+  #hc.mobile #hc-rail nav button {font-size:10px;padding-inline:5px}
+  #hc.mobile .hc-instruments #hc-depth {width:auto;flex:1}
+  #hc.mobile .hc-instruments #hc-cargo {width:auto;min-width:60px;flex:1}
+  #hc.mobile #hc-finds:not(.by-rig) em {display:none}
+}
+/* On the shortest phones wrap above the ITEMS key as well, without
+   intercepting the canvas tap through the transparent spacer. */
+@container(max-width:557px) {
+  #hc.mobile #hc-inlet {
+    left:8px;bottom:calc(var(--rail) + 6px);max-width:calc(50% - 33px);
+    flex-wrap:wrap-reverse;background:none;border:0;box-shadow:none;
+  }
+  #hc.mobile #hc-inlet:before {content:'';flex:0 0 52px;height:44px}
+  #hc.mobile #hc-inlet button:not(.lit) {background:var(--bg);border:1px solid #657071}
+}
+@container(max-width:525px) {
+  #hc.mobile:not(.inside) #hc-game {margin-inline:54px}
+  #hc.mobile:not(.inside) #hc-cash {font-size:12px;padding-inline:5px}
+  #hc.mobile #hc-count {font-size:12px}
+  #hc.mobile #hc-rail {padding-inline:6px}
+  #hc.mobile #hc-rail:before,#hc.mobile #hc-rail:after {display:none}
+  #hc.mobile #hc-rail nav {gap:2px}
+  #hc.mobile #hc-rail nav button {font-size:9px;padding-inline:3px}
+  #hc.mobile .hc-instruments #hc-cargo {min-width:49px}
+  #hc.mobile .hc-instruments b:not(.hc-gauges b) {font-size:11px}
+  #hc.mobile :is(#hc-cue,#hc-tip,#hc-finds:not(.by-rig)) {font-size:10px;padding:3px}
 }

@@ -600,7 +600,8 @@
   function computeTargetWorldScale() {
     var TARGET_TILES_ACROSS = ZOOM_TILES[zoomMode] || ZOOM_TILES.out;
     var idealScale = (viewW / (TARGET_TILES_ACROSS * TILE));
-    return Math.max(1.2, Math.min(idealScale, 4.5));
+    var floor = isMobile && zoomMode === 'in' ? 1.55 : 1.2;
+    return Math.max(floor, Math.min(idealScale, 4.5));
   }
 
   // Zoom transition is animated by tweening from a captured "from" scale
@@ -719,11 +720,20 @@
   var TERRAIN_CHUNK_RENDER_SCALE_MAX = 3;   // ceiling — caps zoomed-in terrain sharpness
   var TERRAIN_CHUNK_RENDER_SCALE = TERRAIN_CHUNK_RENDER_SCALE_MIN; // live; set by syncTerrainChunkRenderScale
   var resolutionBatchDepth = 0, resolutionBatchPending = false;
+  var resizeRepaint = 0;
   function resize() {
     if (resolutionBatchDepth > 0) { resolutionBatchPending = true; return; }
     var wrap = canvas.parentElement;
-    viewW = wrap.clientWidth;
-    viewH = wrap.clientHeight;
+    // Safari briefly reports a collapsed rectangle during a tab restore or
+    // orientation change. Preserve the last complete canvas until layout settles.
+    var w = wrap.clientWidth, h = wrap.clientHeight;
+    if ((!w || !h) && viewW && viewH) return;
+    if (isMobile && (w !== viewW || h !== viewH)) {
+      cam.snap = true;
+      p3LastHud = 0;
+    }
+    viewW = w || Math.max(1, window.innerWidth);
+    viewH = h || Math.max(1, window.innerHeight);
     // Cap DPR by *total pixel work per frame*, not a fixed value. A flat
     // DPR cap (e.g. 1.5) means iPhone (native DPR 3) renders at 50% of
     // native resolution and looks visibly fuzzy in landscape fullscreen,
@@ -746,6 +756,7 @@
 
     // Render at native device pixels for crispness
     var pixelW = Math.round(viewW * dpr), pixelH = Math.round(viewH * dpr);
+    var cleared = canvas.width !== pixelW || canvas.height !== pixelH;
     if (canvas.width !== pixelW) canvas.width = pixelW;
     if (canvas.height !== pixelH) canvas.height = pixelH;
     canvas.style.width = viewW + 'px';
@@ -775,43 +786,40 @@
     screenH = viewH / worldScale;
     syncTerrainChunkRenderScale();
 
+    // Leaving a bath entered before a rotation must restore today's
+    // outdoor projection, not the dimensions of the previous orientation.
+    if (bathSaved) bathSaved = { ws: worldScale, sw: screenW, sh: screenH };
+
     // D-pad layout uses CSS-pixel coordinates so it stays a comfortable size.
     // Anchored to the BOTTOM-RIGHT — most players drive with their right thumb,
     // so reach is best on that side. The render and touch-zone code both read
     // DPAD_CX/DPAD_CY so flipping the anchor here propagates everywhere.
-    // D-pad sizing: scale by the play area's pseudo-diagonal
-    // sqrt(viewW * viewH), then trim ~30% in fullscreen so the larger
-    // viewport doesn't push the d-pad to a size that feels oversized
-    // relative to the player rig. Embedded mode keeps the original
-    // proportional size.
-    //
-    //                                            mode          DPAD     BTN
-    //   embedded portrait phone   390 ×  520  →  embedded  →   122 px   46
-    //   embedded landscape phone  700 ×  520  →  embedded  →   163 px   62
-    //   fullscreen portrait phone 390 ×  850  →  fullscreen →  108 px   41
-    //   fullscreen landscape phone 844 × 390  →  fullscreen →  108 px   41
-    //   fullscreen tablet         1024 × 768  →  fullscreen →  167 px   64
-    //
-    // Floor at 100 keeps the d-pad finger-friendly even on tiny canvases;
-    // cap at 200 prevents a huge tablet from making it dominate the screen.
+    // Scale the thumb disc with usable space, including in an ordinary tab.
+    // Its outer glow reaches .91 of this radius on each side. Leave the
+    // pause, clock and cash row above it and the rail below it clear.
+    var rail = consoleHeight(true);
     if (isMobile) {
-      var isFs = typeof document !== 'undefined' && document.body && document.body.classList.contains('gm-fs');
-      if (isFs) {
-        var dpadBase = Math.sqrt(viewW * viewH) * 0.27 * 0.7;  // ~30% smaller in fullscreen per playtest
-        DPAD_SIZE = Math.max(100, Math.min(200, dpadBase));
-      } else {
-        DPAD_SIZE = Math.min(186, viewW * 0.30);                 // smaller when not fullscreen on mobile
-      }
+      DPAD_SIZE = Math.min(viewH < 520 ? 112 : 174,
+        Math.max(72, Math.sqrt(viewW * viewH) * .185),
+        Math.max(52, (viewH - rail - 65) / 1.82));
     } else {
-      DPAD_SIZE = Math.min(170, viewW * 0.26);
+      DPAD_SIZE = Math.min(170, viewW * 0.26,
+        Math.max(56, (viewH - rail - 16) / 1.82));
     }
-    // A short landscape viewport must fit the whole touch disc above the
-    // console. The drawing and hit regions both use this same size.
-    DPAD_SIZE = Math.min(DPAD_SIZE, Math.max(56, (viewH - consoleHeight() - (isMobile?74:16)) / 1.82));
     DPAD_BTN = DPAD_SIZE * 0.38;
-    DPAD_CX = viewW - DPAD_SIZE * 0.9;
+    DPAD_CX = viewW - DPAD_SIZE * 0.9 - (isMobile ? 8 : 0);
     // Anchor the d-pad above the bottom console (toolbar/bays), not the
     // screen edge — otherwise its lower half is hidden behind the bays on
     // mobile. consoleHeight() + an 8 px gap clears it in every orientation.
-    DPAD_CY = viewH - consoleHeight() - DPAD_SIZE * 0.9 - 8;
+    DPAD_CY = viewH - rail - DPAD_SIZE * 0.9 - 8;
+    // Pause and the journal freeze the world. A backing-store resize erases
+    // that still, so paint exactly one new still once the viewport settles.
+    if (cleared && isMobile && introPhase === 'done' && (gamePaused || p3Pane) && !resizeRepaint) {
+      resizeRepaint = demoActivity.requestFrame(function () {
+        resizeRepaint = 0;
+        if (mobileLandscapeBlocked || introPhase !== 'done' || !(gamePaused || p3Pane)) return;
+        if (lunarActive) drawLunarScene(0);
+        else { updateCamera(); render(); }
+      });
+    }
   }

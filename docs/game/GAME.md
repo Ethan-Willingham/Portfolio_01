@@ -23,6 +23,16 @@ views in landscape; portrait checks verify the orientation gate. Narrow desktop
 windows retain their responsive layouts.
 Landscape mobile uses the desktop presentation. Viewport size controls scale and
 spacing, and touch controls keep 44px targets without changing the arrangement.
+As of v29.10.0 the public link fills the visible phone viewport on entry.
+The game fits inside display cutouts and resizes when browser bars move. Hold
+the right pad to steer, fly or drill. A second finger can aim a selected tool.
+The first gesture unlocks audio. The game can run without persistent storage,
+in which case Pause warns that progress lasts only for this tab. The two v29
+save slots (`sluice.hollow.v4.a` and `.b`) remain separate from v28 saves.
+
+Run `node tools/sluice-orientation-smoke.mjs` after rebuilding. It exercises
+the public page layout, changing toolbar height, rotation while paused and
+rotation during an active bathhouse hose gesture.
 
 Dig down through one town, collect ore plus bulk dirt and stone, fly up to the surface
 station to sell, unload, refuel and upgrade, then go deeper. The free level-one sluice
@@ -198,10 +208,9 @@ recovery. Frames, inputs, snow/slime state, CPU costs and supported sampled GPU
 pass timings stay in the trace. `?perfrec=1` enables the controls and starts
 automatically. Keep the tab open until saving. See [PLAY_RECORDING.md](PLAY_RECORDING.md).
 
-**Particle weather:** pause > Options > World > Particle weather > Rain first or
-Snow first selects the next world's opening weather. Both then cycle through
-sunshine, gathering clouds, rain or snow, and 3 to 5 minutes of dry cloudy
-weather after snowstorms. Rain clouds clear after 30 to 60 seconds. Rain can
+**Particle weather:** The v29 valley opens with a brief snow front when
+weather is enabled. The regular cycle includes sunshine, gathering clouds,
+rain or snow, and 64 to 105 seconds of cloudy weather after snowstorms. Rain clouds clear after 30 to 60 seconds. Rain can
 bring thunder and lightning. Existing rain
 and snow saves join the mixed cycle while preserving their material and front.
 Passing showers feed three finite stone-lined lakes. Drops become collectable
@@ -209,17 +218,25 @@ water, soak into dirt and town foundations, and fall down open shafts. See
 [PARTICLE_RAIN.md](PARTICLE_RAIN.md) for storage and verification.
 Snow uses independent grain contacts within the existing particle storage.
 The same grains and velocities persist through lifting, flight and landing.
-Snow physics requires WebGPU.
+Full grain contact physics requires WebGPU.
 Since v28.132, shorter snow predictions use two contacts per grain tick and
 refresh shielding once per water quantum. At ordinary settings this reduces
 ten contact solves to six per quantum while retaining every boundary solve.
-Since v28.127, ordinary water and fire also require their GPU solvers. First-use
+On desktop, ordinary water and fire also require their GPU solvers. First-use
 GPU startup gets up to sixty seconds per gate, with pending fire programs and
 compilation times in the Loading report. Failure or device loss stops play and
 save writes instead of selecting CPU fallback. Explicit `?cpuwater=1` and
 `?cpufire=1` comparisons remain available for diagnostics.
-Tracks, jets and blasts move the actual grains. Snow melts only on contact with water or as the clouds part over exposed
-snow; player proximity, foundations, jets and tools add no heat. The scoop stores
+
+On phones and tablets water and fire share a six-second WebGPU startup budget.
+If a solver is unavailable, times out or loses its device during play, its CPU
+fallback takes over automatically. On CPU the game uses simpler grid physics
+for snow and limits catch-up steps in busy water scenes. It keeps the same
+particles for scooping, pouring, thawing and saving.
+
+Tracks, jets and blasts move the actual grains. Contact with water, warm rain
+and clearing skies can thaw snow. Player proximity, foundations, jets and tools
+add no heat. The scoop stores
 and releases snow as snow. Down still reaches the dirt to drill. See
 [PARTICLE_SNOW.md](PARTICLE_SNOW.md).
 

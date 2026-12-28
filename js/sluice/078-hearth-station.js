@@ -17,12 +17,12 @@
     var outerX = (shoulder.x - cam.x) * worldScale;
     var outerW = outerWorldW * worldScale;
     var outerY = (shoulder.y - cam.y) * worldScale;
-    var outerH = Math.max(88, outerW / (HEARTH_PHI * HEARTH_PHI));
+    var outerH = Math.max(h < 285 ? 38 : 88, outerW / (HEARTH_PHI * HEARTH_PHI));
     var box = { x: outerX + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
       w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
       bowl: { x: outerX, y: outerY, w: outerW, h: outerH } };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
-    var footer = h < 500 ? 54 : 82;
+    var footer = h < 249 ? 0 : h < 500 ? 54 : 82;
     gap = compact ? 4 : 7;
     var rows = short ? 3 : 4;
     var rh = Math.max(44, Math.min(68, Math.floor((h - landingY - footer - (rows - 1) * gap - (short ? 15 : 42)) / rows)));
@@ -94,7 +94,7 @@
       var name = liquidCatalog[bathSilos.selected].name;
       if (!hearthDevSupplies() && !bathLiquidCount(bathSilos.selected)) return next('liquids', 'Out of ' + name.toLowerCase() + '. Choose another tank or scoop more outside.');
       return next('', name + (bathTool.shower ? ' shower' : ' jet') +
-        (bathTool.valve ? ' is running. Press Space to shut the valve.' : '. Hold over the tub to pour. Choose Tanks to switch liquids.'));
+        (bathTool.valve ? ' is running. Stow the hose to stop.' : '. Hold over the tub to pour. Choose Tanks to switch liquids.'));
     }
     if (hearthHand.mode === 'fuel') return fuel && !lit ?
       next('light', 'Light the fire or tap the firebox to add more.') :
@@ -111,7 +111,7 @@
         'Drag and release to toss a friend. Send them home in Guests.');
     if (bathWater < BATH_MIN_WATER) {
       if (bathTap.settle) return next('', 'Filling the copper tub.');
-      if (bathWaterCount() + bathWater < BATH_MIN_WATER) return next('', 'Get water in Build → Stock or scoop from the spring with F.');
+      if (bathWaterCount() + bathWater < BATH_MIN_WATER) return next('', 'Get water in Build → Stock or use Scoop at the spring.');
       return next('fill', bathWaterCount() + bathWater < BATH_FILL ?
         'Fill the tub with the water in reserve.' : 'Open the tap to fill the tub. It stops at 70 L.');
     }

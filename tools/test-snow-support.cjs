@@ -23,7 +23,7 @@ const s = {
   RAIN_STORAGE_CAP: 40000, RAIN_ORIGIN: 3,
   liquidCount: 0, liquidWGPU: null, liquidOps: [], LIQUID_OPS_MAX: 10000, liquidMutationSeq: 0,
   rain: { intensity: 0, cells: {}, waterCells: {}, parked: [], waterCount: 0 },
-  surfaceWind: { current: 0 }, player: { x: 2700, y: 90 }, gameWon: false,
+  player: { x: 2700, y: 90 }, gameWon: false,
   rigContactHull: () => null, rigHullContains: () => false,
   snowAir: { active: false }, snowAirReset: noop, updateSnowAir: noop,
   snowAirAt: () => [0, 0, 0], liquidToolSync: noop, rainCatchLakes: noop,
@@ -45,9 +45,10 @@ s.removeLiquidParticle = i => {
   for (const key of arrays) { s[key][i] = s[key][last]; s[key].length = last; }
 };
 vm.createContext(s);
-for (const file of ['156-particle-weather.js', '159-snow-physics.js']) {
+for (const file of ['154-wind.js', '156-particle-weather.js', '159-snow-physics.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sluice', file), 'utf8'), s);
 }
+Object.assign(s.surfaceWind, { current: 0, distance: 0, age: 0 });
 s.snowTemperature = () => -4;
 const staleGPU = { simActive: true, readbackApplyGen: 1, getReadbackAge: () => 1 / 60 };
 function reset() {
@@ -209,7 +210,7 @@ apex.vy = -0.1;
 const apexDt = 1 / 600, apexY = apex.y;
 s.updateSnow(apexDt);
 assert.ok(apex.vy > 0 && apex.vy < 1.1,
-  'apex crosses continuously under approximately one pixel per second of gravity');
+  'apex crosses continuously under finite acceleration');
 assert.ok(apex.y > apexY && apex.y - apexY < 0.003,
   'apex position has no artificial downward step');
 conserve(1, 'continuous apex');
@@ -217,6 +218,8 @@ conserve(1, 'continuous apex');
 // Equal starting momentum develops different terminal speeds through drag.
 // A modest updraft reduces descent continuously instead of hitting a floor.
 reset();
+// Remove local turbulence only for this constant-airflow measurement.
+const curl = s.p4Curl; s.p4Curl = noop;
 s.snowAirAt = () => [0, -20, 0];
 const fine = falling(400, -240), coarse = falling(406, -240);
 fine.size = 0; coarse.size = 1; fine.vy = coarse.vy = 0;
@@ -224,10 +227,16 @@ s.updateSnow(1 / 120);
 assert.ok(fine.vy > 0 && coarse.vy > fine.vy && coarse.vy < s.GRAVITY / 120,
   'drag begins descent gradually without a prescribed minimum speed');
 for (let frame = 1; frame < 120; frame++) s.updateSnow(1 / 120);
-assert.ok(Math.abs(fine.vy - 12) < 0.1 && Math.abs(coarse.vy - 54) < 0.1,
-  'grain sizes converge to distinct terminal velocities relative to the moving air');
+// v29 freefall spans 22 to 78 px/s relative to the air. Large flakes
+// carry momentum longer and take more than one second to reach 58 px/s.
+assert.ok(Math.abs(fine.vy - 2) < 0.1 && Math.abs(coarse.vy - 56.82) < 0.1,
+  'coarse flakes are still accelerating after one second in the updraft');
 assert.ok(coarse.y - fine.y > 25, 'independent grain trajectories spread during descent');
+for (let frame = 0; frame < 120; frame++) s.updateSnow(1 / 120);
+assert.ok(Math.abs(fine.vy - 2) < 0.1 && Math.abs(coarse.vy - 58) < 0.1,
+  'grain sizes converge to distinct terminal velocities relative to the moving air');
 conserve(2, 'size-dependent descent');
+s.p4Curl = curl;
 
 // The atmospheric cap is independent of existing physical material. A full
 // weather budget must neither hold physical snow in place nor change its model.

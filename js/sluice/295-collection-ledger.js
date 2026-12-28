@@ -613,6 +613,7 @@
   // squeezed into narrower columns on a short or portrait viewport.
   function ledgerLayout() {
     var compact = viewH < 420;
+    var shallow = viewH < 240;
     var margin = compact ? 8 : 16;
     var w = Math.min(1080, viewW - margin * 2);
     var pad = w < 440 ? 14 : 22;
@@ -621,8 +622,8 @@
     var cols = Math.max(1, Math.min(4, Math.floor((innerW + gap) / 230)));
     var cellW = Math.floor((innerW - gap * (cols - 1)) / cols);
     var cellH = compact ? 80 : 96;
-    var headerH = compact ? 78 : 106;
-    var footerH = 60;
+    var headerH = shallow ? 60 : compact ? 78 : 106;
+    var footerH = shallow ? 54 : 60;
     var n = ledgerOreList().length;
     var rows = Math.max(1, Math.min(Math.ceil(n / cols),
       Math.floor((viewH - margin * 2 - headerH - footerH + gap) / (cellH + gap))));
@@ -636,11 +637,11 @@
     var footY = y + headerH + gridH + 8;
     var closeW = w < 300 ? 64 : 76;
     return {
-      x: x, y: y, w: w, h: h, pad: pad, compact: compact,
+      x: x, y: y, w: w, h: h, pad: pad, compact: compact, shallow: shallow,
       gridX: x + pad, gridY: y + headerH, gridW: innerW,
       cellW: cellW, cellH: cellH, cols: cols, rows: rows, gap: gap,
       perPage: perPage, pages: pages,
-      close: { x: x + w - pad - closeW, y: y + (compact ? 12 : 24), w: closeW, h: 44 },
+      close: { x: x + w - pad - closeW, y: y + (shallow ? 3 : compact ? 12 : 24), w: closeW, h: 44 },
       prev: { x: x + pad, y: footY, w: 80, h: 44 },
       next: { x: x + w - pad - 80, y: footY, w: 80, h: 44 }
     };
@@ -702,15 +703,16 @@
     ukPanelBox(L.x, L.y, L.w, L.h);
     var titlePx = L.w < 300 ? 14 : (L.w < 440 ? 16 : (L.compact ? 19 : 24));
     if (!L.compact) ukMono('FIELD COLLECTION', L.gridX, L.y + 24, 11, UIT_DIM);
-    nsText('MINERAL LEDGER', L.gridX, L.y + (L.compact ? 16 : 36), titlePx, UIT_TEXT);
+    nsText('MINERAL LEDGER', L.gridX, L.y + (L.shallow ? 5 : L.compact ? 16 : 36), titlePx, UIT_TEXT);
     ukButton(L.close, 'CLOSE', 'ghost', ledgerHover === 'close', 0, 11);
 
-    var summaryY = L.y + (L.compact ? 60 : 81);
+    var summaryY = L.y + (L.shallow ? 42 : L.compact ? 60 : 81);
     var summary = lc.got + ' / ' + lc.total + ' catalogued';
     ukMono(summary, L.gridX, summaryY, 12, UIT_BODY);
     var shinyTotal = lc.shiny.toLocaleString() + ' shiny';
-    if (lc.shiny > 0 && ukMonoW(summary, 12) + ukMonoW(shinyTotal, 11) + 16 <= L.gridW) {
-      ukMono(shinyTotal, L.x + L.w - L.pad, summaryY, 11, UIT_MONEY, 'right');
+    var summaryRight = L.close.x - 10;
+    if (lc.shiny > 0 && ukMonoW(summary, 12) + ukMonoW(shinyTotal, 11) + 16 <= summaryRight - L.gridX) {
+      ukMono(shinyTotal, summaryRight, summaryY, 11, UIT_MONEY, 'right');
     }
     ctx.fillStyle = UIT_INSET_DK;
     ctx.fillRect(L.gridX, L.gridY - 12, L.gridW, 3);
@@ -770,7 +772,7 @@
     ukButton(L.prev, 'PREV', ledgerPage > 0 ? 'ghost' : 'locked', ledgerHover === 'prev', 0, 11);
     ukButton(L.next, 'NEXT', ledgerPage < L.pages - 1 ? 'ghost' : 'locked', ledgerHover === 'next', 0, 11);
     var footX = L.x + L.w / 2;
-    var wide = L.gridW >= 420;
+    var wide = !isMobile && L.gridW >= 420;
     ukMono((ledgerPage + 1) + ' / ' + L.pages, footX, L.prev.y + (wide ? 19 : 27), 12, UIT_BODY, 'center');
     if (wide) ukMono('LEFT / RIGHT', footX, L.prev.y + 35, 11, UIT_DIM, 'center');
     ctx.restore();

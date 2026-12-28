@@ -126,7 +126,11 @@
   // solver's camera window. Saved rain uses this same bounded coordinate list.
   function rainScan(dt) {
     liquidToolSync();
-    var cells = {}, waterCells = {}, count = 0, held = 0, margin = 220;
+    // A 0.85-screen streaming margin can keep a whole unseen lake
+    // (6,000+ particles) hot in town. Keep it in finite storage until
+    // the player approaches, then wake the whole basin before it appears.
+    var compact = typeof isMobile !== 'undefined' && isMobile;
+    var cells = {}, waterCells = {}, count = 0, held = 0, margin = compact ? 144 : 220;
     var minCell = Infinity, maxCell = -Infinity;
     // Exponential removal gives the same drainage per second at any frame
     // rate. Individual subpixel particles disappear over several scans, so
@@ -144,7 +148,8 @@
       for (var kind = 0; kind < stored.length; kind++) pond.otherCount += stored[kind];
       pond.catchable = rainLakeLined(pond);
       // Keep a visible lake whole, matching the solver's active-region expansion.
-      if (pond.filled && y0 < (SKY_ROWS + pond.d) * TILE && y1 > SKY_ROWS * TILE) {
+      if (pond.filled && y0 < (SKY_ROWS + pond.d) * TILE && y1 > SKY_ROWS * TILE &&
+          (!compact || (pond.cL * TILE < x1 && (pond.cR + 1) * TILE > x0))) {
         x0 = Math.min(x0, pond.cL * TILE - 8);
         x1 = Math.max(x1, (pond.cR + 1) * TILE + 8);
       }
@@ -187,7 +192,7 @@
     // arrives. Wake the basin together, but keep the trickle budget for
     // scattered rain and reserve headroom for the player’s tools.
     var space = Math.max(0, LIQUID_MAX_PARTICLES - liquidCount - 4096);
-    var budget = 600, basinBudget = liquidWGPU && liquidWGPU.simActive ? 11000 : 900;
+    var budget = 600, basinBudget = compact || (liquidWGPU && liquidWGPU.simActive) ? 11000 : 900;
     for (var j = rain.parked.length - 2; j >= 0; j -= 2) {
       var px = rain.parked[j], py = rain.parked[j + 1], lake = rainLakeAt(px, py);
       // Parked rain drains as well, including spills left behind the camera.

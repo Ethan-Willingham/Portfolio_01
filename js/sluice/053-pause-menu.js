@@ -24,6 +24,9 @@
     var footer = card.querySelector('.pause-footer');
     var body = card.querySelector('.pause-body');
     var pages = card.querySelectorAll('[data-pause-page]');
+    // Match the active control scheme, including iPads with a desktop UA.
+    card.querySelector('.pause-touch').hidden = !isMobile;
+    card.querySelectorAll('.pause-keys, .pause-nav kbd').forEach(function (el) { el.hidden = isMobile; });
     var titles = { main: 'Paused', options: 'Options', exhaust: 'Exhaust', controls: 'Controls', loading: 'Loading report', restart: 'Start a new game?' };
     var returnFocus = 'gm-resume-btn';
     pauseMenuShowPage = function (page) {

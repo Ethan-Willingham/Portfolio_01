@@ -11,8 +11,13 @@
   // First-use driver compilation can exceed the former eight-second gate.
   var PHYSICS_GPU_STARTUP_MS = 60000;
 
+  // Phones and tablets must be playable from the normal link, including
+  // embedded browsers without WebGPU. Keep desktop's strict solver checks.
+  // On mobile both programs share one startup budget so a slow second
+  // compiler can't strand a player after the first one finally finishes.
+  var MOBILE_PHYSICS_STARTUP_MS = 6000;
   function loadingWaterGPURequired() {
-    return USE_WEBGPU_LIQUID && !/[?&]cpuwater=1(?:&|$)/i.test(location.search);
+    return !isMobile && USE_WEBGPU_LIQUID && !/[?&]cpuwater=1(?:&|$)/i.test(location.search);
   }
   function loadingFireGPURequired() {
     return ENABLE_BATH && loadingWaterGPURequired() && !/[?&]cpufire=1(?:&|$)/i.test(location.search);
@@ -52,13 +57,30 @@
   }
 
   function requireWaterGPU() {
-    if (!gameLoadingAssetsReady || (!worldSnowEnabled && !loadingWaterGPURequired()) ||
-        (liquidWGPU && liquidWGPU.simActive && !liquidWGPU.failed)) return true;
+    if (!gameLoadingAssetsReady || (liquidWGPU && liquidWGPU.simActive && !liquidWGPU.failed)) return true;
+    if (isMobile) {
+      // A browser can discard the device while the phone is locked. The
+      // CPU owns inventory and the latest synchronized particle positions.
+      // Stop all shared-device work before stepping those same arrays.
+      if (liquidWGPU) {
+        hearthFireCancel();
+        abandonLoadingGPU(liquidWGPU);
+        liquidStepAcc = liquidPendingDt = 0;
+        liquidFrozenAll = false;
+        if (window.SluiceLoading) window.SluiceLoading.environment({ water: 'CPU', fire: 'CPU' });
+      }
+      return true;
+    }
+    if (!worldSnowEnabled && !loadingWaterGPURequired()) return true;
     return loadingPhysicsFailure('water', 'The GPU water solver is unavailable.');
   }
   function requireFireGPU() {
-    if (!gameLoadingAssetsReady || !loadingFireGPURequired() ||
-        (hearthFireGPU && hearthFireGPU.available && !hearthFireGPU.failed)) return true;
+    if (!gameLoadingAssetsReady || (hearthFireGPU && hearthFireGPU.available && !hearthFireGPU.failed)) return true;
+    if (isMobile && hearthFireGPU) {
+      hearthFireCancel();
+      if (window.SluiceLoading) window.SluiceLoading.environment({ fire: 'CPU' });
+    }
+    if (!loadingFireGPURequired()) return true;
     return loadingPhysicsFailure('fire', 'The GPU fire solver is unavailable.');
   }
 
@@ -198,11 +220,14 @@
     Promise.resolve(moonImagePromise).then(moonReady, moonReady);
     loadingTask('water', 'running', 'Waiting for the water backend and its startup checks.');
     loadingTask('fire', 'running', 'Waiting for the shared water GPU device.');
-    var waterReady = loadingAsset('water', water && water.readyPromise, PHYSICS_GPU_STARTUP_MS, function () {
+    var deadline = performance.now() + MOBILE_PHYSICS_STARTUP_MS;
+    function remaining() { return isMobile ? Math.max(0, deadline - performance.now()) : PHYSICS_GPU_STARTUP_MS; }
+    var waterReady = loadingAsset('water', water && water.readyPromise, remaining(), function () {
       var gpu = water && liquidWGPU === water && water.simActive && !water.failed;
+      if (!gpu && isMobile) abandonLoadingGPU(water);
       var cpuRequested = /[?&]cpuwater=1/i.test(location.search) || !USE_WEBGPU_LIQUID;
       if (window.SluiceLoading) window.SluiceLoading.environment({ water: gpu ? 'WebGPU' : 'CPU' });
-      return { ok: gpu || cpuRequested, required: loadingWaterGPURequired(), detail: gpu ? 'WebGPU water solver ready.' : cpuRequested ? 'CPU water solver selected.' : 'The GPU water solver did not become ready.' };
+      return { ok: gpu || cpuRequested, required: loadingWaterGPURequired(), detail: gpu ? 'WebGPU water solver ready.' : cpuRequested || isMobile ? 'CPU water solver selected.' : 'The GPU water solver did not become ready.' };
     }, function () { abandonLoadingGPU(water); });
     // Fire compilation depends on water's device. Its own bounded deadline
     // starts after that dependency settles, rather than expiring alongside it.
@@ -213,17 +238,20 @@
           loadingPhysicsFailure('fire', 'No shared GPU device is available.');
           return;
         }
+        if (window.SluiceLoading) window.SluiceLoading.environment({ fire: 'CPU' });
         loadingTask('fire', 'fallback', 'Using the CPU fire fallback. No shared GPU device is available.');
         return;
       }
       loadingTask('fire', 'running', 'Compiling and warming the combustion solver.');
-      return loadingAsset('fire', hearthFireReady, PHYSICS_GPU_STARTUP_MS, function () {
+      return loadingAsset('fire', hearthFireReady, remaining(), function () {
         var ready = hearthFireGPU && hearthFireGPU.available && !hearthFireGPU.failed;
+        if (!ready && isMobile && hearthFireGPU) hearthFireCancel();
         if (window.SluiceLoading) window.SluiceLoading.environment({ fire: ready ? 'WebGPU' : loadingFireGPURequired() ? 'unavailable' : 'CPU selected' });
         var startup = hearthFireGPU && hearthFireGPU.startup;
         return { ok: !!ready, required: loadingFireGPURequired(), detail: ready ? 'WebGPU combustion ready.' +
           (startup ? ' Startup: ' + startup.elapsedMs + ' ms; program times (ms): ' + JSON.stringify(startup.timings) + '.' : '') :
           /[?&]cpufire=1(?:&|$)/i.test(location.search) ? 'CPU fire solver explicitly selected.' :
+          isMobile ? 'Using CPU fire.' :
           hearthFireGPU && hearthFireGPU.errors.length ? hearthFireGPU.errors.join('; ') : 'The GPU fire solver did not become ready.' };
       }, hearthFireCancel);
     });

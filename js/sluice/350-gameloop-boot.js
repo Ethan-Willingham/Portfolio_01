@@ -837,6 +837,15 @@
   try {
     resize();
     window.addEventListener('resize', resize);
+    // Browser chrome and safe-area changes can resize the stage without
+    // firing a window resize. Use the final content box, never a device guess.
+    if (isMobile && window.ResizeObserver) {
+      var stageObserver = new ResizeObserver(function () {
+        var box = canvas.parentElement;
+        if (box.clientWidth !== viewW || box.clientHeight !== viewH) resize();
+      });
+      stageObserver.observe(canvas.parentElement);
+    }
     setupInput();
     setupSluiceStation();
     // v14.30 — ?cpuwater=1 forces the CPU water even on HTTPS, so the
@@ -844,7 +853,15 @@
     var _wantWGPULiquid = USE_WEBGPU_LIQUID &&
       !/[?&]cpuwater=1/i.test((window.location && window.location.search) || '');
     loadingTask('water', 'running', 'Creating the water backend and running its startup checks.');
-    liquidWGPU = (_wantWGPULiquid && window.LiquidWGPU) ? window.LiquidWGPU.create(liquidWGPUOpts()) : null;
+    // Some embedded mobile browsers expose a GPU stub which throws
+    // synchronously when asked for an adapter, before returning a promise.
+    try {
+      liquidWGPU = (_wantWGPULiquid && window.LiquidWGPU && (!isMobile || navigator.gpu)) ?
+        window.LiquidWGPU.create(liquidWGPUOpts()) : null;
+    } catch (gpuError) {
+      if (!isMobile) throw gpuError;
+      liquidWGPU = null;
+    }
     hearthFirePrepare();
     // v14.8 — WebGPU smoke port, Stage 1. Created dormant; it shares the
     // liquid module's GPUDevice (one WebGPU device for the whole game).

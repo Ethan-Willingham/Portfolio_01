@@ -251,7 +251,14 @@
   var letters = document.createElement('canvas');
   letters.setAttribute('aria-hidden', 'true');
   var motion = matchMedia('(prefers-reduced-motion: reduce)');
-  var clock = DemoActivity.create(title);
+  var clock = DemoActivity.create(title, { requireFocus: !window.sluiceTouchScreen });
+  // Retain a still of the same waterline and lettering on the portrait
+  // cover, without running the particle loop while the mine is paused.
+  var mark = document.querySelector('#gm-rotate-screen canvas');
+  if (window.sluiceTouchScreen && mark && mark.getContext('2d')) {
+    createScene(mark, document.createElement('canvas'));
+    mark.parentNode.classList.add('is-running');
+  }
   var scene, last, frame, worker;
 
   function paint(now) {

@@ -80,24 +80,24 @@
       // Consumable: stack as many as you can afford. Each charge instantly
       // warps you back to the station. Press [T] (or tap the chip on the HUD).
       { key: 'teleporter', title: 'Teleporter',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [T] to use') + ' · returns rig to nearest station',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [T] to use') + ' · returns rig to nearest station',
         level: teleporters, costs: [shop.teleporter], consumable: true },
       // Consumable: deploy giant rover-style airbag balloons and free-fall
       // straight down, bouncing harmlessly off the bottom. Great for getting
       // deep fast.
       { key: 'balloon', title: 'Rover Balloons',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [B] to use') + ' · invincible deep drop',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [B] to use') + ' · invincible deep drop',
         level: balloons, costs: [shop.balloon], consumable: true },
       // Consumable: small explosive — clears one tile at the rig's feet.
       // Cheapest way through the reinforced barrier band at 65m.
       { key: 'bombSmall', title: 'Small Charge',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [1] to use') + ' · single-tile blast',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [1] to use') + ' · single-tile blast',
         level: bombsSmall, costs: [shop.bombSmall], consumable: true },
       // Consumable: large explosive — clears a 3×3 area. Useful for
       // punching a wider hole through the barrier or carving a fast
       // path through dense terrain below it.
       { key: 'bombLarge', title: 'Large Charge',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [2] to use') + ' · 3×3 blast',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [2] to use') + ' · 3×3 blast',
         level: bombsLarge, costs: [shop.bombLarge], consumable: true },
     ];
   }

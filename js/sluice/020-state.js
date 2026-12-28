@@ -177,7 +177,6 @@
   // Open-addressed hash table for cell lookup (replaces Map).
   // Power-of-two size keeps slot mod cheap. Frame-stamp trick lets us
   // "clear" by bumping a counter — only O(1) per frame regardless of fill.
-  var LIQUID_HASH_BITS = 18;
   var LIQUID_HASH_SIZE = 1 << LIQUID_HASH_BITS;
   var LIQUID_HASH_MASK = LIQUID_HASH_SIZE - 1;
   var liquidHashKeys = new Int32Array(LIQUID_HASH_SIZE);
@@ -855,7 +854,13 @@
     if (consoleStacked()) return CONSOLE_ROW_STACKED * 2;
     return CONSOLE_HEIGHT_DESKTOP;
   }
-  function consoleHeight() { return consoleBaseHeight() * consoleScale(); }
+  function consoleHeight(outdoors) {
+    // The outdoor rail is one row, even below the old six-dial cutoff.
+    // Keep the full canvas instruments in screens which still draw them.
+    if (isMobile && viewW > viewH && viewH < 520 && (outdoors || (shopState === 'closed' && !ledgerOpen)))
+      return viewH < 400 ? 58 : 64;
+    return consoleBaseHeight() * consoleScale();
+  }
   // Slim mounts terminate the continuous instrument field. Historic end-cap
   // styles remain available in the art bench with their original 24px width.
   var CONSOLE_CAP_W = 8;
@@ -1517,8 +1522,9 @@
   var lastTime = 0;
   var depthRecord = 0;
   var gameStartedAt = 0;
-  var isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var isMobile = !!window.sluiceTouchScreen || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+    (navigator.maxTouchPoints > 0 && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   var DPAD_SIZE, DPAD_CX, DPAD_CY, DPAD_BTN;
 
   /* ---- Day/night cycle (Stage 5a) ----

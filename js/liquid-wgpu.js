@@ -545,7 +545,12 @@
   // Five tiny buffers let each pass bind its own interpolated guest pose.
   var GS_FRAME_SLOTS = LIQUID_MAX_SUBSTEPS;
 
-  var GRID_MAX_CELLS = 1 << 21;      // 2,097,152 — hard cap on grid cells
+  // Sluice phones use a smaller camera domain. All WGSL offsets and
+  // scratch buffers derive from this limit. Halving the grid saves 60 MiB
+  // without changing particle density or the capacity of a saved game.
+  // Other games sharing this module retain the full desktop grid.
+  var touchGrid = typeof window !== 'undefined' && window.sluiceTouchScreen === true;
+  var GRID_MAX_CELLS = 1 << (touchGrid ? 20 : 21);
   var WG = 256;                       // compute workgroup size
   var SCAN_BLOCKS = (GRID_MAX_CELLS + WG - 1) / WG | 0;  // 8192 prefix-sum blocks
 
@@ -1017,6 +1022,9 @@
     gh = (gh + BLOCK_W - 1) & ~(BLOCK_W - 1);
     var capped = false;
     if (gw * gh > GRID_MAX_CELLS) {
+      // On unusually wide mobile scenes the game can continue with its
+      // CPU mirror. Do that before a clamped grid can cut a moving pool.
+      if (touchGrid && instance.simActive) throw new Error('Mobile water grid exceeded its storage budget');
       // Active-region capping is a later-stage concern; the GRID_MAX_CELLS
       // cap is sized to clear a default world's whole-particle bbox. If
       // this fires, log loudly and clamp so the kernels cannot index past

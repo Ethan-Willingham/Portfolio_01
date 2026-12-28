@@ -277,10 +277,28 @@ try{
   check('default loading view hides technical details',await ev('!document.getElementById("gm-loading-details").open && !document.getElementById("gm-loading-steps").checkVisibility() && !document.getElementById("gm-loading-elapsed").checkVisibility()'));
   await checkWater(true);
   // Tap the space above S, well away from the automatic drops above U.
-  await ev(`(()=>{const c=document.getElementById('gm-loading-water'),r=c.getBoundingClientRect();
-    c.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,isPrimary:true,clientX:r.left+r.width*.25,clientY:r.top+r.height*.28}));})()`);
-  await until(`(()=>{const c=document.getElementById('gm-loading-water'),ctx=document.createElement('canvas').getContext('2d');ctx.drawImage(c,0,0);const pixels=ctx.getImageData(60,30,24,32).data;
-    for(let i=0;i<pixels.length;i+=4)if(pixels[i]===246&&pixels[i+1]===170)return true;return false;})()`,'tap did not drop gold',3000);
+  await send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const orePoint=await ev(`(()=>{
+    const c=document.getElementById('gm-loading-water'),r=c.getBoundingClientRect();
+    // Sample composited frames in the page. Polling over CDP can miss a brief drop.
+    const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+    const end=performance.now()+3000;
+    function watch(){
+      ctx.clearRect(0,0,24,32);
+      ctx.drawImage(c,-60,-30);
+      const pixels=ctx.getImageData(0,0,24,32).data;
+      for(let i=0;i<pixels.length;i+=4){
+        if(pixels[i]===246&&pixels[i+1]===170&&pixels[i+2]===54){window.__loadingGold=true;return;}
+      }
+      if(performance.now()<end)requestAnimationFrame(watch);
+    }
+    requestAnimationFrame(watch);
+    return {x:r.left+r.width*.25,y:r.top+r.height*.28};
+  })()`);
+  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[orePoint]});
+  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await until('window.__loadingGold','tap did not drop gold',3000);
+  await send('Emulation.setTouchEmulationEnabled',{enabled:false});
   check('dropping ore leaves preparation alone',(await ev('SluiceLoading.report().percent'))===stalled.percent);
   check('percentage and accessible progress agree',await ev('document.getElementById("gm-loading-percent").textContent===document.getElementById("gm-loading-progress").getAttribute("aria-valuenow")+"%" && document.getElementById("gm-loading-progress").getAttribute("aria-valuemax")==="100"'));
   await ev('document.querySelector("#gm-loading-details summary").focus()');await tap('Enter','Enter');
@@ -462,6 +480,13 @@ try{
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await size(390,844,true);faults.set('/js/sluice.js','hold');await navigate('mobile-reduced-motion');
   await until('!!window.SluiceLoading','mobile loading controller is missing');
+  check('portrait shows rotation guidance and loading status',await ev(`(()=>{
+    const cover=document.getElementById('gm-rotate-screen');
+    return cover.contains(document.elementFromPoint(innerWidth/2,innerHeight/2)) &&
+      document.getElementById('gm-rotate-status').checkVisibility() && SluiceLoading.active();
+  })()`));
+  await shot('portrait-reduced-loading');await size(844,390,true);
+  await until('document.getElementById("gm-rotate-screen").hidden','rotation did not uncover mobile loading');
   await visible('mobile loading remains visible');
   check('mobile loading fits its stage',await ev(`(()=>{const a=document.getElementById('game-intro').getBoundingClientRect(),s=document.getElementById('gm-loading-status').getBoundingClientRect();return s.left>=a.left && s.right<=a.right && s.top>=a.top && s.bottom<=a.bottom && a.width<=innerWidth;})()`));
   await checkWater(false);

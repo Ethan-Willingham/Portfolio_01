@@ -9,17 +9,19 @@
     var items=[
       component('drill','down','Drill','',''),
       {id:'pump',icon:'pump',name:['Hydrojet','Frost coil','Monsoon turbine','Monsoon turbine'][pump],
-       detail:['Fire a continuous stream of anything in your tank. Hold the mouse button to sweep material, throw a visitor or build a waterfall. Includes a first fill.',
+       detail:['Fire a continuous stream of anything in your tank. Hold and drag to sweep material, throw a visitor or build a waterfall. Includes a first fill.',
        'Freeze water as it leaves the nozzle. Make snowbanks underground, blast a tunnel full of powder, then scoop it back up.',
        'More than twice the original discharge. Brace against the recoil or use it to fly. Pull in whole banks of snow with the wider intake.',
        'The big turbine is fitted. Aim downward in flight and feel the thrust. Try water and snow in the same shaft.'][pump],
-       stat:['X to equip   /   160 L tank','C to chill   /   250 L tank','High thrust   /   380 L tank','X to equip   /   C to chill'][pump],level:pump,top:3,price:[85,245,960][pump],shells:[0,1,2][pump]},
+       stat:(isMobile ?
+         ['Tap Jet   /   160 L tank','Tap the snowflake to chill   /   250 L tank','High thrust   /   380 L tank','Tap Jet to equip and the snowflake to chill'] :
+         ['X to equip   /   160 L tank','C to chill   /   250 L tank','High thrust   /   380 L tank','X to equip   /   C to chill'])[pump],level:pump,top:3,price:[85,245,960][pump],shells:[0,1,2][pump]},
       {id:'signal',name:'Pearl seeker',icon:'locate',level:p3.signal,top:1,price:130,shells:1,
         detail:'A school of luminous motes drifts out of the lamp, pointing through the rock toward the next lost pearl. Follow the current.',
         stat:'Underground   /   Always active'},
       {id:'recall',name:'Rescue winch',icon:'line',level:p3.recall,top:1,price:380,shells:1,
         detail:'Pull your rig back to the depot with every last piece of ore. The line also catches you when your tank runs dry underground.',
-        stat:'U to return   /   20 s cooldown'},
+        stat:isMobile?'Tap Return   /   20 s cooldown':'U to return   /   20 s cooldown'},
       component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Tank upgrades include a refill.',maxFuel+' L in the current tank'),
       component('cargo','cargo','Cargo bay','Bring more ore home in a single expedition. Dirt travels in its own bin, separate from valuables.',maxCargo+' ore slots   /   '+paydirtCapacity()+' scoops'),
       component('booster','arrow','Lift engines','Shorter launches, harder braking, and stronger vertical thrust above and below ground.',Math.round(100*getBoosterThrustMult())+'% thrust'),
@@ -53,13 +55,14 @@
       maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();player.fuel=maxFuel;
     }
     sfxPlay('ui-confirm');saveNow('outfit');
-    p3Message=item.name+' fitted. '+(p3Tab==='pump'?(p3.pump===2?'Chiller on. Aim and hold to spray snow.':'Aim and hold to spray. X stows the nozzle.'):'Ready to go.');
+    p3Message=item.name+' fitted. '+(p3Tab==='pump'?(p3.pump===2?'Chiller on. Aim and hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Aim and hold to spray. X stows the nozzle.'):'Ready to go.');
     if(p3Tab==='drill')p3Message=drillModel(upgrades.drillLevel).name+' fitted.';
     p3Open('rig',true);
   }
   function p3Close() {
     p3Pane='';p3El.desk.hidden=true;p3El.desk.innerHTML='';p3Message='';
     p3El.game.hidden=false;
+    syncViewportKeys();
     p3LastHud=0;lastTime=performance.now();simDebt=0;
     Object.keys(keys).forEach(function(key){keys[key]=false;});
     canvas.focus({preventScroll:true});sfxPlay('ui-click');
@@ -116,11 +119,11 @@
       selected===row.top&&selected===fitted?'All ore tiers unlocked':
       selected===1?'Starting drill':
       selected===fitted?'Tier '+fitted+' of '+row.top:(gain>0?'+':'')+gain+'% cut speed';
-    return '<article class="hc-drill">'+
+    return '<article class="hc-drill"><div class="hc-preview">'+
       '<div class="hc-drill-stage">'+rigs+'</div>'+
       '<div class="hc-drill-rack" role="group" aria-label="Preview drill tiers">'+rack+'</div>'+
       '<div class="hc-drill-copy"><p>'+model.feature+'</p><strong>'+extra+'</strong></div>'+
-      '<div class="hc-drill-order"><button class="hc-buy" data-hc="'+command+'" '+(disabled?'disabled':'')+'>'+label+'</button>'+
+      '</div><div class="hc-drill-order"><button class="hc-buy" data-hc="'+command+'" '+(disabled?'disabled':'')+'>'+label+'</button>'+
       '<p class="hc-status" role="status">'+[p3Message,issue].filter(Boolean).join(' ')+'</p></div></article>';
   }
 
@@ -154,7 +157,7 @@
       return '<button data-hc="part-'+r.id+'" aria-pressed="'+(r.id===p3Tab)+'">'+p3Icon(r.icon)+'<span>'+r.name+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+p3Price(r)+'</b></button>';
     }).join('')+'</div>';
     if(row.id==='drill')return left+p3DrillBench(row,tier)+'</div>';
-    return left+'<article>'+p3Specimen(row)+'<div class="over">'+(row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop')+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+row.name+'</h3><p>'+row.detail+'</p><div class="hc-stat">'+row.stat+'</div><button class="hc-buy" data-hc="order" '+(fitted||issue?'disabled':'')+'>'+(fitted?'Fully fitted':'Install  ·  '+p3Price(row))+'</button><p class="hc-status" role="status">'+(p3Message||issue)+'</p></article></div>';
+    return left+'<article><div class="hc-preview">'+p3Specimen(row)+'<div class="over">'+(row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop')+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+row.name+'</h3><p>'+row.detail+'</p><div class="hc-stat">'+row.stat+'</div></div><div class="hc-part-order"><button class="hc-buy" data-hc="order" '+(fitted||issue?'disabled':'')+'>'+(fitted?'Fully fitted':'Install  ·  '+p3Price(row))+'</button><p class="hc-status" role="status">'+(p3Message||issue)+'</p></div></article></div>';
   }
   function p3FieldBook() {
     var h=hollowsNext();
@@ -168,11 +171,17 @@
       '<div class="hc-stat">'+hollowsFound()+' of '+hollowsSites.length+' pearls  ·  '+bathServed+' guests bathed</div>'+
       lunarLog()+
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
+      (isMobile ?
+      '<h4>Drive & explore</h4><p>Hold down on the pad to dig. Slide left or right to cut sideways. Hold up to fly and steer on the diagonals. If you get stuck underground, tap Get home in this journal.</p>'+
+      '<h4>Bring it home</h4><p>Stop at the pumps to refuel and sell ore. Tap Sluice to wash dirt. Each sale fills the spillway. Tap Gate near the starting shaft to send water down.</p>'+
+      '<h4>Fit your rig</h4><p>Tap Outfit and swipe up through the parts list. Select a drill tier to preview it. Town shop sells supplies for the Items wheel.</p>'+
+      '<h4>Play with water</h4><p>Tap Air and drag to push a wave across a pond. Tap Scoop and drive over water, snow or a resting visitor. Switch tanks by tapping the tank. Tap Dump to launch or equip a Jet and drag to spray.</p>'+
+      '<h4>Collect shells</h4><p>Tap Baths in town. Fill the tub, add coal, strike a spark and pump the bellows. Keep at least 40 L at 30–48°C for guests. Each completed soak earns $75 and a shell.</p>' :
       '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to boost down in the air and dig on contact. Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the red shop for supplies and exhausts.</p>'+
       '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
       '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. Each 18-second soak earns $75 and a shell, even while you mine.</p>'+
-      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div></article></div>';
+      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div>')+'</article></div>';
     return page;
   }
   function p3Open(page,keep,tier){
@@ -180,23 +189,32 @@
     if(!keep)p3Message='';
     if(!p3Pane) {
       Object.keys(keys).forEach(function(k){keys[k]=false;});
-      touch.active=false;p3Jet.pointer=null;surfaceSlimeGrabEnd(undefined,true);
+      if(typeof releaseFieldTouch==='function')releaseFieldTouch();
+      surfaceSlimeGrabEnd(undefined,true);
       sfxPlay('ui-click');
     }
     var scroll=p3El.desk.querySelector('.hc-list');
     var y=scroll?scroll.scrollTop:0;
     p3Pane=page;p3El.game.hidden=true;p3El.desk.hidden=false;
+    syncViewportKeys();
     var title=page==='tow'?'Recovery truck':page==='book'?'Field journal':page==='weather'?'Sky & weather':'Outfit the rig';
     var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+Math.floor(money*.10)+' (10% of your cash). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
       '<div class="hc-front hc-sky"><small>Weather</small><div>'+
       p3Btn('weather-clear','Clear','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-storm','Thunder','storm')+p3Btn('weather-snow','Snow','snow')+p3Btn('weather-squall','Squall','wind')+'</div>'+
       '<small>Wind  /  24-second gusts</small><div>'+p3Btn('wind-west','Blow west','west')+p3Btn('wind-auto','Natural','wind')+p3Btn('wind-east','Blow east','arrow')+'</div>'+
       '<small>Time of day</small><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div>'+
-      '<p>Hold Shift and aim the air hose to blow snow, smoke and water around your rig.</p></div>':p3Bench(tier);
+      '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':p3Bench(tier);
     p3El.desk.innerHTML='<div class="hc-window '+page+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header><h2>'+title+'</h2><span>$'+money.toLocaleString('en-US')+'</span>'+p3Icon('shell')+p3.shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
       inner+'<footer>'+ (page==='book'?p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Outfit','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
       p3Btn('book','Journal','map','J')+(p3Town()?p3Btn('shop','Town shop','gear'):p3Btn('rescue','Get home','line')) )+'<span>'+(saveLastOk?GAME_VERSION:'Save failed')+'</span></footer></div>';
-    var nc=p3El.desk.querySelector('.hc-list'); if(nc)nc.scrollTop=y;
+    var nc=p3El.desk.querySelector('.hc-list');
+    if(nc){
+      nc.scrollTop=y;
+      // Reopening the catalogue should reveal the last fitted or viewed
+      // part even when the toolbar has reduced the available height.
+      var selectedPart=nc.querySelector('[aria-pressed="true"]');
+      if(selectedPart)selectedPart.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
     var target=null;
     if(page==='rig'&&p3Tab==='drill'){
       p3DrawDrills();

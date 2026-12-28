@@ -39,7 +39,7 @@
 
   var canvas = document.getElementById('game-canvas');
   if (!canvas) return;
-  var demoActivity = DemoActivity.create(canvas, { clock: false });
+  var demoActivity = DemoActivity.create(canvas, { clock: false, requireFocus: !window.sluiceTouchScreen });
   var ctx = canvas.getContext('2d');
 
   // ---- Render architecture: stacked canvas layers ----
@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.9.0';
+  var GAME_VERSION = 'v29.10.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -263,7 +263,12 @@
                                      // from this at create; the v14.29 stress test ran exactly 120k
                                      // fine on WebGPU. CPU-fallback rest cost stays ~0 via the
                                      // v24.146 whole-body freeze.
-  var LIQUID_MAX_CELLS = LIQUID_MAX_PARTICLES * 9;
+  // CPU cell IDs must fit the open-addressed hash. Leave a quarter of
+  // its slots free even for a scattered load. The previous 1,080,000-cell
+  // arrays reserved 37 MiB beyond the usable range and a full hash would
+  // probe forever before ever reaching that cap.
+  var LIQUID_HASH_BITS = 18;
+  var LIQUID_MAX_CELLS = Math.min(LIQUID_MAX_PARTICLES * 9, 3 * (1 << (LIQUID_HASH_BITS - 2)));
   // Fine dry snow, material 5 in the existing MLS-MPM solver. Close-packed
   // micrograins, soft compression, frictional slip and little rebound.
   // edit2: js/liquid-wgpu.js (GPU kernels and f32 self-test reference).
@@ -1569,7 +1574,6 @@
   // Open-addressed hash table for cell lookup (replaces Map).
   // Power-of-two size keeps slot mod cheap. Frame-stamp trick lets us
   // "clear" by bumping a counter — only O(1) per frame regardless of fill.
-  var LIQUID_HASH_BITS = 18;
   var LIQUID_HASH_SIZE = 1 << LIQUID_HASH_BITS;
   var LIQUID_HASH_MASK = LIQUID_HASH_SIZE - 1;
   var liquidHashKeys = new Int32Array(LIQUID_HASH_SIZE);
@@ -2247,7 +2251,13 @@
     if (consoleStacked()) return CONSOLE_ROW_STACKED * 2;
     return CONSOLE_HEIGHT_DESKTOP;
   }
-  function consoleHeight() { return consoleBaseHeight() * consoleScale(); }
+  function consoleHeight(outdoors) {
+    // The outdoor rail is one row, even below the old six-dial cutoff.
+    // Keep the full canvas instruments in screens which still draw them.
+    if (isMobile && viewW > viewH && viewH < 520 && (outdoors || (shopState === 'closed' && !ledgerOpen)))
+      return viewH < 400 ? 58 : 64;
+    return consoleBaseHeight() * consoleScale();
+  }
   // Slim mounts terminate the continuous instrument field. Historic end-cap
   // styles remain available in the art bench with their original 24px width.
   var CONSOLE_CAP_W = 8;
@@ -2909,8 +2919,9 @@
   var lastTime = 0;
   var depthRecord = 0;
   var gameStartedAt = 0;
-  var isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var isMobile = !!window.sluiceTouchScreen || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+    (navigator.maxTouchPoints > 0 && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   var DPAD_SIZE, DPAD_CX, DPAD_CY, DPAD_BTN;
 
   /* ---- Day/night cycle (Stage 5a) ----
@@ -5454,7 +5465,8 @@
   function computeTargetWorldScale() {
     var TARGET_TILES_ACROSS = ZOOM_TILES[zoomMode] || ZOOM_TILES.out;
     var idealScale = (viewW / (TARGET_TILES_ACROSS * TILE));
-    return Math.max(1.2, Math.min(idealScale, 4.5));
+    var floor = isMobile && zoomMode === 'in' ? 1.55 : 1.2;
+    return Math.max(floor, Math.min(idealScale, 4.5));
   }
 
   // Zoom transition is animated by tweening from a captured "from" scale
@@ -5573,11 +5585,20 @@
   var TERRAIN_CHUNK_RENDER_SCALE_MAX = 3;   // ceiling — caps zoomed-in terrain sharpness
   var TERRAIN_CHUNK_RENDER_SCALE = TERRAIN_CHUNK_RENDER_SCALE_MIN; // live; set by syncTerrainChunkRenderScale
   var resolutionBatchDepth = 0, resolutionBatchPending = false;
+  var resizeRepaint = 0;
   function resize() {
     if (resolutionBatchDepth > 0) { resolutionBatchPending = true; return; }
     var wrap = canvas.parentElement;
-    viewW = wrap.clientWidth;
-    viewH = wrap.clientHeight;
+    // Safari briefly reports a collapsed rectangle during a tab restore or
+    // orientation change. Preserve the last complete canvas until layout settles.
+    var w = wrap.clientWidth, h = wrap.clientHeight;
+    if ((!w || !h) && viewW && viewH) return;
+    if (isMobile && (w !== viewW || h !== viewH)) {
+      cam.snap = true;
+      p3LastHud = 0;
+    }
+    viewW = w || Math.max(1, window.innerWidth);
+    viewH = h || Math.max(1, window.innerHeight);
     // Cap DPR by *total pixel work per frame*, not a fixed value. A flat
     // DPR cap (e.g. 1.5) means iPhone (native DPR 3) renders at 50% of
     // native resolution and looks visibly fuzzy in landscape fullscreen,
@@ -5600,6 +5621,7 @@
 
     // Render at native device pixels for crispness
     var pixelW = Math.round(viewW * dpr), pixelH = Math.round(viewH * dpr);
+    var cleared = canvas.width !== pixelW || canvas.height !== pixelH;
     if (canvas.width !== pixelW) canvas.width = pixelW;
     if (canvas.height !== pixelH) canvas.height = pixelH;
     canvas.style.width = viewW + 'px';
@@ -5629,45 +5651,42 @@
     screenH = viewH / worldScale;
     syncTerrainChunkRenderScale();
 
+    // Leaving a bath entered before a rotation must restore today's
+    // outdoor projection, not the dimensions of the previous orientation.
+    if (bathSaved) bathSaved = { ws: worldScale, sw: screenW, sh: screenH };
+
     // D-pad layout uses CSS-pixel coordinates so it stays a comfortable size.
     // Anchored to the BOTTOM-RIGHT — most players drive with their right thumb,
     // so reach is best on that side. The render and touch-zone code both read
     // DPAD_CX/DPAD_CY so flipping the anchor here propagates everywhere.
-    // D-pad sizing: scale by the play area's pseudo-diagonal
-    // sqrt(viewW * viewH), then trim ~30% in fullscreen so the larger
-    // viewport doesn't push the d-pad to a size that feels oversized
-    // relative to the player rig. Embedded mode keeps the original
-    // proportional size.
-    //
-    //                                            mode          DPAD     BTN
-    //   embedded portrait phone   390 ×  520  →  embedded  →   122 px   46
-    //   embedded landscape phone  700 ×  520  →  embedded  →   163 px   62
-    //   fullscreen portrait phone 390 ×  850  →  fullscreen →  108 px   41
-    //   fullscreen landscape phone 844 × 390  →  fullscreen →  108 px   41
-    //   fullscreen tablet         1024 × 768  →  fullscreen →  167 px   64
-    //
-    // Floor at 100 keeps the d-pad finger-friendly even on tiny canvases;
-    // cap at 200 prevents a huge tablet from making it dominate the screen.
+    // Scale the thumb disc with usable space, including in an ordinary tab.
+    // Its outer glow reaches .91 of this radius on each side. Leave the
+    // pause, clock and cash row above it and the rail below it clear.
+    var rail = consoleHeight(true);
     if (isMobile) {
-      var isFs = typeof document !== 'undefined' && document.body && document.body.classList.contains('gm-fs');
-      if (isFs) {
-        var dpadBase = Math.sqrt(viewW * viewH) * 0.27 * 0.7;  // ~30% smaller in fullscreen per playtest
-        DPAD_SIZE = Math.max(100, Math.min(200, dpadBase));
-      } else {
-        DPAD_SIZE = Math.min(186, viewW * 0.30);                 // smaller when not fullscreen on mobile
-      }
+      DPAD_SIZE = Math.min(viewH < 520 ? 112 : 174,
+        Math.max(72, Math.sqrt(viewW * viewH) * .185),
+        Math.max(52, (viewH - rail - 65) / 1.82));
     } else {
-      DPAD_SIZE = Math.min(170, viewW * 0.26);
+      DPAD_SIZE = Math.min(170, viewW * 0.26,
+        Math.max(56, (viewH - rail - 16) / 1.82));
     }
-    // A short landscape viewport must fit the whole touch disc above the
-    // console. The drawing and hit regions both use this same size.
-    DPAD_SIZE = Math.min(DPAD_SIZE, Math.max(56, (viewH - consoleHeight() - (isMobile?74:16)) / 1.82));
     DPAD_BTN = DPAD_SIZE * 0.38;
-    DPAD_CX = viewW - DPAD_SIZE * 0.9;
+    DPAD_CX = viewW - DPAD_SIZE * 0.9 - (isMobile ? 8 : 0);
     // Anchor the d-pad above the bottom console (toolbar/bays), not the
     // screen edge — otherwise its lower half is hidden behind the bays on
     // mobile. consoleHeight() + an 8 px gap clears it in every orientation.
-    DPAD_CY = viewH - consoleHeight() - DPAD_SIZE * 0.9 - 8;
+    DPAD_CY = viewH - rail - DPAD_SIZE * 0.9 - 8;
+    // Pause and the journal freeze the world. A backing-store resize erases
+    // that still, so paint exactly one new still once the viewport settles.
+    if (cleared && isMobile && introPhase === 'done' && (gamePaused || p3Pane) && !resizeRepaint) {
+      resizeRepaint = demoActivity.requestFrame(function () {
+        resizeRepaint = 0;
+        if (mobileLandscapeBlocked || introPhase !== 'done' || !(gamePaused || p3Pane)) return;
+        if (lunarActive) drawLunarScene(0);
+        else { updateCamera(); render(); }
+      });
+    }
   }
   /* ---- Scene loading: freeze play while the destination becomes drawable ---- */
   var gameLoadingWorldDetail = '';
@@ -5682,8 +5701,13 @@
   // First-use driver compilation can exceed the former eight-second gate.
   var PHYSICS_GPU_STARTUP_MS = 60000;
 
+  // Phones and tablets must be playable from the normal link, including
+  // embedded browsers without WebGPU. Keep desktop's strict solver checks.
+  // On mobile both programs share one startup budget so a slow second
+  // compiler can't strand a player after the first one finally finishes.
+  var MOBILE_PHYSICS_STARTUP_MS = 6000;
   function loadingWaterGPURequired() {
-    return USE_WEBGPU_LIQUID && !/[?&]cpuwater=1(?:&|$)/i.test(location.search);
+    return !isMobile && USE_WEBGPU_LIQUID && !/[?&]cpuwater=1(?:&|$)/i.test(location.search);
   }
   function loadingFireGPURequired() {
     return ENABLE_BATH && loadingWaterGPURequired() && !/[?&]cpufire=1(?:&|$)/i.test(location.search);
@@ -5723,13 +5747,30 @@
   }
 
   function requireWaterGPU() {
-    if (!gameLoadingAssetsReady || (!worldSnowEnabled && !loadingWaterGPURequired()) ||
-        (liquidWGPU && liquidWGPU.simActive && !liquidWGPU.failed)) return true;
+    if (!gameLoadingAssetsReady || (liquidWGPU && liquidWGPU.simActive && !liquidWGPU.failed)) return true;
+    if (isMobile) {
+      // A browser can discard the device while the phone is locked. The
+      // CPU owns inventory and the latest synchronized particle positions.
+      // Stop all shared-device work before stepping those same arrays.
+      if (liquidWGPU) {
+        hearthFireCancel();
+        abandonLoadingGPU(liquidWGPU);
+        liquidStepAcc = liquidPendingDt = 0;
+        liquidFrozenAll = false;
+        if (window.SluiceLoading) window.SluiceLoading.environment({ water: 'CPU', fire: 'CPU' });
+      }
+      return true;
+    }
+    if (!worldSnowEnabled && !loadingWaterGPURequired()) return true;
     return loadingPhysicsFailure('water', 'The GPU water solver is unavailable.');
   }
   function requireFireGPU() {
-    if (!gameLoadingAssetsReady || !loadingFireGPURequired() ||
-        (hearthFireGPU && hearthFireGPU.available && !hearthFireGPU.failed)) return true;
+    if (!gameLoadingAssetsReady || (hearthFireGPU && hearthFireGPU.available && !hearthFireGPU.failed)) return true;
+    if (isMobile && hearthFireGPU) {
+      hearthFireCancel();
+      if (window.SluiceLoading) window.SluiceLoading.environment({ fire: 'CPU' });
+    }
+    if (!loadingFireGPURequired()) return true;
     return loadingPhysicsFailure('fire', 'The GPU fire solver is unavailable.');
   }
 
@@ -5869,11 +5910,14 @@
     Promise.resolve(moonImagePromise).then(moonReady, moonReady);
     loadingTask('water', 'running', 'Waiting for the water backend and its startup checks.');
     loadingTask('fire', 'running', 'Waiting for the shared water GPU device.');
-    var waterReady = loadingAsset('water', water && water.readyPromise, PHYSICS_GPU_STARTUP_MS, function () {
+    var deadline = performance.now() + MOBILE_PHYSICS_STARTUP_MS;
+    function remaining() { return isMobile ? Math.max(0, deadline - performance.now()) : PHYSICS_GPU_STARTUP_MS; }
+    var waterReady = loadingAsset('water', water && water.readyPromise, remaining(), function () {
       var gpu = water && liquidWGPU === water && water.simActive && !water.failed;
+      if (!gpu && isMobile) abandonLoadingGPU(water);
       var cpuRequested = /[?&]cpuwater=1/i.test(location.search) || !USE_WEBGPU_LIQUID;
       if (window.SluiceLoading) window.SluiceLoading.environment({ water: gpu ? 'WebGPU' : 'CPU' });
-      return { ok: gpu || cpuRequested, required: loadingWaterGPURequired(), detail: gpu ? 'WebGPU water solver ready.' : cpuRequested ? 'CPU water solver selected.' : 'The GPU water solver did not become ready.' };
+      return { ok: gpu || cpuRequested, required: loadingWaterGPURequired(), detail: gpu ? 'WebGPU water solver ready.' : cpuRequested || isMobile ? 'CPU water solver selected.' : 'The GPU water solver did not become ready.' };
     }, function () { abandonLoadingGPU(water); });
     // Fire compilation depends on water's device. Its own bounded deadline
     // starts after that dependency settles, rather than expiring alongside it.
@@ -5884,17 +5928,20 @@
           loadingPhysicsFailure('fire', 'No shared GPU device is available.');
           return;
         }
+        if (window.SluiceLoading) window.SluiceLoading.environment({ fire: 'CPU' });
         loadingTask('fire', 'fallback', 'Using the CPU fire fallback. No shared GPU device is available.');
         return;
       }
       loadingTask('fire', 'running', 'Compiling and warming the combustion solver.');
-      return loadingAsset('fire', hearthFireReady, PHYSICS_GPU_STARTUP_MS, function () {
+      return loadingAsset('fire', hearthFireReady, remaining(), function () {
         var ready = hearthFireGPU && hearthFireGPU.available && !hearthFireGPU.failed;
+        if (!ready && isMobile && hearthFireGPU) hearthFireCancel();
         if (window.SluiceLoading) window.SluiceLoading.environment({ fire: ready ? 'WebGPU' : loadingFireGPURequired() ? 'unavailable' : 'CPU selected' });
         var startup = hearthFireGPU && hearthFireGPU.startup;
         return { ok: !!ready, required: loadingFireGPURequired(), detail: ready ? 'WebGPU combustion ready.' +
           (startup ? ' Startup: ' + startup.elapsedMs + ' ms; program times (ms): ' + JSON.stringify(startup.timings) + '.' : '') :
           /[?&]cpufire=1(?:&|$)/i.test(location.search) ? 'CPU fire solver explicitly selected.' :
+          isMobile ? 'Using CPU fire.' :
           hearthFireGPU && hearthFireGPU.errors.length ? hearthFireGPU.errors.join('; ') : 'The GPU fire solver did not become ready.' };
       }, hearthFireCancel);
     });
@@ -6918,7 +6965,7 @@
   // cash) is charged; world and upgrades survive. "New Game" (pause-screen
   // restart button) is the only full wipe.
   //
-  // STORAGE: localStorage, two rotating slots (sluice.save.a / sluice.save.b)
+  // STORAGE: localStorage, two rotating v29 slots (sluice.hollow.v4.a / .b)
   // with a monotonic counter; load picks the newest slot that parses. A save
   // is one JSON envelope; the world grid rides inside it as run-length-encoded
   // bytes in base64 (palette of tile types + 'air:<clearedKind>' entries for
@@ -6965,6 +7012,7 @@
   var savePeriodicT = 0;         // background safety-save clock
   var saveCounter = 0;           // monotonic slot counter
   var saveQuotaWarned = false;
+  var saveStorageBlocked = false, saveRetryT = 0;
   var lastDockTown = 0;          // town index of the most recent docked save
   // v24.126: player-facing save surfacing. The console 'sys' bay (220) draws
   // a SAVE annunciator lamp from these: a steady info-blue pulse after each
@@ -7185,8 +7233,11 @@
   function saveNow(reason) {
     if (SAVE_DISABLED) return false;
     if (typeof gamePhysicsBlocked !== 'undefined' && gamePhysicsBlocked) return false;
-    if (typeof localStorage === 'undefined') return false;
+    // An embedded browser can throw a SecurityError even on a read of
+    // window.localStorage. Keep this session playable without persistence.
+    if (saveStorageBlocked || (saveRetryT > 0 && reason === 'dock')) return false;
     try {
+      if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
       var t0 = (typeof performance !== 'undefined') ? performance.now() : 0;
       // Quitting while dead: apply the death penalty before persisting so a
       // reload cannot dodge it.
@@ -7206,7 +7257,7 @@
       savePeriodicT = 0;
       saveLampT = 3.0;          // console SAVE lamp: one steady info pulse
       saveLampFailT = 0;
-      saveLastOk = true;
+      saveLastOk = true; saveRetryT = 0;
       saveLastWallMs = Date.now();
       if (typeof console !== 'undefined' && console.log) {
         var ms = t0 ? Math.round(((performance.now() - t0)) * 10) / 10 : '?';
@@ -7214,6 +7265,9 @@
       }
       return true;
     } catch (e) {
+      if (e.name === 'SecurityError') saveStorageBlocked = true;
+      // A denied write must not re-encode the whole valley on every frame.
+      saveRetryT = 30; savePeriodicT = 0;
       saveLampFailT = 8;        // console SAVE lamp: caution blink on every failed write
       saveLampT = 0;
       saveLastOk = false;
@@ -7228,7 +7282,12 @@
 
   function saveLoadEnvelope() {
     if (SAVE_DISABLED) return null;
-    if (typeof localStorage === 'undefined') return null;
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
+    } catch (e) {
+      saveStorageBlocked = true;
+      return null;
+    }
     var best = null;
     var keys = [SAVE_KEY_A, SAVE_KEY_B];
     for (var i = 0; i < keys.length; i++) {
@@ -7434,6 +7493,8 @@
     if (saveLampFailT > 0) { saveLampFailT -= dt; if (saveLampFailT < 0) saveLampFailT = 0; }
     if (saveCooldownT > 0) saveCooldownT -= dt;
     savePeriodicT += dt;
+    if (saveRetryT > 0) saveRetryT -= dt;
+    if (saveStorageBlocked || SAVE_DISABLED) return;
     if (gameOver || gameWon) return;
     var dirty = drillBoresDirty || (money !== saveLastMoney) ||
                 (cargo.length !== saveLastCargoN) ||
@@ -7459,11 +7520,17 @@
   // Persist on tab close / hide. Synchronous localStorage writes are allowed
   // here, and saveNow applies the death penalty first if the rig is dead.
   try {
-    window.addEventListener('beforeunload', function () {
-      if (introPhase === 'done' && player) saveNow('unload');
-    });
+    // Mobile Safari may suspend or discard the tab without beforeunload.
+    // Save once, irrespective of the order of pagehide and visibilitychange.
+    var hiddenSave = false;
+    function saveOnHide() {
+      if (!hiddenSave && introPhase === 'done' && player) hiddenSave = saveNow('hide');
+    }
+    window.addEventListener('pagehide', saveOnHide);
+    window.addEventListener('pageshow', function () { hiddenSave = false; });
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden && introPhase === 'done' && player) saveNow('hide');
+      if (document.hidden) saveOnHide();
+      else hiddenSave = false;
     });
   } catch (e) {}
 
@@ -7472,6 +7539,7 @@
   // stops the loop, so the text is a snapshot, not a ticking clock.
   function saveStatusLine() {
     if (SAVE_DISABLED) return 'autosave off (nosave test boot)';
+    if (saveStorageBlocked) return 'Storage blocked. Progress will last only in this tab.';
     if (!saveLastOk) return 'save failing, browser storage may be full';
     if (!saveLastWallMs) return 'autosave on, saves when you dock at a town';
     var s = Math.max(0, Math.round((Date.now() - saveLastWallMs) / 1000));
@@ -7651,20 +7719,19 @@
     // input state any time we lose focus or visibility — also drop any
     // touch-d-pad state for the same reason.
     function clearAllInput() {
-      p3Jet.pointer=null;
+      releaseFieldTouch();
+      p4Fan.touchArmed = false;
       devWaterStop();
       gmTuningButtonSync();
       for (var k in keys) keys[k] = false;
-      dpad.left = dpad.right = dpad.up = dpad.down = false;
-      touch.active = false;
       player.thrusting = false;
       siphon.equipped = false; siphonStop();
       // Forget any in-flight multi-touch state too — otherwise the next
       // touch after returning to the tab might look like a continuation
       // of a touch the OS already cancelled, and the d-pad would lock on.
-      dpadTouchId = null;
-      shopTapCandidate = null;
       shopDrag = null;
+      ukPress = ukListDrag = null;
+      nsDrag.active = false;
       bathToolCancel(); hearthCancelDrag(); bathPtrDown = false;
       if (itemWheel.open) closeItemWheel(false);
     }
@@ -7675,12 +7742,15 @@
     function syncMobileOrientation() {
       var blocked = isMobile && window.innerWidth <= window.innerHeight;
       if (rotateScreen) rotateScreen.hidden = !blocked;
-      for (var i = 0; i < orientationControls.length; i++) {
+      // A resize must not unfreeze controls behind the pause or loading sheet.
+      if (window.SluiceLoading) window.SluiceLoading.syncInput();
+      else for (var i = 0; i < orientationControls.length; i++) {
         var control = document.getElementById(orientationControls[i]);
         if (control) control.inert = blocked || (control === canvas && sluiceStationOpen);
       }
       if (blocked === mobileLandscapeBlocked) return;
       mobileLandscapeBlocked = blocked;
+      simDebt = 0;
       if (blocked) {
         surfaceSlimeGrabEnd(undefined, true);
         clearAllInput();
@@ -7702,6 +7772,13 @@
     }
     window.addEventListener('resize', syncMobileOrientation);
     window.addEventListener('orientationchange', syncMobileOrientation);
+    window.addEventListener('pageshow', syncMobileOrientation);
+    // A phone can blur for a system gesture without ever hiding the tab.
+    // Release holds without depending on the OS to deliver touchend.
+    if (isMobile) window.addEventListener('blur', function () {
+      surfaceSlimeGrabEnd(undefined, true);
+      clearAllInput(); gpReleaseAll();
+    });
     if (window.visualViewport) window.visualViewport.addEventListener('resize', syncMobileOrientation);
     syncMobileOrientation();
     // The cover owns real touches. These guards also reject delayed events
@@ -7784,9 +7861,7 @@
     canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
     canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
     canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
-    // touchcancel fires when the browser interrupts a gesture (e.g. a
-    // system overlay taking focus). Treat it the same as touchend so the
-    // d-pad doesn't get stuck pressed.
+    // An interruption releases held controls without confirming a tap.
     canvas.addEventListener('touchcancel', handleTouchEnd, { passive: false });
 
     // Mouse fallback for non-mobile
@@ -7820,6 +7895,20 @@
   // the d-pad. dpad updates only respond to that specific touch.
   var dpadTouchId = null;
 
+  // A thumb held on the glass can outlive the scene it started in. Drop
+  // its ownership before opening a panel so late move/end events cannot
+  // drive the miner, spray or confirm a door when play resumes.
+  function releaseFieldTouch() {
+    dpadTouchId = null;
+    dpad.left = dpad.right = dpad.up = dpad.down = false;
+    shopTapCandidate = null;
+    touch.active = false;
+    p3Jet.pointer = null;
+    p4Fan.pointer = null;
+    p4Fan.power = 0;
+    if (typeof p3HeldButtons !== 'undefined') p3HeldButtons = {};
+  }
+
   // v26.20 — a press that lands ON the shop building but INSIDE the d-pad zone
   // is ambiguous: a sustained HOLD means "drive/thrust" (must not open the
   // shop, per isInDpadZone), but a quick TAP means "enter the shop". We can
@@ -7846,11 +7935,21 @@
     }
   }
   function handleTouchEnd(e) {
-    if (e.type === 'touchcancel') surfaceSlimeGrabEnd(undefined, true);
-    e.preventDefault();
+    var cancelled = e.type === 'touchcancel';
+    if (e.cancelable) e.preventDefault();
     for (var i = 0; i < e.changedTouches.length; i++) {
-      processPointerUp(e.changedTouches[i].identifier);
+      var id = e.changedTouches[i].identifier;
+      if (cancelled) {
+        if (ukPress && ukPress.pointer === id) ukPress = null;
+        if (ukListDrag && ukListDrag.pointer === id) ukListDrag = null;
+        if (shopDrag && shopDrag.id === id) shopDrag = null;
+        if (nsDrag.id === id) nsDrag.active = false;
+        if (shopTapCandidate && shopTapCandidate.id === id) shopTapCandidate = null;
+        surfaceSlimeGrabEnd(id, true);
+      }
+      processPointerUp(id);
     }
+    if (!e.touches.length) touch.active = false;
   }
   function handleMouseDown(e) {
     var p = canvasPos(e.clientX, e.clientY);
@@ -7878,13 +7977,13 @@
   function handleMouseUp() { processPointerUp('mouse'); }
 
   function processPointerDown(x, y, id, right) {
-    if (sluiceStationOpen || cargoManifestOpen) return;
+    if (introPhase !== 'done' || sluiceStationOpen || cargoManifestOpen || p3Pane || bathFading) return;
     if (gamePaused || mobileLandscapeBlocked) return;
     if (UI_NEW && gameOver) return;
     if (bathMode) return; // The room owns pointer input, including right clicks.
     if (lunarActive) {
       if (!right && lunarReturnHit(x,y)) lunarRequestReturn();
-      else if (!right && isInDpadZone(x,y)) { dpadTouchId=id; updateDpad(x,y); }
+      else if (!right && dpadTouchId===null && isInDpadZone(x,y)) { dpadTouchId=id; updateDpad(x,y); }
       return;
     }
     // Right click is a location-independent dump, including over buildings.
@@ -7895,6 +7994,17 @@
     touch.y = y;
     touch.startX = x;
     touch.startY = y;
+
+    // The shop paints over the canvas ITEMS key. A touch in that corner
+    // belongs to the shop even when the key would be underneath it.
+    if (UI_NEW && shopState !== 'closed') {
+      handleShopInteriorPointerDown(x, y, id);
+      return;
+    }
+    if (shopOpen) {
+      handleShopPointerDown(x, y, id);
+      return;
+    }
 
     // v11.56 — Item wheel: click-toggle, not hold-release. While the wheel
     // is open a tap resolves at once — on a wedge it fires that item, on
@@ -7911,20 +8021,6 @@
     }
     if (UI_NEW && isMobile && pointInItemWheelButton(x, y)) {
       openItemWheel(id);
-      return;
-    }
-
-    // v11.13 — Walk-up shop interior owns all input while open.
-    if (UI_NEW && shopState !== 'closed') {
-      handleShopInteriorPointerDown(x, y, id);
-      return;
-    }
-
-    // Shop-open path takes precedence over HUD chips so the player can
-    // freely scroll/tap inside the shop without accidentally firing a bomb
-    // by tapping near where its HUD chip used to be.
-    if (shopOpen) {
-      handleShopPointerDown(x, y, id);
       return;
     }
 
@@ -7961,9 +8057,17 @@
       return;
     }
 
+    if (p4Fan.touchArmed && siphonAvailable() && !isInDpadZone(x,y)) {
+      if (p4Fan.pointer === null) {
+        p4Fan.pointer = id;
+        p4Fan.aimX = x; p4Fan.aimY = y;
+      }
+      return;
+    }
     if (!right && p3Jet.armed && siphonAvailable() && !isInDpadZone(x, y) && y < screenH * worldScale) {
+      if (p3Jet.pointer !== null) return;
       p3Jet.x=x; p3Jet.y=y; p3Jet.pointer=id;
-      if (!siphonTotal()) showMsg('Empty nozzle. Press F and drive over water or snow.');
+      if (!siphonTotal()) showMsg(isMobile ? 'Tap Scoop and drive over water or snow.' : 'Empty nozzle. Press F and drive over water or snow.');
       return;
     }
     // Visible soft residents own a direct grab ahead of the building behind
@@ -8005,6 +8109,7 @@
     // and a diagonal (up + L/R) thrusts and rotates at once. It always fed the
     // same moveU/moveL/moveR as the pad (see 080), so flight feel is unchanged.
     if (isInDpadZone(x, y)) {
+      if (dpadTouchId !== null) return;
       // v26.20 — if this press also lands on the shop building, remember it as a
       // tap candidate. We still claim it as a d-pad touch below (so a HOLD drives
       // immediately and feels identical), but processPointerUp will re-interpret
@@ -8013,7 +8118,10 @@
       // entirely under the d-pad and the press-down path (above) is suppressed.
       if (UI_NEW && shopState === 'closed' && !gameOver && !gameWon) {
         var swx = x / worldScale + cam.x, swy = y / worldScale + cam.y;
-        if (isPointOnShop(swx, swy)) {
+        // Prefer a steering tap if there is a clear, thumb-sized patch
+        // of shop to its left. Only use the fallback for a covered door.
+        var shopLeft = (nearestTownStationCol() * TILE + TILE / 2 - SHOP_HALF_W - cam.x) * worldScale;
+        if (shopLeft > DPAD_CX - DPAD_SIZE * .91 - 44 && isPointOnShop(swx, swy)) {
           shopTapCandidate = { id: id, x: x, y: y, t: performance.now() };
         }
       }
@@ -8045,18 +8153,19 @@
     // desktop there is nothing to hold: suppressing a real mouse click there
     // just ate legitimate shop clicks. v26.20 — bail on desktop.
     if (!isMobile) return false;
-    // Match the ACTUAL d-pad footprint: updateDpad's touch radius and the drawn
-    // disc are both DPAD_SIZE * 0.85. The old full-DPAD_SIZE circle reached ~18%
-    // past the visible ring, and on a short landscape viewport that oversized
-    // ring swallowed the whole station building, killing tap-to-enter.
+    // Hit the edge of the painted bezel, not just the arrow segments.
     var lDx = x - DPAD_CX, lDy = y - DPAD_CY;
-    var r = DPAD_SIZE * 0.85;
+    var r = DPAD_SIZE * 0.91;
     return (lDx * lDx + lDy * lDy) < r * r;
   }
 
   function processPointerMove(x, y, id) {
-    if (cargoManifestOpen) return;
+    if (cargoManifestOpen || sluiceStationOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
     if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
+    if (id === p4Fan.pointer) {
+      p4Fan.aimX = x; p4Fan.aimY = y;
+      return;
+    }
     if (p3Jet.armed && (id === 'mouse' || id === p3Jet.pointer)) {
       p3Jet.x=x;p3Jet.y=y;
       if(id===p3Jet.pointer)return;
@@ -8094,13 +8203,14 @@
     }
   }
   function processPointerUp(id) {
-    if (lunarActive) {
-      if (id===dpadTouchId) {
-        dpadTouchId=null; dpad.left=dpad.right=dpad.up=dpad.down=false;
-      }
-      return;
+    // Release the owning thumb even when a second finger opened a panel.
+    if (id === undefined || id === dpadTouchId) {
+      dpadTouchId = null;
+      dpad.left = dpad.right = dpad.up = dpad.down = false;
     }
+    if (id === p4Fan.pointer) p4Fan.pointer = null;
     if (id === p3Jet.pointer) p3Jet.pointer=null;
+    if (lunarActive) return;
     surfaceSlimeGrabEnd(id, false);
     siphonPointerUp(id);
     if (cargoManifestOpen) { touch.active = false; return; }
@@ -8114,12 +8224,6 @@
     if (shopOpen) {
       handleShopPointerUp(id);
       return;
-    }
-    // Only releasing the d-pad's owning touch clears the d-pad. Other
-    // fingers lifting (button taps, etc.) leave movement intact.
-    if (id === undefined || id === dpadTouchId) {
-      dpadTouchId = null;
-      dpad.left = dpad.right = dpad.up = dpad.down = false;
     }
     // v26.20 — resolve a shop-tap candidate: a quick, low-movement release still
     // on the building enters the shop even though the press began inside the
@@ -8136,10 +8240,7 @@
       }
       shopTapCandidate = null;
     }
-    // touch.active mirrors "is the mouse currently held" semantics on
-    // desktop. Always clear on mouse-up; on touch, only clear when no
-    // touches remain (we can't know that here, but it's set true on
-    // every down anyway so this is a soft truth).
+    // handleTouchEnd clears the flag after the final contact lifts.
     if (id === 'mouse' || id === undefined) touch.active = false;
   }
 
@@ -8156,9 +8257,10 @@
     // so a slightly-off press flipped on an adjacent arrow constantly.
     var dx = x - DPAD_CX;
     var dy = y - DPAD_CY;
-    var R = DPAD_SIZE * 0.85;        // outer touch radius (matches the visual ring)
+    var R = DPAD_SIZE * 0.85;
     var dist = Math.sqrt(dx * dx + dy * dy);
-    if (dist >= R) return;           // touch isn't in the d-pad zone
+    // Once acquired, follow the thumb past the bezel. Releasing or
+    // centering it stops motion. A sliding thumb no longer cuts thrust.
 
     // Centre-hub deadzone — stops "phantom" inputs when the finger hovers
     // over the hub. Scales with the d-pad.
@@ -8239,6 +8341,7 @@
   // trigger keys so they do not immediately re-fire.
   function enterShopFloor() {
     if (shopState !== 'closed') return;
+    releaseFieldTouch();
     shopState = 'floor';
     // The low panel thunk (SFX_BIBLE §2.11: ui-open serves open AND close;
     // nsExitShop replays it pitched down). Engine-guarded shim from 080.
@@ -8458,6 +8561,9 @@
     var footer = card.querySelector('.pause-footer');
     var body = card.querySelector('.pause-body');
     var pages = card.querySelectorAll('[data-pause-page]');
+    // Match the active control scheme, including iPads with a desktop UA.
+    card.querySelector('.pause-touch').hidden = !isMobile;
+    card.querySelectorAll('.pause-keys, .pause-nav kbd').forEach(function (el) { el.hidden = isMobile; });
     var titles = { main: 'Paused', options: 'Options', exhaust: 'Exhaust', controls: 'Controls', loading: 'Loading report', restart: 'Start a new game?' };
     var returnFocus = 'gm-resume-btn';
     pauseMenuShowPage = function (page) {
@@ -9486,24 +9592,24 @@
       // Consumable: stack as many as you can afford. Each charge instantly
       // warps you back to the station. Press [T] (or tap the chip on the HUD).
       { key: 'teleporter', title: 'Teleporter',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [T] to use') + ' · returns rig to nearest station',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [T] to use') + ' · returns rig to nearest station',
         level: teleporters, costs: [shop.teleporter], consumable: true },
       // Consumable: deploy giant rover-style airbag balloons and free-fall
       // straight down, bouncing harmlessly off the bottom. Great for getting
       // deep fast.
       { key: 'balloon', title: 'Rover Balloons',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [B] to use') + ' · invincible deep drop',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [B] to use') + ' · invincible deep drop',
         level: balloons, costs: [shop.balloon], consumable: true },
       // Consumable: small explosive — clears one tile at the rig's feet.
       // Cheapest way through the reinforced barrier band at 65m.
       { key: 'bombSmall', title: 'Small Charge',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [1] to use') + ' · single-tile blast',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [1] to use') + ' · single-tile blast',
         level: bombsSmall, costs: [shop.bombSmall], consumable: true },
       // Consumable: large explosive — clears a 3×3 area. Useful for
       // punching a wider hole through the barrier or carving a fast
       // path through dense terrain below it.
       { key: 'bombLarge', title: 'Large Charge',
-        desc: (isMobile ? 'Tap chip in HUD to use' : 'Press [2] to use') + ' · 3×3 blast',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [2] to use') + ' · 3×3 blast',
         level: bombsLarge, costs: [shop.bombLarge], consumable: true },
     ];
   }
@@ -11307,7 +11413,7 @@
   //  Grid / particles:
   //   LIQUID_CELL ............ grid cell size in world px (smaller = finer, costlier)
   //   LIQUID_MAX_PARTICLES ... hard particle cap; sizes every typed array
-  //   LIQUID_MAX_CELLS ....... hash-grid cell cap (= MAX_PARTICLES * 9)
+  //   LIQUID_MAX_CELLS ....... hash-grid cell cap (below table size)
   //   LIQUID_PDELTA .......... particle spacing; DENSITY = 1 / PDELTA^2
   //   LIQUID_DENSITY/_INV_DENSITY  rest density the pressure term targets
   //   LIQUID_HASH_BITS/_SIZE/_MASK  open-addressed cell-lookup table size
@@ -11351,8 +11457,10 @@
   //   LIQUID_OIL_VALUE ....... dollars per gallon of oil sold
   //   LIQUID_OIL_PER_PARTICLE  gallons one oil particle is worth
   // ============================================================
-  // Kept as part of the liquid grid layout. Dry snow now uses unilateral
-  // particle contacts and never contributes mass or momentum to this grid.
+  // WebGPU handles dry grains with unilateral contacts. The phone CPU
+  // fallback uses the existing snow stiffness, shear and friction branches
+  // in this grid. Keeping the same particle IDs preserves scooping, pouring,
+  // thaw and save data even when a device is lost in the middle of a run.
   var liquidCellSnowMass = new Float32Array(LIQUID_MAX_CELLS);
   function liquidGetCell(gx, gy) {
     // Composite unique key for (gx, gy) — valid range ±4096.
@@ -11703,7 +11811,7 @@
     liquidClearGrid();
     var invCell = 1 / LIQUID_CELL;
     for (var i = 0; i < liquidCount; i++) {
-      if (liquidFrozen[i] || liquidType[i] === 5) continue;
+      if (liquidFrozen[i] || (!isMobile && liquidType[i] === 5)) continue;
       var px = liquidX[i];
       var py = liquidY[i];
       liquidPrevX[i] = px;
@@ -11808,7 +11916,7 @@
 
   function liquidApplyGridPressure() {
     for (var i = 0; i < liquidCount; i++) {
-      if (liquidFrozen[i] || liquidSleeping[i] || liquidType[i] === 5) continue;
+      if (liquidFrozen[i] || liquidSleeping[i] || (!isMobile && liquidType[i] === 5)) continue;
       var base = i * 9;
       var density = 0;
       var aeration = 0;
@@ -11931,7 +12039,7 @@
       liquidCellVX[c]+=p4Fan.dx*force;liquidCellVY[c]+=p4Fan.dy*force;
     }
     if (rocketIntensity <= 0.02 || !player || !player.thrusting) return;
-    var liquidShare = 1 - Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
+    var liquidShare = isMobile ? 1 : 1 - Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
     if (liquidShare <= 0) return;
     var ed = rocketExhaustDir();
     var nozzles = rocketNozzles();
@@ -12149,7 +12257,7 @@
     var invStep = 1 / stepDt;
     var useBathThermal = typeof bathMode !== 'undefined' && bathMode && typeof bathThermalForce === 'function';
     for (var i = 0; i < liquidCount; i++) {
-      if (liquidFrozen[i] || liquidType[i] === 5) continue;
+      if (liquidFrozen[i] || (!isMobile && liquidType[i] === 5)) continue;
       var base = i * 9;
       var thermalForce = useBathThermal ? bathThermalForce(liquidX[i], liquidY[i], liquidType[i]) : 0;
       if (liquidSleeping[i] && Math.abs(thermalForce) > 0.25) { liquidSleeping[i] = 0; liquidRestFrames[i] = 0; }
@@ -13433,8 +13541,13 @@
       if (stepDt <= 0.0005) return;
     }
 
+    // Slow CPU solvers can otherwise spend the next five substeps paying
+    // for the previous frame's delay. Keep each quantum stable and shed
+    // catch-up time before the next touch or animation has to wait for it.
+    var cpuDeadline = isMobile && LIQUID_FIXED_STEP ? performance.now() + 7 : Infinity;
     var _lts;
     for (var s = 0; s < steps; s++) {
+      if (s && isMobile && performance.now() >= cpuDeadline) break;
       _lts = performance.now(); updateOilSuction(stepDt);   perfMark('liquids.oilSuck', _lts);
       liquidSkyBoundariesCPU();
       _lts = performance.now(); liquidP2G(stepDt);          perfMark('liquids.P2G', _lts);
@@ -13451,7 +13564,7 @@
       // probes (and up to 9× that when a particle is stuck)" to "only
       // the active swimmers", which is a small fraction of N.
       for (var mi = liquidCount - 1; mi >= 0; mi--) {
-        if (liquidFrozen[mi] || liquidType[mi] === 5) continue;
+        if (liquidFrozen[mi] || (!isMobile && liquidType[mi] === 5)) continue;
         if (liquidSleeping[mi] && !liquidMinerContains(liquidX[mi], liquidY[mi], LIQUID_CELL * LIQUID_PDELTA * 0.85)) continue;
         if (!liquidMoveParticle(mi, stepDt)) removeLiquidParticle(mi);
       }
@@ -13519,6 +13632,18 @@
     return hidden;
   }
 
+  // If the browser reclaims this optional layer, draw both the airborne
+  // and collected particles on the main game canvas for the rest of play.
+  function liquidGLFallback() {
+    liquidGLDisabled = true;
+    liquidGL = liquidGLProgram = liquidGLBuffer = liquidGLTerrainTexture = null;
+    if (liquidGLCanvas) {
+      liquidGLCanvas.remove();
+      liquidGLCanvas.width = 0;
+      liquidGLCanvas = null;
+    }
+  }
+
   function liquidGLEnsure() {
     if (liquidGLDisabled) return false;
     if (liquidGL) return true;
@@ -13580,11 +13705,14 @@
       liquidGLBuffer = gl.createBuffer();
       gl.disable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      // A transparent DOM canvas expects premultiplied RGB. Use source
+      // alpha once for coverage, otherwise isolated droplets have RGB
+      // brighter than their alpha and produce colored fringes on WebKit.
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      liquidGLCanvas.addEventListener('webglcontextlost', liquidGLFallback);
       return true;
     } catch (e) {
-      liquidGLDisabled = true;
-      liquidGL = null;
+      liquidGLFallback();
       return false;
     }
   }
@@ -15245,7 +15373,10 @@
     var nav = hearthNavHeight(), layout = hearthRoomLayout(), scene = layout.scene;
     // Fit the vessel on the right and leave the dry landing above the tools.
     var main = BATH_FLOORS[0], mainCurve = bathTubCurve(main,main.tubs[0]);
-    var floorY = Math.max(104, Math.min(height * 0.38, height - (height<415?261:287)));
+    // In short browser tabs a fixed 104 px landing puts the firebox
+    // behind the instruments. Keep room for the curved bowl above them.
+    var floorY = Math.max(Math.min(104, Math.max(65, height - 180)),
+      Math.min(height * 0.38, height - (height<415?261:287)));
     var belowFloor = mainCurve.y0 - main.fr * TILE + layout.shoulderDepth +
       layout.outerWorldW / (HEARTH_PHI * HEARTH_PHI);
     worldScale = Math.min(scene.w / BATH_VIEW_W, layout.bodyWidth / (mainCurve.x1 - mainCurve.x0 + 80),
@@ -16002,16 +16133,19 @@
     var sun=bathLimit(1-Math.abs(Math.sin((timeOfDay-.25)*Math.PI*2))*3.9,0,1);
     var key=Math.round(day*16)+'/'+Math.round(sun*16);
     if(!bathAlpineCache) {
-      var image=document.createElement('canvas');image.width=2520;image.height=1450;
-      bathAlpineCache={image:image,ctx:image.getContext('2d'),key:''};
+      // This backing store is warmed even in the mine. A landscape phone
+      // draws the full mural below native size, including at a high DPR.
+      var scale=typeof isMobile!=='undefined' && isMobile ? .65 : 1;
+      var image=document.createElement('canvas');image.width=2520*scale;image.height=Math.ceil(1450*scale);
+      bathAlpineCache={image:image,ctx:image.getContext('2d'),key:'',scale:scale};
     }
     var cache=bathAlpineCache;
     if(cache.key!==key){
-      cache.ctx.setTransform(1,0,0,1,800,640);
+      cache.ctx.setTransform(cache.scale,0,0,cache.scale,800*cache.scale,640*cache.scale);
       bathAlpinePaint(cache.ctx,day,sun);cache.key=key;
     }
     c.fillStyle='#151722';c.fillRect(cam.x-4,cam.y-4,screenW+8,screenH+8);
-    c.drawImage(cache.image,-800,floor-640);
+    c.drawImage(cache.image,-800,floor-640,2520,1450);
     // Wind and accumulation are shared with the outside weather.
     var a=bathWeather,now=a?a.clock:0;
     c.save();c.translate(328,floor-238);
@@ -16045,8 +16179,9 @@
   function bathTileMural(c,x,y,w) {
     if(!bathTileCache) {
       var image=document.createElement('canvas');
-      image.width=1728;image.height=440;
-      var pen=image.getContext('2d');pen.scale(2,2);
+      var scale=typeof isMobile!=='undefined' && isMobile ? 1 : 2;
+      image.width=864*scale;image.height=220*scale;
+      var pen=image.getContext('2d');pen.scale(scale,scale);
       bathTilePaint(pen,0,0,864);
       bathTileCache=image;
     }
@@ -24938,6 +25073,12 @@
     c.strokeStyle = BLD.metalLight; c.lineWidth = 4; c.stroke(); c.restore();
   }
   function hearthFuelRackRect(L) {
+    // The usual tray stops above the readings. With the browser bars
+    // open, temporarily use that space too, keeping every row tappable.
+    if (L.h < 321) {
+      var tw = Math.min(464, L.w - 24), th = Math.min(270, Math.floor(L.h) - 10);
+      return { x: Math.round((L.w - tw) / 2), y: Math.floor((L.h - th) / 2) - 1, w: tw, h: th };
+    }
     var w = Math.min(392, L.w - 24), h = Math.min(324, Math.max(255, L.h - 65));
     return { x: L.compact ? Math.round((L.w-w)/2) : L.controls.x,
       y: Math.max(6, Math.round((L.h - h - (L.compact?54:74))/2)), w:w, h:h };
@@ -24973,7 +25114,9 @@
       sulfur:'Low blue flame', copper:'Green tint', malachite:'Turquoise tint' };
     var pages = Math.ceil(HEARTH_MATERIAL_ORDER.length / 6), first = h.rackPage * 6;
     var foot = pages > 1 ? 54 : r.h < 240 ? 7 : 33, detail = 'Tints color the fire without adding heat.';
-    var cw = (r.w - 26) / 2, cellH = Math.floor((r.h - 74 - foot) / 3);
+    var cols = r.h < 213 ? 3 : 2;
+    var cw = (r.w - 20 - 6 * (cols - 1)) / cols;
+    var cellH = Math.floor((r.h - 62 - foot - (6/cols - 1)*6) / (6/cols));
     c.save();
     function plate(x, y, w, height, color) {
       c.fillStyle = color; hearthChamfer(c, x, y, w, height, 5); c.fill();
@@ -24989,7 +25132,7 @@
     bathControl(c, { x:r.x+r.w-control-10, y:r.y+7, w:control, h:44 }, 'close-tray', 'Close', '', false);
     for (var i = 0; i < 6 && first + i < HEARTH_MATERIAL_ORDER.length; i++) {
       var id = HEARTH_MATERIAL_ORDER[first + i], count = hearthMaterialCount(id);
-      var cell = { x:r.x+10+i%2*(cw+6), y:r.y+62+Math.floor(i/2)*(cellH+6),
+      var cell = { x:r.x+10+i%cols*(cw+6), y:r.y+62+Math.floor(i/cols)*(cellH+6),
         w:cw, h:cellH, action:'fuel:'+id };
       var chosen = count && h.material === id, hover = h.visible && !bathToolTouchControls() && hearthContains(cell,h.x,h.y);
       var empty = !count && bathNoticeT > 0 && bathNotice === hearthEmptyNotice(id);
@@ -25090,14 +25233,17 @@
   function hearthDrawLiquidRack(c, L) {
     if (!hearthHand.silos) return;
     var r=hearthFuelRackRect(L), selected=bathSilos.selected, free=hearthDevSupplies();
-    var cw=(r.w-28)/3, bottom=r.y+r.h-53, choices=bottom-94;
-    var h=choices-r.y-64, types=liquidCatalog;
+    // At very low heights dock both transfer controls next to Close
+    // and keep the same three tanks and five choices underneath.
+    var tight=r.h<255;
+    var cw=(r.w-28)/3, bottom=r.y+r.h-53, choices=tight?r.y+r.h-99:bottom-94;
+    var h=Math.max(44,choices-r.y-64), types=liquidCatalog;
     c.save(); bathTrayFace(c,r);
     c.font='bold 19px '+bathFace; c.fillStyle='#fff0cc'; c.textAlign='left'; c.textBaseline='middle';
-    c.fillText('Liquid tanks',r.x+15,r.y+20);
+    c.fillText('Liquid tanks',r.x+15,r.y+20,tight?r.w-324:r.w-136);
     c.fillStyle='#efc888'; c.font='13px '+bathFace;
     var load=siphon.tank.reduce(function(n,v){return n+v;},0);
-    c.fillText('Rig   '+bathLitresText(load)+' / '+bathLitresText(siphon.capacity),r.x+15,r.y+41,r.w-130);
+    c.fillText('Rig   '+bathLitresText(load)+' / '+bathLitresText(siphon.capacity),r.x+15,r.y+41,tight?r.w-324:r.w-130);
     bathControl(c,{x:r.x+r.w-92,y:r.y+7,w:82,h:44},'close-tray','Close');
     c.textAlign='left';
     function cell(action,x,y,height,on,empty) {
@@ -25136,9 +25282,11 @@
     c.fillText('Hose supply',mid,choices+61,cw-4);
     c.font='bold 14px '+bathFace; c.fillStyle='#ffd28b';
     c.fillText(types[selected].name,mid,choices+78,cw-4);
-    var half=(r.w-26)/2;
-    bathControl(c,{x:r.x+10,y:bottom,w:half,h:44},'silo-store','Unload rig');
-    bathControl(c,{x:r.x+16+half,y:bottom,w:half,h:44},'silo-take','Take '+types[selected].name.toLowerCase());
+    var half=tight ? 102 : (r.w-26)/2;
+    var left=tight ? r.x+r.w-308 : r.x+10;
+    if (tight) bottom=r.y+7;
+    bathControl(c,{x:left,y:bottom,w:half,h:44},'silo-store','Unload rig');
+    bathControl(c,{x:left+6+half,y:bottom,w:half,h:44},'silo-take','Take '+types[selected].name.toLowerCase());
     c.restore();
   }
   function hearthDrawOverlays(c) {
@@ -25677,12 +25825,12 @@
     var outerX = (shoulder.x - cam.x) * worldScale;
     var outerW = outerWorldW * worldScale;
     var outerY = (shoulder.y - cam.y) * worldScale;
-    var outerH = Math.max(88, outerW / (HEARTH_PHI * HEARTH_PHI));
+    var outerH = Math.max(h < 285 ? 38 : 88, outerW / (HEARTH_PHI * HEARTH_PHI));
     var box = { x: outerX + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
       w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
       bowl: { x: outerX, y: outerY, w: outerW, h: outerH } };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
-    var footer = h < 500 ? 54 : 82;
+    var footer = h < 249 ? 0 : h < 500 ? 54 : 82;
     gap = compact ? 4 : 7;
     var rows = short ? 3 : 4;
     var rh = Math.max(44, Math.min(68, Math.floor((h - landingY - footer - (rows - 1) * gap - (short ? 15 : 42)) / rows)));
@@ -25754,7 +25902,7 @@
       var name = liquidCatalog[bathSilos.selected].name;
       if (!hearthDevSupplies() && !bathLiquidCount(bathSilos.selected)) return next('liquids', 'Out of ' + name.toLowerCase() + '. Choose another tank or scoop more outside.');
       return next('', name + (bathTool.shower ? ' shower' : ' jet') +
-        (bathTool.valve ? ' is running. Press Space to shut the valve.' : '. Hold over the tub to pour. Choose Tanks to switch liquids.'));
+        (bathTool.valve ? ' is running. Stow the hose to stop.' : '. Hold over the tub to pour. Choose Tanks to switch liquids.'));
     }
     if (hearthHand.mode === 'fuel') return fuel && !lit ?
       next('light', 'Light the fire or tap the firebox to add more.') :
@@ -25771,7 +25919,7 @@
         'Drag and release to toss a friend. Send them home in Guests.');
     if (bathWater < BATH_MIN_WATER) {
       if (bathTap.settle) return next('', 'Filling the copper tub.');
-      if (bathWaterCount() + bathWater < BATH_MIN_WATER) return next('', 'Get water in Build → Stock or scoop from the spring with F.');
+      if (bathWaterCount() + bathWater < BATH_MIN_WATER) return next('', 'Get water in Build → Stock or use Scoop at the spring.');
       return next('fill', bathWaterCount() + bathWater < BATH_FILL ?
         'Fill the tub with the water in reserve.' : 'Open the tap to fill the tub. It stops at 70 L.');
     }
@@ -42499,8 +42647,16 @@
     chunk.paintVersion = (chunk.paintVersion || 0) + 1;
   }
 
-  function trimTerrainChunkCache() {
+  function trimTerrainChunkCache(visible) {
     var limit = terrainChunkCacheLimit();
+    if (isMobile) {
+      // Retain the visible chunks plus a row and column of motion. Never
+      // evict the current view, even on a large tablet. Releasing cold
+      // backing stores immediately keeps WebKit from holding both zooms.
+      var side = Math.ceil((TERRAIN_CHUNK_PX + 2 * TERRAIN_CHUNK_PAD) * TERRAIN_CHUNK_RENDER_SCALE);
+      var byBytes = Math.floor(16 * 1024 * 1024 / (4 * side * side));
+      limit = Math.max((visible || 0) + 16, Math.min(limit, byBytes));
+    }
     if (terrainChunkCount <= limit) return;
     var chunks = [];
     for (var key in terrainChunkCache) {
@@ -42511,6 +42667,7 @@
     chunks.sort(function (a, b) { return a.lastUsed - b.lastUsed; });
     var removeCount = Math.max(0, terrainChunkCount - limit);
     for (var i = 0; i < removeCount; i++) {
+      if (isMobile) terrainChunkCache[chunks[i].key].canvas.width = 0;
       delete terrainChunkCache[chunks[i].key];
       terrainChunkCount--;
     }
@@ -42562,8 +42719,10 @@
   var terrainBatchRun = [null, null, null, null];
   var terrainBatchBuilds = 0, terrainBatchDraws = 0, terrainDirectDraws = 0;
 
+  var terrainBatchBudget = (typeof isMobile !== 'undefined' && isMobile ? 6 : 32) * 1024 * 1024;
+
   function terrainBatchMakeRoom(bytes) {
-    while (terrainBatchCount >= 24 || terrainBatchBytes + bytes > 32 * 1024 * 1024) {
+    while (terrainBatchCount >= 24 || terrainBatchBytes + bytes > terrainBatchBudget) {
       var oldest = null, tick = terrainBatchTick - 1;
       for (var key in terrainBatches) if (terrainBatches[key].tick < tick) {
         oldest = key; tick = terrainBatches[key].tick;
@@ -42571,6 +42730,7 @@
       // A large lit view may exceed the cache. Keep its resident strips and
       // draw the rest directly instead of evicting and rebuilding every frame.
       if (oldest === null) return false;
+      if (isMobile) terrainBatches[oldest].canvas.width = 0;
       terrainBatchBytes -= terrainBatches[oldest].bytes;
       delete terrainBatches[oldest]; terrainBatchCount--;
     }
@@ -42588,6 +42748,7 @@
       key = cr + ':' + cc + ':' + count;
       batch = terrainBatches[key];
       if (batch && batch.scale !== scale) {
+        if (isMobile) batch.canvas.width = 0;
         terrainBatchBytes -= batch.bytes; terrainBatchCount--;
         delete terrainBatches[key]; batch = null;
       }
@@ -42636,12 +42797,13 @@
   function trimTerrainBatches() {
     // Bound both texture bytes and retained source-chunk references. These
     // caches also become invalid by identity when world/zoom caches reset.
-    while (terrainBatchCount > 24 || terrainBatchBytes > 32 * 1024 * 1024) {
+    while (terrainBatchCount > 24 || terrainBatchBytes > terrainBatchBudget) {
       var oldest = null, tick = Infinity;
       for (var key in terrainBatches) if (terrainBatches[key].tick < tick) {
         oldest = key; tick = terrainBatches[key].tick;
       }
       if (oldest === null) break;
+      if (isMobile) terrainBatches[oldest].canvas.width = 0;
       terrainBatchBytes -= terrainBatches[oldest].bytes;
       delete terrainBatches[oldest]; terrainBatchCount--;
     }
@@ -42702,7 +42864,7 @@
     }
     ctx.imageSmoothingEnabled = oldSmoothing;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = oldQuality;
-    trimTerrainChunkCache();
+    trimTerrainChunkCache((chunkR1 - chunkR0 + 1) * (chunkC1 - chunkC0 + 1));
     trimTerrainBatches();
   }
 
@@ -48826,13 +48988,18 @@
 
   // The rig's little air line is always available. It can work alongside
   // the scoop and water jet. Its outlet actually pushes the four solvers.
-  var p4Fan={x:0,y:0,dx:1,dy:0,power:0,angle:0,reach:0};
+  var p4Fan={x:0,y:0,dx:1,dy:0,power:0,angle:0,reach:0,
+    touchArmed:false,pointer:null,aimX:0,aimY:0};
   function p4FanTick(dt) {
     var f=p4Fan;
-    if(!player||bathMode||gameWon||gameOver||p3Pane||!siphonAvailable()){f.power=0;return;}
-    var held=!!keys.Shift, v=held?1:0;
+    if(!player||bathMode||gameWon||gameOver||p3Pane||!siphonAvailable()){f.power=0;f.pointer=null;return;}
+    // A second thumb aims independently of the drive wheel. Preserve the
+    // last aim through the short pressure decay instead of snapping away.
+    var aiming=f.touchArmed && !keys.Shift;
+    var v=keys.Shift || (aiming && f.pointer!==null) ? 1:0;
     f.x=player.x+PLAYER_W*.5;f.y=player.y+6;
-    var dx=mouseCursor.x/worldScale+cam.x-f.x,dy=mouseCursor.y/worldScale+cam.y-f.y;
+    var dx=(aiming?f.aimX:mouseCursor.x)/worldScale+cam.x-f.x;
+    var dy=(aiming?f.aimY:mouseCursor.y)/worldScale+cam.y-f.y;
     var angle=Math.atan2(dy,dx);
     if(f.power<.018) f.angle=angle;
     var turn=angle-f.angle;
@@ -50635,7 +50802,11 @@
   // solver's camera window. Saved rain uses this same bounded coordinate list.
   function rainScan(dt) {
     liquidToolSync();
-    var cells = {}, waterCells = {}, count = 0, held = 0, margin = 220;
+    // A 0.85-screen streaming margin can keep a whole unseen lake
+    // (6,000+ particles) hot in town. Keep it in finite storage until
+    // the player approaches, then wake the whole basin before it appears.
+    var compact = typeof isMobile !== 'undefined' && isMobile;
+    var cells = {}, waterCells = {}, count = 0, held = 0, margin = compact ? 144 : 220;
     var minCell = Infinity, maxCell = -Infinity;
     // Exponential removal gives the same drainage per second at any frame
     // rate. Individual subpixel particles disappear over several scans, so
@@ -50653,7 +50824,8 @@
       for (var kind = 0; kind < stored.length; kind++) pond.otherCount += stored[kind];
       pond.catchable = rainLakeLined(pond);
       // Keep a visible lake whole, matching the solver's active-region expansion.
-      if (pond.filled && y0 < (SKY_ROWS + pond.d) * TILE && y1 > SKY_ROWS * TILE) {
+      if (pond.filled && y0 < (SKY_ROWS + pond.d) * TILE && y1 > SKY_ROWS * TILE &&
+          (!compact || (pond.cL * TILE < x1 && (pond.cR + 1) * TILE > x0))) {
         x0 = Math.min(x0, pond.cL * TILE - 8);
         x1 = Math.max(x1, (pond.cR + 1) * TILE + 8);
       }
@@ -50696,7 +50868,7 @@
     // arrives. Wake the basin together, but keep the trickle budget for
     // scattered rain and reserve headroom for the player’s tools.
     var space = Math.max(0, LIQUID_MAX_PARTICLES - liquidCount - 4096);
-    var budget = 600, basinBudget = liquidWGPU && liquidWGPU.simActive ? 11000 : 900;
+    var budget = 600, basinBudget = compact || (liquidWGPU && liquidWGPU.simActive) ? 11000 : 900;
     for (var j = rain.parked.length - 2; j >= 0; j -= 2) {
       var px = rain.parked[j], py = rain.parked[j + 1], lake = rainLakeAt(px, py);
       // Parked rain drains as well, including spills left behind the camera.
@@ -60864,7 +61036,7 @@
       #gm-sluice-panel .wash-badge {height:1.05em;width:1.05em;vertical-align:-.14em;margin-right:.5em;color:var(--brass)}
       #gm-sluice-panel .wash-bank {margin-left:auto;color:var(--brass);font:bold clamp(14px,1.3vw,23px)/1.2 var(--mono);white-space:nowrap}
       #gm-sluice-panel button {
-        appearance:none;min-width:0;margin:0;min-height:36px;padding:9px 14px;border:1px solid #526066;
+        appearance:none;min-width:44px;margin:0;min-height:44px;padding:9px 14px;border:1px solid #526066;
         font:600 clamp(12px,1vw,16px)/1.25 var(--face);border-radius:4px;
         color:#e2e6da;background:linear-gradient(#334148,#232b30);cursor:pointer;
         touch-action:manipulation;box-shadow:inset 0 1px #ffffff14,0 2px #090c0f;
@@ -60885,7 +61057,7 @@
       #gm-sluice-panel .wash-control {min-width:0;display:flex;flex-direction:column;justify-content:center;gap:6px;position:relative}
       #gm-sluice-panel .wash-dial {display:flex;justify-content:space-between;gap:5px;align-items:baseline;font:bold clamp(12px,1.1vw,18px)/1.2 var(--face);color:#fcf1d8}
       #gm-sluice-panel output {font:clamp(12px,1.04vw,17px)/1.35 var(--mono);font-variant-numeric:tabular-nums;color:var(--brass)}
-      #gm-sluice-panel input {margin:0;display:block;width:100%;height:28px;accent-color:var(--brass);cursor:pointer;touch-action:none}
+      #gm-sluice-panel input {margin:0;display:block;width:100%;height:44px;accent-color:var(--brass);cursor:pointer;touch-action:none}
       #gm-sluice-panel #wash-flow {accent-color:var(--blue)}
       #gm-sluice-panel #wash-flow-val {color:var(--blue)}
       #gm-sluice-panel #gm-sluice-materials {display:flex;align-items:center;justify-content:space-between;text-align:left;gap:6px}
@@ -60898,7 +61070,7 @@
         box-shadow:inset 0 1px #fff7,0 3px #774525;
       }
       #gm-sluice-panel #gm-sluice-action:disabled {background:#202628;border-color:#586064;color:var(--blue);opacity:1;text-shadow:none;box-shadow:inset 0 0 6px #0006}
-      #gm-sluice-panel #gm-sluice-retry {color:var(--brass);margin-left:auto;white-space:nowrap;padding:6px 14px;min-height:30px}
+      #gm-sluice-panel #gm-sluice-retry {color:var(--brass);margin-left:auto;white-space:nowrap;padding:6px 14px}
       #gm-sluice-panel #wash-book {position:absolute;inset:0;z-index:2;background:#0b1116b8;display:grid;place-items:center;padding:8px}
       #gm-sluice-panel .wash-journal {background:#182128;box-shadow:0 12px 48px #0009;width:min(580px,100%);max-height:100%;min-height:0;display:flex;flex-direction:column;border:1px solid #72786f}
       #gm-sluice-panel .wash-journal header {display:flex;align-items:center;justify-content:space-between;padding:10px 17px;border-bottom:1px solid #3a4247;flex-shrink:0}
@@ -60911,14 +61083,21 @@
       #gm-sluice-panel #wash-list h3 {font:600 15px/1.2 var(--face);margin:16px 0 6px;color:var(--brass)}
       @media (max-width:850px),(max-height:540px) {
         #gm-sluice-panel {--gutter:10px}
-        #gm-sluice-panel button {padding:6px 9px;min-height:31px}
-        #gm-sluice-panel .wash-title {padding-block:5px;gap:9px}
-        #gm-sluice-panel .wash-controls {gap:12px;padding-block:7px}
-        #gm-sluice-panel .wash-ticker {padding-block:5px;gap:9px;font-size:11px;min-height:29px}
-        #gm-sluice-panel #gm-sluice-retry {padding:4px 6px;font-size:11px;min-height:26px}
-        #gm-sluice-panel .wash-control {gap:0}
-        #gm-sluice-panel input {height:23px}
+        #gm-sluice-panel button {padding:5px 8px}
+        #gm-sluice-panel .wash-title {padding-block:2px;gap:9px}
+        #gm-sluice-panel .wash-controls {gap:12px;padding-block:4px 6px}
+        #gm-sluice-panel .wash-ticker {padding-block:2px;gap:9px;font-size:11px;min-height:27px}
+        #gm-sluice-panel #gm-sluice-retry {padding:4px 6px;font-size:11px}
+        /* Put the sliding surface directly under its label. The clear
+           space above the track stays inside the 44px native input. */
+        #gm-sluice-panel .wash-control {gap:0;min-height:52px}
+        #gm-sluice-panel .wash-dial {position:absolute;top:1px;inset-inline:0;pointer-events:none}
+        #gm-sluice-panel input {position:absolute;bottom:0;left:0}
         #gm-sluice-panel .wash-dial,#gm-sluice-panel output {font-size:11px}
+        #gm-sluice-panel .wash-journal header {padding:3px 12px}
+        #gm-sluice-panel #wash-list {padding:4px 12px 12px}
+        #gm-sluice-panel #wash-list button {align-items:center;gap:6px;text-align:left}
+        #gm-sluice-panel #wash-list button span {flex-shrink:0}
         #gm-sluice-panel .wash-esc {display:none}
         #gm-sluice-panel #gm-sluice-materials i {font-size:14px}
         #gm-sluice-panel #gm-sluice-materials strong {font-size:12px}
@@ -60926,11 +61105,15 @@
         #gm-sluice-panel #gm-sluice-action {font-size:13px}
       }
       @media (max-width:620px){
+        #gm-sluice-panel {--gutter:6px}
         #gm-sluice-panel .wash-controls {gap:6px}
         #gm-sluice-panel .wash-title,#gm-sluice-panel .wash-ticker {gap:7px}
+        #gm-sluice-panel .wash-bank {font-size:12px}
+        #gm-sluice-panel .wash-dial {gap:1px}
+        #gm-sluice-panel #gm-sluice-action {font-size:12px;padding-inline:4px}
         #gm-sluice-panel #gm-sluice-materials i, #gm-sluice-panel .wash-led {display:none}
       }
-      @media (max-width:490px){
+      @media (max-width:490px) and (min-height:390px){
         #gm-sluice-panel .wash-controls {grid-template-columns:1fr 1fr;gap:11px}
         #gm-sluice-panel .wash-title {flex-wrap:wrap}
         #gm-sluice-panel .wash-ticker {flex-wrap:wrap}
@@ -61022,20 +61205,26 @@
     ['pointerdown', 'mousedown', 'touchstart', 'wheel'].forEach(function (name) {
       panel.addEventListener(name, function (e) { e.stopPropagation(); }, { passive: true });
     });
+    // Use the actual painted scale, including the letterbox on short
+    // phones. Working on the steel below the channel must leave the water
+    // itself available for aiming. The sliders duplicate both drag controls.
+    function washPoint(e) {
+      var box=machine.getBoundingClientRect(), k=Math.max(.01,Math.min(box.width/1200,box.height/480));
+      return {x:600+(e.clientX-box.left-box.width*.5)/k,y:240+(e.clientY-box.top-box.height*.5)/k,k:k};
+    }
     function spot(e) {
-      var box=machine.getBoundingClientRect(), k=Math.min(box.width/1200,box.height/480);
-      var x=600+(e.clientX-box.left-box.width*.5)/k,y=240+(e.clientY-box.top-box.height*.5)/k;
-      if (Math.hypot(x-45,y-180)<36 || Math.hypot(x-45,y-286)<36)return 'pump';
-      if (x>102&&x<251&&y>15&&y<98&&!paydirt.pending)return 'hopper';
-      if (x>357&&x<724&&y>377&&y<432&&paydirt.pending&&paydirt.pending.status==='ready')return 'drawer';
-      if (x>106&&x<972&&y>washFloor(x)+4&&y<washFloor(x)+27)return 'bar';
+      var pt=washPoint(e),x=pt.x,y=pt.y,r=e.pointerType==='touch'?22/pt.k:0;
+      if (Math.hypot(x-45,y-180)<Math.max(36,r) || Math.hypot(x-45,y-286)<Math.max(36,r))return 'pump';
+      if (!paydirt.pending && Math.abs(x-177)<Math.max(75,r) && y>Math.min(15,56-r) && y<Math.min(156,Math.max(98,56+r)))return 'hopper';
+      if (paydirt.pending && paydirt.pending.status==='ready' && x>357&&x<724&&Math.abs(y-405)<Math.max(28,r))return 'drawer';
+      if (x>106&&x<972&&y>washFloor(x)+4&&y<washFloor(x)+Math.max(27,4+2*r))return 'bar';
       return null;
     }
     function aim(e) {
-      if (!washBed) return;
+      if (!washBed || !sluiceStationOpen || gamePaused || mobileLandscapeBlocked) return;
       var grip=washBed.grip;
       if(grip && grip.id===e.pointerId) {
-        var dy=(grip.y-e.clientY)*1200/Math.max(1,machine.getBoundingClientRect().width);
+        var dy=(grip.y-e.clientY)/Math.max(.32,washPoint(e).k);
         paydirt[grip.key]=Math.round(washClamp(grip.value+dy*.72,0,100));
         sluiceStationSyncKnobs(); sluiceStationRefresh(); return;
       }
@@ -61048,8 +61237,7 @@
         return;
       }
       if(washBed.jet.id!==e.pointerId)return;
-      var box=machine.getBoundingClientRect(), k=Math.min(box.width/1200,box.height/480);
-      washBed.jet.x=washClamp(600+(e.clientX-box.left-box.width*.5)/k,114,953);
+      washBed.jet.x=washClamp(washPoint(e).x,114,953);
     }
     function release(e) {
       if(!washBed)return;
@@ -61060,12 +61248,12 @@
       washBed.hot=null;machine.style.cursor='crosshair';
     }
     machine.addEventListener('pointerdown',function(e){
-      if(!washBed || washBed.jet || !sluiceStationOpen || gamePaused || e.button!==0)return;
+      if(!washBed || washBed.jet || !sluiceStationOpen || gamePaused || mobileLandscapeBlocked || e.button!==0)return;
       e.preventDefault();
       if (washBed.grip) return;
       var hot=spot(e);
       if(hot==='hopper'||hot==='drawer'){sluiceStationAction();washBed.hot=null;return;}
-      machine.setPointerCapture(e.pointerId);
+      try { machine.setPointerCapture(e.pointerId); } catch (err) { return; }
       if(hot){
         var key=hot==='pump'?'flow':'lift';
         washBed.hot=hot;
@@ -61080,7 +61268,13 @@
       if(washBed && !washBed.grip){washBed.hot=null;machine.style.cursor='crosshair';}
     });
     ['pointerup','pointercancel','lostpointercapture'].forEach(function(k){machine.addEventListener(k,release);});
-    window.addEventListener('blur',release);
+    function stopMachineTouch() {
+      if(sluiceStationOpen) release({type:'blur'});
+    }
+    window.addEventListener('blur',stopMachineTouch);
+    window.addEventListener('orientationchange',stopMachineTouch);
+    window.addEventListener('resize',stopMachineTouch);
+    document.addEventListener('visibilitychange',function(){ if(document.hidden)stopMachineTouch(); });
   }
   function washLogClose(){
     var d=sluiceStationDOM;
@@ -61133,7 +61327,7 @@
       add('h3','Working the sluice');
       add('p','Hold and drag on the channel to free the gold inside the brown clods. Fast water feeds more rock, but the current can carry gold over the brass riffles. Lower the flow or raise the riffles to catch more.');
       add('p','You can also operate the machine directly. Tap the hopper to start a wash, drag the red wheel or steel rail up and down, then tap the drawer to sell.');
-      add('p','Each scoop sold sends 3 L of wash water to the tank. Press Y near the sluice or the mine to release it over the starting shaft.');
+      add('p','Each scoop sold sends 3 L of wash water to the tank. '+(isMobile?'Tap Gate':'Press Y')+' near the sluice or the mine to release it over the starting shaft.');
       add('p','Missed pieces land in the tailings. Rewash them for free or sell what you caught. Leftovers return to storage. The sluice keeps running while you mine.');
     }
     list.scrollTop=0;
@@ -61225,7 +61419,7 @@
     action.textContent=running?'Washing…':ready?(p.value?'Sell for $'+p.value.toLocaleString():'Return to storage'):count?'Wash '+count.toLocaleString()+' scoop'+(count===1?'':'s'):'Run gravel';
     retry.hidden=!(ready&&missed);
     if (!retry.hidden)retry.textContent='Rewash '+missed.toLocaleString();
-    var head='Ready',help='Drag on the channel to aim the water jet. Gold settles behind the brass riffles.';
+    var head='Ready',help='Drag on the channel to aim the jet. Gold settles behind the riffles.';
     if(p) {
       head=caught.toLocaleString()+' / '+p.count.toLocaleString()+' caught  ·  $'+p.value.toLocaleString();
       if (ready) {
@@ -61240,7 +61434,7 @@
       if (paydirt.tailings[type.id] && washSum(paydirt.tailings[type.id]))help='Your leftovers are in this load. Try less flow to catch more.';
       if(!count)help=paydirtStored()?'Select a stocked material to keep washing.':'Dig dirt or stone for gold. Run free gravel anytime.';
       if(sluiceStationLast && sluiceStationLast.value && p3 && p3.cistern)
-        help='Spillway charged. Press Y outside to send '+Math.ceil(p3.cistern/100)+' L down the shaft.';
+        help='Spillway charged. '+(isMobile?'Tap Gate':'Press Y')+' outside to send '+Math.ceil(p3.cistern/100)+' L down the shaft.';
     }
     sluiceStationText('gm-sluice-status',head);
     sluiceStationText('gm-sluice-instruction',help);
@@ -72901,9 +73095,9 @@
     x.imageSmoothingEnabled = true;
     return { c: c, x: x, w: w, h: h };
   }
-  function ukFizzDraw(strength) {
+  function ukFizzDraw(strength, height) {
     if (strength <= 0.01) return;
-    var playH = viewH - consoleHeight();
+    var playH = height || viewH - consoleHeight();
     if (playH < 8) return;
     // Downscale the freshly-rendered world twice (1/4 then 1/8), then
     // stretch it back with bilinear sampling. Reads as a soft frost.
@@ -73200,7 +73394,7 @@
   function ukLayout(M) {
     var us = M.us;
     var mx = Math.round((M.portrait ? 7 : 24) * us);
-    var my = Math.round((M.portrait ? 7 : 16) * us);
+    var my = M.bottom < 300 ? 5 : Math.round((M.portrait ? 7 : 16) * us);
     // The modal is a card floating IN the fizzed world, not a takeover:
     // on landscape/desktop it stays under ~72% of the width and ~84% of
     // the playfield height so the blurred world clearly frames it.
@@ -73215,8 +73409,8 @@
       h = Math.min(M.bottom - my * 2, Math.round(480 * us), Math.round(M.bottom * 0.84));
       // Short landscape screens need the available field for readable
       // columns; retain the inset frame instead of shrinking the text.
-      if (M.bottom < 360) {
-        w = Math.min(viewW - mx * 2, Math.round(viewW * 0.90));
+      if (M.bottom < 360 || M.bottom === viewH) {
+        w = Math.min(viewW - mx * 2, Math.round(viewW * 0.94));
         h = M.bottom - my * 2;
       }
     }
@@ -73230,7 +73424,7 @@
     // The strip under the header holds the tab row at the root and the
     // breadcrumb (BACK + trail) inside a pushed level.
     var tabH = (ukModal.tabs.length > 1 || ukStackDepth() > 0)
-      ? Math.max(42, Math.round(36 * us)) : 0;
+      ? Math.max(44, Math.round(36 * us), 36 + Math.round(6 * us)) : 0;
     var bodyX = x + pad;
     var bodyY = y + headH + tabH + Math.round(8 * us);
     var bodyW = w - pad * 2;
@@ -73280,7 +73474,10 @@
 
     var prog = (ukCloseT >= 0) ? Math.max(0, ukCloseT / 0.15) : nsEaseOut(ukOpenT);
     UK_HIT.length = 0;
-    ukFizzDraw(prog);
+    // A docked console can leave less than one catalog row on a phone
+    // with its browser bars up. Allow the modal to cover that readout.
+    if (!M.portrait && M.bottom < 270) M.bottom = viewH;
+    ukFizzDraw(prog, M.bottom);
     UK_HIT.push({ id: 'uk:backdrop', x: 0, y: 0, w: viewW, h: M.bottom });
 
     var L = ukLayout(M);
@@ -73730,10 +73927,25 @@
   // ---- input -------------------------------------------------------------
   function ukPointerDown(x, y, id) {
     if (!ukModal || ukCloseT >= 0) return true;
+    if (ukPress && ukPress.pointer !== id) return true;
     var hit = ukHitAt(x, y);
     var hid = hit ? hit.id : null;
     ukPress = { id: hid, x: x, y: y, moved: 0, pointer: id };
     if (!hid) return true;
+    if (hid.indexOf('uk:item:') === 0 || hid === 'uk:list') {
+      ukListDrag = { pointer: id, startY: y, startScroll: ukState.scroll, moved: 0 };
+    }
+    // A swipe must not select another purchase or submit an order. The
+    // canvas touch-cancel handler discards ukPress on interruptions.
+    if (id !== 'mouse') {
+      ukPress.selection = ukCurSel();
+      ukPress.tab = ukState.tab;
+      ukPress.depth = ukStackDepth();
+      return true;
+    }
+    return ukActivate(hid);
+  }
+  function ukActivate(hid) {
     if (hid === 'uk:close') { ukCatalogClose(); return true; }
     if (hid === 'uk:back') { ukPop(); return true; }
     if (hid.indexOf('uk:tab:') === 0) { ukSwitchTab(hid.slice(7)); return true; }
@@ -73754,11 +73966,6 @@
         }
       }
       ukCurSetSel(key);
-      ukListDrag = { pointer: id, startY: y, startScroll: ukState.scroll, moved: 0 };
-      return true;
-    }
-    if (hid === 'uk:list') {
-      ukListDrag = { pointer: id, startY: y, startScroll: ukState.scroll, moved: 0 };
       return true;
     }
     // 'uk:backdrop': close on release if it stays a tap
@@ -73785,8 +73992,15 @@
   function ukPointerUp(id) {
     if (!ukModal) return;
     if (ukPress && ukPress.pointer === id) {
-      if (ukPress.id === 'uk:backdrop' && ukPress.moved < 10) ukCatalogClose();
+      var tap = ukPress;
       ukPress = null;
+      if (tap.id && tap.moved < 10 && ukCloseT < 0 && !gamePaused && !mobileLandscapeBlocked) {
+        if (tap.id === 'uk:backdrop') ukCatalogClose();
+        else if (id !== 'mouse' && tap.tab === ukState.tab && tap.selection === ukCurSel() &&
+                 tap.depth === ukStackDepth() && (ukHitAt(tap.x, tap.y) || {}).id === tap.id) {
+          ukActivate(tap.id);
+        }
+      }
     }
     if (ukListDrag && ukListDrag.pointer === id) ukListDrag = null;
   }
@@ -73971,6 +74185,7 @@
       return;
     }
     ukPointerUp(di);
+    if (ukState) storeLastTab = ukState.tab;
   }
   function newShopWheel(d) {
     if (shopState === 'board') {
@@ -76198,7 +76413,7 @@
   // same as buildShopItems() does for the legacy descriptions.
   function nsShelfDesc(def) {
     var use = def.hotkey
-      ? (isMobile ? 'Tap its chip in the HUD to use it.' : 'Press ' + def.hotkey + ' to use it.')
+      ? (isMobile ? 'Tap Items to use it.' : 'Press ' + def.hotkey + ' to use it.')
       : '';
     var k = def.key;
     if (k === 'teleporter') return 'A one-way warp back to the station. ' + use;
@@ -76243,7 +76458,7 @@
       key: def.key,
       name: def.name,
       sub: sub,
-      state: def.hotkey ? (isMobile ? 'HUD CHIP' : 'HOTKEY  ' + def.hotkey) : 'AUTOMATIC',
+      state: def.hotkey ? (isMobile ? 'TAP ITEMS' : 'HOTKEY  ' + def.hotkey) : 'AUTOMATIC',
       badge: count > 0 ? 'x' + count : null,
       icon: function (cx, cy, px) { drawConsumableIconBig(def.key, cx, cy, px); },
       stat: null,
@@ -77508,6 +77723,7 @@
   // squeezed into narrower columns on a short or portrait viewport.
   function ledgerLayout() {
     var compact = viewH < 420;
+    var shallow = viewH < 240;
     var margin = compact ? 8 : 16;
     var w = Math.min(1080, viewW - margin * 2);
     var pad = w < 440 ? 14 : 22;
@@ -77516,8 +77732,8 @@
     var cols = Math.max(1, Math.min(4, Math.floor((innerW + gap) / 230)));
     var cellW = Math.floor((innerW - gap * (cols - 1)) / cols);
     var cellH = compact ? 80 : 96;
-    var headerH = compact ? 78 : 106;
-    var footerH = 60;
+    var headerH = shallow ? 60 : compact ? 78 : 106;
+    var footerH = shallow ? 54 : 60;
     var n = ledgerOreList().length;
     var rows = Math.max(1, Math.min(Math.ceil(n / cols),
       Math.floor((viewH - margin * 2 - headerH - footerH + gap) / (cellH + gap))));
@@ -77531,11 +77747,11 @@
     var footY = y + headerH + gridH + 8;
     var closeW = w < 300 ? 64 : 76;
     return {
-      x: x, y: y, w: w, h: h, pad: pad, compact: compact,
+      x: x, y: y, w: w, h: h, pad: pad, compact: compact, shallow: shallow,
       gridX: x + pad, gridY: y + headerH, gridW: innerW,
       cellW: cellW, cellH: cellH, cols: cols, rows: rows, gap: gap,
       perPage: perPage, pages: pages,
-      close: { x: x + w - pad - closeW, y: y + (compact ? 12 : 24), w: closeW, h: 44 },
+      close: { x: x + w - pad - closeW, y: y + (shallow ? 3 : compact ? 12 : 24), w: closeW, h: 44 },
       prev: { x: x + pad, y: footY, w: 80, h: 44 },
       next: { x: x + w - pad - 80, y: footY, w: 80, h: 44 }
     };
@@ -77597,15 +77813,16 @@
     ukPanelBox(L.x, L.y, L.w, L.h);
     var titlePx = L.w < 300 ? 14 : (L.w < 440 ? 16 : (L.compact ? 19 : 24));
     if (!L.compact) ukMono('FIELD COLLECTION', L.gridX, L.y + 24, 11, UIT_DIM);
-    nsText('MINERAL LEDGER', L.gridX, L.y + (L.compact ? 16 : 36), titlePx, UIT_TEXT);
+    nsText('MINERAL LEDGER', L.gridX, L.y + (L.shallow ? 5 : L.compact ? 16 : 36), titlePx, UIT_TEXT);
     ukButton(L.close, 'CLOSE', 'ghost', ledgerHover === 'close', 0, 11);
 
-    var summaryY = L.y + (L.compact ? 60 : 81);
+    var summaryY = L.y + (L.shallow ? 42 : L.compact ? 60 : 81);
     var summary = lc.got + ' / ' + lc.total + ' catalogued';
     ukMono(summary, L.gridX, summaryY, 12, UIT_BODY);
     var shinyTotal = lc.shiny.toLocaleString() + ' shiny';
-    if (lc.shiny > 0 && ukMonoW(summary, 12) + ukMonoW(shinyTotal, 11) + 16 <= L.gridW) {
-      ukMono(shinyTotal, L.x + L.w - L.pad, summaryY, 11, UIT_MONEY, 'right');
+    var summaryRight = L.close.x - 10;
+    if (lc.shiny > 0 && ukMonoW(summary, 12) + ukMonoW(shinyTotal, 11) + 16 <= summaryRight - L.gridX) {
+      ukMono(shinyTotal, summaryRight, summaryY, 11, UIT_MONEY, 'right');
     }
     ctx.fillStyle = UIT_INSET_DK;
     ctx.fillRect(L.gridX, L.gridY - 12, L.gridW, 3);
@@ -77665,7 +77882,7 @@
     ukButton(L.prev, 'PREV', ledgerPage > 0 ? 'ghost' : 'locked', ledgerHover === 'prev', 0, 11);
     ukButton(L.next, 'NEXT', ledgerPage < L.pages - 1 ? 'ghost' : 'locked', ledgerHover === 'next', 0, 11);
     var footX = L.x + L.w / 2;
-    var wide = L.gridW >= 420;
+    var wide = !isMobile && L.gridW >= 420;
     ukMono((ledgerPage + 1) + ' / ' + L.pages, footX, L.prev.y + (wide ? 19 : 27), 12, UIT_BODY, 'center');
     if (wide) ukMono('LEFT / RIGHT', footX, L.prev.y + 35, 11, UIT_DIM, 'center');
     ctx.restore();
@@ -77690,6 +77907,7 @@
       keys[key] = false;
     }
     if (keepFlight!==true) {
+      if (typeof releaseFieldTouch === 'function') releaseFieldTouch();
       dpad.left = dpad.right = dpad.up = dpad.down = false;
       dpadTouchId = null;
     }
@@ -78664,7 +78882,7 @@
   }
   function itemWheelButtonRect() {
     var ch = consoleHeight();
-    var bw = 56, bh = 44;
+    var bw = isMobile && viewW < 630 ? 48 : 56, bh = 44;
     return { x: 8, y: viewH - ch - bh - 6, w: bw, h: bh };
   }
   function pointInItemWheelButton(x, y) {
@@ -78673,14 +78891,18 @@
     return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
   }
   function openItemWheel(id) {
-    var r = itemWheelButtonRect();
+    if (isMobile) releaseFieldTouch();
     itemWheel.open = true;
+    positionItemWheel();
+    itemWheel.pointerId = id;
+    itemWheel.hover = -1;
+  }
+  function positionItemWheel() {
+    var r = itemWheelButtonRect();
     itemWheel.cx = r.x + r.w + ITEM_WHEEL_R + 4;
     itemWheel.cy = r.y + r.h / 2 - 12;
     itemWheel.cy = Math.max(ITEM_WHEEL_R + 8, Math.min(viewH - ITEM_WHEEL_R - 8, itemWheel.cy));
     if (itemWheel.cx + ITEM_WHEEL_R > viewW - 8) itemWheel.cx = viewW - 8 - ITEM_WHEEL_R;
-    itemWheel.pointerId = id;
-    itemWheel.hover = -1;
   }
   function updateItemWheelHover(px, py) {
     itemWheel.px = px; itemWheel.py = py;
@@ -78716,7 +78938,7 @@
     var r = itemWheelButtonRect();
     ctx.save();
     drawConsoleKey(r.x, r.y, r.w, r.h, itemWheel.open);
-    consoleText('ITEMS', r.x + r.w / 2, r.y + 14, 11, UIT_DIM, 'center');
+    consoleText('ITEMS', r.x + r.w / 2, r.y + 14, 11, isMobile ? UIT_BODY : UIT_DIM, 'center');
     var total = teleporters + balloons + bombsSmall + bombsLarge;
     consoleText('' + total, r.x + r.w / 2, r.y + 35, 18, total > 0 ? UIT_TEXT : UIT_DIM, 'center', true);
     ctx.restore();
@@ -78868,11 +79090,12 @@
   }
 
   function drawItemWheel() {
-    if (!UI_NEW) return;
+    if (!UI_NEW || shopState !== 'closed' || ledgerOpen) return;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
     if (!itemWheel.open) { drawItemWheelButton(); ctx.restore(); return; }
+    if (isMobile) positionItemWheel();
     // Dim backdrop so the wheel pops
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(0, 0, viewW, viewH);
@@ -79504,7 +79727,7 @@
 
   var viewportKeysHost = null, viewportPanelOpen = null;
   function syncViewportKeys() {
-    var open = !!(gamePaused || gameOver || ledgerOpen || cargoManifestOpen ||
+    var open = !!(gamePaused || gameOver || ledgerOpen || cargoManifestOpen || p3Pane ||
       (typeof sluiceStationOpen !== 'undefined' && sluiceStationOpen) ||
       shopOpen || (shopState && shopState !== 'closed') || ukModal || seamCreditsOn);
     if (!viewportKeysHost) viewportKeysHost = document.getElementById('game-canvas').closest('.game-wrapper');
@@ -79536,16 +79759,21 @@
   }
 
   function drawDpad(cx, cy) {
+    if (shopState !== 'closed' || ledgerOpen || gameOver || itemWheel.open) return;
+    ctx.save();
     // Orbital arcs design: four arc segments arranged in a ring (Option B).
     var RO  = DPAD_SIZE * 0.85;   // outer radius — matches existing touch radius
-    var RI  = DPAD_SIZE * 0.38;   // inner cutout radius
+    var RI  = DPAD_SIZE * 0.31;   // neutral hub
     var GAP = 0.045;              // gap between segments in radians
 
     // Background disc
     ctx.beginPath();
     ctx.arc(cx, cy, RO + DPAD_SIZE * 0.06, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(20,24,31,0.72)';
+    ctx.fillStyle = 'rgba(15,27,32,0.75)';
     ctx.fill();
+    ctx.strokeStyle = 'rgba(205,196,163,.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
     // Map short keys to actual dpad state
     var dpadState = { u: dpad.up, r: dpad.right, d: dpad.down, l: dpad.left };
@@ -79570,19 +79798,20 @@
       ctx.arc(cx, cy, RO, s + GAP, e - GAP);
       ctx.arc(cx, cy, RI, e - GAP, s + GAP, true);
       ctx.closePath();
-      ctx.fillStyle   = pressed ? UIT_GOLD : 'rgba(146,157,172,0.06)';
-      ctx.strokeStyle = pressed ? UIT_GOLD : 'rgba(146,157,172,0.28)';
+      ctx.fillStyle   = pressed ? UIT_GOLD : 'rgba(114,147,148,0.15)';
+      ctx.strokeStyle = pressed ? UIT_GOLD : 'rgba(193,215,206,0.44)';
       ctx.lineWidth   = 1;
       ctx.fill();
       ctx.stroke();
 
       // Arrow inside the arc, pointing in the cardinal direction
       var mid        = (s + e) / 2;
-      var ar         = (RO + RI) / 2;
+      var label = !lunarActive && (arc.key === 'u' ? 'FLY' : arc.key === 'd' ? 'DIG' : '');
+      var ar         = (RO + RI) / 2 + (label ? Math.max(6, DPAD_SIZE * .085) : 0);
       var ax         = cx + Math.cos(mid) * ar;
       var ay         = cy + Math.sin(mid) * ar;
-      var arrowSize  = DPAD_SIZE * 0.08;
-      var arrowColor = pressed ? UIT_GOLD_TEXT : UIT_BODY;
+      var arrowSize  = Math.max(6, DPAD_SIZE * (label ? .08 : .11));
+      var arrowColor = pressed ? UIT_GOLD_TEXT : UIT_TEXT;
 
       ctx.save();
       ctx.translate(ax, ay);
@@ -79595,11 +79824,18 @@
       ctx.fillStyle = arrowColor;
       ctx.fill();
       ctx.restore();
+      if (label) {
+        ctx.fillStyle = arrowColor;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold ' + Math.max(10,Math.min(14,Math.round(.124*DPAD_SIZE))) + 'px ' + UI_FONT;
+        ctx.fillText(label, cx, cy + (arc.key==='u' ? -1 : 1) * DPAD_SIZE * .46);
+      }
     }
 
     // Center dot — outer glow ring
     ctx.beginPath();
-    ctx.arc(cx, cy, RI - DPAD_SIZE * 0.03, 0, Math.PI * 2);
+    ctx.arc(cx, cy, RI - DPAD_SIZE * 0.04, 0, Math.PI * 2);
     ctx.fillStyle   = UIT_INSET;
     ctx.strokeStyle = UIMAT_PLATE_SHADOW;
     ctx.lineWidth   = 1;
@@ -79608,9 +79844,11 @@
 
     // Center dot — inner pip
     ctx.beginPath();
-    ctx.arc(cx, cy, DPAD_SIZE * 0.09, 0, Math.PI * 2);
-    ctx.fillStyle = UIMAT_PLATE_HIGHLIGHT;
+    ctx.arc(cx + (+dpad.right - +dpad.left) * DPAD_SIZE * .1,
+            cy + (+dpad.down - +dpad.up) * DPAD_SIZE * .1, DPAD_SIZE * .085, 0, Math.PI * 2);
+    ctx.fillStyle = dpadTouchId === null ? UIMAT_PLATE_HIGHLIGHT : UIT_GOLD;
     ctx.fill();
+    ctx.restore();
   }
 
   // Pretty layer name + dramatic subtitle
@@ -80389,6 +80627,7 @@
   // Instrument rail and field book. Native hit targets keep the
   // canvas for driving, dragging a visitor or firing the nozzle.
   var p3UI=null,p3El={},p3Tab='drill',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
+  var p3HeldButtons = {};
   var p3Icons = {
     mark:'M2 4h5v4l9 7h6v4h-8L2 10z M4 14l8 6 M13 5h8l-3 4h-3z',
     shell:'M6 19Q-1 9 5 5Q12 -1 19 5Q25 10 17 19L18 21H6Z M11 18Q3 8 6 5 M13 18Q20 10 18 4 M12 18V3 M9 18L2 9 M15 18L22 9 M7 18H17',
@@ -80412,7 +80651,9 @@
     close:'M5 5l14 14M19 5L5 19', line:'M5 13a7 7 0 1 0 14 0M5 13l4 3M12 11V2L8 6m4-4 4 4',
     prism:'M2 10l5-6h10l5 6-10 11zM2 10h20M8 10l4 11 4-11-4-6z',
     arrow:'M4 12h16m-6-6 6 6-6 6',
-    eye:'M2 12Q12-3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'
+    eye:'M2 12Q12-3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+    zoom:'M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6M6.5 10h7M10 6.5v7',
+    wide:'M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6M6.5 10h7'
   };
   function p3Icon(name) {
     return '<svg aria-hidden="true" class="hc-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+p3Icons[name]+'"/></svg>';
@@ -80425,7 +80666,8 @@
     var root=document.createElement('div');root.id='hc';
     root.innerHTML=
       '<div id="hc-game">'+
-      '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Wind, sky and weather"><i id="hc-sun"></i><span id="hc-clock"></span><span id="hc-wind"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+'</div>'+
+      '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Wind, sky and weather"><i id="hc-sun"></i><span id="hc-clock"></span><span id="hc-wind"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+
+      (isMobile?p3Btn('zoom','','zoom','','Zoom in'):'')+'</div>'+
       '<div class="hc-right hc-group"><b id="hc-cash"></b><button id="hc-stock" data-hc="stock" title="Restock coal or spring water"></button><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
       '<div id="hc-outdoors"><div id="hc-rail">'+
       '<div class="hc-instruments">'+
@@ -80433,7 +80675,9 @@
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
       '<button id="hc-cargo" data-hc="cargo" title="Inspect cargo [I]" aria-haspopup="dialog" aria-keyshortcuts="i">'+p3Icon('cargo')+'<span><small>Cargo</small><b id="hc-load"></b></span><kbd>I</kbd></button></div>'+
       '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Outfit','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
-      '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch (right click)')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
+      '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
+      (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
+      p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
       '<div id="hc-cue"></div>'+
       '</div>'+
@@ -80447,10 +80691,44 @@
     if (typeof bathWallBuild === 'function') bathWallBuild(root);
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
+    function activate(b) {
+      if(b.disabled || mobileLandscapeBlocked || b.closest('[hidden],[inert]'))return;
+      p3Action(b.dataset.hc);
+      if(!p3Pane&&!cargoManifestOpen&&!sluiceStationOpen){b.blur();canvas.focus({preventScroll:true});}
+    }
     root.addEventListener('click',function(e){
       var b=e.target.closest('[data-hc]'); if(!b||b.disabled)return;
-      e.stopPropagation();p3Action(b.dataset.hc); if(!p3Pane&&!cargoManifestOpen){b.blur();canvas.focus({preventScroll:true});}
+      e.stopPropagation();activate(b);
     });
+    if(isMobile){
+      p3El.tip.title='Show or hide bearing';
+      p3El.cargo.title='Inspect cargo';
+      // Browsers suppress the compatibility click while a second thumb
+      // drives the rig. Own touch taps only on the non-scrolling field
+      // controls, leaving keyboard, mouse, dialogs and bath trays native.
+      function fieldTap(e) {
+        for(var i=0;i<e.changedTouches.length;i++){
+          var t=e.changedTouches[i], id=t.identifier;
+          if(e.type==='touchstart'){
+            if(bathMode || bathFading || introPhase!=='done')continue;
+            var b=t.target.closest('[data-hc]');
+            if(!b || b.disabled)continue;
+            p3HeldButtons[id]=b;
+            if(e.cancelable)e.preventDefault();
+          }else{
+            var held=p3HeldButtons[id];
+            if(!held)continue;
+            delete p3HeldButtons[id];
+            if(e.cancelable)e.preventDefault();
+            if(e.type==='touchend' && !bathMode && !bathFading &&
+                held.contains(document.elementFromPoint(t.clientX,t.clientY)))activate(held);
+          }
+        }
+      }
+      ['touchstart','touchend','touchcancel'].forEach(function(type){
+        p3El.game.addEventListener(type,fieldTap,{passive:false});
+      });
+    }
     root.addEventListener('contextmenu',function(e){e.preventDefault();});
     if(!p3El.bath||!ENABLE_BATH)p3El.bath.hidden=true;
   }
@@ -80474,7 +80752,7 @@
     e.preventDefault();if(!e.repeat)p3Action(actions[k]);return true;
   }
   function p3Action(key) {
-    if (gamePaused||!p3)return;
+    if (gamePaused||mobileLandscapeBlocked||!p3)return;
     if (bathMode && (key==='rig'||key==='stock')) {
       if (!hearthHand.silos && !hearthHand.rack && !bathBusy()) {
         var tab=key==='rig'?'stones':'supply';
@@ -80487,7 +80765,17 @@
       return;
     }
     if(key==='wash') {if(sluiceStationCanOpen()) sluiceStationToggle();else showMsg('Return to the mill at the surface to wash your haul.');}
+    if(key==='air' && siphonAvailable()){
+      p4Fan.touchArmed=!p4Fan.touchArmed;
+      p4Fan.pointer=null; p4Fan.power=0;
+      if(p4Fan.touchArmed){p3Jet.pointer=null;p3Jet.armed=false;}
+      sfxPlay('ui-click');
+    }
+    if(key==='jet' || key==='dump' || key==='hide'){
+      p4Fan.touchArmed=false; p4Fan.pointer=null;
+    }
     if(key==='scoop')siphonToggle();
+    if(key==='zoom')toggleZoom();
     if(key==='tank')siphonCycle();
     if(key==='jet')p3ToggleJet();
     if(key==='cold'&&p3.pump>=2)p3Jet.cooling=!p3Jet.cooling;
@@ -80503,7 +80791,7 @@
     if(key==='bell')p3Invite();
     if(key==='vent'){p3.vent=!p3.vent;sfxPlay('ui-click');}
     if(key==='leave')bathExit();
-    if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg('Press H or tap the eye to bring back the instruments.');}
+    if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg(isMobile?'Tap the eye to restore instruments.':'Press H or tap the eye to bring back the instruments.');}
     if(key==='nav')p3Nav=!p3Nav;
     if(key==='cargo')cargoManifestToggle();
     if(key==='rig'||key==='book'||key==='weather'||key==='almanac')p3Open(key);
@@ -80546,6 +80834,26 @@
       if(!p3.hints)return '';
       if(alt>95)return '←  '+lunarRegion(lunarDestination())+'  →   /   '+Math.max(1,Math.ceil(LUNAR_CROSSING-alt))+' m to orbit';
       return alt>62?'A faint signal overhead. Keep climbing.':'';
+    }
+    if(isMobile){
+      if(p4Fan.touchArmed)return 'Drag to blow air · Tap Air to stow';
+      if(p3Jet.armed)return !siphonTotal()?'Tap Scoop to fill the jet':'Drag to spray · Tap Jet to stow';
+      if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard · Tap Baths in town';
+      if(siphon.equipped)return siphon.dump?'Dumping load':siphonTotal()?'Tap Dump to launch':'Drive over snow or water';
+      if(!p3.hints)return '';
+      if(player.fuel<maxFuel*.23 && player.y>SKY_ROWS*TILE)return p3.recall?'Low fuel · Tap Return':'Low fuel · Hold ↑ to climb';
+      for(var n=0;n<hollowsSites.length;n++){
+        var hollow=hollowsSites[n];
+        if(hollow.awake>.87&&!hollow.touched)return hollow.note;
+      }
+      if(p3.played<8)return 'Hold ↓ to dig · ↑ to fly';
+      if(p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
+      if(!p3Town())return '';
+      if(paydirt.pending && paydirt.pending.status==='ready')return 'Tap Collect to claim your wash';
+      if(p3.played<23)return 'Tap the red shop for supplies';
+      if(p3.played<30 && paydirtStored()+paydirtUsed()>0)return 'Tap Sluice to wash gravel';
+      if(p3.played<38 && !bathServed && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
+      return '';
     }
     if(p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
     if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   V  Bring to the baths';
@@ -80633,6 +80941,7 @@
     if(!p3UI)p3Build();
     if(cargoManifestOpen)return; // The cargo hold owns the desk until closed.
     var hide=gameWon||gameOver||sluiceStationOpen||ledgerOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
+    if(isMobile && hide && !p3UI.hidden)releaseFieldTouch();
     if(p3UI.hidden!==hide)p3UI.hidden=hide;
     if(hide || p3Pane) return;
     var now=performance.now();if(now-p3LastHud<87)return;p3LastHud=now;
@@ -80650,6 +80959,17 @@
     p3UI.className=(bathMode?'inside ':'')+(p3Watch&&!bathMode?'watch ':'')+(isMobile?'mobile':'');
     p3Text(a.cash,'$'+money.toLocaleString('en-US'));p3Text(a.count,p3.shells);
     if(bathMode){p3BathHud();return;}
+    if(isMobile){
+      p3Lit(a.air,p4Fan.touchArmed);
+      var closer=zoomMode==='in';
+      if(a.zoom.dataset.mode!==zoomMode){
+        a.zoom.dataset.mode=zoomMode;
+        a.zoom.innerHTML=p3Icon(closer?'wide':'zoom');
+        a.zoom.title=closer?'Zoom out':'Zoom in';
+      }
+      var eyeLabel=p3Watch?'Show instruments':'Hide instruments';
+      if(a.hide.title!==eyeLabel)a.hide.title=eyeLabel;
+    }
     a.count.parentNode.title='Shed shells unlock special tools';
     var mins=Math.floor(timeOfDay*1440)%1440;
     p3Text(a.clock,'Day '+p3.day+'  ·  '+('0'+Math.floor(mins/60)).slice(-2)+':'+('0'+mins%60).slice(-2));
@@ -80668,23 +80988,24 @@
     p3Text(a.load,used+' / '+maxCargo);
     p3Lit(a.cargo,used>=maxCargo || paydirtUsed()>=paydirtCapacity());
     var count=paydirtStored()+paydirtUsed();
-    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice'+(count?' · '+count:''));
+    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice'+(count?(isMobile?' ':' · ')+count:''));
     p3Lit(a.wash,!!(count || paydirt.pending)&&sluiceStationCanOpen());
     var waiting=bathGuests.filter(function(g){return !g.paid;}).length;
-    p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?' · '+waiting:''));
+    p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?(isMobile?' ':' · ')+waiting:''));
     p3Lit(a.scoop,siphon.equipped);p3Lit(a.jet,p3Jet.armed);p3Lit(a.cold,p3Jet.cooling);
     a.gate.hidden=!p3AtGate()||!p3.cistern;
-    p3Text(a.gate.querySelector('span'),(p3Gate?'Close':'Spillway')+' '+Math.ceil(p3.cistern/100)+' L');
+    p3Text(a.gate.querySelector('span'),(p3Gate?'Close':isMobile?'Gate':'Spillway')+(isMobile?'\n':' ')+Math.ceil(p3.cistern/100)+' L');
     p3Lit(a.gate,p3Gate);
     a.jet.hidden=!p3.pump;a.cold.hidden=!(p3.pump>=2 && p3Jet.armed);
     a.line.hidden=!p3.recall||d<1;a.line.disabled=p3.hold>0;
     a.dump.hidden=!(siphonTotal()||siphon.passenger);
     a.tank.hidden=!(siphonTotal()||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
-    p3Text(a.tank.querySelector('span'), tank.name+' '+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
+    p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
     var bearing=p3AimText();a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
     var str=p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
+    if(isMobile && str)a.tip.hidden=true;
   }
   // The field catalogue doubles as the rig's radio. The existing town shop
   // still carries consumables, exhaust cosmetics and the commodity board.
@@ -80697,17 +81018,19 @@
     var items=[
       component('drill','down','Drill','',''),
       {id:'pump',icon:'pump',name:['Hydrojet','Frost coil','Monsoon turbine','Monsoon turbine'][pump],
-       detail:['Fire a continuous stream of anything in your tank. Hold the mouse button to sweep material, throw a visitor or build a waterfall. Includes a first fill.',
+       detail:['Fire a continuous stream of anything in your tank. Hold and drag to sweep material, throw a visitor or build a waterfall. Includes a first fill.',
        'Freeze water as it leaves the nozzle. Make snowbanks underground, blast a tunnel full of powder, then scoop it back up.',
        'More than twice the original discharge. Brace against the recoil or use it to fly. Pull in whole banks of snow with the wider intake.',
        'The big turbine is fitted. Aim downward in flight and feel the thrust. Try water and snow in the same shaft.'][pump],
-       stat:['X to equip   /   160 L tank','C to chill   /   250 L tank','High thrust   /   380 L tank','X to equip   /   C to chill'][pump],level:pump,top:3,price:[85,245,960][pump],shells:[0,1,2][pump]},
+       stat:(isMobile ?
+         ['Tap Jet   /   160 L tank','Tap the snowflake to chill   /   250 L tank','High thrust   /   380 L tank','Tap Jet to equip and the snowflake to chill'] :
+         ['X to equip   /   160 L tank','C to chill   /   250 L tank','High thrust   /   380 L tank','X to equip   /   C to chill'])[pump],level:pump,top:3,price:[85,245,960][pump],shells:[0,1,2][pump]},
       {id:'signal',name:'Pearl seeker',icon:'locate',level:p3.signal,top:1,price:130,shells:1,
         detail:'A school of luminous motes drifts out of the lamp, pointing through the rock toward the next lost pearl. Follow the current.',
         stat:'Underground   /   Always active'},
       {id:'recall',name:'Rescue winch',icon:'line',level:p3.recall,top:1,price:380,shells:1,
         detail:'Pull your rig back to the depot with every last piece of ore. The line also catches you when your tank runs dry underground.',
-        stat:'U to return   /   20 s cooldown'},
+        stat:isMobile?'Tap Return   /   20 s cooldown':'U to return   /   20 s cooldown'},
       component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Tank upgrades include a refill.',maxFuel+' L in the current tank'),
       component('cargo','cargo','Cargo bay','Bring more ore home in a single expedition. Dirt travels in its own bin, separate from valuables.',maxCargo+' ore slots   /   '+paydirtCapacity()+' scoops'),
       component('booster','arrow','Lift engines','Shorter launches, harder braking, and stronger vertical thrust above and below ground.',Math.round(100*getBoosterThrustMult())+'% thrust'),
@@ -80741,13 +81064,14 @@
       maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();player.fuel=maxFuel;
     }
     sfxPlay('ui-confirm');saveNow('outfit');
-    p3Message=item.name+' fitted. '+(p3Tab==='pump'?(p3.pump===2?'Chiller on. Aim and hold to spray snow.':'Aim and hold to spray. X stows the nozzle.'):'Ready to go.');
+    p3Message=item.name+' fitted. '+(p3Tab==='pump'?(p3.pump===2?'Chiller on. Aim and hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Aim and hold to spray. X stows the nozzle.'):'Ready to go.');
     if(p3Tab==='drill')p3Message=drillModel(upgrades.drillLevel).name+' fitted.';
     p3Open('rig',true);
   }
   function p3Close() {
     p3Pane='';p3El.desk.hidden=true;p3El.desk.innerHTML='';p3Message='';
     p3El.game.hidden=false;
+    syncViewportKeys();
     p3LastHud=0;lastTime=performance.now();simDebt=0;
     Object.keys(keys).forEach(function(key){keys[key]=false;});
     canvas.focus({preventScroll:true});sfxPlay('ui-click');
@@ -80804,11 +81128,11 @@
       selected===row.top&&selected===fitted?'All ore tiers unlocked':
       selected===1?'Starting drill':
       selected===fitted?'Tier '+fitted+' of '+row.top:(gain>0?'+':'')+gain+'% cut speed';
-    return '<article class="hc-drill">'+
+    return '<article class="hc-drill"><div class="hc-preview">'+
       '<div class="hc-drill-stage">'+rigs+'</div>'+
       '<div class="hc-drill-rack" role="group" aria-label="Preview drill tiers">'+rack+'</div>'+
       '<div class="hc-drill-copy"><p>'+model.feature+'</p><strong>'+extra+'</strong></div>'+
-      '<div class="hc-drill-order"><button class="hc-buy" data-hc="'+command+'" '+(disabled?'disabled':'')+'>'+label+'</button>'+
+      '</div><div class="hc-drill-order"><button class="hc-buy" data-hc="'+command+'" '+(disabled?'disabled':'')+'>'+label+'</button>'+
       '<p class="hc-status" role="status">'+[p3Message,issue].filter(Boolean).join(' ')+'</p></div></article>';
   }
 
@@ -80842,7 +81166,7 @@
       return '<button data-hc="part-'+r.id+'" aria-pressed="'+(r.id===p3Tab)+'">'+p3Icon(r.icon)+'<span>'+r.name+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+p3Price(r)+'</b></button>';
     }).join('')+'</div>';
     if(row.id==='drill')return left+p3DrillBench(row,tier)+'</div>';
-    return left+'<article>'+p3Specimen(row)+'<div class="over">'+(row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop')+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+row.name+'</h3><p>'+row.detail+'</p><div class="hc-stat">'+row.stat+'</div><button class="hc-buy" data-hc="order" '+(fitted||issue?'disabled':'')+'>'+(fitted?'Fully fitted':'Install  ·  '+p3Price(row))+'</button><p class="hc-status" role="status">'+(p3Message||issue)+'</p></article></div>';
+    return left+'<article><div class="hc-preview">'+p3Specimen(row)+'<div class="over">'+(row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop')+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+row.name+'</h3><p>'+row.detail+'</p><div class="hc-stat">'+row.stat+'</div></div><div class="hc-part-order"><button class="hc-buy" data-hc="order" '+(fitted||issue?'disabled':'')+'>'+(fitted?'Fully fitted':'Install  ·  '+p3Price(row))+'</button><p class="hc-status" role="status">'+(p3Message||issue)+'</p></div></article></div>';
   }
   function p3FieldBook() {
     var h=hollowsNext();
@@ -80856,11 +81180,17 @@
       '<div class="hc-stat">'+hollowsFound()+' of '+hollowsSites.length+' pearls  ·  '+bathServed+' guests bathed</div>'+
       lunarLog()+
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
+      (isMobile ?
+      '<h4>Drive & explore</h4><p>Hold down on the pad to dig. Slide left or right to cut sideways. Hold up to fly and steer on the diagonals. If you get stuck underground, tap Get home in this journal.</p>'+
+      '<h4>Bring it home</h4><p>Stop at the pumps to refuel and sell ore. Tap Sluice to wash dirt. Each sale fills the spillway. Tap Gate near the starting shaft to send water down.</p>'+
+      '<h4>Fit your rig</h4><p>Tap Outfit and swipe up through the parts list. Select a drill tier to preview it. Town shop sells supplies for the Items wheel.</p>'+
+      '<h4>Play with water</h4><p>Tap Air and drag to push a wave across a pond. Tap Scoop and drive over water, snow or a resting visitor. Switch tanks by tapping the tank. Tap Dump to launch or equip a Jet and drag to spray.</p>'+
+      '<h4>Collect shells</h4><p>Tap Baths in town. Fill the tub, add coal, strike a spark and pump the bellows. Keep at least 40 L at 30–48°C for guests. Each completed soak earns $75 and a shell.</p>' :
       '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to boost down in the air and dig on contact. Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the red shop for supplies and exhausts.</p>'+
       '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
       '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. Each 18-second soak earns $75 and a shell, even while you mine.</p>'+
-      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div></article></div>';
+      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div>')+'</article></div>';
     return page;
   }
   function p3Open(page,keep,tier){
@@ -80868,23 +81198,32 @@
     if(!keep)p3Message='';
     if(!p3Pane) {
       Object.keys(keys).forEach(function(k){keys[k]=false;});
-      touch.active=false;p3Jet.pointer=null;surfaceSlimeGrabEnd(undefined,true);
+      if(typeof releaseFieldTouch==='function')releaseFieldTouch();
+      surfaceSlimeGrabEnd(undefined,true);
       sfxPlay('ui-click');
     }
     var scroll=p3El.desk.querySelector('.hc-list');
     var y=scroll?scroll.scrollTop:0;
     p3Pane=page;p3El.game.hidden=true;p3El.desk.hidden=false;
+    syncViewportKeys();
     var title=page==='tow'?'Recovery truck':page==='book'?'Field journal':page==='weather'?'Sky & weather':'Outfit the rig';
     var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+Math.floor(money*.10)+' (10% of your cash). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
       '<div class="hc-front hc-sky"><small>Weather</small><div>'+
       p3Btn('weather-clear','Clear','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-storm','Thunder','storm')+p3Btn('weather-snow','Snow','snow')+p3Btn('weather-squall','Squall','wind')+'</div>'+
       '<small>Wind  /  24-second gusts</small><div>'+p3Btn('wind-west','Blow west','west')+p3Btn('wind-auto','Natural','wind')+p3Btn('wind-east','Blow east','arrow')+'</div>'+
       '<small>Time of day</small><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div>'+
-      '<p>Hold Shift and aim the air hose to blow snow, smoke and water around your rig.</p></div>':p3Bench(tier);
+      '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':p3Bench(tier);
     p3El.desk.innerHTML='<div class="hc-window '+page+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header><h2>'+title+'</h2><span>$'+money.toLocaleString('en-US')+'</span>'+p3Icon('shell')+p3.shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
       inner+'<footer>'+ (page==='book'?p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Outfit','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
       p3Btn('book','Journal','map','J')+(p3Town()?p3Btn('shop','Town shop','gear'):p3Btn('rescue','Get home','line')) )+'<span>'+(saveLastOk?GAME_VERSION:'Save failed')+'</span></footer></div>';
-    var nc=p3El.desk.querySelector('.hc-list'); if(nc)nc.scrollTop=y;
+    var nc=p3El.desk.querySelector('.hc-list');
+    if(nc){
+      nc.scrollTop=y;
+      // Reopening the catalogue should reveal the last fitted or viewed
+      // part even when the toolbar has reduced the available height.
+      var selectedPart=nc.querySelector('[aria-pressed="true"]');
+      if(selectedPart)selectedPart.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
     var target=null;
     if(page==='rig'&&p3Tab==='drill'){
       p3DrawDrills();
@@ -95281,6 +95620,15 @@
   try {
     resize();
     window.addEventListener('resize', resize);
+    // Browser chrome and safe-area changes can resize the stage without
+    // firing a window resize. Use the final content box, never a device guess.
+    if (isMobile && window.ResizeObserver) {
+      var stageObserver = new ResizeObserver(function () {
+        var box = canvas.parentElement;
+        if (box.clientWidth !== viewW || box.clientHeight !== viewH) resize();
+      });
+      stageObserver.observe(canvas.parentElement);
+    }
     setupInput();
     setupSluiceStation();
     // v14.30 — ?cpuwater=1 forces the CPU water even on HTTPS, so the
@@ -95288,7 +95636,15 @@
     var _wantWGPULiquid = USE_WEBGPU_LIQUID &&
       !/[?&]cpuwater=1/i.test((window.location && window.location.search) || '');
     loadingTask('water', 'running', 'Creating the water backend and running its startup checks.');
-    liquidWGPU = (_wantWGPULiquid && window.LiquidWGPU) ? window.LiquidWGPU.create(liquidWGPUOpts()) : null;
+    // Some embedded mobile browsers expose a GPU stub which throws
+    // synchronously when asked for an adapter, before returning a promise.
+    try {
+      liquidWGPU = (_wantWGPULiquid && window.LiquidWGPU && (!isMobile || navigator.gpu)) ?
+        window.LiquidWGPU.create(liquidWGPUOpts()) : null;
+    } catch (gpuError) {
+      if (!isMobile) throw gpuError;
+      liquidWGPU = null;
+    }
     hearthFirePrepare();
     // v14.8 — WebGPU smoke port, Stage 1. Created dormant; it shares the
     // liquid module's GPUDevice (one WebGPU device for the whole game).
@@ -100747,11 +101103,11 @@
 
       // Resolve the graphics choice before allocating/warming the scene.
       // An explicit URL tier wins, then the saved player choice, then the
-      // existing desktop Extreme / mobile High defaults. Art-only URL presets
+      // desktop Extreme or mobile High (Low on limited phones). Art-only URL presets
       // apply on top of that choice and never cause a second resolution pass.
       try {
         var gmBootTier = gmDetectTier();
-        var gmBootPreset = isMobile ? 'high' : 'extreme';
+        var gmBootPreset = isMobile ? (gmBootTier === 'low' ? 'low' : 'high') : 'extreme';
         if (GM_AUTO_TIER) gmBootPreset = gmBootTier;
         var playerOptions = window.SluiceOptions;
         var savedGraphics = playerOptions && playerOptions.graphicsPreset();

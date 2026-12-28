@@ -112,7 +112,12 @@
                                      // from this at create; the v14.29 stress test ran exactly 120k
                                      // fine on WebGPU. CPU-fallback rest cost stays ~0 via the
                                      // v24.146 whole-body freeze.
-  var LIQUID_MAX_CELLS = LIQUID_MAX_PARTICLES * 9;
+  // CPU cell IDs must fit the open-addressed hash. Leave a quarter of
+  // its slots free even for a scattered load. The previous 1,080,000-cell
+  // arrays reserved 37 MiB beyond the usable range and a full hash would
+  // probe forever before ever reaching that cap.
+  var LIQUID_HASH_BITS = 18;
+  var LIQUID_MAX_CELLS = Math.min(LIQUID_MAX_PARTICLES * 9, 3 * (1 << (LIQUID_HASH_BITS - 2)));
   // Fine dry snow, material 5 in the existing MLS-MPM solver. Close-packed
   // micrograins, soft compression, frictional slip and little rebound.
   // edit2: js/liquid-wgpu.js (GPU kernels and f32 self-test reference).

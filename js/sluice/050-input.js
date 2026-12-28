@@ -88,20 +88,19 @@
     // input state any time we lose focus or visibility — also drop any
     // touch-d-pad state for the same reason.
     function clearAllInput() {
-      p3Jet.pointer=null;
+      releaseFieldTouch();
+      p4Fan.touchArmed = false;
       devWaterStop();
       gmTuningButtonSync();
       for (var k in keys) keys[k] = false;
-      dpad.left = dpad.right = dpad.up = dpad.down = false;
-      touch.active = false;
       player.thrusting = false;
       siphon.equipped = false; siphonStop();
       // Forget any in-flight multi-touch state too — otherwise the next
       // touch after returning to the tab might look like a continuation
       // of a touch the OS already cancelled, and the d-pad would lock on.
-      dpadTouchId = null;
-      shopTapCandidate = null;
       shopDrag = null;
+      ukPress = ukListDrag = null;
+      nsDrag.active = false;
       bathToolCancel(); hearthCancelDrag(); bathPtrDown = false;
       if (itemWheel.open) closeItemWheel(false);
     }
@@ -112,12 +111,15 @@
     function syncMobileOrientation() {
       var blocked = isMobile && window.innerWidth <= window.innerHeight;
       if (rotateScreen) rotateScreen.hidden = !blocked;
-      for (var i = 0; i < orientationControls.length; i++) {
+      // A resize must not unfreeze controls behind the pause or loading sheet.
+      if (window.SluiceLoading) window.SluiceLoading.syncInput();
+      else for (var i = 0; i < orientationControls.length; i++) {
         var control = document.getElementById(orientationControls[i]);
         if (control) control.inert = blocked || (control === canvas && sluiceStationOpen);
       }
       if (blocked === mobileLandscapeBlocked) return;
       mobileLandscapeBlocked = blocked;
+      simDebt = 0;
       if (blocked) {
         surfaceSlimeGrabEnd(undefined, true);
         clearAllInput();
@@ -139,6 +141,13 @@
     }
     window.addEventListener('resize', syncMobileOrientation);
     window.addEventListener('orientationchange', syncMobileOrientation);
+    window.addEventListener('pageshow', syncMobileOrientation);
+    // A phone can blur for a system gesture without ever hiding the tab.
+    // Release holds without depending on the OS to deliver touchend.
+    if (isMobile) window.addEventListener('blur', function () {
+      surfaceSlimeGrabEnd(undefined, true);
+      clearAllInput(); gpReleaseAll();
+    });
     if (window.visualViewport) window.visualViewport.addEventListener('resize', syncMobileOrientation);
     syncMobileOrientation();
     // The cover owns real touches. These guards also reject delayed events
@@ -221,9 +230,7 @@
     canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
     canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
     canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
-    // touchcancel fires when the browser interrupts a gesture (e.g. a
-    // system overlay taking focus). Treat it the same as touchend so the
-    // d-pad doesn't get stuck pressed.
+    // An interruption releases held controls without confirming a tap.
     canvas.addEventListener('touchcancel', handleTouchEnd, { passive: false });
 
     // Mouse fallback for non-mobile
@@ -257,6 +264,20 @@
   // the d-pad. dpad updates only respond to that specific touch.
   var dpadTouchId = null;
 
+  // A thumb held on the glass can outlive the scene it started in. Drop
+  // its ownership before opening a panel so late move/end events cannot
+  // drive the miner, spray or confirm a door when play resumes.
+  function releaseFieldTouch() {
+    dpadTouchId = null;
+    dpad.left = dpad.right = dpad.up = dpad.down = false;
+    shopTapCandidate = null;
+    touch.active = false;
+    p3Jet.pointer = null;
+    p4Fan.pointer = null;
+    p4Fan.power = 0;
+    if (typeof p3HeldButtons !== 'undefined') p3HeldButtons = {};
+  }
+
   // v26.20 — a press that lands ON the shop building but INSIDE the d-pad zone
   // is ambiguous: a sustained HOLD means "drive/thrust" (must not open the
   // shop, per isInDpadZone), but a quick TAP means "enter the shop". We can
@@ -283,11 +304,21 @@
     }
   }
   function handleTouchEnd(e) {
-    if (e.type === 'touchcancel') surfaceSlimeGrabEnd(undefined, true);
-    e.preventDefault();
+    var cancelled = e.type === 'touchcancel';
+    if (e.cancelable) e.preventDefault();
     for (var i = 0; i < e.changedTouches.length; i++) {
-      processPointerUp(e.changedTouches[i].identifier);
+      var id = e.changedTouches[i].identifier;
+      if (cancelled) {
+        if (ukPress && ukPress.pointer === id) ukPress = null;
+        if (ukListDrag && ukListDrag.pointer === id) ukListDrag = null;
+        if (shopDrag && shopDrag.id === id) shopDrag = null;
+        if (nsDrag.id === id) nsDrag.active = false;
+        if (shopTapCandidate && shopTapCandidate.id === id) shopTapCandidate = null;
+        surfaceSlimeGrabEnd(id, true);
+      }
+      processPointerUp(id);
     }
+    if (!e.touches.length) touch.active = false;
   }
   function handleMouseDown(e) {
     var p = canvasPos(e.clientX, e.clientY);
@@ -315,13 +346,13 @@
   function handleMouseUp() { processPointerUp('mouse'); }
 
   function processPointerDown(x, y, id, right) {
-    if (sluiceStationOpen || cargoManifestOpen) return;
+    if (introPhase !== 'done' || sluiceStationOpen || cargoManifestOpen || p3Pane || bathFading) return;
     if (gamePaused || mobileLandscapeBlocked) return;
     if (UI_NEW && gameOver) return;
     if (bathMode) return; // The room owns pointer input, including right clicks.
     if (lunarActive) {
       if (!right && lunarReturnHit(x,y)) lunarRequestReturn();
-      else if (!right && isInDpadZone(x,y)) { dpadTouchId=id; updateDpad(x,y); }
+      else if (!right && dpadTouchId===null && isInDpadZone(x,y)) { dpadTouchId=id; updateDpad(x,y); }
       return;
     }
     // Right click is a location-independent dump, including over buildings.
@@ -332,6 +363,17 @@
     touch.y = y;
     touch.startX = x;
     touch.startY = y;
+
+    // The shop paints over the canvas ITEMS key. A touch in that corner
+    // belongs to the shop even when the key would be underneath it.
+    if (UI_NEW && shopState !== 'closed') {
+      handleShopInteriorPointerDown(x, y, id);
+      return;
+    }
+    if (shopOpen) {
+      handleShopPointerDown(x, y, id);
+      return;
+    }
 
     // v11.56 — Item wheel: click-toggle, not hold-release. While the wheel
     // is open a tap resolves at once — on a wedge it fires that item, on
@@ -348,20 +390,6 @@
     }
     if (UI_NEW && isMobile && pointInItemWheelButton(x, y)) {
       openItemWheel(id);
-      return;
-    }
-
-    // v11.13 — Walk-up shop interior owns all input while open.
-    if (UI_NEW && shopState !== 'closed') {
-      handleShopInteriorPointerDown(x, y, id);
-      return;
-    }
-
-    // Shop-open path takes precedence over HUD chips so the player can
-    // freely scroll/tap inside the shop without accidentally firing a bomb
-    // by tapping near where its HUD chip used to be.
-    if (shopOpen) {
-      handleShopPointerDown(x, y, id);
       return;
     }
 
@@ -398,9 +426,17 @@
       return;
     }
 
+    if (p4Fan.touchArmed && siphonAvailable() && !isInDpadZone(x,y)) {
+      if (p4Fan.pointer === null) {
+        p4Fan.pointer = id;
+        p4Fan.aimX = x; p4Fan.aimY = y;
+      }
+      return;
+    }
     if (!right && p3Jet.armed && siphonAvailable() && !isInDpadZone(x, y) && y < screenH * worldScale) {
+      if (p3Jet.pointer !== null) return;
       p3Jet.x=x; p3Jet.y=y; p3Jet.pointer=id;
-      if (!siphonTotal()) showMsg('Empty nozzle. Press F and drive over water or snow.');
+      if (!siphonTotal()) showMsg(isMobile ? 'Tap Scoop and drive over water or snow.' : 'Empty nozzle. Press F and drive over water or snow.');
       return;
     }
     // Visible soft residents own a direct grab ahead of the building behind
@@ -442,6 +478,7 @@
     // and a diagonal (up + L/R) thrusts and rotates at once. It always fed the
     // same moveU/moveL/moveR as the pad (see 080), so flight feel is unchanged.
     if (isInDpadZone(x, y)) {
+      if (dpadTouchId !== null) return;
       // v26.20 — if this press also lands on the shop building, remember it as a
       // tap candidate. We still claim it as a d-pad touch below (so a HOLD drives
       // immediately and feels identical), but processPointerUp will re-interpret
@@ -450,7 +487,10 @@
       // entirely under the d-pad and the press-down path (above) is suppressed.
       if (UI_NEW && shopState === 'closed' && !gameOver && !gameWon) {
         var swx = x / worldScale + cam.x, swy = y / worldScale + cam.y;
-        if (isPointOnShop(swx, swy)) {
+        // Prefer a steering tap if there is a clear, thumb-sized patch
+        // of shop to its left. Only use the fallback for a covered door.
+        var shopLeft = (nearestTownStationCol() * TILE + TILE / 2 - SHOP_HALF_W - cam.x) * worldScale;
+        if (shopLeft > DPAD_CX - DPAD_SIZE * .91 - 44 && isPointOnShop(swx, swy)) {
           shopTapCandidate = { id: id, x: x, y: y, t: performance.now() };
         }
       }
@@ -482,18 +522,19 @@
     // desktop there is nothing to hold: suppressing a real mouse click there
     // just ate legitimate shop clicks. v26.20 — bail on desktop.
     if (!isMobile) return false;
-    // Match the ACTUAL d-pad footprint: updateDpad's touch radius and the drawn
-    // disc are both DPAD_SIZE * 0.85. The old full-DPAD_SIZE circle reached ~18%
-    // past the visible ring, and on a short landscape viewport that oversized
-    // ring swallowed the whole station building, killing tap-to-enter.
+    // Hit the edge of the painted bezel, not just the arrow segments.
     var lDx = x - DPAD_CX, lDy = y - DPAD_CY;
-    var r = DPAD_SIZE * 0.85;
+    var r = DPAD_SIZE * 0.91;
     return (lDx * lDx + lDy * lDy) < r * r;
   }
 
   function processPointerMove(x, y, id) {
-    if (cargoManifestOpen) return;
+    if (cargoManifestOpen || sluiceStationOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
     if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
+    if (id === p4Fan.pointer) {
+      p4Fan.aimX = x; p4Fan.aimY = y;
+      return;
+    }
     if (p3Jet.armed && (id === 'mouse' || id === p3Jet.pointer)) {
       p3Jet.x=x;p3Jet.y=y;
       if(id===p3Jet.pointer)return;
@@ -531,13 +572,14 @@
     }
   }
   function processPointerUp(id) {
-    if (lunarActive) {
-      if (id===dpadTouchId) {
-        dpadTouchId=null; dpad.left=dpad.right=dpad.up=dpad.down=false;
-      }
-      return;
+    // Release the owning thumb even when a second finger opened a panel.
+    if (id === undefined || id === dpadTouchId) {
+      dpadTouchId = null;
+      dpad.left = dpad.right = dpad.up = dpad.down = false;
     }
+    if (id === p4Fan.pointer) p4Fan.pointer = null;
     if (id === p3Jet.pointer) p3Jet.pointer=null;
+    if (lunarActive) return;
     surfaceSlimeGrabEnd(id, false);
     siphonPointerUp(id);
     if (cargoManifestOpen) { touch.active = false; return; }
@@ -551,12 +593,6 @@
     if (shopOpen) {
       handleShopPointerUp(id);
       return;
-    }
-    // Only releasing the d-pad's owning touch clears the d-pad. Other
-    // fingers lifting (button taps, etc.) leave movement intact.
-    if (id === undefined || id === dpadTouchId) {
-      dpadTouchId = null;
-      dpad.left = dpad.right = dpad.up = dpad.down = false;
     }
     // v26.20 — resolve a shop-tap candidate: a quick, low-movement release still
     // on the building enters the shop even though the press began inside the
@@ -573,10 +609,7 @@
       }
       shopTapCandidate = null;
     }
-    // touch.active mirrors "is the mouse currently held" semantics on
-    // desktop. Always clear on mouse-up; on touch, only clear when no
-    // touches remain (we can't know that here, but it's set true on
-    // every down anyway so this is a soft truth).
+    // handleTouchEnd clears the flag after the final contact lifts.
     if (id === 'mouse' || id === undefined) touch.active = false;
   }
 
@@ -593,9 +626,10 @@
     // so a slightly-off press flipped on an adjacent arrow constantly.
     var dx = x - DPAD_CX;
     var dy = y - DPAD_CY;
-    var R = DPAD_SIZE * 0.85;        // outer touch radius (matches the visual ring)
+    var R = DPAD_SIZE * 0.85;
     var dist = Math.sqrt(dx * dx + dy * dy);
-    if (dist >= R) return;           // touch isn't in the d-pad zone
+    // Once acquired, follow the thumb past the bezel. Releasing or
+    // centering it stops motion. A sliding thumb no longer cuts thrust.
 
     // Centre-hub deadzone — stops "phantom" inputs when the finger hovers
     // over the hub. Scales with the d-pad.
@@ -676,6 +710,7 @@
   // trigger keys so they do not immediately re-fire.
   function enterShopFloor() {
     if (shopState !== 'closed') return;
+    releaseFieldTouch();
     shopState = 'floor';
     // The low panel thunk (SFX_BIBLE §2.11: ui-open serves open AND close;
     // nsExitShop replays it pitched down). Engine-guarded shim from 080.

@@ -1,6 +1,7 @@
   // Instrument rail and field book. Native hit targets keep the
   // canvas for driving, dragging a visitor or firing the nozzle.
   var p3UI=null,p3El={},p3Tab='drill',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
+  var p3HeldButtons = {};
   var p3Icons = {
     mark:'M2 4h5v4l9 7h6v4h-8L2 10z M4 14l8 6 M13 5h8l-3 4h-3z',
     shell:'M6 19Q-1 9 5 5Q12 -1 19 5Q25 10 17 19L18 21H6Z M11 18Q3 8 6 5 M13 18Q20 10 18 4 M12 18V3 M9 18L2 9 M15 18L22 9 M7 18H17',
@@ -24,7 +25,9 @@
     close:'M5 5l14 14M19 5L5 19', line:'M5 13a7 7 0 1 0 14 0M5 13l4 3M12 11V2L8 6m4-4 4 4',
     prism:'M2 10l5-6h10l5 6-10 11zM2 10h20M8 10l4 11 4-11-4-6z',
     arrow:'M4 12h16m-6-6 6 6-6 6',
-    eye:'M2 12Q12-3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'
+    eye:'M2 12Q12-3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+    zoom:'M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6M6.5 10h7M10 6.5v7',
+    wide:'M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6M6.5 10h7'
   };
   function p3Icon(name) {
     return '<svg aria-hidden="true" class="hc-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+p3Icons[name]+'"/></svg>';
@@ -37,7 +40,8 @@
     var root=document.createElement('div');root.id='hc';
     root.innerHTML=
       '<div id="hc-game">'+
-      '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Wind, sky and weather"><i id="hc-sun"></i><span id="hc-clock"></span><span id="hc-wind"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+'</div>'+
+      '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Wind, sky and weather"><i id="hc-sun"></i><span id="hc-clock"></span><span id="hc-wind"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+
+      (isMobile?p3Btn('zoom','','zoom','','Zoom in'):'')+'</div>'+
       '<div class="hc-right hc-group"><b id="hc-cash"></b><button id="hc-stock" data-hc="stock" title="Restock coal or spring water"></button><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
       '<div id="hc-outdoors"><div id="hc-rail">'+
       '<div class="hc-instruments">'+
@@ -45,7 +49,9 @@
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
       '<button id="hc-cargo" data-hc="cargo" title="Inspect cargo [I]" aria-haspopup="dialog" aria-keyshortcuts="i">'+p3Icon('cargo')+'<span><small>Cargo</small><b id="hc-load"></b></span><kbd>I</kbd></button></div>'+
       '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Outfit','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
-      '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch (right click)')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
+      '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
+      (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
+      p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
       '<div id="hc-cue"></div>'+
       '</div>'+
@@ -59,10 +65,44 @@
     if (typeof bathWallBuild === 'function') bathWallBuild(root);
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
+    function activate(b) {
+      if(b.disabled || mobileLandscapeBlocked || b.closest('[hidden],[inert]'))return;
+      p3Action(b.dataset.hc);
+      if(!p3Pane&&!cargoManifestOpen&&!sluiceStationOpen){b.blur();canvas.focus({preventScroll:true});}
+    }
     root.addEventListener('click',function(e){
       var b=e.target.closest('[data-hc]'); if(!b||b.disabled)return;
-      e.stopPropagation();p3Action(b.dataset.hc); if(!p3Pane&&!cargoManifestOpen){b.blur();canvas.focus({preventScroll:true});}
+      e.stopPropagation();activate(b);
     });
+    if(isMobile){
+      p3El.tip.title='Show or hide bearing';
+      p3El.cargo.title='Inspect cargo';
+      // Browsers suppress the compatibility click while a second thumb
+      // drives the rig. Own touch taps only on the non-scrolling field
+      // controls, leaving keyboard, mouse, dialogs and bath trays native.
+      function fieldTap(e) {
+        for(var i=0;i<e.changedTouches.length;i++){
+          var t=e.changedTouches[i], id=t.identifier;
+          if(e.type==='touchstart'){
+            if(bathMode || bathFading || introPhase!=='done')continue;
+            var b=t.target.closest('[data-hc]');
+            if(!b || b.disabled)continue;
+            p3HeldButtons[id]=b;
+            if(e.cancelable)e.preventDefault();
+          }else{
+            var held=p3HeldButtons[id];
+            if(!held)continue;
+            delete p3HeldButtons[id];
+            if(e.cancelable)e.preventDefault();
+            if(e.type==='touchend' && !bathMode && !bathFading &&
+                held.contains(document.elementFromPoint(t.clientX,t.clientY)))activate(held);
+          }
+        }
+      }
+      ['touchstart','touchend','touchcancel'].forEach(function(type){
+        p3El.game.addEventListener(type,fieldTap,{passive:false});
+      });
+    }
     root.addEventListener('contextmenu',function(e){e.preventDefault();});
     if(!p3El.bath||!ENABLE_BATH)p3El.bath.hidden=true;
   }
@@ -86,7 +126,7 @@
     e.preventDefault();if(!e.repeat)p3Action(actions[k]);return true;
   }
   function p3Action(key) {
-    if (gamePaused||!p3)return;
+    if (gamePaused||mobileLandscapeBlocked||!p3)return;
     if (bathMode && (key==='rig'||key==='stock')) {
       if (!hearthHand.silos && !hearthHand.rack && !bathBusy()) {
         var tab=key==='rig'?'stones':'supply';
@@ -99,7 +139,17 @@
       return;
     }
     if(key==='wash') {if(sluiceStationCanOpen()) sluiceStationToggle();else showMsg('Return to the mill at the surface to wash your haul.');}
+    if(key==='air' && siphonAvailable()){
+      p4Fan.touchArmed=!p4Fan.touchArmed;
+      p4Fan.pointer=null; p4Fan.power=0;
+      if(p4Fan.touchArmed){p3Jet.pointer=null;p3Jet.armed=false;}
+      sfxPlay('ui-click');
+    }
+    if(key==='jet' || key==='dump' || key==='hide'){
+      p4Fan.touchArmed=false; p4Fan.pointer=null;
+    }
     if(key==='scoop')siphonToggle();
+    if(key==='zoom')toggleZoom();
     if(key==='tank')siphonCycle();
     if(key==='jet')p3ToggleJet();
     if(key==='cold'&&p3.pump>=2)p3Jet.cooling=!p3Jet.cooling;
@@ -115,7 +165,7 @@
     if(key==='bell')p3Invite();
     if(key==='vent'){p3.vent=!p3.vent;sfxPlay('ui-click');}
     if(key==='leave')bathExit();
-    if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg('Press H or tap the eye to bring back the instruments.');}
+    if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg(isMobile?'Tap the eye to restore instruments.':'Press H or tap the eye to bring back the instruments.');}
     if(key==='nav')p3Nav=!p3Nav;
     if(key==='cargo')cargoManifestToggle();
     if(key==='rig'||key==='book'||key==='weather'||key==='almanac')p3Open(key);
@@ -158,6 +208,26 @@
       if(!p3.hints)return '';
       if(alt>95)return '←  '+lunarRegion(lunarDestination())+'  →   /   '+Math.max(1,Math.ceil(LUNAR_CROSSING-alt))+' m to orbit';
       return alt>62?'A faint signal overhead. Keep climbing.':'';
+    }
+    if(isMobile){
+      if(p4Fan.touchArmed)return 'Drag to blow air · Tap Air to stow';
+      if(p3Jet.armed)return !siphonTotal()?'Tap Scoop to fill the jet':'Drag to spray · Tap Jet to stow';
+      if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard · Tap Baths in town';
+      if(siphon.equipped)return siphon.dump?'Dumping load':siphonTotal()?'Tap Dump to launch':'Drive over snow or water';
+      if(!p3.hints)return '';
+      if(player.fuel<maxFuel*.23 && player.y>SKY_ROWS*TILE)return p3.recall?'Low fuel · Tap Return':'Low fuel · Hold ↑ to climb';
+      for(var n=0;n<hollowsSites.length;n++){
+        var hollow=hollowsSites[n];
+        if(hollow.awake>.87&&!hollow.touched)return hollow.note;
+      }
+      if(p3.played<8)return 'Hold ↓ to dig · ↑ to fly';
+      if(p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
+      if(!p3Town())return '';
+      if(paydirt.pending && paydirt.pending.status==='ready')return 'Tap Collect to claim your wash';
+      if(p3.played<23)return 'Tap the red shop for supplies';
+      if(p3.played<30 && paydirtStored()+paydirtUsed()>0)return 'Tap Sluice to wash gravel';
+      if(p3.played<38 && !bathServed && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
+      return '';
     }
     if(p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
     if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   V  Bring to the baths';
@@ -245,6 +315,7 @@
     if(!p3UI)p3Build();
     if(cargoManifestOpen)return; // The cargo hold owns the desk until closed.
     var hide=gameWon||gameOver||sluiceStationOpen||ledgerOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
+    if(isMobile && hide && !p3UI.hidden)releaseFieldTouch();
     if(p3UI.hidden!==hide)p3UI.hidden=hide;
     if(hide || p3Pane) return;
     var now=performance.now();if(now-p3LastHud<87)return;p3LastHud=now;
@@ -262,6 +333,17 @@
     p3UI.className=(bathMode?'inside ':'')+(p3Watch&&!bathMode?'watch ':'')+(isMobile?'mobile':'');
     p3Text(a.cash,'$'+money.toLocaleString('en-US'));p3Text(a.count,p3.shells);
     if(bathMode){p3BathHud();return;}
+    if(isMobile){
+      p3Lit(a.air,p4Fan.touchArmed);
+      var closer=zoomMode==='in';
+      if(a.zoom.dataset.mode!==zoomMode){
+        a.zoom.dataset.mode=zoomMode;
+        a.zoom.innerHTML=p3Icon(closer?'wide':'zoom');
+        a.zoom.title=closer?'Zoom out':'Zoom in';
+      }
+      var eyeLabel=p3Watch?'Show instruments':'Hide instruments';
+      if(a.hide.title!==eyeLabel)a.hide.title=eyeLabel;
+    }
     a.count.parentNode.title='Shed shells unlock special tools';
     var mins=Math.floor(timeOfDay*1440)%1440;
     p3Text(a.clock,'Day '+p3.day+'  ·  '+('0'+Math.floor(mins/60)).slice(-2)+':'+('0'+mins%60).slice(-2));
@@ -280,21 +362,22 @@
     p3Text(a.load,used+' / '+maxCargo);
     p3Lit(a.cargo,used>=maxCargo || paydirtUsed()>=paydirtCapacity());
     var count=paydirtStored()+paydirtUsed();
-    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice'+(count?' · '+count:''));
+    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice'+(count?(isMobile?' ':' · ')+count:''));
     p3Lit(a.wash,!!(count || paydirt.pending)&&sluiceStationCanOpen());
     var waiting=bathGuests.filter(function(g){return !g.paid;}).length;
-    p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?' · '+waiting:''));
+    p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?(isMobile?' ':' · ')+waiting:''));
     p3Lit(a.scoop,siphon.equipped);p3Lit(a.jet,p3Jet.armed);p3Lit(a.cold,p3Jet.cooling);
     a.gate.hidden=!p3AtGate()||!p3.cistern;
-    p3Text(a.gate.querySelector('span'),(p3Gate?'Close':'Spillway')+' '+Math.ceil(p3.cistern/100)+' L');
+    p3Text(a.gate.querySelector('span'),(p3Gate?'Close':isMobile?'Gate':'Spillway')+(isMobile?'\n':' ')+Math.ceil(p3.cistern/100)+' L');
     p3Lit(a.gate,p3Gate);
     a.jet.hidden=!p3.pump;a.cold.hidden=!(p3.pump>=2 && p3Jet.armed);
     a.line.hidden=!p3.recall||d<1;a.line.disabled=p3.hold>0;
     a.dump.hidden=!(siphonTotal()||siphon.passenger);
     a.tank.hidden=!(siphonTotal()||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
-    p3Text(a.tank.querySelector('span'), tank.name+' '+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
+    p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
     var bearing=p3AimText();a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
     var str=p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
+    if(isMobile && str)a.tip.hidden=true;
   }

@@ -284,7 +284,7 @@
 #game-pause .pause-setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 20px; margin-top: 12px; }
 #game-pause .pause-setting > label, #game-pause .pause-setting > span, #game-pause .pause-setting-switch > div > span { color: var(--menu-text); font-size: 13px; }
 #game-pause output { color: var(--menu-body); font-size: 12px; font-variant-numeric: tabular-nums; }
-#game-pause input[type="range"] { appearance: none; grid-column: 1 / -1; width: 100%; height: 30px; margin: 1px 0 0; background: transparent; cursor: pointer; touch-action: pan-y; }
+#game-pause input[type="range"] { appearance: none; grid-column: 1 / -1; width: 100%; height: 44px; margin: 1px 0 0; background: transparent; cursor: pointer; touch-action: pan-y; }
 #game-pause input[type="range"]::-webkit-slider-runnable-track { height: 4px; background: var(--menu-weld); border: 1px solid var(--menu-edge); }
 #game-pause input[type="range"]::-webkit-slider-thumb { appearance: none; width: 14px; height: 20px; margin-top: -9px; border: 2px solid var(--menu-gold-text); border-radius: 1px; background: var(--menu-gold); }
 #game-pause input[type="range"]::-moz-range-track { height: 4px; background: var(--menu-weld); border: 1px solid var(--menu-edge); }
@@ -343,6 +343,45 @@
   #game-pause .pause-audio-section > .pause-setting:first-of-type { margin-bottom: 12px; }
 }
 
+/* Short views keep all pause actions visible above the browser controls.
+   The header stays put while help and settings scroll independently. */
+#game-pause .pause-body { touch-action: pan-y; }
+#game-pause .pause-touch .pause-bindings > div {
+  display: grid; grid-template-columns: minmax(115px, 28%) 1fr; padding: 10px 0;
+  align-items: baseline; gap: 12px; border-bottom: 1px solid var(--menu-highlight);
+}
+#game-pause .pause-touch dt { color: var(--menu-gold-hi); }
+#game-pause .pause-touch dd { text-align: left; color: var(--menu-body); font: 14px/1.4 var(--font-body); }
+@media (max-height: 440px) and (orientation: landscape) {
+  #game-pause { padding: 6px; }
+  #game-pause .pause-card[data-page="main"] { width: 436px; }
+  #game-pause .pause-header, #game-pause .pause-card:not([data-page="main"]) .pause-header {
+    display: flex; justify-content: center; align-items: center;
+    min-height: 46px; padding: 0 86px;
+  }
+  #game-pause .pause-title, #game-pause .pause-card[data-page="main"] .pause-title {
+    padding: 0; text-align: center; font-size: 20px;
+  }
+  #game-pause .pause-close { top: 1px; right: 5px; }
+  #game-pause .pause-back { position: absolute; top: 1px; left: 5px; margin: 0; }
+  #game-pause .pause-body { padding: 3px 14px 7px; }
+  #game-pause .pause-page { gap: 9px; }
+  #game-pause .pause-page[data-pause-page="main"] { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+  #game-pause .pause-nav, #game-pause .pause-nav.pause-primary, #game-pause .pause-new-run {
+    margin: 0; min-height: 44px; padding: 6px 11px; font-size: 13px; gap: 6px; text-align: left;
+  }
+  #game-pause .pause-nav.pause-primary { grid-column: 1 / -1; }
+  #game-pause .pause-page[data-pause-page="main"] .pause-new-run { color: var(--menu-body); }
+  #game-pause .pause-card[data-page="main"] .pause-footer { padding: 0 26px 5px; }
+  #game-pause .pause-section { padding-bottom: 0; }
+  #game-pause .pause-section h3 { margin-bottom: 5px; }
+  #game-pause .pause-audio-section { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; }
+  #game-pause .pause-audio-section h3, #game-pause .pause-audio-section > .pause-setting:first-of-type { grid-column: 1 / -1; }
+  #game-pause .pause-audio-section .pause-setting { margin-top: 0; }
+  #game-pause .pause-card[data-page="restart"] { width: 490px; }
+  #game-pause [data-pause-page="restart"] { display: grid; grid-template-columns: 1fr 1fr; }
+  #game-pause [data-pause-page="restart"] p { grid-column: 1 / -1; }
+}
 /* Recovery keeps the same quiet gunmetal and brass as the pause menu. */
 #game-death {
   position: absolute;
@@ -435,4 +474,111 @@
   #gm-death-cause { margin: 4px 0 6px; }
   #gm-death-kept { margin-top: 6px; }
   #game-death .death-actions { padding-block: 8px; }
+}
+
+@media (max-height: 275px) and (orientation: landscape) {
+  #game-death { padding: 6px; }
+  #game-death .death-actions { padding: 5px 16px 7px; }
+}
+
+/* Fit the full loss and recovery summary above a reachable action, including
+   when browser bars or the display cutout reduce the game area. */
+.game-canvas-area:has(#game-death:not([hidden])) { touch-action: pan-y; }
+#game-death { container: recovery / size; }
+@container recovery (max-height: 302px) and (min-width: 424px) {
+  #game-death .death-card { width: 510px; }
+  #game-death .death-body {
+    padding: 10px 14px 0;
+    display: grid;
+    grid-template-columns: 40% 1fr;
+    grid-template-rows: auto 1fr auto;
+    column-gap: 12px;
+  }
+  #gm-death-title { font-size: 20px; }
+  #gm-death-cause { margin: 4px 0 0; font-size: 12px; }
+  #game-death .death-summary { grid-column: 2; grid-row: 1 / span 2; font-size: 12px; }
+  #game-death .death-summary > div { padding: 2px 0; gap: 0 6px; }
+  #game-death .death-summary .death-balance { margin-top: 3px; padding-top: 4px; }
+  #gm-death-kept { grid-column: 1 / -1; margin: 6px 0 0; font-size: 11px; }
+  #game-death .death-actions { padding: 9px 14px; }
+}
+
+/* The field desk is native UI over a frozen playfield. Let each scroll
+   surface consume its own swipes, even on a stage that suppresses panning. */
+.game-canvas-area:has(#hc-desk:not([hidden])) { touch-action: auto; }
+#hc #hc-desk .hc-window { max-width: 100%; }
+#hc #hc-desk .hc-window button { min-width: 44px; min-height: 44px; }
+#hc #hc-desk .hc-window :is(.hc-list, .hc-pages, .hc-front, article) { touch-action: pan-y; overscroll-behavior: contain; }
+#hc #hc-desk .hc-bench .hc-preview, #hc #hc-desk .hc-part-order { display: contents; }
+#hc #hc-desk .hc-drill-rack { touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
+#hc #hc-desk .hc-bench article { min-width: 0; }
+#hc #hc-desk .hc-list button { white-space: normal; }
+#hc #hc-desk .hc-list b { flex-shrink: 0; }
+#hc #hc-desk .hc-window .hc-status:empty { display: none; }
+@media (max-height: 590px) {
+  #hc #hc-desk { grid-template-rows: minmax(0,1fr); grid-template-columns: minmax(0,1fr); }
+  #hc #hc-desk .hc-window :is(header,footer) { padding: 2px 9px; gap: 7px; }
+  #hc #hc-desk .hc-window header > svg { margin-right: -3px; }
+  #hc #hc-desk .hc-window header h2 { font-size: 20px; }
+  #hc #hc-desk .hc-bench article {
+    display: flex; flex-direction: column; overflow: hidden; padding: 5px 8px; gap: 4px;
+  }
+  #hc #hc-desk .hc-bench .hc-preview {
+    display: flex; flex-direction: column; flex: 1; gap: 5px; min-height: 0;
+    overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  }
+  #hc #hc-desk .hc-preview > * { flex-shrink: 0; }
+  #hc #hc-desk .hc-preview .hc-drill-rack { margin: 0; padding: 2px 0; }
+  #hc #hc-desk .hc-preview .hc-drill-copy { padding-bottom: 4px; }
+  #hc #hc-desk .hc-preview .hc-plate { height: 70px; margin: 0; }
+  #hc #hc-desk .hc-preview h3 { margin: 0; }
+  #hc #hc-desk .hc-bench :is(.hc-drill-order, .hc-part-order) {
+    display: flex; flex: none; gap: 6px; align-items: center;
+  }
+  #hc #hc-desk .hc-bench .hc-buy { flex: 1; padding: 4px 8px; white-space: normal; }
+  #hc #hc-desk .hc-bench .hc-status { flex: 1; margin: 0; font-size: 12px; }
+  #hc #hc-desk .hc-list { padding: 5px; }
+}
+@container (max-width: 675px) {
+  #hc #hc-desk .hc-window.rig .hc-bench { grid-template-columns: 35% 65%; }
+  #hc #hc-desk .hc-window.rig .hc-list button { display: block; padding: 5px; }
+  #hc #hc-desk .hc-list :is(small,svg) { display: none; }
+  #hc #hc-desk .hc-list b { display: block; margin-top: 2px; }
+  #hc #hc-desk .hc-window footer > span { display: none; }
+  #hc #hc-desk .hc-bench .hc-buy, #hc #hc-desk .hc-bench .hc-status { font-size: 11px; }
+  #hc #hc-desk .hc-window .hc-sky button { padding: 4px 2px; gap: 4px; }
+}
+@container (max-width: 530px) {
+  #hc #hc-desk .hc-window header h2 { font-size: 16px; }
+  #hc #hc-desk .hc-window .hc-sky button { flex-direction: column; }
+  #hc #hc-desk .hc-drill-stage > div { display: block; }
+}
+/* Keep the tray and the sample side by side with browser toolbars up. */
+@container (max-width: 510px) and (max-height: 350px) {
+  #hc #hc-hold .hold-body {
+    grid-template-columns: minmax(0,1.32fr) minmax(0,1fr); grid-template-rows: minmax(0,1fr); gap: 8px;
+  }
+  #hc #hc-hold .hold-grid { grid-template-columns: repeat(4,minmax(44px,1fr)); }
+  #hc #hc-hold .hold-grid > i:nth-child(n+5) { display: none; }
+  #hc #hc-hold .hold-inspect { display: flex; margin: 0; }
+  #hc #hc-hold .hold-detail { border: 0; border-top: 3px solid #0c151d; }
+}
+/* With both address and tab bars showing, keep the purchase at the
+   bottom of its own column, level with the navigation on the left. */
+@media (max-height: 305px) and (orientation: landscape) {
+  #hc #hc-desk .hc-window.rig { position: relative; --parts: 41%; }
+  #hc #hc-desk .hc-window.rig .hc-bench { grid-template-columns: var(--parts) minmax(0,1fr); }
+  #hc #hc-desk .hc-window.rig footer { padding-right: calc(100% - var(--parts)); gap: 5px; }
+  #hc #hc-desk .hc-window.rig footer > span { display: none; }
+  #hc #hc-desk .hc-bench :is(.hc-drill-order, .hc-part-order) {
+    position: absolute; left: calc(var(--parts) + 6px); right: 6px; bottom: 2px; z-index: 1;
+  }
+  #hc #hc-desk .hc-window.rig .hc-preview { gap: 3px; }
+  #hc #hc-desk .hc-window.rig .hc-status { font-size: 11px; }
+  @container (max-width: 675px) {
+    #hc #hc-desk .hc-window.rig { --parts: 35%; }
+    #hc #hc-desk .hc-window.rig footer { padding-left: 4px; }
+    #hc #hc-desk .hc-window.rig footer button { padding-inline: 4px; }
+    #hc #hc-desk .hc-window.rig footer svg { display: none; }
+  }
 }

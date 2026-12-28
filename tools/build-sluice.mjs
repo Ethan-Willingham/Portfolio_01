@@ -12,8 +12,12 @@ const version = fs.readFileSync(path.join(source, '000-head.js'), 'utf8').match(
 if (!version) throw new Error('build-sluice: GAME_VERSION missing');
 const pagePath = path.join(root, 'grand-motherload.html');
 const page = fs.readFileSync(pagePath, 'utf8')
+  .replace(/<title>Sluice · v[0-9.]+<\/title>/, `<title>Sluice · ${version[1]}</title>`)
+  .replace(/<span class="loading-build">[^<]*<\/span>/, `<span class="loading-build">${version[1]}</span>`)
   .replace(/src="js\/(sluice|sluice-arrival|sluice-performance-gpu|liquid-wgpu|smoke-wgpu|fire-wgpu|jello-wgpu|audio|smoke-presets)\.js(?:\?v=[^"]*)?"/g,
     (_, name) => `src="js/${name}.js?v=${version[1]}"`)
+  .replace(/href="js\/sluice\.js(?:\?v=[^"]*)?"/g, `href="js/sluice.js?v=${version[1]}"`)
+  .replace(/href="hollow\.css(?:\?v=[^"]*)?"/g, `href="hollow.css?v=${version[1]}"`)
   .replace(/href="sluice-menu\.css(?:\?v=[^"]*)?"/g, `href="sluice-menu.css?v=${version[1]}"`);
 fs.writeFileSync(path.join(root, 'js/sluice.js'), bundle);
 fs.writeFileSync(pagePath, page);

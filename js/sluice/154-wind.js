@@ -90,13 +90,18 @@
 
   // The rig's little air line is always available. It can work alongside
   // the scoop and water jet. Its outlet actually pushes the four solvers.
-  var p4Fan={x:0,y:0,dx:1,dy:0,power:0,angle:0,reach:0};
+  var p4Fan={x:0,y:0,dx:1,dy:0,power:0,angle:0,reach:0,
+    touchArmed:false,pointer:null,aimX:0,aimY:0};
   function p4FanTick(dt) {
     var f=p4Fan;
-    if(!player||bathMode||gameWon||gameOver||p3Pane||!siphonAvailable()){f.power=0;return;}
-    var held=!!keys.Shift, v=held?1:0;
+    if(!player||bathMode||gameWon||gameOver||p3Pane||!siphonAvailable()){f.power=0;f.pointer=null;return;}
+    // A second thumb aims independently of the drive wheel. Preserve the
+    // last aim through the short pressure decay instead of snapping away.
+    var aiming=f.touchArmed && !keys.Shift;
+    var v=keys.Shift || (aiming && f.pointer!==null) ? 1:0;
     f.x=player.x+PLAYER_W*.5;f.y=player.y+6;
-    var dx=mouseCursor.x/worldScale+cam.x-f.x,dy=mouseCursor.y/worldScale+cam.y-f.y;
+    var dx=(aiming?f.aimX:mouseCursor.x)/worldScale+cam.x-f.x;
+    var dy=(aiming?f.aimY:mouseCursor.y)/worldScale+cam.y-f.y;
     var angle=Math.atan2(dy,dx);
     if(f.power<.018) f.angle=angle;
     var turn=angle-f.angle;

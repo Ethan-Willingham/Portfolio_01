@@ -92,8 +92,12 @@ frame rate, including on devices that take more than 8 ms to draw the scene.
 
 The moon image never blocks scene preparation. If it is still unavailable when
 other assets settle, its procedural fallback counts as ready, and a late texture
-can replace it. A required WebGPU startup timeout keeps the recovery screen
-visible. The smoke test shortens the deadline in its own test response. Ordinary
+can replace it. A required desktop WebGPU startup timeout keeps the recovery
+screen visible. The smoke test shortens the deadline in its own test response.
+Phones and tablets share a six-second GPU startup budget across water and
+fire. Unavailable solvers switch to CPU automatically. Both paths are recorded
+in the report. The portrait prompt shows progress and offers the same reload
+action if a required file fails. Ordinary
 boots skip the dormant GPU-jello diagnostic; developer boots and
 `?jellogpucheck=1` still run it. Live CPU slime physics is unchanged.
 

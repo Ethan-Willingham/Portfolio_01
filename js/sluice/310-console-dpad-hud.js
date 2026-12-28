@@ -108,7 +108,7 @@
 
   var viewportKeysHost = null, viewportPanelOpen = null;
   function syncViewportKeys() {
-    var open = !!(gamePaused || gameOver || ledgerOpen || cargoManifestOpen ||
+    var open = !!(gamePaused || gameOver || ledgerOpen || cargoManifestOpen || p3Pane ||
       (typeof sluiceStationOpen !== 'undefined' && sluiceStationOpen) ||
       shopOpen || (shopState && shopState !== 'closed') || ukModal || seamCreditsOn);
     if (!viewportKeysHost) viewportKeysHost = document.getElementById('game-canvas').closest('.game-wrapper');
@@ -140,16 +140,21 @@
   }
 
   function drawDpad(cx, cy) {
+    if (shopState !== 'closed' || ledgerOpen || gameOver || itemWheel.open) return;
+    ctx.save();
     // Orbital arcs design: four arc segments arranged in a ring (Option B).
     var RO  = DPAD_SIZE * 0.85;   // outer radius — matches existing touch radius
-    var RI  = DPAD_SIZE * 0.38;   // inner cutout radius
+    var RI  = DPAD_SIZE * 0.31;   // neutral hub
     var GAP = 0.045;              // gap between segments in radians
 
     // Background disc
     ctx.beginPath();
     ctx.arc(cx, cy, RO + DPAD_SIZE * 0.06, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(20,24,31,0.72)';
+    ctx.fillStyle = 'rgba(15,27,32,0.75)';
     ctx.fill();
+    ctx.strokeStyle = 'rgba(205,196,163,.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
     // Map short keys to actual dpad state
     var dpadState = { u: dpad.up, r: dpad.right, d: dpad.down, l: dpad.left };
@@ -174,19 +179,20 @@
       ctx.arc(cx, cy, RO, s + GAP, e - GAP);
       ctx.arc(cx, cy, RI, e - GAP, s + GAP, true);
       ctx.closePath();
-      ctx.fillStyle   = pressed ? UIT_GOLD : 'rgba(146,157,172,0.06)';
-      ctx.strokeStyle = pressed ? UIT_GOLD : 'rgba(146,157,172,0.28)';
+      ctx.fillStyle   = pressed ? UIT_GOLD : 'rgba(114,147,148,0.15)';
+      ctx.strokeStyle = pressed ? UIT_GOLD : 'rgba(193,215,206,0.44)';
       ctx.lineWidth   = 1;
       ctx.fill();
       ctx.stroke();
 
       // Arrow inside the arc, pointing in the cardinal direction
       var mid        = (s + e) / 2;
-      var ar         = (RO + RI) / 2;
+      var label = !lunarActive && (arc.key === 'u' ? 'FLY' : arc.key === 'd' ? 'DIG' : '');
+      var ar         = (RO + RI) / 2 + (label ? Math.max(6, DPAD_SIZE * .085) : 0);
       var ax         = cx + Math.cos(mid) * ar;
       var ay         = cy + Math.sin(mid) * ar;
-      var arrowSize  = DPAD_SIZE * 0.08;
-      var arrowColor = pressed ? UIT_GOLD_TEXT : UIT_BODY;
+      var arrowSize  = Math.max(6, DPAD_SIZE * (label ? .08 : .11));
+      var arrowColor = pressed ? UIT_GOLD_TEXT : UIT_TEXT;
 
       ctx.save();
       ctx.translate(ax, ay);
@@ -199,11 +205,18 @@
       ctx.fillStyle = arrowColor;
       ctx.fill();
       ctx.restore();
+      if (label) {
+        ctx.fillStyle = arrowColor;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold ' + Math.max(10,Math.min(14,Math.round(.124*DPAD_SIZE))) + 'px ' + UI_FONT;
+        ctx.fillText(label, cx, cy + (arc.key==='u' ? -1 : 1) * DPAD_SIZE * .46);
+      }
     }
 
     // Center dot — outer glow ring
     ctx.beginPath();
-    ctx.arc(cx, cy, RI - DPAD_SIZE * 0.03, 0, Math.PI * 2);
+    ctx.arc(cx, cy, RI - DPAD_SIZE * 0.04, 0, Math.PI * 2);
     ctx.fillStyle   = UIT_INSET;
     ctx.strokeStyle = UIMAT_PLATE_SHADOW;
     ctx.lineWidth   = 1;
@@ -212,9 +225,11 @@
 
     // Center dot — inner pip
     ctx.beginPath();
-    ctx.arc(cx, cy, DPAD_SIZE * 0.09, 0, Math.PI * 2);
-    ctx.fillStyle = UIMAT_PLATE_HIGHLIGHT;
+    ctx.arc(cx + (+dpad.right - +dpad.left) * DPAD_SIZE * .1,
+            cy + (+dpad.down - +dpad.up) * DPAD_SIZE * .1, DPAD_SIZE * .085, 0, Math.PI * 2);
+    ctx.fillStyle = dpadTouchId === null ? UIMAT_PLATE_HIGHLIGHT : UIT_GOLD;
     ctx.fill();
+    ctx.restore();
   }
 
   // Pretty layer name + dramatic subtitle

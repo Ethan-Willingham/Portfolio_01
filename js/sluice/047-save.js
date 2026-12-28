@@ -6,7 +6,7 @@
   // cash) is charged; world and upgrades survive. "New Game" (pause-screen
   // restart button) is the only full wipe.
   //
-  // STORAGE: localStorage, two rotating slots (sluice.save.a / sluice.save.b)
+  // STORAGE: localStorage, two rotating v29 slots (sluice.hollow.v4.a / .b)
   // with a monotonic counter; load picks the newest slot that parses. A save
   // is one JSON envelope; the world grid rides inside it as run-length-encoded
   // bytes in base64 (palette of tile types + 'air:<clearedKind>' entries for
@@ -53,6 +53,7 @@
   var savePeriodicT = 0;         // background safety-save clock
   var saveCounter = 0;           // monotonic slot counter
   var saveQuotaWarned = false;
+  var saveStorageBlocked = false, saveRetryT = 0;
   var lastDockTown = 0;          // town index of the most recent docked save
   // v24.126: player-facing save surfacing. The console 'sys' bay (220) draws
   // a SAVE annunciator lamp from these: a steady info-blue pulse after each
@@ -273,8 +274,11 @@
   function saveNow(reason) {
     if (SAVE_DISABLED) return false;
     if (typeof gamePhysicsBlocked !== 'undefined' && gamePhysicsBlocked) return false;
-    if (typeof localStorage === 'undefined') return false;
+    // An embedded browser can throw a SecurityError even on a read of
+    // window.localStorage. Keep this session playable without persistence.
+    if (saveStorageBlocked || (saveRetryT > 0 && reason === 'dock')) return false;
     try {
+      if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
       var t0 = (typeof performance !== 'undefined') ? performance.now() : 0;
       // Quitting while dead: apply the death penalty before persisting so a
       // reload cannot dodge it.
@@ -294,7 +298,7 @@
       savePeriodicT = 0;
       saveLampT = 3.0;          // console SAVE lamp: one steady info pulse
       saveLampFailT = 0;
-      saveLastOk = true;
+      saveLastOk = true; saveRetryT = 0;
       saveLastWallMs = Date.now();
       if (typeof console !== 'undefined' && console.log) {
         var ms = t0 ? Math.round(((performance.now() - t0)) * 10) / 10 : '?';
@@ -302,6 +306,9 @@
       }
       return true;
     } catch (e) {
+      if (e.name === 'SecurityError') saveStorageBlocked = true;
+      // A denied write must not re-encode the whole valley on every frame.
+      saveRetryT = 30; savePeriodicT = 0;
       saveLampFailT = 8;        // console SAVE lamp: caution blink on every failed write
       saveLampT = 0;
       saveLastOk = false;
@@ -316,7 +323,12 @@
 
   function saveLoadEnvelope() {
     if (SAVE_DISABLED) return null;
-    if (typeof localStorage === 'undefined') return null;
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
+    } catch (e) {
+      saveStorageBlocked = true;
+      return null;
+    }
     var best = null;
     var keys = [SAVE_KEY_A, SAVE_KEY_B];
     for (var i = 0; i < keys.length; i++) {
@@ -522,6 +534,8 @@
     if (saveLampFailT > 0) { saveLampFailT -= dt; if (saveLampFailT < 0) saveLampFailT = 0; }
     if (saveCooldownT > 0) saveCooldownT -= dt;
     savePeriodicT += dt;
+    if (saveRetryT > 0) saveRetryT -= dt;
+    if (saveStorageBlocked || SAVE_DISABLED) return;
     if (gameOver || gameWon) return;
     var dirty = drillBoresDirty || (money !== saveLastMoney) ||
                 (cargo.length !== saveLastCargoN) ||
@@ -547,11 +561,17 @@
   // Persist on tab close / hide. Synchronous localStorage writes are allowed
   // here, and saveNow applies the death penalty first if the rig is dead.
   try {
-    window.addEventListener('beforeunload', function () {
-      if (introPhase === 'done' && player) saveNow('unload');
-    });
+    // Mobile Safari may suspend or discard the tab without beforeunload.
+    // Save once, irrespective of the order of pagehide and visibilitychange.
+    var hiddenSave = false;
+    function saveOnHide() {
+      if (!hiddenSave && introPhase === 'done' && player) hiddenSave = saveNow('hide');
+    }
+    window.addEventListener('pagehide', saveOnHide);
+    window.addEventListener('pageshow', function () { hiddenSave = false; });
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden && introPhase === 'done' && player) saveNow('hide');
+      if (document.hidden) saveOnHide();
+      else hiddenSave = false;
     });
   } catch (e) {}
 
@@ -560,6 +580,7 @@
   // stops the loop, so the text is a snapshot, not a ticking clock.
   function saveStatusLine() {
     if (SAVE_DISABLED) return 'autosave off (nosave test boot)';
+    if (saveStorageBlocked) return 'Storage blocked. Progress will last only in this tab.';
     if (!saveLastOk) return 'save failing, browser storage may be full';
     if (!saveLastWallMs) return 'autosave on, saves when you dock at a town';
     var s = Math.max(0, Math.round((Date.now() - saveLastWallMs) / 1000));

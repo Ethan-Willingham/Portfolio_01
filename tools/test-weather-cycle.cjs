@@ -21,7 +21,8 @@ const s = {
   LIQUID_SNOW_DENSITY: 3.2, LIQUID_SNOW_DIAMETER: 1.8, GRAVITY: 600,
   LIQUID_CELL: 2.5, LIQUID_PDELTA: 0.5,
   liquidCount: 0, liquidWGPU: null, liquidOps: [], LIQUID_OPS_MAX: 10000, liquidMutationSeq: 0,
-  surfaceWind: { current: 0 }, surfacePonds: [],
+  surfacePonds: [], performance, perfLive: { enabled: false }, playPerfActive: false, perfMark: noop,
+  rigContactHull: () => null, rigHullContains: () => false,
   player: { x: 2400, y: 90, vx: 100, onGround: true, jetThrottle: 1 },
   bathMode: false, PERF_DISABLE_WATER: false, PERF_DISABLE_WEATHER: false,
   gameOver: false, gameWon: false, timeOfDay: 0.5,
@@ -46,10 +47,11 @@ s.removeLiquidParticle = i => {
   s.liquidMutationSeq++;
 };
 vm.createContext(s);
-for (const file of ['155-weather.js', '156-particle-weather.js', '157-particle-rain.js',
+for (const file of ['154-wind.js', '155-weather.js', '156-particle-weather.js', '157-particle-rain.js',
   '158-rain-lakes.js', '159-snow-physics.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sluice', file), 'utf8'), s);
 }
+Object.assign(s.surfaceWind, { current: 0, distance: 0, age: 0 });
 const plain = value => JSON.parse(JSON.stringify(value));
 function reset(snowMode = false) {
   s.liquidCount = 0;
@@ -65,6 +67,7 @@ function reset(snowMode = false) {
   s.snowSkyExposure.clear();
 }
 function setFront(kind, phase = 2) {
+  // Include a 240 s aftermath from an older snow save. New fronts are shorter.
   s.rain.climate = { kind, phase, elapsed: 20, duration: phase === 3 ? kind === 'snow' ? 240 : 50 : 120,
     strength: 0.95, storm: kind === 'rain', run: 1, first: false };
   s.rainWeather();
@@ -98,7 +101,7 @@ assert.equal(s.rain.climate.phase, 2, 'snow-first worlds begin in the snow front
 
 // Follow hundreds of complete fronts, including their real duration draws.
 reset();
-const counts = { rain: 0, snow: 0, storm: 0 }, durationBounds = [[120, 210], [35, 65], null, null];
+const counts = { rain: 0, snow: 0, storm: 0 }, durationBounds = [[62, 126], [35, 65], null, null];
 let previous = '', run = 0;
 for (let transition = 0; transition < 2400; transition++) {
   const old = s.rain.climate.phase;
@@ -106,7 +109,7 @@ for (let transition = 0; transition < 2400; transition++) {
   const f = s.rain.climate;
   assert.equal(f.phase, (old + 1) % 4, 'the front visits each phase in order');
   assert.ok(f.elapsed >= 0 && f.elapsed < 0.002, 'phase transition preserves its fractional remainder');
-  const bounds = f.phase === 2 ? f.kind === 'snow' ? [90, 150] : [75, 120] : f.phase === 3 ? f.kind === 'snow' ? [180, 300] : [30, 60] : durationBounds[f.phase];
+  const bounds = f.phase === 2 ? f.kind === 'snow' ? [90, 150] : [75, 120] : f.phase === 3 ? f.kind === 'snow' ? [64, 105] : [30, 60] : durationBounds[f.phase];
   assert.ok(f.duration >= bounds[0] && f.duration <= bounds[1], 'duration fits the phase bounds');
   assert.ok(!f.storm || f.kind === 'rain', 'only rain can become a thunderstorm');
   if (f.phase === 1) {
@@ -162,10 +165,14 @@ const temperatures = [];
 for (let i = 0; i < 240; i++) { s.updateWeather(0.05); temperatures.push(s.snowTemperature()); }
 assert.ok(temperatures.at(-1) > 0, 'parted clouds eventually permit a thaw');
 assert.ok(temperatures.every((value, index) => !index || value >= temperatures[index - 1]), 'thaw strength follows the gradual clearing continuously');
-s.weather.pcp = 0.02;
-assert.ok(s.snowTemperature() < 0, 'remaining precipitation prevents premature thaw');
-s.weather.pcp = 0; s.snow.field.strength = 0.02;
-assert.ok(s.snowTemperature() < 0, 'the final snow source tail prevents premature thaw');
+s.weather.pcp = 0.021;
+assert.equal(s.snowTemperature(), -4, 'active snowfall keeps the pile cold');
+s.weather.pcp = 0.02; s.snow.field.strength = 0.02;
+assert.equal(s.snowTemperature(), temperatures.at(-1), 'the last few flakes allow normal sunlight thaw');
+s.computeSunElevation = () => 0;
+assert.ok(s.snowTemperature() < 0, 'a clear night preserves snow');
+setFront('rain'); s.weather.pcp = 0.5;
+assert.equal(s.snowTemperature(), 3, 'warm rain can thaw snow even at night');
 
 // The rig and foundations provide no heat, even under sustained strong jets.
 reset(true); setFront('snow', 3);
@@ -271,7 +278,7 @@ const legacySnow = { enabled: true, mode: 'snow', water: [2400, 150],
   climate: { phase: 3, elapsed: 12, duration: 24, strength: 0.75 } };
 s.rainRestore(legacySnow);
 assert.equal(s.rain.climate.elapsed, 12, 'legacy loading preserves elapsed front progress');
-assert.ok(s.rain.climate.duration - s.rain.climate.elapsed >= 180 && s.rain.climate.duration - s.rain.climate.elapsed <= 300,
+assert.ok(s.rain.climate.duration - s.rain.climate.elapsed >= 64 && s.rain.climate.duration - s.rain.climate.elapsed <= 105,
   'legacy short cloud breaks receive the protected play interval');
 assert.equal(s.window.__particleSnow.stats().mass, 1, 'legacy deposited snow is preserved');
 assert.equal(s.rain.climate.kind, 'snow', 'legacy snow mode supplies the missing front kind');

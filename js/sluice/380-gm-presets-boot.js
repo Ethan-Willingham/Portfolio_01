@@ -2079,11 +2079,11 @@
 
       // Resolve the graphics choice before allocating/warming the scene.
       // An explicit URL tier wins, then the saved player choice, then the
-      // existing desktop Extreme / mobile High defaults. Art-only URL presets
+      // desktop Extreme or mobile High (Low on limited phones). Art-only URL presets
       // apply on top of that choice and never cause a second resolution pass.
       try {
         var gmBootTier = gmDetectTier();
-        var gmBootPreset = isMobile ? 'high' : 'extreme';
+        var gmBootPreset = isMobile ? (gmBootTier === 'low' ? 'low' : 'high') : 'extreme';
         if (GM_AUTO_TIER) gmBootPreset = gmBootTier;
         var playerOptions = window.SluiceOptions;
         var savedGraphics = playerOptions && playerOptions.graphicsPreset();

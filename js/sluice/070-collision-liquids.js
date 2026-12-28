@@ -164,7 +164,7 @@
   //  Grid / particles:
   //   LIQUID_CELL ............ grid cell size in world px (smaller = finer, costlier)
   //   LIQUID_MAX_PARTICLES ... hard particle cap; sizes every typed array
-  //   LIQUID_MAX_CELLS ....... hash-grid cell cap (= MAX_PARTICLES * 9)
+  //   LIQUID_MAX_CELLS ....... hash-grid cell cap (below table size)
   //   LIQUID_PDELTA .......... particle spacing; DENSITY = 1 / PDELTA^2
   //   LIQUID_DENSITY/_INV_DENSITY  rest density the pressure term targets
   //   LIQUID_HASH_BITS/_SIZE/_MASK  open-addressed cell-lookup table size
@@ -208,8 +208,10 @@
   //   LIQUID_OIL_VALUE ....... dollars per gallon of oil sold
   //   LIQUID_OIL_PER_PARTICLE  gallons one oil particle is worth
   // ============================================================
-  // Kept as part of the liquid grid layout. Dry snow now uses unilateral
-  // particle contacts and never contributes mass or momentum to this grid.
+  // WebGPU handles dry grains with unilateral contacts. The phone CPU
+  // fallback uses the existing snow stiffness, shear and friction branches
+  // in this grid. Keeping the same particle IDs preserves scooping, pouring,
+  // thaw and save data even when a device is lost in the middle of a run.
   var liquidCellSnowMass = new Float32Array(LIQUID_MAX_CELLS);
   function liquidGetCell(gx, gy) {
     // Composite unique key for (gx, gy) — valid range ±4096.
@@ -560,7 +562,7 @@
     liquidClearGrid();
     var invCell = 1 / LIQUID_CELL;
     for (var i = 0; i < liquidCount; i++) {
-      if (liquidFrozen[i] || liquidType[i] === 5) continue;
+      if (liquidFrozen[i] || (!isMobile && liquidType[i] === 5)) continue;
       var px = liquidX[i];
       var py = liquidY[i];
       liquidPrevX[i] = px;
@@ -665,7 +667,7 @@
 
   function liquidApplyGridPressure() {
     for (var i = 0; i < liquidCount; i++) {
-      if (liquidFrozen[i] || liquidSleeping[i] || liquidType[i] === 5) continue;
+      if (liquidFrozen[i] || liquidSleeping[i] || (!isMobile && liquidType[i] === 5)) continue;
       var base = i * 9;
       var density = 0;
       var aeration = 0;
@@ -788,7 +790,7 @@
       liquidCellVX[c]+=p4Fan.dx*force;liquidCellVY[c]+=p4Fan.dy*force;
     }
     if (rocketIntensity <= 0.02 || !player || !player.thrusting) return;
-    var liquidShare = 1 - Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
+    var liquidShare = isMobile ? 1 : 1 - Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
     if (liquidShare <= 0) return;
     var ed = rocketExhaustDir();
     var nozzles = rocketNozzles();
@@ -1006,7 +1008,7 @@
     var invStep = 1 / stepDt;
     var useBathThermal = typeof bathMode !== 'undefined' && bathMode && typeof bathThermalForce === 'function';
     for (var i = 0; i < liquidCount; i++) {
-      if (liquidFrozen[i] || liquidType[i] === 5) continue;
+      if (liquidFrozen[i] || (!isMobile && liquidType[i] === 5)) continue;
       var base = i * 9;
       var thermalForce = useBathThermal ? bathThermalForce(liquidX[i], liquidY[i], liquidType[i]) : 0;
       if (liquidSleeping[i] && Math.abs(thermalForce) > 0.25) { liquidSleeping[i] = 0; liquidRestFrames[i] = 0; }
@@ -2290,8 +2292,13 @@
       if (stepDt <= 0.0005) return;
     }
 
+    // Slow CPU solvers can otherwise spend the next five substeps paying
+    // for the previous frame's delay. Keep each quantum stable and shed
+    // catch-up time before the next touch or animation has to wait for it.
+    var cpuDeadline = isMobile && LIQUID_FIXED_STEP ? performance.now() + 7 : Infinity;
     var _lts;
     for (var s = 0; s < steps; s++) {
+      if (s && isMobile && performance.now() >= cpuDeadline) break;
       _lts = performance.now(); updateOilSuction(stepDt);   perfMark('liquids.oilSuck', _lts);
       liquidSkyBoundariesCPU();
       _lts = performance.now(); liquidP2G(stepDt);          perfMark('liquids.P2G', _lts);
@@ -2308,7 +2315,7 @@
       // probes (and up to 9× that when a particle is stuck)" to "only
       // the active swimmers", which is a small fraction of N.
       for (var mi = liquidCount - 1; mi >= 0; mi--) {
-        if (liquidFrozen[mi] || liquidType[mi] === 5) continue;
+        if (liquidFrozen[mi] || (!isMobile && liquidType[mi] === 5)) continue;
         if (liquidSleeping[mi] && !liquidMinerContains(liquidX[mi], liquidY[mi], LIQUID_CELL * LIQUID_PDELTA * 0.85)) continue;
         if (!liquidMoveParticle(mi, stepDt)) removeLiquidParticle(mi);
       }
@@ -2376,6 +2383,18 @@
     return hidden;
   }
 
+  // If the browser reclaims this optional layer, draw both the airborne
+  // and collected particles on the main game canvas for the rest of play.
+  function liquidGLFallback() {
+    liquidGLDisabled = true;
+    liquidGL = liquidGLProgram = liquidGLBuffer = liquidGLTerrainTexture = null;
+    if (liquidGLCanvas) {
+      liquidGLCanvas.remove();
+      liquidGLCanvas.width = 0;
+      liquidGLCanvas = null;
+    }
+  }
+
   function liquidGLEnsure() {
     if (liquidGLDisabled) return false;
     if (liquidGL) return true;
@@ -2437,11 +2456,14 @@
       liquidGLBuffer = gl.createBuffer();
       gl.disable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      // A transparent DOM canvas expects premultiplied RGB. Use source
+      // alpha once for coverage, otherwise isolated droplets have RGB
+      // brighter than their alpha and produce colored fringes on WebKit.
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      liquidGLCanvas.addEventListener('webglcontextlost', liquidGLFallback);
       return true;
     } catch (e) {
-      liquidGLDisabled = true;
-      liquidGL = null;
+      liquidGLFallback();
       return false;
     }
   }

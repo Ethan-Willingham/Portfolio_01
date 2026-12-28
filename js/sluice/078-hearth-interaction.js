@@ -184,6 +184,12 @@
     c.strokeStyle = BLD.metalLight; c.lineWidth = 4; c.stroke(); c.restore();
   }
   function hearthFuelRackRect(L) {
+    // The usual tray stops above the readings. With the browser bars
+    // open, temporarily use that space too, keeping every row tappable.
+    if (L.h < 321) {
+      var tw = Math.min(464, L.w - 24), th = Math.min(270, Math.floor(L.h) - 10);
+      return { x: Math.round((L.w - tw) / 2), y: Math.floor((L.h - th) / 2) - 1, w: tw, h: th };
+    }
     var w = Math.min(392, L.w - 24), h = Math.min(324, Math.max(255, L.h - 65));
     return { x: L.compact ? Math.round((L.w-w)/2) : L.controls.x,
       y: Math.max(6, Math.round((L.h - h - (L.compact?54:74))/2)), w:w, h:h };
@@ -219,7 +225,9 @@
       sulfur:'Low blue flame', copper:'Green tint', malachite:'Turquoise tint' };
     var pages = Math.ceil(HEARTH_MATERIAL_ORDER.length / 6), first = h.rackPage * 6;
     var foot = pages > 1 ? 54 : r.h < 240 ? 7 : 33, detail = 'Tints color the fire without adding heat.';
-    var cw = (r.w - 26) / 2, cellH = Math.floor((r.h - 74 - foot) / 3);
+    var cols = r.h < 213 ? 3 : 2;
+    var cw = (r.w - 20 - 6 * (cols - 1)) / cols;
+    var cellH = Math.floor((r.h - 62 - foot - (6/cols - 1)*6) / (6/cols));
     c.save();
     function plate(x, y, w, height, color) {
       c.fillStyle = color; hearthChamfer(c, x, y, w, height, 5); c.fill();
@@ -235,7 +243,7 @@
     bathControl(c, { x:r.x+r.w-control-10, y:r.y+7, w:control, h:44 }, 'close-tray', 'Close', '', false);
     for (var i = 0; i < 6 && first + i < HEARTH_MATERIAL_ORDER.length; i++) {
       var id = HEARTH_MATERIAL_ORDER[first + i], count = hearthMaterialCount(id);
-      var cell = { x:r.x+10+i%2*(cw+6), y:r.y+62+Math.floor(i/2)*(cellH+6),
+      var cell = { x:r.x+10+i%cols*(cw+6), y:r.y+62+Math.floor(i/cols)*(cellH+6),
         w:cw, h:cellH, action:'fuel:'+id };
       var chosen = count && h.material === id, hover = h.visible && !bathToolTouchControls() && hearthContains(cell,h.x,h.y);
       var empty = !count && bathNoticeT > 0 && bathNotice === hearthEmptyNotice(id);
@@ -336,14 +344,17 @@
   function hearthDrawLiquidRack(c, L) {
     if (!hearthHand.silos) return;
     var r=hearthFuelRackRect(L), selected=bathSilos.selected, free=hearthDevSupplies();
-    var cw=(r.w-28)/3, bottom=r.y+r.h-53, choices=bottom-94;
-    var h=choices-r.y-64, types=liquidCatalog;
+    // At very low heights dock both transfer controls next to Close
+    // and keep the same three tanks and five choices underneath.
+    var tight=r.h<255;
+    var cw=(r.w-28)/3, bottom=r.y+r.h-53, choices=tight?r.y+r.h-99:bottom-94;
+    var h=Math.max(44,choices-r.y-64), types=liquidCatalog;
     c.save(); bathTrayFace(c,r);
     c.font='bold 19px '+bathFace; c.fillStyle='#fff0cc'; c.textAlign='left'; c.textBaseline='middle';
-    c.fillText('Liquid tanks',r.x+15,r.y+20);
+    c.fillText('Liquid tanks',r.x+15,r.y+20,tight?r.w-324:r.w-136);
     c.fillStyle='#efc888'; c.font='13px '+bathFace;
     var load=siphon.tank.reduce(function(n,v){return n+v;},0);
-    c.fillText('Rig   '+bathLitresText(load)+' / '+bathLitresText(siphon.capacity),r.x+15,r.y+41,r.w-130);
+    c.fillText('Rig   '+bathLitresText(load)+' / '+bathLitresText(siphon.capacity),r.x+15,r.y+41,tight?r.w-324:r.w-130);
     bathControl(c,{x:r.x+r.w-92,y:r.y+7,w:82,h:44},'close-tray','Close');
     c.textAlign='left';
     function cell(action,x,y,height,on,empty) {
@@ -382,9 +393,11 @@
     c.fillText('Hose supply',mid,choices+61,cw-4);
     c.font='bold 14px '+bathFace; c.fillStyle='#ffd28b';
     c.fillText(types[selected].name,mid,choices+78,cw-4);
-    var half=(r.w-26)/2;
-    bathControl(c,{x:r.x+10,y:bottom,w:half,h:44},'silo-store','Unload rig');
-    bathControl(c,{x:r.x+16+half,y:bottom,w:half,h:44},'silo-take','Take '+types[selected].name.toLowerCase());
+    var half=tight ? 102 : (r.w-26)/2;
+    var left=tight ? r.x+r.w-308 : r.x+10;
+    if (tight) bottom=r.y+7;
+    bathControl(c,{x:left,y:bottom,w:half,h:44},'silo-store','Unload rig');
+    bathControl(c,{x:left+6+half,y:bottom,w:half,h:44},'silo-take','Take '+types[selected].name.toLowerCase());
     c.restore();
   }
   function hearthDrawOverlays(c) {

@@ -722,8 +722,16 @@
     chunk.paintVersion = (chunk.paintVersion || 0) + 1;
   }
 
-  function trimTerrainChunkCache() {
+  function trimTerrainChunkCache(visible) {
     var limit = terrainChunkCacheLimit();
+    if (isMobile) {
+      // Retain the visible chunks plus a row and column of motion. Never
+      // evict the current view, even on a large tablet. Releasing cold
+      // backing stores immediately keeps WebKit from holding both zooms.
+      var side = Math.ceil((TERRAIN_CHUNK_PX + 2 * TERRAIN_CHUNK_PAD) * TERRAIN_CHUNK_RENDER_SCALE);
+      var byBytes = Math.floor(16 * 1024 * 1024 / (4 * side * side));
+      limit = Math.max((visible || 0) + 16, Math.min(limit, byBytes));
+    }
     if (terrainChunkCount <= limit) return;
     var chunks = [];
     for (var key in terrainChunkCache) {
@@ -734,6 +742,7 @@
     chunks.sort(function (a, b) { return a.lastUsed - b.lastUsed; });
     var removeCount = Math.max(0, terrainChunkCount - limit);
     for (var i = 0; i < removeCount; i++) {
+      if (isMobile) terrainChunkCache[chunks[i].key].canvas.width = 0;
       delete terrainChunkCache[chunks[i].key];
       terrainChunkCount--;
     }
@@ -785,8 +794,10 @@
   var terrainBatchRun = [null, null, null, null];
   var terrainBatchBuilds = 0, terrainBatchDraws = 0, terrainDirectDraws = 0;
 
+  var terrainBatchBudget = (typeof isMobile !== 'undefined' && isMobile ? 6 : 32) * 1024 * 1024;
+
   function terrainBatchMakeRoom(bytes) {
-    while (terrainBatchCount >= 24 || terrainBatchBytes + bytes > 32 * 1024 * 1024) {
+    while (terrainBatchCount >= 24 || terrainBatchBytes + bytes > terrainBatchBudget) {
       var oldest = null, tick = terrainBatchTick - 1;
       for (var key in terrainBatches) if (terrainBatches[key].tick < tick) {
         oldest = key; tick = terrainBatches[key].tick;
@@ -794,6 +805,7 @@
       // A large lit view may exceed the cache. Keep its resident strips and
       // draw the rest directly instead of evicting and rebuilding every frame.
       if (oldest === null) return false;
+      if (isMobile) terrainBatches[oldest].canvas.width = 0;
       terrainBatchBytes -= terrainBatches[oldest].bytes;
       delete terrainBatches[oldest]; terrainBatchCount--;
     }
@@ -811,6 +823,7 @@
       key = cr + ':' + cc + ':' + count;
       batch = terrainBatches[key];
       if (batch && batch.scale !== scale) {
+        if (isMobile) batch.canvas.width = 0;
         terrainBatchBytes -= batch.bytes; terrainBatchCount--;
         delete terrainBatches[key]; batch = null;
       }
@@ -859,12 +872,13 @@
   function trimTerrainBatches() {
     // Bound both texture bytes and retained source-chunk references. These
     // caches also become invalid by identity when world/zoom caches reset.
-    while (terrainBatchCount > 24 || terrainBatchBytes > 32 * 1024 * 1024) {
+    while (terrainBatchCount > 24 || terrainBatchBytes > terrainBatchBudget) {
       var oldest = null, tick = Infinity;
       for (var key in terrainBatches) if (terrainBatches[key].tick < tick) {
         oldest = key; tick = terrainBatches[key].tick;
       }
       if (oldest === null) break;
+      if (isMobile) terrainBatches[oldest].canvas.width = 0;
       terrainBatchBytes -= terrainBatches[oldest].bytes;
       delete terrainBatches[oldest]; terrainBatchCount--;
     }
@@ -925,7 +939,7 @@
     }
     ctx.imageSmoothingEnabled = oldSmoothing;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = oldQuality;
-    trimTerrainChunkCache();
+    trimTerrainChunkCache((chunkR1 - chunkR0 + 1) * (chunkC1 - chunkC0 + 1));
     trimTerrainBatches();
   }
 

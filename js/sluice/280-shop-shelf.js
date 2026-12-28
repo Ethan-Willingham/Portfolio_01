@@ -22,7 +22,7 @@
   // same as buildShopItems() does for the legacy descriptions.
   function nsShelfDesc(def) {
     var use = def.hotkey
-      ? (isMobile ? 'Tap its chip in the HUD to use it.' : 'Press ' + def.hotkey + ' to use it.')
+      ? (isMobile ? 'Tap Items to use it.' : 'Press ' + def.hotkey + ' to use it.')
       : '';
     var k = def.key;
     if (k === 'teleporter') return 'A one-way warp back to the station. ' + use;
@@ -67,7 +67,7 @@
       key: def.key,
       name: def.name,
       sub: sub,
-      state: def.hotkey ? (isMobile ? 'HUD CHIP' : 'HOTKEY  ' + def.hotkey) : 'AUTOMATIC',
+      state: def.hotkey ? (isMobile ? 'TAP ITEMS' : 'HOTKEY  ' + def.hotkey) : 'AUTOMATIC',
       badge: count > 0 ? 'x' + count : null,
       icon: function (cx, cy, px) { drawConsumableIconBig(def.key, cx, cy, px); },
       stat: null,

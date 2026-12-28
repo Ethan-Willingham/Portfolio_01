@@ -63,7 +63,7 @@
       #gm-sluice-panel .wash-badge {height:1.05em;width:1.05em;vertical-align:-.14em;margin-right:.5em;color:var(--brass)}
       #gm-sluice-panel .wash-bank {margin-left:auto;color:var(--brass);font:bold clamp(14px,1.3vw,23px)/1.2 var(--mono);white-space:nowrap}
       #gm-sluice-panel button {
-        appearance:none;min-width:0;margin:0;min-height:36px;padding:9px 14px;border:1px solid #526066;
+        appearance:none;min-width:44px;margin:0;min-height:44px;padding:9px 14px;border:1px solid #526066;
         font:600 clamp(12px,1vw,16px)/1.25 var(--face);border-radius:4px;
         color:#e2e6da;background:linear-gradient(#334148,#232b30);cursor:pointer;
         touch-action:manipulation;box-shadow:inset 0 1px #ffffff14,0 2px #090c0f;
@@ -84,7 +84,7 @@
       #gm-sluice-panel .wash-control {min-width:0;display:flex;flex-direction:column;justify-content:center;gap:6px;position:relative}
       #gm-sluice-panel .wash-dial {display:flex;justify-content:space-between;gap:5px;align-items:baseline;font:bold clamp(12px,1.1vw,18px)/1.2 var(--face);color:#fcf1d8}
       #gm-sluice-panel output {font:clamp(12px,1.04vw,17px)/1.35 var(--mono);font-variant-numeric:tabular-nums;color:var(--brass)}
-      #gm-sluice-panel input {margin:0;display:block;width:100%;height:28px;accent-color:var(--brass);cursor:pointer;touch-action:none}
+      #gm-sluice-panel input {margin:0;display:block;width:100%;height:44px;accent-color:var(--brass);cursor:pointer;touch-action:none}
       #gm-sluice-panel #wash-flow {accent-color:var(--blue)}
       #gm-sluice-panel #wash-flow-val {color:var(--blue)}
       #gm-sluice-panel #gm-sluice-materials {display:flex;align-items:center;justify-content:space-between;text-align:left;gap:6px}
@@ -97,7 +97,7 @@
         box-shadow:inset 0 1px #fff7,0 3px #774525;
       }
       #gm-sluice-panel #gm-sluice-action:disabled {background:#202628;border-color:#586064;color:var(--blue);opacity:1;text-shadow:none;box-shadow:inset 0 0 6px #0006}
-      #gm-sluice-panel #gm-sluice-retry {color:var(--brass);margin-left:auto;white-space:nowrap;padding:6px 14px;min-height:30px}
+      #gm-sluice-panel #gm-sluice-retry {color:var(--brass);margin-left:auto;white-space:nowrap;padding:6px 14px}
       #gm-sluice-panel #wash-book {position:absolute;inset:0;z-index:2;background:#0b1116b8;display:grid;place-items:center;padding:8px}
       #gm-sluice-panel .wash-journal {background:#182128;box-shadow:0 12px 48px #0009;width:min(580px,100%);max-height:100%;min-height:0;display:flex;flex-direction:column;border:1px solid #72786f}
       #gm-sluice-panel .wash-journal header {display:flex;align-items:center;justify-content:space-between;padding:10px 17px;border-bottom:1px solid #3a4247;flex-shrink:0}
@@ -110,14 +110,21 @@
       #gm-sluice-panel #wash-list h3 {font:600 15px/1.2 var(--face);margin:16px 0 6px;color:var(--brass)}
       @media (max-width:850px),(max-height:540px) {
         #gm-sluice-panel {--gutter:10px}
-        #gm-sluice-panel button {padding:6px 9px;min-height:31px}
-        #gm-sluice-panel .wash-title {padding-block:5px;gap:9px}
-        #gm-sluice-panel .wash-controls {gap:12px;padding-block:7px}
-        #gm-sluice-panel .wash-ticker {padding-block:5px;gap:9px;font-size:11px;min-height:29px}
-        #gm-sluice-panel #gm-sluice-retry {padding:4px 6px;font-size:11px;min-height:26px}
-        #gm-sluice-panel .wash-control {gap:0}
-        #gm-sluice-panel input {height:23px}
+        #gm-sluice-panel button {padding:5px 8px}
+        #gm-sluice-panel .wash-title {padding-block:2px;gap:9px}
+        #gm-sluice-panel .wash-controls {gap:12px;padding-block:4px 6px}
+        #gm-sluice-panel .wash-ticker {padding-block:2px;gap:9px;font-size:11px;min-height:27px}
+        #gm-sluice-panel #gm-sluice-retry {padding:4px 6px;font-size:11px}
+        /* Put the sliding surface directly under its label. The clear
+           space above the track stays inside the 44px native input. */
+        #gm-sluice-panel .wash-control {gap:0;min-height:52px}
+        #gm-sluice-panel .wash-dial {position:absolute;top:1px;inset-inline:0;pointer-events:none}
+        #gm-sluice-panel input {position:absolute;bottom:0;left:0}
         #gm-sluice-panel .wash-dial,#gm-sluice-panel output {font-size:11px}
+        #gm-sluice-panel .wash-journal header {padding:3px 12px}
+        #gm-sluice-panel #wash-list {padding:4px 12px 12px}
+        #gm-sluice-panel #wash-list button {align-items:center;gap:6px;text-align:left}
+        #gm-sluice-panel #wash-list button span {flex-shrink:0}
         #gm-sluice-panel .wash-esc {display:none}
         #gm-sluice-panel #gm-sluice-materials i {font-size:14px}
         #gm-sluice-panel #gm-sluice-materials strong {font-size:12px}
@@ -125,11 +132,15 @@
         #gm-sluice-panel #gm-sluice-action {font-size:13px}
       }
       @media (max-width:620px){
+        #gm-sluice-panel {--gutter:6px}
         #gm-sluice-panel .wash-controls {gap:6px}
         #gm-sluice-panel .wash-title,#gm-sluice-panel .wash-ticker {gap:7px}
+        #gm-sluice-panel .wash-bank {font-size:12px}
+        #gm-sluice-panel .wash-dial {gap:1px}
+        #gm-sluice-panel #gm-sluice-action {font-size:12px;padding-inline:4px}
         #gm-sluice-panel #gm-sluice-materials i, #gm-sluice-panel .wash-led {display:none}
       }
-      @media (max-width:490px){
+      @media (max-width:490px) and (min-height:390px){
         #gm-sluice-panel .wash-controls {grid-template-columns:1fr 1fr;gap:11px}
         #gm-sluice-panel .wash-title {flex-wrap:wrap}
         #gm-sluice-panel .wash-ticker {flex-wrap:wrap}
@@ -221,20 +232,26 @@
     ['pointerdown', 'mousedown', 'touchstart', 'wheel'].forEach(function (name) {
       panel.addEventListener(name, function (e) { e.stopPropagation(); }, { passive: true });
     });
+    // Use the actual painted scale, including the letterbox on short
+    // phones. Working on the steel below the channel must leave the water
+    // itself available for aiming. The sliders duplicate both drag controls.
+    function washPoint(e) {
+      var box=machine.getBoundingClientRect(), k=Math.max(.01,Math.min(box.width/1200,box.height/480));
+      return {x:600+(e.clientX-box.left-box.width*.5)/k,y:240+(e.clientY-box.top-box.height*.5)/k,k:k};
+    }
     function spot(e) {
-      var box=machine.getBoundingClientRect(), k=Math.min(box.width/1200,box.height/480);
-      var x=600+(e.clientX-box.left-box.width*.5)/k,y=240+(e.clientY-box.top-box.height*.5)/k;
-      if (Math.hypot(x-45,y-180)<36 || Math.hypot(x-45,y-286)<36)return 'pump';
-      if (x>102&&x<251&&y>15&&y<98&&!paydirt.pending)return 'hopper';
-      if (x>357&&x<724&&y>377&&y<432&&paydirt.pending&&paydirt.pending.status==='ready')return 'drawer';
-      if (x>106&&x<972&&y>washFloor(x)+4&&y<washFloor(x)+27)return 'bar';
+      var pt=washPoint(e),x=pt.x,y=pt.y,r=e.pointerType==='touch'?22/pt.k:0;
+      if (Math.hypot(x-45,y-180)<Math.max(36,r) || Math.hypot(x-45,y-286)<Math.max(36,r))return 'pump';
+      if (!paydirt.pending && Math.abs(x-177)<Math.max(75,r) && y>Math.min(15,56-r) && y<Math.min(156,Math.max(98,56+r)))return 'hopper';
+      if (paydirt.pending && paydirt.pending.status==='ready' && x>357&&x<724&&Math.abs(y-405)<Math.max(28,r))return 'drawer';
+      if (x>106&&x<972&&y>washFloor(x)+4&&y<washFloor(x)+Math.max(27,4+2*r))return 'bar';
       return null;
     }
     function aim(e) {
-      if (!washBed) return;
+      if (!washBed || !sluiceStationOpen || gamePaused || mobileLandscapeBlocked) return;
       var grip=washBed.grip;
       if(grip && grip.id===e.pointerId) {
-        var dy=(grip.y-e.clientY)*1200/Math.max(1,machine.getBoundingClientRect().width);
+        var dy=(grip.y-e.clientY)/Math.max(.32,washPoint(e).k);
         paydirt[grip.key]=Math.round(washClamp(grip.value+dy*.72,0,100));
         sluiceStationSyncKnobs(); sluiceStationRefresh(); return;
       }
@@ -247,8 +264,7 @@
         return;
       }
       if(washBed.jet.id!==e.pointerId)return;
-      var box=machine.getBoundingClientRect(), k=Math.min(box.width/1200,box.height/480);
-      washBed.jet.x=washClamp(600+(e.clientX-box.left-box.width*.5)/k,114,953);
+      washBed.jet.x=washClamp(washPoint(e).x,114,953);
     }
     function release(e) {
       if(!washBed)return;
@@ -259,12 +275,12 @@
       washBed.hot=null;machine.style.cursor='crosshair';
     }
     machine.addEventListener('pointerdown',function(e){
-      if(!washBed || washBed.jet || !sluiceStationOpen || gamePaused || e.button!==0)return;
+      if(!washBed || washBed.jet || !sluiceStationOpen || gamePaused || mobileLandscapeBlocked || e.button!==0)return;
       e.preventDefault();
       if (washBed.grip) return;
       var hot=spot(e);
       if(hot==='hopper'||hot==='drawer'){sluiceStationAction();washBed.hot=null;return;}
-      machine.setPointerCapture(e.pointerId);
+      try { machine.setPointerCapture(e.pointerId); } catch (err) { return; }
       if(hot){
         var key=hot==='pump'?'flow':'lift';
         washBed.hot=hot;
@@ -279,7 +295,13 @@
       if(washBed && !washBed.grip){washBed.hot=null;machine.style.cursor='crosshair';}
     });
     ['pointerup','pointercancel','lostpointercapture'].forEach(function(k){machine.addEventListener(k,release);});
-    window.addEventListener('blur',release);
+    function stopMachineTouch() {
+      if(sluiceStationOpen) release({type:'blur'});
+    }
+    window.addEventListener('blur',stopMachineTouch);
+    window.addEventListener('orientationchange',stopMachineTouch);
+    window.addEventListener('resize',stopMachineTouch);
+    document.addEventListener('visibilitychange',function(){ if(document.hidden)stopMachineTouch(); });
   }
   function washLogClose(){
     var d=sluiceStationDOM;
@@ -332,7 +354,7 @@
       add('h3','Working the sluice');
       add('p','Hold and drag on the channel to free the gold inside the brown clods. Fast water feeds more rock, but the current can carry gold over the brass riffles. Lower the flow or raise the riffles to catch more.');
       add('p','You can also operate the machine directly. Tap the hopper to start a wash, drag the red wheel or steel rail up and down, then tap the drawer to sell.');
-      add('p','Each scoop sold sends 3 L of wash water to the tank. Press Y near the sluice or the mine to release it over the starting shaft.');
+      add('p','Each scoop sold sends 3 L of wash water to the tank. '+(isMobile?'Tap Gate':'Press Y')+' near the sluice or the mine to release it over the starting shaft.');
       add('p','Missed pieces land in the tailings. Rewash them for free or sell what you caught. Leftovers return to storage. The sluice keeps running while you mine.');
     }
     list.scrollTop=0;
@@ -424,7 +446,7 @@
     action.textContent=running?'Washing…':ready?(p.value?'Sell for $'+p.value.toLocaleString():'Return to storage'):count?'Wash '+count.toLocaleString()+' scoop'+(count===1?'':'s'):'Run gravel';
     retry.hidden=!(ready&&missed);
     if (!retry.hidden)retry.textContent='Rewash '+missed.toLocaleString();
-    var head='Ready',help='Drag on the channel to aim the water jet. Gold settles behind the brass riffles.';
+    var head='Ready',help='Drag on the channel to aim the jet. Gold settles behind the riffles.';
     if(p) {
       head=caught.toLocaleString()+' / '+p.count.toLocaleString()+' caught  ·  $'+p.value.toLocaleString();
       if (ready) {
@@ -439,7 +461,7 @@
       if (paydirt.tailings[type.id] && washSum(paydirt.tailings[type.id]))help='Your leftovers are in this load. Try less flow to catch more.';
       if(!count)help=paydirtStored()?'Select a stocked material to keep washing.':'Dig dirt or stone for gold. Run free gravel anytime.';
       if(sluiceStationLast && sluiceStationLast.value && p3 && p3.cistern)
-        help='Spillway charged. Press Y outside to send '+Math.ceil(p3.cistern/100)+' L down the shaft.';
+        help='Spillway charged. '+(isMobile?'Tap Gate':'Press Y')+' outside to send '+Math.ceil(p3.cistern/100)+' L down the shaft.';
     }
     sluiceStationText('gm-sluice-status',head);
     sluiceStationText('gm-sluice-instruction',help);

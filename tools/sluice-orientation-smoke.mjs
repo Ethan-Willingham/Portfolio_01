@@ -63,6 +63,17 @@ async function metrics(width, height, mobile = true) {
   await waitFor(`innerWidth===${width} && innerHeight===${height}`, 'viewport resize');
   await sleep(150);
 }
+async function checkMobileFit(label) {
+  // No fullscreen request, reparenting or synthetic resize. The public
+  // entry page must fill the available in-tab viewport on its own.
+  const fit = await ev(`(() => {
+    const r = document.querySelector('.game-canvas-area').getBoundingClientRect();
+    return !document.fullscreenElement && !document.body.classList.contains('gm-fs') &&
+      scrollX === 0 && scrollY === 0 && Math.abs(r.x) < 1 && Math.abs(r.y) < 1 &&
+      Math.abs(r.width - visualViewport.width) < 1 && Math.abs(r.height - visualViewport.height) < 1;
+  })()`);
+  check(label, fit);
+}
 async function screenshot(name) {
   const r = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
   const file = path.join(out, name + '.png');
@@ -80,7 +91,19 @@ async function frozen(label) {
 async function touchAt(x, y, id = 1) {
   await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id }] });
 }
+async function tapButton(id) {
+  const point = await ev(`(() => {
+    const b = document.getElementById(${JSON.stringify(id)}), r = b.getBoundingClientRect();
+    const x = r.left + r.width/2, y = r.top + r.height/2;
+    return b.contains(document.elementFromPoint(x,y)) && { x, y };
+  })()`);
+  assert.ok(point, id + ' is reachable');
+  await touchAt(point.x, point.y);
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
 async function pressBath(action) {
+  await waitFor(`document.getElementById('game-intro').dataset.state==='ready' &&
+    __orientationTest("introPhase==='done' && bathMode && !bathFading && !canvas.inert && hearthButtons.some(b=>b.action==='${action}')")`, 'bath control ' + action, 15000);
   const p = await game(`(function(){var b=hearthButtons.find(b=>b.action===${JSON.stringify(action)}),r=canvas.getBoundingClientRect();if(!b)throw Error('missing button');return{x:r.left+b.x+b.w/2,y:r.top+b.y+b.h/2};})()`);
   await touchAt(p.x, p.y, 4);
   await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -111,14 +134,15 @@ try {
   await send('Network.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1', platform: 'iPhone' });
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
-  await send('Page.navigate', { url: `http://127.0.0.1:${port}/grand-motherload.html?nosave=1&nopause=1` });
-  await waitFor(`typeof __orientationTest==='function' && __orientationTest("introPhase==='done'")`, 'portrait boot', 90000);
-  await ev("document.body.classList.add('gm-fs');document.body.appendChild(document.querySelector('.game-wrapper'));window.dispatchEvent(new Event('resize'));window.scrollTo(0,0)");
-  check('portrait cold boot finishes GPU warm-up behind the rotate screen', await game('isMobile && mobileLandscapeBlocked && liquidWGPU.available && hearthFireGPU.available && !gamePaused') && await ev("!document.getElementById('gm-rotate-screen').hidden && document.getElementById('game-canvas').inert && window.__shaderWarm.errors.length===0"));
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/grand-motherload.html` });
+  await waitFor(`typeof __orientationTest==='function' && __orientationTest("introPhase==='done'") && document.getElementById('game-intro').dataset.state==='ready'`, 'portrait boot', 90000);
+  await checkMobileFit('portrait cold boot fills the browser tab automatically');
+  check('portrait cold boot finishes behind the rotate screen', await game('isMobile && mobileLandscapeBlocked && !gamePaused') && await ev("!document.getElementById('gm-rotate-screen').hidden && document.getElementById('game-canvas').inert && document.getElementById('game-intro').dataset.state==='ready'"));
   await frozen('portrait boot freezes clock, physics, supplies and sound');
   await screenshot('portrait-rotate-screen');
 
   await metrics(844, 390);
+  await checkMobileFit('landscape uses the whole tab without fullscreen');
   const noon = await game('timeOfDay');
   await sleep(700);
   check('rotation to landscape starts normal play', await game('!mobileLandscapeBlocked && gameRafId!==0 && timeOfDay>'+noon+' && !SluiceAudio.sfxStatus().paused') && await ev("document.getElementById('gm-rotate-screen').hidden && !document.getElementById('game-canvas').inert"));
@@ -133,27 +157,33 @@ try {
   check('portrait rejects delayed keyboard and canvas input', await game('!keys.ArrowUp && !touch.active && !bathTool.pointer'));
   await frozen('rotation freezes the running mine');
   await metrics(844, 340);
+  await checkMobileFit('game fits the reduced browser toolbar height');
   check('landscape resume starts with controls released', await game('!mobileLandscapeBlocked && !dpad.up && !touch.active'));
 
-  // The no-focus harness lever keeps boot reliable. Enable the real manual
-  // pause handlers before clicking their actual native buttons.
-  await game('PAUSE_DISABLED=false');
-  await ev("document.getElementById('gm-pause-btn').click()");
+  await tapButton('gm-pause-btn');
+  await waitFor('__orientationTest("gamePaused")', 'tap pause', 3000);
   check('manual pause stops the loop', await game('gamePaused && gameRafId===0'));
   await metrics(390, 844);
   await metrics(844, 390);
   check('rotation preserves a manual pause and its menu', await game('gamePaused && gameRafId===0 && SluiceAudio.sfxStatus().paused') && await ev("document.getElementById('game-pause').classList.contains('is-visible')"));
-  await ev("document.getElementById('gm-resume-btn').click()");
+  await tapButton('gm-resume-btn');
   await sleep(250);
   check('Resume restores the manually paused game in landscape', await game('!gamePaused && gameRafId!==0'));
 
-  await game('bathEnter()'); await sleep(1000);
-  await game('bathGuests=[];skySlimes=[];skySlimeNext=1e9;siphon.tank[0]=16000;');
+  await tapButton('hc-bath');
+  await pressBath('tools');
   await pressBath('hose');
-  await pressBath('tool-valve');
-  check('landscape bath can pour', await game('bathTool.mode===\'hose\' && bathTool.valve'));
+  const bowl = await game(`(() => {
+    const c = bathToolBounds().curve, r = canvas.getBoundingClientRect();
+    return { x:r.left+((c.x0+c.x1)/2-cam.x)*worldScale, y:r.top+(c.y0+c.D*.3-cam.y)*worldScale };
+  })()`);
+  const waterBefore = await game('bathLiquidCount(0)');
+  await touchAt(bowl.x, bowl.y, 5);
+  await waitFor(`__orientationTest("bathTool.spraying && bathLiquidCount(0)<${waterBefore}")`, 'touch hose flow from reserves', 5000);
+  check('holding over the bath pours from finite storage', await game("bathTool.mode==='hose' && bathTool.pointer!==null && bathTool.spraying"));
   await metrics(390, 844);
   check('rotation closes the bath valve and releases tools', await game('!bathTool.valve && !bathTool.pointer && !bathTool.held && !bathTool.spraying && !hearthDrag && !bathPtrDown'));
+  await send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
   await frozen('portrait freezes the bath and its finite water');
   await metrics(844, 390);
   await sleep(250);
@@ -166,6 +196,7 @@ try {
   await waitFor(`typeof __orientationTest==='function' && __orientationTest("introPhase==='done'")`, 'iPad boot', 90000);
   check('iPadOS desktop-style user agent still requires landscape', await game('isMobile && mobileLandscapeBlocked') && await ev('navigator.maxTouchPoints>1'));
   await metrics(1024, 768);
+  await checkMobileFit('landscape iPad auto-fits in a normal tab');
   await sleep(250);
   check('landscape iPad plays normally', await game('!mobileLandscapeBlocked && gameRafId!==0'));
 

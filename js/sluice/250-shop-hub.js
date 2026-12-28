@@ -107,6 +107,7 @@
       return;
     }
     ukPointerUp(di);
+    if (ukState) storeLastTab = ukState.tab;
   }
   function newShopWheel(d) {
     if (shopState === 'board') {

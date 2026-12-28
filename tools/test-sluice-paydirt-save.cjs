@@ -177,4 +177,28 @@ c.saveWipe();
 assert.equal(storage.size,0);
 checkStarterStock();
 assert.equal(c.paydirt.pending,null);
+// Mobile browsers may deliver visibilitychange and pagehide in either order.
+c.introPhase='done';
+c.document.hidden=true;
+events.visibilitychange();
+events.pagehide();
+assert.equal(c.saveLoadEnvelope().n,1,'one save per hide');
+c.document.hidden=false;
+events.pageshow();
+events.visibilitychange();
+c.money+=123;
+events.pagehide();
+c.document.hidden=true;
+events.visibilitychange();
+assert.equal(c.saveLoadEnvelope().n,2,'a second life cycle may write once again');
+assert.equal(c.saveLoadEnvelope().profile.money,c.money);
+Object.defineProperty(c,'localStorage',{ get:function(){
+  var err=new Error('blocked');
+  err.name='SecurityError';
+  throw err;
+}});
+assert.equal(c.saveLoadEnvelope(),null);
+assert.equal(c.saveNow('dock'),false);
+assert.match(c.saveStatusLine(),/Storage blocked/);
+
 console.log('Sluice paydirt save checks passed: real rotating envelopes, mid-wash restore, unclaimed pan, post-claim reload, quota failure, death, legacy saves, corrupt-slot fallback and New Game.');

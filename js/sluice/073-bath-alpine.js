@@ -221,16 +221,19 @@
     var sun=bathLimit(1-Math.abs(Math.sin((timeOfDay-.25)*Math.PI*2))*3.9,0,1);
     var key=Math.round(day*16)+'/'+Math.round(sun*16);
     if(!bathAlpineCache) {
-      var image=document.createElement('canvas');image.width=2520;image.height=1450;
-      bathAlpineCache={image:image,ctx:image.getContext('2d'),key:''};
+      // This backing store is warmed even in the mine. A landscape phone
+      // draws the full mural below native size, including at a high DPR.
+      var scale=typeof isMobile!=='undefined' && isMobile ? .65 : 1;
+      var image=document.createElement('canvas');image.width=2520*scale;image.height=Math.ceil(1450*scale);
+      bathAlpineCache={image:image,ctx:image.getContext('2d'),key:'',scale:scale};
     }
     var cache=bathAlpineCache;
     if(cache.key!==key){
-      cache.ctx.setTransform(1,0,0,1,800,640);
+      cache.ctx.setTransform(cache.scale,0,0,cache.scale,800*cache.scale,640*cache.scale);
       bathAlpinePaint(cache.ctx,day,sun);cache.key=key;
     }
     c.fillStyle='#151722';c.fillRect(cam.x-4,cam.y-4,screenW+8,screenH+8);
-    c.drawImage(cache.image,-800,floor-640);
+    c.drawImage(cache.image,-800,floor-640,2520,1450);
     // Wind and accumulation are shared with the outside weather.
     var a=bathWeather,now=a?a.clock:0;
     c.save();c.translate(328,floor-238);
@@ -264,8 +267,9 @@
   function bathTileMural(c,x,y,w) {
     if(!bathTileCache) {
       var image=document.createElement('canvas');
-      image.width=1728;image.height=440;
-      var pen=image.getContext('2d');pen.scale(2,2);
+      var scale=typeof isMobile!=='undefined' && isMobile ? 1 : 2;
+      image.width=864*scale;image.height=220*scale;
+      var pen=image.getContext('2d');pen.scale(scale,scale);
       bathTilePaint(pen,0,0,864);
       bathTileCache=image;
     }
