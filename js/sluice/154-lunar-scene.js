@@ -356,7 +356,7 @@
       var cue=m.noticeTime>0?m.notice:'';
       if (!saveLastOk) cue='Save failed. Check browser storage.';
       if (!cue && below<-12) cue='Keep flying up to get home';
-      if (!cue && below<-3 && below>=-12 && m.t<20)
+      if (!cue && upgrades.diveLevel && below<-3 && below>=-12 && m.t<20)
         cue=isMobile||gpConnected?'Hold down to boost toward the surface':'Hold S or Down to boost toward the surface';
       if (!cue && m.t<10 && m.crew.length===0 && Math.abs(bearing.x)<.5)
         cue=isMobile||gpConnected?'Hold down to dig toward the signal':'Hold S or Down to dig toward the signal';

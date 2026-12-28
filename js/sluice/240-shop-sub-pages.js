@@ -453,7 +453,8 @@
     }
     var BUILDERS = {
       fuel: buildFuel, hull: buildHull, cargo: buildCargo, heat: buildHeat,
-      shield: buildShield, vert: buildVert, pump: buildPump, booster: buildBooster
+      shield: buildShield, vert: buildVert, pump: buildPump, booster: buildBooster,
+      dive: function () { return buildBooster().reverse(); }
     };
     var cache = {};
     function bitmap(kind) {

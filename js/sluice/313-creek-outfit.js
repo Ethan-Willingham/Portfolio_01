@@ -24,7 +24,8 @@
         stat:isMobile?'Tap Return   /   20 s cooldown':'U to return   /   20 s cooldown'},
       component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Tank upgrades include a refill.',maxFuel+' L in the current tank'),
       component('cargo','cargo','Cargo bay','Bring more ore home in a single expedition. Dirt travels in its own bin, separate from valuables.',maxCargo+' ore slots   /   '+paydirtCapacity()+' scoops'),
-      component('booster','arrow','Lift engines','Shorter launches, harder braking, and stronger vertical thrust above and below ground.',Math.round(100*getBoosterThrustMult())+'% thrust'),
+      component('booster','arrow','Lift engines','Lift off faster, climb harder and brake sooner during a fall.',Math.round(100*getBoosterThrustMult())+'% thrust'),
+      component('dive','dive','Downward thrusters','Hold down in midair to descend faster. Keep holding to drill on landing.','Works in the mine and on the Moon'),
       component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. The surface yard has free repairs.',getMaxHull()+' hull strength'),
       component('vert','line','Roof drill','Hold thrust against rock to cut a new shaft upward. Useful if the way home is blocked.','Thrust into a ceiling'),
       component('heat','sun','Heated drill','A heating coil fits your current head and stays on when you upgrade. It cuts through permafrost and methane ice.','Required from 200 to 270 m'),
@@ -161,6 +162,7 @@
   }
   function p3FieldBook() {
     var h=hollowsNext();
+    var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':'Buy downward thrusters in Outfit to descend faster in midair.';
     var page='<div class="hc-pages"><article><small>Field notes</small><h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
       '<p>'+(h?(h.visited?h.note:h.rumor):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
       '<div class="hc-sites">'+hollowsSites.map(function(site){
@@ -172,12 +174,12 @@
       lunarLog()+
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
       (isMobile ?
-      '<h4>Drive & explore</h4><p>Hold down on the pad to dig. Slide left or right to cut sideways. Hold up to fly and steer on the diagonals. If you get stuck underground, tap Get home in this journal.</p>'+
+      '<h4>Drive & explore</h4><p>Hold down on the pad to dig. Slide left or right to cut sideways. Hold up to fly and steer on the diagonals. '+diveTip+' If you get stuck underground, tap Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Stop at the pumps to refuel and sell ore. Tap Sluice to wash dirt. Each sale fills the spillway. Tap Gate near the starting shaft to send water down.</p>'+
       '<h4>Fit your rig</h4><p>Tap Outfit and swipe up through the parts list. Select a drill tier to preview it. Town shop sells supplies for the Items wheel.</p>'+
       '<h4>Play with water</h4><p>Tap Air and drag to push a wave across a pond. Tap Scoop and drive over water, snow or a resting visitor. Switch tanks by tapping the tank. Tap Dump to launch or equip a Jet and drag to spray.</p>'+
       '<h4>Collect shells</h4><p>Tap Baths in town. Fill the tub, add coal, strike a spark and pump the bellows. Keep at least 40 L at 30–48°C for guests. Each completed soak earns $75 and a shell.</p>' :
-      '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to boost down in the air and dig on contact. Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
+      '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to dig on contact. '+diveTip+' Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the red shop for supplies and exhausts.</p>'+
       '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
       '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. Each 18-second soak earns $75 and a shell, even while you mine.</p>'+

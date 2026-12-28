@@ -82,6 +82,9 @@ assert.equal(docked.paydirt.held.topsoil,undefined);
 assert.equal(docked.profile.money,1000);
 assert.equal(docked.cargo.length,1, 'Docking unwashed material does not sell ore in the bulk model');
 restore(docked,true);
+assert.equal(c.upgrades.diveLevel,0,'Older rigs start without downward thrusters');
+assert.equal(c.upgrades.cargoLevel,3,'Existing gear survives the upgrade migration');
+c.upgrades.diveLevel=1;
 assert.equal(c.world[1][1].type,'stone');
 assert.equal(c.terrainClearedKinds['2:1'],'stone');
 
@@ -93,6 +96,7 @@ assert(mid.paydirt.pending.elapsed > 0 && mid.paydirt.pending.elapsed < mid.payd
 assert.equal(mid.paydirt.stored.topsoil,0);
 assert.equal(mid.paydirt.stored['river-gravel'],20);
 restore(mid,true);
+assert.equal(c.upgrades.diveLevel,1,'Fitted thrusters survive a reload');
 // Restart the animation with the same reserved minerals and recovered pan.
 var resumed = c.paydirt.pending;
 assert.equal(resumed.elapsed,0);
@@ -153,6 +157,7 @@ c.saveNow('test-second-dead-save');
 assert.equal(c.money,dead.profile.money,'Repeated death saves cannot charge twice');
 c.gameOver=false;
 restore(dead);
+assert.equal(c.upgrades.diveLevel,1,'Death preserves fitted thrusters');
 assert.equal(c.paydirtUsed(),0);
 assert.equal(c.paydirtStored(),beforeDeathStored);
 assert.equal(c.paydirt.stored.shale,5);

@@ -34,6 +34,11 @@ Run `node tools/sluice-orientation-smoke.mjs` after rebuilding. It exercises
 the public page layout, changing toolbar height, rotation while paused and
 rotation during an active bathhouse hose gesture.
 
+Down always drills on contact. In midair the rig falls under gravity until
+you install Downward thrusters for $300 in Outfit or the town Workshop.
+The purchase covers the mine and the Moon, survives recovery and resets
+on New Game. Saves from before v29.10.1 start with the part unfitted.
+
 Dig down through one town, collect ore plus bulk dirt and stone, fly up to the surface
 station to sell, unload, refuel and upgrade, then go deeper. The free level-one sluice
 washes bulk material for concentrate, minerals and rare specimens. No win screen,
@@ -285,7 +290,7 @@ slimes are NOT bugs. Do not flip a flag to `true` and ship it without asking the
 
 **ACTIVE for the simple game:** worldgen (single town, 400 m, 6 layers, all 32 ores), drilling, fuel,
 cargo, the surface station shop (Workshop, Supply Shelf and Exhaust), upgrades (drill/fuel/cargo/
-hull/booster/heat/shield/vert), bombs, the water/oil particle sim (water and mineral liquids), smoke,
+hull/booster/dive/heat/shield/vert), bombs, the water/oil particle sim (water and mineral liquids), smoke,
 bathhouse visitors and soft surface residents (`ENABLE_JELLO` on), fall damage (v25.59: `FALL_IMPACT_FX`
 on, a bad drop can kill on bare rock), flight (ONE unified model everywhere since v25.49:
 `flyTune` + the FLY FEEL presets), the night sky/weather/mountains/trees, audio (music + the

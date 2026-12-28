@@ -66,12 +66,23 @@ assert.ok(Math.abs(speck.vy-vy-760/360)<1e-6,'one sixth gravity');
 step(65);
 assert.ok(p.vy < -100 && p.y<80);
 game.keys={ArrowDown:true};
+const rising=p.vy;
+step(6);
+assert.equal(p.divePower,0,'a stock lunar rig cannot fire the reverse jets');
+assert.ok(Math.abs(p.vy-rising-760/60)<1e-6,'holding Down leaves lunar gravity unchanged');
+game.upgrades.diveLevel=1;
 step(16);
 assert.ok(p.divePower>.95 && p.vy>370,'down reverses a rising rig into a powered dive');
 for (let i=0; i<60 && !game.lunar.dig; i++) step(1);
 assert.ok(p.onGround && game.lunar.dig && p.divePower===0,'down hands over to drilling on contact');
 game.keys={};
 step(3);
+game.upgrades.diveLevel=0;
+game.dpad={down:true};
+step(1);
+assert.equal(game.lunar.dig.dirVec,'d','the touch pad still drills without thrusters');
+game.dpad={};
+step(1);
 for (const pod of game.LUNAR_PODS) {
   const m=game.lunar;
   p.x=(pod.c+.5)*32-11;
@@ -224,9 +235,17 @@ assert.equal(game.lunarSave().bores,undefined);
 // firm floor. Approach braking cancels only the speed added by Down.
 const diveGame=vm.createContext({
   TILE:32, PLAYER_W:22, PLAYER_H:26, chimneyCapDropT:1, flyTune:{maxFall:740},
-  tileAt:r=>r<0?null:'rock', FUEL_DRAIN:.45, DRILL_FUEL:.76
+  tileAt:r=>r<0?null:'rock', FUEL_DRAIN:.45, DRILL_FUEL:.76, upgrades:{boosterLevel:5}
 });
 vm.runInContext(read('080-update-camera').match(/function poweredDive\([^]*?\n  \}/)[0],diveGame);
+const stock={x:5,y:-2026,vy:-155,divePower:0,fuel:55};
+for (const level of [undefined,0]) {
+  diveGame.player={...stock};
+  diveGame.upgrades.diveLevel=level;
+  diveGame.poweredDive(1/60,0,stock.vy,false,null);
+  assert.deepEqual(diveGame.player,stock,'even max lift engines cannot power a dive or burn fuel without the kit');
+}
+diveGame.upgrades.diveLevel=1;
 for (const hz of [20,60,120]) for (const start of [-155,740]) {
   const rig=diveGame.player={x:5,y:-2026,vy:start,divePower:0,fuel:55};
   let peak=0;

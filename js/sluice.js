@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.10.0';
+  var GAME_VERSION = 'v29.10.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -1448,6 +1448,7 @@
     hullLevel: 1,
     cargoLevel: 1,
     boosterLevel: 1, // booster: 5 thrust tiers, tier 3 = today's flight feel (getBoosterThrustMult)
+    diveLevel: 0,    // Down always drills on contact. Reverse thrust needs its own kit.
     heatLevel: 0,    // 0 = no heated drill, 1 = owns it (binary upgrade)
     shieldLevel: 0,  // 0 = no heat shield, 1+ = tiers reduce magma damage
     vertLevel: 0,    // 0 = no upward drill, 1 = owns it (binary upgrade)
@@ -1464,6 +1465,7 @@
     // Booster: 5 thrust tiers (tier 3 = today's feel). Length 5 => max level 5;
     // costs[lvl] = cost from lvl->lvl+1. Fresh runs start at tier 1 (see init()).
     booster:[0, 145, 475, 1400, 4200],
+    dive:   [300],          // single purchase: downward thrusters
     heat:   [900],          // single purchase: heated drill
     shield: [2400, 5400],   // shield tier 1 (reduce magma dmg), tier 2 (immune)
     vert:   [1500],         // single purchase: drill upward
@@ -4943,7 +4945,7 @@
     shopScroll = 0;
     shopDrag = null;
     roverMode = null;
-    upgrades = { drillLevel: 1, fuelLevel: 1, hullLevel: 1, cargoLevel: 1, heatLevel: 0, shieldLevel: 0, vertLevel: 0, pumpLevel: 0, boosterLevel: 1 };
+    upgrades = { drillLevel: 1, fuelLevel: 1, hullLevel: 1, cargoLevel: 1, heatLevel: 0, shieldLevel: 0, vertLevel: 0, pumpLevel: 0, boosterLevel: 1, diveLevel: 0 };
     maxCargo = getMaxCargo();
     maxFuel = getMaxFuel();
     if (typeof p3Reset === 'function') p3Reset();
@@ -7323,6 +7325,7 @@
     money = p.money || 0;
     if (p.upgrades) upgrades = p.upgrades;
     if (upgrades.boosterLevel == null) upgrades.boosterLevel = 1;  // forward-compat
+    if (upgrades.diveLevel == null) upgrades.diveLevel = 0;  // pre-v29.10.1 rigs
     teleporters = p.teleporters || 0;
     balloons = p.balloons || 0;
     bombsSmall = p.bombsSmall || 0;
@@ -9575,6 +9578,7 @@
       { key: 'hull',   title: 'Hull Plating',  desc: deltaDesc(hl, 'Hull',     hullAt, shop.hull.length),      level: hl, costs: shop.hull },
       { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', cargoAt, shop.cargo.length) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + (paydirtCapacity() + 200)), level: cl, costs: shop.cargo },
       { key: 'booster',title: 'Booster',       desc: boosterDesc,                            level: bl, costs: shop.booster },
+      { key: 'dive', title: 'Downward Thrusters', desc: 'Hold Down in midair to descend faster', level: upgrades.diveLevel, costs: shop.dive, special: true },
       { key: 'heat',   title: 'Heated Drill',  desc: 'Cuts permafrost from 200 m and methane ice', level: upgrades.heatLevel,   costs: shop.heat,   special: true },
       { key: 'shield', title: 'Heat Shield',   desc: upgrades.shieldLevel === 0
                                                        ? 'Mk 1: halves magma damage (270m+)'
@@ -9666,6 +9670,10 @@
     if (item.key === 'heat') label = 'Heated Drill installed!';
     else if (item.key === 'shield') label = 'Heat Shield Mk ' + upgrades.shieldLevel + ' installed!';
     else if (item.key === 'vert') label = 'Roof Drill installed!';
+    else if (item.key === 'dive') {
+      label = 'Downward thrusters installed!';
+      saveNow('downward thrusters');
+    }
     else if (item.key === 'pump') label = 'Oil Pump Mk ' + upgrades.pumpLevel + ' installed!';
     else if (item.key === 'drill') {
       label = drillModel(upgrades.drillLevel).name + ' fitted.';
@@ -26677,9 +26685,10 @@
     f *= 0.8;
     return f < -0.8 ? -0.8 : (f > 0.8 ? 0.8 : f);
   }
-  // Down in open air runs the reverse jets. Probe the same footprint as
+  // Fitted reverse jets fire in open air. Probe the same footprint as
   // solidAt, after steering, so an adjacent gallery can't hide a landing.
   function poweredDive(dt, previousPower, incomingVy, activityPaid, shear) {
+    if (!upgrades.diveLevel) return;
     var feet = player.y + PLAYER_H;
     var left = Math.floor(player.x / TILE), right = Math.floor((player.x + PLAYER_W - 1) / TILE);
     var gap = 10 * TILE;
@@ -28674,6 +28683,8 @@
     if (d.progress>=1) {
       lunarFracture(d);
       p.vy=sy*93; p.vx=sx*101;
+      // Keep the drill moving through the block it just cut in a solid seam.
+      p.cutEndY=sy>0 && lunarAt(c,r+1) ? p.y+TILE : null;
     }
   }
   function lunarDown() { return keys.ArrowDown || keys.s || keys.S || dpad.down; }
@@ -28754,9 +28765,10 @@
     var vx=steer*(prev?165:202);
     var dv=(steer?(prev?900:580):(prev?1180:170))*dt;
     p.vx+=Math.max(-dv,Math.min(dv,vx-p.vx));
-    // Down in clear air is a powered reversal. A short airborne gap
-    // after each drill stroke should not relight the jets in a solid seam.
-    var diving=down && !prev && !m.dig && (p.diving || !lunarSolid(p.x,p.y+TILE));
+    // Keep Down for drilling on every rig. Only fitted jets can reverse
+    // a climb or add downward thrust near the surface.
+    var thrustDown=down && upgrades.diveLevel===1;
+    var diving=thrustDown && !prev && !m.dig && (p.diving || !lunarSolid(p.x,p.y+TILE));
     if (down && (!steer || prev)) p.vx=0;
     if (diving && !p.diving) p.vy=Math.max(76,p.vy+84);
     p.diving=diving;
@@ -28764,7 +28776,9 @@
     if (up && !p.lifting && p.vy>=0) p.vy=Math.min(-49,p.vy-65);
     p.lifting=up;
     var limit=diving?490:Math.max(265,p.vy-690*dt);
-    p.vy=Math.max(-228,Math.min(limit,p.vy+dt*(760/6-(up?555:0)+(diving?1620:down?360:0))));
+    var feed=down && p.cutEndY!=null && p.y<p.cutEndY;
+    var drive=diving?1620:(thrustDown || feed)?360:0;
+    p.vy=Math.max(-228,Math.min(limit,p.vy+dt*(760/6-(up?555:0)+drive)));
     var hitX=0,hitY=0;
     var nx=p.x+p.vx*dt,ny=p.y+p.vy*dt;
     if (p.vx && lunarSolid(nx,p.y)) {
@@ -28785,6 +28799,7 @@
     }
     p.y=ny;
     p.onGround=hitY===1;
+    if (!feed || p.onGround) p.cutEndY=null;
     if (p.onGround || up) { p.diving=false; p.divePower=0; }
     if (down && p.onGround) lunarBite(p,0,1,dt);
     else if (up && hitY<0 && !steer) lunarBite(p,0,-1,dt);
@@ -48831,7 +48846,7 @@
       var cue=m.noticeTime>0?m.notice:'';
       if (!saveLastOk) cue='Save failed. Check browser storage.';
       if (!cue && below<-12) cue='Keep flying up to get home';
-      if (!cue && below<-3 && below>=-12 && m.t<20)
+      if (!cue && upgrades.diveLevel && below<-3 && below>=-12 && m.t<20)
         cue=isMobile||gpConnected?'Hold down to boost toward the surface':'Hold S or Down to boost toward the surface';
       if (!cue && m.t<10 && m.crew.length===0 && Math.abs(bearing.x)<.5)
         cue=isMobile||gpConnected?'Hold down to dig toward the signal':'Hold S or Down to dig toward the signal';
@@ -72052,7 +72067,8 @@
     }
     var BUILDERS = {
       fuel: buildFuel, hull: buildHull, cargo: buildCargo, heat: buildHeat,
-      shield: buildShield, vert: buildVert, pump: buildPump, booster: buildBooster
+      shield: buildShield, vert: buildVert, pump: buildPump, booster: buildBooster,
+      dive: function () { return buildBooster().reverse(); }
     };
     var cache = {};
     function bitmap(kind) {
@@ -76036,8 +76052,7 @@
       o.nextCost = o.maxed ? 0 : it.costs[lvl];
       o.pipsCur = lvl; o.pipsMax = maxLvl;
       o.statLabel = '';
-      if (it.key === 'heat') { o.cur = lvl >= 1 ? 'INSTALLED' : 'NOT FITTED'; o.next = 'INSTALLED'; }
-      else if (it.key === 'vert') { o.cur = lvl >= 1 ? 'INSTALLED' : 'NOT FITTED'; o.next = 'INSTALLED'; }
+      if (maxLvl === 1) { o.cur = lvl >= 1 ? 'INSTALLED' : 'NOT FITTED'; o.next = 'INSTALLED'; }
       else if (it.key === 'shield') { o.cur = lvl === 0 ? 'NONE' : (lvl === 1 ? 'MK 1' : 'MK 2'); o.next = lvl === 0 ? 'MK 1' : 'MK 2'; o.statLabel = 'SHIELD'; }
       else if (it.key === 'pump') {
         var tanks = [0, 24, 58, 120];
@@ -76079,6 +76094,7 @@
     { key: 'hull',   name: 'HULL PLATING',   levelKey: 'hullLevel',   costs: shop.hull,   isSpecial: false, section: 0 },
     { key: 'cargo',  name: 'CARGO BAY',      levelKey: 'cargoLevel',  costs: shop.cargo,  isSpecial: false, section: 0 },
     { key: 'booster',name: 'BOOSTER',        levelKey: 'boosterLevel',costs: shop.booster,isSpecial: false, section: 0 },
+    { key: 'dive',   name: 'DOWNWARD THRUSTERS', levelKey: 'diveLevel', costs: shop.dive, isSpecial: true, section: 1 },
     { key: 'heat',   name: 'HEATED DRILL',   levelKey: 'heatLevel',   costs: shop.heat,   isSpecial: true,  section: 1 },
     { key: 'shield', name: 'HEAT SHIELD',    levelKey: 'shieldLevel', costs: shop.shield, isSpecial: true,  section: 1 },
     { key: 'vert',   name: 'ROOF DRILL', levelKey: 'vertLevel',   costs: shop.vert,   isSpecial: true,  section: 1 },
@@ -76101,6 +76117,7 @@
         'Adds 4 ore slots and 200 bulk scoops. Dirt and stone capacity: ' + bulk.toLocaleString() + ' to ' + (bulk + 200).toLocaleString() + '.';
     }
     if (k === 'booster') return 'Stronger climb thrust underground. Get back up faster.';
+    if (k === 'dive') return 'Hold Down in midair to descend faster. Keep holding to drill on landing.';
     if (k === 'heat') return 'Cuts permafrost from 200 m and methane ice.';
     if (k === 'shield') return info.lvl === 0
       ? 'Ablative plating. Halves magma damage below 270 m.'
@@ -76195,7 +76212,7 @@
   function nsWorkshopItem(def) {
     var info = nsUpgInfo(def);
     var afford = !info.maxed && (devMode || money >= info.nextCost);
-    var ownedBinary = def.isSpecial && (def.key === 'heat' || def.key === 'vert');
+    var ownedBinary = def.isSpecial && def.costs.length === 1;
 
     // The drill sells its NEXT tier by name; everything else keeps its name.
     var iconLevel = info.lvl;
@@ -80647,6 +80664,7 @@
     burst:'M12 3C10 7 5 10 5 14a7 7 0 1 0 14 0C19 10 14 7 12 3Z M9 14c0 2 1 3 2 3',
     cargo:'M2 6L12 2l10 4v12l-10 4-10-4zM2 6l10 4 10-4m-10 4v12M7 4l10 4v5',
     down:'M3 3l9 7 9-7M3 11l9 7 9-7',
+    dive:'M3 9h6l-1 4H4zM4 13v5h4v-5M4 6l2-5 2 5M15 9h6l-1 4h-4zM16 13v5h4v-5M16 6l2-5 2 5M12 11v12m-4-4 4 4 4-4',
     locate:'M12 1v5M1 12h5m6 6v5m6-11h5 M20 12a8 8 0 1 1-16 0a8 8 0 0 1 16 0 M10 14l2-4 2 4',
     close:'M5 5l14 14M19 5L5 19', line:'M5 13a7 7 0 1 0 14 0M5 13l4 3M12 11V2L8 6m4-4 4 4',
     prism:'M2 10l5-6h10l5 6-10 11zM2 10h20M8 10l4 11 4-11-4-6z',
@@ -81033,7 +81051,8 @@
         stat:isMobile?'Tap Return   /   20 s cooldown':'U to return   /   20 s cooldown'},
       component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Tank upgrades include a refill.',maxFuel+' L in the current tank'),
       component('cargo','cargo','Cargo bay','Bring more ore home in a single expedition. Dirt travels in its own bin, separate from valuables.',maxCargo+' ore slots   /   '+paydirtCapacity()+' scoops'),
-      component('booster','arrow','Lift engines','Shorter launches, harder braking, and stronger vertical thrust above and below ground.',Math.round(100*getBoosterThrustMult())+'% thrust'),
+      component('booster','arrow','Lift engines','Lift off faster, climb harder and brake sooner during a fall.',Math.round(100*getBoosterThrustMult())+'% thrust'),
+      component('dive','dive','Downward thrusters','Hold down in midair to descend faster. Keep holding to drill on landing.','Works in the mine and on the Moon'),
       component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. The surface yard has free repairs.',getMaxHull()+' hull strength'),
       component('vert','line','Roof drill','Hold thrust against rock to cut a new shaft upward. Useful if the way home is blocked.','Thrust into a ceiling'),
       component('heat','sun','Heated drill','A heating coil fits your current head and stays on when you upgrade. It cuts through permafrost and methane ice.','Required from 200 to 270 m'),
@@ -81170,6 +81189,7 @@
   }
   function p3FieldBook() {
     var h=hollowsNext();
+    var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':'Buy downward thrusters in Outfit to descend faster in midair.';
     var page='<div class="hc-pages"><article><small>Field notes</small><h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
       '<p>'+(h?(h.visited?h.note:h.rumor):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
       '<div class="hc-sites">'+hollowsSites.map(function(site){
@@ -81181,12 +81201,12 @@
       lunarLog()+
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
       (isMobile ?
-      '<h4>Drive & explore</h4><p>Hold down on the pad to dig. Slide left or right to cut sideways. Hold up to fly and steer on the diagonals. If you get stuck underground, tap Get home in this journal.</p>'+
+      '<h4>Drive & explore</h4><p>Hold down on the pad to dig. Slide left or right to cut sideways. Hold up to fly and steer on the diagonals. '+diveTip+' If you get stuck underground, tap Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Stop at the pumps to refuel and sell ore. Tap Sluice to wash dirt. Each sale fills the spillway. Tap Gate near the starting shaft to send water down.</p>'+
       '<h4>Fit your rig</h4><p>Tap Outfit and swipe up through the parts list. Select a drill tier to preview it. Town shop sells supplies for the Items wheel.</p>'+
       '<h4>Play with water</h4><p>Tap Air and drag to push a wave across a pond. Tap Scoop and drive over water, snow or a resting visitor. Switch tanks by tapping the tank. Tap Dump to launch or equip a Jet and drag to spray.</p>'+
       '<h4>Collect shells</h4><p>Tap Baths in town. Fill the tub, add coal, strike a spark and pump the bellows. Keep at least 40 L at 30–48°C for guests. Each completed soak earns $75 and a shell.</p>' :
-      '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to boost down in the air and dig on contact. Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
+      '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to dig on contact. '+diveTip+' Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the red shop for supplies and exhausts.</p>'+
       '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
       '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. Each 18-second soak earns $75 and a shell, even while you mine.</p>'+

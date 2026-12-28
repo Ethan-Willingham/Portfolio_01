@@ -181,6 +181,7 @@ Costs from `shop.*` (`020-state.js`). `costs[L]` = price L -> L+1.
 | cargo | 1->7 | $34,560 | +4 slots = more $/trip |
 | hull | 1->7 | $29,870 | +60 HP = magma + fall survival |
 | booster | 1->5 | $6,450 | faster shaft climb-out |
+| dive | 0/1 | $300 | Downward thrusters for faster descents in the mine and on the Moon |
 | heat | 0/1 | $900 | unlock permafrost (hard gate) |
 | shield | 0/1/2 | $7,800 | magma damage halved -> immune |
 | vert | 0/1 | $1,500 | drill upward (QoL) |

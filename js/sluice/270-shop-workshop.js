@@ -22,8 +22,7 @@
       o.nextCost = o.maxed ? 0 : it.costs[lvl];
       o.pipsCur = lvl; o.pipsMax = maxLvl;
       o.statLabel = '';
-      if (it.key === 'heat') { o.cur = lvl >= 1 ? 'INSTALLED' : 'NOT FITTED'; o.next = 'INSTALLED'; }
-      else if (it.key === 'vert') { o.cur = lvl >= 1 ? 'INSTALLED' : 'NOT FITTED'; o.next = 'INSTALLED'; }
+      if (maxLvl === 1) { o.cur = lvl >= 1 ? 'INSTALLED' : 'NOT FITTED'; o.next = 'INSTALLED'; }
       else if (it.key === 'shield') { o.cur = lvl === 0 ? 'NONE' : (lvl === 1 ? 'MK 1' : 'MK 2'); o.next = lvl === 0 ? 'MK 1' : 'MK 2'; o.statLabel = 'SHIELD'; }
       else if (it.key === 'pump') {
         var tanks = [0, 24, 58, 120];
@@ -65,6 +64,7 @@
     { key: 'hull',   name: 'HULL PLATING',   levelKey: 'hullLevel',   costs: shop.hull,   isSpecial: false, section: 0 },
     { key: 'cargo',  name: 'CARGO BAY',      levelKey: 'cargoLevel',  costs: shop.cargo,  isSpecial: false, section: 0 },
     { key: 'booster',name: 'BOOSTER',        levelKey: 'boosterLevel',costs: shop.booster,isSpecial: false, section: 0 },
+    { key: 'dive',   name: 'DOWNWARD THRUSTERS', levelKey: 'diveLevel', costs: shop.dive, isSpecial: true, section: 1 },
     { key: 'heat',   name: 'HEATED DRILL',   levelKey: 'heatLevel',   costs: shop.heat,   isSpecial: true,  section: 1 },
     { key: 'shield', name: 'HEAT SHIELD',    levelKey: 'shieldLevel', costs: shop.shield, isSpecial: true,  section: 1 },
     { key: 'vert',   name: 'ROOF DRILL', levelKey: 'vertLevel',   costs: shop.vert,   isSpecial: true,  section: 1 },
@@ -87,6 +87,7 @@
         'Adds 4 ore slots and 200 bulk scoops. Dirt and stone capacity: ' + bulk.toLocaleString() + ' to ' + (bulk + 200).toLocaleString() + '.';
     }
     if (k === 'booster') return 'Stronger climb thrust underground. Get back up faster.';
+    if (k === 'dive') return 'Hold Down in midair to descend faster. Keep holding to drill on landing.';
     if (k === 'heat') return 'Cuts permafrost from 200 m and methane ice.';
     if (k === 'shield') return info.lvl === 0
       ? 'Ablative plating. Halves magma damage below 270 m.'
@@ -181,7 +182,7 @@
   function nsWorkshopItem(def) {
     var info = nsUpgInfo(def);
     var afford = !info.maxed && (devMode || money >= info.nextCost);
-    var ownedBinary = def.isSpecial && (def.key === 'heat' || def.key === 'vert');
+    var ownedBinary = def.isSpecial && def.costs.length === 1;
 
     // The drill sells its NEXT tier by name; everything else keeps its name.
     var iconLevel = info.lvl;

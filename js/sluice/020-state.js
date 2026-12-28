@@ -51,6 +51,7 @@
     hullLevel: 1,
     cargoLevel: 1,
     boosterLevel: 1, // booster: 5 thrust tiers, tier 3 = today's flight feel (getBoosterThrustMult)
+    diveLevel: 0,    // Down always drills on contact. Reverse thrust needs its own kit.
     heatLevel: 0,    // 0 = no heated drill, 1 = owns it (binary upgrade)
     shieldLevel: 0,  // 0 = no heat shield, 1+ = tiers reduce magma damage
     vertLevel: 0,    // 0 = no upward drill, 1 = owns it (binary upgrade)
@@ -67,6 +68,7 @@
     // Booster: 5 thrust tiers (tier 3 = today's feel). Length 5 => max level 5;
     // costs[lvl] = cost from lvl->lvl+1. Fresh runs start at tier 1 (see init()).
     booster:[0, 145, 475, 1400, 4200],
+    dive:   [300],          // single purchase: downward thrusters
     heat:   [900],          // single purchase: heated drill
     shield: [2400, 5400],   // shield tier 1 (reduce magma dmg), tier 2 (immune)
     vert:   [1500],         // single purchase: drill upward

@@ -49,9 +49,10 @@
     f *= 0.8;
     return f < -0.8 ? -0.8 : (f > 0.8 ? 0.8 : f);
   }
-  // Down in open air runs the reverse jets. Probe the same footprint as
+  // Fitted reverse jets fire in open air. Probe the same footprint as
   // solidAt, after steering, so an adjacent gallery can't hide a landing.
   function poweredDive(dt, previousPower, incomingVy, activityPaid, shear) {
+    if (!upgrades.diveLevel) return;
     var feet = player.y + PLAYER_H;
     var left = Math.floor(player.x / TILE), right = Math.floor((player.x + PLAYER_W - 1) / TILE);
     var gap = 10 * TILE;

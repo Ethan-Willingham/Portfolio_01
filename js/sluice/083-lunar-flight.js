@@ -86,6 +86,8 @@
     if (d.progress>=1) {
       lunarFracture(d);
       p.vy=sy*93; p.vx=sx*101;
+      // Keep the drill moving through the block it just cut in a solid seam.
+      p.cutEndY=sy>0 && lunarAt(c,r+1) ? p.y+TILE : null;
     }
   }
   function lunarDown() { return keys.ArrowDown || keys.s || keys.S || dpad.down; }
@@ -166,9 +168,10 @@
     var vx=steer*(prev?165:202);
     var dv=(steer?(prev?900:580):(prev?1180:170))*dt;
     p.vx+=Math.max(-dv,Math.min(dv,vx-p.vx));
-    // Down in clear air is a powered reversal. A short airborne gap
-    // after each drill stroke should not relight the jets in a solid seam.
-    var diving=down && !prev && !m.dig && (p.diving || !lunarSolid(p.x,p.y+TILE));
+    // Keep Down for drilling on every rig. Only fitted jets can reverse
+    // a climb or add downward thrust near the surface.
+    var thrustDown=down && upgrades.diveLevel===1;
+    var diving=thrustDown && !prev && !m.dig && (p.diving || !lunarSolid(p.x,p.y+TILE));
     if (down && (!steer || prev)) p.vx=0;
     if (diving && !p.diving) p.vy=Math.max(76,p.vy+84);
     p.diving=diving;
@@ -176,7 +179,9 @@
     if (up && !p.lifting && p.vy>=0) p.vy=Math.min(-49,p.vy-65);
     p.lifting=up;
     var limit=diving?490:Math.max(265,p.vy-690*dt);
-    p.vy=Math.max(-228,Math.min(limit,p.vy+dt*(760/6-(up?555:0)+(diving?1620:down?360:0))));
+    var feed=down && p.cutEndY!=null && p.y<p.cutEndY;
+    var drive=diving?1620:(thrustDown || feed)?360:0;
+    p.vy=Math.max(-228,Math.min(limit,p.vy+dt*(760/6-(up?555:0)+drive)));
     var hitX=0,hitY=0;
     var nx=p.x+p.vx*dt,ny=p.y+p.vy*dt;
     if (p.vx && lunarSolid(nx,p.y)) {
@@ -197,6 +202,7 @@
     }
     p.y=ny;
     p.onGround=hitY===1;
+    if (!feed || p.onGround) p.cutEndY=null;
     if (p.onGround || up) { p.diving=false; p.divePower=0; }
     if (down && p.onGround) lunarBite(p,0,1,dt);
     else if (up && hitY<0 && !steer) lunarBite(p,0,-1,dt);
