@@ -28,126 +28,10 @@
   function setupSluiceStation() {
     if (sluiceStationDOM) return;
     var area = canvas.parentNode;
-    var entry = document.createElement('button');
-    entry.id = 'gm-sluice-btn'; entry.type = 'button'; entry.hidden = true;
-    entry.textContent = 'Sluice [P]';
-    entry.addEventListener('click', function (e) { e.stopPropagation(); sluiceStationToggle(); });
-    area.appendChild(entry);
     var panel = document.createElement('section');
     panel.id = 'gm-sluice-panel'; panel.hidden = true;
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
     panel.setAttribute('aria-labelledby', 'gm-sluice-title');
-    var style = document.createElement('style');
-    style.textContent = `
-      #gm-sluice-panel {
-        --brass:#f3c166;--ivory:#fff0cd;--dim:#abbbba;--blue:#73d8e3;
-        --mono:var(--font-mono,monospace);--face:var(--font-body,system-ui);
-        --gutter:clamp(10px,2vw,32px);
-        display:flex;flex-direction:column;justify-content:center;align-items:stretch;
-        background:radial-gradient(ellipse at 50% 70%, #29313a 0%, #101619 76%);
-        color:var(--ivory);overflow:hidden;padding:0;
-        font:14px/1.3 var(--face);user-select:none;-webkit-user-select:none;
-      }
-      #gm-sluice-panel .wash-console {
-        position:relative;display:flex;flex-direction:column;min-height:0;width:100%;
-        max-height:100%;padding:0;
-        box-shadow:0 0 60px #0009;isolation:isolate;
-        background:linear-gradient(#252e32,#141a1f);border-block:2px solid #445056;
-      }
-      #gm-sluice-panel .wash-title {
-        display:flex;align-items:center;gap:clamp(8px,1.5vw,32px);
-        padding:clamp(8px,1.4vh,20px) var(--gutter);border-bottom:2px solid #0c1114;
-        background:linear-gradient(#263034,#181e23);flex-shrink:0;
-      }
-      #gm-sluice-panel #gm-sluice-title {white-space:nowrap;color:var(--ivory);font:bold clamp(15px,1.65vw,28px)/1.15 var(--face);margin:0;}
-      #gm-sluice-panel .wash-badge {height:1.05em;width:1.05em;vertical-align:-.14em;margin-right:.5em;color:var(--brass)}
-      #gm-sluice-panel .wash-bank {margin-left:auto;color:var(--brass);font:bold clamp(14px,1.3vw,23px)/1.2 var(--mono);white-space:nowrap}
-      #gm-sluice-panel button {
-        appearance:none;min-width:44px;margin:0;min-height:44px;padding:9px 14px;border:1px solid #526066;
-        font:600 clamp(12px,1vw,16px)/1.25 var(--face);border-radius:4px;
-        color:#e2e6da;background:linear-gradient(#334148,#232b30);cursor:pointer;
-        touch-action:manipulation;box-shadow:inset 0 1px #ffffff14,0 2px #090c0f;
-      }
-      #gm-sluice-panel button:hover {filter:brightness(1.18)}
-      #gm-sluice-panel button:active {transform:translateY(1px);box-shadow:none}
-      #gm-sluice-panel button:disabled {opacity:.62;cursor:default;filter:none}
-      #gm-sluice-panel :focus-visible {outline:2px solid var(--blue);outline-offset:-2px}
-      #gm-sluice-panel .wash-glass {width:100%;aspect-ratio:5/2;min-height:0;flex:0 1 auto;position:relative;background:#0e161b}
-      #gm-sluice-machine {width:100%;height:100%;display:block;touch-action:none;cursor:crosshair;position:absolute;inset:0}
-      #gm-sluice-progress {position:absolute;bottom:0;left:0;right:0;height:4px;background:#0a1011;margin:0}
-      #gm-sluice-progress i {display:block;background:var(--blue);width:0;height:100%;box-shadow:0 0 8px #6dcedaaa}
-      #gm-sluice-panel .wash-ticker {display:flex;align-items:center;background:#0c1215;color:#c3d3d1;font:clamp(12px,1.02vw,17px)/1.3 var(--mono);padding:9px var(--gutter);gap:16px;min-height:40px;flex-shrink:0;border-bottom:1px solid #424848}
-      #gm-sluice-panel .wash-led {flex-shrink:0;width:.62em;height:.62em;border-radius:50%;background:#94e5bd;box-shadow:0 0 8px #69ce9f99}
-      #gm-sluice-panel #gm-sluice-status {font-weight:bold;color:var(--brass);white-space:nowrap}
-      #gm-sluice-panel #gm-sluice-instruction {flex:1;min-width:0}
-      #gm-sluice-panel .wash-controls {display:grid;grid-template-columns:1fr 1fr 1fr 1.06fr;align-items:stretch;gap:2vw;padding:clamp(12px,2vh,26px) var(--gutter);flex-shrink:0}
-      #gm-sluice-panel .wash-control {min-width:0;display:flex;flex-direction:column;justify-content:center;gap:6px;position:relative}
-      #gm-sluice-panel .wash-dial {display:flex;justify-content:space-between;gap:5px;align-items:baseline;font:bold clamp(12px,1.1vw,18px)/1.2 var(--face);color:#fcf1d8}
-      #gm-sluice-panel output {font:clamp(12px,1.04vw,17px)/1.35 var(--mono);font-variant-numeric:tabular-nums;color:var(--brass)}
-      #gm-sluice-panel input {margin:0;display:block;width:100%;height:44px;accent-color:var(--brass);cursor:pointer;touch-action:none}
-      #gm-sluice-panel #wash-flow {accent-color:var(--blue)}
-      #gm-sluice-panel #wash-flow-val {color:var(--blue)}
-      #gm-sluice-panel #gm-sluice-materials {display:flex;align-items:center;justify-content:space-between;text-align:left;gap:6px}
-      #gm-sluice-panel #gm-sluice-materials span {display:block;font:clamp(11px,.9vw,15px)/1.3 var(--mono);font-weight:400;color:#c4c9bf;margin-top:3px}
-      #gm-sluice-panel #gm-sluice-materials strong {font:bold clamp(13px,1.18vw,20px)/1.23 var(--face)}
-      #gm-sluice-panel #gm-sluice-materials i {font-size:20px;font-style:normal}
-      #gm-sluice-panel #gm-sluice-action {
-        background:linear-gradient(#ffda84,#e7a644);border:1px solid #ffdb96;
-        font-weight:800;font-size:clamp(15px,1.3vw,22px);color:#261a0b;text-shadow:0 1px #fff3;
-        box-shadow:inset 0 1px #fff7,0 3px #774525;
-      }
-      #gm-sluice-panel #gm-sluice-action:disabled {background:#202628;border-color:#586064;color:var(--blue);opacity:1;text-shadow:none;box-shadow:inset 0 0 6px #0006}
-      #gm-sluice-panel #gm-sluice-retry {color:var(--brass);margin-left:auto;white-space:nowrap;padding:6px 14px}
-      #gm-sluice-panel #wash-book {position:absolute;inset:0;z-index:2;background:#0b1116b8;display:grid;place-items:center;padding:8px}
-      #gm-sluice-panel .wash-journal {background:#182128;box-shadow:0 12px 48px #0009;width:min(580px,100%);max-height:100%;min-height:0;display:flex;flex-direction:column;border:1px solid #72786f}
-      #gm-sluice-panel .wash-journal header {display:flex;align-items:center;justify-content:space-between;padding:10px 17px;border-bottom:1px solid #3a4247;flex-shrink:0}
-      #gm-sluice-panel .wash-journal header strong {font-size:18px}
-      #gm-sluice-panel #wash-list {padding:12px 17px 17px;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
-      #gm-sluice-panel #wash-list button {display:flex;margin:6px 0;width:100%;justify-content:space-between}
-      #gm-sluice-panel #wash-list button[aria-pressed=true] {border-color:var(--brass);color:var(--brass)}
-      #gm-sluice-panel #wash-list div {display:flex;justify-content:space-between;gap:12px;font:14px/1.65 var(--mono);padding:3px 0}
-      #gm-sluice-panel #wash-list p {color:#c4d1d4;font:14px/1.55 var(--face);margin:8px 0}
-      #gm-sluice-panel #wash-list h3 {font:600 15px/1.2 var(--face);margin:16px 0 6px;color:var(--brass)}
-      @media (max-width:850px),(max-height:540px) {
-        #gm-sluice-panel {--gutter:10px}
-        #gm-sluice-panel button {padding:5px 8px}
-        #gm-sluice-panel .wash-title {padding-block:2px;gap:9px}
-        #gm-sluice-panel .wash-controls {gap:12px;padding-block:4px 6px}
-        #gm-sluice-panel .wash-ticker {padding-block:2px;gap:9px;font-size:11px;min-height:27px}
-        #gm-sluice-panel #gm-sluice-retry {padding:4px 6px;font-size:11px}
-        /* Put the sliding surface directly under its label. The clear
-           space above the track stays inside the 44px native input. */
-        #gm-sluice-panel .wash-control {gap:0;min-height:52px}
-        #gm-sluice-panel .wash-dial {position:absolute;top:1px;inset-inline:0;pointer-events:none}
-        #gm-sluice-panel input {position:absolute;bottom:0;left:0}
-        #gm-sluice-panel .wash-dial,#gm-sluice-panel output {font-size:11px}
-        #gm-sluice-panel .wash-journal header {padding:3px 12px}
-        #gm-sluice-panel #wash-list {padding:4px 12px 12px}
-        #gm-sluice-panel #wash-list button {align-items:center;gap:6px;text-align:left}
-        #gm-sluice-panel #wash-list button span {flex-shrink:0}
-        #gm-sluice-panel .wash-esc {display:none}
-        #gm-sluice-panel #gm-sluice-materials i {font-size:14px}
-        #gm-sluice-panel #gm-sluice-materials strong {font-size:12px}
-        #gm-sluice-panel #gm-sluice-materials span {font-size:10px}
-        #gm-sluice-panel #gm-sluice-action {font-size:13px}
-      }
-      @media (max-width:620px){
-        #gm-sluice-panel {--gutter:6px}
-        #gm-sluice-panel .wash-controls {gap:6px}
-        #gm-sluice-panel .wash-title,#gm-sluice-panel .wash-ticker {gap:7px}
-        #gm-sluice-panel .wash-bank {font-size:12px}
-        #gm-sluice-panel .wash-dial {gap:1px}
-        #gm-sluice-panel #gm-sluice-action {font-size:12px;padding-inline:4px}
-        #gm-sluice-panel #gm-sluice-materials i, #gm-sluice-panel .wash-led {display:none}
-      }
-      @media (max-width:490px) and (min-height:390px){
-        #gm-sluice-panel .wash-controls {grid-template-columns:1fr 1fr;gap:11px}
-        #gm-sluice-panel .wash-title {flex-wrap:wrap}
-        #gm-sluice-panel .wash-ticker {flex-wrap:wrap}
-        #gm-sluice-panel #gm-sluice-instruction {flex-basis:100%}
-      }
-    `;
-    document.head.appendChild(style);
     panel.innerHTML = `
       <div class="wash-console">
         <div class="wash-title">
@@ -183,7 +67,7 @@
     area.appendChild(panel);
     function get(id) { return document.getElementById(id); }
     var machine = get('gm-sluice-machine');
-    sluiceStationDOM = { panel:panel, entry:entry, machine:machine, bar:get('gm-sluice-progress'), book:get('wash-book'), console:panel.querySelector('.wash-console') };
+    sluiceStationDOM = { panel:panel, machine:machine, bar:get('gm-sluice-progress'), book:get('wash-book'), console:panel.querySelector('.wash-console') };
     var dom = sluiceStationDOM;
     get('gm-sluice-close').addEventListener('click', sluiceStationToggle);
     get('gm-sluice-action').addEventListener('click',sluiceStationAction);
@@ -408,19 +292,8 @@
       saveNow('sluice-close');
       canvas.focus({ preventScroll: true });
     }
-    sluiceStationSyncButton();
     syncViewportKeys();
     return sluiceStationOpen;
-  }
-  function sluiceStationSyncButton() {
-    if (!sluiceStationDOM) return;
-    var show = !sluiceStationOpen && sluiceStationCanOpen();
-    sluiceStationDOM.entry.hidden = !show;
-    if (!show) return;
-    var pending = paydirt.pending;
-    var text = pending ? (pending.status === 'ready' ? 'Pan ready  [P]' : 'Washing  [P]') :
-      'Sluice  [P]' + (paydirtStored() + paydirtUsed() ? ' · ' + (paydirtStored() + paydirtUsed()).toLocaleString() : '');
-    if (sluiceStationDOM.entry.textContent !== text) sluiceStationDOM.entry.textContent = text;
   }
   function sluiceStationSyncKnobs() {
     ['flow','lift'].forEach(function(k){

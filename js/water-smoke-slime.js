@@ -9703,6 +9703,9 @@
       jelloWaterBinCache = null;
       return;
     }
+    // Residents, guests and NPCs cannot dissolve. When they are the only
+    // active bodies, no one needs a density map unless a melt is in flight.
+    var needsBins = !!jelloDissolving;
     // Union AABB (+R) of the active bodies, then one binning sweep of the
     // mirror. O(liquidCount) with a bbox reject — the same cost class
     // playerWaterCushion already pays while the rig is wet. Runs during a
@@ -9711,10 +9714,19 @@
     var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, ai, b;
     for (ai = 0; ai < nActive; ai++) {
       b = active[ai];
+      if (!b.guest && !b.npc && !b.surfaceSlime) needsBins = true;
       if (b.bboxL < x0) x0 = b.bboxL;
       if (b.bboxR > x1) x1 = b.bboxR;
       if (b.bboxT < y0) y0 = b.bboxT;
       if (b.bboxB > y1) y1 = b.bboxB;
+    }
+    if (!needsBins) {
+      if (bins.size) bins.clear();
+      jelloWaterBinCache = null;
+      for (ai = 0; ai < nActive; ai++) {
+        b = active[ai]; b._dslT = 0; b._dslNear = 0;
+      }
+      return;
     }
     x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
     jelloBuildWaterBins(x0, y0, x1, y1);

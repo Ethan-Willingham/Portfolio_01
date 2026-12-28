@@ -14,7 +14,7 @@ function extract(source, name) {
   const start = source.indexOf('  function ' + name + '(');
   assert(start >= 0, name);
   const end = source.indexOf('\n  function ', start + 4);
-  return source.slice(start, end < 0 ? source.length : end);
+  return source.slice(start, end < 0 ? source.length : end) + '\n';
 }
 const collision = fs.readFileSync(path.join(root, 'js/sluice/070-collision-liquids.js'), 'utf8');
 const terrain = fs.readFileSync(path.join(root, 'js/sluice/100-render-terrain.js'), 'utf8');

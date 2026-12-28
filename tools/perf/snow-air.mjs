@@ -2,10 +2,13 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-const ctx = vm.createContext({ performance, surfaceWind:{current:0}, snow:{time:0}, worldSnowEnabled:true, bathMode:false, gameOver:false, gameWon:false,
+// Isolate the nozzle wash from weather and the independently aimed fan.
+const stillAir = {surfaceWind:{current:0,age:0,distance:0}, p4WindSpeed:()=>0,
+  p4Fan:{power:0}, SKY_ROWS:4, TILE:32};
+const ctx = vm.createContext({ performance, ...stillAir, snow:{time:0}, worldSnowEnabled:true, bathMode:false, gameOver:false, gameWon:false,
   LIQUID_CELL:2.5, LIQUID_SNOW_DENSITY:3.2, liquidCount:0,
   player:{x:0,y:60,vx:0,vy:0,thrusting:true}, PLAYER_W:22, PLAYER_H:25, rocketIntensity:1,
-  liquidWorldSolidAt:(x,y)=>y>=128&&y<160, liquidPointInMiner:()=>false,
+  liquidWorldSolidAt:(x,y)=>y>=128&&y<160, rigContactHull:()=>null,
   rocketNozzles:()=>[{x:7,y:84},{x:15,y:84}], rocketExhaustDir:()=>({x:0,y:1}), liquidLineClear:(x0,y0,x1,y1)=>y1<128 });
 const source=fs.readFileSync(new URL('../../js/sluice/159-snow-air.js',import.meta.url),'utf8');
 const api=vm.runInContext('(function(){var Math=globalThis.Math;'+source+';return {air:snowAir,update:updateSnowAir,shift:snowAirShift,sample:snowAirAt};})()',ctx);
@@ -61,10 +64,10 @@ for (const direction of [-1,1]) {
   const rig = {x:0,y:60,vx:direction*220,vy:0,thrusting:true};
   const angle = direction*.36;
   const flightContext = vm.createContext({
-    performance, surfaceWind:{current:0}, snow:{time:0}, worldSnowEnabled:true, bathMode:false, gameOver:false, gameWon:false,
+    performance, ...stillAir, snow:{time:0}, worldSnowEnabled:true, bathMode:false, gameOver:false, gameWon:false,
     player:rig, PLAYER_W:22, PLAYER_H:25, rocketIntensity:1,
     liquidWorldSolidAt:(x,y)=>y>=128&&y<160,
-    liquidPointInMiner:(x,y)=>x>rig.x&&x<rig.x+22&&y>rig.y&&y<rig.y+20,
+    rigContactHull:()=>rig, rigHullContains:(h,x,y)=>x>h.x&&x<h.x+22&&y>h.y&&y<h.y+20,
     rocketNozzles:()=>[7,15].map(x=>({
       x:rig.x+11+(x-11)*Math.cos(angle)-10*Math.sin(angle),
       y:rig.y+14+(x-11)*Math.sin(angle)+10*Math.cos(angle)
@@ -118,6 +121,7 @@ function liquidFunction(name) {
   return liquidSource.slice(start, liquidSource.indexOf('\n  }', start) + 4);
 }
 const powder = {
+  isMobile:false, p4Fan:stillAir.p4Fan,
   Math, Float32Array, LIQUID_MAX_CELLS:4096, LIQUID_HASH_MASK:8191,
   LIQUID_CELL:2.5, TILE:32, liquidGridCount:0, liquidHashFrame:1, liquidCount:120,
   rocketIntensity:1, player:{thrusting:true}, rocketExhaustDir:()=>({x:0,y:1}),

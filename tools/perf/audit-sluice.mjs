@@ -1,5 +1,5 @@
 // Controlled scene audit. Run sequentially on an otherwise idle GPU.
-// SCENES=drive,flight,pen,pond,cave,deep,night,storm; SECONDS=8; GPU=1
+// SCENES=spawn,town,drive,flight,pen,pond,cave,deep,night,storm; SECONDS=8; GPU=1
 // CLOCK=1 TOD=.7 SCENES=cruise SECONDS=30 exercises moving light and bank re-entry.
 // OVERLAY=1 retains diagnostics. EXPERIMENT=tools/perf/hitch-audit-probe.js adds attribution.
 // SCENES=human uses real uneven keyboard gestures without overriding movement.
@@ -194,7 +194,7 @@ window.__audit=(function(){
     if(!move){player.x=pinX;player.renderX=pinX;player.vx=0;}
     player.fuel=getMaxFuel();player.hull=getMaxHull();
   }};
-  function state(){return {fixture:window.__slimeSnowFixture?__slimeSnowFixture.snapshot():null,loopHealth:{calls:loopCalls,phase:introPhase,paused:gamePaused,raf:gameRafId,visible:!document.hidden,focus:document.hasFocus()},smokeMask:window.__smokeObst?window.__smokeObst.info():null,version:GAME_VERSION,preset:gm.activePreset,canvas:[canvas.width,canvas.height],scale:dpr*worldScale,player:[player.x,player.y],camera:[cam.x,cam.y],mountains:typeof mtnGPU!=='undefined'?{active:!!mtnGPU&&!mtnGPUFailed,failed:mtnGPUFailed,size:mtnGPU&&[mtnGPU.canvas.width,mtnGPU.canvas.height],samples:mtnGPU&&mtnGPU.gl.getParameter(mtnGPU.gl.SAMPLES)}:null,liquids:liquidCount,jello:jelloBodies.length,awake:jelloBodies.filter(function(b){return !b.sleeping&&!b.frozen;}).length,bodies:jelloBodies.map(function(b){return {n:b.n,x:b.cx,y:b.cy,box:[b.bboxL,b.bboxT,b.bboxR,b.bboxB],sleep:b.sleeping,frozen:b.frozen,hits:b._cHits,cr:b.cr};}),smoke:[smokeFluidCanvas&&smokeFluidCanvas.width,smokeFluidCanvas&&smokeFluidCanvas.height],smokeTune:smokeTune,webgpu:!!(liquidWGPU&&liquidWGPU.ready),bootMs:performance.now(),warmup:loadingRows};}
+  function state(){return {fixture:window.__slimeSnowFixture?__slimeSnowFixture.snapshot():null,loopHealth:{calls:loopCalls,phase:introPhase,paused:gamePaused,raf:gameRafId,visible:!document.hidden,focus:document.hasFocus()},smokeMask:window.__smokeObst?window.__smokeObst.info():null,version:GAME_VERSION,preset:gm.activePreset,canvas:[canvas.width,canvas.height],scale:dpr*worldScale,player:[player.x,player.y],camera:[cam.x,cam.y],mountains:typeof mtnGPU!=='undefined'?{active:!!mtnGPU&&!mtnGPUFailed,failed:mtnGPUFailed,size:mtnGPU&&[mtnGPU.canvas.width,mtnGPU.canvas.height],samples:mtnGPU&&mtnGPU.gl.getParameter(mtnGPU.gl.SAMPLES)}:null,liquids:liquidCount,jello:jelloBodies.length,awake:jelloBodies.filter(function(b){return !b.sleeping&&!b.frozen;}).length,bodies:jelloBodies.map(function(b){return {n:b.n,x:b.cx,y:b.cy,box:[b.bboxL,b.bboxT,b.bboxR,b.bboxB],sleep:b.sleeping,frozen:b.frozen,hits:b._cHits,cr:b.cr};}),smoke:[smokeFluidCanvas&&smokeFluidCanvas.width,smokeFluidCanvas&&smokeFluidCanvas.height],smokeTune:smokeTune,webgpu:!!(liquidWGPU&&liquidWGPU.simActive),rain:typeof rain!=="undefined"?{active:rain.waterCount,parked:rain.parked.length/2,inLakes:rain.lakeCount}:null,bootMs:performance.now(),warmup:loadingRows};}
   return {ready:function(){
       if(introPhase==='done'&&smokeFluidActive&&!smokeWGPUDriving&&
           (smokeDriver!==SmokeFluid||!smokeDriver.isReady()))throw Error('Smoke experiment left the active driver disconnected');
@@ -222,7 +222,7 @@ window.__audit=(function(){
         softPlayReset();active=false;gamePaused=false;startInPause=false;bootPauseFired=true;
         return state();
       }
-      if(name==='human'||name==='human-slimes'||name==='human-flyover'){
+      if(name==='spawn'||name==='human'||name==='human-slimes'||name==='human-flyover'){
         if(name==='human-slimes'||name==='human-flyover'){
           player.x=(DECK_LEFT_COL-(name==='human-flyover'?5:25))*TILE;player.y=SKY_ROWS*TILE-PLAYER_H-2;
           player.renderX=player.x;player.renderY=player.y;player.vx=player.vy=0;
@@ -258,7 +258,7 @@ window.__audit=(function(){
       gamePaused=false;startInPause=false;bootPauseFired=true;active=true;
       return state();
     },timelineStage:function(phase){timelinePhase=phase;},pauseCapture:function(){record=false;window.__auditRecording=false;},finishTimeline:function(){flushTimeline();return {rowCount:timelineRows.length,bins:timelineBins,origin:timelineOrigin};},timelineRows:function(from,to){return timelineRows.slice(from,to);},clear:function(){timelinePhase='capture';rows=[];gpuRows=[];if(window.__gpuAudit)window.__gpuAudit.rows=[];record=true;window.__auditRecording=true;},
-    stop:function(){record=false;window.__auditRecording=false;active=false;gamePaused=true;if(gameRafId)cancelAnimationFrame(gameRafId);gameRafId=0;var s=state();s.liquidActivity={awake:liquidStatAwake,sleeping:liquidStatSleeping,frozen:liquidStatFrozen};return {scene:scene,rows:rows,gpu:gpuRows,webgpu:window.__gpuAudit,state:s};}
+    stop:function(){record=false;window.__auditRecording=false;active=false;gamePaused=true;if(gameRafId){if(typeof demoActivity!=="undefined")demoActivity.cancelFrame(gameRafId);else cancelAnimationFrame(gameRafId);}gameRafId=0;var s=state();s.liquidActivity={awake:liquidStatAwake,sleeping:liquidStatSleeping,frozen:liquidStatFrozen};return {scene:scene,rows:rows,gpu:gpuRows,webgpu:window.__gpuAudit,state:s};}
   };
 })();
 `;
@@ -359,6 +359,8 @@ try{
   }
   fs.writeFileSync(path.join(out,'display.json'),JSON.stringify({windowInfo,requestedRefreshHz:process.env.REFRESH_HZ ? Number(process.env.REFRESH_HZ) : null,screen:await ev('({x:screenX,y:screenY,width:screen.width,height:screen.height,availLeft:screen.availLeft,availTop:screen.availTop,dpr:devicePixelRatio})')},null,2));
   fs.writeFileSync(path.join(out,'environment.json'),JSON.stringify({browser:await send('Browser.getVersion'),cpu:os.cpus()[0].model,logicalCores:os.cpus().length,platform:os.platform(),root,revision:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),bundleRef,bundleSourcePath,liquidRef,liquidSourcePath,liquidSHA256,smokeRef,smokeSourcePath,smokeSHA256,fireRef,fireSourcePath,fireSHA256,simulationHz:Number(process.env.SIM_HZ)||null,softCase:process.env.SOFT_CASE||'pile',flightRoute:process.env.FLIGHT_ROUTE||'flyover',query:process.env.QUERY??null,bootSeconds,runs,timeModes:runs.map(r=>({scene:r.id,timeMode:r.timeMode,scheduler:r.scheduler})),exhaust:process.env.EXHAUST||null,seconds,timeline,recoverySeconds:recovery,scenes,viewport,headed,electron,canvasOptions,clockRunning:process.env.CLOCK==='1',initialTimeOfDay:process.env.TOD?Number(process.env.TOD):null,overlay:process.env.OVERLAY==='1',residentCount,savedGraphics:process.env.SAVED||null,warmupSeconds:Number(process.env.WARMUP||3),experiment:process.env.EXPERIMENT||null,isolate:process.env.ISOLATE||null,preset:process.env.PRESET||'default',disabled:process.env.DISABLE||null,audio:process.env.AUDIO==='1',gpuTiming:gpu,cpuSampling,novsync:process.env.NOVSYNC==='1',ganesh:process.env.GANESH==='1'},null,2));
+  // Desktop loading waits for focus. A headless tab can start unfocused.
+  if(!headed)await send('Emulation.setFocusEmulationEnabled',{enabled:true});
   await send('Emulation.setDeviceMetricsOverride',viewport);
   await send('Page.addScriptToEvaluateOnNewDocument',{source:prelude+'window.__auditTimeline='+timeline+';window.__auditExhaust='+JSON.stringify(process.env.EXHAUST||'')+';window.__runningClock='+(process.env.CLOCK==='1')+';window.__keepOverlay='+(process.env.OVERLAY==='1')+';window.__initialTOD='+JSON.stringify(process.env.TOD?Number(process.env.TOD):null)+';window.__isolateStage='+JSON.stringify(process.env.ISOLATE||'')+';window.__auditGPU='+gpu+';'+(canvasOptions?`{const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,options){return original.call(this,type,this.id==='game-canvas'&&type==='2d'?${JSON.stringify(canvasOptions)}:options);};}`:'')+(gpu?'('+installGPUAudit.toString()+')();':'')+(process.env.SAVED?`localStorage.setItem('sluice.opt.gfx',${JSON.stringify(process.env.SAVED)});`:'')});
   await send('Page.addScriptToEvaluateOnNewDocument',{source:'window.__auditResidentCount='+residentCount+';window.__auditSoftCase='+JSON.stringify(process.env.SOFT_CASE||'pile')+';window.__auditSimHz='+JSON.stringify(Number(process.env.SIM_HZ)||0)+';'});

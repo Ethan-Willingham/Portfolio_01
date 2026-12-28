@@ -38,9 +38,9 @@
       if (a.solid[i] || a.solid[i - w]) a.v[i] = 0;
     }
   }
-  function snowAirProject() {
-    var a = snowAir, w = a.w, h = a.h, p = a.pressure, s = a.solid, d = a.divergence;
-    // The wall stencil is fixed throughout all 28 red/black iterations.
+  function snowAirStencil() {
+    var a = snowAir, w = a.w, h = a.h, s = a.solid;
+    // Wall geometry is fixed across every substep of this frame.
     // Assemble each parity once, including a branch-free four-neighbor list.
     // Same-parity cells never read each other, so the two lists can run in
     // sequence without changing Gauss-Seidel's dependency or addition order.
@@ -69,6 +69,13 @@
           ((mask >> 2) & 1) + ((mask >> 3) & 1);
       }
     }
+    stencil.open0 = open0; stencil.open1 = open1;
+    stencil.edge0 = edge0; stencil.edge1 = edge1;
+    return stencil;
+  }
+  function snowAirProject(stencil) {
+    var a = snowAir, w = a.w, h = a.h, p = a.pressure, s = a.solid, d = a.divergence;
+    if (!stencil) stencil = snowAirStencil();
     p.fill(0); var before = 0, after = 0, count = 0;
     snowAirWalls();
     for (var y = 1; y < h - 1; y++) for (var x = 1; x < w - 1; x++) {
@@ -82,7 +89,7 @@
     for (var iteration = 0; iteration < 28; iteration++) for (var parity = 0; parity < 2; parity++) {
       var open = stencil.open[parity], edges = stencil.edge[parity];
       var masks = stencil.mask[parity], counts = stencil.count[parity];
-      var openN = parity ? open1 : open0, edgeN = parity ? edge1 : edge0;
+      var openN = parity ? stencil.open1 : stencil.open0, edgeN = parity ? stencil.edge1 : stencil.edge0;
       for (var k = 0; k < openN; k++) {
         var j = open[k];
         p[j] = (0 + p[j - 1] + p[j + 1] + p[j - w] + p[j + w] - d[j]) / 4;
@@ -181,6 +188,7 @@
           nozzleOps[nozzleOpCount++] = dir.y * speed + player.vy * 0.15;
         }
       }
+    var stencil = snowAirStencil();
     for (var sub = 0; sub < steps; sub++) {
       // Advect each velocity component from its own staggered face position.
       var keep = Math.exp(-0.75 * step), travel = step / cell;
@@ -212,7 +220,7 @@
       // Preserve inlet momentum before the terrain-only projection. The
       // snow boundary projects it once against terrain and the actual bed.
       if (sub === steps - 1) { a.inletU.set(a.u); a.inletV.set(a.v); }
-      snowAirProject();
+      snowAirProject(stencil);
     }
     a.peak = 0;
     for (var by = 0; by < h; by++) for (var bx = 0; bx < w; bx++) {
@@ -224,8 +232,9 @@
         a.field[f] = a.field[f + 1] = a.field[f + 2] = a.field[f + 3] = 0;
         continue;
       }
-      var ux = a.solid[bi] ? 0 : (a.u[bi] + a.u[by * w + Math.min(w - 1, bx + 1)]) * 0.5;
-      var vy = a.solid[bi] ? 0 : (a.v[bi] + a.v[Math.min(h - 1, by + 1) * w + bx]) * 0.5;
+      var right = bx + 1 < w ? bi + 1 : bi, down = by + 1 < h ? bi + w : bi;
+      var ux = (a.u[bi] + a.u[right]) * 0.5;
+      var vy = (a.v[bi] + a.v[down]) * 0.5;
       // Fade the outer wake in world space before the finite grid ends.
       // Keep nearby flurries strong, with a rounded, gradual transition to
       // undisturbed snow instead of exposing the simulation's rectangle.
@@ -237,10 +246,10 @@
       fade = fade * fade * (3 - 2 * fade);
       var edge = Math.max(0, Math.min(1, Math.min(bx, by, w - 1 - bx, h - 1 - by) / 4));
       edge = edge * edge * (3 - 2 * edge) * fade;
-      var inletX = a.solid[bi] ? 0 : (a.inletU[bi] + a.inletU[by * w + Math.min(w - 1, bx + 1)]) * 0.5;
-      var inletY = a.solid[bi] ? 0 : (a.inletV[bi] + a.inletV[Math.min(h - 1, by + 1) * w + bx]) * 0.5;
+      var inletX = (a.inletU[bi] + a.inletU[right]) * 0.5;
+      var inletY = (a.inletV[bi] + a.inletV[down]) * 0.5;
       a.grainField[f] = inletX * edge; a.grainField[f + 1] = inletY * edge;
-      a.grainField[f + 2] = a.solid[bi] ? 0 : 1; a.grainField[f + 3] = 0;
+      a.grainField[f + 2] = 1; a.grainField[f + 3] = 0;
       ux *= edge; vy *= edge;
       // Sample the projected flow itself. Suppressing its forward or
       // opposing components removed real return eddies and required an
@@ -251,7 +260,7 @@
       // separate from the projected velocity, bounded and local to a floor.
       // No lift inside solids, under ceilings, or in still air.
       var surface = 0;
-      if (!a.solid[bi]) for (var below = 1; below <= 3 && by + below < h; below++) {
+      for (var below = 1; below <= 3 && by + below < h; below++) {
         if (a.solid[bi + below * w]) { surface = (4 - below) / 3; break; }
       }
       // Uneven gusts break up the smooth wall jet into overlapping puffs.
@@ -265,7 +274,7 @@
           * Math.sin(wx * 0.071 - wy * 0.13 - a.time * 6.3);
         lift = lift * gust * edge;
       }
-      a.field[f] = ux; a.field[f + 1] = vy; a.field[f + 2] = a.solid[bi] ? 0 : 1; a.field[f + 3] = lift;
+      a.field[f] = ux; a.field[f + 1] = vy; a.field[f + 2] = 1; a.field[f + 3] = lift;
       a.peak = Math.max(a.peak, Math.sqrt(ux * ux + vy * vy));
     }
     a.revision++; a.ms = performance.now() - start;

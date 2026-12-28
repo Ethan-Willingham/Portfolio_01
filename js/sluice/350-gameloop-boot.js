@@ -285,7 +285,6 @@
       gameRafId=demoActivity.requestFrame(loop);
       return;
     }
-    sluiceStationSyncButton();
     if (typeof p3Refresh === 'function') p3Refresh();
     if (p3Pane) {
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
@@ -750,7 +749,6 @@
     _ts = performance.now(); playerFxTick(); updateDrillAnim(dt);          perfMark('update.drillAnim', _ts);
     _ts = performance.now(); updateExplosions(dt);         perfMark('update.explosions', _ts);
     _ts = performance.now(); try { updateMineFx(dt); } catch (e) {} perfMark('update.mineFx', _ts);
-    _ts = performance.now(); updateTerrainClearOverlays(dt); perfMark('update.clearOverlays', _ts);
     _ts = performance.now(); updateLiveBombs(dt);          perfMark('update.liveBombs', _ts);
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
     _ts = performance.now();

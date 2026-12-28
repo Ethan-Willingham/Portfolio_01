@@ -731,11 +731,9 @@
     }
   }
 
-  function liquidApplyPlayerGridWake(c, stepDt) {
-    if (!player || gameWon || LIQUID_DBG_NO_PLAYER) return;   // v24.167 diagnostic: rig invisible to water
+  function liquidApplyPlayerGridWake(c, stepDt, h) {
     var gx = (liquidCellGX[c] + 0.5) * LIQUID_CELL;
     var gy = (liquidCellGY[c] + 0.5) * LIQUID_CELL;
-    var h = rigContactHull();
     if (rigHullContains(h, gx, gy, 0)) {
       var contact = rigHullQuery(h, gx, gy), nx = contact.nx, ny = contact.ny;
       // v24.125 — the silhouette coupling, two modes by rig speed (deadzone
@@ -783,7 +781,7 @@
     // of slipping off, which is exactly the bug we don't want.
   }
 
-  function liquidApplyRocketGridWake(c, stepDt) {
+  function liquidApplyRocketGridWake(c, stepDt, ed, nozzles) {
     if(p4Fan.power){
       var pressure=p4FanForce((liquidCellGX[c]+.5)*LIQUID_CELL,(liquidCellGY[c]+.5)*LIQUID_CELL);
       var force=pressure*stepDt/LIQUID_CELL*2650;
@@ -792,8 +790,9 @@
     if (rocketIntensity <= 0.02 || !player || !player.thrusting) return;
     var liquidShare = isMobile ? 1 : 1 - Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
     if (liquidShare <= 0) return;
-    var ed = rocketExhaustDir();
-    var nozzles = rocketNozzles();
+    // Individual impulse probes can also call this without a grid pass.
+    ed = ed || rocketExhaustDir();
+    nozzles = nozzles || rocketNozzles();
     var gx = (liquidCellGX[c] + 0.5) * LIQUID_CELL;
     var gy = (liquidCellGY[c] + 0.5) * LIQUID_CELL;
     var wakeVX = 0;
@@ -880,6 +879,7 @@
   }
 
   function liquidUpdateGrid(stepDt) {
+    if (!liquidGridCount) return;
     // v10.95 — pre-compute the 5 oil-vs-water lerp deltas + gravScale
     // once per call instead of per cell. Behaviour-neutral.
     // v10.96 — reverted the player-wake bbox gate from v10.95; it
@@ -925,6 +925,14 @@
         liquidCellDVY[c] = 0;
       }
     }
+    // The rig stays fixed throughout this substep. Resolve the contact
+    // hull and both banked nozzle anchors once for all occupied cells.
+    // Disabling hull contact must leave the jets and fan independent.
+    var hull = player && !gameWon && !LIQUID_DBG_NO_PLAYER ? rigContactHull() : null;
+    var firing = player && player.thrusting && rocketIntensity > 0.02;
+    var exhaustDir = firing ? rocketExhaustDir() : null;
+    var nozzles = firing ? rocketNozzles() : null;
+    var blowing = firing || p4Fan.power;
     // phase 2 — grid viscosity (anti-phase oscillation cancels, uniform
     // flow passes through), then wakes + boundary on the blended velocity.
     for (var c2 = 0; c2 < liquidGridCount; c2++) {
@@ -960,8 +968,8 @@
         var bounceEdge = LIQUID_WALL_BOUNCE_EDGE + OIL_BEDG_DLT * oilK2;
         var floorFriction = LIQUID_FLOOR_FRICTION + OIL_FFR_DLT * oilK2;
         var wallFriction = LIQUID_WALL_FRICTION + OIL_WFR_DLT * oilK2;
-        liquidApplyPlayerGridWake(c2, stepDt);
-        liquidApplyRocketGridWake(c2, stepDt);
+        if (hull) liquidApplyPlayerGridWake(c2, stepDt, hull);
+        if (blowing) liquidApplyRocketGridWake(c2, stepDt, exhaustDir, nozzles);
         liquidApplyExplosionGridWake(c2, stepDt);
         if (jelloSplashWakes.length) liquidApplyJelloSplashGridWake(c2, stepDt);
         var selfSolid = liquidGridWorldSolid(cgx, cgy);

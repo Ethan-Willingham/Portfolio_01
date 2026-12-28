@@ -86,15 +86,20 @@ function water(old) {
 }
 const original = water(true), optimized = water(false);
 const both = fn => { fn(original); fn(optimized); };
-function snapshot(c) {
-  return JSON.stringify({bins: [...c.jelloWaterBins].map(([key, slot]) => [key, slot, c.jelloWaterBinN[slot]]),
+function snapshot(c, immuneOnly) {
+  return JSON.stringify({bins: immuneOnly ? [] : [...c.jelloWaterBins].map(([key, slot]) => [key, slot, c.jelloWaterBinN[slot]]),
     bodies: c.jelloBodies, melting: c.jelloDissolving, events: c.events, wakes: c.jelloSplashWakes, count: c.liquidCount});
 }
 let waterChecks = 0;
 function tick(n = 1) {
   for (let i = 0; i < n; i++) {
+    const immuneOnly = !original.jelloDissolving && original.jelloBodies.every(b => b.guest || b.npc || b.surfaceSlime);
     both(c => c.jelloWaterDissolveFrame(c.jelloBodies, c.jelloBodies.length, 1 / 144));
-    assert.equal(snapshot(optimized), snapshot(original), 'density, dwell and melt state match');
+    if (immuneOnly) {
+      assert.equal(optimized.jelloWaterBins.size, 0);
+      assert.equal(optimized.jelloWaterBinCache, null);
+    }
+    assert.equal(snapshot(optimized, immuneOnly), snapshot(original, immuneOnly), 'density, dwell and melt state match');
     waterChecks++;
   }
 }
@@ -123,6 +128,22 @@ both(c => {c.JELLO_DISSOLVE=1;}); tick();
 both(c => {c.liquidX[0]=NaN;c.liquidY[1]=Infinity;c.liquidWGPU.readbackApplyGen++;}); tick();
 reset(3000,{bboxL:128,bboxR:168,bboxT:128,bboxB:168,guest:true}); tick(80);
 reset(3000,{bboxL:128,bboxR:168,bboxT:128,bboxB:168,npc:true}); tick(80);
+// The historical build predates resident slimes. Its guests used the same immunity.
+original.jelloBodies[0] = {...original.jelloBodies[0], guest:true, npc:false};
+optimized.jelloBodies[0] = {...optimized.jelloBodies[0], surfaceSlime:true, npc:false};
+both(c => {c.jelloBodies[0]._dslT=.2;c.jelloBodies[0]._dslNear=600;});
+for (let i=0; i<80; i++) {
+  both(c => c.jelloWaterDissolveFrame(c.jelloBodies, 1, 1 / 144));
+  assert.equal(optimized.jelloWaterBinCache, null);
+  assert.equal(optimized.jelloWaterBins.size, 0);
+  assert.equal(optimized.jelloBodies[0]._dslT, original.jelloBodies[0]._dslT);
+  assert.equal(optimized.jelloBodies[0]._dslNear, original.jelloBodies[0]._dslNear);
+  assert.equal(optimized.jelloDissolving, null);
+}
+reset(3000);
+both(c => {c.jelloBodies.unshift({...c.jelloBodies[0], guest:true});});
+tick(153); // immune neighbor, then an in-flight melt through release
+assert.deepEqual([...optimized.events], ['start', 'melt']);
 reset(3000,{bboxL:-100,bboxR:50000,bboxT:0,bboxB:10});
 both(c => {for(let i=0;i<c.liquidCount;i++){c.liquidX[i]=i*16;c.liquidY[i]=0;c.liquidType[i]=0;}}); tick(2);
 assert.equal(optimized.jelloWaterBins.size, 2048, 'overflow keeps the original first-bin cap');

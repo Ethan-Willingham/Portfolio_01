@@ -126,10 +126,8 @@
   // solver's camera window. Saved rain uses this same bounded coordinate list.
   function rainScan(dt) {
     liquidToolSync();
-    // A 0.85-screen streaming margin can keep a whole unseen lake
-    // (6,000+ particles) hot in town. Keep it in finite storage until
-    // the player approaches, then wake the whole basin before it appears.
     var compact = typeof isMobile !== 'undefined' && isMobile;
+    var gpu = liquidWGPU && liquidWGPU.simActive;
     var cells = {}, waterCells = {}, count = 0, held = 0, margin = compact ? 144 : 220;
     var minCell = Infinity, maxCell = -Infinity;
     // Exponential removal gives the same drainage per second at any frame
@@ -142,11 +140,33 @@
     for (var p = 0; p < surfacePonds.length; p++) {
       var pond = surfacePonds[p];
       if (!pond.rainFed) continue;
+      var mixed = pond.otherCount > 0;
       pond.rainCount = pond.otherCount = 0;
       var stored = mineralLiquidParkedSampleRect(pond.cL * TILE, SKY_ROWS * TILE,
         (pond.cR + 1) * TILE, (SKY_ROWS + pond.d) * TILE);
       for (var kind = 0; kind < stored.length; kind++) pond.otherCount += stored[kind];
       pond.catchable = rainLakeLined(pond);
+      // The solver's broad window spans both town lakes. Store intact basins
+      // until they reach the weather strip, then keep them awake a little
+      // farther on departure so a turn at the bank can't churn the whole lake.
+      // Leave breached or mixed basins on the broad window. Loose drops
+      // and the slower desktop CPU refill keep their usual margins.
+      var wasNear = pond.rainNear, lead = wasNear ? 256 : 160;
+      pond.rainNear = pond.cL * TILE < cam.x + screenW + lead && (pond.cR + 1) * TILE > cam.x - lead;
+      pond.rainAsleep = !compact && gpu && pond.catchable && !!pond.beds &&
+        !pond.rainNear && !mixed && !pond.otherCount;
+      // A pour after the previous count can mix this lake just before
+      // departure. Check once on exit, before parking any of its water.
+      if (wasNear && pond.rainAsleep) {
+        for (var q = liquidCount - 1; q >= 0; q--) {
+          if (liquidOrigin[q] === RAIN_ORIGIN || liquidType[q] === 5) continue;
+          if (rainLakeAt(liquidX[q], liquidY[q]) === pond) {
+            pond.rainAsleep = false;
+            break;
+          }
+        }
+      }
+      if (pond.rainAsleep) continue;
       // Keep a visible lake whole, matching the solver's active-region expansion.
       if (pond.filled && y0 < (SKY_ROWS + pond.d) * TILE && y1 > SKY_ROWS * TILE &&
           (!compact || (pond.cL * TILE < x1 && (pond.cR + 1) * TILE > x0))) {
@@ -172,7 +192,7 @@
       }
       if (lake && liquidOrigin[i] !== RAIN_ORIGIN) lake.otherCount++;
       if (liquidOrigin[i] === RAIN_ORIGIN) {
-        if (x < x0 || x > x1 || y < y0 || y > y1) {
+        if ((lake && lake.rainAsleep) || x < x0 || x > x1 || y < y0 || y > y1) {
           if (rain.parked.length < RAIN_STORAGE_CAP * 2) rain.parked.push(x, y);
           removeLiquidParticle(i);
           continue;
@@ -192,7 +212,7 @@
     // arrives. Wake the basin together, but keep the trickle budget for
     // scattered rain and reserve headroom for the player’s tools.
     var space = Math.max(0, LIQUID_MAX_PARTICLES - liquidCount - 4096);
-    var budget = 600, basinBudget = compact || (liquidWGPU && liquidWGPU.simActive) ? 11000 : 900;
+    var budget = 600, basinBudget = compact || gpu ? 11000 : 900;
     for (var j = rain.parked.length - 2; j >= 0; j -= 2) {
       var px = rain.parked[j], py = rain.parked[j + 1], lake = rainLakeAt(px, py);
       // Parked rain drains as well, including spills left behind the camera.
@@ -204,7 +224,7 @@
       }
       if (lake) { lake.rainCount++; rain.lakeCount++; }
       var basin = lake && lake.beds;
-      if (!space || (basin ? basinBudget : budget) <= 0) continue;
+      if (!space || (basin && lake.rainAsleep) || (basin ? basinBudget : budget) <= 0) continue;
       if (px < x0 || px > x1 || py < y0 || py > y1) continue;
       if (liquidWorldSolidAt(px, py)) continue;
       if (addLiquidParticle(0, px, py, 0, 0, RAIN_ORIGIN) < 0) break;
@@ -295,6 +315,8 @@
     particleWeatherField(rain.field, rect, rain.drops, density, RAIN_DROP_CAP, rainIntensity,
       wind, [480, 645, 810], dt, rainSpawn, function () { rain.recycled++; });
     rainCatchLakes(dt, sky, left, right, rain.field.strength, 760);
+    // The rig pose is fixed through all the swept contacts in this pass.
+    var hull = rain.drops.length && player && !gameWon ? rigContactHull() : null;
     for (var i = rain.drops.length - 1; i >= 0; i--) {
       var p = rain.drops[i];
       p.age += dt;
@@ -313,7 +335,7 @@
         var nx = p.x + dx, ny = p.y + dy;
         var solid = liquidWorldSolidAt(nx, ny + 1.5);
         var wet = rainContactCount(rainCell(nx, ny)) >= 4;
-        var rig = player && liquidPointInMiner(nx, ny);
+        var rig = hull && rigHullContains(hull, nx, ny, 0);
         var snowContact = worldSnowEnabled && snowBedContact(nx, ny);
         if (solid || wet || rig || snowContact) {
           remove = rainLand(p, p.x, p.y, wet, true);

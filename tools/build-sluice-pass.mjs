@@ -1,5 +1,5 @@
 // node tools/build-sluice-pass.mjs "/path/to/Sluice.html"
-// Bundle the same classic scripts as the hosted game, in the same order.
+// Bundle the archived Long Cut. For the current game use tools/pack-hollow.mjs.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,12 +17,12 @@ function inlineAsset(text, file, type) {
   return text.replaceAll(file, 'data:' + type + ';base64,' + read(file).toString('base64'));
 }
 
-const source = read('index.html').toString('utf8');
+const source = read('long-cut.html').toString('utf8');
 let html = source.replace(/<script\s+src=["'](?:\.\/)?([\w.-]+\.js)(?:\?[^"']*)?["']\s*>\s*<\/script>/gi, (_, file) => {
   const body = read(file).toString('utf8').replace(/<(?=\/?script\b|!--)/gi, '\\x3c');
   return '<script>\n' + body + '\n</script>';
 });
-if (/<script\b[^>]*\bsrc\s*=/i.test(html)) throw new Error('Unbundled script in sluice/index.html');
+if (/<script\b[^>]*\bsrc\s*=/i.test(html)) throw new Error('Unbundled script in sluice/long-cut.html');
 html = inlineAsset(html, '../assets/fonts/commit_mono_bold.woff2', 'font/woff2');
 for (const name of ['ridge', 'slate']) {
   html = inlineAsset(html, '../assets/sluice/' + name + '.png', 'image/png');

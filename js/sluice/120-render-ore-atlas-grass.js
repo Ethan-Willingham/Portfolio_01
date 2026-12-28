@@ -870,16 +870,10 @@
     return null;
   }
 
-  function clearedTerrainKindAt(r, c) {
-    return terrainClearedKinds[terrainClearKey(r, c)] || null;
-  }
-
   function markTerrainCleared(r, c, tile) {
     var clearedKind = clearedKindForTile(r, c, tile);
     if (clearedKind) terrainClearedKinds[terrainClearKey(r, c)] = clearedKind;
     invalidateTerrainAround(r, c);
-    terrainClearOverlays.push({ r: r, c: c, t: 0.22 });
-    if (terrainClearOverlays.length > 36) terrainClearOverlays.splice(0, terrainClearOverlays.length - 36);
     try { spawnMineBreak(r, c, tile); } catch (e) {}   // block-break FX — never let it break mining
     // Mining beside a jello cluster wakes it into a live soft body.
     if (ENABLE_JELLO) jelloCheckActivation(r, c);   // jello disabled: a save-loaded jello tile stays inert

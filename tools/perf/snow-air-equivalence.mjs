@@ -5,12 +5,13 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const file = 'js/sluice/159-snow-air.js';
-const reference = execFileSync('git', ['show', `${process.env.BASE_REF || '4219c6f6'}:${file}`], {encoding:'utf8'});
+const reference = execFileSync('git', ['show', `${process.env.BASE_REF || '80ac3a442'}:${file}`], {encoding:'utf8'});
 const candidate = fs.readFileSync(file, 'utf8');
 function fixture(source) {
   const world = {floor:128,wall:Infinity,roof:false,angle:0};
   const player = {x:0,y:60,vx:0,vy:0,thrusting:true};
-  const env = {performance, surfaceWind:{current:0}, snow:{time:0}, worldSnowEnabled:true,
+  const env = {performance, surfaceWind:{current:0,age:0,distance:0}, p4WindSpeed:()=>0,
+    SKY_ROWS:4,TILE:32,p4Fan:{power:0},snow:{time:0}, worldSnowEnabled:true,
     bathMode:false,gameOver:false,gameWon:false,player,PLAYER_W:22,PLAYER_H:25,rocketIntensity:1,
     liquidWorldSolidAt:(x,y)=>y>=world.floor || (x>world.wall && y>world.floor-170) || (world.roof && y< -10 && y> -45),
     liquidPointInMiner:(x,y)=>x>player.x&&x<player.x+22&&y>player.y&&y<player.y+20,

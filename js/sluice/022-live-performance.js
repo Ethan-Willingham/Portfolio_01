@@ -12,7 +12,7 @@
   var perfLiveBudget = 1000 / perfLiveTargetFPS;
   var perfLivePhaseNames = ['update.main', 'update.aux', 'update.wind', 'update.grassWind',
     'update.trees', 'update.boulders', 'update.weather', 'update.smoke', 'update.audio',
-    'update.drillAnim', 'update.explosions', 'update.mineFx', 'update.clearOverlays',
+    'update.drillAnim', 'update.explosions', 'update.mineFx',
     'update.liveBombs', 'update.bathhouse', 'update.pondStream', 'update.slimeNpc',
     'update.residents', 'update.jello', 'update.fluidSkin', 'update.rain', 'update.liquids',
     'update.slimeAudio', 'render.sky', 'render.lightPrepare', 'render.terrain',

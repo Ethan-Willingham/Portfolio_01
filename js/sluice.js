@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.10.3';
+  var GAME_VERSION = 'v29.10.4';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -1440,7 +1440,6 @@
   // Gameplay remains frozen until the complete destination has faded in.
   var introSettledFrames = 0;
   var introWarmupFramesRun = 0;
-  var terrainClearOverlays = [];
   var terrainClearedKinds = {};
   var upgrades = {
     drillLevel: 1,
@@ -3380,7 +3379,7 @@
   var perfLiveBudget = 1000 / perfLiveTargetFPS;
   var perfLivePhaseNames = ['update.main', 'update.aux', 'update.wind', 'update.grassWind',
     'update.trees', 'update.boulders', 'update.weather', 'update.smoke', 'update.audio',
-    'update.drillAnim', 'update.explosions', 'update.mineFx', 'update.clearOverlays',
+    'update.drillAnim', 'update.explosions', 'update.mineFx',
     'update.liveBombs', 'update.bathhouse', 'update.pondStream', 'update.slimeNpc',
     'update.residents', 'update.jello', 'update.fluidSkin', 'update.rain', 'update.liquids',
     'update.slimeAudio', 'render.sky', 'render.lightPrepare', 'render.terrain',
@@ -4926,7 +4925,6 @@
     introHoldTimer = 0.2;
     introSettledFrames = 0;
     introWarmupFramesRun = 0;
-    terrainClearOverlays = [];
     terrainClearedKinds = {};
     money = 0;
     rigExhaustReset();
@@ -7741,7 +7739,7 @@
     // Mobile play requires landscape, including iPadOS desktop-style agents.
     // Loading still warms the GPU behind the cover; ordinary simulation stops.
     var rotateScreen = document.getElementById('gm-rotate-screen');
-    var orientationControls = ['game-canvas', 'game-death', 'game-pause', 'game-intro', 'gm-pause-btn', 'gm-perf-recorder', 'gm-perf-panel', 'gm-sluice-panel', 'gm-sluice-btn', 'hc-desk'];
+    var orientationControls = ['game-canvas', 'game-death', 'game-pause', 'game-intro', 'gm-pause-btn', 'gm-perf-recorder', 'gm-perf-panel', 'gm-sluice-panel', 'hc-desk'];
     function syncMobileOrientation() {
       var blocked = isMobile && window.innerWidth <= window.innerHeight;
       if (rotateScreen) rotateScreen.hidden = !blocked;
@@ -12005,11 +12003,9 @@
     }
   }
 
-  function liquidApplyPlayerGridWake(c, stepDt) {
-    if (!player || gameWon || LIQUID_DBG_NO_PLAYER) return;   // v24.167 diagnostic: rig invisible to water
+  function liquidApplyPlayerGridWake(c, stepDt, h) {
     var gx = (liquidCellGX[c] + 0.5) * LIQUID_CELL;
     var gy = (liquidCellGY[c] + 0.5) * LIQUID_CELL;
-    var h = rigContactHull();
     if (rigHullContains(h, gx, gy, 0)) {
       var contact = rigHullQuery(h, gx, gy), nx = contact.nx, ny = contact.ny;
       // v24.125 — the silhouette coupling, two modes by rig speed (deadzone
@@ -12057,7 +12053,7 @@
     // of slipping off, which is exactly the bug we don't want.
   }
 
-  function liquidApplyRocketGridWake(c, stepDt) {
+  function liquidApplyRocketGridWake(c, stepDt, ed, nozzles) {
     if(p4Fan.power){
       var pressure=p4FanForce((liquidCellGX[c]+.5)*LIQUID_CELL,(liquidCellGY[c]+.5)*LIQUID_CELL);
       var force=pressure*stepDt/LIQUID_CELL*2650;
@@ -12066,8 +12062,9 @@
     if (rocketIntensity <= 0.02 || !player || !player.thrusting) return;
     var liquidShare = isMobile ? 1 : 1 - Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
     if (liquidShare <= 0) return;
-    var ed = rocketExhaustDir();
-    var nozzles = rocketNozzles();
+    // Individual impulse probes can also call this without a grid pass.
+    ed = ed || rocketExhaustDir();
+    nozzles = nozzles || rocketNozzles();
     var gx = (liquidCellGX[c] + 0.5) * LIQUID_CELL;
     var gy = (liquidCellGY[c] + 0.5) * LIQUID_CELL;
     var wakeVX = 0;
@@ -12154,6 +12151,7 @@
   }
 
   function liquidUpdateGrid(stepDt) {
+    if (!liquidGridCount) return;
     // v10.95 — pre-compute the 5 oil-vs-water lerp deltas + gravScale
     // once per call instead of per cell. Behaviour-neutral.
     // v10.96 — reverted the player-wake bbox gate from v10.95; it
@@ -12199,6 +12197,14 @@
         liquidCellDVY[c] = 0;
       }
     }
+    // The rig stays fixed throughout this substep. Resolve the contact
+    // hull and both banked nozzle anchors once for all occupied cells.
+    // Disabling hull contact must leave the jets and fan independent.
+    var hull = player && !gameWon && !LIQUID_DBG_NO_PLAYER ? rigContactHull() : null;
+    var firing = player && player.thrusting && rocketIntensity > 0.02;
+    var exhaustDir = firing ? rocketExhaustDir() : null;
+    var nozzles = firing ? rocketNozzles() : null;
+    var blowing = firing || p4Fan.power;
     // phase 2 — grid viscosity (anti-phase oscillation cancels, uniform
     // flow passes through), then wakes + boundary on the blended velocity.
     for (var c2 = 0; c2 < liquidGridCount; c2++) {
@@ -12234,8 +12240,8 @@
         var bounceEdge = LIQUID_WALL_BOUNCE_EDGE + OIL_BEDG_DLT * oilK2;
         var floorFriction = LIQUID_FLOOR_FRICTION + OIL_FFR_DLT * oilK2;
         var wallFriction = LIQUID_WALL_FRICTION + OIL_WFR_DLT * oilK2;
-        liquidApplyPlayerGridWake(c2, stepDt);
-        liquidApplyRocketGridWake(c2, stepDt);
+        if (hull) liquidApplyPlayerGridWake(c2, stepDt, hull);
+        if (blowing) liquidApplyRocketGridWake(c2, stepDt, exhaustDir, nozzles);
         liquidApplyExplosionGridWake(c2, stepDt);
         if (jelloSplashWakes.length) liquidApplyJelloSplashGridWake(c2, stepDt);
         var selfSolid = liquidGridWorldSolid(cgx, cgy);
@@ -33343,75 +33349,6 @@
     ctx.clip();
   }
 
-  function exposedMaterialShape(kind, tx, ty, n) {
-    var b = 0.9;
-    var sideInset = kind === 'dirt' ? 3.7 : (kind === 'stone' ? 3.2 : 4.8);
-    var diffInset = kind === 'ore' ? 4.6 : 1.25;
-    function diff(side) {
-      if (kind === 'stone' && n[side + 'Kind'] === 'dirt') return true;
-      return kind === 'ore' && n[side + 'Kind'] && n[side + 'Kind'] !== n.selfKind;
-    }
-    function soft(side) {
-      var cap = side.charAt(0).toUpperCase() + side.slice(1);
-      if (n['open' + cap]) return true;
-      return diff(side);
-    }
-    function sidePos(side, openValue, diffValue, normalValue) {
-      if (openValue) return sideInset;
-      if (diff(side)) return diffInset;
-      return normalValue;
-    }
-    var softLeft = soft('left');
-    var softRight = soft('right');
-    var softUp = soft('up');
-    var softDown = soft('down');
-    var diffLeft = diff('left');
-    var diffRight = diff('right');
-    var diffUp = diff('up');
-    var diffDown = diff('down');
-    var left = tx + sidePos('left', n.openLeft, diffLeft, -materialBleed(n, 'left', b));
-    var right = tx + TILE - sidePos('right', n.openRight, diffRight, -materialBleed(n, 'right', b));
-    var top = ty + sidePos('up', n.openUp, diffUp, -materialBleed(n, 'up', b));
-    var bottom = ty + TILE - sidePos('down', n.openDown, diffDown, -materialBleed(n, 'down', b));
-
-    function radius(openA, openB, diffA, diffB, diag, sideA, sideB) {
-      if (openA && openB) return 13.5;
-      if (diag && sideA && sideB) return 13;
-      if (openA || openB) return 7;
-      if (kind === 'ore' && diffA && diffB) return 10;
-      if (kind === 'ore' && (diffA || diffB)) return 6.5;
-      if (diffA && diffB) return 5.5;
-      if (diffA || diffB) return 3.5;
-      return 0;
-    }
-
-    var tl = radius(n.openUp, n.openLeft, diffUp, diffLeft, n.openUpLeft, n.terrainUp, n.terrainLeft);
-    var tr = radius(n.openUp, n.openRight, diffUp, diffRight, n.openUpRight, n.terrainUp, n.terrainRight);
-    var br = radius(n.openDown, n.openRight, diffDown, diffRight, n.openDownRight, n.terrainDown, n.terrainRight);
-    var bl = radius(n.openDown, n.openLeft, diffDown, diffLeft, n.openDownLeft, n.terrainDown, n.terrainLeft);
-
-    ctx.beginPath();
-    ctx.moveTo(left + tl, top);
-    ctx.lineTo(right - tr, top);
-    if (tr) ctx.quadraticCurveTo(right, top, right, top + tr);
-    else ctx.lineTo(right, top);
-    ctx.lineTo(right, bottom - br);
-    if (br) ctx.quadraticCurveTo(right, bottom, right - br, bottom);
-    else ctx.lineTo(right, bottom);
-    ctx.lineTo(left + bl, bottom);
-    if (bl) ctx.quadraticCurveTo(left, bottom, left, bottom - bl);
-    else ctx.lineTo(left, bottom);
-    ctx.lineTo(left, top + tl);
-    if (tl) ctx.quadraticCurveTo(left, top, left + tl, top);
-    else ctx.lineTo(left, top);
-    ctx.closePath();
-  }
-
-  function clipExposedMaterial(kind, tx, ty, n) {
-    exposedMaterialShape(kind, tx, ty, n);
-    ctx.clip();
-  }
-
   // Reusable "all stone" neighbor descriptor used when painting the stone
   // region inside a marching-squares contour. With every side reading as
   // stone, the per-tile clip becomes a plain tile rect (no edge insets) so
@@ -33448,10 +33385,6 @@
       return false;
     }
     return oreUnderlayKind(openBlockNeighbors(r, c, t.type)) === 'stone';
-  }
-
-  function isClearedStoneTile(r, c) {
-    return tileAt(r, c) === null && clearedTerrainKindAt(r, c) === 'stone';
   }
 
   function isStoneRenderMassTile(r, c) {
@@ -34147,173 +34080,6 @@
     }
   }
 
-  function drawEdgeSurface(kind, tx, ty, r, c, layerName) {
-    var pal = materialPalette(kind, layerName);
-    var worldX = c * TILE;
-    var worldY = r * TILE;
-    ctx.fillStyle = pal.mid;
-    ctx.fillRect(tx - 10, ty - 10, TILE + 20, TILE + 20);
-
-    var washColor = kind === 'dirt' ? pal.warm : pal.hi;
-    ctx.globalAlpha = kind === 'dirt' ? 0.10 : 0.075;
-    ctx.fillStyle = washColor;
-    ctx.fillRect(tx - 10, ty - 10, TILE + 20, TILE + 20);
-    ctx.globalAlpha = 1;
-
-    if (kind === 'dirt') {
-      var clod = 8;
-      var minClodC = Math.floor((worldX - 12) / clod);
-      var maxClodC = Math.floor((worldX + TILE + 12) / clod);
-      var minClodR = Math.floor((worldY - 12) / clod);
-      var maxClodR = Math.floor((worldY + TILE + 12) / clod);
-      for (var cr = minClodR; cr <= maxClodR; cr++) {
-        for (var cc = minClodC; cc <= maxClodC; cc++) {
-          var h = tileHash01(cr, cc, 0xD1A7);
-          var cx = cc * clod + clod * 0.5 + (tileHash01(cr, cc, 0xD1A8) - 0.5) * 4.2;
-          var cy = cr * clod + clod * 0.5 + (tileHash01(cr, cc, 0xD1A9) - 0.5) * 4.2;
-          var rx = 2.0 + tileHash01(cr, cc, 0xD1AA) * 3.6;
-          var ry = 1.45 + tileHash01(cr, cc, 0xD1AB) * 2.8;
-          if (cx + rx < worldX - 10 || cx - rx > worldX + TILE + 10 || cy + ry < worldY - 10 || cy - ry > worldY + TILE + 10) continue;
-          ctx.fillStyle = h > 0.72
-            ? 'rgba(230,145,78,0.070)'
-            : 'rgba(32,17,9,0.105)';
-          ctx.beginPath();
-          ctx.ellipse(tx + (cx - worldX), ty + (cy - worldY), rx, ry, tileHash01(cr, cc, 0xD1AE) * Math.PI, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    } else {
-      var chip = 15;
-      var minChipC = Math.floor((worldX - 12) / chip);
-      var maxChipC = Math.floor((worldX + TILE + 12) / chip);
-      var minChipR = Math.floor((worldY - 12) / chip);
-      var maxChipR = Math.floor((worldY + TILE + 12) / chip);
-      for (var pr = minChipR; pr <= maxChipR; pr++) {
-        for (var pc = minChipC; pc <= maxChipC; pc++) {
-          var ph = tileHash01(pr, pc, 0x51AB);
-          var scx = pc * chip + 4 + tileHash01(pr, pc, 0x51AC) * (chip - 8);
-          var scy = pr * chip + 4 + tileHash01(pr, pc, 0x51AD) * (chip - 8);
-          var rad = 5 + tileHash01(pr, pc, 0x51AE) * 7;
-          if (scx + rad < worldX - 10 || scx - rad > worldX + TILE + 10 || scy + rad < worldY - 10 || scy - rad > worldY + TILE + 10) continue;
-          ctx.fillStyle = ph > 0.58 ? 'rgba(245,245,225,0.042)' : 'rgba(8,9,8,0.050)';
-          ctx.beginPath();
-          ctx.ellipse(tx + (scx - worldX), ty + (scy - worldY), rad, rad * 0.65, tileHash01(pr, pc, 0x51B0) * Math.PI, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-  }
-
-  function textureCurrentPath(kind, tx, ty, r, c, layerName) {
-    ctx.save();
-    ctx.clip();
-    drawEdgeSurface(kind, tx, ty, r, c, layerName);
-    ctx.restore();
-  }
-
-  function drawRoundedVoidCorner(kind, tx, ty, r, c, layerName, cx, cy, sx, sy, radius) {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + sx * radius, cy);
-    ctx.quadraticCurveTo(
-      cx + sx * radius * 0.92,
-      cy + sy * radius * 0.92,
-      cx,
-      cy + sy * radius
-    );
-    ctx.closePath();
-    textureCurrentPath(kind, tx, ty, r, c, layerName);
-  }
-
-  function drawOpenCornerRounds(kind, tx, ty, r, c, layerName, n) {
-    var radius = 12.5;
-    if (n.openUp && terrainKindAt(r - 1, c - 1)) {
-      drawRoundedVoidCorner(kind, tx, ty, r, c, layerName, tx, ty, 1, -1, radius);
-    }
-    if (n.openUp && terrainKindAt(r - 1, c + 1)) {
-      drawRoundedVoidCorner(kind, tx, ty, r, c, layerName, tx + TILE, ty, -1, -1, radius);
-    }
-    if (n.openDown && terrainKindAt(r + 1, c - 1)) {
-      drawRoundedVoidCorner(kind, tx, ty, r, c, layerName, tx, ty + TILE, 1, 1, radius);
-    }
-    if (n.openDown && terrainKindAt(r + 1, c + 1)) {
-      drawRoundedVoidCorner(kind, tx, ty, r, c, layerName, tx + TILE, ty + TILE, -1, 1, radius);
-    }
-  }
-
-  function voidColorForLayer(rowLayer) {
-    return rowLayer ? biomeBgColor(rowLayer.name) : BG.bgTopsoil;
-  }
-
-  function drawVoidCornerCarve(tx, ty, sx, sy, radius) {
-    ctx.beginPath();
-    ctx.moveTo(tx, ty);
-    ctx.lineTo(tx + sx * radius, ty);
-    ctx.quadraticCurveTo(tx + sx * radius * 0.86, ty + sy * radius * 0.86, tx, ty + sy * radius);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  function drawTerrainVoidCarve(kind, tx, ty, r, c, rowLayer, n) {
-    var depth = kind === 'dirt' ? 5.2 : 4.6;
-    var corner = kind === 'dirt' ? 13.5 : 12.5;
-    var step = 8;
-    ctx.save();
-    ctx.fillStyle = voidColorForLayer(rowLayer);
-
-    if (n.openLeft) {
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(tx, ty + TILE);
-      for (var ly = TILE + step; ly >= -step; ly -= step) {
-        var wy = ty + ly;
-        ctx.lineTo(tx + depth + edgeWave(kind, 22, tx, wy) * 0.5, wy);
-      }
-      ctx.closePath();
-      ctx.fill();
-    }
-    if (n.openRight) {
-      ctx.beginPath();
-      ctx.moveTo(tx + TILE, ty);
-      ctx.lineTo(tx + TILE, ty + TILE);
-      for (var ry = TILE + step; ry >= -step; ry -= step) {
-        var rwy = ty + ry;
-        ctx.lineTo(tx + TILE - depth - edgeWave(kind, 23, tx + TILE, rwy) * 0.5, rwy);
-      }
-      ctx.closePath();
-      ctx.fill();
-    }
-    if (n.openUp && r > SKY_ROWS) {
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(tx + TILE, ty);
-      for (var ux = TILE + step; ux >= -step; ux -= step) {
-        var wx = tx + ux;
-        ctx.lineTo(wx, ty + depth + edgeWave(kind, 20, ty, wx) * 0.5);
-      }
-      ctx.closePath();
-      ctx.fill();
-    }
-    if (n.openDown) {
-      ctx.beginPath();
-      ctx.moveTo(tx, ty + TILE);
-      ctx.lineTo(tx + TILE, ty + TILE);
-      for (var dx = TILE + step; dx >= -step; dx -= step) {
-        var dwx = tx + dx;
-        ctx.lineTo(dwx, ty + TILE - depth - edgeWave(kind, 21, ty + TILE, dwx) * 0.5);
-      }
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    if (n.openUp && n.openLeft && r > SKY_ROWS) drawVoidCornerCarve(tx, ty, 1, 1, corner);
-    if (n.openUp && n.openRight && r > SKY_ROWS) drawVoidCornerCarve(tx + TILE, ty, -1, 1, corner);
-    if (n.openDown && n.openLeft) drawVoidCornerCarve(tx, ty + TILE, 1, -1, corner);
-    if (n.openDown && n.openRight) drawVoidCornerCarve(tx + TILE, ty + TILE, -1, -1, corner);
-
-    ctx.restore();
-  }
-
   function roundedRectPath(x, y, w, h, radius) {
     var r = Math.min(radius, w * 0.5, h * 0.5);
     ctx.beginPath();
@@ -34327,81 +34093,6 @@
     ctx.lineTo(x, y + r);
     ctx.quadraticCurveTo(x, y, x + r, y);
     ctx.closePath();
-  }
-
-  function organicVoidPath(x, y, w, h, r, seedR, seedC) {
-    var wobble = 1.7;
-    var tl = r + (tileHash01(seedR, seedC, 0x701) - 0.5) * wobble;
-    var tr = r + (tileHash01(seedR, seedC, 0x702) - 0.5) * wobble;
-    var br = r + (tileHash01(seedR, seedC, 0x703) - 0.5) * wobble;
-    var bl = r + (tileHash01(seedR, seedC, 0x704) - 0.5) * wobble;
-    ctx.beginPath();
-    ctx.moveTo(x + tl, y);
-    ctx.lineTo(x + w - tr, y + (tileHash01(seedR, seedC, 0x705) - 0.5) * 1.2);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + tr);
-    ctx.lineTo(x + w + (tileHash01(seedR, seedC, 0x706) - 0.5) * 1.1, y + h - br);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
-    ctx.lineTo(x + bl, y + h + (tileHash01(seedR, seedC, 0x707) - 0.5) * 1.2);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - bl);
-    ctx.lineTo(x + (tileHash01(seedR, seedC, 0x708) - 0.5) * 1.1, y + tl);
-    ctx.quadraticCurveTo(x, y, x + tl, y);
-    ctx.closePath();
-  }
-
-  function organicBlobPath(cx, cy, rx, ry, seedR, seedC, salt, pointCount, wobbleAmp) {
-    var pts = [];
-    var count = pointCount || 11;
-    var amp = (wobbleAmp == null) ? 0.28 : wobbleAmp;
-    var base = 1 - amp * 0.5;
-    for (var i = 0; i < count; i++) {
-      var a = -Math.PI / 2 + (Math.PI * 2 * i) / count;
-      var wobble = base + tileHash01(seedR + i * 17, seedC - i * 11, salt + i * 37) * amp;
-      pts.push({
-        x: cx + Math.cos(a) * rx * wobble,
-        y: cy + Math.sin(a) * ry * wobble
-      });
-    }
-    ctx.beginPath();
-    var last = pts[count - 1];
-    var first = pts[0];
-    ctx.moveTo((last.x + first.x) * 0.5, (last.y + first.y) * 0.5);
-    for (var p = 0; p < count; p++) {
-      var cur = pts[p];
-      var next = pts[(p + 1) % count];
-      ctx.quadraticCurveTo(cur.x, cur.y, (cur.x + next.x) * 0.5, (cur.y + next.y) * 0.5);
-    }
-    ctx.closePath();
-  }
-
-  function organicBlobPathRotated(cx, cy, rx, ry, angle, seedR, seedC, salt, pointCount) {
-    var pts = [];
-    var count = pointCount || 11;
-    var ca = Math.cos(angle);
-    var sa = Math.sin(angle);
-    for (var i = 0; i < count; i++) {
-      var a = -Math.PI / 2 + (Math.PI * 2 * i) / count;
-      var wobble = 0.84 + tileHash01(seedR + i * 19, seedC - i * 13, salt + i * 41) * 0.32;
-      var px = Math.cos(a) * rx * wobble;
-      var py = Math.sin(a) * ry * wobble;
-      pts.push({
-        x: cx + px * ca - py * sa,
-        y: cy + px * sa + py * ca
-      });
-    }
-    ctx.beginPath();
-    var last = pts[count - 1];
-    var first = pts[0];
-    ctx.moveTo((last.x + first.x) * 0.5, (last.y + first.y) * 0.5);
-    for (var p = 0; p < count; p++) {
-      var cur = pts[p];
-      var next = pts[(p + 1) % count];
-      ctx.quadraticCurveTo(cur.x, cur.y, (cur.x + next.x) * 0.5, (cur.y + next.y) * 0.5);
-    }
-    ctx.closePath();
-  }
-
-  function isRenderableSolid(t) {
-    return !!(t && t !== 'wall');
   }
 
   function dominantVoidBackingKind(r, c) {
@@ -34457,259 +34148,10 @@
     ctx.restore();
   }
 
-  function drawVoidTerrainBacking(r, c, rowLayer) {
-    var kind = dominantVoidBackingKind(r, c);
-    if (!kind) return;
-    var tx = c * TILE;
-    var ty = r * TILE;
-    var clearedKind = clearedTerrainKindAt(r, c);
-    if (clearedKind === 'stone' && isStoneRenderMassTile(r, c)) return;
-
-    var stoneUp = terrainKindAt(r - 1, c) === 'stone';
-    var stoneDown = terrainKindAt(r + 1, c) === 'stone';
-    var stoneLeft = terrainKindAt(r, c - 1) === 'stone';
-    var stoneRight = terrainKindAt(r, c + 1) === 'stone';
-    var stoneCardinals = (stoneUp ? 1 : 0) + (stoneDown ? 1 : 0) + (stoneLeft ? 1 : 0) + (stoneRight ? 1 : 0);
-    var dirtCardinals =
-      (terrainKindAt(r - 1, c) === 'dirt' ? 1 : 0) +
-      (terrainKindAt(r + 1, c) === 'dirt' ? 1 : 0) +
-      (terrainKindAt(r, c - 1) === 'dirt' ? 1 : 0) +
-      (terrainKindAt(r, c + 1) === 'dirt' ? 1 : 0);
-
-    // A mined dirt pocket beside stone should not turn into a grey stone
-    // square. Cleared stone tunnels usually look better with dirt backing;
-    // only fully enclosed stone pockets keep stone backing.
-    var baseKind = (clearedKind !== 'dirt' && kind === 'stone' && stoneCardinals >= 3 && dirtCardinals === 0) ? 'stone' : 'dirt';
-    drawVoidBackingMaterial(baseKind, tx, ty, r, c, rowLayer);
-  }
-
   function isOpenCell(r, c) {
     return tileAt(r, c) === null;
   }
 
-  function drawVoidDiagonalJoin(tx, ty, cornerX, cornerY, sx, sy, clearedKind, r, c, salt) {
-    if (clearedKind === 'stone') {
-      organicBlobPath(
-        cornerX + sx * TILE * 0.25,
-        cornerY + sy * TILE * 0.25,
-        18.5 + tileHash01(r, c, salt) * 1.2,
-        17.5 + tileHash01(r, c, salt + 1) * 1.0,
-        r,
-        c,
-        salt + 2,
-        13,
-        0.11
-      );
-      ctx.fill();
-      return;
-    }
-    ctx.fillRect(
-      sx < 0 ? tx + TILE * 0.5 : tx - 1.5,
-      sy < 0 ? ty + TILE * 0.5 : ty - 1.5,
-      TILE * 0.5 + 1.5,
-      TILE * 0.5 + 1.5
-    );
-  }
-
-
-  function drawClearedStoneOrganicVoidCell(tx, ty, r, c, openUp, openDown, openLeft, openRight, openCount) {
-    var margin = 5.8;
-    var thick = TILE - margin * 2;
-    var radius = thick * 0.55;
-    function fillRoundedBand(x, y, w, h) {
-      roundedRectPath(x, y, w, h, Math.min(radius, w * 0.5, h * 0.5));
-      ctx.fill();
-    }
-
-    if (!openCount) {
-      organicBlobPath(
-        tx + TILE * 0.5 + (tileHash01(r, c, 0x781) - 0.5) * 1.8,
-        ty + TILE * 0.5 + (tileHash01(r, c, 0x782) - 0.5) * 1.8,
-        11.5 + tileHash01(r, c, 0x783) * 2.8,
-        10.8 + tileHash01(r, c, 0x784) * 2.4,
-        r,
-        c,
-        0x785,
-        12,
-        0.12
-      );
-      ctx.fill();
-      return;
-    }
-
-    if (openLeft || openRight) {
-      var x0 = openLeft ? tx - 4 : tx + TILE * 0.5 - radius;
-      var x1 = openRight ? tx + TILE + 4 : tx + TILE * 0.5 + radius;
-      fillRoundedBand(x0, ty + margin, x1 - x0, thick);
-    }
-    if (openUp || openDown) {
-      var y0 = openUp ? ty - 4 : ty + TILE * 0.5 - radius;
-      var y1 = openDown ? ty + TILE + 4 : ty + TILE * 0.5 + radius;
-      fillRoundedBand(tx + margin, y0, thick, y1 - y0);
-    }
-
-    var boost = openCount >= 3 ? 3.2 : (openCount === 2 ? 1.8 : 0);
-    organicBlobPath(
-      tx + TILE * 0.5 + (tileHash01(r, c, 0x786) - 0.5) * 0.5,
-      ty + TILE * 0.5 + (tileHash01(r, c, 0x787) - 0.5) * 0.5,
-      13.2 + boost + tileHash01(r, c, 0x788) * 1.0,
-      12.4 + boost + tileHash01(r, c, 0x789) * 0.9,
-      r,
-      c,
-      0x78A,
-      13,
-      0.10
-    );
-    ctx.fill();
-  }
-
-  function drawSmoothVoidCell(r, c, rowLayer) {
-    var up = tileAt(r - 1, c);
-    var down = tileAt(r + 1, c);
-    var left = tileAt(r, c - 1);
-    var right = tileAt(r, c + 1);
-    var ul = tileAt(r - 1, c - 1);
-    var ur = tileAt(r - 1, c + 1);
-    var dl = tileAt(r + 1, c - 1);
-    var dr = tileAt(r + 1, c + 1);
-    var nearSolid =
-      isRenderableSolid(up) || isRenderableSolid(down) ||
-      isRenderableSolid(left) || isRenderableSolid(right) ||
-      isRenderableSolid(ul) || isRenderableSolid(ur) ||
-      isRenderableSolid(dl) || isRenderableSolid(dr);
-    if (!nearSolid) return;
-
-    var tx = c * TILE;
-    var ty = r * TILE;
-    var openUp = up === null;
-    var openDown = down === null;
-    var openLeft = left === null;
-    var openRight = right === null;
-    var openCount = (openUp ? 1 : 0) + (openDown ? 1 : 0) + (openLeft ? 1 : 0) + (openRight ? 1 : 0);
-    var clearedKind = clearedTerrainKindAt(r, c);
-
-    drawVoidTerrainBacking(r, c, rowLayer);
-
-    ctx.fillStyle = voidColorForLayer(rowLayer);
-    applyVoidCarveShapes(r, c);
-  }
-
-  // Paint the void-carve sub-shapes for cell (r, c) using the current ctx
-  // fill style and composite mode. Used by drawSmoothVoidCell to carve the
-  // visible cave silhouette into dirt backing, AND by the smoke obstacle
-  // builder (with destination-out) to subtract the same silhouette from a
-  // full-tile obstacle rect — guaranteeing physics matches visuals.
-  function applyVoidCarveShapes(r, c) {
-    var tx = c * TILE;
-    var ty = r * TILE;
-    var openUp = tileAt(r - 1, c) === null;
-    var openDown = tileAt(r + 1, c) === null;
-    var openLeft = tileAt(r, c - 1) === null;
-    var openRight = tileAt(r, c + 1) === null;
-    var openCount = (openUp ? 1 : 0) + (openDown ? 1 : 0) + (openLeft ? 1 : 0) + (openRight ? 1 : 0);
-    var clearedKind = clearedTerrainKindAt(r, c);
-
-    if (!openCount) {
-      var jx = (tileHash01(r, c, 0x721) - 0.5) * 3.2;
-      var jy = (tileHash01(r, c, 0x722) - 0.5) * 3.2;
-      var rx = 8.2 + tileHash01(r, c, 0x723) * 3.2;
-      var ry = 7.4 + tileHash01(r, c, 0x724) * 3.0;
-      organicBlobPath(tx + TILE * 0.5 + jx, ty + TILE * 0.5 + jy, rx, ry, r, c, 0x725, 10);
-      ctx.fill();
-      return;
-    }
-
-    var margin = clearedKind === 'stone' ? 5.2 : 4.4;
-    var bandX = tx + margin;
-    var bandY = ty + margin;
-    var bandW = TILE - margin * 2;
-    var bandH = TILE - margin * 2;
-    if (openLeft || openRight) {
-      var hxStart = openLeft ? tx - 1.5 : tx + TILE * 0.5 - 1;
-      var hxEnd = openRight ? tx + TILE + 1.5 : tx + TILE * 0.5 + 1;
-      ctx.beginPath();
-      ctx.moveTo(hxStart, bandY + voidBandWave(40, ty + margin, hxStart));
-      for (var bxh = hxStart + 4; bxh < hxEnd; bxh += 4) {
-        ctx.lineTo(bxh, bandY + voidBandWave(40, ty + margin, bxh));
-      }
-      ctx.lineTo(hxEnd, bandY + voidBandWave(40, ty + margin, hxEnd));
-      ctx.lineTo(hxEnd, bandY + bandH - voidBandWave(41, ty + TILE - margin, hxEnd));
-      for (var bxh2 = hxEnd - 4; bxh2 > hxStart; bxh2 -= 4) {
-        ctx.lineTo(bxh2, bandY + bandH - voidBandWave(41, ty + TILE - margin, bxh2));
-      }
-      ctx.lineTo(hxStart, bandY + bandH - voidBandWave(41, ty + TILE - margin, hxStart));
-      ctx.closePath();
-      ctx.fill();
-    }
-    if (openUp || openDown) {
-      var vyStart = openUp ? ty - 1.5 : ty + TILE * 0.5 - 1;
-      var vyEnd = openDown ? ty + TILE + 1.5 : ty + TILE * 0.5 + 1;
-      ctx.beginPath();
-      ctx.moveTo(bandX + voidBandWave(42, tx + margin, vyStart), vyStart);
-      for (var byv = vyStart + 4; byv < vyEnd; byv += 4) {
-        ctx.lineTo(bandX + voidBandWave(42, tx + margin, byv), byv);
-      }
-      ctx.lineTo(bandX + voidBandWave(42, tx + margin, vyEnd), vyEnd);
-      ctx.lineTo(bandX + bandW - voidBandWave(43, tx + TILE - margin, vyEnd), vyEnd);
-      for (var byv2 = vyEnd - 4; byv2 > vyStart; byv2 -= 4) {
-        ctx.lineTo(bandX + bandW - voidBandWave(43, tx + TILE - margin, byv2), byv2);
-      }
-      ctx.lineTo(bandX + bandW - voidBandWave(43, tx + TILE - margin, vyStart), vyStart);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    if (openLeft && openUp && isOpenCell(r - 1, c - 1)) {
-      drawVoidDiagonalJoin(tx, ty, tx, ty, 1, 1, clearedKind, r, c, 0x731);
-    }
-    if (openRight && openUp && isOpenCell(r - 1, c + 1)) {
-      drawVoidDiagonalJoin(tx, ty, tx + TILE, ty, -1, 1, clearedKind, r, c, 0x741);
-    }
-    if (openLeft && openDown && isOpenCell(r + 1, c - 1)) {
-      drawVoidDiagonalJoin(tx, ty, tx, ty + TILE, 1, -1, clearedKind, r, c, 0x751);
-    }
-    if (openRight && openDown && isOpenCell(r + 1, c + 1)) {
-      drawVoidDiagonalJoin(tx, ty, tx + TILE, ty + TILE, -1, -1, clearedKind, r, c, 0x761);
-    }
-
-    var straightHorizontal = openLeft && openRight && !openUp && !openDown;
-    var straightVertical = openUp && openDown && !openLeft && !openRight;
-    if (!straightHorizontal && !straightVertical) {
-      var blobBoost = (openCount >= 3 ? 1.6 : 0) + (clearedKind === 'stone' ? 3.6 : 0);
-      organicBlobPath(
-        tx + TILE * 0.5 + (tileHash01(r, c, 0x726) - 0.5) * 0.3,
-        ty + TILE * 0.5 + (tileHash01(r, c, 0x727) - 0.5) * 0.3,
-        12.6 + blobBoost + tileHash01(r, c, 0x728) * 0.6,
-        12.0 + blobBoost + tileHash01(r, c, 0x729) * 0.5,
-        r, c, 0x72A, 13, 0.10
-      );
-      ctx.fill();
-    }
-  }
-
-  // Wavy y/x offset for a void band edge. The wave is purely a function
-  // of `travelCoord` (the position along the edge) so adjacent void
-  // cells produce a single continuous meandering boundary instead of
-  // each tile contributing its own rectangle. Two phases derived from
-  // the perpendicular `lineCoord` keep horizontally adjacent corridors
-  // from rhyming with each other.
-  function voidBandWave(side, lineCoord, travelCoord) {
-    var phaseA = tileHash01(Math.floor(lineCoord / 13), side, 0x4D1A) * Math.PI * 2;
-    var phaseB = tileHash01(Math.floor(lineCoord / 53), side + 11, 0x71BC) * Math.PI * 2;
-    var slow = Math.sin(travelCoord * 0.014 + phaseB) * 1.05;
-    var med  = Math.sin(travelCoord * 0.062 + phaseA) * 0.55;
-    var fine = Math.sin(travelCoord * 0.18 + phaseA * 1.6) * 0.18;
-    return slow + med + fine;
-  }
-
-  function updateTerrainClearOverlays(dt) {
-    if (!terrainClearOverlays.length) return;
-    for (var i = terrainClearOverlays.length - 1; i >= 0; i--) {
-      terrainClearOverlays[i].t -= dt;
-      if (terrainClearOverlays[i].t <= 0) terrainClearOverlays.splice(i, 1);
-    }
-  }
-  
   // ╔══════════════════════════════════════════════════════════════════════╗
   // ║                                                                      ║
   // ║   CAVE / VOID RENDERING — READ THIS BEFORE TOUCHING ANYTHING BELOW   ║
@@ -34785,21 +34227,13 @@
   // ║                        smoother curves but more verts per chunk.    ║
   // ║                                                                      ║
   // ║ ── INTEGRATION POINTS ──                                             ║
-  // ║   Visual:    drawSmoothVoids (~line 5670). Renders dirt/stone        ║
-  // ║              backing per-void-tile, then ctx.fill(path) over it.     ║
-  // ║   Collision: smokeFluidPaintObstacle (~line 10120). Same path,       ║
-  // ║              destination-out fill carves cave from obstacle alpha.   ║
-  // ║   Chunks:    renderTerrainChunk (~line 6500) caches each draw and    ║
-  // ║              invalidates on tile change via invalidateTerrainAround. ║
+  // ║   drawSmoothVoids backs each chunk with rock and erases the caves.   ║
+  // ║   The smoke terrain mask uses the same contour for collisions.       ║
+  // ║   A dig invalidates nearby chunks via invalidateTerrainAround.       ║
   // ║                                                                      ║
   // ║ ── GOTCHAS / HISTORY ──                                              ║
-  // ║   • drawSmoothVoidCell (~line 5340) is the LEGACY per-tile renderer. ║
-  // ║     Still defined but only called by the now-no-op clear-overlay     ║
-  // ║     path. Don't reintroduce it for cave fill — tile-local rendering  ║
-  // ║     is what produced the v5.x overshoot and v6.1 scallops.           ║
-  // ║   • drawTerrainClearOverlays is intentionally a no-op (v6.4). The    ║
-  // ║     "freshly mined" highlight used to redraw with legacy geometry    ║
-  // ║     and flashed the old shape on top of the new chunk.               ║
+  // ║   • Keep the cave edge in the chunk. A separate per-tile overlay     ║
+  // ║     used to flash mismatched geometry across freshly mined cells.    ║
   // ║   • Stones inside caves work via natural opposite-winding inner      ║
   // ║     loops + nonzero fill rule. No special code needed.               ║
   // ║   • Out-of-rect tiles count as solid → loops always close inside     ║
@@ -35243,134 +34677,6 @@
     return path;
   }
 
-  function drawOrganicOpenEdges(kind, tx, ty, r, c, layerName, n) {
-    var pal = materialPalette(kind, layerName);
-    var lip = kind === 'dirt' ? pal.mid : pal.bot;
-    var softShade = kind === 'dirt' ? 'rgba(30,15,7,0.045)' : 'rgba(8,9,8,0.045)';
-    var softHi = kind === 'dirt' ? 'rgba(230,150,85,0.028)' : 'rgba(235,235,215,0.026)';
-    var step = 8;
-
-    ctx.save();
-    ctx.lineJoin = 'round';
-
-    if (n.openUp) {
-      var upPoints = [];
-      for (var x = -step; x <= TILE + step; x += step) {
-        var ux = tx + x;
-        upPoints.push({ x: ux, y: ty - edgeWave(kind, 0, ty, ux) });
-      }
-      ctx.fillStyle = lip;
-      ctx.beginPath();
-      ctx.moveTo(tx - step, ty);
-      curveThrough(upPoints, true);
-      ctx.lineTo(tx + TILE + step, ty);
-      ctx.closePath();
-      ctx.fill();
-      textureCurrentPath(kind, tx, ty, r, c, layerName);
-
-      ctx.strokeStyle = softHi;
-      ctx.lineWidth = 0.8;
-      ctx.beginPath();
-      var topShadow = [];
-      for (var sx = -step; sx <= TILE + step; sx += step) {
-        var sux = tx + sx;
-        topShadow.push({ x: sux, y: ty - edgeWave(kind, 0, ty, sux) * 0.45 });
-      }
-      curveThrough(topShadow, false);
-      ctx.stroke();
-    }
-
-    if (n.openDown) {
-      var downPoints = [];
-      for (var x2 = -step; x2 <= TILE + step; x2 += step) {
-        var dx2 = tx + x2;
-        downPoints.push({ x: dx2, y: ty + TILE + edgeWave(kind, 1, ty + TILE, dx2) });
-      }
-      ctx.fillStyle = lip;
-      ctx.beginPath();
-      ctx.moveTo(tx - step, ty + TILE);
-      curveThrough(downPoints, true);
-      ctx.lineTo(tx + TILE + step, ty + TILE);
-      ctx.closePath();
-      ctx.fill();
-      textureCurrentPath(kind, tx, ty, r, c, layerName);
-
-      ctx.strokeStyle = softShade;
-      ctx.lineWidth = 0.85;
-      ctx.beginPath();
-      var downShadow = [];
-      for (var dx = -step; dx <= TILE + step; dx += step) {
-        var dsx = tx + dx;
-        downShadow.push({ x: dsx, y: ty + TILE - 1 + edgeWave(kind, 1, ty + TILE, dsx) * 0.18 });
-      }
-      curveThrough(downShadow, false);
-      ctx.stroke();
-    }
-
-    if (n.openLeft) {
-      var leftPoints = [];
-      for (var y = -step; y <= TILE + step; y += step) {
-        var ly0 = ty + y;
-        leftPoints.push({ x: tx - edgeWave(kind, 2, tx, ly0), y: ly0 });
-      }
-      ctx.fillStyle = lip;
-      ctx.beginPath();
-      ctx.moveTo(tx, ty - step);
-      curveThrough(leftPoints, true);
-      ctx.lineTo(tx, ty + TILE + step);
-      ctx.closePath();
-      ctx.fill();
-      textureCurrentPath(kind, tx, ty, r, c, layerName);
-
-      ctx.strokeStyle = softHi;
-      ctx.lineWidth = 0.75;
-      ctx.beginPath();
-      var leftShadow = [];
-      for (var ly = -step; ly <= TILE + step; ly += step) {
-        var lsy = ty + ly;
-        leftShadow.push({ x: tx - edgeWave(kind, 2, tx, lsy) * 0.45, y: lsy });
-      }
-      curveThrough(leftShadow, false);
-      ctx.stroke();
-    }
-
-    if (n.openRight) {
-      var rightPoints = [];
-      for (var y2 = -step; y2 <= TILE + step; y2 += step) {
-        var ry0 = ty + y2;
-        rightPoints.push({ x: tx + TILE + edgeWave(kind, 3, tx + TILE, ry0), y: ry0 });
-      }
-      ctx.fillStyle = lip;
-      ctx.beginPath();
-      ctx.moveTo(tx + TILE, ty - step);
-      curveThrough(rightPoints, true);
-      ctx.lineTo(tx + TILE, ty + TILE + step);
-      ctx.closePath();
-      ctx.fill();
-      textureCurrentPath(kind, tx, ty, r, c, layerName);
-
-      ctx.strokeStyle = softShade;
-      ctx.lineWidth = 0.75;
-      ctx.beginPath();
-      var rightShadow = [];
-      for (var ry = -step; ry <= TILE + step; ry += step) {
-        var rsy = ty + ry;
-        rightShadow.push({ x: tx + TILE + edgeWave(kind, 3, tx + TILE, rsy) * 0.18, y: rsy });
-      }
-      curveThrough(rightShadow, false);
-      ctx.stroke();
-    }
-
-    drawOpenCornerRounds(kind, tx, ty, r, c, layerName, n);
-
-    ctx.restore();
-  }
-
-  function drawMaterialContactEdges(tx, ty, n) {
-    // Solid-to-solid material changes should read as a terrain transition,
-    // not as boxed tiles. Open tunnel edges are handled by drawOrganicOpenEdges.
-  }
-
   function drawMaterialTile(kind, tx, ty, r, c, rowLayer) {
     var layerName = materialLayer(rowLayer);
     if (layerName === 'magma' || layerName === 'mantle') {
@@ -35381,7 +34687,6 @@
     if (kind === 'dirt') drawDirtMassDetail(tx, ty, r, c, layerName, n);
     else drawStoneMassDetail(tx, ty, r, c, layerName, n);
     drawTerrainBlend(kind, tx, ty, layerName, n);
-    drawMaterialContactEdges(tx, ty, n);
   }
 
   // ===== v24.15 — Shared ore-renderer primitives (batch 2) ================
@@ -41207,16 +40512,10 @@
     return null;
   }
 
-  function clearedTerrainKindAt(r, c) {
-    return terrainClearedKinds[terrainClearKey(r, c)] || null;
-  }
-
   function markTerrainCleared(r, c, tile) {
     var clearedKind = clearedKindForTile(r, c, tile);
     if (clearedKind) terrainClearedKinds[terrainClearKey(r, c)] = clearedKind;
     invalidateTerrainAround(r, c);
-    terrainClearOverlays.push({ r: r, c: c, t: 0.22 });
-    if (terrainClearOverlays.length > 36) terrainClearOverlays.splice(0, terrainClearOverlays.length - 36);
     try { spawnMineBreak(r, c, tile); } catch (e) {}   // block-break FX — never let it break mining
     // Mining beside a jello cluster wakes it into a live soft body.
     if (ENABLE_JELLO) jelloCheckActivation(r, c);   // jello disabled: a save-loaded jello tile stays inert
@@ -42900,18 +42199,6 @@
     trimTerrainBatches();
   }
 
-  function drawTerrainClearOverlays(startRow, endRow, startCol, endCol) {
-    // v6.4: was redrawing the just-mined tile via the legacy per-tile
-    // organic-blob renderer for 0.22s after a clear. Now that chunks
-    // rebuild on the same frame as the tile change with the new wobbly
-    // contour path, that overlay was actually painting the OLD geometry
-    // on top of the NEW chunk for a few frames — visible as a flash of
-    // the v5.x tunnel shape. Chunks pick up the new geometry instantly,
-    // so the overlay is no longer needed; leave the function as a no-op
-    // so the call site (and the terrainClearOverlays push that drives
-    // it) keep working without spurious flashes.
-  }
-
   // ====== RENDER: Main draw call ======
 
   // The live gel's vertical colour ramp (jelloDrawBody's translucent body layer),
@@ -43581,7 +42868,6 @@
     // pattern is painted in the underground-bg pass BEHIND the chunks, and
     // the chunks erase their voids to transparent, so the rock simply
     // occludes the wall. No drawCaveWalls* call here any more.
-    drawTerrainClearOverlays(startRow, endRow, startCol, endCol);
     var cut = !deathSceneCapture && drillAnim.stroke;
     if (cut && cut.soil) {
       if (cut.released) drawSoilCut(cut, cut.mark || cut, true);
@@ -50834,10 +50120,8 @@
   // solver's camera window. Saved rain uses this same bounded coordinate list.
   function rainScan(dt) {
     liquidToolSync();
-    // A 0.85-screen streaming margin can keep a whole unseen lake
-    // (6,000+ particles) hot in town. Keep it in finite storage until
-    // the player approaches, then wake the whole basin before it appears.
     var compact = typeof isMobile !== 'undefined' && isMobile;
+    var gpu = liquidWGPU && liquidWGPU.simActive;
     var cells = {}, waterCells = {}, count = 0, held = 0, margin = compact ? 144 : 220;
     var minCell = Infinity, maxCell = -Infinity;
     // Exponential removal gives the same drainage per second at any frame
@@ -50850,11 +50134,33 @@
     for (var p = 0; p < surfacePonds.length; p++) {
       var pond = surfacePonds[p];
       if (!pond.rainFed) continue;
+      var mixed = pond.otherCount > 0;
       pond.rainCount = pond.otherCount = 0;
       var stored = mineralLiquidParkedSampleRect(pond.cL * TILE, SKY_ROWS * TILE,
         (pond.cR + 1) * TILE, (SKY_ROWS + pond.d) * TILE);
       for (var kind = 0; kind < stored.length; kind++) pond.otherCount += stored[kind];
       pond.catchable = rainLakeLined(pond);
+      // The solver's broad window spans both town lakes. Store intact basins
+      // until they reach the weather strip, then keep them awake a little
+      // farther on departure so a turn at the bank can't churn the whole lake.
+      // Leave breached or mixed basins on the broad window. Loose drops
+      // and the slower desktop CPU refill keep their usual margins.
+      var wasNear = pond.rainNear, lead = wasNear ? 256 : 160;
+      pond.rainNear = pond.cL * TILE < cam.x + screenW + lead && (pond.cR + 1) * TILE > cam.x - lead;
+      pond.rainAsleep = !compact && gpu && pond.catchable && !!pond.beds &&
+        !pond.rainNear && !mixed && !pond.otherCount;
+      // A pour after the previous count can mix this lake just before
+      // departure. Check once on exit, before parking any of its water.
+      if (wasNear && pond.rainAsleep) {
+        for (var q = liquidCount - 1; q >= 0; q--) {
+          if (liquidOrigin[q] === RAIN_ORIGIN || liquidType[q] === 5) continue;
+          if (rainLakeAt(liquidX[q], liquidY[q]) === pond) {
+            pond.rainAsleep = false;
+            break;
+          }
+        }
+      }
+      if (pond.rainAsleep) continue;
       // Keep a visible lake whole, matching the solver's active-region expansion.
       if (pond.filled && y0 < (SKY_ROWS + pond.d) * TILE && y1 > SKY_ROWS * TILE &&
           (!compact || (pond.cL * TILE < x1 && (pond.cR + 1) * TILE > x0))) {
@@ -50880,7 +50186,7 @@
       }
       if (lake && liquidOrigin[i] !== RAIN_ORIGIN) lake.otherCount++;
       if (liquidOrigin[i] === RAIN_ORIGIN) {
-        if (x < x0 || x > x1 || y < y0 || y > y1) {
+        if ((lake && lake.rainAsleep) || x < x0 || x > x1 || y < y0 || y > y1) {
           if (rain.parked.length < RAIN_STORAGE_CAP * 2) rain.parked.push(x, y);
           removeLiquidParticle(i);
           continue;
@@ -50900,7 +50206,7 @@
     // arrives. Wake the basin together, but keep the trickle budget for
     // scattered rain and reserve headroom for the player’s tools.
     var space = Math.max(0, LIQUID_MAX_PARTICLES - liquidCount - 4096);
-    var budget = 600, basinBudget = compact || (liquidWGPU && liquidWGPU.simActive) ? 11000 : 900;
+    var budget = 600, basinBudget = compact || gpu ? 11000 : 900;
     for (var j = rain.parked.length - 2; j >= 0; j -= 2) {
       var px = rain.parked[j], py = rain.parked[j + 1], lake = rainLakeAt(px, py);
       // Parked rain drains as well, including spills left behind the camera.
@@ -50912,7 +50218,7 @@
       }
       if (lake) { lake.rainCount++; rain.lakeCount++; }
       var basin = lake && lake.beds;
-      if (!space || (basin ? basinBudget : budget) <= 0) continue;
+      if (!space || (basin && lake.rainAsleep) || (basin ? basinBudget : budget) <= 0) continue;
       if (px < x0 || px > x1 || py < y0 || py > y1) continue;
       if (liquidWorldSolidAt(px, py)) continue;
       if (addLiquidParticle(0, px, py, 0, 0, RAIN_ORIGIN) < 0) break;
@@ -51003,6 +50309,8 @@
     particleWeatherField(rain.field, rect, rain.drops, density, RAIN_DROP_CAP, rainIntensity,
       wind, [480, 645, 810], dt, rainSpawn, function () { rain.recycled++; });
     rainCatchLakes(dt, sky, left, right, rain.field.strength, 760);
+    // The rig pose is fixed through all the swept contacts in this pass.
+    var hull = rain.drops.length && player && !gameWon ? rigContactHull() : null;
     for (var i = rain.drops.length - 1; i >= 0; i--) {
       var p = rain.drops[i];
       p.age += dt;
@@ -51021,7 +50329,7 @@
         var nx = p.x + dx, ny = p.y + dy;
         var solid = liquidWorldSolidAt(nx, ny + 1.5);
         var wet = rainContactCount(rainCell(nx, ny)) >= 4;
-        var rig = player && liquidPointInMiner(nx, ny);
+        var rig = hull && rigHullContains(hull, nx, ny, 0);
         var snowContact = worldSnowEnabled && snowBedContact(nx, ny);
         if (solid || wet || rig || snowContact) {
           remove = rainLand(p, p.x, p.y, wet, true);
@@ -51640,9 +50948,9 @@
       if (a.solid[i] || a.solid[i - w]) a.v[i] = 0;
     }
   }
-  function snowAirProject() {
-    var a = snowAir, w = a.w, h = a.h, p = a.pressure, s = a.solid, d = a.divergence;
-    // The wall stencil is fixed throughout all 28 red/black iterations.
+  function snowAirStencil() {
+    var a = snowAir, w = a.w, h = a.h, s = a.solid;
+    // Wall geometry is fixed across every substep of this frame.
     // Assemble each parity once, including a branch-free four-neighbor list.
     // Same-parity cells never read each other, so the two lists can run in
     // sequence without changing Gauss-Seidel's dependency or addition order.
@@ -51671,6 +50979,13 @@
           ((mask >> 2) & 1) + ((mask >> 3) & 1);
       }
     }
+    stencil.open0 = open0; stencil.open1 = open1;
+    stencil.edge0 = edge0; stencil.edge1 = edge1;
+    return stencil;
+  }
+  function snowAirProject(stencil) {
+    var a = snowAir, w = a.w, h = a.h, p = a.pressure, s = a.solid, d = a.divergence;
+    if (!stencil) stencil = snowAirStencil();
     p.fill(0); var before = 0, after = 0, count = 0;
     snowAirWalls();
     for (var y = 1; y < h - 1; y++) for (var x = 1; x < w - 1; x++) {
@@ -51684,7 +50999,7 @@
     for (var iteration = 0; iteration < 28; iteration++) for (var parity = 0; parity < 2; parity++) {
       var open = stencil.open[parity], edges = stencil.edge[parity];
       var masks = stencil.mask[parity], counts = stencil.count[parity];
-      var openN = parity ? open1 : open0, edgeN = parity ? edge1 : edge0;
+      var openN = parity ? stencil.open1 : stencil.open0, edgeN = parity ? stencil.edge1 : stencil.edge0;
       for (var k = 0; k < openN; k++) {
         var j = open[k];
         p[j] = (0 + p[j - 1] + p[j + 1] + p[j - w] + p[j + w] - d[j]) / 4;
@@ -51783,6 +51098,7 @@
           nozzleOps[nozzleOpCount++] = dir.y * speed + player.vy * 0.15;
         }
       }
+    var stencil = snowAirStencil();
     for (var sub = 0; sub < steps; sub++) {
       // Advect each velocity component from its own staggered face position.
       var keep = Math.exp(-0.75 * step), travel = step / cell;
@@ -51814,7 +51130,7 @@
       // Preserve inlet momentum before the terrain-only projection. The
       // snow boundary projects it once against terrain and the actual bed.
       if (sub === steps - 1) { a.inletU.set(a.u); a.inletV.set(a.v); }
-      snowAirProject();
+      snowAirProject(stencil);
     }
     a.peak = 0;
     for (var by = 0; by < h; by++) for (var bx = 0; bx < w; bx++) {
@@ -51826,8 +51142,9 @@
         a.field[f] = a.field[f + 1] = a.field[f + 2] = a.field[f + 3] = 0;
         continue;
       }
-      var ux = a.solid[bi] ? 0 : (a.u[bi] + a.u[by * w + Math.min(w - 1, bx + 1)]) * 0.5;
-      var vy = a.solid[bi] ? 0 : (a.v[bi] + a.v[Math.min(h - 1, by + 1) * w + bx]) * 0.5;
+      var right = bx + 1 < w ? bi + 1 : bi, down = by + 1 < h ? bi + w : bi;
+      var ux = (a.u[bi] + a.u[right]) * 0.5;
+      var vy = (a.v[bi] + a.v[down]) * 0.5;
       // Fade the outer wake in world space before the finite grid ends.
       // Keep nearby flurries strong, with a rounded, gradual transition to
       // undisturbed snow instead of exposing the simulation's rectangle.
@@ -51839,10 +51156,10 @@
       fade = fade * fade * (3 - 2 * fade);
       var edge = Math.max(0, Math.min(1, Math.min(bx, by, w - 1 - bx, h - 1 - by) / 4));
       edge = edge * edge * (3 - 2 * edge) * fade;
-      var inletX = a.solid[bi] ? 0 : (a.inletU[bi] + a.inletU[by * w + Math.min(w - 1, bx + 1)]) * 0.5;
-      var inletY = a.solid[bi] ? 0 : (a.inletV[bi] + a.inletV[Math.min(h - 1, by + 1) * w + bx]) * 0.5;
+      var inletX = (a.inletU[bi] + a.inletU[right]) * 0.5;
+      var inletY = (a.inletV[bi] + a.inletV[down]) * 0.5;
       a.grainField[f] = inletX * edge; a.grainField[f + 1] = inletY * edge;
-      a.grainField[f + 2] = a.solid[bi] ? 0 : 1; a.grainField[f + 3] = 0;
+      a.grainField[f + 2] = 1; a.grainField[f + 3] = 0;
       ux *= edge; vy *= edge;
       // Sample the projected flow itself. Suppressing its forward or
       // opposing components removed real return eddies and required an
@@ -51853,7 +51170,7 @@
       // separate from the projected velocity, bounded and local to a floor.
       // No lift inside solids, under ceilings, or in still air.
       var surface = 0;
-      if (!a.solid[bi]) for (var below = 1; below <= 3 && by + below < h; below++) {
+      for (var below = 1; below <= 3 && by + below < h; below++) {
         if (a.solid[bi + below * w]) { surface = (4 - below) / 3; break; }
       }
       // Uneven gusts break up the smooth wall jet into overlapping puffs.
@@ -51867,7 +51184,7 @@
           * Math.sin(wx * 0.071 - wy * 0.13 - a.time * 6.3);
         lift = lift * gust * edge;
       }
-      a.field[f] = ux; a.field[f + 1] = vy; a.field[f + 2] = a.solid[bi] ? 0 : 1; a.field[f + 3] = lift;
+      a.field[f] = ux; a.field[f + 1] = vy; a.field[f + 2] = 1; a.field[f + 3] = lift;
       a.peak = Math.max(a.peak, Math.sqrt(ux * ux + vy * vy));
     }
     a.revision++; a.ms = performance.now() - start;
@@ -55045,120 +54362,109 @@
       ctx.drawImage(firefly, x - radius, y - radius, 2 * radius, 2 * radius);
       ctx.globalAlpha = 1;
     }
-    // Trace bright ribs and planes on the same peaks that the mountain renderer
-    // computes. The sun switches faces across noon. Original skyline stays intact.
+    // These translucent planes extend to the cut bank. The mountain
+    // renderer's solid silhouettes have a different baseline and snow line.
+    var ridges = [];
+    function ridgePath(points) {
+      var path = new Path2D();
+      tracePolygon(path, points);
+      return path;
+    }
+    function valleyPeak(cfg, layer, i, sy) {
+      var pk = buildMountainPeak(i, cfg.seed, cfg.step, sy + (cfg.baseYOffset || 0), cfg);
+      var p = pk.pts, x = p[3][0], y = p[3][1], h = sy - y, seed = cfg.seed + i;
+      var br = x + h * (hash(seed, 1) - 0.5) * 0.32;
+      var f = x + (br - x) * 0.47, k = y + h * 0.29, l = y + h * 0.54;
+      var outline = new Path2D();
+      outline.moveTo(p[0][0], p[0][1]);
+      for (var n = 1; n < p.length; n++) outline.lineTo(p[n][0], p[n][1]);
+      outline.lineTo(p[6][0], sy + 4);
+      outline.lineTo(p[0][0], sy + 4);
+      outline.closePath();
+
+      var flanks = [];
+      for (var sign = -1; sign <= 1; sign += 2) {
+        var a = p[3 + sign], b = p[3 + sign * 2];
+        var side = {
+          face: ridgePath([
+            x, y, a[0], a[1], b[0], b[1], b[0] + sign * 4, sy + 4,
+            br + sign * 9, sy + 4, br - sign * 4, l, f + sign * 2, k
+          ]),
+          shade: ridgePath([a[0], a[1], a[0] + sign * 2, l, b[0], sy + 2, br, sy + 2]),
+          snow: null, fan: null
+        };
+        if (layer === 2 && h >= 79 && pk.isMajor) {
+          var w = a[0] - x, u = Math.min(1, (0.21 * h) / Math.max(1, a[1] - y));
+          side.snow = ridgePath([
+            x, y, x + w * u, y + (a[1] - y) * u,
+            x + w * u * 0.86, y + (a[1] - y) * u * 0.84 + h * 0.045,
+            x + w * 0.48, y + h * 0.17, x + w * 0.45, y + h * 0.25,
+            x + w * 0.22, y + h * 0.14, x + w * 0.2, y + h * 0.115,
+            x + sign * 1.2, y + h * 0.185, x, y + h * 0.105
+          ]);
+        }
+        // A scree fan on alternate flanks.
+        if (sign * (a[0] - x) > 8 && sign * (hash(seed, 11) - 0.5) > 0) {
+          side.fan = ridgePath([
+            a[0], a[1], a[0] + sign * 3, a[1] + h * 0.16, b[0], b[1], a[0] + sign * 1.5, sy
+          ]);
+        }
+        flanks.push(side);
+      }
+      return { outline: outline, flanks: flanks };
+    }
+
+    // Retain just the visible range and reuse overlapping peaks as it moves.
+    // Parallax, sunlight and the cloud footprint still follow every frame.
+    function valleyRidge(cfg, layer, from, to, sy) {
+      var old = ridges[layer];
+      if (old && (old.sy !== sy || old.seed !== cfg.seed)) old = null;
+      if (old && old.from === from && old.to === to) return old;
+      var ridge = { sy: sy, seed: cfg.seed, from: from, to: to, peaks: [], shadow: new Path2D() };
+      for (var i = from; i <= to; i++) {
+        var peak = old && i >= old.from && i <= old.to ? old.peaks[i - old.from] : valleyPeak(cfg, layer, i, sy);
+        ridge.peaks.push(peak);
+        // One fill per ridge keeps overlapping peaks from receiving the shadow twice.
+        ridge.shadow.addPath(peak.outline);
+      }
+      ridges[layer] = ridge;
+      return ridge;
+    }
+
+    function paintPlane(path, color, alpha) {
+      ctx.fillStyle = color;
+      ctx.globalAlpha = alpha;
+      ctx.fill(path);
+    }
     function peaks(left, right, sy, day, warmth, sun) {
       var layers = mountainLayers();
       var base = mtnMix(mtnRGB('#263757'), mtnRGB('#a5d9e9'), day);
       var haze = mtnMix(base, mtnRGB('#ffbe89'), warmth * 0.62);
+      var snow = mtnCSS(mtnMix(mtnRGB('#8492b1'), mtnMix(mtnRGB('#fafffc'), mtnRGB('#ffd8ae'), warmth), day));
       for (var j = 2; j <= 3; j++) {
-        var cfg = layers[j],
-          step = cfg.step,
-          dx = left * cfg.parallax;
-        var from = Math.floor((left - dx) / step) - 1,
-          to = Math.ceil((right - dx) / step) + 1;
+        var cfg = layers[j], step = cfg.step, dx = left * cfg.parallax;
+        var from = Math.floor((left - dx) / step) - 1, to = Math.ceil((right - dx) / step) + 1;
+        var ridge = valleyRidge(cfg, j, from, to, sy);
         var blue = mtnMix(mtnRGB('#26304d'), mtnRGB(j === 2 ? '#6999b2' : '#355f71'), day);
         var face = mtnCSS(mtnMix(blue, haze, j === 2 ? 0.36 : 0.13));
         var shade = mtnCSS(mtnMix(blue, haze, j === 2 ? 0.11 : 0.03));
-        var snow = mtnCSS(mtnMix(mtnRGB('#8492b1'), mtnMix(mtnRGB('#fafffc'), mtnRGB('#ffd8ae'), warmth), day));
         ctx.save();
         ctx.translate(dx, 0);
-        // Union each ridge before shading. Overlapping peaks in one layer
-        // must not receive the same shadow twice.
-        var ridge = weatherSunShade ? new Path2D() : null;
-        for (var i = from; i <= to; i++) {
-          var pk = buildMountainPeak(i, cfg.seed, step, sy + (cfg.baseYOffset || 0), cfg);
-          var p = pk.pts,
-            x = p[3][0],
-            y = p[3][1],
-            h = sy - y,
-            seed = cfg.seed + i;
-          var br = x + h * (hash(seed, 1) - 0.5) * 0.32;
-          var f = x + (br - x) * 0.47,
-            k = y + h * 0.29,
-            l = y + h * 0.54;
-          ctx.globalAlpha = 0.86;
-          var outline = [
-            p[0][0],
-            p[0][1],
-            p[1][0],
-            p[1][1],
-            p[2][0],
-            p[2][1],
-            x,
-            y,
-            p[4][0],
-            p[4][1],
-            p[5][0],
-            p[5][1],
-            p[6][0],
-            p[6][1],
-            p[6][0],
-            sy + 4,
-            p[0][0],
-            sy + 4
-          ];
-          polygon(ctx, shade, outline);
-          if (ridge) tracePolygon(ridge, outline);
+        for (var i = 0; i < ridge.peaks.length; i++) {
+          var peak = ridge.peaks[i];
+          paintPlane(peak.outline, shade, 0.86);
           for (var sign = -1; sign <= 1; sign += 2) {
-            var a = p[3 + sign],
-              b = p[3 + sign * 2],
-              max = sign * (a[0] - x),
-              sunlit = 0.5 + sign * sun * 0.5;
-            ctx.globalAlpha = 0.24 + 0.67 * sunlit;
-            polygon(ctx, face, [
-              x,
-              y,
-              a[0],
-              a[1],
-              b[0],
-              b[1],
-              b[0] + sign * 4,
-              sy + 4,
-              br + sign * 9,
-              sy + 4,
-              br - sign * 4,
-              l,
-              f + sign * 2,
-              k
-            ]);
-            ctx.globalAlpha = 0.16 + 0.3 * sunlit;
-            polygon(ctx, shade, [a[0], a[1], a[0] + sign * 2, l, b[0], sy + 2, br, sy + 2]);
-            if (j === 2 && h >= 79 && pk.isMajor) {
-              ctx.globalAlpha = 0.46 + 0.5 * sunlit;
-              var w = a[0] - x,
-                u = Math.min(1, (0.21 * h) / Math.max(1, a[1] - y));
-              polygon(ctx, snow, [
-                x,
-                y,
-                x + w * u,
-                y + (a[1] - y) * u,
-                x + w * u * 0.86,
-                y + (a[1] - y) * u * 0.84 + h * 0.045,
-                x + w * 0.48,
-                y + h * 0.17,
-                x + w * 0.45,
-                y + h * 0.25,
-                x + w * 0.22,
-                y + h * 0.14,
-                x + w * 0.2,
-                y + h * 0.115,
-                x + sign * 1.2,
-                y + h * 0.185,
-                x,
-                y + h * 0.105
-              ]);
-            }
-            // A scree fan on alternate flanks.
-            if (max > 8 && sign * (hash(seed, 11) - 0.5) > 0) {
-              ctx.globalAlpha = 0.35;
-              polygon(ctx, face, [a[0], a[1], a[0] + sign * 3, a[1] + h * 0.16, b[0], b[1], a[0] + sign * 1.5, sy]);
-            }
+            var side = peak.flanks[sign < 0 ? 0 : 1];
+            var sunlit = 0.5 + sign * sun * 0.5;
+            paintPlane(side.face, face, 0.24 + 0.67 * sunlit);
+            paintPlane(side.shade, shade, 0.16 + 0.3 * sunlit);
+            if (side.snow) paintPlane(side.snow, snow, 0.46 + 0.5 * sunlit);
+            if (side.fan) paintPlane(side.fan, face, 0.35);
           }
         }
-        if (ridge) {
+        if (weatherSunShade) {
           weatherShadePaint(ctx, cfg.parallax, dx, 0);
-          ctx.fill(ridge);
+          ctx.fill(ridge.shadow);
         }
         ctx.restore();
       }
@@ -61033,126 +60339,10 @@
   function setupSluiceStation() {
     if (sluiceStationDOM) return;
     var area = canvas.parentNode;
-    var entry = document.createElement('button');
-    entry.id = 'gm-sluice-btn'; entry.type = 'button'; entry.hidden = true;
-    entry.textContent = 'Sluice [P]';
-    entry.addEventListener('click', function (e) { e.stopPropagation(); sluiceStationToggle(); });
-    area.appendChild(entry);
     var panel = document.createElement('section');
     panel.id = 'gm-sluice-panel'; panel.hidden = true;
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
     panel.setAttribute('aria-labelledby', 'gm-sluice-title');
-    var style = document.createElement('style');
-    style.textContent = `
-      #gm-sluice-panel {
-        --brass:#f3c166;--ivory:#fff0cd;--dim:#abbbba;--blue:#73d8e3;
-        --mono:var(--font-mono,monospace);--face:var(--font-body,system-ui);
-        --gutter:clamp(10px,2vw,32px);
-        display:flex;flex-direction:column;justify-content:center;align-items:stretch;
-        background:radial-gradient(ellipse at 50% 70%, #29313a 0%, #101619 76%);
-        color:var(--ivory);overflow:hidden;padding:0;
-        font:14px/1.3 var(--face);user-select:none;-webkit-user-select:none;
-      }
-      #gm-sluice-panel .wash-console {
-        position:relative;display:flex;flex-direction:column;min-height:0;width:100%;
-        max-height:100%;padding:0;
-        box-shadow:0 0 60px #0009;isolation:isolate;
-        background:linear-gradient(#252e32,#141a1f);border-block:2px solid #445056;
-      }
-      #gm-sluice-panel .wash-title {
-        display:flex;align-items:center;gap:clamp(8px,1.5vw,32px);
-        padding:clamp(8px,1.4vh,20px) var(--gutter);border-bottom:2px solid #0c1114;
-        background:linear-gradient(#263034,#181e23);flex-shrink:0;
-      }
-      #gm-sluice-panel #gm-sluice-title {white-space:nowrap;color:var(--ivory);font:bold clamp(15px,1.65vw,28px)/1.15 var(--face);margin:0;}
-      #gm-sluice-panel .wash-badge {height:1.05em;width:1.05em;vertical-align:-.14em;margin-right:.5em;color:var(--brass)}
-      #gm-sluice-panel .wash-bank {margin-left:auto;color:var(--brass);font:bold clamp(14px,1.3vw,23px)/1.2 var(--mono);white-space:nowrap}
-      #gm-sluice-panel button {
-        appearance:none;min-width:44px;margin:0;min-height:44px;padding:9px 14px;border:1px solid #526066;
-        font:600 clamp(12px,1vw,16px)/1.25 var(--face);border-radius:4px;
-        color:#e2e6da;background:linear-gradient(#334148,#232b30);cursor:pointer;
-        touch-action:manipulation;box-shadow:inset 0 1px #ffffff14,0 2px #090c0f;
-      }
-      #gm-sluice-panel button:hover {filter:brightness(1.18)}
-      #gm-sluice-panel button:active {transform:translateY(1px);box-shadow:none}
-      #gm-sluice-panel button:disabled {opacity:.62;cursor:default;filter:none}
-      #gm-sluice-panel :focus-visible {outline:2px solid var(--blue);outline-offset:-2px}
-      #gm-sluice-panel .wash-glass {width:100%;aspect-ratio:5/2;min-height:0;flex:0 1 auto;position:relative;background:#0e161b}
-      #gm-sluice-machine {width:100%;height:100%;display:block;touch-action:none;cursor:crosshair;position:absolute;inset:0}
-      #gm-sluice-progress {position:absolute;bottom:0;left:0;right:0;height:4px;background:#0a1011;margin:0}
-      #gm-sluice-progress i {display:block;background:var(--blue);width:0;height:100%;box-shadow:0 0 8px #6dcedaaa}
-      #gm-sluice-panel .wash-ticker {display:flex;align-items:center;background:#0c1215;color:#c3d3d1;font:clamp(12px,1.02vw,17px)/1.3 var(--mono);padding:9px var(--gutter);gap:16px;min-height:40px;flex-shrink:0;border-bottom:1px solid #424848}
-      #gm-sluice-panel .wash-led {flex-shrink:0;width:.62em;height:.62em;border-radius:50%;background:#94e5bd;box-shadow:0 0 8px #69ce9f99}
-      #gm-sluice-panel #gm-sluice-status {font-weight:bold;color:var(--brass);white-space:nowrap}
-      #gm-sluice-panel #gm-sluice-instruction {flex:1;min-width:0}
-      #gm-sluice-panel .wash-controls {display:grid;grid-template-columns:1fr 1fr 1fr 1.06fr;align-items:stretch;gap:2vw;padding:clamp(12px,2vh,26px) var(--gutter);flex-shrink:0}
-      #gm-sluice-panel .wash-control {min-width:0;display:flex;flex-direction:column;justify-content:center;gap:6px;position:relative}
-      #gm-sluice-panel .wash-dial {display:flex;justify-content:space-between;gap:5px;align-items:baseline;font:bold clamp(12px,1.1vw,18px)/1.2 var(--face);color:#fcf1d8}
-      #gm-sluice-panel output {font:clamp(12px,1.04vw,17px)/1.35 var(--mono);font-variant-numeric:tabular-nums;color:var(--brass)}
-      #gm-sluice-panel input {margin:0;display:block;width:100%;height:44px;accent-color:var(--brass);cursor:pointer;touch-action:none}
-      #gm-sluice-panel #wash-flow {accent-color:var(--blue)}
-      #gm-sluice-panel #wash-flow-val {color:var(--blue)}
-      #gm-sluice-panel #gm-sluice-materials {display:flex;align-items:center;justify-content:space-between;text-align:left;gap:6px}
-      #gm-sluice-panel #gm-sluice-materials span {display:block;font:clamp(11px,.9vw,15px)/1.3 var(--mono);font-weight:400;color:#c4c9bf;margin-top:3px}
-      #gm-sluice-panel #gm-sluice-materials strong {font:bold clamp(13px,1.18vw,20px)/1.23 var(--face)}
-      #gm-sluice-panel #gm-sluice-materials i {font-size:20px;font-style:normal}
-      #gm-sluice-panel #gm-sluice-action {
-        background:linear-gradient(#ffda84,#e7a644);border:1px solid #ffdb96;
-        font-weight:800;font-size:clamp(15px,1.3vw,22px);color:#261a0b;text-shadow:0 1px #fff3;
-        box-shadow:inset 0 1px #fff7,0 3px #774525;
-      }
-      #gm-sluice-panel #gm-sluice-action:disabled {background:#202628;border-color:#586064;color:var(--blue);opacity:1;text-shadow:none;box-shadow:inset 0 0 6px #0006}
-      #gm-sluice-panel #gm-sluice-retry {color:var(--brass);margin-left:auto;white-space:nowrap;padding:6px 14px}
-      #gm-sluice-panel #wash-book {position:absolute;inset:0;z-index:2;background:#0b1116b8;display:grid;place-items:center;padding:8px}
-      #gm-sluice-panel .wash-journal {background:#182128;box-shadow:0 12px 48px #0009;width:min(580px,100%);max-height:100%;min-height:0;display:flex;flex-direction:column;border:1px solid #72786f}
-      #gm-sluice-panel .wash-journal header {display:flex;align-items:center;justify-content:space-between;padding:10px 17px;border-bottom:1px solid #3a4247;flex-shrink:0}
-      #gm-sluice-panel .wash-journal header strong {font-size:18px}
-      #gm-sluice-panel #wash-list {padding:12px 17px 17px;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y}
-      #gm-sluice-panel #wash-list button {display:flex;margin:6px 0;width:100%;justify-content:space-between}
-      #gm-sluice-panel #wash-list button[aria-pressed=true] {border-color:var(--brass);color:var(--brass)}
-      #gm-sluice-panel #wash-list div {display:flex;justify-content:space-between;gap:12px;font:14px/1.65 var(--mono);padding:3px 0}
-      #gm-sluice-panel #wash-list p {color:#c4d1d4;font:14px/1.55 var(--face);margin:8px 0}
-      #gm-sluice-panel #wash-list h3 {font:600 15px/1.2 var(--face);margin:16px 0 6px;color:var(--brass)}
-      @media (max-width:850px),(max-height:540px) {
-        #gm-sluice-panel {--gutter:10px}
-        #gm-sluice-panel button {padding:5px 8px}
-        #gm-sluice-panel .wash-title {padding-block:2px;gap:9px}
-        #gm-sluice-panel .wash-controls {gap:12px;padding-block:4px 6px}
-        #gm-sluice-panel .wash-ticker {padding-block:2px;gap:9px;font-size:11px;min-height:27px}
-        #gm-sluice-panel #gm-sluice-retry {padding:4px 6px;font-size:11px}
-        /* Put the sliding surface directly under its label. The clear
-           space above the track stays inside the 44px native input. */
-        #gm-sluice-panel .wash-control {gap:0;min-height:52px}
-        #gm-sluice-panel .wash-dial {position:absolute;top:1px;inset-inline:0;pointer-events:none}
-        #gm-sluice-panel input {position:absolute;bottom:0;left:0}
-        #gm-sluice-panel .wash-dial,#gm-sluice-panel output {font-size:11px}
-        #gm-sluice-panel .wash-journal header {padding:3px 12px}
-        #gm-sluice-panel #wash-list {padding:4px 12px 12px}
-        #gm-sluice-panel #wash-list button {align-items:center;gap:6px;text-align:left}
-        #gm-sluice-panel #wash-list button span {flex-shrink:0}
-        #gm-sluice-panel .wash-esc {display:none}
-        #gm-sluice-panel #gm-sluice-materials i {font-size:14px}
-        #gm-sluice-panel #gm-sluice-materials strong {font-size:12px}
-        #gm-sluice-panel #gm-sluice-materials span {font-size:10px}
-        #gm-sluice-panel #gm-sluice-action {font-size:13px}
-      }
-      @media (max-width:620px){
-        #gm-sluice-panel {--gutter:6px}
-        #gm-sluice-panel .wash-controls {gap:6px}
-        #gm-sluice-panel .wash-title,#gm-sluice-panel .wash-ticker {gap:7px}
-        #gm-sluice-panel .wash-bank {font-size:12px}
-        #gm-sluice-panel .wash-dial {gap:1px}
-        #gm-sluice-panel #gm-sluice-action {font-size:12px;padding-inline:4px}
-        #gm-sluice-panel #gm-sluice-materials i, #gm-sluice-panel .wash-led {display:none}
-      }
-      @media (max-width:490px) and (min-height:390px){
-        #gm-sluice-panel .wash-controls {grid-template-columns:1fr 1fr;gap:11px}
-        #gm-sluice-panel .wash-title {flex-wrap:wrap}
-        #gm-sluice-panel .wash-ticker {flex-wrap:wrap}
-        #gm-sluice-panel #gm-sluice-instruction {flex-basis:100%}
-      }
-    `;
-    document.head.appendChild(style);
     panel.innerHTML = `
       <div class="wash-console">
         <div class="wash-title">
@@ -61188,7 +60378,7 @@
     area.appendChild(panel);
     function get(id) { return document.getElementById(id); }
     var machine = get('gm-sluice-machine');
-    sluiceStationDOM = { panel:panel, entry:entry, machine:machine, bar:get('gm-sluice-progress'), book:get('wash-book'), console:panel.querySelector('.wash-console') };
+    sluiceStationDOM = { panel:panel, machine:machine, bar:get('gm-sluice-progress'), book:get('wash-book'), console:panel.querySelector('.wash-console') };
     var dom = sluiceStationDOM;
     get('gm-sluice-close').addEventListener('click', sluiceStationToggle);
     get('gm-sluice-action').addEventListener('click',sluiceStationAction);
@@ -61413,19 +60603,8 @@
       saveNow('sluice-close');
       canvas.focus({ preventScroll: true });
     }
-    sluiceStationSyncButton();
     syncViewportKeys();
     return sluiceStationOpen;
-  }
-  function sluiceStationSyncButton() {
-    if (!sluiceStationDOM) return;
-    var show = !sluiceStationOpen && sluiceStationCanOpen();
-    sluiceStationDOM.entry.hidden = !show;
-    if (!show) return;
-    var pending = paydirt.pending;
-    var text = pending ? (pending.status === 'ready' ? 'Pan ready  [P]' : 'Washing  [P]') :
-      'Sluice  [P]' + (paydirtStored() + paydirtUsed() ? ' · ' + (paydirtStored() + paydirtUsed()).toLocaleString() : '');
-    if (sluiceStationDOM.entry.textContent !== text) sluiceStationDOM.entry.textContent = text;
   }
   function sluiceStationSyncKnobs() {
     ['flow','lift'].forEach(function(k){
@@ -64814,21 +63993,8 @@
   }
 
 
-  // Paint a silhouette of solid tiles into the obstacle canvas, with
-  // rounded corners on edges that face into a void. This is what gives
-  // the smoke its "carved-tunnel" feel — flow follows the visual edge
-  // of dug-out terrain, not the underlying square grid.
-  // Unified solid-mask painter. For each visible tile we paint the SAME
-  // silhouette the visual terrain produces:
-  //   - Solid tile: full rect (its visual exposedMaterialShape lives within
-  //     the rect, so a rect is a safe outer bound).
-  //   - Void tile bordering solid: full rect THEN destination-out the same
-  //     `applyVoidCarveShapes` paths that drawSmoothVoidCell uses to carve
-  //     the cave interior out of the dirt backing. What's left is the dirt
-  //     fringe — the exact pixels that visually read as solid.
-  // Result: the smoke obstacle silhouette is locked to the visible terrain
-  // silhouette, so smoke flows along whatever the renderer draws — including
-  // newly mined tiles (their carve shapes update automatically).
+  // The canvas obstacle mask uses buildVoidContourPath, just like terrain
+  // chunks, so smoke follows the same curved edges after a dig.
   // v10.87 — mobile path: paint the obstacle directly in the smoke
   // WebGL context via SmokeFluid.paintObstacleQuads(). Eliminates the
   // 5ms/frame texImage2D(canvas) cross-context upload by removing the
@@ -88181,6 +87347,9 @@
       jelloWaterBinCache = null;
       return;
     }
+    // Residents, guests and NPCs cannot dissolve. When they are the only
+    // active bodies, no one needs a density map unless a melt is in flight.
+    var needsBins = !!jelloDissolving;
     // Union AABB (+R) of the active bodies, then one binning sweep of the
     // mirror. O(liquidCount) with a bbox reject — the same cost class
     // playerWaterCushion already pays while the rig is wet. Runs during a
@@ -88189,10 +87358,19 @@
     var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, ai, b;
     for (ai = 0; ai < nActive; ai++) {
       b = active[ai];
+      if (!b.guest && !b.npc && !b.surfaceSlime) needsBins = true;
       if (b.bboxL < x0) x0 = b.bboxL;
       if (b.bboxR > x1) x1 = b.bboxR;
       if (b.bboxT < y0) y0 = b.bboxT;
       if (b.bboxB > y1) y1 = b.bboxB;
+    }
+    if (!needsBins) {
+      if (bins.size) bins.clear();
+      jelloWaterBinCache = null;
+      for (ai = 0; ai < nActive; ai++) {
+        b = active[ai]; b._dslT = 0; b._dslNear = 0;
+      }
+      return;
     }
     x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
     jelloBuildWaterBins(x0, y0, x1, y1);
@@ -95105,7 +94283,6 @@
       gameRafId=demoActivity.requestFrame(loop);
       return;
     }
-    sluiceStationSyncButton();
     if (typeof p3Refresh === 'function') p3Refresh();
     if (p3Pane) {
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
@@ -95570,7 +94747,6 @@
     _ts = performance.now(); playerFxTick(); updateDrillAnim(dt);          perfMark('update.drillAnim', _ts);
     _ts = performance.now(); updateExplosions(dt);         perfMark('update.explosions', _ts);
     _ts = performance.now(); try { updateMineFx(dt); } catch (e) {} perfMark('update.mineFx', _ts);
-    _ts = performance.now(); updateTerrainClearOverlays(dt); perfMark('update.clearOverlays', _ts);
     _ts = performance.now(); updateLiveBombs(dt);          perfMark('update.liveBombs', _ts);
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
     _ts = performance.now();

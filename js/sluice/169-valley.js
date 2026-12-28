@@ -75,120 +75,109 @@
       ctx.drawImage(firefly, x - radius, y - radius, 2 * radius, 2 * radius);
       ctx.globalAlpha = 1;
     }
-    // Trace bright ribs and planes on the same peaks that the mountain renderer
-    // computes. The sun switches faces across noon. Original skyline stays intact.
+    // These translucent planes extend to the cut bank. The mountain
+    // renderer's solid silhouettes have a different baseline and snow line.
+    var ridges = [];
+    function ridgePath(points) {
+      var path = new Path2D();
+      tracePolygon(path, points);
+      return path;
+    }
+    function valleyPeak(cfg, layer, i, sy) {
+      var pk = buildMountainPeak(i, cfg.seed, cfg.step, sy + (cfg.baseYOffset || 0), cfg);
+      var p = pk.pts, x = p[3][0], y = p[3][1], h = sy - y, seed = cfg.seed + i;
+      var br = x + h * (hash(seed, 1) - 0.5) * 0.32;
+      var f = x + (br - x) * 0.47, k = y + h * 0.29, l = y + h * 0.54;
+      var outline = new Path2D();
+      outline.moveTo(p[0][0], p[0][1]);
+      for (var n = 1; n < p.length; n++) outline.lineTo(p[n][0], p[n][1]);
+      outline.lineTo(p[6][0], sy + 4);
+      outline.lineTo(p[0][0], sy + 4);
+      outline.closePath();
+
+      var flanks = [];
+      for (var sign = -1; sign <= 1; sign += 2) {
+        var a = p[3 + sign], b = p[3 + sign * 2];
+        var side = {
+          face: ridgePath([
+            x, y, a[0], a[1], b[0], b[1], b[0] + sign * 4, sy + 4,
+            br + sign * 9, sy + 4, br - sign * 4, l, f + sign * 2, k
+          ]),
+          shade: ridgePath([a[0], a[1], a[0] + sign * 2, l, b[0], sy + 2, br, sy + 2]),
+          snow: null, fan: null
+        };
+        if (layer === 2 && h >= 79 && pk.isMajor) {
+          var w = a[0] - x, u = Math.min(1, (0.21 * h) / Math.max(1, a[1] - y));
+          side.snow = ridgePath([
+            x, y, x + w * u, y + (a[1] - y) * u,
+            x + w * u * 0.86, y + (a[1] - y) * u * 0.84 + h * 0.045,
+            x + w * 0.48, y + h * 0.17, x + w * 0.45, y + h * 0.25,
+            x + w * 0.22, y + h * 0.14, x + w * 0.2, y + h * 0.115,
+            x + sign * 1.2, y + h * 0.185, x, y + h * 0.105
+          ]);
+        }
+        // A scree fan on alternate flanks.
+        if (sign * (a[0] - x) > 8 && sign * (hash(seed, 11) - 0.5) > 0) {
+          side.fan = ridgePath([
+            a[0], a[1], a[0] + sign * 3, a[1] + h * 0.16, b[0], b[1], a[0] + sign * 1.5, sy
+          ]);
+        }
+        flanks.push(side);
+      }
+      return { outline: outline, flanks: flanks };
+    }
+
+    // Retain just the visible range and reuse overlapping peaks as it moves.
+    // Parallax, sunlight and the cloud footprint still follow every frame.
+    function valleyRidge(cfg, layer, from, to, sy) {
+      var old = ridges[layer];
+      if (old && (old.sy !== sy || old.seed !== cfg.seed)) old = null;
+      if (old && old.from === from && old.to === to) return old;
+      var ridge = { sy: sy, seed: cfg.seed, from: from, to: to, peaks: [], shadow: new Path2D() };
+      for (var i = from; i <= to; i++) {
+        var peak = old && i >= old.from && i <= old.to ? old.peaks[i - old.from] : valleyPeak(cfg, layer, i, sy);
+        ridge.peaks.push(peak);
+        // One fill per ridge keeps overlapping peaks from receiving the shadow twice.
+        ridge.shadow.addPath(peak.outline);
+      }
+      ridges[layer] = ridge;
+      return ridge;
+    }
+
+    function paintPlane(path, color, alpha) {
+      ctx.fillStyle = color;
+      ctx.globalAlpha = alpha;
+      ctx.fill(path);
+    }
     function peaks(left, right, sy, day, warmth, sun) {
       var layers = mountainLayers();
       var base = mtnMix(mtnRGB('#263757'), mtnRGB('#a5d9e9'), day);
       var haze = mtnMix(base, mtnRGB('#ffbe89'), warmth * 0.62);
+      var snow = mtnCSS(mtnMix(mtnRGB('#8492b1'), mtnMix(mtnRGB('#fafffc'), mtnRGB('#ffd8ae'), warmth), day));
       for (var j = 2; j <= 3; j++) {
-        var cfg = layers[j],
-          step = cfg.step,
-          dx = left * cfg.parallax;
-        var from = Math.floor((left - dx) / step) - 1,
-          to = Math.ceil((right - dx) / step) + 1;
+        var cfg = layers[j], step = cfg.step, dx = left * cfg.parallax;
+        var from = Math.floor((left - dx) / step) - 1, to = Math.ceil((right - dx) / step) + 1;
+        var ridge = valleyRidge(cfg, j, from, to, sy);
         var blue = mtnMix(mtnRGB('#26304d'), mtnRGB(j === 2 ? '#6999b2' : '#355f71'), day);
         var face = mtnCSS(mtnMix(blue, haze, j === 2 ? 0.36 : 0.13));
         var shade = mtnCSS(mtnMix(blue, haze, j === 2 ? 0.11 : 0.03));
-        var snow = mtnCSS(mtnMix(mtnRGB('#8492b1'), mtnMix(mtnRGB('#fafffc'), mtnRGB('#ffd8ae'), warmth), day));
         ctx.save();
         ctx.translate(dx, 0);
-        // Union each ridge before shading. Overlapping peaks in one layer
-        // must not receive the same shadow twice.
-        var ridge = weatherSunShade ? new Path2D() : null;
-        for (var i = from; i <= to; i++) {
-          var pk = buildMountainPeak(i, cfg.seed, step, sy + (cfg.baseYOffset || 0), cfg);
-          var p = pk.pts,
-            x = p[3][0],
-            y = p[3][1],
-            h = sy - y,
-            seed = cfg.seed + i;
-          var br = x + h * (hash(seed, 1) - 0.5) * 0.32;
-          var f = x + (br - x) * 0.47,
-            k = y + h * 0.29,
-            l = y + h * 0.54;
-          ctx.globalAlpha = 0.86;
-          var outline = [
-            p[0][0],
-            p[0][1],
-            p[1][0],
-            p[1][1],
-            p[2][0],
-            p[2][1],
-            x,
-            y,
-            p[4][0],
-            p[4][1],
-            p[5][0],
-            p[5][1],
-            p[6][0],
-            p[6][1],
-            p[6][0],
-            sy + 4,
-            p[0][0],
-            sy + 4
-          ];
-          polygon(ctx, shade, outline);
-          if (ridge) tracePolygon(ridge, outline);
+        for (var i = 0; i < ridge.peaks.length; i++) {
+          var peak = ridge.peaks[i];
+          paintPlane(peak.outline, shade, 0.86);
           for (var sign = -1; sign <= 1; sign += 2) {
-            var a = p[3 + sign],
-              b = p[3 + sign * 2],
-              max = sign * (a[0] - x),
-              sunlit = 0.5 + sign * sun * 0.5;
-            ctx.globalAlpha = 0.24 + 0.67 * sunlit;
-            polygon(ctx, face, [
-              x,
-              y,
-              a[0],
-              a[1],
-              b[0],
-              b[1],
-              b[0] + sign * 4,
-              sy + 4,
-              br + sign * 9,
-              sy + 4,
-              br - sign * 4,
-              l,
-              f + sign * 2,
-              k
-            ]);
-            ctx.globalAlpha = 0.16 + 0.3 * sunlit;
-            polygon(ctx, shade, [a[0], a[1], a[0] + sign * 2, l, b[0], sy + 2, br, sy + 2]);
-            if (j === 2 && h >= 79 && pk.isMajor) {
-              ctx.globalAlpha = 0.46 + 0.5 * sunlit;
-              var w = a[0] - x,
-                u = Math.min(1, (0.21 * h) / Math.max(1, a[1] - y));
-              polygon(ctx, snow, [
-                x,
-                y,
-                x + w * u,
-                y + (a[1] - y) * u,
-                x + w * u * 0.86,
-                y + (a[1] - y) * u * 0.84 + h * 0.045,
-                x + w * 0.48,
-                y + h * 0.17,
-                x + w * 0.45,
-                y + h * 0.25,
-                x + w * 0.22,
-                y + h * 0.14,
-                x + w * 0.2,
-                y + h * 0.115,
-                x + sign * 1.2,
-                y + h * 0.185,
-                x,
-                y + h * 0.105
-              ]);
-            }
-            // A scree fan on alternate flanks.
-            if (max > 8 && sign * (hash(seed, 11) - 0.5) > 0) {
-              ctx.globalAlpha = 0.35;
-              polygon(ctx, face, [a[0], a[1], a[0] + sign * 3, a[1] + h * 0.16, b[0], b[1], a[0] + sign * 1.5, sy]);
-            }
+            var side = peak.flanks[sign < 0 ? 0 : 1];
+            var sunlit = 0.5 + sign * sun * 0.5;
+            paintPlane(side.face, face, 0.24 + 0.67 * sunlit);
+            paintPlane(side.shade, shade, 0.16 + 0.3 * sunlit);
+            if (side.snow) paintPlane(side.snow, snow, 0.46 + 0.5 * sunlit);
+            if (side.fan) paintPlane(side.fan, face, 0.35);
           }
         }
-        if (ridge) {
+        if (weatherSunShade) {
           weatherShadePaint(ctx, cfg.parallax, dx, 0);
-          ctx.fill(ridge);
+          ctx.fill(ridge.shadow);
         }
         ctx.restore();
       }

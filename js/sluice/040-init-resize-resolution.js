@@ -59,7 +59,6 @@
     introHoldTimer = 0.2;
     introSettledFrames = 0;
     introWarmupFramesRun = 0;
-    terrainClearOverlays = [];
     terrainClearedKinds = {};
     money = 0;
     rigExhaustReset();

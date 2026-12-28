@@ -9,7 +9,7 @@ function section(text,first,last){return text.slice(text.indexOf(first),text.ind
 function engine(text,optimized) {
   const env={COLS:320,TILE:32,SKY_ROWS:4,RAIN_ORIGIN:3,RAIN_PLOW_CAP:96,
     RAIN_STORAGE_CAP:40000,LIQUID_MAX_PARTICLES:65536,
-    cam:{x:1800,y:-500},screenW:1800,screenH:1400,surfacePonds:[],
+    liquidWGPU:null,cam:{x:1800,y:-500},screenW:1800,screenH:1400,surfacePonds:[],
     rain:{cells:{},waterCells:{},damp:[],parked:[],time:0},
     liquidX:[],liquidY:[],liquidType:[],liquidOrigin:[],liquidCount:0,
     liquidToolSync:()=>{},rainLakeAt:()=>null,rainPlowHolds:()=>false,

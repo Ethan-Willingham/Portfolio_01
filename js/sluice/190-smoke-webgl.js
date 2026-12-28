@@ -2282,21 +2282,8 @@
   }
 
 
-  // Paint a silhouette of solid tiles into the obstacle canvas, with
-  // rounded corners on edges that face into a void. This is what gives
-  // the smoke its "carved-tunnel" feel — flow follows the visual edge
-  // of dug-out terrain, not the underlying square grid.
-  // Unified solid-mask painter. For each visible tile we paint the SAME
-  // silhouette the visual terrain produces:
-  //   - Solid tile: full rect (its visual exposedMaterialShape lives within
-  //     the rect, so a rect is a safe outer bound).
-  //   - Void tile bordering solid: full rect THEN destination-out the same
-  //     `applyVoidCarveShapes` paths that drawSmoothVoidCell uses to carve
-  //     the cave interior out of the dirt backing. What's left is the dirt
-  //     fringe — the exact pixels that visually read as solid.
-  // Result: the smoke obstacle silhouette is locked to the visible terrain
-  // silhouette, so smoke flows along whatever the renderer draws — including
-  // newly mined tiles (their carve shapes update automatically).
+  // The canvas obstacle mask uses buildVoidContourPath, just like terrain
+  // chunks, so smoke follows the same curved edges after a dig.
   // v10.87 — mobile path: paint the obstacle directly in the smoke
   // WebGL context via SmokeFluid.paintObstacleQuads(). Eliminates the
   // 5ms/frame texImage2D(canvas) cross-context upload by removing the

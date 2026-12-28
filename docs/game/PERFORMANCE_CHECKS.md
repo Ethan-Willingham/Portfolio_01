@@ -1,5 +1,31 @@
 # Sluice performance checks
 
+## Snowy flight over both lakes (v29.10.4)
+
+Run from the repository root on an otherwise idle GPU. The fixture places six
+extra residents along the banks. After setup the route steers with keyboard
+events and uses the rig's actual fuel, gravity and thrust.
+
+```sh
+env EXPERIMENT=tools/perf/valley-flight.js QUERY=snow=1 EXHAUST=copperhead \
+  SCENES=human-flyover FLIGHT_ROUTE=town SECONDS=36 PROFILE=0 \
+  WIDTH=1440 HEIGHT=900 DPR=1.25 node tools/perf/audit-sluice.mjs
+```
+
+For a comparison, add `BUNDLE_REF=80ac3a442` after `env` to serve the
+v29.10.3 JavaScript with the same test page. Alternate the runs and compare
+`cpu.avg` and `cpu.p95` in each output directory's `summary.json`. These
+measure game-loop work in milliseconds. Display presentation can still
+be limited by the GPU or refresh rate.
+
+In `human-flyover.json`, `valleyFlight.combined` counts frames with horizontal
+motion, thrust, smoke and exhaust draws, airborne and settled snow, a visible
+moving resident and a fresh WebGPU reflection capture. The check requires
+overlap and visits to both banks. A flight can clear the water entirely.
+Test immersion separately. For a quieter comparison run
+`env SCENES=spawn,town,cave QUERY=nosave=1 PROFILE=0 SECONDS=8 WIDTH=1440 HEIGHT=900 DPR=1.25 node tools/perf/audit-sluice.mjs`.
+The spawn scene leaves the rig at its natural starting point.
+
 ## Flying across town (v27.3)
 
 Flying up and down between the dev slime pen and the far end of the station

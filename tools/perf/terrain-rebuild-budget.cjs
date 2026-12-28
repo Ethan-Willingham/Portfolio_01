@@ -6,9 +6,9 @@ const root = path.resolve(__dirname, '../..');
 const source = fs.readFileSync(path.join(root, 'js/sluice/130-render-mine-break.js'), 'utf8');
 const resize = fs.readFileSync(path.join(root, 'js/sluice/040-init-resize-resolution.js'), 'utf8');
 const start = source.indexOf('  function getTerrainChunk(');
-const end = source.indexOf('  function drawTerrainClearOverlays(', start);
+const draw = source.indexOf('  function drawTerrainChunks(', start);
 const sync = resize.slice(resize.indexOf('  function syncTerrainChunkRenderScale('), resize.indexOf('\n  var viewW'));
-assert(start >= 0 && end > start);
+assert(start >= 0 && draw > start);
 function factory(scale) {
   return new Function('initial', `
     var TILE=8,TERRAIN_CHUNK_TILES=8,TERRAIN_CHUNK_PX=64,TERRAIN_CHUNK_PAD=2;
@@ -16,6 +16,7 @@ function factory(scale) {
     var terrainChunkCache={},terrainChunkCount=0,terrainChunkUseTick=0;
     var terrainChunkRebuildsThisFrame=0,terrainChunkPendingThisFrame=0,terrainHiddenChunks=0;
     var terrainWarmupFrames=2,terrainChunkRebuildBoostFrames=0,introPhase='warmup';
+    var drillAnim={stroke:null},isMobile=false;
     var paints=0,draws=[];
     function context(){return {imageSmoothingEnabled:false,imageSmoothingQuality:'low',
       clearRect(){},drawImage(cv,...args){
@@ -35,12 +36,13 @@ function factory(scale) {
     function trimTerrainChunkCache(){}
     function lightFogFullyCovers(){return false;}
     ${sync}
-    ${source.slice(start, end)}
+    ${source.slice(start)}
     return {cache:()=>terrainChunkCache,
       scale(value){desired=value;syncTerrainChunkRenderScale();},
       mode(phase,warm,boost){introPhase=phase;terrainWarmupFrames=warm;terrainChunkRebuildBoostFrames=boost;},
       dirty(){for(var key in terrainChunkCache)terrainChunkCache[key].dirty=true;},
-      frame(){draws=[];drawTerrainChunks(1,46,1,46);return {rebuilds:terrainChunkRebuildsThisFrame,
+      frame(drill){drillAnim.stroke=drill?{drill}:null;
+        draws=[];drawTerrainChunks(1,46,1,46);return {rebuilds:terrainChunkRebuildsThisFrame,
         pending:terrainChunkPendingThisFrame,ready:Object.values(terrainChunkCache).filter(c=>c.ready).length,
         scales:Object.values(terrainChunkCache).map(c=>c.scale),paints,draws:draws.length};}};
   `)(scale);
@@ -66,9 +68,10 @@ for (const from of [1,1.5,2,2.5,3]) for (const to of [1,1.5,2,2.5,3]) {
   assert.equal(pending,0);
   assert(Object.values(cache).every(c=>c.scale===to));
   game.dirty();
-  const changed=game.frame();frames++;
+  const changed=game.frame({r:24,c:32});frames++;
   assert.equal(changed.rebuilds,1,'Mining and activation also respect the live budget');
   assert.equal(changed.pending,35);
+  assert.equal(cache['3:4'].dirty,false,'A cut on a corner rebuilds the drilled chunk first');
   transitions++;
 }
 const flutter=factory(2);flutter.frame();flutter.mode('done',0,3);

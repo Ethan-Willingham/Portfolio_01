@@ -91,6 +91,15 @@ visible water still uses the ordinary solver and can escape through the breach.
 Full offscreen basins stop collecting at their brim. Visible rain can overflow
 onto the absorbent soil. Poured liquid also counts toward available capacity.
 
+On desktop WebGPU, an intact rain lake with a saved bed profile wakes
+160 world pixels before its bank enters the view. It stays active until
+the bank is more than 256 pixels away, so turning near the shore keeps the
+same water in motion. A breach, other liquids or an older lake without a
+bed profile keeps the wider solver window. Loose rain, mobile streaming
+and the desktop CPU refill budget keep their existing margins and limits.
+Run `node tools/perf/rain-lake-streaming.mjs` to check conservation on
+approach, departure, scooping, pouring and mining through a bank.
+
 ## Limits of the experiment
 
 This is a local, finite water cycle, not a planet-wide flood simulation.

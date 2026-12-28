@@ -77,7 +77,7 @@ window.__surfaceSmoke = (function () {
     player.vx=player.vy=0; player.onGround=true;
     treesRebuild(); lightingInit();
     terrainChunkCache={}; terrainChunkCount=0; terrainWarmupFrames=3;
-    terrainChunkRebuildBoostFrames=100; terrainClearOverlays=[]; terrainClearedKinds={};
+    terrainChunkRebuildBoostFrames=100; terrainClearedKinds={};
     timeOfDay=typeof o.tod==='number' ? o.tod : o.night ? 0 : 0.5;
     zoomMode=o.zoom || 'out'; resize();
     if(o.scale) {worldScale=targetWorldScale=o.scale;screenW=viewW/worldScale;screenH=viewH/worldScale;syncTerrainChunkRenderScale();}

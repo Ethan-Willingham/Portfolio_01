@@ -943,15 +943,3 @@
     trimTerrainBatches();
   }
 
-  function drawTerrainClearOverlays(startRow, endRow, startCol, endCol) {
-    // v6.4: was redrawing the just-mined tile via the legacy per-tile
-    // organic-blob renderer for 0.22s after a clear. Now that chunks
-    // rebuild on the same frame as the tile change with the new wobbly
-    // contour path, that overlay was actually painting the OLD geometry
-    // on top of the NEW chunk for a few frames — visible as a flash of
-    // the v5.x tunnel shape. Chunks pick up the new geometry instantly,
-    // so the overlay is no longer needed; leave the function as a no-op
-    // so the call site (and the terrainClearOverlays push that drives
-    // it) keep working without spurious flashes.
-  }
-

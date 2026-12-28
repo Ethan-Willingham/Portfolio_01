@@ -43,7 +43,6 @@
   // Gameplay remains frozen until the complete destination has faded in.
   var introSettledFrames = 0;
   var introWarmupFramesRun = 0;
-  var terrainClearOverlays = [];
   var terrainClearedKinds = {};
   var upgrades = {
     drillLevel: 1,

@@ -295,7 +295,7 @@ Press <kbd>`</kbd> (backtick) in-game. Money clamps to 999,999, all shop purchas
 **PERF ISO (v13.14):** press <kbd>H</kbd> in dev mode to cycle the PERF ISO A/B tool — each press disables the next subsystem (smoke fluid → rocket plume → night sky → mountains → console gauges → terrain chunks) and toasts the mode, so a GPU hog can be isolated empirically by watching the FPS at each step. The `PERF_DISABLE_*` flags all default false, so the build is unaffected unless `H` is pressed.
 
 ### Render cost / terrain chunk cache
-Terrain rendering uses an off-screen chunk cache (`terrainChunkCache`, `TERRAIN_CHUNK_*` constants). When you change tile visuals, you generally need to invalidate or rebuild the cache — search for `terrainChunkCache` and look at how existing code handles invalidation (`terrainChunkRebuildsPerFrame`, `terrainClearOverlays`).
+Terrain rendering uses an off-screen chunk cache (`terrainChunkCache`, `TERRAIN_CHUNK_*` constants). When a tile is mined, `markTerrainCleared` calls `invalidateTerrainAround` to mark nearby chunks for rebuilding. `drawTerrainChunks` prioritizes the chunk under the drill and `getTerrainChunk` enforces the live rebuild budget.
 
 ### Resolution
 Sharpness is controlled by the **Resolution config block** (grep `/* ---- Resolution config`), which holds all 8 named, commented levers in one place. The full lever-by-lever table with values, perf impact, and visual impact lives in `TUNING.md` section 3 (RESOLUTION); edit levers there. Tuning workflow: change one lever, bump the version, push, the owner playtests sharpness.

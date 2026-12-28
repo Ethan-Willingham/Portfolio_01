@@ -237,8 +237,8 @@ try {
   await ev('__paydirtSmoke.dock()');
   await until('__paydirtSmoke.state().used===0 && __paydirtSmoke.state().stored>=600','actual pump-pad transfer');
   passed('docking unloads bulk without an ore sale');
-  await until('!document.getElementById("gm-sluice-btn").hidden','surface entry button');
-  await click('#gm-sluice-btn');await check('surface button opens sluice','__paydirtSmoke.state().open');
+  await until('document.getElementById("hc-wash")?.getClientRects().length','surface entry button');
+  await click('#hc-wash');await check('surface button opens sluice','__paydirtSmoke.state().open');
   await key('p','KeyP');await check('P closes station','!__paydirtSmoke.state().open');
   await key('p','KeyP');await check('P opens station','__paydirtSmoke.state().open');
   await ev('__paydirtSmoke.seedStack(80)');

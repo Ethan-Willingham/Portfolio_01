@@ -667,7 +667,6 @@
     // pattern is painted in the underground-bg pass BEHIND the chunks, and
     // the chunks erase their voids to transparent, so the rock simply
     // occludes the wall. No drawCaveWalls* call here any more.
-    drawTerrainClearOverlays(startRow, endRow, startCol, endCol);
     var cut = !deathSceneCapture && drillAnim.stroke;
     if (cut && cut.soil) {
       if (cut.released) drawSoilCut(cut, cut.mark || cut, true);
