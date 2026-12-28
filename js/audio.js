@@ -100,11 +100,9 @@ var SluiceAudio = (function () {
     'ug-l1': 'ug-l1.m4a', 'ug-l2': 'ug-l2.m4a', 'ug-l3': 'ug-l3.m4a', 'ug-l4': 'ug-l4.m4a',
     // combat layers
     'combat1': 'combat1.m4a', 'combat2': 'combat2.m4a',
-    // one-shots (events not provided yet, silent until added)
-    'death': 'death.m4a',
-    'event-bigstrike': 'event-bigstrike.m4a',
-    'event-arrival':   'event-arrival.m4a',
-    'event-ui':        'event-ui.m4a'
+    // List event-* cues only when their files ship. Desktop preloads
+    // every event in this manifest on the first gesture.
+    'death': 'death.m4a'
   };
 
   // ----- SFX manifest: logical name -> file(s) under assets/sfx/ -------------
