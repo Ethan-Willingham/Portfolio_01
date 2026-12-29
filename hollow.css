@@ -868,17 +868,9 @@
 }
 
 
-#hc .trading article.installed .hc-drill-stage {flex:1 0 auto}
-#hc .trading article.installed .hc-drill-stage canvas {height:clamp(82px,30vh,224px)}
-#hc .trading .installed .hc-drill-copy {text-align:center}
-#hc .trading .installed .hc-drill-copy p {margin-top:6px}
 #hc #hc-inlet:not(:has(button:not([hidden]))) {visibility:hidden}
 #hc #hc-cargo.lit .hc-i {color:var(--a)}
 #hc .store-tabs button:focus-visible {outline-offset:-3px}
-@media(max-height:480px){
-  #hc .trading article.installed .hc-drill-stage canvas {height:clamp(64px,18vh,90px)}
-  #hc .trading .installed .hc-drill-copy p {display:none}
-}
 
 
 /* Stockpile rows include both the location and its gold price. */

@@ -71,8 +71,11 @@
     sfxPlay('ui-confirm');saveNow('outfit');
     p3Message=item.name+' fitted. '+(p3Tab==='pump'?(p3.pump===2?'Chiller on. Aim and hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Aim and hold to spray. X stows the nozzle.'):'Ready to go.');
     if(p3Tab==='dive')p3Message='Reverse jets fitted. Hold Down in midair to dive.';
-    if(p3Tab==='drill')p3Message=drillModel(upgrades.drillLevel).name+' fitted.';
-    p3Open('rig',true,p3Tab==='drill'?'installed':null);
+    var installedTier=p3Tab==='drill'?upgrades.drillLevel:null;
+    if(installedTier){
+      p3Message=drillModel(installedTier).name+' installed. '+storeSeconds(item.level)+' → '+storeSeconds(installedTier)+' s/m in topsoil.';
+    }
+    p3Open('rig',true,installedTier);
   }
   function p3Close() {
     storeTicket=null;storeKeep.clear();p3EarthOrder=null;
@@ -103,7 +106,7 @@
   var p3DrillViewed = 0;
   function p3DrillBench(row,tier) {
     var fitted=row.level, next=Math.min(row.top,fitted+1);
-    var selected=p3DrillViewed=tier==='installed'?fitted:tier>=1&&tier<=row.top?tier:next;
+    var selected=p3DrillViewed=tier>=1&&tier<=row.top?tier:next;
     var current=drillModel(fitted), model=drillModel(selected);
     var upgrade=selected===fitted+1, locked=selected>fitted+1;
     function stage(level,title) {
@@ -111,13 +114,6 @@
       return '<div><small>'+title+' · Tier '+level+'</small>'+
         '<canvas data-assembly="'+level+'" width="460" height="280" role="img" aria-label="Miner with '+tool.name+(upgrades.heatLevel?' and heating coil':'')+'"></canvas>'+
         '<h3>'+tool.name+'</h3><span>'+storeSeconds(level)+' s / m in topsoil</span></div>';
-    }
-    if(tier==='installed'){
-      var lastTimePerTile=storeSeconds(fitted-1),nowTimePerTile=storeSeconds(fitted);
-      return '<article class="hc-drill installed" role="status">'+
-        '<div class="hc-drill-stage">'+stage(fitted,'Installed')+'</div>'+
-        '<div class="hc-drill-copy"><strong>'+lastTimePerTile+' → '+nowTimePerTile+' seconds per metre of soil</strong>'+
-        '<p>'+current.feature+'</p></div><button class="hc-buy" data-hc="close-shop">Back to the mine</button></article>';
     }
     var rigs=stage(fitted,'Fitted');
     if(selected!==fitted)rigs+=p3Icon('arrow')+stage(selected,locked?'Locked':upgrade?'Next':'Owned');
@@ -357,7 +353,7 @@
       p3DrawDrills();
       var active=p3El.desk.querySelector('.hc-drill-rack [aria-pressed="true"]');
       if(active&&active.parentElement.scrollWidth>active.parentElement.clientWidth)active.scrollIntoView({block:'nearest',inline:'nearest'});
-      if(tier)target=active||p3El.desk.querySelector('.installed .hc-buy');
+      if(tier)target=active;
     }
     (target||p3El.desk.querySelector('[data-hc="close"]')).focus({preventScroll:true});
   }
