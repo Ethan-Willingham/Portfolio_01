@@ -336,9 +336,10 @@
         (page==='counter'?p3Btn('close-shop','Back to rig','west','Esc'):p3Btn('store-counter','Back to counter','west'))+(!p3Town()?p3Btn('rescue','Get home','line'):''):
       p3Btn('book','Journal','map','J')+p3Btn('rig','Store','gear','G');
     var shells=bathsOpenForTrade()||p3.shells?p3Icon('shell')+p3.shells:'';
+    var footerStatus=!saveLastOk?'Save failed':(trading||page==='earth')?'':GAME_VERSION;
     var front=trading?'<canvas class="store-front" width="156" height="148" aria-hidden="true"></canvas>':'';
     p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2><span>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
-      (trading?storeTabs(page):'')+inner+'<footer>'+nav+'<span>'+(saveLastOk?GAME_VERSION:'Save failed')+'</span></footer></div>';
+      (trading?storeTabs(page):'')+inner+'<footer>'+nav+(footerStatus?'<span>'+footerStatus+'</span>':'')+'</footer></div>';
     if(trading)storePaint(page);
     if(page==='valley')valleyPlot();
     if(page==='earth'){

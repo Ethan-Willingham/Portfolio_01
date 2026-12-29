@@ -110,7 +110,7 @@
     return '<div class="store-rack"><small>Workshop</small>'+cards+'</div>';
   }
   function storeNote(){
-    if(!atStoreCounter())return player.y>=SKY_ROWS*TILE?'Fly up and park at the red store to trade.':storeBearing()+'   ·   Park at the door to trade.';
+    if(!atStoreCounter())return '';
     if(storeTicket&&storeTicket.opened==='bath')return 'Bathhouse open   ·   '+(isMobile?'Tap Baths':'Press V')+' to visit. Coal and water are waiting.';
     if(storeTicket&&storeTicket.opened==='mill')return 'Sluice open   ·   Dirt now fills a separate bin. '+(isMobile?'Tap Sluice':'Press P')+' to wash it in town.';
     if(p3Message)return p3Message;

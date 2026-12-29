@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.1';
+  var GAME_VERSION = 'v32.1.2';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -84328,7 +84328,7 @@
     return '<div class="store-rack"><small>Workshop</small>'+cards+'</div>';
   }
   function storeNote(){
-    if(!atStoreCounter())return player.y>=SKY_ROWS*TILE?'Fly up and park at the red store to trade.':storeBearing()+'   ·   Park at the door to trade.';
+    if(!atStoreCounter())return '';
     if(storeTicket&&storeTicket.opened==='bath')return 'Bathhouse open   ·   '+(isMobile?'Tap Baths':'Press V')+' to visit. Coal and water are waiting.';
     if(storeTicket&&storeTicket.opened==='mill')return 'Sluice open   ·   Dirt now fills a separate bin. '+(isMobile?'Tap Sluice':'Press P')+' to wash it in town.';
     if(p3Message)return p3Message;
@@ -84749,9 +84749,10 @@
         (page==='counter'?p3Btn('close-shop','Back to rig','west','Esc'):p3Btn('store-counter','Back to counter','west'))+(!p3Town()?p3Btn('rescue','Get home','line'):''):
       p3Btn('book','Journal','map','J')+p3Btn('rig','Store','gear','G');
     var shells=bathsOpenForTrade()||p3.shells?p3Icon('shell')+p3.shells:'';
+    var footerStatus=!saveLastOk?'Save failed':(trading||page==='earth')?'':GAME_VERSION;
     var front=trading?'<canvas class="store-front" width="156" height="148" aria-hidden="true"></canvas>':'';
     p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2><span>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
-      (trading?storeTabs(page):'')+inner+'<footer>'+nav+'<span>'+(saveLastOk?GAME_VERSION:'Save failed')+'</span></footer></div>';
+      (trading?storeTabs(page):'')+inner+'<footer>'+nav+(footerStatus?'<span>'+footerStatus+'</span>':'')+'</footer></div>';
     if(trading)storePaint(page);
     if(page==='valley')valleyPlot();
     if(page==='earth'){
