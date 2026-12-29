@@ -13,6 +13,10 @@ window.__fogReady=function(){return introPhase==='done';};
 window.__fogTest=function(){
   gamePaused=true;cancelAnimationFrame(gameRafId);gameRafId=0;
   var reports=[],errors=[],covered=lightFogFullyCovers,oldCtx=ctx;
+  // Both pixel reads need complete terrain. The live one-chunk budget
+  // otherwise paints a different set of chunks on the second read.
+  var oldBudget=TERRAIN_CHUNK_REBUILDS_PER_FRAME;
+  TERRAIN_CHUNK_REBUILDS_PER_FRAME=Infinity;
   // This test isolates fog coverage with the SAME chunk submission on both
   // sides. Batching can change tiny antialias blends at run boundaries;
   // terrain-slime-render.mjs compares that complete pipeline to the old release.
@@ -27,7 +31,6 @@ window.__fogTest=function(){
     cam.x=site[0];cam.y=site[1];syncTerrainChunkRenderScale();
     var sr=Math.max(0,Math.floor(cam.y/TILE)),er=Math.min(TOTAL_ROWS-1,Math.floor((cam.y+screenH)/TILE));
     var sc=Math.max(0,Math.floor(cam.x/TILE)),ec=Math.min(COLS-1,Math.floor((cam.x+screenW)/TILE));
-    terrainChunkRebuildBoostFrames=1;
     function paint(cull){
       lightFogFullyCovers=cull?covered:function(){return false;};
       ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#605040';ctx.fillRect(0,0,cv.width,cv.height);
@@ -80,7 +83,7 @@ window.__fogTest=function(){
     check(reports.some(function(r){return r.hiddenChunks>0;}),'Fixture must reject real hidden chunks');
     check(reports.some(function(r){return r.hiddenTiles>0;}),'Fixture must reject hidden tile decorations');
     return {reports:reports,errors:errors};
-  }finally{ctx=oldCtx;lightFogFullyCovers=covered;if(admission)terrainBatchMakeRoom=admission;}
+  }finally{ctx=oldCtx;lightFogFullyCovers=covered;TERRAIN_CHUNK_REBUILDS_PER_FRAME=oldBudget;if(admission)terrainBatchMakeRoom=admission;}
 };
 `;
 const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.woff':'font/woff','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.m4a':'audio/mp4'};

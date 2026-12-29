@@ -91,7 +91,7 @@
     var connected = r < grid.sky || arr[idx - grid.cols] || arr[idx + grid.cols] ||
       arr[lightIndex(grid, r, c - 1)] || arr[lightIndex(grid, r, c + 1)];
     if (!connected) {
-      // A detached blast changed rock to sealed air. It must stay hidden.
+      // A detached blast changed rock to sealed air. Refresh only the shade.
       lightRev++;
       return;
     }
@@ -148,7 +148,8 @@
   // Soft shadows use a small world-space field. Each discovered cell sheds
   // light with a rounded shoulder. Max-composition keeps a long wall as
   // bright as a short one and prevents hot seams at tunnel intersections.
-  // A second, tighter footprint protects sealed air from the filtered edge.
+  // Sealed openings receive up to half light from nearby tunnels. They
+  // never emit light themselves, so the far side stays in darkness.
   var LIGHT_SAMPLES = 4;
   var lightFalloff, lightSeal, lightReach;
   var lightField, lightCover, lightRows;
@@ -164,9 +165,8 @@
         // Preserve a clear center through the filter, especially where a
         // one-block wall separates the rig from a sealed room. The extra
         // range above 255 is a lower bound on visibility after smoothing.
-        // For sealed air include the half-texel that bilinear sampling
-        // reaches beyond each side, even at a diagonal saddle.
-        var strength = seal ? lightEase((0.98 - d) / 0.68) :
+        // Taper the half-shadow across the lip without darkening the rig.
+        var strength = seal ? 0.5 * lightEase((0.58 - d) / 0.48) :
           lightEase((lightReach + 1.5 - core - d) / 2) + lightEase((1.38 - d) / 0.78);
         values[y * side + x] = Math.round(255 * strength);
       }
@@ -193,7 +193,7 @@
     if (reach !== lightReach) {
       lightReach = reach;
       lightFalloff = lightFootprint(Math.ceil(reach + 1), false);
-      if (!lightSeal) lightSeal = lightFootprint(2, true);
+      if (!lightSeal) lightSeal = lightFootprint(1, true);
     }
     var w = bw * LIGHT_SAMPLES, h = bh * LIGHT_SAMPLES;
     if (!lightField || lightField.length !== w * h) {
@@ -245,9 +245,9 @@
         if (y >= 0) {
           var k = y * w + x;
           var v = sum / (diameter * diameter);
-          // Keep sealed air fully opaque, including the bilinear footprint.
+          // Limit spill even where the clear center overrides smoothing.
           var light = Math.max(0, lightField[k] - 255, (v - 20) * 1.18);
-          lightField[k] = Math.min(255, (255 - lightCover[k]) * 3, light);
+          lightField[k] = Math.min(255 - lightCover[k], light);
         }
       }
     }

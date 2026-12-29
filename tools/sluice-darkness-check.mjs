@@ -59,10 +59,13 @@ assert.equal(game.lightPending.size, 0);
 assert.ok(tile(sky-1,3).every(a=>a===0), 'no band across the sky');
 assert.ok(tile(9,12).every(a=>a===0), 'the shaft stays clear');
 assert.ok(pixel(9,13) < 40 && pixel(9,14)>40 && pixel(9,14)<250, 'readable face and graded second ring');
-assert.ok(tile(15,12).every(a=>a===255), 'sealed room stays covered');
+const mouth = tile(15,12);
+assert.ok(mouth[0]>80 && mouth[0]<180 && mouth[12]>mouth[0]+50,
+  'light reaches the near lip through one block and fades into the chamber');
+assert.ok(tile(15,15).every(a=>a===255), 'a preview cannot light the rest of the room');
 assert.equal(pixel(13,12),0,'an adjacent diagonal pocket leaves the rig center lit');
-assert.equal(pixel(14,13,-1,-1),255,'the filtered corner of a sealed pocket stays opaque');
-assert.ok(tile(14,13).every(a=>a===255));
+assert.ok(!lit(14,13) && tile(14,13).every(a=>a>64 && a<210),
+  'a diagonal opening is in half-light without being discovered');
 assert.equal(game.lightFogFullyCovers(19,20,30,32),true);
 assert.equal(game.lightFogFullyCovers(9,9,12,12),false);
 const still = uploads;
@@ -76,12 +79,12 @@ assert.deepEqual(tile(12,14),old,'off-screen light still reaches the edge');
 
 clear(14,12); paintView();
 assert.ok(lit(19,20) && !lit(20,19), 'discovery is immediate and never diagonal');
-assert.equal(pixel(15,12),255);
+assert.deepEqual(tile(15,12),mouth,'the breach starts at the existing light level');
 const start = game.lightFogSig;
 game.lightingTick(0); paintView();
 assert.equal(game.lightFogSig,start, 'redrawing and paused time leave the wave still');
 game.lightingTick(.12); paintView();
-assert.ok(pixel(15,12)>0 && pixel(15,12)<255, 'breach fades in');
+assert.ok(pixel(15,12)>0 && pixel(15,12)<mouth[10], 'the preview brightens as the breach fades in');
 assert.equal(pixel(15,21),255, 'no early far-wall reveal');
 assert.ok(game.lightPending.get(19*cols+20).age < game.lightPending.get(19*cols+22).age,
   'light must round the corner before returning');
@@ -92,7 +95,8 @@ assert.ok(tile(15,12).every((a,i)=>a<=prior[i]), 'a new dig never resets an earl
 settle();
 assert.equal(game.lightPending.size,0);
 assert.equal(pixel(19,20),0);
-assert.ok(tile(20,19).every(a=>a===255), 'even a diagonal pocket remains opaque');
+const pocket = tile(20,19);
+assert.ok(!lit(20,19) && pocket.every(a=>a>0 && a<255), 'the next pocket stays dim and sealed');
 
 // A blast may clear detached cells before the connection is processed.
 clear(19,7); clear(18,7); clear(18,8); paintView();
@@ -104,7 +108,7 @@ game.lightingTick(.04);
 game.lightingInit(); paintView();
 assert.equal(game.lightPending.size,0, 'a mid-wave save reloads fully settled');
 assert.equal(pixel(19,7),0);
-assert.equal(pixel(20,19),255);
+assert.deepEqual(tile(20,19),pocket,'reloading preserves the half-lit opening');
 game.lightTune.darkAlpha = 0.5; paintView();
 assert.equal(pixel(24,31),128);
 assert.equal(game.lightFogFullyCovers(24,24,31,31),false);
