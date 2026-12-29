@@ -273,54 +273,50 @@
     ctx.restore();
   }
 
-  // The hot spot and the small curls on the near flank follow the pilot,
-  // including when a new drive is seating itself in an older cut.
+  // The cutting blocks work across the full width. Light follows the
+  // loaded side of the rim as the drive turns, never a central point.
   function drawToothContact(s) {
     if (s.released >= 0.065 || s.bite <= 0 || !s.progress || s.drill.reseating) return;
-    var spin = drillAnim.coneSpin, cold = s.level >= 5;
-    var heat = s.hard && !combatReduceMotion && player.waterFrac < 0.35 &&
-      !(window.SluiceOptions && SluiceOptions.lowFlash);
     var u = (s.released ? s.frontU : s.feed) + s.radius;
     var v = s.released ? s.frontV : s.v;
     if (u <= 0) return;
+    var heat = s.hard && !combatReduceMotion && player.waterFrac < 0.35 &&
+      !(window.SluiceOptions && SluiceOptions.lowFlash);
+    var angle = drillAnim.coneSpin * 0.5, r = s.radius;
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     ctx.translate(u, v);
-    ctx.scale(s.radius / 6.4, s.radius / 6.4);
     if (heat) {
-      var glint = 0.5 + 0.5 * Math.cos(spin * 2);
+      var y = Math.sin(angle) * r * 0.81;
+      var x = -r * 0.39 * (1 - Math.abs(Math.cos(angle)));
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = s.bite * (0.31 + 0.16 * glint) * (1 - s.released / 0.065);
-      var glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 7);
-      glow.addColorStop(0, cold ? s.model.color : '#ffa137');
-      glow.addColorStop(1, cold ? 'rgba(42,105,255,0)' : 'rgba(245,78,12,0)');
-      ctx.fillStyle = glow; ctx.fillRect(-7, -7, 14, 14);
-      ctx.strokeStyle = cold ? '#cffcff' : '#ffe5a0';
-      ctx.lineWidth = 0.92;
-      ctx.beginPath(); ctx.moveTo(-1.4 - 1.4 * glint, -1.35);
-      ctx.lineTo(0.2, 0); ctx.lineTo(-2 + glint, 1.1); ctx.stroke();
+      ctx.globalAlpha = s.bite * (0.34 + 0.08 * Math.cos(angle * 3)) * (1 - s.released / 0.065);
+      var glow = ctx.createRadialGradient(x, y, 0, x, y, 6);
+      glow.addColorStop(0, s.level >= 5 ? s.model.color : '#ffa137');
+      glow.addColorStop(1, s.level >= 5 ? 'rgba(42,105,255,0)' : 'rgba(245,78,12,0)');
+      ctx.fillStyle = glow; ctx.fillRect(x - 6, y - 6, 12, 12);
       ctx.globalCompositeOperation = 'source-over';
     }
     if (!s.released) {
-      ctx.globalAlpha = s.bite * mtnEase(0, 4, u);
+      // A little broken earth escapes along both sides of the shield.
       for (var side = -1; side <= 1; side += 2) {
-        // Dirt spirals back up the flutes. In harder material a flake
-        // lifts from the lip of the cut, then breaks off into the spray.
-        var phase = spin / (Math.PI * 2) + (side < 0 ? 0.5 : 0);
-        var along = Math.min(u, 3 + 8 * (phase - Math.floor(phase)));
-        var y = (0.46 * along + 0.65) * side;
+        var phase = angle / Math.PI + (side < 0 ? 0.5 : 0);
+        phase -= Math.floor(phase);
+        var along = Math.min(u, r * (0.35 + 1.1 * phase));
+        var edge = (r - 0.3 + phase * 0.8) * side;
+        ctx.globalAlpha = s.bite * mtnEase(0, 3, u) * (1 - phase * phase);
         ctx.fillStyle = s.mid;
         ctx.beginPath();
-        ctx.ellipse(-along, y, s.soil ? 1.64 : 1.23, 0.74, -side * 0.45, 0, Math.PI * 2);
+        ctx.ellipse(-along, edge, s.soil ? 1.64 : 1.23, 0.83, -side * 0.22, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = s.edge;
-        ctx.fillRect(-along - 0.56, y - 0.55, 1.1, 0.39);
+        ctx.fillRect(-along - 0.56, edge - 0.55, 1.1, 0.39);
       }
     }
     ctx.restore();
   }
 
-  // Cuttings travel out along the flights, then fall under world gravity.
+  // Cuttings leave the edge of the shield under world gravity.
   // Use the tile hash, never the simulation's random stream.
   function throwCuttings(s, dt, strike) {
     s.nextChip -= dt;
@@ -334,10 +330,9 @@
       var id = s.serial++, a = tileHash01(s.drill.r, s.drill.c, 1280 + id);
       var b = tileHash01(s.drill.r, s.drill.c, 9821 + id);
       var side = (id & 1) ? 1 : -1;
-      var tip = (s.released ? s.frontU : s.feed) + s.radius;
-      var along = Math.min(Math.max(0, tip), s.radius * (0.84 + 1.12 * a));
-      var v = (s.released ? s.frontV : s.v) + side * (0.65 + 0.44 * along);
-      var u = tip - along;
+      var face = (s.released ? s.frontU : s.feed) + s.radius;
+      var v = (s.released ? s.frontV : s.v) + side * s.radius * (0.84 + 0.14 * a);
+      var u = Math.max(0, face - s.radius * (0.36 + 0.93 * b));
       var x = s.x - s.dy * v + s.dx * u, y = s.y + s.dx * v + s.dy * u;
       var hot = s.hard && !quiet && !wet && (id % 3 === 0 || strike && i === 1);
       var across = side * (47 + 76 * a) * (hot ? 1.48 : 1);

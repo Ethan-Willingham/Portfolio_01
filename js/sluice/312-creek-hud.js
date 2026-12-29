@@ -277,7 +277,7 @@
     if(valley&&valley.line&&p3.recall&&p3.hold>5)return (isMobile?'Journal → ':'M    ')+'Ride your line back to '+valley.line.d+' m';
     if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade())return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
     if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
-    if(upgrades.drillLevel===1&&money>=shop.drill[1])return 'Workshop Auger    ·    $'+shop.drill[1]+' at the store';
+    if(upgrades.drillLevel===1&&money>=shop.drill[1])return 'Workshop Drum    ·    $'+shop.drill[1]+' at the store';
     if(player.fuel<maxFuel*.5&&down<=0)return (player.x<pumpPadRect().x?'→  ':'←  ')+'Free fuel at the pumps';
     if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0)return isMobile?'Tap Sluice to wash the soil in your bin':'P    Wash the soil in your bin';
     return '';

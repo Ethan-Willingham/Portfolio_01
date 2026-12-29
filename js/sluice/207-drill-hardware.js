@@ -1,139 +1,154 @@
-  // A side view of a tapered screw. Distances run back from the point
-  // at (0, 0), in tenths of the drill radius. The sleeve hides the rear
-  // flights when the rig is tight against a wall. Pitch stays constant.
-  //       core       shadow     steel      face       edge       trim
-  var boreMetals = [null,
-    ['#3a2922','#394042','#7b8181','#c5c8bc','#fff2ce','#cd7d3d'],
-    ['#1c3039','#405765','#8eabb4','#d5e6e6','#f5ffff','#e59a39'],
-    ['#1d302e','#3c504d','#98aba1','#d8e3cc','#fff8c4','#e6a740'],
-    ['#141a25','#303a4a','#738497','#c2cdd5','#f6fdff','#fc792c'],
-    ['#152d3b','#286180','#4babc8','#aff2fd','#ffffff','#e7ad4f'],
-    ['#251443','#543384','#9853cd','#e2a9ff','#f6e8ff','#65f5ff'],
-    ['#05171e','#0c494e','#20958f','#79f2cd','#e6fff2','#ffc260']
+  // A fixed shield behind a revolving tunnel cutter. Local +x is the
+  // direction of travel. The outside of the cutting blocks reaches x=0.
+  // A slight view into the face shows the rock slots between the spokes.
+  //    shadow     jacket     light      rim        tooth      accent
+  var drumMetals = [null,
+    ['#432c25','#976047','#c79067','#887969','#e3d6b6','#d58d46'],
+    ['#28383e','#607882','#a5b5b1','#a8b6b3','#f0f6ee','#ed9d35'],
+    ['#2e4039','#576e65','#a6ba9b','#b49a69','#ffe69b','#fab440'],
+    ['#20222e','#424754','#828993','#9ba1ad','#f2f1e5','#ef702e'],
+    ['#1e3342','#416270','#89b8c6','#bca574','#adf3ff','#45c6ef'],
+    ['#281d43','#56427c','#aa80c9','#9c78ce','#9efaff','#d586ff'],
+    ['#0a2630','#17545a','#47a799','#4dcaba','#bdffe2','#ffca69']
   ];
 
-  function drawBoreBit(g, level, radius, spin, axis, length) {
-    var metal = boreMetals[level], unit = radius / 10;
-    var back = -Math.min(24, length / unit), shoulder = back + 3.1;
-    var h = Math.min(10, 1.6 - shoulder * 0.418);
-    var light = Math.cos(axis) - 0.42 * Math.sin(axis);
-    var pitch = level === 4 ? 8.2 : level === 7 ? 5.95 : 6.95;
-    var phase = spin / (Math.PI * 2);
-    phase -= Math.floor(phase);
-    var ink = '#0b1115';
+  // The centre of the plate sits behind the leading edge of its teeth.
+  // Use the same eccentricity for the face, its buckets and the sockets
+  // in the ground, so the cutter never appears to spin like a side wheel.
+  function drawDrum(g, level, radius, spin, axis, length) {
+    var p = drumMetals[level], ink = '#101516', unit = radius / 10;
+    var rear = -length / unit, angle = spin * 0.5;
+    var light = Math.cos(axis) - 0.52 * Math.sin(axis);
+    var sign = light < 0 ? -1 : 1;
     g.save();
     g.scale(unit, unit);
     g.lineJoin = 'round';
-    function steel(size) {
-      var sign = light < 0 ? -1 : 1;
-      var paint = g.createLinearGradient(0, -size * sign, 0, size * sign);
-      paint.addColorStop(0, metal[2]);
-      paint.addColorStop(0.19, metal[4]);
-      paint.addColorStop(0.36, metal[3]);
-      paint.addColorStop(0.65, metal[2]);
-      paint.addColorStop(0.86, metal[1]);
-      paint.addColorStop(1, metal[2]);
+
+    function oval(x, rx, ry, fill, outline) {
+      g.beginPath(); g.ellipse(x, 0, rx, ry, 0, 0, Math.PI * 2);
+      g.fillStyle = fill; g.fill();
+      if (outline) {
+        g.strokeStyle = ink; g.lineWidth = outline; g.stroke();
+      }
+    }
+    function jacket(x, end, h, paint) {
+      g.beginPath();
+      g.moveTo(x, -h); g.lineTo(end, -h);
+      g.bezierCurveTo(end - 4.2, -h, end - 4.2, h, end, h);
+      g.lineTo(x, h);
+      g.bezierCurveTo(x - 3.7, h, x - 3.7, -h, x, -h);
+      g.closePath();
+      g.fillStyle = paint; g.fill();
+      g.lineWidth = 0.86; g.strokeStyle = ink; g.stroke();
+    }
+    function band(a, b, c, d) {
+      var paint = g.createLinearGradient(0, -9.6 * sign, 0, 9.6 * sign);
+      paint.addColorStop(0, a); paint.addColorStop(0.16, b);
+      paint.addColorStop(0.31, c); paint.addColorStop(0.58, d);
+      paint.addColorStop(0.91, a); paint.addColorStop(1, d);
       return paint;
     }
-    // The recessed valleys between flights are oxidised on the starter,
-    // blue-black on the workshop tools and luminous on the upper tiers.
-    g.beginPath();
-    g.moveTo(shoulder - 1, -h + 2);
-    g.lineTo(-3.2, -1.6); g.lineTo(-0.57, 0);
-    g.lineTo(-3.2, 1.6); g.lineTo(shoulder - 1, h - 2);
-    g.closePath();
-    g.lineWidth = 1.65; g.strokeStyle = ink; g.stroke();
-    var groove = g.createLinearGradient(0, -h, 0, h);
-    groove.addColorStop(0, ink);
-    groove.addColorStop(0.31, metal[1]);
-    groove.addColorStop(0.46, level === 1 ? '#925735' : metal[2]);
-    groove.addColorStop(0.65, metal[0]);
-    groove.addColorStop(1, ink);
-    g.fillStyle = groove; g.fill();
-    g.save();
-    g.beginPath();
-    g.moveTo(shoulder - 1, -h);
-    g.lineTo(-2.4, -1.98); g.lineTo(-2.4, 1.98);
-    g.lineTo(shoulder - 1, h); g.closePath();
-    g.clip();
-    // Orthographic projection of the front half of each turn. Advancing
-    // by one pitch per revolution carries the bright lip towards the cab.
-    // The back half is hidden by the tapered core.
-    for (var n = 0; n < 5; n++) {
-      var x = -(n + phase) * pitch - 0.4;
-      if (x < shoulder - pitch || x > -0.6) continue;
-      var width = Math.min(pitch * 0.51, 1.76 - x * 0.118);
-      var top = Math.max(0.6, -x * 0.445);
-      var bottom = Math.max(0.5, -(x + pitch * 0.5) * 0.445);
-      var end = x + pitch * 0.5;
-      g.beginPath();
-      g.moveTo(x - width, -top);
-      g.quadraticCurveTo(x - width * 0.52, -top - 0.5, x, -top);
-      g.bezierCurveTo(x + 1.9, -top * 0.7, end - 1.7, bottom * 0.69, end, bottom);
-      g.lineTo(end - width, bottom + 0.42);
-      g.bezierCurveTo(end - width - 1.92, bottom * 0.75, x - width + 1.7, -top * 0.58, x - width, -top);
-      g.closePath();
-      g.strokeStyle = ink; g.lineWidth = 1.48; g.stroke();
-      g.fillStyle = steel(top); g.fill();
-      g.beginPath();
-      g.moveTo(x - 0.28, -top + 0.15);
-      g.bezierCurveTo(x + 1.45, -top * 0.65, end - 2, bottom * 0.63, end - 0.48, bottom - 0.17);
-      g.strokeStyle = level >= 6 || level === 3 ? metal[5] : metal[4];
-      g.lineWidth = level === 3 ? 1.1 : 0.62; g.stroke();
-      if (level === 4 || level === 5) {
-        // Tungsten inserts and diamond facets sit on the cutting edge.
-        g.fillStyle = level === 4 ? metal[5] : metal[4];
-        g.beginPath(); g.moveTo(x - 0.65, -top * 0.51);
-        g.lineTo(x + 0.8, -top * 0.58); g.lineTo(x + 1.92, 0);
-        g.lineTo(x + 0.87, top * 0.15); g.fill();
+    var plate = band(p[0], p[1], p[2], p[1]);
+    var steel = band(ink, p[3], p[4], p[3]);
+
+    var back = rear + 2.7;
+    jacket(back, -6.15, 8.86, plate);
+    g.save(); g.clip();
+    // Welded seams, bolt heads and a worn band on the stationary casing.
+    var seam = back - 2.28;
+    g.fillStyle = 'rgba(23,15,11,.38)';
+    g.fillRect(seam, -0.3, -seam, 0.48);
+    g.fillRect(seam + 0.3, 4.73, -seam, 0.39);
+    g.fillStyle = 'rgba(255,236,199,.4)';
+    g.fillRect(seam + 0.4, 0.16, -seam, 0.26);
+    g.fillRect(seam + 0.8, -4.6, -seam, 0.28);
+    var tab = back - 0.42;
+    g.fillStyle = ink; g.fillRect(tab, -2.78, 2.82, 4.84);
+    g.fillStyle = p[5]; g.fillRect(tab + 0.29, -2.42, 2.18, 4.12);
+    g.fillStyle = p[0]; g.fillRect(tab + 0.48, -1.75, 1.73, 0.62);
+    g.fillRect(tab + 0.48, 0.43, 1.73, 0.62);
+    g.fillStyle = p[4]; g.fillRect(tab + 0.35, -2.37, 2, 0.47);
+    if (level === 1) {
+      g.fillStyle = '#6d3d2b';
+      g.fillRect(-12.45, 2.4, 1.77, 0.88);
+      g.fillRect(-13.14, 2.05, 1.15, 0.59);
+      g.fillRect(-11.46, -6.7, 1.07, 0.73);
+      g.fillStyle = '#e7d2a5';
+      g.fillRect(-11.6, -3.4, 0.68, 1.46);
+      g.fillRect(-10.65, -3.76, 0.41, 0.9);
+    }
+    g.restore();
+    jacket(back, Math.min(-6.15, back + 1.5), 9.04, steel);
+
+    // The lip of the shield overlaps the darker recess behind the rotor.
+    oval(-6.5, 3.18, 9.34, p[0], 0.96);
+    jacket(-7.28, -5.52, 9.41, steel);
+    oval(-5.46, 3.73, 9.41, ink, 0.67);
+    oval(-4.96, 3.57, 8.95, p[1], 0);
+    oval(-4.55, 3.22, 7.68, '#10181b', 0.53);
+
+    // Spin on the bore axis. The near teeth travel across the side of
+    // the drum while the far row passes behind the slotted cutting plate.
+    var count = level === 4 ? 6 : level === 7 ? 9 : 8;
+    var turn = 2 * Math.PI / count;
+    for (var side = -1; side <= 1; side += 2) {
+      if (side === 1) {
+        // Three paired cutter bars carry smaller picks across the centre.
+        g.save(); g.translate(-4.28, 0); g.scale(0.405, 1); g.rotate(angle);
+        for (var k = 0; k < 6; k++) {
+          g.rotate(Math.PI / 3);
+          g.fillStyle = k % 2 ? p[3] : p[1];
+          g.fillRect(0, -1.14, 7.96, 2.28);
+          g.fillStyle = p[4]; g.fillRect(4.3, -0.94, 2.33, 1.08);
+        }
+        g.restore();
+        oval(-3.68, 1.36, 2.95, p[3], 0.61);
+        oval(-3.18, 0.77, 1.62, p[0], 0);
+        oval(-3.02, 0.43, 0.86, p[5], 0);
+      }
+      for (var i = 0; i < count; i++) {
+        var a = angle + turn * i, z = Math.cos(a), y = Math.sin(a);
+        if ((z >= 0 ? 1 : -1) !== side) continue;
+        // A broad backed shoe, silver carbide block and a thin ground edge.
+        // The exposed side of the shoe shortens as it turns around the rim.
+        var tx = -3.95 + 3.5 * z, ty = 8.49 * y;
+        var half = (level === 4 ? 2.58 : 2.05) * Math.abs(z) + 0.68 * Math.abs(y);
+        var tail = 1.74 + 2.36 * Math.max(0, z);
+        g.save();
+        g.translate(tx, ty);
+        g.rotate(0.23 * y);
+        g.fillStyle = ink;
+        g.fillRect(-tail, -half, tail + 0.41, half * 2);
+        g.fillStyle = i === 0 ? p[5] : p[3];
+        g.fillRect(-tail + 0.42, -half + 0.37, tail - 0.66, 2 * half - 0.74);
+        g.fillStyle = p[0];
+        g.fillRect(-tail + 0.4, 0, tail * 0.52, half - 0.27);
+        g.fillStyle = level >= 5 || level === 3 ? p[5] : p[4];
+        g.fillRect(-1.66, -half + 0.36, 1.55, half * 2 - 0.72);
+        g.fillStyle = level >= 5 ? p[4] : '#fff4cf';
+        g.fillRect(-1.75, -half + 0.38, 1.65, Math.min(0.72, half));
+        if (half > 1.45) {
+          g.fillStyle = ink; g.fillRect(-1.8, -0.19, 1.83, 0.42);
+        }
+        g.restore();
       }
     }
     g.restore();
-
-    // A sharpened pilot and a dark split between its two ground facets.
-    g.beginPath();
-    g.moveTo(-4.8, -2.32); g.lineTo(0, 0); g.lineTo(-3.3, 1.7);
-    g.lineTo(-5.2, 0.7); g.closePath();
-    g.lineWidth = 1.26; g.strokeStyle = ink; g.stroke();
-    g.fillStyle = level === 3 || level >= 6 ? metal[5] : metal[3]; g.fill();
-    g.fillStyle = metal[1];
-    g.beginPath(); g.moveTo(-5, 0.45); g.lineTo(-0.24, 0);
-    g.lineTo(-3.3, 1.7); g.lineTo(-5.2, 0.7); g.fill();
-    g.fillStyle = metal[4];
-    g.beginPath(); g.moveTo(-4.8, -2.32); g.lineTo(-0.35, 0);
-    g.lineTo(-4.2, -0.81); g.fill();
-
-    // Cast driver, wear ring and a row of pins rotating with the flutes.
-    g.fillStyle = ink; g.fillRect(back - 0.5, -h, 4.65, h * 2);
-    g.fillStyle = steel(h); g.fillRect(back, 0.84 - h, 3.35, 2 * h - 1.68);
-    g.fillStyle = metal[0]; g.fillRect(back + 0.53, 0.26 - h, 2.12, h * 2 - 0.52);
-    g.fillStyle = metal[5]; g.fillRect(back + 0.54, 0.82 - h, 1.46, h * 2 - 1.64);
-    for (var pin = 0; pin < 6; pin++) {
-      var theta = spin + pin * Math.PI / 3;
-      if (Math.cos(theta) < 0) continue;
-      var y = (h - 1.35) * Math.sin(theta);
-      g.fillStyle = ink; g.fillRect(back + 0.76, y - 0.67, 1.47, 1.34);
-      g.fillStyle = metal[4]; g.fillRect(back + 0.76, y - 0.62, 1, 0.56);
-    }
-    g.restore();
   }
 
-  // Square tool portraits in the inventory and the seven shop slots.
   function drawDrillHead(g, level, x, y, size, spin) {
     g.save();
     g.translate(x, y);
-    g.rotate(-0.34);
-    g.translate(size * 0.86, 0);
-    drawBoreBit(g, level, size * 0.7, spin, -0.34, size * 1.68);
+    g.rotate(-0.18);
+    g.translate(size * 0.75, 0);
+    drawDrum(g, level, size * 0.83, spin, -0.18, size * 1.5);
     g.restore();
   }
 
-  // Solve the piston back from the tip. The bit can remain square to the
-  // face even though its pivot sits off-centre on the rocking chassis.
   function drawMountedBore(g, level, reach, angle, axis, radius, spin) {
     var x = Math.cos(angle - axis) * reach, y = Math.sin(angle - axis) * reach;
-    var length = Math.min(2.4 * radius, Math.max(6, x + 2.55));
-    var joint = Math.max(0, x - length + 1.45);
+    var length = Math.min(1.82 * radius, Math.max(0.72 * radius, x + 2.5));
+    var joint = Math.max(0, x - length + 1.8);
     g.save();
     g.rotate(axis);
     g.save();
@@ -141,9 +156,14 @@
     drawDrillRam(g, level, Math.hypot(joint, y), upgrades.heatLevel > 0);
     g.restore();
     g.translate(x, y);
-    drawBoreBit(g, level, radius, spin, axis, length);
+    // Foreshorten the tucked shield along its axis only. The rim stays
+    // at the solved contact point and keeps its full cutting diameter.
+    var depth = Math.max(length, 1.48 * radius);
+    g.scale(length / depth, 1);
+    drawDrum(g, level, radius, spin, axis, depth);
     g.restore();
   }
+
 
   // Telescoping piston between the cab pin and the drill collar.
   var drillRamColours = [null,

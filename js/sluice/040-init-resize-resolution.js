@@ -190,12 +190,12 @@
     shopOpen = false;
     restartConfirmT = 0;
     clearAllSmokeVisuals();
-    drillAnim.angle = 0.24;
+    drillAnim.angle = 0.06;
     drillAnim.targetAngle = drillAnim.angle;
     drillAnim.extension = 0;
     drillAnim.targetExtension = 0;
     drillAnim.stroke = null;
-    drillAnim.reach = 15.5;
+    drillAnim.reach = 18.5;
     drillAnim.facing = drillAnim.withdraw = 0;
     drillAnim.alignX = drillAnim.shift = drillAnim.dip = drillAnim.pitch = drillAnim.omega = 0;
     drillAnim.coneSpin = 0;

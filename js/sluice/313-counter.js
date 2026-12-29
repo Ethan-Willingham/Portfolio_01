@@ -117,7 +117,7 @@
     if(!millOpenForTrade()){
       if(storeTicket&&upgrades.drillLevel===1){
         var gap=shop.drill[1]-money;
-        return (gap>0?cargoPrice(gap)+' to go for the Workshop Auger':'Workshop Auger ready to fit')+'   ·   Fuel pumps  →';
+        return (gap>0?cargoPrice(gap)+' to go for the Workshop Drum':'Workshop Drum ready to fit')+'   ·   Fuel pumps  →';
       }
       return storeBalance(MILL_TRADE)+' in ore sales to reopen the sluice.';
     }

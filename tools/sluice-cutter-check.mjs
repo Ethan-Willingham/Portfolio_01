@@ -50,31 +50,38 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
     assert.ok(s.progress>progress && Math.abs(s.progress-(hp-health+1-timer/hitTime)/hp)<1e-8);
     progress=s.progress;
     assert.ok(Number.isFinite(a.angle+a.reach+a.omega+a.pitch+a.shift+a.dip) && a.reach>0);
-    assert.ok(Math.abs(s.v)<=g.TILE/2-7,'both cutter shoulders inside chosen face');
+    assert.ok(Math.abs(s.v)<=1,'a new drum stays centered even on an offset approach');
+    assert.equal(s.radius,g.drillToothRadius(level));
     if (g.combatReduceMotion) assert.equal(Math.abs(a.pitch)+Math.abs(a.shift)+Math.abs(a.dip),0);
     // Overhead swings cross the angle wrap near a quarter-tile offset.
     if (hz===120 && dy<0) assert.ok(Math.abs(g.drillAngleDelta(angle,a.angle))<Math.PI/2,
       'overhead reversal on tier '+level+' at offset '+offset);
     if (a.extension===1) {
       const hx=pivot.x+Math.cos(a.angle)*a.reach, hy=pivot.y+Math.sin(a.angle)*a.reach;
-      const tip=s.feed+s.radius;
-      assert.ok(Math.hypot(hx-(x+dx*tip-dy*s.v),hy-(y+dy*tip+dx*s.v))<1e-6,'pilot follows cut');
+      const face=s.feed+s.radius;
+      assert.ok(Math.hypot(hx-(x+dx*face-dy*s.v),hy-(y+dy*face+dx*s.v))<1e-6,'drum face follows cut');
       assert.equal(s.v,s.axis,'straight bore stays coaxial with the first contact');
     }
     if (s.mark) {
+      assert.ok(g.validDrillBore(tile.bore),'a cut can be saved from first contact to the last hit');
       const next=g.drillFront(s,s.mark,0);
       assert.ok(next.every((n,i)=>Number.isFinite(n) && n<32 && (!front || n>=front[i]-1e-8)),
         'the cut only grows and leaves a back wall until the strike');
       front=next;
+      assert.ok(next[2]<=0 && next[14]<=0,'solid ledges on both sides support the tracks');
+      const depth=(s.mark.feed+s.mark.radius)*s.mark.bite;
       if (s.progress>.92 && s.bite>.99) {
-        const area=next.reduce((total,u,i)=>total+Math.max(0,u)*(i===0||i===16?1:2),0);
-        assert.ok(area>g.TILE*g.TILE*.14 && area<g.TILE*g.TILE*.42,'the bit leaves a narrow pilot hole');
-        assert.ok(next[2]<=0 && next[14]<=0,'solid ledges on both sides support the tracks');
-        const centre=Math.round((s.axis+16)/2);
-        assert.ok(Math.abs(next[centre]-s.mark.feed-s.mark.radius)<2,'the pilot reaches the point');
-        // The axis can sit between samples. Even the closer side must
-        // fall away by two units, allowing for the uneven rock grain.
-        assert.ok(next[centre]>next[centre-2]+2 && next[centre]>next[centre+2]+2,'the tip tapers');
+        assert.ok(depth>18 && depth<26,'the drum cuts deep but leaves a back wall for the break');
+      }
+      if (depth>6 && s.bite>.99) {
+        // Each sample spans two world units. Allow the corner teeth
+        // to round over, but the middle half must cut as one flat face.
+        for (let i=0;i<next.length;i++) {
+          const distance=Math.abs(2*i-16-s.axis);
+          if (distance<=s.radius/2) assert.ok(Math.abs(next[i]-depth)<2.5,'flat across the drum face');
+        }
+        const width=2*next.filter(u=>u>=depth/2).length;
+        assert.ok(Math.abs(width-2*s.radius)<=3,'bore width follows the fitted drum');
       }
     }
     if (cancel && s.progress>.55) break;
@@ -160,24 +167,45 @@ for (const type of ['dirt','stone','diamond']) {
   assert.equal(b.progress,.53/hp);
   assert.ok(g.validDrillBore(b));
   assert.equal(b.faces.d.radius,g.drillToothRadius(1));
-  const legacy=val(b);
-  delete legacy.faces.d.radius;
-  assert.ok(g.validDrillBore(legacy),'pre-upgrade saved socket');
-  legacy.faces.d.radius=Infinity;
-  assert.equal(g.validDrillBore(legacy),false);
+  const workingFront=val(g.drillFront(g.drillAnim.stroke,b.faces.d,0));
   g.drilling=null;
   for(let i=0;i<20;i++)g.updateDrillAnim(1/60);
   assert.deepEqual(val(row[c].bore),b,'tool withdrawal cannot alter the face');
   let packed=val(g.saveSerializeWorld());
   assert.equal(packed.hpx.length,0);
   assert.deepEqual(packed.bores,[r*g.WORLD_COLS+c,b]);
+  // Old saves include off-center wheel and auger sockets. The earliest
+  // saves omit the radius. Keep their progress when loading a larger head.
+  g.upgrades.drillLevel=7;
+  for (const radius of [undefined,5,6.2,8]) {
+    const legacy=val(packed);
+    const mark=legacy.bores[1].faces.d;
+    mark.v=radius===5?-8:8;
+    if (radius==null) delete mark.radius;
+    else mark.radius=radius;
+    mark.feed=2;
+    const oldDepth=(mark.feed+(radius??(type==='dirt'?6.3:6.4)))*mark.bite;
+    const oldTile=g.saveDecodeWorld(legacy).grid[r][c];
+    assert.deepEqual(oldTile.bore,legacy.bores[1],'legacy socket survives reload');
+    const oldCut=g.newDrillStroke(g.drillTarget(r,c,'d',oldTile),oldTile);
+    assert.ok(Math.abs(oldCut.axis)+oldCut.radius<=g.TILE/2,'a wider drum clears the adjacent tile');
+    g.drillPress(oldCut,oldTile,.12);
+    assert.ok(Math.abs(oldCut.feed+oldCut.radius-oldDepth)<1e-6,'resume at the old cutting depth');
+  }
+  for (const radius of [4,16,Infinity]) {
+    const invalid=val(b);
+    invalid.faces.d.radius=radius;
+    assert.equal(g.validDrillBore(invalid),false);
+  }
   packed.bores.push(r*g.WORLD_COLS+c+1,{progress:.2,faces:{d:{...b.faces.d,feed:Infinity}}});
   g.world=g.saveDecodeWorld(packed).grid;
   const tile=g.world[r][c];
   assert.deepEqual(val(tile.bore),b);
   assert.equal(g.world[r][c+1].bore,undefined,'ignore malformed marks');
-  g.upgrades.drillLevel=7;
   g.player.dir=-1;
+  const parked=g.drillFaceShape({r,c,dirVec:'d'},tile,b.faces.d.v,true);
+  assert.deepEqual(val(g.drillFront(parked,tile.bore.faces.d,0)),workingFront,
+    'switching heads cannot widen an idle bore');
   const resumed=g.drilling=g.drillTarget(r,c,'d',tile);
   assert.ok(Math.abs(resumed.timer/resumed.hitTime-.47)<1e-8,'remaining work follows the new drill speed');
   g.updateDrillAnim(.12);
@@ -185,7 +213,7 @@ for (const type of ['dirt','stone','diamond']) {
   assert.equal(g.drillAnim.stroke.axis,b.faces.d.v);
   assert.equal(g.drillAnim.stroke.v,b.faces.d.v);
   assert.ok(Math.abs(g.drillAnim.stroke.feed+g.drillAnim.stroke.radius-
-    (b.faces.d.feed+b.faces.d.radius)*b.faces.d.bite)<1e-6,'a wider drill reseats at the original point');
+    (b.faces.d.feed+b.faces.d.radius)*b.faces.d.bite)<1e-6,'a wider drum reseats at the saved depth');
   assert.deepEqual(val(tile.bore),b);
   const side=g.drilling=g.drillTarget(r,c,'l',tile);
   g.updateDrillAnim(.1);
@@ -211,6 +239,7 @@ console.log('Bores OK: copy-on-write, fractional hits, reseating, second face, u
 // facings. The old shortest-angle turn swept an overhead drill through the cab.
 for (let level=1; level<=7; level++) {
   const head=g.drillModel(level), prior=g.drillModel(level-1);
+  assert.ok(head.radius>=8.2 && head.radius<=9.4,'drum spans over half the tile with room for ledges');
   assert.equal(head.speed,g.DRILL_SPEED[level]);
   if(level>1) assert.ok(head.travel<prior.travel && head.speed>prior.speed && head.radius>prior.radius);
   assert.ok(head.fuel>0 && head.fuel<=1);
@@ -235,8 +264,10 @@ for (let level=1; level<=7; level++) {
       last=a.angle;
     }
     const pivot=g.cabWorldPoint(17.8,15.2);
-    const tipX=pivot.x+Math.cos(a.angle)*a.reach;
-    assert.ok((dir>0?32-tipX:tipX)>0 && pivot.y+Math.sin(a.angle)*a.reach<32,'point clears floor and wall');
+    const faceX=pivot.x+Math.cos(a.angle)*a.reach;
+    const faceY=pivot.y+Math.sin(a.angle)*a.reach;
+    assert.ok((dir>0?32-faceX:faceX)>Math.abs(Math.sin(a.angle))*head.radius,'rim clears wall');
+    assert.ok(faceY+Math.abs(Math.cos(a.angle))*head.radius<32,'rim clears floor');
   }
 }
 console.log('Progression OK: speed, fuel, width, overhead return and parked clearance across seven tiers.');

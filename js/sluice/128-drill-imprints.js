@@ -93,8 +93,8 @@
     for (var i = 0; i < dirs.length; i++) {
       var dir = dirs[i], f = b.faces[dir];
       if (!/^[udlr]$/.test(dir) || !f || !Number.isFinite(f.v) || Math.abs(f.v) > 8 ||
-          (f.radius != null && (!Number.isFinite(f.radius) || f.radius < 5 || f.radius > 8)) ||
-          !Number.isFinite(f.feed) || f.feed < -8 || f.feed > 24 ||
+          (f.radius != null && (!Number.isFinite(f.radius) || f.radius < 5 || f.radius > 9.4)) ||
+          !Number.isFinite(f.feed) || f.feed < -9.4 || f.feed > 24 ||
           !Number.isFinite(f.bite) || f.bite <= 0 || f.bite > 1 ||
           !Number.isFinite(f.progress) || f.progress <= 0 || f.progress > b.progress) return false;
     }
@@ -150,7 +150,7 @@
     var b = tile.bore || (tile.bore = {progress:0, faces:{}});
     var f = b.faces[d.dirVec];
     if (!f) {
-      f = b.faces[d.dirVec] = {v:s.axis, feed:-8, progress:0, bite:0};
+      f = b.faces[d.dirVec] = {v:s.axis, feed:-s.radius, progress:0, bite:0};
     }
     // A returning stroke can change this parked contour. This includes
     // the wrapped views of the same mark on the moon.
@@ -161,6 +161,7 @@
     // An old save without a radius keeps its original contour until then.
     var radius = f.radius || (f.progress ? (s.soil ? 6.3 : 6.4) : 0);
     var tip = Math.max(f.feed + radius, s.feed + s.radius);
+    f.v = s.axis;
     f.radius = Math.max(radius, s.radius);
     f.feed = tip - f.radius;
     f.progress = Math.max(f.progress, depth);

@@ -9,10 +9,10 @@
       var pivot = cabWorldPoint(17.8, 15.2);
       // Aim at the final track position, even while straddling the rim.
       if (dy && d.toX != null) pivot.x += d.toX - player.renderX;
-      // Keep a straight pilot hole, with a ledge on each side for the
+      // Keep the drum centred, with a ledge on each side for the
       // treads. The swivel takes up the offset from the cab to the bore.
       var cross = (pivot.y - y) * dx - (pivot.x - x) * dy;
-      v = Math.max(-3, Math.min(3, cross * (dy ? 0.32 : 0.57)));
+      v = Math.max(-1, Math.min(1, cross * (dy ? 0.11 : 0.18)));
     }
     var def = ORES[tile.type], soft = tile.type === 'dirt';
     var rock = soft || tile.type === 'stone';
@@ -35,7 +35,11 @@
 
   function newDrillStroke(d, tile) {
     var b = tile.bore, previous = b && b.faces[d.dirVec];
-    var s = drillFaceShape(d, tile, previous && previous.v, false);
+    // Earlier, narrower heads could leave a notch off to one side.
+    // Centre the new rim just enough to clear the next column of rock.
+    var room = TILE * 0.5 - drillToothRadius(upgrades.drillLevel) - 0.4;
+    var axis = previous && Math.max(-room, Math.min(room, previous.v));
+    var s = drillFaceShape(d, tile, axis, false);
     s.startAngle = drillAnim.angle; s.startReach = drillAnim.reach; s.startExt = drillAnim.extension;
     // Work done on another side weakens this block, but a fresh entrance
     // still starts at its own surface. A repeat cut uses the original axis.
@@ -63,7 +67,7 @@
   }
 
   // Measure both bearings from the nose of the rig. The shortest path
-  // between an overhead cut and a folded auger can go through the cab.
+  // between an overhead cut and a folded drum can go through the cab.
   function drillSwingDelta(from, to, dir) {
     var a = Math.atan2(Math.sin(from), dir * Math.cos(from));
     var b = Math.atan2(Math.sin(to), dir * Math.cos(to));
@@ -99,15 +103,15 @@
     // the web. The telescoping sleeve takes up the difference in reach from
     // the forward clevis to a floor, short sidewall or high ceiling.
     // Retain the saved feed convention. Feed plus the fitted radius
-    // locates the point. Approach to first contact on every axis before
-    // advancing the screw, even with the cab flush against a sidewall.
+    // locates the cutter face. Approach to first contact on every axis before
+    // advancing the shield, even with the cab flush against a sidewall.
     var entry = 0.55 - s.radius;
     var push = 0.43 * p + 0.57 * mtnEase(s.soft ? 0.20 : 0.09, 0.98, p);
-    var feed = entry + ((s.soil ? 18.5 : 20.5) - entry) * push;
+    var feed = entry + ((s.soil ? 21 : 23) - s.radius - entry) * push;
     var beat = (stroke - 0.4) * (jaw ? 2.1 : 1.18) + tooth;
-    s.feed = feed + (s.soil ? 0.2 * tooth : beat) * motion;
+    s.feed = Math.max(0.15 - s.radius, feed + (s.soil ? 0.2 * tooth : beat) * motion);
     if (d.reseating && s.mark) {
-      // Drive the point back to the old depth, even if the player
+      // Drive the face back to the old depth, even if the player
       // fitted a wider head or saved this cut with the rotary cutter.
       var oldRadius = s.mark.radius || (s.soil ? 6.3 : 6.4);
       var seat = (s.mark.feed + oldRadius) * s.mark.bite - s.radius;
@@ -173,7 +177,7 @@
     var home = mtnEase(0.04, 0.85, t);
     a.angle = s.lastAngle + drillAngleDelta(s.lastAngle, Math.atan2(s.dy, s.dx)) * home;
     a.extension = 1 - 0.62 * home;
-    // Leave the point at the next face, never inside the next tile.
+    // Leave the cutter at the next face, never inside the next tile.
     var pivot = cabWorldPoint(17.8, 15.2);
     var ahead = (pivot.x - s.x) * s.dx + (pivot.y - s.y) * s.dy;
     var ready = s.dx ? 3.7 : s.dy > 0 ? 10.35 : 14.75;

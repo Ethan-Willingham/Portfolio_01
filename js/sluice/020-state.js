@@ -1724,14 +1724,14 @@
   /* ---- Drill animation state ----
      The drill arm physically extends/retracts and points in the direction
      of drilling. `extension` is a 0..1 value that lerps toward target.
-     `reach` is the distance from the cab pivot to the tip of the bit.
+     `reach` is the distance from the cab pivot to the cutting face.
      `stroke` holds one cut and the glide through its broken face. */
   var drillAnim = {
-    angle: 0.24,                   // current arm angle (radians); pi/2 = down
-    targetAngle: 0.24,
+    angle: 0.06,                   // current arm angle (radians); pi/2 = down
+    targetAngle: 0.06,
     extension: 0,                  // 0..1 how far arm is extended
     targetExtension: 0,
-    stroke: null, reach: 15.5, omega: 0, facing: 0, withdraw: 0,
+    stroke: null, reach: 18.5, omega: 0, facing: 0, withdraw: 0,
     shift: 0, dip: 0, pitch: 0, alignX: 0,
     coneSpin: 0,                   // accumulated rotation of cutter head (radians)
   };

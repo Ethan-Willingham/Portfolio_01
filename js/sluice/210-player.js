@@ -29,16 +29,16 @@
     var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
     var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
     var dir = player.dir;
-    var x = 15.1 + 3.5 * roll, y = (3.7 - playerFxLandOffset()) * (1 - roll);
-    // Park the point just short of a wall. The collar covers the back of
-    // the screw when folded, so the whole assembly fits a single shaft.
+    var x = 18.5 + 1.8 * roll, y = (1.1 - playerFxLandOffset()) * (1 - roll);
+    // Park the drum parallel to a nearby wall. Pull the shield into its
+    // collar instead of swinging the wide face through the ground.
     var pivot = cabWorldPoint(17.8, 15.2);
     var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * x) / TILE);
     var wall = typeof lunarActive !== 'undefined' && lunarActive ? lunarAt(col, row) : tileAt(row, col);
     if (wall != null && wall !== 0) {
       var room = dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x);
       x = Math.max(1, room - 0.9);
-      y = 9.1 - playerFxLandOffset();
+      y = 0;
       roll = 0;
     }
     var local = Math.atan2(y, x);
@@ -630,7 +630,7 @@
     var pivotWorldY = pivotWorld.y + shakeY;
     var armAngle = drillAnim.angle + (drillAnim.stroke ? 0 : bodyTilt);
     var level = drillArtTier(upgrades.drillLevel);
-    var radius = drillToothRadius(level) * (0.90 + 0.10 * drillAnim.extension);
+    var radius = drillToothRadius(level);
     var cut = drillAnim.stroke, axis = armAngle;
     if (cut) {
       // The universal joint lets the piston lean without steering the bit

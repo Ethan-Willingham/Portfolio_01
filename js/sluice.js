@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.12';
+  var GAME_VERSION = 'v32.1.13';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -1363,19 +1363,19 @@
   // The slow heads also draw less fuel per second under load. Per metre
   // they still burn more than faster heads, so every upgrade adds reach.
   var DRILL_MODELS = [null,
-    {name:'Rusty Auger',   radius:6.20, spin:15.8, load:1.00, travel:.240, pause:.030, fuel:.58, color:'#c88651',
-      feature:'A worn steel auger that kicks back against hard rock.'},
-    {name:'Workshop Auger',radius:6.35, spin:17.8, load:.82,  travel:.220, pause:.028, fuel:.82, color:'#bdd2cc',
+    {name:'Rusty Drum',    radius:8.20, spin:15.8, load:1.00, travel:.240, pause:.030, fuel:.58, color:'#c88651',
+      feature:'A steel drum with a worn shield and replaceable cutter blocks.'},
+    {name:'Workshop Drum', radius:8.40, spin:17.8, load:.82,  travel:.220, pause:.028, fuel:.82, color:'#bdd2cc',
       feature:'The new gearing cuts coal and copper in half the time.'},
-    {name:'Carbide Tooth', radius:6.55, spin:19.4, load:.74,  travel:.204, pause:.025, fuel:1, color:'#e5b55f',
-      feature:'Carbide tips bite into tougher ore with less kickback.'},
-    {name:'Tungsten Jaw',  radius:6.85, spin:16.6, load:1.04, travel:.190, pause:.022, fuel:1, color:'#ff9e59',
+    {name:'Carbide Tooth', radius:8.60, spin:19.4, load:.74,  travel:.204, pause:.025, fuel:1, color:'#e5b55f',
+      feature:'Carbide cutters bite into tougher ore with less kickback.'},
+    {name:'Tungsten Jaw',  radius:8.80, spin:16.6, load:1.04, travel:.190, pause:.022, fuel:1, color:'#ff9e59',
       feature:'Heavy cutting edges drive short, forceful strokes through dense rock.'},
-    {name:'Diamond Bore',  radius:7.00, spin:21.2, load:.55,  travel:.175, pause:.018, fuel:1, color:'#a9e5f4',
-      feature:'A diamond tip grinds a steady, wider groove.'},
-    {name:'Plasma Crown',  radius:7.15, spin:22.2, load:.36,  travel:.160, pause:.012, fuel:1, color:'#bbabff',
+    {name:'Diamond Bore',  radius:9.00, spin:21.2, load:.55,  travel:.175, pause:.018, fuel:1, color:'#a9e5f4',
+      feature:'Diamond cutters grind a wider tunnel face.'},
+    {name:'Plasma Crown',  radius:9.20, spin:22.2, load:.36,  travel:.160, pause:.012, fuel:1, color:'#bbabff',
       feature:'A plasma edge cuts the hardest ore with little recoil.'},
-    {name:'Void Helix',    radius:7.40, spin:23.4, load:.19,  travel:.145, pause:0,    fuel:.5,color:'#65f3d6',
+    {name:'Void Helix',    radius:9.40, spin:23.4, load:.19,  travel:.145, pause:0,    fuel:.5,color:'#65f3d6',
       feature:'No pause between blocks. Uses half the drilling fuel.'}
   ];
   for (var drillIndex = 1; drillIndex < DRILL_MODELS.length; drillIndex++) {
@@ -3116,14 +3116,14 @@
   /* ---- Drill animation state ----
      The drill arm physically extends/retracts and points in the direction
      of drilling. `extension` is a 0..1 value that lerps toward target.
-     `reach` is the distance from the cab pivot to the tip of the bit.
+     `reach` is the distance from the cab pivot to the cutting face.
      `stroke` holds one cut and the glide through its broken face. */
   var drillAnim = {
-    angle: 0.24,                   // current arm angle (radians); pi/2 = down
-    targetAngle: 0.24,
+    angle: 0.06,                   // current arm angle (radians); pi/2 = down
+    targetAngle: 0.06,
     extension: 0,                  // 0..1 how far arm is extended
     targetExtension: 0,
-    stroke: null, reach: 15.5, omega: 0, facing: 0, withdraw: 0,
+    stroke: null, reach: 18.5, omega: 0, facing: 0, withdraw: 0,
     shift: 0, dip: 0, pitch: 0, alignX: 0,
     coneSpin: 0,                   // accumulated rotation of cutter head (radians)
   };
@@ -5201,12 +5201,12 @@
     shopOpen = false;
     restartConfirmT = 0;
     clearAllSmokeVisuals();
-    drillAnim.angle = 0.24;
+    drillAnim.angle = 0.06;
     drillAnim.targetAngle = drillAnim.angle;
     drillAnim.extension = 0;
     drillAnim.targetExtension = 0;
     drillAnim.stroke = null;
-    drillAnim.reach = 15.5;
+    drillAnim.reach = 18.5;
     drillAnim.facing = drillAnim.withdraw = 0;
     drillAnim.alignX = drillAnim.shift = drillAnim.dip = drillAnim.pitch = drillAnim.omega = 0;
     drillAnim.coneSpin = 0;
@@ -42868,23 +42868,24 @@
   function drillFront(s, f, advance) {
     var p = f.progress, bit = f.radius || (s.soil ? 6.3 : 6.4);
     var depth = Math.max(0, f.feed + bit) * f.bite;
-    // A partial cut is still supporting the rig. Sweep the tapered point
-    // through the rock, retaining two solid banks outside the widest flight.
-    // This is the same world-space profile during cutting, idle and reload.
+    // The rotating face cuts to one depth across its width. Only the
+    // outside cutters round off at the rim. Keep the uncut banks under
+    // the tracks until breakthrough, including on a restored mark.
     var open = mtnEase(0, 0.86, advance);
     var front = [];
     for (var i = 0; i <= 16; i++) {
       var y = i * 2 - 16, grain = s.grain[i];
       var d = Math.abs(y - f.v), chip = grain * (s.soil ? 0.48 : 0.85);
-      var cone = Math.max(0, d - 0.65) * 2.08;
-      var shoulder = Math.max(0, d - bit) * 8;
-      var u = p > 0 ? depth - cone - shoulder + chip : -6;
+      var across = Math.min(1, d / bit);
+      var rimDepth = 0.39 * bit * (1 - Math.sqrt(1 - across * across));
+      var outside = Math.max(0, d - bit + 0.28);
+      var u = p > 0 ? depth - rimDepth - 24 * outside + chip : -6;
       // The back wall in a lunar pocket gives way before the fracture.
       // The valley has the track glide to finish this last stretch.
       if (s.moon) u += mtnEase(0.78, 1, p) * Math.max(0, 31 - u);
       if (advance) {
         u += (36 + chip - u) * open;
-        // The tread and both sides of the auger need clearance as
+        // The tread and both sides of the drum need clearance as
         // the broken shoulders peel away. Start at the exact saved rim.
         var rim = Math.max(0, Math.abs(y) - 11);
         var peel = mtnEase(0, 0.21, advance) * (9 + 2 * chip - 0.32 * rim * rim);
@@ -43077,8 +43078,8 @@
     for (var i = 0; i < dirs.length; i++) {
       var dir = dirs[i], f = b.faces[dir];
       if (!/^[udlr]$/.test(dir) || !f || !Number.isFinite(f.v) || Math.abs(f.v) > 8 ||
-          (f.radius != null && (!Number.isFinite(f.radius) || f.radius < 5 || f.radius > 8)) ||
-          !Number.isFinite(f.feed) || f.feed < -8 || f.feed > 24 ||
+          (f.radius != null && (!Number.isFinite(f.radius) || f.radius < 5 || f.radius > 9.4)) ||
+          !Number.isFinite(f.feed) || f.feed < -9.4 || f.feed > 24 ||
           !Number.isFinite(f.bite) || f.bite <= 0 || f.bite > 1 ||
           !Number.isFinite(f.progress) || f.progress <= 0 || f.progress > b.progress) return false;
     }
@@ -43134,7 +43135,7 @@
     var b = tile.bore || (tile.bore = {progress:0, faces:{}});
     var f = b.faces[d.dirVec];
     if (!f) {
-      f = b.faces[d.dirVec] = {v:s.axis, feed:-8, progress:0, bite:0};
+      f = b.faces[d.dirVec] = {v:s.axis, feed:-s.radius, progress:0, bite:0};
     }
     // A returning stroke can change this parked contour. This includes
     // the wrapped views of the same mark on the moon.
@@ -43145,6 +43146,7 @@
     // An old save without a radius keeps its original contour until then.
     var radius = f.radius || (f.progress ? (s.soil ? 6.3 : 6.4) : 0);
     var tip = Math.max(f.feed + radius, s.feed + s.radius);
+    f.v = s.axis;
     f.radius = Math.max(radius, s.radius);
     f.feed = tip - f.radius;
     f.progress = Math.max(f.progress, depth);
@@ -43454,54 +43456,50 @@
     ctx.restore();
   }
 
-  // The hot spot and the small curls on the near flank follow the pilot,
-  // including when a new drive is seating itself in an older cut.
+  // The cutting blocks work across the full width. Light follows the
+  // loaded side of the rim as the drive turns, never a central point.
   function drawToothContact(s) {
     if (s.released >= 0.065 || s.bite <= 0 || !s.progress || s.drill.reseating) return;
-    var spin = drillAnim.coneSpin, cold = s.level >= 5;
-    var heat = s.hard && !combatReduceMotion && player.waterFrac < 0.35 &&
-      !(window.SluiceOptions && SluiceOptions.lowFlash);
     var u = (s.released ? s.frontU : s.feed) + s.radius;
     var v = s.released ? s.frontV : s.v;
     if (u <= 0) return;
+    var heat = s.hard && !combatReduceMotion && player.waterFrac < 0.35 &&
+      !(window.SluiceOptions && SluiceOptions.lowFlash);
+    var angle = drillAnim.coneSpin * 0.5, r = s.radius;
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     ctx.translate(u, v);
-    ctx.scale(s.radius / 6.4, s.radius / 6.4);
     if (heat) {
-      var glint = 0.5 + 0.5 * Math.cos(spin * 2);
+      var y = Math.sin(angle) * r * 0.81;
+      var x = -r * 0.39 * (1 - Math.abs(Math.cos(angle)));
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = s.bite * (0.31 + 0.16 * glint) * (1 - s.released / 0.065);
-      var glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 7);
-      glow.addColorStop(0, cold ? s.model.color : '#ffa137');
-      glow.addColorStop(1, cold ? 'rgba(42,105,255,0)' : 'rgba(245,78,12,0)');
-      ctx.fillStyle = glow; ctx.fillRect(-7, -7, 14, 14);
-      ctx.strokeStyle = cold ? '#cffcff' : '#ffe5a0';
-      ctx.lineWidth = 0.92;
-      ctx.beginPath(); ctx.moveTo(-1.4 - 1.4 * glint, -1.35);
-      ctx.lineTo(0.2, 0); ctx.lineTo(-2 + glint, 1.1); ctx.stroke();
+      ctx.globalAlpha = s.bite * (0.34 + 0.08 * Math.cos(angle * 3)) * (1 - s.released / 0.065);
+      var glow = ctx.createRadialGradient(x, y, 0, x, y, 6);
+      glow.addColorStop(0, s.level >= 5 ? s.model.color : '#ffa137');
+      glow.addColorStop(1, s.level >= 5 ? 'rgba(42,105,255,0)' : 'rgba(245,78,12,0)');
+      ctx.fillStyle = glow; ctx.fillRect(x - 6, y - 6, 12, 12);
       ctx.globalCompositeOperation = 'source-over';
     }
     if (!s.released) {
-      ctx.globalAlpha = s.bite * mtnEase(0, 4, u);
+      // A little broken earth escapes along both sides of the shield.
       for (var side = -1; side <= 1; side += 2) {
-        // Dirt spirals back up the flutes. In harder material a flake
-        // lifts from the lip of the cut, then breaks off into the spray.
-        var phase = spin / (Math.PI * 2) + (side < 0 ? 0.5 : 0);
-        var along = Math.min(u, 3 + 8 * (phase - Math.floor(phase)));
-        var y = (0.46 * along + 0.65) * side;
+        var phase = angle / Math.PI + (side < 0 ? 0.5 : 0);
+        phase -= Math.floor(phase);
+        var along = Math.min(u, r * (0.35 + 1.1 * phase));
+        var edge = (r - 0.3 + phase * 0.8) * side;
+        ctx.globalAlpha = s.bite * mtnEase(0, 3, u) * (1 - phase * phase);
         ctx.fillStyle = s.mid;
         ctx.beginPath();
-        ctx.ellipse(-along, y, s.soil ? 1.64 : 1.23, 0.74, -side * 0.45, 0, Math.PI * 2);
+        ctx.ellipse(-along, edge, s.soil ? 1.64 : 1.23, 0.83, -side * 0.22, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = s.edge;
-        ctx.fillRect(-along - 0.56, y - 0.55, 1.1, 0.39);
+        ctx.fillRect(-along - 0.56, edge - 0.55, 1.1, 0.39);
       }
     }
     ctx.restore();
   }
 
-  // Cuttings travel out along the flights, then fall under world gravity.
+  // Cuttings leave the edge of the shield under world gravity.
   // Use the tile hash, never the simulation's random stream.
   function throwCuttings(s, dt, strike) {
     s.nextChip -= dt;
@@ -43515,10 +43513,9 @@
       var id = s.serial++, a = tileHash01(s.drill.r, s.drill.c, 1280 + id);
       var b = tileHash01(s.drill.r, s.drill.c, 9821 + id);
       var side = (id & 1) ? 1 : -1;
-      var tip = (s.released ? s.frontU : s.feed) + s.radius;
-      var along = Math.min(Math.max(0, tip), s.radius * (0.84 + 1.12 * a));
-      var v = (s.released ? s.frontV : s.v) + side * (0.65 + 0.44 * along);
-      var u = tip - along;
+      var face = (s.released ? s.frontU : s.feed) + s.radius;
+      var v = (s.released ? s.frontV : s.v) + side * s.radius * (0.84 + 0.14 * a);
+      var u = Math.max(0, face - s.radius * (0.36 + 0.93 * b));
       var x = s.x - s.dy * v + s.dx * u, y = s.y + s.dx * v + s.dy * u;
       var hot = s.hard && !quiet && !wet && (id % 3 === 0 || strike && i === 1);
       var across = side * (47 + 76 * a) * (hot ? 1.48 : 1);
@@ -71303,142 +71300,157 @@
         pose:rareBirdPose(), wingspan:30 * RARE_BIRD_SCALE };
     }
   };
-  // A side view of a tapered screw. Distances run back from the point
-  // at (0, 0), in tenths of the drill radius. The sleeve hides the rear
-  // flights when the rig is tight against a wall. Pitch stays constant.
-  //       core       shadow     steel      face       edge       trim
-  var boreMetals = [null,
-    ['#3a2922','#394042','#7b8181','#c5c8bc','#fff2ce','#cd7d3d'],
-    ['#1c3039','#405765','#8eabb4','#d5e6e6','#f5ffff','#e59a39'],
-    ['#1d302e','#3c504d','#98aba1','#d8e3cc','#fff8c4','#e6a740'],
-    ['#141a25','#303a4a','#738497','#c2cdd5','#f6fdff','#fc792c'],
-    ['#152d3b','#286180','#4babc8','#aff2fd','#ffffff','#e7ad4f'],
-    ['#251443','#543384','#9853cd','#e2a9ff','#f6e8ff','#65f5ff'],
-    ['#05171e','#0c494e','#20958f','#79f2cd','#e6fff2','#ffc260']
+  // A fixed shield behind a revolving tunnel cutter. Local +x is the
+  // direction of travel. The outside of the cutting blocks reaches x=0.
+  // A slight view into the face shows the rock slots between the spokes.
+  //    shadow     jacket     light      rim        tooth      accent
+  var drumMetals = [null,
+    ['#432c25','#976047','#c79067','#887969','#e3d6b6','#d58d46'],
+    ['#28383e','#607882','#a5b5b1','#a8b6b3','#f0f6ee','#ed9d35'],
+    ['#2e4039','#576e65','#a6ba9b','#b49a69','#ffe69b','#fab440'],
+    ['#20222e','#424754','#828993','#9ba1ad','#f2f1e5','#ef702e'],
+    ['#1e3342','#416270','#89b8c6','#bca574','#adf3ff','#45c6ef'],
+    ['#281d43','#56427c','#aa80c9','#9c78ce','#9efaff','#d586ff'],
+    ['#0a2630','#17545a','#47a799','#4dcaba','#bdffe2','#ffca69']
   ];
 
-  function drawBoreBit(g, level, radius, spin, axis, length) {
-    var metal = boreMetals[level], unit = radius / 10;
-    var back = -Math.min(24, length / unit), shoulder = back + 3.1;
-    var h = Math.min(10, 1.6 - shoulder * 0.418);
-    var light = Math.cos(axis) - 0.42 * Math.sin(axis);
-    var pitch = level === 4 ? 8.2 : level === 7 ? 5.95 : 6.95;
-    var phase = spin / (Math.PI * 2);
-    phase -= Math.floor(phase);
-    var ink = '#0b1115';
+  // The centre of the plate sits behind the leading edge of its teeth.
+  // Use the same eccentricity for the face, its buckets and the sockets
+  // in the ground, so the cutter never appears to spin like a side wheel.
+  function drawDrum(g, level, radius, spin, axis, length) {
+    var p = drumMetals[level], ink = '#101516', unit = radius / 10;
+    var rear = -length / unit, angle = spin * 0.5;
+    var light = Math.cos(axis) - 0.52 * Math.sin(axis);
+    var sign = light < 0 ? -1 : 1;
     g.save();
     g.scale(unit, unit);
     g.lineJoin = 'round';
-    function steel(size) {
-      var sign = light < 0 ? -1 : 1;
-      var paint = g.createLinearGradient(0, -size * sign, 0, size * sign);
-      paint.addColorStop(0, metal[2]);
-      paint.addColorStop(0.19, metal[4]);
-      paint.addColorStop(0.36, metal[3]);
-      paint.addColorStop(0.65, metal[2]);
-      paint.addColorStop(0.86, metal[1]);
-      paint.addColorStop(1, metal[2]);
+
+    function oval(x, rx, ry, fill, outline) {
+      g.beginPath(); g.ellipse(x, 0, rx, ry, 0, 0, Math.PI * 2);
+      g.fillStyle = fill; g.fill();
+      if (outline) {
+        g.strokeStyle = ink; g.lineWidth = outline; g.stroke();
+      }
+    }
+    function jacket(x, end, h, paint) {
+      g.beginPath();
+      g.moveTo(x, -h); g.lineTo(end, -h);
+      g.bezierCurveTo(end - 4.2, -h, end - 4.2, h, end, h);
+      g.lineTo(x, h);
+      g.bezierCurveTo(x - 3.7, h, x - 3.7, -h, x, -h);
+      g.closePath();
+      g.fillStyle = paint; g.fill();
+      g.lineWidth = 0.86; g.strokeStyle = ink; g.stroke();
+    }
+    function band(a, b, c, d) {
+      var paint = g.createLinearGradient(0, -9.6 * sign, 0, 9.6 * sign);
+      paint.addColorStop(0, a); paint.addColorStop(0.16, b);
+      paint.addColorStop(0.31, c); paint.addColorStop(0.58, d);
+      paint.addColorStop(0.91, a); paint.addColorStop(1, d);
       return paint;
     }
-    // The recessed valleys between flights are oxidised on the starter,
-    // blue-black on the workshop tools and luminous on the upper tiers.
-    g.beginPath();
-    g.moveTo(shoulder - 1, -h + 2);
-    g.lineTo(-3.2, -1.6); g.lineTo(-0.57, 0);
-    g.lineTo(-3.2, 1.6); g.lineTo(shoulder - 1, h - 2);
-    g.closePath();
-    g.lineWidth = 1.65; g.strokeStyle = ink; g.stroke();
-    var groove = g.createLinearGradient(0, -h, 0, h);
-    groove.addColorStop(0, ink);
-    groove.addColorStop(0.31, metal[1]);
-    groove.addColorStop(0.46, level === 1 ? '#925735' : metal[2]);
-    groove.addColorStop(0.65, metal[0]);
-    groove.addColorStop(1, ink);
-    g.fillStyle = groove; g.fill();
-    g.save();
-    g.beginPath();
-    g.moveTo(shoulder - 1, -h);
-    g.lineTo(-2.4, -1.98); g.lineTo(-2.4, 1.98);
-    g.lineTo(shoulder - 1, h); g.closePath();
-    g.clip();
-    // Orthographic projection of the front half of each turn. Advancing
-    // by one pitch per revolution carries the bright lip towards the cab.
-    // The back half is hidden by the tapered core.
-    for (var n = 0; n < 5; n++) {
-      var x = -(n + phase) * pitch - 0.4;
-      if (x < shoulder - pitch || x > -0.6) continue;
-      var width = Math.min(pitch * 0.51, 1.76 - x * 0.118);
-      var top = Math.max(0.6, -x * 0.445);
-      var bottom = Math.max(0.5, -(x + pitch * 0.5) * 0.445);
-      var end = x + pitch * 0.5;
-      g.beginPath();
-      g.moveTo(x - width, -top);
-      g.quadraticCurveTo(x - width * 0.52, -top - 0.5, x, -top);
-      g.bezierCurveTo(x + 1.9, -top * 0.7, end - 1.7, bottom * 0.69, end, bottom);
-      g.lineTo(end - width, bottom + 0.42);
-      g.bezierCurveTo(end - width - 1.92, bottom * 0.75, x - width + 1.7, -top * 0.58, x - width, -top);
-      g.closePath();
-      g.strokeStyle = ink; g.lineWidth = 1.48; g.stroke();
-      g.fillStyle = steel(top); g.fill();
-      g.beginPath();
-      g.moveTo(x - 0.28, -top + 0.15);
-      g.bezierCurveTo(x + 1.45, -top * 0.65, end - 2, bottom * 0.63, end - 0.48, bottom - 0.17);
-      g.strokeStyle = level >= 6 || level === 3 ? metal[5] : metal[4];
-      g.lineWidth = level === 3 ? 1.1 : 0.62; g.stroke();
-      if (level === 4 || level === 5) {
-        // Tungsten inserts and diamond facets sit on the cutting edge.
-        g.fillStyle = level === 4 ? metal[5] : metal[4];
-        g.beginPath(); g.moveTo(x - 0.65, -top * 0.51);
-        g.lineTo(x + 0.8, -top * 0.58); g.lineTo(x + 1.92, 0);
-        g.lineTo(x + 0.87, top * 0.15); g.fill();
+    var plate = band(p[0], p[1], p[2], p[1]);
+    var steel = band(ink, p[3], p[4], p[3]);
+
+    var back = rear + 2.7;
+    jacket(back, -6.15, 8.86, plate);
+    g.save(); g.clip();
+    // Welded seams, bolt heads and a worn band on the stationary casing.
+    var seam = back - 2.28;
+    g.fillStyle = 'rgba(23,15,11,.38)';
+    g.fillRect(seam, -0.3, -seam, 0.48);
+    g.fillRect(seam + 0.3, 4.73, -seam, 0.39);
+    g.fillStyle = 'rgba(255,236,199,.4)';
+    g.fillRect(seam + 0.4, 0.16, -seam, 0.26);
+    g.fillRect(seam + 0.8, -4.6, -seam, 0.28);
+    var tab = back - 0.42;
+    g.fillStyle = ink; g.fillRect(tab, -2.78, 2.82, 4.84);
+    g.fillStyle = p[5]; g.fillRect(tab + 0.29, -2.42, 2.18, 4.12);
+    g.fillStyle = p[0]; g.fillRect(tab + 0.48, -1.75, 1.73, 0.62);
+    g.fillRect(tab + 0.48, 0.43, 1.73, 0.62);
+    g.fillStyle = p[4]; g.fillRect(tab + 0.35, -2.37, 2, 0.47);
+    if (level === 1) {
+      g.fillStyle = '#6d3d2b';
+      g.fillRect(-12.45, 2.4, 1.77, 0.88);
+      g.fillRect(-13.14, 2.05, 1.15, 0.59);
+      g.fillRect(-11.46, -6.7, 1.07, 0.73);
+      g.fillStyle = '#e7d2a5';
+      g.fillRect(-11.6, -3.4, 0.68, 1.46);
+      g.fillRect(-10.65, -3.76, 0.41, 0.9);
+    }
+    g.restore();
+    jacket(back, Math.min(-6.15, back + 1.5), 9.04, steel);
+
+    // The lip of the shield overlaps the darker recess behind the rotor.
+    oval(-6.5, 3.18, 9.34, p[0], 0.96);
+    jacket(-7.28, -5.52, 9.41, steel);
+    oval(-5.46, 3.73, 9.41, ink, 0.67);
+    oval(-4.96, 3.57, 8.95, p[1], 0);
+    oval(-4.55, 3.22, 7.68, '#10181b', 0.53);
+
+    // Spin on the bore axis. The near teeth travel across the side of
+    // the drum while the far row passes behind the slotted cutting plate.
+    var count = level === 4 ? 6 : level === 7 ? 9 : 8;
+    var turn = 2 * Math.PI / count;
+    for (var side = -1; side <= 1; side += 2) {
+      if (side === 1) {
+        // Three paired cutter bars carry smaller picks across the centre.
+        g.save(); g.translate(-4.28, 0); g.scale(0.405, 1); g.rotate(angle);
+        for (var k = 0; k < 6; k++) {
+          g.rotate(Math.PI / 3);
+          g.fillStyle = k % 2 ? p[3] : p[1];
+          g.fillRect(0, -1.14, 7.96, 2.28);
+          g.fillStyle = p[4]; g.fillRect(4.3, -0.94, 2.33, 1.08);
+        }
+        g.restore();
+        oval(-3.68, 1.36, 2.95, p[3], 0.61);
+        oval(-3.18, 0.77, 1.62, p[0], 0);
+        oval(-3.02, 0.43, 0.86, p[5], 0);
+      }
+      for (var i = 0; i < count; i++) {
+        var a = angle + turn * i, z = Math.cos(a), y = Math.sin(a);
+        if ((z >= 0 ? 1 : -1) !== side) continue;
+        // A broad backed shoe, silver carbide block and a thin ground edge.
+        // The exposed side of the shoe shortens as it turns around the rim.
+        var tx = -3.95 + 3.5 * z, ty = 8.49 * y;
+        var half = (level === 4 ? 2.58 : 2.05) * Math.abs(z) + 0.68 * Math.abs(y);
+        var tail = 1.74 + 2.36 * Math.max(0, z);
+        g.save();
+        g.translate(tx, ty);
+        g.rotate(0.23 * y);
+        g.fillStyle = ink;
+        g.fillRect(-tail, -half, tail + 0.41, half * 2);
+        g.fillStyle = i === 0 ? p[5] : p[3];
+        g.fillRect(-tail + 0.42, -half + 0.37, tail - 0.66, 2 * half - 0.74);
+        g.fillStyle = p[0];
+        g.fillRect(-tail + 0.4, 0, tail * 0.52, half - 0.27);
+        g.fillStyle = level >= 5 || level === 3 ? p[5] : p[4];
+        g.fillRect(-1.66, -half + 0.36, 1.55, half * 2 - 0.72);
+        g.fillStyle = level >= 5 ? p[4] : '#fff4cf';
+        g.fillRect(-1.75, -half + 0.38, 1.65, Math.min(0.72, half));
+        if (half > 1.45) {
+          g.fillStyle = ink; g.fillRect(-1.8, -0.19, 1.83, 0.42);
+        }
+        g.restore();
       }
     }
     g.restore();
-
-    // A sharpened pilot and a dark split between its two ground facets.
-    g.beginPath();
-    g.moveTo(-4.8, -2.32); g.lineTo(0, 0); g.lineTo(-3.3, 1.7);
-    g.lineTo(-5.2, 0.7); g.closePath();
-    g.lineWidth = 1.26; g.strokeStyle = ink; g.stroke();
-    g.fillStyle = level === 3 || level >= 6 ? metal[5] : metal[3]; g.fill();
-    g.fillStyle = metal[1];
-    g.beginPath(); g.moveTo(-5, 0.45); g.lineTo(-0.24, 0);
-    g.lineTo(-3.3, 1.7); g.lineTo(-5.2, 0.7); g.fill();
-    g.fillStyle = metal[4];
-    g.beginPath(); g.moveTo(-4.8, -2.32); g.lineTo(-0.35, 0);
-    g.lineTo(-4.2, -0.81); g.fill();
-
-    // Cast driver, wear ring and a row of pins rotating with the flutes.
-    g.fillStyle = ink; g.fillRect(back - 0.5, -h, 4.65, h * 2);
-    g.fillStyle = steel(h); g.fillRect(back, 0.84 - h, 3.35, 2 * h - 1.68);
-    g.fillStyle = metal[0]; g.fillRect(back + 0.53, 0.26 - h, 2.12, h * 2 - 0.52);
-    g.fillStyle = metal[5]; g.fillRect(back + 0.54, 0.82 - h, 1.46, h * 2 - 1.64);
-    for (var pin = 0; pin < 6; pin++) {
-      var theta = spin + pin * Math.PI / 3;
-      if (Math.cos(theta) < 0) continue;
-      var y = (h - 1.35) * Math.sin(theta);
-      g.fillStyle = ink; g.fillRect(back + 0.76, y - 0.67, 1.47, 1.34);
-      g.fillStyle = metal[4]; g.fillRect(back + 0.76, y - 0.62, 1, 0.56);
-    }
-    g.restore();
   }
 
-  // Square tool portraits in the inventory and the seven shop slots.
   function drawDrillHead(g, level, x, y, size, spin) {
     g.save();
     g.translate(x, y);
-    g.rotate(-0.34);
-    g.translate(size * 0.86, 0);
-    drawBoreBit(g, level, size * 0.7, spin, -0.34, size * 1.68);
+    g.rotate(-0.18);
+    g.translate(size * 0.75, 0);
+    drawDrum(g, level, size * 0.83, spin, -0.18, size * 1.5);
     g.restore();
   }
 
-  // Solve the piston back from the tip. The bit can remain square to the
-  // face even though its pivot sits off-centre on the rocking chassis.
   function drawMountedBore(g, level, reach, angle, axis, radius, spin) {
     var x = Math.cos(angle - axis) * reach, y = Math.sin(angle - axis) * reach;
-    var length = Math.min(2.4 * radius, Math.max(6, x + 2.55));
-    var joint = Math.max(0, x - length + 1.45);
+    var length = Math.min(1.82 * radius, Math.max(0.72 * radius, x + 2.5));
+    var joint = Math.max(0, x - length + 1.8);
     g.save();
     g.rotate(axis);
     g.save();
@@ -71446,9 +71458,14 @@
     drawDrillRam(g, level, Math.hypot(joint, y), upgrades.heatLevel > 0);
     g.restore();
     g.translate(x, y);
-    drawBoreBit(g, level, radius, spin, axis, length);
+    // Foreshorten the tucked shield along its axis only. The rim stays
+    // at the solved contact point and keeps its full cutting diameter.
+    var depth = Math.max(length, 1.48 * radius);
+    g.scale(length / depth, 1);
+    drawDrum(g, level, radius, spin, axis, depth);
     g.restore();
   }
+
 
   // Telescoping piston between the cab pin and the drill collar.
   var drillRamColours = [null,
@@ -71532,10 +71549,10 @@
       var pivot = cabWorldPoint(17.8, 15.2);
       // Aim at the final track position, even while straddling the rim.
       if (dy && d.toX != null) pivot.x += d.toX - player.renderX;
-      // Keep a straight pilot hole, with a ledge on each side for the
+      // Keep the drum centred, with a ledge on each side for the
       // treads. The swivel takes up the offset from the cab to the bore.
       var cross = (pivot.y - y) * dx - (pivot.x - x) * dy;
-      v = Math.max(-3, Math.min(3, cross * (dy ? 0.32 : 0.57)));
+      v = Math.max(-1, Math.min(1, cross * (dy ? 0.11 : 0.18)));
     }
     var def = ORES[tile.type], soft = tile.type === 'dirt';
     var rock = soft || tile.type === 'stone';
@@ -71558,7 +71575,11 @@
 
   function newDrillStroke(d, tile) {
     var b = tile.bore, previous = b && b.faces[d.dirVec];
-    var s = drillFaceShape(d, tile, previous && previous.v, false);
+    // Earlier, narrower heads could leave a notch off to one side.
+    // Centre the new rim just enough to clear the next column of rock.
+    var room = TILE * 0.5 - drillToothRadius(upgrades.drillLevel) - 0.4;
+    var axis = previous && Math.max(-room, Math.min(room, previous.v));
+    var s = drillFaceShape(d, tile, axis, false);
     s.startAngle = drillAnim.angle; s.startReach = drillAnim.reach; s.startExt = drillAnim.extension;
     // Work done on another side weakens this block, but a fresh entrance
     // still starts at its own surface. A repeat cut uses the original axis.
@@ -71586,7 +71607,7 @@
   }
 
   // Measure both bearings from the nose of the rig. The shortest path
-  // between an overhead cut and a folded auger can go through the cab.
+  // between an overhead cut and a folded drum can go through the cab.
   function drillSwingDelta(from, to, dir) {
     var a = Math.atan2(Math.sin(from), dir * Math.cos(from));
     var b = Math.atan2(Math.sin(to), dir * Math.cos(to));
@@ -71622,15 +71643,15 @@
     // the web. The telescoping sleeve takes up the difference in reach from
     // the forward clevis to a floor, short sidewall or high ceiling.
     // Retain the saved feed convention. Feed plus the fitted radius
-    // locates the point. Approach to first contact on every axis before
-    // advancing the screw, even with the cab flush against a sidewall.
+    // locates the cutter face. Approach to first contact on every axis before
+    // advancing the shield, even with the cab flush against a sidewall.
     var entry = 0.55 - s.radius;
     var push = 0.43 * p + 0.57 * mtnEase(s.soft ? 0.20 : 0.09, 0.98, p);
-    var feed = entry + ((s.soil ? 18.5 : 20.5) - entry) * push;
+    var feed = entry + ((s.soil ? 21 : 23) - s.radius - entry) * push;
     var beat = (stroke - 0.4) * (jaw ? 2.1 : 1.18) + tooth;
-    s.feed = feed + (s.soil ? 0.2 * tooth : beat) * motion;
+    s.feed = Math.max(0.15 - s.radius, feed + (s.soil ? 0.2 * tooth : beat) * motion);
     if (d.reseating && s.mark) {
-      // Drive the point back to the old depth, even if the player
+      // Drive the face back to the old depth, even if the player
       // fitted a wider head or saved this cut with the rotary cutter.
       var oldRadius = s.mark.radius || (s.soil ? 6.3 : 6.4);
       var seat = (s.mark.feed + oldRadius) * s.mark.bite - s.radius;
@@ -71696,7 +71717,7 @@
     var home = mtnEase(0.04, 0.85, t);
     a.angle = s.lastAngle + drillAngleDelta(s.lastAngle, Math.atan2(s.dy, s.dx)) * home;
     a.extension = 1 - 0.62 * home;
-    // Leave the point at the next face, never inside the next tile.
+    // Leave the cutter at the next face, never inside the next tile.
     var pivot = cabWorldPoint(17.8, 15.2);
     var ahead = (pivot.x - s.x) * s.dx + (pivot.y - s.y) * s.dy;
     var ready = s.dx ? 3.7 : s.dy > 0 ? 10.35 : 14.75;
@@ -71957,16 +71978,16 @@
     var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
     var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
     var dir = player.dir;
-    var x = 15.1 + 3.5 * roll, y = (3.7 - playerFxLandOffset()) * (1 - roll);
-    // Park the point just short of a wall. The collar covers the back of
-    // the screw when folded, so the whole assembly fits a single shaft.
+    var x = 18.5 + 1.8 * roll, y = (1.1 - playerFxLandOffset()) * (1 - roll);
+    // Park the drum parallel to a nearby wall. Pull the shield into its
+    // collar instead of swinging the wide face through the ground.
     var pivot = cabWorldPoint(17.8, 15.2);
     var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * x) / TILE);
     var wall = typeof lunarActive !== 'undefined' && lunarActive ? lunarAt(col, row) : tileAt(row, col);
     if (wall != null && wall !== 0) {
       var room = dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x);
       x = Math.max(1, room - 0.9);
-      y = 9.1 - playerFxLandOffset();
+      y = 0;
       roll = 0;
     }
     var local = Math.atan2(y, x);
@@ -72558,7 +72579,7 @@
     var pivotWorldY = pivotWorld.y + shakeY;
     var armAngle = drillAnim.angle + (drillAnim.stroke ? 0 : bodyTilt);
     var level = drillArtTier(upgrades.drillLevel);
-    var radius = drillToothRadius(level) * (0.90 + 0.10 * drillAnim.extension);
+    var radius = drillToothRadius(level);
     var cut = drillAnim.stroke, axis = armAngle;
     if (cut) {
       // The universal joint lets the piston lean without steering the bit
@@ -84266,7 +84287,7 @@
     if(valley&&valley.line&&p3.recall&&p3.hold>5)return (isMobile?'Journal → ':'M    ')+'Ride your line back to '+valley.line.d+' m';
     if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade())return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
     if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
-    if(upgrades.drillLevel===1&&money>=shop.drill[1])return 'Workshop Auger    ·    $'+shop.drill[1]+' at the store';
+    if(upgrades.drillLevel===1&&money>=shop.drill[1])return 'Workshop Drum    ·    $'+shop.drill[1]+' at the store';
     if(player.fuel<maxFuel*.5&&down<=0)return (player.x<pumpPadRect().x?'→  ':'←  ')+'Free fuel at the pumps';
     if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0)return isMobile?'Tap Sluice to wash the soil in your bin':'P    Wash the soil in your bin';
     return '';
@@ -84542,7 +84563,7 @@
     if(!millOpenForTrade()){
       if(storeTicket&&upgrades.drillLevel===1){
         var gap=shop.drill[1]-money;
-        return (gap>0?cargoPrice(gap)+' to go for the Workshop Auger':'Workshop Auger ready to fit')+'   ·   Fuel pumps  →';
+        return (gap>0?cargoPrice(gap)+' to go for the Workshop Drum':'Workshop Drum ready to fit')+'   ·   Fuel pumps  →';
       }
       return storeBalance(MILL_TRADE)+' in ore sales to reopen the sluice.';
     }
@@ -84892,7 +84913,7 @@
     if(!bathsOpenForTrade()&&!hollowsFound()&&!p3.oldTown)return '<div class="hc-pages starter"><article><small>First trips</small><h3>Follow the seam</h3>'+
       (isMobile?'<p>Start at the yellow arrows. Hold down on the pad to dig. Slide left or right to follow a seam. Hold up to fly back.</p>':
       '<p>Start at the yellow arrows. Hold S to bore down. Hold A or D against a wall to follow ore sideways. Hover over exposed ore to see its price. Space flies you back up.</p>')+
-      '<h4>The red store</h4><p>Fly east from the shaft and land by the doors. '+(isMobile?'Tap Store.':'Press E or click Store.')+' Check the price of each stack, sell the haul, then compare parts. A faster auger costs '+cargoPrice(shop.drill[1])+'.</p>'+
+      '<h4>The red store</h4><p>Fly east from the shaft and land by the doors. '+(isMobile?'Tap Store.':'Press E or click Store.')+' Check the price of each stack, sell the haul, then compare parts. A faster drum costs '+cargoPrice(shop.drill[1])+'.</p>'+
       '<h4>Fuel</h4><p>Park under the pumps farther east for a free fill. The mark on the fuel gauge estimates what you need to fly home.</p></article>'+
       '<article><small>Notebook</small>'+p3Btn('valley','Valley map','map','M')+'<h4>Explore</h4><p>'+(isMobile?'Tap Air and drag to blow powder or smoke. Tap Scoop to collect water or snow and Dump to empty the tank.':'Try Shift and aim the air hose at powder or smoke. F scoops water or snow. Right click to dump the tank. Z changes the zoom.')+'</p>'+
       (millOpenForTrade()?'<h4>The sluice</h4><p>Loose dirt and stone now ride in a separate bin. '+(isMobile?'Tap Sluice to wash them. Tap Gate by the spillway to release water.':'Press P to wash them. Use Y by the spillway to release water.')+' You can also sell them raw at the store.</p>':'')+

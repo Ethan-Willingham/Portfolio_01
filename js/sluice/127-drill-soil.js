@@ -5,23 +5,24 @@
   function drillFront(s, f, advance) {
     var p = f.progress, bit = f.radius || (s.soil ? 6.3 : 6.4);
     var depth = Math.max(0, f.feed + bit) * f.bite;
-    // A partial cut is still supporting the rig. Sweep the tapered point
-    // through the rock, retaining two solid banks outside the widest flight.
-    // This is the same world-space profile during cutting, idle and reload.
+    // The rotating face cuts to one depth across its width. Only the
+    // outside cutters round off at the rim. Keep the uncut banks under
+    // the tracks until breakthrough, including on a restored mark.
     var open = mtnEase(0, 0.86, advance);
     var front = [];
     for (var i = 0; i <= 16; i++) {
       var y = i * 2 - 16, grain = s.grain[i];
       var d = Math.abs(y - f.v), chip = grain * (s.soil ? 0.48 : 0.85);
-      var cone = Math.max(0, d - 0.65) * 2.08;
-      var shoulder = Math.max(0, d - bit) * 8;
-      var u = p > 0 ? depth - cone - shoulder + chip : -6;
+      var across = Math.min(1, d / bit);
+      var rimDepth = 0.39 * bit * (1 - Math.sqrt(1 - across * across));
+      var outside = Math.max(0, d - bit + 0.28);
+      var u = p > 0 ? depth - rimDepth - 24 * outside + chip : -6;
       // The back wall in a lunar pocket gives way before the fracture.
       // The valley has the track glide to finish this last stretch.
       if (s.moon) u += mtnEase(0.78, 1, p) * Math.max(0, 31 - u);
       if (advance) {
         u += (36 + chip - u) * open;
-        // The tread and both sides of the auger need clearance as
+        // The tread and both sides of the drum need clearance as
         // the broken shoulders peel away. Start at the exact saved rim.
         var rim = Math.max(0, Math.abs(y) - 11);
         var peel = mtnEase(0, 0.21, advance) * (9 + 2 * chip - 0.32 * rim * rim);
