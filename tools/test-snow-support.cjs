@@ -404,6 +404,29 @@ s.updateSnow(1 / 60);
 assert.ok(s.snow.grains.includes(detached), 'detached upper pile cannot catch another flake');
 conserve(gapMass, 'removed support');
 
+// Atmospheric flakes hit the actual surface, even if one short step
+// crosses a shallow film on the far edge of the occupancy row.
+for (const [level, water, full] of [[99, 2, false], [101.9, 2, false], [99, 2, true], [99, 0, false]]) {
+  reset();
+  s.rain.cells[s.rainCell(2403, level)] = 2;
+  s.rain.waterCells = {grid: {col:400, row:16, w:1, h:1, water:[water], top:[level]}};
+  s.rain.waterCount = full ? s.RAIN_STORAGE_CAP : 0;
+  const p = falling(400, 91);
+  p.vy = 600;
+  assert.ok(s.snowFlakeStep(p, .02, 6, null, 128));
+  s.snow.grains.pop();
+  const melt = water && !full ? 1 : 0;
+  assert.equal(s.liquidCount, 1);
+  assert.equal(s.liquidType[0], melt ? 0 : 5);
+  assert.equal(s.snow.melted, melt);
+  if (water) {
+    assert.equal(s.liquidY[0], level - s.SNOW_WATER_GAP);
+    assert.equal(s.liquidVY[0], 0);
+    assert.equal(s.snowHeat(2403, s.liquidY[0]), 5, 'floating grains still thaw');
+  }
+  conserve(1, 'surface contact');
+}
+
 // Snow in water must remain in the solver long enough to thaw. Returning
 // it to flight first immediately lands it on that same water next frame,
 // producing an endless conversion loop that bypasses the heat branch.

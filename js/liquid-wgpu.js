@@ -13226,8 +13226,37 @@ fn removeRows(@builtin(global_invocation_id) id:vec3u) {
   // Deposited snow keeps its own velocity in both flight and piles. Only
   // compressive grain contacts exchange momentum; there is no grid-velocity
   // averaging or GPU-to-CPU flight handoff.
+  // In a mixed scene keep a local waterline for every 2x2 block of
+  // solver cells. Rows stay independent, so a pool above a tunnel can't
+  // hold up snow in the tunnel. Both grain predictors read the same field.
+  var WGSL_SNOW_WATER = /* wgsl */ `
+struct SnowWaterCell { count:atomic<u32>, surface:atomic<u32> };
+@group(0) @binding(21) var<storage,read_write> snowWater:array<SnowWaterCell>;
+fn waterColumn(p:vec2f)->vec2f {
+  return (p-airParams.water.xy)/5.;
+}
+fn wetGrain(old:vec2f, next:vec2f, v:vec2f, dt:f32)->vec4f {
+  let probe=waterColumn(next+vec2f(0.,1.35));
+  let c=floor(probe);
+  if(any(c<vec2f(0.))||any(c>=airParams.water.zw)){return vec4f(next,v);}
+  let key=u32(c.y)*u32(airParams.water.z)+u32(c.x);
+  if(atomicLoad(&snowWater[key].count)<2u){return vec4f(next,v);}
+  // A wave may have covered this row since the previous step. Follow
+  // the next row up as well so a buried grain can resurface.
+  let width=u32(airParams.water.z);
+  let above=key>=width && atomicLoad(&snowWater[key-width].count)>=2u;
+  let packed=atomicLoad(&snowWater[select(key,key-width,above)].surface);
+  let level=airParams.water.y+c.y*5.+select(5.,0.,above)-f32(packed>>16u)/1024.-1.35;
+  if(next.y<level){return vec4f(next,v);}
+  // Cancel sinking, rise gently if overtaken by a wave, and entrain
+  // tangential motion. A grain can still lift free under its own momentum.
+  let drift=f32(packed&65535u)/128.-256.;
+  let vx=mix(v.x,drift,min(1.,dt*22.));
+  return vec4f(next.x+(vx-v.x)*dt,min(next.y,max(level,old.y-120.*dt)),vx,min(v.y,0.));
+}
+`;
   var WGSL_SNOW_GRAINS = WGSL_GAME_PARAMS + /* wgsl */ `
-struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f };
+struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f };
 struct GrainGrid { count:u32, width:u32, height:u32, ox:u32, oy:u32, cells:u32, dt:f32, inv:f32,
   cols:f32, tile:f32, rows:f32, spare:f32, tx:u32, ty:u32, tw:u32, th:u32, region:vec4f };
 @group(0) @binding(0) var<uniform> gp:GrainGrid;
@@ -13247,6 +13276,21 @@ struct GrainGrid { count:u32, width:u32, height:u32, ox:u32, oy:u32, cells:u32, 
 @group(0) @binding(12) var<uniform> snowSpatial:vec4u;
 @group(0) @binding(13) var<storage,read_write> snowCellMotion:array<atomic<u32>>;
 @group(0) @binding(14) var<storage,read> snowCellOf:array<u32>;
+` + WGSL_SNOW_WATER + /* wgsl */ `
+@compute @workgroup_size(256)
+fn waterSurface(@builtin(global_invocation_id) id:vec3u) {
+  let i=id.x;if(i>=gp.count){return;}
+  // Type 0 only, including sleeping water. Skip frozen and off-grid particles.
+  if((flag[i]&99u)!=0u){return;}
+  let p=pos[i];let q=waterColumn(p.xy);let c=floor(q);
+  if(any(c<vec2f(0.))||any(c>=airParams.water.zw)){return;}
+  let key=u32(c.y)*u32(airParams.water.z)+u32(c.x);
+  // The top particle wins, together with its horizontal velocity.
+  let height=u32(round((1.-fract(q.y))*5120.));
+  let drift=u32(clamp(p.z*128.+32768.,0.,65535.));
+  atomicAdd(&snowWater[key].count,1u);
+  atomicMax(&snowWater[key].surface,(height<<16u)|drift);
+}
 fn isSnow(fl:u32)->bool { return ((fl&3u)|((fl>>4u)&4u))==5u; }
 // Same moving curl field as the weather particles. Evaluate at each
 // grain, including grains blown back into the sky by a nozzle or gust.
@@ -13313,6 +13357,9 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
     velocity+=blast;next+=blast*dt;
   }
   next=clamp(next,vec2f(1.,-400.*gp.tile),vec2f(gp.cols*gp.tile-1.,(gp.rows+1.)*gp.tile));
+  if(airParams.water.z>0.){
+    let wet=wetGrain(p.xy,next,velocity,dt);next=wet.xy;velocity=wet.zw;
+  }
   pos[i]=vec4f(next,velocity);aux[i]=vec4f(aux[i].x,0.,p.xy);
   affine[i]=vec4f(exposure,0.,0.,size);flag[i]=fl&~0x00ffff10u;
 }
@@ -13697,8 +13744,10 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     var dev=instance.device;
     instance.buf.snowBefore=dev.createBuffer({label:'snow.contactSnapshot',size:instance.maxParticles*16,
       usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-    instance.snowGrainParams=dev.createBuffer({label:'snow.params',size:64,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-    instance.snowGrainHost=new Float32Array(16);
+    instance.buf.snowWater=dev.createBuffer({label:'snow.water',size:GRID_MAX_CELLS*2,
+      usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+    instance.snowGrainParams=dev.createBuffer({label:'snow.params',size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    instance.snowGrainHost=new Float32Array(20);
     instance.snowAirTexture=dev.createTexture({label:'snow.air',size:[64,64],format:'rgba32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
     buildSnowBoundary(instance);
     buildSnowBoundaryFused(instance);
@@ -13708,18 +13757,20 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     entries.push({binding:10,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:'unfilterable-float'}},
       {binding:11,visibility:GPUShaderStage.COMPUTE,buffer:{type:'uniform'}},
       {binding:12,visibility:GPUShaderStage.COMPUTE,buffer:{type:'uniform'}},
-      {binding:13,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}});
+      {binding:13,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}},
+      {binding:21,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}});
     var bgl=dev.createBindGroupLayout({entries:entries}),layout=dev.createPipelineLayout({bindGroupLayouts:[bgl]});
     var module=dev.createShaderModule({code:WGSL_SNOW_GRAINS});
     instance.snowGrainPipe={};
-    ['predict','trackMotion','contacts','shield','contactsSpatial','shieldSpatial'].forEach(function(name){queuePipeline(instance, instance.snowGrainPipe, name, {label:'snow.'+name,layout:layout,compute:{module:module,entryPoint:name}});});
+    ['waterSurface','predict','trackMotion','contacts','shield','contactsSpatial','shieldSpatial'].forEach(function(name){queuePipeline(instance, instance.snowGrainPipe, name, {label:'snow.'+name,layout:layout,compute:{module:module,entryPoint:name}});});
     var buffers=[instance.paramsBuf,instance.snowGrainParams,instance.buf.pos,instance.buf.snowBefore,
       instance.buf.aux,instance.buf.flag,instance.buf.affine,instance.buf.cellCount,instance.buf.cellStart,instance.buf.sortedIdx];
     var binds=buffers.map(function(buffer,index){return {binding:index,resource:{buffer:buffer}};});
     binds.push({binding:10,resource:instance.snowProjectedAir.createView()},
       {binding:11,resource:{buffer:instance.gameParamsBufs[0]}},
       {binding:12,resource:{buffer:instance.buf.snowGrainDispatch}},
-      {binding:13,resource:{buffer:instance.buf.cellCursor}});
+      {binding:13,resource:{buffer:instance.buf.cellCursor}},
+      {binding:21,resource:{buffer:instance.buf.snowWater}});
     instance.snowGrainBG=dev.createBindGroup({layout:bgl,entries:binds});
     var gatherBGL=dev.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.COMPUTE,buffer:{type:'uniform'}},
@@ -13740,7 +13791,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     instance.snowInitMotionBG=dev.createBindGroup({layout:initBGL,entries:initBinds});
     buildSnowTick(instance);
   }
-  function prepareSnowGrains(instance,dt,reuse) {
+  function prepareSnowGrains(instance,dt,reuse,wet) {
     buildSnowGrainPipeline(instance);
     var a=instance.liquid&&instance.liquid.getSnowAir?instance.liquid.getSnowAir():null;
     var h=instance.snowGrainHost;
@@ -13752,6 +13803,9 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     h[4]=64;h[5]=64;h[6]=instance.uploadedCount;h[7]=a&&a.active?1:0;
     h[8]=a&&a.wind||0;h[9]=a&&a.clock||0;h[10]=instance.cellSize/Math.sqrt(LIQUID_SNOW_DENSITY);h[11]=a&&a.time||0;h[12]=a&&a.rigX||0;h[13]=a&&a.rigY||0;h[14]=a&&a.surfaceY||0;h[15]=a&&a.travel||0;
     if(a&&a.active&&!held)instance.queue.writeTexture({texture:instance.snowAirTexture},a.grainField||a.field,{bytesPerRow:a.w*16},[a.w,a.h]);
+    var g=instance.grid;
+    h[16]=g.originX*instance.cellSize;h[17]=g.originY*instance.cellSize;
+    h[18]=wet?g.w/2:0;h[19]=wet?g.h/2:0;
     instance.queue.writeBuffer(instance.snowGrainParams,0,h);
   }
   function runSnowGrains(instance,kind,substepSlot,initMotion,terrainOnly) {
@@ -13813,10 +13867,11 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     first: '@group(0) @binding(17) var<storage, read_write> snapshotA : array<vec4f>;\n',
     second: '@group(0) @binding(18) var<storage, read_write> snapshotB : array<vec4f>;\n',
     tally: '@group(0) @binding(19) var<storage, read_write> snowTally : array<atomic<u32>>;\n',
+    water: WGSL_SNOW_WATER,
     grains: '@group(0) @binding(20) var<uniform> snowIndexed : vec4u;\n'
   };
   var WGSL_SNOW_TICK_COMMON = /* wgsl */ `
-struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f };
+struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f };
 const NO_CELL : u32 = 0xffffffffu;
 const NEAR_SKIN : f32 = -1.0;
 const GRAIN_RADIUS : f32 = 2.5 / sqrt(3.2) * 0.5;
@@ -14253,7 +14308,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     var B = WGSL_SNOW_TICK_BINDINGS, rest = WGSL_SNOW_TICK_SWEEP + snowTickRest();
     var wind = snowTickPart('fn driftCorner(', 'fn grainOutsideRegion('), flow = snowTickPart('fn flowAt(', '@compute');
     return {
-      predict: [['affine', 'air', 'cellsAtomic', 'cellOf', 'tally'], rest + wind + flow + snowTickPredict()],
+      predict: [['affine', 'air', 'cellsAtomic', 'cellOf', 'tally', 'water'], rest + wind + flow + snowTickPredict()],
       allocate: [['affine', 'cellsAtomic', 'cellOf', 'tally'], WGSL_SNOW_TICK_ALLOCATE],
       scatter: [['fallbackCount', 'affine', 'cells', 'cellOf', 'sorted', 'first'], WGSL_SNOW_TICK_SCATTER],
       contact: [['airParams', 'cells', 'motionAtomic', 'sorted', 'first', 'second', 'grains'], rest + snowTickContact('snapshotA', true, false) + WGSL_SNOW_TICK_CONTACT],
@@ -14293,7 +14348,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
       var b = instance.buf;
       var buffers = { 0: instance.paramsBuf, 1: b.pos, 2: b.aux, 3: b.flag, 4: b.terrainMask, 6: instance.simParamsBuf, 7: b.snowFallbackCount,
         8: b.snowFallbackIndices, 9: b.snowFallbackPrimary, 10: b.affine, 11: instance.snowGrainParams, 13: b.snowCells, 14: b.snowMotion,
-        15: b.cellOf, 16: b.sortedIdx, 17: b.snowBefore, 18: b.snowAfter, 19: b.snowTally, 20: b.snowTally };
+        15: b.cellOf, 16: b.sortedIdx, 17: b.snowBefore, 18: b.snowAfter, 19: b.snowTally, 20: b.snowTally, 21: b.snowWater };
       var uniform = { 0: 1, 5: 1, 6: 1, 11: 1, 20: 1 }, shared = { allocate: [0], scatter: [0, 1] };
       var tick = {};
       names.forEach(function (name) {
@@ -14531,7 +14586,8 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     instance.extrasAge = (instance.extrasAge || 0) + subSteps * instance.stepDt / LIQUID_TIMESCALE;
     var skipExtras = !!instance.thrifty && instance.extrasAge < 0.06;
     if (!skipExtras) instance.extrasAge = 0;
-    if (hasSnow) prepareSnowGrains(instance, subSteps * instance.stepDt / LIQUID_TIMESCALE / snowTotal, skipExtras);
+    var wetSnow = hasSnow && hasLiquid && !materialSlip && !toyExtension;
+    if (hasSnow) prepareSnowGrains(instance, subSteps * instance.stepDt / LIQUID_TIMESCALE / snowTotal, skipExtras, wetSnow);
     // The fused snow ticks keep their own index, so they need no water pass.
     var idleWater = LIQUID_SKIP_IDLE && fusedSnow && !hasLiquid && !toyMembrane && !instance.toyNativeFactory;
     try {
@@ -14571,6 +14627,15 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         if (toyExtension && toyExtension.ready) toyExtension.afterSubstep(frameEncoder);
         if (toyMembrane) toyMembrane.afterSubstep(frameEncoder,
           {h:instance.stepDt,substep:ss,count:count});
+        if (wetSnow) {
+          // Sample after collision, once per water step, even on lean frames.
+          frameEncoder.clearBuffer(instance.buf.snowWater, 0, instance.grid.cells * 2);
+          var surface = frameEncoder.beginComputePass({label:'snow.water'});
+          surface.setPipeline(instance.snowGrainPipe.waterSurface);
+          surface.setBindGroup(0,instance.snowGrainBG);
+          surface.dispatchWorkgroups(Math.ceil(count/256));
+          surface.end();
+        }
         if (hasSnow && materialSlip) materialSlip.beforeGrains(frameEncoder);
         if(hasSnow && materialSlip && materialSlip.encodeGrainContacts){
           runCollide(instance,ss,true,null,true);

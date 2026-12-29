@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.11';
+  var GAME_VERSION = 'v32.1.12';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -11993,6 +11993,9 @@
   // in this grid. Keeping the same particle IDs preserves scooping, pouring,
   // thaw and save data even when a device is lost in the middle of a run.
   var liquidCellSnowMass = new Float32Array(LIQUID_MAX_CELLS);
+  // The phone fallback already visits each water particle in P2G. Keep
+  // its topmost sample per occupied cell for the snow advection below.
+  var liquidWaterTop = isMobile ? new Int32Array(LIQUID_MAX_CELLS) : null;
   function liquidGetCell(gx, gy) {
     // Composite unique key for (gx, gy) — valid range ±4096.
     var key = (gx + 4096) + (gy + 4096) * 8192;
@@ -12014,6 +12017,7 @@
     liquidCellMass[idx] = 0;
     liquidCellOilMass[idx] = 0;
     liquidCellSnowMass[idx] = 0;
+    if (liquidWaterTop) liquidWaterTop[idx] = -1;
     liquidCellAeration[idx] = 0;
     liquidCellVX[idx] = 0;
     liquidCellVY[idx] = 0;
@@ -12427,7 +12431,13 @@
         w = wx0 * wy1; liquidW[base + 3] = w; c = liquidGetCell(gx - 1, rowY); liquidNbrs[base + 3] = c;
         if (c >= 0) { liquidCellMass[c] += w; if (drySnow) liquidCellSnowMass[c] += w; liquidCellAeration[c] += w * aer; liquidCellVX[c] += w * (cvx - g00); liquidCellVY[c] += w * (cvy - g10); }
         w = wx1 * wy1; liquidW[base + 4] = w; c = liquidGetCell(gx,     rowY); liquidNbrs[base + 4] = c;
-        if (c >= 0) { liquidCellMass[c] += w; if (drySnow) liquidCellSnowMass[c] += w; liquidCellAeration[c] += w * aer; liquidCellVX[c] += w * cvx; liquidCellVY[c] += w * cvy; }
+        if (c >= 0) {
+          liquidCellMass[c] += w;
+          if (drySnow) liquidCellSnowMass[c] += w;
+          if (liquidWaterTop && liquidType[i] === 0 && (liquidWaterTop[c] < 0 || py < liquidPrevY[liquidWaterTop[c]])) liquidWaterTop[c] = i;
+          liquidCellAeration[c] += w * aer;
+          liquidCellVX[c] += w * cvx; liquidCellVY[c] += w * cvy;
+        }
         w = wx2 * wy1; liquidW[base + 5] = w; c = liquidGetCell(gx + 1, rowY); liquidNbrs[base + 5] = c;
         if (c >= 0) { liquidCellMass[c] += w; if (drySnow) liquidCellSnowMass[c] += w; liquidCellAeration[c] += w * aer; liquidCellVX[c] += w * (cvx + g00); liquidCellVY[c] += w * (cvy + g10); }
         rowY = gy + 1;
@@ -13017,6 +13027,18 @@
         }
       }
       newVY -= thermalForce * stepDt;
+      if (material === 5) {
+        // Resolve before the normal terrain sweep. Only water can carry
+        // snow, even in a grid shared with other liquids.
+        var probe = liquidY[i] + SNOW_WATER_GAP;
+        var wetCell = liquidPeekCell(Math.floor(npx), Math.floor(probe / LIQUID_CELL));
+        var top = wetCell < 0 ? -1 : liquidWaterTop[wetCell];
+        if (top >= 0 && probe >= liquidPrevY[top]) {
+          liquidY[i] = Math.min(liquidY[i], Math.max(liquidPrevY[top] - SNOW_WATER_GAP, liquidPrevY[i] - 120 * stepDt));
+          newVY = Math.min(0, newVY);
+          newVX += (liquidPVX[top] * LIQUID_CELL / stepDt - newVX) * Math.min(1, 22 * stepDt);
+        }
+      }
       liquidVX[i] = newVX;
       liquidVY[i] = newVY;
       liquidG00[i] = gv00;
@@ -52937,7 +52959,7 @@
   // How many particles each 6 px cell near the view holds: one flat window
   // that play reads, and a spare the next scan fills.
   function rainGrid() {
-    return { col: 0, row: 0, w: 0, h: 0, used: 0, all: new Uint32Array(0), water: new Uint32Array(0), touched: new Int32Array(0) };
+    return { col: 0, row: 0, w: 0, h: 0, used: 0, all: new Uint32Array(0), water: new Uint32Array(0), top: new Float32Array(0), touched: new Int32Array(0) };
   }
   var rainScanGrid = rainGrid(), rainSpareGrid = rainGrid();
   // Which lake a point is in, by column. Asking lake by lake for every drop
@@ -53014,7 +53036,10 @@
         var spot = (floor(y / 6) - row0) * W + floor(x / 6) - col0;
         if (all[spot] === 0) touchedCells[touched++] = spot;
         all[spot]++;
-        if (type === 0) { var here = water[spot] + 1; water[spot] = here; if (here >= 10) deep = 1; }
+        if (type === 0) {
+          if (!water[spot] || y < G.top[spot]) G.top[spot] = y;
+          if (++water[spot] >= 10) deep = 1;
+        }
       }
     }
     rainTally[0] = count; rainTally[1] = touched; rainTally[2] = deep;
@@ -53098,7 +53123,7 @@
     for (var u = 0; u < G.used; u++) G.all[G.touched[u]] = G.water[G.touched[u]] = 0;
     G.used = 0; G.col = Math.floor(x0 / 6); G.row = Math.floor(y0 / 6);
     G.w = W = Math.floor(x1 / 6) - G.col + 1; G.h = Math.floor(y1 / 6) - G.row + 1; size = W * G.h;
-    if (G.all.length < size) { G.all = new Uint32Array(size); G.water = new Uint32Array(size); G.touched = new Int32Array(size); }
+    if (G.all.length < size) { G.all = new Uint32Array(size); G.water = new Uint32Array(size); G.top = new Float32Array(size); G.touched = new Int32Array(size); }
     var all = G.all, water = G.water, touchedCells = G.touched, touched = 0;
     rainLakeTable();
     rainDryReady();
@@ -53133,12 +53158,17 @@
       if (inside) {
         var spot = (Math.floor(y / 6) - G.row) * W + Math.floor(x / 6) - G.col;
         if (all[spot]++ === 0) touchedCells[touched++] = spot;
-        if (type === 0 && ++water[spot] >= 10) deep = true;
+        if (type === 0) {
+          if (!water[spot] || y < G.top[spot]) G.top[spot] = y;
+          if (++water[spot] >= 10) deep = true;
+        }
       }
     }
     G.used = touched;
+    var wet = false;
     var across = Math.ceil(COLS * TILE / 6) + 1;
     for (var n = 0; n < touched; n++) {
+      if (water[touchedCells[n]] >= 2) wet = true;
       var key = (G.row + Math.floor(touchedCells[n] / W)) * across + G.col + touchedCells[n] % W;
       if (key < minCell) minCell = key;
       if (key > maxCell) maxCell = key;
@@ -53176,7 +53206,7 @@
     }
     rainSpareGrid = rainScanGrid; rainScanGrid = G;
     rain.cells = { grid: G, counts: all }; rain.waterCells = { grid: G, counts: water }; rain.waterCount = count;
-    rainContactBounds.cells = rain.cells; rainContactBounds.min = minCell; rainContactBounds.max = maxCell; rainContactBounds.deep = deep;
+    rainContactBounds.cells = rain.cells; rainContactBounds.min = minCell; rainContactBounds.max = maxCell; rainContactBounds.deep = deep; rainContactBounds.wet = wet;
   }
 
   function rainRecycle(count) {
@@ -54425,10 +54455,24 @@
     }
     snowSkyExposure.set(key, open); return open;
   }
+  // Sum of a grain radius and a water particle radius, rounded for
+  // contact slop. Keep in step with wetGrain in liquid-wgpu.js.
+  var SNOW_WATER_GAP = 1.35;
+  // Use the uppermost water particle in the local row, including thin
+  // films. A single flying droplet cannot support a raft. The probe below
+  // the grain also catches a surface across a cell boundary.
+  function snowWaterSurface(x, y) {
+    var G = rain.waterCells.grid;
+    if (!G) return rainWaterCount(rainCell(x, y)) >= 2 ? y : Infinity;
+    var col = Math.floor(x / 6) - G.col, row = Math.floor(y / 6) - G.row;
+    if (col < 0 || col >= G.w || row < 0 || row >= G.h) return Infinity;
+    var i = row * G.w + col;
+    return G.water[i] >= 2 ? G.top[i] : Infinity;
+  }
   function snowHeat(x, y) {
     // Water contact is the only local source of thaw. Tracks, exhaust,
     // foundations and proximity to the player supply no heat to snow.
-    var wet = rainWaterCount(rainCell(x, y)) >= 10 ? 5 : 0;
+    var wet = snowWaterSurface(x, y + 2) <= y + 2 || snowWaterSurface(x, y) <= y + 2 ? 5 : 0;
     return wet + (snow.temperature > 0 && snowOpenSky(x, y) ? snow.temperature * 0.007 : 0);
   }
   function snowThawChance(x, y, dt) {
@@ -54760,8 +54804,8 @@
   // every thaw probability below is exactly zero.
   function snowThawPossible() {
     if (snow.temperature > 0) return true;
-    if (rainContactBounds.cells === rain.cells && rainContactBounds.deep !== undefined) return rainContactBounds.deep;
-    for (var key in rain.waterCells) if (rain.waterCells[key] >= 10) return true;
+    if (rainContactBounds.cells === rain.cells && rainContactBounds.wet !== undefined) return rainContactBounds.wet;
+    for (var key in rain.waterCells) if (rain.waterCells[key] >= 2) return true;
     return false;
   }
   function snowScan(dt, maintenanceDt, deferBed, restoreScene) {
@@ -54913,12 +54957,34 @@
     var remove = false;
     for (var step = 0; step < steps; step++) {
       var nx = p.x + p.vx * dt / steps, ny = p.y + p.vy * dt / steps;
-      var key = rainCell(nx, ny + 2);
+
       var radius = snowContactRadius();
       var floor = liquidWorldSolidAt(nx, ny + radius);
       var bed = p.vy >= 0 && snowBedContact(nx, ny);
-      var contact = floor || bed || (minerHull && rigHullContains(minerHull, nx, ny, 0)) || rainContactCount(key) > 1;
-      if (contact) {
+      var hull = minerHull && rigHullContains(minerHull, nx, ny, 0);
+      var probe = ny + SNOW_WATER_GAP;
+      var key = rainCell(nx, probe);
+      var liquid = rainContactCount(key) > 1;
+      var crossedRow = Math.floor(probe / 6) > Math.floor((p.y + SNOW_WATER_GAP) / 6);
+      if (!hull && !bed && (liquid || crossedRow)) {
+        var top = snowWaterSurface(nx, probe);
+        // The sweep can cross a thin film in the last pixel of a row.
+        if (crossedRow) top = Math.min(top, snowWaterSurface(nx, p.y + SNOW_WATER_GAP));
+        if (top <= probe && !liquidWorldSolidAt(nx, top - SNOW_WATER_GAP)) {
+          // Atmospheric flakes add one quiet particle right at the waterline.
+          // At capacity, land as physical snow and let it float until thaw.
+          p.x = nx; p.y = top - SNOW_WATER_GAP; p.vy = 0;
+          if (rain.waterCount + rain.parked.length / 2 < RAIN_STORAGE_CAP &&
+              liquidCount < LIQUID_MAX_PARTICLES - 4096 &&
+              addLiquidParticle(0, p.x, p.y, p.vx * 0.25, 0, RAIN_ORIGIN) >= 0) {
+            rain.waterCount++; snow.melted++; snow.mass--; return true;
+          }
+          remove = snowLand(p, false); break;
+        }
+        // Sharing a cell with water below the flake is not contact.
+        liquid = liquid && top === Infinity;
+      }
+      if (floor || bed || hull || liquid) {
         if (floor || bed) {
           // Resolve the first touch, rather than parking at the start of
           // the last swept segment (which can still be two pixels away).

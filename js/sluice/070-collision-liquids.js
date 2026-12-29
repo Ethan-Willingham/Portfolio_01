@@ -213,6 +213,9 @@
   // in this grid. Keeping the same particle IDs preserves scooping, pouring,
   // thaw and save data even when a device is lost in the middle of a run.
   var liquidCellSnowMass = new Float32Array(LIQUID_MAX_CELLS);
+  // The phone fallback already visits each water particle in P2G. Keep
+  // its topmost sample per occupied cell for the snow advection below.
+  var liquidWaterTop = isMobile ? new Int32Array(LIQUID_MAX_CELLS) : null;
   function liquidGetCell(gx, gy) {
     // Composite unique key for (gx, gy) — valid range ±4096.
     var key = (gx + 4096) + (gy + 4096) * 8192;
@@ -234,6 +237,7 @@
     liquidCellMass[idx] = 0;
     liquidCellOilMass[idx] = 0;
     liquidCellSnowMass[idx] = 0;
+    if (liquidWaterTop) liquidWaterTop[idx] = -1;
     liquidCellAeration[idx] = 0;
     liquidCellVX[idx] = 0;
     liquidCellVY[idx] = 0;
@@ -647,7 +651,13 @@
         w = wx0 * wy1; liquidW[base + 3] = w; c = liquidGetCell(gx - 1, rowY); liquidNbrs[base + 3] = c;
         if (c >= 0) { liquidCellMass[c] += w; if (drySnow) liquidCellSnowMass[c] += w; liquidCellAeration[c] += w * aer; liquidCellVX[c] += w * (cvx - g00); liquidCellVY[c] += w * (cvy - g10); }
         w = wx1 * wy1; liquidW[base + 4] = w; c = liquidGetCell(gx,     rowY); liquidNbrs[base + 4] = c;
-        if (c >= 0) { liquidCellMass[c] += w; if (drySnow) liquidCellSnowMass[c] += w; liquidCellAeration[c] += w * aer; liquidCellVX[c] += w * cvx; liquidCellVY[c] += w * cvy; }
+        if (c >= 0) {
+          liquidCellMass[c] += w;
+          if (drySnow) liquidCellSnowMass[c] += w;
+          if (liquidWaterTop && liquidType[i] === 0 && (liquidWaterTop[c] < 0 || py < liquidPrevY[liquidWaterTop[c]])) liquidWaterTop[c] = i;
+          liquidCellAeration[c] += w * aer;
+          liquidCellVX[c] += w * cvx; liquidCellVY[c] += w * cvy;
+        }
         w = wx2 * wy1; liquidW[base + 5] = w; c = liquidGetCell(gx + 1, rowY); liquidNbrs[base + 5] = c;
         if (c >= 0) { liquidCellMass[c] += w; if (drySnow) liquidCellSnowMass[c] += w; liquidCellAeration[c] += w * aer; liquidCellVX[c] += w * (cvx + g00); liquidCellVY[c] += w * (cvy + g10); }
         rowY = gy + 1;
@@ -1237,6 +1247,18 @@
         }
       }
       newVY -= thermalForce * stepDt;
+      if (material === 5) {
+        // Resolve before the normal terrain sweep. Only water can carry
+        // snow, even in a grid shared with other liquids.
+        var probe = liquidY[i] + SNOW_WATER_GAP;
+        var wetCell = liquidPeekCell(Math.floor(npx), Math.floor(probe / LIQUID_CELL));
+        var top = wetCell < 0 ? -1 : liquidWaterTop[wetCell];
+        if (top >= 0 && probe >= liquidPrevY[top]) {
+          liquidY[i] = Math.min(liquidY[i], Math.max(liquidPrevY[top] - SNOW_WATER_GAP, liquidPrevY[i] - 120 * stepDt));
+          newVY = Math.min(0, newVY);
+          newVX += (liquidPVX[top] * LIQUID_CELL / stepDt - newVX) * Math.min(1, 22 * stepDt);
+        }
+      }
       liquidVX[i] = newVX;
       liquidVY[i] = newVY;
       liquidG00[i] = gv00;

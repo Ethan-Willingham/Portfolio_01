@@ -143,7 +143,7 @@
   // How many particles each 6 px cell near the view holds: one flat window
   // that play reads, and a spare the next scan fills.
   function rainGrid() {
-    return { col: 0, row: 0, w: 0, h: 0, used: 0, all: new Uint32Array(0), water: new Uint32Array(0), touched: new Int32Array(0) };
+    return { col: 0, row: 0, w: 0, h: 0, used: 0, all: new Uint32Array(0), water: new Uint32Array(0), top: new Float32Array(0), touched: new Int32Array(0) };
   }
   var rainScanGrid = rainGrid(), rainSpareGrid = rainGrid();
   // Which lake a point is in, by column. Asking lake by lake for every drop
@@ -220,7 +220,10 @@
         var spot = (floor(y / 6) - row0) * W + floor(x / 6) - col0;
         if (all[spot] === 0) touchedCells[touched++] = spot;
         all[spot]++;
-        if (type === 0) { var here = water[spot] + 1; water[spot] = here; if (here >= 10) deep = 1; }
+        if (type === 0) {
+          if (!water[spot] || y < G.top[spot]) G.top[spot] = y;
+          if (++water[spot] >= 10) deep = 1;
+        }
       }
     }
     rainTally[0] = count; rainTally[1] = touched; rainTally[2] = deep;
@@ -304,7 +307,7 @@
     for (var u = 0; u < G.used; u++) G.all[G.touched[u]] = G.water[G.touched[u]] = 0;
     G.used = 0; G.col = Math.floor(x0 / 6); G.row = Math.floor(y0 / 6);
     G.w = W = Math.floor(x1 / 6) - G.col + 1; G.h = Math.floor(y1 / 6) - G.row + 1; size = W * G.h;
-    if (G.all.length < size) { G.all = new Uint32Array(size); G.water = new Uint32Array(size); G.touched = new Int32Array(size); }
+    if (G.all.length < size) { G.all = new Uint32Array(size); G.water = new Uint32Array(size); G.top = new Float32Array(size); G.touched = new Int32Array(size); }
     var all = G.all, water = G.water, touchedCells = G.touched, touched = 0;
     rainLakeTable();
     rainDryReady();
@@ -339,12 +342,17 @@
       if (inside) {
         var spot = (Math.floor(y / 6) - G.row) * W + Math.floor(x / 6) - G.col;
         if (all[spot]++ === 0) touchedCells[touched++] = spot;
-        if (type === 0 && ++water[spot] >= 10) deep = true;
+        if (type === 0) {
+          if (!water[spot] || y < G.top[spot]) G.top[spot] = y;
+          if (++water[spot] >= 10) deep = true;
+        }
       }
     }
     G.used = touched;
+    var wet = false;
     var across = Math.ceil(COLS * TILE / 6) + 1;
     for (var n = 0; n < touched; n++) {
+      if (water[touchedCells[n]] >= 2) wet = true;
       var key = (G.row + Math.floor(touchedCells[n] / W)) * across + G.col + touchedCells[n] % W;
       if (key < minCell) minCell = key;
       if (key > maxCell) maxCell = key;
@@ -382,7 +390,7 @@
     }
     rainSpareGrid = rainScanGrid; rainScanGrid = G;
     rain.cells = { grid: G, counts: all }; rain.waterCells = { grid: G, counts: water }; rain.waterCount = count;
-    rainContactBounds.cells = rain.cells; rainContactBounds.min = minCell; rainContactBounds.max = maxCell; rainContactBounds.deep = deep;
+    rainContactBounds.cells = rain.cells; rainContactBounds.min = minCell; rainContactBounds.max = maxCell; rainContactBounds.deep = deep; rainContactBounds.wet = wet;
   }
 
   function rainRecycle(count) {

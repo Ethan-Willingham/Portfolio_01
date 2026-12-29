@@ -20,7 +20,7 @@ export async function runGrainDifferential(device, apis) {
     bins.forEach((bin, i) => { counts[i] = bin.length; starts[i] = cursor; sorted.set(bin, cursor); cursor += bin.length; });
     const gp = new ArrayBuffer(80), gu = new Uint32Array(gp), gf = new Float32Array(gp);
     gu.set([count, width, height, 0, 0, cells]); gf[6] = 1 / 332; gf[7] = .4; gf[8] = 256; gf[9] = 32; gf[10] = 256; gf.set([0, 0, 60, 60], 16);
-    const air = new Float32Array(16); air[2] = 12; air[3] = 1 / 332; air[4] = air[5] = 64; air[6] = count; air[10] = 2.5 / Math.sqrt(3.2);
+    const air = new Float32Array(20); air[2] = 12; air[3] = 1 / 332; air[4] = air[5] = 64; air[6] = count; air[10] = 2.5 / Math.sqrt(3.2);
     const results = {};
     for (const label of ['before', 'after']) {
       const allocated = [], textures = [];

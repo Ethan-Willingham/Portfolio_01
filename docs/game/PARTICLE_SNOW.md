@@ -177,7 +177,15 @@ The 120,000-grain total material budget still bounds all snow. Saving and
 loading preserves physical positions, velocities and mass; parked grains
 restore into the same solver when the view returns.
 
-Melting changes material 5 to water in place, retaining the GPU's current
+Falling weather flakes melt on the surface of water, including shallow
+puddles. Each adds one water particle without a rain splash. Loose grains
+from the scoop, jets or a bank ride the local current while they thaw.
+The GPU samples the highest water particle and its horizontal speed per
+5 by 5 pixel cell after each water step. Two samples count as water so a
+single stray droplet cannot lift a pile. Terrain still resolves after this
+motion. Water alone and snow alone skip the surface pass.
+
+Melting deposited snow changes material 5 to water in place, retaining the GPU's current
 position and velocity. One snow particle is exactly one water particle.
 The ordered identity-change operation cannot duplicate or teleport it.
 A full weather-water reservoir defers melting with the snow intact. Meltwater
