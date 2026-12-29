@@ -109,7 +109,7 @@
   }
   function storeNote(){
     if(!atStoreCounter())return '';
-    if(storeTicket&&storeTicket.opened==='bath')return 'Bathhouse open   ·   '+(isMobile?'Tap Baths':'Press V')+' to visit. Coal and water are waiting.';
+    if(storeTicket&&storeTicket.opened==='bath')return 'Bathhouse open   ·   '+(isMobile?'Tap Baths':'Press V')+' to visit.';
     if(storeTicket&&storeTicket.opened==='mill')return 'Sluice open   ·   Dirt now fills a separate bin. '+(isMobile?'Tap Sluice':'Press P')+' to wash it in town.';
     if(p3Message)return p3Message;
     if(cargo.length||oilGallons)return 'Choose a stack to sell.';
