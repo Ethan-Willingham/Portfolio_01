@@ -1143,7 +1143,9 @@
     ctx.imageSmoothingEnabled = oldSmoothing;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = oldQuality;
     terrainAhead();
-    trimTerrainChunkCache((chunkR1 - chunkR0 + 1) * (chunkC1 - chunkC0 + 1));
+    var chunkCount = (chunkR1 - chunkR0 + 1) * (chunkC1 - chunkC0 + 1);
+    terrainVisibleThisFrame = chunkCount - terrainHiddenChunks;
+    trimTerrainChunkCache(chunkCount);
     trimTerrainBatches();
   }
 

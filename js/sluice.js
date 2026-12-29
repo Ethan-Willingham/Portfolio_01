@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.2';
+  var GAME_VERSION = 'v32.1.3';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -1454,6 +1454,7 @@
   var terrainChunkUseTick = 0;
   var terrainChunkRebuildsThisFrame = 0;
   var terrainChunkPendingThisFrame = 0;
+  var terrainVisibleThisFrame = 0;
   var terrainWarmupFrames = 3;
   var terrainChunkRebuildBoostFrames = 0;
   var introPhase = 'warmup';
@@ -1979,6 +1980,8 @@
       // as its sibling (z-index 4) so the browser composites the liquid
       // layer natively, exactly like the CPU renderer's liquidGLCanvas.
       mainCanvas: canvas,
+      warmSnow: true,
+      onStartup: loadingWaterPrograms,
       // Water keeps real time at any frame rate. Phones share one step's
       // bookkeeping with the next five and tick the snow once a step instead
       // of three times. phoneEaseTick (350) sets the rest from how the phone
@@ -5908,6 +5911,19 @@
     if (window.SluiceLoading) window.SluiceLoading.task(id, state, detail, counts, caption);
   }
 
+  // Count programs selected for this device. Reserve two checks for the
+  // solver verification and the shared graphics programs that follow it.
+  function loadingWaterPrograms(done, total, pending) {
+    var detail = done === total ? 'Checking the water solver.' :
+      /^snow/.test(pending) ? 'Preparing snow physics.' :
+      /Boundary/.test(pending) ? 'Preparing flow around terrain.' :
+      /collide|fallback/i.test(pending) ? 'Preparing water collisions.' :
+      /surf|lake|render/i.test(pending) ? 'Preparing waves and reflections.' :
+      'Compiling water physics.';
+    loadingTask('water', 'running', detail, { done: done, total: total + 2, unit: 'checks',
+      programs: { done: done, total: total, unit: 'programs' }, pending: pending });
+  }
+
   function clearLoadingFence() {
     if (gameLoadingFence) {
       for (var i = 0; i < gameLoadingFence.gl.length; i++) {
@@ -6127,7 +6143,6 @@
         'Using the procedural moon disc. The texture will appear when available.');
     }
     Promise.resolve(moonImagePromise).then(moonReady, moonReady);
-    loadingTask('water', 'running', 'Waiting for the water backend and its startup checks.');
     loadingTask('fire', 'running', 'Waiting for the shared water GPU device.');
     var deadline = performance.now() + MOBILE_PHYSICS_STARTUP_MS;
     function remaining() { return isMobile ? Math.max(0, deadline - performance.now()) : PHYSICS_GPU_STARTUP_MS; }
@@ -6135,7 +6150,22 @@
     // them here too, so the scene warms up with the engines it will play with.
     var smoke = smokeWGPU, backdrop = backdropGPU;
     var backends = water && water.readyPromise.then(function () {
-      return Promise.all([smoke && smoke.readyPromise, backdrop && backdrop.readyPromise]);
+      var pending = [];
+      if (smoke) pending.push(['smoke', smoke.readyPromise]);
+      if (backdrop) pending.push(['sky and mountains', backdrop.readyPromise]);
+      var total = pending.length;
+      function update() {
+        if (!pending.length) return;
+        loadingTask('water', 'running', 'Preparing ' + pending.map(function (p) { return p[0]; }).join(', ') + '.',
+          { done: total - pending.length, total: total, unit: 'effects', effects: true });
+      }
+      update();
+      return Promise.all(pending.map(function (item) {
+        return item[1].then(function () {
+          pending.splice(pending.indexOf(item), 1);
+          update();
+        });
+      }));
     });
     var waterLate = false;
     var waterReady = loadingAsset('water', backends, remaining(), function () {
@@ -6161,7 +6191,7 @@
         loadingTask('fire', 'fallback', 'Using the CPU fire fallback. No shared GPU device is available.');
         return;
       }
-      loadingTask('fire', 'running', 'Compiling and warming the combustion solver.');
+      if (!hearthFireGPU || !hearthFireGPU.startup) loadingTask('fire', 'running', 'Compiling and warming the combustion solver.');
       return loadingAsset('fire', hearthFireReady, remaining(), function () {
         var ready = hearthFireGPU && hearthFireGPU.available && !hearthFireGPU.failed;
         if (!ready && isMobile && hearthFireGPU) hearthFireCancel();
@@ -6201,16 +6231,10 @@
   }
 
   function loadingCacheCounts() {
-    var ready = 0, total = 0;
-    var r0 = Math.floor((Math.max(0, Math.floor(cam.y / TILE)) - 1) / TERRAIN_CHUNK_TILES);
-    var r1 = Math.floor((Math.min(TOTAL_ROWS - 1, Math.floor((cam.y + screenH) / TILE)) + 1) / TERRAIN_CHUNK_TILES);
-    var c0 = Math.floor((Math.max(0, Math.floor(cam.x / TILE)) - 1) / TERRAIN_CHUNK_TILES);
-    var c1 = Math.floor((Math.min(COLS - 1, Math.floor((cam.x + screenW) / TILE)) + 1) / TERRAIN_CHUNK_TILES);
-    if (!PERF_DISABLE_TERRAIN_CHUNKS) for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) {
-      total++;
-      var chunk = terrainChunkCache[terrainChunkKey(r, c)];
-      if (chunk && chunk.ready && !chunk.dirty && Math.abs(chunk.scale - TERRAIN_CHUNK_RENDER_SCALE) <= 0.01) ready++;
-    }
+    // Count exactly what drawTerrainChunks needed. Fully dark chunks can
+    // stay unpainted even after the visible scene is complete.
+    var total = terrainVisibleThisFrame;
+    var ready = total - terrainChunkPendingThisFrame;
     var clouds = 0, cloudTotal = 0;
     if (!PERF_DISABLE_NIGHTSKY && !PERF_DISABLE_WEATHER && weatherTune.enabled && cam.y < SKY_ROWS * TILE && weather.cov >= 0.02 && cloudSprites) {
       for (var i = 0; i < cloudSprites.length; i++) for (var j = 0; j < cloudSprites[i].length; j++) {
@@ -6324,7 +6348,7 @@
       var materialsReady = prepareSceneMaterials();
       updateLiquids(1 / 60);
       terrainWarmupFrames = 1;
-      terrainChunkPendingThisFrame = 0;
+      terrainVisibleThisFrame = terrainChunkPendingThisFrame = 0;
       render();
       // First-use GPU programs compile here, under the cover (046).
       if (prepareShaderWarmup()) {
@@ -44483,7 +44507,9 @@
     ctx.imageSmoothingEnabled = oldSmoothing;
     if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = oldQuality;
     terrainAhead();
-    trimTerrainChunkCache((chunkR1 - chunkR0 + 1) * (chunkC1 - chunkC0 + 1));
+    var chunkCount = (chunkR1 - chunkR0 + 1) * (chunkC1 - chunkC0 + 1);
+    terrainVisibleThisFrame = chunkCount - terrainHiddenChunks;
+    trimTerrainChunkCache(chunkCount);
     trimTerrainBatches();
   }
 

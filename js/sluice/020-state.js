@@ -62,6 +62,7 @@
   var terrainChunkUseTick = 0;
   var terrainChunkRebuildsThisFrame = 0;
   var terrainChunkPendingThisFrame = 0;
+  var terrainVisibleThisFrame = 0;
   var terrainWarmupFrames = 3;
   var terrainChunkRebuildBoostFrames = 0;
   var introPhase = 'warmup';
@@ -587,6 +588,8 @@
       // as its sibling (z-index 4) so the browser composites the liquid
       // layer natively, exactly like the CPU renderer's liquidGLCanvas.
       mainCanvas: canvas,
+      warmSnow: true,
+      onStartup: loadingWaterPrograms,
       // Water keeps real time at any frame rate. Phones share one step's
       // bookkeeping with the next five and tick the snow once a step instead
       // of three times. phoneEaseTick (350) sets the rest from how the phone

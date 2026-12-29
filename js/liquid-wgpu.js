@@ -9874,37 +9874,36 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
     }
     var bgl = dev.createBindGroupLayout({ label: 'liquid.gridBGL', entries: entries });
     var layout = dev.createPipelineLayout({ bindGroupLayouts: [bgl] });
-    function pipe(label, body) {
-      return dev.createComputePipeline({
+    function pipe(key, label, body, fallback) {
+      queuePipeline(instance, instance.pipe, key, {
         label: label,
         layout: layout,
         compute: {
           module: dev.createShaderModule({ code: WGSL_GRID_COMMON + body }),
           entryPoint: 'main'
         }
-      });
+      }, fallback);
     }
-    instance.pipe = {
-      clearCells: pipe('liquid.clearCells', WGSL_CLEAR),
-      countCells: pipe('liquid.countCells', WGSL_COUNT),
-      scanLocal:  pipe('liquid.scanLocal',  WGSL_SCAN_LOCAL),
-      scanBlocks: pipe('liquid.scanBlocks', WGSL_SCAN_BLOCKS),
-      scanAdd:    pipe('liquid.scanAdd',    WGSL_SCAN_ADD),
-      scatter:    pipe('liquid.scatter',    WGSL_SCATTER),
-      scatterSnow: pipe('snow.scatter', WGSL_SNOW_SCATTER)
-    };
+    instance.pipe = {};
+    pipe('clearCells', 'liquid.clearCells', WGSL_CLEAR);
+    pipe('countCells', 'liquid.countCells', WGSL_COUNT);
+    pipe('scanLocal', 'liquid.scanLocal',  WGSL_SCAN_LOCAL);
+    pipe('scanBlocks', 'liquid.scanBlocks', WGSL_SCAN_BLOCKS);
+    pipe('scanAdd', 'liquid.scanAdd',    WGSL_SCAN_ADD);
+    pipe('scatter', 'liquid.scatter',    WGSL_SCATTER);
+    pipe('scatterSnow', 'snow.scatter', WGSL_SNOW_SCATTER);
     // v15.0 — the sparse block pipelines (grid-layout share). Wrapped so a
     // WGSL compile failure only disables the sparse path, never the grid.
     instance.sparseGridOK = false;
     if (instance.sparseCapable) {
       try {
-        instance.pipe.countCellsMark   = pipe('liquid.countCellsMark',   instance.leanSteps ? countKernel(true, LEAN_REACH) : WGSL_COUNT_MARK);
-        instance.pipe.bitmapReset      = pipe('liquid.bitmapReset',      WGSL_BITMAP_RESET);
-        instance.pipe.blockCompact     = pipe('liquid.blockCompact',     WGSL_BLOCK_COMPACT);
-        instance.pipe.scanLocalSparse  = pipe('liquid.scanLocalSparse',  WGSL_SCAN_LOCAL_SPARSE);
-        instance.pipe.scanBlocksSparse = pipe('liquid.scanBlocksSparse', WGSL_SCAN_BLOCKS_SPARSE);
-        instance.pipe.scanAddSparse    = pipe('liquid.scanAddSparse',    WGSL_SCAN_ADD_SPARSE);
-        instance.pipe.clearCountSparse = pipe('liquid.clearCountSparse', WGSL_CLEAR_COUNT_SPARSE);
+        pipe('countCellsMark', 'liquid.countCellsMark',   instance.leanSteps ? countKernel(true, LEAN_REACH) : WGSL_COUNT_MARK, 'sparseGridOK');
+        pipe('bitmapReset', 'liquid.bitmapReset',      WGSL_BITMAP_RESET, 'sparseGridOK');
+        pipe('blockCompact', 'liquid.blockCompact',     WGSL_BLOCK_COMPACT, 'sparseGridOK');
+        pipe('scanLocalSparse', 'liquid.scanLocalSparse',  WGSL_SCAN_LOCAL_SPARSE, 'sparseGridOK');
+        pipe('scanBlocksSparse', 'liquid.scanBlocksSparse', WGSL_SCAN_BLOCKS_SPARSE, 'sparseGridOK');
+        pipe('scanAddSparse', 'liquid.scanAddSparse',    WGSL_SCAN_ADD_SPARSE, 'sparseGridOK');
+        pipe('clearCountSparse', 'liquid.clearCountSparse', WGSL_CLEAR_COUNT_SPARSE, 'sparseGridOK');
         instance.sparseGridOK = true;
       } catch (eSp) {
         try { console.log('LiquidWGPU v15: sparse grid pipelines failed (' + ((eSp && eSp.message) || eSp) + ') — dense grid drives.'); } catch (_) {}
@@ -9943,14 +9942,14 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
       {binding:12,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}});
     var snowBGL = dev.createBindGroupLayout({label:'snow.countBGL',entries:snowEntries});
     var snowLayout = dev.createPipelineLayout({bindGroupLayouts:[snowBGL]});
-    function snowCountPipe(label, mark) {
-      return dev.createComputePipeline({label:label,layout:snowLayout,
+    function snowCountPipe(key, label, mark) {
+      queuePipeline(instance, instance.pipe, key, {label:label,layout:snowLayout,
         compute:{module:dev.createShaderModule({code:WGSL_GRID_COMMON+snowCountKernel(mark)}),entryPoint:'main'}});
     }
-    instance.pipe.resetSnowDispatch = dev.createComputePipeline({label:'snow.resetSpatialDispatch',layout:snowLayout,
+    queuePipeline(instance, instance.pipe, 'resetSnowDispatch', {label:'snow.resetSpatialDispatch',layout:snowLayout,
       compute:{module:dev.createShaderModule({code:WGSL_GRID_COMMON+snowCountKernel(false)}),entryPoint:'resetDispatch'}});
-    instance.pipe.countSnow = snowCountPipe('snow.countCells',false);
-    if (instance.sparseCapable) instance.pipe.countSnowMark = snowCountPipe('snow.countCellsMark',true);
+    snowCountPipe('countSnow', 'snow.countCells',false);
+    if (instance.sparseCapable) snowCountPipe('countSnowMark', 'snow.countCellsMark',true);
     var snowBinds = bgEntries.filter(function(e) { return [0,1,2,6,8].indexOf(e.binding) >= 0; });
     snowBinds.push({binding:11,resource:{buffer:instance.buf.flag}},
       {binding:12,resource:{buffer:instance.buf.snowGrainDispatch}});
@@ -10021,28 +10020,27 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
     }
     var bgl = dev.createBindGroupLayout({ label: 'liquid.p2gBGL', entries: entries });
     var layout = dev.createPipelineLayout({ bindGroupLayouts: [bgl] });
-    function pipe(label, body) {
-      return dev.createComputePipeline({
+    function pipe(key, label, body, fallback) {
+      queuePipeline(instance, instance.p2gPipe, key, {
         label: label,
         layout: layout,
         compute: {
           module: dev.createShaderModule({ code: toyNativeShader(instance, WGSL_P2G_COMMON + body) }),
           entryPoint: 'main'
         }
-      });
+      }, fallback);
     }
-    instance.p2gPipe = {
-      clear:     pipe('liquid.p2gClear',     WGSL_P2G_CLEAR),
-      scatter:   pipe('liquid.p2gScatter',   WGSL_P2G_SCATTER),
-      normalize: pipe('liquid.p2gNormalize', WGSL_P2G_NORMALIZE)
-    };
+    instance.p2gPipe = {};
+    pipe('clear', 'liquid.p2gClear',     WGSL_P2G_CLEAR);
+    pipe('scatter', 'liquid.p2gScatter',   WGSL_P2G_SCATTER);
+    pipe('normalize', 'liquid.p2gNormalize', WGSL_P2G_NORMALIZE);
     instance.sparseP2GOK = false;
     if (instance.sparseCapable) {
       try {
-        instance.p2gPipe.normalizeSparse = pipe('liquid.p2gNormalizeSparse',
-          sparseListBind(10) + cellEntrySparse(WGSL_P2G_NORMALIZE_BODY));
-        instance.p2gPipe.clearSparse = pipe('liquid.p2gClearSparse',
-          sparseListBind(10) + cellEntrySparse(WGSL_CLEAR_P2G_SPARSE_BODY));
+        pipe('normalizeSparse', 'liquid.p2gNormalizeSparse',
+          sparseListBind(10) + cellEntrySparse(WGSL_P2G_NORMALIZE_BODY), 'sparseP2GOK');
+        pipe('clearSparse', 'liquid.p2gClearSparse',
+          sparseListBind(10) + cellEntrySparse(WGSL_CLEAR_P2G_SPARSE_BODY), 'sparseP2GOK');
         instance.sparseP2GOK = true;
       } catch (eSp) {
         try { console.log('LiquidWGPU v15: sparse P2G pipelines failed (' + ((eSp && eSp.message) || eSp) + ') — dense grid drives.'); } catch (_) {}
@@ -10117,8 +10115,8 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
       entries: pEntries
     });
     var pLayout = dev.createPipelineLayout({ bindGroupLayouts: [pBgl] });
-    function pPipe(label, body) {
-      return dev.createComputePipeline({
+    function pPipe(key, label, body, fallback) {
+      queuePipeline(instance, instance.grid2Pipe, key, {
         label: label,
         layout: pLayout,
         compute: {
@@ -10130,7 +10128,7 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
           }),
           entryPoint: 'main'
         }
-      });
+      }, fallback);
     }
 
     // --- grid-update layout: uniform + 8 storage buffers (bindings 1..8)
@@ -10172,67 +10170,66 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
     // GameParams binding line for the grid-update layout (binding 9).
     var gameBindGrid = '\n@group(0) @binding(9) var<uniform> gameP : GameParams;\n';
 
-    function uPipe(label, code) {
+    function uPipe(key, label, code, fallback) {
       if (instance.curveBoundary) code = instance.curveBoundary.specialize(code,13);
-      return dev.createComputePipeline({
+      queuePipeline(instance, instance.grid2Pipe, key, {
         label: label,
         layout: uLayout,
         compute: {
           module: dev.createShaderModule({ code: code }),
           entryPoint: 'main'
         }
-      });
+      }, fallback);
     }
-    instance.grid2Pipe = {
-      clearDV:    pPipe('liquid.clearDV',      WGSL_DV_CLEAR),
-      pressure:   pPipe('liquid.gridPressure', WGSL_GRID_PRESSURE),
-      // v25.56 BATH B1: per-cell heat mass-normalize (pressure layout).
-      heatNormalize: pPipe('liquid.heatNormalize', cellEntryDense(WGSL_HEAT_NORMALIZE_BODY)),
-      // Stage 8 — gridUpdate carries the game-coupled wake code: the
-      // GameParams struct + binding + gridWake() before the kernel body
-      // that calls it. v14.26 — the SimParams struct + its binding (10)
-      // so the kernel can read `sp` (live gravity). v15.1 — the wake
-      // terrain block (binding 12 + wakeLineClear) for plume occlusion.
-      gridUpdate: uPipe('liquid.gridUpdate',
+    instance.grid2Pipe = {};
+    pPipe('clearDV', 'liquid.clearDV',      WGSL_DV_CLEAR);
+    pPipe('pressure', 'liquid.gridPressure', WGSL_GRID_PRESSURE);
+    // v25.56 BATH B1: per-cell heat mass-normalize (pressure layout).
+    pPipe('heatNormalize', 'liquid.heatNormalize', cellEntryDense(WGSL_HEAT_NORMALIZE_BODY));
+    // Stage 8 — gridUpdate carries the game-coupled wake code: the
+    // GameParams struct + binding + gridWake() before the kernel body
+    // that calls it. v14.26 — the SimParams struct + its binding (10)
+    // so the kernel can read `sp` (live gravity). v15.1 — the wake
+    // terrain block (binding 12 + wakeLineClear) for plume occlusion.
+    uPipe('gridUpdate', 'liquid.gridUpdate',
         WGSL_GRID2_PRELUDE + WGSL_GRIDUPDATE_BUFS +
         WGSL_GAME_PARAMS + gameBindGrid +
         WGSL_GUEST_GEOMETRY +
         WGSL_SIM_PARAMS + simBind(10) +
         WGSL_WAKE_TERRAIN + WGSL_GRID_WAKE +
-        WGSL_GRID_UPDATE)
-    };
+        WGSL_GRID_UPDATE);
     if (instance.particleRegularization) {
       // Pressure companions may replace the native impulse, but density and
       // aeration still need a current particle/grid sample. Material-state
       // companions are excluded at dispatch because they own aux.x.
       var densityEnd = WGSL_GRID_PRESSURE.indexOf('  // Weakly-compressible pressure.');
       if (densityEnd < 0) throw new Error('Water density gather marker differs.');
-      instance.grid2Pipe.densityOnly = pPipe('liquid.measureDensity',
+      pPipe('densityOnly', 'liquid.measureDensity',
         WGSL_GRID_PRESSURE.slice(0, densityEnd) + '}\n');
     }
     instance.sparseGrid2OK = false;
     if (instance.sparseCapable) {
       try {
         // v15.0 — same physics text as the dense gridUpdate, sparse entry.
-        instance.grid2Pipe.gridUpdateSparse = uPipe('liquid.gridUpdateSparse',
+        uPipe('gridUpdateSparse', 'liquid.gridUpdateSparse',
           WGSL_GRID2_PRELUDE + WGSL_GRIDUPDATE_BUFS +
           WGSL_GAME_PARAMS + gameBindGrid +
           WGSL_GUEST_GEOMETRY +
           WGSL_SIM_PARAMS + simBind(10) +
           WGSL_WAKE_TERRAIN + WGSL_GRID_WAKE +
           WGSL_GRID_UPDATE_HELPERS + sparseListBind(11) +
-          cellEntrySparse(WGSL_GRID_UPDATE_BODY));
+          cellEntrySparse(WGSL_GRID_UPDATE_BODY), 'sparseGrid2OK');
         // v15.0 — end-of-sub-step clear, grid2-layout share (DV + vel).
-        instance.grid2Pipe.clearGrid2Sparse = uPipe('liquid.clearGrid2Sparse',
+        uPipe('clearGrid2Sparse', 'liquid.clearGrid2Sparse',
           WGSL_GRID2_PRELUDE + WGSL_GRIDUPDATE_BUFS +
           sparseListBind(11) +
-          cellEntrySparse(WGSL_CLEAR_GRID2_SPARSE_BODY));
+          cellEntrySparse(WGSL_CLEAR_GRID2_SPARSE_BODY), 'sparseGrid2OK');
         // v25.56 BATH B1: sparse heat normalize + the pressure-layout
         // share of the end-of-sub-step clear (blockList at binding 10).
-        instance.grid2Pipe.heatNormalizeSparse = pPipe('liquid.heatNormalizeSparse',
-          sparseListBind(10) + cellEntrySparse(WGSL_HEAT_NORMALIZE_BODY));
-        instance.grid2Pipe.heatClearSparse = pPipe('liquid.heatClearSparse',
-          sparseListBind(10) + cellEntrySparse(WGSL_HEAT_CLEAR_SPARSE_BODY));
+        pPipe('heatNormalizeSparse', 'liquid.heatNormalizeSparse',
+          sparseListBind(10) + cellEntrySparse(WGSL_HEAT_NORMALIZE_BODY), 'sparseGrid2OK');
+        pPipe('heatClearSparse', 'liquid.heatClearSparse',
+          sparseListBind(10) + cellEntrySparse(WGSL_HEAT_CLEAR_SPARSE_BODY), 'sparseGrid2OK');
         instance.sparseGrid2OK = true;
       } catch (eSp) {
         try { console.log('LiquidWGPU v15: sparse grid2 pipelines failed (' + ((eSp && eSp.message) || eSp) + ') — dense grid drives.'); } catch (_) {}
@@ -10316,7 +10313,7 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
       entries: bEntries
     });
     var bLayout = dev.createPipelineLayout({ bindGroupLayouts: [bBgl] });
-    instance.grid2Pipe.gridBoundary = dev.createComputePipeline({
+    queuePipeline(instance, instance.grid2Pipe, 'gridBoundary', {
       label: 'liquid.gridBoundary',
       layout: bLayout,
       compute: {
@@ -10330,7 +10327,7 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
     });
     if (instance.sparseCapable && instance.sparseGrid2OK) {
       try {
-        instance.grid2Pipe.gridBoundarySparse = dev.createComputePipeline({
+        queuePipeline(instance, instance.grid2Pipe, 'gridBoundarySparse', {
           label: 'liquid.gridBoundarySparse',
           layout: bLayout,
           compute: {
@@ -10340,7 +10337,7 @@ fn fs(i : DOut) -> @location(0) vec4<f32> {
             }),
             entryPoint: 'main'
           }
-        });
+        }, 'sparseGrid2OK');
       } catch (eSp) {
         instance.sparseGrid2OK = false;
         try { console.log('LiquidWGPU v15: sparse boundary pipeline failed (' + ((eSp && eSp.message) || eSp) + ') — dense grid drives.'); } catch (_) {}
@@ -10472,7 +10469,7 @@ struct P2GParams {
   }
 `;
     try {
-      instance.cellStatePipe = dev.createComputePipeline({
+      queuePipeline(instance, instance, 'cellStatePipe', {
         label: 'liquid.cellState',
         layout: 'auto',
         compute: {
@@ -10482,21 +10479,22 @@ struct P2GParams {
           }),
           entryPoint: 'main'
         }
-      });
-      instance.cellStateBG = dev.createBindGroup({
-        label: 'liquid.cellStateBG',
-        layout: instance.cellStatePipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: instance.paramsBuf } },
-          { binding: 4, resource: { buffer: instance.simParamsBuf } },
-          { binding: 5, resource: { buffer: instance.buf.cellVX } },
-          { binding: 6, resource: { buffer: instance.buf.cellVY } },
-          { binding: 7, resource: { buffer: instance.buf.cellMass } },
-          { binding: 8, resource: { buffer: instance.buf.calmCell } }
-        ]
+      }, true, function () {
+        instance.cellStateBG = dev.createBindGroup({
+          label: 'liquid.cellStateBG',
+          layout: instance.cellStatePipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: instance.paramsBuf } },
+            { binding: 4, resource: { buffer: instance.simParamsBuf } },
+            { binding: 5, resource: { buffer: instance.buf.cellVX } },
+            { binding: 6, resource: { buffer: instance.buf.cellVY } },
+            { binding: 7, resource: { buffer: instance.buf.cellMass } },
+            { binding: 8, resource: { buffer: instance.buf.calmCell } }
+          ]
+        });
       });
       if (instance.sparseCapable && instance.sparseGrid2OK) {
-        instance.cellStatePipeSparse = dev.createComputePipeline({
+        queuePipeline(instance, instance, 'cellStatePipeSparse', {
           label: 'liquid.cellStateSparse',
           layout: 'auto',
           compute: {
@@ -10506,19 +10504,20 @@ struct P2GParams {
             }),
             entryPoint: 'main'
           }
-        });
-        instance.cellStateBGSparse = dev.createBindGroup({
-          label: 'liquid.cellStateBGSparse',
-          layout: instance.cellStatePipeSparse.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: instance.paramsBuf } },
-            { binding: 4, resource: { buffer: instance.simParamsBuf } },
-            { binding: 5, resource: { buffer: instance.buf.cellVX } },
-            { binding: 6, resource: { buffer: instance.buf.cellVY } },
-            { binding: 7, resource: { buffer: instance.buf.cellMass } },
-            { binding: 8, resource: { buffer: instance.buf.calmCell } },
-            { binding: 9, resource: { buffer: instance.buf.blockList } }
-          ]
+        }, true, function () {
+          instance.cellStateBGSparse = dev.createBindGroup({
+            label: 'liquid.cellStateBGSparse',
+            layout: instance.cellStatePipeSparse.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: instance.paramsBuf } },
+              { binding: 4, resource: { buffer: instance.simParamsBuf } },
+              { binding: 5, resource: { buffer: instance.buf.cellVX } },
+              { binding: 6, resource: { buffer: instance.buf.cellVY } },
+              { binding: 7, resource: { buffer: instance.buf.cellMass } },
+              { binding: 8, resource: { buffer: instance.buf.calmCell } },
+              { binding: 9, resource: { buffer: instance.buf.blockList } }
+            ]
+          });
         });
       }
     } catch (eCs) {
@@ -10737,21 +10736,20 @@ struct P2GParams {
       ]
     });
     var layout = dev.createPipelineLayout({ bindGroupLayouts: [bgl] });
-    instance.g2pPipe = {
-      gather: dev.createComputePipeline({
-        label: 'liquid.g2pGather',
-        layout: layout,
-        compute: {
-          // v14.26 — the SimParams struct + its binding (7) so the gather
-          // reads the live motion-scale / damping / aeration constants.
-          module: dev.createShaderModule({
-            code: toyNativeShader(instance, WGSL_G2P_PRELUDE + WGSL_SIM_PARAMS + simBind(7) +
-                  WGSL_G2P_GATHER)
-          }),
-          entryPoint: 'main'
-        }
-      })
-    };
+    instance.g2pPipe = {};
+    queuePipeline(instance, instance.g2pPipe, 'gather', {
+      label: 'liquid.g2pGather',
+      layout: layout,
+      compute: {
+        // v14.26 — the SimParams struct + its binding (7) so the gather
+        // reads the live motion-scale / damping / aeration constants.
+        module: dev.createShaderModule({
+          code: toyNativeShader(instance, WGSL_G2P_PRELUDE + WGSL_SIM_PARAMS + simBind(7) +
+                WGSL_G2P_GATHER)
+        }),
+        entryPoint: 'main'
+      }
+    });
     instance.g2pBG = dev.createBindGroup({
       label: 'liquid.g2pBG',
       layout: bgl,
@@ -10901,7 +10899,7 @@ struct P2GParams {
         [{binding:15,visibility:GPUShaderStage.COMPUTE,buffer:{type:'uniform'}}])});
       var curveCode=instance.curveBoundary.specialize(WGSL_GAME_PARAMS+WGSL_COLLIDE_PRELUDE+
         WGSL_GUEST_GEOMETRY+WGSL_SIM_PARAMS+simBind(6)+WGSL_COLLIDE,15);
-      instance.curveCollision=dev.createComputePipeline({label:'liquid.curveCollision',
+      queuePipeline(instance, instance, 'curveCollision', {label:'liquid.curveCollision',
         layout:dev.createPipelineLayout({bindGroupLayouts:[curveBGL]}),
         compute:{module:dev.createShaderModule({code:curveCode}),entryPoint:'main'}});
       instance.curveCollisionBGs=instance.gameParamsBufs.map(function(gameBuffer,slot){
@@ -10929,21 +10927,20 @@ struct P2GParams {
     instance.liquidEscapeWide = !instance.toyNativeFactory;
     var liquidModule = dev.createShaderModule({code:toyNativeShader(instance, WGSL_GAME_PARAMS+WGSL_COLLIDE_PRELUDE+
       WGSL_GUEST_GEOMETRY+WGSL_SIM_PARAMS+simBind(6)+(instance.liquidEscapeWide ? liquidGameCollide() : WGSL_LIQUID_COLLIDE))});
-    instance.collidePipe = {
-      collide: dev.createComputePipeline({
-        label: 'liquid.collideMove',
-        layout: liquidLayout,
-        compute: {
-          // Stage 8 — WGSL_GAME_PARAMS prepended: the collide prelude's
-          // binding-5 decl references the GameParams struct, and the
-          // miner test in WGSL_COLLIDE reads its player lane + the miner
-          // silhouette consts. v14.26 — the SimParams struct + its binding
-          // (6) so WGSL_COLLIDE can read the live per-fluid restitution.
-          module: liquidModule,
-          entryPoint: 'main'
-        }
-      })
-    };
+    instance.collidePipe = {};
+    queuePipeline(instance, instance.collidePipe, 'collide', {
+      label: 'liquid.collideMove',
+      layout: liquidLayout,
+      compute: {
+        // Stage 8 — WGSL_GAME_PARAMS prepended: the collide prelude's
+        // binding-5 decl references the GameParams struct, and the
+        // miner test in WGSL_COLLIDE reads its player lane + the miner
+        // silhouette consts. v14.26 — the SimParams struct + its binding
+        // (6) so WGSL_COLLIDE can read the live per-fluid restitution.
+        module: liquidModule,
+        entryPoint: 'main'
+      }
+    });
     // Machine mode may replace only the static terrain response. The factory
     // allocates nothing until called; the default shaders and pipeline stay
     // intact. Guest collision and its fallback use the existing source.
@@ -11058,8 +11055,8 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         fallbackPipeline:customGuestSkin || pointWater ? dev.createComputePipeline({label:'liquid.machineFallback',
           layout:liquidFallbackLayout,compute:{module:module,entryPoint:'liquidCompactFallback'}}) : null};
     };
-    instance.collidePipe.liquidResetFallback = dev.createComputePipeline({label:'liquid.resetFallback',layout:liquidLayout,compute:{module:liquidModule,entryPoint:'resetLiquidFallback'}});
-    instance.collidePipe.liquidFallback = dev.createComputePipeline({label:'liquid.fallback',layout:liquidFallbackLayout,compute:{module:liquidModule,entryPoint:instance.liquidEscapeWide ? 'liquidEscape' : 'liquidCompactFallback'}});
+    queuePipeline(instance, instance.collidePipe, 'liquidResetFallback', {label:'liquid.resetFallback',layout:liquidLayout,compute:{module:liquidModule,entryPoint:'resetLiquidFallback'}});
+    queuePipeline(instance, instance.collidePipe, 'liquidFallback', {label:'liquid.fallback',layout:liquidFallbackLayout,compute:{module:liquidModule,entryPoint:instance.liquidEscapeWide ? 'liquidEscape' : 'liquidCompactFallback'}});
     var snowEntries = bglEntries.slice();
     snowEntries.push({binding:9,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}});
     snowEntries.push({binding:10,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}},{binding:11,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}});
@@ -11072,16 +11069,16 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     var snowBGL = dev.createBindGroupLayout({label:'snow.primaryBGL',entries:terrainEntries});
     var snowLayout = dev.createPipelineLayout({bindGroupLayouts:[snowBGL]});
     var snowModule = dev.createShaderModule({code:WGSL_GAME_PARAMS+WGSL_COLLIDE_PRELUDE+WGSL_GUEST_GEOMETRY+WGSL_SIM_PARAMS+simBind(6)+WGSL_SNOW_COLLIDE});
-    instance.collidePipe.snow = dev.createComputePipeline({label:'snow.collide',layout:snowLayout,compute:{module:snowModule,entryPoint:'main'}});
-    instance.collidePipe.snowResetFallback = dev.createComputePipeline({label:'snow.resetFallback',layout:snowLayout,compute:{module:snowModule,entryPoint:'resetSnowFallback'}});
-    instance.collidePipe.snowFallback = dev.createComputePipeline({label:'snow.fallback',layout:fallbackLayout,compute:{module:snowModule,entryPoint:'snowFallback'}});
-    instance.collidePipe.snowGuestPrimary = dev.createComputePipeline({label:'snow.guestPrimary',layout:guestLayout,compute:{module:snowModule,entryPoint:'snowGuestPrimary'}});
+    queuePipeline(instance, instance.collidePipe, 'snow', {label:'snow.collide',layout:snowLayout,compute:{module:snowModule,entryPoint:'main'}});
+    queuePipeline(instance, instance.collidePipe, 'snowResetFallback', {label:'snow.resetFallback',layout:snowLayout,compute:{module:snowModule,entryPoint:'resetSnowFallback'}});
+    queuePipeline(instance, instance.collidePipe, 'snowFallback', {label:'snow.fallback',layout:fallbackLayout,compute:{module:snowModule,entryPoint:'snowFallback'}});
+    queuePipeline(instance, instance.collidePipe, 'snowGuestPrimary', {label:'snow.guestPrimary',layout:guestLayout,compute:{module:snowModule,entryPoint:'snowGuestPrimary'}});
     // Intermediate grain passes resolve terrain, rig, world bounds and the
     // bath bowl with this kernel; resident skins are resolved once per grain
     // tick, after its final contact (see runFrame).
     var snowTerrainSource = WGSL_SNOW_COLLIDE.replace(snowTerrainQueue, '');
     if (snowTerrainSource === WGSL_SNOW_COLLIDE) throw new Error('snow terrain-only kernel unavailable');
-    instance.collidePipe.snowTerrain = dev.createComputePipeline({label:'snow.collideTerrain',layout:snowLayout,compute:{module:dev.createShaderModule({code:WGSL_GAME_PARAMS+WGSL_COLLIDE_PRELUDE+WGSL_GUEST_GEOMETRY+WGSL_SIM_PARAMS+simBind(6)+snowTerrainSource}),entryPoint:'main'}});
+    queuePipeline(instance, instance.collidePipe, 'snowTerrain', {label:'snow.collideTerrain',layout:snowLayout,compute:{module:dev.createShaderModule({code:WGSL_GAME_PARAMS+WGSL_COLLIDE_PRELUDE+WGSL_GUEST_GEOMETRY+WGSL_SIM_PARAMS+simBind(6)+snowTerrainSource}),entryPoint:'main'}});
     instance.collideBGs = [];
     for (var cbs = 0; cbs < frameSlots(instance); cbs++) {
       instance.collideBGs.push(dev.createBindGroup({
@@ -11187,11 +11184,11 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
           { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } }
         ]
       });
-      instance.declumpPipe = dev.createComputePipeline({
+      queuePipeline(instance, instance, 'declumpPipe', {
         label: 'liquid.declump',
         layout: dev.createPipelineLayout({ bindGroupLayouts: [dclBGL] }),
         compute: { module: dev.createShaderModule({ code: toyNativeShader(instance, WGSL_DECLUMP) }), entryPoint: 'main' }
-      });
+      }, 'declumpReady');
       instance.declumpBG = dev.createBindGroup({
         label: 'liquid.declumpBG',
         layout: dclBGL,
@@ -11461,7 +11458,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     for (var binding = 1; binding <= 8; binding++) entries.push({ binding: binding,
       visibility: GPUShaderStage.COMPUTE, buffer: { type: binding === 1 ? 'storage' : 'read-only-storage' } });
     var layout = dev.createBindGroupLayout({ label: 'liquid.waterSpacingBGL', entries: entries });
-    instance.waterSpacingPipe = dev.createComputePipeline({ label: 'liquid.waterSpacing',
+    queuePipeline(instance, instance, 'waterSpacingPipe', { label: 'liquid.waterSpacing',
       layout: dev.createPipelineLayout({ bindGroupLayouts: [layout] }),
       compute: { module: dev.createShaderModule({ code: toyNativeShader(instance, source) }), entryPoint: 'main' } });
     instance.waterSpacingBG = dev.createBindGroup({ label: 'liquid.waterSpacingBG', layout: layout,
@@ -11637,7 +11634,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     instance.terrainRenderHost = new Float32Array(4);
     instance.terrainRenderSampler = dev.createSampler({ minFilter: 'linear', magFilter: 'linear' });
     var mod = dev.createShaderModule({ code: toyNativeShader(instance, WGSL_TERRAIN_RENDER + WGSL_RENDER) });
-    instance.renderPipeline = dev.createRenderPipeline({
+    queuePipeline(instance, instance, 'renderPipeline', {
       label: 'liquid.renderPipeline',
       layout: dev.createPipelineLayout({ bindGroupLayouts: [bgl, instance.terrainRenderBGL] }),
       vertex: { module: mod, entryPoint: 'vs' },
@@ -11657,7 +11654,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         }]
       },
       primitive: { topology: 'triangle-list' }
-    });
+    }, 'renderReady');
     instance.renderBGL = bgl;
     instance.renderBG = dev.createBindGroup({
       label: 'liquid.renderBG',
@@ -11679,7 +11676,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     // Wrapped so a build failure never takes down the live renderer.
     try {
       var dotMod = dev.createShaderModule({ code: toyNativeShader(instance, WGSL_DBG_DOTS) });
-      instance.dbgDotsPipeline = dev.createRenderPipeline({
+      queuePipeline(instance, instance, 'dbgDotsPipeline', {
         label: 'liquid.dbgDots',
         layout: dev.createPipelineLayout({ bindGroupLayouts: [bgl] }),
         vertex: { module: dotMod, entryPoint: 'vs' },
@@ -11695,7 +11692,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
           }]
         },
         primitive: { topology: 'triangle-list' }
-      });
+      }, true);
     } catch (eDot) {
       instance.dbgDotsPipeline = null;
       try { console.log('LiquidWGPU: dbg-dots pipeline build failed (' + ((eDot && eDot.message) || eDot) + ')'); } catch (_) {}
@@ -11734,15 +11731,15 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         },
         primitive: { topology: 'triangle-strip' }
       };
-      instance.surfFieldPipeline = dev.createRenderPipeline(fieldDescriptor);
+      queuePipeline(instance, instance, 'surfFieldPipeline', fieldDescriptor, 'surfReady');
       // Most scenes hold no mineral liquid. Leaving its target out of the pass
       // saves nearly half of the splat pass's memory traffic. The texture keeps
       // the zeros it was last cleared to (see runRender).
-      instance.surfFieldNoPigment = dev.createRenderPipeline(Object.assign({}, fieldDescriptor, { label: 'liquid.surfFieldPlain',
-        fragment: Object.assign({}, fieldDescriptor.fragment, { targets: [fieldDescriptor.fragment.targets[0], null, fieldDescriptor.fragment.targets[2]] }) }));
+      queuePipeline(instance, instance, 'surfFieldNoPigment', Object.assign({}, fieldDescriptor, { label: 'liquid.surfFieldPlain',
+        fragment: Object.assign({}, fieldDescriptor.fragment, { targets: [fieldDescriptor.fragment.targets[0], null, fieldDescriptor.fragment.targets[2]] }) }), 'surfReady');
       if (instance.surfaceFromPositions) {
         var supportMod = dev.createShaderModule({ code: toyNativeShader(instance, WGSL_SURFACE_COMMON + WGSL_SURFACE_SUPPORT) });
-        instance.surfSupportPipeline = dev.createRenderPipeline({
+        queuePipeline(instance, instance, 'surfSupportPipeline', {
           label: 'liquid.positionSupport', layout: fieldDescriptor.layout,
           vertex: { module: supportMod, entryPoint: 'vs' },
           fragment: { module: supportMod, entryPoint: 'fs', targets: [{
@@ -11751,17 +11748,17 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
               alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }
             }
           }] }, primitive: fieldDescriptor.primitive
-        });
+        }, 'surfReady');
         instance.surfReconstructBGL = dev.createBindGroupLayout({ label: 'liquid.positionReconstructionBGL',
           entries: renderEntries.concat([{ binding: 6, visibility: GPUShaderStage.VERTEX,
             texture: { sampleType: 'unfilterable-float' } }]) });
         var reconstructMod = dev.createShaderModule({ code: toyNativeShader(instance, WGSL_SURFACE_COMMON + WGSL_SURFACE_RECONSTRUCT) });
-        instance.surfReconstructPipeline = dev.createRenderPipeline(Object.assign({}, fieldDescriptor, {
+        queuePipeline(instance, instance, 'surfReconstructPipeline', Object.assign({}, fieldDescriptor, {
           label: 'liquid.positionReconstruction',
           layout: dev.createPipelineLayout({ bindGroupLayouts: [instance.surfReconstructBGL] }),
           vertex: { module: reconstructMod, entryPoint: 'vs' },
           fragment: Object.assign({}, fieldDescriptor.fragment, { module: reconstructMod })
-        }));
+        }), 'surfReady');
       }
       instance.surfCompositeBGL = dev.createBindGroupLayout({
         label: 'liquid.surfCompositeBGL',
@@ -11782,21 +11779,21 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       ]});
       if (instance.liquid && instance.liquid.getReflection) {
         var survey=dev.createShaderModule({label:'liquid.waterlines', code:WGSL_SURFACE_COMMON+WGSL_SURFACE_TILE_LAKE+WGSL_WATERLINES});
-        instance.lakeSurvey=dev.createComputePipeline({label:'liquid.waterlines',layout:'auto',
-          compute:{module:survey,entryPoint:'waterlines'}});
+        queuePipeline(instance, instance, 'lakeSurvey', {label:'liquid.waterlines',layout:'auto',
+          compute:{module:survey,entryPoint:'waterlines'}}, 'surfReady');
         var fit=dev.createShaderModule({label:'liquid.fitSurface', code:WGSL_SURFACE_COMMON+WGSL_SURFACE_TILE_LAKE+WGSL_LAKE_FIT});
-        instance.lakeFit=dev.createComputePipeline({label:'liquid.fitSurface',layout:'auto',
-          compute:{module:fit,entryPoint:'fitSurface'}});
+        queuePipeline(instance, instance, 'lakeFit', {label:'liquid.fitSurface',layout:'auto',
+          compute:{module:fit,entryPoint:'fitSurface'}}, 'surfReady');
         var swell=dev.createShaderModule({label:'liquid.fitSwell', code:WGSL_SURFACE_COMMON+WGSL_SURFACE_TILE_LAKE+WGSL_LAKE_SWELL});
-        instance.lakeSwell=dev.createComputePipeline({label:'liquid.fitSwell',layout:'auto',
-          compute:{module:swell,entryPoint:'fitSwell'}});
+        queuePipeline(instance, instance, 'lakeSwell', {label:'liquid.fitSwell',layout:'auto',
+          compute:{module:swell,entryPoint:'fitSwell'}}, 'surfReady');
       }
       buildSurfaceTiles(instance);
       var compMod = dev.createShaderModule({ label:'liquid.opticalSurface',
         code: WGSL_TERRAIN_RENDER + WGSL_SURFACE_COMMON + WGSL_LAKE_OPTICS + WGSL_SURFACE_COMPOSITE + WGSL_SURFACE_TILE_QUADS });
       var surfaceLayout = dev.createPipelineLayout({bindGroupLayouts:[
         instance.surfCompositeBGL, instance.terrainRenderBGL, instance.lakeBGL]});
-      instance.surfCompositePipeline = dev.createRenderPipeline({
+      queuePipeline(instance, instance, 'surfCompositePipeline', {
         label: 'liquid.surfComposite',
         layout: surfaceLayout,
         vertex: { module: compMod, entryPoint: 'vs' },
@@ -11812,8 +11809,8 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
           }]
         },
         primitive: { topology: 'triangle-list' }
-      });
-      instance.surfTilePipeline = dev.createRenderPipeline({
+      }, 'surfReady');
+      queuePipeline(instance, instance, 'surfTilePipeline', {
         label: 'liquid.surfTiles',
         layout: dev.createPipelineLayout({bindGroupLayouts:[
           instance.surfCompositeBGL, instance.terrainRenderBGL, instance.lakeBGL, instance.surfTiles.readBGL]}),
@@ -11822,9 +11819,9 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
           color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
           alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } } }] },
         primitive: { topology: 'triangle-strip' }
-      });
-      if (instance.lakeSurvey) {
-        instance.lakeReturn=dev.createRenderPipeline({
+      }, 'surfReady');
+      if (instance.liquid && instance.liquid.getReflection) {
+        queuePipeline(instance, instance, 'lakeReturn', {
           label:'liquid.glassReturn',layout:surfaceLayout,
           vertex:{module:compMod,entryPoint:'returnVS'},
           fragment:{module:compMod,entryPoint:'returnFS',targets:[{
@@ -11833,7 +11830,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
               alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha',operation:'add'}
             }
           }]}, primitive:{topology:'triangle-list'}
-        });
+        }, 'surfReady');
       }
       instance.surfReady = true;
     } catch (eSurf) {
@@ -11858,7 +11855,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
         ]
       });
       var dropMod = dev.createShaderModule({ code: toyNativeShader(instance, WGSL_TERRAIN_RENDER + WGSL_SURFACE_COMMON + WGSL_SURFACE_DROPLETS) });
-      function particlePipeline(label, entryPoint) { return dev.createRenderPipeline({
+      function particlePipeline(key, label, entryPoint) { queuePipeline(instance, instance, key, {
         label: label,
         layout: dev.createPipelineLayout({ bindGroupLayouts: [instance.surfDropletBGL, instance.terrainRenderBGL] }),
         vertex: { module: dropMod, entryPoint: entryPoint },
@@ -11874,9 +11871,9 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
           }]
         },
         primitive: { topology: 'triangle-strip' }
-      }); }
-      instance.surfDropletPipeline = particlePipeline('liquid.surfDroplets', 'vs');
-      instance.surfGrainPipeline = particlePipeline('liquid.surfGrains', 'vsGrains');
+      }, true); }
+      particlePipeline('surfDropletPipeline', 'liquid.surfDroplets', 'vs');
+      particlePipeline('surfGrainPipeline', 'liquid.surfGrains', 'vsGrains');
     } catch (eDrop) {
       instance.surfDropletPipeline = null;
       instance.surfGrainPipeline = null;
@@ -11902,7 +11899,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       // Resident particles, then draw-only flakes: same tiles, different counts.
       spans: [0, 1].map(function (i) { return dev.createBuffer({ label: 'liquid.surfaceTileSpan' + i, size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); }) };
     ['mark', 'grow', 'reset'].forEach(function (name) {
-      tiles[name] = dev.createComputePipeline({ label: 'liquid.tiles.' + name, layout: layout, compute: { module: module, entryPoint: name } });
+      queuePipeline(instance, tiles, name, { label: 'liquid.tiles.' + name, layout: layout, compute: { module: module, entryPoint: name } }, 'surfReady');
     });
   }
 
@@ -12970,14 +12967,14 @@ fn removeRows(@builtin(global_invocation_id) id:vec3u) {
     });
     instance.opsHost = new Float32Array(OPS_CAPACITY);
     instance.opsParamsHost = new Uint32Array(4);
-    instance.opsPipe = dev.createComputePipeline({
+    queuePipeline(instance, instance, 'opsPipe', {
       label: 'liquid.opsReplay',
       layout: dev.createPipelineLayout({ bindGroupLayouts: [bgl] }),
       compute: {
         module: dev.createShaderModule({ code: WGSL_OPS_REPLAY }),
         entryPoint: 'main'
       }
-    });
+    }, 'opsReady');
     instance.opsBG = dev.createBindGroup({
       label: 'liquid.opsBG',
       layout: bgl,
@@ -13576,7 +13573,7 @@ fn pressureFused(@builtin(local_invocation_id) lid:vec3u) {
     var bgl=dev.createBindGroupLayout({entries:entries}),layout=dev.createPipelineLayout({bindGroupLayouts:[bgl]});
     var module=dev.createShaderModule({code:WGSL_SNOW_BOUNDARY});instance.snowBoundaryPipes={};
     ['clear','splat','prepare','pressure','finish'].forEach(function(name){
-      instance.snowBoundaryPipes[name]=dev.createComputePipeline({label:'snow.air.'+name,layout:layout,compute:{module:module,entryPoint:name}});
+      queuePipeline(instance, instance.snowBoundaryPipes, name, {label:'snow.air.'+name,layout:layout,compute:{module:module,entryPoint:name}});
     });
     instance.snowBoundaryBG=[0,1].map(function(ping){
       var buffers=[instance.snowGrainParams,instance.buf.pos,instance.buf.flag,instance.buf.snowAirMass,
@@ -13682,7 +13679,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     var bgl=dev.createBindGroupLayout({entries:entries}),layout=dev.createPipelineLayout({bindGroupLayouts:[bgl]});
     var module=dev.createShaderModule({code:WGSL_SNOW_GRAINS});
     instance.snowGrainPipe={};
-    ['predict','trackMotion','contacts','shield','contactsSpatial','shieldSpatial'].forEach(function(name){instance.snowGrainPipe[name]=dev.createComputePipeline({label:'snow.'+name,layout:layout,compute:{module:module,entryPoint:name}});});
+    ['predict','trackMotion','contacts','shield','contactsSpatial','shieldSpatial'].forEach(function(name){queuePipeline(instance, instance.snowGrainPipe, name, {label:'snow.'+name,layout:layout,compute:{module:module,entryPoint:name}});});
     var buffers=[instance.paramsBuf,instance.snowGrainParams,instance.buf.pos,instance.buf.snowBefore,
       instance.buf.aux,instance.buf.flag,instance.buf.affine,instance.buf.cellCount,instance.buf.cellStart,instance.buf.sortedIdx];
     var binds=buffers.map(function(buffer,index){return {binding:index,resource:{buffer:buffer}};});
@@ -13696,7 +13693,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
       {binding:1,visibility:GPUShaderStage.COMPUTE,buffer:{type:'read-only-storage'}},
       {binding:2,visibility:GPUShaderStage.COMPUTE,buffer:{type:'read-only-storage'}},
       {binding:3,visibility:GPUShaderStage.COMPUTE,buffer:{type:'storage'}}]});
-    instance.snowGatherPipe=dev.createComputePipeline({label:'snow.gatherSnapshot',layout:dev.createPipelineLayout({bindGroupLayouts:[gatherBGL]}),
+    queuePipeline(instance, instance, 'snowGatherPipe', {label:'snow.gatherSnapshot',layout:dev.createPipelineLayout({bindGroupLayouts:[gatherBGL]}),
       compute:{module:dev.createShaderModule({code:WGSL_SNOW_GATHER}),entryPoint:'gather'}});
     instance.snowGatherBG=dev.createBindGroup({layout:gatherBGL,entries:[
       {binding:0,resource:{buffer:instance.buf.snowGrainDispatch}},{binding:1,resource:{buffer:instance.buf.pos}},
@@ -13704,7 +13701,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     var initEntries=entries.filter(function(e){return [0,2,5,6].indexOf(e.binding)>=0;});
     initEntries.push({binding:14,visibility:GPUShaderStage.COMPUTE,buffer:{type:'read-only-storage'}});
     var initBGL=dev.createBindGroupLayout({entries:initEntries});
-    instance.snowGrainPipe.initMotion=dev.createComputePipeline({layout:dev.createPipelineLayout({bindGroupLayouts:[initBGL]}),compute:{module:module,entryPoint:'initMotion'}});
+    queuePipeline(instance, instance.snowGrainPipe, 'initMotion', {label:'snow.initMotion',layout:dev.createPipelineLayout({bindGroupLayouts:[initBGL]}),compute:{module:module,entryPoint:'initMotion'}});
     var initBinds=binds.filter(function(e){return [0,2,5,6].indexOf(e.binding)>=0;});
     initBinds.push({binding:14,resource:{buffer:instance.buf.cellOf}});
     instance.snowInitMotionBG=dev.createBindGroup({layout:initBGL,entries:initBinds});
@@ -14698,6 +14695,50 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
   }
 
   // ----- Device init -------------------------------------------------
+  // A long queue of synchronous pipeline builds can block the compositor,
+  // including frames from the loading worker. Collect the actual programs for
+  // this device, then let the driver compile them in parallel. Standalone
+  // builders and lazy features outside startup still return synchronously.
+  //
+  // Optional jobs either have a readiness flag to clear, or use the
+  // pipeline itself as their availability check (fallback === true).
+  function queuePipeline(instance, target, key, descriptor, fallback, bind) {
+    if (instance.startupJobs) {
+      instance.startupJobs.push({ target: target, key: key, descriptor: descriptor, fallback: fallback, bind: bind });
+      return;
+    }
+    var dev = instance.device;
+    target[key] = descriptor.compute ? dev.createComputePipeline(descriptor) : dev.createRenderPipeline(descriptor);
+    if (bind) bind();
+  }
+
+  async function compileStartup(instance) {
+    var dev = instance.device, jobs = instance.startupJobs;
+    instance.startupJobs = null;
+    var pending = new Set(jobs);
+    function report() {
+      var next = pending.values().next().value;
+      instance.opts.onStartup(jobs.length - pending.size, jobs.length, next && (next.descriptor.label || next.key));
+    }
+    report();
+    await Promise.all(jobs.map(async function (job) {
+      var d = job.descriptor;
+      try {
+        var pipeline = d.compute ? await dev.createComputePipelineAsync(d) : await dev.createRenderPipelineAsync(d);
+        if (instance.failed) throw new Error('Water startup cancelled');
+        job.target[job.key] = pipeline;
+        if (job.bind) job.bind();
+      } catch (error) {
+        if (!job.fallback || instance.failed) throw error;
+        job.target[job.key] = null;
+        if (job.fallback !== true) instance[job.fallback] = false;
+        console.warn('LiquidWGPU optional pipeline unavailable:', d.label, error);
+      }
+      pending.delete(job);
+      report();
+    }));
+  }
+
   // Async: requestAdapter -> requestDevice, asking for the adapter's
   // max storage-buffer / buffer limits. Mirrors js/particle-life.js.
   // Resolves true on success, false on any failure (CPU fallback).
@@ -14747,7 +14788,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         }
         return adapter.requestDevice({ requiredLimits: requiredLimits });
       })
-      .then(function (device) {
+      .then(async function (device) {
         instance.device = device;
         instance.queue = device.queue;
         // Surface asynchronous shader/bind validation instead of leaving a
@@ -14784,13 +14825,14 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         try { console.log('LiquidWGPU: device ready (Stage ' + STAGE + ' — CPU solver still driving).'); } catch (_) {}
         // Stage 1 — allocate the particle-state + grid buffers.
         buildBuffers(instance);
-        runStage1SelfTest(instance);
+        // The game opts into asynchronous startup. Keep the synchronous
+        // builder contract for standalone callers and solver fixtures.
+        if (instance.opts.onStartup) instance.startupJobs = [];
         // Stage 2 — build the spatial-grid pipelines and self-test the
         // count-sort. Wrapped so a WGSL compile failure can't take down
         // device init (the game keeps the CPU solver either way).
         try {
           buildGridPipelines(instance);
-          runStage2SelfTest(instance);
         } catch (e) {
           try { console.log('LiquidWGPU Stage 2: pipeline build failed — ' + ((e && e.message) || e)); } catch (_) {}
         }
@@ -14798,7 +14840,6 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         // grid scatter. Independently wrapped for the same reason.
         try {
           buildP2GPipelines(instance);
-          runStage3SelfTest(instance);
         } catch (e) {
           try { console.log('LiquidWGPU Stage 3: pipeline build failed — ' + ((e && e.message) || e)); } catch (_) {}
         }
@@ -14808,7 +14849,6 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         // down device init; the game keeps the CPU solver either way.
         try {
           buildGrid2Pipelines(instance);
-          runStage4SelfTest(instance);
         } catch (e) {
           try { console.log('LiquidWGPU Stage 4: pipeline build failed — ' + ((e && e.message) || e)); } catch (_) {}
         }
@@ -14817,7 +14857,6 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         // wrapped for the same reason.
         try {
           buildG2PPipelines(instance);
-          runStage5SelfTest(instance);
         } catch (e) {
           try { console.log('LiquidWGPU Stage 5: pipeline build failed — ' + ((e && e.message) || e)); } catch (_) {}
         }
@@ -14827,7 +14866,6 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         // same reason.
         try {
           buildCollidePipelines(instance);
-          runStage6SelfTest(instance);
         } catch (e) {
           try { console.log('LiquidWGPU Stage 6: pipeline build failed — ' + ((e && e.message) || e)); } catch (_) {}
         }
@@ -14838,7 +14876,6 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         // the CPU renderer (renderActive stays false until Stage 8).
         try {
           buildRenderPipeline(instance);
-          runStage7SelfTest(instance);
         } catch (e) {
           try { console.log('LiquidWGPU Stage 7: pipeline build failed — ' + ((e && e.message) || e)); } catch (_) {}
         }
@@ -14862,6 +14899,16 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         } catch (e) {
           try { console.log('LiquidWGPU Stage 8: readback build failed (' + ((e && e.message) || e) + '); CPU fallback.'); } catch (_) {}
         }
+        // Snow normally builds lazily on its first frame. Include it in the
+        // same batch for the game so it cannot stall the first scene draw.
+        if (instance.opts.warmSnow) buildSnowGrainPipeline(instance);
+        if (instance.startupJobs) await compileStartup(instance);
+        // Submit checks together: Stage 6 captures its buffers before Stage 7
+        // uploads, with no readback continuation in between.
+        [runStage1SelfTest, runStage2SelfTest, runStage3SelfTest, runStage4SelfTest,
+          runStage5SelfTest, runStage6SelfTest, runStage7SelfTest].forEach(function (test) {
+          try { test(instance); } catch (e) { console.warn('LiquidWGPU startup check failed:', e); }
+        });
         // v24.112 — the go-live flip is DEFERRED until the Stage 6 self-test's
         // async continuation has settled. That continuation restores its
         // captured post-G2P snapshot into the LIVE particle buffers (its
@@ -14870,8 +14917,9 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
         // resident sim kept it forever — the boot CPU classifier's frozen
         // bits rode the restore and left a permanently skipped + invisible
         // slice of the first pond on every boot. The CPU solver simply
-        // drives a moment longer; the build steps above stay synchronous.
+        // drives a moment longer while the checks finish.
         var goLive = function () {
+          if (instance.failed) return false;
           try {
             var simOK = !!(instance.buffersReady && instance.gridReady &&
               instance.p2gReady && instance.grid2Ready && instance.g2pReady &&

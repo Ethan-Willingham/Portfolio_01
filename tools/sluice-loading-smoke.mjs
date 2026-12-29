@@ -65,10 +65,11 @@ window.__loadingSmoke=(function(){
       x:player.x,y:player.y,fuel:player.fuel,money:money,topsoil:paydirt && paydirt.stored.topsoil,keys:Object.keys(keys).filter(function(k){return keys[k];}),
       touch:!!touch.active,initEvents:initEvents,revealEvents:revealEvents,loadingTicks:loadingTicks,hiddenMotion:hiddenMotion,bootError:window.__bootErr || null,
       loaderActive:SluiceLoading.active(),worldReady:!!world.length,gpuWater:!!liquidWGPU,gpuJello:!!jelloWGPU,gpuSmoke:!!smokeWGPU,
-      jelloCheck:!!(jelloWGPU && jelloWGPU.selfTestOk),cpuSlimes:jelloBodies.length,
+      jelloCheck:!!(jelloWGPU && jelloWGPU.selfTestOk),cpuSlimes:jelloBodies.length,residentsSeeded:surfaceSlimesSeeded,starters:SURFACE_SLIME_STARTERS,
       settled:introSettledFrames,preset:gm.activePreset,workerFailed:weatherBakeWorkerFailed,
       planetReady:!!planetSurface && planetSurface.lightKey !== '',moonReady:!!moonPhaseDisc,moonImageReady:moonImageReady,
       resizeCalls:resizeCalls,canvas:[canvas.width,canvas.height],cssPixels:viewW*viewH,pixelBudget:RES_PIXEL_BUDGET,choice:SluiceOptions.graphicsChoice};},
+    addResident:function(){return !!surfaceSlimeBuild(player.x + 120, SKY_ROWS * TILE - 38);},
     saveMarker:function(){money=12345;paydirt.stored.topsoil=42;saveNow('loading smoke');return money;},
     hold:function(on){window.__loadingTestHold=on;},
     recover:function(cold){
@@ -117,6 +118,15 @@ const gpuDelayProbe=`
 })();
 `;
 const earlyProbe=`
+// Hold one real compiler result while the other water programs finish.
+if (location.search.includes('cold-delayed-bundle') && window.GPUDevice) {
+  const compile = GPUDevice.prototype.createComputePipelineAsync;
+  GPUDevice.prototype.createComputePipelineAsync = function (descriptor) {
+    const result = compile.call(this, descriptor);
+    if (descriptor.label !== 'liquid.collideMove') return result;
+    return Promise.all([result, new Promise(resolve => window.__releaseCollision = resolve)]).then(pair => pair[0]);
+  };
+}
 if(location.search.indexOf('worker-blocked')>=0)window.Worker=function(){throw Error('Intentional worker denial');};
 if(location.search.indexOf('worker-hung')>=0)window.Worker=function(){this.postMessage=function(){};this.terminate=function(){};};
 if(location.search.indexOf('large-canvas-budget')>=0)addEventListener('DOMContentLoaded',function(){document.body.classList.add('gm-fs');document.body.appendChild(document.querySelector('.game-wrapper'));var css=document.createElement('style');css.textContent='.game-wrapper{width:100vw!important;max-width:none!important}.game-canvas-area{width:100%!important;height:100%!important}';document.head.appendChild(css);dispatchEvent(new Event('resize'));});
@@ -310,6 +320,27 @@ try{
   await ev('window.__loadingTestHold=true');release('/js/sluice.js');
   await until('!!window.__loadingSmoke && __loadingSmoke.state().worldReady','game initialization did not reach warmup');
   await visible('loader stays present during world warmup');await heldInput();await shot('world-warmup');
+  await until(`(() => {
+    const count = SluiceLoading.report().tasks.find(t => t.id === 'water').counts?.programs;
+    return !!window.__releaseCollision && count && count.done === count.total - 1;
+  })()`, 'water progress did not reach the held collision program', 55000);
+  const sample = `({
+    frame: __loadingFrames, percent: SluiceLoading.report().percent,
+    clock: document.getElementById('gm-loading-time').textContent,
+    work: document.getElementById('gm-loading-work').textContent,
+    detail: document.getElementById('gm-loading-meaning').textContent,
+    picture: document.getElementById('gm-loading-water').toDataURL()
+  })`;
+  await sleep(250);
+  const waiting = await ev(sample);
+  await sleep(500);
+  const later = await ev(sample);
+  check('waiting for a water program keeps the animation and clock moving',
+    later.frame > waiting.frame && waiting.picture !== later.picture && later.clock && later.clock !== waiting.clock);
+  check('the loader identifies the pending collision program without inventing progress',
+    later.detail.includes('collisions') && later.work.endsWith(' programs') && later.percent === waiting.percent && later.percent < 100);
+  await shot('collision-compile');
+  await ev('__releaseCollision()');
   await ev('__loadingSmoke.hold(false)');const first=await ready('fresh boot');await shot('fresh-ready');
   const firstLines=reports.at(-1).history.map(h=>h.text);
   check('a fresh boot generates one mine',first.generated===1 && !first.initEvents[0].savedGrid);
@@ -321,9 +352,9 @@ try{
   check('arrival follows complete cache frames',first.settled>=6);
   check('orbital planet is prepared before first takeoff',first.planetReady);
   check('moon phase is prepared before first takeoff',first.moonImageReady && first.moonReady);
-  // Residents seed on the first live simulation tick, after the cover releases.
-  await until('__loadingSmoke.state().cpuSlimes>0','ordinary boot did not seed live slimes');
-  check('ordinary boot skips dormant GPU diagnostics and retains live slimes',!first.gpuJello && await ev('__loadingSmoke.state().cpuSlimes>0'));
+  // The first tick runs the resident seeder even for a world with zero starters.
+  await until('__loadingSmoke.state().residentsSeeded','ordinary boot did not run the resident seeder');
+  check('ordinary boot skips dormant GPU diagnostics and starts the configured residents',!first.gpuJello && await ev('__loadingSmoke.state().cpuSlimes>=__loadingSmoke.state().starters'));
   check('reveal fade blocks gameplay until it completes',first.revealEvents.some(e=>e.active) && first.revealEvents.every(e=>e.stationary && e.blocked));
   const warmReadings=await ev('__loadingProgress.filter(p=>p.kind==="boot")');
   const draws=await ev('SluiceLoading.report().tasks.find(t=>t.id==="shaders").counts.total');
@@ -396,7 +427,7 @@ try{
   await until('SluiceLoading.active()','uncached town recovery did not start loader');
   await visible('uncached town recovery covers its rebuild');await heldInput();await shot('town-recovery-loading');
   await ev('__loadingSmoke.hold(false)');const recovered=await ready('town recovery');
-  check('town recovery retains its normal fee',recovered.money===11111);
+  check('town recovery respects the salvage fee cap',recovered.money===retry.money-250);
   scenario='cached-town-recovery';await ev('__loadingSmoke.recover(false)');
   await visible('cached terrain still covers water and snow preparation');
   await ev('__loadingSmoke.hold(false)');await ready('cached town recovery');
@@ -500,7 +531,7 @@ try{
 
   await size(1440,900);await navigate('explicit-jello-diagnostic','?nosave=1&jellogpucheck=1');await ready('explicit GPU-jello diagnostic');
   await until('__loadingSmoke.state().jelloCheck','explicit GPU-jello diagnostic did not finish successfully');
-  await until('__loadingSmoke.state().cpuSlimes>0','diagnostic boot did not seed live slimes');
+  check('diagnostic boot supports live residents',await ev('__loadingSmoke.addResident()'));
   check('explicit hardware diagnostic remains available',await ev('__loadingSmoke.state().gpuJello && __loadingSmoke.state().cpuSlimes>0'));
 
   scenario='art-atlas';await size(1440,900);
@@ -522,5 +553,5 @@ try{
   server.closeAllConnections();await new Promise(r=>server.close(r));
   assert.equal(path.dirname(path.resolve(profile)),path.resolve(os.tmpdir()));
   assert(path.basename(profile).startsWith('sluice-loading-profile-'));
-  fs.rmSync(profile,{recursive:true,force:true});
+  fs.rmSync(profile,{recursive:true,force:true,maxRetries:6,retryDelay:200});
 }
