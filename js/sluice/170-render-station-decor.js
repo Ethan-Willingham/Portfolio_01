@@ -1931,15 +1931,11 @@
       finally { ctx = oldCtx; }
       slot.key = key;
     }
-    // Blit under the active world transform. Dest size = cache px / ws, so the
-    // sprite's internal ws-scaling cancels the transform's ws-scaling -> 1:1.
-    // A fractional camera offset would otherwise filter the already
-    // antialiased lettering a second time.
-    var smoothing = ctx.imageSmoothingEnabled;
-    ctx.imageSmoothingEnabled = false;
+    // Keep world smoothing for the 1:1 blit. Nearest-neighbor sampling snaps
+    // the building a pixel at a time while the camera, deck and roof snow
+    // still move by fractions of a pixel as the rig stops.
     var exterior = weatherShadeStructure(slot, slot.canvas, ax, ay, cw / ws, ch / ws);
     ctx.drawImage(exterior, ax, ay, cw / ws, ch / ws);
-    ctx.imageSmoothingEnabled = smoothing;
   }
 
   // The station and pump canopy use the same bolted knee braces.
