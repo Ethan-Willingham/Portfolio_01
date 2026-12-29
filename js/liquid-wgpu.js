@@ -1461,7 +1461,7 @@
    * before v14.26 — at default values the GPU sees byte-identical input,
    * so the boot self-tests still pass with unchanged diffs.
    * -------------------------------------------------------------------- */
-  function writeSimParams(instance) {
+  function writeSimParams(instance, grainDt) {
     // The synchronous live frame fills this once before opening its encoder.
     // All substeps share these exact values; standalone self-tests still
     // refresh before each stage, including after live tuning changes.
@@ -1523,7 +1523,9 @@
     // local : v26.63 per-cell calm field mode (0 = legacy global scalar,
     // byte-exact; hosts push 1 after the boot self-tests).
     sh[56] = LIQUID_CALM_LOCAL;  sh[57] = LIQUID_REACH_FLOOR;
-    sh[58] = 0; sh[59] = 0;
+    // Hosts with square tiles keep their original contact model.
+    sh[58] = instance.liquid && instance.liquid.ledgeInset ? instance.liquid.ledgeInset() : 0;
+    sh[59] = grainDt || 0;
     if (instance.stepScale > 1) {
       // Longer steps: a factor kept per step compounds, a share taken per
       // step adds up, so each acts as strongly per second as before.
@@ -3769,6 +3771,9 @@ fn main(@builtin(local_invocation_id) lid:vec3u,@builtin(workgroup_id) wid:vec3u
             }
           }
         }
+        if (instance.liquid.ledgeSlide && g2pAux[qi] < fr(LIQUID_DENSITY * 0.55)) {
+          x = fr(x + instance.liquid.ledgeSlide(x, y, rC, instance.stepDt, instance.liquid.ledgeInset(), terrainSolidAt));
+        }
         // World-bounds clamp — x both edges, y lower edge only.
         if (x < rC) { x = rC; vx = fr(Math.abs(vx) * bounce); }
         if (x > maxXw) { x = maxXw; vx = fr(-fr(Math.abs(vx) * bounce)); }
@@ -4988,7 +4993,7 @@ struct SimParams {
   bathC  : vec4<f32>,   // v25.56 bath: source target T, source rate, spare, spare
   quiet  : vec4<f32>,   // v26.53: low-energy visc, speed gate, shear gate, tail drag
   turb   : vec4<f32>,   // v26.54/55: eddy rate, px/s saturation, floorReach, kneeW
-  local  : vec4<f32>,   // v26.63: calmLocal flag, spare, spare, spare
+  local  : vec4<f32>,   // calmLocal, reachFloor, ledge inset, grain tick in sim seconds
   bowls  : array<vec4<f32>,5>, // x0, x1, lip y, catenary depth; zero disables
   thermalRect : vec4<f32>, // x0,y0,cell width,cell height
   thermalMeta : vec4<f32>, // enabled,mean Celsius,spare,spare
@@ -6809,6 +6814,25 @@ fn terrainSolidAt(px : f32, py : f32) -> bool {
   return ((word >> (idx & 31u)) & 1u) != 0u;
 }
 
+// Twin of liquidLedgeSlide in 070. Move along the clear top face, never
+// through a tile. Both upper quadrants must be air and only one lower solid.
+fn ledgeSlide(p:vec2f, r:f32, dt:f32) -> f32 {
+  let inset = sp.local.z;
+  if (inset <= 0.) { return 0.; }
+  let top = ceil(p.y / gp.worldTile) * gp.worldTile;
+  if (top - p.y > r + 0.75) { return 0.; }
+  let lip = round(p.x / gp.worldTile) * gp.worldTile;
+  if (abs(p.x-lip) > inset || lip <= 0. || lip >= gp.worldCols * gp.worldTile) { return 0.; }
+  let left = terrainSolidAt(lip-1., top+1.);
+  let right = terrainSolidAt(lip+1., top+1.);
+  if (left == right || terrainSolidAt(lip-1., top-1.) || terrainSolidAt(lip+1., top-1.)) { return 0.; }
+  let dir = select(-1., 1., left);
+  let depth = (lip-p.x)*dir;
+  if (depth < -r) { return 0.; }
+  let slope = 1. - max(0., depth) / inset;
+  return dir * min(r * 0.5, dt * (6. + 18. * slope));
+}
+
 // Moving-miner contacts use the uploaded curved cab and flat track outline.
 // CPU twin: rigHullQuery / liquidProjectMiner in 069 and 070.
 fn minerExitClear(p : vec2<f32>, q : vec2<f32>, r : f32) -> bool {
@@ -7012,6 +7036,13 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     }
   }
 
+  if (auxv.x < ${LIQUID_DENSITY * 0.55}) {
+    let slide = ledgeSlide(vec2f(x,y), r, gp.stepDt);
+    if (slide != 0.) {
+      x += slide;
+      flag[i] = fl & 0xff00004fu;
+    }
+  }
   if (minerContains(vec2<f32>(x, y), r)) {
     let projected = projectMiner(vec2<f32>(x, y), vec2<f32>(vx, vy), r);
     x = projected.x; y = projected.y; vx = projected.z; vy = projected.w;
@@ -7366,6 +7397,8 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     axis = axis + 1u;
   }
   // Reuse the normal-only moving-hull projection once, outside all sweeps.
+  // Only the first floor contact of a grain tick, not its later corrections.
+  if (support > 0. && aux[i].y == 0.) { p.x += ledgeSlide(p, radius, sp.local.w); }
   let projected = projectMiner(p, velocity, radius);
   if (projected.y < p.y) { support = 1.0; }
   p = projected.xy;
@@ -13865,6 +13898,7 @@ fn grainSweep(origin:vec2f,state:vec4f,resting:f32)->GrainMove {
     p[axis]=clear;
   }
   // Reuse the normal-only moving-hull projection once, outside all sweeps.
+  if (support > 0. && resting == 0.) { p.x += ledgeSlide(p, GRAIN_RADIUS, sp.local.w); }
   let projected=projectMiner(p,velocity,GRAIN_RADIUS);
   if(projected.y<p.y){support=1.0;}
   return GrainMove(projected.xy,projected.zw,support);
@@ -14471,7 +14505,6 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     // compute passes (including sparse indirect-argument copies), while
     // avoiding an encoder and command buffer per stage per substep. The
     // physics uniform is constant throughout this synchronous frame.
-    writeSimParams(instance);
     var hasSnow = false, hasLiquid = false, hasOil = false;
     for (var snowIndex = 0; snowIndex < count && !(hasSnow && hasLiquid && hasOil); snowIndex++) {
       var kind = L.arrays.type[snowIndex];
@@ -14480,15 +14513,17 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     }
     // Shorter prediction steps limit the overlap each contact solve must remove.
     var grainSteps = materialSlip ? 1 : Math.max(1, Math.ceil(instance.stepDt / LIQUID_TIMESCALE * 480));
-    var frameEncoder = instance.device.createCommandEncoder({ label: 'liquid.frame' });
-    instance.frameEncoder = frameEncoder;
-    // Never carry the zero-field certificate across encoders or grid mappings.
-    instance.frameSparseFieldsClear = false;
     var diagnosticsSample = instance.diagnosticsActive ? beginLiquidDiagnostics(instance) : null;
     var fusedSnow = hasSnow && instance.snowTick && LIQUID_SNOW_TICK && !materialSlip && !toyExtension && !diagnosticsSample;
     // Every step gets its share of the frame's ticks, the last ones at the end.
     var snowTotal = fusedSnow && instance.snowRate > 0 ?
       Math.max(1, Math.round(subSteps * Math.min(instance.snowRate, grainSteps))) : subSteps * grainSteps;
+    var grainDt = subSteps * instance.stepDt / snowTotal;
+    writeSimParams(instance, grainDt);
+    var frameEncoder = instance.device.createCommandEncoder({ label: 'liquid.frame' });
+    instance.frameEncoder = frameEncoder;
+    // Never carry the zero-field certificate across encoders or grid mappings.
+    instance.frameSparseFieldsClear = false;
     function snowBy(steps) { return Math.floor(steps * snowTotal / subSteps); }
     function snowTicks(step) { runSnowTicks(instance, step, snowBy(step + 1) - snowBy(step), snowTotal - snowBy(step + 1)); }
     // The snow's own air and the spacing pass follow slow changes, so a host

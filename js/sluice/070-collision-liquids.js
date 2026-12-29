@@ -1406,6 +1406,29 @@
   // At 30k awake particles that was ~240k tiny allocations/sec from
   // this one literal, all GC pressure.
   var LIQ_NUDGES = [[0,-1],[-1,0],[1,0],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
+  // A single solid quadrant has a rounded shoulder in buildVoidContourPath.
+  // The square collision ring still has a flat shelf there. Roll loose drops
+  // off the steep part, continuing until the side of the ring clears the lip.
+  // Keep the full tile barrier for walls, seams and diagonal pinches.
+  function liquidLedgeInset() {
+    return bathMode ? 0 : VOID_CONCAVE_INSET * 0.7;
+  }
+
+  function liquidLedgeSlide(x, y, r, dt, inset, solid) {
+    if (!inset) return 0;
+    var top = Math.ceil(y / TILE) * TILE;
+    if (top - y > r + 0.75) return 0;
+    var lip = Math.round(x / TILE) * TILE;
+    if (Math.abs(x - lip) > inset || lip <= 0 || lip >= COLS * TILE) return 0;
+    var left = solid(lip - 1, top + 1), right = solid(lip + 1, top + 1);
+    if (left === right || solid(lip - 1, top - 1) || solid(lip + 1, top - 1)) return 0;
+    var dir = left ? 1 : -1;
+    var depth = (lip - x) * dir;
+    if (depth < -r) return 0;
+    var slope = 1 - Math.max(0, depth) / inset;
+    return dir * Math.min(r * 0.5, dt * (6 + 18 * slope));
+  }
+
   function liquidMoveParticle(i, dt) {
     var r = LIQUID_CELL * LIQUID_PDELTA * 0.85;
     var bounce = liquidType[i] === 5 ? LIQUID_SNOW_BOUNCE : liquidType[i] === 1 ? LIQUID_BOUNCE_OIL : LIQUID_BOUNCE_WATER;
@@ -1455,6 +1478,15 @@
             break;
           }
         }
+      }
+    }
+    // As with air drag, exclude dense water so a submerged step cannot
+    // drive a current in a still pool. Apply before the moving rig check.
+    if (liquidType[i] === 5 || liquidDensity[i] < LIQUID_DENSITY * 0.55) {
+      var slide = liquidLedgeSlide(x, y, r, dt, liquidLedgeInset(), liquidWorldSolidAt);
+      if (slide) {
+        x += slide;
+        liquidSleeping[i] = 0; liquidRestFrames[i] = 0;
       }
     }
     var projected = liquidProjectMiner(x, y, vx, vy, r);
@@ -1535,7 +1567,9 @@
       var cx = (liquidX[i] / 16) | 0, cy = (liquidY[i] / 16) | 0;
       var belowN = bx.get(cx * 100003 + (cy + 1)) || 0;
       if (belowN > 0) continue;
-      if (liquidWorldSolidAt(liquidX[i], liquidY[i] + 16)) continue;
+      if (liquidWorldSolidAt(liquidX[i], liquidY[i] + 16) &&
+          !liquidLedgeSlide(liquidX[i], liquidY[i], LIQUID_CELL * LIQUID_PDELTA * 0.85,
+            LIQUID_SUBSTEP_DT, liquidLedgeInset(), liquidWorldSolidAt)) continue;
       liquidSleeping[i] = 0;
       liquidRestFrames[i] = 0;
       if (liquidOps.length < LIQUID_OPS_MAX) {

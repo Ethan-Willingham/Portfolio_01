@@ -695,6 +695,8 @@
         // test the CPU liquidMoveParticle uses (tiles + curved-pond floors,
         // collapsed to tile granularity). NOT the miner silhouette: the
         // dynamic miner collision is a Stage 8 game-bridge concern.
+        ledgeInset: liquidLedgeInset,
+        ledgeSlide: liquidLedgeSlide,
         fillTerrainSolid: function (originCol, originRow, w, h, out) {
           var k = 0;
           for (var r = 0; r < h; r++) {

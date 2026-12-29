@@ -435,6 +435,32 @@ window.__waterContourTest = {
     return { painted: painted, gapSamples: gapSamples, bankGaps: bankGaps, ceilingFilm: ceilingFilm, ceilingProbes: ceilingProbes, ceilingAir: ceilingAir, contacts: contacts, contactGaps: contactGaps, blocked: blocked, leaking: leaking, cutaway: cutaway, wetCutaway: wetCutaway, wet: wet,
       dry: alpha((this.col + 13.5) * TILE, (this.row + 4.5) * TILE), revision: m.revision };
   },
+  ledges: async function () {
+    // A drop at each end of a one-tile pillar and one flat-ground control.
+    // The lower floor catches both drops, so hiding or deleting them fails.
+    var gpu = liquidWGPU && liquidWGPU.simActive, row = SKY_ROWS + 18, y = row * TILE;
+    liquidCount = liquidOps.length = 0; liquidOpsOverflow = true; liquidMutationSeq++;
+    surfacePonds = []; surfacePondBasins = []; snowReset(true); surfaceWind.current = 0;
+    for (var r = row - 4; r <= row + 5; r++) for (var c = 74; c <= 88; c++) {
+      world[r][c] = r >= row + 2 || (r >= row && (c === 78 || c === 82))
+        ? { type:'dirt', hp:1 } : null;
+      invalidateTerrainAround(r, c);
+    }
+    player.x = 85 * TILE; player.y = y; cam.x = 75 * TILE; cam.y = y - 2 * TILE;
+    worldScale = 1; screenW = viewW; screenH = viewH;
+    var n = gpu ? 6 : 3;
+    for (var i = 0; i < n; i++) {
+      var x = (i < 3 ? 78 : 82) * TILE + [0.1, TILE / 2, TILE - 3.4][i % 3];
+      addLiquidParticle(i < 3 ? 0 : 5, x, y - 1.1, 0, 0, 3);
+    }
+    snow.active = snow.mass = n - 3;
+    for (var frame = 0; frame < 180; frame++) {
+      updateLiquids(1 / 60);
+      if (gpu && frame % 12 === 11) await liquidWGPU.device.queue.onSubmittedWorkDone();
+    }
+    liquidToolSync();
+    return { count:liquidCount, rows:Array.from(liquidY.subarray(0,n), function (v) { return (v-y)/TILE; }) };
+  },
   cache: function () {
     var first = liquidTerrainRenderMask().revision;
     cam.x += 0.25; cam.y += 0.25;
@@ -625,6 +651,13 @@ async function main() {
       await call('discovery', 'enable'); await call('draw');
       const surface = await call('pixels');
       assert(surface.wet > 1000 && surface.leaking === 0, 'Resized surface pond retains its curved boundary');
+      const ledges = await call('ledges');
+      console.log('Ledge landings', ledges);
+      assert.equal(ledges.count, cpu ? 3 : 6);
+      ledges.rows.forEach((y,i) => {
+        const floor = i % 3 === 1 ? 0 : 2;
+        assert(y > floor - .08 && y < floor, 'Particle ' + i + ' rests on the correct floor');
+      });
       assert.deepEqual(errors, [], 'No browser or GPU validation errors');
       await page.close();
     }
