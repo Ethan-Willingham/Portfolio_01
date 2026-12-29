@@ -137,7 +137,7 @@
     }
     if (miningWarning) {
       var warning = miningWarning.label;
-      if (find) warning = warning.replace('. Sell at the store.', '').replace(' lost. Cargo full.', ' lost.');
+      if (find) warning = warning.replace(' lost. Cargo full.', ' lost.');
       miningPart(el, 'i', warning);
     }
     miningDirty = false;

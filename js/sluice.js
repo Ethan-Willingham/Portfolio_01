@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.7';
+  var GAME_VERSION = 'v32.1.8';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -8663,16 +8663,12 @@
     if (!right && !siphon.equipped && !isInDpadZone(x, y) && y < screenH * worldScale &&
         surfaceSlimeGrabStart(x / worldScale + cam.x, y / worldScale + cam.y, id)) return;
 
-    // v15.1 — Click / tap the shop building to enter. isPointOnShop is a
-    // generous whole-building hit target (+ margin). The shop is drawn in
-    // world space, so translate the canvas point through the camera. No
-    // proximity gate: if the building is on screen and you click it, you
-    // can browse. Buying or selling requires landing by the doors.
+    // The whole shop is a tap target once the rig is parked in front.
     if (UI_NEW && shopState === 'closed' && !gameOver && !gameWon &&
         !isInDpadZone(x, y)) {
       var wx = x / worldScale + cam.x;
       var wy = y / worldScale + cam.y;
-      if (isPointOnShop(wx, wy)) { enterShopFloor(); return; }
+      if (isPointOnShop(wx, wy) && atStoreCounter()) { enterShopFloor(); return; }
       if (isPointOnSluice(wx, wy)) { p3Action('wash'); return; }
       // v26.31 — the banya tower enters the same way (072-bath.js owns the
       // hit test + fade; inert unless ENABLE_BATH).
@@ -8704,7 +8700,7 @@
       // a quick, low-movement release as "enter the shop" instead. This is the
       // only shop-entry path on a short landscape phone, where the building sits
       // entirely under the d-pad and the press-down path (above) is suppressed.
-      if (UI_NEW && shopState === 'closed' && !gameOver && !gameWon) {
+      if (UI_NEW && shopState === 'closed' && atStoreCounter()) {
         var swx = x / worldScale + cam.x, swy = y / worldScale + cam.y;
         // Prefer a steering tap if there is a clear, thumb-sized patch
         // of shop to its left. Only use the fallback for a covered door.
@@ -8881,14 +8877,6 @@
   // Shop ENTRY is per-town via nearestTownStationCol() so the store opens in
   // whichever town you stand in; the Board already prices that town.
   function stationCenterCol() { return DECK_CENTER_COL - 2; }
-  function playerNearShop() {
-    var deckTopY = DECK_ROW * TILE;
-    if (player.y + PLAYER_H >= deckTopY - 2 && player.y + PLAYER_H <= deckTopY + 4) {
-      var stationCenterX = nearestTownStationCol() * TILE + TILE / 2;
-      if (Math.abs((player.x + PLAYER_W / 2) - stationCenterX) < TILE * 2.2) return true;
-    }
-    return false;
-  }
 
   // v11.37 — Door rect for the Earth station shop. Coords match the
   // drawDoubleDoor() call inside drawStation().
@@ -8908,19 +8896,17 @@
     var dcy = d.y + d.h / 2;
     return Math.abs(pcx - dcx) < TILE * 4 && Math.abs(pcy - dcy) < TILE * 4;
   }
-  // v11.40 — Strict entry zone: player must be ON THE GROUND (feet at
-  // deck level, not flying) AND horizontally inside the shop's building
-  // footprint. Then pressing UP enters. This prevents drive-bys and
-  // fly-bys from accidentally triggering the shop.
+  // Grounded on the deck, with the rig's center inside the shop footprint.
   function playerInShopEntryArea() {
     var deckTopY = DECK_ROW * TILE;
     var stationCx = nearestTownStationCol() * TILE + TILE / 2;
     var pbot = player.y + PLAYER_H;
-    // Feet must be on (or within 2px of) the deck — i.e. grounded
-    if (Math.abs(pbot - deckTopY) > 2) return false;
-    // Belt-and-suspenders: respect onGround flag if available
-    if (typeof player.onGround === 'boolean' && !player.onGround) return false;
-    return Math.abs(player.x + PLAYER_W / 2 - stationCx) <= SHOP_HALF_W;
+    if (Math.abs(pbot - deckTopY) > 2 || Math.abs(player.x + PLAYER_W / 2 - stationCx) > SHOP_HALF_W) return false;
+    if (player.onGround) return true;
+    // On the first short frame after a menu closes, gravity can settle
+    // the tracks into the deck's last pixel before solidAt reports a hit.
+    return !!player._groundWas && !player.thrusting && player.vy > 0 &&
+      pbot >= deckTopY && pbot < deckTopY + 1 && playerHasFootSupport(player.x, player.y);
   }
 
   function enterShopFloor() {
@@ -10992,7 +10978,7 @@
       var free = Math.max(0, maxCargo - cargoUsed());
       miningNotice(lostOre + ' ore lost. ' + (free ? free + (free === 1 ? ' slot free.' : ' slots free.') : 'Cargo full.'));
     } else if (filledCargo) {
-      miningNotice('Cargo full. Sell ore at the red store.');
+      miningNotice('Cargo full');
     }
 
     // Visual effect — volumetric billows, impact glow, dust streaks.
@@ -11262,10 +11248,6 @@
   }
   function atStoreCounter() {
     return !!player && !bathMode && !lunarActive && !gameOver && !gameWon && playerInShopEntryArea();
-  }
-  function storeBearing() {
-    var dx=(nearestTownStationCol()+.5)-(player.x+PLAYER_W/2)/TILE;
-    return Math.abs(dx)<2.5?'Land by the red store':(dx>0?'→  ':'←  ')+'Red store  ·  '+Math.round(Math.abs(dx))+' m';
   }
 
   /* ============================================================
@@ -27267,7 +27249,7 @@
     var text = reason;
     if (reason === 'CARGO FULL') {
       var free = Math.max(0, maxCargo - cargoUsed());
-      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full. Sell at the store.';
+      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full';
     }
     miningNotice(text);
     drillBlockMsgCool = 1.5;
@@ -27635,7 +27617,7 @@
                   // knows to head back. Mining is also gated below — we
                   // refuse to start a new dig once full so no ore is wasted.
                   if (cargoUsed() >= maxCargo) {
-                    miningNotice('Cargo full. Sell at the store.');
+                    miningNotice('Cargo full');
                     sfxPlay('cargo-full');
                   }
                 }
@@ -28859,7 +28841,11 @@
   }
   function p3ToggleJet() {
     if (!siphonAvailable() || siphon.dump) return;
-    if(!p3.pump) {if(millOpenForTrade()){p3Tab='pump';p3Open('rig');}else showMsg(millClosedHint());return;}
+    if(!p3.pump) {
+      if(!millOpenForTrade())showMsg(millClosedHint());
+      else if(atStoreCounter()){p3Tab='pump';p3Open('rig');}
+      return;
+    }
     siphon.equipped=false;siphonStop();p3Jet.armed=!p3Jet.armed;p3Jet.pointer=null;
     p3Jet.x=viewW*.65;p3Jet.y=viewH*.19;p3Jet.angle=-0.62;
     sfxPlay('ui-click');
@@ -39479,19 +39465,14 @@
     for (var i=0;i<hollowsSites.length;i++) if (!hollowsSites[i].found) return hollowsSites[i];
     return null;
   }
-  function hollowsHint() {
+  function pearlBearing() {
     var s=hollowsNext();
     if (!s || !player) return '';
+    if (!p3Nav) return 'Show bearing';
     var x=player.x+PLAYER_W/2, y=player.y+PLAYER_H/2;
-    if (typeof p3!=='undefined' && p3 && p3.signal) {
-      var dx=s.x-x, dy=s.y-y, dist=Math.round(Math.hypot(dx,dy)/TILE);
-      var arrow='→↘↓↙←↖↑↗'[(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
-      return (s.visited?s.name:'Pearl')+'  '+arrow+' '+dist+' m';
-    }
-    if (s.visited) return s.name+'  ·  Pearl';
-    if (s.open) return 'A draft in the rock';
-    if (s.traced) return ['Sea-green seam','Blue sparks','Rose quartz','Prismatic seam','Amber veins','Violet pulse'][s.index];
-    return '';
+    var dx=s.x-x, dy=s.y-y, dist=Math.round(Math.hypot(dx,dy)/TILE);
+    var arrow='→↘↓↙←↖↑↗'[(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
+    return (s.visited?s.name:'Pearl')+'  '+arrow+' '+dist+' m';
   }
 
   function hollowVisible(s,pad) {
@@ -83959,7 +83940,7 @@
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
-      '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
+      '<button id="hc-tip" data-hc="nav" title="Show or hide pearl bearing [N]" hidden>'+p3Icon('locate')+'<span></span></button></div>'+
       '<div id="hc-cue"></div>'+
       '</div>'+
       '<div id="hc-warm"><div id="hc-steam">'+
@@ -84086,10 +84067,10 @@
     if(key==='vent'){p3.vent=!p3.vent;sfxPlay('ui-click');}
     if(key==='leave')bathExit();
     if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg(isMobile?'Tap the eye to restore instruments.':'Press H or tap the eye to bring back the instruments.');}
-    if(key==='nav')p3Nav=!p3Nav;
+    if(key==='nav'&&p3.signal)p3Nav=!p3Nav;
     if(key==='cargo')cargoManifestToggle();
     if(key==='rig')storeVisit();
-    if(key==='book'||key==='weather'||key==='almanac')p3Open(key);
+    if(key==='book'||key==='weather')p3Open(key);
     if(key==='close')p3Close();
     if(key==='close-tow')p3Close();
     if(key==='rescue'){
@@ -84098,7 +84079,7 @@
     }
     if(key==='tow-back'){p3Close();siphonStop();siphon.equipped=false;bailoutToTown();}
     if(key==='catalog'){p3Close();ledgerToggle();}
-    if(key==='shop'){p3Close();if(p3Town())enterShopFloor();}
+    if(key==='shop'&&atStoreCounter()){p3Close();enterShopFloor();}
     if(key==='hints'){p3.hints=!p3.hints;p3Open('book');}
     if(key.indexOf('wind-')===0){p4CallWind(key==='wind-west'?-1:key==='wind-east'?1:0);p3Close();}
     if(key.indexOf('weather-')===0){p3Front(key.slice(8));p3Close();}
@@ -84116,18 +84097,6 @@
     var gain='+'+count+' pearl shell'+(count>1?'s':'')+(p3Loot.n?'    ·    $'+count*BATH_VISIT.pay:'');
     el.innerHTML=p3Icon('shell')+'<div><b>'+gain+'</b><small>'+(p3Loot.name?p3Loot.name+' shed the last stone':'Found in the old workings')+'</small></div>';
     el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit');
-  }
-  function p3AimText() {
-    if(!millOpenForTrade()&&!hollowsFound())return '';
-    if(!p3Nav)return 'Show bearing';
-    if(valley&&player.y>(SKY_ROWS+325)*TILE){
-      var depth=player.y/TILE-SKY_ROWS;
-      if(depth<550)return valley.found.shell?'The old workings':'The old floor';
-      return depth<760?'Shell limestone':depth<990?'Blue ice':'Starfall';
-    }
-    var hint=hollowsHint();
-    if(hint)return hint;
-    return !hollowsNext() ? 'All six pearls recovered' : '';
   }
   function p3FuelCue(home) {
     if (!p3.hints || !home.low || lunarAltitude()>28) return '';
@@ -84170,8 +84139,6 @@
       if(player.fuel<maxFuel*.80)return 'Free fuel at the pumps  →';
       return isMobile?'Tap Store to browse parts':enter+'   Station Store';
     }
-    if(down<=.2&&p3Town()&&haul)return storeBearing()+'   ·   Sell ore';
-    if(down>.3&&cargoUsed()>=maxCargo)return miningWarning?'':(isMobile?'Fly up':'Space to fly up')+'    ·    Sell your haul at the red store';
     var clue=typeof valleyCue==='function' && valleyCue();
     if(clue)return isMobile?clue.replace(/^M +/,'Journal → '):clue;
     for(var i=0;i<hollowsSites.length;i++){
@@ -84182,17 +84149,15 @@
       var vein=world[drilling.r]&&world[drilling.r][drilling.c];
       if(vein&&cargoUnitValue(vein)>0)return oreQuote(vein);
     }
-    if(!p3.oreSales&&!p3.oldTown){
-      if(down<.3&&p3Town()&&!haul){
+    if(!p3.oreSales&&!p3.oldTown&&!haul){
+      if(down<.3&&p3Town()){
         var atCut=Math.abs((player.x+PLAYER_W/2)/TILE-(sluiceShaftCol()+.5))<.55;
         return atCut?(isMobile?'Hold ↓ to dig · ↑ to fly':'Hold S to dig    ·    A / D to drive    ·    Space to fly'):'Dig under the yellow arrows west of the store';
       }
-      if(down>0&&down<3.8&&!haul)return isMobile?'Keep holding ↓ to drill':'Keep holding S to drill';
-      if(haul)return isMobile?'Dig sideways for more ore    ·    Fly up to sell':'A / D to follow ore    ·    Space to fly back up';
+      if(down>0&&down<3.8)return isMobile?'Keep holding ↓ to drill':'Keep holding S to drill';
     }
     if(down>188&&down<201&&!upgrades.heatLevel)return 'Ice at 200 m    ·    Fit a heated drill in town for $'+shop.heat[0];
     if(down>253&&down<274&&upgrades.shieldLevel<2)return 'Heat at 270 m    ·    Fit a heat shield or keep a way home';
-    if(down>2&&down<25&&upgrades.drillLevel===1&&p3.oreSales<85)return 'Hold left or right to follow a seam';
     if(!p3Town())return '';
     if(isMobile && p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
     if(paydirt.pending && paydirt.pending.status==='ready')return isMobile?'Tap Collect to claim your wash':'P    Collect your wash at the mill';
@@ -84280,6 +84245,9 @@
     if (!bathMode && a.lodge) a.lodge.hidden=true;
     a.bath.hidden=!bathsOpenForTrade();
     a.wash.hidden=!millOpenForTrade();
+    var atStore=atStoreCounter();
+    a.rig.hidden=!atStore;
+    a.count.parentNode.disabled=!bathMode&&!atStore;
     a.count.parentNode.hidden=!bathMode&&!bathsOpenForTrade()&&!p3.shells;
     a.outdoors.hidden=bathMode;a.warm.hidden=!bathMode;
     var height=Math.max(52,Math.round(consoleHeight()));
@@ -84328,8 +84296,8 @@
     var loadValue=cargo.reduce(function(n,unit){return n+cargoUnitValue(unit);},0);
     p3Text(a.load.previousElementSibling,'Cargo'+(loadValue&&loadValue<10000&&viewW>800?'  '+cargoPrice(loadValue):''));
     a.cargo.title=used+' / '+maxCargo+' ore slots'+(millOpenForTrade()?'  ·  '+bulk+' / '+limit+' scoops':'');
-    p3Lit(a.rig,atStoreCounter()&&!!(cargo.length||oilGallons));
-    p3Text(a.rig.querySelector('span'),atStoreCounter()&&(cargo.length||oilGallons)?'Sell ore':'Store');
+    p3Lit(a.rig,!!(cargo.length||oilGallons));
+    p3Text(a.rig.querySelector('span'),cargo.length||oilGallons?'Sell ore':'Store');
     p3Lit(a.cargo,used>=maxCargo || bulk>=limit);
     var count=paydirtStored()+paydirtUsed();
     p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):bulk&&player.y>SKY_ROWS*TILE?'Dirt '+bulk+'/'+limit:'Sluice'+(count?(isMobile?' ':' · ')+count:''));
@@ -84347,22 +84315,20 @@
     a.tank.hidden=!(siphonTotal()||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
-    var bearing=p3AimText();a.tip.hidden=!bearing;
+    var bearing=p3.signal?pearlBearing():'';a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
     var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
     a.cue.classList.toggle('fuel-warning',!!warn);
     if(isMobile && str)a.tip.hidden=true;
   }
-  // The same price sheet is readable down the mine. Only a parked rig can
-  // hand over its load. The till never moves cargo just for opening a menu.
+  // Check before stopping the rig or clearing input. Opening the counter
+  // never transfers cargo until the player confirms a sale.
   var storeKeep = new Set(), storeTicket = null, storeShelf = 0;
   function storeVisit(){
-    if(!siphonAvailable()||sluiceStationOpen||bathFading)return;
-    if(atStoreCounter()){
-      player.vx=player.vy=player.thrustSpool=0;
-      player.thrusting=false;
-      shopDoorT=1;
-    }
+    if(!atStoreCounter()||!siphonAvailable()||sluiceStationOpen||bathFading)return;
+    player.vx=player.vy=player.thrustSpool=0;
+    player.thrusting=false;
+    shopDoorT=1;
     storeTicket=null;
     storeKeep.clear();
     cargoManifestClearInput();
@@ -84520,7 +84486,7 @@
           !millOpenForTrade()&&p3.oreSales+ore>=MILL_TRADE?'sluice':'';
         note.textContent=[p3Message,unlock?'Reopens the '+unlock:''].filter(Boolean).join('   ·   ');
       }else note.textContent=storeNote();
-      btn.textContent=!price?'Select ore to sell':atStoreCounter()?'Sell for '+cargoPrice(price):'Load value  ·  '+cargoPrice(price);
+      btn.textContent=price?'Sell for '+cargoPrice(price):'Select ore to sell';
     }
   }
   function storePaint(page){
@@ -84676,8 +84642,7 @@
     var shortage=row.price-money, issue='';
     var command='order', label='Install  ·  '+price, disabled=true;
     if(upgrade){
-      if(!atStoreCounter())issue='Park at the red store to install.';
-      else if(shortage>0)issue='$'+shortage.toLocaleString('en-US')+' more needed.';
+      if(shortage>0)issue='$'+shortage.toLocaleString('en-US')+' more needed.';
       else disabled=false;
     }else if(locked)label='Requires tier '+(selected-1)+'  ·  '+price;
     else if(fitted===row.top)label=selected===fitted?'Fully upgraded':'Already owned';
@@ -84721,7 +84686,7 @@
     var list=p3Parts(),row=list.find(function(r){return r.id===p3Tab;});
     if(!row){p3Tab='drill';row=list[0];}
     var fitted=row.level===row.top,needed=Math.max(0,row.shells-p3.shells),cash=Math.max(0,row.price-money);
-    var issue=fitted?'':!atStoreCounter()?'Park at the red store to install.':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
+    var issue=fitted?'':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
     var left='<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
       return '<button data-hc="part-'+r.id+'" aria-pressed="'+(r.id===p3Tab)+'">'+p3Icon(r.icon)+'<span>'+r.name+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+p3Price(r)+'</b></button>';
     }).join('')+'</div>';
@@ -84839,14 +84804,16 @@
       (valley&&(valley.found.nursery||valley.found.turbine||valley.found.crossed)?'<h4>What the rig learned</h4><p>'+(valley.found.mend?'Rest against any soft slime underground to repair the hull. ':'Touch a slime in the Shell Beds. ')+(valley.found.turbine?'Dip into water underground to refill the tank. ':'')+(valley.found.crossed?'Starfall protects you from hard landings.':'')+'</p>':'')+
       '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
       '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. After '+BATH_VISIT.seconds+' seconds of soaking, each new guest pays $'+BATH_VISIT.pay+' and a shell, even while you mine.</p>'+
-      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div></article></div>');
+      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD'+(p3.signal?'   ·   N   Pearl bearing':'')+'   ·   Esc   Pause</div></article></div>');
     return page;
   }
   function p3Open(page,keep,tier){
     if(!p3UI || bathMode || !siphonAvailable() || sluiceStationOpen||bathFading)return;
-    if(page==='earth'&&(!p3EarthOrder||!atStoreCounter()||!millOpenForTrade()))return;
-    if(page==='supply'&&!storeStockOpen()||page==='exhaust'&&!millOpenForTrade())return;
     var trading=['counter','rig','supply','exhaust'].includes(page);
+    var atStore=atStoreCounter();
+    if((trading||page==='earth')&&!atStore)return;
+    if(page==='earth'&&(!p3EarthOrder||!millOpenForTrade()))return;
+    if(page==='supply'&&!storeStockOpen()||page==='exhaust'&&!millOpenForTrade())return;
     if(!keep)p3Message='';
     if(!trading&&page!=='earth'){storeTicket=null;storeKeep.clear();}
     if(!p3Pane) {
@@ -84865,17 +84832,18 @@
       p3Btn('weather-clear','Clear','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-storm','Thunder','storm')+p3Btn('weather-snow','Snow','snow')+p3Btn('weather-squall','Squall','wind')+'</div>'+
       '<small>Wind  /  24-second gusts</small><div>'+p3Btn('wind-west','Blow west','west')+p3Btn('wind-auto','Natural','wind')+p3Btn('wind-east','Blow east','arrow')+'</div>'+
       '<small>Time of day</small><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div>'+
-      '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':page==='earth'?p3EarthBench():page==='valley'?'':page==='counter'?storeCounter():page==='supply'||page==='exhaust'?storeSundryBench(page):p3Bench(tier);
+      '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':page==='earth'?p3EarthBench():page==='counter'?storeCounter():page==='supply'||page==='exhaust'?storeSundryBench(page):page==='rig'?p3Bench(tier):'';
     if(page==='valley'){title='Valley map';inner=valleyBook();}
     if(page==='earth') title='Earth buyer';
-    if(trading)title=atStoreCounter()?'Station Store':'Store catalog';
-    var offer=(page==='rig'||page==='counter')&&millOpenForTrade()&&atStoreCounter()&&paydirtRawCount()?
+    if(trading)title='Station Store';
+    var storeLink=atStore&&!trading&&page!=='earth'?p3Btn('rig','Store','gear','G'):'';
+    var offer=(page==='rig'||page==='counter')&&millOpenForTrade()&&paydirtRawCount()?
       p3Btn('earth','Sell earth · '+paydirtRawCount(),'cash'):'';
     var nav=page==='earth'?p3Btn('earth-back','Back','west'):page==='book'?
-      p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Store','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
+      p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+storeLink+(!p3Town()?p3Btn('rescue','Get home','line'):''):
       trading?offer+(page==='counter'&&storeTicket&&(cargo.length||oilGallons)?p3Btn('store-counter','Remaining haul','cargo'):'')+
-        (page==='counter'?p3Btn('close-shop','Back to rig','west','Esc'):p3Btn('store-counter','Back to counter','west'))+(!p3Town()?p3Btn('rescue','Get home','line'):''):
-      p3Btn('book','Journal','map','J')+p3Btn('rig','Store','gear','G');
+        (page==='counter'?p3Btn('close-shop','Back to rig','west','Esc'):p3Btn('store-counter','Back to counter','west')):
+      p3Btn('book','Journal','map','J')+storeLink;
     var shells=bathsOpenForTrade()||p3.shells?p3Icon('shell')+p3.shells:'';
     var footerStatus=!saveLastOk?'Save failed':(trading||page==='earth')?'':GAME_VERSION;
     var front=trading?'<canvas class="store-front" width="156" height="148" aria-hidden="true"></canvas>':'';
@@ -85047,7 +85015,7 @@
     }
     if (miningWarning) {
       var warning = miningWarning.label;
-      if (find) warning = warning.replace('. Sell at the store.', '').replace(' lost. Cargo full.', ' lost.');
+      if (find) warning = warning.replace(' lost. Cargo full.', ' lost.');
       miningPart(el, 'i', warning);
     }
     miningDirty = false;
@@ -99428,7 +99396,7 @@
     if (!UI_NEW && !gameWon && (keys['p'] || keys['P'] || keys['e'] || keys['E'])) {
       keys['p'] = keys['P'] = keys['e'] = keys['E'] = false;
       if (shopOpen) shopOpen = false;
-      else if (playerNearShop()) { shopOpen = true; shopScroll = 0; }
+      else if (atStoreCounter()) { shopOpen = true; shopScroll = 0; }
     }
     // v11.10 — Item wheel via [Q] (hold to open, release to fire). Open on
     // first detection of Q-down; cursor drives selection through mouseMove.
@@ -99673,28 +99641,16 @@
       }
     }
 
-    // v11.12 — Proximity-driven shop state (UI_STYLE.md §15.1). Always-open
-    // model: no toggle, no E key. Walking into the shop area sets state
-    // 'floor'; walking out returns to 'closed'. Sub-pages persist while
-    // inside; walking out from a sub-page also closes (rare in practice).
+    // The doors start to open on approach. Entry requires landing.
     if (UI_NEW && !gameOver && !gameWon) {
-      // v11.38 — Door animates open near the shop; pressing UP anywhere
-      // in the generous entry zone immediately teleports the rig into
-      // the shop. No more drift-out-by-accident: while inside any shop
-      // state the player can't move (frozen via update() guard below),
-      // and LEAVE puts the rig down between the shop and the fireplace.
       var nearDoor = playerNearShopDoor();
       if (nearDoor) shopDoorT = Math.min(1, shopDoorT + dt / 0.35);
       else          shopDoorT = Math.max(0, shopDoorT - dt / 0.45);
       // v15.1 — warm doorway light-spill ramp (drawShopDoorGlow).
       if (playerInShopEntryArea()) shopGlowT = Math.min(1, shopGlowT + dt / 0.22);
       else                         shopGlowT = Math.max(0, shopGlowT - dt / 0.32);
-      // v15.1 — Drive-up entry: parked on the deck in front of the shop,
-      // press Enter or E (players reflexively try both; P too). The old
-      // press-UP trick is gone. Clicking/tapping the building works from
-      // anywhere it is on screen (see processPointerDown).
       var pressEnter = !!(keys['Enter'] || keys['e'] || keys['E']);
-      if (shopState === 'closed' && pressEnter && playerInShopEntryArea()) {
+      if (shopState === 'closed' && pressEnter && atStoreCounter()) {
         enterShopFloor();
         if(p3Pane){gameRafId=demoActivity.requestFrame(loop);return;}
       }

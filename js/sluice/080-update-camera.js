@@ -19,7 +19,7 @@
     var text = reason;
     if (reason === 'CARGO FULL') {
       var free = Math.max(0, maxCargo - cargoUsed());
-      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full. Sell at the store.';
+      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full';
     }
     miningNotice(text);
     drillBlockMsgCool = 1.5;
@@ -387,7 +387,7 @@
                   // knows to head back. Mining is also gated below — we
                   // refuse to start a new dig once full so no ore is wasted.
                   if (cargoUsed() >= maxCargo) {
-                    miningNotice('Cargo full. Sell at the store.');
+                    miningNotice('Cargo full');
                     sfxPlay('cargo-full');
                   }
                 }

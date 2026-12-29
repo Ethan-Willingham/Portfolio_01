@@ -53,7 +53,7 @@
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
-      '<button id="hc-tip" data-hc="nav" title="Show or hide bearing [N]">'+p3Icon('locate')+'<span></span></button></div>'+
+      '<button id="hc-tip" data-hc="nav" title="Show or hide pearl bearing [N]" hidden>'+p3Icon('locate')+'<span></span></button></div>'+
       '<div id="hc-cue"></div>'+
       '</div>'+
       '<div id="hc-warm"><div id="hc-steam">'+
@@ -180,10 +180,10 @@
     if(key==='vent'){p3.vent=!p3.vent;sfxPlay('ui-click');}
     if(key==='leave')bathExit();
     if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg(isMobile?'Tap the eye to restore instruments.':'Press H or tap the eye to bring back the instruments.');}
-    if(key==='nav')p3Nav=!p3Nav;
+    if(key==='nav'&&p3.signal)p3Nav=!p3Nav;
     if(key==='cargo')cargoManifestToggle();
     if(key==='rig')storeVisit();
-    if(key==='book'||key==='weather'||key==='almanac')p3Open(key);
+    if(key==='book'||key==='weather')p3Open(key);
     if(key==='close')p3Close();
     if(key==='close-tow')p3Close();
     if(key==='rescue'){
@@ -192,7 +192,7 @@
     }
     if(key==='tow-back'){p3Close();siphonStop();siphon.equipped=false;bailoutToTown();}
     if(key==='catalog'){p3Close();ledgerToggle();}
-    if(key==='shop'){p3Close();if(p3Town())enterShopFloor();}
+    if(key==='shop'&&atStoreCounter()){p3Close();enterShopFloor();}
     if(key==='hints'){p3.hints=!p3.hints;p3Open('book');}
     if(key.indexOf('wind-')===0){p4CallWind(key==='wind-west'?-1:key==='wind-east'?1:0);p3Close();}
     if(key.indexOf('weather-')===0){p3Front(key.slice(8));p3Close();}
@@ -210,18 +210,6 @@
     var gain='+'+count+' pearl shell'+(count>1?'s':'')+(p3Loot.n?'    ·    $'+count*BATH_VISIT.pay:'');
     el.innerHTML=p3Icon('shell')+'<div><b>'+gain+'</b><small>'+(p3Loot.name?p3Loot.name+' shed the last stone':'Found in the old workings')+'</small></div>';
     el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit');
-  }
-  function p3AimText() {
-    if(!millOpenForTrade()&&!hollowsFound())return '';
-    if(!p3Nav)return 'Show bearing';
-    if(valley&&player.y>(SKY_ROWS+325)*TILE){
-      var depth=player.y/TILE-SKY_ROWS;
-      if(depth<550)return valley.found.shell?'The old workings':'The old floor';
-      return depth<760?'Shell limestone':depth<990?'Blue ice':'Starfall';
-    }
-    var hint=hollowsHint();
-    if(hint)return hint;
-    return !hollowsNext() ? 'All six pearls recovered' : '';
   }
   function p3FuelCue(home) {
     if (!p3.hints || !home.low || lunarAltitude()>28) return '';
@@ -264,8 +252,6 @@
       if(player.fuel<maxFuel*.80)return 'Free fuel at the pumps  →';
       return isMobile?'Tap Store to browse parts':enter+'   Station Store';
     }
-    if(down<=.2&&p3Town()&&haul)return storeBearing()+'   ·   Sell ore';
-    if(down>.3&&cargoUsed()>=maxCargo)return miningWarning?'':(isMobile?'Fly up':'Space to fly up')+'    ·    Sell your haul at the red store';
     var clue=typeof valleyCue==='function' && valleyCue();
     if(clue)return isMobile?clue.replace(/^M +/,'Journal → '):clue;
     for(var i=0;i<hollowsSites.length;i++){
@@ -276,17 +262,15 @@
       var vein=world[drilling.r]&&world[drilling.r][drilling.c];
       if(vein&&cargoUnitValue(vein)>0)return oreQuote(vein);
     }
-    if(!p3.oreSales&&!p3.oldTown){
-      if(down<.3&&p3Town()&&!haul){
+    if(!p3.oreSales&&!p3.oldTown&&!haul){
+      if(down<.3&&p3Town()){
         var atCut=Math.abs((player.x+PLAYER_W/2)/TILE-(sluiceShaftCol()+.5))<.55;
         return atCut?(isMobile?'Hold ↓ to dig · ↑ to fly':'Hold S to dig    ·    A / D to drive    ·    Space to fly'):'Dig under the yellow arrows west of the store';
       }
-      if(down>0&&down<3.8&&!haul)return isMobile?'Keep holding ↓ to drill':'Keep holding S to drill';
-      if(haul)return isMobile?'Dig sideways for more ore    ·    Fly up to sell':'A / D to follow ore    ·    Space to fly back up';
+      if(down>0&&down<3.8)return isMobile?'Keep holding ↓ to drill':'Keep holding S to drill';
     }
     if(down>188&&down<201&&!upgrades.heatLevel)return 'Ice at 200 m    ·    Fit a heated drill in town for $'+shop.heat[0];
     if(down>253&&down<274&&upgrades.shieldLevel<2)return 'Heat at 270 m    ·    Fit a heat shield or keep a way home';
-    if(down>2&&down<25&&upgrades.drillLevel===1&&p3.oreSales<85)return 'Hold left or right to follow a seam';
     if(!p3Town())return '';
     if(isMobile && p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
     if(paydirt.pending && paydirt.pending.status==='ready')return isMobile?'Tap Collect to claim your wash':'P    Collect your wash at the mill';
@@ -374,6 +358,9 @@
     if (!bathMode && a.lodge) a.lodge.hidden=true;
     a.bath.hidden=!bathsOpenForTrade();
     a.wash.hidden=!millOpenForTrade();
+    var atStore=atStoreCounter();
+    a.rig.hidden=!atStore;
+    a.count.parentNode.disabled=!bathMode&&!atStore;
     a.count.parentNode.hidden=!bathMode&&!bathsOpenForTrade()&&!p3.shells;
     a.outdoors.hidden=bathMode;a.warm.hidden=!bathMode;
     var height=Math.max(52,Math.round(consoleHeight()));
@@ -422,8 +409,8 @@
     var loadValue=cargo.reduce(function(n,unit){return n+cargoUnitValue(unit);},0);
     p3Text(a.load.previousElementSibling,'Cargo'+(loadValue&&loadValue<10000&&viewW>800?'  '+cargoPrice(loadValue):''));
     a.cargo.title=used+' / '+maxCargo+' ore slots'+(millOpenForTrade()?'  ·  '+bulk+' / '+limit+' scoops':'');
-    p3Lit(a.rig,atStoreCounter()&&!!(cargo.length||oilGallons));
-    p3Text(a.rig.querySelector('span'),atStoreCounter()&&(cargo.length||oilGallons)?'Sell ore':'Store');
+    p3Lit(a.rig,!!(cargo.length||oilGallons));
+    p3Text(a.rig.querySelector('span'),cargo.length||oilGallons?'Sell ore':'Store');
     p3Lit(a.cargo,used>=maxCargo || bulk>=limit);
     var count=paydirtStored()+paydirtUsed();
     p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):bulk&&player.y>SKY_ROWS*TILE?'Dirt '+bulk+'/'+limit:'Sluice'+(count?(isMobile?' ':' · ')+count:''));
@@ -441,7 +428,7 @@
     a.tank.hidden=!(siphonTotal()||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
-    var bearing=p3AimText();a.tip.hidden=!bearing;
+    var bearing=p3.signal?pearlBearing():'';a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
     var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
     a.cue.classList.toggle('fuel-warning',!!warn);

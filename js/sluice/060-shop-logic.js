@@ -884,7 +884,7 @@
       var free = Math.max(0, maxCargo - cargoUsed());
       miningNotice(lostOre + ' ore lost. ' + (free ? free + (free === 1 ? ' slot free.' : ' slots free.') : 'Cargo full.'));
     } else if (filledCargo) {
-      miningNotice('Cargo full. Sell ore at the red store.');
+      miningNotice('Cargo full');
     }
 
     // Visual effect — volumetric billows, impact glow, dust streaks.

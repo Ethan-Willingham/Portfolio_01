@@ -158,7 +158,11 @@
   }
   function p3ToggleJet() {
     if (!siphonAvailable() || siphon.dump) return;
-    if(!p3.pump) {if(millOpenForTrade()){p3Tab='pump';p3Open('rig');}else showMsg(millClosedHint());return;}
+    if(!p3.pump) {
+      if(!millOpenForTrade())showMsg(millClosedHint());
+      else if(atStoreCounter()){p3Tab='pump';p3Open('rig');}
+      return;
+    }
     siphon.equipped=false;siphonStop();p3Jet.armed=!p3Jet.armed;p3Jet.pointer=null;
     p3Jet.x=viewW*.65;p3Jet.y=viewH*.19;p3Jet.angle=-0.62;
     sfxPlay('ui-click');

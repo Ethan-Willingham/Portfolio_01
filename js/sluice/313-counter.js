@@ -1,13 +1,11 @@
-  // The same price sheet is readable down the mine. Only a parked rig can
-  // hand over its load. The till never moves cargo just for opening a menu.
+  // Check before stopping the rig or clearing input. Opening the counter
+  // never transfers cargo until the player confirms a sale.
   var storeKeep = new Set(), storeTicket = null, storeShelf = 0;
   function storeVisit(){
-    if(!siphonAvailable()||sluiceStationOpen||bathFading)return;
-    if(atStoreCounter()){
-      player.vx=player.vy=player.thrustSpool=0;
-      player.thrusting=false;
-      shopDoorT=1;
-    }
+    if(!atStoreCounter()||!siphonAvailable()||sluiceStationOpen||bathFading)return;
+    player.vx=player.vy=player.thrustSpool=0;
+    player.thrusting=false;
+    shopDoorT=1;
     storeTicket=null;
     storeKeep.clear();
     cargoManifestClearInput();
@@ -165,7 +163,7 @@
           !millOpenForTrade()&&p3.oreSales+ore>=MILL_TRADE?'sluice':'';
         note.textContent=[p3Message,unlock?'Reopens the '+unlock:''].filter(Boolean).join('   ·   ');
       }else note.textContent=storeNote();
-      btn.textContent=!price?'Select ore to sell':atStoreCounter()?'Sell for '+cargoPrice(price):'Load value  ·  '+cargoPrice(price);
+      btn.textContent=price?'Sell for '+cargoPrice(price):'Select ore to sell';
     }
   }
   function storePaint(page){

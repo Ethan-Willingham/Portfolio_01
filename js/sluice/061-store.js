@@ -24,7 +24,3 @@
   function atStoreCounter() {
     return !!player && !bathMode && !lunarActive && !gameOver && !gameWon && playerInShopEntryArea();
   }
-  function storeBearing() {
-    var dx=(nearestTownStationCol()+.5)-(player.x+PLAYER_W/2)/TILE;
-    return Math.abs(dx)<2.5?'Land by the red store':(dx>0?'→  ':'←  ')+'Red store  ·  '+Math.round(Math.abs(dx))+' m';
-  }

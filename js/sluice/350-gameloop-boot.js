@@ -562,7 +562,7 @@
     if (!UI_NEW && !gameWon && (keys['p'] || keys['P'] || keys['e'] || keys['E'])) {
       keys['p'] = keys['P'] = keys['e'] = keys['E'] = false;
       if (shopOpen) shopOpen = false;
-      else if (playerNearShop()) { shopOpen = true; shopScroll = 0; }
+      else if (atStoreCounter()) { shopOpen = true; shopScroll = 0; }
     }
     // v11.10 — Item wheel via [Q] (hold to open, release to fire). Open on
     // first detection of Q-down; cursor drives selection through mouseMove.
@@ -807,28 +807,16 @@
       }
     }
 
-    // v11.12 — Proximity-driven shop state (UI_STYLE.md §15.1). Always-open
-    // model: no toggle, no E key. Walking into the shop area sets state
-    // 'floor'; walking out returns to 'closed'. Sub-pages persist while
-    // inside; walking out from a sub-page also closes (rare in practice).
+    // The doors start to open on approach. Entry requires landing.
     if (UI_NEW && !gameOver && !gameWon) {
-      // v11.38 — Door animates open near the shop; pressing UP anywhere
-      // in the generous entry zone immediately teleports the rig into
-      // the shop. No more drift-out-by-accident: while inside any shop
-      // state the player can't move (frozen via update() guard below),
-      // and LEAVE puts the rig down between the shop and the fireplace.
       var nearDoor = playerNearShopDoor();
       if (nearDoor) shopDoorT = Math.min(1, shopDoorT + dt / 0.35);
       else          shopDoorT = Math.max(0, shopDoorT - dt / 0.45);
       // v15.1 — warm doorway light-spill ramp (drawShopDoorGlow).
       if (playerInShopEntryArea()) shopGlowT = Math.min(1, shopGlowT + dt / 0.22);
       else                         shopGlowT = Math.max(0, shopGlowT - dt / 0.32);
-      // v15.1 — Drive-up entry: parked on the deck in front of the shop,
-      // press Enter or E (players reflexively try both; P too). The old
-      // press-UP trick is gone. Clicking/tapping the building works from
-      // anywhere it is on screen (see processPointerDown).
       var pressEnter = !!(keys['Enter'] || keys['e'] || keys['E']);
-      if (shopState === 'closed' && pressEnter && playerInShopEntryArea()) {
+      if (shopState === 'closed' && pressEnter && atStoreCounter()) {
         enterShopFloor();
         if(p3Pane){gameRafId=demoActivity.requestFrame(loop);return;}
       }

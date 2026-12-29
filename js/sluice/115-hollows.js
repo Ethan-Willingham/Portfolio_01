@@ -175,19 +175,14 @@
     for (var i=0;i<hollowsSites.length;i++) if (!hollowsSites[i].found) return hollowsSites[i];
     return null;
   }
-  function hollowsHint() {
+  function pearlBearing() {
     var s=hollowsNext();
     if (!s || !player) return '';
+    if (!p3Nav) return 'Show bearing';
     var x=player.x+PLAYER_W/2, y=player.y+PLAYER_H/2;
-    if (typeof p3!=='undefined' && p3 && p3.signal) {
-      var dx=s.x-x, dy=s.y-y, dist=Math.round(Math.hypot(dx,dy)/TILE);
-      var arrow='→↘↓↙←↖↑↗'[(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
-      return (s.visited?s.name:'Pearl')+'  '+arrow+' '+dist+' m';
-    }
-    if (s.visited) return s.name+'  ·  Pearl';
-    if (s.open) return 'A draft in the rock';
-    if (s.traced) return ['Sea-green seam','Blue sparks','Rose quartz','Prismatic seam','Amber veins','Violet pulse'][s.index];
-    return '';
+    var dx=s.x-x, dy=s.y-y, dist=Math.round(Math.hypot(dx,dy)/TILE);
+    var arrow='→↘↓↙←↖↑↗'[(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
+    return (s.visited?s.name:'Pearl')+'  '+arrow+' '+dist+' m';
   }
 
   function hollowVisible(s,pad) {

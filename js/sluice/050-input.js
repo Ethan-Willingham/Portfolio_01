@@ -450,16 +450,12 @@
     if (!right && !siphon.equipped && !isInDpadZone(x, y) && y < screenH * worldScale &&
         surfaceSlimeGrabStart(x / worldScale + cam.x, y / worldScale + cam.y, id)) return;
 
-    // v15.1 — Click / tap the shop building to enter. isPointOnShop is a
-    // generous whole-building hit target (+ margin). The shop is drawn in
-    // world space, so translate the canvas point through the camera. No
-    // proximity gate: if the building is on screen and you click it, you
-    // can browse. Buying or selling requires landing by the doors.
+    // The whole shop is a tap target once the rig is parked in front.
     if (UI_NEW && shopState === 'closed' && !gameOver && !gameWon &&
         !isInDpadZone(x, y)) {
       var wx = x / worldScale + cam.x;
       var wy = y / worldScale + cam.y;
-      if (isPointOnShop(wx, wy)) { enterShopFloor(); return; }
+      if (isPointOnShop(wx, wy) && atStoreCounter()) { enterShopFloor(); return; }
       if (isPointOnSluice(wx, wy)) { p3Action('wash'); return; }
       // v26.31 — the banya tower enters the same way (072-bath.js owns the
       // hit test + fade; inert unless ENABLE_BATH).
@@ -491,7 +487,7 @@
       // a quick, low-movement release as "enter the shop" instead. This is the
       // only shop-entry path on a short landscape phone, where the building sits
       // entirely under the d-pad and the press-down path (above) is suppressed.
-      if (UI_NEW && shopState === 'closed' && !gameOver && !gameWon) {
+      if (UI_NEW && shopState === 'closed' && atStoreCounter()) {
         var swx = x / worldScale + cam.x, swy = y / worldScale + cam.y;
         // Prefer a steering tap if there is a clear, thumb-sized patch
         // of shop to its left. Only use the fallback for a covered door.
@@ -668,14 +664,6 @@
   // Shop ENTRY is per-town via nearestTownStationCol() so the store opens in
   // whichever town you stand in; the Board already prices that town.
   function stationCenterCol() { return DECK_CENTER_COL - 2; }
-  function playerNearShop() {
-    var deckTopY = DECK_ROW * TILE;
-    if (player.y + PLAYER_H >= deckTopY - 2 && player.y + PLAYER_H <= deckTopY + 4) {
-      var stationCenterX = nearestTownStationCol() * TILE + TILE / 2;
-      if (Math.abs((player.x + PLAYER_W / 2) - stationCenterX) < TILE * 2.2) return true;
-    }
-    return false;
-  }
 
   // v11.37 — Door rect for the Earth station shop. Coords match the
   // drawDoubleDoor() call inside drawStation().
@@ -695,19 +683,17 @@
     var dcy = d.y + d.h / 2;
     return Math.abs(pcx - dcx) < TILE * 4 && Math.abs(pcy - dcy) < TILE * 4;
   }
-  // v11.40 — Strict entry zone: player must be ON THE GROUND (feet at
-  // deck level, not flying) AND horizontally inside the shop's building
-  // footprint. Then pressing UP enters. This prevents drive-bys and
-  // fly-bys from accidentally triggering the shop.
+  // Grounded on the deck, with the rig's center inside the shop footprint.
   function playerInShopEntryArea() {
     var deckTopY = DECK_ROW * TILE;
     var stationCx = nearestTownStationCol() * TILE + TILE / 2;
     var pbot = player.y + PLAYER_H;
-    // Feet must be on (or within 2px of) the deck — i.e. grounded
-    if (Math.abs(pbot - deckTopY) > 2) return false;
-    // Belt-and-suspenders: respect onGround flag if available
-    if (typeof player.onGround === 'boolean' && !player.onGround) return false;
-    return Math.abs(player.x + PLAYER_W / 2 - stationCx) <= SHOP_HALF_W;
+    if (Math.abs(pbot - deckTopY) > 2 || Math.abs(player.x + PLAYER_W / 2 - stationCx) > SHOP_HALF_W) return false;
+    if (player.onGround) return true;
+    // On the first short frame after a menu closes, gravity can settle
+    // the tracks into the deck's last pixel before solidAt reports a hit.
+    return !!player._groundWas && !player.thrusting && player.vy > 0 &&
+      pbot >= deckTopY && pbot < deckTopY + 1 && playerHasFootSupport(player.x, player.y);
   }
 
   function enterShopFloor() {

@@ -36,6 +36,26 @@ function park(cx) {
 }
 function shop() { park((s.nearestTownStationCol()+.5)*s.TILE); }
 function pump() { const pad=s.pumpPadRect();park(pad.x+pad.w/2); }
+// Remote attempts leave the current view and driving input alone.
+for(const [name,move] of [
+  ['at the pumps',pump],
+  ['beside the store',()=>{s.player.x+=s.SHOP_HALF_W+1;}],
+  ['in flight',()=>{s.player.onGround=false;}],
+  ['lifting off',()=>{Object.assign(s.player,{onGround:false,_groundWas:true,vy:-2,thrusting:true});}],
+  ['still landing',()=>{Object.assign(s.player,{onGround:false,_groundWas:false,vy:60});}],
+  ['under the store',()=>{s.player.y+=s.TILE;}]
+]){
+  shop();
+  move();
+  s.player.vx=10;
+  s.storeVisit();
+  assert.equal(s.p3Pane,'','no store '+name);
+  assert.equal(s.player.vx,10,'no braking '+name);
+}
+shop();
+s.playerHasFootSupport=()=>true;
+Object.assign(s.player,{onGround:false,_groundWas:true,vy:2,y:s.player.y+.99});
+assert(s.atStoreCounter(),'the tracks stay on the deck as the menu closes');
 shop();
 s.paydirtReset();
 assert.equal(s.paydirtRawCount(),0,'no starter scoops');
@@ -48,6 +68,7 @@ assert.deepEqual(Object.keys(s.paydirt.discovered),[],'no hidden discovery backl
 s.cargo=['coal','coal','copper','copper'];
 s.forgeGive('coal',4);
 s.storeVisit();
+assert.equal(s.p3Pane,'counter','parked at the store');
 assert.equal(s.money,0);
 assert.equal(s.cargo.length,4);
 s.storeKeep.add('coal:regular');
@@ -148,7 +169,7 @@ assert.equal(s.player.refueling,false);
 assert.equal(s.player.hull,2,'the gas station only fills the tank');
 s.sellCargo(true);
 s.storeVisit();s.storeSale();
-assert.equal(s.money,0,'the store quote cannot transact at the pump');
+assert.equal(s.money,0,'no sale at the pump');
 assert.equal(s.cargo.length,3);
 assert.equal(s.paydirtUsed(),1);
 assert.equal(s.forgeStock.coal,4);
@@ -160,4 +181,29 @@ assert.equal(s.forgeStock.coal,4,'ordinary and shiny coal both pay after the bat
 assert.equal(saves.at(-1).reason,'ore-sale');
 s.storeSale();
 assert.equal(s.money,total,'a receipt cannot duplicate a sale');
+
+// Exercise the real menu dispatcher too. The Hydrojet can request the
+// workshop directly, without first visiting the ore counter.
+s.window={};
+vm.runInContext(read('312-creek-hud')+read('313-creek-outfit'),s);
+Object.assign(s,{p3UI:{},p3Pane:'book',p3EarthOrder:{},p3Jet:{},p4Fan:{},siphon:{},
+  lunarAltitude:()=>0,onTownRoad:()=>false,hollowsSites:[],drilling:null,p3Town:()=>false});
+pump();
+for(const page of ['counter','rig','supply','exhaust','earth']){
+  s.p3Open(page);
+  assert.equal(s.p3Pane,'book',page+' must leave the journal open away from the store');
+}
+s.p3Pane='';
+s.player.y+=12*s.TILE;
+s.p3.hints=true;
+s.maxCargo=5;
+s.cargo=Array(s.maxCargo).fill('coal');
+s.upgrades.drillLevel=1;
+for(const sales of [0,45,s.BATH_TRADE]){
+  s.p3.oreSales=sales;
+  for(const mobile of [true,false]){
+    s.isMobile=mobile;
+    assert.equal(s.p3Cue(),'','a full hold stays quiet underground');
+  }
+}
 console.log('Depot checks passed for fuel, store sales, building access, wash inventory, saves and teleporting.');
