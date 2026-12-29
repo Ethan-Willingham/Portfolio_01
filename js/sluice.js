@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.8';
+  var GAME_VERSION = 'v32.1.9';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -84583,13 +84583,19 @@
       maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();
     }
     sfxPlay('ui-confirm');saveNow('outfit');
-    p3Message=item.name+' fitted. '+(p3Tab==='pump'?(p3.pump===2?'Chiller on. Aim and hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Aim and hold to spray. X stows the nozzle.'):'Ready to go.');
-    if(p3Tab==='dive')p3Message='Reverse jets fitted. Hold Down in midair to dive.';
-    var installedTier=p3Tab==='drill'?upgrades.drillLevel:null;
-    if(installedTier){
-      p3Message=drillModel(installedTier).name+' installed. '+storeSeconds(item.level)+' → '+storeSeconds(installedTier)+' s/m in topsoil.';
+    if(item.id==='drill'){
+      var level=upgrades.drillLevel;
+      p3Message=drillModel(level).name+' installed. '+storeSeconds(item.level)+' → '+storeSeconds(level)+' s/m in topsoil.';
+      p3Open('rig',true,level);
+      return;
     }
-    p3Open('rig',true,installedTier);
+    // Keep the offer that was purchased. The live row now quotes the next
+    // level, which can have a different name, price and effect.
+    var effect=item.stat;
+    if(item.id==='pump')effect=p3.pump===2?'Chiller on. Hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Hold to spray. X stows the nozzle.';
+    if(item.id==='dive')effect='Hold Down in midair to dive.';
+    p3Message=item.name+' installed. '+effect;
+    p3Open('rig',true,null,item);
   }
   function p3Close() {
     storeTicket=null;storeKeep.clear();p3EarthOrder=null;
@@ -84682,16 +84688,25 @@
     }
     paint(start);
   }
-  function p3Bench(tier){
+  function p3Bench(tier,installed){
     var list=p3Parts(),row=list.find(function(r){return r.id===p3Tab;});
     if(!row){p3Tab='drill';row=list[0];}
     var fitted=row.level===row.top,needed=Math.max(0,row.shells-p3.shells),cash=Math.max(0,row.price-money);
     var issue=fitted?'':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
     var left='<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
-      return '<button data-hc="part-'+r.id+'" aria-pressed="'+(r.id===p3Tab)+'">'+p3Icon(r.icon)+'<span>'+r.name+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+p3Price(r)+'</b></button>';
+      var selected=r.id===p3Tab, showing=selected&&installed;
+      return '<button data-hc="part-'+r.id+'" aria-pressed="'+selected+'">'+p3Icon(r.icon)+'<span>'+(showing?installed.name:r.name)+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+(showing?'Fitted':p3Price(r))+'</b></button>';
     }).join('')+'</div>';
     if(row.id==='drill')return left+p3DrillBench(row,tier)+'</div>';
-    return left+'<article><div class="hc-preview">'+p3Specimen(row)+'<div class="over">'+(row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop')+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+row.name+'</h3><p>'+row.detail+'</p><div class="hc-stat">'+row.stat+'</div></div><div class="hc-part-order"><button class="hc-buy" data-hc="order" '+(fitted||issue?'disabled':'')+'>'+(fitted?'Fully fitted':'Install  ·  '+p3Price(row))+'</button><p class="hc-status" role="status">'+(p3Message||issue)+'</p></div></article></div>';
+    var preview=installed||row, viewNext=installed&&!fitted;
+    var command=viewNext?'part-'+row.id:'order';
+    var label=fitted?'Fully fitted':viewNext?'View '+(row.id==='pump'?row.name:'level '+(row.level+1)):'Install  ·  '+p3Price(row);
+    var category=row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop';
+    return left+'<article><div class="hc-preview">'+p3Specimen(preview)+
+      '<div class="over">'+category+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+preview.name+'</h3><p>'+preview.detail+'</p>'+
+      '<div class="hc-stat">'+(installed&&row.id!=='pump'&&row.id!=='dive'?'':preview.stat)+'</div></div>'+
+      '<div class="hc-part-order"><button class="hc-buy" data-hc="'+command+'" '+(fitted||(!viewNext&&issue)?'disabled':'')+'>'+label+'</button>'+
+      '<p class="hc-status" role="status">'+(p3Message||issue)+'</p></div></article></div>';
   }
   var p3EarthOrder = null;
   function p3EarthAction(key) {
@@ -84807,7 +84822,7 @@
       '<div class="hc-stat">I   Cargo   ·   H   Hide HUD'+(p3.signal?'   ·   N   Pearl bearing':'')+'   ·   Esc   Pause</div></article></div>');
     return page;
   }
-  function p3Open(page,keep,tier){
+  function p3Open(page,keep,tier,installed){
     if(!p3UI || bathMode || !siphonAvailable() || sluiceStationOpen||bathFading)return;
     var trading=['counter','rig','supply','exhaust'].includes(page);
     var atStore=atStoreCounter();
@@ -84832,7 +84847,7 @@
       p3Btn('weather-clear','Clear','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-storm','Thunder','storm')+p3Btn('weather-snow','Snow','snow')+p3Btn('weather-squall','Squall','wind')+'</div>'+
       '<small>Wind  /  24-second gusts</small><div>'+p3Btn('wind-west','Blow west','west')+p3Btn('wind-auto','Natural','wind')+p3Btn('wind-east','Blow east','arrow')+'</div>'+
       '<small>Time of day</small><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div>'+
-      '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':page==='earth'?p3EarthBench():page==='counter'?storeCounter():page==='supply'||page==='exhaust'?storeSundryBench(page):page==='rig'?p3Bench(tier):'';
+      '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':page==='earth'?p3EarthBench():page==='counter'?storeCounter():page==='supply'||page==='exhaust'?storeSundryBench(page):page==='rig'?p3Bench(tier,installed):'';
     if(page==='valley'){title='Valley map';inner=valleyBook();}
     if(page==='earth') title='Earth buyer';
     if(trading)title='Station Store';
@@ -84862,6 +84877,10 @@
       if(selectedPart)selectedPart.scrollIntoView({block:'nearest',inline:'nearest'});
     }
     var target=page==='counter'?p3El.desk.querySelector('[data-hc="store-sell"]:enabled,[data-hc="store-counter"]:not([aria-pressed])'):null;
+    if(installed){
+      target=selectedPart;
+      p3El.desk.querySelector('.hc-part-order .hc-status').scrollIntoView({block:'nearest',inline:'nearest'});
+    }
     if(page==='rig'&&p3Tab==='drill'){
       p3DrawDrills();
       var active=p3El.desk.querySelector('.hc-drill-rack [aria-pressed="true"]');
