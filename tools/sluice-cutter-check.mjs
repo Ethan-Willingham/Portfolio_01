@@ -24,8 +24,58 @@ for (const [file,name] of [['040-init-resize-resolution','terrainDepthHardness']
   assert.ok(start>=0,name);
   vm.runInContext(text.slice(start,text.indexOf('\n  }',start)+4),g);
 }
-for (const file of ['019-drill-profiles','127-drill-soil','128-drill-imprints','208-drill-motion','210-player']) vm.runInContext(source(file),g);
+for (const file of ['019-drill-profiles','127-drill-soil','128-drill-imprints','207-drill-hardware','208-drill-motion','210-player']) vm.runInContext(source(file),g);
 const axes = {r:[1,0],l:[-1,0],u:[0,-1],d:[0,1]};
+
+// Follow both pin pairs in shield coordinates, including a tilted arm
+// pressing into a straight bore. A single pivot cannot brace the drum.
+for (let level=1;level<g.DRILL_SPEED.length;level++) {
+  const radius=g.drillToothRadius(level);
+  const bench=g.drillRamMounts(18,0,0,radius).rods;
+  const left=g.drillRamMounts(18,Math.PI,Math.PI,radius).rods;
+  assert.ok(bench.every((a,i)=>Math.hypot(a.ax-left[i].ax,a.ay+left[i].ay)<1e-6),'mirrored preview pins');
+  for (const [dx,dy] of Object.values(axes)) {
+    const axis=Math.atan2(dy,dx);
+    g.player={dir:dx||dy,renderX:40,renderY:72,squash:.2,bodyTiltRender:.12};
+    g.drillAnim={...idle,pitch:-.04,dip:.5,shift:-.6};
+    const pivot=g.cabWorldPoint(17.8,15.2);
+    const pose=(x,y)=>{
+      const angle=axis+Math.atan2(y,x);
+      const {length,rods}=g.drillRamMounts(Math.hypot(x,y),angle,axis,radius,pivot);
+      assert.ok(Number.isFinite(length) && length>0);
+      assert.equal(rods.length,2);
+      const [a,b]=rods;
+      assert.ok(Math.hypot(a.ax-b.ax,a.ay-b.ay)>2,'two distinct pins on the miner');
+      assert.ok((a.by-y)*(b.by-y)<0 && Math.abs(a.by-b.by)>2,'pins straddle the shield centre');
+      return rods.map(({ax,ay,bx,by},i)=>{
+        assert.ok([ax,ay,bx,by].every(Number.isFinite));
+        const pin=g.cabWorldPoint(17.8+bench[i].ax,15.2+bench[i].ay);
+        assert.ok(Math.hypot(pivot.x+dx*ax-dy*ay-pin.x,pivot.y+dy*ax+dx*ay-pin.y)<1e-6,
+          'both mounts stay bolted to the cab under suspension and recoil');
+        assert.ok(Math.abs(by-y)<radius && Math.abs(bx-(x-length))<radius/2,'pin follows the back of the shield');
+        return Math.hypot(bx-ax,by-ay);
+      });
+    };
+    // Sweep from floor to ceiling. Each pin follows its own arc around
+    // the backplate without jumping across the ring or meeting its mate.
+    if (dx) {
+      let prev;
+      for (let deg=-90;deg<=90;deg++) {
+        const theta=axis+deg*Math.PI/180;
+        const pins=g.drillRamMounts(16,theta,theta,radius,pivot).rods;
+        assert.ok(Math.hypot(pins[0].bx-pins[1].bx,pins[0].by-pins[1].by)>2);
+        if(prev) pins.forEach((p,i)=>assert.ok(Math.hypot(p.bx-prev[i].bx,p.by-prev[i].by)<0.5,'continuous lug travel'));
+        prev=pins;
+      }
+    }
+    const tucked=pose(3.7,0);
+    for (const y of [0,-7,7]) {
+      assert.ok(pose(32,y).every((span,i)=>span>tucked[i]),'both hydraulic arms extend');
+    }
+  }
+}
+console.log('Hydraulics OK: two mounts at each end, tucked and extended on all axes and tiers.');
+
 function cut(hz,level,dir,type,offset=0,cancel=false) {
   const dt=1/hz, r=type==='stone'?385:8, c=6, [dx,dy]=axes[dir];
   const x=(c+.5-dx*.5)*g.TILE, y=(r+.5-dy*.5)*g.TILE;

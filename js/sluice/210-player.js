@@ -633,12 +633,12 @@
     var radius = drillToothRadius(level);
     var cut = drillAnim.stroke, axis = armAngle;
     if (cut) {
-      // The universal joint lets the piston lean without steering the bit
-      // sideways across a partially cut face.
+      // Both rams articulate behind the shield while its face stays
+      // square to the cut.
       axis += drillAngleDelta(armAngle, Math.atan2(cut.dy, cut.dx)) * cut.bite;
     }
     ctx.save();
     ctx.translate(pivotWorldX, pivotWorldY);
-    drawMountedBore(ctx, level, drillAnim.reach, armAngle, axis, radius, drillAnim.coneSpin);
+    drawMountedBore(ctx, level, drillAnim.reach, armAngle, axis, radius, drillAnim.coneSpin, pivotWorld);
     ctx.restore();
   }

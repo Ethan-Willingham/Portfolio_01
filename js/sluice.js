@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.14';
+  var GAME_VERSION = 'v32.1.15';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -71447,25 +71447,71 @@
     g.restore();
   }
 
-  function drawMountedBore(g, level, reach, angle, axis, radius, spin) {
+  // Locate both clevises on the sprung hull. They stay put when the
+  // shield turns. The bench uses the same holes on its level, parked cab.
+  function drillRamMounts(reach, angle, axis, radius, pivot) {
     var x = Math.cos(angle - axis) * reach, y = Math.sin(angle - axis) * reach;
-    var length = Math.min(1.82 * radius, Math.max(0.72 * radius, x + 2.5));
-    var joint = Math.max(0, x - length + 1.8);
-    g.save();
-    g.rotate(axis);
-    g.save();
-    g.rotate(Math.atan2(y, joint));
-    drawDrillRam(g, level, Math.hypot(joint, y), upgrades.heatLevel > 0);
-    g.restore();
-    g.translate(x, y);
-    // Foreshorten the tucked shield along its axis only. The rim stays
-    // at the solved contact point and keeps its full cutting diameter.
-    var depth = Math.max(length, 1.48 * radius);
-    g.scale(length / depth, 1);
-    drawDrum(g, level, radius, spin, axis, depth);
-    g.restore();
+    var length = Math.min(1.82 * radius, Math.max(0.68 * radius, 0.78 * x));
+    var co = Math.cos(axis), si = Math.sin(axis);
+    function pin(u, v) {
+      var at = pivot && cabWorldPoint(u, v);
+      var dx = at ? at.x - pivot.x : (u - 17.8) * (co < 0 ? -1 : 1);
+      var dy = at ? at.y - pivot.y : v - 15.2;
+      return {ax:dx * co + dy * si, ay:dy * co - dx * si};
+    }
+    var high = pin(15.2, 12.15), low = pin(9.3, 17.45);
+    // Roll the clevis ring as the boom swings overhead. The two lugs
+    // trace opposite sides of an ellipse instead of swapping in one frame.
+    // The ring holds still while the cutter spins.
+    var roll = Math.max(-1, Math.min(1, (high.ay - low.ay) / 4.2)) * Math.PI * 0.5;
+    var span = radius * 0.49, side = Math.sin(roll) * span;
+    var offset = Math.cos(roll) * span * 0.39;
+    high.bx = x - length + 0.22 + offset;
+    low.bx = x - length + 0.22 - offset;
+    high.by = y + side;
+    low.by = y - side;
+    return {x:x, y:y, length:length, rods:[high, low]};
   }
 
+  function drawMountedBore(g, level, reach, angle, axis, radius, spin, pivot) {
+    var head = drillRamMounts(reach, angle, axis, radius, pivot);
+    var rods = head.rods, p = drillRamColours[level], dark = '#101415';
+    g.save();
+    g.rotate(axis);
+    // Each telescoping cylinder has its own length and angle. The rods
+    // push on the stationary backplate, clear of the revolving cutter.
+    for (var i = 0; i < rods.length; i++) {
+      var a = rods[i], dx = a.bx - a.ax, dy = a.by - a.ay;
+      g.save();
+      g.translate(a.ax, a.ay);
+      g.rotate(Math.atan2(dy, dx));
+      g.scale(0.68, 0.68);
+      drawDrillRam(g, level, Math.hypot(dx, dy) / 0.68, upgrades.heatLevel > 0);
+      g.restore();
+    }
+    g.save();
+    g.translate(head.x, head.y);
+    // Foreshorten the tucked shield along its axis only. The rim stays
+    // at the solved contact point and keeps its full cutting diameter.
+    var depth = Math.max(head.length, 1.48 * radius);
+    g.scale(head.length / depth, 1);
+    drawDrum(g, level, radius, spin, axis, depth);
+    g.restore();
+    for (var j = 0; j < rods.length; j++) {
+      var b = rods[j];
+      g.save();
+      g.translate(b.bx, b.by);
+      g.fillStyle = dark; g.fillRect(0, -1.39, 1.78, 2.78);
+      g.fillStyle = p[1]; g.fillRect(0.22, -0.91, 1.22, 1.82);
+      g.beginPath(); g.arc(0, 0, 1.49, 0, Math.PI * 2);
+      g.fillStyle = dark; g.fill();
+      g.beginPath(); g.arc(0, 0, 0.93, 0, Math.PI * 2);
+      g.fillStyle = p[2]; g.fill();
+      g.fillStyle = dark; g.fillRect(-0.51, -0.21, 1.02, 0.42);
+      g.restore();
+    }
+    g.restore();
+  }
 
   // Telescoping piston between the cab pin and the drill collar.
   var drillRamColours = [null,
@@ -71476,16 +71522,8 @@
   ];
   function drawDrillRam(g, level, reach, heated) {
     var p = drillRamColours[level], dark = '#101415', r = Math.max(0, reach);
-    var barrel = Math.min(r, 7.8), travel = Math.max(0, r - barrel);
+    var barrel = Math.min(r * 0.68, 9.4), travel = Math.max(0, r - barrel);
     g.save();
-    if (r > 9) {
-      // The hose has reserve length at rest. Pay it out under the ram.
-      var bow = Math.min(1, (r - 9) / 5) * 4.5;
-      g.beginPath(); g.moveTo(1.4, 1.5);
-      g.bezierCurveTo(3.4, 1.7 + bow, r * 0.64, 1.8 + bow * 0.71, r - 2, 1);
-      g.strokeStyle = '#101012'; g.lineWidth = 1.63; g.stroke();
-      g.strokeStyle = level >= 6 ? p[1] : '#a27e50'; g.lineWidth = 0.44; g.stroke();
-    }
     if (travel) {
       g.fillStyle = dark; g.fillRect(barrel - 0.5, -1.75, travel + 0.5, 3.5);
       g.fillStyle = p[1]; g.fillRect(barrel, -1.24, travel, 2.07);
@@ -72582,13 +72620,13 @@
     var radius = drillToothRadius(level);
     var cut = drillAnim.stroke, axis = armAngle;
     if (cut) {
-      // The universal joint lets the piston lean without steering the bit
-      // sideways across a partially cut face.
+      // Both rams articulate behind the shield while its face stays
+      // square to the cut.
       axis += drillAngleDelta(armAngle, Math.atan2(cut.dy, cut.dx)) * cut.bite;
     }
     ctx.save();
     ctx.translate(pivotWorldX, pivotWorldY);
-    drawMountedBore(ctx, level, drillAnim.reach, armAngle, axis, radius, drillAnim.coneSpin);
+    drawMountedBore(ctx, level, drillAnim.reach, armAngle, axis, radius, drillAnim.coneSpin, pivotWorld);
     ctx.restore();
   }
   // ===== Rover-balloon visuals =====
