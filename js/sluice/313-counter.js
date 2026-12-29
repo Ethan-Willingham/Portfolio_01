@@ -163,9 +163,7 @@
       if(atStoreCounter()&&price){
         var unlock=!bathsOpenForTrade()&&ENABLE_BATH&&p3.oreSales+ore>=BATH_TRADE?'bathhouse':
           !millOpenForTrade()&&p3.oreSales+ore>=MILL_TRADE?'sluice':'';
-        var balance=money+price;
-        note.textContent=(p3Message?p3Message+'    ·    ':'')+'After sale   '+cargoPrice(balance)+(unlock?'   ·   Reopens the '+unlock:
-          upgrades.drillLevel===1?'   ·   '+(balance>=shop.drill[1]?'Enough for the Workshop Auger':cargoPrice(shop.drill[1]-balance)+' short of the Workshop Auger'):'');
+        note.textContent=[p3Message,unlock?'Reopens the '+unlock:''].filter(Boolean).join('   ·   ');
       }else note.textContent=storeNote();
       btn.textContent=!price?'Select ore to sell':atStoreCounter()?'Sell for '+cargoPrice(price):'Load value  ·  '+cargoPrice(price);
     }

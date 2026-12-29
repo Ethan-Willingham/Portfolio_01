@@ -772,11 +772,12 @@
 @container(max-width:600px){#hc .vl-grid{display:block}#hc #valley-paper{height:auto}#hc .vl-chart{padding:8px;display:block}#hc .vl-pos{font-size:12px}}
 
 /* Station store. The tally is a paper slip beside the machine parts. */
-#hc .trading {width:min(866px,96cqw);background:#182326}
+#hc .trading {width:min(866px,96cqw);height:min(675px,100%);background:#182326}
+#hc .trading :is(.store-counter,.hc-bench) {flex:1}
 #hc .trading header {padding:8px 18px;border-bottom:1px solid #090e0e}
 #hc .trading header h2 {font:700 23px/1.2 'Commit Mono',Menlo,monospace;letter-spacing:-.9px}
 #hc .trading .store-front {width:54px;height:51px;align-self:end}
-#hc .trading .store-tabs {display:flex;align-items:stretch;background:#101a1e;padding:0 12px;gap:8px;border-block:1px solid #56605b66}
+#hc .trading .store-tabs {flex:none;display:flex;align-items:stretch;background:#101a1e;padding:0 12px;gap:8px;border-block:1px solid #56605b66}
 #hc .trading .store-tabs button {color:var(--t);border-radius:0;padding:0 12px;min-height:44px;border-bottom:3px solid transparent;font-size:14px}
 #hc .trading .store-tabs [aria-pressed=true] {color:var(--a);border-color:currentColor}
 #hc .trading .store-tabs button:hover {color:var(--f)}
@@ -787,7 +788,7 @@
 #hc .store-sheet small,#hc .store-rack small {font-size:13px;font-weight:700;letter-spacing:1.8px}
 #hc .store-sheet small {display:flex;align-items:center;justify-content:space-between;color:#523f2e;border-bottom:2px solid #a78157;padding:0 0 11px}
 #hc .store-sheet small span {text-transform:none;font-size:11px;letter-spacing:0;font-weight:500}
-#hc .store-rows {min-height:144px;max-height:257px;overflow:auto;flex:auto;margin-bottom:10px;scrollbar-color:#b89870 #dfceac;scrollbar-width:thin}
+#hc .store-rows {min-height:144px;overflow:auto;flex:auto;margin-bottom:10px;scrollbar-color:#b89870 #dfceac;scrollbar-width:thin}
 #hc .store-rows button {display:flex;width:100%;padding:4px 0;gap:8px;justify-content:flex-start;border-bottom:1px dashed #88705173;color:#202827;font-size:14px;border-radius:0;opacity:1}
 #hc .store-rows button:enabled:hover,#hc .store-rows button:focus-visible {background:#d5c29780;outline-color:#956932}
 #hc .store-rows i {display:grid;place-items:center;width:16px;height:16px;border:1px solid #787156;border-radius:2px;flex:none}

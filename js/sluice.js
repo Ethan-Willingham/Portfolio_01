@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.5';
+  var GAME_VERSION = 'v32.1.6';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -84326,9 +84326,7 @@
       if(atStoreCounter()&&price){
         var unlock=!bathsOpenForTrade()&&ENABLE_BATH&&p3.oreSales+ore>=BATH_TRADE?'bathhouse':
           !millOpenForTrade()&&p3.oreSales+ore>=MILL_TRADE?'sluice':'';
-        var balance=money+price;
-        note.textContent=(p3Message?p3Message+'    ·    ':'')+'After sale   '+cargoPrice(balance)+(unlock?'   ·   Reopens the '+unlock:
-          upgrades.drillLevel===1?'   ·   '+(balance>=shop.drill[1]?'Enough for the Workshop Auger':cargoPrice(shop.drill[1]-balance)+' short of the Workshop Auger'):'');
+        note.textContent=[p3Message,unlock?'Reopens the '+unlock:''].filter(Boolean).join('   ·   ');
       }else note.textContent=storeNote();
       btn.textContent=!price?'Select ore to sell':atStoreCounter()?'Sell for '+cargoPrice(price):'Load value  ·  '+cargoPrice(price);
     }
@@ -84587,14 +84585,11 @@
     d.querySelector('[data-hc="earth-less"]').disabled=n<=1;
     d.querySelector('[data-hc="earth-more"]').disabled=n>=slider.max;
     d.querySelector('[data-hc="earth-sell"]').textContent='Sell for $'+(n*EARTH_OFFER).toLocaleString('en-US');
-    if (o.target) d.querySelector('.hc-status').textContent=
-      '$'+(money+n*EARTH_OFFER).toLocaleString('en-US')+' after sale   /   '+o.target.name+' '+p3Price(o.target);
   }
   function p3EarthBench() {
     var o=p3EarthOrder,total=paydirtRawCount(),max=paydirtRawCount(o.id);
     var item=o.part&&p3Parts().find(function(r){return r.id===o.part;});
     var short=item&&item.price-money;
-    o.target=short>0?item:null;
     // From Outfit, suggest only enough to afford the part being inspected.
     var n=short>0?Math.min(max,Math.ceil(short/EARTH_OFFER)):max;
     o.revision=paydirt.revision;
@@ -84607,7 +84602,7 @@
         (t.id?'<i style="background:'+t.color+'"></i>':p3Icon('cargo'))+
         '<span>'+t.name+'<small>'+t.depth+'</small></span><b>×'+paydirtRawCount(t.id).toLocaleString('en-US')+'</b></button>';
     }).join('');
-    var note=paydirtUsed()+paydirtStored()>total?'Tailings stay at the mill.':'';
+    var note=short>0?item.name+' '+p3Price(item):paydirtUsed()+paydirtStored()>total?'Tailings stay at the mill.':'';
     return '<div class="hc-bench"><div class="hc-list">'+list+'</div>'+
       '<article><small>Store · $'+EARTH_OFFER+' per scoop</small><h3>'+selection.name+'</h3>'+
       '<p>Take cash now, or wash the earth at the mill for minerals and water.'+
@@ -84617,7 +84612,7 @@
       '<input type="range" data-scoops min="1" max="'+max+'" value="'+n+'" aria-label="Scoops to sell">'+
       '<button data-hc="earth-more" aria-label="Sell one more scoop">+</button></div>'+
       '<button class="hc-buy" data-hc="earth-sell"></button>'+
-      (note||o.target?'<p class="hc-status">'+note+'</p>':'')+'</article></div>';
+      (note?'<p class="hc-status">'+note+'</p>':'')+'</article></div>';
   }
   function p3FieldBook() {
     if(!bathsOpenForTrade()&&!hollowsFound()&&!p3.oldTown)return '<div class="hc-pages starter"><article><small>First trips</small><h3>Follow the seam</h3>'+
