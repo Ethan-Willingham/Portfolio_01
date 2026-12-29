@@ -1089,7 +1089,7 @@
     terrainBatchBuilds = terrainBatchDraws = terrainDirectDraws = 0;
     terrainBatchTick++;
     // A cut on a chunk corner can invalidate four chunks at once. Spend
-    // the first rebuild on the block under the wheel so stale rock never
+    // the first rebuild on the block under the bit so stale rock never
     // shows through the opening as the last pieces come loose.
     var cut = drillAnim.stroke;
     if (cut && !cut.moon) {

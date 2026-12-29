@@ -19,7 +19,7 @@
   var shopTracks = {travel:0, frameTravel:0, roadAngle:0};
   var shopLamp = {power:0.89, aim:-0.05};
   function drawShopDrill(g, level, cx, cy, width, height, spin) {
-    var reach = 18, angle = -0.13;
+    var reach = 25, angle = -0.13;
     var scale = Math.min(width / 45, height / 28);
     g.save();
     g.translate(cx, cy);
@@ -31,9 +31,7 @@
     g.fill();
     drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp);
     g.translate(17.8, 15.2);
-    g.rotate(angle);
-    drawDrillRam(g, level, reach, upgrades.heatLevel > 0);
-    drawDrillHead(g, level, reach, 0, drillToothRadius(level), spin, angle);
+    drawMountedBore(g, level, reach, angle, angle, drillToothRadius(level), spin);
     g.restore();
   }
 

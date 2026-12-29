@@ -57,7 +57,9 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
       'overhead reversal on tier '+level+' at offset '+offset);
     if (a.extension===1) {
       const hx=pivot.x+Math.cos(a.angle)*a.reach, hy=pivot.y+Math.sin(a.angle)*a.reach;
-      assert.ok(Math.hypot(hx-(x+dx*s.feed-dy*s.v),hy-(y+dy*s.feed+dx*s.v))<1e-6,'hub follows cut');
+      const tip=s.feed+s.radius;
+      assert.ok(Math.hypot(hx-(x+dx*tip-dy*s.v),hy-(y+dy*tip+dx*s.v))<1e-6,'pilot follows cut');
+      assert.equal(s.v,s.axis,'straight bore stays coaxial with the first contact');
     }
     if (s.mark) {
       const next=g.drillFront(s,s.mark,0);
@@ -66,7 +68,13 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
       front=next;
       if (s.progress>.92 && s.bite>.99) {
         const area=next.reduce((total,u,i)=>total+Math.max(0,u)*(i===0||i===16?1:2),0);
-        assert.ok(area>g.TILE*g.TILE*.50,'remove most of the block before breakthrough');
+        assert.ok(area>g.TILE*g.TILE*.14 && area<g.TILE*g.TILE*.42,'the bit leaves a narrow pilot hole');
+        assert.ok(next[2]<=0 && next[14]<=0,'solid ledges on both sides support the tracks');
+        const centre=Math.round((s.axis+16)/2);
+        assert.ok(Math.abs(next[centre]-s.mark.feed-s.mark.radius)<2,'the pilot reaches the point');
+        // The axis can sit between samples. Even the closer side must
+        // fall away by two units, allowing for the uneven rock grain.
+        assert.ok(next[centre]>next[centre-2]+2 && next[centre]>next[centre+2]+2,'the tip tapers');
       }
     }
     if (cancel && s.progress>.55) break;
@@ -175,8 +183,9 @@ for (const type of ['dirt','stone','diamond']) {
   g.updateDrillAnim(.12);
   assert.equal(resumed.reseating,false);
   assert.equal(g.drillAnim.stroke.axis,b.faces.d.v);
-  assert.equal(g.drillAnim.stroke.v,g.drillLane(b.faces.d.v,b.faces.d.progress));
-  assert.equal(g.drillAnim.stroke.feed,b.faces.d.feed);
+  assert.equal(g.drillAnim.stroke.v,b.faces.d.v);
+  assert.ok(Math.abs(g.drillAnim.stroke.feed+g.drillAnim.stroke.radius-
+    (b.faces.d.feed+b.faces.d.radius)*b.faces.d.bite)<1e-6,'a wider drill reseats at the original point');
   assert.deepEqual(val(tile.bore),b);
   const side=g.drilling=g.drillTarget(r,c,'l',tile);
   g.updateDrillAnim(.1);
@@ -225,9 +234,9 @@ for (let level=1; level<=7; level++) {
       assert.ok((a.angle-last)*dir>=-1e-8,'return past the nose');
       last=a.angle;
     }
-    const pivot=g.cabWorldPoint(17.8,15.2), radius=head.radius*.9;
-    const hubX=pivot.x+Math.cos(a.angle)*a.reach;
-    assert.ok((dir>0?32-hubX:hubX)>=radius && pivot.y+Math.sin(a.angle)*a.reach+radius<32,'clear floor and wall');
+    const pivot=g.cabWorldPoint(17.8,15.2);
+    const tipX=pivot.x+Math.cos(a.angle)*a.reach;
+    assert.ok((dir>0?32-tipX:tipX)>0 && pivot.y+Math.sin(a.angle)*a.reach<32,'point clears floor and wall');
   }
 }
 console.log('Progression OK: speed, fuel, width, overhead return and parked clearance across seven tiers.');

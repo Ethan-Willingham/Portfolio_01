@@ -157,10 +157,12 @@
     drillBoreShapes.delete(f);
     // Backing the piston off between strokes cannot fill the hole back in.
     f.bite = Math.max(f.bite, s.bite);
-    // An upgrade changes only material the new wheel actually touches.
+    // An upgrade changes only material the new bit actually touches.
     // An old save without a radius keeps its original contour until then.
-    f.radius = Math.max(f.radius || (f.progress ? (s.soil ? 6.3 : 6.4) : 0), s.radius);
-    f.feed = Math.max(f.feed, s.feed);
+    var radius = f.radius || (f.progress ? (s.soil ? 6.3 : 6.4) : 0);
+    var tip = Math.max(f.feed + radius, s.feed + s.radius);
+    f.radius = Math.max(radius, s.radius);
+    f.feed = tip - f.radius;
     f.progress = Math.max(f.progress, depth);
     b.progress = Math.max(b.progress, s.progress);
     s.mark = f;

@@ -14,7 +14,7 @@
       s.soil = true;
       return;
     }
-    var v = s.v, u = s.dx ? 7 : 4;
+    var v = s.v, u = 1.4;
     var ends = [[0, v], [10 + 9 * sample(), -16], [32, -12 + 11 * sample()],
       [32, 2 + 10 * sample()], [13 + 9 * sample(), 16]];
     var corners = [[0, -16], [32, -16], null, [32, 16], [0, 16]];
@@ -273,69 +273,55 @@
     ctx.restore();
   }
 
-  // Near-side contact. The two broken slivers ride over the tooth tips,
-  // leaving the hub visible. Heat is confined to the cutting quadrant.
+  // The hot spot and the small curls on the near flank follow the pilot,
+  // including when a new drive is seating itself in an older cut.
   function drawToothContact(s) {
     if (s.released >= 0.065 || s.bite <= 0 || !s.progress || s.drill.reseating) return;
-    var a = drillAnim, spin = a.coneSpin;
-    var cold = s.level >= 5, arc = s.level >= 6;
+    var spin = drillAnim.coneSpin, cold = s.level >= 5;
     var heat = s.hard && !combatReduceMotion && player.waterFrac < 0.35 &&
       !(window.SluiceOptions && SluiceOptions.lowFlash);
+    var u = (s.released ? s.frontU : s.feed) + s.radius;
+    var v = s.released ? s.frontV : s.v;
+    if (u <= 0) return;
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
-    ctx.translate(s.released ? s.frontU : s.feed, s.released ? s.frontV : s.v);
+    ctx.translate(u, v);
     ctx.scale(s.radius / 6.4, s.radius / 6.4);
     if (heat) {
-      var glint = 0.5 + 0.5 * Math.cos(spin * (arc ? 2 : 3));
+      var glint = 0.5 + 0.5 * Math.cos(spin * 2);
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = s.bite * (0.29 + 0.15 * glint) * (1 - s.released / 0.065);
-      var glow = ctx.createRadialGradient(5, 1, 0, 5, 1, 9);
+      ctx.globalAlpha = s.bite * (0.31 + 0.16 * glint) * (1 - s.released / 0.065);
+      var glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 7);
       glow.addColorStop(0, cold ? s.model.color : '#ffa137');
       glow.addColorStop(1, cold ? 'rgba(42,105,255,0)' : 'rgba(245,78,12,0)');
-      ctx.fillStyle = glow; ctx.fillRect(-4, -8, 18, 18);
+      ctx.fillStyle = glow; ctx.fillRect(-7, -7, 14, 14);
       ctx.strokeStyle = cold ? '#cffcff' : '#ffe5a0';
-      ctx.lineWidth = arc ? 1.1 : 0.87;
-      ctx.beginPath(); ctx.arc(0, 0, 6.25, -0.64 + glint * 0.56, 0.28 + glint * 0.64); ctx.stroke();
-      if (arc) {
-        // The plasma edge leads its reflection. The helix carries a
-        // second, finer streak in the opposite direction.
-        ctx.strokeStyle = s.model.color;
-        ctx.lineWidth = 0.68;
-        ctx.beginPath(); ctx.arc(0, 0, 7.24, -1.2 + glint * 0.6, 0.2 + glint); ctx.stroke();
-        if (s.level === 7) {
-          ctx.beginPath(); ctx.arc(0, 0, 5.45, -0.2 - glint, 1.14 - glint * 0.43); ctx.stroke();
-        }
-      }
+      ctx.lineWidth = 0.92;
+      ctx.beginPath(); ctx.moveTo(-1.4 - 1.4 * glint, -1.35);
+      ctx.lineTo(0.2, 0); ctx.lineTo(-2 + glint, 1.1); ctx.stroke();
       ctx.globalCompositeOperation = 'source-over';
     }
-    if (s.released) { ctx.restore(); return; }
-    ctx.globalAlpha = s.bite;
-    if (s.soil) {
-      // A thin curl of loose material rides the outside tooth.
-      for (var sign = -1; sign <= 1; sign += 2) {
-        var wobble = 0.4 * Math.sin(spin * 4 + sign);
+    if (!s.released) {
+      ctx.globalAlpha = s.bite * mtnEase(0, 4, u);
+      for (var side = -1; side <= 1; side += 2) {
+        // Dirt spirals back up the flutes. In harder material a flake
+        // lifts from the lip of the cut, then breaks off into the spray.
+        var phase = spin / (Math.PI * 2) + (side < 0 ? 0.5 : 0);
+        var along = Math.min(u, 3 + 8 * (phase - Math.floor(phase)));
+        var y = (0.46 * along + 0.65) * side;
         ctx.fillStyle = s.mid;
-        ctx.beginPath(); ctx.ellipse(3.4, (5.6 + wobble) * sign, 2.6, 1.15, -sign * 0.55, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(-along, y, s.soil ? 1.64 : 1.23, 0.74, -side * 0.45, 0, Math.PI * 2);
+        ctx.fill();
         ctx.fillStyle = s.edge;
-        ctx.beginPath(); ctx.ellipse(3, (5.3 + wobble) * sign, 1.2, 0.46, -sign * 0.55, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(-along - 0.56, y - 0.55, 1.1, 0.39);
       }
-      ctx.restore();
-      return;
-    }
-    for (var i = -1; i <= 1; i += 2) {
-      var offset = 0.42 * Math.sin(spin * 3 + i);
-      ctx.fillStyle = s.mid;
-      ctx.beginPath(); ctx.moveTo(0.6, 7 * i); ctx.lineTo(2.9, (4.7 + offset) * i);
-      ctx.lineTo(5.3, 4.1 * i); ctx.lineTo(4.2, 6.1 * i); ctx.fill();
-      ctx.fillStyle = s.edge;
-      ctx.beginPath(); ctx.moveTo(0.6, 7 * i); ctx.lineTo(2.9, (4.7 + offset) * i);
-      ctx.lineTo(4, 4.6 * i); ctx.lineTo(2, 6.6 * i); ctx.fill();
     }
     ctx.restore();
   }
 
-  // Grit leaves the two shoulders of the wheel. World gravity takes over
-  // immediately. Use the tile hash, never the simulation's random stream.
+  // Cuttings travel out along the flights, then fall under world gravity.
+  // Use the tile hash, never the simulation's random stream.
   function throwCuttings(s, dt, strike) {
     s.nextChip -= dt;
     if (!strike && s.nextChip > 0) return;
@@ -348,8 +334,10 @@
       var id = s.serial++, a = tileHash01(s.drill.r, s.drill.c, 1280 + id);
       var b = tileHash01(s.drill.r, s.drill.c, 9821 + id);
       var side = (id & 1) ? 1 : -1;
-      var v = (s.released ? s.frontV : s.v) + side * (s.radius - 2.4 + 1.8 * a);
-      var u = (s.released ? s.frontU : s.feed) - 1.5;
+      var tip = (s.released ? s.frontU : s.feed) + s.radius;
+      var along = Math.min(Math.max(0, tip), s.radius * (0.84 + 1.12 * a));
+      var v = (s.released ? s.frontV : s.v) + side * (0.65 + 0.44 * along);
+      var u = tip - along;
       var x = s.x - s.dy * v + s.dx * u, y = s.y + s.dx * v + s.dy * u;
       var hot = s.hard && !quiet && !wet && (id % 3 === 0 || strike && i === 1);
       var across = side * (47 + 76 * a) * (hot ? 1.48 : 1);

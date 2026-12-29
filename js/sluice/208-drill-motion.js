@@ -9,9 +9,10 @@
       var pivot = cabWorldPoint(17.8, 15.2);
       // Aim at the final track position, even while straddling the rim.
       if (dy && d.toX != null) pivot.x += d.toX - player.renderX;
-      // Leave room for both shoulders of the bit on a half-overhanging rig.
+      // Keep a straight pilot hole, with a ledge on each side for the
+      // treads. The swivel takes up the offset from the cab to the bore.
       var cross = (pivot.y - y) * dx - (pivot.x - x) * dy;
-      v = Math.max(-8, Math.min(8, cross * (dy ? 0.74 : 0.38)));
+      v = Math.max(-3, Math.min(3, cross * (dy ? 0.32 : 0.57)));
     }
     var def = ORES[tile.type], soft = tile.type === 'dirt';
     var rock = soft || tile.type === 'stone';
@@ -62,17 +63,11 @@
   }
 
   // Measure both bearings from the nose of the rig. The shortest path
-  // between an overhead cut and a tucked wheel can go through the cab.
+  // between an overhead cut and a folded auger can go through the cab.
   function drillSwingDelta(from, to, dir) {
     var a = Math.atan2(Math.sin(from), dir * Math.cos(from));
     var b = Math.atan2(Math.sin(to), dir * Math.cos(to));
     return dir * (b - a);
-  }
-
-  // Start under the pivot, then steer towards the centre of the tunnel.
-  // This path is a function of work on *this face*, including on reload.
-  function drillLane(axis, progress) {
-    return axis * (1 - 0.92 * mtnEase(0.22, 0.88, progress));
   }
 
   // Shape each piston stroke inside the existing time per hit, even on a
@@ -103,24 +98,30 @@
     // A shallow first bite, a long working stroke and a final push through
     // the web. The telescoping sleeve takes up the difference in reach from
     // the forward clevis to a floor, short sidewall or high ceiling.
-    var entry = s.dx ? 0.45 : 2.7 - s.radius;
+    // Retain the saved feed convention. Feed plus the fitted radius
+    // locates the point. Approach to first contact on every axis before
+    // advancing the screw, even with the cab flush against a sidewall.
+    var entry = 0.55 - s.radius;
     var push = 0.43 * p + 0.57 * mtnEase(s.soft ? 0.20 : 0.09, 0.98, p);
-    var feed = entry + ((s.soil ? 16.6 : 18.4) - entry) * push;
+    var feed = entry + ((s.soil ? 18.5 : 20.5) - entry) * push;
     var beat = (stroke - 0.4) * (jaw ? 2.1 : 1.18) + tooth;
     s.feed = feed + (s.soil ? 0.2 * tooth : beat) * motion;
     if (d.reseating && s.mark) {
-      // Earlier saves have a much shorter ram. Ease into the longer
-      // travel instead of skipping straight over the remaining rock.
-      s.shortfall = Math.max(0, s.feed - s.mark.feed - 1.5);
+      // Drive the point back to the old depth, even if the player
+      // fitted a wider head or saved this cut with the rotary cutter.
+      var oldRadius = s.mark.radius || (s.soil ? 6.3 : 6.4);
+      var seat = (s.mark.feed + oldRadius) * s.mark.bite - s.radius;
+      s.feedOffset = seat - s.feed;
       s.resumeAt = p;
-      s.feed = s.mark.feed;
-    } else if (s.shortfall) {
-      s.feed -= s.shortfall * (1 - mtnEase(s.resumeAt, 1, p));
+      s.feed = seat;
+    } else if (s.feedOffset) {
+      s.feed += s.feedOffset * (1 - mtnEase(s.resumeAt, 1, p));
     }
-    s.v = drillLane(s.axis, p);
+    s.v = s.axis;
+    var depth = s.feed + s.radius;
     var pivot = cabWorldPoint(17.8, 15.2);
-    var tx = s.x + s.dx * s.feed - s.dy * s.v - pivot.x;
-    var ty = s.y + s.dy * s.feed + s.dx * s.v - pivot.y;
+    var tx = s.x + s.dx * depth - s.dy * s.v - pivot.x;
+    var ty = s.y + s.dy * depth + s.dx * s.v - pivot.y;
     // Aim with the moving carriage, then lock to the world-space mark.
     // This keeps the teeth clear of the window during an offset approach.
     var aimX = tx;
@@ -132,7 +133,7 @@
     var fold = mtnEase(0.65, 1.95, Math.abs(delta));
     var extend = turn + fold * (mtnEase(0.43, 1, turn) - turn);
     if (d.wide) extend = Math.min(extend, mtnEase(0.40, 1, d.align));
-    var folded = s.startReach + (Math.min(s.startReach, 4.3) - s.startReach) * fold * mtnEase(0, 0.4, turn);
+    var folded = s.startReach + (Math.min(s.startReach, 6.5) - s.startReach) * fold * mtnEase(0, 0.4, turn);
     a.angle = s.startAngle + delta * turn;
     a.extension = s.startExt + (1 - s.startExt) * extend;
     a.reach = folded + (Math.hypot(aimX, ty) - folded) * extend;
@@ -172,24 +173,23 @@
     var home = mtnEase(0.04, 0.85, t);
     a.angle = s.lastAngle + drillAngleDelta(s.lastAngle, Math.atan2(s.dy, s.dx)) * home;
     a.extension = 1 - 0.62 * home;
-    var ready = s.dx ? 3.8 : (s.dy > 0 ? 10.8 : 15.2) - s.radius * 0.88;
-    if (s.soil) {
-      // Hold the angle of the furrow. The carriage takes up the stroke
-      // as the tracks advance, keeping the wheel on the rolling bank.
-      a.angle = s.lastAngle + drillAngleDelta(s.lastAngle, a.angle) * 0.35;
-      a.extension = 1 - 0.18 * home;
-      ready += s.dx ? 0.8 : 1.5;
-    }
+    // Leave the point at the next face, never inside the next tile.
+    var pivot = cabWorldPoint(17.8, 15.2);
+    var ahead = (pivot.x - s.x) * s.dx + (pivot.y - s.y) * s.dy;
+    var ready = s.dx ? 3.7 : s.dy > 0 ? 10.35 : 14.75;
+    if (s.soil) a.extension = 1 - 0.18 * home;
     // Recover the longer stroke in proportion to actual travel. Retracting
     // it early would drag the teeth backwards through a newly opened gap.
     var advance = mtnEase(0, 1, t);
-    a.reach = s.lastReach + (ready - s.lastReach) * advance + 2.15 * bounce;
-    var pivot = cabWorldPoint(17.8, 15.2);
+    var takeUp = s.lastReach + (ready - s.lastReach) * advance;
+    var forward = Math.max(0.1, Math.cos(a.angle) * s.dx + Math.sin(a.angle) * s.dy);
+    var limit = (TILE - ahead - 0.4) / forward;
+    a.reach = Math.min(Math.max(2, limit), takeUp + 2.15 * bounce);
     var x = pivot.x + Math.cos(a.angle) * a.reach - s.x;
     var y = pivot.y + Math.sin(a.angle) * a.reach - s.y;
-    s.frontU = x * s.dx + y * s.dy;
+    s.frontU = x * s.dx + y * s.dy - s.radius;
     s.frontV = y * s.dx - x * s.dy;
-    if (s.soil && s.frontU < TILE - 3 && !s.moon && !combatReduceMotion) throwCuttings(s, dt, false);
+    if (s.soil && s.frontU + s.radius < TILE - 2 && !s.moon && !combatReduceMotion) throwCuttings(s, dt, false);
     return s.model.spin * (s.soil ? 1 : 1.12 - (0.13 + 0.33 * s.model.load) * home);
   }
 

@@ -209,7 +209,7 @@
       updateDrillAnim(dt,tile);
       var cut=drillAnim.stroke;
       if (d && cut && cut.drill===d && cut.bite>.8 && !d.reseating && !combatReduceMotion && Math.random()<dt*24) {
-        lunarChips(cut.x+cut.dx*cut.feed-cut.dy*cut.v,cut.y+cut.dy*cut.feed+cut.dx*cut.v,LUNAR_COLORS[d.k],1,43);
+        lunarChips(cut.x+cut.dx*(cut.feed+cut.radius)-cut.dy*cut.v,cut.y+cut.dy*(cut.feed+cut.radius)+cut.dx*cut.v,LUNAR_COLORS[d.k],1,43);
       }
       if (tile && tile.bore) {
         if (tile.bore.progress!==before || m.bores[d.idx]!==tile.bore) m.dirty=true;

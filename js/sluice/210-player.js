@@ -6,7 +6,7 @@
     var a = drillAnim, tile = cutTile || (drilling && world[drilling.r] && world[drilling.r][drilling.c]);
     if (a.facing && a.facing !== player.dir) {
       a.angle = Math.PI - a.angle;
-      a.reach = Math.min(6.2, a.reach);
+      a.reach = Math.min(9, a.reach);
     }
     a.facing = player.dir;
     if (tile && !gameOver && !gameWon) {
@@ -28,17 +28,17 @@
     spinDrill(0, dt);
     var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
     var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
-    var dir = player.dir, radius = drillToothRadius(upgrades.drillLevel) * 0.90;
-    var x = 5.3 + 4.3 * roll, y = (10.1 - radius - playerFxLandOffset()) * (1 - roll);
-    // A parked rig can be flush against a wall, or in a one-tile shaft.
-    // Tuck the wheel against the forward track in that space.
+    var dir = player.dir;
+    var x = 15.1 + 3.5 * roll, y = (3.7 - playerFxLandOffset()) * (1 - roll);
+    // Park the point just short of a wall. The collar covers the back of
+    // the screw when folded, so the whole assembly fits a single shaft.
     var pivot = cabWorldPoint(17.8, 15.2);
-    var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * (x + radius)) / TILE);
+    var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * x) / TILE);
     var wall = typeof lunarActive !== 'undefined' && lunarActive ? lunarAt(col, row) : tileAt(row, col);
     if (wall != null && wall !== 0) {
       var room = dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x);
-      x = Math.min(x, room - radius - 0.25);
-      y = 10.1 - radius - playerFxLandOffset();
+      x = Math.max(1, room - 0.9);
+      y = 9.1 - playerFxLandOffset();
       roll = 0;
     }
     var local = Math.atan2(y, x);
@@ -51,11 +51,11 @@
       // Pull straight out of the existing socket before swinging home.
       // A new dig can still take over immediately at any point.
       a.withdraw = Math.max(0, a.withdraw - dt);
-      rest = Math.min(rest, 4);
+      rest = Math.min(rest, 5);
     } else {
       var rate = rise ? 23 : player.onGround || a.extension > .12 ? 16 : 9;
       a.angle += delta * (1 - Math.exp(-rate * dt));
-      rest -= Math.max(0, rest - 4) * mtnEase(0.45, 1.7, Math.abs(delta));
+      rest -= Math.max(0, rest - 6) * mtnEase(0.45, 1.7, Math.abs(delta));
     }
     a.extension += (a.targetExtension - a.extension) * (1 - Math.exp(-dt * 19));
     a.reach += (rest - a.reach) * (1 - Math.exp(-dt * 35));
@@ -630,27 +630,15 @@
     var pivotWorldY = pivotWorld.y + shakeY;
     var armAngle = drillAnim.angle + (drillAnim.stroke ? 0 : bodyTilt);
     var level = drillArtTier(upgrades.drillLevel);
-    var headX = drillAnim.reach;
     var radius = drillToothRadius(level) * (0.90 + 0.10 * drillAnim.extension);
-
+    var cut = drillAnim.stroke, axis = armAngle;
+    if (cut) {
+      // The universal joint lets the piston lean without steering the bit
+      // sideways across a partially cut face.
+      axis += drillAngleDelta(armAngle, Math.atan2(cut.dy, cut.dx)) * cut.bite;
+    }
     ctx.save();
     ctx.translate(pivotWorldX, pivotWorldY);
-    ctx.rotate(armAngle);
-    drawDrillRam(ctx, level, headX, upgrades.heatLevel > 0);
-    drawDrillHead(ctx, level, headX, 0, radius, drillAnim.coneSpin, armAngle);
-
-    // The lamp stays fixed to the cab. Its reflection crosses the hub
-    // independently of the teeth, with no pulsing or flashing highlights.
-    if (level < 6 && rigLamp.power > 0 && !gameOver) {
-      var lx = rigLamp.x - pivotWorldX, ly = rigLamp.y - pivotWorldY;
-      var ca = Math.cos(armAngle), sa = Math.sin(armAngle);
-      var glint = Math.atan2(ly * ca - lx * sa, lx * ca + ly * sa - headX);
-      ctx.globalAlpha *= rigLamp.power * 0.38;
-      ctx.strokeStyle = '#ffe6b0';
-      ctx.lineWidth = 0.57;
-      ctx.beginPath();
-      ctx.arc(headX, 0, radius * 0.46, glint - 0.78, glint + 0.78);
-      ctx.stroke();
-    }
+    drawMountedBore(ctx, level, drillAnim.reach, armAngle, axis, radius, drillAnim.coneSpin);
     ctx.restore();
   }

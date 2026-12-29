@@ -84,7 +84,7 @@
     // Lunar materials have their own base times, but fitting a head buys
     // the same speed multiplier on either body.
     d.seconds=seconds/drillModel(upgrades.drillLevel).speed;
-    // On return the wheel must first reach the bottom of the existing cut.
+    // On return the bit must first reach the bottom of the existing cut.
     if (d.reseating || (d.wide && d.align<.55)) return;
     d.progress+=dt/d.seconds;
     if (d.progress>=1) {
