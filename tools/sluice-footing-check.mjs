@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const game = vm.createContext({
+  SINGLE_TOWN: true, millOpenForTrade: () => true,
   TILE: 32, DECK_ROW: 4, SKY_ROWS: 4, COLS: 320, DECK_CENTER_COL: 159, DECK_LEFT_COL: 155,
   world: [], DIRT_PROTO: Object.freeze({type:'dirt', hp:1}), STONE_PROTO: Object.freeze({type:'stone', hp:3}),
   ORES: {dirt:{hp:1}, stone:{hp:3}, foundation:{hp:999999}}

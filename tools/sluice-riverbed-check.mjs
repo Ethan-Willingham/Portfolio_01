@@ -5,9 +5,10 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 const rock = Object.freeze({type:'stone'}), dirt = Object.freeze({type:'dirt'});
-const world = Array.from({length:24},(_,r)=>Array(320).fill(r < 4 ? null : dirt));
+const world = Array.from({length:32},(_,r)=>Array(640).fill(r < 4 ? null : dirt));
 const game = vm.createContext({
-  world, TILE:32, SKY_ROWS:4, COLS:320, DECK_CENTER_COL:159, STONE_PROTO:rock, surfacePonds:[],
+  world, TILE:32, SKY_ROWS:4, COLS:640, DECK_CENTER_COL:319, STONE_PROTO:rock, surfacePonds:[],
+  SINGLE_TOWN:true, TOTAL_ROWS:world.length, hollowsSites:[], mineralDeposits:[], rain:{absorbed:0},
   tileAt:(r,c)=>world[r][c], getTileObj:(r,c)=>world[r][c],
   document:{createElement:()=>({})}, ctx:{drawImage(){}}
 });
@@ -89,4 +90,77 @@ for (let r=sky;r<=sky+flat.d;r++) {
 game.drawRiverBed(flat);
 for (let d=0;d<flat.d;d++) assert.ok(face(flat,sky+d,89) & game.RIVER_RIGHT);
 assert.ok(face(flat,sky+3,93) & game.RIVER_TOP);
-console.log('Riverbed checks passed for three lakes, exposed stone, undercuts, mining, adjacent caves, reload, old saves and cache reuse.');
+
+// The shallow six-column aquifer and both larger stepped chambers.
+// Keep the camera below the lakes so the paint count only includes pockets.
+Object.assign(game, {cam:{x:290*T,y:12*T},screenW:70*T,screenH:18*T});
+const pockets = [[3,18],[-25,11],[26,9]].map(([dc,dr],kind)=>
+  game.watershedPocket(game.DECK_CENTER_COL+dc, sky+dr, kind, true));
+assert.ok(pockets.every(Boolean));
+const initial = paints;
+let walls = 0;
+game.watershedWall = () => { walls++; return {width:640,height:384}; };
+game.watershedBackdrop();
+assert.equal(walls,0,'Sealed chambers do not allocate backgrounds');
+game.drawRiverBeds();
+assert.equal(paints,initial,'Sealed pockets stay hidden');
+for (const s of pockets) {
+  // Enter through the right shoulder, leaving the raised roof intact.
+  s.nozzle = s.seal.find(b=>b.dy < 0 && b.c === s.c+s.w-1);
+  world[s.nozzle.r][s.nozzle.c] = world[s.nozzle.r][s.nozzle.c+1] = null;
+  s.open = true;
+  s.head = s.kind ? 400 : 0;
+}
+const snapshot = () => JSON.stringify({
+  world, watershed:game.watershedSave(), seals:game.watershedPockets.map(s=>s.seal)
+});
+const opened = snapshot();
+game.drawRiverBeds();
+assert.equal(paints,initial+3,'A drained pocket keeps its bed');
+for (const s of pockets) {
+  const {bed} = game.watershedShapes[s.kind];
+  assert.equal(face(s,s.nozzle.r,s.nozzle.c),0,'The breach has no rim');
+  for (const b of s.faces) {
+    if (b.dy<0 && world[b.r][b.c]) assert.equal(face(s,b.r,b.c),game.RIVER_STONE,'No ceiling gravel');
+  }
+  for (let i=0;i<bed.length;i++) {
+    const mask = face(s,s.r+bed[i],s.c+i);
+    assert.ok(mask & game.RIVER_TOP);
+    if (bed[i]<bed[i+1]) assert.ok(mask & game.RIVER_RIGHT);
+    if (bed[i]<bed[i-1]) assert.ok(mask & game.RIVER_LEFT);
+  }
+}
+for (let i=0;i<100;i++) {
+  game.watershedBackdrop();
+  game.drawRiverBeds();
+}
+assert.equal(walls,3,'One background per opened cavern');
+assert.equal(paints,initial+3,'Stationary pockets reuse their paintings');
+assert.equal(snapshot(),opened,'Rendering must not change terrain, seals or reserves');
+
+// Cut the first tile of each deep run. Its neighbour gains a wet side,
+// and the other pockets should not be repainted.
+for (const s of pockets) {
+  const bed = game.watershedShapes[s.kind].bed;
+  const row = s.r+s.h, col = s.c+bed.indexOf(s.h);
+  assert.equal(face(s,row,col+1) & game.RIVER_LEFT,0);
+  world[row][col] = null;
+  const count = paints;
+  game.drawRiverBeds();
+  assert.equal(paints,count+1);
+  assert.equal(face(s,row,col),0);
+  assert.ok(face(s,row,col+1) & game.RIVER_LEFT);
+}
+const cut = snapshot();
+game.watershedBackdrop();
+assert.equal(walls,3,'Mining the foreground leaves the distant wall in place');
+game.watershedRestore(JSON.parse(cut).watershed);
+game.drawRiverBeds();
+assert.equal(snapshot(),cut,'Reload preserves the cut and does not recharge drained rock');
+for (const s of game.watershedPockets) {
+  assert.deepEqual(s._riverBed.faces,pockets[s.kind]._riverBed.faces);
+}
+assert.equal(paints,initial+9,'Each restored bed is painted once');
+game.drawRiverBeds();
+assert.equal(paints,initial+9);
+console.log('Riverbed checks passed for three lakes, all aquifer shapes, cuts, undercuts, drainage, reload, old saves and cache reuse.');

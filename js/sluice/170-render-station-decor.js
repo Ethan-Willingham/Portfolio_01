@@ -221,6 +221,12 @@
     wallCrystal:    '#0c0518',
     wallMortar:     '#06050a',  // shared dark mortar across all biomes
 
+    // Recesses in the freshwater caverns. The liquid has its own colour.
+    springDeep:     '#101722',
+    springSlate:    '#1b2a37',
+    springHaze:     '#385864',
+    springLight:    '#71949a',
+
     // Surface cut bank: quieter and cooler than the diggable topsoil.
     surfaceBankLight: '#806044',
     surfaceBankShade: '#493925',

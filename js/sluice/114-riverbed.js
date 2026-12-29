@@ -5,12 +5,12 @@
   var RIVER_BED_SCALE = 3, RIVER_BED_PAD = 4;
   var RIVER_STONE = 1, RIVER_TOP = 2, RIVER_LEFT = 4, RIVER_RIGHT = 8;
   function riverBedLayout(site) {
-    var lake = site.rainFed, left = lake ? site.cL - 1 : site.c;
-    var top = lake ? SKY_ROWS : site.r, width = lake ? site.cR - left + 2 : site.w;
-    var height = (lake ? site.d : site.h) + 1, cells = [];
+    var lake = site.rainFed, left = lake ? site.cL - 1 : site.c - 1;
+    var top = lake ? SKY_ROWS : site.r - 1, width = lake ? site.cR - left + 2 : site.w + 2;
+    var height = lake ? site.d + 1 : site.h + 2, cells = [];
     function floorAt(i) {
-      if (i < 0 || i >= width) return -1;
-      return lake ? rainLakeDepth(site,left+i) : watershedShapes[site.kind].bed[i];
+      if (!lake) return i > 0 && i < width-1 ? 1+watershedShapes[site.kind].bed[i-1] : -1;
+      return i >= 0 && i < width ? rainLakeDepth(site,left+i) : -1;
     }
     // No gravel on the back of a wall facing an unrelated cave. Include
     // the corner stones that can become part of this bed after a cut.
@@ -18,17 +18,29 @@
       if (!lake || i < 0 || i >= width) return floorAt(i);
       return Math.max(floorAt(i),floorAt(i-1),floorAt(i+1));
     }
-    for (var i = 0; i < width; i++) {
+    for (var i = lake ? 0 : 1; i < (lake ? width : width-1); i++) {
       var end = base(i);
       for (var j = floorAt(i); j <= end; j++) {
         cells.push({ r:top+j, c:left+i, index:j*width+i,
           west:j <= base(i-1), east:j <= base(i+1) });
       }
     }
+    // The other stones of an aquifer carry a wet rim, never a strip of
+    // gravel on the roof. A corner can have two inward-facing surfaces.
+    var rim = null;
+    if (!lake) {
+      for (i = 0; i < site.faces.length; i++) {
+        var b = site.faces[i];
+        if (b.dy <= 0) cells.push({ r:b.r, c:b.c, index:(b.r-top)*width+b.c-left, rim:true });
+      }
+      rim = site.seal.filter(function (b) {
+        return b.dy <= 0 && b.r-top !== floorAt(b.c-left);
+      });
+    }
     var sheet = document.createElement('canvas');
     sheet.width = (width*TILE+RIVER_BED_PAD*2)*RIVER_BED_SCALE;
     sheet.height = (height*TILE+RIVER_BED_PAD*2)*RIVER_BED_SCALE;
-    return { sheet:sheet, left:left, top:top, w:width, h:height, cells:cells,
+    return { sheet:sheet, left:left, top:top, w:width, h:height, cells:cells, rim:rim,
       air:new Uint8Array((width+2)*(height+2)),
       x:left*TILE-RIVER_BED_PAD, y:top*TILE-RIVER_BED_PAD, faces:new Uint8Array(width*height) };
   }
@@ -65,7 +77,7 @@
       if (terrainKindAt(r,c) === 'stone') {
         face = RIVER_STONE;
         var at = (r-bed.top+1)*stride+c-bed.left+1;
-        if (bed.air[at-stride]) face |= RIVER_TOP;
+        if (!cell.rim && bed.air[at-stride]) face |= RIVER_TOP;
         if (cell.west && bed.air[at-1]) face |= RIVER_LEFT;
         if (cell.east && bed.air[at+1]) face |= RIVER_RIGHT;
       }
@@ -129,7 +141,11 @@
       if (c < left || c > right || r < top || r > bottom) return 0;
       return bed.faces[(r-top)*bed.w+c-left];
     }
-    var rock = buildUnifiedStonePatchPath(top,bottom,left,right,faceAt);
+    // Let the shading round the bend onto adjoining stone. The faces
+    // themselves still belong exclusively to the surviving seal.
+    var rock = buildUnifiedStonePatchPath(top,bottom,left,right,bed.rim ? function (r,c) {
+      return terrainKindAt(r,c) === 'stone';
+    } : faceAt);
     if (!rock) return;
 
     // A single stroke for the entire wetted edge. It turns both ways
@@ -155,13 +171,27 @@
     }
     g.save();
     g.clip(rock);
-    g.fillStyle = '#36414746';
-    g.fill(rock);
     g.lineCap = 'round';
     function band(size,color) {
       g.lineWidth = size; g.strokeStyle = color; g.stroke(edge);
     }
-    for (var span = 57; span >= 8; span -= 3) band(span,'#21393e11');
+    if (bed.rim) {
+      // Build the opacity from distance to the lip, not the rectangular
+      // outline of the supporting tiles. Shale disappears into dry stone.
+      for (i = 0; i < bed.rim.length; i++) {
+        var b = bed.rim[i];
+        if (!faceAt(b.r,b.c)) continue;
+        var mx = (b.c+0.5-b.dx*0.5)*TILE, my = (b.r+0.5-b.dy*0.5)*TILE;
+        edge.moveTo(mx+b.dy*TILE/2,my-b.dx*TILE/2);
+        edge.lineTo(mx-b.dy*TILE/2,my+b.dx*TILE/2);
+      }
+      for (var span = 56; span >= 4; span -= 2) band(span,'#23373f12');
+      g.globalCompositeOperation = 'source-atop';
+    } else {
+      g.fillStyle = '#36414746';
+      g.fill(rock);
+      for (span = 57; span >= 8; span -= 3) band(span,'#21393e11');
+    }
     // Long, broken sediment lenses follow the grain of the rock through
     // the steps. Only the exposed band grows darker and more saturated.
     for (var y = top*TILE; y < (bottom+1)*TILE+5; y += 5) {
@@ -192,8 +222,8 @@
         }
       }
     }
-    // Trim the sediment to the same cut as the terrain. Only the loose
-    // cobbles below should stand proud of the waterline.
+    // Trim the sediment to the same cut as the terrain. Only the chipped
+    // rim and loose cobbles below should stand proud of the waterline.
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'destination-out';
     g.fillStyle = '#000';
@@ -201,9 +231,14 @@
     if (top === SKY_ROWS) g.fill(buildSurfaceVoidMouthPath(left-1,right+1));
     g.restore();
 
+    if (bed.rim) {
+      riverStoneContact(g,bed.cells,faceAt);
+      riverRockRim(g,bed.rim,faceAt);
+    }
     for (i = 0; i < walls.length; i++) {
       var wall = walls[i];
-      riverWall(g,wall[0],wall[1],wall[2],wall[3]);
+      if (bed.rim) riverDrop(g,wall[0],wall[1],wall[2],wall[3]);
+      else riverWall(g,wall[0],wall[1],wall[2],wall[3]);
     }
     for (i = 0; i < floors.length; i++) {
       var f = floors[i];
@@ -211,8 +246,8 @@
       // Gravel collects at the foot of a drop. A small sloping pile
       // softens the bend without moving the playable edge.
       var above = f[1]/TILE-1;
-      if (faceAt(above,f[0]/TILE-1) & RIVER_RIGHT) riverToe(g,f[0],f[1],1);
-      if (faceAt(above,f[2]/TILE) & RIVER_LEFT) riverToe(g,f[2],f[1],-1);
+      if (faceAt(above,f[0]/TILE-1) & RIVER_RIGHT) riverToe(g,f[0],f[1],1,bed.rim);
+      if (faceAt(above,f[2]/TILE) & RIVER_LEFT) riverToe(g,f[2],f[1],-1,bed.rim);
     }
   }
 
@@ -240,12 +275,99 @@
     }
   }
 
-  function riverToe(g,x,y,dir) {
+  function riverToe(g,x,y,dir,rim) {
     var s = tileHash01(x,y,111);
+    if (rim) {
+      // A fan of rubble sits in front of the sharp inside corner. Keep
+      // the tallest pieces up against the bank, well below the next ledge.
+      riverStone(g,x+dir*2,y-5,13+s*6,11+s*5,x-y,1);
+      riverStone(g,x+dir*9,y-2,11+s*7,7+s*4,x+y+7,s < 0.45 ? 3 : 0);
+      for (var n = 0; n < 10; n++) {
+        var run = tileHash01(x,y,n+181);
+        var w = 2+tileHash01(x,y,n+62)*5;
+        riverStone(g,x+dir*run*21,y-7+run*8,w,w*0.6,x-y+n,Math.floor(tileHash01(x,y,n+67)*4.99));
+      }
+    }
     riverStone(g,x+dir*1.5,y-1.2,8+s*6,5+s*3,x+y,Math.floor(s*3.99));
     for (var i = 0; i < 6; i++) {
       var dx = tileHash01(x,y,i+10)*11, size = 1.6+tileHash01(y,x,i)*4;
       riverStone(g,x+dir*dx,y+dx*0.37-2.5,size,size*0.77,x+y+i,Math.floor(tileHash01(x,y,i)*4.99));
+    }
+  }
+
+  // Partly buried chips break up the long steps between earth and rock.
+  // Stay on the joint between two solids, clear of ore and drilled air.
+  function riverStoneContact(g,cells,faceAt) {
+    for (var i = 0; i < cells.length; i++) {
+      var r = cells[i].r, c = cells[i].c;
+      if (!faceAt(r,c)) continue;
+      for (var side = 0; side < 4; side++) {
+        var dx = side === 0 ? 1 : side === 2 ? -1 : 0;
+        var dy = side === 1 ? 1 : side === 3 ? -1 : 0;
+        if (terrainKindAt(r+dy,c+dx) !== 'dirt') continue;
+        var rand = hollowSeed(tileHash01(r,c,394+side)*4294967295);
+        g.save();
+        g.translate((c+0.5+dx*0.5)*TILE,(r+0.5+dy*0.5)*TILE);
+        g.rotate(Math.atan2(-dx,dy));
+        for (var a = 5-TILE/2+rand()*10; a < TILE/2-3; a += 4+rand()*13) {
+          var w = Math.min(5+rand()*9,TILE/2-a+3), h = 3+rand()*6;
+          var base = 0.5+rand()*2;
+          hollowPoly(g,[a-3,-2,a+1,-h,a+w,-h*0.4,a+w-2,base,a+2,base+0.4],'#372e283e');
+          g.globalAlpha = 0.28+rand()*0.25;
+          riverStone(g,a,-h*0.2,w*0.64,h*0.68,a+c,rand() < 0.7 ? 3 : 4);
+          riverStone(g,a+2,base-0.5,2+rand()*2,1+rand(),r-a,2);
+          g.globalAlpha = 1;
+        }
+        g.restore();
+      }
+    }
+  }
+
+  // Thin caps of fractured slate above the pool. Only the inward face
+  // catches reflected light. Let the parent rock show between the facets.
+  function riverRockRim(g,rim,faceAt) {
+    for (var i = 0; i < rim.length; i++) {
+      var b = rim[i];
+      if (!faceAt(b.r,b.c)) continue;
+      g.save();
+      g.translate((b.c+0.5-b.dx*0.5)*TILE,(b.r+0.5-b.dy*0.5)*TILE);
+      g.rotate(Math.atan2(-b.dx,b.dy));
+      var rand = hollowSeed(tileHash01(b.r,b.c,523+b.dx)*4294967295);
+      if (rand() < 0.5) g.scale(-1,1);
+      for (var a = -TILE/2; a < TILE/2-1;) {
+        var w = Math.min(TILE/2-a,5+rand()*16), h = 2+rand()*8;
+        var end = a+w, lip = a+w*(0.17+rand()*0.39), cut = end-w*0.21;
+        var drop = 0.4+rand()*4.4;
+        hollowPoly(g,[a,1,a+1,h*0.75,lip,h,cut,h*0.74,end+1,0,
+          cut,-drop,lip,-drop-0.8,a,-1],'#202e36');
+        hollowPoly(g,[a,1,a+1,h*0.75,lip,h,cut,h*0.74,end,1,
+          cut,0,lip,-drop*0.42],'#415052');
+        hollowPoly(g,[a+1,h*0.75,lip,h,cut,h*0.74,lip-1,h*0.52],
+          rand() < 0.6 ? '#69706b' : '#767568');
+        hollowPoly(g,[a,1,lip,-drop*0.42,cut,0,end,1,lip,1],'#627977');
+        for (var n = 0; n < 3; n++) {
+          var size = rand()*3+1.5;
+          riverStone(g,a+rand()*w,rand()*h+1,size,size*0.66,b.r+b.c+n+a,rand()<0.5 ? 0 : 1);
+        }
+        a = end;
+      }
+      g.restore();
+    }
+  }
+
+  // Where a shelf breaks, vary the thickness, tilt and spacing of the
+  // exposed strata. Large stones key into the wall behind the small chips.
+  function riverDrop(g,x,top,end,dir) {
+    var rand = hollowSeed(x*527+top);
+    for (var y = top; y < end-1;) {
+      var h = Math.min(5+rand()*9,end-y), w = 8+rand()*11;
+      var toe = (y-top)/(end-top), inset = 0.32+rand()*0.24-toe*0.17;
+      riverStone(g,x+dir*w*inset,y+h*0.49,w,h+1,x+y,rand() < 0.7 ? 1 : 0);
+      for (var n = 0; n < 4; n++) {
+        var chip = 2+rand()*5;
+        riverStone(g,x+dir*(rand()*6-2),y+rand()*h,chip,chip*0.68,x-y+n,Math.floor(rand()*3.99));
+      }
+      y += h;
     }
   }
 

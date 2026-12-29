@@ -213,29 +213,88 @@
     for (var i = 0; i < watershedPockets.length; i++) {
       var s = watershedPockets[i];
       if (!s.open || !watershedVisible(s.c,s.r,s.w,s.h)) continue;
-      var shape = watershedShapes[s.kind], x = s.c*TILE, y = s.r*TILE;
-      var width = s.w*TILE, height = s.h*TILE;
-      ctx.save();
-      ctx.translate(x,y);
-      // A dark mineral stain behind the pool follows its footprint even
-      // after the player drains it or mines out the sides.
-      ctx.beginPath();
-      for (var j = 0; j < s.w; j++)
-        ctx.rect(j*TILE,shape.roof[j]*TILE,TILE,(shape.bed[j]-shape.roof[j])*TILE);
-      ctx.clip();
-      var wash = ctx.createLinearGradient(0,0,0,height);
-      wash.addColorStop(0,'#101c29'); wash.addColorStop(0.65,'#153639'); wash.addColorStop(1,'#15252b');
-      ctx.fillStyle = wash;
-      ctx.fillRect(0,0,width,height);
-      for (j = 0; j < 36; j++) {
-        var px = tileHash01(s.c,j,33)*width, py = tileHash01(s.r,j,19)*height;
-        ctx.strokeStyle = j%3 ? '#40726a45' : '#08172599';
-        ctx.lineWidth = 0.7 + tileHash01(s.c,j,444)*2;
-        ctx.beginPath(); ctx.moveTo(px-20,py+6); ctx.lineTo(px,py+1);
-        ctx.lineTo(px+11,py+2); ctx.lineTo(px+36,py-6); ctx.stroke();
-      }
-      ctx.restore();
+      if (!s.wall) s.wall = watershedWall(s);
+      ctx.drawImage(s.wall,(s.c-1)*TILE,(s.r-1)*TILE,s.wall.width/2,s.wall.height/2);
     }
+  }
+
+  // Keep the original cavern behind the live terrain. The extra tile of
+  // feathering on every side shows through new shafts and broken banks.
+  function watershedWall(s) {
+    var shape = watershedShapes[s.kind], w = s.w*TILE, h = s.h*TILE;
+    var sheet = document.createElement('canvas'), pad = TILE;
+    sheet.width = (w+2*pad)*2; sheet.height = (h+2*pad)*2;
+    var g = sheet.getContext('2d'), rand = hollowSeed(s.c*7219+s.r*197);
+    g.setTransform(2,0,0,2,pad*2,pad*2);
+    // One outline, no internal column boundaries. Build the opacity
+    // first so every depth plane dissolves into the biome wall together.
+    g.beginPath();
+    for (var i = 0; i < s.w; i++) {
+      g.lineTo(i*TILE,shape.roof[i]*TILE);
+      g.lineTo((i+1)*TILE,shape.roof[i]*TILE);
+    }
+    for (i = s.w-1; i >= 0; i--) {
+      g.lineTo((i+1)*TILE,shape.bed[i]*TILE);
+      g.lineTo(i*TILE,shape.bed[i]*TILE);
+    }
+    g.closePath();
+    g.lineJoin = 'round';
+    for (i = pad-1; i >= 1; i--) {
+      g.globalAlpha = Math.min(1,2/i-2/pad);
+      g.lineWidth = i*2; g.stroke();
+    }
+    g.globalAlpha = 1; g.fill();
+    g.globalCompositeOperation = 'source-atop';
+    var cx = w*(0.4+rand()*0.18), cy = h*0.57;
+    var depth = g.createRadialGradient(cx,cy,1,cx,cy,w*0.54);
+    depth.addColorStop(0,BG.springHaze);
+    depth.addColorStop(0.62,BG.springSlate);
+    depth.addColorStop(1,BG.springDeep);
+    g.fillStyle = depth;
+    g.fillRect(-pad,-pad,w+2*pad,h+2*pad);
+
+    // Broken shelves in silhouette. A narrow face turns toward the
+    // opening, with taller, darker shoulders at the sides of the cave.
+    for (var tier = 0; tier < 3; tier++) {
+      var x = -pad;
+      while (x < w+pad) {
+        var span = (10+tier*6)*(0.7+rand()*1.4), tip = x+span*(0.18+rand()*0.54);
+        var side = Math.abs(tip-cx)/w;
+        var y = h*(0.58+tier*0.2-side*side*2.5-rand()*0.27);
+        var lip = y+span*(0.08+rand()*0.27), bottom = h+pad;
+        var foot = x+span*1.4;
+        g.globalAlpha = 0.29+tier*0.29;
+        hollowPoly(g,[x-6,bottom,x-span*0.4,lip+18,x+2,lip,tip,y,tip+span*0.35,y+2,
+          x+span,lip+4,foot,lip+span,foot+8,bottom],BG.springDeep);
+        g.globalAlpha = 0.13-tier*0.037;
+        hollowPoly(g,[x+2,lip,tip,y,tip+span*0.35,y+2,tip+1,y+4,
+          x+span*0.26,lip+8,x-2,lip+10],BG.springLight);
+        x += span*0.78;
+      }
+    }
+    // Overlapping limestone fins hang into the recess. The stone shell
+    // above them can be drilled away independently of this distant wall.
+    for (tier = 0; tier < 2; tier++) {
+      for (x = -pad; x < w+pad; x += span*0.64) {
+        span = (tier ? 7 : 15)*(0.48+rand()*1.7);
+        var col = Math.max(0,Math.min(s.w-1,Math.floor(x/TILE)));
+        var roof = shape.roof[col]*TILE;
+        var drop = (tier ? 4 : 9)+rand()*rand()*(tier ? 16 : 28);
+        tip = x+span*(0.36+rand()*0.46); y = roof+drop;
+        g.globalAlpha = tier ? 0.88 : 0.4;
+        hollowPoly(g,[x,-pad,x,roof,tip-2,y-drop*0.35,tip,y,tip+span*0.25,
+          y-drop*0.2,x+span,roof-4,x+span,-pad],BG.springDeep);
+        g.globalAlpha = 0.09;
+        hollowPoly(g,[tip,y,tip+span*0.25,y-drop*0.2,x+span,roof-4,
+          tip+span*0.13,roof+2],BG.springLight);
+      }
+    }
+    g.globalAlpha = 1;
+    for (i = 0; i < w*h/12; i++) {
+      g.fillStyle = i%3 ? BG.springDeep+'24' : BG.springLight+'1c';
+      g.fillRect(rand()*(w+pad*2)-pad,rand()*(h+pad*2)-pad,0.5+rand(),0.5);
+    }
+    return sheet;
   }
 
   function watershedStone(points, color) {
@@ -323,30 +382,30 @@
       watershedReeds((lake.cR+1)*TILE+12,y,scale,sway,lake.cR,day);
   }
 
-  function watershedVein(b,flow) {
+  function watershedVein(b,flow,open) {
+    // A shallow split along the grain. Water beads below it under gravity
+    // even on a sideways seal, moving to the lip once the roof is exposed.
+    var seed = tileHash01(b.c,b.r,65), size = tileHash01(b.c,b.r,72);
+    var length = 7+size*6, rise = 1+tileHash01(b.c,b.r,38)*4;
+    var phase = (watershedTime*(0.28+size*0.13)+seed)%1;
+    var gleam = Math.sin(phase*Math.PI);
     ctx.save();
-    ctx.translate((b.c+0.5)*TILE,(b.r+0.5)*TILE);
-    ctx.rotate(Math.atan2(b.dx,-b.dy));
-    // A wet fissure glints while it still holds water under pressure.
-    var seed = tileHash01(b.c,b.r,65), lean = (seed-0.5)*8;
-    var phase = (watershedTime*0.9+seed)%1;
-    var glint = flow*(0.5-0.5*Math.cos(phase*Math.PI*2));
-    if (seed < 0.46) ctx.scale(-1,1);
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(-11+lean,14); ctx.lineTo(1+lean,6); ctx.lineTo(-3,1+lean);
-    ctx.lineTo(6+lean,-5); ctx.lineTo(8-lean,-13);
-    ctx.lineWidth = 3.6; ctx.strokeStyle = '#253234ae'; ctx.stroke();
-    ctx.lineWidth = 1.1; ctx.strokeStyle = flow ? '#6abeb3' : '#5b6962'; ctx.stroke();
-    ctx.lineWidth = 0.8;
-    ctx.beginPath(); ctx.moveTo(-3,1+lean); ctx.lineTo(-9,-1+lean); ctx.lineTo(-12,-7+lean);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(193,255,252,'+glint+')';
-    ctx.fillRect(5+lean,-7,2,3); ctx.fillRect(-5,3,2,2);
-    if (flow) {
-      ctx.fillStyle = '#5ba4a49e';
-      ctx.beginPath(); ctx.ellipse(7,-9,2,1+glint*3,0.36,0,Math.PI*2); ctx.fill();
-      ctx.fillStyle = '#c2fffc'; ctx.fillRect(6,-11,1.1,1.1);
-    }
+    var roof = open && b.dy < 0;
+    ctx.translate((b.c+0.5)*TILE+b.dx*2+(size-0.5)*4,
+      roof ? (b.r+1)*TILE-1 : (b.r+0.43)*TILE+b.dy*3+(tileHash01(b.c,b.r,546)-0.5)*9);
+    if (tileHash01(b.c,b.r,58) < 0.5) ctx.scale(-1,1);
+    ctx.globalAlpha = Math.min(1,flow*3);
+    hollowPoly(ctx,[-length,2,-6,-1,2,-3,7,-rise-1,length,-rise,
+      6,1,3,1,1,8,-2,5,-3,2,-8,3],'#263b477c');
+    hollowPoly(ctx,[-length,2,-3,-1,1,-0.6,length,-rise,4,0,1,1,-3,0.6],'#1c2a34');
+    hollowPoly(ctx,[-7,1.4,-3,0,1,0.4,6,-1,1,1.7,-2,1.1],'#78b5cc');
+    var drop = (roof ? 4 : 2)+phase*phase*5;
+    hollowPoly(ctx,[-0.7,1,0.7,1,1.8,drop,1,drop+1.4,-0.6,drop+1.6,-1.5,drop],'#3b7798');
+    ctx.fillStyle = '#9bd9ef';
+    ctx.fillRect(-1.2,drop,1.4,1);
+    ctx.fillRect(-4,0,2,0.7);
+    ctx.fillStyle = 'rgba(221,250,255,'+gleam+')';
+    ctx.fillRect(-0.8,drop-0.9,0.9,1.2);
     ctx.restore();
   }
 
@@ -364,13 +423,18 @@
     }
     for (i = 0; i < watershedPockets.length; i++) {
       var s = watershedPockets[i];
-      if (!watershedVisible(s.c,s.r,s.w,s.h)) continue;
+      if (s.head < 1 || !watershedVisible(s.c,s.r,s.w,s.h)) continue;
       for (var j = 0; j < s.faces.length; j++) {
         var b = s.faces[j];
         if (!tileAt(b.r,b.c)) continue;
         if (s.open && b.dy > 0) continue;
-        if ((!s.open || tileHash01(b.c,b.r,919) > 0.72) && litRingHit(b.r,b.c,1))
-          watershedVein(b,s.head/s.reserve);
+        // Every exposed seal warns the miner. After the breach, leave
+        // occasional beads rather than repeating one across a whole ledge.
+        if (s.open) {
+          var wet = tileHash01(b.c,b.r,919);
+          if (wet < 0.72 || wet < tileHash01(b.c-1,b.r,919) || wet < tileHash01(b.c+1,b.r,919)) continue;
+        }
+        if (litRingHit(b.r,b.c,1)) watershedVein(b,s.head/s.reserve,s.open);
       }
     }
     ctx.restore();

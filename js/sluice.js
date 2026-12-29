@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.6';
+  var GAME_VERSION = 'v32.1.7';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -38425,12 +38425,12 @@
   var RIVER_BED_SCALE = 3, RIVER_BED_PAD = 4;
   var RIVER_STONE = 1, RIVER_TOP = 2, RIVER_LEFT = 4, RIVER_RIGHT = 8;
   function riverBedLayout(site) {
-    var lake = site.rainFed, left = lake ? site.cL - 1 : site.c;
-    var top = lake ? SKY_ROWS : site.r, width = lake ? site.cR - left + 2 : site.w;
-    var height = (lake ? site.d : site.h) + 1, cells = [];
+    var lake = site.rainFed, left = lake ? site.cL - 1 : site.c - 1;
+    var top = lake ? SKY_ROWS : site.r - 1, width = lake ? site.cR - left + 2 : site.w + 2;
+    var height = lake ? site.d + 1 : site.h + 2, cells = [];
     function floorAt(i) {
-      if (i < 0 || i >= width) return -1;
-      return lake ? rainLakeDepth(site,left+i) : watershedShapes[site.kind].bed[i];
+      if (!lake) return i > 0 && i < width-1 ? 1+watershedShapes[site.kind].bed[i-1] : -1;
+      return i >= 0 && i < width ? rainLakeDepth(site,left+i) : -1;
     }
     // No gravel on the back of a wall facing an unrelated cave. Include
     // the corner stones that can become part of this bed after a cut.
@@ -38438,17 +38438,29 @@
       if (!lake || i < 0 || i >= width) return floorAt(i);
       return Math.max(floorAt(i),floorAt(i-1),floorAt(i+1));
     }
-    for (var i = 0; i < width; i++) {
+    for (var i = lake ? 0 : 1; i < (lake ? width : width-1); i++) {
       var end = base(i);
       for (var j = floorAt(i); j <= end; j++) {
         cells.push({ r:top+j, c:left+i, index:j*width+i,
           west:j <= base(i-1), east:j <= base(i+1) });
       }
     }
+    // The other stones of an aquifer carry a wet rim, never a strip of
+    // gravel on the roof. A corner can have two inward-facing surfaces.
+    var rim = null;
+    if (!lake) {
+      for (i = 0; i < site.faces.length; i++) {
+        var b = site.faces[i];
+        if (b.dy <= 0) cells.push({ r:b.r, c:b.c, index:(b.r-top)*width+b.c-left, rim:true });
+      }
+      rim = site.seal.filter(function (b) {
+        return b.dy <= 0 && b.r-top !== floorAt(b.c-left);
+      });
+    }
     var sheet = document.createElement('canvas');
     sheet.width = (width*TILE+RIVER_BED_PAD*2)*RIVER_BED_SCALE;
     sheet.height = (height*TILE+RIVER_BED_PAD*2)*RIVER_BED_SCALE;
-    return { sheet:sheet, left:left, top:top, w:width, h:height, cells:cells,
+    return { sheet:sheet, left:left, top:top, w:width, h:height, cells:cells, rim:rim,
       air:new Uint8Array((width+2)*(height+2)),
       x:left*TILE-RIVER_BED_PAD, y:top*TILE-RIVER_BED_PAD, faces:new Uint8Array(width*height) };
   }
@@ -38485,7 +38497,7 @@
       if (terrainKindAt(r,c) === 'stone') {
         face = RIVER_STONE;
         var at = (r-bed.top+1)*stride+c-bed.left+1;
-        if (bed.air[at-stride]) face |= RIVER_TOP;
+        if (!cell.rim && bed.air[at-stride]) face |= RIVER_TOP;
         if (cell.west && bed.air[at-1]) face |= RIVER_LEFT;
         if (cell.east && bed.air[at+1]) face |= RIVER_RIGHT;
       }
@@ -38549,7 +38561,11 @@
       if (c < left || c > right || r < top || r > bottom) return 0;
       return bed.faces[(r-top)*bed.w+c-left];
     }
-    var rock = buildUnifiedStonePatchPath(top,bottom,left,right,faceAt);
+    // Let the shading round the bend onto adjoining stone. The faces
+    // themselves still belong exclusively to the surviving seal.
+    var rock = buildUnifiedStonePatchPath(top,bottom,left,right,bed.rim ? function (r,c) {
+      return terrainKindAt(r,c) === 'stone';
+    } : faceAt);
     if (!rock) return;
 
     // A single stroke for the entire wetted edge. It turns both ways
@@ -38575,13 +38591,27 @@
     }
     g.save();
     g.clip(rock);
-    g.fillStyle = '#36414746';
-    g.fill(rock);
     g.lineCap = 'round';
     function band(size,color) {
       g.lineWidth = size; g.strokeStyle = color; g.stroke(edge);
     }
-    for (var span = 57; span >= 8; span -= 3) band(span,'#21393e11');
+    if (bed.rim) {
+      // Build the opacity from distance to the lip, not the rectangular
+      // outline of the supporting tiles. Shale disappears into dry stone.
+      for (i = 0; i < bed.rim.length; i++) {
+        var b = bed.rim[i];
+        if (!faceAt(b.r,b.c)) continue;
+        var mx = (b.c+0.5-b.dx*0.5)*TILE, my = (b.r+0.5-b.dy*0.5)*TILE;
+        edge.moveTo(mx+b.dy*TILE/2,my-b.dx*TILE/2);
+        edge.lineTo(mx-b.dy*TILE/2,my+b.dx*TILE/2);
+      }
+      for (var span = 56; span >= 4; span -= 2) band(span,'#23373f12');
+      g.globalCompositeOperation = 'source-atop';
+    } else {
+      g.fillStyle = '#36414746';
+      g.fill(rock);
+      for (span = 57; span >= 8; span -= 3) band(span,'#21393e11');
+    }
     // Long, broken sediment lenses follow the grain of the rock through
     // the steps. Only the exposed band grows darker and more saturated.
     for (var y = top*TILE; y < (bottom+1)*TILE+5; y += 5) {
@@ -38612,8 +38642,8 @@
         }
       }
     }
-    // Trim the sediment to the same cut as the terrain. Only the loose
-    // cobbles below should stand proud of the waterline.
+    // Trim the sediment to the same cut as the terrain. Only the chipped
+    // rim and loose cobbles below should stand proud of the waterline.
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'destination-out';
     g.fillStyle = '#000';
@@ -38621,9 +38651,14 @@
     if (top === SKY_ROWS) g.fill(buildSurfaceVoidMouthPath(left-1,right+1));
     g.restore();
 
+    if (bed.rim) {
+      riverStoneContact(g,bed.cells,faceAt);
+      riverRockRim(g,bed.rim,faceAt);
+    }
     for (i = 0; i < walls.length; i++) {
       var wall = walls[i];
-      riverWall(g,wall[0],wall[1],wall[2],wall[3]);
+      if (bed.rim) riverDrop(g,wall[0],wall[1],wall[2],wall[3]);
+      else riverWall(g,wall[0],wall[1],wall[2],wall[3]);
     }
     for (i = 0; i < floors.length; i++) {
       var f = floors[i];
@@ -38631,8 +38666,8 @@
       // Gravel collects at the foot of a drop. A small sloping pile
       // softens the bend without moving the playable edge.
       var above = f[1]/TILE-1;
-      if (faceAt(above,f[0]/TILE-1) & RIVER_RIGHT) riverToe(g,f[0],f[1],1);
-      if (faceAt(above,f[2]/TILE) & RIVER_LEFT) riverToe(g,f[2],f[1],-1);
+      if (faceAt(above,f[0]/TILE-1) & RIVER_RIGHT) riverToe(g,f[0],f[1],1,bed.rim);
+      if (faceAt(above,f[2]/TILE) & RIVER_LEFT) riverToe(g,f[2],f[1],-1,bed.rim);
     }
   }
 
@@ -38660,12 +38695,99 @@
     }
   }
 
-  function riverToe(g,x,y,dir) {
+  function riverToe(g,x,y,dir,rim) {
     var s = tileHash01(x,y,111);
+    if (rim) {
+      // A fan of rubble sits in front of the sharp inside corner. Keep
+      // the tallest pieces up against the bank, well below the next ledge.
+      riverStone(g,x+dir*2,y-5,13+s*6,11+s*5,x-y,1);
+      riverStone(g,x+dir*9,y-2,11+s*7,7+s*4,x+y+7,s < 0.45 ? 3 : 0);
+      for (var n = 0; n < 10; n++) {
+        var run = tileHash01(x,y,n+181);
+        var w = 2+tileHash01(x,y,n+62)*5;
+        riverStone(g,x+dir*run*21,y-7+run*8,w,w*0.6,x-y+n,Math.floor(tileHash01(x,y,n+67)*4.99));
+      }
+    }
     riverStone(g,x+dir*1.5,y-1.2,8+s*6,5+s*3,x+y,Math.floor(s*3.99));
     for (var i = 0; i < 6; i++) {
       var dx = tileHash01(x,y,i+10)*11, size = 1.6+tileHash01(y,x,i)*4;
       riverStone(g,x+dir*dx,y+dx*0.37-2.5,size,size*0.77,x+y+i,Math.floor(tileHash01(x,y,i)*4.99));
+    }
+  }
+
+  // Partly buried chips break up the long steps between earth and rock.
+  // Stay on the joint between two solids, clear of ore and drilled air.
+  function riverStoneContact(g,cells,faceAt) {
+    for (var i = 0; i < cells.length; i++) {
+      var r = cells[i].r, c = cells[i].c;
+      if (!faceAt(r,c)) continue;
+      for (var side = 0; side < 4; side++) {
+        var dx = side === 0 ? 1 : side === 2 ? -1 : 0;
+        var dy = side === 1 ? 1 : side === 3 ? -1 : 0;
+        if (terrainKindAt(r+dy,c+dx) !== 'dirt') continue;
+        var rand = hollowSeed(tileHash01(r,c,394+side)*4294967295);
+        g.save();
+        g.translate((c+0.5+dx*0.5)*TILE,(r+0.5+dy*0.5)*TILE);
+        g.rotate(Math.atan2(-dx,dy));
+        for (var a = 5-TILE/2+rand()*10; a < TILE/2-3; a += 4+rand()*13) {
+          var w = Math.min(5+rand()*9,TILE/2-a+3), h = 3+rand()*6;
+          var base = 0.5+rand()*2;
+          hollowPoly(g,[a-3,-2,a+1,-h,a+w,-h*0.4,a+w-2,base,a+2,base+0.4],'#372e283e');
+          g.globalAlpha = 0.28+rand()*0.25;
+          riverStone(g,a,-h*0.2,w*0.64,h*0.68,a+c,rand() < 0.7 ? 3 : 4);
+          riverStone(g,a+2,base-0.5,2+rand()*2,1+rand(),r-a,2);
+          g.globalAlpha = 1;
+        }
+        g.restore();
+      }
+    }
+  }
+
+  // Thin caps of fractured slate above the pool. Only the inward face
+  // catches reflected light. Let the parent rock show between the facets.
+  function riverRockRim(g,rim,faceAt) {
+    for (var i = 0; i < rim.length; i++) {
+      var b = rim[i];
+      if (!faceAt(b.r,b.c)) continue;
+      g.save();
+      g.translate((b.c+0.5-b.dx*0.5)*TILE,(b.r+0.5-b.dy*0.5)*TILE);
+      g.rotate(Math.atan2(-b.dx,b.dy));
+      var rand = hollowSeed(tileHash01(b.r,b.c,523+b.dx)*4294967295);
+      if (rand() < 0.5) g.scale(-1,1);
+      for (var a = -TILE/2; a < TILE/2-1;) {
+        var w = Math.min(TILE/2-a,5+rand()*16), h = 2+rand()*8;
+        var end = a+w, lip = a+w*(0.17+rand()*0.39), cut = end-w*0.21;
+        var drop = 0.4+rand()*4.4;
+        hollowPoly(g,[a,1,a+1,h*0.75,lip,h,cut,h*0.74,end+1,0,
+          cut,-drop,lip,-drop-0.8,a,-1],'#202e36');
+        hollowPoly(g,[a,1,a+1,h*0.75,lip,h,cut,h*0.74,end,1,
+          cut,0,lip,-drop*0.42],'#415052');
+        hollowPoly(g,[a+1,h*0.75,lip,h,cut,h*0.74,lip-1,h*0.52],
+          rand() < 0.6 ? '#69706b' : '#767568');
+        hollowPoly(g,[a,1,lip,-drop*0.42,cut,0,end,1,lip,1],'#627977');
+        for (var n = 0; n < 3; n++) {
+          var size = rand()*3+1.5;
+          riverStone(g,a+rand()*w,rand()*h+1,size,size*0.66,b.r+b.c+n+a,rand()<0.5 ? 0 : 1);
+        }
+        a = end;
+      }
+      g.restore();
+    }
+  }
+
+  // Where a shelf breaks, vary the thickness, tilt and spacing of the
+  // exposed strata. Large stones key into the wall behind the small chips.
+  function riverDrop(g,x,top,end,dir) {
+    var rand = hollowSeed(x*527+top);
+    for (var y = top; y < end-1;) {
+      var h = Math.min(5+rand()*9,end-y), w = 8+rand()*11;
+      var toe = (y-top)/(end-top), inset = 0.32+rand()*0.24-toe*0.17;
+      riverStone(g,x+dir*w*inset,y+h*0.49,w,h+1,x+y,rand() < 0.7 ? 1 : 0);
+      for (var n = 0; n < 4; n++) {
+        var chip = 2+rand()*5;
+        riverStone(g,x+dir*(rand()*6-2),y+rand()*h,chip,chip*0.68,x-y+n,Math.floor(rand()*3.99));
+      }
+      y += h;
     }
   }
 
@@ -38954,29 +39076,88 @@
     for (var i = 0; i < watershedPockets.length; i++) {
       var s = watershedPockets[i];
       if (!s.open || !watershedVisible(s.c,s.r,s.w,s.h)) continue;
-      var shape = watershedShapes[s.kind], x = s.c*TILE, y = s.r*TILE;
-      var width = s.w*TILE, height = s.h*TILE;
-      ctx.save();
-      ctx.translate(x,y);
-      // A dark mineral stain behind the pool follows its footprint even
-      // after the player drains it or mines out the sides.
-      ctx.beginPath();
-      for (var j = 0; j < s.w; j++)
-        ctx.rect(j*TILE,shape.roof[j]*TILE,TILE,(shape.bed[j]-shape.roof[j])*TILE);
-      ctx.clip();
-      var wash = ctx.createLinearGradient(0,0,0,height);
-      wash.addColorStop(0,'#101c29'); wash.addColorStop(0.65,'#153639'); wash.addColorStop(1,'#15252b');
-      ctx.fillStyle = wash;
-      ctx.fillRect(0,0,width,height);
-      for (j = 0; j < 36; j++) {
-        var px = tileHash01(s.c,j,33)*width, py = tileHash01(s.r,j,19)*height;
-        ctx.strokeStyle = j%3 ? '#40726a45' : '#08172599';
-        ctx.lineWidth = 0.7 + tileHash01(s.c,j,444)*2;
-        ctx.beginPath(); ctx.moveTo(px-20,py+6); ctx.lineTo(px,py+1);
-        ctx.lineTo(px+11,py+2); ctx.lineTo(px+36,py-6); ctx.stroke();
-      }
-      ctx.restore();
+      if (!s.wall) s.wall = watershedWall(s);
+      ctx.drawImage(s.wall,(s.c-1)*TILE,(s.r-1)*TILE,s.wall.width/2,s.wall.height/2);
     }
+  }
+
+  // Keep the original cavern behind the live terrain. The extra tile of
+  // feathering on every side shows through new shafts and broken banks.
+  function watershedWall(s) {
+    var shape = watershedShapes[s.kind], w = s.w*TILE, h = s.h*TILE;
+    var sheet = document.createElement('canvas'), pad = TILE;
+    sheet.width = (w+2*pad)*2; sheet.height = (h+2*pad)*2;
+    var g = sheet.getContext('2d'), rand = hollowSeed(s.c*7219+s.r*197);
+    g.setTransform(2,0,0,2,pad*2,pad*2);
+    // One outline, no internal column boundaries. Build the opacity
+    // first so every depth plane dissolves into the biome wall together.
+    g.beginPath();
+    for (var i = 0; i < s.w; i++) {
+      g.lineTo(i*TILE,shape.roof[i]*TILE);
+      g.lineTo((i+1)*TILE,shape.roof[i]*TILE);
+    }
+    for (i = s.w-1; i >= 0; i--) {
+      g.lineTo((i+1)*TILE,shape.bed[i]*TILE);
+      g.lineTo(i*TILE,shape.bed[i]*TILE);
+    }
+    g.closePath();
+    g.lineJoin = 'round';
+    for (i = pad-1; i >= 1; i--) {
+      g.globalAlpha = Math.min(1,2/i-2/pad);
+      g.lineWidth = i*2; g.stroke();
+    }
+    g.globalAlpha = 1; g.fill();
+    g.globalCompositeOperation = 'source-atop';
+    var cx = w*(0.4+rand()*0.18), cy = h*0.57;
+    var depth = g.createRadialGradient(cx,cy,1,cx,cy,w*0.54);
+    depth.addColorStop(0,BG.springHaze);
+    depth.addColorStop(0.62,BG.springSlate);
+    depth.addColorStop(1,BG.springDeep);
+    g.fillStyle = depth;
+    g.fillRect(-pad,-pad,w+2*pad,h+2*pad);
+
+    // Broken shelves in silhouette. A narrow face turns toward the
+    // opening, with taller, darker shoulders at the sides of the cave.
+    for (var tier = 0; tier < 3; tier++) {
+      var x = -pad;
+      while (x < w+pad) {
+        var span = (10+tier*6)*(0.7+rand()*1.4), tip = x+span*(0.18+rand()*0.54);
+        var side = Math.abs(tip-cx)/w;
+        var y = h*(0.58+tier*0.2-side*side*2.5-rand()*0.27);
+        var lip = y+span*(0.08+rand()*0.27), bottom = h+pad;
+        var foot = x+span*1.4;
+        g.globalAlpha = 0.29+tier*0.29;
+        hollowPoly(g,[x-6,bottom,x-span*0.4,lip+18,x+2,lip,tip,y,tip+span*0.35,y+2,
+          x+span,lip+4,foot,lip+span,foot+8,bottom],BG.springDeep);
+        g.globalAlpha = 0.13-tier*0.037;
+        hollowPoly(g,[x+2,lip,tip,y,tip+span*0.35,y+2,tip+1,y+4,
+          x+span*0.26,lip+8,x-2,lip+10],BG.springLight);
+        x += span*0.78;
+      }
+    }
+    // Overlapping limestone fins hang into the recess. The stone shell
+    // above them can be drilled away independently of this distant wall.
+    for (tier = 0; tier < 2; tier++) {
+      for (x = -pad; x < w+pad; x += span*0.64) {
+        span = (tier ? 7 : 15)*(0.48+rand()*1.7);
+        var col = Math.max(0,Math.min(s.w-1,Math.floor(x/TILE)));
+        var roof = shape.roof[col]*TILE;
+        var drop = (tier ? 4 : 9)+rand()*rand()*(tier ? 16 : 28);
+        tip = x+span*(0.36+rand()*0.46); y = roof+drop;
+        g.globalAlpha = tier ? 0.88 : 0.4;
+        hollowPoly(g,[x,-pad,x,roof,tip-2,y-drop*0.35,tip,y,tip+span*0.25,
+          y-drop*0.2,x+span,roof-4,x+span,-pad],BG.springDeep);
+        g.globalAlpha = 0.09;
+        hollowPoly(g,[tip,y,tip+span*0.25,y-drop*0.2,x+span,roof-4,
+          tip+span*0.13,roof+2],BG.springLight);
+      }
+    }
+    g.globalAlpha = 1;
+    for (i = 0; i < w*h/12; i++) {
+      g.fillStyle = i%3 ? BG.springDeep+'24' : BG.springLight+'1c';
+      g.fillRect(rand()*(w+pad*2)-pad,rand()*(h+pad*2)-pad,0.5+rand(),0.5);
+    }
+    return sheet;
   }
 
   function watershedStone(points, color) {
@@ -39064,30 +39245,30 @@
       watershedReeds((lake.cR+1)*TILE+12,y,scale,sway,lake.cR,day);
   }
 
-  function watershedVein(b,flow) {
+  function watershedVein(b,flow,open) {
+    // A shallow split along the grain. Water beads below it under gravity
+    // even on a sideways seal, moving to the lip once the roof is exposed.
+    var seed = tileHash01(b.c,b.r,65), size = tileHash01(b.c,b.r,72);
+    var length = 7+size*6, rise = 1+tileHash01(b.c,b.r,38)*4;
+    var phase = (watershedTime*(0.28+size*0.13)+seed)%1;
+    var gleam = Math.sin(phase*Math.PI);
     ctx.save();
-    ctx.translate((b.c+0.5)*TILE,(b.r+0.5)*TILE);
-    ctx.rotate(Math.atan2(b.dx,-b.dy));
-    // A wet fissure glints while it still holds water under pressure.
-    var seed = tileHash01(b.c,b.r,65), lean = (seed-0.5)*8;
-    var phase = (watershedTime*0.9+seed)%1;
-    var glint = flow*(0.5-0.5*Math.cos(phase*Math.PI*2));
-    if (seed < 0.46) ctx.scale(-1,1);
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(-11+lean,14); ctx.lineTo(1+lean,6); ctx.lineTo(-3,1+lean);
-    ctx.lineTo(6+lean,-5); ctx.lineTo(8-lean,-13);
-    ctx.lineWidth = 3.6; ctx.strokeStyle = '#253234ae'; ctx.stroke();
-    ctx.lineWidth = 1.1; ctx.strokeStyle = flow ? '#6abeb3' : '#5b6962'; ctx.stroke();
-    ctx.lineWidth = 0.8;
-    ctx.beginPath(); ctx.moveTo(-3,1+lean); ctx.lineTo(-9,-1+lean); ctx.lineTo(-12,-7+lean);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(193,255,252,'+glint+')';
-    ctx.fillRect(5+lean,-7,2,3); ctx.fillRect(-5,3,2,2);
-    if (flow) {
-      ctx.fillStyle = '#5ba4a49e';
-      ctx.beginPath(); ctx.ellipse(7,-9,2,1+glint*3,0.36,0,Math.PI*2); ctx.fill();
-      ctx.fillStyle = '#c2fffc'; ctx.fillRect(6,-11,1.1,1.1);
-    }
+    var roof = open && b.dy < 0;
+    ctx.translate((b.c+0.5)*TILE+b.dx*2+(size-0.5)*4,
+      roof ? (b.r+1)*TILE-1 : (b.r+0.43)*TILE+b.dy*3+(tileHash01(b.c,b.r,546)-0.5)*9);
+    if (tileHash01(b.c,b.r,58) < 0.5) ctx.scale(-1,1);
+    ctx.globalAlpha = Math.min(1,flow*3);
+    hollowPoly(ctx,[-length,2,-6,-1,2,-3,7,-rise-1,length,-rise,
+      6,1,3,1,1,8,-2,5,-3,2,-8,3],'#263b477c');
+    hollowPoly(ctx,[-length,2,-3,-1,1,-0.6,length,-rise,4,0,1,1,-3,0.6],'#1c2a34');
+    hollowPoly(ctx,[-7,1.4,-3,0,1,0.4,6,-1,1,1.7,-2,1.1],'#78b5cc');
+    var drop = (roof ? 4 : 2)+phase*phase*5;
+    hollowPoly(ctx,[-0.7,1,0.7,1,1.8,drop,1,drop+1.4,-0.6,drop+1.6,-1.5,drop],'#3b7798');
+    ctx.fillStyle = '#9bd9ef';
+    ctx.fillRect(-1.2,drop,1.4,1);
+    ctx.fillRect(-4,0,2,0.7);
+    ctx.fillStyle = 'rgba(221,250,255,'+gleam+')';
+    ctx.fillRect(-0.8,drop-0.9,0.9,1.2);
     ctx.restore();
   }
 
@@ -39105,13 +39286,18 @@
     }
     for (i = 0; i < watershedPockets.length; i++) {
       var s = watershedPockets[i];
-      if (!watershedVisible(s.c,s.r,s.w,s.h)) continue;
+      if (s.head < 1 || !watershedVisible(s.c,s.r,s.w,s.h)) continue;
       for (var j = 0; j < s.faces.length; j++) {
         var b = s.faces[j];
         if (!tileAt(b.r,b.c)) continue;
         if (s.open && b.dy > 0) continue;
-        if ((!s.open || tileHash01(b.c,b.r,919) > 0.72) && litRingHit(b.r,b.c,1))
-          watershedVein(b,s.head/s.reserve);
+        // Every exposed seal warns the miner. After the breach, leave
+        // occasional beads rather than repeating one across a whole ledge.
+        if (s.open) {
+          var wet = tileHash01(b.c,b.r,919);
+          if (wet < 0.72 || wet < tileHash01(b.c-1,b.r,919) || wet < tileHash01(b.c+1,b.r,919)) continue;
+        }
+        if (litRingHit(b.r,b.c,1)) watershedVein(b,s.head/s.reserve,s.open);
       }
     }
     ctx.restore();
@@ -60059,6 +60245,12 @@
     wallDeepcrustShade: '#101318',
     wallCrystal:    '#0c0518',
     wallMortar:     '#06050a',  // shared dark mortar across all biomes
+
+    // Recesses in the freshwater caverns. The liquid has its own colour.
+    springDeep:     '#101722',
+    springSlate:    '#1b2a37',
+    springHaze:     '#385864',
+    springLight:    '#71949a',
 
     // Surface cut bank: quieter and cooler than the diggable topsoil.
     surfaceBankLight: '#806044',
