@@ -11,24 +11,7 @@
     var pl = upgrades.pumpLevel || 0;
     var bl = upgrades.boosterLevel || 1;
 
-    // Numeric helpers — fuel mirrors getMaxFuel(); hull and cargo stay linear.
-    var fuelAt  = function (lv) {
-      // v11.35 — match getMaxFuel() table.
-      var caps = [0, 55, 90, 135, 185, 245, 330];
-      if (lv >= caps.length) return caps[caps.length - 1];
-      if (lv < 1) return caps[1];
-      return caps[lv];
-    };
-    var hullAt  = function (lv) { return BASE_HULL + (lv - 1) * 60; };
-    var cargoAt = function (lv) { return 5 + (lv - 1) * 4; };
-    // Booster: scales the UNDERGROUND vertical climb only (above-ground flight is
-    // fixed). Shown as a % of the climb-thrust anchor (tier 3 = 100%).
-    var boosterAt = function (lv) {
-      var m = [0, 70, 85, 100, 125, 155];
-      if (lv >= m.length) return m[m.length - 1];
-      if (lv < 1) return m[1];
-      return m[lv];
-    };
+    function boosterAt(lv) { return Math.round(100 * getBoosterThrustMult(lv)); }
 
     function deltaDesc(lv, label, fn, maxLvl) {
       if (lv >= maxLvl) return label + ': ' + fn(lv) + ' (max)';
@@ -41,10 +24,10 @@
     var drillDesc = offered.name + ' · ' + current.speed + '×' +
       (dl < shop.drill.length ? ' → ' + offered.speed + '×' : ' (max)') + ' cut speed';
 
-    var fuelDesc = deltaDesc(fl, 'Capacity', fuelAt, shop.fuel.length);
+    var fuelDesc = deltaDesc(fl, 'Fuel (L)', getMaxFuel, shop.fuel.length);
     var boosterDesc = (bl >= shop.booster.length)
-      ? 'Underground climb: ' + boosterAt(bl) + '% (max)'
-      : 'Underground climb: ' + boosterAt(bl) + '% → ' + boosterAt(bl + 1) + '%';
+      ? 'Thrust ' + boosterAt(bl) + '% (max)'
+      : 'Thrust ' + boosterAt(bl) + '% → ' + boosterAt(bl + 1) + '%';
 
     var pumpDesc;
     if (pl <= 0) {
@@ -60,13 +43,13 @@
     shopItems = [
       { key: 'drill',  title: 'Drill',         desc: drillDesc,                              level: dl, costs: shop.drill },
       { key: 'fuel',   title: 'Fuel Tank',     desc: fuelDesc,                               level: fl, costs: shop.fuel },
-      { key: 'hull',   title: 'Hull Plating',  desc: deltaDesc(hl, 'Hull',     hullAt, shop.hull.length),      level: hl, costs: shop.hull },
-      { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', cargoAt, shop.cargo.length) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + (paydirtCapacity() + 200)), level: cl, costs: shop.cargo },
+      { key: 'hull',   title: 'Hull Plating',  desc: deltaDesc(hl, 'Hull',     getMaxHull, shop.hull.length),      level: hl, costs: shop.hull },
+      { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', getMaxCargo, shop.cargo.length) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + paydirtCapacity(cl + 1)), level: cl, costs: shop.cargo },
       { key: 'booster',title: 'Booster',       desc: boosterDesc,                            level: bl, costs: shop.booster },
       { key: 'dive', title: 'Downward Thrusters', desc: 'Hold Down in midair to descend faster', level: upgrades.diveLevel, costs: shop.dive, special: true },
       { key: 'heat',   title: 'Heated Drill',  desc: 'Cuts permafrost from 200 m and methane ice', level: upgrades.heatLevel,   costs: shop.heat,   special: true },
       { key: 'shield', title: 'Heat Shield',   desc: upgrades.shieldLevel === 0
-                                                       ? 'Mk 1: halves magma damage (270m+)'
+                                                       ? 'Mk 1 cuts heat damage by 60% from 270 m'
                                                        : (upgrades.shieldLevel === 1
                                                           ? 'Mk 2: full magma immunity'
                                                           : 'Mk 2 · full magma immunity'),
@@ -81,7 +64,7 @@
       // Consumable: stack as many as you can afford. Each charge instantly
       // warps you back to the station. Press [T] (or tap the chip on the HUD).
       { key: 'teleporter', title: 'Teleporter',
-        desc: (isMobile ? 'Tap Items to use' : 'Press [T] to use') + ' · returns rig to nearest station',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [T] to use') + ' · returns rig to the pump',
         level: teleporters, costs: [shop.teleporter], consumable: true },
       // Consumable: deploy giant rover-style airbag balloons and free-fall
       // straight down, bouncing harmlessly off the bottom. Great for getting
@@ -137,6 +120,7 @@
         showMsg('Reserve tank stocked! (' + reserveFuel + '/' + RESERVE_FUEL_MAX + ')', false, SHOP_MSG);
       }
       track('shop_purchase', { item: item.key, cost: price, depth: depthRecord, dev: !!devMode });
+      saveNow('supplies');
       return;
     }
     var lvl = upgrades[item.key + 'Level'];
@@ -149,7 +133,7 @@
     track('shop_purchase', { item: item.key, level: upgrades[item.key + 'Level'], cost: cost, depth: depthRecord, dev: !!devMode });
     maxFuel = getMaxFuel();
     maxCargo = getMaxCargo();
-    player.fuel = maxFuel;
+    // Fitting a larger tank preserves the fuel already aboard.
     player.hull = getMaxHull();
     var label = item.title;
     if (item.key === 'heat') label = 'Heated Drill installed!';
@@ -162,9 +146,9 @@
     else if (item.key === 'pump') label = 'Oil Pump Mk ' + upgrades.pumpLevel + ' installed!';
     else if (item.key === 'drill') {
       label = drillModel(upgrades.drillLevel).name + ' fitted.';
-      saveNow('drill upgrade');
     }
     else label = label + ' upgraded!';
+    saveNow('upgrade');
     showMsg(label, false, SHOP_MSG);
   }
   // Shared radio-channel opts for every shop line (058): one live 'buy'
@@ -390,31 +374,16 @@
     oilGallons = 60;                // adds a Crude Oil beat (~$1,080)
   }
 
-  function sellCargo(auto) {
-    forgeStockCargo();
-    // The pump-pad dock sale is a REVEAL: the haul sells one ore type at a time
-    // (ascending, richest last) while the brass balance window counts up. The
-    // shop "sell" button stays instant — that's a menu action, not a dock moment.
-    if (auto) { startSellReveal(); return; }
-    var total = 0;
-    for (var i = 0; i < cargo.length; i++) {
-      total += cargoUnitValue(cargo[i]);
-    }
-    if (oilGallons > 0) {
-      total += Math.floor(oilGallons * LIQUID_OIL_VALUE);
-    }
-    if (total === 0) return;
-    money += total;
-    cargo = [];
-    oilGallons = 0;
-    showMsg('+$' + total, false, { tag: 'KOMENDATURA', key: 'sell' });
+  // The legacy touch layout can only bring up the same quote.
+  function sellCargo() {
+    if(atStoreCounter())storeVisit();
   }
   var autoSellFlash = null;   // legacy single-flash hook — no longer set; its render guards on it
 
   // ----- Auto-sell reveal (pump-pad dock) -----
   // The dock sale is the approved "Impactful but classy" reveal, ported from the
   // chooser the owner signed off on (autosell-lab.html, floaters style). As the
-  // rig refuels, the haul sells one ore type at a time: a riveted steel placard
+  // rig refuels, the receipt shows one ore type at a time: a riveted steel placard
   // pops above the rig (ore swatch + count + gold payout, easeOutBack overshoot,
   // then a slow upward drift + fade), coin/ore chips spill off the rig and land
   // on the deck, and the brass balance window counts up to a finale. Ascending
@@ -515,58 +484,6 @@
     return srClamp(1 + (raw - 1) * SR_ZOOM_GAIN, 0.65, 2.6);
   }
 
-  function startSellReveal() {
-    if (sellReveal) return;            // one reveal at a time; fresh cargo waits its turn
-    forgeStockCargo();
-    var groups = {};                   // group the loose ore array into per-type stacks
-    for (var i = 0; i < cargo.length; i++) {                 // shiny units form their own stack
-      var u = cargo[i];
-      var gky = cargoType(u) + (cargoShiny(u) ? '#s' : '');
-      if (!groups[gky]) groups[gky] = { type: cargoType(u), shiny: cargoShiny(u), count: 0 };
-      groups[gky].count++;
-    }
-    var items = [];
-    for (var k in groups) {
-      if (!groups.hasOwnProperty(k)) continue;
-      var g = groups[k];
-      var def = ORES[g.type];
-      var tot = g.count * cargoUnitValue({ type: g.type, shiny: g.shiny });
-      items.push({ label: (g.shiny ? 'Shiny ' : '') + ((def && def.label) || g.type),
-                   color: g.shiny ? '#ffe6a0' : ((def && def.color) || '#cdd6e0'),
-                   count: g.count, oil: false, total: tot, tier: srTierOf(tot), shiny: g.shiny });
-    }
-    if (oilGallons > 0) {
-      var otot = Math.floor(oilGallons * LIQUID_OIL_VALUE);
-      items.push({ label: 'Crude Oil', color: SR_OIL_COLOR, count: oilGallons,
-                   oil: true, total: otot, tier: srTierOf(otot) });
-    }
-    if (!items.length) return;
-    items.sort(function (a, b) { return a.total - b.total; }); // ascending: richest lands last
-    cargo = [];                        // bank the haul out of the hold now;
-    oilGallons = 0;                    // money is credited beat-by-beat as cards pop
-    // Dev mode pins the wallet at 999999, which would freeze the count-up. Snap
-    // the bank + odometer to 0 here so the cash window ramps from $0 through the
-    // haul like real early-game play (350 leaves money alone while a reveal is
-    // animating, then restores the dev wallet once the cards finish fading).
-    if (devMode) { money = 0; displayMoney = 0; }
-    // Build the beat timeline: an intro, then an accelerating gap between pops,
-    // a breath before the finale, and a 170ms telegraph glow on big/last stacks.
-    var beats = [];
-    var t = SR_INTRO;
-    for (var bi = 0; bi < items.length; bi++) {
-      var last = (bi === items.length - 1);
-      if (bi > 0) t += Math.max(SR_L.gapFloor, SR_L.gapStart * Math.pow(SR_L.gapAccel, bi - 1));
-      if (last) t += SR_L.finaleHold;
-      var tele = (items[bi].tier >= 2 || last) ? 170 : 0;
-      beats.push({ item: items[bi], at: t, tele: tele, fired: false });
-    }
-    var grandTot = 0;
-    for (var gi = 0; gi < items.length; gi++) grandTot += items[gi].total;
-    sellReveal = { beats: beats, n: items.length, startNow: srNow, grand: grandTot, finaleAt: -1, finaleSfx: false, fwx: 0, fwy: 0 };
-  }
-
-  // Fire one beat: pop the placard, credit the bank, flash the readout, and
-  // burst the coin/ore chips off the rig.
   function srFireBeat(b, idx, n) {
     var it = b.item;
     var last = (idx === n - 1);
@@ -601,7 +518,6 @@
         landT: 0, restLife: srRand(0.55, 1.25), bounces: gold ? 1 : 0
       });
     }
-    money += it.total;                 // the balance window climbs to here (eased in update())
     var flash = last ? 1 : (0.45 + 0.55 * (it.tier / 3)); // bigger stacks flash harder
     if (flash > cashPunch) cashPunch = flash;
     // The richest stack is the climax: let it fully pop in, hold a closure beat,
@@ -620,17 +536,11 @@
     var ms = dt * 1000;
     srNow += ms;
 
+    // Leave the receipt at the depot. A new load can dock without waiting
+    // for the old sequence or displaying its last stacks in the mine.
+    if (sellReveal && !playerOnPumpPad()) sellReveal = null;
     if (sellReveal) {
       var sr = sellReveal;
-      // Leaving the pad mid-sale PAUSES the beat sequencer: hold `rel` where it is
-      // (advance startNow in lockstep with the clock) so no new placards pop while
-      // the rig is away. The already-spawned cards + chips keep animating below and
-      // clear off, so the reveal "comes to an end" on screen; stepping back onto the
-      // pad lets rel grow again and the remaining beats pick back up. Money is
-      // credited per beat, and the only way back to play is refueling here, so the
-      // pending total is simply credited as those beats resume — nothing is stranded.
-      var srOnPad = (typeof playerOnPumpPad === 'function') ? playerOnPumpPad() : true;
-      if (!srOnPad) sr.startNow += ms;
       var rel = srNow - sr.startNow;
       var allFired = true;
       for (var i = 0; i < sr.beats.length; i++) {
@@ -731,13 +641,18 @@
     teleporters--;
     var srcX = player.x + PLAYER_W / 2;
     var srcY = player.y + PLAYER_H / 2;
-    var destX = (DECK_CENTER_COL + 1) * TILE + TILE / 2 - PLAYER_W / 2;
+    // An empty tank must reach the pump before the next fuel check.
+    var pad = pumpPadRect();
+    var destX = pad.x + pad.w / 2 - PLAYER_W / 2;
     var destY = DECK_ROW * TILE - PLAYER_H;
-    player.x = destX;
-    player.y = destY;
+    surfaceSlimeGrabEnd(undefined, true);
+    player.x = player.renderX = destX;
+    player.y = player.renderY = destY;
     resetLandingFeedback();
-    player.vx = 0;
-    player.vy = 0;
+    player.onGround = true;
+    player.vx = player.vy = player.thrustSpool = player.jelloImpactVy = 0;
+    player.drillGlideT = 0;
+    player.drillGlideLockX = player.drillGlideLockY = null;
     player.slideTargetX = null;
     drilling = null;
     teleportFx = { srcX: srcX, srcY: srcY, destX: player.x + PLAYER_W / 2, destY: player.y + PLAYER_H / 2, t: 0.8, maxT: 0.8 };
@@ -935,7 +850,7 @@
       //  - Earth bedrock floor
       if (tile.type === 'foundation') continue;
       if (tile.type === 'bedrock') continue;
-      if (tile.type === 'voidrock') continue;
+      if (tile.type === 'voidrock' || tile.type === 'greatseam') continue;
       // Jello is immune to bomb destruction — a direct hit instead wakes the
       // cluster into a live soft body; jelloBombShove() below applies the
       // blast impulse to whatever blobs are in range.
@@ -969,7 +884,7 @@
       var free = Math.max(0, maxCargo - cargoUsed());
       miningNotice(lostOre + ' ore lost. ' + (free ? free + (free === 1 ? ' slot free.' : ' slots free.') : 'Cargo full.'));
     } else if (filledCargo) {
-      miningNotice('Cargo full. Dock to unload.');
+      miningNotice('Cargo full. Sell ore at the red store.');
     }
 
     // Visual effect — volumetric billows, impact glow, dust streaks.
@@ -1174,7 +1089,7 @@
     // Station structural tiles are permanent
     if (tile.type === 'foundation') return 'Solid foundation';
     // Reinforced barrier rock — only explosives clear this band.
-    if (tile.type === 'barrier') return 'Use explosives on reinforced rock';
+    if (tile.type === 'barrier') return SINGLE_TOWN&&row-SKY_ROWS>=550?'Go around the flint or use a charge':'Use explosives on reinforced rock';
     // Jello — the drill bounces off. Mine around it and shove it loose.
     if (tile.type === 'jello') return 'Dig around the slime';
     // Earth bedrock floor: the very bottom of the world. No drill gets through.

@@ -158,11 +158,38 @@
       box('#67352d70', -35, -6, 68, 0.8);
       c.restore();
     }
+    // The same enamel board hangs from two brass pins at both works.
+    // Keep its lettering clear above the cab, even at the wide zoom.
+    function closedBoard(x, y, pin, tilt) {
+      c.save();
+      c.translate(x, y);
+      var cord = [-19,-7,0,pin-y,19,-7];
+      line(ink, 2.1, cord);
+      line('#cc9c6b', 0.85, cord);
+      disc(ink, 0, pin-y, 2.4);
+      disc(gold, 0, pin-y, 1.2);
+      c.rotate(tilt);
+      box('#1b1922aa', -25, -7, 52, 19);
+      box(ink, -26, -9, 52, 18);
+      box('#d09961', -25, -8, 50, 15.5);
+      box('#783531', -24, -7, 48, 13.5);
+      box('#ffdf9b', -24, -8, 48, 0.7);
+      for (var side=-1;side<=1;side+=2) {
+        disc(ink, side * 21.5, 0, 1.15);
+        disc(gold, side * 21.5, -0.25, 0.7);
+      }
+      c.font = 'bold 10px monospace';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillStyle = '#fff1c3';
+      c.fillText('CLOSED', 0, 0.25, 38);
+      c.restore();
+    }
     function lantern(x, y) {
       line(ink, 1.5, [x, y - 8, x, y + 6]);
       box(ink, x - 4, y - 4, 8, 10);
       box('#b45836', x - 3, y - 3, 6, 8);
-      box('#ffb256', x - 2, y - 2, 4, 6);
+      box(scene.closed ? '#443238' : '#ffb256', x - 2, y - 2, 4, 6);
       shape(ink, [x - 5, y - 3, x - 2, y - 6, x + 2, y - 6, x + 5, y - 3]);
       box(gold, x - 3, y - 5, 5, 1);
       box(ink, x - 2, y + 6, 4, 2);
@@ -276,6 +303,32 @@
       box('#fdc677', x - 12, y - 12, 24, 1);
     }
 
+    // Spruce storm doors close over the curtain. Iron straps pin the
+    // leaves together, while the laundry remains out in the wind.
+    function stormDoors() {
+      box(ink, 20, -80, 44, 80);
+      for (var i = 0; i < 6; i++) {
+        var x = 21 + i * 7 + (i < 3 ? 0 : 0.5);
+        box(i % 2 ? '#2e5253' : '#345e5b', x, -79, 6.5, 76);
+        box('#669288', x, -77, 0.9, 72);
+        box(spruce, x + 4, -74 + (i * 9) % 49, 1, 12 + (i * 5) % 9);
+      }
+      for (var side = 0; side < 2; side++) {
+        var hinge = side ? 62 : 22, end = side ? 45 : 39;
+        line(ink, 5, [hinge, -15, end, -32]);
+        line('#446e65', 3, [hinge, -15, end, -32]);
+        for (var rail = -72; rail <= -10; rail += 62) {
+          line(ink, 4.5, [hinge, rail, end, rail]);
+          line('#5c6461', 1.8, [hinge, rail-1, end, rail-1]);
+          disc('#ca945f', end, rail, 1.1);
+        }
+      }
+      box(ink, 36, -34, 12, 4);
+      box('#b68052', 37, -33, 10, 1.6);
+      box(ink, 39, -33, 6, 8);
+      box(gold, 40, -31, 4, 5);
+      closedBoard(42, -51, -73, -0.055);
+    }
     function lodge() {
       stack(57, -217, 69);
       stack(78, -201, 56);
@@ -298,8 +351,8 @@
       box(ink, 19, -148, 24, 39);
       box('#61352c', 21, -146, 20, 37);
       box(spruce, 23, -143, 16, 15);
-      box('#bba36a', 23, -143, 7, 14);
-      box('#f4ce82', 32, -143, 7, 14);
+      box(scene.closed ? '#2a464f' : '#bba36a', 23, -143, 7, 14);
+      box(scene.closed ? '#345866' : '#f4ce82', 32, -143, 7, 14);
       box(beam, 23, -139, 16, 1.5);
       // Wall pulley for the drying line, with the return secured to a cleat.
       line(ink, 2.2, [89, -123, 92, -150, 96, -152]);
@@ -324,6 +377,7 @@
       post(16, -89, 0);
       post(68, -89, 0);
       span(12, -87, 60, 6);
+      if (scene.closed) stormDoors();
       bathLettering();
       lantern(5, -76);
       lantern(80, -76);
@@ -397,7 +451,17 @@
         box('#313338', foot - 4, top + 3, 8, 5);
         disc('#ccaa79', foot, top + 5.5, 0.9);
       }
-      paintSluiceFlume(c);
+      paintSluiceFlume(c, scene.closed);
+      if (scene.closed) {
+        // A nailed cap over the bypass and a closed catch box.
+        box(beam, 34, -71, 10, 3);
+        box('#bd7749', 34, -70, 10, 1);
+        span(333, -32, 61, 4);
+        valleyArt.drawWheel(c, 0);
+        closedBoard(92, -46, -69, 0.06);
+        var lip = SLUICE_HEAD + SLUICE_RUN;
+        scene.ledges.push([122, sluiceLip(122)-3, lip, sluiceLip(lip)-3, 2.5]);
+      }
       scene.ledges.push([106, -98, 122, -95, 1.4], [335, -29, 356, -29, 1.6]);
     }
     function waterworks() {
@@ -796,13 +860,13 @@
         glow(w.x, w.y, r, (0.5 - 0.12 * night) * (1 - age) * (1 - age), true);
       }
     }
-    function bake(id, w, h, paint, spanWidth) {
+    function bake(id, w, h, paint, spanWidth, closed) {
       var sprite = document.createElement('canvas'),
         shade = document.createElement('canvas');
       shade.width = sprite.width = 2 * w;
       shade.height = sprite.height = 2 * h;
       // The mill extends to the right of its origin over the full flume.
-      scene = { sprite: sprite, shade: shade, windows: [], lamps: [], ledges: [], origin: id === 'mill' ? 16 : w / 2 };
+      scene = { sprite: sprite, shade: shade, closed: closed, windows: [], lamps: [], ledges: [], origin: id === 'mill' ? 16 : w / 2 };
       c = sprite.getContext('2d');
       c.scale(2, 2);
       c.translate(scene.origin, h - 2);
@@ -823,7 +887,10 @@
       )
         return;
       scene = cache[id];
-      if (!scene || scene.sprite.width !== 2 * w) bake(id, w, h, paint, spanWidth);
+      // Rebuild on reopening or save change, including the cached shadows.
+      var closed = id === 'mill' ? !millOpenForTrade() :
+        (id === 'bath' || id === 'tanks' || id === 'bridge' || id === 'span') && !bathsOpenForTrade();
+      if (!scene || scene.closed !== closed || scene.sprite.width !== 2 * w) bake(id, w, h, paint, spanWidth, closed);
       c = ctx;
       c.save();
       c.translate(x, y);
@@ -837,12 +904,12 @@
         c.drawImage(scene.shade, -scene.origin, 2 - h, w, h);
         c.globalAlpha = 1;
       }
-      windows(night, t);
-      if (id === 'bath') {
+      if (!closed) windows(night, t);
+      if (id === 'bath' && !closed) {
         visitors(t);
         steam(t, wind, night);
       }
-      if (id === 'tanks') valves();
+      if (id === 'tanks' && !closed) valves();
       if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night, x, y);
       if (id === 'bath') dryingYard(x, y, night, wind);
       c.restore();

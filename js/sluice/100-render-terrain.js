@@ -16,6 +16,9 @@
       topsoil:   { top: '#94613c', mid: '#6c4126', bot: '#352116', warm: '#bd8151', cool: '#2a190f', grit: '#1b1009', roots: true },
       bedrock:   { top: '#715a45', mid: '#4e3b2e', bot: '#2b211a', warm: '#96704e', cool: '#211915', grit: '#17110e' },
       fossil:    { top: '#775134', mid: '#553723', bot: '#2c1f17', warm: '#a06c3f', cool: '#24160f', grit: '#160d08', fossil: true },
+      coquina:   { top:'#b58454',mid:'#845236',bot:'#4e2f24',warm:'#daae6e',cool:'#442822',grit:'#40211e' },
+      glacier:   { top:'#4f95ad',mid:'#2a5b7c',bot:'#122547',warm:'#8ddfeb',cool:'#112b50',grit:'#0b264c' },
+      starfall:  { top:'#635778',mid:'#423557',bot:'#1d1835',warm:'#b2717e',cool:'#21172f',grit:'#0b0a1f' },
       deepcrust: { top: '#5d4436', mid: '#3f2d25', bot: '#1f1713', warm: '#7c5740', cool: '#17110f', grit: '#120c0a' },
       crystal:   { top: '#4d3b4f', mid: '#30263a', bot: '#171322', warm: '#6b5574', cool: '#120f1b', grit: '#100c16' },
       // Frozen tundra earth: a cold, neutral taupe with pale-rime highlights
@@ -29,6 +32,9 @@
       topsoil:   { top: '#8a8070', mid: '#625a50', bot: '#342d27', hi: '#c4bca8', lo: '#211c18', speck: '#d0c6b0' },
       bedrock:   { top: '#898982', mid: '#62645f', bot: '#343836', hi: '#c2c3bb', lo: '#1f2321', speck: '#d4d4c8' },
       fossil:    { top: '#796c5c', mid: '#584f45', bot: '#302a25', hi: '#b9aa92', lo: '#211b17', speck: '#c8b99f' },
+      coquina:   { top:'#c8a57c',mid:'#997c60',bot:'#53413a',hi:'#f1dbb0',lo:'#503636',speck:'#d7c4af' },
+      glacier:   { top:'#93ccdb',mid:'#619eb6',bot:'#345a82',hi:'#e5f8fb',lo:'#2d5784',speck:'#c8edff' },
+      starfall:  { top:'#55516b',mid:'#302c4b',bot:'#14122b',hi:'#8582b2',lo:'#120f1f',speck:'#f99692' },
       deepcrust: { top: '#66655f', mid: '#484a46', bot: '#252824', hi: '#a8a79a', lo: '#171a17', speck: '#b8b7aa' },
       crystal:   { top: '#666579', mid: '#404258', bot: '#202134', hi: '#aeb1d0', lo: '#141522', speck: '#c7caff' },
       // Glacier ice: pale blue-white mass. The seamless stone renderer's

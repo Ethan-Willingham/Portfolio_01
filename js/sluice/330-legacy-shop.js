@@ -77,7 +77,7 @@
     ctx.fillText(balText, viewW / 2, cy + 3);
     cy += 24;
 
-    // ---- Action row: SELL only (refuel/repair happens at the pump pad) ----
+    // ---- Action row: SELL ----
     var actionH = 38;
     var actionW = L.boxW - 32;       // full-width sell button
     var actionX1 = L.boxX + 16;
@@ -110,7 +110,7 @@
     // Pump-pad hint (replaces the old REFUEL & REPAIR shop button)
     ctx.font = '10px ' + UI_FONT;
     ctx.fillStyle = '#7e7460';
-    ctx.fillText('Refuel & repair: drive onto the pump pad outside', viewW / 2, cy + 8);
+    ctx.fillText('Stop on the striped pad for free fuel.', viewW / 2, cy + 8);
     cy += 18;
 
     // ---- Upgrade items (scrollable viewport) ----

@@ -38,10 +38,13 @@
   }
 
   function lunarPlanReturn(m) {
-    var p=m.rig, path=lunarEscapeRoute(m);
+    var p=m.rig, path=lunarEscapeRoute(m), launch=p.thrustSpool||0;
     return {
       path:path, delay:path.length>1?Math.min(2.15,.24+Math.sqrt(path.length)*.145):0,
-      quiet:combatReduceMotion, t:0, tilt:p.bodyTiltRender||0, launch:p.thrustSpool||0,
+      // A powered escape starts inside lunarDrive. The rig and audio can
+      // render before the first return step, with the throttle still open.
+      quiet:combatReduceMotion, t:0, tilt:p.bodyTiltRender||0, launch:launch,
+      power:combatReduceMotion?0:launch, heat:0, angle:0,
       initialX:m.camX,initialY:m.camY, grounded:p.onGround,
       homeX:player.x,homeY:player.y, landed:false
     };

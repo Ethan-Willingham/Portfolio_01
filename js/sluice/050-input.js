@@ -30,7 +30,7 @@
       }
       if (!bathMode && !gamePaused && (e.key === 'p' || e.key === 'P')) {
         e.preventDefault();
-        if (!e.repeat && !sluiceStationToggle() && !sluiceStationNear()) showMsg('The sluice is at the surface station. Dock to unload your bulk bin.');
+        if(!e.repeat)p3Action('wash');
         return;
       }
       if (hearthRoomKey(e)) { e.preventDefault(); return; }
@@ -236,6 +236,7 @@
     // Mouse fallback for non-mobile
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
+    canvas.addEventListener('mouseleave',function(){mouseCursor.face=null;});
     canvas.addEventListener('mouseup', handleMouseUp);
     window.addEventListener('mouseup', function () { siphonPointerUp('mouse'); });
     canvas.addEventListener('contextmenu', function (e) { if (siphon.equipped || siphonTotal() || siphon.passenger) e.preventDefault(); });
@@ -333,6 +334,11 @@
       return;
     }
     mouseCursor.x = p.x; mouseCursor.y = p.y;
+    // Pick a face only on a real pointer move. A moving camera shouldn't
+    // identify every passing deposit under a parked mouse.
+    var row=Math.floor((p.y/worldScale+cam.y)/TILE),col=Math.floor((p.x/worldScale+cam.x)/TILE);
+    var face=mouseCursor.face;
+    if(!face||row!==face.r||col!==face.c)mouseCursor.face={r:row,c:col,at:performance.now()};
     siphonPointerMove(p.x, p.y, 'mouse');
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
     canvas.style.cursor = bathMode ? bathRoomCursor(p) : '';
@@ -448,17 +454,17 @@
     // generous whole-building hit target (+ margin). The shop is drawn in
     // world space, so translate the canvas point through the camera. No
     // proximity gate: if the building is on screen and you click it, you
-    // shop. The keyboard path (Enter/E) keeps the drive-up requirement.
+    // can browse. Buying or selling requires landing by the doors.
     if (UI_NEW && shopState === 'closed' && !gameOver && !gameWon &&
         !isInDpadZone(x, y)) {
       var wx = x / worldScale + cam.x;
       var wy = y / worldScale + cam.y;
       if (isPointOnShop(wx, wy)) { enterShopFloor(); return; }
-      if (isPointOnSluice(wx, wy) && sluiceStationCanOpen()) { sluiceStationToggle(); return; }
+      if (isPointOnSluice(wx, wy)) { p3Action('wash'); return; }
       // v26.31 — the banya tower enters the same way (072-bath.js owns the
       // hit test + fade; inert unless ENABLE_BATH).
       if (typeof isPointOnBathSilos === 'function' && isPointOnBathSilos(wx, wy)) {
-        bathEnter(); hearthHand.silos = true; return;
+        if (bathEnter()) hearthHand.silos = true; return;
       }
       if (typeof isPointOnBanya === 'function' && isPointOnBanya(wx, wy)) {
         bathEnter(); return;
@@ -704,28 +710,8 @@
     return Math.abs(player.x + PLAYER_W / 2 - stationCx) <= SHOP_HALF_W;
   }
 
-  // v15.1 — Enter the shop floor. Shared by the click/tap path
-  // (processPointerDown -> isPointOnShop) and the drive-up Enter/E path.
-  // Freezes the rig so it does not drift on exit, and consumes the
-  // trigger keys so they do not immediately re-fire.
   function enterShopFloor() {
-    if (shopState !== 'closed') return;
-    releaseFieldTouch();
-    shopState = 'floor';
-    // The low panel thunk (SFX_BIBLE §2.11: ui-open serves open AND close;
-    // nsExitShop replays it pitched down). Engine-guarded shim from 080.
-    sfxPlay('ui-open');
-    shopEnterT = 0; shopExitT = 0;
-    shopDoorT = 1;
-    if (typeof player !== 'undefined' && player) {
-      player.vx = 0; player.vy = 0;
-      player.thrusting = false;
-      if (typeof player.thrustSpool !== 'undefined') player.thrustSpool = 0;
-    }
-    keys['ArrowUp'] = false; keys['w'] = false; keys['W'] = false;
-    keys[' '] = false; keys['Space'] = false; keys['Spacebar'] = false;
-    keys['Enter'] = false; keys['e'] = false; keys['E'] = false;
-    keys['p'] = false; keys['P'] = false;
+    if (shopState==='closed' && !p3Pane) storeVisit();
   }
 
   // Drive-through pump pad: a strip of the foundation to the right of the shop.

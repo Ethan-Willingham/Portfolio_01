@@ -172,6 +172,7 @@
   }
 
   function surfaceSlimeMuscleStep(b, h) {
+    if (b.surfaceSlime.journey && b.surfaceSlime.journey.lift) migrationLift(b, h);
     if (typeof softIntentBody === 'function' && softIntentBody(b)) return softIntentMuscleStep(b, h);
     var m = b.surfaceSlime, dt = h / JELLO_TIMESCALE;
     m.lastMuscleX.set(b.muscleX); m.lastMuscleY.set(b.muscleY);

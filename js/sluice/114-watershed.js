@@ -81,7 +81,9 @@
     if (!worldRainEnabled) return;
     watershedFeed(2700);
     var strata = [
-      [-9,6,0], [-25,11,1], [26,9,2], [3,18,0], [-44,22,2], [34,40,0],
+      // The first copper branch points west at a damp bank. Keep the
+      // opening shaft dry unless the player actually cuts through it.
+      [-15,6,0], [-25,11,1], [26,9,2], [3,18,0], [-44,22,2], [34,40,0],
       [-12,55,1], [9,66,2], [-24,92,1], [28,112,2], [-16,158,0], [17,210,1]
     ];
     for (var i = 0; i < strata.length; i++) {

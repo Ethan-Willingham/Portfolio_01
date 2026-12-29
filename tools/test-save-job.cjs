@@ -23,7 +23,8 @@ function game(seed, rows, cols) {
     ${read('047-save.js').replace('  // Persist on tab close / hide.', '  return;')}`.replace(/\n  return;[\s\S]*$/, '\n') + read('048-creek-storage.js') + read('049-save-job.js'), c);
   const run = x => vm.runInContext(x, c);
   run('SAVE_DISABLED=false;SAVE_SLICE_MS=.15;');
-  return { run, store, latest: () => [...store.values()].map(v => JSON.parse(v)).sort((a, b) => b.n - a.n)[0] };
+  const slots = () => [c.SAVE_KEY_A,c.SAVE_KEY_B].filter(k => store.has(k)).map(k => JSON.parse(store.get(k)));
+  return { run, store, slots, latest: () => slots().sort((a, b) => b.n - a.n)[0] };
 }
 // Plain JSON of the decoded ground, labels and all, so two encodings can be compared.
 const ground = `(function(w){var d=saveDecodeWorld(w),k={};Object.keys(d.clearedKinds).sort().forEach(function(n){k[n]=d.clearedKinds[n];});return JSON.stringify([d.grid,k]);})`;
@@ -60,8 +61,11 @@ for (let trial = 0; trial < 6; trial++) {
 const g = game(3, 40, 20);
 for (const n of [64, 65, 71, 3839, 3840, 3841, 7680, 20011]) assert.strictEqual(g.run(`(function(){var a=[];for(var i=0;i<${n};i++)a.push((rnd()-.5)*20000);var P=saveListStart(a);while(!saveListStep(P,97));var d=P.out.join(''),w=creekPack(a);return d===w.data&&saveListCount(d)===w.count;})()`), true, 'packed ' + n);
 // Leaving the page saves at once and drops the slow one. A save asked for meanwhile follows it.
-g.run(`saveNow('dock');saveJobStep();`); assert.strictEqual(g.run(`saveNow('hide')`), true); assert.strictEqual(g.run('saveJob'), null); assert.strictEqual(g.store.size, 1);
-g.run(`saveCooldownT=0;saveNow('bath-order');saveNow('bath-order');`); for (let i = 0; i < 4000 && g.run('!!saveJob'); i++) g.run('saveJobStep()'); assert.strictEqual(g.store.size, 2);
+g.run(`saveNow('dock');saveJobStep();`); assert.strictEqual(g.run(`saveNow('hide')`), true); assert.strictEqual(g.run('saveJob'), null); assert.strictEqual(g.slots().length, 1);
+assert.strictEqual(g.store.get('sluice.valley.started'),'1','instant write marks the valley');
+g.store.delete('sluice.valley.started');
+g.run(`saveCooldownT=0;saveNow('bath-order');saveNow('bath-order');`); for (let i = 0; i < 4000 && g.run('!!saveJob'); i++) g.run('saveJobStep()'); assert.strictEqual(g.slots().length, 2);
+assert.strictEqual(g.store.get('sluice.valley.started'),'1','sliced write marks the valley');
 assert.strictEqual(g.run('saveAgain'), 'bath-order'); g.run('saveCooldownT=8;saveJobStep();'); assert.strictEqual(g.run('!!saveJob'), true, 'the second request is not lost');
 // With a menu open no frame carries a save along: the timer does, and a second purchase made meanwhile is saved too.
 {

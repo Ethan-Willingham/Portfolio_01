@@ -5,16 +5,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import {fieldTrip} from './sluice-field-trip.mjs';
 const [dest, mode] = process.argv.slice(2);
-if (!dest || !/\.html$/i.test(dest) || (mode && mode !== '--live' && mode !== '--bathhouse')) {
-  throw new Error('Usage: node tools/pack-hollow.mjs <output.html> [--live|--bathhouse]');
+if (!dest || !/\.html$/i.test(dest) || (mode && mode !== '--live' && mode !== '--bathhouse' && mode !== '--field-trip' && mode !== '--guided')) {
+  throw new Error('Usage: node tools/pack-hollow.mjs <output.html> [--live|--bathhouse|--field-trip|--guided]');
 }
 const output = path.resolve(dest);
 if (output === path.join(root, 'grand-motherload.html')) throw new Error('Choose a separate output file');
 const src = file => path.join(root, file.split('?')[0]);
 const read = file => fs.readFileSync(src(file), 'utf8');
 const encode = file => fs.readFileSync(src(file)).toString('base64');
-const game = mode === '--live'
+const guided = mode === '--guided';
+const game = guided || mode === '--field-trip' ? fieldTrip(read('js/sluice.js'), guided ? read('tools/sluice-tour.js') : null) : mode === '--live'
   ? fs.readdirSync(src('js/sluice')).filter(name => /^\d{3}-.*\.js$/.test(name)).sort()
       .map(name => read('js/sluice/' + name)).join('')
   : read('js/sluice.js');
@@ -79,7 +81,7 @@ function script(file) {
 const marker = '<!-- Bundled game media -->';
 const html = read('grand-motherload.html')
   .replace('<html ', mode === '--bathhouse' ? '<html data-bathhouse ' : '<html ')
-  .replace('<title>Sluice', mode === '--bathhouse' ? '<title>The Bathhouse · Sluice' : '<title>Sluice')
+  .replace('<title>Sluice', mode === '--bathhouse' ? '<title>The Bathhouse · Sluice' : guided ? '<title>Guided Tour · Sluice' : mode === '--field-trip' ? '<title>Field Trip · Sluice' : '<title>Sluice')
   .replace('<meta charset="UTF-8">', '')
   .replace('<head>', '<head>\n  <meta charset="UTF-8">\n  <link rel="icon" href="data:,">')
   .replace(/<!-- Google tag [\s\S]*?(?=<meta name="viewport")/, '')
@@ -92,6 +94,7 @@ const html = read('grand-motherload.html')
     const file = tag.match(/href="([^"]+)"/)[1].split('?')[0];
     return '<style data-source="' + file + '">\n' + stylesheet(file) + '\n</style>';
   })
+  .replace('</head>',guided ? '<style>'+read('tools/sluice-tour.css')+'</style></head>' : '</head>')
   .replace(/<script\b([^>]*?)\bsrc="([^"]+)"[^>]*>\s*<\/script>/g, (_, attrs, ref) => {
     const file = ref.split('?')[0];
     const id = attrs.match(/data-loading-task="([^"]+)"/)?.[1];

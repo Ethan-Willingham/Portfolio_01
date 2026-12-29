@@ -371,7 +371,7 @@
     // on the foreground canvas, independent of the outdoor smoke engine.
   }
   function bathSwap(toInside) {
-    if (bathFading || (toInside && !ENABLE_BATH)) return;
+    if (bathFading || (toInside && (!ENABLE_BATH || !bathsOpenForTrade()))) return;
     if (!toInside && typeof bathLodgeLeave === 'function') bathLodgeLeave();
     bathTapReset();
     bathToolReset();
@@ -428,13 +428,18 @@
     }, 240);
   }
   function bathEnter() {
-    if (!bathMode) {
-      if (siphon.passenger && bathGuests.length<bathGuestCap) {
-        var rider=skySlimeHydrate(siphon.passenger);
-        if(rider && bathGuestAccept(rider)) siphon.passenger=null;
-      }
-      p3Jet.armed=false; p3Jet.pointer=null; bathSwap(true);
+    if (!ENABLE_BATH || bathMode || bathFading) return false;
+    // A visit can start at either door, by hotkey or from the rig.
+    // Keep the passenger and whatever tool was in use on a refused visit.
+    if (!bathsOpenForTrade()) { showMsg(bathsClosedHint()); return false; }
+    if (siphon.passenger && bathGuests.length < bathGuestCap) {
+      var rider = skySlimeHydrate(siphon.passenger);
+      if (rider && bathGuestAccept(rider)) siphon.passenger = null;
     }
+    p3Jet.armed = false; p3Jet.pointer = null;
+    siphon.equipped = false;
+    bathSwap(true);
+    return true;
   }
   function bathExit()  { if (bathMode)  bathSwap(false); }
   function bathWarp() {
@@ -462,7 +467,8 @@
       var dcy = (BANYA_DOOR_Y0 + BANYA_DOOR_Y1) / 2;
       var nearDoor = Math.abs((player.x + PLAYER_W / 2) - dcx) < TILE * 4 &&
                      Math.abs((player.y + PLAYER_H / 2) - dcy) < TILE * 4;
-      if (nearDoor) bathDoorT = Math.min(1, bathDoorT + dt / 0.35);
+      if (!bathsOpenForTrade()) bathDoorT = 0;
+      else if (nearDoor) bathDoorT = Math.min(1, bathDoorT + dt / 0.35);
       else          bathDoorT = Math.max(0, bathDoorT - dt / 0.45);
       var over = player.x < banyaDoorX1 && player.x + PLAYER_W > banyaDoorX0 &&
                  player.y < BANYA_DOOR_Y1 && player.y + PLAYER_H > BANYA_DOOR_Y0;
@@ -672,6 +678,7 @@
     if (cx + 360 < cam.x || cx - 280 > cam.x + screenW ||
         gy + 2 < cam.y || gy - 350 > cam.y + screenH) return;
     creekVillage.bath(cx, gy);
+    if (!bathsOpenForTrade()) return; // The shutter replaces the velvet curtain.
 
     // Heavy stage velvet: soft fold shoulders, small gathers at the rod,
     // and weighted skirts below the ties. The cloth rests when fully open.

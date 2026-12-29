@@ -4,7 +4,7 @@
   // A material's rolls advance only when its stored scoops enter the hopper.
   // The saved seed, counters and pending pan make closing or reloading neutral.
   var PAYDIRT_ROLL_SCALE = 10000;
-  var PAYDIRT_DEPTHS = [0, 60, 130, 200, 270, 340, 400];
+  var PAYDIRT_DEPTHS = [0, 60, 130, 200, 270, 340, 550, 760, 990, 1200];
   var PAYDIRT_TYPES = [];
   var paydirt = null;
   var paydirtFullNotified = false;
@@ -12,15 +12,19 @@
   function paydirtDefine(id, name, kind, band, ore, better, rareName, rareValue, exceptionalName, exceptionalValue, description) {
     var min = PAYDIRT_DEPTHS[band], max = PAYDIRT_DEPTHS[band + 1];
     var oreWeight = Math.round(600 / ((band + 1) * (band + 1)));
-    var baseValue = [5, 9, 15, 25, 40, 70][band] + (kind === 'stone' ? 2 : 0);
+    // Deep gemstones have their own weight so their price can't swamp
+    // the rest of a haul. Smaller, more frequent specimens let a player
+    // see several discoveries in an ordinary shaft.
+    var betterWeight = [40,40,40,32,24,10,10,10,10][band];
+    var baseValue = [4,7,11,16,21,25,42,48,53][band] + (kind === 'stone' ? 2 : 0);
     var type = { id: id, name: name, label: name, kind: kind, minDepth: min, maxDepth: max,
       depth: min + '-' + (max - 1) + ' m', color: ORES[ore].color,
       description: description, loot: [
-        { id: id + '-fines', name: 'Placer gold', rarity: 'common', value: baseValue, weight: PAYDIRT_ROLL_SCALE - oreWeight - 52 },
+        { id: id + '-fines', name: 'Placer gold', rarity: 'common', value: baseValue, weight: PAYDIRT_ROLL_SCALE - oreWeight - betterWeight - 60 },
         { id: id + '-' + ore, name: ORES[ore].label, ore: ore, rarity: 'uncommon', value: ORES[ore].value, weight: oreWeight },
-        { id: id + '-' + better, name: ORES[better].label, ore: better, rarity: 'uncommon', value: ORES[better].value, weight: 40 },
-        { id: id + '-rare', name: rareName, rarity: 'rare', value: rareValue, weight: 10 },
-        { id: id + '-exceptional', name: exceptionalName, rarity: 'exceptional', value: exceptionalValue, weight: 2 }
+        { id: id + '-' + better, name: ORES[better].label, ore: better, rarity: 'uncommon', value: ORES[better].value, weight: betterWeight },
+        { id: id + '-rare', name: rareName, rarity: 'rare', value: rareValue, weight: 50 },
+        { id: id + '-exceptional', name: exceptionalName, rarity: 'exceptional', value: exceptionalValue, weight: 10 }
       ] };
     for (var i = 0; i < type.loot.length; i++) {
       type.loot[i].label = type.loot[i].name;
@@ -30,30 +34,42 @@
     PAYDIRT_TYPES.push(type);
   }
 
-  paydirtDefine('topsoil', 'Topsoil', 'dirt', 0, 'coal', 'malachite', 'Amber bee', 450, 'Sunwheel nugget', 1250,
+  paydirtDefine('topsoil', 'Topsoil', 'dirt', 0, 'coal', 'malachite', 'Amber bee', 90, 'Sunwheel nugget', 250,
     'Loose surface earth. Small dark grains wash away to reveal copper minerals and ancient amber.');
-  paydirtDefine('river-gravel', 'River gravel', 'stone', 0, 'copper', 'gold', 'River pearl', 500, 'Kingfisher sapphire', 1600,
+  paydirtDefine('river-gravel', 'River gravel', 'stone', 0, 'copper', 'gold', 'River pearl', 100, 'Kingfisher sapphire', 320,
     'Rounded shallow stone. The screen breaks it into gravel before the water reaches the riffles.');
-  paydirtDefine('red-clay', 'Red clay', 'dirt', 1, 'bauxite', 'amethyst', 'Red geode', 700, 'Copper rose', 2100,
+  paydirtDefine('red-clay', 'Red clay', 'dirt', 1, 'bauxite', 'amethyst', 'Red geode', 140, 'Copper rose', 420,
     'Iron-stained clay from below the roots, with occasional crystals caught in its seams.');
-  paydirtDefine('shale', 'Shale', 'stone', 1, 'iron', 'magnetite', 'Fern impression', 800, 'Silver feather', 2400,
+  paydirtDefine('shale', 'Shale', 'stone', 1, 'iron', 'magnetite', 'Fern impression', 160, 'Silver feather', 480,
     'Thin stone layers break apart under the screen. Fossil impressions sometimes survive the wash.');
-  paydirtDefine('ochre-silt', 'Ochre silt', 'dirt', 2, 'silver', 'amber', 'Amber dragonfly', 1300, 'Honeycomb gold', 3600,
+  paydirtDefine('ochre-silt', 'Ochre silt', 'dirt', 2, 'silver', 'amber', 'Amber dragonfly', 260, 'Honeycomb gold', 720,
     'Dense golden silt from the old buried riverbeds. Silver and amber settle beneath the lighter earth.');
-  paydirtDefine('quartz-gravel', 'Quartz gravel', 'stone', 2, 'cinnabar', 'jade', 'Twin quartz heart', 1500, 'Velvet amethyst', 4200,
+  paydirtDefine('quartz-gravel', 'Quartz gravel', 'stone', 2, 'cinnabar', 'jade', 'Twin quartz heart', 300, 'Velvet amethyst', 840,
     'Crushed quartz carries red and green mineral grains, with rare intact crystal clusters.');
-  paydirtDefine('glacial-silt', 'Glacial silt', 'dirt', 3, 'cobalt', 'fossil', 'Icebound seed', 1800, 'Blue star sapphire', 5000,
+  paydirtDefine('glacial-silt', 'Glacial silt', 'dirt', 3, 'cobalt', 'fossil', 'Icebound seed', 360, 'Blue star sapphire', 1000,
     'Fine earth held in the frozen layer. The wash releases blue minerals and traces of an older world.');
-  paydirtDefine('froststone', 'Froststone grit', 'stone', 3, 'lapis', 'turquoise', 'Frost rose', 2000, 'Sleeping trilobite', 5600,
+  paydirtDefine('froststone', 'Froststone grit', 'stone', 3, 'lapis', 'turquoise', 'Frost rose', 400, 'Sleeping trilobite', 1120,
     'Pale fractured stone from the permafrost, carrying blue mineral grains and frozen fossil pockets.');
-  paydirtDefine('volcanic-ash', 'Volcanic ash', 'dirt', 4, 'obsidian', 'emerald', 'Glass tear', 2400, 'Fire opal sun', 7000,
+  paydirtDefine('volcanic-ash', 'Volcanic ash', 'dirt', 4, 'obsidian', 'emerald', 'Glass tear', 480, 'Fire opal sun', 1400,
     'Dark earth beneath the hot crust. Most is ash; bright stones hide among its heavy grains.');
-  paydirtDefine('basalt', 'Basalt grit', 'stone', 4, 'sulfur', 'peridot', 'Olivine cluster', 2600, 'Ember ruby', 7600,
+  paydirtDefine('basalt', 'Basalt grit', 'stone', 4, 'sulfur', 'peridot', 'Olivine cluster', 520, 'Ember ruby', 1520,
     'Dense volcanic stone is screened into dark grit. Green crystals and sulfur remain in the riffles.');
-  paydirtDefine('mantle-dust', 'Mantle dust', 'dirt', 5, 'opal', 'painite', 'Prismatic seed', 3000, 'Heartfire opal', 9000,
-    'The deepest pockets of loose earth hold opal grains and the occasional impossible-looking crystal.');
-  paydirtDefine('crystal-grit', 'Crystal grit', 'stone', 5, 'platinum', 'diamond', 'Star diamond', 3600, 'Crown of the deep', 12000,
-    'Hard glittering stone near the bottom of the mine. Platinum, diamonds and rare crystal crowns settle here.');
+  paydirtDefine('mantle-dust', 'Mantle dust', 'dirt', 5, 'opal', 'painite', 'Prismatic seed', 600, 'Heartfire opal', 1800,
+    'Pockets of loose earth in the mantle hold opal grains and the occasional impossible-looking crystal.');
+  paydirtDefine('crystal-grit', 'Crystal grit', 'stone', 5, 'platinum', 'diamond', 'Star diamond', 720, 'Crown of the deep', 2400,
+    'Hard glittering stone. Platinum, diamonds and rare crystal crowns settle here.');
+  paydirtDefine('shell-marl', 'Shell marl', 'dirt', 6, 'fossil', 'opal', 'Gilded nautilus', 820, 'Opal conch', 2400,
+    'Crush the ochre clay of an ancient seabed and tiny spirals appear in the pan.');
+  paydirtDefine('coquina', 'Coquina', 'stone', 6, 'jade', 'diamond', 'Pearl fan', 900, 'Ivory reef', 2600,
+    'A whole reef pressed into stone. Some of the shells still hold their pearls.');
+  paydirtDefine('blue-flour', 'Blue rock flour', 'dirt', 7, 'methaneice', 'tanzanite', 'Frozen lightning', 1050, 'Glacier eye', 3100,
+    'Glaciers ground these blue grains so fine that they drift in the current.');
+  paydirtDefine('ice-grit', 'Ice grit', 'stone', 7, 'silver', 'diamond', 'Silver snowflake', 1100, 'Aurora diamond', 3400,
+    'Veins of silver trace the fractures in this pale glacial stone.');
+  paydirtDefine('star-dust', 'Star dust', 'dirt', 8, 'opal', 'painite', 'Meteor pearl', 1450, 'Midnight sun', 4200,
+    'A thin dusting of indigo powder from the oldest impact in the valley.');
+  paydirtDefine('impact-glass', 'Impact glass', 'stone', 8, 'platinum', 'painite', 'Comet tail', 1550, 'Starfall crown', 4600,
+    'The impact fused the rock into red glass around flecks of platinum.');
 
   function paydirtType(id) {
     for (var i = 0; i < PAYDIRT_TYPES.length; i++) if (PAYDIRT_TYPES[i].id === id) return PAYDIRT_TYPES[i];
@@ -68,7 +84,7 @@
   }
   function paydirtReset() {
     washBed = null;
-    paydirt = { held: {}, stored: {topsoil:8}, tailings: {}, discovered: {topsoil:true}, flow:48, lift:56, washed: {}, finds: {},
+    paydirt = { held: {}, stored: {}, tailings: {}, discovered: {}, flow:48, lift:56, washed: {}, finds: {},
       seed: (Math.floor(Math.random() * 4294967296) >>> 0) || 1729,
       rollCounts: {}, pending: null, revision: 0 };
     paydirtFullNotified = false;
@@ -80,9 +96,11 @@
   }
   function paydirtUsed() { return paydirt ? paydirtCount(paydirt.held) : 0; }
   function paydirtStored() { return paydirt ? paydirtCount(paydirt.stored) : 0; }
-  function paydirtCapacity() {
-    var level = typeof upgrades !== 'undefined' ? Number(upgrades.cargoLevel) || 1 : 1;
-    return 600 + Math.max(0, Math.min(20, Math.floor(level) - 1)) * 200;
+  function paydirtCapacity(level) {
+    if (level == null) level = typeof upgrades !== 'undefined' ? Number(upgrades.cargoLevel) || 1 : 1;
+    // The stock bin covers a careful first tank. Loose earth can still
+    // be sold straight from the rig, or saved for one big wash at home.
+    return [36,54,80,112,164,240,360][Math.max(0,Math.min(6,(level|0)-1))];
   }
   function paydirtForTile(kind, r, c) {
     if (kind !== 'dirt' && kind !== 'stone') return null;
@@ -90,12 +108,52 @@
     for (var i = 1; i < PAYDIRT_DEPTHS.length - 1; i++) if (depth >= PAYDIRT_DEPTHS[i]) band = i;
     return PAYDIRT_TYPES[band * 2 + (kind === 'stone' ? 1 : 0)];
   }
+  // The store buys only unwashed earth. Stored scoops include recovered
+  // tailings, whose minerals have already been rolled and stay at the mill.
+  var EARTH_OFFER = 2;
+  function paydirtRawCount(id) {
+    if (!paydirt) return 0;
+    var count = 0;
+    for (var i = 0; i < PAYDIRT_TYPES.length; i++) {
+      var key = PAYDIRT_TYPES[i].id;
+      if (id && key !== id) continue;
+      var tail = paydirt.tailings[key];
+      count += (paydirt.held[key] || 0) + (paydirt.stored[key] || 0) - (tail ? washSum(tail) : 0);
+    }
+    return count;
+  }
+  function paydirtSellRaw(id, count) {
+    if (!millOpenForTrade() || !atStoreCounter()) return 0;
+    if (!Number.isSafeInteger(count) || count < 1 || count > paydirtRawCount(id)) return 0;
+    var remaining = count;
+    // Mixed loads go shallowest first. Within a material, clear the rig
+    // before spending any of the safe stockpile.
+    for (var i = 0; remaining && i < PAYDIRT_TYPES.length; i++) {
+      var key = PAYDIRT_TYPES[i].id;
+      if (id && key !== id) continue;
+      var take = Math.min(remaining, paydirtRawCount(key));
+      if (!take) continue;
+      var held = Math.min(take, paydirt.held[key] || 0);
+      if (held) paydirt.held[key] -= held;
+      if (take > held) paydirt.stored[key] -= take - held;
+      remaining -= take;
+    }
+    if (paydirtUsed() < paydirtCapacity()) paydirtFullNotified = false;
+    var amount = count * EARTH_OFFER;
+    money += amount;
+    paydirt.revision++;
+    saveNow('earth-sale');
+    return amount;
+  }
   function paydirtFullNotice() {
-    var text = 'Earth bin full. Dock to unload.';
+    var text = 'Earth bin full. New dirt stays behind until you unload.';
     if (typeof miningNotice === 'function') miningNotice(text, 'bin');
     else showMsg(text, true);
   }
   function paydirtCollect(kind, r, c) {
+    // Both drill cuts and charges land here. Before the sluice opens,
+    // soil is just terrain, with no stored scoops or discovery notices.
+    if (!millOpenForTrade()) return 0;
     var type = paydirtForTile(kind, r, c);
     if (!type || !paydirt) return 0;
     if (paydirtUsed() >= paydirtCapacity()) {
@@ -118,7 +176,7 @@
     return 1;
   }
   function paydirtDeposit() {
-    if (!paydirt) return 0;
+    if (!paydirt || !millOpenForTrade()) return 0;
     var moved = paydirtUsed();
     if (!moved) return 0;
     for (var i = 0; i < PAYDIRT_TYPES.length; i++) {
@@ -128,7 +186,7 @@
     paydirt.held = {};
     paydirtFullNotified = false;
     paydirt.revision++;
-    showMsg(moved.toLocaleString() + (moved === 1 ? ' scoop' : ' scoops') + ' at the sluice  [P]');
+    showMsg(moved.toLocaleString() + (moved === 1 ? ' scoop' : ' scoops') + ' delivered. Wash at the sluice or sell at the store.');
     saveNow('sluice-deposit');
     return moved;
   }
@@ -161,27 +219,41 @@
   function washEmpty() { return [0,0,0,0,0]; }
   function washSum(a) { return a.reduce(function (x,y) { return x+y; }, 0); }
   function washClamp(v,lo,hi) { return Math.min(hi, Math.max(lo,v)); }
+  // Honour the prices of a pan already in the machine on an older save.
+  // The catch animation, drawer and receipt always use the same quote.
+  var PAYDIRT_OLD_PRICES = {
+    topsoil:[5,5,45,450,1250], 'river-gravel':[7,12,200,500,1600],
+    'red-clay':[9,25,280,700,2100], shale:[11,35,110,800,2400],
+    'ochre-silt':[15,90,350,1300,3600], 'quartz-gravel':[17,140,240,1500,4200],
+    'glacial-silt':[25,160,600,1800,5000], froststone:[27,320,200,2000,5600],
+    'volcanic-ash':[40,280,900,2400,7000], basalt:[42,360,1100,2600,7600],
+    'mantle-dust':[70,900,6000,3000,9000], 'crystal-grit':[72,2200,3000,3600,12000]
+  };
+  function washPrice(p,i) {
+    return p.priceVersion===1 ? PAYDIRT_OLD_PRICES[p.typeId][i] : paydirtType(p.typeId).loot[i].value;
+  }
   function washResults(p) {
     var type = paydirtType(p.typeId);
     p.results = []; p.value = 0; p.rare = false;
     for (var i = p.pan.length - 1; i >= 0; i--) {
       var q = p.pan[i], item = type.loot[i];
       if (!q) continue;
-      p.value += q * item.value;
+      var price = washPrice(p,i);
+      p.value += q * price;
       if (i >= 3) p.rare = true;
       p.results.push({id:item.id, name:item.label, label:item.label, ore:item.ore,
-        rarity:item.rarity, count:q, value:item.value});
+        rarity:item.rarity, count:q, value:price});
     }
   }
-  function washBatch(id, count, load, pan) {
-    var p = {typeId:id, count:count, load:load, pan:pan, status:'ready',
+  function washBatch(id, count, load, pan, priceVersion) {
+    var p = {typeId:id, count:count, load:load, pan:pan, priceVersion:priceVersion||2, status:'ready',
       elapsed:0, progress:1, duration:0, revision:0};
     washResults(p);
     return p;
   }
   function paydirtStart(id,count) {
     var type = paydirtType(id);
-    if (!type || !paydirt || paydirt.pending) return null;
+    if (!type || !paydirt || paydirt.pending || !millOpenForTrade()) return null;
     var available = paydirt.stored[id] || 0, first = paydirt.rollCounts[id] || 0;
     count = Math.min(available, count == null ? available : paydirtSafeCount(count,available));
     if (!count) return null;
@@ -205,6 +277,7 @@
     return paydirt.pending;
   }
   function paydirtRetry() {
+    if (!millOpenForTrade()) return;
     var p = paydirt.pending;
     if (!p || p.status !== 'ready' || washSum(p.pan) === p.count) return;
     washFeed(p);
@@ -212,6 +285,7 @@
     saveNow('sluice-rerun');
   }
   function paydirtClaim() {
+    if (!millOpenForTrade()) return null;
     var p = paydirt.pending;
     if (!p || p.status !== 'ready') return null;
     if (washBed) washBed.flashes.length=0;
@@ -286,7 +360,8 @@
       });
     }
     load[0] += remain;
-    paydirt.pending = washBatch(t.id,n,load,pan);
+    var legacy = PAYDIRT_OLD_PRICES[t.id] && (p.priceVersion==null || p.priceVersion===1);
+    paydirt.pending = washBatch(t.id,n,load,pan,legacy?1:2);
     if (p.status !== 'ready' && washSum(pan) < n) washFeed(paydirt.pending);
   }
 
@@ -311,15 +386,27 @@
     b.queue.length = 0; b.issued = b.done = b.feedTime = 0;
     b.rocks = b.rocks.filter(function(g) { return g.item < 0; });
     b.hardness = paydirtType(p.typeId).kind === 'stone' ? 1.22 : 1;
-    var group = Math.ceil((p.count - washSum(p.pan)) / 100);
+    // Feed individual grains through 100 scoops, then divide each mineral
+    // into even packs. A 101st scoop used to halve the number of particles
+    // and shorten the wash. Keep scarce specimens separate for normal hauls.
+    var remaining = p.count - washSum(p.pan);
     for (var i = 0; i < p.load.length; i++) {
-      for (var n=p.load[i]-p.pan[i];n>0;n-=group) b.queue.push({item:i,n:Math.min(group,n)});
+      var n=p.load[i]-p.pan[i];
+      var packs=Math.min(n,Math.ceil(100*n/remaining));
+      if (i>=3) packs=Math.max(packs,Math.min(n,8));
+      for (var slot=0;slot<packs;slot++) {
+        b.queue.push({item:i,n:Math.floor((slot+1)*n/packs)-Math.floor(slot*n/packs)});
+      }
     }
     for (var j=b.queue.length - 1;j>0;j--) {
       var k = Math.floor(Math.random()*(j+1)), swap = b.queue[k];
       b.queue[k] = b.queue[j]; b.queue[j] = swap;
     }
-    b.active = 1.95 + 0.54 * Math.sqrt(b.queue.length) + 0.07 * b.queue.length;
+    // Throughput follows scoop count, independent of the particle budget.
+    // A full late-game bin takes about 19 s to feed at normal flow.
+    var scoops=Math.min(100,remaining);
+    b.active = 1.45 + .53*Math.sqrt(scoops) + .054*scoops +
+      Math.min(12,1.65*Math.log2(remaining/scoops));
     b.practice = 0;
     p.status = 'washing'; p.elapsed = p.progress = 0;
     p.duration = b.active / (.52 + b.flow) + 4.3; p.revision++;
@@ -374,7 +461,7 @@
     if (!caught) return;
     p.pan[g.item] += g.n; p.revision++;
     washResults(p);
-    b.flashes.push({x:g.x,y:g.y,slot:p.pan[g.item]-1,age:0,v:g.n*paydirtType(p.typeId).loot[g.item].value,item:g.item});
+    b.flashes.push({x:g.x,y:g.y,slot:p.pan[g.item]-g.n,n:g.n,age:0,v:g.n*washPrice(p,g.item),item:g.item});
     if (sluiceStationOpen && b.sound <= 0) {
       sfxPlay(g.item >= 3 ? 'ore-pickup' : 'sell-tick', {pan:(g.x-600)/640, gain:.49,rate:1.07+Math.random()*.25});
       b.sound=.065;
@@ -552,7 +639,7 @@
   function paydirtAdvance(dt) {
     var p = paydirt && paydirt.pending;
     if ((!p || p.status !== 'washing') && !sluiceStationOpen) return false;
-    if (!Number.isFinite(dt) || dt<=0 || !paydirt) return false;
+    if (!Number.isFinite(dt) || dt<=0 || !paydirt || !millOpenForTrade()) return false;
     var b = washBed || (washBed=washCreate());
     b.lag += Math.min(dt,.1);
     while (b.lag >= 1/120) {

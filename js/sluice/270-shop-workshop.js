@@ -6,12 +6,6 @@
   // renders in the store modal (see 250 for the spec, 245 for the kit).
 
   // Number helpers -- concrete current -> next values for the stat block.
-  function nsUpgFuelAt(lv) {
-    var caps = [0, 30, 55, 85, 120, 165, 220];
-    if (lv >= caps.length) return caps[caps.length - 1];
-    if (lv < 1) return caps[1];
-    return caps[lv];
-  }
   function nsUpgInfo(it) {
     // Returns { lvl, maxed, nextCost, cur, next, unit, statLabel, pipsCur, pipsMax }
     var lvl = upgrades[it.levelKey] || 0;
@@ -40,19 +34,17 @@
         o.next = o.maxed ? null : drillModel(lvl + 1).speed + 'X';
       } else if (it.key === 'fuel') {
         o.statLabel = 'CAPACITY';
-        o.cur = nsUpgFuelAt(lvl); o.next = nsUpgFuelAt(lvl + 1);
+        o.cur = getMaxFuel(lvl); o.next = getMaxFuel(lvl + 1);
       } else if (it.key === 'hull') {
         o.statLabel = 'HULL';
-        o.cur = BASE_HULL + (lvl - 1) * 60; o.next = BASE_HULL + lvl * 60;
+        o.cur = getMaxHull(lvl); o.next = getMaxHull(lvl + 1);
       } else if (it.key === 'cargo') {
         o.statLabel = 'SLOTS';
-        o.cur = 5 + (lvl - 1) * 4; o.next = 5 + lvl * 4;
+        o.cur = getMaxCargo(lvl); o.next = getMaxCargo(lvl + 1);
       } else if (it.key === 'booster') {
-        o.statLabel = 'CLIMB';
-        var bm = [0, 100, 115, 135, 160, 190];
-        var bcur = (lvl >= bm.length) ? bm[bm.length - 1] : (lvl < 1 ? bm[1] : bm[lvl]);
-        var bnxt = ((lvl + 1) >= bm.length) ? bm[bm.length - 1] : bm[lvl + 1];
-        o.cur = bcur + '%'; o.next = bnxt + '%';
+        o.statLabel = 'THRUST';
+        o.cur = Math.round(getBoosterThrustMult(lvl)*100) + '%';
+        o.next = Math.round(getBoosterThrustMult(lvl+1)*100) + '%';
       }
     }
     return o;
@@ -84,13 +76,13 @@
     if (k === 'cargo') {
       var bulk = paydirtCapacity();
       return info.maxed ? 'Ore slots and bulk storage fully upgraded. Holds ' + bulk.toLocaleString() + ' scoops of dirt and stone.' :
-        'Adds 4 ore slots and 200 bulk scoops. Dirt and stone capacity: ' + bulk.toLocaleString() + ' to ' + (bulk + 200).toLocaleString() + '.';
+        'Adds 4 ore slots. The earth bin grows from ' + bulk.toLocaleString() + ' to ' + paydirtCapacity(info.lvl + 1).toLocaleString() + ' scoops.';
     }
-    if (k === 'booster') return 'Stronger climb thrust underground. Get back up faster.';
+    if (k === 'booster') return 'More thrust for faster climbs and shorter stops above and below ground.';
     if (k === 'dive') return 'Hold Down in midair to descend faster. Keep holding to drill on landing.';
     if (k === 'heat') return 'Cuts permafrost from 200 m and methane ice.';
     if (k === 'shield') return info.lvl === 0
-      ? 'Ablative plating. Halves magma damage below 270 m.'
+      ? 'Cuts heat damage by 60% from 270 m down.'
       : 'A second ablative layer. Full magma immunity.';
     if (k === 'vert') return 'A swivel mount. Hold Up against a ceiling to drill straight up.';
     if (k === 'pump') return 'Sucks underground oil into a sellable tank.';

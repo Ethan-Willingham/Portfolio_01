@@ -12,6 +12,9 @@ function room(fps = 60, litres = 70) {
       emit.push({type,n,x,y,vx,vy});return n;
     }
   };
+  // This fixture exercises service after the lodge opens.
+  s.bathsOpenForTrade = () => s.ENABLE_BATH;
+  s.bathPreview = false;
   vm.createContext(s);
   for(const name of ['072-bath','074-bath-service','074-bath-motion','074-bath-tools','074-bath-skin',
     '074-bath-silos','074-bath-personality','075-bath-lodge','075-bath-play','348-sky-slimes']){

@@ -498,7 +498,7 @@
       // The last run of street lights stops at the shop.
       stringLights(home + 45, sy - SHOP_HEIGHT + 2, home + 150, sy - 72, 17, night, 25);
       stringLights(home + 150, sy - 72, pad.x - 38, sy - PUMP_CANOPY + 2, 18, night, 26);
-      if (typeof banyaX !== 'undefined' && ENABLE_BATH && banyaX > pad.x && banyaX < pad.x + 390)
+      if (typeof banyaX !== 'undefined' && bathsOpenForTrade() && banyaX > pad.x && banyaX < pad.x + 390)
         stringLights(pad.x + 100, sy - PUMP_CANOPY + 2, banyaX + 2, sy - 119, 30, night, 28);
     }
 
@@ -917,8 +917,15 @@
       ctx.restore();
     }
 
-    function mill(x, sy, t, night) {
+    // The parked wheel belongs to the building sprite and its shadows.
+    // Only the running mill redraws the wheel over the moving bypass.
+    function drawWheel(g, angle) {
       if (!wheel) wheel = sheet(96, 96, 3, paintWheel);
+      g.save(); g.translate(30, -32); g.rotate(angle);
+      g.drawImage(wheel, -32, -32, 64, 64);
+      g.restore();
+    }
+    function mill(x, sy, t, night) {
       ctx.save(); ctx.translate(x, sy);
       var batch = paydirt && paydirt.pending;
       var bed = batch && batch.status === 'washing' ? washBed : null;
@@ -932,9 +939,7 @@
         var dx = 36 + width * hash(i, 91);
         stroke(ctx, '#cae4dd', 0.85, [dx + 2 * k, -71 + k * 13, dx + 2 * k + 0.5, -67 + k * 13]);
       }
-      ctx.save(); ctx.translate(30, -32); ctx.rotate(millTime);
-      ctx.drawImage(wheel, -32, -32, 64, 64);
-      ctx.restore();
+      drawWheel(ctx, millTime);
       for (var d = 0; d < (bed ? 25 : 9); d++) {
         var n = (t * (0.52 + hash(d, 12) * 0.8) + hash(d, 28)) % 1;
         var off = hash(d, 74);
@@ -1032,7 +1037,7 @@
         halo(pad.x + 32, sy - PUMP_CANOPY + 23, 55, 0.57 * night);
         halo(pad.x + 32, sy - 12, 43, 0.26 * night);
         halo(home + 150, sy - 10, 49, 0.54 * night);
-        if (ENABLE_BATH && banyaX > 0) {
+        if (bathsOpenForTrade() && banyaX > 0) {
           halo(banyaX + 62, sy - 38, 54, 0.41 * night);
           halo(banyaX + 121, sy - 61, 58, 0.46 * night);
           halo(banyaX + 121, sy - 14, 44, 0.25 * night);
@@ -1047,7 +1052,8 @@
       lastTick = now;
       var batch = paydirt && paydirt.pending;
       var washing = batch && batch.status === 'washing';
-      if (!gamePaused) {
+      var running = millOpenForTrade();
+      if (!gamePaused && running) {
         var rate = washing && washBed ? 0.74 + Math.min(2.35, washBed.q[88] / 8400) : 0.44;
         if (p3Gate) rate += 0.54;
         millSpeed += (rate - millSpeed) * (1 - Math.exp(-dt * 3.1));
@@ -1059,12 +1065,12 @@
         day = mtnLight ? Math.max(0, Math.min(1, mtnLight.day)) : 1;
       ctx.save();
       ctx.lineJoin = 'round';
-      if (x > left - 420 && x < right + 16) mill(x, sy, millTime * 2.2, 1 - day);
+      if (running && x > left - 420 && x < right + 16) mill(x, sy, millTime * 2.2, 1 - day);
       lights(left, right, sy, 1 - day);
       ctx.restore();
     }
 
-    return { background: background, soil: soilOverlay, front: foreground };
+    return { background: background, soil: soilOverlay, front: foreground, drawWheel: drawWheel };
   })();
   function drawValley(l, r, y) {
     valleyArt.background(l, r, y);

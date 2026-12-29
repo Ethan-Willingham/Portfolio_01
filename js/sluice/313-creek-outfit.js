@@ -1,17 +1,20 @@
-  // The field catalogue doubles as the rig's radio. The existing town shop
-  // still carries consumables, exhaust cosmetics and the commodity board.
+  // Workshop stock follows the work the rig has already done.
   function p3Parts(){
     var pump=p3.pump;
     function component(id,icon,name,desc,unit) {
       var lv=upgrades[id+'Level'], cost=shop[id][lv];
       return {id:id,icon:icon,name:name,detail:desc,level:lv,top:shop[id].length,price:cost,shells:0,stat:unit};
     }
+    function change(id,read,unit){
+      var lv=upgrades[id+'Level'];
+      return read(lv)+(lv<shop[id].length?' → '+read(lv+1):'')+' '+unit;
+    }
     var items=[
       component('drill','down','Drill','',''),
       {id:'pump',icon:'pump',name:['Hydrojet','Frost coil','Monsoon turbine','Monsoon turbine'][pump],
        detail:['Fire a continuous stream of anything in your tank. Hold and drag to sweep material, throw a visitor or build a waterfall. Includes a first fill.',
        'Freeze water as it leaves the nozzle. Make snowbanks underground, blast a tunnel full of powder, then scoop it back up.',
-       'More than twice the original discharge. Brace against the recoil or use it to fly. Pull in whole banks of snow with the wider intake.',
+       'More than twice the original discharge. Jump, then spray down to fly. Pull in whole banks of snow with the wider intake.',
        'The big turbine is fitted. Aim downward in flight and feel the thrust. Try water and snow in the same shaft.'][pump],
        stat:(isMobile ?
          ['Tap Jet   /   160 L tank','Tap the snowflake to chill   /   250 L tank','High thrust   /   380 L tank','Tap Jet to equip and the snowflake to chill'] :
@@ -19,25 +22,35 @@
       {id:'signal',name:'Pearl seeker',icon:'locate',level:p3.signal,top:1,price:130,shells:1,
         detail:'A school of luminous motes drifts out of the lamp, pointing through the rock toward the next lost pearl. Follow the current.',
         stat:'Underground   /   Always active'},
-      {id:'recall',name:'Rescue winch',icon:'line',level:p3.recall,top:1,price:380,shells:1,
-        detail:'Pull your rig back to the depot with every last piece of ore. The line also catches you when your tank runs dry underground.',
+      {id:'recall',name:'Rescue winch',icon:'line',level:p3.recall,top:1,price:420,shells:1,
+        detail:'Pull your rig back to the depot with every last piece of ore. On solid ground, leave a line behind. Ride it or revisit a discovery from M. The winch catches you if you run dry underground.',
         stat:isMobile?'Tap Return   /   20 s cooldown':'U to return   /   20 s cooldown'},
-      component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Tank upgrades include a refill.',maxFuel+' L in the current tank'),
-      component('cargo','cargo','Cargo bay','Bring more ore home in a single expedition. Dirt travels in its own bin, separate from valuables.',maxCargo+' ore slots   /   '+paydirtCapacity()+' scoops'),
-      component('booster','arrow','Lift engines','Lift off faster, climb harder and brake sooner during a fall.',Math.round(100*getBoosterThrustMult())+'% thrust'),
+      component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Fill the larger tank at the pumps.',change('fuel',getMaxFuel,'L')),
+      component('cargo','cargo','Cargo bay','Bring more ore home on each trip.'+(millOpenForTrade()?' Soil travels in a separate bin.':''),change('cargo',getMaxCargo,'ore slots')+(millOpenForTrade()?'   /   '+change('cargo',paydirtCapacity,'scoops'):'')),
+      component('booster','arrow','Lift engines','Climb faster and brake harder on the way down.',change('booster',function(lv){return Math.round(100*getBoosterThrustMult(lv))+'%';},'thrust')),
       component('dive','dive','Downward thrusters','Hold down in midair to descend faster. Keep holding to drill on landing.','Works in the mine and on the Moon'),
-      component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. The surface yard has free repairs.',getMaxHull()+' hull strength'),
+      component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. Park at the store for free repairs.',change('hull',getMaxHull,'hull strength')),
       component('vert','line','Roof drill','Hold thrust against rock to cut a new shaft upward. Useful if the way home is blocked.','Thrust into a ceiling'),
-      component('heat','sun','Heated drill','A heating coil fits your current head and stays on when you upgrade. It cuts through permafrost and methane ice.','Required from 200 to 270 m'),
-      component('shield','prism','Heat shield','Reduce magma damage. The second shield makes the hull immune to molten rock.','For the volcanic layers')];
-    return items;
+      component('heat','sun','Heated drill','A heating coil fits your current head and stays on when you upgrade. It cuts through permafrost and methane ice.','Ice at 200–270 and 760–990 m'),
+      component('shield','prism','Heat shield','Between 270 and 550 m, the first shield blocks 60% of the heat. The second stops heat damage entirely.',change('shield',function(lv){return [8,3.2,0][lv];},'hull lost per second'))];
+    if(ENABLE_OIL){
+      var oil=upgrades.pumpLevel||0;
+      items.push({id:'oil',name:'Oil pump',icon:'burst',detail:'Draw in crude and sell it at the store.',
+        stat:[0,24,58,120][Math.min(3,oil+1)]+' gal',price:shop.pump[oil],shells:0,level:oil,top:3});
+    }
+    var stock=['drill','cargo','fuel'];
+    if(storeStockOpen())stock.push('hull','booster','dive');
+    if(millOpenForTrade())stock.push('pump');
+    if(bathsOpenForTrade()||p3.shells||p3.recall||p3.signal)stock.push('recall','signal');
+    if(depthRecord>=65||bathsOpenForTrade()||p3.oldTown)stock.push('vert','oil','heat','shield');
+    return stock.map(function(id){return items.find(function(item){return item.id===id;});}).filter(Boolean);
   }
   function p3Price(row) {
     return row.level>=row.top?'Fitted':'$'+row.price.toLocaleString('en-US')+(row.shells?' + '+row.shells+' shell'+(row.shells===1?'':'s'):'');
   }
   function p3Buy() {
     var item=p3Parts().find(function(i){return i.id===p3Tab;});
-    if(!item||!p3Town()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
+    if(p3Pane!=='rig'||!item||!atStoreCounter()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
     // Inspecting a future head never authorises a different purchase.
     if(p3Tab==='drill'&&p3DrillViewed!==item.level+1)return;
     money-=item.price;p3.shells-=item.shells;
@@ -52,15 +65,17 @@
       p3Jet.cooling=p3.pump===2;
     } else if(p3Tab==='recall'||p3Tab==='signal')p3[p3Tab]=1;
     else {
-      upgrades[p3Tab+'Level']++;
-      maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();player.fuel=maxFuel;
+      upgrades[(p3Tab==='oil'?'pump':p3Tab)+'Level']++;
+      maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();
     }
     sfxPlay('ui-confirm');saveNow('outfit');
     p3Message=item.name+' fitted. '+(p3Tab==='pump'?(p3.pump===2?'Chiller on. Aim and hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Aim and hold to spray. X stows the nozzle.'):'Ready to go.');
+    if(p3Tab==='dive')p3Message='Reverse jets fitted. Hold Down in midair to dive.';
     if(p3Tab==='drill')p3Message=drillModel(upgrades.drillLevel).name+' fitted.';
-    p3Open('rig',true);
+    p3Open('rig',true,p3Tab==='drill'?'installed':null);
   }
   function p3Close() {
+    storeTicket=null;storeKeep.clear();p3EarthOrder=null;
     p3Pane='';p3El.desk.hidden=true;p3El.desk.innerHTML='';p3Message='';
     p3El.game.hidden=false;
     syncViewportKeys();
@@ -88,19 +103,27 @@
   var p3DrillViewed = 0;
   function p3DrillBench(row,tier) {
     var fitted=row.level, next=Math.min(row.top,fitted+1);
-    var selected=p3DrillViewed=tier>=1&&tier<=row.top?tier:next;
+    var selected=p3DrillViewed=tier==='installed'?fitted:tier>=1&&tier<=row.top?tier:next;
     var current=drillModel(fitted), model=drillModel(selected);
     var upgrade=selected===fitted+1, locked=selected>fitted+1;
     function stage(level,title) {
       var tool=drillModel(level);
       return '<div><small>'+title+' · Tier '+level+'</small>'+
         '<canvas data-assembly="'+level+'" width="460" height="280" role="img" aria-label="Miner with '+tool.name+(upgrades.heatLevel?' and heating coil':'')+'"></canvas>'+
-        '<h3>'+tool.name+'</h3><span>'+tool.speed.toFixed(2)+'× cut speed</span></div>';
+        '<h3>'+tool.name+'</h3><span>'+storeSeconds(level)+' s / m in topsoil</span></div>';
+    }
+    if(tier==='installed'){
+      var lastTimePerTile=storeSeconds(fitted-1),nowTimePerTile=storeSeconds(fitted);
+      return '<article class="hc-drill installed" role="status">'+
+        '<div class="hc-drill-stage">'+stage(fitted,'Installed')+'</div>'+
+        '<div class="hc-drill-copy"><strong>'+lastTimePerTile+' → '+nowTimePerTile+' seconds per metre of soil</strong>'+
+        '<p>'+current.feature+'</p></div><button class="hc-buy" data-hc="close-shop">Back to the mine</button></article>';
     }
     var rigs=stage(fitted,'Fitted');
     if(selected!==fitted)rigs+=p3Icon('arrow')+stage(selected,locked?'Locked':upgrade?'Next':'Owned');
     var rack='';
-    for(var t=1;t<=row.top;t++) {
+    var last=millOpenForTrade()?row.top:Math.min(row.top,fitted+1);
+    for(var t=1;t<=last;t++) {
       var title='Tier '+t+' · '+drillModel(t).name+(t===fitted?' · Fitted':t<fitted?' · Owned':' · $'+shop.drill[t-1].toLocaleString('en-US'));
       rack+='<button type="button" data-hc="drill-'+t+'" aria-pressed="'+(t===selected)+'" aria-label="'+title+'" title="'+title+'"'+
         (t===fitted?' aria-current="true"':'')+'><canvas data-head="'+t+'" width="90" height="90" aria-hidden="true"></canvas><b>'+t+'</b></button>';
@@ -109,7 +132,7 @@
     var shortage=row.price-money, issue='';
     var command='order', label='Install  ·  '+price, disabled=true;
     if(upgrade){
-      if(!p3Town())issue='Return to town to install.';
+      if(!atStoreCounter())issue='Park at the red store to install.';
       else if(shortage>0)issue='$'+shortage.toLocaleString('en-US')+' more needed.';
       else disabled=false;
     }else if(locked)label='Requires tier '+(selected-1)+'  ·  '+price;
@@ -152,19 +175,109 @@
   }
   function p3Bench(tier){
     var list=p3Parts(),row=list.find(function(r){return r.id===p3Tab;});
+    if(!row){p3Tab='drill';row=list[0];}
     var fitted=row.level===row.top,needed=Math.max(0,row.shells-p3.shells),cash=Math.max(0,row.price-money);
-    var issue=fitted?'':!p3Town()?'Available in town.':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'Wash or sell another $'+cash.toLocaleString('en-US')+' of material.':'';
+    var issue=fitted?'':!atStoreCounter()?'Park at the red store to install.':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
     var left='<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
       return '<button data-hc="part-'+r.id+'" aria-pressed="'+(r.id===p3Tab)+'">'+p3Icon(r.icon)+'<span>'+r.name+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+p3Price(r)+'</b></button>';
     }).join('')+'</div>';
     if(row.id==='drill')return left+p3DrillBench(row,tier)+'</div>';
     return left+'<article><div class="hc-preview">'+p3Specimen(row)+'<div class="over">'+(row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop')+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+row.name+'</h3><p>'+row.detail+'</p><div class="hc-stat">'+row.stat+'</div></div><div class="hc-part-order"><button class="hc-buy" data-hc="order" '+(fitted||issue?'disabled':'')+'>'+(fitted?'Fully fitted':'Install  ·  '+p3Price(row))+'</button><p class="hc-status" role="status">'+(p3Message||issue)+'</p></div></article></div>';
   }
+  var p3EarthOrder = null;
+  function p3EarthAction(key) {
+    if (!atStoreCounter()||!millOpenForTrade()) return;
+    if (key==='earth') {
+      if(p3Pane!=='counter'&&p3Pane!=='rig')return;
+      if (!paydirtRawCount()) return;
+      p3EarthOrder={part:p3Pane==='rig'?p3Tab:'', id:''};
+      p3Open('earth');
+      return;
+    }
+    var o=p3EarthOrder;
+    if (!o || p3Pane!=='earth') return;
+    if (key.indexOf('earth-type-')===0) {
+      var id=key.slice(11);
+      if (paydirtRawCount(id)) {o.id=id;p3Open('earth');}
+    } else if (key==='earth-less'||key==='earth-more') {
+      var input=p3El.desk.querySelector('[data-scoops]');
+      input.valueAsNumber+=key==='earth-less'?-1:1;
+      p3EarthQuote();
+    } else if (key==='earth-sell'||key==='earth-back') {
+      var paid=0;
+      if (key==='earth-sell') {
+        if (o.revision!==paydirt.revision) {p3Open('earth');return;}
+        paid=paydirtSellRaw(o.id,o.amount);
+        if (!paid) return;
+        sfxPlay('sell-total');
+      }
+      p3EarthOrder=null;
+      var receipt=paid?'Sold '+o.amount.toLocaleString('en-US')+(o.amount===1?' scoop':' scoops')+'   +$'+paid.toLocaleString('en-US'):'';
+      if (o.part) {
+        p3Message=receipt;
+        p3Open('rig',true);
+      } else {
+        storeTicket=null;
+        p3Message=receipt;
+        p3Open('counter',true);
+      }
+    }
+  }
+  function p3EarthQuote() {
+    var o=p3EarthOrder,d=p3El.desk;
+    var slider=d.querySelector('[data-scoops]');
+    var n=o.amount=slider.valueAsNumber;
+    var keep=paydirtRawCount()-n;
+    d.querySelector('[data-quantity]').textContent=n.toLocaleString('en-US')+(n===1?' scoop':' scoops');
+    d.querySelector('[data-keep]').textContent=keep.toLocaleString('en-US')+' kept';
+    d.querySelector('[data-hc="earth-less"]').disabled=n<=1;
+    d.querySelector('[data-hc="earth-more"]').disabled=n>=slider.max;
+    d.querySelector('[data-hc="earth-sell"]').textContent='Sell for $'+(n*EARTH_OFFER).toLocaleString('en-US');
+    if (o.target) d.querySelector('.hc-status').textContent=
+      '$'+(money+n*EARTH_OFFER).toLocaleString('en-US')+' after sale   /   '+o.target.name+' '+p3Price(o.target);
+  }
+  function p3EarthBench() {
+    var o=p3EarthOrder,total=paydirtRawCount(),max=paydirtRawCount(o.id);
+    var item=o.part&&p3Parts().find(function(r){return r.id===o.part;});
+    var short=item&&item.price-money;
+    o.target=short>0?item:null;
+    // From Outfit, suggest only enough to afford the part being inspected.
+    var n=short>0?Math.min(max,Math.ceil(short/EARTH_OFFER)):max;
+    o.revision=paydirt.revision;
+    var materials=PAYDIRT_TYPES.filter(function(t){return paydirtRawCount(t.id)>0;});
+    if (materials.length===1) o.id=materials[0].id;
+    else materials.unshift({id:'',name:'Mixed load',depth:'Shallowest first'});
+    var selection=materials.find(function(t){return t.id===o.id;});
+    var list=materials.map(function(t){
+      return '<button data-hc="earth-type-'+t.id+'" aria-pressed="'+(t===selection)+'">'+
+        (t.id?'<i style="background:'+t.color+'"></i>':p3Icon('cargo'))+
+        '<span>'+t.name+'<small>'+t.depth+'</small></span><b>×'+paydirtRawCount(t.id).toLocaleString('en-US')+'</b></button>';
+    }).join('');
+    var note=paydirtUsed()+paydirtStored()>total?'Tailings stay at the mill.':'';
+    return '<div class="hc-bench"><div class="hc-list">'+list+'</div>'+
+      '<article><small>Store · $'+EARTH_OFFER+' per scoop</small><h3>'+selection.name+'</h3>'+
+      '<p>Take cash now, or wash the earth at the mill for minerals and water.'+
+      (o.id?'':' The buyer takes shallow earth first.')+'</p>'+
+      '<div class="earth-numbers"><b data-quantity></b><span data-keep></span></div>'+
+      '<div class="earth-amount"><button data-hc="earth-less" aria-label="Sell one fewer scoop">−</button>'+
+      '<input type="range" data-scoops min="1" max="'+max+'" value="'+n+'" aria-label="Scoops to sell">'+
+      '<button data-hc="earth-more" aria-label="Sell one more scoop">+</button></div>'+
+      '<button class="hc-buy" data-hc="earth-sell"></button>'+
+      (note||o.target?'<p class="hc-status">'+note+'</p>':'')+'</article></div>';
+  }
   function p3FieldBook() {
+    if(!bathsOpenForTrade()&&!hollowsFound()&&!p3.oldTown)return '<div class="hc-pages starter"><article><small>First trips</small><h3>Follow the seam</h3>'+
+      (isMobile?'<p>Start at the yellow arrows. Hold down on the pad to dig. Slide left or right to follow a seam. Hold up to fly back.</p>':
+      '<p>Start at the yellow arrows. Hold S to bore down. Hold A or D against a wall to follow ore sideways. Hover over exposed ore to see its price. Space flies you back up.</p>')+
+      '<h4>The red store</h4><p>Fly east from the shaft and land by the doors. '+(isMobile?'Tap Store.':'Press E or click Store.')+' Check the price of each stack, sell the haul, then compare parts. A faster auger costs '+cargoPrice(shop.drill[1])+'.</p>'+
+      '<h4>Fuel</h4><p>Park under the pumps farther east for a free fill. The mark on the fuel gauge estimates what you need to fly home.</p></article>'+
+      '<article><small>Notebook</small>'+p3Btn('valley','Valley map','map','M')+'<h4>Explore</h4><p>'+(isMobile?'Tap Air and drag to blow powder or smoke. Tap Scoop to collect water or snow and Dump to empty the tank.':'Try Shift and aim the air hose at powder or smoke. F scoops water or snow. Right click to dump the tank. Z changes the zoom.')+'</p>'+
+      (millOpenForTrade()?'<h4>The sluice</h4><p>Loose dirt and stone now ride in a separate bin. '+(isMobile?'Tap Sluice to wash them. Tap Gate by the spillway to release water.':'Press P to wash them. Use Y by the spillway to release water.')+' You can also sell them raw at the store.</p>':'')+
+      '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
     var h=hollowsNext();
-    var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':'Buy downward thrusters in Outfit to descend faster in midair.';
-    var page='<div class="hc-pages"><article><small>Field notes</small><h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
-      '<p>'+(h?(h.visited?h.note:h.rumor):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
+    var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':'Downward thrusters are sold at the red store.';
+    var page='<div class="hc-pages"><article><small>Field notes</small> '+p3Btn('valley','Valley map','map','M')+'<h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
+      '<p>'+(h?(h.visited?h.note:h.rumor):'Open M. Look under the split ice on the western ridge, the tree to the east, and the old floor below town.')+'</p>'+
       '<div class="hc-sites">'+hollowsSites.map(function(site){
         var known=site.visited||site.found;
         return '<div class="'+(site.found?'found':site===h?'next':'')+'"><b>'+(site.found?'◆':'◇')+'</b> '+
@@ -173,22 +286,28 @@
       '<div class="hc-stat">'+hollowsFound()+' of '+hollowsSites.length+' pearls  ·  '+bathServed+' guests bathed</div>'+
       lunarLog()+
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
-      (isMobile ?
-      '<h4>Drive & explore</h4><p>Hold down on the pad to dig. Slide left or right to cut sideways. Hold up to fly and steer on the diagonals. '+diveTip+' If you get stuck underground, tap Get home in this journal.</p>'+
-      '<h4>Bring it home</h4><p>Stop at the pumps to refuel and sell ore. Tap Sluice to wash dirt. Each sale fills the spillway. Tap Gate near the starting shaft to send water down.</p>'+
-      '<h4>Fit your rig</h4><p>Tap Outfit and swipe up through the parts list. Select a drill tier to preview it. Town shop sells supplies for the Items wheel.</p>'+
-      '<h4>Play with water</h4><p>Tap Air and drag to push a wave across a pond. Tap Scoop and drive over water, snow or a resting visitor. Switch tanks by tapping the tank. Tap Dump to launch or equip a Jet and drag to spray.</p>'+
-      '<h4>Collect shells</h4><p>Tap Baths in town. Fill the tub, add coal, strike a spark and pump the bellows. Keep at least 40 L at 30–48°C for guests. Each completed soak earns $75 and a shell.</p>' :
+      (isMobile?
+      '<h4>Drive & explore</h4><p>Hold down on the pad to dig, slide sideways to follow ore and hold up to fly. '+diveTip+' If you get stuck, tap Get home in this journal.</p>'+
+      '<h4>Bring it home</h4><p>Land by the red store and tap Store to sell ore, buy parts or restock. Refuel at the pumps. Tap Sluice to wash dirt or sell it raw at the store.</p>'+
+      '<h4>Trace a route</h4><p>Tap Valley map to see your tunnels. With a winch fitted, tap Return on a ledge to leave a line. Ride back down from the map in town.</p>'+
+      '<h4>Play with water</h4><p>Tap Air and drag to push a wave across a pond. Tap Scoop to collect water or snow. Switch tanks by tapping the tank. Tap Dump to launch or equip a Jet and drag to spray.</p>'+
+      '<h4>Collect shells</h4><p>Every pearl gives a shell. Tap Baths in town to try the boiler and the tubs. Keep at least 40 L at 30–48°C for guests.</p></article></div>':
       '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to dig on contact. '+diveTip+' Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
-      '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the red shop for supplies and exhausts.</p>'+
+      '<h4>Bring it home</h4><p>Land at the red store and press E to sell ore or buy parts. Keep coal to bring to the baths. The pumps farther right give free fuel. Sell raw earth at the counter or wash it at the mill (P). Y opens the spillway.</p>'+
+      '<h4>Trace a route</h4><p>M maps your tunnels. Every pearl gives a shell. Fit the rescue winch, then press U on a ledge to lift your haul home. In town open M to ride back. A rescue in midair keeps the previous ledge. The red shop sells charges. Press 1 or 2 to drop one and back away.</p>'+
+      (valley&&(valley.found.nursery||valley.found.turbine||valley.found.crossed)?'<h4>What the rig learned</h4><p>'+(valley.found.mend?'Rest against any soft slime underground to repair the hull. ':'Touch a slime in the Shell Beds. ')+(valley.found.turbine?'Dip into water underground to refill the tank. ':'')+(valley.found.crossed?'Starfall protects you from hard landings.':'')+'</p>':'')+
       '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
-      '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. Each 18-second soak earns $75 and a shell, even while you mine.</p>'+
-      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div>')+'</article></div>';
+      '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. After '+BATH_VISIT.seconds+' seconds of soaking, each new guest pays $'+BATH_VISIT.pay+' and a shell, even while you mine.</p>'+
+      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div></article></div>');
     return page;
   }
   function p3Open(page,keep,tier){
     if(!p3UI || bathMode || !siphonAvailable() || sluiceStationOpen||bathFading)return;
+    if(page==='earth'&&(!p3EarthOrder||!atStoreCounter()||!millOpenForTrade()))return;
+    if(page==='supply'&&!storeStockOpen()||page==='exhaust'&&!millOpenForTrade())return;
+    var trading=['counter','rig','supply','exhaust'].includes(page);
     if(!keep)p3Message='';
+    if(!trading&&page!=='earth'){storeTicket=null;storeKeep.clear();}
     if(!p3Pane) {
       Object.keys(keys).forEach(function(k){keys[k]=false;});
       if(typeof releaseFieldTouch==='function')releaseFieldTouch();
@@ -200,29 +319,44 @@
     p3Pane=page;p3El.game.hidden=true;p3El.desk.hidden=false;
     syncViewportKeys();
     var title=page==='tow'?'Recovery truck':page==='book'?'Field journal':page==='weather'?'Sky & weather':'Outfit the rig';
-    var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+Math.floor(money*.10)+' (10% of your cash). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
+    var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+salvageFee(money)+' (10% of your cash, up to $'+SALVAGE_FEE_CAP+'). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
       '<div class="hc-front hc-sky"><small>Weather</small><div>'+
       p3Btn('weather-clear','Clear','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-storm','Thunder','storm')+p3Btn('weather-snow','Snow','snow')+p3Btn('weather-squall','Squall','wind')+'</div>'+
       '<small>Wind  /  24-second gusts</small><div>'+p3Btn('wind-west','Blow west','west')+p3Btn('wind-auto','Natural','wind')+p3Btn('wind-east','Blow east','arrow')+'</div>'+
       '<small>Time of day</small><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div>'+
-      '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':p3Bench(tier);
-    p3El.desk.innerHTML='<div class="hc-window '+page+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header><h2>'+title+'</h2><span>$'+money.toLocaleString('en-US')+'</span>'+p3Icon('shell')+p3.shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
-      inner+'<footer>'+ (page==='book'?p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Outfit','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
-      p3Btn('book','Journal','map','J')+(p3Town()?p3Btn('shop','Town shop','gear'):p3Btn('rescue','Get home','line')) )+'<span>'+(saveLastOk?GAME_VERSION:'Save failed')+'</span></footer></div>';
+      '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':page==='earth'?p3EarthBench():page==='valley'?'':page==='counter'?storeCounter():page==='supply'||page==='exhaust'?storeSundryBench(page):p3Bench(tier);
+    if(page==='valley'){title='Valley map';inner=valleyBook();}
+    if(page==='earth') title='Earth buyer';
+    if(trading)title=atStoreCounter()?'Station Store':'Store catalog';
+    var offer=(page==='rig'||page==='counter')&&millOpenForTrade()&&atStoreCounter()&&paydirtRawCount()?
+      p3Btn('earth','Sell earth · '+paydirtRawCount(),'cash'):'';
+    var nav=page==='earth'?p3Btn('earth-back','Back','west'):page==='book'?
+      p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Store','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
+      trading?offer+(page==='counter'&&storeTicket&&(cargo.length||oilGallons)?p3Btn('store-counter','Remaining haul','cargo'):'')+
+        (page==='counter'?p3Btn('close-shop','Back to rig','west','Esc'):p3Btn('store-counter','Back to counter','west'))+(!p3Town()?p3Btn('rescue','Get home','line'):''):
+      p3Btn('book','Journal','map','J')+p3Btn('rig','Store','gear','G');
+    var shells=bathsOpenForTrade()||p3.shells?p3Icon('shell')+p3.shells:'';
+    var front=trading?'<canvas class="store-front" width="156" height="148" aria-hidden="true"></canvas>':'';
+    p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2><span>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
+      (trading?storeTabs(page):'')+inner+'<footer>'+nav+'<span>'+(saveLastOk?GAME_VERSION:'Save failed')+'</span></footer></div>';
+    if(trading)storePaint(page);
+    if(page==='valley')valleyPlot();
+    if(page==='earth'){
+      p3El.desk.querySelector('[data-scoops]').addEventListener('input',p3EarthQuote);
+      p3EarthQuote();
+    }
     var nc=p3El.desk.querySelector('.hc-list');
     if(nc){
       nc.scrollTop=y;
-      // Reopening the catalogue should reveal the last fitted or viewed
-      // part even when the toolbar has reduced the available height.
       var selectedPart=nc.querySelector('[aria-pressed="true"]');
       if(selectedPart)selectedPart.scrollIntoView({block:'nearest',inline:'nearest'});
     }
-    var target=null;
+    var target=page==='counter'?p3El.desk.querySelector('[data-hc="store-sell"]:enabled,[data-hc="store-counter"]:not([aria-pressed])'):null;
     if(page==='rig'&&p3Tab==='drill'){
       p3DrawDrills();
       var active=p3El.desk.querySelector('.hc-drill-rack [aria-pressed="true"]');
-      if(active.parentElement.scrollWidth>active.parentElement.clientWidth)active.scrollIntoView({block:'nearest',inline:'nearest'});
-      if(tier)target=active;
+      if(active&&active.parentElement.scrollWidth>active.parentElement.clientWidth)active.scrollIntoView({block:'nearest',inline:'nearest'});
+      if(tier)target=active||p3El.desk.querySelector('.installed .hc-buy');
     }
     (target||p3El.desk.querySelector('[data-hc="close"]')).focus({preventScroll:true});
   }
@@ -230,5 +364,5 @@
   window.__creek={info:function(){
     return !p3?null:{version:GAME_VERSION,pearls:hollowsFound(),shells:p3.shells,guests:bathServed,jet:p3.pump,signal:p3.signal,winch:p3.recall,
       door:p3Pane,room:bathMode?'baths':sluiceStationOpen?'mill':'field',temp:Math.round(bathThermalTemperature()*10)/10,litres:Math.floor(bathWater/100),
-      bulk:paydirtUsed()+paydirtStored(),slimes:jelloBodies.filter(function(b){return b.surfaceSlime;}).map(function(b){return b.surfaceSlime.id;}),weather:rain.climate.kind};
+      oreSales:p3.oreSales,mill:millOpenForTrade(),baths:bathsOpenForTrade(),bulk:paydirtUsed()+paydirtStored(),slimes:jelloBodies.filter(function(b){return b.surfaceSlime;}).map(function(b){return b.surfaceSlime.id;}),weather:rain.climate.kind};
   }};

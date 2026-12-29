@@ -15,6 +15,9 @@ function room(water = 7000, blend = '') {
     inventory:water, liquidExtractRect(x,y,x1,y1,type,count) {
       const n=Math.min(count,s.inventory); s.inventory-=n; return n;
     }, addLiquidParticle() { return s.inventory++; }, mineralLiquidPark(){ s.inventory++; } };
+  // This fixture exercises service after the lodge opens.
+  s.bathsOpenForTrade = () => s.ENABLE_BATH;
+  s.bathPreview = false;
   vm.createContext(s);
   for (const source of sources) source.runInContext(s);
   s.bathOperationsTick = s.bathLodgeTick = s.bathToolTick = s.bathToolCollider = () => {};
@@ -221,7 +224,7 @@ for (const [fps,water,blend] of [[30,4000,''],[60,7000,''],[144,9500,'salt'],[30
     const report=JSON.stringify({fps,water,first,guests:visitors.map(g=>({
       id:g.s.id,x:g.s.x,y:g.s.y,st:g.st,wet:g.s.wet,soak:g.soak,morph:g.s._bathMorph}))});
     assert.equal(s.bathServed,2,report);
-    assert.equal(s.shells,2,report); assert.equal(s.money,150,report);
+    assert.equal(s.shells,2,report); assert.equal(s.money,2*s.BATH_VISIT.pay,report);
     assert.equal(s.bathGuests.length,0,report);
     if(first===1) assert(s.bathMemory(visitors[0]).dives>=1,'Pip tries the springboard');
   }

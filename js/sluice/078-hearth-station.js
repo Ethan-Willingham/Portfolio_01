@@ -120,12 +120,17 @@
     if (bathCanServe()) {
       if (bathGuests.some(function (g) { return !g.paid; })) {
         var dry=bathGuests.find(function(g){return !g.paid && !g.revisit && !g.loft && g.st!=='soak';});
+        if(dry && dry.s._playSupport && dry.s._playSupport.key==='raft')
+          return next('', 'Lift '+p3Name(dry.s.id)+' off the raft and into the bath to keep soaking.');
         if(dry && dry.manual && dry.soak>0 && Math.abs(dry.s.vy)<48)
           return next('', 'Slide '+p3Name(dry.s.id)+' into the water to finish the soak.');
         if(dry) return next('', 'Guests jump in on their own. You can also pick them up and toss them.');
         if (typeof bathHouse !== 'undefined' && bathHouse && bathGuests.some(function(g){
           return !g.paid && !g.revisit && !g.loft && g.soak > 1 && g.soak < 9;
         })) return next('', 'Try Brush. Scrub the wet crust to help it break away.');
+        if (typeof bathHouse !== 'undefined' && bathHouse && !bathHouse.stars && bathFixture('board').on && bathGuests.some(function(g){
+          return !g.paid && !g.revisit && g.soak >= 9;
+        })) return next('', 'Try dropping a guest on the striped board. See more tricks in Guests.');
         return next('', bathThermal.damper > 0 ? 'The damper is venting heat to keep the bath comfortable.' :
           'Drag the water to make waves. Guests keep soaking while you mine.');
       }

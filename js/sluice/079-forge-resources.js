@@ -1,8 +1,9 @@
   /* ---- Boiler supplies: saved stock, stone flint, and cargo transfer ---- */
   // These are bathhouse tools and fuel, independent of the parked ore refinery.
-  // Reserve limits apply only to automatic deliveries, never to returned fuel.
-  // Keep legacy iron stock, but new iron cargo sells normally.
+  // Keep a working supply of coal at the stove. The rest of the 24-piece
+  // bin stays available for manual purchases and returned fuel.
   var FORGE_RESERVE = { coal: 24, iron: 0 };
+  var FORGE_AUTO_COAL = 6;
   var FORGE_FLINT_MAX = 3, FORGE_FLINT_CHANCE = 0.12, FORGE_FLINT_GUARANTEE = 12;
   var forgeStock = { coal: 0, methaneice: 0, amber: 0, sulfur: 0, copper: 0, malachite: 0, iron: 0, flint: 0, steel: 1 };
   var forgeStoneSinceFlint = 0;
@@ -53,8 +54,8 @@
   // Read without transferring anything so the hold and the pump agree.
   function forgeReserveNeeded(unit) {
     var type = cargoType(unit);
-    return ENABLE_BATH && FORGE_RESERVE[type] && forgeCargoMatches(unit, type) ?
-      Math.max(0, FORGE_RESERVE[type] - forgeStock[type]) : 0;
+    return bathsOpenForTrade() && type === 'coal' && forgeCargoMatches(unit, type) ?
+      Math.max(0, FORGE_AUTO_COAL - forgeStock.coal) : 0;
   }
   function forgeStockCargo() {
     if (!ENABLE_BATH) return false;
@@ -73,7 +74,7 @@
     return true;
   }
   function forgeStoneDrop(type) {
-    if (!ENABLE_BATH || type !== 'stone' || forgeStock.flint >= FORGE_FLINT_MAX) return false;
+    if (!bathsOpenForTrade() || type !== 'stone' || forgeStock.flint >= FORGE_FLINT_MAX) return false;
     forgeStoneSinceFlint++;
     if (forgeStoneSinceFlint < FORGE_FLINT_GUARANTEE && Math.random() >= FORGE_FLINT_CHANCE) return false;
     forgeStoneSinceFlint = 0;

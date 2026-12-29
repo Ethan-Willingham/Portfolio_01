@@ -19,7 +19,7 @@
     var text = reason;
     if (reason === 'CARGO FULL') {
       var free = Math.max(0, maxCargo - cargoUsed());
-      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full. Dock to unload.';
+      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full. Sell at the store.';
     }
     miningNotice(text);
     drillBlockMsgCool = 1.5;
@@ -49,7 +49,43 @@
     f *= 0.8;
     return f < -0.8 ? -0.8 : (f > 0.8 ? 0.8 : f);
   }
-  // Fitted reverse jets fire in open air. Probe the same footprint as
+  // The depot uses a drive-up hose. A rig only connects when parked and
+  // driving away keeps exactly the fuel already delivered. A small top-up
+  // has a short visible stroke. Even an empty tank takes under two seconds.
+  function pumpTick(dt, moving) {
+    if (moving || player.fuel >= maxFuel || !playerOnPumpPad()) {
+      player.refueling = false;
+      return;
+    }
+    if (!player.refueling) {
+      var missing = maxFuel - player.fuel;
+      player.refillRate = Math.max(1, missing / (.32 + 1.35 * missing / maxFuel));
+      player.refueling = true;
+    }
+    player.fuel = Math.min(maxFuel, player.fuel + dt * player.refillRate);
+    if (player.fuel < maxFuel) {
+      sfxLoop('fuel-fill', { gain: .8 });
+    } else {
+      player.refueling = false;
+      sfxPlay('ui-confirm', {gain: .6});
+    }
+  }
+  function onTownRoad() {
+    return Math.abs(player.y + PLAYER_H - DECK_ROW * TILE) <= 2 && p3Town();
+  }
+  function pumpCue() {
+    if (!player.onGround || !onTownRoad()) return '';
+    var pad = pumpPadRect(), dx = pad.x + pad.w / 2 - player.x - PLAYER_W / 2;
+    if (Math.abs(dx) > pad.w / 2) {
+      if (player.fuel > maxFuel * .98 || (Math.abs(dx) > pad.w / 2 + TILE && player.fuel > 0)) return '';
+      return (dx > 0 ? '→  ' : '←  ') + 'Park on the stripes for free fuel';
+    }
+    if (player.refueling) return 'Refueling   ·   ' + Math.round(100 * player.fuel / maxFuel) + '%';
+    if (player.fuel < maxFuel) return player.fuel > maxFuel * .98 ? '' : 'Stop here for free fuel';
+    return (cargo.length || oilGallons) ? 'Tank full   ·   ← Sell at the store' : 'Tank full';
+  }
+
+  // Fitted reverse jets work in open air. Probe the same footprint as
   // solidAt, after steering, so an adjacent gallery can't hide a landing.
   function poweredDive(dt, previousPower, incomingVy, activityPaid, shear) {
     if (!upgrades.diveLevel) return;
@@ -102,9 +138,7 @@
 
     lightingTick(dt);
 
-    // Dock auto-sell reveal: advance the per-ore sequencer (it credits the bank
-    // beat-by-beat) and ease the brass balance window up toward it, so a sale
-    // reads as an odometer climb. cashPunch fades out after the finale beat.
+    // Ease the brass balance window towards the settled store total.
     tickSellReveal(dt);
     if (money > displayMoney) {
       displayMoney += (money - displayMoney) * (1 - Math.exp(-dt / 0.13));
@@ -221,28 +255,7 @@
       drilling.dirVec === 'l' ? moveL : moveR);
     if (inputDir && !holdingCut && !(player.drillGlideT > 0)) player.dir = inputDir;
 
-    // Pump pad: free refuel + auto-sell while standing on it
-    if (playerOnPumpPad()) {
-      if ((miningFind || miningWarning) && (paydirtUsed() || cargo.length)) miningReset();
-      paydirtDeposit();
-      if (!sellReveal && (cargo.length > 0 || oilGallons > 0)) sellCargo(true);
-      var maxF = getMaxFuel();
-      var maxH = getMaxHull();
-      if (player.fuel < maxF) {
-        player.fuel = Math.min(maxF, player.fuel + maxF * 0.6 * dt);
-        player.refueling = true;
-        // The dock tank-fill loop (runs while the haul sells too; the sell
-        // ticks ride over it — project_autosell_reveal). Watchdogged.
-        sfxLoop('fuel-fill', { gain: 0.8 });
-      } else {
-        player.refueling = false;
-      }
-      if (player.hull < maxH) {
-        player.hull = Math.min(maxH, player.hull + maxH * 0.4 * dt);
-      }
-    } else {
-      player.refueling = false;
-    }
+    pumpTick(dt, moveL || moveR || moveU || player.thrusting || Math.abs(player.vx) > 5);
 
     // Fuel drain — only while actively exerting. Sitting still or just
     // falling (gravity does the work) shouldn't burn fuel.
@@ -261,7 +274,9 @@
     }
     if (player.fuel <= 0) {
       player.fuel = 0;
-      if (!playerOnPumpPad()) {
+      // On the level road the tracks can coast to the pump even when
+      // broke. Keep emergency tanks and hull damage for the expedition.
+      if (!onTownRoad() || holdingCut) {
         if (reserveFuel > 0) {
           // Reserve tank auto-deploys the instant the main tank runs dry —
           // a one-shot emergency top-up, spent before any hull damage.
@@ -336,7 +351,7 @@
           var _dMat = _dTile ? _dTile.type : 'dirt';
           if (!drillSfxActive || drillSfxMat !== _dMat) {
             _dsfx.start(_dMat);
-            _dsfx.setSpeed(Math.min(1, (DRILL_SPEED[upgrades.drillLevel] || 1) / 3.25));
+            _dsfx.setSpeed(Math.min(1, Math.sqrt((DRILL_SPEED[upgrades.drillLevel] || 1) / DRILL_SPEED[DRILL_SPEED.length-1])));
             drillSfxActive = true;
             drillSfxMat = _dMat;
           }
@@ -372,7 +387,7 @@
                   // knows to head back. Mining is also gated below — we
                   // refuse to start a new dig once full so no ore is wasted.
                   if (cargoUsed() >= maxCargo) {
-                    miningNotice('Cargo full. Dock to unload.');
+                    miningNotice('Cargo full. Sell at the store.');
                     sfxPlay('cargo-full');
                   }
                 }
@@ -1134,7 +1149,7 @@
         if (impactVy > 0 && FALL_IMPACT_FX) {
           // A forgiving shallow apron leaves room to learn landing on a moving slime.
           var fallDepth = ((contactY || ny+PLAYER_H)/TILE - SKY_ROWS);
-          var fallDmg = Math.max(0, Math.min(1,(fallDepth-11)/10)) *
+          var fallDmg = valley&&valley.found.crossed ? 0 : Math.max(0, Math.min(1,(fallDepth-11)/10)) *
             Math.min(44, fallDamageForImpact(impactVy)*.48) * (1-impactCushion);
           if (fallDmg > 0) {
             player.hull -= fallDmg;

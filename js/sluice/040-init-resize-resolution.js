@@ -45,6 +45,7 @@
       generateWorld();
       if (typeof hollowsGenerate === 'function') hollowsGenerate();
       if (typeof watershedGenerate === 'function') watershedGenerate();
+      if (typeof valleyGenerate === 'function') valleyGenerate();
       rainSeedLakes();
       snowSeedWorld();
       lightingInit();
@@ -268,8 +269,9 @@
 
   // Fuel capacity per tier. Front-loaded curve (v11.35) so the first
   // upgrade is meaningful and the player isn't stuck at a small tank.
-  function getMaxFuel() {
-    var lv = upgrades.fuelLevel;
+  // Optional levels let both stores preview exactly what the rig will use.
+  function getMaxFuel(lv) {
+    if (lv == null) lv = upgrades.fuelLevel;
     var caps = [0, 55, 90, 135, 185, 245, 330];
     if (lv >= caps.length) return caps[caps.length - 1];
     if (lv < 1) return caps[1];
@@ -283,8 +285,8 @@
   // Each step clears the ~15% just-noticeable threshold.
   // Tunable; index = upgrades.boosterLevel.
   var BOOST_THRUST_MULT = [0, 1.00, 1.15, 1.35, 1.60, 1.90];
-  function getBoosterThrustMult() {
-    var lv = upgrades.boosterLevel || 1;
+  function getBoosterThrustMult(lv) {
+    if (lv == null) lv = upgrades.boosterLevel || 1;
     if (lv >= BOOST_THRUST_MULT.length) return BOOST_THRUST_MULT[BOOST_THRUST_MULT.length - 1];
     if (lv < 1) return BOOST_THRUST_MULT[1];
     return BOOST_THRUST_MULT[lv];
@@ -299,8 +301,8 @@
     var v = Math.abs(flyTune.climbTerm) * (1 - G / Math.max(1, F));
     return v > 40 ? v : 40;   // floor so a weak tune never blows up the estimate
   }
-  function getMaxHull() { return BASE_HULL + (upgrades.hullLevel - 1) * 60; }
-  function getMaxCargo() { return 5 + (upgrades.cargoLevel - 1) * 4; }
+  function getMaxHull(lv) { return BASE_HULL + ((lv == null ? upgrades.hullLevel : lv) - 1) * 60; }
+  function getMaxCargo(lv) { return 5 + ((lv == null ? upgrades.cargoLevel : lv) - 1) * 4; }
   function getOilTankCapacity() {
     var lv = upgrades.pumpLevel || 0;
     if (lv <= 0) return 0;
@@ -449,128 +451,158 @@
     player.vy = water.vy + ry * decay;
   }
 
-  // ----- Fuel-to-surface estimate (A* pathfinding) -----
-  // Searches from the rig's tile up to the surface, costing open air as
-  // cheap "fly" moves and solid rock as much pricier "drill" moves. The
-  // cheapest path's fuel cost is the estimate — so it accounts for
-  // horizontal detours and any drilling, and collapses to the exact
-  // vertical climb whenever a clear shaft is open above. Above ground it
-  // is just straight-line distance to the deck. getFuelToSurface()
-  // throttles + caches the search; the gauge
-  // marker calls it every frame.
-  var _ftsValue = 0;
-  var _ftsTime = -1e9;
+  // Fuel home. Prefer retracing open workings to pricing an imaginary
+  // shortcut through an uncut wall. Only try an excavation if the rig is
+  // boxed in. Infinity means we couldn't verify a route with this rig.
+  var _ftsValue = 0, _ftsDig = false, _ftsTime = -1e9, _ftsPlayer = null;
+  var _ftsX = 0, _ftsY = 0;
   var ftsHeapF = [], ftsHeapId = [];
   var ftsScores = null, ftsVisits = null, ftsEpoch = 0;
+
   function getFuelToSurface() {
     var now = performance.now();
-    if (now - _ftsTime > 200) {
-      _ftsTime = now;
-      // Modest buffer — small enough that a clear shaft reads near-exact.
-      _ftsValue = computeFuelToSurface() * 1.15;
+    if (now - _ftsTime > 200 || player !== _ftsPlayer ||
+        Math.abs(player.x - _ftsX) + Math.abs(player.y - _ftsY) > 3 * TILE) {
+      _ftsTime = now; _ftsPlayer = player; _ftsX = player.x; _ftsY = player.y;
+      // Launch, braking, small steering corrections and imperfect approaches.
+      var fuel = computeFuelToSurface();
+      _ftsValue = fuel > 0 ? fuel * 1.15 + 0.6 : 0;
     }
     return _ftsValue;
   }
+
+  function fuelHomeReading() {
+    var trip = getFuelToSurface();
+    // Count automatic reserves once. The notch represents how much must
+    // remain in the *current* tank, so it lines up with the visible bar.
+    var needed = Math.max(0, trip - reserveFuel * Math.min(maxFuel, RESERVE_FUEL_REFILL));
+    var unknown = !isFinite(trip);
+    var margin = Math.max(3, Math.min(8, maxFuel * 0.08));
+    return { needed:needed, unknown:unknown, digging:_ftsDig,
+      percent:unknown ? null : Math.ceil(100 * needed / maxFuel),
+      low:needed > 0 && player.fuel <= needed + margin,
+      shortfall:player.fuel < needed };
+  }
+
   function computeFuelToSurface() {
-    if (typeof player === 'undefined' || !player) return 0;
-    var climbSpeed = getUndergroundClimbSpeed();     // px/sec sustained climb (reacts to rocket/booster tier)
-    var fuelPerSec = FUEL_DRAIN + DRILL_FUEL * 0.5;  // ~1.55/sec while climbing
-    var AIR_COST = (TILE / climbSpeed) * fuelPerSec; // fuel to fly through one tile
-    // Drilling a tile ~2.5 hits, draining the drill + activity fuel, then
-    // flying into the cleared cell — far pricier than open air.
-    var DRILL_COST = AIR_COST + 2.5 * DRILL_TIME * (DRILL_FUEL + FUEL_DRAIN);
-
+    _ftsDig = false;
+    if (!player) return 0;
+    var flyBurn = FUEL_DRAIN + DRILL_FUEL * 0.5;
+    var rise = TILE * flyBurn / getUndergroundClimbSpeed();
+    var drive = TILE * FUEL_DRAIN / 200; // ground cap in update()
+    var glide = Math.max(drive, TILE * flyBurn / flyTune.speed);
+    var pad = pumpPadRect(), x = player.x + PLAYER_W / 2;
     var prow = Math.floor((player.y + PLAYER_H / 2) / TILE);
-    var pcol = Math.floor((player.x + PLAYER_W / 2) / TILE);
+    var pcol = Math.floor(x / TILE);
 
-    // At/above the surface — no rock to route around, so straight-line
-    // distance to the deck is it.
-    if (prow <= SKY_ROWS) {
-      var dEarth = Math.abs(player.y - DECK_ROW * TILE);
-      return (dEarth / climbSpeed) * fuelPerSec;
+    function distance(px) {
+      return Math.max(0, pad.x - px, px - (pad.x + pad.w)) / TILE;
     }
+    // Charge the final trip from the shaft mouth to the depot. A broken
+    // surface costs flight fuel over each gap. Falling from the sky is free.
+    function overland(px) {
+      var cost = distance(px) * drive;
+      var to = Math.floor((pad.x + pad.w / 2) / TILE);
+      var from = Math.max(0, Math.min(COLS - 1, Math.floor(px / TILE)));
+      var dir = from < to ? 1 : -1;
+      for (var c = from; c !== to; c += dir)
+        if (!tileAt(DECK_ROW, c)) cost += glide - drive;
+      return cost;
+    }
+    if (prow < SKY_ROWS) return overland(x);
+    if (pcol < 0 || pcol >= COLS || prow >= TOTAL_ROWS) return Infinity;
+    var open = search(false);
+    if (isFinite(open)) return open;
+    var cut = search(true);
+    _ftsDig = isFinite(cut);
+    return cut;
 
-    // ----- A* up to the surface — binary min-heap over parallel arrays -----
-    var heapF = ftsHeapF, heapId = ftsHeapId;
-    heapF.length = heapId.length = 0;
-    var cells = COLS * TOTAL_ROWS;
-    if (!ftsScores || ftsScores.length !== cells) {
-      ftsScores = new Float64Array(cells); ftsVisits = new Int32Array(cells); ftsEpoch = 0;
-    }
-    // Positive stamp: discovered this search. Negative: already closed.
-    // No full-map clear or Map/Set allocation on the HUD's 200 ms refresh.
-    if (++ftsEpoch >= 2147483647) { ftsVisits.fill(0); ftsEpoch = 1; }
-    var epoch = ftsEpoch, visits = ftsVisits, gScore = ftsScores;
-    function heapPush(f, id) {
-      var i = heapF.length;
-      heapF.push(f); heapId.push(id);
-      while (i > 0) {
-        var p = (i - 1) >> 1;
-        if (heapF[p] <= heapF[i]) break;
-        var tf = heapF[p]; heapF[p] = heapF[i]; heapF[i] = tf;
-        var ti = heapId[p]; heapId[p] = heapId[i]; heapId[i] = ti;
-        i = p;
+    function search(canCut) {
+      var heapF = ftsHeapF, heapId = ftsHeapId;
+      heapF.length = heapId.length = 0;
+      var cells = COLS * TOTAL_ROWS;
+      if (!ftsScores || ftsScores.length !== cells) {
+        ftsScores = new Float64Array(cells); ftsVisits = new Int32Array(cells); ftsEpoch = 0;
       }
-    }
-    function heapPopId() {
-      var topId = heapId[0];
-      var lf = heapF.pop(), li = heapId.pop();
-      if (heapF.length > 0) {
-        heapF[0] = lf; heapId[0] = li;
-        var i = 0, n = heapF.length;
-        for (;;) {
-          var l = i * 2 + 1, r = l + 1, s = i;
-          if (l < n && heapF[l] < heapF[s]) s = l;
-          if (r < n && heapF[r] < heapF[s]) s = r;
-          if (s === i) break;
-          var tf = heapF[s]; heapF[s] = heapF[i]; heapF[i] = tf;
-          var ti = heapId[s]; heapId[s] = heapId[i]; heapId[i] = ti;
-          i = s;
+      // Positive stamp: discovered this search. Negative: already closed.
+      // No full-map clear or Map/Set allocation on the HUD's 200 ms refresh.
+      if (++ftsEpoch >= 2147483647) { ftsVisits.fill(0); ftsEpoch = 1; }
+      var epoch = ftsEpoch, visits = ftsVisits, gScore = ftsScores;
+      function heapPush(f, id) {
+        var i = heapF.length;
+        heapF.push(f); heapId.push(id);
+        while (i > 0) {
+          var p = (i - 1) >> 1;
+          if (heapF[p] <= heapF[i]) break;
+          var tf = heapF[p]; heapF[p] = heapF[i]; heapF[i] = tf;
+          var ti = heapId[p]; heapId[p] = heapId[i]; heapId[i] = ti;
+          i = p;
         }
       }
-      return topId;
-    }
-
-    var startId = prow * COLS + pcol;
-    visits[startId] = epoch; gScore[startId] = 0;
-    heapPush((prow - SKY_ROWS) * AIR_COST, startId);
-    var explored = 0, MAX_EXPLORE = 12000;
-    var DR = [-1, 1, 0, 0], DC = [0, 0, -1, 1];
-    while (heapF.length > 0) {
-      var id = heapPopId();
-      if (visits[id] === -epoch) continue;
-      visits[id] = -epoch;
-      var row = (id / COLS) | 0;
-      var col = id - row * COLS;
-      if (row <= SKY_ROWS) return gScore[id];              // reached the surface
-      if (++explored > MAX_EXPLORE) break;                 // search budget — bail
-      var g = gScore[id];
-      for (var d = 0; d < 4; d++) {
-        var nr = row + DR[d], nc = col + DC[d];
-        if (nc < 0 || nc >= COLS || nr < 0 || nr >= TOTAL_ROWS) continue;
-        var nid = nr * COLS + nc;
-        if (visits[nid] === -epoch) continue;
-        var t = tileAt(nr, nc);
-        var stepCost;
-        if (t === null) {
-          stepCost = AIR_COST;
-        } else if (t === 'wall' || t.hp >= 999999 ||
-                   t.type === 'foundation' || t.type === 'barrier' ||
-                   t.type === 'bedrock') {
-          continue;                                        // can't drill — route around
-        } else {
-          stepCost = DRILL_COST;
+      function heapPopId() {
+        var topId = heapId[0];
+        var lf = heapF.pop(), li = heapId.pop();
+        if (heapF.length > 0) {
+          heapF[0] = lf; heapId[0] = li;
+          var i = 0, n = heapF.length;
+          for (;;) {
+            var l = i * 2 + 1, r = l + 1, s = i;
+            if (l < n && heapF[l] < heapF[s]) s = l;
+            if (r < n && heapF[r] < heapF[s]) s = r;
+            if (s === i) break;
+            var tf = heapF[s]; heapF[s] = heapF[i]; heapF[i] = tf;
+            var ti = heapId[s]; heapId[s] = heapId[i]; heapId[i] = ti;
+            i = s;
+          }
         }
-        var ng = g + stepCost;
-        var known = gScore[nid];
-        if (visits[nid] !== epoch || ng < known) {
-          visits[nid] = epoch; gScore[nid] = ng;
-          heapPush(ng + Math.max(0, nr - SKY_ROWS) * AIR_COST, nid);
+        return topId;
+      }
+
+      var startId = prow * COLS + pcol;
+      visits[startId] = epoch; gScore[startId] = 0;
+      heapPush(0, startId);
+      var explored = 0, MAX_EXPLORE = 12000;
+      var DR = [-1, 1, 0, 0], DC = [0, 0, -1, 1];
+      var drill = canCut ? drillModel(upgrades.drillLevel) : null;
+      while (heapF.length > 0) {
+        var id = heapPopId();
+        if (visits[id] === -epoch) continue;
+        visits[id] = -epoch;
+        var row = (id / COLS) | 0;
+        var col = id - row * COLS;
+        var g = gScore[id];
+        if (row < SKY_ROWS) return g + overland((col + 0.5) * TILE);
+        if (++explored > MAX_EXPLORE) break;
+        var supported = !!tileAt(row + 1, col);
+        for (var d = 0; d < 4; d++) {
+          var nr = row + DR[d], nc = col + DC[d];
+          if (nc < 0 || nc >= COLS || nr >= TOTAL_ROWS) continue;
+          var nid = nr * COLS + nc;
+          if (visits[nid] === -epoch) continue;
+          var t = tileAt(nr, nc);
+          // Descents cost only a small brake allowance. Credit actual
+          // grounded travel where the floor supports the tracks.
+          var stepCost = d === 0 ? rise : d === 1 ? 0.02 : supported ? drive : glide;
+          if (t) {
+            // Side and downward cuts need the tracks planted, a roof cut
+            // needs the roof bit. Avoid relying on room for a chain of ore.
+            if (!canCut || (d === 0 ? !upgrades.vertLevel : !supported) ||
+                (t.type !== 'dirt' && t.type !== 'stone') || drillBlockReason(t, nr)) continue;
+            var bite = t.hp * drillHitTime(nr, t.type) * drill.fuel * (FUEL_DRAIN + DRILL_FUEL);
+            stepCost = Math.max(stepCost, bite + drill.travel * (d === 0 ? flyBurn : FUEL_DRAIN));
+          }
+          var ng = g + stepCost;
+          if (visits[nid] !== epoch || ng < gScore[nid]) {
+            visits[nid] = epoch; gScore[nid] = ng;
+            var px = (nc + 0.5) * TILE;
+            var estimate = nr < SKY_ROWS ? overland(px) :
+              (nr - SKY_ROWS + 1) * rise + distance(px) * drive;
+            heapPush(ng + estimate, nid);
+          }
         }
       }
+      return Infinity;
     }
-    // Boxed in, or the search budget ran out — pad a plain vertical climb.
-    return ((prow - SKY_ROWS) * TILE / climbSpeed) * fuelPerSec * 1.3;
   }
 
   /* ---- Resize ---- */

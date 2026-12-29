@@ -59,6 +59,21 @@
       c.fillStyle=col; c.font='bold '+size+'px '+(typeof UI_FONT === 'string' ? UI_FONT : 'monospace');
       c.textAlign='center'; c.fillText(text,x,y);
     }
+    // When the same riffle catches several packs in a burst, give each
+    // price its own line. All float at the same speed, so choose it once.
+    function placePrice(e,index) {
+      e.gain=(e.n>1?e.n+' for $':'+$')+e.v.toLocaleString();
+      e.priceY=e.y-49;
+      for(var y=e.priceY;y>55;y-=24){
+        var j=0;
+        for(;j<index;j++){
+          var prev=b.flashes[j];
+          if(Math.abs(prev.x-e.x)>6*(prev.gain.length+e.gain.length)+6)continue;
+          if(Math.abs(prev.priceY-y-(prev.age-e.age)*44)<22)break;
+        }
+        if(j===index){e.priceY=y;return;}
+      }
+    }
     function trestle(x,y) {
       c.save();c.translate(x,y);
       var base=431-y;
@@ -493,7 +508,7 @@
       var n=0;
       for(i=0;i<j;i++)n+=pan[i];
       var landed=pan[j];
-      for(i=0;i<b.flashes.length;i++)if(b.flashes[i].item===j && b.flashes[i].age<.5)landed--;
+      for(i=0;i<b.flashes.length;i++)if(b.flashes[i].item===j && b.flashes[i].age<.56)landed-=b.flashes[i].n;
       for(i=0;i<Math.min(landed,55);i++){
         x=384+((i+n)*119.15)%312;y=411-Math.min(1,Math.floor((n+i)/19))*11-hash(i+66)*4;
         jewel(x,y,j,j>2?10:7.6,hash(i+42)*1.5,0,false);
@@ -512,8 +527,9 @@
         glow(x,y,20,'#f7c95588');jewel(x,y,e.item,7,9*a,0,false);
       }
       c.globalAlpha=washClamp((1.07-e.age)*3,0,1);
-      x=e.x;y=e.y-49-e.age*44;glow(x,e.y,46,'#ffdd599d');
-      word(x+1,y+2,19,'+$'+e.v,rim);word(x,y,19,'+$'+e.v,'#ffea86');
+      if(!e.gain)placePrice(e,i);
+      x=e.x;y=e.priceY-e.age*44;glow(x,e.y,46,'#ffdd599d');
+      word(x+1,y+2,19,e.gain,rim);word(x,y,19,e.gain,e.item===4?'#ffb8f9':e.item===3?'#89fada':'#ffea86');
       c.globalAlpha=1;
     }
     if(p && p.rare) glow(540,407,75,'#ffba553b');

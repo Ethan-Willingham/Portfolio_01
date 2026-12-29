@@ -422,10 +422,10 @@
   function consoleFuelReading() {
     var capacity = Math.max(1, maxFuel);
     var fraction = Math.max(0, Math.min(1, player.fuel / capacity));
-    var home = getFuelToSurface();
-    var shortfall = home > 0.5 && player.fuel < home;
+    var trip = fuelHomeReading();
+    var shortfall = trip.shortfall;
     return { fraction: fraction, percent: Math.floor(fraction * 100),
-      home: home, homePercent: Math.ceil(home / capacity * 100), shortfall: shortfall,
+      home: trip.needed, homePercent: trip.percent, unknown: trip.unknown, shortfall: shortfall,
       color: shortfall || fraction < 0.15 ? UIT_RED : fraction < 0.30 ? UIT_GOLD : UIT_TEXT };
   }
   function drawFuelGauge(bx, by, bw, bh) {
@@ -444,7 +444,9 @@
     var needle = bx + Math.round((bw - 3) * fuel.fraction);
     ctx.fillStyle = fuel.fraction < 0.30 ? fuel.color : UIT_GOLD;
     ctx.fillRect(needle, y - 2, 2, 8);
-    if (fuel.home > 0.5) {
+    if (fuel.unknown) {
+      consoleText('Route unknown', bx, by + bh - 3, 11, UIT_RED);
+    } else if (fuel.home > 0.5) {
       // A labelled notch replaces the unexplained dot on the old dial.
       var x = Math.round(bx + Math.min(1, fuel.home / maxFuel) * (bw - 2));
       ctx.fillStyle = UIT_INSET; ctx.fillRect(x - 1, y - 2, 4, 8);

@@ -52,6 +52,7 @@
     jelloComputeRest(b); jelloInstallSpringHealthMesh(b); jelloShadeAnchors(b);
     jelloUpdateBody(b, JELLO_H);
     surfaceSlimeMotorInit(b);
+    if (typeof migrationJoin === 'function') migrationJoin(b, identity);
     return b;
   }
 
@@ -97,6 +98,7 @@
     surfaceSlimeGuests.length = 0;
     if (surfaceSlimeGrip && (bathMode || gamePaused || gameOver || gameWon ||
         shopState !== 'closed' || jelloBodies.indexOf(surfaceSlimeGrip.body) < 0)) surfaceSlimeGrabEnd(undefined, true);
+    if (typeof migrationTick === 'function') migrationTick(dt);
     if (!ENABLE_JELLO || bathMode || gameOver || gameWon || !(dt > 0)) return;
     surfaceSlimeSeed();
     dt = Math.min(dt, 0.05);
@@ -203,6 +205,7 @@
   }
 
   function surfaceSlimeDrawEye(b) {
+    if (b.surfaceSlime.journey && b.surfaceSlime.journey.flight) migrationBubbles(b);
     if (typeof softPresentationDrawEye === 'function' && softPresentationDrawEye(b)) return;
     var m = b.surfaceSlime;
     // Left stretch (sqrt(M M^T)) keeps the cup round under pure rotation but
@@ -412,7 +415,9 @@
   function surfaceSlimeSave() {
     return { seeded: surfaceSlimesSeeded, residents: jelloBodies.filter(function (b) { return !!b.surfaceSlime; }).map(function (b) {
       var m = b.surfaceSlime;
-      return { id: m.id, seed: m.seed, r: m.radius, hue: m.hue, home: m.home, x: b.cx, y: b.cy };
+      var j = m.journey;
+      return { id: m.id, seed: m.seed, r: m.radius, hue: m.hue, home: m.home, x: b.cx, y: b.cy,
+        journey: j ? [j.age, j.quiet, j.flight] : null };
     }) };
   }
 
@@ -434,7 +439,7 @@
     var seen = {};
     data.residents.slice(0, JELLO_MAX_BODIES).forEach(function (s) {
       if (!s || !isFinite(s.x + s.y) || s.x < 0 || s.x > COLS * TILE ||
-          s.y < -TILE * 32 || s.y > TOTAL_ROWS * TILE || seen[s.id]) return;
+          s.y < -TILE * (s.journey ? 150 : 32) || s.y > TOTAL_ROWS * TILE || seen[s.id]) return;
       seen[s.id] = true; surfaceSlimeBuild(s.x, s.y, s);
     });
   }

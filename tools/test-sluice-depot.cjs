@@ -1,0 +1,163 @@
+// Run: node tools/test-sluice-depot.cjs. No browser or live save is involved.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = name => fs.readFileSync(path.join(__dirname, '../js/sluice', name + '.js'), 'utf8');
+const constants = read('010-constants');
+const ores = constants.match(/var ORES = \{[\s\S]*?\n  \};/)[0];
+const prices = constants.match(/var SHINY_VALUE_MULT = [\s\S]*?function cargoUsed[\s\S]*?\n  \}/)[0];
+const saves = [];
+const s = vm.createContext({
+  SKY_ROWS:4, TILE:32, DECK_ROW:4, DECK_CENTER_COL:60, SHOP_HALF_W:66, cam:{},
+  upgrades:{cargoLevel:1}, ENABLE_BATH:true, cargo:[], money:0, oilGallons:0, devMode:false,
+  gameOver:false, gameWon:false, shopOpen:false, bathMode:false, bathFading:false, lunarActive:false,
+  sluiceStationOpen:false, maxFuel:55, PLAYER_W:22, PLAYER_H:26, p3:{oreSales:0}, p3Pane:'',
+  document:{documentElement:{hasAttribute:()=>false}}, location:{search:''},
+  p3Town:()=>true, nearestTownStationCol:()=>58, siphonAvailable:()=>true,
+  ledgerOreList:()=>Object.keys(s.ORES), p3Open:page=>{s.p3Pane=page;},
+  saveNow(reason) { saves.push({reason,money:s.money,dirt:s.paydirtSave()}); },
+  showMsg(){}, sfxPlay(){}, sfxLoop(){}, miningReset(){},
+  resetLandingFeedback(){}, prepareRecoveryScene(){}, surfaceSlimeGrabEnd(){}
+});
+vm.runInContext(ores + prices + constants.match(/var LIQUID_OIL_VALUE = [^;]+;/)[0], s);
+for (const name of ['060-shop-logic','061-store','077-hearth-materials','079-forge-resources',
+    '171-pay-dirt','297-cargo-manifest','313-counter']) {
+  vm.runInContext(read(name), s, {filename:name});
+}
+s.cargoManifestClearInput=()=>{};
+const inputs=read('050-input');
+vm.runInContext(inputs.match(/function playerInShopEntryArea[\s\S]*?\n  \}/)[0],s);
+vm.runInContext(inputs.match(/function pumpPadRect[\s\S]*?function playerOnPumpPad[\s\S]*?\n  \}/)[0],s);
+vm.runInContext(read('080-update-camera').match(/function pumpTick[\s\S]*?function pumpCue[\s\S]*?\n  \}/)[0],s);
+function park(cx) {
+  s.player={x:cx-s.PLAYER_W/2,y:s.DECK_ROW*s.TILE-s.PLAYER_H,hull:41,fuel:0,onGround:true};
+}
+function shop() { park((s.nearestTownStationCol()+.5)*s.TILE); }
+function pump() { const pad=s.pumpPadRect();park(pad.x+pad.w/2); }
+shop();
+s.paydirtReset();
+assert.equal(s.paydirtRawCount(),0,'no starter scoops');
+assert.equal(s.paydirtCollect('dirt',4,0),0);
+assert.equal(s.paydirtCollect('stone',553,0),0);
+assert(!s.millOpenForTrade()&&!s.bathsOpenForTrade());
+assert.deepEqual(Object.keys(s.paydirt.discovered),[],'no hidden discovery backlog');
+
+// A quote reserves nothing. Only the confirmed stacks are transferred.
+s.cargo=['coal','coal','copper','copper'];
+s.forgeGive('coal',4);
+s.storeVisit();
+assert.equal(s.money,0);
+assert.equal(s.cargo.length,4);
+s.storeKeep.add('coal:regular');
+s.storeSale();
+assert.equal(s.money,2*s.ORES.copper.value);
+assert.deepEqual(Array.from(s.cargo),['coal','coal']);
+s.storeSale();
+assert.equal(s.money,2*s.ORES.copper.value,'the receipt cannot pay twice');
+s.storeVisit();
+s.storeSale();
+assert.equal(s.money,2*(s.ORES.copper.value+s.ORES.coal.value));
+assert.equal(s.forgeStock.coal,4,'the store pays for every coal the player sells');
+assert.equal(s.p3.oreSales,s.money);
+assert.equal(s.cargo.length,0);
+
+for(const [threshold,building] of [[s.MILL_TRADE,'mill'],[s.BATH_TRADE,'bath']]) {
+  s.p3.oreSales=threshold-s.ORES.coal.value;
+  s.oilGallons=3;
+  s.storeVisit();s.storeSale();
+  assert.equal(s.p3.oreSales,threshold-s.ORES.coal.value,'oil does not count toward ore trade');
+  assert.equal(s.oilGallons,0);
+  assert.equal(building==='mill'?s.millOpenForTrade():s.bathsOpenForTrade(),false);
+  s.cargo=['coal'];s.storeVisit();s.storeSale();
+  assert.equal(s.storeTicket.opened,building);
+  assert.equal(s.p3.oreSales,threshold);
+  s.money=0;
+  assert(building==='mill'?s.millOpenForTrade():s.bathsOpenForTrade(),'spending does not close buildings');
+}
+
+// Start an actual batch, then sell some of the unwashed material.
+for(let i=0;i<8;i++)assert.equal(s.paydirtCollect('dirt',4,i),1);
+s.paydirtDeposit();
+s.paydirtStart('topsoil', 3);
+const load = Array.from(s.paydirt.pending.load);
+assert.equal(s.paydirtRawCount(), 5, 'the pan is separate from yard stock');
+s.paydirt.tailings.topsoil = [1, 0, 0, 0, 1];
+s.paydirtCollect('dirt', 4, 0);
+s.paydirtCollect('stone', 4, 0);
+s.paydirtCollect('stone', 553, 0);
+assert.equal(s.paydirtRawCount('topsoil'), 4);
+assert.equal(s.paydirtRawCount(), 6);
+assert.equal(s.paydirtRawCount('crystal-grit'), 1);
+const before = JSON.stringify(s.paydirtSave());
+const saveCount = saves.length;
+for (const bad of [0, 1.2, -1, '1', Infinity, NaN, 5]) {
+  assert.equal(s.paydirtSellRaw('topsoil', bad), 0);
+}
+assert.equal(s.paydirtSellRaw('unknown', 1), 0);
+pump();
+assert.equal(s.paydirtSellRaw('', 1), 0);
+shop();
+assert.equal(JSON.stringify(s.paydirtSave()), before);
+assert.equal(saves.length, saveCount);
+assert.equal(s.money, 0);
+
+const revision = s.paydirt.revision;
+assert.equal(s.paydirtSellRaw('topsoil', 2), 4);
+assert.equal(s.paydirt.revision, revision + 1);
+assert.equal(s.paydirt.held.topsoil, 0, 'clear the rig first');
+assert.equal(s.paydirt.stored.topsoil, 4);
+assert.equal(s.paydirtDeposit(), 2);
+assert.equal(s.paydirtDeposit(), 0);
+assert.equal(s.paydirtSellRaw('', 3), 6);
+assert.equal(s.paydirtRawCount(), 1);
+assert.equal(s.paydirtRawCount('crystal-grit'), 1, 'mixed sale takes shallow first');
+const saved = saves.at(-1);
+assert.equal(saved.reason, 'earth-sale');
+assert.equal(saved.money, 10);
+s.paydirtRestore(saved.dirt);
+assert.equal(s.paydirtSellRaw('crystal-grit', 1), 2);
+assert.equal(s.paydirtSellRaw('', 1), 0, 'cannot spend the same scoop twice');
+assert.equal(s.paydirtStored(), 2);
+assert.deepEqual(Array.from(s.paydirt.tailings.topsoil), [1, 0, 0, 0, 1]);
+assert.deepEqual(Array.from(s.paydirt.pending.load), load);
+assert.equal(s.paydirt.rollCounts.topsoil, 3, 'selling does not consume wash rolls');
+
+// A return charge lands on the pump without an instant refill or sale.
+Object.assign(s,{
+  teleporters:2, money:0, cargo:['coal',{type:'coal',shiny:true},'copper'],
+  player:{x:10,y:500,hull:2,fuel:0,drillGlideT:1}
+});
+s.paydirtCollect('dirt',4,0);
+s.activateTeleporter();
+s.activateTeleporter();
+assert(s.playerOnPumpPad());
+assert.equal(s.teleporters,1);
+assert.equal(s.player.drillGlideT,0);
+s.pumpTick(.05,true);
+assert.equal(s.player.fuel,0,'rolling through the station never fills the tank');
+s.pumpTick(.05,false);
+assert(s.player.refueling && s.player.fuel>0 && s.player.fuel<s.maxFuel);
+const partial=s.player.fuel;
+s.pumpTick(.05,true);
+assert.equal(s.player.fuel,partial,'disconnect keeps the partial fill');
+for(let i=0;i<40;i++)s.pumpTick(.05,false);
+assert.equal(s.player.fuel,s.maxFuel);
+assert.equal(s.player.refueling,false);
+assert.equal(s.player.hull,2,'the gas station only fills the tank');
+s.sellCargo(true);
+s.storeVisit();s.storeSale();
+assert.equal(s.money,0,'the store quote cannot transact at the pump');
+assert.equal(s.cargo.length,3);
+assert.equal(s.paydirtUsed(),1);
+assert.equal(s.forgeStock.coal,4);
+shop();
+s.storeVisit();s.storeSale();
+const total=s.ORES.coal.value*(1+s.SHINY_VALUE_MULT)+s.ORES.copper.value;
+assert.equal(s.money,total);
+assert.equal(s.forgeStock.coal,4,'ordinary and shiny coal both pay after the bath opens');
+assert.equal(saves.at(-1).reason,'ore-sale');
+s.storeSale();
+assert.equal(s.money,total,'a receipt cannot duplicate a sale');
+console.log('Depot checks passed for fuel, store sales, building access, wash inventory, saves and teleporting.');

@@ -224,7 +224,7 @@
     bathDent(q, 0, 1, kick / 38);
     bathMoteBurst(q.x, q.y + q.r, q.vx, q.vy, 9, 'bubble');
     p.memory.cannonballs = Math.min(999, (p.memory.cannonballs || 0) + 1);
-    if (typeof bathStarLight==='function') bathStarLight(g,'cannonballs');
+    if (g.playTime > 0 && typeof bathStarLight==='function') bathStarLight(g,'cannonballs');
   }
 
   function bathPersonEnter(g, s, held, p) {
@@ -241,7 +241,7 @@
     s.vy = -Math.min(121, s.vy * 0.57); s.vx *= 0.76; s.spin *= 0.75;
     p.skip++; p.skipTime = 0.28; p.surprise = 0.38;
     p.memory.skips = Math.min(9999, (p.memory.skips || 0) + 1);
-    if (typeof bathStarLight==='function') bathStarLight(g,'skips');
+    if (g.playTime > 0 && typeof bathStarLight==='function') bathStarLight(g,'skips');
     bathDent(s, 0, 1, 4);
   }
 
@@ -348,6 +348,7 @@
       var g = bathGuests[i], p = bathPersonState(g), s = g.s;
       if (g.paid) continue;
       var held = bathTool.held === g;
+      if (g.playTime > 0) g.playTime = held || !bathMode ? 0 : Math.max(0, g.playTime - dt);
       p.brush = Math.max(0, p.brush - dt); p.rinse = Math.max(0, p.rinse - dt);
       p.lather = Math.max(0, p.lather - 0.43 * dt);
       p.toss = Math.max(0, p.toss - dt); p.skipTime = Math.max(0, p.skipTime - dt);

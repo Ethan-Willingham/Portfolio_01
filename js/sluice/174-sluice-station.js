@@ -9,7 +9,7 @@
       player.y > (SKY_ROWS - 14) * TILE && player.y < (SKY_ROWS + 3) * TILE;
   }
   function sluiceStationCanOpen() {
-    return introPhase === 'done' && !gamePaused && !mobileLandscapeBlocked &&
+    return introPhase === 'done' && !gamePaused && !mobileLandscapeBlocked && millOpenForTrade() &&
       !gameOver && !gameWon && !shopOpen && shopState === 'closed' &&
       !bathMode && !ledgerOpen && !cargoManifestOpen && !itemWheel.open &&
       !seamCreditsOn && !seamExtractTiles && sluiceStationNear();
@@ -189,7 +189,7 @@
   }
   function washLogClose(){
     var d=sluiceStationDOM;
-    d.book.hidden=true; d.console.inert=false;
+    d.book.hidden=true; d.console.inert=false;d.refreshReceipt=null;
     d.panel.focus({preventScroll:true});
   }
   function washLog(materials) {
@@ -200,33 +200,57 @@
     function add(tag,text){
       var el=document.createElement(tag);el.textContent=text;list.appendChild(el);return el;
     }
-    function row(text,count) {
-      var line=add('div',text),n=document.createElement('strong');n.textContent=count;line.appendChild(n);
+    function row(text,count,target) {
+      var line=document.createElement('div'),n=document.createElement('strong');
+      line.textContent=text;n.textContent=count;line.appendChild(n);
+      (target||list).appendChild(line);
     }
     if(materials) {
-      add('p','Choose a stockpile. The pump recirculates its own water.');
+      add('p','The store pays $'+EARTH_OFFER+' per fresh scoop. Here, every scoop holds one grain of gold or a rarer find. The sluice runs while you mine.');
       PAYDIRT_TYPES.forEach(function(type) {
         var n=paydirt.stored[type.id]||0;
         if(!n&&!paydirt.discovered[type.id])return;
-        var btn=add('button',type.name+'   ·   '+type.depth), q=document.createElement('span');
+        var btn=add('button',''),label=document.createElement('span'),q=document.createElement('span');
         btn.setAttribute('data-material',type.id);
         btn.setAttribute('aria-pressed',String(type.id===sluiceStationSelected));
+        label.textContent=type.name+'   ·   '+type.depth;
+        var price=document.createElement('small');
+        price.textContent='Placer gold   $'+type.loot[0].value+' / grain';
+        label.appendChild(price);btn.appendChild(label);
         q.textContent=n.toLocaleString()+' scoop'+(n===1?'':'s');btn.appendChild(q);
+        var tail=paydirt.tailings[type.id];
+        if(tail&&washSum(tail)) {
+          var left=document.createElement('small');
+          left.textContent=tail[3]+tail[4]?'Specimen in tailings':washSum(tail).toLocaleString()+' in tailings';
+          q.appendChild(left);
+        }
         btn.addEventListener('click',function(){
           sluiceStationSelected=type.id;sluiceStationLast=null;
           washLogClose(); sluiceStationRefresh();
         });
       });
-      add('p','Drill dirt or stone and return here to refill. Different layers hold different treasures.');
+      add('p','Drill dirt or stone and return here to refill. Missed pieces stay in their original pile as tailings.');
     } else {
       var p=paydirt.pending || sluiceStationLast;
       if(p) {
-        add('h3',(paydirt.pending?'In the drawer':'Last sale')+'  ·  $'+p.value.toLocaleString());
-        p.results.forEach(function(g){row(g.label+' × '+g.count,'$'+(g.count*g.value).toLocaleString());});
+        // The pump keeps running with Finds open. Refresh just the receipt
+        // so the player can keep scrolling through their specimens.
+        var title=add('h3',''),receipt=add('section','');
+        d.refreshReceipt=function(){
+          title.textContent=(paydirt.pending?'In the drawer':'Last sale')+'  ·  $'+p.value.toLocaleString();
+          receipt.replaceChildren();
+          p.results.forEach(function(g){
+            row(g.label+' × '+g.count.toLocaleString(),'$'+(g.count*g.value).toLocaleString(),receipt);
+          });
+        };
+        d.refreshReceipt();
       }
       add('h3','Specimens');
       var known=Object.keys(paydirt.finds);
-      known.forEach(function(k){row(paydirtLoot(k).name,'× '+paydirt.finds[k].count);});
+      known.forEach(function(k){
+        var f=paydirt.finds[k];
+        row(paydirtLoot(k).name+'  ·  '+paydirtType(f.firstMaterial).name,'× '+f.count);
+      });
       if (!known.length) add('p','Your rare finds will appear here after you cash out.');
       add('h3','Washed earth');
       var total=0;
@@ -238,21 +262,30 @@
       add('h3','Working the sluice');
       add('p','Hold and drag on the channel to free the gold inside the brown clods. Fast water feeds more rock, but the current can carry gold over the brass riffles. Lower the flow or raise the riffles to catch more.');
       add('p','You can also operate the machine directly. Tap the hopper to start a wash, drag the red wheel or steel rail up and down, then tap the drawer to sell.');
-      add('p','Each scoop sold sends 3 L of wash water to the tank. '+(isMobile?'Tap Gate':'Press Y')+' near the sluice or the mine to release it over the starting shaft.');
+      add('p','The pump recirculates its own water. Each catch adds 3 L to the spillway tank when sold, until full. '+(isMobile?'Tap Gate':'Press Y')+' near the sluice or mine to release it over the starting shaft.');
       add('p','Missed pieces land in the tailings. Rewash them for free or sell what you caught. Leftovers return to storage. The sluice keeps running while you mine.');
     }
     list.scrollTop=0;
     document.getElementById('wash-book-close').focus({preventScroll:true});
   }
   function sluiceStationSelect() {
-    if (paydirt.pending) sluiceStationSelected=paydirt.pending.typeId;
-    else if (!sluiceStationSelected || !paydirt.stored[sluiceStationSelected]) {
-      var stocked = PAYDIRT_TYPES.filter(function (type) { return paydirt.stored[type.id] > 0; });
-      sluiceStationSelected = (stocked[0] || PAYDIRT_TYPES[0]).id;
-    }
+    if (paydirt.pending) {sluiceStationSelected=paydirt.pending.typeId;return;}
+    // Offer the most promising fresh pile before another pass over a few
+    // leftovers. Only a known escaped specimen takes priority over new dirt.
+    var best=PAYDIRT_TYPES[0],rank=0,value=0;
+    PAYDIRT_TYPES.forEach(function(type){
+      var n=paydirt.stored[type.id]||0,tail=paydirt.tailings[type.id];
+      if(!n)return;
+      var priority=tail&&tail[3]+tail[4]?3:n>(tail?washSum(tail):0)?2:1;
+      var estimate=n*type.loot[0].value;
+      if(priority>rank || (priority===rank && estimate>value)) {
+        best=type;rank=priority;value=estimate;
+      }
+    });
+    sluiceStationSelected=best.id;
   }
   function sluiceStationAction() {
-    if (gamePaused || mobileLandscapeBlocked || !sluiceStationOpen || !sluiceStationDOM.book.hidden) return;
+    if (gamePaused || mobileLandscapeBlocked || !sluiceStationOpen || !millOpenForTrade() || !sluiceStationDOM.book.hidden) return;
     if (paydirt.pending) {
       if (paydirt.pending.status !== 'ready') return;
       sluiceStationLast=paydirtClaim();
@@ -269,6 +302,10 @@
   }
   var sluiceStationRedraw = false;
   function sluiceStationToggle() {
+    if (!sluiceStationOpen && !millOpenForTrade()) {
+      showMsg(millClosedHint());
+      return false;
+    }
     if (!sluiceStationOpen && !sluiceStationCanOpen()) return false;
     setupSluiceStation();
     sluiceStationOpen = !sluiceStationOpen;
@@ -311,6 +348,7 @@
     var sig=[paydirt.revision,type.id,p?p.status:'',p?p.revision:0,paydirt.flow,paydirt.lift].join('/');
     if (sig === sluiceStationSignature) return;
     sluiceStationSignature=sig;
+    if (sluiceStationDOM.refreshReceipt) sluiceStationDOM.refreshReceipt();
     var running=p && p.status==='washing', ready=p && p.status==='ready';
     var count=p?p.count:paydirt.stored[type.id]||0, caught=p?washSum(p.pan):0, missed=count-caught;
     var action=document.getElementById('gm-sluice-action'),retry=document.getElementById('gm-sluice-retry');
@@ -322,22 +360,26 @@
     action.textContent=running?'Washing…':ready?(p.value?'Sell for $'+p.value.toLocaleString():'Return to storage'):count?'Wash '+count.toLocaleString()+' scoop'+(count===1?'':'s'):'Run gravel';
     retry.hidden=!(ready&&missed);
     if (!retry.hidden)retry.textContent='Rewash '+missed.toLocaleString();
-    var head='Ready',help='Drag on the channel to aim the jet. Gold settles behind the riffles.';
+    var head='Ready',help='Placer gold pays $'+type.loot[0].value+' a grain. Aim the jet or leave the sluice running while you dig.';
     if(p) {
       head=caught.toLocaleString()+' / '+p.count.toLocaleString()+' caught  ·  $'+p.value.toLocaleString();
       if (ready) {
-        help=missed?'If you sell, the rest goes back into storage.':p.rare?p.results[0].label+' found! Open Finds to inspect.':'All caught. Your drawer is ready.';
-        if (missed && paydirt.lift<14)help='Raise the riffles and rewash.';
+        help=missed?'If you sell, the rest goes back into storage.':'All caught. Your drawer is ready.';
+        if(p.pan[3]<p.load[3]||p.pan[4]<p.load[4])help='A specimen slipped through. Rewash the tailings to catch it.';
+        else if(p.rare)help=p.results[0].label+' found! Open Finds to inspect.';
+        else if (missed && paydirt.lift<14)help='Raise the riffles and rewash.';
         else if(missed && paydirt.flow>55)help='Try rewashing with less flow.';
       } else if(paydirt.lift<14) help='Raise the riffles to catch the gold.';
       else if(paydirt.flow>=64) help='High flow can carry gold over the riffles.';
       else help='Hold and drag the jet over clods to break them apart.';
     } else {
       if(sluiceStationLast)head=sluiceStationLast.value?'Sold for $'+sluiceStationLast.value.toLocaleString():'Returned to storage';
-      if (paydirt.tailings[type.id] && washSum(paydirt.tailings[type.id]))help='Your leftovers are in this load. Try less flow to catch more.';
+      var tail=paydirt.tailings[type.id];
+      if (tail && washSum(tail))help='Your leftovers are in this load. Try less flow to catch more.';
       if(!count)help=paydirtStored()?'Select a stocked material to keep washing.':'Dig dirt or stone for gold. Run free gravel anytime.';
       if(sluiceStationLast && sluiceStationLast.value && p3 && p3.cistern)
-        help='Spillway charged. '+(isMobile?'Tap Gate':'Press Y')+' outside to send '+Math.ceil(p3.cistern/100)+' L down the shaft.';
+        help=(count?'Next up, '+type.label.toLowerCase()+'. ':'')+(isMobile?'Tap Gate':'Press Y')+' at the starting shaft to release '+Math.ceil(p3.cistern/100)+' L.';
+      if(tail && tail[3]+tail[4])help='A specimen is still in this load. Try washing with less flow.';
     }
     sluiceStationText('gm-sluice-status',head);
     sluiceStationText('gm-sluice-instruction',help);

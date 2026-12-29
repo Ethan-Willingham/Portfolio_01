@@ -60,7 +60,6 @@
         rows.push(row);
       }
       row.quantity++;
-      if (row.reserve < forgeReserveNeeded(unit)) row.reserve++;
       row.slots += cargoUnitSlots(unit);
       row.total += cargoUnitValue(unit);
     }
@@ -171,7 +170,7 @@
     var reserves = rows.filter(function (r) { return r.reserve; }).map(function (r) {
       return r.reserve + ' ' + r.label.toLowerCase();
     });
-    var sale = 'Pump sale ' + cargoPrice(summary.sale) + (reserves.length ?
+    var sale = 'Store value ' + cargoPrice(summary.sale) + (reserves.length ?
       ' · ' + cargoPrice(summary.total) + ' ore · ' + reserves.join(' + ') + ' for the boiler' : '');
     var html = '<div id="hc-hold" role="dialog" aria-modal="true" aria-label="Cargo">' +
       '<canvas class="hold-iron" aria-hidden="true"></canvas>' +
@@ -183,7 +182,7 @@
       '<button type="button" id="hold-exit" aria-label="Close cargo" aria-keyshortcuts="Escape i"></button></header>' +
       '<div class="hold-body"><div class="hold-trays">' +
       cargoTray(rows, false, summary.slots, summary.capacity) +
-      cargoTray(rows, true, summary.bulk, summary.bulkCapacity) + '</div>' +
+      (millOpenForTrade()?cargoTray(rows, true, summary.bulk, summary.bulkCapacity):'') + '</div>' +
       '<div class="hold-inspect"><div class="hold-scene"><canvas width="400" height="112" aria-hidden="true"></canvas></div>' +
       '<div class="hold-detail" aria-live="polite" aria-atomic="true">' +
       (rows.length ? '' : '<h3>Empty</h3>') + '</div></div></div></div>';

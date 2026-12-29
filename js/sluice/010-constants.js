@@ -74,29 +74,14 @@
   var PLAYER_H = 26;
   var GRAVITY = 600;
   var MOVE_SPEED = 160;
-  var DRILL_TIME = 0.245;        // base seconds per drill hit at drill level 1
-  // Per-hit speed multiplier by drill level (1..7): a hit removes 1 HP and
-  // takes DRILL_TIME / DRILL_SPEED[level]. Every tier is a real ~20-25%
-  // speedup. Replaces the old "tile.hp -= drillLevel" integer model whose
-  // ceil(hp/level) left most tiers doing nothing on common ores (a 2-HP ore
-  // was maxed at level 3, so levels 4-7 bought zero speed). Deep gems stay
-  // weighty even at max drill (unobtanium hp9 ≈ 0.68s of drilling at L7) so
-  // the endgame keeps some grind. Tune the curve here.
-  var DRILL_SPEED = [0, 1.00, 1.25, 1.55, 1.90, 2.30, 2.75, 3.25];
-  // ---- Depth hardness (v25.61) ----
-  // The worthless shaft filler (dirt/stone) gets TOUGHER the deeper you dig,
-  // so an under-tiered drill turns the descent into a felt slog — a real
-  // reason to upgrade beyond the hard reqDrill ore gates. Before this the only
-  // pressure to buy a drill was "you literally cannot mine that ore"; a level-1
-  // drill chewed 400 m of dirt at the same 0.30 s/tile as the surface.
-  // It is ONE multiplier on the per-hit time (drillHitTime, 040), scoped to
-  // dirt/stone only so the carefully tuned ORE dig times (BALANCE §4) are
-  // untouched. hardness(depth) = 1 at/above START, ramps linearly to MAX at
-  // FULL and holds. 1 tile = 1 m, so these are metres below the surface.
-  // Live-tunable from the L panel as drill.TERRAIN_HARD_* (gm facade, 360).
-  var TERRAIN_HARD_START = 40;    // no change through the topsoil intro (0..40 m stays snappy)
-  var TERRAIN_HARD_FULL  = 380;   // near the town floor (town is 400 m deep)
-  var TERRAIN_HARD_MAX   = 2.4;   // hit-time multiplier at/below FULL depth (L1 dirt: 0.245 -> 0.588 s)
+  // A full turn of the starter takes 1.64 s. Stone and the first ores
+  // take two bites. Upgrade the feed rate, keeping the short glide and
+  // the ability to stop, steer or resume partway through each cut.
+  var DRILL_TIME = 0.72;
+  var DRILL_SPEED = [0, .44, .87, 1.6, 2.95, 5.0, 6.95, 9.6];
+  var TERRAIN_HARD_START = 48;
+  var TERRAIN_HARD_FULL  = 930;
+  var TERRAIN_HARD_MAX   = 3.3;
   var FUEL_DRAIN = 0.37;
   var DRILL_FUEL = 0.92;
   var BASE_HULL = 100;
@@ -482,25 +467,25 @@
 
     // ---- Deep crust ----
     gold:       { color: '#FFD700', value: 200,   minDepth: 176, maxDepth: 250, chance: 0.022, hp: 4, label: 'Gold', host: 'dirt' },
-    uranium:    { color: '#5fff5a', value: 800,   minDepth: 198, maxDepth: 258, chance: 0.013, hp: 5, label: 'Uranium', tooltip: 'Radioactive', reqDrill: 3, host: 'stone' },
+    uranium:    { color: '#5fff5a', value: 560,   minDepth: 198, maxDepth: 258, chance: 0.013, hp: 5, label: 'Uranium', tooltip: 'Radioactive', reqDrill: 3, host: 'stone' },
     rhodochrosite: { color: '#d85f86', value: 480, minDepth: 200, maxDepth: 270, chance: 0.012, hp: 5, label: 'Rhodochrosite', tooltip: 'Rose of the Andes', host: 'stone' },
 
     // ---- Magma (depth 248-318, needs the heat shield): volcanic rock, stone only ----
     obsidian:   { color: '#1a0a18', value: 280,   minDepth: 248, maxDepth: 320, chance: 0.03, hp: 4, label: 'Obsidian', host: 'stone' },
     sulfur:     { color: '#f0d83a', value: 360,   minDepth: 250, maxDepth: 318, chance: 0.022, hp: 4, label: 'Sulfur', tooltip: 'Brimstone crust', reqDrill: 3, host: 'stone' },
-    emerald:    { color: '#50C878', value: 900,   minDepth: 270, maxDepth: 340, chance: 0.015, hp: 5, label: 'Emerald', host: 'stone' },
-    peridot:    { color: '#9ccb3a', value: 1100,  minDepth: 280, maxDepth: 345, chance: 0.011, hp: 5, label: 'Peridot', tooltip: 'Mantle olivine', reqDrill: 4, host: 'stone' },
+    emerald:    { color: '#50C878', value: 660,   minDepth: 270, maxDepth: 340, chance: 0.015, hp: 5, label: 'Emerald', host: 'stone' },
+    peridot:    { color: '#9ccb3a', value: 780,  minDepth: 280, maxDepth: 345, chance: 0.011, hp: 5, label: 'Peridot', tooltip: 'Mantle olivine', reqDrill: 4, host: 'stone' },
 
     // ---- Crystal caves: the gem jackpot (crystalline, all stone-hosted) ----
-    ruby:       { color: '#E0115F', value: 1400,  minDepth: 318, maxDepth: 386, chance: 0.012, hp: 5, label: 'Ruby', host: 'stone' },
-    tanzanite:  { color: '#7a5fff', value: 2000,  minDepth: 330, maxDepth: 390, chance: 0.009, hp: 5, label: 'Tanzanite', reqDrill: 3, host: 'stone' },
-    diamond:    { color: '#B9F2FF', value: 3000,  minDepth: 345, maxDepth: 396, chance: 0.0075, hp: 6, label: 'Diamond', reqDrill: 4, host: 'stone' },
-    opal:       { color: '#dfeaf0', value: 900,   minDepth: 200, maxDepth: 380, chance: 0.008, hp: 5, label: 'Opal', tooltip: 'Play of colour', reqDrill: 4, host: 'dirt' },
-    platinum:   { color: '#cdd6de', value: 2200,  minDepth: 330, maxDepth: 396, chance: 0.006, hp: 6, label: 'Platinum', reqDrill: 5, host: 'stone' },
+    ruby:       { color: '#E0115F', value: 920,  minDepth: 318, maxDepth: 386, chance: 0.012, hp: 5, label: 'Ruby', host: 'stone' },
+    tanzanite:  { color: '#7a5fff', value: 1250,  minDepth: 330, maxDepth: 390, chance: 0.009, hp: 5, label: 'Tanzanite', reqDrill: 3, host: 'stone' },
+    diamond:    { color: '#B9F2FF', value: 1850,  minDepth: 345, maxDepth: 396, chance: 0.0075, hp: 6, label: 'Diamond', reqDrill: 4, host: 'stone' },
+    opal:       { color: '#dfeaf0', value: 750,   minDepth: 200, maxDepth: 380, chance: 0.008, hp: 5, label: 'Opal', tooltip: 'Play of colour', reqDrill: 4, host: 'dirt' },
+    platinum:   { color: '#cdd6de', value: 1550,  minDepth: 330, maxDepth: 396, chance: 0.006, hp: 6, label: 'Platinum', reqDrill: 5, host: 'stone' },
 
     // ---- Endgame: mantle ----
-    painite:    { color: '#d36b8c', value: 6000,  minDepth: 364, maxDepth: 400, chance: 0.004, hp: 7, label: 'Painite', tooltip: 'Rarest gem on Earth', reqDrill: 5, host: 'stone' },
-    unobtanium: { color: '#FF00FF', value: 12000, minDepth: 388, maxDepth: 400, chance: 0.002, hp: 9, label: 'Unobtanium', reqDrill: 6, host: 'stone' },
+    painite:    { color: '#d36b8c', value: 3600,  minDepth: 364, maxDepth: 400, chance: 0.004, hp: 7, label: 'Painite', tooltip: 'Rarest gem on Earth', reqDrill: 5, host: 'stone' },
+    unobtanium: { color: '#FF00FF', value: 7500, minDepth: 388, maxDepth: 400, chance: 0.002, hp: 9, label: 'Unobtanium', reqDrill: 6, host: 'stone' },
 
     // The Great Seam (ЖИЛА): the legendary one-time find at the floor of the
     // deepest town. Placed only by carveGreatSeamChamber() (030); the drill

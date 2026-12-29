@@ -204,7 +204,15 @@ for (let level=1; level<=7; level++) {
   const head=g.drillModel(level), prior=g.drillModel(level-1);
   assert.equal(head.speed,g.DRILL_SPEED[level]);
   if(level>1) assert.ok(head.travel<prior.travel && head.speed>prior.speed && head.radius>prior.radius);
-  assert.equal(head.fuel, level===7?.5:1);
+  assert.ok(head.fuel>0 && head.fuel<=1);
+  if (level===7) assert.equal(head.fuel,.5);
+  if (level>1) {
+    assert.ok(head.fuel/head.speed < prior.fuel/prior.speed, 'faster bores use less fuel per metre');
+  } else {
+    const bite=g.DRILL_TIME/head.speed;
+    assert.ok(bite+head.travel > 1.8 && bite+head.travel < 2.1,'starter dirt is a deliberate single bite');
+    assert.ok(2*bite+head.travel > 3.4 && 2*bite+head.travel < 3.8,'copper and coal take two long bites');
+  }
   for(const dir of [-1,1]) {
     g.drilling=null;
     g.upgrades.drillLevel=level;

@@ -14,7 +14,7 @@
     }
     if (sluiceOutletX() + 65 > cam.x && sluiceOutletX() - 48 < cam.x + screenW) {
       drawSluiceHatch(groundY);
-      drawSpillway(groundY);
+      if (millOpenForTrade()) drawSpillway(groundY);
     }
   }
 
@@ -121,7 +121,7 @@
 
   // A heavy timber box with an open, foreshortened top. The moving
   // water, gravel and catches are painted on the same incline later.
-  function paintSluiceFlume(c) {
+  function paintSluiceFlume(c, closed) {
     function rect(col, x, y, w, h) {
       c.fillStyle = col; c.fillRect(x, y, w, h);
     }
@@ -140,8 +140,15 @@
     rect('#895239', -3, -3, run + 4, 7);
     rect('#d09b64', -3, -3, run + 4, 1.8);
     rect('#563427', -2, 1, run + 2, 4);
-    rect('#2d4d49', -2, 3, run + 3, 9);
-    rect('#547579', 0, 4, run, 5);
+    rect(closed ? '#39282a' : '#2d4d49', -2, 3, run + 3, 9);
+    rect(closed ? '#674337' : '#547579', 0, 4, run, 5);
+    if (closed) {
+      for (var r = 1; r <= 8; r++) {
+        var at = r * run * 100 / 880;
+        rect('#332d31', at - 4, 3, 4, 8);
+        rect('#96785c', at - 2, 3, 1, 7);
+      }
+    }
     for (var j = 0; j < 6; j++) {
       var left = j * 49;
       rect(j % 2 ? '#865034' : '#985a37', left, 11, 48, 9);

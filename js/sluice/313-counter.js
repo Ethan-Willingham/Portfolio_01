@@ -1,0 +1,195 @@
+  // The same price sheet is readable down the mine. Only a parked rig can
+  // hand over its load. The till never moves cargo just for opening a menu.
+  var storeKeep = new Set(), storeTicket = null, storeShelf = 0;
+  function storeVisit(){
+    if(!siphonAvailable()||sluiceStationOpen||bathFading)return;
+    if(atStoreCounter()){
+      player.vx=player.vy=player.thrustSpool=0;
+      player.thrusting=false;
+      shopDoorT=1;
+    }
+    storeTicket=null;
+    storeKeep.clear();
+    cargoManifestClearInput();
+    p3Open('counter');
+  }
+  function storeFocus(step){
+    var choices=Array.from(p3El.desk.querySelectorAll('button:not(:disabled),input')).filter(function(b){return b.offsetWidth;});
+    var index=choices.indexOf(document.activeElement);
+    if(choices.length)choices[(index+choices.length+step)%choices.length].focus();
+  }
+  function storeRows(){
+    var rows=cargoManifestRows().filter(function(r){return !r.bulk;});
+    var oil=Math.floor(oilGallons*LIQUID_OIL_VALUE);
+    if(oil>0)rows.push({key:'oil',type:'oil',label:'Crude oil',quantity:oilGallons,unitValue:LIQUID_OIL_VALUE,total:oil});
+    return rows;
+  }
+  function storeSale(){
+    if(p3Pane!=='counter'||!atStoreCounter()||storeTicket)return;
+    // Reprice the live hold, including shiny grades. Unchecked stacks stay
+    // in the rig for a later sale or the boiler. Never withhold coal here.
+    var rows=storeRows().filter(function(row){return !storeKeep.has(row.key);});
+    var total=0,ore=0,keysSold=new Set();
+    rows.forEach(function(row){
+      total+=row.total;keysSold.add(row.key);
+      if(row.key!=='oil')ore+=row.total;
+    });
+    if(!total)return;
+    var beforeMill=millOpenForTrade(),beforeBath=bathsOpenForTrade();
+    cargo=cargo.filter(function(unit){
+      return !keysSold.has(cargoType(unit)+':'+(cargoShiny(unit)?'shiny':'regular'));
+    });
+    if(keysSold.has('oil'))oilGallons=0;
+    money+=total;
+    p3.oreSales+=ore;
+    storeTicket={rows:rows,total:total,opened:!beforeBath&&bathsOpenForTrade()?'bath':!beforeMill&&millOpenForTrade()?'mill':''};
+    storeKeep.clear();
+    miningReset();
+    saveNow('ore-sale');
+    sfxPlay('sell-total');
+    p3Open('counter');
+  }
+  function storeStockOpen(){
+    return millOpenForTrade()||depthRecord>=42;
+  }
+  function storeTabs(page){
+    var tabs=[['counter','Ore counter'],['rig','Workshop']];
+    if(storeStockOpen())tabs.push(['supply','Supplies']);
+    if(millOpenForTrade())tabs.push(['exhaust','Exhaust']);
+    return '<div class="store-tabs">'+tabs.map(function(t){
+      return '<button data-hc="store-'+t[0]+'" aria-pressed="'+(page===t[0])+'">'+t[1]+'</button>';
+    }).join('')+'</div>';
+  }
+  function storeAction(key){
+    if(key==='sell'){storeSale();return;}
+    if(key.indexOf('keep-')===0 && p3Pane==='counter'&&!storeTicket){
+      var k=key.slice(5);
+      if(storeKeep.has(k))storeKeep.delete(k);else storeKeep.add(k);
+      storePrice();
+      return;
+    }
+    if(key==='counter'){storeTicket=null;p3Open('counter');return;}
+    if(key==='rig'){p3Open('rig');return;}
+    if(key==='supply'||key==='exhaust'){storeShelf=0;p3Open(key);return;}
+    if(p3Pane!=='supply'&&p3Pane!=='exhaust')return;
+    if(key.indexOf('pick-')===0){storeShelf=Number(key.slice(5));p3Open(p3Pane);}
+    if(key==='buy'&&atStoreCounter()){
+      var item=storeSundries(p3Pane)[storeShelf];
+      if(!item||!item.act.enabled)return;
+      var result=item.onAct();
+      if(result&&result.ok){
+        p3Message=item.name+(p3Pane==='exhaust'?' equipped.':' added.');
+        p3Open(p3Pane,true);
+      }
+    }
+  }
+  function storeSundries(page){
+    return page==='supply'?nsShelfTabItems():nsExhaustTabItems();
+  }
+  function storeSundryBench(page){
+    var list=storeSundries(page), row=list[storeShelf]||list[0];
+    return '<div class="hc-bench"><div class="hc-list">'+list.map(function(item,i){
+      return '<button data-hc="store-pick-'+i+'" aria-pressed="'+(item===row)+'"><canvas width="64" height="64" data-stock="'+i+'"></canvas><span>'+item.name+'<small>'+item.sub+'</small></span><b>'+item.priceLabel+'</b></button>';
+    }).join('')+'</div><article><canvas class="store-stock-art" width="160" height="160" data-stock="'+storeShelf+'"></canvas><small>'+row.state+'</small><h3>'+row.name+'</h3><p>'+row.desc+'</p>'+
+      '<button class="hc-buy" data-hc="store-buy" '+(!atStoreCounter()||!row.act.enabled?'disabled':'')+'>'+row.act.label+'</button><p class="hc-status" role="status">'+(p3Message||row.act.reason||'')+'</p></article></div>';
+  }
+  function storeSeconds(lv){
+    var model=drillModel(lv);
+    return (DRILL_TIME/model.speed+model.travel+model.pause).toFixed(2);
+  }
+  function storeRack(){
+    var parts=p3Parts(),cards='';
+    ['drill','cargo','fuel'].forEach(function(id){
+      var item=parts.find(function(r){return r.id===id;});
+      var lv=item.level, next=Math.min(lv+1,item.top);
+      var label=id==='drill'?drillModel(next).name:item.name;
+      var stat=id==='drill'?storeSeconds(lv)+' → '+storeSeconds(next)+' s / m':item.stat.split('   /')[0];
+      cards+='<button data-hc="part-'+id+'"><canvas data-part="'+id+'" width="88" height="88"></canvas><span><b>'+label+'</b><em>'+(lv===next?'Fully upgraded':stat)+'</em></span>'+
+        '<strong class="'+(money>=item.price?'ready':'')+'">'+(lv===next?'Fitted':p3Price(item))+'</strong>'+p3Icon('arrow')+'</button>';
+    });
+    return '<div class="store-rack"><small>Workshop</small>'+cards+'</div>';
+  }
+  function storeNote(){
+    if(!atStoreCounter())return player.y>=SKY_ROWS*TILE?'Fly up and park at the red store to trade.':storeBearing()+'   ·   Park at the door to trade.';
+    if(storeTicket&&storeTicket.opened==='bath')return 'Bathhouse open   ·   '+(isMobile?'Tap Baths':'Press V')+' to visit. Coal and water are waiting.';
+    if(storeTicket&&storeTicket.opened==='mill')return 'Sluice open   ·   Dirt now fills a separate bin. '+(isMobile?'Tap Sluice':'Press P')+' to wash it in town.';
+    if(p3Message)return p3Message;
+    if(cargo.length||oilGallons)return 'Choose a stack to sell.';
+    if(!p3.oreSales&&!p3.oldTown)return 'Dig under the yellow arrows just west of the store. Bring the ore here.';
+    if(!millOpenForTrade()){
+      if(storeTicket&&upgrades.drillLevel===1){
+        var gap=shop.drill[1]-money;
+        return (gap>0?cargoPrice(gap)+' to go for the Workshop Auger':'Workshop Auger ready to fit')+'   ·   Fuel pumps  →';
+      }
+      return storeBalance(MILL_TRADE)+' in ore sales to reopen the sluice.';
+    }
+    if(ENABLE_BATH&&!bathsOpenForTrade())return storeBalance(BATH_TRADE)+' in ore sales to reopen the bathhouse.';
+    return 'Ore sales   ·   '+cargoPrice(p3.oreSales);
+  }
+  function storeCounter(){
+    var rows=storeTicket?storeTicket.rows:storeRows();
+    var empty=!rows.length;
+    if(empty)rows=['coal','copper','iron'].map(function(t){
+      return {type:t,label:ORES[t].label,unitValue:cargoUnitValue({type:t}),specimenIndex:ledgerOreList().indexOf(t)};
+    });
+    var list=rows.map(function(row,i){
+      var held=storeTicket||empty, oil=row.key==='oil';
+      return '<button '+(held?'disabled':'data-hc="store-keep-'+row.key+'" data-value="'+row.total+'" aria-pressed="true"')+'>'+
+        (held?'':'<i aria-hidden="true"></i>')+(oil?p3Icon('burst'):'<canvas width="40" height="40" data-specimen="'+i+'"></canvas>')+
+        '<b>'+cargoName(row)+'</b><em>'+(empty?'each':(oil?row.quantity.toFixed(2)+' gal':row.quantity)+' × '+cargoPrice(row.unitValue))+'</em><strong>'+cargoPrice(empty?row.unitValue:row.total)+'</strong></button>';
+    }).join('');
+    var action=empty?'<div class="store-empty">Your cargo hold is empty</div>':storeTicket?
+      '<div class="store-paid" role="status"><b>Paid</b><strong>+'+cargoPrice(storeTicket.total)+'</strong></div>':
+      '<button class="hc-buy" data-hc="store-sell"></button>';
+    var caption=empty?'Buying today':storeTicket?'Sale receipt':'Your haul';
+    var detail=empty?'per piece':storeTicket?'Day '+p3.day:'Uncheck to keep';
+    return '<div class="store-counter"><div class="store-load"><div class="store-sheet"><small>'+caption+'<span>'+detail+'</span></small><div class="store-rows">'+list+'</div>'+action+'</div></div>'+
+      storeRack()+'</div><div class="store-note" role="status">'+storeNote()+'</div>';
+  }
+  function storePrice(){
+    var price=0,ore=0,d=p3El.desk;
+    d.querySelectorAll('[data-value]').forEach(function(b){
+      var selected=!storeKeep.has(b.dataset.hc.slice('store-keep-'.length));
+      b.setAttribute('aria-pressed',String(selected));
+      if(selected){
+        price+=Number(b.dataset.value);
+        if(b.dataset.hc!=='store-keep-oil')ore+=Number(b.dataset.value);
+      }
+    });
+    var btn=d.querySelector('[data-hc="store-sell"]');
+    if(btn){
+      btn.disabled=!atStoreCounter()||!price;
+      var note=d.querySelector('.store-note');
+      if(atStoreCounter()&&price){
+        var unlock=!bathsOpenForTrade()&&ENABLE_BATH&&p3.oreSales+ore>=BATH_TRADE?'bathhouse':
+          !millOpenForTrade()&&p3.oreSales+ore>=MILL_TRADE?'sluice':'';
+        var balance=money+price;
+        note.textContent=(p3Message?p3Message+'    ·    ':'')+'After sale   '+cargoPrice(balance)+(unlock?'   ·   Reopens the '+unlock:
+          upgrades.drillLevel===1?'   ·   '+(balance>=shop.drill[1]?'Enough for the Workshop Auger':cargoPrice(shop.drill[1]-balance)+' short of the Workshop Auger'):'');
+      }else note.textContent=storeNote();
+      btn.textContent=!price?'Select ore to sell':atStoreCounter()?'Sell for '+cargoPrice(price):'Load value  ·  '+cargoPrice(price);
+    }
+  }
+  function storePaint(page){
+    var d=p3El.desk,rows=page==='counter'?(storeTicket?storeTicket.rows:storeRows()):[];
+    var stock=page==='supply'||page==='exhaust'?storeSundries(page):[];
+    d.querySelectorAll('[data-specimen]').forEach(function(el){
+      var i=Number(el.dataset.specimen),type=['coal','copper','iron'][i];
+      cargoDrawSample(el,rows[i]||{type:type,specimenIndex:ledgerOreList().indexOf(type)});
+    });
+    d.querySelectorAll('[data-stock],[data-part],.store-front').forEach(function(el){
+      var saved=ctx,part=el.dataset.part;
+      try{
+        ctx=el.getContext('2d');
+        if(el.classList.contains('store-front')){
+          ctx.translate(78-townStationCol(0)*TILE-TILE/2,143-DECK_ROW*TILE);
+          drawStationContent(0);
+        }else if(part){
+          drawUpgradeIconBig(part,44,44,83,Math.min(shop[part].length,upgrades[part+'Level']+1));
+        }else{
+          stock[Number(el.dataset.stock)].icon(el.width/2,el.height/2,el.width*.92);
+        }
+      }finally{ctx=saved;}
+    });
+    if(page==='counter')storePrice();
+  }

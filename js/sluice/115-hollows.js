@@ -40,7 +40,7 @@
       var s = { name:a[0], c:c, crown:crown, base:base, w:w,
         x:(c + a[7] + 0.5) * TILE, y:base * TILE - 27,
         entryX:(c + 0.5) * TILE, entryY:crown * TILE,
-        depth:base-SKY_ROWS, reward:a[8], shell:i>=2 ? 1 : 0, index:i, ore:a[9], water:a[10],
+        depth:base-SKY_ROWS, reward:a[8], shell:1, index:i, ore:a[9], water:a[10],
         head:a[11], pal:a[12], rumor:a[13], note:a[14],
         found:false, seeded:false, traced:false, visited:false, touched:false,
         open:false, bloom:0, swing:0, speed:0, awake:0, top:[], bottom:[], wall:null,
@@ -140,15 +140,6 @@
           world[floor][c]={type:s.ore, hp:ORES[s.ore].hp};
       }
     }
-    // Starter fuel remains in town, independent of the distant spring.
-    var shaft=DECK_CENTER_COL-6;
-    for (var dx=-2;dx<=1;dx++) {
-      c=shaft+dx;
-      world[SKY_ROWS+1][c]=DIRT_PROTO;
-      world[SKY_ROWS+2][c]=dx===-2?DIRT_PROTO:STONE_PROTO;
-      world[SKY_ROWS+3][c]={type:'coal',hp:ORES.coal.hp};
-    }
-    world[SKY_ROWS+1][shaft+1]={type:'coal',hp:ORES.coal.hp};
   }
 
   function hollowsSave() {

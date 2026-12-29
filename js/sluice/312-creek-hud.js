@@ -46,10 +46,10 @@
       '<div class="hc-right hc-group"><b id="hc-cash"></b><button id="hc-stock" data-hc="stock" title="Restock coal or spring water"></button><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
       '<div id="hc-outdoors"><div id="hc-rail">'+
       '<div class="hc-instruments">'+
-      '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
+      '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u><span id="hc-homeFuel" hidden></span></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
       '<button id="hc-cargo" data-hc="cargo" title="Inspect cargo [I]" aria-haspopup="dialog" aria-keyshortcuts="i">'+p3Icon('cargo')+'<span><small>Cargo</small><b id="hc-load"></b></span><kbd>I</kbd></button></div>'+
-      '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Outfit','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
+      '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Store','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
@@ -111,17 +111,23 @@
     if (!p3 || e.altKey || e.metaKey || e.ctrlKey || gamePaused || mobileLandscapeBlocked) return false;
     var k=e.key.toLowerCase();
     if(p3Pane) {
-      if(k==='tab'||k==='enter'||k===' ')return true;
-      if(!e.repeat && (k==='escape'||k==='g'||k==='j')) {
-        if(k==='g'&&p3Pane!=='rig')p3Open('rig');
+      if(p3Pane==='earth' && e.target && e.target.type==='range' && ['arrowleft','arrowright','arrowup','arrowdown','home','end','pageup','pagedown'].includes(k))return true;
+      if(k==='tab'){e.preventDefault();storeFocus(e.shiftKey?-1:1);return true;}
+      if(k==='enter'||k===' '){if(e.repeat)e.preventDefault();return true;}
+      if(!e.repeat && (k==='escape'||k==='g'||k==='j'||k==='m')) {
+        if(k==='g'&&p3Pane!=='counter')storeVisit();
         else if(k==='j'&&p3Pane!=='book')p3Open('book');
+        else if(k==='m'&&p3Pane!=='valley')p3Open('valley');
         else p3Close();
       }
       e.preventDefault();return true;
     }
     if (sluiceStationOpen || ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
     if (bathMode) return false;
-    var actions={g:'rig',j:'book',v:'bath',h:'hide',y:'gate',n:'nav',x:'jet',u:'line',c:'cold'};
+    if((k==='e'||k==='enter')&&atStoreCounter()){
+      e.preventDefault();if(!e.repeat)storeVisit();return true;
+    }
+    var actions={m:'valley',g:'rig',j:'book',v:'bath',h:'hide',y:'gate',n:'nav',x:'jet',u:'line',c:'cold'};
     if (p3Jet.armed && k==='escape') {p3Jet.armed=false;p3Jet.pointer=null;e.preventDefault();return true;}
     if(!actions[k] || (k==='c'&&!p3Jet.armed) || (k==='u'&&!p3.recall))return false;
     e.preventDefault();if(!e.repeat)p3Action(actions[k]);return true;
@@ -139,6 +145,13 @@
       }
       return;
     }
+    if(key.indexOf('store-')===0){storeAction(key.slice(6));return;}
+    if(key==='close-shop'){p3Close();return;}
+    if((key==='wash'||key==='gate')&&!millOpenForTrade()){showMsg(millClosedHint());return;}
+    if(key==='bath'&&!bathsOpenForTrade()){showMsg(bathsClosedHint());return;}
+    if(key==='earth' || key.indexOf('earth-')===0)p3EarthAction(key);
+    if(key==='valley')p3Open('valley');
+    if(key.indexOf('route-')===0)valleyRide(key.slice(6));
     if(key==='wash') {if(sluiceStationCanOpen()) sluiceStationToggle();else showMsg('Return to the mill at the surface to wash your haul.');}
     if(key==='air' && siphonAvailable()){
       p4Fan.touchArmed=!p4Fan.touchArmed;
@@ -169,7 +182,8 @@
     if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg(isMobile?'Tap the eye to restore instruments.':'Press H or tap the eye to bring back the instruments.');}
     if(key==='nav')p3Nav=!p3Nav;
     if(key==='cargo')cargoManifestToggle();
-    if(key==='rig'||key==='book'||key==='weather'||key==='almanac')p3Open(key);
+    if(key==='rig')storeVisit();
+    if(key==='book'||key==='weather'||key==='almanac')p3Open(key);
     if(key==='close')p3Close();
     if(key==='close-tow')p3Close();
     if(key==='rescue'){
@@ -198,10 +212,32 @@
     el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit');
   }
   function p3AimText() {
+    if(!millOpenForTrade()&&!hollowsFound())return '';
     if(!p3Nav)return 'Show bearing';
+    if(valley&&player.y>(SKY_ROWS+325)*TILE){
+      var depth=player.y/TILE-SKY_ROWS;
+      if(depth<550)return valley.found.shell?'The old workings':'The old floor';
+      return depth<760?'Shell limestone':depth<990?'Blue ice':'Starfall';
+    }
     var hint=hollowsHint();
     if(hint)return hint;
     return !hollowsNext() ? 'All six pearls recovered' : '';
+  }
+  function p3FuelCue(home) {
+    if (!p3.hints || !home.low || lunarAltitude()>28) return '';
+    // A dry tank in the yard refills on its own once the tracks land.
+    if (p3Town() && player.y <= SKY_ROWS*TILE-PLAYER_H+3) return '';
+    var below = player.y >= SKY_ROWS*TILE+2;
+    var reason = home.unknown ? 'Route unknown' : 'Low fuel';
+    if (below && p3.recall) {
+      if (p3.hold>0) return reason+'   ·   Winch ready in '+Math.ceil(p3.hold)+' s';
+      return reason+(isMobile?'   ·   Tap Return':'   ·   U to winch home');
+    }
+    if (below && teleporters>0 && !isMobile) return reason+'   ·   T to teleport home';
+    if (home.unknown) return 'Route unknown   ·   Journal → Get home';
+    var cost = '~'+home.percent+'% '+(home.digging?'via a cut':'to depot');
+    if (home.shortfall && !p3Town()) return cost+'   ·   Journal → Get home';
+    return 'Head home   ·   '+cost;
   }
   function p3Cue() {
     var alt=lunarAltitude();
@@ -210,47 +246,56 @@
       if(alt>95)return '←  '+lunarRegion(lunarDestination())+'  →   /   '+Math.max(1,Math.ceil(LUNAR_CROSSING-alt))+' m to orbit';
       return alt>62?'A faint signal overhead. Keep climbing.':'';
     }
-    if(isMobile){
-      if(p4Fan.touchArmed)return 'Drag to blow air · Tap Air to stow';
-      if(p3Jet.armed)return !siphonTotal()?'Tap Scoop to fill the jet':'Drag to spray · Tap Jet to stow';
-      if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard · Tap Baths in town';
-      if(siphon.equipped)return siphon.dump?'Dumping load':siphonTotal()?'Tap Dump to launch':'Drive over snow or water';
-      if(!p3.hints)return '';
-      if(player.fuel<maxFuel*.23 && player.y>SKY_ROWS*TILE)return p3.recall?'Low fuel · Tap Return':'Low fuel · Hold ↑ to climb';
-      for(var n=0;n<hollowsSites.length;n++){
-        var hollow=hollowsSites[n];
-        if(hollow.awake>.87&&!hollow.touched)return hollow.note;
-      }
-      if(p3.played<8)return 'Hold ↓ to dig · ↑ to fly';
-      if(p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
-      if(!p3Town())return '';
-      if(paydirt.pending && paydirt.pending.status==='ready')return 'Tap Collect to claim your wash';
-      if(p3.played<23)return 'Tap the red shop for supplies';
-      if(p3.played<30 && paydirtStored()+paydirtUsed()>0)return 'Tap Sluice to wash gravel';
-      if(p3.played<38 && !bathServed && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
-      return '';
-    }
-    if(p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
-    if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   V  Bring to the baths';
-    if(p3Jet.armed)return (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');
-    if(siphon.equipped)return 'Scoop running   /   F to stow   ·   Right click to dump & launch';
+    if(isMobile&&p4Fan.touchArmed)return 'Drag to blow air · Tap Air to stow';
+    if(!isMobile&&p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
+    if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   '+(bathsOpenForTrade()?(isMobile?'Tap Baths in town':'V  Bring to the baths'):'Dump to release');
+    if(p3Jet.armed)return isMobile?(!siphonTotal()?'Tap Scoop to fill the jet':'Drag to spray · Tap Jet to stow'):
+      (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');
+    if(siphon.equipped)return isMobile?(siphon.dump?'Dumping load':siphonTotal()?'Tap Dump to launch':'Drive over snow or water'):
+      'Scoop running   /   F to stow   ·   Right click to dump & launch';
     if(!p3.hints)return '';
-    if(player.fuel<maxFuel*.23&&player.y>SKY_ROWS*TILE)return p3.recall?'U    Winch home with your cargo':'Low fuel    /    Space to climb back to town';
+    var pad=pumpCue();
+    if(pad)return pad;
+    var down=(player.y+PLAYER_H)/TILE-SKY_ROWS;
+    var haul=cargo.length||oilGallons;
+    if(atStoreCounter()){
+      var enter=isMobile?'Tap Store':gpConnected?'Y':'E';
+      if(haul)return isMobile?'Tap Sell ore at the store':enter+'   Sell at the store';
+      if(player.fuel<maxFuel*.80)return 'Free fuel at the pumps  →';
+      return isMobile?'Tap Store to browse parts':enter+'   Station Store';
+    }
+    if(down<=.2&&p3Town()&&haul)return storeBearing()+'   ·   Sell ore';
+    if(down>.3&&cargoUsed()>=maxCargo)return miningWarning?'':(isMobile?'Fly up':'Space to fly up')+'    ·    Sell your haul at the red store';
+    var clue=typeof valleyCue==='function' && valleyCue();
+    if(clue)return isMobile?clue.replace(/^M +/,'Journal → '):clue;
     for(var i=0;i<hollowsSites.length;i++){
       var site=hollowsSites[i];
       if(site.awake>.87 && !site.touched)return site.note;
     }
-    if(p3.played<7)return 'A D   Drive      S   Dig      Space   Fly      Drag the soft slime';
-    if(p3.played<16 && player.y<SKY_ROWS*TILE)return 'Hold Shift and aim at the snow with your mouse';
-    if(p3.played<24 && player.y<SKY_ROWS*TILE)return 'Fly left past the mill to the spring    ·    F to scoop';
-    if(p3.played<42 && player.y>(SKY_ROWS+2)*TILE)return 'F   Scoop water      Right click   Dump & launch      Space   Fly';
+    if(drilling&&!millOpenForTrade()){
+      var vein=world[drilling.r]&&world[drilling.r][drilling.c];
+      if(vein&&cargoUnitValue(vein)>0)return oreQuote(vein);
+    }
+    if(!p3.oreSales&&!p3.oldTown){
+      if(down<.3&&p3Town()&&!haul){
+        var atCut=Math.abs((player.x+PLAYER_W/2)/TILE-(sluiceShaftCol()+.5))<.55;
+        return atCut?(isMobile?'Hold ↓ to dig · ↑ to fly':'Hold S to dig    ·    A / D to drive    ·    Space to fly'):'Dig under the yellow arrows west of the store';
+      }
+      if(down>0&&down<3.8&&!haul)return isMobile?'Keep holding ↓ to drill':'Keep holding S to drill';
+      if(haul)return isMobile?'Dig sideways for more ore    ·    Fly up to sell':'A / D to follow ore    ·    Space to fly back up';
+    }
+    if(down>188&&down<201&&!upgrades.heatLevel)return 'Ice at 200 m    ·    Fit a heated drill in town for $'+shop.heat[0];
+    if(down>253&&down<274&&upgrades.shieldLevel<2)return 'Heat at 270 m    ·    Fit a heat shield or keep a way home';
+    if(down>2&&down<25&&upgrades.drillLevel===1&&p3.oreSales<85)return 'Hold left or right to follow a seam';
     if(!p3Town())return '';
-    if(paydirt.pending && paydirt.pending.status==='ready')return 'P    Collect your wash at the mill';
-    if(p3.played<38)return 'Click the clock to call a squall or change the wind';
-    if(p3.played<52 && paydirtStored()+paydirtUsed()>0)return 'P    Try the mill with the starter gravel';
-    if(p3.played<68 && !bathServed && bathGuests.some(function(g){return !g.paid;}))return 'V    A guest is waiting in the bathhouse';
-    if(!p3.pump && money>=85 && !p3.jetNoted)p3.jetNoted=p3.played;
-    if(!p3.pump && p3.jetNoted && p3.played-p3.jetNoted<8)return 'Hydrojet available    /    G to outfit your rig';
+    if(isMobile && p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
+    if(paydirt.pending && paydirt.pending.status==='ready')return isMobile?'Tap Collect to claim your wash':'P    Collect your wash at the mill';
+    if(valley&&valley.line&&p3.recall&&p3.hold>5)return (isMobile?'Journal → ':'M    ')+'Ride your line back to '+valley.line.d+' m';
+    if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade())return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
+    if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
+    if(upgrades.drillLevel===1&&money>=shop.drill[1])return 'Workshop Auger    ·    $'+shop.drill[1]+' at the store';
+    if(player.fuel<maxFuel*.5&&down<=0)return (player.x<pumpPadRect().x?'→  ':'←  ')+'Free fuel at the pumps';
+    if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0)return isMobile?'Tap Sluice to wash the soil in your bin':'P    Wash the soil in your bin';
     return '';
   }
   function p3BathHud() {
@@ -271,7 +316,7 @@
     a.needle.style.left = Math.max(1, Math.min(99, (temp - 10) * 2)) + '%';
     var cue = guide.text;
     if (guide.action === 'bell' && guest) cue = 'The next guest will come in shortly. Ring the bell to invite them now.';
-    if (guide.action === 'bell' && !guest) cue = 'Waiting for the next visitor. The bath stays open while you mine.';
+    if (guide.action === 'bell' && !guest) cue = 'The bath is ready. Try stirring the water with the paddle.';
     var hint = typeof bathPointHint === 'function' && !bathNoticeT && !guide.action ? bathPointHint() : '';
     if (hint) cue = hint;
     var phase = hearthHand.rack ? 'Fuel rack' : hearthHand.silos ? 'Liquid tanks' :
@@ -327,7 +372,9 @@
     if (retreat || a.game.style.opacity) a.game.style.opacity=retreat?String(1-retreat):'';
     if (a.game.inert!==(retreat>.88)) a.game.inert=retreat>.88;
     if (!bathMode && a.lodge) a.lodge.hidden=true;
-    a.bath.hidden=!ENABLE_BATH;
+    a.bath.hidden=!bathsOpenForTrade();
+    a.wash.hidden=!millOpenForTrade();
+    a.count.parentNode.hidden=!bathMode&&!bathsOpenForTrade()&&!p3.shells;
     a.outdoors.hidden=bathMode;a.warm.hidden=!bathMode;
     var height=Math.max(52,Math.round(consoleHeight()));
     if(p3UI.style.getPropertyValue('--rail')!==height+'px') p3UI.style.setProperty('--rail',height+'px');
@@ -356,19 +403,36 @@
     var fuel=Math.round(player.fuel/maxFuel*100),hull=Math.round(player.hull/getMaxHull()*100);
     p3Text(a.fuel,fuel+'%'); p3Text(a.hull,hull+'%');
     a.fbar.style.width=fuel+'%';a.hbar.style.width=hull+'%';
-    p3Lit(a.fbar,fuel<20);p3Lit(a.hbar,hull<30);
+    // The descent often extends well beyond a single climb on diesel.
+    // Keep usable fuel visible. A charged winch makes that trip optional.
+    var winched=p3.recall&&p3.hold<=0&&player.y>SKY_ROWS*TILE+2;
+    var home=winched?{needed:0,low:fuel<15,unknown:false}:fuelHomeReading(),warn=p3FuelCue(home);
+    var tripLabel=winched?(isMobile?'Tap Return to winch home with cargo':'U to winch home with cargo'):home.unknown?'Return route unknown':home.needed>0 ?
+      'About '+home.percent+'% to the depot'+(home.digging?' with digging':'')+
+      (reserveFuel?' after reserves':''):'';
+    a.homeFuel.hidden=home.unknown || home.needed<1 || lunarAltitude()>28;
+    if(!a.homeFuel.hidden)a.homeFuel.style.left=Math.min(100,home.percent)+'%';
+    a.fuel.parentNode.title=tripLabel;
+    p3Lit(a.fbar,home.low||fuel<15);p3Lit(a.fuel,home.low||fuel<15);p3Lit(a.hbar,hull<30);
     var d=Math.floor((player.y+PLAYER_H-SKY_ROWS*TILE+.1)/TILE);
     p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');p3Text(a.depth.lastChild,(d<-1?-d:Math.max(0,d))+' m');
     var used=cargoUsed();
+    var bulk=paydirtUsed(),limit=paydirtCapacity();
     p3Text(a.load,used+' / '+maxCargo);
-    p3Lit(a.cargo,used>=maxCargo || paydirtUsed()>=paydirtCapacity());
+    var loadValue=cargo.reduce(function(n,unit){return n+cargoUnitValue(unit);},0);
+    p3Text(a.load.previousElementSibling,'Cargo'+(loadValue&&loadValue<10000&&viewW>800?'  '+cargoPrice(loadValue):''));
+    a.cargo.title=used+' / '+maxCargo+' ore slots'+(millOpenForTrade()?'  ·  '+bulk+' / '+limit+' scoops':'');
+    p3Lit(a.rig,atStoreCounter()&&!!(cargo.length||oilGallons));
+    p3Text(a.rig.querySelector('span'),atStoreCounter()&&(cargo.length||oilGallons)?'Sell ore':'Store');
+    p3Lit(a.cargo,used>=maxCargo || bulk>=limit);
     var count=paydirtStored()+paydirtUsed();
-    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice'+(count?(isMobile?' ':' · ')+count:''));
+    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):bulk&&player.y>SKY_ROWS*TILE?'Dirt '+bulk+'/'+limit:'Sluice'+(count?(isMobile?' ':' · ')+count:''));
     p3Lit(a.wash,!!(count || paydirt.pending)&&sluiceStationCanOpen());
     var waiting=bathGuests.filter(function(g){return !g.paid;}).length;
     p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?(isMobile?' ':' · ')+waiting:''));
     p3Lit(a.scoop,siphon.equipped);p3Lit(a.jet,p3Jet.armed);p3Lit(a.cold,p3Jet.cooling);
-    a.gate.hidden=!p3AtGate()||!p3.cistern;
+    a.scoop.hidden=!millOpenForTrade()&&!siphon.equipped&&!siphonTotal()&&!siphon.passenger&&!(player.waterFrac>.02);
+    a.gate.hidden=!millOpenForTrade()||!p3AtGate()||!p3.cistern;
     p3Text(a.gate.querySelector('span'),(p3Gate?'Close':isMobile?'Gate':'Spillway')+(isMobile?'\n':' ')+Math.ceil(p3.cistern/100)+' L');
     p3Lit(a.gate,p3Gate);
     a.jet.hidden=!p3.pump;a.cold.hidden=!(p3.pump>=2 && p3Jet.armed);
@@ -379,6 +443,7 @@
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
     var bearing=p3AimText();a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
-    var str=p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
+    var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
+    a.cue.classList.toggle('fuel-warning',!!warn);
     if(isMobile && str)a.tip.hidden=true;
   }

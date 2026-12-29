@@ -229,12 +229,35 @@
     }
   }
 
+  // Once the last pod goes quiet, the receiver can pick up the minerals
+  // still missing from the lander. Search once per cell or fresh cut.
+  function lunarLensTarget(m,x,y) {
+    var col=lunarCol(Math.floor(x)),row=Math.floor(y),last=m.lensTarget;
+    if (last && last.col===col && last.row===row && last.cuts===m.total) return last.ore;
+    var best,dist=Infinity;
+    for (var i=0;i<m.rock.length;i++) {
+      var k=m.rock[i];
+      if (k<3 || k>5 || m.samples[k]>=5) continue;
+      var c=i%LUNAR_COLS,r=Math.floor(i/LUNAR_COLS);
+      var dx=lunarDelta(c,col),dy=r-row,d=dx*dx+dy*dy;
+      if (d<dist) { dist=d; best={c:c,r:r,kind:k}; }
+    }
+    m.lensTarget={col:col,row:row,cuts:m.total,ore:best};
+    return best;
+  }
   function lunarBearing() {
     var m=lunar,p=m.rig,dist=Infinity,best;
+    var x=(p.x+11)/TILE,y=(p.y+13)/TILE;
+    if (m.crew.length===LUNAR_PODS.length) {
+      if (lunarPrism()) return;
+      var ore=lunarLensTarget(m,x,y);
+      if (ore) return {x:lunarDelta(ore.c+.5,x),y:ore.r+.5-y,kind:ore.kind,ore:true};
+      return;
+    }
     for (var i=0;i<LUNAR_PODS.length;i++) {
       var pod=LUNAR_PODS[i];
       if (!lunarAt(pod.c,pod.r)) continue;
-      var dx=lunarDelta(pod.c+.5,(p.x+11)/TILE), dy=pod.r+.5-(p.y+13)/TILE;
+      var dx=lunarDelta(pod.c+.5,x), dy=pod.r+.5-y;
       if (Math.hypot(dx,dy)<dist) {
         dist=Math.hypot(dx,dy);
         best={x:dx,y:dy,d:dist,kind:pod.kind};
@@ -335,6 +358,9 @@
         }
       }
       var x0=span*3+26;
+      var signal=bearing && bearing.ore ? LUNAR_ORES[bearing.kind]+'  '+m.samples[bearing.kind]+'/5' : 'Signal';
+      var delta=bearing && Math.abs(bearing.x)>=.5 ? Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : '';
+      var vertical=bearing && Math.abs(bearing.y)>=.5 ? Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down') : '';
       if (!tiny) {
         var tint=bearing?LUNAR_COLORS[bearing.kind]:'#a2ecd3';
         ctx.save(); ctx.translate(x0+16,h-33); ctx.strokeStyle='#546a78'; ctx.lineWidth=1;
@@ -345,10 +371,9 @@
           ctx.lineTo(-3,0);ctx.lineTo(-7,-6);ctx.closePath();ctx.fill();
         } else { ctx.fillStyle=tint; ctx.beginPath(); ctx.arc(0,0,5,0,Math.PI*2); ctx.fill(); }
         ctx.restore();
-        lunarText(bearing?'SIGNAL':'CREW',x0+44,h-42,10,steel);
-        var delta=bearing && Math.abs(bearing.x)>.48 ? Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : '';
-        var vertical=bearing ? Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down') : '';
-        lunarText(bearing?(delta?delta+(narrow?'':'   /   '+vertical):vertical):'All aboard',x0+44,h-23,f,tint);
+        lunarText(bearing?signal.toUpperCase():'CREW',x0+44,h-42,10,steel);
+        var range=delta && vertical && !narrow?delta+'   /   '+vertical:delta || vertical;
+        lunarText(bearing?range:'All aboard',x0+44,h-23,f,tint);
       }
       ctx.fillStyle='#ffcf78'; roundRect(ctx,b.x,b.y,b.w,b.h,4,true);
       ctx.fillStyle='#b27b44'; ctx.fillRect(b.x+2,b.y+b.h-3,b.w-4,2);
@@ -361,9 +386,9 @@
       if (!cue && m.t<10 && m.crew.length===0 && Math.abs(bearing.x)<.5)
         cue=isMobile||gpConnected?'Hold down to dig toward the signal':'Hold S or Down to dig toward the signal';
       if (!cue && m.t>=10 && m.t<16 && Math.abs(below)<2 && !lunarPrism()) cue='Lander log   /   Five of each mineral to light the sky';
-      if (!cue && m.t<8 && m.crew.length>0 && bearing) cue='Follow the signal to another pilot';
-      if (!cue && tiny && bearing) cue='Signal   '+(Math.abs(bearing.x)>.48 ?
-        Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down'));
+      if (!cue && m.t<8 && m.crew.length>0 && bearing)
+        cue=bearing.ore?'Follow the receiver to finish the lenses':'Follow the signal to another pilot';
+      if (!cue && tiny && bearing) cue=signal+'   '+(delta || vertical);
       if (cue) {
         var cx=isMobile?(w-DPAD_SIZE*1.85)/2:w/2;
         var fs=Math.min(f,Math.floor((cx*2-38)/(.61*cue.length)));

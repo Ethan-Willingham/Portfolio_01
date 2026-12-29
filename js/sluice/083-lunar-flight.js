@@ -18,15 +18,19 @@
     var m=lunar,x=(d.c+.5)*TILE,y=(d.r+.5)*TILE;
     var pod=lunarRemove(m,d.r*LUNAR_COLS+lunarCol(d.c));
     lunarChips(x,y,LUNAR_COLORS[d.k],d.k>=3?25:13,70);
-    if (d.k>=3 && m.samples[d.k]===5 && !pod) {
+    var lens=d.k>=3 && m.samples[d.k]===5;
+    if (lens && !pod) {
       lunarNotice(lunarPrism()?'The sky projector is on. Fly up to see it!':LUNAR_ORES[d.k]+' lens lit. Five of each to light the sky.');
       sfxPlay('ui-confirm');
     }
     if (pod) {
       m.cheer=m.crew.length===3 ? 8 : 2;
       m.sinceSave=12;
-      lunarNotice(m.crew.length===3 ? pod.name+' is free. All three pilots are coming home!' :
-        pod.name+' is free!  '+m.crew.length+' of 3 pilots aboard.');
+      var status=m.crew.length===3?'All three aboard!':m.crew.length+' of 3 aboard.';
+      if (lens && lunarPrism()) status+=' Fly up to see the lights!';
+      else if (m.crew.length===3 && !lunarPrism()) status+=' Tracking lens minerals.';
+      else if (lens) status+=' '+LUNAR_ORES[d.k]+' lens lit.';
+      lunarNotice(pod.name+' is free! '+status);
       sfxPlay('ui-confirm');
     } else if (d.k>=3) {
       var repeat=m.pickup && m.pickup.k===d.k;

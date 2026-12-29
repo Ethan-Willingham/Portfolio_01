@@ -245,7 +245,10 @@
     deepcrust:  { title: 'DEEP CRUST',      sub: 'Watch for radioactive deposits',       color: '#9aff9a' },
     magma:      { title: 'MAGMA VEINS',     sub: 'Heat shield strongly recommended',     color: '#ff7a3a' },
     crystal:    { title: 'CRYSTAL CAVES',   sub: 'Rare gemstones glitter in the dark',   color: '#b0c4ff' },
-    mantle:     { title: 'MANTLE EDGE',     sub: 'Where dragons dwell',                  color: '#ff3030' },
+    mantle:     { title: 'MANTLE EDGE',     sub: 'A fault runs under town', color:'#ff8061' },
+    coquina:    { title: 'COQUINA',         sub: 'A seabed made of broken shells', color:'#ffd094' },
+    glacier:    { title: 'BLUE ICE',        sub: 'Water under pressure', color:'#99dfff' },
+    starfall:   { title: 'STARFALL',        sub: 'Follow the streaks of light', color:'#ffa6ae' },
   };
 
   function drawLayerBanner() {

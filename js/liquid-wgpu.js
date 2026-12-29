@@ -8900,7 +8900,37 @@ fn wakeAt(event:vec4f, pos:vec2f, level:f32) -> vec3f {
   let wave=(sin(phase)+.125*(1.-ageK)*sin(phase*1.52+.6))*(1.-.41*ageK);
   return vec3f(delta/max(1.,r)*wave, pow(max(0.,cos(phase)),6.))*env;
 }
-fn reflectPool(p:vec2f, wp:vec2f, foam:f32, brine:f32, body:vec3f, bulk:f32, here:vec4f) -> vec3f {
+// The terrain bitmap packs a filtered copy of the carved openings in
+// blue, one texel per tile. March to the reflected source in half-tile
+// steps so a thin roof still hides the room on the other side.
+fn roofVisibility(receiver:vec2f, path:vec2f) -> f32 {
+  let texel=terrainRenderRect.zw;
+  let cell=select(32.,tp.worldTile,tp.worldTile>0.);
+  let inset=.5*cell*texel;
+  let start=(receiver-terrainRenderRect.xy)*texel;
+  let ray=path*texel;
+  let stride=.5*cell/max(1.,-path.y);
+  var sight=1.;
+  for(var i=1;i<=64;i++){
+    let u=min(1.,f32(i)*stride);
+    let coord=clamp(start+ray*u,inset,vec2f(1.)-inset)/cell;
+    sight=min(sight,textureSampleLevel(terrainRenderTex,terrainRenderSampler,coord,0.).b);
+    if(sight<=.28 || u>=1. || receiver.y+path.y*u<=rp.reconstruction.y){break;}
+  }
+  return smoothstep(.28,1.,sight);
+}
+// Average the premultiplied depth and its confidence together. On a
+// shallow shelf, individual columns flicker between spray and pool.
+fn poolPatch(p:vec2f,here:vec4f) -> vec4f {
+  let dim=vec2f(textureDimensions(surfaceY));
+  let at=(p-.5)/(2.*dim);
+  let da=vec2f(1.48/dim.x,0.);
+  let db=vec2f(3.4/dim.x,0.);
+  let patchA=textureSampleLevel(surfaceY,sceneSampler,at-da,0.)+textureSampleLevel(surfaceY,sceneSampler,at+da,0.);
+  let patchB=textureSampleLevel(surfaceY,sceneSampler,at-db,0.)+textureSampleLevel(surfaceY,sceneSampler,at+db,0.);
+  return .22*here.w*vec4f(here.xyz,1.)+.26*patchA+.13*patchB;
+}
+fn reflectPool(p:vec2f, wp:vec2f, foam:f32, brine:f32, body:vec3f, bulk:f32, here:vec4f, nearFit:vec4f) -> vec3f {
   let silver=smoothstep(.12,.92,brine);
   let scale=rp.dpws;
   // Separate the optical depth from the elevation of individual fingers
@@ -8921,14 +8951,8 @@ fn reflectPool(p:vec2f, wp:vec2f, foam:f32, brine:f32, body:vec3f, bulk:f32, her
   let spread=smoothstep(1.,28.,max(here.x,wideFit.x))*available;
   let curl=smoothstep(1.,14.,wideFit.z)*available;
   // Reconstruct the short creases with a continuous horizontal filter.
-  let dim=vec2f(textureDimensions(surfaceY));
-  let at=(p-.5)/(2.*dim);
-  let da=vec2f(1.48/dim.x,0.);
-  let db=vec2f(3.4/dim.x,0.);
-  let patchA=textureSampleLevel(surfaceY,sceneSampler,at-da,0.)+textureSampleLevel(surfaceY,sceneSampler,at+da,0.);
-  let patchB=textureSampleLevel(surfaceY,sceneSampler,at-db,0.)+textureSampleLevel(surfaceY,sceneSampler,at+db,0.);
-  let total=.22*here.w*vec4f(here.xyz,1.)+.26*patchA+.13*patchB;
-  let fine=mix(here.xyz,total.xyz/max(.008,total.w),smoothstep(.5,6.,here.x));
+  let contact=smoothstep(.04,.55,here.w)*(1.-smoothstep(.5,6.,here.x));
+  let fine=mix(nearFit.xyz/max(.008,nearFit.w),here.xyz,contact);
   let nearDepth=max(0.,fine.x);
   // Short creases should turn the top of the reflection. At depth
   // let the larger wave carry it and limit a single crest's leverage.
@@ -8937,7 +8961,7 @@ fn reflectPool(p:vec2f, wp:vec2f, foam:f32, brine:f32, body:vec3f, bulk:f32, her
   let opticalDepth=wideFit.x+bounded*mix(.11,.035,curl);
   let d=clamp(mix(nearDepth,opticalDepth,spread),0.,216.);
   let slope=mix(fine.y,wideFit.y+.085*clamp(fine.y-wideFit.y,-.32,.32),spread);
-  let support=bulk*mix(smoothstep(.035,.74,here.w),1.,spread);
+  let support=bulk*mix(smoothstep(.035,.74,nearFit.w),1.,spread);
   let cabDelta=wp-rp.rig.xy;
   let level=p.y-d*scale;
   let reach=1.-smoothstep(145.,202.,d);
@@ -8994,13 +9018,22 @@ fn reflectPool(p:vec2f, wp:vec2f, foam:f32, brine:f32, body:vec3f, bulk:f32, her
   let edge=vec2f(min(src.x,rp.canvasW-src.x),src.y)/scale;
   let frame=smoothstep(vec2f(0.),vec2f(24.,56.),edge);
   var visibility=frame.x*frame.y*support*reach*(1.-churn);
-  // A break in the bed exposes another room. A reflection must stop at
-  // the first rock face, even when two bodies of water overlap on screen.
-  for(var i=1;i<=10;i++){
-    let u=f32(i)/10.;
-    if(compositeTerrainSolid(receiver+vec2f(drift,-lift)*u)){
-      visibility*=smoothstep(.81,1.,u);
-      break;
+  if(visibility>0. && terrainRenderRect.z>0. && !bath){
+    // Ease the near bank out as the view opens onto the sky. Fresh water
+    // in shadow loses contrast with depth. Brine keeps its bright mirror.
+    if(setback>0.){
+      let clear=roofVisibility(receiver,vec2f(drift,-lift));
+      visibility*=mix(1.,clear,smoothstep(0.,16.,setback));
+      visibility*=mix(exp2(-d*.056),1.,max(openSky,silver));
+    }
+  }else if(visibility>0.){
+    // The bath and hosts without the carved contour use the collision map.
+    for(var i=1;i<=10;i++){
+      let u=f32(i)/10.;
+      if(compositeTerrainSolid(receiver+vec2f(drift,-lift)*u)){
+        visibility*=smoothstep(.81,1.,u);
+        break;
+      }
     }
   }
   // An elliptical footprint covers more of the source as wave motion
@@ -9380,11 +9413,12 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   let waterShare=1.-saturate((mineral.g+mineral.b)/max(.001,pigmentMass));
   if(rp.rose.w>0. && aWaterEdge>.01 && f.r>t-s && waterShare>.001){
     let shape=surfaceShape(fieldPx);
-    let receiver=rp.rose.w*waterShare*smoothstep(.008,.23,shape.w);
+    let nearFit=poolPatch(fieldPx,shape);
+    let receiver=rp.rose.w*waterShare*smoothstep(.06,.48,nearFit.w);
     let bulk=smoothstep(t-s,t,f.r);
     if(receiver>0.){
       let brine=saturate(mineral.r/max(.001,pigmentMass));
-      let glossy=reflectPool(fieldPx,wp,foam,brine,waterRGB,bulk,shape);
+      let glossy=reflectPool(fieldPx,wp,foam,brine,waterRGB,bulk,shape,nearFit);
       // Reintroduce only the light covered by the reflection. Airborne
       // water already has the lamp and needs no second application.
       let beamTint=mix(vec3f(1.,.81,.48),vec3f(.35,.83,.97),rp.lampBeam.z);

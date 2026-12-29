@@ -7,6 +7,8 @@ function fixture(fps = 60) {
   const s = { Math: math, console: { log() {} }, window: {}, performance: { now: () => 1000 },
     canvas: { width: 1000, height: 750, style: {}, addEventListener() {}, setPointerCapture() {},
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 750 }) }, dpr: 1,
+    document:{documentElement:{hasAttribute:()=>false},getElementById:()=>null},
+    smokeFluidCanvas:null, rigExhaustCanvas:null, location:{search:''}, cargoPrice:n=>'$'+n,
     cam: {x:0,y:0}, worldScale: 1, isMobile:false, screenW: 1000, screenH: 750,
     residents: [], jelloBodies: [], JELLO_H: 1/120, jelloStepH: 1/240,
     surfaceSlimeBuild(x,y,guest) { const b={x,y,id:guest.id};s.residents.push(b);return b; },
@@ -35,10 +37,11 @@ function fixture(fps = 60) {
     tileAt(r,c) { return r>=4 ? {type:'dirt'} : null; }, solidAt(x,y,w,h) { return y+h>128; },
   };
   vm.createContext(s);
-  for (const file of ['072-bath','073-bath-interior','074-bath-service','074-bath-motion','074-bath-skin','074-bath-silos','074-bath-thermal','074-bath-tools','074-bath-vapor','077-hearth-materials','077-hearth-combustion','077-hearth-fracture','077-hearth-geometry','077-hearth-physics','078-fire-bridge','078-hearth-hand','078-hearth-interaction','078-hearth-room','078-hearth-station','079-forge-resources','081-creek','348-sky-slimes']) vm.runInContext(fs.readFileSync('js/sluice/'+file+'.js','utf8'),s);
+  vm.runInContext(fs.readFileSync('js/sluice/020-state.js','utf8').match(/function steadyNumbers\(o\) \{[^]*?\n  \}/)[0],s);
+  for (const file of ['061-store','072-bath','073-bath-interior','074-bath-service','074-bath-motion','074-bath-skin','074-bath-silos','074-bath-thermal','074-bath-tools','074-bath-vapor','077-hearth-materials','077-hearth-combustion','077-hearth-fracture','077-hearth-geometry','077-hearth-physics','078-fire-bridge','078-hearth-hand','078-hearth-interaction','078-hearth-room','078-hearth-station','079-forge-resources','081-creek','348-sky-slimes']) vm.runInContext(fs.readFileSync('js/sluice/'+file+'.js','utf8'),s);
   // Rig contact has its own physics suite; this fixture exercises service.
   s.skySlimeRigContact = () => null;
-  s.p3 = {shells:0, earned:0, archive:[], vent:false};
+  s.p3 = {oreSales:s.BATH_TRADE, shells:0, earned:0, archive:[], vent:false};
   s.bathPickSite();
   // The furnace now fits the actual copper shoulders in camera space.
   s.bathMode = true; s.bathCamPin(); s.bathMode = false;
@@ -53,6 +56,39 @@ function fixture(fps = 60) {
 function loadBoiler(s) {
   for (const x of [125, 160, 195]) assert(s.hearthLoadCoal('boiler', x, 180));
 }
+{
+  const {s} = fixture();
+  const visitor = s.skySlimeFresh(s.banyaDoorX0 + 22, s.SKY_ROWS * s.TILE - 24);
+  Object.assign(visitor, {visit:'wander', visitT:60, hopIn:10, age:60});
+  s.skySlimes.push(visitor);
+  const passenger = s.siphon.passenger = s.skySlimeFresh(0,0);
+  s.siphon.equipped = true;
+  let note;
+  s.showMsg = text => { note=text; };
+  for (const sales of [0, s.BATH_TRADE-1]) {
+    s.p3.oreSales = sales;
+    assert.equal(s.bathsOpenForTrade(),false);
+    assert.equal(s.bathEnter(),false);
+    assert.equal(note,s.bathsClosedHint());
+    assert.equal(s.bathFading,false);
+    assert.equal(s.bathMode,false);
+    assert.equal(s.siphon.passenger,passenger);
+    assert.equal(s.siphon.equipped,true);
+    assert.equal(s.p3InviteCandidate(),null);
+    assert.equal(s.bathGuestAccept(visitor),false);
+    s.skySlimeVisitTick(1/60);
+    assert.equal(visitor.visit,'wander');
+    assert.equal(s.bathGuests.length,0);
+  }
+  s.p3.oreSales = s.BATH_TRADE;
+  assert(s.bathsOpenForTrade());
+  s.skySlimeVisitTick(1/60);
+  assert.equal(s.bathGuests[0].s,visitor);
+  assert.equal(s.skySlimes.length,0);
+  assert.equal(s.p3InviteCandidate(),passenger);
+  console.log('PASS closed baths preserve the passenger and roaming visitor until the opening sale');
+}
+
 function boilerTools(s) { s.forgeGive('flint', 1); }
 function strikeAbove(s, body = s.hearthBeds.boiler.chunks[0]) {
   s.bathLightStove();
@@ -203,11 +239,11 @@ for (const fps of [30,60,144]) {
   const paused=JSON.stringify(s.bathServiceSave());s.gamePaused=true;f.inside(1);s.gamePaused=false;
   assert.equal(JSON.stringify(s.bathServiceSave()),paused,'manual pause freezes bath guests and patches');
   f.inside(26,42);
-  assert.equal(s.money,150,'two guests each pay exactly once after becoming soft');
+  assert.equal(s.money,2*s.BATH_VISIT.pay,'two guests each pay exactly once after becoming soft');
   assert.equal(s.bathServed,2);assert.equal(s.residents.length,2);
   assert.deepEqual(s.residents.map(g=>g.id).sort(),saved.guests.map(g=>g.s.id).sort(),'the same two identities leave as residents');
   s.bathServiceRestore(JSON.parse(JSON.stringify(s.bathServiceSave())));f.inside(5,42);
-  assert.equal(s.money,150,'reloading completed automatic baths cannot pay again');
+  assert.equal(s.money,2*s.BATH_VISIT.pay,'reloading completed automatic baths cannot pay again');
   console.log('PASS automatic two-guest physics, uneven peel, pauses and save/payment at '+fps+' FPS');
 }
 for (const fps of [30,60,144]) {
@@ -253,10 +289,10 @@ for (const fps of [30,60,144]) {
   const pending=JSON.parse(JSON.stringify(s.bathServiceSave()));
   s.bathServiceRestore(pending);
   f.inside(12,42);
-  assert.equal(s.money,75); assert.equal(s.bathServed,1);
+  assert.equal(s.money,35); assert.equal(s.bathServed,1);
   const paid=JSON.parse(JSON.stringify(s.bathServiceSave()));
   s.bathServiceRestore(paid); f.inside(8,42);
-  assert.equal(s.money,75,'reload after payment cannot duplicate the payout');
+  assert.equal(s.money,s.BATH_VISIT.pay,'reload after payment cannot duplicate the payout');
   assert(s.residents.some(g=>g.id===id),'same visitor becomes a surface resident');
   f.advance(25); assert.equal(s.residents.filter(g=>g.id===id).length,1,'resident persists without duplicating');
   assert(s.skySlimes.length<=2,'only two rocky visitors roam outside');
@@ -276,7 +312,7 @@ for (const fps of [30,60,144]) {
  setBathTemperature(s);
  const g=s.bathGuests[0]; assert(s.bathServe(g.s.id));
  assert.deepEqual(Array.from(s.siphon.tank),[0,0,1234,567,890]); assert.equal(s.bathSupplies[0],0);
- s.bathMode=false; f.inside(30,42); assert.equal(s.money,75,'served visitors finish while mining');
+ s.bathMode=false; f.inside(30,42); assert.equal(s.money,s.BATH_VISIT.pay,'served visitors finish while mining');
  s.ENABLE_BATH=false; const before=JSON.stringify(s.bathServiceSave());f.inside(2);
  assert.equal(JSON.stringify(s.bathServiceSave()),before,'disabled bath freezes visitor state');
 }

@@ -205,6 +205,17 @@
       return;
     }
 
+    if(p3Pane){
+      gpReleaseAll();
+      if(now[1]&&!prev[1]||now[9]&&!prev[9])p3Close();
+      else if(now[0]&&!prev[0] && p3El.desk.contains(document.activeElement))document.activeElement.click();
+      else {
+        var step=(now[13]&&!prev[13]||now[15]&&!prev[15])?1:(now[12]&&!prev[12]||now[14]&&!prev[14])?-1:0;
+        if(step)storeFocus(step);
+      }
+      if(!p3Pane)gpRecoveryRelease=now[0];
+      return;
+    }
     if (gpRecoveryRelease) {
       if (now[0]) {
         gpReleaseAll();

@@ -3,7 +3,7 @@
   var p3Spark = [], p3Loot = null, p3NextHud = 0;
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
-    p3 = { shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
+    p3 = { oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
     p3Gate=false;p3GateCarry=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
     siphon.capacity = 16000;
@@ -11,9 +11,6 @@
       // A previous keeper left one full wash, a working striker and a bin of coal.
       forgeStock.flint=1; forgeStock.coal=4; bathSiloPut(0,0,9500,20);
     }
-    // A soft local for the player to meet and pick up before their very first bath.
-    surfaceSlimesSeeded = true;
-    if (ENABLE_JELLO && !softPlayEnabled) surfaceSlimeBuild((DECK_LEFT_COL-5.1)*TILE, SKY_ROWS*TILE-45, {id:0, seed:0.46,hue:156,r:25});
     if (worldRainEnabled && rain.climate.first) {
       // Low winter sun through a break in the clouds, with powder still
       // blowing across the pass. Every subsequent front rolls naturally.
@@ -27,12 +24,15 @@
     return Object.assign({},p3,{archive:p3.archive.slice(-24), nav:p3Nav});
   }
   function p3Restore(d) {
-    if (!d) return;
+    // Existing valleys keep the buildings they already had access to.
+    if (!d) {p3.oldTown=true;return;}
     p3 = Object.assign(p3,d);
+    if(!Number.isSafeInteger(d.oreSales) || d.oreSales<0){p3.oreSales=0;p3.oldTown=true;}
     p3Nav = p3.nav !== false; p3Jet.cooling=false;
     siphon.capacity = [16000,16000,25000,38000][p3.pump] || 16000;
   }
   function p3Name(id) {
+    if (id >= 16 && typeof migrationName === 'function') return migrationName(id);
     var names=['Pebble','Pip','Mochi','Bramble','Fig','Orbit','Miso','Plum','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Poppy','Mallow'];
     if (typeof bathHouse !== 'undefined' && bathHouse && id <= bathHouse.legacyThrough)
       names=['Fig','Pip','Mochi','Plum','Taro','Bramble','Poppy','Miso','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Orbit','Mallow'];
@@ -55,15 +55,10 @@
   }
   function p3Welcome() {
     if (!ENABLE_BATH || bathFading || bathMode || !p3Town()) return;
-    p3Jet.armed=false; p3Jet.pointer=null;
-    if (siphon.passenger && bathGuests.length<bathGuestCap) {
-      var guest=skySlimeHydrate(siphon.passenger);
-      if (guest && bathGuestAccept(guest)) siphon.passenger=null;
-    }
-    siphon.equipped=false; bathEnter();
+    return bathEnter();
   }
   function p3InviteCandidate() {
-    if (bathGuests.length >= bathGuestCap) return null;
+    if (!bathsOpenForTrade() || bathGuests.length >= bathGuestCap) return null;
     return siphon.passenger || skySlimes.find(function (s) { return s.age > 1.2 && s.visit !== 'depart'; });
   }
   function p3Invite() {
@@ -82,6 +77,7 @@
     if(p3) p3.cistern=Math.min(p3Capacity(),p3.cistern+n);
   }
   function p3AtGate(){
+    if(!millOpenForTrade())return false;
     var x = player.x + PLAYER_W / 2;
     return x > sluiceAnchorX() - TILE && x < sluiceOutletX() + TILE * 13 &&
       player.y<(SKY_ROWS+13)*TILE && player.y>(SKY_ROWS-14)*TILE;
@@ -131,20 +127,27 @@
     p3.played+=dt;
     p3.hold=Math.max(0,p3.hold-dt);
     if (bathMode) { p3Jet.pointer=null;return; }
+    if (typeof valleyTick === 'function') valleyTick(dt);
     p3GateTick(dt);
-    if(p3Town() && player.onGround && player.y<=SKY_ROWS*TILE-PLAYER_H+3) {
-      // Free time for anyone who simply wants to play in the yard.
-      player.fuel=Math.min(maxFuel,player.fuel+dt*maxFuel*0.064);
-      player.hull=Math.min(getMaxHull(), player.hull+dt*5);
+    // The workshop tends a parked rig. The fuel hose lives at the depot.
+    if (player.hull < getMaxHull() && Math.abs(player.vx) <= 5 && playerInShopEntryArea()) {
+      player.hull=Math.min(getMaxHull(),player.hull+dt*getMaxHull()*.4);
     }
     if (p3.recall && p3.hold<=0 && player.fuel<1 && player.y>SKY_ROWS*TILE) p3Recall();
     if (p3.signal) p3Listen(dt);
   }
   function p3Recall() {
-    if (!p3.recall || p3.hold>0 || bathMode || !siphonAvailable()) return;
+    if (seamExtractTiles || !p3.recall || p3.hold>0 || bathMode || !siphonAvailable()) return;
     if (player.y<SKY_ROWS*TILE+2) {showMsg('The line works underground.');return;}
     surfaceSlimeGrabEnd(undefined,true);
     for (var i=0;i<24;i++)p3Burst(player.x+12,player.y+10,'#ffe19a');
+    // A return trip should start at the last successful cut, even if
+    // there isn't a named chamber in sight. Air rescues keep the old ledge.
+    var ledge=valleyLocation();
+    if(valley){
+      if(ledge.d>1&&ledge.d<=1200&&player.onGround&&valleyFloor(ledge))valley.line=ledge;
+      else if(valley.line&&!valleyFloor(valley.line))valley.line=valleyNextLanding(valley.line);
+    }
     drilling=null; player.x=(DECK_CENTER_COL+9)*TILE-PLAYER_W/2;
     player.y=SKY_ROWS*TILE-PLAYER_H; player.vx=player.vy=0;
     player.renderX=player.x;player.renderY=player.y;player.thrustSpool=0;
@@ -155,7 +158,7 @@
   }
   function p3ToggleJet() {
     if (!siphonAvailable() || siphon.dump) return;
-    if(!p3.pump) {p3Tab='pump';p3Open('rig');return;}
+    if(!p3.pump) {if(millOpenForTrade()){p3Tab='pump';p3Open('rig');}else showMsg(millClosedHint());return;}
     siphon.equipped=false;siphonStop();p3Jet.armed=!p3Jet.armed;p3Jet.pointer=null;
     p3Jet.x=viewW*.65;p3Jet.y=viewH*.19;p3Jet.angle=-0.62;
     sfxPlay('ui-click');
@@ -184,7 +187,10 @@
     if (n) {
       siphon.tank[type]-=n; siphon.flow=n;
       if (p3.pump===3) {
-        player.vx-=q*n*.064;player.vy-=v*n*.09;
+        player.vx-=q*n*.064;
+        // A full jet can lift the cab in free air. A blocked nozzle
+        // provides no thrust. Normal travel and liquid impulses stay put.
+        player.vy-=v*n*(v>0?.335:.09);
       }
       var last=0;
       for(var z=14;z<110;z+=12) {if(liquidWorldSolidAt(x+q*z,y+v*z)) break; last=z;}
@@ -224,10 +230,24 @@
       var s=skySlimes[a];
       if(Math.hypot(mx-s.x,my-s.y)<s.r){x=s.x;y=s.y-s.r;tag=p3Name(s.id);break;}
     }
+    var face=mouseCursor.face;
+    if(!tag && face && !siphon.equipped && !p4Fan.power && !isMobile && !lunarActive){
+      if(face.r!==Math.floor(my/TILE)||face.c!==Math.floor(mx/TILE))mouseCursor.face=null;
+      else if(face.r>=SKY_ROWS && performance.now()-face.at>190 && litRingHit(face.r,face.c,1)){
+        var unit=world[face.r]&&world[face.r][face.c];
+        if(unit&&cargoUnitValue(unit)>0){
+          tag=oreQuote(unit);
+          x=(face.c+.5)*TILE;y=face.r*TILE;
+          if((y-cam.y)*worldScale<85)y+=TILE+46/worldScale;
+        }
+      }
+    }
     if(!tag)return;
     ctx.save();ctx.translate(x,y);ctx.scale(1/worldScale,1/worldScale);
     ctx.font='bold 12px '+UI_FONT;ctx.textAlign='center';ctx.textBaseline='middle';
     var w=ctx.measureText(tag).width+24;
+    var px=(x-cam.x)*worldScale;
+    ctx.translate(Math.min(viewW-w/2-6,Math.max(w/2+6,px))-px,0);
     ctx.fillStyle='#132324ed';roundRect(ctx,-w/2,-35,w,24,4,true);
     ctx.fillStyle=b?'#9ffad9':'#ffdc99';ctx.fillText(tag,0,-22);ctx.restore();
   }

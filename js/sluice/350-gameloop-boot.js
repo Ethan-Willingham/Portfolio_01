@@ -438,6 +438,7 @@
     if (typeof p3Refresh === 'function') p3Refresh();
     if (perfFrameSamples.length && (p3Pane || cargoManifestOpen || sluiceStationOpen || ledgerOpen)) resetFrameRateReadout();
     if (p3Pane) {
+      if(typeof gamepadTick==='function')gamepadTick(dt);
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
       return;
     }
@@ -538,7 +539,7 @@
         restartConfirmT = 3.0;
         // dur pins the radio line (058) to the confirm window so the
         // prompt never outlives the timer it describes.
-        showMsg(gameOver ? 'Press R again to recover the rig' : 'Press R again: return to town (lose cargo, 10% fee)', true, { dur: 3.0 });
+        showMsg(gameOver ? 'Press R again to recover the rig' : 'Press R again to return to town (lose cargo and $' + salvageFee(money) + ')', true, { dur: 3.0 });
       }
     }
 
@@ -738,7 +739,7 @@
       keys['y'] = keys['Y'] = false;
       if (devMode && typeof devLoadTestHaul === 'function') {
         devLoadTestHaul();
-        showMsg('Test haul loaded (Y) — roll onto the pump pad to sell');
+        showMsg('Test haul loaded. Take it to the store.');
       }
     }
     // 'C' (dev, v25.16): drop ONE tile-sized cube in a RANDOM colour near the
@@ -826,10 +827,10 @@
       // press Enter or E (players reflexively try both; P too). The old
       // press-UP trick is gone. Clicking/tapping the building works from
       // anywhere it is on screen (see processPointerDown).
-      var pressEnter = !!(keys['Enter'] || keys['e'] || keys['E'] ||
-                          keys['p'] || keys['P']);
+      var pressEnter = !!(keys['Enter'] || keys['e'] || keys['E']);
       if (shopState === 'closed' && pressEnter && playerInShopEntryArea()) {
         enterShopFloor();
+        if(p3Pane){gameRafId=demoActivity.requestFrame(loop);return;}
       }
       if (shopState !== 'closed') shopEnterT = Math.min(1, shopEnterT + dt / 0.3);
       else if (shopEnterT > 0)    shopEnterT = Math.max(0, shopEnterT - dt / 0.2);

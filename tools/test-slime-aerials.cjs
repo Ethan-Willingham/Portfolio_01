@@ -3,6 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:a
 function fixture(tuning={}) {
   const math=Object.create(Math);math.random=()=>.3;
   const w = {Math:math, TILE:32,SKY_ROWS:16,COLS:320,PLAYER_W:22,PLAYER_H:26,DECK_LEFT_COL:149,
+    bathsOpenForTrade:()=>w.ENABLE_BATH,
     player:{x:100,y:486,vx:0,vy:0},tileAt:(r,c)=>r>=16?{type:'stone'}:null,
     solidAt:(x,y,wi,h)=>y+h-1>=512,liquidSampleCircle:()=>({wet:0})};
   vm.createContext(w); vm.runInContext(fs.readFileSync('js/sluice/348-sky-slimes.js','utf8'),w);

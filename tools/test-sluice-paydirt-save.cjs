@@ -31,6 +31,7 @@ var c = {
   skySlimes:[], SKY_SLIME_MAX:2, siphon:{tank:[0,0,0,0],passenger:null}, bathGuests:[], bathServed:0,
   forgeStock:{coal:0,iron:0,flint:0,steel:1}, hearthJob:{stage:'idle',hits:0},
   hearthBeds:{boiler:{fuelSeconds:0},forge:{fuelSeconds:0}}, cam:{snap:false},
+  millOpenForTrade:function(){return true;},
   sluiceStationOpen:false, gameOver:false, gameWon:false, lunarActive:false, gamePhysicsBlocked:false,
   setTimeout:()=>1, introPhase:'warmup', // not in play: saves are written on the spot
   getMaxCargo:function(){return 5+(c.upgrades.cargoLevel-1)*4;},
@@ -70,10 +71,15 @@ function ready() {
 c.paydirtReset(); c.paydirt.seed=12345;
 function checkStarterStock() {
   assert.equal(c.paydirtUsed(),0);
-  assert.deepEqual(plain(c.paydirt.stored),{topsoil:8});
+  assert.deepEqual(plain(c.paydirt.stored),{});
+  assert.deepEqual(plain(c.paydirt.discovered),{});
 }
 checkStarterStock();
-c.paydirt.stored.topsoil=0; // Isolate what gets collected and deposited below.
+// An actual stockpile saved by the old opening still belongs to that player.
+c.paydirtRestore({stored:{topsoil:8},discovered:{topsoil:true}});
+assert.equal(c.paydirtStored(),8);
+assert.equal(c.paydirt.discovered.topsoil,true);
+c.paydirtReset(); c.paydirt.seed=12345;
 for (var i=0;i<40;i++) c.paydirtCollect('dirt',1,0);
 for (i=0;i<20;i++) c.paydirtCollect('stone',1,1);
 assert.equal(c.paydirtDeposit(),60);
@@ -149,7 +155,9 @@ var beforeDeathMoney=c.money, beforeDeathStored=c.paydirtStored();
 c.gameOver=true; c.applyDeathPenalty._done=false;
 c.saveNow('test-dead-unload');
 var dead=c.saveLoadEnvelope();
-assert.equal(dead.profile.money,beforeDeathMoney-Math.floor(beforeDeathMoney*.1));
+assert.equal(dead.profile.money,beforeDeathMoney-Math.min(250, Math.floor(beforeDeathMoney*.1)));
+assert.equal(c.salvageFee(129),12,'Small balances cost 10% rounded down');
+assert.equal(c.salvageFee(24000),250,'Late-game savings have a fixed maximum exposure');
 assert.equal(Object.keys(dead.paydirt.held).length,0);
 assert.equal(dead.paydirt.stored.shale,5);
 assert.equal(dead.paydirt.pending.count,12);
@@ -180,7 +188,8 @@ var nextKey=(c.saveCounter+1)%2===0 ? c.SAVE_KEY_B : c.SAVE_KEY_A;
 storage.set(nextKey,'{broken');
 assert.equal(c.saveLoadEnvelope().n,valid.n);
 c.saveWipe();
-assert.equal(storage.size,0);
+assert.deepEqual(Array.from(storage.entries()),[['sluice.valley.started','1']],
+  'New Game clears both save slots without reimporting the previous valley');
 checkStarterStock();
 assert.equal(c.paydirt.pending,null);
 // Mobile browsers may deliver visibilitychange and pagehide in either order.

@@ -14,11 +14,13 @@
   function bathPlaySound(name, gain, rate) {
     if (typeof sfxPlay === 'function') sfxPlay(name, { gain: gain, rate: rate });
   }
-  function bathPlayLearn(g, key) {
+  // Guests remember their own antics too. The mosaic tracks the
+  // keeper's tricks, including a chain started with one throw.
+  function bathPlayLearn(g, key, passive) {
     if (typeof bathMemory !== 'function') return;
     var m = bathMemory(g);
     if (m) m[key] = Math.min(9999, (m[key] || 0) + 1);
-    if (typeof bathStarLight==='function') bathStarLight(g,key);
+    if (!passive && typeof bathStarLight==='function') bathStarLight(g,key);
   }
   function bathPlayFixture(key) {
     var f = typeof bathFixture === 'function' ? bathFixture(key) : null;
@@ -129,10 +131,12 @@
     s._bathBoardTime = 0; s._bathBoardCool = 0.52; s._playSupport = null;
     s._ground = s.settled = false; s.squashV = -2.7;
     t.speed = -Math.min(390, 100 + stroke * 11);
-    bathPlayLearn(g, 'dives');
+    if (t.pressed > 0) g.playTime = 3;
+    bathPlayLearn(g, 'dives', !(g.playTime > 0));
     bathPlaySound('jello-wobble', 0.44, 1.25 - 0.14 * mass);
   }
   function bathBoardStep(t, pick, h) {
+    if (t.pressed > 0) t.pressed -= h;
     var force = -158 * t.q - 5.8 * t.speed;
     if (pick && pick.key === 'board') {
       var load = bathPlayClamp(22 + pick.y - pick.sy, 0, 55);
@@ -341,7 +345,10 @@
     if (wet) {
       if (pulse) {
         if (typeof liquidToolImpulse === 'function') {
-          liquidToolImpulse(t.x, t.y - 7, 33, 0, -58 * t.power);
+          // A resting nozzle ripples the surface. Save the full 232-unit
+          // impulse for a burst so the idle spray cannot empty the tub.
+          var burst = (t.power - 1) / 3;
+          liquidToolImpulse(t.x, t.y - 7, 33, 0, -20 - 212 * burst);
         }
         var count = t.power > 1 ? 8 : 4;
         for (var i = 0; i < count && t.foam.length < 80; i++) {
@@ -377,7 +384,9 @@
       s.spin += dt * lift * dx / span * 3.2;
     }
     if (typeof bathJetLift === 'function') bathJetLift(g, t.power, dt);
-    if (!(s._jetCool > 0)) { s._jetCool = 1.8; bathPlayLearn(g, 'bubbles'); }
+    if (!(s._jetCool > 0)) { s._jetCool = 1.8; bathPlayLearn(g, 'bubbles', true); }
+    // A tap must register even if the guest has just learned the idle stream.
+    if (t.pulse > 0 && bathTool.held !== g && typeof bathStarLight==='function') bathStarLight(g,'bubbles');
   }
 
   // Water receives each edge's actual velocity via the same moving-boundary
@@ -536,7 +545,10 @@
       var gear = bathPlayFixture(key);
       if (gear) t.mount = gear.x = bathBucketBerth(gear.x, bathToolBounds().curve);
     }
-    if (key === 'board' && t.q < 4) t.speed += 195;
+    if (key === 'board') {
+      t.pressed = 0.6;
+      if (t.q < 4) t.speed += 195;
+    }
     if (key === 'raft') {
       if (!pick.moved) bathRaftKick(t, pick.sx, pick.sy, 0, 135);
       var f = bathPlayFixture(key);

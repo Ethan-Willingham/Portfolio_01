@@ -65,6 +65,9 @@
     var t = bathTool;
     if (t.held) {
       if (quiet) { t.held.s.vx = 0; t.held.s.vy = 0; }
+      // A gentle drop counts too. Keep enough time for the board to
+      // compress and rebound before the guest reaches the water.
+      else t.held.playTime = 3;
       t.held = null;
       if (!quiet) sfxPlay('ui-click');
     }

@@ -4,7 +4,10 @@
      without ever feeding render deformation back into collision energy.
      These are guests, independent of the parked underground NPC brains. */
   var skySlimes = [];
-  var SKY_SLIME_FIRST_DELAY = 6; // First fall is 30s before the opening sunset.
+  // No automatic visitors in the main game while their introduction is undecided.
+  // The standalone bathhouse preview still needs a stream of guests.
+  var SKY_SLIME_AUTO_ARRIVALS = typeof bathPreview !== 'undefined' && bathPreview;
+  var SKY_SLIME_FIRST_DELAY = 6;
   var skySlimeNext = SKY_SLIME_FIRST_DELAY;
   var skySlimeFirstArrival = true;
   var skySlimeSerial = 1;
@@ -127,7 +130,7 @@
     skySlimeDust.length = 0;
     skySlimeSerial = data && isFinite(data.serial) ? Math.max(1, data.serial) : 1;
     skySlimeNext = data && isFinite(data.next) ? skySlimeClamp(data.next, 3, 100) : 7;
-    // Existing saves retain their normal surface-only arrival schedule.
+    // Preserve the timer for saves without letting a reload start it.
     skySlimeFirstArrival = !!(data && data.firstArrival === true);
     var list = Array.isArray(data) ? data : data && data.slimes;
     if (!Array.isArray(list)) return;
@@ -596,7 +599,9 @@
 
   function skySlimeVisitTick(dt) {
     if (typeof ENABLE_BATH === 'undefined' || !ENABLE_BATH || !bathPickSite()) return;
-    var door = (banyaDoorX0 + banyaDoorX1) * 0.5;
+    var open = bathsOpenForTrade();
+    // Until the lodge opens, keep the visitors at play in the street.
+    var door = open ? (banyaDoorX0 + banyaDoorX1) * 0.5 : (DECK_CENTER_COL + 5) * TILE;
     for (var i = skySlimes.length - 1; i >= 0; i--) {
       var s = skySlimes[i];
       s.hopIn -= dt;
@@ -616,7 +621,8 @@
         }
         continue;
       }
-      if (s.visit === 'wander' && s.visitT > 7 + s.seed * 6) {
+      if (!open && s.visit === 'seek') { s.visit = 'wander'; s.visitT = 0; }
+      if (open && s.visit === 'wander' && s.visitT > 7 + s.seed * 6) {
         s.visit = 'seek'; s.visitT = 0;
       }
       if (s.visit === 'depart' && (s.visitT > 14 || Math.abs(s.x - s.departX) > TILE * 9)) {
@@ -662,10 +668,8 @@
   function skySlimeTick(dt) {
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.1);
-    // The opening fall keeps its appointment while the rig is mining.
-    // Later arrivals retain the surface-only schedule and population cap.
     var carried = typeof siphon !== 'undefined' && siphon && siphon.passenger ? 1 : 0;
-    if (player && (skySlimeFirstArrival || player.y < (SKY_ROWS + 6) * TILE) &&
+    if (SKY_SLIME_AUTO_ARRIVALS && player && (skySlimeFirstArrival || player.y < (SKY_ROWS + 6) * TILE) &&
         skySlimes.length + carried < SKY_SLIME_MAX) {
       skySlimeNext -= dt;
       if (skySlimeNext <= 0 && skySlimeSpawn()) {
@@ -999,6 +1003,7 @@
   }
 
   function skySlimeDraw() {
+    if (typeof migrationSky === 'function') migrationSky();
     ctx.save();
     for (var i = 0; i < skySlimes.length; i++) {
       var s = skySlimes[i];

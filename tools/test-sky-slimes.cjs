@@ -5,32 +5,38 @@ function world() {
  let seed=71;
  const randomMath=Object.create(Math);
  randomMath.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
- const ctx = { console, Math:randomMath, TILE:32, SKY_ROWS:4,COLS:320,PLAYER_W:22,PLAYER_H:26, DECK_LEFT_COL:149,
+ const ctx = { console, Math:randomMath, TILE:32, SKY_ROWS:4,COLS:320,PLAYER_W:22,PLAYER_H:26, DECK_LEFT_COL:149,DECK_CENTER_COL:160,
+ playerBodyScale:()=>({x:1,y:1}), playerFxLandOffset:()=>0,
  player:{x:4500,y:1000}, tileAt:(r,c)=>r>=4?{type:'stone'}:null,
  solidAt:(x,y,w,h)=>y+h>=128, liquidSampleCircle:()=>({wet:0,type:0}) };
- vm.createContext(ctx); vm.runInContext(fs.readFileSync('js/sluice/348-sky-slimes.js','utf8'),ctx);
+ vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync('js/sluice/020-state.js','utf8').match(/function steadyNumbers\(o\) \{[^]*?\n  \}/)[0],ctx);
+ for(const file of ['069-rig-hull','348-sky-slimes'])vm.runInContext(fs.readFileSync('js/sluice/'+file+'.js','utf8'),ctx);
  return ctx;
 }
 let reports=[];
 const opening=world();opening.skySlimeReset();
 assert.equal(opening.skySlimes.length,0,'fresh runs have no hard slimes');
-assert.equal(opening.skySlimeNext,90);
-assert.equal(opening.skySlimeFirstArrival,true);
-// The opening appointment advances underground, including across a save.
-for(let n=0;n<450;n++)opening.skySlimeTick(.1);
-assert.equal(opening.skySlimes.length,0,'no early fall');
+// Neither staying in town nor digging should start the old first-fall timer.
+function noArrivals(y) {
+ opening.player.y=y;
+ const next=opening.skySlimeNext;
+ for(let n=0;n<1800;n++)opening.skySlimeTick(.1);
+ assert.equal(opening.skySlimes.length,0,'automatic arrivals are paused');
+ assert.equal(opening.skySlimeNext,next,'the arrival clock stays paused');
+}
+noArrivals(100);
+noArrivals(1000);
 const waiting=JSON.parse(JSON.stringify(opening.skySlimeSave()));
 opening.skySlimeReset();opening.skySlimeRestore(waiting);
-assert.equal(opening.skySlimeNext,waiting.next);assert.equal(opening.skySlimeFirstArrival,true);
-for(let n=0;n<451;n++)opening.skySlimeTick(.1);
-assert.equal(opening.skySlimes.length,1,'first fall arrives underground before sunset');
-assert.equal(opening.skySlimeFirstArrival,false);
-const repeat=opening.skySlimeNext;assert(repeat>=28&&repeat<=46);
-for(let n=0;n<400;n++)opening.skySlimeTick(.1);
-assert.equal(opening.skySlimeNext,repeat,'later arrivals wait for the rig to return');
-opening.skySlimeReset();opening.skySlimeRestore({next:7,serial:1,slimes:[]});
-assert.equal(opening.skySlimeFirstArrival,false,'legacy saves keep their original schedule');
-opening.skySlimeTick(.1);assert.equal(opening.skySlimeNext,7);
+noArrivals(100);
+opening.skySlimeRestore({next:3,firstArrival:false,serial:1,slimes:[]});
+noArrivals(100);
+const visitor=opening.skySlimeSpawn(4000,-320);
+const populated=JSON.parse(JSON.stringify(opening.skySlimeSave()));
+opening.skySlimeReset();opening.skySlimeRestore(populated);
+assert.equal(opening.skySlimes.length,1,'keep existing visitors on load');
+assert.equal(opening.skySlimes[0].id,visitor.id);
 for (const fps of [30,60,144]) {
  const w=world(); const s=w.skySlimeSpawn(4000,-320);s.vx=0;s.bounce=.81;
  let impacts=[], prev=s.vy, minY=s.y, maxBelow=0;
@@ -64,7 +70,7 @@ for(const s of w.skySlimes)assert(s.r>=22&&s.r<=27);
 const capacity=world();
 for(let i=0;i<1;i++)capacity.skySlimeSpawn(100+i*90,-300);
 capacity.siphon={passenger:{id:99}};
-capacity.player.y=100;capacity.skySlimeNext=.01;capacity.skySlimeTick(.1);
+capacity.SKY_SLIME_AUTO_ARRIVALS=true;capacity.player.y=100;capacity.skySlimeNext=.01;capacity.skySlimeTick(.1);
 assert.equal(capacity.skySlimes.length,1,'a carried guest reserves its population slot');
 const pair=world();
 const a=pair.skySlimeRelease({x:1000,y:50},1000,50,170,0);

@@ -106,14 +106,24 @@
         row(bathSymbol('star'),t[1]+(earned?' <span>Discovered</span>':''),t[2],'',earned);
       });
       var ids=bathGuests.map(function(g){return g.s.id;}).concat(bathHouse.ledger.slice().reverse());
+      var departed=[],present=0;
       if(p3.archive)p3.archive.slice().reverse().forEach(function(r){if(r.id)ids.push(r.id);});
       ids.filter(function(id,i){return ids.indexOf(id)===i;}).forEach(function(id){
         var g=bathGuests.find(function(x){return x.s.id===id;}),record=bathHouse.records[id]||{},body=bathResident(id);
-        if(!g&&!body)return;
+        if(!g&&!body){
+          if(departed.length<4)departed.push(p3Name(id));
+          return;
+        }
+        present++;
         var who=g||{s:{id:id}}, desc=bathTrait(who);
         var badge=g?(g.paid?'Leaving':g.revisit?'Playing':bathMood(g)):(record.visits||1)+((record.visits||1)===1?' visit':' visits');
         if(record.comfortC)desc+=' · Likes '+Math.round(record.comfortC)+'°C';
-        if(record.bond>=15&&record.buddy)desc+=(record.bond>=30?'<br>Returns with ':'<br>Befriending ')+p3Name(record.buddy);
+        if(record.bond>=15&&record.buddy){
+          var buddy=bathResident(record.buddy), pair=record.bond>=30&&body&&!bathGuests.length&&buddy;
+          var nearby=buddy||bathGuests.some(function(other){return other.s.id===record.buddy;});
+          var relation=pair?'Returns with ':record.bond>=30?'Friends with ':nearby?'Befriending ':'Met ';
+          desc+='<br>'+relation+p3Name(record.buddy);
+        }
         var tricks=[];
         if(record.dives)tricks.push(record.dives+(record.dives===1?' board jump':' board jumps'));
         if(record.bubbles)tricks.push(record.bubbles+(record.bubbles===1?' bubble lift':' bubble lifts'));
@@ -128,14 +138,15 @@
         row(face,p3Name(id)+' <span>'+badge+'</span>',desc,
           g?(g.revisit&&!g.paid?bathBtn('home-'+id,'Home'):''):bathBtn('call-'+id,'Call back',false,bathGuests.length>=2),!!g);
       });
-      if(!ids.length&&!next)h+='<p>'+(bathCanServe()?'The next visitor will come in soon.':'Warm the water to 30°C to welcome your first guest.')+'</p>';
+      if(!present&&!next)h+='<p>'+(bathCanServe()?'The water is ready. No visitors in line.':'Warm at least 40 L to 30–48°C to welcome guests.')+'</p>';
+      if(departed.length)h+='<p>Back in the sky · '+departed.join(' · ')+'</p>';
     }else if(bathDesk==='supply'){
       var water=bathDelivery('water'),coal=bathDelivery('coal');
       row(bathSymbol('water'),'Spring water',water.quantity?'50 L for the tap, pools or hose.':'At least 250 L in reserve.',
         bathBtn('supply-water',water.quantity?'$'+water.price:'Full',false,!water.quantity));
       row(bathSymbol('coal'),'Boiler coal',coal.quantity?(coal.quantity===1?'One piece':'Two pieces')+' for the firebox.':'The coal bin is full.',
         bathBtn('supply-coal',coal.quantity?'$'+coal.price:'Full',false,!coal.quantity));
-      h+='<p>Or collect water and fuel in the valley. Each warm soak earns $75 and a shell.</p>';
+      h+='<p>Or collect water and fuel in the valley. Each new guest pays $'+BATH_VISIT.pay+' and a shell.</p>';
     }else if(bathDesk==='stones'){
       h+='<p>Fit once, then switch for free. Choose one water treatment at a time.</p>';
       Object.keys(bathStones).forEach(function(k,i){
@@ -154,7 +165,7 @@
       });
     }
     return h+'</div><p class="bn-status" role="status">'+(bathDockStatus && hearthToolTime<bathDockUntil?bathDockStatus:
-      guest?(bathHouse.stars===31?'All five stars are lit in the mosaic.':'Each new trick lights a star in the mosaic.'):
+      guest?(bathHouse.stars===31?'All five stars are lit in the mosaic.':'Help a guest do a trick to light a star.'):
       bathDesk==='stones'?p3.shells+(p3.shells===1?' shell':' shells')+' · Shiny ore stays in your cargo.':
       bathDesk==='supply'?'$'+money+' · '+Math.floor(bathWaterCount()/100)+' L · '+forgeCount('coal')+' coal':
       bathDesk==='pools'?'Each pool draws up to 10 L from storage.':'Install or remove any toy for free.')+'</p>';

@@ -56,6 +56,15 @@
     mc.lineJoin = 'round';
     mc.stroke(m.openPath);
     mc.restore();
+    // Store a reduced copy of the carved openings in blue. Linear sampling
+    // then gives reflections a soft edge, without blurring the waterline
+    // (red/green). The mask origin and dimensions are whole tiles.
+    mc.save();
+    mc.globalCompositeOperation = 'lighter';
+    mc.setTransform(1 / TILE, 0, 0, 1 / TILE, -m.x / TILE, -m.y / TILE);
+    mc.fillStyle = '#00f';
+    mc.fill(m.openPath);
+    mc.restore();
     m.revision++;
     return m;
   }

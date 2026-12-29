@@ -1,11 +1,12 @@
   // Seconds here describe the carriage (one newly cleared square), not
   // cutting speed. Cutting still uses DRILL_SPEED and the material's HP.
-  // All seven machines share the same collision and mineral yield rules.
+  // The slow heads also draw less fuel per second under load. Per metre
+  // they still burn more than faster heads, so every upgrade adds reach.
   var DRILL_MODELS = [null,
-    {name:'Rusty Auger',   radius:6.20, spin:15.8, load:1.00, travel:.240, pause:.030, fuel:1, color:'#c88651',
+    {name:'Rusty Auger',   radius:6.20, spin:15.8, load:1.00, travel:.240, pause:.030, fuel:.58, color:'#c88651',
       feature:'A worn steel wheel that kicks back against hard rock.'},
-    {name:'Workshop Auger',radius:6.35, spin:17.8, load:.82,  travel:.220, pause:.028, fuel:1, color:'#bdd2cc',
-      feature:'A smoother drive feeds the cutter faster between blocks.'},
+    {name:'Workshop Auger',radius:6.35, spin:17.8, load:.82,  travel:.220, pause:.028, fuel:.82, color:'#bdd2cc',
+      feature:'The new gearing cuts coal and copper in half the time.'},
     {name:'Carbide Tooth', radius:6.55, spin:19.4, load:.74,  travel:.204, pause:.025, fuel:1, color:'#e5b55f',
       feature:'Carbide tips bite into tougher ore with less kickback.'},
     {name:'Tungsten Jaw',  radius:6.85, spin:16.6, load:1.04, travel:.190, pause:.022, fuel:1, color:'#ff9e59',

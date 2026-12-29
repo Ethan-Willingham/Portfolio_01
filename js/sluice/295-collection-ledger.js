@@ -25,8 +25,8 @@
   // (047-save.js, additive fields with safe defaults for old saves).
 
   // ----- Tunables -----
-  var SEAM_EXTRACT_S = 2.5;        // crescendo length before the award lands
-  var SEAM_REWARD = 25000;         // dollars for securing the core sample
+  var SEAM_EXTRACT_S = 1.45;        // crescendo length before the award lands
+  var SEAM_REWARD = 1800;         // dollars for securing the core sample
   var SEAM_PLATE_PRE_S = 0.35;     // beat of gold dim before the plate drops
   var SEAM_PLATE_SLIDE_S = 0.45;   // plate descent time
   var SEAM_PLATE_BOUNCE_S = 0.55;  // damped landing bounce
@@ -196,6 +196,32 @@
     if (!seamExtractTiles) return;
     var tiles = seamExtractTiles;
     money += SEAM_REWARD;
+    // A fault rather than an ending. The two rows can be reached from
+    // any side. Do not replace ore a player left in an adjacent shaft.
+    if(valley){
+      seamComplete=true;seamExtractTiles=null;
+      tiles.forEach(function(t){
+        var old=world[t.r][t.c];
+        if(old&&old.type==='greatseam'){
+          world[t.r][t.c]=null;
+          markTerrainCleared(t.r,t.c,old);
+        }
+      });
+      var floor=SKY_ROWS+399;
+      for(var i=-2;i<=2;i++){
+        var c=DECK_CENTER_COL+i,t=world[floor][c];
+        if(t&&(t.type==='stone'||t.type==='dirt')){
+          world[floor][c]=null;
+          markTerrainCleared(floor,c,t);
+        }
+      }
+      miningCore();
+      sfxPlay('discovery',{gain:1.1});
+      valley.notice='The floor gave way. Brake with Space or follow the western tunnel.';
+      valley.noteTime=8;
+      saveNow('break');
+      return;
+    }
     // The seam tiles convert to normal gold ore, so the chamber stays
     // interesting but the event is once per save.
     for (var k = 0; k < tiles.length; k++) {
@@ -431,7 +457,7 @@
       drawSeamCyrText('ЖИЛА', midX - Math.floor(cyrW / 2), starY + 38, 2, '#e8b830');
 
       // EXPEDITION COMPLETE with ink-bleed halo.
-      var tStr = 'EXPEDITION COMPLETE';
+      var tStr = typeof valley!=='undefined'&&valley?'GREAT SEAM STRUCK':'EXPEDITION COMPLETE';
       var tScale = (pw < 720) ? 2 : 3;
       var tw = stencilTextWidth(tStr, tScale);
       var tX = midX - Math.floor(tw / 2);
@@ -487,7 +513,7 @@
       var sStr = 'SLUICE';
       var sW = stencilTextWidth(sStr, 3);
       drawStencilText(sStr, midX - Math.floor(sW / 2), bpY + bpH + 16, 3, '#d4a838');
-      var fStr = 'THE DIG CONTINUES...';
+      var fStr = typeof valley!=='undefined'&&valley&&!valley.found.shell?'THE WESTERN EDGE RINGS HOLLOW':'THE DIG CONTINUES...';
       var fW = stencilTextWidth(fStr, 1);
       drawStencilText(fStr, midX - Math.floor(fW / 2), bpY + bpH + 42, 1, 'rgba(216,210,196,0.75)');
 

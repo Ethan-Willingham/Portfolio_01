@@ -240,6 +240,41 @@ window.__waterContourTest = {
       source.restore(); g.liquid.getReflection=original;
     }
   },
+  shelfReflection: function () {
+    // A flat pool one tile below the shelf sees another room above the
+    // rock on the left and a tall, open chamber on the right. A changing
+    // light isolates reflected colour from the water's own gradient.
+    this.scene(false, { topGap: 5*TILE, gap: 0 });
+    var g=liquidWGPU, original=g.liquid.getReflection, fixture={};
+    g.update(1/60); // Upload the same collision grid used while playing.
+    var view=Object.assign(g.liquid.getView(), {
+      dpws:2, airborneSnow:null, workLamp:null, glintTime:0, windTravel:0
+    });
+    var source=g.mainCanvas.getContext('2d');
+    var strip=document.createElement('canvas');
+    strip.width=161; strip.height=1;
+    var layer=strip.getContext('2d',{willReadFrequently:true});
+    function sample(color) {
+      source.fillStyle=color; source.fillRect(0,0,canvas.width,canvas.height);
+      g.draw(view);
+      layer.clearRect(0,0,strip.width,1);
+      layer.drawImage(g.renderCanvas,80-12*TILE,-(12*TILE+30));
+      return layer.getImageData(0,0,strip.width,1).data;
+    }
+    source.save(); source.resetTransform();
+    try {
+      g.liquid.getReflection=function() {
+        return {world:fixture,time:0,x:0,y:0,pulse:0,rigX:0,rigY:0,wet:0,speed:0};
+      };
+      var light=sample('#fff'), dark=sample('#000');
+      function response(x) { return light[x*4]-dark[x*4]; }
+      var jump=0;
+      for(var x=1;x<strip.width;x++) jump=Math.max(jump,Math.abs(response(x)-response(x-1)));
+      return {blocked:response(0), open:response(160), jump:jump};
+    } finally {
+      source.restore(); g.liquid.getReflection=original;
+    }
+  },
   scene: function (surface, contact) {
     var opts = contact && typeof contact === 'object' ? contact : {};
     var row = surface ? SKY_ROWS : SKY_ROWS + 12, col = 80;
@@ -499,6 +534,10 @@ async function main() {
           assert.equal(sample.gap, 0, 'A detached drop cannot fill the air behind it');
           assert(sample.drop > 100, 'The last drop remains visible');
         }
+        const shelf = await call('shelfReflection');
+        console.log('Reflection below shelf', shelf);
+        assert(shelf.blocked < 4 && shelf.open > 45, 'The shelf blocks the upstairs light while the open pool reflects it');
+        assert(shelf.jump < 12, 'The reflected roof fades without a vertical tile seam');
       }
       console.log('Scene', await call('scene'));
       const sealed = await call('discovery', 'sealed');

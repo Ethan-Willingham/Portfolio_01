@@ -14,6 +14,8 @@ function fixture() {
     tileAt: () => null, bathPickSite: () => true,
     banyaDoorX0: 4700, banyaDoorX1: 4732,
   };
+  // This fixture exercises service after the lodge opens.
+  s.bathsOpenForTrade = () => s.ENABLE_BATH;
   vm.createContext(s);
   for (const file of ['340-jello', '347-slime-locomotion', '347-surface-slimes',
     '348-sky-slimes', '074-bath-motion', '074-bath-service']) {
@@ -114,7 +116,7 @@ for (const kind of ['resident', 'rock', 'rig', 'terrain']) {
   assert.equal(s.bathGuests[0], guest, kind + ' keeps the same paid guest indoors');
   assert.equal(s.jelloBodies.length, before, kind + ' creates no overlapping body');
   assert.deepEqual([guest.s.x, guest.s.y], waiting);
-  assert.equal(s.money, 75); assert.equal(s.bathServed, 1); assert.equal(s.shells, 1);
+  assert.equal(s.money, s.BATH_VISIT.pay); assert.equal(s.bathServed, 1); assert.equal(s.shells, 1);
   clear(); s.bathGuestTick(1 / 60);
   assert.equal(s.bathGuests.length, 0, kind + ' releases immediately when clear');
   assert.equal(s.jelloBodies.length, before + 1);
@@ -122,7 +124,7 @@ for (const kind of ['resident', 'rock', 'rig', 'terrain']) {
   assert.equal(s.jelloBodies.filter(b => b.surfaceSlime.id === guest.s.id).length, 1);
   for (let n = 0; n < 4; n++) s.bathGuestTick(1 / 60);
   assert.equal(s.jelloBodies.length, before + 1, kind + ' never duplicates the release');
-  assert.equal(s.money, 75); assert.equal(s.bathServed, 1); assert.equal(s.shells, 1);
+  assert.equal(s.money, s.BATH_VISIT.pay); assert.equal(s.bathServed, 1); assert.equal(s.shells, 1);
 }
 {
   const s = fixture(), x = (s.banyaDoorX0 + s.banyaDoorX1) / 2, y = s.SKY_ROWS * s.TILE - 38;

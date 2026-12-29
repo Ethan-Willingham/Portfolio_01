@@ -256,6 +256,9 @@
       case 'magma':      return BG.bgMagma;
       case 'crystal':    return BG.bgCrystal;
       case 'mantle':     return BG.bgMantle;
+      case 'coquina':    return '#301e1c';
+      case 'glacier':    return '#0a2236';
+      case 'starfall':   return '#110f22';
     }
     return BG.bgBedrock;
   }
@@ -1566,58 +1569,49 @@
   }
 
 
-  // Pay-out terminal — slim vertical cabinet with green LCD, gold coin slot,
-  // and a receipt paper slot. COLD STORAGE since the v24.138 depot v2 (the
-  // cashier BOOTH is the pay point now); kept per the windsock precedent.
-  function drawPayoutTerminal(x, groundY, time, active) {
-    var W = 16, H = 36;
-    var top = groundY - H;
+  // Brass sight glass on the other side of the island. A telltale on
+  // the cap turns green when the rig's tank is full.
+  function drawDepotSightGlass(x, groundY, active) {
+    var top = groundY - 36;
+    var fill = active ? Math.max(0, Math.min(1, player.fuel / getMaxFuel())) : 0;
     ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x - 1, top - 1, W + 2, H + 2);
-    drawRivetedPlate(x, top, W, H);
-    // "PAY OUT" label (tiny)
-    ctx.font = 'bold 3px ' + UI_FONT;
-    ctx.fillStyle = BLD.cream;
-    ctx.textAlign = 'center';
-    ctx.fillText('PAY OUT', x + W / 2, top + 4);
-    ctx.textAlign = 'left';
-    // Green LCD screen
-    ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x + 1, top + 6, W - 2, 7);
-    ctx.fillStyle = '#0a1a12';
-    ctx.fillRect(x + 2, top + 7, W - 4, 5);
-    // Digits — green segmented
-    ctx.font = 'bold 4px ' + UI_FONT;
-    ctx.fillStyle = active ? '#5cffb0' : '#3a8060';
-    ctx.textAlign = 'center';
-    ctx.fillText(String(Math.floor(money)).padStart(5, '0'), x + W / 2, top + 11, W - 5);
-    ctx.textAlign = 'left';
-    // Gold ₽ coin
-    var cx2 = x + W / 2, cy2 = top + 18;
-    ctx.fillStyle = BLD.outline;
-    ctx.beginPath();
-    ctx.arc(cx2, cy2, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = BLD.goldBase;
-    ctx.beginPath();
-    ctx.arc(cx2, cy2, 2.8, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(x, top, 16, 36);
+    ctx.fillRect(x + 4, top - 5, 8, 6);
+    ctx.fillStyle = !active ? BLD.metalDark : fill === 1 ? '#64d598' : BLD.goldBright;
+    ctx.fillRect(x + 5, top - 4, 6, 4);
+    ctx.fillStyle = active ? BLD.cream : BLD.metalLight;
+    ctx.fillRect(x + 6, top - 4, 2, 2);
+    drawRivetedPlate(x - 1, top, 18, 4);
+    drawRivetedPlate(x - 1, groundY - 7, 18, 7);
+    ctx.fillStyle = BLD.goldDark;
+    ctx.fillRect(x + 1, top + 4, 14, 25);
     ctx.fillStyle = BLD.goldPale;
-    ctx.fillRect(cx2 - 1, cy2 - 1, 1, 1);
-    ctx.font = 'bold 4px ' + UI_FONT;
-    ctx.fillStyle = BLD.outline;
-    ctx.textAlign = 'center';
-    ctx.fillText('P', cx2, cy2 + 1.5);
-    ctx.textAlign = 'left';
-    // Receipt slot at bottom (cream paper sticking out)
-    ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x + 2, top + H - 10, W - 4, 6);
+    ctx.fillRect(x + 1, top + 4, 1, 25);
+    ctx.fillRect(x + 13, top + 4, 1, 25);
+    ctx.fillStyle = '#152328';
+    ctx.fillRect(x + 3, top + 4, 10, 25);
+    ctx.fillStyle = '#274044';
+    ctx.fillRect(x + 4, top + 5, 8, 23);
+    if (fill > 0) {
+      var band = 23 * fill;
+      ctx.fillStyle = '#bd6525';
+      ctx.fillRect(x + 4, top + 28 - band, 8, band);
+      ctx.fillStyle = '#e99e39';
+      ctx.fillRect(x + 5, top + 28 - band, 5, band);
+      ctx.fillStyle = BLD.goldPale;
+      ctx.fillRect(x + 4, top + 28 - band, 8, 1);
+    }
+    ctx.fillStyle = 'rgba(255,255,238,.44)';
+    ctx.fillRect(x + 5, top + 6, 1, 20);
     ctx.fillStyle = BLD.cream;
-    ctx.fillRect(x + 3, top + H - 9, W - 6, 4);
+    for (var i = 0; i < 9; i++) {
+      var w = i % 4 === 0 ? 4 : 2;
+      ctx.fillRect(x + 12 - w, top + 6 + 2.5 * i, w, .8);
+    }
     ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x + 5, top + H - 8, 1, 1);
-    ctx.fillRect(x + 8, top + H - 7, 1, 1);
-    ctx.fillRect(x + 5, top + H - 6, 1, 1);
+    ctx.fillRect(x + 3, groundY - 5, 10, 3);
+    ctx.fillStyle = BLD.redBase;
+    ctx.fillRect(x + 4, groundY - 4, 8, 1);
   }
 
   // Old-school cream-bodied gas pump — brass globe finial, large round
@@ -2361,31 +2355,8 @@
   }
 
 
-  // ----- Frontier Soviet gas station (refuel + auto-deposit) -----
-  // ONE unified gas-station silhouette: a wide flat canopy over a small
-  // pump island, with the parking zone clearly marked in the middle.
-  // The fuel pump (left) and payout terminal (right) double as canopy
-  // supports — keeps the whole installation visually integrated instead
-  // of reading as two separate machines.
-  //
-  // Layout (88 wide × ~80 tall):
-  //   ╔═══════════════════════╗   sign on canopy
-  //   ╠═══════════════════════╣   canopy (red-trimmed)
-  //   ║      ⬇ chevron       ║   bobbing parking marker, hanging lamp
-  //   ⛽   |───park here───|   📦   pump | parking pad | payout terminal
-  //   ─── hazard-striped pad ───
-  //
-  // The pumpPadRect hit zone sits exactly under the parking arrow so the
-  // player can see where to drive. Refuel + auto-deposit both arm here.
-  // v25.37 — restored the ORIGINAL pre-depot gas station VERBATIM from the
-  // archived alpha history (v24.138, commit a5f2d12: the exact code the
-  // v24.139 ЗАПРАВКА depot v2 replaced). The owner preferred this simpler
-  // bay: a "floating" wood-shelf canopy on two iron posts over a spaced pump
-  // + pay-out terminal, sky showing through the gaps, hanging oil lamp +
-  // REFUEL and DEPOSIT painted above each machine.
-  // The v2 depot helpers (drawDepotCanopy /
-  // drawCashBooth / drawFuelTank) stay defined as cold storage. Hit zone
-  // (pumpPadRect) untouched — refuel + auto-deposit still arm there.
+  // The fuel island straddles the marked stop. Both gauges read the
+  // rig's tank while the tracks are over the stripes.
   function drawPumpPad() {
     var pad = pumpPadRect();
     var groundY = DECK_ROW * TILE;
@@ -2406,7 +2377,7 @@
     // Layout — components are SPACED (not packed) so the gas-station bay
     // reads as open. Sky shows through inter-component gaps which sells
     // the drive-up feel:
-    //   leftPost(6) → 8 gap → pump(16) → 10 gap → pad(64) → 10 gap → terminal(16) → 8 gap → rightPost(6)
+    //   leftPost(6) → 8 gap → pump(16) → 10 gap → pad(64) → 10 gap → gauge(16) → 8 gap → rightPost(6)
     var pumpW = 16;
     var termW = 16;
     var postW = 6;
@@ -2433,8 +2404,8 @@
     // ---------- Old-school fuel pump (left of pad, with 10 px gap) ----------
     drawFuelPump(pumpX, groundY, t, active);
 
-    // ---------- Payout terminal (right of pad, with 10 px gap) ----------
-    drawPayoutTerminal(termX, groundY, t, active);
+    // Glass fuel gauge to the right of the pad.
+    drawDepotSightGlass(termX, groundY, active);
 
     // ---------- Parking pad — hazard-striped floor only, no stone base ----------
     drawHazardStripes(pad.x, groundY - 4, pad.w, 4, t, active);
@@ -2464,13 +2435,13 @@
     var signX = Math.floor(padCenterX - signW / 2);
     var signY = canopyY - signH - 2;
     drawSignBoard(signX, signY, signW, signH, '★ ЗАПРАВКА ★');
-    // Painted on the fascia, directly above the pump and the terminal.
+    // Painted on the fascia above the pump and gauge.
     ctx.save();
     ctx.font = 'bold 7px ' + UI_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (var side = 0; side < 2; side++) {
-      var label = side ? 'DEPOSIT' : 'REFUEL';
+      var label = side ? 'GAUGE' : 'REFUEL';
       var center = side ? termX + termW / 2 : pumpX + pumpW / 2;
       ctx.fillStyle = BLD.woodDeep;
       ctx.fillText(label, center, canopyY + 6, 38);

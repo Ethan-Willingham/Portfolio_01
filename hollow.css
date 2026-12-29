@@ -16,7 +16,10 @@
 #hc #hc-rail:after{left:auto;right:6px}
 #hc .hc-instruments{padding-right:6px;display:flex;flex:1;min-width:0;justify-content:space-between;align-items:center;border-right:1px solid var(--l)}
 #hc .hc-gauges{width:46%;padding-right:1.2cqw}#hc .hc-gauges div{display:flex;align-items:center;gap:8px;font-size:11px;text-transform:uppercase;letter-spacing:.65px;color:var(--t)}#hc .hc-gauges div+div{margin-top:6px}#hc .hc-gauges b{color:var(--f);width:36px;text-align:right;font-size:12px}
-#hc .hc-gauges i{display:block;flex:1;background:#11181b;height:9px;border:1px solid #61716f69;box-shadow:0 1px #ffffff10;border-radius:2px;overflow:hidden}
+#hc .hc-gauges i{position:relative;display:block;flex:1;background:#11181b;height:9px;border:1px solid #61716f69;box-shadow:0 1px #ffffff10;border-radius:2px;overflow:hidden}
+#hc #hc-homeFuel{position:absolute;top:0;bottom:0;width:2px;transform:translateX(-2px);background:#fffcf0;box-shadow:0 0 0 1px #27383d}
+#hc #hc-fuel.lit{color:#ff977a}
+#hc #hc-cue.fuel-warning{display:flex;color:#ffdcac;border-color:#e5a66888}
 #hc .hc-gauges u{display:block;height:100%;background:repeating-linear-gradient(90deg,var(--a) 0 7px,#776348 7px 8px)}#hc .hc-gauges #hc-hbar{background:repeating-linear-gradient(90deg,var(--g) 0 7px,#3e695e 7px 8px)}#hc .hc-gauges u.lit{background:#ff805b!important}
 #hc :is(#hc-depth,#hc-cargo){text-align:left;display:block;width:26%;padding:2px 1.1cqw;border-left:1px solid var(--l);border-radius:0}
 #hc .hc-instruments b:not(.hc-gauges b){display:block;font-size:clamp(15px,1.46cqw,24px);margin-top:3px;white-space:nowrap}
@@ -720,4 +723,179 @@
   #hc.mobile .hc-instruments #hc-cargo {min-width:49px}
   #hc.mobile .hc-instruments b:not(.hc-gauges b) {font-size:11px}
   #hc.mobile :is(#hc-cue,#hc-tip,#hc-finds:not(.by-rig)) {font-size:10px;padding:3px}
+}
+
+/* Depot scale. Keep the quantity and the offer together while the bins scroll. */
+#hc #hc-earth{color:var(--a)}
+#hc .hc-window.earth{width:min(750px,96cqw)}
+#hc .earth .hc-bench{height:355px}
+#hc .earth .hc-list i{width:14px;height:14px;flex:none;border-radius:44% 28% 44% 23%;border:1px solid #ebe3d677;box-shadow:inset 0 -3px 0 #0004,inset 0 2px 0 #fff4}
+#hc .earth-numbers,#hc .earth-amount{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#hc .earth-numbers{margin:17px 0 3px;color:var(--g)}
+#hc .earth-numbers b{font-size:16px;color:var(--f)}
+#hc .earth-amount{margin-bottom:16px}
+#hc .earth-amount button{flex:none;font-size:22px;width:42px;height:42px;background:var(--metal);border:1px solid var(--l);box-shadow:var(--sh)}
+#hc .earth-amount input{flex:1;min-width:0;height:42px;accent-color:var(--a);cursor:pointer;touch-action:pan-y}
+#hc .earth-amount input:focus-visible{outline:2px solid var(--a)}
+@container(max-width:600px){
+  #hc .earth .hc-list i{display:none}
+  #hc .earth-numbers{font-size:11px}
+  #hc .earth-numbers b{font-size:13px}
+}
+@media(max-height:520px){
+  #hc .earth-numbers{margin-top:6px}
+  #hc .earth-amount{margin-bottom:7px}
+  #hc .earth-amount :is(button,input){height:33px}
+}
+
+/* Survey book */
+#hc .hc-window.valley{height:min(100%,660px)}
+#hc .vl-grid{flex:1;display:grid;grid-template-columns:58% 42%;grid-template-rows:minmax(0,1fr);min-height:0;overflow:auto;overscroll-behavior:contain;background:#0d1a21}
+#hc .vl-grid article{padding:24px;background:#19272c;overflow:auto}
+#hc .vl-grid article p{margin:5px 0 14px}
+#hc .vl-grid article>small{display:block;color:var(--g);text-transform:uppercase;letter-spacing:1.6px;margin:16px 0 9px}
+#hc .vl-grid article>small:first-child{margin:0 0 9px}
+#hc .vl-grid article b{color:var(--a)}
+#hc .vl-chart{display:flex;flex-direction:column;min-height:0;padding:12px}
+#hc .vl-pos,#hc .vl-key{display:flex;justify-content:space-between;align-items:center;color:var(--a);font:13px 'Commit Mono',monospace;padding:0 8px;gap:4px}
+#hc .vl-key{font-size:11px;flex-wrap:wrap;justify-content:space-evenly}
+#hc .vl-key span:nth-child(2){color:#a5e2c8}
+#hc .vl-key span:nth-child(3){color:#ceb1ea}
+#hc #valley-paper{display:block;width:100%;height:0;flex:1;object-fit:contain}
+#hc .vl-pos button,#hc .vl-link,#hc .hc-pages [data-hc="valley"]{background:var(--metal);border:1px solid #93b3ac63;box-shadow:var(--sh);border-radius:5px}
+#hc .vl-link{display:flex;justify-content:space-between;align-items:center;width:100%;padding:9px 13px;margin:8px 0}
+#hc .vl-link small{display:block;color:var(--t);text-align:left;margin-top:4px}
+#hc .vl-link:disabled{opacity:.65}
+#hc .vl-grid button:hover:not(:disabled){filter:brightness(1.2)}
+#hc .hc-pages [data-hc="valley"]{margin-left:12px;font-size:13px}
+@media(max-height:520px){#hc .vl-grid{grid-template-columns:47% 53%}#hc .vl-chart{padding:5px}#hc .vl-grid article p{font-size:13px}#hc .vl-link{margin:4px 0;padding:5px 9px}#hc .vl-pos,#hc .vl-key{font-size:10px;padding:0}}
+@container(max-width:600px){#hc .vl-grid{display:block}#hc #valley-paper{height:auto}#hc .vl-chart{padding:8px;display:block}#hc .vl-pos{font-size:12px}}
+
+/* Station store. The tally is a paper slip beside the machine parts. */
+#hc .trading {width:min(866px,96cqw);background:#182326}
+#hc .trading header {padding:8px 18px;border-bottom:1px solid #090e0e}
+#hc .trading header h2 {font:700 23px/1.2 'Commit Mono',Menlo,monospace;letter-spacing:-.9px}
+#hc .trading .store-front {width:54px;height:51px;align-self:end}
+#hc .trading .store-tabs {display:flex;align-items:stretch;background:#101a1e;padding:0 12px;gap:8px;border-block:1px solid #56605b66}
+#hc .trading .store-tabs button {color:var(--t);border-radius:0;padding:0 12px;min-height:44px;border-bottom:3px solid transparent;font-size:14px}
+#hc .trading .store-tabs [aria-pressed=true] {color:var(--a);border-color:currentColor}
+#hc .trading .store-tabs button:hover {color:var(--f)}
+#hc .store-counter {display:grid;grid-template-columns:1fr 1fr;min-height:0;overflow:auto}
+#hc .store-load {display:flex;padding:22px;background:repeating-linear-gradient(0deg,transparent 0 47px,#0c151976 48px,#67736a40 49px,transparent 50px),linear-gradient(90deg,#293633,#192527)}
+#hc .store-sheet {display:flex;flex-direction:column;width:100%;position:relative;padding:18px 16px 15px;color:#2c2c24;box-shadow:0 4px 8px #05090988,inset 0 0 23px #c0965233;background:linear-gradient(105deg,#f5ecd5,#e8dcbd 60%,#f4eace)}
+#hc .store-sheet:before {content:"";position:absolute;inset:-3px 0 auto;height:5px;background:radial-gradient(circle at center top,transparent 35%,#ecdfc1 39%) left top/10px 100% repeat-x}
+#hc .store-sheet small,#hc .store-rack small {font-size:13px;font-weight:700;letter-spacing:1.8px}
+#hc .store-sheet small {display:flex;align-items:center;justify-content:space-between;color:#523f2e;border-bottom:2px solid #a78157;padding:0 0 11px}
+#hc .store-sheet small span {text-transform:none;font-size:11px;letter-spacing:0;font-weight:500}
+#hc .store-rows {min-height:144px;max-height:257px;overflow:auto;flex:auto;margin-bottom:10px;scrollbar-color:#b89870 #dfceac;scrollbar-width:thin}
+#hc .store-rows button {display:flex;width:100%;padding:4px 0;gap:8px;justify-content:flex-start;border-bottom:1px dashed #88705173;color:#202827;font-size:14px;border-radius:0;opacity:1}
+#hc .store-rows button:enabled:hover,#hc .store-rows button:focus-visible {background:#d5c29780;outline-color:#956932}
+#hc .store-rows i {display:grid;place-items:center;width:16px;height:16px;border:1px solid #787156;border-radius:2px;flex:none}
+#hc .store-rows [aria-pressed=true] i {background:#245347;border-color:#214b3a}
+#hc .store-rows [aria-pressed=true] i:before {content:'';width:8px;height:4px;border:solid #f9f4d6;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+#hc .store-rows [aria-pressed=false] :is(canvas,b,em,strong) {opacity:.5}
+#hc .store-rows [aria-pressed=false] strong {text-decoration:line-through}
+#hc .store-rows canvas {image-rendering:pixelated;width:38px;height:38px}
+#hc .store-rows svg {color:#39413d}
+#hc .store-rows b {text-align:left}
+#hc .store-rows em {margin-left:auto;font:500 12px 'Commit Mono',monospace;white-space:nowrap;color:#685740}
+#hc .store-rows strong {font-size:16px;min-width:55px;text-align:right}
+#hc .store-sheet button.hc-buy {background:linear-gradient(#266055,#174338);border:1px solid #132c25;color:#f8f3db;box-shadow:inset 0 1px #74b4a977,0 2px #112721;font-weight:700;font-size:18px;min-height:46px}
+#hc .store-sheet button.hc-buy:focus-visible {outline-color:#1e483f}
+#hc .store-empty,#hc .store-paid {font-weight:bold;min-height:44px;border-top:2px solid #ac9064;display:flex;align-items:center;color:#584a39}
+#hc .store-empty {justify-content:center}
+#hc .store-paid {justify-content:space-between;color:#145747;padding-top:9px}
+#hc .store-paid b {font-size:19px;text-transform:uppercase;letter-spacing:2px;transform:rotate(-6deg);border:3px double currentColor;border-radius:3px;padding:2px 10px;animation:cashStamp .22s ease-out}
+#hc .store-paid strong {font-size:25px}
+@keyframes cashStamp {from {opacity:0;transform:scale(1.7) rotate(-10deg)} 70% {transform:scale(.94) rotate(-6deg)}}
+@media (prefers-reduced-motion:reduce){#hc .store-paid b{animation:none}}
+#hc .store-rack {padding:30px 22px 20px;display:flex;flex-direction:column;gap:10px;border-left:1px solid #72837844}
+#hc .store-rack small {color:#c1d1c6;padding-bottom:5px}
+#hc .store-rack button {display:flex;gap:12px;text-align:left;justify-content:flex-start;flex:1 0 72px;background:var(--metal);border:1px solid #75837b6e;box-shadow:var(--sh);padding:8px 13px 8px 9px}
+#hc .store-rack button:hover {filter:brightness(1.18);border-color:var(--a)}
+#hc .store-rack canvas {width:59px;height:59px;background:#101b1f;border:1px solid #566260aa;border-radius:3px;flex:none}
+#hc .store-rack b {font-size:15px}
+#hc .store-rack em {display:block;font-size:12px;color:#b9cfca;margin-top:6px;font-weight:400}
+#hc .store-rack strong {margin-left:auto;color:var(--a);font-size:16px}
+#hc .store-rack strong.ready {color:var(--g)}
+#hc .store-rack svg {width:14px;color:var(--t)}
+#hc .store-note {color:#d7e6df;background:#111c20;flex:none;border-top:1px solid #50615d80;font-size:13px;text-align:center;padding:14px 9px}
+#hc .store-stock-art {display:block;width:120px;height:120px;margin:0 auto 24px;image-rendering:pixelated}
+#hc .trading .hc-list canvas {width:34px;height:34px}
+#hc .trading article>p+.hc-buy {margin-top:20px}
+#hc .starter {height:auto}
+@container(max-width:833px){
+  #hc .store-load {padding:12px}
+  #hc .store-sheet {padding:12px}
+  #hc .store-rack {padding:16px 12px;gap:6px}
+  #hc .store-rack canvas {width:48px;height:48px}
+  #hc .store-rack button {gap:8px;padding:6px;flex-basis:58px}
+  #hc .store-rack b,#hc .store-rows button {font-size:12px}
+  #hc .store-rack em,#hc .store-rows em {font-size:10px}
+  #hc .store-rack svg {display:none}
+  #hc .store-rows button {gap:4px}
+  #hc .store-rows canvas {width:30px;height:30px}
+  #hc .store-rows strong {font-size:13px;min-width:36px}
+}
+@container(max-width:586px){
+  #hc .store-counter {display:block}
+  #hc .trading .store-tabs {gap:0;padding:0}
+  #hc .trading .store-tabs button {font-size:11px;padding:0 5px}
+  #hc .trading header h2 {font-size:17px}
+  #hc .trading header {gap:5px}
+  #hc .trading .store-front {display:none}
+}
+@media(max-height:600px){
+  #hc .trading header {padding:4px 12px}
+  #hc .trading header h2 {font-size:17px}
+  #hc .trading .store-front {height:32px;width:34px}
+  #hc .trading .store-tabs button {min-height:32px;font-size:12px}
+  #hc .store-load,#hc .store-rack,#hc .store-sheet {padding:8px 10px}
+  #hc .store-rack small {display:none}
+  #hc .store-rack {gap:4px}
+  #hc .store-rack button {padding-block:2px;flex-basis:43px}
+  #hc .store-rack canvas {width:38px;height:38px}
+  #hc .store-rack em {margin-top:1px}
+  #hc .store-sheet small {padding-bottom:4px;font-size:11px}
+  #hc .store-rows {min-height:76px;height:76px;margin:2px 0}
+  #hc .store-rows button {padding:1px 0}
+  #hc .store-rows canvas {width:29px;height:29px}
+  #hc .store-paid,#hc .store-empty,#hc .store-sheet button.hc-buy {min-height:32px;font-size:13px;padding:4px 0}
+  #hc .store-paid b,#hc .store-paid strong {font-size:14px}
+  #hc .store-note {font-size:11px;padding:6px}
+  #hc .store-stock-art {width:62px;height:62px;margin-bottom:8px}
+}
+
+
+#hc .trading article.installed .hc-drill-stage {flex:1 0 auto}
+#hc .trading article.installed .hc-drill-stage canvas {height:clamp(82px,30vh,224px)}
+#hc .trading .installed .hc-drill-copy {text-align:center}
+#hc .trading .installed .hc-drill-copy p {margin-top:6px}
+#hc #hc-inlet:not(:has(button:not([hidden]))) {visibility:hidden}
+#hc #hc-cargo.lit .hc-i {color:var(--a)}
+#hc .store-tabs button:focus-visible {outline-offset:-3px}
+@media(max-height:480px){
+  #hc .trading article.installed .hc-drill-stage canvas {height:clamp(64px,18vh,90px)}
+  #hc .trading .installed .hc-drill-copy p {display:none}
+}
+
+
+/* Stockpile rows include both the location and its gold price. */
+#gm-sluice-panel #wash-list button {align-items:center;gap:8px;text-align:left}
+#gm-sluice-panel #wash-list button span:first-child {flex-shrink:1}
+#gm-sluice-panel #wash-list small {display:block;color:#a9bcbd;font:12px/1.4 var(--mono);margin-top:3px}
+#gm-sluice-panel #wash-list button span:last-child {text-align:right}
+#hc #hc-desk :is(.store-counter,.store-rows,.vl-grid) {touch-action:pan-y;overscroll-behavior:contain}
+@media (max-height:590px) {
+  /* Standalone receipts and stock pages scroll as a unit. The workshop
+     keeps its separate preview and order controls where present. */
+  #hc #hc-desk .hc-bench article:not(:has(.hc-preview)) {display:block;overflow-y:auto}
+  #hc #hc-desk .earth-amount :is(input,button) {height:44px}
+  #hc #hc-desk .trading .store-rack button {white-space:normal}
+  #hc #hc-desk .trading .store-rows {min-height:88px}
+}
+@container(max-width:675px) {
+  #hc #hc-desk .trading .store-rack button {white-space:normal}
+  #hc #hc-desk .trading .store-rows button {white-space:normal}
+  #hc #hc-desk .trading .store-rows em {font-variant-numeric:tabular-nums}
 }

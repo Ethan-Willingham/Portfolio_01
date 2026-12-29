@@ -133,6 +133,7 @@
     }
     growEarthVoidPockets();
     depositOreVeins();
+    openingVeins();
 
     // Post-pass: lock every ore to its host material (ORES[type].host).
     // The cellular pass above grows organic dirt/stone blobs; here we convert
@@ -350,7 +351,7 @@
   }
 
   function earthLayerAllowsVoid(depth) {
-    var layer = getLayerForDepth(depth);
+    var layer = SINGLE_TOWN ? getLayerForRegion(depth,0) : getLayerForDepth(depth);
     return !!(layer && !layer.requiresShield && !layer.requiresHeat && !layer.requiresBomb);
   }
 
@@ -965,6 +966,49 @@
         }
       }
     }
+  }
+
+  // Work the shaft by hand before the host-rock pass. Two coal and three
+  // copper cross the bore. Following either vein sideways fills the bay
+  // earlier, and the west end of the copper stops at the spring's seal.
+  // Only new worlds call this. Never replace an old player's workings.
+  function openingVeins() {
+    var shaft = sluiceShaftCol();
+    // Keep a firm landing under the last find, even above a natural void.
+    var pattern = [
+      '.....', '.....',
+      '.CC..', '..CCC',
+      '.....',
+      '..UUU', 'UUU..',
+      '.....', '.....',
+      '..U..', '.....'
+    ];
+    var rock = { '.':'dirt', C:'coal', U:'copper' };
+    for (var i = 0; i < pattern.length; i++) {
+      var row = world[SKY_ROWS + i + 1];
+      for (var j = 0; j < pattern[i].length; j++) {
+        var type = rock[pattern[i][j]];
+        row[shaft + j - 2] = { type:type, hp:ORES[type].hp };
+      }
+    }
+
+    // Deeper down, a narrow seam crossing the shaft gives the next trip
+    // a bearing. If the shaft already cuts that ore, keep the original
+    // vein. Seed only in solid ground, and leave any natural voids intact.
+    function crossing(type, top, end) {
+      var choices = [];
+      for (var depth = top; depth < end; depth++) {
+        var t = world[SKY_ROWS + depth][shaft];
+        if (!t) continue;
+        if (t.type === type) return;
+        if (t.type === 'dirt' || t.type === 'stone') choices.push(depth);
+      }
+      if (!choices.length) return;
+      var d = choices[Math.floor(choices.length * Math.random())];
+      growVein(type, ORES[type].hp, SKY_ROWS + d, shaft, 5, shaft - 5, shaft + 6, d, d + 2);
+    }
+    crossing('copper', 14, 21);
+    crossing('iron', 22, 30);
   }
 
   // Grow one connected vein from (r0,c0): a random walk over the current

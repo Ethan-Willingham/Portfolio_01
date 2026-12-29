@@ -5,6 +5,8 @@ function room() {
   const events = [], s = { window:{}, TILE:32, SKY_ROWS:4, ENABLE_BATH:true, ENABLE_JELLO:true,
     gameOver:false, gameWon:false, gamePaused:false, bathThermalTemperature:()=>40,
     showMsg(){}, saveNow(){}, sfxPlay(){}, liquidToolImpulse(...args){events.push(args);} };
+  // This fixture exercises service after the lodge opens.
+  s.bathsOpenForTrade = () => s.ENABLE_BATH;
   vm.createContext(s);
   for (const file of ['072-bath', '074-bath-service', '074-bath-motion',
     '074-bath-skin', '074-bath-tools', '348-sky-slimes']) {

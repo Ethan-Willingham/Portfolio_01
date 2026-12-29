@@ -9,7 +9,7 @@
     ['dives','Springboard','Drop a guest onto the striped end of the board.'],
     ['rings','Bell strike','Toss a guest at the hanging bell. Release before impact.'],
     ['bubbles','Bubble lift','Install bubble jets in Build. Tap the nozzle under a guest.'],
-    ['skips','Water skip','Throw Pip low and fast across the water to get a bounce.'],
+    ['skips','Water skip','Look for “Skips on water”. Toss that guest low across the tub.'],
     ['cannonballs','Cannonball','Drop a heavy guest beside a floating friend.']
   ];
   var bathStarFlash=null, bathTricksOpen=false;
@@ -68,7 +68,9 @@
     });
     bathStarFlash=null; bathTricksOpen=false;
     bathHouse.stars=Number.isInteger(old.stars)?old.stars&31:0;
-    bathTricks.forEach(function(t,i){
+    // Only saves older than the mosaic need to infer it from the book.
+    // Newer records include tricks the guests performed unaided.
+    if(!Number.isInteger(old.stars))bathTricks.forEach(function(t,i){
       if(bathHouse.ledger.some(function(id){return bathHouse.records[id][t[0]]>0;}))
         bathHouse.stars |= 1<<i;
     });
@@ -169,7 +171,8 @@
     if(k!=='water'&&k!=='coal')return;
     var isWater=k==='water',order=bathDelivery(k);
     if(!order.quantity)return bathRoomNote(isWater?'There is already plenty of water in reserve.':'The coal bin is full.');
-    if(money<order.price)return bathRoomNote('Earn $75 from a warm soak or bring supplies from town.');
+    if(money<order.price)return bathRoomNote('Short $'+(order.price-money)+'. '+(isWater?
+      'Scoop water with F and bring it back in your tank.':'Mine coal or sell ore in town.'));
     if(isWater){
       // Match the rig deposit order. Top up existing water first, then
       // use empty tanks. Other liquids keep their own storage and heat.
@@ -223,7 +226,7 @@
   }
   // The standalone Play file opens at the lodge. It keeps the full valley
   // available through Leave, and never moves a rig parked down a mine.
-  try { bathLanding=!!(document.documentElement.hasAttribute('data-bathhouse')||/[?&]banya=1(?:&|$)/.test(location.search)); } catch(ignore){}
+  bathLanding = bathPreview;
   function bathLandingTick() {
     if(!bathLanding || introPhase!=='done'||bathFading||gamePaused||!player||!p3||!ENABLE_BATH)return;
     bathLanding=false;

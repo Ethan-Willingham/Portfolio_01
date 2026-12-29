@@ -89,8 +89,8 @@
     // curve (v11.35) so the first upgrade is meaningful and players aren't
     // stuck topping off a tiny tank all run.
     fuel:   [0,  50, 160, 420, 1100, 2800],
-    hull:   [0, 150, 420, 1100, 3000, 7200, 18000],
-    cargo:  [0, 95, 380, 1050, 3300, 8400, 21000],
+    hull:   [0, 150, 340, 700, 1600, 2800, 5200],
+    cargo:  [0, 95, 290, 740, 1850, 4300, 8200],
     // Booster: 5 thrust tiers (tier 3 = today's feel). Length 5 => max level 5;
     // costs[lvl] = cost from lvl->lvl+1. Fresh runs start at tier 1 (see init()).
     booster:[0, 145, 475, 1400, 4200],
@@ -99,11 +99,12 @@
     shield: [2400, 5400],   // shield tier 1 (reduce magma dmg), tier 2 (immune)
     vert:   [1500],         // single purchase: drill upward
     pump:   [1600, 5200, 14000], // oil pump tiers: enables suction, bigger range/tank
-    teleporter: 400,        // consumable — one-time-use return-to-surface charge
-    balloon: 600,           // consumable — one-time-use rover-balloon deep drop
-    bombSmall: 250,         // consumable — single-tile blast, breaks barrier
-    bombLarge: 800,         // consumable — 3×3 blast, breaks barrier + clears terrain
-    reserveFuel: 100,       // consumable — emergency fuel tank, auto-deploys at empty (max 4)
+    // A first warm soak covers a one-way trip, or a reserve and change.
+    teleporter: 75,         // consumable — one-time-use return-to-surface charge
+    balloon: 60,            // consumable — one-time-use rover-balloon deep drop
+    bombSmall: 55,          // consumable — single-tile blast, breaks barrier
+    bombLarge: 300,         // consumable — 3×3 blast, breaks barrier + clears terrain
+    reserveFuel: 45,        // consumable — emergency fuel tank, auto-deploys at empty (max 4)
   };
   function drillArtTier(level) {
     return Math.max(1, Math.min(7, level | 0));

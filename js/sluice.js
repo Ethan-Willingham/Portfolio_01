@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v29.14.0';
+  var GAME_VERSION = 'v32.1.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -225,29 +225,14 @@
   var PLAYER_H = 26;
   var GRAVITY = 600;
   var MOVE_SPEED = 160;
-  var DRILL_TIME = 0.245;        // base seconds per drill hit at drill level 1
-  // Per-hit speed multiplier by drill level (1..7): a hit removes 1 HP and
-  // takes DRILL_TIME / DRILL_SPEED[level]. Every tier is a real ~20-25%
-  // speedup. Replaces the old "tile.hp -= drillLevel" integer model whose
-  // ceil(hp/level) left most tiers doing nothing on common ores (a 2-HP ore
-  // was maxed at level 3, so levels 4-7 bought zero speed). Deep gems stay
-  // weighty even at max drill (unobtanium hp9 ≈ 0.68s of drilling at L7) so
-  // the endgame keeps some grind. Tune the curve here.
-  var DRILL_SPEED = [0, 1.00, 1.25, 1.55, 1.90, 2.30, 2.75, 3.25];
-  // ---- Depth hardness (v25.61) ----
-  // The worthless shaft filler (dirt/stone) gets TOUGHER the deeper you dig,
-  // so an under-tiered drill turns the descent into a felt slog — a real
-  // reason to upgrade beyond the hard reqDrill ore gates. Before this the only
-  // pressure to buy a drill was "you literally cannot mine that ore"; a level-1
-  // drill chewed 400 m of dirt at the same 0.30 s/tile as the surface.
-  // It is ONE multiplier on the per-hit time (drillHitTime, 040), scoped to
-  // dirt/stone only so the carefully tuned ORE dig times (BALANCE §4) are
-  // untouched. hardness(depth) = 1 at/above START, ramps linearly to MAX at
-  // FULL and holds. 1 tile = 1 m, so these are metres below the surface.
-  // Live-tunable from the L panel as drill.TERRAIN_HARD_* (gm facade, 360).
-  var TERRAIN_HARD_START = 40;    // no change through the topsoil intro (0..40 m stays snappy)
-  var TERRAIN_HARD_FULL  = 380;   // near the town floor (town is 400 m deep)
-  var TERRAIN_HARD_MAX   = 2.4;   // hit-time multiplier at/below FULL depth (L1 dirt: 0.245 -> 0.588 s)
+  // A full turn of the starter takes 1.64 s. Stone and the first ores
+  // take two bites. Upgrade the feed rate, keeping the short glide and
+  // the ability to stop, steer or resume partway through each cut.
+  var DRILL_TIME = 0.72;
+  var DRILL_SPEED = [0, .44, .87, 1.6, 2.95, 5.0, 6.95, 9.6];
+  var TERRAIN_HARD_START = 48;
+  var TERRAIN_HARD_FULL  = 930;
+  var TERRAIN_HARD_MAX   = 3.3;
   var FUEL_DRAIN = 0.37;
   var DRILL_FUEL = 0.92;
   var BASE_HULL = 100;
@@ -633,25 +618,25 @@
 
     // ---- Deep crust ----
     gold:       { color: '#FFD700', value: 200,   minDepth: 176, maxDepth: 250, chance: 0.022, hp: 4, label: 'Gold', host: 'dirt' },
-    uranium:    { color: '#5fff5a', value: 800,   minDepth: 198, maxDepth: 258, chance: 0.013, hp: 5, label: 'Uranium', tooltip: 'Radioactive', reqDrill: 3, host: 'stone' },
+    uranium:    { color: '#5fff5a', value: 560,   minDepth: 198, maxDepth: 258, chance: 0.013, hp: 5, label: 'Uranium', tooltip: 'Radioactive', reqDrill: 3, host: 'stone' },
     rhodochrosite: { color: '#d85f86', value: 480, minDepth: 200, maxDepth: 270, chance: 0.012, hp: 5, label: 'Rhodochrosite', tooltip: 'Rose of the Andes', host: 'stone' },
 
     // ---- Magma (depth 248-318, needs the heat shield): volcanic rock, stone only ----
     obsidian:   { color: '#1a0a18', value: 280,   minDepth: 248, maxDepth: 320, chance: 0.03, hp: 4, label: 'Obsidian', host: 'stone' },
     sulfur:     { color: '#f0d83a', value: 360,   minDepth: 250, maxDepth: 318, chance: 0.022, hp: 4, label: 'Sulfur', tooltip: 'Brimstone crust', reqDrill: 3, host: 'stone' },
-    emerald:    { color: '#50C878', value: 900,   minDepth: 270, maxDepth: 340, chance: 0.015, hp: 5, label: 'Emerald', host: 'stone' },
-    peridot:    { color: '#9ccb3a', value: 1100,  minDepth: 280, maxDepth: 345, chance: 0.011, hp: 5, label: 'Peridot', tooltip: 'Mantle olivine', reqDrill: 4, host: 'stone' },
+    emerald:    { color: '#50C878', value: 660,   minDepth: 270, maxDepth: 340, chance: 0.015, hp: 5, label: 'Emerald', host: 'stone' },
+    peridot:    { color: '#9ccb3a', value: 780,  minDepth: 280, maxDepth: 345, chance: 0.011, hp: 5, label: 'Peridot', tooltip: 'Mantle olivine', reqDrill: 4, host: 'stone' },
 
     // ---- Crystal caves: the gem jackpot (crystalline, all stone-hosted) ----
-    ruby:       { color: '#E0115F', value: 1400,  minDepth: 318, maxDepth: 386, chance: 0.012, hp: 5, label: 'Ruby', host: 'stone' },
-    tanzanite:  { color: '#7a5fff', value: 2000,  minDepth: 330, maxDepth: 390, chance: 0.009, hp: 5, label: 'Tanzanite', reqDrill: 3, host: 'stone' },
-    diamond:    { color: '#B9F2FF', value: 3000,  minDepth: 345, maxDepth: 396, chance: 0.0075, hp: 6, label: 'Diamond', reqDrill: 4, host: 'stone' },
-    opal:       { color: '#dfeaf0', value: 900,   minDepth: 200, maxDepth: 380, chance: 0.008, hp: 5, label: 'Opal', tooltip: 'Play of colour', reqDrill: 4, host: 'dirt' },
-    platinum:   { color: '#cdd6de', value: 2200,  minDepth: 330, maxDepth: 396, chance: 0.006, hp: 6, label: 'Platinum', reqDrill: 5, host: 'stone' },
+    ruby:       { color: '#E0115F', value: 920,  minDepth: 318, maxDepth: 386, chance: 0.012, hp: 5, label: 'Ruby', host: 'stone' },
+    tanzanite:  { color: '#7a5fff', value: 1250,  minDepth: 330, maxDepth: 390, chance: 0.009, hp: 5, label: 'Tanzanite', reqDrill: 3, host: 'stone' },
+    diamond:    { color: '#B9F2FF', value: 1850,  minDepth: 345, maxDepth: 396, chance: 0.0075, hp: 6, label: 'Diamond', reqDrill: 4, host: 'stone' },
+    opal:       { color: '#dfeaf0', value: 750,   minDepth: 200, maxDepth: 380, chance: 0.008, hp: 5, label: 'Opal', tooltip: 'Play of colour', reqDrill: 4, host: 'dirt' },
+    platinum:   { color: '#cdd6de', value: 1550,  minDepth: 330, maxDepth: 396, chance: 0.006, hp: 6, label: 'Platinum', reqDrill: 5, host: 'stone' },
 
     // ---- Endgame: mantle ----
-    painite:    { color: '#d36b8c', value: 6000,  minDepth: 364, maxDepth: 400, chance: 0.004, hp: 7, label: 'Painite', tooltip: 'Rarest gem on Earth', reqDrill: 5, host: 'stone' },
-    unobtanium: { color: '#FF00FF', value: 12000, minDepth: 388, maxDepth: 400, chance: 0.002, hp: 9, label: 'Unobtanium', reqDrill: 6, host: 'stone' },
+    painite:    { color: '#d36b8c', value: 3600,  minDepth: 364, maxDepth: 400, chance: 0.004, hp: 7, label: 'Painite', tooltip: 'Rarest gem on Earth', reqDrill: 5, host: 'stone' },
+    unobtanium: { color: '#FF00FF', value: 7500, minDepth: 388, maxDepth: 400, chance: 0.002, hp: 9, label: 'Unobtanium', reqDrill: 6, host: 'stone' },
 
     // The Great Seam (ЖИЛА): the legendary one-time find at the floor of the
     // deepest town. Placed only by carveGreatSeamChamber() (030); the drill
@@ -991,7 +976,7 @@
   // Towns 1-3 only matter under ?multitown=1 (the legacy wide world). WORLD_ROWS
   // (>= max here) caps the grid.
   var TOWN_DEPTHS = [400, 700, 1050, 1400];
-  var TOWN_WIDTH = 320;     // town footprint + safe apron, in columns (~2x today)
+  var TOWN_WIDTH = SINGLE_TOWN ? 640 : 320;     // town footprint + safe apron, in columns (~2x today)
   var OCEAN_WIDTH = 24;     // ocean cap width at each far edge, in columns
   var NMZ_WIDTH = 620;      // No Man's Zone width, columns; ~63s of flight (315 px/s * 90s / TILE, then trimmed 30% for pacing 2026-05-28)
 
@@ -1101,7 +1086,7 @@
       { name: 'deepcrust',  minDepth: 130, maxDepth: 200, bg: '#13110e', tint: null },
       { name: 'permafrost', minDepth: 200, maxDepth: 270, bg: '#0c1a26', tint: '#d2eaff', requiresHeat: true },
       { name: 'magma',      minDepth: 270, maxDepth: 340, bg: '#220804', tint: '#ff5a1a', dangerous: true, requiresShield: true },
-      { name: 'mantle',     minDepth: 340, maxDepth: 400, bg: '#1a0608', tint: '#ff2030', dangerous: true, requiresShield: true } ],
+      { name: 'mantle',     minDepth: 340, maxDepth: SINGLE_TOWN ? 550 : 400, bg: '#1a0608', tint: '#ff2030', dangerous: true, requiresShield: true } ],
     // Town 2 (~600): adds a permafrost ice band (the first heat gate). 4 layers.
     [ { name: 'topsoil',    minDepth: 0,   maxDepth: 150, bg: '#1a1008', tint: null },
       { name: 'subsoil',    minDepth: 150, maxDepth: 330, bg: '#161a1d', tint: null },
@@ -1124,6 +1109,11 @@
   // Layer for a depth within a town's stack. A non-town column (zone/ocean,
   // townIndex -1) falls back to Town 1's calm stack (zones render voidrock
   // over it, so it is rarely seen).
+  if(SINGLE_TOWN)TOWN_LAYERS[0].push(
+    {name:'coquina',minDepth:550,maxDepth:760,bg:'#1f1415',tint:'#e6ae65'},
+    {name:'glacier',minDepth:760,maxDepth:990,bg:'#081832',tint:'#6cb4ef',requiresHeat:true},
+    {name:'starfall',minDepth:990,maxDepth:1200,bg:'#100f23',tint:'#ea809c'}
+  );
   function getLayerForRegion(depth, townIndex) {
     var stack = TOWN_LAYERS[(townIndex >= 0 && townIndex < TOWN_LAYERS.length) ? townIndex : 0];
     for (var i = 0; i < stack.length; i++) {
@@ -1202,14 +1192,15 @@
     // by reqDrill (intrinsic in ORES) + the permafrost heat gate + the magma shield
     // gate. Only renderer-proven ores (each already shipped in a live town) are
     // used, so nothing renders as a fallback. Tuned in BALANCE.md.
-    [ // ---- topsoil 0-60: the VARIED bootstrap (was coal + copper only) ----
-      { type: 'coal',        minDepth: 2,   maxDepth: 70,   chance: 0.11,   vein: 7 },
-      { type: 'copper',      minDepth: 6,   maxDepth: 78,   chance: 0.08,   vein: 6 },
-      { type: 'malachite',   minDepth: 16,  maxDepth: 92,   chance: 0.032,  vein: 4 },
-      { type: 'bauxite',     minDepth: 34,  maxDepth: 108,  chance: 0.05,   vein: 5 },
-      { type: 'gold',        minDepth: 22,  maxDepth: 150,  chance: 0.004,  scatter: true }, // LUCKY STRIKE: rare shallow jackpot
+    [ // The upper workings introduce coal, copper, then iron. Keep the
+      // colourful lookalikes below the reach of a typical first tank.
+      { type: 'coal',        minDepth: 2,   maxDepth: 70,   chance: 0.11,   vein: 6 },
+      { type: 'copper',      minDepth: 6,   maxDepth: 78,   chance: 0.10,   vein: 5 },
+      { type: 'iron',        minDepth: 22,  maxDepth: 158,  chance: 0.05,   vein: 5 },
+      { type: 'malachite',   minDepth: 40,  maxDepth: 92,   chance: 0.032,  vein: 4 },
+      { type: 'bauxite',     minDepth: 47,  maxDepth: 108,  chance: 0.05,   vein: 5 },
+      { type: 'gold',        minDepth: 52,  maxDepth: 150,  chance: 0.004,  scatter: true },
       // ---- subsoil 60-130: base metals get interesting ----
-      { type: 'iron',        minDepth: 55,  maxDepth: 158,  chance: 0.05,   vein: 5 },
       { type: 'galena',      minDepth: 62,  maxDepth: 152,  chance: 0.03,   vein: 4 },
       { type: 'magnetite',   minDepth: 72,  maxDepth: 178,  chance: 0.03,   vein: 4 },
       { type: 'pyrite',      minDepth: 82,  maxDepth: 162,  chance: 0.024,  vein: 4 },
@@ -1238,9 +1229,7 @@
       { type: 'tanzanite',   minDepth: 340, maxDepth: 396,  chance: 0.009,  scatter: true },
       { type: 'opal',        minDepth: 335, maxDepth: 400,  chance: 0.008,  scatter: true },
       { type: 'diamond',     minDepth: 348, maxDepth: 400,  chance: 0.0075, scatter: true },
-      { type: 'platinum',    minDepth: 350, maxDepth: 400,  chance: 0.006,  scatter: true },
-      { type: 'painite',     minDepth: 365, maxDepth: 400,  chance: 0.004,  scatter: true },
-      { type: 'unobtanium',  minDepth: 380, maxDepth: 400,  chance: 0.003,  scatter: true } ],
+      { type: 'platinum',    minDepth: 350, maxDepth: 400,  chance: 0.006,  scatter: true } ],
     // Town 2 (~600): subsoil metals + permafrost methane ice + cinnabar/gold.
     [ { type: 'copper',     minDepth: 0,   maxDepth: 160, chance: 0.06,  vein: 6 },
       { type: 'bauxite',    minDepth: 80,  maxDepth: 330, chance: 0.055, vein: 5 },
@@ -1371,12 +1360,13 @@
   } catch (e) {}
   // Seconds here describe the carriage (one newly cleared square), not
   // cutting speed. Cutting still uses DRILL_SPEED and the material's HP.
-  // All seven machines share the same collision and mineral yield rules.
+  // The slow heads also draw less fuel per second under load. Per metre
+  // they still burn more than faster heads, so every upgrade adds reach.
   var DRILL_MODELS = [null,
-    {name:'Rusty Auger',   radius:6.20, spin:15.8, load:1.00, travel:.240, pause:.030, fuel:1, color:'#c88651',
+    {name:'Rusty Auger',   radius:6.20, spin:15.8, load:1.00, travel:.240, pause:.030, fuel:.58, color:'#c88651',
       feature:'A worn steel wheel that kicks back against hard rock.'},
-    {name:'Workshop Auger',radius:6.35, spin:17.8, load:.82,  travel:.220, pause:.028, fuel:1, color:'#bdd2cc',
-      feature:'A smoother drive feeds the cutter faster between blocks.'},
+    {name:'Workshop Auger',radius:6.35, spin:17.8, load:.82,  travel:.220, pause:.028, fuel:.82, color:'#bdd2cc',
+      feature:'The new gearing cuts coal and copper in half the time.'},
     {name:'Carbide Tooth', radius:6.55, spin:19.4, load:.74,  travel:.204, pause:.025, fuel:1, color:'#e5b55f',
       feature:'Carbide tips bite into tougher ore with less kickback.'},
     {name:'Tungsten Jaw',  radius:6.85, spin:16.6, load:1.04, travel:.190, pause:.022, fuel:1, color:'#ff9e59',
@@ -1491,8 +1481,8 @@
     // curve (v11.35) so the first upgrade is meaningful and players aren't
     // stuck topping off a tiny tank all run.
     fuel:   [0,  50, 160, 420, 1100, 2800],
-    hull:   [0, 150, 420, 1100, 3000, 7200, 18000],
-    cargo:  [0, 95, 380, 1050, 3300, 8400, 21000],
+    hull:   [0, 150, 340, 700, 1600, 2800, 5200],
+    cargo:  [0, 95, 290, 740, 1850, 4300, 8200],
     // Booster: 5 thrust tiers (tier 3 = today's feel). Length 5 => max level 5;
     // costs[lvl] = cost from lvl->lvl+1. Fresh runs start at tier 1 (see init()).
     booster:[0, 145, 475, 1400, 4200],
@@ -1501,11 +1491,12 @@
     shield: [2400, 5400],   // shield tier 1 (reduce magma dmg), tier 2 (immune)
     vert:   [1500],         // single purchase: drill upward
     pump:   [1600, 5200, 14000], // oil pump tiers: enables suction, bigger range/tank
-    teleporter: 400,        // consumable — one-time-use return-to-surface charge
-    balloon: 600,           // consumable — one-time-use rover-balloon deep drop
-    bombSmall: 250,         // consumable — single-tile blast, breaks barrier
-    bombLarge: 800,         // consumable — 3×3 blast, breaks barrier + clears terrain
-    reserveFuel: 100,       // consumable — emergency fuel tank, auto-deploys at empty (max 4)
+    // A first warm soak covers a one-way trip, or a reserve and change.
+    teleporter: 75,         // consumable — one-time-use return-to-surface charge
+    balloon: 60,            // consumable — one-time-use rover-balloon deep drop
+    bombSmall: 55,          // consumable — single-tile blast, breaks barrier
+    bombLarge: 300,         // consumable — 3×3 blast, breaks barrier + clears terrain
+    reserveFuel: 45,        // consumable — emergency fuel tank, auto-deploys at empty (max 4)
   };
   function drillArtTier(level) {
     return Math.max(1, Math.min(7, level | 0));
@@ -4105,6 +4096,7 @@
     }
     growEarthVoidPockets();
     depositOreVeins();
+    openingVeins();
 
     // Post-pass: lock every ore to its host material (ORES[type].host).
     // The cellular pass above grows organic dirt/stone blobs; here we convert
@@ -4322,7 +4314,7 @@
   }
 
   function earthLayerAllowsVoid(depth) {
-    var layer = getLayerForDepth(depth);
+    var layer = SINGLE_TOWN ? getLayerForRegion(depth,0) : getLayerForDepth(depth);
     return !!(layer && !layer.requiresShield && !layer.requiresHeat && !layer.requiresBomb);
   }
 
@@ -4939,6 +4931,49 @@
     }
   }
 
+  // Work the shaft by hand before the host-rock pass. Two coal and three
+  // copper cross the bore. Following either vein sideways fills the bay
+  // earlier, and the west end of the copper stops at the spring's seal.
+  // Only new worlds call this. Never replace an old player's workings.
+  function openingVeins() {
+    var shaft = sluiceShaftCol();
+    // Keep a firm landing under the last find, even above a natural void.
+    var pattern = [
+      '.....', '.....',
+      '.CC..', '..CCC',
+      '.....',
+      '..UUU', 'UUU..',
+      '.....', '.....',
+      '..U..', '.....'
+    ];
+    var rock = { '.':'dirt', C:'coal', U:'copper' };
+    for (var i = 0; i < pattern.length; i++) {
+      var row = world[SKY_ROWS + i + 1];
+      for (var j = 0; j < pattern[i].length; j++) {
+        var type = rock[pattern[i][j]];
+        row[shaft + j - 2] = { type:type, hp:ORES[type].hp };
+      }
+    }
+
+    // Deeper down, a narrow seam crossing the shaft gives the next trip
+    // a bearing. If the shaft already cuts that ore, keep the original
+    // vein. Seed only in solid ground, and leave any natural voids intact.
+    function crossing(type, top, end) {
+      var choices = [];
+      for (var depth = top; depth < end; depth++) {
+        var t = world[SKY_ROWS + depth][shaft];
+        if (!t) continue;
+        if (t.type === type) return;
+        if (t.type === 'dirt' || t.type === 'stone') choices.push(depth);
+      }
+      if (!choices.length) return;
+      var d = choices[Math.floor(choices.length * Math.random())];
+      growVein(type, ORES[type].hp, SKY_ROWS + d, shaft, 5, shaft - 5, shaft + 6, d, d + 2);
+    }
+    crossing('copper', 14, 21);
+    crossing('iron', 22, 30);
+  }
+
   // Grow one connected vein from (r0,c0): a random walk over the current
   // frontier that converts dirt/stone to ore, of size ~[vsize/2 .. vsize*1.5],
   // staying inside [c0lim,c1lim) columns and [bandTop,bandBot) depth. Picking a
@@ -5016,6 +5051,7 @@
       generateWorld();
       if (typeof hollowsGenerate === 'function') hollowsGenerate();
       if (typeof watershedGenerate === 'function') watershedGenerate();
+      if (typeof valleyGenerate === 'function') valleyGenerate();
       rainSeedLakes();
       snowSeedWorld();
       lightingInit();
@@ -5239,8 +5275,9 @@
 
   // Fuel capacity per tier. Front-loaded curve (v11.35) so the first
   // upgrade is meaningful and the player isn't stuck at a small tank.
-  function getMaxFuel() {
-    var lv = upgrades.fuelLevel;
+  // Optional levels let both stores preview exactly what the rig will use.
+  function getMaxFuel(lv) {
+    if (lv == null) lv = upgrades.fuelLevel;
     var caps = [0, 55, 90, 135, 185, 245, 330];
     if (lv >= caps.length) return caps[caps.length - 1];
     if (lv < 1) return caps[1];
@@ -5254,8 +5291,8 @@
   // Each step clears the ~15% just-noticeable threshold.
   // Tunable; index = upgrades.boosterLevel.
   var BOOST_THRUST_MULT = [0, 1.00, 1.15, 1.35, 1.60, 1.90];
-  function getBoosterThrustMult() {
-    var lv = upgrades.boosterLevel || 1;
+  function getBoosterThrustMult(lv) {
+    if (lv == null) lv = upgrades.boosterLevel || 1;
     if (lv >= BOOST_THRUST_MULT.length) return BOOST_THRUST_MULT[BOOST_THRUST_MULT.length - 1];
     if (lv < 1) return BOOST_THRUST_MULT[1];
     return BOOST_THRUST_MULT[lv];
@@ -5270,8 +5307,8 @@
     var v = Math.abs(flyTune.climbTerm) * (1 - G / Math.max(1, F));
     return v > 40 ? v : 40;   // floor so a weak tune never blows up the estimate
   }
-  function getMaxHull() { return BASE_HULL + (upgrades.hullLevel - 1) * 60; }
-  function getMaxCargo() { return 5 + (upgrades.cargoLevel - 1) * 4; }
+  function getMaxHull(lv) { return BASE_HULL + ((lv == null ? upgrades.hullLevel : lv) - 1) * 60; }
+  function getMaxCargo(lv) { return 5 + ((lv == null ? upgrades.cargoLevel : lv) - 1) * 4; }
   function getOilTankCapacity() {
     var lv = upgrades.pumpLevel || 0;
     if (lv <= 0) return 0;
@@ -5420,128 +5457,158 @@
     player.vy = water.vy + ry * decay;
   }
 
-  // ----- Fuel-to-surface estimate (A* pathfinding) -----
-  // Searches from the rig's tile up to the surface, costing open air as
-  // cheap "fly" moves and solid rock as much pricier "drill" moves. The
-  // cheapest path's fuel cost is the estimate — so it accounts for
-  // horizontal detours and any drilling, and collapses to the exact
-  // vertical climb whenever a clear shaft is open above. Above ground it
-  // is just straight-line distance to the deck. getFuelToSurface()
-  // throttles + caches the search; the gauge
-  // marker calls it every frame.
-  var _ftsValue = 0;
-  var _ftsTime = -1e9;
+  // Fuel home. Prefer retracing open workings to pricing an imaginary
+  // shortcut through an uncut wall. Only try an excavation if the rig is
+  // boxed in. Infinity means we couldn't verify a route with this rig.
+  var _ftsValue = 0, _ftsDig = false, _ftsTime = -1e9, _ftsPlayer = null;
+  var _ftsX = 0, _ftsY = 0;
   var ftsHeapF = [], ftsHeapId = [];
   var ftsScores = null, ftsVisits = null, ftsEpoch = 0;
+
   function getFuelToSurface() {
     var now = performance.now();
-    if (now - _ftsTime > 200) {
-      _ftsTime = now;
-      // Modest buffer — small enough that a clear shaft reads near-exact.
-      _ftsValue = computeFuelToSurface() * 1.15;
+    if (now - _ftsTime > 200 || player !== _ftsPlayer ||
+        Math.abs(player.x - _ftsX) + Math.abs(player.y - _ftsY) > 3 * TILE) {
+      _ftsTime = now; _ftsPlayer = player; _ftsX = player.x; _ftsY = player.y;
+      // Launch, braking, small steering corrections and imperfect approaches.
+      var fuel = computeFuelToSurface();
+      _ftsValue = fuel > 0 ? fuel * 1.15 + 0.6 : 0;
     }
     return _ftsValue;
   }
+
+  function fuelHomeReading() {
+    var trip = getFuelToSurface();
+    // Count automatic reserves once. The notch represents how much must
+    // remain in the *current* tank, so it lines up with the visible bar.
+    var needed = Math.max(0, trip - reserveFuel * Math.min(maxFuel, RESERVE_FUEL_REFILL));
+    var unknown = !isFinite(trip);
+    var margin = Math.max(3, Math.min(8, maxFuel * 0.08));
+    return { needed:needed, unknown:unknown, digging:_ftsDig,
+      percent:unknown ? null : Math.ceil(100 * needed / maxFuel),
+      low:needed > 0 && player.fuel <= needed + margin,
+      shortfall:player.fuel < needed };
+  }
+
   function computeFuelToSurface() {
-    if (typeof player === 'undefined' || !player) return 0;
-    var climbSpeed = getUndergroundClimbSpeed();     // px/sec sustained climb (reacts to rocket/booster tier)
-    var fuelPerSec = FUEL_DRAIN + DRILL_FUEL * 0.5;  // ~1.55/sec while climbing
-    var AIR_COST = (TILE / climbSpeed) * fuelPerSec; // fuel to fly through one tile
-    // Drilling a tile ~2.5 hits, draining the drill + activity fuel, then
-    // flying into the cleared cell — far pricier than open air.
-    var DRILL_COST = AIR_COST + 2.5 * DRILL_TIME * (DRILL_FUEL + FUEL_DRAIN);
-
+    _ftsDig = false;
+    if (!player) return 0;
+    var flyBurn = FUEL_DRAIN + DRILL_FUEL * 0.5;
+    var rise = TILE * flyBurn / getUndergroundClimbSpeed();
+    var drive = TILE * FUEL_DRAIN / 200; // ground cap in update()
+    var glide = Math.max(drive, TILE * flyBurn / flyTune.speed);
+    var pad = pumpPadRect(), x = player.x + PLAYER_W / 2;
     var prow = Math.floor((player.y + PLAYER_H / 2) / TILE);
-    var pcol = Math.floor((player.x + PLAYER_W / 2) / TILE);
+    var pcol = Math.floor(x / TILE);
 
-    // At/above the surface — no rock to route around, so straight-line
-    // distance to the deck is it.
-    if (prow <= SKY_ROWS) {
-      var dEarth = Math.abs(player.y - DECK_ROW * TILE);
-      return (dEarth / climbSpeed) * fuelPerSec;
+    function distance(px) {
+      return Math.max(0, pad.x - px, px - (pad.x + pad.w)) / TILE;
     }
+    // Charge the final trip from the shaft mouth to the depot. A broken
+    // surface costs flight fuel over each gap. Falling from the sky is free.
+    function overland(px) {
+      var cost = distance(px) * drive;
+      var to = Math.floor((pad.x + pad.w / 2) / TILE);
+      var from = Math.max(0, Math.min(COLS - 1, Math.floor(px / TILE)));
+      var dir = from < to ? 1 : -1;
+      for (var c = from; c !== to; c += dir)
+        if (!tileAt(DECK_ROW, c)) cost += glide - drive;
+      return cost;
+    }
+    if (prow < SKY_ROWS) return overland(x);
+    if (pcol < 0 || pcol >= COLS || prow >= TOTAL_ROWS) return Infinity;
+    var open = search(false);
+    if (isFinite(open)) return open;
+    var cut = search(true);
+    _ftsDig = isFinite(cut);
+    return cut;
 
-    // ----- A* up to the surface — binary min-heap over parallel arrays -----
-    var heapF = ftsHeapF, heapId = ftsHeapId;
-    heapF.length = heapId.length = 0;
-    var cells = COLS * TOTAL_ROWS;
-    if (!ftsScores || ftsScores.length !== cells) {
-      ftsScores = new Float64Array(cells); ftsVisits = new Int32Array(cells); ftsEpoch = 0;
-    }
-    // Positive stamp: discovered this search. Negative: already closed.
-    // No full-map clear or Map/Set allocation on the HUD's 200 ms refresh.
-    if (++ftsEpoch >= 2147483647) { ftsVisits.fill(0); ftsEpoch = 1; }
-    var epoch = ftsEpoch, visits = ftsVisits, gScore = ftsScores;
-    function heapPush(f, id) {
-      var i = heapF.length;
-      heapF.push(f); heapId.push(id);
-      while (i > 0) {
-        var p = (i - 1) >> 1;
-        if (heapF[p] <= heapF[i]) break;
-        var tf = heapF[p]; heapF[p] = heapF[i]; heapF[i] = tf;
-        var ti = heapId[p]; heapId[p] = heapId[i]; heapId[i] = ti;
-        i = p;
+    function search(canCut) {
+      var heapF = ftsHeapF, heapId = ftsHeapId;
+      heapF.length = heapId.length = 0;
+      var cells = COLS * TOTAL_ROWS;
+      if (!ftsScores || ftsScores.length !== cells) {
+        ftsScores = new Float64Array(cells); ftsVisits = new Int32Array(cells); ftsEpoch = 0;
       }
-    }
-    function heapPopId() {
-      var topId = heapId[0];
-      var lf = heapF.pop(), li = heapId.pop();
-      if (heapF.length > 0) {
-        heapF[0] = lf; heapId[0] = li;
-        var i = 0, n = heapF.length;
-        for (;;) {
-          var l = i * 2 + 1, r = l + 1, s = i;
-          if (l < n && heapF[l] < heapF[s]) s = l;
-          if (r < n && heapF[r] < heapF[s]) s = r;
-          if (s === i) break;
-          var tf = heapF[s]; heapF[s] = heapF[i]; heapF[i] = tf;
-          var ti = heapId[s]; heapId[s] = heapId[i]; heapId[i] = ti;
-          i = s;
+      // Positive stamp: discovered this search. Negative: already closed.
+      // No full-map clear or Map/Set allocation on the HUD's 200 ms refresh.
+      if (++ftsEpoch >= 2147483647) { ftsVisits.fill(0); ftsEpoch = 1; }
+      var epoch = ftsEpoch, visits = ftsVisits, gScore = ftsScores;
+      function heapPush(f, id) {
+        var i = heapF.length;
+        heapF.push(f); heapId.push(id);
+        while (i > 0) {
+          var p = (i - 1) >> 1;
+          if (heapF[p] <= heapF[i]) break;
+          var tf = heapF[p]; heapF[p] = heapF[i]; heapF[i] = tf;
+          var ti = heapId[p]; heapId[p] = heapId[i]; heapId[i] = ti;
+          i = p;
         }
       }
-      return topId;
-    }
-
-    var startId = prow * COLS + pcol;
-    visits[startId] = epoch; gScore[startId] = 0;
-    heapPush((prow - SKY_ROWS) * AIR_COST, startId);
-    var explored = 0, MAX_EXPLORE = 12000;
-    var DR = [-1, 1, 0, 0], DC = [0, 0, -1, 1];
-    while (heapF.length > 0) {
-      var id = heapPopId();
-      if (visits[id] === -epoch) continue;
-      visits[id] = -epoch;
-      var row = (id / COLS) | 0;
-      var col = id - row * COLS;
-      if (row <= SKY_ROWS) return gScore[id];              // reached the surface
-      if (++explored > MAX_EXPLORE) break;                 // search budget — bail
-      var g = gScore[id];
-      for (var d = 0; d < 4; d++) {
-        var nr = row + DR[d], nc = col + DC[d];
-        if (nc < 0 || nc >= COLS || nr < 0 || nr >= TOTAL_ROWS) continue;
-        var nid = nr * COLS + nc;
-        if (visits[nid] === -epoch) continue;
-        var t = tileAt(nr, nc);
-        var stepCost;
-        if (t === null) {
-          stepCost = AIR_COST;
-        } else if (t === 'wall' || t.hp >= 999999 ||
-                   t.type === 'foundation' || t.type === 'barrier' ||
-                   t.type === 'bedrock') {
-          continue;                                        // can't drill — route around
-        } else {
-          stepCost = DRILL_COST;
+      function heapPopId() {
+        var topId = heapId[0];
+        var lf = heapF.pop(), li = heapId.pop();
+        if (heapF.length > 0) {
+          heapF[0] = lf; heapId[0] = li;
+          var i = 0, n = heapF.length;
+          for (;;) {
+            var l = i * 2 + 1, r = l + 1, s = i;
+            if (l < n && heapF[l] < heapF[s]) s = l;
+            if (r < n && heapF[r] < heapF[s]) s = r;
+            if (s === i) break;
+            var tf = heapF[s]; heapF[s] = heapF[i]; heapF[i] = tf;
+            var ti = heapId[s]; heapId[s] = heapId[i]; heapId[i] = ti;
+            i = s;
+          }
         }
-        var ng = g + stepCost;
-        var known = gScore[nid];
-        if (visits[nid] !== epoch || ng < known) {
-          visits[nid] = epoch; gScore[nid] = ng;
-          heapPush(ng + Math.max(0, nr - SKY_ROWS) * AIR_COST, nid);
+        return topId;
+      }
+
+      var startId = prow * COLS + pcol;
+      visits[startId] = epoch; gScore[startId] = 0;
+      heapPush(0, startId);
+      var explored = 0, MAX_EXPLORE = 12000;
+      var DR = [-1, 1, 0, 0], DC = [0, 0, -1, 1];
+      var drill = canCut ? drillModel(upgrades.drillLevel) : null;
+      while (heapF.length > 0) {
+        var id = heapPopId();
+        if (visits[id] === -epoch) continue;
+        visits[id] = -epoch;
+        var row = (id / COLS) | 0;
+        var col = id - row * COLS;
+        var g = gScore[id];
+        if (row < SKY_ROWS) return g + overland((col + 0.5) * TILE);
+        if (++explored > MAX_EXPLORE) break;
+        var supported = !!tileAt(row + 1, col);
+        for (var d = 0; d < 4; d++) {
+          var nr = row + DR[d], nc = col + DC[d];
+          if (nc < 0 || nc >= COLS || nr >= TOTAL_ROWS) continue;
+          var nid = nr * COLS + nc;
+          if (visits[nid] === -epoch) continue;
+          var t = tileAt(nr, nc);
+          // Descents cost only a small brake allowance. Credit actual
+          // grounded travel where the floor supports the tracks.
+          var stepCost = d === 0 ? rise : d === 1 ? 0.02 : supported ? drive : glide;
+          if (t) {
+            // Side and downward cuts need the tracks planted, a roof cut
+            // needs the roof bit. Avoid relying on room for a chain of ore.
+            if (!canCut || (d === 0 ? !upgrades.vertLevel : !supported) ||
+                (t.type !== 'dirt' && t.type !== 'stone') || drillBlockReason(t, nr)) continue;
+            var bite = t.hp * drillHitTime(nr, t.type) * drill.fuel * (FUEL_DRAIN + DRILL_FUEL);
+            stepCost = Math.max(stepCost, bite + drill.travel * (d === 0 ? flyBurn : FUEL_DRAIN));
+          }
+          var ng = g + stepCost;
+          if (visits[nid] !== epoch || ng < gScore[nid]) {
+            visits[nid] = epoch; gScore[nid] = ng;
+            var px = (nc + 0.5) * TILE;
+            var estimate = nr < SKY_ROWS ? overland(px) :
+              (nr - SKY_ROWS + 1) * rise + distance(px) * drive;
+            heapPush(ng + estimate, nid);
+          }
         }
       }
+      return Infinity;
     }
-    // Boxed in, or the search budget ran out — pad a plain vertical climb.
-    return ((prow - SKY_ROWS) * TILE / climbSpeed) * fuelPerSec * 1.3;
   }
 
   /* ---- Resize ---- */
@@ -7134,11 +7201,11 @@
   // The game persists across sessions: money, upgrades, consumables, cargo,
   // the mutated world grid, economy state (player.market), trade goods, and
   // the day/night clock. Death is no longer a wipe: the rig is recovered at
-  // the last docked town, carried cargo is lost, and a salvage fee (10% of
-  // cash) is charged; world and upgrades survive. "New Game" (pause-screen
+  // the last docked town, carried cargo is lost, and a capped salvage fee
+  // is charged; world and upgrades survive. "New Game" (pause-screen
   // restart button) is the only full wipe.
   //
-  // STORAGE: localStorage, two rotating v29 slots (sluice.hollow.v4.a / .b)
+  // STORAGE: localStorage, two rotating valley slots (sluice.hollow.v5.a / .b)
   // with a monotonic counter; load picks the newest slot that parses. A save
   // is one JSON envelope; the world grid rides inside it as run-length-encoded
   // bytes in base64 (palette of tile types + 'air:<clearedKind>' entries for
@@ -7157,11 +7224,11 @@
   //
   // SAVE TRIGGERS: docked-and-dirty poll (saveTick, called from the update
   // loop), a 5-minute background safety save, tab close / hide, and the
-  // death-respawn flow. All writes are synchronous and ~tens of ms; they
-  // only fire at docks, on a long timer, or at exit.
+  // death-respawn flow. In play the snapshot is prepared over several frames.
+  // Hiding the page forces an immediate save.
 
-  var SAVE_KEY_A = 'sluice.hollow.v4.a';
-  var SAVE_KEY_B = 'sluice.hollow.v4.b';
+  var SAVE_KEY_A = 'sluice.hollow.v5.a';
+  var SAVE_KEY_B = 'sluice.hollow.v5.b';
   // Bumped 1 -> 2 on the SINGLE_TOWN relaunch (2026-06-19). The world grid is
   // serialized at WORLD_COLS width and is the source of truth on load (worldgen
   // is not re-run), so a multi-town save (3188 wide) loaded into a single-town
@@ -7391,6 +7458,7 @@
       rain: rainSave(),
       pondStyle: worldPondStyle,   // v27.4: the Options pond style this world was built with (old saves: regular)
       world: grid || saveValleyGrid(),
+      valley: typeof valleySave==='function' ? valleySave() : undefined,
       watershed: typeof watershedSave === 'function' ? watershedSave() : null,
       breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
@@ -7420,6 +7488,7 @@
     if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
     var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
     creekWrite(key,blob);
+    try { localStorage.setItem('sluice.valley.started','1'); } catch (_) {}
     drillBoresDirty = false;
     saveLastMoney = marks.money;
     saveLastCargoN = marks.cargo;
@@ -7490,6 +7559,7 @@
         if (!best || (env.n || 0) > (best.n || 0)) best = creekParticles(env,creekUnpack);
       } catch (e) { /* corrupt slot: the other one may still be fine */ }
     }
+    if (!best && typeof valleyLegacySave==='function') best=valleyLegacySave();
     if (best) saveCounter = best.n || 0;
     return best;
   }
@@ -7498,9 +7568,11 @@
   // restores already have the transient systems and only swap the grid.
   function saveApply(env, startup) {
     var dec = saveDecodeWorld(env.world);
-    if (startup) init(dec.grid);
+    if (env.world.cols===320 && WORLD_COLS===640 && typeof valleyExpandSave==='function') env=valleyExpandSave(env,dec);
+    else if (startup) init(dec.grid);
     else world = dec.grid;
     if (typeof hollowsRestore === 'function') hollowsRestore(env.hollows);
+    if (typeof valleyRestore==='function') valleyRestore(env.valley);
     terrainClearedKinds = dec.clearedKinds;
     // Worldgen side-outputs that must match the saved grid, not the fresh one.
     surfacePonds.length = 0;
@@ -7580,10 +7652,12 @@
   }
 
   function saveWipe() {
+    saveJob = null; saveAgain = '';
     lunarReset();
     try {
       localStorage.removeItem(SAVE_KEY_A);
       localStorage.removeItem(SAVE_KEY_B);
+      localStorage.setItem('sluice.valley.started','1');
     } catch (e) {}
     saveCounter = 0;
     drillBoresDirty = false;
@@ -7603,12 +7677,18 @@
   }
 
   // ---- Death -> respawn (replaces the old init() wipe) ----
+  // The cargo and loose earth are at risk on every trip. Cash on deposit
+  // has a fixed maximum exposure so saving for late equipment stays viable.
+  var SALVAGE_FEE_CAP = 250;
+  function salvageFee(balance) {
+    return Math.min(SALVAGE_FEE_CAP, Math.floor(Math.max(0, balance) * 0.10));
+  }
   function applyDeathPenalty() {
     if (applyDeathPenalty._done) return;   // once per death
     applyDeathPenalty._done = true;
     cargo = [];
     paydirtLoseHeld();
-    var fee = Math.floor(money * 0.10);
+    var fee = salvageFee(money);
     money -= fee;
     applyDeathPenalty._fee = fee;
   }
@@ -7623,12 +7703,12 @@
     showMsg(fee > 0 ? 'Rig recovered. Salvage fee: $' + fee : 'Rig recovered');
   }
 
-  // In-run R-key bailout: same economics as death (cargo lost + 10% fee) so
+  // In-run R-key bailout: same costs as death (lost cargo and a capped fee) so
   // it cannot be used as a free teleporter, but it un-sticks a trapped rig.
   function bailoutToTown() {
     cargo = [];
     paydirtLoseHeld();
-    var fee = Math.floor(money * 0.10);
+    var fee = salvageFee(money);
     money -= fee;
     respawnAtTown(lastDockTown);
     saveNow('bailout');
@@ -7673,7 +7753,7 @@
 
   // ---- Autosave poll (called once per frame from the update loop) ----
   function saveGardenKey() {
-    return siphon.tank.join(',') + '/' + (siphon.passenger ? siphon.passenger.id : 0) + '/' + skySlimes.length + '/' +
+    return siphon.tank.join(',') + '/' + (siphon.passenger ? siphon.passenger.id : 0) + '/' + skySlimes.length + '/' + (typeof jelloBodies==='undefined'?0:jelloBodies.length) + '/' +
       bathGuests.map(function (g) { return g.s.id + ':' + g.st + ':' + Math.floor(g.soak / 4); }).join(',') + '/' + bathServed + '/' +
       forgeStock.coal + ',' + forgeStock.iron + ',' + forgeStock.flint + ',' + forgeStock.steel + '/' +
       hearthJob.stage + ':' + hearthJob.hits + '/' + Math.floor(hearthBeds.boiler.fuelSeconds / 8) + ':' + Math.floor(hearthBeds.forge.fuelSeconds / 8);
@@ -8019,6 +8099,94 @@
     } catch (e) { saveJob = null; saveFailed(e); }
     J.work += performance.now() - start;
   }
+  // New slots protect mines that are still being played in the narrow build.
+  // Import once per origin. A wiped game must never resurrect an old valley.
+  function valleyLegacySave() {
+    if (!SINGLE_TOWN || WORLD_COLS !== 640) return null;
+    try { if (localStorage.getItem('sluice.valley.started')) return null; }
+    catch(e){ return null; }
+    var chosen=null;
+    ['sluice.hollow.v4.a','sluice.hollow.v4.b'].forEach(function(key){
+      try {
+        var s=JSON.parse(localStorage.getItem(key));
+        if (s && s.v===3 && s.world && s.world.rows===TOTAL_ROWS && s.world.cols===320 &&
+            (!chosen || s.n>chosen.n)) chosen=creekParticles(s,creekUnpack);
+      } catch(e){}
+    });
+    return chosen;
+  }
+
+  function valleyExpandSave(source,dec) {
+    // Use a new envelope to avoid shifting a re-used in-memory save twice.
+    var env=JSON.parse(JSON.stringify(source));
+    var n=(WORLD_COLS-env.world.cols)/2,dx=n*TILE;
+    // Only the two new wings and what used to be bedrock are generated.
+    // The old station, tunnels, damaged tiles and the internal bath remain intact.
+    init();
+    // The surrounding valley and the deep floor already exist after
+    // init. Keep their marker when overlaying the narrow surface save.
+    env.valley=valleySave();
+    for(var r=0;r<SKY_ROWS+400;r++){
+      if(!dec.grid[r] || dec.grid[r].length!==320)throw Error('Incomplete valley');
+      for(var c=0;c<320;c++)world[r][c+n]=dec.grid[r][c];
+    }
+    for(r=BATH_TOP_ROW;r<=BATH_BOT_ROW+1;r++)
+      for(c=8;c<=55;c++)world[r][c]=dec.grid[r][c];
+    var clear={};
+    Object.keys(dec.clearedKinds).forEach(function(k){
+      var a=k.split(':'),x=Number(a[1])+(Number(a[0])<BATH_TOP_ROW?n:0);
+      clear[a[0]+':'+x]=dec.clearedKinds[k];
+    });
+    dec.clearedKinds=clear;dec.grid=world;
+    function move(p){
+      if(!p)return;
+      if(Number.isFinite(p.x))p.x+=dx;
+      if(Number.isFinite(p.home))p.home+=dx;
+      if(Number.isFinite(p.departX))p.departX+=dx;
+    }
+    move(env.player);
+    var silos=env.bathhouse&&env.bathhouse.silos;
+    if(silos&&Number.isFinite(silos.siteX)&&silos.siteX>=0)silos.siteX+=dx;
+    if(env.siphon)move(env.siphon.passenger);
+    if(env.surfaceSlimes)(env.surfaceSlimes.residents||[]).forEach(move);
+    if(env.skySlimes)(env.skySlimes.slimes||[]).forEach(move);
+    var rainState=env.rain;
+    if(rainState){
+      var water=rainState.water||[],snowState=rainState.snow;
+      for(var j=0;j<water.length;j+=2)water[j]+=dx;
+      if(snowState){
+        var snowData=snowState.particles||[];
+        for(j=0;j<snowData.length;j+=4)snowData[j]+=dx;
+        (snowState.grains||[]).forEach(function(p){p[0]+=dx});
+        if(snowState.field)snowState.field.wind+=dx;
+      }
+    }
+    (env.ponds||[]).forEach(function(p){p.cL+=n;p.cR+=n});
+    if(env.watershed)(env.watershed.pockets||[]).forEach(function(p){
+      p[0]+=n;if(p[5])p[5].c+=n;
+    });
+    var minerals=env.mineralLiquids;
+    if(minerals){
+      (minerals.deposits||[]).forEach(function(p){p.c+=n});
+      // mineralLiquidRestore re-bins by position. Bath parcels keep local room coordinates.
+      Object.values(minerals.parked||{}).forEach(function(a){
+        for(var i=1;i<a.length;i+=3)if(a[i+1]<(BATH_TOP_ROW-2)*TILE)a[i]+=dx;
+      });
+    }
+    // Only include new regions' ponds. Never refill a lake in the old footprint.
+    if(rainState&&rainState.enabled&&env.watershed&&env.ponds){
+      var extra=surfacePonds.filter(function(p){return p.cR<n || p.cL>=n+320});
+      extra.forEach(function(p){
+        env.ponds.push({cL:p.cL,cR:p.cR,d:p.d,rainFed:true});
+        env.watershed.banks.push(p.beds);
+      });
+      for(var i=0;i<rain.parked.length;i+=2){
+        var x=rain.parked[i];
+        if(x<n*TILE||x>=(n+320)*TILE)rainState.water.push(x,rain.parked[i+1]);
+      }
+    }
+    return env;
+  }
   /* ---- Input ---- */
   function setupInput() {
     window.addEventListener('keydown', function (e) {
@@ -8051,7 +8219,7 @@
       }
       if (!bathMode && !gamePaused && (e.key === 'p' || e.key === 'P')) {
         e.preventDefault();
-        if (!e.repeat && !sluiceStationToggle() && !sluiceStationNear()) showMsg('The sluice is at the surface station. Dock to unload your bulk bin.');
+        if(!e.repeat)p3Action('wash');
         return;
       }
       if (hearthRoomKey(e)) { e.preventDefault(); return; }
@@ -8257,6 +8425,7 @@
     // Mouse fallback for non-mobile
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
+    canvas.addEventListener('mouseleave',function(){mouseCursor.face=null;});
     canvas.addEventListener('mouseup', handleMouseUp);
     window.addEventListener('mouseup', function () { siphonPointerUp('mouse'); });
     canvas.addEventListener('contextmenu', function (e) { if (siphon.equipped || siphonTotal() || siphon.passenger) e.preventDefault(); });
@@ -8354,6 +8523,11 @@
       return;
     }
     mouseCursor.x = p.x; mouseCursor.y = p.y;
+    // Pick a face only on a real pointer move. A moving camera shouldn't
+    // identify every passing deposit under a parked mouse.
+    var row=Math.floor((p.y/worldScale+cam.y)/TILE),col=Math.floor((p.x/worldScale+cam.x)/TILE);
+    var face=mouseCursor.face;
+    if(!face||row!==face.r||col!==face.c)mouseCursor.face={r:row,c:col,at:performance.now()};
     siphonPointerMove(p.x, p.y, 'mouse');
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
     canvas.style.cursor = bathMode ? bathRoomCursor(p) : '';
@@ -8469,17 +8643,17 @@
     // generous whole-building hit target (+ margin). The shop is drawn in
     // world space, so translate the canvas point through the camera. No
     // proximity gate: if the building is on screen and you click it, you
-    // shop. The keyboard path (Enter/E) keeps the drive-up requirement.
+    // can browse. Buying or selling requires landing by the doors.
     if (UI_NEW && shopState === 'closed' && !gameOver && !gameWon &&
         !isInDpadZone(x, y)) {
       var wx = x / worldScale + cam.x;
       var wy = y / worldScale + cam.y;
       if (isPointOnShop(wx, wy)) { enterShopFloor(); return; }
-      if (isPointOnSluice(wx, wy) && sluiceStationCanOpen()) { sluiceStationToggle(); return; }
+      if (isPointOnSluice(wx, wy)) { p3Action('wash'); return; }
       // v26.31 — the banya tower enters the same way (072-bath.js owns the
       // hit test + fade; inert unless ENABLE_BATH).
       if (typeof isPointOnBathSilos === 'function' && isPointOnBathSilos(wx, wy)) {
-        bathEnter(); hearthHand.silos = true; return;
+        if (bathEnter()) hearthHand.silos = true; return;
       }
       if (typeof isPointOnBanya === 'function' && isPointOnBanya(wx, wy)) {
         bathEnter(); return;
@@ -8725,28 +8899,8 @@
     return Math.abs(player.x + PLAYER_W / 2 - stationCx) <= SHOP_HALF_W;
   }
 
-  // v15.1 — Enter the shop floor. Shared by the click/tap path
-  // (processPointerDown -> isPointOnShop) and the drive-up Enter/E path.
-  // Freezes the rig so it does not drift on exit, and consumes the
-  // trigger keys so they do not immediately re-fire.
   function enterShopFloor() {
-    if (shopState !== 'closed') return;
-    releaseFieldTouch();
-    shopState = 'floor';
-    // The low panel thunk (SFX_BIBLE §2.11: ui-open serves open AND close;
-    // nsExitShop replays it pitched down). Engine-guarded shim from 080.
-    sfxPlay('ui-open');
-    shopEnterT = 0; shopExitT = 0;
-    shopDoorT = 1;
-    if (typeof player !== 'undefined' && player) {
-      player.vx = 0; player.vy = 0;
-      player.thrusting = false;
-      if (typeof player.thrustSpool !== 'undefined') player.thrustSpool = 0;
-    }
-    keys['ArrowUp'] = false; keys['w'] = false; keys['W'] = false;
-    keys[' '] = false; keys['Space'] = false; keys['Spacebar'] = false;
-    keys['Enter'] = false; keys['e'] = false; keys['E'] = false;
-    keys['p'] = false; keys['P'] = false;
+    if (shopState==='closed' && !p3Pane) storeVisit();
   }
 
   // Drive-through pump pad: a strip of the foundation to the right of the shop.
@@ -9409,6 +9563,17 @@
       return;
     }
 
+    if(p3Pane){
+      gpReleaseAll();
+      if(now[1]&&!prev[1]||now[9]&&!prev[9])p3Close();
+      else if(now[0]&&!prev[0] && p3El.desk.contains(document.activeElement))document.activeElement.click();
+      else {
+        var step=(now[13]&&!prev[13]||now[15]&&!prev[15])?1:(now[12]&&!prev[12]||now[14]&&!prev[14])?-1:0;
+        if(step)storeFocus(step);
+      }
+      if(!p3Pane)gpRecoveryRelease=now[0];
+      return;
+    }
     if (gpRecoveryRelease) {
       if (now[0]) {
         gpReleaseAll();
@@ -9597,7 +9762,7 @@
       if (isMobile) return 'D-pad moves. Hold into dirt to drill; hold Up to fly.';
       return 'WASD / arrows move. Hold into dirt to drill; hold Up to fly.';
     }
-    if (step === 1) return 'Land on the fuel pad to sell ore, store dirt and stone, and refuel.';
+    if (step === 1) return 'Sell ore inside the red store. The pumps to its right refill your tank.';
     if (step === 2) {
       if (pad) return 'At the shop door, press Y for rig upgrades.';
       if (isMobile) return 'Tap the shop building for rig upgrades.';
@@ -9691,7 +9856,7 @@
     }
     if (st.step === 1 && cargo.length === 0 && paydirtUsed() === 0) return;
     if (st.step === 2 && !st.earnedCash) return;
-    if (st.step === 3 && paydirtStored() === 0) return;
+    if (st.step === 3 && (!millOpenForTrade() || !paydirtUsed() && !paydirtStored())) return;
 
     st.lastLine = onboardingLineFor(st.step);
     st.lineT = 0;
@@ -9930,24 +10095,7 @@
     var pl = upgrades.pumpLevel || 0;
     var bl = upgrades.boosterLevel || 1;
 
-    // Numeric helpers — fuel mirrors getMaxFuel(); hull and cargo stay linear.
-    var fuelAt  = function (lv) {
-      // v11.35 — match getMaxFuel() table.
-      var caps = [0, 55, 90, 135, 185, 245, 330];
-      if (lv >= caps.length) return caps[caps.length - 1];
-      if (lv < 1) return caps[1];
-      return caps[lv];
-    };
-    var hullAt  = function (lv) { return BASE_HULL + (lv - 1) * 60; };
-    var cargoAt = function (lv) { return 5 + (lv - 1) * 4; };
-    // Booster: scales the UNDERGROUND vertical climb only (above-ground flight is
-    // fixed). Shown as a % of the climb-thrust anchor (tier 3 = 100%).
-    var boosterAt = function (lv) {
-      var m = [0, 70, 85, 100, 125, 155];
-      if (lv >= m.length) return m[m.length - 1];
-      if (lv < 1) return m[1];
-      return m[lv];
-    };
+    function boosterAt(lv) { return Math.round(100 * getBoosterThrustMult(lv)); }
 
     function deltaDesc(lv, label, fn, maxLvl) {
       if (lv >= maxLvl) return label + ': ' + fn(lv) + ' (max)';
@@ -9960,10 +10108,10 @@
     var drillDesc = offered.name + ' · ' + current.speed + '×' +
       (dl < shop.drill.length ? ' → ' + offered.speed + '×' : ' (max)') + ' cut speed';
 
-    var fuelDesc = deltaDesc(fl, 'Capacity', fuelAt, shop.fuel.length);
+    var fuelDesc = deltaDesc(fl, 'Fuel (L)', getMaxFuel, shop.fuel.length);
     var boosterDesc = (bl >= shop.booster.length)
-      ? 'Underground climb: ' + boosterAt(bl) + '% (max)'
-      : 'Underground climb: ' + boosterAt(bl) + '% → ' + boosterAt(bl + 1) + '%';
+      ? 'Thrust ' + boosterAt(bl) + '% (max)'
+      : 'Thrust ' + boosterAt(bl) + '% → ' + boosterAt(bl + 1) + '%';
 
     var pumpDesc;
     if (pl <= 0) {
@@ -9979,13 +10127,13 @@
     shopItems = [
       { key: 'drill',  title: 'Drill',         desc: drillDesc,                              level: dl, costs: shop.drill },
       { key: 'fuel',   title: 'Fuel Tank',     desc: fuelDesc,                               level: fl, costs: shop.fuel },
-      { key: 'hull',   title: 'Hull Plating',  desc: deltaDesc(hl, 'Hull',     hullAt, shop.hull.length),      level: hl, costs: shop.hull },
-      { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', cargoAt, shop.cargo.length) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + (paydirtCapacity() + 200)), level: cl, costs: shop.cargo },
+      { key: 'hull',   title: 'Hull Plating',  desc: deltaDesc(hl, 'Hull',     getMaxHull, shop.hull.length),      level: hl, costs: shop.hull },
+      { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', getMaxCargo, shop.cargo.length) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + paydirtCapacity(cl + 1)), level: cl, costs: shop.cargo },
       { key: 'booster',title: 'Booster',       desc: boosterDesc,                            level: bl, costs: shop.booster },
       { key: 'dive', title: 'Downward Thrusters', desc: 'Hold Down in midair to descend faster', level: upgrades.diveLevel, costs: shop.dive, special: true },
       { key: 'heat',   title: 'Heated Drill',  desc: 'Cuts permafrost from 200 m and methane ice', level: upgrades.heatLevel,   costs: shop.heat,   special: true },
       { key: 'shield', title: 'Heat Shield',   desc: upgrades.shieldLevel === 0
-                                                       ? 'Mk 1: halves magma damage (270m+)'
+                                                       ? 'Mk 1 cuts heat damage by 60% from 270 m'
                                                        : (upgrades.shieldLevel === 1
                                                           ? 'Mk 2: full magma immunity'
                                                           : 'Mk 2 · full magma immunity'),
@@ -10000,7 +10148,7 @@
       // Consumable: stack as many as you can afford. Each charge instantly
       // warps you back to the station. Press [T] (or tap the chip on the HUD).
       { key: 'teleporter', title: 'Teleporter',
-        desc: (isMobile ? 'Tap Items to use' : 'Press [T] to use') + ' · returns rig to nearest station',
+        desc: (isMobile ? 'Tap Items to use' : 'Press [T] to use') + ' · returns rig to the pump',
         level: teleporters, costs: [shop.teleporter], consumable: true },
       // Consumable: deploy giant rover-style airbag balloons and free-fall
       // straight down, bouncing harmlessly off the bottom. Great for getting
@@ -10056,6 +10204,7 @@
         showMsg('Reserve tank stocked! (' + reserveFuel + '/' + RESERVE_FUEL_MAX + ')', false, SHOP_MSG);
       }
       track('shop_purchase', { item: item.key, cost: price, depth: depthRecord, dev: !!devMode });
+      saveNow('supplies');
       return;
     }
     var lvl = upgrades[item.key + 'Level'];
@@ -10068,7 +10217,7 @@
     track('shop_purchase', { item: item.key, level: upgrades[item.key + 'Level'], cost: cost, depth: depthRecord, dev: !!devMode });
     maxFuel = getMaxFuel();
     maxCargo = getMaxCargo();
-    player.fuel = maxFuel;
+    // Fitting a larger tank preserves the fuel already aboard.
     player.hull = getMaxHull();
     var label = item.title;
     if (item.key === 'heat') label = 'Heated Drill installed!';
@@ -10081,9 +10230,9 @@
     else if (item.key === 'pump') label = 'Oil Pump Mk ' + upgrades.pumpLevel + ' installed!';
     else if (item.key === 'drill') {
       label = drillModel(upgrades.drillLevel).name + ' fitted.';
-      saveNow('drill upgrade');
     }
     else label = label + ' upgraded!';
+    saveNow('upgrade');
     showMsg(label, false, SHOP_MSG);
   }
   // Shared radio-channel opts for every shop line (058): one live 'buy'
@@ -10309,31 +10458,16 @@
     oilGallons = 60;                // adds a Crude Oil beat (~$1,080)
   }
 
-  function sellCargo(auto) {
-    forgeStockCargo();
-    // The pump-pad dock sale is a REVEAL: the haul sells one ore type at a time
-    // (ascending, richest last) while the brass balance window counts up. The
-    // shop "sell" button stays instant — that's a menu action, not a dock moment.
-    if (auto) { startSellReveal(); return; }
-    var total = 0;
-    for (var i = 0; i < cargo.length; i++) {
-      total += cargoUnitValue(cargo[i]);
-    }
-    if (oilGallons > 0) {
-      total += Math.floor(oilGallons * LIQUID_OIL_VALUE);
-    }
-    if (total === 0) return;
-    money += total;
-    cargo = [];
-    oilGallons = 0;
-    showMsg('+$' + total, false, { tag: 'KOMENDATURA', key: 'sell' });
+  // The legacy touch layout can only bring up the same quote.
+  function sellCargo() {
+    if(atStoreCounter())storeVisit();
   }
   var autoSellFlash = null;   // legacy single-flash hook — no longer set; its render guards on it
 
   // ----- Auto-sell reveal (pump-pad dock) -----
   // The dock sale is the approved "Impactful but classy" reveal, ported from the
   // chooser the owner signed off on (autosell-lab.html, floaters style). As the
-  // rig refuels, the haul sells one ore type at a time: a riveted steel placard
+  // rig refuels, the receipt shows one ore type at a time: a riveted steel placard
   // pops above the rig (ore swatch + count + gold payout, easeOutBack overshoot,
   // then a slow upward drift + fade), coin/ore chips spill off the rig and land
   // on the deck, and the brass balance window counts up to a finale. Ascending
@@ -10434,58 +10568,6 @@
     return srClamp(1 + (raw - 1) * SR_ZOOM_GAIN, 0.65, 2.6);
   }
 
-  function startSellReveal() {
-    if (sellReveal) return;            // one reveal at a time; fresh cargo waits its turn
-    forgeStockCargo();
-    var groups = {};                   // group the loose ore array into per-type stacks
-    for (var i = 0; i < cargo.length; i++) {                 // shiny units form their own stack
-      var u = cargo[i];
-      var gky = cargoType(u) + (cargoShiny(u) ? '#s' : '');
-      if (!groups[gky]) groups[gky] = { type: cargoType(u), shiny: cargoShiny(u), count: 0 };
-      groups[gky].count++;
-    }
-    var items = [];
-    for (var k in groups) {
-      if (!groups.hasOwnProperty(k)) continue;
-      var g = groups[k];
-      var def = ORES[g.type];
-      var tot = g.count * cargoUnitValue({ type: g.type, shiny: g.shiny });
-      items.push({ label: (g.shiny ? 'Shiny ' : '') + ((def && def.label) || g.type),
-                   color: g.shiny ? '#ffe6a0' : ((def && def.color) || '#cdd6e0'),
-                   count: g.count, oil: false, total: tot, tier: srTierOf(tot), shiny: g.shiny });
-    }
-    if (oilGallons > 0) {
-      var otot = Math.floor(oilGallons * LIQUID_OIL_VALUE);
-      items.push({ label: 'Crude Oil', color: SR_OIL_COLOR, count: oilGallons,
-                   oil: true, total: otot, tier: srTierOf(otot) });
-    }
-    if (!items.length) return;
-    items.sort(function (a, b) { return a.total - b.total; }); // ascending: richest lands last
-    cargo = [];                        // bank the haul out of the hold now;
-    oilGallons = 0;                    // money is credited beat-by-beat as cards pop
-    // Dev mode pins the wallet at 999999, which would freeze the count-up. Snap
-    // the bank + odometer to 0 here so the cash window ramps from $0 through the
-    // haul like real early-game play (350 leaves money alone while a reveal is
-    // animating, then restores the dev wallet once the cards finish fading).
-    if (devMode) { money = 0; displayMoney = 0; }
-    // Build the beat timeline: an intro, then an accelerating gap between pops,
-    // a breath before the finale, and a 170ms telegraph glow on big/last stacks.
-    var beats = [];
-    var t = SR_INTRO;
-    for (var bi = 0; bi < items.length; bi++) {
-      var last = (bi === items.length - 1);
-      if (bi > 0) t += Math.max(SR_L.gapFloor, SR_L.gapStart * Math.pow(SR_L.gapAccel, bi - 1));
-      if (last) t += SR_L.finaleHold;
-      var tele = (items[bi].tier >= 2 || last) ? 170 : 0;
-      beats.push({ item: items[bi], at: t, tele: tele, fired: false });
-    }
-    var grandTot = 0;
-    for (var gi = 0; gi < items.length; gi++) grandTot += items[gi].total;
-    sellReveal = { beats: beats, n: items.length, startNow: srNow, grand: grandTot, finaleAt: -1, finaleSfx: false, fwx: 0, fwy: 0 };
-  }
-
-  // Fire one beat: pop the placard, credit the bank, flash the readout, and
-  // burst the coin/ore chips off the rig.
   function srFireBeat(b, idx, n) {
     var it = b.item;
     var last = (idx === n - 1);
@@ -10520,7 +10602,6 @@
         landT: 0, restLife: srRand(0.55, 1.25), bounces: gold ? 1 : 0
       });
     }
-    money += it.total;                 // the balance window climbs to here (eased in update())
     var flash = last ? 1 : (0.45 + 0.55 * (it.tier / 3)); // bigger stacks flash harder
     if (flash > cashPunch) cashPunch = flash;
     // The richest stack is the climax: let it fully pop in, hold a closure beat,
@@ -10539,17 +10620,11 @@
     var ms = dt * 1000;
     srNow += ms;
 
+    // Leave the receipt at the depot. A new load can dock without waiting
+    // for the old sequence or displaying its last stacks in the mine.
+    if (sellReveal && !playerOnPumpPad()) sellReveal = null;
     if (sellReveal) {
       var sr = sellReveal;
-      // Leaving the pad mid-sale PAUSES the beat sequencer: hold `rel` where it is
-      // (advance startNow in lockstep with the clock) so no new placards pop while
-      // the rig is away. The already-spawned cards + chips keep animating below and
-      // clear off, so the reveal "comes to an end" on screen; stepping back onto the
-      // pad lets rel grow again and the remaining beats pick back up. Money is
-      // credited per beat, and the only way back to play is refueling here, so the
-      // pending total is simply credited as those beats resume — nothing is stranded.
-      var srOnPad = (typeof playerOnPumpPad === 'function') ? playerOnPumpPad() : true;
-      if (!srOnPad) sr.startNow += ms;
       var rel = srNow - sr.startNow;
       var allFired = true;
       for (var i = 0; i < sr.beats.length; i++) {
@@ -10650,13 +10725,18 @@
     teleporters--;
     var srcX = player.x + PLAYER_W / 2;
     var srcY = player.y + PLAYER_H / 2;
-    var destX = (DECK_CENTER_COL + 1) * TILE + TILE / 2 - PLAYER_W / 2;
+    // An empty tank must reach the pump before the next fuel check.
+    var pad = pumpPadRect();
+    var destX = pad.x + pad.w / 2 - PLAYER_W / 2;
     var destY = DECK_ROW * TILE - PLAYER_H;
-    player.x = destX;
-    player.y = destY;
+    surfaceSlimeGrabEnd(undefined, true);
+    player.x = player.renderX = destX;
+    player.y = player.renderY = destY;
     resetLandingFeedback();
-    player.vx = 0;
-    player.vy = 0;
+    player.onGround = true;
+    player.vx = player.vy = player.thrustSpool = player.jelloImpactVy = 0;
+    player.drillGlideT = 0;
+    player.drillGlideLockX = player.drillGlideLockY = null;
     player.slideTargetX = null;
     drilling = null;
     teleportFx = { srcX: srcX, srcY: srcY, destX: player.x + PLAYER_W / 2, destY: player.y + PLAYER_H / 2, t: 0.8, maxT: 0.8 };
@@ -10854,7 +10934,7 @@
       //  - Earth bedrock floor
       if (tile.type === 'foundation') continue;
       if (tile.type === 'bedrock') continue;
-      if (tile.type === 'voidrock') continue;
+      if (tile.type === 'voidrock' || tile.type === 'greatseam') continue;
       // Jello is immune to bomb destruction — a direct hit instead wakes the
       // cluster into a live soft body; jelloBombShove() below applies the
       // blast impulse to whatever blobs are in range.
@@ -10888,7 +10968,7 @@
       var free = Math.max(0, maxCargo - cargoUsed());
       miningNotice(lostOre + ' ore lost. ' + (free ? free + (free === 1 ? ' slot free.' : ' slots free.') : 'Cargo full.'));
     } else if (filledCargo) {
-      miningNotice('Cargo full. Dock to unload.');
+      miningNotice('Cargo full. Sell ore at the red store.');
     }
 
     // Visual effect — volumetric billows, impact glow, dust streaks.
@@ -11093,7 +11173,7 @@
     // Station structural tiles are permanent
     if (tile.type === 'foundation') return 'Solid foundation';
     // Reinforced barrier rock — only explosives clear this band.
-    if (tile.type === 'barrier') return 'Use explosives on reinforced rock';
+    if (tile.type === 'barrier') return SINGLE_TOWN&&row-SKY_ROWS>=550?'Go around the flint or use a charge':'Use explosives on reinforced rock';
     // Jello — the drill bounces off. Mine around it and shove it loose.
     if (tile.type === 'jello') return 'Dig around the slime';
     // Earth bedrock floor: the very bottom of the world. No drill gets through.
@@ -11133,6 +11213,36 @@
     return null;
   }
 
+  // Record trade separately from cash. Buying a part, losing the rig or
+  // earning money elsewhere must never close or reopen a town building.
+  var MILL_TRADE = 150, BATH_TRADE = 450;
+  function millOpenForTrade() {
+    return !!(p3 && (p3.oldTown || p3.oreSales >= MILL_TRADE));
+  }
+  var bathPreview=document.documentElement.hasAttribute('data-bathhouse')||/[?&]banya=1(?:&|$)/.test(location.search);
+  function bathsOpenForTrade() {
+    return !!(ENABLE_BATH && (bathPreview || (p3 && (p3.oldTown || p3.oreSales >= BATH_TRADE))));
+  }
+  function oreQuote(unit) {
+    var n=oreSlots(unit.type);
+    return (unit.shiny?'Shiny ':'')+ORES[unit.type].label+'  ·  '+cargoPrice(cargoUnitValue(unit))+(n>1?'  ·  '+n+' slots':'');
+  }
+  function storeBalance(target) {
+    return cargoPrice(Math.max(0,target-(p3.oreSales||0)));
+  }
+  function millClosedHint() {
+    return 'Sluice closed. The store needs another '+storeBalance(MILL_TRADE)+' in ore sales to reopen it.';
+  }
+  function bathsClosedHint() {
+    return 'Bathhouse closed. The store needs another '+storeBalance(BATH_TRADE)+' in ore sales to reopen it.';
+  }
+  function atStoreCounter() {
+    return !!player && !bathMode && !lunarActive && !gameOver && !gameWon && playerInShopEntryArea();
+  }
+  function storeBearing() {
+    var dx=(nearestTownStationCol()+.5)-(player.x+PLAYER_W/2)/TILE;
+    return Math.abs(dx)<2.5?'Land by the red store':(dx>0?'→  ':'←  ')+'Red store  ·  '+Math.round(Math.abs(dx))+' m';
+  }
 
   /* ============================================================
      BOMB PHYSICS (065): live charges are projectiles
@@ -15240,6 +15350,15 @@
     mc.lineJoin = 'round';
     mc.stroke(m.openPath);
     mc.restore();
+    // Store a reduced copy of the carved openings in blue. Linear sampling
+    // then gives reflections a soft edge, without blurring the waterline
+    // (red/green). The mask origin and dimensions are whole tiles.
+    mc.save();
+    mc.globalCompositeOperation = 'lighter';
+    mc.setTransform(1 / TILE, 0, 0, 1 / TILE, -m.x / TILE, -m.y / TILE);
+    mc.fillStyle = '#00f';
+    mc.fill(m.openPath);
+    mc.restore();
     m.revision++;
     return m;
   }
@@ -15647,7 +15766,7 @@
     // on the foreground canvas, independent of the outdoor smoke engine.
   }
   function bathSwap(toInside) {
-    if (bathFading || (toInside && !ENABLE_BATH)) return;
+    if (bathFading || (toInside && (!ENABLE_BATH || !bathsOpenForTrade()))) return;
     if (!toInside && typeof bathLodgeLeave === 'function') bathLodgeLeave();
     bathTapReset();
     bathToolReset();
@@ -15704,13 +15823,18 @@
     }, 240);
   }
   function bathEnter() {
-    if (!bathMode) {
-      if (siphon.passenger && bathGuests.length<bathGuestCap) {
-        var rider=skySlimeHydrate(siphon.passenger);
-        if(rider && bathGuestAccept(rider)) siphon.passenger=null;
-      }
-      p3Jet.armed=false; p3Jet.pointer=null; bathSwap(true);
+    if (!ENABLE_BATH || bathMode || bathFading) return false;
+    // A visit can start at either door, by hotkey or from the rig.
+    // Keep the passenger and whatever tool was in use on a refused visit.
+    if (!bathsOpenForTrade()) { showMsg(bathsClosedHint()); return false; }
+    if (siphon.passenger && bathGuests.length < bathGuestCap) {
+      var rider = skySlimeHydrate(siphon.passenger);
+      if (rider && bathGuestAccept(rider)) siphon.passenger = null;
     }
+    p3Jet.armed = false; p3Jet.pointer = null;
+    siphon.equipped = false;
+    bathSwap(true);
+    return true;
   }
   function bathExit()  { if (bathMode)  bathSwap(false); }
   function bathWarp() {
@@ -15738,7 +15862,8 @@
       var dcy = (BANYA_DOOR_Y0 + BANYA_DOOR_Y1) / 2;
       var nearDoor = Math.abs((player.x + PLAYER_W / 2) - dcx) < TILE * 4 &&
                      Math.abs((player.y + PLAYER_H / 2) - dcy) < TILE * 4;
-      if (nearDoor) bathDoorT = Math.min(1, bathDoorT + dt / 0.35);
+      if (!bathsOpenForTrade()) bathDoorT = 0;
+      else if (nearDoor) bathDoorT = Math.min(1, bathDoorT + dt / 0.35);
       else          bathDoorT = Math.max(0, bathDoorT - dt / 0.45);
       var over = player.x < banyaDoorX1 && player.x + PLAYER_W > banyaDoorX0 &&
                  player.y < BANYA_DOOR_Y1 && player.y + PLAYER_H > BANYA_DOOR_Y0;
@@ -15948,6 +16073,7 @@
     if (cx + 360 < cam.x || cx - 280 > cam.x + screenW ||
         gy + 2 < cam.y || gy - 350 > cam.y + screenH) return;
     creekVillage.bath(cx, gy);
+    if (!bathsOpenForTrade()) return; // The shutter replaces the velvet curtain.
 
     // Heavy stage velvet: soft fold shoulders, small gathers at the rod,
     // and weighted skirts below the ties. The cloth rests when fully open.
@@ -17898,7 +18024,7 @@
     bathDent(q, 0, 1, kick / 38);
     bathMoteBurst(q.x, q.y + q.r, q.vx, q.vy, 9, 'bubble');
     p.memory.cannonballs = Math.min(999, (p.memory.cannonballs || 0) + 1);
-    if (typeof bathStarLight==='function') bathStarLight(g,'cannonballs');
+    if (g.playTime > 0 && typeof bathStarLight==='function') bathStarLight(g,'cannonballs');
   }
 
   function bathPersonEnter(g, s, held, p) {
@@ -17915,7 +18041,7 @@
     s.vy = -Math.min(121, s.vy * 0.57); s.vx *= 0.76; s.spin *= 0.75;
     p.skip++; p.skipTime = 0.28; p.surprise = 0.38;
     p.memory.skips = Math.min(9999, (p.memory.skips || 0) + 1);
-    if (typeof bathStarLight==='function') bathStarLight(g,'skips');
+    if (g.playTime > 0 && typeof bathStarLight==='function') bathStarLight(g,'skips');
     bathDent(s, 0, 1, 4);
   }
 
@@ -18022,6 +18148,7 @@
       var g = bathGuests[i], p = bathPersonState(g), s = g.s;
       if (g.paid) continue;
       var held = bathTool.held === g;
+      if (g.playTime > 0) g.playTime = held || !bathMode ? 0 : Math.max(0, g.playTime - dt);
       p.brush = Math.max(0, p.brush - dt); p.rinse = Math.max(0, p.rinse - dt);
       p.lather = Math.max(0, p.lather - 0.43 * dt);
       p.toss = Math.max(0, p.toss - dt); p.skipTime = Math.max(0, p.skipTime - dt);
@@ -18473,9 +18600,9 @@
     c.restore();
   }
   /* ---- Bathhouse visitors: sky arrival, admission, a soak, and payment ---- */
-  // Individual guest recipes are intentionally undecided. These are shared
-  // operating resources, never a per-guest water or coal charge.
-  var BATH_VISIT = { seconds: 18, pay: 75 };
+  // One visit funds a restock. A pair buys an early rig upgrade.
+  // Water and heat are shared by all guests in the tub.
+  var BATH_VISIT = { seconds: 18, pay: 35 };
   var BATH_LEGACY_FIRE_SECONDS = 240;
   var BATH_MIN_WATER = 4000, BATH_MAX_WATER = 45000; // legacy queued-fill size, never a tub capacity
   var bathFire = 0, bathHeat = 0, bathWater = 0, bathPour = 0;
@@ -18666,7 +18793,7 @@
     g.s.squashV = -1.8;
   }
   function bathGuestAccept(s) {
-    if (!ENABLE_BATH || bathGuests.length >= bathGuestCap || s.visit === 'depart') return false;
+    if (!ENABLE_BATH || !bathsOpenForTrade() || bathGuests.length >= bathGuestCap || s.visit === 'depart') return false;
     if (bathGuests.some(function (g) { return g.s.id === s.id; })) return false;
     var slot = bathGuests.some(function (g) { return g.slot === 0; }) ? 1 : 0;
     var F = BATH_FLOORS[0];
@@ -18799,7 +18926,7 @@
     return true;
   }
   function bathGuestTick(dt) {
-    if (!ENABLE_BATH || !(dt > 0) || gameOver || gameWon || gamePaused) return;
+    if (!ENABLE_BATH || !bathsOpenForTrade() || !(dt > 0) || gameOver || gameWon || gamePaused) return;
     dt = Math.min(dt, 0.1);
     bathOperationsTick(dt);
     bathToolTick(dt);
@@ -20245,6 +20372,9 @@
     var t = bathTool;
     if (t.held) {
       if (quiet) { t.held.s.vx = 0; t.held.s.vy = 0; }
+      // A gentle drop counts too. Keep enough time for the board to
+      // compress and rebound before the guest reaches the water.
+      else t.held.playTime = 3;
       t.held = null;
       if (!quiet) sfxPlay('ui-click');
     }
@@ -21323,14 +21453,24 @@
         row(bathSymbol('star'),t[1]+(earned?' <span>Discovered</span>':''),t[2],'',earned);
       });
       var ids=bathGuests.map(function(g){return g.s.id;}).concat(bathHouse.ledger.slice().reverse());
+      var departed=[],present=0;
       if(p3.archive)p3.archive.slice().reverse().forEach(function(r){if(r.id)ids.push(r.id);});
       ids.filter(function(id,i){return ids.indexOf(id)===i;}).forEach(function(id){
         var g=bathGuests.find(function(x){return x.s.id===id;}),record=bathHouse.records[id]||{},body=bathResident(id);
-        if(!g&&!body)return;
+        if(!g&&!body){
+          if(departed.length<4)departed.push(p3Name(id));
+          return;
+        }
+        present++;
         var who=g||{s:{id:id}}, desc=bathTrait(who);
         var badge=g?(g.paid?'Leaving':g.revisit?'Playing':bathMood(g)):(record.visits||1)+((record.visits||1)===1?' visit':' visits');
         if(record.comfortC)desc+=' · Likes '+Math.round(record.comfortC)+'°C';
-        if(record.bond>=15&&record.buddy)desc+=(record.bond>=30?'<br>Returns with ':'<br>Befriending ')+p3Name(record.buddy);
+        if(record.bond>=15&&record.buddy){
+          var buddy=bathResident(record.buddy), pair=record.bond>=30&&body&&!bathGuests.length&&buddy;
+          var nearby=buddy||bathGuests.some(function(other){return other.s.id===record.buddy;});
+          var relation=pair?'Returns with ':record.bond>=30?'Friends with ':nearby?'Befriending ':'Met ';
+          desc+='<br>'+relation+p3Name(record.buddy);
+        }
         var tricks=[];
         if(record.dives)tricks.push(record.dives+(record.dives===1?' board jump':' board jumps'));
         if(record.bubbles)tricks.push(record.bubbles+(record.bubbles===1?' bubble lift':' bubble lifts'));
@@ -21345,14 +21485,15 @@
         row(face,p3Name(id)+' <span>'+badge+'</span>',desc,
           g?(g.revisit&&!g.paid?bathBtn('home-'+id,'Home'):''):bathBtn('call-'+id,'Call back',false,bathGuests.length>=2),!!g);
       });
-      if(!ids.length&&!next)h+='<p>'+(bathCanServe()?'The next visitor will come in soon.':'Warm the water to 30°C to welcome your first guest.')+'</p>';
+      if(!present&&!next)h+='<p>'+(bathCanServe()?'The water is ready. No visitors in line.':'Warm at least 40 L to 30–48°C to welcome guests.')+'</p>';
+      if(departed.length)h+='<p>Back in the sky · '+departed.join(' · ')+'</p>';
     }else if(bathDesk==='supply'){
       var water=bathDelivery('water'),coal=bathDelivery('coal');
       row(bathSymbol('water'),'Spring water',water.quantity?'50 L for the tap, pools or hose.':'At least 250 L in reserve.',
         bathBtn('supply-water',water.quantity?'$'+water.price:'Full',false,!water.quantity));
       row(bathSymbol('coal'),'Boiler coal',coal.quantity?(coal.quantity===1?'One piece':'Two pieces')+' for the firebox.':'The coal bin is full.',
         bathBtn('supply-coal',coal.quantity?'$'+coal.price:'Full',false,!coal.quantity));
-      h+='<p>Or collect water and fuel in the valley. Each warm soak earns $75 and a shell.</p>';
+      h+='<p>Or collect water and fuel in the valley. Each new guest pays $'+BATH_VISIT.pay+' and a shell.</p>';
     }else if(bathDesk==='stones'){
       h+='<p>Fit once, then switch for free. Choose one water treatment at a time.</p>';
       Object.keys(bathStones).forEach(function(k,i){
@@ -21371,7 +21512,7 @@
       });
     }
     return h+'</div><p class="bn-status" role="status">'+(bathDockStatus && hearthToolTime<bathDockUntil?bathDockStatus:
-      guest?(bathHouse.stars===31?'All five stars are lit in the mosaic.':'Each new trick lights a star in the mosaic.'):
+      guest?(bathHouse.stars===31?'All five stars are lit in the mosaic.':'Help a guest do a trick to light a star.'):
       bathDesk==='stones'?p3.shells+(p3.shells===1?' shell':' shells')+' · Shiny ore stays in your cargo.':
       bathDesk==='supply'?'$'+money+' · '+Math.floor(bathWaterCount()/100)+' L · '+forgeCount('coal')+' coal':
       bathDesk==='pools'?'Each pool draws up to 10 L from storage.':'Install or remove any toy for free.')+'</p>';
@@ -21567,7 +21708,7 @@
     ['dives','Springboard','Drop a guest onto the striped end of the board.'],
     ['rings','Bell strike','Toss a guest at the hanging bell. Release before impact.'],
     ['bubbles','Bubble lift','Install bubble jets in Build. Tap the nozzle under a guest.'],
-    ['skips','Water skip','Throw Pip low and fast across the water to get a bounce.'],
+    ['skips','Water skip','Look for “Skips on water”. Toss that guest low across the tub.'],
     ['cannonballs','Cannonball','Drop a heavy guest beside a floating friend.']
   ];
   var bathStarFlash=null, bathTricksOpen=false;
@@ -21626,7 +21767,9 @@
     });
     bathStarFlash=null; bathTricksOpen=false;
     bathHouse.stars=Number.isInteger(old.stars)?old.stars&31:0;
-    bathTricks.forEach(function(t,i){
+    // Only saves older than the mosaic need to infer it from the book.
+    // Newer records include tricks the guests performed unaided.
+    if(!Number.isInteger(old.stars))bathTricks.forEach(function(t,i){
       if(bathHouse.ledger.some(function(id){return bathHouse.records[id][t[0]]>0;}))
         bathHouse.stars |= 1<<i;
     });
@@ -21727,7 +21870,8 @@
     if(k!=='water'&&k!=='coal')return;
     var isWater=k==='water',order=bathDelivery(k);
     if(!order.quantity)return bathRoomNote(isWater?'There is already plenty of water in reserve.':'The coal bin is full.');
-    if(money<order.price)return bathRoomNote('Earn $75 from a warm soak or bring supplies from town.');
+    if(money<order.price)return bathRoomNote('Short $'+(order.price-money)+'. '+(isWater?
+      'Scoop water with F and bring it back in your tank.':'Mine coal or sell ore in town.'));
     if(isWater){
       // Match the rig deposit order. Top up existing water first, then
       // use empty tanks. Other liquids keep their own storage and heat.
@@ -21781,7 +21925,7 @@
   }
   // The standalone Play file opens at the lodge. It keeps the full valley
   // available through Leave, and never moves a rig parked down a mine.
-  try { bathLanding=!!(document.documentElement.hasAttribute('data-bathhouse')||/[?&]banya=1(?:&|$)/.test(location.search)); } catch(ignore){}
+  bathLanding = bathPreview;
   function bathLandingTick() {
     if(!bathLanding || introPhase!=='done'||bathFading||gamePaused||!player||!p3||!ENABLE_BATH)return;
     bathLanding=false;
@@ -21803,11 +21947,13 @@
   function bathPlaySound(name, gain, rate) {
     if (typeof sfxPlay === 'function') sfxPlay(name, { gain: gain, rate: rate });
   }
-  function bathPlayLearn(g, key) {
+  // Guests remember their own antics too. The mosaic tracks the
+  // keeper's tricks, including a chain started with one throw.
+  function bathPlayLearn(g, key, passive) {
     if (typeof bathMemory !== 'function') return;
     var m = bathMemory(g);
     if (m) m[key] = Math.min(9999, (m[key] || 0) + 1);
-    if (typeof bathStarLight==='function') bathStarLight(g,key);
+    if (!passive && typeof bathStarLight==='function') bathStarLight(g,key);
   }
   function bathPlayFixture(key) {
     var f = typeof bathFixture === 'function' ? bathFixture(key) : null;
@@ -21918,10 +22064,12 @@
     s._bathBoardTime = 0; s._bathBoardCool = 0.52; s._playSupport = null;
     s._ground = s.settled = false; s.squashV = -2.7;
     t.speed = -Math.min(390, 100 + stroke * 11);
-    bathPlayLearn(g, 'dives');
+    if (t.pressed > 0) g.playTime = 3;
+    bathPlayLearn(g, 'dives', !(g.playTime > 0));
     bathPlaySound('jello-wobble', 0.44, 1.25 - 0.14 * mass);
   }
   function bathBoardStep(t, pick, h) {
+    if (t.pressed > 0) t.pressed -= h;
     var force = -158 * t.q - 5.8 * t.speed;
     if (pick && pick.key === 'board') {
       var load = bathPlayClamp(22 + pick.y - pick.sy, 0, 55);
@@ -22130,7 +22278,10 @@
     if (wet) {
       if (pulse) {
         if (typeof liquidToolImpulse === 'function') {
-          liquidToolImpulse(t.x, t.y - 7, 33, 0, -58 * t.power);
+          // A resting nozzle ripples the surface. Save the full 232-unit
+          // impulse for a burst so the idle spray cannot empty the tub.
+          var burst = (t.power - 1) / 3;
+          liquidToolImpulse(t.x, t.y - 7, 33, 0, -20 - 212 * burst);
         }
         var count = t.power > 1 ? 8 : 4;
         for (var i = 0; i < count && t.foam.length < 80; i++) {
@@ -22166,7 +22317,9 @@
       s.spin += dt * lift * dx / span * 3.2;
     }
     if (typeof bathJetLift === 'function') bathJetLift(g, t.power, dt);
-    if (!(s._jetCool > 0)) { s._jetCool = 1.8; bathPlayLearn(g, 'bubbles'); }
+    if (!(s._jetCool > 0)) { s._jetCool = 1.8; bathPlayLearn(g, 'bubbles', true); }
+    // A tap must register even if the guest has just learned the idle stream.
+    if (t.pulse > 0 && bathTool.held !== g && typeof bathStarLight==='function') bathStarLight(g,'bubbles');
   }
 
   // Water receives each edge's actual velocity via the same moving-boundary
@@ -22325,7 +22478,10 @@
       var gear = bathPlayFixture(key);
       if (gear) t.mount = gear.x = bathBucketBerth(gear.x, bathToolBounds().curve);
     }
-    if (key === 'board' && t.q < 4) t.speed += 195;
+    if (key === 'board') {
+      t.pressed = 0.6;
+      if (t.q < 4) t.speed += 195;
+    }
     if (key === 'raft') {
       if (!pick.moved) bathRaftKick(t, pick.sx, pick.sy, 0, 135);
       var f = bathPlayFixture(key);
@@ -26362,12 +26518,17 @@
     if (bathCanServe()) {
       if (bathGuests.some(function (g) { return !g.paid; })) {
         var dry=bathGuests.find(function(g){return !g.paid && !g.revisit && !g.loft && g.st!=='soak';});
+        if(dry && dry.s._playSupport && dry.s._playSupport.key==='raft')
+          return next('', 'Lift '+p3Name(dry.s.id)+' off the raft and into the bath to keep soaking.');
         if(dry && dry.manual && dry.soak>0 && Math.abs(dry.s.vy)<48)
           return next('', 'Slide '+p3Name(dry.s.id)+' into the water to finish the soak.');
         if(dry) return next('', 'Guests jump in on their own. You can also pick them up and toss them.');
         if (typeof bathHouse !== 'undefined' && bathHouse && bathGuests.some(function(g){
           return !g.paid && !g.revisit && !g.loft && g.soak > 1 && g.soak < 9;
         })) return next('', 'Try Brush. Scrub the wet crust to help it break away.');
+        if (typeof bathHouse !== 'undefined' && bathHouse && !bathHouse.stars && bathFixture('board').on && bathGuests.some(function(g){
+          return !g.paid && !g.revisit && g.soak >= 9;
+        })) return next('', 'Try dropping a guest on the striped board. See more tricks in Guests.');
         return next('', bathThermal.damper > 0 ? 'The damper is venting heat to keep the bath comfortable.' :
           'Drag the water to make waves. Guests keep soaking while you mine.');
       }
@@ -26962,9 +27123,10 @@
   }
   /* ---- Boiler supplies: saved stock, stone flint, and cargo transfer ---- */
   // These are bathhouse tools and fuel, independent of the parked ore refinery.
-  // Reserve limits apply only to automatic deliveries, never to returned fuel.
-  // Keep legacy iron stock, but new iron cargo sells normally.
+  // Keep a working supply of coal at the stove. The rest of the 24-piece
+  // bin stays available for manual purchases and returned fuel.
   var FORGE_RESERVE = { coal: 24, iron: 0 };
+  var FORGE_AUTO_COAL = 6;
   var FORGE_FLINT_MAX = 3, FORGE_FLINT_CHANCE = 0.12, FORGE_FLINT_GUARANTEE = 12;
   var forgeStock = { coal: 0, methaneice: 0, amber: 0, sulfur: 0, copper: 0, malachite: 0, iron: 0, flint: 0, steel: 1 };
   var forgeStoneSinceFlint = 0;
@@ -27015,8 +27177,8 @@
   // Read without transferring anything so the hold and the pump agree.
   function forgeReserveNeeded(unit) {
     var type = cargoType(unit);
-    return ENABLE_BATH && FORGE_RESERVE[type] && forgeCargoMatches(unit, type) ?
-      Math.max(0, FORGE_RESERVE[type] - forgeStock[type]) : 0;
+    return bathsOpenForTrade() && type === 'coal' && forgeCargoMatches(unit, type) ?
+      Math.max(0, FORGE_AUTO_COAL - forgeStock.coal) : 0;
   }
   function forgeStockCargo() {
     if (!ENABLE_BATH) return false;
@@ -27035,7 +27197,7 @@
     return true;
   }
   function forgeStoneDrop(type) {
-    if (!ENABLE_BATH || type !== 'stone' || forgeStock.flint >= FORGE_FLINT_MAX) return false;
+    if (!bathsOpenForTrade() || type !== 'stone' || forgeStock.flint >= FORGE_FLINT_MAX) return false;
     forgeStoneSinceFlint++;
     if (forgeStoneSinceFlint < FORGE_FLINT_GUARANTEE && Math.random() >= FORGE_FLINT_CHANCE) return false;
     forgeStoneSinceFlint = 0;
@@ -27081,7 +27243,7 @@
     var text = reason;
     if (reason === 'CARGO FULL') {
       var free = Math.max(0, maxCargo - cargoUsed());
-      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full. Dock to unload.';
+      text = free ? 'Needs ' + oreSlots(tile.type) + ' slots. ' + free + ' free.' : 'Cargo full. Sell at the store.';
     }
     miningNotice(text);
     drillBlockMsgCool = 1.5;
@@ -27111,7 +27273,43 @@
     f *= 0.8;
     return f < -0.8 ? -0.8 : (f > 0.8 ? 0.8 : f);
   }
-  // Fitted reverse jets fire in open air. Probe the same footprint as
+  // The depot uses a drive-up hose. A rig only connects when parked and
+  // driving away keeps exactly the fuel already delivered. A small top-up
+  // has a short visible stroke. Even an empty tank takes under two seconds.
+  function pumpTick(dt, moving) {
+    if (moving || player.fuel >= maxFuel || !playerOnPumpPad()) {
+      player.refueling = false;
+      return;
+    }
+    if (!player.refueling) {
+      var missing = maxFuel - player.fuel;
+      player.refillRate = Math.max(1, missing / (.32 + 1.35 * missing / maxFuel));
+      player.refueling = true;
+    }
+    player.fuel = Math.min(maxFuel, player.fuel + dt * player.refillRate);
+    if (player.fuel < maxFuel) {
+      sfxLoop('fuel-fill', { gain: .8 });
+    } else {
+      player.refueling = false;
+      sfxPlay('ui-confirm', {gain: .6});
+    }
+  }
+  function onTownRoad() {
+    return Math.abs(player.y + PLAYER_H - DECK_ROW * TILE) <= 2 && p3Town();
+  }
+  function pumpCue() {
+    if (!player.onGround || !onTownRoad()) return '';
+    var pad = pumpPadRect(), dx = pad.x + pad.w / 2 - player.x - PLAYER_W / 2;
+    if (Math.abs(dx) > pad.w / 2) {
+      if (player.fuel > maxFuel * .98 || (Math.abs(dx) > pad.w / 2 + TILE && player.fuel > 0)) return '';
+      return (dx > 0 ? '→  ' : '←  ') + 'Park on the stripes for free fuel';
+    }
+    if (player.refueling) return 'Refueling   ·   ' + Math.round(100 * player.fuel / maxFuel) + '%';
+    if (player.fuel < maxFuel) return player.fuel > maxFuel * .98 ? '' : 'Stop here for free fuel';
+    return (cargo.length || oilGallons) ? 'Tank full   ·   ← Sell at the store' : 'Tank full';
+  }
+
+  // Fitted reverse jets work in open air. Probe the same footprint as
   // solidAt, after steering, so an adjacent gallery can't hide a landing.
   function poweredDive(dt, previousPower, incomingVy, activityPaid, shear) {
     if (!upgrades.diveLevel) return;
@@ -27164,9 +27362,7 @@
 
     lightingTick(dt);
 
-    // Dock auto-sell reveal: advance the per-ore sequencer (it credits the bank
-    // beat-by-beat) and ease the brass balance window up toward it, so a sale
-    // reads as an odometer climb. cashPunch fades out after the finale beat.
+    // Ease the brass balance window towards the settled store total.
     tickSellReveal(dt);
     if (money > displayMoney) {
       displayMoney += (money - displayMoney) * (1 - Math.exp(-dt / 0.13));
@@ -27283,28 +27479,7 @@
       drilling.dirVec === 'l' ? moveL : moveR);
     if (inputDir && !holdingCut && !(player.drillGlideT > 0)) player.dir = inputDir;
 
-    // Pump pad: free refuel + auto-sell while standing on it
-    if (playerOnPumpPad()) {
-      if ((miningFind || miningWarning) && (paydirtUsed() || cargo.length)) miningReset();
-      paydirtDeposit();
-      if (!sellReveal && (cargo.length > 0 || oilGallons > 0)) sellCargo(true);
-      var maxF = getMaxFuel();
-      var maxH = getMaxHull();
-      if (player.fuel < maxF) {
-        player.fuel = Math.min(maxF, player.fuel + maxF * 0.6 * dt);
-        player.refueling = true;
-        // The dock tank-fill loop (runs while the haul sells too; the sell
-        // ticks ride over it — project_autosell_reveal). Watchdogged.
-        sfxLoop('fuel-fill', { gain: 0.8 });
-      } else {
-        player.refueling = false;
-      }
-      if (player.hull < maxH) {
-        player.hull = Math.min(maxH, player.hull + maxH * 0.4 * dt);
-      }
-    } else {
-      player.refueling = false;
-    }
+    pumpTick(dt, moveL || moveR || moveU || player.thrusting || Math.abs(player.vx) > 5);
 
     // Fuel drain — only while actively exerting. Sitting still or just
     // falling (gravity does the work) shouldn't burn fuel.
@@ -27323,7 +27498,9 @@
     }
     if (player.fuel <= 0) {
       player.fuel = 0;
-      if (!playerOnPumpPad()) {
+      // On the level road the tracks can coast to the pump even when
+      // broke. Keep emergency tanks and hull damage for the expedition.
+      if (!onTownRoad() || holdingCut) {
         if (reserveFuel > 0) {
           // Reserve tank auto-deploys the instant the main tank runs dry —
           // a one-shot emergency top-up, spent before any hull damage.
@@ -27398,7 +27575,7 @@
           var _dMat = _dTile ? _dTile.type : 'dirt';
           if (!drillSfxActive || drillSfxMat !== _dMat) {
             _dsfx.start(_dMat);
-            _dsfx.setSpeed(Math.min(1, (DRILL_SPEED[upgrades.drillLevel] || 1) / 3.25));
+            _dsfx.setSpeed(Math.min(1, Math.sqrt((DRILL_SPEED[upgrades.drillLevel] || 1) / DRILL_SPEED[DRILL_SPEED.length-1])));
             drillSfxActive = true;
             drillSfxMat = _dMat;
           }
@@ -27434,7 +27611,7 @@
                   // knows to head back. Mining is also gated below — we
                   // refuse to start a new dig once full so no ore is wasted.
                   if (cargoUsed() >= maxCargo) {
-                    miningNotice('Cargo full. Dock to unload.');
+                    miningNotice('Cargo full. Sell at the store.');
                     sfxPlay('cargo-full');
                   }
                 }
@@ -28196,7 +28373,7 @@
         if (impactVy > 0 && FALL_IMPACT_FX) {
           // A forgiving shallow apron leaves room to learn landing on a moving slime.
           var fallDepth = ((contactY || ny+PLAYER_H)/TILE - SKY_ROWS);
-          var fallDmg = Math.max(0, Math.min(1,(fallDepth-11)/10)) *
+          var fallDmg = valley&&valley.found.crossed ? 0 : Math.max(0, Math.min(1,(fallDepth-11)/10)) *
             Math.min(44, fallDamageForImpact(impactVy)*.48) * (1-impactCushion);
           if (fallDmg > 0) {
             player.hull -= fallDmg;
@@ -28503,7 +28680,7 @@
   var p3Spark = [], p3Loot = null, p3NextHud = 0;
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
-    p3 = { shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
+    p3 = { oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
     p3Gate=false;p3GateCarry=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
     siphon.capacity = 16000;
@@ -28511,9 +28688,6 @@
       // A previous keeper left one full wash, a working striker and a bin of coal.
       forgeStock.flint=1; forgeStock.coal=4; bathSiloPut(0,0,9500,20);
     }
-    // A soft local for the player to meet and pick up before their very first bath.
-    surfaceSlimesSeeded = true;
-    if (ENABLE_JELLO && !softPlayEnabled) surfaceSlimeBuild((DECK_LEFT_COL-5.1)*TILE, SKY_ROWS*TILE-45, {id:0, seed:0.46,hue:156,r:25});
     if (worldRainEnabled && rain.climate.first) {
       // Low winter sun through a break in the clouds, with powder still
       // blowing across the pass. Every subsequent front rolls naturally.
@@ -28527,12 +28701,15 @@
     return Object.assign({},p3,{archive:p3.archive.slice(-24), nav:p3Nav});
   }
   function p3Restore(d) {
-    if (!d) return;
+    // Existing valleys keep the buildings they already had access to.
+    if (!d) {p3.oldTown=true;return;}
     p3 = Object.assign(p3,d);
+    if(!Number.isSafeInteger(d.oreSales) || d.oreSales<0){p3.oreSales=0;p3.oldTown=true;}
     p3Nav = p3.nav !== false; p3Jet.cooling=false;
     siphon.capacity = [16000,16000,25000,38000][p3.pump] || 16000;
   }
   function p3Name(id) {
+    if (id >= 16 && typeof migrationName === 'function') return migrationName(id);
     var names=['Pebble','Pip','Mochi','Bramble','Fig','Orbit','Miso','Plum','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Poppy','Mallow'];
     if (typeof bathHouse !== 'undefined' && bathHouse && id <= bathHouse.legacyThrough)
       names=['Fig','Pip','Mochi','Plum','Taro','Bramble','Poppy','Miso','Biscuit','Orchid','Sprout','Clover','Juniper','Pudding','Orbit','Mallow'];
@@ -28555,15 +28732,10 @@
   }
   function p3Welcome() {
     if (!ENABLE_BATH || bathFading || bathMode || !p3Town()) return;
-    p3Jet.armed=false; p3Jet.pointer=null;
-    if (siphon.passenger && bathGuests.length<bathGuestCap) {
-      var guest=skySlimeHydrate(siphon.passenger);
-      if (guest && bathGuestAccept(guest)) siphon.passenger=null;
-    }
-    siphon.equipped=false; bathEnter();
+    return bathEnter();
   }
   function p3InviteCandidate() {
-    if (bathGuests.length >= bathGuestCap) return null;
+    if (!bathsOpenForTrade() || bathGuests.length >= bathGuestCap) return null;
     return siphon.passenger || skySlimes.find(function (s) { return s.age > 1.2 && s.visit !== 'depart'; });
   }
   function p3Invite() {
@@ -28582,6 +28754,7 @@
     if(p3) p3.cistern=Math.min(p3Capacity(),p3.cistern+n);
   }
   function p3AtGate(){
+    if(!millOpenForTrade())return false;
     var x = player.x + PLAYER_W / 2;
     return x > sluiceAnchorX() - TILE && x < sluiceOutletX() + TILE * 13 &&
       player.y<(SKY_ROWS+13)*TILE && player.y>(SKY_ROWS-14)*TILE;
@@ -28631,20 +28804,27 @@
     p3.played+=dt;
     p3.hold=Math.max(0,p3.hold-dt);
     if (bathMode) { p3Jet.pointer=null;return; }
+    if (typeof valleyTick === 'function') valleyTick(dt);
     p3GateTick(dt);
-    if(p3Town() && player.onGround && player.y<=SKY_ROWS*TILE-PLAYER_H+3) {
-      // Free time for anyone who simply wants to play in the yard.
-      player.fuel=Math.min(maxFuel,player.fuel+dt*maxFuel*0.064);
-      player.hull=Math.min(getMaxHull(), player.hull+dt*5);
+    // The workshop tends a parked rig. The fuel hose lives at the depot.
+    if (player.hull < getMaxHull() && Math.abs(player.vx) <= 5 && playerInShopEntryArea()) {
+      player.hull=Math.min(getMaxHull(),player.hull+dt*getMaxHull()*.4);
     }
     if (p3.recall && p3.hold<=0 && player.fuel<1 && player.y>SKY_ROWS*TILE) p3Recall();
     if (p3.signal) p3Listen(dt);
   }
   function p3Recall() {
-    if (!p3.recall || p3.hold>0 || bathMode || !siphonAvailable()) return;
+    if (seamExtractTiles || !p3.recall || p3.hold>0 || bathMode || !siphonAvailable()) return;
     if (player.y<SKY_ROWS*TILE+2) {showMsg('The line works underground.');return;}
     surfaceSlimeGrabEnd(undefined,true);
     for (var i=0;i<24;i++)p3Burst(player.x+12,player.y+10,'#ffe19a');
+    // A return trip should start at the last successful cut, even if
+    // there isn't a named chamber in sight. Air rescues keep the old ledge.
+    var ledge=valleyLocation();
+    if(valley){
+      if(ledge.d>1&&ledge.d<=1200&&player.onGround&&valleyFloor(ledge))valley.line=ledge;
+      else if(valley.line&&!valleyFloor(valley.line))valley.line=valleyNextLanding(valley.line);
+    }
     drilling=null; player.x=(DECK_CENTER_COL+9)*TILE-PLAYER_W/2;
     player.y=SKY_ROWS*TILE-PLAYER_H; player.vx=player.vy=0;
     player.renderX=player.x;player.renderY=player.y;player.thrustSpool=0;
@@ -28655,7 +28835,7 @@
   }
   function p3ToggleJet() {
     if (!siphonAvailable() || siphon.dump) return;
-    if(!p3.pump) {p3Tab='pump';p3Open('rig');return;}
+    if(!p3.pump) {if(millOpenForTrade()){p3Tab='pump';p3Open('rig');}else showMsg(millClosedHint());return;}
     siphon.equipped=false;siphonStop();p3Jet.armed=!p3Jet.armed;p3Jet.pointer=null;
     p3Jet.x=viewW*.65;p3Jet.y=viewH*.19;p3Jet.angle=-0.62;
     sfxPlay('ui-click');
@@ -28684,7 +28864,10 @@
     if (n) {
       siphon.tank[type]-=n; siphon.flow=n;
       if (p3.pump===3) {
-        player.vx-=q*n*.064;player.vy-=v*n*.09;
+        player.vx-=q*n*.064;
+        // A full jet can lift the cab in free air. A blocked nozzle
+        // provides no thrust. Normal travel and liquid impulses stay put.
+        player.vy-=v*n*(v>0?.335:.09);
       }
       var last=0;
       for(var z=14;z<110;z+=12) {if(liquidWorldSolidAt(x+q*z,y+v*z)) break; last=z;}
@@ -28724,10 +28907,24 @@
       var s=skySlimes[a];
       if(Math.hypot(mx-s.x,my-s.y)<s.r){x=s.x;y=s.y-s.r;tag=p3Name(s.id);break;}
     }
+    var face=mouseCursor.face;
+    if(!tag && face && !siphon.equipped && !p4Fan.power && !isMobile && !lunarActive){
+      if(face.r!==Math.floor(my/TILE)||face.c!==Math.floor(mx/TILE))mouseCursor.face=null;
+      else if(face.r>=SKY_ROWS && performance.now()-face.at>190 && litRingHit(face.r,face.c,1)){
+        var unit=world[face.r]&&world[face.r][face.c];
+        if(unit&&cargoUnitValue(unit)>0){
+          tag=oreQuote(unit);
+          x=(face.c+.5)*TILE;y=face.r*TILE;
+          if((y-cam.y)*worldScale<85)y+=TILE+46/worldScale;
+        }
+      }
+    }
     if(!tag)return;
     ctx.save();ctx.translate(x,y);ctx.scale(1/worldScale,1/worldScale);
     ctx.font='bold 12px '+UI_FONT;ctx.textAlign='center';ctx.textBaseline='middle';
     var w=ctx.measureText(tag).width+24;
+    var px=(x-cam.x)*worldScale;
+    ctx.translate(Math.min(viewW-w/2-6,Math.max(w/2+6,px))-px,0);
     ctx.fillStyle='#132324ed';roundRect(ctx,-w/2,-35,w,24,4,true);
     ctx.fillStyle=b?'#9ffad9':'#ffdc99';ctx.fillText(tag,0,-22);ctx.restore();
   }
@@ -28934,10 +29131,11 @@
       '<p>'+m.total+' cuts. Blue ice '+m.samples[3]+'   ·   Sunstone '+m.samples[4]+
       '   ·   Star glass '+m.samples[5]+'.</p><p>'+
       (names.length?'Home from the Moon   ·   '+names.join('   ·   ')+'. ':'')+
-      (names.length<3?'The little transmitters are still calling. Fly to 128 m and follow the pulsing lines underground.':
+      (names.length<3?'Climb to 128 m. Steer left for Cinder Sea, right for Glass Basin or fly straight to the base. Follow the pulses underground.':
        'All three pilots made it back. Look for them outside the red shop.')+'</p>'+
       (lunarPrism()?'<p>The lander is casting ribbons of light over the Moon.</p>':
-        '<p>A note on the lander reads “Five of each to light the sky.”</p>');
+        names.length<3?'<p>A note on the lander reads “Five of each to light the sky.”</p>':
+        '<p>Five of each mineral will light the lunar sky. The crew tuned your receiver to the missing samples.</p>');
   }
 
   function lunarLift() {
@@ -29041,15 +29239,19 @@
     var m=lunar,x=(d.c+.5)*TILE,y=(d.r+.5)*TILE;
     var pod=lunarRemove(m,d.r*LUNAR_COLS+lunarCol(d.c));
     lunarChips(x,y,LUNAR_COLORS[d.k],d.k>=3?25:13,70);
-    if (d.k>=3 && m.samples[d.k]===5 && !pod) {
+    var lens=d.k>=3 && m.samples[d.k]===5;
+    if (lens && !pod) {
       lunarNotice(lunarPrism()?'The sky projector is on. Fly up to see it!':LUNAR_ORES[d.k]+' lens lit. Five of each to light the sky.');
       sfxPlay('ui-confirm');
     }
     if (pod) {
       m.cheer=m.crew.length===3 ? 8 : 2;
       m.sinceSave=12;
-      lunarNotice(m.crew.length===3 ? pod.name+' is free. All three pilots are coming home!' :
-        pod.name+' is free!  '+m.crew.length+' of 3 pilots aboard.');
+      var status=m.crew.length===3?'All three aboard!':m.crew.length+' of 3 aboard.';
+      if (lens && lunarPrism()) status+=' Fly up to see the lights!';
+      else if (m.crew.length===3 && !lunarPrism()) status+=' Tracking lens minerals.';
+      else if (lens) status+=' '+LUNAR_ORES[d.k]+' lens lit.';
+      lunarNotice(pod.name+' is free! '+status);
       sfxPlay('ui-confirm');
     } else if (d.k>=3) {
       var repeat=m.pickup && m.pickup.k===d.k;
@@ -29355,10 +29557,13 @@
   }
 
   function lunarPlanReturn(m) {
-    var p=m.rig, path=lunarEscapeRoute(m);
+    var p=m.rig, path=lunarEscapeRoute(m), launch=p.thrustSpool||0;
     return {
       path:path, delay:path.length>1?Math.min(2.15,.24+Math.sqrt(path.length)*.145):0,
-      quiet:combatReduceMotion, t:0, tilt:p.bodyTiltRender||0, launch:p.thrustSpool||0,
+      // A powered escape starts inside lunarDrive. The rig and audio can
+      // render before the first return step, with the throttle still open.
+      quiet:combatReduceMotion, t:0, tilt:p.bodyTiltRender||0, launch:launch,
+      power:combatReduceMotion?0:launch, heat:0, angle:0,
       initialX:m.camX,initialY:m.camY, grounded:p.onGround,
       homeX:player.x,homeY:player.y, landed:false
     };
@@ -33584,6 +33789,9 @@
       topsoil:   { top: '#94613c', mid: '#6c4126', bot: '#352116', warm: '#bd8151', cool: '#2a190f', grit: '#1b1009', roots: true },
       bedrock:   { top: '#715a45', mid: '#4e3b2e', bot: '#2b211a', warm: '#96704e', cool: '#211915', grit: '#17110e' },
       fossil:    { top: '#775134', mid: '#553723', bot: '#2c1f17', warm: '#a06c3f', cool: '#24160f', grit: '#160d08', fossil: true },
+      coquina:   { top:'#b58454',mid:'#845236',bot:'#4e2f24',warm:'#daae6e',cool:'#442822',grit:'#40211e' },
+      glacier:   { top:'#4f95ad',mid:'#2a5b7c',bot:'#122547',warm:'#8ddfeb',cool:'#112b50',grit:'#0b264c' },
+      starfall:  { top:'#635778',mid:'#423557',bot:'#1d1835',warm:'#b2717e',cool:'#21172f',grit:'#0b0a1f' },
       deepcrust: { top: '#5d4436', mid: '#3f2d25', bot: '#1f1713', warm: '#7c5740', cool: '#17110f', grit: '#120c0a' },
       crystal:   { top: '#4d3b4f', mid: '#30263a', bot: '#171322', warm: '#6b5574', cool: '#120f1b', grit: '#100c16' },
       // Frozen tundra earth: a cold, neutral taupe with pale-rime highlights
@@ -33597,6 +33805,9 @@
       topsoil:   { top: '#8a8070', mid: '#625a50', bot: '#342d27', hi: '#c4bca8', lo: '#211c18', speck: '#d0c6b0' },
       bedrock:   { top: '#898982', mid: '#62645f', bot: '#343836', hi: '#c2c3bb', lo: '#1f2321', speck: '#d4d4c8' },
       fossil:    { top: '#796c5c', mid: '#584f45', bot: '#302a25', hi: '#b9aa92', lo: '#211b17', speck: '#c8b99f' },
+      coquina:   { top:'#c8a57c',mid:'#997c60',bot:'#53413a',hi:'#f1dbb0',lo:'#503636',speck:'#d7c4af' },
+      glacier:   { top:'#93ccdb',mid:'#619eb6',bot:'#345a82',hi:'#e5f8fb',lo:'#2d5784',speck:'#c8edff' },
+      starfall:  { top:'#55516b',mid:'#302c4b',bot:'#14122b',hi:'#8582b2',lo:'#120f1f',speck:'#f99692' },
       deepcrust: { top: '#66655f', mid: '#484a46', bot: '#252824', hi: '#a8a79a', lo: '#171a17', speck: '#b8b7aa' },
       crystal:   { top: '#666579', mid: '#404258', bot: '#202134', hi: '#aeb1d0', lo: '#141522', speck: '#c7caff' },
       // Glacier ice: pale blue-white mass. The seamless stone renderer's
@@ -38587,7 +38798,9 @@
     if (!worldRainEnabled) return;
     watershedFeed(2700);
     var strata = [
-      [-9,6,0], [-25,11,1], [26,9,2], [3,18,0], [-44,22,2], [34,40,0],
+      // The first copper branch points west at a damp bank. Keep the
+      // opening shaft dry unless the player actually cuts through it.
+      [-15,6,0], [-25,11,1], [26,9,2], [3,18,0], [-44,22,2], [34,40,0],
       [-12,55,1], [9,66,2], [-24,92,1], [28,112,2], [-16,158,0], [17,210,1]
     ];
     for (var i = 0; i < strata.length; i++) {
@@ -38921,7 +39134,7 @@
       var s = { name:a[0], c:c, crown:crown, base:base, w:w,
         x:(c + a[7] + 0.5) * TILE, y:base * TILE - 27,
         entryX:(c + 0.5) * TILE, entryY:crown * TILE,
-        depth:base-SKY_ROWS, reward:a[8], shell:i>=2 ? 1 : 0, index:i, ore:a[9], water:a[10],
+        depth:base-SKY_ROWS, reward:a[8], shell:1, index:i, ore:a[9], water:a[10],
         head:a[11], pal:a[12], rumor:a[13], note:a[14],
         found:false, seeded:false, traced:false, visited:false, touched:false,
         open:false, bloom:0, swing:0, speed:0, awake:0, top:[], bottom:[], wall:null,
@@ -39021,15 +39234,6 @@
           world[floor][c]={type:s.ore, hp:ORES[s.ore].hp};
       }
     }
-    // Starter fuel remains in town, independent of the distant spring.
-    var shaft=DECK_CENTER_COL-6;
-    for (var dx=-2;dx<=1;dx++) {
-      c=shaft+dx;
-      world[SKY_ROWS+1][c]=DIRT_PROTO;
-      world[SKY_ROWS+2][c]=dx===-2?DIRT_PROTO:STONE_PROTO;
-      world[SKY_ROWS+3][c]={type:'coal',hp:ORES.coal.hp};
-    }
-    world[SKY_ROWS+1][shaft+1]={type:'coal',hp:ORES.coal.hp};
   }
 
   function hollowsSave() {
@@ -39978,6 +40182,377 @@
     }
     ctx.restore();
   }
+  // The buried shell lies entirely under the former floor. Old valleys can
+  // acquire it without replacing even one tile a player could have dug.
+  var buriedShell=null, shellLeft=DECK_CENTER_COL-159, shellDrop=70;
+  function belowSite(carve){
+    var b=buriedShell={time:0,open:0,still:0,seen:false,tx:0,ty:0,look:0,point:null,treasures:[],rim:[],tiles:new Map()};
+    function set(c,d,t){if(carve&&d+shellDrop>=400)world[d+SKY_ROWS+shellDrop][c+shellLeft]=t}
+    function cut(c,u,v){for(var d=Math.floor(u);d<v;d++)set(c,d,null)}
+    function stone(c,u,v){for(var d=u;d<v;d++)set(c,d,STONE_PROTO)}
+    function vein(c,d,key){
+       set(c,d,{type:key,hp:ORES[key].hp});
+    }
+    function pool(c,u,width,h){
+      for(var i=c;i<c+width;i++){
+        cut(i,u,u+h);stone(i,u+h,u+h+2);
+      }
+      stone(c-1,u,u+h+2);stone(c+width,u,u+h+2);
+      valleyPool(c+shellLeft,u+shellDrop,width,h,0);
+    }
+    // A varying bed leaves the sides closed and the old seam on a spur.
+    for(var c=17;carve&&c<=174;c++){
+      var q=(c-95)/79;
+      var bed=Math.min(550,400+Math.floor(169*Math.sqrt(Math.max(0,1-q*q))+Math.sin(c*.31)*2));
+      for(var d=400;d<bed;d++){
+        var n=tileHash01(d,c,1208);
+        set(c,d-shellDrop,Math.sin(c*.28+d*.11)+Math.cos(d*.45-c*.04)+n>.72?STONE_PROTO:DIRT_PROTO);
+        if(n<.009)vein(c,d-shellDrop,['gold','opal','ruby','platinum','cobalt'][d%5]);
+      }
+    }
+    // Only the last few metres of the approach are naturally open.
+    for(c=65;c<=66;c++)cut(c,330,346);
+    for(c=37;c<=85;c++){
+      var roof=335+Math.sin(.58*c)+Math.sin(.3*c)*2+(c<53?(53-c)*.63:0)+(c>75?(c-75)*.7:0);
+      cut(c,Math.min(343,roof),346);
+      stone(c,346,348);
+    }
+    // Long cut, crooked upper gallery and the diving pool.
+    for(c=72;c<=80;c++){
+      cut(c,345,407);
+      for(d=350;d<390;d++) {
+        var split=Math.sin(d*.36)*1.7+Math.sin(d*.65);
+        if((c===72&&split<-1.2)||(c===80&&split>1.2))set(c,d,STONE_PROTO);
+      }
+    }
+    for(c=50;c<=141;c++){
+      var ceiling=390+Math.sin(c*.21)*3+Math.cos(c*.6)*1.35+Math.max(0,Math.abs(c-96)-26)*.53;
+      if(c>=82&&c<=115)ceiling=Math.min(ceiling,387+Math.abs(c-98)*.22+Math.sin(c*.61));
+      var floor=c<71?407-Math.floor((71-c)*.24):407;
+      if(c>117)floor+=Math.floor((c-117)*.30);
+      cut(c,Math.min(ceiling,floor-4),floor);
+      stone(c,floor,floor+2);
+    }
+    pool(71,407,11,3);
+    // West shoulder. An older, much longer way around.
+    for(c=41;c<49;c++)cut(c,344,377);
+    for(c=26;c<60;c++){
+      var f=c<40?376+Math.floor((40-c)*.65):376;
+      cut(c,365+Math.sin(c*.23)*3+Math.cos(c*.84),f);
+      stone(c,f,f+2);
+    }
+    for(c=43;c<=45;c++){cut(c,376,377);stone(c,377,379)}
+    for(c=30;c<=38;c++)cut(c,376,420);
+    for(c=28;c<62;c++) {
+      var floor=425-Math.max(0,Math.floor((c-43)*1.25));
+      cut(c,411-Math.max(0,(c-43)*1.25)+Math.sin(.5*c)*1.8,floor);
+    }
+    for(c=55;c<59;c++)cut(c,373,402);
+    // The concave underside climbs toward the actual Great Seam on the east.
+    for(c=112;c<=154;c++){
+      var hi=398-Math.sin((c-110)*.14)*4;
+      cut(c,hi-4-Math.sin(c*.4),hi+4);
+    }
+    for(c=131;c<139;c++)cut(c,388,441);
+    for(c=44;c<=148;c++){
+      var dip=465-0.0135*(c-95)*(c-95);
+      var lower=Math.floor(dip+1.6*Math.sin(c*.29));
+      cut(c,dip-11-Math.cos(.24*c)*2.8+Math.sin(.57*c),lower);stone(c,lower,lower+1);
+    }
+    for(c=46;c<=50;c++)cut(c,407,436);
+    for(c=87;c<=107;c++){
+      cut(c,411+Math.abs(c-98)*.76+Math.sin(c*.87),452+6*Math.sin(c*.12));
+    }
+    for(c=94;c<103;c++)cut(c,441,462);
+    for(c=68;c<=83;c++)cut(c,415+Math.cos(c*.44)*3,434+Math.cos(c*.42)*2);
+    for(c=76;c<=84;c++)cut(c,432,460);
+    for(c=59;c<77;c++)cut(c,422+Math.cos(c*.5)*3,432+Math.cos(c*.28)*3);
+    for(c=88;c<=108;c++){cut(c,457,465);stone(c,465,467)}
+    pool(92,465,13,2);
+    for(c=130;c<=138;c++){cut(c,432,446);stone(c,446,448)}
+    pool(131,446,7,2);
+    // Actual ore. Each has to be dug out of the face, one by one.
+    for (var a of [[99,409,'diamond'],[90,410,'ruby'],[108,409,'emerald'],[96,384,'painite']]){
+      b.treasures.push({c:a[0]+shellLeft,d:a[1]+shellDrop,ore:a[2],x:(a[0]+shellLeft+.5)*32,y:(a[1]+shellDrop+4.5)*32});
+      stone(a[0],a[1]-1,a[1]+2);vein(a[0],a[1],a[2]);
+    }
+    for(var a of [[58,346,'ruby'],[113,407,'emerald'],[49,376,'ruby'],[46,378,'emerald'],[99,470,'painite'],[100,470,'ruby'],[135,449,'diamond'],[136,450,'platinum'],[84,466,'diamond'],[108,465,'opal'],[109,465,'opal'],[110,464,'opal'],[106,422,'emerald'],[139,408,'platinum'],[152,397,'diamond']]){
+      if(world[a[1]+4+shellDrop][a[0]+shellLeft]&&ORES[a[2]])vein(a[0],a[1],a[2]);
+    }
+    for(var near of [98,100]){
+      stone(near,408,411);vein(near,409,'platinum');
+      b.treasures.push({c:near+shellLeft,d:409+shellDrop,ore:'platinum',x:(near+shellLeft+.5)*32,y:(413.5+shellDrop)*32});
+    }
+    for(c=23+shellLeft;c<156+shellLeft;c++)for(d=330+shellDrop;d<=478+shellDrop;d++){
+      if(world[d+4][c]||!world[d+5][c])continue;
+      if(tileHash01(c,d,573)>.42)b.rim.push([c,d]);
+    }
+  }
+  function belowCue(){
+    var b=buriedShell;if(!b)return '';
+    if(b.sight && b.time-b.sight<10)return 'Your lamp blinked. Stop anywhere underground to look for ore.';
+    if(b.seen && b.since<4 && b.open>.35)return 'Try holding still.';
+    if(b.look>.64&&b.still>4&&b.point)return 'Watch where it looks.';
+    return '';
+  }
+  function belowLook(dt){
+    var b=buriedShell;if(!b)return;b.time+=dt;
+    var dx=player.x+11-(shellLeft+98.5)*32,dy=player.y+12-(shellDrop+406.5)*32;
+    var dist=Math.hypot(dx,dy);
+    belowFind(b,dt);
+    if(dist<414&&!b.seen && lightArr[(SKY_ROWS+shellDrop+402)*COLS+shellLeft+98]){
+      b.seen=true;b.since=0;valleyMark('shell');
+    }
+    if(b.seen)b.since+=dt;
+    b.open+=(+(dist<520&&b.seen)-b.open)*(1-Math.exp(-dt*3));
+    if((dist>390||player.y>(412+shellDrop)*32)||Math.abs(player.vx)+Math.abs(player.vy)>11||drilling)b.still=0;
+    else b.still+=dt;
+    b.point=b.treasures.find(function(pt){var t=world[pt.d+4][pt.c];return t&&t.type===pt.ore});
+    b.look+=((b.point&&b.still>1.35?1:0)-b.look)*(1-Math.exp(-dt*4));
+    b.jewel=Math.max((b.jewel||0)-dt*.22,b.look*.88);
+    var p=b.point,k=b.look,ux=p?p.x-(shellLeft+98.5)*32:dx,uy=p?p.y-(shellDrop+406.5)*32:dy;
+    var u=ux*k+dx*(1-k),v=uy*k+dy*(1-k),g=1/Math.max(220,Math.hypot(u,v));
+    b.tx+=(u*g-b.tx)*(1-Math.exp(-dt*5));
+    b.ty+=(v*g-b.ty)*(1-Math.exp(-dt*5));
+  }
+
+  function belowTextureCell(b,u,v) {
+    var id=v*1000+u,cell=b.tiles.get(id);if(cell)return cell;
+    var el=document.createElement('canvas');el.width=el.height=512;
+    var g=el.getContext('2d');g.save();
+    var ox=u*512,oy=v*512;
+    g.translate(-ox,-oy);
+    var cx=(shellLeft+98.5)*32, cy=(shellDrop+406.5)*32;
+    var grd=g.createRadialGradient(cx,cy,90,cx,cy,2420);
+    grd.addColorStop(0,'#256562');grd.addColorStop(.31,'#122837');grd.addColorStop(.72,'#151120');grd.addColorStop(1,'#2f120e');
+    g.fillStyle=grd;g.fillRect(ox,oy,512,512);
+    // Long, irregular flakes curl around one common centre. Paint each scale only once.
+    for(var row=0;row<35;row++){
+      var r=142+row*87;
+      var dist=Math.hypot(ox+256-cx,oy+256-cy);if(Math.abs(dist-r)>580)continue;
+      var n=Math.max(8,Math.round(6.28*r/(79+row*8)));
+      for(var k=0;k<n;k++){
+        var rand=hollowSeed(33782+row*20007+k*14747),angle=(k+rand()*.36+row*.53)*Math.PI*2/n;
+        var x=cx+Math.cos(angle)*r,y=cy+Math.sin(angle)*r;
+        if(x<ox-370||x>ox+880||y<oy-370||y>oy+880)continue;
+        g.save();g.translate(x,y);g.rotate(angle+Math.PI/2);
+        var w=(1.45+rand()*.44)*Math.PI*r/n,h=74+rand()*74;
+        var shade=196+Math.sin(angle*4+row*.84)*29+rand()*9;
+        var light=7+rand()*10+Math.max(0,6-row)*1.4;
+        var pts=[-w,-.30*h,-w*.68,-.81*h,-w*.06,-.9*h,w*.81,-h*.71,w,.1*h,w*.65,h*.53,w*.10,h*.74,-w*.61,h*.64,-w,h*.18];
+        var gg=g.createLinearGradient(0,-h*.9,0,h*.74);
+        gg.addColorStop(0,'hsl('+shade+',31%,'+(light*.54)+'%)');
+        gg.addColorStop(.76,'hsl('+shade+',30%,'+light+'%)');
+        gg.addColorStop(1,'hsl('+shade+',38%,'+(light+6)+'%)');
+        hollowPoly(g,pts,gg);g.strokeStyle='#040a168c';g.lineWidth=3.5;g.stroke();
+        hollowPoly(g,[w,.1*h,w*.65,h*.53,.1*w,h*.74,-w*.61,h*.64,-w,h*.18,-w*.57,h*.53,w*.12,h*.65,w*.6,h*.44],rand()<.22?'#eca67446':'#9decda2c');
+        hollowPoly(g,[-w,-h*.30,-w*.68,-h*.81,-w*.14,-h*.21,w*.68,.54*h,-w*.43,.49*h],'#11132637');
+        for(var a=0;a<15;a++){
+          var px=(rand()-.5)*w*1.55,py=(rand()-.5)*h*.9;
+          hollowLine(g,px,py,px+w*(rand()-.5)*.36,py+rand()*24,rand()<.6?'#07092029':'#7ecae10f',rand()*2+.7);
+        }
+        if(rand()<.44){
+          var tone=rand()<.39?'#ffc78d':'#85eada',step=rand()*.82+.1;
+          var xe=w*(.10+step*.55),ye=h*(.74-step*.21);
+          hollowLine(g,w*.1,h*.74,xe,ye,tone+'99',1.15);
+          hollowGlow(g,xe,ye,16,tone,.45);
+          hollowDisk(g,xe,ye,1+rand()*1.25,tone);
+        }
+        g.restore();
+      }
+    }
+    var dust=hollowSeed(50161+id*2772);
+    for(var n=0;n<2700;n++){
+      var x=ox+dust()*512,y=oy+dust()*512;
+      g.fillStyle=n%2?'#04041424':'#ffefc30b';g.fillRect(x,y,1+n%3,1+n%2);
+    }
+    g.restore();if(b.tiles.size>39)b.tiles.delete(b.tiles.keys().next().value);b.tiles.set(id,el);return el;
+  }
+  function belowEye(g,b){
+    var t=b.time,r=106,opening=b.open,phase=(t%8.9);
+    opening*=1-Math.exp(-Math.pow((phase-.74)/.116,2))*.985;
+    var sz=opening*(1+.023*Math.sin(t*1.9)),light=b.point&&b.look>.03?ORES[b.point.ore].color:'#68d6d4';
+    g.save();g.translate((shellLeft+98.5)*32,(shellDrop+406.5)*32);
+    hollowGlow(g,0,0,315,'#66d2ca',.28+.22*sz);
+    var rr=hollowSeed(821);
+    for(var i=0;i<52;i++){
+      var a=(i/52)*Math.PI*2+.032*rr(),s=112+rr()*18,w=8+rr()*12,h=25+rr()*63;
+      g.save();g.rotate(a);
+      g.translate(0,-s-3*Math.sin(t*1.2+a*3));
+      hollowPoly(g,[-w,0,-w*.83,-h*.55,w*.18,-h,w*.84,-h*.57,w*.76,0],['#224452','#122d3b','#254754','#193440'][i%4]);
+      hollowPoly(g,[-w,0,-w*.83,-h*.55,w*.18,-h,-w*.48,-h*.49,-w*.58,0],'#68aea64a');
+      hollowLine(g,.18*w,-h,.84*w,-.57*h,i%3?'#61979a':'#e5b584',1.15);
+      var glow=.5+.5*Math.cos(i*.85-t*1.5);
+      if(i%2===1){hollowGlow(g,.18*w,-h,13,'#e8c793',glow*.54);hollowDisk(g,.18*w,-h,1.4,'#ffd6a3')}
+      g.restore()
+    }
+    var socket=g.createRadialGradient(-4,-9,17,0,0,135);
+    socket.addColorStop(0,'#112b33');socket.addColorStop(.72,'#081923');socket.addColorStop(.9,'#1f4952');socket.addColorStop(.97,'#4e827d');socket.addColorStop(1,'#0f222c');
+    hollowDisk(g,0,0,135,socket);
+    for(i=0;i<4;i++)hollowArc(g,0,0,130-i*4,-2.34+i*.07,-.58+i*.12,i%2?'#1e3940':'#c4caa2',1.4);
+    var top=-r*sz,bottom=r*sz;
+    function aperture(){
+      g.beginPath();g.moveTo(-r,1);
+      g.bezierCurveTo(-r*.95,top*1.33+6,r*.95,top*1.33+6,r,1);
+      g.bezierCurveTo(r*.94,bottom*1.33+6,-r*.94,bottom*1.33+6,-r,1);g.closePath();
+    }
+    aperture();g.strokeStyle='#0e151e';g.lineWidth=13;g.stroke();
+    g.save();aperture();g.clip();
+    var white=g.createRadialGradient(12,-16,30,0,0,115);
+    white.addColorStop(0,'#fffdf0');white.addColorStop(.55,'#f0ead4');white.addColorStop(.78,'#d8c5a8');white.addColorStop(1,'#70695f');
+    g.fillStyle=white;g.fillRect(-r,-r-3,2*r,2*r+10);
+    g.save();g.translate(b.tx*47,b.ty*46);
+    hollowDisk(g,0,0,56,'#253637');
+    var iris=g.createRadialGradient(6,13,12,0,0,54);iris.addColorStop(0,'#071116');iris.addColorStop(.68,'#135156');iris.addColorStop(1,'#0d585d');
+    hollowDisk(g,0,0,53,iris);
+    for(i=0;i<124;i++){var u=i*.05067,v=39+rr()*9,q=50+rr()*3;
+      hollowLine(g,Math.cos(u)*v,Math.sin(u)*v,Math.cos(u)*q,Math.sin(u)*q,[light+'a0','#b1e4be88','#03131bd4','#f6be7491'][i%4],.8+rr()*1.2)}
+    var pupil=41+Math.sin(t*2)*1.7-b.look*3;
+    hollowDisk(g,0,0,pupil,'#050f18');
+    // The real front lamp reflects back from the glass of the eye.
+    hollowGlow(g,b.tx*25,b.ty*24,18,'#ffdd9f',.72);
+    hollowDisk(g,b.tx*25,b.ty*24,2.7,'#ffefa9');
+    hollowGlow(g,-14,-25,34,'#68b8fa',.4);
+    hollowDisk(g,-18,-23,8.2,'#ffffffef');hollowDisk(g,-5,-28,3.2,'#ffffffd9');
+    hollowArc(g,0,0,47,.32,1.69,light+'bb',1.9);
+    g.restore();
+    var film=g.createLinearGradient(0,top,0,top+48);
+    film.addColorStop(0,'#112634bc');film.addColorStop(1,'#06253700');
+    g.fillStyle=film;g.fillRect(-r,top-5,2*r,56);g.restore();
+    g.beginPath();g.moveTo(-r,4);g.bezierCurveTo(-r*.94,bottom*1.33+9,r*.94,bottom*1.33+9,r,4);
+    g.strokeStyle='#e1be8f';g.lineWidth=2.5;g.stroke();
+    if(b.point&&b.look>.05&&(!b.sight||b.still>1)){
+      var vx=b.point.x-(shellLeft+98.5)*32,vy=b.point.y-(shellDrop+406.5)*32;
+      var len=Math.hypot(vx,vy);
+      g.globalAlpha=b.look;
+      for(i=0;i<24;i++){
+        var z=(i/24+t*.32)%1;
+        var l=109+Math.max(1,len-109)*z,w=7*Math.cos(i*11+z*6.28)*Math.sin(Math.PI*z);
+        var x=(vx*l-vy*w)/len,y=(vy*l+vx*w)/len;
+        if(i%4===0)hollowGlow(g,x,y,26,light,.75);
+        hollowDisk(g,x,y,1.2+rr(),i%3?light:'#ffebc2');
+      }
+    }
+    g.restore();
+  }
+
+  function belowWall(){
+    var b=buriedShell;
+    if(!b||bathMode||cam.x+screenW<(20+shellLeft)*32||cam.y+screenH<(325+shellDrop)*32||cam.x>(167+shellLeft)*32)return;
+    var g=ctx;g.save();
+    var xl=Math.max((20+shellLeft)*32,cam.x),yt=Math.max((325+shellDrop)*32,cam.y);
+    g.beginPath();g.rect(xl,yt,Math.min((166+shellLeft)*32,cam.x+screenW)-xl,cam.y+screenH-yt);g.clip();
+    for(var i=Math.floor(xl/512);i<=(cam.x+screenW)/512;i++){
+      for(var j=Math.floor(yt/512);j<=(cam.y+screenH)/512;j++)
+        g.drawImage(belowTextureCell(b,i,j),i*512,j*512);
+    }
+    var rnd=hollowSeed(3328612);
+    // Calcium rings. The widely separated chambers share the same curvature.
+    g.save();g.translate((shellLeft+98.5)*32,(shellDrop+406.5)*32);
+    for(i=0;i<74;i++){
+      var r=278+Math.floor(i/8)*222+rnd()*52,start=rnd()*6.29;
+      hollowArc(g,0,0,r,start,start+1.6+rnd()*2,i%7===0?'#ddb77c46':i%5===0?'#5cecd02b':'#070c2277',.9+2.5*rnd());
+    }g.restore();
+    if(Math.abs(player.x-(shellLeft+98.5)*32)<screenW+300&&Math.abs(player.y-(shellDrop+406.5)*32)<screenH+300)belowEye(g,b);
+    var t=b.time;
+    for(i=0;i<145;i++){
+      var x=(rnd()*2048+19*Math.cos(t*.42+i)),y=rnd()*1480-10*t;
+      x+=2048*Math.ceil((cam.x-x-40)/2048);y+=1480*Math.ceil((cam.y-y-40)/1480);
+      var lit=.5+.5*Math.sin(i+t*.94);
+      if(x>cam.x+screenW+22||y>cam.y+screenH+22)continue;
+      hollowGlow(g,x,y,17,'#6ce4bf',.34*lit);hollowDisk(g,x,y,.64+1.28*lit,'#83d6ae');
+    }
+    g.restore();
+  }
+  function belowEdge(){
+    var b=buriedShell;if(!b||bathMode||cam.y+screenH<(330+shellDrop)*32)return;
+    var g=ctx,t=b.time;
+    g.save();
+    b.rim.forEach(function(k){
+      var x=k[0]*32,y=(k[1]+5)*32;
+      if(x<cam.x-50||x>cam.x+screenW+50||y<cam.y-24||y>cam.y+screenH+65||!world[k[1]+5][k[0]])return;
+      var rand=hollowSeed(k[0]*348179+k[1]*331313);
+      var n=5+Math.floor(rand()*12);
+      var life=.65+.35*Math.cos(t*1.9+k[0]*.46+k[1]*.17);
+      var hue=k[1]<360+shellDrop?'#ffa553':'#62f1bf';
+      var big=rand()>.78;
+      if(big)hollowGlow(g,x+13,y-10,60,hue,.34*life);
+      for(var i=0;i<n;i++){
+        var a=x+32*rand(),h=(big?25:10)*rand()+3,z=a+Math.sin(t*1.1+i)*1.5+rand()*10-5;
+        hollowLine(g,a,y+1,z,y-h,'#356d66',1.6);
+        if(i%2===0){hollowGlow(g,z,y-h,11,hue,life*.56);hollowDisk(g,z,y-h,1.1+rand(),i%4===0?'#ffcf8d':hue)}
+      }
+    });
+    if((b.look>.03||b.jewel)&&b.point&&player.y<(413+shellDrop)*32){
+      var pt=b.point,dx=pt.x-(shellLeft+98.5)*32,dy=pt.y-(shellDrop+406.5)*32;
+      g.globalAlpha=Math.max(b.look,b.jewel||0);
+      var color=ORES[pt.ore].color;
+      for(var j=0;j<=25;j++){
+        var l=.58+.42*j/25,x=pt.x-dx*(1-l),y=pt.y-dy*(1-l);
+        if(!tileAt(Math.floor(y/32),Math.floor(x/32)))continue;
+        var z=Math.sin(2.7*t-l*17)*.5+.5;
+        if(j%3===1)hollowGlow(g,x,y,28,color,z*.64);
+        hollowDisk(g,x+4*Math.sin(j*2),y+3*Math.cos(j*5),.6+1.45*z,color);
+      }
+    }
+    g.restore();
+  }
+  function belowFind(b,dt) {
+    if(!b.sight&&b.seen&&b.treasures.some(function(t){return !world[t.d+4][t.c]})){
+      b.sight=b.time;b.quiet=0;b.aura=0;
+      valleyMark('sight');
+      sfxPlay('discovery',{gain:.52});
+    }
+    if(!b.sight)return;
+    var calm=player.y>6*32&&!drilling&&Math.abs(player.vx)+Math.abs(player.vy)<12;
+    b.quiet=calm?b.quiet+dt:0;
+    if(b.look>.06&&player.y<(412+shellDrop)*32){b.search=false;b.aura=0;return}
+    var c=Math.floor((player.x+11)/32),r=Math.floor((player.y+11)/32);
+    if(b.quiet>.75 && !b.search){
+      b.search=true;
+      b.gem=null;
+      var best=0;
+      for(var v=-11;v<12;v++)for(var u=-11;u<12;u++){
+        var d=Math.hypot(v,u);if(d>11||d<1)continue;
+        var tile=getTileObj(r+v,c+u);
+        if(!tile||!ORES[tile.type]||tile.type==='greatseam'||tile.type==='coal'||!ORES[tile.type].value)continue;
+        var score=cargoUnitValue(tile)/(1+.029*d*d);
+        if(score>best){best=score;b.gem={x:32*(c+u+.5),y:32*(r+v+.5),color:ORES[tile.type].color}}
+      }
+    }
+    if(!calm)b.search=false;
+    b.aura+=((b.gem&&b.quiet>.75?1:0)-b.aura)*(1-Math.exp(-dt*(calm?4:2.5)));
+  }
+  function belowSight() {
+    var b=buriedShell;if(!b||!b.sight||bathMode||lunarActive||player.y<6*32)return;
+    var t=b.time,k=b.aura,p=b.gem;
+    var g=ctx,x=player.x+11,y=player.y-11;
+    var show=Math.max(k,b.time-b.sight<6 ? .84 : 0);
+    if(show<.01)return;
+    g.save();
+    var dx=p?p.x-x:0,dy=p?p.y-y:1,d=Math.max(1,Math.hypot(dx,dy)),ux=dx/d,uy=dy/d;
+    if(p&&k>.02&&d<475){
+      g.globalAlpha=k;
+      var glint=.58+.42*Math.cos(t*5);
+      hollowGlow(g,p.x,p.y,55,p.color,.56+.22*glint);
+      hollowGlow(g,p.x,p.y,25,'#cafffb',glint*.63);
+      var sz=3.5+glint*5;
+      hollowPoly(g,[p.x-sz,p.y,p.x-1.8,p.y-1.5,p.x,p.y-sz*1.6,p.x+1.8,p.y-1.5,p.x+sz,p.y,p.x+1.8,p.y+1.5,p.x,p.y+sz*1.6,p.x-1.8,p.y+1.5],'#fcf7dc');
+      for(var i=0;i<23;i++){
+        var w=(i/23+.49*t)%1,a=Math.sin(Math.PI*w),off=Math.sin(i*42+w*7)*a*9;
+        var X=x+w*dx+uy*off,Y=y+w*dy-ux*off;
+        if(i%3===0)hollowGlow(g,X,Y,11,p.color,.64);
+        hollowDisk(g,X,Y,a*1.64+.15,i%3===0?'#fff9d0':p.color);
+      }
+    }
+    g.globalAlpha=show;g.translate(x,y);
+    hollowGlow(g,0,0,30,'#73ecd2',.52);
+    g.scale(1,1-.96*Math.exp(-Math.pow(((t%3.9)-.74)/.096,2)));
+    hollowDisk(g,0,0,7.6,'#11252f');hollowDisk(g,0,0,6.55,'#fff0cf');
+    hollowDisk(g,ux*2,uy*2,3.75,'#1f6663');hollowDisk(g,ux*2,uy*2,2.98,'#0d131f');
+    hollowDisk(g,ux*2-1,uy*2-1,1,'#ffffff');
+    g.restore()
+  }
   // Optical waves only. Read the rig's normal immersion at draw time so
   // neither the controller nor any liquid source has to know about mirrors.
   var reflectedWorld = null, reflectedWet = 0, reflectedEntry = -1;
@@ -40028,6 +40603,1125 @@
         rigX: player.renderX + PLAYER_W * .5, rigY: player.renderY + PLAYER_H * .5 };
     }
     return null;
+  }
+  // Two lateral watersheds, a folded stratum under the seam and the routes
+  // actually visited by this rig. Only write rock when making a new world.
+  var valley=null;
+  function valleyPool(c,d,w,h,liquid){
+    valley.pools.push({c:c,r:SKY_ROWS+d,w:w,h:h,liquid:liquid});
+  }
+  function valleyLayout(carve,saved){
+    valley=null;buriedShell=null;
+    if(!SINGLE_TOWN||COLS!==640)return;
+    var v=valley={time:0,clock:0,tiles:new Uint8Array(80*150),opened:0,births:0,
+      found:{},rigged:{},pools:[],line:null,anchor:null,echo:0,echoWait:0,landed:false,
+      notice:'',noteTime:0,gems:[],cache:new Map()};
+    if(saved){
+      v.found=saved.found||{};v.rigged=saved.rigged||{};v.opened=saved.opened|0;
+      v.births=saved.births|0;v.anchor=saved.anchor||null;v.line=saved.line||null;
+      try{
+        var bin=atob(saved.chart||'');
+        for(var i=0;i<v.tiles.length;i++)v.tiles[i]=bin.charCodeAt(i)&1;
+      }catch(_){}
+    }
+    v.sites=[
+      {key:'choir',x:93,d:93,label:'Blue Choir',color:'#91e7ff',hint:'The split ice west of town hums beneath the snow.'},
+      {key:'wood',x:550,d:173,label:'Lanternwood',color:'#f8ba66',hint:'Look for amber roots under the great eastern tree.'},
+      {key:'shell',x:258,d:477,label:'The Old Shell',color:'#a7eed0',hint:'At the Great Seam, look below the western lip.'},
+      {key:'bloom',x:518,d:475,label:'Lumen Well',color:'#efadff',hint:'The furthest roots drink violet water, under the eastern shelf.'}
+    ];
+    belowSite(carve);
+    buriedShell.seen=!!v.found.shell;buriedShell.since=18;
+    if(v.found.sight){buriedShell.sight=-60;buriedShell.aura=buriedShell.quiet=0}
+    valleyRanges(carve);
+    if(carve){
+      // A visible seam to chase on either side of the first short shaft.
+      // Leave any lucky strike or natural opening intact.
+      var sign=(hollowMapSeed&1)?1:-1;
+      for(var n=0;n<5;n++){
+        var r=SKY_ROWS+10+Math.floor(n*.68),c=DECK_CENTER_COL-6+sign*(n+1);
+        var tile=world[r][c];
+        if(tile&&(tile.type==='dirt'||tile.type==='stone'))world[r][c]={type:'copper',hp:ORES.copper.hp};
+      }
+    }
+    deepLayout(carve||!saved||!saved.deep,!carve);
+  }
+  function valleyGenerate(){valleyLayout(true,null)}
+  function valleyRestore(state){valleyLayout(false,state)}
+  function valleySave(){
+    if(!valley)return null;
+    var v=valley;
+    return {deep:1,line:v.line,chart:btoa(String.fromCharCode.apply(null,v.tiles)),found:v.found,
+      opened:v.opened,births:v.births,anchor:v.anchor,rigged:v.rigged};
+  }
+  function valleyRanges(carve){
+    var v=valley;
+    function cell(x,y,t){
+      if(!carve||x<1||x>=COLS-1||y<3||y>=550)return;
+      var r=SKY_ROWS+y,a=world[r][x];
+      if(a&&(a.type==='foundation'||a.type==='greatseam'))return;
+      world[r][x]=t;
+    }
+    function ore(c,d,key){
+      if(!carve||!ORES[key])return;
+      cell(c,d,{type:key,hp:ORES[key].hp});
+    }
+    function cut(c,d,rx,ry){
+      if(!carve)return;
+      for(var i=Math.floor(-rx);i<=rx;i++){
+        var h=Math.sqrt(Math.max(0,1-i*i/(rx*rx)))*ry;
+        if(h<.4)continue;
+        for(var j=Math.ceil(-h);j<=h;j++)cell(Math.round(c+i),Math.round(d+j),null);
+      }
+    }
+    function passage(points){
+      if(!carve)return;
+      for(var j=1;j<points.length;j++){
+        var a=points[j-1],b=points[j],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.ceil(Math.hypot(dx,dy)*1.5);
+        for(var i=0;i<=len;i++){
+          var t=i/len,r=a[2]+t*(b[2]-a[2]),wave=Math.sin(t*Math.PI);
+          cut(a[0]+t*dx+wave*Math.sin(t*7+j)*1.7,a[1]+t*dy+wave*Math.cos(t*6-j)*2.1,r*(1+.1*Math.sin(i*.7)),r);
+        }
+      }
+    }
+    function basin(c,d,w,h,type){
+      for(var i=-1;i<=w;i++){
+        for(var j=0;j<h;j++)cell(c+i,d+j,(i===-1||i===w)?STONE_PROTO:null);
+        cell(c+i,d+h,STONE_PROTO);cell(c+i,d+h+1,STONE_PROTO);
+      }
+      valleyPool(c,d,w,h,type);
+    }
+    // Each wing has short natural openings separated by rock you can choose
+    // to break. A tight pinch where the blue ice begins keeps its first cut.
+    if(carve){
+      for(var x=378;x<=617;x++){
+        var length=Math.min(526,400+Math.floor(Math.sqrt(Math.max(0,1-Math.pow((x-497)/120,2)))*118+4*Math.sin(x*.19)));
+        for(var d=400;d<length;d++){
+          var grain=tileHash01(d,x,2339);
+          cell(x,d,Math.sin(d*.29+x*.1)+grain<.4?STONE_PROTO:DIRT_PROTO);
+          if(grain<.01)ore(x,d,['platinum','opal','gold','emerald','ruby'][d%5]);
+        }
+      }
+      // Only a few long, branching faults. Keep bends and side chambers on
+      // different sides each time the mine is made.
+      var random=hollowSeed(hollowMapSeed^0xa16c6b);
+      [1,-1].forEach(function(sign){
+        for(var j=0;j<8;j++){
+          var depth=[33,68,122,178,231,278,322,367][j],c=DECK_CENTER_COL+sign*(91+random()*40);
+          var end=DECK_CENTER_COL+sign*(241+random()*52),a=12*random(),length=30+random()*32;
+          for(var i=0;i<3;i++){
+            var points=[],mid=depth+(random()-.5)*13;
+            for(var n=0;n<7;n++){
+              var r=1.7+random()*2+Math.max(0,Math.sin(a+n*.83))*1.7;
+              d=Math.max(depth-12,Math.min(depth+12,mid+7*Math.sin(a+n*.96)));
+              points.push([c,d,r]);
+              c+=sign*length/6;
+            }
+            passage(points);a+=1.93;c+=sign*(10+random()*10);
+            if((c-end)*sign>0)break;
+          }
+        }
+      });
+    }
+    // Western fault. Meet the pale hanging wall, pass under it, then find
+    // a way back from the far side through the lower canyon.
+    passage([[87,16,3],[94,24,5],[100,39,3],[117,48,6],[129,57,2]]);
+    passage([[92,58,4],[85,71,3],[91,85,5],[98,87,4],[131,103,5],[153,108,2]]);
+    passage([[76,86,6],[59,95,3],[42,117,4],[38,143,6],[66,156,3],[103,150,4],[113,169,2]]);
+    passage([[70,213,3],[49,238,4],[42,267,4],[55,300,7],[72,319,4],[118,327,2]]);
+    passage([[78,302,3],[110,294,4],[166,313,3],[187,342,6],[226,349,2]]);
+    passage([[103,375,6],[156,381,3],[190,377,6],[215,396,2]]);
+    passage([[216,409,3],[192,413,4],[191,429,5],[192,454,4],[197,482,4]]);
+    // The climb from the old gold outcrop branches under the former floor.
+    passage([[315,403,2],[298,410,3],[293,430,3],[304,455,3],[316,467,3]]);
+    passage([[301,411,2],[266,415,4],[247,410,3],[227,411,3]]);
+    // Eastern root chamber to the inlet, and a plunge under the basalt.
+    passage([[545,18,3],[553,35,4],[564,53,2],[597,66,4],[617,85,2]]);
+    passage([[608,99,6],[573,111,2],[563,132,5],[548,151,3],[554,161,3]]);
+    passage([[518,136,4],[524,156,5],[542,166,4],[581,161,5],[598,179,4],[586,190,2]]);
+    passage([[536,217,4],[542,251,3],[517,277,7],[482,282,3],[465,317,5],[485,336,3]]);
+    passage([[582,241,5],[607,269,3],[612,297,4],[592,306,7],[586,334,3],[561,353,6],[528,374,2]]);
+    passage([[567,378,3],[555,398,5],[540,435,4],[511,446,8],[483,427,4],[440,420,4]]);
+    passage([[401,390,3],[426,400,3],[436,421,5],[429,444,3],[450,464,7],[473,461,3]]);
+    passage([[540,433,4],[565,454,7],[542,476,5],[509,497,6],[477,493,3],[462,483,4]]);
+    cut(511,459,10,20);cut(459,459,12,9);cut(65,286,11,12);
+    function vault(cx,floor,w,ht){
+      for(var i=-w;i<=w;i++){
+        var roof=Math.floor(floor-ht*(1-.76*Math.pow(i/w,2))+.9*Math.sin(i*.76));
+        for(var y=roof;y<floor;y++)cell(cx+i,y,null);
+        cell(cx+i,floor,STONE_PROTO);cell(cx+i,floor+1,STONE_PROTO);
+      }
+    }
+    vault(93,93,20,15);vault(550,173,23,19);
+    basin(78,93,8,2,0);basin(100,93,5,2,2);basin(539,173,7,2,3);
+    cut(515,471,7,5);
+    for(var c=516;c<=520;c++){
+      for(var y=469;y<475;y++)cell(c,y,null);
+      cell(c,475,STONE_PROTO);cell(c,476,STONE_PROTO);
+    }
+    basin(504,476,12,3,4);basin(37,144,6,2,0);
+    ore(510,480,'unobtanium');ore(509,480,'opal');ore(511,481,'painite');
+    ore(506,479,'ruby');ore(520,476,'emerald');
+    // A signed inlet to the underside of the valley on new and migrated worlds.
+    for(var j=0;j<9;j++){
+      var col=311-j*2;
+      if(carve&&world[409+j][col])ore(col,405+j,j%2?'gold':'opal');
+    }
+    for(var i=0;i<7;i++){
+      var x=81+i*4;
+      v.gems.push({x:(x+.5)*32,y:(SKY_ROWS+78)*32,len:[263,397,315,340,273,422,260][i],
+        phase:i*2.35,kind:0,wake:0,move:0,vel:0});
+    }
+    for(i=0;i<13;i++){
+      v.gems.push({x:(533+2.8*i+.38*Math.sin(i*11))*32,y:(SKY_ROWS+155)*32,len:[311,418,374,507,338,464,420,316,508,364,487,402,355][i],
+        phase:i*.84,kind:1,wake:0,move:0,vel:0});
+    }
+  }
+
+  // Every source is finite. Seed only after the surface is connected,
+  // then hand the whole parcel to the existing liquid storage and solver.
+  function valleyWake(v,c,d){
+    for(var i=0;i<v.pools.length;i++){
+      var p=v.pools[i];
+      if(v.opened&(1<<i) || Math.abs(p.r-SKY_ROWS-d)>23 || Math.abs(p.c+p.w/2-c)>28)continue;
+      if(!lightArr[(p.r-1)*COLS+p.c+(p.w>>1)])continue;
+      v.opened|=1<<i;
+      for(var y=p.r*TILE+7;y<(p.r+p.h)*TILE-2;y+=1.25)
+        for(var x=p.c*TILE+2;x<(p.c+p.w)*TILE-2;x+=1.25)mineralLiquidPark(p.liquid,x,y);
+      mineralLiquidClock=0;
+    }
+    if(!ENABLE_JELLO)return;
+    var places=[[204,447,158],[264,537,294],[84,93,185],[555,173,36],[278,662,26],[285,662,353],[368,885,169],[324,1169,246]];
+    for(i=0;i<places.length;i++){
+      var a=places[i];
+      if(v.births&(1<<i)||Math.abs(c-a[0])>21||Math.abs(d-a[1])>18)continue;
+      var r=a[1]+SKY_ROWS-1;
+      if(!lightArr[r*COLS+a[0]]||world[r][a[0]]||world[r-1][a[0]])continue;
+      var b=surfaceSlimeBuild((a[0]+.5)*TILE,(r+1)*TILE-30,{hue:a[2],seed:.26+i*.18,r:25});
+      if(b)v.births|=1<<i;
+    }
+  }
+  function valleyMark(key){
+    var v=valley;
+    if(!v||v.found[key])return;
+    var site=v.sites.find(function(s){return s.key===key});
+    v.found[key]=true;
+    if(site){
+      sfxPlay('discovery',{gain:.58});
+      showMsg(site.label+'    ·    M for your map',false,{tag:'DISCOVERY',dur:3.2});
+    }
+    if(key==='echo'||key==='root'){
+      v.notice=key==='echo'?'Land in a tunnel to hear the hollow rock.':'Open M on solid ground to leave a return point.';
+      v.noteTime=9;
+    }
+    saveNow('discovery-'+key);
+  }
+  function valleyChimes(v,x,y,dt){
+    for(var i=0;i<v.gems.length;i++){
+      var a=v.gems[i],t=v.time;
+      if(Math.abs(x-a.x)>28*TILE||Math.abs(y-a.y)>29*TILE)continue;
+      a.tx=a.x+Math.sin(t*.9+a.phase)*(a.kind?13:3)+a.move;
+      a.ty=a.y+Math.sqrt(Math.max(0,a.len*a.len-(a.tx-a.x)*(a.tx-a.x)));
+      var spray=hollowSpray(a.tx,a.ty,54),near=Math.hypot(x-a.tx,y-a.ty);
+      var touch=near<(a.kind?55:48)||spray>.24;
+      a.vel+=(-a.move*10-2.1*a.vel+Math.cos(t*.73+a.phase)*10)*dt;
+      a.move=Math.max(-70,Math.min(70,a.move+a.vel*dt));
+      a.wake=Math.max(0,a.wake-dt);
+      if(!a.touching&&touch&&a.wake<.85&&lightArr[Math.floor(a.ty/TILE)*COLS+Math.floor(a.tx/TILE)]){
+        a.wake=2.5;a.vel+=Math.max(-220,Math.min(220,player.vx*.7+(spray?135*Math.cos(p3Jet.angle):60)));
+        sfxPlay('ring-collect',{gain:.5});
+        valleyMark(a.kind?'wood':'choir');valleyMark(a.kind?'root':'echo');
+        for(var j=0;j<9;j++)p3Burst(a.tx,a.ty,a.kind?'#ffd184':'#8cffff');
+      }
+      a.touching=touch;
+    }
+  }
+  function valleyTick(dt){
+    if(!valley||lunarActive||bathMode||p3Pane||gamePaused||gameOver)return;
+    var v=valley,x=player.x+PLAYER_W*.5,y=player.y+PLAYER_H*.5;
+    var c=Math.floor(x/TILE),d=Math.floor(y/TILE-SKY_ROWS);
+    v.time+=dt;v.clock-=dt;v.noteTime-=dt;
+    if(v.trail>0)v.trail=Math.max(0,v.trail-dt);
+    if(v.clock<=0){
+      v.clock=.12;
+      if(d>=-18){
+        for(var j=Math.max(0,(d-9)>>3);j<=Math.min(149,(d+11)>>3);j++)
+          for(var i=Math.max(0,(c-14)>>3);i<=Math.min(79,(c+14)>>3);i++)v.tiles[j*80+i]=1;
+      }
+      valleyWake(v,c,d);
+      if(d>540)deepVisit(v,c,d);
+      if(d>462&&d<480&&Math.abs(c-511)<10&&lightArr[(SKY_ROWS+474)*COLS+518])valleyMark('bloom');
+      if(d>74&&d<94&&Math.abs(c-93)<17&&lightArr[(SKY_ROWS+91)*COLS+93])valleyMark('choir');
+      if(d>153&&d<174&&Math.abs(c-550)<19&&lightArr[(SKY_ROWS+171)*COLS+550])valleyMark('wood');
+    }
+    if(v.found.nursery||v.found.spill)deepTools(v,c,d,dt);
+    if(d>61&&d<190&&(c<150||c>485))valleyChimes(v,x,y,dt);
+    belowLook(dt);
+    if(v.found.echo){
+      v.echoWait-=dt;
+      if(player.onGround&&!v.landed&&d>2&&v.echoWait<=0&&!drilling){
+        v.echo=.88;v.echoX=x;v.echoY=y;v.echoWait=1.8;
+      }
+      v.echo=Math.max(0,v.echo-dt);v.landed=player.onGround;
+    }
+  }
+  function valleyCue(){
+    if(!valley||bathMode||!p3.hints)return '';
+    var v=valley,d=(player.y+PLAYER_H)/TILE-SKY_ROWS,c=(player.x+PLAYER_W/2)/TILE;
+    if(v.noteTime>0)return v.notice;
+    if(d>500)return deepCue(v,c,d);
+    if(d>390){var clue=belowCue();if(clue)return clue}
+    if(v.found.choir&&!v.found.echo&&Math.abs(c-93)<16&&d>77&&d<94)
+      return 'Brush the blue pendants with the rig or your jet.';
+    if(v.found.wood&&!v.found.root&&Math.abs(c-550)<18&&d>153&&d<174)
+      return 'Touch a hanging seed or stir it with the jet.';
+    if(d>385&&d<=401&&!v.found.shell&&Math.abs(c-DECK_CENTER_COL)<10)return 'Below the west edge of the gold, the rock rings hollow.';
+    if(Math.abs(c-93)<9&&d<4&&d>-8&&!v.found.choir)return 'A sound under the ice. Its echo trails down past 70 m.';
+    if(Math.abs(c-550)<10&&d<4&&d>-8&&!v.found.wood)return 'The amber roots go deeper than 140 m.';
+    if(d<2&&d>-3&&p3.played>70&&p3.played<90&&p3Town())return 'M    Map the valley and retrace your routes.';
+    return '';
+  }
+  function valleyEcho(){
+    var v=valley;if(!v||!v.echo||p3Watch)return;
+    var g=ctx,rad=(.88-v.echo)*430,x=v.echoX,y=v.echoY;
+    var row=Math.floor(y/TILE),col=Math.floor(x/TILE);
+    g.save();
+    for(var r=Math.max(SKY_ROWS,row-12);r<=row+12;r++){
+      for(var c=Math.max(0,col-12);c<=Math.min(COLS-1,col+12);c++){
+        if(world[r][c]||lightArr[r*COLS+c])continue;
+        var fx=(c+.5)*32,fy=(r+.5)*32;
+        var a=Math.max(0,1-Math.abs(rad-Math.hypot(fx-x,fy-y))/100);
+        if(a>0){
+          g.globalAlpha=.34*a*Math.min(1,v.echo*5);
+          hollowGlow(g,fx,fy,37,'#71ddff',1);
+          g.fillStyle='#b9f7ff';g.fillRect(fx-3,fy-1,6,2);
+        }
+      }
+    }g.restore();
+  }
+  // A distant pair of landmarks. These belong to the far bank behind
+  // the mine, like the forest on the ridge. Only the near trees can fall.
+  function valleyPrint(key,w,h,draw){
+    var sheet=valley.cache.get(key);
+    if(sheet)return sheet;
+    sheet=document.createElement('canvas');sheet.width=w;sheet.height=h;
+    var g=sheet.getContext('2d');
+    g.translate(w/2,h);
+    draw(g,hollowSeed(713297+key*971));
+    valley.cache.set(key,sheet);
+    return sheet;
+  }
+  function valleyRidge(g,rnd){
+    function spur(x,y,w,h,a,shade){
+      g.save();g.translate(x,y);g.rotate(a);
+      var lip=.22+rnd()*.3,tx=w*(rnd()-.5),ty=-h+h*lip;
+      var ice=g.createLinearGradient(0,-h,0,0);
+      ice.addColorStop(0,'#cbf2f2');ice.addColorStop(.41,'#70bace');ice.addColorStop(1,'#203953');
+      hollowPoly(g,[-w,0,-.68*w,ty,tx,-h,.7*w,ty-6,w,0],ice);
+      hollowPoly(g,[-w,0,-w*.68,ty,tx,-h,-.16*w,ty+8,-.38*w,0],'#d4f3ee76');
+      hollowPoly(g,[tx,-h,.7*w,ty-6,w,0,-.38*w,0,.04*w,ty+12],'#0e3a5c77');
+      hollowPoly(g,[-w*.68,ty,tx,-h,.7*w,ty-6,.04*w,ty+12],'#c4f3ef70');
+      for(var i=0;i<45;i++){
+        var u=rnd()-.5,v=-rnd()*h*.67,k=u*w*1.48;
+        hollowLine(g,k,v,k+u*2,v-2-rnd()*14,i%2?'#ddffff44':'#19304733',.5+rnd());
+      }
+      hollowLine(g,tx,-h,-.68*w,ty,'#f0ffff',1.7);
+      hollowLine(g,.04*w,ty+12,-.16*w,-8,'#a9f6ffaf',1.2);
+      for(i=0;i<3;i++){
+        var d=-h*(.13+.14*i+rnd()*.12);
+        hollowPoly(g,[-.68*w,d,w*.37,d+h*.084,-.45*w,d+2],'#25517877');
+      }
+      if(shade)hollowPoly(g,[-w,0,-.68*w,ty,tx,-h,.7*w,ty-6,w,0],'#20455a58');
+      g.restore();
+    }
+    for(var i=0;i<25;i++)spur((rnd()-.5)*382,3,7+rnd()*27,32+rnd()*63,(rnd()-.5)*.52,true);
+    for(var a of [[-114,8,18,124,-.35],[-75,7,37,179,-.22],[-36,10,29,213,-.065],[22,4,21,160,.05],[62,6,32,132,.22],[98,9,15,95,.45]])spur.apply(null,a);
+    for(i=0;i<45;i++)spur((rnd()-.5)*373,7,5+rnd()*11,16+rnd()*38,(rnd()-.5)*1.15,i%3);
+    for(i=0;i<540;i++){
+      var x=rnd()*466-233,y=-rnd()*22*(1-Math.abs(x)/233);
+      g.fillStyle=['#163543','#2b4b4e','#345154','#65a4a1'][i%4];g.fillRect(x,y,3+rnd()*12,3+rnd()*9);
+    }
+  }
+
+  // Wind-torn fan of very old wood. Forks take their grain and their leaf
+  // colours from the parent, leaving sky visible through the crown.
+  function valleyTree(g,rnd){
+    var tips=[];
+    function bough(x,y,a,len,w,depth){
+      var t=a+(rnd()-.5)*.55;
+      var tx=x+Math.sin(t)*len,ty=y-Math.cos(t)*len;
+      var mx=x+Math.sin(a)*len*.58,my=y-Math.cos(a)*len*.58;
+      var lx=Math.cos(a)*w,ly=Math.sin(a)*w,ux=Math.cos(t)*w*.57,uy=Math.sin(t)*w*.57;
+      hollowPoly(g,[x-lx,y-ly,mx-lx*.8,my-ly*.8,tx-ux,ty-uy,tx+ux,ty+uy,mx+lx*.8,my+ly*.8,x+lx,y+ly],'#2e2425');
+      for(var i=0;i<Math.ceil(w*1.5);i++){
+        var s=rnd()*1.7-.85;
+        var color=s>.42?'#bc7842':s>.12?'#71422a':i%2?'#55322a':'#402b28';
+        hollowLine(g,x+lx*s,y+ly*s,mx+.75*lx*s,my+.75*ly*s,color,1+rnd()*2);
+        hollowLine(g,mx+.75*lx*s,my+.75*ly*s,tx+ux*s,ty+uy*s,color,1+rnd()*2);
+      }
+      if(depth<1){tips.push([tx,ty]);return}
+      bough(tx,ty,t*.83-.3-rnd()*.54,len*(.57+rnd()*.28),w*.6,depth-1);
+      bough(tx,ty,t*.83+.22+rnd()*.64,len*(.57+rnd()*.24),w*.68,depth-1);
+    }
+    bough(-12,9,.14,88,23,6);bough(6,-27,.81,81,10,5);bough(-7,-39,-1.14,66,9,5);
+    for(var j=0;j<22;j++){
+      var a=(rnd()-.5)*277;
+      hollowPoly(g,[-14,-39,a*.42,-9,a,2,4,5,16,-33],j%2?'#402b28':'#32232a');
+    }
+    tips.sort(function(a,b){return b[1]-a[1]});
+    for(var p of tips){
+      var hue=rnd(),r=6+rnd()*22;
+      for(var i=0;i<59;i++){
+        var s=rnd()*Math.PI*2,d=Math.sqrt(rnd()),x=p[0]+Math.cos(s)*d*r,y=p[1]+Math.sin(s)*d*r*.63;
+        var z=Math.floor(Math.min(5,Math.max(0,(p[1]-y)/r*3+2*hue+2*rnd()+.65)));
+        g.fillStyle=['#35272b','#663527','#923e22','#ba5923','#df822e','#fab646'][z];
+        g.fillRect(Math.floor(x),Math.floor(y),2+rnd()*5,2+rnd()*3);
+      }
+      if(rnd()<.13){
+        var end=p[1]+21+rnd()*41;
+        hollowLine(g,p[0],p[1]+3,p[0],end,'#744025',1);
+        hollowGlow(g,p[0],end,14,'#ffbc54',.7);
+        hollowDisk(g,p[0],end,2,'#ffeaa4');
+      }
+    }
+  }
+
+  function valleyVault(g,rnd,east){
+    g.save();g.translate(0,-192);
+    var sky=g.createRadialGradient(0,-270,55,0,-270,725);
+    sky.addColorStop(0,east?'#6c3820':'#194c67');
+    sky.addColorStop(.58,east?'#351b19':'#102838');
+    sky.addColorStop(1,'#08141b00');
+    g.fillStyle=sky;g.fillRect(-864,-832,1728,1024);
+    if(!east){
+      for(var j=0;j<3;j++){
+        for(var i=0;i<62;i++){
+          var x=rnd()*1320-660,h=40+Math.pow(rnd(),2)*445,w=12+rnd()*94;
+          var a=(rnd()-.5)*.26;
+          g.save();g.translate(x,j?25:-658);g.rotate(a+(j?0:Math.PI));
+          g.globalAlpha=.14+.24*rnd();
+          hollowPoly(g,[-w,0,-w*.45,-.75*h,0,-h,w*.28,-h*.68,w,0],['#225069','#236082','#0b202f'][j]);
+          hollowPoly(g,[-w,0,-w*.45,-.75*h,0,-h,-w*.24,0],'#649fb343');
+          g.restore();
+        }
+      }
+    }else{
+      for(var i=0;i<72;i++){
+        var x=(rnd()-.5)*1350,k=(rnd()-.5)*480,size=rnd()*56+5;
+        for(var l=0;l<3;l++){
+          g.beginPath();g.moveTo(x+k,-695);
+          g.bezierCurveTo(x-k,-454,x+k,-254,x+k*.36,80);
+          g.strokeStyle=l===0?'#1e1116a6':l===1?'#63301b62':'#d3834132';
+          g.lineWidth=size*[1,.61,.055][l];g.stroke();x-=size*.08;
+        }
+      }
+    }
+    for(var i=0;i<1250;i++){
+      var x=rnd()*1264-632,y=rnd()*-525;
+      g.fillStyle=east?'#ffc35c45':'#98eaff49';g.fillRect(x,y,rnd()*2.4,1+rnd()*1.25);
+    }
+    g.restore();
+    // Taper the print into any feeder shafts the player opens.
+    g.globalCompositeOperation='destination-in';
+    var fade=g.createRadialGradient(0,-464,472,0,-464,800);
+    fade.addColorStop(0,'#fff');fade.addColorStop(1,'#fff0');
+    g.fillStyle=fade;g.fillRect(-864,-1024,1728,1024);
+    fade=g.createLinearGradient(0,-1024,0,0);
+    fade.addColorStop(0,'#fff0');fade.addColorStop(.15,'#fff');
+    fade.addColorStop(.84,'#fff');fade.addColorStop(1,'#fff0');
+    g.fillStyle=fade;g.fillRect(-864,-1024,1728,1024);
+  }
+
+  function valleyPendant(g,p,t){
+    var x=p.tx||p.x,y=p.ty||p.y+p.len;
+    if(x<cam.x-185||x>cam.x+screenW+185)return;
+    var k=p.wake/2.5,m=.5+.5*Math.sin(t*1.8+p.phase),col=p.kind?'#ff9931':'#43caff';
+    if(p.wake){
+      var age=2.5-p.wake;
+      for(var i=0;i<3;i++){
+        var u=age-i*.19;
+        if(u<=0||u>1.48)continue;
+        g.save();g.globalAlpha=.48*Math.pow(1-u/1.48,2);
+        hollowArc(g,x,y,19+u*156,0,Math.PI*2,col,1.6);g.restore();
+      }
+    }
+    g.save();g.translate(x,y);g.rotate(-Math.atan2(x-p.x,y-p.y));
+    if(!p.kind){
+      var L=p.len,r=14+Math.sin(p.phase)*4;
+      var ice=g.createLinearGradient(0,-L,0,14);
+      ice.addColorStop(0,'#143649');ice.addColorStop(.79,'#2e819c');ice.addColorStop(1,'#aef8ff');
+      hollowPoly(g,[-r*2.4,-L,-r*.55,-132,-r,-41,-r*.92,-8,0,14,r,-9,r*.6,-128,r*2,-L],ice);
+      hollowPoly(g,[-r*2,-L,-r*.55,-132,-r,-41,0,-13,r*.1,-132],'#a6f6ff52');
+      hollowPoly(g,[r*1.8,-L,r*.6,-128,r,-9,0,-13,2,-72],'#04203799');
+      hollowLine(g,-r*.55,-132,-r,-41,'#8ef4f9',1);
+      hollowPoly(g,[-r,-41,0,-13,r,-9,0,14,-r*.92,-8],'#0e6489be');
+      hollowPoly(g,[-r,-41,0,-13,0,14,-r*.92,-8],'#8bffffaa');
+      hollowPoly(g,[r*.56,-86,r,-9,0,14,3,-9],'#d5ffff86');
+      for(var j=0;j<5;j++){
+        var yj=-49-j*8;
+        hollowLine(g,-r*.71,yj,r*.58,yj-7,'#bfffff63',.9);
+      }
+      hollowGlow(g,0,-7,86+12*m,col,.4+.11*m+k*.5);
+      hollowGlow(g,0,0,22,'#eaffff',.6+k*.3);
+      hollowLine(g,-1,-14,0,11,'#edfffc',1.6);
+    }else{
+      var L=p.len;
+      for(var i=0;i<6;i++){
+        g.beginPath();g.moveTo(0,-9);
+        g.bezierCurveTo(-25*Math.sin(p.phase),-154,55*Math.cos(p.phase),-240,i*5-15,-L);
+        g.lineWidth=i===0?14:i===1?8:i===2?2:1;
+        g.strokeStyle=['#28121a','#6d331f','#9f4e24','#ab6325','#e28339','#582619'][i];g.stroke();
+      }
+      for(i=0;i<13;i++){
+        var s=i%2?1:-1,h=24+18*i+Math.sin(p.phase+5*i)*9;
+        var u=h/L,v=1-u;
+        var a=-75*v*v*u*Math.sin(p.phase)+165*v*u*u*Math.cos(p.phase);
+        var w=s*(11+6*Math.sin(p.phase+3.61*i));
+        hollowPoly(g,[a,-h,a+w,-h-4,a+1.36*w,-h+10,a+w*.4,-h+8],i%3?'#955022':'#cb7d33');
+      }
+      hollowGlow(g,0,0,102,col,.54+.19*m+.4*k);
+      for(var j=-1;j<=1;j++){
+        g.save();g.rotate(j*.34+Math.sin(p.phase+t)*.08);
+        var pod=g.createLinearGradient(0,-23,0,23);
+        pod.addColorStop(0,'#702b15');pod.addColorStop(.53,j?'#f38812':'#ffdd65');pod.addColorStop(1,'#fa993a');
+        g.beginPath();g.moveTo(0,-24);g.bezierCurveTo(-9,-6,-13,14,0,23);
+        g.bezierCurveTo(13,14,9,-9,0,-24);g.fillStyle=pod;g.fill();
+        g.strokeStyle='#924817';g.lineWidth=1.1;g.stroke();g.restore();
+      }
+      hollowGlow(g,0,8,32,'#ffbd49',.88);
+      hollowPoly(g,[0,-9,-4,8,0,20,4,8],'#fff3ad');
+      hollowLine(g,1,21,-2,32,'#ffb144',1);
+    }
+    g.restore();
+  }
+
+  function valleyBackground(){
+    var v=valley;if(!v||bathMode||lunarActive)return;
+    if(cam.y<(SKY_ROWS+550)*TILE) {belowWall();valleyBloom();}
+    if(cam.y+screenH>(SKY_ROWS+550)*TILE)deepWall(ctx,v);
+    var g=ctx,t=v.time;
+    for(var i=0;i<2;i++){
+      var a=v.sites[i],x=(a.x+.5)*32,y=(a.d+SKY_ROWS)*32,sy=SKY_ROWS*TILE;
+      if(cam.x>x+885||cam.x+screenW<x-885)continue;
+      if(cam.y<sy+20&&cam.y+screenH>sy-350){
+        g.save();g.translate(x,sy);
+        g.drawImage(valleyPrint(i,650,412,i?valleyTree:valleyRidge),-325,-412);
+        for(var j=0;j<19;j++){
+          var u=(j*17.27+t*.09)%1,f=146*Math.sin(j*5.65)+u*32,b=i?-155+u*160:-13-u*88;
+          g.globalAlpha=Math.sin(u*Math.PI);
+          hollowGlow(g,f,b,10,i?'#ffb434':'#96f6ff',.58);
+          hollowDisk(g,f,b,1.15,i?'#fff4a4':'#edffff');
+        }
+        g.restore();
+      }
+      if(cam.y>y+192||cam.y+screenH<y-832)continue;
+      g.save();g.translate(x,y);
+      var paper=valleyPrint(i+2,1728,1024,function(c,rnd){valleyVault(c,rnd,i)});
+      g.drawImage(paper,-864,-832);
+      for(var j=0;j<155;j++){
+        var u=(j*.7381+t*(.017+.012*Math.cos(j)))%1;
+        var f=650*Math.sin(j*35.95)+14*Math.sin(j+u*10),b=-524*(i?u:1-u);
+        var k=.5+.5*Math.sin(j*13.2+t*2.7);
+        g.globalAlpha=Math.sin(u*Math.PI)*k;
+        if(j%4===0)hollowGlow(g,f,b,15,i?'#ff8831':'#68e0ff',.52);
+        hollowDisk(g,f,b,1+k*.68,i?'#ffca65':'#c6fdff');
+      }
+      g.restore();
+      for(var p of v.gems)if(p.kind===i)valleyPendant(g,p,t);
+    }
+  }
+
+  // Bright flecks on exposed faces only. The lower inlet is readable in
+  // either direction, even if the player has cut a new way through it.
+  function valleyForeground(){
+    var v=valley;if(!v||bathMode||lunarActive)return;
+    if(v.trail>0)deepTail(ctx,v);
+    if(cam.y>(SKY_ROWS+550)*TILE){
+      if(cam.y<(SKY_ROWS+990)*TILE&&cam.y+screenH>(SKY_ROWS+760)*TILE)deepFrost(ctx);
+      return;
+    }
+    belowEdge();
+    if(cam.y+screenH<390*TILE)return;
+    var g=ctx,t=v.time,c0=Math.floor(cam.x/32),c1=Math.ceil((cam.x+screenW)/32);
+    g.save();
+    for(var c=Math.max(c0,216);c<=Math.min(c1,591);c++){
+      if(c>320&&c<434)continue;
+      var east=c>410;
+      var d=east?Math.round(445+20*Math.sin(c*.055)+16*Math.cos(c*.11)):
+        Math.round(c>299?403-(c-314)*.51:411+3*Math.sin(c*.095));
+      for(var i=-7;i<=7;i++){
+        var r=SKY_ROWS+d+i,y=(r+.5)*32;
+        if(y<cam.y-22||y>cam.y+screenH+22||!world[r][c]||!litRingHit(r,c,1))continue;
+        var z=tileHash01(c,r,675);
+        if(z<.46&&Math.abs(i)>1)continue;
+        var x=(c+.12+z*.75)*32,f=y+z*19-11,k=.55+.45*Math.sin(t*1.9+z*6+c*.31);
+        hollowGlow(g,x,f,19,east?'#f87322':'#57eecc',.45*k);
+        for(var j=0;j<4;j++){
+          var X=x+8*Math.cos(j*2+z*15),Y=f+9*Math.sin(j*3+z*47);
+          hollowLine(g,X,Y,X+1+3*k,Y-(1+k),east?'#ffd284':'#9cffdc',1.3);
+        }
+      }
+    }
+    g.restore();
+  }
+
+  // The light at the bottom of the eastern inlet is almost still from
+  // a distance. Individual fronds fold away from a passing hull or jet.
+  function valleyBloom(){
+    var x=510.5*TILE,y=(SKY_ROWS+476)*TILE;
+    if(cam.x>x+760||cam.x+screenW<x-760||cam.y>y+250||cam.y+screenH<y-1550)return;
+    var t=valley.time,g=ctx,dx=player.x+11-x,dy=player.y+12-y;
+    g.save();g.translate(x,y);
+    var wall=valleyPrint(4,1536,1800,function(c,rnd){
+      c.translate(0,-250);c.scale(1,1.7);
+      var f=c.createRadialGradient(0,-395,80,0,-395,745);
+      f.addColorStop(0,'#522650');f.addColorStop(.48,'#241529');f.addColorStop(.75,'#351129d0');f.addColorStop(1,'#43172900');
+      c.fillStyle=f;c.fillRect(-768,-912,1536,1062);
+      for(var i=0;i<98;i++){
+        var a=rnd()*Math.PI*2,r=90+rnd()*520;
+        c.save();c.translate(Math.sin(a)*r,-346+Math.cos(a)*r);
+        c.rotate(-a+rnd()*.8);
+        c.globalAlpha=.12+.5*rnd();
+        var w=22+rnd()*56,h=41+rnd()*171;
+        hollowPoly(c,[0,0,-w,-h*.62,6,-h,w,-h*.54],'#220f20');
+        hollowPoly(c,[0,0,6,-h,w,-h*.54],'#8e4a7354');
+        hollowLine(c,-w,-h*.62,6,-h,'#cf729956',2);
+        c.restore();
+      }
+      for(var i=0;i<1700;i++){
+        var a=rnd()*Math.PI*2,r=rnd()*570;
+        c.fillStyle='#ffcdf844';c.fillRect(r*Math.sin(a),-335+r*Math.cos(a),1+rnd()*2,1);
+      }
+    });
+    g.drawImage(wall,-768,-1550);
+    hollowGlow(g,0,-132,369,'#b853f5',.31);
+    var base=Math.min(30,8+Math.hypot(dx,dy)*.012);
+    for(var i=0;i<53;i++){
+      var q=i*2.39,f=.52+.48*Math.cos(q*1.9);
+      var h=98+219*f+46*Math.cos(q*3.62),u=182*Math.sin(q)*(.6+f*.4);
+      var sx=base*Math.sin(q),a=t*(.7+f*.5)+q;
+      var vx=u+19*Math.sin(a),vy=-h+16*Math.sin(a*.73);
+      var near=Math.max(0,1-Math.hypot(dx-vx,dy-vy)/166);
+      var bend=near*(vx-dx)*1.3+hollowSpray(x+vx,y+vy,72)*48*Math.cos(p3Jet.angle);
+      vx+=bend;vy+=near*41;
+      var k=.5+.5*Math.sin(a+2);
+      for(var j=0;j<2;j++){
+        g.beginPath();g.moveTo(sx-2*j,88);
+        g.bezierCurveTo(sx,-65,vx+44*Math.cos(q),vy+58,vx-2*j,vy);
+        g.strokeStyle=j?'#f597ff82':'#471855';g.lineWidth=j?1.5:5+f*5;g.stroke();
+      }
+      hollowGlow(g,vx,vy,27+near*32,'#ef70ff',.41+.45*k);
+      g.save();g.translate(vx,vy);g.rotate(-.6*Math.cos(q)+.14*Math.sin(a));
+      g.beginPath();g.ellipse(0,0,3+k*1.3,6+k*3,0,0,2*Math.PI);
+      g.fillStyle=near>.1?'#fff5df':'#fdadeb';g.fill();
+      hollowDisk(g,0,-2,1.6,'#ffffdf');g.restore();
+    }
+    for(var i=0;i<112;i++){
+      var u=(t*.063+i*.377)%1,gain=Math.sin(Math.PI*u);
+      var X=Math.sin(i*29)*222+24*Math.sin(t+i*.2),Y=-118-u*1010;
+      g.globalAlpha=.72*gain;
+      if(i%4===0)hollowGlow(g,X,Y,22,'#ff94ef',.64);
+      hollowDisk(g,X,Y,1+gain,'#ffc9ff');
+    }
+    g.restore();
+  }
+  // Beneath the old valley there is still a bed of unbroken rock in v30
+  // saves. No excavated cell or player-owned structure is written over.
+  function deepLayout(carve,importing){
+    var v=valley,seed=hollowMapSeed^0x76bc13;
+    v.sites.push(
+      {key:'nursery',label:'Shell Beds',x:281,d:662,color:'#ffc583',deep:438,hint:'Follow the ochre ribs west below 550 m. The little ones still move.'},
+      {key:'spill',label:'The Spillway',x:364,d:885,color:'#91e6ff',deep:665,hint:'Look east under the blue ice. A narrow shelf holds the water back.'},
+      {key:'sky',label:'The Other Sky',x:324,d:1169,color:'#ffa59d',deep:929,free:true,hint:'Under town, the last stars are falling up.'}
+    );
+    // The sealed basins register in the same order on load. Only wet a
+    // basin the first time its lip sees daylight through an open shaft.
+    valleyPool(347,872,11,3,0);
+    valleyPool(373,884,7,2,2);
+    valleyPool(246,726,6,2,3);
+    if(!carve)return;
+    var rand=hollowSeed(seed),base=SKY_ROWS;
+    var changed=importing?new Uint8Array(150*COLS):null;
+    function get(x,d){return world[d+base][x]}
+    function put(x,d,obj){world[d+base][x]=obj}
+    function ore(x,d,id){
+      var t=get(x,d);
+      if(t&&(t.type==='stone'||t.type==='dirt'))put(x,d,{type:id,hp:ORES[id].hp,shiny:tileHash01(x,d,seed+70)<.037});
+    }
+    var tables=[
+      ['opal','obsidian','gold','cobalt','ruby','emerald','platinum','peridot'],
+      ['fossil','amber','fossil','gold','peridot','opal','platinum','painite'],
+      ['cobalt','lapis','methaneice','turquoise','opal','tanzanite','diamond','painite'],
+      ['amethyst','ruby','obsidian','tanzanite','diamond','platinum','painite','unobtanium']
+    ];
+    // Long folds of soft sediment between ribs of stone. The old wings
+    // join below their previous floor, leaving the bath room in its rock.
+    for(var d=400;d<1200;d++){
+      var a=Math.min(1,(d-400)/153),b=Math.max(0,(d-1075)/125);
+      var west=Math.round(311-a*221+12*Math.sin(d*.046)*a+38*b);
+      var east=Math.round(326+a*235+14*Math.cos(d*.036)*a-51*b);
+      var band=d<550?0:d<760?1:d<990?2:3;
+      for(var x=west;x<=east;x++){
+        var old=get(x,d);
+        if(!old||old.type!=='bedrock')continue;
+        if(changed&&d<550)changed[(d-400)*COLS+x]=1;
+        var noise=tileHash01(x,d,seed),tilt=band===2?x*.43-d*.08:d*.41+x*.12;
+        var fold=Math.cos(tilt+1.9*Math.sin(x*.079+d*.023))+Math.sin(d*.12-x*.11)*.7;
+        put(x,d,fold+noise<(band===0?.39:.54)?STONE_PROTO:DIRT_PROTO);
+        if(noise<.012){
+          var n=tileHash01(x,d,seed+73);
+          ore(x,d,tables[band][Math.min(7,Math.floor(n*n*8))]);
+        }
+      }
+    }
+    function cut(x,d,rx,ry){
+      for(var i=Math.ceil(x-rx);i<=x+rx;i++){
+        var h=Math.sqrt(Math.max(0,1-(i-x)*(i-x)/(rx*rx)))*ry;
+        for(var j=Math.ceil(d-h);j<=Math.min(1199,d+h);j++){
+          if(j<400||i<76||i>579||(j<550&&(i<311||i>326)))continue;
+          if(changed&&j<550&&!changed[(j-400)*COLS+i])continue;
+          var t=get(i,j);
+          if(t&&t.type!=='bedrock'&&!t.bore&&t.hp===ORES[t.type]?.hp)put(i,j,null);
+        }
+      }
+    }
+    function run(points,wobble){
+      for(var k=1;k<points.length;k++){
+        var p=points[k-1],q=points[k],len=Math.ceil(Math.hypot(q[0]-p[0],q[1]-p[1]));
+        for(var i=0;i<=len;i++){
+          var t=i/len,w=Math.sin(t*Math.PI)*(wobble||0);
+          var r=p[2]+(q[2]-p[2])*t+.32*Math.sin(i*.6);
+          cut(p[0]+t*(q[0]-p[0])+w*Math.sin(i*.23+k),p[1]+t*(q[1]-p[1])+w*Math.cos(i*.22),r,r);
+        }
+      }
+    }
+    function shelf(x,d,span){
+      for(var i=x-span;i<=x+span;i++){
+        put(i,d,STONE_PROTO);put(i,d+1,STONE_PROTO);
+        for(var j=d-4;j<d;j++)put(i,j,null);
+      }
+    }
+    // Broken talus under the edges makes ledges part of the valley.
+    // A plug always has open space underneath, even on a dense seed.
+    function shoulder(x,y,side,len,depth){
+      for(var i=0;i<len;i++){
+        var c=x+side*i,span=Math.floor(depth*Math.pow(1-i/len,.78)+1.45*tileHash01(c,y,743));
+        for(var k=0;k<span;k++)put(c,y+k,k===0||tileHash01(c,y+k,748)>.34?STONE_PROTO:DIRT_PROTO);
+      }
+    }
+    function basin(x,d,w,h){
+      for(var i=x-1;i<=x+w;i++){
+        for(var y=d-2;y<d+h;y++)put(i,y,(i===x-1||i===x+w)&&y>=d?STONE_PROTO:null);
+        put(i,d+h,STONE_PROTO);
+      }
+    }
+    // The fast vertical dig meets inclined layers of flint. Open gaps
+    // never require items. A charge can cut directly through a lip, and
+    // the natural shafts below punch additional routes through the folds.
+    // Keep the lower end close to air for a running takeoff.
+    var ridge=hollowSeed(seed^0xd3cc);
+    [573,617,690,742,807,841,923,975,1039,1099,1135].forEach(function(level,k){
+      var c=108+Math.floor(ridge()*24);
+      while(c<511){
+        var span=22+Math.floor(ridge()*58),tilt=(k%2?1:-1)*(.12+ridge()*.13);
+        var phase=ridge()*6;
+        for(var j=0;j<span;j++){
+          var x=c+j,y=level+Math.floor((j-span*.5)*tilt+2*Math.cos(j*.16+phase));
+          if(x>519||get(x,y)?.type==='bedrock')continue;
+          put(x,y,{type:'barrier',hp:ORES.barrier.hp});
+          if(j>2&&j<span-3&&Math.cos(j*.26+phase)>.05)put(x,y+1,{type:'barrier',hp:ORES.barrier.hp});
+          if(j===span-2||j===2)ore(x,y-1,level<760?'amber':level<990?'tanzanite':'ruby');
+        }
+        c+=span+7+Math.floor(ridge()*17);
+      }
+    });
+    // From the cracked floor, thread the old shell or cut down the
+    // eastern side of the drop. Both routes meet the sediment fan.
+    run([[319,402,2],[320,427,3],[315,452,3],[316,475,3]],.8);
+    run([[318,492,3],[322,512,4],[316,545,3],[306,568,5],[269,597,3]],1.1);
+    // Every seed has different branching faults and small mineral pockets.
+    // The shortest paths are usually diagonal, interrupted by ribs to cut.
+    for(var j=0;j<52;j++){
+      var x=151+Math.floor(rand()*350),d=568+Math.floor(rand()*530);
+      var sign=rand()<.5?-1:1;
+      for(var i=0;i<4;i++){
+        var end=x+sign*(9+rand()*16),floor=d+(rand()-.28)*27;
+        if(floor<557||floor>1150||end<126||end>530)break;
+        run([[x,d,1+rand()*2],[end,floor,2+rand()*3]],1.8);
+        x=end;d=floor;
+      }
+      cut(x,d,5,4);
+      var type=tables[d<760?1:d<990?2:3][2+Math.floor(rand()*6)];
+      for(var n=0;n<4;n++)ore(Math.round(x+n*.7),Math.floor(d+5+n*.54),type);
+    }
+    run([[460,554,3],[419,584,6],[385,606,3],[355,607,5],[316,622,3],[279,640,4]],1.6);
+    run([[267,567,3],[232,597,5],[207,619,2],[255,631,4],[273,658,5]],2.5);
+    run([[329,565,3],[316,598,4],[317,618,5]],1.4);
+    cut(281,650,26,15);
+    shelf(281,662,15);
+    run([[297,653,4],[314,679,6],[302,702,3],[251,722,4],[205,707,3]],2.1);
+    run([[254,735,4],[280,756,5],[322,776,3],[352,795,4]],2);
+    basin(246,726,6,2);
+    for(i=0;i<7;i++)ore(273+i*3,663+(i%3),i===3?'painite':'fossil');
+    // Glacial crevasses. One continuous downrush, one sheltered stair
+    // and isolated cisterns players can drain through a single plug.
+    run([[354,792,2],[351,820,4],[346,842,2],[351,870,5]],.92);
+    run([[321,774,3],[302,834,3],[325,859,3],[348,865,4]],1.1);
+    run([[397,777,2],[390,832,4],[373,868,4]],1.6);
+    cut(364,875,28,15);
+    run([[350,878,4],[358,906,3],[348,929,6],[379,946,3]],1.1);
+    run([[387,874,5],[422,905,6],[436,943,4],[484,948,5]],1.8);
+    shelf(364,885,5);
+    basin(347,872,11,3);basin(373,884,7,2);
+    shoulder(345,872,-1,10,14);shoulder(346,875,1,5,10);
+    shoulder(358,875,-1,5,6);shoulder(369,886,-1,10,8);
+    shoulder(380,886,-1,9,13);shoulder(381,884,1,12,17);
+    // A loose lens of methane ice frames the single diamond plug.
+    ore(345,874,'methaneice');ore(346,877,'cobalt');ore(348,876,'methaneice');
+    ore(352,875,'diamond');ore(353,875,'methaneice');ore(357,877,'methaneice');
+    ore(366,886,'tanzanite');ore(365,887,'tanzanite');ore(368,888,'tanzanite');
+    run([[346,940,2],[321,960,4],[315,995,5],[285,1027,2]],1.5);
+    // Falling-star tracks. The broad lower bowl collects all three
+    // trails. The dry lip on each side remains a safe winch destination.
+    for(i=-1;i<=1;i++){
+      var c=331+i*89;
+      run([[c,1017,2],[c-i*12,1057,5],[c-i*47,1092,3]],1.3);
+      run([[c-i*50,1103,2],[331+i*14,1132,4],[331,1160,8]],1.5);
+      for(j=0;j<6;j++)ore(c-i*48+j%3,1096+Math.floor(j/3),j===3?'unobtanium':'ruby');
+    }
+    cut(331,1157,39,20);cut(331,1179,17,19);
+    shelf(314,1169,13);shelf(348,1169,13);
+    run([[331,1164,4],[331,1199,5]],0);
+    shoulder(301,1171,1,26,28);shoulder(361,1171,-1,26,28);
+    for(var p of [[318,1172],[320,1170],[321,1171],[323,1174],[316,1173],[320,1174]])ore(p[0],p[1],'tanzanite');
+    for(var p of [[337,1170],[340,1171],[341,1172],[341,1174],[344,1171],[349,1173]])ore(p[0],p[1],'platinum');
+    ore(319,1171,'unobtanium');ore(343,1172,'painite');
+  }
+  function deepVisit(v,c,d){
+    for(var i=4;i<v.sites.length;i++){
+      var s=v.sites[i];
+      if(Math.abs(c-s.x)<20&&d>s.d-20&&d<s.d+3&&lightArr[(SKY_ROWS+s.d-1)*COLS+s.x])valleyMark(s.key);
+    }
+    if(d>=1197&&Math.abs(c-331)<=5)deepCross(v);
+  }
+  function deepTools(v,c,d,dt){
+    // These are learned by doing. The same effects then work in any
+    // shaft, including one the player fills or populates themselves.
+    if(v.found.nursery&&d>0&&ENABLE_JELLO){
+      for(var i=0;i<jelloBodies.length;i++){
+        var b=jelloBodies[i];
+        if(!b.surfaceSlime||Math.abs(b.cx-player.x-11)>49||Math.hypot(b.cx-player.x-11,b.cy-player.y-13)>b.surfaceSlime.radius+19)continue;
+        if(!v.found.mend){
+          v.notice='Soft landing    ·    Rest against a slime to mend the hull.';v.noteTime=8;
+          valleyMark('mend');sfxPlay('ring-collect');
+        }
+        if(player.hull<getMaxHull()){
+          player.hull=Math.min(getMaxHull(),player.hull+32*dt);
+          if(Math.random()<dt*18)p3Burst(player.x+11,player.y+13,'#ffba71');
+        }
+        break;
+      }
+    }
+    if(v.found.spill&&d>1&&player.waterFrac>.36&&!drilling){
+      if(!v.found.turbine){
+        v.notice='Water drive    ·    Dip the rig in water to recharge underground.';v.noteTime=8;
+        valleyMark('turbine');sfxPlay('ring-collect');
+      }
+      if(player.fuel<maxFuel){
+        player.fuel=Math.min(maxFuel,player.fuel+dt*player.waterFrac*14);
+        if(Math.random()<dt*14)p3Burst(player.x+11,player.y+13,'#71eeff');
+      }
+    }
+  }
+  function deepCue(v,c,d){
+    var cell=world[SKY_ROWS+Math.floor(d+.06)]?.[Math.floor(c)];
+    if(cell&&cell.type==='barrier')return 'Black flint    ·    Follow the slope to an opening, or set a charge with 1 or 2';
+    if(v.found.nursery&&!v.found.mend&&Math.abs(c-281)<27&&Math.abs(d-659)<15)return 'Touch a little one with your rig. Watch the hull.';
+    if(v.found.spill&&!v.found.turbine&&Math.abs(c-353)<26&&Math.abs(d-875)<18)return 'Dip the rig in the hanging pool. Watch the fuel gauge.';
+    if(d>1165&&Math.abs(c-331)<4)return 'Let the valley go.';
+    if(d>1150){
+      if(Math.abs(c-331)<23)return 'Drop between the two ledges. Follow the falling stars.';
+      return c<331?'Stars rise out of the rock to the east.':'Stars rise out of the rock to the west.';
+    }
+    if(d>1040)return c<322?'The trails bend east beneath town.':'Follow the long streaks below town.';
+    if(d>850&&d<887&&Math.abs(c-358)<24)return 'Cut the thin shelf under the blue pool and ride the spill.';
+    if(d>738&&d<830)return c<352?'The ice splits to the east.':'A cold current runs down the narrow shafts.';
+    if(d<650&&c>290)return 'Follow the ribs down and west. Listen for the little ones.';
+    return '';
+  }
+  function deepCross(v){
+    var first=!v.found.crossed;
+    v.found.crossed=true;v.trail=4.5;
+    v.found.sky=true;depthRecord=Math.max(1200,depthRecord);
+    surfaceSlimeGrabEnd(undefined,true);siphonStop();
+    drilling=null;player.drillGlideT=0;player.drillGlideLockX=player.drillGlideLockY=null;
+    player.x=player.renderX=(DECK_CENTER_COL+8.5)*TILE-PLAYER_W/2;
+    player.y=player.renderY=(SKY_ROWS-58)*TILE;
+    player.vx=0;player.vy=90;player.thrustSpool=0;player.onGround=false;
+    cam.snap=true;resetFlightBank();resetLandingFeedback();
+    player.fuel=maxFuel;
+    for(var n=0;n<36;n++)p3Burst(player.x+11,player.y+13,n%2?'#ffd07f':'#ff8d92');
+    v.noteTime=14;v.notice='Starfall    ·    Hard landings no longer damage your rig.';
+    sfxPlay('discovery',{gain:1.1});
+    showMsg(first?'You fell through the valley.':'Back under the sun.',false,{tag:'THE OTHER SKY',dur:4});
+    saveNow('other-sky');
+  }
+  // Each flint plate follows the fold across its neighbours. The warm
+  // split running through the dark glass is the fault a charge can open.
+  function deepFlint(g,r,c,x,y){
+    var h=tileHash01(r,c,6),t=7+h*14;
+    g.fillStyle='#14131d';g.fillRect(x,y,32,32);
+    var above=world[r-1][c]?.type!=='barrier';
+    hollowPoly(g,[x,y+2,x+21,y,x+31,y+13,x+14,y+t,x+3,y+28],h<.47?'#38313e':'#302f3c');
+    hollowPoly(g,[x+15,y+t,x+32,y+12,x+31,y+29,x+8,y+31],'#242532');
+    if(above){
+      hollowLine(g,x,y+2,x+22,y+1,'#9e8a76',2);
+      hollowLine(g,x+22,y+1,x+32,y+2,'#686177',1);
+    }
+    hollowLine(g,x,y+16,x+15,y+t,'#c47d50',1.3);
+    hollowLine(g,x+15,y+t,x+32,y+16,'#855541',1.6);
+    hollowLine(g,x+15,y+t,x+5+h*14,y+29,'#846156',.9);
+    if(h<.4)hollowLine(g,x+11,y+t,x+17,y+t,'#ffe1aa',1);
+  }
+
+  // A split ammonite in the shell limestone. Build curved chambers
+  // between successive turns of the logarithmic spiral, then suture the
+  // dividing walls. The canvases are made lazily, once per valley.
+  function deepShellPrint(g,rnd){
+    g.translate(0,-365);g.rotate(-.44);
+    var end=4.64*Math.PI;
+    function at(a,scale){
+      var r=323*Math.exp((a-end)*.168)*scale;
+      return [r*Math.cos(a),r*Math.sin(a)];
+    }
+    for(var j=0;j<59;j++){
+      var hi=end-j*.255,lo=hi-.251;
+      if(hi<.01)break;
+      var inner=at(hi,.354),outer=at(hi,1),a=at(lo,.355),b=at(lo,1);
+      var col=4+Math.floor(rnd()*9),s=hi/end;
+      var grad=g.createLinearGradient(inner[0],inner[1],outer[0],outer[1]);
+      grad.addColorStop(0,'#583325');grad.addColorStop(.22,'#86533b');
+      grad.addColorStop(.43,'hsl('+ (20+col)+',45%,'+(32+col*s)+'%)');
+      grad.addColorStop(.82,'#835238');grad.addColorStop(1,'#edb975');
+      g.fillStyle=grad;g.beginPath();g.moveTo(inner[0],inner[1]);
+      var f=at(hi+.14,.68);
+      g.quadraticCurveTo(f[0],f[1],outer[0],outer[1]);
+      var edge=at(hi-.12,1.045);
+      g.quadraticCurveTo(edge[0],edge[1],b[0],b[1]);
+      f=at(lo+.14,.68);g.quadraticCurveTo(f[0],f[1],a[0],a[1]);
+      g.closePath();g.fill();g.strokeStyle='#4f3228';g.lineWidth=.5+2*s;g.stroke();
+      g.beginPath();g.moveTo(...a);g.quadraticCurveTo(...f,...b);
+      g.strokeStyle='#ffd78c99';g.lineWidth=.45+1.2*s;g.stroke();
+      for(var k=0;k<30;k++){
+        var p=at(hi-rnd()*.24,.35+rnd()*.64);
+        hollowDisk(g,p[0],p[1],.3+rnd()*1.9*s,rnd()<.5?'#381e1755':'#ffe9984a');
+      }
+    }
+  }
+  function deepIcePrint(g,rnd){
+    g.translate(0,-700);
+    for(var i=0;i<61;i++){
+      var x=rnd()*1440-720,y=170*rnd()-90,len=135+345*rnd()+.28*Math.abs(x);
+      var w=16+rnd()*44,drift=65+len*.12;
+      var grad=g.createLinearGradient(x,y,x+drift,y+len);
+      grad.addColorStop(0,'#0e1e37');grad.addColorStop(.65,'#1a566a');grad.addColorStop(1,'#6cc7de');
+      g.globalAlpha=.3+rnd()*.6;
+      hollowPoly(g,[x-w,y,x+w,y,x+w*.48+drift,y+len*.85,x+drift,y+len,x-w*.34+drift,y+len*.76],grad);
+      hollowPoly(g,[x-w,y,x-w*.24,y,x+drift,y+len,x-w*.34+drift,y+len*.76],'#05102f55');
+      hollowLine(g,x-w,y,x-w*.34+drift,y+len*.76,'#a7f6ff52',1.6);
+      hollowLine(g,x-w*.34+drift,y+len*.76,x+drift,y+len,'#99f5ff',1.5);
+      for(var j=0;j<7;j++){
+        var t=.36+.52*rnd();
+        hollowLine(g,x-w*.18+drift*t,y+t*len,x+drift*t+w*.27,y+t*len-5,'#cdf9ff42',.6+rnd()*2);
+      }
+    }
+  }
+  function deepNightPrint(g,rnd){
+    g.translate(0,-800);
+    // The forest is upside down. Sky streaks disappear behind the
+    // silhouettes and the two halves of the stony rim.
+    for(var k=0;k<4;k++){
+      var tone=['#633650','#482942','#251932','#16142b'][k];
+      for(var x=-810;x<810;x+=6){
+        var edge=Math.abs(x)/760,h=110+edge*295-k*35+Math.sin(x*.013+k)*31+Math.cos(x*.023-k)*14;
+        g.fillStyle=tone;g.fillRect(x,-70,7,h+70);
+        if(rnd()>.34)continue;
+        var stem=39+rnd()*88+13*k;
+        hollowLine(g,x,h-14,x,h+stem,tone,2);
+        for(var i=0;i<13;i++){
+          var y=h+stem*i*.075,w=(1-i*.073)*stem*(rnd()*.16+.14);
+          var left=w*(.87+.35*rnd()),right=w*(.95+.3*rnd());
+          hollowPoly(g,[x-left,y,x-left*.66,y+5,x-left*.7,y+2,x,y+stem*.21,
+            x+right*.85,y+1,x+right*.7,y+4,x+right,y-1,x,y+stem*.045],tone);
+        }
+      }
+    }
+  }
+  function deepIceBank(g,rnd){
+    // Receding blue pillars below the spill lip. Break the silhouette
+    // into translucent plates of different heights and grain.
+    for(var i=0;i<4;i++){
+      var col=['#123754','#154969','#0f3955','#092035'][i];
+      for(var x=-760;x<785;){
+        var w=19+rnd()*65,y=-70-(4-i)*64-(rnd()*.34+.12)*Math.abs(x)-81*rnd(),k=42+90*rnd();
+        hollowPoly(g,[x,0,x-k,y+42,x+w*.4-k,y,x+w-k,y+28,x+w,0],col);
+        hollowPoly(g,[x-k,y+42,x+w*.4-k,y,x+w-k,y+28,x+w*.32-k,y+57],'#80daec30');
+        hollowPoly(g,[x-k,y+42,x+w*.32-k,y+57,x+w*.2,0,x,0],'#5fcee726');
+        hollowLine(g,x-k,y+42,x+w*.4-k,y,'#a8f7fc79',1.4);
+        x+=w-2;
+      }
+    }
+  }
+  function deepShellBank(g,rnd){
+    for(var k=0;k<3;k++){
+      var tone=['#553429','#3e2521','#2e1b19'][k];
+      for(var x=-840;x<=840;){
+        var h=-96+k*34-(.09+.12*rnd())*Math.abs(x)+Math.sin(x*.017)*30;
+        var w=34+rnd()*100;
+        hollowPoly(g,[x-7,8,x-10,h+24,x+w*.3,h,x+w,h+27,x+w+19,8],tone);
+        for(var j=0;j<16;j++){
+          var u=x+w*rnd(),y=h+9+Math.abs(u-x-w*.3)*.27+rnd()*38;
+          var r=1+5*rnd();
+          hollowDisk(g,u,y,r,k===0?'#9f6442':'#6c4230');
+          hollowDisk(g,u,y+1,r*.81,tone);
+        }
+        x+=w;
+      }
+    }
+  }
+  function deepWall(g,v){
+    var t=v.time,cy=(cam.y+screenH*.5)/32-SKY_ROWS;
+    var left=cam.x,top=cam.y,right=left+screenW,bottom=top+screenH;
+    g.save();
+    var ry=(550+SKY_ROWS)*32;
+    g.beginPath();g.rect(left,ry,screenW,650*32);g.clip();
+    // Crossing a rib reveals bands in the back wall. Keep parallax
+    // local to the wall. The chambers stay fixed to the diggable ledges.
+    var xs=Math.floor(left*.84/420),ys=Math.floor(top*.91/176);
+    for(var j=ys;j<=Math.ceil(bottom*.91/176)+1;j++){
+      for(var i=xs-1;i<=Math.ceil(right*.84/420);i++){
+        var z=tileHash01(j,i,1247),x=i*420+left*.16,y=j*176+top*.09;
+        var d=y/32-SKY_ROWS;
+        if(d>1000)continue;
+        var ice=d>760;
+        for(var n=0;n<5;n++){
+          var h=y+36*n+z*22,x0=x+z*80,dy=ice?172:Math.sin(i+j)*28;
+          var l=ice?77:374;
+          hollowPoly(g,[x0,h,x0+l*.58,h+dy*.38-9,x0+l,h+dy,x0+l*.45,h+dy*.5+17],
+            ice?(n%2?'#25608a35':'#42779928'):(n%2?'#b7805122':'#150d1433'));
+        }
+        if(!ice&&z>.67){
+          g.save();g.translate(x+240*z,y);g.rotate(z*5);g.globalAlpha=.25;
+          var s=50+160*tileHash01(j,i,593);
+          g.drawImage(valleyPrint(7,720,730,deepShellPrint),-s*.5,-s*.5,s,s);
+          g.restore();
+        }
+      }
+    }
+    if(cy<760){
+      var nx=281.5*32,ny=(SKY_ROWS+662)*32;
+      if(nx+870>left&&nx-870<right&&ny>top-50&&ny-880<bottom){
+        g.save();g.translate(nx,ny);
+        hollowGlow(g,0,-168,690,'#bf7134',.46);
+        [[-394,-85,325,.4],[334,-104,374,-1.8],[10,-185,490,.45],[-205,-50,124,1]].forEach(function(a){
+          g.save();g.translate(a[0],a[1]);g.rotate(a[3]);var size=a[2];
+          g.drawImage(valleyPrint(7,720,730,deepShellPrint),-size*.5,-size*.5,size,size);
+          g.restore();
+        });
+        g.drawImage(valleyPrint(10,1680,355,deepShellBank),-840,-317);
+        for(var j=0;j<68;j++){
+          var p=(t*.048+j*.137)%1,u=Math.sin(j*13.6)*650+14*Math.cos(t*.48+j);
+          g.globalAlpha=Math.sin(p*Math.PI);
+          hollowDisk(g,u,-p*500,1.1+(j%3)*.6,'#ffcf7b');
+        }
+        g.restore();
+      }
+    }
+    if(cy>720&&cy<1020){
+      var ix=361*32,iy=(885+SKY_ROWS)*32;
+      if(ix+890>left&&ix-890<right&&iy>top-100&&iy-800<bottom){
+        g.save();g.translate(ix,iy);
+        hollowGlow(g,-260,-320,590,'#36cfea',.35);
+        g.drawImage(valleyPrint(8,1440,800,deepIcePrint),-720,-800);
+        g.drawImage(valleyPrint(11,1540,700,deepIceBank),-770,-551);
+        var veil=g.createLinearGradient(0,-355,0,149);
+        veil.addColorStop(0,'#0a223600');veil.addColorStop(1,'#0a2236');
+        g.fillStyle=veil;g.fillRect(-760,-355,1510,504);
+        g.globalCompositeOperation='lighter';
+        for(var j=0;j<34;j++){
+          var u=(j*93%1200)-620,p=(t*.49+j*.18)%1;
+          g.globalAlpha=.32*Math.sin(p*Math.PI);
+          hollowLine(g,u,-430+p*460,u+2,-442+p*460,'#9fefff',1.4);
+        }
+        g.restore();
+      }
+    }
+    if(cy>960){
+      g.save();g.beginPath();g.rect(left,(990+SKY_ROWS)*32,screenW,210*32);g.clip();
+      var sx=331.5*32,sy=(1169+SKY_ROWS)*32;
+      var gain=Math.max(0,Math.min(1,(cy-1090)/64));
+      if(gain>.01&&Math.abs(sx-left-screenW*.5)<screenW*.5+900){
+        hollowGlow(g,sx,sy+107,1110,'#84324a',.58*gain);
+        hollowGlow(g,sx,sy-174,630,'#f57052',.37*gain);
+        hollowGlow(g,sx,sy-174,241,'#ff915a',.82*gain);
+        hollowDisk(g,sx,sy-174,71,'#ffefd1');
+        hollowDisk(g,sx-16,sy-159,68,'#ce5864');
+      }
+      for(var j=0;j<186;j++){
+        var n=tileHash01(j,814,138),z=tileHash01(j,338,347),speed=j<16?1.2:.037;
+        var x=left+((n*1800-left*(.14+.25*z))%1800+1800)%1800;
+        var y=top+((z*1250-top*.31-t*speed*91)%1250+1250)%1250;
+        g.globalAlpha=.55+.38*Math.cos(t*(1+z)+j);
+        if(j<16)hollowLine(g,x,y,x-14,y+87,'#fead9748',1.6);
+        hollowDisk(g,x,y,j<16?2:.5+n,'#fff2d8');
+        if(n>.975)hollowGlow(g,x,y,21,'#ff9780',.58);
+      }
+      g.globalAlpha=1;
+      if(cy>1105&&cy<1185&&Math.abs(sx-left-screenW*.5)<screenW*.5+900)
+        g.drawImage(valleyPrint(9,1620,800,deepNightPrint),sx-810,sy-512);
+      if(cy>1142&&Math.abs(sx-left-screenW*.5)<screenW*.5+390){
+        for(var j=0;j<61;j++){
+          var u=(j*.653+t*(.12+(j%6)*.017))%1;
+          var x=sx+(24+u*122)*Math.sin(j*32.78+.8*t+u*3),y=sy+350-u*546;
+          g.globalAlpha=.75*Math.sin(u*Math.PI);
+          if(j%5===1)hollowGlow(g,x,y,18,'#ffb377',.54);
+          hollowDisk(g,x,y,1.2+(j%5)*.5,j%3?'#ffe7af':'#ff937a');
+        }
+      }
+      g.restore();
+    }
+    g.restore();
+  }
+  function deepFrost(g){
+    var x0=Math.max(0,Math.floor(cam.x/32)),x1=Math.min(COLS,Math.ceil((cam.x+screenW)/32));
+    var y0=Math.max(SKY_ROWS+760,Math.floor(cam.y/32)-2),y1=Math.min(SKY_ROWS+990,Math.ceil((cam.y+screenH)/32));
+    g.save();
+    for(var r=y0;r<y1;r++)for(var c=x0;c<x1;c++){
+      if(!world[r][c]||world[r+1][c]||world[r][c].type==='bedrock'||!lightArr[(r+1)*COLS+c])continue;
+      var x=c*32,y=(r+1)*32-1;
+      for(var i=0;i<5;i++){
+        var u=tileHash01(r,c,3010+i),h=3+u*u*27;
+        var p=x+i*6+2;
+        hollowPoly(g,[p-4,y-2,p+4,y-2,p-1,y+h],'#88c2d77d');
+        hollowLine(g,p+3,y-2,p-1,y+h-1,'#c9faffaf',1);
+      }
+    }
+    g.restore();
+  }
+  function deepTail(g,v){
+    if(combatReduceMotion||player.y>SKY_ROWS*TILE+10)return;
+    var px=player.x+11,py=player.y+12;
+    g.save();g.globalCompositeOperation='lighter';
+    var speed=Math.max(0,Math.min(1,player.vy/475));
+    var u=Math.min(1,v.trail*.8);
+    hollowGlow(g,px,py,92,'#ff9857',.45*u);
+    for(var i=0;i<46;i++){
+      var f=(v.time*(.6+i%5*.19)+i*.64)%1;
+      var w=4+f*36,x=px+w*Math.sin(i*38.1+f*2),y=py-f*(35+330*speed);
+      g.globalAlpha=u*(1-f)*.88;
+      hollowLine(g,x,y,x+3*Math.cos(i*4),y-(4+speed*32),i%3?'#ffe585':'#ff7d90',1.7);
+    }
+    g.restore();
   }
   function drawEarlyOreBase(tx, ty, r, c, type) {
     var salt = oreDepositSalt(type);
@@ -40673,24 +42367,13 @@
     return Math.floor(tileHash01(r, c, salt) * EARLY_ORE_ATLAS_VARIANTS) % EARLY_ORE_ATLAS_VARIANTS;
   }
 
-  // A rare "shiny" ore tile (worldgen flag tile.shiny). Inverts the whole
-  // tile's colours via difference-with-white (bold and unmistakable) and
-  // twinkles a few star sparkles around the perimeter. Called LIVE from the
-  // tile loop in 140 right after the ore is drawn, so it inverts the ore plus
-  // the cached underlay beneath it. The sparkles animate (tNow), so this can
-  // never be baked into the terrain chunk cache. Rarity = SHINY_ORE_CHANCE.
+  // The rare strike still shows the true mineral colour and the same
+  // host rock as its neighbours. Only its travelling gleam uses additive light.
   function drawShinyTile(tx, ty, r, c, tNow) {
     ctx.save();
-    // 1) Colour inversion over the tile rect.
-    ctx.globalCompositeOperation = 'difference';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(tx, ty, TILE, TILE);
-    ctx.globalCompositeOperation = 'source-over';
-    // 2) Bright framing rim so it reads "precious", not "glitched".
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(tx + 0.5, ty + 0.5, TILE - 1, TILE - 1);
-    // 3) Twinkling star sparkles around the edge.
+    var phase0=tileHash01(r,c,0x168)*6.28;
+    ctx.globalCompositeOperation='lighter';
+    hollowGlow(ctx,tx+16,ty+15,26,'#ffd66d',.27+.12*Math.cos(tNow*2.2+phase0));
     for (var si = 0; si < 5; si++) {
       var phase = tileHash01(r, c, 1300 + si) * 6.2832;
       var pulse = 0.5 + 0.5 * Math.sin(tNow * 3.1 + phase);
@@ -40701,7 +42384,9 @@
       else if (per < 2) { px = tx + TILE;                    py = ty + (per - 1) * TILE; }
       else if (per < 3) { px = tx + TILE - (per - 2) * TILE; py = ty + TILE; }
       else              { px = tx;                           py = ty + TILE - (per - 3) * TILE; }
-      var arm = 1.2 + 2.2 * pulse;
+      px=tx+5+(px-tx)*.68;
+      py=ty+4+(py-ty)*.73;
+      var arm = 1.2 + 3.2 * pulse;
       ctx.strokeStyle = 'rgba(255,255,255,' + (0.85 * pulse).toFixed(3) + ')';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -43457,6 +45142,7 @@
     prepareDarknessOverlay(startRow, endRow, startCol, endCol);
     perfMark('render.lightPrepare', _fogPrepareT);
     var _renderT1 = performance.now();
+    if (typeof valleyBackground === 'function') valleyBackground();
     if (typeof hollowsBackground === 'function') hollowsBackground();
     if (typeof watershedBackdrop === 'function') watershedBackdrop();
     captureDrillWalls(startRow, endRow, startCol, endCol);
@@ -43502,6 +45188,7 @@
           // riveted plating with diagonal yellow caution stripes along
           // the top of the topmost row of barrier tiles.
           if (tile.type === 'barrier') {
+            if (SINGLE_TOWN && r>=SKY_ROWS+550) {deepFlint(ctx,r,c,tx,ty); continue;}
             // Base — slate gradient
             var brGrad = ctx.createLinearGradient(0, ty, 0, ty + TILE);
             brGrad.addColorStop(0, '#3a414c');
@@ -43804,6 +45491,7 @@
     // Sample the timber hatch and atlas ores, but keep luminous vein
     // guides, the work light and fog out of the falling fragments.
     if (cut && !cut.soil && !cut.released) sampleDrillFace(cut);
+    if (typeof valleyForeground === 'function') valleyForeground();
     if (typeof hollowsDraw === 'function') hollowsDraw();
     if (cut && !cut.soil && cut.released) drawCutPlates(cut);
 
@@ -44024,6 +45712,8 @@
     drawDarknessOverlay();
     if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
     if (_uiCtx && ctx === _uiCtx && cut) lightDrillFace(cut);
+    if (!home && !deathSceneCapture && typeof valleyEcho === 'function') valleyEcho();
+    if (!home && !deathSceneCapture && typeof belowSight === 'function') belowSight();
     if (!home && !deathSceneCapture && typeof p3WorldDraw === 'function') p3WorldDraw();
     ctx.restore();
     perfMark('render.lightFog', _lf0);
@@ -48735,12 +50425,35 @@
     }
   }
 
+  // Once the last pod goes quiet, the receiver can pick up the minerals
+  // still missing from the lander. Search once per cell or fresh cut.
+  function lunarLensTarget(m,x,y) {
+    var col=lunarCol(Math.floor(x)),row=Math.floor(y),last=m.lensTarget;
+    if (last && last.col===col && last.row===row && last.cuts===m.total) return last.ore;
+    var best,dist=Infinity;
+    for (var i=0;i<m.rock.length;i++) {
+      var k=m.rock[i];
+      if (k<3 || k>5 || m.samples[k]>=5) continue;
+      var c=i%LUNAR_COLS,r=Math.floor(i/LUNAR_COLS);
+      var dx=lunarDelta(c,col),dy=r-row,d=dx*dx+dy*dy;
+      if (d<dist) { dist=d; best={c:c,r:r,kind:k}; }
+    }
+    m.lensTarget={col:col,row:row,cuts:m.total,ore:best};
+    return best;
+  }
   function lunarBearing() {
     var m=lunar,p=m.rig,dist=Infinity,best;
+    var x=(p.x+11)/TILE,y=(p.y+13)/TILE;
+    if (m.crew.length===LUNAR_PODS.length) {
+      if (lunarPrism()) return;
+      var ore=lunarLensTarget(m,x,y);
+      if (ore) return {x:lunarDelta(ore.c+.5,x),y:ore.r+.5-y,kind:ore.kind,ore:true};
+      return;
+    }
     for (var i=0;i<LUNAR_PODS.length;i++) {
       var pod=LUNAR_PODS[i];
       if (!lunarAt(pod.c,pod.r)) continue;
-      var dx=lunarDelta(pod.c+.5,(p.x+11)/TILE), dy=pod.r+.5-(p.y+13)/TILE;
+      var dx=lunarDelta(pod.c+.5,x), dy=pod.r+.5-y;
       if (Math.hypot(dx,dy)<dist) {
         dist=Math.hypot(dx,dy);
         best={x:dx,y:dy,d:dist,kind:pod.kind};
@@ -48841,6 +50554,9 @@
         }
       }
       var x0=span*3+26;
+      var signal=bearing && bearing.ore ? LUNAR_ORES[bearing.kind]+'  '+m.samples[bearing.kind]+'/5' : 'Signal';
+      var delta=bearing && Math.abs(bearing.x)>=.5 ? Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : '';
+      var vertical=bearing && Math.abs(bearing.y)>=.5 ? Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down') : '';
       if (!tiny) {
         var tint=bearing?LUNAR_COLORS[bearing.kind]:'#a2ecd3';
         ctx.save(); ctx.translate(x0+16,h-33); ctx.strokeStyle='#546a78'; ctx.lineWidth=1;
@@ -48851,10 +50567,9 @@
           ctx.lineTo(-3,0);ctx.lineTo(-7,-6);ctx.closePath();ctx.fill();
         } else { ctx.fillStyle=tint; ctx.beginPath(); ctx.arc(0,0,5,0,Math.PI*2); ctx.fill(); }
         ctx.restore();
-        lunarText(bearing?'SIGNAL':'CREW',x0+44,h-42,10,steel);
-        var delta=bearing && Math.abs(bearing.x)>.48 ? Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : '';
-        var vertical=bearing ? Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down') : '';
-        lunarText(bearing?(delta?delta+(narrow?'':'   /   '+vertical):vertical):'All aboard',x0+44,h-23,f,tint);
+        lunarText(bearing?signal.toUpperCase():'CREW',x0+44,h-42,10,steel);
+        var range=delta && vertical && !narrow?delta+'   /   '+vertical:delta || vertical;
+        lunarText(bearing?range:'All aboard',x0+44,h-23,f,tint);
       }
       ctx.fillStyle='#ffcf78'; roundRect(ctx,b.x,b.y,b.w,b.h,4,true);
       ctx.fillStyle='#b27b44'; ctx.fillRect(b.x+2,b.y+b.h-3,b.w-4,2);
@@ -48867,9 +50582,9 @@
       if (!cue && m.t<10 && m.crew.length===0 && Math.abs(bearing.x)<.5)
         cue=isMobile||gpConnected?'Hold down to dig toward the signal':'Hold S or Down to dig toward the signal';
       if (!cue && m.t>=10 && m.t<16 && Math.abs(below)<2 && !lunarPrism()) cue='Lander log   /   Five of each mineral to light the sky';
-      if (!cue && m.t<8 && m.crew.length>0 && bearing) cue='Follow the signal to another pilot';
-      if (!cue && tiny && bearing) cue='Signal   '+(Math.abs(bearing.x)>.48 ?
-        Math.round(Math.abs(bearing.x))+' m '+(bearing.x<0?'left':'right') : Math.round(Math.abs(bearing.y))+' m '+(bearing.y<0?'up':'down'));
+      if (!cue && m.t<8 && m.crew.length>0 && bearing)
+        cue=bearing.ore?'Follow the receiver to finish the lenses':'Follow the signal to another pilot';
+      if (!cue && tiny && bearing) cue=signal+'   '+(delta || vertical);
       if (cue) {
         var cx=isMobile?(w-DPAD_SIZE*1.85)/2:w/2;
         var fs=Math.min(f,Math.floor((cx*2-38)/(.61*cue.length)));
@@ -51832,7 +53547,7 @@
   // height so that one waterline can settle across the whole catchment.
   function rainBasinSites() {
     return [
-      { left: Math.floor(COLS * 0.13), beds: [1, 2, 2, 3, 2, 1], line: 14 },
+      { left: (SINGLE_TOWN && COLS===640 ? DECK_CENTER_COL-118 : Math.floor(COLS * 0.13)), beds: [1, 2, 2, 3, 2, 1], line: 14 },
       { left: DECK_CENTER_COL - 37, beds: [1, 1, 1, 1, 2, 3, 3, 2, 2, 1, 1], line: 24 },
       { left: DECK_CENTER_COL + 31, beds: [1, 1, 2, 3, 3, 2, 2, 1, 1], line: 21 }
     ];
@@ -56561,7 +58276,7 @@
       // The last run of street lights stops at the shop.
       stringLights(home + 45, sy - SHOP_HEIGHT + 2, home + 150, sy - 72, 17, night, 25);
       stringLights(home + 150, sy - 72, pad.x - 38, sy - PUMP_CANOPY + 2, 18, night, 26);
-      if (typeof banyaX !== 'undefined' && ENABLE_BATH && banyaX > pad.x && banyaX < pad.x + 390)
+      if (typeof banyaX !== 'undefined' && bathsOpenForTrade() && banyaX > pad.x && banyaX < pad.x + 390)
         stringLights(pad.x + 100, sy - PUMP_CANOPY + 2, banyaX + 2, sy - 119, 30, night, 28);
     }
 
@@ -56980,8 +58695,15 @@
       ctx.restore();
     }
 
-    function mill(x, sy, t, night) {
+    // The parked wheel belongs to the building sprite and its shadows.
+    // Only the running mill redraws the wheel over the moving bypass.
+    function drawWheel(g, angle) {
       if (!wheel) wheel = sheet(96, 96, 3, paintWheel);
+      g.save(); g.translate(30, -32); g.rotate(angle);
+      g.drawImage(wheel, -32, -32, 64, 64);
+      g.restore();
+    }
+    function mill(x, sy, t, night) {
       ctx.save(); ctx.translate(x, sy);
       var batch = paydirt && paydirt.pending;
       var bed = batch && batch.status === 'washing' ? washBed : null;
@@ -56995,9 +58717,7 @@
         var dx = 36 + width * hash(i, 91);
         stroke(ctx, '#cae4dd', 0.85, [dx + 2 * k, -71 + k * 13, dx + 2 * k + 0.5, -67 + k * 13]);
       }
-      ctx.save(); ctx.translate(30, -32); ctx.rotate(millTime);
-      ctx.drawImage(wheel, -32, -32, 64, 64);
-      ctx.restore();
+      drawWheel(ctx, millTime);
       for (var d = 0; d < (bed ? 25 : 9); d++) {
         var n = (t * (0.52 + hash(d, 12) * 0.8) + hash(d, 28)) % 1;
         var off = hash(d, 74);
@@ -57095,7 +58815,7 @@
         halo(pad.x + 32, sy - PUMP_CANOPY + 23, 55, 0.57 * night);
         halo(pad.x + 32, sy - 12, 43, 0.26 * night);
         halo(home + 150, sy - 10, 49, 0.54 * night);
-        if (ENABLE_BATH && banyaX > 0) {
+        if (bathsOpenForTrade() && banyaX > 0) {
           halo(banyaX + 62, sy - 38, 54, 0.41 * night);
           halo(banyaX + 121, sy - 61, 58, 0.46 * night);
           halo(banyaX + 121, sy - 14, 44, 0.25 * night);
@@ -57110,7 +58830,8 @@
       lastTick = now;
       var batch = paydirt && paydirt.pending;
       var washing = batch && batch.status === 'washing';
-      if (!gamePaused) {
+      var running = millOpenForTrade();
+      if (!gamePaused && running) {
         var rate = washing && washBed ? 0.74 + Math.min(2.35, washBed.q[88] / 8400) : 0.44;
         if (p3Gate) rate += 0.54;
         millSpeed += (rate - millSpeed) * (1 - Math.exp(-dt * 3.1));
@@ -57122,12 +58843,12 @@
         day = mtnLight ? Math.max(0, Math.min(1, mtnLight.day)) : 1;
       ctx.save();
       ctx.lineJoin = 'round';
-      if (x > left - 420 && x < right + 16) mill(x, sy, millTime * 2.2, 1 - day);
+      if (running && x > left - 420 && x < right + 16) mill(x, sy, millTime * 2.2, 1 - day);
       lights(left, right, sy, 1 - day);
       ctx.restore();
     }
 
-    return { background: background, soil: soilOverlay, front: foreground };
+    return { background: background, soil: soilOverlay, front: foreground, drawWheel: drawWheel };
   })();
   function drawValley(l, r, y) {
     valleyArt.background(l, r, y);
@@ -57298,11 +59019,38 @@
       box('#67352d70', -35, -6, 68, 0.8);
       c.restore();
     }
+    // The same enamel board hangs from two brass pins at both works.
+    // Keep its lettering clear above the cab, even at the wide zoom.
+    function closedBoard(x, y, pin, tilt) {
+      c.save();
+      c.translate(x, y);
+      var cord = [-19,-7,0,pin-y,19,-7];
+      line(ink, 2.1, cord);
+      line('#cc9c6b', 0.85, cord);
+      disc(ink, 0, pin-y, 2.4);
+      disc(gold, 0, pin-y, 1.2);
+      c.rotate(tilt);
+      box('#1b1922aa', -25, -7, 52, 19);
+      box(ink, -26, -9, 52, 18);
+      box('#d09961', -25, -8, 50, 15.5);
+      box('#783531', -24, -7, 48, 13.5);
+      box('#ffdf9b', -24, -8, 48, 0.7);
+      for (var side=-1;side<=1;side+=2) {
+        disc(ink, side * 21.5, 0, 1.15);
+        disc(gold, side * 21.5, -0.25, 0.7);
+      }
+      c.font = 'bold 10px monospace';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillStyle = '#fff1c3';
+      c.fillText('CLOSED', 0, 0.25, 38);
+      c.restore();
+    }
     function lantern(x, y) {
       line(ink, 1.5, [x, y - 8, x, y + 6]);
       box(ink, x - 4, y - 4, 8, 10);
       box('#b45836', x - 3, y - 3, 6, 8);
-      box('#ffb256', x - 2, y - 2, 4, 6);
+      box(scene.closed ? '#443238' : '#ffb256', x - 2, y - 2, 4, 6);
       shape(ink, [x - 5, y - 3, x - 2, y - 6, x + 2, y - 6, x + 5, y - 3]);
       box(gold, x - 3, y - 5, 5, 1);
       box(ink, x - 2, y + 6, 4, 2);
@@ -57416,6 +59164,32 @@
       box('#fdc677', x - 12, y - 12, 24, 1);
     }
 
+    // Spruce storm doors close over the curtain. Iron straps pin the
+    // leaves together, while the laundry remains out in the wind.
+    function stormDoors() {
+      box(ink, 20, -80, 44, 80);
+      for (var i = 0; i < 6; i++) {
+        var x = 21 + i * 7 + (i < 3 ? 0 : 0.5);
+        box(i % 2 ? '#2e5253' : '#345e5b', x, -79, 6.5, 76);
+        box('#669288', x, -77, 0.9, 72);
+        box(spruce, x + 4, -74 + (i * 9) % 49, 1, 12 + (i * 5) % 9);
+      }
+      for (var side = 0; side < 2; side++) {
+        var hinge = side ? 62 : 22, end = side ? 45 : 39;
+        line(ink, 5, [hinge, -15, end, -32]);
+        line('#446e65', 3, [hinge, -15, end, -32]);
+        for (var rail = -72; rail <= -10; rail += 62) {
+          line(ink, 4.5, [hinge, rail, end, rail]);
+          line('#5c6461', 1.8, [hinge, rail-1, end, rail-1]);
+          disc('#ca945f', end, rail, 1.1);
+        }
+      }
+      box(ink, 36, -34, 12, 4);
+      box('#b68052', 37, -33, 10, 1.6);
+      box(ink, 39, -33, 6, 8);
+      box(gold, 40, -31, 4, 5);
+      closedBoard(42, -51, -73, -0.055);
+    }
     function lodge() {
       stack(57, -217, 69);
       stack(78, -201, 56);
@@ -57438,8 +59212,8 @@
       box(ink, 19, -148, 24, 39);
       box('#61352c', 21, -146, 20, 37);
       box(spruce, 23, -143, 16, 15);
-      box('#bba36a', 23, -143, 7, 14);
-      box('#f4ce82', 32, -143, 7, 14);
+      box(scene.closed ? '#2a464f' : '#bba36a', 23, -143, 7, 14);
+      box(scene.closed ? '#345866' : '#f4ce82', 32, -143, 7, 14);
       box(beam, 23, -139, 16, 1.5);
       // Wall pulley for the drying line, with the return secured to a cleat.
       line(ink, 2.2, [89, -123, 92, -150, 96, -152]);
@@ -57464,6 +59238,7 @@
       post(16, -89, 0);
       post(68, -89, 0);
       span(12, -87, 60, 6);
+      if (scene.closed) stormDoors();
       bathLettering();
       lantern(5, -76);
       lantern(80, -76);
@@ -57537,7 +59312,17 @@
         box('#313338', foot - 4, top + 3, 8, 5);
         disc('#ccaa79', foot, top + 5.5, 0.9);
       }
-      paintSluiceFlume(c);
+      paintSluiceFlume(c, scene.closed);
+      if (scene.closed) {
+        // A nailed cap over the bypass and a closed catch box.
+        box(beam, 34, -71, 10, 3);
+        box('#bd7749', 34, -70, 10, 1);
+        span(333, -32, 61, 4);
+        valleyArt.drawWheel(c, 0);
+        closedBoard(92, -46, -69, 0.06);
+        var lip = SLUICE_HEAD + SLUICE_RUN;
+        scene.ledges.push([122, sluiceLip(122)-3, lip, sluiceLip(lip)-3, 2.5]);
+      }
       scene.ledges.push([106, -98, 122, -95, 1.4], [335, -29, 356, -29, 1.6]);
     }
     function waterworks() {
@@ -57936,13 +59721,13 @@
         glow(w.x, w.y, r, (0.5 - 0.12 * night) * (1 - age) * (1 - age), true);
       }
     }
-    function bake(id, w, h, paint, spanWidth) {
+    function bake(id, w, h, paint, spanWidth, closed) {
       var sprite = document.createElement('canvas'),
         shade = document.createElement('canvas');
       shade.width = sprite.width = 2 * w;
       shade.height = sprite.height = 2 * h;
       // The mill extends to the right of its origin over the full flume.
-      scene = { sprite: sprite, shade: shade, windows: [], lamps: [], ledges: [], origin: id === 'mill' ? 16 : w / 2 };
+      scene = { sprite: sprite, shade: shade, closed: closed, windows: [], lamps: [], ledges: [], origin: id === 'mill' ? 16 : w / 2 };
       c = sprite.getContext('2d');
       c.scale(2, 2);
       c.translate(scene.origin, h - 2);
@@ -57963,7 +59748,10 @@
       )
         return;
       scene = cache[id];
-      if (!scene || scene.sprite.width !== 2 * w) bake(id, w, h, paint, spanWidth);
+      // Rebuild on reopening or save change, including the cached shadows.
+      var closed = id === 'mill' ? !millOpenForTrade() :
+        (id === 'bath' || id === 'tanks' || id === 'bridge' || id === 'span') && !bathsOpenForTrade();
+      if (!scene || scene.closed !== closed || scene.sprite.width !== 2 * w) bake(id, w, h, paint, spanWidth, closed);
       c = ctx;
       c.save();
       c.translate(x, y);
@@ -57977,12 +59765,12 @@
         c.drawImage(scene.shade, -scene.origin, 2 - h, w, h);
         c.globalAlpha = 1;
       }
-      windows(night, t);
-      if (id === 'bath') {
+      if (!closed) windows(night, t);
+      if (id === 'bath' && !closed) {
         visitors(t);
         steam(t, wind, night);
       }
-      if (id === 'tanks') valves();
+      if (id === 'tanks' && !closed) valves();
       if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night, x, y);
       if (id === 'bath') dryingYard(x, y, night, wind);
       c.restore();
@@ -58300,6 +60088,9 @@
       case 'magma':      return BG.bgMagma;
       case 'crystal':    return BG.bgCrystal;
       case 'mantle':     return BG.bgMantle;
+      case 'coquina':    return '#301e1c';
+      case 'glacier':    return '#0a2236';
+      case 'starfall':   return '#110f22';
     }
     return BG.bgBedrock;
   }
@@ -59610,58 +61401,49 @@
   }
 
 
-  // Pay-out terminal — slim vertical cabinet with green LCD, gold coin slot,
-  // and a receipt paper slot. COLD STORAGE since the v24.138 depot v2 (the
-  // cashier BOOTH is the pay point now); kept per the windsock precedent.
-  function drawPayoutTerminal(x, groundY, time, active) {
-    var W = 16, H = 36;
-    var top = groundY - H;
+  // Brass sight glass on the other side of the island. A telltale on
+  // the cap turns green when the rig's tank is full.
+  function drawDepotSightGlass(x, groundY, active) {
+    var top = groundY - 36;
+    var fill = active ? Math.max(0, Math.min(1, player.fuel / getMaxFuel())) : 0;
     ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x - 1, top - 1, W + 2, H + 2);
-    drawRivetedPlate(x, top, W, H);
-    // "PAY OUT" label (tiny)
-    ctx.font = 'bold 3px ' + UI_FONT;
-    ctx.fillStyle = BLD.cream;
-    ctx.textAlign = 'center';
-    ctx.fillText('PAY OUT', x + W / 2, top + 4);
-    ctx.textAlign = 'left';
-    // Green LCD screen
-    ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x + 1, top + 6, W - 2, 7);
-    ctx.fillStyle = '#0a1a12';
-    ctx.fillRect(x + 2, top + 7, W - 4, 5);
-    // Digits — green segmented
-    ctx.font = 'bold 4px ' + UI_FONT;
-    ctx.fillStyle = active ? '#5cffb0' : '#3a8060';
-    ctx.textAlign = 'center';
-    ctx.fillText(String(Math.floor(money)).padStart(5, '0'), x + W / 2, top + 11, W - 5);
-    ctx.textAlign = 'left';
-    // Gold ₽ coin
-    var cx2 = x + W / 2, cy2 = top + 18;
-    ctx.fillStyle = BLD.outline;
-    ctx.beginPath();
-    ctx.arc(cx2, cy2, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = BLD.goldBase;
-    ctx.beginPath();
-    ctx.arc(cx2, cy2, 2.8, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(x, top, 16, 36);
+    ctx.fillRect(x + 4, top - 5, 8, 6);
+    ctx.fillStyle = !active ? BLD.metalDark : fill === 1 ? '#64d598' : BLD.goldBright;
+    ctx.fillRect(x + 5, top - 4, 6, 4);
+    ctx.fillStyle = active ? BLD.cream : BLD.metalLight;
+    ctx.fillRect(x + 6, top - 4, 2, 2);
+    drawRivetedPlate(x - 1, top, 18, 4);
+    drawRivetedPlate(x - 1, groundY - 7, 18, 7);
+    ctx.fillStyle = BLD.goldDark;
+    ctx.fillRect(x + 1, top + 4, 14, 25);
     ctx.fillStyle = BLD.goldPale;
-    ctx.fillRect(cx2 - 1, cy2 - 1, 1, 1);
-    ctx.font = 'bold 4px ' + UI_FONT;
-    ctx.fillStyle = BLD.outline;
-    ctx.textAlign = 'center';
-    ctx.fillText('P', cx2, cy2 + 1.5);
-    ctx.textAlign = 'left';
-    // Receipt slot at bottom (cream paper sticking out)
-    ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x + 2, top + H - 10, W - 4, 6);
+    ctx.fillRect(x + 1, top + 4, 1, 25);
+    ctx.fillRect(x + 13, top + 4, 1, 25);
+    ctx.fillStyle = '#152328';
+    ctx.fillRect(x + 3, top + 4, 10, 25);
+    ctx.fillStyle = '#274044';
+    ctx.fillRect(x + 4, top + 5, 8, 23);
+    if (fill > 0) {
+      var band = 23 * fill;
+      ctx.fillStyle = '#bd6525';
+      ctx.fillRect(x + 4, top + 28 - band, 8, band);
+      ctx.fillStyle = '#e99e39';
+      ctx.fillRect(x + 5, top + 28 - band, 5, band);
+      ctx.fillStyle = BLD.goldPale;
+      ctx.fillRect(x + 4, top + 28 - band, 8, 1);
+    }
+    ctx.fillStyle = 'rgba(255,255,238,.44)';
+    ctx.fillRect(x + 5, top + 6, 1, 20);
     ctx.fillStyle = BLD.cream;
-    ctx.fillRect(x + 3, top + H - 9, W - 6, 4);
+    for (var i = 0; i < 9; i++) {
+      var w = i % 4 === 0 ? 4 : 2;
+      ctx.fillRect(x + 12 - w, top + 6 + 2.5 * i, w, .8);
+    }
     ctx.fillStyle = BLD.outline;
-    ctx.fillRect(x + 5, top + H - 8, 1, 1);
-    ctx.fillRect(x + 8, top + H - 7, 1, 1);
-    ctx.fillRect(x + 5, top + H - 6, 1, 1);
+    ctx.fillRect(x + 3, groundY - 5, 10, 3);
+    ctx.fillStyle = BLD.redBase;
+    ctx.fillRect(x + 4, groundY - 4, 8, 1);
   }
 
   // Old-school cream-bodied gas pump — brass globe finial, large round
@@ -60405,31 +62187,8 @@
   }
 
 
-  // ----- Frontier Soviet gas station (refuel + auto-deposit) -----
-  // ONE unified gas-station silhouette: a wide flat canopy over a small
-  // pump island, with the parking zone clearly marked in the middle.
-  // The fuel pump (left) and payout terminal (right) double as canopy
-  // supports — keeps the whole installation visually integrated instead
-  // of reading as two separate machines.
-  //
-  // Layout (88 wide × ~80 tall):
-  //   ╔═══════════════════════╗   sign on canopy
-  //   ╠═══════════════════════╣   canopy (red-trimmed)
-  //   ║      ⬇ chevron       ║   bobbing parking marker, hanging lamp
-  //   ⛽   |───park here───|   📦   pump | parking pad | payout terminal
-  //   ─── hazard-striped pad ───
-  //
-  // The pumpPadRect hit zone sits exactly under the parking arrow so the
-  // player can see where to drive. Refuel + auto-deposit both arm here.
-  // v25.37 — restored the ORIGINAL pre-depot gas station VERBATIM from the
-  // archived alpha history (v24.138, commit a5f2d12: the exact code the
-  // v24.139 ЗАПРАВКА depot v2 replaced). The owner preferred this simpler
-  // bay: a "floating" wood-shelf canopy on two iron posts over a spaced pump
-  // + pay-out terminal, sky showing through the gaps, hanging oil lamp +
-  // REFUEL and DEPOSIT painted above each machine.
-  // The v2 depot helpers (drawDepotCanopy /
-  // drawCashBooth / drawFuelTank) stay defined as cold storage. Hit zone
-  // (pumpPadRect) untouched — refuel + auto-deposit still arm there.
+  // The fuel island straddles the marked stop. Both gauges read the
+  // rig's tank while the tracks are over the stripes.
   function drawPumpPad() {
     var pad = pumpPadRect();
     var groundY = DECK_ROW * TILE;
@@ -60450,7 +62209,7 @@
     // Layout — components are SPACED (not packed) so the gas-station bay
     // reads as open. Sky shows through inter-component gaps which sells
     // the drive-up feel:
-    //   leftPost(6) → 8 gap → pump(16) → 10 gap → pad(64) → 10 gap → terminal(16) → 8 gap → rightPost(6)
+    //   leftPost(6) → 8 gap → pump(16) → 10 gap → pad(64) → 10 gap → gauge(16) → 8 gap → rightPost(6)
     var pumpW = 16;
     var termW = 16;
     var postW = 6;
@@ -60477,8 +62236,8 @@
     // ---------- Old-school fuel pump (left of pad, with 10 px gap) ----------
     drawFuelPump(pumpX, groundY, t, active);
 
-    // ---------- Payout terminal (right of pad, with 10 px gap) ----------
-    drawPayoutTerminal(termX, groundY, t, active);
+    // Glass fuel gauge to the right of the pad.
+    drawDepotSightGlass(termX, groundY, active);
 
     // ---------- Parking pad — hazard-striped floor only, no stone base ----------
     drawHazardStripes(pad.x, groundY - 4, pad.w, 4, t, active);
@@ -60508,13 +62267,13 @@
     var signX = Math.floor(padCenterX - signW / 2);
     var signY = canopyY - signH - 2;
     drawSignBoard(signX, signY, signW, signH, '★ ЗАПРАВКА ★');
-    // Painted on the fascia, directly above the pump and the terminal.
+    // Painted on the fascia above the pump and gauge.
     ctx.save();
     ctx.font = 'bold 7px ' + UI_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (var side = 0; side < 2; side++) {
-      var label = side ? 'DEPOSIT' : 'REFUEL';
+      var label = side ? 'GAUGE' : 'REFUEL';
       var center = side ? termX + termW / 2 : pumpX + pumpW / 2;
       ctx.fillStyle = BLD.woodDeep;
       ctx.fillText(label, center, canopyY + 6, 38);
@@ -60555,7 +62314,7 @@
   // A material's rolls advance only when its stored scoops enter the hopper.
   // The saved seed, counters and pending pan make closing or reloading neutral.
   var PAYDIRT_ROLL_SCALE = 10000;
-  var PAYDIRT_DEPTHS = [0, 60, 130, 200, 270, 340, 400];
+  var PAYDIRT_DEPTHS = [0, 60, 130, 200, 270, 340, 550, 760, 990, 1200];
   var PAYDIRT_TYPES = [];
   var paydirt = null;
   var paydirtFullNotified = false;
@@ -60563,15 +62322,19 @@
   function paydirtDefine(id, name, kind, band, ore, better, rareName, rareValue, exceptionalName, exceptionalValue, description) {
     var min = PAYDIRT_DEPTHS[band], max = PAYDIRT_DEPTHS[band + 1];
     var oreWeight = Math.round(600 / ((band + 1) * (band + 1)));
-    var baseValue = [5, 9, 15, 25, 40, 70][band] + (kind === 'stone' ? 2 : 0);
+    // Deep gemstones have their own weight so their price can't swamp
+    // the rest of a haul. Smaller, more frequent specimens let a player
+    // see several discoveries in an ordinary shaft.
+    var betterWeight = [40,40,40,32,24,10,10,10,10][band];
+    var baseValue = [4,7,11,16,21,25,42,48,53][band] + (kind === 'stone' ? 2 : 0);
     var type = { id: id, name: name, label: name, kind: kind, minDepth: min, maxDepth: max,
       depth: min + '-' + (max - 1) + ' m', color: ORES[ore].color,
       description: description, loot: [
-        { id: id + '-fines', name: 'Placer gold', rarity: 'common', value: baseValue, weight: PAYDIRT_ROLL_SCALE - oreWeight - 52 },
+        { id: id + '-fines', name: 'Placer gold', rarity: 'common', value: baseValue, weight: PAYDIRT_ROLL_SCALE - oreWeight - betterWeight - 60 },
         { id: id + '-' + ore, name: ORES[ore].label, ore: ore, rarity: 'uncommon', value: ORES[ore].value, weight: oreWeight },
-        { id: id + '-' + better, name: ORES[better].label, ore: better, rarity: 'uncommon', value: ORES[better].value, weight: 40 },
-        { id: id + '-rare', name: rareName, rarity: 'rare', value: rareValue, weight: 10 },
-        { id: id + '-exceptional', name: exceptionalName, rarity: 'exceptional', value: exceptionalValue, weight: 2 }
+        { id: id + '-' + better, name: ORES[better].label, ore: better, rarity: 'uncommon', value: ORES[better].value, weight: betterWeight },
+        { id: id + '-rare', name: rareName, rarity: 'rare', value: rareValue, weight: 50 },
+        { id: id + '-exceptional', name: exceptionalName, rarity: 'exceptional', value: exceptionalValue, weight: 10 }
       ] };
     for (var i = 0; i < type.loot.length; i++) {
       type.loot[i].label = type.loot[i].name;
@@ -60581,30 +62344,42 @@
     PAYDIRT_TYPES.push(type);
   }
 
-  paydirtDefine('topsoil', 'Topsoil', 'dirt', 0, 'coal', 'malachite', 'Amber bee', 450, 'Sunwheel nugget', 1250,
+  paydirtDefine('topsoil', 'Topsoil', 'dirt', 0, 'coal', 'malachite', 'Amber bee', 90, 'Sunwheel nugget', 250,
     'Loose surface earth. Small dark grains wash away to reveal copper minerals and ancient amber.');
-  paydirtDefine('river-gravel', 'River gravel', 'stone', 0, 'copper', 'gold', 'River pearl', 500, 'Kingfisher sapphire', 1600,
+  paydirtDefine('river-gravel', 'River gravel', 'stone', 0, 'copper', 'gold', 'River pearl', 100, 'Kingfisher sapphire', 320,
     'Rounded shallow stone. The screen breaks it into gravel before the water reaches the riffles.');
-  paydirtDefine('red-clay', 'Red clay', 'dirt', 1, 'bauxite', 'amethyst', 'Red geode', 700, 'Copper rose', 2100,
+  paydirtDefine('red-clay', 'Red clay', 'dirt', 1, 'bauxite', 'amethyst', 'Red geode', 140, 'Copper rose', 420,
     'Iron-stained clay from below the roots, with occasional crystals caught in its seams.');
-  paydirtDefine('shale', 'Shale', 'stone', 1, 'iron', 'magnetite', 'Fern impression', 800, 'Silver feather', 2400,
+  paydirtDefine('shale', 'Shale', 'stone', 1, 'iron', 'magnetite', 'Fern impression', 160, 'Silver feather', 480,
     'Thin stone layers break apart under the screen. Fossil impressions sometimes survive the wash.');
-  paydirtDefine('ochre-silt', 'Ochre silt', 'dirt', 2, 'silver', 'amber', 'Amber dragonfly', 1300, 'Honeycomb gold', 3600,
+  paydirtDefine('ochre-silt', 'Ochre silt', 'dirt', 2, 'silver', 'amber', 'Amber dragonfly', 260, 'Honeycomb gold', 720,
     'Dense golden silt from the old buried riverbeds. Silver and amber settle beneath the lighter earth.');
-  paydirtDefine('quartz-gravel', 'Quartz gravel', 'stone', 2, 'cinnabar', 'jade', 'Twin quartz heart', 1500, 'Velvet amethyst', 4200,
+  paydirtDefine('quartz-gravel', 'Quartz gravel', 'stone', 2, 'cinnabar', 'jade', 'Twin quartz heart', 300, 'Velvet amethyst', 840,
     'Crushed quartz carries red and green mineral grains, with rare intact crystal clusters.');
-  paydirtDefine('glacial-silt', 'Glacial silt', 'dirt', 3, 'cobalt', 'fossil', 'Icebound seed', 1800, 'Blue star sapphire', 5000,
+  paydirtDefine('glacial-silt', 'Glacial silt', 'dirt', 3, 'cobalt', 'fossil', 'Icebound seed', 360, 'Blue star sapphire', 1000,
     'Fine earth held in the frozen layer. The wash releases blue minerals and traces of an older world.');
-  paydirtDefine('froststone', 'Froststone grit', 'stone', 3, 'lapis', 'turquoise', 'Frost rose', 2000, 'Sleeping trilobite', 5600,
+  paydirtDefine('froststone', 'Froststone grit', 'stone', 3, 'lapis', 'turquoise', 'Frost rose', 400, 'Sleeping trilobite', 1120,
     'Pale fractured stone from the permafrost, carrying blue mineral grains and frozen fossil pockets.');
-  paydirtDefine('volcanic-ash', 'Volcanic ash', 'dirt', 4, 'obsidian', 'emerald', 'Glass tear', 2400, 'Fire opal sun', 7000,
+  paydirtDefine('volcanic-ash', 'Volcanic ash', 'dirt', 4, 'obsidian', 'emerald', 'Glass tear', 480, 'Fire opal sun', 1400,
     'Dark earth beneath the hot crust. Most is ash; bright stones hide among its heavy grains.');
-  paydirtDefine('basalt', 'Basalt grit', 'stone', 4, 'sulfur', 'peridot', 'Olivine cluster', 2600, 'Ember ruby', 7600,
+  paydirtDefine('basalt', 'Basalt grit', 'stone', 4, 'sulfur', 'peridot', 'Olivine cluster', 520, 'Ember ruby', 1520,
     'Dense volcanic stone is screened into dark grit. Green crystals and sulfur remain in the riffles.');
-  paydirtDefine('mantle-dust', 'Mantle dust', 'dirt', 5, 'opal', 'painite', 'Prismatic seed', 3000, 'Heartfire opal', 9000,
-    'The deepest pockets of loose earth hold opal grains and the occasional impossible-looking crystal.');
-  paydirtDefine('crystal-grit', 'Crystal grit', 'stone', 5, 'platinum', 'diamond', 'Star diamond', 3600, 'Crown of the deep', 12000,
-    'Hard glittering stone near the bottom of the mine. Platinum, diamonds and rare crystal crowns settle here.');
+  paydirtDefine('mantle-dust', 'Mantle dust', 'dirt', 5, 'opal', 'painite', 'Prismatic seed', 600, 'Heartfire opal', 1800,
+    'Pockets of loose earth in the mantle hold opal grains and the occasional impossible-looking crystal.');
+  paydirtDefine('crystal-grit', 'Crystal grit', 'stone', 5, 'platinum', 'diamond', 'Star diamond', 720, 'Crown of the deep', 2400,
+    'Hard glittering stone. Platinum, diamonds and rare crystal crowns settle here.');
+  paydirtDefine('shell-marl', 'Shell marl', 'dirt', 6, 'fossil', 'opal', 'Gilded nautilus', 820, 'Opal conch', 2400,
+    'Crush the ochre clay of an ancient seabed and tiny spirals appear in the pan.');
+  paydirtDefine('coquina', 'Coquina', 'stone', 6, 'jade', 'diamond', 'Pearl fan', 900, 'Ivory reef', 2600,
+    'A whole reef pressed into stone. Some of the shells still hold their pearls.');
+  paydirtDefine('blue-flour', 'Blue rock flour', 'dirt', 7, 'methaneice', 'tanzanite', 'Frozen lightning', 1050, 'Glacier eye', 3100,
+    'Glaciers ground these blue grains so fine that they drift in the current.');
+  paydirtDefine('ice-grit', 'Ice grit', 'stone', 7, 'silver', 'diamond', 'Silver snowflake', 1100, 'Aurora diamond', 3400,
+    'Veins of silver trace the fractures in this pale glacial stone.');
+  paydirtDefine('star-dust', 'Star dust', 'dirt', 8, 'opal', 'painite', 'Meteor pearl', 1450, 'Midnight sun', 4200,
+    'A thin dusting of indigo powder from the oldest impact in the valley.');
+  paydirtDefine('impact-glass', 'Impact glass', 'stone', 8, 'platinum', 'painite', 'Comet tail', 1550, 'Starfall crown', 4600,
+    'The impact fused the rock into red glass around flecks of platinum.');
 
   function paydirtType(id) {
     for (var i = 0; i < PAYDIRT_TYPES.length; i++) if (PAYDIRT_TYPES[i].id === id) return PAYDIRT_TYPES[i];
@@ -60619,7 +62394,7 @@
   }
   function paydirtReset() {
     washBed = null;
-    paydirt = { held: {}, stored: {topsoil:8}, tailings: {}, discovered: {topsoil:true}, flow:48, lift:56, washed: {}, finds: {},
+    paydirt = { held: {}, stored: {}, tailings: {}, discovered: {}, flow:48, lift:56, washed: {}, finds: {},
       seed: (Math.floor(Math.random() * 4294967296) >>> 0) || 1729,
       rollCounts: {}, pending: null, revision: 0 };
     paydirtFullNotified = false;
@@ -60631,9 +62406,11 @@
   }
   function paydirtUsed() { return paydirt ? paydirtCount(paydirt.held) : 0; }
   function paydirtStored() { return paydirt ? paydirtCount(paydirt.stored) : 0; }
-  function paydirtCapacity() {
-    var level = typeof upgrades !== 'undefined' ? Number(upgrades.cargoLevel) || 1 : 1;
-    return 600 + Math.max(0, Math.min(20, Math.floor(level) - 1)) * 200;
+  function paydirtCapacity(level) {
+    if (level == null) level = typeof upgrades !== 'undefined' ? Number(upgrades.cargoLevel) || 1 : 1;
+    // The stock bin covers a careful first tank. Loose earth can still
+    // be sold straight from the rig, or saved for one big wash at home.
+    return [36,54,80,112,164,240,360][Math.max(0,Math.min(6,(level|0)-1))];
   }
   function paydirtForTile(kind, r, c) {
     if (kind !== 'dirt' && kind !== 'stone') return null;
@@ -60641,12 +62418,52 @@
     for (var i = 1; i < PAYDIRT_DEPTHS.length - 1; i++) if (depth >= PAYDIRT_DEPTHS[i]) band = i;
     return PAYDIRT_TYPES[band * 2 + (kind === 'stone' ? 1 : 0)];
   }
+  // The store buys only unwashed earth. Stored scoops include recovered
+  // tailings, whose minerals have already been rolled and stay at the mill.
+  var EARTH_OFFER = 2;
+  function paydirtRawCount(id) {
+    if (!paydirt) return 0;
+    var count = 0;
+    for (var i = 0; i < PAYDIRT_TYPES.length; i++) {
+      var key = PAYDIRT_TYPES[i].id;
+      if (id && key !== id) continue;
+      var tail = paydirt.tailings[key];
+      count += (paydirt.held[key] || 0) + (paydirt.stored[key] || 0) - (tail ? washSum(tail) : 0);
+    }
+    return count;
+  }
+  function paydirtSellRaw(id, count) {
+    if (!millOpenForTrade() || !atStoreCounter()) return 0;
+    if (!Number.isSafeInteger(count) || count < 1 || count > paydirtRawCount(id)) return 0;
+    var remaining = count;
+    // Mixed loads go shallowest first. Within a material, clear the rig
+    // before spending any of the safe stockpile.
+    for (var i = 0; remaining && i < PAYDIRT_TYPES.length; i++) {
+      var key = PAYDIRT_TYPES[i].id;
+      if (id && key !== id) continue;
+      var take = Math.min(remaining, paydirtRawCount(key));
+      if (!take) continue;
+      var held = Math.min(take, paydirt.held[key] || 0);
+      if (held) paydirt.held[key] -= held;
+      if (take > held) paydirt.stored[key] -= take - held;
+      remaining -= take;
+    }
+    if (paydirtUsed() < paydirtCapacity()) paydirtFullNotified = false;
+    var amount = count * EARTH_OFFER;
+    money += amount;
+    paydirt.revision++;
+    saveNow('earth-sale');
+    return amount;
+  }
   function paydirtFullNotice() {
-    var text = 'Earth bin full. Dock to unload.';
+    var text = 'Earth bin full. New dirt stays behind until you unload.';
     if (typeof miningNotice === 'function') miningNotice(text, 'bin');
     else showMsg(text, true);
   }
   function paydirtCollect(kind, r, c) {
+    // Both drill cuts and charges land here. Before the sluice opens,
+    // soil is just terrain, with no stored scoops or discovery notices.
+    if (!millOpenForTrade()) return 0;
     var type = paydirtForTile(kind, r, c);
     if (!type || !paydirt) return 0;
     if (paydirtUsed() >= paydirtCapacity()) {
@@ -60669,7 +62486,7 @@
     return 1;
   }
   function paydirtDeposit() {
-    if (!paydirt) return 0;
+    if (!paydirt || !millOpenForTrade()) return 0;
     var moved = paydirtUsed();
     if (!moved) return 0;
     for (var i = 0; i < PAYDIRT_TYPES.length; i++) {
@@ -60679,7 +62496,7 @@
     paydirt.held = {};
     paydirtFullNotified = false;
     paydirt.revision++;
-    showMsg(moved.toLocaleString() + (moved === 1 ? ' scoop' : ' scoops') + ' at the sluice  [P]');
+    showMsg(moved.toLocaleString() + (moved === 1 ? ' scoop' : ' scoops') + ' delivered. Wash at the sluice or sell at the store.');
     saveNow('sluice-deposit');
     return moved;
   }
@@ -60712,27 +62529,41 @@
   function washEmpty() { return [0,0,0,0,0]; }
   function washSum(a) { return a.reduce(function (x,y) { return x+y; }, 0); }
   function washClamp(v,lo,hi) { return Math.min(hi, Math.max(lo,v)); }
+  // Honour the prices of a pan already in the machine on an older save.
+  // The catch animation, drawer and receipt always use the same quote.
+  var PAYDIRT_OLD_PRICES = {
+    topsoil:[5,5,45,450,1250], 'river-gravel':[7,12,200,500,1600],
+    'red-clay':[9,25,280,700,2100], shale:[11,35,110,800,2400],
+    'ochre-silt':[15,90,350,1300,3600], 'quartz-gravel':[17,140,240,1500,4200],
+    'glacial-silt':[25,160,600,1800,5000], froststone:[27,320,200,2000,5600],
+    'volcanic-ash':[40,280,900,2400,7000], basalt:[42,360,1100,2600,7600],
+    'mantle-dust':[70,900,6000,3000,9000], 'crystal-grit':[72,2200,3000,3600,12000]
+  };
+  function washPrice(p,i) {
+    return p.priceVersion===1 ? PAYDIRT_OLD_PRICES[p.typeId][i] : paydirtType(p.typeId).loot[i].value;
+  }
   function washResults(p) {
     var type = paydirtType(p.typeId);
     p.results = []; p.value = 0; p.rare = false;
     for (var i = p.pan.length - 1; i >= 0; i--) {
       var q = p.pan[i], item = type.loot[i];
       if (!q) continue;
-      p.value += q * item.value;
+      var price = washPrice(p,i);
+      p.value += q * price;
       if (i >= 3) p.rare = true;
       p.results.push({id:item.id, name:item.label, label:item.label, ore:item.ore,
-        rarity:item.rarity, count:q, value:item.value});
+        rarity:item.rarity, count:q, value:price});
     }
   }
-  function washBatch(id, count, load, pan) {
-    var p = {typeId:id, count:count, load:load, pan:pan, status:'ready',
+  function washBatch(id, count, load, pan, priceVersion) {
+    var p = {typeId:id, count:count, load:load, pan:pan, priceVersion:priceVersion||2, status:'ready',
       elapsed:0, progress:1, duration:0, revision:0};
     washResults(p);
     return p;
   }
   function paydirtStart(id,count) {
     var type = paydirtType(id);
-    if (!type || !paydirt || paydirt.pending) return null;
+    if (!type || !paydirt || paydirt.pending || !millOpenForTrade()) return null;
     var available = paydirt.stored[id] || 0, first = paydirt.rollCounts[id] || 0;
     count = Math.min(available, count == null ? available : paydirtSafeCount(count,available));
     if (!count) return null;
@@ -60756,6 +62587,7 @@
     return paydirt.pending;
   }
   function paydirtRetry() {
+    if (!millOpenForTrade()) return;
     var p = paydirt.pending;
     if (!p || p.status !== 'ready' || washSum(p.pan) === p.count) return;
     washFeed(p);
@@ -60763,6 +62595,7 @@
     saveNow('sluice-rerun');
   }
   function paydirtClaim() {
+    if (!millOpenForTrade()) return null;
     var p = paydirt.pending;
     if (!p || p.status !== 'ready') return null;
     if (washBed) washBed.flashes.length=0;
@@ -60837,7 +62670,8 @@
       });
     }
     load[0] += remain;
-    paydirt.pending = washBatch(t.id,n,load,pan);
+    var legacy = PAYDIRT_OLD_PRICES[t.id] && (p.priceVersion==null || p.priceVersion===1);
+    paydirt.pending = washBatch(t.id,n,load,pan,legacy?1:2);
     if (p.status !== 'ready' && washSum(pan) < n) washFeed(paydirt.pending);
   }
 
@@ -60862,15 +62696,27 @@
     b.queue.length = 0; b.issued = b.done = b.feedTime = 0;
     b.rocks = b.rocks.filter(function(g) { return g.item < 0; });
     b.hardness = paydirtType(p.typeId).kind === 'stone' ? 1.22 : 1;
-    var group = Math.ceil((p.count - washSum(p.pan)) / 100);
+    // Feed individual grains through 100 scoops, then divide each mineral
+    // into even packs. A 101st scoop used to halve the number of particles
+    // and shorten the wash. Keep scarce specimens separate for normal hauls.
+    var remaining = p.count - washSum(p.pan);
     for (var i = 0; i < p.load.length; i++) {
-      for (var n=p.load[i]-p.pan[i];n>0;n-=group) b.queue.push({item:i,n:Math.min(group,n)});
+      var n=p.load[i]-p.pan[i];
+      var packs=Math.min(n,Math.ceil(100*n/remaining));
+      if (i>=3) packs=Math.max(packs,Math.min(n,8));
+      for (var slot=0;slot<packs;slot++) {
+        b.queue.push({item:i,n:Math.floor((slot+1)*n/packs)-Math.floor(slot*n/packs)});
+      }
     }
     for (var j=b.queue.length - 1;j>0;j--) {
       var k = Math.floor(Math.random()*(j+1)), swap = b.queue[k];
       b.queue[k] = b.queue[j]; b.queue[j] = swap;
     }
-    b.active = 1.95 + 0.54 * Math.sqrt(b.queue.length) + 0.07 * b.queue.length;
+    // Throughput follows scoop count, independent of the particle budget.
+    // A full late-game bin takes about 19 s to feed at normal flow.
+    var scoops=Math.min(100,remaining);
+    b.active = 1.45 + .53*Math.sqrt(scoops) + .054*scoops +
+      Math.min(12,1.65*Math.log2(remaining/scoops));
     b.practice = 0;
     p.status = 'washing'; p.elapsed = p.progress = 0;
     p.duration = b.active / (.52 + b.flow) + 4.3; p.revision++;
@@ -60925,7 +62771,7 @@
     if (!caught) return;
     p.pan[g.item] += g.n; p.revision++;
     washResults(p);
-    b.flashes.push({x:g.x,y:g.y,slot:p.pan[g.item]-1,age:0,v:g.n*paydirtType(p.typeId).loot[g.item].value,item:g.item});
+    b.flashes.push({x:g.x,y:g.y,slot:p.pan[g.item]-g.n,n:g.n,age:0,v:g.n*washPrice(p,g.item),item:g.item});
     if (sluiceStationOpen && b.sound <= 0) {
       sfxPlay(g.item >= 3 ? 'ore-pickup' : 'sell-tick', {pan:(g.x-600)/640, gain:.49,rate:1.07+Math.random()*.25});
       b.sound=.065;
@@ -61103,7 +62949,7 @@
   function paydirtAdvance(dt) {
     var p = paydirt && paydirt.pending;
     if ((!p || p.status !== 'washing') && !sluiceStationOpen) return false;
-    if (!Number.isFinite(dt) || dt<=0 || !paydirt) return false;
+    if (!Number.isFinite(dt) || dt<=0 || !paydirt || !millOpenForTrade()) return false;
     var b = washBed || (washBed=washCreate());
     b.lag += Math.min(dt,.1);
     while (b.lag >= 1/120) {
@@ -61408,7 +63254,7 @@
     }
     if (sluiceOutletX() + 65 > cam.x && sluiceOutletX() - 48 < cam.x + screenW) {
       drawSluiceHatch(groundY);
-      drawSpillway(groundY);
+      if (millOpenForTrade()) drawSpillway(groundY);
     }
   }
 
@@ -61515,7 +63361,7 @@
 
   // A heavy timber box with an open, foreshortened top. The moving
   // water, gravel and catches are painted on the same incline later.
-  function paintSluiceFlume(c) {
+  function paintSluiceFlume(c, closed) {
     function rect(col, x, y, w, h) {
       c.fillStyle = col; c.fillRect(x, y, w, h);
     }
@@ -61534,8 +63380,15 @@
     rect('#895239', -3, -3, run + 4, 7);
     rect('#d09b64', -3, -3, run + 4, 1.8);
     rect('#563427', -2, 1, run + 2, 4);
-    rect('#2d4d49', -2, 3, run + 3, 9);
-    rect('#547579', 0, 4, run, 5);
+    rect(closed ? '#39282a' : '#2d4d49', -2, 3, run + 3, 9);
+    rect(closed ? '#674337' : '#547579', 0, 4, run, 5);
+    if (closed) {
+      for (var r = 1; r <= 8; r++) {
+        var at = r * run * 100 / 880;
+        rect('#332d31', at - 4, 3, 4, 8);
+        rect('#96785c', at - 2, 3, 1, 7);
+      }
+    }
     for (var j = 0; j < 6; j++) {
       var left = j * 49;
       rect(j % 2 ? '#865034' : '#985a37', left, 11, 48, 9);
@@ -61639,6 +63492,21 @@
     function word(x,y,size,text,col) {
       c.fillStyle=col; c.font='bold '+size+'px '+(typeof UI_FONT === 'string' ? UI_FONT : 'monospace');
       c.textAlign='center'; c.fillText(text,x,y);
+    }
+    // When the same riffle catches several packs in a burst, give each
+    // price its own line. All float at the same speed, so choose it once.
+    function placePrice(e,index) {
+      e.gain=(e.n>1?e.n+' for $':'+$')+e.v.toLocaleString();
+      e.priceY=e.y-49;
+      for(var y=e.priceY;y>55;y-=24){
+        var j=0;
+        for(;j<index;j++){
+          var prev=b.flashes[j];
+          if(Math.abs(prev.x-e.x)>6*(prev.gain.length+e.gain.length)+6)continue;
+          if(Math.abs(prev.priceY-y-(prev.age-e.age)*44)<22)break;
+        }
+        if(j===index){e.priceY=y;return;}
+      }
     }
     function trestle(x,y) {
       c.save();c.translate(x,y);
@@ -62074,7 +63942,7 @@
       var n=0;
       for(i=0;i<j;i++)n+=pan[i];
       var landed=pan[j];
-      for(i=0;i<b.flashes.length;i++)if(b.flashes[i].item===j && b.flashes[i].age<.5)landed--;
+      for(i=0;i<b.flashes.length;i++)if(b.flashes[i].item===j && b.flashes[i].age<.56)landed-=b.flashes[i].n;
       for(i=0;i<Math.min(landed,55);i++){
         x=384+((i+n)*119.15)%312;y=411-Math.min(1,Math.floor((n+i)/19))*11-hash(i+66)*4;
         jewel(x,y,j,j>2?10:7.6,hash(i+42)*1.5,0,false);
@@ -62093,8 +63961,9 @@
         glow(x,y,20,'#f7c95588');jewel(x,y,e.item,7,9*a,0,false);
       }
       c.globalAlpha=washClamp((1.07-e.age)*3,0,1);
-      x=e.x;y=e.y-49-e.age*44;glow(x,e.y,46,'#ffdd599d');
-      word(x+1,y+2,19,'+$'+e.v,rim);word(x,y,19,'+$'+e.v,'#ffea86');
+      if(!e.gain)placePrice(e,i);
+      x=e.x;y=e.priceY-e.age*44;glow(x,e.y,46,'#ffdd599d');
+      word(x+1,y+2,19,e.gain,rim);word(x,y,19,e.gain,e.item===4?'#ffb8f9':e.item===3?'#89fada':'#ffea86');
       c.globalAlpha=1;
     }
     if(p && p.rare) glow(540,407,75,'#ffba553b');
@@ -62118,7 +63987,7 @@
       player.y > (SKY_ROWS - 14) * TILE && player.y < (SKY_ROWS + 3) * TILE;
   }
   function sluiceStationCanOpen() {
-    return introPhase === 'done' && !gamePaused && !mobileLandscapeBlocked &&
+    return introPhase === 'done' && !gamePaused && !mobileLandscapeBlocked && millOpenForTrade() &&
       !gameOver && !gameWon && !shopOpen && shopState === 'closed' &&
       !bathMode && !ledgerOpen && !cargoManifestOpen && !itemWheel.open &&
       !seamCreditsOn && !seamExtractTiles && sluiceStationNear();
@@ -62298,7 +64167,7 @@
   }
   function washLogClose(){
     var d=sluiceStationDOM;
-    d.book.hidden=true; d.console.inert=false;
+    d.book.hidden=true; d.console.inert=false;d.refreshReceipt=null;
     d.panel.focus({preventScroll:true});
   }
   function washLog(materials) {
@@ -62309,33 +64178,57 @@
     function add(tag,text){
       var el=document.createElement(tag);el.textContent=text;list.appendChild(el);return el;
     }
-    function row(text,count) {
-      var line=add('div',text),n=document.createElement('strong');n.textContent=count;line.appendChild(n);
+    function row(text,count,target) {
+      var line=document.createElement('div'),n=document.createElement('strong');
+      line.textContent=text;n.textContent=count;line.appendChild(n);
+      (target||list).appendChild(line);
     }
     if(materials) {
-      add('p','Choose a stockpile. The pump recirculates its own water.');
+      add('p','The store pays $'+EARTH_OFFER+' per fresh scoop. Here, every scoop holds one grain of gold or a rarer find. The sluice runs while you mine.');
       PAYDIRT_TYPES.forEach(function(type) {
         var n=paydirt.stored[type.id]||0;
         if(!n&&!paydirt.discovered[type.id])return;
-        var btn=add('button',type.name+'   ·   '+type.depth), q=document.createElement('span');
+        var btn=add('button',''),label=document.createElement('span'),q=document.createElement('span');
         btn.setAttribute('data-material',type.id);
         btn.setAttribute('aria-pressed',String(type.id===sluiceStationSelected));
+        label.textContent=type.name+'   ·   '+type.depth;
+        var price=document.createElement('small');
+        price.textContent='Placer gold   $'+type.loot[0].value+' / grain';
+        label.appendChild(price);btn.appendChild(label);
         q.textContent=n.toLocaleString()+' scoop'+(n===1?'':'s');btn.appendChild(q);
+        var tail=paydirt.tailings[type.id];
+        if(tail&&washSum(tail)) {
+          var left=document.createElement('small');
+          left.textContent=tail[3]+tail[4]?'Specimen in tailings':washSum(tail).toLocaleString()+' in tailings';
+          q.appendChild(left);
+        }
         btn.addEventListener('click',function(){
           sluiceStationSelected=type.id;sluiceStationLast=null;
           washLogClose(); sluiceStationRefresh();
         });
       });
-      add('p','Drill dirt or stone and return here to refill. Different layers hold different treasures.');
+      add('p','Drill dirt or stone and return here to refill. Missed pieces stay in their original pile as tailings.');
     } else {
       var p=paydirt.pending || sluiceStationLast;
       if(p) {
-        add('h3',(paydirt.pending?'In the drawer':'Last sale')+'  ·  $'+p.value.toLocaleString());
-        p.results.forEach(function(g){row(g.label+' × '+g.count,'$'+(g.count*g.value).toLocaleString());});
+        // The pump keeps running with Finds open. Refresh just the receipt
+        // so the player can keep scrolling through their specimens.
+        var title=add('h3',''),receipt=add('section','');
+        d.refreshReceipt=function(){
+          title.textContent=(paydirt.pending?'In the drawer':'Last sale')+'  ·  $'+p.value.toLocaleString();
+          receipt.replaceChildren();
+          p.results.forEach(function(g){
+            row(g.label+' × '+g.count.toLocaleString(),'$'+(g.count*g.value).toLocaleString(),receipt);
+          });
+        };
+        d.refreshReceipt();
       }
       add('h3','Specimens');
       var known=Object.keys(paydirt.finds);
-      known.forEach(function(k){row(paydirtLoot(k).name,'× '+paydirt.finds[k].count);});
+      known.forEach(function(k){
+        var f=paydirt.finds[k];
+        row(paydirtLoot(k).name+'  ·  '+paydirtType(f.firstMaterial).name,'× '+f.count);
+      });
       if (!known.length) add('p','Your rare finds will appear here after you cash out.');
       add('h3','Washed earth');
       var total=0;
@@ -62347,21 +64240,30 @@
       add('h3','Working the sluice');
       add('p','Hold and drag on the channel to free the gold inside the brown clods. Fast water feeds more rock, but the current can carry gold over the brass riffles. Lower the flow or raise the riffles to catch more.');
       add('p','You can also operate the machine directly. Tap the hopper to start a wash, drag the red wheel or steel rail up and down, then tap the drawer to sell.');
-      add('p','Each scoop sold sends 3 L of wash water to the tank. '+(isMobile?'Tap Gate':'Press Y')+' near the sluice or the mine to release it over the starting shaft.');
+      add('p','The pump recirculates its own water. Each catch adds 3 L to the spillway tank when sold, until full. '+(isMobile?'Tap Gate':'Press Y')+' near the sluice or mine to release it over the starting shaft.');
       add('p','Missed pieces land in the tailings. Rewash them for free or sell what you caught. Leftovers return to storage. The sluice keeps running while you mine.');
     }
     list.scrollTop=0;
     document.getElementById('wash-book-close').focus({preventScroll:true});
   }
   function sluiceStationSelect() {
-    if (paydirt.pending) sluiceStationSelected=paydirt.pending.typeId;
-    else if (!sluiceStationSelected || !paydirt.stored[sluiceStationSelected]) {
-      var stocked = PAYDIRT_TYPES.filter(function (type) { return paydirt.stored[type.id] > 0; });
-      sluiceStationSelected = (stocked[0] || PAYDIRT_TYPES[0]).id;
-    }
+    if (paydirt.pending) {sluiceStationSelected=paydirt.pending.typeId;return;}
+    // Offer the most promising fresh pile before another pass over a few
+    // leftovers. Only a known escaped specimen takes priority over new dirt.
+    var best=PAYDIRT_TYPES[0],rank=0,value=0;
+    PAYDIRT_TYPES.forEach(function(type){
+      var n=paydirt.stored[type.id]||0,tail=paydirt.tailings[type.id];
+      if(!n)return;
+      var priority=tail&&tail[3]+tail[4]?3:n>(tail?washSum(tail):0)?2:1;
+      var estimate=n*type.loot[0].value;
+      if(priority>rank || (priority===rank && estimate>value)) {
+        best=type;rank=priority;value=estimate;
+      }
+    });
+    sluiceStationSelected=best.id;
   }
   function sluiceStationAction() {
-    if (gamePaused || mobileLandscapeBlocked || !sluiceStationOpen || !sluiceStationDOM.book.hidden) return;
+    if (gamePaused || mobileLandscapeBlocked || !sluiceStationOpen || !millOpenForTrade() || !sluiceStationDOM.book.hidden) return;
     if (paydirt.pending) {
       if (paydirt.pending.status !== 'ready') return;
       sluiceStationLast=paydirtClaim();
@@ -62378,6 +64280,10 @@
   }
   var sluiceStationRedraw = false;
   function sluiceStationToggle() {
+    if (!sluiceStationOpen && !millOpenForTrade()) {
+      showMsg(millClosedHint());
+      return false;
+    }
     if (!sluiceStationOpen && !sluiceStationCanOpen()) return false;
     setupSluiceStation();
     sluiceStationOpen = !sluiceStationOpen;
@@ -62420,6 +64326,7 @@
     var sig=[paydirt.revision,type.id,p?p.status:'',p?p.revision:0,paydirt.flow,paydirt.lift].join('/');
     if (sig === sluiceStationSignature) return;
     sluiceStationSignature=sig;
+    if (sluiceStationDOM.refreshReceipt) sluiceStationDOM.refreshReceipt();
     var running=p && p.status==='washing', ready=p && p.status==='ready';
     var count=p?p.count:paydirt.stored[type.id]||0, caught=p?washSum(p.pan):0, missed=count-caught;
     var action=document.getElementById('gm-sluice-action'),retry=document.getElementById('gm-sluice-retry');
@@ -62431,22 +64338,26 @@
     action.textContent=running?'Washing…':ready?(p.value?'Sell for $'+p.value.toLocaleString():'Return to storage'):count?'Wash '+count.toLocaleString()+' scoop'+(count===1?'':'s'):'Run gravel';
     retry.hidden=!(ready&&missed);
     if (!retry.hidden)retry.textContent='Rewash '+missed.toLocaleString();
-    var head='Ready',help='Drag on the channel to aim the jet. Gold settles behind the riffles.';
+    var head='Ready',help='Placer gold pays $'+type.loot[0].value+' a grain. Aim the jet or leave the sluice running while you dig.';
     if(p) {
       head=caught.toLocaleString()+' / '+p.count.toLocaleString()+' caught  ·  $'+p.value.toLocaleString();
       if (ready) {
-        help=missed?'If you sell, the rest goes back into storage.':p.rare?p.results[0].label+' found! Open Finds to inspect.':'All caught. Your drawer is ready.';
-        if (missed && paydirt.lift<14)help='Raise the riffles and rewash.';
+        help=missed?'If you sell, the rest goes back into storage.':'All caught. Your drawer is ready.';
+        if(p.pan[3]<p.load[3]||p.pan[4]<p.load[4])help='A specimen slipped through. Rewash the tailings to catch it.';
+        else if(p.rare)help=p.results[0].label+' found! Open Finds to inspect.';
+        else if (missed && paydirt.lift<14)help='Raise the riffles and rewash.';
         else if(missed && paydirt.flow>55)help='Try rewashing with less flow.';
       } else if(paydirt.lift<14) help='Raise the riffles to catch the gold.';
       else if(paydirt.flow>=64) help='High flow can carry gold over the riffles.';
       else help='Hold and drag the jet over clods to break them apart.';
     } else {
       if(sluiceStationLast)head=sluiceStationLast.value?'Sold for $'+sluiceStationLast.value.toLocaleString():'Returned to storage';
-      if (paydirt.tailings[type.id] && washSum(paydirt.tailings[type.id]))help='Your leftovers are in this load. Try less flow to catch more.';
+      var tail=paydirt.tailings[type.id];
+      if (tail && washSum(tail))help='Your leftovers are in this load. Try less flow to catch more.';
       if(!count)help=paydirtStored()?'Select a stocked material to keep washing.':'Dig dirt or stone for gold. Run free gravel anytime.';
       if(sluiceStationLast && sluiceStationLast.value && p3 && p3.cistern)
-        help='Spillway charged. '+(isMobile?'Tap Gate':'Press Y')+' outside to send '+Math.ceil(p3.cistern/100)+' L down the shaft.';
+        help=(count?'Next up, '+type.label.toLowerCase()+'. ':'')+(isMobile?'Tap Gate':'Press Y')+' at the starting shaft to release '+Math.ceil(p3.cistern/100)+' L.';
+      if(tail && tail[3]+tail[4])help='A specimen is still in this load. Try washing with less flow.';
     }
     sluiceStationText('gm-sluice-status',head);
     sluiceStationText('gm-sluice-instruction',help);
@@ -70865,10 +72776,10 @@
   function consoleFuelReading() {
     var capacity = Math.max(1, maxFuel);
     var fraction = Math.max(0, Math.min(1, player.fuel / capacity));
-    var home = getFuelToSurface();
-    var shortfall = home > 0.5 && player.fuel < home;
+    var trip = fuelHomeReading();
+    var shortfall = trip.shortfall;
     return { fraction: fraction, percent: Math.floor(fraction * 100),
-      home: home, homePercent: Math.ceil(home / capacity * 100), shortfall: shortfall,
+      home: trip.needed, homePercent: trip.percent, unknown: trip.unknown, shortfall: shortfall,
       color: shortfall || fraction < 0.15 ? UIT_RED : fraction < 0.30 ? UIT_GOLD : UIT_TEXT };
   }
   function drawFuelGauge(bx, by, bw, bh) {
@@ -70887,7 +72798,9 @@
     var needle = bx + Math.round((bw - 3) * fuel.fraction);
     ctx.fillStyle = fuel.fraction < 0.30 ? fuel.color : UIT_GOLD;
     ctx.fillRect(needle, y - 2, 2, 8);
-    if (fuel.home > 0.5) {
+    if (fuel.unknown) {
+      consoleText('Route unknown', bx, by + bh - 3, 11, UIT_RED);
+    } else if (fuel.home > 0.5) {
       // A labelled notch replaces the unexplained dot on the old dial.
       var x = Math.round(bx + Math.min(1, fuel.home / maxFuel) * (bw - 2));
       ctx.fillStyle = UIT_INSET; ctx.fillRect(x - 1, y - 2, 4, 8);
@@ -77225,12 +79138,6 @@
   // renders in the store modal (see 250 for the spec, 245 for the kit).
 
   // Number helpers -- concrete current -> next values for the stat block.
-  function nsUpgFuelAt(lv) {
-    var caps = [0, 30, 55, 85, 120, 165, 220];
-    if (lv >= caps.length) return caps[caps.length - 1];
-    if (lv < 1) return caps[1];
-    return caps[lv];
-  }
   function nsUpgInfo(it) {
     // Returns { lvl, maxed, nextCost, cur, next, unit, statLabel, pipsCur, pipsMax }
     var lvl = upgrades[it.levelKey] || 0;
@@ -77259,19 +79166,17 @@
         o.next = o.maxed ? null : drillModel(lvl + 1).speed + 'X';
       } else if (it.key === 'fuel') {
         o.statLabel = 'CAPACITY';
-        o.cur = nsUpgFuelAt(lvl); o.next = nsUpgFuelAt(lvl + 1);
+        o.cur = getMaxFuel(lvl); o.next = getMaxFuel(lvl + 1);
       } else if (it.key === 'hull') {
         o.statLabel = 'HULL';
-        o.cur = BASE_HULL + (lvl - 1) * 60; o.next = BASE_HULL + lvl * 60;
+        o.cur = getMaxHull(lvl); o.next = getMaxHull(lvl + 1);
       } else if (it.key === 'cargo') {
         o.statLabel = 'SLOTS';
-        o.cur = 5 + (lvl - 1) * 4; o.next = 5 + lvl * 4;
+        o.cur = getMaxCargo(lvl); o.next = getMaxCargo(lvl + 1);
       } else if (it.key === 'booster') {
-        o.statLabel = 'CLIMB';
-        var bm = [0, 100, 115, 135, 160, 190];
-        var bcur = (lvl >= bm.length) ? bm[bm.length - 1] : (lvl < 1 ? bm[1] : bm[lvl]);
-        var bnxt = ((lvl + 1) >= bm.length) ? bm[bm.length - 1] : bm[lvl + 1];
-        o.cur = bcur + '%'; o.next = bnxt + '%';
+        o.statLabel = 'THRUST';
+        o.cur = Math.round(getBoosterThrustMult(lvl)*100) + '%';
+        o.next = Math.round(getBoosterThrustMult(lvl+1)*100) + '%';
       }
     }
     return o;
@@ -77303,13 +79208,13 @@
     if (k === 'cargo') {
       var bulk = paydirtCapacity();
       return info.maxed ? 'Ore slots and bulk storage fully upgraded. Holds ' + bulk.toLocaleString() + ' scoops of dirt and stone.' :
-        'Adds 4 ore slots and 200 bulk scoops. Dirt and stone capacity: ' + bulk.toLocaleString() + ' to ' + (bulk + 200).toLocaleString() + '.';
+        'Adds 4 ore slots. The earth bin grows from ' + bulk.toLocaleString() + ' to ' + paydirtCapacity(info.lvl + 1).toLocaleString() + ' scoops.';
     }
-    if (k === 'booster') return 'Stronger climb thrust underground. Get back up faster.';
+    if (k === 'booster') return 'More thrust for faster climbs and shorter stops above and below ground.';
     if (k === 'dive') return 'Hold Down in midair to descend faster. Keep holding to drill on landing.';
     if (k === 'heat') return 'Cuts permafrost from 200 m and methane ice.';
     if (k === 'shield') return info.lvl === 0
-      ? 'Ablative plating. Halves magma damage below 270 m.'
+      ? 'Cuts heat damage by 60% from 270 m down.'
       : 'A second ablative layer. Full magma immunity.';
     if (k === 'vert') return 'A swivel mount. Hold Up against a ceiling to drill straight up.';
     if (k === 'pump') return 'Sucks underground oil into a sellable tank.';
@@ -77622,11 +79527,11 @@
       ? (isMobile ? 'Tap Items to use it.' : 'Press ' + def.hotkey + ' to use it.')
       : '';
     var k = def.key;
-    if (k === 'teleporter') return 'A one-way warp back to the station. ' + use;
+    if (k === 'teleporter') return 'One trip to the pumps with your cargo. ' + use;
     if (k === 'balloon') return 'Giant airbags. Drop from any height and bounce off the bottom unhurt. ' + use;
     if (k === 'bombSmall') return 'A single charge. Blasts one tile under the rig. ' + use;
     if (k === 'bombLarge') return 'A full bundle. Blasts a 3x3 hole. ' + use;
-    if (k === 'reserveFuel') return 'Auto-deploys the instant the main tank runs dry. Hold up to 4.';
+    if (k === 'reserveFuel') return 'Adds ' + RESERVE_FUEL_REFILL + ' L when the tank runs dry. Carry up to ' + RESERVE_FUEL_MAX + '.';
     return '';
   }
 
@@ -77693,7 +79598,7 @@
   // ########################################################################
 
   // Recovery screen: one summary and one native Return to town action.
-  // Snapshot before a save can clear cargo or charge the existing 10% fee.
+  // Snapshot before a save can clear cargo or charge the capped fee.
   var DEATH_INPUT_DELAY_S = 0.35;
   var deathManifest = null;
   var deathOverlay = document.getElementById('game-death');
@@ -78020,7 +79925,7 @@
       balance = (money || 0) + fee;
     } else {
       balance = money || 0;
-      fee = Math.floor(balance * 0.10);
+      fee = salvageFee(balance);
     }
     var total = 0;
     for (var i = 0; i < cargo.length; i++) total += cargoUnitValue(cargo[i]);
@@ -78136,7 +80041,9 @@
       document.getElementById('gm-death-cargo').textContent = m.count || m.bulk ?
         (m.count ? '$' + m.total.toLocaleString() + ' ore' : '') +
         (m.count && m.bulk ? ' + ' : '') + (m.bulk ? m.bulk.toLocaleString() + ' bulk' : '') : 'Empty hold';
-      document.getElementById('gm-death-fee').textContent = '$' + m.fee.toLocaleString();
+      var bill = document.getElementById('gm-death-fee');
+      bill.previousElementSibling.textContent = m.fee >= SALVAGE_FEE_CAP ? 'Recovery fee (capped)' : 'Recovery fee (10%)';
+      bill.textContent = '$' + m.fee.toLocaleString();
       document.getElementById('gm-death-balance').textContent = '$' + m.remitted.toLocaleString();
       deathOverlay.hidden = false;
       deathFocusPending = true;
@@ -78341,8 +80248,8 @@
   // (047-save.js, additive fields with safe defaults for old saves).
 
   // ----- Tunables -----
-  var SEAM_EXTRACT_S = 2.5;        // crescendo length before the award lands
-  var SEAM_REWARD = 25000;         // dollars for securing the core sample
+  var SEAM_EXTRACT_S = 1.45;        // crescendo length before the award lands
+  var SEAM_REWARD = 1800;         // dollars for securing the core sample
   var SEAM_PLATE_PRE_S = 0.35;     // beat of gold dim before the plate drops
   var SEAM_PLATE_SLIDE_S = 0.45;   // plate descent time
   var SEAM_PLATE_BOUNCE_S = 0.55;  // damped landing bounce
@@ -78512,6 +80419,32 @@
     if (!seamExtractTiles) return;
     var tiles = seamExtractTiles;
     money += SEAM_REWARD;
+    // A fault rather than an ending. The two rows can be reached from
+    // any side. Do not replace ore a player left in an adjacent shaft.
+    if(valley){
+      seamComplete=true;seamExtractTiles=null;
+      tiles.forEach(function(t){
+        var old=world[t.r][t.c];
+        if(old&&old.type==='greatseam'){
+          world[t.r][t.c]=null;
+          markTerrainCleared(t.r,t.c,old);
+        }
+      });
+      var floor=SKY_ROWS+399;
+      for(var i=-2;i<=2;i++){
+        var c=DECK_CENTER_COL+i,t=world[floor][c];
+        if(t&&(t.type==='stone'||t.type==='dirt')){
+          world[floor][c]=null;
+          markTerrainCleared(floor,c,t);
+        }
+      }
+      miningCore();
+      sfxPlay('discovery',{gain:1.1});
+      valley.notice='The floor gave way. Brake with Space or follow the western tunnel.';
+      valley.noteTime=8;
+      saveNow('break');
+      return;
+    }
     // The seam tiles convert to normal gold ore, so the chamber stays
     // interesting but the event is once per save.
     for (var k = 0; k < tiles.length; k++) {
@@ -78747,7 +80680,7 @@
       drawSeamCyrText('ЖИЛА', midX - Math.floor(cyrW / 2), starY + 38, 2, '#e8b830');
 
       // EXPEDITION COMPLETE with ink-bleed halo.
-      var tStr = 'EXPEDITION COMPLETE';
+      var tStr = typeof valley!=='undefined'&&valley?'GREAT SEAM STRUCK':'EXPEDITION COMPLETE';
       var tScale = (pw < 720) ? 2 : 3;
       var tw = stencilTextWidth(tStr, tScale);
       var tX = midX - Math.floor(tw / 2);
@@ -78803,7 +80736,7 @@
       var sStr = 'SLUICE';
       var sW = stencilTextWidth(sStr, 3);
       drawStencilText(sStr, midX - Math.floor(sW / 2), bpY + bpH + 16, 3, '#d4a838');
-      var fStr = 'THE DIG CONTINUES...';
+      var fStr = typeof valley!=='undefined'&&valley&&!valley.found.shell?'THE WESTERN EDGE RINGS HOLLOW':'THE DIG CONTINUES...';
       var fW = stencilTextWidth(fStr, 1);
       drawStencilText(fStr, midX - Math.floor(fW / 2), bpY + bpH + 42, 1, 'rgba(216,210,196,0.75)');
 
@@ -79155,7 +81088,6 @@
         rows.push(row);
       }
       row.quantity++;
-      if (row.reserve < forgeReserveNeeded(unit)) row.reserve++;
       row.slots += cargoUnitSlots(unit);
       row.total += cargoUnitValue(unit);
     }
@@ -79266,7 +81198,7 @@
     var reserves = rows.filter(function (r) { return r.reserve; }).map(function (r) {
       return r.reserve + ' ' + r.label.toLowerCase();
     });
-    var sale = 'Pump sale ' + cargoPrice(summary.sale) + (reserves.length ?
+    var sale = 'Store value ' + cargoPrice(summary.sale) + (reserves.length ?
       ' · ' + cargoPrice(summary.total) + ' ore · ' + reserves.join(' + ') + ' for the boiler' : '');
     var html = '<div id="hc-hold" role="dialog" aria-modal="true" aria-label="Cargo">' +
       '<canvas class="hold-iron" aria-hidden="true"></canvas>' +
@@ -79278,7 +81210,7 @@
       '<button type="button" id="hold-exit" aria-label="Close cargo" aria-keyshortcuts="Escape i"></button></header>' +
       '<div class="hold-body"><div class="hold-trays">' +
       cargoTray(rows, false, summary.slots, summary.capacity) +
-      cargoTray(rows, true, summary.bulk, summary.bulkCapacity) + '</div>' +
+      (millOpenForTrade()?cargoTray(rows, true, summary.bulk, summary.bulkCapacity):'') + '</div>' +
       '<div class="hold-inspect"><div class="hold-scene"><canvas width="400" height="112" aria-hidden="true"></canvas></div>' +
       '<div class="hold-detail" aria-live="polite" aria-atomic="true">' +
       (rows.length ? '' : '<h3>Empty</h3>') + '</div></div></div></div>';
@@ -79513,7 +81445,10 @@
       '5d341a 935524 b87531 d69844 f4bd60 ffdf91', '393345 75647c 9c9095 cdbcb2 fceadb fff8fc',
       '314660 526677 708b9f a0c0d0 cfe6ee edffff', '263559 375585 5083af 86bad3 c1eff9 ffffff',
       '231f2f 373040 554958 786571 9a8985 e27041', '181d23 222833 40434e 645864 918788 c2b2aa',
-      '441f30 652638 8e3634 b8533c e58048 ffb866', '32234a 4b3e77 735bb1 9685dc cfc1ed ffe8ff'
+      '441f30 652638 8e3634 b8533c e58048 ffb866', '32234a 4b3e77 735bb1 9685dc cfc1ed ffe8ff',
+      '482a26 734728 a76a2f d79a42 f8ca72 ffe8c3', '574132 846a54 b69d7c e2c59b ffe9c6 fff9ec',
+      '141c4a 193485 2658c3 4289df 7ac2fc caf8ff', '243866 396586 5497b5 7ed3df c1f4fa ffffff',
+      '1a163b 332861 4c418b 6661b1 a597fb ffd484', '402043 742d42 ae4040 ed7051 ffab62 fff8a1'
     ];
     var palette = ramps[row.specimenIndex].split(' ').map(function (s) { return '#' + s; });
     var stone = row.kind === 'stone', seed = 905;
@@ -81070,7 +83005,10 @@
     deepcrust:  { title: 'DEEP CRUST',      sub: 'Watch for radioactive deposits',       color: '#9aff9a' },
     magma:      { title: 'MAGMA VEINS',     sub: 'Heat shield strongly recommended',     color: '#ff7a3a' },
     crystal:    { title: 'CRYSTAL CAVES',   sub: 'Rare gemstones glitter in the dark',   color: '#b0c4ff' },
-    mantle:     { title: 'MANTLE EDGE',     sub: 'Where dragons dwell',                  color: '#ff3030' },
+    mantle:     { title: 'MANTLE EDGE',     sub: 'A fault runs under town', color:'#ff8061' },
+    coquina:    { title: 'COQUINA',         sub: 'A seabed made of broken shells', color:'#ffd094' },
+    glacier:    { title: 'BLUE ICE',        sub: 'Water under pressure', color:'#99dfff' },
+    starfall:   { title: 'STARFALL',        sub: 'Follow the streaks of light', color:'#ffa6ae' },
   };
 
   function drawLayerBanner() {
@@ -81881,10 +83819,10 @@
       '<div class="hc-right hc-group"><b id="hc-cash"></b><button id="hc-stock" data-hc="stock" title="Restock coal or spring water"></button><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
       '<div id="hc-outdoors"><div id="hc-rail">'+
       '<div class="hc-instruments">'+
-      '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
+      '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u><span id="hc-homeFuel" hidden></span></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
       '<button id="hc-cargo" data-hc="cargo" title="Inspect cargo [I]" aria-haspopup="dialog" aria-keyshortcuts="i">'+p3Icon('cargo')+'<span><small>Cargo</small><b id="hc-load"></b></span><kbd>I</kbd></button></div>'+
-      '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Outfit','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
+      '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Store','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
@@ -81946,17 +83884,23 @@
     if (!p3 || e.altKey || e.metaKey || e.ctrlKey || gamePaused || mobileLandscapeBlocked) return false;
     var k=e.key.toLowerCase();
     if(p3Pane) {
-      if(k==='tab'||k==='enter'||k===' ')return true;
-      if(!e.repeat && (k==='escape'||k==='g'||k==='j')) {
-        if(k==='g'&&p3Pane!=='rig')p3Open('rig');
+      if(p3Pane==='earth' && e.target && e.target.type==='range' && ['arrowleft','arrowright','arrowup','arrowdown','home','end','pageup','pagedown'].includes(k))return true;
+      if(k==='tab'){e.preventDefault();storeFocus(e.shiftKey?-1:1);return true;}
+      if(k==='enter'||k===' '){if(e.repeat)e.preventDefault();return true;}
+      if(!e.repeat && (k==='escape'||k==='g'||k==='j'||k==='m')) {
+        if(k==='g'&&p3Pane!=='counter')storeVisit();
         else if(k==='j'&&p3Pane!=='book')p3Open('book');
+        else if(k==='m'&&p3Pane!=='valley')p3Open('valley');
         else p3Close();
       }
       e.preventDefault();return true;
     }
     if (sluiceStationOpen || ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
     if (bathMode) return false;
-    var actions={g:'rig',j:'book',v:'bath',h:'hide',y:'gate',n:'nav',x:'jet',u:'line',c:'cold'};
+    if((k==='e'||k==='enter')&&atStoreCounter()){
+      e.preventDefault();if(!e.repeat)storeVisit();return true;
+    }
+    var actions={m:'valley',g:'rig',j:'book',v:'bath',h:'hide',y:'gate',n:'nav',x:'jet',u:'line',c:'cold'};
     if (p3Jet.armed && k==='escape') {p3Jet.armed=false;p3Jet.pointer=null;e.preventDefault();return true;}
     if(!actions[k] || (k==='c'&&!p3Jet.armed) || (k==='u'&&!p3.recall))return false;
     e.preventDefault();if(!e.repeat)p3Action(actions[k]);return true;
@@ -81974,6 +83918,13 @@
       }
       return;
     }
+    if(key.indexOf('store-')===0){storeAction(key.slice(6));return;}
+    if(key==='close-shop'){p3Close();return;}
+    if((key==='wash'||key==='gate')&&!millOpenForTrade()){showMsg(millClosedHint());return;}
+    if(key==='bath'&&!bathsOpenForTrade()){showMsg(bathsClosedHint());return;}
+    if(key==='earth' || key.indexOf('earth-')===0)p3EarthAction(key);
+    if(key==='valley')p3Open('valley');
+    if(key.indexOf('route-')===0)valleyRide(key.slice(6));
     if(key==='wash') {if(sluiceStationCanOpen()) sluiceStationToggle();else showMsg('Return to the mill at the surface to wash your haul.');}
     if(key==='air' && siphonAvailable()){
       p4Fan.touchArmed=!p4Fan.touchArmed;
@@ -82004,7 +83955,8 @@
     if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg(isMobile?'Tap the eye to restore instruments.':'Press H or tap the eye to bring back the instruments.');}
     if(key==='nav')p3Nav=!p3Nav;
     if(key==='cargo')cargoManifestToggle();
-    if(key==='rig'||key==='book'||key==='weather'||key==='almanac')p3Open(key);
+    if(key==='rig')storeVisit();
+    if(key==='book'||key==='weather'||key==='almanac')p3Open(key);
     if(key==='close')p3Close();
     if(key==='close-tow')p3Close();
     if(key==='rescue'){
@@ -82033,10 +83985,32 @@
     el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit');
   }
   function p3AimText() {
+    if(!millOpenForTrade()&&!hollowsFound())return '';
     if(!p3Nav)return 'Show bearing';
+    if(valley&&player.y>(SKY_ROWS+325)*TILE){
+      var depth=player.y/TILE-SKY_ROWS;
+      if(depth<550)return valley.found.shell?'The old workings':'The old floor';
+      return depth<760?'Shell limestone':depth<990?'Blue ice':'Starfall';
+    }
     var hint=hollowsHint();
     if(hint)return hint;
     return !hollowsNext() ? 'All six pearls recovered' : '';
+  }
+  function p3FuelCue(home) {
+    if (!p3.hints || !home.low || lunarAltitude()>28) return '';
+    // A dry tank in the yard refills on its own once the tracks land.
+    if (p3Town() && player.y <= SKY_ROWS*TILE-PLAYER_H+3) return '';
+    var below = player.y >= SKY_ROWS*TILE+2;
+    var reason = home.unknown ? 'Route unknown' : 'Low fuel';
+    if (below && p3.recall) {
+      if (p3.hold>0) return reason+'   ·   Winch ready in '+Math.ceil(p3.hold)+' s';
+      return reason+(isMobile?'   ·   Tap Return':'   ·   U to winch home');
+    }
+    if (below && teleporters>0 && !isMobile) return reason+'   ·   T to teleport home';
+    if (home.unknown) return 'Route unknown   ·   Journal → Get home';
+    var cost = '~'+home.percent+'% '+(home.digging?'via a cut':'to depot');
+    if (home.shortfall && !p3Town()) return cost+'   ·   Journal → Get home';
+    return 'Head home   ·   '+cost;
   }
   function p3Cue() {
     var alt=lunarAltitude();
@@ -82045,47 +84019,56 @@
       if(alt>95)return '←  '+lunarRegion(lunarDestination())+'  →   /   '+Math.max(1,Math.ceil(LUNAR_CROSSING-alt))+' m to orbit';
       return alt>62?'A faint signal overhead. Keep climbing.':'';
     }
-    if(isMobile){
-      if(p4Fan.touchArmed)return 'Drag to blow air · Tap Air to stow';
-      if(p3Jet.armed)return !siphonTotal()?'Tap Scoop to fill the jet':'Drag to spray · Tap Jet to stow';
-      if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard · Tap Baths in town';
-      if(siphon.equipped)return siphon.dump?'Dumping load':siphonTotal()?'Tap Dump to launch':'Drive over snow or water';
-      if(!p3.hints)return '';
-      if(player.fuel<maxFuel*.23 && player.y>SKY_ROWS*TILE)return p3.recall?'Low fuel · Tap Return':'Low fuel · Hold ↑ to climb';
-      for(var n=0;n<hollowsSites.length;n++){
-        var hollow=hollowsSites[n];
-        if(hollow.awake>.87&&!hollow.touched)return hollow.note;
-      }
-      if(p3.played<8)return 'Hold ↓ to dig · ↑ to fly';
-      if(p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
-      if(!p3Town())return '';
-      if(paydirt.pending && paydirt.pending.status==='ready')return 'Tap Collect to claim your wash';
-      if(p3.played<23)return 'Tap the red shop for supplies';
-      if(p3.played<30 && paydirtStored()+paydirtUsed()>0)return 'Tap Sluice to wash gravel';
-      if(p3.played<38 && !bathServed && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
-      return '';
-    }
-    if(p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
-    if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   V  Bring to the baths';
-    if(p3Jet.armed)return (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');
-    if(siphon.equipped)return 'Scoop running   /   F to stow   ·   Right click to dump & launch';
+    if(isMobile&&p4Fan.touchArmed)return 'Drag to blow air · Tap Air to stow';
+    if(!isMobile&&p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
+    if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   '+(bathsOpenForTrade()?(isMobile?'Tap Baths in town':'V  Bring to the baths'):'Dump to release');
+    if(p3Jet.armed)return isMobile?(!siphonTotal()?'Tap Scoop to fill the jet':'Drag to spray · Tap Jet to stow'):
+      (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');
+    if(siphon.equipped)return isMobile?(siphon.dump?'Dumping load':siphonTotal()?'Tap Dump to launch':'Drive over snow or water'):
+      'Scoop running   /   F to stow   ·   Right click to dump & launch';
     if(!p3.hints)return '';
-    if(player.fuel<maxFuel*.23&&player.y>SKY_ROWS*TILE)return p3.recall?'U    Winch home with your cargo':'Low fuel    /    Space to climb back to town';
+    var pad=pumpCue();
+    if(pad)return pad;
+    var down=(player.y+PLAYER_H)/TILE-SKY_ROWS;
+    var haul=cargo.length||oilGallons;
+    if(atStoreCounter()){
+      var enter=isMobile?'Tap Store':gpConnected?'Y':'E';
+      if(haul)return isMobile?'Tap Sell ore at the store':enter+'   Sell at the store';
+      if(player.fuel<maxFuel*.80)return 'Free fuel at the pumps  →';
+      return isMobile?'Tap Store to browse parts':enter+'   Station Store';
+    }
+    if(down<=.2&&p3Town()&&haul)return storeBearing()+'   ·   Sell ore';
+    if(down>.3&&cargoUsed()>=maxCargo)return miningWarning?'':(isMobile?'Fly up':'Space to fly up')+'    ·    Sell your haul at the red store';
+    var clue=typeof valleyCue==='function' && valleyCue();
+    if(clue)return isMobile?clue.replace(/^M +/,'Journal → '):clue;
     for(var i=0;i<hollowsSites.length;i++){
       var site=hollowsSites[i];
       if(site.awake>.87 && !site.touched)return site.note;
     }
-    if(p3.played<7)return 'A D   Drive      S   Dig      Space   Fly      Drag the soft slime';
-    if(p3.played<16 && player.y<SKY_ROWS*TILE)return 'Hold Shift and aim at the snow with your mouse';
-    if(p3.played<24 && player.y<SKY_ROWS*TILE)return 'Fly left past the mill to the spring    ·    F to scoop';
-    if(p3.played<42 && player.y>(SKY_ROWS+2)*TILE)return 'F   Scoop water      Right click   Dump & launch      Space   Fly';
+    if(drilling&&!millOpenForTrade()){
+      var vein=world[drilling.r]&&world[drilling.r][drilling.c];
+      if(vein&&cargoUnitValue(vein)>0)return oreQuote(vein);
+    }
+    if(!p3.oreSales&&!p3.oldTown){
+      if(down<.3&&p3Town()&&!haul){
+        var atCut=Math.abs((player.x+PLAYER_W/2)/TILE-(sluiceShaftCol()+.5))<.55;
+        return atCut?(isMobile?'Hold ↓ to dig · ↑ to fly':'Hold S to dig    ·    A / D to drive    ·    Space to fly'):'Dig under the yellow arrows west of the store';
+      }
+      if(down>0&&down<3.8&&!haul)return isMobile?'Keep holding ↓ to drill':'Keep holding S to drill';
+      if(haul)return isMobile?'Dig sideways for more ore    ·    Fly up to sell':'A / D to follow ore    ·    Space to fly back up';
+    }
+    if(down>188&&down<201&&!upgrades.heatLevel)return 'Ice at 200 m    ·    Fit a heated drill in town for $'+shop.heat[0];
+    if(down>253&&down<274&&upgrades.shieldLevel<2)return 'Heat at 270 m    ·    Fit a heat shield or keep a way home';
+    if(down>2&&down<25&&upgrades.drillLevel===1&&p3.oreSales<85)return 'Hold left or right to follow a seam';
     if(!p3Town())return '';
-    if(paydirt.pending && paydirt.pending.status==='ready')return 'P    Collect your wash at the mill';
-    if(p3.played<38)return 'Click the clock to call a squall or change the wind';
-    if(p3.played<52 && paydirtStored()+paydirtUsed()>0)return 'P    Try the mill with the starter gravel';
-    if(p3.played<68 && !bathServed && bathGuests.some(function(g){return !g.paid;}))return 'V    A guest is waiting in the bathhouse';
-    if(!p3.pump && money>=85 && !p3.jetNoted)p3.jetNoted=p3.played;
-    if(!p3.pump && p3.jetNoted && p3.played-p3.jetNoted<8)return 'Hydrojet available    /    G to outfit your rig';
+    if(isMobile && p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
+    if(paydirt.pending && paydirt.pending.status==='ready')return isMobile?'Tap Collect to claim your wash':'P    Collect your wash at the mill';
+    if(valley&&valley.line&&p3.recall&&p3.hold>5)return (isMobile?'Journal → ':'M    ')+'Ride your line back to '+valley.line.d+' m';
+    if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade())return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
+    if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
+    if(upgrades.drillLevel===1&&money>=shop.drill[1])return 'Workshop Auger    ·    $'+shop.drill[1]+' at the store';
+    if(player.fuel<maxFuel*.5&&down<=0)return (player.x<pumpPadRect().x?'→  ':'←  ')+'Free fuel at the pumps';
+    if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0)return isMobile?'Tap Sluice to wash the soil in your bin':'P    Wash the soil in your bin';
     return '';
   }
   function p3BathHud() {
@@ -82106,7 +84089,7 @@
     a.needle.style.left = Math.max(1, Math.min(99, (temp - 10) * 2)) + '%';
     var cue = guide.text;
     if (guide.action === 'bell' && guest) cue = 'The next guest will come in shortly. Ring the bell to invite them now.';
-    if (guide.action === 'bell' && !guest) cue = 'Waiting for the next visitor. The bath stays open while you mine.';
+    if (guide.action === 'bell' && !guest) cue = 'The bath is ready. Try stirring the water with the paddle.';
     var hint = typeof bathPointHint === 'function' && !bathNoticeT && !guide.action ? bathPointHint() : '';
     if (hint) cue = hint;
     var phase = hearthHand.rack ? 'Fuel rack' : hearthHand.silos ? 'Liquid tanks' :
@@ -82162,7 +84145,9 @@
     if (retreat || a.game.style.opacity) a.game.style.opacity=retreat?String(1-retreat):'';
     if (a.game.inert!==(retreat>.88)) a.game.inert=retreat>.88;
     if (!bathMode && a.lodge) a.lodge.hidden=true;
-    a.bath.hidden=!ENABLE_BATH;
+    a.bath.hidden=!bathsOpenForTrade();
+    a.wash.hidden=!millOpenForTrade();
+    a.count.parentNode.hidden=!bathMode&&!bathsOpenForTrade()&&!p3.shells;
     a.outdoors.hidden=bathMode;a.warm.hidden=!bathMode;
     var height=Math.max(52,Math.round(consoleHeight()));
     if(p3UI.style.getPropertyValue('--rail')!==height+'px') p3UI.style.setProperty('--rail',height+'px');
@@ -82191,19 +84176,36 @@
     var fuel=Math.round(player.fuel/maxFuel*100),hull=Math.round(player.hull/getMaxHull()*100);
     p3Text(a.fuel,fuel+'%'); p3Text(a.hull,hull+'%');
     a.fbar.style.width=fuel+'%';a.hbar.style.width=hull+'%';
-    p3Lit(a.fbar,fuel<20);p3Lit(a.hbar,hull<30);
+    // The descent often extends well beyond a single climb on diesel.
+    // Keep usable fuel visible. A charged winch makes that trip optional.
+    var winched=p3.recall&&p3.hold<=0&&player.y>SKY_ROWS*TILE+2;
+    var home=winched?{needed:0,low:fuel<15,unknown:false}:fuelHomeReading(),warn=p3FuelCue(home);
+    var tripLabel=winched?(isMobile?'Tap Return to winch home with cargo':'U to winch home with cargo'):home.unknown?'Return route unknown':home.needed>0 ?
+      'About '+home.percent+'% to the depot'+(home.digging?' with digging':'')+
+      (reserveFuel?' after reserves':''):'';
+    a.homeFuel.hidden=home.unknown || home.needed<1 || lunarAltitude()>28;
+    if(!a.homeFuel.hidden)a.homeFuel.style.left=Math.min(100,home.percent)+'%';
+    a.fuel.parentNode.title=tripLabel;
+    p3Lit(a.fbar,home.low||fuel<15);p3Lit(a.fuel,home.low||fuel<15);p3Lit(a.hbar,hull<30);
     var d=Math.floor((player.y+PLAYER_H-SKY_ROWS*TILE+.1)/TILE);
     p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');p3Text(a.depth.lastChild,(d<-1?-d:Math.max(0,d))+' m');
     var used=cargoUsed();
+    var bulk=paydirtUsed(),limit=paydirtCapacity();
     p3Text(a.load,used+' / '+maxCargo);
-    p3Lit(a.cargo,used>=maxCargo || paydirtUsed()>=paydirtCapacity());
+    var loadValue=cargo.reduce(function(n,unit){return n+cargoUnitValue(unit);},0);
+    p3Text(a.load.previousElementSibling,'Cargo'+(loadValue&&loadValue<10000&&viewW>800?'  '+cargoPrice(loadValue):''));
+    a.cargo.title=used+' / '+maxCargo+' ore slots'+(millOpenForTrade()?'  ·  '+bulk+' / '+limit+' scoops':'');
+    p3Lit(a.rig,atStoreCounter()&&!!(cargo.length||oilGallons));
+    p3Text(a.rig.querySelector('span'),atStoreCounter()&&(cargo.length||oilGallons)?'Sell ore':'Store');
+    p3Lit(a.cargo,used>=maxCargo || bulk>=limit);
     var count=paydirtStored()+paydirtUsed();
-    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice'+(count?(isMobile?' ':' · ')+count:''));
+    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):bulk&&player.y>SKY_ROWS*TILE?'Dirt '+bulk+'/'+limit:'Sluice'+(count?(isMobile?' ':' · ')+count:''));
     p3Lit(a.wash,!!(count || paydirt.pending)&&sluiceStationCanOpen());
     var waiting=bathGuests.filter(function(g){return !g.paid;}).length;
     p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?(isMobile?' ':' · ')+waiting:''));
     p3Lit(a.scoop,siphon.equipped);p3Lit(a.jet,p3Jet.armed);p3Lit(a.cold,p3Jet.cooling);
-    a.gate.hidden=!p3AtGate()||!p3.cistern;
+    a.scoop.hidden=!millOpenForTrade()&&!siphon.equipped&&!siphonTotal()&&!siphon.passenger&&!(player.waterFrac>.02);
+    a.gate.hidden=!millOpenForTrade()||!p3AtGate()||!p3.cistern;
     p3Text(a.gate.querySelector('span'),(p3Gate?'Close':isMobile?'Gate':'Spillway')+(isMobile?'\n':' ')+Math.ceil(p3.cistern/100)+' L');
     p3Lit(a.gate,p3Gate);
     a.jet.hidden=!p3.pump;a.cold.hidden=!(p3.pump>=2 && p3Jet.armed);
@@ -82214,23 +84216,222 @@
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
     var bearing=p3AimText();a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
-    var str=p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
+    var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
+    a.cue.classList.toggle('fuel-warning',!!warn);
     if(isMobile && str)a.tip.hidden=true;
   }
-  // The field catalogue doubles as the rig's radio. The existing town shop
-  // still carries consumables, exhaust cosmetics and the commodity board.
+  // The same price sheet is readable down the mine. Only a parked rig can
+  // hand over its load. The till never moves cargo just for opening a menu.
+  var storeKeep = new Set(), storeTicket = null, storeShelf = 0;
+  function storeVisit(){
+    if(!siphonAvailable()||sluiceStationOpen||bathFading)return;
+    if(atStoreCounter()){
+      player.vx=player.vy=player.thrustSpool=0;
+      player.thrusting=false;
+      shopDoorT=1;
+    }
+    storeTicket=null;
+    storeKeep.clear();
+    cargoManifestClearInput();
+    p3Open('counter');
+  }
+  function storeFocus(step){
+    var choices=Array.from(p3El.desk.querySelectorAll('button:not(:disabled),input')).filter(function(b){return b.offsetWidth;});
+    var index=choices.indexOf(document.activeElement);
+    if(choices.length)choices[(index+choices.length+step)%choices.length].focus();
+  }
+  function storeRows(){
+    var rows=cargoManifestRows().filter(function(r){return !r.bulk;});
+    var oil=Math.floor(oilGallons*LIQUID_OIL_VALUE);
+    if(oil>0)rows.push({key:'oil',type:'oil',label:'Crude oil',quantity:oilGallons,unitValue:LIQUID_OIL_VALUE,total:oil});
+    return rows;
+  }
+  function storeSale(){
+    if(p3Pane!=='counter'||!atStoreCounter()||storeTicket)return;
+    // Reprice the live hold, including shiny grades. Unchecked stacks stay
+    // in the rig for a later sale or the boiler. Never withhold coal here.
+    var rows=storeRows().filter(function(row){return !storeKeep.has(row.key);});
+    var total=0,ore=0,keysSold=new Set();
+    rows.forEach(function(row){
+      total+=row.total;keysSold.add(row.key);
+      if(row.key!=='oil')ore+=row.total;
+    });
+    if(!total)return;
+    var beforeMill=millOpenForTrade(),beforeBath=bathsOpenForTrade();
+    cargo=cargo.filter(function(unit){
+      return !keysSold.has(cargoType(unit)+':'+(cargoShiny(unit)?'shiny':'regular'));
+    });
+    if(keysSold.has('oil'))oilGallons=0;
+    money+=total;
+    p3.oreSales+=ore;
+    storeTicket={rows:rows,total:total,opened:!beforeBath&&bathsOpenForTrade()?'bath':!beforeMill&&millOpenForTrade()?'mill':''};
+    storeKeep.clear();
+    miningReset();
+    saveNow('ore-sale');
+    sfxPlay('sell-total');
+    p3Open('counter');
+  }
+  function storeStockOpen(){
+    return millOpenForTrade()||depthRecord>=42;
+  }
+  function storeTabs(page){
+    var tabs=[['counter','Ore counter'],['rig','Workshop']];
+    if(storeStockOpen())tabs.push(['supply','Supplies']);
+    if(millOpenForTrade())tabs.push(['exhaust','Exhaust']);
+    return '<div class="store-tabs">'+tabs.map(function(t){
+      return '<button data-hc="store-'+t[0]+'" aria-pressed="'+(page===t[0])+'">'+t[1]+'</button>';
+    }).join('')+'</div>';
+  }
+  function storeAction(key){
+    if(key==='sell'){storeSale();return;}
+    if(key.indexOf('keep-')===0 && p3Pane==='counter'&&!storeTicket){
+      var k=key.slice(5);
+      if(storeKeep.has(k))storeKeep.delete(k);else storeKeep.add(k);
+      storePrice();
+      return;
+    }
+    if(key==='counter'){storeTicket=null;p3Open('counter');return;}
+    if(key==='rig'){p3Open('rig');return;}
+    if(key==='supply'||key==='exhaust'){storeShelf=0;p3Open(key);return;}
+    if(p3Pane!=='supply'&&p3Pane!=='exhaust')return;
+    if(key.indexOf('pick-')===0){storeShelf=Number(key.slice(5));p3Open(p3Pane);}
+    if(key==='buy'&&atStoreCounter()){
+      var item=storeSundries(p3Pane)[storeShelf];
+      if(!item||!item.act.enabled)return;
+      var result=item.onAct();
+      if(result&&result.ok){
+        p3Message=item.name+(p3Pane==='exhaust'?' equipped.':' added.');
+        p3Open(p3Pane,true);
+      }
+    }
+  }
+  function storeSundries(page){
+    return page==='supply'?nsShelfTabItems():nsExhaustTabItems();
+  }
+  function storeSundryBench(page){
+    var list=storeSundries(page), row=list[storeShelf]||list[0];
+    return '<div class="hc-bench"><div class="hc-list">'+list.map(function(item,i){
+      return '<button data-hc="store-pick-'+i+'" aria-pressed="'+(item===row)+'"><canvas width="64" height="64" data-stock="'+i+'"></canvas><span>'+item.name+'<small>'+item.sub+'</small></span><b>'+item.priceLabel+'</b></button>';
+    }).join('')+'</div><article><canvas class="store-stock-art" width="160" height="160" data-stock="'+storeShelf+'"></canvas><small>'+row.state+'</small><h3>'+row.name+'</h3><p>'+row.desc+'</p>'+
+      '<button class="hc-buy" data-hc="store-buy" '+(!atStoreCounter()||!row.act.enabled?'disabled':'')+'>'+row.act.label+'</button><p class="hc-status" role="status">'+(p3Message||row.act.reason||'')+'</p></article></div>';
+  }
+  function storeSeconds(lv){
+    var model=drillModel(lv);
+    return (DRILL_TIME/model.speed+model.travel+model.pause).toFixed(2);
+  }
+  function storeRack(){
+    var parts=p3Parts(),cards='';
+    ['drill','cargo','fuel'].forEach(function(id){
+      var item=parts.find(function(r){return r.id===id;});
+      var lv=item.level, next=Math.min(lv+1,item.top);
+      var label=id==='drill'?drillModel(next).name:item.name;
+      var stat=id==='drill'?storeSeconds(lv)+' → '+storeSeconds(next)+' s / m':item.stat.split('   /')[0];
+      cards+='<button data-hc="part-'+id+'"><canvas data-part="'+id+'" width="88" height="88"></canvas><span><b>'+label+'</b><em>'+(lv===next?'Fully upgraded':stat)+'</em></span>'+
+        '<strong class="'+(money>=item.price?'ready':'')+'">'+(lv===next?'Fitted':p3Price(item))+'</strong>'+p3Icon('arrow')+'</button>';
+    });
+    return '<div class="store-rack"><small>Workshop</small>'+cards+'</div>';
+  }
+  function storeNote(){
+    if(!atStoreCounter())return player.y>=SKY_ROWS*TILE?'Fly up and park at the red store to trade.':storeBearing()+'   ·   Park at the door to trade.';
+    if(storeTicket&&storeTicket.opened==='bath')return 'Bathhouse open   ·   '+(isMobile?'Tap Baths':'Press V')+' to visit. Coal and water are waiting.';
+    if(storeTicket&&storeTicket.opened==='mill')return 'Sluice open   ·   Dirt now fills a separate bin. '+(isMobile?'Tap Sluice':'Press P')+' to wash it in town.';
+    if(p3Message)return p3Message;
+    if(cargo.length||oilGallons)return 'Choose a stack to sell.';
+    if(!p3.oreSales&&!p3.oldTown)return 'Dig under the yellow arrows just west of the store. Bring the ore here.';
+    if(!millOpenForTrade()){
+      if(storeTicket&&upgrades.drillLevel===1){
+        var gap=shop.drill[1]-money;
+        return (gap>0?cargoPrice(gap)+' to go for the Workshop Auger':'Workshop Auger ready to fit')+'   ·   Fuel pumps  →';
+      }
+      return storeBalance(MILL_TRADE)+' in ore sales to reopen the sluice.';
+    }
+    if(ENABLE_BATH&&!bathsOpenForTrade())return storeBalance(BATH_TRADE)+' in ore sales to reopen the bathhouse.';
+    return 'Ore sales   ·   '+cargoPrice(p3.oreSales);
+  }
+  function storeCounter(){
+    var rows=storeTicket?storeTicket.rows:storeRows();
+    var empty=!rows.length;
+    if(empty)rows=['coal','copper','iron'].map(function(t){
+      return {type:t,label:ORES[t].label,unitValue:cargoUnitValue({type:t}),specimenIndex:ledgerOreList().indexOf(t)};
+    });
+    var list=rows.map(function(row,i){
+      var held=storeTicket||empty, oil=row.key==='oil';
+      return '<button '+(held?'disabled':'data-hc="store-keep-'+row.key+'" data-value="'+row.total+'" aria-pressed="true"')+'>'+
+        (held?'':'<i aria-hidden="true"></i>')+(oil?p3Icon('burst'):'<canvas width="40" height="40" data-specimen="'+i+'"></canvas>')+
+        '<b>'+cargoName(row)+'</b><em>'+(empty?'each':(oil?row.quantity.toFixed(2)+' gal':row.quantity)+' × '+cargoPrice(row.unitValue))+'</em><strong>'+cargoPrice(empty?row.unitValue:row.total)+'</strong></button>';
+    }).join('');
+    var action=empty?'<div class="store-empty">Your cargo hold is empty</div>':storeTicket?
+      '<div class="store-paid" role="status"><b>Paid</b><strong>+'+cargoPrice(storeTicket.total)+'</strong></div>':
+      '<button class="hc-buy" data-hc="store-sell"></button>';
+    var caption=empty?'Buying today':storeTicket?'Sale receipt':'Your haul';
+    var detail=empty?'per piece':storeTicket?'Day '+p3.day:'Uncheck to keep';
+    return '<div class="store-counter"><div class="store-load"><div class="store-sheet"><small>'+caption+'<span>'+detail+'</span></small><div class="store-rows">'+list+'</div>'+action+'</div></div>'+
+      storeRack()+'</div><div class="store-note" role="status">'+storeNote()+'</div>';
+  }
+  function storePrice(){
+    var price=0,ore=0,d=p3El.desk;
+    d.querySelectorAll('[data-value]').forEach(function(b){
+      var selected=!storeKeep.has(b.dataset.hc.slice('store-keep-'.length));
+      b.setAttribute('aria-pressed',String(selected));
+      if(selected){
+        price+=Number(b.dataset.value);
+        if(b.dataset.hc!=='store-keep-oil')ore+=Number(b.dataset.value);
+      }
+    });
+    var btn=d.querySelector('[data-hc="store-sell"]');
+    if(btn){
+      btn.disabled=!atStoreCounter()||!price;
+      var note=d.querySelector('.store-note');
+      if(atStoreCounter()&&price){
+        var unlock=!bathsOpenForTrade()&&ENABLE_BATH&&p3.oreSales+ore>=BATH_TRADE?'bathhouse':
+          !millOpenForTrade()&&p3.oreSales+ore>=MILL_TRADE?'sluice':'';
+        var balance=money+price;
+        note.textContent=(p3Message?p3Message+'    ·    ':'')+'After sale   '+cargoPrice(balance)+(unlock?'   ·   Reopens the '+unlock:
+          upgrades.drillLevel===1?'   ·   '+(balance>=shop.drill[1]?'Enough for the Workshop Auger':cargoPrice(shop.drill[1]-balance)+' short of the Workshop Auger'):'');
+      }else note.textContent=storeNote();
+      btn.textContent=!price?'Select ore to sell':atStoreCounter()?'Sell for '+cargoPrice(price):'Load value  ·  '+cargoPrice(price);
+    }
+  }
+  function storePaint(page){
+    var d=p3El.desk,rows=page==='counter'?(storeTicket?storeTicket.rows:storeRows()):[];
+    var stock=page==='supply'||page==='exhaust'?storeSundries(page):[];
+    d.querySelectorAll('[data-specimen]').forEach(function(el){
+      var i=Number(el.dataset.specimen),type=['coal','copper','iron'][i];
+      cargoDrawSample(el,rows[i]||{type:type,specimenIndex:ledgerOreList().indexOf(type)});
+    });
+    d.querySelectorAll('[data-stock],[data-part],.store-front').forEach(function(el){
+      var saved=ctx,part=el.dataset.part;
+      try{
+        ctx=el.getContext('2d');
+        if(el.classList.contains('store-front')){
+          ctx.translate(78-townStationCol(0)*TILE-TILE/2,143-DECK_ROW*TILE);
+          drawStationContent(0);
+        }else if(part){
+          drawUpgradeIconBig(part,44,44,83,Math.min(shop[part].length,upgrades[part+'Level']+1));
+        }else{
+          stock[Number(el.dataset.stock)].icon(el.width/2,el.height/2,el.width*.92);
+        }
+      }finally{ctx=saved;}
+    });
+    if(page==='counter')storePrice();
+  }
+  // Workshop stock follows the work the rig has already done.
   function p3Parts(){
     var pump=p3.pump;
     function component(id,icon,name,desc,unit) {
       var lv=upgrades[id+'Level'], cost=shop[id][lv];
       return {id:id,icon:icon,name:name,detail:desc,level:lv,top:shop[id].length,price:cost,shells:0,stat:unit};
     }
+    function change(id,read,unit){
+      var lv=upgrades[id+'Level'];
+      return read(lv)+(lv<shop[id].length?' → '+read(lv+1):'')+' '+unit;
+    }
     var items=[
       component('drill','down','Drill','',''),
       {id:'pump',icon:'pump',name:['Hydrojet','Frost coil','Monsoon turbine','Monsoon turbine'][pump],
        detail:['Fire a continuous stream of anything in your tank. Hold and drag to sweep material, throw a visitor or build a waterfall. Includes a first fill.',
        'Freeze water as it leaves the nozzle. Make snowbanks underground, blast a tunnel full of powder, then scoop it back up.',
-       'More than twice the original discharge. Brace against the recoil or use it to fly. Pull in whole banks of snow with the wider intake.',
+       'More than twice the original discharge. Jump, then spray down to fly. Pull in whole banks of snow with the wider intake.',
        'The big turbine is fitted. Aim downward in flight and feel the thrust. Try water and snow in the same shaft.'][pump],
        stat:(isMobile ?
          ['Tap Jet   /   160 L tank','Tap the snowflake to chill   /   250 L tank','High thrust   /   380 L tank','Tap Jet to equip and the snowflake to chill'] :
@@ -82238,25 +84439,35 @@
       {id:'signal',name:'Pearl seeker',icon:'locate',level:p3.signal,top:1,price:130,shells:1,
         detail:'A school of luminous motes drifts out of the lamp, pointing through the rock toward the next lost pearl. Follow the current.',
         stat:'Underground   /   Always active'},
-      {id:'recall',name:'Rescue winch',icon:'line',level:p3.recall,top:1,price:380,shells:1,
-        detail:'Pull your rig back to the depot with every last piece of ore. The line also catches you when your tank runs dry underground.',
+      {id:'recall',name:'Rescue winch',icon:'line',level:p3.recall,top:1,price:420,shells:1,
+        detail:'Pull your rig back to the depot with every last piece of ore. On solid ground, leave a line behind. Ride it or revisit a discovery from M. The winch catches you if you run dry underground.',
         stat:isMobile?'Tap Return   /   20 s cooldown':'U to return   /   20 s cooldown'},
-      component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Tank upgrades include a refill.',maxFuel+' L in the current tank'),
-      component('cargo','cargo','Cargo bay','Bring more ore home in a single expedition. Dirt travels in its own bin, separate from valuables.',maxCargo+' ore slots   /   '+paydirtCapacity()+' scoops'),
-      component('booster','arrow','Lift engines','Lift off faster, climb harder and brake sooner during a fall.',Math.round(100*getBoosterThrustMult())+'% thrust'),
+      component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Fill the larger tank at the pumps.',change('fuel',getMaxFuel,'L')),
+      component('cargo','cargo','Cargo bay','Bring more ore home on each trip.'+(millOpenForTrade()?' Soil travels in a separate bin.':''),change('cargo',getMaxCargo,'ore slots')+(millOpenForTrade()?'   /   '+change('cargo',paydirtCapacity,'scoops'):'')),
+      component('booster','arrow','Lift engines','Climb faster and brake harder on the way down.',change('booster',function(lv){return Math.round(100*getBoosterThrustMult(lv))+'%';},'thrust')),
       component('dive','dive','Downward thrusters','Hold down in midair to descend faster. Keep holding to drill on landing.','Works in the mine and on the Moon'),
-      component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. The surface yard has free repairs.',getMaxHull()+' hull strength'),
+      component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. Park at the store for free repairs.',change('hull',getMaxHull,'hull strength')),
       component('vert','line','Roof drill','Hold thrust against rock to cut a new shaft upward. Useful if the way home is blocked.','Thrust into a ceiling'),
-      component('heat','sun','Heated drill','A heating coil fits your current head and stays on when you upgrade. It cuts through permafrost and methane ice.','Required from 200 to 270 m'),
-      component('shield','prism','Heat shield','Reduce magma damage. The second shield makes the hull immune to molten rock.','For the volcanic layers')];
-    return items;
+      component('heat','sun','Heated drill','A heating coil fits your current head and stays on when you upgrade. It cuts through permafrost and methane ice.','Ice at 200–270 and 760–990 m'),
+      component('shield','prism','Heat shield','Between 270 and 550 m, the first shield blocks 60% of the heat. The second stops heat damage entirely.',change('shield',function(lv){return [8,3.2,0][lv];},'hull lost per second'))];
+    if(ENABLE_OIL){
+      var oil=upgrades.pumpLevel||0;
+      items.push({id:'oil',name:'Oil pump',icon:'burst',detail:'Draw in crude and sell it at the store.',
+        stat:[0,24,58,120][Math.min(3,oil+1)]+' gal',price:shop.pump[oil],shells:0,level:oil,top:3});
+    }
+    var stock=['drill','cargo','fuel'];
+    if(storeStockOpen())stock.push('hull','booster','dive');
+    if(millOpenForTrade())stock.push('pump');
+    if(bathsOpenForTrade()||p3.shells||p3.recall||p3.signal)stock.push('recall','signal');
+    if(depthRecord>=65||bathsOpenForTrade()||p3.oldTown)stock.push('vert','oil','heat','shield');
+    return stock.map(function(id){return items.find(function(item){return item.id===id;});}).filter(Boolean);
   }
   function p3Price(row) {
     return row.level>=row.top?'Fitted':'$'+row.price.toLocaleString('en-US')+(row.shells?' + '+row.shells+' shell'+(row.shells===1?'':'s'):'');
   }
   function p3Buy() {
     var item=p3Parts().find(function(i){return i.id===p3Tab;});
-    if(!item||!p3Town()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
+    if(p3Pane!=='rig'||!item||!atStoreCounter()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
     // Inspecting a future head never authorises a different purchase.
     if(p3Tab==='drill'&&p3DrillViewed!==item.level+1)return;
     money-=item.price;p3.shells-=item.shells;
@@ -82271,15 +84482,17 @@
       p3Jet.cooling=p3.pump===2;
     } else if(p3Tab==='recall'||p3Tab==='signal')p3[p3Tab]=1;
     else {
-      upgrades[p3Tab+'Level']++;
-      maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();player.fuel=maxFuel;
+      upgrades[(p3Tab==='oil'?'pump':p3Tab)+'Level']++;
+      maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();
     }
     sfxPlay('ui-confirm');saveNow('outfit');
     p3Message=item.name+' fitted. '+(p3Tab==='pump'?(p3.pump===2?'Chiller on. Aim and hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Aim and hold to spray. X stows the nozzle.'):'Ready to go.');
+    if(p3Tab==='dive')p3Message='Reverse jets fitted. Hold Down in midair to dive.';
     if(p3Tab==='drill')p3Message=drillModel(upgrades.drillLevel).name+' fitted.';
-    p3Open('rig',true);
+    p3Open('rig',true,p3Tab==='drill'?'installed':null);
   }
   function p3Close() {
+    storeTicket=null;storeKeep.clear();p3EarthOrder=null;
     p3Pane='';p3El.desk.hidden=true;p3El.desk.innerHTML='';p3Message='';
     p3El.game.hidden=false;
     syncViewportKeys();
@@ -82307,19 +84520,27 @@
   var p3DrillViewed = 0;
   function p3DrillBench(row,tier) {
     var fitted=row.level, next=Math.min(row.top,fitted+1);
-    var selected=p3DrillViewed=tier>=1&&tier<=row.top?tier:next;
+    var selected=p3DrillViewed=tier==='installed'?fitted:tier>=1&&tier<=row.top?tier:next;
     var current=drillModel(fitted), model=drillModel(selected);
     var upgrade=selected===fitted+1, locked=selected>fitted+1;
     function stage(level,title) {
       var tool=drillModel(level);
       return '<div><small>'+title+' · Tier '+level+'</small>'+
         '<canvas data-assembly="'+level+'" width="460" height="280" role="img" aria-label="Miner with '+tool.name+(upgrades.heatLevel?' and heating coil':'')+'"></canvas>'+
-        '<h3>'+tool.name+'</h3><span>'+tool.speed.toFixed(2)+'× cut speed</span></div>';
+        '<h3>'+tool.name+'</h3><span>'+storeSeconds(level)+' s / m in topsoil</span></div>';
+    }
+    if(tier==='installed'){
+      var lastTimePerTile=storeSeconds(fitted-1),nowTimePerTile=storeSeconds(fitted);
+      return '<article class="hc-drill installed" role="status">'+
+        '<div class="hc-drill-stage">'+stage(fitted,'Installed')+'</div>'+
+        '<div class="hc-drill-copy"><strong>'+lastTimePerTile+' → '+nowTimePerTile+' seconds per metre of soil</strong>'+
+        '<p>'+current.feature+'</p></div><button class="hc-buy" data-hc="close-shop">Back to the mine</button></article>';
     }
     var rigs=stage(fitted,'Fitted');
     if(selected!==fitted)rigs+=p3Icon('arrow')+stage(selected,locked?'Locked':upgrade?'Next':'Owned');
     var rack='';
-    for(var t=1;t<=row.top;t++) {
+    var last=millOpenForTrade()?row.top:Math.min(row.top,fitted+1);
+    for(var t=1;t<=last;t++) {
       var title='Tier '+t+' · '+drillModel(t).name+(t===fitted?' · Fitted':t<fitted?' · Owned':' · $'+shop.drill[t-1].toLocaleString('en-US'));
       rack+='<button type="button" data-hc="drill-'+t+'" aria-pressed="'+(t===selected)+'" aria-label="'+title+'" title="'+title+'"'+
         (t===fitted?' aria-current="true"':'')+'><canvas data-head="'+t+'" width="90" height="90" aria-hidden="true"></canvas><b>'+t+'</b></button>';
@@ -82328,7 +84549,7 @@
     var shortage=row.price-money, issue='';
     var command='order', label='Install  ·  '+price, disabled=true;
     if(upgrade){
-      if(!p3Town())issue='Return to town to install.';
+      if(!atStoreCounter())issue='Park at the red store to install.';
       else if(shortage>0)issue='$'+shortage.toLocaleString('en-US')+' more needed.';
       else disabled=false;
     }else if(locked)label='Requires tier '+(selected-1)+'  ·  '+price;
@@ -82371,19 +84592,109 @@
   }
   function p3Bench(tier){
     var list=p3Parts(),row=list.find(function(r){return r.id===p3Tab;});
+    if(!row){p3Tab='drill';row=list[0];}
     var fitted=row.level===row.top,needed=Math.max(0,row.shells-p3.shells),cash=Math.max(0,row.price-money);
-    var issue=fitted?'':!p3Town()?'Available in town.':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'Wash or sell another $'+cash.toLocaleString('en-US')+' of material.':'';
+    var issue=fitted?'':!atStoreCounter()?'Park at the red store to install.':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
     var left='<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
       return '<button data-hc="part-'+r.id+'" aria-pressed="'+(r.id===p3Tab)+'">'+p3Icon(r.icon)+'<span>'+r.name+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+p3Price(r)+'</b></button>';
     }).join('')+'</div>';
     if(row.id==='drill')return left+p3DrillBench(row,tier)+'</div>';
     return left+'<article><div class="hc-preview">'+p3Specimen(row)+'<div class="over">'+(row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop')+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+row.name+'</h3><p>'+row.detail+'</p><div class="hc-stat">'+row.stat+'</div></div><div class="hc-part-order"><button class="hc-buy" data-hc="order" '+(fitted||issue?'disabled':'')+'>'+(fitted?'Fully fitted':'Install  ·  '+p3Price(row))+'</button><p class="hc-status" role="status">'+(p3Message||issue)+'</p></div></article></div>';
   }
+  var p3EarthOrder = null;
+  function p3EarthAction(key) {
+    if (!atStoreCounter()||!millOpenForTrade()) return;
+    if (key==='earth') {
+      if(p3Pane!=='counter'&&p3Pane!=='rig')return;
+      if (!paydirtRawCount()) return;
+      p3EarthOrder={part:p3Pane==='rig'?p3Tab:'', id:''};
+      p3Open('earth');
+      return;
+    }
+    var o=p3EarthOrder;
+    if (!o || p3Pane!=='earth') return;
+    if (key.indexOf('earth-type-')===0) {
+      var id=key.slice(11);
+      if (paydirtRawCount(id)) {o.id=id;p3Open('earth');}
+    } else if (key==='earth-less'||key==='earth-more') {
+      var input=p3El.desk.querySelector('[data-scoops]');
+      input.valueAsNumber+=key==='earth-less'?-1:1;
+      p3EarthQuote();
+    } else if (key==='earth-sell'||key==='earth-back') {
+      var paid=0;
+      if (key==='earth-sell') {
+        if (o.revision!==paydirt.revision) {p3Open('earth');return;}
+        paid=paydirtSellRaw(o.id,o.amount);
+        if (!paid) return;
+        sfxPlay('sell-total');
+      }
+      p3EarthOrder=null;
+      var receipt=paid?'Sold '+o.amount.toLocaleString('en-US')+(o.amount===1?' scoop':' scoops')+'   +$'+paid.toLocaleString('en-US'):'';
+      if (o.part) {
+        p3Message=receipt;
+        p3Open('rig',true);
+      } else {
+        storeTicket=null;
+        p3Message=receipt;
+        p3Open('counter',true);
+      }
+    }
+  }
+  function p3EarthQuote() {
+    var o=p3EarthOrder,d=p3El.desk;
+    var slider=d.querySelector('[data-scoops]');
+    var n=o.amount=slider.valueAsNumber;
+    var keep=paydirtRawCount()-n;
+    d.querySelector('[data-quantity]').textContent=n.toLocaleString('en-US')+(n===1?' scoop':' scoops');
+    d.querySelector('[data-keep]').textContent=keep.toLocaleString('en-US')+' kept';
+    d.querySelector('[data-hc="earth-less"]').disabled=n<=1;
+    d.querySelector('[data-hc="earth-more"]').disabled=n>=slider.max;
+    d.querySelector('[data-hc="earth-sell"]').textContent='Sell for $'+(n*EARTH_OFFER).toLocaleString('en-US');
+    if (o.target) d.querySelector('.hc-status').textContent=
+      '$'+(money+n*EARTH_OFFER).toLocaleString('en-US')+' after sale   /   '+o.target.name+' '+p3Price(o.target);
+  }
+  function p3EarthBench() {
+    var o=p3EarthOrder,total=paydirtRawCount(),max=paydirtRawCount(o.id);
+    var item=o.part&&p3Parts().find(function(r){return r.id===o.part;});
+    var short=item&&item.price-money;
+    o.target=short>0?item:null;
+    // From Outfit, suggest only enough to afford the part being inspected.
+    var n=short>0?Math.min(max,Math.ceil(short/EARTH_OFFER)):max;
+    o.revision=paydirt.revision;
+    var materials=PAYDIRT_TYPES.filter(function(t){return paydirtRawCount(t.id)>0;});
+    if (materials.length===1) o.id=materials[0].id;
+    else materials.unshift({id:'',name:'Mixed load',depth:'Shallowest first'});
+    var selection=materials.find(function(t){return t.id===o.id;});
+    var list=materials.map(function(t){
+      return '<button data-hc="earth-type-'+t.id+'" aria-pressed="'+(t===selection)+'">'+
+        (t.id?'<i style="background:'+t.color+'"></i>':p3Icon('cargo'))+
+        '<span>'+t.name+'<small>'+t.depth+'</small></span><b>×'+paydirtRawCount(t.id).toLocaleString('en-US')+'</b></button>';
+    }).join('');
+    var note=paydirtUsed()+paydirtStored()>total?'Tailings stay at the mill.':'';
+    return '<div class="hc-bench"><div class="hc-list">'+list+'</div>'+
+      '<article><small>Store · $'+EARTH_OFFER+' per scoop</small><h3>'+selection.name+'</h3>'+
+      '<p>Take cash now, or wash the earth at the mill for minerals and water.'+
+      (o.id?'':' The buyer takes shallow earth first.')+'</p>'+
+      '<div class="earth-numbers"><b data-quantity></b><span data-keep></span></div>'+
+      '<div class="earth-amount"><button data-hc="earth-less" aria-label="Sell one fewer scoop">−</button>'+
+      '<input type="range" data-scoops min="1" max="'+max+'" value="'+n+'" aria-label="Scoops to sell">'+
+      '<button data-hc="earth-more" aria-label="Sell one more scoop">+</button></div>'+
+      '<button class="hc-buy" data-hc="earth-sell"></button>'+
+      (note||o.target?'<p class="hc-status">'+note+'</p>':'')+'</article></div>';
+  }
   function p3FieldBook() {
+    if(!bathsOpenForTrade()&&!hollowsFound()&&!p3.oldTown)return '<div class="hc-pages starter"><article><small>First trips</small><h3>Follow the seam</h3>'+
+      (isMobile?'<p>Start at the yellow arrows. Hold down on the pad to dig. Slide left or right to follow a seam. Hold up to fly back.</p>':
+      '<p>Start at the yellow arrows. Hold S to bore down. Hold A or D against a wall to follow ore sideways. Hover over exposed ore to see its price. Space flies you back up.</p>')+
+      '<h4>The red store</h4><p>Fly east from the shaft and land by the doors. '+(isMobile?'Tap Store.':'Press E or click Store.')+' Check the price of each stack, sell the haul, then compare parts. A faster auger costs '+cargoPrice(shop.drill[1])+'.</p>'+
+      '<h4>Fuel</h4><p>Park under the pumps farther east for a free fill. The mark on the fuel gauge estimates what you need to fly home.</p></article>'+
+      '<article><small>Notebook</small>'+p3Btn('valley','Valley map','map','M')+'<h4>Explore</h4><p>'+(isMobile?'Tap Air and drag to blow powder or smoke. Tap Scoop to collect water or snow and Dump to empty the tank.':'Try Shift and aim the air hose at powder or smoke. F scoops water or snow. Right click to dump the tank. Z changes the zoom.')+'</p>'+
+      (millOpenForTrade()?'<h4>The sluice</h4><p>Loose dirt and stone now ride in a separate bin. '+(isMobile?'Tap Sluice to wash them. Tap Gate by the spillway to release water.':'Press P to wash them. Use Y by the spillway to release water.')+' You can also sell them raw at the store.</p>':'')+
+      '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
     var h=hollowsNext();
-    var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':'Buy downward thrusters in Outfit to descend faster in midair.';
-    var page='<div class="hc-pages"><article><small>Field notes</small><h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
-      '<p>'+(h?(h.visited?h.note:h.rumor):'All six chambers explored. There is still ore and rare material far below.')+'</p>'+
+    var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':'Downward thrusters are sold at the red store.';
+    var page='<div class="hc-pages"><article><small>Field notes</small> '+p3Btn('valley','Valley map','map','M')+'<h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
+      '<p>'+(h?(h.visited?h.note:h.rumor):'Open M. Look under the split ice on the western ridge, the tree to the east, and the old floor below town.')+'</p>'+
       '<div class="hc-sites">'+hollowsSites.map(function(site){
         var known=site.visited||site.found;
         return '<div class="'+(site.found?'found':site===h?'next':'')+'"><b>'+(site.found?'◆':'◇')+'</b> '+
@@ -82392,22 +84703,28 @@
       '<div class="hc-stat">'+hollowsFound()+' of '+hollowsSites.length+' pearls  ·  '+bathServed+' guests bathed</div>'+
       lunarLog()+
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
-      (isMobile ?
-      '<h4>Drive & explore</h4><p>Hold down on the pad to dig. Slide left or right to cut sideways. Hold up to fly and steer on the diagonals. '+diveTip+' If you get stuck underground, tap Get home in this journal.</p>'+
-      '<h4>Bring it home</h4><p>Stop at the pumps to refuel and sell ore. Tap Sluice to wash dirt. Each sale fills the spillway. Tap Gate near the starting shaft to send water down.</p>'+
-      '<h4>Fit your rig</h4><p>Tap Outfit and swipe up through the parts list. Select a drill tier to preview it. Town shop sells supplies for the Items wheel.</p>'+
-      '<h4>Play with water</h4><p>Tap Air and drag to push a wave across a pond. Tap Scoop and drive over water, snow or a resting visitor. Switch tanks by tapping the tank. Tap Dump to launch or equip a Jet and drag to spray.</p>'+
-      '<h4>Collect shells</h4><p>Tap Baths in town. Fill the tub, add coal, strike a spark and pump the bellows. Keep at least 40 L at 30–48°C for guests. Each completed soak earns $75 and a shell.</p>' :
+      (isMobile?
+      '<h4>Drive & explore</h4><p>Hold down on the pad to dig, slide sideways to follow ore and hold up to fly. '+diveTip+' If you get stuck, tap Get home in this journal.</p>'+
+      '<h4>Bring it home</h4><p>Land by the red store and tap Store to sell ore, buy parts or restock. Refuel at the pumps. Tap Sluice to wash dirt or sell it raw at the store.</p>'+
+      '<h4>Trace a route</h4><p>Tap Valley map to see your tunnels. With a winch fitted, tap Return on a ledge to leave a line. Ride back down from the map in town.</p>'+
+      '<h4>Play with water</h4><p>Tap Air and drag to push a wave across a pond. Tap Scoop to collect water or snow. Switch tanks by tapping the tank. Tap Dump to launch or equip a Jet and drag to spray.</p>'+
+      '<h4>Collect shells</h4><p>Every pearl gives a shell. Tap Baths in town to try the boiler and the tubs. Keep at least 40 L at 30–48°C for guests.</p></article></div>':
       '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to dig on contact. '+diveTip+' Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
-      '<h4>Bring it home</h4><p>Refuel and sell ore at the pumps. P washes soil at the mill. Sales feed the spillway. Open it with Y near the chute. Each pearl adds 15 L. G fits upgrades. Click the red shop for supplies and exhausts.</p>'+
+      '<h4>Bring it home</h4><p>Land at the red store and press E to sell ore or buy parts. Keep coal to bring to the baths. The pumps farther right give free fuel. Sell raw earth at the counter or wash it at the mill (P). Y opens the spillway.</p>'+
+      '<h4>Trace a route</h4><p>M maps your tunnels. Every pearl gives a shell. Fit the rescue winch, then press U on a ledge to lift your haul home. In town open M to ride back. A rescue in midair keeps the previous ledge. The red shop sells charges. Press 1 or 2 to drop one and back away.</p>'+
+      (valley&&(valley.found.nursery||valley.found.turbine||valley.found.crossed)?'<h4>What the rig learned</h4><p>'+(valley.found.mend?'Rest against any soft slime underground to repair the hull. ':'Touch a slime in the Shell Beds. ')+(valley.found.turbine?'Dip into water underground to refill the tank. ':'')+(valley.found.crossed?'Starfall protects you from hard landings.':'')+'</p>':'')+
       '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
-      '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. Each 18-second soak earns $75 and a shell, even while you mine.</p>'+
-      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div>')+'</article></div>';
+      '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. After '+BATH_VISIT.seconds+' seconds of soaking, each new guest pays $'+BATH_VISIT.pay+' and a shell, even while you mine.</p>'+
+      '<div class="hc-stat">I   Cargo   ·   H   Hide HUD   ·   N   Bearing   ·   Esc   Pause</div></article></div>');
     return page;
   }
   function p3Open(page,keep,tier){
     if(!p3UI || bathMode || !siphonAvailable() || sluiceStationOpen||bathFading)return;
+    if(page==='earth'&&(!p3EarthOrder||!atStoreCounter()||!millOpenForTrade()))return;
+    if(page==='supply'&&!storeStockOpen()||page==='exhaust'&&!millOpenForTrade())return;
+    var trading=['counter','rig','supply','exhaust'].includes(page);
     if(!keep)p3Message='';
+    if(!trading&&page!=='earth'){storeTicket=null;storeKeep.clear();}
     if(!p3Pane) {
       Object.keys(keys).forEach(function(k){keys[k]=false;});
       if(typeof releaseFieldTouch==='function')releaseFieldTouch();
@@ -82419,29 +84736,44 @@
     p3Pane=page;p3El.game.hidden=true;p3El.desk.hidden=false;
     syncViewportKeys();
     var title=page==='tow'?'Recovery truck':page==='book'?'Field journal':page==='weather'?'Sky & weather':'Outfit the rig';
-    var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+Math.floor(money*.10)+' (10% of your cash). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
+    var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+salvageFee(money)+' (10% of your cash, up to $'+SALVAGE_FEE_CAP+'). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
       '<div class="hc-front hc-sky"><small>Weather</small><div>'+
       p3Btn('weather-clear','Clear','sun')+p3Btn('weather-rain','Rain','weather')+p3Btn('weather-storm','Thunder','storm')+p3Btn('weather-snow','Snow','snow')+p3Btn('weather-squall','Squall','wind')+'</div>'+
       '<small>Wind  /  24-second gusts</small><div>'+p3Btn('wind-west','Blow west','west')+p3Btn('wind-auto','Natural','wind')+p3Btn('wind-east','Blow east','arrow')+'</div>'+
       '<small>Time of day</small><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div>'+
-      '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':p3Bench(tier);
-    p3El.desk.innerHTML='<div class="hc-window '+page+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header><h2>'+title+'</h2><span>$'+money.toLocaleString('en-US')+'</span>'+p3Icon('shell')+p3.shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
-      inner+'<footer>'+ (page==='book'?p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Outfit','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
-      p3Btn('book','Journal','map','J')+(p3Town()?p3Btn('shop','Town shop','gear'):p3Btn('rescue','Get home','line')) )+'<span>'+(saveLastOk?GAME_VERSION:'Save failed')+'</span></footer></div>';
+      '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':page==='earth'?p3EarthBench():page==='valley'?'':page==='counter'?storeCounter():page==='supply'||page==='exhaust'?storeSundryBench(page):p3Bench(tier);
+    if(page==='valley'){title='Valley map';inner=valleyBook();}
+    if(page==='earth') title='Earth buyer';
+    if(trading)title=atStoreCounter()?'Station Store':'Store catalog';
+    var offer=(page==='rig'||page==='counter')&&millOpenForTrade()&&atStoreCounter()&&paydirtRawCount()?
+      p3Btn('earth','Sell earth · '+paydirtRawCount(),'cash'):'';
+    var nav=page==='earth'?p3Btn('earth-back','Back','west'):page==='book'?
+      p3Btn('hints',p3.hints?'Hide tips':'Show tips','eye')+p3Btn('catalog','Collection','prism')+p3Btn('rig','Store','gear','G')+(!p3Town()?p3Btn('rescue','Get home','line'):''):
+      trading?offer+(page==='counter'&&storeTicket&&(cargo.length||oilGallons)?p3Btn('store-counter','Remaining haul','cargo'):'')+
+        (page==='counter'?p3Btn('close-shop','Back to rig','west','Esc'):p3Btn('store-counter','Back to counter','west'))+(!p3Town()?p3Btn('rescue','Get home','line'):''):
+      p3Btn('book','Journal','map','J')+p3Btn('rig','Store','gear','G');
+    var shells=bathsOpenForTrade()||p3.shells?p3Icon('shell')+p3.shells:'';
+    var front=trading?'<canvas class="store-front" width="156" height="148" aria-hidden="true"></canvas>':'';
+    p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2><span>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
+      (trading?storeTabs(page):'')+inner+'<footer>'+nav+'<span>'+(saveLastOk?GAME_VERSION:'Save failed')+'</span></footer></div>';
+    if(trading)storePaint(page);
+    if(page==='valley')valleyPlot();
+    if(page==='earth'){
+      p3El.desk.querySelector('[data-scoops]').addEventListener('input',p3EarthQuote);
+      p3EarthQuote();
+    }
     var nc=p3El.desk.querySelector('.hc-list');
     if(nc){
       nc.scrollTop=y;
-      // Reopening the catalogue should reveal the last fitted or viewed
-      // part even when the toolbar has reduced the available height.
       var selectedPart=nc.querySelector('[aria-pressed="true"]');
       if(selectedPart)selectedPart.scrollIntoView({block:'nearest',inline:'nearest'});
     }
-    var target=null;
+    var target=page==='counter'?p3El.desk.querySelector('[data-hc="store-sell"]:enabled,[data-hc="store-counter"]:not([aria-pressed])'):null;
     if(page==='rig'&&p3Tab==='drill'){
       p3DrawDrills();
       var active=p3El.desk.querySelector('.hc-drill-rack [aria-pressed="true"]');
-      if(active.parentElement.scrollWidth>active.parentElement.clientWidth)active.scrollIntoView({block:'nearest',inline:'nearest'});
-      if(tier)target=active;
+      if(active&&active.parentElement.scrollWidth>active.parentElement.clientWidth)active.scrollIntoView({block:'nearest',inline:'nearest'});
+      if(tier)target=active||p3El.desk.querySelector('.installed .hc-buy');
     }
     (target||p3El.desk.querySelector('[data-hc="close"]')).focus({preventScroll:true});
   }
@@ -82449,7 +84781,7 @@
   window.__creek={info:function(){
     return !p3?null:{version:GAME_VERSION,pearls:hollowsFound(),shells:p3.shells,guests:bathServed,jet:p3.pump,signal:p3.signal,winch:p3.recall,
       door:p3Pane,room:bathMode?'baths':sluiceStationOpen?'mill':'field',temp:Math.round(bathThermalTemperature()*10)/10,litres:Math.floor(bathWater/100),
-      bulk:paydirtUsed()+paydirtStored(),slimes:jelloBodies.filter(function(b){return b.surfaceSlime;}).map(function(b){return b.surfaceSlime.id;}),weather:rain.climate.kind};
+      oreSales:p3.oreSales,mill:millOpenForTrade(),baths:bathsOpenForTrade(),bulk:paydirtUsed()+paydirtStored(),slimes:jelloBodies.filter(function(b){return b.surfaceSlime;}).map(function(b){return b.surfaceSlime.id;}),weather:rain.climate.kind};
   }};
   // Mining has one live readout. Cargo holds the itemised record (I).
   // No per-tile toast queue, and no backlog to play after a charge.
@@ -82590,7 +84922,7 @@
     }
     if (miningWarning) {
       var warning = miningWarning.label;
-      if (find) warning = warning.replace('. Dock to unload.', '').replace(' lost. Cargo full.', ' lost.');
+      if (find) warning = warning.replace('. Sell at the store.', '').replace(' lost. Cargo full.', ' lost.');
       miningPart(el, 'i', warning);
     }
     miningDirty = false;
@@ -82653,6 +84985,198 @@
     var remaining = Math.max(miningFind && miningMode !== 'off' ? miningFind.left : 0,
       miningWarning ? miningWarning.left : 0);
     el.classList.toggle('fading', remaining < 0.2);
+  }
+  // The journal reads the live grid. The map only inks a connected cut in an
+  // explored patch, so a deep cavity can't give itself away through a wall.
+  var valleyClose=false;
+  function valleyLocation(){
+    return {x:Math.floor((player.x+PLAYER_W*.5)/TILE),d:Math.floor((player.y+PLAYER_H+.1)/TILE)-SKY_ROWS};
+  }
+  function valleyRoutes(){
+    if(!valley)return [];
+    var a=valley.sites.filter(function(s){return valley.found[s.key]}).slice();
+    if(valley.anchor)a.unshift({key:'anchor',label:'Amber root',color:'#fab364',x:valley.anchor.x,d:valley.anchor.d});
+    if(valley.line&&!valleyFloor(valley.line))valley.line=valleyNextLanding(valley.line);
+    if(valley.line)a.unshift({key:'line',label:'Last winch',color:'#ffe19a',x:valley.line.x,d:valley.line.d});
+    return a;
+  }
+  function valleyFloor(s){
+    // Search along this ledge after digging. Never deliver into rock, into
+    // a different sealed cavern, or into a shaft the player has opened up.
+    for(var off=0;off<12;off++)for(var k=0;k<2;k++){
+      var c=s.x+(k?off:-off),r=SKY_ROWS+s.d;
+      if(c<0||c>=COLS||r<SKY_ROWS||r>=TOTAL_ROWS)continue;
+      if(!lightArr[(r-1)*COLS+c]||!tileAt(r,c))continue;
+      var x=(c+.5)*TILE-PLAYER_W/2,y=r*TILE-PLAYER_H;
+      if(!solidAt(x,y,PLAYER_W,PLAYER_H))return {x:x,y:y};
+    }
+    return null;
+  }
+  function valleyNextLanding(old){
+    // Walk down the original, lit shaft. Never skip an intact wall or
+    // deliver the rig into an isolated pocket underneath it.
+    if(!old)return null;
+    for(var d=old.d;d<=1200;d++){
+      var r=SKY_ROWS+d;
+      if(!lightArr[(r-1)*COLS+old.x])break;
+      if(tileAt(r,old.x)){
+        var ledge={x:old.x,d:d};
+        return valleyFloor(ledge)?ledge:null;
+      }
+    }
+    return null;
+  }
+  function valleyRide(op){
+    if(p3Pane!=='valley'||!valley)return;
+    if(op==='zoom'){valleyClose=!valleyClose;p3Open('valley');return;}
+    var here=valleyLocation();
+    if(op==='plant'){
+      if(!valley.found.root||!player.onGround||here.d<2||here.d>1200||!valleyFloor(here))return;
+      valley.anchor=here;valley.noteTime=0;saveNow('valley-anchor');sfxPlay('ring-collect');
+      p3Open('valley');return;
+    }
+    var s=valleyRoutes().find(function(a){return a.key===op});
+    if(!s||!p3Town()||!p3.recall||here.d>0||!player.onGround)return;
+    var pos=valleyFloor(s);if(!pos)return;
+    if(s.key!=='anchor'&&s.key!=='line'&&!s.free&&!valley.rigged[s.key]){
+      if(!p3.shells)return;
+      p3.shells--;valley.rigged[s.key]=true;
+    }
+    p3Close();surfaceSlimeGrabEnd(undefined,true);siphonStop();
+    drilling=null;player.drillGlideLockX=player.drillGlideLockY=null;
+    player.drillGlideT=0;player.thrustSpool=0;player.vx=player.vy=0;
+    player.renderX=player.x=pos.x;player.renderY=player.y=pos.y;
+    valley.noteTime=0;p3.hold=0;cam.snap=true;resetFlightBank();resetLandingFeedback();
+    for(var j=0;j<18;j++)p3Burst(player.x+11,player.y+14,s.color);
+    sfxPlay('ui-confirm');showMsg(s.label+'    ·    U to winch home');
+    saveNow('valley-line');
+  }
+  function valleyBook(){
+    if(!valley)return '<div class="hc-front">No chart for this region.</div>';
+    var v=valley,here=valleyLocation(),ashore=p3Town()&&player.onGround&&here.d<=0;
+    var trail=valleyRoutes();
+    var location=(here.x===DECK_CENTER_COL?'Town':Math.abs(here.x-DECK_CENTER_COL)+' m '+(here.x<DECK_CENTER_COL?'west':'east'))+'   ·   '+(here.d>=0?here.d+' m deep':-here.d+' m up');
+    var text='<div class="vl-grid"><div class="vl-chart"><div class="vl-pos">'+location+
+      '<button data-hc="route-zoom">'+(valleyClose?'Whole valley':'Near rig')+'</button></div>'+
+      '<canvas width="1400" height="1248" id="valley-paper" aria-label="Mine cross-section. Your rig is the gold circle. Explored tunnels are mint."></canvas>'+
+      '<div class="vl-key"><span>● &nbsp;Rig</span><span>━ &nbsp;Open ground</span><span>◆ &nbsp;Discovery</span></div></div><article>';
+    if(trail.length){
+      text+='<small>Return lines</small><p>'+(p3.recall?(ashore?'U from a ledge leaves a free line. Spend a shell to keep a discovery linked.':'Stand in town to ride a line from the surface.'):'Fit the rescue winch in town to use these routes.')+'</p>';
+      trail.forEach(function(s){
+        var ready=s.free||v.rigged[s.key]||s.key==='anchor'||s.key==='line',ok=valleyFloor(s);
+        var label=(!ok?'Ledge lost':ready?'Ride':'1 shell');
+        text+='<button class="vl-link" data-hc="route-'+s.key+'" '+(!p3.recall||!ashore||!ok||(!ready&&!p3.shells)?'disabled':'')+'><span>'+s.label+'<small>'+s.d+' m</small></span><b>'+label+'</b></button>';
+      });
+    }
+    if(v.found.root){
+      text+='<h4>Amber root</h4><p>Keep one ledge for the trip back. Move it whenever you find a better spot.</p>'+
+        '<button class="vl-link" data-hc="route-plant" '+(!player.onGround||here.d<2||!valleyFloor(here)?'disabled':'')+'>'+(v.anchor?'Move root here':'Root here')+p3Icon('down')+'</button>';
+    }
+    if(v.found.echo)text+='<h4>Echo</h4><p>Land underground. A blue ripple marks nearby sealed air.</p>';
+    if(v.found.sight)text+='<h4>Second sight</h4><p>Your lamp looks for buried ore when the rig rests.</p>';
+    var notes=v.sites.filter(function(s){if(s.deep)return !v.found[s.key]&&depthRecord>=s.deep;return !v.found[s.key]&&(s.key==='bloom'?v.found.shell:s.key!=='shell'||depthRecord>=275||seamComplete)});
+    if(notes.length){
+      text+='<small>Word around town</small>';
+      notes.forEach(function(s){
+        text+='<h4>'+(s.deep?s.label:s.key==='shell'?'The old floor':s.key==='bloom'?'Below the grove':s.key==='choir'?'West · 226 m':'East · 231 m')+'</h4><p>'+s.hint+'</p>';
+      });
+    }
+    if(v.found.mend)text+='<h4>Shell Beds</h4><p>Rest against a soft slime to repair your hull underground.</p>';
+    if(v.found.turbine)text+='<h4>Water drive</h4><p>Immerse the cab and release the drill to recharge.</p>';
+    if(v.found.crossed)text+='<h4>Starfall</h4><p>Hard landings no longer damage the rig. The gap under the two ledges leads home.</p>';
+    if(!trail.length)text+='<h4>Reading the chart</h4><p>Follow the pale marks left by your tunnels. Find a landing in a distant cavern to open a return line.</p>';
+    if(hollowsNext())text+='<h4>Mineral trail</h4><p>'+hollowsNext().rumor+'</p>';
+    return text+'</article></div>';
+  }
+  function valleyPlot(){
+    var el=document.getElementById('valley-paper');if(!el||!valley)return;
+    var g=el.getContext('2d'),here=valleyLocation(),v=valley;
+    var w=valleyClose?138:640,h=valleyClose?115:1200;
+    var left=Math.floor(Math.min(640-w,Math.max(0,here.x-w/2)));
+    var top=Math.floor(Math.min(1200-h,Math.max(0,here.d-h/2)));
+    var px=633/w,py=518/h;
+    function X(x){return 48+(x-left+.5)*px}
+    function Y(y){return 61+(y-top)*py}
+    g.scale(2,2);
+    g.fillStyle='#0d1a21';g.fillRect(0,0,700,624);
+    g.save();g.beginPath();g.rect(48,0,634,580);g.clip();
+    var tints=['#302c26','#283036','#1f2931','#1d3441','#372a2d','#30232d','#3e3027','#152e43','#221e3b'];
+    var stops=[0,60,130,200,270,340,550,760,990,1200],seed=hollowSeed(8816);
+    for(var i=0;i<tints.length;i++){
+      var y1=Y(stops[i]),y2=Y(stops[i+1]);
+      if(y1>580||y2<61)continue;
+      g.fillStyle=tints[i];g.fillRect(48,Math.max(61,y1),634,y2-Math.max(61,y1)+1);
+      for(var j=0;j<29;j++){
+        var ty=y1+(y2-y1)*j/29;
+        if(ty<61||ty>602)continue;
+        g.beginPath();
+        for(var x=48;x<=696;x+=6){
+          var y=ty+Math.sin(.034*x+i)*5+2*Math.sin(.08*x-j*.18)+seed();
+          g.lineTo(x,y);
+        }
+        g.strokeStyle=j%3?'#ffffff07':'#060e1855';g.lineWidth=1.3;g.stroke();
+      }
+    }
+    if(!top){
+      for(var k=0;k<3;k++){
+        g.beginPath();g.moveTo(48,61);
+        for(x=48;x<=685;x+=3)g.lineTo(x,46+k*6+Math.sin(x*.06+k)*7+Math.sin(x*.19)*2+seed()*5);
+        g.lineTo(685,61);g.fillStyle=['#294956','#356369','#477773'][k];g.fill();
+      }
+      hollowLine(g,48,61,684,61,'#87baa2',1.8);
+    }
+    g.fillStyle='#000c12aa';
+    for(var c=left;c<left+w;c++){
+      for(var d=Math.max(top,400);d<top+h;d++){
+        var cell=world[SKY_ROWS+d][c];
+        if(cell&&cell.type==='bedrock'){
+          var start=d;
+          while(d+1<top+h&&world[SKY_ROWS+d+1][c]&&world[SKY_ROWS+d+1][c].type==='bedrock')d++;
+          g.fillRect(X(c)-px/2,Y(start),px+.3,Y(d+1)-Y(start));
+        }
+      }
+    }
+    for(var d=top;d<top+h;d++){
+      var r=d+SKY_ROWS;
+      for(c=left;c<left+w;c++){
+        if(world[r][c]||!lightArr[r*COLS+c])continue;
+        var dug=terrainClearedKinds[r+':'+c];
+        if(!dug&&!v.tiles[(d>>3)*80+(c>>3)])continue;
+        g.fillStyle=dug?'#ffdfa6':'#82cbaa';g.fillRect(X(c)-px/2,Y(d),px+.55,py+.55);
+      }
+    }
+    g.restore();g.font='13px Menlo,monospace';g.textAlign='right';
+    var step=valleyClose?20:100;
+    for(var j=Math.ceil(top/step)*step;j<=top+h;j+=step){
+      g.fillStyle='#9eb1b4';g.fillText(j+'m',42,Y(j)+4);
+      hollowLine(g,48,Y(j),681,Y(j),'#b8d0cd28',1);
+    }
+    g.textAlign='center';
+    function pin(c,d,label,color){
+      if(c<left||c>=left+w||d<top||d>top+h)return;
+      var x=X(c),y=Y(d);hollowDisk(g,x,y,7,'#132431');
+      hollowPoly(g,[x-5,y,x,y-6,x+5,y,x,y+6],color);
+      if(label){
+        var lx=Math.max(113,Math.min(616,x)),ly=y<90||y>552?y-22:y+22;
+        g.font='bold 15px Helvetica,Arial';var width=g.measureText(label).width;
+        g.fillStyle='#13232ced';g.fillRect(lx-width/2-6,ly-14,width+12,19);
+        g.fillStyle=color;g.fillText(label,lx,ly);
+      }
+    }
+    pin(DECK_CENTER_COL,0,'Town','#fae7c7');
+    pin(93,0,'West ridge','#92e0f0');pin(550,0,'East grove','#ffbd76');
+    hollowsSites.forEach(function(s){if(s.visited)pin(s.c,s.depth-2,valleyClose?s.name:'',s.pal[2])});
+    var stopsHere=valleyRoutes();
+    stopsHere.forEach(function(s){
+      if((s.key==='anchor'||s.key==='line')&&stopsHere.some(function(a){return a!==s&&Math.abs(a.x-s.x)*px<82&&Math.abs(a.d-s.d)*py<22}))return;
+      pin(s.x,s.d,s.label,s.color);
+    });
+    if(seamComplete)pin(DECK_CENTER_COL,398,'The Break','#e3bbff');
+    x=X(here.x);y=Y(Math.max(top,Math.min(top+h,here.d)));
+    hollowDisk(g,x,y,10,'#f9b256');hollowDisk(g,x,y,7,'#193036');hollowDisk(g,x,y,4,'#ffdb96');
+    g.textAlign='left';g.fillStyle='#a1b4af';g.font='14px Menlo,monospace';
+    g.fillText('W',48,606);g.textAlign='right';g.fillText('E',682,606);
+    g.textAlign='center';g.fillText('←    '+w+' m    →',363,606);
   }
   /* Compact live evidence. Detailed inventories stay behind one button. */
   var perfPanel = null;
@@ -83032,7 +85556,7 @@
     ctx.fillText(balText, viewW / 2, cy + 3);
     cy += 24;
 
-    // ---- Action row: SELL only (refuel/repair happens at the pump pad) ----
+    // ---- Action row: SELL ----
     var actionH = 38;
     var actionW = L.boxW - 32;       // full-width sell button
     var actionX1 = L.boxX + 16;
@@ -83065,7 +85589,7 @@
     // Pump-pad hint (replaces the old REFUEL & REPAIR shop button)
     ctx.font = '10px ' + UI_FONT;
     ctx.fillStyle = '#7e7460';
-    ctx.fillText('Refuel & repair: drive onto the pump pad outside', viewW / 2, cy + 8);
+    ctx.fillText('Stop on the striped pad for free fuel.', viewW / 2, cy + 8);
     cy += 18;
 
     // ---- Upgrade items (scrollable viewport) ----
@@ -93953,6 +96477,7 @@
   }
 
   function surfaceSlimeMuscleStep(b, h) {
+    if (b.surfaceSlime.journey && b.surfaceSlime.journey.lift) migrationLift(b, h);
     if (typeof softIntentBody === 'function' && softIntentBody(b)) return softIntentMuscleStep(b, h);
     var m = b.surfaceSlime, dt = h / JELLO_TIMESCALE;
     m.lastMuscleX.set(b.muscleX); m.lastMuscleY.set(b.muscleY);
@@ -94130,6 +96655,174 @@
     }
     m.contacts = contacts;
   }
+  // Bath-born guests take the dusk wind home. The local resident and creatures
+  // hatched in the mine are separate populations. Only a discharged guest (or
+  // a surface visitor from a save that predates journeys) gets a travel clock.
+  function migrationJoin(b, identity) {
+    var data = identity.journey;
+    var legacy = data === undefined && identity.id > 0 && identity.home !== undefined &&
+      Number.isFinite(identity.y) && identity.y < (SKY_ROWS + 4) * TILE;
+    if (!identity.bathed && !legacy && !Array.isArray(data)) return;
+    function read(i) {
+      return data && Number.isFinite(data[i]) ? Math.max(0, Math.min(3600, data[i])) : 0;
+    }
+    b.surfaceSlime.journey = {
+      age: read(0), quiet: read(1), flight: read(2), lift: 0, wind: 0, rise: 0, touched: 0
+    };
+  }
+
+  function migrationPlaying(b, j) {
+    if (b._grabbed || b._carried || (surfaceSlimeGrip && surfaceSlimeGrip.body === b)) return true;
+    if (b._plyMs && b._plyMs !== j.touched) { j.touched = b._plyMs; return true; }
+    if (bathMode || !player || !jelloBodyOnCamera(b)) return false;
+    if (b._softRigContactFrame === jelloFrameNo) return true;
+    var dx = b.cx - player.x - PLAYER_W / 2, dy = b.cy - player.y - PLAYER_H / 2;
+    if (Math.abs(dx) < 45 && Math.abs(dy) < 53) return true;
+    if (p4Fan.power > 0.05 && p4FanForce(b.cx, b.cy) > 0.02) return true;
+    if (p3Jet.armed && p3Jet.force > 0.05) {
+      var c = Math.cos(p3Jet.angle), s = Math.sin(p3Jet.angle), along = dx * c + dy * s;
+      if (along > -24 && along < 330 && Math.abs(dx * s - dy * c) < 52) return true;
+    }
+    return false;
+  }
+
+  function migrationHeadroom(b) {
+    var row = Math.floor(b.cy / TILE);
+    if (row > SKY_ROWS + 4) return false;
+    for (var r = SKY_ROWS; r <= row; r++) {
+      if (tileAt(r, Math.floor(b.cx / TILE))) return false;
+    }
+    return true;
+  }
+
+  function migrationTick(dt) {
+    if (!ENABLE_JELLO || softPlayEnabled || gamePaused || gameOver || gameWon ||
+        shopState !== 'closed' || !(dt > 0) || !jelloBodies.length) return;
+    dt = Math.min(dt, 0.05);
+    var queued = bathGuests.some(function (g) { return g.st === 'exit' && g.t > 2; });
+    // The landing windows can fill up well before the lattice budget does.
+    // Let older groups go first if a guest has been waiting for a clear door.
+    var high = jelloBodies.length >= JELLO_MAX_BODIES - 4 || jelloCount > JELLO_MAX_POINTS - 300;
+    var wave = 0, removed = false;
+    for (var i = 0; i < jelloBodies.length; i++) {
+      var b = jelloBodies[i], m = b.surfaceSlime, j = m && m.journey;
+      if (!j) continue;
+      j.age += dt;
+      if (migrationPlaying(b, j)) {
+        if (j.lift) surfaceSlimeDetach(b, 0.5);
+        j.quiet = j.flight = j.lift = 0;
+        continue;
+      }
+      j.quiet += dt;
+      var near = !bathMode && jelloBodyOnCamera(b);
+      if (!j.flight) {
+        var dusk = timeOfDay >= 0.714 + m.seed * 0.016 && timeOfDay < 0.81;
+        var atDoor = queued && Math.abs(b.cx - (banyaDoorX0 + banyaDoorX1) / 2) < 200;
+        if (wave >= 5 || j.quiet < 14 || j.age < 25 + 13 * m.seed) continue;
+        if (!dusk && !high && !atDoor && j.age < DAY_CYCLE_SECONDS * 1.15) continue;
+        // Never pull a guest through a ceiling. Keep underground visitors
+        // unless the solver is full and their area is no longer being played.
+        if (!migrationHeadroom(b) && !(high && !near)) continue;
+        if (near && (Math.hypot(b.vx,b.vy) * JELLO_TIMESCALE > 63 || m.climb)) continue;
+      }
+      wave++;
+      j.flight += dt;
+      if ((!near && j.flight > 10 + 2 * m.seed) || b.cy < -TILE * 150) {
+        // Before updateJello builds its active set, just like a bath recall.
+        jelloBodies.splice(i--, 1);
+        removed = true;
+        continue;
+      }
+      if (!near) { j.lift = 0; continue; }
+      if (!j.lift) surfaceSlimeDetach(b, 0.5);
+      m.detach = 0.5;
+      b.sleeping = false; b.sleepFrames = 0;
+      var u = Math.min(1, j.flight / (2.5 + m.seed));
+      j.lift = u * u * (3 - 2 * u);
+      p4AirAt(b.cx, b.cy);
+      var phase = m.seed * 43 + j.flight * 1.65;
+      j.wind = 0.54 * p4AirX + 16 * Math.cos(phase);
+      j.rise = 89 + 37 * m.seed + 9 * Math.sin(phase) - 0.19 * p4AirY;
+      // A narrow ledge can trap a shoulder. Rest, then try on a later wind.
+      if (j.flight > 10 && b.cy > (SKY_ROWS - 2) * TILE) {
+        j.flight = j.quiet = j.lift = 0;
+      }
+    }
+    if (removed) jelloCount = jelloTotalPoints();
+  }
+
+  // Each material point feels the same moving air as snow. Gas collects
+  // towards the upper skin, letting a heavy lower edge peel off the ground.
+  // Inject acceleration through the Verlet history before the normal solve.
+  function migrationLift(b, h) {
+    var j = b.surfaceSlime.journey;
+    if (b._grabbed || b._carried) return;
+    var dt = h / JELLO_TIMESCALE, k = j.lift * dt * dt;
+    var lift = JELLO_GRAVITY + 3.6 * (j.rise + b.vy * JELLO_TIMESCALE);
+    var wind = 2.7 * (j.wind - b.vx * JELLO_TIMESCALE);
+    var top = 3.2 * (1 - j.lift * 0.67);
+    for (var i = 0; i < b.n; i++) {
+      b.ox[i] -= k * wind;
+      b.oy[i] += k * (lift + top * (b.cy - b.py[i]));
+    }
+  }
+
+  // Drawn inside the live gel outline ahead of its eye. A stroke is lit on
+  // the side facing the sky, so even the tiniest inclusions read as hollow.
+  function migrationBubbles(b) {
+    var m = b.surfaceSlime, j = m.journey, r = m.radius;
+    var t = j.flight, brightness = Math.min(1, t * 1.8);
+    ctx.save();
+    ctx.lineWidth = 0.8;
+    for (var k = 0; k < 17; k++) {
+      var phase = k * 4.863 + m.seed * 35, v = (t * (0.44 + 0.19 * Math.cos(phase)) + k * 0.23) % 1;
+      var x = b.cx + r * (0.73 * Math.cos(phase) + 0.1 * Math.sin(phase + 8 * v));
+      var y = b.cy + r * (0.91 - 1.9 * v);
+      var size = 0.9 + (k % 4) * 0.48 + v;
+      ctx.globalAlpha = brightness * Math.sin(v * Math.PI) * 0.82;
+      ctx.beginPath(); ctx.arc(x,y,size,0,Math.PI*2);
+      ctx.strokeStyle = '#f8fff3'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(x - size * 0.35,y - size * 0.36,size * 0.32,0,Math.PI*2);
+      ctx.fillStyle = '#fffadd'; ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function migrationSky() {
+    if (bathMode || softPlayEnabled || !ENABLE_JELLO || cam.y > (SKY_ROWS + 5) * TILE) return;
+    ctx.save();
+    for (var i = 0; i < jelloBodies.length; i++) {
+      var b = jelloBodies[i], m = b.surfaceSlime, j = m && m.journey;
+      if (!j || !j.lift || !jelloBodyOnCamera(b)) continue;
+      var hue = 'hsl(' + m.hue + ',75%,82%)', radius = m.radius;
+      var glow = ctx.createRadialGradient(b.cx,b.cy,radius*.7,b.cx,b.cy,radius*2.5);
+      glow.addColorStop(0, hue); glow.addColorStop(1, 'hsla(' + m.hue + ',75%,82%,0)');
+      ctx.globalAlpha = j.lift * .32; ctx.fillStyle = glow;
+      ctx.fillRect(b.cx-radius*2.5,b.cy-radius*2.5,5*radius,5*radius);
+      for (var p = 0; p < 11; p++) {
+        var v = (j.flight * .94 + p * .341) % 1, a = p * 5.94 + m.seed * 13;
+        var x = b.cx + Math.sin(a + v * 1.9) * (radius + 13 * v) - j.wind * v * .36;
+        var y = b.cy + radius * .52 + v * Math.min(111,Math.max(0,(SKY_ROWS*TILE-b.cy)*.6));
+        if (y > SKY_ROWS * TILE - 2) continue;
+        ctx.globalAlpha = j.lift * (1-v) * .93;
+        ctx.beginPath(); ctx.arc(x,y,.8 + (p % 3) * .85,0,Math.PI*2);
+        ctx.strokeStyle = hue; ctx.lineWidth = 1.2; ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Later arrivals keep a stable name through a recall or a save.
+  function migrationName(id) {
+    var onset = ['Lu','Ne','Bo','Ka','Ti','Ru','Mi','Su','Pe','Do','Ta','Ke','No','Fa','Pi','Na',
+                 'Ro','Lo','Va','Mo','Se','Nu','Li','To','Ve','Wi','Ko','Pa','Ki','Si','Ma','Tu'];
+    var tail = ['mi','ri','na','no','lu','la','lio','nie','li','ko','ma','lae','to','sy','lo','nu',
+                'rie','noa','riq','lin','sa','bo','vee','jo','va','sha','tie','su','be','me','ru','ke'];
+    var n = Math.floor(id) - 16, code = (n * 397 + 86) % 1024;
+    var name = onset[code % 32], extra = Math.floor(n / 1024);
+    while (extra > 0) { name += onset[(extra - 1) % 32].toLowerCase(); extra = Math.floor((extra - 1) / 32); }
+    return name + tail[Math.floor(code / 32)];
+  }
   /* ---- Bath-born surface slimes ----
      These residents use the shared XPBD lattice, terrain/rig contacts, jets,
      pressure, and inter-body solve. Travelling muscles work against skin grips.
@@ -94184,6 +96877,7 @@
     jelloComputeRest(b); jelloInstallSpringHealthMesh(b); jelloShadeAnchors(b);
     jelloUpdateBody(b, JELLO_H);
     surfaceSlimeMotorInit(b);
+    if (typeof migrationJoin === 'function') migrationJoin(b, identity);
     return b;
   }
 
@@ -94229,6 +96923,7 @@
     surfaceSlimeGuests.length = 0;
     if (surfaceSlimeGrip && (bathMode || gamePaused || gameOver || gameWon ||
         shopState !== 'closed' || jelloBodies.indexOf(surfaceSlimeGrip.body) < 0)) surfaceSlimeGrabEnd(undefined, true);
+    if (typeof migrationTick === 'function') migrationTick(dt);
     if (!ENABLE_JELLO || bathMode || gameOver || gameWon || !(dt > 0)) return;
     surfaceSlimeSeed();
     dt = Math.min(dt, 0.05);
@@ -94335,6 +97030,7 @@
   }
 
   function surfaceSlimeDrawEye(b) {
+    if (b.surfaceSlime.journey && b.surfaceSlime.journey.flight) migrationBubbles(b);
     if (typeof softPresentationDrawEye === 'function' && softPresentationDrawEye(b)) return;
     var m = b.surfaceSlime;
     // Left stretch (sqrt(M M^T)) keeps the cup round under pure rotation but
@@ -94544,7 +97240,9 @@
   function surfaceSlimeSave() {
     return { seeded: surfaceSlimesSeeded, residents: jelloBodies.filter(function (b) { return !!b.surfaceSlime; }).map(function (b) {
       var m = b.surfaceSlime;
-      return { id: m.id, seed: m.seed, r: m.radius, hue: m.hue, home: m.home, x: b.cx, y: b.cy };
+      var j = m.journey;
+      return { id: m.id, seed: m.seed, r: m.radius, hue: m.hue, home: m.home, x: b.cx, y: b.cy,
+        journey: j ? [j.age, j.quiet, j.flight] : null };
     }) };
   }
 
@@ -94566,7 +97264,7 @@
     var seen = {};
     data.residents.slice(0, JELLO_MAX_BODIES).forEach(function (s) {
       if (!s || !isFinite(s.x + s.y) || s.x < 0 || s.x > COLS * TILE ||
-          s.y < -TILE * 32 || s.y > TOTAL_ROWS * TILE || seen[s.id]) return;
+          s.y < -TILE * (s.journey ? 150 : 32) || s.y > TOTAL_ROWS * TILE || seen[s.id]) return;
       seen[s.id] = true; surfaceSlimeBuild(s.x, s.y, s);
     });
   }
@@ -94576,7 +97274,10 @@
      without ever feeding render deformation back into collision energy.
      These are guests, independent of the parked underground NPC brains. */
   var skySlimes = [];
-  var SKY_SLIME_FIRST_DELAY = 6; // First fall is 30s before the opening sunset.
+  // No automatic visitors in the main game while their introduction is undecided.
+  // The standalone bathhouse preview still needs a stream of guests.
+  var SKY_SLIME_AUTO_ARRIVALS = typeof bathPreview !== 'undefined' && bathPreview;
+  var SKY_SLIME_FIRST_DELAY = 6;
   var skySlimeNext = SKY_SLIME_FIRST_DELAY;
   var skySlimeFirstArrival = true;
   var skySlimeSerial = 1;
@@ -94699,7 +97400,7 @@
     skySlimeDust.length = 0;
     skySlimeSerial = data && isFinite(data.serial) ? Math.max(1, data.serial) : 1;
     skySlimeNext = data && isFinite(data.next) ? skySlimeClamp(data.next, 3, 100) : 7;
-    // Existing saves retain their normal surface-only arrival schedule.
+    // Preserve the timer for saves without letting a reload start it.
     skySlimeFirstArrival = !!(data && data.firstArrival === true);
     var list = Array.isArray(data) ? data : data && data.slimes;
     if (!Array.isArray(list)) return;
@@ -95168,7 +97869,9 @@
 
   function skySlimeVisitTick(dt) {
     if (typeof ENABLE_BATH === 'undefined' || !ENABLE_BATH || !bathPickSite()) return;
-    var door = (banyaDoorX0 + banyaDoorX1) * 0.5;
+    var open = bathsOpenForTrade();
+    // Until the lodge opens, keep the visitors at play in the street.
+    var door = open ? (banyaDoorX0 + banyaDoorX1) * 0.5 : (DECK_CENTER_COL + 5) * TILE;
     for (var i = skySlimes.length - 1; i >= 0; i--) {
       var s = skySlimes[i];
       s.hopIn -= dt;
@@ -95188,7 +97891,8 @@
         }
         continue;
       }
-      if (s.visit === 'wander' && s.visitT > 7 + s.seed * 6) {
+      if (!open && s.visit === 'seek') { s.visit = 'wander'; s.visitT = 0; }
+      if (open && s.visit === 'wander' && s.visitT > 7 + s.seed * 6) {
         s.visit = 'seek'; s.visitT = 0;
       }
       if (s.visit === 'depart' && (s.visitT > 14 || Math.abs(s.x - s.departX) > TILE * 9)) {
@@ -95234,10 +97938,8 @@
   function skySlimeTick(dt) {
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.1);
-    // The opening fall keeps its appointment while the rig is mining.
-    // Later arrivals retain the surface-only schedule and population cap.
     var carried = typeof siphon !== 'undefined' && siphon && siphon.passenger ? 1 : 0;
-    if (player && (skySlimeFirstArrival || player.y < (SKY_ROWS + 6) * TILE) &&
+    if (SKY_SLIME_AUTO_ARRIVALS && player && (skySlimeFirstArrival || player.y < (SKY_ROWS + 6) * TILE) &&
         skySlimes.length + carried < SKY_SLIME_MAX) {
       skySlimeNext -= dt;
       if (skySlimeNext <= 0 && skySlimeSpawn()) {
@@ -95571,6 +98273,7 @@
   }
 
   function skySlimeDraw() {
+    if (typeof migrationSky === 'function') migrationSky();
     ctx.save();
     for (var i = 0; i < skySlimes.length; i++) {
       var s = skySlimes[i];
@@ -96476,6 +99179,7 @@
     if (typeof p3Refresh === 'function') p3Refresh();
     if (perfFrameSamples.length && (p3Pane || cargoManifestOpen || sluiceStationOpen || ledgerOpen)) resetFrameRateReadout();
     if (p3Pane) {
+      if(typeof gamepadTick==='function')gamepadTick(dt);
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
       return;
     }
@@ -96576,7 +99280,7 @@
         restartConfirmT = 3.0;
         // dur pins the radio line (058) to the confirm window so the
         // prompt never outlives the timer it describes.
-        showMsg(gameOver ? 'Press R again to recover the rig' : 'Press R again: return to town (lose cargo, 10% fee)', true, { dur: 3.0 });
+        showMsg(gameOver ? 'Press R again to recover the rig' : 'Press R again to return to town (lose cargo and $' + salvageFee(money) + ')', true, { dur: 3.0 });
       }
     }
 
@@ -96776,7 +99480,7 @@
       keys['y'] = keys['Y'] = false;
       if (devMode && typeof devLoadTestHaul === 'function') {
         devLoadTestHaul();
-        showMsg('Test haul loaded (Y) — roll onto the pump pad to sell');
+        showMsg('Test haul loaded. Take it to the store.');
       }
     }
     // 'C' (dev, v25.16): drop ONE tile-sized cube in a RANDOM colour near the
@@ -96864,10 +99568,10 @@
       // press Enter or E (players reflexively try both; P too). The old
       // press-UP trick is gone. Clicking/tapping the building works from
       // anywhere it is on screen (see processPointerDown).
-      var pressEnter = !!(keys['Enter'] || keys['e'] || keys['E'] ||
-                          keys['p'] || keys['P']);
+      var pressEnter = !!(keys['Enter'] || keys['e'] || keys['E']);
       if (shopState === 'closed' && pressEnter && playerInShopEntryArea()) {
         enterShopFloor();
+        if(p3Pane){gameRafId=demoActivity.requestFrame(loop);return;}
       }
       if (shopState !== 'closed') shopEnterT = Math.min(1, shopEnterT + dt / 0.3);
       else if (shopEnterT > 0)    shopEnterT = Math.max(0, shopEnterT - dt / 0.2);

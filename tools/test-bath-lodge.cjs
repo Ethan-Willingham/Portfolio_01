@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const sources = ['072-bath', '074-bath-service', '074-bath-motion', '074-bath-tools',
   '074-bath-skin', '074-bath-silos', '074-bath-thermal', '074-bath-personality',
-  '075-bath-bell', '075-bath-lodge', '075-bath-pools', '075-bath-play', '075-bath-hand', '077-hearth-materials',
+  '075-bath-bell', '075-bath-lodge', '075-bath-pools', '075-bath-play', '075-bath-hand', '075-bath-desk', '077-hearth-materials',
   '079-forge-resources', '081-creek', '340-jello', '347-slime-locomotion', '347-surface-slimes',
   '348-sky-slimes'].map(name => new vm.Script(fs.readFileSync(
     path.join(__dirname, '../js/sluice', name + '.js'), 'utf8'), { filename:name }));
@@ -31,6 +31,9 @@ function room() {
       return accepted;
     }
   };
+  // This fixture exercises service after the lodge opens.
+  s.bathsOpenForTrade = () => s.ENABLE_BATH;
+  s.bathPreview = false;
   vm.createContext(s);
   for (const script of sources) script.runInContext(s);
   s.bathPickSite = () => true;
@@ -217,6 +220,21 @@ function room() {
 console.log('PASS bathhouse pools, mineral purchases, bonded guests, recall and save/restore');
 
 {
+  const {s} = room();
+  s.bathDesk='guests';
+  s.siphon={passenger:null};
+  s.bathHouse.ledger=[1,2];
+  s.bathHouse.records={1:{visits:1},2:{visits:1,bond:32,buddy:1}};
+  s.jelloBodies.push({surfaceSlime:{id:2,hue:197}});
+  const book=s.bathDeskContent();
+  assert(book.includes('Back in the sky · Pip'));
+  assert(book.includes('Friends with Pip') && !book.includes('Returns with Pip'));
+  assert(book.includes('data-lodge="call-2"') && !book.includes('data-lodge="call-1"'));
+  s.bathHouse.records[2].bond=19;
+  assert(s.bathDeskContent().includes('Met Pip'));
+}
+
+{
   const {s,step,reload}=room();
   const body=s.skySlimeFresh(0,0);
   assert(s.bathGuestAccept(body));
@@ -328,6 +346,36 @@ console.log('PASS equipment picking, clear valves, pump inertia and two guests i
   assert.equal(s.bathDelivery('coal').quantity,0);
 }
 console.log('PASS stock purchases use real storage, mixed tanks, overflow and the final coal slot');
+
+{
+  const {s,step,reload}=room();
+  assert(s.bathGuestAccept(s.skySlimeFresh(0,0)));
+  step(8);
+  const pip=s.bathGuests[0];
+  assert(s.bathMemory(pip).dives && s.bathMemory(pip).skips,'visitors demonstrate their tricks');
+  assert.equal(s.bathHouse.stars,0,'watching the arrival does not complete the mosaic');
+  reload();
+  assert.equal(s.bathHouse.stars,0,'passive history must stay separate on reload');
+  step(.1);
+  const guest=s.bathGuests[0], tip=s.bathPlayTarget('board');
+  Object.assign(guest.s,{x:tip.x-30,y:tip.y-65,vx:0,vy:0,wet:0});
+  s.bathTool.held=guest;
+  s.bathToolRelease(false);
+  step(4);
+  assert.equal(s.bathHouse.stars,9,'a deliberate board drop can chain into a skip');
+  s.bathFixture('jets').on=true;
+  step(.1);
+  const jets=s.bathPlay.jets;
+  Object.assign(guest.s,{x:jets.x,y:s.bathWaterline(),wet:.65});
+  jets.power=1;
+  s.bathJetsLift(jets,guest,1/60,s.bathWaterline());
+  assert.equal(s.bathHouse.stars,9,'idle bubbles cannot light the nozzle star');
+  jets.power=4; jets.pulse=.5;
+  s.bathJetsLift(jets,guest,1/60,s.bathWaterline());
+  assert.equal(s.bathHouse.stars,13,'a burst counts even during the idle lift cooldown');
+  reload();
+  assert.equal(s.bathHouse.stars,13);
+}
 
 {
   const {s, reload} = room();

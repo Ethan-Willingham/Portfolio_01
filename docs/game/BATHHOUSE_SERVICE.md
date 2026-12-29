@@ -42,7 +42,7 @@ HTML files can differ by file path.
    least 40 L of fresh water at 30 to 48 C. A damper starts venting heat
    above 41 C while a guest is present. Cool bath opens the main vent.
 5. Drag a guest and release to throw. Sweep through the water to make waves.
-   A warm, unheld guest earns $75 and one shell after an 18-second soak.
+   A warm, unheld guest earns $35 and one shell after an 18-second soak.
    You can go mining while guests soak.
 
 The forge and its crafting requirement are retired. New and returning games
@@ -72,8 +72,10 @@ Old residents keep their names.
 - The five stars on the tilework remember a springboard jump, a bell
   strike, a lift on the bubble jets, a water skip and a cannonball that
   launches a second guest. Open Guests and choose See tricks for the moves.
-  Existing records count toward the mosaic. Each mark survives the end of
-  the visit, even after its guest retires from the book.
+  Guests demonstrate the board and skips on their own. To light the stars,
+  drop or toss a guest, press the springboard or tap the nozzle beneath a
+  swimmer. A single launch can earn more than one star. Earned marks stay
+  lit when guests leave, including marks from earlier saves.
 - Squeeze the leather bellows or tap B. The grille handle controls airflow.
   Select Poker from Tools or press P to roll the fuel over.
 - Build (G) supplies free equipment. The cold plunge and heated cascade
@@ -318,7 +320,7 @@ spill returns to the tank or survives a save. The supplied striker removes the f
 
 Two rocky visitors can roam outdoors, counting a carried visitor toward that
 limit. Two more visitors can wait or bathe inside. An eighteen-second warm
-soak pays $75 and one shell. The first visitor falls after six seconds
+soak pays $35 and one shell. The first visitor falls after six seconds
 of play. Later arrivals retain their surface-distance rules.
 Service remains available throughout the day and night.
 

@@ -642,24 +642,13 @@
     return Math.floor(tileHash01(r, c, salt) * EARLY_ORE_ATLAS_VARIANTS) % EARLY_ORE_ATLAS_VARIANTS;
   }
 
-  // A rare "shiny" ore tile (worldgen flag tile.shiny). Inverts the whole
-  // tile's colours via difference-with-white (bold and unmistakable) and
-  // twinkles a few star sparkles around the perimeter. Called LIVE from the
-  // tile loop in 140 right after the ore is drawn, so it inverts the ore plus
-  // the cached underlay beneath it. The sparkles animate (tNow), so this can
-  // never be baked into the terrain chunk cache. Rarity = SHINY_ORE_CHANCE.
+  // The rare strike still shows the true mineral colour and the same
+  // host rock as its neighbours. Only its travelling gleam uses additive light.
   function drawShinyTile(tx, ty, r, c, tNow) {
     ctx.save();
-    // 1) Colour inversion over the tile rect.
-    ctx.globalCompositeOperation = 'difference';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(tx, ty, TILE, TILE);
-    ctx.globalCompositeOperation = 'source-over';
-    // 2) Bright framing rim so it reads "precious", not "glitched".
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(tx + 0.5, ty + 0.5, TILE - 1, TILE - 1);
-    // 3) Twinkling star sparkles around the edge.
+    var phase0=tileHash01(r,c,0x168)*6.28;
+    ctx.globalCompositeOperation='lighter';
+    hollowGlow(ctx,tx+16,ty+15,26,'#ffd66d',.27+.12*Math.cos(tNow*2.2+phase0));
     for (var si = 0; si < 5; si++) {
       var phase = tileHash01(r, c, 1300 + si) * 6.2832;
       var pulse = 0.5 + 0.5 * Math.sin(tNow * 3.1 + phase);
@@ -670,7 +659,9 @@
       else if (per < 2) { px = tx + TILE;                    py = ty + (per - 1) * TILE; }
       else if (per < 3) { px = tx + TILE - (per - 2) * TILE; py = ty + TILE; }
       else              { px = tx;                           py = ty + TILE - (per - 3) * TILE; }
-      var arm = 1.2 + 2.2 * pulse;
+      px=tx+5+(px-tx)*.68;
+      py=ty+4+(py-ty)*.73;
+      var arm = 1.2 + 3.2 * pulse;
       ctx.strokeStyle = 'rgba(255,255,255,' + (0.85 * pulse).toFixed(3) + ')';
       ctx.lineWidth = 1;
       ctx.beginPath();

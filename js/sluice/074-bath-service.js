@@ -1,7 +1,7 @@
   /* ---- Bathhouse visitors: sky arrival, admission, a soak, and payment ---- */
-  // Individual guest recipes are intentionally undecided. These are shared
-  // operating resources, never a per-guest water or coal charge.
-  var BATH_VISIT = { seconds: 18, pay: 75 };
+  // One visit funds a restock. A pair buys an early rig upgrade.
+  // Water and heat are shared by all guests in the tub.
+  var BATH_VISIT = { seconds: 18, pay: 35 };
   var BATH_LEGACY_FIRE_SECONDS = 240;
   var BATH_MIN_WATER = 4000, BATH_MAX_WATER = 45000; // legacy queued-fill size, never a tub capacity
   var bathFire = 0, bathHeat = 0, bathWater = 0, bathPour = 0;
@@ -192,7 +192,7 @@
     g.s.squashV = -1.8;
   }
   function bathGuestAccept(s) {
-    if (!ENABLE_BATH || bathGuests.length >= bathGuestCap || s.visit === 'depart') return false;
+    if (!ENABLE_BATH || !bathsOpenForTrade() || bathGuests.length >= bathGuestCap || s.visit === 'depart') return false;
     if (bathGuests.some(function (g) { return g.s.id === s.id; })) return false;
     var slot = bathGuests.some(function (g) { return g.slot === 0; }) ? 1 : 0;
     var F = BATH_FLOORS[0];
@@ -325,7 +325,7 @@
     return true;
   }
   function bathGuestTick(dt) {
-    if (!ENABLE_BATH || !(dt > 0) || gameOver || gameWon || gamePaused) return;
+    if (!ENABLE_BATH || !bathsOpenForTrade() || !(dt > 0) || gameOver || gameWon || gamePaused) return;
     dt = Math.min(dt, 0.1);
     bathOperationsTick(dt);
     bathToolTick(dt);

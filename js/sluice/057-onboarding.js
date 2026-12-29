@@ -48,7 +48,7 @@
       if (isMobile) return 'D-pad moves. Hold into dirt to drill; hold Up to fly.';
       return 'WASD / arrows move. Hold into dirt to drill; hold Up to fly.';
     }
-    if (step === 1) return 'Land on the fuel pad to sell ore, store dirt and stone, and refuel.';
+    if (step === 1) return 'Sell ore inside the red store. The pumps to its right refill your tank.';
     if (step === 2) {
       if (pad) return 'At the shop door, press Y for rig upgrades.';
       if (isMobile) return 'Tap the shop building for rig upgrades.';
@@ -142,7 +142,7 @@
     }
     if (st.step === 1 && cargo.length === 0 && paydirtUsed() === 0) return;
     if (st.step === 2 && !st.earnedCash) return;
-    if (st.step === 3 && paydirtStored() === 0) return;
+    if (st.step === 3 && (!millOpenForTrade() || !paydirtUsed() && !paydirtStored())) return;
 
     st.lastLine = onboardingLineFor(st.step);
     st.lineT = 0;

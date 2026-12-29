@@ -172,10 +172,11 @@
       '<p>'+m.total+' cuts. Blue ice '+m.samples[3]+'   ·   Sunstone '+m.samples[4]+
       '   ·   Star glass '+m.samples[5]+'.</p><p>'+
       (names.length?'Home from the Moon   ·   '+names.join('   ·   ')+'. ':'')+
-      (names.length<3?'The little transmitters are still calling. Fly to 128 m and follow the pulsing lines underground.':
+      (names.length<3?'Climb to 128 m. Steer left for Cinder Sea, right for Glass Basin or fly straight to the base. Follow the pulses underground.':
        'All three pilots made it back. Look for them outside the red shop.')+'</p>'+
       (lunarPrism()?'<p>The lander is casting ribbons of light over the Moon.</p>':
-        '<p>A note on the lander reads “Five of each to light the sky.”</p>');
+        names.length<3?'<p>A note on the lander reads “Five of each to light the sky.”</p>':
+        '<p>Five of each mineral will light the lunar sky. The crew tuned your receiver to the missing samples.</p>');
   }
 
   function lunarLift() {

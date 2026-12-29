@@ -95,7 +95,10 @@
       '5d341a 935524 b87531 d69844 f4bd60 ffdf91', '393345 75647c 9c9095 cdbcb2 fceadb fff8fc',
       '314660 526677 708b9f a0c0d0 cfe6ee edffff', '263559 375585 5083af 86bad3 c1eff9 ffffff',
       '231f2f 373040 554958 786571 9a8985 e27041', '181d23 222833 40434e 645864 918788 c2b2aa',
-      '441f30 652638 8e3634 b8533c e58048 ffb866', '32234a 4b3e77 735bb1 9685dc cfc1ed ffe8ff'
+      '441f30 652638 8e3634 b8533c e58048 ffb866', '32234a 4b3e77 735bb1 9685dc cfc1ed ffe8ff',
+      '482a26 734728 a76a2f d79a42 f8ca72 ffe8c3', '574132 846a54 b69d7c e2c59b ffe9c6 fff9ec',
+      '141c4a 193485 2658c3 4289df 7ac2fc caf8ff', '243866 396586 5497b5 7ed3df c1f4fa ffffff',
+      '1a163b 332861 4c418b 6661b1 a597fb ffd484', '402043 742d42 ae4040 ed7051 ffab62 fff8a1'
     ];
     var palette = ramps[row.specimenIndex].split(' ').map(function (s) { return '#' + s; });
     var stone = row.kind === 'stone', seed = 905;

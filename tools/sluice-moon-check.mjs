@@ -6,7 +6,7 @@ const noop = () => {};
 const game = vm.createContext({
   TILE:32, PLAYER_W:22, PLAYER_H:26, DECK_CENTER_COL:159, DECK_ROW:4, SKY_ROWS:4,
   atob, btoa, keys:{}, dpad:{}, window:{}, cam:{x:0,y:0}, viewW:1280, viewH:720, worldScale:1,
-  performance, isMobile:false, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, player:{fuel:29,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1},
+  performance, isMobile:false, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, player:{fuel:29,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1,boosterLevel:1},
   p3Jet:{}, siphon:{}, p4Fan:{}, p3UI:null, gamePaused:false, mobileLandscapeBlocked:false, canvas:{style:{}},
   recordLandingImpact:noop, cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
   surfaceSlimeGrabEnd:noop, siphonStop:noop, saveNow:noop, drillSfx:noop, sfxPlay:noop, showMsg:noop, p3Burst:noop
@@ -83,21 +83,23 @@ step(1);
 assert.equal(game.lunar.dig.dirVec,'d','the touch pad still drills without thrusters');
 game.dpad={};
 step(1);
+// Keep the traversal budget in cutting time as the Rusty Auger is tuned.
+const cuttingFrames=frames=>Math.ceil(frames/game.DRILL_SPEED[game.upgrades.drillLevel]);
 for (const pod of game.LUNAR_PODS) {
   const m=game.lunar;
   p.x=(pod.c+.5)*32-11;
   p.y=m.top[pod.c]*32-26; p.vx=p.vy=0;
   game.keys={s:true};
-  step(60*27);
+  step(cuttingFrames(60*27));
   assert.ok(m.crew.includes(pod),'the beacon must lead to a recoverable pod');
   assert.equal(game.lunarAt(pod.c,pod.r),0);
   assert.equal(p.y,game.LUNAR_FLOOR*32-26);
   const left=pod.kind===4;
   game.keys=left?{a:true}:{d:true};
-  step(120);
+  step(cuttingFrames(120));
   assert.ok(left ? p.x<(pod.c-2)*32 : p.x>(pod.c+2)*32,'can cut sideways at the floor');
   game.keys={w:true};
-  step(150);
+  step(cuttingFrames(150));
   assert.ok(p.y<game.LUNAR_FLOOR*32-150,'can drill a new shaft out');
 }
 assert.equal(game.lunar.crew.length,3);
@@ -203,7 +205,8 @@ for (let level=1;level<=7;level++) {
   assert.ok(Math.abs(game.lunar.dig.seconds*game.DRILL_SPEED[level]-.23)<1e-10);
 }
 game.upgrades.drillLevel=1;
-game.lunarBite(rig,0,1,.115);
+const halfCut=.23/game.DRILL_SPEED[1]/2;
+game.lunarBite(rig,0,1,halfCut);
 assert.equal(game.lunar.dig.progress,.5);
 game.lunarDrawRig(.115,rig.x-50,rig.x+50,rig.y-50,rig.y+60);
 assert.equal(game.lunar.dirty,true);
@@ -228,7 +231,7 @@ assert.equal(resumed.progress,.5,'no damage before contact');
 assert.equal(game.lunarCutTile(resumed).bore,game.lunar.bores[id]);
 game.lunarDrawRig(.115,0,c*32,0,900);
 assert.equal(resumed.reseating,false);
-game.lunarBite(game.lunar.rig,0,1,.116);
+game.lunarBite(game.lunar.rig,0,1,halfCut+.001);
 assert.equal(game.lunar.total,1);
 assert.equal(game.lunarSave().bores,undefined);
 // Run the real powered-dive controller against an open shaft with a
@@ -299,6 +302,55 @@ flyCourse(-1,1,0,161,120);
 flyCourse(0,0,1,99);
 flyCourse(0,0,-1,94);
 flyCourse(0,0,0,96);
+
+// A sustained climb starts the return during a drive step. On this
+// frame the real renderer already hands flight.power to the drill rig.
+// An invalid power poisons its pose until the very next dig crashes.
+game.keys={};
+game.lunarBegin();
+step(240);
+game.keys={w:true};
+for (let n=0; n<600 && !game.lunar.depart; n++) step(1);
+const escape=game.lunar.flight;
+assert.ok(escape && game.lunar.rig.thrusting && escape.launch>.9);
+assert.equal(escape.power,escape.launch);
+assert.equal(escape.heat,0);
+assert.equal(escape.angle,0);
+game.keys={};
+while(game.lunarActive) game.lunarTick(1/30);
+
+// Pods always come first. With the pilots safe, the same receiver
+// follows the nearest needed sample across the seam and drops finished
+// lenses, even if the last sample also held a pilot.
+game.lunarReset();
+game.lunarBegin();
+step(240);
+const lenses=game.lunar;
+assert.equal(game.lunarBearing().kind,3);
+assert.match(game.lunarLog(),/Cinder Sea.*Glass Basin/);
+for (const pod of game.LUNAR_PODS)
+  game.lunarFracture({c:pod.c,r:pod.r,k:pod.kind});
+assert.match(game.lunarLog(),/receiver/);
+const depth=35;
+lenses.rig.x=5;
+lenses.rig.y=(depth+.5)*32-13;
+lenses.rock[depth*c]=0;
+lenses.rock[(depth-1)*c]=lenses.rock[depth*c+1]=lenses.rock[(depth+1)*c]=2;
+lenses.rock[(depth+1)*c-1]=4;
+lenses.samples[4]=4;
+const next=game.lunarBearing();
+assert.deepEqual([next.ore,next.x,next.y,next.kind],[true,-1,0,4]);
+game.lunarFracture({c:-1,r:depth,k:4});
+assert.notEqual(game.lunarBearing().kind,4,'cutting a sample refreshes the bearing while stationary');
+lenses.samples[3]=lenses.samples[5]=5;
+assert.equal(game.lunarBearing(),undefined);
+game.lunarReset();
+game.lunarBegin();
+game.lunar.samples.splice(3,3,4,5,5);
+game.lunarFracture({c:96,r:18,k:3});
+assert.match(game.lunar.notice,/Mica.*lights/);
+game.lunarRequestReturn();
+while(game.lunarActive) game.lunarTick(1/30);
 
 // A frozen valley is encoded once for all lunar saves and the landing.
 // The very next town save must see any new excavations.

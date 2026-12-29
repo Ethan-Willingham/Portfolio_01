@@ -47,14 +47,14 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Sluice">
   <link rel="manifest" href="sluice.webmanifest?v=2">
-  <title>Sluice · v29.14.0</title>
+  <title>Sluice · v32.1.0</title>
   <meta name="description" content="Sluice is my 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <link rel="preload" href="assets/fonts/century_supra_a_regular.woff2" as="font" type="font/woff2" crossorigin>
   <!-- Preload the HUD mono (Commit Mono) so the canvas readouts are crisp from the first frame. -->
   <link rel="preload" href="assets/fonts/commit_mono_regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/commit_mono_bold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/images/moon.jpg" as="image">
-  <link rel="preload" href="js/sluice.js?v=v29.14.0" as="script">
+  <link rel="preload" href="js/sluice.js?v=v32.1.0" as="script">
   <meta property="og:title" content="Sluice">
   <meta property="og:description" content="My 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <meta property="og:type" content="website">
@@ -71,8 +71,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/sluice/sluice-180.png">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="hollow.css?v=v29.14.0">
-  <link rel="stylesheet" href="sluice-menu.css?v=v29.14.0">
+  <link rel="stylesheet" href="hollow.css?v=v32.1.0">
+  <link rel="stylesheet" href="sluice-menu.css?v=v32.1.0">
   <style>
     /* Page-specific overrides for the Sluice game.
        The base panel system is in style.css. */
@@ -733,7 +733,7 @@
                     <p id="gm-death-cause"></p>
                     <dl class="death-summary">
                       <div><dt>Cargo lost</dt><dd id="gm-death-cargo"></dd></div>
-                      <div><dt>Recovery fee (10%)</dt><dd id="gm-death-fee"></dd></div>
+                      <div><dt>Recovery fee</dt><dd id="gm-death-fee"></dd></div>
                       <div class="death-balance"><dt>Cash remaining</dt><dd id="gm-death-balance"></dd></div>
                     </dl>
                     <p id="gm-death-kept">Your mine, upgrades, stored bulk and sluice finds are kept.</p>
@@ -848,7 +848,7 @@
                   <button id="gm-loading-retry" type="button" hidden>Reload game</button>
                   <noscript><p class="loading-note">Enable JavaScript to play Sluice.</p></noscript>
                 </div>
-                <span class="loading-build">v29.14.0</span>
+                <span class="loading-build">v32.1.0</span>
                 <details class="loading-details" id="gm-loading-details">
                   <summary>Details</summary>
                   <div class="loading-sheet" tabindex="0" role="region" aria-label="Loading report">
@@ -945,10 +945,10 @@
                         <dl class="pause-bindings">
                           <div><dt>Drive &amp; drill</dt><dd>Hold left, right or down on the pad. Keep pressing against rock to cut through.</dd></div>
                           <div><dt>Fly</dt><dd>Hold up. Slide toward a top corner to steer as you climb.</dd></div>
-                          <div><dt>Descend faster</dt><dd>Buy downward thrusters in Outfit, then hold down in midair.</dd></div>
-                          <div><dt>Sell &amp; refuel</dt><dd>Land at the pumps in town. Tap Cargo to check your haul.</dd></div>
+                          <div><dt>Descend faster</dt><dd>Fit downward thrusters at the store, then hold down in midair.</dd></div>
+                          <div><dt>Sell &amp; refuel</dt><dd>Land at the red store and tap Store to sell. Park at the pumps for free fuel.</dd></div>
                           <div><dt>Wash soil</dt><dd>Tap Sluice in town. Pick a stockpile, start the wash and drag along the channel to aim the water.</dd></div>
-                          <div><dt>Upgrade</dt><dd>Tap Outfit to compare parts. Open Town shop for supplies and exhausts.</dd></div>
+                          <div><dt>Upgrade</dt><dd>Tap Store, then Workshop to compare parts. More stock arrives as you explore and sell ore.</dd></div>
                           <div><dt>Use supplies</dt><dd>Tap Items, then a wedge. Tap outside the wheel to cancel.</dd></div>
                           <div><dt>Slimes</dt><dd>Drag a soft slime. Release while moving to throw it.</dd></div>
                           <div><dt>Air hose</dt><dd>Tap Air, then hold and drag across the world. Lift to stop. Tap Air again to put it away.</dd></div>
@@ -966,9 +966,9 @@
                         <div><dt>Field journal</dt><dd><kbd>J</kbd><span>discoveries, help and recovery</span></dd></div>
                         <div><dt>Sluice</dt><dd><kbd>P</kbd><span>wash your haul in town</span></dd></div>
                         <div><dt>Spillway</dt><dd><kbd>Y</kbd><span>release stored water at the mill</span></dd></div>
-                        <div><dt>Outfit</dt><dd><kbd>G</kbd><span>install gear in town</span></dd></div>
+                        <div><dt>Store</dt><dd><kbd>G</kbd><span>check prices and parts</span></dd></div>
                         <div><dt>Bathhouse</dt><dd><kbd>V</kbd><span>visit from town</span></dd></div>
-                        <div><dt>Town shop</dt><dd><kbd>E</kbd><span>near the shop</span></dd></div>
+                        <div><dt>Trade</dt><dd><kbd>E</kbd><span>sell and upgrade at the red store</span></dd></div>
                         <div><dt>Cargo</dt><dd><kbd>I</kbd></dd></div>
                         <div><dt>Item wheel</dt><dd><kbd>Q</kbd><span>hold, aim and release</span></dd></div>
                         <div><dt>Scoop</dt><dd><kbd>F</kbd><span>drive over water, snow or visitors</span></dd></div>
@@ -1003,7 +1003,7 @@
           </div>
 
           <div class="game-about" style="margin-top: 1.5rem;">
-            <p><strong>Sluice</strong> is my 2D mining game, free forever. Dig down, collect ore, sell it for fuel and upgrades, go deeper. No win screen, just a deeper hole and a heavier haul. Built almost entirely with LLMs, and still early.</p>
+            <p><strong>Sluice</strong> is my 2D mining game, free forever. Dig down, collect ore, sell it at the store, fill up at the pumps and go deeper. No win screen, just a deeper hole and a heavier haul. Built almost entirely with LLMs, and still early.</p>
             <p class="game-about-aside">Curious how it is built? There is a write-up on the <a href="about.html">about page</a>.</p>
           </div>
 
@@ -1403,7 +1403,7 @@
       begin('Starting Sluice', 'boot');
     })();
   </script>
-  <script async src="js/sluice-arrival.js?v=v29.14.0"></script>
+  <script async src="js/sluice-arrival.js?v=v32.1.0"></script>
   <script>
     // TEMP verification helper — patch RAF so the game loop runs even when
     // the preview tab is hidden. Activated only via ?_rafTimer=1 query.
@@ -1636,13 +1636,13 @@
       });
     })();
   </script>
-  <script defer src="js/sluice-performance-gpu.js?v=v29.14.0"></script>
-  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v29.14.0"></script>
-  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v29.14.0"></script>
-  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v29.14.0"></script>
-  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v29.14.0"></script>
-  <script defer data-loading-task="script-audio" src="js/audio.js?v=v29.14.0"></script>
-  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v29.14.0"></script>
-  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v29.14.0"></script>
+  <script defer src="js/sluice-performance-gpu.js?v=v32.1.0"></script>
+  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v32.1.0"></script>
+  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v32.1.0"></script>
+  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v32.1.0"></script>
+  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v32.1.0"></script>
+  <script defer data-loading-task="script-audio" src="js/audio.js?v=v32.1.0"></script>
+  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v32.1.0"></script>
+  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v32.1.0"></script>
 </body>
 </html>

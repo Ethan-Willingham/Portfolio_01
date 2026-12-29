@@ -1,5 +1,5 @@
   // Recovery screen: one summary and one native Return to town action.
-  // Snapshot before a save can clear cargo or charge the existing 10% fee.
+  // Snapshot before a save can clear cargo or charge the capped fee.
   var DEATH_INPUT_DELAY_S = 0.35;
   var deathManifest = null;
   var deathOverlay = document.getElementById('game-death');
@@ -326,7 +326,7 @@
       balance = (money || 0) + fee;
     } else {
       balance = money || 0;
-      fee = Math.floor(balance * 0.10);
+      fee = salvageFee(balance);
     }
     var total = 0;
     for (var i = 0; i < cargo.length; i++) total += cargoUnitValue(cargo[i]);
@@ -442,7 +442,9 @@
       document.getElementById('gm-death-cargo').textContent = m.count || m.bulk ?
         (m.count ? '$' + m.total.toLocaleString() + ' ore' : '') +
         (m.count && m.bulk ? ' + ' : '') + (m.bulk ? m.bulk.toLocaleString() + ' bulk' : '') : 'Empty hold';
-      document.getElementById('gm-death-fee').textContent = '$' + m.fee.toLocaleString();
+      var bill = document.getElementById('gm-death-fee');
+      bill.previousElementSibling.textContent = m.fee >= SALVAGE_FEE_CAP ? 'Recovery fee (capped)' : 'Recovery fee (10%)';
+      bill.textContent = '$' + m.fee.toLocaleString();
       document.getElementById('gm-death-balance').textContent = '$' + m.remitted.toLocaleString();
       deathOverlay.hidden = false;
       deathFocusPending = true;

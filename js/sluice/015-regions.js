@@ -22,7 +22,7 @@
   // Towns 1-3 only matter under ?multitown=1 (the legacy wide world). WORLD_ROWS
   // (>= max here) caps the grid.
   var TOWN_DEPTHS = [400, 700, 1050, 1400];
-  var TOWN_WIDTH = 320;     // town footprint + safe apron, in columns (~2x today)
+  var TOWN_WIDTH = SINGLE_TOWN ? 640 : 320;     // town footprint + safe apron, in columns (~2x today)
   var OCEAN_WIDTH = 24;     // ocean cap width at each far edge, in columns
   var NMZ_WIDTH = 620;      // No Man's Zone width, columns; ~63s of flight (315 px/s * 90s / TILE, then trimmed 30% for pacing 2026-05-28)
 
@@ -132,7 +132,7 @@
       { name: 'deepcrust',  minDepth: 130, maxDepth: 200, bg: '#13110e', tint: null },
       { name: 'permafrost', minDepth: 200, maxDepth: 270, bg: '#0c1a26', tint: '#d2eaff', requiresHeat: true },
       { name: 'magma',      minDepth: 270, maxDepth: 340, bg: '#220804', tint: '#ff5a1a', dangerous: true, requiresShield: true },
-      { name: 'mantle',     minDepth: 340, maxDepth: 400, bg: '#1a0608', tint: '#ff2030', dangerous: true, requiresShield: true } ],
+      { name: 'mantle',     minDepth: 340, maxDepth: SINGLE_TOWN ? 550 : 400, bg: '#1a0608', tint: '#ff2030', dangerous: true, requiresShield: true } ],
     // Town 2 (~600): adds a permafrost ice band (the first heat gate). 4 layers.
     [ { name: 'topsoil',    minDepth: 0,   maxDepth: 150, bg: '#1a1008', tint: null },
       { name: 'subsoil',    minDepth: 150, maxDepth: 330, bg: '#161a1d', tint: null },
@@ -155,6 +155,11 @@
   // Layer for a depth within a town's stack. A non-town column (zone/ocean,
   // townIndex -1) falls back to Town 1's calm stack (zones render voidrock
   // over it, so it is rarely seen).
+  if(SINGLE_TOWN)TOWN_LAYERS[0].push(
+    {name:'coquina',minDepth:550,maxDepth:760,bg:'#1f1415',tint:'#e6ae65'},
+    {name:'glacier',minDepth:760,maxDepth:990,bg:'#081832',tint:'#6cb4ef',requiresHeat:true},
+    {name:'starfall',minDepth:990,maxDepth:1200,bg:'#100f23',tint:'#ea809c'}
+  );
   function getLayerForRegion(depth, townIndex) {
     var stack = TOWN_LAYERS[(townIndex >= 0 && townIndex < TOWN_LAYERS.length) ? townIndex : 0];
     for (var i = 0; i < stack.length; i++) {
@@ -233,14 +238,15 @@
     // by reqDrill (intrinsic in ORES) + the permafrost heat gate + the magma shield
     // gate. Only renderer-proven ores (each already shipped in a live town) are
     // used, so nothing renders as a fallback. Tuned in BALANCE.md.
-    [ // ---- topsoil 0-60: the VARIED bootstrap (was coal + copper only) ----
-      { type: 'coal',        minDepth: 2,   maxDepth: 70,   chance: 0.11,   vein: 7 },
-      { type: 'copper',      minDepth: 6,   maxDepth: 78,   chance: 0.08,   vein: 6 },
-      { type: 'malachite',   minDepth: 16,  maxDepth: 92,   chance: 0.032,  vein: 4 },
-      { type: 'bauxite',     minDepth: 34,  maxDepth: 108,  chance: 0.05,   vein: 5 },
-      { type: 'gold',        minDepth: 22,  maxDepth: 150,  chance: 0.004,  scatter: true }, // LUCKY STRIKE: rare shallow jackpot
+    [ // The upper workings introduce coal, copper, then iron. Keep the
+      // colourful lookalikes below the reach of a typical first tank.
+      { type: 'coal',        minDepth: 2,   maxDepth: 70,   chance: 0.11,   vein: 6 },
+      { type: 'copper',      minDepth: 6,   maxDepth: 78,   chance: 0.10,   vein: 5 },
+      { type: 'iron',        minDepth: 22,  maxDepth: 158,  chance: 0.05,   vein: 5 },
+      { type: 'malachite',   minDepth: 40,  maxDepth: 92,   chance: 0.032,  vein: 4 },
+      { type: 'bauxite',     minDepth: 47,  maxDepth: 108,  chance: 0.05,   vein: 5 },
+      { type: 'gold',        minDepth: 52,  maxDepth: 150,  chance: 0.004,  scatter: true },
       // ---- subsoil 60-130: base metals get interesting ----
-      { type: 'iron',        minDepth: 55,  maxDepth: 158,  chance: 0.05,   vein: 5 },
       { type: 'galena',      minDepth: 62,  maxDepth: 152,  chance: 0.03,   vein: 4 },
       { type: 'magnetite',   minDepth: 72,  maxDepth: 178,  chance: 0.03,   vein: 4 },
       { type: 'pyrite',      minDepth: 82,  maxDepth: 162,  chance: 0.024,  vein: 4 },
@@ -269,9 +275,7 @@
       { type: 'tanzanite',   minDepth: 340, maxDepth: 396,  chance: 0.009,  scatter: true },
       { type: 'opal',        minDepth: 335, maxDepth: 400,  chance: 0.008,  scatter: true },
       { type: 'diamond',     minDepth: 348, maxDepth: 400,  chance: 0.0075, scatter: true },
-      { type: 'platinum',    minDepth: 350, maxDepth: 400,  chance: 0.006,  scatter: true },
-      { type: 'painite',     minDepth: 365, maxDepth: 400,  chance: 0.004,  scatter: true },
-      { type: 'unobtanium',  minDepth: 380, maxDepth: 400,  chance: 0.003,  scatter: true } ],
+      { type: 'platinum',    minDepth: 350, maxDepth: 400,  chance: 0.006,  scatter: true } ],
     // Town 2 (~600): subsoil metals + permafrost methane ice + cinnabar/gold.
     [ { type: 'copper',     minDepth: 0,   maxDepth: 160, chance: 0.06,  vein: 6 },
       { type: 'bauxite',    minDepth: 80,  maxDepth: 330, chance: 0.055, vein: 5 },

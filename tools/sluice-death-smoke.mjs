@@ -207,7 +207,8 @@ try {
   await check('summary appears with one focused action', `!document.getElementById('game-death').hidden &&
     document.querySelectorAll('#game-death button').length===1 && document.activeElement.id==='gm-death-return' &&
     document.getElementById('gm-death-cause').textContent==='Hard landing at 184 m.' &&
-    document.getElementById('gm-death-fee').textContent==='$892' && document.getElementById('gm-death-balance').textContent==='$8,028' &&
+    document.getElementById('gm-death-fee').previousElementSibling.textContent.includes('capped') &&
+    document.getElementById('gm-death-fee').textContent==='$250' && document.getElementById('gm-death-balance').textContent==='$8,670' &&
     document.getElementById('gm-death-cargo').textContent==='$1,205 ore'`);
   await shot('death-desktop',await ev(`(()=>{const r=document.getElementById('game-canvas').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};})()`));
   await key('Tab');await key('Tab');await key('Tab');
@@ -222,20 +223,20 @@ try {
   await check('resume restores recovery focus', '__deathSmoke.state().over && document.activeElement.id==="gm-death-return"');
   const before=await ev('__deathSmoke.state()');
   await ev('__deathSmoke.fee()');await sleep(80);
-  await check('autosave penalty cannot change the displayed bill', "document.getElementById('gm-death-fee').textContent==='$892' && document.getElementById('gm-death-balance').textContent==='$8,028' && document.getElementById('gm-death-cargo').textContent!=='Empty hold'");
+  await check('autosave penalty cannot change the displayed bill', "document.getElementById('gm-death-fee').textContent==='$250' && document.getElementById('gm-death-balance').textContent==='$8,670' && document.getElementById('gm-death-cargo').textContent!=='Empty hold'");
   await click('gm-death-return');await alive();
-  await check('one click recovers with one fee and preserves the mine and upgrades', `(()=>{const s=__deathSmoke.state();return !s.over && s.money===8028 && s.cargo===0 && s.upgrades===${JSON.stringify(before.upgrades)} && s.grid===${JSON.stringify(before.grid)} && s.hull===s.maxHull && s.fuel===s.maxFuel && !s.touch && Object.values(s.keys).every(v=>!v) && document.getElementById('game-death').hidden;})()`);
+  await check('one click recovers with one fee and preserves the mine and upgrades', `(()=>{const s=__deathSmoke.state();return !s.over && s.money===8670 && s.cargo===0 && s.upgrades===${JSON.stringify(before.upgrades)} && s.grid===${JSON.stringify(before.grid)} && s.hull===s.maxHull && s.fuel===s.maxFuel && !s.touch && Object.values(s.keys).every(v=>!v) && document.getElementById('game-death').hidden;})()`);
   for(const shortcut of ['Enter',' ','r']) {
     await seed('empty','fuel');
     await check('empty hold is clear for '+JSON.stringify(shortcut), "document.getElementById('gm-death-cargo').textContent==='Empty hold'");
     await key(shortcut);await alive();
-    await check('single shortcut recovers '+JSON.stringify(shortcut), '!__deathSmoke.state().over && __deathSmoke.state().money===8028');
+    await check('single shortcut recovers '+JSON.stringify(shortcut), '!__deathSmoke.state().over && __deathSmoke.state().money===8670');
   }
   await seed();
   await ev('__deathSmoke.pad(true)');await sleep(100);
   await check('controller held on connection cannot recover', '__deathSmoke.state().over');
   await ev('__deathSmoke.pad(false);__deathSmoke.pad(true)');await alive();
-  await check('fresh controller A press recovers', '!__deathSmoke.state().over && __deathSmoke.state().money===8028');
+  await check('fresh controller A press recovers', '!__deathSmoke.state().over && __deathSmoke.state().money===8670');
   await ev('__deathSmoke.pad(true)');
   await check('recovery press cannot spill into thrust', '!__deathSmoke.state().keys[" "]');
   await ev('__deathSmoke.pad(false)');
@@ -268,7 +269,7 @@ try {
   const pos=await ev(`(()=>{const r=document.getElementById('gm-death-return').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
   await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[pos]});
   await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await alive();
-  await check('one landscape touch recovers', '!__deathSmoke.state().over && __deathSmoke.state().money===8028 && document.getElementById("game-death").hidden');
+  await check('one landscape touch recovers', '!__deathSmoke.state().over && __deathSmoke.state().money===8670 && document.getElementById("game-death").hidden');
   await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await ev('SluiceOptions.set("lowflash","1");__deathSmoke.seed("mixed","bomb")');await sleep(100);
   await check('reduced motion uses a shorter quieter explosion without a bright core', '__deathSmoke.state().burst.quiet && __deathSmoke.state().burst.lowFlash && __deathSmoke.state().burst.duration===0.6');

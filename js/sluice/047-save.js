@@ -2,11 +2,11 @@
   // The game persists across sessions: money, upgrades, consumables, cargo,
   // the mutated world grid, economy state (player.market), trade goods, and
   // the day/night clock. Death is no longer a wipe: the rig is recovered at
-  // the last docked town, carried cargo is lost, and a salvage fee (10% of
-  // cash) is charged; world and upgrades survive. "New Game" (pause-screen
+  // the last docked town, carried cargo is lost, and a capped salvage fee
+  // is charged; world and upgrades survive. "New Game" (pause-screen
   // restart button) is the only full wipe.
   //
-  // STORAGE: localStorage, two rotating v29 slots (sluice.hollow.v4.a / .b)
+  // STORAGE: localStorage, two rotating valley slots (sluice.hollow.v5.a / .b)
   // with a monotonic counter; load picks the newest slot that parses. A save
   // is one JSON envelope; the world grid rides inside it as run-length-encoded
   // bytes in base64 (palette of tile types + 'air:<clearedKind>' entries for
@@ -25,11 +25,11 @@
   //
   // SAVE TRIGGERS: docked-and-dirty poll (saveTick, called from the update
   // loop), a 5-minute background safety save, tab close / hide, and the
-  // death-respawn flow. All writes are synchronous and ~tens of ms; they
-  // only fire at docks, on a long timer, or at exit.
+  // death-respawn flow. In play the snapshot is prepared over several frames.
+  // Hiding the page forces an immediate save.
 
-  var SAVE_KEY_A = 'sluice.hollow.v4.a';
-  var SAVE_KEY_B = 'sluice.hollow.v4.b';
+  var SAVE_KEY_A = 'sluice.hollow.v5.a';
+  var SAVE_KEY_B = 'sluice.hollow.v5.b';
   // Bumped 1 -> 2 on the SINGLE_TOWN relaunch (2026-06-19). The world grid is
   // serialized at WORLD_COLS width and is the source of truth on load (worldgen
   // is not re-run), so a multi-town save (3188 wide) loaded into a single-town
@@ -259,6 +259,7 @@
       rain: rainSave(),
       pondStyle: worldPondStyle,   // v27.4: the Options pond style this world was built with (old saves: regular)
       world: grid || saveValleyGrid(),
+      valley: typeof valleySave==='function' ? valleySave() : undefined,
       watershed: typeof watershedSave === 'function' ? watershedSave() : null,
       breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
@@ -288,6 +289,7 @@
     if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
     var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
     creekWrite(key,blob);
+    try { localStorage.setItem('sluice.valley.started','1'); } catch (_) {}
     drillBoresDirty = false;
     saveLastMoney = marks.money;
     saveLastCargoN = marks.cargo;
@@ -358,6 +360,7 @@
         if (!best || (env.n || 0) > (best.n || 0)) best = creekParticles(env,creekUnpack);
       } catch (e) { /* corrupt slot: the other one may still be fine */ }
     }
+    if (!best && typeof valleyLegacySave==='function') best=valleyLegacySave();
     if (best) saveCounter = best.n || 0;
     return best;
   }
@@ -366,9 +369,11 @@
   // restores already have the transient systems and only swap the grid.
   function saveApply(env, startup) {
     var dec = saveDecodeWorld(env.world);
-    if (startup) init(dec.grid);
+    if (env.world.cols===320 && WORLD_COLS===640 && typeof valleyExpandSave==='function') env=valleyExpandSave(env,dec);
+    else if (startup) init(dec.grid);
     else world = dec.grid;
     if (typeof hollowsRestore === 'function') hollowsRestore(env.hollows);
+    if (typeof valleyRestore==='function') valleyRestore(env.valley);
     terrainClearedKinds = dec.clearedKinds;
     // Worldgen side-outputs that must match the saved grid, not the fresh one.
     surfacePonds.length = 0;
@@ -448,10 +453,12 @@
   }
 
   function saveWipe() {
+    saveJob = null; saveAgain = '';
     lunarReset();
     try {
       localStorage.removeItem(SAVE_KEY_A);
       localStorage.removeItem(SAVE_KEY_B);
+      localStorage.setItem('sluice.valley.started','1');
     } catch (e) {}
     saveCounter = 0;
     drillBoresDirty = false;
@@ -471,12 +478,18 @@
   }
 
   // ---- Death -> respawn (replaces the old init() wipe) ----
+  // The cargo and loose earth are at risk on every trip. Cash on deposit
+  // has a fixed maximum exposure so saving for late equipment stays viable.
+  var SALVAGE_FEE_CAP = 250;
+  function salvageFee(balance) {
+    return Math.min(SALVAGE_FEE_CAP, Math.floor(Math.max(0, balance) * 0.10));
+  }
   function applyDeathPenalty() {
     if (applyDeathPenalty._done) return;   // once per death
     applyDeathPenalty._done = true;
     cargo = [];
     paydirtLoseHeld();
-    var fee = Math.floor(money * 0.10);
+    var fee = salvageFee(money);
     money -= fee;
     applyDeathPenalty._fee = fee;
   }
@@ -491,12 +504,12 @@
     showMsg(fee > 0 ? 'Rig recovered. Salvage fee: $' + fee : 'Rig recovered');
   }
 
-  // In-run R-key bailout: same economics as death (cargo lost + 10% fee) so
+  // In-run R-key bailout: same costs as death (lost cargo and a capped fee) so
   // it cannot be used as a free teleporter, but it un-sticks a trapped rig.
   function bailoutToTown() {
     cargo = [];
     paydirtLoseHeld();
-    var fee = Math.floor(money * 0.10);
+    var fee = salvageFee(money);
     money -= fee;
     respawnAtTown(lastDockTown);
     saveNow('bailout');
@@ -541,7 +554,7 @@
 
   // ---- Autosave poll (called once per frame from the update loop) ----
   function saveGardenKey() {
-    return siphon.tank.join(',') + '/' + (siphon.passenger ? siphon.passenger.id : 0) + '/' + skySlimes.length + '/' +
+    return siphon.tank.join(',') + '/' + (siphon.passenger ? siphon.passenger.id : 0) + '/' + skySlimes.length + '/' + (typeof jelloBodies==='undefined'?0:jelloBodies.length) + '/' +
       bathGuests.map(function (g) { return g.s.id + ':' + g.st + ':' + Math.floor(g.soak / 4); }).join(',') + '/' + bathServed + '/' +
       forgeStock.coal + ',' + forgeStock.iron + ',' + forgeStock.flint + ',' + forgeStock.steel + '/' +
       hearthJob.stage + ':' + hearthJob.hits + '/' + Math.floor(hearthBeds.boiler.fuelSeconds / 8) + ':' + Math.floor(hearthBeds.forge.fuelSeconds / 8);

@@ -653,6 +653,7 @@
     prepareDarknessOverlay(startRow, endRow, startCol, endCol);
     perfMark('render.lightPrepare', _fogPrepareT);
     var _renderT1 = performance.now();
+    if (typeof valleyBackground === 'function') valleyBackground();
     if (typeof hollowsBackground === 'function') hollowsBackground();
     if (typeof watershedBackdrop === 'function') watershedBackdrop();
     captureDrillWalls(startRow, endRow, startCol, endCol);
@@ -698,6 +699,7 @@
           // riveted plating with diagonal yellow caution stripes along
           // the top of the topmost row of barrier tiles.
           if (tile.type === 'barrier') {
+            if (SINGLE_TOWN && r>=SKY_ROWS+550) {deepFlint(ctx,r,c,tx,ty); continue;}
             // Base — slate gradient
             var brGrad = ctx.createLinearGradient(0, ty, 0, ty + TILE);
             brGrad.addColorStop(0, '#3a414c');
@@ -1000,6 +1002,7 @@
     // Sample the timber hatch and atlas ores, but keep luminous vein
     // guides, the work light and fog out of the falling fragments.
     if (cut && !cut.soil && !cut.released) sampleDrillFace(cut);
+    if (typeof valleyForeground === 'function') valleyForeground();
     if (typeof hollowsDraw === 'function') hollowsDraw();
     if (cut && !cut.soil && cut.released) drawCutPlates(cut);
 
@@ -1220,6 +1223,8 @@
     drawDarknessOverlay();
     if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
     if (_uiCtx && ctx === _uiCtx && cut) lightDrillFace(cut);
+    if (!home && !deathSceneCapture && typeof valleyEcho === 'function') valleyEcho();
+    if (!home && !deathSceneCapture && typeof belowSight === 'function') belowSight();
     if (!home && !deathSceneCapture && typeof p3WorldDraw === 'function') p3WorldDraw();
     ctx.restore();
     perfMark('render.lightFog', _lf0);
