@@ -1,4 +1,5 @@
 // Run with Playwright available: node tools/sluice-landing-smoke.cjs
+// Append --shadows to run only the terrain projection checks.
 // DUMP points outside the repo for visual evidence; BASELINE=1 uses HEAD's bundle.
 // All test hooks are injected by this temporary server, never shipped in the game.
 const assert = require('node:assert/strict');
@@ -96,7 +97,35 @@ window.__landingTest = (function () {
     }
     ctx=realCtx;return out.toDataURL('image/png');
   }
-  return {state:state,stop:stop,scene:scene,step:step,input:input,sheet:sheet,
+  // Isolate the real shadow pass on transparent pixels at a tile boundary.
+  function shadows() {
+    scene({gap:0});
+    var canvas=document.createElement('canvas'), old=ctx, x=col*TILE;
+    canvas.width=128;canvas.height=192;
+    ctx=canvas.getContext('2d',{willReadFrequently:true});
+    function sample(row,left,right,lift) {
+      var y=row*TILE;
+      for(var r=SKY_ROWS;r<=row+2;r++) for(var c=col-2;c<=col+1;c++)
+        world[r][c]=r-row<(c<col?left:right)?null:{type:'stone',hp:3};
+      player.renderX=x-PLAYER_W/2;player.renderY=y-PLAYER_H-lift;
+      ctx.setTransform(4,0,0,4,64-4*x,16-4*y);
+      ctx.clearRect(x-16,y-4,32,48);
+      drawPlayerShadow();
+      function peak(dx,dy,w,h) {
+        var pixels=ctx.getImageData(64+4*dx,16+4*dy,4*w,4*h).data, max=0;
+        for(var i=3;i<pixels.length;i+=4) max=Math.max(max,pixels[i]);
+        return max;
+      }
+      return {left:peak(-16,-3,16,9),right:peak(0,-3,16,9),below:peak(0,29,16,9),
+        sky:peak(-16,-4,32,4),corner:peak(-.5,0,.5,.5)};
+    }
+    try {
+      return {step:sample(floorRow,0,1,0),reverse:sample(floorRow,3,0,0),
+        pit:sample(floorRow,3,3,0),bank:sample(SKY_ROWS,0,3,0),
+        high:sample(floorRow,0,0,2*TILE)};
+    } finally { ctx=old; }
+  }
+  return {state:state,stop:stop,scene:scene,step:step,input:input,sheet:sheet,shadows:shadows,
     draw:function(){render();},
     contact:function(speed,surface,cushion){recordLandingImpact(speed,floorRow*TILE,surface,cushion||0);updateFlightFx(0);playerFxTick();return state();},
     reset:function(){respawnAtTown(0);return state();},
@@ -126,14 +155,26 @@ async function main() {
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   let browser;
   try {
-    browser=await chromium.launch({headless:true,args:['--enable-unsafe-webgpu']});
+    browser=await chromium.launch({headless:true,executablePath:process.env.CHROME,args:['--enable-unsafe-webgpu']});
     const page=await browser.newPage({viewport:{width:1440,height:900}});
     page.on('pageerror',e=>errors.push(String(e)));
     page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
     await page.goto('http://127.0.0.1:'+server.address().port+'/grand-motherload.html?dev=1&nosave=1',{waitUntil:'load',timeout:60000});
-    await page.waitForFunction(()=>window.__landingTest && window.gm && window.SluiceLoading && !window.SluiceLoading.active(),{timeout:60000});
+    await page.waitForFunction(()=>window.__landingTest && window.SluiceLoading && !window.SluiceLoading.active(),null,{timeout:90000});
     const call=(name,...args)=>page.evaluate(({name,args})=>window.__landingTest[name](...args),{name,args});
     console.log('Boot',await call('stop'));
+    if(!process.env.BASELINE){
+      const {step,reverse,pit,bank,high}=await call('shadows');
+      assert(step.left>step.below && step.below>0 && !step.right,'One softer projection on the lower step');
+      assert(!step.corner && !bank.corner && !bank.sky && bank.left>0,'Rounded lips exclude air');
+      assert(!reverse.left && reverse.right>0,'Mirrored ledge');
+      assert(!pit.left && !pit.right && !high.left && !high.right,'Deep shafts and high flight');
+      console.log('Shadow pixels passed', {step,reverse,pit,bank,high});
+      if(process.argv.includes('--shadows')){
+        assert.deepEqual(errors,[],'Browser errors');
+        return;
+      }
+    }
     const reports=[];
     for(const scenario of [{speed:120},{speed:280},{speed:450},{speed:600},{speed:280,dir:-1},{speed:450,cushion:0.5},{speed:450,cushion:1},{speed:280,ledge:true}]) {
       await call('scene',scenario);

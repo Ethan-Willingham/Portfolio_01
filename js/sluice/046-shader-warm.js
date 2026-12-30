@@ -156,7 +156,7 @@
   // carry wake, wash, sparks, pressure curls and landing dust.
   function shaderWarmRig(ws, ox, oy) {
     var livePlayer = player, tick = playerFxTick, tracks = playerTrackAnim;
-    var visible = rocketJetVisible, clearance = rocketFlameClearance, ground = groundYBelowPlayer;
+    var visible = rocketJetVisible, clearance = rocketFlameClearance;
     var intensity = rocketIntensity, ignition = flightIgniteT, liveDrilling = drilling;
     var drillLevel = upgrades.drillLevel, boosterLevel = upgrades.boosterLevel;
     var angle = drillAnim.angle, extension = drillAnim.extension, spin = drillAnim.coneSpin, reach = drillAnim.reach;
@@ -168,7 +168,6 @@
       playerFxTick = function () {};
       rocketFlameClearance = function () { return 1; };
       rocketJetVisible = function () { return player.thrusting; };
-      groundYBelowPlayer = function () { return player.renderY + PLAYER_H + (player.onGround ? 0 : 24); };
       rocketWake = []; rocketWash = []; rocketWashJets = [newWashJet(), newWashJet()]; rocketSparks = []; flightRings = [];
       shaderWarmWorld(ws, ox, oy);
       for (var level = 1; level <= 7; level++) {
@@ -205,7 +204,7 @@
       }
     } finally {
       player = livePlayer; playerFxTick = tick; playerTrackAnim = tracks;
-      rocketJetVisible = visible; rocketFlameClearance = clearance; groundYBelowPlayer = ground;
+      rocketJetVisible = visible; rocketFlameClearance = clearance;
       rocketIntensity = intensity; flightIgniteT = ignition; drilling = liveDrilling;
       upgrades.drillLevel = drillLevel; upgrades.boosterLevel = boosterLevel;
       drillAnim.angle = angle; drillAnim.extension = extension; drillAnim.coneSpin = spin; drillAnim.reach = reach;
@@ -236,20 +235,11 @@
 
   // The contact shadow shrinks as the rig lifts; its size picks the draw path.
   function shaderWarmShadow(ws, ox, oy) {
-    var livePlayer = player, ground = groundYBelowPlayer, lift = 0;
     var lifts = [0, 10, 30, 52];
-    try {
-      player = Object.assign({}, livePlayer);
-      groundYBelowPlayer = function () { return player.renderY + PLAYER_H + lift; };
-      shaderWarmWorld(ws, ox, oy);
-      for (var i = 0; i < lifts.length; i++) {
-        lift = lifts[i];
-        player.renderX = cam.x + screenW * (0.2 + i * 0.18);
-        player.renderY = cam.y + screenH * 0.5;
-        drawPlayerShadow();
-      }
-    } finally {
-      player = livePlayer; groundYBelowPlayer = ground;
+    shaderWarmWorld(ws, ox, oy);
+    for (var i = 0; i < lifts.length; i++) {
+      var x = cam.x + screenW * (0.2 + i * 0.18);
+      paintRigShadow(x, cam.y + screenH * 0.5 + lifts[i], lifts[i], x - 16, x + 16, null, false, 1);
     }
   }
 

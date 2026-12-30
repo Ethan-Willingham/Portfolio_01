@@ -50,9 +50,10 @@
   // above the station deck.
   var chimneyCapDropT = 0;       // >0 = dropping through the cap (Down pressed)
   function chimneyCapTopY() { return DECK_ROW * TILE - 100; }
+  function chimneyCapCenterX() { return stationCenterCol() * TILE + TILE / 2 + 150; }
   function playerOverChimneyCap(px) {
     var pcx = px + PLAYER_W / 2;
-    var ccx = stationCenterCol() * TILE + TILE / 2 + 150;
+    var ccx = chimneyCapCenterX();
     return pcx >= ccx - 12 && pcx <= ccx + 12;   // 24-px iron cap
   }
   function playerRestingOnChimneyCap(px, py) {

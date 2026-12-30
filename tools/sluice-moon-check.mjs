@@ -189,11 +189,12 @@ vm.runInContext(read('160-render-mountains').match(/function mtnEase\([^]*?\n  \
 vm.runInContext(read('180-smoke-cpu').match(/function playerLocalToWorld\([^]*?\n  \}/)[0],game);
 game.lunarBegin();step(235);
 const pad=game.LUNAR_PAD,row=game.LUNAR_SURFACE,id=row*c+pad;
-const seen=[];
+const seen=[], shadowClips=[];
 let offset;
 Object.assign(game,{
   rocketIntensity:0,gameOver:false,gameWon:false,combatReduceMotion:false,
-  ctx:{save:noop,restore:noop,translate:x=>offset=x,fillRect:noop,beginPath:noop,ellipse:noop,fill:noop},
+  ctx:{save:noop,restore:noop,translate:x=>offset=x,fillRect:noop,beginPath:noop,scale:noop,
+    rect:(x,y,w)=>shadowClips.push([x,y,w]),clip:noop,createRadialGradient:()=>({addColorStop:noop})},
   drawPlayer:noop, lunarRescueFlare:noop,playerFxTick:noop,makeCutFaults:noop,
   updateRigLamp:noop,drawToothContact:noop,drawDrillFace:(s,f)=>seen.push([s.drill.r,s.x+offset,{...f}])
 });
@@ -209,6 +210,7 @@ const halfCut=.23/game.DRILL_SPEED[1]/2;
 game.lunarBite(rig,0,1,halfCut);
 assert.equal(game.lunar.dig.progress,.5);
 game.lunarDrawRig(.115,rig.x-50,rig.x+50,rig.y-50,rig.y+60);
+assert.deepEqual(shadowClips, [[(pad+c)*32,row*32,64]], 'continuous lunar shadow after a full orbit');
 assert.equal(game.lunar.dirty,true);
 const bore=JSON.parse(JSON.stringify(game.lunar.bores[id]));
 assert.equal(bore.progress,.5);

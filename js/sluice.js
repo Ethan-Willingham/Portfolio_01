@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.16';
+  var GAME_VERSION = 'v32.1.17';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -6572,7 +6572,7 @@
   // carry wake, wash, sparks, pressure curls and landing dust.
   function shaderWarmRig(ws, ox, oy) {
     var livePlayer = player, tick = playerFxTick, tracks = playerTrackAnim;
-    var visible = rocketJetVisible, clearance = rocketFlameClearance, ground = groundYBelowPlayer;
+    var visible = rocketJetVisible, clearance = rocketFlameClearance;
     var intensity = rocketIntensity, ignition = flightIgniteT, liveDrilling = drilling;
     var drillLevel = upgrades.drillLevel, boosterLevel = upgrades.boosterLevel;
     var angle = drillAnim.angle, extension = drillAnim.extension, spin = drillAnim.coneSpin, reach = drillAnim.reach;
@@ -6584,7 +6584,6 @@
       playerFxTick = function () {};
       rocketFlameClearance = function () { return 1; };
       rocketJetVisible = function () { return player.thrusting; };
-      groundYBelowPlayer = function () { return player.renderY + PLAYER_H + (player.onGround ? 0 : 24); };
       rocketWake = []; rocketWash = []; rocketWashJets = [newWashJet(), newWashJet()]; rocketSparks = []; flightRings = [];
       shaderWarmWorld(ws, ox, oy);
       for (var level = 1; level <= 7; level++) {
@@ -6621,7 +6620,7 @@
       }
     } finally {
       player = livePlayer; playerFxTick = tick; playerTrackAnim = tracks;
-      rocketJetVisible = visible; rocketFlameClearance = clearance; groundYBelowPlayer = ground;
+      rocketJetVisible = visible; rocketFlameClearance = clearance;
       rocketIntensity = intensity; flightIgniteT = ignition; drilling = liveDrilling;
       upgrades.drillLevel = drillLevel; upgrades.boosterLevel = boosterLevel;
       drillAnim.angle = angle; drillAnim.extension = extension; drillAnim.coneSpin = spin; drillAnim.reach = reach;
@@ -6652,20 +6651,11 @@
 
   // The contact shadow shrinks as the rig lifts; its size picks the draw path.
   function shaderWarmShadow(ws, ox, oy) {
-    var livePlayer = player, ground = groundYBelowPlayer, lift = 0;
     var lifts = [0, 10, 30, 52];
-    try {
-      player = Object.assign({}, livePlayer);
-      groundYBelowPlayer = function () { return player.renderY + PLAYER_H + lift; };
-      shaderWarmWorld(ws, ox, oy);
-      for (var i = 0; i < lifts.length; i++) {
-        lift = lifts[i];
-        player.renderX = cam.x + screenW * (0.2 + i * 0.18);
-        player.renderY = cam.y + screenH * 0.5;
-        drawPlayerShadow();
-      }
-    } finally {
-      player = livePlayer; groundYBelowPlayer = ground;
+    shaderWarmWorld(ws, ox, oy);
+    for (var i = 0; i < lifts.length; i++) {
+      var x = cam.x + screenW * (0.2 + i * 0.18);
+      paintRigShadow(x, cam.y + screenH * 0.5 + lifts[i], lifts[i], x - 16, x + 16, null, false, 1);
     }
   }
 
@@ -11830,9 +11820,10 @@
   // above the station deck.
   var chimneyCapDropT = 0;       // >0 = dropping through the cap (Down pressed)
   function chimneyCapTopY() { return DECK_ROW * TILE - 100; }
+  function chimneyCapCenterX() { return stationCenterCol() * TILE + TILE / 2 + 150; }
   function playerOverChimneyCap(px) {
     var pcx = px + PLAYER_W / 2;
-    var ccx = stationCenterCol() * TILE + TILE / 2 + 150;
+    var ccx = chimneyCapCenterX();
     return pcx >= ccx - 12 && pcx <= ccx + 12;   // 24-px iron cap
   }
   function playerRestingOnChimneyCap(px, py) {
@@ -45799,6 +45790,10 @@
     if (typeof hollowsDraw === 'function') hollowsDraw();
     if (cut && !cut.soil && cut.released) drawCutPlates(cut);
 
+    // Cut the drill sockets through the shadow too. Water, exhaust and
+    // translucent gel stay in front of the shaded ground.
+    if (!deathSceneCapture) drawPlayerShadow();
+
     // Include the hatch and atlas ores, but keep imprints out of the
     // untouched face sample. Both active and parked cuts use this pass.
     for (var ib = 0; ib < visibleDrillBores.length; ib++) {
@@ -45852,10 +45847,6 @@
       else drawRocketPlume();
     } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
     perfMark('render.rocketPlume', _rRp);
-
-    // ---- Player ground shadow (drawn BEFORE jello so the gel covers it,
-    //      instead of the shadow showing through the translucent gel) ----
-    if (!deathSceneCapture) { try { drawPlayerShadow(); } catch (e) {} }
 
     // ---- Jello soft bodies (drawn behind the rig so the rig stays read) ----
     var _rJl = performance.now();
@@ -50681,12 +50672,7 @@
   }
   function lunarDrawRig(dt,left,right,top,bottom) {
     var m=lunar,p=m.rig;
-    var x=p.x+11,y=p.y+PLAYER_H;
-    var c=Math.floor(x/TILE), r=Math.floor((y+.1)/TILE);
-    for (var j=0;j<4;j++,r++) if (lunarAt(c,r)) {
-      ctx.fillStyle='rgba(9,11,24,'+(.63-j*.15)+')';
-      ctx.beginPath(); ctx.ellipse(x+4,r*TILE,16,2.5,0,0,Math.PI*2); ctx.fill(); break;
-    }
+    drawRigShadow(p.x + PLAYER_W / 2 + 4, p.y + PLAYER_H, true, 1);
     for (var i=0;i<m.dust.length;i++) {
       var b=m.dust[i]; ctx.fillStyle=b.color; ctx.globalAlpha=Math.min(1,b.life*3);
       ctx.fillRect(b.x,b.y,b.size,b.size);
@@ -72124,57 +72110,115 @@
     if (Math.abs(rest - a.reach) < 0.01) a.reach = rest;
   }
 
-  // v12.2 — World Y of the first solid surface directly below the rig, or
-  // null if nothing solid is within range. Used to ground-cast the rig's
-  // contact shadow instead of gluing it to the rig's feet.
-  function groundYBelowPlayer() {
-    var col = Math.floor((player.renderX + PLAYER_W / 2) / TILE);
-    var startRow = Math.floor((player.renderY + PLAYER_H) / TILE);
-    var endRow = startRow + 96;   // scan deep enough that the shadow persists while flying
-    var left = Math.floor((player.renderX + 1) / TILE), right = Math.floor((player.renderX + PLAYER_W - 1) / TILE);
-    for (var r = startRow; r <= endRow; r++) {
-      if (tileAt(r, col) !== null || (left !== right && tileAt(r, col === left ? right : left) !== null)) return r * TILE;
+  // A tread can straddle two different floors. Keep the falloff centred on
+  // the rig and clip each projection to the part of the floor that caught it.
+  var RIG_SHADOW_RADIUS = 15; // Less than half a tile, at most two columns.
+  function rigShadowFloor(c, feet, range, moon) {
+    for (var r = Math.floor(feet / TILE); r * TILE < feet + range; r++) {
+      if (!(moon ? lunarAt(c, r) : getTileObj(r, c))) continue;
+      // The soft fringe can reach a wall beside the cab. A buried tile
+      // or a ledge already above the tracks cannot catch a downward ray.
+      if (r * TILE < feet - 1 || (moon ? lunarAt(c, r - 1) : tileAt(r - 1, c))) return null;
+      return r;
     }
     return null;
   }
 
-  // Ground-cast contact shadow for the rig, drawn standalone in world space
-  // (v17.91) BEFORE the jello + body so both render on top of it — otherwise
-  // the shadow shows through the translucent gel. Drops onto the first solid
-  // surface below the rig; widens + fades as the rig lifts off.
+  // Use the same local window as drawSmoothVoids, including its two tiles
+  // of padding. The curve cache follows mining, blasts and save changes.
+  function rigShadowEdge(r, first, last) {
+    if (r === SKY_ROWS) {
+      if (!tileAt(r, first - 1) || !tileAt(r, last + 1))
+        return buildSurfaceVoidMouthPath(first - 1, last + 1);
+      return null;
+    }
+    var n = TERRAIN_CHUNK_TILES;
+    var top = Math.floor(r / n) * n, left = Math.floor(first / n) * n;
+    return buildVoidContourPath(Math.max(SKY_ROWS, top - 2), Math.min(TOTAL_ROWS - 1, top + n + 1),
+      Math.max(0, left - 2), Math.min(COLS - 1, left + n + 1));
+  }
+
+  function paintRigShadow(x, y, lift, left, right, edge, moon, fade) {
+    var grip = 1 - Math.max(0, lift) / (TILE * (moon ? 4 : 2));
+    if (grip <= 0) return;
+    var width = RIG_SHADOW_RADIUS - 7 * (1 - grip), depth = 3.8 + 1.6 * (1 - grip);
+    var cave = edge && y > SKY_ROWS * TILE;
+    ctx.save();
+    try {
+      ctx.beginPath();
+      ctx.rect(left, cave ? y - 3 : y, right - left, 9);
+      ctx.clip();
+      if (edge) {
+        // Subtract air from this strip, leaving the rounded rock shoulder.
+        var solid = new Path2D(edge);
+        solid.rect(left - 1, y - 4, right - left + 2, 12);
+        ctx.clip(solid, 'evenodd');
+      }
+      // Soft occlusion extends beyond the track links. Scale the gradient
+      // itself so both axes feather out, even when seen at high zoom.
+      var tint = moon ? 'rgba(9,11,24,' : 'rgba(12,8,9,';
+      var soft = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      soft.addColorStop(0, tint + '0.48)');
+      soft.addColorStop(.48, tint + '0.34)');
+      soft.addColorStop(.78, tint + '0.11)');
+      soft.addColorStop(1, tint + '0)');
+      ctx.globalAlpha *= fade * grip;
+      ctx.fillStyle = soft;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(width, depth);
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+
+      // A narrow, darker band follows the actual lip and falls away
+      // quickly on takeoff, leaving just the diffuse landing cue.
+      if (lift < 12) {
+        // Intersect the solid with the air outline shifted down a tread
+        // thickness. This hugs uneven floors without tracing vertical walls.
+        if (cave) {
+          ctx.translate(0, 1.3);
+          ctx.clip(edge);
+          ctx.translate(0, -1.3);
+        }
+        ctx.globalAlpha *= 1 - Math.max(0, lift) / 12;
+        ctx.translate(x, y);
+        ctx.scale(11, cave ? 5 : 1.9);
+        ctx.fillRect(-1, -1, 2, 2);
+      }
+    } finally { ctx.restore(); }
+  }
+
+  function drawRigShadow(x, feet, moon, fade) {
+    var range = TILE * (moon ? 4 : 2);
+    if (!moon && feet <= chimneyCapTopY()) {
+      var cap = chimneyCapCenterX(), top = chimneyCapTopY();
+      if (top - feet < range && Math.abs(x - cap) < 12 + RIG_SHADOW_RADIUS)
+        paintRigShadow(x, top, top - feet, cap - 12, cap + 12, null, false, fade);
+      return; // The deck is 100 px below the cap, beyond shadow range.
+    }
+    var first = Math.floor((x - RIG_SHADOW_RADIUS) / TILE);
+    var last = Math.floor((x + RIG_SHADOW_RADIUS) / TILE);
+    var a = rigShadowFloor(first, feet, range, moon);
+    var b = first === last ? a : rigShadowFloor(last, feet, range, moon);
+    // One draw across level joins avoids a hairline at fractional zoom.
+    for (var c = first; c <= last; c++) {
+      var r = c === first ? a : b;
+      if (r === null) continue;
+      var end = a === b ? last : c;
+      var edge = moon ? null : rigShadowEdge(r, c, end);
+      paintRigShadow(x, r * TILE, r * TILE - feet, c * TILE, (end + 1) * TILE, edge, moon, fade);
+      c = end;
+    }
+  }
+
   function drawPlayerShadow() {
     var cut = drillAnim.stroke;
     // Newly revealed ground behind a peeling bank cannot yet receive
     // the track shadow. Land it as the last fragments clear.
-    var groundFade = cut && cut.released && cut.dy > 0 ?
+    var fade = cut && cut.released && cut.dy > 0 ?
       mtnEase(21, TILE, player.drillGlideTraveled) : 1;
-    if (groundFade <= 0) return;
-    var shGroundY = groundYBelowPlayer();
-    if (shGroundY === null) return;
-    var shH = shGroundY - (player.renderY + PLAYER_H);
-    if (shH < 0) shH = 0;
-    // v24.60 — drop shadow reads as the rig's contact patch: full + dark on the
-    // deck, then it SHRINKS and lightens as the rig lifts, gone by ~2 blocks up
-    // (a quick read on height + where you'll set down, the way a platformer drop
-    // shadow works). (Supersedes v24.41, which GREW the shadow wider on the way
-    // up and only faded it out ~12 tiles up.)
-    var shK = shH / (TILE * 2); if (shK > 1) shK = 1;  // gone by ~2 blocks up
-    if (shK >= 1) return;                              // 2+ blocks up -> no shadow
-    var grip = 1 - shK;                                // 1 on the deck -> 0 at 2 blocks
-    var shA = 0.40 * grip * groundFade;                             // darkens toward the deck
-    var shRX = 10.5 * grip + 0.8;                      // width shrinks with the lift
-    var shRY = 2.4 * grip + 0.3;                       // height shrinks with the lift
-    var shCX = player.renderX + drillAnim.alignX + PLAYER_W / 2;          // world X, centred on the rig
-    var shCY = shGroundY - 0.8;                        // ride the block lip, don't sink in
-    var shCol = 'rgba(0,0,0,' + shA.toFixed(3) + ')';
-    var shGrad = ctx.createRadialGradient(shCX, shCY, 0, shCX, shCY, shRX);
-    shGrad.addColorStop(0, shCol);
-    shGrad.addColorStop(0.4, shCol);
-    shGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = shGrad;
-    ctx.beginPath();
-    ctx.ellipse(shCX, shCY, shRX, shRY, 0, 0, Math.PI * 2);
-    ctx.fill();
+    if (fade > 0) drawRigShadow(player.renderX + drillAnim.alignX + PLAYER_W / 2,
+      player.renderY + PLAYER_H, false, fade);
   }
 
   // Static finishes are painted in local rig coordinates. Cache a set per

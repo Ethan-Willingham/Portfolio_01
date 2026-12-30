@@ -1006,6 +1006,10 @@
     if (typeof hollowsDraw === 'function') hollowsDraw();
     if (cut && !cut.soil && cut.released) drawCutPlates(cut);
 
+    // Cut the drill sockets through the shadow too. Water, exhaust and
+    // translucent gel stay in front of the shaded ground.
+    if (!deathSceneCapture) drawPlayerShadow();
+
     // Include the hatch and atlas ores, but keep imprints out of the
     // untouched face sample. Both active and parked cuts use this pass.
     for (var ib = 0; ib < visibleDrillBores.length; ib++) {
@@ -1059,10 +1063,6 @@
       else drawRocketPlume();
     } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
     perfMark('render.rocketPlume', _rRp);
-
-    // ---- Player ground shadow (drawn BEFORE jello so the gel covers it,
-    //      instead of the shadow showing through the translucent gel) ----
-    if (!deathSceneCapture) { try { drawPlayerShadow(); } catch (e) {} }
 
     // ---- Jello soft bodies (drawn behind the rig so the rig stays read) ----
     var _rJl = performance.now();

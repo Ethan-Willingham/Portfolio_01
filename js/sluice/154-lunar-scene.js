@@ -181,12 +181,7 @@
   }
   function lunarDrawRig(dt,left,right,top,bottom) {
     var m=lunar,p=m.rig;
-    var x=p.x+11,y=p.y+PLAYER_H;
-    var c=Math.floor(x/TILE), r=Math.floor((y+.1)/TILE);
-    for (var j=0;j<4;j++,r++) if (lunarAt(c,r)) {
-      ctx.fillStyle='rgba(9,11,24,'+(.63-j*.15)+')';
-      ctx.beginPath(); ctx.ellipse(x+4,r*TILE,16,2.5,0,0,Math.PI*2); ctx.fill(); break;
-    }
+    drawRigShadow(p.x + PLAYER_W / 2 + 4, p.y + PLAYER_H, true, 1);
     for (var i=0;i<m.dust.length;i++) {
       var b=m.dust[i]; ctx.fillStyle=b.color; ctx.globalAlpha=Math.min(1,b.life*3);
       ctx.fillRect(b.x,b.y,b.size,b.size);
