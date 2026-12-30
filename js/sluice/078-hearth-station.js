@@ -20,8 +20,8 @@
     var sy = Math.max(0.2, Math.min((end - 8) / 256, (free - inset * 2) / 208));
     var sx = Math.min((end - 6) / 256, sy * 1.12);
     var drum = { x:(end - 256*sx)*0.54, y:landingY + (free - 208*sy)*0.5, sx:sx, sy:sy };
-    var outerW = 92*sx, outerH = 52*sy;
-    var left = drum.x + 92*sx, outerY = drum.y + 78*sy;
+    var outerW = 134*sx, outerH = 80*sy;
+    var left = drum.x + 58*sx, outerY = drum.y + 51*sy;
     var box = { x: left + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
       w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
       drum: drum, bowl: { x: left, y: outerY, w: outerW, h: outerH } };

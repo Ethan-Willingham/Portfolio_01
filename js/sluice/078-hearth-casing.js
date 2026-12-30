@@ -41,23 +41,27 @@
       c.closePath();
     }
   }
-  // The masonry and its iron throat are cached at sprite size.
-  // Only the fire and the lip that catches its light change each frame.
+  // A single recessed lip follows the actual chamber, with no second door frame.
   function hearthDrawCasing(c, box, bed, hover, integrated) {
     var profile = hearthCasingProfile(box, integrated);
+    if (integrated) {
+      c.save(); hearthCasingPath(c, profile, true);
+      c.lineJoin = 'round'; c.lineWidth = 5 * box.drum.sy;
+      c.strokeStyle = '#131218'; c.stroke(); c.restore();
+    }
     hearthDrawFirebox(c, bed, box.x, box.y, box.w, box.h, hearthToolTime, { profile: profile });
     if (!integrated) return;
     var heat = Math.min(1, bed.heat * 1.6);
     if (heat > 0 || hover) {
       c.save(); c.lineJoin = 'round';
       hearthCasingPath(c,profile,true);
-      c.lineWidth = 3 * box.drum.sy;
+      c.lineWidth = (hover ? 2 : 1.5) * box.drum.sy;
       if (hover) c.strokeStyle = '#ffdb8c';
       else {
         var r=box.bowl, edge=c.createLinearGradient(0,r.y,0,r.y+r.h);
-        edge.addColorStop(0,hearthArtColor('#ee5a20',heat*.25));
-        edge.addColorStop(.7,hearthArtColor('#ff7026',heat*.46));
-        edge.addColorStop(1,hearthArtColor('#ff9238',heat*.86));
+        edge.addColorStop(0,hearthArtColor('#ee5a20',heat*.06));
+        edge.addColorStop(.7,hearthArtColor('#ff7026',heat*.26));
+        edge.addColorStop(1,hearthArtColor('#ff9238',heat*.64));
         c.strokeStyle=edge;
       }
       c.stroke(); c.restore();

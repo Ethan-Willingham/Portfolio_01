@@ -36,6 +36,8 @@
   }
   function hearthTendAt(p) {
     var layout = hearthTendLayout(hearthRoomLayout()), d = layout.door;
+    // The larger fire opening has priority over both expanded touch targets.
+    if (hearthContains(d.bowl,p.x,p.y)) return '';
     if (hearthVentAt(p,d)) return 'door';
     return hearthContains(layout.bellows, p.x, p.y) ? 'bellows' : '';
   }

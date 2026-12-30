@@ -581,10 +581,16 @@
     for (row = Math.floor(ceiling / 31); row < 7; row++) for (col = Math.floor(brickLeft / 58) - 1; col <= Math.ceil(brickRight / 58); col++) {
       var bx = col * 58 + (row % 2 ? 29 : 0), by = row * 31;
       var variation = hearthArtHash(row * 53 + col * 97 + 811);
-      c.fillStyle = variation > 0.82 ? '#30282a' : variation > 0.55 ? '#272426' : variation > 0.29 ? '#222226' : '#252428';
+      c.fillStyle = variation > 0.82 ? '#271f21' : variation > 0.55 ? '#221f21' : variation > 0.29 ? '#1c1c20' : '#1e1e21';
       c.fillRect(bx + 2, by + 2, 55, 28);
-      c.fillStyle = variation > 0.7 ? '#49322d' : '#343033';
+      c.fillStyle = variation > 0.7 ? '#312425' : '#292429';
       c.fillRect(bx + 4, by + 2, 50, 1.8);
+    }
+    // Recess the rear inlets in the brickwork. Firelight falls over
+    // them so no dark dotted lines cut across the flame or sparks.
+    c.fillStyle = hearthArtColor(BLD.outline, 0.35);
+    for (row = 0; row < 2; row++) for (col = 24; col < HEARTH_WIDTH - 10; col += 34) {
+      c.fillRect(col, row ? 185 : 85, 10, 3);
     }
     var soot = c.createLinearGradient(0, ceiling, 0, HEARTH_FLOOR);
     soot.addColorStop(0, 'rgba(7,10,15,.8)');
@@ -616,13 +622,6 @@
       light.addColorStop(0.31, hearthArtColor(tint ? '#267bdc' : '#fb530a', power * shimmer * 0.46));
       light.addColorStop(1, tint ? 'rgba(24,61,116,0)' : 'rgba(148,30,3,0)');
       c.fillStyle = light; c.fillRect(coal.x - span, coal.y - span, span*2, span*2);
-    }
-    // Rear air slots feed the third-direction exchange in the GPU slice.
-    // They stay visible above a low bed and disappear behind a full pile.
-    for (row = 0; row < 2; row++) for (col = 24; col < HEARTH_WIDTH - 10; col += 34) {
-      var ventY = row ? 185 : 85;
-      c.fillStyle = hearthArtColor(BLD.metalBase, 0.26); c.fillRect(col, ventY - 1, 10, 1);
-      c.fillStyle = BLD.outline; c.fillRect(col, ventY, 10, 3);
     }
     c.fillStyle = BLD.metalDark; c.fillRect(0, HEARTH_FLOOR - 2, HEARTH_WIDTH, 2);
     c.fillStyle = hearthArtColor(BLD.stoneLight, 0.2); c.fillRect(0, HEARTH_FLOOR - 1, HEARTH_WIDTH, 1);

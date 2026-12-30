@@ -1,4 +1,4 @@
-  // Riveted iron jacket. The shell, flanges, soot and paint wear are
+  // Sectional iron jacket. The shell, flanges, soot and paint wear are
   // painted once on a pixel grid. All instruments use the live bed.
   var hearthDrumArt = null;
   function hearthMakeDrum() {
@@ -10,18 +10,11 @@
     function rect(x,y,w,h,color) {
       c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h));
     }
-    function line(x,y,x2,y2,color,w) {
-      var n=Math.ceil(Math.max(Math.abs(x2-x),Math.abs(y2-y)))||1;
-      for(var i=0;i<=n;i++)rect(x+(x2-x)*i/n,y+(y2-y)*i/n,w||1,w||1,color);
-    }
     function disc(x,y,r,color) {
       for(var i=-r;i<=r;i++){
         var dx=Math.round(Math.sqrt(r*r-i*i));
         rect(x-dx,y+i,2*dx+1,1,color);
       }
-    }
-    function stud(x,y,p) {
-      disc(x,y+1,2,ink);rect(x-2,y-1,4,3,p[2]);rect(x-1,y-2,3,3,p[4]);rect(x,y-2,2,1,p[7]);
     }
     function fitting(x,y,w,h,p) {
       rect(x-1,y-1,w+2,h+2,ink);
@@ -64,85 +57,37 @@
         }
       }
     }
-    // Slightly elliptical top casting. The seams line up with the studs.
+    // Slightly elliptical top casting above a single soot-darkened front.
     for(var y=24;y<=44;y++){
       var rx=Math.round(75*Math.sqrt(Math.max(0,1-Math.pow((y-35)/11,2))));
-      rect(124-rx,y,2*rx,1,ink);rect(125-rx,y,2*rx-2,1,iron[y<30?4:6]);
+      rect(124-rx,y,2*rx,1,ink);rect(125-rx,y,2*rx-2,1,iron[y<30?3:5]);
       for(var sand=0;sand<rx*.15;sand++){
         var grit=hearthArtHash(y*201+sand);
         rect(125-rx+grit*(2*rx-4),y,2,1,grit<.45?iron[4]:iron[5]);
       }
     }
     fitting(68,30,41,7,iron);fitting(147,29,29,7,iron);
-    for(var i=0;i<5;i++){var sx=61+i*31;rect(sx,31+(i%2),6,5,iron[2]);rect(sx,31+(i%2),5,2,iron[6]);}
-    section(50,199,35,42,6,0);
-    section(51,198,43,68,6,0);
-    section(52,197,70,99,6,-1);
-    section(53,196,101,132,6,0);
-    section(54,195,134,142,6,-1);
-    section(56,193,144,185,6,0);
+    section(50,199,35,42,6,-1);
+    section(51,198,43,132,6,-2);
+    section(53,196,134,185,6,-1);
     section(53,196,186,193,6,-1);
-    // Runoff below the inspection covers and along the cast seams.
-    for(i=0;i<21;i++){
-      var drop=hearthArtHash(i+97), px=61+Math.floor(125*drop);
-      var py=[47,75,105,151,177][i%5];
-      rect(px,py,1+i%2,6+Math.round(drop*7),'#3b2a2770');
-    }
-    // Rear tie bolts and the vertical level glass on the left.
-    for(i=0;i<4;i++){
-      var by=[49,78,109,143][i];
-      fitting(49,by,12,7,iron);stud(55,by+3,iron);
-    }
-    rect(61,56,13,62,ink);rect(63,60,9,53,'#19282d');rect(63,61,1,50,'#719598');
-    fitting(59,55,16,7,iron);fitting(59,110,16,7,iron);
-    // Thermometer on its own elbow. The face is faded ivory.
-    rect(34,46,6,12,ink);rect(35,50,4,7,iron[4]);fitting(34,54,21,6,iron);
-    disc(36,34,19,ink);disc(35,33,17,iron[2]);disc(37,32,17,iron[5]);
-    disc(37,32,15,iron[0]);disc(37,32,13,'#a18967');disc(37,33,12,'#d4bf94');
-    for(i=-5;i<=5;i++){
+    // Keep the instruments together on the outside of the left cheek.
+    // The front is uninterrupted right up to the recessed fire opening.
+    rect(35,44,8,71,ink);rect(37,45,4,67,iron[3]);
+    rect(32,56,13,62,ink);rect(34,60,9,53,'#19282d');rect(34,61,1,50,'#557375');
+    fitting(31,55,22,7,iron);fitting(31,110,22,7,iron);
+    disc(37,32,16,ink);disc(37,32,14,iron[4]);
+    disc(37,32,13,iron[0]);disc(37,32,11,'#b3a180');
+    for(var i=-5;i<=5;i++){
       var a=.44*i;
-      for(var j=i%2?10:8;j<=11;j++)rect(37+j*Math.sin(a),32-j*Math.cos(a),1,1,i>3?rust[4]:iron[1]);
+      for(var j=i%2?9:7;j<=10;j++)rect(37+j*Math.sin(a),32-j*Math.cos(a),1,1,i>3?rust[4]:iron[1]);
     }
-    rect(34,39,7,1,'#92744d');
-    // Cast clean-out covers and the deeper loading port. The lower
-    // plate carries the rotating register that meters air below the bed.
-    function casting(x,y,w,h) {
-      rect(x-2,y+2,w+4,h+3,'#170f16ad');rect(x,y-1,w,h+2,ink);rect(x-1,y,w+2,h,ink);
-      for(var j=0;j<h;j++)for(var i=0;i<w;i++){
-        var k=i<3||j>h-4?2:i<9?3:i>w*.76?5:4;
-        if(j===0||i===w-1)k=6;
-        var chip=hearthArtHash(x*59+(i>>1)*19+(j>>1)*233), grain=hearthArtHash(139*i+43*j);
-        if(grain<.11)k--;else if(grain>.93)k++;
-        rect(x+i,y+j,1,1,chip>.90&&grain<.5?iron[Math.min(k,5)]:rust[k]);
-      }
-    }
-    casting(103,49,81,18);
-    rect(110,52,66,10,rust[3]);rect(111,53,64,8,rust[4]);
-    for(i=0;i<10;i++)rect(141-i,51+i,6,1,rust[2]);
-    stud(108,58,iron);stud(179,58,iron);
-    casting(86,72,106,66);
-    rect(89,75,98,57,ink);rect(91,77,94,54,rust[1]);
-    for(i=0;i<2;i++){
-      fitting(82,80+i*36,8,14,iron);fitting(188,85+i*32,9,7,rust);
-      stud(193,88+i*32,iron);
-    }
-    // A heavy lower sill with individual air slots just under the fuel.
-    rect(93,130,91,9,ink);rect(93,130,91,1,iron[4]);
-    for(i=0;i<13;i++)rect(94+i*7,132,3,6,iron[2]);
-    casting(88,141,94,36);
-    for(i=0;i<2;i++){
-      fitting(177,143+i*24,11,8,iron);stud(183,146+i*24,rust);
-      stud(93,145+i*27,iron);
-    }
-    // Draft linkage, tension spring and inspection tag.
-    line(38,61,85,176,ink,3);line(39,61,86,176,iron[5]);
-    for(i=0;i<8;i++)line(39+i,66+i*2,43+i,64+i*2,iron[3],2);
-    rect(91,158,17,9,rust[1]);for(i=0;i<6;i++)rect(93+i*2,157,1,10,iron[5]);
-    rect(154,153,21,14,rust[2]);rect(155,154,19,12,'#957658');
-    for(i=0;i<3;i++)rect(159,157+i*3,11-2*i,1,'#553d32');
-    stud(156,160,iron);stud(173,160,iron);
-    // Grey iron backing keeps the round air holes visible in daylight.
-    disc(132,160,21,rust[1]);disc(132,159,20,iron[1]);disc(132,159,19,rust[5]);disc(132,159,17,ink);
+    // The grate sits immediately beneath the flat part of the coal bed.
+    // The live opening and its thin, dark bevel share the collision path.
+    rect(83,131,84,6,iron[1]);
+    for(i=0;i<10;i++)rect(87+i*8,132,4,4,ink);
+    // A single cast register in the lower skirt meters the air.
+    disc(132,159,20,iron[0]);disc(132,159,19,iron[3]);disc(132,159,17,ink);
     // A small foot board and bracket carry the leather bellows.
     fitting(8,182,66,6,iron);fitting(14,188,8,14,iron);fitting(56,188,8,14,iron);
     rect(8,201,63,4,ink);rect(9,201,61,1,iron[4]);
@@ -170,18 +115,18 @@
     // actual copper, so it can lead the water temperature on the HUD.
     var level=Math.round(47*Math.min(1,Math.max(0,bathWater/BATH_FILL)));
     if(level){
-      c.fillStyle='#307d80';c.fillRect(64,109-level,8,level);
-      c.fillStyle='#6cc5bb';c.fillRect(65,109-level,2,level);
-      c.fillStyle='#bde0cd';c.fillRect(64,109-level,8,1);
+      c.fillStyle='#296369';c.fillRect(35,109-level,8,level);
+      c.fillStyle='#4c9792';c.fillRect(36,109-level,2,level);
+      c.fillStyle='#a0c1b7';c.fillRect(35,109-level,8,1);
     }
-    for(var i=0;i<6;i++){c.fillStyle='#c6be9b';c.fillRect(69,65+i*8,3,1);}
+    for(var i=0;i<6;i++){c.fillStyle='#c6be9b';c.fillRect(40,65+i*8,3,1);}
     var a=-2.2+4.4*Math.min(1,Math.max(0,(bathThermal.copperC-20)/68));
     c.fillStyle='#933720';
-    for(i=-2;i<=9;i++)c.fillRect(36+Math.round(i*Math.sin(a)),31-Math.round(i*Math.cos(a)),2,2);
+    for(i=-2;i<=8;i++)c.fillRect(36+Math.round(i*Math.sin(a)),31-Math.round(i*Math.cos(a)),2,2);
     c.fillStyle='#352422';c.fillRect(35,30,4,4);
     // Reflected firelight follows individual coals above the grate.
-    for(i=0;i<13;i++){
-      var x=97+7*i,heat=0;
+    for(i=0;i<10;i++){
+      var x=87+8*i,heat=0;
       for(var j=0;j<bed.chunks.length;j++){
         var b=bed.chunks[j];
         if(b.held||!b.lit||b.ash)continue;
@@ -189,11 +134,11 @@
         heat+=b.heat*8400/(8400+dx*dx+dy*dy);
       }
       if(heat>0){
-        c.fillStyle=hearthArtColor('#f0762b',Math.min(1,heat));c.fillRect(x,132,4,6);
-        c.fillStyle=hearthArtColor('#ffc35c',Math.min(1,heat*.7));c.fillRect(x,132,4,2);
+        c.fillStyle=hearthArtColor('#f0762b',Math.min(1,heat));c.fillRect(x,132,4,4);
+        c.fillStyle=hearthArtColor('#ffc35c',Math.min(1,heat*.7));c.fillRect(x,132,4,1);
       }
     }
-    if(hearthHand.rake){c.fillStyle='#d69955';c.fillRect(96,138,84,2);}
+    if(hearthHand.rake){c.fillStyle='#d69955';c.fillRect(83,137,84,2);}
     c.restore();
   }
 
@@ -213,7 +158,7 @@
       for(i=0;i<5;i++){
         var lift=(flow*.56+i*7)%16;
         c.fillStyle=hearthArtColor('#b2dcdb',air*(1-lift/16));
-        c.fillRect(109+14*i,140-Math.floor(lift),2,4);
+        c.fillRect(96+16*i,137-Math.floor(lift),2,4);
       }
     }
     // Three ports sit behind a second perforated disc. The overlap is
@@ -225,17 +170,17 @@
       c.fillStyle=color;c.fill();
     }
     var step=Math.PI/3, rot=step*(1-open);
-    sector(0,6.29,16,'#5f3327');
+    sector(0,6.29,16,'#403436');
     for(i=0;i<3;i++){
       var start=2*i*step-.53;
-      sector(start+rot,start+rot+step,15,'#372225');
+      sector(start+rot,start+rot+step,15,'#302628');
       sector(start+rot,start+step,15,'#14141b');
-      if(bed.heat>.01)sector(start+rot,start+step,14,hearthArtColor('#ed6927',bed.heat*.76));
+      if(bed.heat>.01)sector(start+rot,start+step,14,hearthArtColor('#bc4e26',bed.heat*.52));
     }
     c.rotate(rot);
     for(i=0;i<3;i++){
       c.rotate(step*2);
-      c.fillStyle='#a16846';c.fillRect(4,-1,12,2);
+      c.fillStyle='#725644';c.fillRect(4,-1,12,2);
     }
     sector(0,6.29,5,'#281a1c');sector(0,6.29,3,'#977253');
     // Offset crank with a worn wooden knob. It follows the hand.

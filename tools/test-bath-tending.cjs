@@ -37,6 +37,7 @@ for (const size of [[568,218],[568,320],[844,390],[1280,900],[1920,1080],[375,82
     }
   }
   assert.equal(s.hearthTendAt({x:d.x,y:bowl.y+bowl.h-2}),'','coals stay reachable');
+  assert.equal(s.hearthTendAt({x:bowl.x+bowl.w*.15,y:bowl.y+bowl.h*.88}),'','bellows leave the left side of the fire clear');
   assert.equal(s.hearthTendAt(d), 'door');
   assert.equal(s.hearthTendAt({x:d.hit.x+d.hit.w-1,y:d.hit.y+d.hit.h-1}), 'door', 'touch target');
   assert.equal(s.hearthTendAt({x:d.x+15*drum.sx,y:d.y}), 'door', 'vent handle');
