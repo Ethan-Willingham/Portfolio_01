@@ -1,6 +1,6 @@
   // The lamp has a small lens on the sprung cab and a separate pool of
   // light on the world. Neither changes the mine's discovery mask.
-  var RIG_LAMP_X = 19, RIG_LAMP_Y = 11.3;
+  var RIG_LAMP_X = 19, RIG_LAMP_Y = 6.35;
   var rigLamp = {
     owner: null, aim: 0, wet: 0, cut: 0, power: 0, haze: 0, reach: 0,
     hold: 0, lastCut: null, x: 0, y: 0, dx: 1, dy: 0, stops: new Float32Array(64)

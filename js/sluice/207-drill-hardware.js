@@ -1,9 +1,22 @@
+  // Shared factory paint, folded metal plates and two ivory bars.
+  function rigPanel(g, paint, pts) {
+    g.fillStyle = paint; g.beginPath(); g.moveTo(pts[0], pts[1]);
+    for (var i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+    g.closePath(); g.fill();
+  }
+  function rigStripes(g, x, y, scale) {
+    g.save(); g.translate(x, y); g.scale(scale, scale);
+    rigPanel(g, '#ffe6ad', [0,1.9, .9,0, 2.05,0, 1.15,1.9]);
+    rigPanel(g, '#ffe6ad', [1.8,1.9, 2.7,0, 3.85,0, 2.95,1.9]);
+    g.restore();
+  }
+
   // A fixed shield behind a revolving tunnel cutter. Local +x is the
   // direction of travel. The outside of the cutting blocks reaches x=0.
   // A slight view into the face shows the rock slots between the spokes.
   //    shadow     jacket     light      rim        tooth      accent
   var drumMetals = [null,
-    ['#432c25','#976047','#c79067','#887969','#e3d6b6','#d58d46'],
+    ['#73381d','#ce6626','#ffb350','#667374','#ecdbb5','#f29835'],
     ['#28383e','#607882','#a5b5b1','#a8b6b3','#f0f6ee','#ed9d35'],
     ['#2e4039','#576e65','#a6ba9b','#b49a69','#ffe69b','#fab440'],
     ['#20222e','#424754','#828993','#9ba1ad','#f2f1e5','#ef702e'],
@@ -15,7 +28,7 @@
   // The centre of the plate sits behind the leading edge of its teeth.
   // Use the same eccentricity for the face, its buckets and the sockets
   // in the ground, so the cutter never appears to spin like a side wheel.
-  function drawDrum(g, level, radius, spin, axis, length) {
+  function drawDrum(g, level, radius, spin, axis, length, mirrored) {
     var p = drumMetals[level], ink = '#101516', unit = radius / 10;
     var rear = -length / unit, angle = spin * 0.5;
     var light = Math.cos(axis) - 0.52 * Math.sin(axis);
@@ -62,20 +75,22 @@
     g.fillStyle = 'rgba(255,236,199,.4)';
     g.fillRect(seam + 0.4, 0.16, -seam, 0.26);
     g.fillRect(seam + 0.8, -4.6, -seam, 0.28);
-    var tab = back - 0.42;
-    g.fillStyle = ink; g.fillRect(tab, -2.78, 2.82, 4.84);
-    g.fillStyle = p[5]; g.fillRect(tab + 0.29, -2.42, 2.18, 4.12);
-    g.fillStyle = p[0]; g.fillRect(tab + 0.48, -1.75, 1.73, 0.62);
-    g.fillRect(tab + 0.48, 0.43, 1.73, 0.62);
-    g.fillStyle = p[4]; g.fillRect(tab + 0.35, -2.37, 2, 0.47);
+    var tab = back + .18;
+    g.save();
+    if (mirrored) g.scale(1, -1);
+    rigStripes(g, tab - .52, -.95, .98);
+    g.restore();
+    g.fillStyle = ink;
+    g.fillRect(tab + .15, -5.96, 3.84, 1.35);
+    g.fillRect(tab + .15, 4.52, 3.84, 1.35);
+    g.fillStyle = p[3];
+    g.fillRect(tab + .35, -5.81, 3.46, .53);
+    g.fillRect(tab + .35, 4.67, 3.46, .53);
     if (level === 1) {
-      g.fillStyle = '#6d3d2b';
+      g.fillStyle = '#893b1a';
       g.fillRect(-12.45, 2.4, 1.77, 0.88);
       g.fillRect(-13.14, 2.05, 1.15, 0.59);
       g.fillRect(-11.46, -6.7, 1.07, 0.73);
-      g.fillStyle = '#e7d2a5';
-      g.fillRect(-11.6, -3.4, 0.68, 1.46);
-      g.fillRect(-10.65, -3.76, 0.41, 0.9);
     }
     g.restore();
     jacket(back, Math.min(-6.15, back + 1.5), 9.04, steel);
@@ -157,7 +172,7 @@
       var dy = at ? at.y - pivot.y : v - 15.2;
       return {ax:dx * co + dy * si, ay:dy * co - dx * si};
     }
-    var high = pin(9.15, 12.35), low = pin(16.55, 17.15);
+    var high = pin(10.45, 12.9), low = pin(16.3, 17.4);
     // Roll the clevis ring as the boom swings overhead. The two lugs
     // trace opposite sides of an ellipse instead of swapping in one frame.
     // The ring holds still while the cutter spins.
@@ -172,6 +187,7 @@
   }
 
   function drawMountedBore(g, level, reach, angle, axis, radius, spin, pivot) {
+    var mirrored = pivot && player.dir < 0;
     var head = drillRamMounts(reach, angle, axis, radius, pivot);
     var rods = head.rods, p = drillRamColours[level], dark = '#101415';
     g.save();
@@ -186,14 +202,14 @@
       var distance = Math.hypot(dx, dy);
       if (!i) drawLevelCylinder(g, level, distance);
       else {
-        g.scale(0.83, 0.83);
+        g.scale(0.83, mirrored ? -0.83 : 0.83);
         drawDrillRam(g, level, distance / 0.83, upgrades.heatLevel > 0);
       }
       g.restore();
     }
     g.save();
     g.translate(head.x, head.y);
-    drawDrum(g, level, radius, spin, axis, head.length);
+    drawDrum(g, level, radius, spin, axis, head.length, mirrored);
     g.restore();
     for (var j = 0; j < rods.length; j++) {
       var b = rods[j];
@@ -232,7 +248,7 @@
 
   // The larger double-stage ram pushes from the front axle housing.
   var drillRamColours = [null,
-    ['#443a2f','#857861','#c68b51'], ['#31474f','#9db3b8','#f3b15a'],
+    ['#434f50','#a4b2aa','#ff9b38'], ['#31474f','#9db3b8','#f3b15a'],
     ['#384941','#9eb39b','#e4af5a'], ['#33383e','#8d999e','#f18b46'],
     ['#35454a','#aba586','#ffdb8a'], ['#372651','#9160c6','#73f0ff'],
     ['#123137','#3a8885','#82f7cd']
@@ -265,8 +281,8 @@
       g.fillStyle = p[2]; g.fillRect(end - Math.min(1.07, sleeve), -1.91, Math.min(0.76, sleeve), 3.76);
     }
     g.fillStyle = dark; g.fillRect(0, -2.28, barrel, 4.56);
-    g.fillStyle = p[0]; g.fillRect(0, -1.72, barrel, 3.4);
-    g.fillStyle = p[1]; g.fillRect(0, -1.72, barrel, 0.62);
+    g.fillStyle = level === 1 ? '#b8581d' : p[0]; g.fillRect(0, -1.72, barrel, 3.4);
+    g.fillStyle = level === 1 ? '#ffc16b' : p[1]; g.fillRect(0, -1.72, barrel, 0.62);
     if (level >= 6) {
       g.fillStyle = p[2]; g.fillRect(0, -0.53, barrel, 0.53);
     }
