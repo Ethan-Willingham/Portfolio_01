@@ -2,10 +2,11 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const local=fs.readFileSync('js/sluice/180-smoke-cpu.js','utf8');
 const anchors=local.slice(local.indexOf('  function playerLocalToWorld('),local.indexOf('  function playerIsUnderground('));
-const source=anchors+['200-rocket-plume.js','348-sky-slimes.js'].map(f=>fs.readFileSync('js/sluice/'+f,'utf8')).join('\n');
+const source=anchors+['069-rig-hull.js','200-rocket-plume.js','348-sky-slimes.js'].map(f=>fs.readFileSync('js/sluice/'+f,'utf8')).join('\n');
 function fixture(){
  const math=Object.create(Math);math.random=()=>.3;
  const w={Math:math,window:{},TILE:32,SKY_ROWS:16,COLS:320,PLAYER_W:22,PLAYER_H:26,DECK_LEFT_COL:149,
+  playerBodyScale:()=>({x:1,y:1}),playerFxLandOffset:()=>0,
   player:{x:489,y:200,renderX:489,renderY:200,vx:0,vy:0,bodyTiltRender:0,
    lastMoveU:true,thrusting:true,fuel:100,jetForce:880},
   PERF_DISABLE_ROCKET:false,gameOver:false,gameWon:false,shopOpen:false,shopState:'closed',

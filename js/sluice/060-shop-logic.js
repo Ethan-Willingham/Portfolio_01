@@ -895,6 +895,7 @@
     // bomb-large carries the biggest sub in the game, mixed at the asset.
     sfxPlay(isLarge ? 'bomb-large' : 'bomb-small', { pan: sfxPanAt(cx) });
     // Shove any live jello blobs caught in the blast (they never break).
+    if(typeof watchBlast==='function')watchBlast(cx,cy,isLarge);
     jelloBombShove(cx, cy, blastR * 1.7, isLarge ? 17 : 9);
 
     explosions.push(buildExplosion(cx, cy, blastR, isLarge));

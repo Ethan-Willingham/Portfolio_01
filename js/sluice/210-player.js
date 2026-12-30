@@ -21,6 +21,7 @@
     var settle = Math.exp(-dt * 24);
     a.shift *= settle; a.pitch *= settle; a.dip *= settle;
     if (Math.abs(a.pitch) < 0.00001) a.shift = a.pitch = a.dip = 0;
+    if (typeof watchSwing==='function' && watchSwing(a,dt)) return;
     spinDrill(0, dt);
     var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
     var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;

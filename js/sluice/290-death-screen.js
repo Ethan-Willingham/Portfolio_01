@@ -346,6 +346,7 @@
     if (cause === 'fuel') return 'Out of fuel';
     if (cause === 'magma' || cause === 'burned') return 'Overheated';
     if (cause === 'water' || cause === 'drowned') return 'Flooded';
+    if (cause === 'swarm') return 'Overrun in the mine';
     if (cause === 'bomb') return 'Caught in a blast';
     return 'Hull destroyed';
   }

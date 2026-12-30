@@ -40,7 +40,7 @@
   // (no load at boot, no autosaves, no unload save). For testing worldgen
   // changes without wiping or racing the real save slots.
   var SAVE_DISABLED = false;
-  try { SAVE_DISABLED = /[?&](?:nosave|softplay|phonetest)=[12]/.test(window.location.search); } catch (e) {}
+  try { SAVE_DISABLED = /[?&](?:nosave|softplay|phonetest|patrol)=[12]/.test(window.location.search); } catch (e) {}
   var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
@@ -264,6 +264,7 @@
       breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
       moon: lunarSave(),
+      patrol: typeof watchSave === 'function' ? watchSave() : null,
       creek: typeof p3Save === 'function' ? p3Save() : null,
       bathhouse: bathServiceSave(),
       skySlimes: skySlimeSave(),
@@ -439,6 +440,7 @@
     // Discard retired glass bodies from old saves before restoring residents.
     resetJello();
     surfaceSlimeRestore(env.surfaceSlimes);
+    if (typeof watchRestore === 'function') watchRestore(env.patrol);
     lunarRestore(env.moon);
     // Reloads skip the orbit save. Prepare the migrated grid under the loading screen.
     if (lunarActive) saveValleyGrid();
@@ -456,7 +458,7 @@
   function saveWipe() {
     saveJob = null; saveAgain = '';
     lunarReset();
-    try {
+    if (!SAVE_DISABLED) try {
       localStorage.removeItem(SAVE_KEY_A);
       localStorage.removeItem(SAVE_KEY_B);
       localStorage.setItem('sluice.valley.started','1');
@@ -501,6 +503,7 @@
     applyDeathPenalty._done = false;
     applyDeathPenalty._fee = 0;
     respawnAtTown(lastDockTown);
+    if (typeof watchStandDown === 'function') watchStandDown();
     saveNow('death');
     showMsg(fee > 0 ? 'Rig recovered. Salvage fee: $' + fee : 'Rig recovered');
   }

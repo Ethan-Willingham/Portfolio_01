@@ -28,6 +28,17 @@
     card.querySelector('.pause-touch').hidden = !isMobile;
     card.querySelectorAll('.pause-keys, .pause-nav kbd').forEach(function (el) { el.hidden = isMobile; });
     var titles = { main: 'Paused', screen: 'Full screen on iPhone', options: 'Options', exhaust: 'Exhaust', controls: 'Controls', loading: 'Loading report', restart: 'Start a new game?' };
+    if (typeof watchPracticeURL === 'function' && watchPracticeURL()) {
+      titles.restart = 'Reset the practice mine?';
+      document.getElementById('gm-new-game-btn').textContent = 'Reset practice';
+      card.querySelector('.pause-warning').textContent = 'This restarts the combat preview. Your saved mine stays untouched.';
+      document.getElementById('gm-restart-btn').textContent = 'Reset practice';
+    }
+    var defenseHelp = document.createElement('p');
+    defenseHelp.className = 'pause-help';
+    defenseHelp.textContent = isMobile ? 'Hold Drill to strike nearby enemies. Tap Defenses to craft and place towers.' :
+      'Hold E to strike nearby enemies. K opens Defenses. Place towers with the arrows and Enter or click an open tile and choose Build here.';
+    card.querySelector('[data-pause-page="controls"]').appendChild(defenseHelp);
     var returnFocus = 'gm-resume-btn';
     pauseMenuShowPage = function (page) {
       var previousPage = pauseMenuPage;
@@ -47,6 +58,7 @@
           .replace(/^autosave off .*$/, 'Autosave off')
           .replace(/^save failing, browser storage may be full$/, 'Save failed. Storage may be full.');
       }
+      if (page === 'controls') defenseHelp.hidden = !(typeof watch !== 'undefined' && watch && watch.seen);
       if (page === 'exhaust') syncExhaust();
       if (page === 'loading' && window.SluiceLoading) window.SluiceLoading.renderReport();
       body.scrollTop = 0;

@@ -929,3 +929,63 @@
   #hc #hc-desk .trading .store-rows button {white-space:normal}
   #hc #hc-desk .trading .store-rows em {font-variant-numeric:tabular-nums}
 }
+
+/* Field defenses */
+#hc #hc-patrol { position:absolute; top:86px; left:14px; display:grid; justify-items:start; gap:7px }
+#hc #hc-patrol button,#hc #hc-alert,#hc .wd-strip { border:1px solid #83908696; background:var(--bg); border-radius:6px; box-shadow:var(--sh) }
+#hc #hc-patrol b { color:var(--a) }
+#hc #hc-patrol #hc-strike { color:#ffce96; border-color:#cc825d; touch-action:none }
+#hc #hc-patrol #hc-strike:active { background:#9a4225; color:white }
+#hc #hc-alert { position:absolute; top:69px; left:50%; transform:translateX(-50%); width:max-content; max-width:69%; padding:8px 14px; text-align:center; color:var(--g); line-height:1.35; white-space:pre-wrap }
+#hc #hc-alert.danger { background:#321f1deb; color:#ffdcad; border-color:#be7751 }
+#hc .hc-window.defense { width:min(665px,96cqw); background:#19292c }
+#hc .defense header { padding:11px 17px }
+#hc .wd-tabs { display:grid; grid-template-columns:repeat(4,1fr); flex:none; background:#111c20; border-bottom:1px solid #50605f }
+#hc .wd-tabs button { min-height:45px; color:#c3d1c9; border-radius:0 }
+#hc .wd-tabs button[aria-pressed=true] { background:#314345; box-shadow:inset 0 -3px var(--a); color:var(--a) }
+#hc .wd-body { display:grid; grid-template-columns:36% 1fr; overflow:auto; overscroll-behavior:contain }
+#hc .wd-print { display:grid; place-items:center; background-color:#112429; background-image:linear-gradient(#a4e9e810 1px,transparent 1px),linear-gradient(90deg,#a4e9e810 1px,transparent 1px); background-position:center; background-size:22px 22px; border-right:1px solid #50605f; box-shadow:inset 0 0 50px #071921b8 }
+#hc .wd-print canvas { width:95%; height:auto; display:block; position:static; min-width:0; max-height:100%; object-fit:contain }
+#hc .wd-info { padding:25px; display:flex; flex-direction:column; gap:15px }
+#hc .wd-info h3 { margin:-8px 0 -6px }
+#hc .wd-info small { color:var(--g) }
+#hc .wd-cost { display:flex; justify-content:space-between; align-items:baseline; gap:8px; color:var(--a); font-weight:bold; flex-wrap:wrap }
+#hc :is(.wd-cost,.wd-posts) span { color:#bfcec6; font-size:11px; font-weight:500 }
+#hc .wd-pilot,#hc .wd-posts>div { display:flex; align-items:center; gap:9px }
+#hc .wd-pilot b { color:hsl(var(--hue) 70% 77%) }
+#hc .wd-pilot button { margin-left:auto }
+#hc :is(.wd-pilot,.wd-posts,.wd-strip, .defense footer) button { border:1px solid var(--l); background:var(--metal); box-shadow:var(--sh); font-size:12px }
+#hc .defense footer { padding:9px 17px; border-top:1px solid var(--l); color:var(--t); font-size:12px }
+#hc .defense footer div { margin-right:auto }
+#hc .wd-posts { padding:8px 18px; overflow:auto; min-height:170px; max-height:370px }
+#hc .wd-posts p { padding:27px 10px }
+#hc .wd-posts>div { padding:9px 0; border-bottom:1px solid var(--l) }
+#hc .wd-posts b { margin-right:auto }
+#hc .wd-posts span { display:block; margin-top:5px }
+#hc #hc-desk.placing { display:block; background:none; backdrop-filter:none; padding:0 }
+#hc #wd-map { width:100%; height:100%; cursor:crosshair; touch-action:none }
+#hc .wd-strip { display:flex; align-items:center; gap:12px; position:absolute; left:50%; bottom:14px; width:max-content; max-width:96%; padding:7px; transform:translateX(-50%); text-align:center }
+#hc :is(.wd-info,.wd-strip) button.wd-gold { color:#2a2112; font-weight:bold; background:linear-gradient(#ffdd95,#e0a653); box-shadow:var(--sh); min-height:43px; white-space:normal }
+#hc :is(.defense,.wd-strip,#hc-patrol) button:enabled:hover { filter:brightness(1.22) }
+#hc.mobile #hc-patrol { left:8px; top:85px; gap:6px }
+#hc.mobile #hc-patrol kbd { display:none }
+#hc.mobile #hc-patrol button { font-size:11px; padding:0 7px; gap:4px; min-height:42px }
+@media(max-height:520px),(max-width:720px) {
+  #hc #hc-patrol { left:8px; top:73px }
+  #hc #hc-alert { top:57px; max-width:55%; font-size:11px; padding:5px 7px }
+  #hc .defense header { padding:4px 11px }
+  #hc .defense header h2 { font-size:19px }
+  #hc .wd-info { padding:9px 14px; gap:6px }
+  #hc .wd-info h3 { margin:0; font-size:20px }
+  #hc .wd-info p { font-size:13px; line-height:1.3 }
+  #hc .wd-body { grid-template-columns:31% 1fr }
+  #hc .wd-print canvas { max-height:169px }
+  #hc .defense button,#hc .wd-strip button { min-height:34px; padding:0 7px; font-size:11px }
+  #hc .wd-tabs button { min-height:36px }
+  #hc.mobile .defense :is(.wd-pilot,footer) button { min-height:36px }
+  #hc .defense footer { padding:5px 10px; font-size:11px }
+  #hc :is(.wd-info,.wd-strip) button.wd-gold { min-height:36px; font-size:12px }
+  #hc .wd-strip { bottom:6px; padding:4px; gap:6px; font-size:11px }
+  #hc .wd-cost { font-size:12px }
+  #hc .wd-posts { min-height:102px }
+}

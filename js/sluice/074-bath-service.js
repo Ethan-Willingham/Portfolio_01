@@ -251,6 +251,7 @@
     if (splash) bathSplashWater(g, splash);
     bathServed++;
     p3GrantShell(1,g.s);
+    if (typeof watchCrewRemember === 'function') watchCrewRemember(g.s);
     money += BATH_VISIT.pay;
     bathFloats.push({ x: g.s.x, y: g.s.y - 38, t: 0, s: '+$' + BATH_VISIT.pay });
     if (bathMode) sfxPlay('sell-total');

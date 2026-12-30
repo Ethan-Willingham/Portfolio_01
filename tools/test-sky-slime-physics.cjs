@@ -1,11 +1,12 @@
 // Deterministic physics checks of the shipped fragments, including water sampling.
 // Run from repo root: node tools/test-sky-slime-physics.cjs
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
-const source = ['071-liquid-catalog.js','348-sky-slimes.js'].map(f=>fs.readFileSync('js/sluice/'+f,'utf8')).join('\n');
+const source = ['069-rig-hull.js','071-liquid-catalog.js','348-sky-slimes.js'].map(f=>fs.readFileSync('js/sluice/'+f,'utf8')).join('\n');
 function world({floor=512,material='stone',water=null}={}) {
   let seed=71; const math=Object.create(Math);
   math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   const w={console,Math:math,TILE:32,SKY_ROWS:16,COLS:320,PLAYER_W:22,PLAYER_H:26,DECK_LEFT_COL:149,
+    playerBodyScale:()=>({x:1,y:1}),playerFxLandOffset:()=>0,
     player:{x:4500,y:1000,vx:0,vy:0},liquidCount:0,LIQUID_CELL:2.5,LIQUID_PDELTA:.5,
     liquidX:[],liquidY:[],liquidVX:[],liquidVY:[],liquidType:[],tileAt:(r,c)=>r*32>=floor?{type:material}:null,
     solidAt:(x,y,wi,h)=>y+h-1>=floor};
@@ -30,9 +31,13 @@ for(const fps of [30,60,144]){
  step(roll,1,fps);assert(r.x>620&&r.vx>100&&r.vx<120,'rolling slows progressively while retaining momentum');
  step(roll,5,fps);assert(r.vx<1&&r.x>790&&r.x<860,'rolling stops sooner instead of coasting across the surface');
  for(const dir of [-1,1]){
-   const ram=world(),b=ball(ram,500,487);ram.player={x:500-dir*110-11,y:486,vx:dir*240,vy:0,onGround:true};
+   const ram=world(),b=ball(ram,500,487);ram.player={x:500-dir*110-11,y:486,vx:dir*240,vy:0,dir,onGround:true};
    for(let n=0;n<fps*.65;n++){ram.player.x+=ram.player.vx/fps;ram.skySlimeTick(1/fps);}
-   assert(dir*b.vx>100&&dir*(b.x-500)>50,'moving rig transfers momentum in either direction');
+   // The shared sloping hull lifts a grounded guest as it rolls over
+   // the crown. Check lift during the arc and travel after it clears.
+   assert(dir*b.vx>100&&dir*(b.x-500)>40&&487-b.y>b.r/2,'ramp launches the guest up and forward');
+   for(let n=0;n<fps*.1;n++){ram.player.x+=ram.player.vx/fps;ram.skySlimeTick(1/fps);}
+   assert(dir*(b.x-500)>2*b.r,'moving rig sends a guest over one full diameter in either direction');
    assert(Math.abs(ram.player.vx)<240,'rig recoils');assert(b._interactT>0,'navigation yields to impact');
  }
  const wall=world({floor:1024});wall.tileAt=(r,c)=>c>=20?{type:'stone'}:null;

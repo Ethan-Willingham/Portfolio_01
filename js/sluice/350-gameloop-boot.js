@@ -816,7 +816,7 @@
       if (playerInShopEntryArea()) shopGlowT = Math.min(1, shopGlowT + dt / 0.22);
       else                         shopGlowT = Math.max(0, shopGlowT - dt / 0.32);
       var pressEnter = !!(keys['Enter'] || keys['e'] || keys['E']);
-      if (shopState === 'closed' && pressEnter && atStoreCounter()) {
+      if (shopState === 'closed' && pressEnter && atStoreCounter() && !(watchRun&&(watchRun.fighting||watchRun.close&&watchRun.near<65)&&(keys.e||keys.E))) {
         enterShopFloor();
         if(p3Pane){gameRafId=demoActivity.requestFrame(loop);return;}
       }
@@ -843,7 +843,7 @@
     if (typeof p3Tick === 'function') p3Tick(dt);
     var _t1 = performance.now();
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
-    try { updateCombat(dt); } catch (e) { if (!window.__combatErr) { window.__combatErr = String(e) + '\n' + (e.stack||''); console.error('updateCombat threw:', e); } }
+    try { watchTick(dt); updateCombat(dt); } catch (e) { if (!window.__combatErr) { window.__combatErr = String(e) + '\n' + (e.stack||''); console.error('updateCombat threw:', e); } }
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
     try { saveTick(dt); } catch (e) { if (!window.__saveErr) { window.__saveErr = String(e) + '\n' + (e.stack||''); console.error('saveTick threw:', e); } }
     // Optional systems land as their fragments ship; typeof-guarded so the

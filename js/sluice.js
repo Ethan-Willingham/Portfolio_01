@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.27';
+  var GAME_VERSION = 'v33.0.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -5021,6 +5021,7 @@
     mineralLiquidReset();
     bathServiceReset();
     skySlimeReset();
+    if (typeof watchReset === 'function') watchReset();
     surfaceSlimesSeeded = false;
     surfaceSlimeDevSeeded = false;
     surfaceSlimeGuests.length = 0;
@@ -5279,6 +5280,7 @@
       player.renderX = player.x;
       player.renderY = player.y;
     }
+    if(typeof watchPreparePractice==='function')watchPreparePractice();
   }
 
   // Fuel capacity per tier. Front-loaded curve (v11.35) so the first
@@ -7258,7 +7260,7 @@
   // (no load at boot, no autosaves, no unload save). For testing worldgen
   // changes without wiping or racing the real save slots.
   var SAVE_DISABLED = false;
-  try { SAVE_DISABLED = /[?&](?:nosave|softplay|phonetest)=[12]/.test(window.location.search); } catch (e) {}
+  try { SAVE_DISABLED = /[?&](?:nosave|softplay|phonetest|patrol)=[12]/.test(window.location.search); } catch (e) {}
   var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
@@ -7482,6 +7484,7 @@
       breeze: p4WindSave(),
       hollows: typeof hollowsSave === 'function' ? hollowsSave() : null,
       moon: lunarSave(),
+      patrol: typeof watchSave === 'function' ? watchSave() : null,
       creek: typeof p3Save === 'function' ? p3Save() : null,
       bathhouse: bathServiceSave(),
       skySlimes: skySlimeSave(),
@@ -7657,6 +7660,7 @@
     // Discard retired glass bodies from old saves before restoring residents.
     resetJello();
     surfaceSlimeRestore(env.surfaceSlimes);
+    if (typeof watchRestore === 'function') watchRestore(env.patrol);
     lunarRestore(env.moon);
     // Reloads skip the orbit save. Prepare the migrated grid under the loading screen.
     if (lunarActive) saveValleyGrid();
@@ -7674,7 +7678,7 @@
   function saveWipe() {
     saveJob = null; saveAgain = '';
     lunarReset();
-    try {
+    if (!SAVE_DISABLED) try {
       localStorage.removeItem(SAVE_KEY_A);
       localStorage.removeItem(SAVE_KEY_B);
       localStorage.setItem('sluice.valley.started','1');
@@ -7719,6 +7723,7 @@
     applyDeathPenalty._done = false;
     applyDeathPenalty._fee = 0;
     respawnAtTown(lastDockTown);
+    if (typeof watchStandDown === 'function') watchStandDown();
     saveNow('death');
     showMsg(fee > 0 ? 'Rig recovered. Salvage fee: $' + fee : 'Rig recovered');
   }
@@ -9115,6 +9120,17 @@
     card.querySelector('.pause-touch').hidden = !isMobile;
     card.querySelectorAll('.pause-keys, .pause-nav kbd').forEach(function (el) { el.hidden = isMobile; });
     var titles = { main: 'Paused', screen: 'Full screen on iPhone', options: 'Options', exhaust: 'Exhaust', controls: 'Controls', loading: 'Loading report', restart: 'Start a new game?' };
+    if (typeof watchPracticeURL === 'function' && watchPracticeURL()) {
+      titles.restart = 'Reset the practice mine?';
+      document.getElementById('gm-new-game-btn').textContent = 'Reset practice';
+      card.querySelector('.pause-warning').textContent = 'This restarts the combat preview. Your saved mine stays untouched.';
+      document.getElementById('gm-restart-btn').textContent = 'Reset practice';
+    }
+    var defenseHelp = document.createElement('p');
+    defenseHelp.className = 'pause-help';
+    defenseHelp.textContent = isMobile ? 'Hold Drill to strike nearby enemies. Tap Defenses to craft and place towers.' :
+      'Hold E to strike nearby enemies. K opens Defenses. Place towers with the arrows and Enter or click an open tile and choose Build here.';
+    card.querySelector('[data-pause-page="controls"]').appendChild(defenseHelp);
     var returnFocus = 'gm-resume-btn';
     pauseMenuShowPage = function (page) {
       var previousPage = pauseMenuPage;
@@ -9134,6 +9150,7 @@
           .replace(/^autosave off .*$/, 'Autosave off')
           .replace(/^save failing, browser storage may be full$/, 'Save failed. Storage may be full.');
       }
+      if (page === 'controls') defenseHelp.hidden = !(typeof watch !== 'undefined' && watch && watch.seen);
       if (page === 'exhaust') syncExhaust();
       if (page === 'loading' && window.SluiceLoading) window.SluiceLoading.renderReport();
       body.scrollTop = 0;
@@ -9571,7 +9588,11 @@
 
     if(p3Pane){
       gpReleaseAll();
-      if(now[1]&&!prev[1]||now[9]&&!prev[9])p3Close();
+      if(watchPlan){
+        var planKeys={0:'enter',1:'escape',12:'arrowup',13:'arrowdown',14:'arrowleft',15:'arrowright'};
+        for(var i in planKeys)if(now[i]&&!prev[i]){watchPlanKey(planKeys[i],false);break;}
+      }
+      else if(now[1]&&!prev[1]||now[9]&&!prev[9])p3Close();
       else if(now[0]&&!prev[0] && p3El.desk.contains(document.activeElement))document.activeElement.click();
       else {
         var step=(now[13]&&!prev[13]||now[15]&&!prev[15])?1:(now[12]&&!prev[12]||now[14]&&!prev[14])?-1:0;
@@ -9642,6 +9663,7 @@
       return;
     }
     // ----- Pulse buttons (consume-and-clear keys in the 350 loop) -----
+    if(now[11]&&!prev[11]&&watch&&watch.seen&&!lunarActive)p3Action('defense');
     gpPulse('Escape', now[1] && !prev[1], !now[1] && prev[1]);   // B: close shop/menus
     gpPulse('e',      now[3] && !prev[3], !now[3] && prev[3]);   // Y: shop/dock
     gpPulse('1',      now[2] && !prev[2], !now[2] && prev[2]);   // X: small bomb
@@ -10985,6 +11007,7 @@
     // bomb-large carries the biggest sub in the game, mixed at the asset.
     sfxPlay(isLarge ? 'bomb-large' : 'bomb-small', { pan: sfxPanAt(cx) });
     // Shove any live jello blobs caught in the blast (they never break).
+    if(typeof watchBlast==='function')watchBlast(cx,cy,isLarge);
     jelloBombShove(cx, cy, blastR * 1.7, isLarge ? 17 : 9);
 
     explosions.push(buildExplosion(cx, cy, blastR, isLarge));
@@ -18777,6 +18800,7 @@
     if (splash) bathSplashWater(g, splash);
     bathServed++;
     p3GrantShell(1,g.s);
+    if (typeof watchCrewRemember === 'function') watchCrewRemember(g.s);
     money += BATH_VISIT.pay;
     bathFloats.push({ x: g.s.x, y: g.s.y - 38, t: 0, s: '+$' + BATH_VISIT.pay });
     if (bathMode) sfxPlay('sell-total');
@@ -21386,9 +21410,17 @@
         row(bathSymbol('star'),t[1]+(earned?' <span>Discovered</span>':''),t[2],'',earned);
       });
       var ids=bathGuests.map(function(g){return g.s.id;}).concat(bathHouse.ledger.slice().reverse());
+      var duty=new Set();
+      if(typeof watch!=='undefined'&&watch)watch.towers.forEach(function(t){
+        if(!t.crew)return;
+        duty.add(t.crew.id);
+        var face='<em style="--h:'+Math.round(t.crew.hue)+'"></em>';
+        row(face,p3Name(t.crew.id)+' <span>On watch</span>','Release from the tower to call back.','',true);
+      });
       var departed=[],present=0;
       if(p3.archive)p3.archive.slice().reverse().forEach(function(r){if(r.id)ids.push(r.id);});
       ids.filter(function(id,i){return ids.indexOf(id)===i;}).forEach(function(id){
+        if(duty.has(id))return;
         var g=bathGuests.find(function(x){return x.s.id===id;}),record=bathHouse.records[id]||{},body=bathResident(id);
         if(!g&&!body){
           if(departed.length<4)departed.push(p3Name(id));
@@ -27435,6 +27467,11 @@
     var moveU = keys['ArrowUp'] || keys['w'] || keys['W'] || keys[' '] || keys['Space'] || keys['Spacebar'] || dpad.up;
     var moveD = keys['ArrowDown'] || keys['s'] || keys['S'] || dpad.down;
 
+    if (typeof watchIntent==='function' && watchIntent() && watchRun.close && watchRun.near<=55) {
+      // Let go of a wall before swinging the same tool toward a threat.
+      // The interrupted bore keeps its progress.
+      moveL=moveR=moveD=false;
+    }
     // Edge detection — true only on the frame an input was just pressed.
     // Powers "instant tap kick" on horizontal taps and the jet input buffer.
     player.edgeMoveL = moveL && !player.lastMoveL;
@@ -32914,6 +32951,724 @@
       };
     }
   } catch (e) {}
+  // A paid bath earns a guest's help even after they ride the wind home.
+  // Keep their appearance and identity, never the live solver or a payout.
+  function watchCrewRecord(s) {
+    if (!s || !Number.isSafeInteger(s.id) || s.id < 1 || s.id >= Number.MAX_SAFE_INTEGER) return null;
+    var seed = Number.isFinite(s.seed) ? Math.max(0, Math.min(1, s.seed)) : (s.id * 0.61803398875) % 1;
+    var radius = Number.isFinite(s.r) ? s.r : s.radius;
+    return {
+      id: s.id, hue: Number.isFinite(s.hue) ? Math.max(0, Math.min(360, s.hue)) : Math.floor(seed * 360),
+      seed: seed, r: Number.isFinite(radius) ? Math.max(22, Math.min(27, radius)) : 22 + 5 * seed
+    };
+  }
+
+  function watchCrewRemember(s) {
+    var guest = watchCrewRecord(s);
+    if (!guest || !watch) return;
+    var list = watch.roster;
+    var previous = list.findIndex(function (g) { return g.id === guest.id; });
+    if (previous >= 0) list.splice(previous, 1);
+    list.push(guest);
+    // Same history window as the lodge. Occupied towers keep their own crew.
+    if (list.length > 120) list.splice(0, list.length - 120);
+  }
+
+  function watchCrewList() {
+    if (!watch) return [];
+    var taken = new Set(), live = new Map(), crew = [];
+    watch.towers.forEach(function (t) { if (t.crew) taken.add(t.crew.id); });
+    skySlimes.forEach(function (s) { taken.add(s.id); });
+    if (siphon.passenger) taken.add(siphon.passenger.id);
+    bathGuests.forEach(function (g) {
+      if (!g.paid || !g.s.bathed || bathTool.held === g) taken.add(g.s.id);
+      else live.set(g.s.id, g.s);
+    });
+    jelloBodies.forEach(function (b) {
+      var m = b.surfaceSlime;
+      if (!m) return;
+      if (b._grabbed || b._carried || (surfaceSlimeGrip && surfaceSlimeGrip.body === b)) taken.add(m.id);
+      else if (m.journey) live.set(m.id, m);
+    });
+    function offer(s) {
+      if (!s || taken.has(s.id)) return;
+      var entry = watchCrewRecord(live.get(s.id) || s);
+      if (entry) {
+        taken.add(entry.id);
+        crew.push(entry);
+      }
+    }
+    for (var i = watch.roster.length - 1; i >= 0; i--) offer(watch.roster[i]);
+    // Older saves stored the last paid guests in the shell ledger. A wild
+    // cave slime has neither a bath record nor a journey and stays in the cave.
+    var archive = p3 && p3.archive;
+    if (archive) for (i = archive.length - 1; i >= 0; i--) offer(archive[i]);
+    live.forEach(offer);
+    return crew;
+  }
+
+  function watchCrewAssign(tower, guestId) {
+    if (!tower || tower.crew || bathMode || bathFading) return false;
+    var guest = watchCrewList().find(function (g) { return g.id === guestId; });
+    if (!guest) return false;
+    // Take ownership before the exit hop or the next surface solver update.
+    // The caller saves the whole build, its cost and this move together.
+    var inside = bathGuests.findIndex(function (g) { return g.s.id === guestId; });
+    if (inside >= 0) bathGuests.splice(inside, 1);
+    var body = bathResident(guestId);
+    if (body) {
+      jelloBodies.splice(jelloBodies.indexOf(body), 1);
+      jelloCount = jelloTotalPoints();
+    }
+    var index = watch.roster.findIndex(function (g) { return g.id === guestId; });
+    if (index >= 0) watch.roster.splice(index, 1);
+    tower.crew = guest;
+    return true;
+  }
+
+  function watchCrewRelease(tower) {
+    var guest = watchCrewRecord(tower && tower.crew);
+    if (!guest) return false;
+    tower.crew = null;
+    watchCrewRemember(guest);
+    // Reuse the bath's collision-tested exit. With a crowded doorstep or a
+    // full solver the guest stays available in the roster instead.
+    if (ENABLE_JELLO && !bathResident(guest.id) &&
+        !bathGuests.some(function (g) { return g.s.id === guest.id; })) {
+      guest.bathed = true;
+      bathReleaseGuest({ s: guest, slot: guest.id % 2 });
+    }
+    return true;
+  }
+  // One flood from the rig guides every crawler, including those still on
+  // the road. The road is one tile high so a creature can't fly over rock.
+  // No search or allocation until a creature or an ambush needs a route.
+  var watchPath = null, watchTargetX = 0, watchTargetY = 0;
+  function watchPathReset() {
+    watchPath = null;
+    watchTargetX = watchTargetY = 0;
+  }
+  function watchPathTick(dt, x, y) {
+    watchTargetX = x;
+    watchTargetY = y;
+    if (watchPath) watchPath.age += dt;
+  }
+
+  function watchPathField() {
+    var c = Math.floor(watchTargetX / TILE);
+    var r = Math.max(SKY_ROWS - 1, Math.floor(watchTargetY / TILE));
+    if (c < 0 || c >= COLS || r >= TOTAL_ROWS || !isFinite(c + r)) return null;
+    if (tileAt(r, c) !== null) {
+      // During a cut the rendered rig can enter the tile a fraction ahead
+      // of the actual break. Keep the destination on an open face.
+      if (r >= SKY_ROWS && tileAt(r - 1, c) === null) r--;
+      else if (tileAt(r, c - 1) === null) c--;
+      else if (tileAt(r, c + 1) === null) c++;
+      else if (tileAt(r + 1, c) === null) r++;
+      else return null;
+    }
+    var root = r * COLS + c, p = watchPath;
+    if (!p) {
+      // Direct indexing makes each enemy's lookup constant time. Only
+      // clear cells reached in the last search, never the full valley.
+      var cap = Math.min(65535, COLS * TOTAL_ROWS);
+      p = watchPath = {
+        slot: new Uint16Array(COLS * TOTAL_ROWS), cells: new Int32Array(cap),
+        parent: new Int32Array(cap), depth: new Uint16Array(cap),
+        viaRoad: new Uint8Array(cap), count: 0, root: -1, age: Infinity, mouth: null
+      };
+    }
+    // Refresh a stationary search too. A bomb can open a new shortcut
+    // beneath a parked rig. Discontinuous travel invalidates it at once.
+    if (p.age < .4 && (p.root === root ||
+        (p.age < .09 && p.slot[root] && p.depth[p.slot[root] - 1] <= 2))) return p;
+    for (var i = 0; i < p.count; i++) p.slot[p.cells[i]] = 0;
+    p.age = p.head = 0;
+    p.root = p.cells[0] = p.parent[0] = root;
+    p.count = p.slot[root] = 1;
+    p.mouth = null;
+    p.viaRoad[0] = r < SKY_ROWS;
+    return p;
+  }
+
+  // Extend this breadth-first search only until the requested tile, depth,
+  // or first shaft. A roach a few metres away never floods a cavern system.
+  function watchExplore(p, dest, maxDepth) {
+    while (p.head < p.count && p.count < p.cells.length) {
+      if (dest != null && p.slot[dest]) break;
+      if (maxDepth != null && p.depth[p.head] >= maxDepth) break;
+      if (dest == null && maxDepth == null && p.mouth !== null) break;
+      var i = p.head++, cell = p.cells[i];
+      var c = cell % COLS, r = Math.floor(cell / COLS);
+      if (p.mouth === null && r === SKY_ROWS && tileAt(r - 1, c) === null)
+        p.mouth = (c + .5) * TILE;
+      // Walk toward the surface first when there are equal-length paths.
+      if (r >= SKY_ROWS) add(cell - COLS, r - 1, c);
+      if (c > 0) add(cell - 1, r, c - 1);
+      if (c + 1 < COLS) add(cell + 1, r, c + 1);
+      if (r + 1 < TOTAL_ROWS) add(cell + COLS, r + 1, c);
+    }
+    function add(id, row, col) {
+      if (p.slot[id] || p.count >= p.cells.length || tileAt(row, col) !== null) return;
+      var j = p.count++;
+      p.slot[id] = j + 1;
+      p.cells[j] = id;
+      p.parent[j] = cell;
+      p.depth[j] = p.depth[i] + 1;
+      p.viaRoad[j] = p.viaRoad[i] || row < SKY_ROWS;
+    }
+  }
+
+  function watchShaftX() {
+    var p = watchPathField();
+    if (!p) return null;
+    watchExplore(p);
+    return p.mouth;
+  }
+  function watchCrawlPoint(minTiles, maxTiles) {
+    var p = watchPathField();
+    if (!p) return null;
+    watchExplore(p, null, maxTiles);
+    // Sample by path length. A natural pocket behind a thin wall is
+    // ineligible, even if the pocket is close to the rig in screen space.
+    var total = 0, chosen = -1, row = Math.floor(p.root / COLS);
+    for (var i = 1; i < p.count && p.depth[i] <= maxTiles; i++) {
+      if (p.depth[i] < minTiles || p.viaRoad[i]) continue;
+      var id = p.cells[i], r = Math.floor(id / COLS), c = id % COLS;
+      if (r < SKY_ROWS || tileAt(r, c) !== null) continue;
+      var weight = r < row ? 3 : 1;
+      if (tileAt(r + 1, c) || tileAt(r, c + 1) || tileAt(r, c - 1)) weight *= 2;
+      total += weight;
+      if (Math.random() * total < weight) chosen = id;
+    }
+    return chosen < 0 ? null : {
+      x: (chosen % COLS + .5) * TILE, y: (Math.floor(chosen / COLS) + .5) * TILE
+    };
+  }
+
+  function watchFoeRadius(e) {
+    return e.kind === 'brute' ? 14.5 : e.kind === 'skitter' ? 12 : 11;
+  }
+  // Check both corners of the leading edge, one axis at a time. Clipping
+  // against the real rock on every short step makes a stale route harmless.
+  function watchSlide(e, dx, dy, h) {
+    var edge, a, b;
+    if (dx) {
+      edge = Math.floor((e.x + dx + (dx > 0 ? h : -h)) / TILE);
+      a = Math.floor((e.y - h + .001) / TILE);
+      b = Math.floor((e.y + h - .001) / TILE);
+      if (tileAt(a, edge) || (b !== a && tileAt(b, edge)))
+        e.x = (dx > 0 ? edge * TILE - h : (edge + 1) * TILE + h);
+      else e.x += dx;
+    }
+    if (dy) {
+      edge = Math.floor((e.y + dy + (dy > 0 ? h : -h)) / TILE);
+      a = Math.floor((e.x - h + .001) / TILE);
+      b = Math.floor((e.x + h - .001) / TILE);
+      if (tileAt(edge, a) || (b !== a && tileAt(edge, b)))
+        e.y = (dy > 0 ? edge * TILE - h : (edge + 1) * TILE + h);
+      else e.y += dy;
+    }
+  }
+  function watchMoveFoe(e, dt, speed) {
+    if (!(dt > 0)) return;
+    var h = watchFoeRadius(e);
+    var p = null, x0 = e.x, y0 = e.y;
+    var steps = Math.ceil(dt * Math.max(75, speed / 8)), t = dt / steps;
+    for (var i = 0; i < steps; i++) {
+      var x = e.x, y = e.y;
+      var r = Math.floor(y / TILE), c = Math.floor(x / TILE);
+      var cell = r * COLS + c;
+      if (!e.sky && !p && r >= SKY_ROWS - 1) {
+        p = watchPathField();
+        if (p) watchExplore(p, cell);
+      }
+      var slot = p && p.slot[cell];
+      if (e.sky || !slot) {
+        // Fall ballistically on entry. In a disconnected passage, wait
+        // where gravity takes us until the player opens a route again.
+        watchSlide(e, e.sky ? e.vx * t : 0, Math.min(550, e.vy + 830 * t) * t, h);
+        if (e.sky && e.y + h >= SKY_ROWS * TILE) e.sky = false;
+      } else {
+        var next = p.parent[slot - 1], nr = Math.floor(next / COLS), nc = next % COLS;
+        var tx = (nc + .5) * TILE, ty = (nr + .5) * TILE;
+        if (next === cell) {
+          // Stay inside the final cell even when the rig is right on a lip.
+          tx = Math.min((c + 1) * TILE - h, Math.max(c * TILE + h, watchTargetX));
+          ty = Math.min((r + 1) * TILE - h, Math.max(r * TILE + h, watchTargetY));
+        } else if (r === nr && tileAt(r + 1, nc)) {
+          ty = (r + 1) * TILE - h;
+        } else if (nr < r) {
+          // Hug a wall on the climb.
+          if (tileAt(r, c - 1)) tx = c * TILE + h;
+          else if (tileAt(r, c + 1)) tx = (c + 1) * TILE - h;
+        }
+        var step = speed * t;
+        var fall = nr > r ? Math.min(550, Math.max(0, e.vy) + 830 * t) * t : step;
+        watchSlide(e, Math.max(-step, Math.min(step, tx - x)),
+                    Math.max(-step, Math.min(fall, ty - y)), h);
+      }
+      e.vx = (e.x - x) / t;
+      e.vy = (e.y - y) / t;
+    }
+    var dx = e.x - x0, dy = e.y - y0;
+    if (Math.abs(dx) > .01) e.dir = dx < 0 ? -1 : 1;
+    if (Math.abs(dx) + Math.abs(dy) > .01) {
+      e.angle = Math.atan2(dy, dx);
+      e.stride = (e.stride || 0) + Math.hypot(dx, dy);
+    }
+  }
+  // Valley encounters. The optional old turret course has its own arena and rules.
+  var WATCH_FIRST=34, WATCH_FALL=110, WATCH_LIMIT=12;
+  var watch, watchRun, watchPlan, watchTab='rig', watchPick=0;
+  function watchPracticeURL(){
+    return typeof location!=='undefined' && /[?&]patrol=1(?:&|$)/.test(location.search);
+  }
+  var watchPractice=watchPracticeURL();
+  function watchClearRun(){
+    watchRun={time:0,fx:[],grace:2,cut:0,arm:0,press:0,held:false,aim:0,reach:0,
+      notice:'',noticeT:0,noticeTone:'',near:0,close:null,auto:0,pulse:0,kick:0};
+    watchPlan=null;
+    watchPathReset();
+  }
+  function watchReset(){
+    watch={seen:false,sky:false,plates:0,kills:0,guard:0,serial:1,deep:0,next:WATCH_FIRST,
+      nest:0,fall:0,second:0,side:1,warn:0,foes:[],towers:[],roster:[],deployed:0,defended:0};
+    watchClearRun();watchTab='rig';watchPick=0;
+    watchRun.preview=watchPractice;
+  }
+  // Save the journey, not cached routes, hit particles or transient input.
+  function watchSave(){
+    if(!watch||(!watch.seen&&!watch.roster.length))return null;
+    var clean=Object.assign({},watch,{foes:[],towers:[]});
+    watch.foes.forEach(function(e){
+      if(e.hp>0)clean.foes.push({kind:e.kind,id:e.id,x:e.x,y:e.y,vx:e.vx,vy:e.vy,dir:e.dir,
+        hp:e.hp,maxHp:e.maxHp,sky:e.sky,spawn:e.spawn,age:e.age});
+    });
+    watch.towers.forEach(function(t){
+      clean.towers.push({x:t.x,y:t.y,id:t.id,kind:t.kind,crew:t.crew,down:t.down});
+    });
+    return clean;
+  }
+  function watchRestore(data){
+    watchReset();
+    if(!data)return;
+    var w=watch;
+    w.seen=!!data.seen;w.sky=!!data.sky;
+    ['kills','plates','guard','serial','deep','next','deployed','defended'].forEach(function(k){
+      if(Number.isSafeInteger(data[k])&&data[k]>=0)w[k]=Math.min(1e8,data[k]);
+    });
+    w.guard=Math.min(3,w.guard);
+    ['nest','fall','second','warn'].forEach(function(k){
+      if(Number.isFinite(data[k]))w[k]=Math.max(0,Math.min(240,data[k]));
+    });
+    w.side=data.side<0?-1:1;
+    function inside(e){
+      return e&&Number.isFinite(e.x+e.y)&&e.x>0&&e.x<COLS*TILE&&e.y>-1000&&e.y<TOTAL_ROWS*TILE;
+    }
+    function list(x,n){return Array.isArray(x)?x.slice(0,n):[];}
+    w.roster=list(data.roster,120).map(watchCrewRecord).filter(Boolean);
+    var aboard=new Set();
+    list(data.towers,WATCH_LIMIT).forEach(function(a){
+      if(!inside(a)||!Number.isSafeInteger(a.id)||!['coil','bell'].includes(a.kind))return;
+      var crew=watchCrewRecord(a.crew);
+      if(crew&&aboard.has(crew.id))crew=null;
+      if(crew)aboard.add(crew.id);
+      w.towers.push({kind:a.kind,id:a.id,x:a.x,y:a.y,crew:crew,down:a.down>>>0,cd:.2});
+      w.serial=Math.max(w.serial,a.id+1);
+    });
+    var serial=w.serial;
+    list(data.foes,12).forEach(function(a){
+      if(!inside(a)||!['roach','skitter','brute'].includes(a.kind)||!(a.hp>0))return;
+      var e=watchSpawn(a.kind,a.x,a.y,!!a.sky,a.dir);
+      if(!e)return;
+      if(Number.isSafeInteger(a.id)&&a.id>0)e.id=a.id;
+      serial=Math.max(serial,e.id+1);
+      e.maxHp=Math.min(90,a.maxHp>>>0||e.maxHp);
+      e.hp=Math.min(e.maxHp,a.hp);e.age=Number.isFinite(a.age)?a.age:0;
+      e.spawn=Math.min(.9,Math.max(0,a.spawn||0));e.recover=.8;
+      if(Number.isFinite(a.vx+a.vy)){e.vx=a.vx;e.vy=a.vy;}
+    });
+    w.serial=serial;
+    if(w.warn>0)watchNote('Something else is falling from the sky.',w.warn,'danger');
+  }
+  function watchNote(text,duration,tone){
+    watchRun.notice=text;watchRun.noticeT=duration;watchRun.noticeTone=tone||'';
+  }
+  function watchFX(kind,x,y,u,v,tint,life,word){
+    if(watchRun.fx.length>=112)watchRun.fx.shift();
+    watchRun.fx.push({kind:kind,x:x,y:y,u:u,v:v,tint:tint,left:life,life:life,word:word});
+  }
+  function watchBurst(x,y,color,n){
+    for(var i=0;i<n;i++){
+      var a=Math.random()*6.283,s=34+Math.random()*71;
+      watchFX('chip',x,y,Math.cos(a)*s,Math.sin(a)*s-28,i%3===0?'#ffdd98':color,.18+.28*Math.random());
+    }
+  }
+  function watchClear(x,y,tx,ty){
+    // Supercover the segment so the gun cannot clip through a diagonal corner.
+    var c=Math.floor(x/TILE),r=Math.floor(y/TILE),col=Math.floor(tx/TILE),row=Math.floor(ty/TILE);
+    var dx=tx-x,dy=ty-y,sx=dx>0?1:-1,sy=dy>0?1:-1;
+    var ax=dx?TILE/Math.abs(dx):Infinity,ay=dy?TILE/Math.abs(dy):Infinity;
+    var ux=dx?((c+(sx>0?1:0))*TILE-x)/dx:Infinity,uy=dy?((r+(sy>0?1:0))*TILE-y)/dy:Infinity;
+    if(tileAt(r,c))return false;
+    for(var n=0;n<32&&(c!==col||r!==row);n++){
+      if(Math.abs(ux-uy)<1e-7){
+        if(tileAt(r,c+sx)||tileAt(r+sy,c))return false;
+        c+=sx;r+=sy;ux+=ax;uy+=ay;
+      }else if(ux<uy){c+=sx;ux+=ax;}else{r+=sy;uy+=ay;}
+      if(tileAt(r,c))return false;
+    }
+    return c===col&&r===row;
+  }
+  function watchNearest(x,y,range,ignore){
+    var best=null,d=range*range;
+    for(var i=0;i<watch.foes.length;i++){
+      var e=watch.foes[i];
+      if(e.hp<=0||e.spawn>0||e===ignore)continue;
+      var dx=e.x-x,dy=e.y-y,ds=dx*dx+dy*dy;
+      if(ds<=d&&watchClear(x,y,e.x,e.y)){best=e;d=ds;}
+    }
+    return best;
+  }
+  function watchSpawn(kind,x,y,sky,dir){
+    if(watch.foes.length>=10||!Number.isFinite(x+y))return null;
+    var hp=kind==='roach'?2+Math.min(9,Math.floor(watch.deep/120)):
+      kind==='brute'?10+Math.floor(watch.deep/80):4+Math.floor(watch.deep/130);
+    var e={id:watch.serial++,kind:kind,x:x,y:y,vx:sky?dir*34:0,vy:sky?130:0,dir:dir<0?-1:1,
+      angle:sky?1.57:dir<0?Math.PI:0,stride:0,sky:sky,spawn:sky?0:.9,wind:0,hit:0,
+      stun:0,slow:0,age:0,recover:0,hp:hp,maxHp:hp};
+    watch.foes.push(e);
+    return e;
+  }
+  function watchHit(e,dmg,x,y,source,tower){
+    if(!e||e.hp<=0)return;
+    e.hp=Math.max(0,e.hp-dmg);e.hit=.14;e.wound=1.3;
+    var color=e.kind==='roach'?'#ee9945':e.kind==='brute'?'#b793e6':'#ff6043';
+    watchBurst(e.x,e.y,color,e.hp?4:12);
+    var local=Math.abs(e.x-player.x)<450&&Math.abs(e.y-player.y)<340;
+    if(local)sfxPlay(e.hp?'enemy-hit':'obstacle-hit',{gain:e.hp?.36:.56,pan:sfxPanAt(e.x)});
+    if(e.hp){
+      if(source==='drill'||source==='bell'||source==='blast'){
+        e.stun=source==='bell'?.36:.13;e.wind=0;
+        watchPush(e,e.x-x,e.y-y,source==='blast'?27:13);
+      }
+      return;
+    }
+    var amount=e.kind==='brute'?3:e.kind==='skitter'?2:1;
+    watch.plates+=amount;watch.kills++;
+    if(tower){tower.down++;watch.defended++;}
+    if(local){
+      watchFX('loot',e.x,e.y-12,0,-19,'#ffdfa5',1.32,'+'+amount+(amount===1?' plate':' plates'));
+      sfxPlay('ring-collect',{gain:.35,pan:sfxPanAt(e.x)});
+    }
+    if(watch.kills===1&&!watch.warn)watchNote('First plate recovered. Open Defenses to see what it makes.',4.5);
+    else if(!local&&tower&&watchRun.noticeT<=0)watchNote(p3Name(tower.crew.id)+' stopped an intruder   ·   +'+amount+(amount===1?' plate':' plates'),2.8);
+    watchRun.dirty=true;
+  }
+  function watchPush(e,dx,dy,amount){
+    var d=Math.hypot(dx,dy)||1;
+    for(var j=0;j<amount;j+=3){
+      var step=Math.min(3,amount-j)/d;
+      watchSlide(e,dx*step,dy*step,watchFoeRadius(e));
+    }
+  }
+  function watchBlast(x,y,large){
+    if(!watch||!watch.seen||bathMode||lunarActive)return;
+    var range=large?TILE*3.25:TILE*1.85;
+    watch.foes.forEach(function(e){
+      if(e.hp>0&&Math.hypot(x-e.x,y-e.y)<range&&watchClear(x,y,e.x,e.y))
+        watchHit(e,large?24:9,x,y,'blast');
+    });
+  }
+  function watchWarn(){
+    watch.sky=true;watch.warn=5;watch.fall=0;watchRun.dirty=true;
+    watchNote('Those aren’t bath seekers. Something else is falling from the sky.',5,'danger');
+    sfxPlay('discovery',{gain:.78});
+  }
+  function watchArrival(side,brute){
+    var shaft=watchShaftX();
+    if(shaft==null)return false;
+    var start=shaft+side*TILE*(8+Math.random()*3);
+    start=Math.max(TILE*1.5,Math.min((COLS-1.5)*TILE,start));
+    var heavy=brute||watch.deep>=210&&Math.random()<Math.min(.44,watch.deep/1200);
+    return !!watchSpawn(heavy?'brute':'skitter',start,SKY_ROWS*TILE-388,true,-side);
+  }
+  function watchSchedule(dt,depth){
+    var w=watch;
+    if(depth>=WATCH_FIRST&&w.nest<=0&&(depth>=w.next||w.next===0)){
+      var point=watchCrawlPoint(4,7);
+      if(point&&watchSpawn('roach',point.x,point.y,false,point.x<player.x?1:-1)){
+        w.next=depth+14+Math.floor(Math.random()*9);
+        w.nest=10;
+        if(!w.seen){
+          w.seen=true;
+          watchNote(isMobile?'A tunnel roach! Hold Drill as it closes in.':'A tunnel roach! Hold E to turn the cutter on it.',4.3,'danger');
+          sfxPlay('discovery',{gain:.6});watchRun.dirty=true;
+        }
+      }
+    }
+    if(!w.seen)return;
+    if(!w.sky&&depth>=WATCH_FALL&&bathsOpenForTrade()&&w.warn===0)watchWarn();
+    if(w.warn>0){
+      w.warn=Math.max(0,w.warn-dt);
+      if(!w.warn)w.fall=0;
+    }
+    if(w.second>0){
+      w.second=Math.max(0,w.second-dt);
+      if(!w.second)watchArrival(-w.side);
+    }
+    if(watchPractice&&w.sky&&!w.warn&&w.fall>0&&w.fall-dt<=5)watchWarn();
+    if(w.sky&&!w.warn&&!w.second&&(depth>0||watchPractice)){
+      w.fall-=dt;
+      if(w.fall<=0&&w.foes.length<7){
+        w.side=Math.random()<.5?-1:1;
+        if(watchArrival(w.side,watchRun.callBrute)){
+          watchRun.callBrute=false;
+          w.second=1.45+Math.random()*1.4;
+          w.fall=watchPractice?32:Math.max(32,83-w.deep*.052)+Math.random()*14;
+          if(watchRun.noticeT<=0)watchNote('Two heat trails over the valley',3,'danger');
+        }else w.fall=3;
+      }
+    }
+    // Fresh rock brings an encounter sooner. Revisiting an old cut still
+    // offers occasional salvage, without filling a shaft while the rig parks.
+    if(depth>=WATCH_FIRST){
+      w.nest-=dt;
+      if(w.nest< -Math.max(17,48-depth*.04)&&w.foes.length<3)w.next=0;
+    }
+  }
+
+
+  function watchBite(e,x,y,dt){
+    var dx=x-e.x,dy=y-e.y,d=Math.hypot(dx,dy);
+    if(e.sky||e.stun>0)return;
+    if(e.wind>0){
+      e.wind=Math.max(0,e.wind-dt);
+      if(!e.wind){
+        e.recover=1.65;
+        if(d<33&&watchRun.grace<=0&&!roverMode&&watchClear(e.x,e.y,x,y)){
+          var loss=(e.kind==='brute'?24:e.kind==='skitter'?12:6)+Math.floor(watch.deep/95);
+          player.hull=Math.max(0,player.hull-loss);watchRun.grace=.94;
+          damageFlashT=Math.max(damageFlashT,.29);sfxPlay('hull-hit',{gain:.7,pan:sfxPanAt(x)});
+          watchFX('loot',x,y-13,0,-25,'#ff906f',.86,'−'+loss+' hull');
+          if(!player.hull)endGame({type:'swarm',foe:e.kind});
+        }
+        watchPush(e,-dx,-dy,16);
+      }
+      return;
+    }
+    if(e.recover<=0&&d<=27&&watchClear(e.x,e.y,x,y)){
+      e.wind=e.kind==='brute'?.55:e.kind==='skitter'?.37:.55;
+      e.angle=Math.atan2(dy,dx);
+      sfxPlay('drill-bounce',{rate:1.47,gain:.28,pan:sfxPanAt(e.x)});
+    }
+  }
+  function watchApproach(dt,x,y){
+    var list=watch.foes,deep=watch.deep;
+    for(var i=0;i<list.length;i++){
+      var e=list[i];e.age+=dt;
+      e.slow=Math.max(0,e.slow-dt);e.hit=Math.max(0,e.hit-dt);e.wound=Math.max(0,(e.wound||0)-dt);e.recover=Math.max(0,e.recover-dt);
+      e.stun=Math.max(0,e.stun-dt);
+      if(e.hp<=0)continue;
+      if(e.spawn>0){e.spawn=Math.max(0,e.spawn-dt);continue;}
+      if(e.stun>0||e.wind>0)continue;
+      var speed=(e.kind==='roach'?49:e.kind==='brute'?61:86)+Math.min(54,deep*.061);
+      if(Math.hypot(e.x-x,e.y-y)>18||e.sky){
+        var queue=false;
+        for(var j=0;j<i;j++){
+          var other=list[j];
+          if(other.hp>0&&Math.abs(e.x-other.x)<17&&Math.abs(e.y-other.y)<17&&
+             Math.hypot(other.x-x,other.y-y)<Math.hypot(e.x-x,e.y-y)){queue=true;break;}
+        }
+        if(!queue||e.sky)watchMoveFoe(e,dt,speed*(e.slow>0?.31:1));
+      }
+      // A real jet of air can buy room to escape or let a fuse burn down.
+      if(p4Fan.power>0&&!e.sky){
+        var push=p4FanForce(e.x,e.y);
+        if(push>.08){watchPush(e,p4Fan.dx,p4Fan.dy,push*420*dt);e.slow=.3;}
+      }
+    }
+  }
+  function watchArc(x,y,e,color,damage,from,tower){
+    // Draw the discharge from the instrument. Occlusion and knockback
+    // use its home cell even when the muzzle recoils.
+    var ox=x,oy=y;
+    if(from==='coil'){
+      var low=tileAt(Math.floor(y/TILE)-1,Math.floor(x/TILE));
+      oy-=low?8:21;
+      ox+=Math.cos(tower.aim)*11;oy+=Math.sin(tower.aim)*(low?7:11);
+    }else if(from==='rig'&&watchRun.lock===e)oy=player.y+3;
+    watchFX('arc',ox,oy,e.x,e.y,color,.17);
+    watchHit(e,damage,x,y,from,tower);
+  }
+  function watchRange(t){return t.kind==='coil'?224:120;}
+  function watchFire(dt,x,y){
+    var run=watchRun,w=watch;
+    // The rig is silent and stowed except during a lock inside its own reach.
+    run.auto=Math.max(0,run.auto-dt);run.pulse=Math.max(0,run.pulse-dt);
+    run.lock=null;
+    if(w.guard){
+      var target=watchNearest(x,y,100+32*w.guard);
+      if(target){
+        run.lock=target;
+        if(!run.auto){
+          run.auto=[0,1.05,.83,.58][w.guard];run.pulse=.18;
+          var second=w.guard>1&&watchNearest(target.x,target.y,104,target);
+          watchArc(x,y,target,'#a4f6ed',[0,2,3,5][w.guard],'rig');
+          if(second)watchArc(target.x,target.y,second,'#98f4f8',w.guard,'rig');
+          if(w.guard===3)target.slow=.67;
+          sfxPlay('stinger-hit',{gain:.38,rate:1.35});
+        }
+      }
+    }
+    for(var i=0;i<w.towers.length;i++){
+      var t=w.towers[i];
+      t.cd=Math.max(0,(t.cd||0)-dt);t.fire=Math.max(0,(t.fire||0)-dt);
+      if(!t.crew||!w.foes.length)continue;
+      var range=watchRange(t);
+      var prey=watchNearest(t.x,t.y,range);
+      if(!prey)continue;
+      t.aim=Math.atan2(prey.y-t.y,prey.x-t.x);
+      if(t.cd>0)continue;
+      var coil=t.kind==='coil';
+      t.cd=coil?.67:1.64;t.fire=.34;
+      var hue='hsl('+t.crew.hue+',90%,76%)';
+      if(coil){
+        watchArc(t.x,t.y,prey,hue,4,'coil',t);
+      }else{
+        watchFX('wave',t.x,t.y,range,0,hue,.48);
+        for(var j=0;j<w.foes.length;j++){
+          var foe=w.foes[j];
+          if(foe.hp>0&&!foe.spawn&&Math.hypot(foe.x-t.x,foe.y-t.y)<=range&&watchClear(t.x,t.y,foe.x,foe.y)){
+            foe.slow=1.8;
+            watchHit(foe,6,t.x,t.y,'bell',t);
+          }
+        }
+      }
+      if(Math.abs(x-t.x)<390&&Math.abs(y-t.y)<270)
+        sfxPlay(coil?'stinger-hit':'ring-collect',{rate:coil?1:.59,gain:.45,pan:sfxPanAt(t.x)});
+    }
+  }
+  function watchIntent(){
+    return watchRun&&(watchRun.press>0||watchRun.held||keys.e||keys.E);
+  }
+  function watchCutter(dt,x,y){
+    var run=watchRun;
+    run.cut=Math.max(0,run.cut-dt);run.arm=Math.max(0,run.arm-dt);
+    var e=watchNearest(x,y,47);
+    if(e&&!run.cut&&!roverMode&&player.fuel>0){
+      var dx=e.x-x,dy=e.y-y;
+      var left=keys.a||keys.A||keys.ArrowLeft||dpad.left;
+      var right=keys.d||keys.D||keys.ArrowRight||dpad.right;
+      var below=keys.s||keys.S||keys.ArrowDown||dpad.down;
+      var above=keys.w||keys.W||keys.ArrowUp||keys[' ']||dpad.up;
+      var force=(right?1:0)-(left?1:0), vertical=(below?1:0)-(above?1:0);
+      var ram=dx*force+dy*vertical>Math.hypot(dx,dy)*.62&&Math.hypot(dx,dy)<34;
+      if(watchIntent()||ram){
+        if(keys.e||keys.E)run.fighting=true;
+        run.cut=.42-.026*upgrades.drillLevel;run.arm=.24;
+        if(!drilling&&Math.abs(dx)>7)player.dir=dx>0?1:-1;
+        run.target=e;run.reach=Math.min(33,Math.max(12,Math.hypot(dx,dy)-6));
+        run.aim=Math.atan2(dy,dx-(player.dir<0?-6:6));
+        run.impact=.076;
+        sfxPlay('drill-bounce',{gain:.55,rate:1.28});
+      }
+    }
+    if(run.impact>0){
+      run.impact=Math.max(0,run.impact-dt);
+      var t=run.target;
+      if(!run.impact&&t&&t.hp>0&&Math.hypot(t.x-x,t.y-y)<55&&watchClear(x,y,t.x,t.y)){
+        var cost=.07;
+        player.fuel=Math.max(0,player.fuel-cost);
+        watchHit(t,1+upgrades.drillLevel,x,y,'drill');
+      }
+    }
+    run.press=Math.max(0,run.press-dt);
+  }
+  function watchSwing(a,dt){
+    if(!watchRun||watchRun.arm<=0||lunarActive||gameOver)return false;
+    var r=watchRun;
+    var phase=1-r.arm/.24;
+    a.stroke=null;
+    a.angle+=drillAngleDelta(a.angle,r.aim)*(1-Math.exp(-49*dt));
+    a.extension=.82;a.reach=8+(r.reach-8)*Math.min(1,phase*4,(1-phase)*2.7);
+    a.withdraw=0;spinDrill(34+upgrades.drillLevel*3,dt);
+    return true;
+  }
+  function watchTick(dt){
+    if(!watch||!player||!(dt>0)||lunarActive||bathMode||bathFading||gamePaused||gameOver||gameWon||p3Pane||
+      shopState!=='closed'||sluiceStationOpen||cargoManifestOpen||ledgerOpen||softPlayEnabled||bathPreview||ENABLE_COMBAT)return;
+    var run=watchRun,w=watch;
+    if(run.preview)watchStartPractice();
+    if(!(keys.e||keys.E))run.fighting=false;
+    var x=player.x+PLAYER_W/2,y=player.y+PLAYER_H/2;
+    var depth=Math.max(0,Math.floor((player.y+PLAYER_H+.3)/TILE-SKY_ROWS));
+    if(!w.seen&&depth<WATCH_FIRST)return;
+    run.time+=dt;w.deep=Math.max(w.deep,depth);
+    run.grace=Math.max(0,run.grace-dt);run.noticeT=Math.max(0,run.noticeT-dt);
+    watchPathTick(dt,x,y);
+    watchSchedule(dt,depth);
+    watchApproach(dt,x,y);
+    watchCutter(dt,x,y);
+    watchFire(dt,x,y);
+    run.close=null;run.near=Infinity;
+    for(var i=w.foes.length-1;i>=0;i--){
+      var e=w.foes[i];
+      if(e.hp<=0||e.age>205||e.y>TOTAL_ROWS*TILE){w.foes.splice(i,1);continue;}
+      var d=Math.hypot(e.x-x,e.y-y);
+      if(d<run.near){run.near=d;run.close=e;}
+      if(e.spawn<=0)watchBite(e,x,y,dt);
+      if(gameOver)break;
+    }
+    for(i=run.fx.length-1;i>=0;i--){
+      var f=run.fx[i];f.left-=dt;
+      if(f.left<=0){run.fx.splice(i,1);continue;}
+      if(f.kind==='chip'||f.kind==='loot'){
+        f.x+=f.u*dt;f.y+=f.v*dt;
+        if(f.kind==='chip')f.v+=290*dt;
+      }
+    }
+    if(run.dirty&&!gameOver){run.dirty=false;saveNow('watch');}
+  }
+
+
+  function watchStandDown(){
+    if(!watch)return;
+    watchClearRun();
+    watch.foes=[];watch.fall=55;watch.second=watch.warn=0;watch.nest=14;
+  }
+
+  // An opt-in, disposable practice mine. It never reads or writes the real slots.
+  function watchPreparePractice(){
+    if(!watchPractice||!SAVE_DISABLED)return;
+    var c=Math.floor((player.x+PLAYER_W/2)/TILE);
+    function dig(r,col){
+      if(!world[r][col])return;
+      terrainClearedKinds[r+':'+col]=world[r][col].type;
+      world[r][col]=null;
+    }
+    for(var r=SKY_ROWS;r<SKY_ROWS+6;r++)dig(r,c);
+    for(r=SKY_ROWS+3;r<SKY_ROWS+6;r++)
+      for(var x=c-7;x<=c+7;x++)dig(r,x);
+    player.y=player.renderY=(SKY_ROWS+6)*TILE-PLAYER_H;
+    player.x=player.renderX=(c+.5)*TILE-PLAYER_W/2;
+    cam.snap=true;lightingInit();
+    upgrades.drillLevel=2;
+    bombsSmall=8;bombsLarge=6;
+    cargo=['copper','copper','iron','silver'];money=850;
+    p3.oreSales=520;
+    watch.seen=true;watch.sky=true;watch.plates=14;watch.deep=170;
+    watch.fall=19;watch.next=38;watch.nest=0;
+    watch.roster=[{id:201,hue:161,seed:.32,r:25},{id:202,hue:290,seed:.78,r:24},{id:203,hue:41,seed:.54,r:27}];
+    skySlimeSerial=Math.max(204,skySlimeSerial);
+  }
+  function watchStartPractice(){
+    watchRun.preview=false;
+    if(!SAVE_DISABLED||!watchPractice)return;
+    watchSpawn('roach',player.x+PLAYER_W/2+6*TILE,player.y+PLAYER_H-11,false,-1);
+    watchNote(isMobile?'Practice mine   ·   Hold Drill to fight. Tap Defenses to build.':'Practice mine   ·   Hold E to fight. Press K to build.',6);
+  }
   // ====== NMZ OBSTACLE COURSE ======
   // The No Man's Zone flight course (EXPANSION_PLAN follow-up to 085's sparse
   // wreckage): structured, readable set-pieces filling the under-deck flight
@@ -45995,6 +46750,7 @@
     }
     perfMark('render.jello', _rJl);
 
+    watchDrawTowers();
     // ---- Player ----
     var _rPl = performance.now();
     if (lunar && lunar.crew.length && !deathSceneCapture) drawLunarHomeCrew();
@@ -46009,7 +46765,7 @@
     // NMZ obstacle course (087) draws under the combat entities so enemies
     // and tracers read on top of the set-pieces. Typeof-guarded until it ships.
     try { if (typeof drawNmzCourse === 'function') drawNmzCourse(); } catch (e) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; if (!window.__courseDrawErr) { window.__courseDrawErr = String(e) + '\n' + (e.stack||''); console.error('drawNmzCourse threw:', e); } }
-    try { drawCombat(); } catch (e) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; if (!window.__combatDrawErr) { window.__combatDrawErr = String(e) + '\n' + (e.stack||''); console.error('drawCombat threw:', e); } }
+    try { watchDraw(); drawCombat(); } catch (e) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; if (!window.__combatDrawErr) { window.__combatDrawErr = String(e) + '\n' + (e.stack||''); console.error('drawCombat threw:', e); } }
 
     // ---- Rover overlay: balloons, sparks, deflate puffs (in front of rig)
     if (roverMode) drawRoverFx();
@@ -72265,6 +73021,7 @@
     var settle = Math.exp(-dt * 24);
     a.shift *= settle; a.pitch *= settle; a.dip *= settle;
     if (Math.abs(a.pitch) < 0.00001) a.shift = a.pitch = a.dip = 0;
+    if (typeof watchSwing==='function' && watchSwing(a,dt)) return;
     spinDrill(0, dt);
     var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
     var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
@@ -72921,6 +73678,438 @@
     ctx.translate(pivotWorldX, pivotWorldY);
     drawMountedBore(ctx, level, drillAnim.reach, armAngle, axis, radius, drillAnim.coneSpin, pivotWorld);
     ctx.restore();
+  }
+  // The little creatures inside the shells. Body geometry stays in world
+  // pixels, including the dark keys between the metal and the living parts.
+  // Distance drives the two opposing leg tripods. Time only drives breathing,
+  // feelers and sparks, so a stopped crawler never runs on the spot.
+  var watchFoePaths = Object.create(null);
+  function watchPlate(path, fill, edge, width) {
+    var p = watchFoePaths[path];
+    if (!p) p = watchFoePaths[path] = new Path2D(path);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(p); }
+    if (edge) { ctx.lineWidth = width || 1; ctx.strokeStyle = edge; ctx.stroke(p); }
+  }
+
+  function watchFoeLegs(near, phase, step, stance, fold, type, flash) {
+    var stout = type === 2;
+    var heel = type === 0 ? 8 : type === 1 ? 10 : 12;
+    var reach = type === 0 ? 9.5 : type === 1 ? 12 : 13;
+    var socket = type === 0 ? 4 : 5;
+    var hue = type === 0 ? '#cc7b42' : type === 1 ? '#e35738' : '#b096bb';
+    for (var l = -1; l <= 1; l++) {
+      var wave = (l ? 1 : -1) * (near ? 1 : -1) * step;
+      var sweep = Math.sin(phase) * wave;
+      var lift = Math.max(0, Math.cos(phase) * wave);
+      var x = socket * l - .6, y = stout ? 3.5 : 2.1;
+      var foot = reach * l + (near ? -.9 : 1.7) + (l ? l * stance : -1) + sweep * 3.1;
+      var floor = heel - lift * 2.7 - (near ? 0 : 1.2);
+      var knee = (x + foot) * .5 + (near ? -2.3 : 1.9) + l * 1.25;
+      var rise = (l ? -.7 : 1.1) + stance * 1.4 - lift * 1.5;
+      if (l === 1 && near) {
+        knee=Math.min(knee-1.85, 3.45 + type*.45); rise+=1.4;
+        foot-=1.35;
+      }
+      if (fold) {
+        foot += (x - foot) * fold; floor += (y - floor) * fold;
+        knee += (x - knee) * fold * .65; rise += (y - rise) * fold * .65;
+      }
+      // Angular tibia and a backward-pointing spur, then just the sunward edge.
+      ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(knee,rise);
+      ctx.lineTo(foot,floor-.45); ctx.lineTo(foot + (l === 1 ? 1.55 : -1.45),floor);
+      ctx.lineWidth = near ? (stout ? 3.1 : 2.3) : (stout ? 2.5 : 1.8);
+      ctx.strokeStyle = '#170f1a'; ctx.stroke();
+      ctx.lineWidth = near ? (stout ? 1.65 : .95) : .7;
+      ctx.strokeStyle = near ? (flash ? '#ffe2b1' : hue) : '#88413b'; ctx.stroke();
+      if (near) {
+        ctx.beginPath(); ctx.moveTo(knee-.35,rise-.23); ctx.lineTo(knee+(foot-knee)*.36-.35,rise+(floor-rise)*.36);
+        ctx.lineWidth=stout?1.18:.85;
+        ctx.strokeStyle=type===2?'#efcfaa':'#ffcb79'; ctx.stroke();
+      }
+    }
+  }
+
+  function watchRoachShell(open, flash, broken) {
+    var seam = '#2b1219';
+    // Cerci, ridges under the wing cases, and a wrap-around thorax.
+    watchPlate('M-6 1L-14 -3L-9 1L-14 2L-6 3Z','#995337',seam,.85);
+    watchPlate('M-10 .5Q-6 7 2 4L6 1L1 -3L-7 -3Z','#73332b',seam,1.1);
+    watchPlate('M-7 1L-4 4M-3 1L-1 4.3M1 1L3 3',null,seam,1.2);
+    ctx.save(); ctx.translate(2,-1); ctx.rotate(open*.23); ctx.translate(-2,1);
+    watchPlate('M-11 .7Q-10 -5 -3 -6.2Q3 -7.1 5 -2.5L4 .8Q-1 3.7 -11 .7Z',
+      flash?'#ffdb99':'#a94520',seam,1.12);
+    watchPlate('M-10.4 0Q-9 -4.4 -3 -5.7Q1.6 -6.5 3.2 -4.5L.8 -2.6L-5 -.45Z','#df8033');
+    watchPlate('M-9 -.9Q-7 -5.3 -.5 -5.7L-1 -4.3L-5.9 -3.2Z','#ffb44b');
+    watchPlate('M-5 -3.7Q-3.8 -5.5 -.6 -5.6L-1.7 -4.8Z','#ffe59c');
+    watchPlate('M-8 1Q-1 .4 1 -2M-5 1.8L-5 -.2M-2 2L-2 -1',null,'#853425',.75);
+    if (broken) watchPlate('M-4 -5L-3 -3L-4.2 -2.1L-2 1',null,seam,.95);
+    ctx.restore();
+    watchPlate('M-.3 -3.2Q.8 -8.5 5.9 -6L8 -2.7L6.2 .8L.3 2L1 -1Z',
+      flash?'#ffe7ae':'#783121',seam,1.1);
+    watchPlate('M.5 -3.3Q1.2 -7.7 5.5 -5.65L7.2 -3.6L3.3 -2.4L1.25 .7L1.8 -1.5Z','#e77d29');
+    watchPlate('M1.25 -3.5Q1.8 -6.2 4.9 -5.6L3.3 -4.7Z','#ffe59b');
+  }
+
+  function watchSkitterShell(open, flash, broken) {
+    var rim='#220f21';
+    // Forked swept-back wing cases open around a bank of hot vents.
+    watchPlate('M-10 -.2Q-6 -6 4 -5L8 1L4 5L-2 6L-8 4Z','#4b172b',rim,1.3);
+    watchPlate('M-8 .2L-5 3.9L-6 3.5ZM-5 -.4L-1.6 5L-4 4ZM-1 -1L2 4L0 4.5Z',
+      open>.55?'#fff6a8':'#ff7a35');
+    ctx.save(); ctx.translate(5,-2); ctx.rotate(open*.32); ctx.translate(-5,2);
+    watchPlate('M-2 -1L-10 -11L-3 -9L2 -6L1 -10L6 -7L7 -1Z', '#832238',rim,1.28);
+    watchPlate('M-8.7 -10.1L-2.6 -8.2L2.8 -4.9L-3.3 -7.1Z','#ff9761');
+    watchPlate('M-14 -5.5L-8 -4.4Q-2 -8 3.8 -6.7L7 -4L1 1.6L-4 .9L-11 2.6L-8 -.15Z',
+      flash?'#ffe1c0':'#b22434',rim,1.3);
+    watchPlate('M-13 -5L-7.7 -4.1Q-.8 -7.9 3.4 -6.2L1.5 -4.5L-1 -3.7L-5 -1.5Z','#f74c35');
+    watchPlate('M-7.6 -4.1Q-2.1 -6.9 2.6 -6.25L1 -5.3L-4.3 -4Z','#ffbc7a');
+    watchPlate('M-9 1.6L-3 -1.6L3 -3.4L-.7 .8L-4 -.1Z','#6a1833');
+    watchPlate('M-.8 -4Q-4 -3 -4.2 -.8L-.55 -2.6Z','#fddb81');
+    if (broken) watchPlate('M-4 -5L-1.5 -3L-3 -1L-.8 0', null, rim,1.1);
+    ctx.restore();
+    watchPlate('M1 .2L4.7 -6.3L3.3 -9.9Q11 -6 9 1.3L4.9 3.4Z',flash?'#ffcf8a':'#a52236',rim,1.25);
+    watchPlate('M4.5 -8.5Q8 -6.6 8.2 -2L4.7 -.6L3.1 .3L5.55 -6.5Z','#ff5b36');
+    watchPlate('M5 -7.8L7.6 -5.3L5.9 -4.1Z','#ffc98b');
+  }
+
+  function watchBruteShell(open, flash, broken) {
+    var rim = '#160e1e';
+    watchPlate('M-13 1L-10 -4L7 -6L9 4L1 8L-8 6Z','#622033',rim,1.5);
+    watchPlate('M-12 1L-5 4L-9 4ZM-5 0L-.5 4L-3 6ZM1 0L6 3L3 6Z',open>.55?'#ffefaa':'#ff7133');
+    ctx.save(); ctx.rotate(open*.14);
+    // Thick interlocking basalt plates. The rear shield lifts first.
+    watchPlate('M-15 1L-12 -3L-15 -9L-8 -7L-5 -13L-1 -9L6 -9L8 -.3L3 3L-4 1.4L-8 4Z',
+      flash?'#ffd4ae':'#46364f',rim,1.5);
+    watchPlate('M-14 -8L-8 -6L-5 -12L-1 -8L5 -8L1 -4L-5 -3.8L-11 .4L-9 -3.8Z','#806789');
+    watchPlate('M-14 -8L-8 -6L-10 -5ZM-7.3 -6.8L-5 -12L-1 -8L-4.7 -9.3Z','#f1c3a0');
+    watchPlate('M-12 1L-5 -3.8L1 -4.2L-3.1 -1.75L-7.1 2.6Z','#322538');
+    watchPlate('M-10.2 .8L-5.2 -2.1L-4.4 -.6L-7.8 1.6Z','#ff7942');
+    watchPlate('M-5 1L-2 -5L-4 -10L1 -8L5 -12L10 -7L11 -2L6 2L1 4Z',
+      flash?'#ffe2b6':'#4a334e',rim,1.45);
+    watchPlate('M-3 -9L1 -7L5 -11L9 -6L5.5 -3.8L1.7 -4.4L-3.8 .35L-1 -5Z','#9880a2');
+    watchPlate('M-3 -9L1 -7L5 -11L7 -8.6L4.7 -9.2L1 -5.8L-.5 -6.2Z','#efbf99');
+    watchPlate('M-2 .3L2 -3.6L6 -3L3 -.8L1 1.8Z','#231a2c');
+    watchPlate('M-.4 .1L2.1 -2.4L4.7 -2.7L2.2 -.45Z','#ff8741');
+    if (broken) watchPlate('M5 -10L3 -7L4 -4L1 -.5M3 -7L-.5 -6.4',null,'#231528',1.25);
+    ctx.restore();
+  }
+
+  function watchFoeFace(type, t, open, flash, fold) {
+    var rim='#140d19', heavy=type===2, pinch = .19 + open*.62 + Math.sin(t*7)*.07;
+    ctx.save();
+    ctx.translate((type ? 6.5 : 5.1) + open*1.08, heavy?.7:-.6);
+    if (heavy) ctx.scale(1.3,1.3);
+    else if (type) ctx.scale(1.12,1.14);
+    if (!heavy && fold < .8) {
+      // One high and one low antenna. Stagger the tips so the creature
+      // tests a face with one side, then the other.
+      for (var a=0;a<2;a++) {
+        var ax=8.2 + 2.6*a + 1.8*Math.cos(t*4+a);
+        var ay=-10.3 + 5*a + 2.8*Math.sin(t*4.5-1.7*a) - open*2.4;
+        ctx.beginPath();ctx.moveTo(2,-1.6);
+        ctx.quadraticCurveTo(ax*.67+2.2,ay-3.9,ax+4,ay);
+        ctx.lineWidth=1.42;ctx.strokeStyle=rim;ctx.stroke();
+        ctx.lineWidth=.64;ctx.strokeStyle=type?'#fa6d53':'#ffc47a';ctx.stroke();
+        ctx.fillStyle=type?'#ffce8e':'#f4a157';ctx.fillRect(ax+3.4,ay-.45,1.12,1.12);
+      }
+    }
+    var tusk = type ? '#ffd09a' : '#fb9036';
+    for (var d=-1;d<=1;d+=2) {
+      ctx.save();ctx.translate(3.1,2.1);ctx.scale(1,d);ctx.rotate(pinch*(d>0?.94:.7));
+      watchPlate('M-1 -.2Q1.1 3.2 5.35 -.5L3.6 2.75L.4 3.1L-1.3 1.6Z',flash?'#fff4cd':tusk,rim,.85);
+      if (type) watchPlate('M1.3 2.3L4.8 .1L3 2Z','#fff8d8');
+      ctx.restore();
+    }
+    watchPlate('M-.9 -2.8L2.8 -2.3L5.4 -.5L5.1 2.9L3 3L1.7 5L-1.8 3.7Z',flash?'#ffa783':'#352028',rim,1.14);
+    watchPlate('M-.6 -.1L4.8 -.2L4.3 2.2L2.2 2.8L-.1 1.8Z',rim);
+    watchPlate('M-.7 -1.1L2.6 -.3L5.25 -.9L3.95 1.74L1.2 1.6Z',
+      open>.15||flash?'#fffdc3':type?'#ff673e':'#ffd861');
+    ctx.fillStyle=type?'#ffeeb5':'#ffffcd';ctx.fillRect(2.55,.05,1.23,1.1);
+    if (type) {
+      watchPlate('M-1.5 -1L-2 -5.6L1 -4L5 -5.4L4 -2L6.3 -1.1L1 -.6Z',heavy?'#84616c':'#da3c34',rim,.92);
+      watchPlate('M-1 -4.3L.9 -3.4L4 -4.5L2.6 -2.8L.3 -2.2Z',heavy?'#eec5a4':'#ff9b63');
+      ctx.fillStyle='#ff6639';ctx.fillRect(-.42,2,1.05,.85);
+    } else {
+      watchPlate('M-.8 -2.7Q1 -4.2 4.9 -1L2 -.5L-.9 -1Z','#b15621',rim,.65);
+      watchPlate('M-.5 -2.6L1 -3L3 -2L.6 -2Z','#ffbc6b');
+    }
+    if (open>.05) {
+      ctx.save();ctx.globalAlpha*=open;
+      ctx.fillStyle='rgba(255,86,20,.22)';
+      ctx.beginPath();ctx.arc(2.6,.5,3.6,0,Math.PI*2);ctx.fill();
+      ctx.lineWidth=.64+open*.48;ctx.strokeStyle='#fffbb8';
+      ctx.beginPath();ctx.moveTo(-1,.55);ctx.lineTo(2.6,.45);ctx.lineTo(5.8+4.5*open,-.3);ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // The bow shock always points against the actual fall, independent of
+  // which way the occupant turns. Taper the flame into separate hot scraps.
+  function watchFoeEntry(t, vx, vy, heavy) {
+    ctx.save();ctx.rotate(Math.atan2(vy,vx));
+    var size=(heavy ? 1.3 : 1)*(.95+.045*Math.sin(t*29));
+    ctx.scale(size,size);
+    var flicker=1+.13*Math.sin(t*13)+.1*Math.sin(t*23);
+    ctx.scale(flicker,1);
+    watchPlate('M12 -7Q18 2 10 10L-38 12L-26 7L-77 5L-48 .6L-79 -10L-33 -7L-53 -15Z','rgba(247,64,31,.24)');
+    watchPlate('M-43 -11L4 -12Q20 0 5 12L-41 10L-27 6L-62 2L-36 -1L-52 -7L-21 -5Z','rgba(255,87,19,.75)');
+    watchPlate('M-26 -8L4 -11Q21 0 6 11L-24 8L-15 5L-39 2L-22 0L-49 -5L-13 -4Z','#ffad36');
+    watchPlate('M-9 -10L5 -10Q19 0 5 10L-10 7L-23 2L-6 2L-31 -4L-3 -5Z','#fff3aa');
+    for (var i=0;i<13;i++) {
+      var a=(t*(1.8+i%4*.33)+i*.645)%1;
+      var y=(i%2?1:-1)*(6+i%7+a*7)+Math.sin(t*9+i*3)*1.8;
+      ctx.fillStyle=a<.5?'#ffe694':'#ff7032';
+      ctx.fillRect(-5-74*a,y,1+(1-a)*(i%5+2),1.3-a);
+    }
+    ctx.restore();
+  }
+
+  function watchDrawFoe(e,time) {
+    var type=e.kind==='roach'?0:e.kind==='brute'?2:1;
+    var phase=(e.stride||0)*(type===2?.28:.44)+(e.id%9)*.71;
+    var t=time+(e.id%13)*.47;
+    var step=Math.min(1,(Math.abs(e.vx)+Math.abs(e.vy))*.027);
+    var fold=e.sky?1:0;
+    var emerge=!fold&&e.spawn>0?Math.min(1,e.spawn/.9):0;
+    var wind=e.wind>0?Math.max(0,1-e.wind/.55):0;
+    var open=Math.max(wind,.08*(1+Math.sin(t*4)));
+    var impact=Math.min(1,(e.hit||0)/.14), flash=impact>.42;
+    var broken=e.hp*2<=e.maxHp;
+    var ang=Number.isFinite(e.angle)?e.angle:(e.dir<0?Math.PI:0);
+    if (ang===0 && e.dir<0) ang=Math.PI;
+    var facing=Math.cos(ang);
+    ctx.save();ctx.translate(e.x,e.y);
+    ctx.lineJoin='round';ctx.lineCap='round';
+    if (e.sky) watchFoeEntry(t,e.vx,e.vy,type===2);
+    ctx.rotate(ang);
+    if (facing<-.001 || (Math.abs(facing)<=.001 && e.dir<0)) ctx.scale(1,-1);
+    if (!fold && Math.abs(e.vy)<135) {
+      var legEnd=type===0?11:type===1?12:14.5;
+      ctx.fillStyle='rgba(10,5,16,.42)';
+      ctx.beginPath();ctx.ellipse(0,legEnd,11+2*type,2.55,0,0,Math.PI*2);ctx.fill();
+    }
+    if (emerge) {
+      var a = Math.max(0,1-emerge);
+      // The gravel lifts and the eyes show first. No bright flash on spawn.
+      ctx.fillStyle='rgba(16,7,18,.83)';
+      ctx.beginPath();ctx.ellipse(-1,1,10+3*a,2.8+4.5*a,-.18,0,Math.PI*2);ctx.fill();
+      for (var i=0;i<9;i++) {
+        var f=(a*2+i*.65)%1;
+        ctx.fillStyle=i%3?'#b4744a':'#ffc272';
+        ctx.fillRect((i%2?1:-1)*(5+f*10),1-5*Math.sin(f*Math.PI)+i%4,2.4-f*2,2-f*1.6);
+      }
+      var rise=Math.min(1,.21+a*1.04);
+      ctx.translate(-5*emerge,emerge);ctx.scale(.65+.35*rise,rise);
+    }
+    ctx.translate(0,fold ? 0 : (type===0?2.45:type===1?1.5:2)+wind*.45);
+    var tuck=Math.max(fold,emerge*.5);
+    watchFoeLegs(false,phase,step,wind,tuck,type,flash);
+    ctx.save();
+    ctx.translate(-wind*1.5-impact*1.55,Math.sin(t*4.3)*.25-Math.cos(phase*2)*step*.48);
+    ctx.scale(1-impact*.13-wind*.065,1+impact*.13-wind*.06);
+    ctx.rotate(-.18*wind+Math.sin(phase)*step*.032);
+    if (type===0) watchRoachShell(open,flash,broken);
+    else if (type===1) watchSkitterShell(open,flash,broken);
+    else watchBruteShell(open,flash,broken);
+    if (wind>0) {
+      // Amber rings in the wing case open into hot seams before a bite.
+      ctx.save();ctx.globalAlpha*=Math.min(1,wind*1.7);
+      var span=3+6*wind;
+      ctx.fillStyle='rgba(255,91,31,.24)';
+      ctx.beginPath();ctx.ellipse(4,.2,span+1,span*.72,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#ffde77';
+      for (var s=0;s<3;s++) {
+        var dx=3.8-3*s, dy=1.8-.6*s;
+        ctx.beginPath();ctx.moveTo(dx,dy);ctx.lineTo(dx+1.6,dy-1.3);
+        ctx.lineTo(dx-1,dy+3*wind);ctx.fill();
+      }
+      ctx.restore();
+    }
+    watchFoeFace(type,t,open,flash,fold);
+    ctx.restore();
+    watchFoeLegs(true,phase,step,wind,tuck,type,flash);
+    if (wind>.24) {
+      ctx.save();ctx.globalAlpha*=Math.min(1,(wind-.24)*1.6);
+      ctx.translate((type===0?8:11)-wind,wind);
+      // The jaws mark the attacking side even when partially behind a drill.
+      for (var n=-1;n<=1;n+=2) {
+        ctx.beginPath();ctx.moveTo(1.2,2*n);ctx.lineTo(8.5*wind+2,6*n);
+        ctx.lineTo(3.8*wind+1,2.4*n);ctx.closePath();
+        ctx.fillStyle='#ff8838';ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  // Copper instruments on bolted feet. The translucent pilot leans into a shot
+  // and hits the roof on recoil. Only the guest's appearance is kept on duty.
+  function watchStroke(g,x,y,xx,yy,color,width){
+    g.beginPath();g.moveTo(x,y);g.lineTo(xx,yy);g.strokeStyle=color;g.lineWidth=width;g.stroke();
+  }
+  function watchDisk(g,x,y,r,fill,rim,line){
+    g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fillStyle=fill;g.fill();
+    if(rim){g.strokeStyle=rim;g.lineWidth=line||1;g.stroke();}
+  }
+  function watchBox(g,x,y,w,h,fill,rim){
+    g.fillStyle=fill;g.fillRect(x,y,w,h);
+    if(rim){g.strokeStyle=rim;g.lineWidth=.9;g.strokeRect(x,y,w,h);}
+  }
+  function watchPilot(g,guest,time,hit,dir){
+    var h=guest.hue,s=guest.seed,z=Math.sin(time*3.8+9*s),w=1+z*.044+hit*.14;
+    g.save();g.scale(w,1/w);g.rotate(.075*z);
+    g.beginPath();g.moveTo(-9,0);g.bezierCurveTo(-12,-3,-7,-14,-.7,-14);
+    g.bezierCurveTo(6,-14,12,-3,9,0);g.quadraticCurveTo(0,2,-9,0);
+    var gel=g.createLinearGradient(0,-14,0,0);
+    gel.addColorStop(0,'hsl('+h+',68%,82%)');gel.addColorStop(.5,'hsl('+h+',60%,60%)');
+    gel.addColorStop(1,'hsl('+h+',56%,36%)');
+    g.fillStyle=gel;g.fill();g.strokeStyle='#192329';g.lineWidth=1;g.stroke();
+    watchStroke(g,-5,-10,-2,-12,'#edfff0b8',1.5);
+    for(var i=-1;i<=1;i+=2){
+      var x=i*3+dir*1.4;
+      if(hit>.75||(time+s*4)%4.8<.13)watchStroke(g,x-1.5,-6,x+1.5,-6,'#153039',1);
+      else{
+        watchDisk(g,x,-6,2.6,'#fff7d8');
+        watchDisk(g,x+.75*dir,-6,1.55,'#12202a');
+        watchDisk(g,x+.75*dir-.45,-6.7,.49,'white');
+      }
+    }
+    g.restore();
+  }
+  function watchCoil(g,angle,fire,brass,small){
+    g.save();g.rotate(angle);
+    var dark='#18212b',edge='#422f29';
+    g.translate(-fire*2,0);
+    watchBox(g,0,-2,10,4,'#527077',dark);
+    watchStroke(g,1,-1.2,10,-1.2,'#bee2d2',.75);
+    for(var i=3;i<=9;i+=2){
+      watchBox(g,i,-3,1.55,6,'#dd8746',edge);
+      watchStroke(g,i+.15,-1.8,i+1,-1.8,'#ffdf8e',1);
+    }
+    watchBox(g,10,-2.7,2,5.4,'#748991',dark);
+    watchDisk(g,13,0,fire?2.1:1.6,brass,dark);
+    watchDisk(g,0,0,small?2.8:4,'#44636a',dark,1.25);
+    watchDisk(g,-.5,-.4,small?1.3:2.25,'#e5a352',edge,.7);
+    watchDisk(g,-1,-1,.7,'#fce1a1');
+    g.restore();
+  }
+  function watchTower(g,t,time,low){
+    var a=t.aim==null?-.32:t.aim,d=Math.cos(a)<0?-1:1;
+    var bell=t.kind==='bell',f=Math.max(0,(t.fire||0)/.34);
+    var dark='#192128',beam='#495860',lip='#e2b477',rust='#81452e',paint='#bd5933';
+    var lamp=t.crew?'hsl('+t.crew.hue+',82%,75%)':'#5b564e';
+    g.save();
+    if(low){g.translate(0,5.5);g.scale(.88,.635);}
+    g.lineJoin='round';g.lineCap='round';
+    for(var j=-1;j<=1;j+=2){
+      watchStroke(g,10*j,12,7*j,-1,dark,4.3);watchStroke(g,10*j,12,7*j,-1,beam,2.3);
+      watchStroke(g,7*j,1,-6*j,11,dark,2.5);watchStroke(g,7*j,1,-6*j,11,'#947156',1.15);
+      watchBox(g,11*j-3.5,11.5,7,3,beam,dark);
+      watchStroke(g,11*j-2.5,12,11*j+2.5,12,'#8faba4',.65);
+      watchStroke(g,j*10,-2,j*10,-15,dark,2.5);
+      watchStroke(g,j*10,-2,j*10,-14,'#96775a',1.05);
+    }
+    watchBox(g,-13,-2,26,4.3,paint,dark);
+    watchBox(g,-12,-1.75,24,.85,lip);
+    for(j=-10;j<=10;j+=5)watchDisk(g,j,0,.65,dark);
+    watchBox(g,-11,-14,22,11,'#304248b8',dark);
+    if(t.crew){
+      g.save();g.translate(0,-2.25-1.85*Math.sin(f*3.14));
+      watchPilot(g,t.crew,time,f,d);g.restore();
+    }else{
+      watchStroke(g,-3,-8,3,-8,lip,1.5);watchStroke(g,0,-5,0,-11,lip,1.5);
+    }
+    watchBox(g,-12,-17,24,3.5,beam,dark);
+    watchStroke(g,-11,-16,11,-16,'#b2b8a8',.85);
+    if(!bell){
+      watchBox(g,-4,-21,8,4,rust,dark);
+      g.save();g.translate(0,-21);watchCoil(g,a,f,lamp);g.restore();
+      watchStroke(g,-10,-16,-10,-26,dark,1.8);
+      watchDisk(g,-10,-26,2,lamp,dark);
+    }else{
+      g.save();g.translate(0,-28);g.rotate(f*Math.sin(f*7)*.36);
+      watchDisk(g,0,8,2.7,lip,dark);
+      g.beginPath();g.moveTo(-9,7);g.bezierCurveTo(-4,6,-8,-1,0,-1);
+      g.bezierCurveTo(8,-1,4,6,9,7);g.lineTo(9,9);g.lineTo(-9,9);g.closePath();
+      g.fillStyle='#b76a36';g.fill();g.strokeStyle=dark;g.lineWidth=1.2;g.stroke();
+      watchStroke(g,-3,1,-4,5,'#fada92',1.6);watchStroke(g,-8,7,8,7,lip,1.2);
+      watchDisk(g,0,-1.5,1.8,lamp,dark);
+      g.restore();
+    }
+    g.restore();
+  }
+  function watchInView(x,y,margin){
+    return x>=cam.x-margin&&x<cam.x+viewW/worldScale+margin&&y>=cam.y-margin&&y<cam.y+viewH/worldScale+margin;
+  }
+  function watchDrawTowers(){
+    if(!watch||!watch.seen||bathMode||lunarActive)return;
+    for(var i=0;i<watch.towers.length;i++){
+      var t=watch.towers[i];
+      if(!watchInView(t.x,t.y,45))continue;
+      ctx.save();ctx.translate(t.x,t.y);
+      var c=Math.floor(t.x/TILE),r=Math.floor(t.y/TILE);
+      if(!tileAt(r+1,c)){
+        // Mount above a shaft or on a wall without blocking the cut.
+        // Telescoping anchors bite into both sides of a one-tile chute.
+        for(var j=-1;j<=1;j+=2){
+          if(!tileAt(r,c+j))continue;
+          watchStroke(ctx,7*j,10,17*j,3,'#232527',3);
+          watchStroke(ctx,7*j,10,17*j,3,'#ab8661',1.6);
+          watchBox(ctx,16*j-1.5,-2,3,15,'#79746a','#232527');
+        }
+        watchBox(ctx,-14,11,28,3,'#775343','#232527');
+        watchStroke(ctx,-13,12,13,12,'#e2b477',.9);
+        for(var side=-1;side<=1;side+=2)watchDisk(ctx,11*side,12,1.3,'#abb6a8','#25333a');
+      }
+      watchTower(ctx,t,watchRun.time,!!tileAt(r-1,c));
+      ctx.restore();
+    }
+  }
+  function watchDraw(){
+    if(!watch||!watch.seen||bathMode||lunarActive)return;
+    var run=watchRun,g=ctx;
+    g.save();g.lineJoin='round';g.lineCap='round';
+    if(run.lock){
+      var x=player.renderX+PLAYER_W/2,y=player.renderY+3;
+      g.save();g.translate(x,y);g.scale(.83,.83);
+      watchCoil(g,Math.atan2(run.lock.y-y,run.lock.x-x),run.pulse/.18,'#a4f6ed',true);g.restore();
+    }
+    for(var i=0;i<watch.foes.length;i++){
+      var e=watch.foes[i];
+      if(e.hp<=0||!watchInView(e.x,e.y,105))continue;
+      watchDrawFoe(e,run.time);
+      if(e.wound>0&&e.hp<e.maxHp){
+        g.save();g.translate(e.x,e.y-18);g.globalAlpha=Math.min(1,e.wound*4);
+        watchBox(g,-10,-1.5,20,3,'#1e151a','#221b1a');
+        watchBox(g,-10,-1,20*e.hp/e.maxHp,2,e.slow?'#98f3e0':'#ffb967');
+        g.restore();
+      }
+    }
+    for(i=0;i<run.fx.length;i++){
+      var f=run.fx[i],q=f.left/f.life;
+      if(!watchInView(f.x,f.y,240))continue;
+      g.globalAlpha=Math.min(1,q*2.6);
+      if(f.kind==='arc'){
+        var dx=f.u-f.x,dy=f.v-f.y,inv=1/(Math.hypot(dx,dy)||1);
+        g.beginPath();g.moveTo(f.x,f.y);
+        for(var k=1;k<10;k++){
+          var wobble=Math.sin(14*k+Math.floor(q*6))*Math.min(4,1/inv/20);
+          g.lineTo(f.x+dx*k/10+wobble*dy*inv,f.y+dy*k/10-wobble*dx*inv);
+        }
+        g.lineTo(f.u,f.v);g.lineWidth=3.1*q+.6;g.strokeStyle=f.tint;g.stroke();
+        g.strokeStyle='#fffcdf';g.lineWidth=1.2*q+.3;g.stroke();
+      }else if(f.kind==='chip'){
+        g.fillStyle=f.tint;g.fillRect(f.x,f.y,1.7*q+.52,1.7*q+.52);
+      }else if(f.kind==='wave'){
+        g.globalAlpha=.68*q;g.strokeStyle=f.tint;g.lineWidth=1.8*q+.5;
+        g.beginPath();g.arc(f.x,f.y,(1-q)*f.u,0,Math.PI*2);g.stroke();
+      }else{
+        g.font='bold '+Math.max(7,13/worldScale)+'px '+UI_FONT;
+        g.lineWidth=2.8;g.strokeStyle='#101d23';g.fillStyle=f.tint;
+        g.textAlign='center';g.strokeText(f.word,f.x,f.y);g.fillText(f.word,f.x,f.y);
+      }
+    }
+    g.restore();
   }
   // ===== Rover-balloon visuals =====
   // Three-part composition:
@@ -80695,6 +81884,7 @@
     if (cause === 'fuel') return 'Out of fuel';
     if (cause === 'magma' || cause === 'burned') return 'Overheated';
     if (cause === 'water' || cause === 'drowned') return 'Flooded';
+    if (cause === 'swarm') return 'Overrun in the mine';
     if (cause === 'bomb') return 'Caught in a blast';
     return 'Hull destroyed';
   }
@@ -84526,6 +85716,7 @@
   var p3UI=null,p3El={},p3Tab='drill',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
   var p3HeldButtons = {};
   var p3Icons = {
+    guard:'M12 2L3 5v6c0 5 5 9 9 11 4-2 9-6 9-11V5L12 2zm0 5v9M8 11h8',
     mark:'M2 4h5v4l9 7h6v4h-8L2 10z M4 14l8 6 M13 5h8l-3 4h-3z',
     shell:'M6 19Q-1 9 5 5Q12 -1 19 5Q25 10 17 19L18 21H6Z M11 18Q3 8 6 5 M13 18Q20 10 18 4 M12 18V3 M9 18L2 9 M15 18L22 9 M7 18H17',
     cash:'M5 8l4-5h7l4 5v9l-5 4H8l-5-5z M11 8h5m-5 0c-3 0-3 4 0 4h2c3 0 3 4 0 4H8M12 7v10',
@@ -84577,7 +85768,7 @@
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide pearl bearing [N]" hidden>'+p3Icon('locate')+'<span></span></button></div>'+
-      '<div id="hc-cue"></div>'+
+      '<div id="hc-cue"></div>'+watchControls()+
       '</div>'+
       '<div id="hc-warm"><div id="hc-steam">'+
       '<div class="hc-reading"><div><strong id="hc-litres"></strong><small>40 L min</small></div><i><u id="hc-level"></u></i></div>'+
@@ -84589,6 +85780,7 @@
     if (typeof bathWallBuild === 'function') bathWallBuild(root);
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
+    watchBind();
     function activate(b) {
       if(b.disabled || mobileLandscapeBlocked || b.closest('[hidden],[inert]'))return;
       p3Action(b.dataset.hc);
@@ -84634,6 +85826,10 @@
     if (!p3 || e.altKey || e.metaKey || e.ctrlKey || gamePaused || mobileLandscapeBlocked) return false;
     var k=e.key.toLowerCase();
     if(p3Pane) {
+      if(p3Pane==='defense'){
+        if(watchPlan&&watchPlanKey(k,e.repeat)){e.preventDefault();return true;}
+        if(k==='k'){e.preventDefault();if(!e.repeat)p3Close();return true;}
+      }
       if(p3Pane==='exhaust' && (k==='arrowdown'||k==='arrowup')){
         e.preventDefault();
         var next=storeShelf+(k==='arrowdown'?1:-1);
@@ -84653,7 +85849,16 @@
     }
     if (sluiceStationOpen || ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
     if (bathMode) return false;
-    if((k==='e'||k==='enter')&&atStoreCounter()){
+    if(k==='k'&&!devMode&&watch&&watch.seen){
+      e.preventDefault();if(!e.repeat)p3Action('defense');return true;
+    }
+    // Bomb taps can begin and end between frames. Place one on the key edge.
+    if((k==='1'||k==='2')&&introPhase==='done'&&!seamCreditsOn){
+      e.preventDefault();if(!e.repeat)activateBomb(k==='1'?'small':'large');return true;
+    }
+    var fighting=k==='e'&&watchRun&&(watchRun.close&&watchRun.near<65||e.repeat&&watchRun.fighting);
+    if(fighting&&!e.repeat)watchRun.press=.34;
+    if(!fighting&&(k==='e'||k==='enter')&&atStoreCounter()){
       e.preventDefault();if(!e.repeat)storeVisit();return true;
     }
     var actions={m:'valley',g:'rig',j:'book',v:'bath',h:'hide',y:'gate',n:'nav',x:'jet',u:'line',c:'cold'};
@@ -84674,6 +85879,7 @@
       }
       return;
     }
+    if(key==='defense'||key.indexOf('watch-')===0){watchAction(key);return;}
     if(key.indexOf('store-')===0){storeAction(key.slice(6));return;}
     if(key==='close-shop'){p3Close();return;}
     if((key==='wash'||key==='gate')&&!millOpenForTrade()){showMsg(millClosedHint());return;}
@@ -84898,6 +86104,7 @@
     p3UI.className=(bathMode?'inside ':'')+(p3Watch&&!bathMode?'watch ':'')+(isMobile?'mobile':'');
     p3Text(a.cash,'$'+money.toLocaleString('en-US'));p3Text(a.count,p3.shells);
     if(bathMode){p3BathHud();return;}
+    watchHud();
     if(isMobile){
       p3Lit(a.air,p4Fan.touchArmed);
       var closer=zoomMode==='in';
@@ -85269,6 +86476,7 @@
   }
   function p3Close() {
     storeTicket=null;storeKeep.clear();p3EarthOrder=null;
+    watchPlan=null;p3El.desk.classList.remove('placing');
     p3Pane='';p3El.desk.hidden=true;p3El.desk.innerHTML='';p3Message='';
     p3El.game.hidden=false;
     syncViewportKeys();
@@ -85511,6 +86719,9 @@
     var y=scroll?scroll.scrollTop:0;
     p3Pane=page;p3El.game.hidden=true;p3El.desk.hidden=false;
     syncViewportKeys();
+    watchPlan=null;p3El.desk.classList.remove('placing');
+    if(watchRun){watchRun.held=false;watchRun.press=0;}
+    if(page==='defense'){watchDesk();return;}
     var title=page==='tow'?'Recovery truck':page==='book'?'Field journal':page==='weather'?'Sky & weather':'Outfit the rig';
     var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+salvageFee(money)+' (10% of your cash, up to $'+SALVAGE_FEE_CAP+'). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
       '<div class="hc-front hc-sky"><small>Weather</small><div>'+
@@ -85959,6 +87170,266 @@
     g.textAlign='left';g.fillStyle='#a1b4af';g.font='14px Menlo,monospace';
     g.fillText('W',48,606);g.textAlign='right';g.fillText('E',682,606);
     g.textAlign='center';g.fillText('←    '+w+' m    →',363,606);
+  }
+  // Field defenses. Only the first roach brings these controls onto the dash.
+  function watchControls(){
+    return '<div id="hc-patrol" hidden><button data-hc="defense" aria-keyshortcuts="k">'+p3Icon('guard')+
+      '<span>Defenses</span><b id="hc-plates"></b><kbd>K</kbd></button>'+
+      '<button id="hc-strike" hidden>'+p3Icon('mark')+' Drill <kbd>E</kbd></button></div>'+
+      '<div id="hc-alert" role="status" hidden></div>';
+  }
+  function watchBind(){
+    var b=p3El.strike;
+    function release(){if(watchRun)watchRun.held=false;}
+    b.addEventListener('pointerdown',function(e){
+      if(!watchRun||p3Pane||gamePaused)return;
+      e.preventDefault();b.setPointerCapture(e.pointerId);
+      watchRun.held=true;watchRun.press=.32;
+    });
+    ['pointerup','pointercancel','lostpointercapture'].forEach(function(k){b.addEventListener(k,release);});
+    window.addEventListener('blur',release);
+    window.addEventListener('resize',function(){if(watchPlan)requestAnimationFrame(watchGuide);});
+  }
+  function watchHud(){
+    var r=watchRun,a=p3El,w=watch;
+    a.patrol.hidden=!(w&&w.seen&&!lunarActive);
+    if(a.patrol.hidden){a.alert.hidden=true;return;}
+    p3Text(a.plates,w.plates);
+    p3Text(a.plates.nextElementSibling,gpConnected?'R3':'K');
+    p3Text(a.strike.lastElementChild,gpConnected?'Y':'E');
+    a.strike.hidden=!r.close||r.near>285;
+    if(a.strike.hidden)r.held=false;
+    var text=r.noticeT>0?r.notice:'';
+    var danger=text&&r.noticeTone==='danger';
+    if(r.close&&!text){
+      var e=r.close,dx=e.x-player.x-PLAYER_W/2,dy=e.y-player.y-PLAYER_H/2;
+      var arrow=['→','↘','↓','↙','←','↖','↑','↗'][(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
+      var name=e.kind==='roach'?'Roach':e.kind==='brute'?'Brute':'Skitter';
+      text=name+'  '+arrow+'  '+Math.ceil(r.near/TILE)+' m';
+      if(w.foes.length>1)text+='   +'+(w.foes.length-1);
+      danger=r.near<100;
+    }
+    // Give the rig radio (notably a live fuse warning) an unobstructed row.
+    var radio=radioMsg.panelA>0&&(radioMsg.cur||radioMsg.show);
+    a.alert.hidden=!text||(!!radio&&viewH<490);
+    a.alert.style.top=radio&&text&&viewH>=490?(radioMsg.y+radioMsgLayout(radio.text).h+8)+'px':'';
+    if(text){p3Text(a.alert,text);a.alert.classList.toggle('danger',!!danger);}
+  }
+
+  var guardPlans=[
+    [62,3,'iron',2,'Trip coil','Fires a bolt every second when an enemy comes within 4 m of the rig.'],
+    [155,6,'silver',3,'Forked coil','Strikes harder at 5 m and arcs to a second target within 3 m of the first.'],
+    [300,11,'gold',4,'Storm coil','Strikes every 0.6 seconds out to 6 m. The first hit slows its target.']
+  ];
+  function watchRecipe(kind){
+    var part=kind==='coil'?[0,2,'copper',2,'Coil tower','A long shot down a straight tunnel. Hits one target up to 7 m away.']:
+      kind==='bell'?[0,4,'iron',2,'Bell tower','A heavy pulse knocks back and slows every intruder within 3.75 m.']:
+      guardPlans[Math.min(2,watch.guard)];
+    var idx=cargo.findIndex(function(u){return !cargoShiny(u)&&cargoType(u)===part[2];});
+    var cost=part[1]+(idx<0?part[3]:0);
+    return {depth:part[0],cost:cost,idx:idx,ore:part[2],extra:part[3],title:part[4],desc:part[5],
+      label:cost+' plates'+(idx<0?'':' + 1 '+part[2])};
+  }
+  function watchPay(recipe){
+    watch.plates-=recipe.cost;
+    if(recipe.idx>=0)cargo.splice(recipe.idx,1);
+  }
+  function watchButton(id,title,disabled,style){
+    return '<button data-hc="watch-'+id+'" class="'+(style||'')+'"'+(disabled?' disabled':'')+'>'+title+'</button>';
+  }
+  function watchIssue(kind,c,pilot){
+    if(kind==='rig'){
+      if(watch.guard>=3)return 'Fully fitted';
+      if(watch.deep<c.depth)return 'Reach '+c.depth+' m to fit this coil';
+    }else{
+      if(watch.towers.length>=WATCH_LIMIT)return 'Move a tower from On duty';
+      if(!bathsOpenForTrade())return 'Sell $'+BATH_TRADE+' in ore to reopen the baths';
+      if(!pilot)return 'Bathe a guest or take one off duty';
+    }
+    var n=c.cost-watch.plates;
+    return n>0?'Find '+n+' more plate'+(n===1?'':'s'):'';
+  }
+  function watchDesk(focus){
+    var d=p3El.desk,kind=watchTab,w=watch,rig=kind==='rig',posts=kind==='posts';
+    var crew=watchCrewList();
+    watchPick=crew.length?(watchPick+crew.length)%crew.length:0;
+    var pilot=crew[watchPick],part=watchRecipe(kind),issue=watchIssue(kind,part,pilot);
+    var html='<section class="hc-window defense" role="dialog" aria-modal="true" aria-label="Defenses">'+
+      '<header>'+p3Icon('guard')+'<h2>Defenses</h2><span>'+w.plates+' plates</span>'+p3Btn('close','','close','','Close [Esc]')+'</header>'+
+      '<div class="wd-tabs">'+['rig','coil','bell','posts'].map(function(k,i){
+        return '<button data-hc="watch-tab-'+k+'" aria-pressed="'+(k===kind)+'">'+
+          ['Rig coil','Coil tower','Bell tower','On duty · '+w.towers.length][i]+'</button>';
+      }).join('')+'</div>';
+    if(!posts){
+      var fitted=rig&&w.guard===3;
+      html+='<div class="wd-body"><div class="wd-print"><canvas width="360" height="370"></canvas></div>'+
+        '<div class="wd-info"><small>'+(rig?'Rig defense   /   '+w.guard+' of 3 fitted':'Tower   /   '+w.towers.length+' of '+WATCH_LIMIT+' placed')+'</small>'+
+        '<h3>'+part.title+'</h3><p>'+part.desc+' Rock blocks fire.</p>';
+      if(!rig&&pilot)html+='<div class="wd-pilot"><small>Pilot</small><b style="--hue:'+pilot.hue+'">'+p3Name(pilot.id)+'</b>'+
+        (crew.length>1?watchButton('next','Switch '+p3Icon('arrow')):'')+'</div>';
+      if(!fitted)html+='<div class="wd-cost">'+part.label+'<span>'+(part.idx<0?'Carry 1 '+part.ore+' to save '+part.extra+' plates':'Uses ore from cargo')+'</span></div>';
+      html+=watchButton('craft',issue||(rig?'Fit to rig':'Choose location  →'),!!issue,'wd-gold')+'</div></div>';
+    }else{
+      html+='<div class="wd-posts">'+(w.towers.length?w.towers.map(function(t,i){
+        var meter=Math.round((t.x-player.x-PLAYER_W/2)/TILE),depth=Math.floor(t.y/TILE)-SKY_ROWS+1;
+        return '<div><b>'+(t.kind==='coil'?'Coil':'Bell')+' '+(i+1)+' · '+(t.crew?p3Name(t.crew.id):'Idle')+
+          '<span>'+(depth?depth+' m deep':'Surface')+' · '+(meter===0?'Here':Math.abs(meter)+' m '+(meter<0?'west':'east'))+' · '+t.down+' stopped</span></b>'+
+          watchButton('move-'+t.id,'Move')+watchButton('duty-'+t.id,t.crew?'Rest':pilot?'Send '+p3Name(pilot.id):'No pilot',!t.crew&&!pilot)+'</div>';
+      }).join(''):'<p>Build a tower with plates from intruders and a guest who’s had a bath. Move it here for free as you dig deeper.</p>')+'</div>';
+    }
+    html+='<footer><div>'+(watchPractice?'Practice · no saves':w.kills+' defeated · '+w.defended+' by towers')+'</div>'+
+      (watchPractice?watchButton('roach','Lure roach')+watchButton('pair','Call sky pair')+watchButton('brute','Call brute'):
+       '<span>'+(isMobile?'Hold Drill':gpConnected?'Hold Y':'Hold E')+' to strike'+(isMobile?' · Items for bombs':gpConnected?' · X or LB for bombs':' · 1 or 2 for bombs')+'</span>')+'</footer></section>';
+    d.innerHTML=html;
+    if(!posts){
+      var g=d.querySelector('canvas').getContext('2d');
+      g.translate(180,192);g.scale(6,6);
+      if(!rig){
+        g.translate(0,6);watchTower(g,{kind:kind,crew:pilot},1.2,false);
+      }else{
+        g.scale(1.85,1.85);g.translate(-5,3);
+        watchBox(g,-6,4,14,3,'#cc7242','#171919');
+        watchBox(g,-4,2,10,2,'#607880','#182833');
+        watchCoil(g,-.44,0,'#90ffeb');
+        for(var i=0;i<3;i++)watchDisk(g,-2+i*3.2,5.5,.75,i<w.guard?'#abffcf':'#412d2a');
+      }
+    }
+    (d.querySelector('[data-hc="watch-'+focus+'"]:enabled')||d.querySelector('[aria-pressed=true]')).focus({preventScroll:true});
+  }
+  function watchAction(key){
+    if(!watch||!watch.seen||bathMode||lunarActive)return;
+    if(key==='defense'){p3Open('defense');return;}
+    if(p3Pane!=='defense')return;
+    var act=key.slice(6),w=watch,kind=watchTab;
+    if(watchPlan){
+      if(act==='back')p3Open('defense');
+      if(act==='place')watchPlace();
+      return;
+    }
+    if(act==='pair'||act==='brute'||act==='roach'){
+      if(!watchPractice||!SAVE_DISABLED)return;
+      p3Close();
+      if(act!=='roach'){w.second=0;watchRun.callBrute=act==='brute';watchWarn();}
+      else{
+        var point=watchCrawlPoint(3,6);
+        if(point)watchSpawn('roach',point.x,point.y,false,1);
+      }
+      return;
+    }
+    if(act.indexOf('tab-')===0){watchTab=act.slice(4);watchDesk();return;}
+    if(act==='next'){watchPick++;watchDesk('next');return;}
+    var crew=watchCrewList(),pilot=crew[watchPick];
+    if(act==='craft'){
+      var part=watchRecipe(kind);
+      if(watchIssue(kind,part,pilot))return;
+      if(kind!=='rig'){watchChoose(kind,pilot);return;}
+      watchPay(part);w.guard++;
+      sfxPlay('ui-click');saveNow('guard');p3Close();
+      watchNote(part.title+' fitted   ·   Fires automatically at close range',3);
+      return;
+    }
+    var tower=w.towers.find(function(t){return t.id===Number(act.split('-')[1]);});
+    if(!tower)return;
+    if(act.indexOf('move-')===0){watchChoose(tower.kind,tower.crew,tower);return;}
+    if(act.indexOf('duty-')===0){
+      if(tower.crew?watchCrewRelease(tower):pilot&&watchCrewAssign(tower,pilot.id)){
+        sfxPlay('ui-click');saveNow('crew');watchDesk(act);
+      }
+    }
+  }
+
+  // Work in the paused world, with a tile-for-tile indication of lines of fire.
+  function watchChoose(kind,pilot,tower){
+    var col=Math.floor((player.x+PLAYER_W/2)/TILE);
+    var row=Math.max(SKY_ROWS-1,Math.floor((player.y+PLAYER_H/2)/TILE));
+    var d=p3El.desk;
+    watchPlan={kind:kind,crew:pilot,tower:tower,c:col,r:row};
+    d.classList.add('placing');
+    d.innerHTML='<canvas id="wd-map" aria-label="Choose an open spot"></canvas>'+
+      '<div class="wd-strip">'+watchButton('back','Back')+'<span aria-live="polite"></span>'+
+      watchButton('place',tower?'Move here':'Build here',false,'wd-gold')+'</div>';
+    var map=d.querySelector('canvas');
+    function pick(e){
+      if(!watchPlan)return;
+      var box=map.getBoundingClientRect();
+      watchPlan.c=Math.floor((cam.x+(e.clientX-box.left)*viewW/box.width/worldScale)/TILE);
+      watchPlan.r=Math.max(SKY_ROWS-1,Math.floor((cam.y+(e.clientY-box.top)*viewH/box.height/worldScale)/TILE));
+      watchGuide();
+    }
+    map.addEventListener('pointerdown',function(e){map.setPointerCapture(e.pointerId);pick(e);});
+    map.addEventListener('pointermove',function(e){if(e.buttons)pick(e);});
+    for(var offset of [2,-2,1,-1,0]){
+      watchPlan.c=col+offset;
+      if(!watchBlocked(watchPlan))break;
+    }
+    watchGuide();
+  }
+  function watchBlocked(p){
+    var x=(p.c+.5)*TILE,y=(p.r+.5)*TILE;
+    if(p.c<0||p.c>=COLS||p.r<SKY_ROWS-1||p.r>=TOTAL_ROWS||!watchInView(x,y,0))return 'Pick a visible spot';
+    if(tileAt(p.r,p.c))return 'Solid rock';
+    if(p.r>=SKY_ROWS&&!lightArr[p.r*lightCols+p.c])return 'Explore here first';
+    if(watch.towers.some(function(t){return t!==p.tower&&t.x===x&&t.y===y;}))return 'Already occupied';
+    return '';
+  }
+  function watchPlanKey(k,repeat){
+    var p=watchPlan;
+    if(k==='escape'){if(!repeat)p3Open('defense');return true;}
+    if(k==='enter'){if(!repeat)watchPlace();return true;}
+    var delta={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]}[k];
+    if(!delta)return false;
+    var c=p.c+delta[0],r=p.r+delta[1];
+    if(r>=SKY_ROWS-1&&watchInView((c+.5)*TILE,(r+.5)*TILE,0)){p.c=c;p.r=r;}
+    watchGuide();
+    return true;
+  }
+  function watchGuide(){
+    if(!watchPlan)return;
+    var p=watchPlan,d=p3El.desk,map=d.querySelector('#wd-map');
+    var issue=watchBlocked(p),ok=!issue,range=watchRange(p);
+    var x=(p.c+.5)*TILE,y=(p.r+.5)*TILE;
+    var size=Math.min(2,window.devicePixelRatio||1);
+    if(map.width!==Math.round(viewW*size))map.width=Math.round(viewW*size);
+    if(map.height!==Math.round(viewH*size))map.height=Math.round(viewH*size);
+    var g=map.getContext('2d');
+    g.save();g.clearRect(0,0,map.width,map.height);
+    g.fillStyle='#04111b55';g.fillRect(0,0,map.width,map.height);
+    var scale=worldScale*size;
+    g.setTransform(scale,0,0,scale,(x-cam.x)*scale,(y-cam.y)*scale);
+    var color=ok?'#a6ffe2':'#ff8967';
+    g.lineWidth=1/worldScale;g.strokeStyle=color;
+    if(ok){
+      g.fillStyle='#52f0cb30';
+      for(var a=-7;a<=7;a++)for(var b=-7;b<=7;b++){
+        var dx=TILE*a,dy=TILE*b;
+        if(Math.hypot(dx,dy)<=range&&watchClear(x,y,x+dx,y+dy))
+          g.fillRect(dx-15.5,dy-15.5,31,31);
+      }
+      g.setLineDash([3,4]);g.beginPath();g.arc(0,0,range,0,Math.PI*2);g.stroke();g.setLineDash([]);
+    }
+    g.lineWidth=1.6;g.strokeRect(-16,-16,32,32);
+    if(ok)watchTower(g,p,1.2,!!tileAt(p.r-1,p.c));
+    else{watchStroke(g,-9,-9,9,9,color,2);watchStroke(g,9,-9,-9,9,color,2);}
+    g.restore();
+    d.querySelector('[data-hc="watch-place"]').disabled=!ok;
+    d.querySelector('.wd-strip span').textContent=issue||
+      (isMobile?'Tap open ground':gpConnected?'D-pad to aim · A to place':'Click or use arrows · Enter to place')+
+      (p.tower?' · Free':' · '+watchRecipe(p.kind).label);
+  }
+  function watchPlace(){
+    var p=watchPlan;
+    if(!p||watchBlocked(p))return;
+    var w=watch,post=p.tower;
+    if(!post){
+      var part=watchRecipe(p.kind);
+      if(watchIssue(p.kind,part,p.crew))return;
+      post={kind:p.kind,id:w.serial,crew:null,down:0,cd:0};
+      if(!watchCrewAssign(post,p.crew.id))return;
+      watchPay(part);w.serial++;w.deployed++;w.towers.push(post);
+    }
+    post.x=(p.c+.5)*TILE;post.y=(p.r+.5)*TILE;
+    var name=post.crew?p3Name(post.crew.id)+' on duty':'Empty tower moved';
+    watchPick=0;p3Close();saveNow('tower');sfxPlay('ui-click');watchNote(name,2.6);
   }
   /* Compact live evidence. Detailed inventories stay behind one button. */
   var perfPanel = null;
@@ -98056,8 +99527,8 @@
      without ever feeding render deformation back into collision energy.
      These are guests, independent of the parked underground NPC brains. */
   var skySlimes = [];
-  // No automatic visitors in the main game while their introduction is undecided.
-  // The standalone bathhouse preview still needs a stream of guests.
+  // The standalone lodge has its own guest stream. In the valley, the clock
+  // starts only once the doors are open and the rig has met its first foe.
   var SKY_SLIME_AUTO_ARRIVALS = typeof bathPreview !== 'undefined' && bathPreview;
   var SKY_SLIME_FIRST_DELAY = 6;
   var skySlimeNext = SKY_SLIME_FIRST_DELAY;
@@ -98182,7 +99653,7 @@
     skySlimeDust.length = 0;
     skySlimeSerial = data && isFinite(data.serial) ? Math.max(1, data.serial) : 1;
     skySlimeNext = data && isFinite(data.next) ? skySlimeClamp(data.next, 3, 100) : 7;
-    // Preserve the timer for saves without letting a reload start it.
+    // Loading a save cannot bypass the town and encounter requirements.
     skySlimeFirstArrival = !!(data && data.firstArrival === true);
     var list = Array.isArray(data) ? data : data && data.slimes;
     if (!Array.isArray(list)) return;
@@ -98721,7 +100192,9 @@
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.1);
     var carried = typeof siphon !== 'undefined' && siphon && siphon.passenger ? 1 : 0;
-    if (SKY_SLIME_AUTO_ARRIVALS && player && (skySlimeFirstArrival || player.y < (SKY_ROWS + 6) * TILE) &&
+    var arrivals = SKY_SLIME_AUTO_ARRIVALS ||
+      (typeof watch !== 'undefined' && watch && watch.seen && bathsOpenForTrade());
+    if (arrivals && player && (skySlimeFirstArrival || player.y < (SKY_ROWS + 6) * TILE) &&
         skySlimes.length + carried < SKY_SLIME_MAX) {
       skySlimeNext -= dt;
       if (skySlimeNext <= 0 && skySlimeSpawn()) {
@@ -100339,7 +101812,7 @@
       if (playerInShopEntryArea()) shopGlowT = Math.min(1, shopGlowT + dt / 0.22);
       else                         shopGlowT = Math.max(0, shopGlowT - dt / 0.32);
       var pressEnter = !!(keys['Enter'] || keys['e'] || keys['E']);
-      if (shopState === 'closed' && pressEnter && atStoreCounter()) {
+      if (shopState === 'closed' && pressEnter && atStoreCounter() && !(watchRun&&(watchRun.fighting||watchRun.close&&watchRun.near<65)&&(keys.e||keys.E))) {
         enterShopFloor();
         if(p3Pane){gameRafId=demoActivity.requestFrame(loop);return;}
       }
@@ -100366,7 +101839,7 @@
     if (typeof p3Tick === 'function') p3Tick(dt);
     var _t1 = performance.now();
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
-    try { updateCombat(dt); } catch (e) { if (!window.__combatErr) { window.__combatErr = String(e) + '\n' + (e.stack||''); console.error('updateCombat threw:', e); } }
+    try { watchTick(dt); updateCombat(dt); } catch (e) { if (!window.__combatErr) { window.__combatErr = String(e) + '\n' + (e.stack||''); console.error('updateCombat threw:', e); } }
     if (UI_NEW && gameOver) { finishDeathFrame(time,frameIntervalMs,_playPerfCPU); return; }
     try { saveTick(dt); } catch (e) { if (!window.__saveErr) { window.__saveErr = String(e) + '\n' + (e.stack||''); console.error('saveTick threw:', e); } }
     // Optional systems land as their fragments ship; typeof-guarded so the

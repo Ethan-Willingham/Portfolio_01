@@ -238,6 +238,11 @@
     var moveU = keys['ArrowUp'] || keys['w'] || keys['W'] || keys[' '] || keys['Space'] || keys['Spacebar'] || dpad.up;
     var moveD = keys['ArrowDown'] || keys['s'] || keys['S'] || dpad.down;
 
+    if (typeof watchIntent==='function' && watchIntent() && watchRun.close && watchRun.near<=55) {
+      // Let go of a wall before swinging the same tool toward a threat.
+      // The interrupted bore keeps its progress.
+      moveL=moveR=moveD=false;
+    }
     // Edge detection — true only on the frame an input was just pressed.
     // Powers "instant tap kick" on horizontal taps and the jet input buffer.
     player.edgeMoveL = moveL && !player.lastMoveL;

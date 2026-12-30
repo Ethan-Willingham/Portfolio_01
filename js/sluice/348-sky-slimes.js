@@ -4,8 +4,8 @@
      without ever feeding render deformation back into collision energy.
      These are guests, independent of the parked underground NPC brains. */
   var skySlimes = [];
-  // No automatic visitors in the main game while their introduction is undecided.
-  // The standalone bathhouse preview still needs a stream of guests.
+  // The standalone lodge has its own guest stream. In the valley, the clock
+  // starts only once the doors are open and the rig has met its first foe.
   var SKY_SLIME_AUTO_ARRIVALS = typeof bathPreview !== 'undefined' && bathPreview;
   var SKY_SLIME_FIRST_DELAY = 6;
   var skySlimeNext = SKY_SLIME_FIRST_DELAY;
@@ -130,7 +130,7 @@
     skySlimeDust.length = 0;
     skySlimeSerial = data && isFinite(data.serial) ? Math.max(1, data.serial) : 1;
     skySlimeNext = data && isFinite(data.next) ? skySlimeClamp(data.next, 3, 100) : 7;
-    // Preserve the timer for saves without letting a reload start it.
+    // Loading a save cannot bypass the town and encounter requirements.
     skySlimeFirstArrival = !!(data && data.firstArrival === true);
     var list = Array.isArray(data) ? data : data && data.slimes;
     if (!Array.isArray(list)) return;
@@ -669,7 +669,9 @@
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.1);
     var carried = typeof siphon !== 'undefined' && siphon && siphon.passenger ? 1 : 0;
-    if (SKY_SLIME_AUTO_ARRIVALS && player && (skySlimeFirstArrival || player.y < (SKY_ROWS + 6) * TILE) &&
+    var arrivals = SKY_SLIME_AUTO_ARRIVALS ||
+      (typeof watch !== 'undefined' && watch && watch.seen && bathsOpenForTrade());
+    if (arrivals && player && (skySlimeFirstArrival || player.y < (SKY_ROWS + 6) * TILE) &&
         skySlimes.length + carried < SKY_SLIME_MAX) {
       skySlimeNext -= dt;
       if (skySlimeNext <= 0 && skySlimeSpawn()) {

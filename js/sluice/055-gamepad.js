@@ -207,7 +207,11 @@
 
     if(p3Pane){
       gpReleaseAll();
-      if(now[1]&&!prev[1]||now[9]&&!prev[9])p3Close();
+      if(watchPlan){
+        var planKeys={0:'enter',1:'escape',12:'arrowup',13:'arrowdown',14:'arrowleft',15:'arrowright'};
+        for(var i in planKeys)if(now[i]&&!prev[i]){watchPlanKey(planKeys[i],false);break;}
+      }
+      else if(now[1]&&!prev[1]||now[9]&&!prev[9])p3Close();
       else if(now[0]&&!prev[0] && p3El.desk.contains(document.activeElement))document.activeElement.click();
       else {
         var step=(now[13]&&!prev[13]||now[15]&&!prev[15])?1:(now[12]&&!prev[12]||now[14]&&!prev[14])?-1:0;
@@ -278,6 +282,7 @@
       return;
     }
     // ----- Pulse buttons (consume-and-clear keys in the 350 loop) -----
+    if(now[11]&&!prev[11]&&watch&&watch.seen&&!lunarActive)p3Action('defense');
     gpPulse('Escape', now[1] && !prev[1], !now[1] && prev[1]);   // B: close shop/menus
     gpPulse('e',      now[3] && !prev[3], !now[3] && prev[3]);   // Y: shop/dock
     gpPulse('1',      now[2] && !prev[2], !now[2] && prev[2]);   // X: small bomb

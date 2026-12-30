@@ -3,6 +3,7 @@
   var p3UI=null,p3El={},p3Tab='drill',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
   var p3HeldButtons = {};
   var p3Icons = {
+    guard:'M12 2L3 5v6c0 5 5 9 9 11 4-2 9-6 9-11V5L12 2zm0 5v9M8 11h8',
     mark:'M2 4h5v4l9 7h6v4h-8L2 10z M4 14l8 6 M13 5h8l-3 4h-3z',
     shell:'M6 19Q-1 9 5 5Q12 -1 19 5Q25 10 17 19L18 21H6Z M11 18Q3 8 6 5 M13 18Q20 10 18 4 M12 18V3 M9 18L2 9 M15 18L22 9 M7 18H17',
     cash:'M5 8l4-5h7l4 5v9l-5 4H8l-5-5z M11 8h5m-5 0c-3 0-3 4 0 4h2c3 0 3 4 0 4H8M12 7v10',
@@ -54,7 +55,7 @@
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide pearl bearing [N]" hidden>'+p3Icon('locate')+'<span></span></button></div>'+
-      '<div id="hc-cue"></div>'+
+      '<div id="hc-cue"></div>'+watchControls()+
       '</div>'+
       '<div id="hc-warm"><div id="hc-steam">'+
       '<div class="hc-reading"><div><strong id="hc-litres"></strong><small>40 L min</small></div><i><u id="hc-level"></u></i></div>'+
@@ -66,6 +67,7 @@
     if (typeof bathWallBuild === 'function') bathWallBuild(root);
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
+    watchBind();
     function activate(b) {
       if(b.disabled || mobileLandscapeBlocked || b.closest('[hidden],[inert]'))return;
       p3Action(b.dataset.hc);
@@ -111,6 +113,10 @@
     if (!p3 || e.altKey || e.metaKey || e.ctrlKey || gamePaused || mobileLandscapeBlocked) return false;
     var k=e.key.toLowerCase();
     if(p3Pane) {
+      if(p3Pane==='defense'){
+        if(watchPlan&&watchPlanKey(k,e.repeat)){e.preventDefault();return true;}
+        if(k==='k'){e.preventDefault();if(!e.repeat)p3Close();return true;}
+      }
       if(p3Pane==='exhaust' && (k==='arrowdown'||k==='arrowup')){
         e.preventDefault();
         var next=storeShelf+(k==='arrowdown'?1:-1);
@@ -130,7 +136,16 @@
     }
     if (sluiceStationOpen || ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
     if (bathMode) return false;
-    if((k==='e'||k==='enter')&&atStoreCounter()){
+    if(k==='k'&&!devMode&&watch&&watch.seen){
+      e.preventDefault();if(!e.repeat)p3Action('defense');return true;
+    }
+    // Bomb taps can begin and end between frames. Place one on the key edge.
+    if((k==='1'||k==='2')&&introPhase==='done'&&!seamCreditsOn){
+      e.preventDefault();if(!e.repeat)activateBomb(k==='1'?'small':'large');return true;
+    }
+    var fighting=k==='e'&&watchRun&&(watchRun.close&&watchRun.near<65||e.repeat&&watchRun.fighting);
+    if(fighting&&!e.repeat)watchRun.press=.34;
+    if(!fighting&&(k==='e'||k==='enter')&&atStoreCounter()){
       e.preventDefault();if(!e.repeat)storeVisit();return true;
     }
     var actions={m:'valley',g:'rig',j:'book',v:'bath',h:'hide',y:'gate',n:'nav',x:'jet',u:'line',c:'cold'};
@@ -151,6 +166,7 @@
       }
       return;
     }
+    if(key==='defense'||key.indexOf('watch-')===0){watchAction(key);return;}
     if(key.indexOf('store-')===0){storeAction(key.slice(6));return;}
     if(key==='close-shop'){p3Close();return;}
     if((key==='wash'||key==='gate')&&!millOpenForTrade()){showMsg(millClosedHint());return;}
@@ -375,6 +391,7 @@
     p3UI.className=(bathMode?'inside ':'')+(p3Watch&&!bathMode?'watch ':'')+(isMobile?'mobile':'');
     p3Text(a.cash,'$'+money.toLocaleString('en-US'));p3Text(a.count,p3.shells);
     if(bathMode){p3BathHud();return;}
+    watchHud();
     if(isMobile){
       p3Lit(a.air,p4Fan.touchArmed);
       var closer=zoomMode==='in';

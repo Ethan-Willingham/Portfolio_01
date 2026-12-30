@@ -7,6 +7,7 @@
     mineralLiquidReset();
     bathServiceReset();
     skySlimeReset();
+    if (typeof watchReset === 'function') watchReset();
     surfaceSlimesSeeded = false;
     surfaceSlimeDevSeeded = false;
     surfaceSlimeGuests.length = 0;
@@ -265,6 +266,7 @@
       player.renderX = player.x;
       player.renderY = player.y;
     }
+    if(typeof watchPreparePractice==='function')watchPreparePractice();
   }
 
   // Fuel capacity per tier. Front-loaded curve (v11.35) so the first

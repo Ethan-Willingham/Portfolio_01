@@ -85,6 +85,7 @@
   }
   function p3Close() {
     storeTicket=null;storeKeep.clear();p3EarthOrder=null;
+    watchPlan=null;p3El.desk.classList.remove('placing');
     p3Pane='';p3El.desk.hidden=true;p3El.desk.innerHTML='';p3Message='';
     p3El.game.hidden=false;
     syncViewportKeys();
@@ -327,6 +328,9 @@
     var y=scroll?scroll.scrollTop:0;
     p3Pane=page;p3El.game.hidden=true;p3El.desk.hidden=false;
     syncViewportKeys();
+    watchPlan=null;p3El.desk.classList.remove('placing');
+    if(watchRun){watchRun.held=false;watchRun.press=0;}
+    if(page==='defense'){watchDesk();return;}
     var title=page==='tow'?'Recovery truck':page==='book'?'Field journal':page==='weather'?'Sky & weather':'Outfit the rig';
     var inner=page==='tow'?'<div class="hc-front"><p>Return to town and repair the rig? You’ll leave your cargo and loose dirt behind. The tow costs $'+salvageFee(money)+' (10% of your cash, up to $'+SALVAGE_FEE_CAP+'). You keep your gear, shells and discoveries.</p><div>'+p3Btn('close-tow','Cancel','close')+p3Btn('tow-back','Tow me home','line')+'</div></div>':page==='book'?p3FieldBook():page==='weather'?
       '<div class="hc-front hc-sky"><small>Weather</small><div>'+

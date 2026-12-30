@@ -1,0 +1,180 @@
+// node tools/test-sluice-watch.cjs
+// Use real combat, collision, pathfinding, crew and shop gates. The carved
+// shaft is only a fixture. No browser, sound, rendering or save slots needed.
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const read = n => fs.readFileSync(path.resolve(__dirname, '../js/sluice', n+'.js'), 'utf8');
+const tile=32, sky=4, col=32, x=(col+.5)*tile, rock={type:'stone'};
+const math=Object.create(Math);
+let seed=52;
+math.random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
+const s=vm.createContext({
+  Math:math, TILE:tile, SKY_ROWS:sky, COLS:70, TOTAL_ROWS:200, PLAYER_W:22, PLAYER_H:26,
+  document:{documentElement:{hasAttribute:()=>false}},location:{search:''},
+  ENABLE_BATH:true, ENABLE_COMBAT:false, isMobile:false, gamePaused:false, gameWon:false,
+  bathMode:false,bathFading:false,lunarActive:false,softPlayEnabled:false,shopState:'closed',
+  ledgerOpen:false,cargoManifestOpen:false,p3Pane:'',sluiceStationOpen:false,
+  roverMode:false,drilling:null,p4Fan:{power:0},dpad:{},damageFlashT:0,
+  skySlimes:[],jelloBodies:[],siphon:{},bathGuests:[],bathResident:()=>null,
+  p3Name:id=>'Guest '+id, sfxPlay(){},sfxPanAt:()=>0,
+  saveNow(reason){ s.saves.push(reason); },endGame(info){ s.gameOver=true; s.death=info; }
+});
+const collision=read('070-collision-liquids');
+vm.runInContext(collision.slice(0,collision.indexOf('  // ----- Surface fireplace')),s);
+for(const file of ['061-store','086-watch-crew','086-watch-path','086-watch'])
+  vm.runInContext(read(file),s,{filename:file});
+const air=(c,r)=>s.world[r][c]=null;
+const place=depth=>{s.player.y=(sky+depth)*tile-s.PLAYER_H;};
+const tick=(frames=1)=>{for(let n=0;n<frames;n++)s.watchTick(1/60);};
+const y=(sky+s.WATCH_FIRST)*tile-13, row=Math.floor(y/tile);
+function setup(){
+  s.saves=[];s.gameOver=false;s.keys={};s.dpad={};
+  s.world=Array.from({length:s.TOTAL_ROWS},(_,r)=>Array(s.COLS).fill(r>=sky?rock:null));
+  for(let r=sky;r<=sky+s.WATCH_FALL;r++)air(col,r);
+  for(let c=col-10;c<=col+10;c++)air(c,row);
+  s.p3={oreSales:0,archive:[]};s.upgrades={drillLevel:1};
+  s.player={x:x-11,y:y-13,fuel:55,hull:100,dir:1};
+  s.watchReset();
+  return s.watch;
+}
+function foe(dx,kind='roach'){
+  const e=s.watchSpawn(kind,x+dx,y,false,-1);
+  e.spawn=0;
+  return e;
+}
+
+// Opening is quiet. The first encounter must actually close the distance.
+let w=setup();
+place(0);tick(120);
+place(s.WATCH_FIRST-1);tick(120);
+assert.equal(s.watchSave(),null);
+assert.equal(w.foes.length,0);
+place(s.WATCH_FIRST);tick();
+assert.equal(w.foes.length,1);
+assert.equal(w.foes[0].kind,'roach');
+assert(s.saves.includes('watch'),'first encounter should checkpoint');s.saves=[];
+assert(w.foes[0].spawn>0);
+const atSpawn=JSON.stringify(s.watchSave());
+s.gamePaused=true;tick(100);s.gamePaused=false;
+s.bathMode=true;tick(100);s.bathMode=false;
+s.p3Pane='counter';tick(100);s.p3Pane='';
+assert.equal(JSON.stringify(s.watchSave()),atSpawn,'menus must freeze the approach');
+for(let n=0;n<600 && !w.foes[0].wind;n++)tick();
+assert(w.foes[0].wind>0,'wind up before biting');
+assert.equal(s.player.hull,100);
+tick(37);
+assert(s.player.hull<100 && s.player.hull>0);
+s.keys.e=true;tick(30);
+assert.equal(w.kills,1);assert.equal(w.plates,1);
+assert(s.player.fuel<55 && s.saves.includes('watch'));
+console.log('PASS quiet start, opening ambush, pause, bite warning, hull damage and drill kill');
+
+// A directional ram is also an attack. A retreat or empty tank is not.
+w=setup();w.seen=true;
+let e=foe(24);
+s.keys.a=true;s.watchCutter(.1,x,y);assert.equal(e.hp,e.maxHp);
+s.keys={};s.dpad.right=true;s.player.fuel=0;
+s.watchCutter(.1,x,y);assert.equal(e.hp,e.maxHp);
+s.player.fuel=10;s.watchCutter(.1,x,y);assert.equal(e.hp,0);
+s.watchHit(e,12,x,y,'blast');assert.equal(w.plates,1,'no double credit');
+s.dpad.right=false;s.watchRun.grace=0;s.player.hull=1;foe(18);tick(38);
+assert(s.gameOver);assert.equal(s.death.type,'swarm');assert.equal(s.death.foe,'roach');
+
+// Blockers include a wall touched only at a diagonal corner.
+w=setup();w.seen=true;
+e=foe(70,'brute');
+s.world[row][col+1]=rock;
+air(col+1,row+1);
+assert(!s.watchClear(x,(row+.5)*tile,x+tile,(row+1.5)*tile));
+assert(!s.watchClear(x+tile,(row+1.5)*tile,x,(row+.5)*tile));
+s.watchBlast(x,y,true);assert.equal(e.hp,e.maxHp);
+air(col+1,row);
+s.watchBlast(x,y,false);assert.equal(e.hp,e.maxHp,'short blast out of range');
+s.watchBlast(x,y,true);assert.equal(e.hp,0);assert.equal(w.plates,3);
+console.log('PASS directional drill, fuel gate, fatal bite, blast radius, occlusion and salvage');
+
+// The guard reacts only to exposed threats within its own range.
+w=setup();w.seen=true;
+const a=foe(82,'brute'), b=foe(133,'brute');
+const fire=()=>s.watchFire(1/60,x,y);
+fire();assert.equal(a.hp,a.maxHp);
+w.guard=1;
+s.world[row][col+1]=rock;fire();assert.equal(s.watchRun.lock,null);
+air(col+1,row);
+a.spawn=.5;fire();assert.equal(s.watchRun.lock,null);
+a.spawn=0;fire();assert.equal(a.hp,a.maxHp-2);assert.equal(b.hp,b.maxHp);
+fire();assert.equal(a.hp,a.maxHp-2,'weapon is cooling down');
+w.guard=2;s.watchRun.auto=0;fire();assert.equal(b.hp,b.maxHp-2,'second arc');
+w.guard=3;s.watchRun.auto=0;fire();assert(a.slow>0);
+w.foes=[];fire();assert.equal(s.watchRun.lock,null);
+
+// Only a staffed tower can fire. The bell affects exposed enemies in a radius.
+w=setup();w.seen=true;
+const t={x,y,id:w.serial++,kind:'coil',crew:null,down:0};
+w.towers.push(t);e=foe(74,'skitter');fire();assert.equal(e.hp,e.maxHp);
+s.watchCrewRemember({id:41,hue:171,seed:.4,r:23});
+assert(s.watchCrewAssign(t,41));
+s.world[row][col+1]=rock;fire();assert.equal(e.hp,e.maxHp);
+air(col+1,row);fire();
+assert.equal(e.hp,0);assert.equal(w.defended,1);assert.equal(t.down,1);
+t.kind='bell';t.cd=0;
+const near=foe(35,'brute'), other=foe(-35,'brute'), far=foe(160);
+fire();
+assert(near.slow>0 && other.slow>0 && near.hp<near.maxHp && other.hp<other.maxHp);
+assert.equal(far.hp,far.maxHp);
+console.log('PASS proximity lock, upgrade tiers, arc, crew gate, coil and bell');
+
+// Unlocking the baths alone cannot summon a sky pair. A deep shaft alone
+// cannot either. Once both gates open, the warning precedes both arrivals.
+w=setup();s.p3.oreSales=s.BATH_TRADE;place(s.WATCH_FIRST);tick();
+assert(!w.sky);
+s.p3.oreSales=0;place(s.WATCH_FALL);tick();assert(!w.sky);
+s.p3.oreSales=s.BATH_TRADE;tick();
+assert(w.sky && w.warn>0);assert(w.foes.every(f=>f.kind==='roach'));
+const sides=[];
+for(let i=0;i<600 && sides.length<2;i++){
+  tick();
+  const visitors=w.foes.filter(f=>f.kind!=='roach');
+  if(visitors.length>sides.length){
+    const visitor=visitors[sides.length];
+    assert(visitor.sky && visitor.y<0);
+    sides.push(Math.sign(visitor.x-x));
+  }
+}
+assert.equal(sides.length,2);assert.equal(sides[0],-sides[1]);
+console.log('PASS depth and bath gates, warning and opposite sky approaches');
+
+// Save an active, staffed tower, a cold reload and a damaged enemy in flight.
+// Repeat the load to catch serial drift and duplicate payments.
+w.plates=4;w.guard=2;w.deployed=1;
+const tower={x,y,id:w.serial++,kind:'coil',crew:null,down:3};
+w.towers.push(tower);
+s.watchCrewRemember({id:61,hue:50,seed:.2,r:25});
+assert(s.watchCrewAssign(tower,61));
+w.foes.at(-1).hp--;
+const pack=()=>JSON.parse(JSON.stringify(s.watchSave()));
+const record=pack();
+for(let i=0;i<2;i++){
+  s.watchRun.held=true;
+  s.watchRestore(pack());
+  assert.deepEqual(pack(),record,'enemy IDs, next serial, hull, payment and roster survive reload');
+  assert.equal(s.watchRun.held,false);
+  assert.equal(s.watchRun.fx.length,0);
+  assert(s.watchRun.grace>0);
+}
+record.towers.push({...record.towers[0],id:record.serial++});
+record.foes.push({x:0,y:0,kind:'roach',hp:1});
+record.guard=99;
+s.watchRestore(record);
+assert.equal(s.watch.towers.filter(a=>a.crew).length,1,'one guest cannot power two towers');
+assert.equal(s.watch.foes.length,record.foes.length-1,'reject off-map enemies');
+assert.equal(s.watch.guard,3);
+s.watchStandDown();
+assert.equal(s.watch.foes.length,0);
+assert.equal(s.watch.towers[0].crew.id,61);
+assert.equal(s.watch.plates,4);
+place(0);tick(60*61);
+assert.equal(s.watch.foes.length,0,'do not spawn another pair while the miner is in town');
+s.watchRestore(null);
+assert.equal(s.watchSave(),null,'a pre-combat save starts quiet');
+console.log('PASS save round trips, bounded upgrades, single crew assignment, death cleanup and town respite');

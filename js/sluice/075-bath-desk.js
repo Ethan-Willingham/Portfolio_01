@@ -106,9 +106,17 @@
         row(bathSymbol('star'),t[1]+(earned?' <span>Discovered</span>':''),t[2],'',earned);
       });
       var ids=bathGuests.map(function(g){return g.s.id;}).concat(bathHouse.ledger.slice().reverse());
+      var duty=new Set();
+      if(typeof watch!=='undefined'&&watch)watch.towers.forEach(function(t){
+        if(!t.crew)return;
+        duty.add(t.crew.id);
+        var face='<em style="--h:'+Math.round(t.crew.hue)+'"></em>';
+        row(face,p3Name(t.crew.id)+' <span>On watch</span>','Release from the tower to call back.','',true);
+      });
       var departed=[],present=0;
       if(p3.archive)p3.archive.slice().reverse().forEach(function(r){if(r.id)ids.push(r.id);});
       ids.filter(function(id,i){return ids.indexOf(id)===i;}).forEach(function(id){
+        if(duty.has(id))return;
         var g=bathGuests.find(function(x){return x.s.id===id;}),record=bathHouse.records[id]||{},body=bathResident(id);
         if(!g&&!body){
           if(departed.length<4)departed.push(p3Name(id));

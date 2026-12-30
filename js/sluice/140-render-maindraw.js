@@ -1066,6 +1066,7 @@
     }
     perfMark('render.jello', _rJl);
 
+    watchDrawTowers();
     // ---- Player ----
     var _rPl = performance.now();
     if (lunar && lunar.crew.length && !deathSceneCapture) drawLunarHomeCrew();
@@ -1080,7 +1081,7 @@
     // NMZ obstacle course (087) draws under the combat entities so enemies
     // and tracers read on top of the set-pieces. Typeof-guarded until it ships.
     try { if (typeof drawNmzCourse === 'function') drawNmzCourse(); } catch (e) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; if (!window.__courseDrawErr) { window.__courseDrawErr = String(e) + '\n' + (e.stack||''); console.error('drawNmzCourse threw:', e); } }
-    try { drawCombat(); } catch (e) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; if (!window.__combatDrawErr) { window.__combatDrawErr = String(e) + '\n' + (e.stack||''); console.error('drawCombat threw:', e); } }
+    try { watchDraw(); drawCombat(); } catch (e) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; if (!window.__combatDrawErr) { window.__combatDrawErr = String(e) + '\n' + (e.stack||''); console.error('drawCombat threw:', e); } }
 
     // ---- Rover overlay: balloons, sparks, deflate puffs (in front of rig)
     if (roverMode) drawRoverFx();
