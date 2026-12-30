@@ -60,8 +60,8 @@ assert.equal(l.x,104);assert.ok(l.dx<0);
 Object.assign(game.drillAnim,{shift:-1,pitch:.05,dip:.65});
 for (rig.dir of [-1,1]) {
   step();
-  const x=8*Math.cos(.05)+11.65*Math.sin(.05)-1;
-  const y=18+8*Math.sin(.05)-11.65*Math.cos(.05)+.65;
+  const x=8*Math.cos(.05)+6.7*Math.sin(.05)-1;
+  const y=18+8*Math.sin(.05)-6.7*Math.cos(.05)+.65;
   assert.ok(Math.abs(l.x-rig.renderX-11-rig.dir*x)<1e-8);
   assert.ok(Math.abs(l.y-rig.renderY-y)<1e-8);
 }
@@ -119,7 +119,7 @@ function sidePass(face) {
   const key=face===1?'r':'l', col=face===1?4:2;
   const edge=(face===1?col:col+1)*32, mount=face===1?19:3;
   const place=d=>{rig.renderX=edge-face*d-mount;};
-  rig.renderY=208-6.35;rig.dir=face;rig.drillGlideT=0;
+  rig.renderY=208-11.3;rig.dir=face;rig.drillGlideT=0;
   for (let row=5;row<=7;row++) walls.add(row*100+col);
   place(3);
   game.drilling={dirVec:key};

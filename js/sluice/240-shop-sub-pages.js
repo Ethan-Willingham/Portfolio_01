@@ -16,7 +16,7 @@
   // A parked, right-facing miner on the workbench. The shared body painter
   // takes its pose explicitly, independent of the rig out in the field.
   var shopDrillMount = {shift:0, dip:0, pitch:0};
-  var shopTracks = {travel:0, frameTravel:0, roadAngle:0, driveAngle:0};
+  var shopTracks = {travel:0, frameTravel:0, roadAngle:0};
   var shopLamp = {power:0.89, aim:-0.05};
   function drawShopDrill(g, level, cx, cy, width, height, spin) {
     var reach = 25, angle = -0.13;
@@ -24,12 +24,12 @@
     g.save();
     g.translate(cx, cy);
     g.scale(scale, scale);
-    g.translate(-21, -13);
+    g.translate(-22, -13);
     g.fillStyle = 'rgba(4,10,12,0.56)';
     g.beginPath();
     g.ellipse(11.2, 25.4, 10.8, 0.96, 0, 0, Math.PI * 2);
     g.fill();
-    drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp, level);
+    drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp);
     g.translate(17.8, 15.2);
     drawMountedBore(g, level, reach, angle, angle, drillToothRadius(level), spin);
     g.restore();

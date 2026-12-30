@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.25';
+  var GAME_VERSION = 'v32.1.26';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -71606,25 +71606,12 @@
         pose:rareBirdPose(), wingspan:30 * RARE_BIRD_SCALE };
     }
   };
-  // Shared factory paint, folded metal plates and two ivory bars.
-  function rigPanel(g, paint, pts) {
-    g.fillStyle = paint; g.beginPath(); g.moveTo(pts[0], pts[1]);
-    for (var i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
-    g.closePath(); g.fill();
-  }
-  function rigStripes(g, x, y, scale) {
-    g.save(); g.translate(x, y); g.scale(scale, scale);
-    rigPanel(g, '#ffe6ad', [0,1.9, .9,0, 2.05,0, 1.15,1.9]);
-    rigPanel(g, '#ffe6ad', [1.8,1.9, 2.7,0, 3.85,0, 2.95,1.9]);
-    g.restore();
-  }
-
   // A fixed shield behind a revolving tunnel cutter. Local +x is the
   // direction of travel. The outside of the cutting blocks reaches x=0.
   // A slight view into the face shows the rock slots between the spokes.
   //    shadow     jacket     light      rim        tooth      accent
   var drumMetals = [null,
-    ['#73381d','#ce6626','#ffb350','#667374','#ecdbb5','#f29835'],
+    ['#643022','#c36326','#efa044','#738074','#e4d3ac','#dd913e'],
     ['#28383e','#607882','#a5b5b1','#a8b6b3','#f0f6ee','#ed9d35'],
     ['#2e4039','#576e65','#a6ba9b','#b49a69','#ffe69b','#fab440'],
     ['#20222e','#424754','#828993','#9ba1ad','#f2f1e5','#ef702e'],
@@ -71636,7 +71623,7 @@
   // The centre of the plate sits behind the leading edge of its teeth.
   // Use the same eccentricity for the face, its buckets and the sockets
   // in the ground, so the cutter never appears to spin like a side wheel.
-  function drawDrum(g, level, radius, spin, axis, length, mirrored) {
+  function drawDrum(g, level, radius, spin, axis, length) {
     var p = drumMetals[level], ink = '#101516', unit = radius / 10;
     var rear = -length / unit, angle = spin * 0.5;
     var light = Math.cos(axis) - 0.52 * Math.sin(axis);
@@ -71669,39 +71656,39 @@
       paint.addColorStop(0.91, a); paint.addColorStop(1, d);
       return paint;
     }
-    var plate = band(p[0], p[1], p[2], p[1]);
+    // Roll the same orange enamel as the original cab around the
+    // shield, leaving just the rim and working teeth in bare steel.
+    var plate;
+    if (level === 1) {
+      plate = g.createLinearGradient(0, -9 * sign, 0, 9 * sign);
+      plate.addColorStop(0, '#9b461f');
+      plate.addColorStop(.14, '#f7b552');
+      plate.addColorStop(.36, '#e7953c');
+      plate.addColorStop(.77, '#b9521d');
+      plate.addColorStop(1, '#512724');
+    } else plate = band(p[0], p[1], p[2], p[1]);
     var steel = band(ink, p[3], p[4], p[3]);
 
     var back = rear + 2.7;
     jacket(back, -6.15, 8.86, plate);
     g.save(); g.clip();
-    // Welded seams, bolt heads and a worn band on the stationary casing.
-    var seam = back - 2.28;
-    g.fillStyle = 'rgba(23,15,11,.38)';
-    g.fillRect(seam, -0.3, -seam, 0.48);
-    g.fillRect(seam + 0.3, 4.73, -seam, 0.39);
-    g.fillStyle = 'rgba(255,236,199,.4)';
-    g.fillRect(seam + 0.4, 0.16, -seam, 0.26);
-    g.fillRect(seam + 0.8, -4.6, -seam, 0.28);
-    var tab = back + .18;
-    g.save();
-    if (mirrored) g.scale(1, -1);
-    rigStripes(g, tab - .52, -.95, .98);
-    g.restore();
-    g.fillStyle = ink;
-    g.fillRect(tab + .15, -5.96, 3.84, 1.35);
-    g.fillRect(tab + .15, 4.52, 3.84, 1.35);
-    g.fillStyle = p[3];
-    g.fillRect(tab + .35, -5.81, 3.46, .53);
-    g.fillRect(tab + .35, 4.67, 3.46, .53);
-    if (level === 1) {
-      g.fillStyle = '#893b1a';
-      g.fillRect(-12.45, 2.4, 1.77, 0.88);
-      g.fillRect(-13.14, 2.05, 1.15, 0.59);
-      g.fillRect(-11.46, -6.7, 1.07, 0.73);
+    // A rolled highlight and two small vents leave the flank readable
+    // in silhouette. The jacket stays fixed while the front plate spins.
+    g.scale(1, sign);
+    g.strokeStyle = 'rgba(255,231,165,.57)';
+    g.lineWidth = .52;
+    g.beginPath(); g.moveTo(back + .58, -7.08);
+    g.quadraticCurveTo(back + 2.4, -7.55, -9.4, -7.06); g.stroke();
+    g.lineCap = 'round';
+    for (var vent = 0; vent < 2; vent++) {
+      var at = 2.1 + vent * 1.76;
+      g.strokeStyle = 'rgba(255,197,109,.56)'; g.lineWidth = 1.13;
+      g.beginPath(); g.moveTo(back + .48, at + .37); g.lineTo(back + 3.17, at + .37); g.stroke();
+      g.strokeStyle = p[0]; g.lineWidth = .97;
+      g.beginPath(); g.moveTo(back + .48, at); g.lineTo(back + 3.17, at); g.stroke();
     }
     g.restore();
-    jacket(back, Math.min(-6.15, back + 1.5), 9.04, steel);
+    jacket(back, back + 1.56, 9.04, steel);
 
     // The lip of the shield overlaps the darker recess behind the rotor.
     oval(-6.5, 3.18, 9.34, p[0], 0.96);
@@ -71780,22 +71767,21 @@
       var dy = at ? at.y - pivot.y : v - 15.2;
       return {ax:dx * co + dy * si, ay:dy * co - dx * si};
     }
-    var high = pin(10.45, 12.9), low = pin(16.3, 17.4);
+    var high = pin(10.8, 13.35), low = pin(16.33, 17.28);
     // Roll the clevis ring as the boom swings overhead. The two lugs
     // trace opposite sides of an ellipse instead of swapping in one frame.
     // The ring holds still while the cutter spins.
     var roll = Math.max(-1, Math.min(1, (high.ay - low.ay) / 4.2)) * Math.PI * 0.5;
-    var span = radius * 0.49, side = Math.sin(roll) * span;
+    var span = radius * 0.43, side = Math.sin(roll) * span;
     var offset = Math.cos(roll) * span * 0.39;
     high.bx = x - length + 0.22 + offset;
     low.bx = x - length + 0.22 - offset;
-    high.by = y + side;
+    high.by = y + side * .86;
     low.by = y - side;
     return {x:x, y:y, length:length, rods:[high, low]};
   }
 
   function drawMountedBore(g, level, reach, angle, axis, radius, spin, pivot) {
-    var mirrored = pivot && player.dir < 0;
     var head = drillRamMounts(reach, angle, axis, radius, pivot);
     var rods = head.rods, p = drillRamColours[level], dark = '#101415';
     g.save();
@@ -71805,19 +71791,41 @@
     for (var i = 0; i < rods.length; i++) {
       var a = rods[i], dx = a.bx - a.ax, dy = a.by - a.ay;
       g.save();
+      // The lamp hood is on the near side of the stabiliser. Mask
+      // only that rod, in the original sprung cab's coordinates.
+      if (!i) {
+        var lamp = pivot ? cabWorldPoint(RIG_LAMP_X, RIG_LAMP_Y) : {x:RIG_LAMP_X, y:RIG_LAMP_Y};
+        var lx = lamp.x - (pivot ? pivot.x : 17.8), ly = lamp.y - (pivot ? pivot.y : 15.2);
+        var tilt = pivot ? (player.bodyTiltRender || 0) : 0;
+        var scale = pivot ? playerBodyScale() : {x:1,y:1};
+        var mirror = pivot && player.dir < 0 ? -1 : 1;
+        var aim = pivot ? drillAnim.pitch + rigLamp.aim : shopLamp.aim;
+        g.save();
+        g.rotate(-axis);
+        g.translate(lx, ly);
+        g.rotate(tilt);
+        g.scale(scale.x * mirror, scale.y);
+        g.rotate(aim);
+        roundRect(g, -2.45, -2.5, 4.9, 5, 1.35, false);
+        g.restore();
+        g.rect(-96, -96, 192, 192);
+        g.clip('evenodd');
+      }
       g.translate(a.ax, a.ay);
       g.rotate(Math.atan2(dy, dx));
       var distance = Math.hypot(dx, dy);
-      if (!i) drawLevelCylinder(g, level, distance);
-      else {
-        g.scale(0.83, mirrored ? -0.83 : 0.83);
-        drawDrillRam(g, level, distance / 0.83, upgrades.heatLevel > 0);
+      if (!i) {
+        g.scale(1, .83);
+        drawLevelCylinder(g, level, distance);
+      } else {
+        g.scale(.74, pivot && player.dir < 0 ? -.74 : .74);
+        drawDrillRam(g, level, distance / .74, upgrades.heatLevel > 0);
       }
       g.restore();
     }
     g.save();
     g.translate(head.x, head.y);
-    drawDrum(g, level, radius, spin, axis, head.length, mirrored);
+    drawDrum(g, level, radius, spin, axis, head.length);
     g.restore();
     for (var j = 0; j < rods.length; j++) {
       var b = rods[j];
@@ -71851,12 +71859,12 @@
     g.fillStyle = p[2]; g.fillRect(neck + 0.21, -1.28, 0.81, 2.56);
     g.fillStyle = ink; g.beginPath(); g.arc(0, 0, 1.72, 0, 2 * Math.PI); g.fill();
     g.fillStyle = '#acbdb6'; g.beginPath(); g.arc(0, 0, 1.12, 0, 2 * Math.PI); g.fill();
-    g.fillStyle = '#202727'; g.fillRect(-0.52, -0.52, 1.04, 1.04);
+    g.fillStyle = '#29332f'; g.beginPath(); g.arc(0, 0, .58, 0, Math.PI * 2); g.fill();
   }
 
   // The larger double-stage ram pushes from the front axle housing.
   var drillRamColours = [null,
-    ['#434f50','#a4b2aa','#ff9b38'], ['#31474f','#9db3b8','#f3b15a'],
+    ['#39443e','#889482','#ecac56'], ['#31474f','#9db3b8','#f3b15a'],
     ['#384941','#9eb39b','#e4af5a'], ['#33383e','#8d999e','#f18b46'],
     ['#35454a','#aba586','#ffdb8a'], ['#372651','#9160c6','#73f0ff'],
     ['#123137','#3a8885','#82f7cd']
@@ -71889,8 +71897,8 @@
       g.fillStyle = p[2]; g.fillRect(end - Math.min(1.07, sleeve), -1.91, Math.min(0.76, sleeve), 3.76);
     }
     g.fillStyle = dark; g.fillRect(0, -2.28, barrel, 4.56);
-    g.fillStyle = level === 1 ? '#b8581d' : p[0]; g.fillRect(0, -1.72, barrel, 3.4);
-    g.fillStyle = level === 1 ? '#ffc16b' : p[1]; g.fillRect(0, -1.72, barrel, 0.62);
+    g.fillStyle = p[0]; g.fillRect(0, -1.72, barrel, 3.4);
+    g.fillStyle = p[1]; g.fillRect(0, -1.72, barrel, 0.62);
     if (level >= 6) {
       g.fillStyle = p[2]; g.fillRect(0, -0.53, barrel, 0.53);
     }
@@ -71903,9 +71911,7 @@
         g.fillStyle = '#ffda88'; g.fillRect(x, -1.35, 0.8, 0.81);
       }
     } else if (barrel > 5.4) {
-      g.fillStyle = dark;
-      g.fillRect(3.6, -1.7, 0.44, 3.4);
-      g.fillRect(4.9, -1.7, 0.44, 3.4);
+      g.fillStyle = p[2]; g.fillRect(3.1, -1.68, 1.38, 3.3);
     }
     if (barrel > 6.4) {
       g.fillStyle = dark; g.fillRect(barrel - 1.61, -2.45, 1.94, 4.9);
@@ -72146,7 +72152,7 @@
   }
   // The lamp has a small lens on the sprung cab and a separate pool of
   // light on the world. Neither changes the mine's discovery mask.
-  var RIG_LAMP_X = 19, RIG_LAMP_Y = 6.35;
+  var RIG_LAMP_X = 19, RIG_LAMP_Y = 11.3;
   var rigLamp = {
     owner: null, aim: 0, wet: 0, cut: 0, power: 0, haze: 0, reach: 0,
     hold: 0, lastCut: null, x: 0, y: 0, dx: 1, dy: 0, stops: new Float32Array(64)
@@ -72486,30 +72492,28 @@
     if (g) return g;
     g = {};
     g.track = ctx.createLinearGradient(0, 18, 0, 25);
-    g.track.addColorStop(0, '#344144');
+    g.track.addColorStop(0, '#2a2f2c');
     g.track.addColorStop(0.55, '#151817');
     g.track.addColorStop(1, '#070808');
-    g.hull = ctx.createLinearGradient(0, 8, 0, 20);
-    g.hull.addColorStop(0, '#ffcc73');
-    g.hull.addColorStop(.29, '#ed9136');
-    g.hull.addColorStop(.68, '#d26a25');
-    g.hull.addColorStop(1, '#834020');
-    g.cupola = ctx.createLinearGradient(0, 2, 0, 11);
-    g.cupola.addColorStop(0, '#ffcf72');
-    g.cupola.addColorStop(.32, '#eb8b2d');
-    g.cupola.addColorStop(1, '#a34a20');
-    g.window = ctx.createLinearGradient(0, 4, 0, 9);
-    g.window.addColorStop(0, '#10272f');
-    g.window.addColorStop(.4, '#246574');
-    g.window.addColorStop(1, '#80e0df');
+    g.hull = ctx.createLinearGradient(0, 5, 0, 20);
+    g.hull.addColorStop(0, '#ffe09c');
+    g.hull.addColorStop(0.42, '#e7953c');
+    g.hull.addColorStop(0.78, '#b9521d');
+    g.hull.addColorStop(1, '#512724');
+    g.collar = ctx.createLinearGradient(16, 8, 21, 15);
+    g.collar.addColorStop(0, '#ffd484');
+    g.collar.addColorStop(1, '#824921');
+    g.cupola = ctx.createLinearGradient(0, 4, 0, 11);
+    g.cupola.addColorStop(0, '#ffdf91');
+    g.cupola.addColorStop(1, '#864123');
     // Upper-left light rolls around the cylinder into a cool form shadow.
     // A narrow reflected edge keeps the far side round instead of black.
     g.pipe = ctx.createLinearGradient(2.6, 0, 5.4, 0);
-    g.pipe.addColorStop(0, '#526165');
-    g.pipe.addColorStop(0.18, '#9caeab');
-    g.pipe.addColorStop(0.42, '#647476');
-    g.pipe.addColorStop(0.78, '#293339');
-    g.pipe.addColorStop(1, '#47575a');
+    g.pipe.addColorStop(0, '#59665c');
+    g.pipe.addColorStop(0.18, '#929b87');
+    g.pipe.addColorStop(0.42, '#626e60');
+    g.pipe.addColorStop(0.78, '#29332f');
+    g.pipe.addColorStop(1, '#4b5850');
     g.pod = ctx.createLinearGradient(0, -1.4, 0, 1.4);
     g.pod.addColorStop(0, '#758075');
     g.pod.addColorStop(0.52, '#303a35');
@@ -72579,10 +72583,10 @@
   // The belt advances with ground distance, never with camera position or
   // draw count. Keep its phase in world-facing coordinates so turning the
   // hull around does not mirror the tread motion or jump the wheel spokes.
-  var PLAYER_TRACK_RUN = 16;
-  var PLAYER_TRACK_RADIUS = 3.14;
+  var PLAYER_TRACK_RUN = 12.8;
+  var PLAYER_TRACK_RADIUS = 2.65;
   var PLAYER_TRACK_LENGTH = PLAYER_TRACK_RUN * 2 + Math.PI * PLAYER_TRACK_RADIUS * 2;
-  var PLAYER_TRACK_LINKS = 26;
+  var PLAYER_TRACK_LINKS = 24;
   var playerTrackAnim = {
     owner: null, x: 0, y: 0, travel: 0, speed: 0, frameTravel: 0,
     roadAngle: 0, driveAngle: 0
@@ -72638,20 +72642,20 @@
     // A half turn leaves a solid rectangle unchanged. Only the curved
     // ends need their own canvas transform, even during a blurred pass.
     if (d < run) {
-      var x = bottom ? 19 - d : 3 + d;
+      var x = bottom ? 17.4 - d : 4.6 + d;
       var y = bottom ? 21.7 + radius : 21.7 - radius;
-      ctx.fillStyle = bottom ? '#344144' : '#667373';
-      ctx.fillRect(x - pitch * 0.39, y - 0.42, pitch * 0.78, 0.84);
+      ctx.fillStyle = bottom ? '#2a2f2c' : '#3c413c';
+      ctx.fillRect(x - pitch * 0.36, y - 0.42, pitch * 0.72, 0.84);
       return;
     }
     var angle = (d - run) / radius + (bottom ? 0.5 : -0.5) * Math.PI;
     var tilt = angle + Math.PI * 0.5;
     var light = -Math.sin(tilt) * 0.45 + Math.cos(tilt) * 0.8;
     ctx.save();
-    ctx.translate((bottom ? 3 : 19) + Math.cos(angle) * radius, 21.7 + Math.sin(angle) * radius);
+    ctx.translate((bottom ? 4.6 : 17.4) + Math.cos(angle) * radius, 21.7 + Math.sin(angle) * radius);
     ctx.rotate(tilt);
-    ctx.fillStyle = light > 0.35 ? '#667373' : '#344144';
-    ctx.fillRect(-pitch * 0.39, -0.42, pitch * 0.78, 0.84);
+    ctx.fillStyle = light > 0.35 ? '#3c413c' : '#2a2f2c';
+    ctx.fillRect(-pitch * 0.36, -0.42, pitch * 0.72, 0.84);
     ctx.restore();
   }
 
@@ -72661,17 +72665,14 @@
     // The body caller already mirrored the hull. This symmetric assembly
     // keeps its own world-facing frame, including its top-left metal light.
     if (dir < 0) { ctx.translate(PLAYER_W, 0); ctx.scale(-1, 1); }
-    // The two sprockets carry the same dark steel and orange boss as
-    // the cylinder pins. The three smaller rollers ride inside the belt.
+    // Keep the original compact, dark track housing and plain wheel faces.
     ctx.fillStyle = finish;
-    roundRect(ctx, 0.05, 18.2, 21.9, 7.15, 3.05, true);
-    ctx.strokeStyle = '#101619';
+    roundRect(ctx, 1.3, 18.3, 19.4, 6.8, 2.2, true);
+    ctx.strokeStyle = '#050606';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = '#465255';
-    roundRect(ctx, 0.66, 18.95, 20.68, 5.56, 2.6, true);
-    ctx.fillStyle = '#222c30';
-    roundRect(ctx, 1.04, 19.58, 19.92, 4.72, 2.25, true);
+    ctx.fillStyle = '#262d28';
+    roundRect(ctx, 2.2, 19.0, 17.6, 5.5, 1.6, true);
 
     // A short shutter exposure on the links suppresses the wagon-wheel
     // reversal that a tiny, repeating pattern produces at driving speed.
@@ -72691,22 +72692,16 @@
     ctx.globalAlpha = alpha;
     var detail = 1 / (1 + Math.pow(Math.abs(a.frameTravel) / 1.65, 2));
     for (var wheel = 0; wheel < 5; wheel++) {
-      var drive = wheel === 0 || wheel === 4;
-      var wx = 3 + wheel * 4, wy = drive ? 21.78 : 22.26;
-      var radius = drive ? 2.53 : 1.94;
-      ctx.save(); ctx.translate(wx, wy);
-      ctx.fillStyle = '#101619';
-      ctx.beginPath(); ctx.arc(0, 0, radius, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = drive ? '#bd6525' : '#667473';
-      ctx.beginPath(); ctx.arc(0, 0, radius - .63, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = drive ? '#ffc46b' : '#a4b5ad'; ctx.lineWidth = .38;
-      ctx.beginPath(); ctx.arc(0, 0, radius - .78, -2.97, -.5); ctx.stroke();
-      ctx.rotate(drive ? a.driveAngle : a.roadAngle);
-      ctx.fillStyle = '#182124';
-      ctx.beginPath(); ctx.arc(0, 0, drive ? 1.07 : .73, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = alpha * detail;
-      ctx.fillStyle = '#a8b4ae';
-      ctx.fillRect(-.45, -.28, .90, .56);
+      var wx = 4.0 + wheel * 3.5;
+      ctx.fillStyle = '#090a0a';
+      ctx.beginPath(); ctx.arc(wx, 22.0, 1.65, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#525a50';
+      ctx.beginPath(); ctx.arc(wx, 22.0, 0.72, 0, Math.PI * 2); ctx.fill();
+      // A tiny hub slot conveys slow rotation, without visible spokes or rims.
+      ctx.save(); ctx.translate(wx, 22.0); ctx.rotate(a.roadAngle);
+      ctx.globalAlpha = alpha * detail * 0.35;
+      ctx.fillStyle = '#262d28';
+      ctx.fillRect(-0.43, -0.09, 0.86, 0.18);
       ctx.restore();
     }
     ctx.restore();
@@ -72717,7 +72712,7 @@
   // draw path with an angle + alpha override. Expects the caller to have set
   // up the full body transform (translate + tilt + squash + flip); the drill
   // assembly is NOT part of this pass, it stays world-space in drawPlayer.
-  function drawPlayerRigBody(ctx, t, suspension, motion, tracks, dir, lamp, level) {
+  function drawPlayerRigBody(ctx, t, suspension, motion, tracks, dir, lamp) {
     var pgrad = ensurePlayerGrads(ctx);
 
     // Rigid running gear stays planted while the sprung hull settles.
@@ -72728,96 +72723,134 @@
     ctx.rotate(motion.pitch);
     ctx.translate(-11, -18);
 
-    var ink = '#101619';
-    var metal = drumMetals[level || drillArtTier(upgrades.drillLevel)];
-    ctx.lineJoin = 'round';
-
     // ----- Heavy cast armor hull -----
     ctx.fillStyle = pgrad.hull;
     ctx.beginPath();
-    ctx.moveTo(-.32, 16.75);
-    ctx.lineTo(.28, 10.1);
-    ctx.lineTo(2.05, 8.26);
-    ctx.lineTo(15.75, 7.9);
-    ctx.lineTo(21.1, 9.3);
-    ctx.lineTo(21.85, 15.85);
-    ctx.lineTo(19.1, 19.32);
-    ctx.lineTo(2.27, 19.32);
+    ctx.moveTo(2.6, 17.6);
+    ctx.lineTo(4.9, 10.0);
+    ctx.quadraticCurveTo(8.6, 5.6, 14.6, 5.7);
+    ctx.lineTo(19.8, 10.2);
+    ctx.lineTo(19.0, 17.7);
+    ctx.quadraticCurveTo(14.0, 20.6, 7.0, 20.1);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = '#070909';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
 
-    // Armoured sill and the shadow beneath the engine deck.
-    rigPanel(ctx, '#763719', [0,15.93, 3,17, 18.3,17, 21.55,14.8, 21.55,16, 18.9,19.2, 2.6,19.2, 0,16.7]);
-    rigPanel(ctx, ink, [-.45,17.54, 20.8,17.54, 21.7,18.41, 20.55,19.8, 1,19.8, -.45,18.74]);
-    ctx.fillStyle = '#526064'; ctx.fillRect(.42, 18.13, 19.75, .83);
-    ctx.fillStyle = '#b8b9a5'; ctx.fillRect(.68, 18.13, 6.17, .29);
-
-    // Rear exhaust. The mouth remains on the simulation's smoke source.
-    ctx.fillStyle = ink;
-    roundRect(ctx, 2.43, .61, 3.14, 8.4, .54, true);
-    ctx.fillStyle = pgrad.pipe; ctx.fillRect(2.98, .72, 2.04, 7.25);
-    ctx.fillStyle = '#bac4af'; ctx.fillRect(3.21, 1.31, .32, 5.87);
-    ctx.fillStyle = ink; roundRect(ctx, 1.86, 5.2, 4.23, 4.56, .64, true);
-    ctx.fillStyle = '#596a69'; ctx.fillRect(2.44, 5.86, 3.02, 3.38);
-    ctx.fillStyle = '#adb8ab'; ctx.fillRect(2.48, 5.88, 2.89, .51);
-    ctx.fillStyle = '#253238'; ctx.fillRect(2.58, 7, 2.85, .57);
-    ctx.fillStyle = ink;
-    ctx.beginPath(); ctx.ellipse(4, .8, 1.91, .85, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#8d9e95'; ctx.lineWidth = .39;
-    ctx.beginPath(); ctx.ellipse(4, .79, 1.45, .5, 0, 0, Math.PI * 2); ctx.stroke();
+    // Forward borer collar welded into the glacis.
+    ctx.fillStyle = pgrad.collar;
+    ctx.beginPath();
+    ctx.moveTo(16.8, 8.6);
+    ctx.lineTo(21.2, 10.4);
+    ctx.lineTo(21.2, 14.2);
+    ctx.lineTo(16.7, 16.2);
+    ctx.quadraticCurveTo(18.6, 12.4, 16.8, 8.6);
+    ctx.fill();
 
     // ----- Low command cupola and periscope slit -----
     ctx.fillStyle = pgrad.cupola;
     ctx.beginPath();
-    ctx.moveTo(5.28, 9.55);
-    ctx.lineTo(6.31, 3.83);
-    ctx.lineTo(8.12, 2.4);
-    ctx.lineTo(16.68, 2.4);
-    ctx.lineTo(19.75, 5.54);
-    ctx.lineTo(20.91, 10.61);
-    ctx.lineTo(5.28, 10.61);
+    ctx.moveTo(6.4, 9.6);
+    ctx.quadraticCurveTo(8.5, 5.1, 13.7, 4.7);
+    ctx.quadraticCurveTo(16.6, 5.0, 17.5, 8.6);
+    ctx.lineTo(16.9, 10.8);
+    ctx.lineTo(6.1, 11.0);
     ctx.closePath();
     ctx.fill();
-    ctx.lineWidth = .93; ctx.strokeStyle = ink; ctx.stroke();
+    ctx.strokeStyle = '#080a09';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
 
-    // Recessed safety glass under the projecting roof.
-    rigPanel(ctx, ink, [6.57,9.32, 7.37,3.92, 16.2,3.92, 18.84,9.32]);
-    rigPanel(ctx, pgrad.window, [7.52,8.56, 8.08,4.8, 15.66,4.8, 17.43,8.56]);
-    rigPanel(ctx, '#7ec5c9', [8.07,4.8, 11.13,4.8, 8.57,8.56, 7.52,8.56]);
-    rigPanel(ctx, '#bfefdf', [11.84,4.8, 12.37,4.8, 9.84,8.56, 9.31,8.56]);
-    rigPanel(ctx, '#173239', [13.55,4.74, 14.36,4.74, 15.42,8.62, 14.53,8.62]);
-    ctx.fillStyle = '#aef7e7'; ctx.fillRect(7.58, 8.16, 6.88, .4);
-    rigPanel(ctx, ink, [5.78,4.12, 7.59,1.57, 16.8,1.57, 18.96,3.88, 18.74,4.34, 5.78,4.34]);
-    rigPanel(ctx, '#f09632', [6.98,3.57, 7.97,2.24, 16.44,2.24, 17.77,3.57]);
-    ctx.fillStyle = '#ffdc8c'; ctx.fillRect(8.02, 2.24, 8.44, .45);
-    ctx.fillStyle = '#ffbf54'; ctx.fillRect(1.56, 10.14, 18.37, .54);
-    ctx.fillStyle = '#884320'; ctx.fillRect(1.2, 10.68, 19.67, .39);
+    ctx.fillStyle = '#0a0d0c';
+    roundRect(ctx, 8.0, 7.4, 7.2, 1.7, 0.7, true);
+    ctx.fillStyle = '#a8fbfe';
+    ctx.fillRect(8.4, 7.4, 6.4, 1.65);
 
-    // Louvered access cover, painted unit marks and recessed tail light.
-    ctx.fillStyle = '#62331e'; roundRect(ctx, .94, 11.58, 5.75, 4.62, .65, true);
-    ctx.fillStyle = '#293338'; roundRect(ctx, 1.34, 11.93, 4.92, 3.91, .39, true);
-    for (var slot = 0; slot < 3; slot++) {
-      ctx.fillStyle = '#87938a'; ctx.fillRect(1.7, 12.2 + slot * 1.2, 4.18, .44);
-      ctx.fillStyle = ink; ctx.fillRect(1.7, 12.64 + slot * 1.2, 4.18, .5);
-    }
-    ctx.fillStyle = ink; roundRect(ctx, -.6, 14.26, 2, 2.57, .33, true);
-    ctx.fillStyle = '#e44a28'; ctx.fillRect(-.17, 14.73, 1.14, 1.57);
-    ctx.fillStyle = '#ffb275'; ctx.fillRect(-.17, 14.73, 1.14, .57);
-    rigStripes(ctx, 7.24, 15.2, 1.03);
+    // ----- Connected rear exhaust stack -----
+    // The angled collector seats the pipe in the armor. Its lower/right
+    // face carries the shadow; no detached dark patch or pulsing heat stripe.
+    ctx.fillStyle = '#414d42';
+    ctx.beginPath();
+    ctx.moveTo(2.4, 8.0);
+    ctx.lineTo(5.7, 8.0);
+    ctx.lineTo(7.0, 11.0);
+    ctx.lineTo(3.4, 12.2);
+    ctx.lineTo(2.1, 10.0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#28332d';
+    ctx.beginPath();
+    ctx.moveTo(5.7, 8.0);
+    ctx.lineTo(7.0, 11.0);
+    ctx.lineTo(3.4, 12.2);
+    ctx.lineTo(3.7, 11.3);
+    ctx.lineTo(6.1, 10.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#77816e';
+    ctx.lineWidth = 0.55;
+    ctx.beginPath();
+    ctx.moveTo(2.5, 8.25);
+    ctx.lineTo(5.4, 8.25);
+    ctx.lineTo(6.05, 9.7);
+    ctx.stroke();
 
-    // The two bearing seats share one gusset with the lower chassis rail.
-    // Draw them in hull space so the arm pins stay on the bolt centres.
-    rigPanel(ctx, ink, [8.18,13.97, 8.41,11.23, 12.1,10.98, 16.04,14.43, 20.69,14.52,
-      20.87,17.79, 18.67,19.22, 14.34,19.22, 12.43,15.9]);
-    rigPanel(ctx, '#4a5658', [8.89,13.44, 9.02,11.9, 11.91,11.82, 15.69,15.18, 20.04,15.18,
-      20.16,17.44, 18.57,18.45, 14.84,18.45, 12.89,15.42]);
-    rigPanel(ctx, metal[1], [11.68,12.69, 15.37,15.88, 18.04,15.88, 16.9,18.08, 15.16,18.08, 13.53,15.19]);
-    ctx.fillStyle = metal[4]; ctx.fillRect(18.96, 15.74, .72, .72);
-    ctx.fillStyle = '#ffcd77'; ctx.fillRect(7.01, 11.56, .64, .64);
+    ctx.fillStyle = pgrad.pipe;
+    roundRect(ctx, 2.6, 0.8, 2.8, 8.3, 0.65, true);
+    // Rolled mounting collar: lit top, cylindrical face, short contact seam.
+    ctx.fillStyle = '#4b5850';
+    roundRect(ctx, 2.35, 7.8, 3.35, 1.4, 0.35, true);
+    ctx.fillStyle = '#89927c';
+    ctx.fillRect(2.7, 7.85, 2.05, 0.35);
+    ctx.fillStyle = '#29332f';
+    ctx.fillRect(2.8, 8.85, 2.55, 0.35);
+    ctx.fillStyle = '#697660';
+    ctx.fillRect(2.65, 8.2, 0.5, 0.6);
 
-    // Keep the lens above the stabiliser, on the forward cab pillar.
+    // Recessed mouth stays centered on the smoke anchor (4, 0.7). A solid
+    // lip and dark inner wall give it thickness without an outlined black dot.
+    ctx.fillStyle = '#7f8976';
+    ctx.beginPath();
+    ctx.ellipse(4, 0.85, 1.7, 0.7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#222b28';
+    ctx.beginPath();
+    ctx.ellipse(4.05, 0.75, 1.15, 0.38, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#a5ac93';
+    ctx.lineWidth = 0.3;
+    ctx.beginPath();
+    ctx.ellipse(4, 0.85, 1.55, 0.6, 0, Math.PI, Math.PI * 1.62);
+    ctx.stroke();
+
+    // Small running light.
+    var blink = (Math.sin(t * 4) + 1) * 0.5;
+    ctx.fillStyle = 'rgba(255,70,58,' + (0.45 + blink * 0.45).toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.arc(6.0, 16.5, 0.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // The cab catches a thin reflection on the rolled lip and rear
+    // shoulder. Keep the tread contact dark, even in the deepest tunnels.
     var power = lamp.power;
+    ctx.save();
+    ctx.globalAlpha *= 0.24 + 0.41 * power;
+    ctx.lineWidth = 0.65;
+    ctx.strokeStyle = '#ffe2a5';
+    ctx.beginPath();
+    ctx.moveTo(6.5, 9.1);
+    ctx.quadraticCurveTo(8.7, 5.4, 13.6, 4.95);
+    ctx.stroke();
+    ctx.strokeStyle = '#bfdbd5';
+    ctx.beginPath();
+    ctx.moveTo(2.75, 1.65); ctx.lineTo(2.75, 7.7);
+    ctx.moveTo(3.0, 17.2); ctx.lineTo(4.35, 12.25);
+    ctx.stroke();
+    ctx.restore();
+
+    // Recess the amber lens in a dark hood. The glow sits behind the
+    // rim, keeping the miner's silhouette intact against a close wall.
     ctx.translate(RIG_LAMP_X, RIG_LAMP_Y);
     ctx.rotate(lamp.aim);
     if (power > 0) {
@@ -72827,12 +72860,21 @@
       ctx.fillRect(-7, -8, 16, 16);
       ctx.restore();
     }
-    ctx.fillStyle = ink; roundRect(ctx, -1.95, -2, 4.28, 4.2, .95, true);
-    ctx.fillStyle = '#657370'; roundRect(ctx, -1.37, -1.48, 3.12, 3.12, .56, true);
-    ctx.fillStyle = '#452e21'; roundRect(ctx, -.96, -1.12, 2.99, 2.47, .5, true);
-    ctx.fillStyle = '#ffae42'; roundRect(ctx, -.55, -.81, 2.34, 1.79, .37, true);
-    ctx.globalAlpha *= .41 + .59 * power;
-    ctx.fillStyle = '#fff4cc'; ctx.fillRect(-.12, -.57, 1.82, 1.21);
+    ctx.fillStyle = '#2d211b';
+    roundRect(ctx, -2.45, -2.5, 4.9, 5, 1.35, true);
+    ctx.fillStyle = '#a7642b';
+    roundRect(ctx, -1.35, -1.98, 3.7, 3.96, 1.1, true);
+    ctx.fillStyle = '#ecac56';
+    ctx.beginPath();
+    ctx.ellipse(0.95, 0, 1.36, 1.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha *= 0.30 + 0.62 * power;
+    ctx.fillStyle = '#ffe6ad';
+    ctx.fill();
+    ctx.fillStyle = '#fff3cd';
+    ctx.beginPath();
+    ctx.arc(1.25, -0.38, 0.68, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -75349,7 +75391,7 @@
   // A parked, right-facing miner on the workbench. The shared body painter
   // takes its pose explicitly, independent of the rig out in the field.
   var shopDrillMount = {shift:0, dip:0, pitch:0};
-  var shopTracks = {travel:0, frameTravel:0, roadAngle:0, driveAngle:0};
+  var shopTracks = {travel:0, frameTravel:0, roadAngle:0};
   var shopLamp = {power:0.89, aim:-0.05};
   function drawShopDrill(g, level, cx, cy, width, height, spin) {
     var reach = 25, angle = -0.13;
@@ -75357,12 +75399,12 @@
     g.save();
     g.translate(cx, cy);
     g.scale(scale, scale);
-    g.translate(-21, -13);
+    g.translate(-22, -13);
     g.fillStyle = 'rgba(4,10,12,0.56)';
     g.beginPath();
     g.ellipse(11.2, 25.4, 10.8, 0.96, 0, 0, Math.PI * 2);
     g.fill();
-    drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp, level);
+    drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp);
     g.translate(17.8, 15.2);
     drawMountedBore(g, level, reach, angle, angle, drillToothRadius(level), spin);
     g.restore();
