@@ -76,10 +76,14 @@ Old residents keep their names.
   drop or toss a guest, press the springboard or tap the nozzle beneath a
   swimmer. A single launch can earn more than one star. Earned marks stay
   lit when guests leave, including marks from earlier saves.
-- Press the hinged bellows to the left of the brick hearth or tap B.
-  Tap or slide the red handle on the right to raise or lower the grille
-  and adjust airflow. The dial above the tank reads copper temperature.
-  The sight glass shows the water level in the bath.
+- Tap the bucket or drag its fuel into the iron boiler. Tap the striker
+  on the shelf above the bucket or swipe it across the coals. The bucket
+  holds the fuel selected in Fuel rack and uses the same supply as Add coal.
+- Press the leather bellows on the left or tap B to pump air under the grate.
+  Turn the round vent below the fire clockwise to slow the burn. Turn it back
+  to admit more air. A tap switches between open and closed. The side dial
+  tracks copper temperature. The sight glass shows the bath water level.
+  Warm streaks follow the gas out under the tub and back to the wall flue.
   Select Poker from Tools or press P to roll the fuel over.
 - Build (G) supplies free equipment. The cold plunge and heated cascade
   draw up to 10 L each from the reserve. Slide them along their tracks,

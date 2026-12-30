@@ -45,8 +45,7 @@
   // Only the fire and the lip that catches its light change each frame.
   function hearthDrawCasing(c, box, bed, hover, integrated) {
     var profile = hearthCasingProfile(box, integrated);
-    var lining = integrated && typeof hearthDrumArt !== 'undefined' && hearthDrumArt && hearthDrumArt.lining;
-    hearthDrawFirebox(c, bed, box.x, box.y, box.w, box.h, hearthToolTime, { profile: profile, lining: lining });
+    hearthDrawFirebox(c, bed, box.x, box.y, box.w, box.h, hearthToolTime, { profile: profile });
     if (!integrated) return;
     var heat = Math.min(1, bed.heat * 1.6);
     if (heat > 0 || hover) {

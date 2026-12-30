@@ -4,8 +4,8 @@
   function hearthDrawBoiler(c, L) {
     var drum = L.box.drum, F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
     var s = Math.max(0.18, Math.min(1.65, worldScale, (L.controls.y - L.station.y - 9) / 53));
-    var gas = bathThermal.flue, end = drum.x + 227*drum.sx;
-    var lid = drum.y + 53*drum.sy, width = curve.x1 - curve.x0;
+    var gas = bathThermal.flue, end = drum.x + 223*drum.sx;
+    var lid = drum.y + 23*drum.sy, width = curve.x1 - curve.x0;
     // The bath camera is normally stationary. Reuse normals and screen
     // positions across the metal, glow and strap passes and later frames.
     var key = [cam.x,cam.y,worldScale,s,curve.x0,curve.x1,curve.y0,curve.D].join(',');
@@ -39,7 +39,12 @@
       hearthIronBolt(c,-8,53,3.5); c.restore();
     }
     function supply() {
-      c.moveTo(end-12*s,lid);
+      // Take the hot outlet from the shoulder above the fuel, then
+      // turn up the side of the boiler to the long run under the liner.
+      c.moveTo(drum.x+188*drum.sx,drum.y+70*drum.sy);
+      c.arcTo(drum.x+211*drum.sx,drum.y+70*drum.sy,drum.x+211*drum.sx,lid,11*drum.sy);
+      c.arcTo(drum.x+211*drum.sx,lid,end,lid,11*drum.sy);
+      c.lineTo(end,lid);
       c.bezierCurveTo(end+24*s,lid,inlet.x-22*s,inlet.y-22*s,inlet.x,inlet.y);
     }
     function hairpin() {
@@ -54,9 +59,24 @@
     hairpin();
     for(i=71;i>=0;i--){p=at(i,1);c.lineTo(p.x,p.y);}
     exhaust();
-    stroke('#100f1a',21); stroke('#432322',17); stroke('#99502f',14);
-    stroke('#d08046',10); stroke('#6a3627',7);
-    stroke('#edaa64',1.5);
+    stroke('#12121a',21); stroke('#412727',17); stroke('#865039',13);
+    stroke('#693c30',10); stroke('#382225',6);
+    // Measure both runs once per camera layout. Each gas volume has
+    // its own brightness, but the moving streaks cross seams without
+    // restarting. The turn is a half circle of radius 12.
+    if(!hearthPipeCache.offsets){
+      var offsets=hearthPipeCache.offsets=new Float64Array(24), distance=0;
+      for(var run=0;run<2;run++){
+        var prev=at(run?72:0,run);
+        for(i=0;i<72;i++){
+          if(i%6===0)offsets[12*run+i/6]=distance;
+          p=at(run?71-i:i+1,run);
+          distance+=Math.hypot(p.x-prev.x,p.y-prev.y);
+          prev=p;
+        }
+        distance+=12*Math.PI*s;
+      }
+    }
     // A length of pipe only lights up once hot gas reaches that volume.
     for(var k=0;k<24;k++){
       if(gas[k]<0.001)continue;
@@ -70,10 +90,18 @@
       if(k===11)hairpin();
       if(k===23)exhaust();
       var hot=glow(k);
-      c.globalAlpha=hot*.18; stroke('#ff5521',24);
-      c.globalAlpha=hot; stroke('#ff661b',10); stroke('#ffcf66',5);
+      c.globalAlpha=hot*.11;stroke('#f06324',22);
+      c.globalAlpha=hot;stroke('#af4325',8);stroke('#ea7730',4);
+      // Short streaks move right on the hot pass and left on the return.
+      // A cold volume never lights up ahead of the simulated heat front.
+      c.globalAlpha=hot*.96;
+      c.setLineDash([8*s,50*s]);
+      c.lineDashOffset=hearthPipeCache.offsets[k]-bathThermal.flueTravel*29*s;
+      stroke('#ffd181',3); c.setLineDash([]);
     }
     c.globalAlpha=1;
+    strap({x:drum.x+211*drum.sx,y:drum.y+47*drum.sy,angle:Math.PI/2});
+    strap({x:drum.x+227*drum.sx,y:lid,angle:0});
     for(i=0;i<=72;i+=12) {strap(at(i,0));strap(at(i,1));}
     // Exhaust enters the wall, away from the bath and the guests.
     c.save(); c.translate(portX,portY); c.scale(s,s);
@@ -81,7 +109,7 @@
       c.fillStyle=['#130f18','#955831','#e2a762','#101923'][i];
       c.beginPath();c.arc(0,0,24-i*2.5,0,Math.PI*2);c.fill();
     }
-    c.globalAlpha=glow(23);c.fillStyle='#ff8839';c.fill();c.globalAlpha=1;
+    c.globalAlpha=glow(23)*.8;c.fillStyle='#da6130';c.fill();c.globalAlpha=1;
     for(i=-2;i<=2;i++){
       var a=15-i*i;
       bathWash(c,-a,i*6-2,a*2,4,['#97a5a1','#424d53','#20262c']);

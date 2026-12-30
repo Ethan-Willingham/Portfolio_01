@@ -137,10 +137,13 @@
     if(!p.visible||bathToolTouchControls()||bathDesk||bathSpecial||bathBusy()||bathTool.mode||
        p.mode!=='hand'||p.rack||p.silos||hearthPress||hearthDrag||!bathHouse)return '';
     var w={x:cam.x+p.x/worldScale,y:cam.y+p.y/worldScale};
+    var L=hearthRoomLayout();
+    if(!p.tools && hearthContains(L.scuttle,p.x,p.y))return 'Tap the bucket or drag a piece into the firebox.';
+    if(!p.tools && hearthContains(L.striker,p.x,p.y))return 'Tap the striker or swipe it over the fuel to make sparks.';
     if(hearthButtons.some(function(b){return hearthContains(b,p.x,p.y);}))return '';
     var lever=hearthTendAt(p);
     if(lever==='bellows')return 'Press the bellows down and let them spring open to draw in more air.';
-    if(lever==='door')return 'Tap the red handle or slide it up and down to adjust the grille.';
+    if(lever==='door')return 'Turn the round vent under the coals to change how fast they burn.';
     var g=bathGuestAt(w.x,w.y);
     if(g)return p3Name(g.s.id)+' · '+bathTrait(g)+' · '+bathMood(g)+'. Drag and release to toss.';
     if(bathBellAt(w))return p3InviteCandidate() ? 'Ring to welcome '+p3Name(p3InviteCandidate().id)+'.' : 'Toss a guest at the bell to record a trick.';

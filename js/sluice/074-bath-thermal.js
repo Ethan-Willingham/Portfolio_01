@@ -22,7 +22,7 @@
       evapCredit: new Float64Array(12), steamRate: new Float32Array(12),
       gpu: new Float32Array(296), vapor: [],
       sampleT: 0, sampleWater: -1, insideLast: false, simAcc: 0, elapsed: 0,
-      copper: new Float64Array(12), flue: new Float64Array(24), exhaustKJ: 0, draft: 0, copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
+      copper: new Float64Array(12), flue: new Float64Array(24), exhaustKJ: 0, draft: 0, flueTravel: 0, copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
       inputKJ: 0, inletKJ: 0, outflowKJ: 0, airLossKJ: 0, latentKJ: 0, vaporSensibleKJ: 0, inputKW: 0, migrationC: 0,
       pendingKJ: 0, pendingInlets: [], typeCount: new Float64Array(5), x0: 0, y0: 0, dx: 1, dy: 1, enabled: false };
     bathThermal.copper.fill(20); bathThermal.temperature.fill(20); bathThermal.surfaceCell.fill(-1);
@@ -246,6 +246,9 @@
     // one volume per step, so no heat can outrun the gas front.
     t.draft = 4 + 7 * kw / (kw + 65) + 7 * air;
     var fraction = Math.min(1, t.draft * dt);
+    // Keep the direction marks in the flue moving with the gas, including
+    // changes in draft during a stroke. This phase carries no energy.
+    t.flueTravel=(t.flueTravel+fraction)%24;
     var exhaust = gas[23] * fraction;
     t.exhaustKJ += exhaust; t.airLossKJ += exhaust;
     for (var i = 23; i > 0; i--) gas[i] += (gas[i-1] - gas[i]) * fraction;

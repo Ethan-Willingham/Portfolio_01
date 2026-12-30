@@ -13,18 +13,31 @@
     var station = { x: 0, y: floor, w: w, h: Math.max(0, h - floor) };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
     var bodyWidth = Math.max(88, w * 0.61);
-    // Fit the drum as one unit. The cutaway, slide, bellows and pipe
+    // Fit the drum as one unit. The cutaway, draft wheel, bellows and pipe
     // socket all use the same 256 by 208 drawing coordinates.
     var end = (curve.x0 - cam.x) * worldScale - Math.max(12, 34 * worldScale);
     var free = controls.y - landingY, inset = compact ? 6 : 13;
     var sy = Math.max(0.2, Math.min((end - 8) / 256, (free - inset * 2) / 208));
-    var sx = Math.min((end - 6) / 256, sy * 1.22);
+    var sx = Math.min((end - 6) / 256, sy * 1.12);
     var drum = { x:(end - 256*sx)*0.54, y:landingY + (free - 208*sy)*0.5, sx:sx, sy:sy };
-    var outerW = 132*sx, outerH = 74*sy;
-    var left = drum.x + 71*sx, outerY = drum.y + 104*sy;
+    var outerW = 92*sx, outerH = 52*sy;
+    var left = drum.x + 92*sx, outerY = drum.y + 78*sy;
     var box = { x: left + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
       w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
       drum: drum, bowl: { x: left, y: outerY, w: outerW, h: outerH } };
+    // Keep the equipment to the right of the loading port. On very
+    // short screens there is room for the striker beside the bucket.
+    var sw=Math.max(44,52*sx), sh=Math.max(44,56*sy);
+    var cx=Math.max(drum.x+227*sx, left+outerW+sw/2+1, drum.x+132*sx+23+sw/2,89+sw/2);
+    var floorY=controls.y-3, cy=Math.min(drum.y+179*sy,floorY-sh/2);
+    var compactRow=cy-sh/2-44<landingY;
+    function supply(action,x,y,height) {
+      return {action:action, cx:x, cy:y, x:x-sw/2, y:y-height/2, w:sw, h:height};
+    }
+    var scuttle=supply('drop',cx,cy,sh);
+    var strikerH=Math.max(44,40*sy);
+    var striker=supply('light',compactRow?cx+sw:cx,compactRow?cy:
+      Math.min(drum.y+106*sy,cy-(sh+strikerH)/2-1),strikerH);
     function slot(index, count) {
       var cols = Math.min(count, Math.max(1, Math.floor((panelWidth + gap) / (44 + gap))));
       var width = (panelWidth + gap) / cols - gap;
@@ -38,7 +51,7 @@
     if (bathMode && typeof hearthCasingProfile === 'function') hearthChamberSetLayout(box, true);
     return { w: w, h: h, top: 0, footer: h, station: station, scene: scene, box: box, controls: controls,
       bin: bin, pump: pump, action: action, ash: ash, tools: tools, water: water, fill: fill,
-      bodyWidth: bodyWidth,
+      bodyWidth: bodyWidth, landingY:landingY, scuttle:scuttle, striker:striker,
       compact: compact, touch: !!isMobile, mobile: false, wide: true, side: false, landscape: false };
   }
   function hearthDrawHeldFuel(c, L) {
@@ -125,7 +138,7 @@
         var available = HEARTH_MATERIAL_ORDER.some(function (id) { return hearthMaterial(id).role === 'fuel' && hearthMaterialCount(id); });
         return available ? next('fuels', 'Choose a fuel from the rack to heat the bath.') : next('', 'Get coal in Build → Stock or mine some in the valley.');
       }
-      return next('drop', 'Add one piece of ' + hearthMaterial(current).label.toLowerCase() + ' or drag it into the firebox.');
+      return next('drop', 'Tap the bucket or drag ' + hearthMaterial(current).label.toLowerCase() + ' into the firebox.');
     }
     if (!lit) {
       if (!hearthHasTool('flint')) return next('', 'Mine stone for flint. The steel striker is here.');
@@ -265,6 +278,7 @@
     hearthDrawCasing(c, box, bed, bathBoilerHover, true);
     if (typeof hearthTendDraw === 'function') hearthTendDraw(c, L);
     var rack = L.controls, guide = bathGuide(), a = guide.action;
+    if (bathMainRoomVisible()) hearthDrawSupplies(c,L,guide);
     var padding = L.compact ? 5 : 11;
     bathInteriorTimber(c, rack.x - padding, rack.y - padding, rack.w + padding * 2, rack.h + padding * 2);
     c.fillStyle = '#201916'; c.fillRect(rack.x - padding + 3, rack.y - padding + 3, rack.w + 2 * padding - 6, rack.h + 2 * padding - 6);
@@ -300,6 +314,9 @@
       bathControl(c, L.tools[4], poker ? 'poker' : 'tools', poker ? 'Stow poker' : 'Tools', a === 'ash' || poker);
     }
     if (bathMainRoomVisible()) {
+      if (!hearthHand.rack && !hearthHand.silos && !hearthHand.tools && !bathTool.mode) {
+        hearthButtons.push(L.scuttle,L.striker);
+      }
       var pt = bathTapPoint(), radius = Math.max(22, 23 * worldScale);
       hearthButtons.push({action: 'fill', x: (pt.x - cam.x) * worldScale - radius,
         y: (pt.y - 20 - cam.y) * worldScale - radius, w: radius * 2, h: radius * 2});

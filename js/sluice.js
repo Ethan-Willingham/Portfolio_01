@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.1.1';
+  var GAME_VERSION = 'v33.1.2';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -19760,7 +19760,7 @@
       evapCredit: new Float64Array(12), steamRate: new Float32Array(12),
       gpu: new Float32Array(296), vapor: [],
       sampleT: 0, sampleWater: -1, insideLast: false, simAcc: 0, elapsed: 0,
-      copper: new Float64Array(12), flue: new Float64Array(24), exhaustKJ: 0, draft: 0, copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
+      copper: new Float64Array(12), flue: new Float64Array(24), exhaustKJ: 0, draft: 0, flueTravel: 0, copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
       inputKJ: 0, inletKJ: 0, outflowKJ: 0, airLossKJ: 0, latentKJ: 0, vaporSensibleKJ: 0, inputKW: 0, migrationC: 0,
       pendingKJ: 0, pendingInlets: [], typeCount: new Float64Array(5), x0: 0, y0: 0, dx: 1, dy: 1, enabled: false };
     bathThermal.copper.fill(20); bathThermal.temperature.fill(20); bathThermal.surfaceCell.fill(-1);
@@ -19984,6 +19984,9 @@
     // one volume per step, so no heat can outrun the gas front.
     t.draft = 4 + 7 * kw / (kw + 65) + 7 * air;
     var fraction = Math.min(1, t.draft * dt);
+    // Keep the direction marks in the flue moving with the gas, including
+    // changes in draft during a stroke. This phase carries no energy.
+    t.flueTravel=(t.flueTravel+fraction)%24;
     var exhaust = gas[23] * fraction;
     t.exhaustKJ += exhaust; t.airLossKJ += exhaust;
     for (var i = 23; i > 0; i--) gas[i] += (gas[i-1] - gas[i]) * fraction;
@@ -21654,10 +21657,13 @@
     if(!p.visible||bathToolTouchControls()||bathDesk||bathSpecial||bathBusy()||bathTool.mode||
        p.mode!=='hand'||p.rack||p.silos||hearthPress||hearthDrag||!bathHouse)return '';
     var w={x:cam.x+p.x/worldScale,y:cam.y+p.y/worldScale};
+    var L=hearthRoomLayout();
+    if(!p.tools && hearthContains(L.scuttle,p.x,p.y))return 'Tap the bucket or drag a piece into the firebox.';
+    if(!p.tools && hearthContains(L.striker,p.x,p.y))return 'Tap the striker or swipe it over the fuel to make sparks.';
     if(hearthButtons.some(function(b){return hearthContains(b,p.x,p.y);}))return '';
     var lever=hearthTendAt(p);
     if(lever==='bellows')return 'Press the bellows down and let them spring open to draw in more air.';
-    if(lever==='door')return 'Tap the red handle or slide it up and down to adjust the grille.';
+    if(lever==='door')return 'Turn the round vent under the coals to change how fast they burn.';
     var g=bathGuestAt(w.x,w.y);
     if(g)return p3Name(g.s.id)+' · '+bathTrait(g)+' · '+bathMood(g)+'. Drag and release to toss.';
     if(bathBellAt(w))return p3InviteCandidate() ? 'Ring to welcome '+p3Name(p3InviteCandidate().id)+'.' : 'Toss a guest at the bell to record a trick.';
@@ -25065,12 +25071,6 @@
     soot.addColorStop(0.93, 'rgba(154,84,46,.08)');
     soot.addColorStop(1, 'rgba(20,13,11,.35)');
     c.fillStyle = soot; c.fillRect(brickLeft, ceiling, brickRight - brickLeft, HEARTH_FLOOR - ceiling);
-    if (options && options.lining) {
-      var bounds=HEARTH_FIRE_BOUNDS;
-      c.save(); c.imageSmoothingEnabled=false;
-      c.drawImage(options.lining,bounds.x,bounds.y,bounds.w,bounds.h);
-      c.restore();
-    }
     if (hot > 0.005) {
       var glow = c.createRadialGradient(HEARTH_WIDTH / 2, 180, 5, HEARTH_WIDTH / 2, 160, HEARTH_WIDTH * 0.61);
       glow.addColorStop(0, hearthArtColor(BLD.redBright, 0.44 * hot));
@@ -25180,8 +25180,8 @@
   function hearthDrawBoiler(c, L) {
     var drum = L.box.drum, F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
     var s = Math.max(0.18, Math.min(1.65, worldScale, (L.controls.y - L.station.y - 9) / 53));
-    var gas = bathThermal.flue, end = drum.x + 227*drum.sx;
-    var lid = drum.y + 53*drum.sy, width = curve.x1 - curve.x0;
+    var gas = bathThermal.flue, end = drum.x + 223*drum.sx;
+    var lid = drum.y + 23*drum.sy, width = curve.x1 - curve.x0;
     // The bath camera is normally stationary. Reuse normals and screen
     // positions across the metal, glow and strap passes and later frames.
     var key = [cam.x,cam.y,worldScale,s,curve.x0,curve.x1,curve.y0,curve.D].join(',');
@@ -25215,7 +25215,12 @@
       hearthIronBolt(c,-8,53,3.5); c.restore();
     }
     function supply() {
-      c.moveTo(end-12*s,lid);
+      // Take the hot outlet from the shoulder above the fuel, then
+      // turn up the side of the boiler to the long run under the liner.
+      c.moveTo(drum.x+188*drum.sx,drum.y+70*drum.sy);
+      c.arcTo(drum.x+211*drum.sx,drum.y+70*drum.sy,drum.x+211*drum.sx,lid,11*drum.sy);
+      c.arcTo(drum.x+211*drum.sx,lid,end,lid,11*drum.sy);
+      c.lineTo(end,lid);
       c.bezierCurveTo(end+24*s,lid,inlet.x-22*s,inlet.y-22*s,inlet.x,inlet.y);
     }
     function hairpin() {
@@ -25230,9 +25235,24 @@
     hairpin();
     for(i=71;i>=0;i--){p=at(i,1);c.lineTo(p.x,p.y);}
     exhaust();
-    stroke('#100f1a',21); stroke('#432322',17); stroke('#99502f',14);
-    stroke('#d08046',10); stroke('#6a3627',7);
-    stroke('#edaa64',1.5);
+    stroke('#12121a',21); stroke('#412727',17); stroke('#865039',13);
+    stroke('#693c30',10); stroke('#382225',6);
+    // Measure both runs once per camera layout. Each gas volume has
+    // its own brightness, but the moving streaks cross seams without
+    // restarting. The turn is a half circle of radius 12.
+    if(!hearthPipeCache.offsets){
+      var offsets=hearthPipeCache.offsets=new Float64Array(24), distance=0;
+      for(var run=0;run<2;run++){
+        var prev=at(run?72:0,run);
+        for(i=0;i<72;i++){
+          if(i%6===0)offsets[12*run+i/6]=distance;
+          p=at(run?71-i:i+1,run);
+          distance+=Math.hypot(p.x-prev.x,p.y-prev.y);
+          prev=p;
+        }
+        distance+=12*Math.PI*s;
+      }
+    }
     // A length of pipe only lights up once hot gas reaches that volume.
     for(var k=0;k<24;k++){
       if(gas[k]<0.001)continue;
@@ -25246,10 +25266,18 @@
       if(k===11)hairpin();
       if(k===23)exhaust();
       var hot=glow(k);
-      c.globalAlpha=hot*.18; stroke('#ff5521',24);
-      c.globalAlpha=hot; stroke('#ff661b',10); stroke('#ffcf66',5);
+      c.globalAlpha=hot*.11;stroke('#f06324',22);
+      c.globalAlpha=hot;stroke('#af4325',8);stroke('#ea7730',4);
+      // Short streaks move right on the hot pass and left on the return.
+      // A cold volume never lights up ahead of the simulated heat front.
+      c.globalAlpha=hot*.96;
+      c.setLineDash([8*s,50*s]);
+      c.lineDashOffset=hearthPipeCache.offsets[k]-bathThermal.flueTravel*29*s;
+      stroke('#ffd181',3); c.setLineDash([]);
     }
     c.globalAlpha=1;
+    strap({x:drum.x+211*drum.sx,y:drum.y+47*drum.sy,angle:Math.PI/2});
+    strap({x:drum.x+227*drum.sx,y:lid,angle:0});
     for(i=0;i<=72;i+=12) {strap(at(i,0));strap(at(i,1));}
     // Exhaust enters the wall, away from the bath and the guests.
     c.save(); c.translate(portX,portY); c.scale(s,s);
@@ -25257,7 +25285,7 @@
       c.fillStyle=['#130f18','#955831','#e2a762','#101923'][i];
       c.beginPath();c.arc(0,0,24-i*2.5,0,Math.PI*2);c.fill();
     }
-    c.globalAlpha=glow(23);c.fillStyle='#ff8839';c.fill();c.globalAlpha=1;
+    c.globalAlpha=glow(23)*.8;c.fillStyle='#da6130';c.fill();c.globalAlpha=1;
     for(i=-2;i<=2;i++){
       var a=15-i*i;
       bathWash(c,-a,i*6-2,a*2,4,['#97a5a1','#424d53','#20262c']);
@@ -25313,8 +25341,7 @@
   // Only the fire and the lip that catches its light change each frame.
   function hearthDrawCasing(c, box, bed, hover, integrated) {
     var profile = hearthCasingProfile(box, integrated);
-    var lining = integrated && typeof hearthDrumArt !== 'undefined' && hearthDrumArt && hearthDrumArt.lining;
-    hearthDrawFirebox(c, bed, box.x, box.y, box.w, box.h, hearthToolTime, { profile: profile, lining: lining });
+    hearthDrawFirebox(c, bed, box.x, box.y, box.w, box.h, hearthToolTime, { profile: profile });
     if (!integrated) return;
     var heat = Math.min(1, bed.heat * 1.6);
     if (heat > 0 || hover) {
@@ -25332,287 +25359,305 @@
       c.stroke(); c.restore();
     }
   }
-  // One 256 x 208 sprite for the boiler and masonry. Only the glass, dial,
-  // dampers, bellows and light from the coals need to move.
+  // Riveted iron jacket. The shell, flanges, soot and paint wear are
+  // painted once on a pixel grid. All instruments use the live bed.
   var hearthDrumArt = null;
-  function hearthMakeDrum(box, profile) {
-    var sprite = document.createElement('canvas');
-    sprite.width = 256; sprite.height = 208;
-    var c = sprite.getContext('2d'), drum = box.drum;
-    var ink = '#0d1019';
-    var iron = ['#11131e','#1b222c','#293541','#40505a','#647477','#94a09a','#c5c8ad'];
-    var cu = ['#291922','#462127','#6c2f27','#8f3d25','#af4e28','#cc6734','#e78843','#fba85e','#ffd185','#ffe9ae'];
+  function hearthMakeDrum() {
+    var sprite=document.createElement('canvas');
+    sprite.width=256;sprite.height=208;
+    var c=sprite.getContext('2d'), ink='#14151d';
+    var iron=['#1c1d25','#2b2c33','#383a40','#505054','#656261','#7c7870','#918b7e','#ada391','#bfb098'];
+    var rust=['#21191c','#382123','#502e28','#68392b','#814735','#945839','#ae7149','#bc885d','#c29976'];
     function rect(x,y,w,h,color) {
-      c.fillStyle = color; c.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h));
+      c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h));
+    }
+    function line(x,y,x2,y2,color,w) {
+      var n=Math.ceil(Math.max(Math.abs(x2-x),Math.abs(y2-y)))||1;
+      for(var i=0;i<=n;i++)rect(x+(x2-x)*i/n,y+(y2-y)*i/n,w||1,w||1,color);
     }
     function disc(x,y,r,color) {
-      for (var j=-r;j<=r;j++) {
-        var a=Math.floor(Math.sqrt(r*r-j*j)+0.3);
-        rect(x-a,y+j,2*a+1,1,color);
+      for(var i=-r;i<=r;i++){
+        var dx=Math.round(Math.sqrt(r*r-i*i));
+        rect(x-dx,y+i,2*dx+1,1,color);
       }
     }
-    function bolt(x,y) {
-      disc(x,y,2,ink);rect(x-1,y-1,3,3,iron[3]);rect(x-1,y-1,2,1,iron[5]);
+    function stud(x,y,p) {
+      disc(x,y+1,2,ink);rect(x-2,y-1,4,3,p[2]);rect(x-1,y-2,3,3,p[4]);rect(x,y-2,2,1,p[7]);
     }
-    function metal(x,y,w,h,p,vertical) {
-      var n=vertical?w:h;
+    function fitting(x,y,w,h,p) {
       rect(x-1,y-1,w+2,h+2,ink);
-      for(var i=0;i<n;i++){
-        var k=[2,4,6,5,4,3,2,1,1,3][Math.floor(i*10/n)];
-        var color=p===cu?cu[k+1]:iron[k];
-        if(vertical)rect(x+i,y,1,h,color);else rect(x,y+i,w,1,color);
+      rect(x,y,w,h,p[2]);rect(x+1,y,w-2,h-2,p[4]);
+      rect(x+1,y,Math.ceil(w*.24),h-1,p[3]);rect(x+Math.floor(w*.68),y,Math.ceil(w*.23),h-2,p[5]);
+      rect(x+2,y,w-4,1,p[6]);
+    }
+    function riser(x,y,w,h) {
+      rect(x-1,y,w+2,h,ink);
+      for(var i=0;i<w;i++){
+        var k=[1,2,3,3,4,4,5,5,5,6,5,3][Math.floor(i*12/w)];
+        rect(x+i,y,1,h,iron[k]);
+      }
+      for(i=0;i<3;i++)rect(x,y+h-10+2*i,w,1,'#281e2180');
+      fitting(x-4,y+h-5,w+8,7,iron);
+    }
+    // Supply riser, threaded couplings and a short return into the wall.
+    riser(78,0,22,32); fitting(72,0,34,7,iron);fitting(74,11,30,5,rust);
+    riser(154,0,16,31);fitting(150,3,24,6,iron);
+    // Feet and the wide floor flange leave room for the ash pit.
+    rect(42,201,164,6,'#090b13a6');
+    fitting(58,191,22,14,iron);fitting(169,191,22,14,iron);
+    // Each cast section has its own rounded shoulder, seam and pitting.
+    // Quantised diffuse shading keeps the worn jacket matte.
+    function section(x0,x1,top,bottom,bend,base) {
+      for(var x=x0;x<=x1;x++){
+        var u=(x-x0)/(x1-x0), arc=Math.round(bend*Math.sqrt(Math.max(0,4*u*(1-u))));
+        var y0=top+arc,y1=bottom+arc;
+        rect(x,y0-1,1,y1-y0+3,ink);
+        var tone=[1,2,3,3,4,4,4,5,5,5,6,6,6,7,7,6,5,3][Math.floor(u*17.99)];
+        var streak=hearthArtHash(x*107+top*3);
+        for(var y=y0;y<y1;y++){
+          var grain=hearthArtHash(117*x+1777*y), chip=hearthArtHash(131*(x>>2)+71*(y>>2));
+          var tint=tone+base+(y===y0?1:0)-(y>=y1-2?2:0);
+          if(streak>.92&&y-y0<streak*10&&grain<.75)tint--;
+          if(grain<.04||chip>.93&&grain<.42)tint--;
+          if(grain>.973)tint++;
+          var oxide=(y-y0<2||y1-y<3||streak>.96&&y-y0<16)&&chip+grain>1.23;
+          rect(x,y,1,1,(oxide?rust:iron)[Math.max(0,Math.min(7,tint))]);
+        }
       }
     }
-
-    // The stone plinth steps out at the left to support the bellows.
-    // Stagger the courses and break up a few of the exposed edges.
-    var clay=['#68332b','#743b30','#85432f','#70382e','#8b4832','#7c3d2f'];
-    var stone=['#45424a','#514d52','#585158','#484650','#4c494e','#534b4d'];
-    function course(x,y,end,w,h,grey,offset) {
-      var n=0;
-      while(x<end){
-        var span=Math.min(end-x,n===0&&offset?Math.ceil(w*.57):w);
-        if(end-x-span<10)span=end-x;
-        var k=Math.floor(hearthArtHash(351*x+91*y)*6);
-        rect(x,y,span,h,'#211922');
-        rect(x+1,y,span-1,h-1,grey?'#292834':'#412328');
-        rect(x+1,y+1,span-2,h-4,(grey?stone:clay)[k]);
-        rect(x+2,y+1,span-5,1,grey?'#847977':'#b46a46');
-        rect(x+2,y+2,1,h-6,grey?'#655f62':'#904c38');
-        rect(x+4+k,y+3,3,1,grey?'#6f6667':'#945339');
-        rect(x+span-5,y+h-5,3,2,grey?'#393440':'#55292a');
-        if(k===3)rect(x+span-6,y,3,2,'#251c23');
-        x+=span;n++;
+    // Slightly elliptical top casting. The seams line up with the studs.
+    for(var y=24;y<=44;y++){
+      var rx=Math.round(75*Math.sqrt(Math.max(0,1-Math.pow((y-35)/11,2))));
+      rect(124-rx,y,2*rx,1,ink);rect(125-rx,y,2*rx-2,1,iron[y<30?4:6]);
+      for(var sand=0;sand<rx*.15;sand++){
+        var grit=hearthArtHash(y*201+sand);
+        rect(125-rx+grit*(2*rx-4),y,2,1,grit<.45?iron[4]:iron[5]);
       }
     }
-    rect(6,199,244,8,'#090a14b8');
-    rect(24,86,222,119,ink);
-    for(var i=0;i<9;i++)course(26,90+i*12,244,29,12,false,i%2);
-    rect(23,90,222,6,'#150e1b99');
-    rect(236,92,8,101,'#1a101767');
-    rect(21,81,227,10,ink);
-    course(22,82,247,49,10,true);
-    rect(6,193,244,12,ink);course(7,194,249,43,11,true);
-    rect(8,204,241,1,iron[1]);
-    rect(5,181,70,14,ink);course(7,182,73,37,12,true);
-
-    // A shallow segmental arch of tapered firebricks over the iron
-    // throat. Draw at native resolution to keep the mortar one pixel wide.
-    var arch=['#aa5836','#93462d','#a35433','#b56037','#984b31'];
-    for(var y=85;y<179;y++)for(var x=47;x<=227;x++){
-      var dx=Math.abs(x-137), dy=Math.max(0,132-y);
-      var r=Math.pow(Math.pow(dx/86,3.3)+Math.pow(dy/45,3.3),1/3.3);
-      if(r>1.05)continue;
-      var inner=Math.pow(dx/71,3.3)+Math.pow(dy/31,3.3);
-      var joint=dy?Math.atan2(x-137,dy*2.7)*13/Math.PI+6.5:(y-132)/15;
-      var j=joint-Math.floor(joint), red=arch[Math.floor(joint)%arch.length];
-      if(inner<=1)red='#1b171e';
-      else if(r>1.012||j<.045)red='#291922';
-      else if(r>.986||j<.09)red='#d18a54';
-      else if(inner<1.2||j>.91)red='#5f3029';
-      rect(x,y,1,1,red);
+    fitting(68,30,41,7,iron);fitting(147,29,29,7,iron);
+    for(var i=0;i<5;i++){var sx=61+i*31;rect(sx,31+(i%2),6,5,iron[2]);rect(sx,31+(i%2),5,2,iron[6]);}
+    section(50,199,35,42,6,0);
+    section(51,198,43,68,6,0);
+    section(52,197,70,99,6,-1);
+    section(53,196,101,132,6,0);
+    section(54,195,134,142,6,-1);
+    section(56,193,144,185,6,0);
+    section(53,196,186,193,6,-1);
+    // Runoff below the inspection covers and along the cast seams.
+    for(i=0;i<21;i++){
+      var drop=hearthArtHash(i+97), px=61+Math.floor(125*drop);
+      var py=[47,75,105,151,177][i%5];
+      rect(px,py,1+i%2,6+Math.round(drop*7),'#3b2a2770');
     }
-    // The dark inner lip exactly follows the coal collision surface.
-    c.beginPath();
-    profile.sides.concat(profile.roof).forEach(function(p,index){
-      var px=(p[0]-drum.x)/drum.sx,py=(p[1]-drum.y)/drum.sy;
-      if(index)c.lineTo(px,py);else c.moveTo(px,py);
-    });
-    c.closePath();c.lineJoin='round';
-    function lip(w,color) {c.strokeStyle=color;c.lineWidth=w;c.stroke();}
-    lip(13,ink);lip(11,'#53403c');lip(8,'#382829');lip(5,ink);
-    // Long iron sill, ash pan, and the guide for the draught slide.
-    rect(61,178,154,16,ink);rect(63,179,150,1,iron[4]);
-    rect(65,181,146,11,iron[2]);rect(65,182,146,8,iron[1]);
-    for(i=0;i<20;i++)rect(69+i*7,182,4,8,ink);
-    rect(118,180,39,12,ink);metal(121,182,33,7,iron);
-    rect(125,184,25,5,ink);rect(127,187,21,1,iron[4]);
-    rect(220,99,16,80,ink);rect(221,100,14,77,iron[3]);
-    rect(222,101,2,74,iron[4]);rect(225,104,6,70,iron[0]);
-    bolt(228,103);bolt(228,174);
-    for(i=0;i<6;i++)rect(232,111+11*i,3,1,iron[5]);
-
-    // The left elbow dives into the brickwork behind the bellows.
-    // The right union sits on the centreline of the flue under the pool.
-    metal(9,70,13,19,cu,true);
-    var elbow=[0,3,2,1,2,3,4,5,6,7,8,7,5,3,0];
-    for(y=0;y<=25;y++)for(x=0;x<=25;x++){
-      var radius=Math.round(Math.hypot(x,y));
-      if(radius>=11&&radius<=25){
-        rect(33-x,71-y,1,1,cu[elbow[radius-11]]);
-        rect(33-x,88+y,1,1,cu[elbow[25-radius]]);
+    // Rear tie bolts and the vertical level glass on the left.
+    for(i=0;i<4;i++){
+      var by=[49,78,109,143][i];
+      fitting(49,by,12,7,iron);stud(55,by+3,iron);
+    }
+    rect(61,56,13,62,ink);rect(63,60,9,53,'#19282d');rect(63,61,1,50,'#719598');
+    fitting(59,55,16,7,iron);fitting(59,110,16,7,iron);
+    // Thermometer on its own elbow. The face is faded ivory.
+    rect(34,46,6,12,ink);rect(35,50,4,7,iron[4]);fitting(34,54,21,6,iron);
+    disc(36,34,19,ink);disc(35,33,17,iron[2]);disc(37,32,17,iron[5]);
+    disc(37,32,15,iron[0]);disc(37,32,13,'#a18967');disc(37,33,12,'#d4bf94');
+    for(i=-5;i<=5;i++){
+      var a=.44*i;
+      for(var j=i%2?10:8;j<=11;j++)rect(37+j*Math.sin(a),32-j*Math.cos(a),1,1,i>3?rust[4]:iron[1]);
+    }
+    rect(34,39,7,1,'#92744d');
+    // Cast clean-out covers and the deeper loading port. The lower
+    // plate carries the rotating register that meters air below the bed.
+    function casting(x,y,w,h) {
+      rect(x-2,y+2,w+4,h+3,'#170f16ad');rect(x,y-1,w,h+2,ink);rect(x-1,y,w+2,h,ink);
+      for(var j=0;j<h;j++)for(var i=0;i<w;i++){
+        var k=i<3||j>h-4?2:i<9?3:i>w*.76?5:4;
+        if(j===0||i===w-1)k=6;
+        var chip=hearthArtHash(x*59+(i>>1)*19+(j>>1)*233), grain=hearthArtHash(139*i+43*j);
+        if(grain<.11)k--;else if(grain>.93)k++;
+        rect(x+i,y+j,1,1,chip>.90&&grain<.5?iron[Math.min(k,5)]:rust[k]);
       }
     }
-    metal(5,77,21,7,iron);
-    rect(33,95,14,23,ink);rect(34,97,11,19,iron[2]);bolt(39,99);bolt(39,113);
-    metal(31,100,10,12,cu);metal(32,98,5,16,iron,true);
-    metal(31,47,20,13,cu);metal(29,44,7,19,iron,true);
-    metal(206,46,28,15,cu);metal(224,42,8,23,iron,true);
-    // Two bolted saddles support a horizontal rolled copper pressure vessel.
+    casting(103,49,81,18);
+    rect(110,52,66,10,rust[3]);rect(111,53,64,8,rust[4]);
+    for(i=0;i<10;i++)rect(141-i,51+i,6,1,rust[2]);
+    stud(108,58,iron);stud(179,58,iron);
+    casting(86,72,106,66);
+    rect(89,75,98,57,ink);rect(91,77,94,54,rust[1]);
     for(i=0;i<2;i++){
-      x=i?177:74;
-      rect(x-14,66,29,16,ink);rect(x-10,68,21,12,iron[2]);
-      metal(x-17,77,35,5,iron);bolt(x-13,79);bolt(x+13,79);
+      fitting(82,80+i*36,8,14,iron);fitting(188,85+i*32,9,7,rust);
+      stud(193,88+i*32,iron);
     }
-    // Cylindrical shell and spun end caps. Long bands of reflected light
-    // wrap around the ends. The three broken glints repeat the windows.
-    for(y=25;y<=81;y++){
-      var v=(y-53)/28, half=Math.round(22*Math.sqrt(1-v*v));
-      rect(55-half,y-1,140+2*half,3,ink);
-    }
-    for(y=26;y<=80;y++){
-      v=(y-53)/27;half=Math.round(21*Math.sqrt(1-v*v));
-      for(x=57-half;x<=192+half;x++){
-        var u=(x<57?x-57:x>192?x-192:0)/21;
-        var z=Math.sqrt(Math.max(0,1-u*u-v*v));
-        var k=3.1+z*1.55-v*2.35-u*1.65;
-        var stripe=Math.abs(v+.48-.26*u*u);
-        if(stripe<.13)k+=1.35;
-        if(stripe<.045)k+=1.1;
-        if(v>.23)k-=1;
-        if(v>.72)k+=1.4;
-        if(v>.86)k-=1;
-        if(v<-.88)k-=1.5;
-        if(u>.75&&z<.33)k+=2;
-        if(hearthArtHash(17*x+101*y)>.987)k-=.6;
-        rect(x,y,1,1,cu[Math.max(1,Math.min(8,Math.floor(k)))]);
-      }
-    }
-    rect(58,26,134,1,cu[8]);rect(74,27,87,1,cu[6]);
-    for(i=0;i<3;i++){
-      x=92+i*24;
-      for(y=0;y<6-i;y++){
-        rect(x-y,36+y,19-i*3,1,y<2?cu[7]:cu[8]);
-        if(y===4)rect(x-y,36+y,13-i*2,1,cu[9]);
-      }
-    }
-    rect(82,45,51,1,cu[6]);rect(142,45,14,1,cu[6]);
-    rect(85,67,83,1,cu[3]);rect(95,74,62,1,cu[5]);
-    // Seams on the two spun caps, then the two retaining straps.
+    // A heavy lower sill with individual air slots just under the fuel.
+    rect(93,130,91,9,ink);rect(93,130,91,1,iron[4]);
+    for(i=0;i<13;i++)rect(94+i*7,132,3,6,iron[2]);
+    casting(88,141,94,36);
     for(i=0;i<2;i++){
-      x=i?193:56;
-      rect(x-1,27,3,52,cu[2]);rect(x,28,1,47,cu[6]);
-      for(y=33;y<77;y+=10){rect(x-1,y,3,3,cu[1]);rect(x-1,y,2,1,cu[7]);}
-      x=i?177:74;
-      rect(x-6,23,13,56,ink);rect(x+7,26,3,50,'#26131c77');
-      for(y=24;y<78;y++){
-        var shade=y<27?3:y<34?4:y<41?5:y<45?4:y<57?3:y<70?2:1;
-        rect(x-5,y,11,1,iron[shade]);rect(x-4,y,1,1,iron[shade+1]);rect(x+4,y,2,1,iron[shade-1]);
-      }
-      bolt(x,32);bolt(x,58);bolt(x,73);
+      fitting(177,143+i*24,11,8,iron);stud(183,146+i*24,rust);
+      stud(93,145+i*27,iron);
     }
-    // Water glass with two short stand-offs and a recessed blue backing.
-    rect(83,32,14,44,cu[1]);rect(85,34,10,40,'#0b2331');
-    rect(85,36,1,34,'#77a19a');metal(82,31,15,6,iron);metal(82,70,15,5,iron);
-    // A capped relief stem on the left. The thermometer is on its own
-    // short neck, clear of the light on the barrel.
-    metal(58,12,8,13,cu,true);metal(54,21,16,5,iron);metal(53,9,18,6,iron);
-    metal(150,11,10,15,cu,true);metal(145,22,20,5,iron);
-    disc(155,17,16,ink);disc(155,16,15,iron[5]);disc(155,17,14,iron[3]);
-    disc(155,16,13,ink);disc(155,16,11,'#c2baa3');disc(155,17,10,'#f7e4bf');
-    for(i=-4;i<=4;i++){
-      var a=i*.55;
-      for(j=8;j<=10;j++)rect(155+j*Math.sin(a),16-j*Math.cos(a),1,1,i>2?'#ac3723':iron[1]);
-    }
-    // Two receding rows of refractory bricks, clipped to the working
-    // opening at draw time. The centre is transparent over the back wall.
-    var lining=document.createElement('canvas');
-    lining.width=132;lining.height=74;c=lining.getContext('2d');
-    for(y=0;y<74;y++)for(x=0;x<132;x++){
-      dx=Math.abs(x-66);dy=Math.max(0,47-y);
-      var depth=Math.hypot(dx/65,dy/48);
-      if(depth<.72)continue;
-      var course2=depth>.88;
-      var seam=dy?Math.atan2(x-66,dy*1.36)*12/Math.PI+6:(y-47)/13+12;
-      if(!course2)seam+=.5;
-      var tint=course2?'#3c2929':'#271e22';
-      if(depth<.745||course2&&depth<.91)tint=course2?'#62392d':'#48302a';
-      if(depth>1.07||seam%1<.085)tint='#19141b';
-      rect(x,y,1,1,tint);
-    }
-    return {shell:sprite,lining:lining};
+    // Draft linkage, tension spring and inspection tag.
+    line(38,61,85,176,ink,3);line(39,61,86,176,iron[5]);
+    for(i=0;i<8;i++)line(39+i,66+i*2,43+i,64+i*2,iron[3],2);
+    rect(91,158,17,9,rust[1]);for(i=0;i<6;i++)rect(93+i*2,157,1,10,iron[5]);
+    rect(154,153,21,14,rust[2]);rect(155,154,19,12,'#957658');
+    for(i=0;i<3;i++)rect(159,157+i*3,11-2*i,1,'#553d32');
+    stud(156,160,iron);stud(173,160,iron);
+    // Grey iron backing keeps the round air holes visible in daylight.
+    disc(132,160,21,rust[1]);disc(132,159,20,iron[1]);disc(132,159,19,rust[5]);disc(132,159,17,ink);
+    // A small foot board and bracket carry the leather bellows.
+    fitting(8,182,66,6,iron);fitting(14,188,8,14,iron);fitting(56,188,8,14,iron);
+    rect(8,201,63,4,ink);rect(9,201,61,1,iron[4]);
+    // The air trunk leads from the bellows into the register.
+    rect(59,165,60,11,ink);rect(60,166,58,8,iron[3]);rect(60,168,58,4,iron[0]);
+    fitting(80,164,6,12,iron);
+    return sprite;
   }
   function hearthDrawDrum(c,L,bed) {
     var d=L.box.drum;
-    if(!hearthDrumArt)hearthDrumArt=hearthMakeDrum(L.box,hearthCasingProfile(L.box,true));
+    if(!hearthDrumArt)hearthDrumArt=hearthMakeDrum();
     c.save();c.translate(d.x,d.y);c.scale(d.sx,d.sy);
     c.imageSmoothingEnabled=false;
-    c.drawImage(hearthDrumArt.shell,0,0);
-    // Level glass shares the bath's measured fill. Tick marks stay
-    // visible when the vessel is empty.
-    var level=Math.round(30*Math.min(1,Math.max(0,bathWater/BATH_FILL)));
+    // Flanged connections into the underside of the deck.
+    var capY=(L.landingY-d.y)/d.sy;
+    for(var post=0;post<2;post++){
+      var px=post?154:78,w=post?16:22;
+      c.fillStyle='#16161e';c.fillRect(px-1,capY,w+2,1-capY);
+      c.fillStyle='#484649';c.fillRect(px,capY+1,w,-capY);
+      c.fillStyle='#69655f';c.fillRect(px+w*.65,capY+1,w*.24,-capY);
+      c.fillStyle='#282529';c.fillRect(px-4,capY,w+8,2);
+    }
+    c.drawImage(hearthDrumArt,0,0);
+    // Water rises in the glass with the fill. The needle measures the
+    // actual copper, so it can lead the water temperature on the HUD.
+    var level=Math.round(47*Math.min(1,Math.max(0,bathWater/BATH_FILL)));
     if(level){
-      c.fillStyle='#238d96';c.fillRect(86,69-level,8,level);
-      c.fillStyle='#6eddd2';c.fillRect(87,69-level,2,level);
-      c.fillStyle='#d1fff1';c.fillRect(86,69-level,8,1);
+      c.fillStyle='#307d80';c.fillRect(64,109-level,8,level);
+      c.fillStyle='#6cc5bb';c.fillRect(65,109-level,2,level);
+      c.fillStyle='#bde0cd';c.fillRect(64,109-level,8,1);
     }
-    for(var i=0;i<6;i++){c.fillStyle='#d5c490';c.fillRect(91,42+i*5,3,1);}
-    // Same 20-88 C scale as the old copper thermometer.
-    var a=-2.24+4.48*Math.min(1,Math.max(0,(bathThermal.copperC-20)/68));
-    c.fillStyle='#a12d24';
-    for(i=-2;i<=7;i++)c.fillRect(154+Math.round(i*Math.sin(a)),15-Math.round(i*Math.cos(a)),2,2);
-    c.fillStyle='#321b1a';c.fillRect(153,14,4,4);
-    c.fillStyle='#eea74f';c.fillRect(154,15,2,2);
-    // A warm underglow on the copper between the two iron saddles.
-    if(bed.heat>0.01){
-      c.fillStyle=hearthArtColor('#fc7030',bed.heat*.32);c.fillRect(82,76,89,3);
-      c.fillStyle=hearthArtColor('#ffb34a',bed.heat*.6);c.fillRect(99,79,52,1);
-    }
-    // Reflected firelight follows the active parts of the grate.
-    for(i=0;i<20;i++){
-      if(i>=7 && i<=12)continue;
-      var x=69+7*i, heat=0;
+    for(var i=0;i<6;i++){c.fillStyle='#c6be9b';c.fillRect(69,65+i*8,3,1);}
+    var a=-2.2+4.4*Math.min(1,Math.max(0,(bathThermal.copperC-20)/68));
+    c.fillStyle='#933720';
+    for(i=-2;i<=9;i++)c.fillRect(36+Math.round(i*Math.sin(a)),31-Math.round(i*Math.cos(a)),2,2);
+    c.fillStyle='#352422';c.fillRect(35,30,4,4);
+    // Reflected firelight follows individual coals above the grate.
+    for(i=0;i<13;i++){
+      var x=97+7*i,heat=0;
       for(var j=0;j<bed.chunks.length;j++){
         var b=bed.chunks[j];
         if(b.held||!b.lit||b.ash)continue;
-        var dx=(d.x+x*d.sx-L.box.x)*HEARTH_WIDTH/L.box.w-b.x, dy=HEARTH_FLOOR-b.y;
+        var dx=(d.x+x*d.sx-L.box.x)*HEARTH_WIDTH/L.box.w-b.x,dy=HEARTH_FLOOR-b.y;
         heat+=b.heat*8400/(8400+dx*dx+dy*dy);
       }
       if(heat>0){
-        c.fillStyle=hearthArtColor('#ff812e',Math.min(1,heat));c.fillRect(x,182,4,8);
-        c.fillStyle=hearthArtColor('#ffca56',Math.min(1,heat*.7));c.fillRect(x,182,4,2);
+        c.fillStyle=hearthArtColor('#f0762b',Math.min(1,heat));c.fillRect(x,132,4,6);
+        c.fillStyle=hearthArtColor('#ffc35c',Math.min(1,heat*.7));c.fillRect(x,132,4,2);
       }
     }
-    if(hearthHand.rake){c.fillStyle='#ffe397';c.fillRect(121,182,33,2);}
+    if(hearthHand.rake){c.fillStyle='#d69955';c.fillRect(96,138,84,2);}
     c.restore();
   }
 
   function hearthDrawDamper(c,box,door,t,hover) {
-    var d=box.drum, handleY=(door.y-d.y)/d.sy;
-    // The grille retracts behind the arch. Clip against the same profile
-    // as the fire so no bars hang in the air when fully open.
-    var closed=(Math.cos(t.angle)-Math.cos(HEARTH_OPEN_ANGLE))/(1-Math.cos(HEARTH_OPEN_ANGLE));
-    if(closed>.005){
-      c.save();
-      hearthCasingPath(c,hearthCasingProfile(box,true),true);c.clip();
-      c.translate(d.x,d.y);c.scale(d.sx,d.sy);
-      var y=99+closed*75;
-      for(var i=-5;i<=5;i++){
-        if(!i)continue;
-        var x=137+i*11;
-        c.fillStyle='#0d1019';c.fillRect(x-2,99,4,y-99);
-        c.fillStyle='#556064';c.fillRect(x-1,99,1,y-99);
-        c.fillStyle='#292f38';c.fillRect(x,99,1,y-99);
-      }
-      c.fillStyle='#100f19';c.fillRect(67,y-2,140,6);
-      c.fillStyle='#455058';c.fillRect(67,y-1,140,3);
-      c.fillStyle='#8f8977';c.fillRect(67,y-1,140,1);
-      c.restore();
-    }
-    // Sliding cast-iron shoe and a red wooden grip on the right jamb.
+    var d=box.drum, bed=hearthBeds.boiler, open=hearthDraftFraction(t.angle);
+    var air=Math.min(1,bed.air*2)*(.48+.52*open);
     c.save();c.translate(d.x,d.y);c.scale(d.sx,d.sy);
-    c.translate(228,Math.round(handleY));
-    c.fillStyle='#0e111a';c.fillRect(-10,-8,20,17);
-    c.fillStyle='#58666b';c.fillRect(-9,-7,18,12);
-    c.fillStyle='#a0a99e';c.fillRect(-8,-7,16,1);
-    c.fillStyle='#1a171c';c.fillRect(-14,-4,29,11);
-    c.fillStyle='#821e1e';c.fillRect(-13,-3,27,8);
-    c.fillStyle='#d33b20';c.fillRect(-12,-3,25,6);
-    c.fillStyle=hover?'#c0fff1':'#ff8760';c.fillRect(-11,-2,23,2);
-    for(var side=-11;side<=11;side+=22){
-      c.fillStyle='#251e20';c.fillRect(side-1,-4,3,10);
-      c.fillStyle='#c68a4c';c.fillRect(side,-3,2,7);
-      c.fillStyle='#ffce83';c.fillRect(side,-2,2,2);
+    if(air>.01){
+      // A compression stroke pushes air through the horizontal inlet
+      // and up through the grate. Closing the register reduces the flow.
+      var flow=t.airTravel;
+      c.fillStyle=hearthArtColor('#acddda',air);
+      for(var i=0;i<4;i++){
+        var x=64+Math.floor((flow+12*i)%48);
+        c.fillRect(x,169,6,2);
+      }
+      for(i=0;i<5;i++){
+        var lift=(flow*.56+i*7)%16;
+        c.fillStyle=hearthArtColor('#b2dcdb',air*(1-lift/16));
+        c.fillRect(109+14*i,140-Math.floor(lift),2,4);
+      }
+    }
+    // Three ports sit behind a second perforated disc. The overlap is
+    // the same open fraction used by the combustion model.
+    c.translate((door.x-d.x)/d.sx,(door.y-d.y)/d.sy);
+    function sector(a,b,r,color) {
+      if(b<=a)return;
+      c.beginPath();c.moveTo(0,0);c.arc(0,0,r,a,b);c.closePath();
+      c.fillStyle=color;c.fill();
+    }
+    var step=Math.PI/3, rot=step*(1-open);
+    sector(0,6.29,16,'#5f3327');
+    for(i=0;i<3;i++){
+      var start=2*i*step-.53;
+      sector(start+rot,start+rot+step,15,'#372225');
+      sector(start+rot,start+step,15,'#14141b');
+      if(bed.heat>.01)sector(start+rot,start+step,14,hearthArtColor('#ed6927',bed.heat*.76));
+    }
+    c.rotate(rot);
+    for(i=0;i<3;i++){
+      c.rotate(step*2);
+      c.fillStyle='#a16846';c.fillRect(4,-1,12,2);
+    }
+    sector(0,6.29,5,'#281a1c');sector(0,6.29,3,'#977253');
+    // Offset crank with a worn wooden knob. It follows the hand.
+    c.rotate(-.52);
+    c.fillStyle='#191b21';c.fillRect(3,-3,18,6);
+    c.fillStyle='#6c6960';c.fillRect(4,-2,16,3);
+    c.translate(19,0);
+    sector(0,6.29,5.5,'#1b1519');sector(0,6.29,4.2,hover?'#f6cd79':'#b4532d');
+    c.fillStyle=hover?'#fff3c7':'#de9460';c.fillRect(-2,-3,4,2);
+    c.restore();
+  }
+
+  // The scuttle and flint use the same button handlers as the tool
+  // rail. Nothing is spent until a piece actually enters the chamber.
+  function hearthDrawSupplies(c,L,guide) {
+    var d=L.box.drum, bin=L.scuttle, flint=L.striker, h=hearthHand;
+    function over(r) { return h.visible&&!bathToolTouchControls()&&hearthContains(r,h.x,h.y); }
+    function place(r) {
+      c.save();c.translate(r.cx,r.cy);c.scale(d.sx,d.sy);
+    }
+    var count=hearthMaterialCount(h.material);
+    var dragging=hearthPress&&hearthPress.action==='drop'&&hearthPress.dragging;
+    var lit=over(bin)||guide.action==='drop';
+    place(bin);
+    // Splayed iron pail with a wire bail and the selected stock.
+    c.lineWidth=2;c.strokeStyle='#75695e';
+    c.beginPath();c.arc(0,-3,20,Math.PI,Math.PI*2);c.stroke();
+    c.fillStyle='#14151b';c.fillRect(-23,-8,46,12);
+    if(count>0){
+      var piece=hearthRackIcon(h.material), pile=Math.min(5,count)-(dragging?1:0);
+      for(var j=0;j<pile;j++){
+        var xy=[[-11,-7],[3,-10],[14,-6],[-6,-16],[9,-15]][j];
+        c.save();c.translate(xy[0],xy[1]);c.rotate(j*2.3);
+        hearthDrawCoal(c,piece,0,0,10/piece.r,hearthToolTime);c.restore();
+      }
+    }
+    function side(x0,x1,x2,x3,color) {
+      c.fillStyle=color;c.beginPath();c.moveTo(x0,-5);c.lineTo(x1,-5);
+      c.lineTo(x2,21);c.lineTo(x3,21);c.closePath();c.fill();
+    }
+    side(-24,24,20,-20,'#10111b');side(-22,22,18,-18,'#505254');
+    side(-22,-10,-8,-18,'#373842');side(9,18,14,7,'#696965');
+    c.fillStyle='#323339';c.fillRect(-20,15,40,2);
+    c.fillStyle='#191822';c.fillRect(-25,-7,50,6);c.fillRect(-20,20,40,4);
+    c.fillStyle=lit?'#e1ac63':'#887a69';c.fillRect(-24,-6,48,2);c.fillRect(-19,20,38,1);
+    hearthIronBolt(c,0,2,2.5);c.restore();
+    place(flint);
+    var ready=guide.fuel>guide.lit, glow=over(flint)||ready;
+    // Rest the striker on a bracket within reach of the fuel port.
+    c.fillStyle='#14151d';c.fillRect(-34,7,56,8);
+    c.fillStyle='#46454a';c.fillRect(-31,8,51,5);
+    c.fillStyle=glow?'#dfa360':'#817b72';c.fillRect(-31,8,51,2);
+    c.fillStyle='#302d33';c.fillRect(-26,12,8,11);
+    c.beginPath();c.moveTo(-23,21);c.lineTo(2,13);c.strokeStyle='#383841';c.lineWidth=3;c.stroke();
+    hearthIronBolt(c,-22,18,2);
+    if(!hearthPress||hearthPress.action!=='light'||!hearthPress.dragging){
+      hearthDrawStriker(c,-1,-3,.75,0);
+      if(ready){
+        var sz=1+Math.round(2*(1+Math.sin(hearthToolTime*5)));
+        c.fillStyle='#ffcd73';c.fillRect(-4,-12-sz,2,sz*2+1);c.fillRect(-3-sz,-12,sz*2+1,2);
+      }
     }
     c.restore();
   }
@@ -25874,11 +25919,25 @@
     c.save(); c.translate(x, y); c.scale(scale, scale);
     c.fillStyle = BLD.outline; c.beginPath(); c.moveTo(-19, 7); c.lineTo(-10, -12); c.lineTo(7, -8);
     c.lineTo(14, 9); c.lineTo(-6, 16); c.closePath(); c.fill();
-    c.fillStyle = BLD.stoneLight; c.beginPath(); c.moveTo(-14, 5); c.lineTo(-8, -8); c.lineTo(4, -5);
-    c.lineTo(7, 7); c.lineTo(-4, 11); c.closePath(); c.fill();
-    c.strokeStyle = BLD.outline; c.lineWidth = 8; c.beginPath();
-    c.moveTo(10 + stroke * 8, -18); c.lineTo(24 + stroke * 8, -6); c.lineTo(14 + stroke * 8, 5); c.stroke();
-    c.strokeStyle = BLD.metalLight; c.lineWidth = 4; c.stroke(); c.restore();
+    c.fillStyle = '#777878'; c.fill(); c.strokeStyle = BLD.outline; c.lineWidth = 3; c.stroke();
+    c.beginPath();c.moveTo(-16,5);c.lineTo(-9,-9);c.lineTo(-3,-5);c.lineTo(0,6);c.lineTo(-7,10);c.closePath();
+    c.fillStyle='#a9a599';c.fill();
+    c.fillStyle='#ccc3a7';c.fillRect(-11,-5,4,3);
+    c.beginPath();c.moveTo(-1,-6);c.lineTo(4,-7);c.lineTo(11,7);c.lineTo(1,8);c.closePath();
+    c.fillStyle='#565158';c.fill();
+    // Curved steel striker with a bound handle. Same silhouette on the
+    // shelf, in the hand and in the toolbar.
+    c.beginPath();c.moveTo(7+stroke*8,-14);c.lineTo(20,-9);
+    c.quadraticCurveTo(27,1,15,10);c.lineTo(9,10);
+    c.lineCap='round';c.strokeStyle=BLD.outline;c.lineWidth=8;c.stroke();
+    c.strokeStyle='#888c89';c.lineWidth=4;c.stroke();
+    c.strokeStyle='#c9c6aa';c.lineWidth=1;c.stroke();
+    c.translate(21,0);c.rotate(.35);
+    c.fillStyle='#251e20';c.fillRect(-4,-8,9,14);
+    c.fillStyle='#884d32';c.fillRect(-3,-7,7,12);
+    c.fillStyle='#ba7950';c.fillRect(-2,-7,2,12);
+    c.fillStyle='#4e3226';c.fillRect(-3,-4,7,1);c.fillRect(-3,1,7,1);
+    c.restore();
   }
   function hearthFuelRackRect(L) {
     // The usual tray stops above the readings. With the browser bars
@@ -26625,18 +26684,31 @@
     var station = { x: 0, y: floor, w: w, h: Math.max(0, h - floor) };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
     var bodyWidth = Math.max(88, w * 0.61);
-    // Fit the drum as one unit. The cutaway, slide, bellows and pipe
+    // Fit the drum as one unit. The cutaway, draft wheel, bellows and pipe
     // socket all use the same 256 by 208 drawing coordinates.
     var end = (curve.x0 - cam.x) * worldScale - Math.max(12, 34 * worldScale);
     var free = controls.y - landingY, inset = compact ? 6 : 13;
     var sy = Math.max(0.2, Math.min((end - 8) / 256, (free - inset * 2) / 208));
-    var sx = Math.min((end - 6) / 256, sy * 1.22);
+    var sx = Math.min((end - 6) / 256, sy * 1.12);
     var drum = { x:(end - 256*sx)*0.54, y:landingY + (free - 208*sy)*0.5, sx:sx, sy:sy };
-    var outerW = 132*sx, outerH = 74*sy;
-    var left = drum.x + 71*sx, outerY = drum.y + 104*sy;
+    var outerW = 92*sx, outerH = 52*sy;
+    var left = drum.x + 92*sx, outerY = drum.y + 78*sy;
     var box = { x: left + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
       w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
       drum: drum, bowl: { x: left, y: outerY, w: outerW, h: outerH } };
+    // Keep the equipment to the right of the loading port. On very
+    // short screens there is room for the striker beside the bucket.
+    var sw=Math.max(44,52*sx), sh=Math.max(44,56*sy);
+    var cx=Math.max(drum.x+227*sx, left+outerW+sw/2+1, drum.x+132*sx+23+sw/2,89+sw/2);
+    var floorY=controls.y-3, cy=Math.min(drum.y+179*sy,floorY-sh/2);
+    var compactRow=cy-sh/2-44<landingY;
+    function supply(action,x,y,height) {
+      return {action:action, cx:x, cy:y, x:x-sw/2, y:y-height/2, w:sw, h:height};
+    }
+    var scuttle=supply('drop',cx,cy,sh);
+    var strikerH=Math.max(44,40*sy);
+    var striker=supply('light',compactRow?cx+sw:cx,compactRow?cy:
+      Math.min(drum.y+106*sy,cy-(sh+strikerH)/2-1),strikerH);
     function slot(index, count) {
       var cols = Math.min(count, Math.max(1, Math.floor((panelWidth + gap) / (44 + gap))));
       var width = (panelWidth + gap) / cols - gap;
@@ -26650,7 +26722,7 @@
     if (bathMode && typeof hearthCasingProfile === 'function') hearthChamberSetLayout(box, true);
     return { w: w, h: h, top: 0, footer: h, station: station, scene: scene, box: box, controls: controls,
       bin: bin, pump: pump, action: action, ash: ash, tools: tools, water: water, fill: fill,
-      bodyWidth: bodyWidth,
+      bodyWidth: bodyWidth, landingY:landingY, scuttle:scuttle, striker:striker,
       compact: compact, touch: !!isMobile, mobile: false, wide: true, side: false, landscape: false };
   }
   function hearthDrawHeldFuel(c, L) {
@@ -26737,7 +26809,7 @@
         var available = HEARTH_MATERIAL_ORDER.some(function (id) { return hearthMaterial(id).role === 'fuel' && hearthMaterialCount(id); });
         return available ? next('fuels', 'Choose a fuel from the rack to heat the bath.') : next('', 'Get coal in Build → Stock or mine some in the valley.');
       }
-      return next('drop', 'Add one piece of ' + hearthMaterial(current).label.toLowerCase() + ' or drag it into the firebox.');
+      return next('drop', 'Tap the bucket or drag ' + hearthMaterial(current).label.toLowerCase() + ' into the firebox.');
     }
     if (!lit) {
       if (!hearthHasTool('flint')) return next('', 'Mine stone for flint. The steel striker is here.');
@@ -26877,6 +26949,7 @@
     hearthDrawCasing(c, box, bed, bathBoilerHover, true);
     if (typeof hearthTendDraw === 'function') hearthTendDraw(c, L);
     var rack = L.controls, guide = bathGuide(), a = guide.action;
+    if (bathMainRoomVisible()) hearthDrawSupplies(c,L,guide);
     var padding = L.compact ? 5 : 11;
     bathInteriorTimber(c, rack.x - padding, rack.y - padding, rack.w + padding * 2, rack.h + padding * 2);
     c.fillStyle = '#201916'; c.fillRect(rack.x - padding + 3, rack.y - padding + 3, rack.w + 2 * padding - 6, rack.h + 2 * padding - 6);
@@ -26912,6 +26985,9 @@
       bathControl(c, L.tools[4], poker ? 'poker' : 'tools', poker ? 'Stow poker' : 'Tools', a === 'ash' || poker);
     }
     if (bathMainRoomVisible()) {
+      if (!hearthHand.rack && !hearthHand.silos && !hearthHand.tools && !bathTool.mode) {
+        hearthButtons.push(L.scuttle,L.striker);
+      }
       var pt = bathTapPoint(), radius = Math.max(22, 23 * worldScale);
       hearthButtons.push({action: 'fill', x: (pt.x - cam.x) * worldScale - radius,
         y: (pt.y - 20 - cam.y) * worldScale - radius, w: radius * 2, h: radius * 2});
@@ -26919,38 +26995,45 @@
     hearthDrawHeldFuel(c, L);
     c.restore();
   }
-  /* ---- Grille, leather bellows and poker. All use the existing boiler. ---- */
-  // Tending input is transient. A new bed starts with a raised grille and
+  /* ---- Rotary draft vent, leather bellows and poker. All use the existing boiler. ---- */
+  // Tending input is transient. A new bed starts with an open vent and
   // no attached hand. Momentum, air, ash and burning fuel use the bed save.
   var HEARTH_OPEN_ANGLE = 1.48, HEARTH_BELLOWS_TRAVEL = 27;
   function hearthTending() {
     var bed = hearthBeds.boiler;
     if (!bed.tending) bed.tending = {
       hand: null, angle: HEARTH_OPEN_ANGLE, spin: 0, raised: true,
-      fold: 0, rebound: 0, air: bed.air, embers: 0, tip: null, hot: 0, sound: 0
+      fold: 0, rebound: 0, air: bed.air, airTravel: 0, setting: HEARTH_OPEN_ANGLE, embers: 0, tip: null, hot: 0, sound: 0
     };
     return bed.tending;
   }
   function hearthTendBusy() { return !!hearthTending().hand; }
   function hearthTendSqueeze() { return hearthTending().fold; }
+  function hearthDraftFraction(angle) {
+    return (1-Math.cos(angle))/(1-Math.cos(HEARTH_OPEN_ANGLE));
+  }
   function hearthTendLayout(L) {
-    var drum = L.box.drum, end = drum.x + 69*drum.sx;
-    var w = Math.max(44, 68*drum.sx);
-    var h = Math.max(44, 60*drum.sy);
-    var hinge = drum.y + 106*drum.sy, span = 59*drum.sy;
-    var y = hinge + span * Math.cos(hearthTending().angle);
+    var drum=L.box.drum, sx=drum.sx, sy=drum.sy;
+    var bx=drum.x+69*sx, bw=Math.max(44,68*sx), bh=Math.max(44,60*sy);
+    var x=drum.x+132*sx, y=drum.y+159*sy;
+    var w=Math.max(44,50*sx), h=Math.max(44,42*sy);
+    // On a phone let the hit area grow down into the plinth, not up
+    // into the fuel. A tap on a coal must still pick up that coal.
+    var top=Math.min(L.controls.y-h-1,Math.max(y-h/2,L.box.bowl.y+L.box.bowl.h));
+    var left=Math.max(44,x-w/2);
+    if(bx>left)bx=left;
     return {
-      bellows: { x: Math.max(0,end-w), y: Math.min(L.controls.y-h-2, drum.y+152*drum.sy-h/2), w:w, h:h },
-      door: { x: drum.x + 228*drum.sx, y:y, hinge:hinge, span:span, sx:drum.sx, sy:drum.sy }
+      bellows: {x:Math.max(0,bx-bw),y:Math.min(L.controls.y-bh-2,drum.y+152*sy-bh/2),w:bw,h:bh},
+      door: {x:x,y:y,sx:sx,sy:sy,span:Math.max(18,26*sy),
+        bowl:L.box.bowl, hit:{x:left,y:top,w:w,h:h}}
     };
   }
-  function hearthSlideAt(p,d) {
-    var dx = p.x - d.x, dy = p.y - d.y;
-    return Math.abs(dx) <= Math.max(22, 16*d.sx) && Math.abs(dy) <= Math.max(22, 9*d.sy);
+  function hearthVentAt(p,d) {
+    return hearthContains(d.hit,p.x,p.y) && !hearthContains(d.bowl,p.x,p.y);
   }
   function hearthTendAt(p) {
     var layout = hearthTendLayout(hearthRoomLayout()), d = layout.door;
-    if (hearthSlideAt(p,d)) return 'door';
+    if (hearthVentAt(p,d)) return 'door';
     return hearthContains(layout.bellows, p.x, p.y) ? 'bellows' : '';
   }
   function hearthTipPoint(p, r) {
@@ -26968,7 +27051,7 @@
       t.tip = { x: at.x, y: at.y, tx: at.x, ty: at.y, vx: 0, vy: 0, release: 0 };
     } else if (tool !== 'bellows' && tool !== 'door') return false;
     t.hand = { id: id, tool: tool, x: p.x, y: p.y, moved: false,
-      angle: t.angle, aim: t.angle, span: layout.door.span,
+      angle: t.angle, aim: t.angle, span: layout.door.span, wheel: layout.door,
       stroke: Math.max(16, HEARTH_BELLOWS_TRAVEL * L.box.drum.sy), dose: 0 };
     return true;
   }
@@ -26981,30 +27064,39 @@
       var at = hearthTipPoint(p, hearthRoomLayout().box);
       t.tip.tx = at.x; t.tip.ty = at.y;
       if (Math.hypot(p.x - h.x, dy) > 2) h.moved = true;
+    } else if (h.tool === 'door') {
+      if (!h.moved && Math.hypot(p.x-h.x,dy)<=4) return true;
+      h.moved=true;
+      var d=h.wheel, dx0=(h.x-d.x)/d.sx, dy0=(h.y-d.y)/d.sy;
+      var dx1=(p.x-d.x)/d.sx, dy1=(p.y-d.y)/d.sy;
+      // Drag the rim clockwise to close. A press near the centre also
+      // accepts a straight vertical stroke on a small touch screen.
+      var turn=dy/h.span;
+      if(Math.hypot(dx0,dy0)>7 && Math.hypot(dx1,dy1)>4){
+        turn=Math.atan2(dx0*dy1-dy0*dx1,dx0*dx1+dy0*dy1)/(Math.PI/3);
+      }
+      var opening=Math.max(0,Math.min(1,hearthDraftFraction(h.angle)-turn));
+      h.aim=Math.acos(1-opening*(1-Math.cos(HEARTH_OPEN_ANGLE)));
     } else if (Math.abs(dy) > 4 || h.moved) {
       h.moved = true;
-      if (h.tool === 'door') {
-        h.aim = Math.acos(Math.max(Math.cos(HEARTH_OPEN_ANGLE), Math.min(1, Math.cos(h.angle) + dy / h.span)));
-      } else {
-        // A check valve delivers air only during compression. Moving the
-        // lever back up reloads the bellows for another stroke in one drag.
-        if (dy < 0) { h.y = p.y; dy = 0; }
-        var fold = Math.min(1, dy / h.stroke), push = Math.max(0, fold - t.fold);
-        t.fold = fold; t.rebound = 0;
-        if (push > 0) {
-          var bed = hearthBeds.boiler;
-          bed.air = t.air = Math.min(1, bed.air + push * 0.82);
-          h.dose += push;
-          if (h.dose >= 0.22) {
-            if (t.sound <= 0) {
-              sfxPlay('air-pulse', { gain: 0.1 + 0.14 * fold, rate: 0.78 + 0.28 * fold });
-              t.sound = 0.20;
-            }
-            h.dose %= 0.22;
-            for (var i = 0; i < bed.chunks.length; i++) {
-              var b = bed.chunks[i];
-              if (b.lit && !b.held && !b.ash) hearthSparks(bed, b.x, b.y - b.r * 0.6, 1, 0.8 + t.fold);
-            }
+      // A check valve delivers air only during compression. Moving the
+      // lever back up reloads the bellows for another stroke in one drag.
+      if (dy < 0) { h.y = p.y; dy = 0; }
+      var fold = Math.min(1, dy / h.stroke), push = Math.max(0, fold - t.fold);
+      t.fold = fold; t.rebound = 0;
+      if (push > 0) {
+        var bed = hearthBeds.boiler;
+        bed.air = t.air = Math.min(1, bed.air + push * 0.82);
+        h.dose += push;
+        if (h.dose >= 0.22) {
+          if (t.sound <= 0) {
+            sfxPlay('air-pulse', { gain: 0.1 + 0.14 * fold, rate: 0.78 + 0.28 * fold });
+            t.sound = 0.20;
+          }
+          h.dose %= 0.22;
+          for (var i = 0; i < bed.chunks.length; i++) {
+            var b = bed.chunks[i];
+            if (b.lit && !b.held && !b.ash) hearthSparks(bed, b.x, b.y - b.r * 0.6, 1, 0.8 + t.fold);
           }
         }
       }
@@ -27017,10 +27109,14 @@
     if (!bathMode || gamePaused || bathFading) return hearthTendCancel();
     hearthTendMove(p, id);
     if (h.tool === 'door') {
-      t.raised = h.moved ? h.aim > 1.01 : !t.raised;
+      t.setting = h.moved ? h.aim : t.raised ? 0 : HEARTH_OPEN_ANGLE;
+      t.raised = t.setting > 1.01;
       if (!h.moved) t.spin = t.raised ? 3 : -1;
       if (typeof bathSetNotice === 'function') {
-        bathSetNotice(t.raised ? 'Grille open. More air reaches the fire.' : 'Grille lowered. The fire burns more slowly.');
+        var fraction = hearthDraftFraction(t.setting);
+        bathSetNotice(fraction>.98 ? 'Vent open. More air reaches the fire.' :
+          fraction<.02 ? 'Vent closed. The fire burns more slowly.' :
+          'Vent '+Math.round(100*fraction)+'% open. Turn it to adjust the fire.');
         bathNoticeT = 2;
       }
     } else if (h.tool === 'bellows') {
@@ -27103,9 +27199,9 @@
     t.hot *= Math.exp(-dt * 0.72);
     t.sound = Math.max(0, t.sound - dt);
     for (var n = 0; n < steps; n++) {
-      // Gravity lowers the iron leaf. A sprung catch holds it above the grate.
-      if (holding || t.raised) {
-        var aim = holding ? h.aim : HEARTH_OPEN_ANGLE;
+      // Ease the cast shutter onto its stop or the setting left by the hand.
+      if (holding || t.setting > 0) {
+        var aim = holding ? h.aim : t.setting;
         t.spin += ((aim - t.angle) * (holding ? 510 : 144) - t.spin * (holding ? 32 : 15)) * step;
       } else t.spin -= (23 * Math.sin(t.angle) + 3.6 * t.spin) * step;
       t.angle += t.spin * step;
@@ -27126,8 +27222,9 @@
         if (t.tip.release > 0 && (t.tip.release -= step) <= 0) t.tip = null;
       }
     }
-    // The perforated leaf restricts the real supply but never seals the room.
-    var open = (1 - Math.cos(t.angle)) / (1 - Math.cos(HEARTH_OPEN_ANGLE));
+    // The auxiliary draft can close while the coals retain natural air.
+    var open = hearthDraftFraction(t.angle);
+    if (bed.air>.005) t.airTravel=(t.airTravel+dt*(52+145*bed.air)*(.48+.52*open))%1200;
     if (typeof hearthFireDamper !== 'undefined') hearthFireDamper = 0.48 + 0.52 * open;
     bed.air *= Math.exp(-dt * (1 - open) * 0.75); t.air = bed.air;
     if (!bathMode || bathFading) return;
@@ -27183,14 +27280,14 @@
     }
     function board() {
       bar(-60,-4,65,9,ink);bar(-59,-3,63,7,'#633122');
-      bar(-59,-3,62,4,'#a35932');bar(-58,-3,60,1,active?'#b3f2e7':'#e09b56');
+      bar(-59,-3,62,4,'#a35932');bar(-58,-3,60,1,active?'#b3f2e7':'#ad7e51');
       for(var i=-45;i<=-11;i+=34){
         bar(i,-4,5,9,ink);bar(i+1,-3,3,7,'#465157');bar(i+1,-2,3,2,'#98a49d');
       }
     }
     // A fixed pipe under the coals, with an iron collar at the air inlet.
-    bar(58,41,25,12,ink);bar(60,42,22,9,'#8f4328');
-    bar(60,43,22,5,'#c97336');bar(60,43,21,2,'#ffbf70');
+    bar(58,41,25,12,ink);bar(60,42,22,9,'#55413a');
+    bar(60,43,22,5,'#372925');bar(60,42,21,1,'#97715a');
     bar(73,39,6,16,ink);bar(74,40,4,13,'#465056');bar(74,42,4,3,'#9da49c');
     c.save();c.translate(60,47);
     var endX=-44*Math.cos(angle), endY=-44*Math.sin(angle);
@@ -27203,14 +27300,14 @@
       c.lineTo(x1,y1);c.lineTo(-3,6-next*9);c.closePath();
       c.fillStyle='#502122';c.fill();c.strokeStyle=ink;c.lineWidth=1.5;c.stroke();
       c.beginPath();c.moveTo(lipX,lipY);c.lineTo(x1,y1);c.lineTo(-5,6-next*9);
-      c.fillStyle='#9c4330';c.fill();
+      c.fillStyle='#7c4231';c.fill();
       c.beginPath();c.moveTo(lipX,lipY);c.lineTo(-11,5-next*11);
-      c.lineWidth=1;c.strokeStyle='#da8051';c.stroke();
+      c.lineWidth=1;c.strokeStyle='#b16943';c.stroke();
     }
     c.save();c.translate(0,8);board();c.restore();
     c.rotate(angle);c.translate(0,-4);board();
     bar(-63,-5,17,10,ink);bar(-62,-4,15,8,'#85482b');
-    bar(-62,-4,15,5,'#bd733f');bar(-61,-3,13,2,active?'#b3f2e7':'#ffbe6d');
+    bar(-62,-4,15,5,'#bd733f');bar(-61,-3,13,2,active?'#b3f2e7':'#c39669');
     c.restore();
     hearthIronBolt(c,60,47,6);
   }
@@ -27220,7 +27317,7 @@
     var t = hearthTending(), d = hearthTendLayout(L).door, r = L.box;
     var s = Math.max(0.46, Math.min(1.3, r.drum.sy*0.6));
     var handle = !!(t.hand && t.hand.tool === 'door') || (hearthHand.visible && !bathToolTouchControls() &&
-      hearthSlideAt(hearthHand,d));
+      hearthVentAt(hearthHand,d));
     c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
     hearthDrawDamper(c,r,d,t,handle);
     var tip = t.tip;

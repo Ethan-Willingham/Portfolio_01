@@ -22,16 +22,24 @@ function setup(width = 1000, height = 750) {
 }
 const close = (a,b,eps=1e-6) => assert(Math.abs(a-b)<eps, a+' vs '+b);
 
-for (const size of [[568,320],[844,390],[1280,900],[1920,1080]]) {
+for (const size of [[568,218],[568,320],[844,390],[1280,900],[1920,1080],[375,820]]) {
   const {s,L,bed,tick} = setup(...size);
   const {door:d,bellows:r} = s.hearthTendLayout(L);
   assert(r.x >= 0 && r.y + r.h < L.controls.y && r.w >= 44 && r.h >= 44, 'clear of controls');
   const drum = L.box.drum;
   assert(drum.x >= 0 && drum.y + drum.sy*208 < L.controls.y, 'drum clears controls');
-  assert(d.x > L.box.bowl.x + L.box.bowl.w, 'slide beside firebox');
+  const bowl = L.box.bowl;
+  assert(d.y > bowl.y+bowl.h && d.x > bowl.x && d.x < bowl.x+bowl.w,'intake below coals');
+  for(const a of [r,d.hit,L.scuttle,L.striker]){
+    assert(a.w>=44 && a.h>=44 && a.x>=0 && a.x+a.w<=L.w && a.y+a.h<L.controls.y,'control fits');
+    for(const b of [r,d.hit,L.scuttle,L.striker]){
+      if(a!==b)assert(a.x+a.w<=b.x+.01||b.x+b.w<=a.x+.01||a.y+a.h<=b.y+.01||b.y+b.h<=a.y+.01,'separate targets');
+    }
+  }
+  assert.equal(s.hearthTendAt({x:d.x,y:bowl.y+bowl.h-2}),'','coals stay reachable');
   assert.equal(s.hearthTendAt(d), 'door');
-  assert.equal(s.hearthTendAt({x:d.x+21,y:d.y+21}), 'door', 'touch target');
-  assert.equal(s.hearthTendAt({x:d.x+15*drum.sx,y:d.y}), 'door', 'end of red handle');
+  assert.equal(s.hearthTendAt({x:d.hit.x+d.hit.w-1,y:d.hit.y+d.hit.h-1}), 'door', 'touch target');
+  assert.equal(s.hearthTendAt({x:d.x+15*drum.sx,y:d.y}), 'door', 'vent handle');
   assert(s.hearthTendDown(d, 17, ''));
   assert(!s.hearthTendMove({x:1,y:1}, 18));
   assert(!s.hearthTendUp(d, 18));
@@ -39,7 +47,7 @@ for (const size of [[568,320],[844,390],[1280,900],[1920,1080]]) {
   const down = {x:d.x, y:d.y+d.span};
   s.hearthTendMove(down, 17);
   tick(3);
-  assert(s.hearthTending().angle > 0 && s.hearthTending().angle < 1.48, 'weighted hinge follows the hand');
+  assert(s.hearthTending().angle > 0 && s.hearthTending().angle < 1.48, 'cast wheel follows the hand');
   s.hearthTendUp(down, 17); tick(75);
   assert(s.hearthTending().angle < .05);
   assert(s.hearthFireDamper > 0 && s.hearthFireDamper < .6);
@@ -47,6 +55,13 @@ for (const size of [[568,320],[844,390],[1280,900],[1920,1080]]) {
   assert(s.hearthTendDown(closed, 19, ''));
   assert(s.hearthTendUp(closed, 19)); tick(60);
   assert(s.hearthFireDamper > .98, 'tap to latch open');
+  if (drum.sy>.48) {
+    const rim=a=>({x:d.x+19*drum.sx*Math.cos(a),y:d.y+19*drum.sy*Math.sin(a)});
+    assert(s.hearthTendDown(rim(-Math.PI/6),25,''));
+    assert(s.hearthTendUp(rim(0),25)); tick(75);
+    close(s.hearthDraftFraction(s.hearthTending().angle),.5,.015);
+    close(s.hearthFireDamper,.74,.015);
+  }
   const p = {x:r.x+r.w*.5, y:r.y+r.h*.5};
   assert.equal(s.hearthTendAt(p), 'bellows');
   assert(s.hearthTendDown(p, 20, ''));
@@ -65,7 +80,7 @@ for (const size of [[568,320],[844,390],[1280,900],[1920,1080]]) {
   s.hearthTendMove(up, 21); close(bed.air,1);
   assert(s.hearthTendCancel()); assert(!s.hearthTendUp(pressed, 21));
   assert(!s.hearthTendBusy());
-  console.log('PASS hinge, latch, air, tap and repeated bellows strokes at '+size.join('x'));
+  console.log('PASS rotary vent, targeting, air, tap and repeated bellows strokes at '+size.join('x'));
 }
 {
   const {s,bed,point,tick} = setup();

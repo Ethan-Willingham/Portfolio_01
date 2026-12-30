@@ -1,35 +1,42 @@
-  /* ---- Grille, leather bellows and poker. All use the existing boiler. ---- */
-  // Tending input is transient. A new bed starts with a raised grille and
+  /* ---- Rotary draft vent, leather bellows and poker. All use the existing boiler. ---- */
+  // Tending input is transient. A new bed starts with an open vent and
   // no attached hand. Momentum, air, ash and burning fuel use the bed save.
   var HEARTH_OPEN_ANGLE = 1.48, HEARTH_BELLOWS_TRAVEL = 27;
   function hearthTending() {
     var bed = hearthBeds.boiler;
     if (!bed.tending) bed.tending = {
       hand: null, angle: HEARTH_OPEN_ANGLE, spin: 0, raised: true,
-      fold: 0, rebound: 0, air: bed.air, embers: 0, tip: null, hot: 0, sound: 0
+      fold: 0, rebound: 0, air: bed.air, airTravel: 0, setting: HEARTH_OPEN_ANGLE, embers: 0, tip: null, hot: 0, sound: 0
     };
     return bed.tending;
   }
   function hearthTendBusy() { return !!hearthTending().hand; }
   function hearthTendSqueeze() { return hearthTending().fold; }
+  function hearthDraftFraction(angle) {
+    return (1-Math.cos(angle))/(1-Math.cos(HEARTH_OPEN_ANGLE));
+  }
   function hearthTendLayout(L) {
-    var drum = L.box.drum, end = drum.x + 69*drum.sx;
-    var w = Math.max(44, 68*drum.sx);
-    var h = Math.max(44, 60*drum.sy);
-    var hinge = drum.y + 106*drum.sy, span = 59*drum.sy;
-    var y = hinge + span * Math.cos(hearthTending().angle);
+    var drum=L.box.drum, sx=drum.sx, sy=drum.sy;
+    var bx=drum.x+69*sx, bw=Math.max(44,68*sx), bh=Math.max(44,60*sy);
+    var x=drum.x+132*sx, y=drum.y+159*sy;
+    var w=Math.max(44,50*sx), h=Math.max(44,42*sy);
+    // On a phone let the hit area grow down into the plinth, not up
+    // into the fuel. A tap on a coal must still pick up that coal.
+    var top=Math.min(L.controls.y-h-1,Math.max(y-h/2,L.box.bowl.y+L.box.bowl.h));
+    var left=Math.max(44,x-w/2);
+    if(bx>left)bx=left;
     return {
-      bellows: { x: Math.max(0,end-w), y: Math.min(L.controls.y-h-2, drum.y+152*drum.sy-h/2), w:w, h:h },
-      door: { x: drum.x + 228*drum.sx, y:y, hinge:hinge, span:span, sx:drum.sx, sy:drum.sy }
+      bellows: {x:Math.max(0,bx-bw),y:Math.min(L.controls.y-bh-2,drum.y+152*sy-bh/2),w:bw,h:bh},
+      door: {x:x,y:y,sx:sx,sy:sy,span:Math.max(18,26*sy),
+        bowl:L.box.bowl, hit:{x:left,y:top,w:w,h:h}}
     };
   }
-  function hearthSlideAt(p,d) {
-    var dx = p.x - d.x, dy = p.y - d.y;
-    return Math.abs(dx) <= Math.max(22, 16*d.sx) && Math.abs(dy) <= Math.max(22, 9*d.sy);
+  function hearthVentAt(p,d) {
+    return hearthContains(d.hit,p.x,p.y) && !hearthContains(d.bowl,p.x,p.y);
   }
   function hearthTendAt(p) {
     var layout = hearthTendLayout(hearthRoomLayout()), d = layout.door;
-    if (hearthSlideAt(p,d)) return 'door';
+    if (hearthVentAt(p,d)) return 'door';
     return hearthContains(layout.bellows, p.x, p.y) ? 'bellows' : '';
   }
   function hearthTipPoint(p, r) {
@@ -47,7 +54,7 @@
       t.tip = { x: at.x, y: at.y, tx: at.x, ty: at.y, vx: 0, vy: 0, release: 0 };
     } else if (tool !== 'bellows' && tool !== 'door') return false;
     t.hand = { id: id, tool: tool, x: p.x, y: p.y, moved: false,
-      angle: t.angle, aim: t.angle, span: layout.door.span,
+      angle: t.angle, aim: t.angle, span: layout.door.span, wheel: layout.door,
       stroke: Math.max(16, HEARTH_BELLOWS_TRAVEL * L.box.drum.sy), dose: 0 };
     return true;
   }
@@ -60,30 +67,39 @@
       var at = hearthTipPoint(p, hearthRoomLayout().box);
       t.tip.tx = at.x; t.tip.ty = at.y;
       if (Math.hypot(p.x - h.x, dy) > 2) h.moved = true;
+    } else if (h.tool === 'door') {
+      if (!h.moved && Math.hypot(p.x-h.x,dy)<=4) return true;
+      h.moved=true;
+      var d=h.wheel, dx0=(h.x-d.x)/d.sx, dy0=(h.y-d.y)/d.sy;
+      var dx1=(p.x-d.x)/d.sx, dy1=(p.y-d.y)/d.sy;
+      // Drag the rim clockwise to close. A press near the centre also
+      // accepts a straight vertical stroke on a small touch screen.
+      var turn=dy/h.span;
+      if(Math.hypot(dx0,dy0)>7 && Math.hypot(dx1,dy1)>4){
+        turn=Math.atan2(dx0*dy1-dy0*dx1,dx0*dx1+dy0*dy1)/(Math.PI/3);
+      }
+      var opening=Math.max(0,Math.min(1,hearthDraftFraction(h.angle)-turn));
+      h.aim=Math.acos(1-opening*(1-Math.cos(HEARTH_OPEN_ANGLE)));
     } else if (Math.abs(dy) > 4 || h.moved) {
       h.moved = true;
-      if (h.tool === 'door') {
-        h.aim = Math.acos(Math.max(Math.cos(HEARTH_OPEN_ANGLE), Math.min(1, Math.cos(h.angle) + dy / h.span)));
-      } else {
-        // A check valve delivers air only during compression. Moving the
-        // lever back up reloads the bellows for another stroke in one drag.
-        if (dy < 0) { h.y = p.y; dy = 0; }
-        var fold = Math.min(1, dy / h.stroke), push = Math.max(0, fold - t.fold);
-        t.fold = fold; t.rebound = 0;
-        if (push > 0) {
-          var bed = hearthBeds.boiler;
-          bed.air = t.air = Math.min(1, bed.air + push * 0.82);
-          h.dose += push;
-          if (h.dose >= 0.22) {
-            if (t.sound <= 0) {
-              sfxPlay('air-pulse', { gain: 0.1 + 0.14 * fold, rate: 0.78 + 0.28 * fold });
-              t.sound = 0.20;
-            }
-            h.dose %= 0.22;
-            for (var i = 0; i < bed.chunks.length; i++) {
-              var b = bed.chunks[i];
-              if (b.lit && !b.held && !b.ash) hearthSparks(bed, b.x, b.y - b.r * 0.6, 1, 0.8 + t.fold);
-            }
+      // A check valve delivers air only during compression. Moving the
+      // lever back up reloads the bellows for another stroke in one drag.
+      if (dy < 0) { h.y = p.y; dy = 0; }
+      var fold = Math.min(1, dy / h.stroke), push = Math.max(0, fold - t.fold);
+      t.fold = fold; t.rebound = 0;
+      if (push > 0) {
+        var bed = hearthBeds.boiler;
+        bed.air = t.air = Math.min(1, bed.air + push * 0.82);
+        h.dose += push;
+        if (h.dose >= 0.22) {
+          if (t.sound <= 0) {
+            sfxPlay('air-pulse', { gain: 0.1 + 0.14 * fold, rate: 0.78 + 0.28 * fold });
+            t.sound = 0.20;
+          }
+          h.dose %= 0.22;
+          for (var i = 0; i < bed.chunks.length; i++) {
+            var b = bed.chunks[i];
+            if (b.lit && !b.held && !b.ash) hearthSparks(bed, b.x, b.y - b.r * 0.6, 1, 0.8 + t.fold);
           }
         }
       }
@@ -96,10 +112,14 @@
     if (!bathMode || gamePaused || bathFading) return hearthTendCancel();
     hearthTendMove(p, id);
     if (h.tool === 'door') {
-      t.raised = h.moved ? h.aim > 1.01 : !t.raised;
+      t.setting = h.moved ? h.aim : t.raised ? 0 : HEARTH_OPEN_ANGLE;
+      t.raised = t.setting > 1.01;
       if (!h.moved) t.spin = t.raised ? 3 : -1;
       if (typeof bathSetNotice === 'function') {
-        bathSetNotice(t.raised ? 'Grille open. More air reaches the fire.' : 'Grille lowered. The fire burns more slowly.');
+        var fraction = hearthDraftFraction(t.setting);
+        bathSetNotice(fraction>.98 ? 'Vent open. More air reaches the fire.' :
+          fraction<.02 ? 'Vent closed. The fire burns more slowly.' :
+          'Vent '+Math.round(100*fraction)+'% open. Turn it to adjust the fire.');
         bathNoticeT = 2;
       }
     } else if (h.tool === 'bellows') {
@@ -182,9 +202,9 @@
     t.hot *= Math.exp(-dt * 0.72);
     t.sound = Math.max(0, t.sound - dt);
     for (var n = 0; n < steps; n++) {
-      // Gravity lowers the iron leaf. A sprung catch holds it above the grate.
-      if (holding || t.raised) {
-        var aim = holding ? h.aim : HEARTH_OPEN_ANGLE;
+      // Ease the cast shutter onto its stop or the setting left by the hand.
+      if (holding || t.setting > 0) {
+        var aim = holding ? h.aim : t.setting;
         t.spin += ((aim - t.angle) * (holding ? 510 : 144) - t.spin * (holding ? 32 : 15)) * step;
       } else t.spin -= (23 * Math.sin(t.angle) + 3.6 * t.spin) * step;
       t.angle += t.spin * step;
@@ -205,8 +225,9 @@
         if (t.tip.release > 0 && (t.tip.release -= step) <= 0) t.tip = null;
       }
     }
-    // The perforated leaf restricts the real supply but never seals the room.
-    var open = (1 - Math.cos(t.angle)) / (1 - Math.cos(HEARTH_OPEN_ANGLE));
+    // The auxiliary draft can close while the coals retain natural air.
+    var open = hearthDraftFraction(t.angle);
+    if (bed.air>.005) t.airTravel=(t.airTravel+dt*(52+145*bed.air)*(.48+.52*open))%1200;
     if (typeof hearthFireDamper !== 'undefined') hearthFireDamper = 0.48 + 0.52 * open;
     bed.air *= Math.exp(-dt * (1 - open) * 0.75); t.air = bed.air;
     if (!bathMode || bathFading) return;
@@ -262,14 +283,14 @@
     }
     function board() {
       bar(-60,-4,65,9,ink);bar(-59,-3,63,7,'#633122');
-      bar(-59,-3,62,4,'#a35932');bar(-58,-3,60,1,active?'#b3f2e7':'#e09b56');
+      bar(-59,-3,62,4,'#a35932');bar(-58,-3,60,1,active?'#b3f2e7':'#ad7e51');
       for(var i=-45;i<=-11;i+=34){
         bar(i,-4,5,9,ink);bar(i+1,-3,3,7,'#465157');bar(i+1,-2,3,2,'#98a49d');
       }
     }
     // A fixed pipe under the coals, with an iron collar at the air inlet.
-    bar(58,41,25,12,ink);bar(60,42,22,9,'#8f4328');
-    bar(60,43,22,5,'#c97336');bar(60,43,21,2,'#ffbf70');
+    bar(58,41,25,12,ink);bar(60,42,22,9,'#55413a');
+    bar(60,43,22,5,'#372925');bar(60,42,21,1,'#97715a');
     bar(73,39,6,16,ink);bar(74,40,4,13,'#465056');bar(74,42,4,3,'#9da49c');
     c.save();c.translate(60,47);
     var endX=-44*Math.cos(angle), endY=-44*Math.sin(angle);
@@ -282,14 +303,14 @@
       c.lineTo(x1,y1);c.lineTo(-3,6-next*9);c.closePath();
       c.fillStyle='#502122';c.fill();c.strokeStyle=ink;c.lineWidth=1.5;c.stroke();
       c.beginPath();c.moveTo(lipX,lipY);c.lineTo(x1,y1);c.lineTo(-5,6-next*9);
-      c.fillStyle='#9c4330';c.fill();
+      c.fillStyle='#7c4231';c.fill();
       c.beginPath();c.moveTo(lipX,lipY);c.lineTo(-11,5-next*11);
-      c.lineWidth=1;c.strokeStyle='#da8051';c.stroke();
+      c.lineWidth=1;c.strokeStyle='#b16943';c.stroke();
     }
     c.save();c.translate(0,8);board();c.restore();
     c.rotate(angle);c.translate(0,-4);board();
     bar(-63,-5,17,10,ink);bar(-62,-4,15,8,'#85482b');
-    bar(-62,-4,15,5,'#bd733f');bar(-61,-3,13,2,active?'#b3f2e7':'#ffbe6d');
+    bar(-62,-4,15,5,'#bd733f');bar(-61,-3,13,2,active?'#b3f2e7':'#c39669');
     c.restore();
     hearthIronBolt(c,60,47,6);
   }
@@ -299,7 +320,7 @@
     var t = hearthTending(), d = hearthTendLayout(L).door, r = L.box;
     var s = Math.max(0.46, Math.min(1.3, r.drum.sy*0.6));
     var handle = !!(t.hand && t.hand.tool === 'door') || (hearthHand.visible && !bathToolTouchControls() &&
-      hearthSlideAt(hearthHand,d));
+      hearthVentAt(hearthHand,d));
     c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
     hearthDrawDamper(c,r,d,t,handle);
     var tip = t.tip;

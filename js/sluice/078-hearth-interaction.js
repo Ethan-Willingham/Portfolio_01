@@ -177,11 +177,25 @@
     c.save(); c.translate(x, y); c.scale(scale, scale);
     c.fillStyle = BLD.outline; c.beginPath(); c.moveTo(-19, 7); c.lineTo(-10, -12); c.lineTo(7, -8);
     c.lineTo(14, 9); c.lineTo(-6, 16); c.closePath(); c.fill();
-    c.fillStyle = BLD.stoneLight; c.beginPath(); c.moveTo(-14, 5); c.lineTo(-8, -8); c.lineTo(4, -5);
-    c.lineTo(7, 7); c.lineTo(-4, 11); c.closePath(); c.fill();
-    c.strokeStyle = BLD.outline; c.lineWidth = 8; c.beginPath();
-    c.moveTo(10 + stroke * 8, -18); c.lineTo(24 + stroke * 8, -6); c.lineTo(14 + stroke * 8, 5); c.stroke();
-    c.strokeStyle = BLD.metalLight; c.lineWidth = 4; c.stroke(); c.restore();
+    c.fillStyle = '#777878'; c.fill(); c.strokeStyle = BLD.outline; c.lineWidth = 3; c.stroke();
+    c.beginPath();c.moveTo(-16,5);c.lineTo(-9,-9);c.lineTo(-3,-5);c.lineTo(0,6);c.lineTo(-7,10);c.closePath();
+    c.fillStyle='#a9a599';c.fill();
+    c.fillStyle='#ccc3a7';c.fillRect(-11,-5,4,3);
+    c.beginPath();c.moveTo(-1,-6);c.lineTo(4,-7);c.lineTo(11,7);c.lineTo(1,8);c.closePath();
+    c.fillStyle='#565158';c.fill();
+    // Curved steel striker with a bound handle. Same silhouette on the
+    // shelf, in the hand and in the toolbar.
+    c.beginPath();c.moveTo(7+stroke*8,-14);c.lineTo(20,-9);
+    c.quadraticCurveTo(27,1,15,10);c.lineTo(9,10);
+    c.lineCap='round';c.strokeStyle=BLD.outline;c.lineWidth=8;c.stroke();
+    c.strokeStyle='#888c89';c.lineWidth=4;c.stroke();
+    c.strokeStyle='#c9c6aa';c.lineWidth=1;c.stroke();
+    c.translate(21,0);c.rotate(.35);
+    c.fillStyle='#251e20';c.fillRect(-4,-8,9,14);
+    c.fillStyle='#884d32';c.fillRect(-3,-7,7,12);
+    c.fillStyle='#ba7950';c.fillRect(-2,-7,2,12);
+    c.fillStyle='#4e3226';c.fillRect(-3,-4,7,1);c.fillRect(-3,1,7,1);
+    c.restore();
   }
   function hearthFuelRackRect(L) {
     // The usual tray stops above the readings. With the browser bars
