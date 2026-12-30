@@ -53,10 +53,12 @@ for (const size of [[568,320],[844,390],[1280,900],[1920,1080]]) {
   s.hearthTendUp(p,20); close(bed.air,.48); tick(40);
   assert(s.hearthTendSqueeze() < .01);
   bed.air = 0;
-  const up = {x:p.x,y:p.y+r.h*.25}, pressed = {x:p.x,y:p.y+r.h};
+  const travel = Math.max(16, 27*drum.sy);
+  const up = {x:p.x,y:p.y+travel*.3}, pressed = {x:p.x,y:p.y+travel};
+  assert.equal(s.hearthTendAt({x:drum.x+28*drum.sx, y:drum.y+130*drum.sy}), 'bellows');
   assert(s.hearthTendDown(p, 21, 'bellows'));
   s.hearthTendMove(up, 21); const small = bed.air;
-  assert(small > .15 && small < .3);
+  close(s.hearthTendSqueeze(), .3); close(small, .3*.82);
   s.hearthTendMove(pressed, 21); close(bed.air,.82);
   s.hearthTendMove(pressed, 21); close(bed.air,.82);
   s.hearthTendMove(p, 21); close(bed.air,.82);

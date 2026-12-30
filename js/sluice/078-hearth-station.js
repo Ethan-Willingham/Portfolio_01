@@ -215,16 +215,8 @@
         var piece = hearthRackIcon(h.material);
         hearthDrawCoal(c, piece, 0, 0, 15 / piece.r, hearthToolTime);
       } else if (icon === 'air') {
-        var air = Math.max(0, hearthBeds.boiler.air, typeof hearthTendSqueeze === 'function' ? hearthTendSqueeze() : 0);
-        c.rotate(-0.18);
-        c.fillStyle = '#7e3425'; c.fillRect(-13,-7+6*air,25,15-6*air);
-        c.fillStyle = '#e2794e'; c.fillRect(-12,1,21,2);
-        for (var k = 0; k < 2; k++) {
-          var lift = k ? 6 : -10 + 7*air;
-          c.fillStyle = '#ba6936'; c.fillRect(-16,lift,29,5);
-          c.fillStyle = '#ffdb8c'; c.fillRect(-16,lift,29,2);
-        }
-        c.fillStyle = '#dbc988'; c.fillRect(12,-1,6,5);
+        c.scale(0.46,0.46); c.translate(-28,-39);
+        hearthDrawBellows(c, hearthTendSqueeze(), false);
       } else hearthDrawStriker(c,-2,0,0.7,hearthToolPulse);
       c.restore();
       var key = {fill:'W',drop:'C',light:'F',pump:'B'}[action], keyW = key && r.w>=230 && !isMobile ? 49 : 0;

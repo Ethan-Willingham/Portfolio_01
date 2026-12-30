@@ -41,7 +41,7 @@
       c.closePath();
     }
   }
-  // The enamel housing and its raised bezel are cached at sprite size.
+  // The copper shell and its raised bezel are cached at sprite size.
   // Only the fire and the lip that catches its light change each frame.
   function hearthDrawCasing(c, box, bed, hover, integrated) {
     var profile = hearthCasingProfile(box, integrated);

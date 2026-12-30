@@ -1,7 +1,7 @@
   /* ---- Grille, leather bellows and poker. All use the existing boiler. ---- */
   // Tending input is transient. A new bed starts with a raised grille and
   // no attached hand. Momentum, air, ash and burning fuel use the bed save.
-  var HEARTH_OPEN_ANGLE = 1.48;
+  var HEARTH_OPEN_ANGLE = 1.48, HEARTH_BELLOWS_TRAVEL = 27;
   function hearthTending() {
     var bed = hearthBeds.boiler;
     if (!bed.tending) bed.tending = {
@@ -13,13 +13,13 @@
   function hearthTendBusy() { return !!hearthTending().hand; }
   function hearthTendSqueeze() { return hearthTending().fold; }
   function hearthTendLayout(L) {
-    var r = L.box, drum = r.drum, end = drum.x + 53*drum.sx;
-    var w = Math.max(44, Math.min(end-3, 54*drum.sx));
-    var h = Math.max(44, Math.min(86, w*0.66));
+    var r = L.box, drum = r.drum, end = drum.x + 55*drum.sx;
+    var w = Math.max(44, 54*drum.sx);
+    var h = Math.max(44, 78*drum.sy);
     var hinge = r.bowl.y + 13*drum.sy, span = 71*drum.sy;
     var y = hinge + span * Math.cos(hearthTending().angle);
     return {
-      bellows: { x: Math.max(0,end-w), y: Math.min(L.controls.y-h-2, drum.y+157*drum.sy-h/2), w:w, h:h },
+      bellows: { x: Math.max(0,end-w), y: Math.min(L.controls.y-h-2, drum.y+165*drum.sy-h/2), w:w, h:h },
       door: { x: drum.x + 219*drum.sx, y:y, hinge:hinge, span:span, sx:drum.sx, sy:drum.sy }
     };
   }
@@ -48,7 +48,7 @@
     } else if (tool !== 'bellows' && tool !== 'door') return false;
     t.hand = { id: id, tool: tool, x: p.x, y: p.y, moved: false,
       angle: t.angle, aim: t.angle, span: layout.door.span,
-      stroke: layout.bellows.h * 0.82, dose: 0 };
+      stroke: Math.max(16, HEARTH_BELLOWS_TRAVEL * L.box.drum.sy), dose: 0 };
     return true;
   }
   function hearthTendMove(p, id) {
@@ -243,64 +243,56 @@
     }
     var hot = !!(t.hand && t.hand.tool === 'bellows');
     var hover = !hot && hearthHand.visible && !bathToolTouchControls() && hearthContains(r, hearthHand.x, hearthHand.y);
-    c.save(); c.translate(r.x, r.y); c.scale(r.w / 112, r.h / 72);
-    var fold = t.fold, angle = 0.42 - 0.37 * fold;
-    // A fixed iron nozzle and pivot. The leather folds between two real
-    // lever positions so the displaced volume is visible through the stroke.
-    // A small timber shelf and two cast feet seat the bellows in the wall.
-    c.fillStyle = 'rgba(8,12,15,.5)'; hearthChamfer(c, 1, 58, 96, 13, 3); c.fill();
-    c.fillStyle = '#160f12'; hearthChamfer(c, 1, 54, 95, 12, 3); c.fill();
-    c.fillStyle = '#663b27'; c.fillRect(3, 56, 91, 8);
-    c.fillStyle = '#d18a53'; c.fillRect(3, 56, 91, 2);
-    c.fillStyle = '#3f211c'; c.fillRect(9, 61, 77, 1);
-    c.fillStyle = BLD.outline; c.fillRect(80, 35, 35, 15);
-    c.fillStyle = '#56646b'; c.fillRect(83, 37, 31, 10);
-    c.fillStyle = '#9eaca6'; c.fillRect(84, 38, 29, 2);
-    c.fillStyle = '#27353b'; c.fillRect(83, 44, 31, 3);
-    c.fillStyle = BLD.goldDark; c.fillRect(99, 34, 7, 17);
-    c.fillStyle = BLD.goldBright; c.fillRect(100, 36, 2, 7);
-    for (var k = 0; k < 2; k++) {
-      c.fillStyle = '#1b2025'; c.fillRect(9 + 68*k, 57, 11, 12);
-      c.fillStyle = '#815033'; c.fillRect(10 + 68*k, 58, 9, 10);
-      c.fillStyle = '#edba74'; c.fillRect(10 + 68*k, 58, 9, 1.5);
-      hearthIronBolt(c, 14.5 + 68*k, 63, 2.6);
-    }
-    c.translate(90, 45); c.lineJoin = 'round';
-    var leather = c.createLinearGradient(-71, 0, -6, 0);
-    leather.addColorStop(0,'#7e3929'); leather.addColorStop(0.17,'#b15c39');
-    leather.addColorStop(0.65,'#7a3024'); leather.addColorStop(1,'#341e1b');
-    for (var j = 0; j < 4; j++) {
-      var f0 = j / 4, f1 = (j + 1) / 4, left0 = -66 + Math.sin(f0 * angle) * 6;
-      var left1 = -66 + Math.sin(f1 * angle) * 6;
-      var top = 5 - f1 * (11 + 66 * Math.sin(angle)), bottom = 5 - f0 * (11 + 66 * Math.sin(angle));
-      c.beginPath(); c.moveTo(-6, 4 - f0 * 9); c.lineTo(left0, bottom);
-      c.lineTo(left0 - 4, (top + bottom) / 2); c.lineTo(left1, top);
-      c.lineTo(-6, 4 - f1 * 9); c.closePath();
-      c.fillStyle = leather; c.fill();
-      c.strokeStyle = '#28140f'; c.lineWidth = 1.6; c.stroke();
-      c.strokeStyle = '#f39d65'; c.lineWidth = 1;
-      c.beginPath(); c.moveTo(left1, top + 1.2); c.lineTo(-27, 5 - f1 * 16); c.stroke();
-    }
-    for (var side = 0; side < 2; side++) {
-      c.save();
-      if (side) c.rotate(angle);
-      c.translate(-85, side ? -10 : 4);
-      hearthChamfer(c, 0, 0, 88, 9, 2);
-      c.fillStyle = '#a96134'; c.fill();
-      c.strokeStyle = BLD.outline; c.lineWidth = 3; c.stroke();
-      c.fillStyle = side && (hover || hot) ? '#adf9e2' : '#f6c481'; c.fillRect(3, 1, 81, side && (hover || hot) ? 3 : 1.5);
-      c.fillStyle = '#71351f'; c.fillRect(5, 6, 75, 2);
-      for (var j = 0; j < 2; j++) {
-        var at = j ? 69 : 13;
-        c.fillStyle = BLD.outline; c.fillRect(at, -1, 7, 11);
-        c.fillStyle = BLD.goldDark; c.fillRect(at + 1, 0, 5, 9);
-        c.fillStyle = BLD.goldPale; c.fillRect(at + 2, 1, 2, 3);
-      }
-      c.restore();
-    }
-    c.fillStyle = '#e2a255'; c.beginPath(); c.arc(0,0,8.7,0,Math.PI*2); c.fill();
-    hearthIronBolt(c, 0, 0, 6.4);
+    // Keep the nozzle coupled to the intake even when the touch target
+    // grows to 44 pixels on a small phone.
+    var d = L.box.drum;
+    c.save(); c.translate(d.x, d.y); c.scale(d.sx, d.sy);
+    c.translate(1, 126);
+    hearthDrawBellows(c, t.fold, hover || hot);
     c.restore();
+  }
+
+  // Upright leather bellows. The outlet stays put while the handle,
+  // cap and folds follow the actual compression of the air chamber.
+  function hearthDrawBellows(c, fold, active) {
+    function bar(x,y,w,h,color) {
+      c.fillStyle=color; c.fillRect(x,y,w,h);
+    }
+    var ink='#160f16', lift=Math.round(HEARTH_BELLOWS_TRAVEL*Math.max(0,Math.min(1,fold)));
+    // Copper air line into the bottom of the firebox.
+    bar(37,53,32,11,ink);bar(38,54,31,9,'#763523');
+    bar(38,55,31,5,'#c36636');bar(38,56,31,2,'#ffb46b');
+    bar(54,51,7,15,ink);bar(55,52,5,13,'#455258');bar(55,54,5,3,'#899791');
+    // The outer edge of each pleat is lit. Its depth shrinks as it closes.
+    var top=21+lift;
+    bar(10,top,34,61-top,ink);
+    for(var i=0;i<4;i++){
+      var y=top+Math.round((61-top)*i/4);
+      var h=top+Math.round((61-top)*(i+1)/4)-y;
+      for(var row=0;row<h;row++){
+        var u=(row+0.5)/h, edge=3+Math.floor(6*Math.abs(2*u-1));
+        bar(edge,y+row,54-2*edge,1,ink);
+        if(!row)continue;
+        bar(edge+2,y+row,50-2*edge,1,u<0.48?'#914028':'#492022');
+        bar(edge+5,y+row,41-2*edge,1,u<0.48?'#ba6139':u<0.72?'#803925':'#5e2820');
+        if(u<0.48)bar(edge+8,y+row,7,1,'#da8651');
+      }
+    }
+    // A single bent handle on the moving wooden platen.
+    for(var post=15;post<=33;post+=18){
+      bar(post,lift+4,6,10,ink);bar(post+1,lift+6,3,7,'#596568');
+    }
+    bar(12,lift+1,30,7,ink);bar(13,lift+2,28,5,'#82402a');
+    bar(14,lift+2,26,2,active?'#c3f4e5':'#efa35f');
+    for(i=0;i<2;i++){
+      y=i?60:lift+13;
+      bar(1,y,52,10,ink);bar(2,y+1,50,7,'#6d3524');
+      bar(2,y+1,50,4,'#a8522d');bar(3,y+1,48,1,active&&!i?'#bcf6ea':'#ed9954');
+      for(var x=7;x<=41;x+=34){
+        bar(x,y,6,9,ink);bar(x+1,y+1,4,7,'#47545b');bar(x+2,y+2,2,2,'#a5b0a2');
+      }
+    }
+    bar(4,70,46,8,ink);bar(5,71,44,5,'#354047');bar(6,71,41,1,'#68797a');
   }
 
   function hearthTendForeground(c, L) {
