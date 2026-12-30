@@ -93,6 +93,75 @@ function step(seconds) {
   }
 }
 
+// Wetness belongs to one dirt block, even when many blocks share a tile object.
+reset();
+{
+  const dirt = Object.freeze({type: 'dirt'}), row = s.SKY_ROWS, col = 65;
+  const x = col * s.TILE, y = row * s.TILE;
+  s.tileAt = (r, c) => s.world[r]?.[c] || null;
+  s.world[row][col] = s.world[row][col+1] = dirt;
+  s.world[row][col+2] = {type:'stone'};
+  s.world[row][col+3] = {type:'foundation'};
+  s.world[row][col+4] = {type:'copper'};
+  s.rainDryWorld = null;
+  for (let i=0; i<s.RAIN_DIRT_FULL/2; i++) s.addLiquidParticle(0, x+12, y-2, 0, 0, i%2);
+  s.rainScan(10);
+  assert.equal(s.liquidCount, 0, 'rain and poured water drain normally');
+  assert.equal(s.rain.damp.length, 1);
+  const m = s.rain.damp[0];
+  assert.ok(Math.abs(m.strength-0.5) < 1e-6 && m.y === 0, 'half full at the surface');
+  s.updateParticleRain(.05);
+  assert.ok(s.rainShown(m) > 0 && s.rainShown(m) < m.strength, 'a large spill soaks in gradually');
+  assert.equal(s.rainSoakAt(x+2*s.TILE+16, y-2), false);
+  assert.equal(s.rainSoakAt(x+3*s.TILE+16, y-2), true);
+  assert.equal(s.rainSoakAt(x+4*s.TILE+16, y-2), false);
+  assert.equal(s.rain.damp.length, 1, 'stone, foundation and ore stay unstained');
+  for (let i=0; i<s.RAIN_DIRT_FULL; i++) assert.ok(s.rainSoakAt(x-2, y+16));
+  assert.equal(m.strength, 1, 'wall and surface water share the same capacity');
+  const deep = (row + 8)*s.COLS + col + 6;
+  s.world[row+8][col+6] = dirt;
+  for (let i=0; i<s.RAIN_DIRT_FULL; i++) s.rainSoakAt(x+6*s.TILE+12, y+8*s.TILE-2);
+  assert.equal(s.rain.dampCells[deep].strength, 1);
+  s.weather.pcp = 0;
+  s.weather.cov = .05;
+  s.computeSunElevation = () => -Math.PI/2;
+  s.rainDrySurface(200);
+  s.computeSunElevation = () => Math.PI/2;
+  s.weather.cov = .58;
+  s.rainDrySurface(200);
+  s.weather.cov = .05;
+  s.world[row-1][col] = {type:'stone'};
+  s.rainDrySurface(200);
+  s.world[row-1][col] = null;
+  s.TREES = [{x:x+16, cy:y-40, cr:18, kind:0}];
+  s.treesTune = {enabled:true};
+  s.TREES_KIND_SNAG = 3;
+  s.rainDrySurface(200);
+  s.TREES = [];
+  assert.equal(m.sun, 0, 'night, clouds, roofs and tree shade supply no sunlight');
+  s.rainDrySurface(s.RAIN_DIRT_WARM);
+  assert.equal(m.strength, 1, 'soil stays wet during the initial sun exposure');
+  s.rainDrySurface(s.RAIN_DIRT_DRY/2);
+  assert.equal(m.strength, .5);
+  const saved = plain(s.rainSave());
+  saved.soil.push(...saved.soil, -1,0,0,1,0, row*s.COLS+col+2,0,0,1,0);
+  s.rainRestore(saved);
+  assert.equal(s.rain.damp.length, 1, 'ignore duplicate, invalid and non-dirt entries');
+  assert.equal(s.rain.damp[0].strength, .5, 'restore partly dried dirt');
+  s.rainDrySurface(s.RAIN_DIRT_DRY/2);
+  assert.equal(s.rain.damp.length, 0, 'surface dirt finishes drying in the sun');
+  s.rain.time += 100000;
+  s.rainScan(0);
+  assert.equal(s.rain.dampCells[deep].strength, 1, 'even an open shaft stays wet after reload and long exposure');
+  s.world[row+8][col+6] = null;
+  s.rainNoteTile(row+8, col+6);
+  s.rainSoakAt(x+16, y-2);
+  s.world[row].fill(null, col, col+5);
+  s.rainDryWorld = null;
+  s.rainScan(0);
+  assert.equal(Object.keys(s.rain.dampCells).length, 0, 'drilling removes wet dirt');
+}
+
 // The chosen starting weather survives saving before the first front arrives.
 reset();
 assert.equal(s.rain.climate.kind, 'rain');

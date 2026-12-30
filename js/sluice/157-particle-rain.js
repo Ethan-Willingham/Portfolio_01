@@ -9,12 +9,15 @@
   var RAIN_WATER_CAP = 6000;
   var RAIN_CPU_CAP = 2400;
   var RAIN_STORAGE_CAP = 40000; // Three finite lakes plus loose rain, including offscreen storage.
-  var RAIN_DAMP_CAP = 256;
+  var RAIN_DAMP_CAP = 512; // Reusable drawing masks, independent of stored moisture.
+  var RAIN_DIRT_FULL = 56; // Absorbed particles per wet block. Drainage continues at capacity.
+  var RAIN_DIRT_WARM = 6;  // Sun exposure before moisture starts to fall.
+  var RAIN_DIRT_DRY = 72;  // Full-sun seconds to dry from saturation after warming.
   var RAIN_PLOW_CAP = 96;
   var rain = { field: particleWeatherState(), time: 0, credit: 0, scan: 0, scanDt: 0, cursor: 0, parkedCursor: 0, waterCount: 0, lakeCount: 0, climate: null,
     drops: [], impacts: [], parked: [], cells: {}, waterCells: {}, intensity: 0,
     plow: { x0: 0, x1: 0, y0: 0, y1: 0, freshUntil: 0, until: 0 },
-    damp: [], dampCells: {}, emitted: 0, landed: 0, recycled: 0, absorbed: 0, primed: false, coverage: null, sideCredit: 0 };
+    damp: [], dampCells: {}, masks: [], nextMask: 0, emitted: 0, landed: 0, recycled: 0, absorbed: 0, primed: false, coverage: null, sideCredit: 0 };
 
   function rainNewWorldEnabled() {
     if (snowNewWorldEnabled()) return true;
@@ -29,7 +32,7 @@
     rain.time = rain.credit = rain.scan = rain.scanDt = rain.cursor = rain.parkedCursor = rain.waterCount = rain.lakeCount = 0;
     rain.emitted = rain.landed = rain.recycled = rain.absorbed = 0;
     rain.drops.length = rain.impacts.length = rain.parked.length = rain.damp.length = 0;
-    rain.dampCells = {};
+    rain.dampCells = {}; rain.masks = []; rain.nextMask = 0;
     rain.plow.freshUntil = rain.plow.until = 0;
     rain.field = particleWeatherState(); rain.cells = {}; rain.waterCells = {}; rain.primed = false; rain.coverage = null; rain.sideCredit = 0; rain.intensity = 0;
     var kind = snowMode ? 'snow' : 'rain';
@@ -95,23 +98,73 @@
     return rain.time < p.freshUntil || liquidVX[i] * liquidVX[i] + liquidVY[i] * liquidVY[i] > 144;
   }
 
-  function rainDampEdge(r, c, face, x, y) {
-    // Merge nearby absorption into a tiny face cache, never one FX per drop.
-    var along = face < 2 ? x - c * TILE : y - r * TILE;
-    var segment = Math.max(0, Math.min(3, Math.floor(along / 8)));
-    var key = (r * COLS + c) * 16 + face * 4 + segment;
-    var mark = rain.dampCells[key];
-    if (!mark) {
-      if (rain.damp.length >= RAIN_DAMP_CAP) return;
-      mark = { key: key, r: r, c: c, face: face, segment: segment,
-        born: rain.time, stamp: rain.time, strength: 0,
-        shade: materialPalette('dirt', materialLayer(getLayerAt(r, c))).cool };
-      rain.dampCells[key] = mark; rain.damp.push(mark);
-    }
-    mark.strength = Math.min(1, mark.strength * Math.max(0, 1 - (rain.time - mark.stamp) / 6) + 0.12);
-    mark.stamp = rain.time;
+  // Dirt tiles can share a frozen prototype. Keep moisture by location,
+  // with the average point of entry across all exposed faces.
+  // Only the surface needs an update list. Deeper blocks retain moisture
+  // until mined, even at the bottom of a completely open shaft.
+  function rainAddSoil(key, r, c, x, y, wet, sun) {
+    var m = { key: key, r: r, c: c, x: x, y: y, strength: wet, sun: sun, start: wet, stamp: rain.time };
+    rain.dampCells[key] = m;
+    if (r === SKY_ROWS) rain.damp.push(m);
+    return m;
   }
-  function rainSoakAt(x, y, visible) {
+  function rainShown(m) {
+    // Even a spill absorbed in one scan takes a moment to spread.
+    return Math.min(m.strength, m.start + (rain.time - m.stamp) * 0.85);
+  }
+  function rainDampEdge(r, c, face, x, y) {
+    var key = r * COLS + c, m = rain.dampCells[key] || rainAddSoil(key, r, c, 0, 0, 0, 0);
+    m.sun = 0;
+    var wet = m.strength;
+    if (wet >= 1) return;
+    m.start = rainShown(m);
+    var weight = 1 / (1 + wet * RAIN_DIRT_FULL);
+    var px = face === 2 ? 0 : face === 3 ? TILE : x - c * TILE;
+    var py = face === 0 ? 0 : face === 1 ? TILE : y - r * TILE;
+    m.x += (px - m.x) * weight;
+    m.y += (py - m.y) * weight;
+    m.strength = Math.min(1, wet + 1 / RAIN_DIRT_FULL);
+    m.stamp = rain.time;
+  }
+  function rainSoilExposed(c, slope) {
+    var x = (c + 0.5) * TILE, y = SKY_ROWS * TILE;
+    if (worldSnowEnabled && snow.bed.size && snowTouchesBed(x, y - 1, snow.bed, 2.5)) return false;
+    // Trace toward the sun through the few rows above ground, independent
+    // of the camera. A roof or a standing tree crown shields the soil.
+    for (var row = SKY_ROWS - 1; row >= 0; row--) {
+      var col = Math.floor(c + 0.5 + slope * (SKY_ROWS - row - 0.5));
+      if (col < 0 || col >= COLS) break;
+      if (tileAt(row, col)) return false;
+    }
+    if (typeof TREES !== 'undefined' && treesTune.enabled) {
+      for (var i = 0; i < TREES.length; i++) {
+        var tree = TREES[i];
+        if (tree.st || tree.kind === TREES_KIND_SNAG) continue;
+        if (Math.abs(tree.x - x - slope * (y - tree.cy)) < tree.cr * 0.8) return false;
+      }
+    }
+    return true;
+  }
+  function rainDrySurface(dt) {
+    var angle = computeSunElevation(timeOfDay), height = Math.sin(angle);
+    var sun = height > 0.12 && weather.pcp <= 0.015 && weather.cov < 0.5
+      ? dt * Math.min(1, height / 0.7) * Math.min(1, (0.5 - weather.cov) / 0.2) : 0;
+    var slope = sun ? Math.cos(angle) / height : 0;
+    for (var d = rain.damp.length - 1; d >= 0; d--) {
+      var m = rain.damp[d], tile = tileAt(m.r, m.c);
+      if (rain.dampCells[m.key] === m && tile && tile.type === 'dirt' && !tile.pondBasin) {
+        if (sun && rainSoilExposed(m.c, slope)) {
+          var warm = Math.min(sun, RAIN_DIRT_WARM - m.sun);
+          m.sun += warm;
+          m.strength = Math.max(0, m.strength - (sun - warm) / RAIN_DIRT_DRY);
+        }
+        if (m.strength > 0) continue;
+      }
+      if (rain.dampCells[m.key] === m) delete rain.dampCells[m.key];
+      rain.damp[d] = rain.damp[rain.damp.length - 1]; rain.damp.pop();
+    }
+  }
+  function rainSoakAt(x, y) {
     // Only the first few pixels touching dirt or a foundation face drain. Water above that
     // film still falls and flows through the real solver. Four cheap probes
     // include shaft walls; no neighbor search or extra GPU readback.
@@ -120,7 +173,7 @@
       var py = y + (face === 0 ? 6 : face === 1 ? -6 : 0);
       var r = Math.floor(py / TILE), c = Math.floor(px / TILE), t = tileAt(r, c);
       if (!t || (t.type !== 'dirt' && t.type !== 'foundation') || t.pondBasin || !liquidWorldSolidAt(px, py)) continue;
-      if (visible && t.type === 'dirt') rainDampEdge(r, c, face, x, y);
+      if (t.type === 'dirt') rainDampEdge(r, c, face, x, y);
       rain.absorbed++;
       return true;
     }
@@ -186,7 +239,10 @@
   }
   // The ground changed at a tile, from invalidateTerrainAround.
   function rainNoteTile(r, c) {
-    if (rainDryWorld === world && r >= 0 && r < TOTAL_ROWS && c >= 0 && c < COLS) rainDry[r * COLS + c] = rainDryTile(r, c);
+    if (r < 0 || r >= TOTAL_ROWS || c < 0 || c >= COLS) return;
+    var key = r * COLS + c, tile = world[r] && world[r][c];
+    if (rain.dampCells[key] && (!tile || tile.type !== 'dirt' || tile.pondBasin)) delete rain.dampCells[key];
+    if (rainDryWorld === world) rainDry[key] = rainDryTile(r, c);
   }
   // Is a drinking tile within six pixels, up, down, left or right?
   function rainTouchesDry(dry, x, y, c, tile, across, rows) {
@@ -297,12 +353,7 @@
         x1 = Math.max(x1, (pond.cR + 1) * TILE + 8);
       }
     }
-    for (var d = rain.damp.length - 1; d >= 0; d--) {
-      var mark = rain.damp[d], tile = tileAt(mark.r, mark.c);
-      if (rain.time - mark.stamp < 6 && tile && tile.type === 'dirt') continue;
-      delete rain.dampCells[mark.key];
-      rain.damp[d] = rain.damp[rain.damp.length - 1]; rain.damp.pop();
-    }
+    if (rain.damp.length) rainDrySurface(dt || 0);
     var G = rainSpareGrid, W, size, surf = SKY_ROWS * TILE, plowing = rain.time < rain.plow.until;
     for (var u = 0; u < G.used; u++) G.all[G.touched[u]] = G.water[G.touched[u]] = 0;
     G.used = 0; G.col = Math.floor(x0 / 6); G.row = Math.floor(y0 / 6);
@@ -326,7 +377,7 @@
       if (plowed) held++;
       // Water remains absorbable after scooping/pouring. Stone lining, not
       // particle provenance or an old lake rectangle, keeps a lake sealed.
-      if (type === 0 && !plowed && !(lake >= 0 && rainPonds.sealed[lake]) && (rainPickSoaks[pick] === 1 || (rainPickSoaks[pick] === 2 && Math.random() < soakChance)) && rainSoakAt(x, y, true)) {
+      if (type === 0 && !plowed && !(lake >= 0 && rainPonds.sealed[lake]) && (rainPickSoaks[pick] === 1 || (rainPickSoaks[pick] === 2 && Math.random() < soakChance)) && rainSoakAt(x, y)) {
         removeLiquidParticle(i); continue;
       }
       var inside = x >= x0 && x <= x1 && y >= y0 && y <= y1;
@@ -368,7 +419,7 @@
       var j = rainPicks[pick] * 2, px = rain.parked[j], py = rain.parked[j + 1], pc = Math.floor(px / TILE);
       var at = py >= surf && py < rainLakeFloors[pc] ? rainLakeCols[pc] : -1;
       // Parked rain drains as well, including spills left behind the camera.
-      var gone = rainPickSoaks[pick] === 1 && rainSoakAt(px, py, false);
+      var gone = rainPickSoaks[pick] === 1 && rainSoakAt(px, py);
       if (!gone) {
         if (at >= 0) rainPonds.rain[at]++;
         var basin = at >= 0 && !!surfacePonds[at].beds;
@@ -545,46 +596,58 @@
     }
   }
 
-  function drawRainDamp() {
-    if (!worldRainEnabled || PERF_DISABLE_WATER || PERF_DISABLE_WEATHER || !weatherTune.enabled) return;
-    // Draw on the soil before scenery and fog. Two feathered bands darken
-    // existing terrain, with a tiny receding glint where the water went in.
-    // No gradients, new canvases, terrain-cache rebuilds or simulated FX.
-    var wp = weatherPalette();
-    ctx.save();
-    for (var i = 0; i < rain.damp.length; i++) {
-      var m = rain.damp[i], age = rain.time - m.stamp;
-      var wet = m.strength * Math.max(0, 1 - age / 6) * Math.min(1, (rain.time - m.born) * 4);
-      var tx = m.c * TILE, ty = m.r * TILE;
-      if (wet <= 0 || tx + TILE < cam.x || tx > cam.x + screenW || ty + TILE < cam.y || ty > cam.y + screenH) continue;
-      var horizontal = m.face < 2, dir = m.face === 0 || m.face === 2 ? 1 : -1;
-      var along = m.segment * 8, jitter = tileHash01(m.r, m.c, m.segment + m.face * 17);
-      var x = horizontal ? tx + along : tx + (dir > 0 ? 0 : TILE);
-      var y = horizontal ? ty + (dir > 0 ? 0 : TILE) : ty + along;
-      ctx.fillStyle = m.shade;
-      for (var band = 0; band < 2; band++) {
-        var depth = (band ? 2 : 4 + jitter * 3) * (0.5 + wet * 0.5);
-        ctx.globalAlpha = wet * (band ? 0.14 : 0.07);
-        ctx.beginPath();
-        if (horizontal) {
-          ctx.moveTo(x + 0.5, y + dir * 0.8); ctx.lineTo(x + 7.5, y + dir * 0.8);
-          ctx.lineTo(x + 6.5, y + dir * depth); ctx.lineTo(x + 2, y + dir * depth * 0.7);
-        } else {
-          ctx.moveTo(x + dir * 0.8, y + 0.5); ctx.lineTo(x + dir * 0.8, y + 7.5);
-          ctx.lineTo(x + dir * depth, y + 6.5); ctx.lineTo(x + dir * depth * 0.7, y + 2);
-        }
-        ctx.closePath(); ctx.fill();
+  // Feather the stain where it meets dry dirt. Adjacent soaked blocks
+  // share a continuous band, with small variations fixed to the grain.
+  function rainDryEdge(r, c) {
+    var tile = tileAt(r, c);
+    if (!tile || tile.type !== 'dirt') return 0;
+    var m = rain.dampCells[r * COLS + c];
+    return m ? Math.round((1 - rainShown(m)) * 8) : 8;
+  }
+  var rainDampPixels;
+  function rainSoilMask(m, shown) {
+    var l = rainDryEdge(m.r, m.c - 1), r = rainDryEdge(m.r, m.c + 1);
+    var t = rainDryEdge(m.r - 1, m.c), b = rainDryEdge(m.r + 1, m.c);
+    var level = Math.ceil(shown * 48), key = (((level * 9 + l) * 9 + r) * 9 + t) * 9 + b;
+    if (m.maskKey === key) return m.mask;
+    if (!m.mask) {
+      if (rain.masks.length < RAIN_DAMP_CAP) {
+        m.mask = document.createElement('canvas');
+        m.mask.width = m.mask.height = 16;
+        rain.masks.push(m);
+      } else {
+        var old = rain.masks[rain.nextMask];
+        m.mask = old.mask; old.mask = null; old.maskKey = -1;
+        rain.masks[rain.nextMask] = m;
+        rain.nextMask = (rain.nextMask + 1) % RAIN_DAMP_CAP;
       }
-      var glint = Math.max(0, 1 - age / 0.65) * wet;
-      if (glint <= 0) continue;
-      ctx.globalAlpha = glint * 0.18;
-      ctx.strokeStyle = wRGBA(wp.rain, 1); ctx.lineWidth = 0.6;
-      ctx.beginPath();
-      if (horizontal) { ctx.moveTo(x + 2, y + dir); ctx.lineTo(x + 2 + 3 * glint, y + dir); }
-      else { ctx.moveTo(x + dir, y + 2); ctx.lineTo(x + dir, y + 2 + 3 * glint); }
-      ctx.stroke();
     }
-    ctx.restore();
+    // Only refresh the small alpha mask when the wet front moves. The
+    // underlying terrain, cracks and highlights stay in the normal cache.
+    var g = m.mask.getContext('2d');
+    if (!rainDampPixels) rainDampPixels = g.createImageData(16, 16);
+    var wet = level / 48, reach = Math.sqrt(wet);
+    var cx = m.x + (TILE / 2 - m.x) * wet, cy = m.y + (TILE / 2 - m.y) * wet;
+    for (var i = 0; i < 256; i++) {
+      var x = (i % 16) * 2 + 1, y = Math.floor(i / 16) * 2 + 1;
+      var noise = _voidNoise2D((m.c * TILE + x) / 6, (m.r * TILE + y) / 6, 77);
+      var edge = Math.max(l * (1 - x / 9), r * (1 - (TILE - x) / 9),
+                          t * (1 - y / 9), b * (1 - (TILE - y) / 9), 0);
+      var dist = Math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+      var front = _voidSmoothstep((5 + reach * 30 - dist + noise * 4) / 12);
+      rainDampPixels.data[i * 4 + 3] = (235 + noise * 18) * front * (1 - edge * 0.112);
+    }
+    g.putImageData(rainDampPixels, 0, 0);
+    m.maskKey = key;
+    return m.mask;
+  }
+  function drawRainDamp(m, tx, ty) {
+    var wet = rainShown(m);
+    if (wet <= 0 || PERF_DISABLE_WATER || PERF_DISABLE_WEATHER || !weatherTune.enabled) return;
+    var alpha = ctx.globalAlpha;
+    ctx.globalAlpha = alpha * 0.39 * Math.pow(wet, 0.35);
+    ctx.drawImage(rainSoilMask(m, wet), tx, ty, TILE, TILE);
+    ctx.globalAlpha = alpha;
   }
 
   function drawParticleRain() {
@@ -642,7 +705,12 @@
     for (var i = 0; i < liquidCount && water.length < RAIN_STORAGE_CAP * 2; i++) {
       if (liquidType[i] === 0 && liquidOrigin[i] === RAIN_ORIGIN) water.push(Math.round(liquidX[i] * 4) / 4, Math.round(liquidY[i] * 4) / 4);
     }
-    return { enabled: true, mode: rain.climate.kind, snow: snowSave(), water: water,
+    var soil = [];
+    for (var key in rain.dampCells) {
+      var m = rain.dampCells[key];
+      soil.push(m.key, Math.round(m.x), Math.round(m.y), m.strength, m.sun);
+    }
+    return { enabled: true, mode: rain.climate.kind, snow: snowSave(), water: water, soil: soil,
       climate: { version: 3, phase: rain.climate.phase, elapsed: rain.climate.elapsed,
         duration: rain.climate.duration, strength: rain.climate.strength,
         kind: rain.climate.kind, storm: rain.climate.storm, run: rain.climate.run, first: rain.climate.first },
@@ -669,6 +737,18 @@
     rainReset(!!(data && data.enabled === true), !!(data && data.mode === 'snow'));
     if (worldSnowEnabled) snowRestore(data.snow);
     if (!worldRainEnabled) return;
+    var soil = data.soil;
+    if (Array.isArray(soil)) {
+      for (var d = 0; d + 4 < Math.min(soil.length, TOTAL_ROWS * COLS * 5); d += 5) {
+        var key = soil[d], sx = soil[d + 1], sy = soil[d + 2], wet = soil[d + 3], sun = soil[d + 4];
+        if (!Number.isInteger(key) || key < 0 || key >= TOTAL_ROWS * COLS || rain.dampCells[key] ||
+            !Number.isInteger(sx) || sx < 0 || sx > TILE || !Number.isInteger(sy) || sy < 0 || sy > TILE ||
+            !Number.isFinite(wet) || wet <= 0 || wet > 1) continue;
+        var r = Math.floor(key / COLS), c = key % COLS, tile = tileAt(r, c);
+        if (!tile || tile.type !== 'dirt' || tile.pondBasin) continue;
+        rainAddSoil(key, r, c, sx, sy, wet, Number.isFinite(sun) && sun > 0 ? Math.min(sun, RAIN_DIRT_WARM) : 0);
+      }
+    }
     var front = data.climate;
     if (front && Number.isInteger(front.phase) && front.phase >= 0 && front.phase <= 3 &&
         Number.isFinite(front.duration) && front.duration >= 1 && front.duration <= 900 &&
@@ -712,7 +792,7 @@
     }
   }
   function shaderWarmRain() {
-    var enabled = worldRainEnabled, snowEnabled = worldSnowEnabled, drops = rain.drops, impacts = rain.impacts, damp = rain.damp;
+    var enabled = worldRainEnabled, snowEnabled = worldSnowEnabled, drops = rain.drops, impacts = rain.impacts;
     try {
       worldRainEnabled = true; worldSnowEnabled = false;
       rain.drops = []; rain.impacts = [];
@@ -721,22 +801,20 @@
         rain.impacts.push({ x: cam.x + 80, y: cam.y + 100, size: 0.7, wet: true, t: 0.04 + i * 0.11 });
       }
       drawParticleRain();
-      rain.damp = [];
-      for (var face = 0; face < 4; face++) rain.damp.push({ r: Math.floor(cam.y / TILE) + 2,
-        c: Math.floor(cam.x / TILE) + 2, face: face, segment: face, born: rain.time - 1,
-        stamp: rain.time, strength: 1, shade: TILE_MATERIALS.dirt.topsoil.cool });
+      var c = Math.floor(cam.x / TILE) + 2;
       ctx.save();
       var ws = dpr * worldScale;
       ctx.setTransform(ws, 0, 0, ws, -cam.x * ws, -cam.y * ws);
-      drawRainDamp();
+      drawRainDamp({ r: SKY_ROWS, c: c, x: TILE / 2, y: 0, start: 0.5, strength: 0.5, stamp: rain.time },
+        c * TILE, cam.y + TILE * 2);
       ctx.restore();
-    } finally { worldRainEnabled = enabled; worldSnowEnabled = snowEnabled; rain.drops = drops; rain.impacts = impacts; rain.damp = damp; }
+    } finally { worldRainEnabled = enabled; worldSnowEnabled = snowEnabled; rain.drops = drops; rain.impacts = impacts; }
   }
   window.__particleRain = {
     stats: function () { return { enabled: worldRainEnabled, airborne: rain.drops.length,
       water: rain.waterCount, parked: rain.parked.length / 2, emitted: rain.emitted,
       landed: rain.landed, recycled: rain.recycled, absorbed: rain.absorbed,
-      dampEdges: rain.damp.length, intensity: rain.intensity, lakeWater: rain.lakeCount,
+      dampEdges: Object.keys(rain.dampCells).length, intensity: rain.intensity, lakeWater: rain.lakeCount,
       weather: ['sunny', 'gathering', rain.climate.kind === 'snow' ? 'snow' : rain.climate.storm ? 'thunderstorm' : 'rain', 'cloudy'][rain.climate.phase],
       weatherRemaining: Math.max(0, rain.climate.duration - rain.climate.elapsed),
       mode: rain.climate.kind,

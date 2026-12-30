@@ -85,7 +85,7 @@ try {
     check('live GPU storm absorbs rain and keeps finite particle state',await game(`(function(){
       liquidToolSync();var count=0;
       for(var i=0;i<liquidCount;i++){if(!isFinite(liquidX[i]+liquidY[i]+liquidVX[i]+liquidVY[i]))return false;if(liquidOrigin[i]===3)count++;}
-      return rain.absorbed>1000 && rain.damp.length<=RAIN_DAMP_CAP && count+rain.parked.length/2+rain.drops.length-rain.lakeCount<=RAIN_WATER_CAP;
+      return rain.absorbed>1000 && rain.masks.length<=RAIN_DAMP_CAP && count+rain.parked.length/2+rain.drops.length-rain.lakeCount<=RAIN_WATER_CAP;
     })()`));
     const frames=await ev(`new Promise(function(resolve){var a=[],last=performance.now();function tick(t){a.push(t-last);last=t;if(a.length<240)requestAnimationFrame(tick);else{a.sort(function(x,y){return x-y;});resolve({median:a[120],p95:a[228]});}}requestAnimationFrame(tick);})`);
     console.log('Frame milliseconds during sustained rain:',frames);
@@ -173,7 +173,7 @@ try {
     cam.y=sy-120;screenW=640;screenH=480;
     world[SKY_ROWS][rc]={type:'dirt'};world[SKY_ROWS][rc+1]={type:'stone'};
     world[SKY_ROWS][rc+2]={type:'foundation'};world[SKY_ROWS][rc+3]={type:'copper'};
-    world[SKY_ROWS][rc-1]=null;world[SKY_ROWS+1][rc]=null;
+    world[SKY_ROWS][rc-1]=null;world[SKY_ROWS+1][rc]=null;rainDryWorld=null;
     for(var i=0;i<1000;i++)addLiquidParticle(0,rc*TILE+2+(i%28),sy-2,0,0,3);
     rainScan(0.16);`);
   check('dirt absorbs a puddle quickly across multiple scans',await game('liquidCount>300 && liquidCount<550 && rain.absorbed>450 && rain.damp.length>0'));
@@ -186,17 +186,19 @@ try {
   check('rain touching dirt or foundation drains, including walls and ceilings',await game('liquidCount===301 && rain.absorbed===1302'));
   check('stone, ore and falling water retain their particles',await game('rain.waterCount===300'));
   check('soil absorbs ordinary and escaped pond water while preserving minerals',await game('(function(){var count=0;for(var i=0;i<liquidCount;i++)if(liquidOrigin[i]!==3)count++;return count===1;})()'));
-  await game(`var parkedCol=rc+40;world[SKY_ROWS][parkedCol]={type:'dirt'};
+  await game(`var parkedCol=rc+40;world[SKY_ROWS][parkedCol]={type:'dirt'};rainNoteTile(SKY_ROWS,parkedCol);
     for(var i=0;i<100;i++)rain.parked.push(parkedCol*TILE+16,sy-2);
     rainScan(10);`);
   check('offscreen dirt absorbs parked rain without resurrecting it',await game('rain.parked.length===0 && liquidCount===301 && rain.absorbed===1402'));
-  await game('rain.time+=7;rainScan()');
+  await game('timeOfDay=0;rainDrySurface(100);rainScan()');
+  check('soaked live and offscreen dirt stay wet overnight',await game('rain.damp.length===2 && rain.damp.every(m=>m.strength>.8)'));
+  await game('timeOfDay=.5;weatherSetMood(0,true);treesTune.enabled=false;rainDrySurface(RAIN_DIRT_DRY+RAIN_DIRT_WARM);treesTune.enabled=true;rainScan()');
   check('damp marks fade away and release their cache entries',await game('rain.damp.length===0 && Object.keys(rain.dampCells).length===0'));
   await game('rainDampEdge(SKY_ROWS,rc,0,rc*TILE+4,sy);world[SKY_ROWS][rc]=null;rainScan()');
   check('digging removes the old dirt wetting mark',await game('rain.damp.length===0'));
 
   await game(`liquidCount=0;rainReset(true);rain.time=10;
-    for(var c=rc-2;c<rc+12;c++)world[SKY_ROWS][c]={type:'dirt'};
+    rainDryWorld=null;for(var c=rc-2;c<rc+12;c++)world[SKY_ROWS][c]={type:'dirt'};
     player.x=rc*TILE;player.y=sy-PLAYER_H;player.vx=90;player.vy=0;player.onGround=true;
     for(var i=0;i<1000;i++)addLiquidParticle(0,player.x+PLAYER_W+16,sy-2,0,0,3);
     for(var i=0;i<100;i++)addLiquidParticle(0,player.x+TILE*10,sy-2,0,0,3);
@@ -233,8 +235,12 @@ try {
   console.log('One second of dirt contact:',drainage);
   check('dirt removes at least 98% of the contact film within one second at 30, 60 and 144 FPS',drainage.every(v=>v.remaining<=40));
   await game(`liquidCount=0;rainReset(true);
-    for(var i=0;i<RAIN_DAMP_CAP+100;i++)rainDampEdge(SKY_ROWS,20+i,0,(20+i)*TILE+4,sy);`);
-  check('damp visuals have a hard cache budget',await game('rain.damp.length===RAIN_DAMP_CAP && Object.keys(rain.dampCells).length===RAIN_DAMP_CAP'));
+    for(var i=0;i<RAIN_DAMP_CAP+100;i++){
+      var row=SKY_ROWS+Math.floor(i/COLS),col=i%COLS;
+      rainDampEdge(row,col,0,col*TILE+4,sy);
+      rainSoilMask(rain.dampCells[row*COLS+col],1);
+    }`);
+  check('damp visuals have a hard cache budget',await game('rain.masks.length===RAIN_DAMP_CAP && Object.keys(rain.dampCells).length===RAIN_DAMP_CAP+100'));
 
   await game(`rainReset(true);cam.y=sy-280;rain.parked=[];
     for(var i=0;i<RAIN_WATER_CAP;i++)rain.parked.push(10,-4000);

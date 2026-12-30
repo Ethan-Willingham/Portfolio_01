@@ -15,6 +15,7 @@ function section(first, next) {
 
 const fixture = new Function('isMobile', 'liquidWGPU', `
   'use strict';
+  const computeSunElevation = () => -1, timeOfDay = 0;
   const SINGLE_TOWN = true, TILE = 32, SKY_ROWS = 4, COLS = 320, TOTAL_ROWS = 16, DECK_CENTER_COL = 159;
   const LIQUID_CELL = 2.5, LIQUID_PDELTA = 0.5, LIQUID_MAX_PARTICLES = 120000;
   const LIQUID_ACTIVE_MARGIN = 0.85, LIQUID_DBG_NO_SWEEP = false;
@@ -51,7 +52,7 @@ const fixture = new Function('isMobile', 'liquidWGPU', `
   rainSeedLakes();
   let probes = 0;
   const soak = rainSoakAt;
-  rainSoakAt = (x, y, visible) => { probes++; return soak(x, y, visible); };
+  rainSoakAt = (x, y) => { probes++; return soak(x, y); };
   return {
     note: rainNoteTile, // the game reports each changed tile (invalidateTerrainAround)
     lakes: surfacePonds, rain, world, liquidX, liquidOrigin,

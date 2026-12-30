@@ -16,9 +16,14 @@ resulting water, and it can fill a bath or mix with mineral liquids.
 
 Water in a rain or snow world touching dirt or town foundations soaks away gradually. Only a six-pixel contact film
 drains, including along shaft walls and ceilings; water above it still falls
-and spreads through the real solver. A small darkened edge and a receding
-glint show the damp soil, then fade over six seconds. Foundations use the same
-absorption rate without the soil stain. Stone and ore retain water. Mineral liquids keep their usual behavior. Scooping, pouring or spilling water
+and spreads through the real solver. Dirt darkens from the contact point inward.
+A block reaches its deepest shade at 56 absorbed particles. A full block
+continues to drain water. Surface dirt needs six seconds of full sun to warm
+up before it dries. Another 72 seconds of full sun dry a saturated block.
+Low sun slows drying. Night, cloud cover, precipitation, roofs, tree shade
+and settled snow interrupt it. Fresh water resets the warmup. Underground
+dirt stays damp indefinitely, even in open shafts. Moisture and warmup
+progress survive saving and clear when the block is dug out. Foundations use the same absorption rate without the soil stain. Stone and ore retain water. Mineral liquids keep their usual behavior. Scooping, pouring or spilling water
 from a pond does not make it waterproof. The actual stone lining retains lake
 water; an old lake rectangle does not protect water touching exposed dirt.
 
@@ -138,10 +143,13 @@ frame rate. It checks all ordinary water, using at most four tile probes per can
 A ready GPU mirror is consumed before the scan. Parked poured water uses the
 same contact rule when its storage region is visited. Dry snow stays frozen
 until the snow material changes into water.
-The damp effect merges contacts into eight-pixel face segments with a hard
-256-entry cap. It uses the current dirt and weather palettes, plain paths,
-and no extra simulated particles, gradients, canvases or terrain rebuilds.
-Terrain edits invalidate wet marks. The real draw is included in shader warmup.
+Each damp block tracks its moisture and the average point of contact.
+Only surface blocks need drying updates. Visible blocks share a pool of
+up to 512 drawing masks. Each block uses a 16 by 16
+alpha mask to darken the existing grain, with softer edges toward dry soil.
+The mask changes as moisture spreads or neighboring dirt dries. It adds no
+particles or terrain rebuilds. The normal weather save includes moisture,
+and earlier saves start with dry soil.
 The plow pocket uses one shared rectangle and expiry times, checked in that
 same scan. It adds no per-particle state or liquid readback.
 

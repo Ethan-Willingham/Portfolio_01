@@ -797,6 +797,8 @@
 
           var ore = ORES[tile.type];
           if (tile.type === 'dirt') {
+            var damp = worldRainEnabled && rain.dampCells[r * COLS + c];
+            if (damp && !tile.pondBasin) drawRainDamp(damp, tx, ty);
             continue;
           } else if (tile.type === 'stone') {
             continue;
@@ -952,8 +954,6 @@
     var _renderT2Ent = performance.now();
 
     // ====== RENDER: World entities (stations, player, effects) ======
-
-    drawRainDamp();
 
     // ---- Surface trees (165): groves + snags across the wide surface.
     //      Drawn before the stations so canopies sit behind every building,
