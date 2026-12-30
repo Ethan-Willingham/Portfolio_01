@@ -1126,6 +1126,11 @@
   // a hole. The same Path2D feeds the visual fill AND the smoke obstacle
   // destination-out carve, so collision matches visuals to the pixel.
 
+  // Mined cells retain the curved corners of the cutter after the
+  // collision cell clears. Include that distinction in the contour cache.
+  function voidCellKind(r, c) {
+    return typeof terrainClearedKinds !== 'undefined' && terrainClearedKinds[r + ':' + c] ? 2 : 1;
+  }
   var VOID_CONVEX_INSET   = 4.0;   // modest outer/dead-end radius without circular corner knuckles
   var VOID_CONCAVE_INSET  = 6.2;   // soft inner bend radius without quarter-round steps
   var VOID_RUN_FADE       = 5.0;   // wobble fade distance near fillets
@@ -1230,7 +1235,7 @@
     var cells = entry.cells, at = 0;
     for (var r = startRow; r <= endRow; r++) {
       for (var c = startCol; c <= endCol; c++) {
-        var empty = tileAt(r, c) === null && (!revealedOnly || lightArr[r * lightCols + c]) ? 1 : 0;
+        var empty = tileAt(r, c) === null && (!revealedOnly || lightArr[r * lightCols + c]) ? voidCellKind(r, c) : 0;
         if (cells[at] !== empty) { cells[at] = empty; changed = true; }
         at++;
       }
@@ -1259,7 +1264,7 @@
       for (var c = 0; c < cols; c++) {
         if (cells ? cells[r * cols + c] : tileAt(startRow + r, startCol + c) === null &&
             (!revealedOnly || lightArr[(startRow + r) * lightCols + startCol + c])) {
-          open[(r + 1) * stride + c + 1] = 1; voids++;
+          open[(r + 1) * stride + c + 1] = cells ? cells[r * cols + c] : voidCellKind(startRow + r, startCol + c); voids++;
         }
       }
     }
@@ -1357,7 +1362,9 @@
         var Cy = thisE.sr * T;
         var turnDelta = (thisE.dir - prevE.dir + 4) % 4;
         var cornerNoise = _voidHash01(thisE.sc, thisE.sr, 0xC041) - 0.5;
-        var I = (turnDelta === 1 ? VOID_CONVEX_INSET : VOID_CONCAVE_INSET) * (0.84 + cornerNoise * 0.28);
+        var bored = turnDelta === 1 && open[thisE.tile] === 2;
+        var I = bored ? T * (0.37 + cornerNoise * 0.08) :
+          (turnDelta === 1 ? VOID_CONVEX_INSET : VOID_CONCAVE_INSET) * (0.84 + cornerNoise * 0.28);
         var ex, ey;
         if      (prevE.dir === 0) { ex = Cx - I; ey = Cy; }
         else if (prevE.dir === 1) { ex = Cx;     ey = Cy - I; }

@@ -99,15 +99,14 @@
     a.shift = s.dx ? -1.1 * recoil : -0.2 * recoil;
     a.pitch = (s.dy ? -s.dy * 0.056 : -0.07) * recoil;
     a.dip = s.dy ? -s.dy * 0.75 * recoil : 0.22 * recoil;
-    // A shallow first bite, a long working stroke and a final push through
-    // the web. The telescoping sleeve takes up the difference in reach from
-    // the forward clevis to a floor, short sidewall or high ceiling.
-    // Retain the saved feed convention. Feed plus the fitted radius
-    // locates the cutter face. Approach to first contact on every axis before
-    // advancing the shield, even with the cab flush against a sidewall.
-    var entry = 0.55 - s.radius;
-    var push = 0.43 * p + 0.57 * mtnEase(s.soft ? 0.20 : 0.09, 0.98, p);
-    var feed = entry + ((s.soil ? 21 : 23) - s.radius - entry) * push;
+    // The shield may already overlap the wall when the clutch engages.
+    // Bite opens that contact patch during spin-up. From there only the
+    // hydraulic stroke advances the working face through the remaining web.
+    var pivot = cabWorldPoint(17.8, 15.2);
+    var gap = (s.x - pivot.x) * s.dx + (s.y - pivot.y) * s.dy;
+    if (s.entry == null) s.entry = Math.max(0.55, Math.min(21, DRILL_STANDOFF - gap));
+    var push = 0.64 * p + 0.36 * mtnEase(0.06, 0.99, p);
+    var feed = s.entry + ((s.soil ? 29 : 28.6) - s.entry) * push - s.radius;
     var beat = (stroke - 0.4) * (jaw ? 2.1 : 1.18) + tooth;
     s.feed = Math.max(0.15 - s.radius, feed + (s.soil ? 0.2 * tooth : beat) * motion);
     if (d.reseating && s.mark) {
@@ -123,24 +122,22 @@
     }
     s.v = s.axis;
     var depth = s.feed + s.radius;
-    var pivot = cabWorldPoint(17.8, 15.2);
-    var tx = s.x + s.dx * depth - s.dy * s.v - pivot.x;
-    var ty = s.y + s.dy * depth + s.dx * s.v - pivot.y;
+    // A legacy shallow mark may sit behind the rigid head. Respect
+    // its saved depth while the overlapping teeth clear the entrance.
+    var overlap = Math.max(0, DRILL_STANDOFF - gap - depth);
+    var tx = s.x + s.dx * (depth + overlap) - s.dy * s.v - pivot.x;
+    var ty = s.y + s.dy * (depth + overlap) + s.dx * s.v - pivot.y;
     // Aim with the moving carriage, then lock to the world-space mark.
     // This keeps the teeth clear of the window during an offset approach.
     var aimX = tx;
     if (d.wide && d.align < 1) aimX += (player.renderX - d.toX) * (1 - mtnEase(0.48, 1, d.align));
     var angle = Math.atan2(ty, aimX);
     var delta = drillSwingDelta(s.startAngle, angle, player.dir);
-    // Fold against the nose while passing the lamp. Pay out the piston
-    // only once it points towards the face, including a quick reversal.
-    var fold = mtnEase(0.65, 1.95, Math.abs(delta));
-    var extend = turn + fold * (mtnEase(0.43, 1, turn) - turn);
+    var extend = turn;
     if (d.wide) extend = Math.min(extend, mtnEase(0.40, 1, d.align));
-    var folded = s.startReach + (Math.min(s.startReach, 6.5) - s.startReach) * fold * mtnEase(0, 0.4, turn);
     a.angle = s.startAngle + delta * turn;
     a.extension = s.startExt + (1 - s.startExt) * extend;
-    a.reach = folded + (Math.hypot(aimX, ty) - folded) * extend;
+    a.reach = s.startReach + (Math.hypot(aimX, ty) - s.startReach) * extend;
     a.targetAngle = angle; a.targetExtension = 1;
     // The face cannot spark ahead of a long swing, especially overhead.
     var miss = Math.hypot(tx - a.reach * Math.cos(a.angle), ty - a.reach * Math.sin(a.angle));
@@ -177,18 +174,12 @@
     var home = mtnEase(0.04, 0.85, t);
     a.angle = s.lastAngle + drillAngleDelta(s.lastAngle, Math.atan2(s.dy, s.dx)) * home;
     a.extension = 1 - 0.62 * home;
-    // Leave the cutter at the next face, never inside the next tile.
+    // Let the chassis catch up to the working stroke. Keep the complete
+    // shield in front of the tracks even when there is another wall.
     var pivot = cabWorldPoint(17.8, 15.2);
-    var ahead = (pivot.x - s.x) * s.dx + (pivot.y - s.y) * s.dy;
-    var ready = s.dx ? 3.7 : s.dy > 0 ? 10.35 : 14.75;
     if (s.soil) a.extension = 1 - 0.18 * home;
-    // Recover the longer stroke in proportion to actual travel. Retracting
-    // it early would drag the teeth backwards through a newly opened gap.
     var advance = mtnEase(0, 1, t);
-    var takeUp = s.lastReach + (ready - s.lastReach) * advance;
-    var forward = Math.max(0.1, Math.cos(a.angle) * s.dx + Math.sin(a.angle) * s.dy);
-    var limit = (TILE - ahead - 0.4) / forward;
-    a.reach = Math.min(Math.max(2, limit), takeUp + 2.15 * bounce);
+    a.reach = s.lastReach + (DRILL_STANDOFF - s.lastReach) * advance + 2.15 * bounce;
     var x = pivot.x + Math.cos(a.angle) * a.reach - s.x;
     var y = pivot.y + Math.sin(a.angle) * a.reach - s.y;
     s.frontU = x * s.dx + y * s.dy - s.radius;

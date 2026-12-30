@@ -149,7 +149,7 @@
   // shield turns. The bench uses the same holes on its level, parked cab.
   function drillRamMounts(reach, angle, axis, radius, pivot) {
     var x = Math.cos(angle - axis) * reach, y = Math.sin(angle - axis) * reach;
-    var length = Math.min(1.82 * radius, Math.max(0.68 * radius, 0.78 * x));
+    var length = 1.72 * radius;
     var co = Math.cos(axis), si = Math.sin(axis);
     function pin(u, v) {
       var at = pivot && cabWorldPoint(u, v);
@@ -157,7 +157,7 @@
       var dy = at ? at.y - pivot.y : v - 15.2;
       return {ax:dx * co + dy * si, ay:dy * co - dx * si};
     }
-    var high = pin(15.2, 12.15), low = pin(9.3, 17.45);
+    var high = pin(9.15, 12.35), low = pin(16.55, 17.15);
     // Roll the clevis ring as the boom swings overhead. The two lugs
     // trace opposite sides of an ellipse instead of swapping in one frame.
     // The ring holds still while the cutter spins.
@@ -183,22 +183,23 @@
       g.save();
       g.translate(a.ax, a.ay);
       g.rotate(Math.atan2(dy, dx));
-      g.scale(0.68, 0.68);
-      drawDrillRam(g, level, Math.hypot(dx, dy) / 0.68, upgrades.heatLevel > 0);
+      var distance = Math.hypot(dx, dy);
+      if (!i) drawLevelCylinder(g, level, distance);
+      else {
+        g.scale(0.83, 0.83);
+        drawDrillRam(g, level, distance / 0.83, upgrades.heatLevel > 0);
+      }
       g.restore();
     }
     g.save();
     g.translate(head.x, head.y);
-    // Foreshorten the tucked shield along its axis only. The rim stays
-    // at the solved contact point and keeps its full cutting diameter.
-    var depth = Math.max(head.length, 1.48 * radius);
-    g.scale(head.length / depth, 1);
-    drawDrum(g, level, radius, spin, axis, depth);
+    drawDrum(g, level, radius, spin, axis, head.length);
     g.restore();
     for (var j = 0; j < rods.length; j++) {
       var b = rods[j];
       g.save();
       g.translate(b.bx, b.by);
+      if (!j) g.scale(0.82, 0.82);
       g.fillStyle = dark; g.fillRect(0, -1.39, 1.78, 2.78);
       g.fillStyle = p[1]; g.fillRect(0.22, -0.91, 1.22, 1.82);
       g.beginPath(); g.arc(0, 0, 1.49, 0, Math.PI * 2);
@@ -211,7 +212,25 @@
     g.restore();
   }
 
-  // Telescoping piston between the cab pin and the drill collar.
+  // Slim upper trim cylinder. Its steel rod is pinned under the window
+  // and the cylinder rides the shield, opposite the main thrust ram.
+  function drawLevelCylinder(g, level, r) {
+    var p = drillRamColours[level], ink = '#0f1415';
+    var neck = Math.max(r * 0.33, r - 8.4);
+    g.fillStyle = ink; g.fillRect(0, -1.03, r, 2.06);
+    g.fillStyle = '#8da19f'; g.fillRect(0, -0.6, r, 1.14);
+    g.fillStyle = '#fff8df'; g.fillRect(0, -0.55, r, 0.42);
+    g.fillStyle = ink; g.fillRect(neck, -1.53, r - neck, 3.06);
+    g.fillStyle = '#465354'; g.fillRect(neck + 0.35, -1, r - neck, 1.96);
+    g.fillStyle = '#95aaa6'; g.fillRect(neck + 0.35, -0.96, r - neck, 0.49);
+    g.fillStyle = ink; g.fillRect(neck - 0.17, -1.66, 1.56, 3.32);
+    g.fillStyle = p[2]; g.fillRect(neck + 0.21, -1.28, 0.81, 2.56);
+    g.fillStyle = ink; g.beginPath(); g.arc(0, 0, 1.72, 0, 2 * Math.PI); g.fill();
+    g.fillStyle = '#acbdb6'; g.beginPath(); g.arc(0, 0, 1.12, 0, 2 * Math.PI); g.fill();
+    g.fillStyle = '#202727'; g.fillRect(-0.52, -0.52, 1.04, 1.04);
+  }
+
+  // The larger double-stage ram pushes from the front axle housing.
   var drillRamColours = [null,
     ['#443a2f','#857861','#c68b51'], ['#31474f','#9db3b8','#f3b15a'],
     ['#384941','#9eb39b','#e4af5a'], ['#33383e','#8d999e','#f18b46'],
@@ -222,6 +241,14 @@
     var p = drillRamColours[level], dark = '#101415', r = Math.max(0, reach);
     var barrel = Math.min(r * 0.68, 9.4), travel = Math.max(0, r - barrel);
     g.save();
+    if (r > 5) {
+      // A loop of flexible supply line hangs below the pressure barrel.
+      var bow = Math.min(4, (r - 5) * 0.62);
+      g.beginPath(); g.moveTo(0, 0);
+      g.bezierCurveTo(1.4, 2 + bow, barrel * .78, 2.4 + bow, barrel - 1, 1.4);
+      g.strokeStyle = dark; g.lineWidth = 1.42; g.stroke();
+      g.strokeStyle = p[1]; g.lineWidth = 0.38; g.stroke();
+    }
     if (travel) {
       g.fillStyle = dark; g.fillRect(barrel - 0.5, -1.75, travel + 0.5, 3.5);
       g.fillStyle = p[1]; g.fillRect(barrel, -1.24, travel, 2.07);

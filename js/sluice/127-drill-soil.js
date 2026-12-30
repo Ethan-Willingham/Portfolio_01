@@ -4,30 +4,37 @@
   // Reconstruct the very same edge from an interrupted stroke or a save.
   function drillFront(s, f, advance) {
     var p = f.progress, bit = f.radius || (s.soil ? 6.3 : 6.4);
-    var depth = Math.max(0, f.feed + bit) * f.bite;
-    // The rotating face cuts to one depth across its width. Only the
-    // outside cutters round off at the rim. Keep the uncut banks under
-    // the tracks until breakthrough, including on a restored mark.
-    var open = mtnEase(0, 0.86, advance);
+    // Already overlapping a wall is a carry pose. Clear the material
+    // under the shield progressively as the first row of cutters engages.
+    var depth = Math.max(0, f.feed + bit) * f.bite * mtnEase(0, s.soil ? .19 : .095, p);
+    // The teeth cut a broad arc. Chips detach behind the rim at different
+    // depths, so the mouth flares before the carriage enters the tunnel.
+    // The grain is immutable for this face, including on save and reload.
     var front = [];
     for (var i = 0; i <= 16; i++) {
-      var y = i * 2 - 16, grain = s.grain[i];
-      var d = Math.abs(y - f.v), chip = grain * (s.soil ? 0.48 : 0.85);
-      var across = Math.min(1, d / bit);
-      var rimDepth = 0.39 * bit * (1 - Math.sqrt(1 - across * across));
-      var outside = Math.max(0, d - bit + 0.28);
-      var u = p > 0 ? depth - rimDepth - 24 * outside + chip : -6;
+      var y = i * 2 - 16, grain = s.grain[i], d = Math.abs(y - f.v);
+      var frac = Math.min(1, d / bit);
+      var chip = grain * (s.soil ? 0.58 : 1.04);
+      var edge = bit * 0.39 * (1 - Math.sqrt(1 - frac * frac));
+      var side = y < f.v ? s.grain[2] : s.grain[14];
+      var split = mtnEase(0.08 + side * .055, 0.93 + .06 * grain, p);
+      var loosen = 0.65 + (4.35 + .68 * side + .45 * grain) * split;
+      var outer = Math.max(0, d - bit + 0.48);
+      var falloff = outer / loosen;
+      var loss = Math.min(1, falloff * falloff);
+      var u = p > 0 ? (depth + 2) * (1 - loss) - 2 - edge + chip : -6;
+      // Separate flakes shear off the two shoulders as pressure builds.
+      u += frac * frac * split * (1.5 + chip);
+      u = Math.max(-6, Math.min(30.8, u));
       // The back wall in a lunar pocket gives way before the fracture.
       // The valley has the track glide to finish this last stretch.
       if (s.moon) u += mtnEase(0.78, 1, p) * Math.max(0, 31 - u);
       if (advance) {
-        u += (36 + chip - u) * open;
-        // The tread and both sides of the drum need clearance as
-        // the broken shoulders peel away. Start at the exact saved rim.
-        var rim = Math.max(0, Math.abs(y) - 11);
-        var peel = mtnEase(0, 0.21, advance) * (9 + 2 * chip - 0.32 * rim * rim);
-        var clearance = -6 + advance * 42 + peel;
-        u = Math.max(u, Math.min(36 + chip, clearance));
+        // Break through at the face first. The two banks crumble on
+        // staggered curves, matching the rounded lip left in the terrain.
+        var lag = Math.min(1, d / 16);
+        var shed = mtnEase(0, 0.34 + 0.49 * lag + 0.09 * grain, advance);
+        u += (36 + chip - u) * shed;
       }
       front.push(Math.max(-6, u));
     }
@@ -67,6 +74,7 @@
     var pad = moving ? 4 : 0;
     var mouth = moving || s.moon ? 0 : 6;
     ctx.beginPath(); ctx.rect(-mouth, -16 - pad, TILE + pad + mouth, TILE + 2 * pad); ctx.clip();
+    if (!moving) drawDrillCracks(s, f);
     if (moving) {
       // The collision tile has cleared. Keep only the original material
       // ahead of the bit, including the irregular edge of the next tile.
@@ -77,6 +85,7 @@
       ctx.globalAlpha = 1 - mtnEase(0.66, 0.95, advance);
       ctx.drawImage(cutStamp, -pad, -16 - pad, TILE + 2 * pad, TILE + 2 * pad);
       ctx.restore();
+      shedDrillShelves(s, advance);
     } else {
       openDrillCut(s, bank, depth, patch);
     }

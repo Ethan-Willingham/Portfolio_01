@@ -42,7 +42,7 @@ for (let level=1;level<g.DRILL_SPEED.length;level++) {
     const pose=(x,y)=>{
       const angle=axis+Math.atan2(y,x);
       const {length,rods}=g.drillRamMounts(Math.hypot(x,y),angle,axis,radius,pivot);
-      assert.ok(Number.isFinite(length) && length>0);
+      assert.equal(length,g.drillRamMounts(44,axis,axis,radius,pivot).length,'the rigid jacket never shortens');
       assert.equal(rods.length,2);
       const [a,b]=rods;
       assert.ok(Math.hypot(a.ax-b.ax,a.ay-b.ay)>2,'two distinct pins on the miner');
@@ -68,13 +68,13 @@ for (let level=1;level<g.DRILL_SPEED.length;level++) {
         prev=pins;
       }
     }
-    const tucked=pose(3.7,0);
     for (const y of [0,-7,7]) {
-      assert.ok(pose(32,y).every((span,i)=>span>tucked[i]),'both hydraulic arms extend');
+      const rest=pose(g.DRILL_STANDOFF,y);
+      assert.ok(pose(39,y).every((span,i)=>span>rest[i]),'both hydraulic arms extend');
     }
   }
 }
-console.log('Hydraulics OK: two mounts at each end, tucked and extended on all axes and tiers.');
+console.log('Hydraulics OK: two mounts at each end, neutral and extended on all axes and tiers.');
 
 function cut(hz,level,dir,type,offset=0,cancel=false) {
   const dt=1/hz, r=type==='stone'?385:8, c=6, [dx,dy]=axes[dir];
@@ -108,7 +108,9 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
       'overhead reversal on tier '+level+' at offset '+offset);
     if (a.extension===1) {
       const hx=pivot.x+Math.cos(a.angle)*a.reach, hy=pivot.y+Math.sin(a.angle)*a.reach;
-      const face=s.feed+s.radius;
+      const gap=(x-pivot.x)*dx+(y-pivot.y)*dy;
+      const face=Math.max(s.feed+s.radius,g.DRILL_STANDOFF-gap);
+      assert.ok(a.reach>=g.DRILL_STANDOFF-1e-6,'no collapse at a flush wall');
       assert.ok(Math.hypot(hx-(x+dx*face-dy*s.v),hy-(y+dy*face+dx*s.v))<1e-6,'drum face follows cut');
       assert.equal(s.v,s.axis,'straight bore stays coaxial with the first contact');
     }
@@ -118,10 +120,10 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
       assert.ok(next.every((n,i)=>Number.isFinite(n) && n<32 && (!front || n>=front[i]-1e-8)),
         'the cut only grows and leaves a back wall until the strike');
       front=next;
-      assert.ok(next[2]<=0 && next[14]<=0,'solid ledges on both sides support the tracks');
-      const depth=(s.mark.feed+s.mark.radius)*s.mark.bite;
+      if (s.progress<.4) assert.ok(next[0]<=0 && next[16]<=0,'banks remain before the shoulders shear');
+      const depth=(s.mark.feed+s.mark.radius)*s.mark.bite*g.mtnEase(0,s.soil ? .19 : .095,s.mark.progress);
       if (s.progress>.92 && s.bite>.99) {
-        assert.ok(depth>18 && depth<26,'the drum cuts deep but leaves a back wall for the break');
+        assert.ok(depth>25 && depth<31,'the drum cuts deep but leaves a back wall for the break');
       }
       if (depth>6 && s.bite>.99) {
         // Each sample spans two world units. Allow the corner teeth
@@ -131,7 +133,8 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
           if (distance<=s.radius/2) assert.ok(Math.abs(next[i]-depth)<2.5,'flat across the drum face');
         }
         const width=2*next.filter(u=>u>=depth/2).length;
-        assert.ok(Math.abs(width-2*s.radius)<=3,'bore width follows the fitted drum');
+        assert.ok(width>=2*s.radius-3 && width<=32,'opening follows the rim and flares behind the teeth');
+        if(s.progress>.94)assert.ok(width>=2*s.radius+1,'shoulders yield before the block disappears');
       }
     }
     if (cancel && s.progress>.55) break;
@@ -285,11 +288,11 @@ for (const type of ['dirt','stone','diamond']) {
 }
 console.log('Bores OK: copy-on-write, fractional hits, reseating, second face, upgraded drill, reload and removal.');
 
-// Bench numbers, folded clearance and the return path must agree on both
+// Bench numbers, carry position and the return path must agree on both
 // facings. The old shortest-angle turn swept an overhead drill through the cab.
 for (let level=1; level<=7; level++) {
   const head=g.drillModel(level), prior=g.drillModel(level-1);
-  assert.ok(head.radius>=8.2 && head.radius<=9.4,'drum spans over half the tile with room for ledges');
+  assert.ok(head.radius>=10.4 && head.radius<=11.6,'drum spans over half the tile with room for ledges');
   assert.equal(head.speed,g.DRILL_SPEED[level]);
   if(level>1) assert.ok(head.travel<prior.travel && head.speed>prior.speed && head.radius>prior.radius);
   assert.ok(head.fuel>0 && head.fuel<=1);
@@ -306,7 +309,7 @@ for (let level=1; level<=7; level++) {
     g.upgrades.drillLevel=level;
     const p=g.player={x:dir>0?10:0,y:6,renderX:dir>0?10:0,renderY:6,dir,vx:0,vy:0,onGround:true};
     g.tileAt=(r,c)=>c===(dir>0?1:-1)?{type:'stone'}:null;
-    const a=g.drillAnim={...idle,angle:dir>0?-1.86:Math.PI+1.86,reach:16,extension:1,withdraw:.062};
+    const a=g.drillAnim={...idle,angle:dir>0?-1.86:Math.PI+1.86,reach:34,extension:1};
     let last=a.angle;
     for(let n=0;n<120;n++){
       g.updateDrillAnim(1/120);
@@ -316,8 +319,13 @@ for (let level=1; level<=7; level++) {
     const pivot=g.cabWorldPoint(17.8,15.2);
     const faceX=pivot.x+Math.cos(a.angle)*a.reach;
     const faceY=pivot.y+Math.sin(a.angle)*a.reach;
-    assert.ok((dir>0?32-faceX:faceX)>Math.abs(Math.sin(a.angle))*head.radius,'rim clears wall');
+    assert.ok((dir>0?faceX-32:-faceX)>10,'wall overlap preserves the whole shield');
     assert.ok(faceY+Math.abs(Math.cos(a.angle))*head.radius<32,'rim clears floor');
+    const parked=a.reach;
+    assert.ok(Math.abs(parked-g.DRILL_STANDOFF)<.001);
+    g.tileAt=()=>null;
+    for(let n=0;n<30;n++)g.updateDrillAnim(1/60);
+    assert.equal(a.reach,parked,'approaching a wall never changes the idle reach');
   }
 }
-console.log('Progression OK: speed, fuel, width, overhead return and parked clearance across seven tiers.');
+console.log('Progression OK: speed, fuel, width, overhead return and wall overlap across seven tiers.');

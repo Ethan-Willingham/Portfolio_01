@@ -1727,11 +1727,11 @@
      `reach` is the distance from the cab pivot to the cutting face.
      `stroke` holds one cut and the glide through its broken face. */
   var drillAnim = {
-    angle: 0.06,                   // current arm angle (radians); pi/2 = down
-    targetAngle: 0.06,
+    angle: -0.065,                   // current arm angle (radians); pi/2 = down
+    targetAngle: -0.065,
     extension: 0,                  // 0..1 how far arm is extended
     targetExtension: 0,
-    stroke: null, reach: 18.5, omega: 0, facing: 0, withdraw: 0,
+    stroke: null, reach: 23, omega: 0, facing: 0,
     shift: 0, dip: 0, pitch: 0, alignX: 0,
     coneSpin: 0,                   // accumulated rotation of cutter head (radians)
   };

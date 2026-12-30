@@ -10,26 +10,43 @@
       makeHatchFaults(s);
       return;
     }
-    if (s.soft) {
-      s.soil = true;
-      return;
+    s.soil = s.soft;
+    var v = s.v, u = 9.5;
+    // Seed the branches in the tile, so they remain attached to the
+    // unbroken lip when a stroke stops and the hardware moves away.
+    var forks = s.forks = [];
+    function fracture(x, y, ex, ey) {
+      var len = Math.hypot(ex - x, ey - y);
+      var ray = [[x, y]], steps = Math.max(3, Math.ceil(len / 2.65));
+      for (var j = 1; j < steps; j++) {
+        var t = (j + sample() * 0.46 - 0.23) / steps;
+        var k = (sample() * 2.85 - 1.42) / len;
+        ray.push([x + (ex - x) * t - (ey - y) * k, y + (ey - y) * t + (ex - x) * k]);
+      }
+      ray.push([ex, ey]);
+      return ray;
     }
-    var v = s.v, u = 1.4;
-    var ends = [[0, v], [10 + 9 * sample(), -16], [32, -12 + 11 * sample()],
-      [32, 2 + 10 * sample()], [13 + 9 * sample(), 16]];
+    function branch(ray, start, end, width, sign) {
+      forks.push({ray:ray, start:start, end:end, width:width});
+      var joint = ray[Math.floor(ray.length * .54)];
+      var twig = fracture(joint[0], joint[1], joint[0] + 2 + sample() * 4,
+        joint[1] + sign * (2.6 + sample() * 4.2));
+      forks.push({ray:twig, start:(start + end) * .5, end:end + .08, width:width * .48});
+    }
+    for (var side = -1; side <= 1; side += 2) {
+      var start = .05 + sample() * .15;
+      branch(fracture(9, v + side * 6, 4 + sample() * 8, side * 16), start, start + .34, .95, side);
+      branch(fracture(15, v + side * 8, 25 + sample() * 6, side * 16), start + .16, .88, 1.18, -side);
+    }
+    if (s.soil) return;
+    var ends = [[0, v], [18 + 6 * sample(), -16], [32, -12 + 11 * sample()],
+      [32, 2 + 10 * sample()], [16 + 7 * sample(), 16]];
     var corners = [[0, -16], [32, -16], null, [32, 16], [0, 16]];
     var rays = s.rays = [], plates = s.plates = [];
     for (var i = 0; i < ends.length; i++) {
-      var ex = ends[i][0] - u, ey = ends[i][1] - v;
-      var len = Math.hypot(ex, ey), steps = Math.ceil(len / 4);
-      var ray = [[u, v]];
-      for (var j = 1; j < steps; j++) {
-        var t = (j + sample() * 0.5 - 0.25) / steps;
-        var k = (sample() * 3.6 - 1.8) / len;
-        ray.push([u + ex * t - ey * k, v + ey * t + ex * k]);
-      }
-      ray.push(ends[i]);
-      rays.push(ray);
+      var fault = fracture(u, v, ends[i][0], ends[i][1]);
+      rays.push(fault);
+      if (i) branch(fault, .035 * i, .48 + .08 * i, 1.66, i <= 2 ? -1 : 1);
     }
     if (s.parked) return;
     for (i = 0; i < rays.length; i++) {
@@ -46,7 +63,7 @@
       }
       pts = pts.concat(b.slice(startB).reverse());
       var path = new Path2D(), cx = 0, cy = 0;
-      for (j = 0; j < pts.length; j++) {
+      for (var j = 0; j < pts.length; j++) {
         if (!j) path.moveTo(pts[j][0], pts[j][1]);
         else path.lineTo(pts[j][0], pts[j][1]);
         cx += pts[j][0]; cy += pts[j][1];
@@ -145,6 +162,7 @@
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     ctx.lineJoin = 'round';
+    shedDrillShelves(s, advance);
     if (!s.remnant) {
       s.remnant = s.mark ? drillContour(s, s.mark, 0) : new Path2D();
       s.remnant.rect(-8, -24, 48, 48);
@@ -210,29 +228,35 @@
       x = a[0] + f * (b[0] - a[0]); y = a[1] + f * (b[1] - a[1]);
       ctx.lineTo(x, y);
     }
-    // The taper runs back along one bank of the fissure, catching
-    // reflected light. Each sharp end narrows to less than a pixel.
+    // Light catches just the exposed bank. A dark tapered core sits
+    // over this hairline, with no bright outline around the crack.
+    ctx.globalAlpha = alpha * .47;
+    ctx.strokeStyle = edge; ctx.lineWidth = Math.min(.55, width * .64); ctx.stroke();
+    ctx.globalAlpha = alpha;
     for (i = Math.ceil(end) - 1; i >= 0; i--) {
       var dx = x - ray[i][0], dy = y - ray[i][1];
-      var w = width * (1 - 0.85 * i / end) / (Math.hypot(dx, dy) || 1);
+      var w = width * (1 - 0.95 * i / end) / (Math.hypot(dx, dy) || 1);
       x = ray[i][0]; y = ray[i][1];
       ctx.lineTo(x - dy * w, y + dx * w);
     }
     ctx.closePath();
-    ctx.globalAlpha = alpha * 0.55;
-    ctx.strokeStyle = edge; ctx.lineWidth = 0.72; ctx.stroke();
-    ctx.globalAlpha = alpha;
     ctx.fillStyle = '#160f0c'; ctx.fill();
   }
 
   function drawDrillCracks(s, f) {
     var p = f.progress;
     ctx.save();
-    ctx.globalAlpha *= f.bite * (0.31 + p * 0.55);
-    for (var i = s.timber ? 0 : 1; i < s.rays.length; i++) {
-      var delay = s.timber ? i * 0.17 : i === 2 ? 0 : i === 1 ? 0.04 : i === 4 ? 0.17 : 0.23;
-      var amount = (p - delay) / (s.timber ? 0.29 : 0.79 - delay);
-      drawCutFault(s.rays[i], amount, (0.72 + p * 1.13) * Math.min(1, amount * 3), s.edge);
+    ctx.globalAlpha *= f.bite * (s.soil ? .65 : .94);
+    if (s.timber) {
+      for (var i = 0; i < s.rays.length; i++) {
+        drawCutFault(s.rays[i], (p - i * .17) / .29, .72 + p * 1.13, s.edge);
+      }
+    } else {
+      for (var j = 0; j < s.forks.length; j++) {
+        var fork = s.forks[j];
+        var amount = mtnEase(fork.start, fork.end, p);
+        drawCutFault(fork.ray, amount, fork.width * (.45 + .65 * amount), s.edge);
+      }
     }
     ctx.restore();
   }

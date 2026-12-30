@@ -6,11 +6,9 @@
     var a = drillAnim, tile = cutTile || (drilling && world[drilling.r] && world[drilling.r][drilling.c]);
     if (a.facing && a.facing !== player.dir) {
       a.angle = Math.PI - a.angle;
-      a.reach = Math.min(9, a.reach);
     }
     a.facing = player.dir;
     if (tile && !gameOver && !gameWon) {
-      a.withdraw = 0;
       if (!a.stroke || a.stroke.drill !== drilling) a.stroke = newDrillStroke(drilling, tile);
       spinDrill(drillPress(a.stroke, tile, dt), dt);
       return;
@@ -19,8 +17,6 @@
       spinDrill(drillFollowThrough(a.stroke, dt), dt);
       return;
     }
-    // A key release with no glide is an interrupted cut, never a break.
-    if (a.stroke && !a.stroke.released && a.extension > 0.6) a.withdraw = 0.062;
     a.stroke = null;
     var settle = Math.exp(-dt * 24);
     a.shift *= settle; a.pitch *= settle; a.dip *= settle;
@@ -29,34 +25,16 @@
     var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
     var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
     var dir = player.dir;
-    var x = 18.5 + 1.8 * roll, y = (1.1 - playerFxLandOffset()) * (1 - roll);
-    // Park the drum parallel to a nearby wall. Pull the shield into its
-    // collar instead of swinging the wide face through the ground.
-    var pivot = cabWorldPoint(17.8, 15.2);
-    var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * x) / TILE);
-    var wall = typeof lunarActive !== 'undefined' && lunarActive ? lunarAt(col, row) : tileAt(row, col);
-    if (wall != null && wall !== 0) {
-      var room = dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x);
-      x = Math.max(1, room - 0.9);
-      y = 0;
-      roll = 0;
-    }
-    var local = Math.atan2(y, x);
+    // Carry the whole assembly forward, even when the shield overlaps
+    // a wall. Its position never depends on the occupancy of a tile.
+    var local = Math.atan2(-1.55 - playerFxLandOffset(), DRILL_STANDOFF);
     local += (-Math.PI * 0.35 - local) * rise;
     a.targetAngle = dir > 0 ? local : Math.PI - local;
     a.targetExtension = 0.30 * rise + 0.55 * roll;
     var delta = drillSwingDelta(a.angle, a.targetAngle, dir);
-    var rest = Math.hypot(x, y) + 2.4 * rise;
-    if (a.withdraw > 0) {
-      // Pull straight out of the existing socket before swinging home.
-      // A new dig can still take over immediately at any point.
-      a.withdraw = Math.max(0, a.withdraw - dt);
-      rest = Math.min(rest, 5);
-    } else {
-      var rate = rise ? 23 : player.onGround || a.extension > .12 ? 16 : 9;
-      a.angle += delta * (1 - Math.exp(-rate * dt));
-      rest -= Math.max(0, rest - 6) * mtnEase(0.45, 1.7, Math.abs(delta));
-    }
+    var rest = DRILL_STANDOFF + 1.3 * roll + 2.4 * rise;
+    var rate = rise ? 23 : player.onGround || a.extension > .12 ? 16 : 9;
+    a.angle += delta * (1 - Math.exp(-rate * dt));
     a.extension += (a.targetExtension - a.extension) * (1 - Math.exp(-dt * 19));
     a.reach += (rest - a.reach) * (1 - Math.exp(-dt * 35));
     if (Math.abs(rest - a.reach) < 0.01) a.reach = rest;

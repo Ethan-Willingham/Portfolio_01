@@ -52,11 +52,49 @@
     visibleDrillBores.length = count;
   }
 
+  // The near edge of a vertical cut carries the tracks. Preserve two
+  // ragged shelves of the actual terrain until the last hit frees them.
+  function drillShelves(s) {
+    if (s.shelves) return s.shelves;
+    var pair = new Path2D();
+    for (var side = -1; side <= 1; side += 2) {
+      var grain = s.grain[side > 0 ? 13 : 3];
+      var lip = 5.5 + grain * 0.85;
+      pair.moveTo(-6, side * 17);
+      pair.lineTo(-6, side * lip);
+      pair.lineTo(0.6, side * lip);
+      pair.lineTo(2.3, side * (lip + 1.2));
+      pair.lineTo(2.1, side * 8.5);
+      pair.lineTo(4.6 + grain, side * 10.8);
+      pair.lineTo(5.1, side * 13.1);
+      pair.lineTo(9 + grain, side * 17);
+      pair.closePath();
+    }
+    s.shelves = pair;
+    return pair;
+  }
+
+  function shedDrillShelves(s, advance) {
+    if (s.dy !== 1 || s.moon || !s.mark || advance >= .36) return;
+    var t = mtnEase(0, .36, advance);
+    ctx.save();
+    ctx.globalAlpha *= 1 - t;
+    ctx.translate(combatReduceMotion ? 0 : 4 * t * t, 0);
+    ctx.clip(drillShelves(s));
+    ctx.drawImage(cutStamp, -4, -20, 40, 40);
+    ctx.restore();
+  }
+
   // The sides of the opening extend into empty space. Only the nose of
   // the cut gets a contact shadow. Its mouth stays open to the tunnel.
   function openDrillCut(s, path, depth, patch) {
     ctx.save();
     ctx.clip(path);
+    if (s.dy === 1 && !s.moon && !s.released) {
+      var mouth = new Path2D(drillShelves(s));
+      mouth.rect(-7, -20, TILE + 10, 40);
+      ctx.clip(mouth, 'evenodd');
+    }
     if (patch) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -88,13 +126,14 @@
   function validDrillBore(b) {
     if (!b || !Number.isFinite(b.progress) || b.progress <= 0 || b.progress >= 1 ||
         !b.faces || typeof b.faces !== 'object') return false;
+    var maxRadius = DRILL_MODELS[DRILL_MODELS.length - 1].radius;
     var dirs = Object.keys(b.faces);
     if (!dirs.length || dirs.length > 4) return false;
     for (var i = 0; i < dirs.length; i++) {
       var dir = dirs[i], f = b.faces[dir];
       if (!/^[udlr]$/.test(dir) || !f || !Number.isFinite(f.v) || Math.abs(f.v) > 8 ||
-          (f.radius != null && (!Number.isFinite(f.radius) || f.radius < 5 || f.radius > 9.4)) ||
-          !Number.isFinite(f.feed) || f.feed < -9.4 || f.feed > 24 ||
+          (f.radius != null && (!Number.isFinite(f.radius) || f.radius < 5 || f.radius > maxRadius)) ||
+          !Number.isFinite(f.feed) || f.feed < -maxRadius || f.feed > 24 ||
           !Number.isFinite(f.bite) || f.bite <= 0 || f.bite > 1 ||
           !Number.isFinite(f.progress) || f.progress <= 0 || f.progress > b.progress) return false;
     }
