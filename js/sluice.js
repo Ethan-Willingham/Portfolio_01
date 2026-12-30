@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.0.2';
+  var GAME_VERSION = 'v33.0.3';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -33146,11 +33146,8 @@
     };
   }
 
-  var WATCH_NYMPH_SCALE = .52;
-  function watchFoeRadius(e) {
-    if (e.nymph) return 11 * WATCH_NYMPH_SCALE;
-    return e.kind === 'brute' ? 14.5 : e.kind === 'skitter' ? 12 : 11;
-  }
+  var WATCH_ROACH_SCALE = .82;
+  function watchFoeRadius() { return 11 * WATCH_ROACH_SCALE; }
   // Check both corners of the leading edge, one axis at a time. Clipping
   // against the real rock on every short step makes a stale route harmless.
   function watchSlide(e, dx, dy, h) {
@@ -33200,13 +33197,13 @@
           ty = Math.min((r + 1) * TILE - h, Math.max(r * TILE + h, watchTargetY));
         } else if (r === nr && tileAt(r + 1, nc)) {
           ty = (r + 1) * TILE - h;
-        } else if (nr < r || (nr > r && e.nymph)) {
-          // Small roaches cling to the shaft on the way down, too.
+        } else if (nr < r || (nr > r && !e.fromSky)) {
+          // Local roaches cling to the shaft. Sky arrivals drop into it.
           if (tileAt(r, c - 1)) tx = c * TILE + h;
           else if (tileAt(r, c + 1)) tx = (c + 1) * TILE - h;
         }
         var step = speed * t;
-        var fall = nr > r && !e.nymph ? Math.min(550, Math.max(0, e.vy) + 830 * t) * t : step;
+        var fall = nr > r && e.fromSky ? Math.min(550, Math.max(0, e.vy) + 830 * t) * t : step;
         watchSlide(e, Math.max(-step, Math.min(step, tx - x)),
                     Math.max(-step, Math.min(fall, ty - y)), h);
       }
@@ -33218,7 +33215,7 @@
     if (Math.abs(dx) + Math.abs(dy) > .01) {
       e.angle = Math.atan2(dy, dx);
       // Keep the feet on the wall when moving vertically.
-      if (e.nymph && Math.abs(dy) > Math.abs(dx)) {
+      if (Math.abs(dy) > Math.abs(dx)) {
         var side = Math.floor(e.x / TILE), level = Math.floor(e.y / TILE);
         if (tileAt(level, side - 1)) e.dir = dy > 0 ? 1 : -1;
         else if (tileAt(level, side + 1)) e.dir = dy > 0 ? -1 : 1;
@@ -33251,7 +33248,7 @@
     var clean=Object.assign({},watch,{foes:[],towers:[]});
     watch.foes.forEach(function(e){
       if(e.hp>0)clean.foes.push({kind:e.kind,id:e.id,x:e.x,y:e.y,vx:e.vx,vy:e.vy,dir:e.dir,
-        hp:e.hp,maxHp:e.maxHp,sky:e.sky,nymph:e.nymph,spawn:e.spawn,age:e.age});
+        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,age:e.age});
     });
     watch.towers.forEach(function(t){
       clean.towers.push({x:t.x,y:t.y,id:t.id,kind:t.kind,crew:t.crew,down:t.down});
@@ -33288,12 +33285,13 @@
     var serial=w.serial;
     list(data.foes,12).forEach(function(a){
       if(!inside(a)||!['roach','skitter','brute'].includes(a.kind)||!(a.hp>0))return;
-      var e=watchSpawn(a.kind,a.x,a.y,!!a.sky,a.dir);
+      // Retain position, progress and route when loading the earlier roster.
+      var e=watchSpawn(a.x,a.y,!!a.sky,a.dir);
       if(!e)return;
       if(Number.isSafeInteger(a.id)&&a.id>0)e.id=a.id;
-      if(e.kind==='roach'&&typeof a.nymph==='boolean')e.nymph=a.nymph;
+      e.fromSky=!!(a.fromSky||a.sky||a.kind!=='roach');
       serial=Math.max(serial,e.id+1);
-      e.maxHp=Math.min(90,a.maxHp>>>0||e.maxHp);
+      if(a.kind==='roach')e.maxHp=Math.min(90,a.maxHp>>>0||e.maxHp);
       e.hp=Math.min(e.maxHp,a.hp);e.age=Number.isFinite(a.age)?a.age:0;
       e.spawn=Math.min(.9,Math.max(0,a.spawn||0));e.recover=.8;
       if(Number.isFinite(a.vx+a.vy)){e.vx=a.vx;e.vy=a.vy;}
@@ -33340,14 +33338,10 @@
     }
     return best;
   }
-  function watchSpawn(kind,x,y,sky,dir){
+  function watchSpawn(x,y,sky,dir){
     if(watch.foes.length>=10||!Number.isFinite(x+y))return null;
-    var hp=kind==='roach'?2+Math.min(9,Math.floor(watch.deep/120)):
-      kind==='brute'?10+Math.floor(watch.deep/80):4+Math.floor(watch.deep/130);
-    // Size belongs to the hatch site. Crossing the seam during a chase
-    // or loading the mine again must not change the crawler mid-stride.
-    var nymph=kind==='roach'&&y<(SKY_ROWS+80)*TILE;
-    var e={id:watch.serial++,kind:kind,nymph:nymph,x:x,y:y,vx:sky?dir*34:0,vy:sky?130:0,dir:dir<0?-1:1,
+    var hp=2+Math.min(9,Math.floor(watch.deep/120));
+    var e={id:watch.serial++,kind:'roach',fromSky:sky,x:x,y:y,vx:sky?dir*34:0,vy:sky?130:0,dir:dir<0?-1:1,
       angle:sky?1.57:dir<0?Math.PI:0,stride:0,sky:sky,spawn:sky?0:.9,wind:0,hit:0,
       stun:0,slow:0,age:0,recover:0,hp:hp,maxHp:hp};
     watch.foes.push(e);
@@ -33356,8 +33350,7 @@
   function watchHit(e,dmg,x,y,source,tower){
     if(!e||e.hp<=0)return;
     e.hp=Math.max(0,e.hp-dmg);e.hit=.14;e.wound=1.3;
-    var color=e.nymph?'#79513d':e.kind==='roach'?'#ee9945':e.kind==='brute'?'#b793e6':'#ff6043';
-    watchBurst(e.x,e.y,color,e.hp?4:12);
+    watchBurst(e.x,e.y,'#79513d',e.hp?4:12);
     var local=Math.abs(e.x-player.x)<450&&Math.abs(e.y-player.y)<340;
     if(local)sfxPlay(e.hp?'enemy-hit':'obstacle-hit',{gain:e.hp?.36:.56,pan:sfxPanAt(e.x)});
     if(e.hp){
@@ -33367,7 +33360,7 @@
       }
       return;
     }
-    var amount=e.kind==='brute'?3:e.kind==='skitter'?2:1;
+    var amount=e.fromSky?2:1;
     watch.plates+=amount;watch.kills++;
     if(tower){tower.down++;watch.defended++;}
     if(local){
@@ -33398,19 +33391,18 @@
     watchNote('Those aren’t bath seekers. Something else is falling from the sky.',5,'danger');
     sfxPlay('discovery',{gain:.78});
   }
-  function watchArrival(side,brute){
+  function watchArrival(side){
     var shaft=watchShaftX();
     if(shaft==null)return false;
     var start=shaft+side*TILE*(8+Math.random()*3);
     start=Math.max(TILE*1.5,Math.min((COLS-1.5)*TILE,start));
-    var heavy=brute||watch.deep>=210&&Math.random()<Math.min(.44,watch.deep/1200);
-    return !!watchSpawn(heavy?'brute':'skitter',start,SKY_ROWS*TILE-388,true,-side);
+    return !!watchSpawn(start,SKY_ROWS*TILE-388,true,-side);
   }
   function watchSchedule(dt,depth){
     var w=watch;
     if(depth>=WATCH_FIRST&&w.nest<=0&&(depth>=w.next||w.next===0)){
       var point=watchCrawlPoint(4,7);
-      if(point&&watchSpawn('roach',point.x,point.y,false,point.x<player.x?1:-1)){
+      if(point&&watchSpawn(point.x,point.y,false,point.x<player.x?1:-1)){
         w.next=depth+14+Math.floor(Math.random()*9);
         w.nest=10;
         if(!w.seen){
@@ -33435,8 +33427,7 @@
       w.fall-=dt;
       if(w.fall<=0&&w.foes.length<7){
         w.side=Math.random()<.5?-1:1;
-        if(watchArrival(w.side,watchRun.callBrute)){
-          watchRun.callBrute=false;
+        if(watchArrival(w.side)){
           w.second=1.45+Math.random()*1.4;
           w.fall=watchPractice?32:Math.max(32,83-w.deep*.052)+Math.random()*14;
           if(watchRun.noticeT<=0)watchNote('Two heat trails over the valley',3,'danger');
@@ -33459,8 +33450,8 @@
       e.wind=Math.max(0,e.wind-dt);
       if(!e.wind){
         e.recover=1.65;
-        if(d<(e.nymph?24:33)&&watchRun.grace<=0&&!roverMode&&watchClear(e.x,e.y,x,y)){
-          var loss=(e.kind==='brute'?24:e.kind==='skitter'?12:6)+Math.floor(watch.deep/95);
+        if(d<24&&watchRun.grace<=0&&!roverMode&&watchClear(e.x,e.y,x,y)){
+          var loss=6+Math.floor(watch.deep/95);
           player.hull=Math.max(0,player.hull-loss);watchRun.grace=.94;
           damageFlashT=Math.max(damageFlashT,.29);sfxPlay('hull-hit',{gain:.7,pan:sfxPanAt(x)});
           watchFX('loot',x,y-13,0,-25,'#ff906f',.86,'−'+loss+' hull');
@@ -33470,14 +33461,14 @@
       }
       return;
     }
-    if(e.recover<=0&&d<=(e.nymph?20:27)&&watchClear(e.x,e.y,x,y)){
-      e.wind=e.kind==='brute'?.55:e.kind==='skitter'?.37:.55;
+    if(e.recover<=0&&d<=20&&watchClear(e.x,e.y,x,y)){
+      e.wind=.55;
       e.angle=Math.atan2(dy,dx);
       sfxPlay('drill-bounce',{rate:1.47,gain:.28,pan:sfxPanAt(e.x)});
     }
   }
   function watchApproach(dt,x,y){
-    var list=watch.foes,deep=watch.deep;
+    var list=watch.foes;
     for(var i=0;i<list.length;i++){
       var e=list[i];e.age+=dt;
       e.slow=Math.max(0,e.slow-dt);e.hit=Math.max(0,e.hit-dt);e.wound=Math.max(0,(e.wound||0)-dt);e.recover=Math.max(0,e.recover-dt);
@@ -33485,8 +33476,8 @@
       if(e.hp<=0)continue;
       if(e.spawn>0){e.spawn=Math.max(0,e.spawn-dt);continue;}
       if(e.stun>0||e.wind>0)continue;
-      var speed=e.nymph?23:(e.kind==='roach'?49:e.kind==='brute'?61:86)+Math.min(54,deep*.061);
-      if(Math.hypot(e.x-x,e.y-y)>(e.nymph?15:18)||e.sky){
+      var speed=23;
+      if(Math.hypot(e.x-x,e.y-y)>15||e.sky){
         var queue=false;
         for(var j=0;j<i;j++){
           var other=list[j];
@@ -33678,7 +33669,7 @@
   function watchStartPractice(){
     watchRun.preview=false;
     if(!SAVE_DISABLED||!watchPractice)return;
-    watchSpawn('roach',player.x+PLAYER_W/2+6*TILE,player.y+PLAYER_H-11*WATCH_NYMPH_SCALE,false,-1);
+    watchSpawn(player.x+PLAYER_W/2+6*TILE,player.y+PLAYER_H-watchFoeRadius(),false,-1);
     watchNote(isMobile?'Practice mine   ·   Hold Drill to fight. Tap Defenses to build.':'Practice mine   ·   Hold E to fight. Press K to build.',6);
   }
   // ====== NMZ OBSTACLE COURSE ======
@@ -73703,47 +73694,9 @@
     if (edge) { ctx.lineWidth = width || 1; ctx.strokeStyle = edge; ctx.stroke(p); }
   }
 
-  function watchFoeLegs(near, phase, step, stance, fold, type, flash) {
-    var stout = type === 2;
-    var heel = type === 0 ? 8 : type === 1 ? 10 : 12;
-    var reach = type === 0 ? 9.5 : type === 1 ? 12 : 13;
-    var socket = type === 0 ? 4 : 5;
-    var hue = type === 0 ? '#cc7b42' : type === 1 ? '#e35738' : '#b096bb';
-    for (var l = -1; l <= 1; l++) {
-      var wave = (l ? 1 : -1) * (near ? 1 : -1) * step;
-      var sweep = Math.sin(phase) * wave;
-      var lift = Math.max(0, Math.cos(phase) * wave);
-      var x = socket * l - .6, y = stout ? 3.5 : 2.1;
-      var foot = reach * l + (near ? -.9 : 1.7) + (l ? l * stance : -1) + sweep * 3.1;
-      var floor = heel - lift * 2.7 - (near ? 0 : 1.2);
-      var knee = (x + foot) * .5 + (near ? -2.3 : 1.9) + l * 1.25;
-      var rise = (l ? -.7 : 1.1) + stance * 1.4 - lift * 1.5;
-      if (l === 1 && near) {
-        knee=Math.min(knee-1.85, 3.45 + type*.45); rise+=1.4;
-        foot-=1.35;
-      }
-      if (fold) {
-        foot += (x - foot) * fold; floor += (y - floor) * fold;
-        knee += (x - knee) * fold * .65; rise += (y - rise) * fold * .65;
-      }
-      // Angular tibia and a backward-pointing spur, then just the sunward edge.
-      ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(knee,rise);
-      ctx.lineTo(foot,floor-.45); ctx.lineTo(foot + (l === 1 ? 1.55 : -1.45),floor);
-      ctx.lineWidth = near ? (stout ? 3.1 : 2.3) : (stout ? 2.5 : 1.8);
-      ctx.strokeStyle = '#170f1a'; ctx.stroke();
-      ctx.lineWidth = near ? (stout ? 1.65 : .95) : .7;
-      ctx.strokeStyle = near ? (flash ? '#ffe2b1' : hue) : '#88413b'; ctx.stroke();
-      if (near) {
-        ctx.beginPath(); ctx.moveTo(knee-.35,rise-.23); ctx.lineTo(knee+(foot-knee)*.36-.35,rise+(floor-rise)*.36);
-        ctx.lineWidth=stout?1.18:.85;
-        ctx.strokeStyle=type===2?'#efcfaa':'#ffcb79'; ctx.stroke();
-      }
-    }
-  }
-
-  // Shallow roaches run almost flush to the rock. A low shield hides the
+  // Roaches run almost flush to the rock. A low shield hides the
   // head. The long feelers probe ahead independently even at a standstill.
-  function watchNymph(t, phase, step, wind, impact, broken) {
+  function watchRoach(t, phase, step, wind, impact, broken) {
     var edge='#140f11', flash=impact>.42;
     ctx.save();
     ctx.translate(1.5*wind-1.6*impact,5.1+Math.cos(phase*2)*step*.22);
@@ -73770,6 +73723,10 @@
       ctx.lineWidth=1.9;ctx.strokeStyle=edge;ctx.stroke();
       ctx.lineWidth=1;ctx.strokeStyle=wind>.35?'#ffc073':'#b38762';ctx.stroke();
     }
+    // The wing covers are fuller across the back. Keep the tips of
+    // the feet and feelers in place as the shell rises.
+    ctx.translate(0,-.5);
+    ctx.scale(1,1.17);
     // Short paired tail spurs, folded wing covers and a thin dorsal seam.
     watchPlate('M-10 1L-16 -1L-12 2L-16 3.8L-9 3Z','#684534',edge,1);
     watchPlate('M-13 1Q-9 -5.4 3 -4L9 0L4 3Q-7 5 -13 1Z',flash?'#dca570':'#35201c',edge,1.45);
@@ -73790,126 +73747,11 @@
     ctx.restore();
   }
 
-  function watchRoachShell(open, flash, broken) {
-    var seam = '#2b1219';
-    // Cerci, ridges under the wing cases, and a wrap-around thorax.
-    watchPlate('M-6 1L-14 -3L-9 1L-14 2L-6 3Z','#995337',seam,.85);
-    watchPlate('M-10 .5Q-6 7 2 4L6 1L1 -3L-7 -3Z','#73332b',seam,1.1);
-    watchPlate('M-7 1L-4 4M-3 1L-1 4.3M1 1L3 3',null,seam,1.2);
-    ctx.save(); ctx.translate(2,-1); ctx.rotate(open*.23); ctx.translate(-2,1);
-    watchPlate('M-11 .7Q-10 -5 -3 -6.2Q3 -7.1 5 -2.5L4 .8Q-1 3.7 -11 .7Z',
-      flash?'#ffdb99':'#a94520',seam,1.12);
-    watchPlate('M-10.4 0Q-9 -4.4 -3 -5.7Q1.6 -6.5 3.2 -4.5L.8 -2.6L-5 -.45Z','#df8033');
-    watchPlate('M-9 -.9Q-7 -5.3 -.5 -5.7L-1 -4.3L-5.9 -3.2Z','#ffb44b');
-    watchPlate('M-5 -3.7Q-3.8 -5.5 -.6 -5.6L-1.7 -4.8Z','#ffe59c');
-    watchPlate('M-8 1Q-1 .4 1 -2M-5 1.8L-5 -.2M-2 2L-2 -1',null,'#853425',.75);
-    if (broken) watchPlate('M-4 -5L-3 -3L-4.2 -2.1L-2 1',null,seam,.95);
-    ctx.restore();
-    watchPlate('M-.3 -3.2Q.8 -8.5 5.9 -6L8 -2.7L6.2 .8L.3 2L1 -1Z',
-      flash?'#ffe7ae':'#783121',seam,1.1);
-    watchPlate('M.5 -3.3Q1.2 -7.7 5.5 -5.65L7.2 -3.6L3.3 -2.4L1.25 .7L1.8 -1.5Z','#e77d29');
-    watchPlate('M1.25 -3.5Q1.8 -6.2 4.9 -5.6L3.3 -4.7Z','#ffe59b');
-  }
-
-  function watchSkitterShell(open, flash, broken) {
-    var rim='#220f21';
-    // Forked swept-back wing cases open around a bank of hot vents.
-    watchPlate('M-10 -.2Q-6 -6 4 -5L8 1L4 5L-2 6L-8 4Z','#4b172b',rim,1.3);
-    watchPlate('M-8 .2L-5 3.9L-6 3.5ZM-5 -.4L-1.6 5L-4 4ZM-1 -1L2 4L0 4.5Z',
-      open>.55?'#fff6a8':'#ff7a35');
-    ctx.save(); ctx.translate(5,-2); ctx.rotate(open*.32); ctx.translate(-5,2);
-    watchPlate('M-2 -1L-10 -11L-3 -9L2 -6L1 -10L6 -7L7 -1Z', '#832238',rim,1.28);
-    watchPlate('M-8.7 -10.1L-2.6 -8.2L2.8 -4.9L-3.3 -7.1Z','#ff9761');
-    watchPlate('M-14 -5.5L-8 -4.4Q-2 -8 3.8 -6.7L7 -4L1 1.6L-4 .9L-11 2.6L-8 -.15Z',
-      flash?'#ffe1c0':'#b22434',rim,1.3);
-    watchPlate('M-13 -5L-7.7 -4.1Q-.8 -7.9 3.4 -6.2L1.5 -4.5L-1 -3.7L-5 -1.5Z','#f74c35');
-    watchPlate('M-7.6 -4.1Q-2.1 -6.9 2.6 -6.25L1 -5.3L-4.3 -4Z','#ffbc7a');
-    watchPlate('M-9 1.6L-3 -1.6L3 -3.4L-.7 .8L-4 -.1Z','#6a1833');
-    watchPlate('M-.8 -4Q-4 -3 -4.2 -.8L-.55 -2.6Z','#fddb81');
-    if (broken) watchPlate('M-4 -5L-1.5 -3L-3 -1L-.8 0', null, rim,1.1);
-    ctx.restore();
-    watchPlate('M1 .2L4.7 -6.3L3.3 -9.9Q11 -6 9 1.3L4.9 3.4Z',flash?'#ffcf8a':'#a52236',rim,1.25);
-    watchPlate('M4.5 -8.5Q8 -6.6 8.2 -2L4.7 -.6L3.1 .3L5.55 -6.5Z','#ff5b36');
-    watchPlate('M5 -7.8L7.6 -5.3L5.9 -4.1Z','#ffc98b');
-  }
-
-  function watchBruteShell(open, flash, broken) {
-    var rim = '#160e1e';
-    watchPlate('M-13 1L-10 -4L7 -6L9 4L1 8L-8 6Z','#622033',rim,1.5);
-    watchPlate('M-12 1L-5 4L-9 4ZM-5 0L-.5 4L-3 6ZM1 0L6 3L3 6Z',open>.55?'#ffefaa':'#ff7133');
-    ctx.save(); ctx.rotate(open*.14);
-    // Thick interlocking basalt plates. The rear shield lifts first.
-    watchPlate('M-15 1L-12 -3L-15 -9L-8 -7L-5 -13L-1 -9L6 -9L8 -.3L3 3L-4 1.4L-8 4Z',
-      flash?'#ffd4ae':'#46364f',rim,1.5);
-    watchPlate('M-14 -8L-8 -6L-5 -12L-1 -8L5 -8L1 -4L-5 -3.8L-11 .4L-9 -3.8Z','#806789');
-    watchPlate('M-14 -8L-8 -6L-10 -5ZM-7.3 -6.8L-5 -12L-1 -8L-4.7 -9.3Z','#f1c3a0');
-    watchPlate('M-12 1L-5 -3.8L1 -4.2L-3.1 -1.75L-7.1 2.6Z','#322538');
-    watchPlate('M-10.2 .8L-5.2 -2.1L-4.4 -.6L-7.8 1.6Z','#ff7942');
-    watchPlate('M-5 1L-2 -5L-4 -10L1 -8L5 -12L10 -7L11 -2L6 2L1 4Z',
-      flash?'#ffe2b6':'#4a334e',rim,1.45);
-    watchPlate('M-3 -9L1 -7L5 -11L9 -6L5.5 -3.8L1.7 -4.4L-3.8 .35L-1 -5Z','#9880a2');
-    watchPlate('M-3 -9L1 -7L5 -11L7 -8.6L4.7 -9.2L1 -5.8L-.5 -6.2Z','#efbf99');
-    watchPlate('M-2 .3L2 -3.6L6 -3L3 -.8L1 1.8Z','#231a2c');
-    watchPlate('M-.4 .1L2.1 -2.4L4.7 -2.7L2.2 -.45Z','#ff8741');
-    if (broken) watchPlate('M5 -10L3 -7L4 -4L1 -.5M3 -7L-.5 -6.4',null,'#231528',1.25);
-    ctx.restore();
-  }
-
-  function watchFoeFace(type, t, open, flash, fold) {
-    var rim='#140d19', heavy=type===2, pinch = .19 + open*.62 + Math.sin(t*7)*.07;
-    ctx.save();
-    ctx.translate((type ? 6.5 : 5.1) + open*1.08, heavy?.7:-.6);
-    if (heavy) ctx.scale(1.3,1.3);
-    else if (type) ctx.scale(1.12,1.14);
-    if (!heavy && fold < .8) {
-      // One high and one low antenna. Stagger the tips so the creature
-      // tests a face with one side, then the other.
-      for (var a=0;a<2;a++) {
-        var ax=8.2 + 2.6*a + 1.8*Math.cos(t*4+a);
-        var ay=-10.3 + 5*a + 2.8*Math.sin(t*4.5-1.7*a) - open*2.4;
-        ctx.beginPath();ctx.moveTo(2,-1.6);
-        ctx.quadraticCurveTo(ax*.67+2.2,ay-3.9,ax+4,ay);
-        ctx.lineWidth=1.42;ctx.strokeStyle=rim;ctx.stroke();
-        ctx.lineWidth=.64;ctx.strokeStyle=type?'#fa6d53':'#ffc47a';ctx.stroke();
-        ctx.fillStyle=type?'#ffce8e':'#f4a157';ctx.fillRect(ax+3.4,ay-.45,1.12,1.12);
-      }
-    }
-    var tusk = type ? '#ffd09a' : '#fb9036';
-    for (var d=-1;d<=1;d+=2) {
-      ctx.save();ctx.translate(3.1,2.1);ctx.scale(1,d);ctx.rotate(pinch*(d>0?.94:.7));
-      watchPlate('M-1 -.2Q1.1 3.2 5.35 -.5L3.6 2.75L.4 3.1L-1.3 1.6Z',flash?'#fff4cd':tusk,rim,.85);
-      if (type) watchPlate('M1.3 2.3L4.8 .1L3 2Z','#fff8d8');
-      ctx.restore();
-    }
-    watchPlate('M-.9 -2.8L2.8 -2.3L5.4 -.5L5.1 2.9L3 3L1.7 5L-1.8 3.7Z',flash?'#ffa783':'#352028',rim,1.14);
-    watchPlate('M-.6 -.1L4.8 -.2L4.3 2.2L2.2 2.8L-.1 1.8Z',rim);
-    watchPlate('M-.7 -1.1L2.6 -.3L5.25 -.9L3.95 1.74L1.2 1.6Z',
-      open>.15||flash?'#fffdc3':type?'#ff673e':'#ffd861');
-    ctx.fillStyle=type?'#ffeeb5':'#ffffcd';ctx.fillRect(2.55,.05,1.23,1.1);
-    if (type) {
-      watchPlate('M-1.5 -1L-2 -5.6L1 -4L5 -5.4L4 -2L6.3 -1.1L1 -.6Z',heavy?'#84616c':'#da3c34',rim,.92);
-      watchPlate('M-1 -4.3L.9 -3.4L4 -4.5L2.6 -2.8L.3 -2.2Z',heavy?'#eec5a4':'#ff9b63');
-      ctx.fillStyle='#ff6639';ctx.fillRect(-.42,2,1.05,.85);
-    } else {
-      watchPlate('M-.8 -2.7Q1 -4.2 4.9 -1L2 -.5L-.9 -1Z','#b15621',rim,.65);
-      watchPlate('M-.5 -2.6L1 -3L3 -2L.6 -2Z','#ffbc6b');
-    }
-    if (open>.05) {
-      ctx.save();ctx.globalAlpha*=open;
-      ctx.fillStyle='rgba(255,86,20,.22)';
-      ctx.beginPath();ctx.arc(2.6,.5,3.6,0,Math.PI*2);ctx.fill();
-      ctx.lineWidth=.64+open*.48;ctx.strokeStyle='#fffbb8';
-      ctx.beginPath();ctx.moveTo(-1,.55);ctx.lineTo(2.6,.45);ctx.lineTo(5.8+4.5*open,-.3);ctx.stroke();
-      ctx.restore();
-    }
-    ctx.restore();
-  }
-
   // The bow shock always points against the actual fall, independent of
   // which way the occupant turns. Taper the flame into separate hot scraps.
-  function watchFoeEntry(t, vx, vy, heavy) {
+  function watchFoeEntry(t, vx, vy) {
     ctx.save();ctx.rotate(Math.atan2(vy,vx));
-    var size=(heavy ? 1.3 : 1)*(.95+.045*Math.sin(t*29));
+    var size=.95+.045*Math.sin(t*29);
     ctx.scale(size,size);
     var flicker=1+.13*Math.sin(t*13)+.1*Math.sin(t*23);
     ctx.scale(flicker,1);
@@ -73927,29 +73769,26 @@
   }
 
   function watchDrawFoe(e,time) {
-    var type=e.kind==='roach'?0:e.kind==='brute'?2:1;
-    var phase=(e.stride||0)*(type===2?.28:.44)+(e.id%9)*.71;
+    var phase=(e.stride||0)*.44+(e.id%9)*.71;
     var t=time+(e.id%13)*.47;
     var step=Math.min(1,(Math.abs(e.vx)+Math.abs(e.vy))*.027);
     var fold=e.sky?1:0;
     var emerge=!fold&&e.spawn>0?Math.min(1,e.spawn/.9):0;
     var wind=e.wind>0?Math.max(0,1-e.wind/.55):0;
-    var open=Math.max(wind,.08*(1+Math.sin(t*4)));
-    var impact=Math.min(1,(e.hit||0)/.14), flash=impact>.42;
+    var impact=Math.min(1,(e.hit||0)/.14);
     var broken=e.hp*2<=e.maxHp;
     var ang=Number.isFinite(e.angle)?e.angle:(e.dir<0?Math.PI:0);
     if (ang===0 && e.dir<0) ang=Math.PI;
     var facing=Math.cos(ang);
     ctx.save();ctx.translate(e.x,e.y);
-    if(e.nymph)ctx.scale(WATCH_NYMPH_SCALE,WATCH_NYMPH_SCALE);
+    ctx.scale(WATCH_ROACH_SCALE,WATCH_ROACH_SCALE);
     ctx.lineJoin='round';ctx.lineCap='round';
-    if (e.sky) watchFoeEntry(t,e.vx,e.vy,type===2);
+    if (e.sky) watchFoeEntry(t,e.vx,e.vy);
     ctx.rotate(ang);
     if (facing<-.001 || (Math.abs(facing)<=.001 && e.dir<0)) ctx.scale(1,-1);
     if (!fold && Math.abs(e.vy)<135) {
-      var legEnd=type===0?11:type===1?12:14.5;
       ctx.fillStyle='rgba(10,5,16,.42)';
-      ctx.beginPath();ctx.ellipse(0,legEnd,11+2*type,2.55,0,0,Math.PI*2);ctx.fill();
+      ctx.beginPath();ctx.ellipse(0,11,11,2.55,0,0,Math.PI*2);ctx.fill();
     }
     if (emerge) {
       var a = Math.max(0,1-emerge);
@@ -73964,49 +73803,7 @@
       var rise=Math.min(1,.21+a*1.04);
       ctx.translate(-5*emerge,emerge);ctx.scale(.65+.35*rise,rise);
     }
-    if(e.nymph){
-      watchNymph(t,phase,step,wind,impact,broken);
-      ctx.restore();
-      return;
-    }
-    ctx.translate(0,fold ? 0 : (type===0?2.45:type===1?1.5:2)+wind*.45);
-    var tuck=Math.max(fold,emerge*.5);
-    watchFoeLegs(false,phase,step,wind,tuck,type,flash);
-    ctx.save();
-    ctx.translate(-wind*1.5-impact*1.55,Math.sin(t*4.3)*.25-Math.cos(phase*2)*step*.48);
-    ctx.scale(1-impact*.13-wind*.065,1+impact*.13-wind*.06);
-    ctx.rotate(-.18*wind+Math.sin(phase)*step*.032);
-    if (type===0) watchRoachShell(open,flash,broken);
-    else if (type===1) watchSkitterShell(open,flash,broken);
-    else watchBruteShell(open,flash,broken);
-    if (wind>0) {
-      // Amber rings in the wing case open into hot seams before a bite.
-      ctx.save();ctx.globalAlpha*=Math.min(1,wind*1.7);
-      var span=3+6*wind;
-      ctx.fillStyle='rgba(255,91,31,.24)';
-      ctx.beginPath();ctx.ellipse(4,.2,span+1,span*.72,0,0,Math.PI*2);ctx.fill();
-      ctx.fillStyle='#ffde77';
-      for (var s=0;s<3;s++) {
-        var dx=3.8-3*s, dy=1.8-.6*s;
-        ctx.beginPath();ctx.moveTo(dx,dy);ctx.lineTo(dx+1.6,dy-1.3);
-        ctx.lineTo(dx-1,dy+3*wind);ctx.fill();
-      }
-      ctx.restore();
-    }
-    watchFoeFace(type,t,open,flash,fold);
-    ctx.restore();
-    watchFoeLegs(true,phase,step,wind,tuck,type,flash);
-    if (wind>.24) {
-      ctx.save();ctx.globalAlpha*=Math.min(1,(wind-.24)*1.6);
-      ctx.translate((type===0?8:11)-wind,wind);
-      // The jaws mark the attacking side even when partially behind a drill.
-      for (var n=-1;n<=1;n+=2) {
-        ctx.beginPath();ctx.moveTo(1.2,2*n);ctx.lineTo(8.5*wind+2,6*n);
-        ctx.lineTo(3.8*wind+1,2.4*n);ctx.closePath();
-        ctx.fillStyle='#ff8838';ctx.fill();
-      }
-      ctx.restore();
-    }
+    watchRoach(t,phase,step,wind,impact,broken);
     ctx.restore();
   }
   // Copper instruments on bolted feet. The translucent pilot leans into a shot
@@ -87271,8 +87068,7 @@
     if(r.close&&!text){
       var e=r.close,dx=e.x-player.x-PLAYER_W/2,dy=e.y-player.y-PLAYER_H/2;
       var arrow=['→','↘','↓','↙','←','↖','↑','↗'][(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
-      var name=e.kind==='roach'?'Roach':e.kind==='brute'?'Brute':'Skitter';
-      text=name+'  '+arrow+'  '+Math.ceil(r.near/TILE)+' m';
+      text='Roach  '+arrow+'  '+Math.ceil(r.near/TILE)+' m';
       if(w.foes.length>1)text+='   +'+(w.foes.length-1);
       danger=r.near<100;
     }
@@ -87345,7 +87141,7 @@
       }).join(''):'<p>Build a tower with plates from intruders and a guest who’s had a bath. Move it here for free as you dig deeper.</p>')+'</div>';
     }
     html+='<footer><div>'+(watchPractice?'Practice · no saves':w.kills+' defeated · '+w.defended+' by towers')+'</div>'+
-      (watchPractice?watchButton('roach','Lure roach')+watchButton('pair','Call sky pair')+watchButton('brute','Call brute'):
+      (watchPractice?watchButton('roach','Lure roach')+watchButton('pair','Call sky pair'):
        '<span>'+(isMobile?'Hold Drill':gpConnected?'Hold Y':'Hold E')+' to strike'+(isMobile?' · Items for bombs':gpConnected?' · X or LB for bombs':' · 1 or 2 for bombs')+'</span>')+'</footer></section>';
     d.innerHTML=html;
     if(!posts){
@@ -87373,13 +87169,13 @@
       if(act==='place')watchPlace();
       return;
     }
-    if(act==='pair'||act==='brute'||act==='roach'){
+    if(act==='pair'||act==='roach'){
       if(!watchPractice||!SAVE_DISABLED)return;
       p3Close();
-      if(act!=='roach'){w.second=0;watchRun.callBrute=act==='brute';watchWarn();}
+      if(act==='pair'){w.second=0;watchWarn();}
       else{
         var point=watchCrawlPoint(3,6);
-        if(point)watchSpawn('roach',point.x,point.y,false,1);
+        if(point)watchSpawn(point.x,point.y,false,1);
       }
       return;
     }

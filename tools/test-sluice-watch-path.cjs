@@ -18,13 +18,13 @@ function reset() {
   s.world=Array.from({length:TOTAL_ROWS},(_,r)=>Array(COLS).fill(r<SKY_ROWS?null:rock));
   s.watchPathReset();
 }
-function make(kind,x,y,vx=0,sky=false) {
-  return {kind,x,y,vx,vy:sky?130:0,sky,dir:1,stride:0,angle:0};
+function make(x,y,vx=0,sky=false) {
+  return {kind:'roach',x,y,vx,vy:sky?130:0,sky,fromSky:sky,dir:1,stride:0,angle:0};
 }
 function tick(e,x,y,hz=60,speed=102) {
   s.watchPathTick(1/hz,x,y);
   s.watchMoveFoe(e,1/hz,speed);
-  const h=e.kind==='brute'?14.5:e.kind==='skitter'?12:11;
+  const h=s.watchFoeRadius(e);
   for(const X of [e.x-h+.001,e.x+h-.001])for(const Y of [e.y-h+.001,e.y+h-.001])
     assert.equal(s.tileAt(Math.floor(Y/TILE),Math.floor(X/TILE)),null,
       e.kind+' clipped rock at '+e.x+','+e.y);
@@ -36,7 +36,7 @@ function reaches(e,x,y,hz=60,speed=102) {
   }
   assert.fail(e.kind+' stuck at '+e.x+','+e.y+' pursuing '+x+','+y);
 }
-for(const hz of [20,60,144])for(const kind of ['roach','skitter','brute']) {
+for(const hz of [20,60,144]) {
   reset();
   // One-tile shaft with a dogleg. The blind shaft closer to the target's
   // horizontal position is not a way into this tunnel.
@@ -49,8 +49,18 @@ for(const hz of [20,60,144])for(const kind of ['roach','skitter','brute']) {
   let spot=s.watchCrawlPoint(15,15);
   assert.deepEqual([spot.x,spot.y],[mid(25),mid(19)]);
   assert.equal(s.watchCrawlPoint(37,50),null);
+  // A local roach must descend at walking pace even in a clear shaft.
+  const local=make(mid(20),mid(6)), pace=24;
+  for(let n=0;n<2*hz;n++){
+    tick(local,mid(28),mid(31),hz,pace);
+    assert(local.vy<=pace+.001,'local roach fell off the shaft wall');
+  }
+  assert(Math.abs(local.y-mid(6)-2*pace)<.01,'steady crawl down the shaft');
+  assert(Math.abs(local.x-20*TILE-s.watchFoeRadius(local))<.01,'feet on shaft wall');
+  reaches(local,mid(28),mid(31),hz);
+  reaches(local,mid(13),mid(3),hz,180);
   for(const side of [-1,1]){
-    const e=make(kind,mid(20+side*7),SKY_ROWS*TILE-390,-side*30,true);
+    const e=make(mid(20+side*7),SKY_ROWS*TILE-390,-side*30,true);
     let fastest=0;
     for(let n=0;n<6*hz && e.y<mid(13);n++){
       tick(e,mid(28),mid(31),hz);
@@ -65,7 +75,7 @@ for(const hz of [20,60,144])for(const kind of ['roach','skitter','brute']) {
 }
 reset();
 for(let c=3;c<=21;c++)if(c!==10)cut(c,21);
-const trapped=make('roach',mid(8),mid(21));
+const trapped=make(mid(8),mid(21));
 for(let i=0;i<90;i++)tick(trapped,mid(16),mid(21));
 assert.equal(s.watchCrawlPoint(9,20),null);
 assert.equal(s.watchShaftX(),null);
@@ -73,13 +83,13 @@ assert.equal(trapped.x,mid(8),'no shortcuts through rock');
 cut(10,21);
 reaches(trapped,mid(16),mid(21));
 s.world[21][14]=rock;
-const blocked=make('brute',mid(13),mid(21));
+const blocked=make(mid(13),mid(21));
 for(let n=0;n<120;n++)tick(blocked,mid(16),mid(21),20,220);
-assert(blocked.x<=14*TILE-14.5,'a stale route must not cross a new wall');
+assert(blocked.x<=14*TILE-s.watchFoeRadius(blocked),'a stale route must not cross a new wall');
 reset();
 for(let r=4;r<=25;r++)cut(2,r);
 s.watchPathTick(1/60,mid(2),mid(22));
-const falling=make('brute',mid(2),-220,0,true);
+const falling=make(mid(2),-220,0,true);
 reaches(falling,mid(2),mid(22),30);
 assert.equal(falling.sky,false);
 s.watchPathReset();
@@ -101,4 +111,4 @@ const n=valley.watchPath.count;
 valley.watchPathTick(1/60,mid(320)+1,mid(1203));
 assert(valley.watchCrawlPoint(4,7));
 assert.equal(valley.watchPath.count,n,'reuse the field for a nearby second creature');
-console.log('PASS watch routes, both approaches, falls, bends, climbs, wall contact, fresh cuts and target jumps at 20/60/144 Hz');
+console.log('PASS watch routes, both approaches, shaft crawling, sky falls, bends, climbs, wall contact, fresh cuts and target jumps at 20/60/144 Hz');

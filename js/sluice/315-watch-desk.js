@@ -31,8 +31,7 @@
     if(r.close&&!text){
       var e=r.close,dx=e.x-player.x-PLAYER_W/2,dy=e.y-player.y-PLAYER_H/2;
       var arrow=['→','↘','↓','↙','←','↖','↑','↗'][(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
-      var name=e.kind==='roach'?'Roach':e.kind==='brute'?'Brute':'Skitter';
-      text=name+'  '+arrow+'  '+Math.ceil(r.near/TILE)+' m';
+      text='Roach  '+arrow+'  '+Math.ceil(r.near/TILE)+' m';
       if(w.foes.length>1)text+='   +'+(w.foes.length-1);
       danger=r.near<100;
     }
@@ -105,7 +104,7 @@
       }).join(''):'<p>Build a tower with plates from intruders and a guest who’s had a bath. Move it here for free as you dig deeper.</p>')+'</div>';
     }
     html+='<footer><div>'+(watchPractice?'Practice · no saves':w.kills+' defeated · '+w.defended+' by towers')+'</div>'+
-      (watchPractice?watchButton('roach','Lure roach')+watchButton('pair','Call sky pair')+watchButton('brute','Call brute'):
+      (watchPractice?watchButton('roach','Lure roach')+watchButton('pair','Call sky pair'):
        '<span>'+(isMobile?'Hold Drill':gpConnected?'Hold Y':'Hold E')+' to strike'+(isMobile?' · Items for bombs':gpConnected?' · X or LB for bombs':' · 1 or 2 for bombs')+'</span>')+'</footer></section>';
     d.innerHTML=html;
     if(!posts){
@@ -133,13 +132,13 @@
       if(act==='place')watchPlace();
       return;
     }
-    if(act==='pair'||act==='brute'||act==='roach'){
+    if(act==='pair'||act==='roach'){
       if(!watchPractice||!SAVE_DISABLED)return;
       p3Close();
-      if(act!=='roach'){w.second=0;watchRun.callBrute=act==='brute';watchWarn();}
+      if(act==='pair'){w.second=0;watchWarn();}
       else{
         var point=watchCrawlPoint(3,6);
-        if(point)watchSpawn('roach',point.x,point.y,false,1);
+        if(point)watchSpawn(point.x,point.y,false,1);
       }
       return;
     }

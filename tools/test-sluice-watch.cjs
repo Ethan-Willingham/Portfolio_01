@@ -37,8 +37,9 @@ function setup(){
   s.watchReset();
   return s.watch;
 }
-function foe(dx,kind='roach'){
-  const e=s.watchSpawn(kind,x+dx,y,false,-1);
+function foe(dx,hp){
+  const e=s.watchSpawn(x+dx,y,false,-1);
+  if(hp)e.hp=e.maxHp=hp;
   e.spawn=0;
   return e;
 }
@@ -70,12 +71,11 @@ assert(s.player.fuel<55 && s.saves.includes('watch'));
 console.log('PASS quiet start, opening ambush, pause, bite warning, hull damage and drill kill');
 
 // The first threat can approach from overhead. Gravity must not turn a
-// small crawler into a projectile or let it bite at the adult's range.
+// crawler into a projectile or let it bite before it is in range.
 w=setup();w.seen=true;w.next=99;w.deep=34;
-const young=s.watchSpawn('roach',x,y-5*tile,false,1);
-const deep=s.watchSpawn('roach',x,(sky+82)*tile,false,-1);
-assert(young.nymph&&!deep.nymph);
-assert(s.watchFoeRadius(young)<.55*s.watchFoeRadius(deep));
+const young=s.watchSpawn(x,y-5*tile,false,1);
+const deep=s.watchSpawn(x,(sky+82)*tile,false,-1);
+assert.equal(s.watchFoeRadius(young),s.watchFoeRadius(deep));
 young.spawn=0;young.vy=400;
 tick(60);
 assert(Math.abs(young.y-(y-5*tile)-23)<.01,'controlled descent');
@@ -83,9 +83,13 @@ young.x=x+25;young.y=y;s.watchBite(young,x,y,.016);
 assert.equal(young.wind,0);
 young.x=x+19;s.watchBite(young,x,y,.016);assert(young.wind>0);
 young.y=(sky+85)*tile;deep.y=y;
-s.watchRestore(JSON.parse(JSON.stringify(s.watchSave())));
-assert(s.watch.foes[0].nymph&&!s.watch.foes[1].nymph,'the size at spawn survives a chase and reload');
-console.log('PASS small roaches cling to shafts and keep their shorter bite range');
+const legacy=JSON.parse(JSON.stringify(s.watchSave()));
+legacy.foes[0].nymph=true;
+legacy.foes[1].kind='brute';legacy.foes[1].hp=legacy.foes[1].maxHp=12;
+s.watchRestore(legacy);
+assert(s.watch.foes.every(f=>f.kind==='roach'&&f.hp===2));
+assert(!s.watch.foes[0].fromSky&&s.watch.foes[1].fromSky);
+console.log('PASS one roach silhouette, controlled descent, short bite and old save conversion');
 
 // A directional ram is also an attack. A retreat or empty tank is not.
 w=setup();w.seen=true;
@@ -100,7 +104,7 @@ assert(s.gameOver);assert.equal(s.death.type,'swarm');assert.equal(s.death.foe,'
 
 // Blockers include a wall touched only at a diagonal corner.
 w=setup();w.seen=true;
-e=foe(70,'brute');
+e=foe(70,10);
 s.world[row][col+1]=rock;
 air(col+1,row+1);
 assert(!s.watchClear(x,(row+.5)*tile,x+tile,(row+1.5)*tile));
@@ -108,12 +112,12 @@ assert(!s.watchClear(x+tile,(row+1.5)*tile,x,(row+.5)*tile));
 s.watchBlast(x,y,true);assert.equal(e.hp,e.maxHp);
 air(col+1,row);
 s.watchBlast(x,y,false);assert.equal(e.hp,e.maxHp,'short blast out of range');
-s.watchBlast(x,y,true);assert.equal(e.hp,0);assert.equal(w.plates,3);
+s.watchBlast(x,y,true);assert.equal(e.hp,0);assert.equal(w.plates,1);
 console.log('PASS directional drill, fuel gate, fatal bite, blast radius, occlusion and salvage');
 
 // The guard reacts only to exposed threats within its own range.
 w=setup();w.seen=true;
-const a=foe(82,'brute'), b=foe(133,'brute');
+const a=foe(82,10), b=foe(133,10);
 const fire=()=>s.watchFire(1/60,x,y);
 fire();assert.equal(a.hp,a.maxHp);
 w.guard=1;
@@ -129,14 +133,14 @@ w.foes=[];fire();assert.equal(s.watchRun.lock,null);
 // Only a staffed tower can fire. The bell affects exposed enemies in a radius.
 w=setup();w.seen=true;
 const t={x,y,id:w.serial++,kind:'coil',crew:null,down:0};
-w.towers.push(t);e=foe(74,'skitter');fire();assert.equal(e.hp,e.maxHp);
+w.towers.push(t);e=foe(74,4);fire();assert.equal(e.hp,e.maxHp);
 s.watchCrewRemember({id:41,hue:171,seed:.4,r:23});
 assert(s.watchCrewAssign(t,41));
 s.world[row][col+1]=rock;fire();assert.equal(e.hp,e.maxHp);
 air(col+1,row);fire();
 assert.equal(e.hp,0);assert.equal(w.defended,1);assert.equal(t.down,1);
 t.kind='bell';t.cd=0;
-const near=foe(35,'brute'), other=foe(-35,'brute'), far=foe(160);
+const near=foe(35,10), other=foe(-35,10), far=foe(160);
 fire();
 assert(near.slow>0 && other.slow>0 && near.hp<near.maxHp && other.hp<other.maxHp);
 assert.equal(far.hp,far.maxHp);
@@ -152,7 +156,8 @@ assert(w.sky && w.warn>0);assert(w.foes.every(f=>f.kind==='roach'));
 const sides=[];
 for(let i=0;i<600 && sides.length<2;i++){
   tick();
-  const visitors=w.foes.filter(f=>f.kind!=='roach');
+  assert(w.foes.every(f=>f.kind==='roach'));
+  const visitors=w.foes.filter(f=>f.fromSky);
   if(visitors.length>sides.length){
     const visitor=visitors[sides.length];
     assert(visitor.sky && visitor.y<0);
