@@ -7,8 +7,8 @@ const vm = require('node:vm');
 const read = name => fs.readFileSync(path.join(__dirname, '../js/sluice', name + '.js'), 'utf8');
 const g = vm.createContext({
   TILE:32, LIQUID_CELL:2.5, LIQUID_PDELTA:0.5, SKY_ROWS:4, DECK_CENTER_COL:160,
-  COLS:320, TOTAL_ROWS:300, STONE_PROTO:{type:'stone'}, ORES:{}, rain:{parked:[]},
-  world:Array.from({length:300}, () => Array(320).fill({type:'dirt'})),
+  COLS:320, TOTAL_ROWS:300, STONE_PROTO:{type:'stone',hp:2}, ORES:{stone:{hp:2},dirt:{hp:1}}, rain:{parked:[]},
+  world:Array.from({length:300}, () => Array(320).fill({type:'dirt',hp:1})),
   tileAt:(r,c) => g.world[r][c], liquidPointInMiner:() => false
 });
 for (const file of ['073-liquid-deposits','114-watershed','115-hollows']) vm.runInContext(read(file),g);
@@ -31,6 +31,22 @@ const volumes = g.hollowsSites.map(s => {
   g.hollowFill(s);
   const n = count();
   checkAir(s.water);
+  if (s.index===3) {
+    const cols = new Set();
+    let deepest = 0;
+    for (const a of Object.values(g.mineralLiquidParked)) {
+      for (let j=0;j<a.length;j+=3) {
+        cols.add(Math.floor(a[j+1]/32)-s.c);
+        const depth = a[j+2]-s.base*32;
+        assert(depth>0,'dry landings');
+        deepest = Math.max(deepest,depth);
+      }
+    }
+    assert.equal(cols.size,11);
+    assert.equal(Math.min(...cols),-5);
+    assert.equal(Math.max(...cols),5);
+    assert(deepest>3.9*32 && deepest<4*32);
+  }
   if (s.water<0) assert.equal(n,0);
   else assert(n>old[s.index]*2,s.name);
   g.hollowFill(s);
@@ -44,7 +60,7 @@ g.mineralLiquidParked = {};
 g.hollowRaiseSavedPools();
 assert.equal(count(),0,'empty bowls stay empty');
 for (let i=0;i<old[3];i++) g.mineralLiquidPark(2,rose.entryX,rose.base*32+10);
-const bed = g.world[rose.base+1], stone = bed[rose.c];
+const bed = g.world[rose.bed], stone = bed[rose.c];
 bed[rose.c] = null;
 g.hollowRaiseSavedPools();
 assert.equal(count(),old[3],'respect a drain');
@@ -55,6 +71,30 @@ assert(upgraded>3*old[3]);
 g.hollowRaiseSavedPools();
 assert.equal(count(),upgraded,'no second layer');
 checkAir(2);
+
+// The old six-column bowl sits above the new bed. Conversion must never
+// erase a vein or an interrupted bore, or run again on a fresh save.
+const saved = g.hollowsSave();
+assert(saved.deepGlass);
+delete saved.deepGlass;
+const {c,base} = rose;
+for (let x=-5;x<=5;x++) {
+  const depth = [1,2,1,1,2,1][x+2] || 0;
+  for (let y=depth;y<=4;y++) g.world[base+y][c+x]=g.STONE_PROTO;
+}
+const vein = g.world[base+2][c-2]={type:'gold'};
+const cut = g.world[base+1][c+3]={type:'stone',hp:2,bore:{}};
+const drained = g.world[base+2][c+2]=null;
+g.hollowsRestore(saved);
+assert.equal(g.world[base+2][c-2],vein);
+assert.equal(g.world[base+1][c+3],cut);
+assert.equal(g.world[base+2][c+2],drained);
+assert.equal(g.world[base+3][c],null);
+assert.equal(g.world[base+4][c],g.STONE_PROTO);
+assert.equal(count(),upgraded,'existing brine is conserved');
+g.world[base+1][c]=g.STONE_PROTO;
+g.hollowsRestore(g.hollowsSave());
+assert.equal(g.world[base+1][c],g.STONE_PROTO,'convert once');
 
 const pockets = g.watershedShapes.map((shape,i) => {
   g.mineralLiquidParked = {};

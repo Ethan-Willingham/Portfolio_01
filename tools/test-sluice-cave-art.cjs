@@ -14,7 +14,7 @@ async function main() {
       .map(file => fs.readFileSync(path.join(__dirname,'../js/sluice',file+'.js'),'utf8')).join('\n');
     await page.addScriptTag({content:`
       var TILE=32, DECK_CENTER_COL=319, SKY_ROWS=4, PLAYER_W=22, PLAYER_H=26;
-      var player={x:0,y:0}, cam={}, screenW=1024, screenH=576;
+      var player={x:0,y:0}, cam={}, screenW=1024, screenH=640;
       var ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
       ctx.canvas.width=screenW; ctx.canvas.height=screenH;
       var valley={cache:new Map()};

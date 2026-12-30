@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.22';
+  var GAME_VERSION = 'v32.1.23';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -39412,7 +39412,7 @@
       s.px=s.x; s.py=s.y;
       // The bed is the actual collision surface, including the ledges and
       // shallow shoulders where a stream meets the pool. Leave a dry landing.
-      var bowl = [[1,1,2,2,1,1],[1,1,1,2,2,1,1,1],[],[1,2,1,1,2,1],[1,1,2,1,1],[]][i];
+      var bowl = [[1,1,2,2,1,1],[1,1,1,2,2,1,1,1],[],[1,2,2,3,4,4,4,3,2,2,1],[1,1,2,1,1],[]][i];
       for (var d=-w; d<=w; d++) {
         var edge=Math.abs(d)/w, slope=1+0.22*Math.sin(d*0.71+i);
         var up = Math.round(Math.pow(edge,2.7)*(a[5]-2)*slope+random()*1.3-0.45);
@@ -39429,6 +39429,7 @@
         s.top[k-1]=Math.min(s.top[k-1],limit);
         s.top[k]=Math.min(s.top[k],limit);
       }
+      s.bed=Math.max(s.base+2,Math.max.apply(null,s.bottom));
       hollowTraces(s,random);
       hollowShoots(s,random);
       return s;
@@ -39484,7 +39485,7 @@
       // before carving. A second liquid source in the wall would reseed it.
       for (var j=mineralDeposits.length-1;j>=0;j--) {
         var p=mineralDeposits[j];
-        if (p.r+2<s.crown-1 || p.r>s.base+2 || p.c+4<s.c-s.w || p.c-1>s.c+s.w) continue;
+        if (p.r+2<s.crown-1 || p.r>s.bed || p.c+4<s.c-s.w || p.c-1>s.c+s.w) continue;
         for (var z=p.r;z<p.r+2;z++) for (var a=p.c;a<p.c+4;a++)
           if (!world[z][a]) world[z][a]=STONE_PROTO;
         mineralDeposits.splice(j,1);
@@ -39510,16 +39511,38 @@
   }
 
   function hollowsSave() {
-    return { seed:hollowMapSeed, highWater:true, rooms:hollowsSites.map(function(s) {
+    return { seed:hollowMapSeed, highWater:true, deepGlass:true, rooms:hollowsSites.map(function(s) {
       return { found:s.found, seeded:s.seeded, traced:s.traced, visited:s.visited,
         touched:s.touched, head:s.head,
         fruit:s.shoots.length ? s.shoots.map(function(b) {return b.ripe ? b.head : -1;}) : undefined };
     })};
   }
+  // The former six-column bowl started two columns west of the window.
+  function hollowOldGlassDepth(s,k) {
+    return [1,2,1,1,2,1][k-s.w+2] || 0;
+  }
+
+  function hollowDeepenGlass(s) {
+    // Lower unworked rock only. Keep ores, drill progress and open cuts.
+    // Existing brine settles into the excavation through normal physics.
+    for (var k=0;k<s.bottom.length;k++) {
+      var c=s.c-s.w+k, floor=s.bottom[k];
+      var oldFloor=s.base+hollowOldGlassDepth(s,k);
+      if (oldFloor>s.base && !world[oldFloor][c]) s.glassDrain=true;
+      for (var r=oldFloor;r<floor;r++) {
+        var cell=world[r][c];
+        if (!cell || cell.bore || (cell.type!=='stone' && cell.type!=='dirt') ||
+            cell.hp!==ORES[cell.type].hp || !world[r+1][c]) break;
+        world[r][c]=null;
+      }
+    }
+  }
+
   function hollowsRestore(a) {
     hollowsSites=[];
     if (!a || !Number.isInteger(a.seed) || !Array.isArray(a.rooms) || a.rooms.length!==6) return;
     hollowsLayout(a.seed);
+    if (!a.deepGlass) hollowDeepenGlass(hollowsSites[3]);
     for (var i=0;i<hollowsSites.length;i++) {
       var s=hollowsSites[i], state=a.rooms[i] || {};
       s.found=!!state.found; s.seeded=!!state.seeded;
@@ -39555,39 +39578,44 @@
   function hollowVisible(s,pad) {
     pad = pad || 0;
     return s.entryX + (s.w+1)*TILE >= cam.x - pad && s.entryX - (s.w+1)*TILE <= cam.x + screenW + pad &&
-      (s.base+2)*TILE >= cam.y - pad && s.crown*TILE <= cam.y + screenH + pad;
+      s.bed*TILE >= cam.y - pad && s.crown*TILE <= cam.y + screenH + pad;
   }
 
   function hollowExposed(v) {
     return tileAt(v.r,v.c) && litRingHit(v.r,v.c,1);
   }
 
-  // Cover the low shelves but leave the raised landings clear. The
-  // cathedral has the widest span and gets the deepest reflecting pool.
-  function hollowPoolLayer(s,aboveOnly) {
+  // Keep the cathedral waterline below its stone rim. Older saves can
+  // still have a vein or a partly drilled tile within the new outline.
+  function hollowPoolLayer(s,upgrade) {
     var step=LIQUID_CELL*LIQUID_PDELTA, base=s.base*TILE;
-    var line=base-[16,19,0,27,16,0][s.index];
     for (var k=0;k<s.bottom.length;k++) {
-      var bottom=s.bottom[k]*TILE;
-      if (aboveOnly) bottom=Math.min(bottom,base);
-      var left=(s.c-s.w+k)*TILE;
-      for (var py=bottom-1.5;py>=line;py-=step) {
+      var floor=s.bottom[k], col=s.c-s.w+k;
+      var line=base+[ -16,-19,0,6,-16,0 ][s.index];
+      if (s.index===3) {
+        for (var r=s.base;r<floor;r++) {
+          if (tileAt(r,col)) { floor=r; break; }
+        }
+        if (upgrade) line=Math.max(line,base+hollowOldGlassDepth(s,k)*TILE+1.5);
+      } else if (upgrade) floor=Math.min(floor,s.base);
+      var left=col*TILE;
+      for (var py=floor*TILE-1.5;py>=line;py-=step) {
         for (var px=left+1.5;px<left+TILE-1;px+=step)
           if (!liquidPointInMiner(px,py)) mineralLiquidPark(s.water,px,py);
       }
     }
   }
 
-  // Old saves already hold the original bowl particles. Add only the
-  // clear layer above an intact, still-full bowl, once, before streaming.
+  // Before highWater, add only the extra space around a still-full
+  // original bowl, once, before streaming.
   function hollowRaiseSavedPools() {
     for (var i=0;i<hollowsSites.length;i++) {
       var s=hollowsSites[i];
-      if (!s.seeded || s.water<0) continue;
+      if (!s.seeded || s.water<0 || s.glassDrain) continue;
       var x0=(s.c-s.w)*TILE, x1=(s.c+s.w+1)*TILE, base=s.base*TILE;
       var intact=true, original=0;
       for (var k=0;k<s.bottom.length;k++) {
-        var depth=s.bottom[k]-s.base;
+        var depth=i===3 ? hollowOldGlassDepth(s,k) : s.bottom[k]-s.base;
         // A cut on a dry shelf is fine. Respect drains in the old bowl.
         if (depth<=0) continue;
         if (!tileAt(s.bottom[k],s.c-s.w+k)) intact=false;
@@ -39596,6 +39624,8 @@
       if (!intact) continue;
       var below=mineralLiquidParkedSampleRect(x0,base,x1,base+2*TILE);
       if (below[s.water]<original*0.9) continue;
+      // A converted pool already has brine below the old two-tile bed.
+      if (i===3 && mineralLiquidParkedSampleRect(x0,base+2*TILE,x1,s.bed*TILE)[s.water]) continue;
       var above=mineralLiquidParkedSampleRect(x0,base-TILE,x1,base-0.25);
       if (above.some(function(n){return n>0;})) continue;
       // Rain has a separate particle list, also parked during restore.
@@ -40004,7 +40034,7 @@
   // Cache the deep rock, dust, shafts of light, and mineral shelves once
   // per site. No canvas is allocated until the miner opens a way in.
   function hollowBackdrop(s) {
-    var tex = document.createElement('canvas'), w = (s.w*2+1)*TILE, h = (s.base-s.crown+2)*TILE;
+    var tex = document.createElement('canvas'), w = (s.w*2+1)*TILE, h = (s.bed-s.crown)*TILE;
     var pad=HOLLOW_PAD;
     tex.width = (w+2*pad)*2; tex.height = (h+2*pad)*2;
     var g = tex.getContext('2d');
@@ -40307,6 +40337,13 @@
       var h=(28+Math.pow(n,2)*121)*Math.min(1,Math.abs(i)*0.34), sway=Math.sin(i*1.23)*0.34;
       var px=cx+i*46, py=y0+ht+4;
       var tx=px+Math.sin(sway)*h, ty=py-Math.cos(sway)*h;
+      // Keep the lit tips in place and root the inner prisms in the basin.
+      var bed=s.bottom[s.w+Math.round(i*46/TILE)];
+      if (bed>s.base) {
+        py+=(bed-s.base)*TILE;
+        h=Math.hypot(tx-px,py-ty);
+        sway=Math.atan2(tx-px,py-ty);
+      }
       var excitation=s.pulse>0 ? Math.max(0,1-Math.abs((1.9-s.pulse)*212-Math.hypot(cx-tx,cy-ty))/97) : 0;
       var color=s.pulse && excitation ? rainbow[(i+7)%6] : s.pal[2];
       var pal=[s.pal[0],s.pal[1],color];
