@@ -142,8 +142,8 @@
 
   // Copies in recipe units: UI values stay stable across zoom/resolution,
   // and edits never mutate a catalog entry or another exhaust's settings.
-  function rigExhaustSettings() {
-    var def = rigExhaustGet(), saved = rigExhaustState.settings[def.id] || {};
+  function rigExhaustSettings(id) {
+    var def = rigExhaustGet(id), saved = rigExhaustState.settings[def.id] || {};
     return { id: def.id, name: def.name, description: def.description, custom: !!def.recipe,
       tuning: Object.assign({}, def.tuning, saved.tuning),
       appearance: Object.assign({ sharpness: 0, lifetime: 1 }, saved.appearance),

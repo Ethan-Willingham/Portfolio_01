@@ -131,6 +131,15 @@ exported. Velvet rope's palette changes to crimson (`#b51238`, `#6e0927`)
 with the display settings above. Prismatic uses the shared demo recipe.
 `275-shop-exhaust.js` presents the catalog and free equip actions.
 
+In Station Store → Exhaust, select a row or press Up or Down to see the
+parked rig rev. Each selection starts with a clear pipe. The store reuses
+one small, separate smoke field while the desk is visible. Custom looks
+use the preset sampler and saved appearance settings. Stock uses the
+diesel color and a moving engine rate because normal idle produces no
+smoke. The preview stops after a short burst with reduced motion enabled.
+If the preview cannot get a WebGL context it uses simpler canvas puffs.
+Browsing changes neither the equipped look nor the smoke in the mine.
+
 Ownership lasts for the current save. Purchases and equip changes save
 immediately through the existing save system. The optional
 `profile.rigExhaust` field contains known owned IDs and an equipped ID;

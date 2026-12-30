@@ -111,6 +111,12 @@
     if (!p3 || e.altKey || e.metaKey || e.ctrlKey || gamePaused || mobileLandscapeBlocked) return false;
     var k=e.key.toLowerCase();
     if(p3Pane) {
+      if(p3Pane==='exhaust' && (k==='arrowdown'||k==='arrowup')){
+        e.preventDefault();
+        var next=storeShelf+(k==='arrowdown'?1:-1);
+        if(next>=0&&next<RIG_EXHAUST_CATALOG.length)storeAction('pick-'+next);
+        return true;
+      }
       if(p3Pane==='earth' && e.target && e.target.type==='range' && ['arrowleft','arrowright','arrowup','arrowdown','home','end','pageup','pagedown'].includes(k))return true;
       if(k==='tab'){e.preventDefault();storeFocus(e.shiftKey?-1:1);return true;}
       if(k==='enter'||k===' '){if(e.repeat)e.preventDefault();return true;}
@@ -347,6 +353,7 @@
     var hide=gameWon||gameOver||sluiceStationOpen||ledgerOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
     if(isMobile && hide && !p3UI.hidden)releaseFieldTouch();
     if(p3UI.hidden!==hide)p3UI.hidden=hide;
+    if(!hide && p3Pane==='exhaust')storeExhaustFrame();
     if(hide || p3Pane) return;
     var now=performance.now();if(now-p3LastHud<87)return;p3LastHud=now;
     var a=p3El;

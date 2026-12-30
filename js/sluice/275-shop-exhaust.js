@@ -1,8 +1,7 @@
   // ====================================================================
   //  EXHAUST -- permanent smoke cosmetics on the shared catalog kit (245).
   // ====================================================================
-  // The swatch is a static color specimen. Equipping changes the rig's
-  // real smoke field; the store does not run a second smoke simulation.
+  // Static swatches stay in the list. Only the selected rig runs a preview.
   var NS_EXHAUST_SWATCH_ROWS = [
     [11, 9], [8, 15], [6, 19], [5, 21], [5, 21], [6, 19],
     [8, 15], [10, 11], [8, 14], [6, 18], [5, 20], [5, 20],

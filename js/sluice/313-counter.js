@@ -70,7 +70,11 @@
     if(key==='rig'){p3Open('rig');return;}
     if(key==='supply'||key==='exhaust'){storeShelf=0;p3Open(key);return;}
     if(p3Pane!=='supply'&&p3Pane!=='exhaust')return;
-    if(key.indexOf('pick-')===0){storeShelf=Number(key.slice(5));p3Open(p3Pane);}
+    if(key.indexOf('pick-')===0){
+      storeShelf=Number(key.slice(5));
+      if(p3Pane==='exhaust')storePickExhaust(storeShelf);
+      else p3Open(p3Pane);
+    }
     if(key==='buy'&&atStoreCounter()){
       var item=storeSundries(p3Pane)[storeShelf];
       if(!item||!item.act.enabled)return;
@@ -86,10 +90,32 @@
   }
   function storeSundryBench(page){
     var list=storeSundries(page), row=list[storeShelf]||list[0];
+    var art=page==='exhaust'?'<div class="store-test-bay"><canvas role="img"></canvas></div>':
+      '<canvas class="store-stock-art" width="160" height="160" data-stock="'+storeShelf+'"></canvas>';
     return '<div class="hc-bench"><div class="hc-list">'+list.map(function(item,i){
       return '<button data-hc="store-pick-'+i+'" aria-pressed="'+(item===row)+'"><canvas width="64" height="64" data-stock="'+i+'"></canvas><span>'+item.name+'<small>'+item.sub+'</small></span><b>'+item.priceLabel+'</b></button>';
-    }).join('')+'</div><article><canvas class="store-stock-art" width="160" height="160" data-stock="'+storeShelf+'"></canvas><small>'+row.state+'</small><h3>'+row.name+'</h3><p>'+row.desc+'</p>'+
+    }).join('')+'</div><article>'+art+'<div class="store-stock-info"><small>'+row.state+'</small><h3>'+row.name+'</h3><p>'+row.desc+'</p></div>'+
       '<button class="hc-buy" data-hc="store-buy" '+(!atStoreCounter()||!row.act.enabled?'disabled':'')+'>'+row.act.label+'</button><p class="hc-status" role="status">'+(p3Message||row.act.reason||'')+'</p></article></div>';
+  }
+  // Keep the bench, focus and scroll position intact as the player browses.
+  function storePickExhaust(index){
+    var desk=p3El.desk, row=nsExhaustItem(RIG_EXHAUST_CATALOG[index]);
+    p3Message='';
+    desk.querySelectorAll('.hc-list button').forEach(function(button,i){
+      button.setAttribute('aria-pressed',i===index?'true':'false');
+      if(i===index){
+        button.focus({preventScroll:true});
+        button.scrollIntoView({block:'nearest',inline:'nearest'});
+      }
+    });
+    var info=desk.querySelector('.store-stock-info'), buy=desk.querySelector('.hc-buy');
+    info.querySelector('small').textContent=row.state;
+    info.querySelector('h3').textContent=row.name;
+    info.querySelector('p').textContent=row.desc;
+    buy.disabled=!atStoreCounter()||!row.act.enabled;
+    buy.textContent=row.act.label;
+    desk.querySelector('.hc-status').textContent=row.act.reason||'';
+    storeExhaustStart();
   }
   function storeSeconds(lv){
     var model=drillModel(lv);
@@ -188,4 +214,5 @@
       }finally{ctx=saved;}
     });
     if(page==='counter')storePrice();
+    if(page==='exhaust')storeExhaustStart();
   }

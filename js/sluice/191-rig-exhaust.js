@@ -44,20 +44,24 @@
     rigExhaustApplied = def.id;
     rigExhaustUnits = rigExhaustUnitScale();
     if (!def.recipe) return; // Old colored smoke keeps its last material until it fades.
-    var c = rigExhaustFluid.config, recipe = def.recipe;
+    rigExhaustConfigure(rigExhaustFluid, def, rigExhaustMaterial, rigExhaustUnits, immediate === true ? 0 : 0.35);
+    smokeFluidApplyWind(rigExhaustFluid);
+    // A new source can wake in a stationary world. Refresh its terrain mask.
+    smokeObstPrevCamX = NaN;
+  }
+  // Both the store and the field use the same material in their own cell units.
+  function rigExhaustConfigure(fluid, def, material, units, transition) {
+    var c = fluid.config, recipe = def.recipe;
     c.OPTICAL_DENSITY = recipe.fluid.OPTICAL_DENSITY || 0;
     c.OPTICAL_BRIGHTNESS = recipe.fluid.OPTICAL_BRIGHTNESS == null ? 0.9 : recipe.fluid.OPTICAL_BRIGHTNESS;
     c.OPTICAL_ABSORPTION = recipe.fluid.OPTICAL_ABSORPTION == null ? 1 : recipe.fluid.OPTICAL_ABSORPTION;
-    c.EDGE_SHARPNESS = rigExhaustMaterial.appearance.sharpness;
-    c.DENSITY_DISSIPATION = recipe.fluid.DENSITY_DISSIPATION / rigExhaustMaterial.appearance.lifetime;
+    c.EDGE_SHARPNESS = material.appearance.sharpness;
+    c.DENSITY_DISSIPATION = recipe.fluid.DENSITY_DISSIPATION / material.appearance.lifetime;
     c.VELOCITY_DISSIPATION = recipe.fluid.VELOCITY_DISSIPATION;
-    c.CURL = Math.max(0, Math.min(50, recipe.fluid.CURL * rigExhaustMaterial.tuning.motion + def.scale.values.curl));
-    smokeFluidApplyWind(rigExhaustFluid);
-    var physics = Object.assign({}, rigExhaustMaterial.physics);
-    ['BUOYANCY', 'WEIGHT', 'EDGE_SPIN'].forEach(function (key) { physics[key] *= rigExhaustUnits; });
-    rigExhaustFluid.setPhysics(physics, immediate === true ? 0 : 0.35);
-    // A new source can wake in a stationary world. Refresh its terrain mask.
-    smokeObstPrevCamX = NaN;
+    c.CURL = Math.max(0, Math.min(50, recipe.fluid.CURL * material.tuning.motion + def.scale.values.curl));
+    var physics = Object.assign({}, material.physics);
+    ['BUOYANCY', 'WEIGHT', 'EDGE_SPIN'].forEach(function (key) { physics[key] *= units; });
+    fluid.setPhysics(physics, transition);
   }
   var rigExhaustW = 0, rigExhaustH = 0;
   function rigExhaustOptions() {

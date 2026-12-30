@@ -824,7 +824,43 @@
 #hc .store-note {color:#d7e6df;background:#111c20;flex:none;border-top:1px solid #50615d80;font-size:13px;text-align:center;padding:14px 9px}
 #hc .store-stock-art {display:block;width:120px;height:120px;margin:0 auto 24px;image-rendering:pixelated}
 #hc .trading .hc-list canvas {width:34px;height:34px}
-#hc .trading article>p+.hc-buy {margin-top:20px}
+#hc .supply .store-stock-info+.hc-buy {margin-top:20px}
+#hc .trading.exhaust {container-type:size}
+#hc #hc-desk .exhaust .hc-bench article {
+  display:grid;grid-template-rows:minmax(100px,1fr) auto auto 16px;gap:10px;
+  padding:18px 22px;min-width:0
+}
+#hc .store-test-bay {position:relative;overflow:hidden;border-radius:4px;border:1px solid #55655f;background:#0d191d}
+#hc .store-test-bay canvas {position:absolute;inset:0;width:100%;height:100%}
+#hc .exhaust .hc-buy {min-height:44px}
+#hc .exhaust .hc-status {margin:0}
+#hc .exhaust .hc-status:empty {visibility:hidden}
+#hc .exhaust .store-stock-info h3 {margin:4px 0}
+#hc .exhaust .hc-list button:hover:not([aria-pressed=true]) {background:#233436}
+@container (max-height:620px) {
+  #hc #hc-desk .exhaust .hc-bench article {padding:9px 12px;gap:6px}
+  #hc .exhaust .store-stock-info h3 {font-size:20px}
+  #hc .exhaust .store-stock-info p {font-size:13px;line-height:1.25}
+}
+@container (max-height:510px) and (min-width:485px) {
+  #hc #hc-desk .exhaust .hc-bench article {
+    grid-template-columns:minmax(0,1.2fr) minmax(125px,1fr);grid-template-rows:1fr auto 14px;column-gap:10px
+  }
+  #hc .exhaust .store-test-bay {grid-row:1 / -1;min-height:82px}
+  #hc .exhaust .store-stock-info {align-self:center}
+  #hc .exhaust .store-stock-info h3 {font-size:17px}
+  #hc .exhaust .hc-buy {padding:5px;font-size:13px}
+  #hc .exhaust .hc-status {font-size:11px;line-height:1.15}
+}
+@container (max-height:326px) and (min-width:485px) {
+  #hc #hc-desk .exhaust .hc-bench article {padding:4px 7px;gap:4px}
+  #hc .exhaust .store-stock-info small {display:none}
+  #hc .exhaust .store-stock-info h3 {font-size:15px;margin:0 0 2px}
+  #hc .exhaust .store-stock-info p {font-size:11px}
+}
+@container (max-height:285px) {
+  #hc .exhaust .store-stock-info p {display:none}
+}
 #hc .starter {height:auto}
 @container(max-width:833px){
   #hc .store-load {padding:12px}
@@ -883,7 +919,7 @@
 @media (max-height:590px) {
   /* Standalone receipts and stock pages scroll as a unit. The workshop
      keeps its separate preview and order controls where present. */
-  #hc #hc-desk .hc-bench article:not(:has(.hc-preview)) {display:block;overflow-y:auto}
+  #hc #hc-desk .hc-bench article:not(:has(.hc-preview,.store-test-bay)) {display:block;overflow-y:auto}
   #hc #hc-desk .earth-amount :is(input,button) {height:44px}
   #hc #hc-desk .trading .store-rack button {white-space:normal}
   #hc #hc-desk .trading .store-rows {min-height:88px}
