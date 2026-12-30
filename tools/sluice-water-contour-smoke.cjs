@@ -25,7 +25,7 @@ window.__waterContourTest = {
     });
     return { gpu: !!(liquidWGPU && liquidWGPU.renderActive), version: GAME_VERSION };
   },
-  stream: function () {
+  stream: function (brine) {
     // A thin horizontal jet losing pressure, then a genuine gap and one
     // detached drop. Draw the same particles at two camera offsets.
     var g = liquidWGPU, x0 = 80 * TILE;
@@ -33,11 +33,19 @@ window.__waterContourTest = {
       camX: x0, camY: 0, dpws: 4, snowLight: 1, airborneSnow: null, workLamp: null, glintTime: 0, windTravel: 0
     });
     liquidCount = liquidOps.length = 0; liquidOpsOverflow = true; liquidMutationSeq++;
-    for (var i = 0; i <= 24; i++) {
-      var id = addLiquidParticle(0, x0 + 8 + i * 2.5, 12, 115, 0, 0);
-      liquidDensity[id] = LIQUID_DENSITY * (1 - i / 24);
+    // Across the air hose plume, adjacent low-pressure rows travel almost
+    // vertically. Stretched individual drops leave stripes between rows.
+    if (brine) {
+      for (var x=8; x<=68; x+=3.75) for (var y=6; y<=18; y+=4) {
+        liquidDensity[addLiquidParticle(2,x0+x,y,-45,-155,0)] = .18 * LIQUID_DENSITY;
+      }
+    } else {
+      for (var i = 0; i <= 24; i++) {
+        var id = addLiquidParticle(0, x0 + 8 + i * 2.5, 12, 115, 0, 0);
+        liquidDensity[id] = LIQUID_DENSITY * (1 - i / 24);
+      }
     }
-    liquidDensity[addLiquidParticle(0, x0 + 79, 12, 115, 0, 0)] = 0;
+    liquidDensity[addLiquidParticle(brine ? 2 : 0, x0 + 79, 12, 115, 0, 0)] = 0;
     g.uploadParticles();
     var strip = document.createElement('canvas');
     strip.width = 340; strip.height = 1;
@@ -270,7 +278,14 @@ window.__waterContourTest = {
       function response(x) { return light[x*4]-dark[x*4]; }
       var jump=0;
       for(var x=1;x<strip.width;x++) jump=Math.max(jump,Math.abs(response(x)-response(x-1)));
-      return {blocked:response(0), open:response(160), jump:jump};
+      // Reflect a tunnel wall into the same pool filled with brine.
+      // A near-perfect mirror used to make this sample indistinguishable
+      // from dry rock even with a full water column.
+      liquidType.fill(2,0,liquidCount);
+      liquidOpsOverflow=true; liquidMutationSeq++; g.uploadParticles();
+      var salt=sample('#34291f');
+      return {blocked:response(0), open:response(160), jump:jump,
+        saltBlue:salt[642], saltGreen:salt[641], saltAlpha:salt[643]};
     } finally {
       source.restore(); g.liquid.getReflection=original;
     }
@@ -560,8 +575,17 @@ async function main() {
           assert.equal(sample.gap, 0, 'A detached drop cannot fill the air behind it');
           assert(sample.drop > 100, 'The last drop remains visible');
         }
+        const plume = await call('stream', true);
+        console.log('Air hose in brine', plume);
+        for (const sample of plume) {
+          assert(sample.minAlpha > 50, 'Cross-flow brine spray has no dry stripes');
+          assert.equal(sample.gap, 0, 'Separated brine stays separated');
+          assert(sample.drop > 65, 'Single brine drops remain visible');
+        }
         const shelf = await call('shelfReflection');
         console.log('Reflection below shelf', shelf);
+        assert(shelf.saltAlpha > 125 && shelf.saltBlue > 75 && shelf.saltGreen > 64,
+          'In a dark tunnel, brine keeps visible transmitted colour');
         assert(shelf.blocked < 4 && shelf.open > 45, 'The shelf blocks the upstairs light while the open pool reflects it');
         assert(shelf.jump < 12, 'The reflected roof fades without a vertical tile seam');
       }

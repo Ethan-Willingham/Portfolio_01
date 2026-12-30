@@ -253,6 +253,9 @@ try {
   await sleep(250);
   check('Resume restores the manually paused game in landscape', await game('!gamePaused && gameRafId!==0'));
 
+  // A new town needs ore sales before the Baths button becomes available.
+  await game('p3.oreSales = BATH_TRADE');
+  await waitFor("!document.getElementById('hc-bath').hidden", 'bath trade unlock');
   await tapButton('hc-bath');
   await pressBath('tools');
   await pressBath('hose');

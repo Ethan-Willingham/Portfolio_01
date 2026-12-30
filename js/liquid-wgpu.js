@@ -8245,6 +8245,16 @@ fn mineralRGB(material : u32) -> vec3<f32> {
   return rp.waterColor.rgb;
 }
 
+// Mine brine joins the same thin surface as fresh water. Leave hosts
+// without a creek datum and the bath's thermal palette alone.
+fn mineFilm() -> bool {
+  return rp.surf.w > 0.5 && rp.reconstruction.y > 0.;
+}
+
+fn hasFilm(material:u32) -> bool {
+  return (material == 0u && rp.surf.w > 0.5) || (material == 2u && mineFilm());
+}
+
 // Snow and water are composited above the world canvas. Share its shadow
 // distances rather than casting a second set of rays or reading pixels back.
 fn workLampAt(wp:vec2f) -> f32 {
@@ -8318,14 +8328,14 @@ fn vs(@builtin(vertex_index)   vid : u32,
   var out : VOut;
   let fl = flag[iid];
   let material = ((fl & 3u) | ((fl >> 4u) & 4u));
-  out.filmUV = vec2f(2.);   // Outside the kernel for snow, oil and minerals.
+  out.filmUV = vec2f(2.);   // Outside the kernel for materials without a film.
   out.pigment = vec4<f32>(0.0);
   out.snow = 0.0;
   if (material >= 2u) {
-    // During a scene capture, carry the three individual mineral masses
-    // instead of their premixed colour. The total in alpha is unchanged.
+    // Keep the mineral masses separate for reflections and for brine
+    // shading, including on phones where scene capture can switch off.
     let masses=vec3f(vec3u(material)==vec3u(2,3,4));
-    out.pigment=vec4f(select(mineralRGB(material),masses,rp.rose.w>0.),1.);
+    out.pigment=vec4f(select(mineralRGB(material),masses,rp.rose.w>0. || mineFilm()),1.);
   }
   let frozen = (fl >> 5u) & 1u;
   if (frozen != 0u) {
@@ -8430,14 +8440,20 @@ fn vs(@builtin(vertex_index)   vid : u32,
   let spd = length(p.zw);
   var offset = corner * halfPx;
   out.uv = corner;
-  if (rp.surf.w > 0.5 && material == 0u) {
+  if (hasFilm(material)) {
     // A compact second kernel follows the current velocity even when
     // pressure support collapses. Neighbours overlap along the stream,
     // then pinch apart into individual drops. Keep the pool kernel round.
-    // The squared falloff leaves a roughly two-world-pixel drop. Limit
+    // For fresh water the squared falloff leaves a small drop. Limit
     // the extra reach to 11 ms of travel, capped even for a pump jet.
-    let across = max(1.78 * rp.dpws, 1.8);
-    let along = across + min(3.4, spd * 0.011) * rp.dpws * rp.bridge.z;
+    // The hose fans brine out sideways. Use a broader, softer footprint
+    // across the arc and less stretch so single drops stay compact.
+    let salt = material == 2u;
+    let loose = smoothstep(.12, .65, 1. - dnc);
+    let radius = select(1.78, mix(3.4, 5.8, loose), salt);
+    let across = max(radius * rp.dpws, 1.8);
+    let streak = select(min(3.4, spd * .011), min(2.35, spd * .009), salt);
+    let along = across + streak * rp.dpws * rp.bridge.z;
     let dir = select(vec2f(1.,0.), p.zw / max(spd, 0.01), spd > 0.01);
     let span = corner * max(vec2f(halfPx), vec2f(across, along));
     offset = vec2f(dir.y, -dir.x) * span.x + dir * span.y;
@@ -8480,11 +8496,22 @@ fn fs(in : VOut) -> FieldOut {
   if (rp.surf.w > 0.5) {
     let core = max(0., 1. - dot(in.filmUV, in.filmUV));
     extra = core * core;
+    if (mineFilm() && in.pigment.r > .5) {
+      // The broad part alone peaks below the .17 visibility threshold.
+      // Only overlapping samples make a sheet. Keep a compact core for
+      // a detached drop so a single parcel can't draw a large disc.
+      let core4 = extra * extra;
+      let core8 = core4 * core4;
+      extra = .158 * extra + .56 * core8 * core8;
+    }
   }
   if (w <= 0.0 && extra <= 0.0) { discard; }
   var out : FieldOut;
   out.density = vec4<f32>(in.weight * w, extra);
   out.pigment = in.pigment * w;
+  // In this view RGB already sums to mineral mass. Track how much of
+  // the film is brine, even beyond the much smaller pressure kernel.
+  if (mineFilm()) { out.pigment.a = extra * in.pigment.r; }
   out.snow = in.snow * w * w;
   return out;
 }
@@ -9093,14 +9120,19 @@ fn reflectPool(p:vec2f, wp:vec2f, foam:f32, brine:f32, body:vec3f, bulk:f32, her
   let steel=mix(vec3f(.073,.169,.282),vec3f(.034,.083,.157),smoothstep(0.,130.,d));
   let scatter=mix(vec3f(.14,.32,.49),mirror,.25);
   let soft=mix(steel,scatter,agitation*.48);
-  let medium=mix(body,mix(soft,vec3f(.63,.83,.98),foam*.51),silver);
+  // A dark rock face can fill the entire mirror in a low tunnel. Keep
+  // the transmitted colour there, preserving bright reflections and
+  // the Glass Cathedral's window.
+  let shadow=select(0.,silver,mineFilm())*(1.-openSky)*(1.-glass)*(1.-smoothstep(.23,.66,luminance));
+  let tunnel=mix(body,vec3f(.035,.16,.26),.61*smoothstep(1.,42.,d));
+  let medium=mix(mix(body,mix(soft,vec3f(.63,.83,.98),foam*.51),silver),tunnel,shadow);
   let fresnel=.56+.14*pow(1.-smoothstep(0.,95.,d),2.);
   let reflectance=mix(fresnel+.40*glimmer,.98,silver);
   let clarity=(1.-smoothstep(.15,.88,foam)*.49)*(1.-.4*agitation);
   // A faint reflection of the lodge lights leaves the current warmth
   // and mineral treatment readable in the copper tub.
   let finish=select(mix(.32,1.,smoothstep(.2,5.,d)),.44,bath);
-  let weight=visibility*min(1.,reflectance)*(1.-fog*.69)*clarity*finish;
+  let weight=visibility*min(1.,reflectance)*(1.-fog*.69)*clarity*finish*(1.-.73*shadow);
   var rgb=mix(medium,reflection,weight);
   // Keep the existing rim highlights and add light from this frame.
   let returnLight=max(vec3f(0.),glints-.72)*.067*glimmer;
@@ -9333,6 +9365,10 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   // wave crests and churn like the reference demo, while lone droplets
   // still read as plain water.
   let bodyK = smoothstep(t * 0.6, t * 1.6, f.r);
+  let mineral = textureLoad(pigmentTex, vec2<i32>(pigmentPx), 0);
+  let brine = saturate(mineral.r / max(.001,pigmentMass));
+  let bulkSalt = select(0., brine, mineFilm());
+  let filmSalt = select(0., saturate(mineral.a / max(.001,film)), mineFilm());
   let foam = clamp(f.g / max(f.r, 0.001), 0.0, 1.0) * bodyK;
   let lamp = workLampAt(wp);
   // The particle collider is narrower than the painted cab. Transmit
@@ -9366,7 +9402,10 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     var cap=1.-dot(smoothstep(vec3f(.47*t),vec3f(1.17*t),vec3f(left,center,right)),vec3f(.2,.6,.2));
     // A tall falling thread has very little water across it. Light its
     // exposed side and keep its colour shallow until it rejoins the pool.
-    let thread = filmAlpha * (1. - smoothstep(1., 3., f.r));
+    // In a breaking brine crest, pressure can collapse across a whole
+    // column. Fade translucency with the continuous film instead.
+    let support = mix(f.r, max(f.r, 1.85 * film), filmSalt);
+    let thread = filmAlpha * (1. - smoothstep(1., 3., support));
     if (thread > 0.) {
       let side = vec2i(max(vec2f(0.), in.pos.xy - vec2f(1.1, .35) * rp.dpws));
       cap = max(cap, thread * .77 * (1. - smoothstep(.3, 1.6, creekMass(side))));
@@ -9380,15 +9419,20 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let drift=rp.reconstruction.w;
     let crosswind=wp.x-drift*.135;
     let facets=sin(crosswind*.17-clock*1.4)+.68*sin(crosswind*.39+clock*2.2)+.52*sin(wp.x*.061+clock*.7);
-    let reflection=cap*(.27+.52*smoothstep(-.55,1.48,facets)*daylight);
+    let mist = filmSalt * thread;
+    let sparkle = mist * smoothstep(.28,.53,film) * (1.-smoothstep(.56,1.6,film));
+    let facetLight = .27 + .52 * smoothstep(-.55,1.48,facets) * daylight;
+    let reflection = .11*sparkle + cap*(facetLight + .18*max(filmSalt,bulkSalt)*cap);
     let glint=mix(vec3f(.54,.81,.96),vec3f(.93,1.,.92),sunny);
     let foamLight=mix(vec3f(.53,.82,.90),glint,.62);
-    waterRGB=mix(surface,foamLight,clamp(foam*1.62,0.,1.));
+    // Keep tumbling bubbles brightest on the breaking edge of a wave.
+    let froth = foam * mix(1., .32 + .68 * cap, bulkSalt);
+    waterRGB=mix(surface,foamLight,clamp(froth*1.62,0.,1.));
     waterRGB=mix(waterRGB,glint,reflection);
     // Preserve the moving headlamp and the view through the cab.
     let scatter = mix(vec3f(.98,.74,.37),vec3f(.29,.92,.86),rp.lampBeam.z);
     waterRGB += (1. - waterRGB) * scatter * lamp * (.20 + .46 * cap + .19 * foam + .24 * rp.lampBeam.z);
-    transparency=.84+.14*deep+.15*cap;
+    transparency=(.84+.14*deep+.15*cap)*(1.-.24*mist);
     transparency *= 1. - max(.80 * glass, .78 * cab);
     waterRGB += (1. - waterRGB) * scatter * .32 * halo;
     if (inBath) {
@@ -9429,9 +9473,15 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   let midRGB = mix(rp.waterColor.rgb, rp.bathTint.rgb, 0.45) * 1.08;
   waterRGB = mix(waterRGB, midRGB, clamp(warmK * 1.6, 0.0, 1.0));
   waterRGB = mix(waterRGB, rp.bathTint.rgb, clamp(warmK * warmK, 0.0, 1.0));
-  let mineral = textureLoad(pigmentTex, vec2<i32>(pigmentPx), 0);
   var pigment = mineral;
-  if (rp.rose.w>0.) {
+  if (mineFilm()) {
+    // Thin spray and the deep pool share one light response. Tint the
+    // transmitted water instead of replacing its highlights with flat ink.
+    let salt = mix(filmSalt, bulkSalt, smoothstep(.0, t, pigmentMass));
+    let brineRGB = waterRGB * vec3f(.9,1.14,1.0) + vec3f(.0,.045,.018);
+    waterRGB = mix(waterRGB,brineRGB,salt);
+    pigment = vec4f(mineral.g*mineralRGB(3u)+mineral.b*mineralRGB(4u), mineral.g+mineral.b);
+  } else if (rp.rose.w>0.) {
     let rgb=mineral.r*mineralRGB(2u)+mineral.g*mineralRGB(3u)+mineral.b*mineralRGB(4u);
     pigment=vec4f(rgb,mineral.a);
   }
@@ -9450,7 +9500,6 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let receiver=rp.rose.w*waterShare*smoothstep(.06,.48,nearFit.w);
     let bulk=smoothstep(t-s,t,f.r);
     if(receiver>0.){
-      let brine=saturate(mineral.r/max(.001,pigmentMass));
       let glossy=reflectPool(fieldPx,wp,foam,brine,waterRGB,bulk,shape,nearFit);
       // Reintroduce only the light covered by the reflection. Airborne
       // water already has the lamp and needs no second application.
@@ -9663,7 +9712,7 @@ fn particleVertex(vid : u32, iid : u32, grainPass : bool) -> VOut {
   // Paint grains last so overlapping soft water drops cannot wash out an edge.
   if ((material == 5u) != grainPass) { return out; }
   // Creek drops are already shaded with the pool in the field composite.
-  if (material == 0u && rp.surf.w > 0.5) { return out; }
+  if (hasFilm(material)) { return out; }
   out.color = mineralRGB(material);
   let frozen = (fl >> 5u) & 1u;
   let isOil  = ((fl & 3u) | ((fl >> 4u) & 4u)) == 1u;
