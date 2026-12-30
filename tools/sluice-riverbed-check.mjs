@@ -12,7 +12,8 @@ const game = vm.createContext({
   tileAt:(r,c)=>world[r][c], getTileObj:(r,c)=>world[r][c],
   document:{createElement:()=>({})}, ctx:{drawImage(){}}
 });
-for (const file of ['100-render-terrain','114-watershed','114-riverbed','130-render-mine-break','158-rain-lakes']) {
+for (const file of ['100-render-terrain','114-watershed','114-riverbed','115-hollows',
+                    '130-render-mine-break','158-rain-lakes','172-render-surface-transition']) {
   vm.runInContext(readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8'),game);
 }
 let paints = 0;
@@ -163,4 +164,18 @@ for (const s of game.watershedPockets) {
 assert.equal(paints,initial+9,'Each restored bed is painted once');
 game.drawRiverBeds();
 assert.equal(paints,initial+9);
-console.log('Riverbed checks passed for three lakes, all aquifer shapes, cuts, undercuts, drainage, reload, old saves and cache reuse.');
+// Trimming a shelf can change the group at the cut, never the next
+// stretch of shoreline. Record the actual placements before rasterizing.
+function gravel(left) {
+  const stones = [];
+  game.riverStone = (_,x,y,w,h,seed,tone) => stones.push({x,y,w,h,seed,tone});
+  game.riverGravel({},left,25*T,330*T);
+  return stones;
+}
+const shelf = gravel(322*T);
+assert.deepEqual(shelf,gravel(322*T),'Repainting preserves every stone');
+const beyondCut = s => s.x >= 324*T;
+assert.deepEqual(shelf.filter(beyondCut),gravel(323*T).filter(beyondCut));
+assert.ok(shelf.some(s=>s.w<3) && shelf.some(s=>s.w>10),'Mix grit and cobbles');
+assert.ok(shelf.every(s=>s.w>0 && s.h>0 && game.riverStoneTones[s.tone]));
+console.log('Riverbed checks passed for lakes, aquifers, cuts, drainage, reload, cache reuse and stable gravel.');

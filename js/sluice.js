@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.15';
+  var GAME_VERSION = 'v32.1.16';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -38554,43 +38554,96 @@
     ctx.drawImage(bed.sheet,bed.x,bed.y,bed.sheet.width/RIVER_BED_SCALE,bed.sheet.height/RIVER_BED_SCALE);
   }
 
-  // A low, waterworn crown, a chipped shoulder and a darker undercut.
-  // The light stays above left, including on stones set into vertical banks.
+  // Shadow, body, lit face and a small wet glint. Pick colours in groups:
+  // most pieces split off the same slate, with a few warmer inclusions.
   var riverStoneTones = [
-    ['#2a393b','#465959','#6b7d73','#9da68a'],
-    ['#25323a','#405158','#586e73','#859994'],
-    ['#373934','#69695a','#969378','#c4bb8e'],
-    ['#303739','#525d5c','#777f74','#a9ae99'],
-    ['#433932','#75604a','#a0835d','#c7af80']
+    ['#1c2a30','#425856','#71857b','#afc2ad'],
+    ['#1a292f','#3d515b','#667b82','#9eb6b8'],
+    ['#35352f','#706c57','#a39774','#d5c89d'],
+    ['#252e35','#50595f','#818584','#bec1b4'],
+    ['#382e29','#735747','#a47c5d','#ccaa82'],
+    ['#151f29','#2b3943','#475964','#809699']
   ];
+
   function riverStone(g,x,y,w,h,seed,tone) {
-    var p = riverStoneTones[tone], lean = tileHash01(seed,33,71)-0.5;
-    var apex = 0.43+lean*0.4, cut = 0.52+tileHash01(seed,9,79)*0.31;
-    var crown = 0.14+tileHash01(seed,7,84)*0.21;
+    var p = riverStoneTones[tone];
+    var rand = hollowSeed(tileHash01(Math.round(x*5),Math.round(y*5),seed)*4294967295);
+    var shape = rand(), tiny = Math.max(w,h) < 4;
+    var tilt = (rand()-0.5)*(tiny ? 1.5 : 0.55);
     g.save();
     g.translate(x,y);
-    g.rotate(lean*0.32);
+    g.rotate(tilt);
     g.scale(w,h);
     g.translate(-0.5,-0.5);
-    g.fillStyle = p[0];
+
+    // At grain size a cut face and its shadow survive downsampling better
+    // than the full set of facets. Some splinters taper almost to a point.
+    if (tiny) {
+      var tip = 0.15+rand()*0.69;
+      hollowPoly(g,[0,0.65,tip,0,1,0.31+rand()*0.44,0.68,1,0.19,0.9],p[0]);
+      hollowPoly(g,[0,0.65,tip,0,0.86,0.34,0.26+rand()*0.5,0.65],p[shape < 0.18 ? 3 : 2]);
+      g.restore();
+      return;
+    }
+
+    // Worn cobbles have broad curved shoulders. Slate breaks along a
+    // bedding plane, while fractured chunks keep one steep, chipped end.
+    var round = shape < 0.36, slab = shape > 0.72;
+    var l = 0.04+rand()*0.2, r = 0.77+rand()*0.19;
+    var a = l+rand()*(slab ? 0.12 : 0.38), b = a+(r-a)*(slab ? 0.95 : 0.23+rand()*0.65);
+    var peak = rand()*0.16, rise = slab ? 0.04 : rand()*0.22;
+    var left = 0.25+rand()*0.36, right = 0.24+rand()*0.33;
+    var foot = 0.22+rand()*0.44, bevel = 0.53+rand()*0.26;
+    // Short contact shadow. Broad stones settle into the fines below.
+    hollowPoly(g,[-0.06,0.68,0.47,0.49,1.04,0.64,1.09,0.9,foot,1.16,0.07,1.01],'#0c151d78');
+    // The same outline clips the facets, the strata and the crown.
     g.beginPath();
-    g.moveTo(0,0.66); g.lineTo(0.06,0.34); g.lineTo(apex-0.12,0.06);
-    g.lineTo(apex+0.16,0); g.lineTo(0.86,0.19);
-    g.quadraticCurveTo(1.05,0.52,0.98,0.78);
-    g.lineTo(0.78,0.95); g.lineTo(0.28,1);
-    g.quadraticCurveTo(0.04,0.96,0,0.66); g.fill();
-    g.fillStyle = p[1];
-    g.beginPath(); g.moveTo(0,0.66); g.lineTo(0.06,0.34); g.lineTo(apex-0.12,0.06);
-    g.lineTo(apex+0.16,0); g.lineTo(0.86,0.19); g.lineTo(0.97,0.52);
-    g.lineTo(0.85,0.69); g.lineTo(0.34,0.84); g.lineTo(0.11,0.76); g.fill();
-    g.fillStyle = p[2];
-    g.beginPath(); g.moveTo(0.04,0.46); g.lineTo(0.06,0.34); g.lineTo(apex-0.12,0.06);
-    g.lineTo(apex+0.16,0); g.lineTo(cut,crown); g.lineTo(apex,0.31);
-    g.lineTo(0.19,0.58); g.fill();
-    if (w > 5 && lean > -0.21) {
-      g.fillStyle = p[3];
-      g.beginPath(); g.moveTo(apex-0.18,0.18); g.lineTo(apex-0.12,0.06);
-      g.lineTo(apex+0.16,0); g.lineTo(apex+0.03,0.12); g.fill();
+    if (round) {
+      g.moveTo(0,0.57);
+      g.bezierCurveTo(0,left*0.37,a*0.6,0,(a+b)*0.5,0);
+      g.bezierCurveTo(b+0.14,0,1,right*0.66,1,0.61);
+      g.bezierCurveTo(1,0.9,r,1,foot,1);
+      g.quadraticCurveTo(0,1,0,0.57);
+    } else {
+      g.moveTo(0,left);
+      g.lineTo(a,peak); g.lineTo(b,0);
+      if (!slab && rand() < 0.6) {
+        g.lineTo(b+0.03,0.17); g.lineTo(r,0.21);
+      }
+      g.lineTo(1,right); g.lineTo(0.9+rand()*0.1,0.81);
+      g.lineTo(r,0.91+rand()*0.09); g.lineTo(l,0.96);
+      g.lineTo(rand()*l,0.66);
+    }
+    g.closePath();
+    g.fillStyle = p[0]; g.fill();
+    g.clip();
+    var split = 0.24+rand()*0.45;
+    hollowPoly(g,[-0.1,0.58,0,-0.1,1,-0.1,1,bevel-0.1,
+      r,bevel,foot,0.87,0.1,0.72],p[1]);
+    hollowPoly(g,[b,0,r,right,1.1,right-0.1,1,0.87,foot,0.87,
+      split+0.15,bevel-0.17],'#14233456');
+    if (round) {
+      g.fillStyle = p[2]; g.beginPath();
+      g.moveTo(0,0.61); g.quadraticCurveTo(split,0.24,r,0.25+rise);
+      g.lineTo(b,0); g.lineTo(0,0); g.fill();
+    } else {
+      hollowPoly(g,[0,left,a,peak,b,0,r,rise+0.16,split,0.24+rise,l,0.55],p[2]);
+    }
+    if (Math.max(w,h) > 7) {
+      if (slab) {
+        var seam = 0.43+rand()*0.22;
+        hollowPoly(g,[0,seam,split,seam-0.08,1,seam-0.03,split,seam+0.04],p[0]);
+      } else if (rand() < 0.54) {
+        hollowPoly(g,[0.08,0.57,split,0.3,split+0.12,0.48,foot,0.67],'#c8c2a323');
+      }
+      if (rand() < 0.68) {
+        hollowPoly(g,[a*0.31,0.24,a,peak*0.55,b,0.07,a+0.06,0.15+rise*0.55],p[3]);
+      }
+      // Small inclusions, left at grain scale even on the largest stones.
+      for (var i = 0; i < 4; i++) {
+        g.fillStyle = i === 0 ? '#d4cda563' : '#0f212c51';
+        g.fillRect(rand(),rand()*0.63+0.12,(0.4+rand()*0.8)/w,0.45/h);
+      }
     }
     g.restore();
   }
@@ -38677,9 +38730,11 @@
     for (i = 0; i < floors.length; i++) {
       var ledge = floors[i], level = ledge[1];
       for (x = Math.ceil(ledge[0]/6)*6; x < ledge[2]; x += 6) {
-        var depth = 4+10*surfaceBankNoise(x,24,level);
-        var size = 2+tileHash01(x,level,48)*9;
-        riverStone(g,x,level+depth,size,size*0.49,x-level,Math.floor(tileHash01(x,level,54)*4.99));
+        var depth = 4+8*surfaceBankNoise(x,24,level)+tileHash01(x,level,43)*5;
+        var grain = tileHash01(x,level,48);
+        var size = 1.6+grain*grain*6.4;
+        var tone = Math.min(5,Math.floor(tileHash01(x,level,54)*6));
+        riverStone(g,x+tileHash01(x,level,33)*4,level+depth,size,size*(0.4+grain*0.32),x-level,tone);
         for (var j = 0; j < 3; j++) {
           g.fillStyle = j ? '#24282da3' : '#c599639e';
           g.fillRect(x+tileHash01(x,level,j)*7,level+depth+tileHash01(x,level,j+97)*5,1.1,0.64);
@@ -38715,47 +38770,62 @@
     }
   }
 
-  // Scatter on world coordinates. Extending a cut to the left cannot
-  // shuffle the stones to the right of it. Small chips sit between larger
-  // stones, with deeper pockets of gravel in the slack water at a bend.
+  // Divide the ledge into irregular groups anchored in the world. Leave
+  // some low stretches of grit between the larger stones. Trimming one
+  // end of a ledge never re-rolls the rest of it.
   function riverGravel(g,x0,y,x1) {
-    for (var k = Math.floor((x0-8)/13); k*13 < x1; k++) {
-      var a = k*13+tileHash01(k,y,21)*8;
-      var b = (k+1)*13+tileHash01(k+1,y,21)*8;
-      var x = Math.max(x0,a), w = Math.min(x1,b)-x;
-      if (w < 2) continue;
-      var rise = tileHash01(k,y,72), seed = k+y*17;
-      var h = w*(0.36+rise*0.24), top = y+0.38-rise*2.9;
-      var light = tileHash01(k,y,64);
-      var tone = light > 0.91 ? 4 : Math.floor(light*4);
-      riverStone(g,x+w*0.47,top+h*0.5,w+1,h,seed,tone);
-      for (var j = 0; j < 5; j++) {
-        var ox = tileHash01(k,y,j+91)*w;
-        var chip = 1.3+tileHash01(k,y,j+171)*(j ? 3.1 : 6.4);
-        var cy = top+h*(0.68+tileHash01(k,y,j+121)*0.44);
-        if (j === 1) cy = y-0.4;
-        riverStone(g,x+ox,cy,chip,chip*0.61,seed+j*31,Math.floor(tileHash01(k,y,j+45)*4.99));
+    for (var k = Math.floor((x0-10)/18); k*18 < x1; k++) {
+      var a = k*18+tileHash01(k,y,21)*10;
+      var b = (k+1)*18+tileHash01(k+1,y,21)*10;
+      var start = Math.max(a,x0), end = Math.min(b,x1), span = end-start;
+      if (span < 1) continue;
+      var rand = hollowSeed(tileHash01(k,y,620)*4294967295);
+      var seed = k+y*17, bank = surfaceBankNoise(a,39,y);
+      var tone = Math.floor(rand()*4), low = rand() < 0.22;
+      var x = start, level = y+1.6-bank*3.4;
+      // A second course of half-buried pebbles ties loose stones into
+      // the bank. Use a separate stream so changing grit cannot move them.
+      var grit = hollowSeed(tileHash01(k,y,185)*4294967295);
+      g.globalAlpha = 0.68;
+      for (var u = start+1; u < end; u += 2+grit()*4) {
+        var chip = 2.2+grit()*5.5, depth = (low ? 2 : 4)+grit()*3;
+        riverStone(g,u,level+depth,chip,chip*(0.39+grit()*0.35),k+u,grit()<0.42 ? tone : 5);
+      }
+      g.globalAlpha = 1;
+      while (x < end-1) {
+        var size = rand(), w = Math.min(end-x,low ? 2+size*5 : 4+size*size*12);
+        var h = Math.min(10,w*(0.37+rand()*0.48));
+        var top = Math.max(y-3.7,level+rand()*2-h*0.24);
+        riverStone(g,x+w/2,top+h/2,w+0.8,h,seed++,rand()<0.57 ? tone : (rand()<0.8 ? 5 : 4));
+        x += w+rand()*0.84;
+      }
+      // Small grains settle against one end of a group or in a hollow.
+      var count = Math.floor(2+rand()*span*0.57), pile = rand();
+      for (var j = 0; j < count; j++) {
+        var ox = (pile*0.44+rand()*0.56)*span;
+        chip = 1.1+rand()*rand()*4.3;
+        depth = (low ? 2 : 4)+rand()*4.5;
+        if (j === 0) { ox = span-0.7; depth = 1.3; }
+        riverStone(g,start+ox,level+depth,chip,chip*(0.45+rand()*0.55),seed++,Math.floor(rand()*6));
       }
     }
   }
 
   function riverToe(g,x,y,dir,rim) {
-    var s = tileHash01(x,y,111);
-    if (rim) {
-      // A fan of rubble sits in front of the sharp inside corner. Keep
-      // the tallest pieces up against the bank, well below the next ledge.
-      riverStone(g,x+dir*2,y-5,13+s*6,11+s*5,x-y,1);
-      riverStone(g,x+dir*9,y-2,11+s*7,7+s*4,x+y+7,s < 0.45 ? 3 : 0);
-      for (var n = 0; n < 10; n++) {
-        var run = tileHash01(x,y,n+181);
-        var w = 2+tileHash01(x,y,n+62)*5;
-        riverStone(g,x+dir*run*21,y-7+run*8,w,w*0.6,x-y+n,Math.floor(tileHash01(x,y,n+67)*4.99));
-      }
-    }
-    riverStone(g,x+dir*1.5,y-1.2,8+s*6,5+s*3,x+y,Math.floor(s*3.99));
-    for (var i = 0; i < 6; i++) {
-      var dx = tileHash01(x,y,i+10)*11, size = 1.6+tileHash01(y,x,i)*4;
-      riverStone(g,x+dir*dx,y+dx*0.37-2.5,size,size*0.77,x+y+i,Math.floor(tileHash01(x,y,i)*4.99));
+    var rand = hollowSeed(tileHash01(x,y,111)*4294967295);
+    var reach = rim ? 13+rand()*10 : 8+rand()*5;
+    var height = rim ? 7+rand()*5 : 3+rand()*2;
+    // Interlock the big foot stone with one or two smaller neighbours.
+    // The fan changes slope at each bend and thins into loose shingle.
+    var w = 8+height*0.7;
+    riverStone(g,x+dir*1.7,y-height*0.4,w,height*1.24,x-y,rand()<0.5 ? 1 : 3);
+    var count = 6+Math.floor(rand()*(rim ? 9 : 4));
+    for (var i = 0; i < count; i++) {
+      var run = rand(), depth = (1-run)*(1-run)*height;
+      var size = i === 0 ? 7+rand()*5 : 1.8+rand()*(6-run*2);
+      var dx = i ? run*reach : w*0.6;
+      var dy = i ? 0.7+rand()*3.4-depth : -1;
+      riverStone(g,x+dir*dx,y+dy,size,size*(0.5+rand()*0.43),x+y+i,Math.floor(rand()*6));
     }
   }
 
@@ -38787,49 +38857,54 @@
     }
   }
 
-  // Thin caps of fractured slate above the pool. Only the inward face
-  // catches reflected light. Let the parent rock show between the facets.
+  // Wedged stones along the ceiling and vertical walls. Place them in
+  // world axes so a turn in the wall never flips the direction of light.
   function riverRockRim(g,rim,faceAt) {
     for (var i = 0; i < rim.length; i++) {
       var b = rim[i];
       if (!faceAt(b.r,b.c)) continue;
-      g.save();
-      g.translate((b.c+0.5-b.dx*0.5)*TILE,(b.r+0.5-b.dy*0.5)*TILE);
-      g.rotate(Math.atan2(-b.dx,b.dy));
       var rand = hollowSeed(tileHash01(b.r,b.c,523+b.dx)*4294967295);
-      if (rand() < 0.5) g.scale(-1,1);
-      for (var a = -TILE/2; a < TILE/2-1;) {
-        var w = Math.min(TILE/2-a,5+rand()*16), h = 2+rand()*8;
-        var end = a+w, lip = a+w*(0.17+rand()*0.39), cut = end-w*0.21;
-        var drop = 0.4+rand()*4.4;
-        hollowPoly(g,[a,1,a+1,h*0.75,lip,h,cut,h*0.74,end+1,0,
-          cut,-drop,lip,-drop-0.8,a,-1],'#202e36');
-        hollowPoly(g,[a,1,a+1,h*0.75,lip,h,cut,h*0.74,end,1,
-          cut,0,lip,-drop*0.42],'#415052');
-        hollowPoly(g,[a+1,h*0.75,lip,h,cut,h*0.74,lip-1,h*0.52],
-          rand() < 0.6 ? '#69706b' : '#767568');
-        hollowPoly(g,[a,1,lip,-drop*0.42,cut,0,end,1,lip,1],'#627977');
-        for (var n = 0; n < 3; n++) {
-          var size = rand()*3+1.5;
-          riverStone(g,a+rand()*w,rand()*h+1,size,size*0.66,b.r+b.c+n+a,rand()<0.5 ? 0 : 1);
-        }
-        a = end;
+      var x = (b.c+0.5-b.dx*0.5)*TILE, y = (b.r+0.5-b.dy*0.5)*TILE;
+      var wall = b.dx !== 0;
+      // Insert dark flakes in the joints before setting the exposed
+      // stones. Leave an occasional bare break along the same stratum.
+      g.globalAlpha = 0.64;
+      var shale = hollowSeed(tileHash01(b.r,b.c,645+b.dx)*4294967295);
+      for (var u = -12; u < 14; u += 4+shale()*8) {
+        var reach = Math.min(2*(16-Math.abs(u)),4+shale()*11);
+        var inset = 1.5+shale()*5;
+        riverStone(g,x-b.dy*u+b.dx*inset,y+b.dx*u+b.dy*inset,
+          wall ? inset : reach,wall ? reach : inset,b.r+b.c+u,shale()<0.6 ? 5 : 0);
       }
-      g.restore();
+      g.globalAlpha = 1;
+      for (var a = -TILE/2; a < TILE/2-1;) {
+        var w = Math.min(TILE/2-a,4+rand()*rand()*16);
+        var h = Math.min(w*1.04,2.8+rand()*7.9);
+        var into = h*(0.18+rand()*0.32), along = a+w*0.5;
+        var tone = rand() < 0.48 ? 5 : rand() < 0.52 ? 3 : 1;
+        var cx = x+b.dx*into-b.dy*along, cy = y+b.dy*into+b.dx*along;
+        riverStone(g,cx,cy,wall ? h : w+1,wall ? w+1 : h,b.r*79+b.c+a,tone);
+        var chips = 1+Math.floor(rand()*w*0.39);
+        for (var n = 0; n < chips; n++) {
+          var size = 1.3+rand()*3.3, at = (rand()-0.5)*w, d = rand()*h*0.6;
+          riverStone(g,cx+b.dx*d-b.dy*at,cy+b.dy*d+b.dx*at,
+            size,size*(0.5+rand()*0.45),b.r+b.c+n+a,rand()<0.54 ? tone : 0);
+        }
+        a += w+rand()*1.8;
+      }
     }
   }
 
-  // Where a shelf breaks, vary the thickness, tilt and spacing of the
-  // exposed strata. Large stones key into the wall behind the small chips.
   function riverDrop(g,x,top,end,dir) {
-    var rand = hollowSeed(x*527+top);
+    var rand = hollowSeed(tileHash01(x,top,527)*4294967295);
     for (var y = top; y < end-1;) {
-      var h = Math.min(5+rand()*9,end-y), w = 8+rand()*11;
+      var h = Math.min(4+rand()*10,end-y), w = 5+rand()*10;
       var toe = (y-top)/(end-top), inset = 0.32+rand()*0.24-toe*0.17;
       riverStone(g,x+dir*w*inset,y+h*0.49,w,h+1,x+y,rand() < 0.7 ? 1 : 0);
-      for (var n = 0; n < 4; n++) {
-        var chip = 2+rand()*5;
-        riverStone(g,x+dir*(rand()*6-2),y+rand()*h,chip,chip*0.68,x-y+n,Math.floor(rand()*3.99));
+      var count = 1+Math.floor(rand()*h*0.48);
+      for (var n = 0; n < count; n++) {
+        var chip = 1.6+rand()*4.6;
+        riverStone(g,x+dir*rand()*6,y+rand()*h,chip,chip*(0.44+rand()*0.49),x-y+n,Math.floor(rand()*6));
       }
       y += h;
     }
