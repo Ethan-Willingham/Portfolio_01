@@ -165,7 +165,7 @@
       });
     }
     return h+'</div><p class="bn-status" role="status">'+(bathDockStatus && hearthToolTime<bathDockUntil?bathDockStatus:
-      guest?(bathHouse.stars===31?'All five stars are lit in the mosaic.':'Help a guest do a trick to light a star.'):
+      guest?(bathHouse.stars===31?'All five stars are in the guest book.':'Help a guest do a trick to light a star.'):
       bathDesk==='stones'?p3.shells+(p3.shells===1?' shell':' shells')+' · Shiny ore stays in your cargo.':
       bathDesk==='supply'?'$'+money+' · '+Math.floor(bathWaterCount()/100)+' L · '+forgeCount('coal')+' coal':
       bathDesk==='pools'?'Each pool draws up to 10 L from storage.':'Install or remove any toy for free.')+'</p>';

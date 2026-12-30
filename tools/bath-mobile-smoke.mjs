@@ -98,8 +98,9 @@ try {
   check('workshop boots with GPU water', await game("introPhase==='done' && !!liquidWGPU && liquidWGPU.available"));
   check('shader warm-up clean', await ev('window.__shaderWarm.errors.length===0'));
   await ev("document.body.classList.add('gm-fs');document.body.appendChild(document.querySelector('.game-wrapper'));window.dispatchEvent(new Event('resize'));window.scrollTo(0,0)");
-  await game('bathEnter()'); await sleep(750);
-  await game('cancelAnimationFrame(gameRafId);gameRafId=0;gamePaused=false;bathFading=false;bathGuests=[];skySlimes=[];');
+  await game('p3.oreSales=BATH_TRADE;bathEnter()'); await sleep(750);
+  for(let i=0;i<150 && !await game("bathMode && !bathFading && introPhase==='done'");i++) await sleep(100);
+  await game('demoActivity.cancelFrame(gameRafId);gameRafId=0;gamePaused=false;bathFading=false;bathGuests=[];skySlimes=[];');
   for (const [width,height] of [[844,390],[844,340],[667,375],[568,320],[520,320],[1024,768],[1280,900]]) {
     const mobile=width!==1280;
     await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
@@ -112,28 +113,28 @@ try {
     })()`);
     assert.deepEqual(parity.touch,parity.desktop,width+'x'+height+' viewport determines geometry regardless of device');
     console.log('PASS '+width+'x'+height+' desktop and mobile geometry match');
-    check('all fuel, water and ceiling controls are available together',await game('[\'fuels\',\'pump\',\'strike\',\'ash\',\'claw\',\'hose\',\'liquids\'].every(action=>hearthButtons.some(b=>b.action===action))'));
-    const fit=await game(`(function(){var L=hearthRoomLayout(),bs=hearthButtons,b=L.box;
+    check('main rail provides fuel, water, ignition and tools',await game("['fill','drop','light','fuels','tools'].every(action=>hearthButtons.some(b=>b.action===action))"));
+    const fit=await game(`(function(){var L=hearthRoomLayout(),bs=hearthButtons,b=L.box.bowl;
       var overlap=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
-      return bs.every((a,i)=>a.x>=0&&a.y>=0&&a.x+a.w<=L.w+.1&&a.y+a.h<=L.h+.1&&a.w>=44&&a.h>=44&&bs.slice(i+1).every(b=>!overlap(a,b))&&!overlap(a,L.box)) &&
-        b.x>=0&&b.y>=0&&b.x+b.w<=L.w+.1&&b.y+b.h<=L.h+.1&&b.w>=150&&b.h>=44 &&
-        L.bin.x+L.bin.w<=b.x && L.pump.x+L.pump.w<=b.x && L.action.x+L.action.w<=b.x && L.ash.x+L.ash.w<=b.x && L.water.x+L.water.w<=b.x && L.meter.x+L.meter.w<=b.x;
+      return bs.every((a,i)=>a.x>=0&&a.y>=0&&a.x+a.w<=L.w+.1&&a.y+a.h<=L.h+.1&&a.w>=44&&a.h>=44&&bs.slice(i+1).every(b=>!overlap(a,b))&&!overlap(a,b)) &&
+        b.x>=0&&b.y>=0&&b.x+b.w<=L.w+.1&&b.y+b.h<=L.controls.y&&b.w>=100&&b.h>=44;
     })()`);
     if(!fit)console.log('LAYOUT',width,height,await game('({layout:hearthRoomLayout(),buttons:hearthButtons})'));
-    check(width+'x'+height+' has separate 44px controls below the left landing and a visible furnace',fit);
-    check('the copper tub remains the integrated furnace ceiling',await game(`(function(){var L=hearthRoomLayout(),c=bathTubCurve(BATH_FLOORS[0],BATH_FLOORS[0].tubs[0]),p=hearthCasingProfile(L.box,true),lip=(c.y0-cam.y)*worldScale,bottom=(c.y0+c.D-cam.y)*worldScale;
-      var shoulder=bathRimPoint(c,c.x0+(c.x1-c.x0)*.06,24),left=p.roof[p.roof.length-1];
-      return p.roof.length>2 && Math.hypot(left[0]-(shoulder.x-cam.x)*worldScale,left[1]-(shoulder.y-cam.y)*worldScale)<1 &&
-        Math.abs(L.box.x+L.box.w/2-((c.x0+c.x1)/2-cam.x)*worldScale)<1 && L.box.y>lip && L.box.y+L.box.h>bottom;
+    check(width+'x'+height+' has separate 44px controls below the boiler',fit);
+    check('boiler sits beside the basin with space for both pipes',await game(`(function(){
+      var L=hearthRoomLayout(),c=bathTubCurve(BATH_FLOORS[0],BATH_FLOORS[0].tubs[0]),b=L.box.bowl;
+      return b.x+b.w<(c.x0-31-cam.x)*worldScale && L.station.y+44*worldScale<L.controls.y;
     })()`));
     check('the top of the tub is level with the expanded waiting floor', await game(`(function(){var F=BATH_FLOORS[0],c=bathTubCurve(F,F.tubs[0]);return c.y0-20===F.fr*TILE && c.x0-(F.c0-1)*TILE>=14*TILE;})()`));
-    check('both copper lips fit completely inside the viewport', await game(`(function(){var c=bathTubCurve(BATH_FLOORS[0],BATH_FLOORS[0].tubs[0]),L=hearthRoomLayout();return (c.x0-31-cam.x)*worldScale>=L.controls.x+L.controls.w && (c.x1+31-cam.x)*worldScale<=L.w;})()`));
+    check('both copper lips fit completely inside the viewport', await game(`(function(){var c=bathTubCurve(BATH_FLOORS[0],BATH_FLOORS[0].tubs[0]),L=hearthRoomLayout();return (c.x0-31-cam.x)*worldScale>=0 && (c.x1+31-cam.x)*worldScale<=L.w;})()`));
     await screenshot(width===1280?'desktop':width+'x'+height+'-shared');
 
-    await press(button('hose'),true);await press(button('tool-valve'),true);
-    check('POUR opens the hose on touch without changing the room',await game('bathTool.mode===\'hose\' && bathTool.valve && !hearthRoomLayout().mobile'));
-    await press(button('tool-valve'),true);
-    check('STOP closes the same valve',await game('!bathTool.valve'));
+    await press(button('tools'),true);await press(button('hose'),true);
+    const aim=await client('(function(){var c=bathToolBounds().curve;return{x:((c.x0+c.x1)*.5-cam.x)*worldScale,y:(c.y0+20-cam.y)*worldScale};})()');
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[aim]});
+    check('holding over the tub sprays water',await game("bathTool.mode==='hose' && bathTool.spraying"));
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    check('releasing closes the hose',await game('!bathTool.spraying'));
     await press(button('tool-spray'),true);
     check('the shared JET control selects shower spray',await game('bathTool.shower'));
     await press(button('tool-spray'),true);
@@ -143,7 +144,7 @@ try {
     await screenshot(width+'x'+height+'-liquids');
     await press(button('close-tray'),true);
 
-    await game("bathToolReset();bathGuests=[];bathGuestAccept(skySlimeFresh(0,0));bathGuestAccept(skySlimeFresh(0,0));bathGuests.forEach(g=>{g.hop=null;g.st='wait';g.s.x=bathGuestQueueX(g.slot);});updateCamera();render();");
+    await game("hearthHand.tools=false;bathToolReset();bathGuests=[];bathGuestAccept(skySlimeFresh(0,0));bathGuestAccept(skySlimeFresh(0,0));bathGuests.forEach(g=>{g.hop=null;g.st='wait';g.s.x=bathGuestQueueX(g.slot);});updateCamera();render();");
     check('waiting visitors remain visible with 44px touch padding',await game(`(function(){var L=hearthRoomLayout();return bathGuests.every(g=>{var x=(g.s.x-cam.x)*worldScale,y=(g.s.y-cam.y)*worldScale,r=g.s.r*worldScale;
       return x-r>=L.scene.x && x+r<=L.scene.x+L.scene.w && y-r>=0 && y+r<=L.h && bathGuestHitRadius(g)*worldScale>=22;
     });})()`));
@@ -175,9 +176,14 @@ try {
     await screenshot(width+'x'+height+'-tongs');
     await send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
     check('canceling a fuel drag restores its piece',await game('!hearthDrag&&hearthBeds.boiler.chunks.every(b=>!b.held)&&hearthBeds.boiler.chunks.length')===before+1);
-    await press(button('strike'),true);
+    const striker=await client(button('light'));
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[striker]});
+    await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:striker.x,y:striker.y-30}]});
     check('striker is selectable on touch',await game('hearthHand.mode===\'striker\''));
-    await press(button('pump'),true);await press(button('ash'),true);
+    await send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+    await press('(function(){var b=hearthTendLayout(hearthRoomLayout()).bellows;return{x:b.x+b.w/2,y:b.y+b.h/2};})()',true);
+    await press(button('tools'),true);await press(button('ash'),true);
+    await press(button('tools'),true);
     check('bellows and grate still act on the real boiler',await game('hearthBeds.boiler.air>0 && !!hearthHand.rake'));
   }
   check('no browser exceptions',errors.length===0);

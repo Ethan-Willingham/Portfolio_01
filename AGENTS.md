@@ -58,8 +58,8 @@ the game clock or the frame loop with the water speed table in
 Use the same scene composition, controls, trays and menus on landscape mobile
 and desktop at the same viewport size. Adapt spacing and scale to the viewport,
 with touch targets at least 44px, rather than introducing mobile tabs or a
-different arrangement. The bathhouse keeps its integrated tub above the furnace
-and its tools beside the firebox on every active device.
+different arrangement. The bathhouse keeps the boiler beside the tub, the flue below
+the basin and a shared row of tools below both on every active device.
 
 > **The game is a deliberately SIMPLE single-town mining sandbox.** Multi-town world, combat +
 > the rig auto-turret, No Man's Zone obstacle courses, the cross-town Trade Board, underground

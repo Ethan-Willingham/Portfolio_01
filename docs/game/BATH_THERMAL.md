@@ -16,8 +16,17 @@ water and room air at 20 C.
 
 `bed.thermalKW` comes from actual combustion. The reacting fire simulates a thin
 slice of the chamber. `BATH_FIRE_SLICE_GAIN = 220` scales that slice to the
-furnace's effective depth for gameplay. Heat first enters an 80 kJ/K copper
-exchanger. It transfers heat to occupied bottom cells at 20 kW/K, capped by
+furnace's effective depth for gameplay. The side boiler feeds a two-pass flue.
+Twelve gas volumes carry sensible heat from left to right beneath the basin.
+Twelve more return to the wall exhaust. Each holds 0.036 kJ/K. The 20 Hz
+upwind step moves at most one volume per tick. Firing rate and the bellows
+increase draft. Both passes exchange heat with the corresponding strip of
+the 80 kJ/K copper liner. The wall can also heat cooler returning gas.
+Exhaust energy is included in air loss. The energy balance includes the sum
+of the 24 gas volumes as heat still in transit. Saves without those volumes
+start with ambient gas and retain their stored copper and water heat.
+
+The copper transfers heat to occupied bottom cells at 20 kW/K, capped by
 thermal equilibrium, and loses heat to the room. While an unpaid guest is
 present, the damper progressively vents heat from 41 to 44 C. The manual
 vent cools faster and closes at 38 C. Vent losses enter the air energy budget.

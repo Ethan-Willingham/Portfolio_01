@@ -314,7 +314,7 @@
     if (bathStarFlash && hearthToolTime-bathStarFlash.at<3.4 && !bathNoticeT && !hearthHand.silos && !hearthHand.rack) {
       phase='Bath tricks   '+bathStarsText();
       cue=p3Name(bathStarFlash.id)+' lit a star! '+bathTricks[bathStarFlash.index][1]+
-        (bathHouse.stars===31?' completes the mosaic.':' added to the guest book.');
+        (bathHouse.stars===31?' completes the set.':' added to the guest book.');
     }
     // Reuse the guidance line for a payment so the transient prize never
     // covers the bucket, a guest, or a tank that's about to be tapped.

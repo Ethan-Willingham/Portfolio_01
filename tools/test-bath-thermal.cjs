@@ -17,6 +17,7 @@ function fixture(type = 0, n = 100) {
   s.step = sec=>{for(let i=0;i<Math.round(sec/.05);i++)s.bathThermalStep(.05);};
   return s;
 }
+const inTransit = t => t.flue.reduce((a,b)=>a+b,0);
 const total = s => s.bathThermal.energy.reduce((a,b)=>a+b,0);
 function close(a,b,msg) {assert(Math.abs(a-b)<Math.max(1e-7,Math.abs(b)*1e-8),`${msg}: ${a} versus ${b}`);}
 {
@@ -83,9 +84,40 @@ function close(a,b,msg) {assert(Math.abs(a-b)<Math.max(1e-7,Math.abs(b)*1e-8),`$
  console.log('PASS coarse flow projection prevents sampled compression from inventing hot or cold bands');
 }
 {
+ const s=fixture(), t=s.bathThermal, bed=s.hearthBeds.boiler;
+ bed.thermalKW=2; s.step(.05);
+ assert(t.flue[0]>0 && t.flue.slice(1).every(q=>q===0));
+ assert(t.copper[0]>20 && t.copper[11]===20 && t.exhaustKJ===0);
+ s.step(.55);
+ assert(t.flue[11]>0 && t.flue[0]>t.flue[11] && t.exhaustKJ<t.inputKJ*.001);
+ const snapshot=JSON.parse(JSON.stringify(s.bathThermalSave()));
+ s.bathThermalRestore(snapshot,0);
+ assert.deepEqual(s.bathThermal.flue,t.flue);
+ bed.thermalKW=0;
+ const remaining=inTransit(t);
+ s.step(8);
+ assert(s.bathThermal.exhaustKJ>0 && inTransit(s.bathThermal)<remaining);
+ const after=s.bathThermal;
+ close(after.inputKJ,total(s)+inTransit(after)+(after.copperC-20)*s.BATH_COPPER_CAPACITY+
+   after.airLossKJ+after.latentKJ+after.vaporSensibleKJ,'cooldown conserves in-flight heat');
+ delete snapshot.flue; delete snapshot.exhaustKJ;
+ s.bathThermalRestore(snapshot,0);close(inTransit(s.bathThermal),0,'legacy save starts with ambient gas');
+ close(s.bathThermal.copperC,t.copperC,'legacy copper retained');
+ console.log('PASS delayed flue travel, exhaust, post-fire cooling and in-flight save migration');
+}
+{
+ const still=fixture(), pumped=fixture();
+ for (const s of [still,pumped]) s.hearthBeds.boiler.thermalKW=2;
+ pumped.hearthBeds.boiler.air=1;
+ still.step(1);pumped.step(1);
+ close(still.bathThermal.inputKJ,pumped.bathThermal.inputKJ,'draught cannot create heat');
+ assert(pumped.bathThermal.flue[13]>still.bathThermal.flue[13]);
+ console.log('PASS bellows drive hot gas farther around the return bend');
+}
+{
  const s=fixture();s.hearthBeds.boiler.thermalKW=2;s.step(50);const t=s.bathThermal;
  assert(t.meanC>30 && t.meanC<100);assert(t.copperC>t.meanC);assert(t.temperature[60]>t.temperature[0]);
- const accounted=total(s)+(t.copperC-20)*s.BATH_COPPER_CAPACITY+t.airLossKJ+t.latentKJ+t.vaporSensibleKJ;
+ const accounted=total(s)+inTransit(t)+(t.copperC-20)*s.BATH_COPPER_CAPACITY+t.airLossKJ+t.latentKJ+t.vaporSensibleKJ;
  close(accounted,t.inputKJ,'input equals stored plus released energy');
  assert(s.bathThermalForce(50,50,0)>0);assert.equal(s.bathThermalForce(50,50,5),0,'snow receives no heat force');
  assert.equal(s.bathThermalForce(-10,50,0),0,'world water outside the bath receives no force');
@@ -181,6 +213,6 @@ function close(a,b,msg) {assert(Math.abs(a-b)<Math.max(1e-7,Math.abs(b)*1e-8),`$
  const t=s.bathThermal,remaining=Object.values(s.mineralLiquidParked).reduce((n,p)=>n+p.length/3,0);
  assert(samples>=115&&samples<=122,'outdoor mass census stays near 1 Hz while 120 seconds of heat advance');
  assert(t.evaporatedKg>0);close(initial-remaining,t.evaporatedKg*100,'parked evaporation removes exact water');
- close(total(s)+(t.copperC-20)*s.BATH_COPPER_CAPACITY+t.airLossKJ+t.latentKJ+t.vaporSensibleKJ+t.outflowKJ,t.inputKJ+t.inletKJ,'offscreen energy ledger stays closed');
+ close(total(s)+inTransit(t)+(t.copperC-20)*s.BATH_COPPER_CAPACITY+t.airLossKJ+t.latentKJ+t.vaporSensibleKJ+t.outflowKJ,t.inputKJ+t.inletKJ,'offscreen energy ledger stays closed');
  console.log('PASS 1 Hz outdoor sampling preserves 20 Hz heating, parked evaporation and the full energy budget');
 }

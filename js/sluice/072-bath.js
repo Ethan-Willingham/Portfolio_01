@@ -199,7 +199,7 @@
   var bathBuyFlash = [0, 0, 0, 0, 0];           // "not enough money" red blink until (ms)
   var BATH_TOP_ROW = 558;                       // F5 ceiling row (8-row floors)
   var BATH_BOT_ROW = 616;                       // F1 floor slab row
-  var BATH_VIEW_W = 44 * TILE;                  // dry landing plus the joined vessel
+  var BATH_VIEW_W = 44 * TILE;                  // dry landing and bath
   var BATH_EXIT_X0 = 43 * TILE, BATH_EXIT_X1 = 46 * TILE;   // F1 right-wall door
   var BATH_EXIT_Y0 = 606 * TILE, BATH_EXIT_Y1 = 610 * TILE;
 
@@ -535,14 +535,11 @@
     var nav = hearthNavHeight(), layout = hearthRoomLayout(), scene = layout.scene;
     // Fit the vessel on the right and leave the dry landing above the tools.
     var main = BATH_FLOORS[0], mainCurve = bathTubCurve(main,main.tubs[0]);
-    // In short browser tabs a fixed 104 px landing puts the firebox
-    // behind the instruments. Keep room for the curved bowl above them.
-    var floorY = Math.max(Math.min(104, Math.max(65, height - 180)),
-      Math.min(height * 0.38, height - (height<415?261:287)));
-    var belowFloor = mainCurve.y0 - main.fr * TILE + layout.shoulderDepth +
-      layout.outerWorldW / (HEARTH_PHI * HEARTH_PHI);
+    // Reserve a continuous strip for both runs of the flue and the tool rail.
+    var floorY = Math.max(54, Math.min(height * 0.36, scene.h * 0.44));
+    var belowFloor = mainCurve.y0 - main.fr * TILE + mainCurve.D + 24;
     worldScale = Math.min(scene.w / BATH_VIEW_W, layout.bodyWidth / (mainCurve.x1 - mainCurve.x0 + 80),
-      Math.max(44, height - floorY - (height<500?63:99)) / belowFloor);
+      Math.max(24, scene.h - floorY - 7) / (belowFloor + 53));
     var viewportKey = width + ':' + height + ':' + nav + ':' + scene.h;
     if (bathViewportKey !== viewportKey) {
       bathToolCancel(); bathTool.rope = [];
@@ -568,7 +565,9 @@
     if (bathScrollT > maxY) bathScrollT = maxY;
     bathCamY = bathScrollT;
     var vesselRight = mainCurve.x1 + 40;
-    cam.x = vesselRight - (width - 24) / worldScale;
+    // Centre the work area if short browser bars leave room either side.
+    var margin = Math.max(24, (width - 2160 * worldScale) / 2);
+    cam.x = vesselRight - (width - margin) / worldScale;
     cam.y = bathCamY;
     return true;
   }

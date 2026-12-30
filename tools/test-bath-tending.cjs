@@ -25,7 +25,7 @@ const close = (a,b,eps=1e-6) => assert(Math.abs(a-b)<eps, a+' vs '+b);
 for (const size of [[568,320],[844,390],[1280,900],[1920,1080]]) {
   const {s,L,bed,tick} = setup(...size);
   const {door:d,bellows:r} = s.hearthTendLayout(L);
-  assert(r.x > L.controls.x + L.controls.w && r.w >= 44 && r.h >= 44, 'clear of controls');
+  assert(r.x >= 0 && r.y + r.h < L.controls.y && r.w >= 44 && r.h >= 44, 'clear of controls');
   assert.equal(s.hearthTendAt(d), 'door');
   assert(s.hearthTendDown(d, 17, ''));
   assert(!s.hearthTendMove({x:1,y:1}, 18));
@@ -101,24 +101,25 @@ function field(upgrade) {
   const upgraded=field(true); upgraded.tick(80);
   assert(upgraded.s.bathThermal.meanC>t.meanC);
   close(upgraded.s.bathThermal.inputKJ,t.inputKJ);
-  assert(s.bathLocalTemp(at(4),y)>s.bathLocalTemp(at(7),y)+1);
+  assert(s.bathLocalTemp(at(4),y)>s.bathLocalTemp(at(7),y));
   assert(t.copper[4]>t.copper[7]);
   close(s.bathLocalTemp(at(4),y-90),s.bathLocalTemp(at(4),y));
   coal.x=606; tick(460);
-  assert(t.copper[7]>t.copper[4] && s.bathLocalTemp(at(7),y)>s.bathLocalTemp(at(4),y));
+  // Moving the coal cannot move the flue inlet across the room.
+  assert(t.copper[4]>t.copper[7] && t.exhaustKJ>0);
   assert(t.vapor.length && t.evaporatedKg>0);
   close(t.inputKJ, t.energy.reduce((a,b)=>a+b,0) + (t.copperC-20)*s.BATH_COPPER_CAPACITY +
-    t.latentKJ + t.vaporSensibleKJ + t.airLossKJ);
+    t.flue.reduce((a,b)=>a+b,0) + t.latentKJ + t.vaporSensibleKJ + t.airLossKJ);
   close(4800-s.liquidCount, t.evaporatedKg*100);
   // The upper pool draws from the copper riser between thermal steps.
   const before = t.copperC;
   t.copperC -= 0.3;
   const saved=JSON.parse(JSON.stringify(s.bathThermalSave()));
   close(t.copper.reduce((a,b)=>a+b,0)/12, before-0.3);
-  assert(t.copper[7]>t.copper[4], 'a small riser exchange preserves the gradient');
+  assert(t.copper[4]>t.copper[7], 'a small riser exchange preserves the gradient');
   s.bathThermalRestore(saved,0);
   for(let i=0;i<12;i++) close(s.bathThermal.copper[i],t.copper[i]);
   delete saved.copper; s.bathThermalRestore(saved,0);
   for(let i=0;i<12;i++) close(s.bathThermal.copper[i],t.copperC);
-  console.log('PASS moving hot spots, faster copper, real vapor mass and energy, old/new thermal saves');
+  console.log('PASS fixed flue inlet, faster copper, real vapor mass and energy, old/new thermal saves');
 }

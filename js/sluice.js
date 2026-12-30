@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.17';
+  var GAME_VERSION = 'v32.1.18';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -15649,7 +15649,7 @@
   var bathBuyFlash = [0, 0, 0, 0, 0];           // "not enough money" red blink until (ms)
   var BATH_TOP_ROW = 558;                       // F5 ceiling row (8-row floors)
   var BATH_BOT_ROW = 616;                       // F1 floor slab row
-  var BATH_VIEW_W = 44 * TILE;                  // dry landing plus the joined vessel
+  var BATH_VIEW_W = 44 * TILE;                  // dry landing and bath
   var BATH_EXIT_X0 = 43 * TILE, BATH_EXIT_X1 = 46 * TILE;   // F1 right-wall door
   var BATH_EXIT_Y0 = 606 * TILE, BATH_EXIT_Y1 = 610 * TILE;
 
@@ -15985,14 +15985,11 @@
     var nav = hearthNavHeight(), layout = hearthRoomLayout(), scene = layout.scene;
     // Fit the vessel on the right and leave the dry landing above the tools.
     var main = BATH_FLOORS[0], mainCurve = bathTubCurve(main,main.tubs[0]);
-    // In short browser tabs a fixed 104 px landing puts the firebox
-    // behind the instruments. Keep room for the curved bowl above them.
-    var floorY = Math.max(Math.min(104, Math.max(65, height - 180)),
-      Math.min(height * 0.38, height - (height<415?261:287)));
-    var belowFloor = mainCurve.y0 - main.fr * TILE + layout.shoulderDepth +
-      layout.outerWorldW / (HEARTH_PHI * HEARTH_PHI);
+    // Reserve a continuous strip for both runs of the flue and the tool rail.
+    var floorY = Math.max(54, Math.min(height * 0.36, scene.h * 0.44));
+    var belowFloor = mainCurve.y0 - main.fr * TILE + mainCurve.D + 24;
     worldScale = Math.min(scene.w / BATH_VIEW_W, layout.bodyWidth / (mainCurve.x1 - mainCurve.x0 + 80),
-      Math.max(44, height - floorY - (height<500?63:99)) / belowFloor);
+      Math.max(24, scene.h - floorY - 7) / (belowFloor + 53));
     var viewportKey = width + ':' + height + ':' + nav + ':' + scene.h;
     if (bathViewportKey !== viewportKey) {
       bathToolCancel(); bathTool.rope = [];
@@ -16018,7 +16015,9 @@
     if (bathScrollT > maxY) bathScrollT = maxY;
     bathCamY = bathScrollT;
     var vesselRight = mainCurve.x1 + 40;
-    cam.x = vesselRight - (width - 24) / worldScale;
+    // Centre the work area if short browser bars leave room either side.
+    var margin = Math.max(24, (width - 2160 * worldScale) / 2);
+    cam.x = vesselRight - (width - margin) / worldScale;
     cam.y = bathCamY;
     return true;
   }
@@ -16785,70 +16784,7 @@
     }
     c.restore();
   }
-
-  // Fired into the ceramic under the glaze. Real liquid obscures the low
-  // slopes first, leaving the constellation readable on a normal fill.
-  var bathTileCache=null;
-  function bathTileMural(c,x,y,w) {
-    if(!bathTileCache) {
-      var image=document.createElement('canvas');
-      var scale=typeof isMobile!=='undefined' && isMobile ? 1 : 2;
-      image.width=864*scale;image.height=220*scale;
-      var pen=image.getContext('2d');pen.scale(scale,scale);
-      bathTilePaint(pen,0,0,864);
-      bathTileCache=image;
-    }
-    c.drawImage(bathTileCache,x,y,w,220);
-  }
-  function bathTilePaint(c,x,y,w) {
-    c.save(); c.translate(x+w/2,y); c.scale(w/864,1);
-    bathWash(c,-432,20,864,156,['#0d2739','#1b4458','#397079','#28475b']);
-    for (var side=-1;side<=1;side+=2) {
-      c.save(); c.scale(side,1);
-      bathShape(c,'#518087',[0,130,63,95,77,103,126,80,143,88,219,49,266,88,324,52,392,99,417,178,0,178]);
-      bathShape(c,'#abc5b3',[104,92,126,80,143,88,219,49,246,72,219,61,205,71,192,70,144,94,126,85]);
-      bathShape(c,'#1b4656',[0,153,66,125,162,60,222,112,306,69,372,113,389,212,0,212]);
-      bathShape(c,'#497684',[0,153,66,125,162,60,136,97,145,94,97,136,49,149]);
-      bathShape(c,'#bbcca8',[106,98,162,60,206,98,165,77,175,93,148,77,134,93,135,85]);
-      bathShape(c,'#193648',[0,165,54,152,146,129,202,115,234,86,252,94,328,41,359,60,441,38,441,193,0,218]);
-      // Fir-tree relief and brass pin stars.
-      for(var k=0;k<17;k++) {
-        var tx=80+16*k,ty=157-k*4, ht=16+36*hearthArtHash(59*k+12);
-        for(var tier=0;tier<3;tier++){
-          var hh=ht*.43,ww=ht*(.13+tier*.044),tip=ty-ht+tier*ht*.26;
-          bathShape(c,'#122f42',[tx-ww,tip+hh,tx,tip,tx+ww,tip+hh,tx,tip+hh-3]);
-          bathLineArt(c,'#71958e',1,[tx-ww,tip+hh,tx,tip]);
-        }
-      }
-      for(var j=0;j<28;j++){
-        var sx=104+275*hearthArtHash(j*9+21),sy=28+41*hearthArtHash(j*6+68);
-        c.fillStyle=j%3?'#d4c68b':'#9bcbd1'; c.fillRect(sx,sy,j%4?1.7:2.4,1.8);
-      }
-      c.restore();
-    }
-    bathWash(c,-431,101,862,82,['#122a3900','#11233670','#102434']);
-    c.restore();
-  }
-  function bathTileStars(c,x,y) {
-    c.save(); c.translate(x,y);
-    var mask=bathHouse?bathHouse.stars:0, flash=bathStarFlash;
-    for(var i=0;i<5;i++) {
-      var d=i-2, sx=d*57, sy=48+d*d*7, lit=mask & (1<<i);
-      var pulse=flash && flash.index===i ? Math.max(0,1-(hearthToolTime-flash.at)/1.6):0;
-      if(i)bathLineArt(c,lit?'#e8bd7f':'#baa376',1.2,[sx-43,48+(d-1)*(d-1)*7,sx-16,sy]);
-      if(lit)bathGlow(c,sx,sy,31+48*pulse,'#ffad3a',.6+pulse*.24);
-      c.save(); c.translate(sx,sy); c.scale(1+pulse*.55,1+pulse*.55);
-      for(var k=0;k<2;k++){
-        c.rotate(Math.PI/4);
-        var a=k?14:9;
-        bathShape(c,lit?k?'#ffe99c':'#f4a43b':k?'#aa9163':'#8c754e',[-a,0,-3,-3,0,-a,3,-3,a,0,3,3,0,a,-3,3]);
-      }
-      bathShape(c,lit?'#fffee1':'#203446',[-7,0,0,-7,7,0,0,7]);
-      c.restore();
-    }
-    c.restore();
-  }
-  // The main bath shares one view with the working boiler below. Water and
+  // The main bath shares one view with the boiler on the left. Water and
   // the copper rim use the same world geometry. Upper purchased floors
   // retain their original tower view when the player scrolls up.
   function bathInteriorBottom() {
@@ -16892,29 +16828,10 @@
     // a zero-litre tub look full before the hose had emitted any water.
     c.save(); c.beginPath(); bathVesselPath(c, curve, 0, 0); c.clip();
     var x0=curve.x0, w=curve.x1-x0, y0=curve.y0-16;
-    bathWash(c,x0,y0,w,curve.D+16,['#12212c','#2d464c','#5a685f','#304854','#0d1e32']);
-    bathTileMural(c,x0,y0,w);
-    // Glazed earthenware tiles. The dark grout and the brass border run
-    // behind the actual liquid and stay visible wherever the basin is dry.
-    var cols=24,tw=w/cols;
-    for(var row=0;row<7;row++)for(var cell=0;cell<cols;cell++){
-      var x=x0+cell*tw,y=y0+row*31,u=hearthArtHash(cell+row*91);
-      c.fillStyle='rgba(126,182,166,'+(.06+u*.12)+')';c.fillRect(x+1,y+1,tw-2,29);
-      c.fillStyle='#92c9c234';c.fillRect(x+1,y+1,tw-2,1.5);c.fillRect(x+1,y+1,1,27);
-      c.fillStyle='#1327384d';c.fillRect(x+1,y+28,tw-1,3);c.fillRect(x+tw-2,y+2,2,26);
-    }
-    bathWash(c,x0,y0,w,curve.D+16,['#110c1e80','#1a283951','#2c293637','#1b29394e','#110c1e80'],true);
-    bathWash(c,x0,y0,w,24,['#1d1823','#995638','#f0bc76','#69402e','#3d2521','#162332']);
-    c.fillStyle='#192d36';c.fillRect(x0,y0+4,w,14);
-    for(var i=0;i<40;i++){
-      var x=x0+(i+.5)*w/40,y=y0+11;
-      bathShape(c,'#a87549',[x-6,y,x,y-5,x+6,y,x,y+5]);
-      bathShape(c,'#ead09a',[x-3,y,x,y-3,x+3,y,x,y+3]);
-      c.fillStyle='#539997';c.fillRect(x+9,y-1.5,3,3);
-    }
-    bathTileStars(c,x0+w/2,y0);
-    // Amber pools of light move with the fire, separate from boiler heat.
-    for(var k=-1;k<=1;k+=2)bathGlow(c,x0+w*.5+k*167,y0+10,155,'#ffd080',.24);
+    // A plain, recessed liner keeps guests and liquid silhouettes clear.
+    bathWash(c,x0,y0,w,curve.D+16,['#1a2027','#354449','#38464a','#242e36','#141b26']);
+    bathWash(c,x0,y0,w,curve.D+16,['#100f19ab','#18192719','#18192700','#18192719','#100f19ab'],true);
+    bathWash(c,x0,y0,w,7,['#33201b','#ce9059','#795037','#211c20']);
     var heat = bathCopperWarmth();
     if (heat.warm > 0) {
       c.fillStyle = bathCopperTint(c, curve, BLD.redBright, heat.warm * 0.16);
@@ -16928,11 +16845,9 @@
   }
   function bathDrawVessel(c) {
     var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
-    var bottom = bathInteriorBottom(), left = cam.x - 2, width = screenW + 4;
     // The physical liner contains the water. Keep the sides visible so an
     // overflowing sheet can fall all the way to the floor before it is lost.
 
-    bathInteriorTimber(c, curve.x0 - 161, bottom - 12, 189, 14);
     // Offset outward along the true bowl normal. The water-facing edge stays
     // exactly on depthAt(), including the steep shoulders near each lip.
     bathRimBand(c, curve, 0, 24, BLD.outline);
@@ -17101,32 +17016,8 @@
     c.beginPath(); c.moveTo(0, -15); c.lineTo(5, -11); c.lineTo(0, -7); c.lineTo(-5, -11); c.closePath(); c.fill();
     c.restore();
   }
-  function bathSupplyWall(c, curve, floor) {
-    c.save(); c.translate(curve.x0, floor);
-    c.beginPath(); c.rect(-161, 14, 161, 214); c.clip();
-    c.fillStyle = '#2b1a21'; c.fillRect(-161, 14, 161, 214);
-    for (var i = 0; i < 10; i++) {
-      for (var j = 0; j < 5; j++) {
-        var x = -196 + j * 50 + (i % 2) * 25;
-        c.fillStyle = (i + j) % 3 ? '#43282a' : '#4f302c';
-        c.fillRect(x, 18 + i * 21, 48, 19);
-      }
-    }
-    bathInteriorTimber(c, -161, 12, 20, 215);
-    bathInteriorTimber(c, -25, 12, 24, 215);
-    c.lineJoin = 'round';
-    c.beginPath(); c.moveTo(-116, 14); c.lineTo(-116, 56); c.lineTo(-62, 56); c.lineTo(-62, 182); c.lineTo(-8, 182); c.lineTo(-8, 240);
-    c.strokeStyle = '#1b151e'; c.lineWidth = 15; c.stroke();
-    c.strokeStyle = '#9d5d36'; c.lineWidth = 10; c.stroke();
-    c.strokeStyle = '#d69b5d'; c.lineWidth = 2; c.stroke();
-    for (var k = 0; k < 2; k++) {
-      c.fillStyle = '#24222c'; c.fillRect(-71, 78 + k * 77, 18, 8);
-      c.fillStyle = '#7c807a'; c.fillRect(-70, 79 + k * 77, 16, 2);
-    }
-    c.fillStyle = '#241923'; c.fillRect(-130, 31, 28, 11);
-    c.fillStyle = '#656570'; c.fillRect(-128, 33, 24, 3);
-    hearthIronBolt(c, -116, 38, 2);
-    c.translate(-62, 121);
+  function bathCopperGauge(c, x, y, scale) {
+    c.save(); c.translate(x,y); c.scale(scale,scale);
     for (var r = 0; r < 4; r++) {
       c.beginPath(); c.arc(0, 0, 26 - r * 2.5, 0, Math.PI * 2);
       c.fillStyle = ['#241621','#b47743','#4d3024','#d8b98a'][r]; c.fill();
@@ -17211,15 +17102,6 @@
     var landingLeft = (F.c0 - 1) * TILE, landingRight = curve.x0 - 8;
     bathInteriorTimber(c, landingLeft, floor, landingRight - landingLeft, 18);
     c.fillStyle = BLD.woodMid; c.fillRect(landingLeft, floor, landingRight - landingLeft, 2);
-    // Allow the instrument to clear the control rack even on a short screen.
-    var panel = hearthRoomLayout().controls;
-    var clearance = curve.x0 - cam.x - (panel.x + panel.w + 13) / worldScale;
-    if (clearance > 45) {
-      var gaugeScale = Math.min(1, clearance / 150);
-      c.save(); c.translate(curve.x0, floor); c.scale(gaugeScale, gaugeScale);
-      c.translate(-curve.x0, -floor); bathSupplyWall(c, curve, floor); c.restore();
-    }
-    c.fillStyle = BLD.woodDeep; c.fillRect(curve.x0, curve.y0 - 16, curve.x1 - curve.x0, curve.D + 24);
     bathDrawDryLiner(c, curve);
     c.restore();
   }
@@ -19845,6 +19727,8 @@
      BATH_FIRE_SLICE_GAIN represents the rest of the furnace's depth. */
   var BATH_THERM_COLS = 12, BATH_THERM_ROWS = 6, BATH_THERM_N = 72;
   var BATH_FIRE_SLICE_GAIN = 220, BATH_COPPER_CAPACITY = 80;
+  // Gas heat capacity per finite volume, kJ/K. One volume per strip each way.
+  var BATH_FLUE_CAPACITY = 0.036;
   var BATH_THERM_CP = [4.18, 1.7, 3.9, 1.5, 0.8];
   var BATH_THERM_DENSITY = [1, 0.85, 1.05, 1.8, 2.7];
   var bathThermal = null, bathThermalUploadTarget = null, bathThermalUploadActive = false;
@@ -19860,7 +19744,7 @@
       evapCredit: new Float64Array(12), steamRate: new Float32Array(12),
       gpu: new Float32Array(296), vapor: [],
       sampleT: 0, sampleWater: -1, insideLast: false, simAcc: 0, elapsed: 0,
-      copper: new Float64Array(12), copperFlux: new Float64Array(12), copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
+      copper: new Float64Array(12), flue: new Float64Array(24), exhaustKJ: 0, draft: 0, copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
       inputKJ: 0, inletKJ: 0, outflowKJ: 0, airLossKJ: 0, latentKJ: 0, vaporSensibleKJ: 0, inputKW: 0, migrationC: 0,
       pendingKJ: 0, pendingInlets: [], typeCount: new Float64Array(5), x0: 0, y0: 0, dx: 1, dy: 1, enabled: false };
     bathThermal.copper.fill(20); bathThermal.temperature.fill(20); bathThermal.surfaceCell.fill(-1);
@@ -20075,8 +19959,31 @@
     }
     for (var cell = 0; cell < 72; cell++) t.energy[cell] += t.flowEnergy[cell];
   }
-  // One strip of copper under each fluid column. The fire solver owns
-  // the kW budget. Its live fuel positions only distribute that same input.
+  // Open flue. Hot gas travels along the liner, turns, then leaves via
+  // the stack. Store sensible kJ above room temperature in each volume.
+  function bathFlueStep(t, bed, kw, dt) {
+    var gas = t.flue, C = BATH_FLUE_CAPACITY, wall = BATH_COPPER_CAPACITY / 12;
+    var air = Math.max(0, Math.min(1, bed.air || 0));
+    // Natural draught plus forced air. Upwind transport moves at most
+    // one volume per step, so no heat can outrun the gas front.
+    t.draft = 4 + 7 * kw / (kw + 65) + 7 * air;
+    var fraction = Math.min(1, t.draft * dt);
+    var exhaust = gas[23] * fraction;
+    t.exhaustKJ += exhaust; t.airLossKJ += exhaust;
+    for (var i = 23; i > 0; i--) gas[i] += (gas[i-1] - gas[i]) * fraction;
+    gas[0] += kw * dt - gas[0] * fraction;
+    // Equal and opposite gas/metal exchanges, limited by equilibrium.
+    var conductance = Math.min((0.048 + 0.016 * air) * dt, C * wall / (2 * C + wall));
+    for (var col = 0; col < 12; col++) {
+      // Evaluate both faces against the same wall temperature. A hot
+      // strip can give some heat back to cooler gas on the return.
+      var back = 23 - col, wallK = t.copper[col] - 20;
+      var qOut = (gas[col] / C - wallK) * conductance;
+      var qBack = (gas[back] / C - wallK) * conductance;
+      gas[col] -= qOut; gas[back] -= qBack;
+      t.copper[col] += (qOut + qBack) / wall;
+    }
+  }
   function bathCopperSync(t) {
     // Auxiliary pools can draw heat from the common riser between thermal
     // steps. Apply that exchange without erasing the hot and cool regions.
@@ -20092,36 +19999,15 @@
     }
   }
   function bathCopperStep(t, bed, kw, dt) {
-    var C = BATH_COPPER_CAPACITY / 12, strip = t.copper, flux = t.copperFlux;
-    var bodies = bed.chunks, sum = 0, col;
+    var C = BATH_COPPER_CAPACITY / 12, strip = t.copper, col;
     bathCopperSync(t);
-    flux.fill(0);
-    if (kw > 0 && bodies && typeof HEARTH_WIDTH !== 'undefined' && typeof HEARTH_FLOOR !== 'undefined') {
-      for (var n = 0; n < bodies.length; n++) {
-        var b = bodies[n];
-        if (b.held || !b.lit || b.ash || !(b.fuel > 0) || !isFinite(b.x) || !isFinite(b.y)) continue;
-        // The chamber occupies the inner 89% of the basin. A lower flame
-        // spreads out farther before it reaches the copper.
-        var center = 6 + (b.x / HEARTH_WIDTH - 0.5) * 10.68;
-        var spread = 0.84 + 0.48 * Math.min(1, Math.max(0, b.y / HEARTH_FLOOR));
-        var power = Math.max(0, b.thermalKW || 0) ||
-          (b.fuelShare || 1) * (0.2 * (b.heat || 0) + (b.reaction || 0));
-        if (!(power > 0) || !isFinite(power)) continue;
-        for (col = 0; col < 12; col++) {
-          var distance = (col + 0.5 - center) / spread;
-          var share = power / Math.pow(1 + distance * distance, 2);
-          flux[col] += share; sum += share;
-        }
-      }
-    }
+    bathFlueStep(t, bed, kw, dt);
     for (col = 0; col < 12; col++) {
-      strip[col] += kw * dt * (sum > 0 ? flux[col] / sum : 1 / 12) / C;
       var loss = ((strip[col] - 20) * 0.10 +
         5.67e-11 * 1.1 * (Math.pow(strip[col] + 273.15, 4) - Math.pow(293.15, 4))) * dt / 12;
       strip[col] -= loss / C; t.airLossKJ += loss;
     }
-    // Equal and opposite face fluxes leave hot spots after moving a coal,
-    // then spread them through the metal without creating energy.
+    // Conduction spreads the inlet heat along the copper without creating energy.
     var previous = 0;
     for (col = 0; col < 12; col++) {
       var next = col < 11 ? (strip[col + 1] - strip[col]) * Math.min(0.47, dt * 8) : 0;
@@ -20285,7 +20171,7 @@
     // A never-filled or emptied cold bath needs no world census while mining.
     // Pending pours and legacy warmth still arm sampling on the next tick.
     if (!bathMode && !t.enabled && bathWater <= 0 && !pending &&
-        !(bed.thermalKW > 0) && t.copperC <= 20 && t.meanC <= 20 && t.migrationC <= 20) {
+        !(bed.thermalKW > 0) && t.copperC <= 20 && t.meanC <= 20 && t.migrationC <= 20 && !t.flue.some(function (e) { return e > 0; })) {
       t.sampleT = 0; t.sampleWater = bathWater; bathThermalUpload(); return;
     }
     t.sampleT -= dt;
@@ -20331,7 +20217,7 @@
   function bathThermalSave() {
     var t = bathThermal;
     bathCopperSync(t);
-    return { version: 1, energy: Array.from(t.energy), capacity: Array.from(t.capacity),
+    return { version: 1, flue: Array.from(t.flue), exhaustKJ: t.exhaustKJ, energy: Array.from(t.energy), capacity: Array.from(t.capacity),
       temperature: Array.from(t.temperature), copper: Array.from(t.copper), copperC: t.copperC, meanC: t.meanC,
       evaporatedKg: t.evaporatedKg, latentKJ: t.latentKJ, vaporSensibleKJ: t.vaporSensibleKJ, inletKJ: t.inletKJ, outflowKJ: t.outflowKJ, airLossKJ: t.airLossKJ, inputKJ: t.inputKJ };
   }
@@ -20347,6 +20233,10 @@
       t.temperature[i] = t.capacity[i] ? 20 + t.energy[i] / t.capacity[i] : 20;
       t.totalCapacity += t.capacity[i];
     }
+    // Earlier saves have copper and water but an empty flue.
+    if (Array.isArray(data.flue) && data.flue.length === 24)
+      for (var j = 0; j < 24; j++) t.flue[j] = valid(data.flue[j], 1e6);
+    t.exhaustKJ = valid(data.exhaustKJ, 1e12);
     t.copperC = Math.max(20, valid(data.copperC, 1000));
     t.copper.fill(t.copperC);
     if (Array.isArray(data.copper) && data.copper.length === 12 &&
@@ -21567,7 +21457,7 @@
       });
     }
     return h+'</div><p class="bn-status" role="status">'+(bathDockStatus && hearthToolTime<bathDockUntil?bathDockStatus:
-      guest?(bathHouse.stars===31?'All five stars are lit in the mosaic.':'Help a guest do a trick to light a star.'):
+      guest?(bathHouse.stars===31?'All five stars are in the guest book.':'Help a guest do a trick to light a star.'):
       bathDesk==='stones'?p3.shells+(p3.shells===1?' shell':' shells')+' · Shiny ore stays in your cargo.':
       bathDesk==='supply'?'$'+money+' · '+Math.floor(bathWaterCount()/100)+' L · '+forgeCount('coal')+' coal':
       bathDesk==='pools'?'Each pool draws up to 10 L from storage.':'Install or remove any toy for free.')+'</p>';
@@ -25254,6 +25144,107 @@
     hearthDrawCoal(c, bed.chunks[1], 225, 50, 1, 0);
     hearthDrawCoal(c, bed.chunks[2], 255, 50, 1, 0);
   }
+  // The upper pipe carries the fire's output. A hairpin at the far
+  // shoulder sends the cooler return to a louvred wall flue.
+  var hearthPipeCache = null;
+  function hearthDrawBoiler(c, L) {
+    var b = L.box.bowl, F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
+    var s = Math.max(0.18, Math.min(1.65, worldScale, (L.controls.y - L.station.y - 9) / 53));
+    var gas = bathThermal.flue, end = b.x + b.w;
+    var lid = b.y - 13*s, width = curve.x1 - curve.x0;
+    // The bath camera is normally stationary. Reuse normals and screen
+    // positions across the metal, glow and strap passes and later frames.
+    var key = [cam.x,cam.y,worldScale,s,curve.x0,curve.x1,curve.y0,curve.D].join(',');
+    if (!hearthPipeCache || hearthPipeCache.key !== key) hearthPipeCache = { key:key, points:[] };
+    function at(i, pass) {
+      var index = pass*73+i, points = hearthPipeCache.points;
+      if (points[index]) return points[index];
+      var p = bathRimPoint(curve, curve.x0 + width * (0.05 + 0.90 * i / 72), 24);
+      var gap = (13 + 24 * pass) * s;
+      return points[index] = { x: (p.x-cam.x)*worldScale + p.nx*gap, y: (p.y-cam.y)*worldScale + p.ny*gap,
+        angle: Math.atan2(-p.nx,p.ny) };
+    }
+    function stroke(ink, w) { c.lineWidth=w*s; c.strokeStyle=ink; c.stroke(); }
+    function strap(p) {
+      c.save(); c.translate(p.x,p.y); c.rotate(p.angle); c.scale(s,s);
+      c.fillStyle='#130f1a'; c.fillRect(-6,-11,12,22);
+      bathWash(c,-4.5,-10,9,20,['#828f8a','#c4ceae','#4f6567','#26333e','#101b28']);
+      c.fillStyle='#d69755'; c.fillRect(-2,-9,2,16); c.restore();
+    }
+    function glow(k) { return Math.min(1, Math.sqrt(gas[k] / BATH_FLUE_CAPACITY / 520)); }
+    c.save(); c.lineCap='round'; c.lineJoin='round';
+    var inlet=at(0,0), out=at(0,1), turn=at(72,0), back=at(72,1);
+    var portX=out.x-12*s, portY=Math.min(out.y+64*s,L.controls.y-27*s-5);
+    // Cradle brackets sit behind both pipes, bolted to the masonry.
+    for (var side=0;side<2;side++) {
+      var foot=at(side?59:13,1);
+      c.save(); c.translate(foot.x,foot.y); c.scale(side?-s:s,s);
+      c.beginPath(); c.moveTo(-8,-41); c.lineTo(-8,52); c.lineTo(38,2);
+      stroke('#11131c',15/s); stroke('#526065',9/s); stroke('#283440',5/s);
+      bathWash(c,-20,46,24,14,['#151824','#ad7750','#65402e','#141721']);
+      hearthIronBolt(c,-8,53,3.5); c.restore();
+    }
+    function supply() {
+      c.moveTo(end-12*s,lid);
+      c.bezierCurveTo(end+24*s,lid,inlet.x-22*s,inlet.y-22*s,inlet.x,inlet.y);
+    }
+    function hairpin() {
+      c.bezierCurveTo(turn.x+dx,turn.y+dy,back.x+dx,back.y+dy,back.x,back.y);
+    }
+    function exhaust() {
+      c.bezierCurveTo(out.x-23*s,out.y-22*s,portX,portY-40*s,portX,portY);
+    }
+    c.beginPath(); supply();
+    for(var i=1;i<=72;i++){var p=at(i,0);c.lineTo(p.x,p.y);}
+    var dx=Math.cos(turn.angle)*16*s, dy=Math.sin(turn.angle)*16*s;
+    hairpin();
+    for(i=71;i>=0;i--){p=at(i,1);c.lineTo(p.x,p.y);}
+    exhaust();
+    stroke('#100f1a',21); stroke('#432322',17); stroke('#99502f',14);
+    stroke('#d08046',10); stroke('#6a3627',7);
+    stroke('#edaa64',1.5);
+    // A length of pipe only lights up once hot gas reaches that volume.
+    for(var k=0;k<24;k++){
+      if(gas[k]<0.001)continue;
+      var pass=k<12?0:1, start=pass?(24-k)*6:k*6, d=pass?-1:1;
+      c.beginPath();
+      if(k===0)supply();
+      for(i=0;i<=6;i++){
+        p=at(start+i*d,pass);
+        if(i)c.lineTo(p.x,p.y);else c.moveTo(p.x,p.y);
+      }
+      if(k===11)hairpin();
+      if(k===23)exhaust();
+      var hot=glow(k);
+      c.globalAlpha=hot*.18; stroke('#ff5521',24);
+      c.globalAlpha=hot; stroke('#ff661b',10); stroke('#ffcf66',5);
+    }
+    c.globalAlpha=1;
+    for(i=0;i<=72;i+=12) {strap(at(i,0));strap(at(i,1));}
+    // Exhaust enters the wall, away from the bath and the guests.
+    c.save(); c.translate(portX,portY); c.scale(s,s);
+    for(i=0;i<4;i++){
+      c.fillStyle=['#130f18','#955831','#e2a762','#101923'][i];
+      c.beginPath();c.arc(0,0,24-i*2.5,0,Math.PI*2);c.fill();
+    }
+    c.globalAlpha=glow(23);c.fillStyle='#ff8839';c.fill();c.globalAlpha=1;
+    for(i=-2;i<=2;i++){
+      var a=15-i*i;
+      bathWash(c,-a,i*6-2,a*2,4,['#97a5a1','#424d53','#20262c']);
+    }
+    hearthIronBolt(c,-20,0,2);hearthIronBolt(c,20,0,2);c.restore();
+    // Pressed steel jacket, bronze header and the live copper thermometer.
+    var x=b.x-19*s, w=b.w+38*s;
+    hearthChamfer(c,x,b.y-28*s,w,b.h+36*s,18*s);
+    c.fillStyle='#18252e'; c.fill(); stroke('#0c1018',6); stroke('#8b5a39',2);
+    c.save();c.clip();
+    bathWash(c,x,b.y-28*s,w,b.h+36*s,['#172731','#506162','#273b45','#3b5157','#1a2934'],true);
+    bathWash(c,x,b.y-26*s,w,31*s,['#38201a','#e3a55c','#99502d','#4c2a24','#130f17']);
+    for(i=1;i<=10;i++)hearthIronBolt(c,x+w*i/11,lid,2.6*s);
+    c.restore();
+    bathCopperGauge(c,b.x+b.w*.5,lid,s);
+    c.restore();
+  }
   // Shared foundry ironwork: curved refractory bowl, cast rim and ash drawer.
   function hearthChamfer(c, x, y, w, h, cut) {
     c.beginPath(); c.moveTo(x + cut, y); c.lineTo(x + w - cut, y);
@@ -25269,57 +25260,23 @@
     c.strokeStyle = BLD.outline;
     c.beginPath(); c.moveTo(x - radius * 0.5, y + radius * 0.4); c.lineTo(x + radius * 0.5, y - radius * 0.4); c.stroke();
   }
-  // The basin itself is the curved ceiling. Smooth cheeks sweep into a broad
-  // level grate so fuel can spread into a low bed instead of a narrow pile.
+  // The same chamber in every viewport. Its shallow baffle hangs from
+  // the boiler lid. Fuel, sparks and the GPU mask all use this outline.
   function hearthCasingProfile(box, integrated) {
-    var x = box.x, y = box.y, w = box.w, h = box.h;
-    var sides = [], physical = HEARTH_CHAMBER_PROFILE;
-    for (var i = 0; i < physical.length; i++) sides.push([
-      x + physical[i][0] * w / HEARTH_WIDTH, y + (physical[i][1] - HEARTH_TOP) * h / HEARTH_HEIGHT]);
-    for (var i = physical.length - 1; i >= 0; i--) sides.push([
-      x + w - physical[i][0] * w / HEARTH_WIDTH, y + (physical[i][1] - HEARTH_TOP) * h / HEARTH_HEIGHT]);
-    var roof = [], ceiling = y;
-    if (integrated) {
-      var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
-      for (var i = 0; i <= 64; i++) {
-        var p = bathRimPoint(curve, curve.x0 + (curve.x1 - curve.x0) * (0.94 - i / 64 * 0.88), 24);
-        roof.push([(p.x - cam.x) * worldScale, (p.y - cam.y) * worldScale]);
-        ceiling = Math.min(ceiling, roof[i][1]);
-      }
-      if (box.bowl) {
-        // Continue the same ellipse all the way to the copper, without a
-        // second hand-shaped shoulder curve or a kink at the physical slice.
-        var bowl = box.bowl, left = [], right = [];
-        for (var n = 0; n < 16; n++) {
-          var angle = Math.PI / 6 * n / 16;
-          var inset = bowl.w * HEARTH_BOWL_INSET * (1 - Math.cos(angle));
-          var py = bowl.y + bowl.h * Math.sin(angle);
-          left.push([bowl.x + inset, py]); right.push([bowl.x + bowl.w - inset, py]);
-        }
-        sides = left.concat(sides, right.reverse());
-      } else {
-        // Meet the sampled physical curve with the same tangent. The upper
-        // cheeks sweep into the tub shoulders without an angular elbow.
-        var lowerSlope = (physical[1][1] - physical[0][1]) * h / HEARTH_HEIGHT /
-          ((physical[1][0] - physical[0][0]) * w / HEARTH_WIDTH);
-        function shoulderCurve(shoulder, foot, direction) {
-          var dx = (foot[0] - shoulder[0]) * direction, dy = foot[1] - shoulder[1];
-          var rise = Math.max(0, Math.min(dy * 0.42, dx * lowerSlope * 0.7));
-          var c1 = [shoulder[0] + dx * direction * 0.35, shoulder[1] + dy * 0.32];
-          var c2 = [foot[0] - rise / lowerSlope * direction, foot[1] - rise], path = [];
-          for (var n = 0; n < 16; n++) {
-            var t = n / 16, u = 1 - t;
-            path.push([u*u*u*shoulder[0] + 3*u*u*t*c1[0] + 3*u*t*t*c2[0] + t*t*t*foot[0],
-              u*u*u*shoulder[1] + 3*u*u*t*c1[1] + 3*u*t*t*c2[1] + t*t*t*foot[1]]);
-          }
-          return path;
-        }
-        var left = shoulderCurve(roof[roof.length - 1], sides[0], 1);
-        var right = shoulderCurve(roof[0], sides[sides.length - 1], -1);
-        sides = left.concat(sides, right.reverse());
-      }
-    } else roof = [sides[sides.length - 1], sides[0]];
-    return { sides: sides, roof: roof, ceiling: ceiling };
+    var physical = integrated ? hearthDefaultProfile : HEARTH_CHAMBER_PROFILE;
+    var sides = [], roof = [];
+    function point(x, y) {
+      return [box.x + x * box.w / HEARTH_WIDTH, box.y + (y - HEARTH_TOP) * box.h / HEARTH_HEIGHT];
+    }
+    for (var i = 0; i < physical.length; i++) sides.push(point(physical[i][0], physical[i][1]));
+    for (var i = physical.length - 1; i >= 0; i--) sides.push(point(HEARTH_WIDTH - physical[i][0], physical[i][1]));
+    var left = physical[0][0], top = physical[0][1];
+    for (var n = 0; n <= 32; n++) {
+      var u = n / 32;
+      roof.push(point(HEARTH_WIDTH - left - (HEARTH_WIDTH - 2 * left) * u,
+        top + (integrated ? 38 * Math.sin(u * Math.PI) : 0)));
+    }
+    return { sides: sides, roof: roof, ceiling: sides[0][1] };
   }
   function hearthCasingPath(c, profile, closed) {
     var points = profile.sides;
@@ -25350,7 +25307,7 @@
     var total = lengths[lengths.length - 1], count = Math.max(4, Math.floor(total / (72 * s)));
     c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
     // Stepped stone backing, dark cast iron and a fine worn edge. The open
-    // mouth stays uninterrupted, with the copper tub forming its upper rim.
+    // mouth stays uninterrupted, with the boiler lid forming its upper rim.
     hearthCasingPath(c, integrated ? {sides:points} : profile, !integrated);
     c.strokeStyle = BLD.outline; c.lineWidth = 26 * s; c.stroke();
     c.strokeStyle = '#775134'; c.lineWidth = 22 * s; c.stroke();
@@ -25950,7 +25907,7 @@
     }
     if (hearthHand.rack || hearthHand.silos) hearthButtons = hearthButtons.slice(first);
   }
-  /* ---- Bathhouse: direct manipulation of the integrated boiler ---- */
+  /* ---- Bathhouse: direct manipulation of the side boiler ---- */
   var hearthView = 'bath';
   var bathBoilerHover = false;
   var hearthButtons = [], hearthDrag = null, hearthPress = null;
@@ -26433,7 +26390,7 @@
     hearthButtons.push({ x: r.x, y: r.y, w: r.w, h: r.h, action: action });
   }
   function hearthDrawNav(c, view) {
-    var L = hearthRoomLayout(), w = L.controls.x + L.controls.w;
+    var L = hearthRoomLayout(), w = Math.min(339, Math.max(218, L.w * 0.276));
     // The native pause button occupies x=8..52. These individual wall plates
     // stay clear of it without laying an opaque strip over the bathhouse.
     bathControl(c, { x: devMode ? w - 76 : 61, y: 5, w: 77, h: 44 }, 'exit', 'Leave');
@@ -26451,64 +26408,47 @@
     }
     hearthText(c, line, x, y + row * 18, 12, color);
   }
-  // One composition on every screen: copper bath over the joined furnace,
-  // with all tool columns below the left landing. Only viewport size changes fit.
+  // A freestanding boiler beside the bath. Keep the full width for tending
+  // tools below both, with the same targets on desktop and landscape phones.
   function hearthRoomLayout() {
     var w = canvas.width / dpr, h = canvas.height / dpr;
-    var compact = h < 500 || w < 700, gap = 8;
+    var compact = h < 500 || w < 700, gap = compact ? 4 : 7;
     var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
-    var shoulder = bathRimPoint(curve, curve.x0 + (curve.x1 - curve.x0) * 0.06, 24);
-    var outerWorldW = curve.x0 + curve.x1 - 2 * shoulder.x;
-    var short = h < 365;
-    var panelWidth = Math.max(short ? 208 : 192, Math.min(317, Math.round(w * 0.276)));
-    var controls = { x: compact ? 10 : 22, y: 0, w: panelWidth, h: h };
-    var bodyWidth = Math.max(88, w - controls.w - controls.x - 48);
-    var scene = { x: 0, y: 0, w: w, h: Math.max(44, h - 26) };
+    var footer = h < 500 ? 54 : 82;
+    var rh = Math.max(44, Math.min(68, Math.floor(h * 0.09)));
+    var panelWidth = Math.min(1340, w - (compact ? 20 : 48));
+    var controls = { x: (w - panelWidth) / 2, y: h - footer - rh - (compact ? 7 : 15), w: panelWidth, h: rh };
+    var scene = { x: 0, y: 0, w: w, h: Math.max(44, controls.y - gap) };
     var floor = (curve.y0 + curve.D + 24 - cam.y) * worldScale;
     var station = { x: 0, y: floor, w: w, h: Math.max(0, h - floor) };
-    // Draw and collide against the same continuous ellipse under the copper.
-    var outerX = (shoulder.x - cam.x) * worldScale;
-    var outerW = outerWorldW * worldScale;
-    var outerY = (shoulder.y - cam.y) * worldScale;
-    var outerH = Math.max(h < 285 ? 38 : 88, outerW / (HEARTH_PHI * HEARTH_PHI));
-    var box = { x: outerX + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
-      w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
-      bowl: { x: outerX, y: outerY, w: outerW, h: outerH } };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
-    var footer = h < 249 ? 0 : h < 500 ? 54 : 82;
-    gap = compact ? 4 : 7;
-    var rows = short ? 3 : 4;
-    var rh = Math.max(44, Math.min(68, Math.floor((h - landingY - footer - (rows - 1) * gap - (short ? 15 : 42)) / rows)));
-    var total = rows * rh + (rows - 1) * gap, space = h - footer - total - landingY;
-    controls.h = total;
-    controls.y = Math.round(Math.max(54, Math.min(h - footer - total - 7, landingY + Math.max(13, space * 0.42))));
-    var main = Math.floor((panelWidth - gap) / 2);
-    function slot(row, col) {
-      return { x: controls.x + (col === 1 ? main + gap : 0), y: controls.y + row * (rh + gap),
-        w: col == null ? panelWidth : main, h: rh };
+    var bodyWidth = Math.max(88, w * 0.61);
+    var end = (curve.x0 - cam.x) * worldScale - Math.max(35, 69 * worldScale);
+    var left = Math.max(51, Math.min(155, end * 0.19));
+    // On shallow windows the browser bars can leave very little headroom.
+    // Keep space for the lid and ash drawer, and limit horizontal stretching.
+    var free = controls.y - landingY;
+    var outerW = Math.max(82, Math.min(end - left, free * 1.7));
+    left = Math.max(51, (left + end - outerW) / 2);
+    var outerH = Math.max(28, Math.min(outerW * 0.57, free * 0.62, free - 36));
+    var outerY = landingY + (free - outerH) * 0.42;
+    var box = { x: left + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
+      w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
+      bowl: { x: left, y: outerY, w: outerW, h: outerH } };
+    function slot(index, count) {
+      var cols = Math.min(count, Math.max(1, Math.floor((panelWidth + gap) / (44 + gap))));
+      var width = (panelWidth + gap) / cols - gap;
+      return { x: controls.x + index % cols * (width + gap),
+        y: controls.y - (Math.ceil(count / cols) - 1 - Math.floor(index / cols)) * (rh + gap), w: width, h: rh };
     }
-    var bin = slot(1), action = slot(2), fill = slot(0), pump = slot(3, 0);
-    var tools = [slot(0, 0), slot(0, 1), slot(1, 0), slot(1, 1), slot(3, 1)];
-    var water = slot(2, 0), ash = slot(2, 1);
-    if (short) {
-      // Keep 44 px controls AND a dry landing high enough to pick up a guest.
-      // Eight tools occupy a separate three-column face on this same footprint.
-      fill = slot(0,0); bin = slot(0,1); action = slot(1); pump = slot(2,0);
-      tools[4] = slot(2,1);
-      if (hearthHand.tools || bathTool.mode === 'hose' || bathTool.mode === 'claw') {
-        var third = Math.floor((panelWidth - gap * 2) / 3);
-        function smallCell(i) {
-          return { x:controls.x + i%3*(third+gap), y:controls.y + Math.floor(i/3)*(rh+gap), w:third, h:rh };
-        }
-        tools = [smallCell(0),smallCell(1),smallCell(3),smallCell(4),smallCell(7)];
-        tools[4].w = panelWidth - third - gap;
-        water = smallCell(2); ash = smallCell(5); pump = smallCell(6);
-      }
-    }
+    var kit = hearthHand.tools || bathTool.mode === 'hose' || bathTool.mode === 'claw';
+    var fill = slot(0,5), bin = slot(1,5), action = slot(2,5), pump = kit ? slot(6,8) : slot(3,5);
+    var tools = [slot(0,8),slot(1,8),slot(2,8),slot(3,8),kit ? slot(7,8) : slot(4,5)];
+    var water = slot(4,8), ash = slot(5,8);
     if (bathMode && typeof hearthCasingProfile === 'function') hearthChamberSetLayout(box, true);
     return { w: w, h: h, top: 0, footer: h, station: station, scene: scene, box: box, controls: controls,
       bin: bin, pump: pump, action: action, ash: ash, tools: tools, water: water, fill: fill,
-      bodyWidth: bodyWidth, outerWorldW: outerWorldW, shoulderDepth: shoulder.y - curve.y0,
+      bodyWidth: bodyWidth,
       compact: compact, touch: !!isMobile, mobile: false, wide: true, side: false, landscape: false };
   }
   function hearthDrawHeldFuel(c, L) {
@@ -26739,7 +26679,8 @@
     c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0);
     // The slate masonry continues behind the boiler down to the floor.
     bathWash(c,r.x,r.y,r.w,r.h,['#11161f00','#11132133','#090e1b8a']);
-    hearthDrawCasing(c, box, bed, bathBoilerHover, !L.landscape);
+    hearthDrawBoiler(c, L);
+    hearthDrawCasing(c, box, bed, bathBoilerHover, true);
     if (typeof hearthTendDraw === 'function') hearthTendDraw(c, L);
     var rack = L.controls, guide = bathGuide(), a = guide.action;
     var padding = L.compact ? 5 : 11;
@@ -26799,9 +26740,8 @@
   function hearthTendBusy() { return !!hearthTending().hand; }
   function hearthTendSqueeze() { return hearthTending().fold; }
   function hearthTendLayout(L) {
-    var r = L.box, panel = L.controls;
-    var end = r.x + r.w * 0.07, gap = end - (panel.x + panel.w + 15);
-    var w = Math.min(153, r.w * 0.255, Math.max(46, gap));
+    var r = L.box, end = r.x + r.w * 0.07;
+    var w = Math.max(44, Math.min(153, end - 8, r.w * 0.28));
     var h = Math.min(86, Math.max(44, w * 0.64));
     var hinge = r.y + 0.055 * r.h, span = r.h * 0.816;
     var y = hinge + span * Math.cos(hearthTending().angle);
@@ -27095,11 +27035,9 @@
     var handle = !!(t.hand && t.hand.tool === 'door') || (hearthHand.visible && !bathToolTouchControls() &&
       Math.abs(hearthHand.x - d.x) <= 26 && Math.abs(hearthHand.y - foot) <= 23);
     c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
-    // Suspension straps meet the copper on the same curve as the fire.
-    var f = BATH_FLOORS[0], bowl = bathTubCurve(f, f.tubs[0]);
+    // The hinge is suspended from the boiler lid.
     for (var side = -1; side <= 1; side += 2) {
-      var x = cx + extent * side, rimX = cam.x + x / worldScale;
-      var upper = (bowl.y0 + bowl.depthAt(rimX) + 22 - cam.y) * worldScale;
+      var x = cx + extent * side, upper = r.bowl.y + r.bowl.h * 0.035;
       var width = 13 * s;
       c.fillStyle = BLD.outline; c.fillRect(x - width/2, upper, width, top - upper + 1);
       c.fillStyle = '#30404a'; c.fillRect(x - 4*s, upper + 2*s, 8*s, top - upper);
@@ -84481,7 +84419,7 @@
     if (bathStarFlash && hearthToolTime-bathStarFlash.at<3.4 && !bathNoticeT && !hearthHand.silos && !hearthHand.rack) {
       phase='Bath tricks   '+bathStarsText();
       cue=p3Name(bathStarFlash.id)+' lit a star! '+bathTricks[bathStarFlash.index][1]+
-        (bathHouse.stars===31?' completes the mosaic.':' added to the guest book.');
+        (bathHouse.stars===31?' completes the set.':' added to the guest book.');
     }
     // Reuse the guidance line for a payment so the transient prize never
     // covers the bucket, a guest, or a tank that's about to be tapped.

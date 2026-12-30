@@ -13,57 +13,23 @@
     c.strokeStyle = BLD.outline;
     c.beginPath(); c.moveTo(x - radius * 0.5, y + radius * 0.4); c.lineTo(x + radius * 0.5, y - radius * 0.4); c.stroke();
   }
-  // The basin itself is the curved ceiling. Smooth cheeks sweep into a broad
-  // level grate so fuel can spread into a low bed instead of a narrow pile.
+  // The same chamber in every viewport. Its shallow baffle hangs from
+  // the boiler lid. Fuel, sparks and the GPU mask all use this outline.
   function hearthCasingProfile(box, integrated) {
-    var x = box.x, y = box.y, w = box.w, h = box.h;
-    var sides = [], physical = HEARTH_CHAMBER_PROFILE;
-    for (var i = 0; i < physical.length; i++) sides.push([
-      x + physical[i][0] * w / HEARTH_WIDTH, y + (physical[i][1] - HEARTH_TOP) * h / HEARTH_HEIGHT]);
-    for (var i = physical.length - 1; i >= 0; i--) sides.push([
-      x + w - physical[i][0] * w / HEARTH_WIDTH, y + (physical[i][1] - HEARTH_TOP) * h / HEARTH_HEIGHT]);
-    var roof = [], ceiling = y;
-    if (integrated) {
-      var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
-      for (var i = 0; i <= 64; i++) {
-        var p = bathRimPoint(curve, curve.x0 + (curve.x1 - curve.x0) * (0.94 - i / 64 * 0.88), 24);
-        roof.push([(p.x - cam.x) * worldScale, (p.y - cam.y) * worldScale]);
-        ceiling = Math.min(ceiling, roof[i][1]);
-      }
-      if (box.bowl) {
-        // Continue the same ellipse all the way to the copper, without a
-        // second hand-shaped shoulder curve or a kink at the physical slice.
-        var bowl = box.bowl, left = [], right = [];
-        for (var n = 0; n < 16; n++) {
-          var angle = Math.PI / 6 * n / 16;
-          var inset = bowl.w * HEARTH_BOWL_INSET * (1 - Math.cos(angle));
-          var py = bowl.y + bowl.h * Math.sin(angle);
-          left.push([bowl.x + inset, py]); right.push([bowl.x + bowl.w - inset, py]);
-        }
-        sides = left.concat(sides, right.reverse());
-      } else {
-        // Meet the sampled physical curve with the same tangent. The upper
-        // cheeks sweep into the tub shoulders without an angular elbow.
-        var lowerSlope = (physical[1][1] - physical[0][1]) * h / HEARTH_HEIGHT /
-          ((physical[1][0] - physical[0][0]) * w / HEARTH_WIDTH);
-        function shoulderCurve(shoulder, foot, direction) {
-          var dx = (foot[0] - shoulder[0]) * direction, dy = foot[1] - shoulder[1];
-          var rise = Math.max(0, Math.min(dy * 0.42, dx * lowerSlope * 0.7));
-          var c1 = [shoulder[0] + dx * direction * 0.35, shoulder[1] + dy * 0.32];
-          var c2 = [foot[0] - rise / lowerSlope * direction, foot[1] - rise], path = [];
-          for (var n = 0; n < 16; n++) {
-            var t = n / 16, u = 1 - t;
-            path.push([u*u*u*shoulder[0] + 3*u*u*t*c1[0] + 3*u*t*t*c2[0] + t*t*t*foot[0],
-              u*u*u*shoulder[1] + 3*u*u*t*c1[1] + 3*u*t*t*c2[1] + t*t*t*foot[1]]);
-          }
-          return path;
-        }
-        var left = shoulderCurve(roof[roof.length - 1], sides[0], 1);
-        var right = shoulderCurve(roof[0], sides[sides.length - 1], -1);
-        sides = left.concat(sides, right.reverse());
-      }
-    } else roof = [sides[sides.length - 1], sides[0]];
-    return { sides: sides, roof: roof, ceiling: ceiling };
+    var physical = integrated ? hearthDefaultProfile : HEARTH_CHAMBER_PROFILE;
+    var sides = [], roof = [];
+    function point(x, y) {
+      return [box.x + x * box.w / HEARTH_WIDTH, box.y + (y - HEARTH_TOP) * box.h / HEARTH_HEIGHT];
+    }
+    for (var i = 0; i < physical.length; i++) sides.push(point(physical[i][0], physical[i][1]));
+    for (var i = physical.length - 1; i >= 0; i--) sides.push(point(HEARTH_WIDTH - physical[i][0], physical[i][1]));
+    var left = physical[0][0], top = physical[0][1];
+    for (var n = 0; n <= 32; n++) {
+      var u = n / 32;
+      roof.push(point(HEARTH_WIDTH - left - (HEARTH_WIDTH - 2 * left) * u,
+        top + (integrated ? 38 * Math.sin(u * Math.PI) : 0)));
+    }
+    return { sides: sides, roof: roof, ceiling: sides[0][1] };
   }
   function hearthCasingPath(c, profile, closed) {
     var points = profile.sides;
@@ -94,7 +60,7 @@
     var total = lengths[lengths.length - 1], count = Math.max(4, Math.floor(total / (72 * s)));
     c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
     // Stepped stone backing, dark cast iron and a fine worn edge. The open
-    // mouth stays uninterrupted, with the copper tub forming its upper rim.
+    // mouth stays uninterrupted, with the boiler lid forming its upper rim.
     hearthCasingPath(c, integrated ? {sides:points} : profile, !integrated);
     c.strokeStyle = BLD.outline; c.lineWidth = 26 * s; c.stroke();
     c.strokeStyle = '#775134'; c.lineWidth = 22 * s; c.stroke();

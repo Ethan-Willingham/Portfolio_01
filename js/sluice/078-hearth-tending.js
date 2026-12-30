@@ -13,9 +13,8 @@
   function hearthTendBusy() { return !!hearthTending().hand; }
   function hearthTendSqueeze() { return hearthTending().fold; }
   function hearthTendLayout(L) {
-    var r = L.box, panel = L.controls;
-    var end = r.x + r.w * 0.07, gap = end - (panel.x + panel.w + 15);
-    var w = Math.min(153, r.w * 0.255, Math.max(46, gap));
+    var r = L.box, end = r.x + r.w * 0.07;
+    var w = Math.max(44, Math.min(153, end - 8, r.w * 0.28));
     var h = Math.min(86, Math.max(44, w * 0.64));
     var hinge = r.y + 0.055 * r.h, span = r.h * 0.816;
     var y = hinge + span * Math.cos(hearthTending().angle);
@@ -309,11 +308,9 @@
     var handle = !!(t.hand && t.hand.tool === 'door') || (hearthHand.visible && !bathToolTouchControls() &&
       Math.abs(hearthHand.x - d.x) <= 26 && Math.abs(hearthHand.y - foot) <= 23);
     c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
-    // Suspension straps meet the copper on the same curve as the fire.
-    var f = BATH_FLOORS[0], bowl = bathTubCurve(f, f.tubs[0]);
+    // The hinge is suspended from the boiler lid.
     for (var side = -1; side <= 1; side += 2) {
-      var x = cx + extent * side, rimX = cam.x + x / worldScale;
-      var upper = (bowl.y0 + bowl.depthAt(rimX) + 22 - cam.y) * worldScale;
+      var x = cx + extent * side, upper = r.bowl.y + r.bowl.h * 0.035;
       var width = 13 * s;
       c.fillStyle = BLD.outline; c.fillRect(x - width/2, upper, width, top - upper + 1);
       c.fillStyle = '#30404a'; c.fillRect(x - 4*s, upper + 2*s, 8*s, top - upper);

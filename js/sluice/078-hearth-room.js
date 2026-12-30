@@ -1,4 +1,4 @@
-  /* ---- Bathhouse: direct manipulation of the integrated boiler ---- */
+  /* ---- Bathhouse: direct manipulation of the side boiler ---- */
   var hearthView = 'bath';
   var bathBoilerHover = false;
   var hearthButtons = [], hearthDrag = null, hearthPress = null;
@@ -481,7 +481,7 @@
     hearthButtons.push({ x: r.x, y: r.y, w: r.w, h: r.h, action: action });
   }
   function hearthDrawNav(c, view) {
-    var L = hearthRoomLayout(), w = L.controls.x + L.controls.w;
+    var L = hearthRoomLayout(), w = Math.min(339, Math.max(218, L.w * 0.276));
     // The native pause button occupies x=8..52. These individual wall plates
     // stay clear of it without laying an opaque strip over the bathhouse.
     bathControl(c, { x: devMode ? w - 76 : 61, y: 5, w: 77, h: 44 }, 'exit', 'Leave');

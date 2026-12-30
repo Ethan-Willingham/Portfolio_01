@@ -1,4 +1,4 @@
-# Bathhouse and integrated boiler
+# Bathhouse and side boiler
 
 The banya uses physical fuel pieces, manually cast sparks, stored liquids and
 a conserved thermal field as of v28.97. Guests can complete a plain warm soak automatically.
@@ -8,8 +8,8 @@ Sluice mobile play is landscape only, including the bathhouse. Portrait shows
 the rotate screen and stops gameplay and held input; returning to landscape
 keeps any manual pause intact. Build and verify mobile bath controls in landscape,
 including tablet screens and changing browser-toolbar height. Portrait tests
-verify the orientation gate. Landscape mobile and desktop share the same joined
-tub and furnace on the right, with controls and trays on the left at the same viewport size. Short
+verify the orientation gate. Landscape mobile and desktop share a boiler on the left, a tub on the right
+and a common row of tools below them. Short
 viewports adjust scale and spacing while keeping 44px touch targets.
 
 Since v28.16, the banya opens by default for returning profiles as well as
@@ -135,8 +135,10 @@ crank jostles actual fuel bodies while pale ash sifts through the slots.
 - E or Enter admits a ready visitor immediately.
 - Escape stows a tool, closes a tray or stops a running tap before leaving.
 
-The joined copper vessel and furnace sit to the right of the dry landing.
-The main controls under the landing have 44 px minimum touch targets.
+The boiler sits under the dry landing. The gas flue follows the copper liner
+out and back to a wall exhaust. Its glow follows stored heat in each section.
+The basin has a plain liner. The guest book records earned trick stars.
+The main controls have 44 px minimum touch targets.
 Fuel rack and Tools give access to manual controls. The bottom rail shows
 water level, temperature and one prompt for the current state. The name over
 each guest tracks soak progress. Desktop, landscape phones and tablets use
@@ -144,11 +146,10 @@ the same layout.
 Liquid and material trays have separate CLOSE buttons and block input to
 covered controls. Since v28.80, a 896 by 256 chamber
 replaces the narrow firebox. Since v28.90, smooth refractory cheeks sweep
-from the basin shoulders into a broad grate spanning 56% of the chamber,
+from the boiler lid into a broad grate spanning 56% of the chamber,
 75% wider than the earlier tapered base. Coal and ash collide with the curved
 walls, the GPU fire mask follows them, and cut-away corners reject coal drops.
 Existing fuel is moved inside the new walls without losing its mass or heat.
-The basin stays above the integrated firebox on every active device.
 Tool and boiler controls retain 44-pixel-high targets. Fuel,
 average exposed air and ash blockage are visible alongside the boiler. The
 main basin spans 26 tiles and retains the original catenary
@@ -256,7 +257,7 @@ physical guest saves, cancellation and responsive layouts. Screenshots go to
 progress and CPU moving-boundary water coupling.
 
 `node tools/bath-mobile-smoke.mjs` checks equal desktop/mobile geometry,
-the integrated vessel, simultaneous flanking controls and viewport-fitting
+the separate boiler, shared tool rail and viewport-fitting
 trays, guest admission and real touch fuel placement on landscape phones and
 tablets. `BATH_HOSE_TOUCH=1 node
 tools/bathhouse-workshop-smoke.mjs` drags the hose deep into the bowl on four

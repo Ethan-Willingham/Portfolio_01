@@ -11,11 +11,15 @@ function room(width, height) {
   return s;
 }
 
-for(const [width,height] of [[568,320],[667,360],[800,375],[1024,768],[1366,768],[1920,1080]]){
+for(const [width,height] of [[568,218],[568,320],[667,360],[800,375],[1024,768],[1366,768],[1920,1080]]){
   const s=room(width,height);
   const rect=s.hearthRoomLayout();
   const landing=(s.bathToolBounds().floor-s.cam.y)*s.worldScale;
   assert(rect.fill.y>=landing, 'the landing must stay clear at '+width+'x'+height);
+  const F=s.BATH_FLOORS[0], curve=s.bathTubCurve(F,F.tubs[0]), boiler=rect.box.bowl;
+  assert(boiler.x+boiler.w < (curve.x0-s.cam.x)*s.worldScale, 'boiler beside the basin');
+  assert(boiler.y>landing && boiler.y+boiler.h<rect.controls.y, 'fire clears landing and controls');
+  assert(rect.station.y + 44*s.worldScale < rect.controls.y, 'return flue clears tool rail');
   const check=buttons=>{
     for(const [i,b] of buttons.entries()){
       assert(b.w>=44&&b.h>=44);

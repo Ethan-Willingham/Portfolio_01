@@ -5,6 +5,8 @@
      BATH_FIRE_SLICE_GAIN represents the rest of the furnace's depth. */
   var BATH_THERM_COLS = 12, BATH_THERM_ROWS = 6, BATH_THERM_N = 72;
   var BATH_FIRE_SLICE_GAIN = 220, BATH_COPPER_CAPACITY = 80;
+  // Gas heat capacity per finite volume, kJ/K. One volume per strip each way.
+  var BATH_FLUE_CAPACITY = 0.036;
   var BATH_THERM_CP = [4.18, 1.7, 3.9, 1.5, 0.8];
   var BATH_THERM_DENSITY = [1, 0.85, 1.05, 1.8, 2.7];
   var bathThermal = null, bathThermalUploadTarget = null, bathThermalUploadActive = false;
@@ -20,7 +22,7 @@
       evapCredit: new Float64Array(12), steamRate: new Float32Array(12),
       gpu: new Float32Array(296), vapor: [],
       sampleT: 0, sampleWater: -1, insideLast: false, simAcc: 0, elapsed: 0,
-      copper: new Float64Array(12), copperFlux: new Float64Array(12), copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
+      copper: new Float64Array(12), flue: new Float64Array(24), exhaustKJ: 0, draft: 0, copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
       inputKJ: 0, inletKJ: 0, outflowKJ: 0, airLossKJ: 0, latentKJ: 0, vaporSensibleKJ: 0, inputKW: 0, migrationC: 0,
       pendingKJ: 0, pendingInlets: [], typeCount: new Float64Array(5), x0: 0, y0: 0, dx: 1, dy: 1, enabled: false };
     bathThermal.copper.fill(20); bathThermal.temperature.fill(20); bathThermal.surfaceCell.fill(-1);
@@ -235,8 +237,31 @@
     }
     for (var cell = 0; cell < 72; cell++) t.energy[cell] += t.flowEnergy[cell];
   }
-  // One strip of copper under each fluid column. The fire solver owns
-  // the kW budget. Its live fuel positions only distribute that same input.
+  // Open flue. Hot gas travels along the liner, turns, then leaves via
+  // the stack. Store sensible kJ above room temperature in each volume.
+  function bathFlueStep(t, bed, kw, dt) {
+    var gas = t.flue, C = BATH_FLUE_CAPACITY, wall = BATH_COPPER_CAPACITY / 12;
+    var air = Math.max(0, Math.min(1, bed.air || 0));
+    // Natural draught plus forced air. Upwind transport moves at most
+    // one volume per step, so no heat can outrun the gas front.
+    t.draft = 4 + 7 * kw / (kw + 65) + 7 * air;
+    var fraction = Math.min(1, t.draft * dt);
+    var exhaust = gas[23] * fraction;
+    t.exhaustKJ += exhaust; t.airLossKJ += exhaust;
+    for (var i = 23; i > 0; i--) gas[i] += (gas[i-1] - gas[i]) * fraction;
+    gas[0] += kw * dt - gas[0] * fraction;
+    // Equal and opposite gas/metal exchanges, limited by equilibrium.
+    var conductance = Math.min((0.048 + 0.016 * air) * dt, C * wall / (2 * C + wall));
+    for (var col = 0; col < 12; col++) {
+      // Evaluate both faces against the same wall temperature. A hot
+      // strip can give some heat back to cooler gas on the return.
+      var back = 23 - col, wallK = t.copper[col] - 20;
+      var qOut = (gas[col] / C - wallK) * conductance;
+      var qBack = (gas[back] / C - wallK) * conductance;
+      gas[col] -= qOut; gas[back] -= qBack;
+      t.copper[col] += (qOut + qBack) / wall;
+    }
+  }
   function bathCopperSync(t) {
     // Auxiliary pools can draw heat from the common riser between thermal
     // steps. Apply that exchange without erasing the hot and cool regions.
@@ -252,36 +277,15 @@
     }
   }
   function bathCopperStep(t, bed, kw, dt) {
-    var C = BATH_COPPER_CAPACITY / 12, strip = t.copper, flux = t.copperFlux;
-    var bodies = bed.chunks, sum = 0, col;
+    var C = BATH_COPPER_CAPACITY / 12, strip = t.copper, col;
     bathCopperSync(t);
-    flux.fill(0);
-    if (kw > 0 && bodies && typeof HEARTH_WIDTH !== 'undefined' && typeof HEARTH_FLOOR !== 'undefined') {
-      for (var n = 0; n < bodies.length; n++) {
-        var b = bodies[n];
-        if (b.held || !b.lit || b.ash || !(b.fuel > 0) || !isFinite(b.x) || !isFinite(b.y)) continue;
-        // The chamber occupies the inner 89% of the basin. A lower flame
-        // spreads out farther before it reaches the copper.
-        var center = 6 + (b.x / HEARTH_WIDTH - 0.5) * 10.68;
-        var spread = 0.84 + 0.48 * Math.min(1, Math.max(0, b.y / HEARTH_FLOOR));
-        var power = Math.max(0, b.thermalKW || 0) ||
-          (b.fuelShare || 1) * (0.2 * (b.heat || 0) + (b.reaction || 0));
-        if (!(power > 0) || !isFinite(power)) continue;
-        for (col = 0; col < 12; col++) {
-          var distance = (col + 0.5 - center) / spread;
-          var share = power / Math.pow(1 + distance * distance, 2);
-          flux[col] += share; sum += share;
-        }
-      }
-    }
+    bathFlueStep(t, bed, kw, dt);
     for (col = 0; col < 12; col++) {
-      strip[col] += kw * dt * (sum > 0 ? flux[col] / sum : 1 / 12) / C;
       var loss = ((strip[col] - 20) * 0.10 +
         5.67e-11 * 1.1 * (Math.pow(strip[col] + 273.15, 4) - Math.pow(293.15, 4))) * dt / 12;
       strip[col] -= loss / C; t.airLossKJ += loss;
     }
-    // Equal and opposite face fluxes leave hot spots after moving a coal,
-    // then spread them through the metal without creating energy.
+    // Conduction spreads the inlet heat along the copper without creating energy.
     var previous = 0;
     for (col = 0; col < 12; col++) {
       var next = col < 11 ? (strip[col + 1] - strip[col]) * Math.min(0.47, dt * 8) : 0;
@@ -445,7 +449,7 @@
     // A never-filled or emptied cold bath needs no world census while mining.
     // Pending pours and legacy warmth still arm sampling on the next tick.
     if (!bathMode && !t.enabled && bathWater <= 0 && !pending &&
-        !(bed.thermalKW > 0) && t.copperC <= 20 && t.meanC <= 20 && t.migrationC <= 20) {
+        !(bed.thermalKW > 0) && t.copperC <= 20 && t.meanC <= 20 && t.migrationC <= 20 && !t.flue.some(function (e) { return e > 0; })) {
       t.sampleT = 0; t.sampleWater = bathWater; bathThermalUpload(); return;
     }
     t.sampleT -= dt;
@@ -491,7 +495,7 @@
   function bathThermalSave() {
     var t = bathThermal;
     bathCopperSync(t);
-    return { version: 1, energy: Array.from(t.energy), capacity: Array.from(t.capacity),
+    return { version: 1, flue: Array.from(t.flue), exhaustKJ: t.exhaustKJ, energy: Array.from(t.energy), capacity: Array.from(t.capacity),
       temperature: Array.from(t.temperature), copper: Array.from(t.copper), copperC: t.copperC, meanC: t.meanC,
       evaporatedKg: t.evaporatedKg, latentKJ: t.latentKJ, vaporSensibleKJ: t.vaporSensibleKJ, inletKJ: t.inletKJ, outflowKJ: t.outflowKJ, airLossKJ: t.airLossKJ, inputKJ: t.inputKJ };
   }
@@ -507,6 +511,10 @@
       t.temperature[i] = t.capacity[i] ? 20 + t.energy[i] / t.capacity[i] : 20;
       t.totalCapacity += t.capacity[i];
     }
+    // Earlier saves have copper and water but an empty flue.
+    if (Array.isArray(data.flue) && data.flue.length === 24)
+      for (var j = 0; j < 24; j++) t.flue[j] = valid(data.flue[j], 1e6);
+    t.exhaustKJ = valid(data.exhaustKJ, 1e12);
     t.copperC = Math.max(20, valid(data.copperC, 1000));
     t.copper.fill(t.copperC);
     if (Array.isArray(data.copper) && data.copper.length === 12 &&

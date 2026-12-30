@@ -119,15 +119,14 @@ See [RESIDENT_PHYSICS.md](RESIDENT_PHYSICS.md) for verification and limits.
 Rocky visitors are capped at two outside
 (including a carried guest) and two inside. See the bath-born resident section in
 `BATHHOUSE_SERVICE.md` for physics and persistence. Enter the tower to see the full-width bath room. Its wide catenary tub has
-an integrated boiler beneath the basin. Since v28.74, the firebox, fuel bunker,
+a separate boiler on the left with a two-pass flue under the basin. Since v28.74, the firebox, fuel bunker,
 bellows, flint, ash grate and actionable fire guidance stay in this same view.
 Since v28.97, select an existing fuel or mineral from the rack, then click to
 release the translucent cursor preview as a real piece. They collide, tumble, catch from neighboring fuel, glow,
 and burn down to ash. Bellows increase heat and fuel consumption.
-Landscape phones and desktop share the same integrated tub above the furnace,
-with the joined vessel on the right and controls under the waiting landing.
-The copper rim meets the waiting floor. Short viewports scale the joined
-vessel while keeping 44px touch targets. Visitors enter a warm bath
+Landscape phones and desktop share the boiler and basin side by side.
+The copper rim meets the waiting floor. The tool row below both keeps
+44px touch targets. Visitors enter a warm bath
 automatically and each nameplate tracks the guest's soak.
 Press V in town to enter or leave. Brush and Paddle act on the bodies
 and water. Build fits toys, upper pools, a reversible current and mineral
@@ -157,12 +156,9 @@ and an ash drawer frame the opening. The copper tub rim follows the collision
 curve with outward thickness. A bottom rail shows level, temperature and
 the next action. Navigation mounts directly on the wall.
 The tub's original catenary and water collision geometry are unchanged.
-Since v28.94, the entire furnace bowl uses golden-section proportions:
-opening width divided by depth is phi squared, and the level coal bed spans
-1/phi of that opening. Mirrored elliptical cheeks sweep from the copper
-shoulders into the broad grate. Coal, ash, pointer targets and GPU fire follow
-the same curve. Saved fuel and heat are preserved. The continuous riveted
-iron surround joins the copper tub.
+The boiler has its own steel lid, curved baffle and elliptical cheeks.
+Coal, ash, pointer targets and GPU fire follow the same chamber outline.
+The plain tub liner leaves guest trick stars to the guest book.
 The single-room bath stays fixed under wheel and drag gestures; saved upper
 floors scroll immediately, with no camera easing.
 
@@ -328,7 +324,7 @@ Bathhouse visitors and round surface residents remain enabled and keep their sav
 | `047-save.js` | save/respawn (`SAVE_VERSION`) |
 | `071-liquid-catalog.js` | fluid identities, conserved transfer, samples, and sky-slime liquid boundaries |
 | `073-liquid-deposits.js` | finite mineral pockets, offscreen liquid storage, and liquid persistence |
-| `073-bath-interior.js` | wide bath room, curved vessel, integrated boiler rendering and hit geometry |
+| `073-bath-interior.js` | wide bath room, curved vessel, side boiler rendering and hit geometry |
 | `074-bath-tools.js` | ceiling claw and flexible hose, pointer ownership, physical guest handling, conserved water emission |
 | `074-bath-service.js` | visitor queue, temperature admission, floor drain, payments, and migration |
 | `074-bath-silos.js` / `074-bath-thermal.js` | conserved typed liquid storage, copper/water heat, convection, evaporation and steam |

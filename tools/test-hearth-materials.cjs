@@ -3,7 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:a
 function fixture() {
   const s = { console, Math, cargo: [], ENABLE_BATH:true, devMode:false,
     cargoType: u => typeof u === 'string' ? u : u.type, cargoShiny:u=>!!u?.shiny,
-    showMsg(){}, saveNow(){}, sfxPlay(){} };
+    bathsOpenForTrade:()=>s.ENABLE_BATH, showMsg(){}, saveNow(){}, sfxPlay(){} };
   vm.createContext(s);
   for(const file of ['077-hearth-materials','077-hearth-combustion','077-hearth-fracture','077-hearth-geometry','077-hearth-physics','079-forge-resources'])
     vm.runInContext(fs.readFileSync('js/sluice/'+file+'.js','utf8'),s);

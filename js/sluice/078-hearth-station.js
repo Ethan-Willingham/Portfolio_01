@@ -1,61 +1,44 @@
-  // One composition on every screen: copper bath over the joined furnace,
-  // with all tool columns below the left landing. Only viewport size changes fit.
+  // A freestanding boiler beside the bath. Keep the full width for tending
+  // tools below both, with the same targets on desktop and landscape phones.
   function hearthRoomLayout() {
     var w = canvas.width / dpr, h = canvas.height / dpr;
-    var compact = h < 500 || w < 700, gap = 8;
+    var compact = h < 500 || w < 700, gap = compact ? 4 : 7;
     var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
-    var shoulder = bathRimPoint(curve, curve.x0 + (curve.x1 - curve.x0) * 0.06, 24);
-    var outerWorldW = curve.x0 + curve.x1 - 2 * shoulder.x;
-    var short = h < 365;
-    var panelWidth = Math.max(short ? 208 : 192, Math.min(317, Math.round(w * 0.276)));
-    var controls = { x: compact ? 10 : 22, y: 0, w: panelWidth, h: h };
-    var bodyWidth = Math.max(88, w - controls.w - controls.x - 48);
-    var scene = { x: 0, y: 0, w: w, h: Math.max(44, h - 26) };
+    var footer = h < 500 ? 54 : 82;
+    var rh = Math.max(44, Math.min(68, Math.floor(h * 0.09)));
+    var panelWidth = Math.min(1340, w - (compact ? 20 : 48));
+    var controls = { x: (w - panelWidth) / 2, y: h - footer - rh - (compact ? 7 : 15), w: panelWidth, h: rh };
+    var scene = { x: 0, y: 0, w: w, h: Math.max(44, controls.y - gap) };
     var floor = (curve.y0 + curve.D + 24 - cam.y) * worldScale;
     var station = { x: 0, y: floor, w: w, h: Math.max(0, h - floor) };
-    // Draw and collide against the same continuous ellipse under the copper.
-    var outerX = (shoulder.x - cam.x) * worldScale;
-    var outerW = outerWorldW * worldScale;
-    var outerY = (shoulder.y - cam.y) * worldScale;
-    var outerH = Math.max(h < 285 ? 38 : 88, outerW / (HEARTH_PHI * HEARTH_PHI));
-    var box = { x: outerX + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
-      w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
-      bowl: { x: outerX, y: outerY, w: outerW, h: outerH } };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
-    var footer = h < 249 ? 0 : h < 500 ? 54 : 82;
-    gap = compact ? 4 : 7;
-    var rows = short ? 3 : 4;
-    var rh = Math.max(44, Math.min(68, Math.floor((h - landingY - footer - (rows - 1) * gap - (short ? 15 : 42)) / rows)));
-    var total = rows * rh + (rows - 1) * gap, space = h - footer - total - landingY;
-    controls.h = total;
-    controls.y = Math.round(Math.max(54, Math.min(h - footer - total - 7, landingY + Math.max(13, space * 0.42))));
-    var main = Math.floor((panelWidth - gap) / 2);
-    function slot(row, col) {
-      return { x: controls.x + (col === 1 ? main + gap : 0), y: controls.y + row * (rh + gap),
-        w: col == null ? panelWidth : main, h: rh };
+    var bodyWidth = Math.max(88, w * 0.61);
+    var end = (curve.x0 - cam.x) * worldScale - Math.max(35, 69 * worldScale);
+    var left = Math.max(51, Math.min(155, end * 0.19));
+    // On shallow windows the browser bars can leave very little headroom.
+    // Keep space for the lid and ash drawer, and limit horizontal stretching.
+    var free = controls.y - landingY;
+    var outerW = Math.max(82, Math.min(end - left, free * 1.7));
+    left = Math.max(51, (left + end - outerW) / 2);
+    var outerH = Math.max(28, Math.min(outerW * 0.57, free * 0.62, free - 36));
+    var outerY = landingY + (free - outerH) * 0.42;
+    var box = { x: left + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
+      w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
+      bowl: { x: left, y: outerY, w: outerW, h: outerH } };
+    function slot(index, count) {
+      var cols = Math.min(count, Math.max(1, Math.floor((panelWidth + gap) / (44 + gap))));
+      var width = (panelWidth + gap) / cols - gap;
+      return { x: controls.x + index % cols * (width + gap),
+        y: controls.y - (Math.ceil(count / cols) - 1 - Math.floor(index / cols)) * (rh + gap), w: width, h: rh };
     }
-    var bin = slot(1), action = slot(2), fill = slot(0), pump = slot(3, 0);
-    var tools = [slot(0, 0), slot(0, 1), slot(1, 0), slot(1, 1), slot(3, 1)];
-    var water = slot(2, 0), ash = slot(2, 1);
-    if (short) {
-      // Keep 44 px controls AND a dry landing high enough to pick up a guest.
-      // Eight tools occupy a separate three-column face on this same footprint.
-      fill = slot(0,0); bin = slot(0,1); action = slot(1); pump = slot(2,0);
-      tools[4] = slot(2,1);
-      if (hearthHand.tools || bathTool.mode === 'hose' || bathTool.mode === 'claw') {
-        var third = Math.floor((panelWidth - gap * 2) / 3);
-        function smallCell(i) {
-          return { x:controls.x + i%3*(third+gap), y:controls.y + Math.floor(i/3)*(rh+gap), w:third, h:rh };
-        }
-        tools = [smallCell(0),smallCell(1),smallCell(3),smallCell(4),smallCell(7)];
-        tools[4].w = panelWidth - third - gap;
-        water = smallCell(2); ash = smallCell(5); pump = smallCell(6);
-      }
-    }
+    var kit = hearthHand.tools || bathTool.mode === 'hose' || bathTool.mode === 'claw';
+    var fill = slot(0,5), bin = slot(1,5), action = slot(2,5), pump = kit ? slot(6,8) : slot(3,5);
+    var tools = [slot(0,8),slot(1,8),slot(2,8),slot(3,8),kit ? slot(7,8) : slot(4,5)];
+    var water = slot(4,8), ash = slot(5,8);
     if (bathMode && typeof hearthCasingProfile === 'function') hearthChamberSetLayout(box, true);
     return { w: w, h: h, top: 0, footer: h, station: station, scene: scene, box: box, controls: controls,
       bin: bin, pump: pump, action: action, ash: ash, tools: tools, water: water, fill: fill,
-      bodyWidth: bodyWidth, outerWorldW: outerWorldW, shoulderDepth: shoulder.y - curve.y0,
+      bodyWidth: bodyWidth,
       compact: compact, touch: !!isMobile, mobile: false, wide: true, side: false, landscape: false };
   }
   function hearthDrawHeldFuel(c, L) {
@@ -286,7 +269,8 @@
     c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0);
     // The slate masonry continues behind the boiler down to the floor.
     bathWash(c,r.x,r.y,r.w,r.h,['#11161f00','#11132133','#090e1b8a']);
-    hearthDrawCasing(c, box, bed, bathBoilerHover, !L.landscape);
+    hearthDrawBoiler(c, L);
+    hearthDrawCasing(c, box, bed, bathBoilerHover, true);
     if (typeof hearthTendDraw === 'function') hearthTendDraw(c, L);
     var rack = L.controls, guide = bathGuide(), a = guide.action;
     var padding = L.compact ? 5 : 11;

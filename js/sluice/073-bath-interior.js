@@ -1,4 +1,4 @@
-  // The main bath shares one view with the working boiler below. Water and
+  // The main bath shares one view with the boiler on the left. Water and
   // the copper rim use the same world geometry. Upper purchased floors
   // retain their original tower view when the player scrolls up.
   function bathInteriorBottom() {
@@ -42,29 +42,10 @@
     // a zero-litre tub look full before the hose had emitted any water.
     c.save(); c.beginPath(); bathVesselPath(c, curve, 0, 0); c.clip();
     var x0=curve.x0, w=curve.x1-x0, y0=curve.y0-16;
-    bathWash(c,x0,y0,w,curve.D+16,['#12212c','#2d464c','#5a685f','#304854','#0d1e32']);
-    bathTileMural(c,x0,y0,w);
-    // Glazed earthenware tiles. The dark grout and the brass border run
-    // behind the actual liquid and stay visible wherever the basin is dry.
-    var cols=24,tw=w/cols;
-    for(var row=0;row<7;row++)for(var cell=0;cell<cols;cell++){
-      var x=x0+cell*tw,y=y0+row*31,u=hearthArtHash(cell+row*91);
-      c.fillStyle='rgba(126,182,166,'+(.06+u*.12)+')';c.fillRect(x+1,y+1,tw-2,29);
-      c.fillStyle='#92c9c234';c.fillRect(x+1,y+1,tw-2,1.5);c.fillRect(x+1,y+1,1,27);
-      c.fillStyle='#1327384d';c.fillRect(x+1,y+28,tw-1,3);c.fillRect(x+tw-2,y+2,2,26);
-    }
-    bathWash(c,x0,y0,w,curve.D+16,['#110c1e80','#1a283951','#2c293637','#1b29394e','#110c1e80'],true);
-    bathWash(c,x0,y0,w,24,['#1d1823','#995638','#f0bc76','#69402e','#3d2521','#162332']);
-    c.fillStyle='#192d36';c.fillRect(x0,y0+4,w,14);
-    for(var i=0;i<40;i++){
-      var x=x0+(i+.5)*w/40,y=y0+11;
-      bathShape(c,'#a87549',[x-6,y,x,y-5,x+6,y,x,y+5]);
-      bathShape(c,'#ead09a',[x-3,y,x,y-3,x+3,y,x,y+3]);
-      c.fillStyle='#539997';c.fillRect(x+9,y-1.5,3,3);
-    }
-    bathTileStars(c,x0+w/2,y0);
-    // Amber pools of light move with the fire, separate from boiler heat.
-    for(var k=-1;k<=1;k+=2)bathGlow(c,x0+w*.5+k*167,y0+10,155,'#ffd080',.24);
+    // A plain, recessed liner keeps guests and liquid silhouettes clear.
+    bathWash(c,x0,y0,w,curve.D+16,['#1a2027','#354449','#38464a','#242e36','#141b26']);
+    bathWash(c,x0,y0,w,curve.D+16,['#100f19ab','#18192719','#18192700','#18192719','#100f19ab'],true);
+    bathWash(c,x0,y0,w,7,['#33201b','#ce9059','#795037','#211c20']);
     var heat = bathCopperWarmth();
     if (heat.warm > 0) {
       c.fillStyle = bathCopperTint(c, curve, BLD.redBright, heat.warm * 0.16);
@@ -78,11 +59,9 @@
   }
   function bathDrawVessel(c) {
     var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
-    var bottom = bathInteriorBottom(), left = cam.x - 2, width = screenW + 4;
     // The physical liner contains the water. Keep the sides visible so an
     // overflowing sheet can fall all the way to the floor before it is lost.
 
-    bathInteriorTimber(c, curve.x0 - 161, bottom - 12, 189, 14);
     // Offset outward along the true bowl normal. The water-facing edge stays
     // exactly on depthAt(), including the steep shoulders near each lip.
     bathRimBand(c, curve, 0, 24, BLD.outline);
@@ -251,32 +230,8 @@
     c.beginPath(); c.moveTo(0, -15); c.lineTo(5, -11); c.lineTo(0, -7); c.lineTo(-5, -11); c.closePath(); c.fill();
     c.restore();
   }
-  function bathSupplyWall(c, curve, floor) {
-    c.save(); c.translate(curve.x0, floor);
-    c.beginPath(); c.rect(-161, 14, 161, 214); c.clip();
-    c.fillStyle = '#2b1a21'; c.fillRect(-161, 14, 161, 214);
-    for (var i = 0; i < 10; i++) {
-      for (var j = 0; j < 5; j++) {
-        var x = -196 + j * 50 + (i % 2) * 25;
-        c.fillStyle = (i + j) % 3 ? '#43282a' : '#4f302c';
-        c.fillRect(x, 18 + i * 21, 48, 19);
-      }
-    }
-    bathInteriorTimber(c, -161, 12, 20, 215);
-    bathInteriorTimber(c, -25, 12, 24, 215);
-    c.lineJoin = 'round';
-    c.beginPath(); c.moveTo(-116, 14); c.lineTo(-116, 56); c.lineTo(-62, 56); c.lineTo(-62, 182); c.lineTo(-8, 182); c.lineTo(-8, 240);
-    c.strokeStyle = '#1b151e'; c.lineWidth = 15; c.stroke();
-    c.strokeStyle = '#9d5d36'; c.lineWidth = 10; c.stroke();
-    c.strokeStyle = '#d69b5d'; c.lineWidth = 2; c.stroke();
-    for (var k = 0; k < 2; k++) {
-      c.fillStyle = '#24222c'; c.fillRect(-71, 78 + k * 77, 18, 8);
-      c.fillStyle = '#7c807a'; c.fillRect(-70, 79 + k * 77, 16, 2);
-    }
-    c.fillStyle = '#241923'; c.fillRect(-130, 31, 28, 11);
-    c.fillStyle = '#656570'; c.fillRect(-128, 33, 24, 3);
-    hearthIronBolt(c, -116, 38, 2);
-    c.translate(-62, 121);
+  function bathCopperGauge(c, x, y, scale) {
+    c.save(); c.translate(x,y); c.scale(scale,scale);
     for (var r = 0; r < 4; r++) {
       c.beginPath(); c.arc(0, 0, 26 - r * 2.5, 0, Math.PI * 2);
       c.fillStyle = ['#241621','#b47743','#4d3024','#d8b98a'][r]; c.fill();
@@ -361,15 +316,6 @@
     var landingLeft = (F.c0 - 1) * TILE, landingRight = curve.x0 - 8;
     bathInteriorTimber(c, landingLeft, floor, landingRight - landingLeft, 18);
     c.fillStyle = BLD.woodMid; c.fillRect(landingLeft, floor, landingRight - landingLeft, 2);
-    // Allow the instrument to clear the control rack even on a short screen.
-    var panel = hearthRoomLayout().controls;
-    var clearance = curve.x0 - cam.x - (panel.x + panel.w + 13) / worldScale;
-    if (clearance > 45) {
-      var gaugeScale = Math.min(1, clearance / 150);
-      c.save(); c.translate(curve.x0, floor); c.scale(gaugeScale, gaugeScale);
-      c.translate(-curve.x0, -floor); bathSupplyWall(c, curve, floor); c.restore();
-    }
-    c.fillStyle = BLD.woodDeep; c.fillRect(curve.x0, curve.y0 - 16, curve.x1 - curve.x0, curve.D + 24);
     bathDrawDryLiner(c, curve);
     c.restore();
   }
