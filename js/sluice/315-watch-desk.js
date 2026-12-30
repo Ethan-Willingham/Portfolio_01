@@ -28,7 +28,7 @@
     if(a.strike.hidden)r.held=false;
     var text=r.noticeT>0?r.notice:'';
     var danger=text&&r.noticeTone==='danger';
-    if(r.close&&!text){
+    if(r.close&&!r.close.spawn&&!text){
       var e=r.close,dx=e.x-player.x-PLAYER_W/2,dy=e.y-player.y-PLAYER_H/2;
       var arrow=['→','↘','↓','↙','←','↖','↑','↗'][(8+Math.round(Math.atan2(dy,dx)*4/Math.PI))%8];
       text='Roach  '+arrow+'  '+Math.ceil(r.near/TILE)+' m';

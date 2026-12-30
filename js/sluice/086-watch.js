@@ -23,7 +23,7 @@
     var clean=Object.assign({},watch,{foes:[],towers:[]});
     watch.foes.forEach(function(e){
       if(e.hp>0)clean.foes.push({kind:e.kind,id:e.id,x:e.x,y:e.y,vx:e.vx,vy:e.vy,dir:e.dir,
-        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,face:e.site?e.site.face:0,age:e.age});
+        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,face:e.site?e.site.face:0,intro:!!e.intro,age:e.age});
     });
     watch.towers.forEach(function(t){
       clean.towers.push({x:t.x,y:t.y,id:t.id,kind:t.kind,crew:t.crew,down:t.down});
@@ -70,7 +70,10 @@
       e.hp=Math.min(e.maxHp,a.hp);e.age=Number.isFinite(a.age)?a.age:0;
       if(a.spawn>0&&!e.fromSky&&Number.isInteger(a.face)&&a.face){
         var site=watchBurrowSite(Math.floor(e.y/TILE),Math.floor(e.x/TILE),a.face);
-        if(site)watchAttach(e,site,Math.min(WATCH_EMERGE,a.spawn));
+        if(site){
+          watchAttach(e,site,Math.min(WATCH_EMERGE,a.spawn));
+          e.intro=!!a.intro;
+        }
       }
       e.recover=.8;
       if(Number.isFinite(a.vx+a.vy)){e.vx=a.vx;e.vy=a.vy;}
@@ -216,14 +219,17 @@
   function watchSchedule(dt,depth){
     var w=watch;
     if(depth>=WATCH_FIRST&&w.nest<=0&&(depth>=w.next||w.next===0)){
-      var point=watchCrawlPoint(4,7);
-      if(point&&watchBurrow(point.x,point.y)){
+      // Frame the first dig below the HUD even if the rig finishes another
+      // tile on the way down. Large open chambers may only have a distant bank.
+      var point=!w.seen&&watchCrawlPoint(isMobile?3:4,4);
+      if(!point)point=watchCrawlPoint(4,7);
+      var burrowing=point&&watchBurrow(point.x,point.y);
+      if(burrowing){
         w.next=depth+14+Math.floor(Math.random()*9);
         w.nest=10;
         if(!w.seen){
-          w.seen=true;
-          watchNote(isMobile?'A tunnel roach! Hold Drill as it closes in.':'A tunnel roach! Hold E to turn the cutter on it.',4.3,'danger');
-          sfxPlay('discovery',{gain:.6});watchRun.dirty=true;
+          burrowing.intro=true;
+          w.seen=true;watchRun.dirty=true;
         }
       }else w.nest=.6;
     }
@@ -289,7 +295,15 @@
       e.slow=Math.max(0,e.slow-dt);e.hit=Math.max(0,e.hit-dt);e.wound=Math.max(0,(e.wound||0)-dt);e.recover=Math.max(0,e.recover-dt);
       e.stun=Math.max(0,e.stun-dt);
       if(e.hp<=0)continue;
-      if(e.spawn>0){watchDigOut(e,dt);continue;}
+      if(e.spawn>0){
+        watchDigOut(e,dt);
+        if(!e.spawn&&e.intro){
+          e.intro=false;
+          watchNote(isMobile?'A tunnel roach! Hold Drill as it closes in.':'A tunnel roach! Hold E to turn the cutter on it.',4.3,'danger');
+          sfxPlay('discovery',{gain:.6});
+        }
+        continue;
+      }
       if(e.stun>0||e.wind>0)continue;
       var speed=23;
       if(Math.hypot(e.x-x,e.y-y)>15||e.sky){
