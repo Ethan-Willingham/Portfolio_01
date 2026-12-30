@@ -15,7 +15,7 @@ function section(first, next) {
 
 const fixture = new Function('isMobile', 'liquidWGPU', `
   'use strict';
-  const TILE = 32, SKY_ROWS = 4, COLS = 320, TOTAL_ROWS = 16, DECK_CENTER_COL = 159;
+  const SINGLE_TOWN = true, TILE = 32, SKY_ROWS = 4, COLS = 320, TOTAL_ROWS = 16, DECK_CENTER_COL = 159;
   const LIQUID_CELL = 2.5, LIQUID_PDELTA = 0.5, LIQUID_MAX_PARTICLES = 120000;
   const LIQUID_ACTIVE_MARGIN = 0.85, LIQUID_DBG_NO_SWEEP = false;
   const screenW = isMobile ? 896 : 30 * TILE, screenH = 504, cam = {x: 0, y: -200};

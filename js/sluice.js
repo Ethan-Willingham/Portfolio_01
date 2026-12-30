@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.19';
+  var GAME_VERSION = 'v32.1.20';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -7637,6 +7637,7 @@
     // Additive expansion fields preserve older saves and migrate their lots.
     mineralLiquidRestore(env.mineralLiquids);
     rainRestore(env.rain);
+    if (env.hollows && !env.hollows.highWater) hollowRaiseSavedPools();
     skySlimeRestore(env.skySlimes);
     if (typeof p3Restore === 'function') p3Restore(env.creek);
     siphonRestore(env.siphon);
@@ -17306,9 +17307,9 @@
       var p = mineralDeposits[d], dx = (p.c + 2) * TILE, dy = (p.r + 1) * TILE;
       if (p.seeded || dx < x0 || dx > x1 || dy < y0 || dy > y1) continue;
       p.seeded = true;
-      // ~4300 real particles at the solver's 1.25 px rest spacing. Park first,
+      // ~4800 real particles at the solver's 1.25 px rest spacing. Park first,
       // then stream them through the same budget as carried and poured fluid.
-      for (var fy = p.r * TILE + 8; fy < (p.r + 2) * TILE - 2; fy += 1.25) {
+      for (var fy = p.r * TILE + 2; fy < (p.r + 2) * TILE - 2; fy += 1.25) {
         for (var fx = p.c * TILE + 2; fx < (p.c + 4) * TILE - 2; fx += 1.25) mineralLiquidPark(p.type, fx, fy);
       }
     }
@@ -39041,13 +39042,14 @@
     }
     if (!s.nozzle) return;
     s.open = true;
-    // Pool an ankle-deep layer across the ledge and a deeper swimmable
-    // pocket beneath it. Only instantiate the mass when the seal breaks.
+    // Flood the ledges on breach. Leave air at the crest and clip each
+    // column to its own roof where the rock steps down.
     var shape = watershedShapes[s.kind], step = LIQUID_CELL * LIQUID_PDELTA;
-    var line = (s.r+s.h-1)*TILE - 8;
+    var line = (s.r+s.h-2)*TILE + 4;
     for (var j = 0; j < s.w; j++) {
       var floor = (s.r + shape.bed[j])*TILE, left = (s.c+j)*TILE;
-      for (var y = floor - 1.6; y > line; y -= step)
+      var top = Math.max(line, (s.r + shape.roof[j])*TILE + 1.6);
+      for (var y = floor - 1.6; y > top; y -= step)
         for (var x = left+1.6; x < left+TILE-1; x += step) {
           if (!liquidPointInMiner(x,y)) mineralLiquidPark(0,x,y);
         }
@@ -39488,6 +39490,9 @@
         if (s.water>=0 && lip>s.base) {
           for (r=floor;r<=lip;r++) world[r][c]=STONE_PROTO;
         }
+        // Fresh water now reaches the flat shelves. Line exposed dirt
+        // through the first raised bank without replacing ore.
+        if (s.water===0 && floor>=s.base-1 && world[floor][c].type==='dirt') world[floor][c]=STONE_PROTO;
         if ((k===1 || k===s.top.length-3 || k===s.top.length-2) && ORES[s.ore])
           world[floor][c]={type:s.ore, hp:ORES[s.ore].hp};
       }
@@ -39495,7 +39500,7 @@
   }
 
   function hollowsSave() {
-    return { seed:hollowMapSeed, rooms:hollowsSites.map(function(s) {
+    return { seed:hollowMapSeed, highWater:true, rooms:hollowsSites.map(function(s) {
       return { found:s.found, seeded:s.seeded, traced:s.traced, visited:s.visited,
         touched:s.touched, head:s.head,
         fruit:s.shoots.length ? s.shoots.map(function(b) {return b.ripe ? b.head : -1;}) : undefined };
@@ -39547,21 +39552,58 @@
     return tileAt(v.r,v.c) && litRingHit(v.r,v.c,1);
   }
 
+  // Cover the low shelves but leave the raised landings clear. The
+  // cathedral has the widest span and gets the deepest reflecting pool.
+  function hollowPoolLayer(s,aboveOnly) {
+    var step=LIQUID_CELL*LIQUID_PDELTA, base=s.base*TILE;
+    var line=base-[16,19,0,27,16,0][s.index];
+    for (var k=0;k<s.bottom.length;k++) {
+      var bottom=s.bottom[k]*TILE;
+      if (aboveOnly) bottom=Math.min(bottom,base);
+      var left=(s.c-s.w+k)*TILE;
+      for (var py=bottom-1.5;py>=line;py-=step) {
+        for (var px=left+1.5;px<left+TILE-1;px+=step)
+          if (!liquidPointInMiner(px,py)) mineralLiquidPark(s.water,px,py);
+      }
+    }
+  }
+
+  // Old saves already hold the original bowl particles. Add only the
+  // clear layer above an intact, still-full bowl, once, before streaming.
+  function hollowRaiseSavedPools() {
+    for (var i=0;i<hollowsSites.length;i++) {
+      var s=hollowsSites[i];
+      if (!s.seeded || s.water<0) continue;
+      var x0=(s.c-s.w)*TILE, x1=(s.c+s.w+1)*TILE, base=s.base*TILE;
+      var intact=true, original=0;
+      for (var k=0;k<s.bottom.length;k++) {
+        var depth=s.bottom[k]-s.base;
+        // A cut on a dry shelf is fine. Respect drains in the old bowl.
+        if (depth<=0) continue;
+        if (!tileAt(s.bottom[k],s.c-s.w+k)) intact=false;
+        original+=24*Math.ceil((depth*TILE-1.5-(i===0?15:9))/1.25);
+      }
+      if (!intact) continue;
+      var below=mineralLiquidParkedSampleRect(x0,base,x1,base+2*TILE);
+      if (below[s.water]<original*0.9) continue;
+      var above=mineralLiquidParkedSampleRect(x0,base-TILE,x1,base-0.25);
+      if (above.some(function(n){return n>0;})) continue;
+      // Rain has a separate particle list, also parked during restore.
+      for (var j=0;j<rain.parked.length;j+=2) {
+        if (rain.parked[j]>=x0 && rain.parked[j]<x1 &&
+            rain.parked[j+1]>=base-TILE && rain.parked[j+1]<base) break;
+      }
+      if (j===rain.parked.length) hollowPoolLayer(s,true);
+    }
+  }
+
   // Populate the bowl only on first breach. An excavated drain is allowed
   // to empty it immediately. Store parked particles in the normal journal
   // so a return visit can never recreate water or duplicate the harvest.
   function hollowFill(s) {
     if (s.water<0 || s.seeded) return;
     s.seeded=true;
-    for (var k=0;k<s.bottom.length;k++) {
-      var bottom=s.bottom[k]*TILE;
-      if (bottom<=s.base*TILE) continue;
-      var left=(s.c-s.w+k)*TILE;
-      for (var py=s.base*TILE+(s.index===0 ? 15 : 9);py<bottom-1.5;py+=1.25) {
-        for (var px=left+1;px<left+TILE-1;px+=1.25)
-          mineralLiquidPark(s.water,px,py);
-      }
-    }
+    hollowPoolLayer(s,false);
     mineralLiquidClock=0;
     mineralLiquidTick(0);
   }
@@ -41039,7 +41081,7 @@
       if(v.opened&(1<<i) || Math.abs(p.r-SKY_ROWS-d)>23 || Math.abs(p.c+p.w/2-c)>28)continue;
       if(!lightArr[(p.r-1)*COLS+p.c+(p.w>>1)])continue;
       v.opened|=1<<i;
-      for(var y=p.r*TILE+7;y<(p.r+p.h)*TILE-2;y+=1.25)
+      for(var y=p.r*TILE+2;y<(p.r+p.h)*TILE-2;y+=1.25)
         for(var x=p.c*TILE+2;x<(p.c+p.w)*TILE-2;x+=1.25)mineralLiquidPark(p.liquid,x,y);
       mineralLiquidClock=0;
     }
@@ -53783,9 +53825,9 @@
   // height so that one waterline can settle across the whole catchment.
   function rainBasinSites() {
     return [
-      { left: (SINGLE_TOWN && COLS===640 ? DECK_CENTER_COL-118 : Math.floor(COLS * 0.13)), beds: [1, 2, 2, 3, 2, 1], line: 14 },
-      { left: DECK_CENTER_COL - 37, beds: [1, 1, 1, 1, 2, 3, 3, 2, 2, 1, 1], line: 24 },
-      { left: DECK_CENTER_COL + 31, beds: [1, 1, 2, 3, 3, 2, 2, 1, 1], line: 21 }
+      { left: (SINGLE_TOWN && COLS===640 ? DECK_CENTER_COL-118 : Math.floor(COLS * 0.13)), beds: [1, 2, 2, 3, 2, 1], line: 7 },
+      { left: DECK_CENTER_COL - 37, beds: [1, 1, 1, 1, 2, 3, 3, 2, 2, 1, 1], line: 10 },
+      { left: DECK_CENTER_COL + 31, beds: [1, 1, 2, 3, 3, 2, 2, 1, 1], line: 9 }
     ];
   }
 

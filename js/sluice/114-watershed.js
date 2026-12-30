@@ -130,13 +130,14 @@
     }
     if (!s.nozzle) return;
     s.open = true;
-    // Pool an ankle-deep layer across the ledge and a deeper swimmable
-    // pocket beneath it. Only instantiate the mass when the seal breaks.
+    // Flood the ledges on breach. Leave air at the crest and clip each
+    // column to its own roof where the rock steps down.
     var shape = watershedShapes[s.kind], step = LIQUID_CELL * LIQUID_PDELTA;
-    var line = (s.r+s.h-1)*TILE - 8;
+    var line = (s.r+s.h-2)*TILE + 4;
     for (var j = 0; j < s.w; j++) {
       var floor = (s.r + shape.bed[j])*TILE, left = (s.c+j)*TILE;
-      for (var y = floor - 1.6; y > line; y -= step)
+      var top = Math.max(line, (s.r + shape.roof[j])*TILE + 1.6);
+      for (var y = floor - 1.6; y > top; y -= step)
         for (var x = left+1.6; x < left+TILE-1; x += step) {
           if (!liquidPointInMiner(x,y)) mineralLiquidPark(0,x,y);
         }

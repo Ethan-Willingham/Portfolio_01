@@ -422,6 +422,7 @@
     // Additive expansion fields preserve older saves and migrate their lots.
     mineralLiquidRestore(env.mineralLiquids);
     rainRestore(env.rain);
+    if (env.hollows && !env.hollows.highWater) hollowRaiseSavedPools();
     skySlimeRestore(env.skySlimes);
     if (typeof p3Restore === 'function') p3Restore(env.creek);
     siphonRestore(env.siphon);

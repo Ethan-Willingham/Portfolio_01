@@ -180,7 +180,7 @@
       if(v.opened&(1<<i) || Math.abs(p.r-SKY_ROWS-d)>23 || Math.abs(p.c+p.w/2-c)>28)continue;
       if(!lightArr[(p.r-1)*COLS+p.c+(p.w>>1)])continue;
       v.opened|=1<<i;
-      for(var y=p.r*TILE+7;y<(p.r+p.h)*TILE-2;y+=1.25)
+      for(var y=p.r*TILE+2;y<(p.r+p.h)*TILE-2;y+=1.25)
         for(var x=p.c*TILE+2;x<(p.c+p.w)*TILE-2;x+=1.25)mineralLiquidPark(p.liquid,x,y);
       mineralLiquidClock=0;
     }

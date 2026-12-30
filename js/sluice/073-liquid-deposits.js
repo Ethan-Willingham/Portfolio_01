@@ -127,9 +127,9 @@
       var p = mineralDeposits[d], dx = (p.c + 2) * TILE, dy = (p.r + 1) * TILE;
       if (p.seeded || dx < x0 || dx > x1 || dy < y0 || dy > y1) continue;
       p.seeded = true;
-      // ~4300 real particles at the solver's 1.25 px rest spacing. Park first,
+      // ~4800 real particles at the solver's 1.25 px rest spacing. Park first,
       // then stream them through the same budget as carried and poured fluid.
-      for (var fy = p.r * TILE + 8; fy < (p.r + 2) * TILE - 2; fy += 1.25) {
+      for (var fy = p.r * TILE + 2; fy < (p.r + 2) * TILE - 2; fy += 1.25) {
         for (var fx = p.c * TILE + 2; fx < (p.c + 4) * TILE - 2; fx += 1.25) mineralLiquidPark(p.type, fx, fy);
       }
     }

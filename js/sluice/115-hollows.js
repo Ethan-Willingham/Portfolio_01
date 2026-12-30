@@ -136,6 +136,9 @@
         if (s.water>=0 && lip>s.base) {
           for (r=floor;r<=lip;r++) world[r][c]=STONE_PROTO;
         }
+        // Fresh water now reaches the flat shelves. Line exposed dirt
+        // through the first raised bank without replacing ore.
+        if (s.water===0 && floor>=s.base-1 && world[floor][c].type==='dirt') world[floor][c]=STONE_PROTO;
         if ((k===1 || k===s.top.length-3 || k===s.top.length-2) && ORES[s.ore])
           world[floor][c]={type:s.ore, hp:ORES[s.ore].hp};
       }
@@ -143,7 +146,7 @@
   }
 
   function hollowsSave() {
-    return { seed:hollowMapSeed, rooms:hollowsSites.map(function(s) {
+    return { seed:hollowMapSeed, highWater:true, rooms:hollowsSites.map(function(s) {
       return { found:s.found, seeded:s.seeded, traced:s.traced, visited:s.visited,
         touched:s.touched, head:s.head,
         fruit:s.shoots.length ? s.shoots.map(function(b) {return b.ripe ? b.head : -1;}) : undefined };
@@ -195,21 +198,58 @@
     return tileAt(v.r,v.c) && litRingHit(v.r,v.c,1);
   }
 
+  // Cover the low shelves but leave the raised landings clear. The
+  // cathedral has the widest span and gets the deepest reflecting pool.
+  function hollowPoolLayer(s,aboveOnly) {
+    var step=LIQUID_CELL*LIQUID_PDELTA, base=s.base*TILE;
+    var line=base-[16,19,0,27,16,0][s.index];
+    for (var k=0;k<s.bottom.length;k++) {
+      var bottom=s.bottom[k]*TILE;
+      if (aboveOnly) bottom=Math.min(bottom,base);
+      var left=(s.c-s.w+k)*TILE;
+      for (var py=bottom-1.5;py>=line;py-=step) {
+        for (var px=left+1.5;px<left+TILE-1;px+=step)
+          if (!liquidPointInMiner(px,py)) mineralLiquidPark(s.water,px,py);
+      }
+    }
+  }
+
+  // Old saves already hold the original bowl particles. Add only the
+  // clear layer above an intact, still-full bowl, once, before streaming.
+  function hollowRaiseSavedPools() {
+    for (var i=0;i<hollowsSites.length;i++) {
+      var s=hollowsSites[i];
+      if (!s.seeded || s.water<0) continue;
+      var x0=(s.c-s.w)*TILE, x1=(s.c+s.w+1)*TILE, base=s.base*TILE;
+      var intact=true, original=0;
+      for (var k=0;k<s.bottom.length;k++) {
+        var depth=s.bottom[k]-s.base;
+        // A cut on a dry shelf is fine. Respect drains in the old bowl.
+        if (depth<=0) continue;
+        if (!tileAt(s.bottom[k],s.c-s.w+k)) intact=false;
+        original+=24*Math.ceil((depth*TILE-1.5-(i===0?15:9))/1.25);
+      }
+      if (!intact) continue;
+      var below=mineralLiquidParkedSampleRect(x0,base,x1,base+2*TILE);
+      if (below[s.water]<original*0.9) continue;
+      var above=mineralLiquidParkedSampleRect(x0,base-TILE,x1,base-0.25);
+      if (above.some(function(n){return n>0;})) continue;
+      // Rain has a separate particle list, also parked during restore.
+      for (var j=0;j<rain.parked.length;j+=2) {
+        if (rain.parked[j]>=x0 && rain.parked[j]<x1 &&
+            rain.parked[j+1]>=base-TILE && rain.parked[j+1]<base) break;
+      }
+      if (j===rain.parked.length) hollowPoolLayer(s,true);
+    }
+  }
+
   // Populate the bowl only on first breach. An excavated drain is allowed
   // to empty it immediately. Store parked particles in the normal journal
   // so a return visit can never recreate water or duplicate the harvest.
   function hollowFill(s) {
     if (s.water<0 || s.seeded) return;
     s.seeded=true;
-    for (var k=0;k<s.bottom.length;k++) {
-      var bottom=s.bottom[k]*TILE;
-      if (bottom<=s.base*TILE) continue;
-      var left=(s.c-s.w+k)*TILE;
-      for (var py=s.base*TILE+(s.index===0 ? 15 : 9);py<bottom-1.5;py+=1.25) {
-        for (var px=left+1;px<left+TILE-1;px+=1.25)
-          mineralLiquidPark(s.water,px,py);
-      }
-    }
+    hollowPoolLayer(s,false);
     mineralLiquidClock=0;
     mineralLiquidTick(0);
   }
