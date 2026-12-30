@@ -153,6 +153,21 @@
       '<p class="hc-status" role="status">'+[p3Message,issue].filter(Boolean).join(' ')+'</p></div></article>';
   }
 
+  // Both samples wear the player's current drill. Pass the finish to the
+  // renderer so the next plate can be tried on without touching the save.
+  function p3HullPreview(row, installed) {
+    function sample(level, title) {
+      var name = hullFinish(level).name;
+      return '<div><small>'+title+' · Tier '+level+'</small>'+
+        '<canvas data-assembly="'+upgrades.drillLevel+'" data-hull="'+level+'" width="460" height="280" role="img" aria-label="'+name+' plating with '+drillModel(upgrades.drillLevel).name+'"></canvas>'+
+        '<h3>'+name+'</h3><span>'+getMaxHull(level)+' hull strength</span></div>';
+    }
+    var rigs = sample(row.level,'Fitted');
+    if (!installed && row.level < row.top) rigs += p3Icon('arrow') + sample(row.level+1,'Next');
+    return '<div class="hc-drill-stage">'+rigs+'</div>'+
+      '<div class="hc-drill-copy"><p>'+row.detail+'</p><strong>The drill casing and hydraulic collars match the hull.</strong></div>';
+  }
+
   function p3DrawDrills() {
     var bench=p3El.desk.querySelector('.hc-drill');
     bench.querySelectorAll('[data-head]').forEach(function(el){
@@ -169,7 +184,7 @@
       tools.forEach(function(el){
         var g=el.getContext('2d'),level=+el.dataset.assembly;
         g.clearRect(0,0,el.width,el.height);
-        drawShopDrill(g,level,el.width/2,el.height/2,el.width,el.height,turn*drillModel(level).spin*0.6-0.2);
+        drawShopDrill(g,level,el.width/2,el.height/2,el.width,el.height,turn*drillModel(level).spin*0.6-0.2,el.dataset.hull);
       });
       if(animate&&t<1)requestAnimationFrame(paint);
     }
@@ -189,9 +204,11 @@
     var command=viewNext?'part-'+row.id:'order';
     var label=fitted?'Fully fitted':viewNext?'View '+(row.id==='pump'?row.name:'level '+(row.level+1)):'Install  ·  '+p3Price(row);
     var category=row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop';
-    return left+'<article><div class="hc-preview">'+p3Specimen(preview)+
+    var plating=row.id==='hull';
+    var art=plating?p3HullPreview(row,installed):p3Specimen(preview)+
       '<div class="over">'+category+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+preview.name+'</h3><p>'+preview.detail+'</p>'+
-      '<div class="hc-stat">'+(installed&&row.id!=='pump'&&row.id!=='dive'?'':preview.stat)+'</div></div>'+
+      '<div class="hc-stat">'+(installed&&row.id!=='pump'&&row.id!=='dive'?'':preview.stat)+'</div>';
+    return left+(plating?'<article class="hc-drill">':'<article>')+'<div class="hc-preview">'+art+'</div>'+
       '<div class="hc-part-order"><button class="hc-buy" data-hc="'+command+'" '+(fitted||(!viewNext&&issue)?'disabled':'')+'>'+label+'</button>'+
       '<p class="hc-status" role="status">'+(p3Message||issue)+'</p></div></article></div>';
   }
@@ -371,8 +388,8 @@
       target=selectedPart;
       p3El.desk.querySelector('.hc-part-order .hc-status').scrollIntoView({block:'nearest',inline:'nearest'});
     }
+    if(page==='rig'&&(p3Tab==='drill'||p3Tab==='hull'))p3DrawDrills();
     if(page==='rig'&&p3Tab==='drill'){
-      p3DrawDrills();
       var active=p3El.desk.querySelector('.hc-drill-rack [aria-pressed="true"]');
       if(active&&active.parentElement.scrollWidth>active.parentElement.clientWidth)active.scrollIntoView({block:'nearest',inline:'nearest'});
       if(tier)target=active;

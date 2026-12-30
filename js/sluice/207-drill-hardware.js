@@ -1,3 +1,20 @@
+  // The cab, ram collars and stationary drum jacket share the hull enamel.
+  // The turning face and cutting blocks still show the installed drill metal.
+  var hullFinishes = [null,
+    {name:'Orange',  top:'#ffe09c', light:'#f7b552', paint:'#e7953c', shade:'#b9521d', base:'#512724', edge:'#9b461f', ram:['#39443e','#889482','#ecac56'],
+     collar:'#ffd484', collarShade:'#824921', roof:'#ffdf91', roofShade:'#864123', glint:'#ffe2a5', vent:'#643022',
+     rimLight:'rgba(255,231,165,.57)', ventLight:'rgba(255,197,109,.56)'},
+    {name:'Cobalt',  top:'#d2efff', light:'#82caff', paint:'#3689da', shade:'#2058a3', base:'#192c4e', edge:'#21477a', ram:['#2a414e','#86a7bf','#70bcf7']},
+    {name:'Crimson', top:'#ffd9ae', light:'#ff9177', paint:'#e84f42', shade:'#aa2535', base:'#491c2b', edge:'#802536', ram:['#483536','#b18b7d','#ff7960']},
+    {name:'Pine',    top:'#eff9be', light:'#9eda84', paint:'#54ac74', shade:'#246849', base:'#143033', edge:'#285a40', ram:['#253f39','#86afa0','#8ae0a2']},
+    {name:'Gold',    top:'#fffbd1', light:'#ffeb83', paint:'#fac73e', shade:'#b88118', base:'#543326', edge:'#8d5c20', ram:['#463c2b','#af9762','#ffdd67']},
+    {name:'Violet',  top:'#f5e2ff', light:'#d4a5ff', paint:'#a170e2', shade:'#673bb0', base:'#30204e', edge:'#512e81', ram:['#392f50','#a08cbf','#caa0ff']},
+    {name:'Glacier', top:'#ffffff', light:'#dcffff', paint:'#96f0ef', shade:'#349da8', base:'#174056', edge:'#266279', ram:['#1d4149','#89b9bd','#9afff2']}
+  ];
+  function hullFinish(level) {
+    return hullFinishes[level == null ? upgrades.hullLevel : level] || hullFinishes[1];
+  }
+
   // A fixed shield behind a revolving tunnel cutter. Local +x is the
   // direction of travel. The outside of the cutting blocks reaches x=0.
   // A slight view into the face shows the rock slots between the spokes.
@@ -15,7 +32,7 @@
   // The centre of the plate sits behind the leading edge of its teeth.
   // Use the same eccentricity for the face, its buckets and the sockets
   // in the ground, so the cutter never appears to spin like a side wheel.
-  function drawDrum(g, level, radius, spin, axis, length) {
+  function drawDrum(g, level, radius, spin, axis, length, finish) {
     var p = drumMetals[level], ink = '#101516', unit = radius / 10;
     var rear = -length / unit, angle = spin * 0.5;
     var light = Math.cos(axis) - 0.52 * Math.sin(axis);
@@ -48,16 +65,16 @@
       paint.addColorStop(0.91, a); paint.addColorStop(1, d);
       return paint;
     }
-    // Roll the same orange enamel as the original cab around the
-    // shield, leaving just the rim and working teeth in bare steel.
+    // Loose drill icons show bare metal. Mounted jackets take the hull paint.
     var plate;
-    if (level === 1) {
+    if (finish || level === 1) {
+      finish = finish || hullFinishes[1];
       plate = g.createLinearGradient(0, -9 * sign, 0, 9 * sign);
-      plate.addColorStop(0, '#9b461f');
-      plate.addColorStop(.14, '#f7b552');
-      plate.addColorStop(.36, '#e7953c');
-      plate.addColorStop(.77, '#b9521d');
-      plate.addColorStop(1, '#512724');
+      plate.addColorStop(0, finish.edge);
+      plate.addColorStop(.14, finish.light);
+      plate.addColorStop(.36, finish.paint);
+      plate.addColorStop(.77, finish.shade);
+      plate.addColorStop(1, finish.base);
     } else plate = band(p[0], p[1], p[2], p[1]);
     var steel = band(ink, p[3], p[4], p[3]);
 
@@ -67,16 +84,16 @@
     // A rolled highlight and two small vents leave the flank readable
     // in silhouette. The jacket stays fixed while the front plate spins.
     g.scale(1, sign);
-    g.strokeStyle = 'rgba(255,231,165,.57)';
+    g.strokeStyle = finish ? finish.rimLight || finish.top : 'rgba(255,231,165,.57)';
     g.lineWidth = .52;
     g.beginPath(); g.moveTo(back + .58, -7.08);
     g.quadraticCurveTo(back + 2.4, -7.55, -9.4, -7.06); g.stroke();
     g.lineCap = 'round';
     for (var vent = 0; vent < 2; vent++) {
       var at = 2.1 + vent * 1.76;
-      g.strokeStyle = 'rgba(255,197,109,.56)'; g.lineWidth = 1.13;
+      g.strokeStyle = finish ? finish.ventLight || finish.light : 'rgba(255,197,109,.56)'; g.lineWidth = 1.13;
       g.beginPath(); g.moveTo(back + .48, at + .37); g.lineTo(back + 3.17, at + .37); g.stroke();
-      g.strokeStyle = p[0]; g.lineWidth = .97;
+      g.strokeStyle = finish ? finish.vent || finish.base : p[0]; g.lineWidth = .97;
       g.beginPath(); g.moveTo(back + .48, at); g.lineTo(back + 3.17, at); g.stroke();
     }
     g.restore();
@@ -173,9 +190,10 @@
     return {x:x, y:y, length:length, rods:[high, low]};
   }
 
-  function drawMountedBore(g, level, reach, angle, axis, radius, spin, pivot) {
+  function drawMountedBore(g, level, reach, angle, axis, radius, spin, pivot, finish) {
+    finish = finish || hullFinish();
     var head = drillRamMounts(reach, angle, axis, radius, pivot);
-    var rods = head.rods, p = drillRamColours[level], dark = '#101415';
+    var rods = head.rods, p = finish.ram, dark = '#101415';
     g.save();
     g.rotate(axis);
     // Each telescoping cylinder has its own length and angle. The rods
@@ -209,16 +227,16 @@
       var distance = Math.hypot(dx, dy);
       if (!i) {
         g.scale(1, .83);
-        drawLevelCylinder(g, level, distance);
+        drawLevelCylinder(g, p, distance);
       } else {
         g.scale(.74, pivot && player.dir < 0 ? -.74 : .74);
-        drawDrillRam(g, level, distance / .74, upgrades.heatLevel > 0);
+        drawDrillRam(g, level, p, distance / .74, upgrades.heatLevel > 0);
       }
       g.restore();
     }
     g.save();
     g.translate(head.x, head.y);
-    drawDrum(g, level, radius, spin, axis, head.length);
+    drawDrum(g, level, radius, spin, axis, head.length, finish);
     g.restore();
     for (var j = 0; j < rods.length; j++) {
       var b = rods[j];
@@ -239,8 +257,8 @@
 
   // Slim upper trim cylinder. Its steel rod is pinned under the window
   // and the cylinder rides the shield, opposite the main thrust ram.
-  function drawLevelCylinder(g, level, r) {
-    var p = drillRamColours[level], ink = '#0f1415';
+  function drawLevelCylinder(g, p, r) {
+    var ink = '#0f1415';
     var neck = Math.max(r * 0.33, r - 8.4);
     g.fillStyle = ink; g.fillRect(0, -1.03, r, 2.06);
     g.fillStyle = '#8da19f'; g.fillRect(0, -0.6, r, 1.14);
@@ -256,14 +274,8 @@
   }
 
   // The larger double-stage ram pushes from the front axle housing.
-  var drillRamColours = [null,
-    ['#39443e','#889482','#ecac56'], ['#31474f','#9db3b8','#f3b15a'],
-    ['#384941','#9eb39b','#e4af5a'], ['#33383e','#8d999e','#f18b46'],
-    ['#35454a','#aba586','#ffdb8a'], ['#372651','#9160c6','#73f0ff'],
-    ['#123137','#3a8885','#82f7cd']
-  ];
-  function drawDrillRam(g, level, reach, heated) {
-    var p = drillRamColours[level], dark = '#101415', r = Math.max(0, reach);
+  function drawDrillRam(g, level, p, reach, heated) {
+    var dark = '#101415', r = Math.max(0, reach);
     var barrel = Math.min(r * 0.68, 9.4), travel = Math.max(0, r - barrel);
     g.save();
     if (r > 5) {

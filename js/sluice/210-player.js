@@ -155,25 +155,25 @@
   // Static finishes are painted in local rig coordinates. Cache a set per
   // drawing context, letting the Outfit canvases go when the panel closes.
   var playerGradientCache = new WeakMap();
-  function ensurePlayerGrads(ctx) {
+  function ensurePlayerGrads(ctx, finish) {
     var g = playerGradientCache.get(ctx);
-    if (g) return g;
-    g = {};
+    if (g && g.finish === finish) return g;
+    g = {finish:finish};
     g.track = ctx.createLinearGradient(0, 18, 0, 25);
     g.track.addColorStop(0, '#2a2f2c');
     g.track.addColorStop(0.55, '#151817');
     g.track.addColorStop(1, '#070808');
     g.hull = ctx.createLinearGradient(0, 5, 0, 20);
-    g.hull.addColorStop(0, '#ffe09c');
-    g.hull.addColorStop(0.42, '#e7953c');
-    g.hull.addColorStop(0.78, '#b9521d');
-    g.hull.addColorStop(1, '#512724');
+    g.hull.addColorStop(0, finish.top);
+    g.hull.addColorStop(0.42, finish.paint);
+    g.hull.addColorStop(0.78, finish.shade);
+    g.hull.addColorStop(1, finish.base);
     g.collar = ctx.createLinearGradient(16, 8, 21, 15);
-    g.collar.addColorStop(0, '#ffd484');
-    g.collar.addColorStop(1, '#824921');
+    g.collar.addColorStop(0, finish.collar || finish.light);
+    g.collar.addColorStop(1, finish.collarShade || finish.edge);
     g.cupola = ctx.createLinearGradient(0, 4, 0, 11);
-    g.cupola.addColorStop(0, '#ffdf91');
-    g.cupola.addColorStop(1, '#864123');
+    g.cupola.addColorStop(0, finish.roof || finish.top);
+    g.cupola.addColorStop(1, finish.roofShade || finish.edge);
     // Upper-left light rolls around the cylinder into a cool form shadow.
     // A narrow reflected edge keeps the far side round instead of black.
     g.pipe = ctx.createLinearGradient(2.6, 0, 5.4, 0);
@@ -382,8 +382,9 @@
   // draw path with an angle + alpha override. Expects the caller to have set
   // up the full body transform (translate + tilt + squash + flip); the drill
   // assembly is NOT part of this pass, it stays world-space in drawPlayer.
-  function drawPlayerRigBody(ctx, t, suspension, motion, tracks, dir, lamp) {
-    var pgrad = ensurePlayerGrads(ctx);
+  function drawPlayerRigBody(ctx, t, suspension, motion, tracks, dir, lamp, finish) {
+    finish = finish || hullFinish();
+    var pgrad = ensurePlayerGrads(ctx, finish);
 
     // Rigid running gear stays planted while the sprung hull settles.
     drawPlayerTracks(ctx, tracks, dir, pgrad.track);
@@ -507,7 +508,7 @@
     ctx.save();
     ctx.globalAlpha *= 0.24 + 0.41 * power;
     ctx.lineWidth = 0.65;
-    ctx.strokeStyle = '#ffe2a5';
+    ctx.strokeStyle = finish.glint || finish.top;
     ctx.beginPath();
     ctx.moveTo(6.5, 9.1);
     ctx.quadraticCurveTo(8.7, 5.4, 13.6, 4.95);

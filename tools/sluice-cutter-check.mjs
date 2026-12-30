@@ -342,3 +342,35 @@ for (let level=1; level<=7; level++) {
   }
 }
 console.log('Progression OK: speed, fuel, width, overhead return and wall overlap across seven tiers.');
+
+// Use one canvas for every combination to catch stale cab gradients when
+// upgrading in place. A preview must leave both installed levels alone.
+vm.runInContext(source('209-work-lamp'),g);
+vm.runInContext(source('240-shop-sub-pages').split('  // The small inventory')[0],g);
+vm.runInContext(source('330-legacy-shop').match(/  function roundRect\([\s\S]*?\n  }/)[0],g);
+const finishes=new Set(), paints=[];
+const gradient=()=>({stops:[],addColorStop(at,color){this.stops.push(color);}});
+const canvas=new Proxy({
+  globalAlpha:1,createLinearGradient:gradient,createRadialGradient:gradient,
+  fill(){paints.push(this.fillStyle);},fillRect(){paints.push(this.fillStyle);}
+},{get:(target,key)=>target[key]??(()=>{})});
+g.upgrades.hullLevel=1;
+g.upgrades.drillLevel=1;
+for(let hull=1;hull<=7;hull++){
+  const finish=g.hullFinish(hull);
+  finishes.add(finish.paint);
+  for(let drill=1;drill<=7;drill++){
+    paints.length=0;
+    g.drawShopDrill(canvas,drill,230,140,460,280,-.2,hull);
+    assert.equal(paints.filter(p=>p.stops?.includes(finish.paint)).length,2,'matching cab and jacket');
+    assert.ok(paints.includes(finish.ram[2]),'matching ram trim');
+    assert.ok(paints.includes(g.drumMetals[drill][4]),'cutter keeps its metal');
+    assert.equal(g.upgrades.hullLevel,1);
+    assert.equal(g.upgrades.drillLevel,1);
+  }
+}
+assert.equal(finishes.size,7);
+g.upgrades.hullLevel=4;
+g.drawShopDrill(canvas,1,230,140,460,280,-.2);
+assert.equal(g.playerGradientCache.get(canvas).finish,g.hullFinish(4),'installed finish after preview');
+console.log('Plating OK: seven finishes across all seven drills, independent previews and live repaint.');
