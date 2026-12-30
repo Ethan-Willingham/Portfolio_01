@@ -103,6 +103,10 @@
         x+=w-2;
       }
     }
+    // Bake the blue haze into the same fading layer as the pillars.
+    var veil=g.createLinearGradient(0,-504,0,0);
+    veil.addColorStop(0,'#0a223600');veil.addColorStop(1,biomeBgColor('glacier'));
+    g.fillStyle=veil;g.fillRect(-770,-504,1540,504);
   }
   function deepShellBank(g,rnd){
     for(var k=0;k<3;k++){
@@ -134,7 +138,10 @@
       for(var i=xs-1;i<=Math.ceil(right*.84/420);i++){
         var z=tileHash01(j,i,1247),x=i*420+left*.16,y=j*176+top*.09;
         var d=y/32-SKY_ROWS;
-        if(d>1000)continue;
+        if(d<550 || d>990)continue;
+        // Let the passing ribs thin out at both ends of the wall.
+        var strength=Math.min(1,(d-550)/6,(990-d)/8);
+        g.globalAlpha=strength;
         var ice=d>760;
         for(var n=0;n<5;n++){
           var h=y+36*n+z*22,x0=x+z*80,dy=ice?172:Math.sin(i+j)*28;
@@ -143,13 +150,14 @@
             ice?(n%2?'#25608a35':'#42779928'):(n%2?'#b7805122':'#150d1433'));
         }
         if(!ice&&z>.67){
-          g.save();g.translate(x+240*z,y);g.rotate(z*5);g.globalAlpha=.25;
+          g.save();g.translate(x+240*z,y);g.rotate(z*5);g.globalAlpha=.25*strength;
           var s=50+160*tileHash01(j,i,593);
           g.drawImage(valleyPrint(7,720,730,deepShellPrint),-s*.5,-s*.5,s,s);
           g.restore();
         }
       }
     }
+    g.globalAlpha=1;
     if(cy<760){
       var nx=281.5*32,ny=(SKY_ROWS+662)*32;
       if(nx+870>left&&nx-870<right&&ny>top-50&&ny-880<bottom){
@@ -160,7 +168,7 @@
           g.drawImage(valleyPrint(7,720,730,deepShellPrint),-size*.5,-size*.5,size,size);
           g.restore();
         });
-        g.drawImage(valleyPrint(10,1680,355,deepShellBank),-840,-317);
+        g.drawImage(valleyPrint(10,1680,355,deepShellBank,98),-840,-317);
         for(var j=0;j<68;j++){
           var p=(t*.048+j*.137)%1,u=Math.sin(j*13.6)*650+14*Math.cos(t*.48+j);
           g.globalAlpha=Math.sin(p*Math.PI);
@@ -174,11 +182,8 @@
       if(ix+890>left&&ix-890<right&&iy>top-100&&iy-800<bottom){
         g.save();g.translate(ix,iy);
         hollowGlow(g,-260,-320,590,'#36cfea',.35);
-        g.drawImage(valleyPrint(8,1440,800,deepIcePrint),-720,-800);
-        g.drawImage(valleyPrint(11,1540,700,deepIceBank),-770,-551);
-        var veil=g.createLinearGradient(0,-355,0,149);
-        veil.addColorStop(0,'#0a223600');veil.addColorStop(1,'#0a2236');
-        g.fillStyle=veil;g.fillRect(-760,-355,1510,504);
+        g.drawImage(valleyPrint(8,1440,800,deepIcePrint,128),-720,-800);
+        g.drawImage(valleyPrint(11,1540,700,deepIceBank,120),-770,-551);
         g.globalCompositeOperation='lighter';
         for(var j=0;j<34;j++){
           var u=(j*93%1200)-620,p=(t*.49+j*.18)%1;
@@ -203,14 +208,16 @@
         var n=tileHash01(j,814,138),z=tileHash01(j,338,347),speed=j<16?1.2:.037;
         var x=left+((n*1800-left*(.14+.25*z))%1800+1800)%1800;
         var y=top+((z*1250-top*.31-t*speed*91)%1250+1250)%1250;
-        g.globalAlpha=.55+.38*Math.cos(t*(1+z)+j);
+        var rise=(y-(990+SKY_ROWS)*32)/(6*TILE);
+        if(rise<=0)continue;
+        g.globalAlpha=(.55+.38*Math.cos(t*(1+z)+j))*Math.min(1,rise);
         if(j<16)hollowLine(g,x,y,x-14,y+87,'#fead9748',1.6);
         hollowDisk(g,x,y,j<16?2:.5+n,'#fff2d8');
         if(n>.975)hollowGlow(g,x,y,21,'#ff9780',.58);
       }
       g.globalAlpha=1;
       if(cy>1105&&cy<1185&&Math.abs(sx-left-screenW*.5)<screenW*.5+900)
-        g.drawImage(valleyPrint(9,1620,800,deepNightPrint),sx-810,sy-512);
+        g.drawImage(valleyPrint(9,1620,800,deepNightPrint,144),sx-810,sy-512);
       if(cy>1142&&Math.abs(sx-left-screenW*.5)<screenW*.5+390){
         for(var j=0;j<61;j++){
           var u=(j*.653+t*(.12+(j%6)*.017))%1;

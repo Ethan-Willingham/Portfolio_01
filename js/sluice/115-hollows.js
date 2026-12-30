@@ -591,34 +591,82 @@
     g.restore();
   }
 
+  // Bake a soft, uneven edge into the artwork once. Sample in world units
+  // so adjacent sheets agree and camera motion never moves the boundary.
+  // The inset is zero at the transparent edge and one in the interior.
+  function featherCaveArt(g,left,top,w,h,inset) {
+    var mask=document.createElement('canvas');
+    var cols=mask.width=Math.ceil(w/4), rows=mask.height=Math.ceil(h/4);
+    var m=mask.getContext('2d'), pixels=m.createImageData(cols,rows);
+    for (var j=0;j<rows;j++) {
+      var y=top+(j+0.5)*h/rows;
+      for (var i=0;i<cols;i++) {
+        var x=left+(i+0.5)*w/cols, t=Math.min(1,inset(x,y));
+        if (t<=0) continue;
+        if (t<1) {
+          var warp=0.09*Math.sin(x*0.047+y*0.031)+0.05*Math.cos(y*0.081-x*0.064)
+            +0.03*Math.sin(x*0.15+y*0.11);
+          t+=warp*4*t*(1-t);
+        }
+        pixels.data[(j*cols+i)*4+3]=255*t*t*(3-2*t);
+      }
+    }
+    m.putImageData(pixels,0,0);
+    g.save();
+    g.setTransform(1,0,0,1,0,0);
+    g.globalAlpha=1;
+    g.globalCompositeOperation='destination-in';
+    g.drawImage(mask,0,0,g.canvas.width,g.canvas.height);
+    g.restore();
+  }
+
+  // Distance to the union of the original columns, including recessed
+  // pools and overhangs. A neighbouring ledge can soften a corner without
+  // leaving a stripe at the join. Live terrain still covers the whole pass.
+  var HOLLOW_PAD=2*TILE;
+  function hollowWallInset(s,x,y) {
+    var d2=HOLLOW_PAD*HOLLOW_PAD;
+    var first=Math.max(0,Math.floor((x-HOLLOW_PAD)/TILE));
+    var last=Math.min(s.top.length-1,Math.floor((x+HOLLOW_PAD)/TILE));
+    for (var k=first;k<=last;k++) {
+      var dx=Math.max(0,k*TILE-x,x-(k+1)*TILE);
+      var dy=Math.max(0,(s.top[k]-s.crown)*TILE-y,y-(s.bottom[k]-s.crown)*TILE);
+      d2=Math.min(d2,dx*dx+dy*dy);
+      if (!d2) return 1;
+    }
+    return 1-Math.sqrt(d2)/HOLLOW_PAD;
+  }
+
   // Cache the deep rock, dust, shafts of light, and mineral shelves once
   // per site. No canvas is allocated until the miner opens a way in.
   function hollowBackdrop(s) {
     var tex = document.createElement('canvas'), w = (s.w*2+1)*TILE, h = (s.base-s.crown+2)*TILE;
-    tex.width = w*2; tex.height = h*2;
+    var pad=HOLLOW_PAD;
+    tex.width = (w+2*pad)*2; tex.height = (h+2*pad)*2;
     var g = tex.getContext('2d');
-    g.scale(2,2);
+    g.setTransform(2,0,0,2,pad*2,pad*2);
     var seed = hollowSeed(7303+s.index*99);
     var pal = s.pal, solid = '#071222', bottom = (s.base-s.crown)*TILE;
     var mid = w*0.5, z = bottom*0.54;
     var bg = g.createLinearGradient(0,0,0,h);
     bg.addColorStop(0,solid); bg.addColorStop(0.48,pal[0]); bg.addColorStop(0.70,pal[1]); bg.addColorStop(1,solid);
-    g.fillStyle = bg; g.fillRect(0,0,w,h);
+    g.fillStyle = bg; g.fillRect(-pad,-pad,w+2*pad,h+2*pad);
     hollowGlow(g,mid,z,w*0.43,pal[1],0.98);
     hollowGlow(g,mid-12,bottom*0.81,bottom*0.83,pal[2],0.38);
     // Layered stone needles, with angled facets that catch the spring's light.
     for (var row = 0; row < 3; row++) {
-      var y0 = bottom*(0.75 + row*0.16), x = -20;
-      while (x < w) {
-        var extent = Math.abs(x-mid)/mid;
+      var y0 = bottom*(0.75 + row*0.16), x = -pad;
+      while (x < w+pad) {
+        var extent = Math.min(1,Math.abs(x-mid)/mid);
         var rise = (0.06+Math.pow(extent,2)*0.66) * bottom;
         var ht = rise + (0.13 + seed()*0.24)*bottom;
         var span = (8 + row*6)*(0.7+seed()*1.5);
         var ax = x + span * (seed()*0.62+0.54);
         var ay = y0 - ht;
         g.globalAlpha = [0.2,0.34,0.76][row];
-        hollowPoly(g,[x,y0+5,x,ay+ht*0.3,ax,ay,ax+span*0.15,ay+ht*0.36,x+span*1.4,y0+5],pal[0]);
-        hollowPoly(g,[ax,ay,ax+span*0.15,ay+ht*0.36,x+span*1.4,y0+5,ax+1,y0],solid);
+        var foot=h+pad;
+        hollowPoly(g,[x,foot,x,ay+ht*0.3,ax,ay,ax+span*0.15,ay+ht*0.36,x+span*1.4,foot],pal[0]);
+        hollowPoly(g,[ax,ay,ax+span*0.15,ay+ht*0.36,x+span*1.4,foot,ax+1,foot],solid);
         hollowLine(g,x,ay+ht*0.3,ax,ay,pal[2]+'72',0.8);
         x += span*0.65;
       }
@@ -626,7 +674,7 @@
     }
     // Broken light shafts have a common angle. Fade them toward the ground.
     var lit = g.createLinearGradient(0,0,0,bottom);
-    lit.addColorStop(0,pal[2]+'04'); lit.addColorStop(0.38,pal[2]+'26'); lit.addColorStop(1,pal[2]+'02');
+    lit.addColorStop(0,pal[2]+'00'); lit.addColorStop(0.38,pal[2]+'26'); lit.addColorStop(1,pal[2]+'00');
     for (var beam = 0; beam < 23; beam++) {
       var bx = mid+(seed()-0.5)*w*0.75, bw = 1+seed()*seed()*30;
       hollowPoly(g,[bx,0,bx+bw,0,bx+bw+40,bottom,bx+30,bottom],lit);
@@ -658,27 +706,25 @@
           var height = (5+seed()*(tier?20:32))*(0.47+edge*edge);
           var width = (5 + seed()*12);
           var cy = py+height*dir, cx = sx+seed()*32;
-          hollowPoly(g,[cx-width,py,cx+width,py,cx+width*0.52,cy-height*dir*0.27,cx,cy],pal[0]);
-          hollowPoly(g,[cx-width,py,cx-width*0.57,py,cx,cy],solid);
+          var root=py-dir*(12+width*1.7);
+          hollowPoly(g,[cx-width,py,cx-width*0.24,root,cx+width,py,cx+width*0.52,cy-height*dir*0.27,cx,cy],pal[0]);
+          hollowPoly(g,[cx-width,py,cx-width*0.24,root,cx,cy],solid);
           if (seed()>0.54) hollowLine(g,cx,cy,cx+width*0.52,cy-height*dir*0.27,pal[2]+'62',0.84);
         }
       }
     }
     for (var dust = 0; dust < 1600; dust++) {
       g.fillStyle = seed() < 0.25 ? '#dfecf716' : '#0b0d1922';
-      g.fillRect(seed()*w,seed()*bottom,1+seed()*2,1);
+      g.fillRect(seed()*(w+2*pad)-pad,seed()*(h+2*pad)-pad,1+seed()*2,1);
     }
     for (var i = 0; i < 8; i++) {
       var xp = seed()*w, yp = Math.floor(seed()*4);
       if (i%2) yp = bottom-yp;
       hollowGlow(g,xp,yp,22+seed()*55,pal[2],0.17);
     }
-    // Fade the lower edge so a newly drilled escape below the pool
-    // meets the original background without revealing a rectangle.
-    g.globalCompositeOperation='destination-in';
-    var fade=g.createLinearGradient(0,bottom-3,0,h);
-    fade.addColorStop(0,'#000');fade.addColorStop(0.5,'#0009');fade.addColorStop(1,'#0000');
-    g.fillStyle=fade;g.fillRect(0,0,w,h);
+    featherCaveArt(g,-pad,-pad,w+2*pad,h+2*pad,function(x,y) {
+      return hollowWallInset(s,x,y);
+    });
     return tex;
   }
 
@@ -906,6 +952,13 @@
       hollowCrystal(g,px,py,h,9+n*8,sway,pal);
       g.globalAlpha=1;
       hollowCrystal(g,px+2,py,h*0.44,7,sway+0.47,pal);
+      // The bed may be drilled out. Seat each cluster in a faceted root.
+      var foot=py+12+n*14, ridge=px+Math.sin(i*5.67)*8;
+      var lip=py-7+Math.cos(i*4.48)*5;
+      hollowPoly(g,[px-23,py-1,px-12,lip,ridge,py-4,px+15,py-8,
+        px+20,py+3,px+9,foot-6,ridge-6,foot,px-18,py+9],pal[0]);
+      hollowPoly(g,[px-23,py-1,px-12,lip,ridge,py-4,ridge-8,py+6],pal[1]);
+      hollowPoly(g,[ridge,py-4,px+15,py-8,px+20,py+3,ridge+3,py+7],pal[1]+'99');
       hollowGlow(g,tx,ty,28+38*excitation,color,0.42+0.42*excitation);
     }
   }
@@ -913,18 +966,12 @@
   function hollowsBackground() {
     for (var i=0;i<hollowsSites.length;i++) {
       var s=hollowsSites[i];
-      if (!s.open || !hollowVisible(s)) continue;
+      if (!s.open || !hollowVisible(s,HOLLOW_PAD)) continue;
       if (!s.wall) s.wall=hollowBackdrop(s);
       var x0=(s.c-s.w)*TILE, y0=s.crown*TILE;
       var cx=s.entryX, cy=(s.crown+s.base)*TILE*0.5, ht=(s.base-s.crown)*TILE;
       ctx.save();
-      // The chamber art never paints through ore, even while terrain chunks stream.
-      ctx.beginPath();
-      for (var v=0;v<s.top.length;v++) {
-        ctx.rect(x0+v*TILE-0.6,s.top[v]*TILE-0.6,TILE+1.2,(s.bottom[v]-s.top[v])*TILE+1.2);
-      }
-      ctx.clip();
-      ctx.drawImage(s.wall,x0,y0,s.wall.width/2,s.wall.height/2);
+      ctx.drawImage(s.wall,x0-HOLLOW_PAD,y0-HOLLOW_PAD,s.wall.width/2,s.wall.height/2);
       if (i===0 || i===4) hollowPendants(ctx,s);
       if (i===1) hollowBell(ctx,s,cx+32,y0,1.4);
       if (i===2 || i===5) hollowShell(ctx,s,cx+(i===2?-68:44),cy,ht*0.43);

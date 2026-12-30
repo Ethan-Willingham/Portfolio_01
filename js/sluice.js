@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v32.1.21';
+  var GAME_VERSION = 'v32.1.22';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -39955,34 +39955,82 @@
     g.restore();
   }
 
+  // Bake a soft, uneven edge into the artwork once. Sample in world units
+  // so adjacent sheets agree and camera motion never moves the boundary.
+  // The inset is zero at the transparent edge and one in the interior.
+  function featherCaveArt(g,left,top,w,h,inset) {
+    var mask=document.createElement('canvas');
+    var cols=mask.width=Math.ceil(w/4), rows=mask.height=Math.ceil(h/4);
+    var m=mask.getContext('2d'), pixels=m.createImageData(cols,rows);
+    for (var j=0;j<rows;j++) {
+      var y=top+(j+0.5)*h/rows;
+      for (var i=0;i<cols;i++) {
+        var x=left+(i+0.5)*w/cols, t=Math.min(1,inset(x,y));
+        if (t<=0) continue;
+        if (t<1) {
+          var warp=0.09*Math.sin(x*0.047+y*0.031)+0.05*Math.cos(y*0.081-x*0.064)
+            +0.03*Math.sin(x*0.15+y*0.11);
+          t+=warp*4*t*(1-t);
+        }
+        pixels.data[(j*cols+i)*4+3]=255*t*t*(3-2*t);
+      }
+    }
+    m.putImageData(pixels,0,0);
+    g.save();
+    g.setTransform(1,0,0,1,0,0);
+    g.globalAlpha=1;
+    g.globalCompositeOperation='destination-in';
+    g.drawImage(mask,0,0,g.canvas.width,g.canvas.height);
+    g.restore();
+  }
+
+  // Distance to the union of the original columns, including recessed
+  // pools and overhangs. A neighbouring ledge can soften a corner without
+  // leaving a stripe at the join. Live terrain still covers the whole pass.
+  var HOLLOW_PAD=2*TILE;
+  function hollowWallInset(s,x,y) {
+    var d2=HOLLOW_PAD*HOLLOW_PAD;
+    var first=Math.max(0,Math.floor((x-HOLLOW_PAD)/TILE));
+    var last=Math.min(s.top.length-1,Math.floor((x+HOLLOW_PAD)/TILE));
+    for (var k=first;k<=last;k++) {
+      var dx=Math.max(0,k*TILE-x,x-(k+1)*TILE);
+      var dy=Math.max(0,(s.top[k]-s.crown)*TILE-y,y-(s.bottom[k]-s.crown)*TILE);
+      d2=Math.min(d2,dx*dx+dy*dy);
+      if (!d2) return 1;
+    }
+    return 1-Math.sqrt(d2)/HOLLOW_PAD;
+  }
+
   // Cache the deep rock, dust, shafts of light, and mineral shelves once
   // per site. No canvas is allocated until the miner opens a way in.
   function hollowBackdrop(s) {
     var tex = document.createElement('canvas'), w = (s.w*2+1)*TILE, h = (s.base-s.crown+2)*TILE;
-    tex.width = w*2; tex.height = h*2;
+    var pad=HOLLOW_PAD;
+    tex.width = (w+2*pad)*2; tex.height = (h+2*pad)*2;
     var g = tex.getContext('2d');
-    g.scale(2,2);
+    g.setTransform(2,0,0,2,pad*2,pad*2);
     var seed = hollowSeed(7303+s.index*99);
     var pal = s.pal, solid = '#071222', bottom = (s.base-s.crown)*TILE;
     var mid = w*0.5, z = bottom*0.54;
     var bg = g.createLinearGradient(0,0,0,h);
     bg.addColorStop(0,solid); bg.addColorStop(0.48,pal[0]); bg.addColorStop(0.70,pal[1]); bg.addColorStop(1,solid);
-    g.fillStyle = bg; g.fillRect(0,0,w,h);
+    g.fillStyle = bg; g.fillRect(-pad,-pad,w+2*pad,h+2*pad);
     hollowGlow(g,mid,z,w*0.43,pal[1],0.98);
     hollowGlow(g,mid-12,bottom*0.81,bottom*0.83,pal[2],0.38);
     // Layered stone needles, with angled facets that catch the spring's light.
     for (var row = 0; row < 3; row++) {
-      var y0 = bottom*(0.75 + row*0.16), x = -20;
-      while (x < w) {
-        var extent = Math.abs(x-mid)/mid;
+      var y0 = bottom*(0.75 + row*0.16), x = -pad;
+      while (x < w+pad) {
+        var extent = Math.min(1,Math.abs(x-mid)/mid);
         var rise = (0.06+Math.pow(extent,2)*0.66) * bottom;
         var ht = rise + (0.13 + seed()*0.24)*bottom;
         var span = (8 + row*6)*(0.7+seed()*1.5);
         var ax = x + span * (seed()*0.62+0.54);
         var ay = y0 - ht;
         g.globalAlpha = [0.2,0.34,0.76][row];
-        hollowPoly(g,[x,y0+5,x,ay+ht*0.3,ax,ay,ax+span*0.15,ay+ht*0.36,x+span*1.4,y0+5],pal[0]);
-        hollowPoly(g,[ax,ay,ax+span*0.15,ay+ht*0.36,x+span*1.4,y0+5,ax+1,y0],solid);
+        var foot=h+pad;
+        hollowPoly(g,[x,foot,x,ay+ht*0.3,ax,ay,ax+span*0.15,ay+ht*0.36,x+span*1.4,foot],pal[0]);
+        hollowPoly(g,[ax,ay,ax+span*0.15,ay+ht*0.36,x+span*1.4,foot,ax+1,foot],solid);
         hollowLine(g,x,ay+ht*0.3,ax,ay,pal[2]+'72',0.8);
         x += span*0.65;
       }
@@ -39990,7 +40038,7 @@
     }
     // Broken light shafts have a common angle. Fade them toward the ground.
     var lit = g.createLinearGradient(0,0,0,bottom);
-    lit.addColorStop(0,pal[2]+'04'); lit.addColorStop(0.38,pal[2]+'26'); lit.addColorStop(1,pal[2]+'02');
+    lit.addColorStop(0,pal[2]+'00'); lit.addColorStop(0.38,pal[2]+'26'); lit.addColorStop(1,pal[2]+'00');
     for (var beam = 0; beam < 23; beam++) {
       var bx = mid+(seed()-0.5)*w*0.75, bw = 1+seed()*seed()*30;
       hollowPoly(g,[bx,0,bx+bw,0,bx+bw+40,bottom,bx+30,bottom],lit);
@@ -40022,27 +40070,25 @@
           var height = (5+seed()*(tier?20:32))*(0.47+edge*edge);
           var width = (5 + seed()*12);
           var cy = py+height*dir, cx = sx+seed()*32;
-          hollowPoly(g,[cx-width,py,cx+width,py,cx+width*0.52,cy-height*dir*0.27,cx,cy],pal[0]);
-          hollowPoly(g,[cx-width,py,cx-width*0.57,py,cx,cy],solid);
+          var root=py-dir*(12+width*1.7);
+          hollowPoly(g,[cx-width,py,cx-width*0.24,root,cx+width,py,cx+width*0.52,cy-height*dir*0.27,cx,cy],pal[0]);
+          hollowPoly(g,[cx-width,py,cx-width*0.24,root,cx,cy],solid);
           if (seed()>0.54) hollowLine(g,cx,cy,cx+width*0.52,cy-height*dir*0.27,pal[2]+'62',0.84);
         }
       }
     }
     for (var dust = 0; dust < 1600; dust++) {
       g.fillStyle = seed() < 0.25 ? '#dfecf716' : '#0b0d1922';
-      g.fillRect(seed()*w,seed()*bottom,1+seed()*2,1);
+      g.fillRect(seed()*(w+2*pad)-pad,seed()*(h+2*pad)-pad,1+seed()*2,1);
     }
     for (var i = 0; i < 8; i++) {
       var xp = seed()*w, yp = Math.floor(seed()*4);
       if (i%2) yp = bottom-yp;
       hollowGlow(g,xp,yp,22+seed()*55,pal[2],0.17);
     }
-    // Fade the lower edge so a newly drilled escape below the pool
-    // meets the original background without revealing a rectangle.
-    g.globalCompositeOperation='destination-in';
-    var fade=g.createLinearGradient(0,bottom-3,0,h);
-    fade.addColorStop(0,'#000');fade.addColorStop(0.5,'#0009');fade.addColorStop(1,'#0000');
-    g.fillStyle=fade;g.fillRect(0,0,w,h);
+    featherCaveArt(g,-pad,-pad,w+2*pad,h+2*pad,function(x,y) {
+      return hollowWallInset(s,x,y);
+    });
     return tex;
   }
 
@@ -40270,6 +40316,13 @@
       hollowCrystal(g,px,py,h,9+n*8,sway,pal);
       g.globalAlpha=1;
       hollowCrystal(g,px+2,py,h*0.44,7,sway+0.47,pal);
+      // The bed may be drilled out. Seat each cluster in a faceted root.
+      var foot=py+12+n*14, ridge=px+Math.sin(i*5.67)*8;
+      var lip=py-7+Math.cos(i*4.48)*5;
+      hollowPoly(g,[px-23,py-1,px-12,lip,ridge,py-4,px+15,py-8,
+        px+20,py+3,px+9,foot-6,ridge-6,foot,px-18,py+9],pal[0]);
+      hollowPoly(g,[px-23,py-1,px-12,lip,ridge,py-4,ridge-8,py+6],pal[1]);
+      hollowPoly(g,[ridge,py-4,px+15,py-8,px+20,py+3,ridge+3,py+7],pal[1]+'99');
       hollowGlow(g,tx,ty,28+38*excitation,color,0.42+0.42*excitation);
     }
   }
@@ -40277,18 +40330,12 @@
   function hollowsBackground() {
     for (var i=0;i<hollowsSites.length;i++) {
       var s=hollowsSites[i];
-      if (!s.open || !hollowVisible(s)) continue;
+      if (!s.open || !hollowVisible(s,HOLLOW_PAD)) continue;
       if (!s.wall) s.wall=hollowBackdrop(s);
       var x0=(s.c-s.w)*TILE, y0=s.crown*TILE;
       var cx=s.entryX, cy=(s.crown+s.base)*TILE*0.5, ht=(s.base-s.crown)*TILE;
       ctx.save();
-      // The chamber art never paints through ore, even while terrain chunks stream.
-      ctx.beginPath();
-      for (var v=0;v<s.top.length;v++) {
-        ctx.rect(x0+v*TILE-0.6,s.top[v]*TILE-0.6,TILE+1.2,(s.bottom[v]-s.top[v])*TILE+1.2);
-      }
-      ctx.clip();
-      ctx.drawImage(s.wall,x0,y0,s.wall.width/2,s.wall.height/2);
+      ctx.drawImage(s.wall,x0-HOLLOW_PAD,y0-HOLLOW_PAD,s.wall.width/2,s.wall.height/2);
       if (i===0 || i===4) hollowPendants(ctx,s);
       if (i===1) hollowBell(ctx,s,cx+32,y0,1.4);
       if (i===2 || i===5) hollowShell(ctx,s,cx+(i===2?-68:44),cy,ht*0.43);
@@ -40621,6 +40668,12 @@
     b.ty+=(v*g-b.ty)*(1-Math.exp(-dt*5));
   }
 
+  // This wall spans many cached cells. Only the outer rim of the whole
+  // shell fades, never the internal 512-pixel joins.
+  function belowWallInset(x,y) {
+    return Math.min(x-(20+shellLeft)*TILE,(166+shellLeft)*TILE-x,
+      y-(325+shellDrop)*TILE,(SKY_ROWS+550)*TILE-y)/(7*TILE);
+  }
   function belowTextureCell(b,u,v) {
     var id=v*1000+u,cell=b.tiles.get(id);if(cell)return cell;
     var el=document.createElement('canvas');el.width=el.height=512;
@@ -40671,7 +40724,16 @@
       var x=ox+dust()*512,y=oy+dust()*512;
       g.fillStyle=n%2?'#04041424':'#ffefc30b';g.fillRect(x,y,1+n%3,1+n%2);
     }
-    g.restore();if(b.tiles.size>39)b.tiles.delete(b.tiles.keys().next().value);b.tiles.set(id,el);return el;
+    // Cache the calcium rings with the scales so both fade together.
+    var rnd=hollowSeed(3328612);
+    for(var i=0;i<74;i++){
+      var r=278+Math.floor(i/8)*222+rnd()*52,start=rnd()*6.29;
+      hollowArc(g,cx,cy,r,start,start+1.6+rnd()*2,i%7===0?'#ddb77c46':i%5===0?'#5cecd02b':'#070c2277',.9+2.5*rnd());
+    }
+    g.restore();
+    if(belowWallInset(ox,oy)<1 || belowWallInset(ox+512,oy+512)<1)
+      featherCaveArt(g,ox,oy,512,512,belowWallInset);
+    if(b.tiles.size>39)b.tiles.delete(b.tiles.keys().next().value);b.tiles.set(id,el);return el;
   }
   function belowEye(g,b){
     var t=b.time,r=106,opening=b.open,phase=(t%8.9);
@@ -40746,18 +40808,13 @@
     if(!b||bathMode||cam.x+screenW<(20+shellLeft)*32||cam.y+screenH<(325+shellDrop)*32||cam.x>(167+shellLeft)*32)return;
     var g=ctx;g.save();
     var xl=Math.max((20+shellLeft)*32,cam.x),yt=Math.max((325+shellDrop)*32,cam.y);
-    g.beginPath();g.rect(xl,yt,Math.min((166+shellLeft)*32,cam.x+screenW)-xl,cam.y+screenH-yt);g.clip();
-    for(var i=Math.floor(xl/512);i<=(cam.x+screenW)/512;i++){
-      for(var j=Math.floor(yt/512);j<=(cam.y+screenH)/512;j++)
+    var xr=Math.min((166+shellLeft)*TILE,cam.x+screenW);
+    var yb=Math.min((SKY_ROWS+550)*TILE,cam.y+screenH);
+    for(var i=Math.floor(xl/512);i<xr/512;i++){
+      for(var j=Math.floor(yt/512);j<yb/512;j++)
         g.drawImage(belowTextureCell(b,i,j),i*512,j*512);
     }
     var rnd=hollowSeed(3328612);
-    // Calcium rings. The widely separated chambers share the same curvature.
-    g.save();g.translate((shellLeft+98.5)*32,(shellDrop+406.5)*32);
-    for(i=0;i<74;i++){
-      var r=278+Math.floor(i/8)*222+rnd()*52,start=rnd()*6.29;
-      hollowArc(g,0,0,r,start,start+1.6+rnd()*2,i%7===0?'#ddb77c46':i%5===0?'#5cecd02b':'#070c2277',.9+2.5*rnd());
-    }g.restore();
     if(Math.abs(player.x-(shellLeft+98.5)*32)<screenW+300&&Math.abs(player.y-(shellDrop+406.5)*32)<screenH+300)belowEye(g,b);
     var t=b.time;
     for(i=0;i<145;i++){
@@ -40765,6 +40822,8 @@
       x+=2048*Math.ceil((cam.x-x-40)/2048);y+=1480*Math.ceil((cam.y-y-40)/1480);
       var lit=.5+.5*Math.sin(i+t*.94);
       if(x>cam.x+screenW+22||y>cam.y+screenH+22)continue;
+      g.globalAlpha=Math.max(0,Math.min(1,belowWallInset(x,y)));
+      if(!g.globalAlpha)continue;
       hollowGlow(g,x,y,17,'#6ce4bf',.34*lit);hollowDisk(g,x,y,.64+1.28*lit,'#83d6ae');
     }
     g.restore();
@@ -41206,13 +41265,17 @@
   }
   // A distant pair of landmarks. These belong to the far bank behind
   // the mine, like the forest on the ridge. Only the near trees can fall.
-  function valleyPrint(key,w,h,draw){
+  function valleyPrint(key,w,h,draw,fade){
     var sheet=valley.cache.get(key);
     if(sheet)return sheet;
     sheet=document.createElement('canvas');sheet.width=w;sheet.height=h;
     var g=sheet.getContext('2d');
     g.translate(w/2,h);
     draw(g,hollowSeed(713297+key*971));
+    // Underground prints can be exposed on any side by a new shaft.
+    if(fade)featherCaveArt(g,0,0,w,h,function(x,y){
+      return Math.min(x,w-x,y,h-y)/fade;
+    });
     valley.cache.set(key,sheet);
     return sheet;
   }
@@ -41497,7 +41560,7 @@
         var a=rnd()*Math.PI*2,r=rnd()*570;
         c.fillStyle='#ffcdf844';c.fillRect(r*Math.sin(a),-335+r*Math.cos(a),1+rnd()*2,1);
       }
-    });
+    },144);
     g.drawImage(wall,-768,-1550);
     hollowGlow(g,0,-132,369,'#b853f5',.31);
     var base=Math.min(30,8+Math.hypot(dx,dy)*.012);
@@ -41511,7 +41574,7 @@
       vx+=bend;vy+=near*41;
       var k=.5+.5*Math.sin(a+2);
       for(var j=0;j<2;j++){
-        g.beginPath();g.moveTo(sx-2*j,88);
+        g.beginPath();g.moveTo(sx-2*j,76+17*Math.sin(q*4)+9*Math.cos(q*7));
         g.bezierCurveTo(sx,-65,vx+44*Math.cos(q),vy+58,vx-2*j,vy);
         g.strokeStyle=j?'#f597ff82':'#471855';g.lineWidth=j?1.5:5+f*5;g.stroke();
       }
@@ -41876,6 +41939,10 @@
         x+=w-2;
       }
     }
+    // Bake the blue haze into the same fading layer as the pillars.
+    var veil=g.createLinearGradient(0,-504,0,0);
+    veil.addColorStop(0,'#0a223600');veil.addColorStop(1,biomeBgColor('glacier'));
+    g.fillStyle=veil;g.fillRect(-770,-504,1540,504);
   }
   function deepShellBank(g,rnd){
     for(var k=0;k<3;k++){
@@ -41907,7 +41974,10 @@
       for(var i=xs-1;i<=Math.ceil(right*.84/420);i++){
         var z=tileHash01(j,i,1247),x=i*420+left*.16,y=j*176+top*.09;
         var d=y/32-SKY_ROWS;
-        if(d>1000)continue;
+        if(d<550 || d>990)continue;
+        // Let the passing ribs thin out at both ends of the wall.
+        var strength=Math.min(1,(d-550)/6,(990-d)/8);
+        g.globalAlpha=strength;
         var ice=d>760;
         for(var n=0;n<5;n++){
           var h=y+36*n+z*22,x0=x+z*80,dy=ice?172:Math.sin(i+j)*28;
@@ -41916,13 +41986,14 @@
             ice?(n%2?'#25608a35':'#42779928'):(n%2?'#b7805122':'#150d1433'));
         }
         if(!ice&&z>.67){
-          g.save();g.translate(x+240*z,y);g.rotate(z*5);g.globalAlpha=.25;
+          g.save();g.translate(x+240*z,y);g.rotate(z*5);g.globalAlpha=.25*strength;
           var s=50+160*tileHash01(j,i,593);
           g.drawImage(valleyPrint(7,720,730,deepShellPrint),-s*.5,-s*.5,s,s);
           g.restore();
         }
       }
     }
+    g.globalAlpha=1;
     if(cy<760){
       var nx=281.5*32,ny=(SKY_ROWS+662)*32;
       if(nx+870>left&&nx-870<right&&ny>top-50&&ny-880<bottom){
@@ -41933,7 +42004,7 @@
           g.drawImage(valleyPrint(7,720,730,deepShellPrint),-size*.5,-size*.5,size,size);
           g.restore();
         });
-        g.drawImage(valleyPrint(10,1680,355,deepShellBank),-840,-317);
+        g.drawImage(valleyPrint(10,1680,355,deepShellBank,98),-840,-317);
         for(var j=0;j<68;j++){
           var p=(t*.048+j*.137)%1,u=Math.sin(j*13.6)*650+14*Math.cos(t*.48+j);
           g.globalAlpha=Math.sin(p*Math.PI);
@@ -41947,11 +42018,8 @@
       if(ix+890>left&&ix-890<right&&iy>top-100&&iy-800<bottom){
         g.save();g.translate(ix,iy);
         hollowGlow(g,-260,-320,590,'#36cfea',.35);
-        g.drawImage(valleyPrint(8,1440,800,deepIcePrint),-720,-800);
-        g.drawImage(valleyPrint(11,1540,700,deepIceBank),-770,-551);
-        var veil=g.createLinearGradient(0,-355,0,149);
-        veil.addColorStop(0,'#0a223600');veil.addColorStop(1,'#0a2236');
-        g.fillStyle=veil;g.fillRect(-760,-355,1510,504);
+        g.drawImage(valleyPrint(8,1440,800,deepIcePrint,128),-720,-800);
+        g.drawImage(valleyPrint(11,1540,700,deepIceBank,120),-770,-551);
         g.globalCompositeOperation='lighter';
         for(var j=0;j<34;j++){
           var u=(j*93%1200)-620,p=(t*.49+j*.18)%1;
@@ -41976,14 +42044,16 @@
         var n=tileHash01(j,814,138),z=tileHash01(j,338,347),speed=j<16?1.2:.037;
         var x=left+((n*1800-left*(.14+.25*z))%1800+1800)%1800;
         var y=top+((z*1250-top*.31-t*speed*91)%1250+1250)%1250;
-        g.globalAlpha=.55+.38*Math.cos(t*(1+z)+j);
+        var rise=(y-(990+SKY_ROWS)*32)/(6*TILE);
+        if(rise<=0)continue;
+        g.globalAlpha=(.55+.38*Math.cos(t*(1+z)+j))*Math.min(1,rise);
         if(j<16)hollowLine(g,x,y,x-14,y+87,'#fead9748',1.6);
         hollowDisk(g,x,y,j<16?2:.5+n,'#fff2d8');
         if(n>.975)hollowGlow(g,x,y,21,'#ff9780',.58);
       }
       g.globalAlpha=1;
       if(cy>1105&&cy<1185&&Math.abs(sx-left-screenW*.5)<screenW*.5+900)
-        g.drawImage(valleyPrint(9,1620,800,deepNightPrint),sx-810,sy-512);
+        g.drawImage(valleyPrint(9,1620,800,deepNightPrint,144),sx-810,sy-512);
       if(cy>1142&&Math.abs(sx-left-screenW*.5)<screenW*.5+390){
         for(var j=0;j<61;j++){
           var u=(j*.653+t*(.12+(j%6)*.017))%1;
@@ -45126,47 +45196,9 @@
       if (bandTopY > worldBottom) break;
       var visTop = Math.max(bandTopY, ugTop);
       var visBot = Math.min(bandBotY, worldBottom);
-      // Magma & mantle: dramatic animated background — deep red→orange
-      // gradient with a slow heat pulse and floating embers. Replaces the
-      // flat brown-black fill that used to make these layers look like
-      // every other layer with red bits.
       if (L.name === 'magma' || L.name === 'mantle') {
-        // Vertical heat gradient — biome-fill colour at the top from
-        // BG.* palette, then transitioning to hotter colours toward the
-        // bottom of the band. The hotter mid/bottom stops are *heat*
-        // (not biome fill) so they stay as literals; if we promote them
-        // to BG later we'd want `bgMagmaHot1` / `bgMagmaHot2` etc.
-        var hg = ctx.createLinearGradient(0, bandTopY, 0, bandBotY);
-        if (L.name === 'magma') {
-          hg.addColorStop(0,    BG.bgMagma);
-          hg.addColorStop(0.5,  '#4a1208');
-          hg.addColorStop(1,    '#6e1c0a');
-        } else {
-          hg.addColorStop(0,    BG.bgMantle);
-          hg.addColorStop(0.5,  '#5e0808');
-          hg.addColorStop(1,    '#8a1010');
-        }
-        ctx.fillStyle = hg;
+        ctx.fillStyle = heatWallGradient(L);
         ctx.fillRect(worldLeft, visTop, screenW, visBot - visTop);
-        // Heat pulse — slow breathing orange wash
-        var pulseHeat = 0.5 + 0.5 * Math.sin(tBg * 0.6);
-        ctx.fillStyle = 'rgba(255,90,30,' + (0.05 + pulseHeat * 0.06).toFixed(3) + ')';
-        ctx.fillRect(worldLeft, visTop, screenW, visBot - visTop);
-        // Lava streak: a soft horizontal glow band that drifts slowly down
-        var streakY = bandTopY + ((tBg * 18) % (bandBotY - bandTopY));
-        if (streakY > visTop - 60 && streakY < visBot + 60) {
-          var streakGrad = ctx.createLinearGradient(0, streakY - 40, 0, streakY + 40);
-          streakGrad.addColorStop(0,   'rgba(255,120,40,0)');
-          streakGrad.addColorStop(0.5, 'rgba(255,150,60,0.18)');
-          streakGrad.addColorStop(1,   'rgba(255,120,40,0)');
-          ctx.fillStyle = streakGrad;
-          ctx.fillRect(worldLeft, Math.max(visTop, streakY - 40), screenW, 80);
-        }
-        // Floating embers — pseudo-random per visible cell, drifting upward
-        drawEmbers(worldLeft, worldRight, visTop, visBot, L.name === 'mantle');
-        // Magma/mantle keep the heat gradient + embers as their wall —
-        // no biome wall pattern needed (and adding one would compete
-        // with the heat treatment).
       } else {
         // v13.11 — the biome wall pattern IS the underground background
         // now: ONE fillRect per visible biome band, drawn BEHIND the
@@ -45229,9 +45261,41 @@
         }
       }
     }
-    // Soften the grey layer's two material boundaries before terrain
-    // occludes the walls. Visibility includes either side of each seam.
     drawRockWallTransitions(_camStk, worldLeft, worldRight, ugTop, worldBottom);
+
+    // Blend the rock first so the moving embers and glow cross the seam.
+    for (li = 0; li < _camStk.length; li++) {
+      L = _camStk[li];
+      if (L.name !== 'magma' && L.name !== 'mantle') continue;
+      bandTopY = surfaceY + L.minDepth * TILE;
+      bandBotY = surfaceY + L.maxDepth * TILE;
+      visTop = Math.max(bandTopY, ugTop);
+      visBot = Math.min(bandBotY, worldBottom);
+      if (visBot <= visTop) continue;
+      // Fade the orange pulse at each end of the band.
+      var pulseHeat = 0.5 + 0.5 * Math.sin(tBg * 0.6);
+      var wash = ctx.createLinearGradient(0, bandTopY, 0, bandBotY);
+      var fade = BIOME_WALL_BLEND_DEPTH / (bandBotY - bandTopY);
+      var glow = 'rgba(255,90,30,' + (0.05 + pulseHeat * 0.06).toFixed(3) + ')';
+      wash.addColorStop(0, 'rgba(255,90,30,0)');
+      wash.addColorStop(fade, glow);
+      wash.addColorStop(1-fade, glow);
+      wash.addColorStop(1, 'rgba(255,90,30,0)');
+      ctx.fillStyle = wash;
+      ctx.fillRect(worldLeft, visTop, screenW, visBot - visTop);
+      // Lava streak: a soft horizontal glow band that drifts slowly down
+      var streakY = bandTopY + ((tBg * 18) % (bandBotY - bandTopY));
+      if (streakY > visTop - 60 && streakY < visBot + 60) {
+        var streakGrad = ctx.createLinearGradient(0, streakY - 40, 0, streakY + 40);
+        streakGrad.addColorStop(0,   'rgba(255,120,40,0)');
+        streakGrad.addColorStop(0.5, 'rgba(255,150,60,0.18)');
+        streakGrad.addColorStop(1,   'rgba(255,120,40,0)');
+        ctx.fillStyle = streakGrad;
+        ctx.fillRect(worldLeft, streakY - 40, screenW, 80);
+      }
+      // Floating embers — pseudo-random per visible cell, drifting upward
+      drawEmbers(worldLeft, worldRight, visTop, visBot, L.name === 'mantle');
+    }
   }
 
   // Grass tufts, soil patches, seed stalks and pebbles along the surface line.
@@ -60731,7 +60795,20 @@
     return c;
   }
 
-  // The stone bands blend into each other and into the first frozen wall.
+  var heatWallGradients = new WeakMap();
+  function heatWallGradient(layer) {
+    if (heatWallGradients.has(layer)) return heatWallGradients.get(layer);
+    var hot = layer.name === 'mantle';
+    var fill = ctx.createLinearGradient(0, (SKY_ROWS + layer.minDepth) * TILE,
+      0, (SKY_ROWS + layer.maxDepth) * TILE);
+    fill.addColorStop(0, hot ? BG.bgMantle : BG.bgMagma);
+    fill.addColorStop(0.5, hot ? '#5e0808' : '#4a1208');
+    fill.addColorStop(1, hot ? '#8a1010' : '#6e1c0a');
+    heatWallGradients.set(layer, fill);
+    return fill;
+  }
+
+  // Blend patterned, heated and solid rock bands with the same mask.
   // The geology stays world-anchored while BOTH wall textures keep their
   // usual X/Y parallax. The mask is baked once, not rebuilt on camera travel.
   var BIOME_WALL_BLEND_DEPTH = TILE * 6;
@@ -60764,16 +60841,16 @@
     if (PERF_DISABLE_CAVE_WALLS) return;
     for (var i = 1; i < stack.length; i++) {
       var upper = stack[i - 1].name, lower = stack[i].name;
-      if (!((upper === 'topsoil' && lower === 'subsoil') ||
-            (upper === 'subsoil' && lower === 'deepcrust') ||
-            (upper === 'deepcrust' && lower === 'permafrost'))) continue;
       var seamY = (SKY_ROWS + stack[i].minDepth) * TILE;
       var bandTop = seamY - BIOME_WALL_BLEND_DEPTH * 0.5;
       var top = Math.max(worldTop, bandTop);
       var bottom = Math.min(worldBottom, bandTop + BIOME_WALL_BLEND_DEPTH);
       if (bottom <= top) continue;
       var upperFill = getBiomeWallFill(upper), lowerFill = getBiomeWallFill(lower);
-      if (!upperFill || !lowerFill) continue;
+      if (!upperFill) upperFill = upper === 'magma' || upper === 'mantle'
+        ? heatWallGradient(stack[i-1]) : biomeBgColor(upper);
+      if (!lowerFill) lowerFill = lower === 'magma' || lower === 'mantle'
+        ? heatWallGradient(stack[i]) : biomeBgColor(lower);
       // Match the main canvas's device-pixel grid, including fractional
       // zoom and shake. Otherwise the narrow composite can leave a seam
       // against the same texture drawn directly above and below it.
@@ -60794,7 +60871,7 @@
       var state = biomeWallBlendState;
       if (c.width < reserveW) { c.width = reserveW; state.fill = null; }
       if (c.height < reserveH) { c.height = reserveH; state.fill = null; }
-      var mask = getBiomeWallBlendMask(upper === 'topsoil' ? 677 : upper === 'subsoil' ? 691 : 709);
+      var mask = getBiomeWallBlendMask(upper === 'topsoil' ? 677 : upper === 'subsoil' ? 691 : 709 + (i-3)*17);
       // Keep the last masked strip in this same canvas while the rig stops
       // to drill. Compare the full transform, including subpixel motion and
       // camera shake, so even a small parallax change gets a fresh strip.

@@ -280,47 +280,9 @@
       if (bandTopY > worldBottom) break;
       var visTop = Math.max(bandTopY, ugTop);
       var visBot = Math.min(bandBotY, worldBottom);
-      // Magma & mantle: dramatic animated background — deep red→orange
-      // gradient with a slow heat pulse and floating embers. Replaces the
-      // flat brown-black fill that used to make these layers look like
-      // every other layer with red bits.
       if (L.name === 'magma' || L.name === 'mantle') {
-        // Vertical heat gradient — biome-fill colour at the top from
-        // BG.* palette, then transitioning to hotter colours toward the
-        // bottom of the band. The hotter mid/bottom stops are *heat*
-        // (not biome fill) so they stay as literals; if we promote them
-        // to BG later we'd want `bgMagmaHot1` / `bgMagmaHot2` etc.
-        var hg = ctx.createLinearGradient(0, bandTopY, 0, bandBotY);
-        if (L.name === 'magma') {
-          hg.addColorStop(0,    BG.bgMagma);
-          hg.addColorStop(0.5,  '#4a1208');
-          hg.addColorStop(1,    '#6e1c0a');
-        } else {
-          hg.addColorStop(0,    BG.bgMantle);
-          hg.addColorStop(0.5,  '#5e0808');
-          hg.addColorStop(1,    '#8a1010');
-        }
-        ctx.fillStyle = hg;
+        ctx.fillStyle = heatWallGradient(L);
         ctx.fillRect(worldLeft, visTop, screenW, visBot - visTop);
-        // Heat pulse — slow breathing orange wash
-        var pulseHeat = 0.5 + 0.5 * Math.sin(tBg * 0.6);
-        ctx.fillStyle = 'rgba(255,90,30,' + (0.05 + pulseHeat * 0.06).toFixed(3) + ')';
-        ctx.fillRect(worldLeft, visTop, screenW, visBot - visTop);
-        // Lava streak: a soft horizontal glow band that drifts slowly down
-        var streakY = bandTopY + ((tBg * 18) % (bandBotY - bandTopY));
-        if (streakY > visTop - 60 && streakY < visBot + 60) {
-          var streakGrad = ctx.createLinearGradient(0, streakY - 40, 0, streakY + 40);
-          streakGrad.addColorStop(0,   'rgba(255,120,40,0)');
-          streakGrad.addColorStop(0.5, 'rgba(255,150,60,0.18)');
-          streakGrad.addColorStop(1,   'rgba(255,120,40,0)');
-          ctx.fillStyle = streakGrad;
-          ctx.fillRect(worldLeft, Math.max(visTop, streakY - 40), screenW, 80);
-        }
-        // Floating embers — pseudo-random per visible cell, drifting upward
-        drawEmbers(worldLeft, worldRight, visTop, visBot, L.name === 'mantle');
-        // Magma/mantle keep the heat gradient + embers as their wall —
-        // no biome wall pattern needed (and adding one would compete
-        // with the heat treatment).
       } else {
         // v13.11 — the biome wall pattern IS the underground background
         // now: ONE fillRect per visible biome band, drawn BEHIND the
@@ -383,9 +345,41 @@
         }
       }
     }
-    // Soften the grey layer's two material boundaries before terrain
-    // occludes the walls. Visibility includes either side of each seam.
     drawRockWallTransitions(_camStk, worldLeft, worldRight, ugTop, worldBottom);
+
+    // Blend the rock first so the moving embers and glow cross the seam.
+    for (li = 0; li < _camStk.length; li++) {
+      L = _camStk[li];
+      if (L.name !== 'magma' && L.name !== 'mantle') continue;
+      bandTopY = surfaceY + L.minDepth * TILE;
+      bandBotY = surfaceY + L.maxDepth * TILE;
+      visTop = Math.max(bandTopY, ugTop);
+      visBot = Math.min(bandBotY, worldBottom);
+      if (visBot <= visTop) continue;
+      // Fade the orange pulse at each end of the band.
+      var pulseHeat = 0.5 + 0.5 * Math.sin(tBg * 0.6);
+      var wash = ctx.createLinearGradient(0, bandTopY, 0, bandBotY);
+      var fade = BIOME_WALL_BLEND_DEPTH / (bandBotY - bandTopY);
+      var glow = 'rgba(255,90,30,' + (0.05 + pulseHeat * 0.06).toFixed(3) + ')';
+      wash.addColorStop(0, 'rgba(255,90,30,0)');
+      wash.addColorStop(fade, glow);
+      wash.addColorStop(1-fade, glow);
+      wash.addColorStop(1, 'rgba(255,90,30,0)');
+      ctx.fillStyle = wash;
+      ctx.fillRect(worldLeft, visTop, screenW, visBot - visTop);
+      // Lava streak: a soft horizontal glow band that drifts slowly down
+      var streakY = bandTopY + ((tBg * 18) % (bandBotY - bandTopY));
+      if (streakY > visTop - 60 && streakY < visBot + 60) {
+        var streakGrad = ctx.createLinearGradient(0, streakY - 40, 0, streakY + 40);
+        streakGrad.addColorStop(0,   'rgba(255,120,40,0)');
+        streakGrad.addColorStop(0.5, 'rgba(255,150,60,0.18)');
+        streakGrad.addColorStop(1,   'rgba(255,120,40,0)');
+        ctx.fillStyle = streakGrad;
+        ctx.fillRect(worldLeft, streakY - 40, screenW, 80);
+      }
+      // Floating embers — pseudo-random per visible cell, drifting upward
+      drawEmbers(worldLeft, worldRight, visTop, visBot, L.name === 'mantle');
+    }
   }
 
   // Grass tufts, soil patches, seed stalks and pebbles along the surface line.

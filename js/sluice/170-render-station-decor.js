@@ -503,7 +503,20 @@
     return c;
   }
 
-  // The stone bands blend into each other and into the first frozen wall.
+  var heatWallGradients = new WeakMap();
+  function heatWallGradient(layer) {
+    if (heatWallGradients.has(layer)) return heatWallGradients.get(layer);
+    var hot = layer.name === 'mantle';
+    var fill = ctx.createLinearGradient(0, (SKY_ROWS + layer.minDepth) * TILE,
+      0, (SKY_ROWS + layer.maxDepth) * TILE);
+    fill.addColorStop(0, hot ? BG.bgMantle : BG.bgMagma);
+    fill.addColorStop(0.5, hot ? '#5e0808' : '#4a1208');
+    fill.addColorStop(1, hot ? '#8a1010' : '#6e1c0a');
+    heatWallGradients.set(layer, fill);
+    return fill;
+  }
+
+  // Blend patterned, heated and solid rock bands with the same mask.
   // The geology stays world-anchored while BOTH wall textures keep their
   // usual X/Y parallax. The mask is baked once, not rebuilt on camera travel.
   var BIOME_WALL_BLEND_DEPTH = TILE * 6;
@@ -536,16 +549,16 @@
     if (PERF_DISABLE_CAVE_WALLS) return;
     for (var i = 1; i < stack.length; i++) {
       var upper = stack[i - 1].name, lower = stack[i].name;
-      if (!((upper === 'topsoil' && lower === 'subsoil') ||
-            (upper === 'subsoil' && lower === 'deepcrust') ||
-            (upper === 'deepcrust' && lower === 'permafrost'))) continue;
       var seamY = (SKY_ROWS + stack[i].minDepth) * TILE;
       var bandTop = seamY - BIOME_WALL_BLEND_DEPTH * 0.5;
       var top = Math.max(worldTop, bandTop);
       var bottom = Math.min(worldBottom, bandTop + BIOME_WALL_BLEND_DEPTH);
       if (bottom <= top) continue;
       var upperFill = getBiomeWallFill(upper), lowerFill = getBiomeWallFill(lower);
-      if (!upperFill || !lowerFill) continue;
+      if (!upperFill) upperFill = upper === 'magma' || upper === 'mantle'
+        ? heatWallGradient(stack[i-1]) : biomeBgColor(upper);
+      if (!lowerFill) lowerFill = lower === 'magma' || lower === 'mantle'
+        ? heatWallGradient(stack[i]) : biomeBgColor(lower);
       // Match the main canvas's device-pixel grid, including fractional
       // zoom and shake. Otherwise the narrow composite can leave a seam
       // against the same texture drawn directly above and below it.
@@ -566,7 +579,7 @@
       var state = biomeWallBlendState;
       if (c.width < reserveW) { c.width = reserveW; state.fill = null; }
       if (c.height < reserveH) { c.height = reserveH; state.fill = null; }
-      var mask = getBiomeWallBlendMask(upper === 'topsoil' ? 677 : upper === 'subsoil' ? 691 : 709);
+      var mask = getBiomeWallBlendMask(upper === 'topsoil' ? 677 : upper === 'subsoil' ? 691 : 709 + (i-3)*17);
       // Keep the last masked strip in this same canvas while the rig stops
       // to drill. Compare the full transform, including subpixel motion and
       // camera shake, so even a small parallax change gets a fresh strip.

@@ -132,6 +132,12 @@
     b.ty+=(v*g-b.ty)*(1-Math.exp(-dt*5));
   }
 
+  // This wall spans many cached cells. Only the outer rim of the whole
+  // shell fades, never the internal 512-pixel joins.
+  function belowWallInset(x,y) {
+    return Math.min(x-(20+shellLeft)*TILE,(166+shellLeft)*TILE-x,
+      y-(325+shellDrop)*TILE,(SKY_ROWS+550)*TILE-y)/(7*TILE);
+  }
   function belowTextureCell(b,u,v) {
     var id=v*1000+u,cell=b.tiles.get(id);if(cell)return cell;
     var el=document.createElement('canvas');el.width=el.height=512;
@@ -182,7 +188,16 @@
       var x=ox+dust()*512,y=oy+dust()*512;
       g.fillStyle=n%2?'#04041424':'#ffefc30b';g.fillRect(x,y,1+n%3,1+n%2);
     }
-    g.restore();if(b.tiles.size>39)b.tiles.delete(b.tiles.keys().next().value);b.tiles.set(id,el);return el;
+    // Cache the calcium rings with the scales so both fade together.
+    var rnd=hollowSeed(3328612);
+    for(var i=0;i<74;i++){
+      var r=278+Math.floor(i/8)*222+rnd()*52,start=rnd()*6.29;
+      hollowArc(g,cx,cy,r,start,start+1.6+rnd()*2,i%7===0?'#ddb77c46':i%5===0?'#5cecd02b':'#070c2277',.9+2.5*rnd());
+    }
+    g.restore();
+    if(belowWallInset(ox,oy)<1 || belowWallInset(ox+512,oy+512)<1)
+      featherCaveArt(g,ox,oy,512,512,belowWallInset);
+    if(b.tiles.size>39)b.tiles.delete(b.tiles.keys().next().value);b.tiles.set(id,el);return el;
   }
   function belowEye(g,b){
     var t=b.time,r=106,opening=b.open,phase=(t%8.9);
@@ -257,18 +272,13 @@
     if(!b||bathMode||cam.x+screenW<(20+shellLeft)*32||cam.y+screenH<(325+shellDrop)*32||cam.x>(167+shellLeft)*32)return;
     var g=ctx;g.save();
     var xl=Math.max((20+shellLeft)*32,cam.x),yt=Math.max((325+shellDrop)*32,cam.y);
-    g.beginPath();g.rect(xl,yt,Math.min((166+shellLeft)*32,cam.x+screenW)-xl,cam.y+screenH-yt);g.clip();
-    for(var i=Math.floor(xl/512);i<=(cam.x+screenW)/512;i++){
-      for(var j=Math.floor(yt/512);j<=(cam.y+screenH)/512;j++)
+    var xr=Math.min((166+shellLeft)*TILE,cam.x+screenW);
+    var yb=Math.min((SKY_ROWS+550)*TILE,cam.y+screenH);
+    for(var i=Math.floor(xl/512);i<xr/512;i++){
+      for(var j=Math.floor(yt/512);j<yb/512;j++)
         g.drawImage(belowTextureCell(b,i,j),i*512,j*512);
     }
     var rnd=hollowSeed(3328612);
-    // Calcium rings. The widely separated chambers share the same curvature.
-    g.save();g.translate((shellLeft+98.5)*32,(shellDrop+406.5)*32);
-    for(i=0;i<74;i++){
-      var r=278+Math.floor(i/8)*222+rnd()*52,start=rnd()*6.29;
-      hollowArc(g,0,0,r,start,start+1.6+rnd()*2,i%7===0?'#ddb77c46':i%5===0?'#5cecd02b':'#070c2277',.9+2.5*rnd());
-    }g.restore();
     if(Math.abs(player.x-(shellLeft+98.5)*32)<screenW+300&&Math.abs(player.y-(shellDrop+406.5)*32)<screenH+300)belowEye(g,b);
     var t=b.time;
     for(i=0;i<145;i++){
@@ -276,6 +286,8 @@
       x+=2048*Math.ceil((cam.x-x-40)/2048);y+=1480*Math.ceil((cam.y-y-40)/1480);
       var lit=.5+.5*Math.sin(i+t*.94);
       if(x>cam.x+screenW+22||y>cam.y+screenH+22)continue;
+      g.globalAlpha=Math.max(0,Math.min(1,belowWallInset(x,y)));
+      if(!g.globalAlpha)continue;
       hollowGlow(g,x,y,17,'#6ce4bf',.34*lit);hollowDisk(g,x,y,.64+1.28*lit,'#83d6ae');
     }
     g.restore();

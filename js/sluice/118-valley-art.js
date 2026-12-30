@@ -1,12 +1,16 @@
   // A distant pair of landmarks. These belong to the far bank behind
   // the mine, like the forest on the ridge. Only the near trees can fall.
-  function valleyPrint(key,w,h,draw){
+  function valleyPrint(key,w,h,draw,fade){
     var sheet=valley.cache.get(key);
     if(sheet)return sheet;
     sheet=document.createElement('canvas');sheet.width=w;sheet.height=h;
     var g=sheet.getContext('2d');
     g.translate(w/2,h);
     draw(g,hollowSeed(713297+key*971));
+    // Underground prints can be exposed on any side by a new shaft.
+    if(fade)featherCaveArt(g,0,0,w,h,function(x,y){
+      return Math.min(x,w-x,y,h-y)/fade;
+    });
     valley.cache.set(key,sheet);
     return sheet;
   }
@@ -291,7 +295,7 @@
         var a=rnd()*Math.PI*2,r=rnd()*570;
         c.fillStyle='#ffcdf844';c.fillRect(r*Math.sin(a),-335+r*Math.cos(a),1+rnd()*2,1);
       }
-    });
+    },144);
     g.drawImage(wall,-768,-1550);
     hollowGlow(g,0,-132,369,'#b853f5',.31);
     var base=Math.min(30,8+Math.hypot(dx,dy)*.012);
@@ -305,7 +309,7 @@
       vx+=bend;vy+=near*41;
       var k=.5+.5*Math.sin(a+2);
       for(var j=0;j<2;j++){
-        g.beginPath();g.moveTo(sx-2*j,88);
+        g.beginPath();g.moveTo(sx-2*j,76+17*Math.sin(q*4)+9*Math.cos(q*7));
         g.bezierCurveTo(sx,-65,vx+44*Math.cos(q),vy+58,vx-2*j,vy);
         g.strokeStyle=j?'#f597ff82':'#471855';g.lineWidth=j?1.5:5+f*5;g.stroke();
       }
