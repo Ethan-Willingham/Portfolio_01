@@ -144,6 +144,7 @@
     for(i=0;i<run.fx.length;i++){
       var f=run.fx[i],q=f.left/f.life;
       if(!watchInView(f.x,f.y,240))continue;
+      if(f.kind==='break'){watchDrawBreak(f);continue;}
       if(f.kind==='lip'){
         g.globalAlpha=1;
         watchDrawBurrow(f.site,WATCH_EMERGE+f.life-f.left);
@@ -170,5 +171,7 @@
         g.textAlign='center';g.strokeText(f.word,f.x,f.y);g.fillText(f.word,f.x,f.y);
       }
     }
+    g.globalAlpha=1;
+    if(typeof watchDrawWater==='function')watchDrawWater(g);
     g.restore();
   }

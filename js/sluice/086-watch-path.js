@@ -41,6 +41,7 @@
     if (p.age < .4 && (p.root === root ||
         (p.age < .09 && p.slot[root] && p.depth[p.slot[root] - 1] <= 2))) return p;
     for (var i = 0; i < p.count; i++) p.slot[p.cells[i]] = 0;
+    p.rev = (p.rev || 0) + 1;
     p.age = p.head = 0;
     p.root = p.cells[0] = p.parent[0] = root;
     p.count = p.slot[root] = 1;
@@ -155,57 +156,212 @@
       else e.y += dy;
     }
   }
-  function watchMoveFoe(e, dt, speed) {
-    if (!(dt > 0)) return;
-    var h = watchFoeRadius(e);
-    var p = null, x0 = e.x, y0 = e.y;
-    var steps = Math.ceil(dt * Math.max(75, speed / 8)), t = dt / steps;
-    for (var i = 0; i < steps; i++) {
-      var x = e.x, y = e.y;
-      var r = Math.floor(y / TILE), c = Math.floor(x / TILE);
-      var cell = r * COLS + c;
-      if (!e.sky && !p && r >= SKY_ROWS - 1) {
-        p = watchPathField();
-        if (p) watchExplore(p, cell);
-      }
-      var slot = p && p.slot[cell];
-      if (e.sky || !slot) {
-        // Fall ballistically on entry. In a disconnected passage, wait
-        // where gravity takes us until the player opens a route again.
-        watchSlide(e, e.sky ? e.vx * t : 0, Math.min(550, e.vy + 830 * t) * t, h);
-        if (e.sky && e.y + h >= SKY_ROWS * TILE) e.sky = false;
-      } else {
-        var next = p.parent[slot - 1], nr = Math.floor(next / COLS), nc = next % COLS;
-        var tx = (nc + .5) * TILE, ty = (nr + .5) * TILE;
-        if (next === cell) {
-          // Stay inside the final cell even when the rig is right on a lip.
-          tx = Math.min((c + 1) * TILE - h, Math.max(c * TILE + h, watchTargetX));
-          ty = Math.min((r + 1) * TILE - h, Math.max(r * TILE + h, watchTargetY));
-        } else if (r === nr && tileAt(r + 1, nc)) {
-          ty = (r + 1) * TILE - h;
-        } else if (nr < r || (nr > r && !e.fromSky)) {
-          // Local roaches cling to the shaft. Sky arrivals drop into it.
-          if (tileAt(r, c - 1)) tx = c * TILE + h;
-          else if (tileAt(r, c + 1)) tx = (c + 1) * TILE - h;
-        }
-        var step = speed * t;
-        var fall = nr > r && e.fromSky ? Math.min(550, Math.max(0, e.vy) + 830 * t) * t : step;
-        watchSlide(e, Math.max(-step, Math.min(step, tx - x)),
-                    Math.max(-step, Math.min(fall, ty - y)), h);
-      }
-      e.vx = (e.x - x) / t;
-      e.vy = (e.y - y) / t;
+
+  // Follow the boundary of the solid tiles expanded by the crawler's
+  // half-width. There are only two exits from any exposed edge. A straight
+  // run ends at the tile boundary; an inside corner ends one radius before
+  // it, and an outside corner wraps one radius beyond. The resulting track
+  // never cuts through a diagonal corner, or crosses empty air between banks.
+  // A rim stores the AIR cell and its normal. +u follows (-ny,nx).
+  function watchTurn(a, sign) {
+    var c=a.c-sign*a.ny, r=a.r+sign*a.nx;
+    if(tileAt(r,c))return -1;
+    return tileAt(r-a.ny,c-a.nx)?0:1;
+  }
+  function watchRound(a, sign, turn) {
+    var tx=-sign*a.ny, ty=sign*a.nx;
+    if(turn>=0){a.c+=tx-turn*a.nx;a.r+=ty-turn*a.ny;}
+    if(turn){a.nx=turn*tx;a.ny=turn*ty;}
+  }
+  function watchAlong(a,x,y) {
+    return (y-(a.r+.5)*TILE)*a.nx-(x-(a.c+.5)*TILE)*a.ny;
+  }
+  function watchGap(a,x,y) {
+    return (x-(a.c+.5)*TILE)*a.nx+(y-(a.r+.5)*TILE)*a.ny+TILE*.5;
+  }
+
+  // Recover the feet after a save, a knockback, or a change in the rock.
+  // A legacy crawler saved in the centre of a one-tile tunnel gets a
+  // one-time grip. Once a miner removes the support, only gravity acts.
+  function watchGrip(e,h) {
+    var a=e.rim, u;
+    if(a&&tileAt(a.r-a.ny,a.c-a.nx)&&!tileAt(a.r,a.c)&&
+       Math.abs(watchGap(a,e.x,e.y)-h)<.001){
+      u=watchAlong(a,e.x,e.y);
+      if(Math.abs(u)<=TILE*.5+watchTurn(a,u<0?-1:1)*h+.001)return a;
     }
-    var dx = e.x - x0, dy = e.y - y0;
-    if (Math.abs(dx) > .01) e.dir = dx < 0 ? -1 : 1;
-    if (Math.abs(dx) + Math.abs(dy) > .01) {
-      e.angle = Math.atan2(dy, dx);
-      // Keep the feet on the wall when moving vertically.
-      if (Math.abs(dy) > Math.abs(dx)) {
-        var side = Math.floor(e.x / TILE), level = Math.floor(e.y / TILE);
-        if (tileAt(level, side - 1)) e.dir = dy > 0 ? 1 : -1;
-        else if (tileAt(level, side + 1)) e.dir = dy > 0 ? -1 : 1;
+    e.route=null;
+    var c=Math.floor(e.x/TILE),r=Math.floor(e.y/TILE), best=null, cost=Infinity;
+    var legacy=e.clinging==null&&!e.fromSky;
+    for(var i=0;i<4;i++){
+      var nx=watchNormals[i][0],ny=watchNormals[i][1];
+      var face={r:r,c:c,nx:nx,ny:ny};
+      var gap=watchGap(face,e.x,e.y), d=Math.abs(gap-h);
+      if(d>.001&&!(legacy&&gap<=TILE*.5+.001&&tileAt(r+ny,c+nx)))continue;
+      if(!tileAt(r-ny,c-nx)){
+        // At the outer lip the final foot can still touch the last tile.
+        var side=watchAlong(face,e.x,e.y)<0?-1:1;
+        face.c-=side*ny;face.r+=side*nx;
+        if(d>.001||!tileAt(face.r-ny,face.c-nx)||
+           Math.abs(watchAlong(face,e.x,e.y))>TILE*.5+h+.001)continue;
       }
-      e.stride = (e.stride || 0) + Math.hypot(dx, dy);
+      var score=d-(nx*(e.nx||0)+ny*(e.ny||0))*.01;
+      if(score<cost){cost=score;best=face;}
+    }
+    if(best){
+      var adjust=h-watchGap(best,e.x,e.y);
+      e.x+=best.nx*adjust;e.y+=best.ny*adjust;
+    }
+    return e.rim=best;
+  }
+
+  // The open-cell field still finds the nearest shaft and rejects sealed
+  // chambers, but cells are never movement waypoints. Trace both directions
+  // around THIS contour and keep the shortest route into biting distance.
+  // Alternate the two probes so a close target stops both searches early.
+  function watchTrace(e,a,p,h) {
+    var route={rev:p.rev,x:watchTargetX,y:watchTargetY,left:0,dir:e.dir};
+    var cell=a.r*COLS+a.c;
+    watchExplore(p,cell);
+    var slot=p.slot[cell];
+    if(!slot)return route;
+    // A face on the next tile can be closer to the rig than a face in
+    // its own cell, especially with the rig straddling a seam.
+    watchExplore(p,null,2);
+    // The road has no ceiling. A sky arrival can just follow the surface
+    // toward the next shaft instead of tracing the entire valley wall.
+    var next=p.parent[slot-1];
+    if(e.fromSky&&a.r===SKY_ROWS-1&&a.ny===-1&&watchTargetY>=SKY_ROWS*TILE&&Math.abs(next-cell)===1){
+      route.dir=next-cell;
+      route.left=Math.max(0,TILE+TILE*.5-route.dir*watchAlong(a,e.x,e.y));
+      return route;
+    }
+    var best=Infinity, nearest=Infinity;
+    var probes=[probe(1),probe(-1)];
+    function probe(sign){
+      return {r:a.r,c:a.c,nx:a.nx,ny:a.ny,sign:sign,walked:0,
+        start:sign*watchAlong(a,e.x,e.y)};
+    }
+    // Bounded on very long valley contours. A fresh probe on the next
+    // field update follows the best reachable section of the old route.
+    var limit=Math.min(4096,128+p.depth[slot-1]*3);
+    var targetRow=Math.floor(p.root/COLS),targetCol=p.root%COLS;
+    for(var i=0;i<limit;i++){
+      var live=false;
+      for(var k=0;k<2;k++){
+        var b=probes[k];
+        if(b.walked>=best)continue;
+        live=true;
+        var s=b.sign, turn=watchTurn(b,s), end=TILE*.5+turn*h;
+        var aim=s*watchAlong(b,watchTargetX,watchTargetY);
+        var dest=Math.max(b.start,Math.min(end,aim));
+        var gap=watchGap(b,watchTargetX,watchTargetY)-h;
+        var distance=Math.hypot(gap,aim-dest), walked=b.walked+dest-b.start;
+        var j=p.slot[b.r*COLS+b.c];
+        if(j){
+          // Prefer the closest actual point. Penalise detours through
+          // rock so a near face behind a thin wall does not win.
+          var detour=p.depth[j-1]-Math.abs(targetRow-b.r)-Math.abs(targetCol-b.c);
+          var rank=Math.max(0,detour)*TILE+distance;
+          if((distance<=20&&walked<best)||(best===Infinity&&rank<nearest)){
+            if(distance<=20)best=walked;
+            nearest=rank;route.left=walked;route.dir=s;
+          }
+        }
+        b.walked+=end-b.start;
+        watchRound(b,s,turn);
+        b.start=-end;
+        // The valley has no climbable sky or invisible side rails.
+        if(b.r<SKY_ROWS-1||b.r>=TOTAL_ROWS||
+           b.r===a.r&&b.c===a.c&&b.nx===a.nx&&b.ny===a.ny)b.walked=Infinity;
+      }
+      if(!live)break;
+      // Two nearby walls may connect only around the far end of a
+      // shaft. Before stopping across a gap, look for that long way round.
+      if(i+1===limit&&best===Infinity&&(route.left<1||e.route&&e.route.reaches))limit=4096;
+    }
+    route.reaches=best<Infinity;
+    return route;
+  }
+
+  // Sweep the body smoothly through a quarter turn around a planted foot.
+  // The handedness is independent of screen direction on ceilings.
+  function watchPose(e,a,u,h) {
+    var side=u<0?-1:1, turn=watchTurn(a,side);
+    var distance=TILE*.5+turn*h-Math.abs(u);
+    var angle=Math.atan2(a.ny,a.nx);
+    e.toeOffset=0;
+    if(turn>0&&distance<h){
+      // The body collider rounds the square corner; legs sweep an arc
+      // against the actual rock with the outermost toe as their pivot.
+      angle+=side*Math.atan2(h-distance,h);
+      e.toeOffset=h-Math.hypot(h,h-distance);
+    }else if(turn<0){
+      // Lift the rear of the shell away from the wall while the front
+      // feet reach around a concave turn. Ease back onto the new face.
+      var blend=Math.max(0,Math.min(1,1-distance/(TILE*.5-h)));
+      angle-=side*blend*Math.PI*.25;
+      e.toeOffset=5.8*blend*blend*(3-2*blend);
+    }
+    e.nx=Math.cos(angle);e.ny=Math.sin(angle);
+    e.angle=angle+e.dir*Math.PI*.5;
+  }
+
+  function watchFall(e,t,h) {
+    e.clinging=false;e.rim=e.route=null;e.toeOffset=0;
+    var wet=e.submerged?1:e.wet||0;
+    var x=e.x,y=e.y;
+    var vx=e.vx*Math.exp(-wet*5*t),vy=Math.min(550-445*wet,e.vy+(830-615*wet)*t);
+    watchSlide(e,vx*t,vy*t,h);
+    e.vx=(e.x-x)/t;e.vy=(e.y-y)/t;
+    if(e.sky&&e.y+h>=SKY_ROWS*TILE-.001)e.sky=false;
+    if(Math.abs(e.vx)+Math.abs(e.vy)>.01)e.angle=Math.atan2(e.vy,e.vx);
+    if(vy>0&&e.vy<vy-.001){
+      e.vx=e.vy=0;e.clinging=true;e.nx=0;e.ny=-1;
+      e.angle=e.dir<0?Math.PI:0;
+    }
+  }
+
+  function watchMoveFoe(e,dt,speed) {
+    if(!(dt>0))return;
+    var h=watchFoeRadius(e);
+    var steps=Math.ceil(dt*Math.max(75,speed/8)),t=dt/steps;
+    for(var i=0;i<steps;i++){
+      var a=!e.sky&&e.clinging!==false&&watchGrip(e,h);
+      if(!a){watchFall(e,t,h);continue;}
+      e.clinging=true;
+      var x=e.x,y=e.y,u=watchAlong(a,x,y);
+      if(speed>0){
+        var p=watchPathField(),route=e.route;
+        if(p&&(!route||route.rev!==p.rev||
+            route.left<TILE&&Math.abs(route.x-watchTargetX)+Math.abs(route.y-watchTargetY)>4))
+          route=e.route=watchTrace(e,a,p,h);
+        if(p&&route){
+          var step=Math.min(speed*t,route.left);
+          if(step>0){
+            var sign=e.dir=route.dir, turn=watchTurn(a,sign);
+            var end=TILE*.5+turn*h;
+            u+=sign*step;
+            e.stride=(e.stride||0)+step;
+            route.left-=step;
+            if(sign*u>=end){
+              var over=sign*u-end;
+              // Sky intruders release their grip over an open shaft.
+              // A local crawler follows the wall down at its usual pace.
+              if(e.fromSky&&a.ny===-1&&turn===1&&watchTargetY>y+h){
+                e.x=(a.c+.5)*TILE+sign*end;
+                e.vx=e.vy=0;
+                watchFall(e,t,h);continue;
+              }
+              watchRound(a,sign,turn);
+              u=sign*(over-end);
+            }
+            e.x=(a.c+.5)*TILE-a.nx*(TILE*.5-h)-a.ny*u;
+            e.y=(a.r+.5)*TILE-a.ny*(TILE*.5-h)+a.nx*u;
+          }
+        }
+      }
+      e.vx=(e.x-x)/t;e.vy=(e.y-y)/t;
+      watchPose(e,a,u,h);
     }
   }

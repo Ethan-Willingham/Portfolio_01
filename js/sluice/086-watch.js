@@ -23,7 +23,8 @@
     var clean=Object.assign({},watch,{foes:[],towers:[]});
     watch.foes.forEach(function(e){
       if(e.hp>0)clean.foes.push({kind:e.kind,id:e.id,x:e.x,y:e.y,vx:e.vx,vy:e.vy,dir:e.dir,
-        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,face:e.site?e.site.face:0,intro:!!e.intro,age:e.age});
+        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,face:e.site?e.site.face:0,intro:!!e.intro,
+        falling:e.clinging===false,soak:e.soak||0,age:e.age});
     });
     watch.towers.forEach(function(t){
       clean.towers.push({x:t.x,y:t.y,id:t.id,kind:t.kind,crew:t.crew,down:t.down});
@@ -68,6 +69,8 @@
       serial=Math.max(serial,e.id+1);
       if(a.kind==='roach')e.maxHp=Math.min(90,a.maxHp>>>0||e.maxHp);
       e.hp=Math.min(e.maxHp,a.hp);e.age=Number.isFinite(a.age)?a.age:0;
+      if(a.falling)e.clinging=false;
+      if(Number.isFinite(a.soak))e.soak=Math.max(0,Math.min(3.2,a.soak));
       if(a.spawn>0&&!e.fromSky&&Number.isInteger(a.face)&&a.face){
         var site=watchBurrowSite(Math.floor(e.y/TILE),Math.floor(e.x/TILE),a.face);
         if(site){
@@ -134,7 +137,8 @@
     e.site=site;e.spawn=duration;
     e.x=site.x+site.nx*watchFoeRadius();e.y=site.y+site.ny*watchFoeRadius();
     e.angle=Math.atan2(site.ty,site.tx);
-    e.dir=site.tx||site.ty*site.nx;
+    e.clinging=true;e.nx=site.nx;e.ny=site.ny;
+    e.dir=site.face>0?1:-1;
   }
   function watchBurrow(x,y){
     var r=Math.floor(y/TILE),c=Math.floor(x/TILE);
@@ -152,7 +156,7 @@
     if(!site)return;
     if(!getTileObj(site.r,site.c)){
       // Cutting away the lip frees the creature immediately.
-      e.site=null;e.spawn=0;return;
+      e.site=null;e.spawn=0;e.clinging=false;return;
     }
     var t=WATCH_EMERGE-e.spawn;
     if(typeof watchEarthBurst==='function'){
@@ -168,9 +172,12 @@
   function watchHit(e,dmg,x,y,source,tower){
     if(!e||e.hp<=0)return;
     e.hp=Math.max(0,e.hp-dmg);e.hit=.14;e.wound=1.3;
-    watchBurst(e.x,e.y,'#79513d',e.hp?4:12);
     var local=Math.abs(e.x-player.x)<450&&Math.abs(e.y-player.y)<340;
-    if(local)sfxPlay(e.hp?'enemy-hit':'obstacle-hit',{gain:e.hp?.36:.56,pan:sfxPanAt(e.x)});
+    var split=!e.hp&&(source==='drill'||source==='water');
+    if(local&&!split){
+      watchBurst(e.x,e.y,'#79513d',e.hp?4:12);
+      sfxPlay(e.hp?'enemy-hit':'obstacle-hit',{gain:e.hp?.36:.56,pan:sfxPanAt(e.x)});
+    }
     if(e.hp){
       if(source==='drill'||source==='bell'||source==='blast'){
         e.stun=source==='bell'?.36:.13;e.wind=0;
@@ -181,7 +188,8 @@
     var amount=e.fromSky?2:1;
     watch.plates+=amount;watch.kills++;
     if(tower){tower.down++;watch.defended++;}
-    if(local){
+    if(local&&split)watchBreak(e,source,x,y,amount);
+    else if(local){
       watchFX('loot',e.x,e.y-12,0,-19,'#ffdfa5',1.32,'+'+amount+(amount===1?' plate':' plates'));
       sfxPlay('ring-collect',{gain:.35,pan:sfxPanAt(e.x)});
     }
@@ -191,10 +199,12 @@
   }
   function watchPush(e,dx,dy,amount){
     var d=Math.hypot(dx,dy)||1;
+    var x=e.x,y=e.y;
     for(var j=0;j<amount;j+=3){
       var step=Math.min(3,amount-j)/d;
       watchSlide(e,dx*step,dy*step,watchFoeRadius(e));
     }
+    if(e.clinging&&((e.x-x)*e.nx+(e.y-y)*e.ny>.01))e.clinging=false;
   }
   function watchBlast(x,y,large){
     if(!watch||!watch.seen||bathMode||lunarActive)return;
@@ -266,7 +276,7 @@
 
   function watchBite(e,x,y,dt){
     var dx=x-e.x,dy=y-e.y,d=Math.hypot(dx,dy);
-    if(e.sky||e.stun>0)return;
+    if(e.sky||e.stun>0||e.clinging===false){e.wind=0;return;}
     if(e.wind>0){
       e.wind=Math.max(0,e.wind-dt);
       if(!e.wind){
@@ -284,7 +294,7 @@
     }
     if(e.recover<=0&&d<=20&&watchClear(e.x,e.y,x,y)){
       e.wind=.55;
-      e.angle=Math.atan2(dy,dx);
+      if(!e.clinging)e.angle=Math.atan2(dy,dx);
       sfxPlay('drill-bounce',{rate:1.47,gain:.28,pan:sfxPanAt(e.x)});
     }
   }
@@ -304,17 +314,17 @@
         }
         continue;
       }
-      if(e.stun>0||e.wind>0)continue;
-      var speed=23;
-      if(Math.hypot(e.x-x,e.y-y)>15||e.sky){
-        var queue=false;
-        for(var j=0;j<i;j++){
-          var other=list[j];
-          if(other.hp>0&&Math.abs(e.x-other.x)<17&&Math.abs(e.y-other.y)<17&&
-             Math.hypot(other.x-x,other.y-y)<Math.hypot(e.x-x,e.y-y)){queue=true;break;}
-        }
-        if(!queue||e.sky)watchMoveFoe(e,dt,speed*(e.slow>0?.31:1));
+      var wetSpeed=typeof watchWetTick==='function'?watchWetTick(e,dt):1;
+      if(e.hp<=0)continue;
+      var speed=23*wetSpeed*(e.slow>0?.31:1);
+      if(e.stun>0||e.wind>0||Math.hypot(e.x-x,e.y-y)<=15)speed=0;
+      for(var j=0;speed>0&&j<i;j++){
+        var other=list[j];
+        if(other.hp>0&&!other.spawn&&Math.hypot(e.x-other.x,e.y-other.y)<17&&
+           Math.hypot(other.x-x,other.y-y)<Math.hypot(e.x-x,e.y-y))speed=0;
       }
+      // A stationary roach still loses its footing if its tile is mined.
+      watchMoveFoe(e,dt,speed);
       // A real jet of air can buy room to escape or let a fuse burn down.
       if(p4Fan.power>0&&!e.sky){
         var push=p4FanForce(e.x,e.y);
@@ -387,6 +397,7 @@
   }
   function watchCutter(dt,x,y){
     var run=watchRun;
+    run.kick=Math.max(0,run.kick-dt);
     run.cut=Math.max(0,run.cut-dt);run.arm=Math.max(0,run.arm-dt);
     var e=watchNearest(x,y,47);
     if(e&&!run.cut&&!roverMode&&player.fuel>0){
@@ -401,8 +412,9 @@
         if(keys.e||keys.E)run.fighting=true;
         run.cut=.42-.026*upgrades.drillLevel;run.arm=.24;
         if(!drilling&&Math.abs(dx)>7)player.dir=dx>0?1:-1;
-        run.target=e;run.reach=Math.min(33,Math.max(12,Math.hypot(dx,dy)-6));
-        run.aim=Math.atan2(dy,dx-(player.dir<0?-6:6));
+        var side=dx-player.dir*6.8,height=dy-2.2;
+        run.target=e;run.reach=Math.min(40,Math.max(12,Math.hypot(side,height)-5));
+        run.aim=Math.atan2(height,side);
         run.impact=.076;
         sfxPlay('drill-bounce',{gain:.55,rate:1.28});
       }
@@ -425,7 +437,16 @@
     a.stroke=null;
     a.angle+=drillAngleDelta(a.angle,r.aim)*(1-Math.exp(-49*dt));
     a.extension=.82;a.reach=8+(r.reach-8)*Math.min(1,phase*4,(1-phase)*2.7);
-    a.withdraw=0;spinDrill(34+upgrades.drillLevel*3,dt);
+    // The drum labours for the first few teeth, then breaks through and
+    // springs back. Only the arm recoils. The vehicle and world keep moving.
+    var torque=1;
+    if(r.kick>0){
+      var t=.154-r.kick;
+      var bite=Math.min(1,t/.042),release=Math.min(1,Math.max(0,(t-.07)/.05));
+      a.reach+=(-2.2*bite+6.4*release)*Math.min(1,r.kick/.038);
+      torque=.45+1.25*release;
+    }
+    a.withdraw=0;spinDrill((34+upgrades.drillLevel*3)*torque,dt);
     return true;
   }
   function watchTick(dt){
@@ -459,11 +480,13 @@
     for(i=run.fx.length-1;i>=0;i--){
       var f=run.fx[i];f.left-=dt;
       if(f.left<=0){run.fx.splice(i,1);continue;}
+      if(f.kind==='break')watchBreakStep(f,dt);
       if(f.kind==='chip'||f.kind==='loot'){
         f.x+=f.u*dt;f.y+=f.v*dt;
         if(f.kind==='chip')f.v+=290*dt;
       }
     }
+    if(typeof watchWetEffects==='function')watchWetEffects(dt);
     if(run.dirty&&!gameOver){run.dirty=false;saveNow('watch');}
   }
 
@@ -488,6 +511,14 @@
       for(var x=c-7;x<=c+7;x++)dig(r,x);
     player.y=player.renderY=(SKY_ROWS+6)*TILE-PLAYER_H;
     player.x=player.renderX=(c+.5)*TILE-PLAYER_W/2;
+    watchPreparePool(c,dig);
+    // A world-seed cave can split the practice floor. Keep the first
+    // drill demonstration within reach, even over a deep random crevice.
+    if(!watchPool){
+      for(var dx=0;dx<=5;dx++){
+        if(!world[SKY_ROWS+6][c+dx])world[SKY_ROWS+6][c+dx]=DIRT_PROTO;
+      }
+    }
     cam.snap=true;lightingInit();
     upgrades.drillLevel=2;
     bombsSmall=8;bombsLarge=6;
@@ -500,6 +531,7 @@
   }
   function watchStartPractice(){
     if(!SAVE_DISABLED||!watchPractice)return;
+    if(watchStartPool())return;
     // Keep the first burrow clear of the touch pad and the zoomed edges.
     for(var offset=isMobile?3:5;offset>=2;offset--)
       if(watchBurrow(player.x+PLAYER_W/2+offset*TILE,player.y+PLAYER_H-TILE/2))break;

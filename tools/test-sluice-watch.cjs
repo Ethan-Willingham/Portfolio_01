@@ -9,7 +9,7 @@ const math=Object.create(Math);
 let seed=52;
 math.random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
 const s=vm.createContext({
-  Math:math, TILE:tile, SKY_ROWS:sky, COLS:70, TOTAL_ROWS:200, PLAYER_W:22, PLAYER_H:26,
+  Math:math, window:{},combatReduceMotion:false, TILE:tile, SKY_ROWS:sky, COLS:70, TOTAL_ROWS:200, PLAYER_W:22, PLAYER_H:26,
   document:{documentElement:{hasAttribute:()=>false}},location:{search:''},
   ENABLE_BATH:true, ENABLE_COMBAT:false, isMobile:false, gamePaused:false, gameWon:false,
   bathMode:false,bathFading:false,lunarActive:false,softPlayEnabled:false,shopState:'closed',
@@ -21,7 +21,7 @@ const s=vm.createContext({
 });
 const collision=read('070-collision-liquids');
 vm.runInContext(collision.slice(0,collision.indexOf('  // ----- Surface fireplace')),s);
-for(const file of ['061-store','086-watch-crew','086-watch-path','086-watch'])
+for(const file of ['061-store','086-watch-break','086-watch-crew','086-watch-path','086-watch-pool','086-watch'])
   vm.runInContext(read(file),s,{filename:file});
 const air=(c,r)=>s.world[r][c]=null;
 const place=depth=>{s.player.y=(sky+depth)*tile-s.PLAYER_H;};
@@ -136,6 +136,38 @@ s.watchHit(e,12,x,y,'blast');assert.equal(w.plates,1,'no double credit');
 s.dpad.right=false;s.watchRun.grace=0;s.player.hull=1;foe(18);tick(38);
 assert(s.gameOver);assert.equal(s.death.type,'swarm');assert.equal(s.death.foe,'roach');
 
+// A drill finish is paid immediately, even if interrupted by a reload.
+// The departing wing covers are visual, collide with real rock, and do
+// not keep a dead enemy alive, block the cutter or pay a second time.
+for(const quiet of [false,true]){
+  w=setup();w.seen=true;w.next=100;s.combatReduceMotion=quiet;
+  const target=foe(38);
+  s.watchHit(target,2,x,y,'drill');
+  const f=s.watchRun.fx.find(p=>p.kind==='break');
+  assert(f&&f.drill&&!f.paid);
+  assert.equal(f.parts.length,quiet?3:23);
+  assert.equal(f.parts.some(p=>p.hot),!quiet);
+  assert.equal(s.watchNearest(x,y,300),null);
+  assert.equal(s.watchSave().foes.length,0);
+  assert.equal(s.watchSave().plates,1);
+  tick(3);assert(f.age<f.split);
+  s.gamePaused=true;tick(90);s.gamePaused=false;
+  assert(f.age<f.split,'pause holds the strike');
+  for(let i=0;i<56;i++){
+    tick();
+    for(const p of f.parts){
+      assert(Number.isFinite(p.x+p.y+p.a));
+      assert(!s.tileAt(Math.floor(p.y/tile),Math.floor(p.x/tile)),'chips cannot pass through walls');
+    }
+  }
+  assert(f.paid&&s.watchRun.fx.some(f=>f.word==='+1 plate'));
+  assert.equal(w.plates,1);
+  tick(75);
+  assert.equal(s.watchRun.fx.length,0);
+}
+s.combatReduceMotion=false;
+console.log('PASS drill impact, debris collisions, quiet mode, one plate and effect cleanup');
+
 // Blockers include a wall touched only at a diagonal corner.
 w=setup();w.seen=true;
 e=foe(70,10);
@@ -235,3 +267,31 @@ assert.equal(s.watch.foes.length,0,'do not spawn another pair while the miner is
 s.watchRestore(null);
 assert.equal(s.watchSave(),null,'a pre-combat save starts quiet');
 console.log('PASS save round trips, bounded upgrades, single crew assignment, death cleanup and town respite');
+
+// Dry practice must be repeatable even if a random crack straddles
+// the drill lane. The pool is available only in disposable practice.
+Object.assign(s,{watchPractice:true,SAVE_DISABLED:true,terrainClearedKinds:{},
+  cam:{},lightingInit(){},skySlimeSerial:0,DIRT_PROTO:{type:'dirt'},STONE_PROTO:rock,
+  LIQUID_CELL:3,LIQUID_PDELTA:.4,addLiquidParticle(){}});
+for(const mobile of [false,true]){
+  s.isMobile=mobile;s.location.search='?patrol=1';w=setup();
+  for(let i=0;i<5;i++)air(col+i,sky+6);
+  s.watchPreparePractice();
+  s.keys.e=true;tick(60*10);
+  assert.equal(w.kills,1);
+  assert.equal(w.plates,15);
+  s.location.search='?patrol=1&pool=1';w=setup();
+  s.watchPreparePractice();tick(60);
+  assert.equal(w.foes.length,2);
+  assert.equal(w.foes[1].site.ny,1,'overhead patrol');
+  assert.equal(s.tileAt(s.watchPool.r+1,s.watchPool.lip-1),null);
+  s.SAVE_DISABLED=false;
+  w=setup();
+  const uncut=s.world[sky+3][col+1];
+  s.watchPreparePractice();s.watchStartPractice();
+  assert.equal(w.foes.length,0);
+  assert.equal(s.world[sky+3][col+1],uncut);
+  assert.equal(w.plates,0);
+  s.SAVE_DISABLED=true;
+}
+console.log('PASS drill demonstration over a crevice and flooded practice on both layouts');

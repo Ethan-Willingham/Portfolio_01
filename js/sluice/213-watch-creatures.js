@@ -12,7 +12,8 @@
 
   // Roaches run almost flush to the rock. A low shield hides the
   // head. The long feelers probe ahead independently even at a standstill.
-  function watchRoach(t, phase, step, wind, impact, broken) {
+  function watchRoach(t, phase, step, wind, impact, broken, curl, feel) {
+    curl=curl||0;feel=feel||0;
     var edge='#140f11', flash=impact>.42;
     ctx.save();
     ctx.translate(1.5*wind-1.6*impact,5.1+Math.cos(phase*2)*step*.22);
@@ -22,6 +23,8 @@
         var stroke=phase+((i===1)===(side===1)?Math.PI:0);
         var x=-6+i*5, foot=x-7+i*4+Math.sin(stroke)*step*2.4;
         var y=(side===1?5.7:4.4)-Math.max(0,Math.cos(stroke))*step*1.7;
+        foot+=(x-3-foot)*curl;
+        y-=curl*(i===1?6:4);
         ctx.beginPath();ctx.moveTo(x,1);
         ctx.lineTo(x-2+i,side===1?1.7:2.35);ctx.lineTo(foot,y);
         ctx.lineTo(foot+(i===2?2:-2),y-.15);
@@ -34,8 +37,9 @@
     for(var a=0;a<2;a++){
       var tip=27-a*3+1.5*Math.sin(t*2.8+a*2);
       var lift=-3.5-a*6+2.4*Math.sin(t*4.2-a*1.6)-wind*3;
+      tip-=curl*(9+a*4)+feel*(14-a*3);lift-=curl*(10-a*4)+feel*(10-a*3);
       ctx.beginPath();ctx.moveTo(10,1);
-      ctx.bezierCurveTo(15,-2-a*3,tip-7,lift-3,tip,lift);
+      ctx.bezierCurveTo(15+curl*6,-2-a*3,tip-7+curl*8+feel*9,lift-3+feel*7,tip,lift);
       ctx.lineWidth=1.9;ctx.strokeStyle=edge;ctx.stroke();
       ctx.lineWidth=1;ctx.strokeStyle=wind>.35?'#ffc073':'#b38762';ctx.stroke();
     }
@@ -176,18 +180,42 @@
     var impact=Math.min(1,(e.hit||0)/.14);
     var broken=e.hp*2<=e.maxHp;
     var ang=Number.isFinite(e.angle)?e.angle:(e.dir<0?Math.PI:0);
-    if (ang===0 && e.dir<0) ang=Math.PI;
+    if (!e.clinging && ang===0 && e.dir<0) ang=Math.PI;
     var facing=Math.cos(ang);
     ctx.save();ctx.translate(e.x,e.y);
+    if(e.clinging&&e.toeOffset)ctx.translate(e.nx*e.toeOffset,e.ny*e.toeOffset);
     ctx.scale(WATCH_ROACH_SCALE,WATCH_ROACH_SCALE);
     ctx.lineJoin='round';ctx.lineCap='round';
     if (e.sky) watchFoeEntry(t,e.vx,e.vy);
     ctx.rotate(ang);
-    if (facing<-.001 || (Math.abs(facing)<=.001 && e.dir<0)) ctx.scale(1,-1);
-    if (!fold && Math.abs(e.vy)<135) {
+    if (e.clinging) ctx.scale(1,e.dir);
+    else if (facing<-.001 || (Math.abs(facing)<=.001 && e.dir<0)) ctx.scale(1,-1);
+    if (!fold && e.clinging) {
       ctx.fillStyle='rgba(10,5,16,.42)';
       ctx.beginPath();ctx.ellipse(0,11,11,2.55,0,0,Math.PI*2);ctx.fill();
     }
-    watchRoach(t,phase,step,wind,impact,broken);
+    // The antennae reach the next wall first. Sweep up the rock, then
+    // unbend as the hind legs finish turning onto the new surface.
+    var feel=0;
+    if(e.clinging&&e.rim){
+      var u=e.dir*watchAlong(e.rim,e.x,e.y);
+      if(watchTurn(e.rim,e.dir)<0)feel=watchEaseIn(-8,5,u);
+      if(u<0&&watchTurn(e.rim,-e.dir)<0)feel=Math.max(feel,watchEaseIn(0,6.9,-u));
+    }
+    watchRoach(t,phase,e.clinging===false?0:step,wind,impact,broken,0,feel);
+    if(e.wet>.08){
+      ctx.save();ctx.translate(1.5*wind-1.6*impact,5.1-wind*1.25);
+      ctx.rotate(-.11*wind+.06*impact);
+      ctx.globalAlpha*=e.wet;
+      watchPlate('M-13 .5Q-9 -6 2 -5L1 -3Q-6 -3 -13 .5Z','#90cbd2');
+      watchPlate('M-11 -1L-7 -3.5M-5 -4L.2 -4.8M3 -4.8Q7 -5 9 -1',null,'#f8ffff',1.55);
+      watchPlate('M-11 .9L-4 .5M10 -.2L10.5 1.4',null,'#ffd387',1.25);
+      if(e.submerged){
+        var air=Math.max(0,1-e.soak/3.2);
+        ctx.translate(-3,-5);ctx.scale(air+.01,.65*air+.01);
+        watchPlate('M-4 0Q-2 -4 2 -3Q5 -3 5 0Z','#afdfe7','#fff',1);
+      }
+      ctx.restore();
+    }
     ctx.restore();
   }

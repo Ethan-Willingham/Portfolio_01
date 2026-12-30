@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.0.7';
+  var GAME_VERSION = 'v33.1.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -33071,6 +33071,93 @@
       };
     }
   } catch (e) {}
+  // A finishing stroke has three parts. The teeth catch for a moment,
+  // separate the wing covers, then spit the recoverable plate back to the cab.
+  // Only the visual travels. The reward is already in the checkpoint.
+  function watchBreak(e,source,x,y,amount){
+    var drill=source==='drill',quiet=combatReduceMotion;
+    var d=Math.hypot(e.x-x,e.y-y)||1;
+    var nx=e.clinging?e.nx:0,ny=e.clinging?e.ny:-1;
+    var ax=drill?(e.x-x)/d:nx,ay=drill?(e.y-y)/d:ny;
+    var wet=drill?e.wet||0:1;
+    var toe=e.clinging?e.toeOffset||0:0;
+    var f={kind:'break',x:e.x+toe*nx,y:e.y+toe*ny,ax:ax,ay:ay,nx:nx,ny:ny,
+      dir:e.dir,angle:e.angle,phase:(e.stride||0)*.44+(e.id%9)*.71,
+      time:watchRun.time+(e.id%13)*.47,wet:wet,drill:drill,
+      quiet:quiet,dim:quiet||!!(window.SluiceOptions&&window.SluiceOptions.lowFlash),
+      age:0,life:1.22,left:1.22,split:drill?.082:.29,amount:amount,parts:[]};
+    var seed=(e.id*69069+17)>>>0;
+    function rand(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296;}
+    // Pieces inherit the direction of the blow, but the rock deflects
+    // the shell upwards on a floor or sideways in a narrow shaft.
+    var count=quiet?3:drill?23:5;
+    for(var i=0;i<count;i++){
+      var plate=i===0,wing=i<4,hot=i>=4&&i<10&&!f.dim&&wet<.55;
+      // Stagger the two dark wing tips and the lighter head shield so
+      // they shear apart even when the cutter is parallel to the ground.
+      var side=(i%2?1:-1)*(8+rand()*(wing?35:96));
+      var push=hot?110+rand()*168:rand()*180-20;
+      var lift=hot?rand()*183:32+rand()*95;
+      if(i===0){push=48;lift=102;side=0;}
+      if(i===1){push=24;lift=112;}
+      if(i===2){push=142;lift=62;}
+      if(i===3){push=89;lift=129;}
+      var gain=(quiet?.38:1)*(1-.4*wet);
+      var u=(ax*push-ay*side+nx*lift)*gain;
+      var v=(ay*push+ax*side+ny*lift-(plate?94:22))*gain;
+      var radius=plate?4.2:wing?2.6:hot?.35:.6+rand()*.85;
+      f.parts.push({x:e.x-nx*3,y:e.y-ny*3,u:u,v:v,r:radius,
+        a:e.angle,spin:(i%2?-1:1)*(9+rand()*14)*gain,hot:hot,
+        life:plate?.82:hot?.095+rand()*.135:wing?.72+rand()*.18:.32+rand()*.35});
+    }
+    if(drill){
+      watchRun.kick=quiet?0:.154;
+      if(!quiet&&typeof _hapPulse==='function')_hapPulse(.45,.72,68);
+      sfxPlay('enemy-hit',{gain:.73,rate:.79,pan:sfxPanAt(e.x)});
+    }
+    // Leave room for a finishing hit even during a volley of tower sparks.
+    if(watchRun.fx.length>=112)watchRun.fx.shift();
+    watchRun.fx.push(f);
+  }
+
+  function watchBreakStep(f,dt){
+    var old=f.age;
+    f.age+=dt;
+    var t=f.age-f.split;
+    if(t<=0)return;
+    if(old<f.split&&f.drill)
+      sfxPlay('drill-break-stone',{gain:.52-.22*f.wet,rate:1.39,pan:sfxPanAt(f.x)});
+    // Clip every fragment against the changing mine, including newly cut
+    // gaps. A wet casing sheds most of its momentum on the first bounce.
+    var elapsed=Math.min(dt,t),steps=Math.max(1,Math.ceil(elapsed*120));
+    var h=elapsed/steps, drag=Math.exp(-h*(.94+3.7*f.wet));
+    for(var i=0;i<f.parts.length;i++){
+      var p=f.parts[i];
+      if(t>p.life)continue;
+      for(var j=0;j<steps;j++){
+        p.u*=drag;p.v=p.v*drag+(p.hot?280:645-360*f.wet)*h;
+        var x=p.x+p.u*h,y=p.y+p.v*h;
+        watchSlide(p,p.u*h,p.v*h,p.r);
+        if(Math.abs(p.x-x)>.0001){p.u*=-.42;p.spin*=-.63;}
+        if(Math.abs(p.y-y)>.0001){
+          p.v=Math.abs(p.v)>32?-p.v*(.4-.21*f.wet):0;
+          p.u*=.78;p.spin*=.57;
+        }
+        p.a+=p.spin*h;
+      }
+    }
+    if(!f.paid&&t>=(f.drill?.69:.48)){
+      f.paid=true;
+      var cx=f.x,cy=f.y;
+      if(f.collect){cx=player.x+PLAYER_W/2;cy=player.y+PLAYER_H/2;}
+      watchFX('loot',cx,cy-16,0,-18,'#ffe3a1',.96,'+'+f.amount+(f.amount===1?' plate':' plates'));
+      sfxPlay('ring-collect',{gain:.32,pan:sfxPanAt(cx),rate:1.15});
+    }
+    if(f.drill&&!f.paid&&t>=.33){
+      var plate=f.parts[0],tx=player.x+PLAYER_W/2,ty=player.y+PLAYER_H/2;
+      f.collect=!f.quiet&&Math.hypot(tx-plate.x,ty-plate.y)<128&&watchClear(plate.x,plate.y,tx,ty);
+    }
+  }
   // A paid bath earns a guest's help even after they ride the wind home.
   // Keep their appearance and identity, never the live solver or a payout.
   function watchCrewRecord(s) {
@@ -33203,6 +33290,7 @@
     if (p.age < .4 && (p.root === root ||
         (p.age < .09 && p.slot[root] && p.depth[p.slot[root] - 1] <= 2))) return p;
     for (var i = 0; i < p.count; i++) p.slot[p.cells[i]] = 0;
+    p.rev = (p.rev || 0) + 1;
     p.age = p.head = 0;
     p.root = p.cells[0] = p.parent[0] = root;
     p.count = p.slot[root] = 1;
@@ -33317,59 +33405,262 @@
       else e.y += dy;
     }
   }
-  function watchMoveFoe(e, dt, speed) {
-    if (!(dt > 0)) return;
-    var h = watchFoeRadius(e);
-    var p = null, x0 = e.x, y0 = e.y;
-    var steps = Math.ceil(dt * Math.max(75, speed / 8)), t = dt / steps;
-    for (var i = 0; i < steps; i++) {
-      var x = e.x, y = e.y;
-      var r = Math.floor(y / TILE), c = Math.floor(x / TILE);
-      var cell = r * COLS + c;
-      if (!e.sky && !p && r >= SKY_ROWS - 1) {
-        p = watchPathField();
-        if (p) watchExplore(p, cell);
+
+  // Follow the boundary of the solid tiles expanded by the crawler's
+  // half-width. There are only two exits from any exposed edge. A straight
+  // run ends at the tile boundary; an inside corner ends one radius before
+  // it, and an outside corner wraps one radius beyond. The resulting track
+  // never cuts through a diagonal corner, or crosses empty air between banks.
+  // A rim stores the AIR cell and its normal. +u follows (-ny,nx).
+  function watchTurn(a, sign) {
+    var c=a.c-sign*a.ny, r=a.r+sign*a.nx;
+    if(tileAt(r,c))return -1;
+    return tileAt(r-a.ny,c-a.nx)?0:1;
+  }
+  function watchRound(a, sign, turn) {
+    var tx=-sign*a.ny, ty=sign*a.nx;
+    if(turn>=0){a.c+=tx-turn*a.nx;a.r+=ty-turn*a.ny;}
+    if(turn){a.nx=turn*tx;a.ny=turn*ty;}
+  }
+  function watchAlong(a,x,y) {
+    return (y-(a.r+.5)*TILE)*a.nx-(x-(a.c+.5)*TILE)*a.ny;
+  }
+  function watchGap(a,x,y) {
+    return (x-(a.c+.5)*TILE)*a.nx+(y-(a.r+.5)*TILE)*a.ny+TILE*.5;
+  }
+
+  // Recover the feet after a save, a knockback, or a change in the rock.
+  // A legacy crawler saved in the centre of a one-tile tunnel gets a
+  // one-time grip. Once a miner removes the support, only gravity acts.
+  function watchGrip(e,h) {
+    var a=e.rim, u;
+    if(a&&tileAt(a.r-a.ny,a.c-a.nx)&&!tileAt(a.r,a.c)&&
+       Math.abs(watchGap(a,e.x,e.y)-h)<.001){
+      u=watchAlong(a,e.x,e.y);
+      if(Math.abs(u)<=TILE*.5+watchTurn(a,u<0?-1:1)*h+.001)return a;
+    }
+    e.route=null;
+    var c=Math.floor(e.x/TILE),r=Math.floor(e.y/TILE), best=null, cost=Infinity;
+    var legacy=e.clinging==null&&!e.fromSky;
+    for(var i=0;i<4;i++){
+      var nx=watchNormals[i][0],ny=watchNormals[i][1];
+      var face={r:r,c:c,nx:nx,ny:ny};
+      var gap=watchGap(face,e.x,e.y), d=Math.abs(gap-h);
+      if(d>.001&&!(legacy&&gap<=TILE*.5+.001&&tileAt(r+ny,c+nx)))continue;
+      if(!tileAt(r-ny,c-nx)){
+        // At the outer lip the final foot can still touch the last tile.
+        var side=watchAlong(face,e.x,e.y)<0?-1:1;
+        face.c-=side*ny;face.r+=side*nx;
+        if(d>.001||!tileAt(face.r-ny,face.c-nx)||
+           Math.abs(watchAlong(face,e.x,e.y))>TILE*.5+h+.001)continue;
       }
-      var slot = p && p.slot[cell];
-      if (e.sky || !slot) {
-        // Fall ballistically on entry. In a disconnected passage, wait
-        // where gravity takes us until the player opens a route again.
-        watchSlide(e, e.sky ? e.vx * t : 0, Math.min(550, e.vy + 830 * t) * t, h);
-        if (e.sky && e.y + h >= SKY_ROWS * TILE) e.sky = false;
-      } else {
-        var next = p.parent[slot - 1], nr = Math.floor(next / COLS), nc = next % COLS;
-        var tx = (nc + .5) * TILE, ty = (nr + .5) * TILE;
-        if (next === cell) {
-          // Stay inside the final cell even when the rig is right on a lip.
-          tx = Math.min((c + 1) * TILE - h, Math.max(c * TILE + h, watchTargetX));
-          ty = Math.min((r + 1) * TILE - h, Math.max(r * TILE + h, watchTargetY));
-        } else if (r === nr && tileAt(r + 1, nc)) {
-          ty = (r + 1) * TILE - h;
-        } else if (nr < r || (nr > r && !e.fromSky)) {
-          // Local roaches cling to the shaft. Sky arrivals drop into it.
-          if (tileAt(r, c - 1)) tx = c * TILE + h;
-          else if (tileAt(r, c + 1)) tx = (c + 1) * TILE - h;
+      var score=d-(nx*(e.nx||0)+ny*(e.ny||0))*.01;
+      if(score<cost){cost=score;best=face;}
+    }
+    if(best){
+      var adjust=h-watchGap(best,e.x,e.y);
+      e.x+=best.nx*adjust;e.y+=best.ny*adjust;
+    }
+    return e.rim=best;
+  }
+
+  // The open-cell field still finds the nearest shaft and rejects sealed
+  // chambers, but cells are never movement waypoints. Trace both directions
+  // around THIS contour and keep the shortest route into biting distance.
+  // Alternate the two probes so a close target stops both searches early.
+  function watchTrace(e,a,p,h) {
+    var route={rev:p.rev,x:watchTargetX,y:watchTargetY,left:0,dir:e.dir};
+    var cell=a.r*COLS+a.c;
+    watchExplore(p,cell);
+    var slot=p.slot[cell];
+    if(!slot)return route;
+    // A face on the next tile can be closer to the rig than a face in
+    // its own cell, especially with the rig straddling a seam.
+    watchExplore(p,null,2);
+    // The road has no ceiling. A sky arrival can just follow the surface
+    // toward the next shaft instead of tracing the entire valley wall.
+    var next=p.parent[slot-1];
+    if(e.fromSky&&a.r===SKY_ROWS-1&&a.ny===-1&&watchTargetY>=SKY_ROWS*TILE&&Math.abs(next-cell)===1){
+      route.dir=next-cell;
+      route.left=Math.max(0,TILE+TILE*.5-route.dir*watchAlong(a,e.x,e.y));
+      return route;
+    }
+    var best=Infinity, nearest=Infinity;
+    var probes=[probe(1),probe(-1)];
+    function probe(sign){
+      return {r:a.r,c:a.c,nx:a.nx,ny:a.ny,sign:sign,walked:0,
+        start:sign*watchAlong(a,e.x,e.y)};
+    }
+    // Bounded on very long valley contours. A fresh probe on the next
+    // field update follows the best reachable section of the old route.
+    var limit=Math.min(4096,128+p.depth[slot-1]*3);
+    var targetRow=Math.floor(p.root/COLS),targetCol=p.root%COLS;
+    for(var i=0;i<limit;i++){
+      var live=false;
+      for(var k=0;k<2;k++){
+        var b=probes[k];
+        if(b.walked>=best)continue;
+        live=true;
+        var s=b.sign, turn=watchTurn(b,s), end=TILE*.5+turn*h;
+        var aim=s*watchAlong(b,watchTargetX,watchTargetY);
+        var dest=Math.max(b.start,Math.min(end,aim));
+        var gap=watchGap(b,watchTargetX,watchTargetY)-h;
+        var distance=Math.hypot(gap,aim-dest), walked=b.walked+dest-b.start;
+        var j=p.slot[b.r*COLS+b.c];
+        if(j){
+          // Prefer the closest actual point. Penalise detours through
+          // rock so a near face behind a thin wall does not win.
+          var detour=p.depth[j-1]-Math.abs(targetRow-b.r)-Math.abs(targetCol-b.c);
+          var rank=Math.max(0,detour)*TILE+distance;
+          if((distance<=20&&walked<best)||(best===Infinity&&rank<nearest)){
+            if(distance<=20)best=walked;
+            nearest=rank;route.left=walked;route.dir=s;
+          }
         }
-        var step = speed * t;
-        var fall = nr > r && e.fromSky ? Math.min(550, Math.max(0, e.vy) + 830 * t) * t : step;
-        watchSlide(e, Math.max(-step, Math.min(step, tx - x)),
-                    Math.max(-step, Math.min(fall, ty - y)), h);
+        b.walked+=end-b.start;
+        watchRound(b,s,turn);
+        b.start=-end;
+        // The valley has no climbable sky or invisible side rails.
+        if(b.r<SKY_ROWS-1||b.r>=TOTAL_ROWS||
+           b.r===a.r&&b.c===a.c&&b.nx===a.nx&&b.ny===a.ny)b.walked=Infinity;
       }
-      e.vx = (e.x - x) / t;
-      e.vy = (e.y - y) / t;
+      if(!live)break;
+      // Two nearby walls may connect only around the far end of a
+      // shaft. Before stopping across a gap, look for that long way round.
+      if(i+1===limit&&best===Infinity&&(route.left<1||e.route&&e.route.reaches))limit=4096;
     }
-    var dx = e.x - x0, dy = e.y - y0;
-    if (Math.abs(dx) > .01) e.dir = dx < 0 ? -1 : 1;
-    if (Math.abs(dx) + Math.abs(dy) > .01) {
-      e.angle = Math.atan2(dy, dx);
-      // Keep the feet on the wall when moving vertically.
-      if (Math.abs(dy) > Math.abs(dx)) {
-        var side = Math.floor(e.x / TILE), level = Math.floor(e.y / TILE);
-        if (tileAt(level, side - 1)) e.dir = dy > 0 ? 1 : -1;
-        else if (tileAt(level, side + 1)) e.dir = dy > 0 ? -1 : 1;
+    route.reaches=best<Infinity;
+    return route;
+  }
+
+  // Sweep the body smoothly through a quarter turn around a planted foot.
+  // The handedness is independent of screen direction on ceilings.
+  function watchPose(e,a,u,h) {
+    var side=u<0?-1:1, turn=watchTurn(a,side);
+    var distance=TILE*.5+turn*h-Math.abs(u);
+    var angle=Math.atan2(a.ny,a.nx);
+    e.toeOffset=0;
+    if(turn>0&&distance<h){
+      // The body collider rounds the square corner; legs sweep an arc
+      // against the actual rock with the outermost toe as their pivot.
+      angle+=side*Math.atan2(h-distance,h);
+      e.toeOffset=h-Math.hypot(h,h-distance);
+    }else if(turn<0){
+      // Lift the rear of the shell away from the wall while the front
+      // feet reach around a concave turn. Ease back onto the new face.
+      var blend=Math.max(0,Math.min(1,1-distance/(TILE*.5-h)));
+      angle-=side*blend*Math.PI*.25;
+      e.toeOffset=5.8*blend*blend*(3-2*blend);
+    }
+    e.nx=Math.cos(angle);e.ny=Math.sin(angle);
+    e.angle=angle+e.dir*Math.PI*.5;
+  }
+
+  function watchFall(e,t,h) {
+    e.clinging=false;e.rim=e.route=null;e.toeOffset=0;
+    var wet=e.submerged?1:e.wet||0;
+    var x=e.x,y=e.y;
+    var vx=e.vx*Math.exp(-wet*5*t),vy=Math.min(550-445*wet,e.vy+(830-615*wet)*t);
+    watchSlide(e,vx*t,vy*t,h);
+    e.vx=(e.x-x)/t;e.vy=(e.y-y)/t;
+    if(e.sky&&e.y+h>=SKY_ROWS*TILE-.001)e.sky=false;
+    if(Math.abs(e.vx)+Math.abs(e.vy)>.01)e.angle=Math.atan2(e.vy,e.vx);
+    if(vy>0&&e.vy<vy-.001){
+      e.vx=e.vy=0;e.clinging=true;e.nx=0;e.ny=-1;
+      e.angle=e.dir<0?Math.PI:0;
+    }
+  }
+
+  function watchMoveFoe(e,dt,speed) {
+    if(!(dt>0))return;
+    var h=watchFoeRadius(e);
+    var steps=Math.ceil(dt*Math.max(75,speed/8)),t=dt/steps;
+    for(var i=0;i<steps;i++){
+      var a=!e.sky&&e.clinging!==false&&watchGrip(e,h);
+      if(!a){watchFall(e,t,h);continue;}
+      e.clinging=true;
+      var x=e.x,y=e.y,u=watchAlong(a,x,y);
+      if(speed>0){
+        var p=watchPathField(),route=e.route;
+        if(p&&(!route||route.rev!==p.rev||
+            route.left<TILE&&Math.abs(route.x-watchTargetX)+Math.abs(route.y-watchTargetY)>4))
+          route=e.route=watchTrace(e,a,p,h);
+        if(p&&route){
+          var step=Math.min(speed*t,route.left);
+          if(step>0){
+            var sign=e.dir=route.dir, turn=watchTurn(a,sign);
+            var end=TILE*.5+turn*h;
+            u+=sign*step;
+            e.stride=(e.stride||0)+step;
+            route.left-=step;
+            if(sign*u>=end){
+              var over=sign*u-end;
+              // Sky intruders release their grip over an open shaft.
+              // A local crawler follows the wall down at its usual pace.
+              if(e.fromSky&&a.ny===-1&&turn===1&&watchTargetY>y+h){
+                e.x=(a.c+.5)*TILE+sign*end;
+                e.vx=e.vy=0;
+                watchFall(e,t,h);continue;
+              }
+              watchRound(a,sign,turn);
+              u=sign*(over-end);
+            }
+            e.x=(a.c+.5)*TILE-a.nx*(TILE*.5-h)-a.ny*u;
+            e.y=(a.r+.5)*TILE-a.ny*(TILE*.5-h)+a.nx*u;
+          }
+        }
       }
-      e.stride = (e.stride || 0) + Math.hypot(dx, dy);
+      e.vx=(e.x-x)/t;e.vy=(e.y-y)/t;
+      watchPose(e,a,u,h);
     }
+  }
+  // ?patrol=1&pool=1. The west route runs along a low roof. On the
+  // east the same rock face leads down into an ordinary, drainable pool.
+  var watchPool = null;
+  function watchPreparePool(c,dig){
+    watchPool=null;
+    if(!watchPractice||!SAVE_DISABLED||!/[?&]pool=1(?:&|$)/.test(location.search))return;
+    // Keep the far bank inboard of the touch controls.
+    var floor=SKY_ROWS+6,lip=c+(isMobile?3:4);
+    watchPool={c:c,r:floor,lip:lip};
+
+    // Close the west cut before it vents the aquifer. Bridge any random
+    // gaps along both routes, preserving the vein and stone faces.
+    function bank(row,col){
+      if(world[row][col])return;
+      world[row][col]=DIRT_PROTO;
+      delete terrainClearedKinds[row+':'+col];
+    }
+    for(var r=floor-2;r<floor;r++)
+      for(var col=c-7;col<=c-5;col++)bank(r,col);
+    for(var x=c-7;x<=c;x++){
+      if(x>=c-5)bank(floor,x);
+      if(x<c)bank(floor-3,x);
+    }
+    // A stone lining keeps dry soil from absorbing the fill.
+    for(r=floor;r<floor+2;r++){
+      world[r][lip-3]=world[r][lip]=STONE_PROTO;
+      dig(r,lip-2);dig(r,lip-1);
+    }
+    for(x=lip-3;x<=lip;x++)world[floor+2][x]=STONE_PROTO;
+
+    // A finite fill at rest density. All movement uses the normal solver.
+    var step=LIQUID_CELL*LIQUID_PDELTA;
+    for(var py=(floor+2)*TILE-2;py>floor*TILE+6;py-=step)
+      for(var px=(lip-2)*TILE+2;px<lip*TILE-2;px+=step)
+        addLiquidParticle(0,px,py,0,0);
+  }
+
+  function watchStartPool(){
+    if(!watchPool)return false;
+    var c=watchPool.c,r=watchPool.r;
+    watch.fall=36;
+    watchBurrow((watchPool.lip+.5)*TILE,(r-.5)*TILE);
+    // Turn toward the wall at the closed end rather than the open shaft.
+    var left=watchBurrow((c-.5)*TILE,(r-1.5)*TILE);
+    if(left&&left.site.face===-4)watchAttach(left,watchBurrowSite(r-2,c-1,4),WATCH_EMERGE);
+    watchNote('Practice mine   ·   Hold '+(isMobile?'Drill':'E')+' to strike.',4);
+    return true;
   }
   // Valley encounters. The optional old turret course has its own arena and rules.
   var WATCH_FIRST=34, WATCH_FALL=110, WATCH_LIMIT=12;
@@ -33396,7 +33687,8 @@
     var clean=Object.assign({},watch,{foes:[],towers:[]});
     watch.foes.forEach(function(e){
       if(e.hp>0)clean.foes.push({kind:e.kind,id:e.id,x:e.x,y:e.y,vx:e.vx,vy:e.vy,dir:e.dir,
-        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,face:e.site?e.site.face:0,intro:!!e.intro,age:e.age});
+        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,face:e.site?e.site.face:0,intro:!!e.intro,
+        falling:e.clinging===false,soak:e.soak||0,age:e.age});
     });
     watch.towers.forEach(function(t){
       clean.towers.push({x:t.x,y:t.y,id:t.id,kind:t.kind,crew:t.crew,down:t.down});
@@ -33441,6 +33733,8 @@
       serial=Math.max(serial,e.id+1);
       if(a.kind==='roach')e.maxHp=Math.min(90,a.maxHp>>>0||e.maxHp);
       e.hp=Math.min(e.maxHp,a.hp);e.age=Number.isFinite(a.age)?a.age:0;
+      if(a.falling)e.clinging=false;
+      if(Number.isFinite(a.soak))e.soak=Math.max(0,Math.min(3.2,a.soak));
       if(a.spawn>0&&!e.fromSky&&Number.isInteger(a.face)&&a.face){
         var site=watchBurrowSite(Math.floor(e.y/TILE),Math.floor(e.x/TILE),a.face);
         if(site){
@@ -33507,7 +33801,8 @@
     e.site=site;e.spawn=duration;
     e.x=site.x+site.nx*watchFoeRadius();e.y=site.y+site.ny*watchFoeRadius();
     e.angle=Math.atan2(site.ty,site.tx);
-    e.dir=site.tx||site.ty*site.nx;
+    e.clinging=true;e.nx=site.nx;e.ny=site.ny;
+    e.dir=site.face>0?1:-1;
   }
   function watchBurrow(x,y){
     var r=Math.floor(y/TILE),c=Math.floor(x/TILE);
@@ -33525,7 +33820,7 @@
     if(!site)return;
     if(!getTileObj(site.r,site.c)){
       // Cutting away the lip frees the creature immediately.
-      e.site=null;e.spawn=0;return;
+      e.site=null;e.spawn=0;e.clinging=false;return;
     }
     var t=WATCH_EMERGE-e.spawn;
     if(typeof watchEarthBurst==='function'){
@@ -33541,9 +33836,12 @@
   function watchHit(e,dmg,x,y,source,tower){
     if(!e||e.hp<=0)return;
     e.hp=Math.max(0,e.hp-dmg);e.hit=.14;e.wound=1.3;
-    watchBurst(e.x,e.y,'#79513d',e.hp?4:12);
     var local=Math.abs(e.x-player.x)<450&&Math.abs(e.y-player.y)<340;
-    if(local)sfxPlay(e.hp?'enemy-hit':'obstacle-hit',{gain:e.hp?.36:.56,pan:sfxPanAt(e.x)});
+    var split=!e.hp&&(source==='drill'||source==='water');
+    if(local&&!split){
+      watchBurst(e.x,e.y,'#79513d',e.hp?4:12);
+      sfxPlay(e.hp?'enemy-hit':'obstacle-hit',{gain:e.hp?.36:.56,pan:sfxPanAt(e.x)});
+    }
     if(e.hp){
       if(source==='drill'||source==='bell'||source==='blast'){
         e.stun=source==='bell'?.36:.13;e.wind=0;
@@ -33554,7 +33852,8 @@
     var amount=e.fromSky?2:1;
     watch.plates+=amount;watch.kills++;
     if(tower){tower.down++;watch.defended++;}
-    if(local){
+    if(local&&split)watchBreak(e,source,x,y,amount);
+    else if(local){
       watchFX('loot',e.x,e.y-12,0,-19,'#ffdfa5',1.32,'+'+amount+(amount===1?' plate':' plates'));
       sfxPlay('ring-collect',{gain:.35,pan:sfxPanAt(e.x)});
     }
@@ -33564,10 +33863,12 @@
   }
   function watchPush(e,dx,dy,amount){
     var d=Math.hypot(dx,dy)||1;
+    var x=e.x,y=e.y;
     for(var j=0;j<amount;j+=3){
       var step=Math.min(3,amount-j)/d;
       watchSlide(e,dx*step,dy*step,watchFoeRadius(e));
     }
+    if(e.clinging&&((e.x-x)*e.nx+(e.y-y)*e.ny>.01))e.clinging=false;
   }
   function watchBlast(x,y,large){
     if(!watch||!watch.seen||bathMode||lunarActive)return;
@@ -33639,7 +33940,7 @@
 
   function watchBite(e,x,y,dt){
     var dx=x-e.x,dy=y-e.y,d=Math.hypot(dx,dy);
-    if(e.sky||e.stun>0)return;
+    if(e.sky||e.stun>0||e.clinging===false){e.wind=0;return;}
     if(e.wind>0){
       e.wind=Math.max(0,e.wind-dt);
       if(!e.wind){
@@ -33657,7 +33958,7 @@
     }
     if(e.recover<=0&&d<=20&&watchClear(e.x,e.y,x,y)){
       e.wind=.55;
-      e.angle=Math.atan2(dy,dx);
+      if(!e.clinging)e.angle=Math.atan2(dy,dx);
       sfxPlay('drill-bounce',{rate:1.47,gain:.28,pan:sfxPanAt(e.x)});
     }
   }
@@ -33677,17 +33978,17 @@
         }
         continue;
       }
-      if(e.stun>0||e.wind>0)continue;
-      var speed=23;
-      if(Math.hypot(e.x-x,e.y-y)>15||e.sky){
-        var queue=false;
-        for(var j=0;j<i;j++){
-          var other=list[j];
-          if(other.hp>0&&Math.abs(e.x-other.x)<17&&Math.abs(e.y-other.y)<17&&
-             Math.hypot(other.x-x,other.y-y)<Math.hypot(e.x-x,e.y-y)){queue=true;break;}
-        }
-        if(!queue||e.sky)watchMoveFoe(e,dt,speed*(e.slow>0?.31:1));
+      var wetSpeed=typeof watchWetTick==='function'?watchWetTick(e,dt):1;
+      if(e.hp<=0)continue;
+      var speed=23*wetSpeed*(e.slow>0?.31:1);
+      if(e.stun>0||e.wind>0||Math.hypot(e.x-x,e.y-y)<=15)speed=0;
+      for(var j=0;speed>0&&j<i;j++){
+        var other=list[j];
+        if(other.hp>0&&!other.spawn&&Math.hypot(e.x-other.x,e.y-other.y)<17&&
+           Math.hypot(other.x-x,other.y-y)<Math.hypot(e.x-x,e.y-y))speed=0;
       }
+      // A stationary roach still loses its footing if its tile is mined.
+      watchMoveFoe(e,dt,speed);
       // A real jet of air can buy room to escape or let a fuse burn down.
       if(p4Fan.power>0&&!e.sky){
         var push=p4FanForce(e.x,e.y);
@@ -33760,6 +34061,7 @@
   }
   function watchCutter(dt,x,y){
     var run=watchRun;
+    run.kick=Math.max(0,run.kick-dt);
     run.cut=Math.max(0,run.cut-dt);run.arm=Math.max(0,run.arm-dt);
     var e=watchNearest(x,y,47);
     if(e&&!run.cut&&!roverMode&&player.fuel>0){
@@ -33774,8 +34076,9 @@
         if(keys.e||keys.E)run.fighting=true;
         run.cut=.42-.026*upgrades.drillLevel;run.arm=.24;
         if(!drilling&&Math.abs(dx)>7)player.dir=dx>0?1:-1;
-        run.target=e;run.reach=Math.min(33,Math.max(12,Math.hypot(dx,dy)-6));
-        run.aim=Math.atan2(dy,dx-(player.dir<0?-6:6));
+        var side=dx-player.dir*6.8,height=dy-2.2;
+        run.target=e;run.reach=Math.min(40,Math.max(12,Math.hypot(side,height)-5));
+        run.aim=Math.atan2(height,side);
         run.impact=.076;
         sfxPlay('drill-bounce',{gain:.55,rate:1.28});
       }
@@ -33798,7 +34101,16 @@
     a.stroke=null;
     a.angle+=drillAngleDelta(a.angle,r.aim)*(1-Math.exp(-49*dt));
     a.extension=.82;a.reach=8+(r.reach-8)*Math.min(1,phase*4,(1-phase)*2.7);
-    a.withdraw=0;spinDrill(34+upgrades.drillLevel*3,dt);
+    // The drum labours for the first few teeth, then breaks through and
+    // springs back. Only the arm recoils. The vehicle and world keep moving.
+    var torque=1;
+    if(r.kick>0){
+      var t=.154-r.kick;
+      var bite=Math.min(1,t/.042),release=Math.min(1,Math.max(0,(t-.07)/.05));
+      a.reach+=(-2.2*bite+6.4*release)*Math.min(1,r.kick/.038);
+      torque=.45+1.25*release;
+    }
+    a.withdraw=0;spinDrill((34+upgrades.drillLevel*3)*torque,dt);
     return true;
   }
   function watchTick(dt){
@@ -33832,11 +34144,13 @@
     for(i=run.fx.length-1;i>=0;i--){
       var f=run.fx[i];f.left-=dt;
       if(f.left<=0){run.fx.splice(i,1);continue;}
+      if(f.kind==='break')watchBreakStep(f,dt);
       if(f.kind==='chip'||f.kind==='loot'){
         f.x+=f.u*dt;f.y+=f.v*dt;
         if(f.kind==='chip')f.v+=290*dt;
       }
     }
+    if(typeof watchWetEffects==='function')watchWetEffects(dt);
     if(run.dirty&&!gameOver){run.dirty=false;saveNow('watch');}
   }
 
@@ -33861,6 +34175,14 @@
       for(var x=c-7;x<=c+7;x++)dig(r,x);
     player.y=player.renderY=(SKY_ROWS+6)*TILE-PLAYER_H;
     player.x=player.renderX=(c+.5)*TILE-PLAYER_W/2;
+    watchPreparePool(c,dig);
+    // A world-seed cave can split the practice floor. Keep the first
+    // drill demonstration within reach, even over a deep random crevice.
+    if(!watchPool){
+      for(var dx=0;dx<=5;dx++){
+        if(!world[SKY_ROWS+6][c+dx])world[SKY_ROWS+6][c+dx]=DIRT_PROTO;
+      }
+    }
     cam.snap=true;lightingInit();
     upgrades.drillLevel=2;
     bombsSmall=8;bombsLarge=6;
@@ -33873,6 +34195,7 @@
   }
   function watchStartPractice(){
     if(!SAVE_DISABLED||!watchPractice)return;
+    if(watchStartPool())return;
     // Keep the first burrow clear of the touch pad and the zoomed edges.
     for(var offset=isMobile?3:5;offset>=2;offset--)
       if(watchBurrow(player.x+PLAYER_W/2+offset*TILE,player.y+PLAYER_H-TILE/2))break;
@@ -45952,6 +46275,183 @@
         delay: .04 * j, t: 0, maxT: beat ? .34 : .22
       });
     }
+  }
+  // The weather scan already counts actual water particles in 6 px cells and
+  // keeps the topmost particle in each. Its snow, oil and mineral counts are
+  // separate. Sample the same mirror for CPU and GPU worlds, even at rest.
+  var WATCH_DROWN = 3.2;
+  function watchWaterGrid() {
+    if (!liquidCount || PERF_DISABLE_WATER) return null;
+    if (worldRainEnabled && weatherTune.enabled && !PERF_DISABLE_WEATHER) return rain.waterCells.grid;
+
+    // Older saves can have the weather scan turned off. Bin the visible
+    // water once per scan interval, shared by every creature and bubble.
+    var g = watchRun.waterGrid;
+    if (g && g.next > watchRun.time) return g;
+    var w = Math.ceil((screenW + 160) / 6), h = Math.ceil((screenH + 160) / 6);
+    if (!g || g.water.length < w * h) {
+      g = watchRun.waterGrid = {water:new Uint16Array(w*h), top:new Float32Array(w*h)};
+    } else g.water.fill(0);
+    g.w = w; g.h = h; g.next = watchRun.time + .16;
+    g.col = Math.floor((cam.x - 78) / 6); g.row = Math.floor((cam.y - 78) / 6);
+    for (var i = 0; i < liquidCount; i++) {
+      if (liquidType[i] !== 0) continue;
+      var c = Math.floor(liquidX[i] / 6) - g.col, r = Math.floor(liquidY[i] / 6) - g.row;
+      if (c < 0 || r < 0 || c >= w || r >= h) continue;
+      var k = r * w + c;
+      if (!g.water[k] || liquidY[i] < g.top[k]) g.top[k] = liquidY[i];
+      g.water[k]++;
+    }
+    return g;
+  }
+
+  function watchWaterTop(g, x, y) {
+    if (!g) return Infinity;
+    var c = Math.floor(x / 6) - g.col, r = Math.floor(y / 6) - g.row;
+    if (c < 0 || r < 0 || c >= g.w || r >= g.h) return Infinity;
+    var k = r * g.w + c;
+    // A full cell holds about 23 particles. Ignore loose spray and films.
+    // The first particle centre can be one rest spacing below the cell
+    // boundary. Missing it briefly would pop bubbles inside a deep pool.
+    return g.water[k] >= 9 && g.top[k] <= y + 1.25 ? g.top[k] : Infinity;
+  }
+
+  function watchWaterEdge(g,x,y) {
+    var top=watchWaterTop(g,x,y+3);
+    if (top===Infinity) return Infinity;
+    for (var i=0; i<5; i++) {
+      var above=watchWaterTop(g,x,Math.floor(top/6)*6-.1);
+      if (above===Infinity) break;
+      top=above;
+    }
+    return top;
+  }
+
+  function watchWetTick(e, dt) {
+    var g = watchWaterGrid(), high = 0, mid = 0, low = 0, line = Infinity, at = e.x;
+    // Require breadth *and* height. One narrow pour passing over a shell
+    // can wet it, but cannot take its breath away.
+    if (g) for (var i = -1; i <= 1; i++) {
+      var x = e.x + 6 * i;
+      var a = watchWaterTop(g,x,e.y-6), b = watchWaterTop(g,x,e.y), c = watchWaterTop(g,x,e.y+6);
+      // A row below the shell must reach the legs. The one-particle
+      // allowance for bubbles would otherwise pick up a floor film.
+      if (a===Infinity && b===Infinity && c>e.y+6) c=Infinity;
+      if (a < Infinity) high++;
+      if (b < Infinity) mid++;
+      if (c < Infinity) low++;
+      var edge = Math.min(a,b,c);
+      if (edge < line || (edge === line && !i)) { line = edge; at = x; }
+    }
+    var n = high + mid + low, wet = n < 2 ? 0 : Math.min(1,(n-1)/7);
+    e.wet = (e.wet || 0) + (wet - (e.wet || 0)) * (1 - Math.exp(-dt * (wet ? 16 : 6)));
+    if (e.wet < .005) e.wet = 0;
+    e.submerged = n >= 7 && high >= 2 && mid >= 2 && low >= 2;
+    e.soak = Math.max(0,(e.soak || 0) + dt * (e.submerged ? 1 : wet ? -1.2 : -2.6));
+    if (e.splashDelay>0) e.splashDelay=Math.max(0,e.splashDelay-dt);
+    if (e.bubbleDelay>0) e.bubbleDelay=Math.max(0,e.bubbleDelay-dt);
+    if (!wet && !e.wading) return 1 - .58 * e.wet;
+
+    var local = watchInView(e.x,e.y,45);
+    var wading = n >= (e.wading ? 2 : 3);
+    if (wading) { e.waterX = at; e.waterLine = line; }
+    if (g && local && wading !== !!e.wading && !e.splashDelay) {
+      // A hatch underneath a pool releases air, not a phantom splash.
+      var sy = watchWaterEdge(g,e.waterX,e.waterLine);
+      if (sy !== Infinity && sy >= e.y - 10 - Math.max(0,e.vy)*dt && !liquidWorldSolidAt(e.waterX,sy-2)) {
+        watchWetSplash(e,e.waterX,sy,wading);
+        e.splashDelay = .55;
+      }
+    }
+    e.wading = wading;
+    if (local && e.submerged && (!e.bubbleDelay || e.soak >= WATCH_DROWN)) {
+      var last = e.soak >= WATCH_DROWN;
+      var count = combatReduceMotion ? 1 : last ? 5 : 2;
+      var nx=e.clinging ? e.nx : 0, ny=e.clinging ? e.ny : 0;
+      for (var k=0; k<count; k++) {
+        var bx = e.x + nx*2 + Math.cos(e.angle)*5 + (Math.random()-.5)*5;
+        var by = e.y + ny*2 + Math.sin(e.angle)*5 + Math.random()*3 - 2;
+        watchWaterMote('air',bx,by,nx*6+Math.random()*12-6,-18-Math.random()*22,k===0 ? 2.35 : 1+Math.random(),1.2);
+      }
+      e.bubbleDelay = .55 + Math.random()*.28 - .092 * e.soak;
+    }
+    if (e.soak >= WATCH_DROWN && e.hp > 0) watchHit(e,e.hp,e.x,e.y+1,'water');
+    return 1 - .58 * e.wet;
+  }
+
+  function watchWaterMote(kind,x,y,vx,vy,r,life) {
+    var list = watchRun.water || (watchRun.water = []);
+    if (list.length >= 56 || liquidWorldSolidAt(x,y)) return;
+    list.push({kind:kind,x:x,y:y,vx:vx,vy:vy,r:r,t:0,life:life});
+  }
+
+  function watchWetSplash(e,x,y,enter) {
+    var force = Math.min(1,Math.hypot(e.vx,e.vy)/260);
+    // Kick only the water already present. No particles are minted or
+    // transferred into the tank. The impulse API handles GPU replay.
+    if (enter) liquidToolImpulse(x,y+1,9,e.vx*.18,-26-52*force);
+    sfxPlay(enter?'liquid-enter':'liquid-exit',{pan:sfxPanAt(x),gain:.08+.1*force,rate:1.55});
+    watchWaterMote('ring',x,y,0,0,10+force*6,.44);
+    if (!combatReduceMotion) for (var i=0; i<(enter?4:2); i++) {
+      var side = i%2 ? 1 : -1;
+      watchWaterMote('drop',x+side*2,y,side*(8+Math.random()*31),-26-Math.random()*23-force*27,.7+Math.random()*.7,.46);
+    }
+  }
+
+  function watchWetEffects(dt) {
+    var list = watchRun.water;
+    if (!list || !list.length) return;
+    var g = watchWaterGrid();
+    for (var i=list.length-1; i>=0; i--) {
+      var f=list[i];
+      f.t+=dt;
+      if (f.t>=f.life) { list[i]=list[list.length-1]; list.pop(); continue; }
+      if (f.kind==='ring') {
+        var edge=watchWaterEdge(g,f.x,f.y);
+        if (Math.abs(edge-f.y)>6) f.t=f.life;
+        else f.y+=(edge-f.y)*(1-Math.exp(-24*dt));
+        continue;
+      }
+      var air = f.kind==='air';
+      if (!air) f.vy+=375*dt;
+      f.x+=dt*(f.vx + (air ? 10*Math.sin(16*f.t+f.r) : 0));
+      f.y+=dt*f.vy;
+      if (liquidWorldSolidAt(f.x,f.y)) { f.t=f.life; continue; }
+      var top = watchWaterTop(g,f.x,f.y);
+      if ((air && top===Infinity) || (!air && f.vy>0 && top<Infinity)) {
+        // Pop at the actual waterline. Air squeezed against the rock or
+        // exposed by a draining pool disappears without a floating ring.
+        top=watchWaterEdge(g,f.x,f.y);
+        if (Math.abs(top-f.y)>4) { f.t=f.life; continue; }
+        f.kind='ring'; f.y=top; f.r*=3; f.t=0; f.life=.23;
+      }
+    }
+  }
+
+  function watchDrawWater(g) {
+    var list=watchRun.water;
+    if (!list || !list.length) return;
+    g.save();
+    for (var i=0; i<list.length; i++) {
+      var f=list[i], q=f.t/f.life;
+      if (q>=1) continue;
+      g.globalAlpha=Math.min(1,(1-q)*3);
+      g.strokeStyle='#d6faff'; g.lineWidth=.88; g.beginPath();
+      if (f.kind==='ring') {
+        g.globalAlpha*=.86*(1-q);
+        var l=f.r*(.15+q),right=l;
+        if (liquidWorldSolidAt(f.x-l,f.y)) l=f.x%TILE;
+        if (liquidWorldSolidAt(f.x+right,f.y)) right=TILE-f.x%TILE;
+        g.ellipse(f.x+(right-l)*.5,f.y,(l+right)*.5,.55+q,0,0,Math.PI*2); g.stroke();
+      } else if (f.kind==='air') {
+        var r=f.r*(.8+q*.6);
+        g.arc(f.x,f.y,r,0,Math.PI*2); g.fillStyle='#1d627883'; g.fill(); g.stroke();
+        g.beginPath(); g.arc(f.x,f.y,r*.6,-2.95,-1.3); g.strokeStyle='#fff'; g.stroke();
+      } else {
+        g.arc(f.x,f.y,f.r,0,Math.PI*2); g.fillStyle='#6dbbd4'; g.fill(); g.stroke();
+      }
+    }
+    g.restore();
   }
   // ====== RENDER: Main draw call ======
 
@@ -73950,6 +74450,96 @@
     drawMountedBore(ctx, level, drillAnim.reach, armAngle, axis, radius, drillAnim.coneSpin, pivotWorld);
     ctx.restore();
   }
+  // Only the curved back of the shell has value. The dark underside flashes
+  // polished copper as the plate rolls about its long axis on the way in.
+  function watchDrawPlate(p,t){
+    var roll=Math.cos(p.a*1.23);
+    ctx.scale(1,.36+.64*Math.abs(roll));
+    watchPlate('M-7 1Q-5 -4 2 -4L6 -2L7 1L4 3L-4 3Z',roll<0?'#723821':'#b85d28','#251716',1.3);
+    watchPlate('M-7 1Q-5 -4 2 -4L6 -2L1 -2Q-2 -2 -7 1Z','#ffdf94');
+    watchPlate('M-6 1Q-1 -2 6 -.5L4 1L-5 2Z',roll<0?'#b87441':'#f2ad53');
+    watchPlate('M-3 .2L-2 2M0 -.4L1 2M3 -.6L4 1.5',null,'#582e20',.78);
+    if(t>.12&&t<.36){
+      var k=Math.sin((t-.12)*Math.PI/.24);
+      ctx.translate(2,-3);ctx.scale(k,k);
+      watchPlate('M-3.8 0L-.8 -.8L0 -4.3L.7 -.8L4 0L.7 .65L0 4.3L-.7 .65Z','#fff9c5');
+    }
+  }
+
+  function watchDrawBreak(f){
+    var age=f.age,t=age-f.split,press=Math.min(1,age/f.split);
+    var g=ctx;
+    g.save();g.globalAlpha=1;
+    if(t<0){
+      g.save();g.translate(f.x,f.y);
+      // Pinch along the cutter axis, even when striking upwards into a roof.
+      var theta=Math.atan2(f.ay,f.ax);
+      if(!f.quiet){
+        if(f.drill){
+          g.translate(f.ax*press*3,f.ay*press*3);
+          g.rotate(theta);g.scale(1-.36*press,1+.17*press);g.rotate(-theta);
+        }else{
+          g.translate(f.nx*5*press,f.ny*5*press);
+          g.rotate(press*Math.PI*f.dir);
+        }
+      }
+      g.rotate(f.angle);g.scale(WATCH_ROACH_SCALE,WATCH_ROACH_SCALE*f.dir);
+      watchRoach(f.time+age,f.phase,0,0,f.drill&&!f.dim?1-press*.7:0,true,press);
+      if(f.drill){
+        g.translate(0,4);
+        watchPlate('M-8 -2L-3 -1L-4 1L-1 2L1 5M-4 1L2 0L4 -3',null,f.dim?'#b37c4b':'#ffebac',1.1);
+      }
+      g.restore();
+    }
+
+    // The short fan of sparks starts on the drum's contact side.
+    if(f.drill&&!f.dim&&f.wet<.55&&age<.155){
+      var z=age/.155,k=Math.sin(z*Math.PI);
+      g.save();g.translate(f.x-6*f.ax,f.y-6*f.ay);
+      g.rotate(Math.atan2(f.ay,f.ax));g.scale(.4+.84*k,.4+k);
+      g.globalAlpha=k;
+      watchPlate('M-2 3L-3 -6L0 -3L4 -11L2 -3L12 -8L3 0L6 3L1 2L.5 6Z','#ec722c');
+      watchPlate('M-1 4L-1.8 -4L.6 -1L2 -6L1 -1L8 -4L2 .6L3 2L0 1Z','#fff3ad');
+      g.restore();
+    }
+    if(t>=0){
+      for(var i=f.parts.length-1;i>=0;i--){
+        var p=f.parts[i],q=t/p.life;
+        if(q>=1)continue;
+        if(!i&&f.paid)continue;
+        g.save();g.globalAlpha=Math.min(1,4*(1-q));
+        if(!i){
+          var take=f.collect?watchEaseIn(.33,.69,t):0;
+          var tx=player.renderX+PLAYER_W/2,ty=player.renderY+PLAYER_H/2;
+          g.translate(p.x+(tx-p.x)*take,p.y+(ty-p.y)*take);
+          g.rotate(p.a+take*3.1);
+          var size=1-.77*take;
+          g.scale(size,size);
+          watchDrawPlate(p,f.dim?0:t);
+        }else if(p.hot){
+          var streak=(1-q)*.044;
+          watchStroke(g,p.x-p.u*streak,p.y-p.v*streak,p.x,p.y,'#dc6c32',1.45);
+          watchStroke(g,p.x-p.u*streak*.66,p.y-p.v*streak*.66,p.x,p.y,'#ffeb99',.84);
+        }else{
+          g.translate(p.x,p.y);g.rotate(p.a);
+          if(i===1){
+            // The head shield tumbles away with one limp feeler.
+            watchPlate('M2 0Q8 -4 11 0',null,'#36211b',1);
+            watchPlate('M-4 -2Q1 -5 4 0L1 2L-4 2Z','#4b2b20','#180f12',1);
+            watchPlate('M-3 -2Q0 -4 3 -1L0 -1Z','#c89259');
+          }else if(i===2||i===3){
+            watchPlate('M-5 1Q-4 -2 2 -3L1 -1L5 1L0 2Z','#75402a','#221514',1.1);
+            watchPlate('M-4 0L-2 -2L2 -3L-1 -1Z','#daa16a');
+          }else{
+            g.scale(p.r,p.r);
+            watchPlate('M-1.4 -.2L.3 -1L1.3 .1L.3 1Z',i%3?'#854328':'#e09748','#3c221d',.65);
+          }
+        }
+        g.restore();
+      }
+    }
+    g.restore();
+  }
   // The little creatures inside the shells. Body geometry stays in world
   // pixels, including the dark keys between the metal and the living parts.
   // Distance drives the two opposing leg tripods. Time only drives breathing,
@@ -73964,7 +74554,8 @@
 
   // Roaches run almost flush to the rock. A low shield hides the
   // head. The long feelers probe ahead independently even at a standstill.
-  function watchRoach(t, phase, step, wind, impact, broken) {
+  function watchRoach(t, phase, step, wind, impact, broken, curl, feel) {
+    curl=curl||0;feel=feel||0;
     var edge='#140f11', flash=impact>.42;
     ctx.save();
     ctx.translate(1.5*wind-1.6*impact,5.1+Math.cos(phase*2)*step*.22);
@@ -73974,6 +74565,8 @@
         var stroke=phase+((i===1)===(side===1)?Math.PI:0);
         var x=-6+i*5, foot=x-7+i*4+Math.sin(stroke)*step*2.4;
         var y=(side===1?5.7:4.4)-Math.max(0,Math.cos(stroke))*step*1.7;
+        foot+=(x-3-foot)*curl;
+        y-=curl*(i===1?6:4);
         ctx.beginPath();ctx.moveTo(x,1);
         ctx.lineTo(x-2+i,side===1?1.7:2.35);ctx.lineTo(foot,y);
         ctx.lineTo(foot+(i===2?2:-2),y-.15);
@@ -73986,8 +74579,9 @@
     for(var a=0;a<2;a++){
       var tip=27-a*3+1.5*Math.sin(t*2.8+a*2);
       var lift=-3.5-a*6+2.4*Math.sin(t*4.2-a*1.6)-wind*3;
+      tip-=curl*(9+a*4)+feel*(14-a*3);lift-=curl*(10-a*4)+feel*(10-a*3);
       ctx.beginPath();ctx.moveTo(10,1);
-      ctx.bezierCurveTo(15,-2-a*3,tip-7,lift-3,tip,lift);
+      ctx.bezierCurveTo(15+curl*6,-2-a*3,tip-7+curl*8+feel*9,lift-3+feel*7,tip,lift);
       ctx.lineWidth=1.9;ctx.strokeStyle=edge;ctx.stroke();
       ctx.lineWidth=1;ctx.strokeStyle=wind>.35?'#ffc073':'#b38762';ctx.stroke();
     }
@@ -74128,19 +74722,43 @@
     var impact=Math.min(1,(e.hit||0)/.14);
     var broken=e.hp*2<=e.maxHp;
     var ang=Number.isFinite(e.angle)?e.angle:(e.dir<0?Math.PI:0);
-    if (ang===0 && e.dir<0) ang=Math.PI;
+    if (!e.clinging && ang===0 && e.dir<0) ang=Math.PI;
     var facing=Math.cos(ang);
     ctx.save();ctx.translate(e.x,e.y);
+    if(e.clinging&&e.toeOffset)ctx.translate(e.nx*e.toeOffset,e.ny*e.toeOffset);
     ctx.scale(WATCH_ROACH_SCALE,WATCH_ROACH_SCALE);
     ctx.lineJoin='round';ctx.lineCap='round';
     if (e.sky) watchFoeEntry(t,e.vx,e.vy);
     ctx.rotate(ang);
-    if (facing<-.001 || (Math.abs(facing)<=.001 && e.dir<0)) ctx.scale(1,-1);
-    if (!fold && Math.abs(e.vy)<135) {
+    if (e.clinging) ctx.scale(1,e.dir);
+    else if (facing<-.001 || (Math.abs(facing)<=.001 && e.dir<0)) ctx.scale(1,-1);
+    if (!fold && e.clinging) {
       ctx.fillStyle='rgba(10,5,16,.42)';
       ctx.beginPath();ctx.ellipse(0,11,11,2.55,0,0,Math.PI*2);ctx.fill();
     }
-    watchRoach(t,phase,step,wind,impact,broken);
+    // The antennae reach the next wall first. Sweep up the rock, then
+    // unbend as the hind legs finish turning onto the new surface.
+    var feel=0;
+    if(e.clinging&&e.rim){
+      var u=e.dir*watchAlong(e.rim,e.x,e.y);
+      if(watchTurn(e.rim,e.dir)<0)feel=watchEaseIn(-8,5,u);
+      if(u<0&&watchTurn(e.rim,-e.dir)<0)feel=Math.max(feel,watchEaseIn(0,6.9,-u));
+    }
+    watchRoach(t,phase,e.clinging===false?0:step,wind,impact,broken,0,feel);
+    if(e.wet>.08){
+      ctx.save();ctx.translate(1.5*wind-1.6*impact,5.1-wind*1.25);
+      ctx.rotate(-.11*wind+.06*impact);
+      ctx.globalAlpha*=e.wet;
+      watchPlate('M-13 .5Q-9 -6 2 -5L1 -3Q-6 -3 -13 .5Z','#90cbd2');
+      watchPlate('M-11 -1L-7 -3.5M-5 -4L.2 -4.8M3 -4.8Q7 -5 9 -1',null,'#f8ffff',1.55);
+      watchPlate('M-11 .9L-4 .5M10 -.2L10.5 1.4',null,'#ffd387',1.25);
+      if(e.submerged){
+        var air=Math.max(0,1-e.soak/3.2);
+        ctx.translate(-3,-5);ctx.scale(air+.01,.65*air+.01);
+        watchPlate('M-4 0Q-2 -4 2 -3Q5 -3 5 0Z','#afdfe7','#fff',1);
+      }
+      ctx.restore();
+    }
     ctx.restore();
   }
   // Copper instruments on bolted feet. The translucent pilot leans into a shot
@@ -74289,6 +74907,7 @@
     for(i=0;i<run.fx.length;i++){
       var f=run.fx[i],q=f.left/f.life;
       if(!watchInView(f.x,f.y,240))continue;
+      if(f.kind==='break'){watchDrawBreak(f);continue;}
       if(f.kind==='lip'){
         g.globalAlpha=1;
         watchDrawBurrow(f.site,WATCH_EMERGE+f.life-f.left);
@@ -74315,6 +74934,8 @@
         g.textAlign='center';g.strokeText(f.word,f.x,f.y);g.fillText(f.word,f.x,f.y);
       }
     }
+    g.globalAlpha=1;
+    if(typeof watchDrawWater==='function')watchDrawWater(g);
     g.restore();
   }
   // ===== Rover-balloon visuals =====
