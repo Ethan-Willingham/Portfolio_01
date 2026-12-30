@@ -76,9 +76,10 @@ Old residents keep their names.
   drop or toss a guest, press the springboard or tap the nozzle beneath a
   swimmer. A single launch can earn more than one star. Earned marks stay
   lit when guests leave, including marks from earlier saves.
-- Squeeze the leather bellows or tap B. Tap or drag the red wheel to
-  raise or lower the grille and adjust airflow. The dial reads copper
-  temperature and the sight glass shows the water level in the bath.
+- Press the hinged bellows to the left of the brick hearth or tap B.
+  Tap or slide the red handle on the right to raise or lower the grille
+  and adjust airflow. The dial above the tank reads copper temperature.
+  The sight glass shows the water level in the bath.
   Select Poker from Tools or press P to roll the fuel over.
 - Build (G) supplies free equipment. The cold plunge and heated cascade
   draw up to 10 L each from the reserve. Slide them along their tracks,

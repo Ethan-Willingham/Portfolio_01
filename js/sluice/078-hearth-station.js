@@ -13,15 +13,15 @@
     var station = { x: 0, y: floor, w: w, h: Math.max(0, h - floor) };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
     var bodyWidth = Math.max(88, w * 0.61);
-    // Fit the drum as one unit. The cutaway, handwheel, bellows and pipe
+    // Fit the drum as one unit. The cutaway, slide, bellows and pipe
     // socket all use the same 256 by 208 drawing coordinates.
     var end = (curve.x0 - cam.x) * worldScale - Math.max(12, 34 * worldScale);
     var free = controls.y - landingY, inset = compact ? 6 : 13;
     var sy = Math.max(0.2, Math.min((end - 8) / 256, (free - inset * 2) / 208));
     var sx = Math.min((end - 6) / 256, sy * 1.22);
     var drum = { x:(end - 256*sx)*0.54, y:landingY + (free - 208*sy)*0.5, sx:sx, sy:sy };
-    var outerW = 142*sx, outerH = 94*sy;
-    var left = drum.x + 57*sx, outerY = drum.y + 72*sy;
+    var outerW = 132*sx, outerH = 74*sy;
+    var left = drum.x + 71*sx, outerY = drum.y + 104*sy;
     var box = { x: left + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
       w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
       drum: drum, bowl: { x: left, y: outerY, w: outerW, h: outerH } };
@@ -215,7 +215,7 @@
         var piece = hearthRackIcon(h.material);
         hearthDrawCoal(c, piece, 0, 0, 15 / piece.r, hearthToolTime);
       } else if (icon === 'air') {
-        c.scale(0.46,0.46); c.translate(-28,-39);
+        c.scale(0.46,0.46); c.translate(-38,-28);
         hearthDrawBellows(c, hearthTendSqueeze(), false);
       } else hearthDrawStriker(c,-2,0,0.7,hearthToolPulse);
       c.restore();

@@ -41,18 +41,26 @@
       c.closePath();
     }
   }
-  // The copper shell and its raised bezel are cached at sprite size.
+  // The masonry and its iron throat are cached at sprite size.
   // Only the fire and the lip that catches its light change each frame.
   function hearthDrawCasing(c, box, bed, hover, integrated) {
     var profile = hearthCasingProfile(box, integrated);
-    hearthDrawFirebox(c, bed, box.x, box.y, box.w, box.h, hearthToolTime, { profile: profile });
+    var lining = integrated && typeof hearthDrumArt !== 'undefined' && hearthDrumArt && hearthDrumArt.lining;
+    hearthDrawFirebox(c, bed, box.x, box.y, box.w, box.h, hearthToolTime, { profile: profile, lining: lining });
     if (!integrated) return;
     var heat = Math.min(1, bed.heat * 1.6);
     if (heat > 0 || hover) {
       c.save(); c.lineJoin = 'round';
       hearthCasingPath(c,profile,true);
-      c.lineWidth = 4 * box.drum.sy;
-      c.strokeStyle = hover ? '#ffdb8c' : hearthArtColor('#ff791c',heat * 0.83);
+      c.lineWidth = 3 * box.drum.sy;
+      if (hover) c.strokeStyle = '#ffdb8c';
+      else {
+        var r=box.bowl, edge=c.createLinearGradient(0,r.y,0,r.y+r.h);
+        edge.addColorStop(0,hearthArtColor('#ee5a20',heat*.25));
+        edge.addColorStop(.7,hearthArtColor('#ff7026',heat*.46));
+        edge.addColorStop(1,hearthArtColor('#ff9238',heat*.86));
+        c.strokeStyle=edge;
+      }
       c.stroke(); c.restore();
     }
   }

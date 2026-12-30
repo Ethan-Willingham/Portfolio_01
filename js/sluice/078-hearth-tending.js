@@ -13,23 +13,23 @@
   function hearthTendBusy() { return !!hearthTending().hand; }
   function hearthTendSqueeze() { return hearthTending().fold; }
   function hearthTendLayout(L) {
-    var r = L.box, drum = r.drum, end = drum.x + 55*drum.sx;
-    var w = Math.max(44, 54*drum.sx);
-    var h = Math.max(44, 78*drum.sy);
-    var hinge = r.bowl.y + 13*drum.sy, span = 71*drum.sy;
+    var drum = L.box.drum, end = drum.x + 69*drum.sx;
+    var w = Math.max(44, 68*drum.sx);
+    var h = Math.max(44, 60*drum.sy);
+    var hinge = drum.y + 106*drum.sy, span = 59*drum.sy;
     var y = hinge + span * Math.cos(hearthTending().angle);
     return {
-      bellows: { x: Math.max(0,end-w), y: Math.min(L.controls.y-h-2, drum.y+165*drum.sy-h/2), w:w, h:h },
-      door: { x: drum.x + 219*drum.sx, y:y, hinge:hinge, span:span, sx:drum.sx, sy:drum.sy }
+      bellows: { x: Math.max(0,end-w), y: Math.min(L.controls.y-h-2, drum.y+152*drum.sy-h/2), w:w, h:h },
+      door: { x: drum.x + 228*drum.sx, y:y, hinge:hinge, span:span, sx:drum.sx, sy:drum.sy }
     };
   }
-  function hearthWheelAt(p,d) {
+  function hearthSlideAt(p,d) {
     var dx = p.x - d.x, dy = p.y - d.y;
-    return (Math.abs(dx) <= 22 && Math.abs(dy) <= 22) || Math.hypot(dx/d.sx, dy/d.sy) <= 21;
+    return Math.abs(dx) <= Math.max(22, 16*d.sx) && Math.abs(dy) <= Math.max(22, 9*d.sy);
   }
   function hearthTendAt(p) {
     var layout = hearthTendLayout(hearthRoomLayout()), d = layout.door;
-    if (hearthWheelAt(p,d)) return 'door';
+    if (hearthSlideAt(p,d)) return 'door';
     return hearthContains(layout.bellows, p.x, p.y) ? 'bellows' : '';
   }
   function hearthTipPoint(p, r) {
@@ -247,52 +247,51 @@
     // grows to 44 pixels on a small phone.
     var d = L.box.drum;
     c.save(); c.translate(d.x, d.y); c.scale(d.sx, d.sy);
-    c.translate(1, 126);
+    c.translate(3, 122);
     hearthDrawBellows(c, t.fold, hover || hot);
     c.restore();
   }
 
-  // Upright leather bellows. The outlet stays put while the handle,
-  // cap and folds follow the actual compression of the air chamber.
+  // The pump pivots at the nozzle. The four leather pleats collapse
+  // between the fixed lower board and the long hinged handle.
   function hearthDrawBellows(c, fold, active) {
+    var ink='#130f17', lift=HEARTH_BELLOWS_TRAVEL*Math.max(0,Math.min(1,fold));
+    var angle=Math.asin((35-lift)/58);
     function bar(x,y,w,h,color) {
-      c.fillStyle=color; c.fillRect(x,y,w,h);
+      c.fillStyle=color;c.fillRect(x,y,w,h);
     }
-    var ink='#160f16', lift=Math.round(HEARTH_BELLOWS_TRAVEL*Math.max(0,Math.min(1,fold)));
-    // Copper air line into the bottom of the firebox.
-    bar(37,53,32,11,ink);bar(38,54,31,9,'#763523');
-    bar(38,55,31,5,'#c36636');bar(38,56,31,2,'#ffb46b');
-    bar(54,51,7,15,ink);bar(55,52,5,13,'#455258');bar(55,54,5,3,'#899791');
-    // The outer edge of each pleat is lit. Its depth shrinks as it closes.
-    var top=21+lift;
-    bar(10,top,34,61-top,ink);
+    function board() {
+      bar(-60,-4,65,9,ink);bar(-59,-3,63,7,'#633122');
+      bar(-59,-3,62,4,'#a35932');bar(-58,-3,60,1,active?'#b3f2e7':'#e09b56');
+      for(var i=-45;i<=-11;i+=34){
+        bar(i,-4,5,9,ink);bar(i+1,-3,3,7,'#465157');bar(i+1,-2,3,2,'#98a49d');
+      }
+    }
+    // A fixed pipe under the coals, with an iron collar at the air inlet.
+    bar(58,41,25,12,ink);bar(60,42,22,9,'#8f4328');
+    bar(60,43,22,5,'#c97336');bar(60,43,21,2,'#ffbf70');
+    bar(73,39,6,16,ink);bar(74,40,4,13,'#465056');bar(74,42,4,3,'#9da49c');
+    c.save();c.translate(60,47);
+    var endX=-44*Math.cos(angle), endY=-44*Math.sin(angle);
     for(var i=0;i<4;i++){
-      var y=top+Math.round((61-top)*i/4);
-      var h=top+Math.round((61-top)*(i+1)/4)-y;
-      for(var row=0;row<h;row++){
-        var u=(row+0.5)/h, edge=3+Math.floor(6*Math.abs(2*u-1));
-        bar(edge,y+row,54-2*edge,1,ink);
-        if(!row)continue;
-        bar(edge+2,y+row,50-2*edge,1,u<0.48?'#914028':'#492022');
-        bar(edge+5,y+row,41-2*edge,1,u<0.48?'#ba6139':u<0.72?'#803925':'#5e2820');
-        if(u<0.48)bar(edge+8,y+row,7,1,'#da8651');
-      }
+      var t=i/4, next=(i+1)/4;
+      var x0=-44+(endX+44)*t, y0=8+(endY-10)*t;
+      var x1=-44+(endX+44)*next, y1=8+(endY-10)*next;
+      var lipX=(x0+x1)/2-4, lipY=(y0+y1)/2;
+      c.beginPath();c.moveTo(-3,6-t*9);c.lineTo(x0,y0);c.lineTo(lipX,lipY);
+      c.lineTo(x1,y1);c.lineTo(-3,6-next*9);c.closePath();
+      c.fillStyle='#502122';c.fill();c.strokeStyle=ink;c.lineWidth=1.5;c.stroke();
+      c.beginPath();c.moveTo(lipX,lipY);c.lineTo(x1,y1);c.lineTo(-5,6-next*9);
+      c.fillStyle='#9c4330';c.fill();
+      c.beginPath();c.moveTo(lipX,lipY);c.lineTo(-11,5-next*11);
+      c.lineWidth=1;c.strokeStyle='#da8051';c.stroke();
     }
-    // A single bent handle on the moving wooden platen.
-    for(var post=15;post<=33;post+=18){
-      bar(post,lift+4,6,10,ink);bar(post+1,lift+6,3,7,'#596568');
-    }
-    bar(12,lift+1,30,7,ink);bar(13,lift+2,28,5,'#82402a');
-    bar(14,lift+2,26,2,active?'#c3f4e5':'#efa35f');
-    for(i=0;i<2;i++){
-      y=i?60:lift+13;
-      bar(1,y,52,10,ink);bar(2,y+1,50,7,'#6d3524');
-      bar(2,y+1,50,4,'#a8522d');bar(3,y+1,48,1,active&&!i?'#bcf6ea':'#ed9954');
-      for(var x=7;x<=41;x+=34){
-        bar(x,y,6,9,ink);bar(x+1,y+1,4,7,'#47545b');bar(x+2,y+2,2,2,'#a5b0a2');
-      }
-    }
-    bar(4,70,46,8,ink);bar(5,71,44,5,'#354047');bar(6,71,41,1,'#68797a');
+    c.save();c.translate(0,8);board();c.restore();
+    c.rotate(angle);c.translate(0,-4);board();
+    bar(-63,-5,17,10,ink);bar(-62,-4,15,8,'#85482b');
+    bar(-62,-4,15,5,'#bd733f');bar(-61,-3,13,2,active?'#b3f2e7':'#ffbe6d');
+    c.restore();
+    hearthIronBolt(c,60,47,6);
   }
 
   function hearthTendForeground(c, L) {
@@ -300,7 +299,7 @@
     var t = hearthTending(), d = hearthTendLayout(L).door, r = L.box;
     var s = Math.max(0.46, Math.min(1.3, r.drum.sy*0.6));
     var handle = !!(t.hand && t.hand.tool === 'door') || (hearthHand.visible && !bathToolTouchControls() &&
-      hearthWheelAt(hearthHand,d));
+      hearthSlideAt(hearthHand,d));
     c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
     hearthDrawDamper(c,r,d,t,handle);
     var tip = t.tip;

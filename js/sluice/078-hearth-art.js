@@ -592,10 +592,16 @@
     soot.addColorStop(0.93, 'rgba(154,84,46,.08)');
     soot.addColorStop(1, 'rgba(20,13,11,.35)');
     c.fillStyle = soot; c.fillRect(brickLeft, ceiling, brickRight - brickLeft, HEARTH_FLOOR - ceiling);
+    if (options && options.lining) {
+      var bounds=HEARTH_FIRE_BOUNDS;
+      c.save(); c.imageSmoothingEnabled=false;
+      c.drawImage(options.lining,bounds.x,bounds.y,bounds.w,bounds.h);
+      c.restore();
+    }
     if (hot > 0.005) {
       var glow = c.createRadialGradient(HEARTH_WIDTH / 2, 180, 5, HEARTH_WIDTH / 2, 160, HEARTH_WIDTH * 0.61);
-      glow.addColorStop(0, hearthArtColor(BLD.redBright, 0.24 * hot));
-      glow.addColorStop(0.45, hearthArtColor(BLD.redBase, 0.12 * hot));
+      glow.addColorStop(0, hearthArtColor(BLD.redBright, 0.44 * hot));
+      glow.addColorStop(0.45, hearthArtColor(BLD.redBase, 0.28 * hot));
       glow.addColorStop(1, hearthArtColor(BLD.redDeep, 0));
       c.fillStyle = glow; c.fillRect(-HEARTH_WIDTH, ceiling, HEARTH_WIDTH * 3, HEARTH_FLOOR - ceiling);
     }
