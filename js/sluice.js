@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.1.0';
+  var GAME_VERSION = 'v33.1.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -11727,6 +11727,10 @@
     tune: bombTune
   };
   /* ---- Shared rig contact silhouette ---- */
+  // Scale the miner about the track contact. The tile movement box and
+  // cutter dimensions stay in world units so the same tunnels still fit.
+  var RIG_BODY_SCALE = 1.16;
+
   // A head-height rounded crown joins a wide flat track base. Small attachments (pipe,
   // lamp and moving drill) do not enlarge the body contact surface.
   // The narrow crown leaves room for continuously rising sides inside the
@@ -73201,8 +73205,8 @@
     var co = Math.cos(axis), si = Math.sin(axis);
     function pin(u, v) {
       var at = pivot && cabWorldPoint(u, v);
-      var dx = at ? at.x - pivot.x : (u - 17.8) * (co < 0 ? -1 : 1);
-      var dy = at ? at.y - pivot.y : v - 15.2;
+      var dx = at ? at.x - pivot.x : (u - 17.8) * RIG_BODY_SCALE * (co < 0 ? -1 : 1);
+      var dy = at ? at.y - pivot.y : (v - 15.2) * RIG_BODY_SCALE;
       return {ax:dx * co + dy * si, ay:dy * co - dx * si};
     }
     var high = pin(10.8, 13.35), low = pin(16.33, 17.28);
@@ -73232,10 +73236,11 @@
       // The lamp hood is on the near side of the stabiliser. Mask
       // only that rod, in the original sprung cab's coordinates.
       if (!i) {
-        var lamp = pivot ? cabWorldPoint(RIG_LAMP_X, RIG_LAMP_Y) : {x:RIG_LAMP_X, y:RIG_LAMP_Y};
-        var lx = lamp.x - (pivot ? pivot.x : 17.8), ly = lamp.y - (pivot ? pivot.y : 15.2);
+        var lamp = pivot && cabWorldPoint(RIG_LAMP_X, RIG_LAMP_Y);
+        var lx = pivot ? lamp.x - pivot.x : (RIG_LAMP_X - 17.8) * RIG_BODY_SCALE;
+        var ly = pivot ? lamp.y - pivot.y : (RIG_LAMP_Y - 15.2) * RIG_BODY_SCALE;
         var tilt = pivot ? (player.bodyTiltRender || 0) : 0;
-        var scale = pivot ? playerBodyScale() : {x:1,y:1};
+        var scale = pivot ? playerBodyScale() : {x:RIG_BODY_SCALE,y:RIG_BODY_SCALE};
         var mirror = pivot && player.dir < 0 ? -1 : 1;
         var aim = pivot ? drillAnim.pitch + rigLamp.aim : shopLamp.aim;
         g.save();
@@ -74063,6 +74068,8 @@
       a.speed *= decay;
       if (Math.abs(a.speed) < 0.1) a.speed = 0;
     }
+    // Belt length and wheel radii are measured in the artwork's local units.
+    moved /= RIG_BODY_SCALE;
     a.frameTravel = moved;
     a.travel = ((a.travel + moved) % PLAYER_TRACK_LENGTH + PLAYER_TRACK_LENGTH) % PLAYER_TRACK_LENGTH;
     a.roadAngle = (a.roadAngle + moved / 1.65) % (Math.PI * 2);
@@ -74375,7 +74382,8 @@
       sy = 1 + stretchK * 0.18;
       sx = 1 - stretchK * 0.10;
     }
-    playerBodyScaleValue.x = sx; playerBodyScaleValue.y = sy;
+    playerBodyScaleValue.x = RIG_BODY_SCALE * sx;
+    playerBodyScaleValue.y = RIG_BODY_SCALE * sy;
     return playerBodyScaleValue;
   }
 
@@ -77322,17 +77330,21 @@
   var shopLamp = {power:0.89, aim:-0.05};
   function drawShopDrill(g, level, cx, cy, width, height, spin) {
     var reach = 25, angle = -0.13;
-    var scale = Math.min(width / 45, height / 28);
+    // Fit the wider assembly once, then undo only the body's extra
+    // scale at the pivot so the preview matches the in-world hydraulics.
+    var scale = Math.min(width / (23 + 22 * RIG_BODY_SCALE), height / (28 * RIG_BODY_SCALE));
+    var body = scale * RIG_BODY_SCALE;
     g.save();
     g.translate(cx, cy);
-    g.scale(scale, scale);
-    g.translate(-22, -13);
+    g.scale(body, body);
+    g.translate(-11 - 11 / RIG_BODY_SCALE, -13);
     g.fillStyle = 'rgba(4,10,12,0.56)';
     g.beginPath();
     g.ellipse(11.2, 25.4, 10.8, 0.96, 0, 0, Math.PI * 2);
     g.fill();
     drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp);
     g.translate(17.8, 15.2);
+    g.scale(1 / RIG_BODY_SCALE, 1 / RIG_BODY_SCALE);
     drawMountedBore(g, level, reach, angle, angle, drillToothRadius(level), spin);
     g.restore();
   }
@@ -82085,7 +82097,7 @@
   }
   // One offscreen field for the Station Store. The mounted canvas owns its
   // clock, so closing the desk stops the test without leaving a RAF running.
-  // Coordinates are rig pixels. The parked rig is centred at (62,52.3),
+  // Coordinates are rig pixels. The parked rig is centred over the deck,
   // putting its stack at (44,40) and its tracks on the deck at y=65.
   // Frame a close-up inside a larger field so eddies can roll out of view.
   var storeSmokeFluid, STORE_SMOKE_W = 224, STORE_SMOKE_H = 144;
@@ -82232,7 +82244,9 @@
     var rig = el.rig.getContext('2d');
     el.bayTransform = g.getTransform();
     rig.setTransform(el.bayTransform);
-    drawShopDrill(rig, drillArtTier(upgrades.drillLevel), 62, 52.3, 45, 28, -0.2);
+    // The bay fits the cab to a fixed height. Keep the track centre at
+    // x=51 so the stack stays under the smoke emitter.
+    drawShopDrill(rig, drillArtTier(upgrades.drillLevel), 51 + 11 / RIG_BODY_SCALE, 52.3, 45, 28, -0.2);
   }
 
   function storeExhaustPaint(el, run) {

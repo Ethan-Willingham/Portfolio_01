@@ -155,8 +155,8 @@
     var co = Math.cos(axis), si = Math.sin(axis);
     function pin(u, v) {
       var at = pivot && cabWorldPoint(u, v);
-      var dx = at ? at.x - pivot.x : (u - 17.8) * (co < 0 ? -1 : 1);
-      var dy = at ? at.y - pivot.y : v - 15.2;
+      var dx = at ? at.x - pivot.x : (u - 17.8) * RIG_BODY_SCALE * (co < 0 ? -1 : 1);
+      var dy = at ? at.y - pivot.y : (v - 15.2) * RIG_BODY_SCALE;
       return {ax:dx * co + dy * si, ay:dy * co - dx * si};
     }
     var high = pin(10.8, 13.35), low = pin(16.33, 17.28);
@@ -186,10 +186,11 @@
       // The lamp hood is on the near side of the stabiliser. Mask
       // only that rod, in the original sprung cab's coordinates.
       if (!i) {
-        var lamp = pivot ? cabWorldPoint(RIG_LAMP_X, RIG_LAMP_Y) : {x:RIG_LAMP_X, y:RIG_LAMP_Y};
-        var lx = lamp.x - (pivot ? pivot.x : 17.8), ly = lamp.y - (pivot ? pivot.y : 15.2);
+        var lamp = pivot && cabWorldPoint(RIG_LAMP_X, RIG_LAMP_Y);
+        var lx = pivot ? lamp.x - pivot.x : (RIG_LAMP_X - 17.8) * RIG_BODY_SCALE;
+        var ly = pivot ? lamp.y - pivot.y : (RIG_LAMP_Y - 15.2) * RIG_BODY_SCALE;
         var tilt = pivot ? (player.bodyTiltRender || 0) : 0;
-        var scale = pivot ? playerBodyScale() : {x:1,y:1};
+        var scale = pivot ? playerBodyScale() : {x:RIG_BODY_SCALE,y:RIG_BODY_SCALE};
         var mirror = pivot && player.dir < 0 ? -1 : 1;
         var aim = pivot ? drillAnim.pitch + rigLamp.aim : shopLamp.aim;
         g.save();

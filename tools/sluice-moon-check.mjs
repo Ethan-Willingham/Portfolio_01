@@ -182,7 +182,7 @@ for(const bad of [undefined,null,{}, {v:1,cuts:'!'.repeat(snapshot.cuts.length)}
 }
 // Interrupt a cut after travelling one full revolution. A reload at the
 // original meridian should find the exact same socket and remaining work.
-for (const file of ['128-drill-imprints','154-lunar-scene','208-drill-motion','210-player'])
+for (const file of ['069-rig-hull','128-drill-imprints','154-lunar-scene','208-drill-motion','210-player'])
   vm.runInContext(read(file),game);
 vm.runInContext(read('020-state').match(/var drillAnim = \{[^]*?\n  \};/)[0],game);
 vm.runInContext(read('160-render-mountains').match(/function mtnEase\([^]*?\n  \}/)[0],game);

@@ -292,6 +292,8 @@
       a.speed *= decay;
       if (Math.abs(a.speed) < 0.1) a.speed = 0;
     }
+    // Belt length and wheel radii are measured in the artwork's local units.
+    moved /= RIG_BODY_SCALE;
     a.frameTravel = moved;
     a.travel = ((a.travel + moved) % PLAYER_TRACK_LENGTH + PLAYER_TRACK_LENGTH) % PLAYER_TRACK_LENGTH;
     a.roadAngle = (a.roadAngle + moved / 1.65) % (Math.PI * 2);
@@ -604,7 +606,8 @@
       sy = 1 + stretchK * 0.18;
       sx = 1 - stretchK * 0.10;
     }
-    playerBodyScaleValue.x = sx; playerBodyScaleValue.y = sy;
+    playerBodyScaleValue.x = RIG_BODY_SCALE * sx;
+    playerBodyScaleValue.y = RIG_BODY_SCALE * sy;
     return playerBodyScaleValue;
   }
 

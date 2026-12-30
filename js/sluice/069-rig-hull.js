@@ -1,4 +1,8 @@
   /* ---- Shared rig contact silhouette ---- */
+  // Scale the miner about the track contact. The tile movement box and
+  // cutter dimensions stay in world units so the same tunnels still fit.
+  var RIG_BODY_SCALE = 1.16;
+
   // A head-height rounded crown joins a wide flat track base. Small attachments (pipe,
   // lamp and moving drill) do not enlarge the body contact surface.
   // The narrow crown leaves room for continuously rising sides inside the

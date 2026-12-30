@@ -20,17 +20,21 @@
   var shopLamp = {power:0.89, aim:-0.05};
   function drawShopDrill(g, level, cx, cy, width, height, spin) {
     var reach = 25, angle = -0.13;
-    var scale = Math.min(width / 45, height / 28);
+    // Fit the wider assembly once, then undo only the body's extra
+    // scale at the pivot so the preview matches the in-world hydraulics.
+    var scale = Math.min(width / (23 + 22 * RIG_BODY_SCALE), height / (28 * RIG_BODY_SCALE));
+    var body = scale * RIG_BODY_SCALE;
     g.save();
     g.translate(cx, cy);
-    g.scale(scale, scale);
-    g.translate(-22, -13);
+    g.scale(body, body);
+    g.translate(-11 - 11 / RIG_BODY_SCALE, -13);
     g.fillStyle = 'rgba(4,10,12,0.56)';
     g.beginPath();
     g.ellipse(11.2, 25.4, 10.8, 0.96, 0, 0, Math.PI * 2);
     g.fill();
     drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp);
     g.translate(17.8, 15.2);
+    g.scale(1 / RIG_BODY_SCALE, 1 / RIG_BODY_SCALE);
     drawMountedBore(g, level, reach, angle, angle, drillToothRadius(level), spin);
     g.restore();
   }

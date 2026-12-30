@@ -24,8 +24,21 @@ for (const [file,name] of [['040-init-resize-resolution','terrainDepthHardness']
   assert.ok(start>=0,name);
   vm.runInContext(text.slice(start,text.indexOf('\n  }',start)+4),g);
 }
-for (const file of ['019-drill-profiles','127-drill-soil','128-drill-imprints','207-drill-hardware','208-drill-motion','210-player']) vm.runInContext(source(file),g);
+for (const file of ['019-drill-profiles','069-rig-hull','127-drill-soil','128-drill-imprints','207-drill-hardware','208-drill-motion','210-player']) vm.runInContext(source(file),g);
 const axes = {r:[1,0],l:[-1,0],u:[0,-1],d:[0,1]};
+
+// The miner grows from its feet. One world unit of travel still moves
+// the belt one world unit, independent of the size of the painted links.
+g.player={x:0,y:0,dir:1,renderX:0,renderY:0,onGround:true,vy:0};
+g.drilling=null;
+const body=g.playerBodyScale();
+assert.ok(body.x>1 && body.x===body.y && g.PLAYER_H*body.y<=g.TILE);
+assert.equal(g.cabWorldPoint(11,26).y,g.PLAYER_H);
+g.updatePlayerTracks(1/60);
+g.player.x=2;
+g.updatePlayerTracks(1/60);
+assert.ok(Math.abs(g.playerTrackAnim.travel*body.x-2)<1e-9);
+assert.equal(g.drillToothRadius(1),10.4);
 
 // Follow both pin pairs in shield coordinates, including a tilted arm
 // pressing into a straight bore. A single pivot cannot brace the drum.
@@ -49,7 +62,7 @@ for (let level=1;level<g.DRILL_SPEED.length;level++) {
       assert.ok((a.by-y)*(b.by-y)<0 && Math.abs(a.by-b.by)>2,'pins straddle the shield centre');
       return rods.map(({ax,ay,bx,by},i)=>{
         assert.ok([ax,ay,bx,by].every(Number.isFinite));
-        const pin=g.cabWorldPoint(17.8+bench[i].ax,15.2+bench[i].ay);
+        const pin=g.cabWorldPoint(17.8+bench[i].ax/g.RIG_BODY_SCALE,15.2+bench[i].ay/g.RIG_BODY_SCALE);
         assert.ok(Math.hypot(pivot.x+dx*ax-dy*ay-pin.x,pivot.y+dy*ax+dx*ay-pin.y)<1e-6,
           'both mounts stay bolted to the cab under suspension and recoil');
         assert.ok(Math.abs(by-y)<radius && Math.abs(bx-(x-length))<radius/2,'pin follows the back of the shield');

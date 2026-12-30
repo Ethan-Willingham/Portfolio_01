@@ -1,6 +1,6 @@
   // One offscreen field for the Station Store. The mounted canvas owns its
   // clock, so closing the desk stops the test without leaving a RAF running.
-  // Coordinates are rig pixels. The parked rig is centred at (62,52.3),
+  // Coordinates are rig pixels. The parked rig is centred over the deck,
   // putting its stack at (44,40) and its tracks on the deck at y=65.
   // Frame a close-up inside a larger field so eddies can roll out of view.
   var storeSmokeFluid, STORE_SMOKE_W = 224, STORE_SMOKE_H = 144;
@@ -147,7 +147,9 @@
     var rig = el.rig.getContext('2d');
     el.bayTransform = g.getTransform();
     rig.setTransform(el.bayTransform);
-    drawShopDrill(rig, drillArtTier(upgrades.drillLevel), 62, 52.3, 45, 28, -0.2);
+    // The bay fits the cab to a fixed height. Keep the track centre at
+    // x=51 so the stack stays under the smoke emitter.
+    drawShopDrill(rig, drillArtTier(upgrades.drillLevel), 51 + 11 / RIG_BODY_SCALE, 52.3, 45, 28, -0.2);
   }
 
   function storeExhaustPaint(el, run) {
