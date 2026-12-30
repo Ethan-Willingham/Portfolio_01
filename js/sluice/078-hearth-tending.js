@@ -13,19 +13,23 @@
   function hearthTendBusy() { return !!hearthTending().hand; }
   function hearthTendSqueeze() { return hearthTending().fold; }
   function hearthTendLayout(L) {
-    var r = L.box, end = r.x + r.w * 0.07;
-    var w = Math.max(44, Math.min(153, end - 8, r.w * 0.28));
-    var h = Math.min(86, Math.max(44, w * 0.64));
-    var hinge = r.y + 0.055 * r.h, span = r.h * 0.816;
+    var r = L.box, drum = r.drum, end = drum.x + 53*drum.sx;
+    var w = Math.max(44, Math.min(end-3, 54*drum.sx));
+    var h = Math.max(44, Math.min(86, w*0.66));
+    var hinge = r.bowl.y + 13*drum.sy, span = 71*drum.sy;
     var y = hinge + span * Math.cos(hearthTending().angle);
     return {
-      bellows: { x: end - w, y: r.y + r.h * 0.63 - h / 2, w: w, h: h },
-      door: { x: r.x + r.w * 0.784, y: y, hinge: hinge, span: span }
+      bellows: { x: Math.max(0,end-w), y: Math.min(L.controls.y-h-2, drum.y+157*drum.sy-h/2), w:w, h:h },
+      door: { x: drum.x + 219*drum.sx, y:y, hinge:hinge, span:span, sx:drum.sx, sy:drum.sy }
     };
+  }
+  function hearthWheelAt(p,d) {
+    var dx = p.x - d.x, dy = p.y - d.y;
+    return (Math.abs(dx) <= 22 && Math.abs(dy) <= 22) || Math.hypot(dx/d.sx, dy/d.sy) <= 21;
   }
   function hearthTendAt(p) {
     var layout = hearthTendLayout(hearthRoomLayout()), d = layout.door;
-    if (Math.abs(p.x - d.x) <= 26 && Math.abs(p.y - d.y) <= 23) return 'door';
+    if (hearthWheelAt(p,d)) return 'door';
     return hearthContains(layout.bellows, p.x, p.y) ? 'bellows' : '';
   }
   function hearthTipPoint(p, r) {
@@ -302,64 +306,11 @@
   function hearthTendForeground(c, L) {
     if (!bathMainRoomVisible()) return;
     var t = hearthTending(), d = hearthTendLayout(L).door, r = L.box;
-    var s = Math.max(0.52, Math.min(1.3, r.w / 720));
-    var top = d.hinge, foot = d.y, extent = r.w * 0.328;
-    var cx = r.x + r.w / 2, bar = extent * (1 - 0.08 * Math.cos(t.angle));
+    var s = Math.max(0.46, Math.min(1.3, r.drum.sy*0.6));
     var handle = !!(t.hand && t.hand.tool === 'door') || (hearthHand.visible && !bathToolTouchControls() &&
-      Math.abs(hearthHand.x - d.x) <= 26 && Math.abs(hearthHand.y - foot) <= 23);
+      hearthWheelAt(hearthHand,d));
     c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
-    // The hinge is suspended from the boiler lid.
-    for (var side = -1; side <= 1; side += 2) {
-      var x = cx + extent * side, upper = r.bowl.y + r.bowl.h * 0.035;
-      var width = 13 * s;
-      c.fillStyle = BLD.outline; c.fillRect(x - width/2, upper, width, top - upper + 1);
-      c.fillStyle = '#30404a'; c.fillRect(x - 4*s, upper + 2*s, 8*s, top - upper);
-      c.fillStyle = '#868e86'; c.fillRect(x - 4*s, upper + 2*s, 1.6*s, top - upper);
-      c.fillStyle = '#9b6035'; c.fillRect(x - 6*s, upper + 2*s, 12*s, 10*s);
-      c.fillStyle = '#efbd79'; c.fillRect(x - 6*s, upper + 2*s, 12*s, 2*s);
-      hearthIronBolt(c, x, upper + 7*s, 2.8*s);
-    }
-    // The raised leaf foreshortens against the hinge axle, leaving the
-    // moving fuel visible. Leave a generous opening in front of the coals.
-    for (var pass = 0; pass < 3; pass++) {
-      var off = pass === 2 ? -1.45 * s : 0;
-      c.beginPath();
-      c.moveTo(cx - extent - 8 * s, top + off); c.lineTo(cx + extent + 8 * s, top + off);
-      c.moveTo(cx - bar, foot + off); c.lineTo(cx + bar, foot + off);
-      for (var j = -5; j <= 5; j++) {
-        if (!j) continue;
-        c.moveTo(cx + extent * j / 5 + off, top); c.lineTo(cx + bar * j / 5 + off, foot);
-      }
-      c.strokeStyle = pass === 0 ? '#0e1014' : pass === 1 ? '#34414a' : '#9c9983';
-      c.lineWidth = (pass === 0 ? 6.6 : pass === 1 ? 4.2 : 1) * s; c.stroke();
-    }
-    for (var side = -1; side <= 1; side += 2) {
-      var x = cx + extent * side;
-      c.fillStyle = BLD.outline; c.fillRect(x - 10 * s, top - 7 * s, 20 * s, 13 * s);
-      c.fillStyle = '#754527'; c.fillRect(x - 9 * s, top - 6 * s, 18 * s, 11 * s);
-      c.fillStyle = '#dea463'; c.fillRect(x - 8 * s, top - 5 * s, 16 * s, 2 * s);
-      hearthIronBolt(c, x, top, 3 * s);
-      hearthIronBolt(c, cx + bar * side, foot, 2.6 * s);
-    }
-    c.save(); c.translate(d.x, foot);
-    var size = Math.max(0.8, Math.min(1.1,s)); c.scale(size, size);
-    c.fillStyle = BLD.outline; hearthChamfer(c, -24, -8, 48, 16, 4); c.fill();
-    c.fillStyle = '#915228'; hearthChamfer(c, -22, -6, 44, 12, 3); c.fill();
-    c.fillStyle = handle ? '#9cefd3' : '#edb863'; c.fillRect(-19, -5, 38, 6);
-    c.fillStyle = handle ? '#d4fff1' : '#ffe0a2'; c.fillRect(-18, -5, 36, 2);
-    for (var k = -1; k <= 1; k += 2) {
-      c.fillStyle = '#65371e'; c.fillRect(16 * k - 3, -7, 6, 14);
-      c.fillStyle = '#c58340'; c.fillRect(16 * k - 2, -6, 4, 12);
-      c.fillStyle = '#ffe4a0'; c.fillRect(16 * k - 2, -5, 4, 2);
-    }
-    // The pull ring points toward the direction in which the door moves.
-    c.scale(1, t.raised ? 1 : -1);
-    c.beginPath(); c.moveTo(-10, 5); c.lineTo(-10, 12); c.quadraticCurveTo(0, 21, 10, 12); c.lineTo(10, 5);
-    c.strokeStyle = BLD.outline; c.lineWidth = 7; c.stroke();
-    c.strokeStyle = handle ? '#a7f5db' : '#efb561'; c.lineWidth = 3.4; c.stroke();
-    c.beginPath(); c.moveTo(-4,-2); c.lineTo(0,1); c.lineTo(4,-2);
-    c.strokeStyle = '#603823'; c.lineWidth = 2.2; c.stroke();
-    c.restore();
+    hearthDrawDamper(c,r,d,t,handle);
     var tip = t.tip;
     var poker = hearthHand.mode === 'poker' || (typeof bathSpecial !== 'undefined' && bathSpecial === 'poker');
     if (!tip && poker && !t.hand && !handle && hearthHand.visible && !bathToolTouchControls() &&

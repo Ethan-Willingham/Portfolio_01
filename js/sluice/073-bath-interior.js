@@ -230,22 +230,6 @@
     c.beginPath(); c.moveTo(0, -15); c.lineTo(5, -11); c.lineTo(0, -7); c.lineTo(-5, -11); c.closePath(); c.fill();
     c.restore();
   }
-  function bathCopperGauge(c, x, y, scale) {
-    c.save(); c.translate(x,y); c.scale(scale,scale);
-    for (var r = 0; r < 4; r++) {
-      c.beginPath(); c.arc(0, 0, 26 - r * 2.5, 0, Math.PI * 2);
-      c.fillStyle = ['#241621','#b47743','#4d3024','#d8b98a'][r]; c.fill();
-    }
-    for (var m = -5; m <= 5; m++) {
-      c.save(); c.rotate(m * 0.42);
-      c.fillStyle = m > 2 ? '#a94a30' : '#5b382b'; c.fillRect(-1, -17, 2, 4);
-      c.restore();
-    }
-    c.rotate(-2.1 + 4.2 * Math.min(1, Math.max(0, ((bathThermal ? bathThermal.copperC : 20) - 20) / 68)));
-    c.fillStyle = '#a33a28'; c.fillRect(-1.4, -14, 2.8, 19); hearthIronBolt(c, 0, 0, 3);
-    c.restore();
-  }
-
   function bathDrawInteriorWall(view) {
     var F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
     var c = ctx, x = view ? view.x : cam.x, top = view ? view.y : cam.y;

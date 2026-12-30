@@ -2,10 +2,10 @@
   // shoulder sends the cooler return to a louvred wall flue.
   var hearthPipeCache = null;
   function hearthDrawBoiler(c, L) {
-    var b = L.box.bowl, F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
+    var drum = L.box.drum, F = BATH_FLOORS[0], curve = bathTubCurve(F, F.tubs[0]);
     var s = Math.max(0.18, Math.min(1.65, worldScale, (L.controls.y - L.station.y - 9) / 53));
-    var gas = bathThermal.flue, end = b.x + b.w;
-    var lid = b.y - 13*s, width = curve.x1 - curve.x0;
+    var gas = bathThermal.flue, end = drum.x + 227*drum.sx;
+    var lid = drum.y + 53*drum.sy, width = curve.x1 - curve.x0;
     // The bath camera is normally stationary. Reuse normals and screen
     // positions across the metal, glow and strap passes and later frames.
     var key = [cam.x,cam.y,worldScale,s,curve.x0,curve.x1,curve.y0,curve.D].join(',');
@@ -87,15 +87,6 @@
       bathWash(c,-a,i*6-2,a*2,4,['#97a5a1','#424d53','#20262c']);
     }
     hearthIronBolt(c,-20,0,2);hearthIronBolt(c,20,0,2);c.restore();
-    // Pressed steel jacket, bronze header and the live copper thermometer.
-    var x=b.x-19*s, w=b.w+38*s;
-    hearthChamfer(c,x,b.y-28*s,w,b.h+36*s,18*s);
-    c.fillStyle='#18252e'; c.fill(); stroke('#0c1018',6); stroke('#8b5a39',2);
-    c.save();c.clip();
-    bathWash(c,x,b.y-28*s,w,b.h+36*s,['#172731','#506162','#273b45','#3b5157','#1a2934'],true);
-    bathWash(c,x,b.y-26*s,w,31*s,['#38201a','#e3a55c','#99502d','#4c2a24','#130f17']);
-    for(i=1;i<=10;i++)hearthIronBolt(c,x+w*i/11,lid,2.6*s);
     c.restore();
-    bathCopperGauge(c,b.x+b.w*.5,lid,s);
-    c.restore();
+    hearthDrawDrum(c,L,hearthBeds.boiler);
   }

@@ -140,7 +140,7 @@
     if(hearthButtons.some(function(b){return hearthContains(b,p.x,p.y);}))return '';
     var lever=hearthTendAt(p);
     if(lever==='bellows')return 'Press the bellows down and let them spring open to draw in more air.';
-    if(lever==='door')return 'Drag the brass handle to raise or lower the fire grate.';
+    if(lever==='door')return 'Tap the red wheel or drag it up and down to adjust the grille.';
     var g=bathGuestAt(w.x,w.y);
     if(g)return p3Name(g.s.id)+' · '+bathTrait(g)+' · '+bathMood(g)+'. Drag and release to toss.';
     if(bathBellAt(w))return p3InviteCandidate() ? 'Ring to welcome '+p3Name(p3InviteCandidate().id)+'.' : 'Toss a guest at the bell to record a trick.';

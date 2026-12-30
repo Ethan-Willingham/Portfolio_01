@@ -26,7 +26,12 @@ for (const size of [[568,320],[844,390],[1280,900],[1920,1080]]) {
   const {s,L,bed,tick} = setup(...size);
   const {door:d,bellows:r} = s.hearthTendLayout(L);
   assert(r.x >= 0 && r.y + r.h < L.controls.y && r.w >= 44 && r.h >= 44, 'clear of controls');
+  const drum = L.box.drum;
+  assert(drum.x >= 0 && drum.y + drum.sy*208 < L.controls.y, 'drum clears controls');
+  assert(d.x > L.box.bowl.x + L.box.bowl.w, 'wheel beside firebox');
   assert.equal(s.hearthTendAt(d), 'door');
+  assert.equal(s.hearthTendAt({x:d.x+21,y:d.y+21}), 'door', 'touch target');
+  assert.equal(s.hearthTendAt({x:d.x+20*drum.sx,y:d.y}), 'door', 'outer wheel rim');
   assert(s.hearthTendDown(d, 17, ''));
   assert(!s.hearthTendMove({x:1,y:1}, 18));
   assert(!s.hearthTendUp(d, 18));

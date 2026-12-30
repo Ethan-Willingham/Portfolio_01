@@ -404,10 +404,6 @@
     if (gamePaused || bathFading) { hearthOverlayHide(); return; }
     c = hearthOverlayContext(c);
     var L = hearthRoomLayout(), first = hearthButtons.length;
-    if (typeof hearthFrontRim !== 'undefined' && hearthFrontRim) {
-      var rim = hearthFrontRim; hearthFrontRim = null;
-      hearthDrawFrontRim(c, rim.box, rim.profile, true, rim.hover, rim.s);
-    }
     if (typeof hearthTendForeground === 'function') hearthTendForeground(c, L);
     hearthDrawHand(c,L);
     if (hearthHand.rack || hearthHand.silos) {

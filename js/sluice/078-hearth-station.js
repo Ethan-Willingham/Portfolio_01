@@ -13,18 +13,18 @@
     var station = { x: 0, y: floor, w: w, h: Math.max(0, h - floor) };
     var landingY = (F.fr * TILE - cam.y) * worldScale;
     var bodyWidth = Math.max(88, w * 0.61);
-    var end = (curve.x0 - cam.x) * worldScale - Math.max(35, 69 * worldScale);
-    var left = Math.max(51, Math.min(155, end * 0.19));
-    // On shallow windows the browser bars can leave very little headroom.
-    // Keep space for the lid and ash drawer, and limit horizontal stretching.
-    var free = controls.y - landingY;
-    var outerW = Math.max(82, Math.min(end - left, free * 1.7));
-    left = Math.max(51, (left + end - outerW) / 2);
-    var outerH = Math.max(28, Math.min(outerW * 0.57, free * 0.62, free - 36));
-    var outerY = landingY + (free - outerH) * 0.42;
+    // Fit the drum as one unit. The cutaway, handwheel, bellows and pipe
+    // socket all use the same 256 by 208 drawing coordinates.
+    var end = (curve.x0 - cam.x) * worldScale - Math.max(12, 34 * worldScale);
+    var free = controls.y - landingY, inset = compact ? 6 : 13;
+    var sy = Math.max(0.2, Math.min((end - 8) / 256, (free - inset * 2) / 208));
+    var sx = Math.min((end - 6) / 256, sy * 1.22);
+    var drum = { x:(end - 256*sx)*0.54, y:landingY + (free - 208*sy)*0.5, sx:sx, sy:sy };
+    var outerW = 142*sx, outerH = 94*sy;
+    var left = drum.x + 57*sx, outerY = drum.y + 72*sy;
     var box = { x: left + outerW * HEARTH_BOWL_ENTRY, y: outerY + outerH * HEARTH_BOWL_CUT,
       w: outerW * HEARTH_BOWL_SPAN, h: outerH * (1 - HEARTH_BOWL_CUT),
-      bowl: { x: left, y: outerY, w: outerW, h: outerH } };
+      drum: drum, bowl: { x: left, y: outerY, w: outerW, h: outerH } };
     function slot(index, count) {
       var cols = Math.min(count, Math.max(1, Math.floor((panelWidth + gap) / (44 + gap))));
       var width = (panelWidth + gap) / cols - gap;
