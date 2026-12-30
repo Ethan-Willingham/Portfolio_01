@@ -23,7 +23,7 @@
     var clean=Object.assign({},watch,{foes:[],towers:[]});
     watch.foes.forEach(function(e){
       if(e.hp>0)clean.foes.push({kind:e.kind,id:e.id,x:e.x,y:e.y,vx:e.vx,vy:e.vy,dir:e.dir,
-        hp:e.hp,maxHp:e.maxHp,sky:e.sky,spawn:e.spawn,age:e.age});
+        hp:e.hp,maxHp:e.maxHp,sky:e.sky,nymph:e.nymph,spawn:e.spawn,age:e.age});
     });
     watch.towers.forEach(function(t){
       clean.towers.push({x:t.x,y:t.y,id:t.id,kind:t.kind,crew:t.crew,down:t.down});
@@ -63,6 +63,7 @@
       var e=watchSpawn(a.kind,a.x,a.y,!!a.sky,a.dir);
       if(!e)return;
       if(Number.isSafeInteger(a.id)&&a.id>0)e.id=a.id;
+      if(e.kind==='roach'&&typeof a.nymph==='boolean')e.nymph=a.nymph;
       serial=Math.max(serial,e.id+1);
       e.maxHp=Math.min(90,a.maxHp>>>0||e.maxHp);
       e.hp=Math.min(e.maxHp,a.hp);e.age=Number.isFinite(a.age)?a.age:0;
@@ -115,7 +116,10 @@
     if(watch.foes.length>=10||!Number.isFinite(x+y))return null;
     var hp=kind==='roach'?2+Math.min(9,Math.floor(watch.deep/120)):
       kind==='brute'?10+Math.floor(watch.deep/80):4+Math.floor(watch.deep/130);
-    var e={id:watch.serial++,kind:kind,x:x,y:y,vx:sky?dir*34:0,vy:sky?130:0,dir:dir<0?-1:1,
+    // Size belongs to the hatch site. Crossing the seam during a chase
+    // or loading the mine again must not change the crawler mid-stride.
+    var nymph=kind==='roach'&&y<(SKY_ROWS+80)*TILE;
+    var e={id:watch.serial++,kind:kind,nymph:nymph,x:x,y:y,vx:sky?dir*34:0,vy:sky?130:0,dir:dir<0?-1:1,
       angle:sky?1.57:dir<0?Math.PI:0,stride:0,sky:sky,spawn:sky?0:.9,wind:0,hit:0,
       stun:0,slow:0,age:0,recover:0,hp:hp,maxHp:hp};
     watch.foes.push(e);
@@ -124,7 +128,7 @@
   function watchHit(e,dmg,x,y,source,tower){
     if(!e||e.hp<=0)return;
     e.hp=Math.max(0,e.hp-dmg);e.hit=.14;e.wound=1.3;
-    var color=e.kind==='roach'?'#ee9945':e.kind==='brute'?'#b793e6':'#ff6043';
+    var color=e.nymph?'#79513d':e.kind==='roach'?'#ee9945':e.kind==='brute'?'#b793e6':'#ff6043';
     watchBurst(e.x,e.y,color,e.hp?4:12);
     var local=Math.abs(e.x-player.x)<450&&Math.abs(e.y-player.y)<340;
     if(local)sfxPlay(e.hp?'enemy-hit':'obstacle-hit',{gain:e.hp?.36:.56,pan:sfxPanAt(e.x)});
@@ -227,7 +231,7 @@
       e.wind=Math.max(0,e.wind-dt);
       if(!e.wind){
         e.recover=1.65;
-        if(d<33&&watchRun.grace<=0&&!roverMode&&watchClear(e.x,e.y,x,y)){
+        if(d<(e.nymph?24:33)&&watchRun.grace<=0&&!roverMode&&watchClear(e.x,e.y,x,y)){
           var loss=(e.kind==='brute'?24:e.kind==='skitter'?12:6)+Math.floor(watch.deep/95);
           player.hull=Math.max(0,player.hull-loss);watchRun.grace=.94;
           damageFlashT=Math.max(damageFlashT,.29);sfxPlay('hull-hit',{gain:.7,pan:sfxPanAt(x)});
@@ -238,7 +242,7 @@
       }
       return;
     }
-    if(e.recover<=0&&d<=27&&watchClear(e.x,e.y,x,y)){
+    if(e.recover<=0&&d<=(e.nymph?20:27)&&watchClear(e.x,e.y,x,y)){
       e.wind=e.kind==='brute'?.55:e.kind==='skitter'?.37:.55;
       e.angle=Math.atan2(dy,dx);
       sfxPlay('drill-bounce',{rate:1.47,gain:.28,pan:sfxPanAt(e.x)});
@@ -253,8 +257,8 @@
       if(e.hp<=0)continue;
       if(e.spawn>0){e.spawn=Math.max(0,e.spawn-dt);continue;}
       if(e.stun>0||e.wind>0)continue;
-      var speed=(e.kind==='roach'?49:e.kind==='brute'?61:86)+Math.min(54,deep*.061);
-      if(Math.hypot(e.x-x,e.y-y)>18||e.sky){
+      var speed=e.nymph?23:(e.kind==='roach'?49:e.kind==='brute'?61:86)+Math.min(54,deep*.061);
+      if(Math.hypot(e.x-x,e.y-y)>(e.nymph?15:18)||e.sky){
         var queue=false;
         for(var j=0;j<i;j++){
           var other=list[j];
@@ -446,6 +450,6 @@
   function watchStartPractice(){
     watchRun.preview=false;
     if(!SAVE_DISABLED||!watchPractice)return;
-    watchSpawn('roach',player.x+PLAYER_W/2+6*TILE,player.y+PLAYER_H-11,false,-1);
+    watchSpawn('roach',player.x+PLAYER_W/2+6*TILE,player.y+PLAYER_H-11*WATCH_NYMPH_SCALE,false,-1);
     watchNote(isMobile?'Practice mine   ·   Hold Drill to fight. Tap Defenses to build.':'Practice mine   ·   Hold E to fight. Press K to build.',6);
   }

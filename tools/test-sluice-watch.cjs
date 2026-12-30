@@ -69,6 +69,24 @@ assert.equal(w.kills,1);assert.equal(w.plates,1);
 assert(s.player.fuel<55 && s.saves.includes('watch'));
 console.log('PASS quiet start, opening ambush, pause, bite warning, hull damage and drill kill');
 
+// The first threat can approach from overhead. Gravity must not turn a
+// small crawler into a projectile or let it bite at the adult's range.
+w=setup();w.seen=true;w.next=99;w.deep=34;
+const young=s.watchSpawn('roach',x,y-5*tile,false,1);
+const deep=s.watchSpawn('roach',x,(sky+82)*tile,false,-1);
+assert(young.nymph&&!deep.nymph);
+assert(s.watchFoeRadius(young)<.55*s.watchFoeRadius(deep));
+young.spawn=0;young.vy=400;
+tick(60);
+assert(Math.abs(young.y-(y-5*tile)-23)<.01,'controlled descent');
+young.x=x+25;young.y=y;s.watchBite(young,x,y,.016);
+assert.equal(young.wind,0);
+young.x=x+19;s.watchBite(young,x,y,.016);assert(young.wind>0);
+young.y=(sky+85)*tile;deep.y=y;
+s.watchRestore(JSON.parse(JSON.stringify(s.watchSave())));
+assert(s.watch.foes[0].nymph&&!s.watch.foes[1].nymph,'the size at spawn survives a chase and reload');
+console.log('PASS small roaches cling to shafts and keep their shorter bite range');
+
 // A directional ram is also an attack. A retreat or empty tank is not.
 w=setup();w.seen=true;
 let e=foe(24);

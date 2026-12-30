@@ -104,7 +104,9 @@
     };
   }
 
+  var WATCH_NYMPH_SCALE = .52;
   function watchFoeRadius(e) {
+    if (e.nymph) return 11 * WATCH_NYMPH_SCALE;
     return e.kind === 'brute' ? 14.5 : e.kind === 'skitter' ? 12 : 11;
   }
   // Check both corners of the leading edge, one axis at a time. Clipping
@@ -156,13 +158,13 @@
           ty = Math.min((r + 1) * TILE - h, Math.max(r * TILE + h, watchTargetY));
         } else if (r === nr && tileAt(r + 1, nc)) {
           ty = (r + 1) * TILE - h;
-        } else if (nr < r) {
-          // Hug a wall on the climb.
+        } else if (nr < r || (nr > r && e.nymph)) {
+          // Small roaches cling to the shaft on the way down, too.
           if (tileAt(r, c - 1)) tx = c * TILE + h;
           else if (tileAt(r, c + 1)) tx = (c + 1) * TILE - h;
         }
         var step = speed * t;
-        var fall = nr > r ? Math.min(550, Math.max(0, e.vy) + 830 * t) * t : step;
+        var fall = nr > r && !e.nymph ? Math.min(550, Math.max(0, e.vy) + 830 * t) * t : step;
         watchSlide(e, Math.max(-step, Math.min(step, tx - x)),
                     Math.max(-step, Math.min(fall, ty - y)), h);
       }
@@ -173,6 +175,12 @@
     if (Math.abs(dx) > .01) e.dir = dx < 0 ? -1 : 1;
     if (Math.abs(dx) + Math.abs(dy) > .01) {
       e.angle = Math.atan2(dy, dx);
+      // Keep the feet on the wall when moving vertically.
+      if (e.nymph && Math.abs(dy) > Math.abs(dx)) {
+        var side = Math.floor(e.x / TILE), level = Math.floor(e.y / TILE);
+        if (tileAt(level, side - 1)) e.dir = dy > 0 ? 1 : -1;
+        else if (tileAt(level, side + 1)) e.dir = dy > 0 ? -1 : 1;
+      }
       e.stride = (e.stride || 0) + Math.hypot(dx, dy);
     }
   }

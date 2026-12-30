@@ -10,12 +10,12 @@
     if (edge) { ctx.lineWidth = width || 1; ctx.strokeStyle = edge; ctx.stroke(p); }
   }
 
-  function watchFoeLegs(near, phase, step, stance, fold, type, flash) {
+  function watchFoeLegs(near, phase, step, stance, fold, type, flash, nymph) {
     var stout = type === 2;
     var heel = type === 0 ? 8 : type === 1 ? 10 : 12;
     var reach = type === 0 ? 9.5 : type === 1 ? 12 : 13;
     var socket = type === 0 ? 4 : 5;
-    var hue = type === 0 ? '#cc7b42' : type === 1 ? '#e35738' : '#b096bb';
+    var hue = nymph ? '#795343' : type === 0 ? '#cc7b42' : type === 1 ? '#e35738' : '#b096bb';
     for (var l = -1; l <= 1; l++) {
       var wave = (l ? 1 : -1) * (near ? 1 : -1) * step;
       var sweep = Math.sin(phase) * wave;
@@ -39,13 +39,31 @@
       ctx.lineWidth = near ? (stout ? 3.1 : 2.3) : (stout ? 2.5 : 1.8);
       ctx.strokeStyle = '#170f1a'; ctx.stroke();
       ctx.lineWidth = near ? (stout ? 1.65 : .95) : .7;
-      ctx.strokeStyle = near ? (flash ? '#ffe2b1' : hue) : '#88413b'; ctx.stroke();
+      ctx.strokeStyle = near ? (flash ? '#ffe2b1' : hue) : nymph ? '#382734' : '#88413b'; ctx.stroke();
       if (near) {
         ctx.beginPath(); ctx.moveTo(knee-.35,rise-.23); ctx.lineTo(knee+(foot-knee)*.36-.35,rise+(floor-rise)*.36);
         ctx.lineWidth=stout?1.18:.85;
-        ctx.strokeStyle=type===2?'#efcfaa':'#ffcb79'; ctx.stroke();
+        ctx.strokeStyle=nymph?'#a57954':type===2?'#efcfaa':'#ffcb79'; ctx.stroke();
       }
     }
+  }
+
+  // A shallow roach has a soft, dark back. At this scale a single narrow
+  // reflection reads more clearly than the adult's layered amber plates.
+  function watchNymphShell(open,flash,broken) {
+    var edge='#100e15';
+    watchPlate('M-6 1L-14 -3L-10 1L-14 2L-5 3Z','#37242a',edge,1.2);
+    watchPlate('M-11 0Q-7 7 2 4L7 1L1 -3L-8 -3Z','#291d22',edge,1.3);
+    ctx.save();ctx.rotate(open*.19);
+    watchPlate('M-11 1Q-10 -7 -2 -6.5Q4 -6.7 5 -2L3 1Q-4 4 -11 1Z',
+      flash?'#d69666':'#42292a',edge,1.35);
+    watchPlate('M-10 0Q-8 -6.8 -.5 -6L1.4 -4.7L-5 -3Z','#67473f');
+    watchPlate('M-8.5 -3Q-6 -6.7 -.5 -6L-2 -5L-6 -4Z','#b08c6d');
+    watchPlate('M-8 1L0 -1M-4 1L-4 -1.5',null,'#22191d',1);
+    if(broken)watchPlate('M-4 -5L-3 -3L-4 -2L-2 1',null,edge,1.2);
+    ctx.restore();
+    watchPlate('M0 -3Q2 -9 6 -6L8 -2L6.2 1L0 2Z',flash?'#ecb887':'#302024',edge,1.25);
+    watchPlate('M.7 -3.5Q2 -7.8 5.6 -5.7L3 -4.2Z','#886655');
   }
 
   function watchRoachShell(open, flash, broken) {
@@ -113,7 +131,7 @@
     ctx.restore();
   }
 
-  function watchFoeFace(type, t, open, flash, fold) {
+  function watchFoeFace(type, t, open, flash, fold, nymph) {
     var rim='#140d19', heavy=type===2, pinch = .19 + open*.62 + Math.sin(t*7)*.07;
     ctx.save();
     ctx.translate((type ? 6.5 : 5.1) + open*1.08, heavy?.7:-.6);
@@ -128,11 +146,11 @@
         ctx.beginPath();ctx.moveTo(2,-1.6);
         ctx.quadraticCurveTo(ax*.67+2.2,ay-3.9,ax+4,ay);
         ctx.lineWidth=1.42;ctx.strokeStyle=rim;ctx.stroke();
-        ctx.lineWidth=.64;ctx.strokeStyle=type?'#fa6d53':'#ffc47a';ctx.stroke();
-        ctx.fillStyle=type?'#ffce8e':'#f4a157';ctx.fillRect(ax+3.4,ay-.45,1.12,1.12);
+        ctx.lineWidth=nymph?.91:.64;ctx.strokeStyle=nymph?'#a6886d':type?'#fa6d53':'#ffc47a';ctx.stroke();
+        ctx.fillStyle=nymph?'#ba9267':type?'#ffce8e':'#f4a157';ctx.fillRect(ax+3.4,ay-.45,1.12,1.12);
       }
     }
-    var tusk = type ? '#ffd09a' : '#fb9036';
+    var tusk = nymph ? '#80513b' : type ? '#ffd09a' : '#fb9036';
     for (var d=-1;d<=1;d+=2) {
       ctx.save();ctx.translate(3.1,2.1);ctx.scale(1,d);ctx.rotate(pinch*(d>0?.94:.7));
       watchPlate('M-1 -.2Q1.1 3.2 5.35 -.5L3.6 2.75L.4 3.1L-1.3 1.6Z',flash?'#fff4cd':tusk,rim,.85);
@@ -149,8 +167,8 @@
       watchPlate('M-1 -4.3L.9 -3.4L4 -4.5L2.6 -2.8L.3 -2.2Z',heavy?'#eec5a4':'#ff9b63');
       ctx.fillStyle='#ff6639';ctx.fillRect(-.42,2,1.05,.85);
     } else {
-      watchPlate('M-.8 -2.7Q1 -4.2 4.9 -1L2 -.5L-.9 -1Z','#b15621',rim,.65);
-      watchPlate('M-.5 -2.6L1 -3L3 -2L.6 -2Z','#ffbc6b');
+      watchPlate('M-.8 -2.7Q1 -4.2 4.9 -1L2 -.5L-.9 -1Z',nymph?'#422c2a':'#b15621',rim,.65);
+      watchPlate('M-.5 -2.6L1 -3L3 -2L.6 -2Z',nymph?'#936c51':'#ffbc6b');
     }
     if (open>.05) {
       ctx.save();ctx.globalAlpha*=open;
@@ -199,6 +217,7 @@
     if (ang===0 && e.dir<0) ang=Math.PI;
     var facing=Math.cos(ang);
     ctx.save();ctx.translate(e.x,e.y);
+    if (e.nymph) ctx.scale(WATCH_NYMPH_SCALE,WATCH_NYMPH_SCALE);
     ctx.lineJoin='round';ctx.lineCap='round';
     if (e.sky) watchFoeEntry(t,e.vx,e.vy,type===2);
     ctx.rotate(ang);
@@ -223,12 +242,13 @@
     }
     ctx.translate(0,fold ? 0 : (type===0?2.45:type===1?1.5:2)+wind*.45);
     var tuck=Math.max(fold,emerge*.5);
-    watchFoeLegs(false,phase,step,wind,tuck,type,flash);
+    watchFoeLegs(false,phase,step,wind,tuck,type,flash,e.nymph);
     ctx.save();
     ctx.translate(-wind*1.5-impact*1.55,Math.sin(t*4.3)*.25-Math.cos(phase*2)*step*.48);
     ctx.scale(1-impact*.13-wind*.065,1+impact*.13-wind*.06);
     ctx.rotate(-.18*wind+Math.sin(phase)*step*.032);
-    if (type===0) watchRoachShell(open,flash,broken);
+    if (e.nymph) watchNymphShell(open,flash,broken);
+    else if (type===0) watchRoachShell(open,flash,broken);
     else if (type===1) watchSkitterShell(open,flash,broken);
     else watchBruteShell(open,flash,broken);
     if (wind>0) {
@@ -245,9 +265,9 @@
       }
       ctx.restore();
     }
-    watchFoeFace(type,t,open,flash,fold);
+    watchFoeFace(type,t,open,flash,fold,e.nymph);
     ctx.restore();
-    watchFoeLegs(true,phase,step,wind,tuck,type,flash);
+    watchFoeLegs(true,phase,step,wind,tuck,type,flash,e.nymph);
     if (wind>.24) {
       ctx.save();ctx.globalAlpha*=Math.min(1,(wind-.24)*1.6);
       ctx.translate((type===0?8:11)-wind,wind);

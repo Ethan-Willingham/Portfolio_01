@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.0.0';
+  var GAME_VERSION = 'v33.0.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -33146,7 +33146,9 @@
     };
   }
 
+  var WATCH_NYMPH_SCALE = .52;
   function watchFoeRadius(e) {
+    if (e.nymph) return 11 * WATCH_NYMPH_SCALE;
     return e.kind === 'brute' ? 14.5 : e.kind === 'skitter' ? 12 : 11;
   }
   // Check both corners of the leading edge, one axis at a time. Clipping
@@ -33198,13 +33200,13 @@
           ty = Math.min((r + 1) * TILE - h, Math.max(r * TILE + h, watchTargetY));
         } else if (r === nr && tileAt(r + 1, nc)) {
           ty = (r + 1) * TILE - h;
-        } else if (nr < r) {
-          // Hug a wall on the climb.
+        } else if (nr < r || (nr > r && e.nymph)) {
+          // Small roaches cling to the shaft on the way down, too.
           if (tileAt(r, c - 1)) tx = c * TILE + h;
           else if (tileAt(r, c + 1)) tx = (c + 1) * TILE - h;
         }
         var step = speed * t;
-        var fall = nr > r ? Math.min(550, Math.max(0, e.vy) + 830 * t) * t : step;
+        var fall = nr > r && !e.nymph ? Math.min(550, Math.max(0, e.vy) + 830 * t) * t : step;
         watchSlide(e, Math.max(-step, Math.min(step, tx - x)),
                     Math.max(-step, Math.min(fall, ty - y)), h);
       }
@@ -33215,6 +33217,12 @@
     if (Math.abs(dx) > .01) e.dir = dx < 0 ? -1 : 1;
     if (Math.abs(dx) + Math.abs(dy) > .01) {
       e.angle = Math.atan2(dy, dx);
+      // Keep the feet on the wall when moving vertically.
+      if (e.nymph && Math.abs(dy) > Math.abs(dx)) {
+        var side = Math.floor(e.x / TILE), level = Math.floor(e.y / TILE);
+        if (tileAt(level, side - 1)) e.dir = dy > 0 ? 1 : -1;
+        else if (tileAt(level, side + 1)) e.dir = dy > 0 ? -1 : 1;
+      }
       e.stride = (e.stride || 0) + Math.hypot(dx, dy);
     }
   }
@@ -33243,7 +33251,7 @@
     var clean=Object.assign({},watch,{foes:[],towers:[]});
     watch.foes.forEach(function(e){
       if(e.hp>0)clean.foes.push({kind:e.kind,id:e.id,x:e.x,y:e.y,vx:e.vx,vy:e.vy,dir:e.dir,
-        hp:e.hp,maxHp:e.maxHp,sky:e.sky,spawn:e.spawn,age:e.age});
+        hp:e.hp,maxHp:e.maxHp,sky:e.sky,nymph:e.nymph,spawn:e.spawn,age:e.age});
     });
     watch.towers.forEach(function(t){
       clean.towers.push({x:t.x,y:t.y,id:t.id,kind:t.kind,crew:t.crew,down:t.down});
@@ -33283,6 +33291,7 @@
       var e=watchSpawn(a.kind,a.x,a.y,!!a.sky,a.dir);
       if(!e)return;
       if(Number.isSafeInteger(a.id)&&a.id>0)e.id=a.id;
+      if(e.kind==='roach'&&typeof a.nymph==='boolean')e.nymph=a.nymph;
       serial=Math.max(serial,e.id+1);
       e.maxHp=Math.min(90,a.maxHp>>>0||e.maxHp);
       e.hp=Math.min(e.maxHp,a.hp);e.age=Number.isFinite(a.age)?a.age:0;
@@ -33335,7 +33344,10 @@
     if(watch.foes.length>=10||!Number.isFinite(x+y))return null;
     var hp=kind==='roach'?2+Math.min(9,Math.floor(watch.deep/120)):
       kind==='brute'?10+Math.floor(watch.deep/80):4+Math.floor(watch.deep/130);
-    var e={id:watch.serial++,kind:kind,x:x,y:y,vx:sky?dir*34:0,vy:sky?130:0,dir:dir<0?-1:1,
+    // Size belongs to the hatch site. Crossing the seam during a chase
+    // or loading the mine again must not change the crawler mid-stride.
+    var nymph=kind==='roach'&&y<(SKY_ROWS+80)*TILE;
+    var e={id:watch.serial++,kind:kind,nymph:nymph,x:x,y:y,vx:sky?dir*34:0,vy:sky?130:0,dir:dir<0?-1:1,
       angle:sky?1.57:dir<0?Math.PI:0,stride:0,sky:sky,spawn:sky?0:.9,wind:0,hit:0,
       stun:0,slow:0,age:0,recover:0,hp:hp,maxHp:hp};
     watch.foes.push(e);
@@ -33344,7 +33356,7 @@
   function watchHit(e,dmg,x,y,source,tower){
     if(!e||e.hp<=0)return;
     e.hp=Math.max(0,e.hp-dmg);e.hit=.14;e.wound=1.3;
-    var color=e.kind==='roach'?'#ee9945':e.kind==='brute'?'#b793e6':'#ff6043';
+    var color=e.nymph?'#79513d':e.kind==='roach'?'#ee9945':e.kind==='brute'?'#b793e6':'#ff6043';
     watchBurst(e.x,e.y,color,e.hp?4:12);
     var local=Math.abs(e.x-player.x)<450&&Math.abs(e.y-player.y)<340;
     if(local)sfxPlay(e.hp?'enemy-hit':'obstacle-hit',{gain:e.hp?.36:.56,pan:sfxPanAt(e.x)});
@@ -33447,7 +33459,7 @@
       e.wind=Math.max(0,e.wind-dt);
       if(!e.wind){
         e.recover=1.65;
-        if(d<33&&watchRun.grace<=0&&!roverMode&&watchClear(e.x,e.y,x,y)){
+        if(d<(e.nymph?24:33)&&watchRun.grace<=0&&!roverMode&&watchClear(e.x,e.y,x,y)){
           var loss=(e.kind==='brute'?24:e.kind==='skitter'?12:6)+Math.floor(watch.deep/95);
           player.hull=Math.max(0,player.hull-loss);watchRun.grace=.94;
           damageFlashT=Math.max(damageFlashT,.29);sfxPlay('hull-hit',{gain:.7,pan:sfxPanAt(x)});
@@ -33458,7 +33470,7 @@
       }
       return;
     }
-    if(e.recover<=0&&d<=27&&watchClear(e.x,e.y,x,y)){
+    if(e.recover<=0&&d<=(e.nymph?20:27)&&watchClear(e.x,e.y,x,y)){
       e.wind=e.kind==='brute'?.55:e.kind==='skitter'?.37:.55;
       e.angle=Math.atan2(dy,dx);
       sfxPlay('drill-bounce',{rate:1.47,gain:.28,pan:sfxPanAt(e.x)});
@@ -33473,8 +33485,8 @@
       if(e.hp<=0)continue;
       if(e.spawn>0){e.spawn=Math.max(0,e.spawn-dt);continue;}
       if(e.stun>0||e.wind>0)continue;
-      var speed=(e.kind==='roach'?49:e.kind==='brute'?61:86)+Math.min(54,deep*.061);
-      if(Math.hypot(e.x-x,e.y-y)>18||e.sky){
+      var speed=e.nymph?23:(e.kind==='roach'?49:e.kind==='brute'?61:86)+Math.min(54,deep*.061);
+      if(Math.hypot(e.x-x,e.y-y)>(e.nymph?15:18)||e.sky){
         var queue=false;
         for(var j=0;j<i;j++){
           var other=list[j];
@@ -33666,7 +33678,7 @@
   function watchStartPractice(){
     watchRun.preview=false;
     if(!SAVE_DISABLED||!watchPractice)return;
-    watchSpawn('roach',player.x+PLAYER_W/2+6*TILE,player.y+PLAYER_H-11,false,-1);
+    watchSpawn('roach',player.x+PLAYER_W/2+6*TILE,player.y+PLAYER_H-11*WATCH_NYMPH_SCALE,false,-1);
     watchNote(isMobile?'Practice mine   ·   Hold Drill to fight. Tap Defenses to build.':'Practice mine   ·   Hold E to fight. Press K to build.',6);
   }
   // ====== NMZ OBSTACLE COURSE ======
@@ -73691,12 +73703,12 @@
     if (edge) { ctx.lineWidth = width || 1; ctx.strokeStyle = edge; ctx.stroke(p); }
   }
 
-  function watchFoeLegs(near, phase, step, stance, fold, type, flash) {
+  function watchFoeLegs(near, phase, step, stance, fold, type, flash, nymph) {
     var stout = type === 2;
     var heel = type === 0 ? 8 : type === 1 ? 10 : 12;
     var reach = type === 0 ? 9.5 : type === 1 ? 12 : 13;
     var socket = type === 0 ? 4 : 5;
-    var hue = type === 0 ? '#cc7b42' : type === 1 ? '#e35738' : '#b096bb';
+    var hue = nymph ? '#795343' : type === 0 ? '#cc7b42' : type === 1 ? '#e35738' : '#b096bb';
     for (var l = -1; l <= 1; l++) {
       var wave = (l ? 1 : -1) * (near ? 1 : -1) * step;
       var sweep = Math.sin(phase) * wave;
@@ -73720,13 +73732,31 @@
       ctx.lineWidth = near ? (stout ? 3.1 : 2.3) : (stout ? 2.5 : 1.8);
       ctx.strokeStyle = '#170f1a'; ctx.stroke();
       ctx.lineWidth = near ? (stout ? 1.65 : .95) : .7;
-      ctx.strokeStyle = near ? (flash ? '#ffe2b1' : hue) : '#88413b'; ctx.stroke();
+      ctx.strokeStyle = near ? (flash ? '#ffe2b1' : hue) : nymph ? '#382734' : '#88413b'; ctx.stroke();
       if (near) {
         ctx.beginPath(); ctx.moveTo(knee-.35,rise-.23); ctx.lineTo(knee+(foot-knee)*.36-.35,rise+(floor-rise)*.36);
         ctx.lineWidth=stout?1.18:.85;
-        ctx.strokeStyle=type===2?'#efcfaa':'#ffcb79'; ctx.stroke();
+        ctx.strokeStyle=nymph?'#a57954':type===2?'#efcfaa':'#ffcb79'; ctx.stroke();
       }
     }
+  }
+
+  // A shallow roach has a soft, dark back. At this scale a single narrow
+  // reflection reads more clearly than the adult's layered amber plates.
+  function watchNymphShell(open,flash,broken) {
+    var edge='#100e15';
+    watchPlate('M-6 1L-14 -3L-10 1L-14 2L-5 3Z','#37242a',edge,1.2);
+    watchPlate('M-11 0Q-7 7 2 4L7 1L1 -3L-8 -3Z','#291d22',edge,1.3);
+    ctx.save();ctx.rotate(open*.19);
+    watchPlate('M-11 1Q-10 -7 -2 -6.5Q4 -6.7 5 -2L3 1Q-4 4 -11 1Z',
+      flash?'#d69666':'#42292a',edge,1.35);
+    watchPlate('M-10 0Q-8 -6.8 -.5 -6L1.4 -4.7L-5 -3Z','#67473f');
+    watchPlate('M-8.5 -3Q-6 -6.7 -.5 -6L-2 -5L-6 -4Z','#b08c6d');
+    watchPlate('M-8 1L0 -1M-4 1L-4 -1.5',null,'#22191d',1);
+    if(broken)watchPlate('M-4 -5L-3 -3L-4 -2L-2 1',null,edge,1.2);
+    ctx.restore();
+    watchPlate('M0 -3Q2 -9 6 -6L8 -2L6.2 1L0 2Z',flash?'#ecb887':'#302024',edge,1.25);
+    watchPlate('M.7 -3.5Q2 -7.8 5.6 -5.7L3 -4.2Z','#886655');
   }
 
   function watchRoachShell(open, flash, broken) {
@@ -73794,7 +73824,7 @@
     ctx.restore();
   }
 
-  function watchFoeFace(type, t, open, flash, fold) {
+  function watchFoeFace(type, t, open, flash, fold, nymph) {
     var rim='#140d19', heavy=type===2, pinch = .19 + open*.62 + Math.sin(t*7)*.07;
     ctx.save();
     ctx.translate((type ? 6.5 : 5.1) + open*1.08, heavy?.7:-.6);
@@ -73809,11 +73839,11 @@
         ctx.beginPath();ctx.moveTo(2,-1.6);
         ctx.quadraticCurveTo(ax*.67+2.2,ay-3.9,ax+4,ay);
         ctx.lineWidth=1.42;ctx.strokeStyle=rim;ctx.stroke();
-        ctx.lineWidth=.64;ctx.strokeStyle=type?'#fa6d53':'#ffc47a';ctx.stroke();
-        ctx.fillStyle=type?'#ffce8e':'#f4a157';ctx.fillRect(ax+3.4,ay-.45,1.12,1.12);
+        ctx.lineWidth=nymph?.91:.64;ctx.strokeStyle=nymph?'#a6886d':type?'#fa6d53':'#ffc47a';ctx.stroke();
+        ctx.fillStyle=nymph?'#ba9267':type?'#ffce8e':'#f4a157';ctx.fillRect(ax+3.4,ay-.45,1.12,1.12);
       }
     }
-    var tusk = type ? '#ffd09a' : '#fb9036';
+    var tusk = nymph ? '#80513b' : type ? '#ffd09a' : '#fb9036';
     for (var d=-1;d<=1;d+=2) {
       ctx.save();ctx.translate(3.1,2.1);ctx.scale(1,d);ctx.rotate(pinch*(d>0?.94:.7));
       watchPlate('M-1 -.2Q1.1 3.2 5.35 -.5L3.6 2.75L.4 3.1L-1.3 1.6Z',flash?'#fff4cd':tusk,rim,.85);
@@ -73830,8 +73860,8 @@
       watchPlate('M-1 -4.3L.9 -3.4L4 -4.5L2.6 -2.8L.3 -2.2Z',heavy?'#eec5a4':'#ff9b63');
       ctx.fillStyle='#ff6639';ctx.fillRect(-.42,2,1.05,.85);
     } else {
-      watchPlate('M-.8 -2.7Q1 -4.2 4.9 -1L2 -.5L-.9 -1Z','#b15621',rim,.65);
-      watchPlate('M-.5 -2.6L1 -3L3 -2L.6 -2Z','#ffbc6b');
+      watchPlate('M-.8 -2.7Q1 -4.2 4.9 -1L2 -.5L-.9 -1Z',nymph?'#422c2a':'#b15621',rim,.65);
+      watchPlate('M-.5 -2.6L1 -3L3 -2L.6 -2Z',nymph?'#936c51':'#ffbc6b');
     }
     if (open>.05) {
       ctx.save();ctx.globalAlpha*=open;
@@ -73880,6 +73910,7 @@
     if (ang===0 && e.dir<0) ang=Math.PI;
     var facing=Math.cos(ang);
     ctx.save();ctx.translate(e.x,e.y);
+    if (e.nymph) ctx.scale(WATCH_NYMPH_SCALE,WATCH_NYMPH_SCALE);
     ctx.lineJoin='round';ctx.lineCap='round';
     if (e.sky) watchFoeEntry(t,e.vx,e.vy,type===2);
     ctx.rotate(ang);
@@ -73904,12 +73935,13 @@
     }
     ctx.translate(0,fold ? 0 : (type===0?2.45:type===1?1.5:2)+wind*.45);
     var tuck=Math.max(fold,emerge*.5);
-    watchFoeLegs(false,phase,step,wind,tuck,type,flash);
+    watchFoeLegs(false,phase,step,wind,tuck,type,flash,e.nymph);
     ctx.save();
     ctx.translate(-wind*1.5-impact*1.55,Math.sin(t*4.3)*.25-Math.cos(phase*2)*step*.48);
     ctx.scale(1-impact*.13-wind*.065,1+impact*.13-wind*.06);
     ctx.rotate(-.18*wind+Math.sin(phase)*step*.032);
-    if (type===0) watchRoachShell(open,flash,broken);
+    if (e.nymph) watchNymphShell(open,flash,broken);
+    else if (type===0) watchRoachShell(open,flash,broken);
     else if (type===1) watchSkitterShell(open,flash,broken);
     else watchBruteShell(open,flash,broken);
     if (wind>0) {
@@ -73926,9 +73958,9 @@
       }
       ctx.restore();
     }
-    watchFoeFace(type,t,open,flash,fold);
+    watchFoeFace(type,t,open,flash,fold,e.nymph);
     ctx.restore();
-    watchFoeLegs(true,phase,step,wind,tuck,type,flash);
+    watchFoeLegs(true,phase,step,wind,tuck,type,flash,e.nymph);
     if (wind>.24) {
       ctx.save();ctx.globalAlpha*=Math.min(1,(wind-.24)*1.6);
       ctx.translate((type===0?8:11)-wind,wind);
