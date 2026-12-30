@@ -83,6 +83,32 @@
     watchExplore(p);
     return p.mouth;
   }
+  // In tunnel coordinates +X is along the surface and -Y points into air.
+  // The signed face index also records which way the crawler was facing.
+  var watchNormals=[[0,-1],[1,0],[-1,0],[0,1]];
+  function watchBank(r,c,face){
+    var n=watchNormals[Math.abs(face)-1];
+    if(!n)return null;
+    var rock=tileAt(r-n[1],c-n[0]);
+    if(!rock||rock==='wall'||rock.type==='bedrock'||rock.type==='barrier'||rock.type==='jello')return null;
+    return rock;
+  }
+  function watchPickBank(r,c){
+    var face=0,score=0;
+    for(var i=1;i<=4;i++){
+      var tile=watchBank(r,c,i);
+      if(!tile)continue;
+      var rank=(tile.type==='dirt'?4:0)+(i===1?3:i===4?1:2);
+      if(rank>score){score=rank;face=i;}
+    }
+    return face;
+  }
+  function watchBurrowSite(r,c,face){
+    if(!watchBank(r,c,face))return null;
+    var n=watchNormals[Math.abs(face)-1],sign=face>0?1:-1;
+    return {r:r-n[1],c:c-n[0],nx:n[0],ny:n[1],tx:-n[1]*sign,ty:n[0]*sign,
+      x:(c+.5-n[0]*.5)*TILE,y:(r+.5-n[1]*.5)*TILE,face:face};
+  }
   function watchCrawlPoint(minTiles, maxTiles) {
     var p = watchPathField();
     if (!p) return null;
@@ -94,8 +120,10 @@
       if (p.depth[i] < minTiles || p.viaRoad[i]) continue;
       var id = p.cells[i], r = Math.floor(id / COLS), c = id % COLS;
       if (r < SKY_ROWS || tileAt(r, c) !== null) continue;
+      var bank=watchPickBank(r,c);
+      if(!bank)continue;
       var weight = r < row ? 3 : 1;
-      if (tileAt(r + 1, c) || tileAt(r, c + 1) || tileAt(r, c - 1)) weight *= 2;
+      if (watchBank(r,c,bank).type==='dirt') weight *= 2;
       total += weight;
       if (Math.random() * total < weight) chosen = id;
     }

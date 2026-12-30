@@ -144,6 +144,11 @@
     for(i=0;i<run.fx.length;i++){
       var f=run.fx[i],q=f.left/f.life;
       if(!watchInView(f.x,f.y,240))continue;
+      if(f.kind==='lip'){
+        g.globalAlpha=1;
+        watchDrawBurrow(f.site,WATCH_EMERGE+f.life-f.left);
+        continue;
+      }
       g.globalAlpha=Math.min(1,q*2.6);
       if(f.kind==='arc'){
         var dx=f.u-f.x,dy=f.v-f.y,inv=1/(Math.hypot(dx,dy)||1);

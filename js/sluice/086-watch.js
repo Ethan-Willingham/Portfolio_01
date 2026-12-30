@@ -15,7 +15,7 @@
     watch={seen:false,sky:false,plates:0,kills:0,guard:0,serial:1,deep:0,next:WATCH_FIRST,
       nest:0,fall:0,second:0,side:1,warn:0,foes:[],towers:[],roster:[],deployed:0,defended:0};
     watchClearRun();watchTab='rig';watchPick=0;
-    watchRun.preview=watchPractice;
+    watchRun.preview=watchPractice?.65:0;
   }
   // Save the journey, not cached routes, hit particles or transient input.
   function watchSave(){
@@ -23,7 +23,7 @@
     var clean=Object.assign({},watch,{foes:[],towers:[]});
     watch.foes.forEach(function(e){
       if(e.hp>0)clean.foes.push({kind:e.kind,id:e.id,x:e.x,y:e.y,vx:e.vx,vy:e.vy,dir:e.dir,
-        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,age:e.age});
+        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,face:e.site?e.site.face:0,age:e.age});
     });
     watch.towers.forEach(function(t){
       clean.towers.push({x:t.x,y:t.y,id:t.id,kind:t.kind,crew:t.crew,down:t.down});
@@ -68,7 +68,11 @@
       serial=Math.max(serial,e.id+1);
       if(a.kind==='roach')e.maxHp=Math.min(90,a.maxHp>>>0||e.maxHp);
       e.hp=Math.min(e.maxHp,a.hp);e.age=Number.isFinite(a.age)?a.age:0;
-      e.spawn=Math.min(.9,Math.max(0,a.spawn||0));e.recover=.8;
+      if(a.spawn>0&&!e.fromSky&&Number.isInteger(a.face)&&a.face){
+        var site=watchBurrowSite(Math.floor(e.y/TILE),Math.floor(e.x/TILE),a.face);
+        if(site)watchAttach(e,site,Math.min(WATCH_EMERGE,a.spawn));
+      }
+      e.recover=.8;
       if(Number.isFinite(a.vx+a.vy)){e.vx=a.vx;e.vy=a.vy;}
     });
     w.serial=serial;
@@ -117,10 +121,46 @@
     if(watch.foes.length>=10||!Number.isFinite(x+y))return null;
     var hp=2+Math.min(9,Math.floor(watch.deep/120));
     var e={id:watch.serial++,kind:'roach',fromSky:sky,x:x,y:y,vx:sky?dir*34:0,vy:sky?130:0,dir:dir<0?-1:1,
-      angle:sky?1.57:dir<0?Math.PI:0,stride:0,sky:sky,spawn:sky?0:.9,wind:0,hit:0,
+      angle:sky?1.57:dir<0?Math.PI:0,stride:0,sky:sky,spawn:0,wind:0,hit:0,
       stun:0,slow:0,age:0,recover:0,hp:hp,maxHp:hp};
     watch.foes.push(e);
     return e;
+  }
+  var WATCH_EMERGE=1.68;
+  function watchAttach(e,site,duration){
+    e.site=site;e.spawn=duration;
+    e.x=site.x+site.nx*watchFoeRadius();e.y=site.y+site.ny*watchFoeRadius();
+    e.angle=Math.atan2(site.ty,site.tx);
+    e.dir=site.tx||site.ty*site.nx;
+  }
+  function watchBurrow(x,y){
+    var r=Math.floor(y/TILE),c=Math.floor(x/TILE);
+    var face=watchPickBank(r,c);
+    if(!face||tileAt(r,c))return null;
+    var n=watchNormals[face-1];
+    if((player.y+PLAYER_H/2-y)*n[0]-(player.x+PLAYER_W/2-x)*n[1]<0)face=-face;
+    var e=watchSpawn(x,y,false,1);
+    if(e)watchAttach(e,watchBurrowSite(r,c,face),WATCH_EMERGE);
+    return e;
+  }
+  function watchDigOut(e,dt){
+    var site=e.site;
+    e.spawn=Math.max(0,e.spawn-dt);
+    if(!site)return;
+    if(!getTileObj(site.r,site.c)){
+      // Cutting away the lip frees the creature immediately.
+      e.site=null;e.spawn=0;return;
+    }
+    var t=WATCH_EMERGE-e.spawn;
+    if(typeof watchEarthBurst==='function'){
+      if(t>=.22&&t-dt<.22)watchEarthBurst(site,0);
+      if(t>=.74&&t-dt<.74)watchEarthBurst(site,1);
+      if(t>=1.19&&t-dt<1.19)watchEarthBurst(site,2);
+    }
+    if(e.spawn===0){
+      if(watchRun.fx.length<112)watchRun.fx.push({kind:'lip',x:site.x,y:site.y,site:site,left:.72,life:.72});
+      e.site=null;
+    }
   }
   function watchHit(e,dmg,x,y,source,tower){
     if(!e||e.hp<=0)return;
@@ -177,7 +217,7 @@
     var w=watch;
     if(depth>=WATCH_FIRST&&w.nest<=0&&(depth>=w.next||w.next===0)){
       var point=watchCrawlPoint(4,7);
-      if(point&&watchSpawn(point.x,point.y,false,point.x<player.x?1:-1)){
+      if(point&&watchBurrow(point.x,point.y)){
         w.next=depth+14+Math.floor(Math.random()*9);
         w.nest=10;
         if(!w.seen){
@@ -185,9 +225,9 @@
           watchNote(isMobile?'A tunnel roach! Hold Drill as it closes in.':'A tunnel roach! Hold E to turn the cutter on it.',4.3,'danger');
           sfxPlay('discovery',{gain:.6});watchRun.dirty=true;
         }
-      }
+      }else w.nest=.6;
     }
-    if(!w.seen)return;
+    if(!w.seen){w.nest=Math.max(0,w.nest-dt);return;}
     if(!w.sky&&depth>=WATCH_FALL&&bathsOpenForTrade()&&w.warn===0)watchWarn();
     if(w.warn>0){
       w.warn=Math.max(0,w.warn-dt);
@@ -249,7 +289,7 @@
       e.slow=Math.max(0,e.slow-dt);e.hit=Math.max(0,e.hit-dt);e.wound=Math.max(0,(e.wound||0)-dt);e.recover=Math.max(0,e.recover-dt);
       e.stun=Math.max(0,e.stun-dt);
       if(e.hp<=0)continue;
-      if(e.spawn>0){e.spawn=Math.max(0,e.spawn-dt);continue;}
+      if(e.spawn>0){watchDigOut(e,dt);continue;}
       if(e.stun>0||e.wind>0)continue;
       var speed=23;
       if(Math.hypot(e.x-x,e.y-y)>15||e.sky){
@@ -378,7 +418,10 @@
     if(!watch||!player||!(dt>0)||lunarActive||bathMode||bathFading||gamePaused||gameOver||gameWon||p3Pane||
       shopState!=='closed'||sluiceStationOpen||cargoManifestOpen||ledgerOpen||softPlayEnabled||bathPreview||ENABLE_COMBAT)return;
     var run=watchRun,w=watch;
-    if(run.preview)watchStartPractice();
+    if(run.preview>0){
+      run.preview=Math.max(0,run.preview-dt);
+      if(!run.preview)watchStartPractice();
+    }
     if(!(keys.e||keys.E))run.fighting=false;
     var x=player.x+PLAYER_W/2,y=player.y+PLAYER_H/2;
     var depth=Math.max(0,Math.floor((player.y+PLAYER_H+.3)/TILE-SKY_ROWS));
@@ -442,8 +485,9 @@
     skySlimeSerial=Math.max(204,skySlimeSerial);
   }
   function watchStartPractice(){
-    watchRun.preview=false;
     if(!SAVE_DISABLED||!watchPractice)return;
-    watchSpawn(player.x+PLAYER_W/2+6*TILE,player.y+PLAYER_H-watchFoeRadius(),false,-1);
+    // Keep the first burrow clear of the touch pad and the zoomed edges.
+    for(var offset=isMobile?3:5;offset>=2;offset--)
+      if(watchBurrow(player.x+PLAYER_W/2+offset*TILE,player.y+PLAYER_H-TILE/2))break;
     watchNote(isMobile?'Practice mine   ·   Hold Drill to fight. Tap Defenses to build.':'Practice mine   ·   Hold E to fight. Press K to build.',6);
   }

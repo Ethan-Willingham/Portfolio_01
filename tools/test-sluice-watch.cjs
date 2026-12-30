@@ -70,6 +70,33 @@ assert.equal(w.kills,1);assert.equal(w.plates,1);
 assert(s.player.fuel<55 && s.saves.includes('watch'));
 console.log('PASS quiet start, opening ambush, pause, bite warning, hull damage and drill kill');
 
+// A tunnel hatch starts against a real tile, and saves retain the same
+// face and moment of the animation. The burrow never mines that tile.
+w=setup();w.seen=true;w.next=99;
+const beats=[];
+s.watchEarthBurst=(site,i)=>beats.push(i);
+const hatch=s.watchBurrow(x+5*tile,y);
+assert(hatch.site.ny===-1&&hatch.site.tx===-1);
+const lip=hatch.site;
+tick(37);
+assert.deepEqual(beats,[0]);
+assert.equal(s.watchNearest(x,y,300),null,'towers wait for the roach to emerge');
+const mid=JSON.parse(JSON.stringify(s.watchSave()));
+s.watchRestore(mid);
+assert.equal(s.watch.foes[0].site.face,lip.face);
+assert.equal(s.watch.foes[0].spawn,mid.foes[0].spawn);
+tick(67);
+assert.deepEqual(beats,[0,1,2]);
+assert(s.watchNearest(x,y,300));
+assert.equal(s.tileAt(lip.r,lip.c),rock);
+const side=s.watchBurrow(x,y-5*tile);
+assert(side.site.nx&&side.site.ty===1);
+air(side.site.c,side.site.r);
+tick();
+assert(!side.spawn&&!side.site,'drilling the bank releases the crawler');
+delete s.watchEarthBurst;
+console.log('PASS emergence, debris timing, save resume, wall contact and early release');
+
 // The first threat can approach from overhead. Gravity must not turn a
 // crawler into a projectile or let it bite before it is in range.
 w=setup();w.seen=true;w.next=99;w.deep=34;

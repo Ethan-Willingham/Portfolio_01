@@ -138,7 +138,7 @@
       if(act==='pair'){w.second=0;watchWarn();}
       else{
         var point=watchCrawlPoint(3,6);
-        if(point)watchSpawn(point.x,point.y,false,1);
+        if(!point||!watchBurrow(point.x,point.y))watchNote('Move closer to a tunnel wall to lure a roach.',3);
       }
       return;
     }

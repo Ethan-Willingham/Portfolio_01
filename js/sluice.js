@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.0.3';
+  var GAME_VERSION = 'v33.0.4';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -33125,6 +33125,32 @@
     watchExplore(p);
     return p.mouth;
   }
+  // In tunnel coordinates +X is along the surface and -Y points into air.
+  // The signed face index also records which way the crawler was facing.
+  var watchNormals=[[0,-1],[1,0],[-1,0],[0,1]];
+  function watchBank(r,c,face){
+    var n=watchNormals[Math.abs(face)-1];
+    if(!n)return null;
+    var rock=tileAt(r-n[1],c-n[0]);
+    if(!rock||rock==='wall'||rock.type==='bedrock'||rock.type==='barrier'||rock.type==='jello')return null;
+    return rock;
+  }
+  function watchPickBank(r,c){
+    var face=0,score=0;
+    for(var i=1;i<=4;i++){
+      var tile=watchBank(r,c,i);
+      if(!tile)continue;
+      var rank=(tile.type==='dirt'?4:0)+(i===1?3:i===4?1:2);
+      if(rank>score){score=rank;face=i;}
+    }
+    return face;
+  }
+  function watchBurrowSite(r,c,face){
+    if(!watchBank(r,c,face))return null;
+    var n=watchNormals[Math.abs(face)-1],sign=face>0?1:-1;
+    return {r:r-n[1],c:c-n[0],nx:n[0],ny:n[1],tx:-n[1]*sign,ty:n[0]*sign,
+      x:(c+.5-n[0]*.5)*TILE,y:(r+.5-n[1]*.5)*TILE,face:face};
+  }
   function watchCrawlPoint(minTiles, maxTiles) {
     var p = watchPathField();
     if (!p) return null;
@@ -33136,8 +33162,10 @@
       if (p.depth[i] < minTiles || p.viaRoad[i]) continue;
       var id = p.cells[i], r = Math.floor(id / COLS), c = id % COLS;
       if (r < SKY_ROWS || tileAt(r, c) !== null) continue;
+      var bank=watchPickBank(r,c);
+      if(!bank)continue;
       var weight = r < row ? 3 : 1;
-      if (tileAt(r + 1, c) || tileAt(r, c + 1) || tileAt(r, c - 1)) weight *= 2;
+      if (watchBank(r,c,bank).type==='dirt') weight *= 2;
       total += weight;
       if (Math.random() * total < weight) chosen = id;
     }
@@ -33240,7 +33268,7 @@
     watch={seen:false,sky:false,plates:0,kills:0,guard:0,serial:1,deep:0,next:WATCH_FIRST,
       nest:0,fall:0,second:0,side:1,warn:0,foes:[],towers:[],roster:[],deployed:0,defended:0};
     watchClearRun();watchTab='rig';watchPick=0;
-    watchRun.preview=watchPractice;
+    watchRun.preview=watchPractice?.65:0;
   }
   // Save the journey, not cached routes, hit particles or transient input.
   function watchSave(){
@@ -33248,7 +33276,7 @@
     var clean=Object.assign({},watch,{foes:[],towers:[]});
     watch.foes.forEach(function(e){
       if(e.hp>0)clean.foes.push({kind:e.kind,id:e.id,x:e.x,y:e.y,vx:e.vx,vy:e.vy,dir:e.dir,
-        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,age:e.age});
+        hp:e.hp,maxHp:e.maxHp,sky:e.sky,fromSky:e.fromSky,spawn:e.spawn,face:e.site?e.site.face:0,age:e.age});
     });
     watch.towers.forEach(function(t){
       clean.towers.push({x:t.x,y:t.y,id:t.id,kind:t.kind,crew:t.crew,down:t.down});
@@ -33293,7 +33321,11 @@
       serial=Math.max(serial,e.id+1);
       if(a.kind==='roach')e.maxHp=Math.min(90,a.maxHp>>>0||e.maxHp);
       e.hp=Math.min(e.maxHp,a.hp);e.age=Number.isFinite(a.age)?a.age:0;
-      e.spawn=Math.min(.9,Math.max(0,a.spawn||0));e.recover=.8;
+      if(a.spawn>0&&!e.fromSky&&Number.isInteger(a.face)&&a.face){
+        var site=watchBurrowSite(Math.floor(e.y/TILE),Math.floor(e.x/TILE),a.face);
+        if(site)watchAttach(e,site,Math.min(WATCH_EMERGE,a.spawn));
+      }
+      e.recover=.8;
       if(Number.isFinite(a.vx+a.vy)){e.vx=a.vx;e.vy=a.vy;}
     });
     w.serial=serial;
@@ -33342,10 +33374,46 @@
     if(watch.foes.length>=10||!Number.isFinite(x+y))return null;
     var hp=2+Math.min(9,Math.floor(watch.deep/120));
     var e={id:watch.serial++,kind:'roach',fromSky:sky,x:x,y:y,vx:sky?dir*34:0,vy:sky?130:0,dir:dir<0?-1:1,
-      angle:sky?1.57:dir<0?Math.PI:0,stride:0,sky:sky,spawn:sky?0:.9,wind:0,hit:0,
+      angle:sky?1.57:dir<0?Math.PI:0,stride:0,sky:sky,spawn:0,wind:0,hit:0,
       stun:0,slow:0,age:0,recover:0,hp:hp,maxHp:hp};
     watch.foes.push(e);
     return e;
+  }
+  var WATCH_EMERGE=1.68;
+  function watchAttach(e,site,duration){
+    e.site=site;e.spawn=duration;
+    e.x=site.x+site.nx*watchFoeRadius();e.y=site.y+site.ny*watchFoeRadius();
+    e.angle=Math.atan2(site.ty,site.tx);
+    e.dir=site.tx||site.ty*site.nx;
+  }
+  function watchBurrow(x,y){
+    var r=Math.floor(y/TILE),c=Math.floor(x/TILE);
+    var face=watchPickBank(r,c);
+    if(!face||tileAt(r,c))return null;
+    var n=watchNormals[face-1];
+    if((player.y+PLAYER_H/2-y)*n[0]-(player.x+PLAYER_W/2-x)*n[1]<0)face=-face;
+    var e=watchSpawn(x,y,false,1);
+    if(e)watchAttach(e,watchBurrowSite(r,c,face),WATCH_EMERGE);
+    return e;
+  }
+  function watchDigOut(e,dt){
+    var site=e.site;
+    e.spawn=Math.max(0,e.spawn-dt);
+    if(!site)return;
+    if(!getTileObj(site.r,site.c)){
+      // Cutting away the lip frees the creature immediately.
+      e.site=null;e.spawn=0;return;
+    }
+    var t=WATCH_EMERGE-e.spawn;
+    if(typeof watchEarthBurst==='function'){
+      if(t>=.22&&t-dt<.22)watchEarthBurst(site,0);
+      if(t>=.74&&t-dt<.74)watchEarthBurst(site,1);
+      if(t>=1.19&&t-dt<1.19)watchEarthBurst(site,2);
+    }
+    if(e.spawn===0){
+      if(watchRun.fx.length<112)watchRun.fx.push({kind:'lip',x:site.x,y:site.y,site:site,left:.72,life:.72});
+      e.site=null;
+    }
   }
   function watchHit(e,dmg,x,y,source,tower){
     if(!e||e.hp<=0)return;
@@ -33402,7 +33470,7 @@
     var w=watch;
     if(depth>=WATCH_FIRST&&w.nest<=0&&(depth>=w.next||w.next===0)){
       var point=watchCrawlPoint(4,7);
-      if(point&&watchSpawn(point.x,point.y,false,point.x<player.x?1:-1)){
+      if(point&&watchBurrow(point.x,point.y)){
         w.next=depth+14+Math.floor(Math.random()*9);
         w.nest=10;
         if(!w.seen){
@@ -33410,9 +33478,9 @@
           watchNote(isMobile?'A tunnel roach! Hold Drill as it closes in.':'A tunnel roach! Hold E to turn the cutter on it.',4.3,'danger');
           sfxPlay('discovery',{gain:.6});watchRun.dirty=true;
         }
-      }
+      }else w.nest=.6;
     }
-    if(!w.seen)return;
+    if(!w.seen){w.nest=Math.max(0,w.nest-dt);return;}
     if(!w.sky&&depth>=WATCH_FALL&&bathsOpenForTrade()&&w.warn===0)watchWarn();
     if(w.warn>0){
       w.warn=Math.max(0,w.warn-dt);
@@ -33474,7 +33542,7 @@
       e.slow=Math.max(0,e.slow-dt);e.hit=Math.max(0,e.hit-dt);e.wound=Math.max(0,(e.wound||0)-dt);e.recover=Math.max(0,e.recover-dt);
       e.stun=Math.max(0,e.stun-dt);
       if(e.hp<=0)continue;
-      if(e.spawn>0){e.spawn=Math.max(0,e.spawn-dt);continue;}
+      if(e.spawn>0){watchDigOut(e,dt);continue;}
       if(e.stun>0||e.wind>0)continue;
       var speed=23;
       if(Math.hypot(e.x-x,e.y-y)>15||e.sky){
@@ -33603,7 +33671,10 @@
     if(!watch||!player||!(dt>0)||lunarActive||bathMode||bathFading||gamePaused||gameOver||gameWon||p3Pane||
       shopState!=='closed'||sluiceStationOpen||cargoManifestOpen||ledgerOpen||softPlayEnabled||bathPreview||ENABLE_COMBAT)return;
     var run=watchRun,w=watch;
-    if(run.preview)watchStartPractice();
+    if(run.preview>0){
+      run.preview=Math.max(0,run.preview-dt);
+      if(!run.preview)watchStartPractice();
+    }
     if(!(keys.e||keys.E))run.fighting=false;
     var x=player.x+PLAYER_W/2,y=player.y+PLAYER_H/2;
     var depth=Math.max(0,Math.floor((player.y+PLAYER_H+.3)/TILE-SKY_ROWS));
@@ -33667,9 +33738,10 @@
     skySlimeSerial=Math.max(204,skySlimeSerial);
   }
   function watchStartPractice(){
-    watchRun.preview=false;
     if(!SAVE_DISABLED||!watchPractice)return;
-    watchSpawn(player.x+PLAYER_W/2+6*TILE,player.y+PLAYER_H-watchFoeRadius(),false,-1);
+    // Keep the first burrow clear of the touch pad and the zoomed edges.
+    for(var offset=isMobile?3:5;offset>=2;offset--)
+      if(watchBurrow(player.x+PLAYER_W/2+offset*TILE,player.y+PLAYER_H-TILE/2))break;
     watchNote(isMobile?'Practice mine   ·   Hold Drill to fight. Tap Defenses to build.':'Practice mine   ·   Hold E to fight. Press K to build.',6);
   }
   // ====== NMZ OBSTACLE COURSE ======
@@ -45685,6 +45757,68 @@
     trimTerrainBatches();
   }
 
+  // The loose seam takes its colour from the surrounding stratum. An ore
+  // face sheds its soil matrix without producing collectible mineral chips.
+  function watchEarthPalette(site) {
+    var tile = getTileObj(site.r, site.c);
+    var kind = tile && tile.type === 'stone' ? 'stone' : 'dirt';
+    return materialPalette(kind, cacheLayerName(getLayerAt(site.r, site.c), kind));
+  }
+
+  function watchEarthBurst(site, beat) {
+    var kick = beat === 2, crumble = beat === 1;
+    sfxPlay(crumble ? 'drill-break-dirt' : 'footstep-dirt', {
+      pan: sfxPanAt(site.x), gain: kick ? .29 : crumble ? .22 : .16,
+      rate: kick ? 1.28 : crumble ? 1.15 : .89
+    });
+    var quiet = combatReduceMotion;
+    if (quiet && !crumble) return;
+    var pal = watchEarthPalette(site), salt = 7319 + beat * 127;
+    function rand() { return tileHash01(site.r, site.c, salt++); }
+
+    // Lift a few grains first, split the crust, then throw the last soil
+    // behind the feet. Start in the air so fragments can hit the same face.
+    var clods = quiet ? 1 : kick ? 2 : crumble ? 3 : 0;
+    var grains = quiet ? 0 : kick ? 6 : crumble ? 5 : 3;
+    for (var i = 0; i < clods + grains; i++) {
+      var chip = i < clods;
+      if (chip ? mineChips.length >= 500 : mineGrit.length >= 400) continue;
+      var side = (i & 1) ? 1 : -1;
+      var along = side * (1 + rand() * (beat ? 6 : 3)) - (kick ? 3 : 0);
+      var out = (quiet ? 24 : kick ? 80 : crumble ? 62 : 39) * (.7 + .55 * rand());
+      var sweep = side * (9 + rand() * (beat ? 35 : 14)) - (kick ? 28 : 0);
+      var radius = chip ? 1.1 + rand() * .95 : .65 + rand() * .6;
+      var p = {
+        x: site.x + site.tx * along + site.nx * (radius + .6),
+        y: site.y + site.ty * along + site.ny * (radius + .6),
+        vx: site.nx * out + site.tx * sweep,
+        vy: site.ny * out + site.ty * sweep - Math.abs(site.nx) * 24,
+        t: 0, maxT: (chip ? .33 : .15) + rand() * .11
+      };
+      if (chip) {
+        p.r = radius; p.rot = rand() * 6.28; p.vrot = side * (5 + 9 * rand());
+        p.rest = false; p.base = pal.mid; p.hi = pal.top; p.lo = pal.bot;
+        p.outline = [[-radius, -.3 * radius], [.2 * radius, -radius],
+          [radius, -.2 * radius], [.5 * radius, .75 * radius], [-.6 * radius, .8 * radius]];
+        mineChips.push(p);
+      } else {
+        p.color = i % 3 ? pal.top : pal.mid; p.size = radius; p.stuck = false;
+        mineGrit.push(p);
+      }
+    }
+    // The cuttings solver damps dust horizontally and lets it drift upward.
+    var wisps = quiet ? 0 : crumble ? 2 : 1;
+    for (var j = 0; j < wisps && mineDust.length < 80; j++) {
+      var drift = kick ? -24 : j ? 16 : -12;
+      mineDust.push({
+        x: site.x + 3 * site.nx + .21 * drift * site.tx,
+        y: site.y + 3 * site.ny + .21 * drift * site.ty,
+        vx: 24 * site.nx + drift * site.tx, vy: 14 * site.ny + .45 * drift * site.ty - 6,
+        cutting: true, color: pal.top, r: 2.2, r1: beat ? 10 : 6,
+        delay: .04 * j, t: 0, maxT: beat ? .34 : .22
+      });
+    }
+  }
   // ====== RENDER: Main draw call ======
 
   // The live gel's vertical colour ramp (jelloDrawBody's translucent body layer),
@@ -73768,12 +73902,94 @@
     ctx.restore();
   }
 
+  function watchEaseIn(a,b,t) {
+    var u=Math.min(1,Math.max(0,(t-a)/(b-a)));
+    return u*u*(3-2*u);
+  }
+
+  // Work from the lip of the actual tile. Local +X follows the tunnel, and
+  // +Y is buried. Rotate the whole performance for walls and overhangs.
+  function watchDrawBurrow(s,t,e,time) {
+    if(!getTileObj(s.r,s.c))return;
+    var pal=watchEarthPalette(s),quiet=combatReduceMotion;
+    var stir=watchEaseIn(.02,.24,t),split=watchEaseIn(.25,.73,t);
+    var shove=watchEaseIn(.68,.91,t),pull=watchEaseIn(.96,1.26,t);
+    var land=watchEaseIn(1.24,1.47,t),clear=watchEaseIn(1.43,WATCH_EMERGE,t);
+    var fade=1-watchEaseIn(1.64,2.4,t);
+    var heave=(quiet?0:1)*(1-clear);
+    var tremor=heave*(Math.sin(37*t)+.6*Math.sin(71*t))*stir;
+    var gap=(.08*stir+.58*split+.34*shove)*(1-.76*land)*fade;
+    var mound=(.42*stir+.46*split+.36*shove-.83*pull)*fade;
+    ctx.save();
+    ctx.transform(s.tx,s.ty,-s.nx,-s.ny,s.x,s.y);
+    ctx.lineJoin=ctx.lineCap='round';
+    ctx.globalAlpha*=fade;
+    // A hairline fault spreads under the surface before it opens.
+    ctx.save();
+    ctx.scale(.015+.985*stir,stir+.01);
+    ctx.globalAlpha*=.85*(1-.4*land);
+    watchPlate('M-13 1L-8 2L-6 1L-3 3L2 .5L6 2L11 1L14 3M-6 1L-7 4L-5 6M6 2L8 4L7 7',null,pal.bot,.85);
+    ctx.restore();
+    ctx.save();
+    ctx.scale(gap+.001,gap+.001);
+    watchPlate('M-13 1L-9 -1L-4 -2L1 -1L6 -2L13 0L10 3L4 5L-6 4L-11 3Z','#190f0e',pal.bot,1.1);
+    watchPlate('M-9 2L-4 3L2 3.5L9 2L6 4L-4 4Z',pal.mid);
+    ctx.restore();
+    // Two shoulders of earth prise apart. Keep their colour continuous with
+    // the active stratum, including cold and deep rock.
+    for(var j=-1;j<=1;j+=2) {
+      ctx.save();
+      ctx.translate(j*(3.2+5*gap+.13*tremor),1.3);
+      ctx.scale(j*(.01+stir),.02+mound*(j===1?.78:1));
+      ctx.rotate(.23*gap);
+      watchPlate('M-5 0L-5 -3L-1 -6L3 -4L6 -3L8 0L3 2L-3 1Z',pal.mid,pal.bot,.7);
+      watchPlate('M-5 -3L-1 -6L3 -4L6 -3L2 -3L-1 -4Z',pal.top);
+      watchPlate('M-5 -2L-2 -3L-1 0L-4 1Z',pal.bot);
+      ctx.restore();
+    }
+    if(e&&t>.19) {
+      // The head rises first. The forelegs catch the rim, then the rear
+      // pair kicks the abdomen free. Clip at the soil instead of scaling up.
+      var probe=watchEaseIn(.17,.46,t),duck=watchEaseIn(.44,.57,t);
+      var find=watchEaseIn(.54,.74,t);
+      var lift=watchEaseIn(1.02,1.35,t);
+      var up=20-11.5*probe+3*duck-4.9*find-7*shove-8.62*pull;
+      var v=up+heave*(.23*tremor-2*lift+2.65*land);
+      v+=(-watchFoeRadius()-v)*clear;
+      var u=-6+2*probe-1.4*duck+1.4*shove+4*pull+.17*tremor;
+      var pitch=-.64-.14*find+.18*shove+.36*pull+.29*land;
+      var scrabble=shove*(1-clear);
+      ctx.save();
+      ctx.beginPath();ctx.moveTo(-44,-48);ctx.lineTo(44,-48);
+      ctx.lineTo(44,0);ctx.lineTo(10,0);ctx.lineTo(4,1.6*gap);ctx.lineTo(-9,0);ctx.lineTo(-44,0);
+      ctx.closePath();ctx.clip();
+      ctx.translate(u*(1-clear),v);
+      ctx.rotate((pitch+.032*tremor)*(1-clear));
+      ctx.scale(WATCH_ROACH_SCALE,WATCH_ROACH_SCALE);
+      watchRoach(time+(e.id%13)*.47+1.6*scrabble,t*32,quiet?0:scrabble,0,0,e.hp*2<=e.maxHp);
+      ctx.restore();
+    }
+    // A few crumbs overlap the nearer feet and settle back into the cut.
+    for(var i=0;i<7;i++){
+      var side=i<3?-1:1, n=tileHash01(s.r,s.c,371+i);
+      var rise=mound*(.7+.6*n);
+      if(rise<.02)continue;
+      ctx.save();
+      ctx.translate((i-3)*3.1+side*(gap*3+n)+tremor*.16,1.1-rise*(.6+n));
+      ctx.rotate(n-.45+side*gap*.5);ctx.scale(rise,rise);
+      watchPlate('M-2.4 1L-2 -1L.3 -2L2.6 -.2L1.7 1.4L-.3 1.7Z',pal.mid,pal.bot,.6);
+      watchPlate('M-2 -1L.3 -2L2.6 -.2L.2 -1Z',pal.top);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   function watchDrawFoe(e,time) {
+    if(e.site&&e.spawn>0){watchDrawBurrow(e.site,WATCH_EMERGE-e.spawn,e,time);return;}
     var phase=(e.stride||0)*.44+(e.id%9)*.71;
     var t=time+(e.id%13)*.47;
     var step=Math.min(1,(Math.abs(e.vx)+Math.abs(e.vy))*.027);
     var fold=e.sky?1:0;
-    var emerge=!fold&&e.spawn>0?Math.min(1,e.spawn/.9):0;
     var wind=e.wind>0?Math.max(0,1-e.wind/.55):0;
     var impact=Math.min(1,(e.hit||0)/.14);
     var broken=e.hp*2<=e.maxHp;
@@ -73789,19 +74005,6 @@
     if (!fold && Math.abs(e.vy)<135) {
       ctx.fillStyle='rgba(10,5,16,.42)';
       ctx.beginPath();ctx.ellipse(0,11,11,2.55,0,0,Math.PI*2);ctx.fill();
-    }
-    if (emerge) {
-      var a = Math.max(0,1-emerge);
-      // The gravel lifts and the eyes show first. No bright flash on spawn.
-      ctx.fillStyle='rgba(16,7,18,.83)';
-      ctx.beginPath();ctx.ellipse(-1,1,10+3*a,2.8+4.5*a,-.18,0,Math.PI*2);ctx.fill();
-      for (var i=0;i<9;i++) {
-        var f=(a*2+i*.65)%1;
-        ctx.fillStyle=i%3?'#b4744a':'#ffc272';
-        ctx.fillRect((i%2?1:-1)*(5+f*10),1-5*Math.sin(f*Math.PI)+i%4,2.4-f*2,2-f*1.6);
-      }
-      var rise=Math.min(1,.21+a*1.04);
-      ctx.translate(-5*emerge,emerge);ctx.scale(.65+.35*rise,rise);
     }
     watchRoach(t,phase,step,wind,impact,broken);
     ctx.restore();
@@ -73952,6 +74155,11 @@
     for(i=0;i<run.fx.length;i++){
       var f=run.fx[i],q=f.left/f.life;
       if(!watchInView(f.x,f.y,240))continue;
+      if(f.kind==='lip'){
+        g.globalAlpha=1;
+        watchDrawBurrow(f.site,WATCH_EMERGE+f.life-f.left);
+        continue;
+      }
       g.globalAlpha=Math.min(1,q*2.6);
       if(f.kind==='arc'){
         var dx=f.u-f.x,dy=f.v-f.y,inv=1/(Math.hypot(dx,dy)||1);
@@ -87175,7 +87383,7 @@
       if(act==='pair'){w.second=0;watchWarn();}
       else{
         var point=watchCrawlPoint(3,6);
-        if(point)watchSpawn(point.x,point.y,false,1);
+        if(!point||!watchBurrow(point.x,point.y))watchNote('Move closer to a tunnel wall to lure a roach.',3);
       }
       return;
     }
