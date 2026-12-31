@@ -178,7 +178,7 @@
     // Start with the complete silhouette, right up to the neighbouring
     // tiles. No bevel or square outline around the back of the block.
     // Fracture starts on impact, even while the tracks are in the
-    // short hit pause. Keep the slower travel of the starter drum.
+    // short hit pause. Keep the slower travel of the starter wheel.
     var release = Math.max(advance, Math.min(1, s.released / (s.model.travel + s.model.pause)));
     var split = mtnEase(.015, .27, release);
     if (split < 1) {
@@ -300,8 +300,7 @@
     ctx.restore();
   }
 
-  // Light stays on the pilot of the auger or travels around the
-  // loaded rim of the drum as its cutting blocks turn.
+  // Contact light follows the turning teeth on the working side.
   function drawToothContact(s) {
     if (s.released >= 0.065 || s.bite <= 0 || !s.progress || s.drill.reseating) return;
     var u = (s.released ? s.frontU : s.feed) + s.radius;
@@ -309,13 +308,14 @@
     if (u <= 0) return;
     var heat = s.hard && !combatReduceMotion && player.waterFrac < 0.35 &&
       !(window.SluiceOptions && SluiceOptions.lowFlash);
-    var angle = drillAnim.coneSpin * 0.5, r = s.radius, auger = s.model.auger;
+    var wheel = s.model.wheel, r = s.radius;
+    var angle = drillAnim.coneSpin * (wheel ? 1 : 0.5);
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     ctx.translate(u, v);
     if (heat) {
-      var y = auger ? 0 : Math.sin(angle) * r * 0.81;
-      var x = auger ? 0 : -r * 0.39 * (1 - Math.abs(Math.cos(angle)));
+      var y = Math.sin(angle) * r * (wheel ? 0.68 : 0.81);
+      var x = wheel ? Math.sqrt(r * r - y * y) - r : -r * 0.39 * (1 - Math.abs(Math.cos(angle)));
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = s.bite * (0.34 + 0.08 * Math.cos(angle * 3)) * (1 - s.released / 0.065);
       var glow = ctx.createRadialGradient(x, y, 0, x, y, 6);
@@ -325,16 +325,16 @@
       ctx.globalCompositeOperation = 'source-over';
     }
     if (!s.released) {
-      // Screws lift chips along their flutes. Drums shed them at the rim.
+      // Shed chips at the two shoulders, following the wheel arc on the smaller tools.
       for (var side = -1; side <= 1; side += 2) {
         var phase = angle / Math.PI + (side < 0 ? 0.5 : 0);
         phase -= Math.floor(phase);
-        var along = Math.min(u, auger ? 3 + 8 * phase : r * (0.35 + 1.1 * phase));
-        var edge = (auger ? 0.46 * along + 0.65 : r - 0.3 + phase * 0.8) * side;
+        var along = Math.min(u, r * (wheel ? 0.55 + 0.85 * phase : 0.35 + 1.1 * phase));
+        var edge = (wheel ? Math.sqrt(Math.max(0, along * (2 * r - along))) : r - 0.3 + phase * 0.8) * side;
         ctx.globalAlpha = s.bite * mtnEase(0, 3, u) * (1 - phase * phase);
         ctx.fillStyle = s.mid;
         ctx.beginPath();
-        ctx.ellipse(-along, edge, s.soil ? 1.64 : 1.23, 0.83, -side * (auger ? 0.45 : 0.22), 0, Math.PI * 2);
+        ctx.ellipse(-along, edge, s.soil ? 1.64 : 1.23, 0.83, -side * (wheel ? 0.45 : 0.22), 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = s.edge;
         ctx.fillRect(-along - 0.56, edge - 0.55, 1.1, 0.39);
@@ -358,9 +358,9 @@
       var b = tileHash01(s.drill.r, s.drill.c, 9821 + id);
       var side = (id & 1) ? 1 : -1;
       var face = (s.released ? s.frontU : s.feed) + s.radius;
-      var along = s.model.auger ? s.radius * (0.84 + 1.12 * a) : s.radius * (0.36 + 0.93 * b);
+      var along = s.model.wheel ? s.radius + 1.5 : s.radius * (0.36 + 0.93 * b);
       var u = Math.max(0, face - along);
-      var edge = s.model.auger ? 0.65 + 0.44 * (face - u) : s.radius * (0.84 + 0.14 * a);
+      var edge = s.model.wheel ? s.radius - 2.4 + 1.8 * a : s.radius * (0.84 + 0.14 * a);
       var v = (s.released ? s.frontV : s.v) + side * edge;
       var x = s.x - s.dy * v + s.dx * u, y = s.y + s.dx * v + s.dy * u;
       var hot = s.hard && !quiet && !wet && (id % 3 === 0 || strike && i === 1);

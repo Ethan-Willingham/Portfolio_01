@@ -227,8 +227,8 @@
       g.rotate(-0.10); g.scale(0.82, 0.88); g.translate(-11, -26);
       drawPlayerTracks(g, shopTracks, 1, ensurePlayerGrads(g, finish));
     } else if (id === 2 && tool) {
-      var auger = drillModel(tool).auger;
-      g.translate(0, auger ? -4 : -5); g.rotate(auger ? 0.76 : 0.40);
+      var wheel = drillModel(tool).wheel;
+      g.translate(0, wheel ? -7.5 : -5); g.rotate(wheel ? 0.76 : 0.40);
       drawDrillHead(g, tool, 0, 0, 7.5, 0.8);
     } else if (id === 2) {
       g.translate(-2, 0); g.scale(0.72, 0.8);

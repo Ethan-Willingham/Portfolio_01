@@ -6,6 +6,7 @@
     var a = drillAnim, tile = cutTile || (drilling && world[drilling.r] && world[drilling.r][drilling.c]);
     if (a.facing && a.facing !== player.dir) {
       a.angle = Math.PI - a.angle;
+      if (drillModel(upgrades.drillLevel).wheel) a.reach = Math.min(6.2, a.reach);
     }
     a.facing = player.dir;
     if (tile && !gameOver && !gameWon) {
@@ -18,8 +19,8 @@
       spinDrill(drillFollowThrough(a.stroke, dt), dt);
       return;
     }
-    var auger = drillModel(upgrades.drillLevel).auger;
-    if (auger && a.stroke && !a.stroke.released && a.extension > 0.6) a.withdraw = 0.062;
+    var wheel = drillModel(upgrades.drillLevel).wheel;
+    if (wheel && a.stroke && !a.stroke.released && a.extension > 0.6) a.withdraw = 0.062;
     a.stroke = null;
     var settle = Math.exp(-dt * 24);
     a.shift *= settle; a.pitch *= settle; a.dip *= settle;
@@ -31,15 +32,19 @@
     var dir = player.dir;
     var moon = typeof lunarActive !== 'undefined' && lunarActive;
     var local, rest, pivot, wall;
-    if (auger) {
-      // Park the screw clear of the ground and fold it down in a shaft.
-      var x = 17.5 + 3.5 * roll, y = (3.7 - playerFxLandOffset()) * (1 - roll);
+    if (wheel) {
+      // The parked wheel hangs from the axle, clear of the floor.
+      // Tuck it against the forward roller in a one-tile shaft.
+      var radius = drillToothRadius(upgrades.drillLevel) * 0.90;
+      var x = 5.3 + 4.3 * roll;
+      var y = (10.1 - radius - playerFxLandOffset()) * (1 - roll);
       pivot = cabWorldPoint(17.8, 15.2);
-      var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * x) / TILE);
+      var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * (x + radius)) / TILE);
       wall = moon ? lunarAt(col, row) : tileAt(row, col);
       if (wall) {
-        x = Math.max(1, dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x) - 0.9);
-        y = 9.1 - playerFxLandOffset();
+        var room = dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x);
+        x = Math.min(x, room - radius - 0.25);
+        y = 10.1 - radius - playerFxLandOffset();
         roll = 0;
       }
       local = Math.atan2(y, x);
@@ -53,14 +58,14 @@
     a.targetExtension = 0.30 * rise + 0.55 * roll;
     var delta = drillSwingDelta(a.angle, a.targetAngle, dir);
     rest += 2.4 * rise;
-    if (auger && a.withdraw > 0) {
+    if (wheel && a.withdraw > 0) {
       // Pull straight out of the socket before swinging home.
       a.withdraw = Math.max(0, a.withdraw - dt);
-      rest = Math.min(rest, 5);
+      rest = Math.min(rest, 4);
     } else {
       var rate = rise ? 23 : player.onGround || a.extension > .12 ? 16 : 9;
       a.angle += delta * (1 - Math.exp(-rate * dt));
-      if (auger) rest -= Math.max(0, rest - 6) * mtnEase(0.45, 1.7, Math.abs(delta));
+      if (wheel) rest -= Math.max(0, rest - 4) * mtnEase(0.45, 1.7, Math.abs(delta));
     }
     a.extension += (a.targetExtension - a.extension) * (1 - Math.exp(-dt * 19));
     a.reach += (rest - a.reach) * (1 - Math.exp(-dt * 35));
@@ -68,14 +73,15 @@
 
     // At the foot of a bank the cab can still be pointing downhill when
     // the parked tool reaches rock. Lift just the hinge, preserving the
-    // length of the ram. A cut, a swing or a stowed auger owns its pose.
+    // length of the ram. A cut, a swing or a stowed wheel owns its pose.
     if (dir * player.bodyTiltRender > 0 && !wall && !rise && !moon &&
         (player.onGround || playerTrackAnim.snow || playerTrackAnim.sand)) {
       pivot = pivot || cabWorldPoint(17.8, 15.2);
-      var rim = auger ? 0 : drillToothRadius(upgrades.drillLevel);
+      var rim = wheel ? 0 : drillToothRadius(upgrades.drillLevel);
       var pitch = Math.atan2(Math.sin(a.angle), dir * Math.cos(a.angle)) + dir * player.bodyTiltRender;
       var floorRow = Math.ceil((player.y + PLAYER_H - 1) / TILE);
       var room = floorRow * TILE - pivot.y - 0.5;
+      if (wheel) room -= drillToothRadius(upgrades.drillLevel) * (0.90 + 0.10 * a.extension);
       if (pitch > -0.5 && pitch < 0.95 && room > 0 && a.reach * Math.sin(pitch) + rim * Math.cos(pitch) > room) {
         var nose = pivot.x + dir * (a.reach * Math.cos(pitch) - rim * Math.sin(pitch));
         if (tileAt(floorRow, Math.floor(nose / TILE))) {
@@ -704,13 +710,26 @@
     var armAngle = drillAnim.angle + (drillAnim.stroke ? 0 : bodyTilt);
     var level = drillArtTier(upgrades.drillLevel);
     var radius = drillToothRadius(level);
+    var wheel = drillModel(level).wheel;
+    if (wheel) radius *= 0.90 + 0.10 * drillAnim.extension;
     var cut = drillAnim.stroke, axis = armAngle;
-    if (cut) {
+    if (cut && !wheel) {
       // The arm articulates behind the head while it stays square to the cut.
       axis += drillAngleDelta(armAngle, Math.atan2(cut.dy, cut.dx)) * cut.bite;
     }
     ctx.save();
     ctx.translate(pivotWorldX, pivotWorldY);
     drawMountedBore(ctx, level, drillAnim.reach, armAngle, axis, radius, drillAnim.coneSpin, pivotWorld);
+    if (wheel && rigLamp.power > 0 && !gameOver) {
+      // The lamp reflection moves across the spinning hub with the arm.
+      var headX = drillAnim.reach;
+      ctx.rotate(armAngle);
+      var lx = rigLamp.x - pivotWorldX, ly = rigLamp.y - pivotWorldY;
+      var ca = Math.cos(armAngle), sa = Math.sin(armAngle);
+      var glint = Math.atan2(ly * ca - lx * sa, lx * ca + ly * sa - headX);
+      ctx.globalAlpha *= rigLamp.power * 0.38;
+      ctx.strokeStyle = '#ffe6b0'; ctx.lineWidth = 0.57;
+      ctx.beginPath(); ctx.arc(headX, 0, radius * 0.46, glint - 0.78, glint + 0.78); ctx.stroke();
+    }
     ctx.restore();
   }

@@ -132,6 +132,9 @@
     for (var i = 0; i < dirs.length; i++) {
       var dir = dirs[i], f = b.faces[dir];
       if (!/^[udlr]$/.test(dir) || !f || !Number.isFinite(f.v) || Math.abs(f.v) > 8 ||
+          (f.wheel != null && f.wheel !== 1) ||
+          (f.previousFront != null && (!Array.isArray(f.previousFront) || f.previousFront.length !== 17 ||
+            f.previousFront.some(function (u) { return !Number.isFinite(u) || u < -6 || u > 31; }))) ||
           (f.radius != null && (!Number.isFinite(f.radius) || f.radius < 5 || f.radius > maxRadius)) ||
           !Number.isFinite(f.feed) || f.feed < -maxRadius || f.feed > 24 ||
           !Number.isFinite(f.bite) || f.bite <= 0 || f.bite > 1 ||
@@ -194,6 +197,11 @@
     // A returning stroke can change this parked contour. This includes
     // the wrapped views of the same mark on the moon.
     drillBoreShapes.delete(f);
+    // Capture the lip once if the player fits a drum halfway through a
+    // wheel or auger cut. The wider bit has a different entrance profile.
+    if (f.progress && (f.radius || 6.4) <= 7.4 && !s.model.wheel) {
+      f.previousFront = drillFront(s, f, 0);
+    }
     // Backing the piston off between strokes cannot fill the hole back in.
     f.bite = Math.max(f.bite, s.bite);
     // An upgrade changes only material the new bit actually touches.
@@ -202,6 +210,8 @@
     var tip = Math.max(f.feed + radius, s.feed + s.radius);
     f.v = s.axis;
     f.radius = Math.max(radius, s.radius);
+    if (s.model.wheel && f.radius <= 7.4) f.wheel = 1;
+    else if (f.wheel) delete f.wheel;
     f.feed = tip - f.radius;
     f.progress = Math.max(f.progress, depth);
     b.progress = Math.max(b.progress, s.progress);

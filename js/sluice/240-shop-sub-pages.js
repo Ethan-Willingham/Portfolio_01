@@ -20,9 +20,7 @@
   var shopLamp = {power:0.89, aim:-0.05};
   function drawShopDrill(g, level, cx, cy, width, height, spin, hullLevel, scoop) {
     var finish = hullFinish(hullLevel);
-    var screw = drillModel(level).auger;
-    var reach = screw ? Math.hypot(17.5, 3.7) : DRILL_STANDOFF + 2;
-    var angle = screw ? Math.atan2(3.7, 17.5) : -0.13;
+    var reach = drillModel(level).wheel ? 18 : DRILL_STANDOFF + 2, angle = -0.13;
     // Fit the wider assembly once, then undo only the body's extra
     // scale at the pivot so the preview matches the in-world hydraulics.
     var scale = Math.min(width / (scoop ? 36 : 23 + 22 * RIG_BODY_SCALE), height / (28 * RIG_BODY_SCALE));
@@ -30,7 +28,7 @@
     g.save();
     g.translate(cx, cy);
     g.scale(body, body);
-    g.translate(-11 - (scoop ? 4.5 : screw ? 8 : 11) / RIG_BODY_SCALE, -13);
+    g.translate(-11 - (scoop ? 4.5 : 11) / RIG_BODY_SCALE, -13);
     g.fillStyle = 'rgba(4,10,12,0.56)';
     g.beginPath();
     g.ellipse(11.2, 25.4, 10.8, 0.96, 0, 0, Math.PI * 2);

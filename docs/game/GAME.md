@@ -52,10 +52,11 @@ and upgrade the rig. The earth bin unlocks after $150 in ore sales. Each
 drilled or blasted dirt or stone tile adds one scoop. Full bins leave extra
 earth behind without using ore slots or blocking the drill.
 
-The Rusty Drum is the starting spinner. Tiers 2 and 3 use augers.
-The Tungsten Drum at tier 4 adds a counterweight and a braced mount.
-Check the head type with `drillModel(level).auger`. The starter and the
-heavy drills both leave broad cuts. Old pilot holes keep their saved shape.
+The Rusty Wheel, Workshop Wheel and Carbide Tooth rotate on the axle
+of a single arm. The first drum is the tier 4 Tungsten Drum. It adds
+a braced mount and a counterweight, even on the starting hull. For
+`drillModel(level).wheel`, reach ends at the axle. For drums it ends
+at the cutting face. Resuming a saved cut preserves its old opening.
 
 Hull plating changes the tracks independently of the tool. Hull 2 adds
 a bronze drive wheel, hull 4 adds the heavy frame and hull 5 deploys a

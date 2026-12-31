@@ -204,7 +204,7 @@
     disc(6, 16.5, 1.3, '#502e25');
     disc(6, 16.5, 0.96, '#af4226');
     if (d >= 2) {
-      // Cast bearing and forward stay under the auger pivot.
+      // Cast bearing and forward stay under the wheel pivot.
       line(ink, 2.62, [11.37, 18.07, 13.18, 15.19, 17.38, 14.99]);
       line('#516769', 1.57, [11.37, 18.07, 13.18, 15.19, 17.38, 14.99]);
       line('#a7b5ab', 0.46, [11.16, 17.55, 12.99, 14.69, 16.69, 14.51]);

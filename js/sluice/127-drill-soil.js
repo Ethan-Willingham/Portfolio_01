@@ -4,13 +4,12 @@
   // Reconstruct the very same edge from an interrupted stroke or a save.
   function drillFront(s, f, advance) {
     var p = f.progress, bit = f.radius || (s.soil ? 6.3 : 6.4);
-    // Saved marks predate the mixed tool rack. The widest old auger
-    // had a 7.4 radius and the smallest drum had an 8.2 radius. Use
-    // the mark's width, so changing the fitted head never redraws a cut.
-    var auger = bit <= 7.4;
+    // A wheel and a retired auger can have the same radius. Old slots
+    // keep the original point until the wheel actually touches that face.
+    var narrow = bit <= 7.4;
     var depth = Math.max(0, f.feed + bit) * f.bite;
     // Only the rigid drum starts its stroke partly inside the rock.
-    if (!auger) depth *= mtnEase(0, s.soil ? .19 : .095, p);
+    if (!narrow) depth *= mtnEase(0, s.soil ? .19 : .095, p);
     var front = [];
     for (var i = 0; i <= 16; i++) {
       var y = i * 2 - 16, grain = s.grain[i], d = Math.abs(y - f.v);
@@ -18,15 +17,20 @@
       var split = mtnEase(.12 + side * .095, .86 + .08 * grain, p);
       var shear = mtnEase(.25 + .17 * side, .48 + .16 * side, p);
       var u, chip = grain * (s.soil ? 1.05 : 1.36);
-      if (auger) {
-        // The point starts a pilot hole. The flights crush a wider seat
-        // behind it, so two tips meeting leave a usable throat.
+      if (narrow) {
+        // Preserve pilot holes when resuming a saved cut. The wheel's
+        // rounded edge can take more material, never put it back.
         var pilot = mtnEase(1, 3, d) * 2.2;
         var cone = (d - .65 - split * 3.6) * 2.08;
         chip *= .063 + .937 * mtnEase(5, 7, d);
         var shoulder = Math.max(0, d - bit) * 8;
         var flake = mtnEase(bit * .6, bit + 1.8, d) * (split * 2.4 + shear * (1.8 + side));
-        u = p > 0 ? depth - Math.max(pilot, cone + shoulder - flake) + chip : -6;
+        var inset = Math.max(pilot, cone + shoulder - flake);
+        if (f.wheel) {
+          var rim = bit - Math.sqrt(Math.max(0, bit * bit - d * d));
+          inset = Math.min(inset, rim + 5 * Math.max(0, d - bit));
+        }
+        u = p > 0 ? depth - inset + chip : -6;
       } else {
         // First the rounded tracks of the outer teeth, then uneven
         // wedges letting go on either side. Each shoulder has its own
@@ -39,6 +43,7 @@
         u = p > 0 ? (depth + 4) * (1 - loss * loss) - 4 - edge + chip : -6;
         u += frac * frac * (split * (1.4 + .7 * grain) + shear * (1.05 + .9 * side));
       }
+      if (f.previousFront) u = Math.max(u, f.previousFront[i]);
       u = Math.max(-6, Math.min(30.8, u));
       // The back wall in a lunar pocket gives way before the fracture.
       // The valley has the track glide to finish this last stretch.

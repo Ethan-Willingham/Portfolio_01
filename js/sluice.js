@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.20.0';
+  var GAME_VERSION = 'v33.21.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -1362,18 +1362,17 @@
   // cutting speed. Cutting still uses DRILL_SPEED and the material's HP.
   // The slow heads also draw less fuel per second under load. Per metre
   // they still burn more than faster heads, so every upgrade adds reach.
-  // The broad Tungsten drive unlocks at four. The original Rusty Drum
-  // uses a rotary head too, with its own smaller cutter and lower power.
+  // The first three tools turn on a transverse axle. Heavy drills drive a drum along the bore.
   var DRUM_TIER = 4;
   var DRILL_MODELS = [null,
-    {name:'Rusty Drum',    radius:10.40, spin:15.8, load:1.00, travel:.240, pause:.030, fuel:.58, color:'#c88651',
-      feature:'A steel drum with a worn shield and replaceable cutter blocks.'},
-    {name:'Workshop Auger',radius:6.35, spin:17.8, load:.82,  travel:.220, pause:.028, fuel:.82, color:'#bdd2cc',
+    {name:'Rusty Wheel',   radius:6.20, spin:15.8, load:1.00, travel:.240, pause:.030, fuel:.58, color:'#c88651',
+      feature:'A worn steel wheel with seven teeth and one brass repair plate.'},
+    {name:'Workshop Wheel',radius:6.35, spin:17.8, load:.82,  travel:.220, pause:.028, fuel:.82, color:'#bdd2cc',
       feature:'The new gearing cuts coal and copper in half the time.'},
     {name:'Carbide Tooth', radius:6.55, spin:19.4, load:.74,  travel:.204, pause:.025, fuel:1, color:'#e5b55f',
       feature:'Carbide tips bite into tougher ore with less kickback.'},
     {name:'Tungsten Drum', radius:11.00, spin:16.6, load:1.04, travel:.190, pause:.022, fuel:1, color:'#ff9e59',
-      feature:'A wide drum replaces the auger and cuts a rounded face in dense rock.'},
+      feature:'Twin hydraulic arms drive a wide tungsten drum through dense rock.'},
     {name:'Diamond Bore',  radius:11.20, spin:21.2, load:.55,  travel:.175, pause:.018, fuel:1, color:'#a9e5f4',
       feature:'Diamond cutters grind a wider tunnel face.'},
     {name:'Plasma Crown',  radius:11.40, spin:22.2, load:.36,  travel:.160, pause:.012, fuel:1, color:'#bbabff',
@@ -1383,7 +1382,7 @@
   ];
   for (var drillIndex = 1; drillIndex < DRILL_MODELS.length; drillIndex++) {
     var drillSpec = DRILL_MODELS[drillIndex];
-    drillSpec.auger = drillIndex > 1 && drillIndex < DRUM_TIER;
+    drillSpec.wheel = drillIndex < DRUM_TIER;
     drillSpec.speed = DRILL_SPEED[drillIndex];
     drillSpec.ores = [];
     for (var oreKey in ORES) {
@@ -3137,14 +3136,14 @@
   /* ---- Drill animation state ----
      The drill arm physically extends/retracts and points in the direction
      of drilling. `extension` is a 0..1 value that lerps toward target.
-     `reach` is the distance from the cab pivot to the cutting face.
+     `reach` is the distance from the cab pivot to the wheel axle or drum face.
      `stroke` holds one cut and the glide through its broken face. */
   var drillAnim = {
     angle: -0.065,                   // current arm angle (radians); pi/2 = down
     targetAngle: -0.065,
     extension: 0,                  // 0..1 how far arm is extended
     targetExtension: 0,
-    stroke: null, reach: 23, omega: 0, facing: 0, withdraw: 0,
+    stroke: null, reach: 7, omega: 0, facing: 0, withdraw: 0,
     shift: 0, dip: 0, pitch: 0, alignX: 0,
     coneSpin: 0,                   // accumulated rotation of cutter head (radians)
   };
@@ -5255,7 +5254,7 @@
     drillAnim.extension = 0;
     drillAnim.targetExtension = 0;
     drillAnim.stroke = null;
-    drillAnim.reach = DRILL_STANDOFF;
+    drillAnim.reach = drillModel(upgrades.drillLevel).wheel ? 7 : DRILL_STANDOFF;
     drillAnim.facing = drillAnim.withdraw = 0;
     drillAnim.alignX = drillAnim.shift = drillAnim.dip = drillAnim.pitch = drillAnim.omega = 0;
     drillAnim.guardHold = drillAnim.guardSlide = 0;
@@ -46195,13 +46194,12 @@
   // Reconstruct the very same edge from an interrupted stroke or a save.
   function drillFront(s, f, advance) {
     var p = f.progress, bit = f.radius || (s.soil ? 6.3 : 6.4);
-    // Saved marks predate the mixed tool rack. The widest old auger
-    // had a 7.4 radius and the smallest drum had an 8.2 radius. Use
-    // the mark's width, so changing the fitted head never redraws a cut.
-    var auger = bit <= 7.4;
+    // A wheel and a retired auger can have the same radius. Old slots
+    // keep the original point until the wheel actually touches that face.
+    var narrow = bit <= 7.4;
     var depth = Math.max(0, f.feed + bit) * f.bite;
     // Only the rigid drum starts its stroke partly inside the rock.
-    if (!auger) depth *= mtnEase(0, s.soil ? .19 : .095, p);
+    if (!narrow) depth *= mtnEase(0, s.soil ? .19 : .095, p);
     var front = [];
     for (var i = 0; i <= 16; i++) {
       var y = i * 2 - 16, grain = s.grain[i], d = Math.abs(y - f.v);
@@ -46209,15 +46207,20 @@
       var split = mtnEase(.12 + side * .095, .86 + .08 * grain, p);
       var shear = mtnEase(.25 + .17 * side, .48 + .16 * side, p);
       var u, chip = grain * (s.soil ? 1.05 : 1.36);
-      if (auger) {
-        // The point starts a pilot hole. The flights crush a wider seat
-        // behind it, so two tips meeting leave a usable throat.
+      if (narrow) {
+        // Preserve pilot holes when resuming a saved cut. The wheel's
+        // rounded edge can take more material, never put it back.
         var pilot = mtnEase(1, 3, d) * 2.2;
         var cone = (d - .65 - split * 3.6) * 2.08;
         chip *= .063 + .937 * mtnEase(5, 7, d);
         var shoulder = Math.max(0, d - bit) * 8;
         var flake = mtnEase(bit * .6, bit + 1.8, d) * (split * 2.4 + shear * (1.8 + side));
-        u = p > 0 ? depth - Math.max(pilot, cone + shoulder - flake) + chip : -6;
+        var inset = Math.max(pilot, cone + shoulder - flake);
+        if (f.wheel) {
+          var rim = bit - Math.sqrt(Math.max(0, bit * bit - d * d));
+          inset = Math.min(inset, rim + 5 * Math.max(0, d - bit));
+        }
+        u = p > 0 ? depth - inset + chip : -6;
       } else {
         // First the rounded tracks of the outer teeth, then uneven
         // wedges letting go on either side. Each shoulder has its own
@@ -46230,6 +46233,7 @@
         u = p > 0 ? (depth + 4) * (1 - loss * loss) - 4 - edge + chip : -6;
         u += frac * frac * (split * (1.4 + .7 * grain) + shear * (1.05 + .9 * side));
       }
+      if (f.previousFront) u = Math.max(u, f.previousFront[i]);
       u = Math.max(-6, Math.min(30.8, u));
       // The back wall in a lunar pocket gives way before the fracture.
       // The valley has the track glide to finish this last stretch.
@@ -46664,6 +46668,9 @@
     for (var i = 0; i < dirs.length; i++) {
       var dir = dirs[i], f = b.faces[dir];
       if (!/^[udlr]$/.test(dir) || !f || !Number.isFinite(f.v) || Math.abs(f.v) > 8 ||
+          (f.wheel != null && f.wheel !== 1) ||
+          (f.previousFront != null && (!Array.isArray(f.previousFront) || f.previousFront.length !== 17 ||
+            f.previousFront.some(function (u) { return !Number.isFinite(u) || u < -6 || u > 31; }))) ||
           (f.radius != null && (!Number.isFinite(f.radius) || f.radius < 5 || f.radius > maxRadius)) ||
           !Number.isFinite(f.feed) || f.feed < -maxRadius || f.feed > 24 ||
           !Number.isFinite(f.bite) || f.bite <= 0 || f.bite > 1 ||
@@ -46726,6 +46733,11 @@
     // A returning stroke can change this parked contour. This includes
     // the wrapped views of the same mark on the moon.
     drillBoreShapes.delete(f);
+    // Capture the lip once if the player fits a drum halfway through a
+    // wheel or auger cut. The wider bit has a different entrance profile.
+    if (f.progress && (f.radius || 6.4) <= 7.4 && !s.model.wheel) {
+      f.previousFront = drillFront(s, f, 0);
+    }
     // Backing the piston off between strokes cannot fill the hole back in.
     f.bite = Math.max(f.bite, s.bite);
     // An upgrade changes only material the new bit actually touches.
@@ -46734,6 +46746,8 @@
     var tip = Math.max(f.feed + radius, s.feed + s.radius);
     f.v = s.axis;
     f.radius = Math.max(radius, s.radius);
+    if (s.model.wheel && f.radius <= 7.4) f.wheel = 1;
+    else if (f.wheel) delete f.wheel;
     f.feed = tip - f.radius;
     f.progress = Math.max(f.progress, depth);
     b.progress = Math.max(b.progress, s.progress);
@@ -47061,7 +47075,7 @@
     // Start with the complete silhouette, right up to the neighbouring
     // tiles. No bevel or square outline around the back of the block.
     // Fracture starts on impact, even while the tracks are in the
-    // short hit pause. Keep the slower travel of the starter drum.
+    // short hit pause. Keep the slower travel of the starter wheel.
     var release = Math.max(advance, Math.min(1, s.released / (s.model.travel + s.model.pause)));
     var split = mtnEase(.015, .27, release);
     if (split < 1) {
@@ -47183,8 +47197,7 @@
     ctx.restore();
   }
 
-  // Light stays on the pilot of the auger or travels around the
-  // loaded rim of the drum as its cutting blocks turn.
+  // Contact light follows the turning teeth on the working side.
   function drawToothContact(s) {
     if (s.released >= 0.065 || s.bite <= 0 || !s.progress || s.drill.reseating) return;
     var u = (s.released ? s.frontU : s.feed) + s.radius;
@@ -47192,13 +47205,14 @@
     if (u <= 0) return;
     var heat = s.hard && !combatReduceMotion && player.waterFrac < 0.35 &&
       !(window.SluiceOptions && SluiceOptions.lowFlash);
-    var angle = drillAnim.coneSpin * 0.5, r = s.radius, auger = s.model.auger;
+    var wheel = s.model.wheel, r = s.radius;
+    var angle = drillAnim.coneSpin * (wheel ? 1 : 0.5);
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     ctx.translate(u, v);
     if (heat) {
-      var y = auger ? 0 : Math.sin(angle) * r * 0.81;
-      var x = auger ? 0 : -r * 0.39 * (1 - Math.abs(Math.cos(angle)));
+      var y = Math.sin(angle) * r * (wheel ? 0.68 : 0.81);
+      var x = wheel ? Math.sqrt(r * r - y * y) - r : -r * 0.39 * (1 - Math.abs(Math.cos(angle)));
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = s.bite * (0.34 + 0.08 * Math.cos(angle * 3)) * (1 - s.released / 0.065);
       var glow = ctx.createRadialGradient(x, y, 0, x, y, 6);
@@ -47208,16 +47222,16 @@
       ctx.globalCompositeOperation = 'source-over';
     }
     if (!s.released) {
-      // Screws lift chips along their flutes. Drums shed them at the rim.
+      // Shed chips at the two shoulders, following the wheel arc on the smaller tools.
       for (var side = -1; side <= 1; side += 2) {
         var phase = angle / Math.PI + (side < 0 ? 0.5 : 0);
         phase -= Math.floor(phase);
-        var along = Math.min(u, auger ? 3 + 8 * phase : r * (0.35 + 1.1 * phase));
-        var edge = (auger ? 0.46 * along + 0.65 : r - 0.3 + phase * 0.8) * side;
+        var along = Math.min(u, r * (wheel ? 0.55 + 0.85 * phase : 0.35 + 1.1 * phase));
+        var edge = (wheel ? Math.sqrt(Math.max(0, along * (2 * r - along))) : r - 0.3 + phase * 0.8) * side;
         ctx.globalAlpha = s.bite * mtnEase(0, 3, u) * (1 - phase * phase);
         ctx.fillStyle = s.mid;
         ctx.beginPath();
-        ctx.ellipse(-along, edge, s.soil ? 1.64 : 1.23, 0.83, -side * (auger ? 0.45 : 0.22), 0, Math.PI * 2);
+        ctx.ellipse(-along, edge, s.soil ? 1.64 : 1.23, 0.83, -side * (wheel ? 0.45 : 0.22), 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = s.edge;
         ctx.fillRect(-along - 0.56, edge - 0.55, 1.1, 0.39);
@@ -47241,9 +47255,9 @@
       var b = tileHash01(s.drill.r, s.drill.c, 9821 + id);
       var side = (id & 1) ? 1 : -1;
       var face = (s.released ? s.frontU : s.feed) + s.radius;
-      var along = s.model.auger ? s.radius * (0.84 + 1.12 * a) : s.radius * (0.36 + 0.93 * b);
+      var along = s.model.wheel ? s.radius + 1.5 : s.radius * (0.36 + 0.93 * b);
       var u = Math.max(0, face - along);
-      var edge = s.model.auger ? 0.65 + 0.44 * (face - u) : s.radius * (0.84 + 0.14 * a);
+      var edge = s.model.wheel ? s.radius - 2.4 + 1.8 * a : s.radius * (0.84 + 0.14 * a);
       var v = (s.released ? s.frontV : s.v) + side * edge;
       var x = s.x - s.dy * v + s.dx * u, y = s.y + s.dx * v + s.dy * u;
       var hot = s.hard && !quiet && !wet && (id % 3 === 0 || strike && i === 1);
@@ -75098,7 +75112,7 @@
     disc(6, 16.5, 1.3, '#502e25');
     disc(6, 16.5, 0.96, '#af4226');
     if (d >= 2) {
-      // Cast bearing and forward stay under the auger pivot.
+      // Cast bearing and forward stay under the wheel pivot.
       line(ink, 2.62, [11.37, 18.07, 13.18, 15.19, 17.38, 14.99]);
       line('#516769', 1.57, [11.37, 18.07, 13.18, 15.19, 17.38, 14.99]);
       line('#a7b5ab', 0.46, [11.16, 17.55, 12.99, 14.69, 16.69, 14.51]);
@@ -75500,29 +75514,17 @@
         pose:rareBirdPose(), wingspan:30 * RARE_BIRD_SCALE };
     }
   };
-  // Keep the original orange drum jacket, and the same cast cab above
-  // each successive frame. The upgrade tier travels with the finish so
-  // bench previews and wrecks never borrow the player's current hardware.
-  var rustyDrumFinish = {top:'#ffe09c', light:'#f7b552', paint:'#e7953c', shade:'#b9521d', base:'#512724',
-    edge:'#9b461f', ram:['#39443e','#889482','#ecac56'], vent:'#643022',
-    rimLight:'rgba(255,231,165,.57)', ventLight:'rgba(255,197,109,.56)'};
+  // Bench previews and wrecks take the tool and chassis independently.
   var hullFinishes = [null];
   ['Cast iron','Bronze bushings','Steel fenders','Rock guards','Rolling guard','Hardfacing','Sealed drive']
     .forEach(function (name, i) {
       hullFinishes.push({name:name, tier:i+1, top:'#ffdfa1', light:'#f7b552', paint:'#d9924e',
         shade:'#ae502e', base:'#652e28', edge:'#9b461f', collar:'#ffd484', collarShade:'#824921',
-        roof:'#ffdf91', roofShade:'#864123', glint:'#ffe2a5', ram:rustyDrumFinish.ram});
+        roof:'#ffdf91', roofShade:'#864123', glint:'#ffe2a5'});
     });
-  var augerFinish = {edge:'#39575b', light:'#9ebfbc', paint:'#598287', shade:'#3d595e', base:'#192b31',
-    ram:['#314e53','#98afa9','#cb9956']};
   var tungstenFinish = {paint:'#596063', light:'#858e8a', top:'#d3c7a5', shade:'#394049', edge:'#414b50',
     base:'#21222a', ram:['#403735','#959083','#c5873f'], rimLight:'#b9b59e', ventLight:'#676962', vent:'#262127'};
   var scoopFinish = {light:'#dcffff', paint:'#96f0ef', shade:'#349da8', base:'#174056', edge:'#266279'};
-
-  function drillFinish(level) {
-    if (level === 1) return rustyDrumFinish;
-    return drillModel(level).auger ? augerFinish : tungstenFinish;
-  }
 
   function hullFinish(level) {
     return hullFinishes[level == null ? upgrades.hullLevel : level] || hullFinishes[1];
@@ -75538,140 +75540,130 @@
     return paint;
   }
 
-  // A side view of a tapered screw. Distances run back from the point
-  // at (0, 0), in tenths of the drill radius. The sleeve hides the rear
-  // flights when the rig is tight against a wall. Pitch stays constant.
-  //       core       shadow     steel      face       edge       trim
-  var boreMetals = [null,
-    ['#3a2922','#394042','#7b8181','#c5c8bc','#fff2ce','#cd7d3d'],
-    ['#1c3039','#405765','#8eabb4','#d5e6e6','#f5ffff','#e59a39'],
-    ['#1d302e','#3c504d','#98aba1','#d8e3cc','#fff8c4','#e6a740']
-  ];
-
-  function drawAuger(g, level, radius, spin, axis, length, finish) {
-    var metal = boreMetals[level], unit = radius / 10;
-    var back = -Math.min(24, length / unit), shoulder = back + 3.1;
-    var h = Math.min(10, 1.6 - shoulder * 0.418);
-    var light = Math.cos(axis) - 0.42 * Math.sin(axis);
-    var pitch = 6.95;
-    var phase = spin / (Math.PI * 2);
-    phase -= Math.floor(phase);
-    var ink = '#0b1115';
-    g.save();
-    g.scale(unit, unit);
-    g.lineJoin = 'round';
-    function steel(size) {
-      var sign = light < 0 ? -1 : 1;
-      var paint = g.createLinearGradient(0, -size * sign, 0, size * sign);
-      paint.addColorStop(0, metal[2]);
-      paint.addColorStop(0.19, metal[4]);
-      paint.addColorStop(0.36, metal[3]);
-      paint.addColorStop(0.65, metal[2]);
-      paint.addColorStop(0.86, metal[1]);
-      paint.addColorStop(1, metal[2]);
-      return paint;
+  // The actual cutter is also the shop illustration. Each layer of a head
+  // is a die cut on a ten-unit radius. Stamp matching teeth into one path
+  // per colour once, so a turning crown needs no per-tooth state or gradients.
+  var drillHeadDies = [];
+  function buildDrillHead(level) {
+    var layers = [], silhouette = new Path2D();
+    function stamp(colour, path, count) {
+      var shape = typeof path === 'string' ? new Path2D(path) : path;
+      if (count > 1) {
+        var ring = new Path2D();
+        for (var n = 0; n < count; n++) {
+          var angle = n * Math.PI * 2 / count, c = Math.cos(angle), s = Math.sin(angle);
+          ring.addPath(shape, {a:c, b:s, c:-s, d:c, e:0, f:0});
+        }
+        shape = ring;
+      }
+      if (!layers.length) silhouette.addPath(shape);
+      layers.push({colour:colour, shape:shape});
     }
-    // The recessed valleys between flights are oxidised on the starter,
-    // blue-black on the workshop tools.
-    g.beginPath();
-    g.moveTo(shoulder - 1, -h + 2);
-    g.lineTo(-3.2, -1.6); g.lineTo(-0.57, 0);
-    g.lineTo(-3.2, 1.6); g.lineTo(shoulder - 1, h - 2);
-    g.closePath();
-    g.lineWidth = 1.65; g.strokeStyle = ink; g.stroke();
-    var groove = g.createLinearGradient(0, -h, 0, h);
-    groove.addColorStop(0, ink);
-    groove.addColorStop(0.31, metal[1]);
-    groove.addColorStop(0.46, level === 1 ? '#925735' : metal[2]);
-    groove.addColorStop(0.65, metal[0]);
-    groove.addColorStop(1, ink);
-    g.fillStyle = groove; g.fill();
-    g.save();
-    g.beginPath();
-    g.moveTo(shoulder - 1, -h);
-    g.lineTo(-2.4, -1.98); g.lineTo(-2.4, 1.98);
-    g.lineTo(shoulder - 1, h); g.closePath();
-    g.clip();
-    // Orthographic projection of the front half of each turn. Advancing
-    // by one pitch per revolution carries the bright lip towards the cab.
-    // The back half is hidden by the tapered core.
-    for (var n = 0; n < 5; n++) {
-      var x = -(n + phase) * pitch - 0.4;
-      if (x < shoulder - pitch || x > -0.6) continue;
-      var width = Math.min(pitch * 0.51, 1.76 - x * 0.118);
-      var top = Math.max(0.6, -x * 0.445);
-      var bottom = Math.max(0.5, -(x + pitch * 0.5) * 0.445);
-      var end = x + pitch * 0.5;
-      g.beginPath();
-      g.moveTo(x - width, -top);
-      g.quadraticCurveTo(x - width * 0.52, -top - 0.5, x, -top);
-      g.bezierCurveTo(x + 1.9, -top * 0.7, end - 1.7, bottom * 0.69, end, bottom);
-      g.lineTo(end - width, bottom + 0.42);
-      g.bezierCurveTo(end - width - 1.92, bottom * 0.75, x - width + 1.7, -top * 0.58, x - width, -top);
-      g.closePath();
-      g.strokeStyle = ink; g.lineWidth = 1.48; g.stroke();
-      g.fillStyle = steel(top); g.fill();
-      g.beginPath();
-      g.moveTo(x - 0.28, -top + 0.15);
-      g.bezierCurveTo(x + 1.45, -top * 0.65, end - 2, bottom * 0.63, end - 0.48, bottom - 0.17);
-      g.strokeStyle = level === 3 ? metal[5] : metal[4];
-      g.lineWidth = level === 3 ? 1.1 : 0.62; g.stroke();
+    function teeth(colour, path, count) {
+      stamp(colour, path, count);
+      silhouette.addPath(layers[layers.length - 1].shape);
     }
-    g.restore();
-
-    // A sharpened pilot and a dark split between its two ground facets.
-    g.beginPath();
-    g.moveTo(-4.8, -2.32); g.lineTo(0, 0); g.lineTo(-3.3, 1.7);
-    g.lineTo(-5.2, 0.7); g.closePath();
-    g.lineWidth = 1.26; g.strokeStyle = ink; g.stroke();
-    g.fillStyle = level === 3 ? metal[5] : metal[3]; g.fill();
-    g.fillStyle = metal[1];
-    g.beginPath(); g.moveTo(-5, 0.45); g.lineTo(-0.24, 0);
-    g.lineTo(-3.3, 1.7); g.lineTo(-5.2, 0.7); g.fill();
-    g.fillStyle = metal[4];
-    g.beginPath(); g.moveTo(-4.8, -2.32); g.lineTo(-0.35, 0);
-    g.lineTo(-4.2, -0.81); g.fill();
-
-    // Cast driver, wear ring and a row of pins rotating with the flutes.
-    g.fillStyle = ink; g.fillRect(back - 0.5, -h, 4.65, h * 2);
-    g.fillStyle = steel(h); g.fillRect(back, 0.84 - h, 3.35, 2 * h - 1.68);
-    g.fillStyle = metal[0]; g.fillRect(back + 0.53, 0.26 - h, 2.12, h * 2 - 0.52);
-    g.fillStyle = finish ? drillEnamel(g, finish, light < 0 ? -h : h) : metal[5];
-    g.fillRect(back + 0.54, 0.82 - h, 1.46, h * 2 - 1.64);
-    for (var pin = 0; pin < 6; pin++) {
-      var theta = spin + pin * Math.PI / 3;
-      if (Math.cos(theta) < 0) continue;
-      var y = (h - 1.35) * Math.sin(theta);
-      g.fillStyle = ink; g.fillRect(back + 0.76, y - 0.67, 1.47, 1.34);
-      g.fillStyle = metal[4]; g.fillRect(back + 0.76, y - 0.62, 1, 0.56);
+    function disc(colour, radius, x, y, count) {
+      var p = new Path2D();
+      p.arc(x || 0, y || 0, radius, 0, Math.PI * 2);
+      stamp(colour, p, count);
     }
-    g.restore();
+    // Leave one unmistakable index on each rotor. At the size of a field
+    // sprite, a perfect ring of identical teeth can appear to turn backwards.
+    var iron = '#11171a';
+    if (level === 1) {
+      // Seven old cast flutes, bright where the lip has worn through the
+      // oxide. A single hammered brass repair plate takes the leading tooth.
+      disc('#1b1716',6.65);
+      disc('#69422d',5.9);
+      teeth('#191815','M2.4 -1.8L8.8 -4.6L9.9 -1.35L8.05 1.43L3.4 2.3Z',7);
+      stamp('#85877b','M2.5 -1.1L8.52 -3.7L9.22 -1.27L7.64 1L3.7 1.8Z',7);
+      stamp('#48483e','M2.5 -1.1L8.35 -1.5L7.64 1L3.7 1.8Z',7);
+      stamp('#e1d5ae','M8.52 -3.7L9.22 -1.27L7.64 1L7.35 -.5L7.95 -1.5L7.48 -2.24Z',7);
+      stamp('#9e5a30','M4.5 -.2L6.8 -.56L6.1 .37L5.9 1.16L4.6 1.35Z',7);
+      stamp('#c3803c','M3.2 -1.36L8.52 -3.7L9.22 -1.27L7.64 1L4.2 1.45Z');
+      stamp('#ffe1a2','M7.15 -3.08L8.52 -3.7L9.22 -1.27L8.35 -.09Z');
+      disc('#251a12',0.54,5.9,-0.9);
+      disc('#b07741',4.45);
+      disc('#252523',3.78);
+      disc('#8a7b61',0.43,3,0,7);
+      disc('#070c0c',2.42);
+      stamp('#afa995','M-1.58 0L-.79 -1.35H.79L1.58 0L.79 1.35H-.79Z');
+      stamp('#eee6ce','M-1.58 0L-.79 -1.35H.79L1.58 0Z');
+    } else if (level === 2) {
+      // A shop-ground wheel with square shoulders and relieved pockets.
+      disc(iron,7.95);
+      teeth(iron,'M4.8 -2.3L9.21 -3.28L9.94 -.94L9.65 2.13L5 2.1Z',8);
+      stamp('#869da6','M5 -1.9L8.82 -2.6L9.33 -.8L9 1.5H5Z',8);
+      stamp('#e6f1eb','M5.3 -1.7L8.82 -2.6L9.33 -.8L7.7 -.22Z',8);
+      stamp('#b4cbcd','M7.7 -.22L9.33 -.8L9 1.5H8Z',8);
+      disc('#233337',6.96);
+      disc('#83999d',6.3);
+      stamp('#243739','M4.44 -1.11L5.83 -1.55L5.94 .56L4.4 1.07Z',8);
+      stamp('#ed932e','M4.23 -1.98L8.82 -2.6L9.33 -.8L9 1.5H4.23Z');
+      stamp('#ffe3a8','M7.3 -2.35L8.82 -2.6L9.33 -.8L7.62 -.5Z');
+      disc('#172021',4.34);
+      disc('#526466',3.65);
+      stamp('#c87d2e','M-2.96 0L-1.48 -2.57H1.48L2.96 0L1.48 2.57H-1.48Z');
+      stamp('#ffcc76','M-2.96 0L-1.48 -2.57H1.48L2.96 0L1.26 .9H-1.5Z');
+      disc('#372b1a',1.18);
+    } else if (level === 3) {
+      // Replaceable carbide inserts sit in five deep, swept chip gullets.
+      disc('#101e1b',6.42);
+      disc('#65776c',5.74);
+      teeth('#0b1617','M1.2 -3.4Q5.2 -6.7 8.23 -5.6L9.99 0L7.16 2.36L6.45 1.85L4.58 3.8L1.5 2.7Z',5);
+      stamp('#5f7673','M1.8 -3.1Q5.2 -5.75 7.95 -4.94L7.83 -.28L4.25 2.8L1.89 1.8Z',5);
+      stamp('#c3d5c4','M2.3 -3.24Q5 -5.63 7.95 -4.94L6.4 -3.65L3 -2.35Z',5);
+      stamp('#d28a35','M5.18 -3.7L7.95 -4.94L9.33 -.26L6.98 1.56Z',5);
+      stamp('#ffd875','M5.18 -3.7L7.95 -4.94L9.33 -.26L6.62 -.55Z',5);
+      stamp('#fff3c2','M7.02 -4.53L7.95 -4.94L9.33 -.26L8.36 .48Z',5);
+      disc('#483923',.81,7.28,-1.93,5);
+      disc('#ffe29f',.34,7.2,-2.1,5);
+      stamp('#eb7640','M2.64 -3.48L5.65 -4.58L4.67 -2.31L2.45 -1.42Z');
+      disc('#111b18',4.02);
+      disc('#93af99',3.26);
+      disc('#304a43',2.52);
+      disc('#f4c474',1.33);
+    }
+    return {layers:layers, silhouette:silhouette};
   }
 
-  // A single telescoping ram meets the auger collar. The sleeve covers
-  // the rear flights when the pilot first touches a close wall.
-  function drawMountedAuger(g, level, reach, angle, axis, radius, spin, finish) {
-    var x = Math.cos(angle - axis) * reach, y = Math.sin(angle - axis) * reach;
-    var length = Math.min(2.4 * radius, Math.max(6, x + 2.55));
-    var joint = Math.max(0, x - length + 1.45);
+  function drawWheel(g, level, x, y, radius, spin, armAngle) {
+    var die = drillHeadDies[level] || (drillHeadDies[level] = buildDrillHead(level));
+    var layers = die.layers;
     g.save();
-    g.rotate(axis);
-    g.save();
-    g.rotate(Math.atan2(y, joint));
-    drawDrillRam(g, level, finish.ram, Math.hypot(joint, y), upgrades.heatLevel > 0);
-    g.restore();
     g.translate(x, y);
-    drawAuger(g, level, radius, spin, axis, length, finish);
+    g.rotate(spin);
+    g.scale(radius / 10, radius / 10);
+    for (var i = 0; i < layers.length; i++) {
+      g.fillStyle = layers[i].colour;
+      g.fill(layers[i].shape);
+    }
+    // One fixed reflection for the whole casting, independent of the
+    // rotation and the orientation of the supporting arm.
+    var bearing = 1.07 - spin - (armAngle || 0);
+    var u = Math.cos(bearing) * 10, v = Math.sin(bearing) * 10;
+    var light = g.createLinearGradient(-u, -v, u, v);
+    light.addColorStop(0, 'rgba(255,249,218,0.04)');
+    light.addColorStop(0.22, 'rgba(255,251,223,0.19)');
+    light.addColorStop(0.40, 'rgba(255,249,218,0)');
+    light.addColorStop(0.79, 'rgba(6,13,23,0.31)');
+    light.addColorStop(1, 'rgba(23,27,37,0.09)');
+    g.fillStyle = light;
+    g.fill(die.silhouette);
     g.restore();
   }
+
+  var drillRamColours = [null,
+    ['#443a2f','#857861','#c68b51'], ['#31474f','#9db3b8','#f3b15a'],
+    ['#384941','#9eb39b','#e4af5a']
+  ];
 
   // A fixed shield behind a revolving tunnel cutter. Local +x is the
   // direction of travel. The outside of the cutting blocks reaches x=0.
   // A slight view into the face shows the rock slots between the spokes.
   //    shadow     jacket     light      rim        tooth      accent
-  var drumMetals = [null,
-    ['#643022','#c36326','#efa044','#738074','#e4d3ac','#dd913e'],
-    null, null,
+  var drumMetals = [null, null, null, null,
     ['#20222e','#424754','#828993','#9ba1ad','#f2f1e5','#ef702e'],
     ['#1e3342','#416270','#89b8c6','#bca574','#adf3ff','#45c6ef'],
     ['#281d43','#56427c','#aa80c9','#9c78ce','#9efaff','#d586ff'],
@@ -75809,14 +75801,12 @@
   function drawDrillHead(g, level, x, y, size, spin) {
     g.save();
     g.translate(x, y);
-    if (drillModel(level).auger) {
-      g.rotate(-0.34);
-      g.translate(size * 0.86, 0);
-      drawAuger(g, level, size * 0.7, spin, -0.34, size * 1.68, drillFinish(level));
+    if (drillModel(level).wheel) {
+      drawWheel(g, level, 0, 0, size, spin, 0);
     } else {
       g.rotate(-0.18);
       g.translate(size * 0.75, 0);
-      drawDrum(g, level, size * 0.83, spin, -0.18, size * 1.5, drillFinish(level));
+      drawDrum(g, level, size * 0.83, spin, -0.18, size * 1.5, tungstenFinish);
     }
     g.restore();
   }
@@ -75834,8 +75824,9 @@
 
   // The origin is the centre of the tracks at ground level. A hinged
   // pump fits the drill pin. The intake stays level when the cab banks.
+  var scoopSteel = ['#1c3039','#405765','#8eabb4','#d5e6e6','#f5ffff'];
   function drawMountedScoop(g, pinX, pinY, mouth, turn, finish, room) {
-    var ink = '#0b1115', steel = boreMetals[2], aqua = scoopFinish;
+    var ink = '#0b1115', steel = scoopSteel, aqua = scoopFinish;
     var px = Math.min(pinX + 8.4, room == null ? Infinity : room - 6.5);
     var py = Math.min(-7, pinY + 2.8);
     var neck = mouth - 5;
@@ -75934,11 +75925,16 @@
   }
 
   function drawMountedBore(g, level, reach, angle, axis, radius, spin, pivot) {
-    var finish = drillFinish(level);
-    if (drillModel(level).auger) {
-      drawMountedAuger(g, level, reach, angle, axis, radius, spin, finish);
+    if (drillModel(level).wheel) {
+      // A wheel rotates in the plane of the arm. The ram ends at its axle.
+      g.save();
+      g.rotate(angle);
+      drawDrillRam(g, level, drillRamColours[level], reach, upgrades.heatLevel > 0);
+      drawWheel(g, level, reach, 0, radius, spin, angle);
+      g.restore();
       return;
     }
+    var finish = tungstenFinish;
     var head = drillRamMounts(reach, angle, axis, radius, pivot);
     var rods = head.rods, p = finish.ram, dark = '#101415';
     g.save();
@@ -76023,11 +76019,20 @@
   // The larger double-stage ram pushes from the front axle housing.
   function drawDrillRam(g, level, p, reach, heated) {
     var dark = '#101415', r = Math.max(0, reach);
-    var barrel = Math.min(r * 0.68, 9.4), travel = Math.max(0, r - barrel);
+    var wheel = drillModel(level).wheel;
+    var barrel = wheel ? Math.min(r, 7.8) : Math.min(r * 0.68, 9.4);
+    var travel = Math.max(0, r - barrel);
     g.save();
-    if (r > 5) {
+    if (wheel && r > 9) {
+      // The hose pays out behind the moving axle.
+      var slack = Math.min(1, (r - 9) / 5) * 4.5;
+      g.beginPath(); g.moveTo(1.4, 1.5);
+      g.bezierCurveTo(3.4, 1.7 + slack, r * 0.64, 1.8 + slack * 0.71, r - 2, 1);
+      g.strokeStyle = '#101012'; g.lineWidth = 1.63; g.stroke();
+      g.strokeStyle = '#a27e50'; g.lineWidth = 0.44; g.stroke();
+    } else if (!wheel && r > 5) {
       // A loop of flexible supply line hangs below the pressure barrel.
-      var bow = Math.min(level >= DRUM_TIER ? 0.65 : level === 1 ? 4 : 3.2, (r - 5) * 0.62);
+      var bow = Math.min(0.65, (r - 5) * 0.62);
       g.beginPath(); g.moveTo(0, 0);
       g.bezierCurveTo(1.4, 2 + bow, barrel * .78, 2.4 + bow, barrel - 1, 1.4);
       g.strokeStyle = dark; g.lineWidth = 1.42; g.stroke();
@@ -76062,6 +76067,10 @@
         g.fillStyle = '#ec934d'; g.fillRect(x, -2.08, 0.8, 3.08);
         g.fillStyle = '#ffda88'; g.fillRect(x, -1.35, 0.8, 0.81);
       }
+    } else if (wheel && barrel > 5.4) {
+      g.fillStyle = dark;
+      g.fillRect(3.6, -1.7, 0.44, 3.4);
+      g.fillRect(4.9, -1.7, 0.44, 3.4);
     } else if (barrel > 5.4) {
       g.fillStyle = p[2]; g.fillRect(3.1, -1.68, 1.38, 3.3);
     }
@@ -76188,14 +76197,14 @@
     a.shift = s.dx ? -1.1 * recoil : -0.2 * recoil;
     a.pitch = (s.dy ? -s.dy * 0.056 : -0.07) * recoil;
     a.dip = s.dy ? -s.dy * 0.75 * recoil : 0.22 * recoil;
-    // The pilot starts at the surface. The rigid shield can already
+    // The wheel bites with its rim. The rigid shield can already
     // overlap a wall, so open that contact patch as the drum spins up.
     var pivot = cabWorldPoint(17.8, 15.2);
     var gap = (s.x - pivot.x) * s.dx + (s.y - pivot.y) * s.dy;
-    if (s.entry == null) s.entry = model.auger ? 0.55 : Math.max(0.55, Math.min(21, DRILL_STANDOFF - gap));
-    var push = model.auger ? 0.43 * p + 0.57 * mtnEase(s.soft ? 0.20 : 0.09, 0.98, p)
+    if (s.entry == null) s.entry = model.wheel ? (s.dx ? 0.45 + s.radius : 2.7) : Math.max(0.55, Math.min(21, DRILL_STANDOFF - gap));
+    var push = model.wheel ? 0.43 * p + 0.57 * mtnEase(s.soft ? 0.20 : 0.09, 0.98, p)
       : 0.64 * p + 0.36 * mtnEase(0.06, 0.99, p);
-    var end = model.auger ? (s.soil ? 18.5 : 20.5) + s.radius : (s.soil ? 29 : 28.6);
+    var end = model.wheel ? (s.soil ? 16.6 : 18.4) + s.radius : (s.soil ? 29 : 28.6);
     var feed = s.entry + (end - s.entry) * push - s.radius;
     var beat = (stroke - 0.4) * (jaw ? 2.1 : 1.18) + tooth;
     s.feed = Math.max(0.15 - s.radius, feed + (s.soil ? 0.2 * tooth : beat) * motion);
@@ -76214,19 +76223,20 @@
     var depth = s.feed + s.radius;
     // A legacy shallow mark may sit behind the rigid head. Respect
     // its saved depth while the overlapping teeth clear the entrance.
-    var overlap = model.auger ? 0 : Math.max(0, DRILL_STANDOFF - gap - depth);
-    var tx = s.x + s.dx * (depth + overlap) - s.dy * s.v - pivot.x;
-    var ty = s.y + s.dy * (depth + overlap) + s.dx * s.v - pivot.y;
+    // Wheel travel is measured to the axle, drum travel to the cutting face.
+    var target = model.wheel ? s.feed : Math.max(depth, DRILL_STANDOFF - gap);
+    var tx = s.x + s.dx * target - s.dy * s.v - pivot.x;
+    var ty = s.y + s.dy * target + s.dx * s.v - pivot.y;
     // Aim with the moving carriage, then lock to the world-space mark.
     // This keeps the teeth clear of the window during an offset approach.
     var aimX = tx;
     if (d.wide && d.align < 1) aimX += (player.renderX - d.toX) * (1 - mtnEase(0.48, 1, d.align));
     var angle = Math.atan2(ty, aimX);
     var delta = drillSwingDelta(s.startAngle, angle, player.dir);
-    // The auger tucks in to swing past the lamp. The drum stays rigid.
-    var fold = model.auger ? mtnEase(0.65, 1.95, Math.abs(delta)) : 0;
+    // The wheel tucks in to swing past the lamp. The drum stays rigid.
+    var fold = model.wheel ? mtnEase(0.65, 1.95, Math.abs(delta)) : 0;
     var extend = turn + fold * (mtnEase(0.43, 1, turn) - turn);
-    var folded = s.startReach + (Math.min(s.startReach, 6.5) - s.startReach) * fold * mtnEase(0, 0.4, turn);
+    var folded = s.startReach + (Math.min(s.startReach, 4.3) - s.startReach) * fold * mtnEase(0, 0.4, turn);
     if (d.wide) extend = Math.min(extend, mtnEase(0.40, 1, d.align));
     a.angle = s.startAngle + delta * turn;
     a.extension = s.startExt + (1 - s.startExt) * extend;
@@ -76278,17 +76288,15 @@
     var pivot = cabWorldPoint(17.8, 15.2);
     if (s.soil) a.extension = 1 - 0.18 * home;
     var advance = mtnEase(0, 1, t);
-    var ready = s.model.auger ? (s.dx ? 3.7 : s.dy > 0 ? 10.35 : 14.75) : DRILL_STANDOFF;
-    a.reach = s.lastReach + (ready - s.lastReach) * advance + 2.15 * bounce;
-    if (s.model.auger) {
-      // Stop the point at the next face while the tracks catch up.
-      var ahead = (pivot.x - s.x) * s.dx + (pivot.y - s.y) * s.dy;
-      var forward = Math.max(0.1, Math.cos(a.angle) * s.dx + Math.sin(a.angle) * s.dy);
-      a.reach = Math.min(a.reach, Math.max(2, (TILE - ahead - 0.4) / forward));
+    var ready = DRILL_STANDOFF;
+    if (s.model.wheel) {
+      ready = s.dx ? 3.8 : (s.dy > 0 ? 10.8 : 15.2) - s.radius * 0.88;
+      if (s.soil) ready += s.dx ? 0.8 : 1.5;
     }
+    a.reach = s.lastReach + (ready - s.lastReach) * advance + 2.15 * bounce;
     var x = pivot.x + Math.cos(a.angle) * a.reach - s.x;
     var y = pivot.y + Math.sin(a.angle) * a.reach - s.y;
-    s.frontU = x * s.dx + y * s.dy - s.radius;
+    s.frontU = x * s.dx + y * s.dy - (s.model.wheel ? 0 : s.radius);
     s.frontV = y * s.dx - x * s.dy;
     if (s.soil && s.frontU + s.radius < TILE - 2 && !s.moon && !combatReduceMotion) throwCuttings(s, dt, false);
     return s.model.spin * (s.soil ? 1 : 1.12 - (0.13 + 0.33 * s.model.load) * home);
@@ -76522,6 +76530,7 @@
     var a = drillAnim, tile = cutTile || (drilling && world[drilling.r] && world[drilling.r][drilling.c]);
     if (a.facing && a.facing !== player.dir) {
       a.angle = Math.PI - a.angle;
+      if (drillModel(upgrades.drillLevel).wheel) a.reach = Math.min(6.2, a.reach);
     }
     a.facing = player.dir;
     if (tile && !gameOver && !gameWon) {
@@ -76534,8 +76543,8 @@
       spinDrill(drillFollowThrough(a.stroke, dt), dt);
       return;
     }
-    var auger = drillModel(upgrades.drillLevel).auger;
-    if (auger && a.stroke && !a.stroke.released && a.extension > 0.6) a.withdraw = 0.062;
+    var wheel = drillModel(upgrades.drillLevel).wheel;
+    if (wheel && a.stroke && !a.stroke.released && a.extension > 0.6) a.withdraw = 0.062;
     a.stroke = null;
     var settle = Math.exp(-dt * 24);
     a.shift *= settle; a.pitch *= settle; a.dip *= settle;
@@ -76547,15 +76556,19 @@
     var dir = player.dir;
     var moon = typeof lunarActive !== 'undefined' && lunarActive;
     var local, rest, pivot, wall;
-    if (auger) {
-      // Park the screw clear of the ground and fold it down in a shaft.
-      var x = 17.5 + 3.5 * roll, y = (3.7 - playerFxLandOffset()) * (1 - roll);
+    if (wheel) {
+      // The parked wheel hangs from the axle, clear of the floor.
+      // Tuck it against the forward roller in a one-tile shaft.
+      var radius = drillToothRadius(upgrades.drillLevel) * 0.90;
+      var x = 5.3 + 4.3 * roll;
+      var y = (10.1 - radius - playerFxLandOffset()) * (1 - roll);
       pivot = cabWorldPoint(17.8, 15.2);
-      var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * x) / TILE);
+      var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * (x + radius)) / TILE);
       wall = moon ? lunarAt(col, row) : tileAt(row, col);
       if (wall) {
-        x = Math.max(1, dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x) - 0.9);
-        y = 9.1 - playerFxLandOffset();
+        var room = dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x);
+        x = Math.min(x, room - radius - 0.25);
+        y = 10.1 - radius - playerFxLandOffset();
         roll = 0;
       }
       local = Math.atan2(y, x);
@@ -76569,14 +76582,14 @@
     a.targetExtension = 0.30 * rise + 0.55 * roll;
     var delta = drillSwingDelta(a.angle, a.targetAngle, dir);
     rest += 2.4 * rise;
-    if (auger && a.withdraw > 0) {
+    if (wheel && a.withdraw > 0) {
       // Pull straight out of the socket before swinging home.
       a.withdraw = Math.max(0, a.withdraw - dt);
-      rest = Math.min(rest, 5);
+      rest = Math.min(rest, 4);
     } else {
       var rate = rise ? 23 : player.onGround || a.extension > .12 ? 16 : 9;
       a.angle += delta * (1 - Math.exp(-rate * dt));
-      if (auger) rest -= Math.max(0, rest - 6) * mtnEase(0.45, 1.7, Math.abs(delta));
+      if (wheel) rest -= Math.max(0, rest - 4) * mtnEase(0.45, 1.7, Math.abs(delta));
     }
     a.extension += (a.targetExtension - a.extension) * (1 - Math.exp(-dt * 19));
     a.reach += (rest - a.reach) * (1 - Math.exp(-dt * 35));
@@ -76584,14 +76597,15 @@
 
     // At the foot of a bank the cab can still be pointing downhill when
     // the parked tool reaches rock. Lift just the hinge, preserving the
-    // length of the ram. A cut, a swing or a stowed auger owns its pose.
+    // length of the ram. A cut, a swing or a stowed wheel owns its pose.
     if (dir * player.bodyTiltRender > 0 && !wall && !rise && !moon &&
         (player.onGround || playerTrackAnim.snow || playerTrackAnim.sand)) {
       pivot = pivot || cabWorldPoint(17.8, 15.2);
-      var rim = auger ? 0 : drillToothRadius(upgrades.drillLevel);
+      var rim = wheel ? 0 : drillToothRadius(upgrades.drillLevel);
       var pitch = Math.atan2(Math.sin(a.angle), dir * Math.cos(a.angle)) + dir * player.bodyTiltRender;
       var floorRow = Math.ceil((player.y + PLAYER_H - 1) / TILE);
       var room = floorRow * TILE - pivot.y - 0.5;
+      if (wheel) room -= drillToothRadius(upgrades.drillLevel) * (0.90 + 0.10 * a.extension);
       if (pitch > -0.5 && pitch < 0.95 && room > 0 && a.reach * Math.sin(pitch) + rim * Math.cos(pitch) > room) {
         var nose = pivot.x + dir * (a.reach * Math.cos(pitch) - rim * Math.sin(pitch));
         if (tileAt(floorRow, Math.floor(nose / TILE))) {
@@ -77220,14 +77234,27 @@
     var armAngle = drillAnim.angle + (drillAnim.stroke ? 0 : bodyTilt);
     var level = drillArtTier(upgrades.drillLevel);
     var radius = drillToothRadius(level);
+    var wheel = drillModel(level).wheel;
+    if (wheel) radius *= 0.90 + 0.10 * drillAnim.extension;
     var cut = drillAnim.stroke, axis = armAngle;
-    if (cut) {
+    if (cut && !wheel) {
       // The arm articulates behind the head while it stays square to the cut.
       axis += drillAngleDelta(armAngle, Math.atan2(cut.dy, cut.dx)) * cut.bite;
     }
     ctx.save();
     ctx.translate(pivotWorldX, pivotWorldY);
     drawMountedBore(ctx, level, drillAnim.reach, armAngle, axis, radius, drillAnim.coneSpin, pivotWorld);
+    if (wheel && rigLamp.power > 0 && !gameOver) {
+      // The lamp reflection moves across the spinning hub with the arm.
+      var headX = drillAnim.reach;
+      ctx.rotate(armAngle);
+      var lx = rigLamp.x - pivotWorldX, ly = rigLamp.y - pivotWorldY;
+      var ca = Math.cos(armAngle), sa = Math.sin(armAngle);
+      var glint = Math.atan2(ly * ca - lx * sa, lx * ca + ly * sa - headX);
+      ctx.globalAlpha *= rigLamp.power * 0.38;
+      ctx.strokeStyle = '#ffe6b0'; ctx.lineWidth = 0.57;
+      ctx.beginPath(); ctx.arc(headX, 0, radius * 0.46, glint - 0.78, glint + 0.78); ctx.stroke();
+    }
     ctx.restore();
   }
   // Wrecks are scenery. They have no inventory, collision with the live
@@ -77459,8 +77486,8 @@
       g.rotate(-0.10); g.scale(0.82, 0.88); g.translate(-11, -26);
       drawPlayerTracks(g, shopTracks, 1, ensurePlayerGrads(g, finish));
     } else if (id === 2 && tool) {
-      var auger = drillModel(tool).auger;
-      g.translate(0, auger ? -4 : -5); g.rotate(auger ? 0.76 : 0.40);
+      var wheel = drillModel(tool).wheel;
+      g.translate(0, wheel ? -7.5 : -5); g.rotate(wheel ? 0.76 : 0.40);
       drawDrillHead(g, tool, 0, 0, 7.5, 0.8);
     } else if (id === 2) {
       g.translate(-2, 0); g.scale(0.72, 0.8);
@@ -80390,9 +80417,7 @@
   var shopLamp = {power:0.89, aim:-0.05};
   function drawShopDrill(g, level, cx, cy, width, height, spin, hullLevel, scoop) {
     var finish = hullFinish(hullLevel);
-    var screw = drillModel(level).auger;
-    var reach = screw ? Math.hypot(17.5, 3.7) : DRILL_STANDOFF + 2;
-    var angle = screw ? Math.atan2(3.7, 17.5) : -0.13;
+    var reach = drillModel(level).wheel ? 18 : DRILL_STANDOFF + 2, angle = -0.13;
     // Fit the wider assembly once, then undo only the body's extra
     // scale at the pivot so the preview matches the in-world hydraulics.
     var scale = Math.min(width / (scoop ? 36 : 23 + 22 * RIG_BODY_SCALE), height / (28 * RIG_BODY_SCALE));
@@ -80400,7 +80425,7 @@
     g.save();
     g.translate(cx, cy);
     g.scale(body, body);
-    g.translate(-11 - (scoop ? 4.5 : screw ? 8 : 11) / RIG_BODY_SCALE, -13);
+    g.translate(-11 - (scoop ? 4.5 : 11) / RIG_BODY_SCALE, -13);
     g.fillStyle = 'rgba(4,10,12,0.56)';
     g.beginPath();
     g.ellipse(11.2, 25.4, 10.8, 0.96, 0, 0, Math.PI * 2);

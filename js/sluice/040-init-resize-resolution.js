@@ -206,7 +206,7 @@
     drillAnim.extension = 0;
     drillAnim.targetExtension = 0;
     drillAnim.stroke = null;
-    drillAnim.reach = DRILL_STANDOFF;
+    drillAnim.reach = drillModel(upgrades.drillLevel).wheel ? 7 : DRILL_STANDOFF;
     drillAnim.facing = drillAnim.withdraw = 0;
     drillAnim.alignX = drillAnim.shift = drillAnim.dip = drillAnim.pitch = drillAnim.omega = 0;
     drillAnim.guardHold = drillAnim.guardSlide = 0;
