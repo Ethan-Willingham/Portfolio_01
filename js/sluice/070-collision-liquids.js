@@ -1331,7 +1331,7 @@
       var y = y0 + dy * t;
       if (liquidWorldSolidAt(x, y)) return false;
     }
-    return true;
+    return typeof drillBoreBlocksLine !== 'function' || !drillBoreBlocksLine(x0, y0, x1, y1);
   }
 
   function oilIntakeWorldPos() {

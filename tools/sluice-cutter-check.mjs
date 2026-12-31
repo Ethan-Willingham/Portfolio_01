@@ -10,6 +10,7 @@ const g = vm.createContext({
   world:[], drillBoresDirty:false, upgrades:{}, gameOver:false, gameWon:false, combatReduceMotion:false,
   tileAt:()=>null, solidAt:()=>false, updateRigLamp(){}, makeCutFaults(s){ s.soil=s.soft; s.grain=Array.from({length:17},(_,i)=>g.tileHash01(s.drill.r,s.drill.c,863+i)*2-1); }, getLayerAt(){}, cacheLayerName(){},
   materialPalette:()=>({mid:'#836',hi:'#fff',bot:'#000'}), mineShade:c=>c,
+  shedDrillChips(){}, drillBoreChanged(){},
   throwCuttings(s,dt,hit) { contacts++; if (hit) impacts++; }
 });
 const constants = source('010-constants');

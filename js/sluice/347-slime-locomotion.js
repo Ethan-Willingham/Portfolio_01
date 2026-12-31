@@ -65,9 +65,15 @@
     var top = Math.floor((y - reach) / TILE), bottom = Math.floor((y + reach) / TILE);
     var best = null, bestD = reach * reach;
     for (var r = top; r <= bottom; r++) for (var c = left; c <= right; c++) {
-      if (!tileAt(r, c)) continue;
+      var tile = tileAt(r, c);
+      if (!tile) continue;
       var x0 = c * TILE, x1 = x0 + TILE, y0 = r * TILE, y1 = y0 + TILE;
       var qx = skySlimeClamp(x, x0, x1), qy = skySlimeClamp(y, y0, y1);
+      if (tile.bore) {
+        var near = slimeBoreNearest(r, c, x, y, bestD);
+        if (!near) continue;
+        qx = near.x; qy = near.y;
+      }
       var dx = x - qx, dy = y - qy, d2 = dx * dx + dy * dy;
       if (!(d2 < bestD) || d2 < 0.00001) continue;
       var d = Math.sqrt(d2), nx = dx / d, ny = dy / d;
@@ -76,6 +82,15 @@
       bestD = d2; best = { x: qx + nx * 0.6, y: qy + ny * 0.6, nx: nx, ny: ny, r: r, c: c };
     }
     return best;
+  }
+
+  // A moving drill may remove just the tooth that held a foot. Test
+  // support slightly inside its old contact instead of the entire block.
+  function surfaceSlimeGripSolid(anchor) {
+    var tile = tileAt(anchor.r, anchor.c);
+    if (!tile || !tile.bore) return !!tile;
+    var inset = (anchor.gap || 0) + 1.3;
+    return jelloWorldSolidAt(anchor.x - anchor.nx * inset, anchor.y - anchor.ny * inset);
   }
 
   function surfaceSlimeThink(b, dt) {
@@ -320,7 +335,7 @@
     for (var k = 0; k < b.ringN; k++) {
       var p = b.ring[k], anchor = m.anchors[p];
       if (anchor && ((m.climb ? anchor.nx * m.dir > -0.6 : (!m.crest || m.topGrip) && anchor.ny > -0.6) ||
-          !tileAt(anchor.r, anchor.c) || Math.hypot(b.px[p] - anchor.x, b.py[p] - anchor.y) > 22)) m.anchors[p] = null;
+          !surfaceSlimeGripSolid(anchor) || Math.hypot(b.px[p] - anchor.x, b.py[p] - anchor.y) > 22)) m.anchors[p] = null;
       else if (anchor && !anchor.releasing && anchor.strength > 0.65) attached++;
     }
     for (k = 0; k < b.ringN; k++) {

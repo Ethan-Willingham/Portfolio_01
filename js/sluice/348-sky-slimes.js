@@ -198,6 +198,11 @@
     }
   }
 
+  function skySlimeTileAt(x, y) {
+    var r = Math.floor(y / TILE), c = Math.floor(x / TILE), tile = tileAt(r, c);
+    return tile && tile.bore && drillBoreOpenAt(r, c, x, y) ? null : tile;
+  }
+
   function skySlimeTerrain(s) {
     s._ground = false;
     // Two projection sweeps resolve adjoining floor/wall corners without
@@ -210,6 +215,11 @@
         if (!tile || (tile !== 'wall' && tile.type === 'jello')) continue;
         var qx = skySlimeClamp(s.x, cc * TILE, (cc + 1) * TILE);
         var qy = skySlimeClamp(s.y, rr * TILE, (rr + 1) * TILE);
+        if (tile.bore) {
+          var near = slimeBoreNearest(rr, cc, s.x, s.y, s.r * s.r);
+          if (!near) continue;
+          qx = near.x; qy = near.y;
+        }
         var dx = s.x - qx, dy = s.y - qy, d2 = dx * dx + dy * dy;
         if (d2 >= s.r * s.r) continue;
         var nx, ny, overlap;
@@ -263,7 +273,7 @@
     // step. Keep foot support through that gap, so rest/capture never
     // alternates on successive frames at 120 Hz and above.
     if (!s._ground && s.vy >= 0 && s.vy < 12) {
-      var foot = tileAt(Math.floor((s.y + s.r + 0.08) / TILE), Math.floor(s.x / TILE));
+      var foot = skySlimeTileAt(s.x, s.y + s.r + 0.08);
       if (foot && (foot === 'wall' || foot.type !== 'jello')) s._ground = true;
     }
   }
@@ -361,6 +371,10 @@
       for (var c = Math.floor((x - radius) / TILE); c <= Math.floor((x + radius) / TILE); c++) {
         var tile = tileAt(r, c);
         if (!tile || (tile !== 'wall' && tile.type === 'jello')) continue;
+        if (tile.bore) {
+          if (slimeBoreNearest(r, c, x, y, radius * radius)) return true;
+          continue;
+        }
         var dx = x - skySlimeClamp(x, c * TILE, (c + 1) * TILE);
         var dy = y - skySlimeClamp(y, r * TILE, (r + 1) * TILE);
         if (dx * dx + dy * dy < radius * radius) return true;
@@ -439,7 +453,7 @@
     // two contacts alternately corrected each other. Each impulse here loses
     // energy through restitution; no launch speed or upward force is added.
     var foot = resting && ny > 0 && Math.abs(nx) < 0.000001 && ryMass > 0 && relative < -40 ?
-      tileAt(Math.floor((s.y + s.r + share * invMass + 0.08) / TILE), Math.floor(s.x / TILE)) : null;
+      skySlimeTileAt(s.x, s.y + s.r + share * invMass + 0.08) : null;
     if (foot && (foot === 'wall' || foot.type !== 'jello')) {
       var soft = foot !== 'wall' && (foot.type === 'dirt' || foot.type === 'sand');
       var groundRestitution = 1 - (1 - s.bounce * (soft ? 0.88 : 1)) * SKY_SLIME_COMPRESSION_LOSS;
@@ -524,7 +538,7 @@
     var steps = Math.max(1, Math.ceil(distance / 4));
     for (var i = 0; i <= steps; i++) {
       var d = distance * i / steps, px = x + dx * d, py = y + dy * d;
-      if (tileAt(Math.floor(py / TILE), Math.floor(px / TILE))) return false;
+      if (skySlimeTileAt(px, py)) return false;
       if (typeof rocketInJello === 'function' && rocketInJello(px, py)) return false;
     }
     return true;
@@ -644,7 +658,7 @@
         if (Math.random() < 0.28 || Math.abs(s.x - door) > TILE * 12) s.wanderDir = door > s.x ? 1 : -1;
         dir = s.wanderDir;
       }
-      var ahead = tileAt(Math.floor((s.y + s.r - 12) / TILE), Math.floor((s.x + dir * (s.r + 20)) / TILE));
+      var ahead = skySlimeTileAt(s.x + dir * (s.r + 20), s.y + s.r - 12);
       var shoreHop = s.wet > 0.18 && ahead && Math.abs(s.vy) < 30;
       if (s.wet > 0.18 && !shoreHop) {
         s.vx += skySlimeClamp(dir * 80 - s.vx, -65 * dt, 65 * dt);
@@ -1014,8 +1028,15 @@
       if (s.wet < 0.18) {
         var shadowRow = Math.floor((s.y + s.r + 0.1) / TILE), shadowCol = Math.floor(s.x / TILE);
         for (var sh = 0; sh < 9; sh++) {
-          if (tileAt(shadowRow + sh, shadowCol)) {
+          var shadowTile = tileAt(shadowRow + sh, shadowCol);
+          if (shadowTile) {
             var floorY = (shadowRow + sh) * TILE;
+            if (shadowTile.bore) {
+              var endY = floorY + TILE;
+              floorY = Math.max(floorY, s.y + s.r);
+              while (floorY < endY && !skySlimeTileAt(s.x, floorY)) floorY++;
+              if (floorY >= endY) continue;
+            }
             var shadowNear = 1 - skySlimeClamp((floorY - s.y - s.r) / 230, 0, 1);
             ctx.globalAlpha = shadowNear * 0.24;
             ctx.fillStyle = '#282b25'; ctx.beginPath();
@@ -1055,7 +1076,10 @@
         ctx.restore();
       }
       ctx.globalAlpha = 1;
+      var clipped = typeof slimeClipDrillWalls === 'function' &&
+        slimeClipDrillWalls(s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r);
       skySlimeDrawBody(s);
+      if (clipped) ctx.restore();
     }
     for (var di = 0; di < skySlimeDust.length; di++) {
       var dust = skySlimeDust[di];

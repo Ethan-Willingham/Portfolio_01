@@ -14,25 +14,30 @@
     var front = [];
     for (var i = 0; i <= 16; i++) {
       var y = i * 2 - 16, grain = s.grain[i], d = Math.abs(y - f.v);
-      var u, chip = grain * (s.soil ? 0.58 : 1.04);
+      var side = y < f.v ? s.grain[2] : s.grain[14];
+      var split = mtnEase(.12 + side * .095, .86 + .08 * grain, p);
+      var shear = mtnEase(.25 + .17 * side, .48 + .16 * side, p);
+      var u, chip = grain * (s.soil ? 1.05 : 1.36);
       if (auger) {
-        // Follow the tapered flights back from the pilot to the two banks.
-        var cone = Math.max(0, d - 0.65) * 2.08;
+        // The point starts a pilot hole. The flights crush a wider seat
+        // behind it, so two tips meeting leave a usable throat.
+        var pilot = mtnEase(1, 3, d) * 2.2;
+        var cone = (d - .65 - split * 3.6) * 2.08;
+        chip *= .063 + .937 * mtnEase(5, 7, d);
         var shoulder = Math.max(0, d - bit) * 8;
-        u = p > 0 ? depth - cone - shoulder + chip : -6;
+        var flake = mtnEase(bit * .6, bit + 1.8, d) * (split * 2.4 + shear * (1.8 + side));
+        u = p > 0 ? depth - Math.max(pilot, cone + shoulder - flake) + chip : -6;
       } else {
-        // Teeth across the drum cut a broad arc. The shoulders break
-        // away behind the rim as the drive pushes into the rock.
+        // First the rounded tracks of the outer teeth, then uneven
+        // wedges letting go on either side. Each shoulder has its own
+        // threshold. A returning tool follows the same bedding planes.
         var frac = Math.min(1, d / bit);
-        var edge = bit * 0.39 * (1 - Math.sqrt(1 - frac * frac));
-        var side = y < f.v ? s.grain[2] : s.grain[14];
-        var split = mtnEase(0.08 + side * .055, 0.93 + .06 * grain, p);
-        var loosen = 0.65 + (4.35 + .68 * side + .45 * grain) * split;
-        var outer = Math.max(0, d - bit + 0.48);
-        var falloff = outer / loosen;
-        var loss = Math.min(1, falloff * falloff);
-        u = p > 0 ? (depth + 2) * (1 - loss) - 2 - edge + chip : -6;
-        u += frac * frac * split * (1.5 + chip);
+        var edge = bit * .49 * (1 - Math.sqrt(1 - frac * frac));
+        var widen = 1.25 + (2.7 + .8 * side) * split + (1.42 + .43 * grain) * shear;
+        var outer = Math.max(0, d - bit + .47);
+        var loss = Math.min(1, outer / widen);
+        u = p > 0 ? (depth + 4) * (1 - loss * loss) - 4 - edge + chip : -6;
+        u += frac * frac * (split * (1.4 + .7 * grain) + shear * (1.05 + .9 * side));
       }
       u = Math.max(-6, Math.min(30.8, u));
       // The back wall in a lunar pocket gives way before the fracture.
@@ -54,18 +59,13 @@
   // closure off the stroke, even when the cut reaches both side walls.
   function drillContour(s, f, advance) {
     if (s.parked && s.contour) return s.contour;
-    var u = drillFront(s, f, advance), path = new Path2D();
+    var p = drillProfile(s, f, advance), u = p.far, path = new Path2D();
     path.moveTo(-6, -20);
     path.lineTo(u[0], -20);
-    path.lineTo(u[0], -16);
-    for (var i = 1; i <= 16; i++) {
-      var y = 2 * i - 16;
-      if (s.soil) path.quadraticCurveTo(u[i - 1], y - 2, (u[i - 1] + u[i]) * 0.5, y - 1);
-      else path.lineTo(u[i], y);
-    }
-    path.lineTo(u[16], 16);
-    path.lineTo(u[16], 20);
+    for (var i = 0; i <= 64; i++) path.lineTo(u[i], i * .5 - 16);
+    path.lineTo(u[64], 20);
     path.lineTo(-6, 20);
+    s.profile = p;
     if (s.parked) s.contour = path;
     return path;
   }
@@ -98,21 +98,7 @@
     } else {
       openDrillCut(s, bank, depth, patch);
     }
-    ctx.beginPath(); ctx.rect(0, -16, TILE, TILE); ctx.clip();
-    ctx.lineJoin = 'round';
-    ctx.globalAlpha = f.bite * (1 - mtnEase(0.18, 0.68, advance));
-    function soilEdge(color, width) {
-      var tint = ctx.createLinearGradient(0, 0, Math.max(2.8, depth * .62), 0);
-      tint.addColorStop(0, 'transparent'); tint.addColorStop(1, color);
-      ctx.strokeStyle = tint;
-      ctx.lineWidth = width; ctx.stroke(bank);
-    }
-    soilEdge(s.dark, 1.9);
-    ctx.translate(0.6, 0);
-    soilEdge(s.mid, 1.28);
-    ctx.globalAlpha *= 0.36;
-    ctx.translate(0.56, 0);
-    soilEdge(s.edge, 0.62);
+    drawDrillBanks(s, f, bank, 1 - mtnEase(.18, .68, advance));
     ctx.restore();
   }
 

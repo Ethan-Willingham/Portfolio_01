@@ -19,14 +19,17 @@
     var layer = !tile.ownDebris && getLayerAt(d.r, d.c);
     var ice = layer && layer.requiresHeat, hot = layer && layer.dangerous;
     var pal = tile.palette || rock && materialPalette(tile.type, cacheLayerName(layer, tile.type));
+    // Ore veins break out of their host rock. Use the mineral colour
+    // only where a fresh facet or an ejected chip catches the light.
+    var host = pal || materialPalette('stone', cacheLayerName(layer, 'stone'));
     var level = upgrades.drillLevel || 1, model = drillModel(level);
     var s = {
       drill:d, x:x, y:y, dx:dx, dy:dy, axis:v, v:v, age:0, progress:0, bite:0,
       parked:parked, moon:!!tile.ownDebris, level:level, model:model, radius:model.radius,
       mouth:tile.ownDebris ? '#171a28' : ice ? '#122e43' : hot ? '#36130e' : '#30241b',
       soft:soft, shiny:!!tile.shiny, hard:!soft && tile.type !== 'coal' && tile.type !== 'methaneice',
-      mid:rock ? pal.mid : def.color, edge:rock ? pal.warm || pal.hi : mineShade(def.color, 0.45),
-      dark:rock ? pal.bot : mineShade(def.color, -0.56),
+      mid:host.mid, lip:host.top || host.hi, dark:host.bot, ore:!rock,
+      edge:rock ? pal.warm || pal.hi : mineShade(def.color, .32),
       nextChip:0, serial:0, hp:tile.hp, released:0, texture:false
     };
     makeCutFaults(s);
@@ -46,6 +49,7 @@
     s.otherWork = b ? Math.max(0, b.progress - (previous ? previous.progress : 0)) : 0;
     s.mark = previous;
     s.faces = b && b.faces;
+    s.lastShed = previous ? previous.progress : 0;
     return s;
   }
 
@@ -147,7 +151,13 @@
     var miss = Math.hypot(tx - a.reach * Math.cos(a.angle), ty - a.reach * Math.sin(a.angle));
     s.bite = seated * (1 - mtnEase(0.4, 2.6, miss));
     recordDrillBore(s, tile, p);
-    if (s.bite > 0.7 && !tile.ownDebris && !d.reseating) throwCuttings(s, dt, tile.hp < s.hp);
+    if (s.bite > .7 && !tile.ownDebris && !d.reseating) {
+      throwCuttings(s, dt, tile.hp < s.hp);
+      // Throw the loosened banks at the two shear points, including
+      // fast cutters that cross both thresholds in a single update.
+      if ((s.lastShed < .31 && p >= .31) || (s.lastShed < .68 && p >= .68)) shedDrillChips(s, false);
+      s.lastShed = Math.max(s.lastShed, p);
+    }
     s.hp = tile.hp;
     return model.spin - pressure * model.load * (s.soft ? 1.6 : jaw ? 6.2 : 4.8);
   }

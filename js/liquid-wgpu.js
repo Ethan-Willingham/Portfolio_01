@@ -676,6 +676,11 @@
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC
       });
     }
+    // Bores use the existing terrain binding. Reserve room for one cut
+    // per 8 x 8 grid cells (a tile spans 12.8 x 12.8 cells), including a
+    // margin beyond the active solver. Other hosts retain their old size.
+    var terrainWords = instance.liquid && instance.liquid.getTerrainBoreRows
+      ? 3 * TERRAIN_MASK_WORDS + GRID_MAX_CELLS / 2 : TERRAIN_MASK_WORDS;
     instance.buf = {
       pos:    mk('liquid.pos',    n * 16),
       affine: mk('liquid.affine', n * 16),
@@ -751,7 +756,7 @@
        * halo). The game fills a byte/tile array via the fillTerrainSolid
        * hook; uploadTerrainMask packs it 32 tiles to a u32 and writeBuffers
        * the active prefix. The collide kernel reads it to test solidity. */
-      terrainMask: mk('liquid.terrainMask', TERRAIN_MASK_WORDS * 4),
+      terrainMask: mk('liquid.terrainMask', terrainWords * 4),
       /* ---- v15.0 — sparse active-block grid ----
        * blockBitmap : 1 bit/block — the count kernel marks every block a
        *               particle's 3x3 stencil overlaps (atomicOr).
@@ -842,7 +847,7 @@
       aux:    new Float32Array(n * 4),
       flag:   new Uint32Array(n),
       terrainSolid: new Uint8Array(TERRAIN_MAX_TILES),
-      terrainMask:  new Uint32Array(TERRAIN_MASK_WORDS)
+      terrainMask:  new Uint32Array(terrainWords)
     };
     instance.buffersReady = true;
   }
@@ -1173,7 +1178,9 @@
     var mask  = instance.staging.terrainMask;
     var tiles = t.tiles;
     var words = (tiles + 31) >> 5;
-    var changed = instance.terrainMaskWords !== words;
+    var changed = false;
+    var getRows = instance.liquid && instance.liquid.getTerrainBoreRows;
+    var tail = 3 * words;
     if (typeof hook === 'function') {
       hook(t.originCol, t.originRow, t.w, t.h, solid);
     } else {
@@ -1182,23 +1189,46 @@
       // the game always passes fillTerrainSolid.
       for (var z = 0; z < tiles; z++) solid[z] = 0;
     }
-    // Pack 32 tiles per u32, bit k = tile (wordBase + k). Clear each word
-    // then OR in the set bits.
+    // The first plane still means 'any solid'. For worlds with cuts,
+    // each group of 32 tiles has a second bitset for partial cells and a
+    // pointer to their tightly packed 32-row masks in increasing tile order.
+    // A popcount locates a cut without searching a list in the shaders.
     for (var w = 0; w < words; w++) {
-      var bits = 0;
+      var bits = 0, bores = 0, start = tail;
       var base = w << 5;
-      var lim = tiles - base; if (lim > 32) lim = 32;
+      var lim = Math.min(32, tiles - base);
       for (var k = 0; k < lim; k++) {
-        if (solid[base + k]) bits |= (1 << k);
+        var idx = base + k;
+        if (!solid[idx]) continue;
+        bits |= 1 << k;
+        if (solid[idx] !== 2 || !getRows || tail + 32 > mask.length) continue;
+        var rows = getRows(t.originRow + Math.floor(idx / t.w), t.originCol + idx % t.w);
+        if (!rows) continue;
+        bores |= 1 << k;
+        for (var y = 0; y < 32; y++, tail++) {
+          if (mask[tail] !== rows[y]) changed = true;
+          mask[tail] = rows[y];
+        }
       }
       if (mask[w] !== (bits >>> 0)) changed = true;
       mask[w] = bits >>> 0;
+      if (getRows) {
+        if (mask[words + w] !== (bores >>> 0) || (bores && mask[2 * words + w] !== start)) changed = true;
+        mask[words + w] = bores >>> 0;
+        mask[2 * words + w] = start;
+      }
     }
-    // Keep sampling terrain every frame so digs and streamed terrain are
-    // immediate. Only the transfer is skipped when its bytes are identical.
-    if (changed) {
-      instance.queue.writeBuffer(instance.buf.terrainMask, 0, mask, 0, words);
-      instance.terrainMaskWords = words;
+    var boreWords = tail > 3 * words ? words : 0;
+    if (instance.paramsHost[11] !== boreWords) {
+      instance.paramsHost[11] = boreWords;
+      instance.queue.writeBuffer(instance.paramsBuf, 44, instance.paramsHost, 11, 1);
+    }
+    // Uncut views transfer just the original bitmask. Never transfer the
+    // unused capacity or re-upload a stationary cut in an unchanged view.
+    var used = boreWords ? tail : words;
+    if (changed || instance.terrainMaskWords !== used) {
+      instance.queue.writeBuffer(instance.buf.terrainMask, 0, mask, 0, used);
+      instance.terrainMaskWords = used;
     }
     return tiles;
   }
@@ -3564,6 +3594,11 @@ fn main(@builtin(local_invocation_id) lid:vec3u,@builtin(workgroup_id) wid:vec3u
     // collide reference samples the exact same mask (the staging buffer is
     // reused, so copy the active prefix now).
     var solidSnap = instance.staging.terrainSolid.slice(0, terr.tiles);
+    var boreSnap = new Map();
+    if (instance.paramsHost[11]) for (var at = 0; at < terr.tiles; at++) {
+      if (solidSnap[at] === 2) boreSnap.set(at, L.getTerrainBoreRows(
+        terr.originRow + Math.floor(at / terr.w), terr.originCol + at % terr.w));
+    }
     buildGrid(instance);
     runP2G(instance);
     runGrid2(instance);
@@ -3586,7 +3621,9 @@ fn main(@builtin(local_invocation_id) lid:vec3u,@builtin(workgroup_id) wid:vec3u
       var tc = Math.floor(fr(px / TILE)) - oc;
       var tr = Math.floor(fr(py / TILE)) - orow;
       if (tc < 0 || tr < 0 || tc >= tw || tr >= th) return false;
-      return solidSnap[tr * tw + tc] !== 0;
+      var idx = tr * tw + tc, rows = boreSnap.get(idx);
+      if (rows) return ((rows[Math.floor(py) & 31] >>> (Math.floor(px) & 31)) & 1) === 0;
+      return solidSnap[idx] !== 0;
     }
     // solidRing — the 4-point probe (terrain-only liquidSolidAt). The
     // probe offsets are f32 adds, matching the WGSL solidRing exactly.
@@ -4647,7 +4684,7 @@ struct P2GParams {
   worldCols : f32,
   worldTile : f32,   // v15.1 — the wake occlusion march needs the tile
   worldRows : f32,   //         pitch + the terrain rect (lanes 12-15)
-  _pad0     : f32,
+  boreWords     : u32,
   tileOrigC : u32,   // i32 bit pattern
   tileOrigR : u32,   // i32 bit pattern
   tileW     : u32,
@@ -5089,6 +5126,30 @@ fn bowlProject(point:vec4f,r:f32)->vec4f {
    * read non-solid). Same probe as the boundary/collide kernels; the march
    * mirrors the CPU literal (14 px steps, endpoints excluded).
    */
+  // Shared by water, settling grains and both surface render passes.
+  // Pixel coordinates in a 32px block index its open bits, never the
+  // middle of the tile. The common uncut case needs no extra buffer read.
+  function terrainBoreWGSL(uniform, mask) {
+    return `
+fn partialTile(idx : u32) -> bool {
+  if (${uniform}.boreWords == 0u) { return false; }
+  let cuts = ${mask}[${uniform}.boreWords + (idx >> 5u)];
+  return ((cuts >> (idx & 31u)) & 1u) != 0u;
+}
+fn boreOpen(idx : u32, p : vec2f) -> bool {
+  let words = ${uniform}.boreWords;
+  if (words == 0u) { return false; }
+  let groupIndex = idx >> 5u;
+  let cuts = ${mask}[words + groupIndex];
+  let bit = 1u << (idx & 31u);
+  if ((cuts & bit) == 0u) { return false; }
+  let start = ${mask}[2u * words + groupIndex] + 32u * countOneBits(cuts & (bit - 1u));
+  let pixel = vec2u(floor(p)) & vec2u(31u);
+  return ((${mask}[start + pixel.y] >> pixel.x) & 1u) != 0u;
+}
+`;
+  }
+
   var WGSL_WAKE_TERRAIN = /* wgsl */ `
 @group(0) @binding(12) var<storage, read> terrainMask : array<u32>;
 
@@ -5102,8 +5163,9 @@ fn wakeSolidAt(px : f32, py : f32) -> bool {
   }
   let idx  = u32(tr) * gp.tileW + u32(tc);
   let word = terrainMask[idx >> 5u];
-  return ((word >> (idx & 31u)) & 1u) != 0u;
+  return ((word >> (idx & 31u)) & 1u) != 0u && !boreOpen(idx, vec2f(px,py));
 }
+${terrainBoreWGSL('gp', 'terrainMask')}
 
 // CPU liquidLineClear: sample the open segment every ~14 px (endpoints
 // excluded); any solid sample blocks the wake. Plume reach is <= 176 px,
@@ -5876,7 +5938,7 @@ struct P2GParams {
   worldCols : f32,
   worldTile : f32,
   worldRows : f32,
-  _pad0     : f32,
+  boreWords     : u32,
   tileOrigC : u32,
   tileOrigR : u32,
   tileW     : u32,
@@ -5910,8 +5972,9 @@ fn terrainSolidAt(px : f32, py : f32) -> bool {
   }
   let idx  = u32(tr) * gp.tileW + u32(tc);
   let word = terrainMask[idx >> 5u];
-  return ((word >> (idx & 31u)) & 1u) != 0u;
+  return ((word >> (idx & 31u)) & 1u) != 0u && !boreOpen(idx, vec2f(px,py));
 }
+${terrainBoreWGSL('gp', 'terrainMask')}
 
 // Solidity of a grid cell — the CPU liquidGridWorldSolid: probe the tile
 // at the cell centre, ((gx+0.5)*CELL, (gy+0.5)*CELL).
@@ -5929,6 +5992,11 @@ fn cellSolid4(gx : vec4<i32>, gy : vec4<i32>) -> vec4<bool> {
   let index = select(vec4<u32>(0u), vec4<u32>(tr) * gp.tileW + vec4<u32>(tc), inside);
   let word = vec4<u32>(terrainMask[index.x >> 5u], terrainMask[index.y >> 5u], terrainMask[index.z >> 5u], terrainMask[index.w >> 5u]);
   var solid = inside & (((word >> (index & vec4<u32>(31u))) & vec4<u32>(1u)) != vec4<u32>(0u));
+  if (gp.boreWords != 0u && any(solid)) {
+    for (var lane = 0u; lane < 4u; lane++) {
+      if (solid[lane] && boreOpen(index[lane], vec2f(px[lane], py[lane]))) { solid[lane] = false; }
+    }
+  }
   // Curved bath walls exist only in the bathhouse.
   if (sp.bowls[0].w > 0.0 || sp.bowls[1].w > 0.0 || sp.bowls[2].w > 0.0 || sp.bowls[3].w > 0.0 || sp.bowls[4].w > 0.0) {
     for (var lane = 0u; lane < 4u; lane = lane + 1u) { solid[lane] = solid[lane] || bowlSolid(px[lane], py[lane]); }
@@ -6759,7 +6827,7 @@ struct P2GParams {
   worldCols  : f32,   // COLS       — world-bounds clamp
   worldTile  : f32,   // TILE       — world-bounds clamp / tile lookup
   worldRows  : f32,   // TOTAL_ROWS — world-bounds clamp
-  _pad0      : f32,
+  boreWords      : u32,
   tileOrigC  : u32,   // i32 bit pattern — terrain rect origin column
   tileOrigR  : u32,   // i32 bit pattern — terrain rect origin row
   tileW      : u32,   // terrain rect width  in tiles
@@ -6811,8 +6879,9 @@ fn terrainSolidAt(px : f32, py : f32) -> bool {
   }
   let idx = u32(tr) * gp.tileW + u32(tc);
   let word = terrainMask[idx >> 5u];
-  return ((word >> (idx & 31u)) & 1u) != 0u;
+  return ((word >> (idx & 31u)) & 1u) != 0u && !boreOpen(idx, vec2f(px,py));
 }
+${terrainBoreWGSL('gp', 'terrainMask')}
 
 // Twin of liquidLedgeSlide in 070. Move along the clear top face, never
 // through a tile. Both upper quadrants must be air and only one lower solid.
@@ -7826,6 +7895,7 @@ struct NearWalls { first : vec2<f32>, bits : u32, plain : bool, miner : bool };
 fn wallTile(tile : vec2<i32>) -> u32 {
   if (any(tile < vec2<i32>(0)) || tile.x >= i32(gp.tileW) || tile.y >= i32(gp.tileH)) { return 0u; }
   let index = u32(tile.y) * gp.tileW + u32(tile.x);
+  if (partialTile(index)) { return 16u; }
   return (terrainMask[index >> 5u] >> (index & 31u)) & 1u;
 }
 fn nearWalls(a : vec2<f32>, b : vec2<f32>, r : f32) -> NearWalls {
@@ -7841,7 +7911,7 @@ fn nearWalls(a : vec2<f32>, b : vec2<f32>, r : f32) -> NearWalls {
   let bits = wallTile(tile) | (wallTile(tile + vec2<i32>(1, 0)) << 1u) |
     (wallTile(tile + vec2<i32>(0, 1)) << 2u) | (wallTile(tile + vec2<i32>(1, 1)) << 3u);
   let miner = gameP.player.x >= 0.5 && gameP.rigMeta.x >= 3.0 && all(high >= gameP.rigBounds.xy) && all(low <= gameP.rigBounds.zw);
-  return NearWalls(first, bits, true, miner);
+  return NearWalls(first, bits, bits < 16u, miner);
 }
 fn ringHits(walls : NearWalls, x : f32, y : f32, r : f32) -> bool {
   if (!walls.plain) { return solidRing(x, y, r); }
@@ -7891,7 +7961,7 @@ fn ringHits(walls : NearWalls, x : f32, y : f32, r : f32) -> bool {
 struct DeclumpParams {
   count:u32, gridW:u32, gridH:u32, originX:u32, originY:u32, cells:u32,
   stepDt:f32, invCell:f32,
-  worldCols:f32, worldTile:f32, worldRows:f32, _pad0:f32,
+  worldCols:f32, worldTile:f32, worldRows:f32, boreWords: u32,
   tileOrigC:u32, tileOrigR:u32, tileW:u32, tileH:u32,
   region : vec4<f32>,
 };
@@ -7919,8 +7989,9 @@ fn declumpSolidAt(px : f32, py : f32) -> bool {
   if (tc < 0 || tr < 0 || tc >= i32(gp.tileW) || tr >= i32(gp.tileH)) { return false; }
   let idx = u32(tr) * gp.tileW + u32(tc);
   let word = terrainMask[idx >> 5u];
-  return ((word >> (idx & 31u)) & 1u) != 0u;
+  return ((word >> (idx & 31u)) & 1u) != 0u && !boreOpen(idx, vec2f(px,py));
 }
+${terrainBoreWGSL('gp', 'terrainMask')}
 
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
@@ -9148,7 +9219,7 @@ fn reflectPool(p:vec2f, wp:vec2f, foam:f32, brine:f32, body:vec3f, bulk:f32, her
 struct TerrainParams {
   c0:u32, gridW:u32, gridH:u32, originX:u32, originY:u32, c5:u32,
   stepDt:f32, invCell:f32,
-  worldCols:f32, worldTile:f32, worldRows:f32, _pad0:f32,
+  worldCols:f32, worldTile:f32, worldRows:f32, boreWords: u32,
   tileOrigC:u32, tileOrigR:u32, tileW:u32, tileH:u32,
   region:vec4<f32>,
 };
@@ -9166,8 +9237,9 @@ fn compositeTerrainSolid(wp : vec2<f32>) -> bool {
   if (tc < 0 || tr < 0 || tc >= i32(tp.tileW) || tr >= i32(tp.tileH)) { return false; }
   let idx = u32(tr) * tp.tileW + u32(tc);
   let word = compositeTerrainMask[idx >> 5u];
-  return ((word >> (idx & 31u)) & 1u) != 0u;
+  return ((word >> (idx & 31u)) & 1u) != 0u && !boreOpen(idx, wp);
 }
+${terrainBoreWGSL('tp', 'compositeTerrainMask')}
 
 @vertex
 fn vs(@builtin(vertex_index) vid : u32) -> VOut {
@@ -9670,7 +9742,7 @@ fn returnFS(in:LightStrip) -> @location(0) vec4f {
 struct TerrainParams {
   c0:u32, gridW:u32, gridH:u32, originX:u32, originY:u32, c5:u32,
   stepDt:f32, invCell:f32,
-  worldCols:f32, worldTile:f32, worldRows:f32, _pad0:f32,
+  worldCols:f32, worldTile:f32, worldRows:f32, boreWords: u32,
   tileOrigC:u32, tileOrigR:u32, tileW:u32, tileH:u32,
   region:vec4<f32>,
 };
@@ -9693,8 +9765,9 @@ fn dropletTerrainSolid(wp : vec2<f32>) -> bool {
   if (tc < 0 || tr < 0 || tc >= i32(tp.tileW) || tr >= i32(tp.tileH)) { return false; }
   let idx = u32(tr) * tp.tileW + u32(tc);
   let word = dropTerrainMask[idx >> 5u];
-  return ((word >> (idx & 31u)) & 1u) != 0u;
+  return ((word >> (idx & 31u)) & 1u) != 0u && !boreOpen(idx, wp);
 }
+${terrainBoreWGSL('tp', 'dropTerrainMask')}
 
 // Four-vertex strip: the same two triangles, a third less vertex work.
 fn corner(vid : u32) -> vec2<f32> { return vec2<f32>(f32(vid & 1u), f32(vid >> 1u)) * 2.0 - 1.0; }
@@ -12364,7 +12437,17 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
       rect[2] = mask ? 1 / w : 0; rect[3] = mask ? 1 / h : 0;
       instance.queue.writeBuffer(instance.terrainRenderBuf, 0, rect);
       if (mask) {
-        instance.queue.copyExternalImageToTexture({ source: mask.canvas }, { texture: instance.terrainRenderTex }, [w, h]);
+        var patch = !rebuilt && instance.terrainRenderSource === mask &&
+          instance.terrainRenderRevision + 1 === mask.revision && mask.patch;
+        if (patch) {
+          var origin = [patch.x, patch.y];
+          instance.queue.copyExternalImageToTexture({ source: mask.canvas, origin: origin },
+            { texture: instance.terrainRenderTex, origin: origin }, [patch.width, patch.height]);
+          instance.queue.copyExternalImageToTexture({ source: mask.canvas },
+            { texture: instance.terrainRenderTex }, [patch.mapWidth, patch.mapHeight]);
+        } else {
+          instance.queue.copyExternalImageToTexture({ source: mask.canvas }, { texture: instance.terrainRenderTex }, [w, h]);
+        }
       }
       instance.terrainRenderSource = mask;
       instance.terrainRenderRevision = mask ? mask.revision : -1;
@@ -13940,6 +14023,7 @@ struct GrainMove { p:vec2f, velocity:vec2f, support:f32 };
 fn tileSolid(tile:vec2i)->u32 {
   if(any(tile<vec2i(0))||tile.x>=i32(gp.tileW)||tile.y>=i32(gp.tileH)){return 0u;}
   let index=u32(tile.y)*gp.tileW+u32(tile.x);
+  if(partialTile(index)){return 16u;}
   return (terrainMask[index>>5u]>>(index&31u))&1u;
 }
 fn grainTiles(a:vec2f,b:vec2f)->GrainTiles {
@@ -13948,7 +14032,8 @@ fn grainTiles(a:vec2f,b:vec2f)->GrainTiles {
   let first=floor((min(a,b)-reach)/gp.worldTile);let last=floor((max(a,b)+reach)/gp.worldTile);
   if(any(last-first>vec2f(1.))){return GrainTiles(vec2f(0.),0u,false);}
   let tile=vec2i(first)-vec2i(bitcast<i32>(gp.tileOrigC),bitcast<i32>(gp.tileOrigR));
-  return GrainTiles(first,tileSolid(tile)|(tileSolid(tile+vec2i(1,0))<<1u)|(tileSolid(tile+vec2i(0,1))<<2u)|(tileSolid(tile+vec2i(1,1))<<3u),true);
+  let bits=tileSolid(tile)|(tileSolid(tile+vec2i(1,0))<<1u)|(tileSolid(tile+vec2i(0,1))<<2u)|(tileSolid(tile+vec2i(1,1))<<3u);
+  return GrainTiles(first,bits,bits<16u);
 }
 fn grainRingSolid(tiles:GrainTiles,c:vec2f)->bool {
   let r=GRAIN_RADIUS;let d=r*0.70710678;

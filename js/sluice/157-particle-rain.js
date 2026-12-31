@@ -168,12 +168,20 @@
     // Only the first few pixels touching dirt or a foundation face drain. Water above that
     // film still falls and flows through the real solver. Four cheap probes
     // include shaft walls; no neighbor search or extra GPU readback.
+    // Two six-pixel films nearly close the throat of a drill cut. Inside
+    // the cut, let only the layer against the carved banks soak in.
+    var source = tileAt(Math.floor(y / TILE), Math.floor(x / TILE));
+    var reach = source && source.bore ? LIQUID_CELL : 6;
     for (var face = 0; face < 4; face++) {
-      var px = x + (face === 2 ? 6 : face === 3 ? -6 : 0);
-      var py = y + (face === 0 ? 6 : face === 1 ? -6 : 0);
+      var px = x + (face === 2 ? reach : face === 3 ? -reach : 0);
+      var py = y + (face === 0 ? reach : face === 1 ? -reach : 0);
       var r = Math.floor(py / TILE), c = Math.floor(px / TILE), t = tileAt(r, c);
       if (!t || (t.type !== 'dirt' && t.type !== 'foundation') || t.pondBasin || !liquidWorldSolidAt(px, py)) continue;
-      if (t.type === 'dirt') rainDampEdge(r, c, face, x, y);
+      if (t.type === 'dirt') {
+        // Stain the actual contact face, including the back of a bore.
+        if (t.bore) rainDampEdge(r, c, -1, px, py);
+        else rainDampEdge(r, c, face, x, y);
+      }
       rain.absorbed++;
       return true;
     }
@@ -561,9 +569,23 @@
         if (x >= ageL && x <= ageR && y >= ageT && p.age <= 20) continue;
         remove = true; rain.recycled++;
       } else {
+        // Two partial bores can leave just a pixel of rock between
+        // them. Sweep that short stretch at the cut's resolution.
+        var cut = false;
+        c0 = Math.floor((l - 1) / TILE); c1 = Math.floor((rt + 1) / TILE);
+        r1 = Math.floor((low + 1.5) / TILE);
+        for (r = Math.max(0, Math.floor((t - 1) / TILE)); r <= r1 && !cut; r++) {
+          row = world[r];
+          if (row) for (c = c0; c <= c1; c++) if (row[c] && row[c].bore) { cut = true; break; }
+        }
+        if (cut) {
+          steps = Math.max(steps, Math.ceil(Math.hypot(vx, vy) * dt * 2));
+          dx = vx * dt / steps; dy = vy * dt / steps;
+        }
         for (var k = 0; k < steps; k++) {
           var nx = p.x + dx, ny = p.y + dy;
-          var solid = liquidWorldSolidAt(nx, ny + 1.5);
+          var solid = liquidWorldSolidAt(nx, ny + 1.5) || (cut && (liquidWorldSolidAt(nx, ny) ||
+            liquidWorldSolidAt(nx - 1, ny) || liquidWorldSolidAt(nx + 1, ny) || liquidWorldSolidAt(nx, ny - 1)));
           var wet = rainContactCount(rainCell(nx, ny)) >= 4;
           var rig = hull && rigHullContains(hull, nx, ny, 0);
           var snowContact = worldSnowEnabled && snowBedContact(nx, ny);

@@ -1003,7 +1003,8 @@
     if (!isFinite(x) || !isFinite(y)) return false;
     var row = Math.floor(y / TILE);
     var col = Math.floor(x / TILE);
-    return tileAt(row, col) !== null;
+    var tile = tileAt(row, col);
+    return tile != null && !(tile.bore && drillBoreOpenAt(row, col, x, y));
   }
 
   // ===== Shape-matching helpers ====================================
@@ -2484,6 +2485,20 @@
       px[i] = ox[i] = dfx; py[i] = oy[i] = dfy;
       return;
     }
+    // Older body types use the frame snapshot rather than the resident
+    // substep guard. Stop at the near lip even when both ends are open.
+    var cell = tileAt(dpr1, dpc1), oldCell = dpr1 === dpr0 && dpc1 === dpc0 ? cell : tileAt(dpr0, dpc0);
+    if ((cell && cell.bore) || (oldCell && oldCell.bore)) {
+      if (!jelloWorldSolidAt(dfx, dfy)) {
+        var hit = softTerrainSweep(dfx, dfy, x, y, dpr0, dpc0, dpr1, dpc1);
+        if (hit) {
+          px[i] = ox[i] = dfx + (x - dfx) * hit.lo + hit.nx * 0.01;
+          py[i] = oy[i] = dfy + (y - dfy) * hit.lo + hit.ny * 0.01;
+          return;
+        }
+      }
+      if (!jelloWorldSolidAt(x, y)) return;
+    }
     if (!jelloWorldSolidAt(x, y)) { if (JELLO_GAP_BLOCK) jelloGapBlock(b, i); return; }
     if (b._launchVMax > JELLO_VMAX) b._launchHit = true;
     var col = Math.floor(x / TILE), row = Math.floor(y / TILE);
@@ -2631,6 +2646,19 @@
       var mx = (px[prev] + px[cur]) * 0.5, my = (py[prev] + py[cur]) * 0.5;
       if (jelloWorldSolidAt(mx, my)) {
         var col = Math.floor(mx / TILE), row = Math.floor(my / TILE);
+        var tile = tileAt(row, col);
+        if (tile.bore && b.fpx) {
+          var sx = (b.fpx[prev] + b.fpx[cur]) * 0.5, sy = (b.fpy[prev] + b.fpy[cur]) * 0.5;
+          var boxes = drillBoreSolidRects(row, col);
+          var hit = boxes && softTerrainBoreHit(boxes, sx, sy, mx, my);
+          if (hit && (hit.nx || hit.ny)) {
+            var depth = ((sx - mx) * hit.nx + (sy - my) * hit.ny) * (1 - hit.lo) + 0.01;
+            var dx = depth * hit.nx * 0.5, dy = depth * hit.ny * 0.5;
+            px[prev] += dx; py[prev] += dy; ox[prev] += dx; oy[prev] += dy;
+            px[cur] += dx; py[cur] += dy; ox[cur] += dx; oy[cur] += dy;
+          }
+          prev = cur; continue;
+        }
         var top = row * TILE, bot = top + TILE, left = col * TILE, right = left + TILE;
         var dxc = 0, dyc = 0, bestPen = 1e9;
         if (tileAt(row - 1, col) === null && my - top < bestPen)   { bestPen = my - top;   dxc = 0; dyc = -(my - top) - 0.01; }
@@ -4578,7 +4606,8 @@
     var probes = [0.5, 0.25, 0.75];
     for (var r = r0; r <= r1; r++) {
       for (var c = c0; c <= c1; c++) {
-        if (tileAt(r, c) === null) continue;
+        var tile = tileAt(r, c);
+        if (tile === null) continue;
         // Centre plus four inset quadrant probes catch a ledge before its centre
         // is deeply swallowed. Every probe is safely inside the solid tile, so
         // ordinary surface contact cannot trip this test.
@@ -4586,6 +4615,7 @@
           var fx = pr === 0 ? probes[0] : probes[pr & 1 ? 1 : 2];
           var fy = pr === 0 ? probes[0] : probes[pr <= 2 ? 1 : 2];
           var sx = (c + fx) * TILE, sy = (r + fy) * TILE;
+          if (tile.bore && drillBoreOpenAt(r, c, sx, sy)) continue;
           if (!jelloPointInRing(b, sx, sy)) continue;
           var near = jelloNearestOnRing(b, sx, sy);
           var ndx = sx - near.x, ndy = sy - near.y, d2 = ndx * ndx + ndy * ndy;
@@ -4710,11 +4740,14 @@
     var r0 = Math.floor(minY / TILE), r1 = Math.floor(maxY / TILE);
     for (var r = r0; r <= r1; r++) {
       for (var c = c0; c <= c1; c++) {
-        if (tileAt(r, c) === null) continue;
+        var tile = tileAt(r, c);
+        if (tile === null) continue;
         for (var pr = 0; pr < 5; pr++) {
           var fx = pr === 0 ? 0.5 : (pr & 1 ? 0.25 : 0.75);
           var fy = pr === 0 ? 0.5 : (pr <= 2 ? 0.25 : 0.75);
-          if (jelloPointInRing(b, (c + fx) * TILE, (r + fy) * TILE)) return true;
+          var sx = (c + fx) * TILE, sy = (r + fy) * TILE;
+          if (tile.bore && drillBoreOpenAt(r, c, sx, sy)) continue;
+          if (jelloPointInRing(b, sx, sy)) return true;
         }
       }
     }
@@ -6059,8 +6092,7 @@
       // which would shield the very slime the jet is hitting). 4px steps, <= 32 probes.
       jelloJetMaxS = Infinity;
       for (var _jos = 4; _jos <= JELLO_JET_LEN; _jos += 4) {
-        if (tileAt(Math.floor((jelloJetOY + jelloJetDY * _jos) / TILE),
-                   Math.floor((jelloJetOX + jelloJetDX * _jos) / TILE)) !== null) { jelloJetMaxS = _jos; break; }
+        if (jelloWorldSolidAt(jelloJetOX + jelloJetDX * _jos, jelloJetOY + jelloJetDY * _jos)) { jelloJetMaxS = _jos; break; }
       }
     }
     jelloJetReactT = 0;   // back-pressure coverage accumulates fresh each simulated frame
@@ -6978,7 +7010,10 @@
       for (var bi = 0; bi < jelloBodies.length; bi++) {
         var b = jelloBodies[bi];
         if (b.bboxR < visL || b.bboxL > visR || b.bboxB < visT || b.bboxT > visB) continue;
+        var clipped = typeof slimeClipDrillWalls === 'function' &&
+          slimeClipDrillWalls(b.bboxL, b.bboxT, b.bboxR, b.bboxB);
         jelloDrawBody(b);
+        if (clipped) ctx.restore();
         jelloBackdropMark(b);
       }
     } finally {

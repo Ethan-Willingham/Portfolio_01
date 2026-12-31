@@ -156,7 +156,7 @@
         var wx = fluidGridX + x * C + C * 0.5;
         var col = Math.floor(wx / TILE);
         var t = tileAt(row, col);
-        fluidObst[fluidIX(x, y)] = (t && t !== null) ? 1 : 0;
+        fluidObst[fluidIX(x, y)] = t && !(t.bore && drillBoreOpenAt(row, col, wx, wy)) ? 1 : 0;
       }
     }
   }

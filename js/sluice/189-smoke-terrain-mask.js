@@ -4,6 +4,11 @@
   // moving bodies still update separately at their existing cadence.
   var smokeTerrainMask = null;
   var smokeTerrainMaskBuilds = 0;
+  function smokeDrillBoreChanged() {
+    // The rig can sit still while the bit advances or backs away.
+    smokeObstPrevCamX = NaN;
+  }
+
   // Returns the cached bitmap with its place in the world, or null when the
   // caller has to paint the mask directly.
   function smokeTerrainMaskUpdate(domainX, domainY, sxScale, syScale) {
@@ -35,7 +40,7 @@
       var cv = document.createElement('canvas');
       var mc = cv.getContext('2d');
       if (!mc) return null;
-      m = smokeTerrainMask = { canvas: cv, ctx: mc };
+      m = smokeTerrainMask = { canvas: cv, ctx: mc, cuts: [] };
     }
     if (!m.cells || m.cells.length !== cols * rows) {
       m.cells = new Uint8Array(cols * rows);
@@ -53,9 +58,17 @@
     var stride = cols + 2, haloSize = stride * (rows + 2);
     if (!m.kinds || m.kinds.length !== haloSize) m.kinds = new Uint8Array(haloSize);
     var kinds = m.kinds, at = 0;
+    var cuts = m.cuts, nCuts = 0, cutsChanged = false;
     for (var r = r0 - 1; r <= r1 + 1; r++) {
       for (var c = c0 - 1; c <= c1 + 1; c++) {
         var t = tileAt(r, c);
+        if (t && t.bore) {
+          var rowsOpen = drillBoreRows(r, c);
+          if (rowsOpen) {
+            if (cuts[nCuts] !== rowsOpen) cutsChanged = true;
+            cuts[nCuts++] = rowsOpen; cuts[nCuts++] = drillBorePath(r, c, true);
+          }
+        }
         kinds[at++] = t === null ? 1 : t != null && t !== 'wall' ?
           (t.type === 'dirt' || t.type === 'stone' ? 3 : 2) : 0;
       }
@@ -106,7 +119,30 @@
       smokeTerrainMaskBuilds++;
       m.x = x; m.y = y; m.version = smokeTerrainMaskBuilds;
     }
-    return m;
+    if (cuts.length !== nCuts) { cuts.length = nCuts; cutsChanged = true; }
+    if (!nCuts) return m;
+    // Copy the static mask only on an actual shape change. Expanding a cut
+    // does not require rebuilding every tile and void in the viewport.
+    var carved = m.carved;
+    if (!carved) {
+      var sheet = document.createElement('canvas');
+      carved = m.carved = {canvas:sheet, ctx:sheet.getContext('2d')};
+    }
+    if (changed || cutsChanged) {
+      if (carved.canvas.width !== w) carved.canvas.width = w;
+      if (carved.canvas.height !== h) carved.canvas.height = h;
+      var g = carved.ctx;
+      g.save();
+      g.globalCompositeOperation = 'copy';
+      g.drawImage(m.canvas, 0, 0);
+      g.setTransform(sx, 0, 0, sy, -x * sx, -y * sy);
+      g.globalCompositeOperation = 'destination-out';
+      // Include the short mouth through the irregular lip of the cave.
+      for (var k = 1; k < nCuts; k += 2) g.fill(cuts[k]);
+      g.restore();
+      carved.x = x; carved.y = y; carved.version = ++smokeTerrainMaskBuilds;
+    }
+    return carved;
   }
   function smokeTerrainMaskPaint(oc, domainX, domainY, sxScale, syScale) {
     var m = smokeTerrainMaskUpdate(domainX, domainY, sxScale, syScale);

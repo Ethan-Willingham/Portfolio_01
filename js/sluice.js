@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.5.0';
+  var GAME_VERSION = 'v33.6.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -2084,16 +2084,9 @@
             regionMaxX: rx1, regionMaxY: ry1
           };
         },
-        // Stage 6 — terrain solidity hook. The GPU collision kernel needs a
-        // solid-tile bitmask for the live-particle region with zero CPU
-        // readback; the module computes the tile bbox each frame and calls
-        // this to fill `out` (one byte/tile, 1 = solid, row-major over the
-        // [originCol..originCol+w) x [originRow..originRow+h) tile rect),
-        // which it then packs into a 1-bit-per-tile GPU buffer. The probe
-        // is liquidWorldSolidAt at each tile centre — the same pure-terrain
-        // test the CPU liquidMoveParticle uses (tiles + curved-pond floors,
-        // collapsed to tile granularity). NOT the miner silhouette: the
-        // dynamic miner collision is a Stage 8 game-bridge concern.
+        // Keep the coarse tile solid for broad-phase sweeps. Only a drilled
+        // tile (2) needs the extra 32 one-pixel rows in the GPU terrain mask.
+        getTerrainBoreRows: drillBoreRows,
         ledgeInset: liquidLedgeInset,
         ledgeSlide: liquidLedgeSlide,
         fillTerrainSolid: function (originCol, originRow, w, h, out) {
@@ -2102,7 +2095,8 @@
             var wy = (originRow + r + 0.5) * TILE;
             for (var c = 0; c < w; c++) {
               var wx = (originCol + c + 0.5) * TILE;
-              out[k++] = liquidWorldSolidAt(wx, wy, true) ? 1 : 0;
+              var tile = tileAt(originRow + r, originCol + c);
+              out[k++] = tile && tile.bore ? 2 : liquidTerrainTileSolid(tile, wx, wy) ? 1 : 0;
             }
           }
         },
@@ -4565,6 +4559,11 @@
     var row = Math.floor(y / TILE);
     var col = Math.floor(x / TILE);
     var t = tileAt(row, col);
+    if (t && t.bore) return !drillBoreOpenAt(row, col, x, y);
+    return liquidTerrainTileSolid(t, x, y);
+  }
+
+  function liquidTerrainTileSolid(t, x, y) {
     var basin = surfaceBasinAtPoint(x, y);
     if (basin && surfaceBasinSupportAt(basin, x)) {
       if (y >= surfaceBasinFloorY(basin, x)) return true;
@@ -4596,8 +4595,18 @@
       if (row === last) { out.copyWithin(base, base - w, base); continue; }
       last = row;
       for (c = 0; c < w;) {
-        var col = Math.floor((x0 + c * step) / TILE), solid = tileAt(row, col) !== null ? 1 : 0;
-        do { out[base + c] = solid; c++; } while (c < w && Math.floor((x0 + c * step) / TILE) === col);
+        var col = Math.floor((x0 + c * step) / TILE), t = tileAt(row, col);
+        if (t && t.bore) {
+          // A cut changes across both axes. Do not reuse this scanline.
+          last = null;
+          do {
+            out[base + c] = drillBoreOpenAt(row, col, x0 + c * step, y) ? 0 : 1;
+            c++;
+          } while (c < w && Math.floor((x0 + c * step) / TILE) === col);
+        } else {
+          var solid = t !== null ? 1 : 0;
+          do { out[base + c] = solid; c++; } while (c < w && Math.floor((x0 + c * step) / TILE) === col);
+        }
       }
     }
   }
@@ -10972,9 +10981,7 @@
       markTerrainCleared(cell.r, cell.c, tile);
       paydirtCollect(oreType, cell.r, cell.c);
       forgeStoneDrop(oreType);
-      // Physical debris: reuse the mine-break chips/grit/dust per cleared
-      // cell, so the blast throws colored rubble that bounces and settles.
-      try { spawnMineBreak(cell.r, cell.c, tile); } catch (e) {}
+      // markTerrainCleared already released the debris for this cell.
     }
 
     // A large crate can fail to fit even if smaller finds later in the
@@ -13121,7 +13128,7 @@
       var y = y0 + dy * t;
       if (liquidWorldSolidAt(x, y)) return false;
     }
-    return true;
+    return typeof drillBoreBlocksLine !== 'function' || !drillBoreBlocksLine(x0, y0, x1, y1);
   }
 
   function oilIntakeWorldPos() {
@@ -15385,6 +15392,19 @@
   // inside the same window. The shared contour cache detects tile edits and
   // newly discovered air, hiding sealed pockets until a tunnel reaches them.
   var liquidTerrainRender = null;
+  function liquidDrillBoreChanged(r, c) {
+    liquidWakeForDig(r, c);
+    var m = liquidTerrainRender;
+    if (!m || r < m.r0 || c < m.c0 || r > m.r1 || c > m.c1) return;
+    // Include the six-pixel overhang at the mouth and the contact band.
+    var x = (c - m.c0) * TILE, y = (r - m.r0) * TILE;
+    var p = m.pending || (m.pending = {x:x, y:y, right:x, bottom:y});
+    p.x = Math.max(0, Math.min(p.x, x - 13));
+    p.y = Math.max(0, Math.min(p.y, y - 13));
+    p.right = Math.min(m.canvas.width, Math.max(p.right, x + TILE + 13));
+    p.bottom = Math.min(m.canvas.height, Math.max(p.bottom, y + TILE + 13));
+  }
+
   function liquidTerrainRenderMask() {
     // Keep the texture size fixed while panning. Independent floor/ceil
     // bounds resized it at fractional tile crossings, recreating the GPU
@@ -15403,18 +15423,46 @@
       var cv = document.createElement('canvas');
       m = liquidTerrainRender = { canvas: cv, ctx: cv.getContext('2d'), revision: 0 };
     }
-    if (m.path === path && m.c0 === c0 && m.r0 === r0 && m.c1 === c1 && m.r1 === r1) return m;
+    var sameWindow = m.world === world && m.path === path &&
+      m.c0 === c0 && m.r0 === r0 && m.c1 === c1 && m.r1 === r1;
+    if (sameWindow && !m.pending) return m;
+    var patch = sameWindow ? m.pending : null;
+    m.pending = null;
+    m.patch = patch;
+    m.world = world;
     m.path = path; m.c0 = c0; m.r0 = r0; m.c1 = c1; m.r1 = r1;
     m.x = c0 * TILE; m.y = r0 * TILE;
     var w = (c1 - c0 + 1) * TILE, h = (r1 - r0 + 1) * TILE;
     m.openPath = new Path2D(path);
     if (m.y < SKY_ROWS * TILE) m.openPath.rect(m.x, m.y, w, SKY_ROWS * TILE - m.y);
     if (r0 <= SKY_ROWS && r1 >= SKY_ROWS) m.openPath.addPath(buildSurfaceVoidMouthPath(c0, c1));
+    // The cached terrain still owns the unbroken shoulders. The separately
+    // drawn bore has a clockwise mouth that overlaps the wobbled tunnel rim.
+    for (var r = Math.max(SKY_ROWS, r0); r <= r1 && r < TOTAL_ROWS; r++) {
+      var row = world[r];
+      if (!row) continue;
+      for (var c = Math.max(0, c0); c <= c1 && c < COLS; c++) {
+        if (row[c] && row[c].bore) m.openPath.addPath(drillBorePath(r, c, true));
+      }
+    }
     // One texel per world pixel, independent of display DPR and zoom.
     if (m.canvas.width !== w) m.canvas.width = w;
     if (m.canvas.height !== h) m.canvas.height = h;
     var mc = m.ctx;
     mc.setTransform(1, 0, 0, 1, 0, 0);
+    // Advancing the bit does not invalidate an entire screen-sized texture.
+    // Repaint the changed block and the little reflection map stored in blue.
+    if (patch) {
+      patch.width = patch.right - patch.x;
+      patch.height = patch.bottom - patch.y;
+      patch.mapWidth = w / TILE;
+      patch.mapHeight = h / TILE;
+      mc.save();
+      mc.beginPath();
+      mc.rect(patch.x, patch.y, patch.width, patch.height);
+      mc.rect(0, 0, patch.mapWidth, patch.mapHeight);
+      mc.clip();
+    }
     mc.clearRect(0, 0, w, h);
     mc.save();
     mc.translate(-m.x, -m.y);
@@ -15446,6 +15494,7 @@
     mc.fillStyle = '#00f';
     mc.fill(m.openPath);
     mc.restore();
+    if (patch) mc.restore();
     m.revision++;
     return m;
   }
@@ -44449,25 +44498,30 @@
     var front = [];
     for (var i = 0; i <= 16; i++) {
       var y = i * 2 - 16, grain = s.grain[i], d = Math.abs(y - f.v);
-      var u, chip = grain * (s.soil ? 0.58 : 1.04);
+      var side = y < f.v ? s.grain[2] : s.grain[14];
+      var split = mtnEase(.12 + side * .095, .86 + .08 * grain, p);
+      var shear = mtnEase(.25 + .17 * side, .48 + .16 * side, p);
+      var u, chip = grain * (s.soil ? 1.05 : 1.36);
       if (auger) {
-        // Follow the tapered flights back from the pilot to the two banks.
-        var cone = Math.max(0, d - 0.65) * 2.08;
+        // The point starts a pilot hole. The flights crush a wider seat
+        // behind it, so two tips meeting leave a usable throat.
+        var pilot = mtnEase(1, 3, d) * 2.2;
+        var cone = (d - .65 - split * 3.6) * 2.08;
+        chip *= .063 + .937 * mtnEase(5, 7, d);
         var shoulder = Math.max(0, d - bit) * 8;
-        u = p > 0 ? depth - cone - shoulder + chip : -6;
+        var flake = mtnEase(bit * .6, bit + 1.8, d) * (split * 2.4 + shear * (1.8 + side));
+        u = p > 0 ? depth - Math.max(pilot, cone + shoulder - flake) + chip : -6;
       } else {
-        // Teeth across the drum cut a broad arc. The shoulders break
-        // away behind the rim as the drive pushes into the rock.
+        // First the rounded tracks of the outer teeth, then uneven
+        // wedges letting go on either side. Each shoulder has its own
+        // threshold. A returning tool follows the same bedding planes.
         var frac = Math.min(1, d / bit);
-        var edge = bit * 0.39 * (1 - Math.sqrt(1 - frac * frac));
-        var side = y < f.v ? s.grain[2] : s.grain[14];
-        var split = mtnEase(0.08 + side * .055, 0.93 + .06 * grain, p);
-        var loosen = 0.65 + (4.35 + .68 * side + .45 * grain) * split;
-        var outer = Math.max(0, d - bit + 0.48);
-        var falloff = outer / loosen;
-        var loss = Math.min(1, falloff * falloff);
-        u = p > 0 ? (depth + 2) * (1 - loss) - 2 - edge + chip : -6;
-        u += frac * frac * split * (1.5 + chip);
+        var edge = bit * .49 * (1 - Math.sqrt(1 - frac * frac));
+        var widen = 1.25 + (2.7 + .8 * side) * split + (1.42 + .43 * grain) * shear;
+        var outer = Math.max(0, d - bit + .47);
+        var loss = Math.min(1, outer / widen);
+        u = p > 0 ? (depth + 4) * (1 - loss * loss) - 4 - edge + chip : -6;
+        u += frac * frac * (split * (1.4 + .7 * grain) + shear * (1.05 + .9 * side));
       }
       u = Math.max(-6, Math.min(30.8, u));
       // The back wall in a lunar pocket gives way before the fracture.
@@ -44489,18 +44543,13 @@
   // closure off the stroke, even when the cut reaches both side walls.
   function drillContour(s, f, advance) {
     if (s.parked && s.contour) return s.contour;
-    var u = drillFront(s, f, advance), path = new Path2D();
+    var p = drillProfile(s, f, advance), u = p.far, path = new Path2D();
     path.moveTo(-6, -20);
     path.lineTo(u[0], -20);
-    path.lineTo(u[0], -16);
-    for (var i = 1; i <= 16; i++) {
-      var y = 2 * i - 16;
-      if (s.soil) path.quadraticCurveTo(u[i - 1], y - 2, (u[i - 1] + u[i]) * 0.5, y - 1);
-      else path.lineTo(u[i], y);
-    }
-    path.lineTo(u[16], 16);
-    path.lineTo(u[16], 20);
+    for (var i = 0; i <= 64; i++) path.lineTo(u[i], i * .5 - 16);
+    path.lineTo(u[64], 20);
     path.lineTo(-6, 20);
+    s.profile = p;
     if (s.parked) s.contour = path;
     return path;
   }
@@ -44533,21 +44582,7 @@
     } else {
       openDrillCut(s, bank, depth, patch);
     }
-    ctx.beginPath(); ctx.rect(0, -16, TILE, TILE); ctx.clip();
-    ctx.lineJoin = 'round';
-    ctx.globalAlpha = f.bite * (1 - mtnEase(0.18, 0.68, advance));
-    function soilEdge(color, width) {
-      var tint = ctx.createLinearGradient(0, 0, Math.max(2.8, depth * .62), 0);
-      tint.addColorStop(0, 'transparent'); tint.addColorStop(1, color);
-      ctx.strokeStyle = tint;
-      ctx.lineWidth = width; ctx.stroke(bank);
-    }
-    soilEdge(s.dark, 1.9);
-    ctx.translate(0.6, 0);
-    soilEdge(s.mid, 1.28);
-    ctx.globalAlpha *= 0.36;
-    ctx.translate(0.56, 0);
-    soilEdge(s.edge, 0.62);
+    drawDrillBanks(s, f, bank, 1 - mtnEase(.18, .68, advance));
     ctx.restore();
   }
 
@@ -44572,6 +44607,221 @@
       ctx.fillRect(-0.5, -0.52, 0.58, 0.26);
       ctx.fillRect(1.24, -0.82, 0.44, 0.36);
     }
+  }
+  // Coalesce intact pixels into rectangles for the mobile smoke mesh and
+  // slime contacts. A new cut replaces the row mask, dropping the old cache.
+  var drillSolidRectCache = new WeakMap();
+  function drillBoreSolidRects(r, c) {
+    var rows = drillBoreRows(r, c);
+    if (!rows) return null;
+    var rects = drillSolidRectCache.get(rows);
+    if (rects) return rects;
+    rects = [];
+    var left = c * TILE, top = r * TILE;
+    for (var y = 0; y < TILE; y++) {
+      var bits = rows[y];
+      for (var x = 0; x < TILE;) {
+        if ((bits >>> x) & 1) { x++; continue; }
+        var start = x++;
+        while (x < TILE && !((bits >>> x) & 1)) x++;
+        var joined = false;
+        for (var k = rects.length - 1; k >= 0; k--) {
+          var box = rects[k];
+          if (box.b === top + y && box.l === left + start && box.r === left + x) {
+            box.b++; joined = true; break;
+          }
+        }
+        if (!joined) rects.push({l:left + start, t:top + y, r:left + x, b:top + y + 1});
+      }
+    }
+    drillSolidRectCache.set(rows, rects);
+    return rects;
+  }
+
+  // A short suction ray can start and end inside one tile, on either
+  // side of a rib thinner than a normal line-of-sight sample. Reuse the
+  // same exact segment test that keeps a stretched gel edge out of rock.
+  function drillBoreBlocksLine(x0, y0, x1, y1) {
+    var left = Math.max(0, Math.floor(Math.min(x0, x1) / TILE));
+    var right = Math.min(COLS - 1, Math.floor(Math.max(x0, x1) / TILE));
+    var top = Math.max(0, Math.floor(Math.min(y0, y1) / TILE));
+    var bottom = Math.min(TOTAL_ROWS - 1, Math.floor(Math.max(y0, y1) / TILE));
+    for (var r = top; r <= bottom; r++) {
+      var row = world[r];
+      if (!row) continue;
+      for (var c = left; c <= right; c++) {
+        if (row[c] && row[c].bore && softTerrainBoreHit(drillBoreSolidRects(r,c), x0, y0, x1, y1)) return true;
+      }
+    }
+    return false;
+  }
+
+  // The gel's smoothed outline extends past its physical nodes. Mask just
+  // the remaining rock, retaining the whole opening where two cuts meet.
+  function slimeClipDrillWalls(left, top, right, bottom) {
+    var clip = null;
+    for (var i = 0; i < visibleDrillBores.length; i++) {
+      var cut = visibleDrillBores[i], x = cut.c * TILE, y = cut.r * TILE;
+      if (!cut.tile || x > right + 10 || y > bottom + 10 ||
+          x + TILE < left - 10 || y + TILE < top - 10) continue;
+      var open = drillBorePath(cut.r, cut.c);
+      if (!open) continue;
+      if (!clip) {
+        clip = new Path2D();
+        clip.rect(left - 64, top - 64, right - left + 128, bottom - top + 128);
+      }
+      // Reverse the tile winding, then add the clockwise union of cuts.
+      clip.rect(x + TILE, y, -TILE, TILE);
+      clip.addPath(open);
+    }
+    if (!clip) return false;
+    ctx.save(); ctx.clip(clip);
+    return true;
+  }
+  // A cut has two boundaries in the drill's coordinate frame. At a
+  // given v the material is missing between the back of the supporting
+  // ledge and the face reached by the teeth. The mouths of side cuts
+  // start in open air. Keep this geometry out of the save and out of the
+  // terrain chunk cache, which changes only when a whole tile is removed.
+  var drillOpenCells = new WeakMap();
+
+  function drillGrain(r, c) {
+    var grain = [];
+    for (var g = 0; g <= 16; g++) grain.push(2 * tileHash01(r, c, 863 + g) - 1);
+    return grain;
+  }
+
+  function drillLedge(s, v) {
+    if (s.dy !== 1 || s.moon) return -6;
+    var g = s.grain[v < 0 ? 3 : 13], t = Math.abs(v);
+    var lip = 6.3 + .84 * g;
+    if (t <= lip) return -6;
+    if (t < lip + .5) return -6 + (t - lip) * 13;
+    if (t < 9) return .5 + (t - lip - .5) * (1.7 + .48 * g) / (8.5 - lip);
+    if (t < 12) return 2.2 + .48 * g + (t - 9) * (.72 + .17 * g);
+    return 4.36 + .99 * g + (t - 12) * (.79 - .12 * g);
+  }
+
+  // One sample per half pixel. The front in both the artwork and the
+  // material solvers is composed of the very same line segments.
+  function drillProfile(s, f, advance) {
+    var front = drillFront(s, f, advance), far = [], near = [];
+    for (var i = 0; i <= 64; i++) {
+      var j = Math.min(15, i >> 2), t = i * .25 - j;
+      // Stagger where a bedding plane gives way on a steep flank.
+      // Interpolation weights never depend on stroke progress, so
+      // these notches cannot travel or grow back during the cut.
+      if (!s.soil && (j < 4 || j >= 12)) {
+        t += s.grain[(j + 7) % 17] * .21 * (1 - Math.abs(t * 2 - 1));
+      }
+      var u = front[j] + (front[j + 1] - front[j]) * t;
+      if (s.soil) {
+        // Round just the joins in loose earth. Keep stone facets sharp.
+        var k = t < .5 ? j : j + 1;
+        if (k > 0 && k < 16) {
+          var w = .5 - Math.abs(i * .25 - k);
+          u += (front[k - 1] + front[k + 1] - 2 * front[k]) * .5 * w * w;
+        }
+      }
+      far.push(u);
+      near.push(drillLedge(s, i * .5 - 16));
+    }
+    return {far:far, near:near};
+  }
+
+  function drillBoreGeometry(r, c) {
+    var tile = world[r] && world[r][c], bore = tile && tile.bore;
+    if (!bore) return null;
+    var cached = drillOpenCells.get(bore);
+    if (cached) return cached;
+    var rows = new Uint32Array(TILE), profiles = [];
+    var grain = drillGrain(r, c);
+    for (var dir in bore.faces) {
+      var dx = dir === 'r' ? 1 : dir === 'l' ? -1 : 0;
+      var dy = dir === 'd' ? 1 : dir === 'u' ? -1 : 0;
+      var soil = tile.type === 'dirt' &&
+        !(dy === 1 && r === DECK_ROW && c === sluiceShaftCol() && !tile.shiny);
+      var p = drillProfile({grain:grain, soil:soil, dy:dy}, bore.faces[dir], 0);
+      p.dx = dx; p.dy = dy;
+      p.x = (c + .5 - dx * .5) * TILE;
+      p.y = (r + .5 - dy * .5) * TILE;
+      profiles.push(p);
+      for (var j = 0; j < TILE; j++) {
+        var start = Math.max(0, Math.ceil(p.near[2 * j + 1] - .5));
+        var end = Math.min(TILE, Math.ceil(p.far[2 * j + 1] - .5));
+        if (end <= start) continue;
+        if (dx) {
+          var mask = 0xffffffff >>> (TILE - end + start);
+          rows[dx > 0 ? j : 31 - j] |= mask << (dx > 0 ? start : TILE - end);
+        } else {
+          var bit = 1 << (dy > 0 ? 31 - j : j);
+          for (var i = start; i < end; i++) rows[dy > 0 ? i : 31 - i] |= bit;
+        }
+      }
+    }
+    cached = {rows:rows, profiles:profiles};
+    drillOpenCells.set(bore, cached);
+    return cached;
+  }
+
+  function drillBoreRows(r, c) {
+    var cell = drillBoreGeometry(r, c);
+    return cell && cell.rows;
+  }
+
+  function drillBoreOpenAt(r, c, x, y) {
+    var rows = drillBoreRows(r, c);
+    if (!rows) return false;
+    var i = Math.floor(x) - c * TILE, j = Math.floor(y) - r * TILE;
+    return i >= 0 && i < TILE && j >= 0 && j < TILE && !!(rows[j] & (1 << i));
+  }
+
+  // Clockwise winding keeps intersecting tunnels open with a nonzero
+  // fill. Close each strip where the two banks touch, never across rock.
+  function drillBorePath(r, c, apron) {
+    var cell = drillBoreGeometry(r, c);
+    if (!cell) return null;
+    var key = apron ? 'mouth' : 'path', limit = apron ? -6 : 0;
+    if (cell[key]) return cell[key];
+    var path = new Path2D();
+    for (var n = 0; n < cell.profiles.length; n++) {
+      var p = cell.profiles[n], first = -1;
+      for (var i = 0; i <= 65; i++) {
+        var low = Math.max(limit, p.near[i]);
+        if (i <= 64 && p.far[i] > low) {
+          if (first < 0) {
+            first = i;
+            path.moveTo(p.x + p.dx * low - p.dy * (i / 2 - 16), p.y + p.dy * low + p.dx * (i / 2 - 16));
+          }
+          path.lineTo(p.x + p.dx * p.far[i] - p.dy * (i / 2 - 16), p.y + p.dy * p.far[i] + p.dx * (i / 2 - 16));
+        } else if (first >= 0) {
+          for (var j = i - 1; j >= first; j--) {
+            var u = Math.max(limit, p.near[j]), v = j / 2 - 16;
+            path.lineTo(p.x + p.dx * u - p.dy * v, p.y + p.dy * u + p.dx * v);
+          }
+          path.closePath();
+          first = -1;
+        }
+      }
+    }
+    return cell[key] = path;
+  }
+
+  // Wake resting material only as the mask advances. No work for the
+  // full world's uncut rock or for a recoiling head on the same pixels.
+  function drillBoreChanged(r, c) {
+    var b = world[r][c].bore, old = drillOpenCells.get(b);
+    drillOpenCells.delete(b);
+    var rows = drillBoreRows(r, c);
+    for (var i = 0; i < TILE; i++) {
+      if (rows[i] === (old ? old.rows[i] : 0)) continue;
+      if (typeof liquidDrillBoreChanged === 'function') liquidDrillBoreChanged(r, c);
+      if (typeof smokeDrillBoreChanged === 'function') smokeDrillBoreChanged(r, c);
+      if (typeof slimeDrillBoreChanged === 'function') slimeDrillBoreChanged(r, c);
+      if (typeof snowDrillBoreChanged === 'function') snowDrillBoreChanged(r, c);
+      return;
+    }
+    if (old) drillOpenCells.get(b).rows = old.rows;
   }
   // A bore belongs to a solid block. Only these numbers cross the save
   // boundary. No canvases, rig coordinates, live timers or particle state.
@@ -44633,16 +44883,11 @@
     if (s.shelves) return s.shelves;
     var pair = new Path2D();
     for (var side = -1; side <= 1; side += 2) {
-      var grain = s.grain[side > 0 ? 13 : 3];
-      var lip = 5.5 + grain * 0.85;
-      pair.moveTo(-6, side * 17);
-      pair.lineTo(-6, side * lip);
-      pair.lineTo(0.6, side * lip);
-      pair.lineTo(2.3, side * (lip + 1.2));
-      pair.lineTo(2.1, side * 8.5);
-      pair.lineTo(4.6 + grain, side * 10.8);
-      pair.lineTo(5.1, side * 13.1);
-      pair.lineTo(9 + grain, side * 17);
+      pair.moveTo(-6, side * 16);
+      for (var i = 0; i <= 32; i++) {
+        var v = side * i * .5;
+        pair.lineTo(drillLedge(s, v), v);
+      }
       pair.closePath();
     }
     s.shelves = pair;
@@ -44660,6 +44905,13 @@
     ctx.restore();
   }
 
+  function restoreDrillWall(patch) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(patch.sheet, 0, 0, patch.side, patch.side, patch.x, patch.y, patch.side, patch.side);
+    ctx.restore();
+  }
+
   // The sides of the opening extend into empty space. Only the nose of
   // the cut gets a contact shadow. Its mouth stays open to the tunnel.
   function openDrillCut(s, path, depth, patch) {
@@ -44671,10 +44923,7 @@
       ctx.clip(mouth, 'evenodd');
     }
     if (patch) {
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(patch.sheet, 0, 0, patch.side, patch.side, patch.x, patch.y, patch.side, patch.side);
-      ctx.restore();
+      restoreDrillWall(patch);
     } else if (s.moon) {
       // Keep the wrapped column transform. The lunar wall is an atlas
       // rendered at the rock pass, never the sky behind the whole scene.
@@ -44695,6 +44944,7 @@
     shade.addColorStop(1, 'rgba(6,5,9,.38)');
     ctx.fillStyle = shade;
     ctx.fillRect(0, -16, TILE, TILE);
+    shadeDrillSocket(s, path, depth);
     ctx.restore();
   }
 
@@ -44781,6 +45031,7 @@
     f.progress = Math.max(f.progress, depth);
     b.progress = Math.max(b.progress, s.progress);
     s.mark = f;
+    if (!tile.ownDebris) drillBoreChanged(d.r, d.c);
   }
 
   function drawDrillBore(r, c, tile, patch) {
@@ -44794,7 +45045,9 @@
       return;
     }
     var faces = tile.bore.faces, live = !tile.ownDebris && drillAnim.stroke;
+    var entrances = 0;
     for (var dir in faces) {
+      entrances++;
       var f = faces[dir];
       if (live && live.mark === f) {
         drawDrillFace(live, f, patch);
@@ -44809,6 +45062,117 @@
       }
       drawDrillFace(shape, f, patch);
     }
+    if (entrances > 1 && patch) {
+      // A fault struck from another side must never paint across an
+      // older opening. Reveal one continuous wall through their union.
+      ctx.save();
+      ctx.clip(drillBorePath(r, c));
+      restoreDrillWall(patch);
+      ctx.restore();
+    }
+  }
+  // The underside of an overhang, the fresh break and its chipped lip
+  // take light differently. Build the facets on the solid side of each
+  // segment. Normals stay in world space when the head turns.
+  function drawDrillBanks(s, f, bank, fade) {
+    var profile = s.profile, u = profile.far;
+    var alpha = ctx.globalAlpha * f.bite * fade * mtnEase(0, .13, f.progress);
+    if (alpha <= 0) return;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, -16, TILE, TILE); ctx.clip();
+    var outside = new Path2D(bank);
+    outside.rect(-8, -22, 48, 44);
+    ctx.clip(outside, 'evenodd');
+    ctx.lineJoin = s.soil ? 'round' : 'bevel';
+    ctx.globalAlpha = .82 * alpha;
+    ctx.strokeStyle = s.dark;
+    ctx.lineWidth = s.soil ? 3.1 : 3.8;
+    ctx.stroke(bank);
+
+    function facet(x, y, ex, ey, seed, index) {
+      var du = ex - x, dv = ey - y;
+      var len = Math.hypot(du, dv);
+      if (len < .45) return;
+      var nx = dv / len, ny = -du / len;
+      var light = nx * (.48 * s.dx + .88 * s.dy) + ny * (.88 * s.dx - .48 * s.dy);
+      var chip = s.grain[(index + 5) % 17];
+      var depth = (s.soil ? 1.18 : 1.52) + seed * .63 + Math.min(1, len * .083);
+      var m = .46 + .19 * chip;
+      var px = x + du * m, py = y + dv * m;
+      var fx = px + nx * depth, fy = py + ny * depth;
+      var bright = light + .35 * seed;
+      ctx.fillStyle = bright < -.25 ? s.dark : bright < .36 ? s.mid : s.lip;
+      ctx.globalAlpha = alpha * .94;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      if (s.soil) {
+        ctx.quadraticCurveTo(fx + nx * depth, fy + ny * depth, ex, ey);
+      } else {
+        ctx.lineTo(x + .16 * du + nx * depth * .64, y + .16 * dv + ny * depth * .64);
+        ctx.lineTo(fx, fy);
+        ctx.lineTo(ex + nx * depth * .52, ey + ny * depth * .52);
+        ctx.lineTo(ex, ey);
+      }
+      ctx.fill();
+      // Short wedges catch the lamp. Leave breaks between the bright
+      // marks, especially where the lip turns away into shadow.
+      var tint = bright > .4 ? s.edge : bright > -.53 ? s.lip : s.mid;
+      ctx.fillStyle = tint;
+      ctx.globalAlpha = alpha * (s.soil ? .48 : .88) * (.76 + .24 * chip);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(px + .08 * du + nx * depth * .46, py + .08 * dv + ny * depth * .46);
+      ctx.lineTo(ex - .09 * du, ey - .09 * dv);
+      ctx.fill();
+      if (seed < .18 || len < 1.5) return;
+      // A few exposed grains and short splits lead back into the bank.
+      var z = .55 + .22 * chip;
+      ctx.globalAlpha = alpha * .82;
+      ctx.fillStyle = s.dark;
+      ctx.beginPath();
+      ctx.moveTo(fx - nx * .4, fy - ny * .4);
+      ctx.lineTo(fx + nx * 1.32 - ny * z, fy + ny * 1.32 + nx * z);
+      ctx.lineTo(fx + nx * .83 + ny * z, fy + ny * .83 - nx * z);
+      ctx.fill();
+      ctx.fillStyle = s.ore && chip > .2 ? s.edge : s.lip;
+      ctx.fillRect(fx + nx * 1.35, fy + ny * 1.35, z, z * .63);
+    }
+
+    for (var i = 0; i < 16; i++) {
+      var j = i * 4, x = u[j], next = u[j + 4], y = i * 2 - 16;
+      if (Math.max(x, next) <= 0 || Math.min(x, next) >= TILE) continue;
+      var grain = s.grain[i];
+      if (Math.abs(x - next) > 5) {
+        facet(x, y, u[j + 2], y + 1, grain, i);
+        facet(u[j + 2], y + 1, next, y + 2, s.grain[16 - i], i + 1);
+      } else {
+        facet(x, y, next, y + 2, grain, i);
+      }
+    }
+    ctx.restore();
+  }
+
+  // Cast a short shadow down the inside of the pocket. The wall itself
+  // remains the game's live parallax layer, visible between the banks.
+  function shadeDrillSocket(s, path, depth) {
+    var a = ctx.globalAlpha;
+    // The apron extends outside the wall. Do not outline its closure
+    // in the air above the lip or paint a neck around the opening.
+    ctx.beginPath(); ctx.rect(0, -16, TILE, TILE); ctx.clip();
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#140f12';
+    ctx.globalAlpha = a * .15;
+    ctx.lineWidth = Math.min(depth * 1.1, 6.6);
+    ctx.stroke(path);
+    ctx.globalAlpha = a * .4;
+    ctx.lineWidth = 1.55;
+    ctx.stroke(path);
+    if (s.dy === 1 && !s.moon && !s.released) {
+      ctx.globalAlpha = .32 * a;
+      ctx.lineWidth = 3.2;
+      ctx.stroke(drillShelves(s));
+    }
+    ctx.globalAlpha = a;
   }
   // A single set of fault lines supplies both the spreading cracks and the
   // silhouettes of the plates that come away when the last tooth breaks in.
@@ -44816,14 +45180,13 @@
   function makeCutFaults(s) {
     var salt = 723, col = s.moon ? lunarCol(s.drill.c) : s.drill.c;
     function sample() { return tileHash01(s.drill.r, col, salt++); }
-    s.grain = [];
-    for (var g = 0; g <= 16; g++) s.grain.push(2 * tileHash01(s.drill.r, col, 863 + g) - 1);
+    s.grain = drillGrain(s.drill.r, col);
     if (!s.moon && s.dy === 1 && s.drill.r === DECK_ROW && s.drill.c === sluiceShaftCol() && s.soft && !s.shiny) {
       makeHatchFaults(s);
       return;
     }
     s.soil = s.soft;
-    var v = s.v, u = 9.5;
+    var v = s.v, u = 4.6;
     // Seed the branches in the tile, so they remain attached to the
     // unbroken lip when a stroke stops and the hardware moves away.
     var forks = s.forks = [];
@@ -44847,8 +45210,17 @@
     }
     for (var side = -1; side <= 1; side += 2) {
       var start = .05 + sample() * .15;
-      branch(fracture(9, v + side * 6, 4 + sample() * 8, side * 16), start, start + .34, .95, side);
-      branch(fracture(15, v + side * 8, 25 + sample() * 6, side * 16), start + .16, .88, 1.18, -side);
+      branch(fracture(7, v + side * 3, 4 + sample() * 8, side * 16), start + .16, start + .42, .9, side);
+      branch(fracture(14, v + side * 5, 25 + sample() * 6, side * 16), start + .37, .92, 1.08, -side);
+    }
+    // Start the first fissure within sight of the teeth. The short
+    // fans split a clod in earth, or run out to the long faults in rock.
+    for (side = -1; side <= 1; side += 2) {
+      var station = 5 + 2 * sample();
+      branch(fracture(station, v + side * 2, station + 7 + 6 * sample(), v + side * 13),
+        .19 + .08 * sample(), .48 + .07 * sample(), s.soil ? .91 : 1.24, -side);
+      branch(fracture(17, v + side * 4, 28 + 3 * sample(), v + side * 12),
+        .53 + .08 * sample(), .84, s.soil ? .83 : 1.2, side);
     }
     if (s.soil) return;
     var ends = [[0, v], [18 + 6 * sample(), -16], [32, -12 + 11 * sample()],
@@ -44858,7 +45230,7 @@
     for (var i = 0; i < ends.length; i++) {
       var fault = fracture(u, v, ends[i][0], ends[i][1]);
       rays.push(fault);
-      if (i) branch(fault, .035 * i, .48 + .08 * i, 1.66, i <= 2 ? -1 : 1);
+      if (i) branch(fault, .11 + .018 * i, .48 + .052 * i, 1.78, i <= 2 ? -1 : 1);
     }
     if (s.parked) return;
     for (i = 0; i < rays.length; i++) {
@@ -44889,7 +45261,7 @@
   // Five bolted slats at the head of the mine. Break across the grain
   // at a slightly different point on each, preserving the painted arrows.
   function makeHatchFaults(s) {
-    s.timber = true; s.mid = '#704331'; s.edge = '#e2aa67'; s.dark = '#39211a';
+    s.timber = true; s.lip = '#b77647'; s.mid = '#704331'; s.edge = '#e2aa67'; s.dark = '#39211a';
     s.plates = []; s.rays = [];
     for (var i = 0; i < 5; i++) {
       var u = i * 6, v = s.v * (1 - i * 0.21) + tileHash01(i, s.drill.c, 23) * 6 - 3;
@@ -44981,7 +45353,10 @@
     }
     // Start with the complete silhouette, right up to the neighbouring
     // tiles. No bevel or square outline around the back of the block.
-    var split = mtnEase(0, 0.24, advance);
+    // Fracture starts on impact, even while the tracks are in the
+    // short hit pause. Keep the slower travel of the starter auger.
+    var release = Math.max(advance, Math.min(1, s.released / (s.model.travel + s.model.pause)));
+    var split = mtnEase(.015, .27, release);
     if (split < 1) {
       ctx.save();
       ctx.clip(s.remnant, 'evenodd');
@@ -45000,17 +45375,17 @@
     // are fractions of the glide, so fast heads finish the same action.
     for (var i = 0; i < s.plates.length; i++) {
       var p = s.plates[i], back = p.u / TILE;
-      var t = mtnEase(0.16 * back, 0.48 + 0.30 * back + p.scatter, advance);
+      var t = mtnEase(.065 * back, .72 + .23 * back + p.scatter, release);
       if (t >= 1) continue;
       var fade = mtnEase(0.60, 1, t);
       var kick = combatReduceMotion ? 0 : t;
-      var gravity = 5 * kick * kick;
-      var du = 2.6 * kick + gravity * s.dy;
-      var dv = p.v * 0.28 * kick + gravity * s.dx;
-      var shrink = 1 - 0.68 * t;
+      var gravity = 12 * kick * kick;
+      var du = -(4 + 13 * (1 - back)) * kick + gravity * s.dy;
+      var dv = -p.v * .34 * kick + gravity * s.dx;
+      var shrink = 1 - .46 * t;
       ctx.save();
       ctx.translate(p.u + du, p.v + dv);
-      ctx.rotate(p.spin * kick * 0.66);
+      ctx.rotate(p.spin * kick * 1.13);
       ctx.scale(shrink, shrink * (1 - 0.22 * kick));
       ctx.translate(-p.u, -p.v);
       ctx.clip(s.remnant, 'evenodd');
@@ -45018,9 +45393,9 @@
       ctx.globalAlpha = (1 - fade) * Math.min(1, split * 3);
       ctx.drawImage(cutStamp, -4, -20, 40, 40);
       // The veins stay with their original facets as they separate.
-      ctx.globalAlpha *= s.crossCut ? 0 : 0.58 * t;
+      ctx.globalAlpha *= s.crossCut ? 0 : .88 * Math.min(1, 4 * t);
       ctx.translate(-s.dy * 0.6, -s.dx * 0.6);
-      ctx.strokeStyle = s.dark; ctx.lineWidth = 1.5; ctx.stroke(p.path);
+      ctx.strokeStyle = s.dark; ctx.lineWidth = 2.7; ctx.stroke(p.path);
       ctx.translate(s.dy * 1.4, s.dx * 1.4);
       ctx.strokeStyle = s.edge; ctx.lineWidth = 1.1; ctx.stroke(p.path);
       ctx.restore();
@@ -45042,12 +45417,14 @@
     }
     // Light catches just the exposed bank. A dark tapered core sits
     // over this hairline, with no bright outline around the crack.
-    ctx.globalAlpha = alpha * .47;
-    ctx.strokeStyle = edge; ctx.lineWidth = Math.min(.55, width * .64); ctx.stroke();
+    ctx.globalAlpha = alpha * .34;
+    ctx.strokeStyle = '#211816'; ctx.lineWidth = width * 1.37; ctx.stroke();
+    ctx.globalAlpha = alpha * .66;
+    ctx.strokeStyle = edge; ctx.lineWidth = Math.min(.62, width * .53); ctx.stroke();
     ctx.globalAlpha = alpha;
     for (i = Math.ceil(end) - 1; i >= 0; i--) {
       var dx = x - ray[i][0], dy = y - ray[i][1];
-      var w = width * (1 - 0.95 * i / end) / (Math.hypot(dx, dy) || 1);
+      var w = width * (1 - 0.87 * i / end) / (Math.hypot(dx, dy) || 1);
       x = ray[i][0]; y = ray[i][1];
       ctx.lineTo(x - dy * w, y + dx * w);
     }
@@ -45057,8 +45434,14 @@
 
   function drawDrillCracks(s, f) {
     var p = f.progress;
+    // Let a narrow pilot reach the fault before the line can spread.
+    // A second face starts its own cracks even on a weakened block.
+    if (!s.timber) {
+      var reach = (f.feed + (f.radius || 6.4)) * f.bite;
+      p = Math.min(p, reach * .035);
+    }
     ctx.save();
-    ctx.globalAlpha *= f.bite * (s.soil ? .65 : .94);
+    ctx.globalAlpha *= f.bite * (s.soil ? .63 : .97);
     if (s.timber) {
       for (var i = 0; i < s.rays.length; i++) {
         drawCutFault(s.rays[i], (p - i * .17) / .29, .72 + p * 1.13, s.edge);
@@ -45067,7 +45450,7 @@
       for (var j = 0; j < s.forks.length; j++) {
         var fork = s.forks[j];
         var amount = mtnEase(fork.start, fork.end, p);
-        drawCutFault(fork.ray, amount, fork.width * (.45 + .65 * amount), s.edge);
+        drawCutFault(fork.ray, amount, fork.width * (.32 + .48 * amount + .46 * p), s.ore ? s.lip : s.edge);
       }
     }
     ctx.restore();
@@ -45088,24 +45471,8 @@
     ctx.lineJoin = 'bevel';
     drawDrillCracks(s, f);
     var socket = drillContour(s, f, 0);
-    // Bevel only the solid side. The inside of the cut shares the same
-    // parallax, mineral bands and lighting as the open tunnel.
-    var fade = Math.max(3.2, reach * .53);
-    var lip = ctx.createLinearGradient(0, 0, fade, 0);
-    lip.addColorStop(0, 'transparent'); lip.addColorStop(1, s.dark);
-    ctx.globalAlpha = .72 * f.bite;
-    ctx.strokeStyle = lip; ctx.lineWidth = 2.25; ctx.stroke(socket);
-    var glint = ctx.createLinearGradient(0, 0, fade, 0);
-    glint.addColorStop(0, 'transparent'); glint.addColorStop(1, s.edge);
-    ctx.save();
-    // Light falls on the lower shelf. Keep it on the same world side
-    // when the player turns, or when the tool reaches overhead.
-    ctx.translate(s.dy * .68 + s.dx * .26, s.dx * .68 - s.dy * .26);
-    ctx.globalAlpha = .5 * f.bite;
-    ctx.strokeStyle = glint; ctx.lineWidth = .8; ctx.stroke(socket);
-    ctx.restore();
-    ctx.globalAlpha = 1;
     openDrillCut(s, socket, reach, patch);
+    drawDrillBanks(s, f, socket, 1);
     ctx.restore();
   }
 
@@ -45203,7 +45570,7 @@
     if (p.soil) {
       drawSoilClod(p, size * (0.65 + 0.58 * p.shape));
     } else if (p.hot && !p.stuck) {
-      var len = Math.min(8, Math.hypot(p.vx, p.vy) * 0.046) * (1 - life);
+      var len = Math.min(10, Math.hypot(p.vx, p.vy) * .056) * (1 - life);
       ctx.fillStyle = p.cold || '#ff9e37';
       ctx.beginPath(); ctx.moveTo(-len, 0); ctx.lineTo(0, -0.65);
       ctx.lineTo(size, 0); ctx.lineTo(0, 0.65); ctx.fill();
@@ -45219,6 +45586,45 @@
       ctx.lineTo(0.47, -0.3); ctx.lineTo(0.06, 0.23); ctx.fill();
     }
     ctx.restore();
+  }
+
+  // The trailing edge of the cutter unloads the two shoulders in bursts.
+  // Let the coarse pieces clear the tracks before gravity brings them
+  // down. Finer chips come directly off the teeth in throwCuttings.
+  function shedDrillChips(s, finish) {
+    if (s.moon || combatReduceMotion || s.drill.reseating) return;
+    var wet = player.waterFrac > .35, soil = s.soil;
+    var count = finish ? (soil ? 7 : 6) : soil ? 3 : 2;
+    var salt = 3960 + s.serial;
+    function sample() { return tileHash01(s.drill.r, s.drill.c, salt++); }
+    var first = sample() < .5 ? 1 : -1;
+    for (var i = 0; i < count; i++) {
+      var side = (i & 1) ? first : -first;
+      var a = sample(), b = sample();
+      var v = s.axis + side * (s.radius * .83 + 2.7 * b);
+      var u = finish ? 2 + 9 * a : Math.max(0, s.feed - 4) * .42;
+      var x = s.x + s.dx * u - s.dy * v, y = s.y + s.dy * u + s.dx * v;
+      var jet = (finish ? 115 + 84 * a : 78 + 56 * a) * (wet ? .55 : 1);
+      var spread = side * (32 + 60 * b) * (wet ? .52 : 1);
+      var vx = -s.dx * jet - s.dy * spread, vy = -s.dy * jet + s.dx * spread - 22;
+      var size = (i < 2 && finish ? 2.4 : 1.06) + 1.1 * sample();
+      if (soil) {
+        mineGrit.push({x:x, y:y, vx:vx, vy:vy, size:size * 1.26, soil:s, shape:b,
+          t:0, maxT:.34 + .15 * a, cutting:true, source:s.drill, stuck:false});
+      } else {
+        var width = size * (s.timber ? 1.95 : 1.05 + .45 * b);
+        var h = size * (s.timber ? .32 : .57 + .41 * a);
+        mineChips.push({x:x, y:y, vx:vx, vy:vy, t:0, maxT:.36 + .22 * b,
+          r:h, rot:a * Math.PI, vrot:side * (6 + 10 * b), rest:false, source:s.drill,
+          base:s.ore && a > .59 ? s.lip : s.mid, hi:b > .28 ? s.edge : s.lip, lo:s.dark,
+          outline:[[-width, -.27 * h], [-.28 * width, -h], [width, -.57 * h],
+            [.57 * width, .71 * h], [-.55 * width, h]]});
+      }
+      if (i >= 2 || wet) continue;
+      mineDust.push({x:x, y:y, vx:vx * .52, vy:vy * .39 - 8, t:0,
+        delay:i * .035, r:2.8, r1:finish ? (soil ? 19 : 15) : 10,
+        maxT:finish ? .4 : .27, color:soil ? s.edge : s.lip, cutting:true});
+    }
   }
   // ====== MINE BREAK FX ====================================================
   // Block-break feedback ported from the mine-lab.html chooser. Subtle,
@@ -45253,9 +45659,10 @@
     var cut = drillAnim.stroke, cutChips = 0;
     if (cut && cut.drill === drilling && drilling.r === r && drilling.c === c && drilling.timer <= 0) {
       throwCuttings(cut, 0, true);
+      shedDrillChips(cut, true);
       if (cut.soil) return; // Loose earth peels back under the bit during travel.
       // The plates already carry the material. Add only small debris.
-      cutChips = combatReduceMotion ? 2 : cut.level >= 5 ? 3 : 4;
+      cutChips = combatReduceMotion ? 1 : 2;
       P.grit = combatReduceMotion ? 0 : 2;
       P.dust = combatReduceMotion ? 0 : 1;
       if (P.tier === 'rare') {
@@ -45306,13 +45713,24 @@
   // Cuttings get to fly out of that one cell before hitting other walls.
   function mineChipBlocked(p, x, y) {
     if (p.source && Math.floor(x / TILE) === p.source.c && Math.floor(y / TILE) === p.source.r) return false;
+    var r = Math.floor(y / TILE), c = Math.floor(x / TILE);
+    var tile = world[r] && world[r][c];
+    if (tile && tile.bore) return !drillBoreOpenAt(r, c, x, y);
     return solidAt(x, y, 1, 1);
   }
   function mineCollide(p, dt, rest, frict, rad) {
     rad = rad || 1; p.vy += 760 * dt;
     var nx = p.x + p.vx * dt, ny = p.y + p.vy * dt, hit = false;
-    if (mineChipBlocked(p, nx, p.y)) { nx = p.vx > 0 ? Math.floor(nx / TILE) * TILE - rad : (Math.floor(nx / TILE) + 1) * TILE + rad; p.vx = -p.vx * rest; p.vy *= frict; hit = true; }
-    if (mineChipBlocked(p, nx, ny)) { ny = p.vy > 0 ? Math.floor(ny / TILE) * TILE - rad : (Math.floor(ny / TILE) + 1) * TILE + rad; p.vy = -p.vy * rest; p.vx *= frict; hit = true; }
+    if (mineChipBlocked(p, nx, p.y)) {
+      var tx = tileAt(Math.floor(p.y / TILE), Math.floor(nx / TILE));
+      nx = tx && tx.bore ? p.x : p.vx > 0 ? Math.floor(nx / TILE) * TILE - rad : (Math.floor(nx / TILE) + 1) * TILE + rad;
+      p.vx = -p.vx * rest; p.vy *= frict; hit = true;
+    }
+    if (mineChipBlocked(p, nx, ny)) {
+      var ty = tileAt(Math.floor(ny / TILE), Math.floor(nx / TILE));
+      ny = ty && ty.bore ? p.y : p.vy > 0 ? Math.floor(ny / TILE) * TILE - rad : (Math.floor(ny / TILE) + 1) * TILE + rad;
+      p.vy = -p.vy * rest; p.vx *= frict; hit = true;
+    }
     p.x = nx; p.y = ny; return hit;
   }
   function updateMineFx(dt) {
@@ -45320,7 +45738,7 @@
     var i;
     for (i = mineChips.length - 1; i >= 0; i--) { var s = mineChips[i]; s.t += dt; if (s.t >= s.maxT) { mineChips.splice(i, 1); continue; }
       if (!s.rest) { var hit = mineCollide(s, dt, 0.4, 0.6, s.r); if (hit) s.vrot = s.vrot * 0.5 + s.vx * 0.03; s.rot += s.vrot * dt;
-        if (Math.abs(s.vx) + Math.abs(s.vy) < 14 && solidAt(s.x, s.y + s.r + 2, 1, 1)) { s.rest = true; s.vx = 0; s.vy = 0; s.vrot = 0; } } }
+        if (Math.abs(s.vx) + Math.abs(s.vy) < 14 && mineChipBlocked(s, s.x, s.y + s.r + 2)) { s.rest = true; s.vx = 0; s.vy = 0; s.vrot = 0; } } }
     for (i = mineGrit.length - 1; i >= 0; i--) { var gr = mineGrit[i]; gr.t += dt; if (gr.t >= gr.maxT) { mineGrit.splice(i, 1); continue; }
       if (!gr.stuck) { mineCollide(gr, dt, 0.25, 0.5, 1); if (Math.abs(gr.vx) + Math.abs(gr.vy) < 12 && mineChipBlocked(gr, gr.x, gr.y + 2)) gr.stuck = true; } }
     for (i = mineDust.length - 1; i >= 0; i--) { var d = mineDust[i]; if (d.delay > 0) { d.delay -= dt; continue; } d.t += dt; if (d.t >= d.maxT) { mineDust.splice(i, 1); continue; }
@@ -54865,12 +55283,20 @@
     // Only the first few pixels touching dirt or a foundation face drain. Water above that
     // film still falls and flows through the real solver. Four cheap probes
     // include shaft walls; no neighbor search or extra GPU readback.
+    // Two six-pixel films nearly close the throat of a drill cut. Inside
+    // the cut, let only the layer against the carved banks soak in.
+    var source = tileAt(Math.floor(y / TILE), Math.floor(x / TILE));
+    var reach = source && source.bore ? LIQUID_CELL : 6;
     for (var face = 0; face < 4; face++) {
-      var px = x + (face === 2 ? 6 : face === 3 ? -6 : 0);
-      var py = y + (face === 0 ? 6 : face === 1 ? -6 : 0);
+      var px = x + (face === 2 ? reach : face === 3 ? -reach : 0);
+      var py = y + (face === 0 ? reach : face === 1 ? -reach : 0);
       var r = Math.floor(py / TILE), c = Math.floor(px / TILE), t = tileAt(r, c);
       if (!t || (t.type !== 'dirt' && t.type !== 'foundation') || t.pondBasin || !liquidWorldSolidAt(px, py)) continue;
-      if (t.type === 'dirt') rainDampEdge(r, c, face, x, y);
+      if (t.type === 'dirt') {
+        // Stain the actual contact face, including the back of a bore.
+        if (t.bore) rainDampEdge(r, c, -1, px, py);
+        else rainDampEdge(r, c, face, x, y);
+      }
       rain.absorbed++;
       return true;
     }
@@ -55258,9 +55684,23 @@
         if (x >= ageL && x <= ageR && y >= ageT && p.age <= 20) continue;
         remove = true; rain.recycled++;
       } else {
+        // Two partial bores can leave just a pixel of rock between
+        // them. Sweep that short stretch at the cut's resolution.
+        var cut = false;
+        c0 = Math.floor((l - 1) / TILE); c1 = Math.floor((rt + 1) / TILE);
+        r1 = Math.floor((low + 1.5) / TILE);
+        for (r = Math.max(0, Math.floor((t - 1) / TILE)); r <= r1 && !cut; r++) {
+          row = world[r];
+          if (row) for (c = c0; c <= c1; c++) if (row[c] && row[c].bore) { cut = true; break; }
+        }
+        if (cut) {
+          steps = Math.max(steps, Math.ceil(Math.hypot(vx, vy) * dt * 2));
+          dx = vx * dt / steps; dy = vy * dt / steps;
+        }
         for (var k = 0; k < steps; k++) {
           var nx = p.x + dx, ny = p.y + dy;
-          var solid = liquidWorldSolidAt(nx, ny + 1.5);
+          var solid = liquidWorldSolidAt(nx, ny + 1.5) || (cut && (liquidWorldSolidAt(nx, ny) ||
+            liquidWorldSolidAt(nx - 1, ny) || liquidWorldSolidAt(nx + 1, ny) || liquidWorldSolidAt(nx, ny - 1)));
           var wet = rainContactCount(rainCell(nx, ny)) >= 4;
           var rig = hull && rigHullContains(hull, nx, ny, 0);
           var snowContact = worldSnowEnabled && snowBedContact(nx, ny);
@@ -55825,6 +56265,15 @@
       for (var d = depth; d < end; d++) {
         var t = tileAt(SKY_ROWS+d,c);
         if (!t || t.type !== 'stone') return false;
+        // A cut entering the water adds space outside the rectangular
+        // resting rows. Keep those particles at their real positions.
+        if (t.bore) {
+          var open = drillBoreRows(SKY_ROWS + d, c);
+          if (d === depth && depth && open[0]) return false;
+          var sides = (rainLakeDepth(lake, c - 1) > d ? 1 : 0) |
+            (rainLakeDepth(lake, c + 1) > d ? 0x80000000 : 0);
+          if (sides) for (var y = 0; y < TILE; y++) if (open[y] & sides) return false;
+        }
       }
     }
     return true;
@@ -56481,16 +56930,41 @@
     return -3.2+opening*(.65+day*6.8);
   }
   var snowSkyExposure = new Map();
+  function snowDrillBoreChanged(r, c) {
+    if (!worldSnowEnabled) return;
+    snowSkyExposure.clear();
+    // The physical grains wake with the water. The weather landing bed
+    // can lose its footing even before a newer particle snapshot arrives.
+    // Invalidate its key, letting a sliced search finish without restarting
+    // all the other piles on each tooth of the drill.
+    if (snowSupportJob) snowSupportJob.key = null;
+    if (r * TILE <= snow.bed.snowMaxY + 2 && (r + 1) * TILE >= snow.bed.snowMinY) snow.bedKey = null;
+  }
   function snowOpenSky(x, y) {
     var col = Math.floor(x / TILE), row = Math.floor(y / TILE);
     if (row < SKY_ROWS) return true;
-    var key = row * COLS + col;
-    if (snowSkyExposure.has(key)) return snowSkyExposure.get(key);
-    var open = true;
-    for (var r = row; r >= SKY_ROWS; r--) {
-      if (liquidWorldSolidAt(x, r * TILE + 0.5)) { open = false; break; }
+    // Cache the columns of sky reaching the top of this tile. A pocket
+    // drilled in from the side can still have a roof over part of it.
+    var key = row * COLS + col, open = snowSkyExposure.get(key);
+    if (open === undefined) {
+      open = -1;
+      for (var r = row; r >= SKY_ROWS && open; r--) {
+        var above = tileAt(r, col);
+        if (above && above.bore) {
+          if (r === row) continue;
+          var rows = drillBoreRows(r, col);
+          for (var i = 0; i < TILE && open; i++) open &= rows[i];
+        } else if (liquidWorldSolidAt(x, r * TILE + 0.5)) open = 0;
+      }
+      snowSkyExposure.set(key, open);
     }
-    snowSkyExposure.set(key, open); return open;
+    var bit = 1 << (Math.floor(x) - col * TILE);
+    if (!(open & bit)) return false;
+    var here = tileAt(row, col);
+    if (!here || !here.bore) return true;
+    var cut = drillBoreRows(row, col);
+    for (var j = Math.floor(y) - row * TILE; j >= 0; j--) if (!(cut[j] & bit)) return false;
+    return true;
   }
   // Sum of a grain radius and a water particle radius, rounded for
   // contact slop. Keep in step with wetGrain in liquid-wgpu.js.
@@ -56542,6 +57016,22 @@
     return true;
   }
   function snowContactRadius() { return LIQUID_CELL / Math.sqrt(LIQUID_SNOW_DENSITY) * 0.5; }
+  // The phone fallback uses liquidMoveParticle's slightly larger terrain
+  // ring. Its first grain must support the next one at the same height
+  // where it landed, including on the floor of a drilled pocket.
+  function snowTerrainRadius() {
+    return typeof isMobile !== 'undefined' && isMobile && !(liquidWGPU && liquidWGPU.simActive) ?
+      LIQUID_CELL * LIQUID_PDELTA * 0.85 : snowContactRadius();
+  }
+  function snowGroundAt(x, bottom) {
+    if (liquidWorldSolidAt(x, bottom)) return true;
+    // A narrow step can carry a grain on either lower diagonal even
+    // when its bottom probe hangs over the edge. Only cuts need this.
+    var tile = typeof drillBoreRows === 'function' && tileAt(Math.floor(bottom / TILE), Math.floor(x / TILE));
+    if (!tile || !tile.bore) return false;
+    var radius = snowTerrainRadius(), d = radius * Math.SQRT1_2;
+    return liquidWorldSolidAt(x - d, bottom - radius + d) || liquidWorldSolidAt(x + d, bottom - radius + d);
+  }
   var snowSupportPoints = new Float64Array(0);
   var snowSupportNext = new Int32Array(0), snowSupportQueue = new Int32Array(0);
   function snowSupportDistance() { return snowContactRadius() * 2 + 0.25; }
@@ -56567,7 +57057,7 @@
     var reach = snowSupportDistance(), reach2 = reach * reach;
     var cell = Math.max(LIQUID_CELL, reach), width = Math.ceil(COLS * TILE / cell) + 1;
     var count = liquidCount, types = liquidType, xs = liquidX, ys = liquidY;
-    var floor = Math.floor, solid = liquidWorldSolidAt, groundReach = snowContactRadius() + 0.3;
+    var floor = Math.floor, solid = snowGroundAt, groundReach = snowTerrainRadius() + 0.3;
     // Every point/link/queue slot below is written before use. Retain only
     // scratch capacity between builds; logical counts never include its tail.
     if (snowSupportNext.length < count) {
@@ -56738,14 +57228,14 @@
       if (snowJobEpoch === 0) { snowJobStamps.fill(0); snowJobEpoch = 1; }
     }
     snowSupportJob = { key: key, count: n, cell: cell, width: width, reach: reach, reach2: reach * reach,
-      groundReach: snowContactRadius() + 0.3, pruneCells: pruneCells, direct: direct, epoch: snowJobEpoch,
+      groundReach: snowTerrainRadius() + 0.3, pruneCells: pruneCells, direct: direct, epoch: snowJobEpoch,
       baseCol: baseCol, baseRow: baseRow, span: span, heads: direct ? null : new Map(), bed: snowEmptyBed(),
       phase: 0, cursor: 0, q: 0, queued: 0, inserted: [] };
   }
   function snowSupportJobStep(budgetMs) {
     var job = snowSupportJob;
     if (!job) return;
-    var deadline = performance.now() + budgetMs, floor = Math.floor, solid = liquidWorldSolidAt;
+    var deadline = performance.now() + budgetMs, floor = Math.floor, solid = snowGroundAt;
     var points = snowJobPoints, coords = snowJobCoords, next = snowJobNext, queue = snowJobQueue;
     var heads = snowJobHeads, stamps = snowJobStamps, epoch = job.epoch, direct = job.direct, map = job.heads;
     var cell = job.cell, width = job.width, reach = job.reach, reach2 = job.reach2, work = 0;
@@ -56831,7 +57321,7 @@
     return false;
   }
   function snowSupported(x, y, bed) {
-    return liquidWorldSolidAt(x, y + snowContactRadius() + 0.3) ||
+    return snowGroundAt(x, y + snowTerrainRadius() + 0.3) ||
       snowTouchesBed(x, y, bed || snow.bed, snowSupportDistance());
   }
   function snowBedContact(x, y) {
@@ -56890,7 +57380,7 @@
     // Only deposited or rig-contact material can thaw, including stored snow.
     // Do not leave removed/lofted grains in this frame's landing surface.
     // Maintenance does not query support; build only the final landing surface.
-    // The same snapshot and particle set always produce the same bed.
+    // The same snapshot, particle set and terrain produce the same bed.
     var bedKey = generation + ':' + liquidMutationSeq;
     if (!deferBed) { snow.bed = snowBuildSupport(); snow.bedKey = bedKey; snowSupportJob = null; }
     else if (bedKey !== snow.bedKey && !snowSupportJob) snowSupportJobStart(bedKey);
@@ -56971,7 +57461,7 @@
       if (clear && low + radius >= 0) {
         // The world's few sky rows can hold a tile. A path this short crosses
         // two of them each way at most.
-        var c0 = Math.floor((l - 0.01) / TILE), c1 = Math.floor((rt + 0.01) / TILE), r0 = Math.floor((t + radius - 0.01) / TILE), r1 = Math.floor((low + radius + 0.01) / TILE);
+        var c0 = Math.floor((l - radius - 0.01) / TILE), c1 = Math.floor((rt + radius + 0.01) / TILE), r0 = Math.floor((t - radius - 0.01) / TILE), r1 = Math.floor((low + radius + 0.01) / TILE);
         for (var r = r0 < 0 ? 0 : r0; r <= r1 && clear; r++) {
           var row = world[r];
           if (row && (row[c0] !== null || row[c1] !== null)) clear = false;
@@ -56989,14 +57479,41 @@
       }
     }
   }
+  // Keep the usual single floor probe everywhere except at a cut. There
+  // even a narrow lip can stop a flake from the side or from above.
+  function snowFlakeNearBore(p, dt, radius) {
+    var x = p.x + p.vx * dt, y = p.y + p.vy * dt;
+    var c0 = Math.floor((Math.min(p.x, x) - radius) / TILE), c1 = Math.floor((Math.max(p.x, x) + radius) / TILE);
+    var r0 = Math.floor((Math.min(p.y, y) - radius) / TILE), r1 = Math.floor((Math.max(p.y, y) + radius) / TILE);
+    for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) {
+      var t = tileAt(r, c);
+      if (t && t.bore) return true;
+    }
+    return false;
+  }
+  function snowFlakeBlocked(x, y, radius, cut) {
+    if (liquidWorldSolidAt(x, y + radius)) return true;
+    if (!cut) return false;
+    var d = radius * Math.SQRT1_2;
+    return liquidWorldSolidAt(x, y) || liquidWorldSolidAt(x, y - radius) ||
+      liquidWorldSolidAt(x - radius, y) || liquidWorldSolidAt(x + radius, y) ||
+      liquidWorldSolidAt(x - d, y - d) || liquidWorldSolidAt(x + d, y - d) ||
+      liquidWorldSolidAt(x - d, y + d) || liquidWorldSolidAt(x + d, y + d);
+  }
   // One flake near something it may touch. True when it leaves the air.
   function snowFlakeStep(p, dt, steps, minerHull, surf) {
-    var remove = false;
+    var remove = false, radius = snowContactRadius();
+    var cut = snowFlakeNearBore(p, dt, Math.max(radius, SNOW_WATER_GAP));
+    if (cut) {
+      // Match the receiving solver's footprint and sweep with subpixel
+      // steps. A two-pixel weather stride can skip a thin uncut ridge.
+      radius = snowTerrainRadius();
+      steps = Math.max(steps, Math.ceil(Math.hypot(p.vx, p.vy) * dt / (radius * 0.5)));
+    }
     for (var step = 0; step < steps; step++) {
       var nx = p.x + p.vx * dt / steps, ny = p.y + p.vy * dt / steps;
 
-      var radius = snowContactRadius();
-      var floor = liquidWorldSolidAt(nx, ny + radius);
+      var floor = snowFlakeBlocked(nx, ny, radius, cut);
       var bed = p.vy >= 0 && snowBedContact(nx, ny);
       var hull = minerHull && rigHullContains(minerHull, nx, ny, 0);
       var probe = ny + SNOW_WATER_GAP;
@@ -57007,7 +57524,8 @@
         var top = snowWaterSurface(nx, probe);
         // The sweep can cross a thin film in the last pixel of a row.
         if (crossedRow) top = Math.min(top, snowWaterSurface(nx, p.y + SNOW_WATER_GAP));
-        if (top <= probe && !liquidWorldSolidAt(nx, top - SNOW_WATER_GAP)) {
+        if (top <= probe && !liquidWorldSolidAt(nx, top - SNOW_WATER_GAP) &&
+            (!cut || (!floor && top >= p.y && !snowFlakeBlocked(nx, top - SNOW_WATER_GAP, radius, true)))) {
           // Atmospheric flakes add one quiet particle right at the waterline.
           // At capacity, land as physical snow and let it float until thaw.
           p.x = nx; p.y = top - SNOW_WATER_GAP; p.vy = 0;
@@ -57029,7 +57547,7 @@
           for (var bisect = 0; bisect < 8; bisect++) {
             var mid = (lo + hi) * 0.5;
             var tx = p.x + (nx - p.x) * mid, ty = p.y + (ny - p.y) * mid;
-            if (liquidWorldSolidAt(tx, ty + radius) || (bed && snowBedContact(tx, ty))) hi = mid;
+            if (snowFlakeBlocked(tx, ty, radius, cut) || (bed && snowBedContact(tx, ty))) hi = mid;
             else lo = mid;
           }
           p.x += (nx - p.x) * lo; p.y += (ny - p.y) * lo;
@@ -66116,7 +66634,7 @@
         var wx = fluidGridX + x * C + C * 0.5;
         var col = Math.floor(wx / TILE);
         var t = tileAt(row, col);
-        fluidObst[fluidIX(x, y)] = (t && t !== null) ? 1 : 0;
+        fluidObst[fluidIX(x, y)] = t && !(t.bore && drillBoreOpenAt(row, col, wx, wy)) ? 1 : 0;
       }
     }
   }
@@ -66749,6 +67267,11 @@
   // moving bodies still update separately at their existing cadence.
   var smokeTerrainMask = null;
   var smokeTerrainMaskBuilds = 0;
+  function smokeDrillBoreChanged() {
+    // The rig can sit still while the bit advances or backs away.
+    smokeObstPrevCamX = NaN;
+  }
+
   // Returns the cached bitmap with its place in the world, or null when the
   // caller has to paint the mask directly.
   function smokeTerrainMaskUpdate(domainX, domainY, sxScale, syScale) {
@@ -66780,7 +67303,7 @@
       var cv = document.createElement('canvas');
       var mc = cv.getContext('2d');
       if (!mc) return null;
-      m = smokeTerrainMask = { canvas: cv, ctx: mc };
+      m = smokeTerrainMask = { canvas: cv, ctx: mc, cuts: [] };
     }
     if (!m.cells || m.cells.length !== cols * rows) {
       m.cells = new Uint8Array(cols * rows);
@@ -66798,9 +67321,17 @@
     var stride = cols + 2, haloSize = stride * (rows + 2);
     if (!m.kinds || m.kinds.length !== haloSize) m.kinds = new Uint8Array(haloSize);
     var kinds = m.kinds, at = 0;
+    var cuts = m.cuts, nCuts = 0, cutsChanged = false;
     for (var r = r0 - 1; r <= r1 + 1; r++) {
       for (var c = c0 - 1; c <= c1 + 1; c++) {
         var t = tileAt(r, c);
+        if (t && t.bore) {
+          var rowsOpen = drillBoreRows(r, c);
+          if (rowsOpen) {
+            if (cuts[nCuts] !== rowsOpen) cutsChanged = true;
+            cuts[nCuts++] = rowsOpen; cuts[nCuts++] = drillBorePath(r, c, true);
+          }
+        }
         kinds[at++] = t === null ? 1 : t != null && t !== 'wall' ?
           (t.type === 'dirt' || t.type === 'stone' ? 3 : 2) : 0;
       }
@@ -66851,7 +67382,30 @@
       smokeTerrainMaskBuilds++;
       m.x = x; m.y = y; m.version = smokeTerrainMaskBuilds;
     }
-    return m;
+    if (cuts.length !== nCuts) { cuts.length = nCuts; cutsChanged = true; }
+    if (!nCuts) return m;
+    // Copy the static mask only on an actual shape change. Expanding a cut
+    // does not require rebuilding every tile and void in the viewport.
+    var carved = m.carved;
+    if (!carved) {
+      var sheet = document.createElement('canvas');
+      carved = m.carved = {canvas:sheet, ctx:sheet.getContext('2d')};
+    }
+    if (changed || cutsChanged) {
+      if (carved.canvas.width !== w) carved.canvas.width = w;
+      if (carved.canvas.height !== h) carved.canvas.height = h;
+      var g = carved.ctx;
+      g.save();
+      g.globalCompositeOperation = 'copy';
+      g.drawImage(m.canvas, 0, 0);
+      g.setTransform(sx, 0, 0, sy, -x * sx, -y * sy);
+      g.globalCompositeOperation = 'destination-out';
+      // Include the short mouth through the irregular lip of the cave.
+      for (var k = 1; k < nCuts; k += 2) g.fill(cuts[k]);
+      g.restore();
+      carved.x = x; carved.y = y; carved.version = ++smokeTerrainMaskBuilds;
+    }
+    return carved;
   }
   function smokeTerrainMaskPaint(oc, domainX, domainY, sxScale, syScale) {
     var m = smokeTerrainMaskUpdate(domainX, domainY, sxScale, syScale);
@@ -69337,18 +69891,26 @@
       for (var c = startCol; c <= endCol; c++) {
         var t = tileAt(r, c);
         if (t == null || t === 'wall') continue;
-        var u0 = ((c * TILE - domainX) / domainW) * 2 - 1;
-        var u1 = (((c + 1) * TILE - domainX) / domainW) * 2 - 1;
-        // Flip Y for GL Y-up framebuffer so the texture matches the dye
-        // (which is also Y-up and uses uvY = 1 - syN).
-        var v0 = 1 - 2 * (r * TILE - domainY) / domainH;
-        var v1 = 1 - 2 * ((r + 1) * TILE - domainY) / domainH;
-        verts[n++] = u0; verts[n++] = v0;
-        verts[n++] = u1; verts[n++] = v0;
-        verts[n++] = u0; verts[n++] = v1;
-        verts[n++] = u1; verts[n++] = v0;
-        verts[n++] = u1; verts[n++] = v1;
-        verts[n++] = u0; verts[n++] = v1;
+        var rects = t.bore ? drillBoreSolidRects(r, c) : null;
+        var count = rects ? rects.length : 1;
+        if (n + count * 12 > verts.length) {
+          var more = new Float32Array(Math.max(verts.length * 2, n + count * 12));
+          more.set(verts); smokeObstacleQuadVerts = verts = more;
+        }
+        for (var k = 0; k < count; k++) {
+          var box = rects && rects[k];
+          var u0 = (((box ? box.l : c * TILE) - domainX) / domainW) * 2 - 1;
+          var u1 = (((box ? box.r : (c + 1) * TILE) - domainX) / domainW) * 2 - 1;
+          // GL uses a Y-up framebuffer.
+          var v0 = 1 - 2 * ((box ? box.t : r * TILE) - domainY) / domainH;
+          var v1 = 1 - 2 * ((box ? box.b : (r + 1) * TILE) - domainY) / domainH;
+          verts[n++] = u0; verts[n++] = v0;
+          verts[n++] = u1; verts[n++] = v0;
+          verts[n++] = u0; verts[n++] = v1;
+          verts[n++] = u1; verts[n++] = v0;
+          verts[n++] = u1; verts[n++] = v1;
+          verts[n++] = u0; verts[n++] = v1;
+        }
       }
     }
     // Live jello bodies as obstacle quads (coarse bbox — keeps smoke from
@@ -69412,13 +69974,14 @@
       // zeros dye inside obstacles) would chew through smoke at the boundary
       // every frame the camera was moving.
       oc.fillStyle = '#000';
-      var voidCarveTiles = [];
+      var voidCarveTiles = [], bores = [];
       var tileW = TILE * sxScale;
       var tileH = TILE * syScale;
       for (var r = startRow; r <= endRow; r++) {
         for (var c = startCol; c <= endCol; c++) {
           var t = tileAt(r, c);
           if (t != null && t !== 'wall') {
+            if (t.bore) bores.push(drillBorePath(r, c, true));
             oc.fillRect((c * TILE - domainX) * sxScale, (r * TILE - domainY) * syScale, tileW, tileH);
           } else if (t === null) {
             if (dominantVoidBackingKind(r, c)) {
@@ -69432,7 +69995,7 @@
       // Pass 2 — carve out the cave interior using the SAME contour path the
       // visual renderer fills. One destination-out fill subtracts every cave
       // polygon at once, guaranteeing collision matches the visible boundary.
-      if (voidCarveTiles.length) {
+      if (voidCarveTiles.length || bores.length) {
         oc.save();
         oc.setTransform(sxScale, 0, 0, syScale, -domainX * sxScale, -domainY * syScale);
         oc.globalCompositeOperation = 'destination-out';
@@ -69445,10 +70008,9 @@
           drawSurfaceVoidMouths(startCol, endCol);
           ctx = oldCtx;
         }
-        oc.globalCompositeOperation = 'source-over';
+        for (var k = 0; k < bores.length; k++) if (bores[k]) oc.fill(bores[k]);
         oc.restore();
       }
-
     }
     perfMark('update.smokeTerrain', _terrainMaskT);
 
@@ -73043,14 +73605,17 @@
     var layer = !tile.ownDebris && getLayerAt(d.r, d.c);
     var ice = layer && layer.requiresHeat, hot = layer && layer.dangerous;
     var pal = tile.palette || rock && materialPalette(tile.type, cacheLayerName(layer, tile.type));
+    // Ore veins break out of their host rock. Use the mineral colour
+    // only where a fresh facet or an ejected chip catches the light.
+    var host = pal || materialPalette('stone', cacheLayerName(layer, 'stone'));
     var level = upgrades.drillLevel || 1, model = drillModel(level);
     var s = {
       drill:d, x:x, y:y, dx:dx, dy:dy, axis:v, v:v, age:0, progress:0, bite:0,
       parked:parked, moon:!!tile.ownDebris, level:level, model:model, radius:model.radius,
       mouth:tile.ownDebris ? '#171a28' : ice ? '#122e43' : hot ? '#36130e' : '#30241b',
       soft:soft, shiny:!!tile.shiny, hard:!soft && tile.type !== 'coal' && tile.type !== 'methaneice',
-      mid:rock ? pal.mid : def.color, edge:rock ? pal.warm || pal.hi : mineShade(def.color, 0.45),
-      dark:rock ? pal.bot : mineShade(def.color, -0.56),
+      mid:host.mid, lip:host.top || host.hi, dark:host.bot, ore:!rock,
+      edge:rock ? pal.warm || pal.hi : mineShade(def.color, .32),
       nextChip:0, serial:0, hp:tile.hp, released:0, texture:false
     };
     makeCutFaults(s);
@@ -73070,6 +73635,7 @@
     s.otherWork = b ? Math.max(0, b.progress - (previous ? previous.progress : 0)) : 0;
     s.mark = previous;
     s.faces = b && b.faces;
+    s.lastShed = previous ? previous.progress : 0;
     return s;
   }
 
@@ -73171,7 +73737,13 @@
     var miss = Math.hypot(tx - a.reach * Math.cos(a.angle), ty - a.reach * Math.sin(a.angle));
     s.bite = seated * (1 - mtnEase(0.4, 2.6, miss));
     recordDrillBore(s, tile, p);
-    if (s.bite > 0.7 && !tile.ownDebris && !d.reseating) throwCuttings(s, dt, tile.hp < s.hp);
+    if (s.bite > .7 && !tile.ownDebris && !d.reseating) {
+      throwCuttings(s, dt, tile.hp < s.hp);
+      // Throw the loosened banks at the two shear points, including
+      // fast cutters that cross both thresholds in a single update.
+      if ((s.lastShed < .31 && p >= .31) || (s.lastShed < .68 && p >= .68)) shedDrillChips(s, false);
+      s.lastShed = Math.max(s.lastShed, p);
+    }
     s.hp = tile.hp;
     return model.spin - pressure * model.load * (s.soft ? 1.6 : jaw ? 6.2 : 4.8);
   }
@@ -89862,7 +90434,8 @@
     if (!isFinite(x) || !isFinite(y)) return false;
     var row = Math.floor(y / TILE);
     var col = Math.floor(x / TILE);
-    return tileAt(row, col) !== null;
+    var tile = tileAt(row, col);
+    return tile != null && !(tile.bore && drillBoreOpenAt(row, col, x, y));
   }
 
   // ===== Shape-matching helpers ====================================
@@ -91343,6 +91916,20 @@
       px[i] = ox[i] = dfx; py[i] = oy[i] = dfy;
       return;
     }
+    // Older body types use the frame snapshot rather than the resident
+    // substep guard. Stop at the near lip even when both ends are open.
+    var cell = tileAt(dpr1, dpc1), oldCell = dpr1 === dpr0 && dpc1 === dpc0 ? cell : tileAt(dpr0, dpc0);
+    if ((cell && cell.bore) || (oldCell && oldCell.bore)) {
+      if (!jelloWorldSolidAt(dfx, dfy)) {
+        var hit = softTerrainSweep(dfx, dfy, x, y, dpr0, dpc0, dpr1, dpc1);
+        if (hit) {
+          px[i] = ox[i] = dfx + (x - dfx) * hit.lo + hit.nx * 0.01;
+          py[i] = oy[i] = dfy + (y - dfy) * hit.lo + hit.ny * 0.01;
+          return;
+        }
+      }
+      if (!jelloWorldSolidAt(x, y)) return;
+    }
     if (!jelloWorldSolidAt(x, y)) { if (JELLO_GAP_BLOCK) jelloGapBlock(b, i); return; }
     if (b._launchVMax > JELLO_VMAX) b._launchHit = true;
     var col = Math.floor(x / TILE), row = Math.floor(y / TILE);
@@ -91490,6 +92077,19 @@
       var mx = (px[prev] + px[cur]) * 0.5, my = (py[prev] + py[cur]) * 0.5;
       if (jelloWorldSolidAt(mx, my)) {
         var col = Math.floor(mx / TILE), row = Math.floor(my / TILE);
+        var tile = tileAt(row, col);
+        if (tile.bore && b.fpx) {
+          var sx = (b.fpx[prev] + b.fpx[cur]) * 0.5, sy = (b.fpy[prev] + b.fpy[cur]) * 0.5;
+          var boxes = drillBoreSolidRects(row, col);
+          var hit = boxes && softTerrainBoreHit(boxes, sx, sy, mx, my);
+          if (hit && (hit.nx || hit.ny)) {
+            var depth = ((sx - mx) * hit.nx + (sy - my) * hit.ny) * (1 - hit.lo) + 0.01;
+            var dx = depth * hit.nx * 0.5, dy = depth * hit.ny * 0.5;
+            px[prev] += dx; py[prev] += dy; ox[prev] += dx; oy[prev] += dy;
+            px[cur] += dx; py[cur] += dy; ox[cur] += dx; oy[cur] += dy;
+          }
+          prev = cur; continue;
+        }
         var top = row * TILE, bot = top + TILE, left = col * TILE, right = left + TILE;
         var dxc = 0, dyc = 0, bestPen = 1e9;
         if (tileAt(row - 1, col) === null && my - top < bestPen)   { bestPen = my - top;   dxc = 0; dyc = -(my - top) - 0.01; }
@@ -93437,7 +94037,8 @@
     var probes = [0.5, 0.25, 0.75];
     for (var r = r0; r <= r1; r++) {
       for (var c = c0; c <= c1; c++) {
-        if (tileAt(r, c) === null) continue;
+        var tile = tileAt(r, c);
+        if (tile === null) continue;
         // Centre plus four inset quadrant probes catch a ledge before its centre
         // is deeply swallowed. Every probe is safely inside the solid tile, so
         // ordinary surface contact cannot trip this test.
@@ -93445,6 +94046,7 @@
           var fx = pr === 0 ? probes[0] : probes[pr & 1 ? 1 : 2];
           var fy = pr === 0 ? probes[0] : probes[pr <= 2 ? 1 : 2];
           var sx = (c + fx) * TILE, sy = (r + fy) * TILE;
+          if (tile.bore && drillBoreOpenAt(r, c, sx, sy)) continue;
           if (!jelloPointInRing(b, sx, sy)) continue;
           var near = jelloNearestOnRing(b, sx, sy);
           var ndx = sx - near.x, ndy = sy - near.y, d2 = ndx * ndx + ndy * ndy;
@@ -93569,11 +94171,14 @@
     var r0 = Math.floor(minY / TILE), r1 = Math.floor(maxY / TILE);
     for (var r = r0; r <= r1; r++) {
       for (var c = c0; c <= c1; c++) {
-        if (tileAt(r, c) === null) continue;
+        var tile = tileAt(r, c);
+        if (tile === null) continue;
         for (var pr = 0; pr < 5; pr++) {
           var fx = pr === 0 ? 0.5 : (pr & 1 ? 0.25 : 0.75);
           var fy = pr === 0 ? 0.5 : (pr <= 2 ? 0.25 : 0.75);
-          if (jelloPointInRing(b, (c + fx) * TILE, (r + fy) * TILE)) return true;
+          var sx = (c + fx) * TILE, sy = (r + fy) * TILE;
+          if (tile.bore && drillBoreOpenAt(r, c, sx, sy)) continue;
+          if (jelloPointInRing(b, sx, sy)) return true;
         }
       }
     }
@@ -94918,8 +95523,7 @@
       // which would shield the very slime the jet is hitting). 4px steps, <= 32 probes.
       jelloJetMaxS = Infinity;
       for (var _jos = 4; _jos <= JELLO_JET_LEN; _jos += 4) {
-        if (tileAt(Math.floor((jelloJetOY + jelloJetDY * _jos) / TILE),
-                   Math.floor((jelloJetOX + jelloJetDX * _jos) / TILE)) !== null) { jelloJetMaxS = _jos; break; }
+        if (jelloWorldSolidAt(jelloJetOX + jelloJetDX * _jos, jelloJetOY + jelloJetDY * _jos)) { jelloJetMaxS = _jos; break; }
       }
     }
     jelloJetReactT = 0;   // back-pressure coverage accumulates fresh each simulated frame
@@ -95837,7 +96441,10 @@
       for (var bi = 0; bi < jelloBodies.length; bi++) {
         var b = jelloBodies[bi];
         if (b.bboxR < visL || b.bboxL > visR || b.bboxB < visT || b.bboxT > visB) continue;
+        var clipped = typeof slimeClipDrillWalls === 'function' &&
+          slimeClipDrillWalls(b.bboxL, b.bboxT, b.bboxR, b.bboxB);
         jelloDrawBody(b);
+        if (clipped) ctx.restore();
         jelloBackdropMark(b);
       }
     } finally {
@@ -97036,18 +97643,76 @@
 
   function softTerrainBody(b) { return SOFT_TERRAIN && !!b.surfaceSlime; }
 
+  // Wake only bodies whose local contacts may have lost their support.
+  function slimeDrillBoreChanged(row, col) {
+    for (var i = 0; i < jelloBodies.length; i++) {
+      var b = jelloBodies[i];
+      if (b.bboxR + 5 < col * TILE || b.bboxL - 5 > (col + 1) * TILE ||
+          b.bboxB + 5 < row * TILE || b.bboxT - 5 > (row + 1) * TILE) continue;
+      b.sleeping = false; b.sleepFrames = 0;
+    }
+  }
+
+  // Closest solid point on a broken block. Both the rocky visitors and
+  // resident grip probes use this, including when centered in an opening.
+  function slimeBoreNearest(row, col, x, y, limit2) {
+    var boxes = drillBoreSolidRects(row, col);
+    var nearX, nearY;
+    if (!boxes) return null;
+    for (var i = 0; i < boxes.length; i++) {
+      var q = boxes[i];
+      var u = Math.max(q.l, Math.min(x, q.r)), v = Math.max(q.t, Math.min(y, q.b));
+      var d2 = (u - x) * (u - x) + (v - y) * (v - y);
+      if (d2 < limit2) { limit2 = d2; nearX = u; nearY = v; }
+    }
+    return nearX === undefined ? null : {x:nearX, y:nearY};
+  }
+
+  // Intersect the entire motion with each remnant. Two legal endpoints
+  // can straddle a thin shoulder, even when both are in the same cell.
+  function softTerrainBoreHit(boxes, ax, ay, bx, by) {
+    var left = Math.min(ax, bx), right = Math.max(ax, bx);
+    var top = Math.min(ay, by), bottom = Math.max(ay, by);
+    var first = null;
+    for (var k = 0; k < boxes.length; k++) {
+      var q = boxes[k];
+      if (right < q.l || left >= q.r || bottom < q.t || top >= q.b) continue;
+      var hit = softTerrainInterval(ax, ay, bx, by, q.l, q.t, q.r, q.b);
+      if (hit && (!first || hit.lo < first.lo)) first = hit;
+    }
+    return first;
+  }
+
+  // A skin edge can sag onto a tooth with both supporting nodes in air.
+  // Sweep its contact point from the old skin, so only those two nodes
+  // take the load and the correction never pushes through to the far side.
+  function softTerrainBoreEdge(b, a, c, boxes, h) {
+    var ax = b.px[a], ay = b.py[a], bx = b.px[c], by = b.py[c];
+    var hit = softTerrainBoreHit(boxes, ax, ay, bx, by);
+    if (!hit) return;
+    var t = (hit.lo + hit.hi) * 0.5;
+    var x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+    var sx = b._guardPX[a] * (1 - t) + b._guardPX[c] * t;
+    var sy = b._guardPY[a] * (1 - t) + b._guardPY[c] * t;
+    var entry = softTerrainBoreHit(boxes, sx, sy, x, y);
+    if (!entry || !(entry.nx || entry.ny)) return;
+    var depth = -((x - sx) * entry.nx + (y - sy) * entry.ny) * (1 - entry.lo);
+    softTerrainProject(b, a, c, t, entry.nx, entry.ny, depth + SOFT_TERRAIN_SKIN, h);
+    softTerrainReport.edges++;
+  }
+
   // Clip a segment against a closed tile. Open endpoints alone do not prove
   // that the skin between them is clear of a ledge or corner.
-  function softTerrainInterval(ax, ay, bx, by, left, top) {
+  function softTerrainInterval(ax, ay, bx, by, left, top, right, bottom) {
     var dx = bx - ax, dy = by - ay, lo = 0, hi = 1;
     var nx = 0, ny = 0;
     for (var axis = 0; axis < 2; axis++) {
       var p = axis ? ay : ax, d = axis ? dy : dx;
-      var lower = axis ? top : left, upper = lower + TILE;
-      if (Math.abs(d) < 1e-10) { if (p <= lower || p >= upper) return null; continue; }
+      var lower = axis ? top : left, upper = right === undefined ? lower + TILE : axis ? bottom : right;
+      if (Math.abs(d) < 1e-10) { if (p < lower || (p === lower && right === undefined) || p >= upper) return null; continue; }
       var a = (lower - p) / d, c = (upper - p) / d, sign = -1;
       if (a > c) { var swap = a; a = c; c = swap; sign = 1; }
-      if (a > lo) { lo = a; nx = axis ? 0 : sign; ny = axis ? sign : 0; }
+      if (a > lo || (right !== undefined && a === lo)) { lo = a; nx = axis ? 0 : sign; ny = axis ? sign : 0; }
       hi = Math.min(hi, c);
       if (lo >= hi) return null;
     }
@@ -97105,6 +97770,23 @@
     return best;
   }
 
+  function softTerrainSweep(sx, sy, x, y, oldRow, oldCol, rowAt, colAt) {
+    var r0 = Math.min(oldRow, rowAt), r1 = Math.max(oldRow, rowAt);
+    var c0 = Math.min(oldCol, colAt), c1 = Math.max(oldCol, colAt);
+    var first = null, bore = false;
+    for (var row = r0; row <= r1; row++) for (var col = c0; col <= c1; col++) {
+      var tile = tileAt(row, col);
+      if (!tile) continue;
+      var boxes = tile.bore && drillBoreSolidRects(row, col);
+      if (boxes) bore = true;
+      var hit = boxes ? softTerrainBoreHit(boxes, sx, sy, x, y) :
+        softTerrainInterval(sx, sy, x, y, col * TILE, row * TILE);
+      if (hit && (!first || hit.lo < first.lo) && (hit.nx || hit.ny)) first = hit;
+    }
+    if (first) first.bore = bore;
+    return first;
+  }
+
   function softTerrainPoint(b, i, h) {
     var px = b.px, py = b.py, guardPX = b._guardPX, guardPY = b._guardPY;
     var x = px[i], y = py[i];
@@ -97112,23 +97794,28 @@
     var sx = guardPX[i], sy = guardPY[i];
     var oldRow = Math.floor(sy / TILE), rowAt = Math.floor(y / TILE);
     var oldCol = Math.floor(sx / TILE), colAt = Math.floor(x / TILE);
-    // A point staying in one tile cannot enter through a tile face. Air is
-    // done; a solid tile still needs the same resting penetration repair.
     var sameTile = oldRow === rowAt && oldCol === colAt;
-    if (sameTile && tileAt(rowAt, colAt) === null) return true;
-    var r0 = Math.min(oldRow, rowAt), r1 = Math.max(oldRow, rowAt);
-    var c0 = Math.min(oldCol, colAt), c1 = Math.max(oldCol, colAt);
-    var first = null, time = Infinity;
-    for (var row = r0; !sameTile && row <= r1; row++) for (var col = c0; col <= c1; col++) {
-      if (tileAt(row, col) === null) continue;
-      var hit = softTerrainInterval(sx, sy, x, y, col * TILE, row * TILE);
-      if (hit && hit.lo < time && (hit.nx || hit.ny)) { first = hit; time = hit.lo; }
-    }
+    var tile = tileAt(rowAt, colAt);
+    if (sameTile && !tile) return true;
+    // A carved face can stop motion entirely inside one tile.
+    var first = !sameTile || tile.bore ? softTerrainSweep(sx, sy, x, y, oldRow, oldCol, rowAt, colAt) : null;
     if (first) {
-      var nx = first.nx, ny = first.ny;
+      var nx = first.nx, ny = first.ny, time = first.lo;
       var depth = -((x - sx) * nx + (y - sy) * ny) * (1 - time) + SOFT_TERRAIN_SKIN;
       softTerrainProject(b, i, i, 0, nx, ny, depth, h);
+      if (first.bore && (jelloWorldSolidAt(px[i], py[i]) ||
+          softTerrainSweep(sx, sy, px[i], py[i], oldRow, oldCol, Math.floor(py[i] / TILE), Math.floor(px[i] / TILE)))) {
+        // A slide against the first lip may cross another tooth. Keep
+        // only the legal part of the original motion in that case.
+        var safe = Math.max(0, time - SOFT_TERRAIN_SKIN / Math.max(0.001, Math.abs(x - sx), Math.abs(y - sy)));
+        px[i] = b.ox[i] = sx + (x - sx) * safe;
+        py[i] = b.oy[i] = sy + (y - sy) * safe;
+      }
       softTerrainReport.points++; softTerrainReport.sweeps++;
+    } else if (tile && tile.bore) {
+      if (!jelloWorldSolidAt(x, y)) return true;
+      if (jelloWorldSolidAt(sx, sy)) return false;
+      px[i] = b.ox[i] = sx; py[i] = b.oy[i] = sy;
     } else if (sameTile || jelloWorldSolidAt(x, y)) {
       var face = softTerrainFace(x, y, sx, sy, Math.floor(y / TILE), Math.floor(x / TILE));
       if (!face) return false;
@@ -97148,7 +97835,14 @@
       var r0 = Math.floor(Math.min(ay, by, say, sby) / TILE), r1 = Math.floor(Math.max(ay, by, say, sby) / TILE);
       var c0 = Math.floor(Math.min(ax, bx, sax, sbx) / TILE), c1 = Math.floor(Math.max(ax, bx, sax, sbx) / TILE);
       for (var row = r0; row <= r1; row++) for (var col = c0; col <= c1; col++) {
-        if (tileAt(row, col) === null) continue;
+        var tile = tileAt(row, col);
+        if (tile === null) continue;
+        var boxes = tile.bore && drillBoreSolidRects(row, col);
+        if (boxes) {
+          softTerrainBoreEdge(b, a, c, boxes, h);
+          ax = px[a]; ay = py[a]; bx = px[c]; by = py[c];
+          continue;
+        }
         // Corner eligibility depends only on this tile's four neighbors.
         // Query each once while retaining the same corner correction order.
         var leftOpen = tileAt(row, col - 1) === null, rightOpen = tileAt(row, col + 1) === null;
@@ -98095,7 +98789,7 @@
     for (var k = 0; k < b.ringN; k++) {
       var p = b.ring[k], near = surfaceSlimeTerrainNear(b.px[p], b.py[p], SOFT_INTENT_GRIP_RANGE + 1);
       var bond = m.anchors[p];
-      if (bond && tileAt(bond.r, bond.c) && bond.nx * m.dir < -0.65) { wall = bond; supported = true; }
+      if (bond && surfaceSlimeGripSolid(bond) && bond.nx * m.dir < -0.65) { wall = bond; supported = true; }
       if (!near || near.ny > 0.6) continue;
       if (near.ny < -0.55) { supported = true; floorY = near.y; }
       if (near.nx * m.dir < -0.65 && (b.px[p] - b.cx) * m.dir > 0 &&
@@ -98237,7 +98931,7 @@
         anchor.r = Math.floor((supportY - anchor.ny * 0.7) / TILE);
         anchor.c = Math.floor((supportX - anchor.nx * 0.7) / TILE);
       }
-      if (anchor && (!tileAt(anchor.r, anchor.c) ||
+      if (anchor && (!surfaceSlimeGripSolid(anchor) ||
           Math.hypot(anchor.x - b.px[p], anchor.y - b.py[p]) > breakRange)) {
         m.anchors[p] = anchor = null; intent.search[p] = 0.12; intent.slips++;
       }
@@ -99233,9 +99927,15 @@
     var top = Math.floor((y - reach) / TILE), bottom = Math.floor((y + reach) / TILE);
     var best = null, bestD = reach * reach;
     for (var r = top; r <= bottom; r++) for (var c = left; c <= right; c++) {
-      if (!tileAt(r, c)) continue;
+      var tile = tileAt(r, c);
+      if (!tile) continue;
       var x0 = c * TILE, x1 = x0 + TILE, y0 = r * TILE, y1 = y0 + TILE;
       var qx = skySlimeClamp(x, x0, x1), qy = skySlimeClamp(y, y0, y1);
+      if (tile.bore) {
+        var near = slimeBoreNearest(r, c, x, y, bestD);
+        if (!near) continue;
+        qx = near.x; qy = near.y;
+      }
       var dx = x - qx, dy = y - qy, d2 = dx * dx + dy * dy;
       if (!(d2 < bestD) || d2 < 0.00001) continue;
       var d = Math.sqrt(d2), nx = dx / d, ny = dy / d;
@@ -99244,6 +99944,15 @@
       bestD = d2; best = { x: qx + nx * 0.6, y: qy + ny * 0.6, nx: nx, ny: ny, r: r, c: c };
     }
     return best;
+  }
+
+  // A moving drill may remove just the tooth that held a foot. Test
+  // support slightly inside its old contact instead of the entire block.
+  function surfaceSlimeGripSolid(anchor) {
+    var tile = tileAt(anchor.r, anchor.c);
+    if (!tile || !tile.bore) return !!tile;
+    var inset = (anchor.gap || 0) + 1.3;
+    return jelloWorldSolidAt(anchor.x - anchor.nx * inset, anchor.y - anchor.ny * inset);
   }
 
   function surfaceSlimeThink(b, dt) {
@@ -99488,7 +100197,7 @@
     for (var k = 0; k < b.ringN; k++) {
       var p = b.ring[k], anchor = m.anchors[p];
       if (anchor && ((m.climb ? anchor.nx * m.dir > -0.6 : (!m.crest || m.topGrip) && anchor.ny > -0.6) ||
-          !tileAt(anchor.r, anchor.c) || Math.hypot(b.px[p] - anchor.x, b.py[p] - anchor.y) > 22)) m.anchors[p] = null;
+          !surfaceSlimeGripSolid(anchor) || Math.hypot(b.px[p] - anchor.x, b.py[p] - anchor.y) > 22)) m.anchors[p] = null;
       else if (anchor && !anchor.releasing && anchor.strength > 0.65) attached++;
     }
     for (k = 0; k < b.ringN; k++) {
@@ -100331,6 +101040,11 @@
     }
   }
 
+  function skySlimeTileAt(x, y) {
+    var r = Math.floor(y / TILE), c = Math.floor(x / TILE), tile = tileAt(r, c);
+    return tile && tile.bore && drillBoreOpenAt(r, c, x, y) ? null : tile;
+  }
+
   function skySlimeTerrain(s) {
     s._ground = false;
     // Two projection sweeps resolve adjoining floor/wall corners without
@@ -100343,6 +101057,11 @@
         if (!tile || (tile !== 'wall' && tile.type === 'jello')) continue;
         var qx = skySlimeClamp(s.x, cc * TILE, (cc + 1) * TILE);
         var qy = skySlimeClamp(s.y, rr * TILE, (rr + 1) * TILE);
+        if (tile.bore) {
+          var near = slimeBoreNearest(rr, cc, s.x, s.y, s.r * s.r);
+          if (!near) continue;
+          qx = near.x; qy = near.y;
+        }
         var dx = s.x - qx, dy = s.y - qy, d2 = dx * dx + dy * dy;
         if (d2 >= s.r * s.r) continue;
         var nx, ny, overlap;
@@ -100396,7 +101115,7 @@
     // step. Keep foot support through that gap, so rest/capture never
     // alternates on successive frames at 120 Hz and above.
     if (!s._ground && s.vy >= 0 && s.vy < 12) {
-      var foot = tileAt(Math.floor((s.y + s.r + 0.08) / TILE), Math.floor(s.x / TILE));
+      var foot = skySlimeTileAt(s.x, s.y + s.r + 0.08);
       if (foot && (foot === 'wall' || foot.type !== 'jello')) s._ground = true;
     }
   }
@@ -100494,6 +101213,10 @@
       for (var c = Math.floor((x - radius) / TILE); c <= Math.floor((x + radius) / TILE); c++) {
         var tile = tileAt(r, c);
         if (!tile || (tile !== 'wall' && tile.type === 'jello')) continue;
+        if (tile.bore) {
+          if (slimeBoreNearest(r, c, x, y, radius * radius)) return true;
+          continue;
+        }
         var dx = x - skySlimeClamp(x, c * TILE, (c + 1) * TILE);
         var dy = y - skySlimeClamp(y, r * TILE, (r + 1) * TILE);
         if (dx * dx + dy * dy < radius * radius) return true;
@@ -100572,7 +101295,7 @@
     // two contacts alternately corrected each other. Each impulse here loses
     // energy through restitution; no launch speed or upward force is added.
     var foot = resting && ny > 0 && Math.abs(nx) < 0.000001 && ryMass > 0 && relative < -40 ?
-      tileAt(Math.floor((s.y + s.r + share * invMass + 0.08) / TILE), Math.floor(s.x / TILE)) : null;
+      skySlimeTileAt(s.x, s.y + s.r + share * invMass + 0.08) : null;
     if (foot && (foot === 'wall' || foot.type !== 'jello')) {
       var soft = foot !== 'wall' && (foot.type === 'dirt' || foot.type === 'sand');
       var groundRestitution = 1 - (1 - s.bounce * (soft ? 0.88 : 1)) * SKY_SLIME_COMPRESSION_LOSS;
@@ -100657,7 +101380,7 @@
     var steps = Math.max(1, Math.ceil(distance / 4));
     for (var i = 0; i <= steps; i++) {
       var d = distance * i / steps, px = x + dx * d, py = y + dy * d;
-      if (tileAt(Math.floor(py / TILE), Math.floor(px / TILE))) return false;
+      if (skySlimeTileAt(px, py)) return false;
       if (typeof rocketInJello === 'function' && rocketInJello(px, py)) return false;
     }
     return true;
@@ -100777,7 +101500,7 @@
         if (Math.random() < 0.28 || Math.abs(s.x - door) > TILE * 12) s.wanderDir = door > s.x ? 1 : -1;
         dir = s.wanderDir;
       }
-      var ahead = tileAt(Math.floor((s.y + s.r - 12) / TILE), Math.floor((s.x + dir * (s.r + 20)) / TILE));
+      var ahead = skySlimeTileAt(s.x + dir * (s.r + 20), s.y + s.r - 12);
       var shoreHop = s.wet > 0.18 && ahead && Math.abs(s.vy) < 30;
       if (s.wet > 0.18 && !shoreHop) {
         s.vx += skySlimeClamp(dir * 80 - s.vx, -65 * dt, 65 * dt);
@@ -101147,8 +101870,15 @@
       if (s.wet < 0.18) {
         var shadowRow = Math.floor((s.y + s.r + 0.1) / TILE), shadowCol = Math.floor(s.x / TILE);
         for (var sh = 0; sh < 9; sh++) {
-          if (tileAt(shadowRow + sh, shadowCol)) {
+          var shadowTile = tileAt(shadowRow + sh, shadowCol);
+          if (shadowTile) {
             var floorY = (shadowRow + sh) * TILE;
+            if (shadowTile.bore) {
+              var endY = floorY + TILE;
+              floorY = Math.max(floorY, s.y + s.r);
+              while (floorY < endY && !skySlimeTileAt(s.x, floorY)) floorY++;
+              if (floorY >= endY) continue;
+            }
             var shadowNear = 1 - skySlimeClamp((floorY - s.y - s.r) / 230, 0, 1);
             ctx.globalAlpha = shadowNear * 0.24;
             ctx.fillStyle = '#282b25'; ctx.beginPath();
@@ -101188,7 +101918,10 @@
         ctx.restore();
       }
       ctx.globalAlpha = 1;
+      var clipped = typeof slimeClipDrillWalls === 'function' &&
+        slimeClipDrillWalls(s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r);
       skySlimeDrawBody(s);
+      if (clipped) ctx.restore();
     }
     for (var di = 0; di < skySlimeDust.length; di++) {
       var dust = skySlimeDust[di];

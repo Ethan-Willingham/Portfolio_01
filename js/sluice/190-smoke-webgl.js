@@ -2472,18 +2472,26 @@
       for (var c = startCol; c <= endCol; c++) {
         var t = tileAt(r, c);
         if (t == null || t === 'wall') continue;
-        var u0 = ((c * TILE - domainX) / domainW) * 2 - 1;
-        var u1 = (((c + 1) * TILE - domainX) / domainW) * 2 - 1;
-        // Flip Y for GL Y-up framebuffer so the texture matches the dye
-        // (which is also Y-up and uses uvY = 1 - syN).
-        var v0 = 1 - 2 * (r * TILE - domainY) / domainH;
-        var v1 = 1 - 2 * ((r + 1) * TILE - domainY) / domainH;
-        verts[n++] = u0; verts[n++] = v0;
-        verts[n++] = u1; verts[n++] = v0;
-        verts[n++] = u0; verts[n++] = v1;
-        verts[n++] = u1; verts[n++] = v0;
-        verts[n++] = u1; verts[n++] = v1;
-        verts[n++] = u0; verts[n++] = v1;
+        var rects = t.bore ? drillBoreSolidRects(r, c) : null;
+        var count = rects ? rects.length : 1;
+        if (n + count * 12 > verts.length) {
+          var more = new Float32Array(Math.max(verts.length * 2, n + count * 12));
+          more.set(verts); smokeObstacleQuadVerts = verts = more;
+        }
+        for (var k = 0; k < count; k++) {
+          var box = rects && rects[k];
+          var u0 = (((box ? box.l : c * TILE) - domainX) / domainW) * 2 - 1;
+          var u1 = (((box ? box.r : (c + 1) * TILE) - domainX) / domainW) * 2 - 1;
+          // GL uses a Y-up framebuffer.
+          var v0 = 1 - 2 * ((box ? box.t : r * TILE) - domainY) / domainH;
+          var v1 = 1 - 2 * ((box ? box.b : (r + 1) * TILE) - domainY) / domainH;
+          verts[n++] = u0; verts[n++] = v0;
+          verts[n++] = u1; verts[n++] = v0;
+          verts[n++] = u0; verts[n++] = v1;
+          verts[n++] = u1; verts[n++] = v0;
+          verts[n++] = u1; verts[n++] = v1;
+          verts[n++] = u0; verts[n++] = v1;
+        }
       }
     }
     // Live jello bodies as obstacle quads (coarse bbox — keeps smoke from
@@ -2547,13 +2555,14 @@
       // zeros dye inside obstacles) would chew through smoke at the boundary
       // every frame the camera was moving.
       oc.fillStyle = '#000';
-      var voidCarveTiles = [];
+      var voidCarveTiles = [], bores = [];
       var tileW = TILE * sxScale;
       var tileH = TILE * syScale;
       for (var r = startRow; r <= endRow; r++) {
         for (var c = startCol; c <= endCol; c++) {
           var t = tileAt(r, c);
           if (t != null && t !== 'wall') {
+            if (t.bore) bores.push(drillBorePath(r, c, true));
             oc.fillRect((c * TILE - domainX) * sxScale, (r * TILE - domainY) * syScale, tileW, tileH);
           } else if (t === null) {
             if (dominantVoidBackingKind(r, c)) {
@@ -2567,7 +2576,7 @@
       // Pass 2 — carve out the cave interior using the SAME contour path the
       // visual renderer fills. One destination-out fill subtracts every cave
       // polygon at once, guaranteeing collision matches the visible boundary.
-      if (voidCarveTiles.length) {
+      if (voidCarveTiles.length || bores.length) {
         oc.save();
         oc.setTransform(sxScale, 0, 0, syScale, -domainX * sxScale, -domainY * syScale);
         oc.globalCompositeOperation = 'destination-out';
@@ -2580,10 +2589,9 @@
           drawSurfaceVoidMouths(startCol, endCol);
           ctx = oldCtx;
         }
-        oc.globalCompositeOperation = 'source-over';
+        for (var k = 0; k < bores.length; k++) if (bores[k]) oc.fill(bores[k]);
         oc.restore();
       }
-
     }
     perfMark('update.smokeTerrain', _terrainMaskT);
 

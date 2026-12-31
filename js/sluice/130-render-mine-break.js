@@ -31,9 +31,10 @@
     var cut = drillAnim.stroke, cutChips = 0;
     if (cut && cut.drill === drilling && drilling.r === r && drilling.c === c && drilling.timer <= 0) {
       throwCuttings(cut, 0, true);
+      shedDrillChips(cut, true);
       if (cut.soil) return; // Loose earth peels back under the bit during travel.
       // The plates already carry the material. Add only small debris.
-      cutChips = combatReduceMotion ? 2 : cut.level >= 5 ? 3 : 4;
+      cutChips = combatReduceMotion ? 1 : 2;
       P.grit = combatReduceMotion ? 0 : 2;
       P.dust = combatReduceMotion ? 0 : 1;
       if (P.tier === 'rare') {
@@ -84,13 +85,24 @@
   // Cuttings get to fly out of that one cell before hitting other walls.
   function mineChipBlocked(p, x, y) {
     if (p.source && Math.floor(x / TILE) === p.source.c && Math.floor(y / TILE) === p.source.r) return false;
+    var r = Math.floor(y / TILE), c = Math.floor(x / TILE);
+    var tile = world[r] && world[r][c];
+    if (tile && tile.bore) return !drillBoreOpenAt(r, c, x, y);
     return solidAt(x, y, 1, 1);
   }
   function mineCollide(p, dt, rest, frict, rad) {
     rad = rad || 1; p.vy += 760 * dt;
     var nx = p.x + p.vx * dt, ny = p.y + p.vy * dt, hit = false;
-    if (mineChipBlocked(p, nx, p.y)) { nx = p.vx > 0 ? Math.floor(nx / TILE) * TILE - rad : (Math.floor(nx / TILE) + 1) * TILE + rad; p.vx = -p.vx * rest; p.vy *= frict; hit = true; }
-    if (mineChipBlocked(p, nx, ny)) { ny = p.vy > 0 ? Math.floor(ny / TILE) * TILE - rad : (Math.floor(ny / TILE) + 1) * TILE + rad; p.vy = -p.vy * rest; p.vx *= frict; hit = true; }
+    if (mineChipBlocked(p, nx, p.y)) {
+      var tx = tileAt(Math.floor(p.y / TILE), Math.floor(nx / TILE));
+      nx = tx && tx.bore ? p.x : p.vx > 0 ? Math.floor(nx / TILE) * TILE - rad : (Math.floor(nx / TILE) + 1) * TILE + rad;
+      p.vx = -p.vx * rest; p.vy *= frict; hit = true;
+    }
+    if (mineChipBlocked(p, nx, ny)) {
+      var ty = tileAt(Math.floor(ny / TILE), Math.floor(nx / TILE));
+      ny = ty && ty.bore ? p.y : p.vy > 0 ? Math.floor(ny / TILE) * TILE - rad : (Math.floor(ny / TILE) + 1) * TILE + rad;
+      p.vy = -p.vy * rest; p.vx *= frict; hit = true;
+    }
     p.x = nx; p.y = ny; return hit;
   }
   function updateMineFx(dt) {
@@ -98,7 +110,7 @@
     var i;
     for (i = mineChips.length - 1; i >= 0; i--) { var s = mineChips[i]; s.t += dt; if (s.t >= s.maxT) { mineChips.splice(i, 1); continue; }
       if (!s.rest) { var hit = mineCollide(s, dt, 0.4, 0.6, s.r); if (hit) s.vrot = s.vrot * 0.5 + s.vx * 0.03; s.rot += s.vrot * dt;
-        if (Math.abs(s.vx) + Math.abs(s.vy) < 14 && solidAt(s.x, s.y + s.r + 2, 1, 1)) { s.rest = true; s.vx = 0; s.vy = 0; s.vrot = 0; } } }
+        if (Math.abs(s.vx) + Math.abs(s.vy) < 14 && mineChipBlocked(s, s.x, s.y + s.r + 2)) { s.rest = true; s.vx = 0; s.vy = 0; s.vrot = 0; } } }
     for (i = mineGrit.length - 1; i >= 0; i--) { var gr = mineGrit[i]; gr.t += dt; if (gr.t >= gr.maxT) { mineGrit.splice(i, 1); continue; }
       if (!gr.stuck) { mineCollide(gr, dt, 0.25, 0.5, 1); if (Math.abs(gr.vx) + Math.abs(gr.vy) < 12 && mineChipBlocked(gr, gr.x, gr.y + 2)) gr.stuck = true; } }
     for (i = mineDust.length - 1; i >= 0; i--) { var d = mineDust[i]; if (d.delay > 0) { d.delay -= dt; continue; } d.t += dt; if (d.t >= d.maxT) { mineDust.splice(i, 1); continue; }

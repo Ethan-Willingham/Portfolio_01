@@ -4,14 +4,13 @@
   function makeCutFaults(s) {
     var salt = 723, col = s.moon ? lunarCol(s.drill.c) : s.drill.c;
     function sample() { return tileHash01(s.drill.r, col, salt++); }
-    s.grain = [];
-    for (var g = 0; g <= 16; g++) s.grain.push(2 * tileHash01(s.drill.r, col, 863 + g) - 1);
+    s.grain = drillGrain(s.drill.r, col);
     if (!s.moon && s.dy === 1 && s.drill.r === DECK_ROW && s.drill.c === sluiceShaftCol() && s.soft && !s.shiny) {
       makeHatchFaults(s);
       return;
     }
     s.soil = s.soft;
-    var v = s.v, u = 9.5;
+    var v = s.v, u = 4.6;
     // Seed the branches in the tile, so they remain attached to the
     // unbroken lip when a stroke stops and the hardware moves away.
     var forks = s.forks = [];
@@ -35,8 +34,17 @@
     }
     for (var side = -1; side <= 1; side += 2) {
       var start = .05 + sample() * .15;
-      branch(fracture(9, v + side * 6, 4 + sample() * 8, side * 16), start, start + .34, .95, side);
-      branch(fracture(15, v + side * 8, 25 + sample() * 6, side * 16), start + .16, .88, 1.18, -side);
+      branch(fracture(7, v + side * 3, 4 + sample() * 8, side * 16), start + .16, start + .42, .9, side);
+      branch(fracture(14, v + side * 5, 25 + sample() * 6, side * 16), start + .37, .92, 1.08, -side);
+    }
+    // Start the first fissure within sight of the teeth. The short
+    // fans split a clod in earth, or run out to the long faults in rock.
+    for (side = -1; side <= 1; side += 2) {
+      var station = 5 + 2 * sample();
+      branch(fracture(station, v + side * 2, station + 7 + 6 * sample(), v + side * 13),
+        .19 + .08 * sample(), .48 + .07 * sample(), s.soil ? .91 : 1.24, -side);
+      branch(fracture(17, v + side * 4, 28 + 3 * sample(), v + side * 12),
+        .53 + .08 * sample(), .84, s.soil ? .83 : 1.2, side);
     }
     if (s.soil) return;
     var ends = [[0, v], [18 + 6 * sample(), -16], [32, -12 + 11 * sample()],
@@ -46,7 +54,7 @@
     for (var i = 0; i < ends.length; i++) {
       var fault = fracture(u, v, ends[i][0], ends[i][1]);
       rays.push(fault);
-      if (i) branch(fault, .035 * i, .48 + .08 * i, 1.66, i <= 2 ? -1 : 1);
+      if (i) branch(fault, .11 + .018 * i, .48 + .052 * i, 1.78, i <= 2 ? -1 : 1);
     }
     if (s.parked) return;
     for (i = 0; i < rays.length; i++) {
@@ -77,7 +85,7 @@
   // Five bolted slats at the head of the mine. Break across the grain
   // at a slightly different point on each, preserving the painted arrows.
   function makeHatchFaults(s) {
-    s.timber = true; s.mid = '#704331'; s.edge = '#e2aa67'; s.dark = '#39211a';
+    s.timber = true; s.lip = '#b77647'; s.mid = '#704331'; s.edge = '#e2aa67'; s.dark = '#39211a';
     s.plates = []; s.rays = [];
     for (var i = 0; i < 5; i++) {
       var u = i * 6, v = s.v * (1 - i * 0.21) + tileHash01(i, s.drill.c, 23) * 6 - 3;
@@ -169,7 +177,10 @@
     }
     // Start with the complete silhouette, right up to the neighbouring
     // tiles. No bevel or square outline around the back of the block.
-    var split = mtnEase(0, 0.24, advance);
+    // Fracture starts on impact, even while the tracks are in the
+    // short hit pause. Keep the slower travel of the starter auger.
+    var release = Math.max(advance, Math.min(1, s.released / (s.model.travel + s.model.pause)));
+    var split = mtnEase(.015, .27, release);
     if (split < 1) {
       ctx.save();
       ctx.clip(s.remnant, 'evenodd');
@@ -188,17 +199,17 @@
     // are fractions of the glide, so fast heads finish the same action.
     for (var i = 0; i < s.plates.length; i++) {
       var p = s.plates[i], back = p.u / TILE;
-      var t = mtnEase(0.16 * back, 0.48 + 0.30 * back + p.scatter, advance);
+      var t = mtnEase(.065 * back, .72 + .23 * back + p.scatter, release);
       if (t >= 1) continue;
       var fade = mtnEase(0.60, 1, t);
       var kick = combatReduceMotion ? 0 : t;
-      var gravity = 5 * kick * kick;
-      var du = 2.6 * kick + gravity * s.dy;
-      var dv = p.v * 0.28 * kick + gravity * s.dx;
-      var shrink = 1 - 0.68 * t;
+      var gravity = 12 * kick * kick;
+      var du = -(4 + 13 * (1 - back)) * kick + gravity * s.dy;
+      var dv = -p.v * .34 * kick + gravity * s.dx;
+      var shrink = 1 - .46 * t;
       ctx.save();
       ctx.translate(p.u + du, p.v + dv);
-      ctx.rotate(p.spin * kick * 0.66);
+      ctx.rotate(p.spin * kick * 1.13);
       ctx.scale(shrink, shrink * (1 - 0.22 * kick));
       ctx.translate(-p.u, -p.v);
       ctx.clip(s.remnant, 'evenodd');
@@ -206,9 +217,9 @@
       ctx.globalAlpha = (1 - fade) * Math.min(1, split * 3);
       ctx.drawImage(cutStamp, -4, -20, 40, 40);
       // The veins stay with their original facets as they separate.
-      ctx.globalAlpha *= s.crossCut ? 0 : 0.58 * t;
+      ctx.globalAlpha *= s.crossCut ? 0 : .88 * Math.min(1, 4 * t);
       ctx.translate(-s.dy * 0.6, -s.dx * 0.6);
-      ctx.strokeStyle = s.dark; ctx.lineWidth = 1.5; ctx.stroke(p.path);
+      ctx.strokeStyle = s.dark; ctx.lineWidth = 2.7; ctx.stroke(p.path);
       ctx.translate(s.dy * 1.4, s.dx * 1.4);
       ctx.strokeStyle = s.edge; ctx.lineWidth = 1.1; ctx.stroke(p.path);
       ctx.restore();
@@ -230,12 +241,14 @@
     }
     // Light catches just the exposed bank. A dark tapered core sits
     // over this hairline, with no bright outline around the crack.
-    ctx.globalAlpha = alpha * .47;
-    ctx.strokeStyle = edge; ctx.lineWidth = Math.min(.55, width * .64); ctx.stroke();
+    ctx.globalAlpha = alpha * .34;
+    ctx.strokeStyle = '#211816'; ctx.lineWidth = width * 1.37; ctx.stroke();
+    ctx.globalAlpha = alpha * .66;
+    ctx.strokeStyle = edge; ctx.lineWidth = Math.min(.62, width * .53); ctx.stroke();
     ctx.globalAlpha = alpha;
     for (i = Math.ceil(end) - 1; i >= 0; i--) {
       var dx = x - ray[i][0], dy = y - ray[i][1];
-      var w = width * (1 - 0.95 * i / end) / (Math.hypot(dx, dy) || 1);
+      var w = width * (1 - 0.87 * i / end) / (Math.hypot(dx, dy) || 1);
       x = ray[i][0]; y = ray[i][1];
       ctx.lineTo(x - dy * w, y + dx * w);
     }
@@ -245,8 +258,14 @@
 
   function drawDrillCracks(s, f) {
     var p = f.progress;
+    // Let a narrow pilot reach the fault before the line can spread.
+    // A second face starts its own cracks even on a weakened block.
+    if (!s.timber) {
+      var reach = (f.feed + (f.radius || 6.4)) * f.bite;
+      p = Math.min(p, reach * .035);
+    }
     ctx.save();
-    ctx.globalAlpha *= f.bite * (s.soil ? .65 : .94);
+    ctx.globalAlpha *= f.bite * (s.soil ? .63 : .97);
     if (s.timber) {
       for (var i = 0; i < s.rays.length; i++) {
         drawCutFault(s.rays[i], (p - i * .17) / .29, .72 + p * 1.13, s.edge);
@@ -255,7 +274,7 @@
       for (var j = 0; j < s.forks.length; j++) {
         var fork = s.forks[j];
         var amount = mtnEase(fork.start, fork.end, p);
-        drawCutFault(fork.ray, amount, fork.width * (.45 + .65 * amount), s.edge);
+        drawCutFault(fork.ray, amount, fork.width * (.32 + .48 * amount + .46 * p), s.ore ? s.lip : s.edge);
       }
     }
     ctx.restore();
@@ -276,24 +295,8 @@
     ctx.lineJoin = 'bevel';
     drawDrillCracks(s, f);
     var socket = drillContour(s, f, 0);
-    // Bevel only the solid side. The inside of the cut shares the same
-    // parallax, mineral bands and lighting as the open tunnel.
-    var fade = Math.max(3.2, reach * .53);
-    var lip = ctx.createLinearGradient(0, 0, fade, 0);
-    lip.addColorStop(0, 'transparent'); lip.addColorStop(1, s.dark);
-    ctx.globalAlpha = .72 * f.bite;
-    ctx.strokeStyle = lip; ctx.lineWidth = 2.25; ctx.stroke(socket);
-    var glint = ctx.createLinearGradient(0, 0, fade, 0);
-    glint.addColorStop(0, 'transparent'); glint.addColorStop(1, s.edge);
-    ctx.save();
-    // Light falls on the lower shelf. Keep it on the same world side
-    // when the player turns, or when the tool reaches overhead.
-    ctx.translate(s.dy * .68 + s.dx * .26, s.dx * .68 - s.dy * .26);
-    ctx.globalAlpha = .5 * f.bite;
-    ctx.strokeStyle = glint; ctx.lineWidth = .8; ctx.stroke(socket);
-    ctx.restore();
-    ctx.globalAlpha = 1;
     openDrillCut(s, socket, reach, patch);
+    drawDrillBanks(s, f, socket, 1);
     ctx.restore();
   }
 
@@ -391,7 +394,7 @@
     if (p.soil) {
       drawSoilClod(p, size * (0.65 + 0.58 * p.shape));
     } else if (p.hot && !p.stuck) {
-      var len = Math.min(8, Math.hypot(p.vx, p.vy) * 0.046) * (1 - life);
+      var len = Math.min(10, Math.hypot(p.vx, p.vy) * .056) * (1 - life);
       ctx.fillStyle = p.cold || '#ff9e37';
       ctx.beginPath(); ctx.moveTo(-len, 0); ctx.lineTo(0, -0.65);
       ctx.lineTo(size, 0); ctx.lineTo(0, 0.65); ctx.fill();
@@ -407,4 +410,43 @@
       ctx.lineTo(0.47, -0.3); ctx.lineTo(0.06, 0.23); ctx.fill();
     }
     ctx.restore();
+  }
+
+  // The trailing edge of the cutter unloads the two shoulders in bursts.
+  // Let the coarse pieces clear the tracks before gravity brings them
+  // down. Finer chips come directly off the teeth in throwCuttings.
+  function shedDrillChips(s, finish) {
+    if (s.moon || combatReduceMotion || s.drill.reseating) return;
+    var wet = player.waterFrac > .35, soil = s.soil;
+    var count = finish ? (soil ? 7 : 6) : soil ? 3 : 2;
+    var salt = 3960 + s.serial;
+    function sample() { return tileHash01(s.drill.r, s.drill.c, salt++); }
+    var first = sample() < .5 ? 1 : -1;
+    for (var i = 0; i < count; i++) {
+      var side = (i & 1) ? first : -first;
+      var a = sample(), b = sample();
+      var v = s.axis + side * (s.radius * .83 + 2.7 * b);
+      var u = finish ? 2 + 9 * a : Math.max(0, s.feed - 4) * .42;
+      var x = s.x + s.dx * u - s.dy * v, y = s.y + s.dy * u + s.dx * v;
+      var jet = (finish ? 115 + 84 * a : 78 + 56 * a) * (wet ? .55 : 1);
+      var spread = side * (32 + 60 * b) * (wet ? .52 : 1);
+      var vx = -s.dx * jet - s.dy * spread, vy = -s.dy * jet + s.dx * spread - 22;
+      var size = (i < 2 && finish ? 2.4 : 1.06) + 1.1 * sample();
+      if (soil) {
+        mineGrit.push({x:x, y:y, vx:vx, vy:vy, size:size * 1.26, soil:s, shape:b,
+          t:0, maxT:.34 + .15 * a, cutting:true, source:s.drill, stuck:false});
+      } else {
+        var width = size * (s.timber ? 1.95 : 1.05 + .45 * b);
+        var h = size * (s.timber ? .32 : .57 + .41 * a);
+        mineChips.push({x:x, y:y, vx:vx, vy:vy, t:0, maxT:.36 + .22 * b,
+          r:h, rot:a * Math.PI, vrot:side * (6 + 10 * b), rest:false, source:s.drill,
+          base:s.ore && a > .59 ? s.lip : s.mid, hi:b > .28 ? s.edge : s.lip, lo:s.dark,
+          outline:[[-width, -.27 * h], [-.28 * width, -h], [width, -.57 * h],
+            [.57 * width, .71 * h], [-.55 * width, h]]});
+      }
+      if (i >= 2 || wet) continue;
+      mineDust.push({x:x, y:y, vx:vx * .52, vy:vy * .39 - 8, t:0,
+        delay:i * .035, r:2.8, r1:finish ? (soil ? 19 : 15) : 10,
+        maxT:finish ? .4 : .27, color:soil ? s.edge : s.lip, cutting:true});
+    }
   }

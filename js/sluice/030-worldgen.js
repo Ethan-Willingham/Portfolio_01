@@ -588,6 +588,11 @@
     var row = Math.floor(y / TILE);
     var col = Math.floor(x / TILE);
     var t = tileAt(row, col);
+    if (t && t.bore) return !drillBoreOpenAt(row, col, x, y);
+    return liquidTerrainTileSolid(t, x, y);
+  }
+
+  function liquidTerrainTileSolid(t, x, y) {
     var basin = surfaceBasinAtPoint(x, y);
     if (basin && surfaceBasinSupportAt(basin, x)) {
       if (y >= surfaceBasinFloorY(basin, x)) return true;
@@ -619,8 +624,18 @@
       if (row === last) { out.copyWithin(base, base - w, base); continue; }
       last = row;
       for (c = 0; c < w;) {
-        var col = Math.floor((x0 + c * step) / TILE), solid = tileAt(row, col) !== null ? 1 : 0;
-        do { out[base + c] = solid; c++; } while (c < w && Math.floor((x0 + c * step) / TILE) === col);
+        var col = Math.floor((x0 + c * step) / TILE), t = tileAt(row, col);
+        if (t && t.bore) {
+          // A cut changes across both axes. Do not reuse this scanline.
+          last = null;
+          do {
+            out[base + c] = drillBoreOpenAt(row, col, x0 + c * step, y) ? 0 : 1;
+            c++;
+          } while (c < w && Math.floor((x0 + c * step) / TILE) === col);
+        } else {
+          var solid = t !== null ? 1 : 0;
+          do { out[base + c] = solid; c++; } while (c < w && Math.floor((x0 + c * step) / TILE) === col);
+        }
       }
     }
   }

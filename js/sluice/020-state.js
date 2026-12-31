@@ -687,16 +687,9 @@
             regionMaxX: rx1, regionMaxY: ry1
           };
         },
-        // Stage 6 — terrain solidity hook. The GPU collision kernel needs a
-        // solid-tile bitmask for the live-particle region with zero CPU
-        // readback; the module computes the tile bbox each frame and calls
-        // this to fill `out` (one byte/tile, 1 = solid, row-major over the
-        // [originCol..originCol+w) x [originRow..originRow+h) tile rect),
-        // which it then packs into a 1-bit-per-tile GPU buffer. The probe
-        // is liquidWorldSolidAt at each tile centre — the same pure-terrain
-        // test the CPU liquidMoveParticle uses (tiles + curved-pond floors,
-        // collapsed to tile granularity). NOT the miner silhouette: the
-        // dynamic miner collision is a Stage 8 game-bridge concern.
+        // Keep the coarse tile solid for broad-phase sweeps. Only a drilled
+        // tile (2) needs the extra 32 one-pixel rows in the GPU terrain mask.
+        getTerrainBoreRows: drillBoreRows,
         ledgeInset: liquidLedgeInset,
         ledgeSlide: liquidLedgeSlide,
         fillTerrainSolid: function (originCol, originRow, w, h, out) {
@@ -705,7 +698,8 @@
             var wy = (originRow + r + 0.5) * TILE;
             for (var c = 0; c < w; c++) {
               var wx = (originCol + c + 0.5) * TILE;
-              out[k++] = liquidWorldSolidAt(wx, wy, true) ? 1 : 0;
+              var tile = tileAt(originRow + r, originCol + c);
+              out[k++] = tile && tile.bore ? 2 : liquidTerrainTileSolid(tile, wx, wy) ? 1 : 0;
             }
           }
         },

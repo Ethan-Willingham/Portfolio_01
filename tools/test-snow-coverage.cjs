@@ -8,7 +8,8 @@ let seed = 2039;
 const math = Object.create(Math);
 math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 const noop = () => {};
-const s = { Math: math, performance: require('node:perf_hooks').performance, window: { location: { search: '' } },
+const s = vm.createContext(vm.constants?.DONT_CONTEXTIFY);
+Object.assign(s, { Math: math, performance: require('node:perf_hooks').performance, window: { location: { search: '' } },
   perfLive: {enabled:false}, playPerfActive:false, perfMark:noop, gameWon:false,
   rigContactHull: () => null, rigHullContains: () => false,
   cam: {x: 2000, y: -900}, screenW: 960, screenH: 600,
@@ -19,17 +20,28 @@ const s = { Math: math, performance: require('node:perf_hooks').performance, win
   RAIN_STORAGE_CAP: 40000, RAIN_ORIGIN: 3, liquidCount: 0, liquidWGPU: null, liquidMutationSeq: 0,
   liquidX: [], liquidY: [], liquidVX: [], liquidVY: [], liquidType: [],
   rain: { intensity: .65, cells: {}, waterCells: {}, parked: [], waterCount: 0 },
-  surfaceWind: { current: .3 }, player: {x: 2465, y: -620},
-  snowAir: {}, snowAirReset: noop, updateSnowAir: noop, snowAirAt: () => [0, 0, 0],
+  surfacePondBasins: [], world: [], player: {x: 2465, y: -620},
   liquidToolSync: noop, rainCatchLakes: noop,
   tileAt: () => null, liquidWorldSolidAt: () => false, liquidPointInMiner: () => false,
   liquidLineClear: () => true, rainCell: (x, y) => Math.floor(y / 6) * 2000 + Math.floor(x / 6)
-};
+});
 s.rainContactCount = key => s.rain.cells[key] || 0;
-vm.createContext(s);
+s.rainWaterCount = key => s.rain.waterCells[key] || 0;
+s.rainContactBounds = {cells:s.rain.cells, min:Infinity, max:-Infinity, wet:false};
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sluice/154-wind.js'), 'utf8'), s);
+Object.assign(s.surfaceWind,{current:.3,distance:0,age:0,flutter:0});
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sluice/156-particle-weather.js'), 'utf8'), s);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sluice/159-snow-air.js'), 'utf8'), s);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sluice/159-snow-physics.js'), 'utf8'), s);
+// Supply a known flow field for the flake sampler. Live jets have their own solver test.
+s.updateSnowAir = noop;
 s.snowTemperature = () => -4;
+const realUpdate = s.updateSnow;
+s.updateSnow=(dt,intensity)=>{
+  s.surfaceWind.age+=dt;
+  s.surfaceWind.distance+=s.p4WindSpeed()*dt;
+  realUpdate(dt,intensity);
+};
 function reset() {
   s.snowReset(true); s.cam.x = 2000; s.cam.y = -900; s.screenW = 960; s.screenH = 600;
   s.rain.intensity = .65; s.surfaceWind.current = .3; s.SNOW_RATE = 345;
@@ -67,10 +79,11 @@ assert.equal(s.window.__particleSnow.stats().mass, mass);
 assert.equal(JSON.stringify(s.snowSave()), JSON.stringify(saved), 'field and weather round-trip');
 s.updateSnow(0);
 assert.equal(s.window.__particleSnow.stats().mass, mass, 'reload does not add a second field');
-const collected=s.snow.grains.find(p=>p.weatherKey!==undefined), collectedKey=collected.weatherKey;
+const sourceId=p=>[p.weatherLayer,p.weatherCol,p.weatherRow].join(':');
+const collected=s.snow.grains.find(p=>p.weatherLayer!==undefined), collectedKey=sourceId(collected);
 s.snow.grains.splice(s.snow.grains.indexOf(collected),1);s.snow.mass--;s.snow.collected++;
 s.updateSnow(.11);
-assert.ok(!s.snow.grains.some(p=>p.weatherKey===collectedKey),'consumed source flakes cannot respawn into the wake');
+assert.ok(!s.snow.grains.some(p=>sourceId(p)===collectedKey),'consumed source flakes cannot respawn into the wake');
 s.snowReset(true);
 s.snowRestore({version:2,particles:[2400,125,0,0],grains:[[2400,-700,0,53,1,0,.5,0]],airParked:[[7000,-700,0,53,1,0,.5,0]]});
 assert.equal(s.snow.grains.length,0,'legacy active sky cannot overlap the new field');
@@ -85,7 +98,7 @@ function densityAcrossView(parts) {
     bins[Math.floor((p.x-s.cam.x)/s.screenW*4)+4*Math.floor((p.y-s.cam.y)/s.screenH*3)]++;
   return bins;
 }
-function stormTransition(update, parts, setIntensity) {
+function stormTransition(update, parts, setIntensity, fadeFrames=600) {
   setIntensity(.02); update(0);
   for (let i=0;i<600;i++) {setIntensity(.02+.63*i/600);update(1/60);}
   const waiting=densityAcrossView(parts()), oldX=s.cam.x;
@@ -94,7 +107,7 @@ function stormTransition(update, parts, setIntensity) {
   console.log('BUILDUP', {waiting,arriving,ratio});
   assert.ok(ratio>.8&&ratio<1.25, 'a storm grows equally in visited and unvisited sky');
   assert.ok(Math.min(...waiting)>Math.max(...waiting)*.45, 'no horizontal or vertical storm curtain');
-  for(let i=0;i<600;i++){setIntensity(.65-.58*i/600);update(1/60);}
+  for(let i=0;i<fadeFrames;i++){setIntensity(.65-.58*i/fadeFrames);update(1/60);}
   const clearing=total(densityAcrossView(parts()));s.cam.x=oldX;update(0);
   const returning=total(densityAcrossView(parts()));
   console.log('CLEARING', {clearing,returning});
@@ -106,13 +119,22 @@ function stormTransition(update, parts, setIntensity) {
   for(let i=0;i<1400;i++){setIntensity(0);update(.05);}
   assert.equal(densityAcrossView(parts()).reduce((a,b)=>a+b,0),0,'remaining weather falls out naturally after the source clears');
 }
-s.snowReset(true); s.cam.x=2000;
-stormTransition(dt=>s.updateSnow(dt),()=>s.snow.grains,v=>{s.rain.intensity=v;});
+// In a gentle wind, retain the original two-percentage-point-per-second
+// fade across the whole range. A gust carries the previous flakes out of
+// the view fast enough to test the same density limits over ten seconds.
+for (const [wind, frames] of [[.3,1740],[1,600]]) {
+  s.snowReset(true); s.cam.x=2000; s.surfaceWind.current=wind;
+  stormTransition(dt=>s.updateSnow(dt),()=>s.snow.grains,v=>{s.rain.intensity=v;},frames);
+}
 
 reset(); s.screenW=1440;s.screenH=800;s.updateSnow(0);
 assert.ok(count({left:s.cam.x+1050,right:s.cam.x+1400,top:-700,bottom:-300})>100);
 step(0,-5,120); assert.ok(nearRig()>100); step(0,5,120); assert.ok(nearRig()>100);
-for(const x of [0,320*32-960]){reset();s.cam.x=x;s.cam.y=-4500;s.updateSnow(0);assert.ok(nearRig()>100);}
+for(const x of [0,320*32-960]){
+  reset();s.cam.x=x;s.cam.y=(s.SKY_ROWS-52)*s.TILE;s.updateSnow(0);
+  assert.ok(nearRig()>100,'snow reaches both edges of the highest weather row');
+  s.cam.y=-4500;s.updateSnow(0);assert.equal(nearRig(),0,'no snow above the weather layer');
+}
 for(const scene of ['fair','underground']){
   reset(); if(scene==='fair'){s.snowReset(true);s.rain.intensity=0;}else s.cam.y=s.SKY_ROWS*s.TILE+1;
   const emitted=s.snow.emitted;step(8,0,60);assert.equal(s.snow.emitted,emitted);
@@ -130,13 +152,21 @@ for(let i=0;i<600;i++){
   s.rain.intensity=0;
   if(i>120&&i<420){s.cam.y-=5;s.cam.x+=i<270?4:-4;}
   if(i===420){s.screenW=1200;s.screenH=750;}
+  const before=s.snow.field.strength;
   s.updateSnow(1/60);
+  assert.ok(Math.abs(s.snow.field.strength-Math.max(0,before-.073/60))<1e-10,'snow source follows the current gradual fade');
+  if(i===299) {
+    const savedFade=JSON.parse(JSON.stringify(s.snowSave()));
+    assert.ok(Math.abs(savedFade.field.strength-.285)<1e-8,'snow is still thinning at five seconds');
+    s.snowReset(true);s.snowRestore(savedFade);
+    assert.equal(s.snow.field.strength,savedFade.field.strength,'saving mid-fade preserves the source');
+  }
 }
 assert.ok(retired>1000,'audit exercised real offscreen retirement');
-assert.ok(s.snow.field.strength>.449&&s.snow.field.strength<.451,'snow supply falls by at most two percentage points each second');
+assert.equal(s.snow.field.strength,0,'source has stopped after ten seconds');
 const thinningSave=JSON.parse(JSON.stringify(s.snowSave()));
 s.snowReset(true);s.snowRestore(thinningSave);
-assert.equal(s.snow.field.strength,thinningSave.field.strength,'saving during thinning preserves the gradual transition');
+assert.equal(s.snow.field.strength,thinningSave.field.strength,'saved still sky does not revive a front');
 s.snowRetire=retire;
 // Going underground must not locally weaken an ongoing world-wide front.
 reset();s.cam.y=600;step(0,0,180);
@@ -148,11 +178,18 @@ assert.equal(s.snow.parked.length,4,'full solver stores contact material without
 function settleInAir(air) {
   reset();s.SNOW_RATE=0;s.rain.intensity=0;
   const flake={x:2400,y:-700,vx:0,vy:53,size:.5,phase:1};
-  s.snow.grains=[flake];s.snow.mass=1;s.snowAirAt=()=>air;step(0,0,90);return flake.vy;
+  s.snow.grains=[flake];s.snow.mass=1;
+  // Feed a constant jet grid to the batched sampler and isolate it from ambient turbulence.
+  const wind=s.p4AirAll, a=s.snowAir;
+  s.p4AirAll=()=>{s.windX[0]=s.windY[0]=0;};
+  a.active=true;a.x=flake.x-a.w*a.cell/2;a.y=flake.y-a.h*a.cell/2;
+  for(let i=0;i<a.field.length;i+=4)a.field.set([air[0],air[1],1,air[2]],i);
+  step(0,0,90);s.p4AirAll=wind;s.snowAir.active=false;return flake.vy;
 }
 const calm=settleInAir([0,0,0]),crosswind=settleInAir([8,0,0]),downwash=settleInAir([0,15,0]),updraft=settleInAir([0,-120,0]);
 assert.ok(crosswind>calm*.8&&downwash>calm&&updraft< -40,'airflow preserves settling and actual updrafts');
-s.snowAirAt=()=>[0,0,0];s.SNOW_RATE=345;
+assert.ok(settleInAir([0,0,120])< -40,'jet lift can also carry a flake upward');
+s.SNOW_RATE=345;
 
 // Sparse GPU snapshots can arrive between maintenance scans. Each fresh
 // result must reach material maintenance and accounting, in order and none
@@ -183,7 +220,8 @@ s.weatherForce=4;s.weather={pcp:.65};s.weatherTune={enabled:true};s.weatherSetMo
 s.bathMode=s.PERF_DISABLE_WATER=s.PERF_DISABLE_WEATHER=false;
 s.rainScan=noop;s.rainCatchLakes=noop;s.rainAdvanceWeather=noop;
 s.rainLand=()=>{s.rain.landed++;return true;};s.liquidWGPU={simActive:true};
-s.rainReset(true,false);s.cam.x=2000;s.cam.y=-900;s.screenW=960;s.screenH=600;
+s.rainReset(true,false);s.rainContactBounds = {cells:s.rain.cells, min:Infinity, max:-Infinity, wet:false};
+s.cam.x=2000;s.cam.y=-900;s.screenW=960;s.screenH=600;
 stormTransition(dt=>s.updateParticleRain(dt),()=>s.rain.drops,v=>{s.weather.pcp=v;});
 assert.equal(s.snow.grains.length,0,'rain has no snow weather');
 const shaft={x:2400,y:s.SKY_ROWS*s.TILE+40,vx:0,vy:645,size:.5,age:0,weatherRank:.5};
@@ -198,7 +236,7 @@ catchLakes(1,false,0,0,0);
 assert.equal(caught,33,'catchment stops when the eased source finishes');
 // Priming may fill the covered view. Storm ramps and newly exposed camera
 // regions must create new weather only beyond the visible viewport in play.
-for (const speeds of [[32,53,74],[480,645,810]]) {
+for (const speeds of [[38,50,62],[480,645,810]]) {
   s.cam.x=2000;s.cam.y=-900;s.screenW=960;s.screenH=600;
   const field=s.particleWeatherState(),parts=[],births=[];
   const spawn=(x,y,size,phase)=>{const p={x,y,size,phase};parts.push(p);births.push(p);return p;};

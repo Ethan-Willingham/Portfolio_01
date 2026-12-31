@@ -4992,7 +4992,8 @@
     if (!isFinite(x) || !isFinite(y)) return false;
     var row = Math.floor(y / TILE);
     var col = Math.floor(x / TILE);
-    return tileAt(row, col) !== null;
+    var tile = tileAt(row, col);
+    return tile != null && !(tile.bore && drillBoreOpenAt(row, col, x, y));
   }
 
   // ===== Shape-matching helpers ====================================
@@ -6473,6 +6474,20 @@
       px[i] = ox[i] = dfx; py[i] = oy[i] = dfy;
       return;
     }
+    // Older body types use the frame snapshot rather than the resident
+    // substep guard. Stop at the near lip even when both ends are open.
+    var cell = tileAt(dpr1, dpc1), oldCell = dpr1 === dpr0 && dpc1 === dpc0 ? cell : tileAt(dpr0, dpc0);
+    if ((cell && cell.bore) || (oldCell && oldCell.bore)) {
+      if (!jelloWorldSolidAt(dfx, dfy)) {
+        var hit = softTerrainSweep(dfx, dfy, x, y, dpr0, dpc0, dpr1, dpc1);
+        if (hit) {
+          px[i] = ox[i] = dfx + (x - dfx) * hit.lo + hit.nx * 0.01;
+          py[i] = oy[i] = dfy + (y - dfy) * hit.lo + hit.ny * 0.01;
+          return;
+        }
+      }
+      if (!jelloWorldSolidAt(x, y)) return;
+    }
     if (!jelloWorldSolidAt(x, y)) { if (JELLO_GAP_BLOCK) jelloGapBlock(b, i); return; }
     if (b._launchVMax > JELLO_VMAX) b._launchHit = true;
     var col = Math.floor(x / TILE), row = Math.floor(y / TILE);
@@ -6620,6 +6635,19 @@
       var mx = (px[prev] + px[cur]) * 0.5, my = (py[prev] + py[cur]) * 0.5;
       if (jelloWorldSolidAt(mx, my)) {
         var col = Math.floor(mx / TILE), row = Math.floor(my / TILE);
+        var tile = tileAt(row, col);
+        if (tile.bore && b.fpx) {
+          var sx = (b.fpx[prev] + b.fpx[cur]) * 0.5, sy = (b.fpy[prev] + b.fpy[cur]) * 0.5;
+          var boxes = drillBoreSolidRects(row, col);
+          var hit = boxes && softTerrainBoreHit(boxes, sx, sy, mx, my);
+          if (hit && (hit.nx || hit.ny)) {
+            var depth = ((sx - mx) * hit.nx + (sy - my) * hit.ny) * (1 - hit.lo) + 0.01;
+            var dx = depth * hit.nx * 0.5, dy = depth * hit.ny * 0.5;
+            px[prev] += dx; py[prev] += dy; ox[prev] += dx; oy[prev] += dy;
+            px[cur] += dx; py[cur] += dy; ox[cur] += dx; oy[cur] += dy;
+          }
+          prev = cur; continue;
+        }
         var top = row * TILE, bot = top + TILE, left = col * TILE, right = left + TILE;
         var dxc = 0, dyc = 0, bestPen = 1e9;
         if (tileAt(row - 1, col) === null && my - top < bestPen)   { bestPen = my - top;   dxc = 0; dyc = -(my - top) - 0.01; }
@@ -8567,7 +8595,8 @@
     var probes = [0.5, 0.25, 0.75];
     for (var r = r0; r <= r1; r++) {
       for (var c = c0; c <= c1; c++) {
-        if (tileAt(r, c) === null) continue;
+        var tile = tileAt(r, c);
+        if (tile === null) continue;
         // Centre plus four inset quadrant probes catch a ledge before its centre
         // is deeply swallowed. Every probe is safely inside the solid tile, so
         // ordinary surface contact cannot trip this test.
@@ -8575,6 +8604,7 @@
           var fx = pr === 0 ? probes[0] : probes[pr & 1 ? 1 : 2];
           var fy = pr === 0 ? probes[0] : probes[pr <= 2 ? 1 : 2];
           var sx = (c + fx) * TILE, sy = (r + fy) * TILE;
+          if (tile.bore && drillBoreOpenAt(r, c, sx, sy)) continue;
           if (!jelloPointInRing(b, sx, sy)) continue;
           var near = jelloNearestOnRing(b, sx, sy);
           var ndx = sx - near.x, ndy = sy - near.y, d2 = ndx * ndx + ndy * ndy;
@@ -8699,11 +8729,14 @@
     var r0 = Math.floor(minY / TILE), r1 = Math.floor(maxY / TILE);
     for (var r = r0; r <= r1; r++) {
       for (var c = c0; c <= c1; c++) {
-        if (tileAt(r, c) === null) continue;
+        var tile = tileAt(r, c);
+        if (tile === null) continue;
         for (var pr = 0; pr < 5; pr++) {
           var fx = pr === 0 ? 0.5 : (pr & 1 ? 0.25 : 0.75);
           var fy = pr === 0 ? 0.5 : (pr <= 2 ? 0.25 : 0.75);
-          if (jelloPointInRing(b, (c + fx) * TILE, (r + fy) * TILE)) return true;
+          var sx = (c + fx) * TILE, sy = (r + fy) * TILE;
+          if (tile.bore && drillBoreOpenAt(r, c, sx, sy)) continue;
+          if (jelloPointInRing(b, sx, sy)) return true;
         }
       }
     }
@@ -10048,8 +10081,7 @@
       // which would shield the very slime the jet is hitting). 4px steps, <= 32 probes.
       jelloJetMaxS = Infinity;
       for (var _jos = 4; _jos <= JELLO_JET_LEN; _jos += 4) {
-        if (tileAt(Math.floor((jelloJetOY + jelloJetDY * _jos) / TILE),
-                   Math.floor((jelloJetOX + jelloJetDX * _jos) / TILE)) !== null) { jelloJetMaxS = _jos; break; }
+        if (jelloWorldSolidAt(jelloJetOX + jelloJetDX * _jos, jelloJetOY + jelloJetDY * _jos)) { jelloJetMaxS = _jos; break; }
       }
     }
     jelloJetReactT = 0;   // back-pressure coverage accumulates fresh each simulated frame
@@ -10967,7 +10999,10 @@
       for (var bi = 0; bi < jelloBodies.length; bi++) {
         var b = jelloBodies[bi];
         if (b.bboxR < visL || b.bboxL > visR || b.bboxB < visT || b.bboxT > visB) continue;
+        var clipped = typeof slimeClipDrillWalls === 'function' &&
+          slimeClipDrillWalls(b.bboxL, b.bboxT, b.bboxR, b.bboxB);
         jelloDrawBody(b);
+        if (clipped) ctx.restore();
         jelloBackdropMark(b);
       }
     } finally {
@@ -11861,18 +11896,76 @@
 
   function softTerrainBody(b) { return SOFT_TERRAIN && !!b.surfaceSlime; }
 
+  // Wake only bodies whose local contacts may have lost their support.
+  function slimeDrillBoreChanged(row, col) {
+    for (var i = 0; i < jelloBodies.length; i++) {
+      var b = jelloBodies[i];
+      if (b.bboxR + 5 < col * TILE || b.bboxL - 5 > (col + 1) * TILE ||
+          b.bboxB + 5 < row * TILE || b.bboxT - 5 > (row + 1) * TILE) continue;
+      b.sleeping = false; b.sleepFrames = 0;
+    }
+  }
+
+  // Closest solid point on a broken block. Both the rocky visitors and
+  // resident grip probes use this, including when centered in an opening.
+  function slimeBoreNearest(row, col, x, y, limit2) {
+    var boxes = drillBoreSolidRects(row, col);
+    var nearX, nearY;
+    if (!boxes) return null;
+    for (var i = 0; i < boxes.length; i++) {
+      var q = boxes[i];
+      var u = Math.max(q.l, Math.min(x, q.r)), v = Math.max(q.t, Math.min(y, q.b));
+      var d2 = (u - x) * (u - x) + (v - y) * (v - y);
+      if (d2 < limit2) { limit2 = d2; nearX = u; nearY = v; }
+    }
+    return nearX === undefined ? null : {x:nearX, y:nearY};
+  }
+
+  // Intersect the entire motion with each remnant. Two legal endpoints
+  // can straddle a thin shoulder, even when both are in the same cell.
+  function softTerrainBoreHit(boxes, ax, ay, bx, by) {
+    var left = Math.min(ax, bx), right = Math.max(ax, bx);
+    var top = Math.min(ay, by), bottom = Math.max(ay, by);
+    var first = null;
+    for (var k = 0; k < boxes.length; k++) {
+      var q = boxes[k];
+      if (right < q.l || left >= q.r || bottom < q.t || top >= q.b) continue;
+      var hit = softTerrainInterval(ax, ay, bx, by, q.l, q.t, q.r, q.b);
+      if (hit && (!first || hit.lo < first.lo)) first = hit;
+    }
+    return first;
+  }
+
+  // A skin edge can sag onto a tooth with both supporting nodes in air.
+  // Sweep its contact point from the old skin, so only those two nodes
+  // take the load and the correction never pushes through to the far side.
+  function softTerrainBoreEdge(b, a, c, boxes, h) {
+    var ax = b.px[a], ay = b.py[a], bx = b.px[c], by = b.py[c];
+    var hit = softTerrainBoreHit(boxes, ax, ay, bx, by);
+    if (!hit) return;
+    var t = (hit.lo + hit.hi) * 0.5;
+    var x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+    var sx = b._guardPX[a] * (1 - t) + b._guardPX[c] * t;
+    var sy = b._guardPY[a] * (1 - t) + b._guardPY[c] * t;
+    var entry = softTerrainBoreHit(boxes, sx, sy, x, y);
+    if (!entry || !(entry.nx || entry.ny)) return;
+    var depth = -((x - sx) * entry.nx + (y - sy) * entry.ny) * (1 - entry.lo);
+    softTerrainProject(b, a, c, t, entry.nx, entry.ny, depth + SOFT_TERRAIN_SKIN, h);
+    softTerrainReport.edges++;
+  }
+
   // Clip a segment against a closed tile. Open endpoints alone do not prove
   // that the skin between them is clear of a ledge or corner.
-  function softTerrainInterval(ax, ay, bx, by, left, top) {
+  function softTerrainInterval(ax, ay, bx, by, left, top, right, bottom) {
     var dx = bx - ax, dy = by - ay, lo = 0, hi = 1;
     var nx = 0, ny = 0;
     for (var axis = 0; axis < 2; axis++) {
       var p = axis ? ay : ax, d = axis ? dy : dx;
-      var lower = axis ? top : left, upper = lower + TILE;
-      if (Math.abs(d) < 1e-10) { if (p <= lower || p >= upper) return null; continue; }
+      var lower = axis ? top : left, upper = right === undefined ? lower + TILE : axis ? bottom : right;
+      if (Math.abs(d) < 1e-10) { if (p < lower || (p === lower && right === undefined) || p >= upper) return null; continue; }
       var a = (lower - p) / d, c = (upper - p) / d, sign = -1;
       if (a > c) { var swap = a; a = c; c = swap; sign = 1; }
-      if (a > lo) { lo = a; nx = axis ? 0 : sign; ny = axis ? sign : 0; }
+      if (a > lo || (right !== undefined && a === lo)) { lo = a; nx = axis ? 0 : sign; ny = axis ? sign : 0; }
       hi = Math.min(hi, c);
       if (lo >= hi) return null;
     }
@@ -11930,6 +12023,23 @@
     return best;
   }
 
+  function softTerrainSweep(sx, sy, x, y, oldRow, oldCol, rowAt, colAt) {
+    var r0 = Math.min(oldRow, rowAt), r1 = Math.max(oldRow, rowAt);
+    var c0 = Math.min(oldCol, colAt), c1 = Math.max(oldCol, colAt);
+    var first = null, bore = false;
+    for (var row = r0; row <= r1; row++) for (var col = c0; col <= c1; col++) {
+      var tile = tileAt(row, col);
+      if (!tile) continue;
+      var boxes = tile.bore && drillBoreSolidRects(row, col);
+      if (boxes) bore = true;
+      var hit = boxes ? softTerrainBoreHit(boxes, sx, sy, x, y) :
+        softTerrainInterval(sx, sy, x, y, col * TILE, row * TILE);
+      if (hit && (!first || hit.lo < first.lo) && (hit.nx || hit.ny)) first = hit;
+    }
+    if (first) first.bore = bore;
+    return first;
+  }
+
   function softTerrainPoint(b, i, h) {
     var px = b.px, py = b.py, guardPX = b._guardPX, guardPY = b._guardPY;
     var x = px[i], y = py[i];
@@ -11937,23 +12047,28 @@
     var sx = guardPX[i], sy = guardPY[i];
     var oldRow = Math.floor(sy / TILE), rowAt = Math.floor(y / TILE);
     var oldCol = Math.floor(sx / TILE), colAt = Math.floor(x / TILE);
-    // A point staying in one tile cannot enter through a tile face. Air is
-    // done; a solid tile still needs the same resting penetration repair.
     var sameTile = oldRow === rowAt && oldCol === colAt;
-    if (sameTile && tileAt(rowAt, colAt) === null) return true;
-    var r0 = Math.min(oldRow, rowAt), r1 = Math.max(oldRow, rowAt);
-    var c0 = Math.min(oldCol, colAt), c1 = Math.max(oldCol, colAt);
-    var first = null, time = Infinity;
-    for (var row = r0; !sameTile && row <= r1; row++) for (var col = c0; col <= c1; col++) {
-      if (tileAt(row, col) === null) continue;
-      var hit = softTerrainInterval(sx, sy, x, y, col * TILE, row * TILE);
-      if (hit && hit.lo < time && (hit.nx || hit.ny)) { first = hit; time = hit.lo; }
-    }
+    var tile = tileAt(rowAt, colAt);
+    if (sameTile && !tile) return true;
+    // A carved face can stop motion entirely inside one tile.
+    var first = !sameTile || tile.bore ? softTerrainSweep(sx, sy, x, y, oldRow, oldCol, rowAt, colAt) : null;
     if (first) {
-      var nx = first.nx, ny = first.ny;
+      var nx = first.nx, ny = first.ny, time = first.lo;
       var depth = -((x - sx) * nx + (y - sy) * ny) * (1 - time) + SOFT_TERRAIN_SKIN;
       softTerrainProject(b, i, i, 0, nx, ny, depth, h);
+      if (first.bore && (jelloWorldSolidAt(px[i], py[i]) ||
+          softTerrainSweep(sx, sy, px[i], py[i], oldRow, oldCol, Math.floor(py[i] / TILE), Math.floor(px[i] / TILE)))) {
+        // A slide against the first lip may cross another tooth. Keep
+        // only the legal part of the original motion in that case.
+        var safe = Math.max(0, time - SOFT_TERRAIN_SKIN / Math.max(0.001, Math.abs(x - sx), Math.abs(y - sy)));
+        px[i] = b.ox[i] = sx + (x - sx) * safe;
+        py[i] = b.oy[i] = sy + (y - sy) * safe;
+      }
       softTerrainReport.points++; softTerrainReport.sweeps++;
+    } else if (tile && tile.bore) {
+      if (!jelloWorldSolidAt(x, y)) return true;
+      if (jelloWorldSolidAt(sx, sy)) return false;
+      px[i] = b.ox[i] = sx; py[i] = b.oy[i] = sy;
     } else if (sameTile || jelloWorldSolidAt(x, y)) {
       var face = softTerrainFace(x, y, sx, sy, Math.floor(y / TILE), Math.floor(x / TILE));
       if (!face) return false;
@@ -11973,7 +12088,14 @@
       var r0 = Math.floor(Math.min(ay, by, say, sby) / TILE), r1 = Math.floor(Math.max(ay, by, say, sby) / TILE);
       var c0 = Math.floor(Math.min(ax, bx, sax, sbx) / TILE), c1 = Math.floor(Math.max(ax, bx, sax, sbx) / TILE);
       for (var row = r0; row <= r1; row++) for (var col = c0; col <= c1; col++) {
-        if (tileAt(row, col) === null) continue;
+        var tile = tileAt(row, col);
+        if (tile === null) continue;
+        var boxes = tile.bore && drillBoreSolidRects(row, col);
+        if (boxes) {
+          softTerrainBoreEdge(b, a, c, boxes, h);
+          ax = px[a]; ay = py[a]; bx = px[c]; by = py[c];
+          continue;
+        }
         // Corner eligibility depends only on this tile's four neighbors.
         // Query each once while retaining the same corner correction order.
         var leftOpen = tileAt(row, col - 1) === null, rightOpen = tileAt(row, col + 1) === null;

@@ -873,9 +873,7 @@
       markTerrainCleared(cell.r, cell.c, tile);
       paydirtCollect(oreType, cell.r, cell.c);
       forgeStoneDrop(oreType);
-      // Physical debris: reuse the mine-break chips/grit/dust per cleared
-      // cell, so the blast throws colored rubble that bounces and settles.
-      try { spawnMineBreak(cell.r, cell.c, tile); } catch (e) {}
+      // markTerrainCleared already released the debris for this cell.
     }
 
     // A large crate can fail to fit even if smaller finds later in the

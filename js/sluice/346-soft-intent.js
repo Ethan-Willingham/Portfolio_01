@@ -38,7 +38,7 @@
     for (var k = 0; k < b.ringN; k++) {
       var p = b.ring[k], near = surfaceSlimeTerrainNear(b.px[p], b.py[p], SOFT_INTENT_GRIP_RANGE + 1);
       var bond = m.anchors[p];
-      if (bond && tileAt(bond.r, bond.c) && bond.nx * m.dir < -0.65) { wall = bond; supported = true; }
+      if (bond && surfaceSlimeGripSolid(bond) && bond.nx * m.dir < -0.65) { wall = bond; supported = true; }
       if (!near || near.ny > 0.6) continue;
       if (near.ny < -0.55) { supported = true; floorY = near.y; }
       if (near.nx * m.dir < -0.65 && (b.px[p] - b.cx) * m.dir > 0 &&
@@ -180,7 +180,7 @@
         anchor.r = Math.floor((supportY - anchor.ny * 0.7) / TILE);
         anchor.c = Math.floor((supportX - anchor.nx * 0.7) / TILE);
       }
-      if (anchor && (!tileAt(anchor.r, anchor.c) ||
+      if (anchor && (!surfaceSlimeGripSolid(anchor) ||
           Math.hypot(anchor.x - b.px[p], anchor.y - b.py[p]) > breakRange)) {
         m.anchors[p] = anchor = null; intent.search[p] = 0.12; intent.slips++;
       }

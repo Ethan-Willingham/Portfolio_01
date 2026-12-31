@@ -84,6 +84,15 @@
       for (var d = depth; d < end; d++) {
         var t = tileAt(SKY_ROWS+d,c);
         if (!t || t.type !== 'stone') return false;
+        // A cut entering the water adds space outside the rectangular
+        // resting rows. Keep those particles at their real positions.
+        if (t.bore) {
+          var open = drillBoreRows(SKY_ROWS + d, c);
+          if (d === depth && depth && open[0]) return false;
+          var sides = (rainLakeDepth(lake, c - 1) > d ? 1 : 0) |
+            (rainLakeDepth(lake, c + 1) > d ? 0x80000000 : 0);
+          if (sides) for (var y = 0; y < TILE; y++) if (open[y] & sides) return false;
+        }
       }
     }
     return true;

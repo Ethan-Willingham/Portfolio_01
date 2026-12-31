@@ -4,6 +4,19 @@
   // inside the same window. The shared contour cache detects tile edits and
   // newly discovered air, hiding sealed pockets until a tunnel reaches them.
   var liquidTerrainRender = null;
+  function liquidDrillBoreChanged(r, c) {
+    liquidWakeForDig(r, c);
+    var m = liquidTerrainRender;
+    if (!m || r < m.r0 || c < m.c0 || r > m.r1 || c > m.c1) return;
+    // Include the six-pixel overhang at the mouth and the contact band.
+    var x = (c - m.c0) * TILE, y = (r - m.r0) * TILE;
+    var p = m.pending || (m.pending = {x:x, y:y, right:x, bottom:y});
+    p.x = Math.max(0, Math.min(p.x, x - 13));
+    p.y = Math.max(0, Math.min(p.y, y - 13));
+    p.right = Math.min(m.canvas.width, Math.max(p.right, x + TILE + 13));
+    p.bottom = Math.min(m.canvas.height, Math.max(p.bottom, y + TILE + 13));
+  }
+
   function liquidTerrainRenderMask() {
     // Keep the texture size fixed while panning. Independent floor/ceil
     // bounds resized it at fractional tile crossings, recreating the GPU
@@ -22,18 +35,46 @@
       var cv = document.createElement('canvas');
       m = liquidTerrainRender = { canvas: cv, ctx: cv.getContext('2d'), revision: 0 };
     }
-    if (m.path === path && m.c0 === c0 && m.r0 === r0 && m.c1 === c1 && m.r1 === r1) return m;
+    var sameWindow = m.world === world && m.path === path &&
+      m.c0 === c0 && m.r0 === r0 && m.c1 === c1 && m.r1 === r1;
+    if (sameWindow && !m.pending) return m;
+    var patch = sameWindow ? m.pending : null;
+    m.pending = null;
+    m.patch = patch;
+    m.world = world;
     m.path = path; m.c0 = c0; m.r0 = r0; m.c1 = c1; m.r1 = r1;
     m.x = c0 * TILE; m.y = r0 * TILE;
     var w = (c1 - c0 + 1) * TILE, h = (r1 - r0 + 1) * TILE;
     m.openPath = new Path2D(path);
     if (m.y < SKY_ROWS * TILE) m.openPath.rect(m.x, m.y, w, SKY_ROWS * TILE - m.y);
     if (r0 <= SKY_ROWS && r1 >= SKY_ROWS) m.openPath.addPath(buildSurfaceVoidMouthPath(c0, c1));
+    // The cached terrain still owns the unbroken shoulders. The separately
+    // drawn bore has a clockwise mouth that overlaps the wobbled tunnel rim.
+    for (var r = Math.max(SKY_ROWS, r0); r <= r1 && r < TOTAL_ROWS; r++) {
+      var row = world[r];
+      if (!row) continue;
+      for (var c = Math.max(0, c0); c <= c1 && c < COLS; c++) {
+        if (row[c] && row[c].bore) m.openPath.addPath(drillBorePath(r, c, true));
+      }
+    }
     // One texel per world pixel, independent of display DPR and zoom.
     if (m.canvas.width !== w) m.canvas.width = w;
     if (m.canvas.height !== h) m.canvas.height = h;
     var mc = m.ctx;
     mc.setTransform(1, 0, 0, 1, 0, 0);
+    // Advancing the bit does not invalidate an entire screen-sized texture.
+    // Repaint the changed block and the little reflection map stored in blue.
+    if (patch) {
+      patch.width = patch.right - patch.x;
+      patch.height = patch.bottom - patch.y;
+      patch.mapWidth = w / TILE;
+      patch.mapHeight = h / TILE;
+      mc.save();
+      mc.beginPath();
+      mc.rect(patch.x, patch.y, patch.width, patch.height);
+      mc.rect(0, 0, patch.mapWidth, patch.mapHeight);
+      mc.clip();
+    }
     mc.clearRect(0, 0, w, h);
     mc.save();
     mc.translate(-m.x, -m.y);
@@ -65,6 +106,7 @@
     mc.fillStyle = '#00f';
     mc.fill(m.openPath);
     mc.restore();
+    if (patch) mc.restore();
     m.revision++;
     return m;
   }

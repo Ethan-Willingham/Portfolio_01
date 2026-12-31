@@ -58,16 +58,11 @@
     if (s.shelves) return s.shelves;
     var pair = new Path2D();
     for (var side = -1; side <= 1; side += 2) {
-      var grain = s.grain[side > 0 ? 13 : 3];
-      var lip = 5.5 + grain * 0.85;
-      pair.moveTo(-6, side * 17);
-      pair.lineTo(-6, side * lip);
-      pair.lineTo(0.6, side * lip);
-      pair.lineTo(2.3, side * (lip + 1.2));
-      pair.lineTo(2.1, side * 8.5);
-      pair.lineTo(4.6 + grain, side * 10.8);
-      pair.lineTo(5.1, side * 13.1);
-      pair.lineTo(9 + grain, side * 17);
+      pair.moveTo(-6, side * 16);
+      for (var i = 0; i <= 32; i++) {
+        var v = side * i * .5;
+        pair.lineTo(drillLedge(s, v), v);
+      }
       pair.closePath();
     }
     s.shelves = pair;
@@ -85,6 +80,13 @@
     ctx.restore();
   }
 
+  function restoreDrillWall(patch) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(patch.sheet, 0, 0, patch.side, patch.side, patch.x, patch.y, patch.side, patch.side);
+    ctx.restore();
+  }
+
   // The sides of the opening extend into empty space. Only the nose of
   // the cut gets a contact shadow. Its mouth stays open to the tunnel.
   function openDrillCut(s, path, depth, patch) {
@@ -96,10 +98,7 @@
       ctx.clip(mouth, 'evenodd');
     }
     if (patch) {
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(patch.sheet, 0, 0, patch.side, patch.side, patch.x, patch.y, patch.side, patch.side);
-      ctx.restore();
+      restoreDrillWall(patch);
     } else if (s.moon) {
       // Keep the wrapped column transform. The lunar wall is an atlas
       // rendered at the rock pass, never the sky behind the whole scene.
@@ -120,6 +119,7 @@
     shade.addColorStop(1, 'rgba(6,5,9,.38)');
     ctx.fillStyle = shade;
     ctx.fillRect(0, -16, TILE, TILE);
+    shadeDrillSocket(s, path, depth);
     ctx.restore();
   }
 
@@ -206,6 +206,7 @@
     f.progress = Math.max(f.progress, depth);
     b.progress = Math.max(b.progress, s.progress);
     s.mark = f;
+    if (!tile.ownDebris) drillBoreChanged(d.r, d.c);
   }
 
   function drawDrillBore(r, c, tile, patch) {
@@ -219,7 +220,9 @@
       return;
     }
     var faces = tile.bore.faces, live = !tile.ownDebris && drillAnim.stroke;
+    var entrances = 0;
     for (var dir in faces) {
+      entrances++;
       var f = faces[dir];
       if (live && live.mark === f) {
         drawDrillFace(live, f, patch);
@@ -233,5 +236,13 @@
         drillBoreShapes.set(f, shape);
       }
       drawDrillFace(shape, f, patch);
+    }
+    if (entrances > 1 && patch) {
+      // A fault struck from another side must never paint across an
+      // older opening. Reveal one continuous wall through their union.
+      ctx.save();
+      ctx.clip(drillBorePath(r, c));
+      restoreDrillWall(patch);
+      ctx.restore();
     }
   }

@@ -144,16 +144,41 @@
     return -3.2+opening*(.65+day*6.8);
   }
   var snowSkyExposure = new Map();
+  function snowDrillBoreChanged(r, c) {
+    if (!worldSnowEnabled) return;
+    snowSkyExposure.clear();
+    // The physical grains wake with the water. The weather landing bed
+    // can lose its footing even before a newer particle snapshot arrives.
+    // Invalidate its key, letting a sliced search finish without restarting
+    // all the other piles on each tooth of the drill.
+    if (snowSupportJob) snowSupportJob.key = null;
+    if (r * TILE <= snow.bed.snowMaxY + 2 && (r + 1) * TILE >= snow.bed.snowMinY) snow.bedKey = null;
+  }
   function snowOpenSky(x, y) {
     var col = Math.floor(x / TILE), row = Math.floor(y / TILE);
     if (row < SKY_ROWS) return true;
-    var key = row * COLS + col;
-    if (snowSkyExposure.has(key)) return snowSkyExposure.get(key);
-    var open = true;
-    for (var r = row; r >= SKY_ROWS; r--) {
-      if (liquidWorldSolidAt(x, r * TILE + 0.5)) { open = false; break; }
+    // Cache the columns of sky reaching the top of this tile. A pocket
+    // drilled in from the side can still have a roof over part of it.
+    var key = row * COLS + col, open = snowSkyExposure.get(key);
+    if (open === undefined) {
+      open = -1;
+      for (var r = row; r >= SKY_ROWS && open; r--) {
+        var above = tileAt(r, col);
+        if (above && above.bore) {
+          if (r === row) continue;
+          var rows = drillBoreRows(r, col);
+          for (var i = 0; i < TILE && open; i++) open &= rows[i];
+        } else if (liquidWorldSolidAt(x, r * TILE + 0.5)) open = 0;
+      }
+      snowSkyExposure.set(key, open);
     }
-    snowSkyExposure.set(key, open); return open;
+    var bit = 1 << (Math.floor(x) - col * TILE);
+    if (!(open & bit)) return false;
+    var here = tileAt(row, col);
+    if (!here || !here.bore) return true;
+    var cut = drillBoreRows(row, col);
+    for (var j = Math.floor(y) - row * TILE; j >= 0; j--) if (!(cut[j] & bit)) return false;
+    return true;
   }
   // Sum of a grain radius and a water particle radius, rounded for
   // contact slop. Keep in step with wetGrain in liquid-wgpu.js.
@@ -205,6 +230,22 @@
     return true;
   }
   function snowContactRadius() { return LIQUID_CELL / Math.sqrt(LIQUID_SNOW_DENSITY) * 0.5; }
+  // The phone fallback uses liquidMoveParticle's slightly larger terrain
+  // ring. Its first grain must support the next one at the same height
+  // where it landed, including on the floor of a drilled pocket.
+  function snowTerrainRadius() {
+    return typeof isMobile !== 'undefined' && isMobile && !(liquidWGPU && liquidWGPU.simActive) ?
+      LIQUID_CELL * LIQUID_PDELTA * 0.85 : snowContactRadius();
+  }
+  function snowGroundAt(x, bottom) {
+    if (liquidWorldSolidAt(x, bottom)) return true;
+    // A narrow step can carry a grain on either lower diagonal even
+    // when its bottom probe hangs over the edge. Only cuts need this.
+    var tile = typeof drillBoreRows === 'function' && tileAt(Math.floor(bottom / TILE), Math.floor(x / TILE));
+    if (!tile || !tile.bore) return false;
+    var radius = snowTerrainRadius(), d = radius * Math.SQRT1_2;
+    return liquidWorldSolidAt(x - d, bottom - radius + d) || liquidWorldSolidAt(x + d, bottom - radius + d);
+  }
   var snowSupportPoints = new Float64Array(0);
   var snowSupportNext = new Int32Array(0), snowSupportQueue = new Int32Array(0);
   function snowSupportDistance() { return snowContactRadius() * 2 + 0.25; }
@@ -230,7 +271,7 @@
     var reach = snowSupportDistance(), reach2 = reach * reach;
     var cell = Math.max(LIQUID_CELL, reach), width = Math.ceil(COLS * TILE / cell) + 1;
     var count = liquidCount, types = liquidType, xs = liquidX, ys = liquidY;
-    var floor = Math.floor, solid = liquidWorldSolidAt, groundReach = snowContactRadius() + 0.3;
+    var floor = Math.floor, solid = snowGroundAt, groundReach = snowTerrainRadius() + 0.3;
     // Every point/link/queue slot below is written before use. Retain only
     // scratch capacity between builds; logical counts never include its tail.
     if (snowSupportNext.length < count) {
@@ -401,14 +442,14 @@
       if (snowJobEpoch === 0) { snowJobStamps.fill(0); snowJobEpoch = 1; }
     }
     snowSupportJob = { key: key, count: n, cell: cell, width: width, reach: reach, reach2: reach * reach,
-      groundReach: snowContactRadius() + 0.3, pruneCells: pruneCells, direct: direct, epoch: snowJobEpoch,
+      groundReach: snowTerrainRadius() + 0.3, pruneCells: pruneCells, direct: direct, epoch: snowJobEpoch,
       baseCol: baseCol, baseRow: baseRow, span: span, heads: direct ? null : new Map(), bed: snowEmptyBed(),
       phase: 0, cursor: 0, q: 0, queued: 0, inserted: [] };
   }
   function snowSupportJobStep(budgetMs) {
     var job = snowSupportJob;
     if (!job) return;
-    var deadline = performance.now() + budgetMs, floor = Math.floor, solid = liquidWorldSolidAt;
+    var deadline = performance.now() + budgetMs, floor = Math.floor, solid = snowGroundAt;
     var points = snowJobPoints, coords = snowJobCoords, next = snowJobNext, queue = snowJobQueue;
     var heads = snowJobHeads, stamps = snowJobStamps, epoch = job.epoch, direct = job.direct, map = job.heads;
     var cell = job.cell, width = job.width, reach = job.reach, reach2 = job.reach2, work = 0;
@@ -494,7 +535,7 @@
     return false;
   }
   function snowSupported(x, y, bed) {
-    return liquidWorldSolidAt(x, y + snowContactRadius() + 0.3) ||
+    return snowGroundAt(x, y + snowTerrainRadius() + 0.3) ||
       snowTouchesBed(x, y, bed || snow.bed, snowSupportDistance());
   }
   function snowBedContact(x, y) {
@@ -553,7 +594,7 @@
     // Only deposited or rig-contact material can thaw, including stored snow.
     // Do not leave removed/lofted grains in this frame's landing surface.
     // Maintenance does not query support; build only the final landing surface.
-    // The same snapshot and particle set always produce the same bed.
+    // The same snapshot, particle set and terrain produce the same bed.
     var bedKey = generation + ':' + liquidMutationSeq;
     if (!deferBed) { snow.bed = snowBuildSupport(); snow.bedKey = bedKey; snowSupportJob = null; }
     else if (bedKey !== snow.bedKey && !snowSupportJob) snowSupportJobStart(bedKey);
@@ -634,7 +675,7 @@
       if (clear && low + radius >= 0) {
         // The world's few sky rows can hold a tile. A path this short crosses
         // two of them each way at most.
-        var c0 = Math.floor((l - 0.01) / TILE), c1 = Math.floor((rt + 0.01) / TILE), r0 = Math.floor((t + radius - 0.01) / TILE), r1 = Math.floor((low + radius + 0.01) / TILE);
+        var c0 = Math.floor((l - radius - 0.01) / TILE), c1 = Math.floor((rt + radius + 0.01) / TILE), r0 = Math.floor((t - radius - 0.01) / TILE), r1 = Math.floor((low + radius + 0.01) / TILE);
         for (var r = r0 < 0 ? 0 : r0; r <= r1 && clear; r++) {
           var row = world[r];
           if (row && (row[c0] !== null || row[c1] !== null)) clear = false;
@@ -652,14 +693,41 @@
       }
     }
   }
+  // Keep the usual single floor probe everywhere except at a cut. There
+  // even a narrow lip can stop a flake from the side or from above.
+  function snowFlakeNearBore(p, dt, radius) {
+    var x = p.x + p.vx * dt, y = p.y + p.vy * dt;
+    var c0 = Math.floor((Math.min(p.x, x) - radius) / TILE), c1 = Math.floor((Math.max(p.x, x) + radius) / TILE);
+    var r0 = Math.floor((Math.min(p.y, y) - radius) / TILE), r1 = Math.floor((Math.max(p.y, y) + radius) / TILE);
+    for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) {
+      var t = tileAt(r, c);
+      if (t && t.bore) return true;
+    }
+    return false;
+  }
+  function snowFlakeBlocked(x, y, radius, cut) {
+    if (liquidWorldSolidAt(x, y + radius)) return true;
+    if (!cut) return false;
+    var d = radius * Math.SQRT1_2;
+    return liquidWorldSolidAt(x, y) || liquidWorldSolidAt(x, y - radius) ||
+      liquidWorldSolidAt(x - radius, y) || liquidWorldSolidAt(x + radius, y) ||
+      liquidWorldSolidAt(x - d, y - d) || liquidWorldSolidAt(x + d, y - d) ||
+      liquidWorldSolidAt(x - d, y + d) || liquidWorldSolidAt(x + d, y + d);
+  }
   // One flake near something it may touch. True when it leaves the air.
   function snowFlakeStep(p, dt, steps, minerHull, surf) {
-    var remove = false;
+    var remove = false, radius = snowContactRadius();
+    var cut = snowFlakeNearBore(p, dt, Math.max(radius, SNOW_WATER_GAP));
+    if (cut) {
+      // Match the receiving solver's footprint and sweep with subpixel
+      // steps. A two-pixel weather stride can skip a thin uncut ridge.
+      radius = snowTerrainRadius();
+      steps = Math.max(steps, Math.ceil(Math.hypot(p.vx, p.vy) * dt / (radius * 0.5)));
+    }
     for (var step = 0; step < steps; step++) {
       var nx = p.x + p.vx * dt / steps, ny = p.y + p.vy * dt / steps;
 
-      var radius = snowContactRadius();
-      var floor = liquidWorldSolidAt(nx, ny + radius);
+      var floor = snowFlakeBlocked(nx, ny, radius, cut);
       var bed = p.vy >= 0 && snowBedContact(nx, ny);
       var hull = minerHull && rigHullContains(minerHull, nx, ny, 0);
       var probe = ny + SNOW_WATER_GAP;
@@ -670,7 +738,8 @@
         var top = snowWaterSurface(nx, probe);
         // The sweep can cross a thin film in the last pixel of a row.
         if (crossedRow) top = Math.min(top, snowWaterSurface(nx, p.y + SNOW_WATER_GAP));
-        if (top <= probe && !liquidWorldSolidAt(nx, top - SNOW_WATER_GAP)) {
+        if (top <= probe && !liquidWorldSolidAt(nx, top - SNOW_WATER_GAP) &&
+            (!cut || (!floor && top >= p.y && !snowFlakeBlocked(nx, top - SNOW_WATER_GAP, radius, true)))) {
           // Atmospheric flakes add one quiet particle right at the waterline.
           // At capacity, land as physical snow and let it float until thaw.
           p.x = nx; p.y = top - SNOW_WATER_GAP; p.vy = 0;
@@ -692,7 +761,7 @@
           for (var bisect = 0; bisect < 8; bisect++) {
             var mid = (lo + hi) * 0.5;
             var tx = p.x + (nx - p.x) * mid, ty = p.y + (ny - p.y) * mid;
-            if (liquidWorldSolidAt(tx, ty + radius) || (bed && snowBedContact(tx, ty))) hi = mid;
+            if (snowFlakeBlocked(tx, ty, radius, cut) || (bed && snowBedContact(tx, ty))) hi = mid;
             else lo = mid;
           }
           p.x += (nx - p.x) * lo; p.y += (ny - p.y) * lo;
