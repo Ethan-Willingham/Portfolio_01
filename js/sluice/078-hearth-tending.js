@@ -95,7 +95,7 @@
         h.dose += push;
         if (h.dose >= 0.22) {
           if (t.sound <= 0) {
-            sfxPlay('air-pulse', { gain: 0.1 + 0.14 * fold, rate: 0.78 + 0.28 * fold });
+            sfxPlay('hearth-bellows', { gain: .14 + .34 * fold, rate: 1.19 - .27 * fold, pan: -.36 });
             t.sound = 0.20;
           }
           h.dose %= 0.22;
@@ -128,7 +128,7 @@
       if (!h.moved) {
         hearthPump('boiler'); t.air = hearthBeds.boiler.air;
         t.fold = 0.86; t.rebound = 0;
-        sfxPlay('air-pulse', { gain: 0.23, rate: 0.88 });
+        sfxPlay('hearth-bellows', { gain: .44, rate: .94, pan: -.36 });
       }
     } else {
       // Finish the last short sweep even if pointerup arrives before a frame.
@@ -183,7 +183,7 @@
       if (b.heat > t.hot) t.hot += (b.heat - t.hot) * 0.42;
       if (closing > 48 && t.sound <= 0) {
         if (b.lit) hearthSparks(bed, px, py, 4, Math.min(1.5, closing / 185));
-        sfxPlay('amb-oneshot-metal-tick', { gain: 0.26, rate: 1.15 }); t.sound = 0.12;
+        sfxPlay('hearth-coal', { gain: Math.min(.35, .12 + closing / 1350), rate: 1.22, pan: -.28 }); t.sound = 0.12;
       }
     }
     for (var k = 0; k < bed.ash.length; k++) {
@@ -212,7 +212,7 @@
       t.angle += t.spin * step;
       if (t.angle <= 0 || t.angle >= HEARTH_OPEN_ANGLE) {
         if (Math.abs(t.spin) > 0.85 && bathMode && t.sound <= 0) {
-          sfxPlay('footstep-metal', { gain: Math.min(0.4, Math.abs(t.spin) * 0.08), rate: 0.73 });
+          sfxPlay('metal-latch', { gain: Math.min(.38, Math.abs(t.spin) * .07), rate: .77, pan: -.33 });
           t.sound = 0.13;
         }
         t.angle = Math.max(0, Math.min(HEARTH_OPEN_ANGLE, t.angle));

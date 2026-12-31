@@ -47,8 +47,17 @@
       var down = (SKY_ROWS + 50) * TILE;                  // ~50 blocks deep: prefer underground for the next cue
       var up   = (SKY_ROWS + 48) * TILE;                  // ~48 blocks: prefer surface cues again (hysteresis)
       var underground = (_audio.mode === 'underground') ? (player.y > up) : (player.y > down);
-      var mode = underground ? 'underground' : 'towns';
-      if (mode !== _audio.mode) { SluiceAudio.setMusic(mode); _audio.mode = mode; _audio.depthRows = -1; }
+      // Give the mine, town and open valley different playlists. Short
+      // trips across a boundary never interrupt a song or restart a gap.
+      var inShop = shopOpen || shopState !== 'closed';
+      var outsideTown = Math.abs(player.x / TILE - DECK_CENTER_COL);
+      var travel = outsideTown > (_audio.mode === 'travel' ? 35 : 46) || lunarAltitude() > 60;
+      var mode = bathMode || inShop ? 'towns' : underground ? 'underground' :
+        (travel && player.y < (SKY_ROWS + 4) * TILE ? 'travel' : 'towns');
+      if (SluiceAudio.listen) SluiceAudio.listen(inShop ? 'desk' : bathMode ? 'bath' : 'mine',
+        drillSfxActive || !!siphon.flow || liveBombs.length > 0 || !!p3Watch,
+        player.fuel < .3 * maxFuel || player.hull < .3 * getMaxHull());
+      if (mode !== _audio.mode || SluiceAudio.musicMode() !== mode) { SluiceAudio.setMusic(mode); _audio.mode = mode; _audio.depthRows = -1; }
 
       // Low-fuel / low-hull stings (Affect): ONE sting per excursion below
       // the 30% warning band. Warning SFX stay immediate; L4 is eligible for
@@ -107,7 +116,7 @@
           zone = zLayer.dangerous ? 'magma' : (zRows < 60) ? 'shallow' : (zRows < 130) ? 'mid' : 'deep';
         }
         if (bathMode) zone='banya';
-        else if (lunarAltitude()>60) zone=null;
+        else if (lunarAltitude()>60) zone='moon';
         if (zone !== _audio.zone || SluiceAudio.sfx.ambience.zone() !== zone) { SluiceAudio.sfx.ambience.setZone(zone); _audio.zone = zone; }
       }
 
@@ -115,44 +124,54 @@
       // idle hum while parked, the drive loop while rolling, pitch by speed.
       // sfxLoop is a per-frame drive — the engine watchdog self-silences it
       // the moment these calls stop (pause, shop, death, rover ride).
-      var inShop = shopOpen || (typeof shopState !== 'undefined' && shopState !== 'closed');
+      var seated = !bathMode && !inShop && !roverMode;
       // Resolve the jet after movement and drill initiation. Drilling can
       // return early from update(), so this also cuts an existing flight
       // voice immediately when the drill takes over. Bite-through glides
       // and brief ground-flag flicker in a tunnel never count as flight.
       if (SluiceAudio.flight) {
-        SluiceAudio.flight({ spool: rocketJetVisible() ? 1 : player.divePower || 0, fx: player.fx, dt: dt });
+        SluiceAudio.flight({ spool: !seated || drilling || player.drillGlideT > 0 ? 0 : rocketJetVisible() ? 1 : player.divePower || 0, fx: player.fx, dt: dt });
       }
-      if (inShop && drillSfxActive) {
+      if (!seated && drillSfxActive) {
         SluiceAudio.sfx.drill.stop(); drillSfxActive = false; drillSfxMat = null;
       }
       // Mining can retain the entry velocity while locking the rig in place.
       // That stale velocity must not keep the ground drive sounding either.
-      if (!inShop && !roverMode && !drilling && !(player.drillGlideT > 0) && player.onGround) {
-        var spd = Math.abs(player.vx);
-        if (spd > 26) {
-          sfxLoop('rig-drive', {
-            gain: Math.min(1, (spd - 20) / 130),
-            pitch: 0.85 + 0.45 * Math.min(1, spd / 240)
-          });
-        } else {
-          sfxLoop('rig-hum', { gain: 1 });
-        }
+      var planted = seated && !drilling && !drillSfxActive && !(player.drillGlideT > 0) && player.onGround;
+      var spd = Math.abs(player.vx), roll = planted ? Math.min(1, Math.max(0, (spd - 8) / 155)) : 0;
+      if (roll > 0) {
+        var load = player.softLoad || 0;
+        var sand = load * (player.softSand || 0), powder = load - sand;
+        var speed = Math.min(1, spd / 245), slip = player.softPlow || 0;
+        sfxLoop('rig-drive', {gain:Math.sqrt(roll) * (1 - .37 * load),
+          pitch:.65 + .58 * speed + .08 * slip, filter:2650 - 1250 * powder, ramp:.085});
+        var push = Math.sqrt(roll) * (.46 + .21 * slip);
+        if (powder > .04) sfxLoop('track-snow', {gain:push * Math.sqrt(powder), pitch:.83 + .34 * speed});
+        else sfxStopLoop('track-snow', 90);
+        if (sand > .04) sfxLoop('track-gravel', {gain:push * Math.sqrt(sand), pitch:.77 + .4 * speed});
+        else sfxStopLoop('track-gravel', 90);
+      } else {
+        sfxStopLoop('rig-drive', 75); sfxStopLoop('track-snow', 88); sfxStopLoop('track-gravel', 88);
+      }
+      if (planted && roll < .65) {
+        // Let a stationary rig settle to a soft idle instead of droning
+        // over the environment while the player reads or plans a route.
+        _audio.idle = Math.min(15, (_audio.idle || 0) + dt);
+        sfxLoop('rig-hum', {gain:(.36 + .45 * Math.exp(-_audio.idle / 3)) * (1 - roll), ramp:.22});
+      } else {
+        _audio.idle = 0; sfxStopLoop('rig-hum', 95);
       }
 
       if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
-        // Reuse the hose voice only at the grate. Existing liquid tools
-        // keep priority, and the pump falls silent when the rig leaves.
-        if (washBed && washBed.count>washBed.grains && playerOnSluicePlatform() && !siphon.flow && !siphon.dump) {
-          var flow=Math.min(1,(washBed.count-washBed.grains)/6000);
-          sfxLoop('fuel-fill',{gain:.08+.09*flow,pitch:.83+.18*flow,filter:1780,ramp:.14});
-        }
+        washAudioTick();
         var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));
         var breeze=Math.abs(surfaceWind.current||0)*outside*(1-lunarEase((lunarAltitude()-43)/17));
         var jet=p4Fan.power;
-        var windGain=.17*breeze*breeze+.24*jet;
-        if(windGain>.002)sfxLoop('fall-wind',{gain:windGain,pitch:.7+.41*breeze+.7*jet,
-          filter:850+breeze*1800+jet*2500,ramp:jet>.04 ? .055 : .22});
+        if(breeze>.08)sfxLoop('fall-wind',{gain:.16*breeze*breeze,pitch:.68+.4*breeze,
+          filter:780+breeze*1500,ramp:.28});
+        else sfxStopLoop('fall-wind',200);
+        if(jet>.02)sfxLoop('air-hose',{gain:.48*jet,pitch:.84+.26*jet,filter:1150+jet*2020,ramp:.06});
+        else sfxStopLoop('air-hose',55);
         // Count water in the small ring just outside the rig's hull.
         // Hysteresis prevents a lone drop starting a chain of splashes.
         if(worldRainEnabled && rain.waterCells!==_audio.lastCells){
@@ -443,6 +462,18 @@
     }
     if (typeof p3Refresh === 'function') p3Refresh();
     if (perfFrameSamples.length && (p3Pane || cargoManifestOpen || ledgerOpen)) resetFrameRateReadout();
+    // These panes freeze the world before audioUpdate runs. Park its
+    // mechanisms immediately and hold new songs until play resumes.
+    if (p3Pane || cargoManifestOpen || ledgerOpen) {
+      if (!_audio.reading && window.SluiceAudio) {
+        _audio.reading = true;
+        SluiceAudio.stopActionSfx();
+        drillSfxActive = false; drillSfxMat = null;
+        SluiceAudio.listen('desk', false, false);
+      }
+      if (p3Pane && ['counter','supply','rig','exhaust','earth'].includes(p3Pane) && window.SluiceAudio)
+        SluiceAudio.sfx.ambience.setZone('station');
+    } else _audio.reading = false;
     if (p3Pane) {
       if(typeof gamepadTick==='function')gamepadTick(dt);
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);

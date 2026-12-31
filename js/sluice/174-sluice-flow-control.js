@@ -15,7 +15,7 @@
     var now=performance.now();
     if (Math.floor(next/25)!==Math.floor(old/25) && now>=sluiceFlowTickAt) {
       sluiceFlowTickAt=now+65;
-      sfxPlay('ui-click',{gain:.16,rate:.88+next*.002});
+      sfxPlay('metal-latch',{gain:.12,rate:1.1+next*.002});
       if (typeof _hapPulse==='function') _hapPulse(.04,.14,16);
     }
     // A long drag may produce hundreds of samples. Save its final setting.

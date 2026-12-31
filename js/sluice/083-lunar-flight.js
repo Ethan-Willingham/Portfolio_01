@@ -35,7 +35,7 @@
     } else if (d.k>=3) {
       var repeat=m.pickup && m.pickup.k===d.k;
       m.pickup={k:d.k, count:repeat?m.pickup.count+1:1, left:1.65};
-      sfxPlay('ore-pickup',{gain:.5,pitch:.9+.08*(d.k-3)});
+      sfxPlay('ore-pickup',{gain:.6,rate:.9+.08*(d.k-3),delay:.075});
     }
     m.dirty=true;
     m.dig=null;
@@ -224,18 +224,25 @@
   function lunarAudio(dt) {
     var m=lunar, p=m.rig, ds=drillSfx();
     if (!window.SluiceAudio) return;
-    if (SluiceAudio.sfx && SluiceAudio.sfx.ambience && SluiceAudio.sfx.ambience.zone())
-      SluiceAudio.sfx.ambience.setZone(null);
+    SluiceAudio.listen('moon', !!m.dig, false);
+    if (SluiceAudio.musicMode() !== 'travel') {
+      SluiceAudio.setMusic('travel'); SluiceAudio.setDepth(0); SluiceAudio.fall(false);
+    }
+    SluiceAudio.sfx.ambience.setZone('moon');
     if (SluiceAudio.flight) SluiceAudio.flight({spool:m.depart?Math.max(m.flight.power,m.flight.heat*.6):Math.max(p.thrustSpool,p.divePower),fx:p.fx,dt:dt});
     if (m.depart && !m.flight.quiet) {
       var t=m.flight.t;
       var air=lunarEase((t-2.02)/1.13)*(1-lunarEase((t-3.71)/1.65));
-      if (air>.001) sfxLoop('fall-wind',{gain:.75*air,pitch:.71+.61*air,filter:800+3600*air,ramp:.065});
+      if (air>.001) sfxLoop('air-hose',{gain:.75*air,pitch:.71+.61*air,filter:800+3600*air,ramp:.065});
     }
-    if (ds && m.dig) {
-      ds.start(LUNAR_SFX[m.dig.k]); ds.setProgress(m.dig.progress); m.sounding=true;
+    if (ds && m.dig && !m.dig.reseating && !(m.dig.wide && m.dig.align < .55)) {
+      ds.start(LUNAR_SFX[m.dig.k], drillModel(upgrades.drillLevel).wheel ? 'wheel' : 'drum');
+      if (!m.sounding) ds.setSpeed(Math.sqrt(drillModel(upgrades.drillLevel).speed / DRILL_SPEED[DRILL_SPEED.length-1]));
+      ds.setProgress(m.dig.progress); m.sounding=true;
     } else if (ds && m.sounding) { ds.stop(); m.sounding=false; }
-    if (!m.depart && p.onGround && Math.abs(p.vx)>30) sfxLoop('rig-drive',{gain:.32,pitch:.8});
+    if (!m.depart && !m.dig && p.onGround && Math.abs(p.vx)>30)
+      sfxLoop('rig-drive',{gain:.37,pitch:.69+.24*Math.min(1,Math.abs(p.vx)/180),filter:880});
+    else sfxStopLoop('rig-drive',75);
   }
   function lunarTick(dt) {
     var m=lunar,p=m.rig;

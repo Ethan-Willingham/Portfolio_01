@@ -22,7 +22,7 @@
       // needs an extra kick, otherwise a slow flick snaps to the stop.
       if(bathHand.target!=='bell'||!bathHand.moved||Math.abs(b.w)<1.4)b.w+=speed;
     }
-    sfxPlay('bath-bell',{gain:.16+force*.42,rate:1.09-.16*force});
+    sfxPlay('bath-bell',{gain:.17+force*.42,rate:1.02-.04*force,jitter:.006,pan:.17*Math.sin(b.a)});
     if(!g)return;
     bathPlayLearn(g,'rings');
     if(g.person)g.person.surprise=.6;

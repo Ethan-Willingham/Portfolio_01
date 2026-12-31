@@ -68,7 +68,8 @@
       if (sluiceStationDOM && !sluiceStationDOM.log.hidden) sluiceFinds(true);
       if (washBed) washBed.pan=null;
       var result=paydirtClaim(), missed=washCount(result,false)-washCount(result,true);
-      sfxPlay(result.value ? 'sell-total' : 'ui-open');
+      if (result.value) sfxPlay('sell-total');
+      else sfxPlay('metal-latch',{gain:.23,rate:.74});
       if (sluicePreview && SAVE_DISABLED && !paydirtUsed()) sluicePreviewLoad();
       var rare=result.results.find(function(r){return r.rarity==='rare' || r.rarity==='exceptional';});
       showMsg('Pan  +$'+result.value.toLocaleString()+(rare?'  ·  '+rare.name:'')+
@@ -77,7 +78,7 @@
       var moved=Math.min(WASH_CAPACITY-paydirt.water,siphon.tank[0]);
       if (!moved || siphon.dump) {showMsg(sluiceGuide());return;}
       siphon.tank[0]-=moved; paydirt.water+=moved; paydirt.revision++;
-      sfxPlay('ui-confirm'); saveNow('sluice-fill');
+      sfxPlay('water-fill',{gain:.24+.31*Math.sqrt(moved/WASH_CAPACITY),rate:.93}); saveNow('sluice-fill');
     } else if (!washBed || !washBed.ready) {
       if (washBed && washBed.error) {
         washRetire(washBed);washBed=null;

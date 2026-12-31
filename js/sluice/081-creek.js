@@ -70,7 +70,7 @@
     if (!guest || !bathGuestAccept(guest)) return;
     if (carried) siphon.passenger = null;
     else skySlimes.splice(skySlimes.indexOf(guest), 1);
-    bathNoticeT = 0; sfxPlay('ui-confirm'); saveNow('guest-bell');
+    bathNoticeT = 0; sfxPlay('bath-bell',{gain:.39}); saveNow('guest-bell');
   }
   var p3Gate=false,p3GateCarry=0,p3Clock=null;
   function p3Capacity(){return 3600+1500*hollowsFound();}
@@ -155,7 +155,7 @@
     player.drillGlideT=0;player.drillGlideLockX=player.drillGlideLockY=null;
     cam.snap=true; p3.hold=20;
     for (var j=0;j<30;j++)p3Burst(player.x+12,player.y+10,'#abead8');
-    player.fuel=Math.max(12,player.fuel);sfxPlay('ui-confirm');showMsg('Winched home with the full load.');
+    player.fuel=Math.max(12,player.fuel);sfxPlay('teleport',{gain:.76});showMsg('Winched home with the full load.');
   }
   function p3ToggleJet() {
     if (!siphonAvailable() || siphon.dump) return;

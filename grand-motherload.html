@@ -47,14 +47,14 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Sluice">
   <link rel="manifest" href="sluice.webmanifest?v=2">
-  <title>Sluice · v33.23.0</title>
+  <title>Sluice · v33.24.0</title>
   <meta name="description" content="Sluice is my 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <link rel="preload" href="assets/fonts/century_supra_a_regular.woff2" as="font" type="font/woff2" crossorigin>
   <!-- Preload the HUD mono (Commit Mono) so the canvas readouts are crisp from the first frame. -->
   <link rel="preload" href="assets/fonts/commit_mono_regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/commit_mono_bold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/images/moon.jpg" as="image">
-  <link rel="preload" href="js/sluice.js?v=v33.23.0" as="script">
+  <link rel="preload" href="js/sluice.js?v=v33.24.0" as="script">
   <meta property="og:title" content="Sluice">
   <meta property="og:description" content="My 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <meta property="og:type" content="website">
@@ -71,8 +71,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/sluice/sluice-180.png">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="hollow.css?v=v33.23.0">
-  <link rel="stylesheet" href="sluice-menu.css?v=v33.23.0">
+  <link rel="stylesheet" href="hollow.css?v=v33.24.0">
+  <link rel="stylesheet" href="sluice-menu.css?v=v33.24.0">
   <style>
     /* Page-specific overrides for the Sluice game.
        The base panel system is in style.css. */
@@ -867,7 +867,7 @@
                   <button id="gm-loading-retry" type="button" hidden>Reload game</button>
                   <noscript><p class="loading-note">Enable JavaScript to play Sluice.</p></noscript>
                 </div>
-                <span class="loading-build">v33.23.0</span>
+                <span class="loading-build">v33.24.0</span>
                 <details class="loading-details" id="gm-loading-details">
                   <summary>Details</summary>
                   <div class="loading-sheet" tabindex="0" role="region" aria-label="Loading report">
@@ -921,6 +921,7 @@
                         <div class="pause-setting"><label for="gm-vol">Master volume</label><output for="gm-vol" id="gm-vol-value">60%</output><input id="gm-vol" type="range" min="0" max="100" value="60"></div>
                         <div class="pause-setting"><label for="gm-musicvol">Music</label><output for="gm-musicvol" id="gm-musicvol-value">65%</output><input id="gm-musicvol" type="range" min="0" max="100" value="65"></div>
                         <div class="pause-setting"><label for="gm-sfxvol">Sound effects</label><output for="gm-sfxvol" id="gm-sfxvol-value">100%</output><input id="gm-sfxvol" type="range" min="0" max="100" value="100"></div>
+                        <div class="pause-setting"><label for="gm-ambvol">Ambience</label><output for="gm-ambvol" id="gm-ambvol-value">100%</output><input id="gm-ambvol" type="range" min="0" max="100" value="100"></div>
                       </section>
                       <section class="pause-section" aria-labelledby="gm-display-title">
                         <h3 id="gm-display-title">Graphics</h3>
@@ -1429,7 +1430,7 @@
       begin('Starting Sluice', 'boot');
     })();
   </script>
-  <script async src="js/sluice-arrival.js?v=v33.23.0"></script>
+  <script async src="js/sluice-arrival.js?v=v33.24.0"></script>
   <script>
     // TEMP verification helper — patch RAF so the game loop runs even when
     // the preview tab is hidden. Activated only via ?_rafTimer=1 query.
@@ -1662,17 +1663,17 @@
       });
     })();
   </script>
-  <script defer src="js/sluice-performance-gpu.js?v=v33.23.0"></script>
-  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v33.23.0"></script>
-  <script defer src="js/liquid-material-slip-wgpu.js?v=v33.23.0"></script>
-  <script defer src="js/wss-water-feed.js?v=v33.23.0"></script>
-  <script defer src="js/wss-sluice-transfer.js?v=v33.23.0"></script>
-  <script defer src="js/wss-machines/gold-sluice-box.js?v=v33.23.0"></script>
-  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v33.23.0"></script>
-  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v33.23.0"></script>
-  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v33.23.0"></script>
-  <script defer data-loading-task="script-audio" src="js/audio.js?v=v33.23.0"></script>
-  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v33.23.0"></script>
-  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v33.23.0"></script>
+  <script defer src="js/sluice-performance-gpu.js?v=v33.24.0"></script>
+  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v33.24.0"></script>
+  <script defer src="js/liquid-material-slip-wgpu.js?v=v33.24.0"></script>
+  <script defer src="js/wss-water-feed.js?v=v33.24.0"></script>
+  <script defer src="js/wss-sluice-transfer.js?v=v33.24.0"></script>
+  <script defer src="js/wss-machines/gold-sluice-box.js?v=v33.24.0"></script>
+  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v33.24.0"></script>
+  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v33.24.0"></script>
+  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v33.24.0"></script>
+  <script defer data-loading-task="script-audio" src="js/audio.js?v=v33.24.0"></script>
+  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v33.24.0"></script>
+  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v33.24.0"></script>
 </body>
 </html>

@@ -114,7 +114,12 @@
       }
       hearthHand.sparks.push({ x: x, y: y, ox: x, oy: y, vx: vx, vy: vy, life: 0.8 + seed * 0.5, energy: impulse });
     }
-    hearthToolPulse = 1; sfxPlay('drill-bounce', { gain: target ? 0.46 : 0.25 });
+    hearthToolPulse = 1;
+    var bed = hearthBeds.boiler;
+    if (bed.time >= (bed.nextScrape || 0)) {
+      sfxPlay('hearth-flint', { gain: target ? .54 : .21 + .13 * impulse, rate: .87 + .12 * impulse, pan: -.28 });
+      bed.nextScrape = bed.time + .095;
+    }
     return true;
   }
   function hearthRakeStart() {
@@ -122,14 +127,14 @@
     var inset = hearthChamberInset(HEARTH_FLOOR);
     hearthHand.rake = { time: 0, duration: 1.35, x: inset - 18, from: inset - 18,
       to: HEARTH_WIDTH - inset + 18, hit: {}, removed: 0 };
-    hearthHand.rack = false; sfxPlay('debris', { gain: 0.25 });
+    hearthHand.rack = false; sfxPlay('hearth-rake', { gain: .37, pan: -.28, jitter: 0 });
   }
   function hearthHandTick(dt) {
     var h = hearthHand, bed = hearthBeds.boiler, steps = Math.max(1, Math.ceil(dt * 120)), step = dt / steps;
     // Contacts drive this second, lower clack. Suppress settling chatter.
     if (bathMode && !bathFading && bed.impact > 0.28 && bed.impact > (bed.lastImpact || 0) &&
         bed.time >= (bed.nextClack || 0)) {
-      sfxPlay('debris', { gain: 0.42 * bed.impact, rate: 1.1 - 0.23 * bed.impact });
+      sfxPlay('hearth-coal', { gain: .55 * bed.impact, rate: 1.11 - .24 * bed.impact, pan: -.28 });
       bed.nextClack = bed.time + 0.11;
     }
     bed.lastImpact = bed.impact;

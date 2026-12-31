@@ -237,7 +237,7 @@
     bathBeginHop(g, (BATH_FLOORS[0].tubs[0][0] - 0.1) * TILE,
       (BATH_FLOORS[0].fr - 1) * TILE - g.s.r, 0.65, 52, 'plunge');
     bathNoticeT = 0;
-    if (bathMode) sfxPlay('ui-confirm');
+    if (bathMode) sfxPlay('jello-wobble', { gain: .26, rate: 25 / g.s.r });
     saveNow('bath-order');
     return true;
   }
@@ -387,6 +387,7 @@
     }
     if (bathGuests.length === 2) bathGuestPair(bathGuests[0], bathGuests[1]);
     if (bathMode && typeof bathPlayTick === 'function') bathPlayTick(dt);
+    if (typeof bathStreamMix === 'function') bathStreamMix();
     if (bathMode) for (var i = 0; i < bathGuests.length; i++) {
       var guest = bathGuests[i];
       if (guest.st !== 'exit' && !guest.loft) bathGuestColliders.push(bathGuestBoundary(guest.s, guest.oldContour, dt));

@@ -418,9 +418,9 @@ body:has(.gm-panel-open) :is(#gmDevPanelsBtn, #gmDevControls) { display: none !i
 }
 @media (min-width: 720px) and (min-height: 541px) {
   #game-pause .pause-audio-section { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 28px; }
-  #game-pause .pause-audio-section h3, #game-pause .pause-audio-section > .pause-setting:first-of-type { grid-column: 1 / -1; }
+  #game-pause .pause-audio-section h3 { grid-column: 1 / -1; }
   #game-pause .pause-audio-section .pause-setting { margin-top: 0; }
-  #game-pause .pause-audio-section > .pause-setting:first-of-type { margin-bottom: 12px; }
+  #game-pause .pause-audio-section { row-gap: 8px; }
 }
 
 /* Short views keep all pause actions visible above the browser controls.
@@ -456,7 +456,7 @@ body:has(.gm-panel-open) :is(#gmDevPanelsBtn, #gmDevControls) { display: none !i
   #game-pause .pause-section { padding-bottom: 0; }
   #game-pause .pause-section h3 { margin-bottom: 5px; }
   #game-pause .pause-audio-section { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; }
-  #game-pause .pause-audio-section h3, #game-pause .pause-audio-section > .pause-setting:first-of-type { grid-column: 1 / -1; }
+  #game-pause .pause-audio-section h3 { grid-column: 1 / -1; }
   #game-pause .pause-audio-section .pause-setting { margin-top: 0; }
   #game-pause .pause-card[data-page="restart"] { width: 490px; }
   #game-pause [data-pause-page="restart"] { display: grid; grid-template-columns: 1fr 1fr; }

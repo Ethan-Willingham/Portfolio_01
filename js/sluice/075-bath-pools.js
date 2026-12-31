@@ -43,7 +43,7 @@
       if(!bathTakeWater(n))return false;
     }
     r.temp=(r.count*r.temp+temp*n)/(r.count+n);r.count+=n;r.open=false;
-    r.speed[6]=95;r.speed[14]=-95;sfxPlay('liquid-enter',{gain:.25});
+    r.speed[6]=95;r.speed[14]=-95;sfxPlay('water-fill',{gain:.36,rate:1.06});
     return true;
   }
   function bathLoftSet(key,on) {
@@ -63,8 +63,8 @@
   function bathLoftGate(key) {
     var r=bathLofts[key];if(!r||!bathFixture(key).on)return;
     if(!r.count){if(!bathLoftFill(r))return;}
-    else r.open=!r.open;
-    r.wait=0;sfxPlay('ui-click');saveNow('bath-sluice');
+    else {r.open=!r.open;sfxPlay('metal-latch',{gain:.26,rate:r.open?1.15:.92});}
+    r.wait=0;saveNow('bath-sluice');
   }
   function bathLoftHit(p) {
     if(!bathHouse)return '';
@@ -183,7 +183,7 @@
       if(out){
         bathThermalOnPour(0,out,r.temp,x,y);r.count-=out;r.wait=0;
         r.speed[j?0:20]+=dt*80;
-        if(typeof sfxLoop==='function')sfxLoop('fuel-fill',{gain:.20*r.flow,pitch:.92,filter:2120,ramp:.06});
+        bathStreamAdd(.27*r.flow,.93+.1*r.count/1000,2840);
       }
       else r.wait+=dt;
       if(!r.count||r.wait>1){r.open=false;saveNow('bath-cascade');}

@@ -39,7 +39,7 @@
     // effect detail. Extreme remains the fresh desktop profile's default.
     var OPT_GFX_PRESET = { performance: 'low', balanced: 'high', extreme: 'extreme' };
 
-    var OPT_KEYS = ['sfxvol', 'musicvol', 'gfx', 'shake', 'dmgflash', 'lowflash', 'ponds', 'heavysmoke', 'rain', 'finds', 'reflections'];
+    var OPT_KEYS = ['sfxvol', 'musicvol', 'ambvol', 'gfx', 'shake', 'dmgflash', 'lowflash', 'ponds', 'heavysmoke', 'rain', 'finds', 'reflections'];
 
     // Non-graphics levers can wait for the later gm facade. Boot graphics are
     // resolved synchronously in 380, before world and GPU warmup begin.
@@ -93,6 +93,9 @@
         var v = optClamp01(val);
         if (v === null) return;
         try { if (typeof SluiceAudio !== 'undefined' && SluiceAudio) SluiceAudio.setSfxVolume(v); } catch (e) {}
+      } else if (key === 'ambvol') {
+        var amb = optClamp01(val);
+        if (amb !== null && window.SluiceAudio) window.SluiceAudio.setAmbienceVolume(amb);
       } else if (key === 'musicvol') {
         var mv = optClamp01(val);
         if (mv !== null && typeof SluiceAudio !== 'undefined' && SluiceAudio.setMusicVolume) SluiceAudio.setMusicVolume(mv);

@@ -93,7 +93,7 @@
     syncViewportKeys();
     p3LastHud=0;lastTime=performance.now();simDebt=0;
     Object.keys(keys).forEach(function(key){keys[key]=false;});
-    canvas.focus({preventScroll:true});sfxPlay('ui-click');
+    canvas.focus({preventScroll:true});sfxPlay('ui-open',{rate:.85,gain:.51});
   }
   function p3Specimen(row) {
     // A copperplate drawing of the actual equipment in the shop window.
@@ -357,7 +357,7 @@
       Object.keys(keys).forEach(function(k){keys[k]=false;});
       if(typeof releaseFieldTouch==='function')releaseFieldTouch();
       surfaceSlimeGrabEnd(undefined,true);
-      sfxPlay('ui-click');
+      sfxPlay('ui-open',{gain:.65});
     }
     var scroll=p3El.desk.querySelector('.hc-list');
     var y=scroll?scroll.scrollTop:0;

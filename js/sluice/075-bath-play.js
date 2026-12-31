@@ -264,7 +264,7 @@
     t.dir = t.x < (c.x0 + c.x1) / 2 ? 1 : -1;
     t.left = Math.min(BATH_PAIL, supply); t.blocked = t.bank = 0; t.turn = 4;
     t.w -= t.dir * 0.82; t.tug = 16;
-    bathPlaySound('drill-bounce', 0.24, 0.82);
+    bathPlaySound('metal-latch', .34, .87);
   }
   function bathBucketStep(t, pick, h) {
     var old = t.speed;
@@ -300,7 +300,7 @@
     var n = typeof bathSiloEmit === 'function' ? bathSiloEmit(0, want, t.x + x, t.y + y, vx, vy) : 0;
     t.left -= n; t.blocked = n ? 0 : t.blocked + dt;
     if (n) {
-      if (typeof sfxLoop === 'function') sfxLoop('fuel-fill', { gain: 0.42, pitch: 0.79, filter: 1750, ramp: 0.04 });
+      bathStreamAdd(.36 + .12 * Math.min(1, n / (1910 * dt)), .76 + .10 * t.tilt, 2530);
       t.w -= vx * n * 0.000005; // recoil of the moving water
     }
     if (!t.left || t.blocked > 0.26 || !bathWaterCount()) {
@@ -319,7 +319,7 @@
     obj.vx += nx * impulse * inv; obj.vy += ny * impulse * inv;
     t.w = bathPlayClamp(t.w - impulse * lever / (1.6 * t.length), -4.1, 4.1);
     if (!held) { obj.x += nx * (26 + r - d); obj.y += ny * (26 + r - d); }
-    if (closing > 85) bathPlaySound('drill-bounce', 0.20, 1.32);
+    if (closing > 85) bathPlaySound('metal-latch', Math.min(.32, closing * .0016), 1.18);
     if (obj !== bathPlay.raft && typeof bathGuestHit === 'function') bathGuestHit(obj, nx, ny, closing);
   }
 
@@ -343,6 +343,7 @@
     t.power = wet ? 1 + 3 * Math.min(1, t.pulse / 0.21) : 0;
     if (pulse) t.air = Math.max(0.025, t.air + 0.125);
     if (wet) {
+      bathStreamAdd(.045 * t.power, .79 + t.power * .069, 1500);
       if (pulse) {
         if (typeof liquidToolImpulse === 'function') {
           // A resting nozzle ripples the surface. Save the full 232-unit

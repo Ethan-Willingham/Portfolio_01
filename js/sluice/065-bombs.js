@@ -74,7 +74,7 @@
   function updateLiveBombs(dt) {
     if (bombSparks.length) bombSparksUpdate(dt);
     if (!liveBombs.length) return;
-    sfxLoop('bomb-fuse', {gain:Math.min(1, .6 + liveBombs.length * .15)});
+    var nearestFuse = Infinity, fuseWet = 0;
     for (var i = liveBombs.length - 1; i >= 0; i--) {
       var b = liveBombs[i];
       var flying = Math.min(dt, b.fuseT);
@@ -98,7 +98,15 @@
         continue;
       }
       bombEmbers(b, dt);
+      if (b.fuseT < nearestFuse) { nearestFuse = b.fuseT; fuseWet = b.wet || 0; }
     }
+    // One fuse per group, timed to the next detonation. Quench the high
+    // sparks under water and cut the fuse on the frame of the last blast.
+    if (liveBombs.length) {
+      var urgency = 1 - Math.min(1, nearestFuse / 1.25);
+      sfxLoop('bomb-fuse', {gain:(.47 + .34 * urgency) * (1 - .55 * fuseWet),
+        pitch:.92 + .32 * urgency, filter:5200 - 4240 * fuseWet, ramp:.056});
+    } else sfxStopLoop('bomb-fuse', 22);
   }
 
   // Sample the actual sand/snow stack on approach. Slow grains absorb
@@ -117,7 +125,7 @@
         bombSolidAt(b.x, floor) || bombSolidAt(b.x, floor - 2 * b.rad)) return;
     b.y = Math.max(b.y - 7, floor - b.rad);
     var speed = b.vy;
-    if (speed > BOMB_SFX_V) sfxPlay('footstep-dirt', {pan:sfxPanAt(b.x), gain:.38});
+    if (speed > BOMB_SFX_V) sfxPlay('bomb-bank', {pan:sfxPanAt(b.x), gain:.3 + .17 * bed.sand, rate:.76 + .36 * bed.sand});
     if (!b.resting && speed > 98) {
       var spring = b.size === 'large' ? .72 : .86;
       b.vy = -speed * (.34 + bed.sand * .17) * spring;
@@ -236,7 +244,7 @@
     if (b.preview) return;
     if (speed >= BOMB_SFX_V && b.armT >= (b.nextThud || 0)) {
       b.nextThud = b.armT + .055;
-      sfxPlay(material === 'dirt' ? 'footstep-dirt' : 'debris', {
+      sfxPlay(material === 'dirt' ? 'bomb-bank' : 'bomb-knock', {
         pan:sfxPanAt(b.x), gain:Math.min(.87, .11 + speed / 540),
         rate:(b.size === 'large' ? .83 : 1.13) + Math.max(0, 225 - speed) * .0009,
         jitter:.04

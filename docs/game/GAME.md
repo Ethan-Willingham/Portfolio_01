@@ -428,13 +428,13 @@ pause > Options > World pond style, for a fresh world), and the water harness
 ## Audio
 
 `js/audio.js` is wired end to end. Music lives in `assets/music/*.m4a`.
-`assets/sfx/` contains 162 original procedural sounds for all 84 manifest keys:
-AAC one-shots and seamless PCM loops. Rebuild the bank with
+`assets/sfx/` contains 214 original procedural sounds for all 112 manifest keys:
+AAC one-shots, a PCM bath bell and seamless PCM loops. Rebuild the bank with
 `python3 tools/audio/build-sfx.py`. The generator needs Python, NumPy, and
 macOS `afconvert`; the game has no added runtime dependency.
 
 See `assets/sfx/README.md` for tuning, sources, and the browser verification
-command. Master, Music, and SFX controls live in pause > Options. New players
+command. Master, Music, Sound effects and Ambience controls live in Pause > Options. New players
 start at moderate volume after their first gesture; saved mute settings win.
 `docs/game/SFX_BIBLE.md` remains the design reference. Its earlier empty-bank
 notes and historical release plans describe the old state.

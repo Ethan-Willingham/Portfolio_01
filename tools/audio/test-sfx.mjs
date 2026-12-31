@@ -19,8 +19,7 @@ const server = createServer(async (req, res) => {
     const filename = path.resolve(root, '.' + name);
     if (!filename.startsWith(root)) { res.writeHead(403); return res.end(); }
     let data = await readFile(filename);
-    // The generated bank omits separately supplied effects such as the two
-    // bathhouse WAVs. Wait for the actual production manifest on both pages.
+    // Wait for the production manifest on both pages, including the bathhouse.
     if (name === '/js/audio.js') data = Buffer.from(data.toString()
       .replace('  // ===== public API', '  window.__sfxFiles = Object.keys(SFX_MANIFEST).flatMap(sfxFiles);\n  // ===== public API')
       .replace('function playSfx(name, opts) {',
@@ -60,9 +59,12 @@ const server = createServer(async (req, res) => {
           keys['Arrow' + opts.dir] = true;
         }
         window.__sfxCalls = [];
-        var oldDev = devMode; if (opts.lethal) devMode = false;
+        // Dev rigs now include Starfall. Exercise an unprotected landing
+        // explicitly, without changing the production damage model.
+        var oldDev = devMode, crossed = valley.found.crossed;
+        if (opts.vy) { devMode = false; valley.found.crossed = false; }
         try { for (var i = 0; i < (opts.frames || 1); i++) { update(.016); audioUpdate(.016); } }
-        finally { devMode = oldDev; }
+        finally { devMode = oldDev; valley.found.crossed = crossed; }
         return {calls:window.__sfxCalls, drilling:!!drilling, hull:player.hull, dead:gameOver,
           tile:opts.dir ? world[tr][tc] : null};
       };
@@ -199,9 +201,15 @@ try {
   await page.getByRole('button').click();
   const files = await page.evaluate(() => window.__sfxFiles);
   const roster = new Set(files);
+  assert.equal(roster.size, bank.sounds.length, 'The recipe covers every production sound');
   for (const sound of bank.sounds) assert(roster.has(sound.file), sound.file);
   await page.waitForFunction(n => SluiceAudio.sfxLoadedCount() === n, files.length, { timeout: 60000 });
   assert.deepEqual(missing, []);
+  const panel = await page.evaluate(() => {
+    const click = SluiceAudio.playSfx('ui-click');
+    return [!!click, !!SluiceAudio.playSfx('ui-click')];
+  });
+  assert.deepEqual(panel, [true,false], 'A control press sounds once, not once per input handler');
   console.log('Loaded all', files.length, 'variants through the production loader');
   const decode = await page.evaluate(async sounds => {
     const ctx = new OfflineAudioContext(1, 1, 24000), results = [];
@@ -354,6 +362,10 @@ try {
     await page.locator('#game-pause').screenshot({path:process.env.SFX_SCREENSHOT});
     await page.setViewportSize({width:1280,height:850});
   }
+  await page.locator('#gm-ambvol').fill('32');
+  await page.locator('#gm-ambvol').dispatchEvent('input');
+  assert.equal(await page.evaluate(() => SluiceAudio.sfxStatus().ambienceVolume), .32);
+  assert.equal(await page.evaluate(() => SluiceAudio.sfxStatus().sfxVolume), 1);
   await page.locator('#gm-opt-back').click();
   await page.locator('#gm-resume-btn').click();
   await page.waitForTimeout(250);
@@ -419,6 +431,7 @@ try {
   await page.waitForFunction(() => window.gm, null, {timeout:60000});
   assert.equal(await page.locator('#gm-vol').inputValue(),'0');
   assert.equal(await page.locator('#gm-musicvol').inputValue(),'0');
+  assert.equal(await page.locator('#gm-ambvol').inputValue(),'32');
   assert.deepEqual(errors, []);
   assert.deepEqual(missing, []);
   console.log('Game: clean boot, mining hook, pause/resume, zone progression, shop/death/revive, saved mute and music preference');

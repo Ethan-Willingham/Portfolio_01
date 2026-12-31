@@ -63,6 +63,7 @@
     if(key.indexOf('keep-')===0 && p3Pane==='counter'&&!storeTicket){
       var k=key.slice(5);
       if(storeKeep.has(k))storeKeep.delete(k);else storeKeep.add(k);
+      sfxPlay('ui-click',{gain:.64,rate:storeKeep.has(k)?.92:1.07});
       storePrice();
       return;
     }

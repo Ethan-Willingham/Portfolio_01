@@ -416,3 +416,9 @@ Contexts: 4 town themes, a 6-cue travel pool (Minecraft cadence), a 4-layer unde
 - **2026-05-28 (v2)**: Full pivot to a warm, clean, late-night jazz trio after the owner heard the Soviet direction and rejected it, then supplied a 27-song jazz reference list (researched in a 6-agent pass, same date). The genre-agnostic principles (§2), the Web Audio patterns (§5, plus new §5.13 pool player, §5.14 day/night, §5.15 fast-fall), the economics (§7), and the legal posture survived. Rewrote the architecture (§3) to a hub-and-spoke world (4 town themes refracted by lead, a 6-cue travel pool, a 4-layer underground bed, a combat layer, a death sting, event stingers), the palette (§6) to the warm jazz trio, and the transformation recipe (§4.3) to clean (crackle and lo-fi grit removed; the owner wants it clear). Companion prompts in `MUSIC_PROMPT_SYSTEM.md` and `audio-lab.html`.
 
 - **2026-09-12**: Owner requested room for silence and unobtrusive elevation changes. Unified world music under one cue/gap schedule; depth and danger select the next cue after the gap. Added slow fades, longer surface pauses, and continuous depth-filter input.
+
+- **2026-12-31**: The original tracks keep their endings and quiet intervals.
+  The opening waits seven seconds after play and audio unlock. Recovery leaves
+  twelve seconds for the rig. Loud events hold the next entrance briefly.
+  Music recedes for active work, danger and menus. Travel draws from the existing
+  travel pool. New sessions vary the town opener. Track trims live in js/audio.js.

@@ -21,7 +21,7 @@
     // Exhausting a stack must give the hand back to the player. A ghost
     // with no stock would intercept attempts to pick up the piece just placed.
     if (!hearthMaterialCount(material) || bed.chunks.length >= HEARTH_CAP) hearthHand.mode = 'hand';
-    sfxPlay('debris', { gain: 0.14, rate: 1.22 }); saveNow('hearth-place');
+    sfxPlay('metal-latch', { gain: .14, rate: 1.22, pan: -.28 }); saveNow('hearth-place');
     return true;
   }
   function hearthQuickFuel() {

@@ -56,7 +56,7 @@
     b.gpu.prepareMaterialState();
     b.model.setCascadeMats(false);
     b.trays.forEach(function(t,i){clean.poses[i]=washTurnPose(0,i,-1);});
-    if (sluiceAudible()) sfxPlay('rover-deploy',{gain:.45,rate:.84});
+    if (sluiceAudible()) sfxPlay('sluice-hinge',{gain:.44,rate:.91});
   }
   function washTurnSlide(b,q,pose,dt,g) {
     var t=b.trays[q.tier];
@@ -105,7 +105,7 @@
       q.stage=2;c.landed++;
       washResolve(b,p,q.g,true,q.tier);
       if (q.g.item>=0 && c.chime<=0 && sluiceAudible()) {
-        sfxPlay('sell-tick',{gain:.32,rate:.93+(q.x%11)*.025,pan:(q.x-217)/220});
+        sfxPlay('sluice-pan',{gain:Math.min(.52,.23+q.vy/1900),rate:.94+.07*q.g.item,pan:(q.x-217)/240});
         c.chime=.064;
       }
     }
@@ -132,7 +132,7 @@
       }
       if (c.close<0 && c.time>2.93+WASH_TIP_DELAY*(b.trays.length-1) && c.landed===c.grains.length) {
         c.close=c.time;
-        if (sluiceAudible()) sfxPlay('footstep-metal',{gain:.45,rate:.76});
+        if (sluiceAudible()) sfxPlay('sluice-hinge',{gain:.35,rate:1.09});
       }
     }
     if (c.close<0) return;
@@ -152,5 +152,6 @@
     }
     b.gpu.prepareMaterialState();
     b.pan=c.grains;b.clean=null;
+    if (sluiceAudible()) sfxPlay('metal-latch',{gain:.33,rate:.76});
     washFinish(b,p);
   }

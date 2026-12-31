@@ -315,7 +315,7 @@
     updateDeathFragments(deathSequence);
     if (!deathSequence.sound && deathPhaseT>=0.075) {
       deathSequence.sound=true;
-      sfxPlay('bomb-small',{gain:0.6,rate:0.9,pan:sfxPanAt(deathSequence.x)});
+      sfxPlay('rig-rupture',{gain:.83,pan:sfxPanAt(deathSequence.x)});
     }
     drawDeathFrame();
   }

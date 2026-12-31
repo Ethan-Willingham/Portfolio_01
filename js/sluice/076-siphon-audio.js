@@ -1,10 +1,6 @@
-  /* ---- Siphon and sky-guest sound: one quiet pressure voice ----
-     Reuse the existing filtered fuel-pump asset and pooled gel contacts.
-     All calls go through the normal audio shims, so gesture unlock, volume,
-     pause, tab-hide, and the engine's abandoned-loop watchdog still own them.
-     No air-only motor: actual transferred particles are the audio source. */
-  var siphonAudioFlow = 0;
-  var siphonAudioDriving = false;
+  // One pressure voice at a time. Only material actually transferred
+  // through the nozzle contributes. The store pump has its own loop.
+  var siphonAudioFlow = 0, siphonAudioVoice = '', siphonAudioGap = 0;
   var siphonAudioImpactGap = 0;
 
   function siphonAudioTick(dt) {
@@ -13,28 +9,33 @@
     var quiet = gamePaused || gameOver || gameWon || shopOpen || shopState !== 'closed' ||
       ledgerOpen || cargoManifestOpen || bathMode || introPhase !== 'done' ||
       (typeof document !== 'undefined' && document.hidden);
-    var available = !quiet && typeof siphon !== 'undefined' && siphon &&
-      (siphon.equipped || siphon.dump) && siphonAvailable();
+    var jet = p3Jet.armed && p3Jet.pointer !== null;
+    var available = !quiet && (siphon.equipped || siphon.dump || jet) && siphonAvailable();
     var moving = available && siphon.flow > 0;
-    var transfer = moving ? Math.min(1, siphon.flow / Math.max(1, dt * 6200)) : 0;
+    var rate = jet ? 3350 : siphon.dump ? siphon.capacity / .6 : 6200;
+    var transfer = moving ? Math.min(1, siphon.flow / Math.max(1, dt * rate)) : 0;
     siphonAudioFlow += (transfer - siphonAudioFlow) * (1 - Math.exp(-dt * (moving ? 12 : 24)));
-    // The station uses the same asset key. Yield that voice while docking;
-    // a zero-gain siphon stop must never mute an active station fuel fill.
-    var stationOwnsPump = shopOpen || shopState !== 'closed' || player.refueling;
-    if (moving && !stationOwnsPump) {
+    if (moving) {
       var fullness = Math.min(1, siphonTotal() / Math.max(1, siphon.capacity));
-      var pouring = !!siphon.dump;
-      var pressure = Math.max(0, Math.min(1, siphon.power));
-      sfxLoop('fuel-fill', {
-        gain: (0.12 + 0.28 * Math.sqrt(siphonAudioFlow)) * pressure,
-        pitch: (pouring ? 0.97 : 0.84) + siphonAudioFlow * 0.10 + fullness * 0.045,
-        filter: (pouring ? 900 : 680) + siphonAudioFlow * 360,
-        ramp: 0.065
+      var spray = jet || !!siphon.dump;
+      var powder = jet ? (siphon.selected === 5 || (p3Jet.cooling && !siphon.selected && p3.pump >= 2)) :
+        siphon.powderFlow > siphon.flow * (siphonAudioVoice === 'snow-flow' ? .34 : .66);
+      var name = powder ? 'snow-flow' : spray ? 'water-pour' : 'water-siphon';
+      if (siphonAudioVoice && siphonAudioVoice !== name) sfxStopLoop(siphonAudioVoice, 60);
+      var load = Math.sqrt(siphonAudioFlow);
+      sfxLoop(name, {
+        gain: (.09 + .37 * load) * (spray ? 1 : siphon.power),
+        pitch: (jet ? 1.13 : spray ? .84 : .91) + .14 * load + .065 * fullness,
+        filter: (jet ? 2850 : spray ? 1960 : 980) + 1160 * load,
+        ramp: .07
       });
-      siphonAudioDriving = true;
-    } else if (siphonAudioDriving) {
-      if (!stationOwnsPump) sfxLoop('fuel-fill', { gain: 0, ramp: 0.055 });
-      siphonAudioDriving = false;
+      siphonAudioVoice = name;
+      siphonAudioGap = .045;
+    } else if (siphonAudioVoice && (!available || (siphonAudioGap -= dt) <= 0)) {
+      // Bridge sparse extraction frames. A released tool still stops on
+      // the first idle frame, even when the last parcel emptied the tank.
+      sfxStopLoop(siphonAudioVoice, 75);
+      siphonAudioVoice = '';
     }
     if (!available) siphonAudioFlow = 0;
 

@@ -1,78 +1,57 @@
 # Sluice sound bank
 
-162 original procedural sounds across all 84 keys in `js/audio.js`.
-Built from filtered noise, modal resonances, motor harmonics, granular debris,
-and shaped pitch envelopes. No source recordings or external sound libraries.
-The source recipe is `tools/audio/build-sfx.py`; the complete file inventory,
-durations, levels and source trail are in `bank.json`.
-
-The live game uses six drill materials, ground machinery, the existing flight
-synth, impacts, bombs, slime, selling, UI, alerts, discovery, and nine
-ambience beds. The visible jet has a smooth exhaust voice with a
-faint motor body, soft start, fast release, and no ignition thump. Releasing
-thrust cuts the flame and voice together, even while steering or coasting.
-Residual smoke dissipates silently. The jet stays silent
-while drilling and moving through a freshly mined block. Its volume
-does not increase with airspeed or climb rate. Free fall,
-coasting, and water contact are silent; solid landings have one short, damped
-impact cue. The old `air-pulse` slot is retired. Drilling uses steady cutting
-friction and small fractures without bass sweeps. A full cargo hold makes a
-quiet click when it blocks a dig, limited by the existing message cooldown. Reserved footsteps, retired flight slots, and flag-gated
-combat
-sounds are supplied for completeness. Their presence does not enable those
-features or add new gameplay events.
-
-Slime uses wet compression, suction grains, and small bubble closures. Five
-churn variants respond to actual jet contact; six slap variants respond to
-body and terrain impacts. The old three wobble cues now use the same wet
-material. Strength, body size, screen position, and distance shape playback.
-Per-body and shared cooldowns keep piles from flooding the mix. Resting,
-offscreen, and paused bodies are silent. The optional observers in the shared
-physics engine leave the standalone playground unchanged.
+Bank 4 has 214 original procedural sounds across 112 keys. The complete
+inventory, durations and rendered levels are in bank.json. All audio is
+generated from seeded noise, impulses and resonators without external samples.
+The score in assets/music is separate and its recordings are unchanged.
 
 ## Rebuild
 
-From the repository root on macOS (Python, NumPy, and the system `afconvert`):
+Run these commands from the repository root with Python, NumPy and macOS afconvert.
 
 ```sh
 python3 tools/audio/build-sfx.py --preview /tmp/sluice-sfx-preview.wav
 python3 tools/audio/build-sfx.py --keys jello-wobble jello-churn jello-slap
 ```
 
-The seed for each sound and variant is stable. Change a recipe once to rebake
-all its variants. The optional preview sequences the drill materials and a
-selection of actions with short gaps. It is a dry audition, before game mixing.
+The generator reads pool sizes, formats and loop flags from js/audio.js.
+Each key and variant has its own stable seed. The dry audition skips runtime
+filters, gain and positioning. Bump SFX_BANK_VERSION and the inventory version
+when changing samples. Bump GAME_VERSION and run ./build-sluice.sh to deploy.
 
-One-shots are mono AAC at 64 kbps. Loops are 24 kHz, 16-bit mono WAV, four seconds
-for machinery and sixteen seconds for ambience. Circular noise and periodic
-modulation preserve loop boundaries without codec padding. The sparse ambience
-emitter adds separate events, so beds do not bake in a repeating drip or bird.
-The bank is about 10.7 MB; the files are decoded once, after a player gesture.
+* foley.py provides the shared 24 kHz mono synthesis helpers.
+* cutter.py renders the drive, two cutting heads, six materials and ground contact.
+* actions.py handles explosives, gel, water impacts, the workshop, alerts and finds.
+* places.py supplies eleven room and landscape beds plus sparse positional details.
+* waterwork.py covers the scoop, sluice, bathhouse and boiler.
 
-## Tuning and replacement
+Loops use PCM WAV for sample-exact wrapping. The bath bell is also PCM.
+Other one-shots are 64 kbps AAC. Phones fetch active rooms and machinery on
+demand and acquire more takes when a sound is used.
 
-Adjust material spectra, envelopes, and levels in the generator. Repeated
-impacts have independent variants; playback adds pitch and level variation.
-Master starts at 60%, Music at 65%, and SFX at 100%. Saved settings win,
-including a saved master mute. The SFX path fades on pause; music retains the
-existing pause behavior. A master compressor and soft ceiling catch stacked peaks. The drill and
-frame-driven action loops fade if a modal stops the game from updating them.
+## Playback
 
-The per-key manifest `g` multiplies event gain. Continuous drill and ambience
-have their own facade gains; tune their rendered level in the generator.
-To replace one sound, keep its filename and format. For an AAC replacement of
-a WAV loop, remove that key's `ext: 'wav'` override. Bump `SFX_BANK_VERSION` in
-`js/audio.js` when changing assets to invalidate cached sound files. Bump the
-game version and run `./build-sluice.sh` for deployment, as usual.
+Master, Music, Sound effects and Ambience are saved under Pause > Options.
+An existing effects setting supplies the initial ambience level. Weather and
+room tone follow Ambience. Physical activity, the interface and warnings
+follow Sound effects. All cues share the master ceiling. Pause fades the
+environment and actions, lowers a playing song and holds new songs.
+
+The wheel or drum keeps turning between bites while the contact layer eases
+off. Moisture, progress and the current material shape the cutting texture.
+Track load, the fraction of sand and speed shape road noise. A stationary rig
+settles to a low idle. Only powered jets play exhaust. Free fall stays quiet.
+Charge groups share one burning fuse. The first detonation time sets its rate.
+The sluice uses measured flow and sediment. The boiler follows fire output.
 
 ## Verification
 
 ```sh
+node tools/audio/test-music.cjs
+node tools/audio/test-music-cache.cjs
 PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs node tools/audio/test-sfx.mjs
 ```
 
-The harness serves its own local site and owns a Chrome for Testing child,
-closed in `finally`. It decodes every file, checks channels, signal levels,
-transient onset and loop edges, then checks variant repetition, voice limits,
-mutes, pause/resume, ambience transitions, and game boot. Its game-state bridge
-is injected only by the test server, never shipped in the bundle.
+The browser harness checks the manifest against decoded files, attacks and
+seams, then exercises playback, mutes, settings, pause, mining, landings,
+slime contacts and recovery. Its game-state bridge runs only on its test server.

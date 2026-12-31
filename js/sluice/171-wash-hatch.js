@@ -6,8 +6,8 @@
     b.feeding=owner;
     if (!paydirt.pending) b.fines=0;
     b.inlet=washRigMouth();
-    b.portion=0;b.rattle=0;b.released=0;
-    sfxPlay('rover-deploy',{gain:.43,rate:1.26});
+    b.portion=0;b.released=0;
+    sfxPlay('metal-latch',{gain:.51,rate:.92});
     if (typeof _hapPulse==='function') _hapPulse(.4,.2,42);
   }
   function washDoorAngle(hatch) { return 1.55*hatch*(2-hatch); }
@@ -55,13 +55,15 @@
   function washEmit(b,g,x,y) {
     washAdd(b,x,y,0,65,g,g.item<0?0:g.item===0?3:2);
     b.fed++;
+    b.gritTail=.10;
+    if (g.item>=0) b.gravel=g.stone;
   }
   function washHatchStep(b,dt,h) {
     if (b.feeding && (!sluiceStationCanOpen() || washRigMouth()<WASH_LEFT+8)) washHatchRelease();
     if (!b.feeding) {
       if (b.hatch>0) {
         b.hatch=Math.max(0,b.hatch-dt/.19);
-        if (!b.hatch && sluiceAudible()) sfxPlay('footstep-metal',{gain:.3,rate:1.29});
+        if (!b.hatch && sluiceAudible()) sfxPlay('metal-latch',{gain:.39,rate:1.13});
       }
       return;
     }
@@ -71,7 +73,6 @@
     // or gravity of grains that have left the miner.
     if (b.hatch<.2) return;
     b.portion+=h*b.grainRate*b.hatch;
-    b.rattle-=dt;
     while (b.portion>=1) {
       if (b.grains>=WASH_MAX-WASH_RESERVE) {washHatchRelease();break;}
       var g=b.fines>0 ? {item:-1} : washMeterScoop(b);
@@ -85,10 +86,6 @@
       b.feedList.push(g);
       washEmit(b,g,b.inlet+lane*gap/3.42,3);
       b.portion--;
-      if (b.rattle<=0) {
-        sfxPlay('drill-break-dirt',{gain:.26,rate:.82+(b.fed%7)*.04});
-        b.rattle=.19;
-      }
       if (g.item>=0 && !paydirtUsed() && !paydirtStored()) {
         b.fines=0;washHatchRelease();break;
       }

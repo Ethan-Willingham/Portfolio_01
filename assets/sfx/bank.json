@@ -1,26 +1,46 @@
 {
-  "version": 3,
+  "version": 4,
   "sampleRate": 24000,
   "source": "Original procedural synthesis, tools/audio/build-sfx.py",
   "sounds": [
     {
+      "key": "drill-wheel",
+      "file": "drill-wheel.wav",
+      "loop": true,
+      "seconds": 4.0,
+      "peakDb": -10.9,
+      "rmsDb": -25.0,
+      "seamDelta": 0.017386,
+      "bytes": 192044
+    },
+    {
+      "key": "drill-drum",
+      "file": "drill-drum.wav",
+      "loop": true,
+      "seconds": 4.0,
+      "peakDb": -11.99,
+      "rmsDb": -25.0,
+      "seamDelta": 0.002394,
+      "bytes": 192044
+    },
+    {
       "key": "drill-spinup",
       "file": "drill-spinup.m4a",
       "loop": false,
-      "seconds": 0.22,
-      "peakDb": -16.32,
-      "rmsDb": -33.04,
+      "seconds": 0.23,
+      "peakDb": -13.68,
+      "rmsDb": -31.0,
       "seamDelta": null,
-      "bytes": 5898
+      "bytes": 5791
     },
     {
       "key": "drill-grind-dirt",
       "file": "drill-grind-dirt.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -15.47,
-      "rmsDb": -28.0,
-      "seamDelta": 0.007123,
+      "peakDb": -11.15,
+      "rmsDb": -26.0,
+      "seamDelta": 0.005394,
       "bytes": 192044
     },
     {
@@ -28,9 +48,9 @@
       "file": "drill-grind-stone.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -15.28,
-      "rmsDb": -28.0,
-      "seamDelta": 0.029171,
+      "peakDb": -9.09,
+      "rmsDb": -26.0,
+      "seamDelta": 0.016786,
       "bytes": 192044
     },
     {
@@ -38,9 +58,9 @@
       "file": "drill-grind-ice.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -14.88,
-      "rmsDb": -28.0,
-      "seamDelta": 0.005958,
+      "peakDb": -11.39,
+      "rmsDb": -27.0,
+      "seamDelta": 0.000379,
       "bytes": 192044
     },
     {
@@ -48,9 +68,9 @@
       "file": "drill-grind-crystal.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -15.24,
-      "rmsDb": -28.0,
-      "seamDelta": 0.007948,
+      "peakDb": -10.08,
+      "rmsDb": -26.0,
+      "seamDelta": 0.005217,
       "bytes": 192044
     },
     {
@@ -58,9 +78,9 @@
       "file": "drill-grind-metal.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -15.05,
-      "rmsDb": -28.0,
-      "seamDelta": 0.009021,
+      "peakDb": -9.93,
+      "rmsDb": -26.0,
+      "seamDelta": 0.020585,
       "bytes": 192044
     },
     {
@@ -68,9 +88,9 @@
       "file": "drill-grind-obsidian.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -14.8,
-      "rmsDb": -28.0,
-      "seamDelta": 0.004242,
+      "peakDb": -10.62,
+      "rmsDb": -26.0,
+      "seamDelta": 0.000798,
       "bytes": 192044
     },
     {
@@ -78,469 +98,469 @@
       "file": "drill-break-dirt_1.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -9.15,
-      "rmsDb": -30.31,
+      "peakDb": -11.4,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 5698
+      "bytes": 6278
     },
     {
       "key": "drill-break-dirt",
       "file": "drill-break-dirt_2.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -9.1,
-      "rmsDb": -30.2,
+      "peakDb": -7.81,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 5692
+      "bytes": 6249
     },
     {
       "key": "drill-break-dirt",
       "file": "drill-break-dirt_3.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -8.07,
-      "rmsDb": -30.08,
+      "peakDb": -10.16,
+      "rmsDb": -28.01,
       "seamDelta": null,
-      "bytes": 5671
+      "bytes": 6295
     },
     {
       "key": "drill-break-stone",
       "file": "drill-break-stone_1.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -9.5,
-      "rmsDb": -28.1,
+      "peakDb": -6.05,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 5926
+      "bytes": 6548
     },
     {
       "key": "drill-break-stone",
       "file": "drill-break-stone_2.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -6.29,
-      "rmsDb": -28.12,
+      "peakDb": -6.43,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 5911
+      "bytes": 6486
     },
     {
       "key": "drill-break-stone",
       "file": "drill-break-stone_3.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -7.25,
-      "rmsDb": -28.18,
+      "peakDb": -5.56,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 5919
+      "bytes": 6597
     },
     {
       "key": "drill-break-ice",
       "file": "drill-break-ice_1.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -8.51,
-      "rmsDb": -28.15,
+      "peakDb": -5.85,
+      "rmsDb": -26.01,
       "seamDelta": null,
-      "bytes": 6038
+      "bytes": 6962
     },
     {
       "key": "drill-break-ice",
       "file": "drill-break-ice_2.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -5.42,
-      "rmsDb": -28.22,
+      "peakDb": -7.31,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 6041
+      "bytes": 6902
     },
     {
       "key": "drill-break-ice",
       "file": "drill-break-ice_3.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -7.38,
-      "rmsDb": -28.1,
+      "peakDb": -5.04,
+      "rmsDb": -28.56,
       "seamDelta": null,
-      "bytes": 6102
+      "bytes": 6748
     },
     {
       "key": "drill-break-crystal",
       "file": "drill-break-crystal_1.m4a",
       "loop": false,
-      "seconds": 0.3,
-      "peakDb": -5.84,
-      "rmsDb": -28.25,
+      "seconds": 0.42,
+      "peakDb": -6.25,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 6009
+      "bytes": 7232
     },
     {
       "key": "drill-break-crystal",
       "file": "drill-break-crystal_2.m4a",
       "loop": false,
-      "seconds": 0.3,
-      "peakDb": -5.62,
-      "rmsDb": -28.18,
+      "seconds": 0.42,
+      "peakDb": -5.47,
+      "rmsDb": -26.01,
       "seamDelta": null,
-      "bytes": 6009
+      "bytes": 7359
     },
     {
       "key": "drill-break-crystal",
       "file": "drill-break-crystal_3.m4a",
       "loop": false,
-      "seconds": 0.3,
+      "seconds": 0.42,
       "peakDb": -5.04,
-      "rmsDb": -28.52,
+      "rmsDb": -29.1,
       "seamDelta": null,
-      "bytes": 5965
+      "bytes": 7351
     },
     {
       "key": "drill-break-metal",
       "file": "drill-break-metal_1.m4a",
       "loop": false,
-      "seconds": 0.3,
-      "peakDb": -5.5,
-      "rmsDb": -28.08,
+      "seconds": 0.42,
+      "peakDb": -7.11,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 5945
+      "bytes": 6930
     },
     {
       "key": "drill-break-metal",
       "file": "drill-break-metal_2.m4a",
       "loop": false,
-      "seconds": 0.3,
-      "peakDb": -5.62,
-      "rmsDb": -28.27,
+      "seconds": 0.42,
+      "peakDb": -5.53,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 5940
+      "bytes": 6858
     },
     {
       "key": "drill-break-metal",
       "file": "drill-break-metal_3.m4a",
       "loop": false,
-      "seconds": 0.3,
-      "peakDb": -7.84,
-      "rmsDb": -28.27,
+      "seconds": 0.42,
+      "peakDb": -5.04,
+      "rmsDb": -28.07,
       "seamDelta": null,
-      "bytes": 5939
+      "bytes": 6918
     },
     {
       "key": "drill-break-obsidian",
       "file": "drill-break-obsidian_1.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -6.74,
-      "rmsDb": -28.23,
+      "peakDb": -5.04,
+      "rmsDb": -27.8,
       "seamDelta": null,
-      "bytes": 5988
+      "bytes": 6164
     },
     {
       "key": "drill-break-obsidian",
       "file": "drill-break-obsidian_2.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -6.81,
-      "rmsDb": -28.13,
+      "peakDb": -8.02,
+      "rmsDb": -26.01,
       "seamDelta": null,
-      "bytes": 5968
+      "bytes": 6277
     },
     {
       "key": "drill-break-obsidian",
       "file": "drill-break-obsidian_3.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -8.51,
-      "rmsDb": -28.08,
+      "peakDb": -5.51,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 5976
+      "bytes": 6274
     },
     {
       "key": "drill-bounce",
       "file": "drill-bounce_1.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -7.94,
-      "rmsDb": -24.05,
+      "peakDb": -6.95,
+      "rmsDb": -26.01,
       "seamDelta": null,
-      "bytes": 6684
+      "bytes": 5683
     },
     {
       "key": "drill-bounce",
       "file": "drill-bounce_2.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -8.3,
-      "rmsDb": -24.05,
+      "peakDb": -7.43,
+      "rmsDb": -26.01,
       "seamDelta": null,
-      "bytes": 6671
+      "bytes": 5749
     },
     {
       "key": "drill-bounce",
       "file": "drill-bounce_3.m4a",
       "loop": false,
       "seconds": 0.3,
-      "peakDb": -8.28,
-      "rmsDb": -24.05,
+      "peakDb": -9.94,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 6695
+      "bytes": 5699
     },
     {
       "key": "debris",
       "file": "debris_1.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -18.01,
-      "rmsDb": -36.05,
+      "seconds": 0.27,
+      "peakDb": -15.92,
+      "rmsDb": -36.03,
       "seamDelta": null,
-      "bytes": 6030
+      "bytes": 6240
     },
     {
       "key": "debris",
       "file": "debris_2.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -19.96,
-      "rmsDb": -36.05,
+      "seconds": 0.27,
+      "peakDb": -17.3,
+      "rmsDb": -36.01,
       "seamDelta": null,
-      "bytes": 5961
+      "bytes": 6352
     },
     {
       "key": "debris",
       "file": "debris_3.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -16.36,
-      "rmsDb": -36.1,
+      "seconds": 0.27,
+      "peakDb": -13.86,
+      "rmsDb": -36.03,
       "seamDelta": null,
-      "bytes": 5883
+      "bytes": 6040
     },
     {
       "key": "debris",
       "file": "debris_4.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -18.24,
-      "rmsDb": -36.03,
+      "seconds": 0.27,
+      "peakDb": -14.9,
+      "rmsDb": -36.05,
       "seamDelta": null,
-      "bytes": 5974
+      "bytes": 6085
     },
     {
       "key": "footstep-dirt",
       "file": "footstep-dirt_1.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -14.12,
-      "rmsDb": -30.08,
+      "seconds": 0.29,
+      "peakDb": -11.64,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6098
+      "bytes": 6310
     },
     {
       "key": "footstep-dirt",
       "file": "footstep-dirt_2.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -13.21,
-      "rmsDb": -30.07,
+      "seconds": 0.29,
+      "peakDb": -10.31,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6053
+      "bytes": 6290
     },
     {
       "key": "footstep-dirt",
       "file": "footstep-dirt_3.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -11.13,
-      "rmsDb": -30.15,
+      "seconds": 0.29,
+      "peakDb": -12.46,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6035
+      "bytes": 6449
     },
     {
       "key": "footstep-dirt",
       "file": "footstep-dirt_4.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -12.18,
-      "rmsDb": -30.13,
+      "seconds": 0.29,
+      "peakDb": -11.39,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6071
+      "bytes": 6232
     },
     {
       "key": "footstep-grass",
       "file": "footstep-grass_1.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -14.64,
-      "rmsDb": -30.11,
+      "seconds": 0.29,
+      "peakDb": -13.01,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6091
+      "bytes": 6615
     },
     {
       "key": "footstep-grass",
       "file": "footstep-grass_2.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -13.88,
-      "rmsDb": -30.08,
+      "seconds": 0.29,
+      "peakDb": -11.53,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6051
+      "bytes": 6635
     },
     {
       "key": "footstep-grass",
       "file": "footstep-grass_3.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -13.52,
-      "rmsDb": -30.07,
+      "seconds": 0.29,
+      "peakDb": -13.24,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6087
+      "bytes": 6498
     },
     {
       "key": "footstep-grass",
       "file": "footstep-grass_4.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -12.64,
-      "rmsDb": -30.06,
+      "seconds": 0.29,
+      "peakDb": -9.52,
+      "rmsDb": -30.01,
       "seamDelta": null,
-      "bytes": 6075
+      "bytes": 6461
     },
     {
       "key": "footstep-metal",
       "file": "footstep-metal_1.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -13.8,
-      "rmsDb": -30.08,
+      "seconds": 0.29,
+      "peakDb": -10.77,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6292
+      "bytes": 5491
     },
     {
       "key": "footstep-metal",
       "file": "footstep-metal_2.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -15.46,
-      "rmsDb": -30.09,
+      "seconds": 0.29,
+      "peakDb": -14.6,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6275
+      "bytes": 5446
     },
     {
       "key": "footstep-metal",
       "file": "footstep-metal_3.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -16.07,
-      "rmsDb": -30.07,
+      "seconds": 0.29,
+      "peakDb": -13.81,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6298
+      "bytes": 5489
     },
     {
       "key": "footstep-metal",
       "file": "footstep-metal_4.m4a",
       "loop": false,
-      "seconds": 0.25,
-      "peakDb": -16.1,
-      "rmsDb": -30.09,
+      "seconds": 0.29,
+      "peakDb": -11.98,
+      "rmsDb": -30.01,
       "seamDelta": null,
-      "bytes": 6283
+      "bytes": 5523
     },
     {
       "key": "jetpack-ignite",
       "file": "jetpack-ignite.m4a",
       "loop": false,
-      "seconds": 0.32,
-      "peakDb": -5.04,
-      "rmsDb": -25.0,
+      "seconds": 0.42,
+      "peakDb": -14.73,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 6607
+      "bytes": 7438
     },
     {
       "key": "jetpack-loop",
       "file": "jetpack-loop.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -17.13,
-      "rmsDb": -28.0,
-      "seamDelta": 0.004708,
+      "peakDb": -13.94,
+      "rmsDb": -27.0,
+      "seamDelta": 0.00166,
       "bytes": 192044
     },
     {
       "key": "jetpack-cutoff",
       "file": "jetpack-cutoff.m4a",
       "loop": false,
-      "seconds": 0.2,
-      "peakDb": -8.35,
-      "rmsDb": -24.04,
+      "seconds": 0.24,
+      "peakDb": -15.06,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 5777
+      "bytes": 6204
     },
     {
       "key": "land-soft",
       "file": "land-soft_1.m4a",
       "loop": false,
-      "seconds": 0.2,
-      "peakDb": -14.24,
-      "rmsDb": -33.05,
+      "seconds": 0.232,
+      "peakDb": -12.25,
+      "rmsDb": -31.0,
       "seamDelta": null,
-      "bytes": 5344
+      "bytes": 5814
     },
     {
       "key": "land-soft",
       "file": "land-soft_2.m4a",
       "loop": false,
-      "seconds": 0.2,
-      "peakDb": -17.23,
-      "rmsDb": -33.08,
+      "seconds": 0.232,
+      "peakDb": -10.72,
+      "rmsDb": -31.0,
       "seamDelta": null,
-      "bytes": 5433
+      "bytes": 5849
     },
     {
       "key": "land-hard",
       "file": "land-hard_1.m4a",
       "loop": false,
-      "seconds": 0.3,
-      "peakDb": -11.74,
-      "rmsDb": -29.04,
+      "seconds": 0.31,
+      "peakDb": -8.57,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 5747
+      "bytes": 6289
     },
     {
       "key": "land-hard",
       "file": "land-hard_2.m4a",
       "loop": false,
-      "seconds": 0.3,
-      "peakDb": -9.65,
-      "rmsDb": -29.1,
+      "seconds": 0.31,
+      "peakDb": -9.32,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 5757
+      "bytes": 6154
     },
     {
       "key": "land-damage",
       "file": "land-damage_1.m4a",
       "loop": false,
-      "seconds": 0.42,
-      "peakDb": -7.76,
-      "rmsDb": -26.03,
+      "seconds": 0.436,
+      "peakDb": -5.04,
+      "rmsDb": -26.05,
       "seamDelta": null,
-      "bytes": 6532
+      "bytes": 6550
     },
     {
       "key": "land-damage",
       "file": "land-damage_2.m4a",
       "loop": false,
-      "seconds": 0.42,
-      "peakDb": -5.99,
-      "rmsDb": -26.02,
+      "seconds": 0.436,
+      "peakDb": -5.22,
+      "rmsDb": -25.0,
       "seamDelta": null,
-      "bytes": 6494
+      "bytes": 6596
     },
     {
       "key": "fall-wind",
       "file": "fall-wind.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -15.07,
-      "rmsDb": -28.0,
-      "seamDelta": 0.003565,
+      "peakDb": -13.03,
+      "rmsDb": -27.0,
+      "seamDelta": 0.002802,
       "bytes": 192044
     },
     {
@@ -548,409 +568,859 @@
       "file": "rig-hum.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -20.01,
+      "peakDb": -19.13,
       "rmsDb": -32.0,
-      "seamDelta": 0.002435,
+      "seamDelta": 0.001669,
       "bytes": 192044
+    },
+    {
+      "key": "rock-chip",
+      "file": "rock-chip_1.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -11.57,
+      "rmsDb": -34.07,
+      "seamDelta": null,
+      "bytes": 5215
+    },
+    {
+      "key": "rock-chip",
+      "file": "rock-chip_2.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -13.57,
+      "rmsDb": -34.03,
+      "seamDelta": null,
+      "bytes": 5233
+    },
+    {
+      "key": "rock-chip",
+      "file": "rock-chip_3.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -12.28,
+      "rmsDb": -34.04,
+      "seamDelta": null,
+      "bytes": 5123
+    },
+    {
+      "key": "rock-chip",
+      "file": "rock-chip_4.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -11.48,
+      "rmsDb": -34.05,
+      "seamDelta": null,
+      "bytes": 5176
+    },
+    {
+      "key": "auger-wood",
+      "file": "auger-wood_1.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -12.59,
+      "rmsDb": -30.0,
+      "seamDelta": null,
+      "bytes": 5690
+    },
+    {
+      "key": "auger-wood",
+      "file": "auger-wood_2.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -13.85,
+      "rmsDb": -30.02,
+      "seamDelta": null,
+      "bytes": 5738
+    },
+    {
+      "key": "auger-wood",
+      "file": "auger-wood_3.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -14.16,
+      "rmsDb": -30.0,
+      "seamDelta": null,
+      "bytes": 5612
     },
     {
       "key": "ore-pickup",
       "file": "ore-pickup_1.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -12.9,
-      "rmsDb": -28.07,
+      "seconds": 0.465,
+      "peakDb": -14.71,
+      "rmsDb": -30.02,
       "seamDelta": null,
-      "bytes": 6183
+      "bytes": 5878
     },
     {
       "key": "ore-pickup",
       "file": "ore-pickup_2.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -13.51,
-      "rmsDb": -28.07,
+      "seconds": 0.465,
+      "peakDb": -10.56,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6193
+      "bytes": 5855
     },
     {
       "key": "ore-pickup",
       "file": "ore-pickup_3.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -11.65,
-      "rmsDb": -28.08,
+      "seconds": 0.465,
+      "peakDb": -13.67,
+      "rmsDb": -30.01,
       "seamDelta": null,
-      "bytes": 6167
+      "bytes": 5733
     },
     {
       "key": "ore-pickup",
       "file": "ore-pickup_4.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -11.8,
-      "rmsDb": -28.07,
+      "seconds": 0.465,
+      "peakDb": -12.93,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6198
+      "bytes": 5847
     },
     {
       "key": "cargo-full",
       "file": "cargo-full.m4a",
       "loop": false,
       "seconds": 0.16,
-      "peakDb": -11.72,
-      "rmsDb": -32.14,
+      "peakDb": -16.57,
+      "rmsDb": -31.01,
       "seamDelta": null,
-      "bytes": 5117
+      "bytes": 5115
+    },
+    {
+      "key": "bomb-bank",
+      "file": "bomb-bank_1.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -9.73,
+      "rmsDb": -27.0,
+      "seamDelta": null,
+      "bytes": 5690
+    },
+    {
+      "key": "bomb-bank",
+      "file": "bomb-bank_2.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -11.11,
+      "rmsDb": -27.02,
+      "seamDelta": null,
+      "bytes": 5614
+    },
+    {
+      "key": "bomb-bank",
+      "file": "bomb-bank_3.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -10.39,
+      "rmsDb": -27.01,
+      "seamDelta": null,
+      "bytes": 5775
+    },
+    {
+      "key": "bomb-knock",
+      "file": "bomb-knock_1.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -8.69,
+      "rmsDb": -27.01,
+      "seamDelta": null,
+      "bytes": 5444
+    },
+    {
+      "key": "bomb-knock",
+      "file": "bomb-knock_2.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -8.88,
+      "rmsDb": -27.02,
+      "seamDelta": null,
+      "bytes": 5451
+    },
+    {
+      "key": "bomb-knock",
+      "file": "bomb-knock_3.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -6.62,
+      "rmsDb": -27.04,
+      "seamDelta": null,
+      "bytes": 5461
+    },
+    {
+      "key": "rig-rupture",
+      "file": "rig-rupture.m4a",
+      "loop": false,
+      "seconds": 1.29,
+      "peakDb": -6.05,
+      "rmsDb": -24.0,
+      "seamDelta": null,
+      "bytes": 12035
     },
     {
       "key": "bomb-throw",
       "file": "bomb-throw_1.m4a",
       "loop": false,
-      "seconds": 0.28,
-      "peakDb": -10.3,
-      "rmsDb": -26.04,
+      "seconds": 0.34,
+      "peakDb": -15.79,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 6593
+      "bytes": 6868
     },
     {
       "key": "bomb-throw",
       "file": "bomb-throw_2.m4a",
       "loop": false,
-      "seconds": 0.28,
-      "peakDb": -11.95,
-      "rmsDb": -26.06,
+      "seconds": 0.34,
+      "peakDb": -14.52,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 6555
+      "bytes": 6842
     },
     {
       "key": "bomb-fuse",
       "file": "bomb-fuse.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -20.58,
-      "rmsDb": -33.0,
-      "seamDelta": 0.012901,
+      "peakDb": -11.01,
+      "rmsDb": -31.0,
+      "seamDelta": 0.002813,
       "bytes": 192044
     },
     {
       "key": "bomb-small",
       "file": "bomb-small_1.m4a",
       "loop": false,
-      "seconds": 1.3,
-      "peakDb": -5.04,
-      "rmsDb": -27.68,
+      "seconds": 1.339,
+      "peakDb": -10.01,
+      "rmsDb": -23.0,
       "seamDelta": null,
-      "bytes": 9721
+      "bytes": 12869
     },
     {
       "key": "bomb-small",
       "file": "bomb-small_2.m4a",
       "loop": false,
-      "seconds": 1.3,
-      "peakDb": -5.04,
-      "rmsDb": -26.09,
+      "seconds": 1.339,
+      "peakDb": -9.85,
+      "rmsDb": -23.0,
       "seamDelta": null,
-      "bytes": 9844
+      "bytes": 12539
     },
     {
       "key": "bomb-large",
       "file": "bomb-large_1.m4a",
       "loop": false,
-      "seconds": 2.4,
-      "peakDb": -5.04,
-      "rmsDb": -25.74,
+      "seconds": 2.35,
+      "peakDb": -8.58,
+      "rmsDb": -21.0,
       "seamDelta": null,
-      "bytes": 15954
+      "bytes": 16719
     },
     {
       "key": "bomb-large",
       "file": "bomb-large_2.m4a",
       "loop": false,
-      "seconds": 2.4,
-      "peakDb": -5.04,
-      "rmsDb": -26.61,
+      "seconds": 2.35,
+      "peakDb": -8.23,
+      "rmsDb": -21.0,
       "seamDelta": null,
-      "bytes": 15730
+      "bytes": 17128
     },
     {
       "key": "rover-deploy",
       "file": "rover-deploy_1.m4a",
       "loop": false,
-      "seconds": 0.8,
-      "peakDb": -6.27,
-      "rmsDb": -24.0,
+      "seconds": 0.87,
+      "peakDb": -11.02,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 10388
+      "bytes": 10502
     },
     {
       "key": "rover-deploy",
       "file": "rover-deploy_2.m4a",
       "loop": false,
-      "seconds": 0.8,
-      "peakDb": -5.86,
-      "rmsDb": -24.01,
+      "seconds": 0.87,
+      "peakDb": -10.96,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 10376
+      "bytes": 10479
     },
     {
       "key": "rover-pop",
       "file": "rover-pop_1.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -10.8,
-      "rmsDb": -28.1,
+      "seconds": 0.423,
+      "peakDb": -13.47,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 5676
+      "bytes": 6983
     },
     {
       "key": "rover-pop",
       "file": "rover-pop_2.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -13.1,
-      "rmsDb": -28.08,
+      "seconds": 0.423,
+      "peakDb": -13.73,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 5696
+      "bytes": 6951
     },
     {
       "key": "hull-hit",
       "file": "hull-hit_1.m4a",
       "loop": false,
-      "seconds": 0.5,
-      "peakDb": -5.04,
-      "rmsDb": -23.89,
+      "seconds": 0.44,
+      "peakDb": -7.51,
+      "rmsDb": -25.0,
       "seamDelta": null,
-      "bytes": 8133
+      "bytes": 7318
     },
     {
       "key": "hull-hit",
       "file": "hull-hit_2.m4a",
       "loop": false,
-      "seconds": 0.5,
-      "peakDb": -5.04,
-      "rmsDb": -22.98,
+      "seconds": 0.44,
+      "peakDb": -7.12,
+      "rmsDb": -25.0,
       "seamDelta": null,
-      "bytes": 8166
+      "bytes": 7402
     },
     {
       "key": "hull-hit",
       "file": "hull-hit_3.m4a",
       "loop": false,
-      "seconds": 0.5,
-      "peakDb": -5.15,
-      "rmsDb": -22.03,
+      "seconds": 0.44,
+      "peakDb": -7.32,
+      "rmsDb": -25.01,
       "seamDelta": null,
-      "bytes": 8137
+      "bytes": 7281
     },
     {
       "key": "teleport",
       "file": "teleport.m4a",
       "loop": false,
-      "seconds": 1.1,
-      "peakDb": -8.66,
-      "rmsDb": -24.0,
+      "seconds": 1.03,
+      "peakDb": -9.78,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 12647
+      "bytes": 11769
     },
     {
       "key": "liquid-enter",
       "file": "liquid-enter_1.m4a",
       "loop": false,
-      "seconds": 0.8,
-      "peakDb": -5.04,
-      "rmsDb": -24.84,
+      "seconds": 0.74,
+      "peakDb": -5.87,
+      "rmsDb": -25.0,
       "seamDelta": null,
-      "bytes": 10471
+      "bytes": 9860
     },
     {
       "key": "liquid-enter",
       "file": "liquid-enter_2.m4a",
       "loop": false,
-      "seconds": 0.8,
-      "peakDb": -5.04,
-      "rmsDb": -26.48,
+      "seconds": 0.74,
+      "peakDb": -5.21,
+      "rmsDb": -25.0,
       "seamDelta": null,
-      "bytes": 10388
+      "bytes": 9880
     },
     {
       "key": "liquid-exit",
       "file": "liquid-exit_1.m4a",
       "loop": false,
-      "seconds": 0.65,
-      "peakDb": -5.04,
-      "rmsDb": -27.41,
+      "seconds": 0.73,
+      "peakDb": -7.34,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 8745
+      "bytes": 9855
     },
     {
       "key": "liquid-exit",
       "file": "liquid-exit_2.m4a",
       "loop": false,
-      "seconds": 0.65,
-      "peakDb": -5.04,
-      "rmsDb": -26.38,
+      "seconds": 0.73,
+      "peakDb": -8.23,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 8725
+      "bytes": 9798
     },
     {
       "key": "lava-sizzle",
       "file": "lava-sizzle.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -19.97,
-      "rmsDb": -33.0,
-      "seamDelta": 0.013538,
+      "peakDb": -14.35,
+      "rmsDb": -31.0,
+      "seamDelta": 0.015236,
       "bytes": 192044
+    },
+    {
+      "key": "snow-flow",
+      "file": "snow-flow.wav",
+      "loop": true,
+      "seconds": 4.0,
+      "peakDb": -8.84,
+      "rmsDb": -25.0,
+      "seamDelta": 0.065931,
+      "bytes": 192044
+    },
+    {
+      "key": "water-pour",
+      "file": "water-pour.wav",
+      "loop": true,
+      "seconds": 4.0,
+      "peakDb": -12.24,
+      "rmsDb": -25.0,
+      "seamDelta": 0.001772,
+      "bytes": 192044
+    },
+    {
+      "key": "water-siphon",
+      "file": "water-siphon.wav",
+      "loop": true,
+      "seconds": 4.0,
+      "peakDb": -11.29,
+      "rmsDb": -25.0,
+      "seamDelta": 0.008962,
+      "bytes": 192044
+    },
+    {
+      "key": "water-sluice",
+      "file": "water-sluice.wav",
+      "loop": true,
+      "seconds": 6.0,
+      "peakDb": -13.98,
+      "rmsDb": -27.0,
+      "seamDelta": 0.006936,
+      "bytes": 288044
+    },
+    {
+      "key": "hearth-fire",
+      "file": "hearth-fire.wav",
+      "loop": true,
+      "seconds": 7.0,
+      "peakDb": -10.43,
+      "rmsDb": -26.0,
+      "seamDelta": 0.006383,
+      "bytes": 336044
+    },
+    {
+      "key": "sluice-grit",
+      "file": "sluice-grit.wav",
+      "loop": true,
+      "seconds": 4.0,
+      "peakDb": -10.84,
+      "rmsDb": -26.0,
+      "seamDelta": 0.041037,
+      "bytes": 192044
+    },
+    {
+      "key": "hearth-bellows",
+      "file": "hearth-bellows_1.m4a",
+      "loop": false,
+      "seconds": 0.51,
+      "peakDb": -9.13,
+      "rmsDb": -25.0,
+      "seamDelta": null,
+      "bytes": 8143
+    },
+    {
+      "key": "hearth-bellows",
+      "file": "hearth-bellows_2.m4a",
+      "loop": false,
+      "seconds": 0.51,
+      "peakDb": -8.85,
+      "rmsDb": -25.0,
+      "seamDelta": null,
+      "bytes": 7993
+    },
+    {
+      "key": "hearth-bellows",
+      "file": "hearth-bellows_3.m4a",
+      "loop": false,
+      "seconds": 0.51,
+      "peakDb": -9.36,
+      "rmsDb": -25.0,
+      "seamDelta": null,
+      "bytes": 8011
+    },
+    {
+      "key": "hearth-flint",
+      "file": "hearth-flint_1.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -8.27,
+      "rmsDb": -29.0,
+      "seamDelta": null,
+      "bytes": 5953
+    },
+    {
+      "key": "hearth-flint",
+      "file": "hearth-flint_2.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -9.46,
+      "rmsDb": -29.0,
+      "seamDelta": null,
+      "bytes": 5962
+    },
+    {
+      "key": "hearth-flint",
+      "file": "hearth-flint_3.m4a",
+      "loop": false,
+      "seconds": 0.26,
+      "peakDb": -7.33,
+      "rmsDb": -29.0,
+      "seamDelta": null,
+      "bytes": 6050
+    },
+    {
+      "key": "hearth-coal",
+      "file": "hearth-coal_1.m4a",
+      "loop": false,
+      "seconds": 0.34,
+      "peakDb": -8.19,
+      "rmsDb": -26.0,
+      "seamDelta": null,
+      "bytes": 6253
+    },
+    {
+      "key": "hearth-coal",
+      "file": "hearth-coal_2.m4a",
+      "loop": false,
+      "seconds": 0.34,
+      "peakDb": -6.81,
+      "rmsDb": -26.0,
+      "seamDelta": null,
+      "bytes": 6283
+    },
+    {
+      "key": "hearth-coal",
+      "file": "hearth-coal_3.m4a",
+      "loop": false,
+      "seconds": 0.34,
+      "peakDb": -7.62,
+      "rmsDb": -26.0,
+      "seamDelta": null,
+      "bytes": 6241
+    },
+    {
+      "key": "metal-latch",
+      "file": "metal-latch_1.m4a",
+      "loop": false,
+      "seconds": 0.3,
+      "peakDb": -7.69,
+      "rmsDb": -27.0,
+      "seamDelta": null,
+      "bytes": 5707
+    },
+    {
+      "key": "metal-latch",
+      "file": "metal-latch_2.m4a",
+      "loop": false,
+      "seconds": 0.3,
+      "peakDb": -8.27,
+      "rmsDb": -27.0,
+      "seamDelta": null,
+      "bytes": 5733
+    },
+    {
+      "key": "metal-latch",
+      "file": "metal-latch_3.m4a",
+      "loop": false,
+      "seconds": 0.3,
+      "peakDb": -7.92,
+      "rmsDb": -27.0,
+      "seamDelta": null,
+      "bytes": 5702
+    },
+    {
+      "key": "hearth-rake",
+      "file": "hearth-rake.m4a",
+      "loop": false,
+      "seconds": 1.35,
+      "peakDb": -10.77,
+      "rmsDb": -27.0,
+      "seamDelta": null,
+      "bytes": 14896
+    },
+    {
+      "key": "sluice-hinge",
+      "file": "sluice-hinge_1.m4a",
+      "loop": false,
+      "seconds": 0.88,
+      "peakDb": -10.27,
+      "rmsDb": -26.0,
+      "seamDelta": null,
+      "bytes": 11255
+    },
+    {
+      "key": "sluice-hinge",
+      "file": "sluice-hinge_2.m4a",
+      "loop": false,
+      "seconds": 0.88,
+      "peakDb": -10.26,
+      "rmsDb": -26.0,
+      "seamDelta": null,
+      "bytes": 11499
+    },
+    {
+      "key": "water-fill",
+      "file": "water-fill_1.m4a",
+      "loop": false,
+      "seconds": 0.66,
+      "peakDb": -10.11,
+      "rmsDb": -25.0,
+      "seamDelta": null,
+      "bytes": 9036
+    },
+    {
+      "key": "water-fill",
+      "file": "water-fill_2.m4a",
+      "loop": false,
+      "seconds": 0.66,
+      "peakDb": -8.99,
+      "rmsDb": -25.0,
+      "seamDelta": null,
+      "bytes": 8967
+    },
+    {
+      "key": "sluice-pan",
+      "file": "sluice-pan_1.m4a",
+      "loop": false,
+      "seconds": 0.36,
+      "peakDb": -13.66,
+      "rmsDb": -31.0,
+      "seamDelta": null,
+      "bytes": 5983
+    },
+    {
+      "key": "sluice-pan",
+      "file": "sluice-pan_2.m4a",
+      "loop": false,
+      "seconds": 0.36,
+      "peakDb": -12.92,
+      "rmsDb": -31.0,
+      "seamDelta": null,
+      "bytes": 6176
+    },
+    {
+      "key": "sluice-pan",
+      "file": "sluice-pan_3.m4a",
+      "loop": false,
+      "seconds": 0.36,
+      "peakDb": -13.98,
+      "rmsDb": -31.0,
+      "seamDelta": null,
+      "bytes": 6416
+    },
+    {
+      "key": "sluice-pan",
+      "file": "sluice-pan_4.m4a",
+      "loop": false,
+      "seconds": 0.36,
+      "peakDb": -11.72,
+      "rmsDb": -31.0,
+      "seamDelta": null,
+      "bytes": 6443
+    },
+    {
+      "key": "bath-bell",
+      "file": "bath-bell.wav",
+      "loop": false,
+      "seconds": 2.16,
+      "peakDb": -7.97,
+      "rmsDb": -27.0,
+      "seamDelta": null,
+      "bytes": 103724
     },
     {
       "key": "jello-wobble",
       "file": "jello-wobble_1.m4a",
       "loop": false,
-      "seconds": 0.38,
-      "peakDb": -5.04,
-      "rmsDb": -25.42,
+      "seconds": 0.42,
+      "peakDb": -12.22,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 6710
+      "bytes": 6311
     },
     {
       "key": "jello-wobble",
       "file": "jello-wobble_2.m4a",
       "loop": false,
-      "seconds": 0.38,
-      "peakDb": -5.07,
-      "rmsDb": -25.08,
+      "seconds": 0.42,
+      "peakDb": -10.36,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 6585
+      "bytes": 6313
     },
     {
       "key": "jello-wobble",
       "file": "jello-wobble_3.m4a",
       "loop": false,
-      "seconds": 0.38,
-      "peakDb": -6.69,
-      "rmsDb": -25.02,
+      "seconds": 0.42,
+      "peakDb": -9.44,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 6716
+      "bytes": 6520
     },
     {
       "key": "jello-churn",
       "file": "jello-churn_1.m4a",
       "loop": false,
-      "seconds": 0.44,
-      "peakDb": -8.93,
-      "rmsDb": -28.06,
+      "seconds": 0.4,
+      "peakDb": -12.86,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6970
+      "bytes": 6854
     },
     {
       "key": "jello-churn",
       "file": "jello-churn_2.m4a",
       "loop": false,
-      "seconds": 0.44,
-      "peakDb": -10.51,
-      "rmsDb": -28.06,
+      "seconds": 0.4,
+      "peakDb": -11.22,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 7456
+      "bytes": 6658
     },
     {
       "key": "jello-churn",
       "file": "jello-churn_3.m4a",
       "loop": false,
-      "seconds": 0.44,
-      "peakDb": -8.39,
-      "rmsDb": -28.03,
+      "seconds": 0.4,
+      "peakDb": -9.97,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6725
+      "bytes": 7077
     },
     {
       "key": "jello-churn",
       "file": "jello-churn_4.m4a",
       "loop": false,
-      "seconds": 0.44,
-      "peakDb": -8.6,
-      "rmsDb": -28.06,
+      "seconds": 0.4,
+      "peakDb": -11.02,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 7108
+      "bytes": 6792
     },
     {
       "key": "jello-churn",
       "file": "jello-churn_5.m4a",
       "loop": false,
-      "seconds": 0.44,
-      "peakDb": -9.39,
-      "rmsDb": -28.15,
+      "seconds": 0.4,
+      "peakDb": -11.27,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 6762
+      "bytes": 6739
     },
     {
       "key": "jello-slap",
       "file": "jello-slap_1.m4a",
       "loop": false,
-      "seconds": 0.38,
-      "peakDb": -6.07,
-      "rmsDb": -25.14,
+      "seconds": 0.36,
+      "peakDb": -8.22,
+      "rmsDb": -27.01,
       "seamDelta": null,
-      "bytes": 6760
+      "bytes": 6006
     },
     {
       "key": "jello-slap",
       "file": "jello-slap_2.m4a",
       "loop": false,
-      "seconds": 0.38,
-      "peakDb": -5.18,
-      "rmsDb": -25.02,
+      "seconds": 0.36,
+      "peakDb": -7.04,
+      "rmsDb": -27.0,
       "seamDelta": null,
-      "bytes": 7084
+      "bytes": 5957
     },
     {
       "key": "jello-slap",
       "file": "jello-slap_3.m4a",
       "loop": false,
-      "seconds": 0.38,
-      "peakDb": -6.37,
-      "rmsDb": -25.04,
+      "seconds": 0.36,
+      "peakDb": -7.46,
+      "rmsDb": -27.0,
       "seamDelta": null,
-      "bytes": 6499
+      "bytes": 5954
     },
     {
       "key": "jello-slap",
       "file": "jello-slap_4.m4a",
       "loop": false,
-      "seconds": 0.38,
-      "peakDb": -6.72,
-      "rmsDb": -25.07,
+      "seconds": 0.36,
+      "peakDb": -5.04,
+      "rmsDb": -27.98,
       "seamDelta": null,
-      "bytes": 6551
+      "bytes": 6038
     },
     {
       "key": "jello-slap",
       "file": "jello-slap_5.m4a",
       "loop": false,
-      "seconds": 0.38,
-      "peakDb": -6.46,
-      "rmsDb": -25.04,
+      "seconds": 0.36,
+      "peakDb": -8.05,
+      "rmsDb": -27.0,
       "seamDelta": null,
-      "bytes": 6959
+      "bytes": 5938
     },
     {
       "key": "jello-slap",
       "file": "jello-slap_6.m4a",
       "loop": false,
-      "seconds": 0.38,
-      "peakDb": -6.07,
-      "rmsDb": -25.03,
+      "seconds": 0.36,
+      "peakDb": -8.08,
+      "rmsDb": -27.01,
       "seamDelta": null,
-      "bytes": 6638
+      "bytes": 6037
+    },
+    {
+      "key": "track-snow",
+      "file": "track-snow.wav",
+      "loop": true,
+      "seconds": 4.0,
+      "peakDb": -8.8,
+      "rmsDb": -26.0,
+      "seamDelta": 0.007444,
+      "bytes": 192044
+    },
+    {
+      "key": "track-gravel",
+      "file": "track-gravel.wav",
+      "loop": true,
+      "seconds": 4.0,
+      "peakDb": -5.04,
+      "rmsDb": -27.89,
+      "seamDelta": 0.000369,
+      "bytes": 192044
+    },
+    {
+      "key": "air-hose",
+      "file": "air-hose.wav",
+      "loop": true,
+      "seconds": 4.0,
+      "peakDb": -12.99,
+      "rmsDb": -27.0,
+      "seamDelta": 0.023375,
+      "bytes": 192044
     },
     {
       "key": "rig-drive",
       "file": "rig-drive.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -13.6,
-      "rmsDb": -28.0,
-      "seamDelta": 0.001214,
+      "peakDb": -10.72,
+      "rmsDb": -25.0,
+      "seamDelta": 0.008533,
       "bytes": 192044
     },
     {
@@ -958,289 +1428,309 @@
       "file": "jet-spin.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -16.2,
-      "rmsDb": -28.0,
-      "seamDelta": 0.005531,
+      "peakDb": -13.96,
+      "rmsDb": -27.0,
+      "seamDelta": 0.006273,
       "bytes": 192044
     },
     {
       "key": "air-pulse",
       "file": "air-pulse_1.m4a",
       "loop": false,
-      "seconds": 0.2,
-      "peakDb": -14.78,
-      "rmsDb": -29.07,
+      "seconds": 0.24,
+      "peakDb": -15.33,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 5715
+      "bytes": 6171
     },
     {
       "key": "air-pulse",
       "file": "air-pulse_2.m4a",
       "loop": false,
-      "seconds": 0.2,
-      "peakDb": -11.92,
-      "rmsDb": -29.06,
+      "seconds": 0.24,
+      "peakDb": -16.07,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 5703
+      "bytes": 6217
     },
     {
       "key": "air-pulse",
       "file": "air-pulse_3.m4a",
       "loop": false,
-      "seconds": 0.2,
-      "peakDb": -11.09,
-      "rmsDb": -29.07,
+      "seconds": 0.24,
+      "peakDb": -15.05,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 5727
+      "bytes": 6189
     },
     {
       "key": "air-pulse",
       "file": "air-pulse_4.m4a",
       "loop": false,
-      "seconds": 0.2,
-      "peakDb": -11.71,
-      "rmsDb": -29.05,
+      "seconds": 0.24,
+      "peakDb": -14.93,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 5697
+      "bytes": 6184
     },
     {
       "key": "air-pulse",
       "file": "air-pulse_5.m4a",
       "loop": false,
-      "seconds": 0.2,
-      "peakDb": -12.14,
-      "rmsDb": -29.07,
+      "seconds": 0.24,
+      "peakDb": -15.43,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 5703
+      "bytes": 6140
     },
     {
       "key": "air-pulse",
       "file": "air-pulse_6.m4a",
       "loop": false,
-      "seconds": 0.2,
-      "peakDb": -13.75,
-      "rmsDb": -29.08,
+      "seconds": 0.24,
+      "peakDb": -14.03,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 5703
+      "bytes": 6201
     },
     {
       "key": "turret-fire",
       "file": "turret-fire_1.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -11.92,
-      "rmsDb": -28.05,
+      "seconds": 0.352,
+      "peakDb": -16.9,
+      "rmsDb": -31.02,
       "seamDelta": null,
-      "bytes": 5738
+      "bytes": 6171
     },
     {
       "key": "turret-fire",
       "file": "turret-fire_2.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -11.97,
-      "rmsDb": -28.06,
+      "seconds": 0.352,
+      "peakDb": -16.35,
+      "rmsDb": -31.0,
       "seamDelta": null,
-      "bytes": 5709
+      "bytes": 6603
     },
     {
       "key": "turret-fire",
       "file": "turret-fire_3.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -12.23,
-      "rmsDb": -28.12,
+      "seconds": 0.352,
+      "peakDb": -17.27,
+      "rmsDb": -31.01,
       "seamDelta": null,
-      "bytes": 5701
+      "bytes": 6252
     },
     {
       "key": "enemy-hit",
       "file": "enemy-hit_1.m4a",
       "loop": false,
-      "seconds": 0.5,
-      "peakDb": -5.04,
-      "rmsDb": -22.72,
+      "seconds": 0.26,
+      "peakDb": -12.56,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 8147
+      "bytes": 6166
     },
     {
       "key": "enemy-hit",
       "file": "enemy-hit_2.m4a",
       "loop": false,
-      "seconds": 0.5,
-      "peakDb": -5.04,
-      "rmsDb": -23.13,
+      "seconds": 0.26,
+      "peakDb": -12.79,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 8115
+      "bytes": 6239
     },
     {
       "key": "enemy-hit",
       "file": "enemy-hit_3.m4a",
       "loop": false,
-      "seconds": 0.5,
-      "peakDb": -5.04,
-      "rmsDb": -22.97,
+      "seconds": 0.26,
+      "peakDb": -13.53,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 8157
+      "bytes": 6250
     },
     {
       "key": "drone-down",
       "file": "drone-down_1.m4a",
       "loop": false,
-      "seconds": 0.9,
-      "peakDb": -5.04,
-      "rmsDb": -24.72,
+      "seconds": 0.69,
+      "peakDb": -5.33,
+      "rmsDb": -27.0,
       "seamDelta": null,
-      "bytes": 11082
+      "bytes": 8227
     },
     {
       "key": "drone-down",
       "file": "drone-down_2.m4a",
       "loop": false,
-      "seconds": 0.9,
-      "peakDb": -5.04,
-      "rmsDb": -24.54,
+      "seconds": 0.69,
+      "peakDb": -7.73,
+      "rmsDb": -27.0,
       "seamDelta": null,
-      "bytes": 11074
+      "bytes": 8227
     },
     {
       "key": "stinger-hit",
       "file": "stinger-hit_1.m4a",
       "loop": false,
-      "seconds": 0.5,
-      "peakDb": -5.04,
-      "rmsDb": -22.1,
+      "seconds": 0.19,
+      "peakDb": -16.2,
+      "rmsDb": -32.01,
       "seamDelta": null,
-      "bytes": 8126
+      "bytes": 5710
     },
     {
       "key": "stinger-hit",
       "file": "stinger-hit_2.m4a",
       "loop": false,
-      "seconds": 0.5,
-      "peakDb": -5.04,
-      "rmsDb": -22.22,
+      "seconds": 0.19,
+      "peakDb": -16.8,
+      "rmsDb": -32.01,
       "seamDelta": null,
-      "bytes": 8103
+      "bytes": 5668
     },
     {
       "key": "missile-launch",
       "file": "missile-launch_1.m4a",
       "loop": false,
-      "seconds": 0.55,
-      "peakDb": -6.09,
-      "rmsDb": -24.02,
+      "seconds": 0.76,
+      "peakDb": -11.92,
+      "rmsDb": -26.01,
       "seamDelta": null,
-      "bytes": 8200
+      "bytes": 9606
     },
     {
       "key": "missile-launch",
       "file": "missile-launch_2.m4a",
       "loop": false,
-      "seconds": 0.55,
-      "peakDb": -7.79,
-      "rmsDb": -24.01,
+      "seconds": 0.76,
+      "peakDb": -11.42,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 8209
+      "bytes": 9621
     },
     {
       "key": "missile-hit",
       "file": "missile-hit_1.m4a",
       "loop": false,
-      "seconds": 1.3,
-      "peakDb": -5.04,
-      "rmsDb": -27.73,
+      "seconds": 1.598,
+      "peakDb": -10.31,
+      "rmsDb": -23.0,
       "seamDelta": null,
-      "bytes": 9701
+      "bytes": 13774
     },
     {
       "key": "missile-hit",
       "file": "missile-hit_2.m4a",
       "loop": false,
-      "seconds": 1.3,
-      "peakDb": -5.04,
-      "rmsDb": -27.02,
+      "seconds": 1.598,
+      "peakDb": -10.46,
+      "rmsDb": -23.0,
       "seamDelta": null,
-      "bytes": 9675
+      "bytes": 13880
     },
     {
       "key": "flak-burst",
       "file": "flak-burst_1.m4a",
       "loop": false,
-      "seconds": 1.3,
-      "peakDb": -5.04,
-      "rmsDb": -26.33,
+      "seconds": 0.799,
+      "peakDb": -12.63,
+      "rmsDb": -27.01,
       "seamDelta": null,
-      "bytes": 9717
+      "bytes": 9477
     },
     {
       "key": "flak-burst",
       "file": "flak-burst_2.m4a",
       "loop": false,
-      "seconds": 1.3,
-      "peakDb": -5.04,
-      "rmsDb": -27.82,
+      "seconds": 0.799,
+      "peakDb": -13.64,
+      "rmsDb": -27.0,
       "seamDelta": null,
-      "bytes": 9558
+      "bytes": 9381
     },
     {
       "key": "flak-burst",
       "file": "flak-burst_3.m4a",
       "loop": false,
-      "seconds": 1.3,
-      "peakDb": -5.04,
-      "rmsDb": -28.37,
+      "seconds": 0.799,
+      "peakDb": -13.44,
+      "rmsDb": -27.0,
       "seamDelta": null,
-      "bytes": 9646
+      "bytes": 9592
     },
     {
       "key": "obstacle-hit",
       "file": "obstacle-hit_1.m4a",
       "loop": false,
-      "seconds": 0.9,
-      "peakDb": -5.04,
-      "rmsDb": -25.13,
+      "seconds": 0.48,
+      "peakDb": -7.36,
+      "rmsDb": -27.02,
       "seamDelta": null,
-      "bytes": 11080
+      "bytes": 7473
     },
     {
       "key": "obstacle-hit",
       "file": "obstacle-hit_2.m4a",
       "loop": false,
-      "seconds": 0.9,
-      "peakDb": -5.04,
-      "rmsDb": -24.64,
+      "seconds": 0.48,
+      "peakDb": -10.43,
+      "rmsDb": -27.01,
       "seamDelta": null,
-      "bytes": 11059
+      "bytes": 7459
     },
     {
       "key": "ring-collect",
       "file": "ring-collect_1.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -11.87,
-      "rmsDb": -27.1,
+      "seconds": 0.6,
+      "peakDb": -15.1,
+      "rmsDb": -31.0,
       "seamDelta": null,
-      "bytes": 6263
+      "bytes": 6145
     },
     {
       "key": "ring-collect",
       "file": "ring-collect_2.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -10.69,
-      "rmsDb": -27.08,
+      "seconds": 0.6,
+      "peakDb": -12.87,
+      "rmsDb": -31.0,
       "seamDelta": null,
-      "bytes": 6260
+      "bytes": 5966
+    },
+    {
+      "key": "amb-moon",
+      "file": "amb-moon.wav",
+      "loop": true,
+      "seconds": 16.0,
+      "peakDb": -23.73,
+      "rmsDb": -37.0,
+      "seamDelta": 0.001339,
+      "bytes": 768044
+    },
+    {
+      "key": "amb-banya",
+      "file": "amb-banya.wav",
+      "loop": true,
+      "seconds": 16.0,
+      "peakDb": -20.5,
+      "rmsDb": -34.0,
+      "seamDelta": 0.001988,
+      "bytes": 768044
     },
     {
       "key": "amb-surface-day",
       "file": "amb-surface-day.wav",
       "loop": true,
       "seconds": 16.0,
-      "peakDb": -24.33,
-      "rmsDb": -40.0,
-      "seamDelta": 0.00045,
+      "peakDb": -18.8,
+      "rmsDb": -34.0,
+      "seamDelta": 0.001427,
       "bytes": 768044
     },
     {
@@ -1248,9 +1738,9 @@
       "file": "amb-surface-night.wav",
       "loop": true,
       "seconds": 16.0,
-      "peakDb": -25.99,
-      "rmsDb": -40.0,
-      "seamDelta": 0.001105,
+      "peakDb": -22.2,
+      "rmsDb": -36.0,
+      "seamDelta": 0.001328,
       "bytes": 768044
     },
     {
@@ -1258,9 +1748,9 @@
       "file": "amb-rain.wav",
       "loop": true,
       "seconds": 16.0,
-      "peakDb": -25.35,
-      "rmsDb": -40.0,
-      "seamDelta": 0.003636,
+      "peakDb": -18.24,
+      "rmsDb": -34.0,
+      "seamDelta": 0.002693,
       "bytes": 768044
     },
     {
@@ -1268,9 +1758,9 @@
       "file": "amb-storm.wav",
       "loop": true,
       "seconds": 16.0,
-      "peakDb": -26.21,
-      "rmsDb": -40.0,
-      "seamDelta": 0.000307,
+      "peakDb": -17.29,
+      "rmsDb": -31.0,
+      "seamDelta": 0.006718,
       "bytes": 768044
     },
     {
@@ -1278,9 +1768,9 @@
       "file": "amb-shallow.wav",
       "loop": true,
       "seconds": 16.0,
-      "peakDb": -26.0,
-      "rmsDb": -40.0,
-      "seamDelta": 0.000212,
+      "peakDb": -21.63,
+      "rmsDb": -35.0,
+      "seamDelta": 0.001573,
       "bytes": 768044
     },
     {
@@ -1288,9 +1778,9 @@
       "file": "amb-mid.wav",
       "loop": true,
       "seconds": 16.0,
-      "peakDb": -26.16,
-      "rmsDb": -40.0,
-      "seamDelta": 0.000842,
+      "peakDb": -20.11,
+      "rmsDb": -34.0,
+      "seamDelta": 0.000888,
       "bytes": 768044
     },
     {
@@ -1298,9 +1788,9 @@
       "file": "amb-deep.wav",
       "loop": true,
       "seconds": 16.0,
-      "peakDb": -26.48,
-      "rmsDb": -40.0,
-      "seamDelta": 0.000482,
+      "peakDb": -19.73,
+      "rmsDb": -33.0,
+      "seamDelta": 0.001262,
       "bytes": 768044
     },
     {
@@ -1308,9 +1798,9 @@
       "file": "amb-magma.wav",
       "loop": true,
       "seconds": 16.0,
-      "peakDb": -26.25,
-      "rmsDb": -40.0,
-      "seamDelta": 0.001322,
+      "peakDb": -18.12,
+      "rmsDb": -32.0,
+      "seamDelta": 0.000674,
       "bytes": 768044
     },
     {
@@ -1318,310 +1808,340 @@
       "file": "amb-station.wav",
       "loop": true,
       "seconds": 16.0,
-      "peakDb": -26.29,
-      "rmsDb": -40.0,
-      "seamDelta": 0.00163,
+      "peakDb": -22.87,
+      "rmsDb": -35.0,
+      "seamDelta": 0.000217,
       "bytes": 768044
     },
     {
       "key": "thunder",
       "file": "thunder_1.m4a",
       "loop": false,
-      "seconds": 2.4,
+      "seconds": 3.8,
       "peakDb": -5.04,
-      "rmsDb": -23.9,
+      "rmsDb": -21.98,
       "seamDelta": null,
-      "bytes": 20162
+      "bytes": 20899
     },
     {
       "key": "thunder",
       "file": "thunder_2.m4a",
       "loop": false,
-      "seconds": 2.4,
-      "peakDb": -5.04,
-      "rmsDb": -24.22,
+      "seconds": 3.8,
+      "peakDb": -5.96,
+      "rmsDb": -22.0,
       "seamDelta": null,
-      "bytes": 20071
+      "bytes": 19216
     },
     {
       "key": "thunder",
       "file": "thunder_3.m4a",
       "loop": false,
-      "seconds": 2.4,
-      "peakDb": -5.04,
-      "rmsDb": -23.88,
+      "seconds": 3.8,
+      "peakDb": -7.48,
+      "rmsDb": -23.0,
       "seamDelta": null,
-      "bytes": 20184
+      "bytes": 20386
     },
     {
       "key": "amb-bird",
       "file": "amb-bird_1.m4a",
       "loop": false,
-      "seconds": 0.85,
-      "peakDb": -9.71,
-      "rmsDb": -22.01,
+      "seconds": 1.0,
+      "peakDb": -16.27,
+      "rmsDb": -32.0,
       "seamDelta": null,
-      "bytes": 6424
+      "bytes": 9629
     },
     {
       "key": "amb-bird",
       "file": "amb-bird_2.m4a",
       "loop": false,
-      "seconds": 0.85,
-      "peakDb": -9.65,
-      "rmsDb": -22.01,
+      "seconds": 1.0,
+      "peakDb": -19.34,
+      "rmsDb": -32.0,
       "seamDelta": null,
-      "bytes": 6270
+      "bytes": 11050
     },
     {
       "key": "amb-bird",
       "file": "amb-bird_3.m4a",
       "loop": false,
-      "seconds": 0.85,
-      "peakDb": -9.71,
-      "rmsDb": -22.01,
+      "seconds": 1.0,
+      "peakDb": -17.14,
+      "rmsDb": -32.0,
       "seamDelta": null,
-      "bytes": 6198
+      "bytes": 9652
     },
     {
       "key": "amb-bird",
       "file": "amb-bird_4.m4a",
       "loop": false,
-      "seconds": 0.85,
-      "peakDb": -9.84,
-      "rmsDb": -22.01,
+      "seconds": 1.0,
+      "peakDb": -17.89,
+      "rmsDb": -32.0,
       "seamDelta": null,
-      "bytes": 6195
+      "bytes": 10440
     },
     {
       "key": "amb-bird",
       "file": "amb-bird_5.m4a",
       "loop": false,
-      "seconds": 0.85,
-      "peakDb": -9.73,
-      "rmsDb": -22.01,
+      "seconds": 1.0,
+      "peakDb": -17.38,
+      "rmsDb": -32.0,
       "seamDelta": null,
-      "bytes": 6198
+      "bytes": 10683
     },
     {
       "key": "amb-oneshot-drip",
       "file": "amb-oneshot-drip.m4a",
       "loop": false,
-      "seconds": 0.8,
-      "peakDb": -5.04,
-      "rmsDb": -24.87,
+      "seconds": 1.0,
+      "peakDb": -8.11,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 5467
+      "bytes": 9950
     },
     {
       "key": "amb-oneshot-settle",
       "file": "amb-oneshot-settle.m4a",
       "loop": false,
-      "seconds": 0.8,
-      "peakDb": -5.04,
-      "rmsDb": -26.54,
+      "seconds": 1.1,
+      "peakDb": -7.97,
+      "rmsDb": -25.0,
       "seamDelta": null,
-      "bytes": 8976
+      "bytes": 12270
     },
     {
       "key": "amb-oneshot-creak",
       "file": "amb-oneshot-creak.m4a",
       "loop": false,
-      "seconds": 1.8,
-      "peakDb": -7.26,
-      "rmsDb": -22.0,
+      "seconds": 1.5,
+      "peakDb": -9.45,
+      "rmsDb": -26.0,
       "seamDelta": null,
-      "bytes": 17342
+      "bytes": 14850
     },
     {
       "key": "amb-oneshot-rockfall",
       "file": "amb-oneshot-rockfall.m4a",
       "loop": false,
-      "seconds": 1.6,
-      "peakDb": -5.04,
-      "rmsDb": -23.34,
+      "seconds": 2.65,
+      "peakDb": -6.06,
+      "rmsDb": -22.0,
       "seamDelta": null,
-      "bytes": 15078
+      "bytes": 20483
     },
     {
       "key": "amb-oneshot-groan",
       "file": "amb-oneshot-groan.m4a",
       "loop": false,
-      "seconds": 1.8,
-      "peakDb": -7.6,
+      "seconds": 2.8,
+      "peakDb": -6.91,
       "rmsDb": -22.0,
       "seamDelta": null,
-      "bytes": 17270
+      "bytes": 14117
     },
     {
       "key": "amb-oneshot-pebble",
       "file": "amb-oneshot-pebble.m4a",
       "loop": false,
-      "seconds": 0.8,
-      "peakDb": -5.04,
-      "rmsDb": -28.41,
+      "seconds": 1.0,
+      "peakDb": -7.34,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 9005
+      "bytes": 10582
     },
     {
       "key": "amb-oneshot-metal-tick",
       "file": "amb-oneshot-metal-tick.m4a",
       "loop": false,
-      "seconds": 0.8,
-      "peakDb": -5.04,
-      "rmsDb": -24.0,
+      "seconds": 0.75,
+      "peakDb": -10.63,
+      "rmsDb": -31.0,
       "seamDelta": null,
-      "bytes": 10422
+      "bytes": 7559
     },
     {
       "key": "amb-oneshot-air-hiss",
       "file": "amb-oneshot-air-hiss.m4a",
       "loop": false,
-      "seconds": 1.4,
-      "peakDb": -7.05,
-      "rmsDb": -22.0,
+      "seconds": 1.8,
+      "peakDb": -11.83,
+      "rmsDb": -29.0,
       "seamDelta": null,
-      "bytes": 15049
+      "bytes": 17931
+    },
+    {
+      "key": "ui-click",
+      "file": "ui-click_1.m4a",
+      "loop": false,
+      "seconds": 0.08,
+      "peakDb": -17.08,
+      "rmsDb": -34.02,
+      "seamDelta": null,
+      "bytes": 4716
+    },
+    {
+      "key": "ui-click",
+      "file": "ui-click_2.m4a",
+      "loop": false,
+      "seconds": 0.08,
+      "peakDb": -15.28,
+      "rmsDb": -34.01,
+      "seamDelta": null,
+      "bytes": 4718
+    },
+    {
+      "key": "ui-click",
+      "file": "ui-click_3.m4a",
+      "loop": false,
+      "seconds": 0.08,
+      "peakDb": -15.76,
+      "rmsDb": -34.01,
+      "seamDelta": null,
+      "bytes": 4750
     },
     {
       "key": "ui-open",
       "file": "ui-open.m4a",
       "loop": false,
-      "seconds": 0.3,
-      "peakDb": -10.57,
-      "rmsDb": -26.04,
+      "seconds": 0.28,
+      "peakDb": -9.86,
+      "rmsDb": -28.0,
       "seamDelta": null,
-      "bytes": 6674
+      "bytes": 5753
     },
     {
       "key": "ui-confirm",
       "file": "ui-confirm.m4a",
       "loop": false,
-      "seconds": 0.65,
-      "peakDb": -11.21,
-      "rmsDb": -25.02,
+      "seconds": 0.39,
+      "peakDb": -10.49,
+      "rmsDb": -31.01,
       "seamDelta": null,
-      "bytes": 6503
+      "bytes": 5552
     },
     {
       "key": "ui-denied",
       "file": "ui-denied.m4a",
       "loop": false,
-      "seconds": 0.3,
-      "peakDb": -11.18,
-      "rmsDb": -26.05,
+      "seconds": 0.28,
+      "peakDb": -9.04,
+      "rmsDb": -29.03,
       "seamDelta": null,
-      "bytes": 6703
+      "bytes": 5532
     },
     {
       "key": "sell-tick",
       "file": "sell-tick_1.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -13.1,
-      "rmsDb": -27.1,
+      "seconds": 0.195,
+      "peakDb": -17.53,
+      "rmsDb": -33.0,
       "seamDelta": null,
-      "bytes": 6249
+      "bytes": 4994
     },
     {
       "key": "sell-tick",
       "file": "sell-tick_2.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -11.16,
-      "rmsDb": -27.1,
+      "seconds": 0.195,
+      "peakDb": -16.47,
+      "rmsDb": -33.03,
       "seamDelta": null,
-      "bytes": 6261
+      "bytes": 4963
     },
     {
       "key": "sell-tick",
       "file": "sell-tick_3.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -10.7,
-      "rmsDb": -27.08,
+      "seconds": 0.195,
+      "peakDb": -16.61,
+      "rmsDb": -33.0,
       "seamDelta": null,
-      "bytes": 6269
+      "bytes": 4984
     },
     {
       "key": "sell-tick",
       "file": "sell-tick_4.m4a",
       "loop": false,
-      "seconds": 0.24,
-      "peakDb": -10.95,
-      "rmsDb": -27.08,
+      "seconds": 0.195,
+      "peakDb": -15.57,
+      "rmsDb": -33.03,
       "seamDelta": null,
-      "bytes": 6287
+      "bytes": 4951
     },
     {
       "key": "fuel-fill",
       "file": "fuel-fill.wav",
       "loop": true,
       "seconds": 4.0,
-      "peakDb": -21.02,
-      "rmsDb": -33.0,
-      "seamDelta": 0.003605,
+      "peakDb": -16.08,
+      "rmsDb": -29.0,
+      "seamDelta": 0.002517,
       "bytes": 192044
     },
     {
       "key": "sell-total",
       "file": "sell-total.m4a",
       "loop": false,
-      "seconds": 0.65,
-      "peakDb": -11.02,
-      "rmsDb": -25.01,
+      "seconds": 0.79,
+      "peakDb": -7.74,
+      "rmsDb": -27.51,
       "seamDelta": null,
-      "bytes": 6924
+      "bytes": 7533
     },
     {
       "key": "alert-fuel",
       "file": "alert-fuel.m4a",
       "loop": false,
-      "seconds": 0.65,
-      "peakDb": -10.67,
-      "rmsDb": -25.02,
+      "seconds": 0.79,
+      "peakDb": -8.2,
+      "rmsDb": -26.5,
       "seamDelta": null,
-      "bytes": 6115
+      "bytes": 7795
     },
     {
       "key": "alert-hull",
       "file": "alert-hull.m4a",
       "loop": false,
-      "seconds": 0.65,
-      "peakDb": -11.05,
-      "rmsDb": -25.01,
+      "seconds": 0.79,
+      "peakDb": -7.84,
+      "rmsDb": -26.5,
       "seamDelta": null,
-      "bytes": 6105
+      "bytes": 7303
     },
     {
       "key": "danger-sting",
       "file": "danger-sting.m4a",
       "loop": false,
-      "seconds": 0.65,
-      "peakDb": -11.72,
-      "rmsDb": -25.02,
+      "seconds": 0.79,
+      "peakDb": -5.4,
+      "rmsDb": -26.51,
       "seamDelta": null,
-      "bytes": 6200
+      "bytes": 7325
     },
     {
       "key": "depth-record",
       "file": "depth-record.m4a",
       "loop": false,
-      "seconds": 1.4,
-      "peakDb": -8.77,
-      "rmsDb": -25.0,
+      "seconds": 1.33,
+      "peakDb": -15.66,
+      "rmsDb": -32.0,
       "seamDelta": null,
-      "bytes": 8161
+      "bytes": 8387
     },
     {
       "key": "discovery",
       "file": "discovery.m4a",
       "loop": false,
-      "seconds": 1.4,
-      "peakDb": -8.69,
-      "rmsDb": -25.0,
+      "seconds": 1.62,
+      "peakDb": -11.37,
+      "rmsDb": -30.0,
       "seamDelta": null,
-      "bytes": 9700
+      "bytes": 10029
     }
   ]
 }

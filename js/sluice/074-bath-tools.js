@@ -8,6 +8,29 @@
   // A pending fill holds no inventory. Closing the valve only cuts the flow.
   var bathTap = { left: 0, bank: 0, flow: 0, blocked: 0, settle: 0 };
   var BATH_FILL = 7000;
+
+  // The tap, bucket, overhead hose and two raised pools can all pour at
+  // once. Combine accepted streams into one voice instead of letting the
+  // last spout in the update order take over the whole room.
+  var bathStream = { energy: 0, rate: 0, cutoff: 0, playing: false };
+  function bathStreamAdd(level, rate, cutoff) {
+    var weight = level * level;
+    bathStream.energy += weight;
+    bathStream.rate += weight * rate;
+    bathStream.cutoff += weight * cutoff;
+  }
+  function bathStreamMix() {
+    var s = bathStream;
+    if (bathMode && !bathFading && s.energy > 0 && typeof sfxLoop === 'function') {
+      sfxLoop('water-pour', { gain: Math.min(.58, Math.sqrt(s.energy)),
+        pitch: s.rate / s.energy, filter: s.cutoff / s.energy, ramp: .085 });
+      s.playing = true;
+    } else if (s.playing) {
+      if (typeof sfxStopLoop === 'function') sfxStopLoop('water-pour', 105);
+      s.playing = false;
+    }
+    s.energy = s.rate = s.cutoff = 0;
+  }
   function bathTapPoint() {
     var F = BATH_FLOORS[0];
     return { x: (F.tubs[0][0] + 4) * TILE, y: (F.fr - 2.5) * TILE };
@@ -19,13 +42,13 @@
     bathTap.left = bathTap.bank = bathTap.blocked = 0;
   }
   function bathTapToggle() {
-    if (bathTap.left) { bathTapStop(); sfxPlay('ui-click'); saveNow('bath-stop'); return; }
+    if (bathTap.left) { bathTapStop(); sfxPlay('metal-latch', { gain: .26, rate: .94 }); saveNow('bath-stop'); return; }
     if (!bathWaterCount()) { bathSetNotice('Refill under Build → Stock or scoop spring water outside with F.'); return; }
     if (bathTap.settle > 0) return;
     bathToolReset(); hearthHand.mode = 'hand'; bathNoticeT = 0;
     bathWater = bathBasinCount();
     bathTap.left = Math.min(bathWaterCount(), bathWater < BATH_FILL - 100 ? BATH_FILL - bathWater : 1000);
-    sfxPlay('ui-confirm');
+    sfxPlay('metal-latch', { gain: .29, rate: 1.14 });
   }
   function bathTapTick(dt) {
     var tap = bathTap;
@@ -45,8 +68,7 @@
           if (tap.blocked > 0.55) bathSetNotice('The tap is blocked. Clear the spout and try again.');
           bathTapStop(); saveNow('bath-fill');
         }
-        if (count && typeof sfxLoop === 'function')
-          sfxLoop('fuel-fill', { gain: 0.32 * tap.flow, pitch: 0.83 + 0.18 * tap.flow, filter: 1650, ramp: 0.06 });
+        if (count) bathStreamAdd(.45 * tap.flow, .82 + .15 * tap.flow, 2000 + 1400 * tap.flow);
       }
     }
   }
@@ -69,7 +91,7 @@
       // compress and rebound before the guest reaches the water.
       else t.held.playTime = 3;
       t.held = null;
-      if (!quiet) sfxPlay('ui-click');
+      if (!quiet) sfxPlay('metal-latch', { gain: .19, rate: 1.24 });
     }
     t.grab = false; t.grabT = 0; t.place = 0; t.pick = null; t.carry = null; t.dragged = false; t.lifted = false;
   }
@@ -106,7 +128,7 @@
       if (bathTool.held) { bathToolRelease(false); saveNow('bath-drop'); }
       else { bathTool.grab = true; bathTool.grabT = 0.65; sfxPlay('ui-click'); }
     }
-    else if (action === 'tool-valve' && bathTool.mode === 'hose') { bathTool.valve = !bathTool.valve; sfxPlay('ui-click'); }
+    else if (action === 'tool-valve' && bathTool.mode === 'hose') { bathTool.valve = !bathTool.valve; sfxPlay('metal-latch', { gain: .19, rate: 1.08 }); }
     else if (action === 'tool-spray' && bathTool.mode === 'hose') { bathTool.shower = !bathTool.shower; sfxPlay('ui-click'); }
   }
   function bathClawTransfer(t, x, y) {
@@ -307,7 +329,7 @@
       }
       if (best) {
         t.held = best; best.manual = true; best.hop = null; best.st = 'play';
-        best.s.settled = false; sfxPlay('ui-confirm');
+        best.s.settled = false; sfxPlay('metal-latch', { gain: .28, rate: .87 });
         if (t.carry) bathClawTransfer(t,t.carry.x,t.carry.y);
       }
     }
@@ -344,7 +366,7 @@
     // The shared silo emitter debits only accepted particles and transfers heat.
     t.output = emitted;
     if (emitted) {
-      if (typeof sfxLoop === 'function') sfxLoop('fuel-fill', { gain: 0.28 * t.flow, pitch: t.shower ? 1.2 : 1, filter: 1400 });
+      bathStreamAdd(.39 * t.flow, t.shower ? 1.26 : type === 3 ? .82 : 1.08, t.shower ? 4700 : 2850);
       for (var i = 0; i < bathGuests.length; i++) {
         var g = bathGuests[i], dx = Math.sin(t.tilt), dy = Math.cos(t.tilt);
         var along = (g.s.x - t.x) * dx + (g.s.y - t.y) * dy;

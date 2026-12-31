@@ -7,6 +7,34 @@
   var WASH_W=400, WASH_H=416, WASH_MAX=WASH_RESERVE+4096;
   var washBed=null;
 
+  // Listen to the existing flow meter and particle feed, never the
+  // slider alone. A closed valve leaves a brief trickle as the beds drain.
+  function washAudioTick() {
+    var b=washBed;
+    if (!b || !b.ready) return;
+    var near=sluiceAudible() ? Math.max(0,1-Math.hypot(
+      player.x+PLAYER_W/2-sluiceAnchorX()-138, player.y+PLAYER_H-sluiceTop())/420) : 0;
+    var wet=Math.min(1,(b.count-b.grains)/5500);
+    if (near && wet>0 && b.drainTail>0) {
+      var measured=b.litresPerSec || (b.meterTime>.04 ? b.meterWater*30/WASH_RESERVE/b.meterTime : 0);
+      var flow=Math.min(1,measured/7);
+      sfxLoop('water-sluice',{gain:near*(.09*b.drainTail*Math.sqrt(wet)+.28*Math.sqrt(flow)),
+        pitch:.79+.13*wet+.18*flow,filter:1430+1880*flow+620*wet,ramp:.18});
+      b.rushing=true;
+    } else if (b.rushing) {
+      sfxStopLoop('water-sluice',180);
+      b.rushing=false;
+    }
+    if (near && b.gritTail>0) {
+      sfxLoop('sluice-grit',{gain:near*(.21+.26*b.hatch),pitch:b.gravel ? .89 : 1.08,
+        filter:(b.gravel?2900:1800)+950*b.hatch,ramp:.075});
+      b.rattling=true;
+    } else if (b.rattling) {
+      sfxStopLoop('sluice-grit',95);
+      b.rattling=false;
+    }
+  }
+
   // The screen and its six-unit plenum clear the *next* bed, even
   // with water in flight when the owner installs a new tier below.
   function washScreenY(count) { return WASH_TOP+count*WASH_PITCH-12; }
@@ -16,7 +44,7 @@
   function washCreate() {
     var b={head:WASH_RESERVE,returned:0,count:0,grains:0,seq:0,ops:[],slots:[],a:{},
       hits:[],caught:[],trays:[],queue:[],feedList:[],fed:0,feed:0,done:0,seed:paydirt.seed,
-      litresPerSec:0,meterTime:0,meterWater:0,
+      litresPerSec:0,meterTime:0,meterWater:0,gritTail:0,drainTail:0,
       hatch:0,feeding:null,fines:0,portion:0,released:0,
       spout:{x:WASH_LEFT+15,y:16},inlet:90,ready:false,starting:false,lifting:false,rinse:0,clean:null,pan:null,
       retired:false,error:null,clock:0,readGen:0,gpu:null,model:null};
@@ -234,10 +262,14 @@
     var h=b.count ? Math.max(0,gpu.simulationClock-b.clock) : dt*1.55;
     b.clock=gpu.simulationClock;
     var tap=window.WSSWaterFeed;
+    b.gritTail=Math.max(0,b.gritTail-dt);
+    b.drainTail=Math.max(0,b.drainTail-dt);
     // Meter what the tank can actually supply. An empty header can
     // interrupt flow even at full valve opening.
     if (paydirt.valve && !b.rinse && !b.clean) {
-      b.meterWater+=tap.pour(b.spout,h,tap.machineRate*paydirt.valve/100,12,0,110,b.head,250,8,null,b.waterIn);
+      var poured=tap.pour(b.spout,h,tap.machineRate*paydirt.valve/100,12,0,110,b.head,250,8,null,b.waterIn);
+      if (poured) b.drainTail=1;
+      b.meterWater+=poured;
       b.meterTime+=dt;
       if (b.meterTime>=.35) {
         b.litresPerSec=b.meterWater*30/WASH_RESERVE/b.meterTime;

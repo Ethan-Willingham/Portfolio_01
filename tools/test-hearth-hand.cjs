@@ -19,7 +19,7 @@ for (const wait of [0, 24, 72]) {
   s.forgeGive('coal', 3);
   s.forgeGive('flint', 1);
   let impacts = 0;
-  s.sfxPlay = (key, opts) => { if (key === 'debris' && bed.impact > 0.28) impacts++; };
+  s.sfxPlay = (key, opts) => { if (key === 'hearth-coal' && bed.impact > 0.28) impacts++; };
   for (let n = 0; n < 3; n++) assert(s.hearthQuickFuel());
   assert.equal(s.forgeCount('coal'), 0);
   assert(!s.hearthQuickFuel());

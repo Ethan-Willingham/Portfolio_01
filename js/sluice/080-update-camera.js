@@ -41,6 +41,10 @@
       try { SluiceAudio.sfxLoop(name, opts); } catch (e) {}
     }
   }
+  function sfxStopLoop(name, fadeMs) {
+    if (typeof SluiceAudio !== 'undefined' && SluiceAudio && SluiceAudio.stopLoop)
+      SluiceAudio.stopLoop(name, fadeMs);
+  }
   // Runtime pan from a world X (SFX_BIBLE §2.12: mono assets, panned by
   // screen position). Soft ±0.8 cap so edge/off-screen events never hard-pan.
   function sfxPanAt(worldX) {
@@ -54,6 +58,7 @@
   // has a short visible stroke. Even an empty tank takes under two seconds.
   function pumpTick(dt, moving) {
     if (moving || player.fuel >= maxFuel || !playerOnPumpPad()) {
+      if (player.refueling && typeof sfxStopLoop === 'function') sfxStopLoop('fuel-fill', 65);
       player.refueling = false;
       return;
     }
@@ -64,10 +69,11 @@
     }
     player.fuel = Math.min(maxFuel, player.fuel + dt * player.refillRate);
     if (player.fuel < maxFuel) {
-      sfxLoop('fuel-fill', { gain: .8 });
+      sfxLoop('fuel-fill', {gain:.74, pitch:.84 + .28 * player.fuel / maxFuel, ramp:.08});
     } else {
       player.refueling = false;
-      sfxPlay('ui-confirm', {gain: .6});
+      if (typeof sfxStopLoop === 'function') sfxStopLoop('fuel-fill', 70);
+      sfxPlay('metal-latch', {gain:.52, rate:1.07});
     }
   }
   function onTownRoad() {
@@ -137,6 +143,8 @@
         player.hull -= fallDmg;
         sfxPlay('land-damage', { gain: 0.6 + 0.4 * Math.min(1, fallDmg / 60) });
         damageFlashT = Math.max(damageFlashT, Math.min(1, 0.18 + fallDmg / 90));
+      } else if (drillSfxActive && player.drillGlideDir === 'd' && drillSfxStopT > 0) {
+        // The carriage seated after a cut. The fracture was the impact.
       } else if (loose && impactVy > 80 && player.airTime > .12) {
         sfxPlay('land-soft', {gain:.35 + .45 * Math.min(1, impactVy / 480)});
       } else if (!loose && impactVy > 180) {
@@ -372,8 +380,10 @@
         // live cut speeds it up without losing any of the previous bite.
         // A fast head at the extreme rim can otherwise finish a whole
         // stroke sideways across the cab before the tracks are lined up.
-        if (!drilling.reseating && !(drilling.wide && drilling.align < 0.55)) {
-          drilling.timer -= dt * rainDrillSpeed(drilling.r, drilling.c);
+        var cutting = !drilling.reseating && !(drilling.wide && drilling.align < 0.55);
+        var drillRate = cutting ? rainDrillSpeed(drilling.r, drilling.c) : 1;
+        if (cutting) {
+          drilling.timer -= dt * drillRate;
         }
         // Anticipation squash: progresses 0 -> 0.12 over the drill duration.
         // Builds tension toward the break frame so the eye is primed for
@@ -390,17 +400,19 @@
         // material change); speed tracks the drill tier; progress drives the
         // anticipation pitch rise toward the break frame.
         var _dsfx = drillSfx();
-        if (_dsfx) {
+        if (_dsfx && cutting) {
           var _dTile = (world[drilling.r] && world[drilling.r][drilling.c]) || null;
           var _dMat = _dTile ? _dTile.type : 'dirt';
           if (!drillSfxActive || drillSfxMat !== _dMat) {
-            _dsfx.start(_dMat);
+            _dsfx.start(_dMat, drillModel(upgrades.drillLevel).wheel ? 'wheel' : 'drum');
             _dsfx.setSpeed(Math.min(1, Math.sqrt((DRILL_SPEED[upgrades.drillLevel] || 1) / DRILL_SPEED[DRILL_SPEED.length-1])));
             drillSfxActive = true;
             drillSfxMat = _dMat;
           }
-          _dsfx.setProgress(Math.max(0, Math.min(1, drillProg)));
+          _dsfx.setProgress(drillProg, 2 * (drillRate - 1));
           drillSfxStopT = 0;
+        } else if (_dsfx && drillSfxActive) {
+          _dsfx.stop(); drillSfxActive = false; drillSfxMat = null;
         }
         if (drilling.timer <= 0) {
           var dArr = world, dIdx = drilling.r;
@@ -425,7 +437,8 @@
                   var _sh = !!(tile && tile.shiny);
                   cargo.push({ type: oreType, shiny: _sh });
                   if (typeof ledgerRecordOre === 'function') ledgerRecordOre(oreType, _sh);
-                  if (typeof SluiceAudio !== 'undefined' && SluiceAudio.playSfx) SluiceAudio.playSfx('ore-pickup');
+                  // Leave the fracture its attack. A shiny piece rings a little higher.
+                  sfxPlay('ore-pickup', {delay:.067, gain:_sh ? .98 : .77, rate:_sh ? 1.18 : .98});
                   miningOre(cargo[cargo.length - 1]);
                   // Notify (loudly!) the moment we hit max so the player
                   // knows to head back. Mining is also gated below — we
@@ -442,7 +455,7 @@
               // Break payoff fires on the same frame as the mine-break FX
               // (SFX_BIBLE: sound + visual share the frame or feel detached).
               var _bsfx = drillSfx();
-              if (_bsfx) _bsfx.breakHit(tile.type);
+              if (_bsfx) _bsfx.breakHit(tile.type, drillAnim.stroke && drillAnim.stroke.timber);
 
               // Soft earth feeds continuously. A rock strike has a short
               // dwell that diminishes with the drive, down to zero at tier 7.
@@ -489,6 +502,7 @@
             } else {
               // Keep the fraction of this frame past the hit. At low
               // frame rates, rounding every single hit eats whole upgrades.
+              if (cutting) sfxPlay('rock-chip', {gain:.55, rate:tile.hp > 2 ? .88 : 1.08});
               drilling.timer += drilling.hitTime;
               player.fuel -= DRILL_FUEL * drillModel(upgrades.drillLevel).fuel * dt;
               return;
@@ -507,7 +521,7 @@
     // one continuous grind instead of re-spinning up per tile.
     if (drillSfxActive && !drilling) {
       drillSfxStopT += dt;
-      if (siphonMounted() || drillSfxStopT > 0.35) {
+      if (siphonMounted() || drillSfxStopT > (player.drillGlideDur || .24) + .071) {
         var _ssfx = drillSfx();
         if (_ssfx) _ssfx.stop();
         drillSfxActive = false;

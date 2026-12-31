@@ -94,7 +94,7 @@
       var counts = liquidToolDump(siphon.tank, wanted, a.cx, y,
         28 + 36 * Math.sqrt(d.initial / siphon.capacity), player.vx);
       for (var k = 0; k < liquidCatalog.length; k++) { siphon.tank[k] = (siphon.tank[k] || 0) - counts[k]; sent += counts[k]; }
-      d.sent += sent; siphon.flow = sent;
+      d.sent += sent; siphon.flow = sent; siphon.powderFlow = counts[5] || 0;
       if (sent) {
         // Recoil is earned only by real discharged volume. One empty click
         // cannot jump, and repeated clicks cannot recharge an active burst.
@@ -107,7 +107,8 @@
         player.tremor = Math.max(player.tremor || 0, 0.10 + 0.22 * Math.sqrt(d.initial / siphon.capacity));
         if (!d.started) {
           d.started = true;
-          sfxPlay('jello-slap', { gain: 0.18 + 0.30 * Math.sqrt(d.initial / siphon.capacity), rate: 0.78 });
+          sfxPlay(siphon.powderFlow > sent / 2 ? 'metal-latch' : 'water-fill',
+            { gain: .18 + .29 * Math.sqrt(d.initial / siphon.capacity), rate: 1.16 });
         }
       }
       d.blocked = sent ? 0 : d.blocked + dt;
@@ -164,7 +165,7 @@
       x: cx, y: player.y + PLAYER_H + 10, dx: 0, dy: 1, reach: 48 };
   }
   function siphonTick(dt) {
-    siphon.flow = 0;
+    siphon.flow = siphon.powderFlow = 0;
     siphon.clock += dt;
     siphon.noticeT = Math.max(0, siphon.noticeT - dt);
     var active = siphonMounted() && siphonAvailable();
@@ -195,13 +196,17 @@
           siphon.fx.push({ x: sample.x, y: sample.y, type: sample.type,
             t: 0, life: 0.18 + Math.random() * 0.15 });
         }
-        siphon.flow = total;
+        siphon.flow = total; siphon.powderFlow = taken[5] || 0;
       }
       if (!siphon.passenger) {
         siphon.capture += dt;
         if (siphon.capture > 0.5) {
           var caught = skySlimeCapture(a.x, a.y, 36);
-          if (caught) { siphon.passenger = caught; siphonNotice('Passenger secured. Bring it to the bathhouse.'); }
+          if (caught) {
+            siphon.passenger = caught;
+            sfxPlay('jello-wobble', { gain: .33, rate: .94 });
+            siphonNotice('Passenger secured. Bring it to the bathhouse.');
+          }
           siphon.capture = 0;
         }
       }

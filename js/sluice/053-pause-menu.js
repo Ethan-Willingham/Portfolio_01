@@ -206,7 +206,11 @@
         if (master) {
           if (window.SluiceAudio) window.SluiceAudio.setVolume(value);
           try { localStorage.setItem('sluice.volume', String(value)); } catch (e) {}
-        } else setOpt(key, value);
+        } else {
+          if (key === 'sfxvol' && read('sluice.opt.ambvol') == null)
+            setOpt('ambvol', Number(document.getElementById('gm-ambvol').value) / 100);
+          setOpt(key, value);
+        }
         sync();
       }
       sync();
@@ -271,6 +275,12 @@
     wireSlider('gm-vol', null, 0.6, true);
     wireSlider('gm-musicvol', 'musicvol', 0.65, false);
     wireSlider('gm-sfxvol', 'sfxvol', 1, false);
+    var oldEffects = parseFloat(read('sluice.opt.sfxvol'));
+    var ambience = isNaN(oldEffects) ? 1 : oldEffects;
+    wireSlider('gm-ambvol', 'ambvol', ambience, false);
+    if (read('sluice.opt.ambvol') == null && window.SluiceAudio) {
+      window.SluiceAudio.setAmbienceVolume(ambience);
+    }
     wireSlider('gm-shake', 'shake', 1, false);
     wireSegment('gfx', isMobile ? 'balanced' : 'extreme', [['gm-gfx-perf', 'performance'], ['gm-gfx-bal', 'balanced'], ['gm-gfx-ext', 'extreme']]);
     wireSegment('finds', 'panel', [['gm-finds-panel', 'panel'], ['gm-finds-rig', 'rig'], ['gm-finds-off', 'off']]);

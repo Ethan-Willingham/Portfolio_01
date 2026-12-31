@@ -56,6 +56,17 @@
       hearthStepBed(bed); bed.bank = Math.max(0, bed.bank - HEARTH_STEP);
     }
     hearthFireTick(dt); hearthHandTick(dt);
+    // The boiler keeps running while the player mines. Only its real
+    // combustion output in the room should reach the listener.
+    if (bathMode && !bathFading && !gamePaused && bed.power > .004 && typeof sfxLoop === 'function') {
+      var fire = Math.sqrt(bed.power);
+      sfxLoop('hearth-fire', { gain: (.25 + .11 * bed.air) * fire, pitch: .84 + .15 * bed.air + .09 * fire,
+        filter: 1130 + 1750 * fire + 770 * bed.air, ramp: .24 });
+      bed.fireAudible = true;
+    } else if (bed.fireAudible) {
+      if (typeof sfxStopLoop === 'function') sfxStopLoop('hearth-fire', 180);
+      bed.fireAudible = false;
+    }
     if (typeof hearthTendTick === 'function') hearthTendTick(dt);
     hearthToolTime += dt;
     hearthToolPulse = Math.max(0, hearthToolPulse - dt * 3.6);
@@ -170,7 +181,7 @@
       var stored=bathSiloDepositRig();
       bathSetNotice(stored ? bathLitresText(stored)+' moved from the rig into storage.' :
         siphon.tank.some(Boolean) ? 'No compatible tank has room.' : 'The rig is already empty.');
-      if (stored) saveNow('bath-store');
+      if (stored) { sfxPlay('water-fill', { gain: .35, rate: .94 }); saveNow('bath-store'); }
     } else if (action==='silo-take') {
       var moved=0, available=0;
       for (var i=0;i<BATH_SILO_COUNT;i++) if (bathSiloTank(i).type===bathSilos.selected) {
@@ -178,14 +189,14 @@
       }
       bathSetNotice(moved ? bathLitresText(moved)+' transferred to the rig.' :
         available ? 'The rig is full. Unload it to make room.' : 'No '+liquidCatalog[bathSilos.selected].name.toLowerCase()+' in the three tanks.');
-      if (moved) saveNow('bath-withdraw');
+      if (moved) { sfxPlay('water-fill', { gain: .35, rate: 1.13 }); saveNow('bath-withdraw'); }
     }
     else if (action === 'exit') { hearthCancelDrag(); bathExit(); }
     else if (action === 'bath' || action === 'boiler') hearthSetView(action);
     else if (action === 'coal') { hearthSelectMaterial('coal');
     } else if (action === 'pump') {
       hearthPump('boiler'); hearthToolPulse = 1;
-      sfxPlay('ui-click', { gain: 0.55, rate: 0.7 });
+      sfxPlay('hearth-bellows', { gain: .44, rate: .94, pan: -.36 });
     }
     else if (action === 'strike') hearthStrike();
     else if (action === 'ash') { bathNoticeT = 0; hearthClearAsh('boiler'); }
@@ -440,7 +451,7 @@
       d.b.vy = tap ? 0 : d.vy * releaseVelocity * HEARTH_HEIGHT / box.h * 0.45;
       d.b.spin = d.b.vx * 0.025; d.b.held = false;
       hearthContainBody(hearthBeds[d.kind], d.b); hearthDrag = null;
-      sfxPlay('debris', { gain: 0.35 });
+      sfxPlay('metal-latch', { gain: .14, rate: 1.22, pan: -.28 });
     } else if (d.fresh || ((d.b.fuel >= 0.999 || hearthMaterial(d.b.material).role === 'additive') && d.b.heat < 0.05 && !d.b.ash)) {
       hearthRemoveChunk(d.kind, d.b.id); if (!d.b.devSupplied) forgeGive(d.b.material || 'coal', 1); hearthDrag = null;
       if (!d.b.devSupplied) bathSetNotice(hearthMaterial(d.b.material).label + ' returned to the fuel rack.');
