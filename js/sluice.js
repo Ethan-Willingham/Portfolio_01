@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.10.0';
+  var GAME_VERSION = 'v33.11.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -65528,8 +65528,9 @@
     return null;
   }
   function paydirtReset() {
+    if (washBed) washRetire(washBed);
     washBed = null;
-    paydirt = { held: {}, stored: {}, tailings: {}, discovered: {}, water:0, trays:3, washed: {}, finds: {},
+    paydirt = { held: {}, stored: {}, tailings: {}, discovered: {}, water:0, valve:50, trays:3, washed: {}, finds: {},
       seed: (Math.floor(Math.random() * 4294967296) >>> 0) || 1729,
       rollCounts: {}, pending: null, revision: 0 };
     paydirtFullNotified = false;
@@ -65764,7 +65765,6 @@
     if (!millOpenForTrade()) return null;
     var p = paydirt.pending;
     if (!p || p.status !== 'ready') return null;
-    if (washBed) washBed.flashes.length=0;
     paydirt.pending = null;
     money += p.value;
     washLots(p).forEach(function(lot) {
@@ -65798,6 +65798,7 @@
     if (!saved || typeof saved !== 'object') return;
     if (Number.isFinite(saved.seed)) paydirt.seed = saved.seed >>> 0;
     paydirt.water = paydirtSafeCount(saved.water,WASH_CAPACITY);
+    if ([0,25,50,75,100,125,150].includes(saved.valve)) paydirt.valve=saved.valve;
     paydirt.trays = Math.max(3,paydirtSafeCount(saved.trays,5));
     PAYDIRT_TYPES.forEach(function (type) {
       var id = type.id;
@@ -65866,28 +65867,131 @@
     }
     return lot;
   }
-  // Open cascade. Lengths are world pixels relative to the landing grate,
-  // times are active seconds. A water packet is 2 siphon units (20 mL).
-  // One solver domain spans all the trays, including the air between them.
-  var WASH_CAPACITY=3000, WASH_HZ=120, WASH_PITCH=62, WASH_SLOPE=.128;
-  var WASH_LEFT=53, WASH_RIGHT=381, WASH_RUN=288, WASH_TOP=38;
+  // A second native liquid world, in the same game clock as the valley.
+  // The small tank is a ledger. Only the screen at the bottom returns water.
+  // We subdivide each of the rig's 3,000 volume units into six native parcels.
+  var WASH_CAPACITY=3000, WASH_RESERVE=18000, WASH_PITCH=68, WASH_SLOPE=.128;
+  var WASH_LEFT=53, WASH_RIGHT=381, WASH_RUN=288, WASH_TOP=60;
+  var WASH_RIFFLE_START=77, WASH_RIFFLE_STEP=82, WASH_RIFFLE_WIDTH=6, WASH_RIFFLE_HEIGHT=6;
+  var WASH_W=400, WASH_H=416, WASH_MAX=WASH_RESERVE+4096;
   var washBed=null;
 
+  // The screen and its six-unit plenum clear the *next* bed, even
+  // with water in flight when the owner installs a new tier below.
+  function washScreenY(count) { return WASH_TOP+count*WASH_PITCH-12; }
   function washGeometry(i) {
     return {x:i%2 ? WASH_RIGHT : WASH_LEFT, dir:i%2 ? -1 : 1, y:WASH_TOP+i*WASH_PITCH};
   }
   function washCreate() {
-    var b={
-      lag:0, time:0, head:paydirt.water/2, valve:0, pump:[], returned:0,
-      water:[], rocks:[], queue:[], flashes:[], hits:[], caught:[], catches:new Float32Array(15), trays:[],
-      issued:0, done:0, feed:0, sound:0, rattle:0, inlet:90,
-      bins:new Int32Array(60*64), all:[], seed:paydirt.seed
-    };
+    var b={head:WASH_RESERVE,returned:0,count:0,grains:0,seq:0,ops:[],slots:[],a:{},
+      hits:[],caught:[],trays:[],queue:[],feedList:[],fed:0,feed:0,done:0,seed:paydirt.seed,
+      spout:{x:WASH_LEFT+15,y:16},inlet:90,ready:false,starting:false,lifting:false,
+      retired:false,error:null,clock:0,readGen:0,gpu:null,model:null};
     for (var i=0;i<paydirt.trays;i++) {
       b.trays.push(washGeometry(i)); b.hits.push(0); b.caught.push(0);
     }
-    b.sump=b.trays.length*WASH_PITCH+42;
+    b.sump=washScreenY(b.trays.length);
     return b;
+  }
+  function washRetire(b) {
+    b.retired=true;
+    if (b.ready && b.gpu) b.gpu.dispose();
+    b.ready=false;
+  }
+  function washFault(b,error) {
+    if (b.retired || b.error) return;
+    b.error=error.message || String(error);
+    console.warn('Sluice water unavailable',b.error);
+    b.ready=false;
+    if (b.gpu) b.gpu.dispose();
+  }
+  async function washBoot(b) {
+    b.starting=true;
+    try {
+      if (!window.LiquidWGPU || !navigator.gpu || !window.LiquidMaterialSlipWGPU ||
+          !window.WSSWaterFeed || !window.WSSSluiceTransfer || !window.WSSMachines)
+        throw Error('The sluice needs WebGPU and the water demo modules.');
+      var a=b.a;
+      ['type','origin','sleeping','frozen'].forEach(function(k){a[k]=new Uint8Array(WASH_MAX);});
+      ['x','y','vx','vy','g00','g01','g10','g11','density','aeration'].forEach(function(k){
+        a[k]=new Float32Array(WASH_MAX);
+      });
+      a.restFrames=new Uint16Array(WASH_MAX);
+      b.fields=Object.values(a);
+      var view=b.view={camX:0,camY:0,worldScale:1,dpr:2,canvasW:WASH_W*2,canvasH:WASH_H*2,
+        viewW:WASH_W,viewH:WASH_H,regionMinX:-16,regionMinY:-64,regionMaxX:WASH_W+16,regionMaxY:WASH_H+16};
+      var gpu=b.gpu=window.LiquidWGPU.createLocal({
+        mainCanvas:null,hudInset:0,dropletStretch:0,surfaceGapBridge:0,surfaceFromPositions:true,
+        particleRegularization:true,frameSteps:12,materialSlipFactory:window.LiquidMaterialSlipWGPU.create,
+        liquid:{maxParticles:WASH_MAX,arrays:a,world:{COLS:WASH_W/8,TILE:8,TOTAL_ROWS:WASH_H/8},
+          getCount:function(){return b.count;},getMutationSeq:function(){return b.seq;},
+          peekOps:function(){return b.ops;},takeOps:function(){return b.ops;},
+          getView:function(){return view;},
+          fillTerrainSolid:function(x,y,w,h,out){
+            for (var i=0;i<h;i++) for (var j=0;j<w;j++)
+              out[i*w+j]=+(x+j<0 || x+j>=WASH_W/8 || y+i<0 || y+i>=WASH_H/8);
+          },
+          getGameState:function(){return {player:null,rocket:{active:false},explosions:[],guests:null};}
+        }
+      });
+      await gpu.readyPromise;
+      if (b.retired) {gpu.dispose();return;}
+      if (!gpu.simActive || !gpu.renderActive) throw Error('WebGPU liquid initialization failed.');
+      gpu.toyNativeDomain={minX:0,minY:0,maxX:WASH_W,maxY:WASH_H};
+      // Share the demo's fluid controls, inlet, mineral masses, drag and
+      // grain contacts. Only the tray solids differ from Gold Sluice Box.
+      window.WSSWaterFeed.applyWaterFeel(gpu,.42,0);
+      gpu.setSimParam('AERATION_COEFF',5);
+      gpu.setSimParam('GRAVITY',250);
+      gpu.setSimParam('TIMESCALE',1.55);
+      gpu.setSimParam('DBG_READBACK_EVERY',2);
+      var colors={WATER_R:.13,WATER_G:.34,WATER_B:.52,WATER_FOAM_R:.66,WATER_FOAM_G:.78,
+        WATER_FOAM_B:.82,WATER_ALPHA:.86,SURFACE_THRESH:1.8,SURFACE_RSCALE:.9};
+      Object.keys(colors).forEach(function(k){gpu.setRenderParam(k,colors[k]);});
+      var demo=window.WSSMachines['gold-sluice-box'].make({w:1440,h:584,tile:8},{initialCharge:false});
+      b.grainRate=demo.sluice.feedRate;
+      gpu.prepareMaterialState({reset:true});
+      b.model=await gpu.configureMaterialSlip(Object.assign({},demo.materialSlip,{
+        width:WASH_W,height:WASH_H,grainColors:[.83,.69,.47,1,1,.82,.06,1,.16,.18,.2,1],
+        cascade:{left:WASH_LEFT,right:WASH_RIGHT,run:WASH_RUN,top:WASH_TOP,pitch:WASH_PITCH,
+          slope:WASH_SLOPE,count:b.trays.length,firstRiffle:WASH_RIFFLE_START,
+          riffleStep:WASH_RIFFLE_STEP,riffleWidth:WASH_RIFFLE_WIDTH,riffleHeight:WASH_RIFFLE_HEIGHT}
+      }));
+      if (b.retired) {gpu.dispose();return;}
+      b.model.setCascadeCount(b.trays.length);
+      b.waterIn=function(type,x,y,vx,vy){washAdd(b,x,y,vx,vy,null,0);};
+      b.ready=true;
+    } catch(error) {
+      if (b.retired && b.gpu) b.gpu.dispose();
+      else washFault(b,error);
+    }
+  }
+  function washDrawNative(c,b) {
+    if (!b.ready || !b.gpu.uploadedCount) return;
+    b.gpu.draw(b.view);
+    c.drawImage(b.gpu.renderCanvas,0,0,WASH_W,WASH_H);
+  }
+  // Use the demo's resident add/swap-remove protocol. Each payable grain
+  // keeps its lot in a parallel slot through every move of the dense array.
+  function washAdd(b,x,y,vx,vy,grain,origin) {
+    var i=b.count++,a=b.a,kind=grain ? 5 : 0;
+    a.x[i]=x;a.y[i]=y;a.vx[i]=vx;a.vy[i]=vy;a.type[i]=kind;a.origin[i]=origin;
+    a.g00[i]=a.g01[i]=a.g10[i]=a.g11[i]=a.aeration[i]=0;a.density[i]=4;
+    a.sleeping[i]=a.frozen[i]=a.restFrames[i]=0;
+    b.slots[i]=grain;
+    if (grain) b.grains++; else b.head--;
+    b.ops.push(1,x,y,vx,vy,kind,origin);b.seq++;
+  }
+  function washRemove(b,i) {
+    if (b.slots[i]) b.grains--;
+    else {b.head++;b.returned++;}
+    var last=--b.count;
+    if (last!==i) {
+      for (var k=0;k<b.fields.length;k++) b.fields[k][i]=b.fields[k][last];
+      b.slots[i]=b.slots[last];
+    }
+    b.slots.pop();
+    b.ops.push(2,i);b.seq++;
   }
   function washRandom(b) {
     b.seed=(Math.imul(b.seed,1664525)+1013904223)>>>0;
@@ -65895,9 +65999,9 @@
   }
   function washFeed(p,inlet) {
     var b=washBed || (washBed=washCreate());
-    b.inlet=washClamp(inlet || 90,61,132);
-    b.queue.length=0; b.issued=b.done=b.feed=0;
-    b.catches.fill(0);
+    b.inlet=washClamp(inlet || 90,84,126);
+    b.queue.length=0; b.fed=b.done=b.feed=b.feedList.length=0;
+    b.caught.fill(0);
     b.lots=washLots(p);
     var remaining=0;
     b.lots.forEach(function(lot) {
@@ -65910,7 +66014,7 @@
       var stone=paydirtType(lot.typeId).kind==='stone';
       for (var j=0;j<lot.load.length;j++) {
         var n=lot.load[j]-lot.pan[j]-(lot.missed ? lot.missed[j] : 0);
-        var packs=Math.min(n,Math.max(j>=3 ? 8 : 0,Math.ceil(n*100/remaining)));
+        var packs=Math.min(n,Math.max(j>=3 ? 8 : 0,Math.ceil(n*360/remaining)));
         for (var s=0;s<packs;s++) b.queue.push({lot:k,item:j,stone:stone,
           n:Math.floor((s+1)*n/packs)-Math.floor(s*n/packs)});
       }
@@ -65919,195 +66023,124 @@
       var at=Math.floor(washRandom(b)*(i+1)), swap=b.queue[i];
       b.queue[i]=b.queue[at]; b.queue[at]=swap;
     }
+    // A physical mixture, released through the same seven lanes and at
+    // the same feed speed as the demo hopper. No downstream launch.
+    var sand=Math.max(1,Math.min(7,Math.ceil(540/b.queue.length)));
+    b.queue.forEach(function(g) {
+      var k=Math.floor(washRandom(b)*(sand+1));
+      for (var j=0;j<=sand;j++) b.feedList.push(j===k?g:{item:-1});
+    });
     p.status='washing'; p.elapsed=p.progress=0; p.revision++;
   }
   function washResolve(b,p,g,caught,tier) {
     if (g.item<0 || !p || p.status!=='washing') return;
-    var lot=b.lots[g.lot || 0];
+    var lot=b.lots[g.lot];
     b.done++;
-    if (!caught) {
+    if (caught) {lot.pan[g.item]+=g.n;b.caught[tier]+=g.n;}
+    else {
       if (!lot.missed) lot.missed=washEmpty();
       lot.missed[g.item]+=g.n;
-      return;
     }
-    lot.pan[g.item]+=g.n; p.revision++;
-    washTotals(p);
-    b.caught[tier || 0]+=g.n;
-    if (tier!=null) {
-      var t=b.trays[tier];
-      b.catches[tier*3+Math.floor((g.x-t.x)*t.dir/82)-1]+=g.n;
-    }
-    b.flashes.push({x:g.x,y:g.y,age:0,item:g.item,n:g.n,v:g.n*washPrice(lot,g.item)});
-    if (b.sound<=0 && typeof sluiceAudible==='function' && sluiceAudible()) {
-      sfxPlay(g.item>=3?'ore-pickup':'sell-tick',{pan:(g.x-210)/300,gain:.34,rate:1+.1*tier+.03*(b.done%5)});
-      b.sound=.075;
-    }
+    p.revision++;
   }
-  function washParticle(x,y,u,v,r,density,item) {
-    return {x:x,y:y,u:u,v:v,r:r,im:4/(density*r*r),item:item,
-      next:-1,tier:-1,lot:0,n:0,tint:0,wet:false};
+  function washFinish(b,p) {
+    if (p.status!=='washing' || b.done!==b.queue.length) return;
+    washTotals(p);p.status='ready';p.progress=1;paydirt.revision++;
+    saveNow('sluice-ready');
   }
-  function washAdmit(b) {
-    var pack=b.queue[b.issued++], wide=pack.stone ? 1.14 : 1;
-    var sand=1+Math.ceil(4/(1+b.queue.length*.022));
-    for (var i=0;i<=sand;i++) {
-      var item=i ? -1 : pack.item;
-      var r=i ? (.94+.64*washRandom(b))*wide : item>=3 ? 2.15 : 1.55;
-      // Each pull drops material through the open grate immediately
-      // below the rig. Scatter comes from the drum's discharge velocity.
-      var g=washParticle(b.inlet+(washRandom(b)-.5)*16,1+washRandom(b)*4,
-        15+washRandom(b)*85,46+washRandom(b)*84,r,i ? 2.65 : item===0 ? 19.3 : 5.2,item);
-      g.tint=Math.floor(washRandom(b)*4)+(pack.stone ? 4 : 0);
-      g.lot=pack.lot; g.n=i ? 0 : pack.n;
-      b.rocks.push(g);
+  // Read-only measurement. The bed never edits velocity or removes a
+  // mineral at a crest. Loose grains can settle or be swept away again.
+  function washPocket(b,x,y) {
+    for (var i=0;i<b.trays.length;i++) {
+      var t=b.trays[i],s=(x-t.x)*t.dir,h=t.y+s*WASH_SLOPE-y;
+      if (s<0 || s>WASH_RUN || h<0 || h>WASH_RIFFLE_HEIGHT) continue;
+      var bar=Math.floor((s-WASH_RIFFLE_START+WASH_RIFFLE_STEP*.5)/WASH_RIFFLE_STEP);
+      var dx=s-(WASH_RIFFLE_START+bar*WASH_RIFFLE_STEP);
+      if (bar>=0 && bar<3 && dx>=-20 && dx<=WASH_RIFFLE_WIDTH+20) return i;
     }
+    return -1;
   }
-
-  // Local pressure and drag, adapted from the sand dam's shared occupancy
-  // and liquid-material-slip's backward Euler exchange. Each pair sees
-  // equal and opposite impulses. No prescribed downstream speed.
-  function washPairs(b) {
-    var all=b.all, bins=b.bins, w=b.water.length;
-    bins.fill(-1); all.length=w+b.rocks.length;
-    for (var i=0;i<all.length;i++) {
-      var a=all[i]=i<w ? b.water[i] : b.rocks[i-w];
-      a.wet=false;
-      var cell=((a.x/7)|0)+60*(((a.y+42)/7)|0);
-      for (var row=cell-60;row<=cell+60;row+=60) {
-        for (var col=row-1;col<=row+1;col++) {
-          for (var k=bins[col];k>=0;k=other.next) {
-            var other=all[k], dx=a.x-other.x, dy=a.y-other.y, d2=dx*dx+dy*dy;
-            if (d2>=49 || d2<.000001) continue;
-            var d=Math.sqrt(d2), mix=i>=w && k<w, both=k>=w;
-            var inv=a.im+other.im, du=other.u-a.u, dv=other.v-a.v;
-            if (mix && d<5) a.wet=true;
-            var h=1-d/7;
-            var drag=(mix ? 2.2 : both ? 0 : .17)*h*h;
-            var f=drag/(1+drag*inv), jx=du*f, jy=dv*f;
-            var depth=(a.r+other.r)*(mix ? .82 : 1)-d;
-            if (depth>0) {
-              dx/=d; dy/=d;
-              var normal=(du*dx+dv*dy);
-              var j=Math.max(0,depth*(both ? 66 : 46)+normal*.63)/inv;
-              var t=both ? washClamp((dv*dx-du*dy)/inv,-.35*j,.35*j) : 0;
-              jx+=dx*j-dy*t; jy+=dy*j+dx*t;
-            }
-            a.u+=jx*a.im; a.v+=jy*a.im;
-            other.u-=jx*other.im; other.v-=jy*other.im;
-          }
+  function washScreen(b,p) {
+    if (b.readGen===b.gpu.readbackApplyGen) return;
+    b.readGen=b.gpu.readbackApplyGen;
+    var wet=[0,0,0,0,0],active=p && p.status==='washing';
+    if (active) b.caught.fill(0);
+    for (var i=b.count-1;i>=0;i--) {
+      var g=b.slots[i],y=b.a.y[i];
+      if (y>=b.sump) {
+        if (g) washResolve(b,p,g,false);
+        washRemove(b,i);
+      } else if (g) {
+        if (active && g.item>=0) {
+          var tier=washPocket(b,b.a.x[i],y);
+          if (tier>=0) b.caught[tier]+=g.n;
         }
-      }
-      a.next=bins[cell]; bins[cell]=i;
-    }
-  }
-  function washMove(b,p,g,water,dt) {
-    var oldY=g.y;
-    g.v+=dt*1250;
-    g.x+=dt*g.u; g.y+=dt*g.v;
-    if (g.x<WASH_LEFT+g.r) {g.x=WASH_LEFT+g.r; g.u=Math.abs(g.u)*.38;}
-    if (g.x>WASH_RIGHT-g.r) {g.x=WASH_RIGHT-g.r; g.u=-Math.abs(g.u)*.38;}
-    if (g.y<-12 && g.v<0) {g.v*=-.28; g.y=-12;}
-    if (g.y>=b.sump) {
-      if (water) b.pump.push(b.sump);
-      else washResolve(b,p,g,false);
-      return false;
-    }
-    // Potential contact determined from position, never a stage clock.
-    var i=Math.floor((g.y+8-WASH_TOP)/WASH_PITCH);
-    if (i<0 || i>=b.trays.length) return true;
-    var t=b.trays[i], s=(g.x-t.x)*t.dir;
-    if (s>WASH_RUN) return true;
-    var floor=t.y+s*WASH_SLOPE;
-    if (oldY>floor+2 || g.y+g.r<floor-3) return true;
-    // Three brass riffles. The cut just behind each crest accepts dense
-    // concentrate striking the lower part of the slot. Bouncing grains
-    // and suspended fines go over the ramp with the water.
-    var local=s%82, slot=s>=82 && local<13;
-    var rise=local>69 && s<246 ? (local-69)*.18 : 0;
-    if (g.y+g.r<floor-rise) return true;
-    if (g.tier<i) {
-      g.tier=i;
-      if (water) b.hits[i]++;
-    }
-    if (!water && g.item>=0 && slot) {
-      washResolve(b,p,g,true,i);
-      return false;
-    }
-    var slope=(WASH_SLOPE-(rise ? .18 : 0))*t.dir;
-    g.y=floor-rise-g.r;
-    var j=(g.v-g.u*slope)/(1+slope*slope);
-    if (j>0) {
-      var loss=(water ? .002 : g.wet ? .055 : .35)*j;
-      var friction=washClamp(g.u,-loss,loss);
-      j*=water ? 1.02 : 1.19;
-      g.u+=slope*j-friction; g.v-=j+slope*friction;
-    }
-    return true;
-  }
-  function washStep(b,p,dt) {
-    b.time+=dt; b.sound-=dt; b.rattle-=dt;
-    // Intake head is finite. Only parcels crossing the bottom strainer
-    // enter the positive-displacement return line. The outlet sees no
-    // water from that loop until it has risen back to the tank.
-    for (var j=b.pump.length-1;j>=0;j--) {
-      b.pump[j]-=dt*600;
-      if (b.pump[j]<=0) {
-        b.pump[j]=b.pump[b.pump.length-1]; b.pump.pop();
-        b.returned++; b.head++;
+      } else {
+        var row=Math.floor((y-WASH_TOP+14)/WASH_PITCH);
+        if (row>=0 && row<b.trays.length) wet[row]++;
       }
     }
-    var pressure=Math.sqrt(b.head/1500);
-    b.valve+=dt*164*pressure;
-    while (b.head && b.valve>=1) {
-      b.head--; b.valve--;
-      b.water.push(washParticle(56,19+washRandom(b)*11,92+110*pressure,18+washRandom(b)*20,2,1,-2));
-    }
-    var running=p && p.status==='washing';
-    if (running) {
+    for (i=0;i<b.hits.length;i++) b.hits[i]=Math.max(wet[i],b.hits[i]);
+  }
+  async function washLift(b,p) {
+    if (!b.ready || b.lifting || b.fed<b.feedList.length || p.status!=='washing') return;
+    b.lifting=true;
+    try {
+      // Match the demo's explicit cleanout transfer. Freeze just this grid
+      // for one exact GPU snapshot. Remove grains only when clearing the rack.
+      b.gpu.prepareMaterialState();
+      var s=await window.WSSSluiceTransfer.capture(b.gpu,{x:0,y:0,width:WASH_W,height:WASH_H});
+      if (b.retired || b!==washBed || p!==paydirt.pending) return;
+      b.caught.fill(0);
+      for (var i=b.count-1;i>=0;i--) {
+        var g=b.slots[i];
+        if (!g) continue;
+        var tier=washPocket(b,s.positions[i*4],s.positions[i*4+1]);
+        washResolve(b,p,g,tier>=0,tier);
+        washRemove(b,i);
+      }
+      b.gpu.prepareMaterialState();
+      washFinish(b,p);
+    } catch(error) {
+      washFault(b,error);
+    } finally {b.lifting=false;}
+  }
+  function washTick(b,p,dt) {
+    var gpu=b.gpu;
+    gpu.syncReadback();
+    washScreen(b,p);
+    var h=b.count ? Math.max(0,gpu.simulationClock-b.clock) : dt*1.55;
+    b.clock=gpu.simulationClock;
+    var tap=window.WSSWaterFeed;
+    if (paydirt.valve) tap.pour(b.spout,h,tap.machineRate*paydirt.valve/100,12,0,110,b.head,250,8,null,b.waterIn);
+    if (p && p.status==='washing') {
       p.elapsed+=dt;
-      // Only the feed rate is metered. A pass ends at the last real
-      // catch or exit. No elapsed-time fallback awards or removes a grain.
-      b.feed+=dt*38;
-      while (b.issued<b.queue.length && b.feed>=1) {
-        b.feed--; washAdmit(b);
-        if (b.rattle<=0 && typeof sluiceAudible==='function' && sluiceAudible()) {
-          sfxPlay(b.queue[b.issued-1].stone?'drill-break-stone':'drill-break-dirt',{gain:.23,rate:1.07+.08*(b.issued%5),pan:-.36});
-          b.rattle=.16;
-        }
+      b.feed+=h*b.grainRate;
+      while (b.feed>=1 && b.fed<b.feedList.length) {
+        var g=b.feedList[b.fed],lane=(b.fed*3)%7;
+        washAdd(b,b.inlet+(lane-3)*2.1,12,0,65,g,g.item<0?0:g.item===0?3:2);
+        b.feed--; b.fed++;
       }
-    }
-    washPairs(b);
-    for (var pass=0;pass<2;pass++) {
-      var a=pass ? b.rocks : b.water;
-      for (var k=a.length-1;k>=0;k--) {
-        if (!washMove(b,p,a[k],!pass,dt)) {
-          a[k]=a[a.length-1]; a.pop();
-        }
-      }
-    }
-    for (j=b.flashes.length-1;j>=0;j--) {
-      b.flashes[j].age+=dt;
-      if (b.flashes[j].age>.66) b.flashes.splice(j,1);
-    }
-    if (running) {
       p.progress=b.done/b.queue.length;
-      if (b.done===b.queue.length) {
-        p.status='ready'; paydirt.revision++;
-        showMsg('Sluice ready  ·  $'+p.value.toLocaleString()+' in the pan');
-        saveNow('sluice-ready');
-      }
     }
+    gpu.update(dt);
+    if (gpu.materialStateError || !gpu.simActive || !gpu.renderActive)
+      throw Error(gpu.materialStateError || 'WebGPU liquid device lost');
   }
   function paydirtAdvance(dt) {
     if (!(dt>0) || !Number.isFinite(dt) || !paydirt || paydirt.water<WASH_CAPACITY || !millOpenForTrade()) return false;
-    if (!washBed && paydirt.pending && paydirt.pending.status==='washing') washFeed(paydirt.pending);
+    var p=paydirt.pending;
+    if (!washBed && p && p.status==='washing') washFeed(p);
     var b=washBed || (washBed=washCreate());
-    b.lag+=dt*WASH_HZ;
-    while (b.lag>=1) {
-      washStep(b,paydirt.pending,1/WASH_HZ);
-      b.lag--;
-    }
-    return !!(paydirt.pending && paydirt.pending.status==='ready');
+    if (!b.starting) washBoot(b);
+    if (!b.ready || b.lifting) return false;
+    try {
+      // Short inlet batches keep every pour inside the open nozzle even
+      // on long frames. The native fixed-step accumulator owns the clock.
+      var n=Math.max(1,Math.ceil(dt/.025));
+      for (var i=0;i<n;i++) washTick(b,p,dt/n);
+    } catch(error) {washFault(b,error);}
+    return !!(p && p.status==='ready');
   }
   // ===== Surface cut bank =====
   // Sparse roots and a soft soil shadow over a recessed earth face. The
@@ -66390,7 +66423,7 @@
   }
   function sluiceAnchorX() { return (sluiceFootingLeft() + 0.5) * TILE; }
   function sluiceTop() {
-    return DECK_ROW*TILE - (paydirt ? paydirt.trays : 3)*WASH_PITCH - 68;
+    return DECK_ROW*TILE - washScreenY(paydirt ? paydirt.trays : 3) - 26;
   }
   function sluicePlatform() {
     return millOpenForTrade() ? {x:sluiceAnchorX()+47,y:sluiceTop(),w:86} : null;
@@ -66508,139 +66541,115 @@
     ctx.fillStyle = '#efc17d'; ctx.fillRect(-1.5, -1.5, 3, 3);
     ctx.restore();
   }
-  // The wet face of every tray is the solver's floor, drawn at world
-  // scale. Cache the steel and joinery, never the water or the cargo.
+  // Cache only the stationary metalwork. The tank gauge and the native
+  // water/sediment layer are drawn each frame in the same local coordinates.
   var washArt=null;
   function washRackArt(count,open) {
-    var ground=count*WASH_PITCH+68, sheet=document.createElement('canvas');
+    var sump=washScreenY(count), ground=sump+26;
+    var sheet=document.createElement('canvas');
     sheet.width=416*3; sheet.height=(ground+64)*3;
     var c=sheet.getContext('2d');
     c.scale(3,3); c.translate(8,60);
-    var ink='#211c23', shadow='#392728', oak='#985032', sun='#de9354', brass='#eab25e';
-    function rect(x,y,w,h,fill) { c.fillStyle=fill; c.fillRect(x,y,w,h); }
-    function disc(x,y,r,fill) { c.beginPath(); c.arc(x,y,r,0,6.284); c.fillStyle=fill; c.fill(); }
-    function line(path,w,col) {
-      c.strokeStyle=col; c.lineWidth=w; c.beginPath(); c.moveTo(path[0],path[1]);
-      for (var i=2;i<path.length;i+=2) c.lineTo(path[i],path[i+1]);
-      c.stroke();
+    var edge='#25323c', steel='#546676', light='#99abb4', alloy='#b7c3ca', lip='#edf2f3';
+    function rect(x,y,w,h,col) {
+      c.fillStyle=col; c.fillRect(x,y,w,h);
     }
-    function pin(x,y) {
-      disc(x,y,1.7,ink);disc(x,y,1.05,'#be8956');rect(x-.7,y-.85,1,.85,'#ffdfa0');
-    }
-    function iron(x,y,w,h) {
-      rect(x,y,w,h,ink);rect(x+1,y+1,w-2,h-2,'#536166');
-      rect(x+1,y+1,w-2,1,'#a3abb0');rect(x+1,y+h-3,w-2,2,'#303441');
-      rect(x+1,y+1,1,h-3,'#939395');
-    }
-    function girder(x,y,x2,y2,w) {
-      var len=Math.hypot(x2-x,y2-y);
-      c.save(); c.translate(x,y); c.rotate(Math.atan2(y2-y,x2-x)); c.translate(0,-w/2);
-      rect(0,0,len,w,ink);rect(1,1,len-2,w-2,'#633725');
-      rect(1,1,len-2,w*.41,'#86452a'); rect(1,1,len-2,1,'#b56a42');
-      rect(2,w-2,len-4,1,shadow);
-      for(var t=8;t<len-16;t+=25) rect(t,w*.55,10+t%7,.65,'#462725');
+    function beam(x,y,x2,y2,w) {
+      var length=Math.hypot(x2-x,y2-y);
+      c.save(); c.translate(x,y); c.rotate(Math.atan2(y2-y,x2-x)); c.translate(0,-w*.5);
+      rect(0,0,length,w,edge);
+      rect(0,1,length,w-2,steel);
+      rect(0,1,length,1,light);
+      rect(0,w-2,length,1,'#354450');
       c.restore();
     }
-    function pipe(path,w) {
+    function plate(x,y,w,h) {
+      rect(x,y,w,h,edge);
+      rect(x+1,y+1,w-2,h-2,steel);
+      rect(x+1,y+1,w-2,1,alloy);
+      rect(x+1,y+1,1,h-2,light);
+    }
+    function pipe(points,w) {
+      c.beginPath(); c.moveTo(points[0],points[1]);
+      for (var k=2;k<points.length;k+=2) c.lineTo(points[k],points[k+1]);
       c.lineJoin='round';
-      line(path,w+3,ink);line(path,w,'#773925');line(path,w*.62,'#b56537');line(path,1.3,'#fac580');
+      c.strokeStyle=edge; c.lineWidth=w; c.stroke();
+      c.strokeStyle=light; c.lineWidth=w-2; c.stroke();
+      c.strokeStyle=alloy; c.lineWidth=w*.34; c.stroke();
     }
-    // A pair of trestles, splayed feet and pinned knees. Sky shows
-    // between the runs, including behind the two waterfall gaps.
-    for (var n=0;n<2;n++) {
-      var x=n?321:107, sign=n?-1:1;
-      var top=n ? 72 : 7;
-      girder(x,top,x,ground-5,11);
-      girder(x,ground-62,x-40*sign,ground-4,9);
-      for(var i=0;i<count;i++) {
-        var tray=washGeometry(i), y=tray.y+(x-tray.x)*tray.dir*WASH_SLOPE+7;
-        girder(x,y+29,x+36*sign,y+4*tray.dir*sign,7);
-        iron(x-7,y+22,14,7);pin(x,y+25);
-      }
-      for (var m=0;m<=1;m++) {
-        var foot=x-m*40*sign;
-        rect(foot-15,ground-9,30,9,ink);
-        rect(foot-14,ground-8,28,5,'#625652');rect(foot-14,ground-8,27,1.5,'#a38872');
-        iron(foot-9,ground-15,18,8);pin(foot,ground-11);
-      }
-    }
-    girder(46,7,46,ground-6,10);
-    girder(45,14,98,45,8);
-    girder(1,6,137,6,9);
-    // Copper feed tank, a cutaway sight glass and the pipe down to
-    // the impeller. The tall narrow glass is the live return column.
-    pipe([11,-35,11,-51,27,-51,27,-42],5);
-    pipe([11,-35,11,ground-32,26,ground-20],8);
-    rect(8,14,6,ground-55,ink);rect(9,15,4,ground-57,'#203e48');
-    for (var sy=15;sy<ground-34;sy+=46) iron(4,sy,14,6);
-    pipe([34,-3,34,22,54,22],10);
-    iron(47,14,7,16);
-    rect(0,-44,43,44,ink);
-    var copper=c.createLinearGradient(1,0,42,0);
-    ['#683328','#d9894b','#f3b36d','#a25330','#542b27'].forEach(function(col,k) {copper.addColorStop(k/4,col);});
-    rect(1,-43,41,42,copper);
-    iron(-2,-45,47,6);iron(-2,-6,47,6);
-    for (i=0;i<4;i++) {pin(4+11*i,-42);pin(4+11*i,-3);}
-    rect(6,-39,29,33,ink);rect(8,-37,25,29,'#17313d');
-    rect(9,-36,2,27,'#39565d');
-    for(i=0;i<5;i++)rect(36,-12-i*5,3,1,'#f9d28e');
-    // Open iron grate with amber approach lights and two painted corners.
-    iron(46,0,89,9);
-    for(i=50;i<133;i+=5)rect(i,1,3,5,'#141d24');
-    for(i=0;i<2;i++){
-      var post=i?133:48;
-      iron(post-2,-8,4,16);
-      rect(post-3,-10,6,6,ink);rect(post-2,-9,4,4,open?'#f5a52c':'#a24328');
-      rect(post-1,-9,2,2,open?'#fff7af':'#ff7853');
-      for(var patch=0;patch<3;patch++) line([post+(i?-1:1)*patch*5,6,post+(i?-1:1)*(patch*5+3),1],2,brass);
-    }
-    // Sump, pressure pump and drain pipe across the foundation.
-    var sump=ground-26, end=count%2 ? 346 : 85;
-    pipe([end,sump+14,30,sump+14],8);
-    for (i=63;i<end;i+=62) iron(i,sump+8,7,12);
-    rect(end-45,sump-1,89,18,ink);
-    rect(end-44,sump,87,13,'#194453');
-    iron(end-47,sump+6,93,10);
-    for(i=-40;i<=40;i+=10) rect(end+i,sump+9,6,3,ink);
-    for(i=-1;i<=1;i+=2) iron(end+39*i-3,sump-12,7,27);
-    iron(3,ground-10,51,10);pin(9,ground-5);pin(47,ground-5);
-    disc(29,ground-23,21,ink);disc(29,ground-23,19,'#945238');
-    disc(29,ground-23,17,'#d78248');disc(29,ground-23,15,'#27262a');
-    for(i=0;i<10;i++)pin(29+17.6*Math.cos(i*.628),ground-23+17.6*Math.sin(i*.628));
-    for(i=0;i<count;i++) {
+
+    // Steel uprights at the outer walls, with angle brackets under each
+    // run. Leave both drops open so the leading edge is easy to follow.
+    var left=WASH_LEFT-5, right=WASH_RIGHT+5;
+    beam(left,4,left,ground,10);
+    beam(right,4,right,ground,10);
+    plate(right-6,2,12,4);
+    var postA=WASH_RIGHT-WASH_RUN+20, postB=WASH_LEFT+WASH_RUN-20;
+    beam(postA,WASH_TOP+(postA-WASH_LEFT)*WASH_SLOPE,postA,ground,8);
+    beam(postB,WASH_TOP+(postB-WASH_LEFT)*WASH_SLOPE,postB,ground,8);
+    for (var i=0;i<count;i++) {
       var t=washGeometry(i);
+      var near=t.dir>0 ? left : right;
+      beam(near,t.y+21,t.x+31*t.dir,t.y+31*WASH_SLOPE+5,5);
+      plate(near-5,t.y,10,8);
+    }
+
+    // Full-width screened receiver and the electric return pump.
+    plate(left-4,sump,right-left+8,15);
+    rect(WASH_LEFT,sump,WASH_RIGHT-WASH_LEFT,5,edge);
+    for (var bar=WASH_LEFT;bar<WASH_RIGHT;bar+=6) rect(bar,sump,2,4,light);
+    rect(WASH_LEFT,sump+5,WASH_RIGHT-WASH_LEFT,3,alloy);
+    for (i=0;i<2;i++) {
+      plate((i?right:left)-10,ground-5,20,5);
+      plate((i?postB:postA)-9,ground-5,18,5);
+    }
+    pipe([left,sump+10,14,sump+10,14,-49,28,-49,28,-40],7);
+    for (var sy=36;sy<sump;sy+=WASH_PITCH) plate(9,sy,10,5);
+    plate(3,ground-6,36,6);
+    plate(5,sump,31,20);
+    for (i=0;i<4;i++) rect(10+i*4,sump+4,2,12,edge);
+    plate(28,sump+2,9,16);
+
+    // A plain sheet-metal reservoir, sight glass, downturned outlet and
+    // grated landing. The spout mouth is the water source at local y=16.
+    var tap=WASH_LEFT+15;
+    beam(1,5,134,5,9);
+    beam(3,8,left,35,5);
+    plate(0,-42,43,43);
+    rect(2,-40,39,39,alloy);
+    rect(1,-41,40,2,lip);
+    rect(6,-37,25,32,edge);
+    for (i=0;i<6;i++) rect(32,-35+i*5.6,i%5?4:7,1,steel);
+    pipe([35,0,35,9,tap,9,tap,16],8);
+    plate(tap-13,12,26,4);
+    plate(47,0,86,8);
+    for (i=50;i<132;i+=5) rect(i,2,3,4,edge);
+    if (!open) rect(47,0,86,7,edge);
+    for (i=48;i<130;i+=6) {
+      if (open && i>59 && i<119) continue;
+      c.fillStyle=open?'#e9b249':'#b05d42';
+      c.beginPath(); c.moveTo(i,6); c.lineTo(i+3,1);
+      c.lineTo(i+6,1); c.lineTo(i+3,6); c.fill();
+    }
+
+    // Folded aluminum channels in section. Their six-unit floors, spill
+    // edges and three upright bars follow the native collision geometry.
+    for (i=0;i<count;i++) {
+      t=washGeometry(i);
       c.save(); c.translate(t.x,t.y); c.scale(t.dir,1);
-      // The splashback catches overshoot from the tray above.
-      if (i) {
-        iron(-8,-43,8,50);rect(-3,-41,2,46,'#b6633c');
-        for(var j=-39;j<4;j+=18)pin(-4,j);
-        line([-1,-40,8,-45,20,-45],4,ink);
-        line([-1,-40,8,-45,20,-45],1.7,'#d48848');
-      }
       c.transform(1,WASH_SLOPE,0,1,0,0);
-      var l=WASH_RUN;
-      rect(0,-14,l,26,ink);
-      rect(1,-13,l-2,13,'#3a302e');
-      rect(1,-13,l-2,1.5,'#c77c4b');
-      rect(1,-11,l-2,2,'#6f3b29');
-      rect(1,-9,l-2,9,'#203139');
-      rect(1,-7,l-2,6,'#29454b');
-      for(j=0;j<6;j++) {
-        var bx=48*j;
-        rect(bx+1,1,47,9,j%2?oak:'#88452d');
-        rect(bx+1,1,47,1.6,sun);
-        rect(bx+1,8,47,2,'#603128');
-        rect(bx+7+(j*7)%12,6,16,.75,'#532e28');rect(bx+30,4,12,.7,'#c76d42');
-        rect(bx+14,7,9,.55,'#bd7040');
-        iron(bx,-.5,6,13);pin(bx+3,5);
-        rect(bx,-12,5,3,'#87817a');
+      rect(0,-10,WASH_RUN,10,'#465865');
+      rect(0,-10,WASH_RUN,1.5,light);
+      rect(0,0,WASH_RUN,6,edge);
+      rect(0,0,WASH_RUN,4.5,alloy);
+      rect(0,0,WASH_RUN,1.3,lip);
+      rect(0,3.5,WASH_RUN,1,light);
+      for (var j=0;j<3;j++) {
+        var start=WASH_RIFFLE_START+j*WASH_RIFFLE_STEP;
+        rect(start,-WASH_RIFFLE_HEIGHT,WASH_RIFFLE_WIDTH,WASH_RIFFLE_HEIGHT,alloy);
+        rect(start,-WASH_RIFFLE_HEIGHT,WASH_RIFFLE_WIDTH,1,lip);
+        rect(start+WASH_RIFFLE_WIDTH-1,-WASH_RIFFLE_HEIGHT,1,WASH_RIFFLE_HEIGHT,steel);
       }
-      for(j=82;j<=246;j+=82) {
-        line([j-13,0,j,-2.34,j,0],2,'#c6813b');
-        rect(j,-.5,13,2.5,ink);rect(j,1,13,1,'#f7ce6f');
-        rect(j+1,3,11,5,'#342729');rect(j+2,4,9,2,'#84542e');
-      }
-      iron(l-5,-1,7,13);pin(l-1.5,5);
       c.restore();
     }
     return {sheet:sheet,count:count,open:open};
@@ -66648,134 +66657,18 @@
 
   function drawWashRack(x,y) {
     var count=paydirt ? paydirt.trays : 3, open=millOpenForTrade();
-    var b=washBed, ground=count*WASH_PITCH+68;
+    var b=washBed, ground=washScreenY(count)+26;
     if (!washArt || washArt.count!==count || washArt.open!==open) washArt=washRackArt(count,open);
-    ctx.save();ctx.translate(x,y);
+    ctx.save(); ctx.translate(x,y);
     var plate=weatherShadeStructure(washArt,washArt.sheet,x-8,y-60,416,ground+64);
     ctx.drawImage(plate,-8,-60,416,ground+64);
-    var fill=b ? b.head/1500 : paydirt ? paydirt.water/WASH_CAPACITY : 0;
-    if (fill) {
-      ctx.fillStyle='#2b97bb'; ctx.fillRect(8,-8-29*fill,25,29*fill);
-      ctx.fillStyle='#73e1ee'; ctx.fillRect(8,-8-29*fill,25,1.5);
+    var fill=b ? b.head/WASH_RESERVE : paydirt ? paydirt.water/WASH_CAPACITY : 0;
+    if (fill>0) {
+      ctx.fillStyle='#318ea7'; ctx.fillRect(8,-7-28*fill,21,28*fill);
+      ctx.fillStyle='#96daea'; ctx.fillRect(8,-7-28*fill,21,1);
     }
-    ctx.fillStyle='#c1f1e960';ctx.fillRect(10,-36,2,27);
-    for(var h=-34;h<-8;h+=5)ctx.fillRect(27,h,5,.8);
-    if (b) drawWashWater(b);
-    if (!open) {
-      ctx.fillStyle='#2f2222';ctx.fillRect(47,-3,86,9);
-      for (var stripe=48;stripe<127;stripe+=12) {
-        ctx.beginPath();ctx.moveTo(stripe,-2);ctx.lineTo(stripe+5,5);
-        ctx.strokeStyle='#ba6337';ctx.lineWidth=4;ctx.stroke();
-      }
-    }
-    // A return stroke turns the flywheel. With no return flow it rests.
-    ctx.save();ctx.translate(29,ground-23);
-    ctx.rotate(b ? b.returned*.033 : 0);
-    for (var j=0;j<6;j++) {
-      ctx.rotate(Math.PI/3);
-      ctx.fillStyle='#984833';ctx.fillRect(-2,0,4,14);
-      ctx.fillStyle='#efaf5d';ctx.fillRect(-2,3,1,10);
-    }
-    ctx.fillStyle='#c27543';ctx.fillRect(-4,-4,8,8);
-    ctx.fillStyle='#ffcd76';ctx.fillRect(-2,-2,4,4);
-    ctx.restore();ctx.restore();
-  }
-  function drawWashWater(b) {
-    var i,g;
-    ctx.fillStyle='#80dbe4';
-    for (i=0;i<b.pump.length;i++) {
-      var point=b.pump[i];
-      if (point>14 && point<b.sump-16) ctx.fillRect(9.5,point,3,4);
-    }
-    if (b.pump.length) {
-      var end=b.trays.length%2 ? 346 : 85;
-      ctx.fillStyle='#318ca0';ctx.fillRect(end-36,b.sump+2,72,4);
-      ctx.fillStyle='#9ae9ee';ctx.fillRect(end-36,b.sump+2,72,1);
-    }
-    drawWashSurface(b);
-    if (paydirt.pending) {
-      for (i=0;i<b.catches.length;i++) {
-        var saved=b.catches[i];
-        if (!saved) continue;
-        var tray=b.trays[Math.floor(i/3)],slot=82*(1+i%3);
-        for (var m=0;m<Math.min(10,saved);m++) {
-          var along=slot+2+(m*7)%9;
-          ctx.fillStyle=m%3?'#ffbe37':'#fff5a6';
-          ctx.fillRect(tray.x+tray.dir*along,tray.y+along*WASH_SLOPE+5.3-(m%3),1.65,1.5);
-        }
-      }
-    }
-    var stone=['#ffbd68','#bd6125','#f5d28a','#e98e3b','#a79c93','#746764','#dbc5ae','#efe3bb'];
-    for(i=0;i<b.rocks.length;i++) {
-      g=b.rocks[i];
-      var r=g.r;
-      if (g.item<0) {
-        ctx.beginPath();ctx.arc(g.x,g.y,r+.28,0,6.284);
-        ctx.fillStyle=stone[g.tint];ctx.fill();
-        ctx.lineWidth=.6;ctx.strokeStyle='#633314';ctx.stroke();
-        ctx.fillStyle='#fff0a28f';ctx.fillRect(g.x-.6,g.y-r,1.25,1);
-      } else {
-        ctx.fillStyle='#512f19';ctx.fillRect(g.x-r-.6,g.y-r-.6,2*r+1.2,2*r+1.2);
-        ctx.fillStyle=g.item>=3?'#f59bf3':g.item?'#9dffcd':'#ffbe24';
-        ctx.fillRect(g.x-r,g.y-r,2*r,2*r);
-        ctx.fillStyle='#ffffbb'; ctx.fillRect(g.x-r,g.y-r,r*1.5,r*.9);
-      }
-    }
-    for(i=0;i<b.flashes.length;i++) {
-      var f=b.flashes[i], size=(1-f.age/.66)*6;
-      ctx.fillStyle=f.item>=3?'#ffc2fb':'#ffec76';
-      ctx.fillRect(f.x-size,f.y-size*2,2*size,1);
-      ctx.fillRect(f.x,f.y-size*3,1,2*size);
-    }
-  }
-  // Recover a water surface from the particles' local density. The short
-  // kernel bridges neighbours but leaves holes and isolated spray in air.
-  // Shade the gradient facing the sky so the glints follow real wavelets.
-  function drawWashSurface(b) {
-    var w=350,h=b.sump+44, field=washArt.surface;
-    if (!field) {
-      var plane=document.createElement('canvas');
-      plane.width=w;plane.height=h;
-      var pen=plane.getContext('2d');
-      field=washArt.surface={pen:pen,pixels:pen.createImageData(w,h),mass:new Float32Array(w*h)};
-    }
-    var z=field.mass,pixels=field.pixels.data;
-    z.fill(0);pixels.fill(0);
-    for (var j=0;j<b.water.length;j++) {
-      var g=b.water[j], x=g.x-42,y=g.y+24;
-      var left=(x|0)-5,top=(y|0)-5;
-      for (var row=top;row<top+11;row++) {
-        var base=1-(row-y)*(row-y)/30;
-        for (var col=left;col<left+11;col++) {
-          var weight=base-(col-x)*(col-x)/30;
-          if (weight>0) z[row*w+col]+=weight*weight;
-        }
-      }
-    }
-    for (var i=w;i<z.length-w;i++) {
-      var mass=z[i];
-      if (mass<.19) continue;
-      var dy=z[i+w]-z[i-w],dx=z[i+1]-z[i-1];
-      var light=Math.min(1,Math.max(0,.95*dy+.26*dx));
-      var crest=Math.max(0,1-Math.abs(mass-.66)*1.52)*Math.min(1,light*1.68);
-      var gloss=Math.max(0,Math.min(1,Math.abs(dx)*.95+dy*.4));
-      var thin=Math.max(0,1-mass*.5);
-      var foam=Math.min(1,crest+gloss*.25);
-      var k=i*4;
-      pixels[k]=20+19*thin+148*foam;
-      pixels[k+1]=105+44*thin+32*light+68*foam;
-      pixels[k+2]=137+36*thin+22*light+61*foam;
-      pixels[k+3]=Math.min(222+32*foam,1150*(mass-.24));
-    }
-    field.pen.putImageData(field.pixels,0,0);
-    ctx.imageSmoothingEnabled=true;
-    ctx.drawImage(field.pen.canvas,42,-24);
-    ctx.fillStyle='#d7ffffbf';
-    for (var a=0;a<b.water.length;a+=3) {
-      var drop=b.water[a];
-      if (Math.abs(drop.v)<100 && z[Math.round(drop.x-42)+Math.round(drop.y+24)*w]>1.85) continue;
-      ctx.fillRect(drop.x-1,drop.y-1.2,Math.abs(drop.v)>100?1:2.5,1.1);
-    }
+    if (b) washDrawNative(ctx,b);
+    ctx.restore();
   }
   // The sluice is a landing, with the same world controls as the fuel pad.
   // No modal owns input or stops the surface clock.
@@ -66835,6 +66728,7 @@
       washBed.trays.push(washGeometry(paydirt.trays-1));
       washBed.sump+=WASH_PITCH;
       washBed.hits.push(0); washBed.caught.push(0);
+      if (washBed.ready) washBed.model.setCascadeCount(paydirt.trays);
     }
     player.y=player.renderY=sluiceTop()-PLAYER_H;
     sfxPlay('ui-confirm'); saveNow('sluice-tray');
@@ -66855,6 +66749,11 @@
       if (!moved || siphon.dump) {showMsg(sluiceGuide());return;}
       siphon.tank[0]-=moved; paydirt.water+=moved; paydirt.revision++;
       sfxPlay('ui-confirm'); saveNow('sluice-fill');
+    } else if (!washBed || !washBed.ready) {
+      if (washBed && washBed.error) {
+        washRetire(washBed);washBed=null;
+        showMsg('Trying WebGPU water again.');
+      } else showMsg('Starting water.');
     } else if (!p) {
       if (!paydirtUsed() && !paydirtStored()) {
         if (!sluicePreview || !SAVE_DISABLED) {showMsg('Drill dirt or stone to fill your earth bin.');return;}
@@ -66864,7 +66763,9 @@
       paydirtStart(null,null,player.x+PLAYER_W/2-sluiceAnchorX());
       sfxPlay('drill-break-dirt',{gain:.65,rate:.78});
       if (typeof _hapPulse==='function') _hapPulse(.55,.3,55);
-    } else showMsg('The sluice keeps running while you mine.');
+    } else if (washBed.fed===washBed.feedList.length) {
+      washLift(washBed,p);
+    } else showMsg('The hopper is still emptying.');
     sluiceStationRefresh();
   }
   function setupSluiceStation(area) {
@@ -66874,13 +66775,20 @@
     panel.innerHTML='<div class="hc-group">'+
       '<div id="gm-sluice-status"><small></small><b></b></div>'+
       '<button data-hc="wash" id="gm-sluice-action" class="lit" aria-keyshortcuts="p"><span></span><kbd>P</kbd></button>'+
+      '<button data-hc="sluice-valve" id="gm-sluice-valve" title="Cycle the inlet from closed to 150% of the demo flow"></button>'+
       '<button data-hc="tray" id="gm-sluice-add" title="Fit another tray below the last one"></button>'+
       '<button data-hc="sluice-finds" id="gm-sluice-finds" aria-expanded="false">Finds</button></div>'+
       '<div id="gm-sluice-log" hidden></div>';
     area.appendChild(panel);
     sluiceStationDOM={panel:panel,title:panel.querySelector('small'),detail:panel.querySelector('b'),
       action:panel.querySelector('#gm-sluice-action'),add:panel.querySelector('#gm-sluice-add'),
+      valve:panel.querySelector('#gm-sluice-valve'),
       finds:panel.querySelector('#gm-sluice-finds'),log:panel.querySelector('#gm-sluice-log')};
+  }
+  function sluiceValve() {
+    paydirt.valve=(paydirt.valve+25)%175;
+    paydirt.revision++;
+    sluiceStationRefresh();
   }
   function sluiceFinds(toggle) {
     var d=sluiceStationDOM;
@@ -66889,7 +66797,9 @@
     if (d.log.hidden) return;
     var p=paydirt.pending, lines=[];
     if (p) {
-      lines.push('In the pan');
+      if (p.status==='washing') {
+        lines.push('Lift mats to keep minerals by the ridges.\nThe rest returns to storage.');
+      } else lines.push('In the pan');
       var catches={};
       p.results.forEach(function(row) {
         var entry=catches[row.label] || (catches[row.label]={n:0,value:0});
@@ -66899,7 +66809,7 @@
         var row=catches[name];
         lines.push(row.n+' × '+name+'   $'+row.value.toLocaleString());
       });
-      if (!p.results.length) lines.push('No catches yet');
+      if (!p.results.length && p.status==='ready') lines.push('No catches yet');
     }
     lines.push('Specimens');
     var ids=Object.keys(paydirt.finds);
@@ -66920,14 +66830,20 @@
     var p=paydirt.pending, ready=p && p.status==='ready';
     var n=paydirtUsed()+paydirtStored(), full=paydirt.water===WASH_CAPACITY;
     var cost=sluiceUpgradeCost();
+    var b=washBed, error=full && b && b.error;
+    var starting=full && !(b && b.ready), pouring=p && b && b.fed<b.feedList.length;
     var label=ready?'Collect $'+p.value.toLocaleString():!full?'Fill tank':
-      p?'Washing':n?'Dump '+n+(n===1?' scoop':' scoops'):sluicePreview?'Try another load':'Bin empty';
+      error?'Retry water':starting?'Starting water':p?(b.lifting?'Lifting':pouring?'Dumping':'Lift mats'):
+      n?'Dump '+n+(n===1?' scoop':' scoops'):sluicePreview?'Try another load':'Bin empty';
     p3Text(d.action.firstChild,label);
-    d.action.disabled=full && (!!(p && !ready) || (!n && !p && !sluicePreview));
+    d.action.disabled=!!(full && !ready && !error && (starting || pouring || b.lifting || (!n && !p && !sluicePreview)));
     p3Text(d.title,paydirt.trays+' trays  ·  '+(full?'30 L':Number((paydirt.water/100).toFixed(1))+' / 30 L'));
-    p3Text(d.detail,p ? washCount(p,true)+' / '+washCount(p,false)+' caught' :
-      full ? (n?'Water running':'Drill for earth') : siphon.tank[0] ? Math.ceil(siphon.tank[0]/100)+' L aboard' :
+    p3Text(d.detail,ready?washCount(p,true)+' / '+washCount(p,false)+' caught':
+      error?'WebGPU required':starting?'Tank full':p?washSum(b.caught)+' in riffles':
+      full ? (!paydirt.valve?'Valve closed':n?'Water running':'Drill for earth') : siphon.tank[0] ? Math.ceil(siphon.tank[0]/100)+' L aboard' :
       upgrades.scoopLevel ? 'Scoop pond water' : 'Scoop $'+shop.scoop[0]+' at store');
+    d.valve.hidden=!full || !!error;
+    p3Text(d.valve,'Valve '+(paydirt.valve?paydirt.valve+'%':'off'));
     d.add.hidden=!!p || paydirt.trays>=5;
     d.add.disabled=money<cost;
     p3Text(d.add,'+ Tray  $'+cost.toLocaleString());
@@ -87827,6 +87743,7 @@
     if(key.indexOf('route-')===0)valleyRide(key.slice(6));
     if(key==='wash') sluiceStationAction();
     if(key==='tray') sluiceAddTray();
+    if(key==='sluice-valve' && sluiceStationCanOpen()) sluiceValve();
     if(key==='sluice-finds' && sluiceStationCanOpen()) sluiceFinds(true);
     if(key==='air' && siphonAvailable()){
       p4Fan.touchArmed=!p4Fan.touchArmed;
@@ -88653,7 +88570,7 @@
       '<h4>The red store</h4><p>Fly east from the shaft and land by the doors. '+(isMobile?'Tap Store.':'Press E or click Store.')+' Check the price of each stack, sell the haul, then compare parts. The '+drillModel(2).name+' costs '+cargoPrice(shop.drill[1])+'. The '+drillModel(DRUM_TIER).name+' comes at tier '+DRUM_TIER+'.</p>'+
       '<h4>Fuel</h4><p>Park under the pumps farther east for a free fill. The mark on the fuel gauge estimates what you need to fly home.</p></article>'+
       '<article><small>Notebook</small>'+p3Btn('valley','Valley map','map','M')+'<h4>Explore</h4><p>'+scoopTip+' Drive over water or snow to collect it. '+(isMobile?'Tap Dump to empty the tank. Tap Air and drag to blow powder or smoke.':'Right click to dump the tank. Hold Shift to blow air. Z changes the zoom.')+'</p>'+
-      (millOpenForTrade()?'<h4>The sluice</h4><p>Loose dirt and stone now ride in a separate bin. Scoop 30 L from a pond and land on the high grate left of town. Fill the tank once. '+(isMobile?'Tap Dump':'Press P')+' to drop your load, then collect the pan. Add trays to catch more. The pump recirculates the water. You can also sell raw earth at the store.</p>':'')+
+      (millOpenForTrade()?'<h4>The sluice</h4><p>Loose dirt and stone now ride in a separate bin. Scoop 30 L from a pond and land on the high grate left of town. Fill the tank once. '+(isMobile?'Tap Dump':'Press P')+' to dump. Adjust the valve to change the flow. Let the sand wash through, then lift the mats and collect the pan. The pump reuses the water. You can also sell raw earth at the store.</p>':'')+
       '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
     var h=hollowsNext();
     var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':'Downward thrusters are sold at the red store.';
@@ -102980,7 +102897,7 @@
     weatherForce = 0; weatherSetMood(0, true);
     siphon.tank.fill(0); siphon.dump = null; siphonStop();
     // The held pan owns any unresolved minerals until the next fill.
-    if (paydirt) { paydirt.water=0; paydirt.revision++; washBed=null; }
+    if (paydirt) { paydirt.water=0; paydirt.revision++; if (washBed) washRetire(washBed); washBed=null; }
     if (p3) p3.cistern=0;
     bathSupplies.fill(0); bathSilos.pending.fill(0); bathSilos.pendingHeat.fill(0);
     for (var i = 0; i < bathSilos.tanks.length; i++) bathSilos.tanks[i].count = 0;
@@ -103310,8 +103227,8 @@
       if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
         // Reuse the hose voice only at the grate. Existing liquid tools
         // keep priority, and the pump falls silent when the rig leaves.
-        if (washBed && washBed.water.length && playerOnSluicePlatform() && !siphon.flow && !siphon.dump) {
-          var flow=Math.min(1,washBed.water.length/700);
+        if (washBed && washBed.count>washBed.grains && playerOnSluicePlatform() && !siphon.flow && !siphon.dump) {
+          var flow=Math.min(1,(washBed.count-washBed.grains)/6000);
           sfxLoop('fuel-fill',{gain:.08+.09*flow,pitch:.83+.18*flow,filter:1780,ramp:.14});
         }
         var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));

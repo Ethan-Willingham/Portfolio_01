@@ -33,7 +33,10 @@ for (let trays=3;trays<=5;trays++) {
   game.paydirt.trays=trays;
   const deck=game.sluicePlatform();
   assert.ok(deck.x>=game.sluiceFootingLeft()*game.TILE && deck.x+deck.w<game.sluiceOutletX());
-  assert.equal(deck.y + trays*game.WASH_PITCH + 68, game.DECK_ROW*game.TILE);
+  assert.equal(deck.y + game.washScreenY(trays) + 26, game.DECK_ROW*game.TILE);
+  const lipY=game.washGeometry(trays-1).y + game.WASH_RUN*game.WASH_SLOPE;
+  assert.ok(game.washScreenY(trays)>lipY+6,'The screen clears the last tray.');
+  assert.ok(game.washScreenY(trays)+6<game.washGeometry(trays).y,'The next tray fits below all live water.');
   for(let i=1;i<trays;i++) {
     const top=game.washGeometry(i-1), bottom=game.washGeometry(i);
     assert.equal(top.dir,-bottom.dir);

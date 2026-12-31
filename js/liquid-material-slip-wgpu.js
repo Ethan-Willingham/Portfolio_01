@@ -295,6 +295,41 @@ fn bedGridVelocity(input:vec2<f32>,p:vec2<f32>)->vec2<f32>{
  }return v;
 }
 `;
+// Each run of the open cascade is the normal sluice bed in a translated,
+// possibly reflected coordinate system. The profile is spaced far enough
+// apart that only one tier and at most one riffle can touch a point. Keep
+// the same distance query for grid traction and swept contacts. The end
+// of every run is open, including to particles arriving from below.
+var CASCADE_GEOMETRY=BED_GEOMETRY
+ .replace(/fn bedCount\(\)->u32\{[^}]+\}/,'fn bedCount()->u32{return 3u;}')
+ .replace('fn bedDistance(', 'fn slabDistance(')+/* wgsl */ `
+fn bedDistance(k:u32,p:vec2<f32>)->BedDistance{
+ let frame=cfg.cleanup[0];let count=cfg.cleanup[1].x;
+ if(k==0u){
+  let left=p.x-frame.x;let right=frame.y-p.x;
+  return BedDistance(min(left,right),vec2<f32>(select(-1.0,1.0,left<right),0.0));
+ }
+ let up=vec2<f32>(0.0,-1.0);
+ if(k==1u){return BedDistance(frame.z+count*frame.w-6.0-p.y,up);}
+ let pad=cfg.constants.y;
+ let tier=floor((p.y-frame.z+cfg.riffles.w+pad)/frame.w);
+ let clear=BedDistance(1e20,up);
+ if(tier<0.0||tier>=count){return clear;}
+ let reverse=(u32(tier)&1u)!=0u;
+ let dir=select(1.0,-1.0,reverse);
+ let q=vec2<f32>(select(p.x-frame.x,frame.y-p.x,reverse),p.y-frame.z-tier*frame.w);
+ if(q.x< -pad||q.x>cfg.bed.z+pad){return clear;}
+ var part=0u;
+ if(k==3u){
+  let bar=round((q.x-cfg.riffles.x-0.5*cfg.riffles.z)/cfg.riffles.y);
+  let dx=q.x-cfg.riffles.x-bar*cfg.riffles.y;
+  if(bar<0.0||bar>=cfg.bedOther.y||dx< -pad||dx>cfg.riffles.z+pad){return clear;}
+  part=1u+u32(bar);
+ }
+ let d=slabDistance(part,q);
+ return BedDistance(d.distance,vec2<f32>(dir*d.normal.x,d.normal.y));
+}
+`;
 var BED_COLLIDE=/* wgsl */ `
 fn resolveBed(i:u32,grainOnly:bool){
  if(i>=gp.count||!live(i)){return;}let a=phase(flags[i]);if(grainOnly&&a<2u){return;}
@@ -370,7 +405,8 @@ function sluiceSource(blackSand,options){
 
  }
  if(options && options.discreteGrains)collide=collide.replace('2.5/sqrt(3.2)*0.5','0.9').replace('pos[i]=vec4<f32>(p,v);aux[i].zw=p;', 'pos[i]=vec4<f32>(p,v);');
- return BED_GEOMETRY+code.replace('fn encodeFx', 'fn pairDrag(pair:u32)->f32{if(pair<3u){return cfg.drag[pair];}return cfg.extraDrag[pair-3u];}\nfn encodeFx')+collide;
+ var geometry=options&&options.cascade?CASCADE_GEOMETRY:BED_GEOMETRY;
+ return geometry+code.replace('fn encodeFx', 'fn pairDrag(pair:u32)->f32{if(pair<3u){return cfg.drag[pair];}return cfg.extraDrag[pair-3u];}\nfn encodeFx')+collide;
 }
 // All contacting pairs are visited, without neighbor sampling. Snapshot
 // Jacobi updates use the same pair degree and opposite impulse on both ends.
@@ -509,7 +545,24 @@ function create(instance,options){
  var config=buffer('config',phases===4?192:64,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST),packed=buffer('momentum',capacity*(phases*12+12),GPUBufferUsage.STORAGE),velocity=buffer('velocity',capacity*phases*16,GPUBufferUsage.STORAGE),snapshot=buffer('resolved',capacity*phases*16,GPUBufferUsage.STORAGE);
  var contactAffine=buffer('contactAffine',instance.maxParticles*16,GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST);
  queue.writeBuffer(config,0,new Float32Array([density[0],density[1],density[2],density[3]||0,drag[0],drag[1],drag[2],0,width,height,0,opts.gridMaxCells,opts.restDensity,opts.cellSize,opts.fixedScale,capacity]));
- if(phases===4){
+ var rack=opts.cascade;
+ function setCascadeCount(n){
+  if(destroyed||!Number.isInteger(n)||n<1||rack.top+rack.pitch*n-6>height)throw Error('Cascade exceeds its liquid world.');
+  queue.writeBuffer(config,144,new Float32Array([n]));
+ }
+ if(rack){
+  var frame=[rack.left,rack.right,rack.top,rack.pitch],bars=[rack.firstRiffle,rack.riffleStep,rack.riffleWidth,rack.riffleHeight];
+  var fall=rack.run*rack.slope;
+  if(phases!==4||!frame.concat(bars,[rack.run,fall]).every(Number.isFinite)||
+     rack.left<0||rack.right>width||rack.run<=0||rack.run>=rack.right-rack.left||fall<0||
+     rack.pitch<fall+6+rack.riffleHeight+2*opts.cellSize||rack.riffleWidth<=0||rack.riffleHeight<0||
+     rack.riffleStep<rack.riffleWidth+2*opts.cellSize||rack.firstRiffle<0||
+     rack.firstRiffle+2*rack.riffleStep+rack.riffleWidth>rack.run)throw Error('Invalid cascade bed spacing.');
+  // The array normally used for the optional cleanout chute stores the
+  // frame and active tier count instead. A tray purchase changes one word.
+  queue.writeBuffer(config,64,new Float32Array([drag[3],drag[4],drag[5],0,0,0,rack.run,fall].concat(bars,[6,rack.riffleHeight?3:0,0,0],frame)));
+  setCascadeCount(rack.count);
+ }else if(phases===4){
   if(!opts.bed)throw Error('A mixed-grain sluice requires its physical bed.');
   var cleanupPolygons=opts.bed.cleanupPolygons||[];
   if(cleanupPolygons.length>2||cleanupPolygons.some(function(polygon){return polygon.length!==4||polygon.some(function(point){return point.length!==2||!point.every(Number.isFinite);});}))throw Error('Cleanout supports two finite quadrilateral solids.');
@@ -568,7 +621,7 @@ function create(instance,options){
   // The cleanout handle only changes rigid boundary geometry. All mineral and
   // water parcels keep their resident positions, velocity, mass and identity.
   setCleanup:function(enabled){
-   if(!model.ready||destroyed||phases!==4||!opts.bed.cleanupPolygons||!opts.bed.cleanupPolygons.length)throw Error('This material scene has no cleanout hardware.');
+   if(!model.ready||destroyed||phases!==4||rack||!opts.bed.cleanupPolygons||!opts.bed.cleanupPolygons.length)throw Error('This material scene has no cleanout hardware.');
    cleanup=!!enabled;
    queue.writeBuffer(config,112,new Float32Array([opts.bed.thickness,cleanup?0:opts.bed.count,cleanup?1:0,opts.bed.cleanupPolygons.length]));
    return {cleanup:cleanup,riffleCount:cleanup?0:opts.bed.count};
@@ -581,6 +634,7 @@ function create(instance,options){
   stats:function(){return {grainClasses:opts.discreteGrains?['sand']:opts.blackSand?['quartz','magnetite','gold']:phases===4?['quartz','gold']:['grain'],discreteGrains:!!opts.discreteGrains,mixedGrainContacts:!!opts.grainContacts,cleanup:cleanup,enabled:!destroyed,ready:model.ready,error:model.error,densities:density.slice(),dragRates:drag.slice(),commonGravity:instance.simParamsHost[0],referenceArea:opts.cellSize*opts.cellSize/opts.restDensity,gridCapacity:capacity,method:(opts.discreteGrains?'Discrete grain inertia, fluid occupancy pressure, implicit equal/opposite grid drag and exact grain neighborhoods. ':'Separate APIC phase momentum, shared compressive volume stress, implicit equal/opposite drag. ')+(opts.grainContacts?'Mass-weighted grain contacts and Coulomb friction. ':'')+'No calibrated viscosity, permeability, surface tension or Drucker-Prager sand law.'};},
   destroy:function(){if(destroyed)return;destroyed=true;model.ready=false;if(instance.materialSlip===model)delete instance.materialSlip;instance.needsDenseClear=true;buffers.forEach(function(b){b.destroy();});}
  };
+ if(rack)model.setCascadeCount=setCascadeCount;
  if(opts.grainContacts)model.encodeGrainContacts=function(encoder){
   for(var iteration=0;iteration<(opts.discreteGrains?3:1);iteration++){
   encoder.copyBufferToBuffer(instance.buf.pos,0,contactBefore,0,instance.uploadedCount*16);

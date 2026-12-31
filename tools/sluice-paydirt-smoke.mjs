@@ -1,7 +1,8 @@
 // End-to-end bulk earth and sluice checks. Uses an isolated Chrome profile.
 // Run: node tools/sluice-paydirt-smoke.mjs
-// Optional SOURCE=1 (live fragments), CHROME (outside macOS), PORT, DUMP, BOOT_TIMEOUT. CPU_DIAGNOSTIC=1 is explicitly
-// labelled and is never selected automatically when production WebGPU fails.
+// Optional SOURCE=1 (live fragments), CHROME (outside macOS), PORT, DUMP,
+// BOOT_TIMEOUT, FLOW_TIMEOUT. CPU_DIAGNOSTIC=1 affects the valley only.
+// Every sluice run must use the native WebGPU material companion.
 // PAD_ONLY=1 runs focused browser Gamepad API polling checks instead.
 // LAYOUT_ONLY=1 verifies the running sluice on short landscape views.
 import assert from 'node:assert/strict';
@@ -18,6 +19,7 @@ const dump = path.resolve(process.env.DUMP || fs.mkdtempSync(path.join(os.tmpdir
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'sluice-paydirt-chrome-'));
 const diagnostic = process.env.CPU_DIAGNOSTIC === '1';
 const bootTimeout = Number(process.env.BOOT_TIMEOUT || 180000);
+const flowTimeout = Number(process.env.FLOW_TIMEOUT || 120000);
 fs.mkdirSync(dump, { recursive:true });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const errors = [], pending = new Map();
@@ -27,15 +29,23 @@ let browser, ws, sequence = 0, checks = 0;
 // terrain but uses the real drilling, bomb, docking, rendering and save paths.
 const probe = `
 window.__paydirtSmoke = {
-  state:function(){return {version:GAME_VERSION,dev:devMode,intro:introPhase,
+  state:function(){
+    var b=washBed,g=b&&b.gpu,action=document.getElementById('gm-sluice-action');
+    return {version:GAME_VERSION,dev:devMode,intro:introPhase,
     paused:gamePaused,open:typeof sluiceStationOpen!=='undefined'&&sluiceStationOpen,
     mobile:isMobile,portrait:mobileLandscapeBlocked,ground:player.onGround,
     active:demoActivity.active(),money:money,x:player.x,y:player.y,played:p3&&p3.played,
     onDeck:!!player&&!!p3&&playerOnSluicePlatform(),tank:siphon.tank.slice(),
-    hits:washBed?Array.from(washBed.hits):[],returned:washBed?washBed.returned:0,
-    water:washBed?washBed.water.length:0,sand:washBed?washBed.rocks.length:0,
-    circuit:washBed?washBed.head+washBed.water.length+washBed.pump.length:0,
-    catches:washBed?washBed.caught.reduce((sum,n)=>sum+n,0):0,
+    nativeReady:!!(b&&b.ready&&g&&g.simActive&&g.renderActive&&g.materialSlip&&g.materialSlip.ready),
+    nativeSeconds:g&&g.simulationClock,
+    washError:b&&(b.error||g&&g.materialStateError||null),
+    physics:g&&g.materialSlip&&g.materialSlip.ready?g.materialSlip.stats():null,
+    hits:b?Array.from(b.hits):[],returned:b?b.returned:0,
+    water:b?b.count-b.grains:0,sand:b?b.grains:0,
+    circuit:b?b.head+b.count-b.grains:0,reserve:WASH_RESERVE,
+    catches:b?b.caught.reduce((sum,n)=>sum+n,0):0,
+    fed:b?b.fed:0,feedCount:b&&b.feedList?b.feedList.length:0,
+    action:action&&action.textContent,enabled:!!(action&&!action.disabled),
     mill:millOpenForTrade(),fuel:player.fuel,maxFuel:getMaxFuel(),hull:player.hull,
     used:paydirtUsed(),stored:paydirtStored(),capacity:paydirtCapacity(),cargo:cargo.length,
     model:paydirt,saveOk:saveLastOk,waterGPU:!!liquidWGPU,
@@ -43,8 +53,30 @@ window.__paydirtSmoke = {
   // Record particle positions as well as the simulation clocks. The same
   // snapshot must survive focus loss, a portrait rotation or manual pause.
   motion:function(){
-    return JSON.stringify([p3.played,washBed.returned,washBed.hits,
-      washBed.water.slice(0,10).map(p=>[p.x,p.y]),washBed.rocks.slice(0,10).map(p=>[p.x,p.y])]);
+    var b=washBed,a=b.a,liquid=[],sand=[];
+    for(var i=0;i<b.count&&(liquid.length<10||sand.length<10);i++){
+      var sample=a.type[i]===5?sand:liquid;
+      if(sample.length<10)sample.push([a.x[i],a.y[i],a.vx[i],a.vy[i]]);
+    }
+    return JSON.stringify([p3.played,b.returned,b.hits,b.fed,b.gpu.simulationClock,liquid,sand]);
+  },
+  matchesDemo:function(){
+    var g=washBed.gpu,phase=g.materialSlip.stats();
+    var demo=window.WSSMachines['gold-sluice-box'].make({w:1440,h:584,tile:8},{initialCharge:false});
+    return g!==liquidWGPU && g.getSimParam('TIMESCALE')===1.55 && phase.commonGravity===250 &&
+      phase.mixedGrainContacts && washBed.grainRate===demo.sluice.feedRate &&
+      JSON.stringify(phase.densities)===JSON.stringify(demo.materialSlip.density) &&
+      JSON.stringify(phase.dragRates)===JSON.stringify(demo.materialSlip.drag);
+  },
+  // Read particles from the native mirror. Counter changes alone could
+  // conceal a missing solver, a corrupt position or a bad material flag.
+  particles:function(){
+    var b=washBed,a=b.a,water=0,sand=0;
+    for(var i=0;i<b.count;i++){
+      if(!Number.isFinite(a.x[i]+a.y[i]+a.vx[i]+a.vy[i]))return false;
+      if(a.type[i]===5)sand++;else if(a.type[i]===0)water++;else return false;
+    }
+    return sand>0&&water>0&&sand===b.grains&&water+b.head===WASH_RESERVE;
   },
   drillFixture:function(kind,full){
     cargoManifestClearInput();
@@ -151,7 +183,7 @@ async function until(expression,name,timeout=15000) {
 }
 async function check(name,expression) {assert.ok(await ev(expression),name);checks++;console.log('PASS '+name);}
 const state = () => ev('__paydirtSmoke.state()');
-const waitFor = (name,condition,timeout) => until(`(s=>${condition})(__paydirtSmoke.state())`,name,timeout);
+const waitFor = (name,condition,timeout) => until(`(s=>{if(s.washError)throw Error(String(s.washError));return ${condition};})(__paydirtSmoke.state())`,name,timeout);
 const expect = (name,condition) => check(name,`(s=>${condition})(__paydirtSmoke.state())`);
 function passed(name){checks++;console.log('PASS '+name);}
 async function frozen(name) {
@@ -170,8 +202,28 @@ async function land() {
   await until('document.getElementById("gm-sluice-action")?.getClientRects().length','live controls');
   await expect('landing keeps the mine active','!s.open && !s.paused && s.active && !document.getElementById("game-canvas").inert');
 }
-async function ready() {
-  await waitFor('physical wash completes','s.model.pending?.status==="ready"',60000);
+async function nativeReady() {
+  await waitFor('native water and material shaders ready','s.nativeReady && s.nativeSeconds>0',bootTimeout);
+  await expect('independent solver matches demo timing, gravity, contacts, feed, density and drag',
+    '__paydirtSmoke.matchesDemo() && s.reserve>0 && s.circuit===s.reserve');
+}
+async function circulating(trays,previous=0) {
+  await waitFor(`water reaches all ${trays} runs and returns from the sump`,
+    `s.hits.length>=${trays} && s.hits.slice(0,${trays}).every(n=>n>0) && s.returned>${previous}`,flowTimeout);
+  await expect(`all water accounted for with ${trays} trays`,'s.nativeReady && s.circuit===s.reserve && s.water>0');
+  const s=await state();
+  console.log('Observed return', {trays,nativeSeconds:s.nativeSeconds,peakWater:s.hits,returned:s.returned});
+}
+async function fed() {
+  await waitFor('all sediment released','s.model.pending?.status==="washing" && s.feedCount>0 && s.fed===s.feedCount',flowTimeout);
+}
+async function lift(press) {
+  await fed();
+  await waitFor('manual lift available','s.enabled && /lift mats/i.test(s.action)');
+  const before=await state();
+  await press();
+  await waitFor('mat lift resolves native snapshot','s.model.pending?.status==="ready" && s.enabled && /collect/i.test(s.action)',flowTimeout);
+  await expect('lift quotes the pan without paying or losing water',`s.money===${before.money} && s.circuit===s.reserve`);
 }
 async function key(key,code=key) {
   await send('Input.dispatchKeyEvent',{type:'keyDown',key,code});await sleep(70);
@@ -238,9 +290,11 @@ async function padChecks() {
   await waitFor('pad fills tank','s.model.water===3000');
   await sleep(350);await down(10,false);
   await expect('held stick fills once without dumping','s.tank[0]===800 && !s.model.pending && s.stored===80');
+  await nativeReady();
   await press(10);
   await expect('fresh stick press dumps the load','!s.open && s.model.pending?.status==="washing" && s.model.rollCounts.topsoil===80');
-  await ready();
+  await circulating(3);
+  await lift(()=>press(10));
   const before=await state();
   await press(10);
   await expect('pad collects the pan',`!s.model.pending && s.money===${before.money+before.model.pending.value}`);
@@ -268,10 +322,15 @@ async function layoutChecks() {
   await ev('__paydirtSmoke.openMill();__paydirtSmoke.supplies(3000,2000);__paydirtSmoke.seedStack(600,"froststone")');
   await land();
   await click('#gm-sluice-action',true);
-  await waitFor('water on all three runs','s.hits[2]>0 && s.returned>0');
+  await nativeReady();
+  await circulating(3);
   await click('#gm-sluice-action',true);
   await waitFor('mixed water and grit','s.sand>0 && s.water>0 && s.model.pending?.status==="washing"');
+  await check('touch feeds native sand into the circulating water','__paydirtSmoke.particles()');
   await layouts(true);
+  await lift(()=>click('#gm-sluice-action',true));
+  await click('#gm-sluice-action',true);
+  await expect('touch collects the lifted pan','!s.model.pending && s.circuit===s.reserve');
 }
 try {
   console.log(diagnostic?'CPU DIAGNOSTIC: explicit CPU comparison, not production GPU validation.':'PRODUCTION: ordinary non-dev WebGPU boot.');
@@ -360,21 +419,22 @@ try {
   await ev('__paydirtSmoke.supplies(2200)');
   await click('#gm-sluice-action');
   await expect('fill draws 30 L of water once and keeps every scoop','s.model.water===3000 && s.tank[0]===400 && s.tank[1]===100 && s.used+s.stored===100 && !s.model.pending');
-  await waitFor('water reaches each physical tray before returning','s.hits[0]>0 && s.hits[1]>0 && s.hits[2]>0 && s.returned>0',30000);
+  await nativeReady();
+  await circulating(3);
   const flowing=await state();
-  await waitFor('the pump recirculates water without more supplies',`s.returned>${flowing.returned} && s.water>0 && s.tank[0]===400`);
-  await expect('the circulating packet count stays constant through the return',`s.model.water===3000 && s.circuit===${flowing.circuit}`);
+  await waitFor('the pump recirculates water without more supplies',`s.returned>${flowing.returned} && s.water>0 && s.tank[0]===400`,flowTimeout);
+  await expect('the circulating parcel count stays constant through the return',`s.model.water===3000 && s.circuit===${flowing.circuit}`);
   await shot('sluice-desktop-circulating');
   await key('p','KeyP');
   await waitFor('dump produces sand in running water','s.sand>0 && s.water>0 && s.model.pending?.status==="washing"');
+  await check('native water and sand have finite positions and velocities','__paydirtSmoke.particles()');
   await expect('one action empties the bin and all stored materials','!s.used && !s.stored && s.model.rollCounts.topsoil===80 && s.model.rollCounts.froststone===20');
   const start=await state();
   const lots=p=>[p,...(p.more||[])];
   const loads=p=>lots(p).map(lot=>[lot.typeId,lot.count,lot.load]);
   const locked=loads(start.model.pending);
   assert.equal(locked[0][2][4],1,'one seeded Sunwheel nugget in the topsoil');
-  await key('p','KeyP');
-  await expect('continued input cannot issue a second load','s.model.pending?.status==="washing" && s.model.rollCounts.topsoil===80 && s.model.rollCounts.froststone===20');
+  await expect('a pending wash cannot be claimed during feed','!__paydirtSmoke.claimAgain() && s.model.pending?.status==="washing"');
   await ev('window.dispatchEvent(new Event("blur"))');
   await expect('focus loss stops the scheduler','!s.active');
   const inactive=await frozen('focus loss freezes water, sand and world');
@@ -390,8 +450,8 @@ try {
     await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowUp',code:'ArrowUp'});
   }
   await expect('the world clock advances while the sluice runs',`!s.open && s.played>${start.played}`);
-  const caughtAtDock=await ev('__paydirtSmoke.dock();__paydirtSmoke.state().catches');
-  await waitFor('the sluice catches minerals while the rig is away',`s.catches>${caughtAtDock} && !s.onDeck`);
+  const returnedAtDock=await ev('__paydirtSmoke.dock();__paydirtSmoke.state().returned');
+  await waitFor('the sluice keeps flowing while the rig is away',`s.returned>${returnedAtDock} && !s.onDeck`,flowTimeout);
   const inFlight=await state();
   assert.equal(inFlight.model.pending.status,'washing');
   assert.ok(await ev('__paydirtSmoke.save()'),'save mid-wash');
@@ -405,13 +465,22 @@ try {
     const after=afterReload[i];
     assert.ok(lot.pan.every((n,j)=>after.pan[j]>=n),lot.typeId+' already caught stays caught');
   }
-  passed('in-flight reload keeps all original minerals and existing catches');
+  passed('in-flight reload keeps all original minerals without rerolling');
   await ev('__paydirtSmoke.dock()');
-  await ready();
+  await nativeReady();
+  await circulating(3);
+  await fed();
+  await key('p','KeyP');
+  await expect('off-deck input cannot lift the mats','s.model.pending?.status==="washing" && !s.onDeck');
+  await land();
+  await waitFor('a mineral reaches a mat in the mixed load','s.catches>0',flowTimeout);
+  await shot('sluice-desktop-mats');
+  await lift(()=>key('p','KeyP'));
   const pan=await state();
   assert.deepEqual(loads(pan.model.pending),locked,'mineral identities survive the wash');
   assert.ok(pan.model.pending.value>0,'physical traps caught some of the mixed load');
   assert.equal(pan.money,start.money,'the sluice cannot credit cash before collection');
+  await ev('__paydirtSmoke.dock()');
   await key('p','KeyP');
   await expect('collection requires a return to the deck','!!s.model.pending && !s.onDeck');
   await land();
@@ -419,6 +488,7 @@ try {
   assert.ok(await ev('__paydirtSmoke.save()'),'save succeeds');
   await boot();
   await land();
+  await nativeReady();
   const restored=await state();
   assert.equal(restored.model.pending?.status,'ready');
   assert.deepEqual(loads(restored.model.pending),locked);
@@ -450,14 +520,16 @@ try {
   await ev('__paydirtSmoke.supplies(400,2000)');
   for(const [trays,balance] of [[4,1550],[5,350]]) {
     await until('document.getElementById("gm-sluice-add")?.getClientRects().length && !document.getElementById("gm-sluice-add").disabled','upgrade available');
+    const beforeUpgrade=await state();
     await click('#gm-sluice-add');
     await expect(`tray ${trays} costs the quoted price`,`s.model.trays===${trays} && s.money===${balance} && s.model.water===3000 && s.tank[0]===400`);
-    await waitFor(`water reaches tray ${trays}`,`s.hits[${trays-1}]>0 && s.returned>0`,30000);
+    await circulating(trays,beforeUpgrade.returned);
   }
   await shot('sluice-desktop-five-trays');
   const desktop=await layouts(false);
   await phone();await boot();await land();
   await expect('mobile reload keeps all five trays and the water','s.mobile && s.model.trays===5 && s.model.water===3000 && s.money===350');
+  await nativeReady();
   await layouts(true,desktop);
   await ev('__paydirtSmoke.seedStack(120,"crystal-grit")');
   await until('!document.getElementById("gm-sluice-action").disabled','touch action enabled');

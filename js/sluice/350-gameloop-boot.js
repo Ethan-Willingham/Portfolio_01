@@ -143,8 +143,8 @@
       if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
         // Reuse the hose voice only at the grate. Existing liquid tools
         // keep priority, and the pump falls silent when the rig leaves.
-        if (washBed && washBed.water.length && playerOnSluicePlatform() && !siphon.flow && !siphon.dump) {
-          var flow=Math.min(1,washBed.water.length/700);
+        if (washBed && washBed.count>washBed.grains && playerOnSluicePlatform() && !siphon.flow && !siphon.dump) {
+          var flow=Math.min(1,(washBed.count-washBed.grains)/6000);
           sfxLoop('fuel-fill',{gain:.08+.09*flow,pitch:.83+.18*flow,filter:1780,ramp:.14});
         }
         var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));

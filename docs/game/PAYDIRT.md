@@ -18,14 +18,17 @@ on landing. Close zoom remains available for following individual grains.
 2. Drill or blast dirt and stone. The bin holds 36, 54, 80, 112, 164, 240 or
    360 scoops by cargo level. A full bin leaves extra earth behind. Ore has its
    own slots. The fuel pad leaves the bin alone. The store pays $2 per raw scoop.
-3. Land again and press P or tap Dump. The whole bin and any stock left at
-   the sluice enter one pass. Take off at any time. Each slot that catches
-   concentrate adds to the pan. The last mineral packet to reach a slot or
-   the sump finishes the pass. Loose sand may still be in motion.
-4. Use Finds to inspect the catch. Collect on the grate with the same input.
-   The pan pays once. Missed pieces return to storage for the next pass with
-   their identities intact. Each catch still earns 3 L in the separate
-   spillway cistern up to its capacity. Y releases that reward over the shaft.
+3. Land again and press P or tap Dump. The whole bin and any stock left
+   at the sluice enter the hopper. Take off at any time. Tap Valve to cycle
+   through the demo's flow settings in 25% steps from off through 150%.
+   The starting setting is 50%. This changes the amount of water admitted,
+   leaving gravity, time and the velocity at the mouth alone.
+4. Watch the live count at the riffles. Grains can settle, wash loose and
+   settle again. When the hopper is empty, lift the mats with P or the
+   platform button. Lifting clears the rack and fixes the pan contents.
+   Use Finds to inspect the catch. Collect pays once. Misses return to
+   storage with their identities intact. Each catch earns 3 L in the separate
+   spillway cistern up to capacity. Y releases that reward over the shaft.
 5. The rack starts with three trays. Between loads, add a fourth for $450
    and a fifth for $1,200. The rig rises with the grate. Each purchase places
    another physical tray below the outlet and keeps the current water.
@@ -37,40 +40,48 @@ valleys are disabled in that tab.
 
 ## Physics and rendering
 
-`171-wash-flow.js` uses a local 2D particle model at 120 Hz. It adapts the
-sand dam's discrete contact model and the gold sluice's material slip in
-[Water, Smoke and Slime](../WATER_MACHINES.md) to a small CPU domain. The
-main lake solver and its WebGPU budget are unchanged.
+The valley and this rack have independent instances of `liquid-wgpu.js`.
+The second instance uses a smaller fixed domain, its own clock and its own
+transparent render canvas. Its material settings come from the
+[Gold Sluice Box](../WATER_MACHINES.md#gold-sluice-box) scene definition.
+Both pages use `liquid-material-slip-wgpu.js` for shared pressure, drag,
+grain contacts, APIC momentum and swept bed collisions. The game and demo
+also share `wss-water-feed.js` for the inlet and water controls. Native
+WebGPU is required for this machine. If initialization fails, Retry water
+keeps the charge and pending minerals intact.
 
-All particles share gravity. A linked grid finds pairs within seven world
-pixels. Overlap and relative velocity drive normal impulses. Grain friction
-is bounded by the normal impulse. Water and grain velocities exchange
-momentum through an implicit drag step. The reference density ratios are 1
-for water, 2.65 for sediment, 5.2 for mineral grains and 19.3 for gold.
-The 0.128 grade, three raised riffles per run, 13-pixel catch strips behind
-the crests and the open drops use the same geometry for contact and drawing.
-A mineral packet touching a catch strip enters the pan. A packet clearing
-the final end falls to the tailings strainer. The catch strips model a
-selective mat. Recovery is a game result, with no real-world calibration.
+The engine takes 120 steps per native second. One active second advances
+1.55 native seconds at the demo's normal playback. Gravity is 250 local
+units per native second squared. The vertical inlet speed is 110, with
+the demo's small ripple across the opening. The valve at 100% admits
+1,800 parcels per native second while the tank has water. The hopper drops
+120 grains per native second in seven lanes. Gold, magnetite and quartz
+use the demo's densities and contact rules. There is no prescribed speed
+along a tray, timed recovery, or forced transit to the next tray.
 
-The input valve draws from a finite head. Each of the 1,500 water parcels
-is in the tank, moving freely, or being pumped up the return line. The
-quantity stays at 30 L. The return pipe uses a constant pump speed. The
-rack runs while out of sight. Pausing, inactivity, portrait mode and scenes
-that suspend the valley stop its clock. There is no offline progress.
+Each 288-unit aluminum run has a grade of 0.128 and three raised 6 by 6
+riffles. The solver reflects alternating beds and uses the same geometry
+as the drawing. The end frame contains splashes. Below the last opening,
+the screen intercepts parcels. The pump credits the tank as each water
+parcel reaches the screen. The tank and return pipe use volume accounting.
+The game divides the 30 L charge into 18,000 parcels. Flow can surge or
+pause if the tank empties before water returns. Closing the inlet leaves
+liquid already on the rack free to drain or pool.
 
-`172-sluice.js` places the grate and preserves the old hatch and spillway.
-`173-sluice-machine.js` caches the timber and steel, then reconstructs the
-liquid surface from the live density field. `174-sluice-station.js` handles
-landing actions and the in-world controls. Flight collision and framing are
-in 070 and 080. Short landscape screens share the instrument rail.
+The display samples a delayed position mirror. On Lift mats, the game takes
+an exact GPU snapshot with the demo's `wss-sluice-transfer.js`. It counts
+minerals within one riffle height of the bed and 20 units of either side
+of each ridge. The cleanout and payout are game rules. The only automatic
+removals before cleanout are particles reaching the bottom screen.
+The rack keeps running off screen. Pausing, inactivity, portrait mode and
+scenes that suspend the valley stop the clock. There is no offline progress.
 
 ## Material identity and saves
 
 `171-pay-dirt.js` defines the 18 materials, their prices and weights. Each
 scoop contributes one mineral inclusion. The seeded sequence fixes the
 identity only. Packet motion determines recovery. Ordinary loads use one
-inclusion per scoop. Above 100 scoops the solver can group identical
+inclusion per scoop. Above 360 scoops the solver can group identical
 inclusions from the same material into a packet. The inventory tracks the
 full count. Rewashing tailings never advances the roll counter. Recovered
 ores enter the ledger and special specimens stay in Finds.
@@ -87,7 +98,7 @@ ores enter the ledger and special specimens stay in Finds.
 | 760 to 989 | Blue rock flour | Ice grit |
 | 990 to 1199 | Star dust | Impact glass |
 
-Saves hold the water charge, tray count, pan, resolved misses and reserved
+Saves hold the water charge, valve setting, tray count, pan, resolved misses and reserved
 lots. Reload primes the loop from its saved charge and feeds unresolved
 minerals back through the inlet. Particle coordinates are transient.
 A running legacy wash migrates with its water. Ready legacy pans retain
@@ -109,6 +120,7 @@ LAYOUT_ONLY=1 node tools/sluice-paydirt-smoke.mjs
 node tools/sluice-orientation-smoke.mjs
 ```
 
-The model checks compare wet and dry grains, both momentum components, the
-water balance and the same eight seconds at 15, 24, 30 and 60 frames per
-second. The browser checks use an isolated profile and test-only fixtures.
+Unit checks use explicit catch and miss fixtures. Browser checks use real
+WebGPU particles in an isolated profile. They compare the configuration
+with the demo, observe all trays and the return screen, verify conservation,
+and exercise cleanout, saves, offscreen flow, mobile rotation and pause.

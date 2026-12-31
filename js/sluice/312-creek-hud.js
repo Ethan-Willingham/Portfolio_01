@@ -187,6 +187,7 @@
     if(key.indexOf('route-')===0)valleyRide(key.slice(6));
     if(key==='wash') sluiceStationAction();
     if(key==='tray') sluiceAddTray();
+    if(key==='sluice-valve' && sluiceStationCanOpen()) sluiceValve();
     if(key==='sluice-finds' && sluiceStationCanOpen()) sluiceFinds(true);
     if(key==='air' && siphonAvailable()){
       p4Fan.touchArmed=!p4Fan.touchArmed;

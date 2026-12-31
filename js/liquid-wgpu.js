@@ -127,7 +127,9 @@
  *
  * The GPU path is now LIVE when WebGPU is available.
  * ============================================================ */
-(function () {
+// A second physical world needs independent timing, tunables, shaders and
+// buffers. The valley and small apparatus both run this exact engine.
+window.LiquidWGPU = (function liquidEngine(compact) {
   'use strict';
 
   var STAGE = 8;
@@ -553,7 +555,7 @@
   // without changing particle density or the capacity of a saved game.
   // Other games sharing this module retain the full desktop grid.
   var touchGrid = typeof window !== 'undefined' && window.sluiceTouchScreen === true;
-  var GRID_MAX_CELLS = 1 << (touchGrid ? 20 : 21);
+  var GRID_MAX_CELLS = 1 << (compact ? 17 : touchGrid ? 20 : 21);
   var WG = 256;                       // compute workgroup size
   var SCAN_BLOCKS = (GRID_MAX_CELLS + WG - 1) / WG | 0;  // 8192 prefix-sum blocks
 
@@ -16003,9 +16005,11 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     // v15.0 — console/dev handle to the newest instance (the game keeps
     // its own reference in a closure): LiquidWGPU.last.bench(120),
     // LiquidWGPU.last.setSimParam('SPARSE', 0), LiquidWGPU.last.activeBlocks.
-    window.LiquidWGPU.last = instance;
+    api.last = instance;
     return instance;
   }
 
-  window.LiquidWGPU = { create: create, stage: STAGE, last: null };
-})();
+  var api = { create: create, stage: STAGE, last: null,
+    createLocal: function(options) { return liquidEngine(true).create(options); } };
+  return api;
+})(false);

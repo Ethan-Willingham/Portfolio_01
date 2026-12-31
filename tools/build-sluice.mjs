@@ -18,7 +18,7 @@ function stampTitle(file) {
 }
 const page = stampTitle(pagePath)
   .replace(/<span class="loading-build">[^<]*<\/span>/, `<span class="loading-build">${version[1]}</span>`)
-  .replace(/src="js\/(sluice|sluice-arrival|sluice-performance-gpu|liquid-wgpu|smoke-wgpu|fire-wgpu|jello-wgpu|audio|smoke-presets)\.js(?:\?v=[^"]*)?"/g,
+  .replace(/src="js\/(sluice|sluice-arrival|sluice-performance-gpu|liquid-wgpu|liquid-material-slip-wgpu|wss-water-feed|wss-sluice-transfer|wss-machines\/gold-sluice-box|smoke-wgpu|fire-wgpu|jello-wgpu|audio|smoke-presets)\.js(?:\?v=[^"]*)?"/g,
     (_, name) => `src="js/${name}.js?v=${version[1]}"`)
   .replace(/href="js\/sluice\.js(?:\?v=[^"]*)?"/g, `href="js/sluice.js?v=${version[1]}"`)
   .replace(/href="hollow\.css(?:\?v=[^"]*)?"/g, `href="hollow.css?v=${version[1]}"`)

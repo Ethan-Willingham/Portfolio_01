@@ -58,14 +58,13 @@ the ground and watch them fall. Carried ore and loose earth are lost for good.
 You keep upgrades, stored bulk and sluice finds. Returning to town voluntarily
 leaves no wreck. New Game clears them with the mine.
 
-**Open-air sluice (v33.4.0)**. Scoop 30 L from the pond and land on the high
-grate left of town. Press P, click the left stick or tap Fill tank. The pump
-recirculates that charge. Use the same control to dump the mixed bin through
-the grate and to collect the pan. Water and sediment fall through three
-alternating trays. Fly away and keep digging during the wash. A fourth and
-fifth tray can catch minerals missed upstream. See [PAYDIRT.md](PAYDIRT.md)
-for the solver, saves and checks. Use `?cascade=1` to start on the platform
-with supplies and regular saves disabled.
+**Open-air sluice**. Fill the 30 L tank on the high grate left of town.
+Use P, the left stick click or the platform button to dump, lift the mats
+and collect. The valve controls how much water enters. Water and sediment
+use the WebGPU Gold Sluice Box solver from Water, Smoke and Slime. Fly away
+and keep digging while it runs. Fit up to two more trays below the first
+three. See [PAYDIRT.md](PAYDIRT.md) for the solver, saves and checks. Use
+`?cascade=1` to start on the platform with supplies and saving disabled.
 
 **Bathhouse and fire room (v28.13):** sky slimes land, meander to the banya,
 wait, soak in warm water, pay, and become soft surface residents.

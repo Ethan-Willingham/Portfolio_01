@@ -59,9 +59,9 @@ vm.runInContext(read('010-constants.js').match(/var ORES = \{[\s\S]*?\n  \};/)[0
   (function(Math) {
     ${read('171-pay-dirt.js')}
     ${read('171-wash-flow.js')}
-    Object.assign(this, { paydirtAdvance, paydirtClaim, paydirtCollect, paydirtDeposit,
+    Object.assign(this, { WASH_RESERVE, paydirtClaim, paydirtCollect, paydirtDeposit,
       paydirtLoseHeld, paydirtReset, paydirtRestore, paydirtSave, paydirtStart, paydirtStored,
-      paydirtUsed, washCount, washEmpty, washLots, washSum });
+      paydirtUsed, washCount, washEmpty, washFinish, washLots, washResolve, washSum, washTotals });
     Object.defineProperties(this, { paydirt:{get:()=>paydirt}, washBed:{get:()=>washBed} });
   })(Math);`, c);
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
@@ -77,10 +77,15 @@ function restore(env, startup) {
   c.saveApply(plain(env), startup);
   assert.equal(initialized, startup ? 1 : 0);
 }
-function ready() {
-  var steps = 0;
-  while (c.paydirt.pending.status === 'washing' && steps++ < 1000) c.paydirtAdvance(0.05);
-  assert.equal(c.paydirt.pending.status, 'ready');
+// The browser suite owns physics. Hand a known set of outcomes to
+// production pan accounting and persist through the real save path.
+function finishPan() {
+  var b=c.washBed, p=c.paydirt.pending;
+  assert.equal(p.status,'washing');
+  b.queue.forEach(function(g,i){c.washResolve(b,p,g,i%3!==2,i%b.trays.length);});
+  assert.equal(b.done,b.queue.length);
+  c.washFinish(b,p);
+  assert.equal(p.status,'ready');
 }
 c.paydirtReset(); c.paydirt.seed=12345;
 function checkStarterStock() {
@@ -129,19 +134,24 @@ assert.equal(c.paydirtStart(),null);
 assert.equal(c.paydirtStored(),60);
 c.paydirt.water=3000;
 c.paydirt.trays=4;
-c.paydirtStart();
-// Wait for a real catch and a real exit. Reload may requeue grains in
-// flight, but neither the pan nor the tailings may re-enter the feed.
-for (i=0;i<500;i++) {
-  c.paydirtAdvance(0.05);
-  var p=c.paydirt.pending;
-  if (c.washCount(p,true)>0 && c.washLots(p).some(function(l){return l.missed && c.washSum(l.missed)>0;})) break;
-}
+var p=c.paydirtStart();
+// Each material has one catch, one known miss and unresolved grains.
+// Only the unresolved grains may be requeued after loading.
+c.washLots(p).forEach(function(lot,k) {
+  var packets=c.washBed.queue.filter(function(g){return g.lot===k;});
+  c.washResolve(c.washBed,p,packets[0],true,k);
+  c.washResolve(c.washBed,p,packets[1],false,k);
+  assert.equal(c.washSum(lot.pan),1);
+  assert.equal(c.washSum(lot.missed),1);
+});
 assert.equal(p.status,'washing');
-assert(i<500);
+// Model an older saved partial pan with a visible quote. The live
+// machine normally computes its total during the final cleanout.
+c.washTotals(p);
 c.saveNow('test-mid-wash');
 var mid=c.saveLoadEnvelope();
-assert(mid.paydirt.pending.elapsed>0);
+assert.equal(c.washCount(mid.paydirt.pending,true),2);
+assert.equal(mid.paydirt.pending.status,'washing');
 assert.equal(mid.paydirt.stored.topsoil,0);
 assert.equal(mid.paydirt.stored['river-gravel'],0);
 assert.equal(mid.paydirt.pending.more.length,1);
@@ -151,7 +161,8 @@ assert.equal(c.upgrades.scoopLevel,1,'A fitted Scoop survives a reload');
 assert.equal(c.paydirt.water,3000);
 assert.equal(c.paydirt.trays,4);
 assert.equal(c.washBed.trays.length,4);
-assert.equal(c.washBed.head,1500);
+assert.equal(c.washBed.head,c.WASH_RESERVE);
+assert.equal(c.washBed.queue.length,56);
 var resumed=c.paydirt.pending;
 assert.equal(resumed.elapsed,0);
 assert.equal(resumed.progress,0);
@@ -171,7 +182,7 @@ c.washLots(resumed).forEach(function(lot,k) {
 });
 assert.equal(c.paydirtClaim(),null);
 assert.equal(c.money,1000);
-ready();
+finishPan();
 var unclaimed=c.saveLoadEnvelope(), payout=c.paydirt.pending.value;
 assert.equal(unclaimed.paydirt.pending.status,'ready');
 restore(unclaimed);
@@ -191,7 +202,7 @@ assert.equal(c.money,1000+payout, 'Post-claim reload cannot duplicate the payout
 
 // A failed save does not mix money from one envelope with a pan from another.
 c.paydirtCollect('stone',1,1); c.paydirtDeposit();
-c.paydirtStart('river-gravel'); ready();
+c.paydirtStart('river-gravel'); finishPan();
 var preClaim=c.saveLoadEnvelope(), secondPayout=c.paydirt.pending.value;
 var write=c.localStorage.setItem;
 c.localStorage.setItem=function(){throw Error('quota');};

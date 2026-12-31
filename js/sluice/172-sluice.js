@@ -1,6 +1,6 @@
   function sluiceAnchorX() { return (sluiceFootingLeft() + 0.5) * TILE; }
   function sluiceTop() {
-    return DECK_ROW*TILE - (paydirt ? paydirt.trays : 3)*WASH_PITCH - 68;
+    return DECK_ROW*TILE - washScreenY(paydirt ? paydirt.trays : 3) - 26;
   }
   function sluicePlatform() {
     return millOpenForTrade() ? {x:sluiceAnchorX()+47,y:sluiceTop(),w:86} : null;

@@ -83,8 +83,9 @@
     return null;
   }
   function paydirtReset() {
+    if (washBed) washRetire(washBed);
     washBed = null;
-    paydirt = { held: {}, stored: {}, tailings: {}, discovered: {}, water:0, trays:3, washed: {}, finds: {},
+    paydirt = { held: {}, stored: {}, tailings: {}, discovered: {}, water:0, valve:50, trays:3, washed: {}, finds: {},
       seed: (Math.floor(Math.random() * 4294967296) >>> 0) || 1729,
       rollCounts: {}, pending: null, revision: 0 };
     paydirtFullNotified = false;
@@ -319,7 +320,6 @@
     if (!millOpenForTrade()) return null;
     var p = paydirt.pending;
     if (!p || p.status !== 'ready') return null;
-    if (washBed) washBed.flashes.length=0;
     paydirt.pending = null;
     money += p.value;
     washLots(p).forEach(function(lot) {
@@ -353,6 +353,7 @@
     if (!saved || typeof saved !== 'object') return;
     if (Number.isFinite(saved.seed)) paydirt.seed = saved.seed >>> 0;
     paydirt.water = paydirtSafeCount(saved.water,WASH_CAPACITY);
+    if ([0,25,50,75,100,125,150].includes(saved.valve)) paydirt.valve=saved.valve;
     paydirt.trays = Math.max(3,paydirtSafeCount(saved.trays,5));
     PAYDIRT_TYPES.forEach(function (type) {
       var id = type.id;
