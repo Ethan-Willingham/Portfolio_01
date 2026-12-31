@@ -751,6 +751,13 @@
               blastScale: e.large ? 1050 : 660
             });
           }
+          // Local entry splashes share the fluid kernel, never the list
+          // of detonations that drives blast damage or FX.
+          for (var hit = 0; hit < bombWaterWakes.length && ex.length < 8; hit++) {
+            var wake = bombWaterWakes[hit];
+            ex.push({ cx: wake.cx, cy: wake.cy, r: wake.reach, blastScale: wake.entrySpeed,
+              age: wake.t, travel: wake.travel, wet: wake.wet, limits: wake.limits });
+          }
           // v25.53 — the slime DISSOLVE release wake rides the explosion
           // channel (a tiny radial blast to the grid kernel as a body melts
           // into water). Read-only here: wall-clock gated so a paused jello

@@ -4,29 +4,31 @@
   // the block currently under the drill alone. A second hit can open another
   // face but only the normal clearing path can take the last piece.
   function bombCraterRim(row, col) {
-    function split(r, c, dy, dx, dir, offset) {
+    function split(r, c, dy, dx, dir) {
       var t = getTileObj(r, c);
       if (!t || r < SKY_ROWS || tileAt(r - dy, c - dx) ||
           (t.type !== 'dirt' && t.type !== 'stone') || t.pondBasin ||
           (drilling && drilling.r === r && drilling.c === c)) return;
       var old = t.bore, faces = Object.assign({}, old && old.faces);
       if (faces[dir]) return;
-      var work = (t.type === 'dirt' ? .56 : .38) * (offset ? .66 : 1);
+      var work = t.type === 'dirt' ? .48 : .34;
       var part = work * (.86 + .22 * tileHash01(r, c, 846));
       var progress = Math.max(old ? old.progress : 0, part);
       var radius = 8.6 + tileHash01(r, c, 357) * 2;
-      faces[dir] = {v:offset * -3, radius:radius, feed:part * 30 - radius, bite:1, progress:part};
+      var center = 6 * tileHash01(r, c, 189) - 3;
+      faces[dir] = {v:center, radius:radius, feed:part * 14 - radius, bite:1, progress:part};
       world[r][c] = Object.assign({}, t, {bore:{faces:faces, progress:progress}});
       drillBoresDirty = true;
       saveNoteRow(r);
       drillBoreChanged(r, c);
     }
-    for (var k = -1; k <= 1; k++) {
-      split(row + 2, col + k, 1, 0, 'd', -k);
-      split(row - 2, col + k, -1, 0, 'u', k);
-      split(row + k, col + 2, 0, 1, 'r', k);
-      split(row + k, col - 2, 0, -1, 'l', -k);
-    }
+    // Only the middle of each wall takes the normal impact. A shallow
+    // bite leaves one fault for the drill, without cutting a row of
+    // identical sockets into the floor under the sand.
+    split(row + 2, col, 1, 0, 'd');
+    split(row - 2, col, -1, 0, 'u');
+    split(row, col + 2, 0, 1, 'r');
+    split(row, col - 2, 0, -1, 'l');
   }
 
   function bombQuiet() {

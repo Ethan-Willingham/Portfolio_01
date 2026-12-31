@@ -25,21 +25,58 @@
     ctx.restore();
   }
 
-  function drawBombFuse(b, prog, first) {
+  // The first fuse to expire owns the readout in a cluster.
+  function bombFirstFuse(i) {
+    var b = liveBombs[i];
+    for (var j = 0; j < liveBombs.length; j++) {
+      var other = liveBombs[j];
+      if (other.fuseT > b.fuseT || (other.fuseT === b.fuseT && j >= i)) continue;
+      if (Math.abs(other.x - b.x) < 22 && Math.abs(other.y - b.y) < 13) return false;
+    }
+    return true;
+  }
+
+  // The charge itself can disappear under snow or water. Its clock and
+  // the aim dots sit above both layers, inside the same carved openings.
+  function drawBombInstruments() {
+    ctx.save();
+    var clipped = !!bombAim;
+    if (bombAim) { liquidCanvasClipTerrain(); drawBombAim(); }
+    for (var i = 0; i < liveBombs.length; i++) {
+      var b = liveBombs[i], aiming = bombAim && bombAim.charge === b;
+      if (!aiming && !b.resting && !(b.wet >= .2) && b.fuseT > .55 && !b.chained) continue;
+      if (!aiming && !bombFirstFuse(i)) continue;
+      if (!clipped) { liquidCanvasClipTerrain(); clipped = true; }
+      drawBombFuse(b, aiming);
+    }
+    ctx.restore();
+  }
+
+  function drawBombFuse(b, aiming) {
     var radius = b.size === 'large' ? 12 : 10.5, hot = b.chained || b.fuseT < .55;
+    var fraction = Math.max(0, Math.min(1, b.fuseT / b.fuseMax));
     ctx.save();
     ctx.translate(b.x, b.y);
     ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.arc(0, 0, radius, -Math.PI * .5, Math.PI * (1.5 - 2 * prog));
-    ctx.lineWidth = 2.8; ctx.strokeStyle = 'rgba(39,20,15,.76)'; ctx.stroke();
-    ctx.lineWidth = 1.35; ctx.strokeStyle = hot ? '#ff7946' : '#ffd581'; ctx.stroke();
-    if (first && b.fuseT <= 1.2) {
-      ctx.font = 'bold 9px ' + UI_FONT;
-      ctx.textAlign = 'center';
-      ctx.lineWidth = 2.5; ctx.strokeStyle = '#291812';
+    // Keep the complete gauge above the ground on a resting stick.
+    ctx.beginPath(); ctx.arc(0, 0, radius, -Math.PI, 0);
+    ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(35,21,16,.83)'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, radius, -Math.PI, Math.PI * (fraction - 1));
+    ctx.lineWidth = 1.2; ctx.strokeStyle = hot ? '#ff7946' : '#ffd581'; ctx.stroke();
+    if (b.resting || aiming || b.fuseT <= .55) {
+      var y = -radius - 6, x = 0;
+      // A tight ceiling needs a side label to stay in the open tunnel.
+      if (liquidWorldSolidAt(b.x, b.y + y - 4)) {
+        x = liquidWorldSolidAt(b.x + 25, b.y) ? -22 : 22;
+        y = 0;
+      }
+      var font = Math.min(11, Math.max(7.5, 12 / worldScale));
+      ctx.font = 'bold ' + font + 'px ' + UI_FONT;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2.4; ctx.lineJoin = 'round'; ctx.strokeStyle = '#291812';
       ctx.fillStyle = hot ? '#ffb47b' : '#ffedbf';
       var label = (Math.ceil(b.fuseT * 10) / 10).toFixed(1);
-      ctx.strokeText(label, 0, -16); ctx.fillText(label, 0, -16);
+      ctx.strokeText(label, x, y); ctx.fillText(label, x, y);
     }
     ctx.restore();
   }
@@ -60,10 +97,11 @@
         life:ex.life * mineRand(.34, .92), bounce:0});
     }
     ex.plume = [];
-    for (i = 0; i < (ex.large ? 14 : 9); i++) {
-      a = i * 2.4;
-      ex.plume.push({x:Math.cos(a), y:Math.sin(a), radius:mineRand(.23, .41),
-        distance:mineRand(.27, .65), start:mineRand(0, .06)});
+    var count = ex.large ? 18 : 12, step = Math.PI * 2 / count;
+    for (i = 0; i < count; i++) {
+      a = (i + mineRand(-.27, .27)) * step;
+      ex.plume.push({a:a, x:Math.cos(a), y:Math.sin(a), width:mineRand(.04, .2),
+        distance:mineRand(.27, .63), bend:mineRand(-.16, .16), start:mineRand(0, .042)});
     }
   }
 
@@ -85,54 +123,86 @@
     }
   }
 
+  // Broken glints follow the same pressure front that sweeps the grains.
+  // Their angular positions stay fixed as the wave runs into the walls.
+  function drawBombFront(ex, progress, wet, core) {
+    var front = Math.max(2, ex.reach * progress);
+    var g = ctx.createRadialGradient(0, 0, front * .86, 0, 0, front);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(.47, 'rgba(54,33,28,.13)');
+    g.addColorStop(.88, wet ? 'rgba(199,245,255,.45)' : 'rgba(255,225,165,.33)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = Math.pow(1 - progress, .68);
+    ctx.fillStyle = g;
+    ctx.fillRect(-front, -front, 2 * front, 2 * front);
+    ctx.beginPath();
+    for (var i = 0; i < ex.plume.length; i += 2) {
+      var q = ex.plume[i];
+      ctx.moveTo(q.x * front, q.y * front);
+      ctx.arc(0, 0, front, q.a, q.a + .08 + q.width);
+    }
+    ctx.lineWidth = 1.24 - .9 * progress; ctx.strokeStyle = core; ctx.stroke();
+  }
+
+  // Three uneven edges move at different speeds. The hot centre burns
+  // away first, leaving the smoke solver and falling embers in view.
+  function drawBombFlare(ex, progress, wet, core) {
+    var r = ex.r, t = ex.t, heat = 1 - progress / 1.36;
+    var reach = Math.min(1, .32 + progress * 2.2);
+    var size = r * reach * (.54 + .43 * heat);
+    var glow = ctx.createRadialGradient(0, 0, 0, 0, 0, size);
+    glow.addColorStop(0, core);
+    glow.addColorStop(.14, wet ? 'rgba(175,247,255,.99)' : 'rgba(255,220,98,.99)');
+    glow.addColorStop(.36, wet ? 'rgba(102,223,250,.68)' : 'rgba(255,135,28,.73)');
+    glow.addColorStop(1, wet ? 'rgba(43,112,169,0)' : 'rgba(212,56,6,0)');
+    if (!ex.quiet) ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = heat * (ex.quiet ? .24 : .86);
+    ctx.fillStyle = glow;
+    ctx.fillRect(-size, -size, 2 * size, 2 * size);
+    if (ex.quiet) return;
+    ctx.globalCompositeOperation = 'source-over';
+    for (var layer = 0; layer < 3; layer++) {
+      var power = 1 - progress * (1 + .27 * layer);
+      if (power <= 0) break;
+      ctx.fillStyle = layer === 2 ? core : wet ? (layer ? '#a7f5ff' : '#43b5db') :
+        (layer ? '#ffcd52' : '#ff7024');
+      ctx.globalAlpha = power * (layer ? .96 : .59);
+      var rise = progress * progress * (wet ? 27 : 18);
+      var span = r * (.68 + power * .32) * (wet ? .88 : 1);
+      ctx.beginPath();
+      for (var i = 0; i < ex.plume.length; i++) {
+        var q = ex.plume[i], age = Math.max(0, t - q.start) / ex.travel;
+        var advance = .21 + .79 * (1 - Math.exp(-6 * age));
+        var d = span * (q.distance * advance + q.bend * age);
+        d *= 1 - layer * (.19 + q.width * .67);
+        var x = q.x * d, y = q.y * d;
+        var offset = q.bend * d * (.25 + age);
+        var tx = x - q.y * offset, ty = y + q.x * offset - rise;
+        // Alternating swell and split. A thin curling lobe ends in an
+        // angular notch, then gives way to the faster neighbour.
+        if (i === 0) ctx.moveTo(tx, ty);
+        else if (q.width > .13) ctx.lineTo(tx, ty);
+        else ctx.quadraticCurveTo(x * 1.1 + y * .28, y * 1.1 - x * .28 - rise, tx, ty);
+        ctx.lineTo(x * (.92 - q.width) - y * .12, y * (.92 - q.width) + x * .12 - rise);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
   function drawBombBlast(ex) {
-    var t = ex.t, r = ex.r, wet = ex.wet > .3;
+    var t = ex.t, wet = ex.wet > .3;
     var core = wet ? '#d5fcff' : '#fff3b6', edge = wet ? '#8ce5f6' : '#ffc468';
     var progress = t / ex.travel;
+    if (progress >= 1.36 && !ex.sparks.length) return;
     ctx.save();
+    liquidCanvasClipTerrain();
     ctx.translate(ex.cx, ex.cy);
-    if (progress < 1.7) {
+    if (progress < 1.36) {
       ctx.save();
       ctx.clip(ex.aperture);
-      if (progress < 1 && !ex.quiet) {
-        // Compressed air catches the lamp for a moment at the leading edge.
-        var front = Math.max(2, ex.reach * progress);
-        var g = ctx.createRadialGradient(0, 0, front * .81, 0, 0, front);
-        g.addColorStop(0, 'rgba(0,0,0,0)');
-        g.addColorStop(.62, 'rgba(54,33,28,.18)');
-        g.addColorStop(.94, wet ? 'rgba(199,245,255,.55)' : 'rgba(255,225,165,.48)');
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.globalAlpha = Math.pow(1 - progress, .56);
-        ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(0, 0, front, 0, 2 * Math.PI); ctx.fill();
-        ctx.lineWidth = 1.4 - progress; ctx.strokeStyle = core; ctx.stroke();
-      }
-      var cool = Math.min(1, progress / 1.7);
-      var expand = 1 - Math.pow(1 - cool, 4);
-      var strength = (1 - cool) * (ex.quiet ? .28 : 1);
-      ctx.globalAlpha = strength;
-      var glow = ctx.createRadialGradient(0, 0, 1, 0, 0, r * (.65 + expand * .6));
-      glow.addColorStop(0, core);
-      glow.addColorStop(.31, wet ? 'rgba(144,245,255,.83)' : 'rgba(255,164,44,.92)');
-      glow.addColorStop(1, wet ? 'rgba(43,112,169,0)' : 'rgba(212,56,6,0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(-r * 1.3, -r * 1.3, 2.6 * r, 2.6 * r);
-      // Two nested silhouettes make one irregular rolling fireball.
-      // As it shrinks the smoke solver takes over the individual lobes.
-      for (var layer = 0; layer < 2; layer++) {
-        ctx.fillStyle = layer ? core : wet ? '#76d6ed' : '#ff8b31';
-        ctx.globalAlpha = strength * (layer ? .96 : .78);
-        ctx.beginPath();
-        for (var j = 0; j < ex.plume.length; j++) {
-          var q = ex.plume[j], age = t - q.start;
-          if (age < 0) continue;
-          var size = r * q.radius * (layer ? .68 : 1) * (1 - cool * .64);
-          var dist = r * q.distance * expand * (layer ? .72 : 1);
-          var cx = q.x * dist, cy = q.y * dist - age * 46;
-          ctx.moveTo(cx + size, cy); ctx.arc(cx, cy, size, 0, 2 * Math.PI);
-        }
-        ctx.fill();
-      }
+      if (progress < 1 && !ex.quiet) drawBombFront(ex, progress, wet, core);
+      drawBombFlare(ex, progress, wet, core);
       ctx.restore();
     }
     for (var i = 0; i < ex.sparks.length; i++) {
@@ -145,10 +215,13 @@
         ctx.beginPath(); ctx.arc(x, y, p.size, 0, Math.PI * 2); ctx.stroke();
         ctx.fillStyle = core; ctx.fillRect(x - p.size * .67, y - p.size * .79, .96, .74);
       } else {
-        var trail = Math.min(t - p.born, p.bounce ? .014 : .052) * (1 - life);
-        ctx.strokeStyle = life < .48 ? edge : wet ? '#63cbe6' : '#ff732c';
-        ctx.lineWidth = p.size;
-        ctx.beginPath(); ctx.moveTo(x - p.vx * trail, y - p.vy * trail); ctx.lineTo(x, y); ctx.stroke();
+        var trail = Math.min(t - p.born, p.bounce ? .014 : .072 - p.born) * (1 - life);
+        var width = p.size * .64 / Math.max(1, Math.hypot(p.vx, p.vy));
+        ctx.fillStyle = life < .48 ? edge : wet ? '#63cbe6' : '#ff732c';
+        ctx.beginPath(); ctx.moveTo(x - p.vx * trail, y - p.vy * trail);
+        ctx.lineTo(x - p.vy * width, y + p.vx * width);
+        ctx.lineTo(x + p.vy * width, y - p.vx * width);
+        ctx.fill();
         ctx.fillStyle = life < .65 ? core : edge;
         ctx.fillRect(x - p.size * .76, y - p.size * .76, p.size * 1.52, p.size * 1.52);
       }

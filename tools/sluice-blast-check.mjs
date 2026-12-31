@@ -119,6 +119,56 @@ try {
   const wet = await game('explosions.map(e=>({wet:e.wet, cleared:e.cleared, sparks:e.sparks.length}))');
   check('click fires early and opens the pond', wet.length===1 && wet[0].wet>.25 && wet[0].cleared>0, wet);
 
+  // The peaceful valley used to accumulate the shake without ever
+  // updating its clock, shifting the ground below the particle canvases.
+  const alignment = await game(`(function(){
+    gamePaused=true;
+    var cx=cam.x,cy=cam.y;
+    addTrauma(1);
+    var kick=combatShakeOffset();
+    render();
+    var params=liquidWGPU.renderParamsHost;
+    var aligned=Math.abs(params[0]-cx+kick.x)<.002 && Math.abs(params[1]-cy+kick.y)<.002;
+    for(var frame=0;frame<60;frame++)updateCombat(1/60);
+    return {aligned:aligned,restored:cam.x===cx && cam.y===cy,
+      combat:ENABLE_COMBAT,shake:combatTrauma};
+  })()`);
+  check('rock and the liquid canvas share one camera during a blast', alignment.aligned && alignment.restored, alignment);
+  check('shake returns to zero in the peaceful valley', !alignment.combat && alignment.shake===0, alignment);
+
+  const arcs = await game(`(function(){
+    var samples=[],saved=player;
+    var x=84.5*TILE, floor=SKY_ROWS*TILE;
+    for(var c=73;c<97;c++)world[SKY_ROWS][c]=STONE_PROTO;
+    for(var size of ['small','large'])for(var dir of [-1,1])for(var hz of [30,60,144]){
+      player={x:x-PLAYER_W/2,y:floor-PLAYER_H,dir:dir,vx:0,vy:0,onGround:true};
+      bombSpawn(size);
+      var b=liveBombs.pop(),rise=0,bounces=0,first=0;
+      b.preview=true;
+      for(var f=0;f<hz*2;f++){
+        var vy=b.vy;
+        bombStep(b,1/hz);
+        rise=Math.max(rise,player.y-b.y);
+        if(vy>=0 && b.vy<0){if(!first)first=(b.x-x)*dir;bounces++;}
+      }
+      samples.push({size:size,dir:dir,hz:hz,above:rise,bounces:bounces,first:first,
+        end:(b.x-x)*dir,rest:b.resting});
+    }
+    player.onGround=false;player.vy=140;
+    bombSpawn('large');
+    var airborne=liveBombs.pop();
+    player=saved;
+    return {samples:samples,upward:airborne.vy<0 && airborne.vx>0};
+  })()`);
+  check('standing throws clear the cab, bounce, and rest outside the danger zone',
+    arcs.samples.every(b=>b.above>26 && b.bounces>=2 && b.first>96 && b.end>128 && b.rest),arcs);
+  for(const size of ['small','large']){
+    const distances=arcs.samples.filter(b=>b.size===size).map(b=>b.end);
+    check(size+' throws land consistently in both directions at 30, 60 and 144 Hz',
+      Math.max(...distances)-Math.min(...distances)<.1, distances);
+  }
+  check('a falling rig still throws forward and up',arcs.upward);
+
   const results = await game(`(function(){
     gamePaused=true;
     var r=SKY_ROWS+26,c=77;

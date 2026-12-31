@@ -1373,7 +1373,12 @@ ladder).
 
 ## 6.4 Bomb physics · grep `BOMB PHYSICS` · tier `live` (the `bombs` gm group)
 
-Live charges are projectiles (`065-bombs.js`, v24.144): release inherits the rig's velocity, then gravity + bounce + tumble + roll on the tile grid (substepped, max ~8 px per substep, so no tunneling at dive speeds). The blast aims at the cell the charge ends up in (one cell down when bedded, preserving the drop-to-dig move). Debug handle `window.__bombs` (count / info / spawn / boomAll / tune).
+A charge launches from the front of the cab even in flight. A short
+sweep limits the release point in tight tunnels. At 240 Hz, the rotating
+capsule resolves the deepest rock contact first. Projectiles lose energy
+on dirt, snow and sand. They can skip across a pool, sink, rebound off a
+resident or land on a moving bank. See `065-bombs.js`, `065-bomb-water.js`
+and `065-bomb-residents.js`. The debug handle is `window.__bombs`.
 
 The aimed tile sets the guaranteed cut. The physical position sets the
 pressure origin. A small front crosses three tiles in 0.17 s and a large
@@ -1387,13 +1392,13 @@ step and water clock stay independent of the effect lifetime.
 | Lever | Now | Range | Effect |
 |---|---|---|---|
 | `bombs.GRAV` | `640` | 200–1200 | Gravity on live charges (px/s²) |
-| `bombs.REST_SMALL` | `0.42` | 0–0.9 | Small-charge bounce energy kept (lively lobber) |
-| `bombs.REST_LARGE` | `0.20` | 0–0.9 | Large-charge bounce (lands like a brick) |
-| `bombs.FRICT` | `7` | 0–20 | Ground roll friction (1/s); lower = rolls farther |
+| `bombs.REST_SMALL` | `0.59` | 0–0.9 | Fraction of normal speed retained by a stick on rock |
+| `bombs.REST_LARGE` | `0.54` | 0–0.9 | Fraction of normal speed retained by a bundle on rock |
+| `bombs.FRICT` | `6.2` | 0–20 | Ground roll drag (1/s). Lower values let a charge roll farther |
 | `bombs.DRAG` | `0.12` | 0–1 | Air drag on horizontal speed (1/s) |
-| `bombs.INHERIT` | `1.0` | 0–1.5 | Fraction of rig velocity a charge keeps at release |
-| `bombs.TOSS_X` | `70` | 0–300 | Sideways toss along facing (px/s) |
-| `bombs.TOSS_UP` | `90` | 0–300 | Grounded-release upward pop (px/s) |
+| `bombs.INHERIT` | `0.80` | 0–1.5 | Rig velocity carried into the throw, bounded for braking and diving |
+| `bombs.TOSS_X` | `148` | 0–300 | Forward speed (px/s), 90% for a bundle |
+| `bombs.TOSS_UP` | `222` | 0–300 | Upward speed (px/s), 92% for a bundle |
 | `bombs.FUSE_SMALL` | `2.0` | 0.5–6 | Small fuse (s) |
 | `bombs.FUSE_LARGE` | `2.4` | 0.5–6 | Large fuse (s) |
 | `bombs.IMPACT_V` | `430` | 0–1200 | Large-charge impact-detonation speed (px/s); `0` = fuse only |

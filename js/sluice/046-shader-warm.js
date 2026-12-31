@@ -728,11 +728,12 @@
       small.t = 0.6; large.t = 0.9;
       drawExplosions();
       liveBombs = [
-        { x: x - 40, y: y + 40, size: 'small', fuseT: 0.6, fuseMax: 2, angle: 0.4 },
+        { x: x - 40, y: y + 40, size: 'small', fuseT: 0.4, fuseMax: 2, angle: 0.4 },
         { x: x + 40, y: y + 40, size: 'large', fuseT: 1.8, fuseMax: 2.4, angle: -0.2 }
       ];
       bombSparks = [];
       drawLiveBombs();
+      drawBombInstruments();
     } finally {
       explosions = blasts; liveBombs = bombs; bombSparks = embers;
     }

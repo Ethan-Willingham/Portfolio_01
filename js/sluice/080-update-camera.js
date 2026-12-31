@@ -1567,6 +1567,10 @@
         targetY-=site.awake*Math.max(0,Math.min(screenH*.095,offset*.52));
       }
     }
+    if ((liveBombs.length || explosions.length) && !combatReduceMotion && !lunarActive && !gameOver) {
+      var look = bombFrameTarget(targetX, targetY);
+      if (look) { targetX += look.x; targetY += look.y; }
+    }
     // During a zoom tween, screenW/screenH change every frame, which shifts
     // the player-centered target. With the normal cam lerp the camera lags
     // the moving target, so the view drifts vertically while the scale is

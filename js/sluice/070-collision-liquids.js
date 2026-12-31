@@ -856,7 +856,7 @@
     liquidCellVY[c] += wakeVY;
   }
 
-  function liquidChargeSpeed(ex) { return ex.large ? 355 : 250; }
+  function liquidChargeSpeed(ex) { return ex.entrySpeed || (ex.large ? 355 : 250); }
 
   // The pressure front kicks out the shoulders of a splash. The returning
   // flow lifts a narrower column through the middle. Apply only the missing
@@ -885,16 +885,17 @@
   }
 
   function liquidApplyExplosionGridWake(c, stepDt, backTime) {
-    if (!explosions.length) return;
+    var n = explosions.length, count = n + bombWaterWakes.length;
+    if (!count) return;
     var gx = (liquidCellGX[c] + 0.5) * LIQUID_CELL;
     var gy = (liquidCellGY[c] + 0.5) * LIQUID_CELL;
-    for (var i = 0; i < explosions.length; i++) {
-      var ex = explosions[i];
-      if (ex.t > (ex.blast ? ex.travel + 0.16 + backTime : 0.22)) continue;
+    for (var i = 0; i < count; i++) {
+      var ex = i < n ? explosions[i] : bombWaterWakes[i - n];
+      if (ex.t > (ex.travel ? ex.travel + 0.16 + backTime : 0.22)) continue;
       var dx = gx - ex.cx;
       var dy = gy - ex.cy;
       var d2 = dx * dx + dy * dy;
-      if (ex.blast) {
+      if (ex.travel) {
         if (d2 < ex.reach * ex.reach) liquidChargePush(c, ex, dx, dy, Math.sqrt(d2), stepDt, ex.t - backTime);
         continue;
       }
@@ -1774,7 +1775,7 @@
     // repro: calm pinned at 0 forever, raw-lively physics on a fresh
     // fill; the dissipation floor must hold the EOS pump bounded).
     if (pondTestKind === 4) hard = true;
-    if (explosions.length || (rocketIntensity > 0.02 && player && player.thrusting)) hard = true;
+    if (explosions.length || bombWaterWakes.length || (rocketIntensity > 0.02 && player && player.thrusting)) hard = true;
     if (hard || soft) {
       liquidStimT = 0;
       liquidFreezeHoldT = 0;
@@ -2213,7 +2214,7 @@
     var playerCalm = !player ||
       (Math.abs(player.vx) < LIQUID_SIM_PLAYER_VEL_GATE &&
        Math.abs(player.vy) < LIQUID_SIM_PLAYER_VEL_GATE * 4);
-    var noPerturb = !liquidRigTouch && !explosions.length &&
+    var noPerturb = !liquidRigTouch && !explosions.length && !bombWaterWakes.length &&
       !(rocketIntensity > 0.02 && player && player.thrusting);
     // Idle = every particle asleep, no add/remove this frame, player calm,
     // nothing perturbing the water — the GPU sim step would be a no-op, so
@@ -2306,6 +2307,7 @@
     // before either solver path runs; uses the REAL frame dt, not the
     // debug-kit injected one (state timers are wall-clock).
     liquidRigContactTick();
+    bombCollectWaterWakes();
     liquidStateTick(dt);
     // v24.150 — orphan wake (housekeeping; skipped while the whole body is
     // frozen — a frozen lake has no draining support to lose).
@@ -2368,7 +2370,7 @@
     var playerCalm = !player ||
       (Math.abs(player.vx) < LIQUID_SIM_PLAYER_VEL_GATE &&
        Math.abs(player.vy) < LIQUID_SIM_PLAYER_VEL_GATE * 4);
-    var noPerturb = !liquidRigTouch && !explosions.length &&
+    var noPerturb = !liquidRigTouch && !explosions.length && !bombWaterWakes.length &&
       !(rocketIntensity > 0.02 && player && player.thrusting);
     if (!LIQUID_DBG_NO_IDLESKIP && awakeCount === 0 && playerCalm && noPerturb) {
       liquidSimSkipFrames++;

@@ -745,7 +745,7 @@
     bombSpawn(size);
 
     if (radioMsg.cur && radioMsg.cur.key === 'blast-practice') radioMsgCut();
-    showMsg('Back away! ' + (isMobile ? 'Tap' : 'Click') + ' to fire or drag to throw.', true, {key:'bomb'});
+    showMsg((isMobile ? 'Tap' : 'Click') + ' a charge to fire early. Drag it to throw again.', false, {key:'bomb'});
   }
 
   function bombCanBreak(tile) {

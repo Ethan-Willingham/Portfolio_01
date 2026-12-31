@@ -421,6 +421,8 @@
   // the other array resets. Safe to call before player exists (touches no
   // player state); placement only reads the REGIONS table (built at load).
   function combatInit() {
+    combatTrauma = 0;
+    combatClock = 0;
     if (!ENABLE_COMBAT) return;   // combat disabled: place no enemies/turrets/bosses (free-forever sandbox)
     enemyTurrets = [];
     chasers = [];
@@ -440,7 +442,6 @@
     combatSparks = [];
     rigTurret = { ang: -Math.PI / 2, cool: 0, muzzleT: 0, target: null, deploy: 0 };
     combatKills = 0;
-    combatClock = 0;
     placeZoneTurrets();
     spawnZoneChasers();
     spawnZoneStingers();
@@ -1853,7 +1854,14 @@
 
   // ----- Update -----
   function updateCombat(dt) {
-    if (!ENABLE_COMBAT) return;   // combat disabled: inert no-op
+    // Mining charges use the camera even in a peaceful valley. Keeping
+    // this clock behind ENABLE_COMBAT used to leave the view displaced
+    // permanently by up to seven world pixels after a chain reaction.
+    if (combatTrauma > 0) combatTrauma = Math.max(0, combatTrauma - dt / COMBAT_SHAKE_DECAY);
+    if (!ENABLE_COMBAT) {
+      combatClock += dt;
+      return;
+    }
     // Freeze with the rest of the world (mirror update()'s own guards).
     if (gameOver || gameWon || shopOpen) return;
     if (UI_NEW && typeof shopState !== 'undefined' && shopState !== 'closed') return;
@@ -1861,7 +1869,6 @@
     if (!player || player.hull == null) return;
     if (dt > 0.05) dt = 0.05;
     combatClock += dt;
-    if (combatTrauma > 0) combatTrauma = Math.max(0, combatTrauma - dt / COMBAT_SHAKE_DECAY);
 
     // Resolve the rig against any zone obstacles first (it moved this frame in update()).
     updateObstacleCollision();

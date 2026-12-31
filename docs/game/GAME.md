@@ -71,8 +71,11 @@ You can drive through the wreckage. Carried ore and loose earth are lost for goo
 You keep upgrades, stored bulk and sluice finds. Returning to town voluntarily
 leaves no wreck. New Game clears them with the mine.
 
-**Charges**. Buy them at the red store under Supplies. Press 1 for a
-single stick or 2 for a bundle. On a phone, open Items. Click or tap a
+**Charges**. Buy them at the red store under Supplies. Face your target
+and press 1 to throw a stick or 2 to throw a heavier bundle. On a phone,
+open Items. Run for a longer throw. Bank a shot off a wall or a slime.
+Stone gives the highest bounce. Soft ground cushions a landing. A fast
+stick can skip off water before it sinks. Click or tap a
 burning charge to fire it early. Drag from it in the direction of a throw
 and release. The dotted line estimates the first bounce. The timer keeps
 running while you aim. The air hose can roll a stick along a ledge.

@@ -539,7 +539,19 @@
     ctx.fillRect(0, 0, viewW, viewH);
   }
 
+  // Use a single view for terrain, the liquid/grain projection, effects
+  // and the lamp. A transform on the base canvas alone separates every
+  // grain from its support. Always return the logical camera untouched.
   function render(home) {
+    if (!combatTrauma || deathSceneCapture || gameOver || bathMode || home) return renderScene(home);
+    var kick = combatShakeOffset(), x = cam.x, y = cam.y;
+    cam.x = x - kick.x;
+    cam.y = y - kick.y;
+    try { return renderScene(home); }
+    finally { cam.x = x; cam.y = y; }
+  }
+
+  function renderScene(home) {
     syncViewportKeys();
     weatherSunShade = null; // Clear even if this frame skips the sky entirely.
     if (UI_NEW && gameOver && !deathSceneCapture) { drawDeathFrame(); return; }
@@ -556,11 +568,7 @@
     // periodically move BACKWARDS during steady flight. Terrain chunks have
     // overlapping stitch gutters, so their joins do not require camera snaps.
     var ws = dpr * worldScale;
-    // Combat screenshake: a tiny world-space offset (trauma-based, subtle,
-    // reduced-motion-gated; defined in 085-combat.js). Applied to the world
-    // transform only, so the HUD + native-space night sky stay steady.
-    var _shk = !deathSceneCapture && (typeof combatShakeOffset === 'function') ? combatShakeOffset() : { x: 0, y: 0 };
-    ctx.setTransform(ws, 0, 0, ws, -(cam.x - _shk.x) * ws, -(cam.y - _shk.y) * ws);
+    ctx.setTransform(ws, 0, 0, ws, -cam.x * ws, -cam.y * ws);
     // imageSmoothingEnabled true keeps gradients smooth
     ctx.imageSmoothingEnabled = true;
 
@@ -612,7 +620,7 @@
         ctx.restore();
       }
       perfMark('render.skyComposite', _rTs);
-      ctx.setTransform(ws, 0, 0, ws, -(cam.x - _shk.x) * ws, -(cam.y - _shk.y) * ws);
+      ctx.setTransform(ws, 0, 0, ws, -cam.x * ws, -cam.y * ws);
 
       // Layered mountain silhouettes near the horizon
       if (!PERF_DISABLE_MOUNTAINS && worldBottom > surfaceY - TILE * 4) {
@@ -1090,8 +1098,8 @@
     // ---- Block-break debris FX (chips/grit/dust/flash, world space) ----
     try { drawMineFx(); } catch (e) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; }
 
-    // ---- Live (fuse-burning) bombs that have been dropped and are ticking
-    //      down toward detonation (065 physics charges + fuse embers) ----
+    // Charge bodies and sparks pass behind snow and water. Their clocks
+    // and throw guides go on the foreground layer, outside reflections.
     if (liveBombs.length || bombSparks.length) drawLiveBombs();
 
     // ---- Teleport flash (after activating a teleporter) ----
@@ -1212,7 +1220,8 @@
     if (_uiCtx && (deathSceneCapture || !_blurWorld)) ctx = _uiCtx;
     ctx.save();
     ctx.imageSmoothingEnabled = !!lightTune.soft;
-    ctx.setTransform(ws, 0, 0, ws, -(cam.x - _shk.x) * ws, -(cam.y - _shk.y) * ws);
+    ctx.setTransform(ws, 0, 0, ws, -cam.x * ws, -cam.y * ws);
+    if (!home && !deathSceneCapture && !_blurWorld && (liveBombs.length || bombAim)) drawBombInstruments();
     drawDarknessOverlay();
     if (typeof drawValleySoil === 'function') drawValleySoil(worldLeft, worldRight, surfaceY);
     if (_uiCtx && ctx === _uiCtx && cut) lightDrillFace(cut);
