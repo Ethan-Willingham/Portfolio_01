@@ -9,7 +9,7 @@
       var pivot = cabWorldPoint(17.8, 15.2);
       // Aim at the final track position, even while straddling the rim.
       if (dy && d.toX != null) pivot.x += d.toX - player.renderX;
-      // Keep the drum centred, with a ledge on each side for the
+      // Keep the cut centred, with a ledge on each side for the
       // treads. The swivel takes up the offset from the cab to the bore.
       var cross = (pivot.y - y) * dx - (pivot.x - x) * dy;
       v = Math.max(-1, Math.min(1, cross * (dy ? 0.11 : 0.18)));
@@ -67,7 +67,7 @@
   }
 
   // Measure both bearings from the nose of the rig. The shortest path
-  // between an overhead cut and a folded drum can go through the cab.
+  // between an overhead cut and a folded drill can go through the cab.
   function drillSwingDelta(from, to, dir) {
     var a = Math.atan2(Math.sin(from), dir * Math.cos(from));
     var b = Math.atan2(Math.sin(to), dir * Math.cos(to));
@@ -86,9 +86,9 @@
     var turn = mtnEase(0, Math.min(0.105, d.hitTime * 0.54), s.age);
     if (d.wide) turn = Math.min(turn, mtnEase(0, 1, d.align));
     var seated = mtnEase(0.38, 0.98, turn);
-    // The jaw has a short hammer stroke. The precision heads trade
+    // The tungsten drum has a short hammer stroke. The precision heads trade
     // that impulse for an almost constant feed under load.
-    var model = s.model, jaw = s.level === 4 && s.hard;
+    var model = s.model, jaw = s.level === DRUM_TIER && s.hard;
     var load = jaw ? mtnEase(0.28, 0.61, t) : mtnEase(0.08, 0.84, t);
     var stroke = load - (tile.hp > 1 ? mtnEase(jaw ? 0.67 : 0.84, 1, t) : 0);
     var pressure = seated * (0.4 + 0.6 * stroke);
@@ -99,14 +99,15 @@
     a.shift = s.dx ? -1.1 * recoil : -0.2 * recoil;
     a.pitch = (s.dy ? -s.dy * 0.056 : -0.07) * recoil;
     a.dip = s.dy ? -s.dy * 0.75 * recoil : 0.22 * recoil;
-    // The shield may already overlap the wall when the clutch engages.
-    // Bite opens that contact patch during spin-up. From there only the
-    // hydraulic stroke advances the working face through the remaining web.
+    // The pilot starts at the surface. The rigid shield can already
+    // overlap a wall, so open that contact patch as the drum spins up.
     var pivot = cabWorldPoint(17.8, 15.2);
     var gap = (s.x - pivot.x) * s.dx + (s.y - pivot.y) * s.dy;
-    if (s.entry == null) s.entry = Math.max(0.55, Math.min(21, DRILL_STANDOFF - gap));
-    var push = 0.64 * p + 0.36 * mtnEase(0.06, 0.99, p);
-    var feed = s.entry + ((s.soil ? 29 : 28.6) - s.entry) * push - s.radius;
+    if (s.entry == null) s.entry = model.auger ? 0.55 : Math.max(0.55, Math.min(21, DRILL_STANDOFF - gap));
+    var push = model.auger ? 0.43 * p + 0.57 * mtnEase(s.soft ? 0.20 : 0.09, 0.98, p)
+      : 0.64 * p + 0.36 * mtnEase(0.06, 0.99, p);
+    var end = model.auger ? (s.soil ? 18.5 : 20.5) + s.radius : (s.soil ? 29 : 28.6);
+    var feed = s.entry + (end - s.entry) * push - s.radius;
     var beat = (stroke - 0.4) * (jaw ? 2.1 : 1.18) + tooth;
     s.feed = Math.max(0.15 - s.radius, feed + (s.soil ? 0.2 * tooth : beat) * motion);
     if (d.reseating && s.mark) {
@@ -124,7 +125,7 @@
     var depth = s.feed + s.radius;
     // A legacy shallow mark may sit behind the rigid head. Respect
     // its saved depth while the overlapping teeth clear the entrance.
-    var overlap = Math.max(0, DRILL_STANDOFF - gap - depth);
+    var overlap = model.auger ? 0 : Math.max(0, DRILL_STANDOFF - gap - depth);
     var tx = s.x + s.dx * (depth + overlap) - s.dy * s.v - pivot.x;
     var ty = s.y + s.dy * (depth + overlap) + s.dx * s.v - pivot.y;
     // Aim with the moving carriage, then lock to the world-space mark.
@@ -133,11 +134,14 @@
     if (d.wide && d.align < 1) aimX += (player.renderX - d.toX) * (1 - mtnEase(0.48, 1, d.align));
     var angle = Math.atan2(ty, aimX);
     var delta = drillSwingDelta(s.startAngle, angle, player.dir);
-    var extend = turn;
+    // The auger tucks in to swing past the lamp. The drum stays rigid.
+    var fold = model.auger ? mtnEase(0.65, 1.95, Math.abs(delta)) : 0;
+    var extend = turn + fold * (mtnEase(0.43, 1, turn) - turn);
+    var folded = s.startReach + (Math.min(s.startReach, 6.5) - s.startReach) * fold * mtnEase(0, 0.4, turn);
     if (d.wide) extend = Math.min(extend, mtnEase(0.40, 1, d.align));
     a.angle = s.startAngle + delta * turn;
     a.extension = s.startExt + (1 - s.startExt) * extend;
-    a.reach = s.startReach + (Math.hypot(aimX, ty) - s.startReach) * extend;
+    a.reach = folded + (Math.hypot(aimX, ty) - folded) * extend;
     a.targetAngle = angle; a.targetExtension = 1;
     // The face cannot spark ahead of a long swing, especially overhead.
     var miss = Math.hypot(tx - a.reach * Math.cos(a.angle), ty - a.reach * Math.sin(a.angle));
@@ -179,7 +183,14 @@
     var pivot = cabWorldPoint(17.8, 15.2);
     if (s.soil) a.extension = 1 - 0.18 * home;
     var advance = mtnEase(0, 1, t);
-    a.reach = s.lastReach + (DRILL_STANDOFF - s.lastReach) * advance + 2.15 * bounce;
+    var ready = s.model.auger ? (s.dx ? 3.7 : s.dy > 0 ? 10.35 : 14.75) : DRILL_STANDOFF;
+    a.reach = s.lastReach + (ready - s.lastReach) * advance + 2.15 * bounce;
+    if (s.model.auger) {
+      // Stop the point at the next face while the tracks catch up.
+      var ahead = (pivot.x - s.x) * s.dx + (pivot.y - s.y) * s.dy;
+      var forward = Math.max(0.1, Math.cos(a.angle) * s.dx + Math.sin(a.angle) * s.dy);
+      a.reach = Math.min(a.reach, Math.max(2, (TILE - ahead - 0.4) / forward));
+    }
     var x = pivot.x + Math.cos(a.angle) * a.reach - s.x;
     var y = pivot.y + Math.sin(a.angle) * a.reach - s.y;
     s.frontU = x * s.dx + y * s.dy - s.radius;

@@ -197,7 +197,7 @@
     drillAnim.targetExtension = 0;
     drillAnim.stroke = null;
     drillAnim.reach = DRILL_STANDOFF;
-    drillAnim.facing = 0;
+    drillAnim.facing = drillAnim.withdraw = 0;
     drillAnim.alignX = drillAnim.shift = drillAnim.dip = drillAnim.pitch = drillAnim.omega = 0;
     drillAnim.coneSpin = 0;
     initSurfaceWind();

@@ -10,6 +10,7 @@
     a.facing = player.dir;
     if (tile && !gameOver && !gameWon) {
       if (!a.stroke || a.stroke.drill !== drilling) a.stroke = newDrillStroke(drilling, tile);
+      a.withdraw = 0;
       spinDrill(drillPress(a.stroke, tile, dt), dt);
       return;
     }
@@ -17,6 +18,8 @@
       spinDrill(drillFollowThrough(a.stroke, dt), dt);
       return;
     }
+    var auger = drillModel(upgrades.drillLevel).auger;
+    if (auger && a.stroke && !a.stroke.released && a.extension > 0.6) a.withdraw = 0.062;
     a.stroke = null;
     var settle = Math.exp(-dt * 24);
     a.shift *= settle; a.pitch *= settle; a.dip *= settle;
@@ -26,16 +29,38 @@
     var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
     var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
     var dir = player.dir;
-    // Carry the whole assembly forward, even when the shield overlaps
-    // a wall. Its position never depends on the occupancy of a tile.
-    var local = Math.atan2(-1.55 - playerFxLandOffset(), DRILL_STANDOFF);
+    var local, rest;
+    if (auger) {
+      // Park the screw clear of the ground and fold it down in a shaft.
+      var x = 17.5 + 3.5 * roll, y = (3.7 - playerFxLandOffset()) * (1 - roll);
+      var pivot = cabWorldPoint(17.8, 15.2);
+      var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * x) / TILE);
+      var wall = typeof lunarActive !== 'undefined' && lunarActive ? lunarAt(col, row) : tileAt(row, col);
+      if (wall) {
+        x = Math.max(1, dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x) - 0.9);
+        y = 9.1 - playerFxLandOffset();
+        roll = 0;
+      }
+      local = Math.atan2(y, x);
+      rest = Math.hypot(x, y);
+    } else {
+      local = Math.atan2(-1.55 - playerFxLandOffset(), DRILL_STANDOFF);
+      rest = DRILL_STANDOFF + 1.3 * roll;
+    }
     local += (-Math.PI * 0.35 - local) * rise;
     a.targetAngle = dir > 0 ? local : Math.PI - local;
     a.targetExtension = 0.30 * rise + 0.55 * roll;
     var delta = drillSwingDelta(a.angle, a.targetAngle, dir);
-    var rest = DRILL_STANDOFF + 1.3 * roll + 2.4 * rise;
-    var rate = rise ? 23 : player.onGround || a.extension > .12 ? 16 : 9;
-    a.angle += delta * (1 - Math.exp(-rate * dt));
+    rest += 2.4 * rise;
+    if (auger && a.withdraw > 0) {
+      // Pull straight out of the socket before swinging home.
+      a.withdraw = Math.max(0, a.withdraw - dt);
+      rest = Math.min(rest, 5);
+    } else {
+      var rate = rise ? 23 : player.onGround || a.extension > .12 ? 16 : 9;
+      a.angle += delta * (1 - Math.exp(-rate * dt));
+      if (auger) rest -= Math.max(0, rest - 6) * mtnEase(0.45, 1.7, Math.abs(delta));
+    }
     a.extension += (a.targetExtension - a.extension) * (1 - Math.exp(-dt * 19));
     a.reach += (rest - a.reach) * (1 - Math.exp(-dt * 35));
     if (Math.abs(rest - a.reach) < 0.01) a.reach = rest;
@@ -674,8 +699,7 @@
     var radius = drillToothRadius(level);
     var cut = drillAnim.stroke, axis = armAngle;
     if (cut) {
-      // Both rams articulate behind the shield while its face stays
-      // square to the cut.
+      // The arm articulates behind the head while it stays square to the cut.
       axis += drillAngleDelta(armAngle, Math.atan2(cut.dy, cut.dx)) * cut.bite;
     }
     ctx.save();

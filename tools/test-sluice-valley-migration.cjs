@@ -22,6 +22,7 @@ function seedLegacy() {
   if (!saveNow('manual')) throw Error('failed to create first v4 slot');
   money = 48291;
   upgrades.fuelLevel = 3;
+  upgrades.drillLevel = worldRainEnabled ? 3 : 4;
   // Separate reverse jets were sold in the last public build.
   if ('diveLevel' in upgrades) upgrades.diveLevel = 1;
   depthRecord = 244;
@@ -44,6 +45,11 @@ function seedLegacy() {
   player.y = 62*TILE - PLAYER_H;
   player.fuel = 41;
   player.hull = 65;
+  // Even inside the later Glass Cathedral expansion, a partial bore
+  // belongs to the save. Place one in the old basin floor.
+  const glass = hollowsSites[3];
+  world[glass.base+1][glass.c] = {type:'stone',hp:ORES.stone.hp,
+    bore:{progress:0.125,faces:{d:{v:0,feed:2,radius:6.55,bite:1,progress:0.125}}}};
   hollowsSites[0].found = true;
   bathCarveRoom();
   bathGuestAccept(skySlimeFresh(4200, 68));
@@ -102,6 +108,7 @@ function inspectMine(env) {
     bath:[b.ready,b.served,b.silos.tanks,b.lodge.gear.bucket.x,rows(BATH_TOP_ROW,BATH_BOT_ROW+2,8,48)],
     guest:env.skySlimes.slimes[0].x, passenger:env.siphon.passenger.x,
     residents:env.surfaceSlimes.residents.map(r => [r.id,r.home,r.x,r.y]),
+    glassCut:grid[hollowsSites[3].base+1][hollowsSites[3].c],
     hollow:hollowsSites.map(h => [h.c,h.crown,h.found]),
     ponds:env.ponds.map(l => [l.cL,l.cR,l.d]),
     pockets:env.watershed.pockets, deposits:env.mineralLiquids.deposits, parcels,
@@ -124,7 +131,22 @@ function check(before, after) {
   assert.ok(before.silo > 0);
   assert.equal(after.silo,before.silo + dx);
   assert.equal(after.door, before.door + dx);
-  for (let r = 0; r < 404; r++) assert.equal(after.mine[r],before.mine[r], 'terrain at row ' + r);
+  // The Glass Cathedral bed grew in v32.1.23. Only unworked dirt
+  // and stone inside its new basin may have been removed on import.
+  assert.equal(before.glassCut.bore.faces.d.radius,6.55);
+  assert.deepEqual(after.glassCut,before.glassCut,'keep the interrupted bore on the old floor');
+  const [glassCol,glassCrown]=before.hollow[3];
+  const oldBed=[1,2,1,1,2,1], deepBed=[1,2,2,3,4,4,4,3,2,2,1];
+  for (let r=0;r<404;r++) {
+    if (before.mine[r]===after.mine[r]) continue;
+    const prior=before.mine[r].split(','), restored=after.mine[r].split(',');
+    for (let c=0;c<prior.length;c++) {
+      if (prior[c]===restored[c]) continue;
+      const offset=c-glassCol, depth=r-glassCrown-9;
+      assert.ok(depth>=(oldBed[offset+2]||0) && depth<deepBed[offset+5], 'terrain at '+r+','+c);
+      assert.ok(['stone','dirt'].includes(prior[c]) && restored[c]==='', 'only earth was removed');
+    }
+  }
   assert.equal(after.dug,'dirt');
   assert.ok(after.damage.bore);
   assert.deepEqual(after.damage,before.damage);

@@ -1731,7 +1731,7 @@
     targetAngle: -0.065,
     extension: 0,                  // 0..1 how far arm is extended
     targetExtension: 0,
-    stroke: null, reach: 23, omega: 0, facing: 0,
+    stroke: null, reach: 23, omega: 0, facing: 0, withdraw: 0,
     shift: 0, dip: 0, pitch: 0, alignX: 0,
     coneSpin: 0,                   // accumulated rotation of cutter head (radians)
   };

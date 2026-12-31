@@ -142,8 +142,8 @@
     if(!p3.oreSales&&!p3.oldTown)return 'Dig under the yellow arrows just west of the store. Bring the ore here.';
     if(!millOpenForTrade()){
       if(storeTicket&&upgrades.drillLevel===1){
-        var gap=shop.drill[1]-money;
-        return (gap>0?cargoPrice(gap)+' to go for the Workshop Drum':'Workshop Drum ready to fit')+'   ·   Fuel pumps  →';
+        var gap=shop.drill[1]-money, next=drillModel(2).name;
+        return (gap>0?cargoPrice(gap)+' to go for the '+next:next+' ready to fit')+'   ·   Fuel pumps  →';
       }
       return storeBalance(MILL_TRADE)+' in ore sales to reopen the sluice.';
     }

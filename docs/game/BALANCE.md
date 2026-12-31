@@ -107,22 +107,25 @@ drill is affordable). Endgame ores stay weighty by hp + rarity: unobtanium hp9 i
 
 ## 4. Drill upgrades
 
+Tiers 1 to 3 use the original spiral auger on a single ram. The $725
+Tungsten Drum at tier 4 introduces the broad face and twin hydraulic arms.
+Diamond Bore, Plasma Crown and Void Helix keep the drum. The Workshop
+draws each preview with the same head and hull finish used in the mine.
+
 A valley hit costs `DRILL_TIME / DRILL_SPEED[level]` seconds and removes one
-HP. The bench reports the **cutting rate**. The carriage then covers one tile
-in the travel time below. Only hard material and the timber hatch have a
-break pause. Frame rounding, lining up at an edge and seating in an old
-socket can add time. The Moon uses its own base times and the same rate
-multipliers. Low gravity controls the movement between lunar cuts.
+HP. The carriage then travels one tile. Only hard material and the timber
+hatch have a break pause. Lining up at an edge and seating in an old cut
+can add time. The Moon uses its own base times and the same multipliers.
 
 | Tier and head | Price | Rate | Surface hit | Travel | Break pause | New ore access |
 |---|---:|---:|---:|---:|---:|---|
-| 1 Rusty Auger | Included | 1.00× | 245 ms | 240 ms | 30 ms | Starting ores |
-| 2 Workshop Auger | $85 | 1.25× | 196 ms | 220 ms | 28 ms | — |
-| 3 Carbide Tooth | $275 | 1.55× | 158 ms | 204 ms | 25 ms | Sulfur, uranium, tanzanite |
-| 4 Tungsten Jaw | $725 | 1.90× | 129 ms | 190 ms | 22 ms | Diamond, opal, peridot |
-| 5 Diamond Bore | $2,400 | 2.30× | 107 ms | 175 ms | 18 ms | Painite, platinum |
-| 6 Plasma Crown | $6,000 | 2.75× | 89 ms | 160 ms | 12 ms | Unobtanium |
-| 7 Void Helix | $15,000 | 3.25× | 75 ms | 145 ms | 0 ms | All prior ores, half drilling fuel |
+| 1 Rusty Auger | Included | 0.44× | 1636 ms | 240 ms | 30 ms | Starting ores |
+| 2 Workshop Auger | $85 | 0.87× | 828 ms | 220 ms | 28 ms | None |
+| 3 Carbide Tooth | $275 | 1.60× | 450 ms | 204 ms | 25 ms | Sulfur, uranium, tanzanite |
+| 4 Tungsten Drum | $725 | 2.95× | 244 ms | 190 ms | 22 ms | Diamond, opal, peridot |
+| 5 Diamond Bore | $2,400 | 5.00× | 144 ms | 175 ms | 18 ms | Painite, platinum |
+| 6 Plasma Crown | $6,000 | 6.95× | 104 ms | 160 ms | 12 ms | Unobtanium |
+| 7 Void Helix | $15,000 | 9.60× | 75 ms | 145 ms | 0 ms | All prior ores, half drilling fuel |
 
 The heated coil and roof swivel are independent purchases that carry across
 head changes. The coil opens permafrost and methane ice. The swivel opens
@@ -131,9 +134,9 @@ It leaves the yield, cargo rules and nearby cells alone. A stopped bore
 retains its position, depth, width and fractional work per face. Fitting
 another head leaves the mark untouched until the new teeth engage.
 
-Only dirt and stone use the depth multiplier. It stays at 1 through 40 m,
-rises linearly to 2.4 at 380 m and stays there. A dirt hit at 380 m takes
-588 ms on tier 1 and 181 ms on tier 7. See `010-constants` for rates and
+Only dirt and stone use the depth multiplier. It stays at 1 through 48 m,
+rises linearly to 3.3 at 930 m and stays there. A dirt hit at 930 m takes
+5.4 seconds on tier 1 and about 248 ms on tier 7. See `010-constants` for rates and
 ore gates, `019-drill-profiles` for movement and fuel, and `020-state` for prices.
 
 ---
@@ -141,8 +144,9 @@ ore gates, `019-drill-profiles` for movement and fuel, and `020-state` for price
 ## 5. Fuel while drilling
 
 During an active valley cut the base and tool rates are 0.37 and 0.92 fuel
-units per second. Together they cost 1.29 per second for tiers 1–6 and
-0.645 per second for the Void Helix. These are sustained rates. The final
+units per second. The fitted head scales both rates. The Rusty Auger uses
+0.748 fuel per second, the Workshop Auger uses 1.058, tiers 3 to 6 use
+1.29 and the Void Helix uses 0.645. These are sustained rates. The final
 frame, travel, powered dives and flight have their own movement rules.
 Use the active cutting time above for estimates and budget separately for
 the return trip. Tank capacities are 55, 90, 135, 185, 245 and 330 units.

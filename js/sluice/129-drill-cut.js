@@ -297,8 +297,8 @@
     ctx.restore();
   }
 
-  // The cutting blocks work across the full width. Light follows the
-  // loaded side of the rim as the drive turns, never a central point.
+  // Light stays on the pilot of the auger or travels around the
+  // loaded rim of the drum as its cutting blocks turn.
   function drawToothContact(s) {
     if (s.released >= 0.065 || s.bite <= 0 || !s.progress || s.drill.reseating) return;
     var u = (s.released ? s.frontU : s.feed) + s.radius;
@@ -306,13 +306,13 @@
     if (u <= 0) return;
     var heat = s.hard && !combatReduceMotion && player.waterFrac < 0.35 &&
       !(window.SluiceOptions && SluiceOptions.lowFlash);
-    var angle = drillAnim.coneSpin * 0.5, r = s.radius;
+    var angle = drillAnim.coneSpin * 0.5, r = s.radius, auger = s.model.auger;
     ctx.save();
     ctx.transform(s.dx, s.dy, -s.dy, s.dx, s.x, s.y);
     ctx.translate(u, v);
     if (heat) {
-      var y = Math.sin(angle) * r * 0.81;
-      var x = -r * 0.39 * (1 - Math.abs(Math.cos(angle)));
+      var y = auger ? 0 : Math.sin(angle) * r * 0.81;
+      var x = auger ? 0 : -r * 0.39 * (1 - Math.abs(Math.cos(angle)));
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = s.bite * (0.34 + 0.08 * Math.cos(angle * 3)) * (1 - s.released / 0.065);
       var glow = ctx.createRadialGradient(x, y, 0, x, y, 6);
@@ -322,16 +322,16 @@
       ctx.globalCompositeOperation = 'source-over';
     }
     if (!s.released) {
-      // A little broken earth escapes along both sides of the shield.
+      // Screws lift chips along their flutes. Drums shed them at the rim.
       for (var side = -1; side <= 1; side += 2) {
         var phase = angle / Math.PI + (side < 0 ? 0.5 : 0);
         phase -= Math.floor(phase);
-        var along = Math.min(u, r * (0.35 + 1.1 * phase));
-        var edge = (r - 0.3 + phase * 0.8) * side;
+        var along = Math.min(u, auger ? 3 + 8 * phase : r * (0.35 + 1.1 * phase));
+        var edge = (auger ? 0.46 * along + 0.65 : r - 0.3 + phase * 0.8) * side;
         ctx.globalAlpha = s.bite * mtnEase(0, 3, u) * (1 - phase * phase);
         ctx.fillStyle = s.mid;
         ctx.beginPath();
-        ctx.ellipse(-along, edge, s.soil ? 1.64 : 1.23, 0.83, -side * 0.22, 0, Math.PI * 2);
+        ctx.ellipse(-along, edge, s.soil ? 1.64 : 1.23, 0.83, -side * (auger ? 0.45 : 0.22), 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = s.edge;
         ctx.fillRect(-along - 0.56, edge - 0.55, 1.1, 0.39);
@@ -340,7 +340,7 @@
     ctx.restore();
   }
 
-  // Cuttings leave the edge of the shield under world gravity.
+  // Cuttings leave the head under world gravity.
   // Use the tile hash, never the simulation's random stream.
   function throwCuttings(s, dt, strike) {
     s.nextChip -= dt;
@@ -355,8 +355,10 @@
       var b = tileHash01(s.drill.r, s.drill.c, 9821 + id);
       var side = (id & 1) ? 1 : -1;
       var face = (s.released ? s.frontU : s.feed) + s.radius;
-      var v = (s.released ? s.frontV : s.v) + side * s.radius * (0.84 + 0.14 * a);
-      var u = Math.max(0, face - s.radius * (0.36 + 0.93 * b));
+      var along = s.model.auger ? s.radius * (0.84 + 1.12 * a) : s.radius * (0.36 + 0.93 * b);
+      var u = Math.max(0, face - along);
+      var edge = s.model.auger ? 0.65 + 0.44 * (face - u) : s.radius * (0.84 + 0.14 * a);
+      var v = (s.released ? s.frontV : s.v) + side * edge;
       var x = s.x - s.dy * v + s.dx * u, y = s.y + s.dx * v + s.dy * u;
       var hot = s.hard && !quiet && !wet && (id % 3 === 0 || strike && i === 1);
       var across = side * (47 + 76 * a) * (hot ? 1.48 : 1);

@@ -38,11 +38,15 @@ g.updatePlayerTracks(1/60);
 g.player.x=2;
 g.updatePlayerTracks(1/60);
 assert.ok(Math.abs(g.playerTrackAnim.travel*body.x-2)<1e-9);
-assert.equal(g.drillToothRadius(1),10.4);
+assert.equal(g.drillToothRadius(1),6.2);
+assert.equal(g.drillModel(1).name,'Rusty Auger');
+assert.equal(g.drillModel(2).name,'Workshop Auger');
+assert.equal(g.DRUM_TIER,4);
+assert.equal(g.drillModel(g.DRUM_TIER).name,'Tungsten Drum');
 
 // Follow both pin pairs in shield coordinates, including a tilted arm
 // pressing into a straight bore. A single pivot cannot brace the drum.
-for (let level=1;level<g.DRILL_SPEED.length;level++) {
+for (let level=g.DRUM_TIER;level<g.DRILL_SPEED.length;level++) {
   const radius=g.drillToothRadius(level);
   const bench=g.drillRamMounts(18,0,0,radius).rods;
   const left=g.drillRamMounts(18,Math.PI,Math.PI,radius).rods;
@@ -87,7 +91,7 @@ for (let level=1;level<g.DRILL_SPEED.length;level++) {
     }
   }
 }
-console.log('Hydraulics OK: two mounts at each end, neutral and extended on all axes and tiers.');
+console.log('Hydraulics OK: two mounts at each end, neutral and extended on all axes and drum tiers.');
 
 function cut(hz,level,dir,type,offset=0,cancel=false) {
   const dt=1/hz, r=type==='stone'?385:8, c=6, [dx,dy]=axes[dir];
@@ -113,7 +117,7 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
     assert.ok(s.progress>progress && Math.abs(s.progress-(hp-health+1-timer/hitTime)/hp)<1e-8);
     progress=s.progress;
     assert.ok(Number.isFinite(a.angle+a.reach+a.omega+a.pitch+a.shift+a.dip) && a.reach>0);
-    assert.ok(Math.abs(s.v)<=1,'a new drum stays centered even on an offset approach');
+    assert.ok(Math.abs(s.v)<=1,'a new cut stays centered even on an offset approach');
     assert.equal(s.radius,g.drillToothRadius(level));
     if (g.combatReduceMotion) assert.equal(Math.abs(a.pitch)+Math.abs(a.shift)+Math.abs(a.dip),0);
     // Overhead swings cross the angle wrap near a quarter-tile offset.
@@ -122,9 +126,9 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
     if (a.extension===1) {
       const hx=pivot.x+Math.cos(a.angle)*a.reach, hy=pivot.y+Math.sin(a.angle)*a.reach;
       const gap=(x-pivot.x)*dx+(y-pivot.y)*dy;
-      const face=Math.max(s.feed+s.radius,g.DRILL_STANDOFF-gap);
-      assert.ok(a.reach>=g.DRILL_STANDOFF-1e-6,'no collapse at a flush wall');
-      assert.ok(Math.hypot(hx-(x+dx*face-dy*s.v),hy-(y+dy*face+dx*s.v))<1e-6,'drum face follows cut');
+      const face=s.model.auger?s.feed+s.radius:Math.max(s.feed+s.radius,g.DRILL_STANDOFF-gap);
+      if(!s.model.auger) assert.ok(a.reach>=g.DRILL_STANDOFF-1e-6,'no drum collapse at a flush wall');
+      assert.ok(Math.hypot(hx-(x+dx*face-dy*s.v),hy-(y+dy*face+dx*s.v))<1e-6,'tool follows cut');
       assert.equal(s.v,s.axis,'straight bore stays coaxial with the first contact');
     }
     if (s.mark) {
@@ -134,11 +138,18 @@ function cut(hz,level,dir,type,offset=0,cancel=false) {
         'the cut only grows and leaves a back wall until the strike');
       front=next;
       if (s.progress<.4) assert.ok(next[0]<=0 && next[16]<=0,'banks remain before the shoulders shear');
-      const depth=(s.mark.feed+s.mark.radius)*s.mark.bite*g.mtnEase(0,s.soil ? .19 : .095,s.mark.progress);
+      const depth=(s.mark.feed+s.mark.radius)*s.mark.bite*(s.model.auger?1:g.mtnEase(0,s.soil ? .19 : .095,s.mark.progress));
       if (s.progress>.92 && s.bite>.99) {
-        assert.ok(depth>25 && depth<31,'the drum cuts deep but leaves a back wall for the break');
+        if(s.model.auger) {
+          const centre=Math.round((s.axis+16)/2);
+          assert.ok(Math.abs(next[centre]-depth)<2,'the point reaches the pilot hole');
+          assert.ok(next[centre]>next[centre-2]+2 && next[centre]>next[centre+2]+2,'tapered auger cut');
+          assert.ok(next[2]<=0 && next[14]<=0,'solid banks on both sides of the auger');
+          const area=next.reduce((total,u,i)=>total+Math.max(0,u)*(i===0||i===16?1:2),0);
+          assert.ok(area>g.TILE*g.TILE*.14 && area<g.TILE*g.TILE*.42,'the auger leaves a narrow pilot hole');
+        } else assert.ok(depth>25 && depth<31,'the drum cuts deep but leaves a back wall for the break');
       }
-      if (depth>6 && s.bite>.99) {
+      if (!s.model.auger && depth>6 && s.bite>.99) {
         // Each sample spans two world units. Allow the corner teeth
         // to round over, but the middle half must cut as one flat face.
         for (let i=0;i<next.length;i++) {
@@ -240,6 +251,26 @@ for (const type of ['dirt','stone','diamond']) {
   let packed=val(g.saveSerializeWorld());
   assert.equal(packed.hpx.length,0);
   assert.deepEqual(packed.bores,[r*g.WORLD_COLS+c,b]);
+  // Low-tier saves from the all-drum release keep the wider opening,
+  // even when the restored auger resumes the same face.
+  for (const [index,radius] of [10.4,10.6,10.8].entries()) {
+    const legacy=val(packed);
+    Object.assign(legacy.bores[1].faces.d,{v:0,radius,feed:7,bite:1});
+    g.world=g.saveDecodeWorld(legacy).grid;
+    const old=g.world[r][c], mark=old.bore.faces.d;
+    g.upgrades.drillLevel=index+1;
+    const d=g.drillTarget(r,c,'d',old), s=g.newDrillStroke(d,old);
+    const before=g.drillFront(s,mark,0);
+    assert.ok(Math.abs(before[8]-before[10])<3,'saved drum contour stays broad with an auger fitted');
+    g.drillPress(s,old,.12);
+    assert.ok(Math.abs(s.feed+s.radius-7-radius)<1e-6,'auger reseats at the old drum depth');
+    assert.deepEqual(val(old.bore),legacy.bores[1]);
+    d.timer=d.hitTime*.25;
+    g.drillPress(s,old,.12);
+    assert.equal(mark.radius,radius);
+    assert.ok(g.drillFront(s,mark,0).every((n,i)=>n>=before[i]-1e-8),'an auger never refills an old drum cut');
+    assert.ok(g.validDrillBore(old.bore));
+  }
   // Old saves include off-center wheel and auger sockets. The earliest
   // saves omit the radius. Keep their progress when loading a larger head.
   g.upgrades.drillLevel=7;
@@ -305,7 +336,9 @@ console.log('Bores OK: copy-on-write, fractional hits, reseating, second face, u
 // facings. The old shortest-angle turn swept an overhead drill through the cab.
 for (let level=1; level<=7; level++) {
   const head=g.drillModel(level), prior=g.drillModel(level-1);
-  assert.ok(head.radius>=10.4 && head.radius<=11.6,'drum spans over half the tile with room for ledges');
+  assert.equal(head.auger,level<4);
+  if (head.auger) assert.ok(head.radius>=6.2 && head.radius<=6.55,'slim spiral auger');
+  else assert.ok(head.radius>=11 && head.radius<=11.6,'drum spans over half the tile with room for ledges');
   assert.equal(head.speed,g.DRILL_SPEED[level]);
   if(level>1) assert.ok(head.travel<prior.travel && head.speed>prior.speed && head.radius>prior.radius);
   assert.ok(head.fuel>0 && head.fuel<=1);
@@ -332,6 +365,14 @@ for (let level=1; level<=7; level++) {
     const pivot=g.cabWorldPoint(17.8,15.2);
     const faceX=pivot.x+Math.cos(a.angle)*a.reach;
     const faceY=pivot.y+Math.sin(a.angle)*a.reach;
+    if (head.auger) {
+      assert.ok((dir>0?32-faceX:faceX)>0 && faceY<32,'the folded point clears floor and wall');
+      const tucked=a.reach;
+      g.tileAt=()=>null;
+      for(let n=0;n<30;n++)g.updateDrillAnim(1/60);
+      assert.ok(a.reach>tucked && a.reach>=2.4*head.radius,'the full auger extends in open space');
+      continue;
+    }
     assert.ok((dir>0?faceX-32:-faceX)>10,'wall overlap preserves the whole shield');
     assert.ok(faceY+Math.abs(Math.cos(a.angle))*head.radius<32,'rim clears floor');
     const parked=a.reach;
@@ -364,7 +405,11 @@ for(let hull=1;hull<=7;hull++){
     g.drawShopDrill(canvas,drill,230,140,460,280,-.2,hull);
     assert.equal(paints.filter(p=>p.stops?.includes(finish.paint)).length,2,'matching cab and jacket');
     assert.ok(paints.includes(finish.ram[2]),'matching ram trim');
-    assert.ok(paints.includes(g.drumMetals[drill][4]),'cutter keeps its metal');
+    const metals=drill<4?g.boreMetals:g.drumMetals;
+    assert.ok(paints.includes(metals[drill][4]),'cutter keeps its metal');
+    paints.length=0;
+    g.drawDrillHead(canvas,drill,45,45,41,-.2);
+    assert.ok(paints.includes(metals[drill][4]),'rack and mounted head match');
     assert.equal(g.upgrades.hullLevel,1);
     assert.equal(g.upgrades.drillLevel,1);
   }

@@ -4,27 +4,36 @@
   // Reconstruct the very same edge from an interrupted stroke or a save.
   function drillFront(s, f, advance) {
     var p = f.progress, bit = f.radius || (s.soil ? 6.3 : 6.4);
-    // Already overlapping a wall is a carry pose. Clear the material
-    // under the shield progressively as the first row of cutters engages.
-    var depth = Math.max(0, f.feed + bit) * f.bite * mtnEase(0, s.soil ? .19 : .095, p);
-    // The teeth cut a broad arc. Chips detach behind the rim at different
-    // depths, so the mouth flares before the carriage enters the tunnel.
-    // The grain is immutable for this face, including on save and reload.
+    // Saved marks predate the mixed tool rack. The widest old auger
+    // had a 7.4 radius and the smallest drum had an 8.2 radius. Use
+    // the mark's width, so changing the fitted head never redraws a cut.
+    var auger = bit <= 7.4;
+    var depth = Math.max(0, f.feed + bit) * f.bite;
+    // Only the rigid drum starts its stroke partly inside the rock.
+    if (!auger) depth *= mtnEase(0, s.soil ? .19 : .095, p);
     var front = [];
     for (var i = 0; i <= 16; i++) {
       var y = i * 2 - 16, grain = s.grain[i], d = Math.abs(y - f.v);
-      var frac = Math.min(1, d / bit);
-      var chip = grain * (s.soil ? 0.58 : 1.04);
-      var edge = bit * 0.39 * (1 - Math.sqrt(1 - frac * frac));
-      var side = y < f.v ? s.grain[2] : s.grain[14];
-      var split = mtnEase(0.08 + side * .055, 0.93 + .06 * grain, p);
-      var loosen = 0.65 + (4.35 + .68 * side + .45 * grain) * split;
-      var outer = Math.max(0, d - bit + 0.48);
-      var falloff = outer / loosen;
-      var loss = Math.min(1, falloff * falloff);
-      var u = p > 0 ? (depth + 2) * (1 - loss) - 2 - edge + chip : -6;
-      // Separate flakes shear off the two shoulders as pressure builds.
-      u += frac * frac * split * (1.5 + chip);
+      var u, chip = grain * (s.soil ? 0.58 : 1.04);
+      if (auger) {
+        // Follow the tapered flights back from the pilot to the two banks.
+        var cone = Math.max(0, d - 0.65) * 2.08;
+        var shoulder = Math.max(0, d - bit) * 8;
+        u = p > 0 ? depth - cone - shoulder + chip : -6;
+      } else {
+        // Teeth across the drum cut a broad arc. The shoulders break
+        // away behind the rim as the drive pushes into the rock.
+        var frac = Math.min(1, d / bit);
+        var edge = bit * 0.39 * (1 - Math.sqrt(1 - frac * frac));
+        var side = y < f.v ? s.grain[2] : s.grain[14];
+        var split = mtnEase(0.08 + side * .055, 0.93 + .06 * grain, p);
+        var loosen = 0.65 + (4.35 + .68 * side + .45 * grain) * split;
+        var outer = Math.max(0, d - bit + 0.48);
+        var falloff = outer / loosen;
+        var loss = Math.min(1, falloff * falloff);
+        u = p > 0 ? (depth + 2) * (1 - loss) - 2 - edge + chip : -6;
+        u += frac * frac * split * (1.5 + chip);
+      }
       u = Math.max(-6, Math.min(30.8, u));
       // The back wall in a lunar pocket gives way before the fracture.
       // The valley has the track glide to finish this last stretch.
