@@ -211,6 +211,13 @@
 
   function spinDrill(speed, dt) {
     var a = drillAnim, old = a.omega;
+    // Bridge the brief pause between bites. The cab is open for travel.
+    if (upgrades.hullLevel >= 5) {
+      a.guardHold = speed > 0 ? 0.34 : Math.max(0, (a.guardHold || 0) - dt);
+      var closing = a.guardHold > 0;
+      a.guardSlide = combatReduceMotion ? (closing ? 1 : 0) :
+        Math.max(0, Math.min(1, (a.guardSlide || 0) + dt * (closing ? 4.4 : -2.6)));
+    }
     a.omega += (speed - old) * (1 - Math.exp(-(speed ? 35 : 13) * dt));
     if (a.omega < 0.02) a.omega = 0;
     a.coneSpin = (a.coneSpin + (a.omega + old) * 0.5 * dt) % (Math.PI * 200);

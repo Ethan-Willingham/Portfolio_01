@@ -52,6 +52,18 @@ and upgrade the rig. The earth bin unlocks after $150 in ore sales. Each
 drilled or blasted dirt or stone tile adds one scoop. Full bins leave extra
 earth behind without using ore slots or blocking the drill.
 
+The Rusty Drum is the starting spinner. Tiers 2 and 3 use augers.
+The Tungsten Drum at tier 4 adds a counterweight and a braced mount.
+Check the head type with `drillModel(level).auger`. The starter and the
+heavy drills both leave broad cuts. Old pilot holes keep their saved shape.
+
+Hull plating changes the tracks independently of the tool. Hull 2 adds
+a bronze drive wheel, hull 4 adds the heavy frame and hull 5 deploys a
+curved guard while cutting. The guard is cosmetic. The mine, shop and
+wrecks share the same parts in `206-miner-frame.js`, `207-drill-hardware.js`
+and `210-player.js`. Run `node tools/sluice-cutter-check.mjs` and
+`node tools/test-rig-hull.cjs` when changing them.
+
 Each death scatters the cab, tracks, tool and exhaust pipe on the ground.
 Dry pieces stay where they landed across saves. Dig below a piece and it
 falls, then fades away. Water carries loose parts with the current.

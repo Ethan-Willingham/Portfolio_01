@@ -36,11 +36,24 @@ function filledPath(marker) {
 }
 const hull = filledPath('// ----- Heavy cast armor hull -----');
 const cab = filledPath('// ----- Low command cupola and periscope slit -----');
-const trackStart = art.indexOf('  function drawPlayerTracks(');
-assert(trackStart >= 0, 'production track painter');
-const track = art.slice(trackStart).match(/roundRect\(ctx, ([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+), ([\d.]+), true\)/);
-assert(track, 'production track rounded rectangle');
-const [tl, tt, tw, th, tr] = track.slice(1).map(Number);
+// Measure the filled belt in the actual track painter. The three running
+// gear sizes share the collision surface, even when the cab faces left.
+const beltContext = {Math};
+vm.runInNewContext(fs.readFileSync('js/sluice/206-miner-frame.js', 'utf8'), beltContext);
+function beltBounds(tier) {
+  let bounds;
+  beltContext.roundRect = (ctx, x, y, w, h, r, fill) => {
+    if (!bounds && fill) bounds = [x, y, w, h, r];
+  };
+  const ctx = new Proxy({ globalAlpha: 1 }, {get: (o, k) => o[k] ?? (() => {})});
+  beltContext.drawPlayerTracks(ctx, {travel: 0, frameTravel: 0}, 1, {finish: {tier}});
+  assert(bounds, 'production track rounded rectangle');
+  return bounds;
+}
+const belts = [1, 2, 4].flatMap(tier => {
+  const [x, y, width, height, radius] = beltBounds(tier);
+  return [[x, y, width, height, radius], [w.PLAYER_W-x-width, y, width, height, radius]];
+});
 function pointIn(p, polygon) {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
@@ -50,13 +63,14 @@ function pointIn(p, polygon) {
   }
   return inside;
 }
-function trackContains(x, y) {
+function trackContains(x, y, [tl, tt, tw, th, tr]) {
   const qx = Math.abs(x - tl - tw / 2) - tw / 2 + tr;
   const qy = Math.abs(y - tt - th / 2) - th / 2 + tr;
   return Math.hypot(Math.max(0, qx), Math.max(0, qy)) + Math.min(Math.max(qx, qy), 0) <= tr;
 }
 function painted(x, y, dip) {
-  return trackContains(x, y) || pointIn([x, y - dip], hull) || pointIn([x, y - dip], cab);
+  return belts.every(belt => trackContains(x, y, belt)) ||
+    pointIn([x, y - dip], hull) || pointIn([x, y - dip], cab);
 }
 function localPoints(dip) {
   return Array.from({ length: w.RIG_HULL_LOCAL.length / 2 }, (_, i) => {

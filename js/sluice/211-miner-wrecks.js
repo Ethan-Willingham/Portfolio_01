@@ -181,12 +181,12 @@
     }
   }
 
-  function drawWreckCab(g, finish) {
-    var sag = {shift:-2.4, dip:3.3, pitch:0.47};
+  function drawWreckCab(g, finish, tool) {
+    var sag = {shift:-2.4, dip:3.3, pitch:0.47, guardSlide:0};
     g.save();
     g.scale(RIG_BODY_SCALE, RIG_BODY_SCALE);
     g.translate(-11, -26);
-    drawPlayerRigBody(g, 0, 0, sag, null, 1, {power:0, aim:0}, finish);
+    drawPlayerRigBody(g, 0, 0, sag, null, 1, {power:0, aim:0}, finish, tool);
     g.translate(11 + sag.shift, 18 + sag.dip);
     g.rotate(sag.pitch);
     g.translate(-11, -18);
@@ -194,7 +194,7 @@
     g.clearRect(2, -1, 4, 6.5);
     g.fillStyle = '#101414';
     g.fillRect(2.55, 5.5, 2.9, 0.8);
-    g.fillRect(8, 7.2, 7.3, 2);
+    roundRect(g, 7.72, 6.94, 7.86, 2.67, 1.3, true);
     g.beginPath(); g.arc(6, 16.5, 1, 0, Math.PI * 2); g.fill();
     g.beginPath(); g.arc(RIG_LAMP_X + 0.6, RIG_LAMP_Y, 1.95, 0, Math.PI * 2); g.fill();
     g.beginPath();
@@ -209,10 +209,11 @@
   }
 
   // Reuse the actual paint and installed hardware. Cache stamps by part,
-  // so the track and pipe are shared across all wrecks.
+  // with the same keys as the visible parts on a running miner.
   var minerWreckArt = {};
   function minerWreckSprite(id, hull, tool) {
-    var key = id === 0 ? 'cab' + hull : id === 2 ? (tool ? 'bit' + tool : 'scoop' + hull) : id;
+    var key = id === 0 ? 'cab' + hull + ':' + tool : id === 1 ? 'track' + hull :
+      id === 2 ? (tool ? 'bit' + tool : 'scoop' + hull) : id;
     if (minerWreckArt[key]) return minerWreckArt[key];
     var stamp = document.createElement('canvas');
     stamp.width = 112; stamp.height = 96;
@@ -221,12 +222,13 @@
     g.save();
     if (id === 0) {
       g.translate(0, 1.3);
-      drawWreckCab(g, finish);
+      drawWreckCab(g, finish, tool);
     } else if (id === 1) {
       g.rotate(-0.10); g.scale(0.82, 0.88); g.translate(-11, -26);
       drawPlayerTracks(g, shopTracks, 1, ensurePlayerGrads(g, finish));
     } else if (id === 2 && tool) {
-      g.translate(0, tool < DRUM_TIER ? -4 : -5); g.rotate(tool < DRUM_TIER ? 0.76 : 0.40);
+      var auger = drillModel(tool).auger;
+      g.translate(0, auger ? -4 : -5); g.rotate(auger ? 0.76 : 0.40);
       drawDrillHead(g, tool, 0, 0, 7.5, 0.8);
     } else if (id === 2) {
       g.translate(-2, 0); g.scale(0.72, 0.8);

@@ -161,13 +161,13 @@
     function sample(level, title) {
       var name = hullFinish(level).name;
       return '<div><small>'+title+' · Tier '+level+'</small>'+
-        '<canvas data-assembly="'+upgrades.drillLevel+'" data-hull="'+level+'" width="460" height="280" role="img" aria-label="'+name+' plating with '+drillModel(upgrades.drillLevel).name+'"></canvas>'+
+        '<canvas data-assembly="'+upgrades.drillLevel+'" data-hull="'+level+'" width="460" height="280" role="img" aria-label="'+name+' hull with '+drillModel(upgrades.drillLevel).name+'"></canvas>'+
         '<h3>'+name+'</h3><span>'+getMaxHull(level)+' hull strength</span></div>';
     }
     var rigs = sample(row.level,'Fitted');
     if (!installed && row.level < row.top) rigs += p3Icon('arrow') + sample(row.level+1,'Next');
     return '<div class="hc-drill-stage">'+rigs+'</div>'+
-      '<div class="hc-drill-copy"><p>'+row.detail+'</p><strong>The drill casing and hydraulic collars match the hull.</strong></div>';
+      '<div class="hc-drill-copy"><p>'+row.detail+'</p><strong>Heavier plating reinforces the frame and tracks. Tier 5 adds a retractable roof guard.</strong></div>';
   }
 
   function p3ScoopPreview(row) {

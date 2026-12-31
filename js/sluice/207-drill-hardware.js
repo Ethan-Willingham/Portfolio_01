@@ -1,16 +1,27 @@
-  // The cab, ram collars and drill casing share the hull enamel.
-  // The turning face and cutting blocks still show the installed drill metal.
-  var hullFinishes = [null,
-    {name:'Orange',  top:'#ffe09c', light:'#f7b552', paint:'#e7953c', shade:'#b9521d', base:'#512724', edge:'#9b461f', ram:['#39443e','#889482','#ecac56'],
-     collar:'#ffd484', collarShade:'#824921', roof:'#ffdf91', roofShade:'#864123', glint:'#ffe2a5', vent:'#643022',
-     rimLight:'rgba(255,231,165,.57)', ventLight:'rgba(255,197,109,.56)'},
-    {name:'Cobalt',  top:'#d2efff', light:'#82caff', paint:'#3689da', shade:'#2058a3', base:'#192c4e', edge:'#21477a', ram:['#2a414e','#86a7bf','#70bcf7']},
-    {name:'Crimson', top:'#ffd9ae', light:'#ff9177', paint:'#e84f42', shade:'#aa2535', base:'#491c2b', edge:'#802536', ram:['#483536','#b18b7d','#ff7960']},
-    {name:'Pine',    top:'#eff9be', light:'#9eda84', paint:'#54ac74', shade:'#246849', base:'#143033', edge:'#285a40', ram:['#253f39','#86afa0','#8ae0a2']},
-    {name:'Gold',    top:'#fffbd1', light:'#ffeb83', paint:'#fac73e', shade:'#b88118', base:'#543326', edge:'#8d5c20', ram:['#463c2b','#af9762','#ffdd67']},
-    {name:'Violet',  top:'#f5e2ff', light:'#d4a5ff', paint:'#a170e2', shade:'#673bb0', base:'#30204e', edge:'#512e81', ram:['#392f50','#a08cbf','#caa0ff']},
-    {name:'Glacier', top:'#ffffff', light:'#dcffff', paint:'#96f0ef', shade:'#349da8', base:'#174056', edge:'#266279', ram:['#1d4149','#89b9bd','#9afff2']}
-  ];
+  // Keep the original orange drum jacket, and the same cast cab above
+  // each successive frame. The upgrade tier travels with the finish so
+  // bench previews and wrecks never borrow the player's current hardware.
+  var rustyDrumFinish = {top:'#ffe09c', light:'#f7b552', paint:'#e7953c', shade:'#b9521d', base:'#512724',
+    edge:'#9b461f', ram:['#39443e','#889482','#ecac56'], vent:'#643022',
+    rimLight:'rgba(255,231,165,.57)', ventLight:'rgba(255,197,109,.56)'};
+  var hullFinishes = [null];
+  ['Cast iron','Bronze bushings','Steel fenders','Rock guards','Rolling guard','Hardfacing','Sealed drive']
+    .forEach(function (name, i) {
+      hullFinishes.push({name:name, tier:i+1, top:'#ffdfa1', light:'#f7b552', paint:'#d9924e',
+        shade:'#ae502e', base:'#652e28', edge:'#9b461f', collar:'#ffd484', collarShade:'#824921',
+        roof:'#ffdf91', roofShade:'#864123', glint:'#ffe2a5', ram:rustyDrumFinish.ram});
+    });
+  var augerFinish = {edge:'#39575b', light:'#9ebfbc', paint:'#598287', shade:'#3d595e', base:'#192b31',
+    ram:['#314e53','#98afa9','#cb9956']};
+  var tungstenFinish = {paint:'#596063', light:'#858e8a', top:'#d3c7a5', shade:'#394049', edge:'#414b50',
+    base:'#21222a', ram:['#403735','#959083','#c5873f'], rimLight:'#b9b59e', ventLight:'#676962', vent:'#262127'};
+  var scoopFinish = {light:'#dcffff', paint:'#96f0ef', shade:'#349da8', base:'#174056', edge:'#266279'};
+
+  function drillFinish(level) {
+    if (level === 1) return rustyDrumFinish;
+    return drillModel(level).auger ? augerFinish : tungstenFinish;
+  }
+
   function hullFinish(level) {
     return hullFinishes[level == null ? upgrades.hullLevel : level] || hullFinishes[1];
   }
@@ -156,7 +167,9 @@
   // direction of travel. The outside of the cutting blocks reaches x=0.
   // A slight view into the face shows the rock slots between the spokes.
   //    shadow     jacket     light      rim        tooth      accent
-  var drumMetals = [null, null, null, null,
+  var drumMetals = [null,
+    ['#643022','#c36326','#efa044','#738074','#e4d3ac','#dd913e'],
+    null, null,
     ['#20222e','#424754','#828993','#9ba1ad','#f2f1e5','#ef702e'],
     ['#1e3342','#416270','#89b8c6','#bca574','#adf3ff','#45c6ef'],
     ['#281d43','#56427c','#aa80c9','#9c78ce','#9efaff','#d586ff'],
@@ -199,7 +212,7 @@
       paint.addColorStop(0.91, a); paint.addColorStop(1, d);
       return paint;
     }
-    // Loose drill icons show bare metal. Mounted jackets take the hull paint.
+    // The stationary jacket and ram collars share the tool enamel.
     var plate = finish ? drillEnamel(g, finish, 9 * sign) : band(p[0], p[1], p[2], p[1]);
     var steel = band(ink, p[3], p[4], p[3]);
 
@@ -213,6 +226,17 @@
     g.lineWidth = .52;
     g.beginPath(); g.moveTo(back + .58, -7.08);
     g.quadraticCurveTo(back + 2.4, -7.55, -9.4, -7.06); g.stroke();
+    if (level >= DRUM_TIER) {
+      // Worn band at the welded seam on the drum jacket.
+      g.fillStyle='#34383b';g.fillRect(back-2,-6.4,10,.59);
+      g.fillStyle='#a49c83';g.fillRect(back-1,-5.81,8,.45);
+      g.fillStyle='#45474b';g.fillRect(back-2,4.9,10,.68);
+      g.fillStyle='#674631';g.fillRect(back+.8,-4.8,2.9,2.55);
+      g.fillStyle='#ca893e';g.fillRect(back+.8,-4.8,2.9,1.72);
+      g.fillStyle='#eccda0';g.fillRect(back+.92,-4.8,1.67,.56);
+      g.fillStyle='#28272b';g.fillRect(back+2.96,-4.1,.78,1);
+      g.fillStyle='#696b64';g.fillRect(back+1.63,-1.6,2.7,.5);
+    }
     g.lineCap = 'round';
     for (var vent = 0; vent < 2; vent++) {
       var at = 2.1 + vent * 1.76;
@@ -286,11 +310,11 @@
     if (drillModel(level).auger) {
       g.rotate(-0.34);
       g.translate(size * 0.86, 0);
-      drawAuger(g, level, size * 0.7, spin, -0.34, size * 1.68);
+      drawAuger(g, level, size * 0.7, spin, -0.34, size * 1.68, drillFinish(level));
     } else {
       g.rotate(-0.18);
       g.translate(size * 0.75, 0);
-      drawDrum(g, level, size * 0.83, spin, -0.18, size * 1.5);
+      drawDrum(g, level, size * 0.83, spin, -0.18, size * 1.5, drillFinish(level));
     }
     g.restore();
   }
@@ -309,7 +333,7 @@
   // The origin is the centre of the tracks at ground level. A hinged
   // pump fits the drill pin. The intake stays level when the cab banks.
   function drawMountedScoop(g, pinX, pinY, mouth, turn, finish, room) {
-    var ink = '#0b1115', steel = boreMetals[2], aqua = hullFinishes[7];
+    var ink = '#0b1115', steel = boreMetals[2], aqua = scoopFinish;
     var px = Math.min(pinX + 8.4, room == null ? Infinity : room - 6.5);
     var py = Math.min(-7, pinY + 2.8);
     var neck = mouth - 5;
@@ -407,8 +431,8 @@
     return {x:x, y:y, length:length, rods:[high, low]};
   }
 
-  function drawMountedBore(g, level, reach, angle, axis, radius, spin, pivot, finish) {
-    finish = finish || hullFinish();
+  function drawMountedBore(g, level, reach, angle, axis, radius, spin, pivot) {
+    var finish = drillFinish(level);
     if (drillModel(level).auger) {
       drawMountedAuger(g, level, reach, angle, axis, radius, spin, finish);
       return;
@@ -501,7 +525,7 @@
     g.save();
     if (r > 5) {
       // A loop of flexible supply line hangs below the pressure barrel.
-      var bow = Math.min(4, (r - 5) * 0.62);
+      var bow = Math.min(level >= DRUM_TIER ? 0.65 : level === 1 ? 4 : 3.2, (r - 5) * 0.62);
       g.beginPath(); g.moveTo(0, 0);
       g.bezierCurveTo(1.4, 2 + bow, barrel * .78, 2.4 + bow, barrel - 1, 1.4);
       g.strokeStyle = dark; g.lineWidth = 1.42; g.stroke();

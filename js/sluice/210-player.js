@@ -208,10 +208,13 @@
     var g = playerGradientCache.get(ctx);
     if (g && g.finish === finish) return g;
     g = {finish:finish};
-    g.track = ctx.createLinearGradient(0, 18, 0, 25);
-    g.track.addColorStop(0, '#2a2f2c');
-    g.track.addColorStop(0.55, '#151817');
-    g.track.addColorStop(1, '#070808');
+    // One piece of tinted glass. The frame and inset have concentric
+    // rounded ends, so the pale face cannot square off the dark seal.
+    g.visor = ctx.createLinearGradient(0, 7.28, 0, 9.18);
+    g.visor.addColorStop(0, '#5cabbf');
+    g.visor.addColorStop(0.32, '#bff7fa');
+    g.visor.addColorStop(0.65, '#81e3ed');
+    g.visor.addColorStop(1, '#3995ae');
     // A little reflected light reaches the wheels from the bed below.
     g.snow = ctx.createLinearGradient(0, 21, 0, 24.5);
     g.snow.addColorStop(0, 'rgba(164,175,186,0)');
@@ -310,13 +313,9 @@
   // The belt advances with ground distance, never with camera position or
   // draw count. Keep its phase in world-facing coordinates so turning the
   // hull around does not mirror the tread motion or jump the wheel spokes.
-  var PLAYER_TRACK_RUN = 12.8;
-  var PLAYER_TRACK_RADIUS = 2.65;
-  var PLAYER_TRACK_LENGTH = PLAYER_TRACK_RUN * 2 + Math.PI * PLAYER_TRACK_RADIUS * 2;
-  var PLAYER_TRACK_LINKS = 24;
   var playerTrackAnim = {
     owner: null, x: 0, y: 0, travel: 0, speed: 0, frameTravel: 0,
-    roadAngle: 0, driveAngle: 0, snow: 0, sand: 0
+    snow: 0, sand: 0
   };
 
   function updatePlayerTracks(dt) {
@@ -324,7 +323,7 @@
     if (a.owner !== player) {
       a.owner = player;
       a.x = player.x; a.y = player.y;
-      a.travel = a.speed = a.frameTravel = a.roadAngle = a.driveAngle = 0;
+      a.travel = a.speed = a.frameTravel = 0;
       a.snow = a.sand = 0;
       if (player.fx) player.fx.rideDip = 0;
       return;
@@ -378,91 +377,9 @@
     // Belt length and wheel radii are measured in the artwork's local units.
     moved /= RIG_BODY_SCALE;
     a.frameTravel = moved;
-    a.travel = ((a.travel + moved) % PLAYER_TRACK_LENGTH + PLAYER_TRACK_LENGTH) % PLAYER_TRACK_LENGTH;
-    a.roadAngle = (a.roadAngle + moved / 1.65) % (Math.PI * 2);
-    // Sprocket teeth follow the belt pitch circle, not the smaller hub face.
-    a.driveAngle = (a.driveAngle + moved / PLAYER_TRACK_RADIUS) % (Math.PI * 2);
-  }
-
-  // Arc-length parameterization of the complete belt: top run, nose, contact
-  // run, heel. Positive travel sends the bottom shoes backward under the rig.
-  function drawPlayerTrackLink(ctx, distance, pitch) {
-    var run = PLAYER_TRACK_RUN, radius = PLAYER_TRACK_RADIUS;
-    var arc = Math.PI * radius;
-    var d = ((distance % PLAYER_TRACK_LENGTH) + PLAYER_TRACK_LENGTH) % PLAYER_TRACK_LENGTH;
-    var bottom = d >= run + arc;
-    if (bottom) { d -= run; d -= arc; }
-    // A half turn leaves a solid rectangle unchanged. Only the curved
-    // ends need their own canvas transform, even during a blurred pass.
-    if (d < run) {
-      var x = bottom ? 17.4 - d : 4.6 + d;
-      var y = bottom ? 21.7 + radius : 21.7 - radius;
-      ctx.fillStyle = bottom ? '#2a2f2c' : '#3c413c';
-      ctx.fillRect(x - pitch * 0.36, y - 0.42, pitch * 0.72, 0.84);
-      return;
-    }
-    var angle = (d - run) / radius + (bottom ? 0.5 : -0.5) * Math.PI;
-    var tilt = angle + Math.PI * 0.5;
-    var light = -Math.sin(tilt) * 0.45 + Math.cos(tilt) * 0.8;
-    ctx.save();
-    ctx.translate((bottom ? 4.6 : 17.4) + Math.cos(angle) * radius, 21.7 + Math.sin(angle) * radius);
-    ctx.rotate(tilt);
-    ctx.fillStyle = light > 0.35 ? '#3c413c' : '#2a2f2c';
-    ctx.fillRect(-pitch * 0.36, -0.42, pitch * 0.72, 0.84);
-    ctx.restore();
-  }
-
-  function drawPlayerTracks(ctx, a, dir, grad) {
-    var pitch = PLAYER_TRACK_LENGTH / PLAYER_TRACK_LINKS;
-    ctx.save();
-    // The body caller already mirrored the hull. This symmetric assembly
-    // keeps its own world-facing frame, including its top-left metal light.
-    if (dir < 0) { ctx.translate(PLAYER_W, 0); ctx.scale(-1, 1); }
-    // Keep the original compact, dark track housing and plain wheel faces.
-    ctx.fillStyle = grad.track;
-    roundRect(ctx, 1.3, 18.3, 19.4, 6.8, 2.2, true);
-    ctx.strokeStyle = '#050606';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = '#262d28';
-    roundRect(ctx, 2.2, 19.0, 17.6, 5.5, 1.6, true);
-
-    // A short shutter exposure on the links suppresses the wagon-wheel
-    // reversal that a tiny, repeating pattern produces at driving speed.
-    var exposure = Math.min(pitch, Math.abs(a.frameTravel) * 0.65);
-    var blur = Math.max(0, Math.min(1, (exposure / pitch - 0.12) / 0.5));
-    var samples = blur > 0 ? 5 : 1;
-    var alpha = ctx.globalAlpha;
-    for (var sample = 0; sample < samples; sample++) {
-      var weight = sample === 0 ? 1 - blur : blur / 4;
-      if (weight <= 0) continue;
-      var offset = sample === 0 ? 0 : ((sample - 1) / 3 - 0.5) * exposure * (a.frameTravel < 0 ? -1 : 1);
-      ctx.globalAlpha = alpha * weight;
-      for (var link = 0; link < PLAYER_TRACK_LINKS; link++) {
-        drawPlayerTrackLink(ctx, link * pitch + a.travel + offset, pitch);
-      }
-    }
-    ctx.globalAlpha = alpha;
-    var detail = 1 / (1 + Math.pow(Math.abs(a.frameTravel) / 1.65, 2));
-    for (var wheel = 0; wheel < 5; wheel++) {
-      var wx = 4.0 + wheel * 3.5;
-      ctx.fillStyle = '#090a0a';
-      ctx.beginPath(); ctx.arc(wx, 22.0, 1.65, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#525a50';
-      ctx.beginPath(); ctx.arc(wx, 22.0, 0.72, 0, Math.PI * 2); ctx.fill();
-      // A tiny hub slot conveys slow rotation, without visible spokes or rims.
-      ctx.save(); ctx.translate(wx, 22.0); ctx.rotate(a.roadAngle);
-      ctx.globalAlpha = alpha * detail * 0.35;
-      ctx.fillStyle = '#262d28';
-      ctx.fillRect(-0.43, -0.09, 0.86, 0.18);
-      ctx.restore();
-    }
-    if (a.snow || a.sand) {
-      roundRect(ctx, 2.2, 19.0, 17.6, 5.5, 1.6, false);
-      if (a.snow) { ctx.globalAlpha = alpha * a.snow; ctx.fillStyle = grad.snow; ctx.fill(); }
-      if (a.sand) { ctx.globalAlpha = alpha * a.sand; ctx.fillStyle = grad.sand; ctx.fill(); }
-    }
-    ctx.restore();
+    // Each hull has its own belt length and sprocket radius. Wrap the
+    // distance when drawing so upgrades share one continuous odometer.
+    a.travel += moved;
   }
 
   // The rig body draw pass (track bed, hull, cupola, stack, lamp), factored
@@ -470,8 +387,9 @@
   // draw path with an angle + alpha override. Expects the caller to have set
   // up the full body transform (translate + tilt + squash + flip); the drill
   // assembly is NOT part of this pass, it stays world-space in drawPlayer.
-  function drawPlayerRigBody(ctx, t, suspension, motion, tracks, dir, lamp, finish) {
+  function drawPlayerRigBody(ctx, t, suspension, motion, tracks, dir, lamp, finish, tool) {
     finish = finish || hullFinish();
+    if (tool == null) tool = upgrades.drillLevel;
     var pgrad = ensurePlayerGrads(ctx, finish);
 
     // Rigid running gear stays planted while the sprung hull settles.
@@ -521,10 +439,12 @@
     ctx.lineWidth = 0.8;
     ctx.stroke();
 
-    ctx.fillStyle = '#0a0d0c';
-    roundRect(ctx, 8.0, 7.4, 7.2, 1.7, 0.7, true);
-    ctx.fillStyle = '#a8fbfe';
-    ctx.fillRect(8.4, 7.4, 6.4, 1.65);
+    ctx.fillStyle = '#111c21';
+    roundRect(ctx, 7.78, 6.98, 7.75, 2.58, 1.26, true);
+    ctx.fillStyle = pgrad.visor;
+    roundRect(ctx, 8.17, 7.34, 6.97, 1.82, 0.89, true);
+    ctx.fillStyle = '#e3ffff';
+    roundRect(ctx, 8.96, 7.61, 2.21, 0.36, 0.18, true);
 
     // ----- Connected rear exhaust stack -----
     // The angled collector seats the pipe in the armor. Its lower/right
@@ -583,6 +503,9 @@
     ctx.ellipse(4, 0.85, 1.55, 0.6, 0, Math.PI, Math.PI * 1.62);
     ctx.stroke();
 
+    if (tool >= DRUM_TIER || finish.tier >= 4) drawCradle(ctx, finish.tier);
+    else drawFieldTrim(ctx, tool, finish.tier);
+
     // Small running light.
     var blink = (Math.sin(t * 4) + 1) * 0.5;
     ctx.fillStyle = 'rgba(255,70,58,' + (0.45 + blink * 0.45).toFixed(3) + ')';
@@ -607,6 +530,8 @@
     ctx.moveTo(3.0, 17.2); ctx.lineTo(4.35, 12.25);
     ctx.stroke();
     ctx.restore();
+
+    if (finish.tier >= 5) drawRolledGuard(ctx, motion);
 
     // Recess the amber lens in a dark hood. The glow sits behind the
     // rim, keeping the miner's silhouette intact against a close wall.

@@ -16,11 +16,13 @@
   // A parked, right-facing miner on the workbench. The shared body painter
   // takes its pose explicitly, independent of the rig out in the field.
   var shopDrillMount = {shift:0, dip:0, pitch:0};
-  var shopTracks = {travel:0, frameTravel:0, roadAngle:0};
+  var shopTracks = {travel:0, frameTravel:0};
   var shopLamp = {power:0.89, aim:-0.05};
   function drawShopDrill(g, level, cx, cy, width, height, spin, hullLevel, scoop) {
     var finish = hullFinish(hullLevel);
-    var reach = 25, angle = -0.13;
+    var screw = drillModel(level).auger;
+    var reach = screw ? Math.hypot(17.5, 3.7) : DRILL_STANDOFF + 2;
+    var angle = screw ? Math.atan2(3.7, 17.5) : -0.13;
     // Fit the wider assembly once, then undo only the body's extra
     // scale at the pivot so the preview matches the in-world hydraulics.
     var scale = Math.min(width / (scoop ? 36 : 23 + 22 * RIG_BODY_SCALE), height / (28 * RIG_BODY_SCALE));
@@ -28,12 +30,12 @@
     g.save();
     g.translate(cx, cy);
     g.scale(body, body);
-    g.translate(-11 - (scoop ? 4.5 : 11) / RIG_BODY_SCALE, -13);
+    g.translate(-11 - (scoop ? 4.5 : screw ? 8 : 11) / RIG_BODY_SCALE, -13);
     g.fillStyle = 'rgba(4,10,12,0.56)';
     g.beginPath();
     g.ellipse(11.2, 25.4, 10.8, 0.96, 0, 0, Math.PI * 2);
     g.fill();
-    drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp, finish);
+    drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp, finish, level);
     if (scoop) {
       g.translate(11, 26);
       g.scale(1 / RIG_BODY_SCALE, 1 / RIG_BODY_SCALE);
@@ -43,7 +45,7 @@
     }
     g.translate(17.8, 15.2);
     g.scale(1 / RIG_BODY_SCALE, 1 / RIG_BODY_SCALE);
-    drawMountedBore(g, level, reach, angle, angle, drillToothRadius(level), spin, null, finish);
+    drawMountedBore(g, level, reach, angle, angle, drillToothRadius(level), spin, null);
     g.restore();
   }
 

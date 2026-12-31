@@ -178,7 +178,7 @@
     // Start with the complete silhouette, right up to the neighbouring
     // tiles. No bevel or square outline around the back of the block.
     // Fracture starts on impact, even while the tracks are in the
-    // short hit pause. Keep the slower travel of the starter auger.
+    // short hit pause. Keep the slower travel of the starter drum.
     var release = Math.max(advance, Math.min(1, s.released / (s.model.travel + s.model.pause)));
     var split = mtnEase(.015, .27, release);
     if (split < 1) {
