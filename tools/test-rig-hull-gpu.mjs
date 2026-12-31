@@ -19,9 +19,9 @@ assert(Number.isInteger(debugPort) && debugPort >= 0 && debugPort <= 65535, 'DEB
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'sluice-rig-hull-gpu-'));
 const hullSource = fs.readFileSync(path.join(root, 'js/sluice/069-rig-hull.js'), 'utf8');
 const liquidSource = fs.readFileSync(path.join(root, 'js/liquid-wgpu.js'), 'utf8');
-const marker = '  window.LiquidWGPU = { create: create, stage: STAGE, last: null };';
+const marker = '  return api;';
 assert.equal(liquidSource.split(marker).length, 2, 'unique private export anchor');
-const servedSource = liquidSource.replace(marker, marker + `
+const servedSource = liquidSource.replace(marker, `
   window.__rigGPU = { buildBuffers:buildBuffers, buildCollidePipelines:buildCollidePipelines,
     uploadTerrainMask:uploadTerrainMask, writeGameParams:writeGameParams,
     writeSimParams:writeSimParams, runCollide:runCollide, readbackBuffer:readbackBuffer,
@@ -31,6 +31,7 @@ const servedSource = liquidSource.replace(marker, marker + `
     buildGridPipelines:buildGridPipelines, buildGrid:buildGrid,
     prepareSnowGrains:prepareSnowGrains, runSnowGrains:runSnowGrains,
     denseGrid:function(){LIQUID_SPARSE=0;} };
+  return api;
 `);
 new vm.Script(servedSource);
 

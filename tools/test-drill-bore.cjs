@@ -39,6 +39,7 @@ const r = 3, c = 5, left = c * side, top = r * side;
 function cut(dir, progress, radius) {
   const tile = game.world[r][c];
   game.recordDrillBore({drill:{r,c,dirVec:dir}, axis:.2, soil:tile.type === 'dirt',
+    model:{wheel:radius<=7.4}, grain:new Array(17).fill(.35),
     progress, radius, bite:1, feed:4 + 25 * progress - radius}, tile, progress);
   return game.drillBoreRows(r,c);
 }

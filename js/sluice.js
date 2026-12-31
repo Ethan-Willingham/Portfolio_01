@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.22.0';
+  var GAME_VERSION = 'v33.23.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -2117,10 +2117,12 @@
         getGameState: function () {
           var pl = null;
           if (player && !gameWon) {
-            // v24.125 — vx/vy feed the speed-scaled silhouette eject
-            // (writeGameParams gates LIQUID_PLAYER_EJECT by rig speed).
-            pl = { active: true, x: player.x, y: player.y, dir: player.dir,
-                   vx: player.vx || 0, vy: player.vy || 0, hull: rigContactHull(), fan: bathMode ? null : p4Fan };
+            // Use motion through the frame even when a landing, bank or
+            // wall has already stopped the drive at its end.
+            var sweep = rigMotion.owner === player && rigMotion.current ? rigMotion : null;
+            pl = { active: !LIQUID_DBG_NO_PLAYER, x: player.x, y: player.y, dir: player.dir,
+                   vx: sweep ? sweep.vx : 0, vy: sweep ? sweep.vy : 0, sweep: sweep, wet: player.waterFrac || 0, load: player.softLoad || 0,
+                   hull: rigContactHull(), fan: bathMode ? null : p4Fan };
           }
           var rk = { active: false, intensity: 0, exDirX: 0, exDirY: 0, nozzles: null };
           if (rocketIntensity > 0.02 && player && player.thrusting) {
@@ -5086,8 +5088,8 @@
     // need the override to survive this reset.
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
-    var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=1(?:&|$)/.test(window.location.search);
-    var winter = drifts || (SAVE_DISABLED && /[?&]blasts=1(?:&|$)/.test(window.location.search));
+    var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=([12])(?:&|$)/.exec(window.location.search);
+    var winter = !!drifts || (SAVE_DISABLED && /[?&]blasts=1(?:&|$)/.test(window.location.search));
     rainReset(winter || rainNewWorldEnabled(), winter || snowNewWorldEnabled());
     if (savedGrid) {
       // saveApply restores the lakes, weather, residents and lighting from
@@ -5099,7 +5101,7 @@
       if (typeof watershedGenerate === 'function') watershedGenerate();
       if (typeof valleyGenerate === 'function') valleyGenerate();
       rainSeedLakes();
-      if (drifts) driftStart = seedDrivingBanks();
+      if (drifts) driftStart = seedDrivingBanks(drifts[1] === '2');
       else snowSeedWorld();
       lightingInit();
     }
@@ -5485,7 +5487,10 @@
       // so compression cannot turn a narrow stream into full immersion.
       var wet = Math.max(0, Math.min(1, (n * particleArea - 0.12) / 0.53));
       wet = wet * wet * (3 - 2 * wet);
-      var flowX = rigWaterVX[b] / n, flowY = rigWaterVY[b] / n;
+      // The mirror stores pixels per liquid second. Compare both sides
+      // of the moving boundary in pixels per game second, as for residents.
+      var scale = LIQUID_TIMESCALE / n;
+      var flowX = rigWaterVX[b] * scale, flowY = rigWaterVY[b] * scale;
       coverage += wet; vx += flowX * wet; vy += flowY * wet;
       if (b % 6 === 0 || b % 6 === 5) {
         // Hydrostatic lift requires supported water. Fade it out as the
@@ -12861,17 +12866,14 @@
   // cutter dimensions stay in world units so the same tunnels still fit.
   var RIG_BODY_SCALE = 1.16;
 
-  // A head-height rounded crown joins a wide flat track base. Small attachments (pipe,
-  // lamp and moving drill) do not enlarge the body contact surface.
-  // The narrow crown leaves room for continuously rising sides inside the
-  // painted cab. Every side normal lifts material; there is no vertical skirt.
-  var RIG_HULL_LOCAL = [];
-  for (var rigCurveI = 0; rigCurveI <= 9; rigCurveI++) {
-    var rigCurveAngle = (162 - rigCurveI * 144 / 9) * Math.PI / 180;
-    RIG_HULL_LOCAL.push(11.5 + Math.cos(rigCurveAngle) * 2.4,
-      9 - Math.sin(rigCurveAngle) * 2.4);
-  }
-  RIG_HULL_LOCAL.push(18.5, 24.0, 3.5, 24.0);
+  // Follow the painted cupola into the sloping shoulders. Keep a small
+  // inset for the armour shake and a clear escape over each roller. The
+  // last two points are the pressure and shear contacts of the belt.
+  var RIG_HULL_LOCAL = [
+    7.46, 8.85, 8.4, 8.07, 9.4, 7.31, 10.6, 6.65, 12.25, 6.04,
+    13.48, 5.76, 14.4, 6.06, 14.81, 6.79, 15.19, 7.74, 15.46, 8.81,
+    18.21, 24.15, 3.79, 24.15
+  ];
   var rigHullCache = { n: RIG_HULL_LOCAL.length / 2, x: new Float64Array(12), y: new Float64Array(12),
     nx: new Float64Array(12), ny: new Float64Array(12) };
   var rigHullResult = { distance: 0, x: 0, y: 0, nx: 0, ny: 0 };
@@ -12881,7 +12883,10 @@
     if (y === undefined) y = player.y;
     var scale = playerBodyScale(), sx = scale.x, sy = scale.y;
     var tilt = player.bodyTiltRender || 0, dip = playerFxLandOffset(), dir = player.dir < 0 ? -1 : 1;
-    var h = rigHullCache;
+    return rigPoseHull(rigHullCache, x, y, dir, tilt, sx, sy, dip);
+  }
+
+  function rigPoseHull(h, x, y, dir, tilt, sx, sy, dip) {
     if (h.ox === x && h.oy === y && h.sx === sx && h.sy === sy && h.tilt === tilt && h.dip === dip && h.dir === dir) return h;
     h.ox = x; h.oy = y; h.sx = sx; h.sy = sy; h.tilt = tilt; h.dip = dip; h.dir = dir;
     var co = Math.cos(tilt), si = Math.sin(tilt), cx = PLAYER_W * 0.5, cy = PLAYER_H * 0.56;
@@ -12929,6 +12934,50 @@
     if (x < h.l - radius || x > h.r + radius || y < h.t - radius || y > h.b + radius) return false;
     return rigHullQuery(h, x, y).distance <= radius;
   }
+
+  // Keep a separate outline for intermediate fluid steps. Rendering,
+  // weather and slimes always see the current solved pose. Measure the
+  // sweep between solver visits, including frames shorter than one step.
+  var rigFluidStep = null;
+  var rigMotion = {
+    owner:null, dt:0, oldX:0, oldY:0, oldTilt:0, oldDip:0, oldSx:1, oldSy:1,
+    dx:0, dy:0, turn:0, vx:0, vy:0, omega:0, current:null,
+    pose:{ n:12, x:new Float64Array(12), y:new Float64Array(12),
+      nx:new Float64Array(12), ny:new Float64Array(12) },
+    sample:function (fraction) {
+      var h = this.current, left = 1 - fraction;
+      return rigPoseHull(this.pose, h.ox - this.dx * left, h.oy - this.dy * left,
+        h.dir, h.tilt - this.turn * left, h.sx + (this.oldSx - h.sx) * left,
+        h.sy + (this.oldSy - h.sy) * left, h.dip + (this.oldDip - h.dip) * left);
+    }
+  };
+  function rigMotionCommit() {
+    var m = rigMotion, h = m.current;
+    if (h) {
+      m.oldX = h.ox; m.oldY = h.oy; m.oldTilt = h.tilt;
+      m.oldDip = h.dip; m.oldSx = h.sx; m.oldSy = h.sy;
+    }
+    m.dt = 0;
+  }
+  function rigMotionCapture(dt) {
+    var m = rigMotion, h = m.current = rigContactHull();
+    m.dt += dt || 0;
+    var dx = h.ox - m.oldX, dy = h.oy - m.oldY;
+    // Never sweep through a scene change, a teleport or a stale idle gap.
+    if (m.owner !== player || m.world !== world || m.bath !== bathMode || !(m.dt > 0) ||
+        m.dt > .16 || Math.hypot(dx, dy) > Math.min(4 * TILE, 8 + 1120 * m.dt)) {
+      m.owner = player; m.world = world; m.bath = bathMode;
+      rigMotionCommit();
+      dx = dy = 0;
+    }
+    m.dx = dx; m.dy = dy; m.turn = h.tilt - m.oldTilt;
+    var rate = 1 / Math.max(.001, m.dt);
+    m.vx = Math.max(-600, Math.min(600, dx * rate));
+    m.vy = Math.max(-680, Math.min(1080, dy * rate));
+    m.omega = Math.max(-10, Math.min(10, m.turn * rate));
+  }
+
+  function rigLiquidHull() { return rigFluidStep || rigContactHull(); }
   /* ---- Collision ---- */
   // Return the tile data at world tile-coords (r, c). Returns:
   //   - 'wall'  for off-the-sides or below the Earth bottom (an absolute boundary)
@@ -13431,22 +13480,23 @@
 
   // Water and snow use the same inset curved cab and flat tracks as slimes.
   function liquidPointInMiner(x, y) {
-    return !!player && !gameWon && rigHullContains(rigContactHull(), x, y, 0);
+    return !!player && !gameWon && rigHullContains(rigLiquidHull(), x, y, 0);
   }
 
   // Moving rig contact must wake resting water immediately, even below the
   // general activity speed gate. Limit this work to the rig's swept footprint.
   var liquidRigLastX = null, liquidRigLastY = null, liquidRigTouch = false;
-  function liquidRigContactTick() {
+  function liquidRigContactTick(dt) {
     liquidRigTouch = false;
-    if (!player || gameWon || LIQUID_DBG_NO_PLAYER) { liquidRigLastX = null; return; }
+    if (!player || gameWon || LIQUID_DBG_NO_PLAYER) { liquidRigLastX = rigMotion.owner = rigMotion.current = null; return; }
+    rigMotionCapture(dt);
     var px = player.x, py = player.y;
     var ox = liquidRigLastX === null ? px : liquidRigLastX;
     var oy = liquidRigLastX === null ? py : liquidRigLastY;
     liquidRigLastX = px; liquidRigLastY = py;
     if (Math.abs(px - ox) + Math.abs(py - oy) > TILE * 4) { ox = px; oy = py; }
     var moving = Math.abs(px - ox) + Math.abs(py - oy) > 0.02;
-    var h = rigContactHull(), radius = LIQUID_CELL * LIQUID_PDELTA * 0.85;
+    var h = rigLiquidHull(), radius = LIQUID_CELL * LIQUID_PDELTA * 0.85;
     var l = h.l + Math.min(0, ox - px) - radius, r = h.r + Math.max(0, ox - px) + radius;
     var t = h.t + Math.min(0, oy - py) - radius, b = h.b + Math.max(0, oy - py) + radius;
     var swept = Math.max(1, Math.ceil(Math.hypot(px - ox, py - oy) / Math.max(1, radius)));
@@ -13472,7 +13522,7 @@
 
   function liquidMinerContains(x, y, radius) {
     if (!player || gameWon || LIQUID_DBG_NO_PLAYER) return false;
-    return rigHullContains(rigContactHull(), x, y, radius + 0.15);
+    return rigHullContains(rigLiquidHull(), x, y, radius + 0.15);
   }
   function liquidMinerExitClear(x, y, tx, ty, radius) {
     var steps = Math.max(1, Math.ceil(Math.hypot(tx - x, ty - y) / Math.max(1, radius)));
@@ -13483,11 +13533,16 @@
     }
     return true;
   }
-  function liquidProjectMiner(x, y, vx, vy, radius) {
+  function liquidProjectMiner(x, y, vx, vy, radius, grain) {
     if (!liquidMinerContains(x, y, radius)) return null;
-    var h = rigContactHull(), nearest = rigHullQuery(h, x, y);
-    var qx = nearest.x, qy = nearest.y, qnx = nearest.nx, qny = nearest.ny;
-    var best = Infinity, result = null, vlen = Math.hypot(player.vx, player.vy), pad = radius + 0.3;
+    var h = rigLiquidHull(), nearest = rigHullQuery(h, x, y);
+    var qx = nearest.x, qy = nearest.y, qnx = nearest.nx, qny = nearest.ny, nearestDistance = nearest.distance;
+    var pvx = player.vx, pvy = player.vy;
+    if (rigFluidStep) {
+      pvx = (rigMotion.vx - rigMotion.omega * (qy - h.oy - PLAYER_H * .56)) / LIQUID_TIMESCALE;
+      pvy = (rigMotion.vy + rigMotion.omega * (qx - h.ox - PLAYER_W * .5)) / LIQUID_TIMESCALE;
+    }
+    var best = Infinity, result = null, vlen = Math.hypot(pvx, pvy), pad = radius + 0.22;
     for (var face = -1; face < h.n; face++) {
       var tx, ty, nx, ny;
       if (face < 0) { tx = qx + qnx * pad; ty = qy + qny * pad; nx = qnx; ny = qny; }
@@ -13500,11 +13555,27 @@
       if (liquidMinerContains(tx, ty, radius)) continue;
       var dx = tx - x, dy = ty - y;
       // Prefer the advancing face, keeping terrain authoritative for exits.
-      var score = Math.hypot(dx, dy) - (vlen > 0.5 ? (dx * player.vx + dy * player.vy) / vlen * 0.65 : 0);
+      var score = Math.hypot(dx, dy) - (vlen > 0.5 ? (dx * pvx + dy * pvy) / vlen * 0.45 : 0);
       if (score >= best || !liquidMinerExitClear(x, y, tx, ty, radius)) continue;
-      var relative = Math.min(0, (vx - player.vx) * nx + (vy - player.vy) * ny);
-      best = score; result = [tx, ty, vx - nx * relative, vy - ny * relative];
+      best = score; result = [tx, ty, nx, ny];
+      if (face < 0 && nearestDistance >= 0) break;
     }
+    if (!result) return null;
+    nx = result[2]; ny = result[3];
+    if (rigFluidStep) {
+      pvx = (rigMotion.vx - rigMotion.omega * (result[1] - h.oy - PLAYER_H * .56)) / LIQUID_TIMESCALE;
+      pvy = (rigMotion.vy + rigMotion.omega * (result[0] - h.ox - PLAYER_W * .5)) / LIQUID_TIMESCALE;
+    }
+    var hit = Math.max(0, (pvx - vx) * nx + (pvy - vy) * ny), slide = 0;
+    if (grain) {
+      var grip = .10 * hit * Math.abs(nx) * (player.softLoad || 0);
+      slide = Math.max(-grip, Math.min(grip, (pvy - vy) * nx - (pvx - vx) * ny));
+    } else if (rigFluidStep) {
+      var width = Math.max(-1, Math.min(1, (result[0] - h.ox - PLAYER_W * .5) / 6));
+      slide = -ny * width * Math.min(hit, 260) * mtnEase(25, 175, pvy * ny) * .38;
+    }
+    result[2] = vx + nx * hit - ny * slide;
+    result[3] = vy + ny * hit + nx * slide;
     return result;
   }
 
@@ -13701,51 +13772,45 @@
   function liquidApplyPlayerGridWake(c, stepDt, h) {
     var gx = (liquidCellGX[c] + 0.5) * LIQUID_CELL;
     var gy = (liquidCellGY[c] + 0.5) * LIQUID_CELL;
-    if (rigHullContains(h, gx, gy, 0)) {
-      var contact = rigHullQuery(h, gx, gy), nx = contact.nx, ny = contact.ny;
-      // v24.125 — the silhouette coupling, two modes by rig speed (deadzone
-      // 8 px/s, full eject at 60 px/s). MOVING: the nearest-face eject
-      // clears water the miner plows through (its original job), scaled by
-      // speed. STATIC: in-silhouette cells PIN to the hull velocity — they
-      // hold splat mass but contain no particles and sit outside the
-      // terrain boundary handling, so under gravity they free-fall forever
-      // and G2P feeds that back as a perpetual jet at the hull base. The
-      // old unconditional 720 px/s² eject masked that with its own jet
-      // (~143 px/s along the floor) — between them, THE resting-pond
-      // firecracker pump: the jet's waves wake-burst sleeping clusters
-      // pond-wide. edit² liquid-wgpu gridWake (GameParams counts.zw carry
-      // the rig velocity; the kernel computes the same gate).
-      var pvm = Math.abs(player.vx) + Math.abs(player.vy);
-      var ejs = (pvm - 8) / 52;
-      if (ejs <= 0) {
-        // v25.14 — do NOT pin while the jets are firing. The pin is the
-        // resting-rig firecracker fix (in-silhouette splat cells free-fall
-        // forever and pump a jet at the hull base) — that scenario only
-        // exists with the rockets cold. A slow-moving THRUSTING rig (hover,
-        // scoot-start over shallow water) had every in-silhouette cell
-        // zeroed each substep, so plume velocity could never accumulate
-        // under the rig and thrust felt weirdly weak in thin water. With
-        // the plume active the water under the rig is churning anyway; let
-        // the resolved velocity + the rocket wake act. edit² liquid-wgpu
-        // gridWake (the kernel gates on gameP.rocket.x the same way).
-        if (rocketIntensity > 0.02 && player.thrusting) return;
-        // Below the deadzone pin to EXACT zero — a grounded/floating rig
-        // can idle with a small residual vx/vy (contact physics), and
-        // pinning cells to that re-injects a few px/s forever.
-        liquidCellVX[c] = 0;
-        liquidCellVY[c] = 0;
-        return;
-      }
-      if (ejs > 1) ejs = 1;
-      var eject = LIQUID_PLAYER_EJECT * ejs * stepDt / LIQUID_CELL;
-      liquidCellVX[c] += nx * eject;
-      liquidCellVY[c] += ny * eject;
+    var wet = player.waterFrac || 0, band = wet > .025 ? 19 : 1.6;
+    if (gx < h.l - band || gx > h.r + band || gy < h.t - band || gy > h.b + band) return;
+    var q = rigHullQuery(h, gx, gy);
+    if (q.distance >= band) return;
+    var vx = rigFluidStep ? rigMotion.vx - rigMotion.omega * (q.y - h.oy - PLAYER_H * .56) : player.vx;
+    var vy = rigFluidStep ? rigMotion.vy + rigMotion.omega * (q.x - h.ox - PLAYER_W * .5) : player.vy;
+    var speed = Math.hypot(vx, vy);
+    if (speed <= 8) {
+      // A parked hull pins only interior cells, leaving a firing jet free.
+      if (q.distance <= 0 && !(rocketIntensity > .02 && player.thrusting))
+        liquidCellVX[c] = liquidCellVY[c] = 0;
       return;
     }
-    // No drag ring outside the silhouette. The silhouette eject already
-    // handles displacement when the miner plows through water; a velocity-
-    // lerp toward the player just makes water ride along on top instead
-    // of slipping off, which is exactly the bug we don't want.
+    // Only the closing normal component displaces fluid. Tangential
+    // flow survives and the receding side can refill under pressure.
+    var scale = stepDt / (LIQUID_CELL * LIQUID_TIMESCALE);
+    var gate = mtnEase(8, 62, speed);
+    if (q.distance > 0 && wet > .025) {
+      var coverage = mtnEase(.2, 2.2, liquidCellMass[c] - liquidCellSnowMass[c]) * mtnEase(.025, .42, wet);
+      var strength = gate * coverage * (1 - mtnEase(6, 19, q.distance));
+      if (strength > 0 && liquidLineClear(q.x, q.y, gx, gy)) {
+        var dx = gx - (h.l + h.r) * .5, dy = gy - (h.t + h.b) * .5;
+        var r2 = Math.max(1, dx * dx + dy * dy), k = 2 * (dx * vx + dy * vy) / r2;
+        var trailing = mtnEase(-.25, .7, -(dx * vx + dy * vy) / (Math.sqrt(r2) * speed));
+        var falloff = Math.min(1, (103 + 120 * trailing) / r2) * scale;
+        // A stream moving with the hull has little relative flow to turn.
+        var slip = Math.hypot(liquidCellVX[c] - vx * scale, liquidCellVY[c] - vy * scale);
+        strength *= mtnEase(0, .65 * speed * scale, slip);
+        var blend = 1 - Math.exp(-stepDt * (32 + 20 * trailing) * strength);
+        liquidCellVX[c] += ((dx * k - vx) * falloff - liquidCellVX[c]) * blend;
+        liquidCellVY[c] += ((dy * k - vy) * falloff - liquidCellVY[c]) * blend;
+      }
+    }
+    var wall = (vx * q.nx + vy * q.ny) * scale;
+    var flow = liquidCellVX[c] * q.nx + liquidCellVY[c] * q.ny;
+    var share = gate * Math.max(0, Math.min(1, (1.6 - q.distance) / 2.5));
+    var impulse = Math.min(LIQUID_PLAYER_EJECT * scale, Math.max(0, wall - flow)) * share;
+    liquidCellVX[c] += impulse * q.nx;
+    liquidCellVY[c] += impulse * q.ny;
   }
 
   function liquidApplyRocketGridWake(c, stepDt, ed, nozzles) {
@@ -13781,9 +13846,18 @@
       if (!liquidLineClear(base.x, base.y, gx, gy)) continue;
       var mouthBoost = alongPos < 18 ? 1.35 : 1;
       var falloff = (1 - alongPos / (TILE * 5.5)) * (1 - perp / cone) * mouthBoost;
-      var force = 560 * rocketIntensity * falloff * stepDt / LIQUID_CELL * liquidShare;
-      wakeVX += ed.x * force;
-      wakeVY += ed.y * force;
+      var ax = ed.x + (dx - ed.x * along) * .43 / cone;
+      var ay = ed.y + (dy - ed.y * along) * .43 / cone;
+      var norm = Math.max(.001, Math.hypot(ax, ay));
+      ax /= norm; ay /= norm;
+      var speed = (165 + 120 * rocketIntensity) / (1 + alongPos * .023);
+      var transfer = 1 - Math.exp(-stepDt * 20 * rocketIntensity * falloff);
+      var flow = (liquidCellVX[c] + wakeVX) * ax + (liquidCellVY[c] + wakeVY) * ay;
+      var kick = transfer * Math.max(0, speed * stepDt / LIQUID_CELL - flow) * (1 - grains);
+      // Keep the dry part of a fallback cell on the snow response.
+      var dry = isMobile ? .013 * grains * 560 * rocketIntensity * falloff * stepDt / LIQUID_CELL : 0;
+      wakeVX += ax * kick + ed.x * dry;
+      wakeVY += ay * kick + ed.y * dry;
     }
     liquidCellVX[c] += wakeVX;
     liquidCellVY[c] += wakeVY;
@@ -13932,10 +14006,19 @@
     // The rig stays fixed throughout this substep. Resolve the contact
     // hull and both banked nozzle anchors once for all occupied cells.
     // Disabling hull contact must leave the jets and fan independent.
-    var hull = player && !gameWon && !LIQUID_DBG_NO_PLAYER ? rigContactHull() : null;
+    var hull = player && !gameWon && !LIQUID_DBG_NO_PLAYER ? rigLiquidHull() : null;
     var firing = player && player.thrusting && rocketIntensity > 0.02;
     var exhaustDir = firing ? rocketExhaustDir() : null;
     var nozzles = firing ? rocketNozzles() : null;
+    if (firing && rigFluidStep) {
+      var turn = rigFluidStep.tilt - rigMotion.current.tilt, co = Math.cos(turn), si = Math.sin(turn);
+      exhaustDir = { x:-Math.sin(rigFluidStep.tilt), y:Math.cos(rigFluidStep.tilt) };
+      nozzles = nozzles.map(function (n) {
+        var x = n.x - player.x - PLAYER_W * .5, y = n.y - player.y - PLAYER_H * .56;
+        return {x:rigFluidStep.ox + PLAYER_W * .5 + x * co - y * si,
+                y:rigFluidStep.oy + PLAYER_H * .56 + y * co + x * si};
+      });
+    }
     var blowing = firing || p4Fan.power;
     // phase 2 — grid viscosity (anti-phase oscillation cancels, uniform
     // flow passes through), then wakes + boundary on the blended velocity.
@@ -14285,7 +14368,7 @@
     // Reject distant particles before probing the curved miner boundary.
     var nearMiner = false;
     if (player && !gameWon) {
-      var hull = rigContactHull();
+      var hull = rigLiquidHull();
       nearMiner = x >= hull.l - r && x <= hull.r + r && y >= hull.t - r && y <= hull.b + r;
     }
     if (nearMiner) {
@@ -14446,6 +14529,11 @@
     return dir * Math.min(r * 0.5, dt * (6 + 18 * slope));
   }
 
+  function liquidRockRing(x, y, r) {
+    return liquidWorldSolidAt(x, y + r) || liquidWorldSolidAt(x - r, y) ||
+      liquidWorldSolidAt(x + r, y) || liquidWorldSolidAt(x, y - r);
+  }
+
   function liquidMoveParticle(i, dt) {
     var r = LIQUID_CELL * LIQUID_PDELTA * 0.85;
     var bounce = liquidType[i] === 5 ? LIQUID_SNOW_BOUNCE : liquidType[i] === 1 ? LIQUID_BOUNCE_OIL : LIQUID_BOUNCE_WATER;
@@ -14471,25 +14559,25 @@
         var mt = moveI / moveN;
         var sampleX = prevX + moveDX * mt;
         var sampleY = prevY + moveDY * mt;
-        if (liquidSolidAt(sampleX, sampleY, r)) {
+        if (liquidRockRing(sampleX, sampleY, r)) {
           x = clearX; y = clearY; moveHit = true; break;
         }
         clearX = sampleX; clearY = sampleY;
       }
-    } else if (liquidSolidAt(x, y, r)) {
+    } else if (liquidRockRing(x, y, r)) {
       x = prevX; y = prevY; moveHit = true;
     }
     if (moveHit) {
       vx *= -bounce;
       vy *= -bounce;
       liquidAeration[i] = Math.min(1, liquidAeration[i] + 0.12);
-      if (liquidSolidAt(x, y, r) && !liquidMinerContains(x, y, r)) {
+      if (liquidRockRing(x, y, r) && !liquidMinerContains(x, y, r)) {
         var nudges = LIQ_NUDGES;
         for (var ni = 0; ni < 8; ni++) {
           var n = nudges[ni];
           var nx0 = x + n[0] * r * 0.9;
           var ny0 = y + n[1] * r * 0.9;
-          if (!liquidSolidAt(nx0, ny0, r)) {
+          if (!liquidRockRing(nx0, ny0, r)) {
             x = nx0;
             y = ny0;
             break;
@@ -14506,8 +14594,10 @@
         liquidSleeping[i] = 0; liquidRestFrames[i] = 0;
       }
     }
-    var projected = liquidProjectMiner(x, y, vx, vy, r);
+    var projected = liquidProjectMiner(x, y, vx, vy, r, liquidType[i] === 5);
     if (projected) {
+      var churn = mtnEase(35, 255, Math.hypot(projected[2] - vx, projected[3] - vy));
+      liquidAeration[i] = Math.min(1, liquidAeration[i] + .21 * churn);
       x = projected[0]; y = projected[1]; vx = projected[2]; vy = projected[3];
       liquidSleeping[i] = 0; liquidRestFrames[i] = 0;
     }
@@ -15175,7 +15265,9 @@
       if (stepDt > dt * 1.5) liquidDbgHeartbeat = 45;
     }
     liquidDbgLastDtMs = stepDt * 1000;
+    var beforeRigStep = liquidWGPU.simulationClock;
     liquidWGPU.update(stepDt);
+    if (liquidWGPU.simulationClock !== beforeRigStep) rigMotionCommit();
   }
 
   function updateLiquids(dt) {
@@ -15239,7 +15331,7 @@
     // v24.145 — drive the water state machine (calm ramp + freeze latch)
     // before either solver path runs; uses the REAL frame dt, not the
     // debug-kit injected one (state timers are wall-clock).
-    liquidRigContactTick();
+    liquidRigContactTick(dt);
     bombCollectWaterWakes();
     liquidStateTick(dt);
     // v24.150 — orphan wake (housekeeping; skipped while the whole body is
@@ -15361,6 +15453,7 @@
     var _lts;
     for (var s = 0; s < steps; s++) {
       if (s && isMobile && performance.now() >= cpuDeadline) break;
+      rigFluidStep = rigMotion.current ? rigMotion.sample((s + 1) / steps) : null;
       _lts = performance.now(); updateOilSuction(stepDt);   perfMark('liquids.oilSuck', _lts);
       liquidSkyBoundariesCPU();
       _lts = performance.now(); liquidP2G(stepDt);          perfMark('liquids.P2G', _lts);
@@ -15386,6 +15479,23 @@
       }
       perfMark('liquids.move', _lts);
     }
+    // A budget phone may finish fewer grid steps than requested.
+    // Clear only the final swept footprint in that case, so the next
+    // frame cannot begin with grains embedded in a moving chassis.
+    if (s < steps && rigMotion.current) {
+      rigFluidStep = rigMotion.sample(1);
+      var endHull = rigFluidStep;
+      for (var k = 0; k < liquidCount; k++) {
+        var x = liquidX[k], y = liquidY[k];
+        if (x < endHull.l - 2 || x > endHull.r + 2 || y < endHull.t - 2 || y > endHull.b + 2) continue;
+        var out = liquidProjectMiner(x, y, liquidVX[k], liquidVY[k], LIQUID_CELL * LIQUID_PDELTA * .85, liquidType[k] === 5);
+        if (!out) continue;
+        liquidX[k] = out[0]; liquidY[k] = out[1]; liquidVX[k] = out[2]; liquidVY[k] = out[3];
+        liquidSleeping[k] = liquidRestFrames[k] = 0;
+      }
+    }
+    rigFluidStep = null;
+    if (steps) rigMotionCommit();
     for (var fx = oilSuckFx.length - 1; fx >= 0; fx--) {
       oilSuckFx[fx].t -= dt;
       if (oilSuckFx[fx].t <= 0) oilSuckFx.splice(fx, 1);
@@ -28976,12 +29086,14 @@
 
   // ?drifts=1 is a disposable start west of the lake. Only initial
   // particles are specified. All subsequent motion is ordinary play.
-  function seedDrivingBanks() {
-    var start = (DECK_CENTER_COL - 69) * TILE, floor = SKY_ROWS * TILE;
+  // ?drifts=2 places the same approach at the west lake's edge.
+  function seedDrivingBanks(lakeside) {
+    var start = lakeside ? rainBasinSites()[1].left * TILE - 248 : (DECK_CENTER_COL - 69) * TILE;
+    var floor = SKY_ROWS * TILE;
     var step = snowContactRadius() * 2;
-    sandSeedBank(start + 355, 210, 34);
+    if (!lakeside) sandSeedBank(start + 355, 210, 34);
     sandSeedBank(start - 256, 205, 27);
-    for (var dx = -156; dx < 684; dx += step) {
+    for (var dx = -156; dx < (lakeside ? 246 : 684); dx += step) {
       var x = start + dx, col = Math.floor(x / TILE);
       if (!tileAt(SKY_ROWS, col) || !liquidWorldSolidAt(x, floor + 1)) continue;
       var h = Math.max(0, 34 - Math.abs(dx - 138) * .32, 17 - Math.abs(dx + 86) * .25,
@@ -59341,6 +59453,8 @@
     var cellRow = Math.ceil(COLS * TILE / 6) + 1, wetTop = rainContactBounds.cells === rain.cells ? rainContactBounds.min : -Infinity;
     var hl = hull ? hull.l : Infinity, hr = hull ? hull.r : -Infinity, ht = hull ? hull.t : Infinity, hb = hull ? hull.b : -Infinity;
     var sideR = COLS * TILE - 2, floorY = TOTAL_ROWS * TILE, blown = a.active;
+    var cx = (hl + hr) * .5, cy = (ht + hb) * .5;
+    var passing = hull && player && !drilling && (Math.abs(player.vx) + Math.abs(player.vy) > 24);
     for (var i = grains.length - 1; i >= 0; i--) {
       var p = grains[i], x = p.x, y = p.y, size = p.size, airX = 0, airY = 0, lift = 0;
       if (blown) {
@@ -59352,6 +59466,19 @@
             var f = ((iy + (c >> 1)) * a.w + ix + (c & 1)) * 4, share = (c & 1 ? fx : 1 - fx) * (c >> 1 ? fy : 1 - fy);
             airX += field[f] * share; airY += field[f + 1] * share; lift += field[f + 3] * share;
           }
+        }
+      }
+      // Air displaced by the passing cab bends a flake's approach
+      // before contact. Use relative wind, which side the flake is on
+      // and its own drag time. A rock face blocks this short wake.
+      if (passing && Math.abs(x - cx) < 38 && Math.abs(y - cy) < 38) {
+        var rx = x - cx, ry = y - cy, rr = rx * rx + ry * ry;
+        if (rr < 1444 && liquidLineClear(cx, cy, x, y)) {
+          var ux = player.vx - windX[i], uy = player.vy - windY[i];
+          var distance2 = Math.max(90, rr), along = 2 * (rx * ux + ry * uy) / distance2;
+          var coupling = Math.min(.92, 175 / distance2) * (1 - rr / 1444);
+          airX += (rx * along - ux) * coupling;
+          airY += (ry * along - uy) * coupling;
         }
       }
       // Light grains curl with the air. Bigger ones carry more momentum
@@ -102616,6 +102743,11 @@
     // No GPU wait and no extra copy when a resident already needs it.
     if (gpu && gpu.setSimParam && typeof trackGrainsNear !== 'undefined' && trackGrainsNear &&
         !bathMode && !gamePaused && !gameOver && !gameWon) wet = true;
+    // A moving rig can cross a pool between ordinary mirror snapshots.
+    // Share the resident readback when driving, plunging or jetting in water.
+    if (!wet && gpu && gpu.setSimParam && typeof player !== 'undefined' && player &&
+        !bathMode && !gamePaused && !gameOver && !gameWon && player.waterFrac > .01 &&
+        (player.thrusting || Math.abs(player.vx) + Math.abs(player.vy) > 8)) wet = true;
     // Restore the live user's setting, not the value when immersion began.
     // Switching GPU instances also releases the old request. Ordinary dry
     // frames never call setSimParam unless releasing a preceding wet request.

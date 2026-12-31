@@ -85,6 +85,30 @@ and settling over identical beds. Use `--left` to reverse the run.
 on a settled bed. It measures loft, center depth, grain conservation,
 takeoff and landing. The same mobile and CPU flags work here.
 
+## Moving hull, v33.23.0
+
+`rigMotionCapture` records travel since the last fluid solve. A short
+frame without a step leaves the start intact. The CPU and WebGPU
+sample the cab outline between poses, including bank angle and
+suspension. The final step meets the drawn hull. Large jumps and
+scene changes reset the sweep. Grains use game seconds. The liquid
+grid converts surface velocity to its own step units.
+
+Only the inward part of relative velocity is stopped at a moving face.
+Liquid pressure redirects flow around an immersed cab. The descending
+track base divides the water to either side, and water drains down the
+rounded shoulders during ascent. Overlapping exhaust cones approach a
+bounded speed. Powder feels belt friction, while loose grains and falling
+flakes turn with air displaced by the moving body. The projected terrain
+path still checks rock before accepting a contact correction.
+
+Run `node tools/sluice-rig-flow.mjs --shots` with `DUMP` outside the
+checkout for the pool and powder trials. Options include `--left`,
+`--mobile`, `--cpu` and `--dense`. The probe pairs each solver readback
+with the hull at its timestamp, then measures intrusion, wake refill,
+impact, launch and settling. The separate `test-rig-hull.cjs` and
+`test-rig-hull-gpu.mjs` checks cover the outline and its upload.
+
 ## Material tuning
 
 | Parameter | Value | Effect |

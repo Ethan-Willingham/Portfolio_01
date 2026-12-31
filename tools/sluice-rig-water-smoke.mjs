@@ -70,7 +70,8 @@ try{
     // An actual chamber, with deep open space for the waterfall case.
     await game(`window.__rigScene=function(kind){
       var r=SKY_ROWS+12,c=90;
-      for(var row=r-3;row<r+32;row++)for(var col=c-2;col<c+7;col++)
+      // Clear the whole ascent so a fully upgraded rig cannot hit a random ceiling.
+      for(var row=SKY_ROWS;row<r+32;row++)for(var col=c-2;col<c+7;col++)
         world[row][col]=(col>=c&&col<c+4&&row<r+(kind==='lake'?28:30))?null:{type:'stone',hp:ORES.stone.hp};
       terrainChunkCache={};terrainChunkCount=0;
       liquidCount=0;liquidOps.length=0;liquidOpsOverflow=true;liquidMutationSeq++;
@@ -123,8 +124,8 @@ try{
       streamWet=Math.max(streamWet,wet);await pause(8);
     }
     const stream=await game(`({distance:player.y-${streamStart},speed:player.vy})`);
-    assert(streamWet>.3&&stream.distance>710,'a live falling stream preserves near-free-fall descent');
     console.log('LIVE WATERFALL',JSON.stringify({...stream,peakWet:streamWet}));
+    assert(streamWet>.3&&stream.distance>710,'a live falling stream preserves near-free-fall descent');
     // Sampling budget with a busy liquid scene: include all 120k particles.
     const ms=await game(`(function(){var old=liquidCount;for(var i=old;i<LIQUID_MAX_PARTICLES;i++){
       liquidType[i]=0;liquidX[i]=0;liquidY[i]=0;}

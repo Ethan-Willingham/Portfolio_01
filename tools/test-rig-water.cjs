@@ -6,7 +6,7 @@ const state = fs.readFileSync('js/sluice/020-state.js', 'utf8');
 const sampler = source.slice(source.indexOf('  var rigWaterN ='), source.indexOf('  // ----- Fuel-to-surface'));
 const tuning = state.match(/  var WATER_RIG_(DRAG|BUOY) =[^;]+;/g).join('\n');
 function world() {
-  const w = { Math, Float32Array, PLAYER_W:22, PLAYER_H:26, LIQUID_CELL:2.5, LIQUID_PDELTA:.5,
+  const w = { Math, Float32Array, PLAYER_W:22, PLAYER_H:26, LIQUID_TIMESCALE:1, LIQUID_CELL:2.5, LIQUID_PDELTA:.5,
     player:{x:0,y:0,vx:0,vy:0}, liquidCount:0, liquidX:[],liquidY:[],liquidVX:[],liquidVY:[],liquidType:[] };
   vm.createContext(w); vm.runInContext(tuning + sampler,w); return w;
 }
@@ -47,6 +47,15 @@ for(const shift of [0,500]){
   assert.equal(w.player.vx,80+shift);assert.equal(w.player.vy,600+shift);
   assert.equal(w.playerWaterSample().buoy,0,'falling streams do not provide hydrostatic lift');
 }
+// A co-moving current must also match the rig on an accelerated liquid clock.
+const current=world();
+current.LIQUID_TIMESCALE=1.375;
+fill(current,{vx:80,vy:400});
+Object.assign(current.player,{vx:110,vy:550});
+current.applyPlayerWater(1/30,760);
+assert.equal(current.player.vx,110);
+assert.equal(current.player.vy,550);
+assert.equal(current.player.waterFlowVy,550);
 const a=world(),b=world();fill(a,{vx:50,vy:300});fill(b,{vx:550,vy:800});
 Object.assign(a.player,{vx:180,vy:700});Object.assign(b.player,{vx:680,vy:1200});
 a.applyPlayerWater(.05,0);b.applyPlayerWater(.05,0);

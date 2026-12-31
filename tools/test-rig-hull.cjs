@@ -181,3 +181,34 @@ for (const dir of [-1, 1]) for (const dip of [0, 0.5, 1.35])
       poses++;
     }
 console.log('PASS: ' + sampleCount + ' painted boundary probes, 28 suspension offsets, ' + poses + ' draw poses, convexity, normals and signed distance.');
+
+// A landing zeroes player.vy before the fluid visit. The sweep must still
+// contain the descent, even if the preceding frame banked its water time.
+Object.assign(w, { world:[], bathMode:false, TILE:32, dip:0, scale:{x:1,y:1} });
+Object.assign(w.player, { x:64,y:32,dir:1,vx:0,vy:0,bodyTiltRender:0 });
+w.rigMotionCapture(1/60);
+w.rigMotionCommit();
+w.player.x += 1; w.player.y += 3;
+w.rigMotionCapture(1/240);
+w.player.x += 3; w.player.y += 9; w.player.bodyTiltRender = .12;
+w.rigMotionCapture(3/240);
+const stroke = w.rigMotion;
+assert.equal(stroke.vy,720);
+assert.equal(stroke.vx,240);
+const halfway=stroke.sample(.5);
+assert.equal(halfway.ox,66);
+assert.equal(halfway.oy,38);
+assert.equal(halfway.tilt,.06);
+assert.equal(w.rigContactHull().oy,44,'sampling a substep never moves the visible rig');
+w.rigMotionCommit();
+w.rigMotionCapture(1/60);
+assert.equal(stroke.vy,0);
+assert.equal(stroke.omega,0);
+w.player.x+=8*w.TILE;
+w.rigMotionCapture(1/60);
+assert.equal(stroke.vx,0,'teleport made no fluid impulse');
+assert.equal(stroke.sample(0).ox,w.player.x);
+w.world=[];w.player.x+=4;
+w.rigMotionCapture(1/60);
+assert.equal(stroke.vx,0,'no wake across world resets');
+console.log('PASS: substep sweep, angle, stop, teleport and scene reset.');

@@ -243,6 +243,13 @@ recovery. Frames, inputs, snow/slime state, CPU costs and supported sampled GPU
 pass timings stay in the trace. `?perfrec=1` enables the controls and starts
 automatically. Keep the tab open until saving. See [PLAY_RECORDING.md](PLAY_RECORDING.md).
 
+**Lake crossing (v33.23.0)**. Use `?drifts=2` for an unsaved start on the
+snowy approach to the lake west of town. Drive right, drop into the
+water and use the jets to fly back over the bank. The hull follows
+the actual motion of the rig through each fluid step. Water curls
+around the cab, powder parts under the tracks and loose flakes follow
+the air as the miner passes. The Scoop is fitted in both practice starts.
+
 **Driving over snow and sand (v33.18.0)**. Powder compresses under the
 belt and rolls into a low ridge ahead of the rig. Sand shifts sideways
 and piles up closer to the tread. Packed material carries more weight. A quick

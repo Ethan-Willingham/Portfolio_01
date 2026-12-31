@@ -303,12 +303,14 @@
 
   // ?drifts=1 is a disposable start west of the lake. Only initial
   // particles are specified. All subsequent motion is ordinary play.
-  function seedDrivingBanks() {
-    var start = (DECK_CENTER_COL - 69) * TILE, floor = SKY_ROWS * TILE;
+  // ?drifts=2 places the same approach at the west lake's edge.
+  function seedDrivingBanks(lakeside) {
+    var start = lakeside ? rainBasinSites()[1].left * TILE - 248 : (DECK_CENTER_COL - 69) * TILE;
+    var floor = SKY_ROWS * TILE;
     var step = snowContactRadius() * 2;
-    sandSeedBank(start + 355, 210, 34);
+    if (!lakeside) sandSeedBank(start + 355, 210, 34);
     sandSeedBank(start - 256, 205, 27);
-    for (var dx = -156; dx < 684; dx += step) {
+    for (var dx = -156; dx < (lakeside ? 246 : 684); dx += step) {
       var x = start + dx, col = Math.floor(x / TILE);
       if (!tileAt(SKY_ROWS, col) || !liquidWorldSolidAt(x, floor + 1)) continue;
       var h = Math.max(0, 34 - Math.abs(dx - 138) * .32, 17 - Math.abs(dx + 86) * .25,

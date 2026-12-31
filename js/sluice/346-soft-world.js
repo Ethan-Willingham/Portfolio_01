@@ -36,6 +36,11 @@
     // No GPU wait and no extra copy when a resident already needs it.
     if (gpu && gpu.setSimParam && typeof trackGrainsNear !== 'undefined' && trackGrainsNear &&
         !bathMode && !gamePaused && !gameOver && !gameWon) wet = true;
+    // A moving rig can cross a pool between ordinary mirror snapshots.
+    // Share the resident readback when driving, plunging or jetting in water.
+    if (!wet && gpu && gpu.setSimParam && typeof player !== 'undefined' && player &&
+        !bathMode && !gamePaused && !gameOver && !gameWon && player.waterFrac > .01 &&
+        (player.thrusting || Math.abs(player.vx) + Math.abs(player.vy) > 8)) wet = true;
     // Restore the live user's setting, not the value when immersion began.
     // Switching GPU instances also releases the old request. Ordinary dry
     // frames never call setSimParam unless releasing a preceding wet request.

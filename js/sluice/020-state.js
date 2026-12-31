@@ -719,10 +719,12 @@
         getGameState: function () {
           var pl = null;
           if (player && !gameWon) {
-            // v24.125 — vx/vy feed the speed-scaled silhouette eject
-            // (writeGameParams gates LIQUID_PLAYER_EJECT by rig speed).
-            pl = { active: true, x: player.x, y: player.y, dir: player.dir,
-                   vx: player.vx || 0, vy: player.vy || 0, hull: rigContactHull(), fan: bathMode ? null : p4Fan };
+            // Use motion through the frame even when a landing, bank or
+            // wall has already stopped the drive at its end.
+            var sweep = rigMotion.owner === player && rigMotion.current ? rigMotion : null;
+            pl = { active: !LIQUID_DBG_NO_PLAYER, x: player.x, y: player.y, dir: player.dir,
+                   vx: sweep ? sweep.vx : 0, vy: sweep ? sweep.vy : 0, sweep: sweep, wet: player.waterFrac || 0, load: player.softLoad || 0,
+                   hull: rigContactHull(), fan: bathMode ? null : p4Fan };
           }
           var rk = { active: false, intensity: 0, exDirX: 0, exDirY: 0, nozzles: null };
           if (rocketIntensity > 0.02 && player && player.thrusting) {

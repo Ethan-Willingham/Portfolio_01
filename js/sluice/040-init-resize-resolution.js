@@ -38,8 +38,8 @@
     // need the override to survive this reset.
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
-    var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=1(?:&|$)/.test(window.location.search);
-    var winter = drifts || (SAVE_DISABLED && /[?&]blasts=1(?:&|$)/.test(window.location.search));
+    var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=([12])(?:&|$)/.exec(window.location.search);
+    var winter = !!drifts || (SAVE_DISABLED && /[?&]blasts=1(?:&|$)/.test(window.location.search));
     rainReset(winter || rainNewWorldEnabled(), winter || snowNewWorldEnabled());
     if (savedGrid) {
       // saveApply restores the lakes, weather, residents and lighting from
@@ -51,7 +51,7 @@
       if (typeof watershedGenerate === 'function') watershedGenerate();
       if (typeof valleyGenerate === 'function') valleyGenerate();
       rainSeedLakes();
-      if (drifts) driftStart = seedDrivingBanks();
+      if (drifts) driftStart = seedDrivingBanks(drifts[1] === '2');
       else snowSeedWorld();
       lightingInit();
     }
@@ -437,7 +437,10 @@
       // so compression cannot turn a narrow stream into full immersion.
       var wet = Math.max(0, Math.min(1, (n * particleArea - 0.12) / 0.53));
       wet = wet * wet * (3 - 2 * wet);
-      var flowX = rigWaterVX[b] / n, flowY = rigWaterVY[b] / n;
+      // The mirror stores pixels per liquid second. Compare both sides
+      // of the moving boundary in pixels per game second, as for residents.
+      var scale = LIQUID_TIMESCALE / n;
+      var flowX = rigWaterVX[b] * scale, flowY = rigWaterVY[b] * scale;
       coverage += wet; vx += flowX * wet; vy += flowY * wet;
       if (b % 6 === 0 || b % 6 === 5) {
         // Hydrostatic lift requires supported water. Fade it out as the

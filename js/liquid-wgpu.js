@@ -538,14 +538,15 @@ window.LiquidWGPU = (function liquidEngine(compact) {
   var GS_RIG_POINTS = 16;
   // Leave every existing lane in place. Append the wave clocks and the
   // 96 first-hit distances sampled by Sluice at the instant rock opens.
-  var GS_WAVE_BASE = GS_RIG_BASE + 8 + GS_RIG_POINTS * 4;
+  var GS_MOTION = GS_RIG_BASE + 8 + GS_RIG_POINTS * 4;
+  var GS_WAVE_BASE = GS_MOTION + 4;
   var GS_RAYS = 96;
   var GS_RAY_BASE = GS_WAVE_BASE + GS_MAX_EXPLOSIONS * 4;
   var GS_PARAM_LANES = GS_RAY_BASE + GS_MAX_EXPLOSIONS * GS_RAYS;
   // Standalone solver fixtures can supply a player without the game's hull.
   // This inset reference mirrors 069-rig-hull.js; live play uploads its fully
   // transformed outline, including facing, squash, bank and suspension.
-  var DEFAULT_RIG_HULL = [9.217464360891633,8.258359213500126,9.5103098258679,7.657937031670207,9.957309736752306,7.161493336514453,10.52383205661808,6.807490901657758,11.165984557695843,6.623356635020231,11.834015442304157,6.623356635020231,12.47616794338192,6.807490901657758,13.042690263247694,7.161493336514453,13.4896901741321,7.657937031670207,13.782535639108367,8.258359213500126,18.5,24,3.5,24];
+  var DEFAULT_RIG_HULL = [7.46,8.85,8.4,8.07,9.4,7.31,10.6,6.65,12.25,6.04,13.48,5.76,14.4,6.06,14.81,6.79,15.19,7.74,15.46,8.81,18.21,24.15,3.79,24.15];
   // v26.13 — one immutable GameParams uniform per fixed water substep.
   // A single buffer cannot be rewritten between command buffers that are
   // batched into one queue.submit: every pass would see the final write.
@@ -1284,14 +1285,21 @@ window.LiquidWGPU = (function liquidEngine(compact) {
       if (gs) {
       // player vec4 — lanes 0-3: (active, worldX, worldY, dir).
       var pl = gs.player;
+      var sweep = pl && pl.active && pl.sweep;
+      var pose = sweep ? sweep.sample((liveSlot + 1) / slots) : null;
+      var shiftX = pose ? pose.ox - pl.x : 0, shiftY = pose ? pose.oy - pl.y : 0;
       if (pl && pl.active) {
         gh[0] = 1;
-        gh[1] = (pl.x || 0) - (pl.vx || 0) * backTime;
-        gh[2] = (pl.y || 0) - (pl.vy || 0) * backTime;
+        gh[1] = pose ? pose.ox : (pl.x || 0) - (pl.vx || 0) * backTime;
+        gh[2] = pose ? pose.oy : (pl.y || 0) - (pl.vy || 0) * backTime;
+        gh[GS_MOTION] = pl.wet || 0;
+        gh[GS_MOTION+1] = pl.load || 0;
+        gh[GS_MOTION + 2] = sweep ? sweep.omega : 0;
+        gh[GS_MOTION + 3] = sweep ? 1 / LIQUID_TIMESCALE : 1;
         gh[3] = (pl.dir < 0) ? -1 : 1;
       }
       if (pl && pl.active) {
-        var hull = pl.hull, hn = hull ? Math.min(GS_RIG_POINTS, hull.n) : DEFAULT_RIG_HULL.length / 2;
+        var hull = pose || pl.hull, hn = hull ? Math.min(GS_RIG_POINTS, hull.n) : DEFAULT_RIG_HULL.length / 2;
         var hl = Infinity, ht = Infinity, hr = -Infinity, hb = -Infinity;
         gh[GS_RIG_BASE] = hn;
         if(pl.fan && pl.fan.power){
@@ -1310,7 +1318,7 @@ window.LiquidWGPU = (function liquidEngine(compact) {
             hx = (pl.x || 0) + (hd < 0 ? LIQUID_PLAYER_W - lx : lx); hy = (pl.y || 0) + ly;
             hnx = ey / len * hd; hny = -ex / len * hd;
           }
-          hx -= (pl.vx || 0) * backTime; hy -= (pl.vy || 0) * backTime;
+          if (!pose) { hx -= (pl.vx || 0) * backTime; hy -= (pl.vy || 0) * backTime; }
           var lane = GS_RIG_BASE + 8 + hi * 4;
           gh[lane] = hx; gh[lane + 1] = hy; gh[lane + 2] = hnx; gh[lane + 3] = hny;
           hl = Math.min(hl, hx); hr = Math.max(hr, hx); ht = Math.min(ht, hy); hb = Math.max(hb, hy);
@@ -1324,15 +1332,20 @@ window.LiquidWGPU = (function liquidEngine(compact) {
       if (rk && rk.active) {
         gh[4] = 1;
         gh[5] = rk.intensity || 0;
-        gh[6] = rk.exDirX || 0;
-        gh[7] = rk.exDirY || 0;
+        var angle = pose ? pose.tilt - sweep.current.tilt : 0;
+        var co = Math.cos(angle), si = Math.sin(angle);
+        gh[6] = (rk.exDirX || 0) * co - (rk.exDirY || 0) * si;
+        gh[7] = (rk.exDirX || 0) * si + (rk.exDirY || 0) * co;
         var noz = rk.nozzles || [];
         nozN = noz.length;
         if (nozN > GS_MAX_NOZZLES) nozN = GS_MAX_NOZZLES;
         // nozzles array<vec4,4> — lanes 12-27, (x, y, _, _) per nozzle.
         for (var n = 0; n < nozN; n++) {
-          gh[12 + n * 4]     = noz[n].x || 0;
-          gh[12 + n * 4 + 1] = noz[n].y || 0;
+          var x = noz[n].x || 0, y = noz[n].y || 0;
+          var armX = pose ? x - pl.x - LIQUID_PLAYER_W * .5 : 0;
+          var armY = pose ? y - pl.y - LIQUID_PLAYER_H * .56 : 0;
+          gh[12 + n * 4]     = x + shiftX + (co - 1) * armX - si * armY;
+          gh[12 + n * 4 + 1] = y + shiftY + (co - 1) * armY + si * armX;
         }
       }
       // explosions array<vec4,8> — lanes 28-59, (cx, cy, r, blastScale).
@@ -4793,6 +4806,7 @@ struct GameParams {
   rigMeta : vec4<f32>,
   rigBounds : vec4<f32>,
   rigPts : array<vec4<f32>, ${GS_RIG_POINTS}>, // world x/y and outward edge normal
+  motion : vec4f, // immersed fraction, tread load, angular speed, liquid seconds conversion
   waves : array<vec4f, ${GS_MAX_EXPLOSIONS}>, // age, travel time, immersion, host seconds per step
   rays : array<vec4f, ${GS_MAX_EXPLOSIONS * GS_RAYS / 4}>,
 };
@@ -4835,6 +4849,12 @@ const PLAYER_EJECT : f32 = ${LIQUID_PLAYER_EJECT};
 const PLAYER_W : f32 = ${LIQUID_PLAYER_W};
 const PLAYER_H : f32 = ${LIQUID_PLAYER_H};
 
+// The surface has a normal speed even when just banking. Grid and
+// particle projection use the same boundary motion at the point of touch.
+fn minerMotion(at:vec2f) -> vec2f {
+  let arm=at-gameP.player.yz-vec2f(PLAYER_W*.5,PLAYER_H*.56);
+  return gameP.counts.zw+gameP.motion.z*vec2f(-arm.y,arm.x);
+}
 struct MinerContact { point : vec2<f32>, normal : vec2<f32>, distance : f32, };
 fn minerContact(p : vec2<f32>) -> MinerContact {
   var q : MinerContact;
@@ -5153,9 +5173,8 @@ fn bowlProject(point:vec4f,r:f32)->vec4f {
    * Stage-4 velocity+gravity core is untouched.
    *
    * Faithful-port notes:
-   *  - player wake: eject along the nearest face of the transformed rig
-   *    outline containing the cell centre. Identical math to
-   *    the CPU; no outside-silhouette drag ring (the CPU has none either).
+   *  - player wake: cancel inward relative motion on the hull and
+   *    turn bulk water around immersed metal, matching the CPU solver.
    *  - rocket wake: per-nozzle cone push along the exhaust direction.
    *    v15.1 — the CPU's liquidLineClear terrain occlusion test is now
    *    ported too (wakeLineClear + the terrain mask at binding 12, with
@@ -5243,39 +5262,46 @@ fn gridWake(c : u32, cgx : i32, cgy : i32) {
   let wy = (f32(cgy) + 0.5) * CELL;
   let stepDt = gp.stepDt;
 
-  // --- player wake — miner-silhouette coupling (v24.125) ---
-  // counts.zw carry the rig velocity. Moving: nearest-face eject scaled by
-  // speed (deadzone 8 px/s, full at 60 px/s) clears plowed water. Static:
-  // in-silhouette cells PIN to the hull velocity — they hold splat mass
-  // but contain no particles and sit outside the terrain boundary
-  // handling, so under gravity they free-fall forever and G2P feeds that
-  // back as a perpetual jet at the hull base (the resting-pond
-  // firecracker pump). edit² sluice.js 070 liquidApplyPlayerGridWake.
-  if (gameP.player.x > 0.5) {
-    if (pointInMiner(wx, wy)) {
-      let pvx = gameP.counts.z;
-      let pvy = gameP.counts.w;
-      let ejs = clamp((abs(pvx) + abs(pvy) - 8.0) / 52.0, 0.0, 1.0);
-      if (ejs > 0.0) {
-        let n = minerContact(vec2<f32>(wx, wy)).normal;
-        let nx = n.x; let ny = n.y;
-        let eject = PLAYER_EJECT * ejs * stepDt / CELL;
-        cellVelX[c] = cellVelX[c] + nx * eject;
-        cellVelY[c] = cellVelY[c] + ny * eject;
-      } else {
-        // Static rig — rigid-boundary pin to EXACT zero (an idle rig can
-        // carry a small residual contact vx/vy; pinning to it would
-        // re-inject a few px/s forever). v25.14 — but NOT while the jets
-        // fire: the pin is the resting-rig firecracker fix, and zeroing
-        // in-silhouette cells every substep kept plume velocity from ever
-        // accumulating under a slow-moving thrusting rig (weak-feeling
-        // thrust over thin water). edit² sluice.js 070
-        // liquidApplyPlayerGridWake.
-        if (gameP.rocket.x < 0.5) {
-          cellVelX[c] = 0.0;
-          cellVelY[c] = 0.0;
+  // No through-flow on the moving surface. In bulk water the nearby
+  // pressure disturbance turns the stream around the shoulders and
+  // closes behind the cab (local potential flow around a cylinder).
+  let at=vec2f(wx,wy);
+  let wet=gameP.motion.x;
+  let band=select(1.6,19.,wet>.025);
+  if(gameP.player.x>.5 && gameP.rigMeta.x>=3. &&
+      all(at>=gameP.rigBounds.xy-vec2f(band)) && all(at<=gameP.rigBounds.zw+vec2f(band))){
+    let q=minerContact(at);
+    let pv=minerMotion(q.point);
+    let speed=length(pv);
+    if(speed<=8.){
+      if(q.distance<=0. && gameP.rocket.x<.5){
+        cellVelX[c]=0.;cellVelY[c]=0.;
+      }
+    }else if(q.distance<band){
+      let scale=stepDt/CELL*gameP.motion.w;
+      var v=vec2f(cellVelX[c],cellVelY[c]);
+      let gate=smoothstep(8.,62.,speed);
+      if(q.distance>0. && wet>.025){
+        let mass=f32(atomicLoad(&cellMass[c]))/FIXED_SCALE;
+        let coverage=smoothstep(.2,2.2,mass)*smoothstep(.025,.42,wet);
+        let arm=at-(gameP.rigBounds.xy+gameP.rigBounds.zw)*.5;
+        let r2=max(1.,dot(arm,arm));
+        let strength=gate*coverage*(1.-smoothstep(6.,19.,q.distance));
+        if(strength>0. && wakeLineClear(q.point.x,q.point.y,wx,wy)){
+          // Water closing behind the receding side has a longer
+          // return path than the pressure shoulder ahead of the hull.
+          let trailing=smoothstep(-.25,.7,-dot(arm,pv)*inverseSqrt(r2)/speed);
+          let wrap=(2.*dot(arm,pv)/r2*arm-pv)*min(1.,(103.+120.*trailing)/r2)*scale;
+          let slip=smoothstep(0.,.65*speed*scale,length(v-pv*scale));
+          let blend=1.-exp(-stepDt*(32.+20.*trailing)*strength*slip);
+          v+=blend*(wrap-v);
         }
       }
+      let wall=dot(pv,q.normal)*scale;
+      let flow=dot(v,q.normal);
+      let share=gate*clamp((1.6-q.distance)/2.5,0.,1.);
+      v+=q.normal*(clamp(wall-flow,0.,PLAYER_EJECT*scale)*share);
+      cellVelX[c]=v.x;cellVelY[c]=v.y;
     }
   }
 
@@ -5473,9 +5499,16 @@ fn gridWake(c : u32, cgx : i32, cgy : i32) {
       var mouthBoost : f32 = 1.0;
       if (alongPos < 18.0) { mouthBoost = 1.35; }
       let falloff = (1.0 - alongPos / 176.0) * (1.0 - perp / cone) * mouthBoost;
-      let force = 560.0 * intensity * falloff * stepDt / CELL * liquidShare;
-      wakeVX = wakeVX + edx * force;
-      wakeVY = wakeVY + edy * force;
+      // Entrain toward a finite exhaust speed. A second nozzle can
+      // cover more water without doubling the velocity of the first.
+      let ax=vec2f(edx,edy);
+      let off=vec2f(dx,dy)-ax*along;
+      let axis=normalize(ax+off*(.43/cone));
+      let v=vec2f(cellVelX[c]+wakeVX,cellVelY[c]+wakeVY);
+      let speed=(165.+120.*intensity)/(1.+alongPos*.023);
+      let transfer=1.-exp(-stepDt*20.*intensity*falloff*liquidShare);
+      let kick=transfer*max(0.,speed*stepDt/CELL-dot(axis,v));
+      wakeVX+=axis.x*kick;wakeVY+=axis.y*kick;
     }
     cellVelX[c] = cellVelX[c] + wakeVX;
     cellVelY[c] = cellVelY[c] + wakeVY;
@@ -6974,14 +7007,14 @@ fn minerExitClear(p : vec2<f32>, q : vec2<f32>, r : f32) -> bool {
   }
   return true;
 }
-fn projectMiner(p : vec2<f32>, vel : vec2<f32>, radius : f32) -> vec4<f32> {
+fn projectMiner(p : vec2<f32>, vel : vec2<f32>, radius : f32, grain : bool) -> vec4<f32> {
   if (!minerContains(p, radius)) { return vec4<f32>(p, vel); }
-  let pv = gameP.counts.zw;
+  let nearest = minerContact(p);
+  let pv = minerMotion(nearest.point) * select(gameP.motion.w, 1., grain);
   let vlen = length(pv);
   var best : f32 = 1e9;
   var result = vec4<f32>(p, vel);
-  let nearest = minerContact(p);
-  let pad = radius + 0.3;
+  let pad = radius + 0.22;
   let count = i32(gameP.rigMeta.x);
   for (var face : i32 = -1; face < count; face = face + 1) {
     var q = nearest.point + nearest.normal * pad;
@@ -6995,13 +7028,32 @@ fn projectMiner(p : vec2<f32>, vel : vec2<f32>, radius : f32) -> vec4<f32> {
     }
     if (minerContains(q, radius)) { continue; }
     var score = length(q - p);
-    if (vlen > 0.5) { score = score - dot(q - p, pv) / vlen * 0.65; }
+    if (vlen > 0.5) { score = score - dot(q - p, pv) / vlen * 0.45; }
     if (score >= best || !minerExitClear(p, q, radius)) { continue; }
-    let relative = min(0.0, dot(vel - pv, n));
     best = score;
-    result = vec4<f32>(q, vel - n * relative);
+    result = vec4<f32>(q, n);
+    if(face<0 && nearest.distance>=0.){break;}
   }
-  return result;
+  if(best==1e9){return vec4f(p,vel);}
+  let normal=result.zw;
+  let tangent=vec2f(-normal.y,normal.x);
+  let wall=minerMotion(result.xy)*select(gameP.motion.w,1.,grain);
+  let hit=max(0.,dot(wall-vel,normal));
+  var slide=0.;
+  if(grain){
+    // A loaded roller grips some of the powder that would otherwise
+    // slide freely up the entire side. Leave airborne contacts free.
+    let slip=dot(wall-vel,tangent);
+    let grip=.10*hit*abs(normal.x)*gameP.motion.y;
+    slide=clamp(slip,-grip,grip);
+  }else{
+    // Vertical impact squeezes water out at both ends of the flat
+    // shoe. An ascending dome divides the stream at the crown.
+    let width=clamp((result.x-gameP.player.y-PLAYER_W*.5)/6.,-1.,1.);
+    let impact=smoothstep(25.,175.,wall.y*normal.y);
+    slide=-normal.y*width*min(hit,260.)*impact*.38;
+  }
+  return vec4f(result.xy,vel+normal*hit+tangent*slide);
 }
 
 // v26.11 — guests left the terrain probe. v26.05 ran them through the
@@ -7018,6 +7070,10 @@ fn projectMiner(p : vec2<f32>, vel : vec2<f32>, radius : f32) -> vec4<f32> {
 // inside the miner silhouette (Stage 8 — the miner half is now ported).
 // Guests are NOT here (v26.11): a deforming moving boundary needs the
 // sweep treatment in main(), not static rollback.
+fn rockRing(x : f32, y : f32, r : f32) -> bool {
+  return terrainSolidAt(x,y+r) || terrainSolidAt(x-r,y) ||
+    terrainSolidAt(x+r,y) || terrainSolidAt(x,y-r);
+}
 fn solidRing(x : f32, y : f32, r : f32) -> bool {
   if (terrainSolidAt(x,     y + r) || pointInMiner(x,     y + r)) { return true; }
   if (terrainSolidAt(x - r, y    ) || pointInMiner(x - r, y    )) { return true; }
@@ -7112,7 +7168,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
       let mt = moveI / moveN;
       let sampleX = prevX + moveDX * mt;
       let sampleY = prevY + moveDY * mt;
-      if (solidRing(sampleX, sampleY, r)) {
+      if (rockRing(sampleX, sampleY, r)) {
         x = clearX;
         y = clearY;
         moveHit = true;
@@ -7122,7 +7178,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
       clearY = sampleY;
       moveI = moveI + 1.0;
     }
-  } else if (solidRing(x, y, r)) {
+  } else if (rockRing(x, y, r)) {
     x = prevX;
     y = prevY;
     moveHit = true;
@@ -7134,35 +7190,35 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     vx = vx * (-bounce);
     vy = vy * (-bounce);
     aux[i].y = min(1.0, auxv.y + 0.12);
-    if (solidRing(x, y, r) && !minerContains(vec2<f32>(x, y), r)) {
+    if (rockRing(x, y, r) && !minerContains(vec2<f32>(x, y), r)) {
       // 8 nudge directions (CPU LIQ_NUDGES order), first clear one wins.
       var nudged = false;
       let step = r * 0.9;
       var nx : f32; var ny : f32;
       // (0,-1)
       if (!nudged) { nx = x; ny = y - step;
-        if (!solidRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
+        if (!rockRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
       // (-1,0)
       if (!nudged) { nx = x - step; ny = y;
-        if (!solidRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
+        if (!rockRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
       // (1,0)
       if (!nudged) { nx = x + step; ny = y;
-        if (!solidRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
+        if (!rockRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
       // (0,1)
       if (!nudged) { nx = x; ny = y + step;
-        if (!solidRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
+        if (!rockRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
       // (-1,-1)
       if (!nudged) { nx = x - step; ny = y - step;
-        if (!solidRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
+        if (!rockRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
       // (1,-1)
       if (!nudged) { nx = x + step; ny = y - step;
-        if (!solidRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
+        if (!rockRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
       // (-1,1)
       if (!nudged) { nx = x - step; ny = y + step;
-        if (!solidRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
+        if (!rockRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
       // (1,1)
       if (!nudged) { nx = x + step; ny = y + step;
-        if (!solidRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
+        if (!rockRing(nx, ny, r)) { x = nx; y = ny; nudged = true; } }
     }
   }
 
@@ -7174,7 +7230,9 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
     }
   }
   if (minerContains(vec2<f32>(x, y), r)) {
-    let projected = projectMiner(vec2<f32>(x, y), vec2<f32>(vx, vy), r);
+    let projected = projectMiner(vec2<f32>(x, y), vec2<f32>(vx, vy), r, false);
+    let churn=smoothstep(35.,255.,length(projected.zw-vec2f(vx,vy)));
+    aux[i].y=min(1.,aux[i].y+.21*churn);
     x = projected.x; y = projected.y; vx = projected.z; vy = projected.w;
     flag[i] = fl & 0xff00004fu; // preserve liquid identity/heat; clear rest/sleep
   }
@@ -7529,7 +7587,7 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   // Reuse the normal-only moving-hull projection once, outside all sweeps.
   // Only the first floor contact of a grain tick, not its later corrections.
   if (support > 0. && aux[i].y == 0.) { p.x += ledgeSlide(p, radius, sp.local.w); }
-  let projected = projectMiner(p, velocity, radius);
+  let projected = projectMiner(p, velocity, radius, true);
   if (projected.y < p.y) { support = 1.0; }
   p = projected.xy;
   velocity = projected.zw;
@@ -7948,11 +8006,11 @@ fn liquidCompactFallback(@builtin(global_invocation_id) gid : vec3<u32>) {
   // the same question, and one workgroup per blocked particle in its fallback.
   // Machine and toy variants keep patching the plain text.
   var WGSL_NEAR_WALLS = /* wgsl */ `
-// Terrain and rig close enough for this particle's step to touch, read once.
-// Most particles have neither, and one near a wall tests its ring against four
+// Only rock rolls a step back. Handle the moving miner separately.
+// Near a wall, test the ring against four
 // tile bits instead of reading the terrain again for every probe. Curved bath
 // walls, long steps and invalid positions keep the complete probe.
-struct NearWalls { first : vec2<f32>, bits : u32, plain : bool, miner : bool };
+struct NearWalls { first : vec2<f32>, bits : u32, plain : bool };
 fn wallTile(tile : vec2<i32>) -> u32 {
   if (any(tile < vec2<i32>(0)) || tile.x >= i32(gp.tileW) || tile.y >= i32(gp.tileH)) { return 0u; }
   let index = u32(tile.y) * gp.tileW + u32(tile.x);
@@ -7960,7 +8018,7 @@ fn wallTile(tile : vec2<i32>) -> u32 {
   return (terrainMask[index >> 5u] >> (index & 31u)) & 1u;
 }
 fn nearWalls(a : vec2<f32>, b : vec2<f32>, r : f32) -> NearWalls {
-  let unknown = NearWalls(vec2<f32>(0.0), 0u, false, false);
+  let unknown = NearWalls(vec2<f32>(0.0), 0u, false);
   if (sp.bowls[0].w > 0.0 || sp.bowls[1].w > 0.0 || sp.bowls[2].w > 0.0 || sp.bowls[3].w > 0.0 || sp.bowls[4].w > 0.0) { return unknown; }
   if (any(a != a) || any(b != b) || any(abs(a) > vec2<f32>(1e8)) || any(abs(b) > vec2<f32>(1e8)) || gp.worldTile <= 0.0) { return unknown; }
   // A nudge moves at most 0.9 r before the ring is tested again.
@@ -7971,17 +8029,16 @@ fn nearWalls(a : vec2<f32>, b : vec2<f32>, r : f32) -> NearWalls {
   let tile = vec2<i32>(first) - vec2<i32>(bitcast<i32>(gp.tileOrigC), bitcast<i32>(gp.tileOrigR));
   let bits = wallTile(tile) | (wallTile(tile + vec2<i32>(1, 0)) << 1u) |
     (wallTile(tile + vec2<i32>(0, 1)) << 2u) | (wallTile(tile + vec2<i32>(1, 1)) << 3u);
-  let miner = gameP.player.x >= 0.5 && gameP.rigMeta.x >= 3.0 && all(high >= gameP.rigBounds.xy) && all(low <= gameP.rigBounds.zw);
-  return NearWalls(first, bits, bits < 16u, miner);
+  return NearWalls(first, bits, bits < 16u);
 }
 fn ringHits(walls : NearWalls, x : f32, y : f32, r : f32) -> bool {
-  if (!walls.plain) { return solidRing(x, y, r); }
+  if (!walls.plain) { return rockRing(x, y, r); }
   if (walls.bits != 0u) {
     let column = floor(vec4<f32>(x, x - r, x + r, x) / gp.worldTile) - walls.first.x;
     let row = floor(vec4<f32>(y + r, y, y, y - r) / gp.worldTile) - walls.first.y;
     if (any(((vec4<u32>(walls.bits) >> vec4<u32>(row * 2.0 + column)) & vec4<u32>(1u)) != vec4<u32>(0u))) { return true; }
   }
-  return walls.miner && (pointInMiner(x, y + r) || pointInMiner(x - r, y) || pointInMiner(x + r, y) || pointInMiner(x, y - r));
+  return false;
 }
 `;
   function liquidGameCollide() {
@@ -7990,8 +8047,8 @@ fn ringHits(walls : NearWalls, x : f32, y : f32, r : f32) -> bool {
     var march = '  if (moveDist > 0.001) {';
     if (start < 0 || end <= start || source.slice(start, end).split(march).length !== 2) throw new Error('liquid collide source differs');
     var response = '  let walls = nearWalls(vec2<f32>(prevX, prevY), vec2<f32>(x, y), r);\n' +
-      source.slice(start, end).replace(/\bsolidRing\(/g, 'ringHits(walls, ').replace(march,
-        '  if (walls.plain && walls.bits == 0u && !walls.miner) {\n    // Nothing to touch along this step.\n  } else if (moveDist > 0.001) {');
+      source.slice(start, end).replace(/\brockRing\(/g, 'ringHits(walls, ').replace(march,
+        '  if (walls.plain && walls.bits == 0u) {\n    // Nothing to touch along this step.\n  } else if (moveDist > 0.001) {');
     source = source.slice(0, start) + response + source.slice(end);
     var at = source.indexOf('fn guestExitClear(');
     return source.slice(0, at) + WGSL_NEAR_WALLS + source.slice(at) + WGSL_GUEST_ESCAPE +
@@ -8407,6 +8464,42 @@ fn workLampAt(wp:vec2f) -> f32 {
   let cone = 1. - smoothstep(0.,width,abs(slope));
   let falloff = 1. - smoothstep(0.,rp.lampBeam.y,length(p));
   return rp.lampBeam.x * cone * falloff * mix(visible.x,visible.y,beam-f32(a));
+}
+
+// Foreground material over the painted miner. Keep the same edge as
+// grains leave the bulk pass and become individual drops. No sampling
+// outside the occupied field, so the mask cannot create wet pixels.
+// xy = water and grain transmission, z = lamp halo, w = wet metal rim.
+fn minerCover(wp:vec2f) -> vec4f {
+  let d = wp - rp.lampAxis.xy;
+  if (rp.lampBeam.x <= 0. || any(abs(d) > vec2f(32.))) { return vec4f(0.); }
+  // The inverse cab basis follows banking, suspension, recoil and facing.
+  // Fit the cupola and the two shoulders in 210-player's 22x26 space.
+  // Feather inwards only. The stack, cutter and exposed shoes stay wet.
+  let local = vec2f(dot(d,rp.cabBasis.xy),dot(d,rp.cabBasis.zw));
+  let p = local + vec2f(19.,11.3);
+  let back = min(0.,p.x-13.2);
+  let nose = max(0.,p.x-13.5);
+  let roof = max(max(14.45-.89*p.x,4.9+.09*back*back),
+                 min(4.9+.214*nose*nose,8.45+.88*(p.x-17.5)));
+  let side = min(p.x-4.9+.30*(p.y-10.), 19.78-p.x-.107*(p.y-10.2));
+  let sill = min(19.8,min(16.08+.57*p.x,17.65+.42*(19.-p.x)));
+  let depth = min(side,min(p.y-roof,sill-p.y));
+  let metal = smoothstep(-.22,.52,depth);
+  // The central rollers remain visible at all three belt sizes, even
+  // with the cab fully compressed. The lower links run through the bed.
+  let tread = max(abs(p-vec2f(10.85,20.9))-vec2f(4.75,.55),vec2f(0.));
+  let wheels = 1.-smoothstep(.32,1.68,length(tread));
+  let visor = 1.-smoothstep(.52,1.1,length(p-vec2f(clamp(p.x,9.,14.3),8.25)));
+  let axis = vec2f(dot(rp.lampAxis.zw,rp.cabBasis.xy),dot(rp.lampAxis.zw,rp.cabBasis.zw));
+  let aim = axis/max(length(axis),.001);
+  let at = vec2f(dot(local,aim),dot(local,vec2f(-aim.y,aim.x)));
+  let hood = 1.-smoothstep(.75,1.32,length(max(abs(at)-vec2f(1.1,1.15),vec2f(0.))));
+  let lens = length(at-vec2f(.95,0.));
+  let glass = max(visor,1.-smoothstep(.93,1.43,lens));
+  let body = max(metal,max(.78*wheels,.86*hood));
+  let halo = rp.lampBeam.x * (1.-smoothstep(1.,10.,lens));
+  return vec4f(max(.74*body,.93*glass), max(.90*body,.97*glass), halo, 4.*metal*(1.-metal));
 }
 
 fn waterSurfaceSoftness() -> f32 {
@@ -9507,16 +9600,8 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   let filmSalt = select(0., saturate(mineral.a / max(.001,film)), mineFilm());
   let foam = clamp(f.g / max(f.r, 0.001), 0.0, 1.0) * bodyK;
   let lamp = workLampAt(wp);
-  // The particle collider is narrower than the painted cab. Transmit
-  // the glass, then feather out over the brass and the adjoining metal.
-  // Leave snow opaque beyond the cab, even with the lens buried.
-  let dp = wp - rp.lampAxis.xy;
-  let lens = length(dp - rp.lampAxis.zw);
-  let lampOn = select(0.,1.,rp.lampBeam.x > 0.);
-  let glass = lampOn * (1. - smoothstep(1.4, 3.6, lens));
-  let halo = rp.lampBeam.x * (1. - smoothstep(1.,10.,lens));
-  let local = vec2f(dot(dp,rp.cabBasis.xy),dot(dp,rp.cabBasis.zw));
-  let cab = lampOn * (1. - smoothstep(.72, 1.14, length((local + vec2f(7.6,-2.3)) / vec2f(9.,9.4))));
+  let miner = minerCover(wp);
+  let halo = miner.z;
   var waterRGB = mix(rp.waterColor.rgb, rp.waterFoam.rgb, foam);
   var transparency=1.;
   if(rp.reconstruction.y!=0. && aWaterEdge>.001) {
@@ -9569,7 +9654,7 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let scatter = mix(vec3f(.98,.74,.37),vec3f(.29,.92,.86),rp.lampBeam.z);
     waterRGB += (1. - waterRGB) * scatter * lamp * (.20 + .46 * cap + .19 * foam + .24 * rp.lampBeam.z);
     transparency=(.84+.14*deep+.15*cap)*(1.-.24*mist);
-    transparency *= 1. - max(.80 * glass, .78 * cab);
+    transparency *= 1. - miner.x;
     waterRGB += (1. - waterRGB) * scatter * .32 * halo;
     if (inBath) {
       // Two fixed lanterns above the copper. Broken highlights track the
@@ -9644,6 +9729,9 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
       waterRGB=mix(waterRGB,mix(glossy,beamTint,min(.66,nearLight)),receiver);
     }
   }
+  // A narrow catch light on immersed metal. Keep the actual pool tint
+  // on the shoulders and let the headlight show through the spray.
+  waterRGB = mix(waterRGB,vec3f(.52,.86,.91),.22*miner.w*rp.lampBeam.z);
   var outA = aWaterEdge * rp.waterColor.a * transparency;
   var outRGB = waterRGB * outA;
   // Oil composites over water.
@@ -9667,7 +9755,7 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let shade = mix(base*vec3f(.64,.78,.93),min(vec3f(1.),base*vec3f(1.03,1.04,1.08)),.26*diffuse+.74*rim);
     let exposure = max(0.,dot(normal.xy,-rp.lampAxis.zw));
     let powder = mix(shade,vec3f(1.,.83,.52),max(.74 * halo, lamp * (.32 + .45 * exposure + .18 * rim)));
-    let cover = snowAlpha * (1. - max(.85 * glass, .87 * cab));
+    let cover = snowAlpha * (1. - miner.y);
     outRGB = outRGB * (1.0-cover) + powder * cover;
     outA = outA * (1.0-cover) + cover;
   }
@@ -9981,7 +10069,9 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   if (terrainRenderRect.z <= 0.0 && dropletTerrainSolid(in.world)) { discard; }
   let r2 = dot(in.uv, in.uv);
   if (r2 >= 1.0) { discard; }
-  let a = smoothstep(0.0, 0.45, 1.0 - r2) * in.alpha * terrainRenderOpen(in.world);
+  let miner = minerCover(in.world);
+  let visible = 1. - select(miner.x, miner.y, in.drySnow != 0u);
+  let a = smoothstep(0.0, 0.45, 1.0 - r2) * in.alpha * terrainRenderOpen(in.world) * visible;
   // A trace of foam tint keeps a two-pixel airborne drop legible against
   // dark terrain while preserving the base-water identity.
   let dropRGB = mix(in.color, rp.waterFoam.rgb, select(0.22, 0.0, in.drySnow != 0u));
@@ -13565,7 +13655,19 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
     let resistance=packed*(215.+105.*size);
     jet*=max(0.,1.-resistance/max(1.,shear));
   }
-  let airMotion=wind+jet;
+  var airMotion=wind+jet;
+  // Detached powder feels the air moving round the cab. Grounded
+  // grains use the shoe pressure and contact solve below instead.
+  if(!sand && gameP.player.x>.5 && airParams.rig.z>0. && aux[i].x<2.4){
+    let rel=p.xy-(gameP.rigBounds.xy+gameP.rigBounds.zw)*.5;
+    let d2=dot(rel,rel);
+    if(d2<1444. && dot(gameP.counts.zw,gameP.counts.zw)>576.){
+      let u=gameP.counts.zw-wind;
+      let r2=max(90.,d2);
+      let gain=min(.92,175./r2)*(1.-d2/1444.)*(1.-smoothstep(1.1,2.4,aux[i].x));
+      airMotion+=(rel*(2.*dot(rel,u)/r2)-u)*gain;
+    }
+  }
   let terminal=airMotion*select(exposure,exposure*.32,sand)+vec2f(0.,fall);
   let keep=exp(-drag*dt);var velocity=terminal+(p.zw-terminal)*keep;
   // Integrate the same continuous force through the entire step.
@@ -13573,11 +13675,21 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
   // Friction from the last few links, where the belt leaves the bed.
   // A loose grain picks up part of the slip velocity as the link turns.
   // Once it separates, air, gravity and neighboring grains take over.
-  let tread=airParams.tread;
+  // The last two hull vertices are the track contacts. Read the same
+  // substep pose as the water and keep the loaded end in front on a skid.
+  var tread=airParams.tread;
+  var shoe=airParams.shoe;
+  if(shoe.z>0. && gameP.rigMeta.x>=3.){
+    let n=u32(gameP.rigMeta.x);
+    let a=gameP.rigPts[n-1u].xy;
+    let b=gameP.rigPts[n-2u].xy;
+    let forward=dot(b-a,shoe.xy-tread.xy)>0.;
+    tread=vec4f(select(b,a,forward),tread.zw);
+    shoe=vec4f(select(a,b,forward),shoe.zw);
+  }
   let offset=p.xy-tread.xy;
   // Use the actual moving shoe. Only touching, bedded grains pick up
   // pressure. Their neighbours carry it out of the patch by contact.
-  let shoe=airParams.shoe;
   let rel=p.xy-shoe.xy;
   // Snow stores a little recoverable strain in the grain's otherwise
   // unused second affine lane. Sand rearranges at full grain size.
@@ -13622,9 +13734,14 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
       var change=along*shove+down*(shove*normal);
       if(shoe.w>0.){
         let heel=clamp(1.+2.*u/span,-1.,1.);
-        let face=1.-smoothstep(0.,4.,max(u,-span-u));
+        // Pressure vents out from both track ends. Loose edge snow
+        // fans upward while the packed center takes the landing.
+        let edge=max(u,-span-u);
+        let face=1.-smoothstep(0.,select(8.,4.,sand),edge);
         let pressure=min(48.,dt*shoe.w)*contact*face;
-        change+=pressure*(along*heel*select(.54,.72,sand)+down*pores*select(.72,.16,sand));
+        let spill=smoothstep(-1.,2.2,edge)*pores;
+        let squeeze=mix(select(.72,.16,sand),select(-1.5,-.36,sand),spill);
+        change+=pressure*(along*heel*select(.94,.72,sand)+down*pores*squeeze);
       }
       velocity+=change;next+=change*dt;
     }
@@ -14278,7 +14395,7 @@ fn grainSweep(origin:vec2f,state:vec4f,resting:f32)->GrainMove {
   }
   // Reuse the normal-only moving-hull projection once, outside all sweeps.
   if (support > 0. && resting == 0.) { p.x += ledgeSlide(p, GRAIN_RADIUS, sp.local.w); }
-  let projected=projectMiner(p,velocity,GRAIN_RADIUS);
+  let projected=projectMiner(p,velocity,GRAIN_RADIUS,true);
   if(projected.y<p.y){support=1.0;}
   return GrainMove(projected.xy,projected.zw,support);
 }

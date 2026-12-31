@@ -661,6 +661,8 @@
     var cellRow = Math.ceil(COLS * TILE / 6) + 1, wetTop = rainContactBounds.cells === rain.cells ? rainContactBounds.min : -Infinity;
     var hl = hull ? hull.l : Infinity, hr = hull ? hull.r : -Infinity, ht = hull ? hull.t : Infinity, hb = hull ? hull.b : -Infinity;
     var sideR = COLS * TILE - 2, floorY = TOTAL_ROWS * TILE, blown = a.active;
+    var cx = (hl + hr) * .5, cy = (ht + hb) * .5;
+    var passing = hull && player && !drilling && (Math.abs(player.vx) + Math.abs(player.vy) > 24);
     for (var i = grains.length - 1; i >= 0; i--) {
       var p = grains[i], x = p.x, y = p.y, size = p.size, airX = 0, airY = 0, lift = 0;
       if (blown) {
@@ -672,6 +674,19 @@
             var f = ((iy + (c >> 1)) * a.w + ix + (c & 1)) * 4, share = (c & 1 ? fx : 1 - fx) * (c >> 1 ? fy : 1 - fy);
             airX += field[f] * share; airY += field[f + 1] * share; lift += field[f + 3] * share;
           }
+        }
+      }
+      // Air displaced by the passing cab bends a flake's approach
+      // before contact. Use relative wind, which side the flake is on
+      // and its own drag time. A rock face blocks this short wake.
+      if (passing && Math.abs(x - cx) < 38 && Math.abs(y - cy) < 38) {
+        var rx = x - cx, ry = y - cy, rr = rx * rx + ry * ry;
+        if (rr < 1444 && liquidLineClear(cx, cy, x, y)) {
+          var ux = player.vx - windX[i], uy = player.vy - windY[i];
+          var distance2 = Math.max(90, rr), along = 2 * (rx * ux + ry * uy) / distance2;
+          var coupling = Math.min(.92, 175 / distance2) * (1 - rr / 1444);
+          airX += (rx * along - ux) * coupling;
+          airY += (ry * along - uy) * coupling;
         }
       }
       // Light grains curl with the air. Bigger ones carry more momentum

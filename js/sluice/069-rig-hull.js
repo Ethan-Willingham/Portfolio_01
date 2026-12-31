@@ -3,17 +3,14 @@
   // cutter dimensions stay in world units so the same tunnels still fit.
   var RIG_BODY_SCALE = 1.16;
 
-  // A head-height rounded crown joins a wide flat track base. Small attachments (pipe,
-  // lamp and moving drill) do not enlarge the body contact surface.
-  // The narrow crown leaves room for continuously rising sides inside the
-  // painted cab. Every side normal lifts material; there is no vertical skirt.
-  var RIG_HULL_LOCAL = [];
-  for (var rigCurveI = 0; rigCurveI <= 9; rigCurveI++) {
-    var rigCurveAngle = (162 - rigCurveI * 144 / 9) * Math.PI / 180;
-    RIG_HULL_LOCAL.push(11.5 + Math.cos(rigCurveAngle) * 2.4,
-      9 - Math.sin(rigCurveAngle) * 2.4);
-  }
-  RIG_HULL_LOCAL.push(18.5, 24.0, 3.5, 24.0);
+  // Follow the painted cupola into the sloping shoulders. Keep a small
+  // inset for the armour shake and a clear escape over each roller. The
+  // last two points are the pressure and shear contacts of the belt.
+  var RIG_HULL_LOCAL = [
+    7.46, 8.85, 8.4, 8.07, 9.4, 7.31, 10.6, 6.65, 12.25, 6.04,
+    13.48, 5.76, 14.4, 6.06, 14.81, 6.79, 15.19, 7.74, 15.46, 8.81,
+    18.21, 24.15, 3.79, 24.15
+  ];
   var rigHullCache = { n: RIG_HULL_LOCAL.length / 2, x: new Float64Array(12), y: new Float64Array(12),
     nx: new Float64Array(12), ny: new Float64Array(12) };
   var rigHullResult = { distance: 0, x: 0, y: 0, nx: 0, ny: 0 };
@@ -23,7 +20,10 @@
     if (y === undefined) y = player.y;
     var scale = playerBodyScale(), sx = scale.x, sy = scale.y;
     var tilt = player.bodyTiltRender || 0, dip = playerFxLandOffset(), dir = player.dir < 0 ? -1 : 1;
-    var h = rigHullCache;
+    return rigPoseHull(rigHullCache, x, y, dir, tilt, sx, sy, dip);
+  }
+
+  function rigPoseHull(h, x, y, dir, tilt, sx, sy, dip) {
     if (h.ox === x && h.oy === y && h.sx === sx && h.sy === sy && h.tilt === tilt && h.dip === dip && h.dir === dir) return h;
     h.ox = x; h.oy = y; h.sx = sx; h.sy = sy; h.tilt = tilt; h.dip = dip; h.dir = dir;
     var co = Math.cos(tilt), si = Math.sin(tilt), cx = PLAYER_W * 0.5, cy = PLAYER_H * 0.56;
@@ -71,3 +71,47 @@
     if (x < h.l - radius || x > h.r + radius || y < h.t - radius || y > h.b + radius) return false;
     return rigHullQuery(h, x, y).distance <= radius;
   }
+
+  // Keep a separate outline for intermediate fluid steps. Rendering,
+  // weather and slimes always see the current solved pose. Measure the
+  // sweep between solver visits, including frames shorter than one step.
+  var rigFluidStep = null;
+  var rigMotion = {
+    owner:null, dt:0, oldX:0, oldY:0, oldTilt:0, oldDip:0, oldSx:1, oldSy:1,
+    dx:0, dy:0, turn:0, vx:0, vy:0, omega:0, current:null,
+    pose:{ n:12, x:new Float64Array(12), y:new Float64Array(12),
+      nx:new Float64Array(12), ny:new Float64Array(12) },
+    sample:function (fraction) {
+      var h = this.current, left = 1 - fraction;
+      return rigPoseHull(this.pose, h.ox - this.dx * left, h.oy - this.dy * left,
+        h.dir, h.tilt - this.turn * left, h.sx + (this.oldSx - h.sx) * left,
+        h.sy + (this.oldSy - h.sy) * left, h.dip + (this.oldDip - h.dip) * left);
+    }
+  };
+  function rigMotionCommit() {
+    var m = rigMotion, h = m.current;
+    if (h) {
+      m.oldX = h.ox; m.oldY = h.oy; m.oldTilt = h.tilt;
+      m.oldDip = h.dip; m.oldSx = h.sx; m.oldSy = h.sy;
+    }
+    m.dt = 0;
+  }
+  function rigMotionCapture(dt) {
+    var m = rigMotion, h = m.current = rigContactHull();
+    m.dt += dt || 0;
+    var dx = h.ox - m.oldX, dy = h.oy - m.oldY;
+    // Never sweep through a scene change, a teleport or a stale idle gap.
+    if (m.owner !== player || m.world !== world || m.bath !== bathMode || !(m.dt > 0) ||
+        m.dt > .16 || Math.hypot(dx, dy) > Math.min(4 * TILE, 8 + 1120 * m.dt)) {
+      m.owner = player; m.world = world; m.bath = bathMode;
+      rigMotionCommit();
+      dx = dy = 0;
+    }
+    m.dx = dx; m.dy = dy; m.turn = h.tilt - m.oldTilt;
+    var rate = 1 / Math.max(.001, m.dt);
+    m.vx = Math.max(-600, Math.min(600, dx * rate));
+    m.vy = Math.max(-680, Math.min(1080, dy * rate));
+    m.omega = Math.max(-10, Math.min(10, m.turn * rate));
+  }
+
+  function rigLiquidHull() { return rigFluidStep || rigContactHull(); }
