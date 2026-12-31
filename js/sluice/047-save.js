@@ -224,7 +224,7 @@
   }
 
   function saveBuild(grid) {
-    return {
+    var env = {
       v: SAVE_VERSION,
       n: ++saveCounter,
       profile: {
@@ -278,6 +278,8 @@
       siphon: siphonSave(),
       mineralLiquids: mineralLiquidSave(),
     };
+    if (typeof devKit !== 'undefined' && devKit) devSaveRig(env);
+    return env;
   }
 
   function saveReady(reason) {
@@ -375,6 +377,7 @@
   // At boot, initialize the rig against the decoded mine. In-session
   // restores already have the transient systems and only swap the grid.
   function saveApply(env, startup) {
+    if (typeof devKit !== 'undefined' && devKit) devReturnRig();
     var dec = saveDecodeWorld(env.world);
     if (env.world.cols===320 && WORLD_COLS===640 && typeof valleyExpandSave==='function') env=valleyExpandSave(env,dec);
     else if (startup) init(dec.grid);
@@ -393,6 +396,8 @@
     var p = env.profile || {};
     money = p.money || 0;
     if (p.upgrades) upgrades = p.upgrades;
+    // Older dev starts used a synthetic tier 12, beyond the Workshop rack.
+    if (upgrades.cargoLevel === 12) upgrades.cargoLevel = shop.cargo.length;
     if (upgrades.boosterLevel == null) upgrades.boosterLevel = 1;  // forward-compat
     if (upgrades.diveLevel == null) upgrades.diveLevel = 0;  // pre-v29.10.1 rigs
     if (upgrades.scoopLevel == null) upgrades.scoopLevel = 0;  // Keep the old tank and its contents.
@@ -453,6 +458,7 @@
     if (env.paidRecovery === true) finishDeathRecovery();
     // Reloads skip the orbit save. Prepare the migrated grid under the loading screen.
     if (lunarActive) saveValleyGrid();
+    if (typeof devMode !== 'undefined' && devMode) devFitRig();
     // Baseline the dirtiness signals so we don't immediately re-save.
     drillBoresDirty = false;
     saveLastMoney = money;

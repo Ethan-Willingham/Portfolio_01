@@ -95,6 +95,27 @@
   font: 12px/1.45 var(--font-body);
   font-variant-numeric: tabular-nums;
 }
+/* Leave the tool row, Defenses and the flight pad clear on short screens. */
+#gmDevPanelsBtn { display: none; }
+#gmDevControls { top: max(185px, calc(42% - 120px)); max-height: calc(100dvh - 260px); }
+body:has(.gm-panel-open) :is(#gmDevPanelsBtn, #gmDevControls) { display: none !important; }
+@media (max-height: 640px), (max-width: 960px) {
+  #gmDevPanelsBtn:not([hidden]) {
+    display: block;
+    position: fixed;
+    z-index: 100001;
+    top: 85px;
+    left: 166px;
+    border-radius: 6px;
+  }
+  body:has(#gmDevPanelsBtn[aria-expanded="false"]) #gm-perf-panel,
+  #gmDevPanelsBtn[aria-expanded="false"] + #gmDevControls { display: none !important; }
+  #gmDevControls {
+    top: 134px;
+    max-height: calc(100dvh - 142px);
+  }
+  #gm-perf-panel { top: 60px; max-width: calc(100% - 255px); max-height: calc(100% - 68px); }
+}
 #gm-perf-panel[hidden], #gm-perf-panel [hidden] { display: none; }
 #gm-perf-panel .gm-perf-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--perf-border); }
 #gm-perf-fps { color: var(--perf-green); font: 700 20px/1.2 var(--font-mono); }

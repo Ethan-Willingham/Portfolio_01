@@ -972,8 +972,10 @@
   } catch (e) { /* localStorage may be unavailable in strict-privacy modes */ }
   function setDevMode(on) {
     devMode = !!on;
+    if (devMode) devFitRig();
+    else devReturnRig();
     try {
-      if (window.localStorage) {
+      if (!SAVE_DISABLED && window.localStorage) {
         // Persist both states (was: removeItem on off → reverted to default
         // next reload). Now an explicit off stays off.
         window.localStorage.setItem('sluice_devmode', devMode ? '1' : '0');

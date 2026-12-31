@@ -241,7 +241,7 @@
     rows.push('Terrain cache ' + Object.keys(terrainChunkCache).length + '/' + terrainChunkCacheLimit());
     if (performance.memory) rows.push('Heap ' + Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB used / ' + Math.round(performance.memory.totalJSHeapSize / 1048576) + ' MB allocated');
     rows.push('Isolation ' + PERF_ISO_NAMES[perfIso] + '; smoke idle skip ' + PERF_SMOKE_IDLE_SKIP + '; obstacle dirty ' + PERF_SMOKE_OBSTACLE_DIRTY);
-    rows.push('Keys: F9 record/save; H isolate; K smoke options; [ / ] A/B snapshots; O flight benchmark; L tuning; G synchronous WebGL probe (changes timing).');
+    rows.push('F9 records or saves. Shift+K cycles smoke options. [ and ] capture A/B snapshots. O runs the flight benchmark. L opens tuning.');
     rows.push('A/B snapshots use different live states, not a controlled causal test.');
     if (perfAB.a || perfAB.b) rows.push('A/B snapshots: ' + JSON.stringify(perfAB));
     if (benchState.running) rows.push('Flight benchmark running.');

@@ -1,12 +1,13 @@
   // Everything the player earns belongs to this particular valley.
   var p3 = null, p3Jet = {}, p3Pane = '', p3Nav = true, p3Watch = false;
   var p3Spark = [], p3Loot = null, p3NextHud = 0;
+  var P3_TANK_CAPACITIES = [16000, 16000, 25000, 38000], P3_FIRST_FILL = 8500;
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
     p3 = { oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
     p3Gate=false;p3GateCarry=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
-    siphon.capacity = 16000;
+    siphon.capacity = P3_TANK_CAPACITIES[0];
     if (ENABLE_BATH) {
       // A previous keeper left one full wash, a working striker and a bin of coal.
       forgeStock.flint=1; forgeStock.coal=4; bathSiloPut(0,0,9500,20);
@@ -29,7 +30,7 @@
     p3 = Object.assign(p3,d);
     if(!Number.isSafeInteger(d.oreSales) || d.oreSales<0){p3.oreSales=0;p3.oldTown=true;}
     p3Nav = p3.nav !== false; p3Jet.cooling=false;
-    siphon.capacity = [16000,16000,25000,38000][p3.pump] || 16000;
+    siphon.capacity = P3_TANK_CAPACITIES[p3.pump] || P3_TANK_CAPACITIES[0];
   }
   function p3Name(id) {
     if (id >= 16 && typeof migrationName === 'function') return migrationName(id);
@@ -189,7 +190,10 @@
     if(!count||!liquidLineClear(x,y,x1,y1))return;
     var n=liquidToolEmit(cold?5:type,count,x1,y1,player.vx*.55+q*pressure,player.vy*.55+v*pressure);
     if (n) {
-      siphon.tank[type]-=n; siphon.flow=n;
+      // The dev water jet and chiller keep spraying without filling the
+      // remaining Scoop space or undoing a deliberate dump.
+      if (!devMode || type !== 0) siphon.tank[type]-=n;
+      siphon.flow=n;
       if (p3.pump===3) {
         player.vx-=q*n*.064;
         // A full jet can lift the cab in free air. A blocked nozzle

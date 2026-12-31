@@ -351,29 +351,17 @@
     if (shopScroll > L.scrollMax) shopScroll = L.scrollMax;
   }
 
-  // ----- Dev test harness: load a fat, varied haul + a roomy cargo bay -----
-  // So the pump-pad auto-sell reveal can be felt/tuned without grinding for it.
-  // Called from init() when dev mode is on, and on demand via the 'Y' hotkey
-  // (350-gameloop-boot.js). The spread spans every payout tier so the reveal
-  // drips low -> mid -> high and the richest stack (unobtanium) lands last as
-  // the finale; the oil beat exercises the Crude Oil placard too.
+  // Shift+Y requests a sample for the ore counter. A large gem can take
+  // several slots, so price the space just as we do when mining.
   function devLoadTestHaul() {
-    upgrades.cargoLevel = 12;       // bigger bay: getMaxCargo() = 5 + 11*4 = 49
-    maxCargo = getMaxCargo();
-    cargo = [];
-    var haul = [
-      ['coal', 8], ['copper', 6], ['iron', 5], ['silver', 4],
-      ['gold', 5], ['emerald', 3], ['diamond', 2], ['painite', 1],
-      ['unobtanium', 1]
-    ];
-    for (var hi = 0; hi < haul.length; hi++) {
-      for (var hj = 0; hj < haul[hi][1]; hj++) cargo.push({ type: haul[hi][0], shiny: false });
-    }
-    // A few shiny units so the dev test haul (Y) exercises the shiny premium placards.
-    cargo.push({ type: 'gold', shiny: true });
-    cargo.push({ type: 'gold', shiny: true });
-    cargo.push({ type: 'diamond', shiny: true });
-    oilGallons = 60;                // adds a Crude Oil beat (~$1,080)
+    var room = maxCargo - cargoUsed();
+    ['unobtanium', 'diamond', 'emerald', 'gold', 'silver', 'iron', 'copper', 'coal'].forEach(function (type) {
+      var size = oreSlots(type);
+      if (size > room) return;
+      cargo.push({ type: type, shiny: type === 'diamond' || type === 'gold' });
+      room -= size;
+    });
+    if (ENABLE_OIL) oilGallons = Math.max(oilGallons, 60);
   }
 
   // The legacy touch layout can only bring up the same quote.

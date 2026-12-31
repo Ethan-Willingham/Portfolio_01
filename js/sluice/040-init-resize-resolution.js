@@ -1,6 +1,7 @@
   /* ---- Init ---- */
 
-  function init(savedGrid) {
+  function init(savedGrid, migrating) {
+    devKit = null;
     lunarReset();
     devWaterStop();
     if (introPhase === 'done') beginSceneLoading('Preparing your mine');
@@ -85,10 +86,6 @@
     maxCargo = getMaxCargo();
     maxFuel = getMaxFuel();
     if (typeof p3Reset === 'function') p3Reset();
-    // Dev mode: spawn with a roomy cargo bay + a varied test haul so the
-    // pump-pad auto-sell reveal can be felt without grinding (press 'Y' to
-    // reload it on demand; see devLoadTestHaul in 060 + the 'Y' hotkey in 350).
-    if (devMode) devLoadTestHaul();
     // Snap the camera straight to spawn on the first frame instead of lerping
     // in from the world origin. The boot scroll would otherwise freeze the
     // spawn lake off-screen on the way in (frozen liquid isn't rendered), so
@@ -279,6 +276,8 @@
       player.renderY = player.y;
     }
     if(typeof watchPreparePractice==='function')watchPreparePractice();
+    // Saved mines get their kit once all of the earned equipment is restored.
+    if (devMode && !savedGrid && !migrating) devFitRig();
   }
 
   // Fuel capacity per tier. Front-loaded curve (v11.35) so the first

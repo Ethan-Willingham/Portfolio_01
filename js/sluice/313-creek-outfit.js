@@ -58,9 +58,9 @@
     money-=item.price;p3.shells-=item.shells;
     if(p3Tab==='pump'){
       p3.pump++;
-      siphon.capacity=[16000,16000,25000,38000][p3.pump];
+      siphon.capacity=P3_TANK_CAPACITIES[p3.pump];
       if(p3.pump===1){
-        siphon.tank[0]+=Math.min(8500,siphon.capacity-siphonTotal());
+        siphon.tank[0]+=Math.min(P3_FIRST_FILL,siphon.capacity-siphonTotal());
         if(siphon.tank[0])siphon.selected=0;
       }
       if(!p3Jet.armed)p3ToggleJet();

@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.9.0';
+  var GAME_VERSION = 'v33.10.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -2369,8 +2369,10 @@
   } catch (e) { /* localStorage may be unavailable in strict-privacy modes */ }
   function setDevMode(on) {
     devMode = !!on;
+    if (devMode) devFitRig();
+    else devReturnRig();
     try {
-      if (window.localStorage) {
+      if (!SAVE_DISABLED && window.localStorage) {
         // Persist both states (was: removeItem on off → reverted to default
         // next reload). Now an explicit off stays off.
         window.localStorage.setItem('sluice_devmode', devMode ? '1' : '0');
@@ -5031,7 +5033,8 @@
   }
   /* ---- Init ---- */
 
-  function init(savedGrid) {
+  function init(savedGrid, migrating) {
+    devKit = null;
     lunarReset();
     devWaterStop();
     if (introPhase === 'done') beginSceneLoading('Preparing your mine');
@@ -5116,10 +5119,6 @@
     maxCargo = getMaxCargo();
     maxFuel = getMaxFuel();
     if (typeof p3Reset === 'function') p3Reset();
-    // Dev mode: spawn with a roomy cargo bay + a varied test haul so the
-    // pump-pad auto-sell reveal can be felt without grinding (press 'Y' to
-    // reload it on demand; see devLoadTestHaul in 060 + the 'Y' hotkey in 350).
-    if (devMode) devLoadTestHaul();
     // Snap the camera straight to spawn on the first frame instead of lerping
     // in from the world origin. The boot scroll would otherwise freeze the
     // spawn lake off-screen on the way in (frozen liquid isn't rendered), so
@@ -5310,6 +5309,8 @@
       player.renderY = player.y;
     }
     if(typeof watchPreparePractice==='function')watchPreparePractice();
+    // Saved mines get their kit once all of the earned equipment is restored.
+    if (devMode && !savedGrid && !migrating) devFitRig();
   }
 
   // Fuel capacity per tier. Front-loaded curve (v11.35) so the first
@@ -7476,7 +7477,7 @@
   }
 
   function saveBuild(grid) {
-    return {
+    var env = {
       v: SAVE_VERSION,
       n: ++saveCounter,
       profile: {
@@ -7530,6 +7531,8 @@
       siphon: siphonSave(),
       mineralLiquids: mineralLiquidSave(),
     };
+    if (typeof devKit !== 'undefined' && devKit) devSaveRig(env);
+    return env;
   }
 
   function saveReady(reason) {
@@ -7627,6 +7630,7 @@
   // At boot, initialize the rig against the decoded mine. In-session
   // restores already have the transient systems and only swap the grid.
   function saveApply(env, startup) {
+    if (typeof devKit !== 'undefined' && devKit) devReturnRig();
     var dec = saveDecodeWorld(env.world);
     if (env.world.cols===320 && WORLD_COLS===640 && typeof valleyExpandSave==='function') env=valleyExpandSave(env,dec);
     else if (startup) init(dec.grid);
@@ -7645,6 +7649,8 @@
     var p = env.profile || {};
     money = p.money || 0;
     if (p.upgrades) upgrades = p.upgrades;
+    // Older dev starts used a synthetic tier 12, beyond the Workshop rack.
+    if (upgrades.cargoLevel === 12) upgrades.cargoLevel = shop.cargo.length;
     if (upgrades.boosterLevel == null) upgrades.boosterLevel = 1;  // forward-compat
     if (upgrades.diveLevel == null) upgrades.diveLevel = 0;  // pre-v29.10.1 rigs
     if (upgrades.scoopLevel == null) upgrades.scoopLevel = 0;  // Keep the old tank and its contents.
@@ -7705,6 +7711,7 @@
     if (env.paidRecovery === true) finishDeathRecovery();
     // Reloads skip the orbit save. Prepare the migrated grid under the loading screen.
     if (lunarActive) saveValleyGrid();
+    if (typeof devMode !== 'undefined' && devMode) devFitRig();
     // Baseline the dirtiness signals so we don't immediately re-save.
     drillBoresDirty = false;
     saveLastMoney = money;
@@ -8193,7 +8200,7 @@
     var n=(WORLD_COLS-env.world.cols)/2,dx=n*TILE;
     // Only the two new wings and what used to be bedrock are generated.
     // The old station, tunnels, damaged tiles and the internal bath remain intact.
-    init();
+    init(null, true);
     // The surrounding valley and the deep floor already exist after
     // init. Keep their marker when overlaying the narrow surface save.
     env.valley=valleySave();
@@ -8264,7 +8271,7 @@
       if (mobileLandscapeBlocked) return;
       if (introPhase !== 'done') return;
       if (deathKeyDown(e)) return;
-      if (lunarActive && !gamePaused && e.key !== 'Escape') {
+      if (lunarActive && !gamePaused && e.key !== 'Escape' && e.key !== '`' && e.key !== '~') {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (!e.repeat) {
           if (/^(Arrow(Up|Down|Left|Right)|[WwAaSsDd ])$/.test(e.key)) keys[e.key]=true;
@@ -8301,6 +8308,15 @@
       if (!gamePaused && (e.key === 'i' || e.key === 'I')) {
         e.preventDefault();
         if (!e.repeat) cargoManifestToggle();
+        return;
+      }
+      // Toggle once on keydown, even when a quick tap falls between frames.
+      if ((e.key === '`' || e.key === '~') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (!e.repeat && !bathFading) {
+          setDevMode(!devMode);
+          showMsg(devMode ? 'Dev mode on. Rig maxed, all tools ready.' : 'Dev mode off. Regular rig restored.');
+        }
         return;
       }
       keys[e.key] = true;
@@ -10486,29 +10502,17 @@
     if (shopScroll > L.scrollMax) shopScroll = L.scrollMax;
   }
 
-  // ----- Dev test harness: load a fat, varied haul + a roomy cargo bay -----
-  // So the pump-pad auto-sell reveal can be felt/tuned without grinding for it.
-  // Called from init() when dev mode is on, and on demand via the 'Y' hotkey
-  // (350-gameloop-boot.js). The spread spans every payout tier so the reveal
-  // drips low -> mid -> high and the richest stack (unobtanium) lands last as
-  // the finale; the oil beat exercises the Crude Oil placard too.
+  // Shift+Y requests a sample for the ore counter. A large gem can take
+  // several slots, so price the space just as we do when mining.
   function devLoadTestHaul() {
-    upgrades.cargoLevel = 12;       // bigger bay: getMaxCargo() = 5 + 11*4 = 49
-    maxCargo = getMaxCargo();
-    cargo = [];
-    var haul = [
-      ['coal', 8], ['copper', 6], ['iron', 5], ['silver', 4],
-      ['gold', 5], ['emerald', 3], ['diamond', 2], ['painite', 1],
-      ['unobtanium', 1]
-    ];
-    for (var hi = 0; hi < haul.length; hi++) {
-      for (var hj = 0; hj < haul[hi][1]; hj++) cargo.push({ type: haul[hi][0], shiny: false });
-    }
-    // A few shiny units so the dev test haul (Y) exercises the shiny premium placards.
-    cargo.push({ type: 'gold', shiny: true });
-    cargo.push({ type: 'gold', shiny: true });
-    cargo.push({ type: 'diamond', shiny: true });
-    oilGallons = 60;                // adds a Crude Oil beat (~$1,080)
+    var room = maxCargo - cargoUsed();
+    ['unobtanium', 'diamond', 'emerald', 'gold', 'silver', 'iron', 'copper', 'coal'].forEach(function (type) {
+      var size = oreSlots(type);
+      if (size > room) return;
+      cargo.push({ type: type, shiny: type === 'diamond' || type === 'gold' });
+      room -= size;
+    });
+    if (ENABLE_OIL) oilGallons = Math.max(oilGallons, 60);
   }
 
   // The legacy touch layout can only bring up the same quote.
@@ -11290,6 +11294,142 @@
   }
   function atStoreCounter() {
     return !!player && !bathMode && !lunarActive && !gameOver && !gameWon && playerInShopEntryArea();
+  }
+  // Lend a complete rig to the current player. Keep the regular inventory
+  // with its own wallet, so selling a test load cannot cost the player ore.
+  // Terrain, passengers and discoveries still belong to the current mine.
+  var devKit = null;
+  var devRigSkills = ['echo', 'root', 'sight', 'mend', 'turbine', 'crossed'];
+
+  function devRestock() {
+    money = Math.max(999999, money);
+    reserveFuel = RESERVE_FUEL_MAX;
+    teleporters = Math.max(99, teleporters);
+    balloons = Math.max(99, balloons);
+    bombsSmall = Math.max(99, bombsSmall);
+    bombsLarge = Math.max(99, bombsLarge);
+    p3.shells = Math.max(99, p3.shells);
+    watch.plates = Math.max(99, watch.plates);
+    p3.hold = 0;
+    player.hull = getMaxHull();
+    player.fuel = maxFuel;
+  }
+
+  function devSetTrays(count) {
+    if (paydirt.trays === count) return;
+    var riding = !bathMode && !lunarActive && playerRestingOnSluice(player.x, player.y);
+    paydirt.trays = count;
+    // Rebuild from the pending pan on the next wash step, just like a
+    // reload. No mineral is rolled again, even when removing a lower tray.
+    washBed = null;
+    if (riding) player.y = player.renderY = sluiceTop() - PLAYER_H;
+  }
+
+  function devFitRig() {
+    // The URL is read before init constructs the player and the town.
+    if (!p3 || devKit) return;
+    devKit = {
+      cargo: cargo.slice(),
+      profile: { upgrades: upgrades, money: money, oilGallons: oilGallons, reserveFuel: reserveFuel,
+        teleporters: teleporters, balloons: balloons, bombsSmall: bombsSmall,
+        bombsLarge: bombsLarge, rigExhaust: rigExhaustSave() },
+      player: { fuel: player.fuel, hull: player.hull },
+      creek: { pump: p3.pump, signal: p3.signal, recall: p3.recall, hold: p3.hold,
+        oreSales: p3.oreSales, shells: p3.shells, cistern: p3.cistern, oldTown: p3.oldTown },
+      tank: { tank: siphon.tank.slice(), selected: siphon.selected },
+      capacity: siphon.capacity, trays: paydirt.trays,
+      patrol: { guard: watch.guard, plates: watch.plates, seen: watch.seen },
+      lodge: { bought: bathHouse.bought, enabled: bathHouse.enabled, blend: bathHouse.blend },
+      skills: {}
+    };
+    upgrades = Object.assign({}, upgrades);
+    Object.keys(shop).forEach(function (key) {
+      if (!Array.isArray(shop[key]) || (key === 'pump' && !ENABLE_OIL)) return;
+      upgrades[key + 'Level'] = shop[key].length;
+    });
+    maxCargo = getMaxCargo();
+    maxFuel = getMaxFuel();
+    p3.oldTown = true;
+    p3.signal = p3.recall = 1;
+    p3.pump = P3_TANK_CAPACITIES.length - 1;
+    siphon.capacity = P3_TANK_CAPACITIES[p3.pump];
+    // Supply water once on entry. Leave room to scoop and let Dump and
+    // Clear liquids empty the tank until the next session.
+    if (!siphon.dump && !siphonTotal()) {
+      siphon.tank[0] = P3_FIRST_FILL;
+      siphon.selected = 0;
+    }
+    p3.cistern = p3Capacity();
+    devSetTrays(5);
+    watch.seen = true;
+    watch.guard = guardPlans.length;
+    RIG_EXHAUST_CATALOG.forEach(function (item) { rigExhaustState.owned[item.id] = true; });
+    bathHouse.bought = {};
+    bathHouse.enabled = Object.assign({}, bathHouse.enabled);
+    Object.keys(bathStones).forEach(function (key) { bathHouse.bought[key] = true; });
+    if (valley) {
+      devRigSkills.forEach(function (key) {
+        devKit.skills[key] = valley.found[key];
+        valley.found[key] = true;
+      });
+      if (!buriedShell.sight) {
+        buriedShell.sight = -60;
+        buriedShell.quiet = buriedShell.aura = 0;
+      }
+    }
+    devRestock();
+  }
+
+  // Both immediate and background saves use the regular loadout. Patch
+  // copies only, since parts of the save envelope refer to live objects.
+  function devSaveRig(env) {
+    var kit = devKit;
+    env.cargo = kit.cargo;
+    Object.assign(env.profile, kit.profile);
+    Object.assign(env.player, kit.player);
+    Object.assign(env.creek, kit.creek);
+    Object.assign(env.siphon, kit.tank);
+    env.paydirt.trays = kit.trays;
+    if (env.patrol) Object.assign(env.patrol, kit.patrol);
+    if (env.bathhouse.lodge) Object.assign(env.bathhouse.lodge, kit.lodge);
+    if (env.valley) env.valley.found = Object.assign({}, env.valley.found, kit.skills);
+  }
+
+  function devReturnRig() {
+    var kit = devKit;
+    if (!kit) return;
+    devKit = null;
+    var profile = kit.profile;
+    upgrades = profile.upgrades;
+    maxCargo = getMaxCargo();
+    maxFuel = getMaxFuel();
+    cargo = kit.cargo;
+    oilGallons = profile.oilGallons;
+    money = profile.money;
+    reserveFuel = profile.reserveFuel;
+    teleporters = profile.teleporters;
+    balloons = profile.balloons;
+    bombsSmall = profile.bombsSmall;
+    bombsLarge = profile.bombsLarge;
+    Object.assign(player, kit.player);
+    rigExhaustLoad(profile.rigExhaust);
+    devSetTrays(kit.trays);
+    p3Gate = false;
+    Object.assign(p3, kit.creek);
+    p3Jet.armed = p3Jet.cooling = false;
+    p3Jet.pointer = null;
+    siphonStop();
+    siphon.equipped = false;
+    siphon.dump = null;
+    siphon.mode = 'suck';
+    siphon.capacity = kit.capacity;
+    Object.assign(siphon, kit.tank);
+    Object.assign(watch, kit.patrol);
+    Object.assign(bathHouse, kit.lodge);
+    if (valley) {
+      Object.assign(valley.found, kit.skills);
+      if (!valley.found.sight) buriedShell.sight = 0;
+    }
   }
 
   /* ============================================================
@@ -26445,7 +26585,7 @@
     if (k === '`' || k === '~') {
       if (!e.repeat && !bathFading) {
         hearthCancelDrag(); setDevMode(!devMode);
-        bathSetNotice(devMode ? 'Dev mode: unlimited fuels, minerals, liquids and ignition tools.' : 'Dev mode off. Using your stored supplies.');
+        bathSetNotice(devMode ? 'Dev mode on. Rig maxed, all treatments and supplies available.' : 'Dev mode off. Using your stored supplies.');
       }
       return true;
     }
@@ -29291,12 +29431,13 @@
   // Everything the player earns belongs to this particular valley.
   var p3 = null, p3Jet = {}, p3Pane = '', p3Nav = true, p3Watch = false;
   var p3Spark = [], p3Loot = null, p3NextHud = 0;
+  var P3_TANK_CAPACITIES = [16000, 16000, 25000, 38000], P3_FIRST_FILL = 8500;
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
     p3 = { oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
     p3Gate=false;p3GateCarry=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
-    siphon.capacity = 16000;
+    siphon.capacity = P3_TANK_CAPACITIES[0];
     if (ENABLE_BATH) {
       // A previous keeper left one full wash, a working striker and a bin of coal.
       forgeStock.flint=1; forgeStock.coal=4; bathSiloPut(0,0,9500,20);
@@ -29319,7 +29460,7 @@
     p3 = Object.assign(p3,d);
     if(!Number.isSafeInteger(d.oreSales) || d.oreSales<0){p3.oreSales=0;p3.oldTown=true;}
     p3Nav = p3.nav !== false; p3Jet.cooling=false;
-    siphon.capacity = [16000,16000,25000,38000][p3.pump] || 16000;
+    siphon.capacity = P3_TANK_CAPACITIES[p3.pump] || P3_TANK_CAPACITIES[0];
   }
   function p3Name(id) {
     if (id >= 16 && typeof migrationName === 'function') return migrationName(id);
@@ -29479,7 +29620,10 @@
     if(!count||!liquidLineClear(x,y,x1,y1))return;
     var n=liquidToolEmit(cold?5:type,count,x1,y1,player.vx*.55+q*pressure,player.vy*.55+v*pressure);
     if (n) {
-      siphon.tank[type]-=n; siphon.flow=n;
+      // The dev water jet and chiller keep spraying without filling the
+      // remaining Scoop space or undoing a deliberate dump.
+      if (!devMode || type !== 0) siphon.tank[type]-=n;
+      siphon.flow=n;
       if (p3.pump===3) {
         player.vx-=q*n*.064;
         // A full jet can lift the cab in free air. A blocked nozzle
@@ -33678,7 +33822,8 @@
       var m = b.surfaceSlime;
       if (!m) return;
       if (b._grabbed || b._carried || (surfaceSlimeGrip && surfaceSlimeGrip.body === b)) taken.add(m.id);
-      else if (m.journey) live.set(m.id, m);
+      // The starting dev residents can crew towers without a paid visit.
+      else if (m.journey || (typeof devMode !== 'undefined' && devMode)) live.set(m.id, m);
     });
     function offer(s) {
       if (!s || taken.has(s.id)) return;
@@ -87637,7 +87782,12 @@
     }
     if (e.target && e.target.closest && e.target.closest('#gm-sluice-panel') &&
         (k==='enter'||k===' ')) return true;
-    if(k==='k'&&!devMode&&watch&&watch.seen){
+    if(k==='y'&&devMode&&e.shiftKey){
+      e.preventDefault();
+      if(!e.repeat){devLoadTestHaul();showMsg('Test haul ready. Take it to the store.');}
+      return true;
+    }
+    if(k==='k'&&(!devMode||!e.shiftKey)&&watch&&watch.seen){
       e.preventDefault();if(!e.repeat)p3Action('defense');return true;
     }
     // Bomb taps can begin and end between frames. Place one on the key edge.
@@ -88246,9 +88396,9 @@
     money-=item.price;p3.shells-=item.shells;
     if(p3Tab==='pump'){
       p3.pump++;
-      siphon.capacity=[16000,16000,25000,38000][p3.pump];
+      siphon.capacity=P3_TANK_CAPACITIES[p3.pump];
       if(p3.pump===1){
-        siphon.tank[0]+=Math.min(8500,siphon.capacity-siphonTotal());
+        siphon.tank[0]+=Math.min(P3_FIRST_FILL,siphon.capacity-siphonTotal());
         if(siphon.tank[0])siphon.selected=0;
       }
       if(!p3Jet.armed)p3ToggleJet();
@@ -89505,7 +89655,7 @@
     rows.push('Terrain cache ' + Object.keys(terrainChunkCache).length + '/' + terrainChunkCacheLimit());
     if (performance.memory) rows.push('Heap ' + Math.round(performance.memory.usedJSHeapSize / 1048576) + ' MB used / ' + Math.round(performance.memory.totalJSHeapSize / 1048576) + ' MB allocated');
     rows.push('Isolation ' + PERF_ISO_NAMES[perfIso] + '; smoke idle skip ' + PERF_SMOKE_IDLE_SKIP + '; obstacle dirty ' + PERF_SMOKE_OBSTACLE_DIRTY);
-    rows.push('Keys: F9 record/save; H isolate; K smoke options; [ / ] A/B snapshots; O flight benchmark; L tuning; G synchronous WebGL probe (changes timing).');
+    rows.push('F9 records or saves. Shift+K cycles smoke options. [ and ] capture A/B snapshots. O runs the flight benchmark. L opens tuning.');
     rows.push('A/B snapshots use different live states, not a controlled causal test.');
     if (perfAB.a || perfAB.b) rows.push('A/B snapshots: ' + JSON.stringify(perfAB));
     if (benchState.running) rows.push('Flight benchmark running.');
@@ -102592,7 +102742,7 @@
 
   function devControlsAvailable() {
     return !!devMode && introPhase === 'done' && !gamePaused && !mobileLandscapeBlocked &&
-      !gmPanelVisible && !bathMode && !gameOver && !gameWon && !shopOpen &&
+      !gmPanelVisible && !p3Pane && !lunarActive && !bathMode && !gameOver && !gameWon && !shopOpen &&
       shopState === 'closed' && !ledgerOpen && !cargoManifestOpen && !itemWheel.open;
   }
   function gmDevButton(id, label, onPress) {
@@ -102639,10 +102789,22 @@
     gmDevControlsEl.id = 'gmDevControls';
     gmDevControlsEl.setAttribute('role', 'group');
     gmDevControlsEl.setAttribute('aria-label', 'Developer scene controls');
-    gmDevControlsEl.style.cssText = 'position:fixed;left:8px;top:max(94px,calc(42% - 120px));' +
-      'width:min(232px,calc(100vw - 16px));max-height:calc(100dvh - 156px);overflow:auto;' +
+    gmDevControlsEl.style.cssText = 'position:fixed;left:8px;' +
+      'width:min(232px,calc(100vw - 16px));overflow:auto;' +
       'display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;box-sizing:border-box;' +
       'z-index:100000;background:var(--d-bg);border:1px solid var(--d-rule);pointer-events:auto;';
+    // Small viewports need the space on both sides for tools and steering.
+    var panels = gmDevButton('gmDevPanelsBtn', 'DEV', function () {
+      var open = panels.getAttribute('aria-expanded') !== 'true';
+      panels.setAttribute('aria-expanded', String(open));
+      panels.textContent = open ? 'CLOSE' : 'DEV';
+      if (!open) devWaterStop();
+    });
+    panels.style.minWidth = '60px';
+    panels.setAttribute('aria-label', 'Developer controls and performance');
+    panels.setAttribute('aria-expanded', 'false');
+    panels.setAttribute('aria-controls', 'gmDevControls gm-perf-panel');
+    document.body.appendChild(panels);
     gmDevButton('gmTuneBtn', 'TUNE', gmTuningPanelToggle);
     gmDevButton('gmSlimeBtn', '+ SOFT', devDropSlimeOverhead);
     gmDevButton('gmClearSlimesBtn', 'CLEAR SLIMES', devClearSlimes);
@@ -102677,6 +102839,10 @@
     water.addEventListener('blur', devWaterStop);
     gmDevButton('gmDayNightBtn', 'SET NIGHT', devToggleDayNight);
     gmDevButton('gmSmokeBtn', 'SMOKE ON', devToggleSmoke);
+    gmDevButton('gmDevOffBtn', 'DEV OFF', function () {
+      setDevMode(false);
+      showMsg('Dev mode off. Regular rig restored.');
+    });
     document.body.appendChild(gmDevControlsEl);
     window.addEventListener('blur', devWaterStop);
     document.addEventListener('visibilitychange', function () { if (document.hidden) devWaterStop(); });
@@ -102697,6 +102863,12 @@
     if (!gmDevControlsEl) {
       if (!visible) return;
       gmDevControlsBuild();
+    }
+    var panels = gmDevButtons.gmDevPanelsBtn;
+    if (panels.hidden === visible) panels.hidden = !visible;
+    if (!visible && panels.getAttribute('aria-expanded') === 'true') {
+      panels.setAttribute('aria-expanded', 'false');
+      panels.textContent = 'DEV';
     }
     var display = visible ? 'grid' : 'none';
     if (gmDevControlsEl.style.display !== display) gmDevControlsEl.style.display = display;
@@ -103600,13 +103772,6 @@
     // ESC closes shop (legacy modal)
     if (keys['Escape'] && shopOpen) { keys['Escape'] = false; shopOpen = false; }
 
-    // Dev-mode toggle: backtick / tilde. Persisted via localStorage so it
-    // survives reloads. While on, all shop purchases are free.
-    if (keys['`'] || keys['~']) {
-      keys['`'] = keys['~'] = false;
-      setDevMode(!devMode);
-      showMsg(devMode ? 'DEV MODE ON — purchases free' : 'Dev mode off');
-    }
     // v13.13 — 'G' toggles the gl.finish GPU probe. Dev mode only; off by
     // default because the sync skews the measured framerate. v14.15 — this
     // probe now covers only the WebGL sky; the WebGPU smoke + water GPU
@@ -103635,7 +103800,7 @@
         showMsg('PERF ISO: ' + PERF_ISO_NAMES[perfIso]);
       }
     }
-    // v23.39 — 'K' cycles the two Stage-1 smoke optimizations through their 4
+    // v23.39 — 'Shift+K' cycles the two Stage-1 smoke optimizations through their 4
     // on/off combinations (dev mode only) so each, and the pair, can be A/B'd
     // in flight. Also flippable via the gm 'perf.*' levers; state shows on the
     // overlay OPT TOGGLES row. Logs the config + outgoing perf to the console.
@@ -103724,16 +103889,6 @@
         showMsg('Weather: ' + weatherMoodName());
       }
     }
-    // 'Y' reloads the dev auto-sell test haul (dev mode only): refills the cargo
-    // bay with the varied spread from devLoadTestHaul (060) so the pump-pad
-    // reveal can be replayed instantly — roll onto the pad afterward to sell.
-    if (keys['y'] || keys['Y']) {
-      keys['y'] = keys['Y'] = false;
-      if (devMode && typeof devLoadTestHaul === 'function') {
-        devLoadTestHaul();
-        showMsg('Test haul loaded. Take it to the store.');
-      }
-    }
     // 'C' (dev, v25.16): drop ONE tile-sized cube in a RANDOM colour near the
     // rig (jelloDevSpawnOne: falls in from overhead when there's room, else
     // pops into an open pocket beside the rig; no pen, works in any tunnel). The old
@@ -103781,23 +103936,7 @@
         gmTuningPanelToggle();
       }
     }
-    // While dev mode is on, top up money so you can spam-buy in the shop
-    // without thinking about it. The buyUpgrade path also short-circuits
-    // the cost check, but keeping the wallet visibly full is friendlier.
-    // Also keep hull + fuel maxed out — unlimited health + fuel in dev mode
-    // (endGame is also short-circuited above so you can't die).
-    if (devMode) {
-      // Leave money alone while the pump-pad sell reveal is animating so its
-      // cash-window count-up can ramp from $0; restore the full dev wallet once
-      // the reveal + its lingering cards/chips have cleared.
-      if (money < 999999 && !sellReveal && !srFloats.length && !srParts.length) money = 999999;
-      if (player && !gameOver) {
-        var _devMaxH = (typeof getMaxHull === 'function') ? getMaxHull() : 100;
-        var _devMaxF = (typeof getMaxFuel === 'function') ? getMaxFuel() : maxFuel;
-        if (player.hull < _devMaxH) player.hull = _devMaxH;
-        if (player.fuel < _devMaxF) player.fuel = _devMaxF;
-      }
-    }
+    if (devMode && !gameOver) devRestock();
 
     // The doors start to open on approach. Entry requires landing.
     if (UI_NEW && !gameOver && !gameWon) {

@@ -605,13 +605,6 @@
     // ESC closes shop (legacy modal)
     if (keys['Escape'] && shopOpen) { keys['Escape'] = false; shopOpen = false; }
 
-    // Dev-mode toggle: backtick / tilde. Persisted via localStorage so it
-    // survives reloads. While on, all shop purchases are free.
-    if (keys['`'] || keys['~']) {
-      keys['`'] = keys['~'] = false;
-      setDevMode(!devMode);
-      showMsg(devMode ? 'DEV MODE ON — purchases free' : 'Dev mode off');
-    }
     // v13.13 — 'G' toggles the gl.finish GPU probe. Dev mode only; off by
     // default because the sync skews the measured framerate. v14.15 — this
     // probe now covers only the WebGL sky; the WebGPU smoke + water GPU
@@ -640,7 +633,7 @@
         showMsg('PERF ISO: ' + PERF_ISO_NAMES[perfIso]);
       }
     }
-    // v23.39 — 'K' cycles the two Stage-1 smoke optimizations through their 4
+    // v23.39 — 'Shift+K' cycles the two Stage-1 smoke optimizations through their 4
     // on/off combinations (dev mode only) so each, and the pair, can be A/B'd
     // in flight. Also flippable via the gm 'perf.*' levers; state shows on the
     // overlay OPT TOGGLES row. Logs the config + outgoing perf to the console.
@@ -729,16 +722,6 @@
         showMsg('Weather: ' + weatherMoodName());
       }
     }
-    // 'Y' reloads the dev auto-sell test haul (dev mode only): refills the cargo
-    // bay with the varied spread from devLoadTestHaul (060) so the pump-pad
-    // reveal can be replayed instantly — roll onto the pad afterward to sell.
-    if (keys['y'] || keys['Y']) {
-      keys['y'] = keys['Y'] = false;
-      if (devMode && typeof devLoadTestHaul === 'function') {
-        devLoadTestHaul();
-        showMsg('Test haul loaded. Take it to the store.');
-      }
-    }
     // 'C' (dev, v25.16): drop ONE tile-sized cube in a RANDOM colour near the
     // rig (jelloDevSpawnOne: falls in from overhead when there's room, else
     // pops into an open pocket beside the rig; no pen, works in any tunnel). The old
@@ -786,23 +769,7 @@
         gmTuningPanelToggle();
       }
     }
-    // While dev mode is on, top up money so you can spam-buy in the shop
-    // without thinking about it. The buyUpgrade path also short-circuits
-    // the cost check, but keeping the wallet visibly full is friendlier.
-    // Also keep hull + fuel maxed out — unlimited health + fuel in dev mode
-    // (endGame is also short-circuited above so you can't die).
-    if (devMode) {
-      // Leave money alone while the pump-pad sell reveal is animating so its
-      // cash-window count-up can ramp from $0; restore the full dev wallet once
-      // the reveal + its lingering cards/chips have cleared.
-      if (money < 999999 && !sellReveal && !srFloats.length && !srParts.length) money = 999999;
-      if (player && !gameOver) {
-        var _devMaxH = (typeof getMaxHull === 'function') ? getMaxHull() : 100;
-        var _devMaxF = (typeof getMaxFuel === 'function') ? getMaxFuel() : maxFuel;
-        if (player.hull < _devMaxH) player.hull = _devMaxH;
-        if (player.fuel < _devMaxF) player.fuel = _devMaxF;
-      }
-    }
+    if (devMode && !gameOver) devRestock();
 
     // The doors start to open on approach. Entry requires landing.
     if (UI_NEW && !gameOver && !gameWon) {

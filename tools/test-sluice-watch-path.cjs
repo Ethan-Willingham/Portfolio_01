@@ -9,7 +9,7 @@ const math=Object.create(Math);
 let seed=105;
 math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
 const s=vm.createContext({TILE, SKY_ROWS, COLS, TOTAL_ROWS, Math:math});
-vm.runInContext(collision.slice(0,collision.indexOf('  // ----- Surface fireplace')),s);
+vm.runInContext(collision.slice(0,collision.indexOf('  // ----- One-way landing ledges')),s);
 vm.runInContext(read('086-watch-path'),s);
 const rock={type:'stone'};
 const mid=c=>(c+.5)*TILE;

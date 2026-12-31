@@ -4,7 +4,7 @@
       if (mobileLandscapeBlocked) return;
       if (introPhase !== 'done') return;
       if (deathKeyDown(e)) return;
-      if (lunarActive && !gamePaused && e.key !== 'Escape') {
+      if (lunarActive && !gamePaused && e.key !== 'Escape' && e.key !== '`' && e.key !== '~') {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (!e.repeat) {
           if (/^(Arrow(Up|Down|Left|Right)|[WwAaSsDd ])$/.test(e.key)) keys[e.key]=true;
@@ -41,6 +41,15 @@
       if (!gamePaused && (e.key === 'i' || e.key === 'I')) {
         e.preventDefault();
         if (!e.repeat) cargoManifestToggle();
+        return;
+      }
+      // Toggle once on keydown, even when a quick tap falls between frames.
+      if ((e.key === '`' || e.key === '~') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (!e.repeat && !bathFading) {
+          setDevMode(!devMode);
+          showMsg(devMode ? 'Dev mode on. Rig maxed, all tools ready.' : 'Dev mode off. Regular rig restored.');
+        }
         return;
       }
       keys[e.key] = true;

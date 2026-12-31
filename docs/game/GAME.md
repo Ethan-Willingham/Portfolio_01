@@ -271,7 +271,8 @@ headless boot is the reliable check. A working recipe: serve the repo, then driv
 Chrome over CDP (`--headless=new --enable-unsafe-webgpu --use-angle=metal`) against
 `grand-motherload.html?dev=1&nosave=1`, read the console + `window.gm`. A clean boot logs
 `[regions] WORLD_COLS 320 ... 1 regions (1 towns, 0 zones)` and 0 errors. Dev mode (backtick,
-or `?dev=1`) clamps money to 999,999 and frees purchases so deep content is one keypress away.
+or `?dev=1`) fits the full rig immediately. Run `node tools/test-sluice-dev.cjs` with
+Playwright Core and Chrome for Testing to check equipment and save behavior.
 
 ---
 
@@ -358,14 +359,24 @@ Bathhouse visitors and round surface residents remain enabled and keep their sav
 
 ## Live tuning + dev hotkeys
 
-Press backtick to toggle **dev mode** (money 999,999, free purchases, the perf overlay).
+Press backtick to toggle **dev mode**. It fits every Workshop part at the
+highest tier, including the Scoop, Monsoon turbine, pearl seeker and rescue
+winch. The rig gets the Storm coil and valley abilities. The sluice has five
+trays, and every exhaust and bath treatment is available. Fuel, hull, cash,
+shells, plates and supplies refill. Ore space stays available for mining.
+
+Press **F** for the Scoop, **X** for the jet, **C** to chill the jet, **U** to
+winch home and **K** for Defenses. **Y** operates the spillway. **Shift+Y**
+adds a sample haul that fits the remaining space. On small screens, tap
+**DEV** to open the scene controls and performance panel. **DEV OFF** or
+backtick restores the regular equipment, wallet, ore and tank. Changes to
+the world still save. Use `?dev=1&nosave=1` for a disposable mine.
+
 Inside the banya, dev mode supplies unlimited selectable fuel, liquid and ignition
 tools. Prepare and Guest controls and their T/G shortcuts are removed. Backtick
 also works inside the banya.
-Then the useful keys: **L** opens the `window.gm` slider panel (every tunable, grouped);
-**X** cycles the water debug kit; **N** cycles weather moods; **G** the GPU probe; **H** the
-perf-ISO A/B; **Z** zoom; **R** restart. The on-screen **+ SLIME** button under TUNE drops
-a slime above the rig on every press. From the console, `gm.get('group.lever')` /
+**L** opens the tuning panel. **Shift+K** cycles smoke optimizations.
+**Z** zooms. The **+ SOFT** button drops a slime above the rig. From the console, `gm.get('group.lever')` /
 `gm.set('group.lever', v)` change anything live; the groups you will reach for most are
 `water.*` (the liquid sim, see TUNING.md §2), `light.*` (fog of war), `weather.*`, `fly.*`
 (mode + feel), `trees.*`, `haze.*`. Boot levers: `?nosave=1` (fresh world, no save), `?dev=1`,

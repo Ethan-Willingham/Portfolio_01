@@ -142,7 +142,12 @@
     }
     if (e.target && e.target.closest && e.target.closest('#gm-sluice-panel') &&
         (k==='enter'||k===' ')) return true;
-    if(k==='k'&&!devMode&&watch&&watch.seen){
+    if(k==='y'&&devMode&&e.shiftKey){
+      e.preventDefault();
+      if(!e.repeat){devLoadTestHaul();showMsg('Test haul ready. Take it to the store.');}
+      return true;
+    }
+    if(k==='k'&&(!devMode||!e.shiftKey)&&watch&&watch.seen){
       e.preventDefault();if(!e.repeat)p3Action('defense');return true;
     }
     // Bomb taps can begin and end between frames. Place one on the key edge.

@@ -21,7 +21,7 @@
     var n=(WORLD_COLS-env.world.cols)/2,dx=n*TILE;
     // Only the two new wings and what used to be bedrock are generated.
     // The old station, tunnels, damaged tiles and the internal bath remain intact.
-    init();
+    init(null, true);
     // The surrounding valley and the deep floor already exist after
     // init. Keep their marker when overlaying the narrow surface save.
     env.valley=valleySave();

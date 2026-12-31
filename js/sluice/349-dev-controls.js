@@ -6,7 +6,7 @@
 
   function devControlsAvailable() {
     return !!devMode && introPhase === 'done' && !gamePaused && !mobileLandscapeBlocked &&
-      !gmPanelVisible && !bathMode && !gameOver && !gameWon && !shopOpen &&
+      !gmPanelVisible && !p3Pane && !lunarActive && !bathMode && !gameOver && !gameWon && !shopOpen &&
       shopState === 'closed' && !ledgerOpen && !cargoManifestOpen && !itemWheel.open;
   }
   function gmDevButton(id, label, onPress) {
@@ -53,10 +53,22 @@
     gmDevControlsEl.id = 'gmDevControls';
     gmDevControlsEl.setAttribute('role', 'group');
     gmDevControlsEl.setAttribute('aria-label', 'Developer scene controls');
-    gmDevControlsEl.style.cssText = 'position:fixed;left:8px;top:max(94px,calc(42% - 120px));' +
-      'width:min(232px,calc(100vw - 16px));max-height:calc(100dvh - 156px);overflow:auto;' +
+    gmDevControlsEl.style.cssText = 'position:fixed;left:8px;' +
+      'width:min(232px,calc(100vw - 16px));overflow:auto;' +
       'display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;box-sizing:border-box;' +
       'z-index:100000;background:var(--d-bg);border:1px solid var(--d-rule);pointer-events:auto;';
+    // Small viewports need the space on both sides for tools and steering.
+    var panels = gmDevButton('gmDevPanelsBtn', 'DEV', function () {
+      var open = panels.getAttribute('aria-expanded') !== 'true';
+      panels.setAttribute('aria-expanded', String(open));
+      panels.textContent = open ? 'CLOSE' : 'DEV';
+      if (!open) devWaterStop();
+    });
+    panels.style.minWidth = '60px';
+    panels.setAttribute('aria-label', 'Developer controls and performance');
+    panels.setAttribute('aria-expanded', 'false');
+    panels.setAttribute('aria-controls', 'gmDevControls gm-perf-panel');
+    document.body.appendChild(panels);
     gmDevButton('gmTuneBtn', 'TUNE', gmTuningPanelToggle);
     gmDevButton('gmSlimeBtn', '+ SOFT', devDropSlimeOverhead);
     gmDevButton('gmClearSlimesBtn', 'CLEAR SLIMES', devClearSlimes);
@@ -91,6 +103,10 @@
     water.addEventListener('blur', devWaterStop);
     gmDevButton('gmDayNightBtn', 'SET NIGHT', devToggleDayNight);
     gmDevButton('gmSmokeBtn', 'SMOKE ON', devToggleSmoke);
+    gmDevButton('gmDevOffBtn', 'DEV OFF', function () {
+      setDevMode(false);
+      showMsg('Dev mode off. Regular rig restored.');
+    });
     document.body.appendChild(gmDevControlsEl);
     window.addEventListener('blur', devWaterStop);
     document.addEventListener('visibilitychange', function () { if (document.hidden) devWaterStop(); });
@@ -111,6 +127,12 @@
     if (!gmDevControlsEl) {
       if (!visible) return;
       gmDevControlsBuild();
+    }
+    var panels = gmDevButtons.gmDevPanelsBtn;
+    if (panels.hidden === visible) panels.hidden = !visible;
+    if (!visible && panels.getAttribute('aria-expanded') === 'true') {
+      panels.setAttribute('aria-expanded', 'false');
+      panels.textContent = 'DEV';
     }
     var display = visible ? 'grid' : 'none';
     if (gmDevControlsEl.style.display !== display) gmDevControlsEl.style.display = display;

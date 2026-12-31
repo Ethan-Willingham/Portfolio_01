@@ -35,7 +35,8 @@
       var m = b.surfaceSlime;
       if (!m) return;
       if (b._grabbed || b._carried || (surfaceSlimeGrip && surfaceSlimeGrip.body === b)) taken.add(m.id);
-      else if (m.journey) live.set(m.id, m);
+      // The starting dev residents can crew towers without a paid visit.
+      else if (m.journey || (typeof devMode !== 'undefined' && devMode)) live.set(m.id, m);
     });
     function offer(s) {
       if (!s || taken.has(s.id)) return;
