@@ -2,14 +2,14 @@
   // A local cross section of the *current* solver particles. The weather
   // landing map can be several readbacks old and includes airborne flakes
   // as soon as they land. Never use it as a platform for the rig.
-  var trackCols = 11, trackRows = 256, trackPitch = 3, trackStep = 2;
+  var trackCols = 21, trackRows = 256, trackPitch = 3, trackStep = 2;
   var trackBins = trackCols * trackRows;
   var trackTop = new Float32Array(trackBins), trackBottom = new Float32Array(trackBins);
   var trackMass = new Uint16Array(trackBins), trackSand = new Uint16Array(trackBins);
   var trackY = new Float32Array(trackCols), trackBase = new Float32Array(trackCols);
   var trackMix = new Float32Array(trackCols), trackCount = new Float32Array(trackCols);
   var trackBed = { y: 0, slope: 0, depth: 0, load: 0, sand: 0, plow: 0, sink: 0 };
-  var trackGrainsNear = false;
+  var trackGrainsNear = false, trackReach = 0;
 
   // A charge uses a narrower footprint and never changes the flag
   // that asks the grain solver for more frequent rig contact samples.
@@ -18,7 +18,7 @@
     if (rig) trackGrainsNear = false;
     if (!liquidCount || !snow.active || bathMode || lunarActive) return null;
     var mid = rig ? player.x + PLAYER_W * .5 : chargeX;
-    var left = (Math.floor(mid / trackPitch) - 5) * trackPitch;
+    var left = (Math.floor(mid / trackPitch) - (trackCols >> 1)) * trackPitch;
     var top = Math.floor((feet - 18) / trackStep) * trackStep;
     var right = left + trackPitch * trackCols, bottom = top + trackRows * trackStep;
     var count = 0, nearest = Infinity;
@@ -133,20 +133,39 @@
     // With the pores closed, the next pass bears on the compacted bed.
     // A resting rig must never consume the same clearance every frame.
     var snowShare = rig ? trackBed.load * (1 - trackBed.sand) : 0;
-    var crushable = Math.max(0, (depth - grains / (trackPitch * .76)) / w);
+    // As snow crystals yield, the same area holds more grains. The
+    // CPU grid keeps its fixed particle spacing.
+    var capacity = grid ? .76 : .76 + .05 * snowShare;
+    var crushable = Math.max(0, (depth - grains / (trackPitch * capacity)) / w);
     var loose = Math.min(1, crushable / 5);
     var advance = rig ? Math.min(1, Math.abs(player.vx) / 110) : 0;
     // The wider CPU ring and the phone's coarser grain steps already
     // displace more powder than the finer desktop contact solve.
-    trackBed.sink = snowShare * advance * Math.min(4.3, trackBed.depth * .21, crushable) *
-      (grid ? .22 : isMobile ? .37 : .73);
+    // Sand rearranges at the surface, with little room for compression.
+    // Loose snow can close pores throughout the depth of the footprint.
+    var sandShare = rig ? trackBed.load * trackBed.sand : 0;
+    var settle = sandShare * Math.min(.72, trackBed.depth * .055);
+    var pack = snowShare * Math.min(4.7, trackBed.depth * .24, crushable);
+    trackBed.sink = advance * (pack * (grid ? .26 : isMobile ? .67 : .88) +
+      settle * (grid ? .45 : 1));
     trackBed.plow = snowShare * Math.min(1, trackBed.depth / 17) *
-      (.34 + .34 * loose + .58 * nose / Math.max(1, 7 * noseWeight));
+      (.36 + .36 * loose + .67 * nose / Math.max(1, 7 * noseWeight));
+    // Pressure can spread along a connected bank. Stop at a gap, rock
+    // face or drop instead of reaching a second pile across a shaft.
+    if (rig) {
+      trackReach = 0;
+      for (var j = (trackCols >> 1) + 2 * forward; j >= 0 && j < trackCols; j += forward) {
+        var ahead = left + (j + .5) * trackPitch - mid;
+        var level = feet + shoeSlope * ahead;
+        if (trackCount[j] < 3 || trackY[j] > level + 6 || trackBase[j] < level - 4) break;
+        trackReach = Math.min(17, Math.max(0, Math.abs(ahead) + trackPitch * .5 - 8.7));
+      }
+    }
     return trackBed;
   }
 
   function releaseTracks() {
-    player.softLoad = player.softPlow = player.softSlope = player.softSand = player.softCompression = 0;
+    player.softLoad = player.softImpact = player.softPlow = player.softSlope = player.softSand = player.softCompression = 0;
   }
 
   // Solve only inward motion. On a convex crest the ground falls away
@@ -206,6 +225,10 @@
     player.softLoad = bed.load;
     player.softSand = bed.sand;
     player.softPlow = bed.plow;
+    // Only a closing impact loads both ends of the belt at once.
+    // Distribute the impulse across this frame's grain steps.
+    if (!oldLoad && speed > 70 && dt > 0)
+      player.softImpact = bed.load * Math.min(52, Math.max(0, closing - 60) * .12) / dt;
     player.softCompression = Math.min(1, .13 + Math.max(0, y + PLAYER_H - bed.y) * .32 + Math.max(0, closing - flyTune.gravity * dt) / 210);
     if (!player.onGround && speed > 80) {
       var padding = Math.min(.87, bed.depth * (.031 - bed.sand * .014)) * bed.load;
@@ -222,20 +245,60 @@
     return drive * player.vx > 0 ? 1 + .22 * (player.softPlow || 0) : 1;
   }
 
-  // The back of a moving belt curls away from the bed. Its contact
-  // patch follows the actual lower hull corner, even during reversal.
-  // The particle solver applies tangential shear only at that patch.
-  var treadContact = new Float32Array(4);
+  // Two contact points in world space. Use actual travel direction
+  // through braking and reversals. Rear links shear the surface. Front
+  // links load the bed in proportion to the resistance felt by the rig.
+  var treadContact = new Float32Array(4), treadPressure = new Float32Array(4);
   function treadContactUpdate() {
     var speed = player.softLoad * player.vx * treadSlip();
-    if (!(Math.abs(speed) > 8) || !player.onGround || gameOver || gameWon || bathMode || playerInMiningPose()) {
-      treadContact[2] = treadContact[3] = 0;
+    var impact = player.softImpact || 0;
+    player.softImpact = 0;
+    if (!(player.softLoad > 0) || (!(Math.abs(speed) > 8) && !impact) || !player.onGround ||
+        gameOver || gameWon || bathMode || playerInMiningPose()) {
+      treadContact[2] = treadContact[3] = treadPressure[2] = treadPressure[3] = 0;
       return;
     }
+    if (Math.abs(speed) < 8) speed = 0;
     var hull = rigContactHull(), rear = speed * player.dir > 0 ? hull.n - 1 : hull.n - 2;
+    var front = rear === hull.n - 1 ? hull.n - 2 : hull.n - 1;
     var tilt = player.bodyTiltRender;
+    treadPressure[0] = hull.x[front]; treadPressure[1] = hull.y[front];
+    treadPressure[2] = Math.min(1, .45 * player.softLoad + .55 * player.softPlow);
+    treadPressure[3] = impact;
     treadContact[0] = hull.x[rear]; treadContact[1] = hull.y[rear];
-    treadContact[2] = speed; treadContact[3] = Math.tan(tilt) * speed;
+    treadContact[2] = Math.min(245, Math.abs(speed) / Math.cos(tilt));
+    treadContact[3] = trackReach;
+  }
+
+  // The fallback shares momentum through its grid. Give the front
+  // face's impulse to actual grains before scattering to cells.
+  function treadGridTransfer(i, x, y, dt) {
+    var shoe = treadPressure, belt = treadContact;
+    var dx = x - shoe[0], dy = y - shoe[1];
+    if (dx * dx + dy * dy >= 740 || liquidDensity[i] < 1.2) return;
+    var ax = shoe[0] - belt[0], ay = shoe[1] - belt[1];
+    var span = Math.max(1, Math.sqrt(ax * ax + ay * ay));
+    ax /= span; ay /= span;
+    var nx = ax < 0 ? ay : -ay, ny = Math.abs(ax);
+    var u = dx * ax + dy * ay, depth = dx * nx + dy * ny;
+    var sand = liquidOrigin[i] === SAND_ORIGIN;
+    var skin = Math.max(0, 1 - Math.abs(depth - 2) / (sand ? 8 : 11));
+    if (skin <= 0) return;
+    var face = Math.max(0, 1 - Math.abs(u) / Math.max(.1, Math.min(belt[3], sand ? 9 : 16)));
+    var load = skin * Math.min(1, (liquidDensity[i] - 1.2) * .7);
+    var vn = liquidVX[i] * ax + liquidVY[i] * ay;
+    var press = Math.max(0, belt[2] - vn) * Math.min(1, belt[2] / 110) * face * shoe[2];
+    var push = press * (1 - Math.exp(-dt * load * (sand ? 27 : 9)));
+    var normal = push * (u < 1 ? (sand ? .08 : .35) : (sand ? -.18 : -.38));
+    if (shoe[3] > 0 && u > -span && u < 0) {
+      var impact = Math.min(32, shoe[3] * dt) * load;
+      push += (1 + 2 * u / span) * impact * (sand ? .35 : .26);
+      normal += impact * (sand ? .08 : .35);
+    }
+    if (Math.abs(push) + Math.abs(normal) < .01) return;
+    liquidVX[i] += ax * push + nx * normal;
+    liquidVY[i] += ay * push + ny * normal;
+    liquidSleeping[i] = liquidRestFrames[i] = 0;
   }
 
   // ?drifts=1 is a disposable start west of the lake. Only initial

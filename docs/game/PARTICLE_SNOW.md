@@ -24,7 +24,7 @@ each other. Position corrections do not become launch velocity. Atmospheric
 weather flakes use inexpensive ballistics until their first contact; physical
 powder from older saves rejoins the persistent grain store without losing mass.
 
-## Driving on granular ground, v33.13.0
+## Driving on granular ground, v33.18.0
 
 Both snow and sand use material 5. Origin 3 identifies snow and origin 2
 identifies sand. The two share storage limits, terrain contacts and a
@@ -33,8 +33,8 @@ The Scoop leaves it behind. Only snow can thaw. A sparse list of sand
 indices accompanies the existing four-number grain records through parking
 and saves. Older records default to snow.
 
-`079-track-contact.js` samples 11 strips across the two ends of the belt
-and the span between them. A strip must have enough slow grains in contact
+`079-track-contact.js` samples 21 strips across the belt and its approaches.
+The strips outside the belt limit how far pressure travels ahead of it. A strip must have enough slow grains in contact
 with a solid floor. A gap breaks its support. The rig fits a plane to the
 bearing strips each update and resolves inward velocity along its normal.
 Grain depth limits impact compression and the reduction in fall damage.
@@ -48,6 +48,17 @@ the running gear can compress the bed. The links also have to push past
 snow above the leading edge. The resulting resistance slows the rig,
 and the powered belt slips as it pushes. A rut only exists where the
 grains moved. The rig stops compressing snow when the tracks stop.
+
+The forward roller pushes grains at a rate set by relative speed and
+load. A landing briefly loads both ends. On WebGPU, snow transmits that
+pressure through a wider patch. The contact spacing of a loaded snow
+grain can contract by up to 6.5%. The solver stores this short-lived
+strain in `affine.y` and recovers spacing more slowly than it compresses.
+The surface rises as neighbors make room for the displaced grains.
+Sand keeps its grain size and moves in a shallower layer. Gaps, rock and
+the end of a bank interrupt the push. The CPU fallback transfers the
+impulse through its existing grid, with fixed grain spacing. Water and
+mineral liquids keep their own pressure and viscosity rules.
 
 Jet wash has to overcome a grain's contact resistance. WebGPU reads the
 density of nearby grains from the shielding pass. The threshold fades as a grain
@@ -67,6 +78,8 @@ Use `?drifts=1` to try both materials with saving disabled. Run
 `node tools/sluice-soft-ground-check.mjs` for driving, reversals, a shaft,
 a low ceiling, landing, extraction, takeoff and digging. Add `--mobile`
 for the landscape pad or `--cpu` for the mobile fallback.
+`node tools/sluice-track-pressure.mjs` measures the ridge, motion, compression
+and settling over identical beds. Use `--left` to reverse the run.
 `node tools/test-sluice-sand.cjs` checks the shore, storage, thaw and tools.
 `node tools/sluice-snow-yield.mjs` compares a 100 ms tap with a 750 ms burn
 on a settled bed. It measures loft, center depth, grain conservation,

@@ -13461,7 +13461,7 @@ fn wetGrain(old:vec2f, next:vec2f, v:vec2f, dt:f32)->vec4f {
 }
 `;
   var WGSL_SNOW_GRAINS = WGSL_GAME_PARAMS + /* wgsl */ `
-struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f, tread:vec4f };
+struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f, tread:vec4f, shoe:vec4f };
 struct GrainGrid { count:u32, width:u32, height:u32, ox:u32, oy:u32, cells:u32, dt:f32, inv:f32,
   cols:f32, tile:f32, rows:f32, spare:f32, tx:u32, ty:u32, tw:u32, th:u32, region:vec4f };
 @group(0) @binding(0) var<uniform> gp:GrainGrid;
@@ -13575,10 +13575,70 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
   // Once it separates, air, gravity and neighboring grains take over.
   let tread=airParams.tread;
   let offset=p.xy-tread.xy;
-  if(abs(tread.z)>8. && dot(offset,offset)<26.){
-    let speed=length(tread.zw);
-    let along=tread.zw/speed;
-    let down=vec2f(-along.y,along.x)*sign(tread.z);
+  // Use the actual moving shoe. Only touching, bedded grains pick up
+  // pressure. Their neighbours carry it out of the patch by contact.
+  let shoe=airParams.shoe;
+  let rel=p.xy-shoe.xy;
+  // Snow stores a little recoverable strain in the grain's otherwise
+  // unused second affine lane. Sand rearranges at full grain size.
+  var strain=select(0.,clamp(affine[i].y,0.,.065),airParams.rig.z>0. && !sand);
+  var load=0.;
+  if(shoe.z>0. && dot(rel,rel)<740. && aux[i].x>1.45){
+    let belt=shoe.xy-tread.xy;
+    let span=max(1.,length(belt));
+    let along=belt/span;
+    let down=vec2f(-along.y,along.x)*sign(along.x);
+    let u=dot(rel,along);
+    let depth=dot(rel,down);
+    let dense=smoothstep(1.45,3.1,aux[i].x);
+    // Dense snow spreads the load over several layers. Sand locks
+    // quickly under pressure and rolls mostly in the upper few rows.
+    let reach=select(11.,5.5,sand);
+    let skin=1.-smoothstep(0.,reach,abs(depth-1.5));
+    // The compressed wedge ahead of the front roller can only run
+    // as far as there is supporting material. Sand slips locally.
+    let width=min(tread.w,select(16.,7.5,sand));
+    let nose=(1.-smoothstep(0.,max(.01,width),abs(u-.35)))*smoothstep(-5.,-1.,u);
+    let contact=skin*dense;
+    if(!sand){
+      let pad=1.-smoothstep(0.,3.,max(u,-span-u));
+      let squeeze=1.-smoothstep(1.,15.,depth);
+      let work=min(1.,(tread.z+shoe.w*dt)/120.);
+      load=.065*work*pad*squeeze*dense*shoe.z*smoothstep(-2.,1.,depth);
+    }
+    if(contact>.001){
+      let speed=tread.z;
+      let approach=max(0.,speed-dot(velocity,along));
+      let rate=contact*nose*shoe.z*min(1.,speed/110.);
+      let shove=approach*(1.-exp(-dt*rate*select(24.,48.,sand)));
+      // Loose snow takes some of the load vertically. Sand is much
+      // less compressible and sheds its load through lateral slip.
+      let pores=1.-smoothstep(3.3,4.9,aux[i].x);
+      // Compression closes voids below the track. Ahead of the roller
+      // the reaction turns outward along the free surface. No lift is
+      // added to unconnected grains or prescribed by a wave timer.
+      let outward=smoothstep(.5,5.,u)*smoothstep(-6.,-1.,-depth);
+      let normal=mix(pores*select(.55,.08,sand),select(-.46,-.21,sand),outward);
+      var change=along*shove+down*(shove*normal);
+      if(shoe.w>0.){
+        let heel=clamp(1.+2.*u/span,-1.,1.);
+        let face=1.-smoothstep(0.,4.,max(u,-span-u));
+        let pressure=min(48.,dt*shoe.w)*contact*face;
+        change+=pressure*(along*heel*select(.54,.72,sand)+down*pores*select(.72,.16,sand));
+      }
+      velocity+=change;next+=change*dt;
+    }
+  }
+  // The slower unloading rate allows a shallow recovery behind the
+  // machine. Only the contact solver moves grains as the spacing opens.
+  if(strain>0. || load>0.){
+    strain+=(load-strain)*(1.-exp(-dt*select(8.,38.,load>strain)));
+    if(strain<.0001){strain=0.;}
+  }
+  if(tread.z>8. && dot(offset,offset)<26.){
+    let speed=tread.z;
+    let along=normalize(shoe.xy-tread.xy);
+    let down=vec2f(-along.y,along.x)*sign(along.x);
     let back=-dot(offset,along);
     let gap=dot(offset,down);
     let grip=max(0.,1.-abs(gap-1.)*.51)*max(0.,1.-abs(back-.65)*.31);
@@ -13613,7 +13673,7 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
     }
   }
   pos[i]=vec4f(next,velocity);aux[i]=vec4f(aux[i].x,0.,p.xy);
-  affine[i]=vec4f(exposure,0.,0.,size);flag[i]=fl&~0x00ffff10u;
+  affine[i]=vec4f(exposure,strain,0.,size);flag[i]=fl&~0x00ffff10u;
 }
 // Bound displacement beyond each original grid cell. Contact passes keep
 // the original grid membership, so current-distance stencil trimming alone
@@ -13646,6 +13706,7 @@ fn contactParticle(i:u32, shield:bool, sortedRank:u32) {
   // cell's neighbors are contiguous. Scalar diagnostics keep particle order.
   let spatialRank=sortedRank!=0xffffffffu;
   let p=before[select(i,sortedRank,spatialRank)];if(grainOutsideRegion(p.xy)){return;}let diameter=airParams.wind.z;
+  let spacing=diameter*(1.-select(0.,affine[i].y,airParams.rig.z>0.));
   let cell=vec2i(floor(p.xy*gp.inv))-vec2i(bitcast<i32>(gp.ox),bitcast<i32>(gp.oy));
   var correction=vec2f(0.);var impulse=vec2f(0.);var count=0.;var support=0.;var density=0.;
   var source=vec2f(0.,-1.);
@@ -13698,13 +13759,13 @@ fn contactParticle(i:u32, shield:bool, sortedRank:u32) {
       var j=0u;
       if(!spatialRank){j=sortedIdx[start+slot];if(j==i||!isSnow(flag[j])){continue;}}
       let q=before[select(j,start+slot,spatialRank)];let delta=p.xy-q.xy;let d2=dot(delta,delta);
-      if(!shield&&d2>=diameter*diameter){continue;}
+      if(!shield&&d2>=spacing*spacing){continue;}
       if(shield&&d2<6.25){density+=(1.-sqrt(d2)/2.5)*weight;}
       let along=dot(-delta,source);let across=abs(delta.x*source.y-delta.y*source.x);
       if(shield&&along>0.&&across<diameter*.7&&d2<reach*reach){
         occlusion+=(1.-across/(diameter*.7))*(1.-sqrt(d2)/reach)*weight;
       }
-      if(d2>=diameter*diameter){continue;}
+      if(d2>=spacing*spacing){continue;}
       var normal=vec2f(0.);var distance=0.;
       if(d2>1e-10){distance=sqrt(d2);normal=delta/distance;}
       else{
@@ -13712,7 +13773,7 @@ fn contactParticle(i:u32, shield:bool, sortedRank:u32) {
         var h=min(i,j)*747796405u+max(i,j)*2891336453u;h=(h^(h>>16u))*2246822519u;
         let angle=f32(h&65535u)*.000095875262;normal=vec2f(cos(angle),sin(angle))*select(-1.,1.,i<j);
       }
-      correction+=normal*(diameter-distance)*.5*weight;count+=weight;
+      correction+=normal*(spacing-distance)*.5*weight;count+=weight;
       let relative=p.zw-q.zw;let closing=min(0.,dot(relative,normal));let normalImpulse=-closing*.5;
       let tangent=relative-normal*dot(relative,normal);let tangentSpeed=length(tangent);
       impulse+=(normal*normalImpulse-tangent*min(.5,.35*normalImpulse/max(tangentSpeed,.00001)))*weight;
@@ -13998,8 +14059,8 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
       usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     instance.buf.snowWater=dev.createBuffer({label:'snow.water',size:GRID_MAX_CELLS*2,
       usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-    instance.snowGrainParams=dev.createBuffer({label:'snow.params',size:96,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-    instance.snowGrainHost=new Float32Array(24);
+    instance.snowGrainParams=dev.createBuffer({label:'snow.params',size:112,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    instance.snowGrainHost=new Float32Array(28);
     instance.snowAirTexture=dev.createTexture({label:'snow.air',size:[64,64],format:'rgba32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
     buildSnowBoundary(instance);
     buildSnowBoundaryFused(instance);
@@ -14065,7 +14126,8 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     var g=instance.grid;
     h[16]=g.originX*instance.cellSize;h[17]=g.originY*instance.cellSize;
     h[18]=wet?g.w/2:0;h[19]=wet?g.h/2:0;
-    if(a&&a.tread)h.set(a.tread,20);else h.fill(0,20);
+    if(a&&a.tread)h.set(a.tread,20);else h.fill(0,20,24);
+    if(a&&a.pressurePatch)h.set(a.pressurePatch,24);else h.fill(0,24);
     instance.queue.writeBuffer(instance.snowGrainParams,0,h);
   }
   function runSnowGrains(instance,kind,substepSlot,initMotion,terrainOnly) {
@@ -14131,7 +14193,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     grains: '@group(0) @binding(20) var<uniform> snowIndexed : vec4u;\n'
   };
   var WGSL_SNOW_TICK_COMMON = /* wgsl */ `
-struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f, tread:vec4f };
+struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f, tread:vec4f, shoe:vec4f };
 const NO_CELL : u32 = 0xffffffffu;
 const NEAR_SKIN : f32 = -1.0;
 const GRAIN_RADIUS : f32 = 2.5 / sqrt(3.2) * 0.5;
@@ -14253,7 +14315,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
   var settledAt=pos[i].xy;
   if((fl&32u)==0u&&!outOfRegion(settledAt)){
 ` + body + /* wgsl */ `
-    affine[i]=vec4f(exposure,0.,0.,size);
+    affine[i]=vec4f(exposure,strain,0.,size);
     if(outOfRegion(next)){
       pos[i]=vec4f(next,velocity);aux[i]=vec4f(aux[i].x,0.,p.xy);flag[i]=fl&~0x00ffff10u;settledAt=next;
     }else{settledAt=grainRest(i,fl,grainSweep(p.xy,vec4f(next,velocity),0.),aux[i].x).xy;}
@@ -14293,6 +14355,7 @@ fn main(@builtin(global_invocation_id) id:vec3u) {
 struct GrainContact { shift:vec2f, velocity:vec2f, support:f32, density:f32, occlusion:f32 };
 fn grainContact(rank:u32,i:u32,p:vec4f)->GrainContact {
   let diameter=airParams.wind.z;let origin=gridOrigin();
+  let spacing=diameter*(1.-select(0.,affine[i].y,airParams.rig.z>0.));
   let cell=vec2i(floor(p.xy*gp.invCell))-origin;
   var correction=vec2f(0.);var impulse=vec2f(0.);var count=0.;var support=0.;var density=0.;var occlusion=0.;
 ` + (shield ? /* wgsl */ `
@@ -14369,7 +14432,7 @@ fn grainContact(rank:u32,i:u32,p:vec4f)->GrainContact {
         occlusion+=dot(select(vec4f(0.),(1.-across/beam)*(1.-away/reach)*weight,
           used&(along>vec4f(0.))&(across<vec4f(beam))&(d2<vec4f(reach*reach))),vec4f(1.));
 ` : '') + /* wgsl */ `
-        let touch=used&(d2<vec4f(diameter*diameter));
+        let touch=used&(d2<vec4f(spacing*spacing));
         if(!any(touch)){continue;}
         for(var lane=0u;lane<4u;lane++){
           if(!touch[lane]){continue;}
@@ -14381,7 +14444,7 @@ fn grainContact(rank:u32,i:u32,p:vec4f)->GrainContact {
             let angle=f32(h&65535u)*.000095875262;normal=vec2f(cos(angle),sin(angle))*select(-1.,1.,i<j);
           }
           let share=weight[lane];
-          correction+=normal*(diameter-distance)*.5*share;count+=share;
+          correction+=normal*(spacing-distance)*.5*share;count+=share;
           let relative=p.zw-q[lane].zw;let closing=min(0.,dot(relative,normal));let normalImpulse=-closing*.5;
           let tangent=relative-normal*dot(relative,normal);let tangentSpeed=length(tangent);
           impulse+=(normal*normalImpulse-tangent*min(.5,.35*normalImpulse/max(tangentSpeed,.00001)))*share;
@@ -14573,7 +14636,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
       predict: [['affine', 'air', 'cellsAtomic', 'cellOf', 'tally', 'water'], rest + wind + flow + snowTickPredict()],
       allocate: [['affine', 'cellsAtomic', 'cellOf', 'tally'], WGSL_SNOW_TICK_ALLOCATE],
       scatter: [['fallbackCount', 'affine', 'cells', 'cellOf', 'sorted', 'first'], WGSL_SNOW_TICK_SCATTER],
-      contact: [['airParams', 'cells', 'motionAtomic', 'sorted', 'first', 'second', 'grains'], rest + snowTickContact('snapshotA', true, false) + WGSL_SNOW_TICK_CONTACT],
+      contact: [['affine', 'airParams', 'cells', 'motionAtomic', 'sorted', 'first', 'second', 'grains'], rest + snowTickContact('snapshotA', true, false) + WGSL_SNOW_TICK_CONTACT],
       settle: [['affine', 'airParams', 'cells', 'motion', 'sorted', 'second', 'grains'], rest + snowTickContact('snapshotB', false, false) + snowTickSettle(false)],
       shield: [['affine', 'air', 'cells', 'motion', 'sorted', 'second', 'grains'], rest + flow + snowTickContact('snapshotB', false, true) + snowTickSettle(true)],
       guests: [['fallbackCount', 'fallbackIndices', 'primary', 'affine', 'tally'], snowTickGuests()],

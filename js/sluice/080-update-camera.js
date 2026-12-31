@@ -700,11 +700,11 @@
     // rolling resistance without changing the air or hard-ground caps.
     if (cover) {
       var plow = player.softPlow || 0;
-      var resistance = cover * (.0065 - .0035 * player.softSand) + .016 * plow;
+      var resistance = cover * (.0065 - .0035 * player.softSand) + .018 * plow;
       player.vx /= 1 + resistance * Math.abs(player.vx) * dt;
       // Shearing the bank costs force even at low speed. The load
       // opposes travel, so it can slow a reversal but never drive one.
-      player.vx -= Math.sign(player.vx) * Math.min(Math.abs(player.vx), 155 * plow * dt);
+      player.vx -= Math.sign(player.vx) * Math.min(Math.abs(player.vx), 172 * plow * dt);
     }
     // Storm-shear headwind: tighter sideways cap above the flak deck in a zone.
     if (nmzShear && nmzShear.speed < 1) {

@@ -241,8 +241,9 @@ recovery. Frames, inputs, snow/slime state, CPU costs and supported sampled GPU
 pass timings stay in the trace. `?perfrec=1` enables the controls and starts
 automatically. Keep the tab open until saving. See [PLAY_RECORDING.md](PLAY_RECORDING.md).
 
-**Driving over snow and sand (v33.13.0)**. The tracks press into a drift
-and push loose snow ahead. Packed snow and sand carry more weight. A quick
+**Driving over snow and sand (v33.18.0)**. Powder compresses under the
+belt and rolls into a low ridge ahead of the rig. Sand shifts sideways
+and piles up closer to the tread. Packed material carries more weight. A quick
 jet tap lifts loose powder. Holding the jets scours a deeper hollow.
 Take a crest at speed to carry momentum into
 the air. Hold Down to press through to the dirt and drill. Up or Space

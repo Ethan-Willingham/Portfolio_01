@@ -595,6 +595,8 @@
       var py = liquidY[i];
       liquidPrevX[i] = px;
       liquidPrevY[i] = py;
+      if (liquidType[i] === 5 && typeof treadPressure !== 'undefined' && treadPressure[2] > 0)
+        treadGridTransfer(i, px, py, stepDt / LIQUID_TIMESCALE);
       var lx = px * invCell;
       var ly = py * invCell;
       liquidLX[i] = lx;
