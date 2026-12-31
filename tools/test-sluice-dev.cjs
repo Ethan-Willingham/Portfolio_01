@@ -114,6 +114,19 @@ async function test(browser) {
   await page.locator('#gm-restart-btn').click();
   await ready();
   await full('new game');
+  // Switch during a wash. A superseded GPU bed must release its resources
+  // and any late callback must leave the new tray count and pan alone.
+  await game('paydirt.stored.topsoil=31; paydirt.water=WASH_CAPACITY; paydirtStart();');
+  await wait('washBed && (washBed.ready || washBed.error)');
+  assert.deepEqual(await game(`(function(){
+    var bed=washBed, pan=paydirt.pending, rolls=JSON.stringify(paydirt.rollCounts);
+    setDevMode(false);
+    var lower=paydirt.trays;
+    setDevMode(true);
+    paydirtAdvance(.016);
+    return [bed.retired, bed.ready, lower, washBed.trays.length, pan===paydirt.pending, rolls===JSON.stringify(paydirt.rollCounts)];
+  })()`),[true,false,3,5,true,true]);
+  console.log('PASS switching trays retires the old wash and preserves the pan');
   await page.setViewportSize({width:844,height:390});
   await page.locator('#hc-scoop').click();
   assert.ok(await game('siphon.equipped'));

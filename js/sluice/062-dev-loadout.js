@@ -24,6 +24,7 @@
     paydirt.trays = count;
     // Rebuild from the pending pan on the next wash step, just like a
     // reload. No mineral is rolled again, even when removing a lower tray.
+    if (washBed) washRetire(washBed);
     washBed = null;
     if (riding) player.y = player.renderY = sluiceTop() - PLAYER_H;
   }
