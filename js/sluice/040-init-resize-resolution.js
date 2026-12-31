@@ -185,6 +185,9 @@
     drilling = null;
     gameOver = false;
     deathInfo = null;
+    minerWrecks.length = 0;
+    applyDeathPenalty._done = false;
+    applyDeathPenalty._fee = 0;
     gameWon = false;
     deathPhaseT = 0;
     shopDoorT = 0;

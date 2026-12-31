@@ -19,6 +19,7 @@ function game(seed, rows, cols) {
     var snowList=[],waterList=[];for(var i=0;i<41000;i++)snowList.push(rnd()*9999-20,rnd()*400,0,rnd()<.1?rnd()*60-30:0);for(i=0;i<3111;i++)waterList.push(rnd()*9999,rnd()*300);
     function rigExhaustSave(){return {id:'a'};}function paydirtSave(){return {r:paydirt.revision};}function rainSave(){return {enabled:true,snow:{version:2,particles:snowList.slice()},water:waterList.slice()};}function p4WindSave(){return {};}function lunarSave(){return null;}
     function bathServiceSave(){return {served:bathServed};}function skySlimeSave(){return [];}function surfaceSlimeSave(){return [];}function siphonSave(){return {};}function mineralLiquidSave(){return {deposits:[],parked:{'1:2':waterList.slice(0,300),'3:4':[1,2,3]}};}
+    var minerWrecks=[{x:120,y:320,dir:1,hull:3,tool:0,vy:0}];
     function playerTownIndex(){return 0;}function showMsg(){}function applyDeathPenalty(){}function validDrillBore(b){return !!b&&!!b.faces;}
     ${read('047-save.js').replace('  // Persist on tab close / hide.', '  return;')}`.replace(/\n  return;[\s\S]*$/, '\n') + read('048-creek-storage.js') + read('049-save-job.js'), c);
   const run = x => vm.runInContext(x, c);
@@ -55,6 +56,7 @@ for (let trial = 0; trial < 6; trial++) {
   same(g.run(`${ground}(${JSON.stringify(saved.world)})`), instant[0], trial + ' ground'); assert.strictEqual(saved.profile.money, instant[1]);
   const f = a => JSON.stringify(Array.from(a, Math.fround)); assert.strictEqual(f(env.rain.snow.particles), f(JSON.parse(instant[2])), 'snow'); assert.strictEqual(f(env.rain.water), f(JSON.parse(instant[3])), 'water');
   assert.deepStrictEqual(Array.from(env.mineralLiquids.parked['3:4']), [1, 2, 3]);
+  assert.deepStrictEqual(saved.wrecks, [{x:120,y:320,dir:1,hull:3,tool:0}]);
   assert(steps > 5, 'spread over frames');
 }
 // The packer matches the one-piece one, for every length around a buffer's edge.

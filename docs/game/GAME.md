@@ -52,6 +52,12 @@ and upgrade the rig. The earth bin unlocks after $150 in ore sales. Each
 drilled or blasted dirt or stone tile adds one scoop. Full bins leave extra
 earth behind without using ore slots or blocking the drill.
 
+Each death leaves an empty wreck on the ground below the miner. Wrecks keep
+their old paint and broken tool across saves. Drive through them or dig out
+the ground and watch them fall. Carried ore and loose earth are lost for good.
+You keep upgrades, stored bulk and sluice finds. Returning to town voluntarily
+leaves no wreck. New Game clears them with the mine.
+
 **Open-air sluice (v33.4.0)**. Scoop 30 L from the pond and land on the high
 grate left of town. Press P, click the left stick or tap Fill tank. The pump
 recirculates that charge. Use the same control to dump the mixed bin through

@@ -745,6 +745,7 @@
     var s={sprite:sprite,pieces:[],duration:DEATH_BURST_S,quiet:false,lowFlash:false};
     deathFractureSprite(s);
     ctx.setTransform(ws,0,0,ws,ox+canvas.width*0.5,oy+canvas.height*0.5);
+    drawMinerWreck({dir:1,hull:1,tool:1},0,PLAYER_H/2);
     [0.04,0.10,0.25,0.55,0.85].forEach(function(t) { drawRigDeathBurst(s,t); });
     sprite.width=sprite.height=0;
   }

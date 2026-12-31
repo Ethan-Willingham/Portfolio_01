@@ -254,6 +254,12 @@
         tradeGoods: player.tradeGoods || {},
       },
       cargo: cargo,
+      wrecks: minerWrecks.map(function (w) {
+        return { x: w.x, y: w.y, dir: w.dir, hull: w.hull, tool: w.tool };
+      }),
+      // Hiding the tab during the rupture pays the fee before this snapshot.
+      // Finish the trip to town on load without charging for a second death.
+      paidRecovery: gameOver && applyDeathPenalty._done ? true : undefined,
       paydirt: paydirtSave(),
       ponds: surfacePonds.map(function (p) { return { cL: p.cL, cR: p.cR, d: p.d || 1, rainFed: p.rainFed === true, filled: false }; }),   // v24.148 — d = lake depth
       rain: rainSave(),
@@ -443,6 +449,8 @@
     surfaceSlimeRestore(env.surfaceSlimes);
     if (typeof watchRestore === 'function') watchRestore(env.patrol);
     lunarRestore(env.moon);
+    restoreMinerWrecks(env.wrecks);
+    if (env.paidRecovery === true) finishDeathRecovery();
     // Reloads skip the orbit save. Prepare the migrated grid under the loading screen.
     if (lunarActive) saveValleyGrid();
     // Baseline the dirtiness signals so we don't immediately re-save.
@@ -458,6 +466,7 @@
 
   function saveWipe() {
     saveJob = null; saveAgain = '';
+    minerWrecks.length = 0;
     lunarReset();
     if (!SAVE_DISABLED) try {
       localStorage.removeItem(SAVE_KEY_A);
@@ -498,15 +507,19 @@
     applyDeathPenalty._fee = fee;
   }
 
-  function respawnFromDeath() {
-    applyDeathPenalty();
-    var fee = applyDeathPenalty._fee || 0;
+  function finishDeathRecovery() {
     applyDeathPenalty._done = false;
     applyDeathPenalty._fee = 0;
     respawnAtTown(lastDockTown);
     if (typeof watchStandDown === 'function') watchStandDown();
+  }
+
+  function respawnFromDeath() {
+    applyDeathPenalty();
+    var fee = applyDeathPenalty._fee || 0;
+    finishDeathRecovery();
     saveNow('death');
-    showMsg(fee > 0 ? 'Rig recovered. Salvage fee: $' + fee : 'Rig recovered');
+    showMsg(fee > 0 ? 'Back in town. Recovery cost $' + fee : 'Back in town');
   }
 
   // In-run R-key bailout: same costs as death (lost cargo and a capped fee) so

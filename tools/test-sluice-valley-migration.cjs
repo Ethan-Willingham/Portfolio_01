@@ -97,9 +97,9 @@ function inspectMine(env) {
   }
   const p = env.profile, b = env.bathhouse, s = env.rain.snow;
   return {
-    width:WORLD_COLS, game:GAME_VERSION,
+    width:WORLD_COLS, game:GAME_VERSION, wrecks:env.wrecks,
     player:env.player, pad:pumpPadRect().x, door:banyaDoorX0,
-    keep:[p.money, p.depthRecord, {diveLevel:0, ...p.upgrades}, p.teleporters, p.reserveFuel, env.creek.shells,
+    keep:[p.money, p.depthRecord, {diveLevel:0, scoopLevel:0, ...p.upgrades}, p.teleporters, p.reserveFuel, env.creek.shells,
       env.creek.earned, env.creek.signal, env.cargo, env.paydirt.held.topsoil, env.paydirt.stored.topsoil, env.siphon.tank],
     mine:rows(0,404,start,320),
     damage:grid[62][start+153], dug:clearedKinds['61:'+(start+153)],
@@ -124,6 +124,7 @@ function inspectMine(env) {
 function check(before, after) {
   const dc = 160, dx = dc*32;
   assert.equal(after.width, 640);
+  assert.deepEqual(after.wrecks, [], 'Old mines start with no wrecks');
   assert.deepEqual(after.player, {...before.player, x:before.player.x + dx});
   assert.deepEqual(after.keep, before.keep);
   assert.equal(before.keep[0],48291,'newest legacy slot');

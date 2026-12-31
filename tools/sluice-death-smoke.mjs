@@ -39,7 +39,7 @@ window.__deathSmoke = {
     grid:JSON.stringify(world[SKY_ROWS+20]),fuel:player.fuel,hull:player.hull,
     maxFuel:getMaxFuel(),maxHull:getMaxHull(),x:player.x,y:player.y,
     blocked:mobileLandscapeBlocked,keys:keys,touch:touch.active,dpad:dpad,
-    worldTicks:deathWorldTicks,tod:timeOfDay,cam:[cam.x,cam.y],
+    worldTicks:deathWorldTicks,tod:timeOfDay,cam:[cam.x,cam.y],wrecks:minerWrecks,
     reveal:deathRevealProgress(),opacity:deathOverlay.style.getPropertyValue('--death-reveal-opacity'),
     burst:deathSequence ? {ready:deathSequence.ready,duration:deathSequence.duration,quiet:deathSequence.quiet,
       lowFlash:deathSequence.lowFlash,pieces:deathSequence.pieces.length,physics:deathSequence.physicsT,
@@ -225,6 +225,11 @@ try {
   await ev('__deathSmoke.fee()');await sleep(80);
   await check('autosave penalty cannot change the displayed bill', "document.getElementById('gm-death-fee').textContent==='$250' && document.getElementById('gm-death-balance').textContent==='$8,670' && document.getElementById('gm-death-cargo').textContent!=='Empty hold'");
   await click('gm-death-return');await alive();
+  await check('the empty miner stays on the mine floor after returning to town', `(()=>{
+    const s=__deathSmoke.state(),w=s.wrecks[0];
+    return s.wrecks.length===1 && w.x===${before.burst.x} && w.y>${before.burst.y} &&
+      w.y>s.y && !('cargo' in w) && !('paydirt' in w);
+  })()`);
   await check('one click recovers with one fee and preserves the mine and upgrades', `(()=>{const s=__deathSmoke.state();return !s.over && s.money===8670 && s.cargo===0 && s.upgrades===${JSON.stringify(before.upgrades)} && s.grid===${JSON.stringify(before.grid)} && s.hull===s.maxHull && s.fuel===s.maxFuel && !s.touch && Object.values(s.keys).every(v=>!v) && document.getElementById('game-death').hidden;})()`);
   for(const shortcut of ['Enter',' ','r']) {
     await seed('empty','fuel');
@@ -235,6 +240,7 @@ try {
   await seed();
   await ev('__deathSmoke.pad(true)');await sleep(100);
   await check('controller held on connection cannot recover', '__deathSmoke.state().over');
+  await check('successive losses preserve the earlier wrecks', '__deathSmoke.state().wrecks.length===5');
   await ev('__deathSmoke.pad(false);__deathSmoke.pad(true)');await alive();
   await check('fresh controller A press recovers', '!__deathSmoke.state().over && __deathSmoke.state().money===8670');
   await ev('__deathSmoke.pad(true)');

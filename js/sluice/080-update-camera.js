@@ -160,6 +160,7 @@
       hitPauseT -= dt;
       return;
     }
+    if (minerWrecks.length) tickMinerWrecks(dt);
 
     // ----- Drill bite-through glide (position-targeted) -----
     // On any tile break we ease player.x/y by drillGlideDist over
@@ -1356,7 +1357,7 @@
     deathInfo = info || null;
     deathPhaseT = 0;
     deathManifest = buildDeathManifest();
-    beginDeathSequence();
+    beginDeathSequence(leaveMinerWreck());
     for (var key in keys) keys[key] = false;
     touch.active = false;
     dpad.left = dpad.right = dpad.up = dpad.down = false;

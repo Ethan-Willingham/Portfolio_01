@@ -1010,6 +1010,7 @@
 
     // Illuminate the terrain behind the tracks, gel and exhaust. Prepare
     // the same beam for the separate liquid layer before its draw call.
+    if (minerWrecks.length) drawMinerWrecks(worldLeft, worldTop, worldRight, worldBottom);
     drawRigLamp();
 
     // ---- No Man's Zone caution banners (wind-blown blade flags at zone mouths) ----

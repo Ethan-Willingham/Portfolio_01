@@ -67,10 +67,10 @@
     return x - Math.floor(x);
   }
 
-  function beginDeathSequence() {
+  function beginDeathSequence(wreck) {
     var quiet = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     deathSequence = {
-      duration: quiet ? 0.60 : DEATH_BURST_S, quiet: quiet,
+      duration: quiet ? 0.60 : DEATH_BURST_S, quiet: quiet, wreck: wreck,
       lowFlash: !!(window.SluiceOptions && (SluiceOptions.lowFlash || !SluiceOptions.damageFlash)),
       x: player.renderX + PLAYER_W / 2, y: player.renderY + PLAYER_H / 2,
       camX: cam.x, camY: cam.y, scale: worldScale, pixelRatio: dpr,
@@ -291,11 +291,20 @@
       var left=(ctx.canvas.width-s.frame.width*fit)*0.5, top=(ctx.canvas.height-s.frame.height*fit)*0.5;
       ctx.imageSmoothingEnabled=false;
       ctx.drawImage(s.frame,left,top,s.frame.width*fit,s.frame.height*fit);
-      if (deathPhaseT<s.duration) {
-        var scale=s.pixelRatio*s.scale*fit;
-        ctx.setTransform(scale,0,0,scale,left+(s.x-s.camX)*scale,top+(s.y-s.camY)*scale);
-        drawRigDeathBurst(s,deathPhaseT);
-      } else drawDeathScreen(0);
+      var scale=s.pixelRatio*s.scale*fit;
+      ctx.setTransform(scale,0,0,scale,left+(s.x-s.camX)*scale,top+(s.y-s.camY)*scale);
+      // Let the broken chassis emerge under the smoke. The frozen background
+      // already contains all earlier wrecks, but not this one.
+      if (s.wreck && deathPhaseT > 0.16) {
+        var age = Math.min(deathPhaseT, s.duration) - 0.16;
+        var floor = s.wreck.y - s.y;
+        var drop = s.quiet ? floor : Math.min(floor, PLAYER_H / 2 + GRAVITY * age * age / 2);
+        ctx.globalAlpha = Math.min(1, age / 0.22);
+        drawMinerWreck(s.wreck, s.wreck.x - s.x, drop);
+        ctx.globalAlpha = 1;
+      }
+      if (deathPhaseT<s.duration) drawRigDeathBurst(s,deathPhaseT);
+      else drawDeathScreen(0);
     } finally { ctx.restore();ctx=previous; }
   }
 

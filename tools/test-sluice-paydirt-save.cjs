@@ -21,6 +21,11 @@ var c = {
     removeItem: function(key) { storage.delete(key); }
   },
   SKY_ROWS: 1, TOTAL_ROWS: 3, WORLD_COLS: 2,
+  TILE:32, DECK_ROW:1, PLAYER_W:22, PLAYER_H:26, PLAYER_FOOT_OFFSETS:[4,11,18],
+  GRAVITY:600, LUNAR_CROSSING:128, screenW:128, screenH:128,
+  townStationCol:()=>-4, playerOverChimneyCap:()=>false, chimneyCapTopY:()=>-68, sluiceDeckUnder:()=>null,
+  siphonMounted:()=>false, hullFinishes:[null,{},{}], drillArtTier:level=>level||1,
+  deathFragmentSolid:(x,y)=>y>=96 || !!c.world[y/32][Math.floor(x/32)],
   world: [[null, null], [{type:'dirt',hp:1},{type:'stone',hp:2}], [{type:'gold',hp:4},null]],
   terrainClearedKinds: { '2:1': 'stone' },
   upgrades: {cargoLevel:3}, money: 1000,
@@ -44,12 +49,13 @@ var c = {
 });
 ['rigExhaustLoad','rigExhaustReset','mineralLiquidRestore','rainRestore','skySlimeRestore','siphonRestore',
   'bathServiceRestore','bathRecoverLegacyWater','bathRetireGarden','lightingInit','resetJello','surfaceSlimeRestore',
-  'p4WindRestore','lunarRestore','lunarReset','laySluiceFooting'].forEach(function(name) {
+  'p4WindRestore','lunarRestore','lunarReset','laySluiceFooting','resetLandingFeedback',
+  'resetFlightBank','miningReset','prepareRecoveryScene'].forEach(function(name) {
   c[name] = function() {};
 });
 vm.createContext(c);
 vm.runInContext(read('010-constants.js').match(/var ORES = \{[\s\S]*?\n  \};/)[0] +
-  read('047-save.js') + read('048-creek-storage.js') + read('049-save-job.js') + `
+  read('047-save.js') + read('048-creek-storage.js') + read('049-save-job.js') + read('211-miner-wrecks.js') + `
   (function(Math) {
     ${read('171-pay-dirt.js')}
     ${read('171-wash-flow.js')}
@@ -207,9 +213,14 @@ c.paydirtCollect('dirt',1,0);
 c.paydirtCollect('stone',1,1);
 // Previously washed material may have left reusable tailings in storage.
 var beforeDeathMoney=c.money, beforeDeathStored=c.paydirtStored();
+c.player.x=37; c.player.y=6.9; c.player.hull=0; c.player.dir=-1;
+c.upgrades.hullLevel=2; c.upgrades.drillLevel=4;
+c.leaveMinerWreck();
 c.gameOver=true; c.applyDeathPenalty._done=false;
 c.saveNow('test-dead-unload');
 var dead=c.saveLoadEnvelope();
+assert.equal(dead.paidRecovery,true);
+assert.deepEqual(dead.wrecks,[{x:48,y:32,dir:-1,hull:2,tool:4}],'Only position and appearance survive on a wreck');
 assert.equal(dead.profile.money,beforeDeathMoney-Math.min(250, Math.floor(beforeDeathMoney*.1)));
 assert.equal(c.salvageFee(129),12,'Small balances cost 10% rounded down');
 assert.equal(c.salvageFee(24000),250,'Late-game savings have a fixed maximum exposure');
@@ -223,6 +234,11 @@ c.saveNow('test-second-dead-save');
 assert.equal(c.money,dead.profile.money,'Repeated death saves cannot charge twice');
 c.gameOver=false;
 restore(dead);
+assert.equal(c.money,dead.profile.money,'Loading the death screen cannot charge again');
+assert.equal(c.player.hull,c.getMaxHull());
+assert.equal(c.player.x,5,'The paid recovery resumes in town');
+assert.equal(c.minerWrecks.length,1);
+assert.equal(c.saveBuild().paidRecovery,undefined);
 assert.equal(c.upgrades.diveLevel,1,'Death preserves fitted thrusters');
 assert.equal(c.upgrades.scoopLevel,1,'Death preserves the Scoop');
 assert.equal(c.paydirtUsed(),0);
@@ -231,9 +247,23 @@ assert.equal(c.paydirt.stored.shale,5);
 assert.equal(c.paydirt.pending.count,12);
 assert.equal(c.cargo.length,0);
 
+// Remove the support under the wreck. It should settle without creating ore.
+c.cam.x=c.cam.y=0;
+c.world[1][1]=null;
+for (i=0;i<30;i++) c.tickMinerWrecks(1/30);
+assert.equal(c.minerWrecks[0].y,96);
+assert.equal(c.cargo.length,0);
+assert.equal(c.paydirtUsed(),0);
+c.bailoutToTown();
+assert.equal(c.minerWrecks.length,1,'A tow does not strand another rig');
+c.restoreMinerWrecks([null,{x:-1,y:32},{x:16,y:NaN},dead.wrecks[0]]);
+assert.equal(c.minerWrecks.length,1,'Skip malformed records independently');
+
 var legacy=plain(docked);
 delete legacy.paydirt;
+delete legacy.wrecks;
 restore(legacy,true);
+assert.equal(c.minerWrecks.length,0,'Older mines load without wrecks');
 assert.equal(c.money,1000);
 assert.equal(c.cargo.length,1);
 checkStarterStock();
@@ -245,7 +275,9 @@ var valid=c.saveLoadEnvelope();
 var nextKey=(c.saveCounter+1)%2===0 ? c.SAVE_KEY_B : c.SAVE_KEY_A;
 storage.set(nextKey,'{broken');
 assert.equal(c.saveLoadEnvelope().n,valid.n);
+c.leaveMinerWreck();
 c.saveWipe();
+assert.equal(c.minerWrecks.length,0,'New Game clears old wrecks');
 assert.deepEqual(Array.from(storage.entries()),[['sluice.valley.started','1']],
   'New Game clears both save slots without reimporting the previous valley');
 checkStarterStock();
