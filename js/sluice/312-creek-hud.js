@@ -17,6 +17,8 @@
     bath:'M2 12h20v2c0 4-3 6-6 6H8c-4 0-6-3-6-6z M6 21v1m12-1v1M7 9Q5 7 7 5M12 9c-3-3 3-4 0-7M17 9q-2-2 0-4',
     pump:'M4 12l12-6 3 6-12 6-3-6Z M16 7l4-2 2 5-4 1M7 18l2 4 4-2-2-4M3 12l-2 1m3 2-2 1 M10 10l2 4',
     gear:'M14 4l-2 5 3 3 5-2c0 5-4 7-8 5l-6 6a2 2 0 0 1-3-3l6-6C6 8 10 3 14 4Z',
+    expand:'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
+    minus:'M5 12h14',plus:'M5 12h14M12 5v14',
     map:'M3 4L10 2l5 3 6-2v16l-6 2-5-3-7 2z M10 2v16m5-13v16',
     scoop:'M3 5v7c0 5 3 9 9 9s9-4 9-9V5 M12 2v12l-4-4m4 4 4-4M6 16h12',
     burst:'M12 3C10 7 5 10 5 14a7 7 0 1 0 14 0C19 10 14 7 12 3Z M9 14c0 2 1 3 2 3',
@@ -45,7 +47,10 @@
       '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Wind, sky and weather"><i id="hc-sun"></i><span id="hc-clock"></span><span id="hc-wind"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+
       (isMobile?p3Btn('zoom','','zoom','','Zoom in'):'')+'</div>'+
       '<div class="hc-right hc-group"><b id="hc-cash"></b><button id="hc-stock" data-hc="stock" title="Restock coal or spring water"></button><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
-      '<div id="hc-outdoors"><div id="hc-rail">'+
+      '<div id="hc-outdoors">'+
+      '<button id="hc-minimap" data-hc="valley" aria-label="Open valley map" aria-haspopup="dialog" aria-keyshortcuts="m" title="Open valley map (M)" hidden>'+
+      '<canvas aria-hidden="true"></canvas><span></span><kbd>M</kbd>'+p3Icon('expand')+'</button>'+
+      '<div id="hc-rail">'+
       '<div class="hc-instruments">'+
       '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u><span id="hc-homeFuel" hidden></span></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
@@ -114,6 +119,7 @@
     if (!p3 || e.altKey || e.metaKey || e.ctrlKey || gamePaused || mobileLandscapeBlocked) return false;
     var k=e.key.toLowerCase();
     if(p3Pane) {
+      if(p3Pane==='valley' && valleyMapKey(k)){e.preventDefault();return true;}
       if(p3Pane==='defense'){
         if(watchPlan&&watchPlanKey(k,e.repeat)){e.preventDefault();return true;}
         if(k==='k'){e.preventDefault();if(!e.repeat)p3Close();return true;}
@@ -195,6 +201,7 @@
     if(key==='bath'&&!bathsOpenForTrade()){showMsg(bathsClosedHint());return;}
     if(key==='earth' || key.indexOf('earth-')===0)p3EarthAction(key);
     if(key==='valley')p3Open('valley');
+    if(key.indexOf('map-')===0)valleyMapAction(key.slice(4));
     if(key.indexOf('route-')===0)valleyRide(key.slice(6));
     if(key==='wash') sluiceStationAction(owner);
     if(key==='tray') sluiceAddTray();
@@ -420,6 +427,7 @@
     p3Text(a.cash,'$'+money.toLocaleString('en-US'));p3Text(a.count,p3.shells);
     if(bathMode){p3BathHud();return;}
     watchHud();
+    valleyMini(a.minimap);
     if(isMobile){
       p3Lit(a.air,p4Fan.touchArmed);
       var closer=zoomMode==='in';

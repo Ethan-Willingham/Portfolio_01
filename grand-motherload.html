@@ -47,14 +47,14 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Sluice">
   <link rel="manifest" href="sluice.webmanifest?v=2">
-  <title>Sluice · v33.24.0</title>
+  <title>Sluice · v33.25.0</title>
   <meta name="description" content="Sluice is my 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <link rel="preload" href="assets/fonts/century_supra_a_regular.woff2" as="font" type="font/woff2" crossorigin>
   <!-- Preload the HUD mono (Commit Mono) so the canvas readouts are crisp from the first frame. -->
   <link rel="preload" href="assets/fonts/commit_mono_regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/commit_mono_bold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/images/moon.jpg" as="image">
-  <link rel="preload" href="js/sluice.js?v=v33.24.0" as="script">
+  <link rel="preload" href="js/sluice.js?v=v33.25.0" as="script">
   <meta property="og:title" content="Sluice">
   <meta property="og:description" content="My 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <meta property="og:type" content="website">
@@ -71,8 +71,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/sluice/sluice-180.png">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="hollow.css?v=v33.24.0">
-  <link rel="stylesheet" href="sluice-menu.css?v=v33.24.0">
+  <link rel="stylesheet" href="hollow.css?v=v33.25.0">
+  <link rel="stylesheet" href="sluice-menu.css?v=v33.25.0">
   <style>
     /* Page-specific overrides for the Sluice game.
        The base panel system is in style.css. */
@@ -867,7 +867,7 @@
                   <button id="gm-loading-retry" type="button" hidden>Reload game</button>
                   <noscript><p class="loading-note">Enable JavaScript to play Sluice.</p></noscript>
                 </div>
-                <span class="loading-build">v33.24.0</span>
+                <span class="loading-build">v33.25.0</span>
                 <details class="loading-details" id="gm-loading-details">
                   <summary>Details</summary>
                   <div class="loading-sheet" tabindex="0" role="region" aria-label="Loading report">
@@ -975,6 +975,7 @@
                           <div><dt>Scoop &amp; dump</dt><dd>Buy the Scoop in the Workshop. Tap Scoop to swap it with your drill. Drive over water or snow. Tap the tank to switch contents. Tap Dump to launch.</dd></div>
                           <div><dt>Hydrojet</dt><dd>After installing it, tap Jet and drag to spray. The snowflake switches the frost coil on or off.</dd></div>
                           <div><dt>Get home</dt><dd>Open Journal underground and tap Get home. A fitted winch can bring your cargo back too.</dd></div>
+                          <div><dt>Valley map</dt><dd>Tap the minimap, then drag to explore and pinch to zoom. Tap My rig to find yourself.</dd></div>
                           <div><dt>View &amp; weather</dt><dd>Tap the magnifier to zoom, the eye to hide instruments or the clock to change the weather.</dd></div>
                         </dl>
                       </section>
@@ -983,6 +984,7 @@
                         <div><dt>Fly</dt><dd><kbd>Space</kbd><span>steer with A and D</span></dd></div>
                         <div><dt>Descend faster</dt><dd><kbd>S</kbd><span>or Down with downward thrusters fitted</span></dd></div>
                         <div><dt>Slimes</dt><dd><kbd>Drag</kbd><span>release while moving to toss</span></dd></div>
+                        <div><dt>Valley map</dt><dd><kbd>M</kbd><span>drag or use arrows to pan, scroll or use + and - to zoom, Home to find your rig</span></dd></div>
                         <div><dt>Field journal</dt><dd><kbd>J</kbd><span>discoveries, help and recovery</span></dd></div>
                         <div><dt>Sluice</dt><dd><kbd>P</kbd><span>fill, dump or collect on the high grate</span></dd></div>
                         <div><dt>Spillway</dt><dd><kbd>Y</kbd><span>release spillway water into the shaft</span></dd></div>
@@ -1430,7 +1432,7 @@
       begin('Starting Sluice', 'boot');
     })();
   </script>
-  <script async src="js/sluice-arrival.js?v=v33.24.0"></script>
+  <script async src="js/sluice-arrival.js?v=v33.25.0"></script>
   <script>
     // TEMP verification helper — patch RAF so the game loop runs even when
     // the preview tab is hidden. Activated only via ?_rafTimer=1 query.
@@ -1663,17 +1665,17 @@
       });
     })();
   </script>
-  <script defer src="js/sluice-performance-gpu.js?v=v33.24.0"></script>
-  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v33.24.0"></script>
-  <script defer src="js/liquid-material-slip-wgpu.js?v=v33.24.0"></script>
-  <script defer src="js/wss-water-feed.js?v=v33.24.0"></script>
-  <script defer src="js/wss-sluice-transfer.js?v=v33.24.0"></script>
-  <script defer src="js/wss-machines/gold-sluice-box.js?v=v33.24.0"></script>
-  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v33.24.0"></script>
-  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v33.24.0"></script>
-  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v33.24.0"></script>
-  <script defer data-loading-task="script-audio" src="js/audio.js?v=v33.24.0"></script>
-  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v33.24.0"></script>
-  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v33.24.0"></script>
+  <script defer src="js/sluice-performance-gpu.js?v=v33.25.0"></script>
+  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v33.25.0"></script>
+  <script defer src="js/liquid-material-slip-wgpu.js?v=v33.25.0"></script>
+  <script defer src="js/wss-water-feed.js?v=v33.25.0"></script>
+  <script defer src="js/wss-sluice-transfer.js?v=v33.25.0"></script>
+  <script defer src="js/wss-machines/gold-sluice-box.js?v=v33.25.0"></script>
+  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v33.25.0"></script>
+  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v33.25.0"></script>
+  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v33.25.0"></script>
+  <script defer data-loading-task="script-audio" src="js/audio.js?v=v33.25.0"></script>
+  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v33.25.0"></script>
+  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v33.25.0"></script>
 </body>
 </html>

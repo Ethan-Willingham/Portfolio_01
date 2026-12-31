@@ -86,6 +86,7 @@
     p3Open('rig',true,null,item);
   }
   function p3Close() {
+    if(p3Pane==='valley')valleyMapRelease();
     storeTicket=null;storeKeep.clear();p3EarthOrder=null;
     watchPlan=null;p3El.desk.classList.remove('placing');
     p3Pane='';p3El.desk.hidden=true;p3El.desk.innerHTML='';p3Message='';
@@ -361,6 +362,7 @@
     }
     var scroll=p3El.desk.querySelector('.hc-list');
     var y=scroll?scroll.scrollTop:0;
+    if(p3Pane==='valley')valleyMapRelease();
     p3Pane=page;p3El.game.hidden=true;p3El.desk.hidden=false;
     syncViewportKeys();
     watchPlan=null;p3El.desk.classList.remove('placing');
@@ -373,7 +375,13 @@
       '<small>Wind  /  24-second gusts</small><div>'+p3Btn('wind-west','Blow west','west')+p3Btn('wind-auto','Natural','wind')+p3Btn('wind-east','Blow east','arrow')+'</div>'+
       '<small>Time of day</small><div>'+p3Btn('dawn','Sunrise','sun')+p3Btn('dusk','Sunset','moon')+'</div>'+
       '<p>'+(isMobile?'Tap Air and drag':'Hold Shift and aim the air hose')+' to blow snow, smoke and water around your rig.</p></div>':page==='earth'?p3EarthBench():page==='counter'?storeCounter():page==='supply'||page==='exhaust'?storeSundryBench(page):page==='rig'?p3Bench(tier,installed):'';
-    if(page==='valley'){title='Valley map';inner=valleyBook();}
+    if(page==='valley'){
+      title='Valley map';inner=valleyBook();
+      if(valley){
+        valleyPlot(title,inner);
+        return;
+      }
+    }
     if(page==='earth') title='Earth buyer';
     if(trading)title='Station Store';
     var storeLink=atStore&&!trading&&page!=='earth'?p3Btn('rig','Store','gear','G'):'';
@@ -390,7 +398,6 @@
     p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2><span>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
       (trading?storeTabs(page):'')+inner+'<footer>'+nav+(footerStatus?'<span>'+footerStatus+'</span>':'')+'</footer></div>';
     if(trading)storePaint(page);
-    if(page==='valley')valleyPlot();
     if(page==='earth'){
       p3El.desk.querySelector('[data-scoops]').addEventListener('input',p3EarthQuote);
       p3EarthQuote();

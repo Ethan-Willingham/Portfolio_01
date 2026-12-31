@@ -42,6 +42,15 @@ Run `node tools/sluice-orientation-smoke.mjs` after rebuilding. It exercises
 the public page layout, changing toolbar height, rotation while paused and
 rotation during an active bathhouse hose gesture.
 
+**Valley map (v33.25.0)**. Click or tap the corner minimap or press M.
+The mine pauses while you look. Drag to pan, scroll or pinch to zoom,
+or use the arrow and plus/minus keys. Choose Whole valley (0) and select
+a spot to inspect it. My rig (Home) centers the chart again. Routes holds
+the winch lines, Amber root and field notes. M, Escape or the close button
+returns to play. The map uses existing saved cuts and visited areas.
+Run `node tools/sluice-map-smoke.cjs` with Playwright Core to check the
+keyboard, mouse and touch controls after rebuilding.
+
 With the drill mounted, Down drills on contact. In midair the rig falls under gravity until
 you install Downward thrusters for $300 in Outfit or the town Workshop.
 The purchase covers the mine and the Moon, survives recovery and resets

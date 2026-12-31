@@ -748,28 +748,102 @@
   #hc .earth-amount :is(button,input){height:33px}
 }
 
-/* Survey book */
-#hc .hc-window.valley{height:min(100%,660px)}
-#hc .vl-grid{flex:1;display:grid;grid-template-columns:58% 42%;grid-template-rows:minmax(0,1fr);min-height:0;overflow:auto;overscroll-behavior:contain;background:#0d1a21}
-#hc .vl-grid article{padding:24px;background:#19272c;overflow:auto}
-#hc .vl-grid article p{margin:5px 0 14px}
-#hc .vl-grid article>small{display:block;color:var(--g);text-transform:uppercase;letter-spacing:1.6px;margin:16px 0 9px}
-#hc .vl-grid article>small:first-child{margin:0 0 9px}
-#hc .vl-grid article b{color:var(--a)}
-#hc .vl-chart{display:flex;flex-direction:column;min-height:0;padding:12px}
-#hc .vl-pos,#hc .vl-key{display:flex;justify-content:space-between;align-items:center;color:var(--a);font:13px 'Commit Mono',monospace;padding:0 8px;gap:4px}
-#hc .vl-key{font-size:11px;flex-wrap:wrap;justify-content:space-evenly}
-#hc .vl-key span:nth-child(2){color:#a5e2c8}
-#hc .vl-key span:nth-child(3){color:#ceb1ea}
-#hc #valley-paper{display:block;width:100%;height:0;flex:1;object-fit:contain}
-#hc .vl-pos button,#hc .vl-link,#hc .hc-pages [data-hc="valley"]{background:var(--metal);border:1px solid #93b3ac63;box-shadow:var(--sh);border-radius:5px}
-#hc .vl-link{display:flex;justify-content:space-between;align-items:center;width:100%;padding:9px 13px;margin:8px 0}
-#hc .vl-link small{display:block;color:var(--t);text-align:left;margin-top:4px}
-#hc .vl-link:disabled{opacity:.65}
-#hc .vl-grid button:hover:not(:disabled){filter:brightness(1.2)}
-#hc .hc-pages [data-hc="valley"]{margin-left:12px;font-size:13px}
-@media(max-height:520px){#hc .vl-grid{grid-template-columns:47% 53%}#hc .vl-chart{padding:5px}#hc .vl-grid article p{font-size:13px}#hc .vl-link{margin:4px 0;padding:5px 9px}#hc .vl-pos,#hc .vl-key{font-size:10px;padding:0}}
-@container(max-width:600px){#hc .vl-grid{display:block}#hc #valley-paper{height:auto}#hc .vl-chart{padding:8px;display:block}#hc .vl-pos{font-size:12px}}
+/* Valley map. The corner instrument and the large chart share one survey. */
+#hc #hc-minimap {
+  position:absolute;top:65px;right:11px;padding:3px;display:block;overflow:hidden;
+  background:var(--metal);border:1px solid #7e8c89;border-radius:7px;box-shadow:var(--sh);
+}
+#hc #hc-minimap:hover {border-color:var(--a)}
+#hc #hc-minimap canvas {display:block;width:100%;height:100%;border-radius:3px;box-shadow:0 0 0 1px #08161c}
+#hc #hc-minimap :is(kbd,span,svg) {position:absolute;bottom:7px;color:var(--f);pointer-events:none}
+#hc #hc-minimap span {left:7px;border-radius:3px;background:#101b22de;padding:2px 4px;font-size:11px;color:#f1e8ce}
+#hc #hc-minimap svg {right:7px;width:17px;height:17px;padding:2px;border-radius:3px;background:#101b22de;color:var(--a);stroke-width:2.5}
+#hc #hc-minimap kbd {right:28px;background:var(--bg);font-size:10px;line-height:13px;min-width:15px}
+#hc.mobile #hc-minimap {top:60px}
+#hc.mobile #hc-minimap kbd,#hc #hc-game:has(+ #hc-earned.lit) #hc-minimap {display:none}
+@media(max-height:500px){
+  #hc #hc-minimap {padding:2px}
+  #hc #hc-minimap svg {bottom:4px;right:4px;width:14px;height:14px}
+  #hc #hc-minimap :is(span,kbd) {display:none}
+}
+
+/* The performance inspector uses the same corner in developer mode. */
+@media(min-width:961px) and (min-height:641px) {
+  .game-canvas-area:has(#gm-perf-panel:not([hidden])) #hc #hc-minimap {right:314px;top:130px}
+}
+.game-canvas-area:has(.hc-window.valley) #gm-perf-panel {display:none}
+#hc #hc-desk:has(.valley) {padding:9px;grid-template: minmax(0,1fr) / minmax(0,1fr)}
+#hc #hc-desk .hc-window.valley {width:100%;height:100%;border-color:#718280}
+#hc #hc-desk .valley header {padding:8px 12px 8px 19px;gap:8px}
+#hc .valley header h2 {font-size:23px;white-space:nowrap;margin-right:10px}
+#hc .valley .vl-pos {margin-right:auto;color:var(--a);font-size:13px}
+#hc .valley header button,#hc .valley .vl-links button,#hc .vl-link,#hc .hc-pages [data-hc="valley"],#hc .vl-zoom button {
+  border:1px solid #93b3ac63;box-shadow:var(--sh);background:var(--metal);border-radius:5px;font-size:13px;
+}
+#hc .valley header button>span {font-size:13px;color:inherit;white-space:nowrap}
+#hc .valley button:hover:enabled {filter:brightness(1.25)}
+#hc .valley header button[aria-expanded="true"] {border-color:var(--a);color:var(--a)}
+#hc .vl-grid {flex:1;display:flex;min-height:0;overflow:hidden;overscroll-behavior:contain;background:#0d1a21}
+#hc .vl-chart {position:relative;flex:1;min-width:0}
+#hc #valley-paper {position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#hc #valley-paper.overview {cursor:zoom-in}
+#hc #valley-paper.panning {cursor:grabbing}
+#hc .vl-zoom {position:absolute;right:12px;bottom:12px;display:grid;gap:5px}
+#hc .vl-zoom button {width:44px;padding:0}
+#hc .vl-zoom .hc-i {width:22px;height:22px}
+#hc .vl-probe {
+  position:absolute;pointer-events:none;font-size:12px;max-width:calc(100% - 10px);padding:6px 9px;
+  background:#0c1b21f2;color:var(--f);border:1px solid #849693;border-radius:4px;
+}
+#hc .vl-grid article {width:min(355px,44%);padding:20px;background:#19272c;overflow:auto;border-left:1px solid var(--l)}
+#hc .vl-grid article p {margin:5px 0 14px}
+#hc .vl-grid article>small {display:block;color:var(--g);text-transform:uppercase;letter-spacing:1.6px;margin:16px 0 9px}
+#hc .vl-grid article>small:first-child {margin-top:0}
+#hc .vl-grid article b {color:var(--a)}
+#hc .vl-links {display:flex;gap:8px;flex-wrap:wrap}
+#hc .vl-link {display:flex;justify-content:space-between;align-items:center;width:100%;padding:9px 13px;margin:8px 0}
+#hc .vl-link small {display:block;color:var(--t);text-align:left;margin-top:4px}
+#hc .vl-link:disabled {opacity:.65}
+#hc .hc-pages [data-hc="valley"] {margin-left:12px;font-size:13px}
+#hc #hc-desk .valley footer {min-height:34px;padding:6px 16px;font-size:12px}
+#hc .vl-key {display:flex;align-items:center;gap:7px}
+#hc .valley footer>span {white-space:pre}
+#hc .valley:has(.overview) footer>span {display:block}
+#hc .vl-key i {display:block;width:10px;height:5px;background:#ffd692;margin-left:10px}
+#hc .vl-key i:first-child {height:10px;border-radius:50%;background:#fff2bb;box-shadow:inset 0 0 0 2px #ffca64,inset 0 0 0 3px #17242a;margin-left:0}
+#hc .vl-key i:nth-child(3) {background:#85dac4}
+#hc .vl-key i:nth-child(4) {background:#5ba6df}
+#hc .vl-key i:nth-child(5) {width:8px;height:8px;transform:rotate(45deg);background:#ceb1ea}
+@container(max-width:840px){
+  #hc .valley .vl-pos {display:none}
+  #hc .valley header h2 {margin-right:auto}
+  #hc .vl-grid article {padding:14px}
+  #hc .valley footer>span {display:none}
+}
+@container(max-width:630px){
+  #hc #hc-desk .valley header {padding:4px 6px;gap:4px}
+  #hc .valley header button {padding:0 6px}
+  #hc .valley header button>span {font-size:11px}
+  #hc .valley header button:not(#hc-close) svg {display:none}
+  #hc .valley #hc-close {margin:0}
+  #hc .valley:has(.overview) footer>span {display:none}
+  #hc .vl-key {font-size:10px;gap:4px}
+  #hc .vl-key i {margin-left:4px}
+}
+@container(max-width:430px){
+  #hc .valley header h2 {display:none}
+  #hc .valley #hc-close {margin-left:auto}
+  #hc .vl-grid article {position:absolute;inset:0 0 0 auto;width:85%}
+  #hc .vl-grid {position:relative}
+}
+@media(max-height:520px){
+  #hc #hc-desk:has(.valley) {padding:6px}
+  #hc #hc-desk .valley header {padding-block:3px}
+  #hc #hc-desk .valley footer {min-height:24px;padding:3px 10px;font-size:11px}
+  #hc .vl-grid article p {font-size:13px}
+  #hc .vl-link {margin:4px 0;padding:5px 9px}
+  #hc .vl-zoom {right:7px;bottom:7px}
+}
 
 /* Station store. The tally is a paper slip beside the machine parts. */
 #hc .trading {width:min(866px,96cqw);height:min(675px,100%);background:#182326}
@@ -911,7 +985,7 @@
 
 
 /* Stockpile rows include both the location and its gold price. */
-#hc #hc-desk :is(.store-counter,.store-rows,.vl-grid) {touch-action:pan-y;overscroll-behavior:contain}
+#hc #hc-desk :is(.store-counter,.store-rows) {touch-action:pan-y;overscroll-behavior:contain}
 @media (max-height:590px) {
   /* Standalone receipts and stock pages scroll as a unit. The workshop
      keeps its separate preview and order controls where present. */
