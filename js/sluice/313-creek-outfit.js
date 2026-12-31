@@ -63,7 +63,7 @@
         siphon.tank[0]+=Math.min(P3_FIRST_FILL,siphon.capacity-siphonTotal());
         if(siphon.tank[0])siphon.selected=0;
       }
-      if(!p3Jet.armed)p3ToggleJet();
+      if(!p3Jet.armed)p3ToggleJet(true);
       p3Jet.cooling=p3.pump===2;
     } else if(p3Tab==='recall'||p3Tab==='signal')p3[p3Tab]=1;
     else {
@@ -85,7 +85,8 @@
     p3Message=item.id==='scoop'?'Scoop installed.':item.name+' installed. '+effect;
     p3Open('rig',true,null,item);
   }
-  function p3Close() {
+  // A purchase, winch or placement supplies its own closing sound.
+  function p3Close(quiet) {
     if(p3Pane==='valley')valleyMapRelease();
     storeTicket=null;storeKeep.clear();p3EarthOrder=null;
     watchPlan=null;p3El.desk.classList.remove('placing');
@@ -94,7 +95,8 @@
     syncViewportKeys();
     p3LastHud=0;lastTime=performance.now();simDebt=0;
     Object.keys(keys).forEach(function(key){keys[key]=false;});
-    canvas.focus({preventScroll:true});sfxPlay('ui-open',{rate:.85,gain:.51});
+    canvas.focus({preventScroll:true});
+    if(!quiet)sfxPlay('ui-open',{rate:.85,gain:.51});
   }
   function p3Specimen(row) {
     // A copperplate drawing of the actual equipment in the shop window.

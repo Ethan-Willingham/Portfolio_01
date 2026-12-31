@@ -40,7 +40,7 @@
     if(drill){
       watchRun.kick=quiet?0:.154;
       if(!quiet&&typeof _hapPulse==='function')_hapPulse(.45,.72,68);
-      sfxPlay('enemy-hit',{gain:.73,rate:.79,pan:sfxPanAt(e.x)});
+      watchSound('hitAt','enemy-hit',e.x,e.y,.73,.79,.075);
     }
     // Leave room for a finishing hit even during a volley of tower sparks.
     if(watchRun.fx.length>=112)watchRun.fx.shift();
@@ -53,7 +53,7 @@
     var t=f.age-f.split;
     if(t<=0)return;
     if(old<f.split&&f.drill)
-      sfxPlay('drill-break-stone',{gain:.52-.22*f.wet,rate:1.39,pan:sfxPanAt(f.x)});
+      watchSound('splitAt','drill-break-obsidian',f.x,f.y,.51-.22*f.wet,1.32,.07);
     // Clip every fragment against the changing mine, including newly cut
     // gaps. A wet casing sheds most of its momentum on the first bounce.
     var elapsed=Math.min(dt,t),steps=Math.max(1,Math.ceil(elapsed*120));
@@ -78,7 +78,7 @@
       var cx=f.x,cy=f.y;
       if(f.collect){cx=player.x+PLAYER_W/2;cy=player.y+PLAYER_H/2;}
       watchFX('loot',cx,cy-16,0,-18,'#ffe3a1',.96,'+'+f.amount+(f.amount===1?' plate':' plates'));
-      sfxPlay('ring-collect',{gain:.32,pan:sfxPanAt(cx),rate:1.15});
+      watchSound('plateAt','sluice-pan',cx,cy,.58,.91,.14);
     }
     if(f.drill&&!f.paid&&t>=.33){
       var plate=f.parts[0],tx=player.x+PLAYER_W/2,ty=player.y+PLAYER_H/2;

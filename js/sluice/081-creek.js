@@ -5,7 +5,7 @@
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
     p3 = { oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
-    p3Gate=false;p3GateCarry=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
+    p3Gate=false;p3GateCarry=0;p3GateFlow=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
     siphon.capacity = P3_TANK_CAPACITIES[0];
     if (ENABLE_BATH) {
@@ -62,7 +62,7 @@
     if (!bathsOpenForTrade() || bathGuests.length >= bathGuestCap) return null;
     return siphon.passenger || skySlimes.find(function (s) { return s.age > 1.2 && s.visit !== 'depart'; });
   }
-  function p3Invite() {
+  function p3Invite(quiet) {
     var candidate = p3InviteCandidate();
     if (!candidate) return;
     var carried = candidate === siphon.passenger;
@@ -70,9 +70,13 @@
     if (!guest || !bathGuestAccept(guest)) return;
     if (carried) siphon.passenger = null;
     else skySlimes.splice(skySlimes.indexOf(guest), 1);
-    bathNoticeT = 0; sfxPlay('bath-bell',{gain:.39}); saveNow('guest-bell');
+    bathNoticeT = 0;
+    // A physical tap already rang the clapper. Only the separate Invite
+    // button needs its own cue. An automatic welcome stays quiet.
+    if (!quiet) sfxPlay('bath-bell',{gain:.39});
+    saveNow('guest-bell');
   }
-  var p3Gate=false,p3GateCarry=0,p3Clock=null;
+  var p3Gate=false,p3GateCarry=0,p3GateFlow=0,p3Clock=null;
   function p3Capacity(){return 3600+1500*hollowsFound();}
   function p3WaterCredit(n) {
     if(p3) p3.cistern=Math.min(p3Capacity(),p3.cistern+n);
@@ -84,6 +88,7 @@
       player.y<(SKY_ROWS+13)*TILE && player.y>(SKY_ROWS-14)*TILE;
   }
   function p3GateTick(dt){
+    p3GateFlow=0;
     if(!p3Gate)return;
     if(!p3AtGate() || !p3.cistern){p3Gate=false;return;}
     var x=sluiceOutletX(), y=SKY_ROWS*TILE-46;
@@ -94,12 +99,12 @@
       var added=liquidToolEmit(0,n,x,y,0,234);
       if(!added){p3Gate=false;showMsg('Spillway blocked. Try scooping some water first.');return;}
       p3.cistern-=added;
+      p3GateFlow=Math.min(1,added/Math.max(1,dt*1700));
     }
   }
   function p3WindClock(target){
     var span=(target-timeOfDay+1)%1;
     p3Clock={distance:span,t:0,span:Math.min(6,Math.max(1,span*16))};
-    sfxPlay('ui-click');
   }
   function p3SkyStep(dt){
     if(!p3Clock)return dt/DAY_CYCLE_SECONDS;
@@ -120,7 +125,6 @@
     if(kind==='squall')p4CallWind(Math.sign(p4WindSpeed())||1);
     weatherForce=-1; weatherTune.enabled=true;weatherTune.precipMode=0;
     rainWeather();
-    sfxPlay('ui-click');
   }
   function p3Tick(dt) {
     if (!p3 || gameOver || gameWon || gamePaused || shopState!=='closed') return;
@@ -157,7 +161,7 @@
     for (var j=0;j<30;j++)p3Burst(player.x+12,player.y+10,'#abead8');
     player.fuel=Math.max(12,player.fuel);sfxPlay('teleport',{gain:.76});showMsg('Winched home with the full load.');
   }
-  function p3ToggleJet() {
+  function p3ToggleJet(quiet) {
     if (!siphonAvailable() || siphon.dump) return;
     if(!p3.pump) {
       if(!millOpenForTrade())showMsg(millClosedHint());
@@ -166,7 +170,7 @@
     }
     siphon.equipped=false;siphonStop();p3Jet.armed=!p3Jet.armed;p3Jet.pointer=null;
     p3Jet.x=viewW*.65;p3Jet.y=viewH*.19;p3Jet.angle=-0.62;
-    sfxPlay('ui-click');
+    if(!quiet)sfxPlay('ui-click');
   }
   function p3JetTick(dt) {
     if (!p3) return;

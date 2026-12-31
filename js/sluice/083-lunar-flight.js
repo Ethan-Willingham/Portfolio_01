@@ -235,10 +235,13 @@
       var air=lunarEase((t-2.02)/1.13)*(1-lunarEase((t-3.71)/1.65));
       if (air>.001) sfxLoop('air-hose',{gain:.75*air,pitch:.71+.61*air,filter:800+3600*air,ramp:.065});
     }
-    if (ds && m.dig && !m.dig.reseating && !(m.dig.wide && m.dig.align < .55)) {
+    if (ds && m.dig) {
       ds.start(LUNAR_SFX[m.dig.k], drillModel(upgrades.drillLevel).wheel ? 'wheel' : 'drum');
       if (!m.sounding) ds.setSpeed(Math.sqrt(drillModel(upgrades.drillLevel).speed / DRILL_SPEED[DRILL_SPEED.length-1]));
-      ds.setProgress(m.dig.progress); m.sounding=true;
+      var cut = drillAnim.stroke;
+      var seated = !m.dig.reseating && !(m.dig.wide && m.dig.align < .55);
+      ds.setProgress(m.dig.progress, 0, seated && cut && cut.drill === m.dig ? cut.bite : 0);
+      m.sounding=true;
     } else if (ds && m.sounding) { ds.stop(); m.sounding=false; }
     if (!m.depart && !m.dig && p.onGround && Math.abs(p.vx)>30)
       sfxLoop('rig-drive',{gain:.37,pitch:.69+.24*Math.min(1,Math.abs(p.vx)/180),filter:880});

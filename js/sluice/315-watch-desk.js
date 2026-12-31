@@ -150,7 +150,7 @@
       if(watchIssue(kind,part,pilot))return;
       if(kind!=='rig'){watchChoose(kind,pilot);return;}
       watchPay(part);w.guard++;
-      sfxPlay('ui-click');saveNow('guard');p3Close();
+      saveNow('guard');p3Close(true);sfxPlay('ui-confirm');
       watchNote(part.title+' fitted   ·   Fires automatically at close range',3);
       return;
     }
@@ -255,5 +255,7 @@
     }
     post.x=(p.c+.5)*TILE;post.y=(p.r+.5)*TILE;
     var name=post.crew?p3Name(post.crew.id)+' on duty':'Empty tower moved';
-    watchPick=0;p3Close();saveNow('tower');sfxPlay('ui-click');watchNote(name,2.6);
+    watchPick=0;p3Close(true);saveNow('tower');
+    sfxPlay('metal-latch',{gain:.59,rate:.81,pan:sfxPanAt(post.x)});
+    watchNote(name,2.6);
   }

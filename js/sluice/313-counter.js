@@ -81,6 +81,8 @@
       if(!item||!item.act.enabled)return;
       var result=item.onAct();
       if(result&&result.ok){
+        // Supplies go through buyUpgrade and have already played their cue.
+        if(p3Pane==='exhaust')sfxPlay('ui-confirm');
         p3Message=item.name+(p3Pane==='exhaust'?' equipped.':' added.');
         p3Open(p3Pane,true);
       }

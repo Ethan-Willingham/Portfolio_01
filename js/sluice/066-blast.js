@@ -90,10 +90,15 @@
     if (!ex.quiet) player.tremor = Math.max(player.tremor || 0, close * (large ? 1 : .7));
     if (close > .3 && !combatReduceMotion) _hapPulse(close * (large ? .92 : .51), .45, large ? 120 : 65);
     var rate = 1 - .23 * ex.wet + (b.chained ? .08 : b.boomNow ? -.04 : 0);
-    sfxPlay(large ? 'bomb-large' : 'bomb-small', {pan:pan, rate:rate, gain:b.chained ? .82 : 1});
-    if (ex.wet > .25) sfxPlay('liquid-enter', {pan:pan, gain:.65, rate:.77});
-    else if (ex.cleared) sfxPlay(ex.stone ? 'drill-break-stone' : 'drill-break-dirt',
-      {pan:pan, gain:.49, rate:large ? .81 : 1.12});
+    var body = bombAudibility(ex.cx, ex.cy, (large ? 35 : 27) * TILE);
+    var surface = bombAudibility(ex.cx, ex.cy, 17 * TILE);
+    if (body > .025) sfxPlay(large ? 'bomb-large' : 'bomb-small',
+      {pan:pan, rate:rate, gain:body * (b.chained ? .82 : 1)});
+    if (surface > .04) {
+      if (ex.wet > .25) sfxPlay('liquid-enter', {pan:pan, gain:.65 * surface, rate:.77});
+      else if (ex.cleared) sfxPlay(ex.stone ? 'drill-break-stone' : 'drill-break-dirt',
+        {pan:pan, gain:.49 * surface, rate:large ? .81 : 1.12});
+    }
     bombPressure(ex, -1);
   }
 
@@ -174,8 +179,9 @@
     // One delayed tail for the shower, independent of the number of
     // particles or cut cells. No wall-clock callbacks while paused.
     if (prevT < ex.travel && ex.t >= ex.travel && (ex.cleared || ex.wet > .3)) {
-      sfxPlay(ex.wet > .3 ? 'liquid-exit' : 'debris',
-        {pan:sfxPanAt(ex.cx), rate:ex.large ? .83 : 1.18, gain:ex.large ? .55 : .36});
+      var heard = bombAudibility(ex.cx, ex.cy, 17 * TILE);
+      if (heard > .04) sfxPlay(ex.wet > .3 ? 'liquid-exit' : 'debris',
+        {pan:sfxPanAt(ex.cx), rate:ex.large ? .83 : 1.18, gain:heard * (ex.large ? .55 : .36)});
     }
     bombSparkStep(ex, dt);
   }

@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.25.0';
+  var GAME_VERSION = 'v33.26.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -9241,6 +9241,7 @@
     var returnFocus = 'gm-resume-btn';
     pauseMenuShowPage = function (page) {
       var previousPage = pauseMenuPage;
+      if (previousPage === 'options' && window.SluiceAudio) SluiceAudio.stopPreview();
       pauseMenuPage = page;
       card.setAttribute('data-page', page);
       for (var i = 0; i < pages.length; i++) pages[i].hidden = pages[i].getAttribute('data-pause-page') !== page;
@@ -9416,6 +9417,15 @@
       // Audio loads before the game bundle; keep the returning master level.
       if (master && window.SluiceAudio) window.SluiceAudio.setVolume(Number(slider.value) / 100);
       slider.addEventListener('input', apply);
+      if (master || key === 'sfxvol' || key === 'ambvol' || key === 'musicvol') {
+        slider.addEventListener('input', function () {
+          if (window.SluiceAudio) SluiceAudio.stopPreview();
+        });
+        slider.addEventListener('change', function () {
+          if (pauseMenuPage === 'options' && gamePaused && !mobileLandscapeBlocked && window.SluiceAudio)
+            SluiceAudio.previewLevel(master ? 'master' : key);
+        });
+      }
     }
     function wireSegment(key, fallback, pairs) {
       function valid(value) {
@@ -11702,7 +11712,8 @@
       var a = k * 2 * Math.PI / BOMB_RAYS;
       wake.limits[k] = bombTrace(x, cy, Math.cos(a), Math.sin(a), wake.reach);
     }
-    sfxPlay('liquid-enter', {pan:sfxPanAt(x), gain:.18 + .35 * energy, rate:large ? .93 : 1.21});
+    var heard = bombAudibility(x, y, 15 * TILE);
+    if (heard > .04) sfxPlay('liquid-enter', {pan:sfxPanAt(x), gain:(.18 + .35 * energy) * heard, rate:large ? .93 : 1.21});
     // The horizontal sweep still belongs to the projectile integrator.
     // Never snap the body down through the lip it is about to clear.
     if (!skip || liquidWorldSolidAt(b.x, y + 1) || liquidWorldSolidAt(b.x, y + 1 - 2 * b.rad)) return;
@@ -11748,6 +11759,14 @@
   var BOMB_STEP = 1 / 240;
   var BOMB_SETTLE_V = 46;
   var BOMB_SFX_V = 61;
+
+  // Tiny contacts die out across a shaft. The blast reaches much farther.
+  function bombAudibility(x, y, radius) {
+    if (bathMode || lunarActive) return 0;
+    var d = Math.hypot(x - player.x - PLAYER_W / 2, y - player.y - PLAYER_H / 2);
+    var a = Math.max(0, Math.min(1, (radius - d) / (radius - 3 * TILE)));
+    return a * a * (3 - 2 * a);
+  }
 
   function bombSolidAt(px, py) {
     return tileAt(Math.floor(py / TILE), Math.floor(px / TILE)) !== null;
@@ -11800,7 +11819,7 @@
   function updateLiveBombs(dt) {
     if (bombSparks.length) bombSparksUpdate(dt);
     if (!liveBombs.length) return;
-    var nearestFuse = Infinity, fuseWet = 0;
+    var fuse = null, level = 0, urgency = 0;
     for (var i = liveBombs.length - 1; i >= 0; i--) {
       var b = liveBombs[i];
       var flying = Math.min(dt, b.fuseT);
@@ -11824,14 +11843,15 @@
         continue;
       }
       bombEmbers(b, dt);
-      if (b.fuseT < nearestFuse) { nearestFuse = b.fuseT; fuseWet = b.wet || 0; }
+      var soon = 1 - Math.min(1, b.fuseT / 1.25);
+      var strength = (.47 + .34 * soon) * (1 - .55 * b.wet) * bombAudibility(b.x, b.y, 16 * TILE);
+      if (strength > level) { fuse = b; level = strength; urgency = soon; }
     }
-    // One fuse per group, timed to the next detonation. Quench the high
-    // sparks under water and cut the fuse on the frame of the last blast.
-    if (liveBombs.length) {
-      var urgency = 1 - Math.min(1, nearestFuse / 1.25);
-      sfxLoop('bomb-fuse', {gain:(.47 + .34 * urgency) * (1 - .55 * fuseWet),
-        pitch:.92 + .32 * urgency, filter:5200 - 4240 * fuseWet, ramp:.056});
+    // Follow the most audible fuse, including a nearer charge when an
+    // older stick has dropped far down a shaft. Never stack two hiss loops.
+    if (fuse && level > .012) {
+      sfxLoop('bomb-fuse', {gain:level, pan:sfxPanAt(fuse.x), pitch:.92 + .32 * urgency,
+        filter:5200 - 4240 * fuse.wet, ramp:.071});
     } else sfxStopLoop('bomb-fuse', 22);
   }
 
@@ -11851,7 +11871,11 @@
         bombSolidAt(b.x, floor) || bombSolidAt(b.x, floor - 2 * b.rad)) return;
     b.y = Math.max(b.y - 7, floor - b.rad);
     var speed = b.vy;
-    if (speed > BOMB_SFX_V) sfxPlay('bomb-bank', {pan:sfxPanAt(b.x), gain:.3 + .17 * bed.sand, rate:.76 + .36 * bed.sand});
+    if (speed > BOMB_SFX_V) {
+      var heard = bombAudibility(b.x, b.y, 14 * TILE);
+      if (heard > .04) sfxPlay('bomb-bank', {pan:sfxPanAt(b.x),
+        gain:(.3 + .17 * bed.sand) * heard, rate:.76 + .36 * bed.sand});
+    }
     if (!b.resting && speed > 98) {
       var spring = b.size === 'large' ? .72 : .86;
       b.vy = -speed * (.34 + bed.sand * .17) * spring;
@@ -11968,16 +11992,20 @@
 
   function bombImpact(b, speed, material) {
     if (b.preview) return;
+    // A contact fuse detonates on impact. Let the detonation own the hit.
+    if (b.size === 'large' && bombTune.IMPACT_V > 0 && b.armT > .3 && speed >= bombTune.IMPACT_V) {
+      b.boomNow = true;
+      return;
+    }
     if (speed >= BOMB_SFX_V && b.armT >= (b.nextThud || 0)) {
       b.nextThud = b.armT + .055;
-      sfxPlay(material === 'dirt' ? 'bomb-bank' : 'bomb-knock', {
-        pan:sfxPanAt(b.x), gain:Math.min(.87, .11 + speed / 540),
+      var heard = bombAudibility(b.x, b.y, 14 * TILE);
+      if (heard > .04) sfxPlay(material === 'dirt' ? 'bomb-bank' : 'bomb-knock', {
+        pan:sfxPanAt(b.x), gain:Math.min(.87, .11 + speed / 540) * heard,
         rate:(b.size === 'large' ? .83 : 1.13) + Math.max(0, 225 - speed) * .0009,
         jitter:.04
       });
     }
-    if (b.size === 'large' && bombTune.IMPACT_V > 0 && b.armT > .3 && speed >= bombTune.IMPACT_V)
-      b.boomNow = true;
   }
 
   // A high-speed strike bites into the wall it hit. For a floor
@@ -12522,10 +12550,15 @@
     if (!ex.quiet) player.tremor = Math.max(player.tremor || 0, close * (large ? 1 : .7));
     if (close > .3 && !combatReduceMotion) _hapPulse(close * (large ? .92 : .51), .45, large ? 120 : 65);
     var rate = 1 - .23 * ex.wet + (b.chained ? .08 : b.boomNow ? -.04 : 0);
-    sfxPlay(large ? 'bomb-large' : 'bomb-small', {pan:pan, rate:rate, gain:b.chained ? .82 : 1});
-    if (ex.wet > .25) sfxPlay('liquid-enter', {pan:pan, gain:.65, rate:.77});
-    else if (ex.cleared) sfxPlay(ex.stone ? 'drill-break-stone' : 'drill-break-dirt',
-      {pan:pan, gain:.49, rate:large ? .81 : 1.12});
+    var body = bombAudibility(ex.cx, ex.cy, (large ? 35 : 27) * TILE);
+    var surface = bombAudibility(ex.cx, ex.cy, 17 * TILE);
+    if (body > .025) sfxPlay(large ? 'bomb-large' : 'bomb-small',
+      {pan:pan, rate:rate, gain:body * (b.chained ? .82 : 1)});
+    if (surface > .04) {
+      if (ex.wet > .25) sfxPlay('liquid-enter', {pan:pan, gain:.65 * surface, rate:.77});
+      else if (ex.cleared) sfxPlay(ex.stone ? 'drill-break-stone' : 'drill-break-dirt',
+        {pan:pan, gain:.49 * surface, rate:large ? .81 : 1.12});
+    }
     bombPressure(ex, -1);
   }
 
@@ -12606,8 +12639,9 @@
     // One delayed tail for the shower, independent of the number of
     // particles or cut cells. No wall-clock callbacks while paused.
     if (prevT < ex.travel && ex.t >= ex.travel && (ex.cleared || ex.wet > .3)) {
-      sfxPlay(ex.wet > .3 ? 'liquid-exit' : 'debris',
-        {pan:sfxPanAt(ex.cx), rate:ex.large ? .83 : 1.18, gain:ex.large ? .55 : .36});
+      var heard = bombAudibility(ex.cx, ex.cy, 17 * TILE);
+      if (heard > .04) sfxPlay(ex.wet > .3 ? 'liquid-exit' : 'debris',
+        {pan:sfxPanAt(ex.cx), rate:ex.large ? .83 : 1.18, gain:heard * (ex.large ? .55 : .36)});
     }
     bombSparkStep(ex, dt);
   }
@@ -20183,7 +20217,7 @@
     if (typeof watchCrewRemember === 'function') watchCrewRemember(g.s);
     money += BATH_VISIT.pay;
     bathFloats.push({ x: g.s.x, y: g.s.y - 38, t: 0, s: '+$' + BATH_VISIT.pay });
-    if (bathMode) sfxPlay('sell-total');
+    if (bathMode) sfxPlay('sell-total', { gain: .72, rate: 1.08 });
     if (bathMode && typeof bathHouse !== 'undefined' && bathHouse && bathHouse.hold) {
       g.paid = false; g.revisit = true; g.manual = true; g.st = 'play';
     } else bathBeginHop(g, bathGuestQueueX(g.slot), BATH_FLOORS[0].fr * TILE - g.s.r, 1.1, 112, 'leave');
@@ -21660,24 +21694,25 @@
   // The tap, bucket, overhead hose and two raised pools can all pour at
   // once. Combine accepted streams into one voice instead of letting the
   // last spout in the update order take over the whole room.
-  var bathStream = { energy: 0, rate: 0, cutoff: 0, playing: false };
-  function bathStreamAdd(level, rate, cutoff) {
+  var bathStream = { energy: 0, rate: 0, cutoff: 0, x: 0, playing: false };
+  function bathStreamAdd(level, rate, cutoff, x) {
     var weight = level * level;
     bathStream.energy += weight;
     bathStream.rate += weight * rate;
     bathStream.cutoff += weight * cutoff;
+    bathStream.x += weight * x;
   }
   function bathStreamMix() {
     var s = bathStream;
     if (bathMode && !bathFading && s.energy > 0 && typeof sfxLoop === 'function') {
       sfxLoop('water-pour', { gain: Math.min(.58, Math.sqrt(s.energy)),
-        pitch: s.rate / s.energy, filter: s.cutoff / s.energy, ramp: .085 });
+        pitch: s.rate / s.energy, filter: s.cutoff / s.energy, pan: .68 * sfxPanAt(s.x / s.energy), ramp: .085 });
       s.playing = true;
     } else if (s.playing) {
       if (typeof sfxStopLoop === 'function') sfxStopLoop('water-pour', 105);
       s.playing = false;
     }
-    s.energy = s.rate = s.cutoff = 0;
+    s.energy = s.rate = s.cutoff = s.x = 0;
   }
   function bathTapPoint() {
     var F = BATH_FLOORS[0];
@@ -21716,7 +21751,7 @@
           if (tap.blocked > 0.55) bathSetNotice('The tap is blocked. Clear the spout and try again.');
           bathTapStop(); saveNow('bath-fill');
         }
-        if (count) bathStreamAdd(.45 * tap.flow, .82 + .15 * tap.flow, 2000 + 1400 * tap.flow);
+        if (count) bathStreamAdd(.45 * tap.flow, .82 + .15 * tap.flow, 2000 + 1400 * tap.flow, outlet.x);
       }
     }
   }
@@ -22014,7 +22049,7 @@
     // The shared silo emitter debits only accepted particles and transfers heat.
     t.output = emitted;
     if (emitted) {
-      bathStreamAdd(.39 * t.flow, t.shower ? 1.26 : type === 3 ? .82 : 1.08, t.shower ? 4700 : 2850);
+      bathStreamAdd(.39 * t.flow, t.shower ? 1.26 : type === 3 ? .82 : 1.08, t.shower ? 4700 : 2850, t.x);
       for (var i = 0; i < bathGuests.length; i++) {
         var g = bathGuests[i], dx = Math.sin(t.tilt), dy = Math.cos(t.tilt);
         var along = (g.s.x - t.x) * dx + (g.s.y - t.y) * dy;
@@ -22968,7 +23003,7 @@
     }else if(k==='bell'){
       if(up && (!h.moved || !h.rang)) {
         bathBellStrike(h.moved ? (w.x<h.x0 ? -3.6 : 3.6) : 2.4,0);
-        if(!h.moved && p3InviteCandidate()) p3Invite();
+        if(!h.moved && p3InviteCandidate()) p3Invite(true);
       }
     }else if(k==='toy'){
       if(up)bathPlayUp(w,id);else bathPlayMove(w,id);
@@ -22992,7 +23027,7 @@
     if (typeof p3InviteCandidate === 'function' && typeof siphon !== 'undefined' &&
         !bathGuests.length && bathCanServe() && p3InviteCandidate()) {
       bathHand.welcome = (bathHand.welcome || 0) + dt;
-      if (bathHand.welcome > 2.8) { p3Invite(); bathHand.welcome = 0; }
+      if (bathHand.welcome > 2.8) { p3Invite(true); bathHand.welcome = 0; }
     } else bathHand.welcome = 0;
     bathLoftTick(dt);
     if(typeof bathBellTick==='function')bathBellTick(dt);
@@ -23607,7 +23642,7 @@
     var n = typeof bathSiloEmit === 'function' ? bathSiloEmit(0, want, t.x + x, t.y + y, vx, vy) : 0;
     t.left -= n; t.blocked = n ? 0 : t.blocked + dt;
     if (n) {
-      bathStreamAdd(.36 + .12 * Math.min(1, n / (1910 * dt)), .76 + .10 * t.tilt, 2530);
+      bathStreamAdd(.36 + .12 * Math.min(1, n / (1910 * dt)), .76 + .10 * t.tilt, 2530, t.x + x);
       t.w -= vx * n * 0.000005; // recoil of the moving water
     }
     if (!t.left || t.blocked > 0.26 || !bathWaterCount()) {
@@ -23650,7 +23685,7 @@
     t.power = wet ? 1 + 3 * Math.min(1, t.pulse / 0.21) : 0;
     if (pulse) t.air = Math.max(0.025, t.air + 0.125);
     if (wet) {
-      bathStreamAdd(.045 * t.power, .79 + t.power * .069, 1500);
+      bathStreamAdd(.045 * t.power, .79 + t.power * .069, 1500, t.x);
       if (pulse) {
         if (typeof liquidToolImpulse === 'function') {
           // A resting nozzle ripples the surface. Save the full 232-unit
@@ -24234,7 +24269,7 @@
       if(out){
         bathThermalOnPour(0,out,r.temp,x,y);r.count-=out;r.wait=0;
         r.speed[j?0:20]+=dt*80;
-        bathStreamAdd(.27*r.flow,.93+.1*r.count/1000,2840);
+        bathStreamAdd(.27*r.flow,.93+.1*r.count/1000,2840,x);
       }
       else r.wait+=dt;
       if(!r.count||r.wait>1){r.open=false;saveNow('bath-cascade');}
@@ -24800,7 +24835,7 @@
         gain: (.09 + .37 * load) * (spray ? 1 : siphon.power),
         pitch: (jet ? 1.13 : spray ? .84 : .91) + .14 * load + .065 * fullness,
         filter: (jet ? 2850 : spray ? 1960 : 980) + 1160 * load,
-        ramp: .07
+        pan: jet ? .25 * Math.cos(p3Jet.angle) : 0, ramp: .07
       });
       siphonAudioVoice = name;
       siphonAudioGap = .045;
@@ -27618,7 +27653,7 @@
     if (bathMode && !bathFading && !gamePaused && bed.power > .004 && typeof sfxLoop === 'function') {
       var fire = Math.sqrt(bed.power);
       sfxLoop('hearth-fire', { gain: (.25 + .11 * bed.air) * fire, pitch: .84 + .15 * bed.air + .09 * fire,
-        filter: 1130 + 1750 * fire + 770 * bed.air, ramp: .24 });
+        filter: 1130 + 1750 * fire + 770 * bed.air, pan: -.3, ramp: .24 });
       bed.fireAudible = true;
     } else if (bed.fireAudible) {
       if (typeof sfxStopLoop === 'function') sfxStopLoop('hearth-fire', 180);
@@ -29178,8 +29213,8 @@
   // ----- Drill SFX bridge state (engine facade: js/audio.js SluiceAudio.sfx.drill) -----
   // Persistent across frames; the per-frame logic lives in the drilling section
   // of update(). Every call is a safe no-op while assets/sfx/ is empty.
-  // drillSfxStopT delays the grind release past the 0.24s bite-through glide so
-  // chained digging reads as ONE continuous grind, not a spin-up per tile.
+  // The motor can coast briefly between adjacent cuts. The teeth make
+  // contact only while the visible head is in the material.
   var drillSfxActive = false;
   var drillSfxMat = null;
   var drillSfxStopT = 0;
@@ -29309,7 +29344,7 @@
 
   // One damage and sound path for rigid floors and load-bearing grains.
   // A dusting provides only a fraction of the cushion of a deep bank.
-  function landingDamage(impactVy, contactY, impactCushion, loose) {
+  function landingDamage(impactVy, contactY, impactCushion, loose, seatingCut) {
     if (impactVy > 0 && FALL_IMPACT_FX) {
       // A forgiving shallow apron leaves room to learn landing on a moving slime.
       var fallDepth = (contactY/TILE - SKY_ROWS);
@@ -29319,8 +29354,8 @@
         player.hull -= fallDmg;
         sfxPlay('land-damage', { gain: 0.6 + 0.4 * Math.min(1, fallDmg / 60) });
         damageFlashT = Math.max(damageFlashT, Math.min(1, 0.18 + fallDmg / 90));
-      } else if (drillSfxActive && player.drillGlideDir === 'd' && drillSfxStopT > 0) {
-        // The carriage seated after a cut. The fracture was the impact.
+      } else if (seatingCut) {
+        // The carriage reached the next face. The fracture was the impact.
       } else if (loose && impactVy > 80 && player.airTime > .12) {
         sfxPlay('land-soft', {gain:.35 + .45 * Math.min(1, impactVy / 480)});
       } else if (!loose && impactVy > 180) {
@@ -29385,6 +29420,9 @@
     // target displacement and step toward it, but only if solidAt clears
     // the new position. Hitting a wall ends the glide cleanly with no
     // ricochet, no stutter.
+    // The glide clears its direction before collision runs. Remember it for
+    // this step only, so a real fall into a shaft still has a landing.
+    var downGlide = player.drillGlideT > 0 && player.drillGlideDir === 'd';
     if (player.drillGlideT > 0) {
       // Perpendicular-axis lock — holds the rig on the drill axis for the
       // entire glide window. Without this, holding a horizontal direction
@@ -29545,9 +29583,13 @@
 
     // ====== UPDATE: Drilling ======
     if (drilling) {
+      // This stroke has taken over from the previous glide, even if a
+      // blast removed its target before the first tooth could touch it.
+      drillSfxStopT = 0;
       // Only the current stroke owns the carriage. Letting go immediately
       // releases the alignment assist, even if the block was barely touched.
-      if (!holdingCut || !getTileObj(drilling.r, drilling.c)) {
+      var cutTile = holdingCut && getTileObj(drilling.r, drilling.c);
+      if (!cutTile) {
         drilling = null;
       } else {
         seatDrillTracks(drilling, dt);
@@ -29571,24 +29613,26 @@
           var antic = (0.05 + drillProg * 0.30) * resistance;
           if (player.squash < antic) player.squash = antic;
         }
-        // ----- Drill SFX: the grind follows the live dig -----
-        // start() handles spin-up + the per-material body (and crossfades on a
-        // material change); speed tracks the drill tier; progress drives the
-        // anticipation pitch rise toward the break frame.
+        // The motor turns as the arm swings into position. Use the visible
+        // tooth contact from drillPress for friction, including on a return
+        // to an old notch. Never borrow the previous stroke's contact.
         var _dsfx = drillSfx();
-        if (_dsfx && cutting) {
-          var _dTile = (world[drilling.r] && world[drilling.r][drilling.c]) || null;
-          var _dMat = _dTile ? _dTile.type : 'dirt';
+        if (_dsfx) {
+          var _dMat = cutTile.type;
           if (!drillSfxActive || drillSfxMat !== _dMat) {
-            _dsfx.start(_dMat, drillModel(upgrades.drillLevel).wheel ? 'wheel' : 'drum');
-            _dsfx.setSpeed(Math.min(1, Math.sqrt((DRILL_SPEED[upgrades.drillLevel] || 1) / DRILL_SPEED[DRILL_SPEED.length-1])));
+            var head = drillModel(upgrades.drillLevel);
+            _dsfx.start(_dMat, head.wheel ? 'wheel' : 'drum');
+            _dsfx.setSpeed(Math.sqrt(head.speed / DRILL_SPEED[DRILL_SPEED.length-1]));
             drillSfxActive = true;
             drillSfxMat = _dMat;
           }
-          _dsfx.setProgress(drillProg, 2 * (drillRate - 1));
-          drillSfxStopT = 0;
-        } else if (_dsfx && drillSfxActive) {
-          _dsfx.stop(); drillSfxActive = false; drillSfxMat = null;
+          var stroke = drillAnim.stroke;
+          var bite = cutting && stroke && stroke.drill === drilling ? stroke.bite : 0;
+          // The pitch follows the whole block. Individual chip sounds
+          // already mark each hit on a hard vein.
+          var totalHp = (ORES[_dMat] && ORES[_dMat].hp) || cutTile.hp || 1;
+          var cutDepth = (totalHp - cutTile.hp + Math.min(1, drillProg)) / totalHp;
+          _dsfx.setProgress(cutDepth, 2 * (drillRate - 1), bite);
         }
         if (drilling.timer <= 0) {
           var dArr = world, dIdx = drilling.r;
@@ -29689,20 +29733,6 @@
           player.fuel -= DRILL_FUEL * drillModel(upgrades.drillLevel).fuel * dt;
           return;
         }
-      }
-    }
-
-    // Drill SFX: release the grind only after no dig has been active for
-    // longer than the bite-through glide (0.24s), so chained tiles hum as
-    // one continuous grind instead of re-spinning up per tile.
-    if (drillSfxActive && !drilling) {
-      drillSfxStopT += dt;
-      if (siphonMounted() || drillSfxStopT > (player.drillGlideDur || .24) + .071) {
-        var _ssfx = drillSfx();
-        if (_ssfx) _ssfx.stop();
-        drillSfxActive = false;
-        drillSfxMat = null;
-        drillSfxStopT = 0;
       }
     }
 
@@ -30433,7 +30463,7 @@
           }
           recordLandingImpact(impactVy, contactY, 'ground', impactCushion);
         }
-        if (landingDamage(impactVy, contactY || ny + PLAYER_H, impactCushion, false)) return;
+        if (landingDamage(impactVy, contactY || ny + PLAYER_H, impactCushion, false, downGlide)) return;
         if (player.vy > 0) {
           player.onGround = true;
           player.jelloImpactVy = 0;   // solid landing voids any banked trampoline rebound
@@ -30562,6 +30592,19 @@
       }
     }
     if (drilling) releaseTracks();
+    // Resolve the next cut first, including at low frame rates. Only a
+    // completed stroke can coast through the glide. An interrupted cut
+    // releases immediately, even if the last completed tile took longer.
+    if (drillSfxActive && !drilling) {
+      if (player.drillGlideT > 0) drillSfxStopT = .07;
+      else if (siphonMounted() || !(moveL || moveR || moveU || moveD) || (drillSfxStopT -= dt) <= 0) {
+        var _ssfx = drillSfx();
+        if (_ssfx) _ssfx.stop();
+        drillSfxActive = false;
+        drillSfxMat = null;
+        drillSfxStopT = 0;
+      }
+    }
     if (drillBlockMsgCool > 0) drillBlockMsgCool -= dt;
 
     // Direction
@@ -30792,7 +30835,7 @@
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
     p3 = { oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
-    p3Gate=false;p3GateCarry=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
+    p3Gate=false;p3GateCarry=0;p3GateFlow=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
     siphon.capacity = P3_TANK_CAPACITIES[0];
     if (ENABLE_BATH) {
@@ -30849,7 +30892,7 @@
     if (!bathsOpenForTrade() || bathGuests.length >= bathGuestCap) return null;
     return siphon.passenger || skySlimes.find(function (s) { return s.age > 1.2 && s.visit !== 'depart'; });
   }
-  function p3Invite() {
+  function p3Invite(quiet) {
     var candidate = p3InviteCandidate();
     if (!candidate) return;
     var carried = candidate === siphon.passenger;
@@ -30857,9 +30900,13 @@
     if (!guest || !bathGuestAccept(guest)) return;
     if (carried) siphon.passenger = null;
     else skySlimes.splice(skySlimes.indexOf(guest), 1);
-    bathNoticeT = 0; sfxPlay('bath-bell',{gain:.39}); saveNow('guest-bell');
+    bathNoticeT = 0;
+    // A physical tap already rang the clapper. Only the separate Invite
+    // button needs its own cue. An automatic welcome stays quiet.
+    if (!quiet) sfxPlay('bath-bell',{gain:.39});
+    saveNow('guest-bell');
   }
-  var p3Gate=false,p3GateCarry=0,p3Clock=null;
+  var p3Gate=false,p3GateCarry=0,p3GateFlow=0,p3Clock=null;
   function p3Capacity(){return 3600+1500*hollowsFound();}
   function p3WaterCredit(n) {
     if(p3) p3.cistern=Math.min(p3Capacity(),p3.cistern+n);
@@ -30871,6 +30918,7 @@
       player.y<(SKY_ROWS+13)*TILE && player.y>(SKY_ROWS-14)*TILE;
   }
   function p3GateTick(dt){
+    p3GateFlow=0;
     if(!p3Gate)return;
     if(!p3AtGate() || !p3.cistern){p3Gate=false;return;}
     var x=sluiceOutletX(), y=SKY_ROWS*TILE-46;
@@ -30881,12 +30929,12 @@
       var added=liquidToolEmit(0,n,x,y,0,234);
       if(!added){p3Gate=false;showMsg('Spillway blocked. Try scooping some water first.');return;}
       p3.cistern-=added;
+      p3GateFlow=Math.min(1,added/Math.max(1,dt*1700));
     }
   }
   function p3WindClock(target){
     var span=(target-timeOfDay+1)%1;
     p3Clock={distance:span,t:0,span:Math.min(6,Math.max(1,span*16))};
-    sfxPlay('ui-click');
   }
   function p3SkyStep(dt){
     if(!p3Clock)return dt/DAY_CYCLE_SECONDS;
@@ -30907,7 +30955,6 @@
     if(kind==='squall')p4CallWind(Math.sign(p4WindSpeed())||1);
     weatherForce=-1; weatherTune.enabled=true;weatherTune.precipMode=0;
     rainWeather();
-    sfxPlay('ui-click');
   }
   function p3Tick(dt) {
     if (!p3 || gameOver || gameWon || gamePaused || shopState!=='closed') return;
@@ -30944,7 +30991,7 @@
     for (var j=0;j<30;j++)p3Burst(player.x+12,player.y+10,'#abead8');
     player.fuel=Math.max(12,player.fuel);sfxPlay('teleport',{gain:.76});showMsg('Winched home with the full load.');
   }
-  function p3ToggleJet() {
+  function p3ToggleJet(quiet) {
     if (!siphonAvailable() || siphon.dump) return;
     if(!p3.pump) {
       if(!millOpenForTrade())showMsg(millClosedHint());
@@ -30953,7 +31000,7 @@
     }
     siphon.equipped=false;siphonStop();p3Jet.armed=!p3Jet.armed;p3Jet.pointer=null;
     p3Jet.x=viewW*.65;p3Jet.y=viewH*.19;p3Jet.angle=-0.62;
-    sfxPlay('ui-click');
+    if(!quiet)sfxPlay('ui-click');
   }
   function p3JetTick(dt) {
     if (!p3) return;
@@ -31574,10 +31621,13 @@
       var air=lunarEase((t-2.02)/1.13)*(1-lunarEase((t-3.71)/1.65));
       if (air>.001) sfxLoop('air-hose',{gain:.75*air,pitch:.71+.61*air,filter:800+3600*air,ramp:.065});
     }
-    if (ds && m.dig && !m.dig.reseating && !(m.dig.wide && m.dig.align < .55)) {
+    if (ds && m.dig) {
       ds.start(LUNAR_SFX[m.dig.k], drillModel(upgrades.drillLevel).wheel ? 'wheel' : 'drum');
       if (!m.sounding) ds.setSpeed(Math.sqrt(drillModel(upgrades.drillLevel).speed / DRILL_SPEED[DRILL_SPEED.length-1]));
-      ds.setProgress(m.dig.progress); m.sounding=true;
+      var cut = drillAnim.stroke;
+      var seated = !m.dig.reseating && !(m.dig.wide && m.dig.align < .55);
+      ds.setProgress(m.dig.progress, 0, seated && cut && cut.drill === m.dig ? cut.bite : 0);
+      m.sounding=true;
     } else if (ds && m.sounding) { ds.stop(); m.sounding=false; }
     if (!m.depart && !m.dig && p.onGround && Math.abs(p.vx)>30)
       sfxLoop('rig-drive',{gain:.37,pitch:.69+.24*Math.min(1,Math.abs(p.vx)/180),filter:880});
@@ -35111,7 +35161,7 @@
     if(drill){
       watchRun.kick=quiet?0:.154;
       if(!quiet&&typeof _hapPulse==='function')_hapPulse(.45,.72,68);
-      sfxPlay('enemy-hit',{gain:.73,rate:.79,pan:sfxPanAt(e.x)});
+      watchSound('hitAt','enemy-hit',e.x,e.y,.73,.79,.075);
     }
     // Leave room for a finishing hit even during a volley of tower sparks.
     if(watchRun.fx.length>=112)watchRun.fx.shift();
@@ -35124,7 +35174,7 @@
     var t=f.age-f.split;
     if(t<=0)return;
     if(old<f.split&&f.drill)
-      sfxPlay('drill-break-stone',{gain:.52-.22*f.wet,rate:1.39,pan:sfxPanAt(f.x)});
+      watchSound('splitAt','drill-break-obsidian',f.x,f.y,.51-.22*f.wet,1.32,.07);
     // Clip every fragment against the changing mine, including newly cut
     // gaps. A wet casing sheds most of its momentum on the first bounce.
     var elapsed=Math.min(dt,t),steps=Math.max(1,Math.ceil(elapsed*120));
@@ -35149,7 +35199,7 @@
       var cx=f.x,cy=f.y;
       if(f.collect){cx=player.x+PLAYER_W/2;cy=player.y+PLAYER_H/2;}
       watchFX('loot',cx,cy-16,0,-18,'#ffe3a1',.96,'+'+f.amount+(f.amount===1?' plate':' plates'));
-      sfxPlay('ring-collect',{gain:.32,pan:sfxPanAt(cx),rate:1.15});
+      watchSound('plateAt','sluice-pan',cx,cy,.58,.91,.14);
     }
     if(f.drill&&!f.paid&&t>=.33){
       var plate=f.parts[0],tx=player.x+PLAYER_W/2,ty=player.y+PLAYER_H/2;
@@ -35832,6 +35882,18 @@
       e.site=null;
     }
   }
+  // A single bell wave can hit an entire group. Keep the incoming bite
+  // distinct from a discharge, a shell hit and a plate falling into the cab.
+  // Timers live on the transient encounter, not on each target or in a save.
+  function watchSound(slot, key, x, y, gain, rate, gap, delay){
+    var run=watchRun;
+    if(run[slot]>run.time)return;
+    var distance=Math.hypot(x-player.x,y-player.y);
+    var close=Math.max(0,Math.min(1,(395-distance)/310));
+    if(close<.04)return;
+    run[slot]=run.time+gap;
+    sfxPlay(key,{pan:sfxPanAt(x),gain:gain*close,rate:rate,delay:delay||0});
+  }
   function watchHit(e,dmg,x,y,source,tower){
     if(!e||e.hp<=0)return;
     e.hp=Math.max(0,e.hp-dmg);e.hit=.14;e.wound=1.3;
@@ -35839,7 +35901,8 @@
     var split=!e.hp&&(source==='drill'||source==='water');
     if(local&&!split){
       watchBurst(e.x,e.y,'#79513d',e.hp?4:12);
-      sfxPlay(e.hp?'enemy-hit':'obstacle-hit',{gain:e.hp?.36:.56,pan:sfxPanAt(e.x)});
+      watchSound('hitAt',e.hp?'enemy-hit':'obstacle-hit',e.x,e.y,
+        e.hp ? .42 : .51,1-.18*(e.wet||0),.075);
     }
     if(e.hp){
       if(source==='drill'||source==='bell'||source==='blast'){
@@ -35854,7 +35917,7 @@
     if(local&&split)watchBreak(e,source,x,y,amount);
     else if(local){
       watchFX('loot',e.x,e.y-12,0,-19,'#ffdfa5',1.32,'+'+amount+(amount===1?' plate':' plates'));
-      sfxPlay('ring-collect',{gain:.35,pan:sfxPanAt(e.x)});
+      watchSound('plateAt','sluice-pan',e.x,e.y,.55,.86,.14,.108);
     }
     if(watch.kills===1&&!watch.warn)watchNote('First plate recovered. Open Defenses to see what it makes.',4.5);
     else if(!local&&tower&&watchRun.noticeT<=0)watchNote(p3Name(tower.crew.id)+' stopped an intruder   ·   +'+amount+(amount===1?' plate':' plates'),2.8);
@@ -35880,7 +35943,7 @@
   function watchWarn(){
     watch.sky=true;watch.warn=5;watch.fall=0;watchRun.dirty=true;
     watchNote('Those aren’t bath seekers. Something else is falling from the sky.',5,'danger');
-    sfxPlay('discovery',{gain:.78});
+    sfxPlay('danger-sting',{gain:.68});
   }
   function watchArrival(side){
     var shaft=watchShaftX();
@@ -35958,7 +36021,7 @@
     if(e.recover<=0&&d<=20&&watchClear(e.x,e.y,x,y)){
       e.wind=.55;
       if(!e.clinging)e.angle=Math.atan2(dy,dx);
-      sfxPlay('drill-bounce',{rate:1.47,gain:.28,pan:sfxPanAt(e.x)});
+      watchSound('biteAt','watch-bite',e.x,e.y,.76,1-.16*(e.wet||0),.16);
     }
   }
   function watchApproach(dt,x,y){
@@ -35973,7 +36036,7 @@
         if(!e.spawn&&e.intro){
           e.intro=false;
           watchNote(isMobile?'A tunnel roach! Hold Drill as it closes in.':'A tunnel roach! Hold E to turn the cutter on it.',4.3,'danger');
-          sfxPlay('discovery',{gain:.6});
+          sfxPlay('danger-sting',{gain:.52,rate:1.16});
         }
         continue;
       }
@@ -36023,7 +36086,7 @@
           watchArc(x,y,target,'#a4f6ed',[0,2,3,5][w.guard],'rig');
           if(second)watchArc(target.x,target.y,second,'#98f4f8',w.guard,'rig');
           if(w.guard===3)target.slow=.67;
-          sfxPlay('stinger-hit',{gain:.38,rate:1.35});
+          watchSound('coilAt','watch-coil',x,y,.54,1.13,.085);
         }
       }
     }
@@ -36051,8 +36114,8 @@
           }
         }
       }
-      if(Math.abs(x-t.x)<390&&Math.abs(y-t.y)<270)
-        sfxPlay(coil?'stinger-hit':'ring-collect',{rate:coil?1:.59,gain:.45,pan:sfxPanAt(t.x)});
+      if(coil)watchSound('coilAt','watch-coil',t.x,t.y,.45,.91,.085);
+      else watchSound('bellAt','bath-bell',t.x,t.y,.37,.73,.31);
     }
   }
   function watchIntent(){
@@ -36084,7 +36147,8 @@
         run.target=e;run.reach=Math.min(40,Math.max(12,Math.hypot(side,height)-5));
         run.aim=Math.atan2(height,side);
         run.impact=.076;
-        sfxPlay('drill-bounce',{gain:.55,rate:1.28});
+        // The arm can miss. Reserve the actual crack for watchHit.
+        sfxPlay('drill-spinup',{gain:.53,rate:1.09});
       }
     }
     if(run.impact>0){
@@ -42974,7 +43038,7 @@
       s.swing=Math.max(-0.40,Math.min(0.40,s.swing+s.speed*dt));
       if (Math.abs(s.swing)>=0.15 && Math.abs(past)<0.15 && s.ring<=0) {
         s.chime=hollowTime; s.ring=1.2; s.touched=true;
-        sfxPlay('ring-collect',{gain:0.43});
+        sfxPlay('bath-bell',{gain:.29+.21*Math.min(1,Math.abs(s.speed)),rate:.61,jitter:.005,pan:sfxPanAt(mx)});
       }
       if (s.ring>0 && s.head) {
         var lip=by+Math.cos(s.swing)*150;
@@ -42989,17 +43053,19 @@
           if (body) {
             s.touched=true; s.ring=1.2;
             jelloLaunchBody(body,(x>hx?-1:1)*112,-126,{h:JELLO_H*jelloImpulseScale()});
-            sfxPlay('discovery',{gain:0.45});
+            sfxPlay('jello-wobble',{gain:.51,rate:.89,pan:sfxPanAt(hx)});
           }
         }
       }
     } else if (i===3) {
-      if ((inside && Math.hypot(x-cx,y-cy)<52) || hollowSpray(cx,cy,53)>0.1) {
-        if (s.pulse<0.21) {
-          s.touched=true; s.pulse=1.9;
-          sfxPlay('ring-collect',{gain:0.3});
-        }
+      var contact=(inside && Math.hypot(x-cx,y-cy)<52) || hollowSpray(cx,cy,53)>0.1;
+      if (contact && s.pulse<.21) {
+        s.touched=true; s.pulse=1.9;
+        // The light can keep breathing while parked on the glass. Sound
+        // only the touch that excited it, not each repeat of the animation.
+        if (!s.glassHeld) sfxPlay('ring-collect',{gain:.42,rate:1.18,pan:sfxPanAt(cx)});
       }
+      s.glassHeld=contact;
     } else if (i===5) {
       if ((inside && Math.hypot(x-cx-44,y-cy)<76) || hollowSpray(cx+44,cy,62)>0.1) s.touched=true;
       if (s.touched && s.head) hollowPour(s,4,cx+65,cy+35,18,72,137,dt);
@@ -43021,7 +43087,7 @@
           break;
         }
       }
-      if (!hollowVisible(s,48)) continue;
+      if (!hollowVisible(s,48)) {s.glassHeld=false;continue;}
       if (!s.open) {
         if (!lightArr[(s.base-1)*lightCols+s.c]) continue;
         s.open=true;
@@ -44622,12 +44688,34 @@
       a.wake=Math.max(0,a.wake-dt);
       if(!a.touching&&touch&&a.wake<.85&&lightArr[Math.floor(a.ty/TILE)*COLS+Math.floor(a.tx/TILE)]){
         a.wake=2.5;a.vel+=Math.max(-220,Math.min(220,player.vx*.7+(spray?135*Math.cos(p3Jet.angle):60)));
-        sfxPlay('ring-collect',{gain:.5});
+        // Longer pendants ring lower. Amber gives a short wood knock,
+        // distinct from the suspended ice and the pearl pickup.
+        var pitch=Math.sqrt(350/a.len);
+        sfxPlay(a.kind?'auger-wood':'ring-collect',{gain:a.kind ? .43 : .48,
+          rate:pitch*(a.kind?1.29:.88),jitter:.008,pan:sfxPanAt(a.tx)});
         valleyMark(a.kind?'wood':'choir');valleyMark(a.kind?'root':'echo');
         for(var j=0;j<9;j++)p3Burst(a.tx,a.ty,a.kind?'#ffd184':'#8cffff');
       }
       a.touching=touch;
     }
+  }
+  // The Choir reveals dark pockets in the rock. Scan only on the landing
+  // edge, and time the first return to the advancing ring in valleyEcho.
+  function valleyChoirReturn(x,y){
+    if(p3Watch||!lightArr)return;
+    var row=Math.floor(y/TILE),col=Math.floor(x/TILE);
+    var best=Math.pow(.88*430,2),side;
+    for(var r=Math.max(SKY_ROWS,row-12);r<=row+12&&world[r];r++){
+      for(var c=Math.max(0,col-12);c<=Math.min(COLS-1,col+12);c++){
+        if(world[r][c]||lightArr[r*COLS+c])continue;
+        var dx=(c+.5)*TILE-x,dy=(r+.5)*TILE-y,d2=dx*dx+dy*dy;
+        if(d2<best){best=d2;side=dx;}
+      }
+    }
+    if(side==null)return;
+    var distance=Math.sqrt(best),delay=Math.max(.1,distance/430);
+    sfxPlay('choir-return',{delay:delay,pan:.61*side/Math.max(TILE,distance),
+      gain:.87-.39*delay,rate:1.08-.24*delay});
   }
   function valleyTick(dt){
     if(!valley||lunarActive||bathMode||p3Pane||gamePaused||gameOver)return;
@@ -44654,6 +44742,7 @@
       v.echoWait-=dt;
       if(player.onGround&&!v.landed&&d>2&&v.echoWait<=0&&!drilling){
         v.echo=.88;v.echoX=x;v.echoY=y;v.echoWait=1.8;
+        valleyChoirReturn(x,y);
       }
       v.echo=Math.max(0,v.echo-dt);v.landed=player.onGround;
     }
@@ -48749,10 +48838,10 @@
 
   function watchEarthBurst(site, beat) {
     var kick = beat === 2, crumble = beat === 1;
-    sfxPlay(crumble ? 'drill-break-dirt' : 'footstep-dirt', {
-      pan: sfxPanAt(site.x), gain: kick ? .29 : crumble ? .22 : .16,
-      rate: kick ? 1.28 : crumble ? 1.15 : .89
-    });
+    var bank = getTileObj(site.r, site.c);
+    var crack = bank && bank.type === 'stone' ? 'drill-break-stone' : 'drill-break-dirt';
+    watchSound('burrowAt', crumble ? crack : 'debris', site.x, site.y,
+      kick ? .48 : crumble ? .39 : .28, kick ? 1.18 : crumble ? .94 : .81, .11);
     var quiet = combatReduceMotion;
     if (quiet && !crumble) return;
     var pal = watchEarthPalette(site), salt = 7319 + beat * 127;
@@ -55409,7 +55498,7 @@
     driftAccum: 0,                                   // wind-drift integral (world px; rows scale it)
     veilDrift: 0,
     morph: 0, rollWind: 0, breeze: 0,                // shape clock, wind shear and bank velocity
-    flash: 0, flashT: 8, dbl: 0                      // lightning
+    flash: 0, flashT: 8, dbl: 0, strikes: 0          // lightning
   };
   var weatherForce = -1;   // dev override: -1 auto, else locked mood index
 
@@ -56238,6 +56327,7 @@
     if (stormy) {
       weather.flashT -= dt;
       if (weather.flashT <= 0) {
+        weather.strikes++;   // A secondary flash shares this bolt and its thunder.
         weather.flash = 0.8 + Math.random() * 0.5;
         weather.dbl = Math.random() < 0.5 ? 1 : 0;
         weather.flashT = 3.5 + Math.random() * 9;
@@ -67414,31 +67504,42 @@
   var WASH_LEFT=53, WASH_RIGHT=381, WASH_RUN=288, WASH_TOP=60;
   var WASH_RIFFLE_START=77, WASH_RIFFLE_STEP=82, WASH_RIFFLE_WIDTH=6, WASH_RIFFLE_HEIGHT=6;
   var WASH_W=400, WASH_H=416, WASH_MAX=WASH_RESERVE+4096;
-  var washBed=null;
+  var washBed=null, washRushing=false;
 
-  // Listen to the existing flow meter and particle feed, never the
-  // slider alone. A closed valve leaves a brief trickle as the beds drain.
+  // Mix the racket of the riffles and the adjacent spillway once. A
+  // collected pan can feed the shaft with the wash stopped or unloaded.
+  // Only actual transfers count, so an open but blocked gate stays quiet.
   function washAudioTick() {
-    var b=washBed;
-    if (!b || !b.ready) return;
-    var near=sluiceAudible() ? Math.max(0,1-Math.hypot(
+    var b=washBed, ready=b&&b.ready, spill=0, wash=0, flow=0;
+    var near=ready&&sluiceAudible() ? Math.max(0,1-Math.hypot(
       player.x+PLAYER_W/2-sluiceAnchorX()-138, player.y+PLAYER_H-sluiceTop())/420) : 0;
-    var wet=Math.min(1,(b.count-b.grains)/5500);
+    var wet=ready ? Math.min(1,(b.count-b.grains)/5500) : 0;
     if (near && wet>0 && b.drainTail>0) {
       var measured=b.litresPerSec || (b.meterTime>.04 ? b.meterWater*30/WASH_RESERVE/b.meterTime : 0);
-      var flow=Math.min(1,measured/7);
-      sfxLoop('water-sluice',{gain:near*(.09*b.drainTail*Math.sqrt(wet)+.28*Math.sqrt(flow)),
-        pitch:.79+.13*wet+.18*flow,filter:1430+1880*flow+620*wet,ramp:.18});
-      b.rushing=true;
-    } else if (b.rushing) {
+      flow=Math.min(1,measured/7);
+      wash=near*(.09*b.drainTail*Math.sqrt(wet)+.28*Math.sqrt(flow));
+    }
+    if (p3Gate && p3GateFlow>0) {
+      var d=Math.hypot(player.x+PLAYER_W/2-sluiceOutletX(),player.y+PLAYER_H-SKY_ROWS*TILE+46);
+      spill=.44*Math.sqrt(p3GateFlow)*Math.max(0,1-d/490);
+    }
+    if (wash+spill>.003) {
+      var share=spill/(wash+spill);
+      var pan=wash ? sfxPanAt(sluiceAnchorX()+138)*(1-share) : 0;
+      if (spill) pan+=sfxPanAt(sluiceOutletX())*share;
+      sfxLoop('water-sluice',{gain:Math.hypot(wash,spill),pan:pan,
+        pitch:(.79+.13*wet+.18*flow)*(1-share)+.88*share,
+        filter:(1430+1880*flow+620*wet)*(1-share)+3350*share,ramp:.18});
+      washRushing=true;
+    } else if (washRushing) {
       sfxStopLoop('water-sluice',180);
-      b.rushing=false;
+      washRushing=false;
     }
     if (near && b.gritTail>0) {
       sfxLoop('sluice-grit',{gain:near*(.21+.26*b.hatch),pitch:b.gravel ? .89 : 1.08,
-        filter:(b.gravel?2900:1800)+950*b.hatch,ramp:.075});
+        pan:sfxPanAt(sluiceAnchorX()+b.inlet),filter:(b.gravel?2900:1800)+950*b.hatch,ramp:.075});
       b.rattling=true;
-    } else if (b.rattling) {
+    } else if (b && b.rattling) {
       sfxStopLoop('sluice-grit',95);
       b.rattling=false;
     }
@@ -90522,7 +90623,7 @@
     if(key==='gate'){
       if(!p3AtGate())showMsg('The spillway valve is beside the starting shaft, west of the shop.');
       else if(!p3.cistern)showMsg('Collect a pan to fill the separate spillway tank.');
-      else {p3Gate=!p3Gate;sfxPlay('ui-click');}
+      else {p3Gate=!p3Gate;sfxPlay('metal-latch',{gain:.39,rate:p3Gate?1.04:.78});}
     }
     if(key==='dawn'||key==='dusk'){p3WindClock(key==='dawn'?.228:.728);p3Close();}
     if(key==='bath') {if(p3Town())p3Welcome();else showMsg('Return to town to visit the bathhouse.');}
@@ -90537,7 +90638,7 @@
     if(key==='close')p3Close();
     if(key==='close-tow')p3Close();
     if(key==='rescue'){
-      if(p3.recall && p3.hold<=0 && player.y>=SKY_ROWS*TILE+2){p3Close();p3Recall();}
+      if(p3.recall && p3.hold<=0 && player.y>=SKY_ROWS*TILE+2){p3Close(true);p3Recall();}
       else p3Open('tow');
     }
     if(key==='tow-back'){p3Close();siphonStop();siphon.equipped=false;bailoutToTown();}
@@ -90875,6 +90976,8 @@
       if(!item||!item.act.enabled)return;
       var result=item.onAct();
       if(result&&result.ok){
+        // Supplies go through buyUpgrade and have already played their cue.
+        if(p3Pane==='exhaust')sfxPlay('ui-confirm');
         p3Message=item.name+(p3Pane==='exhaust'?' equipped.':' added.');
         p3Open(p3Pane,true);
       }
@@ -91078,7 +91181,7 @@
         siphon.tank[0]+=Math.min(P3_FIRST_FILL,siphon.capacity-siphonTotal());
         if(siphon.tank[0])siphon.selected=0;
       }
-      if(!p3Jet.armed)p3ToggleJet();
+      if(!p3Jet.armed)p3ToggleJet(true);
       p3Jet.cooling=p3.pump===2;
     } else if(p3Tab==='recall'||p3Tab==='signal')p3[p3Tab]=1;
     else {
@@ -91100,7 +91203,8 @@
     p3Message=item.id==='scoop'?'Scoop installed.':item.name+' installed. '+effect;
     p3Open('rig',true,null,item);
   }
-  function p3Close() {
+  // A purchase, winch or placement supplies its own closing sound.
+  function p3Close(quiet) {
     if(p3Pane==='valley')valleyMapRelease();
     storeTicket=null;storeKeep.clear();p3EarthOrder=null;
     watchPlan=null;p3El.desk.classList.remove('placing');
@@ -91109,7 +91213,8 @@
     syncViewportKeys();
     p3LastHud=0;lastTime=performance.now();simDebt=0;
     Object.keys(keys).forEach(function(key){keys[key]=false;});
-    canvas.focus({preventScroll:true});sfxPlay('ui-open',{rate:.85,gain:.51});
+    canvas.focus({preventScroll:true});
+    if(!quiet)sfxPlay('ui-open',{rate:.85,gain:.51});
   }
   function p3Specimen(row) {
     // A copperplate drawing of the actual equipment in the shop window.
@@ -91689,7 +91794,7 @@
     var here=valleyLocation();
     if(op==='plant'){
       if(!valley.found.root||!player.onGround||here.d<2||here.d>1200||!valleyFloor(here))return;
-      valley.anchor=here;valley.noteTime=0;saveNow('valley-anchor');sfxPlay('ring-collect');
+      valley.anchor=here;valley.noteTime=0;saveNow('valley-anchor');sfxPlay('metal-latch',{gain:.56,rate:.78});
       p3Open('valley');valleyMapAction('notes');return;
     }
     var s=valleyRoutes().find(function(a){return a.key===op});
@@ -91699,13 +91804,13 @@
       if(!p3.shells)return;
       p3.shells--;valley.rigged[s.key]=true;
     }
-    p3Close();surfaceSlimeGrabEnd(undefined,true);siphonStop();
+    p3Close(true);surfaceSlimeGrabEnd(undefined,true);siphonStop();
     drilling=null;player.drillGlideLockX=player.drillGlideLockY=null;
     player.drillGlideT=0;player.thrustSpool=0;player.vx=player.vy=0;
     player.renderX=player.x=pos.x;player.renderY=player.y=pos.y;
     valley.noteTime=0;p3.hold=0;cam.snap=true;resetFlightBank();resetLandingFeedback();
     for(var j=0;j<18;j++)p3Burst(player.x+11,player.y+14,s.color);
-    sfxPlay('ui-confirm');showMsg(s.label+'    ·    U to winch home');
+    sfxPlay('teleport',{gain:.73,rate:.91});showMsg(s.label+'    ·    U to winch home');
     saveNow('valley-line');
   }
   function valleyBook(){
@@ -92412,7 +92517,7 @@
       if(watchIssue(kind,part,pilot))return;
       if(kind!=='rig'){watchChoose(kind,pilot);return;}
       watchPay(part);w.guard++;
-      sfxPlay('ui-click');saveNow('guard');p3Close();
+      saveNow('guard');p3Close(true);sfxPlay('ui-confirm');
       watchNote(part.title+' fitted   ·   Fires automatically at close range',3);
       return;
     }
@@ -92517,7 +92622,9 @@
     }
     post.x=(p.c+.5)*TILE;post.y=(p.r+.5)*TILE;
     var name=post.crew?p3Name(post.crew.id)+' on duty':'Empty tower moved';
-    watchPick=0;p3Close();saveNow('tower');sfxPlay('ui-click');watchNote(name,2.6);
+    watchPick=0;p3Close(true);saveNow('tower');
+    sfxPlay('metal-latch',{gain:.59,rate:.81,pan:sfxPanAt(post.x)});
+    watchNote(name,2.6);
   }
   /* Compact live evidence. Detailed inventories stay behind one button. */
   var perfPanel = null;
@@ -106296,8 +106403,22 @@
        day/night     -> night thins/darkens the above-ground music
        fast fall     -> the filter dips for a muffled plunge */
   var _audio = { mode: null, gameOver: false, falling: false, danger: false, depthRows: -1, tod: -1,
-                 alertFuel: false, alertHull: false };
+                 alertFuel: false, alertHull: false, roomAge: 0 };
 
+  // Sample the open space around the cab on cell changes. A long, narrow
+  // shaft returns a shorter tail than a chamber with air on several sides.
+  function audioSpace() {
+    var col = Math.floor((player.x + PLAYER_W/2) / TILE);
+    var row = Math.floor((player.y + PLAYER_H/2) / TILE);
+    if (row === _audio.roomRow && col === _audio.roomCol && _audio.roomAge > 0) return;
+    _audio.roomRow = row; _audio.roomCol = col; _audio.roomAge = .4;
+    var space = 0;
+    for (var dr = -1; dr <= 1; dr++) for (var dc = -1; dc <= 1; dc++) {
+      if (!(dr || dc)) continue;
+      for (var i = 1; i <= 7 && !tileAt(row + i * dr, col + i * dc); i++) space++;
+    }
+    SluiceAudio.sfx.ambience.space(Math.min(1, space / 44));
+  }
   function audioUpdate(dt) {
     if (typeof SluiceAudio === 'undefined' || !SluiceAudio) return;
     try {
@@ -106368,35 +106489,56 @@
       var falling = (player.vy > 320) && !player.onGround;
       if (falling !== _audio.falling) { SluiceAudio.fall(falling); _audio.falling = falling; }
 
-      // Ambience bed (SFX engine, js/audio.js sfx.ambience): a depth-keyed
-      // diegetic room tone + sparse one-shot emitter, separate from music.
-      // Zones: station (shop open) > surface day/night > shallow/mid/deep/
-      // magma by depth band. Cheap string compare gates the crossfade.
+      // Move the listening point within a one-tile margin. Hovering at a
+      // seam should not keep starting two long room fades over one another.
       if (SluiceAudio.sfx && SluiceAudio.sfx.ambience) {
-        var zone;
-        if (shopOpen || (typeof shopState !== 'undefined' && shopState !== 'closed')) zone = 'station';
-        else if (player.y < (SKY_ROWS + 4) * TILE) {
-          var zoneDay = 0.5 + 0.5 * Math.sin((timeOfDay - 0.25) * 6.2831853);
-          zone = (zoneDay > 0.35) ? 'surface-day' : 'surface-night';
-          // Weather overlay (155 mood machine): a storm always takes the bed
-          // (wind + the engine's thunder emitter carry a blizzard too); the
-          // rain bed only when precip actually falls as RAIN — snowfall is
-          // hush-quiet, so the current cold world keeps the day/night beds.
-          if (typeof weather !== 'undefined' && weather && typeof WEATHER_MOODS !== 'undefined') {
-            var wMood = WEATHER_MOODS[weather.mood] ? WEATHER_MOODS[weather.mood].name : '';
-            if (wMood === 'storm') zone = 'storm';
-            else if (wMood === 'precip' &&
-                     typeof weatherPrecipType === 'function' && weatherPrecipType() === 'rain') zone = 'rain';
+        var depth = player.y / TILE - SKY_ROWS;
+        var z = _audio.zoneDepth;
+        _audio.zoneDepth = z = z == null || Math.abs(depth - z) > 3 ? depth :
+          Math.max(depth - 1, Math.min(depth + 1, z));
+        var zone, air = 0, shower = 0, altitude = lunarAltitude();
+        if (bathMode) zone = 'banya';
+        else if (inShop) zone = 'station';
+        else if (altitude > 60) zone = 'moon';
+        else if (z < 4) {
+          air = Math.max(0, Math.min(1, (22 - depth * TILE) / 46)) * (1 - lunarEase((altitude - 43) / 17));
+          zone = day > .35 ? 'surface-day' : 'surface-night';
+          // A front can arrive before its first drop, or leave while rain
+          // is still falling. Match the particle emitter, including squalls.
+          if (weatherTune.enabled && !PERF_DISABLE_WEATHER && air > 0) {
+            var amount = worldRainEnabled ? (PERF_DISABLE_WATER ? 0 : rain.intensity) : weather.pcp;
+            var snowing = weatherPrecipType() === 'snow';
+            if (WEATHER_MOODS[weather.mood].lit && amount > (_audio.zone === 'storm' ? .24 : .4)) zone = 'storm';
+            else if (snowing && amount > (_audio.zone === 'snow' ? .016 : .04)) zone = 'snow';
+            if (!snowing && amount > .015) shower = amount * air;
+          }
+        } else {
+          _audio.roomAge -= dt;
+          audioSpace();
+          var layer = getLayerAt(SKY_ROWS + Math.floor(z), Math.floor(player.x / TILE));
+          zone = layer.dangerous ? 'magma' : z < 60 ? 'shallow' : z < 130 ? 'mid' : 'deep';
+        }
+        if (zone !== _audio.zone || SluiceAudio.sfx.ambience.zone() !== zone) {
+          SluiceAudio.sfx.ambience.setZone(zone);
+          _audio.zone = zone;
+        }
+        if (shower > 0) sfxLoop('amb-rain', {gain:.43 * Math.sqrt(shower),
+          filter:1600 + 4900 * shower, ramp:.45});
+        else sfxStopLoop('amb-rain', 350);
+        var breeze = Math.abs(surfaceWind.current || 0) * air;
+        if (breeze > .08) sfxLoop('fall-wind', {gain:(zone === 'snow' ? .23 : .16) * breeze * breeze,
+          pitch:.68 + .4 * breeze, filter:780 + breeze * 1500, ramp:.28});
+        else sfxStopLoop('fall-wind', 200);
+
+        // Consume the strike even indoors. A stronger flash sounds closer.
+        if (_audio.strikes !== weather.strikes) {
+          _audio.strikes = weather.strikes;
+          if (weather.strikes && zone === 'storm' && depth <= 0 && !bathFading && !p3Pane && weather.flash >= .8) {
+            var close = Math.min(1, (weather.flash - .8) * 2);
+            sfxPlay('thunder', {gain:(.11 + .12 * close) * air, delay:2.1 - 1.64 * close,
+              pan:(weather.flashT - 8) * .085, rate:.94 + .09 * close});
           }
         }
-        else {
-          var zRows = Math.max(0, Math.floor(player.y / TILE) - SKY_ROWS);
-          var zLayer = getLayerAt(Math.floor(player.y / TILE), Math.floor(player.x / TILE));
-          zone = zLayer.dangerous ? 'magma' : (zRows < 60) ? 'shallow' : (zRows < 130) ? 'mid' : 'deep';
-        }
-        if (bathMode) zone='banya';
-        else if (lunarAltitude()>60) zone='moon';
-        if (zone !== _audio.zone || SluiceAudio.sfx.ambience.zone() !== zone) { SluiceAudio.sfx.ambience.setZone(zone); _audio.zone = zone; }
       }
 
       // Rig engine voice (the player is a vehicle, SFX_BIBLE §10): a deep
@@ -106443,12 +106585,7 @@
 
       if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
         washAudioTick();
-        var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));
-        var breeze=Math.abs(surfaceWind.current||0)*outside*(1-lunarEase((lunarAltitude()-43)/17));
         var jet=p4Fan.power;
-        if(breeze>.08)sfxLoop('fall-wind',{gain:.16*breeze*breeze,pitch:.68+.4*breeze,
-          filter:780+breeze*1500,ramp:.28});
-        else sfxStopLoop('fall-wind',200);
         if(jet>.02)sfxLoop('air-hose',{gain:.48*jet,pitch:.84+.26*jet,filter:1150+jet*2020,ramp:.06});
         else sfxStopLoop('air-hose',55);
         // Count water in the small ring just outside the rig's hull.

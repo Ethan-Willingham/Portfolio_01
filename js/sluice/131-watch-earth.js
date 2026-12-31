@@ -8,10 +8,10 @@
 
   function watchEarthBurst(site, beat) {
     var kick = beat === 2, crumble = beat === 1;
-    sfxPlay(crumble ? 'drill-break-dirt' : 'footstep-dirt', {
-      pan: sfxPanAt(site.x), gain: kick ? .29 : crumble ? .22 : .16,
-      rate: kick ? 1.28 : crumble ? 1.15 : .89
-    });
+    var bank = getTileObj(site.r, site.c);
+    var crack = bank && bank.type === 'stone' ? 'drill-break-stone' : 'drill-break-dirt';
+    watchSound('burrowAt', crumble ? crack : 'debris', site.x, site.y,
+      kick ? .48 : crumble ? .39 : .28, kick ? 1.18 : crumble ? .94 : .81, .11);
     var quiet = combatReduceMotion;
     if (quiet && !crumble) return;
     var pal = watchEarthPalette(site), salt = 7319 + beat * 127;

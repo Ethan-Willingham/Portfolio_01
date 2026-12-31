@@ -437,7 +437,7 @@ pause > Options > World pond style, for a fresh world), and the water harness
 ## Audio
 
 `js/audio.js` is wired end to end. Music lives in `assets/music/*.m4a`.
-`assets/sfx/` contains 214 original procedural sounds for all 112 manifest keys:
+`assets/sfx/` contains 222 original layered sounds across 116 manifest keys, including
 AAC one-shots, a PCM bath bell and seamless PCM loops. Rebuild the bank with
 `python3 tools/audio/build-sfx.py`. The generator needs Python, NumPy, and
 macOS `afconvert`; the game has no added runtime dependency.

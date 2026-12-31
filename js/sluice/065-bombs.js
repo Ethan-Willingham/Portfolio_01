@@ -23,6 +23,14 @@
   var BOMB_SETTLE_V = 46;
   var BOMB_SFX_V = 61;
 
+  // Tiny contacts die out across a shaft. The blast reaches much farther.
+  function bombAudibility(x, y, radius) {
+    if (bathMode || lunarActive) return 0;
+    var d = Math.hypot(x - player.x - PLAYER_W / 2, y - player.y - PLAYER_H / 2);
+    var a = Math.max(0, Math.min(1, (radius - d) / (radius - 3 * TILE)));
+    return a * a * (3 - 2 * a);
+  }
+
   function bombSolidAt(px, py) {
     return tileAt(Math.floor(py / TILE), Math.floor(px / TILE)) !== null;
   }
@@ -74,7 +82,7 @@
   function updateLiveBombs(dt) {
     if (bombSparks.length) bombSparksUpdate(dt);
     if (!liveBombs.length) return;
-    var nearestFuse = Infinity, fuseWet = 0;
+    var fuse = null, level = 0, urgency = 0;
     for (var i = liveBombs.length - 1; i >= 0; i--) {
       var b = liveBombs[i];
       var flying = Math.min(dt, b.fuseT);
@@ -98,14 +106,15 @@
         continue;
       }
       bombEmbers(b, dt);
-      if (b.fuseT < nearestFuse) { nearestFuse = b.fuseT; fuseWet = b.wet || 0; }
+      var soon = 1 - Math.min(1, b.fuseT / 1.25);
+      var strength = (.47 + .34 * soon) * (1 - .55 * b.wet) * bombAudibility(b.x, b.y, 16 * TILE);
+      if (strength > level) { fuse = b; level = strength; urgency = soon; }
     }
-    // One fuse per group, timed to the next detonation. Quench the high
-    // sparks under water and cut the fuse on the frame of the last blast.
-    if (liveBombs.length) {
-      var urgency = 1 - Math.min(1, nearestFuse / 1.25);
-      sfxLoop('bomb-fuse', {gain:(.47 + .34 * urgency) * (1 - .55 * fuseWet),
-        pitch:.92 + .32 * urgency, filter:5200 - 4240 * fuseWet, ramp:.056});
+    // Follow the most audible fuse, including a nearer charge when an
+    // older stick has dropped far down a shaft. Never stack two hiss loops.
+    if (fuse && level > .012) {
+      sfxLoop('bomb-fuse', {gain:level, pan:sfxPanAt(fuse.x), pitch:.92 + .32 * urgency,
+        filter:5200 - 4240 * fuse.wet, ramp:.071});
     } else sfxStopLoop('bomb-fuse', 22);
   }
 
@@ -125,7 +134,11 @@
         bombSolidAt(b.x, floor) || bombSolidAt(b.x, floor - 2 * b.rad)) return;
     b.y = Math.max(b.y - 7, floor - b.rad);
     var speed = b.vy;
-    if (speed > BOMB_SFX_V) sfxPlay('bomb-bank', {pan:sfxPanAt(b.x), gain:.3 + .17 * bed.sand, rate:.76 + .36 * bed.sand});
+    if (speed > BOMB_SFX_V) {
+      var heard = bombAudibility(b.x, b.y, 14 * TILE);
+      if (heard > .04) sfxPlay('bomb-bank', {pan:sfxPanAt(b.x),
+        gain:(.3 + .17 * bed.sand) * heard, rate:.76 + .36 * bed.sand});
+    }
     if (!b.resting && speed > 98) {
       var spring = b.size === 'large' ? .72 : .86;
       b.vy = -speed * (.34 + bed.sand * .17) * spring;
@@ -242,16 +255,20 @@
 
   function bombImpact(b, speed, material) {
     if (b.preview) return;
+    // A contact fuse detonates on impact. Let the detonation own the hit.
+    if (b.size === 'large' && bombTune.IMPACT_V > 0 && b.armT > .3 && speed >= bombTune.IMPACT_V) {
+      b.boomNow = true;
+      return;
+    }
     if (speed >= BOMB_SFX_V && b.armT >= (b.nextThud || 0)) {
       b.nextThud = b.armT + .055;
-      sfxPlay(material === 'dirt' ? 'bomb-bank' : 'bomb-knock', {
-        pan:sfxPanAt(b.x), gain:Math.min(.87, .11 + speed / 540),
+      var heard = bombAudibility(b.x, b.y, 14 * TILE);
+      if (heard > .04) sfxPlay(material === 'dirt' ? 'bomb-bank' : 'bomb-knock', {
+        pan:sfxPanAt(b.x), gain:Math.min(.87, .11 + speed / 540) * heard,
         rate:(b.size === 'large' ? .83 : 1.13) + Math.max(0, 225 - speed) * .0009,
         jitter:.04
       });
     }
-    if (b.size === 'large' && bombTune.IMPACT_V > 0 && b.armT > .3 && speed >= bombTune.IMPACT_V)
-      b.boomNow = true;
   }
 
   // A high-speed strike bites into the wall it hit. For a floor

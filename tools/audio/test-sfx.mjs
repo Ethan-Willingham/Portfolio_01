@@ -140,6 +140,39 @@ const server = createServer(async (req, res) => {
         } finally { playerWaterCushion = original; }
         return window.__sfxCalls;
       };
+      window.__sfxGameTest.shaft = function (level, dt, gap) {
+        window.__sfxGameTest.contact({});
+        var r = SKY_ROWS + 12, c = 90, oldTier = upgrades.drillLevel;
+        var ds = drillSfx(), progress = ds.setProgress, bites = [];
+        upgrades.drillLevel = level;
+        ds.stop(); drillSfxActive = false; drillAnim.stroke = null;
+        player.x += 7; player.renderX = player.x; player.renderY = player.y;
+        for (var i = 0; i <= 4; i++) {
+          var mat = i === 1 ? 'stone' : 'dirt';
+          world[r+i][c] = gap && i === 3 ? null : {type:mat, hp:ORES[mat].hp};
+        }
+        window.__sfxCalls = [];
+        ds.setProgress = function (depth, wet, bite) {
+          bites.push(bite); progress(depth, wet, bite);
+        };
+        keys.ArrowDown = true;
+        try {
+          for (var frame = 0; frame < 12 / dt; frame++) {
+            update(dt); audioUpdate(dt); playerFxTick(); updateDrillAnim(dt);
+            if (world[r+2][c]) continue;
+            if (!gap && drilling && drilling.r === r+3 && drilling.timer < .7 * drilling.hitTime) break;
+            if (gap) {
+              keys.ArrowDown = false;
+              if (player.onGround && player.y + PLAYER_H > (r+3.5)*TILE) break;
+            }
+          }
+          keys.ArrowDown = false;
+          update(dt);
+          return {calls:window.__sfxCalls.map(function (s) { return s.name; }),
+            released:SluiceAudio.sfxStatus().drill, aligning:bites[0] === 0,
+            contact:bites.some(function (b) { return b > .9; })};
+        } finally { ds.setProgress = progress; upgrades.drillLevel = oldTier; }
+      };
       window.__sfxGameTest.tunnel = function (dir) {
         window.__sfxGameTest.contact({dir:dir, type:'dirt', frames:5});
         var r = SKY_ROWS + 12, c = 90, oldTier = upgrades.drillLevel;
@@ -179,10 +212,12 @@ try {
   await context.addInitScript(() => {
     window.__sfxCalls = [];
     window.__oscStarts = 0;
+    window.__panNodes = [];
     const start = OscillatorNode.prototype.start;
     OscillatorNode.prototype.start = function (...args) { window.__oscStarts++; return start.apply(this, args); };
     const connect = AudioNode.prototype.connect;
     AudioNode.prototype.connect = function(dest, ...args) {
+      if (this instanceof StereoPannerNode) window.__panNodes.push(this);
       if (dest === this.context.destination) {
         const analyser = this.context.createAnalyser(); analyser.fftSize = 2048;
         window.__meter = analyser;
@@ -251,7 +286,33 @@ try {
   await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => SluiceAudio.sfxStatus().drill), null);
   assert(await page.evaluate(() => __peak()) < .0001);
-  await page.evaluate(() => { SluiceAudio.setPaused(false); SluiceAudio.sfxLoop('rig-drive'); });
+  // Auditioning does not unpause, awaken a drill, or consume a music cue.
+  await page.evaluate(() => { SluiceAudio.sfx.ambience.setZone('snow'); SluiceAudio.previewLevel('ambvol'); });
+  await page.waitForTimeout(290);
+  assert(await page.evaluate(() => __peak() > .001 && SluiceAudio.sfxStatus().paused));
+  await page.evaluate(() => { SluiceAudio.stopPreview(); SluiceAudio.setSfxVolume(0); SluiceAudio.previewLevel('sfxvol'); });
+  await page.waitForTimeout(190);
+  assert(await page.evaluate(() => __peak()) < .0001, 'Muted effects preview leaked');
+  await page.evaluate(() => {
+    SluiceAudio.setSfxVolume(1); SluiceAudio.setAmbienceVolume(0);
+    SluiceAudio.setPaused(false);
+    SluiceAudio.sfxLoop('bomb-fuse', {gain:.65,pan:-.77});
+  });
+  await page.waitForTimeout(185);
+  assert(await page.evaluate(() => __panNodes.at(-1).pan.value < -.7), 'Charge is left of the listener');
+  await page.evaluate(() => SluiceAudio.sfxLoop('bomb-fuse', {gain:.65,pan:.73}));
+  await page.waitForTimeout(155);
+  assert(await page.evaluate(() => __panNodes.at(-1).pan.value > .64), 'Fuse followed the moving charge');
+  await page.evaluate(() => {
+    SluiceAudio.stopLoop('bomb-fuse', 25);
+    SluiceAudio.sfx.ambience.setZone('storm');
+    SluiceAudio.playSfx('thunder', {delay:.32});
+    SluiceAudio.sfx.ambience.setZone('shallow');
+  });
+  await page.waitForTimeout(440);
+  assert.equal(await page.evaluate(() => SluiceAudio.sfxStatus().voices), 0, 'A scheduled storm roll followed us underground');
+  await page.evaluate(() => { SluiceAudio.sfx.ambience.setZone(null); SluiceAudio.sfxLoop('rig-drive'); });
+  console.log('Mix previews, moving stereo fuse and cancellation of distant thunder passed');
   await page.waitForTimeout(150);
   assert(await page.evaluate(() => __peak()) > .001);
   await page.waitForTimeout(500);
@@ -366,13 +427,19 @@ try {
   await page.locator('#gm-ambvol').dispatchEvent('input');
   assert.equal(await page.evaluate(() => SluiceAudio.sfxStatus().ambienceVolume), .32);
   assert.equal(await page.evaluate(() => SluiceAudio.sfxStatus().sfxVolume), 1);
+  await page.locator('#gm-sfxvol').fill('73');
+  await page.locator('#gm-sfxvol').dispatchEvent('change');
+  await page.waitForTimeout(60);
+  assert(await page.evaluate(() => __peak()) > .0001, 'Effects control did not audition the new level');
   await page.locator('#gm-opt-back').click();
+  await page.waitForTimeout(160);
+  assert(await page.evaluate(() => __peak()) < .0001, 'Preview outlived Options');
   await page.locator('#gm-resume-btn').click();
   await page.waitForTimeout(250);
   assert.equal(await page.evaluate(() => SluiceAudio.sfxStatus().paused), false);
   for (const [depth, expected] of [[12,'shallow'], [90,'mid'], [210,'deep'], [290,'magma'], [0,'surface-']]) {
     const zone = await page.evaluate(depth => { __sfxGameTest.place(depth); return SluiceAudio.sfxStatus().zone; }, depth);
-    assert(zone.startsWith(expected), `depth ${depth}: ${zone}`);
+    assert(zone.startsWith(expected) || (depth === 0 && ['snow','storm'].includes(zone)), `depth ${depth}: ${zone}`);
   }
   const lifecycle = await page.evaluate(() => { __sfxGameTest.shopAudio(); const shop=SluiceAudio.sfxStatus().zone; __sfxGameTest.die(); const death=SluiceAudio.sfxStatus(); __sfxGameTest.revive(); return {shop,death,revived:SluiceAudio.sfxStatus().zone}; });
   assert.equal(lifecycle.shop,'station'); assert.equal(lifecycle.death.zone,null); assert.equal(lifecycle.death.drill,null); assert(lifecycle.revived);
@@ -411,6 +478,16 @@ try {
     assert(!tunnel.drive.includes('rig-drive'), 'Stale mining velocity triggered the drive loop');
   }
   console.log('Horizontal tunnels: jet remains off through drilling, tile breaks and glides in both directions');
+  for (const [level,dt,gap] of [[1,1/60,false], [2,.05,false], [7,1/60,false], [1,1/60,true]]) {
+    const shaft = await page.evaluate(args => __sfxGameTest.shaft(...args), [level,dt,gap]);
+    assert(shaft.aligning && shaft.contact, JSON.stringify(shaft));
+    assert.equal(shaft.released, null, 'Grinding persisted after release');
+    assert.deepEqual(shaft.calls.filter(s => /^(drill-|rock-chip|land-)/.test(s)), [
+      'drill-spinup', 'drill-break-dirt', 'rock-chip', 'drill-break-stone', 'drill-break-dirt',
+      ...(gap ? ['land-hard'] : [])
+    ]);
+  }
+  console.log('One motor start per shaft, loaded teeth only on contact, one landing only after a real drop');
   for (const mode of ['jet', 'collision', 'wall', 'offscreen']) {
     const slime = await page.evaluate(mode => __sfxGameTest.slimeScene(mode), mode);
     assert.equal(slime.ripple, 0, 'Audio must not enable visual ripples');

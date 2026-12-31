@@ -254,7 +254,7 @@
     if (typeof watchCrewRemember === 'function') watchCrewRemember(g.s);
     money += BATH_VISIT.pay;
     bathFloats.push({ x: g.s.x, y: g.s.y - 38, t: 0, s: '+$' + BATH_VISIT.pay });
-    if (bathMode) sfxPlay('sell-total');
+    if (bathMode) sfxPlay('sell-total', { gain: .72, rate: 1.08 });
     if (bathMode && typeof bathHouse !== 'undefined' && bathHouse && bathHouse.hold) {
       g.paid = false; g.revisit = true; g.manual = true; g.st = 'play';
     } else bathBeginHop(g, bathGuestQueueX(g.slot), BATH_FLOORS[0].fr * TILE - g.s.r, 1.1, 112, 'leave');

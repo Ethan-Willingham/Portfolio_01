@@ -46,8 +46,10 @@ def desk(key, rng):
         cargo = key == 'cargo-full'
         x = np.zeros_like(times(.16 if cargo else .28))
         add_at(x, catch(rng, 382 if cargo else 242, .018), 0)
-        add_at(x, strike(rng, 207 if cargo else 154, .029, 'box') * .83, .029 if cargo else .082)
-        return x, -31 if cargo else -29
+        add_at(x, strike(rng, 207 if cargo else 154, .029, 'box') * .83, .029 if cargo else .096)
+        if not cargo:
+            add_at(x, burst(rng, .18, 660, .044, 220) * .57, .046)
+        return x, -31 if cargo else -30
     if key == 'ui-confirm':
         x = np.zeros_like(times(.39))
         add_at(x, catch(rng, 336, .021), 0)
@@ -76,25 +78,42 @@ def desk(key, rng):
         # A struck crystal opens into a fine, drifting cloud of overtones.
         find = key == 'discovery'
         x = np.zeros_like(times(1.62 if find else 1.33))
-        hz = 587.33 if find else 220
+        hz = 545 if find else 220
         add_at(x, strike(rng, hz * .5, .092, 'plate') * .6, 0)
         add_at(x, strike(rng, hz, .30) * .65, .019)
         for i, ratio in enumerate((1.5, 2.004, 3.01, 4.015) if find else (2.01, 2.99)):
             off = .057 + i * .061 + rng.uniform(-.012, .012)
             add_at(x, strike(rng, hz * ratio, .28 / (1 + i * .34)) * .35 / (1 + .58 * i), off)
-        return x, -30 if find else -32
-    if key in ('alert-fuel', 'alert-hull', 'danger-sting'):
-        # Air pressure chirr versus the knock of a strained hull. Leave gaps
-        # in both so a player can still hear the action that caused them.
-        x = np.zeros_like(times(.79))
-        fuel = key == 'alert-fuel'
-        for off in ([0, .195] if fuel else [0, .088, .275]):
-            hz = 575 if fuel else (281 if key == 'alert-hull' else 171)
-            add_at(x, strike(rng, hz, .067, 'brass' if fuel else 'plate'), off)
-            add_at(x, catch(rng, hz * .65, .018) * .62, off)
-            if fuel:
-                add_at(x, burst(rng, .18, 1300, .054, 430) * .19, off)
-        return x, -26.5
+        return x, -31 if find else -32
+    if key == 'alert-fuel':
+        # Two short puffs through a spring valve. The reed loses pressure
+        # as each closes. Keep the upper band audible on a phone.
+        x = np.zeros_like(times(.77))
+        t = times(.32)
+        for i, off in enumerate((0, .226)):
+            air = texture(.32, rng, 410, 2450, .08)
+            reed = sweep(t, 735 - 75*i, 442 - 45*i, .065, .014)
+            add_at(x, catch(rng, 411, .01) * .54, off)
+            add_at(x, air * envelope(t, .056, .008) * .72 + reed * .39, off + .006)
+        return x, -28
+    if key == 'alert-hull':
+        # A pressure plate flexes, then hits the rivets in the frame.
+        x = np.zeros_like(times(.94))
+        for i, off in enumerate((0, .108, .32)):
+            add_at(x, strike(rng, 201 - 9*i, .117, 'plate'), off)
+            add_at(x, burst(rng, .18, 1680, .023, 180) * .44, off + .002)
+        t = times(.62)
+        bend = sweep(t, 310, 175, .18, .04) * (.67 + .33 * np.sin(TAU * 21 * t))
+        add_at(x, bend * .56, .15)
+        return x, -26
+    if key == 'danger-sting':
+        # A single throaty ratchet wind-up. No shop bell or reward cadence.
+        t = times(.86)
+        x = texture(.86, rng, 74, 440) * envelope(t,.21,.058) * .39
+        for i, off in enumerate((0,.042,.078,.109,.136,.16,.181,.20)):
+            add_at(x, catch(rng, 237 + 18*i, .015) * (.41 + .06*i), off)
+        add_at(x, strike(rng, 129, .164, 'plate'), .249)
+        return x, -28
     raise ValueError(key)
 
 

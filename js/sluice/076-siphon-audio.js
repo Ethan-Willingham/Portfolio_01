@@ -27,7 +27,7 @@
         gain: (.09 + .37 * load) * (spray ? 1 : siphon.power),
         pitch: (jet ? 1.13 : spray ? .84 : .91) + .14 * load + .065 * fullness,
         filter: (jet ? 2850 : spray ? 1960 : 980) + 1160 * load,
-        ramp: .07
+        pan: jet ? .25 * Math.cos(p3Jet.angle) : 0, ramp: .07
       });
       siphonAudioVoice = name;
       siphonAudioGap = .045;

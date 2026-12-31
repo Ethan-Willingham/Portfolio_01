@@ -42,7 +42,7 @@
     var here=valleyLocation();
     if(op==='plant'){
       if(!valley.found.root||!player.onGround||here.d<2||here.d>1200||!valleyFloor(here))return;
-      valley.anchor=here;valley.noteTime=0;saveNow('valley-anchor');sfxPlay('ring-collect');
+      valley.anchor=here;valley.noteTime=0;saveNow('valley-anchor');sfxPlay('metal-latch',{gain:.56,rate:.78});
       p3Open('valley');valleyMapAction('notes');return;
     }
     var s=valleyRoutes().find(function(a){return a.key===op});
@@ -52,13 +52,13 @@
       if(!p3.shells)return;
       p3.shells--;valley.rigged[s.key]=true;
     }
-    p3Close();surfaceSlimeGrabEnd(undefined,true);siphonStop();
+    p3Close(true);surfaceSlimeGrabEnd(undefined,true);siphonStop();
     drilling=null;player.drillGlideLockX=player.drillGlideLockY=null;
     player.drillGlideT=0;player.thrustSpool=0;player.vx=player.vy=0;
     player.renderX=player.x=pos.x;player.renderY=player.y=pos.y;
     valley.noteTime=0;p3.hold=0;cam.snap=true;resetFlightBank();resetLandingFeedback();
     for(var j=0;j<18;j++)p3Burst(player.x+11,player.y+14,s.color);
-    sfxPlay('ui-confirm');showMsg(s.label+'    ·    U to winch home');
+    sfxPlay('teleport',{gain:.73,rate:.91});showMsg(s.label+'    ·    U to winch home');
     saveNow('valley-line');
   }
   function valleyBook(){

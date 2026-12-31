@@ -42,6 +42,7 @@
     var returnFocus = 'gm-resume-btn';
     pauseMenuShowPage = function (page) {
       var previousPage = pauseMenuPage;
+      if (previousPage === 'options' && window.SluiceAudio) SluiceAudio.stopPreview();
       pauseMenuPage = page;
       card.setAttribute('data-page', page);
       for (var i = 0; i < pages.length; i++) pages[i].hidden = pages[i].getAttribute('data-pause-page') !== page;
@@ -217,6 +218,15 @@
       // Audio loads before the game bundle; keep the returning master level.
       if (master && window.SluiceAudio) window.SluiceAudio.setVolume(Number(slider.value) / 100);
       slider.addEventListener('input', apply);
+      if (master || key === 'sfxvol' || key === 'ambvol' || key === 'musicvol') {
+        slider.addEventListener('input', function () {
+          if (window.SluiceAudio) SluiceAudio.stopPreview();
+        });
+        slider.addEventListener('change', function () {
+          if (pauseMenuPage === 'options' && gamePaused && !mobileLandscapeBlocked && window.SluiceAudio)
+            SluiceAudio.previewLevel(master ? 'master' : key);
+        });
+      }
     }
     function wireSegment(key, fallback, pairs) {
       function valid(value) {

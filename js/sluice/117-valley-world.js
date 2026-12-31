@@ -223,12 +223,34 @@
       a.wake=Math.max(0,a.wake-dt);
       if(!a.touching&&touch&&a.wake<.85&&lightArr[Math.floor(a.ty/TILE)*COLS+Math.floor(a.tx/TILE)]){
         a.wake=2.5;a.vel+=Math.max(-220,Math.min(220,player.vx*.7+(spray?135*Math.cos(p3Jet.angle):60)));
-        sfxPlay('ring-collect',{gain:.5});
+        // Longer pendants ring lower. Amber gives a short wood knock,
+        // distinct from the suspended ice and the pearl pickup.
+        var pitch=Math.sqrt(350/a.len);
+        sfxPlay(a.kind?'auger-wood':'ring-collect',{gain:a.kind ? .43 : .48,
+          rate:pitch*(a.kind?1.29:.88),jitter:.008,pan:sfxPanAt(a.tx)});
         valleyMark(a.kind?'wood':'choir');valleyMark(a.kind?'root':'echo');
         for(var j=0;j<9;j++)p3Burst(a.tx,a.ty,a.kind?'#ffd184':'#8cffff');
       }
       a.touching=touch;
     }
+  }
+  // The Choir reveals dark pockets in the rock. Scan only on the landing
+  // edge, and time the first return to the advancing ring in valleyEcho.
+  function valleyChoirReturn(x,y){
+    if(p3Watch||!lightArr)return;
+    var row=Math.floor(y/TILE),col=Math.floor(x/TILE);
+    var best=Math.pow(.88*430,2),side;
+    for(var r=Math.max(SKY_ROWS,row-12);r<=row+12&&world[r];r++){
+      for(var c=Math.max(0,col-12);c<=Math.min(COLS-1,col+12);c++){
+        if(world[r][c]||lightArr[r*COLS+c])continue;
+        var dx=(c+.5)*TILE-x,dy=(r+.5)*TILE-y,d2=dx*dx+dy*dy;
+        if(d2<best){best=d2;side=dx;}
+      }
+    }
+    if(side==null)return;
+    var distance=Math.sqrt(best),delay=Math.max(.1,distance/430);
+    sfxPlay('choir-return',{delay:delay,pan:.61*side/Math.max(TILE,distance),
+      gain:.87-.39*delay,rate:1.08-.24*delay});
   }
   function valleyTick(dt){
     if(!valley||lunarActive||bathMode||p3Pane||gamePaused||gameOver)return;
@@ -255,6 +277,7 @@
       v.echoWait-=dt;
       if(player.onGround&&!v.landed&&d>2&&v.echoWait<=0&&!drilling){
         v.echo=.88;v.echoX=x;v.echoY=y;v.echoWait=1.8;
+        valleyChoirReturn(x,y);
       }
       v.echo=Math.max(0,v.echo-dt);v.landed=player.onGround;
     }

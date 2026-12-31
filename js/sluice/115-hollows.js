@@ -343,7 +343,7 @@
       s.swing=Math.max(-0.40,Math.min(0.40,s.swing+s.speed*dt));
       if (Math.abs(s.swing)>=0.15 && Math.abs(past)<0.15 && s.ring<=0) {
         s.chime=hollowTime; s.ring=1.2; s.touched=true;
-        sfxPlay('ring-collect',{gain:0.43});
+        sfxPlay('bath-bell',{gain:.29+.21*Math.min(1,Math.abs(s.speed)),rate:.61,jitter:.005,pan:sfxPanAt(mx)});
       }
       if (s.ring>0 && s.head) {
         var lip=by+Math.cos(s.swing)*150;
@@ -358,17 +358,19 @@
           if (body) {
             s.touched=true; s.ring=1.2;
             jelloLaunchBody(body,(x>hx?-1:1)*112,-126,{h:JELLO_H*jelloImpulseScale()});
-            sfxPlay('discovery',{gain:0.45});
+            sfxPlay('jello-wobble',{gain:.51,rate:.89,pan:sfxPanAt(hx)});
           }
         }
       }
     } else if (i===3) {
-      if ((inside && Math.hypot(x-cx,y-cy)<52) || hollowSpray(cx,cy,53)>0.1) {
-        if (s.pulse<0.21) {
-          s.touched=true; s.pulse=1.9;
-          sfxPlay('ring-collect',{gain:0.3});
-        }
+      var contact=(inside && Math.hypot(x-cx,y-cy)<52) || hollowSpray(cx,cy,53)>0.1;
+      if (contact && s.pulse<.21) {
+        s.touched=true; s.pulse=1.9;
+        // The light can keep breathing while parked on the glass. Sound
+        // only the touch that excited it, not each repeat of the animation.
+        if (!s.glassHeld) sfxPlay('ring-collect',{gain:.42,rate:1.18,pan:sfxPanAt(cx)});
       }
+      s.glassHeld=contact;
     } else if (i===5) {
       if ((inside && Math.hypot(x-cx-44,y-cy)<76) || hollowSpray(cx+44,cy,62)>0.1) s.touched=true;
       if (s.touched && s.head) hollowPour(s,4,cx+65,cy+35,18,72,137,dt);
@@ -390,7 +392,7 @@
           break;
         }
       }
-      if (!hollowVisible(s,48)) continue;
+      if (!hollowVisible(s,48)) {s.glassHeld=false;continue;}
       if (!s.open) {
         if (!lightArr[(s.base-1)*lightCols+s.c]) continue;
         s.open=true;

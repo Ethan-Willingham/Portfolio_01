@@ -73,7 +73,7 @@
     driftAccum: 0,                                   // wind-drift integral (world px; rows scale it)
     veilDrift: 0,
     morph: 0, rollWind: 0, breeze: 0,                // shape clock, wind shear and bank velocity
-    flash: 0, flashT: 8, dbl: 0                      // lightning
+    flash: 0, flashT: 8, dbl: 0, strikes: 0          // lightning
   };
   var weatherForce = -1;   // dev override: -1 auto, else locked mood index
 
@@ -902,6 +902,7 @@
     if (stormy) {
       weather.flashT -= dt;
       if (weather.flashT <= 0) {
+        weather.strikes++;   // A secondary flash shares this bolt and its thunder.
         weather.flash = 0.8 + Math.random() * 0.5;
         weather.dbl = Math.random() < 0.5 ? 1 : 0;
         weather.flashT = 3.5 + Math.random() * 9;

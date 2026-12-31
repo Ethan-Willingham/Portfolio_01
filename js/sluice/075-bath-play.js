@@ -300,7 +300,7 @@
     var n = typeof bathSiloEmit === 'function' ? bathSiloEmit(0, want, t.x + x, t.y + y, vx, vy) : 0;
     t.left -= n; t.blocked = n ? 0 : t.blocked + dt;
     if (n) {
-      bathStreamAdd(.36 + .12 * Math.min(1, n / (1910 * dt)), .76 + .10 * t.tilt, 2530);
+      bathStreamAdd(.36 + .12 * Math.min(1, n / (1910 * dt)), .76 + .10 * t.tilt, 2530, t.x + x);
       t.w -= vx * n * 0.000005; // recoil of the moving water
     }
     if (!t.left || t.blocked > 0.26 || !bathWaterCount()) {
@@ -343,7 +343,7 @@
     t.power = wet ? 1 + 3 * Math.min(1, t.pulse / 0.21) : 0;
     if (pulse) t.air = Math.max(0.025, t.air + 0.125);
     if (wet) {
-      bathStreamAdd(.045 * t.power, .79 + t.power * .069, 1500);
+      bathStreamAdd(.045 * t.power, .79 + t.power * .069, 1500, t.x);
       if (pulse) {
         if (typeof liquidToolImpulse === 'function') {
           // A resting nozzle ripples the surface. Save the full 232-unit

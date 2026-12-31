@@ -169,6 +169,18 @@
       e.site=null;
     }
   }
+  // A single bell wave can hit an entire group. Keep the incoming bite
+  // distinct from a discharge, a shell hit and a plate falling into the cab.
+  // Timers live on the transient encounter, not on each target or in a save.
+  function watchSound(slot, key, x, y, gain, rate, gap, delay){
+    var run=watchRun;
+    if(run[slot]>run.time)return;
+    var distance=Math.hypot(x-player.x,y-player.y);
+    var close=Math.max(0,Math.min(1,(395-distance)/310));
+    if(close<.04)return;
+    run[slot]=run.time+gap;
+    sfxPlay(key,{pan:sfxPanAt(x),gain:gain*close,rate:rate,delay:delay||0});
+  }
   function watchHit(e,dmg,x,y,source,tower){
     if(!e||e.hp<=0)return;
     e.hp=Math.max(0,e.hp-dmg);e.hit=.14;e.wound=1.3;
@@ -176,7 +188,8 @@
     var split=!e.hp&&(source==='drill'||source==='water');
     if(local&&!split){
       watchBurst(e.x,e.y,'#79513d',e.hp?4:12);
-      sfxPlay(e.hp?'enemy-hit':'obstacle-hit',{gain:e.hp?.36:.56,pan:sfxPanAt(e.x)});
+      watchSound('hitAt',e.hp?'enemy-hit':'obstacle-hit',e.x,e.y,
+        e.hp ? .42 : .51,1-.18*(e.wet||0),.075);
     }
     if(e.hp){
       if(source==='drill'||source==='bell'||source==='blast'){
@@ -191,7 +204,7 @@
     if(local&&split)watchBreak(e,source,x,y,amount);
     else if(local){
       watchFX('loot',e.x,e.y-12,0,-19,'#ffdfa5',1.32,'+'+amount+(amount===1?' plate':' plates'));
-      sfxPlay('ring-collect',{gain:.35,pan:sfxPanAt(e.x)});
+      watchSound('plateAt','sluice-pan',e.x,e.y,.55,.86,.14,.108);
     }
     if(watch.kills===1&&!watch.warn)watchNote('First plate recovered. Open Defenses to see what it makes.',4.5);
     else if(!local&&tower&&watchRun.noticeT<=0)watchNote(p3Name(tower.crew.id)+' stopped an intruder   ·   +'+amount+(amount===1?' plate':' plates'),2.8);
@@ -217,7 +230,7 @@
   function watchWarn(){
     watch.sky=true;watch.warn=5;watch.fall=0;watchRun.dirty=true;
     watchNote('Those aren’t bath seekers. Something else is falling from the sky.',5,'danger');
-    sfxPlay('discovery',{gain:.78});
+    sfxPlay('danger-sting',{gain:.68});
   }
   function watchArrival(side){
     var shaft=watchShaftX();
@@ -295,7 +308,7 @@
     if(e.recover<=0&&d<=20&&watchClear(e.x,e.y,x,y)){
       e.wind=.55;
       if(!e.clinging)e.angle=Math.atan2(dy,dx);
-      sfxPlay('drill-bounce',{rate:1.47,gain:.28,pan:sfxPanAt(e.x)});
+      watchSound('biteAt','watch-bite',e.x,e.y,.76,1-.16*(e.wet||0),.16);
     }
   }
   function watchApproach(dt,x,y){
@@ -310,7 +323,7 @@
         if(!e.spawn&&e.intro){
           e.intro=false;
           watchNote(isMobile?'A tunnel roach! Hold Drill as it closes in.':'A tunnel roach! Hold E to turn the cutter on it.',4.3,'danger');
-          sfxPlay('discovery',{gain:.6});
+          sfxPlay('danger-sting',{gain:.52,rate:1.16});
         }
         continue;
       }
@@ -360,7 +373,7 @@
           watchArc(x,y,target,'#a4f6ed',[0,2,3,5][w.guard],'rig');
           if(second)watchArc(target.x,target.y,second,'#98f4f8',w.guard,'rig');
           if(w.guard===3)target.slow=.67;
-          sfxPlay('stinger-hit',{gain:.38,rate:1.35});
+          watchSound('coilAt','watch-coil',x,y,.54,1.13,.085);
         }
       }
     }
@@ -388,8 +401,8 @@
           }
         }
       }
-      if(Math.abs(x-t.x)<390&&Math.abs(y-t.y)<270)
-        sfxPlay(coil?'stinger-hit':'ring-collect',{rate:coil?1:.59,gain:.45,pan:sfxPanAt(t.x)});
+      if(coil)watchSound('coilAt','watch-coil',t.x,t.y,.45,.91,.085);
+      else watchSound('bellAt','bath-bell',t.x,t.y,.37,.73,.31);
     }
   }
   function watchIntent(){
@@ -421,7 +434,8 @@
         run.target=e;run.reach=Math.min(40,Math.max(12,Math.hypot(side,height)-5));
         run.aim=Math.atan2(height,side);
         run.impact=.076;
-        sfxPlay('drill-bounce',{gain:.55,rate:1.28});
+        // The arm can miss. Reserve the actual crack for watchHit.
+        sfxPlay('drill-spinup',{gain:.53,rate:1.09});
       }
     }
     if(run.impact>0){

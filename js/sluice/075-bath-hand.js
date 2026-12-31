@@ -49,7 +49,7 @@
     }else if(k==='bell'){
       if(up && (!h.moved || !h.rang)) {
         bathBellStrike(h.moved ? (w.x<h.x0 ? -3.6 : 3.6) : 2.4,0);
-        if(!h.moved && p3InviteCandidate()) p3Invite();
+        if(!h.moved && p3InviteCandidate()) p3Invite(true);
       }
     }else if(k==='toy'){
       if(up)bathPlayUp(w,id);else bathPlayMove(w,id);
@@ -73,7 +73,7 @@
     if (typeof p3InviteCandidate === 'function' && typeof siphon !== 'undefined' &&
         !bathGuests.length && bathCanServe() && p3InviteCandidate()) {
       bathHand.welcome = (bathHand.welcome || 0) + dt;
-      if (bathHand.welcome > 2.8) { p3Invite(); bathHand.welcome = 0; }
+      if (bathHand.welcome > 2.8) { p3Invite(true); bathHand.welcome = 0; }
     } else bathHand.welcome = 0;
     bathLoftTick(dt);
     if(typeof bathBellTick==='function')bathBellTick(dt);

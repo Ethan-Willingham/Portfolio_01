@@ -226,7 +226,7 @@
     if(key==='gate'){
       if(!p3AtGate())showMsg('The spillway valve is beside the starting shaft, west of the shop.');
       else if(!p3.cistern)showMsg('Collect a pan to fill the separate spillway tank.');
-      else {p3Gate=!p3Gate;sfxPlay('ui-click');}
+      else {p3Gate=!p3Gate;sfxPlay('metal-latch',{gain:.39,rate:p3Gate?1.04:.78});}
     }
     if(key==='dawn'||key==='dusk'){p3WindClock(key==='dawn'?.228:.728);p3Close();}
     if(key==='bath') {if(p3Town())p3Welcome();else showMsg('Return to town to visit the bathhouse.');}
@@ -241,7 +241,7 @@
     if(key==='close')p3Close();
     if(key==='close-tow')p3Close();
     if(key==='rescue'){
-      if(p3.recall && p3.hold<=0 && player.y>=SKY_ROWS*TILE+2){p3Close();p3Recall();}
+      if(p3.recall && p3.hold<=0 && player.y>=SKY_ROWS*TILE+2){p3Close(true);p3Recall();}
       else p3Open('tow');
     }
     if(key==='tow-back'){p3Close();siphonStop();siphon.equipped=false;bailoutToTown();}

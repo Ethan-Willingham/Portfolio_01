@@ -61,7 +61,7 @@
     if (bathMode && !bathFading && !gamePaused && bed.power > .004 && typeof sfxLoop === 'function') {
       var fire = Math.sqrt(bed.power);
       sfxLoop('hearth-fire', { gain: (.25 + .11 * bed.air) * fire, pitch: .84 + .15 * bed.air + .09 * fire,
-        filter: 1130 + 1750 * fire + 770 * bed.air, ramp: .24 });
+        filter: 1130 + 1750 * fire + 770 * bed.air, pan: -.3, ramp: .24 });
       bed.fireAudible = true;
     } else if (bed.fireAudible) {
       if (typeof sfxStopLoop === 'function') sfxStopLoop('hearth-fire', 180);

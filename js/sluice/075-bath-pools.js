@@ -183,7 +183,7 @@
       if(out){
         bathThermalOnPour(0,out,r.temp,x,y);r.count-=out;r.wait=0;
         r.speed[j?0:20]+=dt*80;
-        bathStreamAdd(.27*r.flow,.93+.1*r.count/1000,2840);
+        bathStreamAdd(.27*r.flow,.93+.1*r.count/1000,2840,x);
       }
       else r.wait+=dt;
       if(!r.count||r.wait>1){r.open=false;saveNow('bath-cascade');}

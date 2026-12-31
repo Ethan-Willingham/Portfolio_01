@@ -117,7 +117,7 @@ var SluiceAudio = (function () {
   //   g    base gain (pre-jitter), default 1
   //   j    pitch-jitter override (fraction; default SFX_PITCH_JITTER = ±3%)
   var SFX_DIR = 'assets/sfx/';
-  var SFX_BANK_VERSION = '4';
+  var SFX_BANK_VERSION = '5';
   var SFX_MANIFEST = {
     // EFFECT — the drill flagship (SFX_BIBLE §6)
     'drill-wheel':          { b: 'e', n: 1, loop: true, ext: 'wav' },
@@ -150,6 +150,9 @@ var SluiceAudio = (function () {
     'fall-wind':            { b: 'z', n: 1, loop: true, ext: 'wav' },
     'rig-hum':              { b: 'e', n: 1, loop: true, ext: 'wav', g: 0.5 },
     // EFFECT — pickups, cargo, damage, tools
+    'watch-bite':           { b: 'e', n: 2 },
+    'watch-coil':           { b: 'e', n: 2 },
+    'choir-return':         { b: 'e', n: 3 },
     'rock-chip':            { b: 'e', n: 4 },
     'auger-wood':           { b: 'e', n: 3 },
     'ore-pickup':           { b: 'e', n: 4 },
@@ -209,6 +212,7 @@ var SluiceAudio = (function () {
     'obstacle-hit':         { b: 'e', n: 2 },
     'ring-collect':         { b: 'e', n: 2 },
     // ZONE — the ambience beds (SFX_BIBLE §7; depth crossfade, Stable Audio)
+    'amb-snow':             { b: 'z', n: 1, loop: true, ext: 'wav' },
     'amb-moon':             { b: 'z', n: 1, loop: true, ext: 'wav' },
     'amb-banya':            { b: 'z', n: 1, loop: true, ext: 'wav' },
     'amb-surface-day':      { b: 'z', n: 1, loop: true, ext: 'wav' },
@@ -413,19 +417,7 @@ var SluiceAudio = (function () {
       sfxFilter = mkLP(DEPTH_LP_MAX_HZ); sfxFilter.connect(sfxMaster);
       sfxEffect    = ctx.createGain(); sfxEffect.connect(sfxFilter);
       sfxZone      = ctx.createGain(); sfxZone.gain.value = ambienceVol; sfxZone.connect(sfxPauseGate);
-      // Three short, filtered wall returns for impacts. Only transient world
-      // events feed them. A sustained drill, the score and UI all stay dry.
-      roomSend = ctx.createGain(); roomSend.gain.value = roomLevel[amb.zone] || 0;
-      var stoneLP = mkLP(1950); roomSend.connect(stoneLP);
-      [[.031, .58, -.29], [.067, .41, .34], [.119, .21, -.13]].forEach(function (tap) {
-        var echo = ctx.createDelay(.2), level = ctx.createGain();
-        echo.delayTime.value = tap[0]; level.gain.value = tap[1];
-        stoneLP.connect(echo); echo.connect(level);
-        if (ctx.createStereoPanner) {
-          var side = ctx.createStereoPanner(); side.pan.value = tap[2];
-          level.connect(side); side.connect(sfxEffect);
-        } else level.connect(sfxEffect);
-      });
+      makeRoom();
       sfxInterface = ctx.createGain(); sfxInterface.connect(sfxMaster);
       sfxAffect    = ctx.createGain(); sfxAffect.connect(sfxMaster);
       sfxBus = sfxEffect;          // legacy alias: pre-IEZA one-shots route to Effect
@@ -451,6 +443,54 @@ var SluiceAudio = (function () {
     return ctx;
   }
   function mkLP(hz) { var f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = hz; f.Q.value = 0.7; return f; }
+
+  // Early reflections localize a strike. One shared short, dark, diffuse
+  // tail makes a cleared chamber sound different from a tight bore without
+  // modifying dry timing. No changing delay lengths or per-impact filters.
+  var roomTail = null, roomWidth = .35;
+  function makeRoom() {
+    roomSend = ctx.createGain();
+    var stoneLP = mkLP(2450);
+    roomSend.connect(stoneLP);
+    [[.019,.51,-.37], [.038,.34,.43], [.063,.21,-.16]].forEach(function (tap) {
+      var echo = ctx.createDelay(.1), level = ctx.createGain();
+      echo.delayTime.value = tap[0]; level.gain.value = tap[1];
+      stoneLP.connect(echo); echo.connect(level);
+      if (ctx.createStereoPanner) {
+        var side = ctx.createStereoPanner(); side.pan.value = tap[2];
+        level.connect(side); side.connect(sfxEffect);
+      } else level.connect(sfxEffect);
+    });
+    if (ctx.createConvolver) {
+      try {
+        var n = Math.ceil(ctx.sampleRate * .49), ir = ctx.createBuffer(2, n, ctx.sampleRate), seed = 7381;
+        for (var ch = 0; ch < 2; ch++) {
+          var a = ir.getChannelData(ch), energy = 0;
+          for (var i = 0; i < n; i++) {
+            var t = i / ctx.sampleRate - .032;
+            if (t < 0) continue;
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            var v = (seed / 2147483648 - 1) * Math.min(1, 42 * t) * Math.exp(-13 * t);
+            a[i] = v; energy += v*v;
+          }
+          var scale = 1 / Math.sqrt(energy);
+          for (i = 0; i < n; i++) a[i] *= scale;
+        }
+        var diffuse = ctx.createConvolver();
+        diffuse.normalize = false; diffuse.buffer = ir;
+        roomTail = ctx.createGain();
+        stoneLP.connect(diffuse); diffuse.connect(roomTail); roomTail.connect(sfxEffect);
+      } catch (e) { roomTail = null; }
+    }
+    tuneRoom();
+  }
+  function tuneRoom() {
+    if (!roomSend) return;
+    var level = roomLevel[amb.zone] || 0;
+    var width = amb.zone === 'station' ? .18 : amb.zone === 'banya' ? .38 : roomWidth;
+    fset(roomSend.gain, level * (.79 + .44 * width), .26);
+    if (roomTail) fset(roomTail.gain, .28 + .98 * width, .35);
+  }
 
   function unlock() {
     userGestured = true; ensure(); resumeDevice();
@@ -552,7 +592,7 @@ var SluiceAudio = (function () {
     // Playable on the first dig even on a cold phone. Load the initial
     // variant only, then ask for the remaining takes as that prop is used.
     var first = ['ui-click','ui-open','rig-drive','drill-wheel','drill-grind-dirt',
-      'drill-spinup','drill-break-dirt','ui-confirm','land-soft','ore-pickup','rig-hum'];
+      'drill-spinup','drill-break-dirt','ui-confirm','land-soft','ore-pickup','rig-hum','jetpack-loop','alert-fuel','alert-hull'];
     if (amb.zone) first.unshift('amb-' + amb.zone);
     first.forEach(function (key) {
       if (!SFX_MANIFEST[key] || queued[key]) return;
@@ -845,33 +885,30 @@ var SluiceAudio = (function () {
     var c = String(id || 'e').charAt(0);
     return c === 'z' ? sfxZone : c === 'i' ? sfxInterface : c === 'a' ? sfxAffect : sfxEffect;
   }
-  // §8 voice cap: before starting a new one-shot, steal the quietest live voice
-  // (oldest breaks near-ties) if the cap is hit. Loop voices are exempt — the
-  // drill grind and the ambience bed must never be stolen mid-hold.
-  function sfxSteal() {
-    if (sfxVoices.length < SFX_VOICE_CAP) return;
-    var best = 0, bestScore = Infinity, i, v, g, score;
-    for (i = 0; i < sfxVoices.length; i++) {
-      v = sfxVoices[i]; g = 1;
-      try { g = v.gain.gain.value; } catch (e) {}
-      score = g - (tnow() - v.t0) * 0.001;               // quietest first, oldest on ties
+  // Quiet tails give way before important warnings or the player's own
+  // strikes. Never evict an alert to play another piece of flying gravel.
+  function sfxSteal(priority) {
+    if (sfxVoices.length < SFX_VOICE_CAP) return true;
+    var best = -1, bestScore = Infinity, now = tnow();
+    for (var i = 0; i < sfxVoices.length; i++) {
+      var v = sfxVoices[i];
+      if (v.priority > priority) continue;
+      var age = Math.max(0, now - v.t0) / Math.max(.01, v.src.buffer.duration);
+      var score = 2 * v.priority + Math.min(1, v.gain.gain.value) * (1 - Math.min(1, age));
       if (score < bestScore) { bestScore = score; best = i; }
     }
-    v = sfxVoices.splice(best, 1)[0];
-    var c = tnow();
-    try {
-      v.gain.gain.cancelScheduledValues(c);
-      v.gain.gain.setValueAtTime(v.gain.gain.value, c);
-      v.gain.gain.linearRampToValueAtTime(0, c + 0.02);
-      v.src.stop(c + 0.03);
-    } catch (e) {}
+    if (best < 0) return false;
+    stopVoice(sfxVoices.splice(best, 1)[0], .012);
+    return true;
   }
+  var lowPriority = /^(debris|rock-chip|bomb-knock|bomb-bank|jello-|sluice-pan|enemy-hit|footstep-|amb-)/;
   // The pool one-shot player. Round-robin-random variant pick (never the same
   // twice in a row, §5), pitch + volume jitter, IEZA routing, optional pan,
   // and the §8 ducking side-effects (Interface ducks Effect; Affect ducks
   // Effect + music). opts = { bus, gain, rate, jitter, pan }.
   var sfxLastAt = {}, sfxSpacing = {
     'ui-click':.056, 'ui-confirm':.09, 'ui-denied':.15, 'sell-tick':.033,
+    'sell-total':.13, 'danger-sting':.55, 'watch-bite':.135, 'watch-coil':.07,
     'discovery':.46, 'bomb-small':.043, 'bomb-large':.059, 'bomb-knock':.04,
     'bomb-bank':.04, 'debris':.07, 'rock-chip':.078, 'sluice-pan':.055,
     'hearth-coal':.044, 'liquid-enter':.055, 'liquid-exit':.055, 'hull-hit':.1
@@ -894,10 +931,17 @@ var SluiceAudio = (function () {
     var time = tnow(), spacing = sfxSpacing[name];
     // A first discovery already rings on the pickup frame.
     if (name === 'ore-pickup' && time - sfxLastAt.discovery < .1) return null;
+    // A simultaneous warning must stay intelligible over a landing and
+    // its own damage feedback. Still show both warnings immediately.
+    var offset = opts.delay || 0;
+    if (name === 'alert-hull' && time - sfxLastAt['alert-fuel'] < .33) offset = .49;
+    else if (name === 'alert-hull' && time - sfxLastAt['land-damage'] < .075) offset = .105;
     if (spacing && sfxLastAt[name] != null && time - sfxLastAt[name] < spacing) return null;
+    var priority = d.b === 'a' || name === 'land-damage' ? 3 :
+      d.b === 'i' || name === 'ore-pickup' || name === 'choir-return' ? 2 : lowPriority.test(name) ? 0 : 1;
+    if (!sfxSteal(priority)) return null;
     sfxLastAt[name] = time;
     sfxLastPick[name] = pick;
-    sfxSteal();
     var s = ctx.createBufferSource(); s.buffer = pool[pick]; s.loop = false;
     var jit = (opts.jitter != null ? opts.jitter : (d.j != null ? d.j : SFX_PITCH_JITTER));
     try { s.playbackRate.value = (opts.rate || opts.pitch || 1) * (1 + (Math.random() * 2 - 1) * jit); } catch (e) {}
@@ -914,8 +958,8 @@ var SluiceAudio = (function () {
     }
     s.connect(g); out.connect(sfxBusFor(opts.bus || d.b) || master);
     if (roomSend && (opts.bus || d.b) === 'e') out.connect(roomSend);
-    try { s.start(time + (opts.delay || 0)); } catch (e) {}
-    var v = { src: s, gain: g, name: name, t0: time };
+    try { s.start(time + offset); } catch (e) {}
+    var v = { src:s, gain:g, name:name, t0:time + offset, priority:priority };
     sfxVoices.push(v);
     s.onended = function () {
       var i = sfxVoices.indexOf(v); if (i >= 0) sfxVoices.splice(i, 1);
@@ -923,7 +967,8 @@ var SluiceAudio = (function () {
     };
     var bc = String(opts.bus || d.b || 'e').charAt(0);   // §8 IEZA ducking
     if (bc === 'z' || !sfxVol || !enabled || !masterVol) return v;
-    if (name === 'bomb-large' || name === 'bomb-small' || name === 'land-damage') {
+    if ((opts.gain == null || opts.gain >= .4) &&
+        (name === 'bomb-large' || name === 'bomb-small' || name === 'land-damage')) {
       var large = name === 'bomb-large';
       duck(large ? .48 : .70, .022, large ? 1.06 : .65);
       scoreHold(large ? 3.4 : 1.6);
@@ -946,7 +991,7 @@ var SluiceAudio = (function () {
   // setTargetAtTime. If the asset has not loaded yet, start() keeps retrying
   // quietly so a file landing mid-session lights up (graceful-skip ethos).
   function createLoopVoice(name, busId) {
-    var src = null, filt = null, g = null;
+    var src = null, filt = null, g = null, panner = null, curPan = null;
     var want = false;
     var curRate = 1, curHz = DEPTH_LP_MAX_HZ, curGain = 1, startFade = 0.08;
     function tc(s) { return Math.max(0.005, (s || 0.05) / 3); }   // ramp seconds -> time constant
@@ -960,7 +1005,11 @@ var SluiceAudio = (function () {
       try { src.playbackRate.value = curRate; } catch (e) {}
       filt = ctx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = curHz; filt.Q.value = 0.7;
       g = ctx.createGain(); g.gain.value = 0;
-      src.connect(filt); filt.connect(g); g.connect(sfxBusFor(busId) || master);
+      src.connect(filt); filt.connect(g);
+      if (curPan !== null && ctx.createStereoPanner) {
+        panner = ctx.createStereoPanner(); panner.pan.value = curPan;
+        g.connect(panner); panner.connect(sfxBusFor(busId) || master);
+      } else g.connect(sfxBusFor(busId) || master);
       // Vary the start point without trimming the first attack of a one-shot.
       try { src.start(0, Math.random() * src.buffer.duration); } catch (e) {}
       try { g.gain.setTargetAtTime(curGain, tnow(), tc(startFade)); } catch (e) {}
@@ -988,10 +1037,17 @@ var SluiceAudio = (function () {
             g.gain.linearRampToValueAtTime(0, c + f);
             src.stop(c + f + 0.05);
           } catch (e) {}
-          var oldSrc = src, oldFilt = filt, oldGain = g;
-          oldSrc.onended = function () { oldSrc.disconnect(); oldFilt.disconnect(); oldGain.disconnect(); };
-          src = null; filt = null; g = null;
+          var oldSrc = src, oldFilt = filt, oldGain = g, oldPan = panner;
+          oldSrc.onended = function () { oldSrc.disconnect(); oldFilt.disconnect(); oldGain.disconnect(); if (oldPan) oldPan.disconnect(); };
+          panner = null; src = null; filt = null; g = null;
         }
+        return h;
+      },
+      setPan: function (pan, rampS) {
+        var target = Math.max(-.82, Math.min(.82, pan || 0));
+        if (target === curPan) return h;
+        curPan = target;
+        if (panner) fset(panner.pan, target, rampS || .08);
         return h;
       },
       setPitch:  function (rate, rampS) { if (curRate === rate) return h; curRate = rate; if (src)  try { src.playbackRate.setTargetAtTime(rate, tnow(), tc(rampS)); } catch (e) {} return h; },
@@ -1031,12 +1087,13 @@ var SluiceAudio = (function () {
     loop.h.setGain(0, (fadeMs || 60) / 1000);
   }
   function sfxLoopDrive(name, opts) {
-    if (!ensure() || sfxPaused) return; opts = opts || {};
+    if (!ensure() || sfxPaused || audioInactive) return; opts = opts || {};
     var d = SFX_MANIFEST[name];
     if (!d || !d.loop) return;
     var L = sfxLoopReg[name];
     if (!L) {
       L = sfxLoopReg[name] = { h: createLoopVoice(name, d.b), lastMs: 0, faded: false };
+      if (opts.pan != null) L.h.setPan(opts.pan);
       L.h.setGain(0, 0.01);        // enter silent; the drive below sets the real level
       L.h.start(0.1);
       if (!sfxLoopWatchT) sfxLoopWatchT = audioActivity.setInterval(sfxLoopWatchdog, 120);
@@ -1046,6 +1103,7 @@ var SluiceAudio = (function () {
     L.lastMs = nowMs(); L.faded = false;
     var base = (d.g != null ? d.g : 1);
     L.h.setGain(base * (opts.gain != null ? opts.gain : 1), opts.ramp || 0.12);
+    if (opts.pan != null) L.h.setPan(opts.pan, opts.ramp);
     if (opts.pitch != null) L.h.setPitch(opts.pitch, opts.ramp || 0.12);
     if (opts.filter != null) L.h.setFilter(opts.filter, opts.ramp || 0.2);
   }
@@ -1063,7 +1121,39 @@ var SluiceAudio = (function () {
     if (sfxLoopWatchT) { audioActivity.clearInterval(sfxLoopWatchT); sfxLoopWatchT = null; }
     flightSilence(.055);
   }
+  // The main pause gate stays closed. A deliberate level change can
+  // audition one matching voice at that setting without starting gameplay
+  // or consuming the next music cue. Dragging replaces the previous sample.
+  var monitor = null;
+  function stopPreview() {
+    if (monitor) { stopVoice(monitor, .035); monitor = null; }
+  }
+  function previewLevel(key) {
+    stopPreview();
+    if (!sfxPaused || !ctx || audioInactive || !enabled || !masterVol || !userGestured) return;
+    var location = key === 'ambvol', score = key === 'musicvol';
+    if (score && (music.current || music.oneShot)) return;
+    var clip = location ? 'amb-' + amb.zone : 'drill-break-stone';
+    var name = music.nextCue && has(music.nextCue) ? music.nextCue : opening;
+    var sound = score ? buffers[name] : sfxBuffers[clip] && sfxBuffers[clip][0];
+    var level = location ? ambienceVol * AMB_BED_GAIN : score ? musicVol * (SCORE_TRIM[name] || .64) : .76 * sfxVol;
+    if (!sound || !level) return;
+    var length = Math.min(sound.duration, score ? 2.7 : location ? 1.75 : .45);
+    var src = ctx.createBufferSource(), g = ctx.createGain(), at = tnow() + .018;
+    src.buffer = sound; src.connect(g); g.connect(master);
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(level, at + (score || location ? .14 : .002));
+    g.gain.setValueAtTime(level, at + length * .74);
+    g.gain.linearRampToValueAtTime(0, at + length);
+    monitor = {src:src, gain:g};
+    src.onended = function () {
+      if (monitor && monitor.src === src) monitor = null;
+      src.disconnect(); g.disconnect();
+    };
+    src.start(at, score ? Math.min(9, sound.duration - length) : 0, length);
+  }
   function setPaused(on) {
+    stopPreview();
     if (sfxPaused !== !!on) {
       if (on) {
         listening.pauseAt = tnow();
@@ -1112,17 +1202,23 @@ var SluiceAudio = (function () {
   function drillMat(m) { return DRILL_MATS[String(m || '').toLowerCase()] || 'stone'; }
   // The drive stays coupled across the carriage travel. Only the material
   // comes off load between tiles. Never play another ignition on a seam.
-  var drill = { voice:null, motor:null, mat:null, t0:0, speed:.5, progress:0, wet:0, lastMs:0, watchT:null };
+  var drill = { voice:null, motor:null, mat:null, t0:0, speed:.5, progress:0, wet:0, bite:0, lastMs:0, watchT:null };
   function drillApply(rampS) {
     if (!drill.voice) return;
     var fatigue = clamp01((tnow() - drill.t0 - 3) / 9);
     var load = drill.progress, wet = drill.wet, speed = drill.speed;
-    var surface = (drill.mat === 'ice' || drill.mat === 'crystal') ? .63 : .72;
-    drill.voice.setPitch(.88 + speed * .27 + load * .079 - wet * .089, rampS);
-    drill.voice.setFilter((2260 + speed * 1810 + load * 470) * (1 - .46 * fatigue) * (1 - .63 * wet), .16);
-    drill.voice.setGain(surface * (.85 + .15 * load) * (1 - fatigue * .29), rampS);
-    drill.motor.setPitch(.84 + .31 * speed + .052 * load, .10);
-    drill.motor.setGain(.58 * (1 - .25 * fatigue), rampS);
+    var bite = drill.bite, pressure = Math.sqrt(bite);
+    var soft = drill.mat === 'dirt', glass = drill.mat === 'ice' || drill.mat === 'crystal';
+    var drive = drill.motor.name === 'drill-wheel' ? 1 : .89;
+    var force = (soft ? .56 : glass ? .53 : .64) * pressure;
+    // Let the head run freely in air. Loading it pulls the bearing down
+    // slightly, and contact opens up as the last of the face gives way.
+    drill.motor.setPitch(drive * (1.01 + .22 * speed - .095 * bite + .034 * load), .12);
+    drill.motor.setGain((.27 + .21 * pressure) * (1 - .21 * fatigue), rampS);
+    drill.motor.setFilter(990 + 450 * speed + 570 * bite, .14);
+    drill.voice.setPitch(.82 + speed * .23 + load * .104 - wet * .13, rampS);
+    drill.voice.setFilter((2620 + speed * 1150 + load * 720) * (1 - .4 * fatigue) * (1 - .60 * wet), .16);
+    drill.voice.setGain(force * (.77 + .23 * load) * (1 - fatigue * .25), rampS);
   }
   var sfxDrill = {
     start: function (material, head) {
@@ -1141,23 +1237,24 @@ var SluiceAudio = (function () {
       }
       if (drill.voice && drill.mat === m) return;
       if (drill.voice) drill.voice.stop(72);
-      drill.mat = m; drill.progress = drill.wet = 0;
+      drill.mat = m; drill.progress = drill.wet = drill.bite = 0;
       drill.voice = createLoopVoice('drill-grind-' + m, 'e').setGain(0).start(.045);
       drillApply(.055);
     },
     setSpeed: function (s) { drill.speed = clamp01(s || 0); drillApply(.12); },
-    setProgress: function (p, wet) {
+    setProgress: function (p, wet, bite) {
       drill.lastMs = nowMs();
       drill.progress = clamp01(p || 0); drill.wet = clamp01(wet || 0);
-      drillApply(.065);
+      drill.bite = bite == null ? 1 : clamp01(bite || 0);
+      drillApply(.052);
     },
     breakHit: function (material, timber) {
       var mat = drillMat(material);
-      if (drill.voice) drill.voice.setGain(.05, .046);
-      if (drill.motor) drill.motor.setGain(.28, .089);
+      if (drill.voice) drill.voice.setGain(0, .032);
+      if (drill.motor) drill.motor.setGain(.20, .085);
       drill.progress = 0;
       playSfx(timber ? 'auger-wood' : 'drill-break-' + mat,
-        {rate:1 - .16 * drill.wet, gain:mat === 'dirt' ? .87 : .94, jitter:.056});
+        {rate:1 - .16 * drill.wet, gain:mat === 'dirt' ? .75 : .89, jitter:.056});
       if (!timber && mat !== 'dirt') {
         playSfx('debris', {delay:.045 + Math.random() * .05, gain:.74, pan:Math.random() * .44 - .22});
       }
@@ -1168,7 +1265,7 @@ var SluiceAudio = (function () {
       if (drill.voice) drill.voice.stop(63);
       if (drill.motor) drill.motor.stop(115);
       drill.voice = drill.motor = drill.mat = null;
-      drill.wet = drill.progress = 0;
+      drill.wet = drill.progress = drill.bite = 0;
     }
   };
 
@@ -1179,19 +1276,22 @@ var SluiceAudio = (function () {
     'station':     ['amb-oneshot-metal-tick', 'amb-oneshot-creak'],
     'banya':       ['amb-oneshot-drip', 'amb-oneshot-metal-tick', 'amb-oneshot-creak'],
     'surface-day': ['amb-bird'],
-    'storm':       ['thunder'],
     'shallow': ['amb-oneshot-drip', 'amb-oneshot-settle', 'amb-oneshot-pebble'],
     'mid':     ['amb-oneshot-drip', 'amb-oneshot-settle', 'amb-oneshot-creak', 'amb-oneshot-metal-tick'],
     'deep':    ['amb-oneshot-creak', 'amb-oneshot-rockfall', 'amb-oneshot-groan', 'amb-oneshot-air-hiss'],
     'magma':   ['amb-oneshot-rockfall', 'amb-oneshot-groan', 'amb-oneshot-air-hiss']
   };
-  var roomLevel = { station:.045, banya:.09, shallow:.11, mid:.165, deep:.23, magma:.19 };
+  var roomLevel = { station:.062, banya:.13, shallow:.165, mid:.205, deep:.26, magma:.19 };
   var amb = { zone: null, voice: null, emitT: null };
   function ambScheduleEmit() {
     if (amb.emitT) { audioActivity.clearTimeout(amb.emitT); amb.emitT = null; }
     var pool = AMB_EMIT[amb.zone]; if (!pool) return;
     amb.emitT = audioActivity.setTimeout(function () {
       amb.emitT = null;
+      var rainfall = sfxLoopReg['amb-rain'];
+      if (sfxPaused || audioInactive || (amb.zone === 'surface-day' && rainfall && !rainfall.faded)) {
+        ambScheduleEmit(); return;
+      }
       var picks = pool.length > 1 ? pool.filter(function (k) { return k !== amb.last; }) : pool;
       amb.last = picks[Math.floor(Math.random() * picks.length)];
       playSfx(amb.last, {
@@ -1201,14 +1301,22 @@ var SluiceAudio = (function () {
     }, (AMB_EMIT_MIN_S + Math.random() * (AMB_EMIT_MAX_S - AMB_EMIT_MIN_S)) * 1000);
   }
   var sfxAmbience = {
-    // zone: 'surface-day' | 'surface-night' | 'rain' | 'storm' | 'shallow' |
+    // zone: 'surface-day' | 'surface-night' | 'snow' | 'storm' | 'shallow' |
     //       'mid' | 'deep' | 'magma' | 'station' | null (accepts 'amb-' prefixed too)
     setZone: function (zone) {
       ensure();
       var z = zone ? String(zone).replace(/^amb-/, '') : null;
       if (z === amb.zone) return;
       amb.zone = z;
-      if (roomSend) ramp(roomSend.gain, roomLevel[z] || 0, .42);
+      tuneRoom();
+      // Cancel a distant roll or sonar still on the way when leaving its scene.
+      sfxVoices.forEach(function (v) {
+        if (v.t0 <= tnow()) return;
+        if ((v.name === 'thunder' && z !== 'storm') ||
+            (v.name === 'choir-return' && !/^(shallow|mid|deep|magma)$/.test(z))) {
+          try { v.src.stop(); } catch (e) {}
+        }
+      });
       if (amb.emitT) { audioActivity.clearTimeout(amb.emitT); amb.emitT = null; }
       if (amb.voice) { amb.voice.stop(AMB_CROSSFADE_S * 1000); amb.voice = null; }
       if (!z || !SFX_MANIFEST['amb-' + z]) return;
@@ -1216,6 +1324,9 @@ var SluiceAudio = (function () {
       amb.voice.setGain(AMB_BED_GAIN, 0.05);
       amb.voice.start(AMB_CROSSFADE_S);
       ambScheduleEmit();
+    },
+    space: function (w) {
+      if (roomWidth !== w) { roomWidth = w; tuneRoom(); }
     },
     zone: function () { return amb.zone; }
   };
@@ -1264,13 +1375,15 @@ var SluiceAudio = (function () {
       bearing.type = 'sine'; bearing.frequency.value = 129; motor.gain.value = 0;
       bearing.connect(motor); motor.connect(bus);
       noise.start(); bearing.start();
-      fl = { bus:bus, engNG:exhaust, bodyG:throat, engOsc:bearing, engOG:motor,
+      var fan = createLoopVoice('jetpack-loop', 'e').setGain(0).setFilter(1330);
+      fl = { bus:bus, fan:fan, engNG:exhaust, bodyG:throat, engOsc:bearing, engOG:motor,
              muted:false, lastMs:nowMs(), watchT:audioActivity.setInterval(flightWatchdog, 100) };
     } catch (e) { fl = null; flightDead = true; }
     return fl;
   }
   function flightSilence(s) {
     if (!fl) return;
+    fl.fan.setGain(0, s);
     fset(fl.engNG.gain, 0, s); fset(fl.engOG.gain, 0, s);
     fset(fl.bodyG.gain, 0, s); fset(fl.bus.gain, 0, s);
     fl.muted = true;
@@ -1291,9 +1404,11 @@ var SluiceAudio = (function () {
     if (!resumed && spool === fl.spool) return;
     var jetRamp = spool > 0 ? .084 : .015;
     fset(fl.engOsc.frequency, 112 + spool * 17, .11);
-    fset(fl.engOG.gain, FLIGHT_ENGINE_GAIN * .063 * spool, jetRamp);
-    fset(fl.engNG.gain, FLIGHT_ENGINE_GAIN * .44 * spool, jetRamp);
-    fset(fl.bodyG.gain, FLIGHT_ENGINE_GAIN * .66 * spool, jetRamp);
+    if (spool && !fl.fan.playing()) fl.fan.start(.085);
+    fl.fan.setGain(.155 * spool, jetRamp);
+    fset(fl.engOG.gain, FLIGHT_ENGINE_GAIN * .061 * spool, jetRamp);
+    fset(fl.engNG.gain, FLIGHT_ENGINE_GAIN * .24 * spool, jetRamp);
+    fset(fl.bodyG.gain, FLIGHT_ENGINE_GAIN * .40 * spool, jetRamp);
     fl.spool = spool;
   }
 
@@ -1357,7 +1472,7 @@ var SluiceAudio = (function () {
     // still follow the usual game state and real input events.
     prepare: function () {
       if (ctx || disabled || !enabled || audioInactive || touchMakesDevice) return;
-      // Two seconds of noise for the engine, better filled in here as well.
+      // Prebuild the pressure source so the first thrust is immediate.
       if (ensure(true)) flightBuild();
     },
     unlock: unlock,
@@ -1368,10 +1483,11 @@ var SluiceAudio = (function () {
     setInactive: function (on) {
       audioInactive = !!on;
       if (!ctx) return;
-      if (on) { stopActionSfx(); ctx.suspend().catch(function () {}); }
+      if (on) { stopPreview(); stopActionSfx(); ctx.suspend().catch(function () {}); }
       else resumeDevice();
     },
     setPaused: setPaused,
+    previewLevel: previewLevel, stopPreview: stopPreview,
     listen: listen,
     setAmbienceVolume: function (v) { ambienceVol = clamp01(v); if (sfxZone) ramp(sfxZone.gain, ambienceVol, .18); },
     setMusicVolume: function (v) { musicVol = clamp01(v); if (musicVolumeGate) ramp(musicVolumeGate.gain, musicVol, 0.2); },

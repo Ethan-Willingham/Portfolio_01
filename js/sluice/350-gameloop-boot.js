@@ -17,8 +17,22 @@
        day/night     -> night thins/darkens the above-ground music
        fast fall     -> the filter dips for a muffled plunge */
   var _audio = { mode: null, gameOver: false, falling: false, danger: false, depthRows: -1, tod: -1,
-                 alertFuel: false, alertHull: false };
+                 alertFuel: false, alertHull: false, roomAge: 0 };
 
+  // Sample the open space around the cab on cell changes. A long, narrow
+  // shaft returns a shorter tail than a chamber with air on several sides.
+  function audioSpace() {
+    var col = Math.floor((player.x + PLAYER_W/2) / TILE);
+    var row = Math.floor((player.y + PLAYER_H/2) / TILE);
+    if (row === _audio.roomRow && col === _audio.roomCol && _audio.roomAge > 0) return;
+    _audio.roomRow = row; _audio.roomCol = col; _audio.roomAge = .4;
+    var space = 0;
+    for (var dr = -1; dr <= 1; dr++) for (var dc = -1; dc <= 1; dc++) {
+      if (!(dr || dc)) continue;
+      for (var i = 1; i <= 7 && !tileAt(row + i * dr, col + i * dc); i++) space++;
+    }
+    SluiceAudio.sfx.ambience.space(Math.min(1, space / 44));
+  }
   function audioUpdate(dt) {
     if (typeof SluiceAudio === 'undefined' || !SluiceAudio) return;
     try {
@@ -89,35 +103,56 @@
       var falling = (player.vy > 320) && !player.onGround;
       if (falling !== _audio.falling) { SluiceAudio.fall(falling); _audio.falling = falling; }
 
-      // Ambience bed (SFX engine, js/audio.js sfx.ambience): a depth-keyed
-      // diegetic room tone + sparse one-shot emitter, separate from music.
-      // Zones: station (shop open) > surface day/night > shallow/mid/deep/
-      // magma by depth band. Cheap string compare gates the crossfade.
+      // Move the listening point within a one-tile margin. Hovering at a
+      // seam should not keep starting two long room fades over one another.
       if (SluiceAudio.sfx && SluiceAudio.sfx.ambience) {
-        var zone;
-        if (shopOpen || (typeof shopState !== 'undefined' && shopState !== 'closed')) zone = 'station';
-        else if (player.y < (SKY_ROWS + 4) * TILE) {
-          var zoneDay = 0.5 + 0.5 * Math.sin((timeOfDay - 0.25) * 6.2831853);
-          zone = (zoneDay > 0.35) ? 'surface-day' : 'surface-night';
-          // Weather overlay (155 mood machine): a storm always takes the bed
-          // (wind + the engine's thunder emitter carry a blizzard too); the
-          // rain bed only when precip actually falls as RAIN — snowfall is
-          // hush-quiet, so the current cold world keeps the day/night beds.
-          if (typeof weather !== 'undefined' && weather && typeof WEATHER_MOODS !== 'undefined') {
-            var wMood = WEATHER_MOODS[weather.mood] ? WEATHER_MOODS[weather.mood].name : '';
-            if (wMood === 'storm') zone = 'storm';
-            else if (wMood === 'precip' &&
-                     typeof weatherPrecipType === 'function' && weatherPrecipType() === 'rain') zone = 'rain';
+        var depth = player.y / TILE - SKY_ROWS;
+        var z = _audio.zoneDepth;
+        _audio.zoneDepth = z = z == null || Math.abs(depth - z) > 3 ? depth :
+          Math.max(depth - 1, Math.min(depth + 1, z));
+        var zone, air = 0, shower = 0, altitude = lunarAltitude();
+        if (bathMode) zone = 'banya';
+        else if (inShop) zone = 'station';
+        else if (altitude > 60) zone = 'moon';
+        else if (z < 4) {
+          air = Math.max(0, Math.min(1, (22 - depth * TILE) / 46)) * (1 - lunarEase((altitude - 43) / 17));
+          zone = day > .35 ? 'surface-day' : 'surface-night';
+          // A front can arrive before its first drop, or leave while rain
+          // is still falling. Match the particle emitter, including squalls.
+          if (weatherTune.enabled && !PERF_DISABLE_WEATHER && air > 0) {
+            var amount = worldRainEnabled ? (PERF_DISABLE_WATER ? 0 : rain.intensity) : weather.pcp;
+            var snowing = weatherPrecipType() === 'snow';
+            if (WEATHER_MOODS[weather.mood].lit && amount > (_audio.zone === 'storm' ? .24 : .4)) zone = 'storm';
+            else if (snowing && amount > (_audio.zone === 'snow' ? .016 : .04)) zone = 'snow';
+            if (!snowing && amount > .015) shower = amount * air;
+          }
+        } else {
+          _audio.roomAge -= dt;
+          audioSpace();
+          var layer = getLayerAt(SKY_ROWS + Math.floor(z), Math.floor(player.x / TILE));
+          zone = layer.dangerous ? 'magma' : z < 60 ? 'shallow' : z < 130 ? 'mid' : 'deep';
+        }
+        if (zone !== _audio.zone || SluiceAudio.sfx.ambience.zone() !== zone) {
+          SluiceAudio.sfx.ambience.setZone(zone);
+          _audio.zone = zone;
+        }
+        if (shower > 0) sfxLoop('amb-rain', {gain:.43 * Math.sqrt(shower),
+          filter:1600 + 4900 * shower, ramp:.45});
+        else sfxStopLoop('amb-rain', 350);
+        var breeze = Math.abs(surfaceWind.current || 0) * air;
+        if (breeze > .08) sfxLoop('fall-wind', {gain:(zone === 'snow' ? .23 : .16) * breeze * breeze,
+          pitch:.68 + .4 * breeze, filter:780 + breeze * 1500, ramp:.28});
+        else sfxStopLoop('fall-wind', 200);
+
+        // Consume the strike even indoors. A stronger flash sounds closer.
+        if (_audio.strikes !== weather.strikes) {
+          _audio.strikes = weather.strikes;
+          if (weather.strikes && zone === 'storm' && depth <= 0 && !bathFading && !p3Pane && weather.flash >= .8) {
+            var close = Math.min(1, (weather.flash - .8) * 2);
+            sfxPlay('thunder', {gain:(.11 + .12 * close) * air, delay:2.1 - 1.64 * close,
+              pan:(weather.flashT - 8) * .085, rate:.94 + .09 * close});
           }
         }
-        else {
-          var zRows = Math.max(0, Math.floor(player.y / TILE) - SKY_ROWS);
-          var zLayer = getLayerAt(Math.floor(player.y / TILE), Math.floor(player.x / TILE));
-          zone = zLayer.dangerous ? 'magma' : (zRows < 60) ? 'shallow' : (zRows < 130) ? 'mid' : 'deep';
-        }
-        if (bathMode) zone='banya';
-        else if (lunarAltitude()>60) zone='moon';
-        if (zone !== _audio.zone || SluiceAudio.sfx.ambience.zone() !== zone) { SluiceAudio.sfx.ambience.setZone(zone); _audio.zone = zone; }
       }
 
       // Rig engine voice (the player is a vehicle, SFX_BIBLE §10): a deep
@@ -164,12 +199,7 @@
 
       if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
         washAudioTick();
-        var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));
-        var breeze=Math.abs(surfaceWind.current||0)*outside*(1-lunarEase((lunarAltitude()-43)/17));
         var jet=p4Fan.power;
-        if(breeze>.08)sfxLoop('fall-wind',{gain:.16*breeze*breeze,pitch:.68+.4*breeze,
-          filter:780+breeze*1500,ramp:.28});
-        else sfxStopLoop('fall-wind',200);
         if(jet>.02)sfxLoop('air-hose',{gain:.48*jet,pitch:.84+.26*jet,filter:1150+jet*2020,ramp:.06});
         else sfxStopLoop('air-hose',55);
         // Count water in the small ring just outside the rig's hull.

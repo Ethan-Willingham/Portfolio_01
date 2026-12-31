@@ -5,31 +5,42 @@
   var WASH_LEFT=53, WASH_RIGHT=381, WASH_RUN=288, WASH_TOP=60;
   var WASH_RIFFLE_START=77, WASH_RIFFLE_STEP=82, WASH_RIFFLE_WIDTH=6, WASH_RIFFLE_HEIGHT=6;
   var WASH_W=400, WASH_H=416, WASH_MAX=WASH_RESERVE+4096;
-  var washBed=null;
+  var washBed=null, washRushing=false;
 
-  // Listen to the existing flow meter and particle feed, never the
-  // slider alone. A closed valve leaves a brief trickle as the beds drain.
+  // Mix the racket of the riffles and the adjacent spillway once. A
+  // collected pan can feed the shaft with the wash stopped or unloaded.
+  // Only actual transfers count, so an open but blocked gate stays quiet.
   function washAudioTick() {
-    var b=washBed;
-    if (!b || !b.ready) return;
-    var near=sluiceAudible() ? Math.max(0,1-Math.hypot(
+    var b=washBed, ready=b&&b.ready, spill=0, wash=0, flow=0;
+    var near=ready&&sluiceAudible() ? Math.max(0,1-Math.hypot(
       player.x+PLAYER_W/2-sluiceAnchorX()-138, player.y+PLAYER_H-sluiceTop())/420) : 0;
-    var wet=Math.min(1,(b.count-b.grains)/5500);
+    var wet=ready ? Math.min(1,(b.count-b.grains)/5500) : 0;
     if (near && wet>0 && b.drainTail>0) {
       var measured=b.litresPerSec || (b.meterTime>.04 ? b.meterWater*30/WASH_RESERVE/b.meterTime : 0);
-      var flow=Math.min(1,measured/7);
-      sfxLoop('water-sluice',{gain:near*(.09*b.drainTail*Math.sqrt(wet)+.28*Math.sqrt(flow)),
-        pitch:.79+.13*wet+.18*flow,filter:1430+1880*flow+620*wet,ramp:.18});
-      b.rushing=true;
-    } else if (b.rushing) {
+      flow=Math.min(1,measured/7);
+      wash=near*(.09*b.drainTail*Math.sqrt(wet)+.28*Math.sqrt(flow));
+    }
+    if (p3Gate && p3GateFlow>0) {
+      var d=Math.hypot(player.x+PLAYER_W/2-sluiceOutletX(),player.y+PLAYER_H-SKY_ROWS*TILE+46);
+      spill=.44*Math.sqrt(p3GateFlow)*Math.max(0,1-d/490);
+    }
+    if (wash+spill>.003) {
+      var share=spill/(wash+spill);
+      var pan=wash ? sfxPanAt(sluiceAnchorX()+138)*(1-share) : 0;
+      if (spill) pan+=sfxPanAt(sluiceOutletX())*share;
+      sfxLoop('water-sluice',{gain:Math.hypot(wash,spill),pan:pan,
+        pitch:(.79+.13*wet+.18*flow)*(1-share)+.88*share,
+        filter:(1430+1880*flow+620*wet)*(1-share)+3350*share,ramp:.18});
+      washRushing=true;
+    } else if (washRushing) {
       sfxStopLoop('water-sluice',180);
-      b.rushing=false;
+      washRushing=false;
     }
     if (near && b.gritTail>0) {
       sfxLoop('sluice-grit',{gain:near*(.21+.26*b.hatch),pitch:b.gravel ? .89 : 1.08,
-        filter:(b.gravel?2900:1800)+950*b.hatch,ramp:.075});
+        pan:sfxPanAt(sluiceAnchorX()+b.inlet),filter:(b.gravel?2900:1800)+950*b.hatch,ramp:.075});
       b.rattling=true;
-    } else if (b.rattling) {
+    } else if (b && b.rattling) {
       sfxStopLoop('sluice-grit',95);
       b.rattling=false;
     }

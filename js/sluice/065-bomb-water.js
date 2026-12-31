@@ -74,7 +74,8 @@
       var a = k * 2 * Math.PI / BOMB_RAYS;
       wake.limits[k] = bombTrace(x, cy, Math.cos(a), Math.sin(a), wake.reach);
     }
-    sfxPlay('liquid-enter', {pan:sfxPanAt(x), gain:.18 + .35 * energy, rate:large ? .93 : 1.21});
+    var heard = bombAudibility(x, y, 15 * TILE);
+    if (heard > .04) sfxPlay('liquid-enter', {pan:sfxPanAt(x), gain:(.18 + .35 * energy) * heard, rate:large ? .93 : 1.21});
     // The horizontal sweep still belongs to the projectile integrator.
     // Never snap the body down through the lip it is about to clear.
     if (!skip || liquidWorldSolidAt(b.x, y + 1) || liquidWorldSolidAt(b.x, y + 1 - 2 * b.rad)) return;

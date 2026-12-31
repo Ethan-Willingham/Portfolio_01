@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Bake Sluice's original procedural sound bank. Requires Python + NumPy and
+"""Bake Sluice's layered sound bank. Requires Python + NumPy and
 macOS afconvert (AAC one-shots). Loops stay PCM to preserve sample-exact seams.
 Run from any directory: python3 tools/audio/build-sfx.py
-No recordings, model service, prompts, downloads, or manual slicing required.
+The prepared Sound layers live in tools/audio/materials. Rebuilds are offline.
 """
 import argparse
 import hashlib
@@ -15,12 +15,15 @@ import wave
 import numpy as np
 
 from foley import SR, rms
+from mix import accent, detail
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def sound(key, rng, variant):
     # Use the same seeds for individual rebakes and full exports.
+    if key in ('watch-bite', 'watch-coil', 'choir-return', 'amb-snow'):
+        return accent(key, rng, variant)
     if key.startswith(('drill-', 'track-', 'land-', 'footstep-')) or key in ('rig-hum', 'rig-drive', 'debris'):
         from cutter import render
     elif key.startswith('amb-') or key == 'thunder':
@@ -29,7 +32,8 @@ def sound(key, rng, variant):
         from waterwork import render
     else:
         from actions import render
-    return render(key, rng, variant)
+    body, db = render(key, rng, variant)
+    return detail(key, body, db, rng, variant)
 
 
 def finish(x, level, loop):
@@ -108,7 +112,7 @@ def main():
         for key in picks:
             demo.extend([samples[key], np.zeros(round(SR * .22))])
         write_wav(args.preview, np.concatenate(demo))
-    (out / 'bank.json').write_text(json.dumps({'version': 4, 'sampleRate': SR, 'source': 'Original procedural synthesis, tools/audio/build-sfx.py', 'sounds': report}, indent=2) + '\n')
+    (out / 'bank.json').write_text(json.dumps({'version': 5, 'sampleRate': SR, 'source': 'Original synthesis + original Sound foley, tools/audio/build-sfx.py', 'sounds': report}, indent=2) + '\n')
     print(f'Built {len(report)} sounds / {len(rows)} keys / {sum(r["bytes"] for r in report)/1e6:.2f} MB')
 
 

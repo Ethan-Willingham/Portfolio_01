@@ -12,24 +12,25 @@
   // The tap, bucket, overhead hose and two raised pools can all pour at
   // once. Combine accepted streams into one voice instead of letting the
   // last spout in the update order take over the whole room.
-  var bathStream = { energy: 0, rate: 0, cutoff: 0, playing: false };
-  function bathStreamAdd(level, rate, cutoff) {
+  var bathStream = { energy: 0, rate: 0, cutoff: 0, x: 0, playing: false };
+  function bathStreamAdd(level, rate, cutoff, x) {
     var weight = level * level;
     bathStream.energy += weight;
     bathStream.rate += weight * rate;
     bathStream.cutoff += weight * cutoff;
+    bathStream.x += weight * x;
   }
   function bathStreamMix() {
     var s = bathStream;
     if (bathMode && !bathFading && s.energy > 0 && typeof sfxLoop === 'function') {
       sfxLoop('water-pour', { gain: Math.min(.58, Math.sqrt(s.energy)),
-        pitch: s.rate / s.energy, filter: s.cutoff / s.energy, ramp: .085 });
+        pitch: s.rate / s.energy, filter: s.cutoff / s.energy, pan: .68 * sfxPanAt(s.x / s.energy), ramp: .085 });
       s.playing = true;
     } else if (s.playing) {
       if (typeof sfxStopLoop === 'function') sfxStopLoop('water-pour', 105);
       s.playing = false;
     }
-    s.energy = s.rate = s.cutoff = 0;
+    s.energy = s.rate = s.cutoff = s.x = 0;
   }
   function bathTapPoint() {
     var F = BATH_FLOORS[0];
@@ -68,7 +69,7 @@
           if (tap.blocked > 0.55) bathSetNotice('The tap is blocked. Clear the spout and try again.');
           bathTapStop(); saveNow('bath-fill');
         }
-        if (count) bathStreamAdd(.45 * tap.flow, .82 + .15 * tap.flow, 2000 + 1400 * tap.flow);
+        if (count) bathStreamAdd(.45 * tap.flow, .82 + .15 * tap.flow, 2000 + 1400 * tap.flow, outlet.x);
       }
     }
   }
@@ -366,7 +367,7 @@
     // The shared silo emitter debits only accepted particles and transfers heat.
     t.output = emitted;
     if (emitted) {
-      bathStreamAdd(.39 * t.flow, t.shower ? 1.26 : type === 3 ? .82 : 1.08, t.shower ? 4700 : 2850);
+      bathStreamAdd(.39 * t.flow, t.shower ? 1.26 : type === 3 ? .82 : 1.08, t.shower ? 4700 : 2850, t.x);
       for (var i = 0; i < bathGuests.length; i++) {
         var g = bathGuests[i], dx = Math.sin(t.tilt), dy = Math.cos(t.tilt);
         var along = (g.s.x - t.x) * dx + (g.s.y - t.y) * dy;

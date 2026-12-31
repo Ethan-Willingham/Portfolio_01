@@ -2,8 +2,8 @@
   // ----- Drill SFX bridge state (engine facade: js/audio.js SluiceAudio.sfx.drill) -----
   // Persistent across frames; the per-frame logic lives in the drilling section
   // of update(). Every call is a safe no-op while assets/sfx/ is empty.
-  // drillSfxStopT delays the grind release past the 0.24s bite-through glide so
-  // chained digging reads as ONE continuous grind, not a spin-up per tile.
+  // The motor can coast briefly between adjacent cuts. The teeth make
+  // contact only while the visible head is in the material.
   var drillSfxActive = false;
   var drillSfxMat = null;
   var drillSfxStopT = 0;
@@ -133,7 +133,7 @@
 
   // One damage and sound path for rigid floors and load-bearing grains.
   // A dusting provides only a fraction of the cushion of a deep bank.
-  function landingDamage(impactVy, contactY, impactCushion, loose) {
+  function landingDamage(impactVy, contactY, impactCushion, loose, seatingCut) {
     if (impactVy > 0 && FALL_IMPACT_FX) {
       // A forgiving shallow apron leaves room to learn landing on a moving slime.
       var fallDepth = (contactY/TILE - SKY_ROWS);
@@ -143,8 +143,8 @@
         player.hull -= fallDmg;
         sfxPlay('land-damage', { gain: 0.6 + 0.4 * Math.min(1, fallDmg / 60) });
         damageFlashT = Math.max(damageFlashT, Math.min(1, 0.18 + fallDmg / 90));
-      } else if (drillSfxActive && player.drillGlideDir === 'd' && drillSfxStopT > 0) {
-        // The carriage seated after a cut. The fracture was the impact.
+      } else if (seatingCut) {
+        // The carriage reached the next face. The fracture was the impact.
       } else if (loose && impactVy > 80 && player.airTime > .12) {
         sfxPlay('land-soft', {gain:.35 + .45 * Math.min(1, impactVy / 480)});
       } else if (!loose && impactVy > 180) {
@@ -209,6 +209,9 @@
     // target displacement and step toward it, but only if solidAt clears
     // the new position. Hitting a wall ends the glide cleanly with no
     // ricochet, no stutter.
+    // The glide clears its direction before collision runs. Remember it for
+    // this step only, so a real fall into a shaft still has a landing.
+    var downGlide = player.drillGlideT > 0 && player.drillGlideDir === 'd';
     if (player.drillGlideT > 0) {
       // Perpendicular-axis lock — holds the rig on the drill axis for the
       // entire glide window. Without this, holding a horizontal direction
@@ -369,9 +372,13 @@
 
     // ====== UPDATE: Drilling ======
     if (drilling) {
+      // This stroke has taken over from the previous glide, even if a
+      // blast removed its target before the first tooth could touch it.
+      drillSfxStopT = 0;
       // Only the current stroke owns the carriage. Letting go immediately
       // releases the alignment assist, even if the block was barely touched.
-      if (!holdingCut || !getTileObj(drilling.r, drilling.c)) {
+      var cutTile = holdingCut && getTileObj(drilling.r, drilling.c);
+      if (!cutTile) {
         drilling = null;
       } else {
         seatDrillTracks(drilling, dt);
@@ -395,24 +402,26 @@
           var antic = (0.05 + drillProg * 0.30) * resistance;
           if (player.squash < antic) player.squash = antic;
         }
-        // ----- Drill SFX: the grind follows the live dig -----
-        // start() handles spin-up + the per-material body (and crossfades on a
-        // material change); speed tracks the drill tier; progress drives the
-        // anticipation pitch rise toward the break frame.
+        // The motor turns as the arm swings into position. Use the visible
+        // tooth contact from drillPress for friction, including on a return
+        // to an old notch. Never borrow the previous stroke's contact.
         var _dsfx = drillSfx();
-        if (_dsfx && cutting) {
-          var _dTile = (world[drilling.r] && world[drilling.r][drilling.c]) || null;
-          var _dMat = _dTile ? _dTile.type : 'dirt';
+        if (_dsfx) {
+          var _dMat = cutTile.type;
           if (!drillSfxActive || drillSfxMat !== _dMat) {
-            _dsfx.start(_dMat, drillModel(upgrades.drillLevel).wheel ? 'wheel' : 'drum');
-            _dsfx.setSpeed(Math.min(1, Math.sqrt((DRILL_SPEED[upgrades.drillLevel] || 1) / DRILL_SPEED[DRILL_SPEED.length-1])));
+            var head = drillModel(upgrades.drillLevel);
+            _dsfx.start(_dMat, head.wheel ? 'wheel' : 'drum');
+            _dsfx.setSpeed(Math.sqrt(head.speed / DRILL_SPEED[DRILL_SPEED.length-1]));
             drillSfxActive = true;
             drillSfxMat = _dMat;
           }
-          _dsfx.setProgress(drillProg, 2 * (drillRate - 1));
-          drillSfxStopT = 0;
-        } else if (_dsfx && drillSfxActive) {
-          _dsfx.stop(); drillSfxActive = false; drillSfxMat = null;
+          var stroke = drillAnim.stroke;
+          var bite = cutting && stroke && stroke.drill === drilling ? stroke.bite : 0;
+          // The pitch follows the whole block. Individual chip sounds
+          // already mark each hit on a hard vein.
+          var totalHp = (ORES[_dMat] && ORES[_dMat].hp) || cutTile.hp || 1;
+          var cutDepth = (totalHp - cutTile.hp + Math.min(1, drillProg)) / totalHp;
+          _dsfx.setProgress(cutDepth, 2 * (drillRate - 1), bite);
         }
         if (drilling.timer <= 0) {
           var dArr = world, dIdx = drilling.r;
@@ -513,20 +522,6 @@
           player.fuel -= DRILL_FUEL * drillModel(upgrades.drillLevel).fuel * dt;
           return;
         }
-      }
-    }
-
-    // Drill SFX: release the grind only after no dig has been active for
-    // longer than the bite-through glide (0.24s), so chained tiles hum as
-    // one continuous grind instead of re-spinning up per tile.
-    if (drillSfxActive && !drilling) {
-      drillSfxStopT += dt;
-      if (siphonMounted() || drillSfxStopT > (player.drillGlideDur || .24) + .071) {
-        var _ssfx = drillSfx();
-        if (_ssfx) _ssfx.stop();
-        drillSfxActive = false;
-        drillSfxMat = null;
-        drillSfxStopT = 0;
       }
     }
 
@@ -1257,7 +1252,7 @@
           }
           recordLandingImpact(impactVy, contactY, 'ground', impactCushion);
         }
-        if (landingDamage(impactVy, contactY || ny + PLAYER_H, impactCushion, false)) return;
+        if (landingDamage(impactVy, contactY || ny + PLAYER_H, impactCushion, false, downGlide)) return;
         if (player.vy > 0) {
           player.onGround = true;
           player.jelloImpactVy = 0;   // solid landing voids any banked trampoline rebound
@@ -1386,6 +1381,19 @@
       }
     }
     if (drilling) releaseTracks();
+    // Resolve the next cut first, including at low frame rates. Only a
+    // completed stroke can coast through the glide. An interrupted cut
+    // releases immediately, even if the last completed tile took longer.
+    if (drillSfxActive && !drilling) {
+      if (player.drillGlideT > 0) drillSfxStopT = .07;
+      else if (siphonMounted() || !(moveL || moveR || moveU || moveD) || (drillSfxStopT -= dt) <= 0) {
+        var _ssfx = drillSfx();
+        if (_ssfx) _ssfx.stop();
+        drillSfxActive = false;
+        drillSfxMat = null;
+        drillSfxStopT = 0;
+      }
+    }
     if (drillBlockMsgCool > 0) drillBlockMsgCool -= dt;
 
     // Direction
