@@ -365,7 +365,7 @@
       moved = player.onJello && !player.lastMoveL && !player.lastMoveR ? 0 : dx;
       // Follow the distance along the grade. Sinking, a vertical landing
       // and settling in place must never turn the belt.
-      if (load && moved) moved *= Math.hypot(1, player.softSlope || 0);
+      if (load && moved) moved *= Math.hypot(1, player.softSlope || 0) * treadSlip();
       a.speed = moved / dt;
     } else {
       // Brief free spin after leaving the ground, then silence. Integrate

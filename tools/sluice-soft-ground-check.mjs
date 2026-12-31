@@ -98,7 +98,7 @@ async function trial({ name, touch }) {
     if (!Number.isFinite(x + h + vx + vy) || solidAt(player.x, player.y, PLAYER_W, PLAYER_H))
       throw Error(name + ' in solid or invalid ' + JSON.stringify({ t, x, h, vx, vy }));
     frames.push({ t, x, h, vx, vy, onGround, drilling: !!drilling, dug: !world[SKY_ROWS][82],
-      load: player.softLoad, slope: player.softSlope, sand: player.softSand });
+      load: player.softLoad, plow: player.softPlow, slope: player.softSlope, sand: player.softSand });
     if ((ramp && dir * x >= 220) || (name === 'drill' && h < -16)) break;
   }
   setInput();
@@ -119,6 +119,14 @@ function verify(name, { initial, remaining, collected, frames }) {
     // approach and actual chassis height over the summit independently.
     const center = frames.filter(p => Math.abs(p.x) < 25), dir = name.endsWith('left') ? -1 : 1;
     check(max(center) > 12, 'tracks did not climb the bank');
+    if (name.startsWith('snow') || name.startsWith('sand')) {
+      const climb = frames.filter(p => dir * p.x > -73 && dir * p.x < -22);
+      const speed = climb.reduce((sum, p) => sum + dir * p.vx, 0) / climb.length;
+      console.log('  uphill px/s', speed.toFixed(1));
+      if (name.startsWith('snow')) {
+        check(speed > 95 && speed < 177 && climb.some(p => p.plow > .2), 'powder gave no resistance or stalled the rig');
+      } else check(climb.every(p => !p.plow), 'snow resistance applied to sand');
+    }
     check(loaded.some(p => dir * p.x < -25 && dir * p.slope < -.04), 'did not pitch uphill');
     check(dir * last.x >= 220 && Math.abs(last.h) < 2, 'failed to descend to dirt');
     if (!name.startsWith('sand')) check(loaded.some(p => p.sand < .1), 'no snow contact');

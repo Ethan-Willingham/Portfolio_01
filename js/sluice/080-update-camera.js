@@ -645,6 +645,10 @@
       if (cover && !reversing) {
         var motor = Math.max(0, Math.min(1, (TOP_SPEED - Math.abs(player.vx)) / 65));
         accNow *= motor;
+      } else if (!player.onGround && player.softCoast && !reversing) {
+        // Keep slow steering responsive without a burst of drive
+        // whenever the belt unloads over a bump.
+        accNow *= Math.max(0, 1 - Math.abs(player.vx) / 135);
       }
       var pushingPastLimit = (dirIn > 0 && player.vx >= inputSpeedLimit) ||
                              (dirIn < 0 && player.vx <= -inputSpeedLimit);
@@ -694,7 +698,14 @@
     }
     // Deforming grains take energy even at cruise. Integrate quadratic
     // rolling resistance without changing the air or hard-ground caps.
-    if (cover) player.vx /= 1 + cover * (.0065 - .0035 * player.softSand) * Math.abs(player.vx) * dt;
+    if (cover) {
+      var plow = player.softPlow || 0;
+      var resistance = cover * (.0065 - .0035 * player.softSand) + .016 * plow;
+      player.vx /= 1 + resistance * Math.abs(player.vx) * dt;
+      // Shearing the bank costs force even at low speed. The load
+      // opposes travel, so it can slow a reversal but never drive one.
+      player.vx -= Math.sign(player.vx) * Math.min(Math.abs(player.vx), 155 * plow * dt);
+    }
     // Storm-shear headwind: tighter sideways cap above the flak deck in a zone.
     if (nmzShear && nmzShear.speed < 1) {
       var _shearCap = flyTune.speed * nmzShear.speed;

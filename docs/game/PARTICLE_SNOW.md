@@ -24,7 +24,7 @@ each other. Position corrections do not become launch velocity. Atmospheric
 weather flakes use inexpensive ballistics until their first contact; physical
 powder from older saves rejoins the persistent grain store without losing mass.
 
-## Driving on granular ground, v33.9.0
+## Driving on granular ground, v33.13.0
 
 Both snow and sand use material 5. Origin 3 identifies snow and origin 2
 identifies sand. The two share storage limits, terrain contacts and a
@@ -43,6 +43,20 @@ set grip, braking and rolling resistance. A crest can fall away from the
 tracks. Jets release contact, and Down parts the bed to reach a drill face.
 The player still uses the original tile box in a shaft.
 
+The number of grains relative to the depth under the belt limits how far
+the running gear can compress the bed. The links also have to push past
+snow above the leading edge. The resulting resistance slows the rig,
+and the powered belt slips as it pushes. A rut only exists where the
+grains moved. The rig stops compressing snow when the tracks stop.
+
+Jet wash has to overcome a grain's contact resistance. WebGPU reads the
+density of nearby grains from the shielding pass. The threshold fades as a grain
+breaks free, so exposed powder can still swirl in the wake. This affects
+only the air impulse. The other forces, including charge blasts and the
+aimed air hose, keep their own response. The phone CPU grid shares a
+small part of its rocket impulse with the dry fraction of a cell and the
+full impulse with its water fraction.
+
 The rig reads the last available particle positions. Near a bank it shares
 the residents' asynchronous readback request. WebGPU also transfers shear
 to grains at the rear of the moving belt. The phone fallback uses its
@@ -54,6 +68,9 @@ Use `?drifts=1` to try both materials with saving disabled. Run
 a low ceiling, landing, extraction, takeoff and digging. Add `--mobile`
 for the landscape pad or `--cpu` for the mobile fallback.
 `node tools/test-sluice-sand.cjs` checks the shore, storage, thaw and tools.
+`node tools/sluice-snow-yield.mjs` compares a 100 ms tap with a 750 ms burn
+on a settled bed. It measures loft, center depth, grain conservation,
+takeoff and landing. The same mobile and CPU flags work here.
 
 ## Material tuning
 

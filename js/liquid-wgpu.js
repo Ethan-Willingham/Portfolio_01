@@ -13554,7 +13554,18 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
   let fall=select(32.+size*42.,175.+size*60.,sand);let drag=600./fall;
   let exposure=clamp(affine[i].x,0.,1.);
   let wind=snowBreeze(p.xy,size,exposure,length(p.zw));
-  let airMotion=wind+vec2f(flow.x,flow.y-flow.z);
+  // A grain held by neighbours needs enough shear to break free.
+  // The contact solve already measures local packing (1 for a lone
+  // crystal). Apply the yield threshold only to the exhaust and its
+  // fading wake. Once loose, a grain travels with the full eddy.
+  var jet=vec2f(flow.x,flow.y-flow.z);
+  if(airParams.rig.z>0. && !sand && airParams.domain.w>.5 && gameP.rigMeta.w<=0.){
+    let packed=smoothstep(1.7,3.65,aux[i].x)*(1.-smoothstep(12.,64.,length(p.zw)));
+    let shear=length(jet)*exposure;
+    let resistance=packed*(215.+105.*size);
+    jet*=max(0.,1.-resistance/max(1.,shear));
+  }
+  let airMotion=wind+jet;
   let terminal=airMotion*select(exposure,exposure*.32,sand)+vec2f(0.,fall);
   let keep=exp(-drag*dt);var velocity=terminal+(p.zw-terminal)*keep;
   // Integrate the same continuous force through the entire step.

@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.12.0';
+  var GAME_VERSION = 'v33.13.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -5214,7 +5214,7 @@
       onJello: false,
       // Everything else play writes here. A field added later changes the
       // object's layout under all the code compiled for it (steadyNumbers).
-      softLoad: 0, softCoast: false, softSlope: 0, softCompression: 0, softSand: 0,
+      softLoad: 0, softPlow: 0, softCoast: false, softSlope: 0, softCompression: 0, softSand: 0,
       waterFrac: 0, waterFlowVx: 0, waterFlowVy: 0, divePower: 0, diveEntryVy: 0, jetForce: 0, tremor: 0,
       jelloGroundT: 0, jelloImpactVy: 0, jelloCarryVx: undefined, jelloSurfLP: undefined,
       slideAssistT: 0, slideTargetX: null, _groundWas: false, _thrustWas: false, _jDeepLast: 0, _jStuckT: 0, _jSplT: undefined,
@@ -13431,7 +13431,11 @@
       liquidCellVX[c]+=p4Fan.dx*force;liquidCellVY[c]+=p4Fan.dy*force;
     }
     if (rocketIntensity <= 0.02 || !player || !player.thrusting) return;
-    var liquidShare = isMobile ? 1 : 1 - Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
+    // The fallback grid distributes this impulse through a whole
+    // column. Only a small part reaches packed grains. A clear water
+    // cell keeps its full wake, and the air hose above stays independent.
+    var grains = liquidCellMass[c] > 0 ? Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]) : 0;
+    var liquidShare = 1 - grains + (isMobile ? .013 * grains : 0);
     if (liquidShare <= 0) return;
     // Individual impulse probes can also call this without a grid pass.
     ed = ed || rocketExhaustDir();
@@ -28350,8 +28354,8 @@
   var trackTop = new Float32Array(trackBins), trackBottom = new Float32Array(trackBins);
   var trackMass = new Uint16Array(trackBins), trackSand = new Uint16Array(trackBins);
   var trackY = new Float32Array(trackCols), trackBase = new Float32Array(trackCols);
-  var trackMix = new Float32Array(trackCols);
-  var trackBed = { y: 0, slope: 0, depth: 0, load: 0, sand: 0 };
+  var trackMix = new Float32Array(trackCols), trackCount = new Float32Array(trackCols);
+  var trackBed = { y: 0, slope: 0, depth: 0, load: 0, sand: 0, plow: 0, sink: 0 };
   var trackGrainsNear = false;
 
   // A charge uses a narrower footprint and never changes the flag
@@ -28411,7 +28415,7 @@
         } else floor += TILE;
       }
       trackBase[c] = trackY[c] = floor;
-      trackMix[c] = 0;
+      trackCount[c] = trackMix[c] = 0;
       if (floor >= bottom) continue;
       var edge = floor, n = 0, sand = 0, mass = 0;
       for (var r = Math.floor((floor - top - .01) / trackStep); r >= 0; r--) {
@@ -28425,6 +28429,7 @@
       // Lone dots, thin vertical strings and single layers yield completely.
       if (mass < 3 || mass < (floor - edge) * .79) continue;
       trackY[c] = edge - radius;
+      trackCount[c] = mass;
       trackMix[c] = sand / n;
       loaded++;
     }
@@ -28434,6 +28439,9 @@
     // the foot of a slope, but never average down into a hole or across a
     // wall. A single tall grain column cannot hoist the hull by itself.
     var w = 0, wx = 0, wy = 0, wxx = 0, wxy = 0, load = 0, grit = 0, depth = 0;
+    var grains = 0, nose = 0, noseWeight = 0;
+    var forward = rig && player.vx < 0 ? -1 : 1;
+    var shoeSlope = rig ? Math.tan(player.bodyTiltRender || 0) : 0;
     var halfWidth = rig ? (grid ? 13.5 : 11.5) : 7.5;
     for (c = 1; c < trackCols - 1; c++) {
       var dx = left + (c + .5) * trackPitch - mid;
@@ -28451,6 +28459,13 @@
       w += weight; wx += weight * dx; wy += weight * dy;
       wxx += weight * dx * dx; wxy += weight * dx * dy;
       load += share; grit += share * trackMix[c]; depth += weight * thick;
+      grains += weight * trackCount[c];
+      // Measure the material the leading links actually have to part.
+      // A clean strip or a downhill run costs less than an untouched face.
+      var front = weight * Math.max(0, dx * forward);
+      var bite = feet - support + shoeSlope * dx - 1.85;
+      nose += front * (1 - trackMix[c]) * Math.max(0, Math.min(7, bite));
+      noseWeight += front;
     }
     if (load < .72 || w < 2.1) return null;
     var slope = (w * wxy - wx * wy) / Math.max(1, w * wxx - wx * wx);
@@ -28460,11 +28475,25 @@
     trackBed.load = Math.min(1, load / 5);
     trackBed.sand = grit / load;
     trackBed.depth = depth / w;
+    // A pad of snow has finite pore space. Estimate it from the number
+    // of connected grains under the belt and the thickness they occupy.
+    // With the pores closed, the next pass bears on the compacted bed.
+    // A resting rig must never consume the same clearance every frame.
+    var snowShare = rig ? trackBed.load * (1 - trackBed.sand) : 0;
+    var crushable = Math.max(0, (depth - grains / (trackPitch * .76)) / w);
+    var loose = Math.min(1, crushable / 5);
+    var advance = rig ? Math.min(1, Math.abs(player.vx) / 110) : 0;
+    // The wider CPU ring and the phone's coarser grain steps already
+    // displace more powder than the finer desktop contact solve.
+    trackBed.sink = snowShare * advance * Math.min(4.3, trackBed.depth * .21, crushable) *
+      (grid ? .22 : isMobile ? .37 : .73);
+    trackBed.plow = snowShare * Math.min(1, trackBed.depth / 17) *
+      (.34 + .34 * loose + .58 * nose / Math.max(1, 7 * noseWeight));
     return trackBed;
   }
 
   function releaseTracks() {
-    player.softLoad = player.softSlope = player.softSand = player.softCompression = 0;
+    player.softLoad = player.softPlow = player.softSlope = player.softSand = player.softCompression = 0;
   }
 
   // Solve only inward motion. On a convex crest the ground falls away
@@ -28478,13 +28507,20 @@
     // Catch a dive once at the top. A held Down can then push
     // through the whole pile without re-landing on buried layers.
     if (!bed || (drillDown && (oldLoad || feet > bed.y + 1 || player.vy < 160))) return false;
-    // Average contact normals over the suspension response time, never
-    // heights. The moment support disappears the load drops to zero.
+    // Filter the slope over the suspension response time. The height
+    // and load still come straight from this frame's particles.
+    // The leading links press into unbroken snow while the back of
+    // the belt rides in its rut. Discount that lip from the climb angle.
     var slope = bed.slope;
+    if (slope * player.vx < 0) slope -= Math.sign(slope) * Math.min(Math.abs(slope), bed.sink / 15);
     if (oldLoad) slope += (oldSlope - slope) * Math.exp(-38 * dt);
-    var closing = player.vy - slope * player.vx;
-    var compression = ny + PLAYER_H - bed.y;
-    if (compression < (oldLoad ? -.55 : 0)) return false;
+    // Contact begins at the loose surface. The normal force arrests
+    // motion gradually through the yielding layer, keeping traction
+    // while sinking. Past a crest the tracks are free immediately.
+    if (ny + PLAYER_H < bed.y - (oldLoad ? .55 : 0)) return false;
+    var bearing = bed.y + bed.sink;
+    var give = Math.min(bed.sink, Math.max(0, bearing - feet)) / (.042 + dt);
+    var closing = player.vy - slope * player.vx - give;
     if (!oldLoad && player.vy < -12 && !player.onGround && closing < 0) return false;
     // Absorb an impact over a finite crush distance rather than snapping
     // a fast fall onto the first grain. Keep the solve unilateral at rest.
@@ -28493,7 +28529,7 @@
     var impulse = Math.min(Math.max(0, closing), Math.max(0, player.vy) + 2600 * dt) / (1 + slope * slope);
     var crush = Math.min(bed.depth * .42, impulse * (.012 - .005 * bed.sand));
     var rise = (46 + Math.abs(player.vx) * .78) * dt;
-    var y = Math.max(player.y - rise, Math.min(ny, bed.y + crush - PLAYER_H));
+    var y = Math.max(player.y - rise, Math.min(ny, bearing + crush - PLAYER_H));
     if (solidAt(player.x, y, PLAYER_W, PLAYER_H)) {
       if (y >= player.y) return false;
       // A low tunnel can take only part of the suspension travel.
@@ -28511,11 +28547,12 @@
     if (drive || Math.abs(player.vx) > .5) {
       player.vx += slope * Math.min(impulse, Math.abs(player.vx) + 22);
     }
-    player.vy = Math.max(speed - impulse, Math.min(speed, slope * player.vx));
+    player.vy = Math.max(speed - impulse, Math.min(speed, slope * player.vx + give));
     player.y = y;
     player.softSlope = slope;
     player.softLoad = bed.load;
     player.softSand = bed.sand;
+    player.softPlow = bed.plow;
     player.softCompression = Math.min(1, .13 + Math.max(0, y + PLAYER_H - bed.y) * .32 + Math.max(0, closing - flyTune.gravity * dt) / 210);
     if (!player.onGround && speed > 80) {
       var padding = Math.min(.87, bed.depth * (.031 - bed.sand * .014)) * bed.load;
@@ -28525,12 +28562,19 @@
     return true;
   }
 
+  // Powered links slip against a resisting face. The wheels and the
+  // shear on the grains use the same speed, including when reversing.
+  function treadSlip() {
+    var drive = (player.lastMoveR ? 1 : 0) - (player.lastMoveL ? 1 : 0);
+    return drive * player.vx > 0 ? 1 + .22 * (player.softPlow || 0) : 1;
+  }
+
   // The back of a moving belt curls away from the bed. Its contact
   // patch follows the actual lower hull corner, even during reversal.
   // The particle solver applies tangential shear only at that patch.
   var treadContact = new Float32Array(4);
   function treadContactUpdate() {
-    var speed = player.softLoad * player.vx;
+    var speed = player.softLoad * player.vx * treadSlip();
     if (!(Math.abs(speed) > 8) || !player.onGround || gameOver || gameWon || bathMode || playerInMiningPose()) {
       treadContact[2] = treadContact[3] = 0;
       return;
@@ -29209,6 +29253,10 @@
       if (cover && !reversing) {
         var motor = Math.max(0, Math.min(1, (TOP_SPEED - Math.abs(player.vx)) / 65));
         accNow *= motor;
+      } else if (!player.onGround && player.softCoast && !reversing) {
+        // Keep slow steering responsive without a burst of drive
+        // whenever the belt unloads over a bump.
+        accNow *= Math.max(0, 1 - Math.abs(player.vx) / 135);
       }
       var pushingPastLimit = (dirIn > 0 && player.vx >= inputSpeedLimit) ||
                              (dirIn < 0 && player.vx <= -inputSpeedLimit);
@@ -29258,7 +29306,14 @@
     }
     // Deforming grains take energy even at cruise. Integrate quadratic
     // rolling resistance without changing the air or hard-ground caps.
-    if (cover) player.vx /= 1 + cover * (.0065 - .0035 * player.softSand) * Math.abs(player.vx) * dt;
+    if (cover) {
+      var plow = player.softPlow || 0;
+      var resistance = cover * (.0065 - .0035 * player.softSand) + .016 * plow;
+      player.vx /= 1 + resistance * Math.abs(player.vx) * dt;
+      // Shearing the bank costs force even at low speed. The load
+      // opposes travel, so it can slow a reversal but never drive one.
+      player.vx -= Math.sign(player.vx) * Math.min(Math.abs(player.vx), 155 * plow * dt);
+    }
     // Storm-shear headwind: tighter sideways cap above the flak deck in a zone.
     if (nmzShear && nmzShear.speed < 1) {
       var _shearCap = flyTune.speed * nmzShear.speed;
@@ -75029,7 +75084,7 @@
     _hapLandN = _pfxLandSeen;
     _pfxLandAge = 1;
     _pfxLandDip = 0;
-    player.softLoad = player.softSlope = player.softSand = player.softCompression = 0;
+    player.softLoad = player.softPlow = player.softSlope = player.softSand = player.softCompression = 0;
     player.softCoast = false;
     if (player.fx) player.fx.rideDip = 0;
     player.airTime = 0;
@@ -75583,7 +75638,7 @@
       moved = player.onJello && !player.lastMoveL && !player.lastMoveR ? 0 : dx;
       // Follow the distance along the grade. Sinking, a vertical landing
       // and settling in place must never turn the belt.
-      if (load && moved) moved *= Math.hypot(1, player.softSlope || 0);
+      if (load && moved) moved *= Math.hypot(1, player.softSlope || 0) * treadSlip();
       a.speed = moved / dt;
     } else {
       // Brief free spin after leaving the ground, then silence. Integrate

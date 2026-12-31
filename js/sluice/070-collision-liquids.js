@@ -811,7 +811,11 @@
       liquidCellVX[c]+=p4Fan.dx*force;liquidCellVY[c]+=p4Fan.dy*force;
     }
     if (rocketIntensity <= 0.02 || !player || !player.thrusting) return;
-    var liquidShare = isMobile ? 1 : 1 - Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
+    // The fallback grid distributes this impulse through a whole
+    // column. Only a small part reaches packed grains. A clear water
+    // cell keeps its full wake, and the air hose above stays independent.
+    var grains = liquidCellMass[c] > 0 ? Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]) : 0;
+    var liquidShare = 1 - grains + (isMobile ? .013 * grains : 0);
     if (liquidShare <= 0) return;
     // Individual impulse probes can also call this without a grid pass.
     ed = ed || rocketExhaustDir();

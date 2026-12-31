@@ -224,8 +224,10 @@ recovery. Frames, inputs, snow/slime state, CPU costs and supported sampled GPU
 pass timings stay in the trace. `?perfrec=1` enables the controls and starts
 automatically. Keep the tab open until saving. See [PLAY_RECORDING.md](PLAY_RECORDING.md).
 
-**Driving over snow and sand (v33.9.0)**. Packed grains carry the tracks.
-Snow gives way more than sand. Take a crest at speed to carry momentum into
+**Driving over snow and sand (v33.13.0)**. The tracks press into a drift
+and push loose snow ahead. Packed snow and sand carry more weight. A quick
+jet tap lifts loose powder. Holding the jets scours a deeper hollow.
+Take a crest at speed to carry momentum into
 the air. Hold Down to press through to the dirt and drill. Up or Space
 lifts off. The near shore of the eastern lake has loose sand in new
 weather-enabled valleys. Existing saves keep their terrain. Open
