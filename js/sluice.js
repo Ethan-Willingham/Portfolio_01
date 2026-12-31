@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.4.0';
+  var GAME_VERSION = 'v33.5.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -1475,7 +1475,8 @@
     hullLevel: 1,
     cargoLevel: 1,
     boosterLevel: 1, // booster: 5 thrust tiers, tier 3 = today's flight feel (getBoosterThrustMult)
-    diveLevel: 0,    // Down always drills on contact. Reverse thrust needs its own kit.
+    diveLevel: 0,    // Reverse thrust needs its own kit.
+    scoopLevel: 0,   // The intake shares the drill mount, not its upgrade tiers.
     heatLevel: 0,    // 0 = no heated drill, 1 = owns it (binary upgrade)
     shieldLevel: 0,  // 0 = no heat shield, 1+ = tiers reduce magma damage
     vertLevel: 0,    // 0 = no upward drill, 1 = owns it (binary upgrade)
@@ -1493,6 +1494,7 @@
     // costs[lvl] = cost from lvl->lvl+1. Fresh runs start at tier 1 (see init()).
     booster:[0, 145, 475, 1400, 4200],
     dive:   [300],          // single purchase: downward thrusters
+    scoop:  [65],
     heat:   [900],          // single purchase: heated drill
     shield: [2400, 5400],   // shield tier 1 (reduce magma dmg), tier 2 (immune)
     vert:   [1500],         // single purchase: drill upward
@@ -5097,7 +5099,7 @@
     shopScroll = 0;
     shopDrag = null;
     roverMode = null;
-    upgrades = { drillLevel: 1, fuelLevel: 1, hullLevel: 1, cargoLevel: 1, heatLevel: 0, shieldLevel: 0, vertLevel: 0, pumpLevel: 0, boosterLevel: 1, diveLevel: 0 };
+    upgrades = { drillLevel: 1, fuelLevel: 1, hullLevel: 1, cargoLevel: 1, heatLevel: 0, shieldLevel: 0, vertLevel: 0, pumpLevel: 0, boosterLevel: 1, diveLevel: 0, scoopLevel: 0 };
     maxCargo = getMaxCargo();
     maxFuel = getMaxFuel();
     if (typeof p3Reset === 'function') p3Reset();
@@ -6867,6 +6869,10 @@
       siphon.notice = 'Dumping the whole load.'; siphon.noticeT = 1;
       siphon.fx = [{ x: x + 20, y: y + 44, type: 2, t: 0.1, life: 0.3 },
         { x: x + 76, y: y - 40, type: 3, t: 0.17, life: 0.3 }];
+      ctx.save();
+      ctx.translate(x, y + PLAYER_H * .5);
+      drawMountedScoop(ctx, 7.9, -12.53, 6, 1.1, hullFinish());
+      ctx.restore();
       siphonDraw();
       ctx.setTransform(dpr, 0, 0, dpr, ox, oy);
       siphonHUD();
@@ -7611,6 +7617,7 @@
     if (p.upgrades) upgrades = p.upgrades;
     if (upgrades.boosterLevel == null) upgrades.boosterLevel = 1;  // forward-compat
     if (upgrades.diveLevel == null) upgrades.diveLevel = 0;  // pre-v29.10.1 rigs
+    if (upgrades.scoopLevel == null) upgrades.scoopLevel = 0;  // Keep the old tank and its contents.
     teleporters = p.teleporters || 0;
     balloons = p.balloons || 0;
     bombsSmall = p.bombsSmall || 0;
@@ -8651,7 +8658,8 @@
     if (!right && p3Jet.armed && siphonAvailable() && !isInDpadZone(x, y) && y < screenH * worldScale) {
       if (p3Jet.pointer !== null) return;
       p3Jet.x=x; p3Jet.y=y; p3Jet.pointer=id;
-      if (!siphonTotal()) showMsg(isMobile ? 'Tap Scoop and drive over water or snow.' : 'Empty nozzle. Press F and drive over water or snow.');
+      if (!siphonTotal()) showMsg(!upgrades.scoopLevel ? siphonShopHint() :
+        isMobile ? 'Tap Scoop and drive over water or snow.' : 'Empty nozzle. Press F and drive over water or snow.');
       return;
     }
     // Visible soft residents own a direct grab ahead of the building behind
@@ -9776,7 +9784,9 @@
       if (isMobile) return 'Tap the shop building for rig upgrades.';
       return 'At the shop door, press E for rig upgrades.';
     }
-    if (step === 3) return 'Scoop 30 L of water. Land on the grate beside the high tank left of town.';
+    if (step === 3) return upgrades.scoopLevel ?
+      'Scoop 30 L of water. Land on the grate beside the high tank left of town.' :
+      'Fit the Scoop for $'+shop.scoop[0]+' in the Workshop. The sluice needs 30 L of pond water.';
     return '';
   }
 
@@ -10136,6 +10146,7 @@
       { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', getMaxCargo, shop.cargo.length) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + paydirtCapacity(cl + 1)), level: cl, costs: shop.cargo },
       { key: 'booster',title: 'Booster',       desc: boosterDesc,                            level: bl, costs: shop.booster },
       { key: 'dive', title: 'Downward Thrusters', desc: 'Hold Down in midair to descend faster', level: upgrades.diveLevel, costs: shop.dive, special: true },
+      { key: 'scoop', title: 'Scoop', desc: 'Swap the drill for a suction hose', level: upgrades.scoopLevel, costs: shop.scoop, special: true },
       { key: 'heat',   title: 'Heated Drill',  desc: 'Cuts permafrost from 200 m and methane ice', level: upgrades.heatLevel,   costs: shop.heat,   special: true },
       { key: 'shield', title: 'Heat Shield',   desc: upgrades.shieldLevel === 0
                                                        ? 'Mk 1 cuts heat damage by 60% from 270 m'
@@ -10226,6 +10237,7 @@
     player.hull = getMaxHull();
     var label = item.title;
     if (item.key === 'heat') label = 'Heated Drill installed!';
+    else if (item.key === 'scoop') label = isMobile ? 'Scoop fitted. Tap Scoop to switch tools.' : 'Scoop fitted. Press F to switch tools.';
     else if (item.key === 'shield') label = 'Heat Shield Mk ' + upgrades.shieldLevel + ' installed!';
     else if (item.key === 'vert') label = 'Roof Drill installed!';
     else if (item.key === 'dive') {
@@ -23036,19 +23048,45 @@
   }
   function siphonTotal() { return siphon.tank.reduce(function (sum, n) { return sum + n; }, 0); }
   function siphonNotice(text) { siphon.notice = text; siphon.noticeT = 2.5; }
+  // Other controls share siphonAvailable(). Only the Scoop needs this part.
+  function siphonMounted() {
+    return !!(siphon.equipped || siphon.dump);
+  }
+  function siphonShopHint() {
+    return 'Buy the Scoop for $' + shop.scoop[0] + ' at the red store under Workshop.';
+  }
+  function siphonReady() {
+    if (!siphonAvailable() || siphon.dump) return false;
+    if (upgrades.scoopLevel) return true;
+    if (atStoreCounter()) { p3Tab = 'scoop'; p3Open('rig'); }
+    else showMsg(siphonShopHint(), false, SHOP_MSG);
+    return false;
+  }
+  function siphonMount(mode) {
+    p3Jet.armed = false; p3Jet.pointer = null;
+    // Leave the notch in the rock, but stop the cutter immediately.
+    drilling = null;
+    drillAnim.stroke = null;
+    player.drillGlideT = 0;
+    player.drillGlideDir = player.drillGlideLockX = player.drillGlideLockY = null;
+    siphonStop();
+    siphon.mode = mode;
+    siphon.equipped = true;
+  }
   function siphonToggle() {
-    p3Jet.armed=false; p3Jet.pointer=null;
-    if (siphon.dump) return;
-    var wasScooping = siphon.equipped && siphon.mode === 'suck';
-    siphonStop(); siphon.mode = 'suck'; siphon.equipped = !wasScooping;
-    if (siphon.equipped) siphonNotice('Scoop on. Drive or fly over liquid, snow and settled slimes.');
+    if (!siphonReady()) return;
+    if (siphon.equipped) {
+      siphonStop(); siphon.equipped = false;
+      return;
+    }
+    siphonMount('suck');
+    siphonNotice('Scoop on. Drive or fly over liquid, snow and settled slimes.');
   }
   function siphonDump() {
-    if (!siphonAvailable() || siphon.dump) return;
+    if (!siphonReady()) return;
     var total = siphonTotal();
     if (!total && !siphon.passenger) { siphonNotice('Tank empty. Scoop up a load first.'); return; }
-    p3Jet.armed=false; p3Jet.pointer=null;
-    siphonStop(); siphon.mode = 'dump'; siphon.equipped = true;
+    siphonMount('dump');
     siphon.dump = { initial: total, sent: 0, kick: 0, age: 0, blocked: 0, carry: 0, started: false };
     siphonNotice('Dumping the whole load.');
   }
@@ -23160,7 +23198,7 @@
     siphon.flow = 0;
     siphon.clock += dt;
     siphon.noticeT = Math.max(0, siphon.noticeT - dt);
-    var active = (siphon.equipped || siphon.dump) && siphonAvailable();
+    var active = siphonMounted() && siphonAvailable();
     if (!siphonAvailable()) siphonStop();
     siphon.power += ((active ? 1 : 0) - siphon.power) * (1 - Math.exp(-dt * (active ? 16 : 10)));
     for (var f = siphon.fx.length - 1; f >= 0; f--) {
@@ -23202,8 +23240,10 @@
   }
 
   function siphonDraw() {
-    if ((!siphon.equipped && !siphon.dump) || !siphonAvailable()) return;
+    if (!siphonMounted() || !siphonAvailable()) return;
     var a = siphonAim();
+    // The intake slides up on landing. Track its lip without changing pickup range.
+    a.ny = player.y + PLAYER_H + siphonMouthOffset();
     ctx.save(); ctx.lineCap = 'round';
     if (siphon.dump && siphon.dump.started && siphon.dump.age < 0.30) {
       var burst = siphon.dump.age / 0.30;
@@ -23211,7 +23251,7 @@
       ctx.lineWidth = 2.4 * (1 - burst); ctx.globalAlpha = 0.5 * (1 - burst);
       ctx.beginPath(); ctx.ellipse(a.nx, a.ny + 8 + burst * 14, 12 + burst * 35, 4 + burst * 10, 0, 0, Math.PI * 2); ctx.stroke();
     }
-    // No tool or reticle. Small curved gusts gather under the chassis.
+    // Small curved gusts gather at the intake.
     if (siphon.mode === 'suck' && siphonTotal() < siphon.capacity && siphon.power > 0.03) {
       ctx.strokeStyle = BLD.waterLight; ctx.lineWidth = 1.2;
       for (var w = 0; w < 7; w++) {
@@ -27860,7 +27900,7 @@
     // one continuous grind instead of re-spinning up per tile.
     if (drillSfxActive && !drilling) {
       drillSfxStopT += dt;
-      if (drillSfxStopT > 0.35) {
+      if (siphonMounted() || drillSfxStopT > 0.35) {
         var _ssfx = drillSfx();
         if (_ssfx) _ssfx.stop();
         drillSfxActive = false;
@@ -28593,11 +28633,13 @@
     if (moveD && player.onGround && (playerRestingOnChimneyCap(player.x, player.y) || playerOnSluicePlatform())) {
       chimneyCapDropT = 0.3;
     }
+    // The Scoop can still steer down into an open shaft, but can't cut a new one.
+    var drillFitted = !siphonMounted();
     if (moveD && player.onGround && !drilling && player.drillCooldownT <= 0) {
       var pr = Math.floor((player.y + PLAYER_H + 2) / TILE);
       var pc = Math.floor((player.x + PLAYER_W / 2) / TILE);
       var t_d = getTileObj(pr, pc);
-      if (t_d) {
+      if (t_d && drillFitted) {
         var blockReason = drillBlockReason(t_d, pr);
         if (blockReason) {
           if (t_d.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr, pc); }
@@ -28607,7 +28649,7 @@
           resetFlightBank();
           if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
-      } else if (!moveU && !moveL && !moveR && !player.onJello && playerHasFootSupport(player.x, player.y)) {
+      } else if (!t_d && !moveU && !moveL && !moveR && !player.onJello && playerHasFootSupport(player.x, player.y)) {
         // Down alone asks to enter an open shaft. A tread still on the
         // edge can otherwise leave gravity waiting indefinitely.
         var centerX = pc * TILE + (TILE - PLAYER_W) / 2;
@@ -28618,7 +28660,7 @@
         }
       }
     }
-    if (moveL && player.onGround && !drilling && player.drillCooldownT <= 0) {
+    if (drillFitted && moveL && player.onGround && !drilling && player.drillCooldownT <= 0) {
       var pr2 = Math.floor((player.y + PLAYER_H / 2) / TILE);
       var pc2 = Math.floor((player.x - 2) / TILE);
       var t_l = getTileObj(pr2, pc2);
@@ -28643,7 +28685,7 @@
         }
       }
     }
-    if (moveR && player.onGround && !drilling && player.drillCooldownT <= 0) {
+    if (drillFitted && moveR && player.onGround && !drilling && player.drillCooldownT <= 0) {
       var pr3 = Math.floor((player.y + PLAYER_H / 2) / TILE);
       var pc3 = Math.floor((player.x + PLAYER_W + 2) / TILE);
       var t_r = getTileObj(pr3, pc3);
@@ -28669,7 +28711,7 @@
     // ----- Change 6: Vertical drill (drill upward) -----
     // Requires the upgrade. Triggers when player holds Up while their head
     // is touching a solid tile above (ceiling contact).
-    if (moveU && upgrades.vertLevel >= 1 && player.onCeiling && !drilling && player.drillCooldownT <= 0) {
+    if (drillFitted && moveU && upgrades.vertLevel >= 1 && player.onCeiling && !drilling && player.drillCooldownT <= 0) {
       var pr4 = Math.floor((player.y - 2) / TILE);
       var pc4 = Math.floor((player.x + PLAYER_W / 2) / TILE);
       var t_u = getTileObj(pr4, pc4);
@@ -34162,6 +34204,11 @@
     var run=watchRun;
     run.kick=Math.max(0,run.kick-dt);
     run.cut=Math.max(0,run.cut-dt);run.arm=Math.max(0,run.arm-dt);
+    if(siphonMounted()){
+      run.arm=run.impact=run.press=0;
+      run.target=null;
+      return;
+    }
     var e=watchNearest(x,y,47);
     if(e&&!run.cut&&!roverMode&&player.fuel>0){
       var dx=e.x-x,dy=e.y-y;
@@ -65656,8 +65703,10 @@
   function sluiceGuide() {
     var deck=sluicePlatform();
     if (!deck) return millClosedHint();
-    if (paydirt.water<WASH_CAPACITY && !siphon.tank[0] && !paydirt.pending)
+    if (paydirt.water<WASH_CAPACITY && !siphon.tank[0] && !paydirt.pending) {
+      if (!upgrades.scoopLevel) return siphonShopHint();
       return (isMobile?'Tap Scoop':'F to scoop')+'  ·  Bring '+Math.ceil((WASH_CAPACITY-paydirt.water)/100)+' L of pond water to the high grate left of town.';
+    }
     var dx=deck.x+deck.w*.5-player.x-PLAYER_W/2;
     return Math.abs(dx)<deck.w*.5 ? 'Land on the grate beside the high tank.' :
       'Fly '+Math.ceil(Math.abs(dx)/TILE)+' m '+(dx<0?'left':'right')+' and land beside the high tank.';
@@ -65765,7 +65814,8 @@
     d.action.disabled=full && (!!(p && !ready) || (!n && !p && !sluicePreview));
     p3Text(d.title,paydirt.trays+' trays  ·  '+(full?'30 L':Number((paydirt.water/100).toFixed(1))+' / 30 L'));
     p3Text(d.detail,p ? washCount(p,true)+' / '+washCount(p,false)+' caught' :
-      full ? (n?'Water running':'Drill for earth') : siphon.tank[0] ? Math.ceil(siphon.tank[0]/100)+' L aboard' : 'Scoop pond water');
+      full ? (n?'Water running':'Drill for earth') : siphon.tank[0] ? Math.ceil(siphon.tank[0]/100)+' L aboard' :
+      upgrades.scoopLevel ? 'Scoop pond water' : 'Scoop $'+shop.scoop[0]+' at store');
     d.add.hidden=!!p || paydirt.trays>=5;
     d.add.disabled=money<cost;
     p3Text(d.add,'+ Tray  $'+cost.toLocaleString());
@@ -72710,6 +72760,92 @@
     g.restore();
   }
 
+  // The suction bell rides just clear of the ground. Both ends of the
+  // lip must clear a ledge before the hose can pay out the full length.
+  function siphonMouthOffset() {
+    if (player.onGround) return -1.8;
+    var feet = player.y + PLAYER_H, cx = player.x + PLAYER_W * 0.5;
+    var travel = 9;
+    while (travel > 0 && (liquidWorldSolidAt(cx - 8, feet + travel) ||
+        liquidWorldSolidAt(cx + 8, feet + travel))) travel--;
+    return travel - 1.8;
+  }
+
+  // The origin is the centre of the tracks at ground level. A hinged
+  // pump fits the drill pin. The intake stays level when the cab banks.
+  function drawMountedScoop(g, pinX, pinY, mouth, turn, finish, room) {
+    var ink = '#0b1115', steel = boreMetals[2], aqua = hullFinishes[7];
+    var px = Math.min(pinX + 8.4, room == null ? Infinity : room - 6.5);
+    var py = Math.min(-7, pinY + 2.8);
+    var neck = mouth - 5;
+    g.save();
+    g.lineCap = g.lineJoin = 'round';
+    // A short cast elbow attaches the pump to the same collar as the ram.
+    g.beginPath(); g.moveTo(pinX, pinY); g.lineTo(px, py);
+    g.strokeStyle = ink; g.lineWidth = 5.6; g.stroke();
+    g.strokeStyle = finish.shade; g.lineWidth = 4; g.stroke();
+    g.strokeStyle = finish.light; g.lineWidth = 1.6; g.stroke();
+    g.fillStyle = ink; g.beginPath(); g.arc(pinX, pinY, 1.5, 0, Math.PI * 2); g.fill();
+    g.fillStyle = steel[3]; g.beginPath(); g.arc(pinX, pinY, 0.95, 0, Math.PI * 2); g.fill();
+
+    // A ribbed return hose bends back under the cab to the suction bell.
+    g.beginPath(); g.moveTo(0, neck);
+    g.bezierCurveTo(0, neck - 6.5, px - 1.6, py + 7.5, px, py);
+    g.strokeStyle = ink; g.lineWidth = 5.3; g.stroke();
+    g.strokeStyle = steel[1]; g.lineWidth = 3.8; g.stroke();
+    g.lineCap = 'butt'; g.setLineDash([1.1, 1.2]);
+    g.strokeStyle = steel[2]; g.lineWidth = 4; g.stroke();
+    g.setLineDash([]);
+    g.strokeStyle = aqua.edge; g.lineWidth = 2.2; g.stroke();
+    g.strokeStyle = aqua.light; g.lineWidth = 1; g.stroke();
+
+    // Spun metal hood with a wide rolled rim and recessed intake.
+    g.save(); g.translate(0, mouth);
+    g.scale(.86 + .14 * mtnEase(-1.8, 7.2, mouth), 1);
+    var bell = g.createLinearGradient(-8, 0, 8, 0);
+    bell.addColorStop(0, aqua.base); bell.addColorStop(.28, aqua.shade);
+    bell.addColorStop(.4, aqua.light); bell.addColorStop(.51, aqua.paint);
+    bell.addColorStop(.76, aqua.edge); bell.addColorStop(1, aqua.shade);
+    g.beginPath(); g.moveTo(-2.6, -5.8); g.lineTo(2.6, -5.8);
+    g.quadraticCurveTo(3.7, -3.7, 8, -2); g.lineTo(8, 0);
+    g.lineTo(-8, 0); g.lineTo(-8, -2); g.quadraticCurveTo(-3.7, -3.7, -2.6, -5.8);
+    g.closePath(); g.strokeStyle = ink; g.lineWidth = 1.6; g.stroke();
+    g.fillStyle = bell; g.fill();
+    g.fillStyle = ink; g.fillRect(-3.2, -6.8, 6.4, 1.9);
+    g.fillStyle = steel[2]; g.fillRect(-2.8, -6.5, 5.6, 1.15);
+    g.fillStyle = steel[4]; g.fillRect(-2.1, -6.5, 1.5, 1.15);
+    g.fillStyle = steel[2]; roundRect(g, -8.5, -2.3, 17, 3.4, 1.4, true);
+    g.lineWidth = .85; g.stroke();
+    g.fillStyle = steel[4]; g.fillRect(-7.5, -2.1, 11, .65);
+    g.fillStyle = ink; roundRect(g, -7.45, -.98, 14.9, 1.78, .89, true);
+    g.fillStyle = aqua.light; g.fillRect(-5.8, -.57, 11.6, .68);
+    g.restore();
+
+    // Reversing the pump for a dump turns the vanes the other way.
+    g.translate(px, py);
+    g.fillStyle = drillEnamel(g, finish, 5.8);
+    g.beginPath(); g.arc(0, 0, 5.8, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = ink; g.lineWidth = 1.1; g.stroke();
+    g.fillStyle = ink; g.beginPath(); g.arc(0, 0, 4.47, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = steel[3]; g.lineWidth = .63; g.stroke();
+    for (var bolt = 0; bolt < 4; bolt++) {
+      var bx = bolt % 2 ? -3.55 : 3.55, by = bolt < 2 ? -3.55 : 3.55;
+      g.fillStyle = ink; g.fillRect(bx - .39, by - .31, .87, .92);
+      g.fillStyle = steel[4]; g.fillRect(bx - .43, by - .51, .7, .65);
+    }
+    g.rotate(turn);
+    for (var blade = 0; blade < 3; blade++) {
+      g.beginPath(); g.moveTo(0, -.36);
+      g.quadraticCurveTo(1.6, -2.2, 3.15, -1.95);
+      g.quadraticCurveTo(3.9, -1, 3.75, .2);
+      g.quadraticCurveTo(1.8, -.58, .6, .74);
+      g.fillStyle = blade ? aqua.paint : aqua.light; g.fill();
+      g.rotate(Math.PI * 2 / 3);
+    }
+    g.fillStyle = steel[4]; g.beginPath(); g.arc(0, 0, 1.05, 0, Math.PI * 2); g.fill();
+    g.restore();
+  }
+
   // Locate both clevises on the sprung hull. They stay put when the
   // shield turns. The bench uses the same holes on its level, parked cab.
   function drillRamMounts(reach, angle, axis, radius, pivot) {
@@ -73995,6 +74131,22 @@
     // the chassis bank so the arm remains physically bolted to the rig.
     // Anchor the drill to the same solved pose used by the body above.
     var pivotWorld = cabWorldPoint(17.8, 15.2);
+    if (siphonMounted()) {
+      var cx = player.renderX + PLAYER_W * .5, feet = player.renderY + PLAYER_H;
+      // Fold the pump against the cab as the tool reaches a shaft wall.
+      var edge = pivotWorld.x + player.dir * 15;
+      var col = Math.floor(edge / TILE);
+      var room = liquidWorldSolidAt(edge, pivotWorld.y + 3) ?
+        Math.max(PLAYER_W * .5, player.dir * ((player.dir > 0 ? col : col + 1) * TILE - cx)) : Infinity;
+      var turn = combatReduceMotion ? 0 : siphon.dump ? -siphon.dump.age * 17 : siphon.clock * 8;
+      ctx.save();
+      ctx.translate(cx + shakeX, feet + shakeY);
+      ctx.scale(player.dir, 1);
+      drawMountedScoop(ctx, (pivotWorld.x - cx) * player.dir, pivotWorld.y - feet,
+        siphonMouthOffset(), turn, hullFinish(), room);
+      ctx.restore();
+      return;
+    }
     var pivotWorldX = pivotWorld.x + shakeX;
     var pivotWorldY = pivotWorld.y + shakeY;
     var armAngle = drillAnim.angle + (drillAnim.stroke ? 0 : bodyTilt);
@@ -76880,22 +77032,29 @@
   var shopDrillMount = {shift:0, dip:0, pitch:0};
   var shopTracks = {travel:0, frameTravel:0, roadAngle:0};
   var shopLamp = {power:0.89, aim:-0.05};
-  function drawShopDrill(g, level, cx, cy, width, height, spin, hullLevel) {
+  function drawShopDrill(g, level, cx, cy, width, height, spin, hullLevel, scoop) {
     var finish = hullFinish(hullLevel);
     var reach = 25, angle = -0.13;
     // Fit the wider assembly once, then undo only the body's extra
     // scale at the pivot so the preview matches the in-world hydraulics.
-    var scale = Math.min(width / (23 + 22 * RIG_BODY_SCALE), height / (28 * RIG_BODY_SCALE));
+    var scale = Math.min(width / (scoop ? 36 : 23 + 22 * RIG_BODY_SCALE), height / (28 * RIG_BODY_SCALE));
     var body = scale * RIG_BODY_SCALE;
     g.save();
     g.translate(cx, cy);
     g.scale(body, body);
-    g.translate(-11 - 11 / RIG_BODY_SCALE, -13);
+    g.translate(-11 - (scoop ? 4.5 : 11) / RIG_BODY_SCALE, -13);
     g.fillStyle = 'rgba(4,10,12,0.56)';
     g.beginPath();
     g.ellipse(11.2, 25.4, 10.8, 0.96, 0, 0, Math.PI * 2);
     g.fill();
     drawPlayerRigBody(g, 0, 0, shopDrillMount, shopTracks, 1, shopLamp, finish);
+    if (scoop) {
+      g.translate(11, 26);
+      g.scale(1 / RIG_BODY_SCALE, 1 / RIG_BODY_SCALE);
+      drawMountedScoop(g, 6.8 * RIG_BODY_SCALE, -10.8 * RIG_BODY_SCALE, -1.8, spin, finish);
+      g.restore();
+      return;
+    }
     g.translate(17.8, 15.2);
     g.scale(1 / RIG_BODY_SCALE, 1 / RIG_BODY_SCALE);
     drawMountedBore(g, level, reach, angle, angle, drillToothRadius(level), spin, null, finish);
@@ -77340,6 +77499,14 @@
   function drawUpgradeIconBig(kind, cx, cy, size, level) {
     // Drill keeps its level-aware sprite (it morphs through the tier names).
     if (kind === 'drill') { drawDrillUpgradeSprite(cx, cy, size * 0.76, level || 1); return; }
+    if (kind === 'scoop') {
+      ctx.save();
+      ctx.translate(cx, cy); ctx.scale(size / 33, size / 33);
+      ctx.translate(-6.5, 5);
+      drawMountedScoop(ctx, 7.9, -12.53, 6, -.2, hullFinish());
+      ctx.restore();
+      return;
+    }
     var bmp = shopGearSprites.bitmap(kind);
     if (!bmp) return;
     var d = Math.round(size * 0.92);
@@ -81338,6 +81505,7 @@
     { key: 'cargo',  name: 'CARGO BAY',      levelKey: 'cargoLevel',  costs: shop.cargo,  isSpecial: false, section: 0 },
     { key: 'booster',name: 'BOOSTER',        levelKey: 'boosterLevel',costs: shop.booster,isSpecial: false, section: 0 },
     { key: 'dive',   name: 'DOWNWARD THRUSTERS', levelKey: 'diveLevel', costs: shop.dive, isSpecial: true, section: 1 },
+    { key: 'scoop',  name: 'SCOOP', levelKey: 'scoopLevel', costs: shop.scoop, isSpecial: true, section: 1 },
     { key: 'heat',   name: 'HEATED DRILL',   levelKey: 'heatLevel',   costs: shop.heat,   isSpecial: true,  section: 1 },
     { key: 'shield', name: 'HEAT SHIELD',    levelKey: 'shieldLevel', costs: shop.shield, isSpecial: true,  section: 1 },
     { key: 'vert',   name: 'ROOF DRILL', levelKey: 'vertLevel',   costs: shop.vert,   isSpecial: true,  section: 1 },
@@ -81361,6 +81529,7 @@
     }
     if (k === 'booster') return 'More thrust for faster climbs and shorter stops above and below ground.';
     if (k === 'dive') return 'Hold Down in midair to descend faster. Keep holding to drill on landing.';
+    if (k === 'scoop') return (isMobile ? 'Tap Scoop' : 'Press F') + ' to swap the drill for a hose that lifts liquid, snow and resting visitors.';
     if (k === 'heat') return 'Cuts permafrost from 200 m and methane ice.';
     if (k === 'shield') return info.lvl === 0
       ? 'Cuts heat damage by 60% from 270 m down.'
@@ -86371,11 +86540,13 @@
     }
     if(isMobile&&p4Fan.touchArmed)return 'Drag to blow air · Tap Air to stow';
     if(!isMobile&&p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
-    if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   '+(bathsOpenForTrade()?(isMobile?'Tap Baths in town':'V  Bring to the baths'):'Dump to release');
+    if(siphon.dump)return 'Dumping load';
+    if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   '+(bathsOpenForTrade()?(isMobile?'Tap Baths in town':'V  Bring to the baths'):upgrades.scoopLevel?'Dump to release':'Fit the Scoop to release');
+    if(p3Jet.armed&&!upgrades.scoopLevel&&!siphonTotal())return siphonShopHint();
     if(p3Jet.armed)return isMobile?(!siphonTotal()?'Tap Scoop to fill the jet':'Drag to spray · Tap Jet to stow'):
       (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');
-    if(siphon.equipped)return isMobile?(siphon.dump?'Dumping load':siphonTotal()?'Tap Dump to launch':'Drive over snow or water'):
-      'Scoop running   /   F to stow   ·   Right click to dump & launch';
+    if(siphon.equipped)return isMobile?'Tap Scoop again to drill':
+      'Scoop on   ·   F to drill   ·   Right click to dump and launch';
     if(!p3.hints)return '';
     var pad=pumpCue();
     if(pad)return pad;
@@ -86556,13 +86727,15 @@
     var waiting=bathGuests.filter(function(g){return !g.paid;}).length;
     p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?(isMobile?' ':' · ')+waiting:''));
     p3Lit(a.scoop,siphon.equipped);p3Lit(a.jet,p3Jet.armed);p3Lit(a.cold,p3Jet.cooling);
-    a.scoop.hidden=!millOpenForTrade()&&!siphon.equipped&&!siphonTotal()&&!siphon.passenger&&!(player.waterFrac>.02);
+    a.scoop.hidden=!upgrades.scoopLevel&&!atStoreCounter()&&!siphonTotal()&&!siphon.passenger&&!p3Jet.armed&&!(player.waterFrac>.02);
+    p3Text(a.scoop.querySelector('span'),upgrades.scoopLevel?'Scoop':'Scoop $'+shop.scoop[0]);
+    a.scoop.title=upgrades.scoopLevel?(siphon.equipped?'Switch back to the drill':'Swap the drill for the Scoop'):siphonShopHint();
     a.gate.hidden=!millOpenForTrade()||!p3AtGate()||!p3.cistern;
     p3Text(a.gate.querySelector('span'),(p3Gate?'Close':isMobile?'Gate':'Spillway')+(isMobile?'\n':' ')+Math.ceil(p3.cistern/100)+' L');
     p3Lit(a.gate,p3Gate);
     a.jet.hidden=!p3.pump;a.cold.hidden=!(p3.pump>=2 && p3Jet.armed);
     a.line.hidden=!p3.recall||d<1;a.line.disabled=p3.hold>0;
-    a.dump.hidden=!(siphonTotal()||siphon.passenger);
+    a.dump.hidden=!upgrades.scoopLevel||!(siphonTotal()||siphon.passenger);
     a.tank.hidden=!(siphonTotal()||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
@@ -86710,7 +86883,9 @@
   function storeNote(){
     if(!atStoreCounter())return '';
     if(storeTicket&&storeTicket.opened==='bath')return 'Bathhouse open   ·   '+(isMobile?'Tap Baths':'Press V')+' to visit.';
-    if(storeTicket&&storeTicket.opened==='mill')return 'Sluice open   ·   Scoop 30 L of pond water and land beside the high tank left of town.';
+    if(storeTicket&&storeTicket.opened==='mill')return upgrades.scoopLevel?
+      'Sluice open   ·   Scoop 30 L of pond water and land beside the high tank left of town.':
+      'Sluice open   ·   Fit the Scoop for $'+shop.scoop[0]+' in the Workshop to collect pond water.';
     if(p3Message)return p3Message;
     if(cargo.length||oilGallons)return 'Choose a stack to sell.';
     if(!p3.oreSales&&!p3.oldTown)return 'Dig under the yellow arrows just west of the store. Bring the ore here.';
@@ -86803,6 +86978,8 @@
     }
     var items=[
       component('drill','down','Drill','',''),
+      component('scoop','scoop','Scoop','Drive or fly over water, snow or a resting visitor to pick them up.',
+        isMobile?'Tap Scoop to switch between tools.':'Press F to switch between tools.'),
       {id:'pump',icon:'pump',name:['Hydrojet','Frost coil','Monsoon turbine','Monsoon turbine'][pump],
        detail:['Fire a continuous stream of anything in your tank. Hold and drag to sweep material, throw a visitor or build a waterfall. Includes a first fill.',
        'Freeze water as it leaves the nozzle. Make snowbanks underground, blast a tunnel full of powder, then scoop it back up.',
@@ -86830,7 +87007,7 @@
       items.push({id:'oil',name:'Oil pump',icon:'burst',detail:'Draw in crude and sell it at the store.',
         stat:[0,24,58,120][Math.min(3,oil+1)]+' gal',price:shop.pump[oil],shells:0,level:oil,top:3});
     }
-    var stock=['drill','cargo','fuel'];
+    var stock=['drill','cargo','fuel','scoop'];
     if(storeStockOpen())stock.push('hull','booster','dive');
     if(millOpenForTrade())stock.push('pump');
     if(bathsOpenForTrade()||p3.shells||p3.recall||p3.signal)stock.push('recall','signal');
@@ -86872,7 +87049,7 @@
     var effect=item.stat;
     if(item.id==='pump')effect=p3.pump===2?'Chiller on. Hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Hold to spray. X stows the nozzle.';
     if(item.id==='dive')effect='Hold Down in midair to dive.';
-    p3Message=item.name+' installed. '+effect;
+    p3Message=item.id==='scoop'?'Scoop installed.':item.name+' installed. '+effect;
     p3Open('rig',true,null,item);
   }
   function p3Close() {
@@ -86960,6 +87137,18 @@
       '<div class="hc-drill-copy"><p>'+row.detail+'</p><strong>The drill casing and hydraulic collars match the hull.</strong></div>';
   }
 
+  function p3ScoopPreview(row) {
+    var tier=upgrades.drillLevel;
+    function sample(scoop) {
+      var name=scoop?'Scoop':drillModel(tier).name;
+      return '<div><small>'+(scoop?'Collect':'Mine')+'</small>'+
+        '<canvas data-assembly="'+tier+'"'+(scoop?' data-scoop':'')+' width="460" height="280" role="img" aria-label="Miner with '+name+'"></canvas>'+
+        '<h3>'+name+'</h3></div>';
+    }
+    return '<div class="hc-drill-stage">'+sample(false)+p3Icon('arrow')+sample(true)+'</div>'+
+      '<div class="hc-drill-copy"><p>'+row.detail+'</p><strong>'+row.stat+'</strong></div>';
+  }
+
   function p3DrawDrills() {
     var bench=p3El.desk.querySelector('.hc-drill');
     bench.querySelectorAll('[data-head]').forEach(function(el){
@@ -86976,7 +87165,9 @@
       tools.forEach(function(el){
         var g=el.getContext('2d'),level=+el.dataset.assembly;
         g.clearRect(0,0,el.width,el.height);
-        drawShopDrill(g,level,el.width/2,el.height/2,el.width,el.height,turn*drillModel(level).spin*0.6-0.2,el.dataset.hull);
+        var scoop=el.hasAttribute('data-scoop');
+        var spin=scoop?turn*12:turn*drillModel(level).spin*0.6-0.2;
+        drawShopDrill(g,level,el.width/2,el.height/2,el.width,el.height,spin,el.dataset.hull,scoop);
       });
       if(animate&&t<1)requestAnimationFrame(paint);
     }
@@ -86996,11 +87187,11 @@
     var command=viewNext?'part-'+row.id:'order';
     var label=fitted?'Fully fitted':viewNext?'View '+(row.id==='pump'?row.name:'level '+(row.level+1)):'Install  ·  '+p3Price(row);
     var category=row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop';
-    var plating=row.id==='hull';
-    var art=plating?p3HullPreview(row,installed):p3Specimen(preview)+
+    var assembly=row.id==='hull'||row.id==='scoop';
+    var art=row.id==='scoop'?p3ScoopPreview(row):row.id==='hull'?p3HullPreview(row,installed):p3Specimen(preview)+
       '<div class="over">'+category+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+preview.name+'</h3><p>'+preview.detail+'</p>'+
       '<div class="hc-stat">'+(installed&&row.id!=='pump'&&row.id!=='dive'?'':preview.stat)+'</div>';
-    return left+(plating?'<article class="hc-drill">':'<article>')+'<div class="hc-preview">'+art+'</div>'+
+    return left+(assembly?'<article class="hc-drill">':'<article>')+'<div class="hc-preview">'+art+'</div>'+
       '<div class="hc-part-order"><button class="hc-buy" data-hc="'+command+'" '+(fitted||(!viewNext&&issue)?'disabled':'')+'>'+label+'</button>'+
       '<p class="hc-status" role="status">'+(p3Message||issue)+'</p></div></article></div>';
   }
@@ -87083,12 +87274,14 @@
       (note?'<p class="hc-status">'+note+'</p>':'')+'</article></div>';
   }
   function p3FieldBook() {
+    var scoopTip=upgrades.scoopLevel?(isMobile?'Tap Scoop to swap tools.':'F swaps the drill and Scoop.'):
+      'The Workshop sells the Scoop for $'+shop.scoop[0]+'. '+(isMobile?'Tap Scoop':'Press F')+' to switch tools.';
     if(!bathsOpenForTrade()&&!hollowsFound()&&!p3.oldTown)return '<div class="hc-pages starter"><article><small>First trips</small><h3>Follow the seam</h3>'+
       (isMobile?'<p>Start at the yellow arrows. Hold down on the pad to dig. Slide left or right to follow a seam. Hold up to fly back.</p>':
       '<p>Start at the yellow arrows. Hold S to bore down. Hold A or D against a wall to follow ore sideways. Hover over exposed ore to see its price. Space flies you back up.</p>')+
       '<h4>The red store</h4><p>Fly east from the shaft and land by the doors. '+(isMobile?'Tap Store.':'Press E or click Store.')+' Check the price of each stack, sell the haul, then compare parts. The '+drillModel(2).name+' costs '+cargoPrice(shop.drill[1])+'. The '+drillModel(DRUM_TIER).name+' comes at tier '+DRUM_TIER+'.</p>'+
       '<h4>Fuel</h4><p>Park under the pumps farther east for a free fill. The mark on the fuel gauge estimates what you need to fly home.</p></article>'+
-      '<article><small>Notebook</small>'+p3Btn('valley','Valley map','map','M')+'<h4>Explore</h4><p>'+(isMobile?'Tap Air and drag to blow powder or smoke. Tap Scoop to collect water or snow and Dump to empty the tank.':'Try Shift and aim the air hose at powder or smoke. F scoops water or snow. Right click to dump the tank. Z changes the zoom.')+'</p>'+
+      '<article><small>Notebook</small>'+p3Btn('valley','Valley map','map','M')+'<h4>Explore</h4><p>'+scoopTip+' Drive over water or snow to collect it. '+(isMobile?'Tap Dump to empty the tank. Tap Air and drag to blow powder or smoke.':'Right click to dump the tank. Hold Shift to blow air. Z changes the zoom.')+'</p>'+
       (millOpenForTrade()?'<h4>The sluice</h4><p>Loose dirt and stone now ride in a separate bin. Scoop 30 L from a pond and land on the high grate left of town. Fill the tank once. '+(isMobile?'Tap Dump':'Press P')+' to drop your load, then collect the pan. Add trays to catch more. The pump recirculates the water. You can also sell raw earth at the store.</p>':'')+
       '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
     var h=hollowsNext();
@@ -87107,13 +87300,13 @@
       '<h4>Drive & explore</h4><p>Hold down on the pad to dig, slide sideways to follow ore and hold up to fly. '+diveTip+' If you get stuck, tap Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Land by the red store and tap Store to sell ore, buy parts or restock. Refuel at the pumps. Land on the high grate to wash dirt or sell it raw at the store.</p>'+
       '<h4>Trace a route</h4><p>Tap Valley map to see your tunnels. With a winch fitted, tap Return on a ledge to leave a line. Ride back down from the map in town.</p>'+
-      '<h4>Play with water</h4><p>Tap Air and drag to push a wave across a pond. Tap Scoop to collect water or snow. Switch tanks by tapping the tank. Tap Dump to launch or equip a Jet and drag to spray.</p>'+
+      '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. Tap the tank to switch chambers. Tap Dump to launch or equip a Jet and drag to spray. Tap Air and drag to push a wave across a pond.</p>'+
       '<h4>Collect shells</h4><p>Every pearl gives a shell. Tap Baths in town to try the boiler and the tubs. Keep at least 40 L at 30–48°C for guests.</p></article></div>':
       '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to dig on contact. '+diveTip+' Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Land at the red store and press E to sell ore or buy parts. Keep coal to bring to the baths. The pumps farther right give free fuel. Sell raw earth or press P on the high grate to wash it. Y opens the spillway.</p>'+
       '<h4>Trace a route</h4><p>M maps your tunnels. Every pearl gives a shell. Fit the rescue winch, then press U on a ledge to lift your haul home. In town open M to ride back. A rescue in midair keeps the previous ledge. The red shop sells charges. Press 1 or 2 to drop one and back away.</p>'+
       (valley&&(valley.found.nursery||valley.found.turbine||valley.found.crossed)?'<h4>What the rig learned</h4><p>'+(valley.found.mend?'Rest against any soft slime underground to repair the hull. ':'Touch a slime in the Shell Beds. ')+(valley.found.turbine?'Dip into water underground to refill the tank. ':'')+(valley.found.crossed?'Starfall protects you from hard landings.':'')+'</p>':'')+
-      '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
+      '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet. Hold Shift to aim the air hose. Dig into wet rock to tap a spring.</p>'+
       '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. After '+BATH_VISIT.seconds+' seconds of soaking, each new guest pays $'+BATH_VISIT.pay+' and a shell, even while you mine.</p>'+
       '<div class="hc-stat">I   Cargo   ·   H   Hide HUD'+(p3.signal?'   ·   N   Pearl bearing':'')+'   ·   Esc   Pause</div></article></div>');
     return page;
@@ -87180,7 +87373,7 @@
       target=selectedPart;
       p3El.desk.querySelector('.hc-part-order .hc-status').scrollIntoView({block:'nearest',inline:'nearest'});
     }
-    if(page==='rig'&&(p3Tab==='drill'||p3Tab==='hull'))p3DrawDrills();
+    if(page==='rig'&&(p3Tab==='drill'||p3Tab==='hull'||p3Tab==='scoop'))p3DrawDrills();
     if(page==='rig'&&p3Tab==='drill'){
       var active=p3El.desk.querySelector('.hc-drill-rack [aria-pressed="true"]');
       if(active&&active.parentElement.scrollWidth>active.parentElement.clientWidth)active.scrollIntoView({block:'nearest',inline:'nearest'});

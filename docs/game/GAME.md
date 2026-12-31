@@ -42,7 +42,7 @@ Run `node tools/sluice-orientation-smoke.mjs` after rebuilding. It exercises
 the public page layout, changing toolbar height, rotation while paused and
 rotation during an active bathhouse hose gesture.
 
-Down always drills on contact. In midair the rig falls under gravity until
+With the drill mounted, Down drills on contact. In midair the rig falls under gravity until
 you install Downward thrusters for $300 in Outfit or the town Workshop.
 The purchase covers the mine and the Moon, survives recovery and resets
 on New Game. Saves from before v29.10.1 start with the part unfitted.
@@ -174,9 +174,12 @@ Guest-specific recipes and night-only opening hours are not implemented.
 See `BATHHOUSE_SERVICE.md` for controls, resource conservation, and verification.
 
 Surface construction lots and pearl production remain retired. Existing garden
-purchases are refunded and recovered water is stored at the bathhouse. The free
-scoop (`F`) collects below the rig while driving or flying; the liquid tool's
-current pouring controls live in `075-liquid-tool.js` and the Controls menu.
+purchases are refunded and recovered water is stored at the bathhouse.
+The Scoop costs $65 once at the red store under Workshop. Press F or tap Scoop
+to swap the drill for a suction hose that collects liquid, snow and resting
+visitors under the rig. Switch back to mine. Dump releases the load and
+returns the drill. Recovery keeps the purchase. New games and older saves
+start without the part. Older saves keep their tank contents and passenger.
 
 **Rig exhaust:** Store > Exhaust sells six selected smoke looks for in-game
 cash, plus Prismatic, the $25,000 rainbow look. Stock exhaust is free. Purchase

@@ -57,6 +57,7 @@
     { key: 'cargo',  name: 'CARGO BAY',      levelKey: 'cargoLevel',  costs: shop.cargo,  isSpecial: false, section: 0 },
     { key: 'booster',name: 'BOOSTER',        levelKey: 'boosterLevel',costs: shop.booster,isSpecial: false, section: 0 },
     { key: 'dive',   name: 'DOWNWARD THRUSTERS', levelKey: 'diveLevel', costs: shop.dive, isSpecial: true, section: 1 },
+    { key: 'scoop',  name: 'SCOOP', levelKey: 'scoopLevel', costs: shop.scoop, isSpecial: true, section: 1 },
     { key: 'heat',   name: 'HEATED DRILL',   levelKey: 'heatLevel',   costs: shop.heat,   isSpecial: true,  section: 1 },
     { key: 'shield', name: 'HEAT SHIELD',    levelKey: 'shieldLevel', costs: shop.shield, isSpecial: true,  section: 1 },
     { key: 'vert',   name: 'ROOF DRILL', levelKey: 'vertLevel',   costs: shop.vert,   isSpecial: true,  section: 1 },
@@ -80,6 +81,7 @@
     }
     if (k === 'booster') return 'More thrust for faster climbs and shorter stops above and below ground.';
     if (k === 'dive') return 'Hold Down in midair to descend faster. Keep holding to drill on landing.';
+    if (k === 'scoop') return (isMobile ? 'Tap Scoop' : 'Press F') + ' to swap the drill for a hose that lifts liquid, snow and resting visitors.';
     if (k === 'heat') return 'Cuts permafrost from 200 m and methane ice.';
     if (k === 'shield') return info.lvl === 0
       ? 'Cuts heat damage by 60% from 270 m down.'

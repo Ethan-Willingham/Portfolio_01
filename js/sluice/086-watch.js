@@ -399,6 +399,11 @@
     var run=watchRun;
     run.kick=Math.max(0,run.kick-dt);
     run.cut=Math.max(0,run.cut-dt);run.arm=Math.max(0,run.arm-dt);
+    if(siphonMounted()){
+      run.arm=run.impact=run.press=0;
+      run.target=null;
+      return;
+    }
     var e=watchNearest(x,y,47);
     if(e&&!run.cut&&!roverMode&&player.fuel>0){
       var dx=e.x-x,dy=e.y-y;

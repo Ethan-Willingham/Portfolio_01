@@ -266,11 +266,13 @@
     }
     if(isMobile&&p4Fan.touchArmed)return 'Drag to blow air · Tap Air to stow';
     if(!isMobile&&p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
-    if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   '+(bathsOpenForTrade()?(isMobile?'Tap Baths in town':'V  Bring to the baths'):'Dump to release');
+    if(siphon.dump)return 'Dumping load';
+    if(siphon.passenger)return p3Name(siphon.passenger.id)+' aboard   ·   '+(bathsOpenForTrade()?(isMobile?'Tap Baths in town':'V  Bring to the baths'):upgrades.scoopLevel?'Dump to release':'Fit the Scoop to release');
+    if(p3Jet.armed&&!upgrades.scoopLevel&&!siphonTotal())return siphonShopHint();
     if(p3Jet.armed)return isMobile?(!siphonTotal()?'Tap Scoop to fill the jet':'Drag to spray · Tap Jet to stow'):
       (p3Jet.cooling?'Snow cannon':'Hydrojet')+'    /    Hold to spray • X to stow'+(p3.pump>=2?(p3Jet.cooling?' • C thaw':' • C chill'):'');
-    if(siphon.equipped)return isMobile?(siphon.dump?'Dumping load':siphonTotal()?'Tap Dump to launch':'Drive over snow or water'):
-      'Scoop running   /   F to stow   ·   Right click to dump & launch';
+    if(siphon.equipped)return isMobile?'Tap Scoop again to drill':
+      'Scoop on   ·   F to drill   ·   Right click to dump and launch';
     if(!p3.hints)return '';
     var pad=pumpCue();
     if(pad)return pad;
@@ -451,13 +453,15 @@
     var waiting=bathGuests.filter(function(g){return !g.paid;}).length;
     p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?(isMobile?' ':' · ')+waiting:''));
     p3Lit(a.scoop,siphon.equipped);p3Lit(a.jet,p3Jet.armed);p3Lit(a.cold,p3Jet.cooling);
-    a.scoop.hidden=!millOpenForTrade()&&!siphon.equipped&&!siphonTotal()&&!siphon.passenger&&!(player.waterFrac>.02);
+    a.scoop.hidden=!upgrades.scoopLevel&&!atStoreCounter()&&!siphonTotal()&&!siphon.passenger&&!p3Jet.armed&&!(player.waterFrac>.02);
+    p3Text(a.scoop.querySelector('span'),upgrades.scoopLevel?'Scoop':'Scoop $'+shop.scoop[0]);
+    a.scoop.title=upgrades.scoopLevel?(siphon.equipped?'Switch back to the drill':'Swap the drill for the Scoop'):siphonShopHint();
     a.gate.hidden=!millOpenForTrade()||!p3AtGate()||!p3.cistern;
     p3Text(a.gate.querySelector('span'),(p3Gate?'Close':isMobile?'Gate':'Spillway')+(isMobile?'\n':' ')+Math.ceil(p3.cistern/100)+' L');
     p3Lit(a.gate,p3Gate);
     a.jet.hidden=!p3.pump;a.cold.hidden=!(p3.pump>=2 && p3Jet.armed);
     a.line.hidden=!p3.recall||d<1;a.line.disabled=p3.hold>0;
-    a.dump.hidden=!(siphonTotal()||siphon.passenger);
+    a.dump.hidden=!upgrades.scoopLevel||!(siphonTotal()||siphon.passenger);
     a.tank.hidden=!(siphonTotal()||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+Math.ceil(siphon.tank[siphon.selected]/100)+' L');

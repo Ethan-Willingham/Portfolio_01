@@ -442,6 +442,10 @@
       siphon.notice = 'Dumping the whole load.'; siphon.noticeT = 1;
       siphon.fx = [{ x: x + 20, y: y + 44, type: 2, t: 0.1, life: 0.3 },
         { x: x + 76, y: y - 40, type: 3, t: 0.17, life: 0.3 }];
+      ctx.save();
+      ctx.translate(x, y + PLAYER_H * .5);
+      drawMountedScoop(ctx, 7.9, -12.53, 6, 1.1, hullFinish());
+      ctx.restore();
       siphonDraw();
       ctx.setTransform(dpr, 0, 0, dpr, ox, oy);
       siphonHUD();

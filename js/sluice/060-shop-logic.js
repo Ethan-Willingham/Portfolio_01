@@ -47,6 +47,7 @@
       { key: 'cargo',  title: 'Cargo Bay',     desc: deltaDesc(cl, 'Ore slots', getMaxCargo, shop.cargo.length) + ' / Bulk: ' + paydirtCapacity() + (cl >= shop.cargo.length ? '' : ' to ' + paydirtCapacity(cl + 1)), level: cl, costs: shop.cargo },
       { key: 'booster',title: 'Booster',       desc: boosterDesc,                            level: bl, costs: shop.booster },
       { key: 'dive', title: 'Downward Thrusters', desc: 'Hold Down in midair to descend faster', level: upgrades.diveLevel, costs: shop.dive, special: true },
+      { key: 'scoop', title: 'Scoop', desc: 'Swap the drill for a suction hose', level: upgrades.scoopLevel, costs: shop.scoop, special: true },
       { key: 'heat',   title: 'Heated Drill',  desc: 'Cuts permafrost from 200 m and methane ice', level: upgrades.heatLevel,   costs: shop.heat,   special: true },
       { key: 'shield', title: 'Heat Shield',   desc: upgrades.shieldLevel === 0
                                                        ? 'Mk 1 cuts heat damage by 60% from 270 m'
@@ -137,6 +138,7 @@
     player.hull = getMaxHull();
     var label = item.title;
     if (item.key === 'heat') label = 'Heated Drill installed!';
+    else if (item.key === 'scoop') label = isMobile ? 'Scoop fitted. Tap Scoop to switch tools.' : 'Scoop fitted. Press F to switch tools.';
     else if (item.key === 'shield') label = 'Heat Shield Mk ' + upgrades.shieldLevel + ' installed!';
     else if (item.key === 'vert') label = 'Roof Drill installed!';
     else if (item.key === 'dive') {

@@ -17,19 +17,45 @@
   }
   function siphonTotal() { return siphon.tank.reduce(function (sum, n) { return sum + n; }, 0); }
   function siphonNotice(text) { siphon.notice = text; siphon.noticeT = 2.5; }
+  // Other controls share siphonAvailable(). Only the Scoop needs this part.
+  function siphonMounted() {
+    return !!(siphon.equipped || siphon.dump);
+  }
+  function siphonShopHint() {
+    return 'Buy the Scoop for $' + shop.scoop[0] + ' at the red store under Workshop.';
+  }
+  function siphonReady() {
+    if (!siphonAvailable() || siphon.dump) return false;
+    if (upgrades.scoopLevel) return true;
+    if (atStoreCounter()) { p3Tab = 'scoop'; p3Open('rig'); }
+    else showMsg(siphonShopHint(), false, SHOP_MSG);
+    return false;
+  }
+  function siphonMount(mode) {
+    p3Jet.armed = false; p3Jet.pointer = null;
+    // Leave the notch in the rock, but stop the cutter immediately.
+    drilling = null;
+    drillAnim.stroke = null;
+    player.drillGlideT = 0;
+    player.drillGlideDir = player.drillGlideLockX = player.drillGlideLockY = null;
+    siphonStop();
+    siphon.mode = mode;
+    siphon.equipped = true;
+  }
   function siphonToggle() {
-    p3Jet.armed=false; p3Jet.pointer=null;
-    if (siphon.dump) return;
-    var wasScooping = siphon.equipped && siphon.mode === 'suck';
-    siphonStop(); siphon.mode = 'suck'; siphon.equipped = !wasScooping;
-    if (siphon.equipped) siphonNotice('Scoop on. Drive or fly over liquid, snow and settled slimes.');
+    if (!siphonReady()) return;
+    if (siphon.equipped) {
+      siphonStop(); siphon.equipped = false;
+      return;
+    }
+    siphonMount('suck');
+    siphonNotice('Scoop on. Drive or fly over liquid, snow and settled slimes.');
   }
   function siphonDump() {
-    if (!siphonAvailable() || siphon.dump) return;
+    if (!siphonReady()) return;
     var total = siphonTotal();
     if (!total && !siphon.passenger) { siphonNotice('Tank empty. Scoop up a load first.'); return; }
-    p3Jet.armed=false; p3Jet.pointer=null;
-    siphonStop(); siphon.mode = 'dump'; siphon.equipped = true;
+    siphonMount('dump');
     siphon.dump = { initial: total, sent: 0, kick: 0, age: 0, blocked: 0, carry: 0, started: false };
     siphonNotice('Dumping the whole load.');
   }
@@ -141,7 +167,7 @@
     siphon.flow = 0;
     siphon.clock += dt;
     siphon.noticeT = Math.max(0, siphon.noticeT - dt);
-    var active = (siphon.equipped || siphon.dump) && siphonAvailable();
+    var active = siphonMounted() && siphonAvailable();
     if (!siphonAvailable()) siphonStop();
     siphon.power += ((active ? 1 : 0) - siphon.power) * (1 - Math.exp(-dt * (active ? 16 : 10)));
     for (var f = siphon.fx.length - 1; f >= 0; f--) {
@@ -183,8 +209,10 @@
   }
 
   function siphonDraw() {
-    if ((!siphon.equipped && !siphon.dump) || !siphonAvailable()) return;
+    if (!siphonMounted() || !siphonAvailable()) return;
     var a = siphonAim();
+    // The intake slides up on landing. Track its lip without changing pickup range.
+    a.ny = player.y + PLAYER_H + siphonMouthOffset();
     ctx.save(); ctx.lineCap = 'round';
     if (siphon.dump && siphon.dump.started && siphon.dump.age < 0.30) {
       var burst = siphon.dump.age / 0.30;
@@ -192,7 +220,7 @@
       ctx.lineWidth = 2.4 * (1 - burst); ctx.globalAlpha = 0.5 * (1 - burst);
       ctx.beginPath(); ctx.ellipse(a.nx, a.ny + 8 + burst * 14, 12 + burst * 35, 4 + burst * 10, 0, 0, Math.PI * 2); ctx.stroke();
     }
-    // No tool or reticle. Small curved gusts gather under the chassis.
+    // Small curved gusts gather at the intake.
     if (siphon.mode === 'suck' && siphonTotal() < siphon.capacity && siphon.power > 0.03) {
       ctx.strokeStyle = BLD.waterLight; ctx.lineWidth = 1.2;
       for (var w = 0; w < 7; w++) {

@@ -79,7 +79,7 @@
     shopScroll = 0;
     shopDrag = null;
     roverMode = null;
-    upgrades = { drillLevel: 1, fuelLevel: 1, hullLevel: 1, cargoLevel: 1, heatLevel: 0, shieldLevel: 0, vertLevel: 0, pumpLevel: 0, boosterLevel: 1, diveLevel: 0 };
+    upgrades = { drillLevel: 1, fuelLevel: 1, hullLevel: 1, cargoLevel: 1, heatLevel: 0, shieldLevel: 0, vertLevel: 0, pumpLevel: 0, boosterLevel: 1, diveLevel: 0, scoopLevel: 0 };
     maxCargo = getMaxCargo();
     maxFuel = getMaxFuel();
     if (typeof p3Reset === 'function') p3Reset();

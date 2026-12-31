@@ -11,6 +11,8 @@
     }
     var items=[
       component('drill','down','Drill','',''),
+      component('scoop','scoop','Scoop','Drive or fly over water, snow or a resting visitor to pick them up.',
+        isMobile?'Tap Scoop to switch between tools.':'Press F to switch between tools.'),
       {id:'pump',icon:'pump',name:['Hydrojet','Frost coil','Monsoon turbine','Monsoon turbine'][pump],
        detail:['Fire a continuous stream of anything in your tank. Hold and drag to sweep material, throw a visitor or build a waterfall. Includes a first fill.',
        'Freeze water as it leaves the nozzle. Make snowbanks underground, blast a tunnel full of powder, then scoop it back up.',
@@ -38,7 +40,7 @@
       items.push({id:'oil',name:'Oil pump',icon:'burst',detail:'Draw in crude and sell it at the store.',
         stat:[0,24,58,120][Math.min(3,oil+1)]+' gal',price:shop.pump[oil],shells:0,level:oil,top:3});
     }
-    var stock=['drill','cargo','fuel'];
+    var stock=['drill','cargo','fuel','scoop'];
     if(storeStockOpen())stock.push('hull','booster','dive');
     if(millOpenForTrade())stock.push('pump');
     if(bathsOpenForTrade()||p3.shells||p3.recall||p3.signal)stock.push('recall','signal');
@@ -80,7 +82,7 @@
     var effect=item.stat;
     if(item.id==='pump')effect=p3.pump===2?'Chiller on. Hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Hold to spray. X stows the nozzle.';
     if(item.id==='dive')effect='Hold Down in midair to dive.';
-    p3Message=item.name+' installed. '+effect;
+    p3Message=item.id==='scoop'?'Scoop installed.':item.name+' installed. '+effect;
     p3Open('rig',true,null,item);
   }
   function p3Close() {
@@ -168,6 +170,18 @@
       '<div class="hc-drill-copy"><p>'+row.detail+'</p><strong>The drill casing and hydraulic collars match the hull.</strong></div>';
   }
 
+  function p3ScoopPreview(row) {
+    var tier=upgrades.drillLevel;
+    function sample(scoop) {
+      var name=scoop?'Scoop':drillModel(tier).name;
+      return '<div><small>'+(scoop?'Collect':'Mine')+'</small>'+
+        '<canvas data-assembly="'+tier+'"'+(scoop?' data-scoop':'')+' width="460" height="280" role="img" aria-label="Miner with '+name+'"></canvas>'+
+        '<h3>'+name+'</h3></div>';
+    }
+    return '<div class="hc-drill-stage">'+sample(false)+p3Icon('arrow')+sample(true)+'</div>'+
+      '<div class="hc-drill-copy"><p>'+row.detail+'</p><strong>'+row.stat+'</strong></div>';
+  }
+
   function p3DrawDrills() {
     var bench=p3El.desk.querySelector('.hc-drill');
     bench.querySelectorAll('[data-head]').forEach(function(el){
@@ -184,7 +198,9 @@
       tools.forEach(function(el){
         var g=el.getContext('2d'),level=+el.dataset.assembly;
         g.clearRect(0,0,el.width,el.height);
-        drawShopDrill(g,level,el.width/2,el.height/2,el.width,el.height,turn*drillModel(level).spin*0.6-0.2,el.dataset.hull);
+        var scoop=el.hasAttribute('data-scoop');
+        var spin=scoop?turn*12:turn*drillModel(level).spin*0.6-0.2;
+        drawShopDrill(g,level,el.width/2,el.height/2,el.width,el.height,spin,el.dataset.hull,scoop);
       });
       if(animate&&t<1)requestAnimationFrame(paint);
     }
@@ -204,11 +220,11 @@
     var command=viewNext?'part-'+row.id:'order';
     var label=fitted?'Fully fitted':viewNext?'View '+(row.id==='pump'?row.name:'level '+(row.level+1)):'Install  ·  '+p3Price(row);
     var category=row.id==='pump'?'Pressure tools':row.id==='signal'||row.id==='recall'?'Shellworks':'Workshop';
-    var plating=row.id==='hull';
-    var art=plating?p3HullPreview(row,installed):p3Specimen(preview)+
+    var assembly=row.id==='hull'||row.id==='scoop';
+    var art=row.id==='scoop'?p3ScoopPreview(row):row.id==='hull'?p3HullPreview(row,installed):p3Specimen(preview)+
       '<div class="over">'+category+'   /   '+row.level+' of '+row.top+' fitted</div><h3>'+preview.name+'</h3><p>'+preview.detail+'</p>'+
       '<div class="hc-stat">'+(installed&&row.id!=='pump'&&row.id!=='dive'?'':preview.stat)+'</div>';
-    return left+(plating?'<article class="hc-drill">':'<article>')+'<div class="hc-preview">'+art+'</div>'+
+    return left+(assembly?'<article class="hc-drill">':'<article>')+'<div class="hc-preview">'+art+'</div>'+
       '<div class="hc-part-order"><button class="hc-buy" data-hc="'+command+'" '+(fitted||(!viewNext&&issue)?'disabled':'')+'>'+label+'</button>'+
       '<p class="hc-status" role="status">'+(p3Message||issue)+'</p></div></article></div>';
   }
@@ -291,12 +307,14 @@
       (note?'<p class="hc-status">'+note+'</p>':'')+'</article></div>';
   }
   function p3FieldBook() {
+    var scoopTip=upgrades.scoopLevel?(isMobile?'Tap Scoop to swap tools.':'F swaps the drill and Scoop.'):
+      'The Workshop sells the Scoop for $'+shop.scoop[0]+'. '+(isMobile?'Tap Scoop':'Press F')+' to switch tools.';
     if(!bathsOpenForTrade()&&!hollowsFound()&&!p3.oldTown)return '<div class="hc-pages starter"><article><small>First trips</small><h3>Follow the seam</h3>'+
       (isMobile?'<p>Start at the yellow arrows. Hold down on the pad to dig. Slide left or right to follow a seam. Hold up to fly back.</p>':
       '<p>Start at the yellow arrows. Hold S to bore down. Hold A or D against a wall to follow ore sideways. Hover over exposed ore to see its price. Space flies you back up.</p>')+
       '<h4>The red store</h4><p>Fly east from the shaft and land by the doors. '+(isMobile?'Tap Store.':'Press E or click Store.')+' Check the price of each stack, sell the haul, then compare parts. The '+drillModel(2).name+' costs '+cargoPrice(shop.drill[1])+'. The '+drillModel(DRUM_TIER).name+' comes at tier '+DRUM_TIER+'.</p>'+
       '<h4>Fuel</h4><p>Park under the pumps farther east for a free fill. The mark on the fuel gauge estimates what you need to fly home.</p></article>'+
-      '<article><small>Notebook</small>'+p3Btn('valley','Valley map','map','M')+'<h4>Explore</h4><p>'+(isMobile?'Tap Air and drag to blow powder or smoke. Tap Scoop to collect water or snow and Dump to empty the tank.':'Try Shift and aim the air hose at powder or smoke. F scoops water or snow. Right click to dump the tank. Z changes the zoom.')+'</p>'+
+      '<article><small>Notebook</small>'+p3Btn('valley','Valley map','map','M')+'<h4>Explore</h4><p>'+scoopTip+' Drive over water or snow to collect it. '+(isMobile?'Tap Dump to empty the tank. Tap Air and drag to blow powder or smoke.':'Right click to dump the tank. Hold Shift to blow air. Z changes the zoom.')+'</p>'+
       (millOpenForTrade()?'<h4>The sluice</h4><p>Loose dirt and stone now ride in a separate bin. Scoop 30 L from a pond and land on the high grate left of town. Fill the tank once. '+(isMobile?'Tap Dump':'Press P')+' to drop your load, then collect the pan. Add trays to catch more. The pump recirculates the water. You can also sell raw earth at the store.</p>':'')+
       '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
     var h=hollowsNext();
@@ -315,13 +333,13 @@
       '<h4>Drive & explore</h4><p>Hold down on the pad to dig, slide sideways to follow ore and hold up to fly. '+diveTip+' If you get stuck, tap Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Land by the red store and tap Store to sell ore, buy parts or restock. Refuel at the pumps. Land on the high grate to wash dirt or sell it raw at the store.</p>'+
       '<h4>Trace a route</h4><p>Tap Valley map to see your tunnels. With a winch fitted, tap Return on a ledge to leave a line. Ride back down from the map in town.</p>'+
-      '<h4>Play with water</h4><p>Tap Air and drag to push a wave across a pond. Tap Scoop to collect water or snow. Switch tanks by tapping the tank. Tap Dump to launch or equip a Jet and drag to spray.</p>'+
+      '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. Tap the tank to switch chambers. Tap Dump to launch or equip a Jet and drag to spray. Tap Air and drag to push a wave across a pond.</p>'+
       '<h4>Collect shells</h4><p>Every pearl gives a shell. Tap Baths in town to try the boiler and the tubs. Keep at least 40 L at 30–48°C for guests.</p></article></div>':
       '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to dig on contact. '+diveTip+' Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Land at the red store and press E to sell ore or buy parts. Keep coal to bring to the baths. The pumps farther right give free fuel. Sell raw earth or press P on the high grate to wash it. Y opens the spillway.</p>'+
       '<h4>Trace a route</h4><p>M maps your tunnels. Every pearl gives a shell. Fit the rescue winch, then press U on a ledge to lift your haul home. In town open M to ride back. A rescue in midair keeps the previous ledge. The red shop sells charges. Press 1 or 2 to drop one and back away.</p>'+
       (valley&&(valley.found.nursery||valley.found.turbine||valley.found.crossed)?'<h4>What the rig learned</h4><p>'+(valley.found.mend?'Rest against any soft slime underground to repair the hull. ':'Touch a slime in the Shell Beds. ')+(valley.found.turbine?'Dip into water underground to refill the tank. ':'')+(valley.found.crossed?'Starfall protects you from hard landings.':'')+'</p>':'')+
-      '<h4>Play with water</h4><p>Hold Shift and aim the air hose. Try pushing a wave across the west pond or clearing a snowdrift. Dig into wet rock to tap a spring. F scoops water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet.</p>'+
+      '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet. Hold Shift to aim the air hose. Dig into wet rock to tap a spring.</p>'+
       '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. After '+BATH_VISIT.seconds+' seconds of soaking, each new guest pays $'+BATH_VISIT.pay+' and a shell, even while you mine.</p>'+
       '<div class="hc-stat">I   Cargo   ·   H   Hide HUD'+(p3.signal?'   ·   N   Pearl bearing':'')+'   ·   Esc   Pause</div></article></div>');
     return page;
@@ -388,7 +406,7 @@
       target=selectedPart;
       p3El.desk.querySelector('.hc-part-order .hc-status').scrollIntoView({block:'nearest',inline:'nearest'});
     }
-    if(page==='rig'&&(p3Tab==='drill'||p3Tab==='hull'))p3DrawDrills();
+    if(page==='rig'&&(p3Tab==='drill'||p3Tab==='hull'||p3Tab==='scoop'))p3DrawDrills();
     if(page==='rig'&&p3Tab==='drill'){
       var active=p3El.desk.querySelector('.hc-drill-rack [aria-pressed="true"]');
       if(active&&active.parentElement.scrollWidth>active.parentElement.clientWidth)active.scrollIntoView({block:'nearest',inline:'nearest'});

@@ -389,6 +389,7 @@
     if (p.upgrades) upgrades = p.upgrades;
     if (upgrades.boosterLevel == null) upgrades.boosterLevel = 1;  // forward-compat
     if (upgrades.diveLevel == null) upgrades.diveLevel = 0;  // pre-v29.10.1 rigs
+    if (upgrades.scoopLevel == null) upgrades.scoopLevel = 0;  // Keep the old tank and its contents.
     teleporters = p.teleporters || 0;
     balloons = p.balloons || 0;
     bombsSmall = p.bombsSmall || 0;

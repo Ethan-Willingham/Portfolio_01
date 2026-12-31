@@ -435,7 +435,8 @@
     if (!right && p3Jet.armed && siphonAvailable() && !isInDpadZone(x, y) && y < screenH * worldScale) {
       if (p3Jet.pointer !== null) return;
       p3Jet.x=x; p3Jet.y=y; p3Jet.pointer=id;
-      if (!siphonTotal()) showMsg(isMobile ? 'Tap Scoop and drive over water or snow.' : 'Empty nozzle. Press F and drive over water or snow.');
+      if (!siphonTotal()) showMsg(!upgrades.scoopLevel ? siphonShopHint() :
+        isMobile ? 'Tap Scoop and drive over water or snow.' : 'Empty nozzle. Press F and drive over water or snow.');
       return;
     }
     // Visible soft residents own a direct grab ahead of the building behind

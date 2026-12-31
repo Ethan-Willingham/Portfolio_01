@@ -8,6 +8,8 @@ function fn(src, name) {
   return src.slice(a, src.indexOf('\n  }', a) + 4);
 }
 const s = { Math, Number, isFinite, window: {},
+  p3Jet: {}, drillAnim: {}, upgrades: {scoopLevel:0}, shop: {scoop:[65]},
+  atStoreCounter: () => false, SHOP_MSG: {}, showMsg(text) { s.lastHint=text; },
   PERF_SNOW_ONLY: false,
   LIQUID_MAX_PARTICLES: 40000, LIQUID_OPS_MAX: 300000, LIQUID_CELL: 2.5, LIQUID_PDELTA: 0.5,
   LIQUID_DENSITY: 4, TILE: 32, PLAYER_W: 22, PLAYER_H: 26,
@@ -46,6 +48,16 @@ function flight(load) {
   assert(!s.siphon.equipped && !s.siphon.dump,'scoop stays off after dumping');
   return peak;
 }
+reset([4000,0,0,0,0,0]);
+s.drilling={timer:1};s.drillAnim.stroke={};
+s.siphonKey({key:'f'});s.siphonDump();
+assert(!s.siphonMounted() && s.drilling && s.lastHint.includes('$65'), 'unfitted tool leaves the drill alone');
+assert.equal(s.siphonTotal(),4000,'unfitted tool leaves existing tank contents intact');
+s.upgrades.scoopLevel=1;
+s.siphonKey({key:'f'});
+assert(s.siphonMounted() && !s.drilling && !s.drillAnim.stroke,'mounting interrupts a cut');
+s.siphonKey({key:'f',repeat:true});assert(s.siphonMounted(),'key repeat cannot toggle again');
+s.siphonToggle();assert(!s.siphonMounted(),'the drill returns when stowed');
 const full=flight([4000,1000,4000,3000,4000]), small=flight([4000,0,0,0,0]);
 assert(full>110 && small>15 && small<full,'full load launches higher than a small load');
 reset([16000,0,0,0,0]);s.siphonDump();const burst=s.siphon.dump;

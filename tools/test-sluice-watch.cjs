@@ -20,8 +20,8 @@ const s=vm.createContext({
   saveNow(reason){ s.saves.push(reason); },endGame(info){ s.gameOver=true; s.death=info; }
 });
 const collision=read('070-collision-liquids');
-vm.runInContext(collision.slice(0,collision.indexOf('  // ----- Surface fireplace')),s);
-for(const file of ['061-store','086-watch-break','086-watch-crew','086-watch-path','086-watch-pool','086-watch'])
+vm.runInContext(collision.slice(0,collision.indexOf('  var chimneyCapDropT')),s);
+for(const file of ['061-store','075-liquid-tool','086-watch-break','086-watch-crew','086-watch-path','086-watch-pool','086-watch'])
   vm.runInContext(read(file),s,{filename:file});
 const air=(c,r)=>s.world[r][c]=null;
 const place=depth=>{s.player.y=(sky+depth)*tile-s.PLAYER_H;};
@@ -131,7 +131,11 @@ let e=foe(24);
 s.keys.a=true;s.watchCutter(.1,x,y);assert.equal(e.hp,e.maxHp);
 s.keys={};s.dpad.right=true;s.player.fuel=0;
 s.watchCutter(.1,x,y);assert.equal(e.hp,e.maxHp);
-s.player.fuel=10;s.watchCutter(.1,x,y);assert.equal(e.hp,0);
+s.player.fuel=10;s.watchCutter(.02,x,y);assert(s.watchRun.impact>0);
+s.siphon.equipped=true;s.watchCutter(.5,x,y);
+assert.equal(e.hp,e.maxHp,'switching to the Scoop cancels the strike');
+s.watchCutter(.1,x,y);assert.equal(e.hp,e.maxHp,'the intake cannot ram a target');
+s.siphon.equipped=false;s.watchCutter(.1,x,y);assert.equal(e.hp,0);
 s.watchHit(e,12,x,y,'blast');assert.equal(w.plates,1,'no double credit');
 s.dpad.right=false;s.watchRun.grace=0;s.player.hull=1;foe(18);tick(38);
 assert(s.gameOver);assert.equal(s.death.type,'swarm');assert.equal(s.death.foe,'roach');

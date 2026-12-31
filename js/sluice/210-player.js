@@ -696,6 +696,22 @@
     // the chassis bank so the arm remains physically bolted to the rig.
     // Anchor the drill to the same solved pose used by the body above.
     var pivotWorld = cabWorldPoint(17.8, 15.2);
+    if (siphonMounted()) {
+      var cx = player.renderX + PLAYER_W * .5, feet = player.renderY + PLAYER_H;
+      // Fold the pump against the cab as the tool reaches a shaft wall.
+      var edge = pivotWorld.x + player.dir * 15;
+      var col = Math.floor(edge / TILE);
+      var room = liquidWorldSolidAt(edge, pivotWorld.y + 3) ?
+        Math.max(PLAYER_W * .5, player.dir * ((player.dir > 0 ? col : col + 1) * TILE - cx)) : Infinity;
+      var turn = combatReduceMotion ? 0 : siphon.dump ? -siphon.dump.age * 17 : siphon.clock * 8;
+      ctx.save();
+      ctx.translate(cx + shakeX, feet + shakeY);
+      ctx.scale(player.dir, 1);
+      drawMountedScoop(ctx, (pivotWorld.x - cx) * player.dir, pivotWorld.y - feet,
+        siphonMouthOffset(), turn, hullFinish(), room);
+      ctx.restore();
+      return;
+    }
     var pivotWorldX = pivotWorld.x + shakeX;
     var pivotWorldY = pivotWorld.y + shakeY;
     var armAngle = drillAnim.angle + (drillAnim.stroke ? 0 : bodyTilt);

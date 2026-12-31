@@ -108,8 +108,10 @@ assert.equal(docked.profile.money,1000);
 assert.equal(docked.cargo.length,1, 'Docking unwashed material does not sell ore in the bulk model');
 restore(docked,true);
 assert.equal(c.upgrades.diveLevel,0,'Older rigs start without downward thrusters');
+assert.equal(c.upgrades.scoopLevel,0,'Older rigs start without a fitted Scoop');
 assert.equal(c.upgrades.cargoLevel,3,'Existing gear survives the upgrade migration');
 c.upgrades.diveLevel=1;
+c.upgrades.scoopLevel=1;
 assert.equal(c.world[1][1].type,'stone');
 assert.equal(c.terrainClearedKinds['2:1'],'stone');
 
@@ -139,6 +141,7 @@ assert.equal(mid.paydirt.stored['river-gravel'],0);
 assert.equal(mid.paydirt.pending.more.length,1);
 restore(mid,true);
 assert.equal(c.upgrades.diveLevel,1,'Fitted thrusters survive a reload');
+assert.equal(c.upgrades.scoopLevel,1,'A fitted Scoop survives a reload');
 assert.equal(c.paydirt.water,3000);
 assert.equal(c.paydirt.trays,4);
 assert.equal(c.washBed.trays.length,4);
@@ -221,6 +224,7 @@ assert.equal(c.money,dead.profile.money,'Repeated death saves cannot charge twic
 c.gameOver=false;
 restore(dead);
 assert.equal(c.upgrades.diveLevel,1,'Death preserves fitted thrusters');
+assert.equal(c.upgrades.scoopLevel,1,'Death preserves the Scoop');
 assert.equal(c.paydirtUsed(),0);
 assert.equal(c.paydirtStored(),beforeDeathStored);
 assert.equal(c.paydirt.stored.shale,5);

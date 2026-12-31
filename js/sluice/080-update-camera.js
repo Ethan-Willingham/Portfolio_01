@@ -471,7 +471,7 @@
     // one continuous grind instead of re-spinning up per tile.
     if (drillSfxActive && !drilling) {
       drillSfxStopT += dt;
-      if (drillSfxStopT > 0.35) {
+      if (siphonMounted() || drillSfxStopT > 0.35) {
         var _ssfx = drillSfx();
         if (_ssfx) _ssfx.stop();
         drillSfxActive = false;
@@ -1204,11 +1204,13 @@
     if (moveD && player.onGround && (playerRestingOnChimneyCap(player.x, player.y) || playerOnSluicePlatform())) {
       chimneyCapDropT = 0.3;
     }
+    // The Scoop can still steer down into an open shaft, but can't cut a new one.
+    var drillFitted = !siphonMounted();
     if (moveD && player.onGround && !drilling && player.drillCooldownT <= 0) {
       var pr = Math.floor((player.y + PLAYER_H + 2) / TILE);
       var pc = Math.floor((player.x + PLAYER_W / 2) / TILE);
       var t_d = getTileObj(pr, pc);
-      if (t_d) {
+      if (t_d && drillFitted) {
         var blockReason = drillBlockReason(t_d, pr);
         if (blockReason) {
           if (t_d.type === 'greatseam' && typeof seamExtract === 'function') { seamExtract(pr, pc); }
@@ -1218,7 +1220,7 @@
           resetFlightBank();
           if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
-      } else if (!moveU && !moveL && !moveR && !player.onJello && playerHasFootSupport(player.x, player.y)) {
+      } else if (!t_d && !moveU && !moveL && !moveR && !player.onJello && playerHasFootSupport(player.x, player.y)) {
         // Down alone asks to enter an open shaft. A tread still on the
         // edge can otherwise leave gravity waiting indefinitely.
         var centerX = pc * TILE + (TILE - PLAYER_W) / 2;
@@ -1229,7 +1231,7 @@
         }
       }
     }
-    if (moveL && player.onGround && !drilling && player.drillCooldownT <= 0) {
+    if (drillFitted && moveL && player.onGround && !drilling && player.drillCooldownT <= 0) {
       var pr2 = Math.floor((player.y + PLAYER_H / 2) / TILE);
       var pc2 = Math.floor((player.x - 2) / TILE);
       var t_l = getTileObj(pr2, pc2);
@@ -1254,7 +1256,7 @@
         }
       }
     }
-    if (moveR && player.onGround && !drilling && player.drillCooldownT <= 0) {
+    if (drillFitted && moveR && player.onGround && !drilling && player.drillCooldownT <= 0) {
       var pr3 = Math.floor((player.y + PLAYER_H / 2) / TILE);
       var pc3 = Math.floor((player.x + PLAYER_W + 2) / TILE);
       var t_r = getTileObj(pr3, pc3);
@@ -1280,7 +1282,7 @@
     // ----- Change 6: Vertical drill (drill upward) -----
     // Requires the upgrade. Triggers when player holds Up while their head
     // is touching a solid tile above (ceiling contact).
-    if (moveU && upgrades.vertLevel >= 1 && player.onCeiling && !drilling && player.drillCooldownT <= 0) {
+    if (drillFitted && moveU && upgrades.vertLevel >= 1 && player.onCeiling && !drilling && player.drillCooldownT <= 0) {
       var pr4 = Math.floor((player.y - 2) / TILE);
       var pc4 = Math.floor((player.x + PLAYER_W / 2) / TILE);
       var t_u = getTileObj(pr4, pc4);

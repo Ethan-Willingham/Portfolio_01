@@ -295,6 +295,92 @@
     g.restore();
   }
 
+  // The suction bell rides just clear of the ground. Both ends of the
+  // lip must clear a ledge before the hose can pay out the full length.
+  function siphonMouthOffset() {
+    if (player.onGround) return -1.8;
+    var feet = player.y + PLAYER_H, cx = player.x + PLAYER_W * 0.5;
+    var travel = 9;
+    while (travel > 0 && (liquidWorldSolidAt(cx - 8, feet + travel) ||
+        liquidWorldSolidAt(cx + 8, feet + travel))) travel--;
+    return travel - 1.8;
+  }
+
+  // The origin is the centre of the tracks at ground level. A hinged
+  // pump fits the drill pin. The intake stays level when the cab banks.
+  function drawMountedScoop(g, pinX, pinY, mouth, turn, finish, room) {
+    var ink = '#0b1115', steel = boreMetals[2], aqua = hullFinishes[7];
+    var px = Math.min(pinX + 8.4, room == null ? Infinity : room - 6.5);
+    var py = Math.min(-7, pinY + 2.8);
+    var neck = mouth - 5;
+    g.save();
+    g.lineCap = g.lineJoin = 'round';
+    // A short cast elbow attaches the pump to the same collar as the ram.
+    g.beginPath(); g.moveTo(pinX, pinY); g.lineTo(px, py);
+    g.strokeStyle = ink; g.lineWidth = 5.6; g.stroke();
+    g.strokeStyle = finish.shade; g.lineWidth = 4; g.stroke();
+    g.strokeStyle = finish.light; g.lineWidth = 1.6; g.stroke();
+    g.fillStyle = ink; g.beginPath(); g.arc(pinX, pinY, 1.5, 0, Math.PI * 2); g.fill();
+    g.fillStyle = steel[3]; g.beginPath(); g.arc(pinX, pinY, 0.95, 0, Math.PI * 2); g.fill();
+
+    // A ribbed return hose bends back under the cab to the suction bell.
+    g.beginPath(); g.moveTo(0, neck);
+    g.bezierCurveTo(0, neck - 6.5, px - 1.6, py + 7.5, px, py);
+    g.strokeStyle = ink; g.lineWidth = 5.3; g.stroke();
+    g.strokeStyle = steel[1]; g.lineWidth = 3.8; g.stroke();
+    g.lineCap = 'butt'; g.setLineDash([1.1, 1.2]);
+    g.strokeStyle = steel[2]; g.lineWidth = 4; g.stroke();
+    g.setLineDash([]);
+    g.strokeStyle = aqua.edge; g.lineWidth = 2.2; g.stroke();
+    g.strokeStyle = aqua.light; g.lineWidth = 1; g.stroke();
+
+    // Spun metal hood with a wide rolled rim and recessed intake.
+    g.save(); g.translate(0, mouth);
+    g.scale(.86 + .14 * mtnEase(-1.8, 7.2, mouth), 1);
+    var bell = g.createLinearGradient(-8, 0, 8, 0);
+    bell.addColorStop(0, aqua.base); bell.addColorStop(.28, aqua.shade);
+    bell.addColorStop(.4, aqua.light); bell.addColorStop(.51, aqua.paint);
+    bell.addColorStop(.76, aqua.edge); bell.addColorStop(1, aqua.shade);
+    g.beginPath(); g.moveTo(-2.6, -5.8); g.lineTo(2.6, -5.8);
+    g.quadraticCurveTo(3.7, -3.7, 8, -2); g.lineTo(8, 0);
+    g.lineTo(-8, 0); g.lineTo(-8, -2); g.quadraticCurveTo(-3.7, -3.7, -2.6, -5.8);
+    g.closePath(); g.strokeStyle = ink; g.lineWidth = 1.6; g.stroke();
+    g.fillStyle = bell; g.fill();
+    g.fillStyle = ink; g.fillRect(-3.2, -6.8, 6.4, 1.9);
+    g.fillStyle = steel[2]; g.fillRect(-2.8, -6.5, 5.6, 1.15);
+    g.fillStyle = steel[4]; g.fillRect(-2.1, -6.5, 1.5, 1.15);
+    g.fillStyle = steel[2]; roundRect(g, -8.5, -2.3, 17, 3.4, 1.4, true);
+    g.lineWidth = .85; g.stroke();
+    g.fillStyle = steel[4]; g.fillRect(-7.5, -2.1, 11, .65);
+    g.fillStyle = ink; roundRect(g, -7.45, -.98, 14.9, 1.78, .89, true);
+    g.fillStyle = aqua.light; g.fillRect(-5.8, -.57, 11.6, .68);
+    g.restore();
+
+    // Reversing the pump for a dump turns the vanes the other way.
+    g.translate(px, py);
+    g.fillStyle = drillEnamel(g, finish, 5.8);
+    g.beginPath(); g.arc(0, 0, 5.8, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = ink; g.lineWidth = 1.1; g.stroke();
+    g.fillStyle = ink; g.beginPath(); g.arc(0, 0, 4.47, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = steel[3]; g.lineWidth = .63; g.stroke();
+    for (var bolt = 0; bolt < 4; bolt++) {
+      var bx = bolt % 2 ? -3.55 : 3.55, by = bolt < 2 ? -3.55 : 3.55;
+      g.fillStyle = ink; g.fillRect(bx - .39, by - .31, .87, .92);
+      g.fillStyle = steel[4]; g.fillRect(bx - .43, by - .51, .7, .65);
+    }
+    g.rotate(turn);
+    for (var blade = 0; blade < 3; blade++) {
+      g.beginPath(); g.moveTo(0, -.36);
+      g.quadraticCurveTo(1.6, -2.2, 3.15, -1.95);
+      g.quadraticCurveTo(3.9, -1, 3.75, .2);
+      g.quadraticCurveTo(1.8, -.58, .6, .74);
+      g.fillStyle = blade ? aqua.paint : aqua.light; g.fill();
+      g.rotate(Math.PI * 2 / 3);
+    }
+    g.fillStyle = steel[4]; g.beginPath(); g.arc(0, 0, 1.05, 0, Math.PI * 2); g.fill();
+    g.restore();
+  }
+
   // Locate both clevises on the sprung hull. They stay put when the
   // shield turns. The bench uses the same holes on its level, parked cab.
   function drillRamMounts(reach, angle, axis, radius, pivot) {

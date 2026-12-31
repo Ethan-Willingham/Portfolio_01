@@ -11,7 +11,8 @@ The small striped grate beside the high tank is a one-way landing. Fly up
 through it and descend onto it. Down drops through. Wide zoom frames the rack
 on landing. Close zoom remains available for following individual grains.
 
-1. Scoop water from a pond with F or Scoop. Land and press P, tap Fill tank
+1. Fit the $65 Scoop in the Workshop. Press F or tap Scoop to switch tools,
+   then drive over a pond to collect water. Land and press P, tap Fill tank
    or click the left stick. Partial fills count. Only water transfers, up to
    30 L. The pump starts at full charge and runs even with an empty bin.
 2. Drill or blast dirt and stone. The bin holds 36, 54, 80, 112, 164, 240 or

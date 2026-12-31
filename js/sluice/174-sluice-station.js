@@ -36,8 +36,10 @@
   function sluiceGuide() {
     var deck=sluicePlatform();
     if (!deck) return millClosedHint();
-    if (paydirt.water<WASH_CAPACITY && !siphon.tank[0] && !paydirt.pending)
+    if (paydirt.water<WASH_CAPACITY && !siphon.tank[0] && !paydirt.pending) {
+      if (!upgrades.scoopLevel) return siphonShopHint();
       return (isMobile?'Tap Scoop':'F to scoop')+'  ·  Bring '+Math.ceil((WASH_CAPACITY-paydirt.water)/100)+' L of pond water to the high grate left of town.';
+    }
     var dx=deck.x+deck.w*.5-player.x-PLAYER_W/2;
     return Math.abs(dx)<deck.w*.5 ? 'Land on the grate beside the high tank.' :
       'Fly '+Math.ceil(Math.abs(dx)/TILE)+' m '+(dx<0?'left':'right')+' and land beside the high tank.';
@@ -145,7 +147,8 @@
     d.action.disabled=full && (!!(p && !ready) || (!n && !p && !sluicePreview));
     p3Text(d.title,paydirt.trays+' trays  ·  '+(full?'30 L':Number((paydirt.water/100).toFixed(1))+' / 30 L'));
     p3Text(d.detail,p ? washCount(p,true)+' / '+washCount(p,false)+' caught' :
-      full ? (n?'Water running':'Drill for earth') : siphon.tank[0] ? Math.ceil(siphon.tank[0]/100)+' L aboard' : 'Scoop pond water');
+      full ? (n?'Water running':'Drill for earth') : siphon.tank[0] ? Math.ceil(siphon.tank[0]/100)+' L aboard' :
+      upgrades.scoopLevel ? 'Scoop pond water' : 'Scoop $'+shop.scoop[0]+' at store');
     d.add.hidden=!!p || paydirt.trays>=5;
     d.add.disabled=money<cost;
     p3Text(d.add,'+ Tray  $'+cost.toLocaleString());

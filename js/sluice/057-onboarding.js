@@ -54,7 +54,9 @@
       if (isMobile) return 'Tap the shop building for rig upgrades.';
       return 'At the shop door, press E for rig upgrades.';
     }
-    if (step === 3) return 'Scoop 30 L of water. Land on the grate beside the high tank left of town.';
+    if (step === 3) return upgrades.scoopLevel ?
+      'Scoop 30 L of water. Land on the grate beside the high tank left of town.' :
+      'Fit the Scoop for $'+shop.scoop[0]+' in the Workshop. The sluice needs 30 L of pond water.';
     return '';
   }
 

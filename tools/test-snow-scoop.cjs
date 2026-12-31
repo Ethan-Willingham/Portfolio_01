@@ -21,7 +21,7 @@ const s = {
   introPhase: 'done', gamePaused: false, gameOver: false, gameWon: false,
   shopOpen: false, shopState: 'closed', ledgerOpen: false, cargoManifestOpen: false,
   itemWheel: { open: false }, bathMode: false, skySlimeCapture: () => null,
-  sfxPlay: noop, drilling: null, p3: { pump: 0 }, p3Jet: { armed: false, pointer: null }
+  sfxPlay: noop, drilling: null, drillAnim: {}, upgrades: { scoopLevel: 1 }, p3: { pump: 0 }, p3Jet: { armed: false, pointer: null }
 };
 for (const key of arrays) s[key] = [];
 s.addLiquidParticle = (type, x, y, vx, vy, origin = 0) => {
@@ -95,7 +95,7 @@ assert.equal(Object.keys(s.mineralLiquidSave().parked).length, 0, 'released snow
 // transfer loops, so adding a catalog entry cannot leave it behind in the tank.
 reset();
 dense(5, 1015, 114); dense(5, 1018, 114); dense(0, 1020, 114); powder(1016, 116);
-s.siphon.equipped = true; s.siphon.power = 1;
+s.siphonToggle(); s.siphon.power = 1;
 s.siphonTick(.1);
 assert.deepEqual(Array.from(s.siphon.tank), [1, 0, 0, 0, 0, 3]);
 assert.equal(s.siphonTotal(), 4);
