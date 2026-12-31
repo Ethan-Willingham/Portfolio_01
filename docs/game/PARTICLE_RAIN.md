@@ -102,6 +102,12 @@ the bank is more than 256 pixels away, so turning near the shore keeps the
 same water in motion. A breach, other liquids or an older lake without a
 bed profile keeps the wider solver window. Loose rain, mobile streaming
 and the desktop CPU refill budget keep their existing margins and limits.
+Approaching from above or below brings the bed and surface into the
+streaming window together. When a whole, sealed lake of rainwater returns
+in one scan, the deeper rows start closer together to account for the
+weight of water above them. The stored count sets the waterline, including
+after scooping. Live water, mixed liquids and breached lakes keep their
+positions. No settling steps run during travel.
 Run `node tools/perf/rain-lake-streaming.mjs` to check conservation on
 approach, departure, scooping, pouring and mining through a bank.
 

@@ -18,6 +18,8 @@ const fixture = new Function('isMobile', 'liquidWGPU', `
   const computeSunElevation = () => -1, timeOfDay = 0;
   const SINGLE_TOWN = true, TILE = 32, SKY_ROWS = 4, COLS = 320, TOTAL_ROWS = 16, DECK_CENTER_COL = 159;
   const LIQUID_CELL = 2.5, LIQUID_PDELTA = 0.5, LIQUID_MAX_PARTICLES = 120000;
+  const LIQUID_GRAVITY = 250, LIQUID_SUBSTEP_DT = 1/120, LIQUID_DENSITY = 4, LIQUID_PRESSURE_STIFF = 5, LIQUID_KNEE_W = .12;
+  const player = null;
   const LIQUID_ACTIVE_MARGIN = 0.85, LIQUID_DBG_NO_SWEEP = false;
   const screenW = isMobile ? 896 : 30 * TILE, screenH = 504, cam = {x: 0, y: -200};
   const window = {}, STONE_PROTO = {type: 'stone'}, surfacePonds = [];
@@ -55,7 +57,7 @@ const fixture = new Function('isMobile', 'liquidWGPU', `
   rainSoakAt = (x, y) => { probes++; return soak(x, y); };
   return {
     note: rainNoteTile, // the game reports each changed tile (invalidateTerrainAround)
-    lakes: surfacePonds, rain, world, liquidX, liquidOrigin,
+    lakes: surfacePonds, rain, world, liquidX, liquidY, liquidOrigin,
     spawn: (DECK_CENTER_COL - 5.5) * TILE - screenW/2,
     width: screenW, tile: TILE, row: SKY_ROWS,
     get mutations() { return mutations; },
@@ -66,7 +68,7 @@ const fixture = new Function('isMobile', 'liquidWGPU', `
       updateSurfacePondStreaming();
       rainScan(dt);
     },
-    scoop: liquidToolExtract, pour: liquidToolEmit, rows: rainLakeRows
+    scoop: liquidToolExtract, pour: liquidToolEmit, rows: rainLakeRows, solid: liquidWorldSolidAt
   };
 `);
 
@@ -98,6 +100,69 @@ const {g, scan, volume, west, east, westEdge, eastEdge, farView} = game();
 const [remote, left, right] = volume;
 const towardWest = gap => westEdge + gap;
 const towardEast = gap => eastEdge - gap - g.width;
+
+// A vertical approach used to return only the top or bottom slice.
+// Check the actual particle layout, including saved water disturbed on exit.
+for (const [mobile, gpu] of [[false,true], [true,true], [true,false]]) {
+  const {g, east, eastEdge, volume} = game(mobile, gpu);
+  const x = eastEdge - g.width/2, surface = g.row*g.tile, bottom = surface + east.d*g.tile;
+  const margin = mobile ? 144 : 220, water = volume[2];
+  const total = g.rain.parked.length/2;
+  function checkLake(n) {
+    assert.equal(g.liquidX.length, n, 'the entire lake arrives together');
+    assert.equal(g.rain.parked.length/2 + n, total, 'all drops accounted for');
+    const rows = new Map();
+    for (let i = 0; i < n; i++) {
+      const px = g.liquidX[i], py = g.liquidY[i];
+      assert(px >= eastEdge && px < (east.cR+1)*g.tile && py >= surface && py < bottom);
+      assert(!g.solid(px,py+1.0625) && !g.solid(px-1.0625,py) && !g.solid(px+1.0625,py), 'clear of stone');
+      rows.set(py,(rows.get(py)||0)+1);
+    }
+    const levels = [...rows.keys()].sort((a,b)=>b-a);
+    const original = g.rows(east);
+    const deep = rows.get(levels[0])/original[0].n;
+    const shallow = rows.get(levels.at(-2))/original.at(-1).n;
+    assert(deep > shallow + .1, 'deep water starts compressed under the weight above it');
+    assert(levels.at(-1) > surface + east.line + 2, 'the level already reflects compression');
+  }
+  g.scan(x,0,surface - 504 - margin + 1);
+  checkLake(water);
+  const first = g.liquidY.slice();
+  g.scan(x,0,900);
+  assert.equal(g.liquidX.length,0);
+  // Mimic a banked wave in the parked snapshot. No extra mass.
+  for (let i=0; i<g.rain.parked.length; i+=2) if (g.rain.parked[i]>=eastEdge) g.rain.parked[i+1]=surface+5;
+  g.scan(x,0,bottom + margin - 1);
+  checkLake(water);
+  assert.deepEqual(g.liquidY,first,'stale motion does not replay on return');
+  const before = g.mutations;
+  g.scan(x,0,-200);
+  assert.equal(g.mutations,before,'moving into view keeps the same live particles');
+}
+
+// A valve or scoop can have changed the stored particle count. A breach
+// or an existing pour must preserve the positions of the stored water.
+for (const mode of ['scooped', 'mixed', 'broken']) {
+  const {g, east, eastEdge, volume} = game();
+  const center = eastEdge + 3.5*g.tile, y = g.row*g.tile + 12;
+  if (mode === 'scooped') g.rain.parked.length -= 2*319;
+  if (mode === 'mixed') assert.equal(g.pour(0,37,center,y,0,0),37);
+  if (mode === 'broken') {
+    g.world[g.row+east.d][east.cL+3] = null;
+    g.note(g.row+east.d,east.cL+3);
+  }
+  const expected = [];
+  for (let j = g.rain.parked.length-2; j>=0; j-=2) {
+    if (g.rain.parked[j]>=eastEdge) expected.push(g.rain.parked[j+1]);
+  }
+  g.scan(eastEdge-g.width/2);
+  assert.equal(east.rainCount,volume[2]-(mode==='scooped'?319:0));
+  const restored = g.liquidY.filter((_,i)=>g.liquidOrigin[i]===3);
+  if (mode==='scooped') {
+    assert.equal(restored.length,expected.length);
+    assert(Math.min(...restored)>Math.min(...expected),'partly filled lake settles');
+  } else assert.deepEqual(restored,expected,mode+' lake keeps the saved positions');
+}
 
 // Both town lakes lie in the broad solver region at spawn. Neither should
 // enter the solver until its bank reaches the 160-pixel weather margin.

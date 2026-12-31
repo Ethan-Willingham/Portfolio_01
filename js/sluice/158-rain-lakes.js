@@ -115,6 +115,53 @@
     return lake.layers = rows;
   }
 
+  // The solver compresses water under its own weight. Uniform spacing
+  // lets the deep middle drop much farther than the shelves on the first
+  // few steps, sending a wave back up both banks. Estimate that compression
+  // once as a parked lake returns. Keep the original rows for capacity,
+  // rainfall and saves, and use exactly the number of drops still here.
+  function rainLakeRestRows(lake, count, gpu) {
+    var rows = rainLakeRows(lake);
+    if (!rows.length || count < 2 * rows[0].n) return null;
+    if (player && player.x + PLAYER_W > lake.cL * TILE && player.x < (lake.cR + 1) * TILE &&
+        player.y + PLAYER_H > SKY_ROWS * TILE && player.y < (SKY_ROWS + lake.d) * TILE) return null;
+    // A saved bed with separate hollows cannot share one waterline.
+    var rising = false;
+    for (var i = 1; i < lake.beds.length; i++) {
+      if (lake.beds[i] < lake.beds[i - 1]) rising = true;
+      if (rising && lake.beds[i] > lake.beds[i - 1]) return null;
+    }
+    var dt = LIQUID_SUBSTEP_DT * (gpu && liquidWGPU.stepScale > 1 ? liquidWGPU.stepScale : 1);
+    var slope = LIQUID_DENSITY * LIQUID_GRAVITY * dt * dt / (LIQUID_CELL * LIQUID_CELL * LIQUID_PRESSURE_STIFF);
+    if (!(slope > 0) || !isFinite(slope)) return null;
+    var knee = gpu ? LIQUID_KNEE_W : 0;
+    var top = rows[rows.length - 1].y, sizes = [], layout = [];
+    // Refine the waterline from the bottom up. Invert the pressure
+    // curve, including WebGPU's soft knee. The packing corrections for
+    // gaps at the shelves and wall cells were fitted on the town lakes
+    // with each solver. They affect placement only.
+    for (var pass = 0; pass < 5; pass++) {
+      var left = count;
+      for (i = 0; left > 0 && i < rows.length; i++) {
+        var row = rows[i], pressure = Math.max(0, row.y - top) * slope;
+        var excess = pressure < knee * 0.5 ? Math.sqrt(2 * knee * pressure) : pressure + knee * 0.5;
+        var packing = gpu ? 1.02 + 1.35 * excess : 1.04 + 1.65 * excess;
+        sizes[i] = Math.min(left, Math.round(row.n * packing));
+        left -= sizes[i];
+      }
+      if (left) return null; // Keep the actual positions of an overflowing lake.
+      if (top === row.y) break;
+      top = row.y;
+    }
+    for (var j = 0; j < i; j++) {
+      row = rows[j];
+      // Spread a partial top row across the whole span. Leave a little
+      // clearance so the first collision probe misses the floor.
+      layout.push({ n:sizes[j], x:row.x, dx:row.dx * row.n / sizes[j], y:row.y - 0.15 });
+    }
+    return layout;
+  }
+
   function rainStoreInLake(lake, count) {
     var rows = rainLakeRows(lake);
     var occupied = (lake.rainCount || 0) + (lake.otherCount || 0);

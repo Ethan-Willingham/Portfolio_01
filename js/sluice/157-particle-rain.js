@@ -202,13 +202,15 @@
   // Which lake a point is in, by column. Asking lake by lake for every drop
   // was half of the scan. rainPonds: each lake's switches and counts, by number.
   var rainLakeCols = new Int8Array(0), rainLakeFloors = new Float64Array(0);
-  var rainPonds = { sealed: new Uint8Array(128), asleep: new Uint8Array(128), rain: new Int32Array(128), other: new Int32Array(128) };
+  var rainPonds = { sealed: new Uint8Array(128), asleep: new Uint8Array(128), rain: new Int32Array(128),
+    other: new Int32Array(128), arriving: new Int32Array(128), layout: [] };
   function rainLakeTable() {
     if (rainLakeCols.length !== COLS) { rainLakeCols = new Int8Array(COLS); rainLakeFloors = new Float64Array(COLS); }
     rainLakeCols.fill(-1); rainLakeFloors.fill(-Infinity);
     for (var n = 0; n < surfacePonds.length && n < 127; n++) {
       rainPonds.sealed[n] = surfacePonds[n].rainSealed ? 1 : 0; rainPonds.asleep[n] = surfacePonds[n].rainAsleep ? 1 : 0;
-      rainPonds.rain[n] = rainPonds.other[n] = 0;
+      rainPonds.rain[n] = rainPonds.other[n] = rainPonds.arriving[n] = 0;
+      rainPonds.layout[n] = null;
     }
     for (var p = surfacePonds.length - 1; p >= 0; p--) {
       var pond = surfacePonds[p];
@@ -295,8 +297,10 @@
       var x = list[j], y = list[j + 1], c = floor(x / tile), lake = -1, soaked = 0;
       if (y >= surf && c >= 0 && c <= last && y < floors[c]) lake = cols[c];
       if ((lake < 0 || sealed[lake] === 0) && random() < soak) soaked = rainTouchesDry(dry, x, y, c, tile, across, rows);
-      if (soaked === 1 || (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !(lake >= 0 && asleep[lake] === 1))) { soaks[found] = soaked; picks[found++] = j >> 1; }
-      else if (lake >= 0) rainN[lake]++;
+      if (soaked === 1 || (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !(lake >= 0 && asleep[lake] === 1))) {
+        if (lake >= 0) rainPonds.arriving[lake]++;
+        soaks[found] = soaked; picks[found++] = j >> 1;
+      } else if (lake >= 0) rainN[lake]++;
     }
     return found;
   }
@@ -351,6 +355,10 @@
           (!compact || (pond.cL * TILE < x1 && (pond.cR + 1) * TILE > x0))) {
         x0 = Math.min(x0, pond.cL * TILE - 8);
         x1 = Math.max(x1, (pond.cR + 1) * TILE + 8);
+        // Approaching from a shaft or from the sky must include the bed
+        // and the surface together, just like approaching along a bank.
+        y0 = Math.min(y0, SKY_ROWS * TILE - 8);
+        y1 = Math.max(y1, (SKY_ROWS + pond.d) * TILE + 8);
       }
     }
     if (rain.damp.length) rainDrySurface(dt || 0);
@@ -415,6 +423,21 @@
     var budget = 600, basinBudget = compact || gpu ? 11000 : 900;
     if (rainPicks.length < rain.parked.length / 2) rainPicks = new Int32Array(rain.parked.length);
     picks = rainScanStored(rain.parked, rain.parked.length);
+    // rain[] counts the water already live or staying in storage. Only
+    // settle an intact lake when all its water returns in the same scan.
+    // Pours, mixed liquids and open drains keep their actual positions.
+    if (picks && picks <= space) {
+      var arriving = 0;
+      for (p = 0; p < surfacePonds.length && p < 127; p++) arriving += rainPonds.arriving[p];
+      if (arriving && arriving <= basinBudget) {
+        for (p = 0; p < surfacePonds.length && p < 127; p++) {
+          pond = surfacePonds[p];
+          if (!rainPonds.arriving[p] || !pond.beds || !pond.rainSealed ||
+              rainPonds.rain[p] || rainPonds.other[p] || pond.otherCount) continue;
+          rainPonds.layout[p] = rainLakeRestRows(pond, rainPonds.arriving[p], gpu);
+        }
+      }
+    }
     for (pick = 0; pick < picks; pick++) {
       var j = rainPicks[pick] * 2, px = rain.parked[j], py = rain.parked[j + 1], pc = Math.floor(px / TILE);
       var at = py >= surf && py < rainLakeFloors[pc] ? rainLakeCols[pc] : -1;
@@ -425,6 +448,14 @@
         var basin = at >= 0 && !!surfacePonds[at].beds;
         if (!space || (basin && rainPonds.asleep[at]) || (basin ? basinBudget : budget) <= 0) continue;
         if (px < x0 || px > x1 || py < y0 || py > y1) continue;
+        var layout = basin && rainPonds.layout[at];
+        if (layout) {
+          var layer = layout[layout.length - 1];
+          layer.n--;
+          px = layer.x + (layer.n + 0.5) * layer.dx;
+          py = layer.y;
+          if (!layer.n) layout.pop();
+        }
         if (liquidWorldSolidAt(px, py)) continue;
         if (addLiquidParticle(0, px, py, 0, 0, RAIN_ORIGIN) < 0) break;
         space--; count++;

@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.3.0';
+  var GAME_VERSION = 'v33.3.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -54806,13 +54806,15 @@
   // Which lake a point is in, by column. Asking lake by lake for every drop
   // was half of the scan. rainPonds: each lake's switches and counts, by number.
   var rainLakeCols = new Int8Array(0), rainLakeFloors = new Float64Array(0);
-  var rainPonds = { sealed: new Uint8Array(128), asleep: new Uint8Array(128), rain: new Int32Array(128), other: new Int32Array(128) };
+  var rainPonds = { sealed: new Uint8Array(128), asleep: new Uint8Array(128), rain: new Int32Array(128),
+    other: new Int32Array(128), arriving: new Int32Array(128), layout: [] };
   function rainLakeTable() {
     if (rainLakeCols.length !== COLS) { rainLakeCols = new Int8Array(COLS); rainLakeFloors = new Float64Array(COLS); }
     rainLakeCols.fill(-1); rainLakeFloors.fill(-Infinity);
     for (var n = 0; n < surfacePonds.length && n < 127; n++) {
       rainPonds.sealed[n] = surfacePonds[n].rainSealed ? 1 : 0; rainPonds.asleep[n] = surfacePonds[n].rainAsleep ? 1 : 0;
-      rainPonds.rain[n] = rainPonds.other[n] = 0;
+      rainPonds.rain[n] = rainPonds.other[n] = rainPonds.arriving[n] = 0;
+      rainPonds.layout[n] = null;
     }
     for (var p = surfacePonds.length - 1; p >= 0; p--) {
       var pond = surfacePonds[p];
@@ -54899,8 +54901,10 @@
       var x = list[j], y = list[j + 1], c = floor(x / tile), lake = -1, soaked = 0;
       if (y >= surf && c >= 0 && c <= last && y < floors[c]) lake = cols[c];
       if ((lake < 0 || sealed[lake] === 0) && random() < soak) soaked = rainTouchesDry(dry, x, y, c, tile, across, rows);
-      if (soaked === 1 || (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !(lake >= 0 && asleep[lake] === 1))) { soaks[found] = soaked; picks[found++] = j >> 1; }
-      else if (lake >= 0) rainN[lake]++;
+      if (soaked === 1 || (x >= x0 && x <= x1 && y >= y0 && y <= y1 && !(lake >= 0 && asleep[lake] === 1))) {
+        if (lake >= 0) rainPonds.arriving[lake]++;
+        soaks[found] = soaked; picks[found++] = j >> 1;
+      } else if (lake >= 0) rainN[lake]++;
     }
     return found;
   }
@@ -54955,6 +54959,10 @@
           (!compact || (pond.cL * TILE < x1 && (pond.cR + 1) * TILE > x0))) {
         x0 = Math.min(x0, pond.cL * TILE - 8);
         x1 = Math.max(x1, (pond.cR + 1) * TILE + 8);
+        // Approaching from a shaft or from the sky must include the bed
+        // and the surface together, just like approaching along a bank.
+        y0 = Math.min(y0, SKY_ROWS * TILE - 8);
+        y1 = Math.max(y1, (SKY_ROWS + pond.d) * TILE + 8);
       }
     }
     if (rain.damp.length) rainDrySurface(dt || 0);
@@ -55019,6 +55027,21 @@
     var budget = 600, basinBudget = compact || gpu ? 11000 : 900;
     if (rainPicks.length < rain.parked.length / 2) rainPicks = new Int32Array(rain.parked.length);
     picks = rainScanStored(rain.parked, rain.parked.length);
+    // rain[] counts the water already live or staying in storage. Only
+    // settle an intact lake when all its water returns in the same scan.
+    // Pours, mixed liquids and open drains keep their actual positions.
+    if (picks && picks <= space) {
+      var arriving = 0;
+      for (p = 0; p < surfacePonds.length && p < 127; p++) arriving += rainPonds.arriving[p];
+      if (arriving && arriving <= basinBudget) {
+        for (p = 0; p < surfacePonds.length && p < 127; p++) {
+          pond = surfacePonds[p];
+          if (!rainPonds.arriving[p] || !pond.beds || !pond.rainSealed ||
+              rainPonds.rain[p] || rainPonds.other[p] || pond.otherCount) continue;
+          rainPonds.layout[p] = rainLakeRestRows(pond, rainPonds.arriving[p], gpu);
+        }
+      }
+    }
     for (pick = 0; pick < picks; pick++) {
       var j = rainPicks[pick] * 2, px = rain.parked[j], py = rain.parked[j + 1], pc = Math.floor(px / TILE);
       var at = py >= surf && py < rainLakeFloors[pc] ? rainLakeCols[pc] : -1;
@@ -55029,6 +55052,14 @@
         var basin = at >= 0 && !!surfacePonds[at].beds;
         if (!space || (basin && rainPonds.asleep[at]) || (basin ? basinBudget : budget) <= 0) continue;
         if (px < x0 || px > x1 || py < y0 || py > y1) continue;
+        var layout = basin && rainPonds.layout[at];
+        if (layout) {
+          var layer = layout[layout.length - 1];
+          layer.n--;
+          px = layer.x + (layer.n + 0.5) * layer.dx;
+          py = layer.y;
+          if (!layer.n) layout.pop();
+        }
         if (liquidWorldSolidAt(px, py)) continue;
         if (addLiquidParticle(0, px, py, 0, 0, RAIN_ORIGIN) < 0) break;
         space--; count++;
@@ -55730,6 +55761,53 @@
     }
     lake.capacity = count;
     return lake.layers = rows;
+  }
+
+  // The solver compresses water under its own weight. Uniform spacing
+  // lets the deep middle drop much farther than the shelves on the first
+  // few steps, sending a wave back up both banks. Estimate that compression
+  // once as a parked lake returns. Keep the original rows for capacity,
+  // rainfall and saves, and use exactly the number of drops still here.
+  function rainLakeRestRows(lake, count, gpu) {
+    var rows = rainLakeRows(lake);
+    if (!rows.length || count < 2 * rows[0].n) return null;
+    if (player && player.x + PLAYER_W > lake.cL * TILE && player.x < (lake.cR + 1) * TILE &&
+        player.y + PLAYER_H > SKY_ROWS * TILE && player.y < (SKY_ROWS + lake.d) * TILE) return null;
+    // A saved bed with separate hollows cannot share one waterline.
+    var rising = false;
+    for (var i = 1; i < lake.beds.length; i++) {
+      if (lake.beds[i] < lake.beds[i - 1]) rising = true;
+      if (rising && lake.beds[i] > lake.beds[i - 1]) return null;
+    }
+    var dt = LIQUID_SUBSTEP_DT * (gpu && liquidWGPU.stepScale > 1 ? liquidWGPU.stepScale : 1);
+    var slope = LIQUID_DENSITY * LIQUID_GRAVITY * dt * dt / (LIQUID_CELL * LIQUID_CELL * LIQUID_PRESSURE_STIFF);
+    if (!(slope > 0) || !isFinite(slope)) return null;
+    var knee = gpu ? LIQUID_KNEE_W : 0;
+    var top = rows[rows.length - 1].y, sizes = [], layout = [];
+    // Refine the waterline from the bottom up. Invert the pressure
+    // curve, including WebGPU's soft knee. The packing corrections for
+    // gaps at the shelves and wall cells were fitted on the town lakes
+    // with each solver. They affect placement only.
+    for (var pass = 0; pass < 5; pass++) {
+      var left = count;
+      for (i = 0; left > 0 && i < rows.length; i++) {
+        var row = rows[i], pressure = Math.max(0, row.y - top) * slope;
+        var excess = pressure < knee * 0.5 ? Math.sqrt(2 * knee * pressure) : pressure + knee * 0.5;
+        var packing = gpu ? 1.02 + 1.35 * excess : 1.04 + 1.65 * excess;
+        sizes[i] = Math.min(left, Math.round(row.n * packing));
+        left -= sizes[i];
+      }
+      if (left) return null; // Keep the actual positions of an overflowing lake.
+      if (top === row.y) break;
+      top = row.y;
+    }
+    for (var j = 0; j < i; j++) {
+      row = rows[j];
+      // Spread a partial top row across the whole span. Leave a little
+      // clearance so the first collision probe misses the floor.
+      layout.push({ n:sizes[j], x:row.x, dx:row.dx * row.n / sizes[j], y:row.y - 0.15 });
+    }
+    return layout;
   }
 
   function rainStoreInLake(lake, count) {
