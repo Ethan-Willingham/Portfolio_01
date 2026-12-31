@@ -2153,6 +2153,7 @@
           init();
         }
       } else init();
+      sluicePreviewStart();
       syncFireplacePresetPanel();
       track('game_started');
       prepareLoadingAssets();

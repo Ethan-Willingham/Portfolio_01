@@ -403,67 +403,6 @@
       }
       hamper(-15, -1);
     }
-    function mill() {
-      // A shallow tin lean-to shelters the feed screen. The open sides
-      // keep the long trough and the mountain skyline in view.
-      stone(-5, 116, 7);
-      timber(1, -121, 58, 103);
-      box('#33232a66', 3, -119, 54, 99);
-      post(5, -127, -7);
-      post(58, -127, -7);
-      post(99, -124, -7);
-      brace(98, -89, -22, -32);
-      brace(7, -89, 25, -32);
-      brace(57, -12, 41, -49);
-      span(0, -12, 107, 5);
-      span(-3, -124, 110, 5);
-      eave(-8, -127, 124, 11, null, null, 3);
-      // The name is painted directly on the rain-darkened board.
-      span(5, -117, 54, 17);
-      box('#673b2b', 7, -115, 50, 12);
-      c.save();
-      c.font = 'bold 10px ' + UI_FONT;
-      c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillStyle = '#f6d197'; c.fillText('ШЛЮЗ', 32, -108, 46);
-      c.restore();
-      lantern(76, -112);
-
-      // Water bypass from the header to the small drive wheel.
-      pipe([15, -10, 15, -85, 39, -85, 39, -72]);
-      box(ink, 32, -75, 14, 5);
-      box('#a87d51', 33, -74, 12, 3);
-      box('#ffd48a', 34, -74, 10, 1);
-      box(ink, -3, -9, 67, 8);
-      box('#517879', 0, -8, 62, 4);
-      box('#9ebfb4', 1, -8, 61, 1);
-      brace(12, -6, 17, -28);
-      brace(48, -6, -18, -28);
-
-      // A pair of opposed braces under each trestle. Their length follows
-      // the depth of the box above them so the wash runs nearly level.
-      for (var j = 0; j < 5; j++) {
-        var foot = 119 + j * 53, top = sluiceLip(foot) + 18;
-        var spread = Math.min(22, (-top - 4) * 0.53);
-        brace(foot, top + spread, -spread, -spread * 1.16);
-        brace(foot, top + spread, spread, -spread * 0.84);
-        post(foot, top, -5);
-        span(foot - 7, -5, 14, 5);
-        box('#313338', foot - 4, top + 3, 8, 5);
-        disc('#ccaa79', foot, top + 5.5, 0.9);
-      }
-      paintSluiceFlume(c, scene.closed);
-      if (scene.closed) {
-        // A nailed cap over the bypass and a closed catch box.
-        box(beam, 34, -71, 10, 3);
-        box('#bd7749', 34, -70, 10, 1);
-        span(333, -32, 61, 4);
-        valleyArt.drawWheel(c, 0);
-        closedBoard(92, -46, -69, 0.06);
-        var lip = SLUICE_HEAD + SLUICE_RUN;
-        scene.ledges.push([122, sluiceLip(122)-3, lip, sluiceLip(lip)-3, 2.5]);
-      }
-      scene.ledges.push([106, -98, 122, -95, 1.4], [335, -29, 356, -29, 1.6]);
-    }
     function waterworks() {
       stone(-104, 208, 9);
       // Each vent comes up through its own tank lid. The feed line
@@ -865,8 +804,7 @@
         shade = document.createElement('canvas');
       shade.width = sprite.width = 2 * w;
       shade.height = sprite.height = 2 * h;
-      // The mill extends to the right of its origin over the full flume.
-      scene = { sprite: sprite, shade: shade, closed: closed, windows: [], lamps: [], ledges: [], origin: id === 'mill' ? 16 : w / 2 };
+      scene = { sprite: sprite, shade: shade, closed: closed, windows: [], lamps: [], ledges: [], origin: w / 2 };
       c = sprite.getContext('2d');
       c.scale(2, 2);
       c.translate(scene.origin, h - 2);
@@ -879,17 +817,14 @@
       cache[id] = scene;
     }
     function draw(id, x, y, w, h, paint, night, spanWidth) {
-      // The mill is also painted in the camera-independent atlas.
       var reach = id === 'bath' ? 310 : 20;
       if (
-        id !== 'mill' &&
         (x + w / 2 + reach < cam.x || x - w / 2 - reach > cam.x + screenW || y + 2 < cam.y || y - h - 100 > cam.y + screenH)
       )
         return;
       scene = cache[id];
       // Rebuild on reopening or save change, including the cached shadows.
-      var closed = id === 'mill' ? !millOpenForTrade() :
-        (id === 'bath' || id === 'tanks' || id === 'bridge' || id === 'span') && !bathsOpenForTrade();
+      var closed = (id === 'bath' || id === 'tanks' || id === 'bridge' || id === 'span') && !bathsOpenForTrade();
       if (!scene || scene.closed !== closed || scene.sprite.width !== 2 * w) bake(id, w, h, paint, spanWidth, closed);
       c = ctx;
       c.save();
@@ -950,9 +885,6 @@
       pumpSnow: function (x, y) { dusting(x, y, pumpLedges); },
       bath: function (x, y) {
         draw('bath', x, y, 230, 229, lodge, bathNightK());
-      },
-      mill: function (x, y) {
-        draw('mill', x, y, 448, 154, mill, bathNightK());
       },
       silos: function (x, y, source) {
         var start = source + 12, end = x + 1, night = bathNightK();

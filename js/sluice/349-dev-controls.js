@@ -221,6 +221,9 @@
     rainReset(false, false); rain.primed = true; snow.primed = true;
     weatherForce = 0; weatherSetMood(0, true);
     siphon.tank.fill(0); siphon.dump = null; siphonStop();
+    // The held pan owns any unresolved minerals until the next fill.
+    if (paydirt) { paydirt.water=0; paydirt.revision++; washBed=null; }
+    if (p3) p3.cistern=0;
     bathSupplies.fill(0); bathSilos.pending.fill(0); bathSilos.pendingHeat.fill(0);
     for (var i = 0; i < bathSilos.tanks.length; i++) bathSilos.tanks[i].count = 0;
     bathWater = bathPour = 0; bathWaterlineCache = null;

@@ -141,6 +141,12 @@
       }
 
       if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
+        // Reuse the hose voice only at the grate. Existing liquid tools
+        // keep priority, and the pump falls silent when the rig leaves.
+        if (washBed && washBed.water.length && playerOnSluicePlatform() && !siphon.flow && !siphon.dump) {
+          var flow=Math.min(1,washBed.water.length/700);
+          sfxLoop('fuel-fill',{gain:.08+.09*flow,pitch:.83+.18*flow,filter:1780,ramp:.14});
+        }
         var outside=Math.max(0,Math.min(1,(SKY_ROWS*TILE+22-player.y)/46));
         var breeze=Math.abs(surfaceWind.current||0)*outside*(1-lunarEase((lunarAltitude()-43)/17));
         var jet=p4Fan.power;
@@ -173,7 +179,7 @@
      keeps [Esc]/[P]. Cached edge so we only touch the DOM on a real change. */
   var _pauseBtnHiddenForShop = null;
   function syncPauseBtnForShop() {
-    var up = shopOpen || shopState !== 'closed' || ledgerOpen || cargoManifestOpen || sluiceStationOpen;
+    var up = shopOpen || shopState !== 'closed' || ledgerOpen || cargoManifestOpen;
     if (up === _pauseBtnHiddenForShop) return;
     _pauseBtnHiddenForShop = up;
     var pb = document.getElementById('gm-pause-btn');
@@ -416,7 +422,7 @@
     // metre. A high-altitude save can still enter on the next lift input.
     if (!lunarActive && lunarAltitude()>=LUNAR_CROSSING && (player.vy<0 || lunarLift()) &&
         !gameOver && !gameWon && !bathMode && !bathFading && !shopOpen && shopState==='closed' &&
-        !ledgerOpen && !cargoManifestOpen && !sluiceStationOpen && !p3Pane && !itemWheel.open &&
+        !ledgerOpen && !cargoManifestOpen && !p3Pane && !itemWheel.open &&
         !roverMode && !softPlayEnabled && !seamCreditsOn && !seamExtractTiles) lunarBegin();
     if (lunarActive) {
       gamepadTick(dt);
@@ -436,7 +442,7 @@
       return;
     }
     if (typeof p3Refresh === 'function') p3Refresh();
-    if (perfFrameSamples.length && (p3Pane || cargoManifestOpen || sluiceStationOpen || ledgerOpen)) resetFrameRateReadout();
+    if (perfFrameSamples.length && (p3Pane || cargoManifestOpen || ledgerOpen)) resetFrameRateReadout();
     if (p3Pane) {
       if(typeof gamepadTick==='function')gamepadTick(dt);
       gameRafId = gamePaused ? 0 : demoActivity.requestFrame(loop);
@@ -467,15 +473,6 @@
     cargoManifestPadHeld = {};
 
     if (!ledgerOpen && !gamePaused) paydirtAdvance(dt);
-    if (sluiceStationOpen) {
-      if (typeof gamepadTick === 'function') gamepadTick(dt);
-      if (sluiceStationRedraw) { sluiceStationRedraw = false; render(); }
-      sluiceStationFrame();
-      if (_perfWatching) playPerfFrame(time, frameIntervalMs, _playPerfCPU ? performance.now() - _playPerfCPU : 0, 1);
-      gameRafId = gamePaused || mobileLandscapeBlocked ? 0 : demoActivity.requestFrame(loop);
-      return;
-    }
-
     // Stage 5a — advance the day/night cycle. Pure modulo wrap; pause /
     // restart logic can be layered later if we ever want it.
     if (!SUN.paused) timeOfDay += p3SkyStep(dt);
@@ -993,7 +990,6 @@
       stageObserver.observe(canvas.parentElement);
     }
     setupInput();
-    setupSluiceStation();
     // v14.30 — ?cpuwater=1 forces the CPU water even on HTTPS, so the
     // WebGPU-vs-CPU water A/B can be flipped on one device via the URL.
     loadingTask('water', 'running', 'Creating the water backend and running its startup checks.');

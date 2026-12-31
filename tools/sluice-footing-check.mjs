@@ -9,11 +9,10 @@ const game = vm.createContext({
   world: [], DIRT_PROTO: Object.freeze({type:'dirt', hp:1}), STONE_PROTO: Object.freeze({type:'stone', hp:3}),
   ORES: {dirt:{hp:1}, stone:{hp:3}, foundation:{hp:999999}}
 });
-for (const file of ['030-worldgen', '081-creek', '114-watershed', '158-rain-lakes', '172-sluice']) {
+for (const file of ['030-worldgen', '081-creek', '114-watershed', '158-rain-lakes', '171-wash-flow', '172-sluice']) {
   vm.runInContext(readFileSync(new URL('../js/sluice/' + file + '.js', import.meta.url), 'utf8'), game);
 }
-const bed = readFileSync(new URL('../js/sluice/171-pay-dirt.js', import.meta.url), 'utf8');
-vm.runInContext(bed.match(/function washFloor\(x\) [^\n]+/)[0], game);
+game.paydirt={trays:3};
 for (let r = 4; r <= 9; r++) game.world[r] = Array(game.COLS).fill(game.DIRT_PROTO);
 const row = game.world[game.DECK_ROW];
 game.rainGenerateLakes();
@@ -29,7 +28,20 @@ assert.equal(row[152].type, 'foundation');
 assert.equal(row[153], game.DIRT_PROTO, 'The first downward drill must still work at spawn');
 assert.equal(row[154].type, 'foundation');
 assert.equal(game.sluiceOutletX(), 4912);
-assert.ok(game.sluiceGrade() < 0.2);
+assert.ok(game.WASH_SLOPE > 0 && game.WASH_SLOPE < 0.2);
+for (let trays=3;trays<=5;trays++) {
+  game.paydirt.trays=trays;
+  const deck=game.sluicePlatform();
+  assert.ok(deck.x>=game.sluiceFootingLeft()*game.TILE && deck.x+deck.w<game.sluiceOutletX());
+  assert.equal(deck.y + trays*game.WASH_PITCH + 68, game.DECK_ROW*game.TILE);
+  for(let i=1;i<trays;i++) {
+    const top=game.washGeometry(i-1), bottom=game.washGeometry(i);
+    assert.equal(top.dir,-bottom.dir);
+    assert.ok(bottom.y>top.y+game.WASH_RUN*game.WASH_SLOPE);
+    const lip=top.x+game.WASH_RUN*top.dir;
+    assert.ok((lip-bottom.x)*bottom.dir>0 && (lip-bottom.x)*bottom.dir<game.WASH_RUN);
+  }
+}
 game.player = {x:game.sluiceAnchorX(),y:102};
 game.PLAYER_W = 22;
 assert(game.p3AtGate());

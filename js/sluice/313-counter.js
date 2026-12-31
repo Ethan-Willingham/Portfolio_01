@@ -2,7 +2,7 @@
   // never transfers cargo until the player confirms a sale.
   var storeKeep = new Set(), storeTicket = null, storeShelf = 0;
   function storeVisit(){
-    if(!atStoreCounter()||!siphonAvailable()||sluiceStationOpen||bathFading)return;
+    if(!atStoreCounter()||!siphonAvailable()||bathFading)return;
     player.vx=player.vy=player.thrustSpool=0;
     player.thrusting=false;
     shopDoorT=1;
@@ -136,7 +136,7 @@
   function storeNote(){
     if(!atStoreCounter())return '';
     if(storeTicket&&storeTicket.opened==='bath')return 'Bathhouse open   ·   '+(isMobile?'Tap Baths':'Press V')+' to visit.';
-    if(storeTicket&&storeTicket.opened==='mill')return 'Sluice open   ·   Dirt now fills a separate bin. '+(isMobile?'Tap Sluice':'Press P')+' to wash it in town.';
+    if(storeTicket&&storeTicket.opened==='mill')return 'Sluice open   ·   Scoop 30 L of pond water and land beside the high tank left of town.';
     if(p3Message)return p3Message;
     if(cargo.length||oilGallons)return 'Choose a stack to sell.';
     if(!p3.oreSales&&!p3.oldTown)return 'Dig under the yellow arrows just west of the store. Bring the ore here.';

@@ -47,14 +47,14 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Sluice">
   <link rel="manifest" href="sluice.webmanifest?v=2">
-  <title>Sluice · v33.3.1</title>
+  <title>Sluice · v33.4.0</title>
   <meta name="description" content="Sluice is my 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <link rel="preload" href="assets/fonts/century_supra_a_regular.woff2" as="font" type="font/woff2" crossorigin>
   <!-- Preload the HUD mono (Commit Mono) so the canvas readouts are crisp from the first frame. -->
   <link rel="preload" href="assets/fonts/commit_mono_regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/commit_mono_bold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/images/moon.jpg" as="image">
-  <link rel="preload" href="js/sluice.js?v=v33.3.1" as="script">
+  <link rel="preload" href="js/sluice.js?v=v33.4.0" as="script">
   <meta property="og:title" content="Sluice">
   <meta property="og:description" content="My 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <meta property="og:type" content="website">
@@ -71,8 +71,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/sluice/sluice-180.png">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="hollow.css?v=v33.3.1">
-  <link rel="stylesheet" href="sluice-menu.css?v=v33.3.1">
+  <link rel="stylesheet" href="hollow.css?v=v33.4.0">
+  <link rel="stylesheet" href="sluice-menu.css?v=v33.4.0">
   <style>
     /* Page-specific overrides for the Sluice game.
        The base panel system is in style.css. */
@@ -867,7 +867,7 @@
                   <button id="gm-loading-retry" type="button" hidden>Reload game</button>
                   <noscript><p class="loading-note">Enable JavaScript to play Sluice.</p></noscript>
                 </div>
-                <span class="loading-build">v33.3.1</span>
+                <span class="loading-build">v33.4.0</span>
                 <details class="loading-details" id="gm-loading-details">
                   <summary>Details</summary>
                   <div class="loading-sheet" tabindex="0" role="region" aria-label="Loading report">
@@ -966,7 +966,7 @@
                           <div><dt>Fly</dt><dd>Hold up. Slide toward a top corner to steer as you climb.</dd></div>
                           <div><dt>Descend faster</dt><dd>Fit downward thrusters at the store, then hold down in midair.</dd></div>
                           <div><dt>Sell &amp; refuel</dt><dd>Land at the red store and tap Store to sell. Park at the pumps for free fuel.</dd></div>
-                          <div><dt>Wash soil</dt><dd>Tap Sluice in town. Pick a stockpile, start the wash and drag along the channel to aim the water.</dd></div>
+                          <div><dt>Wash soil</dt><dd>Land beside the high tank left of town. Fill it once with 30 L, then tap Dump. Collect the pan when ready.</dd></div>
                           <div><dt>Upgrade</dt><dd>Tap Store, then Workshop to compare parts. More stock arrives as you explore and sell ore.</dd></div>
                           <div><dt>Use supplies</dt><dd>Tap Items, then a wedge. Tap outside the wheel to cancel.</dd></div>
                           <div><dt>Slimes</dt><dd>Drag a soft slime. Release while moving to throw it.</dd></div>
@@ -983,8 +983,8 @@
                         <div><dt>Descend faster</dt><dd><kbd>S</kbd><span>or Down with downward thrusters fitted</span></dd></div>
                         <div><dt>Slimes</dt><dd><kbd>Drag</kbd><span>release while moving to toss</span></dd></div>
                         <div><dt>Field journal</dt><dd><kbd>J</kbd><span>discoveries, help and recovery</span></dd></div>
-                        <div><dt>Sluice</dt><dd><kbd>P</kbd><span>wash your haul in town</span></dd></div>
-                        <div><dt>Spillway</dt><dd><kbd>Y</kbd><span>release stored water at the mill</span></dd></div>
+                        <div><dt>Sluice</dt><dd><kbd>P</kbd><span>fill, dump or collect on the high grate</span></dd></div>
+                        <div><dt>Spillway</dt><dd><kbd>Y</kbd><span>release spillway water into the shaft</span></dd></div>
                         <div><dt>Store</dt><dd><kbd>G</kbd><span>open while parked at the red store</span></dd></div>
                         <div><dt>Bathhouse</dt><dd><kbd>V</kbd><span>visit from town</span></dd></div>
                         <div><dt>Trade</dt><dd><kbd>E</kbd><span>sell and upgrade at the red store</span></dd></div>
@@ -1136,15 +1136,13 @@
       function syncInput() {
         var pause = document.getElementById('game-pause');
         var paused = pause && pause.classList.contains('is-visible');
-        var station = document.getElementById('gm-sluice-panel');
-        var stationOpen = station && !station.hidden;
         var full = document.getElementById('gm-fullscreen-btn');
         if (full) full.inert = !rotate.hidden || active() || paused;
         for (var i = 0; i < area.children.length; i++) {
           var child = area.children[i];
           if (child === rotate) { child.inert = rotate.hidden; continue; }
           child.inert = !rotate.hidden || (child === root ? !active() :
-            active() || (paused && child !== pause) || (child.id === 'game-canvas' && stationOpen));
+            active() || (paused && child !== pause));
         }
       }
       function stage(key, reading, detail) {
@@ -1431,7 +1429,7 @@
       begin('Starting Sluice', 'boot');
     })();
   </script>
-  <script async src="js/sluice-arrival.js?v=v33.3.1"></script>
+  <script async src="js/sluice-arrival.js?v=v33.4.0"></script>
   <script>
     // TEMP verification helper — patch RAF so the game loop runs even when
     // the preview tab is hidden. Activated only via ?_rafTimer=1 query.
@@ -1664,13 +1662,13 @@
       });
     })();
   </script>
-  <script defer src="js/sluice-performance-gpu.js?v=v33.3.1"></script>
-  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v33.3.1"></script>
-  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v33.3.1"></script>
-  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v33.3.1"></script>
-  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v33.3.1"></script>
-  <script defer data-loading-task="script-audio" src="js/audio.js?v=v33.3.1"></script>
-  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v33.3.1"></script>
-  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v33.3.1"></script>
+  <script defer src="js/sluice-performance-gpu.js?v=v33.4.0"></script>
+  <script defer data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=v33.4.0"></script>
+  <script defer data-loading-task="script-smoke-wgpu" src="js/smoke-wgpu.js?v=v33.4.0"></script>
+  <script defer data-loading-task="script-fire-wgpu" src="js/fire-wgpu.js?v=v33.4.0"></script>
+  <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=v33.4.0"></script>
+  <script defer data-loading-task="script-audio" src="js/audio.js?v=v33.4.0"></script>
+  <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=v33.4.0"></script>
+  <script defer data-loading-task="script-sluice" src="js/sluice.js?v=v33.4.0"></script>
 </body>
 </html>

@@ -451,7 +451,7 @@
   }
   function watchTick(dt){
     if(!watch||!player||!(dt>0)||lunarActive||bathMode||bathFading||gamePaused||gameOver||gameWon||p3Pane||
-      shopState!=='closed'||sluiceStationOpen||cargoManifestOpen||ledgerOpen||softPlayEnabled||bathPreview||ENABLE_COMBAT)return;
+      shopState!=='closed'||cargoManifestOpen||ledgerOpen||softPlayEnabled||bathPreview||ENABLE_COMBAT)return;
     var run=watchRun,w=watch;
     if(run.preview>0){
       run.preview=Math.max(0,run.preview-dt);

@@ -21,13 +21,6 @@
         cargoManifestInput(e);
         return;
       }
-      if (!gamePaused && sluiceStationOpen) {
-        if (e.key === 'Tab') { e.preventDefault(); document.getElementById('gm-sluice-close').focus(); }
-        if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
-          e.preventDefault(); if (!e.repeat) sluiceStationToggle();
-        }
-        return;
-      }
       if (!bathMode && !gamePaused && (e.key === 'p' || e.key === 'P')) {
         e.preventDefault();
         if(!e.repeat)p3Action('wash');
@@ -115,7 +108,7 @@
       if (window.SluiceLoading) window.SluiceLoading.syncInput();
       else for (var i = 0; i < orientationControls.length; i++) {
         var control = document.getElementById(orientationControls[i]);
-        if (control) control.inert = blocked || (control === canvas && sluiceStationOpen);
+        if (control) control.inert = blocked;
       }
       if (blocked === mobileLandscapeBlocked) return;
       mobileLandscapeBlocked = blocked;
@@ -214,10 +207,10 @@
       if (!gamePaused || pauseMenuPage !== 'restart') return;
       queueSceneLoading('Seeding ore veins', function () {
         gameLoadingWorldDetail = 'Created a fresh mine';
-        if (sluiceStationOpen) sluiceStationToggle();
         if (cargoManifestOpen) cargoManifestToggle();
         saveWipe();
         init();
+        sluicePreviewStart();
         resumeGame();
       });
     });
@@ -327,7 +320,7 @@
     processPointerDown(p.x, p.y, 'mouse', e.button === 2);
   }
   function handleMouseMove(e) {
-    if (sluiceStationOpen || cargoManifestOpen) return;
+    if (cargoManifestOpen) return;
     var p = canvasPos(e.clientX, e.clientY);
     if (lunarActive) {
       canvas.style.cursor=lunarReturnHit(p.x,p.y)?'pointer':'';
@@ -352,7 +345,7 @@
   function handleMouseUp() { processPointerUp('mouse'); }
 
   function processPointerDown(x, y, id, right) {
-    if (introPhase !== 'done' || sluiceStationOpen || cargoManifestOpen || p3Pane || bathFading) return;
+    if (introPhase !== 'done' || cargoManifestOpen || p3Pane || bathFading) return;
     if (gamePaused || mobileLandscapeBlocked) return;
     if (UI_NEW && gameOver) return;
     if (bathMode) return; // The room owns pointer input, including right clicks.
@@ -531,7 +524,7 @@
   }
 
   function processPointerMove(x, y, id) {
-    if (cargoManifestOpen || sluiceStationOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
+    if (cargoManifestOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
     if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
     if (id === p4Fan.pointer) {
       p4Fan.aimX = x; p4Fan.aimY = y;

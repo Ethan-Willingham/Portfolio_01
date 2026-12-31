@@ -1,544 +1,269 @@
-  // The inspection window uses the same coordinates as washStep. Backplate
-  // and foreground are drawn separately to put the ore inside the glass.
-  var washPlate = null;
-  function paydirtDrawMachine(c,box,state) {
-    if (!c || box.w <= 0 || box.h <= 0) return;
-    var b = washBed || washCreate(), t = b.time, f = b.flow;
-    var w = 1200, h = 480, scale = Math.min(box.w/w,box.h/h);
-    var p = paydirt && paydirt.pending, q = state && state.quantity || 0;
-    var metal = '#182024', rim = '#0b141a', brass = '#d9984a', hi = '#ffe093', copper = '#a34e27';
-    var lift = 5.2+b.lift*15, slope = Math.atan(.164), jetX = b.nozzle;
-    var i,j,x,y,a,u,v,r,s;
-    var light = typeof computeSunY === 'function' ? computeSunY(timeOfDay) : .4;
-    var phase = light < -.13 ? 0 : light < .28 ? 1 : 2;
-    function mix(a,b,p) { return a+(b-a)*p; }
-    function hash(i) { var h = Math.sin(i*78.233+33.4)*45348.9; return h-Math.floor(h); }
-    function grad(y,y2,colors,horizontal) {
-      var g = horizontal ? c.createLinearGradient(y,0,y2,0) : c.createLinearGradient(0,y,0,y2);
-      for(var k=0;k<colors.length;k++) g.addColorStop(k/(colors.length-1),colors[k]);
-      return g;
+  // The wet face of every tray is the solver's floor, drawn at world
+  // scale. Cache the steel and joinery, never the water or the cargo.
+  var washArt=null;
+  function washRackArt(count,open) {
+    var ground=count*WASH_PITCH+68, sheet=document.createElement('canvas');
+    sheet.width=416*3; sheet.height=(ground+64)*3;
+    var c=sheet.getContext('2d');
+    c.scale(3,3); c.translate(8,60);
+    var ink='#211c23', shadow='#392728', oak='#985032', sun='#de9354', brass='#eab25e';
+    function rect(x,y,w,h,fill) { c.fillStyle=fill; c.fillRect(x,y,w,h); }
+    function disc(x,y,r,fill) { c.beginPath(); c.arc(x,y,r,0,6.284); c.fillStyle=fill; c.fill(); }
+    function line(path,w,col) {
+      c.strokeStyle=col; c.lineWidth=w; c.beginPath(); c.moveTo(path[0],path[1]);
+      for (var i=2;i<path.length;i+=2) c.lineTo(path[i],path[i+1]);
+      c.stroke();
     }
-    function glow(x,y,r,color) {
-      var g = c.createRadialGradient(x,y,0,x,y,r);
-      g.addColorStop(0,color); g.addColorStop(1,'rgba(255,193,86,0)');
-      c.fillStyle=g; c.fillRect(x-r,y-r,2*r,2*r);
+    function pin(x,y) {
+      disc(x,y,1.7,ink);disc(x,y,1.05,'#be8956');rect(x-.7,y-.85,1,.85,'#ffdfa0');
     }
-    function rect(x,y,w,h,fill,edge,th) {
-      if (fill){ c.fillStyle=fill; c.fillRect(x,y,w,h); }
-      if(edge){ c.strokeStyle=edge; c.lineWidth=th||2; c.strokeRect(x,y,w,h); }
+    function iron(x,y,w,h) {
+      rect(x,y,w,h,ink);rect(x+1,y+1,w-2,h-2,'#536166');
+      rect(x+1,y+1,w-2,1,'#a3abb0');rect(x+1,y+h-3,w-2,2,'#303441');
+      rect(x+1,y+1,1,h-3,'#939395');
     }
-    function circle(x,y,r,fill,edge,th) {
-      c.beginPath(); c.arc(x,y,r,0,2*Math.PI);
-      if(fill){ c.fillStyle=fill; c.fill(); }
-      if(edge){ c.strokeStyle=edge; c.lineWidth=th||2; c.stroke(); }
-    }
-    function trace(l) {
-      c.beginPath(); c.moveTo(l[0],l[1]);
-      for(var k=2;k<l.length;k+=2)c.lineTo(l[k],l[k+1]);
-    }
-    function stroke(l,col,th) { trace(l); c.strokeStyle=col; c.lineWidth=th||1; c.stroke(); }
-    function poly(l,fill,edge,th) {
-      trace(l); c.closePath(); c.fillStyle=fill; c.fill();
-      if(edge){ c.strokeStyle=edge; c.lineWidth=th||2; c.stroke(); }
-    }
-    function bolt(x,y,r) {
-      r=r||3.1; circle(x,y,r,'#7c8177',rim,1.3);
-      stroke([x-r*.4,y-r*.48,x+r*.3,y-r*.48],'#ded5b8',1.1);
-    }
-    function pipe(l,d) {
-      stroke(l,rim,d+5);stroke(l,'#512713',d+1);stroke(l,'#a5572e',d-4);
-      c.save(); c.translate(-1.5,-1.5);stroke(l,'#de9651',d*.46);
-      c.translate(-1.6,-1.6);stroke(l,'#ffda86',d*.09); c.restore();
-    }
-    function band(x,y,ang) {
-      c.save(); c.translate(x,y); c.rotate(ang);
-      rect(-13,-5,26,10,grad(-13,13,['#292c30','#b5b2a2','#40474b'],true),rim);
+    function girder(x,y,x2,y2,w) {
+      var len=Math.hypot(x2-x,y2-y);
+      c.save(); c.translate(x,y); c.rotate(Math.atan2(y2-y,x2-x)); c.translate(0,-w/2);
+      rect(0,0,len,w,ink);rect(1,1,len-2,w-2,'#633725');
+      rect(1,1,len-2,w*.41,'#86452a'); rect(1,1,len-2,1,'#b56a42');
+      rect(2,w-2,len-4,1,shadow);
+      for(var t=8;t<len-16;t+=25) rect(t,w*.55,10+t%7,.65,'#462725');
       c.restore();
     }
-    function word(x,y,size,text,col) {
-      c.fillStyle=col; c.font='bold '+size+'px '+(typeof UI_FONT === 'string' ? UI_FONT : 'monospace');
-      c.textAlign='center'; c.fillText(text,x,y);
+    function pipe(path,w) {
+      c.lineJoin='round';
+      line(path,w+3,ink);line(path,w,'#773925');line(path,w*.62,'#b56537');line(path,1.3,'#fac580');
     }
-    // When the same riffle catches several packs in a burst, give each
-    // price its own line. All float at the same speed, so choose it once.
-    function placePrice(e,index) {
-      e.gain=(e.n>1?e.n+' for $':'+$')+e.v.toLocaleString();
-      e.priceY=e.y-49;
-      for(var y=e.priceY;y>55;y-=24){
-        var j=0;
-        for(;j<index;j++){
-          var prev=b.flashes[j];
-          if(Math.abs(prev.x-e.x)>6*(prev.gain.length+e.gain.length)+6)continue;
-          if(Math.abs(prev.priceY-y-(prev.age-e.age)*44)<22)break;
-        }
-        if(j===index){e.priceY=y;return;}
+    // A pair of trestles, splayed feet and pinned knees. Sky shows
+    // between the runs, including behind the two waterfall gaps.
+    for (var n=0;n<2;n++) {
+      var x=n?321:107, sign=n?-1:1;
+      var top=n ? 72 : 7;
+      girder(x,top,x,ground-5,11);
+      girder(x,ground-62,x-40*sign,ground-4,9);
+      for(var i=0;i<count;i++) {
+        var tray=washGeometry(i), y=tray.y+(x-tray.x)*tray.dir*WASH_SLOPE+7;
+        girder(x,y+29,x+36*sign,y+4*tray.dir*sign,7);
+        iron(x-7,y+22,14,7);pin(x,y+25);
+      }
+      for (var m=0;m<=1;m++) {
+        var foot=x-m*40*sign;
+        rect(foot-15,ground-9,30,9,ink);
+        rect(foot-14,ground-8,28,5,'#625652');rect(foot-14,ground-8,27,1.5,'#a38872');
+        iron(foot-9,ground-15,18,8);pin(foot,ground-11);
       }
     }
-    function trestle(x,y) {
-      c.save();c.translate(x,y);
-      var base=431-y;
-      for(var d=-1;d<=1;d+=2) {
-        var dx=35*d;
-        poly([-12,0,10,0,dx+12,base,dx-10,base],d===-1?'#73402a':'#452c21',rim);
-        stroke([-7,0,dx-5,base],'#ac6b3d',2);
-        stroke([3,8,dx+5,base-14],'#321d19',1.5);
-        rect(dx-12,base-13,26,14,'#40474a',rim);
-        bolt(dx,base-7);
-      }
-      rect(-31,base*.62-6,62,12,'#402f28',rim);
-      bolt(-20,base*.62);bolt(20,base*.62);
-      rect(-68,base,136,14,'#51473e',rim);
-      rect(-65,base+1,130,2,'#978778');
-      c.restore();
-    }
-    // Inside the mill the outdoor simulation rests. The view through
-    // the panes keeps its own small, visual sample of the same front.
-    function millView(){
-      var wet=weather.pcp, cover=p4SnowCover();
-      if(wet<.01 && cover<.03)return;
-      var flakes=weatherPrecipType()==='snow', wind=p4WindSpeed();
-      var ww=888,hh=257;
-      c.save();
-      c.beginPath();
-      for(var k=0;k<5;k++){
-        var left=284+179.8*k, right=left+166;
-        c.rect(left,50,166,85);
-        var y0=110+left*.164, y1=110+right*.164;
-        c.moveTo(left,146);c.lineTo(right,146);c.lineTo(right,y1);c.lineTo(left,y0);c.closePath();
-      }
-      c.clip();
-      c.globalAlpha=wet*(phase===0 ? .26:.49);
-      rect(277,48,899,256,grad(48,300,['#24354e','#7f9dab']));
-      var count=Math.ceil(wet*(flakes?292:137));
-      var particles=b.panes||(b.panes=[]), dt=Math.max(0,Math.min(.07,t-(b.glassTime||0)));
-      b.glassTime=t;
-      for(k=0;k<count;k++){
-        var drop=particles[k];
-        if(!drop)drop=particles[k]={x:hash(k+6)*ww,y:hash(k+427)*hh,size:hash(k+324),vx:wind,vy:0};
-        var distance=.42+drop.size*.47;
-        var terminal=flakes?23+drop.size*41:508+133*drop.size;
-        p4AirAt(drop.x+sluiceAnchorX(),drop.y-280);
-        drop.vx+=(p4AirX-drop.vx)*dt*5.5;
-        drop.vy+=((flakes?p4AirY:0)+terminal-drop.vy)*dt*7;
-        drop.x=(drop.x+drop.vx*distance*dt+ww)%ww;
-        drop.y=(drop.y+drop.vy*distance*dt+hh)%hh;
-        var sx=drop.x+282, sy=drop.y+42;
-        c.globalAlpha=flakes ? .18+distance*.56:.16+distance*.21;
-        if(flakes)circle(sx,sy,.5+drop.size*1.45,'#e4f8ff');
-        else stroke([sx,sy,sx+drop.vx*.013,sy+terminal*.018],'#c7f1ff',.6+drop.size*.6);
-      }
-      for(k=0;k<5;k++){
-        var lx=285+k*179.8;
-        c.globalAlpha=cover*.84;
-        c.fillStyle=grad(135,121,['#b3dfe8a8','#afd8e100']);
-        c.fillRect(lx,120,165,16);
-        for(var h=0;h<32;h++){
-          var dx=hash(k*51+h)*166, ht=1.1+hash(k*77+h)*3.8;
-          circle(lx+dx,135,ht,'#cbedfa72');
-        }
-        if(!flakes){
-          c.globalAlpha=wet*.34;
-          for(var m=0;m<16;m++){
-            var progress=(hash(8+m+k*127)+t*(.035+.13*hash(m+61)))%1;
-            var ax=lx+hash(m+k*68)*164+progress*3;
-            stroke([ax,progress*126,ax+1,progress*126+8],'#a2d3e4',1.1);
-          }
-        }
-      }
-      c.restore();
-    }
-    function plate(){
-      rect(0,0,w,h,grad(0,h,['#402f26','#1d2124','#111a21']));
-      for(var x=0;x<w;x+=50){
-        rect(x,0,2,h,'#120d0d');rect(x+2,0,1,h,'#57453a');
-        for(var j=0;j<10;j++)rect(x+hash(x+j)*48,hash(j*x+4)*337,1,48,'rgba(0,0,0,.2)');
-      }
-      c.save(); rect(273,10,909,296,'#151b22',rim,8);
-      c.beginPath(); c.rect(282,20,891,274); c.clip();
-      var sky = [['#071128','#244366','#9c7667'],['#532e43','#c5604d','#ffba63'],['#345b78','#80abb4','#ffd9a0']][phase];
-      rect(282,20,891,274,grad(10,244,sky));
-      var west = typeof timeOfDay === 'undefined' || timeOfDay >= .5;
-      var sunX = west ? 382 : 1045, sunY = phase===0 ? 78 : phase===1 ? 106 : 75;
-      if(!phase)for(i=0;i<125;i++)circle(285+hash(i+95)*880,20+hash(i+3)*150,.95*hash(i+5)+.22,'#d7ebfb');
-      glow(sunX,sunY,120,phase ? '#ffb966bb' : '#97cbff99');
-      circle(sunX,sunY,phase===0 ? 13 : 19,phase ? '#ffebbc' : '#bbdaea');
-      if(!phase)circle(sunX+6,sunY-5,11,'#213d57');
-      for(j=0;j<3;j++){
-        var col = [['#2d384e','#1b2840','#0f1b2e'],['#8a4944','#51333b','#202032'],['#5d747e','#344d5a','#1a2f3b']][phase][j];
-        for(i=0;i<11;i++){
-          x=238+109*i+hash(i+j)*32;
-          y=68+j*48+hash(i*3+j)*74;
-          poly([x-151,y+140,x-28,y+21,x,y,x+37,y+31,x+70,y+64,x+137,y+160,x+160,300,x-190,300],col);
-          if(j===0){
-            poly([x-38,y+32,x-28,y+21,x,y,x+37,y+31,x+13,y+20,x+6,y+24,x-4,y+17],['#455476','#de8063','#acbfc0'][phase]);
-            poly([x,y,x-9,y+17,x-31,y+39,x-11,y+40,x-80,y+104,x-151,y+140,x-28,y+21],'#111b2926');
-          }
-        }
-      }
-      for(i=0;i<94;i++){
-        x=276+i*10; y=150+hash(i+4)*81;
-        for(j=0;j<4;j++)poly([x,y+j*12,x-7-j*4,y+28+j*14,x+7+j*4,y+28+j*14],'#13222a');
-        rect(x-1.5,y+31,3,100,'#13222a');
-      }
-      for(i=0;i<12;i++) {
-        x=310+hash(i*17+3)*884;
-        poly([x,18,x+7+hash(i)*35,18,x-154,300,x-187,300],'#c7f2ff09');
-      }
-      rect(280,16,900,280,'#121d2629'); c.restore();
-      for(i=0;i<6;i++){
-        x=277+179.8*i; rect(x-5,13,10,284,'#342922',rim);
-        rect(x-4,16,2,266,'#86543a');bolt(x,27);bolt(x,146);
-      }
-      rect(276,137,905,7,'#432c23',rim);rect(276,138,905,1,'#996043');
-      rect(0,0,w,15,'#342820',rim,3);rect(0,12,w,2,'#7c4e31');
-      for(x=23;x<1198;x+=56)bolt(x,7);
-      for(i=0;i<2;i++){
-        x=i?1132:297;
-        stroke([x,4,x,64],rim,4);
-        rect(x-10,53,20,33,'#ffcf76',rim,3);
-        rect(x-5,55,9,26,'#fff2c1');
-        for(j=0;j<3;j++)rect(x-13,56+j*12,26,2,'#382318');
-        poly([x-22,54,x-9,40,x+9,40,x+22,54],'#693b26',rim);
-        rect(x-16,84,32,7,'#67311d',rim);
-        glow(x,68,83,'rgba(255,182,80,.47)');
-      }
-      rect(0,432,w,48,'#161718',rim,3);
-      // Side channels and tin patches keep the plate dry.
-      for(i=0;i<4;i++) {
-        x=89+hash(i)*205; y=295+hash(17*i+77)*100;
-        rect(x,y,18,28,'#202427',rim,1.5);
-        bolt(x+9,y+8,2.2);bolt(x+9,y+21,2.2);
-      }
-      for (i=0;i<3;i++){
-        x=232+i*5;
-        stroke([x,448,x,420,290+i*3,388,290+i*3,342],rim,5);
-        stroke([x,448,x,420,290+i*3,388,290+i*3,342],i===0?'#96562e':'#474d4c',2);
-      }
-      rect(269,316,57,37,'#393932',rim,3);
-      rect(275,321,45,25,'#182128',rim,1);
-      for (i=0;i<7;i++)rect(278+i*6,324,3,19,'#473222');
-      bolt(274,349,2);bolt(320,349,2);
-
-      rect(0,436,w,3,'#47413a');
-      for(i=0;i<32;i++){x=hash(i)*1197;rect(x,440,4,34,'#272522');}
-      trestle(185,201);trestle(826,304);
-      pipe([45,106,45,451,1139,451,1139,422],19);
-      for(x=103;x<1100;x+=123)band(x,451,Math.PI/2);
-      for(y=142;y<411;y+=83)band(45,y,0);
-      pipe([45,107,54,97,86,97,99,108,99,133],19);
-      band(99,127,0);
-      circle(45,286,34,'#4b2d21',rim,4);circle(45,286,30,brass,rim,1);
-      circle(45,286,26,grad(260,311,['#ebdcbc','#988560']),rim);
-      for(i=0;i<13;i++){
-        a=2.43+i*.38;
-        stroke([45+Math.cos(a)*17,286+Math.sin(a)*17,45+Math.cos(a)*22,286+Math.sin(a)*22],i>9?'#a32a1d':rim,2);
-      }
-      rect(919,354,257,76,grad(350,430,['#13272e','#09191e']),rim,4);
-      rect(928,363,237,63,grad(362,419,['#24454a','#1a3036']));
-      rect(90,421,170,11,'#2b2421',rim);
-      // Rail, pump body and granite counterweight.
-      rect(273,37,760,11,'#292e34',rim);
-      rect(273,37,760,2,'#9da49b');
-      for(i=0;i<29;i++)rect(281+i*26,46,10,3,'#6e6a54');
-      for(i=0;i<2;i++){
-        x=i?1012:325;
-        rect(x-13,18,26,34,'#49382d',rim);
-        bolt(x,25);bolt(x,44);
-      }
-      // Concentrate chute under the whole deck.
-      poly([176,198,899,317,701,393,408,393],'#181e23af','#10171a',4);
-      stroke([178,202,407,392,701,392,891,319],'#82603b',6);
-      stroke([182,202,408,390,699,390,888,317],'#d8954c',2);
-      stroke([309,271,445,383,556,383],'#91bad113',8);
-      for(i=0;i<8;i++){
-        x=195+100*i;y=washFloor(x);
-        stroke([x,y+10,x,y+36],'#0a151a',17);stroke([x,y+10,x,y+34],'#975f35',11);
-        stroke([x-2,y+12,x-2,y+35],'#dda858',2);
-        rect(x-9,y+29,18,7,'#755237',rim);
-      }
-      rect(359,380,364,51,'#30231d',rim,3);
-      rect(369,387,342,36,'#131b1e',rim);
-      rect(369,419,342,6,'#493525');
-      rect(365,389,4,35,'#845938');rect(711,389,4,35,'#845938');
-      for(i=0;i<2;i++){
-        x=i?705:376;
-        bolt(x,381,2.6);bolt(x,426,2.6);
-      }
-      // Brass nameplate, copper drawer handle and dark felt.
-      rect(475,376,127,7,'#674429',rim);
-      rect(487,371,105,8,'#8d5932',rim);rect(489,372,101,2,'#f1b465');
-      rect(501,378,77,6,'#463122',rim);
-      rect(356,377,370,8,'#a76230',rim);
-      rect(357,378,366,2,'#d99c58');
-      for(i=0;i<3;i++) {
-        x=390+146*i;
-        rect(x,426,15,8,'#282b28',rim);
-      }
-      // Back glass of the channel.
-      poly([94,113,975,257,975,323,94,179],'#0c242db5',rim,4);
-      stroke([95,116,975,260],'#58818a',1.6);
-    }
-    function wheel(cx,cy) {
-      c.save();c.translate(cx,cy);c.rotate(-b.wheel);
-      circle(0,0,62,'#1533417a',rim,12);circle(0,0,62,null,'#894120',7);
-      for(var i=0;i<14;i++){
-        c.rotate(Math.PI/7);
-        rect(-5,-65,10,60,'#713e22',rim);rect(-4,-60,2,43,'#bc7745');
-        poly([-7,-79,7,-64,8,-53,-5,-61,-17,-77],'#975533',rim);
-        stroke([-13,-75,-7,-75,5,-63],'#d3934d',2);
-        bolt(0,-62);
-      }
-      circle(0,0,47,null,rim,7);circle(0,0,47,null,'#4a4d4a',4);
-      circle(0,0,21,'#492c20',rim,4);circle(0,0,15,brass,rim);circle(0,0,8,'#78391b',rim);
-      c.restore();
-      poly([cx-12,cy,cx-30,425,cx+31,425,cx+12,cy],'#3a4140',rim,3);
-      circle(cx,cy,15,'#5b5c56',rim,3);bolt(cx,cy,7);
-      bolt(cx-16,411,4);bolt(cx+16,411,4);
-    }
-    function jewel(x,y,item,r,angle,tint,unwashed) {
-      c.save(); c.translate(x,y); c.rotate(angle);
-      var colors=unwashed ? ['#524235','#87512b','#e5a558'] :
-        item<0 ? [['#5d3c23','#916744','#c49060'],['#302a27','#675346','#99846b'],['#262c30','#535a5c','#889293'],['#57311e','#9a4f2a','#c38142'],['#3b332a','#635847','#a29b8a']][tint] :
-        item===4 ? ['#c75390','#ff91f9','#ffe6ff'] : item===3 ? ['#438d79','#4de8c3','#e0ffff'] :
-        item===2 ? ['#6ab3bb','#a2ecff','#f5fff9'] : item===1 ? ['#a8421a','#f78943','#ffcea1'] : ['#c27918','#ffca34','#fffb9b'];
-      var size=r;
-      c.scale(size,size);
-      poly([-1,-.23,-.24,-.97,.63,-.8,1,.18,.32,.8,-.8,.63],colors[0],item>=0?'#301e11':'#241b16',1.2/size);
-      poly([-.96,-.21,-.19,-.9,.59,-.76,.94,.15,-.09,.49,-.6,.24],colors[1]);
-      poly([-.9,-.24,-.13,-.86,.6,-.73,.1,-.45],colors[2]);
-      if(item>=0&&!unwashed)poly([.63,-.68,.93,.14,.39,.22],colors[2]);
-      if(unwashed)circle(.32,.14,.28,'#ffcf55');
-      c.restore();
-    }
-    function glint(x,y,r) {
-      poly([x-r,y,x-r*.15,y-r*.13,x,y-r*1.25,x+r*.13,y-r*.14,x+r,y,x+r*.13,y+r*.13,x,y+r,x-r*.15,y+r*.13],'#fffbe0');
-    }
-    c.save();
-    c.beginPath(); c.rect(box.x,box.y,box.w,box.h); c.clip();
-    rect(box.x,box.y,box.w,box.h,'#0e161b');
-    c.translate(box.x+(box.w-w*scale)/2,box.y+(box.h-h*scale)/2);
-    c.scale(scale,scale);
-    c.lineJoin='round';c.lineCap='round';
-    var key = phase*2 + (typeof timeOfDay!=='undefined' && timeOfDay>=.5?1:0);
-    if (!washPlate || washPlate.id !== key) {
-      var bg=document.createElement('canvas'); bg.width=1800;bg.height=720;
-      var target=c; c=bg.getContext('2d'); c.scale(1.5,1.5); c.lineJoin='round'; c.lineCap='round';
-      plate(); c=target; washPlate={canvas:bg,id:key};
-    }
-    c.drawImage(washPlate.canvas,0,0,w,h);
-    millView();
-    // Telltale on the return pipe, wired to the outdoor spillway.
-    var tank=p3?p3.cistern:0;
-    var charge=tank/p3Capacity();
-    rect(87,299,30,108,'#573523',rim,3);
-    rect(92,303,20,99,'#17262e','#b88043',1.5);
-    if(charge>0){
-      var level=400-94*charge;
-      rect(94,level,16,400-level,grad(level,402,['#97fff5','#369cb4','#154160']));
-      for(var n=0;n<9;n++)circle(97+10*hash(n+8),400-92*charge*((t*(.31+hash(n)*.2)+n*.26)%1),.6+hash(n),'#befffc99');
-      rect(94,level,16,1,'#ebfff9');
-    }
-    for(var tick=0;tick<=10;tick++)rect(93,305+9.4*tick,tick%5?4:9,1,'#e8bc7c');
-    rect(98,306,2,93,'#cff6ff3a');
-    band(102,301,0);band(102,404,0);
-    word(102,422,12,Math.ceil(tank/100)+' L','#ffe1a2');
-    // Light the copper under each riffle while a grain falls into the pan.
-    for(i=0;i<b.flashes.length;i++){
-      var found=b.flashes[i];
-      if(found.age<.58)glow(found.x,washFloor(found.x)+26,48,'rgba(255,189,81,'+(.55*(1-found.age/.58))+')');
-    }
-    // Soft lamp cones and floating motes.
+    girder(46,7,46,ground-6,10);
+    girder(45,14,98,45,8);
+    girder(1,6,137,6,9);
+    // Copper feed tank, a cutaway sight glass and the pipe down to
+    // the impeller. The tall narrow glass is the live return column.
+    pipe([11,-35,11,-51,27,-51,27,-42],5);
+    pipe([11,-35,11,ground-32,26,ground-20],8);
+    rect(8,14,6,ground-55,ink);rect(9,15,4,ground-57,'#203e48');
+    for (var sy=15;sy<ground-34;sy+=46) iron(4,sy,14,6);
+    pipe([34,-3,34,22,54,22],10);
+    iron(47,14,7,16);
+    rect(0,-44,43,44,ink);
+    var copper=c.createLinearGradient(1,0,42,0);
+    ['#683328','#d9894b','#f3b36d','#a25330','#542b27'].forEach(function(col,k) {copper.addColorStop(k/4,col);});
+    rect(1,-43,41,42,copper);
+    iron(-2,-45,47,6);iron(-2,-6,47,6);
+    for (i=0;i<4;i++) {pin(4+11*i,-42);pin(4+11*i,-3);}
+    rect(6,-39,29,33,ink);rect(8,-37,25,29,'#17313d');
+    rect(9,-36,2,27,'#39565d');
+    for(i=0;i<5;i++)rect(36,-12-i*5,3,1,'#f9d28e');
+    // Open iron grate with amber approach lights and two painted corners.
+    iron(46,0,89,9);
+    for(i=50;i<133;i+=5)rect(i,1,3,5,'#141d24');
     for(i=0;i<2;i++){
-      x=i?1132:297;
-      poly([x-11,85,x+11,85,x+76,268,x-76,268],grad(85,268,['#ffcc7320','#ffcc7300']));
-      glow(x,72,69+Math.sin(t*3+i)*4,'#ffd28637');
-      for(j=0;j<23;j++){
-        a=(hash(i*64+j+3)+t*.073)%1;
-        circle(x+44*Math.sin(33*j+t*.52+i)*(.2+a),92+155*a,.4+hash(j*31+7),a>.8?'#ffe59316':'#ffe8a875');
+      var post=i?133:48;
+      iron(post-2,-8,4,16);
+      rect(post-3,-10,6,6,ink);rect(post-2,-9,4,4,open?'#f5a52c':'#a24328');
+      rect(post-1,-9,2,2,open?'#fff7af':'#ff7853');
+      for(var patch=0;patch<3;patch++) line([post+(i?-1:1)*patch*5,6,post+(i?-1:1)*(patch*5+3),1],2,brass);
+    }
+    // Sump, pressure pump and drain pipe across the foundation.
+    var sump=ground-26, end=count%2 ? 346 : 85;
+    pipe([end,sump+14,30,sump+14],8);
+    for (i=63;i<end;i+=62) iron(i,sump+8,7,12);
+    rect(end-45,sump-1,89,18,ink);
+    rect(end-44,sump,87,13,'#194453');
+    iron(end-47,sump+6,93,10);
+    for(i=-40;i<=40;i+=10) rect(end+i,sump+9,6,3,ink);
+    for(i=-1;i<=1;i+=2) iron(end+39*i-3,sump-12,7,27);
+    iron(3,ground-10,51,10);pin(9,ground-5);pin(47,ground-5);
+    disc(29,ground-23,21,ink);disc(29,ground-23,19,'#945238');
+    disc(29,ground-23,17,'#d78248');disc(29,ground-23,15,'#27262a');
+    for(i=0;i<10;i++)pin(29+17.6*Math.cos(i*.628),ground-23+17.6*Math.sin(i*.628));
+    for(i=0;i<count;i++) {
+      var t=washGeometry(i);
+      c.save(); c.translate(t.x,t.y); c.scale(t.dir,1);
+      // The splashback catches overshoot from the tray above.
+      if (i) {
+        iron(-8,-43,8,50);rect(-3,-41,2,46,'#b6633c');
+        for(var j=-39;j<4;j+=18)pin(-4,j);
+        line([-1,-40,8,-45,20,-45],4,ink);
+        line([-1,-40,8,-45,20,-45],1.7,'#d48848');
+      }
+      c.transform(1,WASH_SLOPE,0,1,0,0);
+      var l=WASH_RUN;
+      rect(0,-14,l,26,ink);
+      rect(1,-13,l-2,13,'#3a302e');
+      rect(1,-13,l-2,1.5,'#c77c4b');
+      rect(1,-11,l-2,2,'#6f3b29');
+      rect(1,-9,l-2,9,'#203139');
+      rect(1,-7,l-2,6,'#29454b');
+      for(j=0;j<6;j++) {
+        var bx=48*j;
+        rect(bx+1,1,47,9,j%2?oak:'#88452d');
+        rect(bx+1,1,47,1.6,sun);
+        rect(bx+1,8,47,2,'#603128');
+        rect(bx+7+(j*7)%12,6,16,.75,'#532e28');rect(bx+30,4,12,.7,'#c76d42');
+        rect(bx+14,7,9,.55,'#bd7040');
+        iron(bx,-.5,6,13);pin(bx+3,5);
+        rect(bx,-12,5,3,'#87817a');
+      }
+      for(j=82;j<=246;j+=82) {
+        line([j-13,0,j,-2.34,j,0],2,'#c6813b');
+        rect(j,-.5,13,2.5,ink);rect(j,1,13,1,'#f7ce6f');
+        rect(j+1,3,11,5,'#342729');rect(j+2,4,9,2,'#84542e');
+      }
+      iron(l-5,-1,7,13);pin(l-1.5,5);
+      c.restore();
+    }
+    return {sheet:sheet,count:count,open:open};
+  }
+
+  function drawWashRack(x,y) {
+    var count=paydirt ? paydirt.trays : 3, open=millOpenForTrade();
+    var b=washBed, ground=count*WASH_PITCH+68;
+    if (!washArt || washArt.count!==count || washArt.open!==open) washArt=washRackArt(count,open);
+    ctx.save();ctx.translate(x,y);
+    var plate=weatherShadeStructure(washArt,washArt.sheet,x-8,y-60,416,ground+64);
+    ctx.drawImage(plate,-8,-60,416,ground+64);
+    var fill=b ? b.head/1500 : paydirt ? paydirt.water/WASH_CAPACITY : 0;
+    if (fill) {
+      ctx.fillStyle='#2b97bb'; ctx.fillRect(8,-8-29*fill,25,29*fill);
+      ctx.fillStyle='#73e1ee'; ctx.fillRect(8,-8-29*fill,25,1.5);
+    }
+    ctx.fillStyle='#c1f1e960';ctx.fillRect(10,-36,2,27);
+    for(var h=-34;h<-8;h+=5)ctx.fillRect(27,h,5,.8);
+    if (b) drawWashWater(b);
+    if (!open) {
+      ctx.fillStyle='#2f2222';ctx.fillRect(47,-3,86,9);
+      for (var stripe=48;stripe<127;stripe+=12) {
+        ctx.beginPath();ctx.moveTo(stripe,-2);ctx.lineTo(stripe+5,5);
+        ctx.strokeStyle='#ba6337';ctx.lineWidth=4;ctx.stroke();
       }
     }
-    // Pressure-operated impeller.
-    for(i=0;i<7;i++) {
-      y=324+12*(.5+.5*Math.sin(i*.5+t*(4+8*f)));
-      rect(278+i*6,y,3,5, i>4 ? '#bc763d' : '#74c3c8');
+    // A return stroke turns the flywheel. With no return flow it rests.
+    ctx.save();ctx.translate(29,ground-23);
+    ctx.rotate(b ? b.returned*.033 : 0);
+    for (var j=0;j<6;j++) {
+      ctx.rotate(Math.PI/3);
+      ctx.fillStyle='#984833';ctx.fillRect(-2,0,4,14);
+      ctx.fillStyle='#efaf5d';ctx.fillRect(-2,3,1,10);
     }
-    c.save(); c.translate(45,180); c.rotate(f*5.8);
-    circle(0,0,7,'#5a2922',rim,3);
-    circle(0,0,21,null,rim,8); circle(0,0,21,null,'#9d3b22',5);
-    for(i=0;i<4;i++) {
-      c.rotate(Math.PI*.5);
-      stroke([0,6,0,21],rim,6);
-      stroke([0,6,0,21],'#bf5c30',3.5);
-      rect(-1,17,3,3,'#e2b670');
+    ctx.fillStyle='#c27543';ctx.fillRect(-4,-4,8,8);
+    ctx.fillStyle='#ffcd76';ctx.fillRect(-2,-2,4,4);
+    ctx.restore();ctx.restore();
+  }
+  function drawWashWater(b) {
+    var i,g;
+    ctx.fillStyle='#80dbe4';
+    for (i=0;i<b.pump.length;i++) {
+      var point=b.pump[i];
+      if (point>14 && point<b.sump-16) ctx.fillRect(9.5,point,3,4);
     }
-    bolt(0,0,5); c.restore();
-    wheel(1080,322);
-    // Wake and overflow behind falling grains.
-    var brink=319-b.h[87];
-    var end=washClamp(979+b.v[87]*.31,1003,1159);
-    c.beginPath(); c.moveTo(968,brink);
-    c.quadraticCurveTo((975+end)/2,brink+3,end,412);
-    c.lineTo(982+(end-980)*.32,412);
-    c.quadraticCurveTo(983+(end-980)*.15,324,969,322);
-    c.closePath();c.fillStyle=grad(288,410,['#4ca7c6','#236e9399','#80ebf4ba']);c.fill();
-    for(i=0;i<27;i++){
-      a=(t*(1.25+hash(i))+hash(8*i))%1;
-      var branch=.4+.56*hash(i*12+14);
-      x=975+(end-975)*a*branch;y=mix(321,brink,branch)+a*a*(85+branch*b.h[87]);
-      stroke([x,y,x+(end-975)*.041*branch,y+a*(7+hash(i)*11)],i%3?'#c7fffd88':'#1a6687',1+hash(i)*2);
+    if (b.pump.length) {
+      var end=b.trays.length%2 ? 346 : 85;
+      ctx.fillStyle='#318ca0';ctx.fillRect(end-36,b.sump+2,72,4);
+      ctx.fillStyle='#9ae9ee';ctx.fillRect(end-36,b.sump+2,72,1);
     }
-    // Adjustable pump and the traveling hand jet.
-    a=mix(2.43,6.99,f)+.025*Math.sin(18*t);
-    stroke([45,286,45+19*Math.cos(a),286+19*Math.sin(a)],'#ac2922',3);
-    bolt(45,286);
-    c.save(); c.translate(jetX,43);
-    rect(-28,-13,56,25,'#7e391e',rim,2.8);rect(-27,-12,54,4,'#ed9b4e');
-    for(i=-1;i<2;i+=2)bolt(i*18,0,4);
-    var tx=b.jet?b.jet.x:jetX;
-    var ty=washFloor(tx)-b.h[washClamp(Math.floor((tx-95)/10),0,87)];
-    a=-Math.atan2(tx-jetX,ty-43);
-    c.rotate(a);
-    if(b.jet){
-      r=Math.hypot(tx-jetX,ty-43);
-      poly([-4,38,-10,r,9,r,4,38],grad(48,r,['#e0fdff','#3da7d8','#bfeaffbb']));
-      stroke([1,38,Math.sin(t*84)*4,r],'#fff',2.1);
-      for(i=0;i<11;i++){
-        u=(i*.21+3.8*t)%1;
-        x=(hash(i)*2-1)*(6+9*u);
-        stroke([x,mix(37,r-16,u),x,mix(46,r,u)],'#c8edffaf',1.8);
+    drawWashSurface(b);
+    if (paydirt.pending) {
+      for (i=0;i<b.catches.length;i++) {
+        var saved=b.catches[i];
+        if (!saved) continue;
+        var tray=b.trays[Math.floor(i/3)],slot=82*(1+i%3);
+        for (var m=0;m<Math.min(10,saved);m++) {
+          var along=slot+2+(m*7)%9;
+          ctx.fillStyle=m%3?'#ffbe37':'#fff5a6';
+          ctx.fillRect(tray.x+tray.dir*along,tray.y+along*WASH_SLOPE+5.3-(m%3),1.65,1.5);
+        }
       }
     }
-    poly([-12,1,-7,39,7,39,12,1],grad(-10,10,['#672d19','#ffae59','#88401b'],true),rim);
-    band(0,14,0);rect(-8,33,16,8,'#26363e',rim); c.restore();
-    var stream = [];
-    for(i=0;i<88;i++){
-      x=95+10*i;
-      y=washFloor(x)-b.h[i]+Math.sin(1.6*i-t*13)*1.8+Math.sin(.44*i-t*6)*1.25;
-      stream.push(x,y);
-    }
-    stream.push(975,brink);
-    poly(stream.concat([975,322,95,178]),grad(114,340,['#409eae','#18667d','#174a68','#2c859a']));
-    for(i=0;i<88;i++) {
-      var z = (i*27.9+t*(95+f*350)*(.7+hash(i)*.35))%850;
-      x=95+z; y=washFloor(x)-b.h[Math.floor(z*.1)]*(.08+hash(5*i)*.8);
-      stroke([x,y,x+8+hash(i*9)*15,y+3],i%3?'#b9f1fc42':'#133e5d69',.8+hash(i)*2);
-    }
-    stroke(stream,'#bffbf9',2.8);
-    // Intake sheet from the copper outlet, with a rolling white lip.
-    var inlet=washFloor(152)-b.h[5];
-    c.save();
-    c.beginPath(); c.moveTo(91,131);
-    c.quadraticCurveTo(99,155,159,inlet+9);
-    c.lineTo(162,inlet-2);
-    c.quadraticCurveTo(118,inlet-6,108,131);
-    c.closePath();c.fillStyle=grad(130,168,['#91d8ebbb','#3b9ac393']);c.fill();
-    c.restore();
-    stroke([93,132,97,142,116,inlet+7], '#daf9ffab',1.5);
-    for(i=0;i<12;i++) {
-      x=96+hash(i)*16;
-      u=(t*2.7+i/11)%1;
-      stroke([x+35*u,mix(132,inlet+2,u),x+43*u+3,mix(135,inlet+4,u)],'#e0ffffba',2);
-    }
-    // Gravel and liberated inclusions share the same bed contacts.
-    for (var pass=0;pass<2;pass++)for(i=0;i<b.rocks.length;i++){
-      var g=b.rocks[i]; if ((g.item===-1)!==(pass===0))continue;
-      if(g.item>=0 && g.crust<=0)glow(g.x,g.y,24,'#ffc93d99');
-      jewel(g.x,g.y,g.item,g.r+(g.crust>0?3:0),g.rot,g.tint,g.crust>0);
-      if(g.item>=0 && g.crust<=0) glint(g.x-g.r*.4,g.y-g.r*.36,3+3*Math.sin(t*9+g.x*.02));
-    }
-    poly(stream.concat([975,322,95,178]),'#228ba82b');
-    for(i=0;i<88;i++) {
-      var swirl=(t*(1.3+hash(i)*2.7)+i*.593)%1;
-      var at=(i%8+1)*100+95;
-      var delta=(swirl-.18)*32;
-      x=at+delta;
-      y=washFloor(x)-lift-4-Math.sin(swirl*Math.PI)*6;
-      circle(x,y,.42+1.65*hash(i*7+91),'#b9eaf2a0');
-    }
-    // Steel riffles, slot mouths and indicator lamps.
-    for(i=0;i<8;i++) {
-      x=195+100*i; y=washFloor(x);
-      poly([x-21,y-3,x-4,y-2,x+2,y+7,x-17,y+7],'#071819');
-      poly([x-4,y+3,x-5,y-lift,x+2,y-lift+1,x+6,y+5],brass,rim);
-      stroke([x-5,y-lift,x+1,y-lift+1],hi,2.3);
-    }
-    stroke([95,177,975,321],rim,13);
-    stroke([95,177,975,321],'#5f777b',7);
-    stroke([95,174,975,318],'#c3d0c1',2);
-    c.save(); c.translate(95,186); c.rotate(slope);
-    rect(0,-4,892,20,'#41494a',rim);
-    rect(0,-2,892,2,'#798482');rect(4,11,885,2,'#242a2b');
-    for(i=0;i<23;i++)bolt(i*40+6,5);
-    c.restore();
-    for(i=0;i<b.drops.length;i++) {
-      var d=b.drops[i]; c.globalAlpha=washClamp(1.7*d.t/d.max,0,1);
-      if (d.k===1)circle(d.x,d.y,d.r,'#d9feff');
-      else stroke([d.x,d.y,d.x+d.u*.021,d.y+d.v*.021],i%4?'#75deed':'#f0ffff',d.r*.76);
-    }
-    c.globalAlpha=1;
-    // Tail basin, framed with steel.
-    rect(925,404,241,23,'#386f7f');
-    for(i=0;i<35;i++){
-      x=930+hash(i)*214;y=405+Math.sin(x*31+9*t)*4;
-      stroke([x,y,x+15,y+2],i%3?'#9ddfe3':'#75bedc',2);
-    }
-    stroke([920,361,920,430,1176,430,1176,352],rim,15);
-    stroke([920,361,920,430,1176,430,1176,352],'#617073',9);
-    for(i=0;i<6;i++)bolt(920+51*i,430);
-    // Feed hopper. The charge recedes as the gate opens.
-    poly([108,22,249,22,246,49,208,94,150,94,111,49],grad(20,100,['#a65f30','#682d19']),rim,3);
-    poly([118,30,238,30,235,45,202,83,156,83,122,45],'#211b17',rim);
-    var frac=p ? p.status==='ready'?0:1-Math.min(1,b.feedTime/b.active) : q ? 1 : 0;
-    var fill=b.practice>0 ? .6 : frac;
-    if(fill > 0) {
-      y=83-fill*48;x=201+fill*37;
-      poly([357-x,y,x,y,200,82,157,82], '#95542e');
-      for(i=0;i<48*fill;i++){
-        u=hash(i+3);y=81-u*fill*44;
-        x=178+(hash(i*2.3)*2-1)*(18+u*fill*32);
-        jewel(x+b.fade*Math.sin(t*14+i)*3,y,-1,4+3*hash(i),i,i%5,false);
-      }
-    }
-    rect(102,16,152,12,'#815238',rim);rect(103,17,149,2,'#db9e67');
-    rect(144-b.fade*15,89,70-32*b.fade,8,'#657272',rim);
-    bolt(112,22);bolt(243,22);
-    // Collected minerals accumulate in the actual assay drawer.
-    var pan=p && p.pan;
-    if (pan)for(j=0;j<pan.length;j++){
-      var n=0;
-      for(i=0;i<j;i++)n+=pan[i];
-      var landed=pan[j];
-      for(i=0;i<b.flashes.length;i++)if(b.flashes[i].item===j && b.flashes[i].age<.56)landed-=b.flashes[i].n;
-      for(i=0;i<Math.min(landed,55);i++){
-        x=384+((i+n)*119.15)%312;y=411-Math.min(1,Math.floor((n+i)/19))*11-hash(i+66)*4;
-        jewel(x,y,j,j>2?10:7.6,hash(i+42)*1.5,0,false);
-        if((i+n)%7===0)glint(x-4,y-3,5+Math.sin(t*4+i)*3);
+    var stone=['#ffbd68','#bd6125','#f5d28a','#e98e3b','#a79c93','#746764','#dbc5ae','#efe3bb'];
+    for(i=0;i<b.rocks.length;i++) {
+      g=b.rocks[i];
+      var r=g.r;
+      if (g.item<0) {
+        ctx.beginPath();ctx.arc(g.x,g.y,r+.28,0,6.284);
+        ctx.fillStyle=stone[g.tint];ctx.fill();
+        ctx.lineWidth=.6;ctx.strokeStyle='#633314';ctx.stroke();
+        ctx.fillStyle='#fff0a28f';ctx.fillRect(g.x-.6,g.y-r,1.25,1);
+      } else {
+        ctx.fillStyle='#512f19';ctx.fillRect(g.x-r-.6,g.y-r-.6,2*r+1.2,2*r+1.2);
+        ctx.fillStyle=g.item>=3?'#f59bf3':g.item?'#9dffcd':'#ffbe24';
+        ctx.fillRect(g.x-r,g.y-r,2*r,2*r);
+        ctx.fillStyle='#ffffbb'; ctx.fillRect(g.x-r,g.y-r,r*1.5,r*.9);
       }
     }
     for(i=0;i<b.flashes.length;i++) {
-      var e=b.flashes[i];
-      a=washClamp(e.age/.56,0,1);
-      if(a<1) {
-        var before=0;
-        for(j=0;j<e.item;j++)before+=pan[j];
-        var targetX=384+((before+Math.min(54,e.slot))*119.15)%312;
-        x=mix(e.x,targetX,a*a);y=mix(washFloor(e.x)+32,406,a);
-        if(a<.2)glow(e.x,washFloor(e.x)+19,35,'#ffe079a0');
-        glow(x,y,20,'#f7c95588');jewel(x,y,e.item,7,9*a,0,false);
+      var f=b.flashes[i], size=(1-f.age/.66)*6;
+      ctx.fillStyle=f.item>=3?'#ffc2fb':'#ffec76';
+      ctx.fillRect(f.x-size,f.y-size*2,2*size,1);
+      ctx.fillRect(f.x,f.y-size*3,1,2*size);
+    }
+  }
+  // Recover a water surface from the particles' local density. The short
+  // kernel bridges neighbours but leaves holes and isolated spray in air.
+  // Shade the gradient facing the sky so the glints follow real wavelets.
+  function drawWashSurface(b) {
+    var w=350,h=b.sump+44, field=washArt.surface;
+    if (!field) {
+      var plane=document.createElement('canvas');
+      plane.width=w;plane.height=h;
+      var pen=plane.getContext('2d');
+      field=washArt.surface={pen:pen,pixels:pen.createImageData(w,h),mass:new Float32Array(w*h)};
+    }
+    var z=field.mass,pixels=field.pixels.data;
+    z.fill(0);pixels.fill(0);
+    for (var j=0;j<b.water.length;j++) {
+      var g=b.water[j], x=g.x-42,y=g.y+24;
+      var left=(x|0)-5,top=(y|0)-5;
+      for (var row=top;row<top+11;row++) {
+        var base=1-(row-y)*(row-y)/30;
+        for (var col=left;col<left+11;col++) {
+          var weight=base-(col-x)*(col-x)/30;
+          if (weight>0) z[row*w+col]+=weight*weight;
+        }
       }
-      c.globalAlpha=washClamp((1.07-e.age)*3,0,1);
-      if(!e.gain)placePrice(e,i);
-      x=e.x;y=e.priceY-e.age*44;glow(x,e.y,46,'#ffdd599d');
-      word(x+1,y+2,19,e.gain,rim);word(x,y,19,e.gain,e.item===4?'#ffb8f9':e.item===3?'#89fada':'#ffea86');
-      c.globalAlpha=1;
     }
-    if(p && p.rare) glow(540,407,75,'#ffba553b');
-    // Direct controls light up under the pointer as well as on the rail.
-    if(b.hot==='pump')glow(45,181,59,'#ffe69587');
-    if(b.hot==='hopper')glow(178,55,94,'#ffdb6f72');
-    if(b.hot==='drawer')glow(542,410,174,'#ffda6048');
-    if(b.hot==='bar'){
-      for(i=0;i<8;i++)glow(195+100*i,washFloor(195+100*i)-5,22,'#ffc86980');
+    for (var i=w;i<z.length-w;i++) {
+      var mass=z[i];
+      if (mass<.19) continue;
+      var dy=z[i+w]-z[i-w],dx=z[i+1]-z[i-1];
+      var light=Math.min(1,Math.max(0,.95*dy+.26*dx));
+      var crest=Math.max(0,1-Math.abs(mass-.66)*1.52)*Math.min(1,light*1.68);
+      var gloss=Math.max(0,Math.min(1,Math.abs(dx)*.95+dy*.4));
+      var thin=Math.max(0,1-mass*.5);
+      var foam=Math.min(1,crest+gloss*.25);
+      var k=i*4;
+      pixels[k]=20+19*thin+148*foam;
+      pixels[k+1]=105+44*thin+32*light+68*foam;
+      pixels[k+2]=137+36*thin+22*light+61*foam;
+      pixels[k+3]=Math.min(222+32*foam,1150*(mass-.24));
     }
-    c.restore();
+    field.pen.putImageData(field.pixels,0,0);
+    ctx.imageSmoothingEnabled=true;
+    ctx.drawImage(field.pen.canvas,42,-24);
+    ctx.fillStyle='#d7ffffbf';
+    for (var a=0;a<b.water.length;a+=3) {
+      var drop=b.water[a];
+      if (Math.abs(drop.v)<100 && z[Math.round(drop.x-42)+Math.round(drop.y+24)*w]>1.85) continue;
+      ctx.fillRect(drop.x-1,drop.y-1.2,Math.abs(drop.v)>100?1:2.5,1.1);
+    }
   }

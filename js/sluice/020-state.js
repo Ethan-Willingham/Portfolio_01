@@ -878,30 +878,32 @@
   // rather than the bezels just stretching. Tunable; GAIN 0 = never grow.
   var CONSOLE_SCALE_GAIN = 0.7;   // fraction of the world-zoom delta the console takes on
   var CONSOLE_SCALE_MAX  = 1.6;   // hard cap on the console magnification
-  function consoleScale() {
-    var ws = (typeof worldScale === 'number' && worldScale > 0) ? worldScale : 1.2;
+  // The camera can measure a proposed zoom before applying it. Rendering
+  // and input keep measuring the actual scale throughout the transition.
+  function consoleScale(zoom) {
+    var ws = zoom || ((typeof worldScale === 'number' && worldScale > 0) ? worldScale : 1.2);
     var s = 1 + ((ws / 1.2) - 1) * CONSOLE_SCALE_GAIN;
     return Math.max(1, Math.min(CONSOLE_SCALE_MAX, s));
   }
-  function consoleStacked() {
+  function consoleStacked(zoom) {
     // Six readable cells fit a short landscape screen at 540 logical px.
     // Portrait gets three generous columns instead of shrinking the type.
-    var logicalW = viewW / consoleScale();
+    var logicalW = viewW / consoleScale(zoom);
     return logicalW < (viewW > viewH ? 540 : 740);
   }
   // Un-scaled bar height (CSS px). consoleHeight() applies the scale so every
   // external consumer (d-pad, item wheel, smoke clip, shop layouts) reserves the
   // real on-screen height.
-  function consoleBaseHeight() {
-    if (consoleStacked()) return CONSOLE_ROW_STACKED * 2;
+  function consoleBaseHeight(zoom) {
+    if (consoleStacked(zoom)) return CONSOLE_ROW_STACKED * 2;
     return CONSOLE_HEIGHT_DESKTOP;
   }
-  function consoleHeight(outdoors) {
+  function consoleHeight(outdoors, zoom) {
     // The outdoor rail is one row, even below the old six-dial cutoff.
     // Keep the full canvas instruments in screens which still draw them.
     if (isMobile && viewW > viewH && viewH < 520 && (outdoors || (shopState === 'closed' && !ledgerOpen)))
       return viewH < 400 ? 58 : 64;
-    return consoleBaseHeight() * consoleScale();
+    return consoleBaseHeight(zoom) * consoleScale(zoom);
   }
   // Slim mounts terminate the continuous instrument field. Historic end-cap
   // styles remain available in the art bench with their original 24px width.

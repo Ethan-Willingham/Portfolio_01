@@ -43,12 +43,12 @@
     return false;
   }
 
-  // ----- Surface fireplace chimney cap — a one-way landing ledge -----
+  // ----- One-way landing ledges: fireplace cap and sluice deck -----
   // The rig can perch on the flat iron cap atop the city fireplace's
   // chimney. Geometry mirrors drawSurfaceFireplace().
   // Cap top sits hearth22 + mantle6 + chimney60 + corbel4 + cap8 = 100 px
   // above the station deck.
-  var chimneyCapDropT = 0;       // >0 = dropping through the cap (Down pressed)
+  var chimneyCapDropT = 0;       // >0 = dropping through a ledge (Down pressed)
   function chimneyCapTopY() { return DECK_ROW * TILE - 100; }
   function chimneyCapCenterX() { return stationCenterCol() * TILE + TILE / 2 + 150; }
   function playerOverChimneyCap(px) {
@@ -60,23 +60,35 @@
     return playerOverChimneyCap(px) &&
            Math.abs(py + PLAYER_H - chimneyCapTopY()) <= 2;
   }
-  // If the rig is descending onto the cap this frame, return the y it
-  // should rest at; else null. One-way — only catches downward motion, so
-  // the chimney never blocks the rig from the sides or below. Suppressed
-  // while dropping through (press Down to fall off, Terraria-style).
-  function chimneyCapCatch(px, oldY, newY) {
-    if (chimneyCapDropT > 0 || player.vy < 0 || !playerOverChimneyCap(px)) return null;
-    var capY = chimneyCapTopY();
-    if (oldY + PLAYER_H <= capY + 1 && newY + PLAYER_H >= capY) return capY - PLAYER_H;
+  // The rig's centre of mass must be over the deck. Both the landing
+  // sweep and the sluice controls use the same physical contact area.
+  function sluiceDeckUnder(px) {
+    var deck = sluicePlatform(), x = px + PLAYER_W / 2;
+    return deck && x >= deck.x && x <= deck.x + deck.w ? deck : null;
+  }
+  function playerRestingOnSluice(px, py) {
+    if (py + PLAYER_H >= DECK_ROW * TILE) return false;
+    var deck = sluiceDeckUnder(px);
+    return !!deck && Math.abs(py + PLAYER_H - deck.y) <= 1;
+  }
+  function playerOnSluicePlatform() {
+    return !!(player && player.onGround && chimneyCapDropT <= 0 && playerRestingOnSluice(player.x, player.y));
+  }
+  // Sweep the tracks across the top, even on a fast descent. The sides
+  // and underside stay open, including the way up from the town road.
+  function rigLedgeCatch(top, oldY, newY) {
+    if (chimneyCapDropT > 0 || player.vy < 0) return null;
+    if (oldY + PLAYER_H <= top + 1 && newY + PLAYER_H >= top) return top - PLAYER_H;
     return null;
+  }
+  function chimneyCapCatch(px, oldY, newY) {
+    return playerOverChimneyCap(px) ? rigLedgeCatch(chimneyCapTopY(), oldY, newY) : null;
   }
 
   // v23.33 — hoisted out of playerHasFootSupport; the offsets are constant.
   var PLAYER_FOOT_OFFSETS = [4, PLAYER_W / 2, PLAYER_W - 4];
   function playerHasFootSupport(px, py) {
-    // Perched on the fireplace chimney cap counts as foot support —
-    // unless the player is dropping through it.
-    if (chimneyCapDropT <= 0 && playerRestingOnChimneyCap(px, py)) {
+    if (chimneyCapDropT <= 0 && (playerRestingOnChimneyCap(px, py) || playerRestingOnSluice(px, py))) {
       return true;
     }
     var footY = py + PLAYER_H + 1;

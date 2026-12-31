@@ -109,7 +109,6 @@
   var viewportKeysHost = null, viewportPanelOpen = null;
   function syncViewportKeys() {
     var open = !!(gamePaused || gameOver || ledgerOpen || cargoManifestOpen || p3Pane ||
-      (typeof sluiceStationOpen !== 'undefined' && sluiceStationOpen) ||
       shopOpen || (shopState && shopState !== 'closed') || ukModal || seamCreditsOn);
     if (!viewportKeysHost) viewportKeysHost = document.getElementById('game-canvas').closest('.game-wrapper');
     if (viewportKeysHost && viewportPanelOpen !== open) {

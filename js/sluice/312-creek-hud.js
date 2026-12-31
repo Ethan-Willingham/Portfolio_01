@@ -67,11 +67,12 @@
     if (typeof bathWallBuild === 'function') bathWallBuild(root);
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
+    setupSluiceStation(p3El.outdoors);
     watchBind();
     function activate(b) {
       if(b.disabled || mobileLandscapeBlocked || b.closest('[hidden],[inert]'))return;
       p3Action(b.dataset.hc);
-      if(!p3Pane&&!cargoManifestOpen&&!sluiceStationOpen){b.blur();canvas.focus({preventScroll:true});}
+      if(!p3Pane&&!cargoManifestOpen){b.blur();canvas.focus({preventScroll:true});}
     }
     root.addEventListener('click',function(e){
       var b=e.target.closest('[data-hc]'); if(!b||b.disabled)return;
@@ -134,8 +135,13 @@
       }
       e.preventDefault();return true;
     }
-    if (sluiceStationOpen || ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
+    if (ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
     if (bathMode) return false;
+    if (sluiceStationDOM && !sluiceStationDOM.log.hidden && k==='escape') {
+      e.preventDefault(); sluiceFinds(true); return true;
+    }
+    if (e.target && e.target.closest && e.target.closest('#gm-sluice-panel') &&
+        (k==='enter'||k===' ')) return true;
     if(k==='k'&&!devMode&&watch&&watch.seen){
       e.preventDefault();if(!e.repeat)p3Action('defense');return true;
     }
@@ -174,7 +180,9 @@
     if(key==='earth' || key.indexOf('earth-')===0)p3EarthAction(key);
     if(key==='valley')p3Open('valley');
     if(key.indexOf('route-')===0)valleyRide(key.slice(6));
-    if(key==='wash') {if(sluiceStationCanOpen()) sluiceStationToggle();else showMsg('Return to the mill at the surface to wash your haul.');}
+    if(key==='wash') sluiceStationAction();
+    if(key==='tray') sluiceAddTray();
+    if(key==='sluice-finds' && sluiceStationCanOpen()) sluiceFinds(true);
     if(key==='air' && siphonAvailable()){
       p4Fan.touchArmed=!p4Fan.touchArmed;
       p4Fan.pointer=null; p4Fan.power=0;
@@ -193,7 +201,7 @@
     if(key==='dump')siphonDump();
     if(key==='gate'){
       if(!p3AtGate())showMsg('The spillway valve is beside the starting shaft, west of the shop.');
-      else if(!p3.cistern)showMsg('Wash soil and sell finds to fill the mill tank.');
+      else if(!p3.cistern)showMsg('Collect a pan to fill the separate spillway tank.');
       else {p3Gate=!p3Gate;sfxPlay('ui-click');}
     }
     if(key==='dawn'||key==='dusk'){p3WindClock(key==='dawn'?.228:.728);p3Close();}
@@ -295,13 +303,13 @@
     if(down>253&&down<274&&upgrades.shieldLevel<2)return 'Heat at 270 m    ·    Fit a heat shield or keep a way home';
     if(!p3Town())return '';
     if(isMobile && p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
-    if(paydirt.pending && paydirt.pending.status==='ready')return isMobile?'Tap Collect to claim your wash':'P    Collect your wash at the mill';
+    if(paydirt.pending && paydirt.pending.status==='ready')return 'Pan ready  ·  Land beside the sluice tank';
     if(valley&&valley.line&&p3.recall&&p3.hold>5)return (isMobile?'Journal → ':'M    ')+'Ride your line back to '+valley.line.d+' m';
     if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade())return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
     if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
     if(upgrades.drillLevel===1&&money>=shop.drill[1])return drillModel(2).name+'    ·    $'+shop.drill[1]+' at the store';
     if(player.fuel<maxFuel*.5&&down<=0)return (player.x<pumpPadRect().x?'→  ':'←  ')+'Free fuel at the pumps';
-    if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0)return isMobile?'Tap Sluice to wash the soil in your bin':'P    Wash the soil in your bin';
+    if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0)return sluiceGuide();
     return '';
   }
   function p3BathHud() {
@@ -366,10 +374,11 @@
     if (!p3||!player||introPhase!=='done'){if(p3UI)p3UI.hidden=true;return;}
     if(!p3UI)p3Build();
     if(cargoManifestOpen)return; // The cargo hold owns the desk until closed.
-    var hide=gameWon||gameOver||sluiceStationOpen||ledgerOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
+    var hide=gameWon||gameOver||ledgerOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
     if(isMobile && hide && !p3UI.hidden)releaseFieldTouch();
     if(p3UI.hidden!==hide)p3UI.hidden=hide;
     if(!hide && p3Pane==='exhaust')storeExhaustFrame();
+    sluiceStationRefresh();
     if(hide || p3Pane) return;
     var now=performance.now();if(now-p3LastHud<87)return;p3LastHud=now;
     var a=p3El;

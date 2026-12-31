@@ -98,8 +98,11 @@
         break;
       }
     }
-    if (chimneyCapDropT <= 0 && feet <= chimneyCapTopY() && playerOverChimneyCap(player.x))
-      gap = Math.min(gap, chimneyCapTopY() - feet);
+    if (chimneyCapDropT <= 0 && feet <= chimneyCapTopY()) {
+      if (playerOverChimneyCap(player.x)) gap = Math.min(gap, chimneyCapTopY() - feet);
+      var deck = sluiceDeckUnder(player.x);
+      if (deck && feet <= deck.y) gap = Math.min(gap, deck.y - feet);
+    }
 
     // Preserve ordinary drilling between bites. A powered descent can shed
     // its own speed on approach, never the fall already in progress when
@@ -930,7 +933,7 @@
     }
     if (moveD && !moveU && !player.onGround && !player.onJello && !playerInMiningPose() &&
         !player.waterFrac && player.fuel > 0 && !siphon.dump && !itemWheel.open &&
-        !gamePaused && !bathFading && !mobileLandscapeBlocked && !p3Pane && !sluiceStationOpen) {
+        !gamePaused && !bathFading && !mobileLandscapeBlocked && !p3Pane) {
       poweredDive(dt, previousDive, incomingVy, doingSomething, nmzShear);
       _fdbg.vy = player.vy; _fdbg.fuel = player.fuel;
     }
@@ -942,11 +945,11 @@
     player.onJello = false;   // cleared each Y-move; set below if jello supports us
     // (No upward clamp — players can fly as high as they want. The world
     //  above the surface is open sky.)
-    var capRestY = chimneyCapCatch(player.x, player.y, ny);
-    if (capRestY !== null) {
-      // Perch on the surface fireplace chimney cap (one-way landing ledge).
-      player.y = capRestY;
-      recordLandingImpact(player.vy, capRestY + PLAYER_H, 'ledge', 0);
+    var landingDeck = player.y + PLAYER_H < DECK_ROW * TILE ? sluiceDeckUnder(player.x) : null;
+    var ledgeY = landingDeck ? rigLedgeCatch(landingDeck.y, player.y, ny) : chimneyCapCatch(player.x, player.y, ny);
+    if (ledgeY !== null) {
+      player.y = ledgeY;
+      recordLandingImpact(player.vy, ledgeY + PLAYER_H, 'ledge', 0);
       player.vy = 0;
       player.onGround = true;
       player.jelloImpactVy = 0;   // solid perch voids any banked trampoline rebound
@@ -1195,11 +1198,10 @@
     // Each direction probes the tile in front of the rig and routes through
     // getTileObj(). Down/left/right are the usual dig directions; the
     // vertical drill (up) lets the player chase veins overhead too.
-    // Terraria-style platform drop-through: press Down while perched on
-    // the chimney cap to fall off it. The cap catch + foot support are
-    // suppressed briefly so the rig clears the ledge.
+    // Down drops through either ledge. Suppress contact briefly while
+    // the tracks clear the top, including on touch and gamepad.
     if (chimneyCapDropT > 0) chimneyCapDropT -= dt;
-    if (moveD && player.onGround && playerRestingOnChimneyCap(player.x, player.y)) {
+    if (moveD && player.onGround && (playerRestingOnChimneyCap(player.x, player.y) || playerOnSluicePlatform())) {
       chimneyCapDropT = 0.3;
     }
     if (moveD && player.onGround && !drilling && player.drillCooldownT <= 0) {
@@ -1381,6 +1383,48 @@
   }
 
   /* ---- Camera ---- */
+  // On short screens, a whole stack can be taller than the space between
+  // the sky instruments and the controls. Fit it only on landing and only
+  // in the wide view. Use the normal zoom tween without changing the
+  // player's preference. Flying past the machine never starts a zoom.
+  var sluiceView = null;
+  function sluiceViewportHeight(scale) {
+    // At short heights the wash controls share the instrument rail.
+    return viewH - consoleHeight(true, scale) - (viewH < 500 ? 65 : 122);
+  }
+  function fitSluiceView(deck, distance) {
+    var fit = deck && zoomMode === 'out' &&
+      (playerOnSluicePlatform() || (sluiceView && distance < TILE));
+    if (!fit && !sluiceView) return;
+    // The console itself scales during zoom. Measure it once per layout
+    // so its intermediate sizes cannot keep restarting the transition.
+    if (fit && sluiceView && sluiceView.w === viewW && sluiceView.h === viewH &&
+        sluiceView.top === deck.y && sluiceView.scale === targetWorldScale) return;
+    var scale = computeTargetWorldScale();
+    if (fit) {
+      // A closer look on roomy screens. Find the largest scale where
+      // both the stack and the instruments fit, including a stacked rail.
+      var height = DECK_ROW * TILE - deck.y + 55;
+      var upper = Math.min(viewW / 448, 4.5, scale * (viewH < 500 ? 1 : 1.32));
+      scale = .32;
+      for (var i = 0; i < 11; i++) {
+        var test = i ? (scale + upper) * .5 : upper;
+        if (test * height > sluiceViewportHeight(test)) upper = test;
+        else {
+          scale = test;
+          if (scale === upper) break;
+        }
+      }
+      sluiceView = { w:viewW, h:viewH, top:deck.y, scale:scale };
+    } else sluiceView = null;
+    if (scale === targetWorldScale) return;
+    zoomFromScale = worldScale;
+    targetWorldScale = scale;
+    zoomElapsed = 0;
+    // A save or preview can open directly on the landing.
+    if (cam.snap) updateZoomLerp(zoomDuration);
+  }
+
   function updateCamera() {
     // v25.77 BANYA: fixed frame while inside the bathhouse scene (B-D11).
     if (typeof bathCamPin === 'function' && bathCamPin()) return;
@@ -1390,7 +1434,11 @@
     // when the rig was settled, which churned the WebGL smoke world-lock
     // (SmokeFluid.scroll is called every frame the camera moves) — that
     // hit FPS and changed how the smoke read.
-    var targetX = player.x + PLAYER_W / 2 - screenW / 2;
+    var rigX = player.x + PLAYER_W / 2;
+    var deck = player.y + PLAYER_H < DECK_ROW * TILE ? sluicePlatform() : null;
+    var distance = deck ? Math.max(deck.x - rigX, rigX - deck.x - deck.w, Math.abs(player.y + PLAYER_H - deck.y)) : Infinity;
+    fitSluiceView(deck, distance);
+    var targetX = rigX - screenW / 2;
     // Once only sky is in frame, let the cab range across the view even
     // at the edges of the mine. Fade back to normal framing on an abort.
     var skyRoom = !lunarActive && lunarAltitude()>LUNAR_START ?
@@ -1423,6 +1471,17 @@
       camFrac = SURFACE_FRAC + (DEEP_FRAC - SURFACE_FRAC) * eased;
     }
     var targetY = player.y + PLAYER_H / 2 - camFrac * screenH;
+    // Look down the open trays as the rig approaches the landing. Leave
+    // the lower tool strip clear and keep the rig visible at close zoom.
+    if (distance < 4 * TILE) {
+      var focus = 1 - distance / (4 * TILE);
+      focus *= focus * (3 - 2 * focus);
+      var headroom = Math.max(0, sluiceViewportHeight(worldScale) / worldScale - (surfaceY - deck.y + 55)) * .5;
+      var center = sluiceAnchorX() + 200;
+      var top = deck.y - 55 - 60 / worldScale - headroom;
+      targetX += Math.max(-screenW * .3, Math.min(screenW * .3, center - rigX)) * focus;
+      targetY += (Math.min(top, player.y - 58 / worldScale) - targetY) * focus;
+    }
     // Lift the framing as the rig approaches the floor of an open room.
     // The same presence envelope eases the decorations and the camera.
     if (!bathMode) for(var h=0;h<hollowsSites.length;h++){

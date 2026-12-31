@@ -1,9 +1,9 @@
 // End-to-end bulk earth and sluice checks. Uses an isolated Chrome profile.
 // Run: node tools/sluice-paydirt-smoke.mjs
-// Optional SOURCE=1 (live fragments), CHROME, PORT, DUMP, BOOT_TIMEOUT. CPU_DIAGNOSTIC=1 is explicitly
+// Optional SOURCE=1 (live fragments), CHROME (outside macOS), PORT, DUMP, BOOT_TIMEOUT. CPU_DIAGNOSTIC=1 is explicitly
 // labelled and is never selected automatically when production WebGPU fails.
 // PAD_ONLY=1 runs focused browser Gamepad API polling checks instead.
-// LAYOUT_ONLY=1 verifies the entire running apparatus on short landscape views.
+// LAYOUT_ONLY=1 verifies the running sluice on short landscape views.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const port = Number(process.env.PORT || 8837), debugPort = port + 1000;
+const port = Number(process.env.PORT || 8837);
 const dump = path.resolve(process.env.DUMP || fs.mkdtempSync(path.join(os.tmpdir(), 'sluice-paydirt-shots-')));
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'sluice-paydirt-chrome-'));
 const diagnostic = process.env.CPU_DIAGNOSTIC === '1';
@@ -28,14 +28,25 @@ let browser, ws, sequence = 0, checks = 0;
 const probe = `
 window.__paydirtSmoke = {
   state:function(){return {version:GAME_VERSION,dev:devMode,intro:introPhase,
-    paused:gamePaused,open:sluiceStationOpen,mobile:isMobile,portrait:mobileLandscapeBlocked,
-    active:demoActivity.active(),money:money,x:player.x,y:player.y,
+    paused:gamePaused,open:typeof sluiceStationOpen!=='undefined'&&sluiceStationOpen,
+    mobile:isMobile,portrait:mobileLandscapeBlocked,ground:player.onGround,
+    active:demoActivity.active(),money:money,x:player.x,y:player.y,played:p3&&p3.played,
+    onDeck:!!player&&!!p3&&playerOnSluicePlatform(),tank:siphon.tank.slice(),
+    hits:washBed?Array.from(washBed.hits):[],returned:washBed?washBed.returned:0,
+    water:washBed?washBed.water.length:0,sand:washBed?washBed.rocks.length:0,
+    circuit:washBed?washBed.head+washBed.water.length+washBed.pump.length:0,
+    catches:washBed?washBed.caught.reduce((sum,n)=>sum+n,0):0,
     mill:millOpenForTrade(),fuel:player.fuel,maxFuel:getMaxFuel(),hull:player.hull,
     used:paydirtUsed(),stored:paydirtStored(),capacity:paydirtCapacity(),cargo:cargo.length,
-    model:paydirtSave(),saveOk:saveLastOk,waterGPU:!!liquidWGPU,
+    model:paydirt,saveOk:saveLastOk,waterGPU:!!liquidWGPU,
     bootError:window.__bootErr||null};},
+  // Record particle positions as well as the simulation clocks. The same
+  // snapshot must survive focus loss, a portrait rotation or manual pause.
+  motion:function(){
+    return JSON.stringify([p3.played,washBed.returned,washBed.hits,
+      washBed.water.slice(0,10).map(p=>[p.x,p.y]),washBed.rocks.slice(0,10).map(p=>[p.x,p.y])]);
+  },
   drillFixture:function(kind,full){
-    if(sluiceStationOpen)sluiceStationToggle();
     cargoManifestClearInput();
     var r=SKY_ROWS+10,c=stationCenterCol()+35;
     for(var rr=r-3;rr<=r+2;rr++)for(var cc=c-2;cc<=c+2;cc++)world[rr][cc]={type:'dirt',hp:1};
@@ -69,11 +80,20 @@ window.__paydirtSmoke = {
     player.vx=player.vy=0;player.onGround=true;player.drillGlideT=0;drilling=null;hitPauseT=0;
     player.fuel=0;player.hull=51;
   },
+  // Drop the rig above the deck. Only the normal collision path can land it.
+  approach:function(){
+    var deck=sluicePlatform();
+    player.x=player.renderX=deck.x+(deck.w-PLAYER_W)/2;
+    player.y=player.renderY=deck.y-PLAYER_H-18;
+    player.vx=player.vy=player.thrustSpool=0;player.onGround=false;player.fuel=getMaxFuel();
+    player.drillGlideT=0;drilling=null;hitPauseT=0;cam.snap=true;
+  },
+  supplies:function(water,cash){
+    siphon.tank[0]=water;siphon.tank[1]=100;
+    if(cash!=null)money=cash;
+  },
   seedStack:function(count,id){
-    // Seed 30 gives one real Sunwheel nugget in the first 80 scoops.
-    // Its recovery still depends on the moving bed and the settings.
     id=id||'topsoil';paydirt.seed=30;paydirt.stored[id]=count;paydirt.discovered[id]=true;paydirt.revision++;
-    if(sluiceStationOpen){sluiceStationSelected=id;sluiceStationSignature='';sluiceStationRefresh();}
   },
   save:function(){return saveNow('paydirt-smoke');},
   claimAgain:function(){ return paydirtClaim(); },
@@ -86,10 +106,12 @@ window.__paydirtSmoke = {
     }return counts;
   },
   layout:function(){
-    function rect(selector){var r=document.querySelector(selector).getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};}
-    return {panel:rect('#gm-sluice-panel'),card:rect('.wash-console'),body:rect('.wash-glass'),
-      materials:rect('#gm-sluice-materials'),bench:rect('.wash-controls'),machine:rect('#gm-sluice-machine'),
-      columns:getComputedStyle(document.querySelector('.wash-controls')).gridTemplateColumns};
+    var deck=sluicePlatform(),rect=document.getElementById('game-canvas').getBoundingClientRect();
+    return {left:rect.left+(sluiceAnchorX()-cam.x)*worldScale,right:rect.left+(sluiceAnchorX()+WASH_RIGHT-cam.x)*worldScale,
+      top:rect.top+(deck.y-PLAYER_H-cam.y)*worldScale,sump:rect.top+(deck.y+washBed.sump-cam.y)*worldScale,
+      controls:document.getElementById('gm-sluice-panel').getBoundingClientRect().top,
+      buttons:Array.from(document.querySelectorAll('#gm-sluice-panel button')).filter(b=>b.getClientRects().length)
+        .map(b=>b.id)};
   }
 };
 `;
@@ -128,7 +150,29 @@ async function until(expression,name,timeout=15000) {
   throw Error(name+' timed out. '+JSON.stringify(await ev('window.__paydirtSmoke ? __paydirtSmoke.state() : {error:window.__bootErr,loading:window.SluiceLoading && SluiceLoading.report()}')));
 }
 async function check(name,expression) {assert.ok(await ev(expression),name);checks++;console.log('PASS '+name);}
+const state = () => ev('__paydirtSmoke.state()');
+const waitFor = (name,condition,timeout) => until(`(s=>${condition})(__paydirtSmoke.state())`,name,timeout);
+const expect = (name,condition) => check(name,`(s=>${condition})(__paydirtSmoke.state())`);
 function passed(name){checks++;console.log('PASS '+name);}
+async function frozen(name) {
+  const motion=await ev('__paydirtSmoke.motion()');
+  await sleep(350);
+  assert.equal(await ev('__paydirtSmoke.motion()'),motion,name);
+  passed(name);
+  return motion;
+}
+async function resumed(motion) {
+  await until(`__paydirtSmoke.motion()!==${JSON.stringify(motion)}`,'world and sluice resume');
+}
+async function land() {
+  await ev('__paydirtSmoke.approach()');
+  await waitFor('landing on deck','s.ground && s.onDeck');
+  await until('document.getElementById("gm-sluice-action")?.getClientRects().length','live controls');
+  await expect('landing keeps the mine active','!s.open && !s.paused && s.active && !document.getElementById("game-canvas").inert');
+}
+async function ready() {
+  await waitFor('physical wash completes','s.model.pending?.status==="ready"',60000);
+}
 async function key(key,code=key) {
   await send('Input.dispatchKeyEvent',{type:'keyDown',key,code});await sleep(70);
   await send('Input.dispatchKeyEvent',{type:'keyUp',key,code});await sleep(70);
@@ -154,6 +198,10 @@ async function size(width,height,mobile=false) {
   await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
   await send('Emulation.setTouchEmulationEnabled',{enabled:mobile});await sleep(150);
 }
+async function phone() {
+  await send('Emulation.setUserAgentOverride',{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'});
+  await size(844,390,true);
+}
 async function shot(name) {
   const result=await send('Page.captureScreenshot',{format:'png'});
   fs.writeFileSync(path.join(dump,name+'.png'),Buffer.from(result.data,'base64'));
@@ -170,63 +218,80 @@ async function boot() {
 }
 async function controlsReachable() {
   return ev(`(()=>{
-    const controls=[...document.querySelectorAll('#gm-sluice-panel button,#gm-sluice-panel summary')].filter(e=>e.getClientRects().length);
+    const controls=[...document.querySelectorAll('#gm-sluice-panel button')].filter(e=>e.getClientRects().length);
     const failures=[];
-    for(const e of controls){e.scrollIntoView({block:'nearest',inline:'nearest'});const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+    if(!controls.some(e=>e.id==='gm-sluice-action'))failures.push('Main action missing');
+    for(const e of controls){const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
       if(r.width<44||r.height<44||r.x<0||r.right>innerWidth+1||r.y<0||r.bottom>innerHeight+1||!(e===hit||e.contains(hit))) failures.push({text:e.textContent,w:r.width,h:r.height,x:r.x,y:r.y,hit:hit&&hit.id});}
     return failures;
   })()`);
 }
 async function padChecks() {
-  await ev(`__paydirtSmoke.openMill();__paydirtSmoke.dock();__paydirtSmoke.seedStack(80);
+  await ev(`__paydirtSmoke.openMill();__paydirtSmoke.supplies(3800);__paydirtSmoke.seedStack(80);
     window.__mockSluicePad={connected:true,mapping:'standard',id:'Sluice test standard pad',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false,value:0}))};
     Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>[window.__mockSluicePad]});`);
+  await land();
   await until('window.__gamepad && __gamepad.connected','mock pad connected through production poll');
   async function down(index,on){await ev(`__mockSluicePad.buttons[${index}]={pressed:${on},value:${on?1:0}}`);await sleep(180);}
   async function press(index){await down(index,true);await down(index,false);}
-  await press(10);await check('pad left stick opens station','__paydirtSmoke.state().open');
-  await press(13);await check('pad direction focuses Finds','document.activeElement.id==="wash-log"');
-  await press(13);await press(13);await press(0);await press(13);
-  await check('pad A opens the material list','document.activeElement.getAttribute("data-material")==="topsoil"');
-  await press(0);
-  await press(3);await check('pad Y starts selected wash','__paydirtSmoke.state().model.pending && __paydirtSmoke.state().model.pending.count===80');
-  await press(1);await check('pad B closes station','!__paydirtSmoke.state().open');
-  await press(10);await press(13);await press(13);
-  await check('pad focuses Leave','document.activeElement.id==="gm-sluice-close"');
-  const y=await ev('__paydirtSmoke.state().y');await down(0,true);await sleep(350);
-  await check('held pad A after native close cannot thrust',`!__paydirtSmoke.state().open && Math.abs(__paydirtSmoke.state().y-${y})<.1`);
-  await down(0,false);await press(10);
-  await until('__paydirtSmoke.state().model.pending.status==="ready"','pad wash ready',45000);
-  const before=await ev('__paydirtSmoke.state().money+__paydirtSmoke.state().model.pending.value');
-  await press(3);await press(3);
-  await check('pad Y collects exactly once',`__paydirtSmoke.state().money===${before} && __paydirtSmoke.state().model.washed.topsoil>0`);
+  await down(10,true);
+  await waitFor('pad fills tank','s.model.water===3000');
+  await sleep(350);await down(10,false);
+  await expect('held stick fills once without dumping','s.tank[0]===800 && !s.model.pending && s.stored===80');
+  await press(10);
+  await expect('fresh stick press dumps the load','!s.open && s.model.pending?.status==="washing" && s.model.rollCounts.topsoil===80');
+  await ready();
+  const before=await state();
+  await press(10);
+  await expect('pad collects the pan',`!s.model.pending && s.money===${before.money+before.model.pending.value}`);
   await shot('sluice-gamepad-collection');
 }
-async function layoutChecks() {
-  await ev('__paydirtSmoke.openMill();__paydirtSmoke.dock()');await key('p','KeyP');
-  await ev('__paydirtSmoke.seedStack(600,"froststone")');await click('#gm-sluice-action');
-  await check('long material status displays during actual processing','document.getElementById("wash-material").textContent==="Froststone grit" && document.getElementById("gm-sluice-action").disabled && __paydirtSmoke.state().model.pending.status==="washing"');
-  for(const [width,height] of [[844,390],[568,320]]) {
-    await size(width,height,true);
-    assert.deepEqual(await controlsReachable(),[],`reachable controls ${width}x${height}`);passed(`layout controls remain reachable ${width}x${height}`);
-    await sleep(100);
-    await check(`entire apparatus and action visible ${width}x${height}`,`(()=>{
-      const m=document.getElementById('gm-sluice-machine').getBoundingClientRect(),b=document.querySelector('.wash-console').getBoundingClientRect(),a=document.getElementById('gm-sluice-action').getBoundingClientRect();
-      return m.height>=78 && m.x>=b.x && m.right<=b.right && m.top>=b.top && m.bottom<=a.top && a.height>=44 && a.bottom<=b.bottom+.5 && a.right<=b.right;
-    })()`);
-    await shot(`sluice-washing-landscape-${width}x${height}`);
+async function layouts(mobile,reference) {
+  assert.equal((await state()).mobile,mobile,'device mode selected before loading');
+  const geometry=[];
+  for(const [width,height] of [[568,320],[844,390]]) {
+    const label=`${mobile?'phone':'desktop'}-${width}x${height}`;
+    await size(width,height,mobile);
+    await ev('document.getElementById("game-canvas").scrollIntoView({block:"center"})');
+    await sleep(550);
+    await shot('sluice-'+label);
+    assert.deepEqual(await controlsReachable(),[],`reachable 44px controls ${label}`);
+    const layout=await ev('__paydirtSmoke.layout()');
+    assert.ok(layout.left>=0 && layout.right<=width && layout.top>=0 && layout.sump<layout.controls,JSON.stringify(layout));
+    geometry.push(layout.buttons);
+    passed('controls clear the miner and all trays on '+label);
   }
+  if(reference)assert.deepEqual(geometry,reference,'desktop and mobile present the same set of controls');
+  return geometry;
+}
+async function layoutChecks() {
+  await ev('__paydirtSmoke.openMill();__paydirtSmoke.supplies(3000,2000);__paydirtSmoke.seedStack(600,"froststone")');
+  await land();
+  await click('#gm-sluice-action',true);
+  await waitFor('water on all three runs','s.hits[2]>0 && s.returned>0');
+  await click('#gm-sluice-action',true);
+  await waitFor('mixed water and grit','s.sand>0 && s.water>0 && s.model.pending?.status==="washing"');
+  await layouts(true);
 }
 try {
   console.log(diagnostic?'CPU DIAGNOSTIC: explicit CPU comparison, not production GPU validation.':'PRODUCTION: ordinary non-dev WebGPU boot.');
   await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
-  const chromePath=process.env.CHROME || (process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':path.join(os.homedir(),'.local/bin/agent-chrome-for-testing'));
+  const chromePath=process.platform==='darwin'?path.join(os.homedir(),'.local/bin/agent-chrome-for-testing'):
+    process.env.CHROME || (process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':'chromium');
   browser=spawn(chromePath,['--headless=new','--enable-unsafe-webgpu',
     '--use-angle='+(process.platform==='win32'?'d3d11':process.platform==='darwin'?'metal':'vulkan'),
-    '--no-first-run','--disable-gpu-sandbox',`--user-data-dir=${profile}`,`--remote-debugging-port=${debugPort}`,'about:blank'],
+    '--no-first-run','--disable-gpu-sandbox',`--user-data-dir=${profile}`,'--remote-debugging-port=0','about:blank'],
     {stdio:'ignore',windowsHide:true});
   let target;
-  for(let i=0;i<100;i++){try{target=(await(await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()).find(t=>t.type==='page');if(target)break;}catch{}await sleep(100);}
+  // Connect only to the browser launched with this run's disposable profile.
+  for(let i=0;i<100;i++){
+    try{
+      const debugPort=parseInt(fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8'),10);
+      target=(await(await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()).find(t=>t.type==='page');
+      if(target)break;
+    }catch{}
+    await sleep(100);
+  }
   assert.ok(target,'disposable Chrome started');
   ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise(resolve=>{ws.onopen=resolve;});
   ws.onmessage=event=>{
@@ -237,7 +302,9 @@ try {
   };
   await send('Page.enable');await send('Runtime.enable');await send('Network.enable');
   await send('Network.setBlockedURLs',{urls:['*googletagmanager.com*','*google-analytics.com*']});
-  await size(1280,800);await boot();
+  if(process.env.LAYOUT_ONLY==='1')await phone();
+  else await size(1280,800);
+  await boot();
   if(process.env.LAYOUT_ONLY==='1') {
     await layoutChecks();
   } else if(process.env.PAD_ONLY==='1') {
@@ -256,7 +323,9 @@ try {
   assert.equal(closedBlast.cleared,9);
   await check('dig and blast produce no bulk or discoveries before trading','__paydirtSmoke.state().used===0 && Object.keys(__paydirtSmoke.state().model.discovered).length===0');
   const oreValue=await ev('__paydirtSmoke.saleFixture()');
-  await key('e','KeyE');await until('!!document.querySelector("[data-hc=store-sell]:enabled")','store purchase offer');
+  // Enter remains a store key while the E key can also fend off a roach.
+  await until('document.getElementById("hc-rig")?.getClientRects().length','arrive at the store');
+  await key('Enter');await until('!!document.querySelector("[data-hc=store-sell]:enabled")','store purchase offer');
   await check('the store quote keeps ore in the hold','!__paydirtSmoke.state().mill && __paydirtSmoke.state().cargo===1');
   await click('[data-hc=store-sell]');
   await check('confirming a sale at the store opens the mill',`__paydirtSmoke.state().mill && __paydirtSmoke.state().money===${oreValue} && __paydirtSmoke.state().cargo===0`);
@@ -276,86 +345,136 @@ try {
   await ev('__paydirtSmoke.dock()');
   await until('__paydirtSmoke.state().fuel===__paydirtSmoke.state().maxFuel','free fuel on the pad');
   await check('pump leaves dirt and hull alone','__paydirtSmoke.state().used===__paydirtSmoke.state().capacity && !__paydirtSmoke.state().stored && __paydirtSmoke.state().hull===51');
-  await until('document.getElementById("hc-wash")?.getClientRects().length>0','surface entry button');
-  await click('#hc-wash');await check('surface button opens sluice','__paydirtSmoke.state().open');
-  await check('the mill takes the full dirt bin on entry','__paydirtSmoke.state().used===0 && __paydirtSmoke.state().stored===__paydirtSmoke.state().capacity');
-  await key('p','KeyP');await check('P closes station','!__paydirtSmoke.state().open');
-  await key('p','KeyP');await check('P opens station','__paydirtSmoke.state().open');
-  await ev('__paydirtSmoke.seedStack(80)');
-  await shot('sluice-desktop-ready-to-wash');
-  const position=await ev('JSON.stringify([__paydirtSmoke.state().x,__paydirtSmoke.state().y])');
-  await key('ArrowUp');await key('ArrowDown');await key('1','Digit1');await key('i','KeyI');
-  await check('station owns movement and gameplay keys',`__paydirtSmoke.state().open && JSON.stringify([__paydirtSmoke.state().x,__paydirtSmoke.state().y])===${JSON.stringify(position)}`);
-  await click('#gm-sluice-action');
-  await check('Wash transfers selected stack exactly once','__paydirtSmoke.state().model.pending.count===80 && __paydirtSmoke.state().model.stored.topsoil===0 && __paydirtSmoke.state().model.rollCounts.topsoil===80');
-  const locked=await ev('JSON.stringify(__paydirtSmoke.state().model.pending.load)');
-  assert.equal(JSON.parse(locked)[4],1,'seed contains one exceptional specimen');
-  await click('#gm-sluice-action');await check('repeated Wash input cannot consume twice','__paydirtSmoke.state().model.rollCounts.topsoil===80');
-  await until('__paydirtSmoke.state().model.pending.elapsed>.25','real loop advances wash');
-  await ev('window.dispatchEvent(new Event("blur"))');
-  const inactiveElapsed=await ev('__paydirtSmoke.state().model.pending.elapsed');await sleep(350);
-  await check('focus loss freezes wash and scheduler',`!__paydirtSmoke.state().active && __paydirtSmoke.state().model.pending.elapsed===${inactiveElapsed}`);
-  await ev('window.dispatchEvent(new Event("focus"))');
-  await until(`__paydirtSmoke.state().model.pending.elapsed>${inactiveElapsed}`,'focus resume');
-  await shot('sluice-desktop-washing');
-  await key('p','KeyP');await sleep(300);await key('p','KeyP');
-  await check('closing and reopening preserves locked rewards',`JSON.stringify(__paydirtSmoke.state().model.pending.load)===${JSON.stringify(locked)}`);
-  await until('__paydirtSmoke.state().model.pending.status === "ready"','real elapsed-time wash completes',45000);
-  // A real specimen can miss the drawer. Recover it from the same
-  // tailings with gentler water and high riffles, never by rerolling.
-  for(let run=0;run<3 && !(await ev('__paydirtSmoke.state().model.pending.pan[4]'));run++) {
-    await ev('for(const [id,value] of [["wash-flow",24],["wash-lift",96]]){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event("input"));}');
-    await click('#gm-sluice-retry');
-    await until('__paydirtSmoke.state().model.pending.status==="ready"','recover specimen',45000);
-  }
-  const specialPresented=await ev('document.getElementById("gm-sluice-instruction").textContent.includes("Sunwheel nugget found!") && __paydirtSmoke.state().model.pending.results.some(r=>r.id==="topsoil-exceptional" && r.count===1)');
-  assert.ok(specialPresented,'real exceptional roll receives a named reveal');
-  await shot('sluice-desktop-pan');
-  const ready=await ev('({model:__paydirtSmoke.state().model.pending,money:__paydirtSmoke.state().money})');
-  await ev('__paydirtSmoke.save()');await boot();await ev('__paydirtSmoke.dock()');await key('p','KeyP');
-  await check('ready pan survives real reload without reroll',`__paydirtSmoke.state().model.pending.status==='ready' && JSON.stringify(__paydirtSmoke.state().model.pending.load)===${JSON.stringify(locked)} && JSON.stringify(__paydirtSmoke.state().model.pending.results)===${JSON.stringify(JSON.stringify(ready.model.results))}`);
-  await click('#gm-sluice-action');
-  await check('collect pays once and clears pending ownership',`!__paydirtSmoke.state().model.pending && __paydirtSmoke.state().money===${ready.money+ready.model.value} && __paydirtSmoke.state().model.washed.topsoil+__paydirtSmoke.state().model.stored.topsoil===80`);
-  await click('#wash-log');
-  await check('named exceptional reveal becomes a retained specimen','__paydirtSmoke.state().model.finds["topsoil-exceptional"].count===1 && document.getElementById("wash-list").textContent.includes("Sunwheel nugget")');
-  await shot('sluice-desktop-specimen-collection');await click('#wash-book-close');
-  await check('repeat collection cannot pay twice',`!__paydirtSmoke.claimAgain() && __paydirtSmoke.state().money===${ready.money+ready.model.value}`);
-  for(const [width,height] of [[844,390],[568,320]]) {
-    await size(width,height,false);const desktop=await ev('__paydirtSmoke.layout()');
-    await size(width,height,true);const touch=await ev('__paydirtSmoke.layout()');
-    // Desktop reserves native scrollbar gutters; touch uses overlay scrollbars.
-    // Compare the actual arrangement and column widths, permitting only those
-    // gutters inside the machine and the outer document's scrollbar offset.
-    assert.equal(touch.columns,desktop.columns,`same columns at ${width}x${height}`);
-    for(const part of ['panel','card','body','materials','bench']) {
-      assert.ok(Math.abs(touch[part].w-desktop[part].w)<1 && Math.abs(touch[part].h-desktop[part].h)<1,`same ${part} size at ${width}x${height}`);
-      assert.ok(Math.abs((touch[part].x-touch.panel.x)-(desktop[part].x-desktop.panel.x))<1,`same relative ${part} position`);
-    }
-    assert.ok(Math.abs(touch.machine.w-desktop.machine.w)<=16 && Math.abs(touch.machine.h-desktop.machine.h)<=6,'machine differs only by native scrollbar gutter');
-    passed(`desktop/mobile layout parity ${width}x${height}`);
-    assert.deepEqual(await controlsReachable(),[],`reachable 44px controls at ${width}x${height}`);passed(`all 44px controls reachable ${width}x${height}`);
-    await ev('document.getElementById("gm-sluice-close").scrollIntoView({block:"nearest"})');
-    await sleep(100);await shot(`sluice-landscape-${width}x${height}`);
-  }
-  await send('Emulation.setUserAgentOverride',{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'});
-  await size(844,390,true);await boot();await ev('__paydirtSmoke.dock()');await key('p','KeyP');
-  await check('real mobile user agent enters same sluice','__paydirtSmoke.state().mobile && __paydirtSmoke.state().open');
-  await ev('__paydirtSmoke.seedStack(40)');await click('#gm-sluice-action',true);
-  await until('__paydirtSmoke.state().model.pending?.count===40 && __paydirtSmoke.state().model.pending.elapsed>.2','touch starts wash');
-  await size(390,844,true);
-  const portraitElapsed=await ev('__paydirtSmoke.state().model.pending.elapsed');await sleep(350);
-  await check('portrait gate blocks panel and freezes processing',`__paydirtSmoke.state().portrait && document.getElementById('gm-sluice-panel').inert && !document.getElementById('gm-rotate-screen').hidden && __paydirtSmoke.state().model.pending.elapsed===${portraitElapsed}`);
-  await shot('sluice-portrait-gate');
-  await size(844,390,true);await until(`__paydirtSmoke.state().model.pending.elapsed>${portraitElapsed}`,'landscape resumes same wash');
+  await ev('__paydirtSmoke.supplies(3400);__paydirtSmoke.seedStack(44);__paydirtSmoke.seedStack(20,"froststone")');
   await key('p','KeyP');
-  await until('!__paydirtSmoke.state().open && document.getElementById("gm-pause-btn").getClientRects().length>0','pause button returns after closing mill');
-  // Portrait rotation changes the host page's scroll anchor. Recenter
-  // the game before tapping, as at the start of each landscape visit.
+  await expect('the fuel pad cannot unload or fill the sluice','!s.open && !s.onDeck && !s.model.pending && s.model.water===0 && s.used===36 && s.stored===64 && s.tank[0]===3400');
+  await land();
+  await expect('the three trays start dry','s.model.trays===3 && s.water===0 && !s.model.pending && !s.open');
+  await shot('sluice-desktop-dry');
+  await ev('__paydirtSmoke.supplies(0)');
+  await key('p','KeyP');
+  await expect('non-water chambers cannot prime the circuit','s.model.water===0 && !s.model.pending && s.tank[1]===100 && s.used+s.stored===100');
+  await ev('__paydirtSmoke.supplies(1200)');
+  await key('p','KeyP');
+  await expect('a partial fill stays in the tank and does not start the wash','s.tank[0]===0 && s.model.water===1200 && !s.water && !s.model.pending');
+  await ev('__paydirtSmoke.supplies(2200)');
+  await click('#gm-sluice-action');
+  await expect('fill draws 30 L of water once and keeps every scoop','s.model.water===3000 && s.tank[0]===400 && s.tank[1]===100 && s.used+s.stored===100 && !s.model.pending');
+  await waitFor('water reaches each physical tray before returning','s.hits[0]>0 && s.hits[1]>0 && s.hits[2]>0 && s.returned>0',30000);
+  const flowing=await state();
+  await waitFor('the pump recirculates water without more supplies',`s.returned>${flowing.returned} && s.water>0 && s.tank[0]===400`);
+  await expect('the circulating packet count stays constant through the return',`s.model.water===3000 && s.circuit===${flowing.circuit}`);
+  await shot('sluice-desktop-circulating');
+  await key('p','KeyP');
+  await waitFor('dump produces sand in running water','s.sand>0 && s.water>0 && s.model.pending?.status==="washing"');
+  await expect('one action empties the bin and all stored materials','!s.used && !s.stored && s.model.rollCounts.topsoil===80 && s.model.rollCounts.froststone===20');
+  const start=await state();
+  const lots=p=>[p,...(p.more||[])];
+  const loads=p=>lots(p).map(lot=>[lot.typeId,lot.count,lot.load]);
+  const locked=loads(start.model.pending);
+  assert.equal(locked[0][2][4],1,'one seeded Sunwheel nugget in the topsoil');
+  await key('p','KeyP');
+  await expect('continued input cannot issue a second load','s.model.pending?.status==="washing" && s.model.rollCounts.topsoil===80 && s.model.rollCounts.froststone===20');
+  await ev('window.dispatchEvent(new Event("blur"))');
+  await expect('focus loss stops the scheduler','!s.active');
+  const inactive=await frozen('focus loss freezes water, sand and world');
+  await ev('window.dispatchEvent(new Event("focus"))');
+  await resumed(inactive);
+  await shot('sluice-desktop-washing');
+  // Leave during a real dump. No station, modal or alternate scene owns
+  // steering, and the particle loop keeps running when the deck is behind us.
+  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowUp',code:'ArrowUp'});
+  try {
+    await waitFor('thrust lifts the rig during the wash',`!s.onDeck && !s.ground && s.y<${start.y-6} && s.model.pending?.status==="washing"`);
+  } finally {
+    await send('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowUp',code:'ArrowUp'});
+  }
+  await expect('the world clock advances while the sluice runs',`!s.open && s.played>${start.played}`);
+  const caughtAtDock=await ev('__paydirtSmoke.dock();__paydirtSmoke.state().catches');
+  await waitFor('the sluice catches minerals while the rig is away',`s.catches>${caughtAtDock} && !s.onDeck`);
+  const inFlight=await state();
+  assert.equal(inFlight.model.pending.status,'washing');
+  assert.ok(await ev('__paydirtSmoke.save()'),'save mid-wash');
+  await boot();
+  const resumedBatch=await state();
+  assert.deepEqual(loads(resumedBatch.model.pending),locked,'mixed load survives an in-flight save');
+  assert.equal(resumedBatch.model.rollCounts.topsoil,80);
+  assert.equal(resumedBatch.model.rollCounts.froststone,20);
+  const afterReload=lots(resumedBatch.model.pending);
+  for(const [i,lot] of lots(inFlight.model.pending).entries()) {
+    const after=afterReload[i];
+    assert.ok(lot.pan.every((n,j)=>after.pan[j]>=n),lot.typeId+' already caught stays caught');
+  }
+  passed('in-flight reload keeps all original minerals and existing catches');
+  await ev('__paydirtSmoke.dock()');
+  await ready();
+  const pan=await state();
+  assert.deepEqual(loads(pan.model.pending),locked,'mineral identities survive the wash');
+  assert.ok(pan.model.pending.value>0,'physical traps caught some of the mixed load');
+  assert.equal(pan.money,start.money,'the sluice cannot credit cash before collection');
+  await key('p','KeyP');
+  await expect('collection requires a return to the deck','!!s.model.pending && !s.onDeck');
+  await land();
+  await shot('sluice-desktop-pan');
+  assert.ok(await ev('__paydirtSmoke.save()'),'save succeeds');
+  await boot();
+  await land();
+  const restored=await state();
+  assert.equal(restored.model.pending?.status,'ready');
+  assert.deepEqual(loads(restored.model.pending),locked);
+  assert.deepEqual(restored.model.pending.results,pan.model.pending.results);
+  assert.equal(restored.model.pending.value,pan.model.pending.value);
+  assert.equal(restored.model.water,3000);
+  passed('reload retains the charged loop, mixed pan and quote');
+  await click('#gm-sluice-finds');
+  await expect('Finds lists the recovered materials in the field','!s.open && !s.paused && !document.getElementById("gm-sluice-log").hidden && s.model.pending.results.every(r=>document.getElementById("gm-sluice-log").textContent.includes(r.label))');
+  await key('Escape');
+  await expect('closing Finds keeps the world running','!s.paused && document.getElementById("gm-sluice-log").hidden');
+  await click('#gm-sluice-action');
+  const claimed=await state();
+  assert.equal(claimed.model.pending,null);
+  assert.equal(claimed.money,pan.money+pan.model.pending.value);
+  for(const lot of lots(pan.model.pending)) {
+    const id=lot.typeId,tail=claimed.model.tailings[id]||[0,0,0,0,0];
+    assert.equal(claimed.model.washed[id]+claimed.model.stored[id],lot.count,id+' conserves every scoop');
+    assert.deepEqual(tail,lot.load.map((n,i)=>n-lot.pan[i]),id+' preserves exact missed minerals');
+  }
+  assert.equal((claimed.model.finds['topsoil-exceptional']?.count||0)+(claimed.model.tailings.topsoil?.[4]||0),1);
+  passed('collect pays once and retains every mineral in the pan or tailings');
+  if(claimed.model.finds['topsoil-exceptional']) {
+    await click('#gm-sluice-finds');
+    await check('retained Sunwheel nugget is named in Finds','document.getElementById("gm-sluice-log").textContent.includes("Sunwheel nugget")');
+    await click('#gm-sluice-finds');
+  }
+  await check('repeat collection cannot pay twice',`!__paydirtSmoke.claimAgain() && __paydirtSmoke.state().money===${claimed.money}`);
+  await ev('__paydirtSmoke.supplies(400,2000)');
+  for(const [trays,balance] of [[4,1550],[5,350]]) {
+    await until('document.getElementById("gm-sluice-add")?.getClientRects().length && !document.getElementById("gm-sluice-add").disabled','upgrade available');
+    await click('#gm-sluice-add');
+    await expect(`tray ${trays} costs the quoted price`,`s.model.trays===${trays} && s.money===${balance} && s.model.water===3000 && s.tank[0]===400`);
+    await waitFor(`water reaches tray ${trays}`,`s.hits[${trays-1}]>0 && s.returned>0`,30000);
+  }
+  await shot('sluice-desktop-five-trays');
+  const desktop=await layouts(false);
+  await phone();await boot();await land();
+  await expect('mobile reload keeps all five trays and the water','s.mobile && s.model.trays===5 && s.model.water===3000 && s.money===350');
+  await layouts(true,desktop);
+  await ev('__paydirtSmoke.seedStack(120,"crystal-grit")');
+  await until('!document.getElementById("gm-sluice-action").disabled','touch action enabled');
+  await click('#gm-sluice-action',true);
+  await waitFor('touch starts a real wash','s.model.pending?.status==="washing" && s.water>0 && s.sand>0');
+  await size(390,844,true);
+  await expect('portrait gate covers the field','s.portrait && !document.getElementById("gm-rotate-screen").hidden');
+  const portrait=await frozen('portrait freezes the world, water and sand');
+  await shot('sluice-portrait-gate');
+  await size(844,390,true);await resumed(portrait);
   await ev('document.querySelector(".game-wrapper").scrollIntoView({behavior:"instant",block:"center"})');
   await click('#gm-pause-btn',true);
-  await until('__paydirtSmoke.state().paused','manual pause by touch');
-  const pausedElapsed=await ev('__paydirtSmoke.state().model.pending.elapsed');await size(390,844,true);await size(844,390,true);await sleep(250);
-  await check('rotation preserves deliberate manual pause',`__paydirtSmoke.state().paused && __paydirtSmoke.state().model.pending.elapsed===${pausedElapsed}`);
+  await waitFor('manual pause by touch','s.paused');
+  const paused=await frozen('manual pause freezes processing');
+  await size(390,844,true);await size(844,390,true);
+  await expect('rotation preserves deliberate manual pause','s.paused');
+  assert.equal(await ev('__paydirtSmoke.motion()'),paused);
   }
   assert.deepEqual(errors,[],'no runtime or console errors');
   console.log(`PASS ${checks} sluice checks. Screenshots: ${dump}`);

@@ -8,7 +8,7 @@ var tourStops=[
   {key:'bloom', name:'Lumen Well', x:518, d:475, color:'#e1a6fa', hint:'Hold A and tap Space to skim the violet pool. The fronds bend away from you.'},
   {key:'fall', name:'The Long Fall', x:228, d:416, color:'#83d6cd', hint:'Drive right with D. Release at the edge. Let the water catch you or brake with Space.'},
   {key:'shell', name:'The Old Shell', x:259, d:477, color:'#a8efd1', hint:'Stay still. Watch where the eye looks, then hold S to drill into the glint.'},
-  {key:'depot', name:'The depot', x:327, d:0, color:'#dcca91', hint:'Drive left to sell earth at the red store, or press P to wash the sample load. V opens the baths.'},
+  {key:'depot', name:'The depot', x:327, d:0, color:'#dcca91', hint:'Sell earth at the red store or take 30 L of water to the high grate to wash it. V opens the baths.'},
   {key:'dusk', name:'Dusk in town', x:313, d:0, color:'#ffac8e', hint:'Let the slimes lift off, or drag one to keep it with you. Use the circular arrow to replay.'},
   {key:'nursery',name:'Shell Beds',x:281,d:662,color:'#ffa36d',hint:'Nudge one of the little slimes. Try dragging it against your hull after a fall.'},
   {key:'spill',name:'The Spillway',x:352,d:875,color:'#8ce3ff',hint:'Hold S through the diamond in the floor. Release and ride the water down.'},
@@ -106,7 +106,7 @@ function tourHint(){
   return s.hint;
 }
 function tourKey(e){
-  if(!tourPanel||!siphonAvailable()||bathFading||sluiceStationOpen||seamCreditsOn||p3Pane||p3Watch)return false;
+  if(!tourPanel||!siphonAvailable()||bathFading||seamCreditsOn||p3Pane||p3Watch)return false;
   var k=e.key;
   if(tourOpen&&k==='Escape'){e.preventDefault();tourMenu(false);canvas.focus({preventScroll:true});return true}
   if(k==='['||k===']'||/^[0-9]$/.test(k)){

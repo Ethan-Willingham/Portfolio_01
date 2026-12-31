@@ -7,7 +7,6 @@
   function cargoManifestCanOpen() {
     return !gamePaused && !mobileLandscapeBlocked && !p3Pane && !bathFading && !gameOver && !gameWon && !shopOpen &&
       shopState === 'closed' && !ledgerOpen && !itemWheel.open &&
-      !(typeof sluiceStationOpen !== 'undefined' && sluiceStationOpen) &&
       !(typeof bathMode !== 'undefined' && bathMode) &&
       !seamCreditsOn && !seamExtractTiles && introPhase === 'done';
   }

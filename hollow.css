@@ -911,10 +911,6 @@
 
 
 /* Stockpile rows include both the location and its gold price. */
-#gm-sluice-panel #wash-list button {align-items:center;gap:8px;text-align:left}
-#gm-sluice-panel #wash-list button span:first-child {flex-shrink:1}
-#gm-sluice-panel #wash-list small {display:block;color:#a9bcbd;font:12px/1.4 var(--mono);margin-top:3px}
-#gm-sluice-panel #wash-list button span:last-child {text-align:right}
 #hc #hc-desk :is(.store-counter,.store-rows,.vl-grid) {touch-action:pan-y;overscroll-behavior:contain}
 @media (max-height:590px) {
   /* Standalone receipts and stock pages scroll as a unit. The workshop

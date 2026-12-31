@@ -54,9 +54,7 @@
       if (isMobile) return 'Tap the shop building for rig upgrades.';
       return 'At the shop door, press E for rig upgrades.';
     }
-    if (step === 3 && pad) return 'At the surface, click the left stick for the sluice. Y washes or collects; B returns.';
-    if (step === 3) return isMobile ? 'Tap the surface sluice to wash stored dirt and stone for minerals and rare finds.' :
-      'Press P at the surface sluice to wash stored dirt and stone for minerals and rare finds.';
+    if (step === 3) return 'Scoop 30 L of water. Land on the grate beside the high tank left of town.';
     return '';
   }
 
@@ -72,7 +70,6 @@
     return gameOver || gameWon || gamePaused || onboardingShopUp() ||
       (typeof ledgerOpen !== 'undefined' && ledgerOpen) ||
       (typeof cargoManifestOpen !== 'undefined' && cargoManifestOpen) ||
-      (typeof sluiceStationOpen !== 'undefined' && sluiceStationOpen) ||
       (typeof seamCreditsActive === 'function' && seamCreditsActive()) ||
       (typeof bathMode !== 'undefined' && bathMode) ||
       (typeof introPhase !== 'undefined' && introPhase !== 'done');
@@ -110,7 +107,7 @@
 
     if (money > 0) st.earnedCash = true;
     if (st.earnedCash && onboardingShopUp()) st.visitedShop = true;
-    if (typeof sluiceStationOpen !== 'undefined' && sluiceStationOpen) st.visitedSluice = true;
+    if (playerOnSluicePlatform()) st.visitedSluice = true;
 
     // Once a line starts, its clock keeps running behind other panels.
     // Wall time also expires it across pause, which stops the RAF loop.

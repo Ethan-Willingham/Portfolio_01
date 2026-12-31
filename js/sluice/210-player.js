@@ -147,6 +147,10 @@
   function drawRigShadow(x, feet, moon, fade) {
     var range = TILE * (moon ? 4 : 2);
     if (!moon && feet <= chimneyCapTopY()) {
+      var deck = sluicePlatform();
+      if (deck && feet <= deck.y && deck.y - feet < range &&
+          x > deck.x - RIG_SHADOW_RADIUS && x < deck.x + deck.w + RIG_SHADOW_RADIUS)
+        paintRigShadow(x, deck.y, deck.y - feet, deck.x, deck.x + deck.w, null, false, fade);
       var cap = chimneyCapCenterX(), top = chimneyCapTopY();
       if (top - feet < range && Math.abs(x - cap) < 12 + RIG_SHADOW_RADIUS)
         paintRigShadow(x, top, top - feet, cap - 12, cap + 12, null, false, fade);

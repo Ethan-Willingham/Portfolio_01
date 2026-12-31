@@ -23,7 +23,7 @@ const s = vm.createContext({
 });
 vm.runInContext(ores + prices + constants.match(/var LIQUID_OIL_VALUE = [^;]+;/)[0], s);
 for (const name of ['060-shop-logic','061-store','077-hearth-materials','079-forge-resources',
-    '171-pay-dirt','297-cargo-manifest','313-counter']) {
+    '171-pay-dirt','171-wash-flow','297-cargo-manifest','313-counter']) {
   vm.runInContext(read(name), s, {filename:name});
 }
 s.cargoManifestClearInput=()=>{};
@@ -101,6 +101,7 @@ for(const [threshold,building] of [[s.MILL_TRADE,'mill'],[s.BATH_TRADE,'bath']])
 // Start an actual batch, then sell some of the unwashed material.
 for(let i=0;i<8;i++)assert.equal(s.paydirtCollect('dirt',4,i),1);
 s.paydirtDeposit();
+s.paydirt.water=s.WASH_CAPACITY;
 s.paydirtStart('topsoil', 3);
 const load = Array.from(s.paydirt.pending.load);
 assert.equal(s.paydirtRawCount(), 5, 'the pan is separate from yard stock');

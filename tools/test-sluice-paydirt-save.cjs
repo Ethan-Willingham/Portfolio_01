@@ -49,7 +49,15 @@ var c = {
 });
 vm.createContext(c);
 vm.runInContext(read('010-constants.js').match(/var ORES = \{[\s\S]*?\n  \};/)[0] +
-  read('047-save.js') + read('048-creek-storage.js') + read('049-save-job.js') + read('171-pay-dirt.js'), c);
+  read('047-save.js') + read('048-creek-storage.js') + read('049-save-job.js') + `
+  (function(Math) {
+    ${read('171-pay-dirt.js')}
+    ${read('171-wash-flow.js')}
+    Object.assign(this, { paydirtAdvance, paydirtClaim, paydirtCollect, paydirtDeposit,
+      paydirtLoseHeld, paydirtReset, paydirtRestore, paydirtSave, paydirtStart, paydirtStored,
+      paydirtUsed, washCount, washEmpty, washLots, washSum });
+    Object.defineProperties(this, { paydirt:{get:()=>paydirt}, washBed:{get:()=>washBed} });
+  })(Math);`, c);
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
 function restore(env, startup) {
   c.money = -1; c.cargo = []; c.paydirtReset();
@@ -73,12 +81,22 @@ function checkStarterStock() {
   assert.equal(c.paydirtUsed(),0);
   assert.deepEqual(plain(c.paydirt.stored),{});
   assert.deepEqual(plain(c.paydirt.discovered),{});
+  assert.equal(c.paydirt.water,0);
+  assert.equal(c.paydirt.trays,3);
+  assert.equal(c.washBed,null);
 }
 checkStarterStock();
 // An actual stockpile saved by the old opening still belongs to that player.
 c.paydirtRestore({stored:{topsoil:8},discovered:{topsoil:true}});
 assert.equal(c.paydirtStored(),8);
 assert.equal(c.paydirt.discovered.topsoil,true);
+assert.equal(c.paydirt.water,0, 'An idle old save has no free water');
+// An active legacy wash already had water and keeps its quoted value.
+c.paydirtRestore({pending:{typeId:'topsoil',status:'washing',count:7,load:[6,0,0,1,0],pan:[0,0,0,1,0]}});
+assert.equal(c.paydirt.water,3000);
+assert.equal(c.paydirt.pending.value,450);
+assert.equal(c.washBed.queue.length,6);
+assert.equal(c.paydirt.pending.status,'washing');
 c.paydirtReset(); c.paydirt.seed=12345;
 for (var i=0;i<40;i++) c.paydirtCollect('dirt',1,0);
 for (i=0;i<20;i++) c.paydirtCollect('stone',1,1);
@@ -95,25 +113,53 @@ c.upgrades.diveLevel=1;
 assert.equal(c.world[1][1].type,'stone');
 assert.equal(c.terrainClearedKinds['2:1'],'stone');
 
-c.paydirtStart('topsoil');
-for (i=0;i<13;i++) c.paydirtAdvance(0.05);
+c.paydirt.water=1299;
+c.saveNow('test-partial-fill');
+restore(c.saveLoadEnvelope(),true);
+assert.equal(c.paydirt.water,1299);
+assert.equal(c.paydirtStart(),null);
+assert.equal(c.paydirtStored(),60);
+c.paydirt.water=3000;
+c.paydirt.trays=4;
+c.paydirtStart();
+// Wait for a real catch and a real exit. Reload may requeue grains in
+// flight, but neither the pan nor the tailings may re-enter the feed.
+for (i=0;i<500;i++) {
+  c.paydirtAdvance(0.05);
+  var p=c.paydirt.pending;
+  if (c.washCount(p,true)>0 && c.washLots(p).some(function(l){return l.missed && c.washSum(l.missed)>0;})) break;
+}
+assert.equal(p.status,'washing');
+assert(i<500);
 c.saveNow('test-mid-wash');
 var mid=c.saveLoadEnvelope();
-assert(mid.paydirt.pending.elapsed > 0 && mid.paydirt.pending.elapsed < mid.paydirt.pending.duration);
+assert(mid.paydirt.pending.elapsed>0);
 assert.equal(mid.paydirt.stored.topsoil,0);
-assert.equal(mid.paydirt.stored['river-gravel'],20);
+assert.equal(mid.paydirt.stored['river-gravel'],0);
+assert.equal(mid.paydirt.pending.more.length,1);
 restore(mid,true);
 assert.equal(c.upgrades.diveLevel,1,'Fitted thrusters survive a reload');
-// Restart the animation with the same reserved minerals and recovered pan.
-var resumed = c.paydirt.pending;
+assert.equal(c.paydirt.water,3000);
+assert.equal(c.paydirt.trays,4);
+assert.equal(c.washBed.trays.length,4);
+assert.equal(c.washBed.head,1500);
+var resumed=c.paydirt.pending;
 assert.equal(resumed.elapsed,0);
 assert.equal(resumed.progress,0);
-assert(resumed.duration > 0 && resumed.revision === 1);
-assert.deepEqual(plain(resumed),Object.assign({},mid.paydirt.pending,{
-  elapsed:0,progress:0,duration:resumed.duration,revision:1
-}), 'Reload preserves the reserved pan including any minerals already recovered');
-assert.equal(c.washBed.queue.reduce(function(sum,g){return sum+g.n;},0),
-  resumed.count-c.washSum(resumed.pan), 'Only the remaining material goes back into the sluice');
+assert.equal(resumed.status,'washing');
+assert.equal(resumed.value,mid.paydirt.pending.value);
+assert.equal(c.washCount(resumed,false),60);
+var prior=c.washLots(mid.paydirt.pending);
+c.washLots(resumed).forEach(function(lot,k) {
+  ['typeId','load','pan','priceVersion','value','results'].forEach(function(field) {
+    assert.deepEqual(plain(lot[field]),prior[k][field]);
+  });
+  var missed=lot.missed || c.washEmpty();
+  assert.deepEqual(plain(missed),prior[k].missed || [0,0,0,0,0]);
+  var queue=[0,0,0,0,0];
+  c.washBed.queue.forEach(function(g){if(g.lot===k) queue[g.item]+=g.n;});
+  assert.deepEqual(queue,plain(lot.load.map(function(n,j){return n-lot.pan[j]-missed[j];})));
+});
 assert.equal(c.paydirtClaim(),null);
 assert.equal(c.money,1000);
 ready();
@@ -125,11 +171,17 @@ assert.equal(c.paydirtClaim().value,payout);
 var collected=c.saveLoadEnvelope();
 assert.equal(collected.profile.money,1000+payout);
 assert.equal(collected.paydirt.pending,null);
+c.washLots(unclaimed.paydirt.pending).forEach(function(lot){
+  var id=lot.typeId;
+  assert.equal(collected.paydirt.washed[id],c.washSum(lot.pan));
+  assert.equal(collected.paydirt.stored[id],lot.count-c.washSum(lot.pan));
+});
 restore(collected);
 assert.equal(c.paydirtClaim(),null);
 assert.equal(c.money,1000+payout, 'Post-claim reload cannot duplicate the payout');
 
 // A failed save does not mix money from one envelope with a pan from another.
+c.paydirtCollect('stone',1,1); c.paydirtDeposit();
 c.paydirtStart('river-gravel'); ready();
 var preClaim=c.saveLoadEnvelope(), secondPayout=c.paydirt.pending.value;
 var write=c.localStorage.setItem;
@@ -145,8 +197,8 @@ restore(diskStill);
 c.paydirtClaim();
 assert.equal(c.money,preClaim.profile.money+secondPayout, 'Recovering an unpersisted claim does not mint a second payout');
 
-c.paydirt.stored.topsoil=12;
-c.paydirtStart('topsoil');
+c.paydirt.stored.topsoil+=12;
+c.paydirtStart('topsoil',12);
 c.paydirt.stored.shale=5;
 c.paydirtCollect('dirt',1,0);
 c.paydirtCollect('stone',1,1);
@@ -161,6 +213,8 @@ assert.equal(c.salvageFee(24000),250,'Late-game savings have a fixed maximum exp
 assert.equal(Object.keys(dead.paydirt.held).length,0);
 assert.equal(dead.paydirt.stored.shale,5);
 assert.equal(dead.paydirt.pending.count,12);
+assert.equal(dead.paydirt.water,3000);
+assert.equal(dead.paydirt.trays,4);
 assert.equal(dead.cargo.length,0);
 c.saveNow('test-second-dead-save');
 assert.equal(c.money,dead.profile.money,'Repeated death saves cannot charge twice');
@@ -216,4 +270,4 @@ assert.equal(c.saveLoadEnvelope(),null);
 assert.equal(c.saveNow('dock'),false);
 assert.match(c.saveStatusLine(),/Storage blocked/);
 
-console.log('Sluice paydirt save checks passed: real rotating envelopes, mid-wash restore, unclaimed pan, post-claim reload, quota failure, death, legacy saves, corrupt-slot fallback and New Game.');
+console.log('Sluice paydirt save checks passed: real rotating envelopes, tank and tray state, mixed mid-wash restore, unclaimed pan, post-claim reload, quota failure, death, legacy saves, corrupt-slot fallback and New Game.');
