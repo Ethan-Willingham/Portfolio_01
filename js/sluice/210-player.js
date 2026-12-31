@@ -29,13 +29,14 @@
     var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
     var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
     var dir = player.dir;
-    var local, rest;
+    var moon = typeof lunarActive !== 'undefined' && lunarActive;
+    var local, rest, pivot, wall;
     if (auger) {
       // Park the screw clear of the ground and fold it down in a shaft.
       var x = 17.5 + 3.5 * roll, y = (3.7 - playerFxLandOffset()) * (1 - roll);
-      var pivot = cabWorldPoint(17.8, 15.2);
+      pivot = cabWorldPoint(17.8, 15.2);
       var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * x) / TILE);
-      var wall = typeof lunarActive !== 'undefined' && lunarActive ? lunarAt(col, row) : tileAt(row, col);
+      wall = moon ? lunarAt(col, row) : tileAt(row, col);
       if (wall) {
         x = Math.max(1, dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x) - 0.9);
         y = 9.1 - playerFxLandOffset();
@@ -64,6 +65,25 @@
     a.extension += (a.targetExtension - a.extension) * (1 - Math.exp(-dt * 19));
     a.reach += (rest - a.reach) * (1 - Math.exp(-dt * 35));
     if (Math.abs(rest - a.reach) < 0.01) a.reach = rest;
+
+    // At the foot of a bank the cab can still be pointing downhill when
+    // the parked tool reaches rock. Lift just the hinge, preserving the
+    // length of the ram. A cut, a swing or a stowed auger owns its pose.
+    if (dir * player.bodyTiltRender > 0 && !wall && !rise && !moon &&
+        (player.onGround || playerTrackAnim.snow || playerTrackAnim.sand)) {
+      pivot = pivot || cabWorldPoint(17.8, 15.2);
+      var rim = auger ? 0 : drillToothRadius(upgrades.drillLevel);
+      var pitch = Math.atan2(Math.sin(a.angle), dir * Math.cos(a.angle)) + dir * player.bodyTiltRender;
+      var floorRow = Math.ceil((player.y + PLAYER_H - 1) / TILE);
+      var room = floorRow * TILE - pivot.y - 0.5;
+      if (pitch > -0.5 && pitch < 0.95 && room > 0 && a.reach * Math.sin(pitch) + rim * Math.cos(pitch) > room) {
+        var nose = pivot.x + dir * (a.reach * Math.cos(pitch) - rim * Math.sin(pitch));
+        if (tileAt(floorRow, Math.floor(nose / TILE))) {
+          var limit = Math.asin(Math.min(1, room / Math.hypot(a.reach, rim))) - Math.atan2(rim, a.reach);
+          a.angle += dir * (limit - pitch);
+        }
+      }
+    }
   }
 
   // A tread can straddle two different floors. Keep the falloff centred on
@@ -192,6 +212,13 @@
     g.track.addColorStop(0, '#2a2f2c');
     g.track.addColorStop(0.55, '#151817');
     g.track.addColorStop(1, '#070808');
+    // A little reflected light reaches the wheels from the bed below.
+    g.snow = ctx.createLinearGradient(0, 21, 0, 24.5);
+    g.snow.addColorStop(0, 'rgba(164,175,186,0)');
+    g.snow.addColorStop(1, 'rgba(164,175,186,0.42)');
+    g.sand = ctx.createLinearGradient(0, 21, 0, 24.5);
+    g.sand.addColorStop(0, 'rgba(230,213,168,0)');
+    g.sand.addColorStop(1, 'rgba(230,213,168,0.29)');
     g.hull = ctx.createLinearGradient(0, 5, 0, 20);
     g.hull.addColorStop(0, finish.top);
     g.hull.addColorStop(0.42, finish.paint);
@@ -270,11 +297,14 @@
   // Fast compression, then one smooth recovery. No bounce, stretch or width
   // change: this is short suspension travel under a rigid metal chassis.
   function playerFxLandOffset() {
-    var t = _pfxLandAge;
-    if (_pfxLandDip <= 0 || t >= 0.20) return 0;
-    if (t < 0.028) return _pfxLandDip * Math.sin(t / 0.028 * Math.PI * 0.5);
+    // Settling into a bank and a touchdown share the same suspension
+    // travel. The contact hull and everything fixed to the cab read this.
+    var t = _pfxLandAge, ride = player.fx && player.fx.rideDip || 0;
+    if (_pfxLandDip <= 0 || t >= 0.20) return ride;
+    var impulse = _pfxLandDip * (1 - ride / 1.35);
+    if (t < 0.028) return ride + impulse * Math.sin(t / 0.028 * Math.PI * 0.5);
     var u = 1 - (t - 0.028) / 0.172;
-    return _pfxLandDip * u * u * (3 - 2 * u);
+    return ride + impulse * u * u * (3 - 2 * u);
   }
 
   // The belt advances with ground distance, never with camera position or
@@ -286,7 +316,7 @@
   var PLAYER_TRACK_LINKS = 24;
   var playerTrackAnim = {
     owner: null, x: 0, y: 0, travel: 0, speed: 0, frameTravel: 0,
-    roadAngle: 0, driveAngle: 0
+    roadAngle: 0, driveAngle: 0, snow: 0, sand: 0
   };
 
   function updatePlayerTracks(dt) {
@@ -295,6 +325,8 @@
       a.owner = player;
       a.x = player.x; a.y = player.y;
       a.travel = a.speed = a.frameTravel = a.roadAngle = a.driveAngle = 0;
+      a.snow = a.sand = 0;
+      if (player.fx) player.fx.rideDip = 0;
       return;
     }
     var dx = player.x - a.x, dy = player.y - a.y;
@@ -302,16 +334,38 @@
     a.frameTravel = 0;
     // Teleports, save restores and respawns keep the belt still. The velocity
     // allowance admits a legitimate long movement step at a low frame rate.
-    if (!(dt > 0) || !isFinite(dx) || !isFinite(dy) ||
+    if (!(dt > 0)) return;
+    if (!isFinite(dx) || !isFinite(dy) ||
         Math.abs(dx) > Math.max(TILE * 1.5, Math.abs(player.vx || 0) * dt * 2 + 4) ||
         Math.abs(dy) > TILE * 2) {
-      a.speed = 0;
+      a.speed = a.snow = a.sand = 0;
+      if (player.fx) player.fx.rideDip = 0;
       return;
+    }
+    // Allow a brief unloading over a crest without a step in the cab.
+    // The tracks themselves always follow the solved contact position.
+    var load = player.onGround && !player.onJello ? player.softLoad || 0 : 0;
+    var ride = player.fx && player.fx.rideDip || 0;
+    if (load || ride || a.snow || a.sand) {
+      var sand = load * (player.softSand || 0);
+      var follow = 1 - Math.exp(-24 * dt);
+      a.snow += (load - sand - a.snow) * follow;
+      a.sand += (sand - a.sand) * follow;
+      if (a.snow < 0.001) a.snow = 0;
+      if (a.sand < 0.001) a.sand = 0;
+      if (player.fx) {
+        var target = combatReduceMotion ? 0 : 0.8 * load * (player.softCompression || 0);
+        ride += (target - ride) * follow;
+        player.fx.rideDip = ride < 0.001 ? 0 : ride;
+      }
     }
     var moved = 0;
     if (player.onGround) {
       // A resting rig carried by gel is not driving its tracks.
       moved = player.onJello && !player.lastMoveL && !player.lastMoveR ? 0 : dx;
+      // Follow the distance along the grade. Sinking, a vertical landing
+      // and settling in place must never turn the belt.
+      if (load && moved) moved *= Math.hypot(1, player.softSlope || 0);
       a.speed = moved / dt;
     } else {
       // Brief free spin after leaving the ground, then silence. Integrate
@@ -358,14 +412,14 @@
     ctx.restore();
   }
 
-  function drawPlayerTracks(ctx, a, dir, finish) {
+  function drawPlayerTracks(ctx, a, dir, grad) {
     var pitch = PLAYER_TRACK_LENGTH / PLAYER_TRACK_LINKS;
     ctx.save();
     // The body caller already mirrored the hull. This symmetric assembly
     // keeps its own world-facing frame, including its top-left metal light.
     if (dir < 0) { ctx.translate(PLAYER_W, 0); ctx.scale(-1, 1); }
     // Keep the original compact, dark track housing and plain wheel faces.
-    ctx.fillStyle = finish;
+    ctx.fillStyle = grad.track;
     roundRect(ctx, 1.3, 18.3, 19.4, 6.8, 2.2, true);
     ctx.strokeStyle = '#050606';
     ctx.lineWidth = 1;
@@ -403,6 +457,11 @@
       ctx.fillRect(-0.43, -0.09, 0.86, 0.18);
       ctx.restore();
     }
+    if (a.snow || a.sand) {
+      roundRect(ctx, 2.2, 19.0, 17.6, 5.5, 1.6, false);
+      if (a.snow) { ctx.globalAlpha = alpha * a.snow; ctx.fillStyle = grad.snow; ctx.fill(); }
+      if (a.sand) { ctx.globalAlpha = alpha * a.sand; ctx.fillStyle = grad.sand; ctx.fill(); }
+    }
     ctx.restore();
   }
 
@@ -416,7 +475,7 @@
     var pgrad = ensurePlayerGrads(ctx, finish);
 
     // Rigid running gear stays planted while the sprung hull settles.
-    drawPlayerTracks(ctx, tracks, dir, pgrad.track);
+    drawPlayerTracks(ctx, tracks, dir, pgrad);
 
     ctx.save();
     ctx.translate(11 + motion.shift, 18 + (suspension || 0) + motion.dip);
@@ -615,9 +674,10 @@
     // without any extra state. Squash always wins over stretch when present
     // so landing feedback never gets diluted.
     var sq = player.squash || 0;
-    var landOffset = playerFxLandOffset();
+    var ride = player.fx && player.fx.rideDip || 0;
+    var landOffset = playerFxLandOffset() - ride;
     var stretchK = 0;
-    if (sq < 0.05 && landOffset <= 0.01 && !drilling) {
+    if (sq < 0.05 && landOffset <= 0.01 && !drilling && !(player.onGround && player.softLoad)) {
       var vyAbs = Math.abs(player.vy);
       if (vyAbs > 90) {
         stretchK = (vyAbs - 90) / 380;
@@ -626,6 +686,8 @@
         if (player.vy < 0 && player.thrustSpool > 0.4) stretchK *= 1.25;
         else stretchK *= 0.7;
         if (stretchK > 0.55) stretchK = 0.55;
+        // Roll into flight stretch as the cab unloads off a crest.
+        if (ride) stretchK *= 1 - ride / 0.8;
       }
     }
     var sy = 1, sx = 1;

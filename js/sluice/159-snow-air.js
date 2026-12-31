@@ -250,6 +250,10 @@
   function updateSnowAir(dt) {
     var a = snowAir;
     a.wind = p4WindSpeed(); a.clock = surfaceWind.age;
+    if (typeof treadContactUpdate === 'function') {
+      treadContactUpdate();
+      a.tread = treadContact;
+    }
     a.surfaceY = SKY_ROWS * TILE; a.travel = surfaceWind.distance;
     a.rigX = player.x + PLAYER_W * 0.5; a.rigY = player.y + PLAYER_H;
     // Keep the wake for a siphon load poured just after the jet cuts out.

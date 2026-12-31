@@ -18,6 +18,9 @@
     _hapLandN = _pfxLandSeen;
     _pfxLandAge = 1;
     _pfxLandDip = 0;
+    player.softLoad = player.softSlope = player.softSand = player.softCompression = 0;
+    player.softCoast = false;
+    if (player.fx) player.fx.rideDip = 0;
     player.airTime = 0;
     player.peakFallVy = 0;
   }

@@ -1151,6 +1151,7 @@
         // unsupported clumps when the free-flake buffer is full.
         var support = Math.max(0, Math.min(1, (liquidDensity[i] - 0.3) / 0.55));
         var slip = LIQUID_SNOW_FRICTION * stepDt * stepDt / LIQUID_CELL * support;
+        if (liquidOrigin[i] === SAND_ORIGIN) slip *= 1.6;
         vx = Math.sign(vx) * Math.max(0, Math.abs(vx) - slip);
         if (vy < 0) vy = Math.min(0, vy + slip);
       }
@@ -1260,7 +1261,7 @@
         }
       }
       newVY -= thermalForce * stepDt;
-      if (material === 5) {
+      if (material === 5 && liquidOrigin[i] !== SAND_ORIGIN) {
         // Resolve before the normal terrain sweep. Only water can carry
         // snow, even in a grid shared with other liquids.
         var probe = liquidY[i] + SNOW_WATER_GAP;
@@ -2573,7 +2574,7 @@
     var dpws = dpr * worldScale;
     var camX = cam.x, camY = cam.y;
     var sizeBase = LIQUID_CELL * LIQUID_PDELTA * 0.85 * 2 * dpws;
-    var snowRGB = snowRenderRGB();
+    var snowRGB = snowRenderRGB(), sandRGB = sandRenderRGB();
     var sizeBaseWater = sizeBase * LIQUID_WATER_PARTICLE_SIZE;
     var sizeBaseOil   = sizeBase * LIQUID_OIL_PARTICLE_SIZE;
     var wR = LIQUID_WATER_R, wG = LIQUID_WATER_G, wB = LIQUID_WATER_B, wA = LIQUID_WATER_ALPHA;
@@ -2612,7 +2613,8 @@
         data[o + 5] = wB + a * fB;
         data[o + 6] = wA;
       } else if (typ === 5) {
-        data[o + 3] = snowRGB[0]; data[o + 4] = snowRGB[1]; data[o + 5] = snowRGB[2]; data[o + 6] = 1;
+        var grainRGB = isSandGrain(i) ? sandRGB : snowRGB;
+        data[o + 3] = grainRGB[0]; data[o + 4] = grainRGB[1]; data[o + 5] = grainRGB[2]; data[o + 6] = 1;
       } else if (typ >= 2 && liquidCatalog[typ]) {
         var tint = liquidCatalog[typ].rgb;
         var foam = Math.min(1, Math.max(0, liquidAeration[i])) * 0.35;
@@ -2765,13 +2767,17 @@
       ctx.fillStyle = type === 'water' ? 'rgba(93,199,238,0.70)' : 'rgba(13,10,5,0.92)';
       var typeId = pass;
       if (typeId >= 2 && typeId < 5) ctx.fillStyle = liquidCatalog[typeId].color;
-      if (typeId === 5) ctx.fillStyle = snowCanvasColor();
+      if (typeId === 5) {
+        var powder = snowCanvasColor(), grit = sandRenderRGB();
+        var sandColor = 'rgb(' + (grit[0]*255|0) + ',' + (grit[1]*255|0) + ',' + (grit[2]*255|0) + ')';
+      }
       for (var i = 0; i < liquidCount; i++) {
         if (liquidType[i] !== typeId) continue;
         if (liquidX[i] < left || liquidX[i] > right || liquidY[i] < top || liquidY[i] > bottom) continue;
         var d = liquidDensity[i] * LIQUID_INV_DENSITY;
         var sizeMul = typeId === 1 ? LIQUID_OIL_PARTICLE_SIZE : LIQUID_WATER_PARTICLE_SIZE;
         var pointSize = LIQUID_CELL * LIQUID_PDELTA * 0.85 * Math.min(d + 0.5, 1.5) * 2 * sizeMul;
+        if (typeId === 5) ctx.fillStyle = isSandGrain(i) ? sandColor : powder;
         var rr = typeId === 5 ? LIQUID_SNOW_DIAMETER * 0.5 : Math.max(0.65, pointSize * 0.5);
         ctx.fillRect(liquidX[i] - rr, liquidY[i] - rr, rr * 2, rr * 2);
         if (typeId !== 5 && liquidAeration[i] > 0.08) {

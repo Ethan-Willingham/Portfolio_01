@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.8.0';
+  var GAME_VERSION = 'v33.9.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -4614,8 +4614,10 @@
   function liquidCountSurfaceParticles(fluidType) {
     var origin = liquidSurfaceOriginForType(fluidType);
     var count = 0;
+    // Origin 2 identifies both surface oil and granular sand. A pool
+    // adjustment must never count or remove grains from a nearby bank.
     for (var i = 0; i < liquidCount; i++) {
-      if (liquidOrigin[i] === origin) count++;
+      if (liquidOrigin[i] === origin && liquidType[i] !== 5) count++;
     }
     return count;
   }
@@ -4702,7 +4704,7 @@
     while (current > target) {
       var removed = false;
       for (var i = liquidCount - 1; i >= 0; i--) {
-        if (liquidOrigin[i] !== origin) continue;
+        if (liquidOrigin[i] !== origin || liquidType[i] === 5) continue;
         removeLiquidParticle(i);
         current--;
         removed = true;
@@ -5066,7 +5068,8 @@
     // need the override to survive this reset.
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
-    rainReset(rainNewWorldEnabled(), snowNewWorldEnabled());
+    var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=1(?:&|$)/.test(window.location.search);
+    rainReset(drifts || rainNewWorldEnabled(), drifts || snowNewWorldEnabled());
     if (savedGrid) {
       // saveApply restores the lakes, weather, residents and lighting from
       // this grid. The rig and transient systems below still need a reset.
@@ -5077,7 +5080,8 @@
       if (typeof watershedGenerate === 'function') watershedGenerate();
       if (typeof valleyGenerate === 'function') valleyGenerate();
       rainSeedLakes();
-      snowSeedWorld();
+      if (drifts) driftStart = seedDrivingBanks();
+      else snowSeedWorld();
       lightingInit();
     }
     terrainChunkCache = {};
@@ -5203,10 +5207,17 @@
       onJello: false,
       // Everything else play writes here. A field added later changes the
       // object's layout under all the code compiled for it (steadyNumbers).
+      softLoad: 0, softCoast: false, softSlope: 0, softCompression: 0, softSand: 0,
       waterFrac: 0, waterFlowVx: 0, waterFlowVy: 0, divePower: 0, diveEntryVy: 0, jetForce: 0, tremor: 0,
       jelloGroundT: 0, jelloImpactVy: 0, jelloCarryVx: undefined, jelloSurfLP: undefined,
       slideAssistT: 0, slideTargetX: null, _groundWas: false, _thrustWas: false, _jDeepLast: 0, _jStuckT: 0, _jSplT: undefined,
     };
+    if (drifts) {
+      player.x = driftStart - PLAYER_W * .5;
+      tutorialDone = true;
+      upgrades.scoopLevel = 1;
+      p3.hints = false;
+    }
     steadyNumbers(player);
     if (!player.tradeGoods) player.tradeGoods = {};
     player.renderX = player.x;
@@ -7281,7 +7292,7 @@
   // (no load at boot, no autosaves, no unload save). For testing worldgen
   // changes without wiping or racing the real save slots.
   var SAVE_DISABLED = false;
-  try { SAVE_DISABLED = /[?&](?:nosave|cascade|softplay|phonetest|patrol)=[12]/.test(window.location.search); } catch (e) {}
+  try { SAVE_DISABLED = /[?&](?:nosave|drifts|cascade|softplay|phonetest|patrol)=[12]/.test(window.location.search); } catch (e) {}
   var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
@@ -8931,7 +8942,7 @@
     var deckTopY = DECK_ROW * TILE;
     var stationCx = nearestTownStationCol() * TILE + TILE / 2;
     var pbot = player.y + PLAYER_H;
-    if (Math.abs(pbot - deckTopY) > 2 || Math.abs(player.x + PLAYER_W / 2 - stationCx) > SHOP_HALF_W) return false;
+    if ((Math.abs(pbot - deckTopY) > 2 && !(player.softLoad && onTownRoad())) || Math.abs(player.x + PLAYER_W / 2 - stationCx) > SHOP_HALF_W) return false;
     if (player.onGround) return true;
     // On the first short frame after a menu closes, gravity can settle
     // the tracks into the deck's last pixel before solidAt reports a hit.
@@ -8958,8 +8969,7 @@
     if (!player.onGround) return false;
     var pad = pumpPadRect();
     if (pcx >= pad.x && pcx <= pad.x + pad.w &&
-        player.y + PLAYER_H >= DECK_ROW * TILE - 2 &&
-        player.y + PLAYER_H <= DECK_ROW * TILE + 2) {
+        onTownRoad()) {
       return true;
     }
     return false;
@@ -12965,6 +12975,7 @@
         // unsupported clumps when the free-flake buffer is full.
         var support = Math.max(0, Math.min(1, (liquidDensity[i] - 0.3) / 0.55));
         var slip = LIQUID_SNOW_FRICTION * stepDt * stepDt / LIQUID_CELL * support;
+        if (liquidOrigin[i] === SAND_ORIGIN) slip *= 1.6;
         vx = Math.sign(vx) * Math.max(0, Math.abs(vx) - slip);
         if (vy < 0) vy = Math.min(0, vy + slip);
       }
@@ -13074,7 +13085,7 @@
         }
       }
       newVY -= thermalForce * stepDt;
-      if (material === 5) {
+      if (material === 5 && liquidOrigin[i] !== SAND_ORIGIN) {
         // Resolve before the normal terrain sweep. Only water can carry
         // snow, even in a grid shared with other liquids.
         var probe = liquidY[i] + SNOW_WATER_GAP;
@@ -14387,7 +14398,7 @@
     var dpws = dpr * worldScale;
     var camX = cam.x, camY = cam.y;
     var sizeBase = LIQUID_CELL * LIQUID_PDELTA * 0.85 * 2 * dpws;
-    var snowRGB = snowRenderRGB();
+    var snowRGB = snowRenderRGB(), sandRGB = sandRenderRGB();
     var sizeBaseWater = sizeBase * LIQUID_WATER_PARTICLE_SIZE;
     var sizeBaseOil   = sizeBase * LIQUID_OIL_PARTICLE_SIZE;
     var wR = LIQUID_WATER_R, wG = LIQUID_WATER_G, wB = LIQUID_WATER_B, wA = LIQUID_WATER_ALPHA;
@@ -14426,7 +14437,8 @@
         data[o + 5] = wB + a * fB;
         data[o + 6] = wA;
       } else if (typ === 5) {
-        data[o + 3] = snowRGB[0]; data[o + 4] = snowRGB[1]; data[o + 5] = snowRGB[2]; data[o + 6] = 1;
+        var grainRGB = isSandGrain(i) ? sandRGB : snowRGB;
+        data[o + 3] = grainRGB[0]; data[o + 4] = grainRGB[1]; data[o + 5] = grainRGB[2]; data[o + 6] = 1;
       } else if (typ >= 2 && liquidCatalog[typ]) {
         var tint = liquidCatalog[typ].rgb;
         var foam = Math.min(1, Math.max(0, liquidAeration[i])) * 0.35;
@@ -14579,13 +14591,17 @@
       ctx.fillStyle = type === 'water' ? 'rgba(93,199,238,0.70)' : 'rgba(13,10,5,0.92)';
       var typeId = pass;
       if (typeId >= 2 && typeId < 5) ctx.fillStyle = liquidCatalog[typeId].color;
-      if (typeId === 5) ctx.fillStyle = snowCanvasColor();
+      if (typeId === 5) {
+        var powder = snowCanvasColor(), grit = sandRenderRGB();
+        var sandColor = 'rgb(' + (grit[0]*255|0) + ',' + (grit[1]*255|0) + ',' + (grit[2]*255|0) + ')';
+      }
       for (var i = 0; i < liquidCount; i++) {
         if (liquidType[i] !== typeId) continue;
         if (liquidX[i] < left || liquidX[i] > right || liquidY[i] < top || liquidY[i] > bottom) continue;
         var d = liquidDensity[i] * LIQUID_INV_DENSITY;
         var sizeMul = typeId === 1 ? LIQUID_OIL_PARTICLE_SIZE : LIQUID_WATER_PARTICLE_SIZE;
         var pointSize = LIQUID_CELL * LIQUID_PDELTA * 0.85 * Math.min(d + 0.5, 1.5) * 2 * sizeMul;
+        if (typeId === 5) ctx.fillStyle = isSandGrain(i) ? sandColor : powder;
         var rr = typeId === 5 ? LIQUID_SNOW_DIAMETER * 0.5 : Math.max(0.65, pointSize * 0.5);
         ctx.fillRect(liquidX[i] - rr, liquidY[i] - rr, rr * 2, rr * 2);
         if (typeId !== 5 && liquidAeration[i] > 0.08) {
@@ -15139,7 +15155,8 @@
     for (var i = 0; i < liquidCount; i++) {
       var dx = liquidX[i] - x, dy = liquidY[i] - y;
       var d2 = dx * dx + dy * dy * r2 / (ry * ry);
-      if (d2 > r2 || !liquidLineClear(fromX, fromY, liquidX[i], liquidY[i])) continue;
+      if (d2 > r2 || (liquidType[i] === 5 && isSandGrain(i)) ||
+          !liquidLineClear(fromX, fromY, liquidX[i], liquidY[i])) continue;
       candidates.push({ index: i, distance: d2 });
     }
     candidates.sort(function (a, b) { return a.distance - b.distance; });
@@ -27493,6 +27510,223 @@
     var stone = Number(data.stoneSinceFlint);
     forgeStoneSinceFlint = isFinite(stone) ? Math.max(0, Math.min(FORGE_FLINT_GUARANTEE - 1, Math.floor(stone))) : 0;
   }
+  /* ---- Tread contact with loose grains ---- */
+  // A local cross section of the *current* solver particles. The weather
+  // landing map can be several readbacks old and includes airborne flakes
+  // as soon as they land. Never use it as a platform for the rig.
+  var trackCols = 11, trackRows = 256, trackPitch = 3, trackStep = 2;
+  var trackBins = trackCols * trackRows;
+  var trackTop = new Float32Array(trackBins), trackBottom = new Float32Array(trackBins);
+  var trackMass = new Uint16Array(trackBins), trackSand = new Uint16Array(trackBins);
+  var trackY = new Float32Array(trackCols), trackBase = new Float32Array(trackCols);
+  var trackMix = new Float32Array(trackCols);
+  var trackBed = { y: 0, slope: 0, depth: 0, load: 0, sand: 0 };
+  var trackGrainsNear = false;
+
+  function trackProbe(feet, travel) {
+    trackGrainsNear = false;
+    if (!liquidCount || !snow.active || bathMode || lunarActive) return null;
+    var mid = player.x + PLAYER_W * .5;
+    var left = (Math.floor(mid / trackPitch) - 5) * trackPitch;
+    var top = Math.floor((feet - 18) / trackStep) * trackStep;
+    var right = left + trackPitch * trackCols, bottom = top + trackRows * trackStep;
+    var count = 0, nearest = Infinity;
+    trackMass.fill(0); trackSand.fill(0);
+    for (var i = 0; i < liquidCount; i++) {
+      if (liquidType[i] !== 5) continue;
+      var x = liquidX[i], y = liquidY[i];
+      if (x < left || x >= right || y < top || y >= bottom) continue;
+      // Fast loose spray has no bearing strength. A slow but disconnected
+      // cloud still has to pass the contact test below.
+      if (Math.abs(liquidVY[i]) > 58) continue;
+      var k = Math.floor((x - left) / trackPitch) * trackRows + Math.floor((y - top) / trackStep);
+      if (!trackMass[k]) trackTop[k] = trackBottom[k] = y;
+      else {
+        if (y < trackTop[k]) trackTop[k] = y;
+        if (y > trackBottom[k]) trackBottom[k] = y;
+      }
+      trackMass[k]++;
+      if (liquidOrigin[i] === SAND_ORIGIN) trackSand[k]++;
+      if (y < nearest) nearest = y;
+      count++;
+    }
+    if (count < 10 || nearest > feet + Math.max(0, travel) + 50) return null;
+    trackGrainsNear = true;
+    // The CPU grid resolves a wider particle ring than the GPU grain
+    // solver. Account for its spacing at both the ground and the tread.
+    var grid = !(liquidWGPU && liquidWGPU.simActive);
+    var radius = grid ? LIQUID_CELL * LIQUID_PDELTA * .85 : snowContactRadius();
+    var reach = grid ? LIQUID_CELL * 1.2 : radius * 3.35;
+    var rootGap = grid ? LIQUID_CELL : 2 * radius;
+    // Follow contacts upwards from the nearest actual floor in each strip.
+    // A break in the stack, a mined tile or a floating raft cuts the load
+    // path. No stored height, invisible floor or persistent track spline.
+    var loaded = 0;
+    for (var c = 0; c < trackCols; c++) {
+      x = left + (c + .5) * trackPitch;
+      var floor = Math.floor((feet + 1) / TILE) * TILE;
+      if (floor < feet - 1) floor += TILE;
+      while (floor < bottom && !liquidWorldSolidAt(x, floor + .1)) {
+        var tile = tileAt(floor / TILE, Math.floor(x / TILE));
+        if (tile && (tile.bore || tile.pondBasin)) {
+          // A partially cut block or curved bank can support the stack
+          // partway through a tile. Scan only the exceptional tile.
+          var end = floor + TILE;
+          do { floor++; } while (floor < end && !liquidWorldSolidAt(x, floor + .1));
+          if (floor < end) break;
+        } else floor += TILE;
+      }
+      trackBase[c] = trackY[c] = floor;
+      trackMix[c] = 0;
+      if (floor >= bottom) continue;
+      var edge = floor, n = 0, sand = 0, mass = 0;
+      for (var r = Math.floor((floor - top - .01) / trackStep); r >= 0; r--) {
+        k = c * trackRows + r;
+        if (!trackMass[k] || trackBottom[k] >= floor) continue;
+        if (edge - trackBottom[k] > (mass ? reach : rootGap)) break;
+        edge = trackTop[k]; mass += trackMass[k];
+        // The upper few layers set traction, even over a different base.
+        sand = sand * .6 + trackSand[k]; n = n * .6 + trackMass[k];
+      }
+      // Lone dots, thin vertical strings and single layers yield completely.
+      if (mass < 3 || mass < (floor - edge) * .79) continue;
+      trackY[c] = edge - radius;
+      trackMix[c] = sand / n;
+      loaded++;
+    }
+    if (loaded < 2) return null;
+
+    // Weighted least-squares plane under the track. Include bare ground at
+    // the foot of a slope, but never average down into a hole or across a
+    // wall. A single tall grain column cannot hoist the hull by itself.
+    var w = 0, wx = 0, wy = 0, wxx = 0, wxy = 0, load = 0, grit = 0, depth = 0;
+    for (c = 1; c < trackCols - 1; c++) {
+      var dx = left + (c + .5) * trackPitch - mid;
+      var weight = Math.max(0, Math.min(1, ((grid ? 13.5 : 11.5) - Math.abs(dx)) / 4));
+      if (!weight) continue;
+      var support = Math.max(trackY[c], Math.min(trackY[c - 1], trackY[c + 1]) - 2);
+      if (support > feet + Math.max(0, travel) + 10) continue;
+      var thick = Math.max(0, trackBase[c] - support);
+      var share = weight * Math.min(1, thick / 7);
+      // The flat underside of rigContactHull is two local pixels above
+      // the tile box. Leave a little more sink in snow than in sand.
+      var sink = grid ? -.8 - .2 * trackMix[c] : 1.85 - .55 * trackMix[c];
+      var height = thick ? Math.min(trackBase[c], support + sink) : trackBase[c];
+      var dy = Math.max(-12, height - feet);
+      w += weight; wx += weight * dx; wy += weight * dy;
+      wxx += weight * dx * dx; wxy += weight * dx * dy;
+      load += share; grit += share * trackMix[c]; depth += weight * thick;
+    }
+    if (load < .72 || w < 2.1) return null;
+    var slope = (w * wxy - wx * wy) / Math.max(1, w * wxx - wx * wx);
+    slope = Math.max(-.62, Math.min(.62, slope));
+    trackBed.y = feet + (wy - slope * wx) / w;
+    trackBed.slope = slope;
+    trackBed.load = Math.min(1, load / 5);
+    trackBed.sand = grit / load;
+    trackBed.depth = depth / w;
+    return trackBed;
+  }
+
+  function releaseTracks() {
+    player.softLoad = player.softSlope = player.softSand = player.softCompression = 0;
+  }
+
+  // Solve only inward motion. On a convex crest the ground falls away
+  // faster than gravity can follow, so the outgoing tangent becomes flight.
+  // Penetration recovery never adds launch velocity or crosses a ceiling.
+  function resolveTrackContact(dt, ny, drillDown, drive) {
+    var oldLoad = player.softLoad, oldSlope = player.softSlope, feet = player.y + PLAYER_H;
+    releaseTracks();
+    if (player.thrusting || player.onJello || playerInMiningPose() || player.waterFrac > .36) return false;
+    var bed = trackProbe(feet, ny - player.y);
+    // Catch a dive once at the top. A held Down can then push
+    // through the whole pile without re-landing on buried layers.
+    if (!bed || (drillDown && (oldLoad || feet > bed.y + 1 || player.vy < 160))) return false;
+    // Average contact normals over the suspension response time, never
+    // heights. The moment support disappears the load drops to zero.
+    var slope = bed.slope;
+    if (oldLoad) slope += (oldSlope - slope) * Math.exp(-38 * dt);
+    var closing = player.vy - slope * player.vx;
+    var compression = ny + PLAYER_H - bed.y;
+    if (compression < (oldLoad ? -.55 : 0)) return false;
+    if (!oldLoad && player.vy < -12 && !player.onGround && closing < 0) return false;
+    // Absorb an impact over a finite crush distance rather than snapping
+    // a fast fall onto the first grain. Keep the solve unilateral at rest.
+    // The yielding surface can only redirect so much speed in one
+    // tick. Even a very steep single clump cannot launch a heavy rig.
+    var impulse = Math.min(Math.max(0, closing), Math.max(0, player.vy) + 2600 * dt) / (1 + slope * slope);
+    var crush = Math.min(bed.depth * .42, impulse * (.012 - .005 * bed.sand));
+    var rise = (46 + Math.abs(player.vx) * .78) * dt;
+    var y = Math.max(player.y - rise, Math.min(ny, bed.y + crush - PLAYER_H));
+    if (solidAt(player.x, y, PLAYER_W, PLAYER_H)) {
+      if (y >= player.y) return false;
+      // A low tunnel can take only part of the suspension travel.
+      var blocked = y, clear = player.y;
+      for (var j = 0; j < 6; j++) {
+        var trial = (blocked + clear) * .5;
+        if (solidAt(player.x, trial, PLAYER_W, PLAYER_H)) blocked = trial;
+        else clear = trial;
+      }
+      y = clear;
+    }
+    var speed = player.vy;
+    // Static brake holds a parked crawler. A moving one trades horizontal
+    // momentum for height; a crushing landing dissipates most lateral kick.
+    if (drive || Math.abs(player.vx) > .5) {
+      player.vx += slope * Math.min(impulse, Math.abs(player.vx) + 22);
+    }
+    player.vy = Math.max(speed - impulse, Math.min(speed, slope * player.vx));
+    player.y = y;
+    player.softSlope = slope;
+    player.softLoad = bed.load;
+    player.softSand = bed.sand;
+    player.softCompression = Math.min(1, .13 + Math.max(0, y + PLAYER_H - bed.y) * .32 + Math.max(0, closing - flyTune.gravity * dt) / 210);
+    if (!player.onGround && speed > 80) {
+      var padding = Math.min(.87, bed.depth * (.031 - bed.sand * .014)) * bed.load;
+      recordLandingImpact(speed, bed.y, bed.sand > .5 ? 'sand' : 'snow', padding);
+      landingDamage(speed, bed.y, padding, true);
+    }
+    return true;
+  }
+
+  // The back of a moving belt curls away from the bed. Its contact
+  // patch follows the actual lower hull corner, even during reversal.
+  // The particle solver applies tangential shear only at that patch.
+  var treadContact = new Float32Array(4);
+  function treadContactUpdate() {
+    var speed = player.softLoad * player.vx;
+    if (!(Math.abs(speed) > 8) || !player.onGround || gameOver || gameWon || bathMode || playerInMiningPose()) {
+      treadContact[2] = treadContact[3] = 0;
+      return;
+    }
+    var hull = rigContactHull(), rear = speed * player.dir > 0 ? hull.n - 1 : hull.n - 2;
+    var tilt = player.bodyTiltRender;
+    treadContact[0] = hull.x[rear]; treadContact[1] = hull.y[rear];
+    treadContact[2] = speed; treadContact[3] = Math.tan(tilt) * speed;
+  }
+
+  // ?drifts=1 is a disposable start west of the lake. Only initial
+  // particles are specified. All subsequent motion is ordinary play.
+  function seedDrivingBanks() {
+    var start = (DECK_CENTER_COL - 69) * TILE, floor = SKY_ROWS * TILE;
+    var step = snowContactRadius() * 2;
+    sandSeedBank(start + 355, 210, 34);
+    sandSeedBank(start - 256, 205, 27);
+    for (var dx = -156; dx < 684; dx += step) {
+      var x = start + dx, col = Math.floor(x / TILE);
+      if (!tileAt(SKY_ROWS, col) || !liquidWorldSolidAt(x, floor + 1)) continue;
+      var h = Math.max(0, 34 - Math.abs(dx - 138) * .32, 17 - Math.abs(dx + 86) * .25,
+        41 - Math.abs(dx - 564) * .42, 16 - Math.abs(dx - 631) * .31);
+      for (var r = 0; (r + .5) * step < h; r++) {
+        var jitter = wHash(Math.floor(x / step), r, 755) - .5;
+        if (snowStore(x + ((r & 1) * .5 + jitter * .14) * step, floor - .76 - r * step, 0, 0)) {
+          snow.mass++; snow.emitted++;
+        }
+      }
+    }
+    return start;
+  }
   /* ---- Update ---- */
   // ----- Drill SFX bridge state (engine facade: js/audio.js SluiceAudio.sfx.drill) -----
   // Persistent across frames; the per-frame logic lives in the drilling section
@@ -27566,7 +27800,9 @@
     }
   }
   function onTownRoad() {
-    return Math.abs(player.y + PLAYER_H - DECK_ROW * TILE) <= 2 && p3Town();
+    return p3Town() && (Math.abs(player.y + PLAYER_H - DECK_ROW * TILE) <= 2 ||
+      (player.softLoad > 0 && player.onGround && player.y + PLAYER_H < DECK_ROW * TILE &&
+        tileAt(DECK_ROW, Math.floor((player.x + PLAYER_W / 2) / TILE)) !== null));
   }
   function pumpCue() {
     if (!player.onGround || !onTownRoad()) return '';
@@ -27618,9 +27854,38 @@
     player.vy = Math.min(limit, (previousPower ? incomingVy : player.vy) + 2070 * power * dt);
   }
 
+  // One damage and sound path for rigid floors and load-bearing grains.
+  // A dusting provides only a fraction of the cushion of a deep bank.
+  function landingDamage(impactVy, contactY, impactCushion, loose) {
+    if (impactVy > 0 && FALL_IMPACT_FX) {
+      // A forgiving shallow apron leaves room to learn landing on a moving slime.
+      var fallDepth = (contactY/TILE - SKY_ROWS);
+      var fallDmg = valley&&valley.found.crossed ? 0 : Math.max(0, Math.min(1,(fallDepth-11)/10)) *
+        Math.min(44, fallDamageForImpact(impactVy)*.48) * (1-impactCushion);
+      if (fallDmg > 0) {
+        player.hull -= fallDmg;
+        sfxPlay('land-damage', { gain: 0.6 + 0.4 * Math.min(1, fallDmg / 60) });
+        damageFlashT = Math.max(damageFlashT, Math.min(1, 0.18 + fallDmg / 90));
+      } else if (loose && impactVy > 80 && player.airTime > .12) {
+        sfxPlay('land-soft', {gain:.35 + .45 * Math.min(1, impactVy / 480)});
+      } else if (!loose && impactVy > 180) {
+        var landK = Math.min(1, (impactVy - 180) / 320);
+        sfxPlay('land-hard', { gain: 0.5 + 0.5 * landK });
+      } else if (impactVy > 80 && player.airTime > 0.25) {
+        sfxPlay('land-soft', { gain: 0.65 });
+      }
+      if (player.hull <= 0) {
+        endGame({ type: 'fall', speed: impactVy, damage: fallDmg });
+        return true;
+      }
+    }
+    return false;
+  }
+
   function update(dt) {
     softContactOrigin = null;
     if (gameOver || gameWon || shopOpen || gamePaused || bathMode || ledgerOpen || cargoManifestOpen) softContactFrame = null;
+    trackGrainsNear = false;
     player.jetForce = 0; // no stale exhaust pressure when an early return freezes the rig
     var previousDive = player.divePower || 0;
     player.divePower = 0;
@@ -27711,6 +27976,7 @@
     // Rover-balloon drop overrides normal physics + input. Returns true if
     // it handled this frame, false if normal physics should run.
     if (roverMode) {
+      releaseTracks();
       updateRover(dt);
       // Update bookkeeping that should always run regardless of mode
       var depthCur = Math.max(0, Math.floor((player.y / TILE) - SKY_ROWS + 1));
@@ -28075,7 +28341,15 @@
     // accel, cap, friction and reversal bite above ground and underground.
     // Jello grip: slightly slippery when standing on a gel blob. 1.0 on solid ground.
     var _jelloGrip = (player.onGround && player.onJello) ? JELLO_GROUND_GRIP : 1.0;
-    var acc = (player.onGround ? ACC_GROUND : flyTune.acc) * _jelloGrip;
+    // Grip comes from the fraction of tread carrying weight. Powder
+    // shears more readily under acceleration, braking and reversing.
+    var cover = player.onGround && !player.onJello ? player.softLoad || 0 : 0;
+    var grip = 1 - cover * (.44 - .25 * (player.softSand || 0));
+    // An unpowered hop off a bank carries the same drive limit and
+    // gravity until clear of the crest. Firing the jet restores full flight.
+    if (cover) player.softCoast = true;
+    if (moveU || player.onGround && !cover || player.airTime > .3) player.softCoast = false;
+    var acc = (player.onGround ? ACC_GROUND : flyTune.acc) * _jelloGrip * grip;
 
     if (moveL !== moveR) {
       // Both-held cancels out (treated as "no input") — cleaner than the
@@ -28083,7 +28357,7 @@
       var dirIn = moveR ? 1 : -1;
       var reversing = (dirIn > 0 && player.vx < -8) || (dirIn < 0 && player.vx > 8);
       if (reversing && player.onGround) {
-        var brake = TURN_BRAKE_GROUND * dt;
+        var brake = TURN_BRAKE_GROUND * dt * grip;
         if (player.vx > 0) {
           player.vx = Math.max(0, player.vx - brake);
         } else {
@@ -28096,7 +28370,11 @@
       var accNow = reversing
         ? (player.onGround ? acc * 0.72 : acc * flyTune.revBoost)
         : acc;
-      var inputSpeedLimit = player.onGround ? TOP_SPEED : flyTune.speed;
+      var inputSpeedLimit = player.onGround || player.softCoast ? TOP_SPEED : flyTune.speed;
+      if (cover && !reversing) {
+        var motor = Math.max(0, Math.min(1, (TOP_SPEED - Math.abs(player.vx)) / 65));
+        accNow *= motor;
+      }
       var pushingPastLimit = (dirIn > 0 && player.vx >= inputSpeedLimit) ||
                              (dirIn < 0 && player.vx <= -inputSpeedLimit);
       if (!pushingPastLimit && accNow !== 0) {
@@ -28113,14 +28391,14 @@
       if (edgeTap && player.onGround) {
         var sameSign = (dirIn > 0 && player.vx > 0) || (dirIn < 0 && player.vx < 0);
         if (!sameSign || Math.abs(player.vx) < TOP_SPEED * 0.3) {
-          player.vx += dirIn * INSTANT_KICK;
+          player.vx += dirIn * INSTANT_KICK * grip;
         }
       }
     } else {
       // No directional input: friction toward zero (the air uses flyTune.fric,
       // the same gentle bleed above ground and underground).
       var fric = player.onGround
-        ? (Math.abs(player.vx) > TOP_SPEED ? FRIC_GROUND_SKID : FRIC_GROUND) * _jelloGrip
+        ? (Math.abs(player.vx) > TOP_SPEED ? FRIC_GROUND_SKID : FRIC_GROUND) * _jelloGrip * grip
         : flyTune.fric;
       if (fric > 0) {
         if (player.vx > 0) { player.vx -= fric * dt; if (player.vx < 0) player.vx = 0; }
@@ -28143,6 +28421,9 @@
         player.vx = (player.vx > 0 ? 1 : -1) * (flyTune.speed + _vxEx);
       }
     }
+    // Deforming grains take energy even at cruise. Integrate quadratic
+    // rolling resistance without changing the air or hard-ground caps.
+    if (cover) player.vx /= 1 + cover * (.0065 - .0035 * player.softSand) * Math.abs(player.vx) * dt;
     // Storm-shear headwind: tighter sideways cap above the flak deck in a zone.
     if (nmzShear && nmzShear.speed < 1) {
       var _shearCap = flyTune.speed * nmzShear.speed;
@@ -28231,7 +28512,7 @@
     //    on release. gravScale is read again downstream (water medium, jello
     //    ride), so it is assigned unconditionally on every frame.
     var gravScale = 1 - flyTune.gravRelief * player.thrustSpool;
-    if (!player.onGround) {
+    if (!player.onGround && !player.softCoast) {
       var vyAbsForApex = Math.abs(player.vy);
       if (vyAbsForApex < APEX_EASING_BAND) {
         var apexK = 1 - (vyAbsForApex / APEX_EASING_BAND);
@@ -28240,7 +28521,7 @@
       }
     }
     player.vy += flyTune.gravity * gravScale * dt;
-    if (!moveU && !player.onGround && player.thrustSpool < 0.05) {
+    if (!moveU && !player.onGround && !player.softCoast && player.thrustSpool < 0.05) {
       if (Math.abs(player.vy) < HOVER_SETTLE_BAND) {
         player.vy *= Math.exp(-HOVER_SETTLE_DAMP * dt);
       }
@@ -28275,11 +28556,13 @@
     // the exhaust/smoke (via playerLocalToWorld), so they rotate in lockstep.
     // Eases toward the flight bank (or upright in the mining pose) so entering
     // a shaft / landing never snaps the rig. Shortest-angle ease; ~0.15s settle.
-    var _btTarget = playerInMiningPose() ? 0 : (player.flightTilt || 0);
+    var tracking = cover && !moveU && !moveD && !playerInMiningPose();
+    var _btTarget = playerInMiningPose() ? 0 : tracking ?
+      Math.max(-.43, Math.min(.43, Math.atan(player.softSlope))) : (player.flightTilt || 0);
     var _btD = _btTarget - (player.bodyTiltRender || 0);
     while (_btD > Math.PI) _btD -= Math.PI * 2;
     while (_btD < -Math.PI) _btD += Math.PI * 2;
-    player.bodyTiltRender = (player.bodyTiltRender || 0) + _btD * (1 - Math.exp(-12 * dt));
+    player.bodyTiltRender = (player.bodyTiltRender || 0) + _btD * (1 - Math.exp(-(tracking ? 34 : 12) * dt));
     if (Math.abs(_btD) < 0.002) player.bodyTiltRender = _btTarget;
 
     // Water resistance follows local flow and actual hull contact. The
@@ -28312,7 +28595,7 @@
     // owns the result. As soon as no foot sample has actual tile support
     // underneath, the rig becomes airborne and starts dropping into the gap.
     if (player.onGround && !drilling && player.drillGlideT <= 0 &&
-        !player.onJello && !playerHasFootSupport(player.x, player.y) &&
+        !player.onJello && !cover && !playerHasFootSupport(player.x, player.y) &&
         !skySlimeSupportsRig(player.x, player.y)) {
       // Walked off a ledge: drop the ground flag + nudge into a fall. Skipped
       // when standing on jello (onJello) — jello has no solid tiles under the
@@ -28396,7 +28679,7 @@
     } // end of !glideOwnsX
 
     if (player.onGround && !drilling && player.drillGlideT <= 0 &&
-        !player.onJello && !playerHasFootSupport(player.x, player.y) &&
+        !player.onJello && !cover && !playerHasFootSupport(player.x, player.y) &&
         !skySlimeSupportsRig(player.x, player.y)) {
       // Walked off a ledge: drop the ground flag + nudge into a fall. Skipped
       // when standing on jello (onJello) — jello has no solid tiles under the
@@ -28411,6 +28694,7 @@
     var glideOwnsY = player.drillGlideT > 0 &&
                      (player.drillGlideLockY != null || player.drillGlideDir === 'u' || player.drillGlideDir === 'd');
     if (glideOwnsY) {
+      releaseTracks();
       if (player.drillGlideLockY != null) { player.y = player.drillGlideLockY; player.vy = 0; }
     } else {
     // Catch a narrow shaft while feathering the engine along the ceiling.
@@ -28439,14 +28723,22 @@
     var ny = player.y + player.vy * dt;
     var wasInAir = !player.onGround;
     var _wasJello = player.onJello;   // captured for jello "suspension" smoothing
-    player.onGround = false;
-    player.onCeiling = false;
-    player.onJello = false;   // cleared each Y-move; set below if jello supports us
+
     // (No upward clamp — players can fly as high as they want. The world
     //  above the surface is open sky.)
     var landingDeck = player.y + PLAYER_H < DECK_ROW * TILE ? sluiceDeckUnder(player.x) : null;
     var ledgeY = landingDeck ? rigLedgeCatch(landingDeck.y, player.y, ny) : chimneyCapCatch(player.x, player.y, ny);
-    if (ledgeY !== null) {
+    // A ledge takes priority. Down lets the tracks part loose material
+    // until the existing tile / shaft / drill checks can take over.
+    var riding = ledgeY === null && resolveTrackContact(dt, ny, moveD && !moveU, inputDir);
+    if (gameOver) return;
+    player.onGround = riding;
+    player.onCeiling = player.onJello = false;
+    if (riding) {
+      player.jelloImpactVy = 0;
+      resetFlightBank();
+    } else if (ledgeY !== null) {
+      releaseTracks();
       player.y = ledgeY;
       recordLandingImpact(player.vy, ledgeY + PLAYER_H, 'ledge', 0);
       player.vy = 0;
@@ -28651,28 +28943,7 @@
           }
           recordLandingImpact(impactVy, contactY, 'ground', impactCushion);
         }
-        // Fall damage and its existing warning/audio stay intact. Suspension
-        // is cosmetic; landing never freezes movement or queues a second squash.
-        if (impactVy > 0 && FALL_IMPACT_FX) {
-          // A forgiving shallow apron leaves room to learn landing on a moving slime.
-          var fallDepth = ((contactY || ny+PLAYER_H)/TILE - SKY_ROWS);
-          var fallDmg = valley&&valley.found.crossed ? 0 : Math.max(0, Math.min(1,(fallDepth-11)/10)) *
-            Math.min(44, fallDamageForImpact(impactVy)*.48) * (1-impactCushion);
-          if (fallDmg > 0) {
-            player.hull -= fallDmg;
-            sfxPlay('land-damage', { gain: 0.6 + 0.4 * Math.min(1, fallDmg / 60) });
-            damageFlashT = Math.max(damageFlashT, Math.min(1, 0.18 + fallDmg / 90));
-          } else if (impactVy > 180) {
-            var landK = Math.min(1, (impactVy - 180) / 320);
-            sfxPlay('land-hard', { gain: 0.5 + 0.5 * landK });
-          } else if (impactVy > 80 && player.airTime > 0.25) {
-            sfxPlay('land-soft', { gain: 0.65 });
-          }
-          if (player.hull <= 0) {
-            endGame({ type: 'fall', speed: impactVy, damage: fallDmg });
-            return;
-          }
-        }
+        if (landingDamage(impactVy, contactY || ny + PLAYER_H, impactCushion, false)) return;
         if (player.vy > 0) {
           player.onGround = true;
           player.jelloImpactVy = 0;   // solid landing voids any banked trampoline rebound
@@ -28797,6 +29068,7 @@
         }
       }
     }
+    if (drilling) releaseTracks();
     if (drillBlockMsgCool > 0) drillBlockMsgCool -= dt;
 
     // Direction
@@ -56012,7 +56284,7 @@
     return count;
   }
   function rainRestore(data) {
-    for (var n = liquidCount - 1; n >= 0; n--) if (liquidOrigin[n] === RAIN_ORIGIN) removeLiquidParticle(n);
+    for (var n = liquidCount - 1; n >= 0; n--) if (liquidOrigin[n] === RAIN_ORIGIN || isSandGrain(n)) removeLiquidParticle(n);
     rainReset(!!(data && data.enabled === true), !!(data && data.mode === 'snow'));
     if (worldSnowEnabled) snowRestore(data.snow);
     if (!worldRainEnabled) return;
@@ -56510,6 +56782,45 @@
       rainStoreInLake(lake, count);
     }
   }
+  // Type 5 uses the grain solver. The two origin bits distinguish sand
+  // from snow without changing the particle layout or adding a liquid.
+  var SAND_ORIGIN = 2;
+
+  // Initial conditions only. After the bank enters the solver the actual
+  // grains decide where its crest, slopes and any tracks will be.
+  function sandSeedBank(centerX, width, height) {
+    if (!(width > 0 && height > 0 && isFinite(centerX + width + height))) return 0;
+    var step = 2 * snowContactRadius(), floorY = SKY_ROWS * TILE;
+    var left = centerX - width / 2, right = centerX + width / 2;
+    var room = SNOW_MASS_CAP - SNOW_FLAKE_CAP - snow.mass, added = 0;
+    for (var x = Math.max(2, left + step / 2); x < Math.min(COLS * TILE - 3, right) && added < room; x += step) {
+      var col = Math.floor(x / TILE), ground = tileAt(SKY_ROWS, col);
+      if (col === sluiceShaftCol() || !ground || ground.type === 'foundation' || ground.pondBasin ||
+          !liquidWorldSolidAt(x, floorY + 1)) continue;
+      // A windward shoulder and a shorter lee slope. Stagger rows to
+      // start near the grain contacts' natural packing density.
+      var u = (x - left) / width, rise = Math.sin(Math.PI * u);
+      var h = height * rise * rise * (1 + 0.46 * (u - 0.5));
+      for (var r = 0; (r + 0.5) * step < h && added < room; r++) {
+        var px = x + (r & 1) * step * 0.5, py = floorY - 0.78 - r * step;
+        if (liquidWorldSolidAt(px, py) || !snowStore(px, py, 0, 0, true)) break;
+        added++;
+      }
+    }
+    snow.mass += added; snow.emitted += added;
+    return added;
+  }
+
+  function sandSeedShore() {
+    // Dry strip between the bathhouse plinth and the east pond.
+    for (var i = 0; i < surfacePonds.length; i++) {
+      var lake = surfacePonds[i];
+      if (!lake.rainFed || lake.cL < DECK_CENTER_COL + 31) continue;
+      var center = (lake.cL - 2.5) * TILE, span = 5 * TILE - 8;
+      if (sandSeedBank(center, span, 23)) return center;
+    }
+    return null;
+  }
   /* Local staggered-grid air solver for snow entrainment.
      Velocity advection + pressure projection, driven by the actual nozzles.
      No snow is emitted here: this field moves the existing particle mass. */
@@ -56762,6 +57073,10 @@
   function updateSnowAir(dt) {
     var a = snowAir;
     a.wind = p4WindSpeed(); a.clock = surfaceWind.age;
+    if (typeof treadContactUpdate === 'function') {
+      treadContactUpdate();
+      a.tread = treadContact;
+    }
     a.surfaceY = SKY_ROWS * TILE; a.travel = surfaceWind.distance;
     a.rigX = player.x + PLAYER_W * 0.5; a.rigY = player.y + PLAYER_H;
     // Keep the wake for a siphon load poured just after the jet cuts out.
@@ -56896,11 +57211,11 @@
     }
   }
   /* ---- Snow weather feeding persistent WebGPU grain physics ---- */
-  // Type 5 is dry snow, origin 3 is weather. No column banks, synthetic
-  // plow wedges, terrain replacement or separate rig support simulation.
+  // Type 5 holds snow and sand. Both count against the same active and
+  // stored grain budgets. Only weather deposits can melt or enter a tank.
   var worldSnowEnabled = false;
   // plenty: how much falls near the view. Only a struggling phone lowers it.
-  var snow = { plenty: 1, field: particleWeatherState(), time: 0, tick: 0, credit: 0, primed: false, grains: [], parked: [],
+  var snow = { plenty: 1, field: particleWeatherState(), time: 0, tick: 0, credit: 0, primed: false, grains: [], parked: [], parkedSand: new Set(),
     bed: snowEmptyBed(), bedKey: null, airParked: {}, airCount: 0, coverage: null, sideCredit: 0, readbackGen: 0, active: 0, mass: 0, emitted: 0, recycled: 0, melted: 0, collected: 0, temperature: -4 };
   var snowSupportJob = null;
 
@@ -56915,6 +57230,7 @@
     snow.time = snow.tick = snow.credit = snow.active = snow.mass = 0;
     snow.emitted = snow.recycled = snow.melted = snow.collected = 0;
     snow.grains.length = snow.parked.length = 0;
+    snow.parkedSand.clear();
     snowColumns.head = new Int32Array(0); snowColumns.count = snowColumns.turn = 0;
     snowAirReset(); snow.field = particleWeatherState();
     snow.bed = snowEmptyBed(); snow.bedKey = null; snowSupportJob = null;
@@ -56931,8 +57247,12 @@
     var m = snowMargin();
     return x > cam.x - m && x < cam.x + screenW + m && y > cam.y - m && y < cam.y + screenH + m;
   }
-  function snowStore(x, y, vx, vy) {
+  function isSandGrain(i) {
+    return typeof SAND_ORIGIN === 'number' && liquidType[i] === 5 && liquidOrigin[i] === SAND_ORIGIN;
+  }
+  function snowStore(x, y, vx, vy, sand) {
     if (snow.parked.length >= SNOW_MASS_CAP * 4) return false;
+    if (sand) snow.parkedSand.add(snow.parked.length / 4);
     snow.parked.push(x, y, vx || 0, vy || 0);
     if (snowColumns.count === snow.parked.length / 4 - 1) snowColumnLink(snowColumns.count++);
     return true;
@@ -56969,6 +57289,8 @@
   function snowUnstore(k) {
     var list = snow.parked, last = list.length / 4 - 1, S = snowColumns;
     snowColumnUnlink(k);
+    snow.parkedSand.delete(k);
+    if (snow.parkedSand.delete(last)) snow.parkedSand.add(k);
     if (k !== last) {
       var before = S.prev[k] = S.prev[last], after = S.next[k] = S.next[last];
       if (before >= 0) S.next[before] = k; else S.head[snowColumnOf(last)] = k;
@@ -57004,6 +57326,7 @@
   }
   function snowSeedWorld() {
     if (!worldSnowEnabled) return;
+    var shore = sandSeedShore();
     // Rest-spaced, overlapping windrows. The road through town has been
     // cleared, with the deepest deposits against its two shoulders.
     var spacing=LIQUID_CELL/Math.sqrt(LIQUID_SNOW_DENSITY), base=SKY_ROWS*TILE;
@@ -57023,6 +57346,9 @@
       var lip=Math.min(Math.abs(x-westLip),Math.abs(x-(DECK_RIGHT_COL+1)*TILE));
       var bank=drift(x,173,730)*9+drift(x,50,731)*5+drift(x,15,732)*2-3.6;
       var layers=Math.max(0,Math.floor(scale*bank+10*Math.exp(-lip*lip/2000)));
+      // Start the shore exposed. The storm can deposit on the moving
+      // sand, but two initial beds must never occupy the same space.
+      if (shore !== null) layers = Math.floor(layers * Math.max(0, Math.min(1, Math.abs(x - shore) / TILE - 2.5)));
       for(var row=0;row<layers;row++){
         var grit=wHash(Math.floor(x/spacing),row,733);
         if(snowStore(x+((row&1)*.5+grit*.13)*spacing,base-.8-(row+grit*.14)*spacing,0,0)){
@@ -57109,6 +57435,7 @@
       var k = snowColumns.turn - 1;
       if (k < 0 || k >= snow.parked.length / 4) k = snow.parked.length / 4 - 1;
       snowColumns.turn = k;
+      if (snow.parkedSand.has(k)) continue;
       var x = snow.parked[k * 4], y = snow.parked[k * 4 + 1];
       if (Math.random() >= snowThawChance(x, y, since) || rain.waterCount + rain.parked.length / 2 >= RAIN_STORAGE_CAP) continue;
       rain.parked.push(x, y); snow.melted++; snowUnstore(k);
@@ -57117,7 +57444,7 @@
   function snowMeltParticle(i) {
     // Change material IN PLACE, retaining the solver's current position and
     // velocity. WAKE is an ordered GPU identity op, not a stale CPU respawn.
-    if (liquidType[i] !== 5 || rain.waterCount + rain.parked.length / 2 >= RAIN_STORAGE_CAP) return false;
+    if (liquidType[i] !== 5 || isSandGrain(i) || rain.waterCount + rain.parked.length / 2 >= RAIN_STORAGE_CAP) return false;
     liquidType[i] = 0; liquidOrigin[i] = RAIN_ORIGIN;
     liquidG00[i] = liquidG01[i] = liquidG10[i] = liquidG11[i] = 0;
     liquidSleeping[i] = liquidRestFrames[i] = 0;
@@ -57461,7 +57788,7 @@
       if (liquidType[i] !== 5) continue;
       if (tidy) {
         var x = liquidX[i], y = liquidY[i];
-        if (!(x > x0 && x < x1 && y > y0 && y < y1) && snowStore(x, y, liquidVX[i], liquidVY[i])) { removeLiquidParticle(i); continue; }
+        if (!(x > x0 && x < x1 && y > y0 && y < y1) && snowStore(x, y, liquidVX[i], liquidVY[i], isSandGrain(i))) { removeLiquidParticle(i); continue; }
         // Physical snow stays in the contact solver in flight and on land.
         // GPU readback is only for maintenance, never a motion-mode switch.
         if (thaw && Math.random() < snowThawChance(x, y, maintenanceDt) && snowMeltParticle(i)) continue;
@@ -57477,7 +57804,7 @@
         for (var k = snowColumns.head[c]; k >= 0 && budget > 0;) {
           var px = snow.parked[k * 4], py = snow.parked[k * 4 + 1], after = snowColumns.next[k];
           if (px > x0 && px < x1 && py > y0 && py < y1 && !liquidWorldSolidAt(px, py) &&
-              addLiquidParticle(5, px, py, snow.parked[k * 4 + 2], snow.parked[k * 4 + 3], RAIN_ORIGIN) >= 0) {
+              addLiquidParticle(5, px, py, snow.parked[k * 4 + 2], snow.parked[k * 4 + 3], snow.parkedSand.has(k) ? SAND_ORIGIN : RAIN_ORIGIN) >= 0) {
             budget--; snow.active++;
             if (snowUnstore(k) === after) after = k;
           }
@@ -57726,14 +58053,19 @@
   function snowSave() {
     if (!worldSnowEnabled) return null;
     liquidToolSync();
-    var particles = snow.parked.slice();
-    for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) particles.push(liquidX[i], liquidY[i], liquidVX[i], liquidVY[i]);
+    // Keep the packed four-float rows and their existing compression.
+    // Only sand needs an extra index. Old saves contain snow alone.
+    var particles = snow.parked.slice(), sandRows = Array.from(snow.parkedSand);
+    for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) {
+      if (isSandGrain(i)) sandRows.push(particles.length / 4);
+      particles.push(liquidX[i], liquidY[i], liquidVX[i], liquidVY[i]);
+    }
     var pack = function (p) {
       var row = [p.x, p.y, p.vx, p.vy, 1, p.physical ? 1 : 0, p.size, p.phase];
       if (p.weatherLayer !== undefined) row.push(p.weatherLayer, p.weatherCol, p.weatherRow, p.weatherRank);
       return row;
     };
-    return { version: 2, particles: particles, grains: snow.grains.map(pack), airParked: [], field: particleWeatherSave(snow.field) };
+    return { version: 2, particles: particles, sandRows: sandRows, grains: snow.grains.map(pack), airParked: [], field: particleWeatherSave(snow.field) };
   }
   function snowRestore(data) {
     if (!worldSnowEnabled || !data) return;
@@ -57742,8 +58074,9 @@
         x >= 1 && x < COLS * TILE && y >= -20000 && y < TOTAL_ROWS * TILE && Math.abs(vx) <= 1200 && Math.abs(vy) <= 1200;
     };
     var particles = Array.isArray(data.particles) ? data.particles : [];
+    var sandRows = new Set(Array.isArray(data.sandRows) ? data.sandRows.slice(0, SNOW_MASS_CAP) : []);
     for (var i = 0; i + 3 < particles.length && snow.parked.length < SNOW_MASS_CAP * 4; i += 4) {
-      if (valid(particles[i], particles[i + 1], particles[i + 2], particles[i + 3])) snowStore(particles[i], particles[i + 1], particles[i + 2], particles[i + 3]);
+      if (valid(particles[i], particles[i + 1], particles[i + 2], particles[i + 3])) snowStore(particles[i], particles[i + 1], particles[i + 2], particles[i + 3], sandRows.has(i / 4));
     }
     // Migrate the short-lived column saves without losing their water mass.
     var banks = Array.isArray(data.banks) ? data.banks : [], seen = {};
@@ -57782,9 +58115,10 @@
     snow.mass = snow.parked.length / 4 + snow.grains.length + snow.airCount; snow.emitted = snow.mass; snow.primed = true;
   }
   window.__particleSnow = { stats: function () {
-    var active = 0, moving = 0;
-    for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) { active++; if (Math.abs(liquidVX[i]) + Math.abs(liquidVY[i]) > 30) moving++; }
+    var active = 0, moving = 0, sand = 0;
+    for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) { active++; if (isSandGrain(i)) sand++; if (Math.abs(liquidVX[i]) + Math.abs(liquidVY[i]) > 30) moving++; }
     return { enabled: worldSnowEnabled, model: 'shared-particles', active: active, parked: snow.parked.length / 4,
+      activeSand: sand, parkedSand: snow.parkedSand.size,
       mass: active + snow.parked.length / 4 + snow.grains.length + snow.airCount, airborne: snow.grains.length, parkedAirborne: snow.airCount, moving: moving,
       airflow: { active: snowAir.active, ms: snowAir.ms, peak: snowAir.peak, fan:p4Fan.power,
         wind:p4WindSpeed(), override:surfaceWind.pulse, cover:p4SnowCover() },
@@ -57794,6 +58128,10 @@
   function snowRenderRGB() {
     var day = scatDayWeight(computeSunElevation(timeOfDay));
     return [0.86 + 0.12 * day, 0.86 + 0.115 * day, 0.845 + 0.11 * day];
+  }
+  function sandRenderRGB() {
+    var day = scatDayWeight(computeSunElevation(timeOfDay));
+    return [.52 + .35 * day, .36 + .31 * day, .23 + .17 * day];
   }
   function snowDrawEnabled() {
     return worldSnowEnabled && !bathMode && !PERF_DISABLE_WEATHER && weatherTune.enabled;
@@ -73932,6 +74270,9 @@
     _hapLandN = _pfxLandSeen;
     _pfxLandAge = 1;
     _pfxLandDip = 0;
+    player.softLoad = player.softSlope = player.softSand = player.softCompression = 0;
+    player.softCoast = false;
+    if (player.fx) player.fx.rideDip = 0;
     player.airTime = 0;
     player.peakFallVy = 0;
   }
@@ -74147,13 +74488,14 @@
     var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
     var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
     var dir = player.dir;
-    var local, rest;
+    var moon = typeof lunarActive !== 'undefined' && lunarActive;
+    var local, rest, pivot, wall;
     if (auger) {
       // Park the screw clear of the ground and fold it down in a shaft.
       var x = 17.5 + 3.5 * roll, y = (3.7 - playerFxLandOffset()) * (1 - roll);
-      var pivot = cabWorldPoint(17.8, 15.2);
+      pivot = cabWorldPoint(17.8, 15.2);
       var row = Math.floor(pivot.y / TILE), col = Math.floor((pivot.x + dir * x) / TILE);
-      var wall = typeof lunarActive !== 'undefined' && lunarActive ? lunarAt(col, row) : tileAt(row, col);
+      wall = moon ? lunarAt(col, row) : tileAt(row, col);
       if (wall) {
         x = Math.max(1, dir * ((dir > 0 ? col : col + 1) * TILE - pivot.x) - 0.9);
         y = 9.1 - playerFxLandOffset();
@@ -74182,6 +74524,25 @@
     a.extension += (a.targetExtension - a.extension) * (1 - Math.exp(-dt * 19));
     a.reach += (rest - a.reach) * (1 - Math.exp(-dt * 35));
     if (Math.abs(rest - a.reach) < 0.01) a.reach = rest;
+
+    // At the foot of a bank the cab can still be pointing downhill when
+    // the parked tool reaches rock. Lift just the hinge, preserving the
+    // length of the ram. A cut, a swing or a stowed auger owns its pose.
+    if (dir * player.bodyTiltRender > 0 && !wall && !rise && !moon &&
+        (player.onGround || playerTrackAnim.snow || playerTrackAnim.sand)) {
+      pivot = pivot || cabWorldPoint(17.8, 15.2);
+      var rim = auger ? 0 : drillToothRadius(upgrades.drillLevel);
+      var pitch = Math.atan2(Math.sin(a.angle), dir * Math.cos(a.angle)) + dir * player.bodyTiltRender;
+      var floorRow = Math.ceil((player.y + PLAYER_H - 1) / TILE);
+      var room = floorRow * TILE - pivot.y - 0.5;
+      if (pitch > -0.5 && pitch < 0.95 && room > 0 && a.reach * Math.sin(pitch) + rim * Math.cos(pitch) > room) {
+        var nose = pivot.x + dir * (a.reach * Math.cos(pitch) - rim * Math.sin(pitch));
+        if (tileAt(floorRow, Math.floor(nose / TILE))) {
+          var limit = Math.asin(Math.min(1, room / Math.hypot(a.reach, rim))) - Math.atan2(rim, a.reach);
+          a.angle += dir * (limit - pitch);
+        }
+      }
+    }
   }
 
   // A tread can straddle two different floors. Keep the falloff centred on
@@ -74310,6 +74671,13 @@
     g.track.addColorStop(0, '#2a2f2c');
     g.track.addColorStop(0.55, '#151817');
     g.track.addColorStop(1, '#070808');
+    // A little reflected light reaches the wheels from the bed below.
+    g.snow = ctx.createLinearGradient(0, 21, 0, 24.5);
+    g.snow.addColorStop(0, 'rgba(164,175,186,0)');
+    g.snow.addColorStop(1, 'rgba(164,175,186,0.42)');
+    g.sand = ctx.createLinearGradient(0, 21, 0, 24.5);
+    g.sand.addColorStop(0, 'rgba(230,213,168,0)');
+    g.sand.addColorStop(1, 'rgba(230,213,168,0.29)');
     g.hull = ctx.createLinearGradient(0, 5, 0, 20);
     g.hull.addColorStop(0, finish.top);
     g.hull.addColorStop(0.42, finish.paint);
@@ -74388,11 +74756,14 @@
   // Fast compression, then one smooth recovery. No bounce, stretch or width
   // change: this is short suspension travel under a rigid metal chassis.
   function playerFxLandOffset() {
-    var t = _pfxLandAge;
-    if (_pfxLandDip <= 0 || t >= 0.20) return 0;
-    if (t < 0.028) return _pfxLandDip * Math.sin(t / 0.028 * Math.PI * 0.5);
+    // Settling into a bank and a touchdown share the same suspension
+    // travel. The contact hull and everything fixed to the cab read this.
+    var t = _pfxLandAge, ride = player.fx && player.fx.rideDip || 0;
+    if (_pfxLandDip <= 0 || t >= 0.20) return ride;
+    var impulse = _pfxLandDip * (1 - ride / 1.35);
+    if (t < 0.028) return ride + impulse * Math.sin(t / 0.028 * Math.PI * 0.5);
     var u = 1 - (t - 0.028) / 0.172;
-    return _pfxLandDip * u * u * (3 - 2 * u);
+    return ride + impulse * u * u * (3 - 2 * u);
   }
 
   // The belt advances with ground distance, never with camera position or
@@ -74404,7 +74775,7 @@
   var PLAYER_TRACK_LINKS = 24;
   var playerTrackAnim = {
     owner: null, x: 0, y: 0, travel: 0, speed: 0, frameTravel: 0,
-    roadAngle: 0, driveAngle: 0
+    roadAngle: 0, driveAngle: 0, snow: 0, sand: 0
   };
 
   function updatePlayerTracks(dt) {
@@ -74413,6 +74784,8 @@
       a.owner = player;
       a.x = player.x; a.y = player.y;
       a.travel = a.speed = a.frameTravel = a.roadAngle = a.driveAngle = 0;
+      a.snow = a.sand = 0;
+      if (player.fx) player.fx.rideDip = 0;
       return;
     }
     var dx = player.x - a.x, dy = player.y - a.y;
@@ -74420,16 +74793,38 @@
     a.frameTravel = 0;
     // Teleports, save restores and respawns keep the belt still. The velocity
     // allowance admits a legitimate long movement step at a low frame rate.
-    if (!(dt > 0) || !isFinite(dx) || !isFinite(dy) ||
+    if (!(dt > 0)) return;
+    if (!isFinite(dx) || !isFinite(dy) ||
         Math.abs(dx) > Math.max(TILE * 1.5, Math.abs(player.vx || 0) * dt * 2 + 4) ||
         Math.abs(dy) > TILE * 2) {
-      a.speed = 0;
+      a.speed = a.snow = a.sand = 0;
+      if (player.fx) player.fx.rideDip = 0;
       return;
+    }
+    // Allow a brief unloading over a crest without a step in the cab.
+    // The tracks themselves always follow the solved contact position.
+    var load = player.onGround && !player.onJello ? player.softLoad || 0 : 0;
+    var ride = player.fx && player.fx.rideDip || 0;
+    if (load || ride || a.snow || a.sand) {
+      var sand = load * (player.softSand || 0);
+      var follow = 1 - Math.exp(-24 * dt);
+      a.snow += (load - sand - a.snow) * follow;
+      a.sand += (sand - a.sand) * follow;
+      if (a.snow < 0.001) a.snow = 0;
+      if (a.sand < 0.001) a.sand = 0;
+      if (player.fx) {
+        var target = combatReduceMotion ? 0 : 0.8 * load * (player.softCompression || 0);
+        ride += (target - ride) * follow;
+        player.fx.rideDip = ride < 0.001 ? 0 : ride;
+      }
     }
     var moved = 0;
     if (player.onGround) {
       // A resting rig carried by gel is not driving its tracks.
       moved = player.onJello && !player.lastMoveL && !player.lastMoveR ? 0 : dx;
+      // Follow the distance along the grade. Sinking, a vertical landing
+      // and settling in place must never turn the belt.
+      if (load && moved) moved *= Math.hypot(1, player.softSlope || 0);
       a.speed = moved / dt;
     } else {
       // Brief free spin after leaving the ground, then silence. Integrate
@@ -74476,14 +74871,14 @@
     ctx.restore();
   }
 
-  function drawPlayerTracks(ctx, a, dir, finish) {
+  function drawPlayerTracks(ctx, a, dir, grad) {
     var pitch = PLAYER_TRACK_LENGTH / PLAYER_TRACK_LINKS;
     ctx.save();
     // The body caller already mirrored the hull. This symmetric assembly
     // keeps its own world-facing frame, including its top-left metal light.
     if (dir < 0) { ctx.translate(PLAYER_W, 0); ctx.scale(-1, 1); }
     // Keep the original compact, dark track housing and plain wheel faces.
-    ctx.fillStyle = finish;
+    ctx.fillStyle = grad.track;
     roundRect(ctx, 1.3, 18.3, 19.4, 6.8, 2.2, true);
     ctx.strokeStyle = '#050606';
     ctx.lineWidth = 1;
@@ -74521,6 +74916,11 @@
       ctx.fillRect(-0.43, -0.09, 0.86, 0.18);
       ctx.restore();
     }
+    if (a.snow || a.sand) {
+      roundRect(ctx, 2.2, 19.0, 17.6, 5.5, 1.6, false);
+      if (a.snow) { ctx.globalAlpha = alpha * a.snow; ctx.fillStyle = grad.snow; ctx.fill(); }
+      if (a.sand) { ctx.globalAlpha = alpha * a.sand; ctx.fillStyle = grad.sand; ctx.fill(); }
+    }
     ctx.restore();
   }
 
@@ -74534,7 +74934,7 @@
     var pgrad = ensurePlayerGrads(ctx, finish);
 
     // Rigid running gear stays planted while the sprung hull settles.
-    drawPlayerTracks(ctx, tracks, dir, pgrad.track);
+    drawPlayerTracks(ctx, tracks, dir, pgrad);
 
     ctx.save();
     ctx.translate(11 + motion.shift, 18 + (suspension || 0) + motion.dip);
@@ -74733,9 +75133,10 @@
     // without any extra state. Squash always wins over stretch when present
     // so landing feedback never gets diluted.
     var sq = player.squash || 0;
-    var landOffset = playerFxLandOffset();
+    var ride = player.fx && player.fx.rideDip || 0;
+    var landOffset = playerFxLandOffset() - ride;
     var stretchK = 0;
-    if (sq < 0.05 && landOffset <= 0.01 && !drilling) {
+    if (sq < 0.05 && landOffset <= 0.01 && !drilling && !(player.onGround && player.softLoad)) {
       var vyAbs = Math.abs(player.vy);
       if (vyAbs > 90) {
         stretchK = (vyAbs - 90) / 380;
@@ -74744,6 +75145,8 @@
         if (player.vy < 0 && player.thrustSpool > 0.4) stretchK *= 1.25;
         else stretchK *= 0.7;
         if (stretchK > 0.55) stretchK = 0.55;
+        // Roll into flight stretch as the cab unloads off a crest.
+        if (ride) stretchK *= 1 - ride / 0.8;
       }
     }
     var sy = 1, sx = 1;
@@ -99637,6 +100040,10 @@
         if (b.surfaceSlime && (b.surfaceSlime.wet || b.bathBuoy) && jelloBodyOnCamera(b)) { wet = true; break; }
       }
     }
+    // Reuse the same asynchronous mirror request under the treads.
+    // No GPU wait and no extra copy when a resident already needs it.
+    if (gpu && gpu.setSimParam && typeof trackGrainsNear !== 'undefined' && trackGrainsNear &&
+        !bathMode && !gamePaused && !gameOver && !gameWon) wet = true;
     // Restore the live user's setting, not the value when immersion began.
     // Switching GPU instances also releases the old request. Ordinary dry
     // frames never call setSimParam unless releasing a preceding wet request.

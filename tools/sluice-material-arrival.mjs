@@ -111,7 +111,7 @@ try{
  let target;for(let i=0;i<100;i++){try{target=(await(await fetch('http://127.0.0.1:'+debugPort+'/json/list')).json()).find(t=>t.type==='page');if(target)break;}catch{}await sleep(100);}assert.ok(target);
  ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j;});
  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(p)m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails);};
- await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Network.setBlockedURLs',{urls:['*google-analytics.com*','*googletagmanager.com*']});
+ await send('Emulation.setFocusEmulationEnabled',{enabled:true});await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Network.setBlockedURLs',{urls:['*google-analytics.com*','*googletagmanager.com*']});
  await send('Emulation.setDeviceMetricsOverride',{width:mobile?932:1440,height:mobile?430:900,deviceScaleFactor:1,mobile});
  await send('Page.navigate',{url:'http://127.0.0.1:'+port+'/grand-motherload.html?snow=1'});await ready();
  check('fresh snow world is populated before reveal',await ev('__arrivalReveals[0].pending.every(n=>n===0)&&__arrivalReveals[0].live[2]>600'));
@@ -127,7 +127,9 @@ try{
  var lake=surfacePonds.filter(function(p){return p.rainFed;}).sort(function(a,b){return Math.abs(a.cL*TILE-player.x)-Math.abs(b.cL*TILE-player.x);})[0];
  player.x=(lake.cL+lake.cR+1)*TILE/2;player.y=SKY_ROWS*TILE-PLAYER_H-8;player.renderX=player.x;player.renderY=player.y;cam.snap=true;updateCamera();
  var x0=lake.cL*TILE+3,y0=(SKY_ROWS+lake.d)*TILE-3,columns=Math.floor(((lake.cR-lake.cL+1)*TILE-6)/1.25);
- for(var n=0;n<6000;n++)rain.parked.push(x0+n%columns*1.25,y0-Math.floor(n/columns)*1.25);
+ // Use the lake's stepped bed. A rectangle at maximum depth buries
+ // most of these drops in the solid shelves.
+ lake.rainCount=lake.otherCount=0;rainStoreInLake(lake,6000);
  for(var n=0;n<8000;n++)mineralLiquidPark(2,x0+n%columns*1.25,y0-Math.floor(n/columns)*1.25);
  for(var n=0;n<9000;n++)snowStore(cam.x+10+n%140*1.4,SKY_ROWS*TILE-2-Math.floor(n/140)*1.4,0,0);
  snow.mass=9000;
@@ -140,13 +142,18 @@ try{
  check('loading preserves world and weather clocks',reveal.clock===expected.clock&&reveal.front===expected.front);
  check('GPU solver draws restored material',reveal.gpu);
  await sleep(650);check('saved material does not trickle into the visible resumed scene',await ev('__arrivalLate.length===0'));
- await game(`var curve=bathTubCurve(BATH_FLOORS[0],BATH_FLOORS[0].tubs[0]);for(var n=0;n<4200;n++)mineralLiquidPark(2,(curve.x0+curve.x1)/2-62+n%100*1.25,curve.y0+curve.D-8-Math.floor(n/100)*1.25);bathEnter();`);await until('__arrivalRun("bathMode&&!bathFading&&introPhase===\'done\'")','bath did not open');
+ await game(`p3.oreSales=BATH_TRADE;var curve=bathTubCurve(BATH_FLOORS[0],BATH_FLOORS[0].tubs[0]);for(var n=0;n<4200;n++)mineralLiquidPark(2,(curve.x0+curve.x1)/2-62+n%100*1.25,curve.y0+curve.D-8-Math.floor(n/100)*1.25);bathEnter();`);await until('__arrivalRun("bathMode&&!bathFading&&introPhase===\'done\'")','bath did not open');
  check('bath entry restores the saved tub before reveal',await ev('__arrivalReveals.at(-1).pending.every(n=>n===0)&&__arrivalReveals.at(-1).live[0]>=4200'));
  // Exercise every parked store on exit, preserving its positions and mass.
- const exitMass=await game(`for(var i=liquidCount-1;i>=0;i--){if(liquidType[i]===5)snowStore(liquidX[i],liquidY[i],liquidVX[i],liquidVY[i]);else if(liquidOrigin[i]===RAIN_ORIGIN)rain.parked.push(liquidX[i],liquidY[i]);else mineralLiquidPark(liquidType[i],liquidX[i],liquidY[i]);removeLiquidParticle(i);}__arrivalLate=[];var mass=__particleSnow.stats().mass;bathExit();mass;`);
+ const exitMass=await game(`for(var i=liquidCount-1;i>=0;i--){if(liquidType[i]===5)snowStore(liquidX[i],liquidY[i],liquidVX[i],liquidVY[i],isSandGrain(i));else if(liquidOrigin[i]===RAIN_ORIGIN)rain.parked.push(liquidX[i],liquidY[i]);else mineralLiquidPark(liquidType[i],liquidX[i],liquidY[i]);removeLiquidParticle(i);}
+ // The exit returns to the bath door, far from the saved lake.
+ // Put a mixed deposit in view there and verify both identities.
+ for(var j=0;j<1200;j++)snowStore(banyaDoorX0-180+j%72*1.4,SKY_ROWS*TILE-1-Math.floor(j/72)*1.4,0,0,j<600);
+ __arrivalLate=[];var mass=__particleSnow.stats().mass;bathExit();mass;`);
  await until('__arrivalRun("!bathMode")','bath did not exit');await ready();
  reveal=await ev('__arrivalReveals.at(-1)');console.log('EXIT_REVEAL',JSON.stringify(reveal));
  check('bath exit waits for all visible parked materials',reveal.pending.every(n=>n===0)&&reveal.snowMass===exitMass&&reveal.live[2]>600);
+ check('sand keeps its identity across the bath transition',await ev('__particleSnow.stats().activeSand===600'));
  await sleep(650);check('bath exit has no visible restoration batches',await ev('__arrivalLate.length===0'));
  // A visible weather ramp still generates outside the view.
  await game(`__arrivalBirths=[];rain.climate.phase=2;rain.climate.kind='snow';rain.climate.elapsed=40;rain.climate.duration=300;weather.pcp=.85;snow.field.strength=.85;`);await sleep(500);

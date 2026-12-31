@@ -15,7 +15,7 @@ keeping their current front and all deposited material. Old column-based snow
 saves migrate to individual particles, keeping their water equivalent.
 `?snow=1&nosave=1` opens a disposable world starting in snow.
 
-Snow remains internal material 5 in the existing particle storage, renderer,
+Snow shares internal material 5 with sand in the existing particle storage, renderer,
 mutation journal, tools and saves. It does not contribute to liquid pressure,
 liquid grid velocity transfers or liquid declumping. WebGPU advances each grain's
 own velocity under gravity and resolved airflow, with unilateral contacts:
@@ -23,6 +23,37 @@ touching grains resist compression, while separated grains exert no force on
 each other. Position corrections do not become launch velocity. Atmospheric
 weather flakes use inexpensive ballistics until their first contact; physical
 powder from older saves rejoins the persistent grain store without losing mass.
+
+## Driving on granular ground, v33.9.0
+
+Both snow and sand use material 5. Origin 3 identifies snow and origin 2
+identifies sand. The two share storage limits, terrain contacts and a
+particle solver. Sand is less sensitive to wind and settles through water.
+The Scoop leaves it behind. Only snow can thaw. A sparse list of sand
+indices accompanies the existing four-number grain records through parking
+and saves. Older records default to snow.
+
+`079-track-contact.js` samples 11 strips across the two ends of the belt
+and the span between them. A strip must have enough slow grains in contact
+with a solid floor. A gap breaks its support. The rig fits a plane to the
+bearing strips each update and resolves inward velocity along its normal.
+Grain depth limits impact compression and the reduction in fall damage.
+The fraction of supported tread and the mix of grains near the surface
+set grip, braking and rolling resistance. A crest can fall away from the
+tracks. Jets release contact, and Down parts the bed to reach a drill face.
+The player still uses the original tile box in a shaft.
+
+The rig reads the last available particle positions. Near a bank it shares
+the residents' asynchronous readback request. WebGPU also transfers shear
+to grains at the rear of the moving belt. The phone fallback uses its
+coarser grid and the same hull with an allowance for wider particle spacing.
+The warm-up, weather and water clocks are unchanged.
+
+Use `?drifts=1` to try both materials with saving disabled. Run
+`node tools/sluice-soft-ground-check.mjs` for driving, reversals, a shaft,
+a low ceiling, landing, extraction, takeoff and digging. Add `--mobile`
+for the landscape pad or `--cpu` for the mobile fallback.
+`node tools/test-sluice-sand.cjs` checks the shore, storage, thaw and tools.
 
 ## Material tuning
 
@@ -45,7 +76,7 @@ on or off. Terrain contacts
 cancel inward normal velocity and preserve sliding subject to friction.
 Jets and blasts move the grains without adding heat. There is no prescribed
 flight arc, density-dependent fall mode, or transfer into CPU weather flakes.
-GPU readback is used for tools, persistence and melting, not motion decisions.
+The rig, tools, persistence and melting read the GPU mirror. The grain solver keeps advancing independently.
 
 The existing additive snow-density render channel remains. Each grain adds a
 fixed compact kernel (3.2 world-pixel radius, peak 0.34). Body opacity blends

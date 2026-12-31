@@ -1,9 +1,9 @@
   /* ---- Snow weather feeding persistent WebGPU grain physics ---- */
-  // Type 5 is dry snow, origin 3 is weather. No column banks, synthetic
-  // plow wedges, terrain replacement or separate rig support simulation.
+  // Type 5 holds snow and sand. Both count against the same active and
+  // stored grain budgets. Only weather deposits can melt or enter a tank.
   var worldSnowEnabled = false;
   // plenty: how much falls near the view. Only a struggling phone lowers it.
-  var snow = { plenty: 1, field: particleWeatherState(), time: 0, tick: 0, credit: 0, primed: false, grains: [], parked: [],
+  var snow = { plenty: 1, field: particleWeatherState(), time: 0, tick: 0, credit: 0, primed: false, grains: [], parked: [], parkedSand: new Set(),
     bed: snowEmptyBed(), bedKey: null, airParked: {}, airCount: 0, coverage: null, sideCredit: 0, readbackGen: 0, active: 0, mass: 0, emitted: 0, recycled: 0, melted: 0, collected: 0, temperature: -4 };
   var snowSupportJob = null;
 
@@ -18,6 +18,7 @@
     snow.time = snow.tick = snow.credit = snow.active = snow.mass = 0;
     snow.emitted = snow.recycled = snow.melted = snow.collected = 0;
     snow.grains.length = snow.parked.length = 0;
+    snow.parkedSand.clear();
     snowColumns.head = new Int32Array(0); snowColumns.count = snowColumns.turn = 0;
     snowAirReset(); snow.field = particleWeatherState();
     snow.bed = snowEmptyBed(); snow.bedKey = null; snowSupportJob = null;
@@ -34,8 +35,12 @@
     var m = snowMargin();
     return x > cam.x - m && x < cam.x + screenW + m && y > cam.y - m && y < cam.y + screenH + m;
   }
-  function snowStore(x, y, vx, vy) {
+  function isSandGrain(i) {
+    return typeof SAND_ORIGIN === 'number' && liquidType[i] === 5 && liquidOrigin[i] === SAND_ORIGIN;
+  }
+  function snowStore(x, y, vx, vy, sand) {
     if (snow.parked.length >= SNOW_MASS_CAP * 4) return false;
+    if (sand) snow.parkedSand.add(snow.parked.length / 4);
     snow.parked.push(x, y, vx || 0, vy || 0);
     if (snowColumns.count === snow.parked.length / 4 - 1) snowColumnLink(snowColumns.count++);
     return true;
@@ -72,6 +77,8 @@
   function snowUnstore(k) {
     var list = snow.parked, last = list.length / 4 - 1, S = snowColumns;
     snowColumnUnlink(k);
+    snow.parkedSand.delete(k);
+    if (snow.parkedSand.delete(last)) snow.parkedSand.add(k);
     if (k !== last) {
       var before = S.prev[k] = S.prev[last], after = S.next[k] = S.next[last];
       if (before >= 0) S.next[before] = k; else S.head[snowColumnOf(last)] = k;
@@ -107,6 +114,7 @@
   }
   function snowSeedWorld() {
     if (!worldSnowEnabled) return;
+    var shore = sandSeedShore();
     // Rest-spaced, overlapping windrows. The road through town has been
     // cleared, with the deepest deposits against its two shoulders.
     var spacing=LIQUID_CELL/Math.sqrt(LIQUID_SNOW_DENSITY), base=SKY_ROWS*TILE;
@@ -126,6 +134,9 @@
       var lip=Math.min(Math.abs(x-westLip),Math.abs(x-(DECK_RIGHT_COL+1)*TILE));
       var bank=drift(x,173,730)*9+drift(x,50,731)*5+drift(x,15,732)*2-3.6;
       var layers=Math.max(0,Math.floor(scale*bank+10*Math.exp(-lip*lip/2000)));
+      // Start the shore exposed. The storm can deposit on the moving
+      // sand, but two initial beds must never occupy the same space.
+      if (shore !== null) layers = Math.floor(layers * Math.max(0, Math.min(1, Math.abs(x - shore) / TILE - 2.5)));
       for(var row=0;row<layers;row++){
         var grit=wHash(Math.floor(x/spacing),row,733);
         if(snowStore(x+((row&1)*.5+grit*.13)*spacing,base-.8-(row+grit*.14)*spacing,0,0)){
@@ -212,6 +223,7 @@
       var k = snowColumns.turn - 1;
       if (k < 0 || k >= snow.parked.length / 4) k = snow.parked.length / 4 - 1;
       snowColumns.turn = k;
+      if (snow.parkedSand.has(k)) continue;
       var x = snow.parked[k * 4], y = snow.parked[k * 4 + 1];
       if (Math.random() >= snowThawChance(x, y, since) || rain.waterCount + rain.parked.length / 2 >= RAIN_STORAGE_CAP) continue;
       rain.parked.push(x, y); snow.melted++; snowUnstore(k);
@@ -220,7 +232,7 @@
   function snowMeltParticle(i) {
     // Change material IN PLACE, retaining the solver's current position and
     // velocity. WAKE is an ordered GPU identity op, not a stale CPU respawn.
-    if (liquidType[i] !== 5 || rain.waterCount + rain.parked.length / 2 >= RAIN_STORAGE_CAP) return false;
+    if (liquidType[i] !== 5 || isSandGrain(i) || rain.waterCount + rain.parked.length / 2 >= RAIN_STORAGE_CAP) return false;
     liquidType[i] = 0; liquidOrigin[i] = RAIN_ORIGIN;
     liquidG00[i] = liquidG01[i] = liquidG10[i] = liquidG11[i] = 0;
     liquidSleeping[i] = liquidRestFrames[i] = 0;
@@ -564,7 +576,7 @@
       if (liquidType[i] !== 5) continue;
       if (tidy) {
         var x = liquidX[i], y = liquidY[i];
-        if (!(x > x0 && x < x1 && y > y0 && y < y1) && snowStore(x, y, liquidVX[i], liquidVY[i])) { removeLiquidParticle(i); continue; }
+        if (!(x > x0 && x < x1 && y > y0 && y < y1) && snowStore(x, y, liquidVX[i], liquidVY[i], isSandGrain(i))) { removeLiquidParticle(i); continue; }
         // Physical snow stays in the contact solver in flight and on land.
         // GPU readback is only for maintenance, never a motion-mode switch.
         if (thaw && Math.random() < snowThawChance(x, y, maintenanceDt) && snowMeltParticle(i)) continue;
@@ -580,7 +592,7 @@
         for (var k = snowColumns.head[c]; k >= 0 && budget > 0;) {
           var px = snow.parked[k * 4], py = snow.parked[k * 4 + 1], after = snowColumns.next[k];
           if (px > x0 && px < x1 && py > y0 && py < y1 && !liquidWorldSolidAt(px, py) &&
-              addLiquidParticle(5, px, py, snow.parked[k * 4 + 2], snow.parked[k * 4 + 3], RAIN_ORIGIN) >= 0) {
+              addLiquidParticle(5, px, py, snow.parked[k * 4 + 2], snow.parked[k * 4 + 3], snow.parkedSand.has(k) ? SAND_ORIGIN : RAIN_ORIGIN) >= 0) {
             budget--; snow.active++;
             if (snowUnstore(k) === after) after = k;
           }
@@ -829,14 +841,19 @@
   function snowSave() {
     if (!worldSnowEnabled) return null;
     liquidToolSync();
-    var particles = snow.parked.slice();
-    for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) particles.push(liquidX[i], liquidY[i], liquidVX[i], liquidVY[i]);
+    // Keep the packed four-float rows and their existing compression.
+    // Only sand needs an extra index. Old saves contain snow alone.
+    var particles = snow.parked.slice(), sandRows = Array.from(snow.parkedSand);
+    for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) {
+      if (isSandGrain(i)) sandRows.push(particles.length / 4);
+      particles.push(liquidX[i], liquidY[i], liquidVX[i], liquidVY[i]);
+    }
     var pack = function (p) {
       var row = [p.x, p.y, p.vx, p.vy, 1, p.physical ? 1 : 0, p.size, p.phase];
       if (p.weatherLayer !== undefined) row.push(p.weatherLayer, p.weatherCol, p.weatherRow, p.weatherRank);
       return row;
     };
-    return { version: 2, particles: particles, grains: snow.grains.map(pack), airParked: [], field: particleWeatherSave(snow.field) };
+    return { version: 2, particles: particles, sandRows: sandRows, grains: snow.grains.map(pack), airParked: [], field: particleWeatherSave(snow.field) };
   }
   function snowRestore(data) {
     if (!worldSnowEnabled || !data) return;
@@ -845,8 +862,9 @@
         x >= 1 && x < COLS * TILE && y >= -20000 && y < TOTAL_ROWS * TILE && Math.abs(vx) <= 1200 && Math.abs(vy) <= 1200;
     };
     var particles = Array.isArray(data.particles) ? data.particles : [];
+    var sandRows = new Set(Array.isArray(data.sandRows) ? data.sandRows.slice(0, SNOW_MASS_CAP) : []);
     for (var i = 0; i + 3 < particles.length && snow.parked.length < SNOW_MASS_CAP * 4; i += 4) {
-      if (valid(particles[i], particles[i + 1], particles[i + 2], particles[i + 3])) snowStore(particles[i], particles[i + 1], particles[i + 2], particles[i + 3]);
+      if (valid(particles[i], particles[i + 1], particles[i + 2], particles[i + 3])) snowStore(particles[i], particles[i + 1], particles[i + 2], particles[i + 3], sandRows.has(i / 4));
     }
     // Migrate the short-lived column saves without losing their water mass.
     var banks = Array.isArray(data.banks) ? data.banks : [], seen = {};
@@ -885,9 +903,10 @@
     snow.mass = snow.parked.length / 4 + snow.grains.length + snow.airCount; snow.emitted = snow.mass; snow.primed = true;
   }
   window.__particleSnow = { stats: function () {
-    var active = 0, moving = 0;
-    for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) { active++; if (Math.abs(liquidVX[i]) + Math.abs(liquidVY[i]) > 30) moving++; }
+    var active = 0, moving = 0, sand = 0;
+    for (var i = 0; i < liquidCount; i++) if (liquidType[i] === 5) { active++; if (isSandGrain(i)) sand++; if (Math.abs(liquidVX[i]) + Math.abs(liquidVY[i]) > 30) moving++; }
     return { enabled: worldSnowEnabled, model: 'shared-particles', active: active, parked: snow.parked.length / 4,
+      activeSand: sand, parkedSand: snow.parkedSand.size,
       mass: active + snow.parked.length / 4 + snow.grains.length + snow.airCount, airborne: snow.grains.length, parkedAirborne: snow.airCount, moving: moving,
       airflow: { active: snowAir.active, ms: snowAir.ms, peak: snowAir.peak, fan:p4Fan.power,
         wind:p4WindSpeed(), override:surfaceWind.pulse, cover:p4SnowCover() },

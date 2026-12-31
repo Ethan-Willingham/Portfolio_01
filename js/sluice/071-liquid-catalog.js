@@ -31,7 +31,8 @@
     for (var i = 0; i < liquidCount; i++) {
       var dx = liquidX[i] - x, dy = liquidY[i] - y;
       var d2 = dx * dx + dy * dy * r2 / (ry * ry);
-      if (d2 > r2 || !liquidLineClear(fromX, fromY, liquidX[i], liquidY[i])) continue;
+      if (d2 > r2 || (liquidType[i] === 5 && isSandGrain(i)) ||
+          !liquidLineClear(fromX, fromY, liquidX[i], liquidY[i])) continue;
       candidates.push({ index: i, distance: d2 });
     }
     candidates.sort(function (a, b) { return a.distance - b.distance; });

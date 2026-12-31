@@ -71,7 +71,9 @@
     }
   }
   function onTownRoad() {
-    return Math.abs(player.y + PLAYER_H - DECK_ROW * TILE) <= 2 && p3Town();
+    return p3Town() && (Math.abs(player.y + PLAYER_H - DECK_ROW * TILE) <= 2 ||
+      (player.softLoad > 0 && player.onGround && player.y + PLAYER_H < DECK_ROW * TILE &&
+        tileAt(DECK_ROW, Math.floor((player.x + PLAYER_W / 2) / TILE)) !== null));
   }
   function pumpCue() {
     if (!player.onGround || !onTownRoad()) return '';
@@ -123,9 +125,38 @@
     player.vy = Math.min(limit, (previousPower ? incomingVy : player.vy) + 2070 * power * dt);
   }
 
+  // One damage and sound path for rigid floors and load-bearing grains.
+  // A dusting provides only a fraction of the cushion of a deep bank.
+  function landingDamage(impactVy, contactY, impactCushion, loose) {
+    if (impactVy > 0 && FALL_IMPACT_FX) {
+      // A forgiving shallow apron leaves room to learn landing on a moving slime.
+      var fallDepth = (contactY/TILE - SKY_ROWS);
+      var fallDmg = valley&&valley.found.crossed ? 0 : Math.max(0, Math.min(1,(fallDepth-11)/10)) *
+        Math.min(44, fallDamageForImpact(impactVy)*.48) * (1-impactCushion);
+      if (fallDmg > 0) {
+        player.hull -= fallDmg;
+        sfxPlay('land-damage', { gain: 0.6 + 0.4 * Math.min(1, fallDmg / 60) });
+        damageFlashT = Math.max(damageFlashT, Math.min(1, 0.18 + fallDmg / 90));
+      } else if (loose && impactVy > 80 && player.airTime > .12) {
+        sfxPlay('land-soft', {gain:.35 + .45 * Math.min(1, impactVy / 480)});
+      } else if (!loose && impactVy > 180) {
+        var landK = Math.min(1, (impactVy - 180) / 320);
+        sfxPlay('land-hard', { gain: 0.5 + 0.5 * landK });
+      } else if (impactVy > 80 && player.airTime > 0.25) {
+        sfxPlay('land-soft', { gain: 0.65 });
+      }
+      if (player.hull <= 0) {
+        endGame({ type: 'fall', speed: impactVy, damage: fallDmg });
+        return true;
+      }
+    }
+    return false;
+  }
+
   function update(dt) {
     softContactOrigin = null;
     if (gameOver || gameWon || shopOpen || gamePaused || bathMode || ledgerOpen || cargoManifestOpen) softContactFrame = null;
+    trackGrainsNear = false;
     player.jetForce = 0; // no stale exhaust pressure when an early return freezes the rig
     var previousDive = player.divePower || 0;
     player.divePower = 0;
@@ -216,6 +247,7 @@
     // Rover-balloon drop overrides normal physics + input. Returns true if
     // it handled this frame, false if normal physics should run.
     if (roverMode) {
+      releaseTracks();
       updateRover(dt);
       // Update bookkeeping that should always run regardless of mode
       var depthCur = Math.max(0, Math.floor((player.y / TILE) - SKY_ROWS + 1));
@@ -580,7 +612,15 @@
     // accel, cap, friction and reversal bite above ground and underground.
     // Jello grip: slightly slippery when standing on a gel blob. 1.0 on solid ground.
     var _jelloGrip = (player.onGround && player.onJello) ? JELLO_GROUND_GRIP : 1.0;
-    var acc = (player.onGround ? ACC_GROUND : flyTune.acc) * _jelloGrip;
+    // Grip comes from the fraction of tread carrying weight. Powder
+    // shears more readily under acceleration, braking and reversing.
+    var cover = player.onGround && !player.onJello ? player.softLoad || 0 : 0;
+    var grip = 1 - cover * (.44 - .25 * (player.softSand || 0));
+    // An unpowered hop off a bank carries the same drive limit and
+    // gravity until clear of the crest. Firing the jet restores full flight.
+    if (cover) player.softCoast = true;
+    if (moveU || player.onGround && !cover || player.airTime > .3) player.softCoast = false;
+    var acc = (player.onGround ? ACC_GROUND : flyTune.acc) * _jelloGrip * grip;
 
     if (moveL !== moveR) {
       // Both-held cancels out (treated as "no input") — cleaner than the
@@ -588,7 +628,7 @@
       var dirIn = moveR ? 1 : -1;
       var reversing = (dirIn > 0 && player.vx < -8) || (dirIn < 0 && player.vx > 8);
       if (reversing && player.onGround) {
-        var brake = TURN_BRAKE_GROUND * dt;
+        var brake = TURN_BRAKE_GROUND * dt * grip;
         if (player.vx > 0) {
           player.vx = Math.max(0, player.vx - brake);
         } else {
@@ -601,7 +641,11 @@
       var accNow = reversing
         ? (player.onGround ? acc * 0.72 : acc * flyTune.revBoost)
         : acc;
-      var inputSpeedLimit = player.onGround ? TOP_SPEED : flyTune.speed;
+      var inputSpeedLimit = player.onGround || player.softCoast ? TOP_SPEED : flyTune.speed;
+      if (cover && !reversing) {
+        var motor = Math.max(0, Math.min(1, (TOP_SPEED - Math.abs(player.vx)) / 65));
+        accNow *= motor;
+      }
       var pushingPastLimit = (dirIn > 0 && player.vx >= inputSpeedLimit) ||
                              (dirIn < 0 && player.vx <= -inputSpeedLimit);
       if (!pushingPastLimit && accNow !== 0) {
@@ -618,14 +662,14 @@
       if (edgeTap && player.onGround) {
         var sameSign = (dirIn > 0 && player.vx > 0) || (dirIn < 0 && player.vx < 0);
         if (!sameSign || Math.abs(player.vx) < TOP_SPEED * 0.3) {
-          player.vx += dirIn * INSTANT_KICK;
+          player.vx += dirIn * INSTANT_KICK * grip;
         }
       }
     } else {
       // No directional input: friction toward zero (the air uses flyTune.fric,
       // the same gentle bleed above ground and underground).
       var fric = player.onGround
-        ? (Math.abs(player.vx) > TOP_SPEED ? FRIC_GROUND_SKID : FRIC_GROUND) * _jelloGrip
+        ? (Math.abs(player.vx) > TOP_SPEED ? FRIC_GROUND_SKID : FRIC_GROUND) * _jelloGrip * grip
         : flyTune.fric;
       if (fric > 0) {
         if (player.vx > 0) { player.vx -= fric * dt; if (player.vx < 0) player.vx = 0; }
@@ -648,6 +692,9 @@
         player.vx = (player.vx > 0 ? 1 : -1) * (flyTune.speed + _vxEx);
       }
     }
+    // Deforming grains take energy even at cruise. Integrate quadratic
+    // rolling resistance without changing the air or hard-ground caps.
+    if (cover) player.vx /= 1 + cover * (.0065 - .0035 * player.softSand) * Math.abs(player.vx) * dt;
     // Storm-shear headwind: tighter sideways cap above the flak deck in a zone.
     if (nmzShear && nmzShear.speed < 1) {
       var _shearCap = flyTune.speed * nmzShear.speed;
@@ -736,7 +783,7 @@
     //    on release. gravScale is read again downstream (water medium, jello
     //    ride), so it is assigned unconditionally on every frame.
     var gravScale = 1 - flyTune.gravRelief * player.thrustSpool;
-    if (!player.onGround) {
+    if (!player.onGround && !player.softCoast) {
       var vyAbsForApex = Math.abs(player.vy);
       if (vyAbsForApex < APEX_EASING_BAND) {
         var apexK = 1 - (vyAbsForApex / APEX_EASING_BAND);
@@ -745,7 +792,7 @@
       }
     }
     player.vy += flyTune.gravity * gravScale * dt;
-    if (!moveU && !player.onGround && player.thrustSpool < 0.05) {
+    if (!moveU && !player.onGround && !player.softCoast && player.thrustSpool < 0.05) {
       if (Math.abs(player.vy) < HOVER_SETTLE_BAND) {
         player.vy *= Math.exp(-HOVER_SETTLE_DAMP * dt);
       }
@@ -780,11 +827,13 @@
     // the exhaust/smoke (via playerLocalToWorld), so they rotate in lockstep.
     // Eases toward the flight bank (or upright in the mining pose) so entering
     // a shaft / landing never snaps the rig. Shortest-angle ease; ~0.15s settle.
-    var _btTarget = playerInMiningPose() ? 0 : (player.flightTilt || 0);
+    var tracking = cover && !moveU && !moveD && !playerInMiningPose();
+    var _btTarget = playerInMiningPose() ? 0 : tracking ?
+      Math.max(-.43, Math.min(.43, Math.atan(player.softSlope))) : (player.flightTilt || 0);
     var _btD = _btTarget - (player.bodyTiltRender || 0);
     while (_btD > Math.PI) _btD -= Math.PI * 2;
     while (_btD < -Math.PI) _btD += Math.PI * 2;
-    player.bodyTiltRender = (player.bodyTiltRender || 0) + _btD * (1 - Math.exp(-12 * dt));
+    player.bodyTiltRender = (player.bodyTiltRender || 0) + _btD * (1 - Math.exp(-(tracking ? 34 : 12) * dt));
     if (Math.abs(_btD) < 0.002) player.bodyTiltRender = _btTarget;
 
     // Water resistance follows local flow and actual hull contact. The
@@ -817,7 +866,7 @@
     // owns the result. As soon as no foot sample has actual tile support
     // underneath, the rig becomes airborne and starts dropping into the gap.
     if (player.onGround && !drilling && player.drillGlideT <= 0 &&
-        !player.onJello && !playerHasFootSupport(player.x, player.y) &&
+        !player.onJello && !cover && !playerHasFootSupport(player.x, player.y) &&
         !skySlimeSupportsRig(player.x, player.y)) {
       // Walked off a ledge: drop the ground flag + nudge into a fall. Skipped
       // when standing on jello (onJello) — jello has no solid tiles under the
@@ -901,7 +950,7 @@
     } // end of !glideOwnsX
 
     if (player.onGround && !drilling && player.drillGlideT <= 0 &&
-        !player.onJello && !playerHasFootSupport(player.x, player.y) &&
+        !player.onJello && !cover && !playerHasFootSupport(player.x, player.y) &&
         !skySlimeSupportsRig(player.x, player.y)) {
       // Walked off a ledge: drop the ground flag + nudge into a fall. Skipped
       // when standing on jello (onJello) — jello has no solid tiles under the
@@ -916,6 +965,7 @@
     var glideOwnsY = player.drillGlideT > 0 &&
                      (player.drillGlideLockY != null || player.drillGlideDir === 'u' || player.drillGlideDir === 'd');
     if (glideOwnsY) {
+      releaseTracks();
       if (player.drillGlideLockY != null) { player.y = player.drillGlideLockY; player.vy = 0; }
     } else {
     // Catch a narrow shaft while feathering the engine along the ceiling.
@@ -944,14 +994,22 @@
     var ny = player.y + player.vy * dt;
     var wasInAir = !player.onGround;
     var _wasJello = player.onJello;   // captured for jello "suspension" smoothing
-    player.onGround = false;
-    player.onCeiling = false;
-    player.onJello = false;   // cleared each Y-move; set below if jello supports us
+
     // (No upward clamp — players can fly as high as they want. The world
     //  above the surface is open sky.)
     var landingDeck = player.y + PLAYER_H < DECK_ROW * TILE ? sluiceDeckUnder(player.x) : null;
     var ledgeY = landingDeck ? rigLedgeCatch(landingDeck.y, player.y, ny) : chimneyCapCatch(player.x, player.y, ny);
-    if (ledgeY !== null) {
+    // A ledge takes priority. Down lets the tracks part loose material
+    // until the existing tile / shaft / drill checks can take over.
+    var riding = ledgeY === null && resolveTrackContact(dt, ny, moveD && !moveU, inputDir);
+    if (gameOver) return;
+    player.onGround = riding;
+    player.onCeiling = player.onJello = false;
+    if (riding) {
+      player.jelloImpactVy = 0;
+      resetFlightBank();
+    } else if (ledgeY !== null) {
+      releaseTracks();
       player.y = ledgeY;
       recordLandingImpact(player.vy, ledgeY + PLAYER_H, 'ledge', 0);
       player.vy = 0;
@@ -1156,28 +1214,7 @@
           }
           recordLandingImpact(impactVy, contactY, 'ground', impactCushion);
         }
-        // Fall damage and its existing warning/audio stay intact. Suspension
-        // is cosmetic; landing never freezes movement or queues a second squash.
-        if (impactVy > 0 && FALL_IMPACT_FX) {
-          // A forgiving shallow apron leaves room to learn landing on a moving slime.
-          var fallDepth = ((contactY || ny+PLAYER_H)/TILE - SKY_ROWS);
-          var fallDmg = valley&&valley.found.crossed ? 0 : Math.max(0, Math.min(1,(fallDepth-11)/10)) *
-            Math.min(44, fallDamageForImpact(impactVy)*.48) * (1-impactCushion);
-          if (fallDmg > 0) {
-            player.hull -= fallDmg;
-            sfxPlay('land-damage', { gain: 0.6 + 0.4 * Math.min(1, fallDmg / 60) });
-            damageFlashT = Math.max(damageFlashT, Math.min(1, 0.18 + fallDmg / 90));
-          } else if (impactVy > 180) {
-            var landK = Math.min(1, (impactVy - 180) / 320);
-            sfxPlay('land-hard', { gain: 0.5 + 0.5 * landK });
-          } else if (impactVy > 80 && player.airTime > 0.25) {
-            sfxPlay('land-soft', { gain: 0.65 });
-          }
-          if (player.hull <= 0) {
-            endGame({ type: 'fall', speed: impactVy, damage: fallDmg });
-            return;
-          }
-        }
+        if (landingDamage(impactVy, contactY || ny + PLAYER_H, impactCushion, false)) return;
         if (player.vy > 0) {
           player.onGround = true;
           player.jelloImpactVy = 0;   // solid landing voids any banked trampoline rebound
@@ -1302,6 +1339,7 @@
         }
       }
     }
+    if (drilling) releaseTracks();
     if (drillBlockMsgCool > 0) drillBlockMsgCool -= dt;
 
     // Direction

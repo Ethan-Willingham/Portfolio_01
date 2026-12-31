@@ -643,8 +643,10 @@
   function liquidCountSurfaceParticles(fluidType) {
     var origin = liquidSurfaceOriginForType(fluidType);
     var count = 0;
+    // Origin 2 identifies both surface oil and granular sand. A pool
+    // adjustment must never count or remove grains from a nearby bank.
     for (var i = 0; i < liquidCount; i++) {
-      if (liquidOrigin[i] === origin) count++;
+      if (liquidOrigin[i] === origin && liquidType[i] !== 5) count++;
     }
     return count;
   }
@@ -731,7 +733,7 @@
     while (current > target) {
       var removed = false;
       for (var i = liquidCount - 1; i >= 0; i--) {
-        if (liquidOrigin[i] !== origin) continue;
+        if (liquidOrigin[i] !== origin || liquidType[i] === 5) continue;
         removeLiquidParticle(i);
         current--;
         removed = true;

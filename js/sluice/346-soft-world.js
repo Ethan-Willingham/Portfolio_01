@@ -32,6 +32,10 @@
         if (b.surfaceSlime && (b.surfaceSlime.wet || b.bathBuoy) && jelloBodyOnCamera(b)) { wet = true; break; }
       }
     }
+    // Reuse the same asynchronous mirror request under the treads.
+    // No GPU wait and no extra copy when a resident already needs it.
+    if (gpu && gpu.setSimParam && typeof trackGrainsNear !== 'undefined' && trackGrainsNear &&
+        !bathMode && !gamePaused && !gameOver && !gameWon) wet = true;
     // Restore the live user's setting, not the value when immersion began.
     // Switching GPU instances also releases the old request. Ordinary dry
     // frames never call setSimParam unless releasing a preceding wet request.

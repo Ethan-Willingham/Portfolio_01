@@ -37,7 +37,8 @@
     // need the override to survive this reset.
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
-    rainReset(rainNewWorldEnabled(), snowNewWorldEnabled());
+    var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=1(?:&|$)/.test(window.location.search);
+    rainReset(drifts || rainNewWorldEnabled(), drifts || snowNewWorldEnabled());
     if (savedGrid) {
       // saveApply restores the lakes, weather, residents and lighting from
       // this grid. The rig and transient systems below still need a reset.
@@ -48,7 +49,8 @@
       if (typeof watershedGenerate === 'function') watershedGenerate();
       if (typeof valleyGenerate === 'function') valleyGenerate();
       rainSeedLakes();
-      snowSeedWorld();
+      if (drifts) driftStart = seedDrivingBanks();
+      else snowSeedWorld();
       lightingInit();
     }
     terrainChunkCache = {};
@@ -174,10 +176,17 @@
       onJello: false,
       // Everything else play writes here. A field added later changes the
       // object's layout under all the code compiled for it (steadyNumbers).
+      softLoad: 0, softCoast: false, softSlope: 0, softCompression: 0, softSand: 0,
       waterFrac: 0, waterFlowVx: 0, waterFlowVy: 0, divePower: 0, diveEntryVy: 0, jetForce: 0, tremor: 0,
       jelloGroundT: 0, jelloImpactVy: 0, jelloCarryVx: undefined, jelloSurfLP: undefined,
       slideAssistT: 0, slideTargetX: null, _groundWas: false, _thrustWas: false, _jDeepLast: 0, _jStuckT: 0, _jSplT: undefined,
     };
+    if (drifts) {
+      player.x = driftStart - PLAYER_W * .5;
+      tutorialDone = true;
+      upgrades.scoopLevel = 1;
+      p3.hints = false;
+    }
     steadyNumbers(player);
     if (!player.tradeGoods) player.tradeGoods = {};
     player.renderX = player.x;

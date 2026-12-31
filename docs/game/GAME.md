@@ -212,6 +212,14 @@ recovery. Frames, inputs, snow/slime state, CPU costs and supported sampled GPU
 pass timings stay in the trace. `?perfrec=1` enables the controls and starts
 automatically. Keep the tab open until saving. See [PLAY_RECORDING.md](PLAY_RECORDING.md).
 
+**Driving over snow and sand (v33.9.0)**. Packed grains carry the tracks.
+Snow gives way more than sand. Take a crest at speed to carry momentum into
+the air. Hold Down to press through to the dirt and drill. Up or Space
+lifts off. The near shore of the eastern lake has loose sand in new
+weather-enabled valleys. Existing saves keep their terrain. Open
+`?drifts=1` for an unsaved drive west of the lake with a fitted Scoop.
+Drive either way and press F to scoop snow. Sand stays outside the tank.
+
 **Particle weather:** The v29 valley opens with a brief snow front when
 weather is enabled. The regular cycle includes sunshine, gathering clouds,
 rain or snow, and 64 to 105 seconds of cloudy weather after snowstorms. Rain clouds clear after 30 to 60 seconds. Rain can
@@ -334,6 +342,7 @@ Bathhouse visitors and round surface residents remain enabled and keep their sav
 | `250/270/275/280-shop-*.js` | the STORE modal spec + routing (250) and its workshop, exhaust and shelf item builders (270/275/280) |
 | `190-smoke-webgl.js` / `191-rig-exhaust.js` / `195-exhaust-catalog.js` | independent smoke solver instances, live rig exhaust adapter, cosmetic catalog, ownership and persistence |
 | `297-cargo-manifest.js` / `298-cargo-art.js` | ore and bulk trays, pump value, inspection controls, specimen art and scale |
+| `079-track-contact.js` / `159-sand.js` | Support, traction, suspension, the shore bank and the disposable driving start |
 | `080-update-camera.js` | movement, drilling, fuel burn, the one flight integrator, the SFX shims |
 | `157-particle-rain.js` / `158-rain-lakes.js` / `159-snow-*.js` | physical weather, finite lakes, granular snow and melting |
 | `156-render-planet.js` | pixel-art continents and oceans below the sky horizon, lit by the existing day/night cycle |

@@ -8243,7 +8243,9 @@ fn vs(@builtin(vertex_index)   vid : u32,
     let base = mineralRGB(material);
     let foam = select(rp.waterFoam.rgb, mix(base, vec3<f32>(0.93, 0.91, 0.82), 0.35), material >= 2u);
     out.color = vec4<f32>(mix(base, foam, a), rp.waterColor.a);
-    if (material == 5u) { out.color = vec4<f32>(base, 1.0); }
+    if (material == 5u) {
+      out.color = vec4<f32>(select(base,vec3f(.84,.64,.39),((fl>>2u)&3u)==2u),1.);
+    }
   }
   return out;
 }
@@ -8422,7 +8424,8 @@ fn vs(@builtin(vertex_index)   vid : u32,
     let xy = (p.xy - vec2<f32>(rp.camX, rp.camY)) * rp.dpws + c * (3.2 * rp.dpws);
     out.pos = vec4<f32>(xy.x / (rp.canvasW * 0.5) - 1.0, 1.0 - xy.y / (rp.canvasH * 0.5), 0.0, 1.0);
     out.uv = c; out.weight = vec3<f32>(0.0); out.heat = 0.0;
-    out.pigment = vec4<f32>(0.0); out.snow = select(0.34,0.0,rp.sandColor.a>0.5);
+    let sand = rp.reconstruction.y > 0. && ((fl >> 2u) & 3u) == 2u;
+    out.pigment = vec4<f32>(0.0); out.snow = select(0.34,0.0,rp.sandColor.a>0.5 || sand);
     return out;
   }
   // v24.155 — density-scaled size RESTORED (v24.154 removed it and the
@@ -9807,15 +9810,23 @@ fn particleVertex(vid : u32, iid : u32, grainPass : bool) -> VOut {
     let s01 = textureLoad(snowTex,clamp(si+vec2<i32>(0,1),slo,shi),0).r;
     let s11 = textureLoad(snowTex,clamp(si+vec2<i32>(1,1),slo,shi),0).r;
     let mass = mix(mix(s00,s10,sf.x),mix(s01,s11,sf.x),sf.y);
-    let snowAlpha = select(1.0 - smoothstep(0.62,1.30,mass),1.0,rp.sandColor.a>0.5);
+    let sand = rp.reconstruction.y > 0. && ((fl >> 2u) & 3u) == 2u;
+    let snowAlpha = select(1.0 - smoothstep(0.62,1.30,mass),1.0,rp.sandColor.a>0.5 || sand);
+    if(sand){
+      // Warm ochre in daylight, muted bronze after sunset. Modulate
+      // the grit with world position so compaction and swaps stay quiet.
+      let fleck = sin(p.x*1.51+p.y*2.18)*cos(p.y*1.09-p.x*.73);
+      out.color = mix(vec3f(.52,.36,.23),vec3f(.87,.67,.40),rp.waterFoam.a)
+        * (1.+.18*fleck);
+    }
     if(rp.sandColor.a>0.5){out.color=select(rp.sandColor.rgb,rp.goldColor.rgb,((fl>>2u)&3u)==3u);}
     if(rp.blackSandColor.a>0.5 && ((fl>>2u)&3u)==2u){out.color=rp.blackSandColor.rgb;}
     // A grain inside the pile surface has zero alpha; under premultiplied
     // over its fragments would leave every pixel unchanged, so emit none.
     if (snowAlpha <= 0.0) { return out; }
-    out.drySnow = 1u;
+    out.drySnow = select(1u,2u,sand);
     let c = corner(vid);
-    let radius = f32(${LIQUID_SNOW_DIAMETER * 0.5}) * rp.dpws;
+    let radius = select(f32(${LIQUID_SNOW_DIAMETER * 0.5}),1.04,sand) * rp.dpws;
     let crystal=select(.5,f32((fl>>8u)&255u)/255.,(fl&128u)!=0u);
     let speed=length(p.zw);
     let dir=select(vec2f(1.,0.),p.zw/max(1.,speed),speed>1.);
@@ -9913,7 +9924,8 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   // A trace of foam tint keeps a two-pixel airborne drop legible against
   // dark terrain while preserving the base-water identity.
   let dropRGB = mix(in.color, rp.waterFoam.rgb, select(0.22, 0.0, in.drySnow != 0u));
-  let glint = mix(dropRGB,vec3f(1.,.87,.57),workLampAt(in.world) * .65);
+  let facet = select(1.,1.-.15*in.uv.y-.055*in.uv.x-.09*r2,in.drySnow==2u);
+  let glint = mix(dropRGB*facet,vec3f(1.,.87,.57),workLampAt(in.world) * .65);
   return vec4<f32>(glint * a, a);
 }
 `;
@@ -13388,7 +13400,7 @@ fn wetGrain(old:vec2f, next:vec2f, v:vec2f, dt:f32)->vec4f {
 }
 `;
   var WGSL_SNOW_GRAINS = WGSL_GAME_PARAMS + /* wgsl */ `
-struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f };
+struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f, tread:vec4f };
 struct GrainGrid { count:u32, width:u32, height:u32, ox:u32, oy:u32, cells:u32, dt:f32, inv:f32,
   cols:f32, tile:f32, rows:f32, spare:f32, tx:u32, ty:u32, tw:u32, th:u32, region:vec4f };
 @group(0) @binding(0) var<uniform> gp:GrainGrid;
@@ -13474,13 +13486,36 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
     h=(h^(h>>13u))*1274126177u;size=.3+.7*f32(h&65535u)/65535.;affine[i].x=1.;
   }
   let dt=airParams.rect.w;let flow=flowAt(p.xy);
-  let fall=32.+size*42.;let drag=600./fall;
+  // The valley shares grain contacts between snow and shore sand.
+  // Denser grains get less wind drag and sink through water. Other
+  // hosts have no valley datum and keep their own material rules.
+  let sand=airParams.rig.z>0. && ((fl>>2u)&3u)==2u;
+  let fall=select(32.+size*42.,175.+size*60.,sand);let drag=600./fall;
   let exposure=clamp(affine[i].x,0.,1.);
   let wind=snowBreeze(p.xy,size,exposure,length(p.zw));
-  let terminal=(wind+vec2f(flow.x,flow.y-flow.z))*exposure+vec2f(0.,fall);
+  let airMotion=wind+vec2f(flow.x,flow.y-flow.z);
+  let terminal=airMotion*select(exposure,exposure*.32,sand)+vec2f(0.,fall);
   let keep=exp(-drag*dt);var velocity=terminal+(p.zw-terminal)*keep;
   // Integrate the same continuous force through the entire step.
   var next=p.xy+terminal*dt+(p.zw-terminal)*(1.-keep)/drag;
+  // Friction from the last few links, where the belt leaves the bed.
+  // A loose grain picks up part of the slip velocity as the link turns.
+  // Once it separates, air, gravity and neighboring grains take over.
+  let tread=airParams.tread;
+  let offset=p.xy-tread.xy;
+  if(abs(tread.z)>8. && dot(offset,offset)<26.){
+    let speed=length(tread.zw);
+    let along=tread.zw/speed;
+    let down=vec2f(-along.y,along.x)*sign(tread.z);
+    let back=-dot(offset,along);
+    let gap=dot(offset,down);
+    let grip=max(0.,1.-abs(gap-1.)*.51)*max(0.,1.-abs(back-.65)*.31);
+    let curl=smoothstep(-.6,2.2,back);
+    let slip=-speed*(along*.35+down*(.68*curl));
+    let transfer=1.-exp(-dt*grip*select(92.,46.,sand)*(.4+.9*size));
+    let change=(slip-velocity)*transfer;
+    velocity+=change;next+=change*dt;
+  }
   for(var e=0u;e<u32(gameP.counts.y);e++){
     let ex=gameP.explos[e];let delta=p.xy-ex.xy;let d2=dot(delta,delta);let radius=ex.z*1.15;
     if(d2<=.0001||d2>=radius*radius){continue;}
@@ -13490,7 +13525,13 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
   }
   next=clamp(next,vec2f(1.,-400.*gp.tile),vec2f(gp.cols*gp.tile-1.,(gp.rows+1.)*gp.tile));
   if(airParams.water.z>0.){
-    let wet=wetGrain(p.xy,next,velocity,dt);next=wet.xy;velocity=wet.zw;
+    let wet=wetGrain(p.xy,next,velocity,dt);
+    if(!sand){next=wet.xy;velocity=wet.zw;}
+    else if(wet.y<next.y){
+      // Water entrains the grain sideways and resists settling.
+      let dragV=vec2f(wet.z,velocity.y/(1.+18.*dt));
+      next+=(dragV-velocity)*dt;velocity=dragV;
+    }
   }
   pos[i]=vec4f(next,velocity);aux[i]=vec4f(aux[i].x,0.,p.xy);
   affine[i]=vec4f(exposure,0.,0.,size);flag[i]=fl&~0x00ffff10u;
@@ -13878,8 +13919,8 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
       usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     instance.buf.snowWater=dev.createBuffer({label:'snow.water',size:GRID_MAX_CELLS*2,
       usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-    instance.snowGrainParams=dev.createBuffer({label:'snow.params',size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-    instance.snowGrainHost=new Float32Array(20);
+    instance.snowGrainParams=dev.createBuffer({label:'snow.params',size:96,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    instance.snowGrainHost=new Float32Array(24);
     instance.snowAirTexture=dev.createTexture({label:'snow.air',size:[64,64],format:'rgba32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
     buildSnowBoundary(instance);
     buildSnowBoundaryFused(instance);
@@ -13938,6 +13979,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     var g=instance.grid;
     h[16]=g.originX*instance.cellSize;h[17]=g.originY*instance.cellSize;
     h[18]=wet?g.w/2:0;h[19]=wet?g.h/2:0;
+    if(a&&a.tread)h.set(a.tread,20);else h.fill(0,20);
     instance.queue.writeBuffer(instance.snowGrainParams,0,h);
   }
   function runSnowGrains(instance,kind,substepSlot,initMotion,terrainOnly) {
@@ -14003,7 +14045,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     grains: '@group(0) @binding(20) var<uniform> snowIndexed : vec4u;\n'
   };
   var WGSL_SNOW_TICK_COMMON = /* wgsl */ `
-struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f };
+struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f, tread:vec4f };
 const NO_CELL : u32 = 0xffffffffu;
 const NEAR_SKIN : f32 = -1.0;
 const GRAIN_RADIUS : f32 = 2.5 / sqrt(3.2) * 0.5;

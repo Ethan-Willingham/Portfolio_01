@@ -3,6 +3,10 @@
     var day = scatDayWeight(computeSunElevation(timeOfDay));
     return [0.86 + 0.12 * day, 0.86 + 0.115 * day, 0.845 + 0.11 * day];
   }
+  function sandRenderRGB() {
+    var day = scatDayWeight(computeSunElevation(timeOfDay));
+    return [.52 + .35 * day, .36 + .31 * day, .23 + .17 * day];
+  }
   function snowDrawEnabled() {
     return worldSnowEnabled && !bathMode && !PERF_DISABLE_WEATHER && weatherTune.enabled;
   }

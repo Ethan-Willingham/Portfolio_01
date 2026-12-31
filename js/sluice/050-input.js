@@ -682,7 +682,7 @@
     var deckTopY = DECK_ROW * TILE;
     var stationCx = nearestTownStationCol() * TILE + TILE / 2;
     var pbot = player.y + PLAYER_H;
-    if (Math.abs(pbot - deckTopY) > 2 || Math.abs(player.x + PLAYER_W / 2 - stationCx) > SHOP_HALF_W) return false;
+    if ((Math.abs(pbot - deckTopY) > 2 && !(player.softLoad && onTownRoad())) || Math.abs(player.x + PLAYER_W / 2 - stationCx) > SHOP_HALF_W) return false;
     if (player.onGround) return true;
     // On the first short frame after a menu closes, gravity can settle
     // the tracks into the deck's last pixel before solidAt reports a hit.
@@ -709,8 +709,7 @@
     if (!player.onGround) return false;
     var pad = pumpPadRect();
     if (pcx >= pad.x && pcx <= pad.x + pad.w &&
-        player.y + PLAYER_H >= DECK_ROW * TILE - 2 &&
-        player.y + PLAYER_H <= DECK_ROW * TILE + 2) {
+        onTownRoad()) {
       return true;
     }
     return false;

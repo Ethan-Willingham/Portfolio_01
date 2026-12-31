@@ -878,7 +878,7 @@
     return count;
   }
   function rainRestore(data) {
-    for (var n = liquidCount - 1; n >= 0; n--) if (liquidOrigin[n] === RAIN_ORIGIN) removeLiquidParticle(n);
+    for (var n = liquidCount - 1; n >= 0; n--) if (liquidOrigin[n] === RAIN_ORIGIN || isSandGrain(n)) removeLiquidParticle(n);
     rainReset(!!(data && data.enabled === true), !!(data && data.mode === 'snow'));
     if (worldSnowEnabled) snowRestore(data.snow);
     if (!worldRainEnabled) return;
