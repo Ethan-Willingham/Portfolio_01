@@ -726,17 +726,10 @@
   // ============================================================
   //  EXPLOSIVES
   // ============================================================
-  // Two consumables: small (single-tile blast) and large (3×3 blast). Both
-  // are dropped at the player's feet — they detonate immediately. Either
-  // size can break the reinforced barrier band; the large one also clears
-  // a wider area through ordinary terrain.
-  //
-  // Two-phase activation: pressing the key DROPS the bomb (creates a
-  // liveBombs entry with a burning fuse) so the player has time to back
-  // away. The actual blast (detonateBomb) runs when the fuse expires —
-  // and now CAN damage the player's hull if they're standing too close.
+  // Inventory stays here. Charges fly in 065, and the crater, pressure
+  // front and short-lived particles share one detonation in 066.
   function activateBomb(size) {
-    if (gameOver || shopOpen || roverMode) return;
+    if (gameOver || gameWon || gamePaused || bathMode || bathFading || lunarActive || shopOpen || p3Pane || roverMode) return;
     var isLarge = size === 'large';
     var have = isLarge ? bombsLarge : bombsSmall;
     if (have <= 0) {
@@ -751,69 +744,23 @@
     // up. bombSpawn also plays the throw sfx.
     bombSpawn(size);
 
-    showMsg(isLarge ? 'Large charge dropped — back away!' : 'Charge dropped — back away!', true);
+    if (radioMsg.cur && radioMsg.cur.key === 'blast-practice') radioMsgCut();
+    showMsg('Back away! ' + (isMobile ? 'Tap' : 'Click') + ' to fire or drag to throw.', true, {key:'bomb'});
   }
 
-  // updateLiveBombs (fuse tick + projectile physics) and drawLiveBombs now
-  // live in 065-bombs.js. detonateBomb below is still the blast they call
-  // into when a fuse runs out (or a large charge lands hard enough).
-
-  // Visual blast state: billows and dust streaks around the impact. Shared
-  // by detonation and the shader warm-up (046).
-  function buildExplosion(cx, cy, blastR, isLarge) {
-    // Billows: overlapping circles that expand outward with drift,
-    // each with its own color temperature and top-lit shading.
-    var billows = [];
-    var billowCount = isLarge ? 14 : 8;
-    for (var bi = 0; bi < billowCount; bi++) {
-      var ang = Math.random() * Math.PI * 2;
-      var dist = Math.random() * blastR * 0.3;
-      var drift = 20 + Math.random() * (isLarge ? 60 : 35);
-      billows.push({
-        x: cx + Math.cos(ang) * dist,
-        y: cy + Math.sin(ang) * dist,
-        vx: Math.cos(ang) * drift,
-        vy: Math.sin(ang) * drift - 15 - Math.random() * 25,
-        r: 4 + Math.random() * (isLarge ? 8 : 5),
-        maxR: (isLarge ? 22 : 14) + Math.random() * (isLarge ? 16 : 10),
-        delay: Math.random() * 0.12,
-        heat: Math.random(),
-      });
-    }
-
-    // Dust streaks: fast radial lines that fade quickly.
-    var streaks = [];
-    var streakCount = isLarge ? 16 : 10;
-    for (var si = 0; si < streakCount; si++) {
-      var sa = Math.random() * Math.PI * 2;
-      streaks.push({
-        ang: sa,
-        len: (isLarge ? 28 : 16) + Math.random() * (isLarge ? 24 : 14),
-        speed: 120 + Math.random() * (isLarge ? 200 : 120),
-        dist: 0,
-        width: 1 + Math.random() * 1.5,
-        bright: 0.4 + Math.random() * 0.6,
-      });
-    }
-
-    return {
-      cx: cx, cy: cy,
-      r: blastR,
-      t: 0,
-      life: 0.7,
-      billows: billows,
-      streaks: streaks,
-      large: isLarge,
-    };
+  function bombCanBreak(tile) {
+    return tile && tile.type !== 'foundation' && tile.type !== 'bedrock' &&
+      tile.type !== 'voidrock' && tile.type !== 'greatseam' && tile.type !== 'jello';
   }
 
-  // Shared detonation — runs the actual blast for a live bomb that has
-  // finished fuse-burning. Extracted from the old activateBomb so the
-  // dropped-bomb flow can reuse it.
   function detonateBomb(b) {
     var isLarge = b.size === 'large';
-    var centerR = b.r;
-    var centerC = b.c;
+    var centerR = b.r, centerC = b.c;
+    // Keep the physical source in the tunnel even when the target tile
+    // is the floor. A water sample taken after opening the drain is late.
+    var cx = Number.isFinite(b.x) ? b.x : (centerC + .5) * TILE;
+    var cy = Number.isFinite(b.y) ? b.y : (centerR + .5) * TILE;
+    var wet = liquidSampleCircle(cx, cy, (b.rad || 6) + 2).wet;
 
     // Blast footprint: small = 1 tile, large = 3×3 tiles centered.
     var radius = isLarge ? 1 : 0;
@@ -830,21 +777,14 @@
     }
 
     var cargoStart = cargo.length, lostOre = 0, filledCargo = false;
+    var cleared = 0, stone = 0;
     for (var bi = 0; bi < blastCells.length; bi++) {
       var cell = blastCells[bi];
       var arr = world, idx = cell.r;
       var tile = arr[idx] ? arr[idx][cell.c] : null;
       if (!tile) continue;
-      // Untouchable tiles even by explosives:
-      //  - station foundation
-      //  - Earth bedrock floor
-      if (tile.type === 'foundation') continue;
-      if (tile.type === 'bedrock') continue;
-      if (tile.type === 'voidrock' || tile.type === 'greatseam') continue;
-      // Jello is immune to bomb destruction — a direct hit instead wakes the
-      // cluster into a live soft body; jelloBombShove() below applies the
-      // blast impulse to whatever blobs are in range.
       if (tile.type === 'jello') { activateJelloCluster(cell.r, cell.c); continue; }
+      if (!bombCanBreak(tile)) continue;
 
       var oreType = tile.type;
       var oreDef = ORES[oreType];
@@ -861,7 +801,8 @@
       markTerrainCleared(cell.r, cell.c, tile);
       paydirtCollect(oreType, cell.r, cell.c);
       forgeStoneDrop(oreType);
-      // markTerrainCleared already released the debris for this cell.
+      cleared++;
+      if (oreType !== 'dirt') stone++;
     }
 
     // A large crate can fail to fit even if smaller finds later in the
@@ -875,19 +816,15 @@
       miningNotice('Cargo full');
     }
 
-    // Visual effect — volumetric billows, impact glow, dust streaks.
-    var cx = centerC * TILE + TILE / 2;
-    var cy = centerR * TILE + TILE / 2;
-    var blastR = isLarge ? TILE * 2.4 : TILE * 1.2;
-    // The blast lands on the same frame as the visual (SFX_BIBLE §2.10);
-    // bomb-large carries the biggest sub in the game, mixed at the asset.
-    sfxPlay(isLarge ? 'bomb-large' : 'bomb-small', { pan: sfxPanAt(cx) });
-    // Shove any live jello blobs caught in the blast (they never break).
-    if(typeof watchBlast==='function')watchBlast(cx,cy,isLarge);
-    jelloBombShove(cx, cy, blastR * 1.7, isLarge ? 17 : 9);
-
-    explosions.push(buildExplosion(cx, cy, blastR, isLarge));
-
+    // Keep the guaranteed haul at one cell or 3 by 3. A bundle gouges
+    // the exposed banks without collecting the neighbouring ore twice.
+    if (isLarge && cleared) bombCraterRim(centerR, centerC);
+    var ex = buildExplosion(cx, cy, TILE * (isLarge ? 2.4 : 1.2), isLarge, wet);
+    ex.cleared = cleared;
+    ex.stone = stone;
+    explosions.push(ex);
+    bombFire(ex, b);
+    if (typeof watchBlast === 'function') watchBlast(cx, cy, isLarge);
 
     // ---- Player damage if standing too close ----
     // Damage radius is slightly larger than the visual fireball: small bomb
@@ -898,7 +835,7 @@
     var dx = px - cx, dy = py - cy;
     var dist = Math.sqrt(dx * dx + dy * dy);
     var dangerR = isLarge ? TILE * 2.8 : TILE * 1.4;
-    if (dist < dangerR) {
+    if (dist < dangerR && dist <= bombWaveLimit(ex, dx, dy)) {
       var prox = 1 - (dist / dangerR);          // 0 (edge) → 1 (epicenter)
       var dmg = (isLarge ? 50 : 25) * prox;
       player.hull -= dmg;
@@ -908,6 +845,7 @@
       var kickStrength = (isLarge ? 280 : 180) * prox;
       player.vx += Math.cos(kickAng) * kickStrength;
       player.vy += Math.sin(kickAng) * kickStrength - 60 * prox;
+      if (player.vy < 0) player.onGround = false;
       // Trigger the red-screen damage flash. Brighter for closer hits.
       damageFlashT = Math.max(damageFlashT, 0.4 + prox * 0.6);
       if (player.hull <= 0) { player.hull = 0; endGame({ type: 'bomb' }); return; }
@@ -917,12 +855,17 @@
     // (the old 'Boom!' echo was pure chatter, dropped in v24.134).
   }
 
-  // Per-frame physics for active explosion effects: expand billows,
-  // advance dust streaks, and prune entries that have fully faded.
+  // Charges own their wave and cinders. Keep the older billow and
+  // streak path for the separate combat effects that share this list.
   function updateExplosions(dt) {
     if (!explosions.length) return;
     for (var ei = explosions.length - 1; ei >= 0; ei--) {
       var ex = explosions[ei];
+      if (ex.blast) {
+        bombAdvance(ex, dt);
+        if (ex.t >= ex.life) explosions.splice(ei, 1);
+        continue;
+      }
       ex.t += dt;
       // Tick billows — expand, drift upward, slow down
       for (var bi = 0; bi < ex.billows.length; bi++) {
@@ -952,6 +895,7 @@
     if (!explosions.length) return;
     for (var ei = 0; ei < explosions.length; ei++) {
       var ex = explosions[ei];
+      if (ex.blast) { drawBombBlast(ex); continue; }
       var p = Math.min(ex.t / ex.life, 1);
       var fadeOut = ex.t > ex.life ? 1 - ((ex.t - ex.life) / 0.4) : 1;
       if (fadeOut <= 0) continue;

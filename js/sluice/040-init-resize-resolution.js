@@ -39,7 +39,8 @@
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
     var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=1(?:&|$)/.test(window.location.search);
-    rainReset(drifts || rainNewWorldEnabled(), drifts || snowNewWorldEnabled());
+    var winter = drifts || (SAVE_DISABLED && /[?&]blasts=1(?:&|$)/.test(window.location.search));
+    rainReset(winter || rainNewWorldEnabled(), winter || snowNewWorldEnabled());
     if (savedGrid) {
       // saveApply restores the lakes, weather, residents and lighting from
       // this grid. The rig and transient systems below still need a reset.

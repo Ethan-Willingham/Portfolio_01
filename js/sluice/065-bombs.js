@@ -23,16 +23,10 @@
          it (it simply starts falling again).
        - Fuse embers spray off the tip while a charge tumbles.
 
-     Ownership: this fragment owns everything between release
-     and boom (spawn, integration, rendering, embers, chain
-     kicks, blast juice). The blast itself (cell clearing, ore
-     pickup, player damage, billow/streak FX) is unchanged in
-     060's detonateBomb. bombSpawn() is called by activateBomb
-     (060); updateLiveBombs/drawLiveBombs keep their old names
-     so the 350/140 dispatch sites stay untouched. No water
-     coupling here at all: underwater blasts disturb liquid only
-     through the existing markTerrainCleared mutation path, so
-     the v24.125 resting-calm baseline is untouched.
+     060 owns inventory, ore and hull damage. The physical charge
+     position supplies the wave origin, independent of the aimed
+     tile. The pressure front in 066 kicks the other fuses as it
+     reaches them, including on a long frame.
 
      Levers: gm group 'bombs' (registered in 360, next to
      trees). Debug: window.__bombs (count / info / spawn /
@@ -80,6 +74,7 @@
       fuseT: fuse,
       fuseMax: fuse,
       resting: false,
+      wet: 0, sampleT: 0,
       armT: 0,           // impact fuse arms shortly after release
       emberT: 0,
       r: 0, c: 0         // blast cell, refreshed by bombBoom at detonation
@@ -91,6 +86,12 @@
   // air, a tile object for solid cells, and 'wall' off the world edges.
   function bombSolidAt(px, py) {
     return tileAt(Math.floor(py / TILE), Math.floor(px / TILE)) !== null;
+  }
+
+  function bombWaterDrag(b, dt) {
+    if (!b.wet || b.resting) return;
+    var drag = Math.exp(-dt * b.wet * (b.size === 'large' ? 3.5 : 6));
+    b.vx *= drag; b.vy *= drag; b.angVel *= drag;
   }
 
   // Tick all live charges: physics first, then the fuse. Replaces the old
@@ -105,7 +106,31 @@
       var b = liveBombs[i];
       b.fuseT -= dt;
       b.armT += dt;
-      if (b.fuseT > 0) bombStep(b, dt);
+      if (b.fuseT > 0 && !b.boomNow) {
+        b.sampleT -= dt;
+        // A bundled charge sinks faster. Neither fuse goes out. A dry
+        // charge rolling through a puddle gets one splash on entry.
+        var sample = b.sampleT <= 0;
+        if (sample) {
+          b.sampleT = .095;
+          var wet = liquidSampleCircle(b.x, b.y, b.rad + 2).wet;
+          if (b.wet < .2 && wet > .45 && Math.abs(b.vy) > 85)
+            sfxPlay('liquid-enter', {pan:sfxPanAt(b.x), gain:.32, rate:1.16});
+          b.wet = wet;
+        }
+        // Fan a burning stick along a ledge or blow it into a shaft.
+        if (p4Fan.power) {
+          var shove = p4FanForce(b.x, b.y) * dt * (b.size === 'large' ? 940 : 1570);
+          if (shove > 0) {
+            if (p4Fan.dy < -.12) b.resting = false;
+            b.vx += p4Fan.dx * shove;
+            if (!b.resting) b.vy += p4Fan.dy * shove;
+          }
+        }
+        bombCheckBank(b, dt, sample);
+        bombWaterDrag(b, dt);
+        bombStep(b, dt);
+      }
       if (b.fuseT <= 0 || b.boomNow) {
         liveBombs.splice(i, 1);
         bombBoom(b);
@@ -113,6 +138,28 @@
       }
       bombEmbers(b, dt);
     }
+  }
+
+  // Share the track probe's continuous column test. A charged stick
+  // beds in a few grains and may tumble off when the pile shifts. A
+  // loose shower of airborne snow cannot hold it up. Resample on the
+  // approach, then only ten times a second while the charge is still.
+  function bombCheckBank(b, dt, sample) {
+    if (!snow.active || b.wet > .24 || b.vy < 0) { b.bank = null; return; }
+    if (b.resting && !sample && (!b.bank || Math.abs(b.bank.x - b.x) < 4)) return;
+    if (!b.resting && b.probeT > 0) { b.probeT -= dt; return; }
+    var feet = b.y + b.rad, approach = Math.max(0, b.vy * dt);
+    var bed = trackProbe(feet, approach, b.x);
+    b.probeT = Math.min(.045, 6 / Math.max(1, b.vy)) - dt;
+    b.bank = null;
+    if (!bed || bed.depth < 3 || bed.load < .33) return;
+    var y = bed.y + (b.size === 'large' ? 2.1 : 1.2) - b.rad;
+    if (y > b.y + approach + (b.resting ? .85 : 0) ||
+        bombSolidAt(b.x, y + b.rad) || bombSolidAt(b.x, y - b.rad)) return;
+    if (b.vy > BOMB_SFX_V) sfxPlay('footstep-dirt', {pan:sfxPanAt(b.x), gain:.36});
+    b.bank = {x:b.x};
+    b.y = Math.max(b.y - 7, y);
+    b.resting = true; b.vy = 0; b.vx *= .58;
   }
 
   // Integrate one charge for one frame. Substepped so a dive-bombed charge
@@ -147,10 +194,11 @@
       var lead = nx + (b.vx > 0 ? b.rad : -b.rad);
       if (bombSolidAt(lead, b.y - b.rad * 0.5) || bombSolidAt(lead, b.y + b.rad * 0.5)) {
         bombImpact(b, Math.abs(b.vx));
+        if (b.boomNow) b.wall = b.vx > 0 ? 1 : -1;
         var wc = Math.floor(lead / TILE);
         b.x = b.vx > 0 ? wc * TILE - b.rad - 0.01 : (wc + 1) * TILE + b.rad + 0.01;
         b.vx = -b.vx * rest;
-        b.angVel = -b.angVel * 0.4 + (Math.random() * 2 - 1) * 2;
+        if (!b.preview) b.angVel = -b.angVel * 0.4 + (Math.random() * 2 - 1) * 2;
       } else {
         b.x = nx;
       }
@@ -172,7 +220,7 @@
         } else {
           b.vy = -impact * rest;
           b.vx *= 0.82;                                       // tangential scrub
-          b.angVel = b.vx / b.rad * (0.5 + Math.random() * 0.5);
+          if (!b.preview) b.angVel = b.vx / b.rad * (0.5 + Math.random() * 0.5);
         }
       } else {
         b.y = ny;
@@ -181,6 +229,7 @@
       var head = ny - b.rad;
       if (bombSolidAt(b.x - b.rad * 0.5, head) || bombSolidAt(b.x + b.rad * 0.5, head)) {
         bombImpact(b, -b.vy);
+        if (b.boomNow) b.ceiling = true;
         b.y = (Math.floor(head / TILE) + 1) * TILE + b.rad + 0.01;
         b.vy = -b.vy * rest * 0.6;
       } else {
@@ -194,7 +243,7 @@
   // A bedded charge: roll out residual slide, ease onto its side, and
   // re-fall if the floor under it gets mined away mid-fuse.
   function bombRollOut(b, dt) {
-    if (!bombSolidAt(b.x, b.y + b.rad + 1.5)) {
+    if (!b.bank && !bombSolidAt(b.x, b.y + b.rad + 1.5)) {
       b.resting = false;        // floor is gone, back to free fall
       return;
     }
@@ -204,7 +253,7 @@
       var nx = b.x + b.vx * dt;
       var lead = nx + (b.vx > 0 ? b.rad : -b.rad);
       if (bombSolidAt(lead, b.y)) { b.vx = 0; } else { b.x = nx; }
-      if (!bombSolidAt(b.x, b.y + b.rad + 1.5)) { b.resting = false; return; }   // rolled off an edge
+      if (!b.bank && !bombSolidAt(b.x, b.y + b.rad + 1.5)) { b.resting = false; return; }   // rolled off an edge
       b.angVel = b.vx / b.rad;
       b.angle += b.angVel * dt;
     } else {
@@ -218,6 +267,7 @@
   // Shared impact handling for every wall/floor/ceiling hit: a thunk that
   // scales with speed, and the large charge's impact fuse.
   function bombImpact(b, speed) {
+    if (b.preview) { b.contact = true; return; }
     if (speed >= BOMB_SFX_V) {
       sfxPlay('debris', {
         pan: sfxPanAt(b.x),
@@ -231,71 +281,42 @@
     }
   }
 
-  // Detonation wrapper: aim the blast at where the charge ENDED UP, run
-  // 060's detonateBomb (cells, ore, damage, billow FX), then layer the
-  // physics juice on top (screen shake, hull tremor, smoke, chain kicks).
-  function bombBoom(b) {
-    var isLarge = b.size === 'large';
-    var c = Math.floor(b.x / TILE);
-    var r = Math.floor(b.y / TILE);
-    // A charge sits in the air cell ON TOP of its floor; aim one cell down
-    // so a bedded charge still digs (the old parked-bomb semantics).
-    var below = tileAt(r + 1, c);
-    if (tileAt(r, c) === null && below !== null && below !== 'wall') r += 1;
+  // A high-speed strike bites into the wall it hit. For a floor
+  // charge use the tile supporting it, including a lip under one edge.
+  function bombTarget(b) {
+    var c = Math.floor(b.x / TILE), r = Math.floor(b.y / TILE);
+    if (b.wall) c += b.wall;
+    else if (b.ceiling) r--;
+    else if (tileAt(r, c) === null) {
+      var foot = Math.floor((b.y + b.rad + 1) / TILE);
+      if (foot > r && !getTileObj(foot, c)) {
+        var edge = Math.floor((b.x - b.rad * .5) / TILE);
+        if (!getTileObj(foot, edge)) edge = Math.floor((b.x + b.rad * .5) / TILE);
+        if (getTileObj(foot, edge)) c = edge;
+      }
+      if (getTileObj(r + 1, c)) r++;
+    }
     b.r = r; b.c = c;
+  }
+
+  function bombBoom(b) {
+    if (bombAim && bombAim.charge === b) bombAim = null;
+    bombTarget(b);
     detonateBomb(b);
-
-    var cx = c * TILE + TILE / 2;
-    var cy = r * TILE + TILE / 2;
-    if (bombTune.SHAKE > 0 && typeof addTrauma === 'function') {
-      addTrauma((isLarge ? 0.42 : 0.24) * bombTune.SHAKE);
-    }
-    // Hull shiver: a decaying event kick (player.tremor, decayed in 080 and
-    // rendered in 210), scaled by how close the blast was. Never a loop.
-    var dxp = (player.x + PLAYER_W / 2) - cx;
-    var dyp = (player.y + PLAYER_H / 2) - cy;
-    var dp = Math.sqrt(dxp * dxp + dyp * dyp);
-    var tr = 1 - dp / (TILE * (isLarge ? 7 : 4.5));
-    if (tr > 0 && (player.tremor || 0) < tr) player.tremor = tr;
-    bombSmokePuff(cx, cy, isLarge);
-    if (bombTune.CHAIN) bombChainKick(cx, cy, TILE * (isLarge ? 3.4 : 2.2), isLarge);
   }
 
-  // Sympathetic detonation: every other live charge in range gets flung
-  // away from the blast and has its fuse crimped short, so clusters go up
-  // as a staggered string instead of one merged bang.
-  function bombChainKick(cx, cy, r, isLarge) {
+  // A tap chooses just one live fuse. Defer the actual detonation to
+  // the simulation tick, so paused input can never change terrain.
+  function bombUnderPointer(x, y) {
+    var best = null, distance = Infinity;
     for (var i = 0; i < liveBombs.length; i++) {
-      var o = liveBombs[i];
-      var dx = o.x - cx, dy = o.y - cy;
-      var d = Math.sqrt(dx * dx + dy * dy);
-      if (d > r) continue;
-      var fall = 1 - d / r;
-      var nx = d > 0.001 ? dx / d : 0;
-      var ny = d > 0.001 ? dy / d : -1;
-      o.resting = false;
-      o.vx += nx * (isLarge ? 340 : 240) * fall;
-      o.vy += ny * (isLarge ? 340 : 240) * fall - 90 * fall;
-      o.angVel += (Math.random() * 2 - 1) * 9 * fall;
-      var crimp = 0.12 + (d / r) * 0.25;
-      if (o.fuseT > crimp) o.fuseT = crimp;
+      var b = liveBombs[i];
+      var d = Math.hypot((b.x - cam.x) * worldScale - x, (b.y - cam.y) * worldScale - y);
+      if (!b.boomNow && d < distance && d <= Math.max(isMobile ? 22 : 12, (b.rad + 4) * worldScale)) {
+        best = b; distance = d;
+      }
     }
-  }
-
-  // One-shot dust column into the WebGL smoke sim. Silently skipped when
-  // the sim is unavailable (the SPH fallback gets nothing, matching how
-  // the other one-shot emitters degrade).
-  function bombSmokePuff(cx, cy, isLarge) {
-    try {
-      if (typeof smokeFluidEnsure !== 'function' || !smokeFluidEnsure()) return;
-      if (typeof smokeDriver === 'undefined' || !smokeDriver || !smokeDriver.splat) return;
-      var uv = smokeFluidWorldToUV(cx, cy);
-      if (!uv.inView) return;
-      var rad = isLarge ? 0.045 : 0.025;
-      smokeDriver.splat(uv.uvX, uv.uvY, 0, 0.09, { r: 0.30, g: 0.26, b: 0.22 }, rad);
-      smokeDriver.splat(uv.uvX, uv.uvY, 0, 0.05, { r: 0.50, g: 0.36, b: 0.18 }, rad * 0.5);
-      smokeMarkActive();   // a blast can be the only smoke in a quiet mine
-    } catch (e) {}
+    return best;
   }
 
   // ----- Fuse embers (tiny amber flecks off the burning tip) -----
@@ -321,6 +342,7 @@
       x: tip.x, y: tip.y,
       vx: b.vx * 0.25 + (Math.random() * 2 - 1) * 28,
       vy: b.vy * 0.25 - 14 - Math.random() * 26,
+      bubble: b.wet > .35,
       t: life,
       max: life
     });
@@ -331,7 +353,7 @@
       var s = bombSparks[i];
       s.t -= dt;
       if (s.t <= 0) { bombSparks.splice(i, 1); continue; }
-      s.vy += 300 * dt;
+      s.vy += (s.bubble ? -55 : 300) * dt;
       s.x += s.vx * dt;
       s.y += s.vy * dt;
     }
@@ -342,20 +364,27 @@
   // Render all live charges + embers. Replaces the old static-bomb
   // renderer; same name, same 140 dispatch.
   function drawLiveBombs() {
-    var nowS = performance.now() / 1000;
+    var quiet = bombQuiet();
     for (var i = 0; i < liveBombs.length; i++) {
       var b = liveBombs[i];
       var isLarge = b.size === 'large';
       var prog = 1 - (b.fuseT / b.fuseMax);
-      // Pulse rate accelerates as the fuse burns down; the last second
-      // goes mad-flickery so the player feels the urgency.
-      var pulseHz = 2 + prog * 8;
-      var pulse = (Math.sin(nowS * pulseHz * Math.PI * 2) + 1) * 0.5;
+      // Integrate the pulse against the fuse clock. No wall-clock
+      // flicker, including during a pause or at low frame rates.
+      var pulse = quiet ? .25 : .5 + .5 * Math.cos((prog * 2 + prog * prog * 2) * b.fuseMax * Math.PI * 2);
+      // Only the first fuse to expire gets digits in a tight cluster.
+      var first = true;
+      if (b.fuseT <= 1.2) for (var j = 0; j < liveBombs.length; j++) {
+        var other = liveBombs[j];
+        if (other.fuseT > b.fuseT || (other.fuseT === b.fuseT && j >= i)) continue;
+        if (Math.abs(other.x - b.x) < 22 && Math.abs(other.y - b.y) < 13) { first = false; break; }
+      }
+      if (first && b.resting && b.fuseT <= 1.2 && !(bombAim && bombAim.charge === b && bombAim.moved)) drawBombCutGuide(b);
 
       // Soft danger halo, growing and quickening as the fuse runs down.
       var haloR = (isLarge ? 14 : 10) + pulse * (isLarge ? 6 : 4) + prog * 4;
       var halo = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, haloR);
-      halo.addColorStop(0, 'rgba(255,80,40,' + (0.20 + pulse * 0.22 + prog * 0.18).toFixed(3) + ')');
+      halo.addColorStop(0, 'rgba(255,80,40,' + (quiet ? .23 : .23 + pulse * .21 + prog * .21) + ')');
       halo.addColorStop(1, 'rgba(255,80,40,0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
@@ -368,16 +397,10 @@
       if (isLarge) drawBombBundle(pulse); else drawBombStick(pulse);
       ctx.restore();
 
-      // Countdown chip for the last second (billboard, never rotates).
-      if (b.fuseT < 1) {
-        ctx.fillStyle = 'rgba(255,200,80,' + (0.6 + pulse * 0.4).toFixed(2) + ')';
-        ctx.font = 'bold 9px ' + UI_FONT;
-        ctx.textAlign = 'center';
-        ctx.fillText(b.fuseT.toFixed(1), b.x, b.y - 18);
-        ctx.textAlign = 'left';
-      }
+      drawBombFuse(b, prog, first);
     }
     drawBombSparks();
+    if (bombAim) drawBombAim();
   }
 
   // World sprite for a small charge: one red dynamite stick in the shelf
@@ -427,6 +450,12 @@
     for (var i = 0; i < bombSparks.length; i++) {
       var s = bombSparks[i];
       var a = s.t / s.max;
+      if (s.bubble) {
+        ctx.strokeStyle = 'rgba(182,245,255,' + a * .9 + ')';
+        ctx.lineWidth = .58;
+        ctx.beginPath(); ctx.arc(s.x, s.y, 1.1, 0, Math.PI * 2); ctx.stroke();
+        continue;
+      }
       if (a > 0.6) ctx.fillStyle = 'rgba(255,240,176,' + a.toFixed(2) + ')';
       else ctx.fillStyle = 'rgba(255,170,60,' + (a * 0.9).toFixed(2) + ')';
       ctx.fillRect(s.x - 0.75, s.y - 0.75, 1.5, 1.5);

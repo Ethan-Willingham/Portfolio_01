@@ -1375,6 +1375,15 @@ ladder).
 
 Live charges are projectiles (`065-bombs.js`, v24.144): release inherits the rig's velocity, then gravity + bounce + tumble + roll on the tile grid (substepped, max ~8 px per substep, so no tunneling at dive speeds). The blast aims at the cell the charge ends up in (one cell down when bedded, preserving the drop-to-dig move). Debug handle `window.__bombs` (count / info / spawn / boomAll / tune).
 
+The aimed tile sets the guaranteed cut. The physical position sets the
+pressure origin. A small front crosses three tiles in 0.17 s and a large
+front crosses five in 0.24 s. See `066-blast.js` for the terrain rays,
+chain delay, chip lift and tray response. `BOMB_RAYS` matches `GS_RAYS` in
+`js/liquid-wgpu.js`. Both liquid paths use `liquidChargeSpeed` in 070.
+Keep the two lobes of `chargePush` and `liquidChargePush` in sync. The
+return flow lasts 0.16 s past the arrival of the leading edge. The world
+step and water clock stay independent of the effect lifetime.
+
 | Lever | Now | Range | Effect |
 |---|---|---|---|
 | `bombs.GRAV` | `640` | 200–1200 | Gravity on live charges (px/s²) |

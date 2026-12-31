@@ -721,9 +721,9 @@
       shaderWarmWorld(ws, ox, oy);
       var x = cam.x + screenW * 0.5, y = cam.y + screenH * 0.5;
       var small = buildExplosion(x - 90, y, TILE * 1.2, false);
-      var large = buildExplosion(x + 90, y, TILE * 2.4, true);
+      var large = buildExplosion(x + 90, y, TILE * 2.4, true, 1);
       explosions = [small, large];
-      small.t = 0.12; large.t = 0.45;
+      small.t = 0.09; large.t = 0.15;
       drawExplosions();
       small.t = 0.6; large.t = 0.9;
       drawExplosions();

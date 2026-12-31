@@ -27,8 +27,8 @@
     var k = def.key;
     if (k === 'teleporter') return 'One trip to the pumps with your cargo. ' + use;
     if (k === 'balloon') return 'Giant airbags. Drop from any height and bounce off the bottom unhurt. ' + use;
-    if (k === 'bombSmall') return 'A single charge. Blasts one tile under the rig. ' + use;
-    if (k === 'bombLarge') return 'A full bundle. Blasts a 3x3 hole. ' + use;
+    if (k === 'bombSmall') return 'Cuts one block. ' + use + (isMobile ? ' Tap' : ' Click') + ' to fire early or drag to throw.';
+    if (k === 'bombLarge') return 'Clears 3×3 and cracks the rim. Hard impacts fire it early. ' + use;
     if (k === 'reserveFuel') return 'Adds ' + RESERVE_FUEL_REFILL + ' L when the tank runs dry. Carry up to ' + RESERVE_FUEL_MAX + '.';
     return '';
   }

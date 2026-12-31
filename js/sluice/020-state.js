@@ -713,10 +713,9 @@
         updateOilSuction: function (dt) { updateOilSuction(dt); },
         // Stage 8 — live game state for the GPU grid-update wake kernels +
         // the collide miner-silhouette test. Returns plain JS; the module
-        // packs it into the GameParams uniform each frame. Explosions are
-        // t-gated + blast-scaled here so the kernel stays branch-light
-        // (mirrors liquidApplyExplosionGridWake's ex.t>0.22 skip + the
-        // large?1050:660 blast constant).
+        // packs it into the GameParams uniform each frame. Charges carry
+        // their own pressure front and rock shadows. Other radial wakes
+        // keep their original 0.22 s lifetime and impulse.
         getGameState: function () {
           var pl = null;
           if (player && !gameWon) {
@@ -738,7 +737,15 @@
           var ex = [];
           for (var i = 0; i < explosions.length && ex.length < 8; i++) {
             var e = explosions[i];
-            if (e.t > 0.22) continue;   // mirror the CPU wake's t-gate
+            if (e.blast) {
+              // A long frame may still owe earlier substeps of the wave.
+              if (e.t <= e.travel + 0.16 + LIQUID_LONGEST_FRAME) {
+                ex.push({ cx: e.cx, cy: e.cy, r: e.reach, blastScale: liquidChargeSpeed(e),
+                  age: e.t, travel: e.travel, wet: e.wet, limits: e.limits });
+              }
+              continue;
+            }
+            if (e.t > 0.22) continue;
             ex.push({
               cx: e.cx, cy: e.cy, r: e.r,
               blastScale: e.large ? 1050 : 660

@@ -58,6 +58,19 @@ the ground and watch them fall. Carried ore and loose earth are lost for good.
 You keep upgrades, stored bulk and sluice finds. Returning to town voluntarily
 leaves no wreck. New Game clears them with the mine.
 
+**Charges**. Buy them at the red store under Supplies. Press 1 for a
+single stick or 2 for a bundle. On a phone, open Items. Click or tap a
+burning charge to fire it early. Drag from it in the direction of a throw
+and release. The dotted line estimates the first bounce. The timer keeps
+running while you aim. The air hose can roll a stick along a ledge.
+
+A stick cuts one block. A bundle clears up to nine, leaves notches in
+the banks and fires on a hard landing. The pressure wave can trigger
+nearby fuses, lift water and grains, roll smoke, move slimes and shake
+the sluice trays. Intact rock shields the far side. Try `?blasts=1` at
+the east lake with 30 of each charge and saving disabled. Reload to reset.
+Run `node tools/sluice-blast-check.mjs` after building.
+
 **Open-air sluice**. Fill the 30 L tank on the high grate left of town.
 Use P, the left stick click or the platform button to dump, lift the mats
 and collect. The valve controls how much water enters. Water and sediment

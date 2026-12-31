@@ -548,7 +548,7 @@
     if (liquidCount >= LIQUID_MAX_PARTICLES - 4096) return false;
     // Use the last unobstructed point. The solver owns the splash, settling,
     // mixing, scoop transfer and rig interaction from here onward.
-    if (addLiquidParticle(0, x, y, p.vx * 0.55, Math.min(260, p.vy), RAIN_ORIGIN) < 0) return false;
+    if (addLiquidParticle(0, x, y, p.vx * 0.55, Math.max(-260, Math.min(260, p.vy)), RAIN_ORIGIN) < 0) return false;
     rain.waterCount++; rain.landed++;
     var lake = rainLakeAt(x, y);
     if (lake) { lake.rainCount = (lake.rainCount || 0) + 1; rain.lakeCount++; }
@@ -578,13 +578,14 @@
       }
       vy += (480 + p.size * 330 - vy) * Math.min(1, dt * 3);
       p.vx = vx; p.vy = vy;
-      var steps = Math.max(1, Math.ceil(Math.max(Math.abs(vx), vy) * dt / 3)), dx = vx * dt / steps, dy = vy * dt / steps;
+      // A pressure wave can turn a falling drop straight back at a roof.
+      var steps = Math.max(1, Math.ceil(Math.max(Math.abs(vx), Math.abs(vy)) * dt / 3)), dx = vx * dt / steps, dy = vy * dt / steps;
       var x1 = x + dx * steps, y1 = y + dy * steps, l = x < x1 ? x : x1, rt = x < x1 ? x1 : x, t = y < y1 ? y : y1, low = y < y1 ? y1 : y;
       var clear = low < open && l >= 2 && rt < sideR && low < bedTop && (rt < hl - 1 || l > hr + 1 || low < ht - 1 || t > hb + 1) &&
         Math.floor((low + 0.01) / 6) * across + Math.floor((rt + 0.01) / 6) < wetTop;
       if (clear && low + 1.5 >= 0) {
         var c0 = Math.floor((l - 0.01) / TILE), c1 = Math.floor((rt + 0.01) / TILE), r1 = Math.floor((low + 1.51) / TILE);
-        for (var r = Math.max(0, Math.floor((t + 1.49) / TILE)); r <= r1 && clear; r++) {
+        for (var r = Math.max(0, Math.floor((t + (vy < 0 ? -1.51 : 1.49)) / TILE)); r <= r1 && clear; r++) {
           var row = world[r];
           if (row) for (var c = c0; c <= c1; c++) if (row[c] !== null) clear = false;
         }
@@ -600,7 +601,7 @@
         var cut = false;
         c0 = Math.floor((l - 1) / TILE); c1 = Math.floor((rt + 1) / TILE);
         r1 = Math.floor((low + 1.5) / TILE);
-        for (r = Math.max(0, Math.floor((t - 1) / TILE)); r <= r1 && !cut; r++) {
+        for (r = Math.max(0, Math.floor((t - 1.5) / TILE)); r <= r1 && !cut; r++) {
           row = world[r];
           if (row) for (c = c0; c <= c1; c++) if (row[c] && row[c].bore) { cut = true; break; }
         }
@@ -610,7 +611,8 @@
         }
         for (var k = 0; k < steps; k++) {
           var nx = p.x + dx, ny = p.y + dy;
-          var solid = liquidWorldSolidAt(nx, ny + 1.5) || (cut && (liquidWorldSolidAt(nx, ny) ||
+          var solid = liquidWorldSolidAt(nx, ny + 1.5) || (vy < 0 && liquidWorldSolidAt(nx, ny - 1.5)) ||
+            (cut && (liquidWorldSolidAt(nx, ny) ||
             liquidWorldSolidAt(nx - 1, ny) || liquidWorldSolidAt(nx + 1, ny) || liquidWorldSolidAt(nx, ny - 1)));
           var wet = rainContactCount(rainCell(nx, ny)) >= 4;
           var rig = hull && rigHullContains(hull, nx, ny, 0);

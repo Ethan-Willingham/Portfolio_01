@@ -536,7 +536,12 @@ window.LiquidWGPU = (function liquidEngine(compact) {
   var GS_RING_BASE = GS_META_BASE + GS_MAX_GUESTS * 8;               // rings start after the meta
   var GS_RIG_BASE = GS_RING_BASE + GS_MAX_GUESTS * GS_RING * 4;
   var GS_RIG_POINTS = 16;
-  var GS_PARAM_LANES = GS_RIG_BASE + 8 + GS_RIG_POINTS * 4;
+  // Leave every existing lane in place. Append the wave clocks and the
+  // 96 first-hit distances sampled by Sluice at the instant rock opens.
+  var GS_WAVE_BASE = GS_RIG_BASE + 8 + GS_RIG_POINTS * 4;
+  var GS_RAYS = 96;
+  var GS_RAY_BASE = GS_WAVE_BASE + GS_MAX_EXPLOSIONS * 4;
+  var GS_PARAM_LANES = GS_RAY_BASE + GS_MAX_EXPLOSIONS * GS_RAYS;
   // Standalone solver fixtures can supply a player without the game's hull.
   // This inset reference mirrors 069-rig-hull.js; live play uploads its fully
   // transformed outline, including facing, squash, bank and suspension.
@@ -1264,7 +1269,10 @@ window.LiquidWGPU = (function liquidEngine(compact) {
     // used slot before its commands; standalone fixtures still populate all five.
     for (var slot = 0; slot < (activeSlotsOnly ? slots : allSlots); slot++) {
       var gh = allGh.subarray(slot * GS_PARAM_LANES, (slot + 1) * GS_PARAM_LANES);
-      gh.fill(0);
+      // Leave the ray tail alone between blasts. No ordinary frame needs
+      // to upload those distances, even with a full cast of guest bodies.
+      var usedLanes = GS_RAY_BASE;
+      gh.fill(0, 0, usedLanes);
       // The host supplies the latest ring pose plus world-px/s face
       // velocities. Rewind the early water substeps along those velocities
       // so a batched frame sees a moving boundary, not the final pose N
@@ -1336,6 +1344,19 @@ window.LiquidWGPU = (function liquidEngine(compact) {
         gh[28 + e * 4 + 1] = ex[e].cy || 0;
         gh[28 + e * 4 + 2] = ex[e].r || 0;
         gh[28 + e * 4 + 3] = ex[e].blastScale || 0;
+        if (ex[e].travel > 0 && ex[e].limits && ex[e].limits.length === GS_RAYS) {
+          var wave = GS_WAVE_BASE + e * 4;
+          var seconds = (instance.stepDt || LIQUID_SUBSTEP_DT) / LIQUID_TIMESCALE;
+          // Date the middle of this quantum, excluding the unsimulated
+          // fraction still in the bank. The wave moves in game seconds.
+          var remainder = LIQUID_FIXED_STEP ? liquidStepAcc / LIQUID_TIMESCALE : 0;
+          gh[wave] = ex[e].age - (slots - liveSlot - 0.5) * seconds - remainder;
+          gh[wave + 1] = ex[e].travel;
+          gh[wave + 2] = ex[e].wet || 0;
+          gh[wave + 3] = seconds;
+          gh.set(ex[e].limits, GS_RAY_BASE + e * GS_RAYS);
+          usedLanes = GS_RAY_BASE + (e + 1) * GS_RAYS;
+        }
       }
       // guests meta from lane GS_META_BASE + ring vertices from GS_RING_BASE
       // (v26.05; layout derived since v26.09): per guest, meta = (cx, cy,
@@ -1437,7 +1458,7 @@ window.LiquidWGPU = (function liquidEngine(compact) {
         gh[11] = pl.vy || 0;
       }
       }
-      instance.queue.writeBuffer(bufs[slot], 0, gh);
+      instance.queue.writeBuffer(bufs[slot], 0, gh, 0, usedLanes);
     }
   }
 
@@ -4747,10 +4768,10 @@ fn encodeFx(v : f32) -> i32 {
    *             speed-gated plow eject + static rigid-boundary pin
    *   nozzles : 4 x (worldX, worldY, _, _)            — GS_MAX_NOZZLES
    *   explos  : 8 x (worldCx, worldCy, radius, blastScale)
-   *             blastScale is CPU-precomputed (large ? 1050 : 660); only
-   *             explosions with the CPU t-gate already passed are uploaded,
-   *             so the kernel needs no timer lane.
-   * Guest rings and the rig outline follow the legacy lanes.
+   *             Ordinary wakes use their legacy radial push. For a charge,
+   *             radius is the outer reach and blastScale a target speed.
+   * Guest rings and the rig outline follow the legacy lanes, then optional
+   * wave clocks and first-hit distances for water and both grain predictors.
    * Built by writeGameParams() each frame; the CPU
    * fill is the one place the game state crosses into the GPU sim.
    * -------------------------------------------------------------------- */
@@ -4772,7 +4793,36 @@ struct GameParams {
   rigMeta : vec4<f32>,
   rigBounds : vec4<f32>,
   rigPts : array<vec4<f32>, ${GS_RIG_POINTS}>, // world x/y and outward edge normal
+  waves : array<vec4f, ${GS_MAX_EXPLOSIONS}>, // age, travel time, immersion, host seconds per step
+  rays : array<vec4f, ${GS_MAX_EXPLOSIONS * GS_RAYS / 4}>,
 };
+
+// World px/s. The grid converts to and from displacement, grains already
+// carry these units. Match liquidChargePush (070). A shorter grain step
+// receives only its own share of the wave and lighter grains lift faster.
+fn chargePush(e:u32, delta:vec2f, v:vec2f, dt:f32, powder:f32)->vec2f {
+  let ex = gameP.explos[e];
+  let wave = gameP.waves[e];
+  let distance = length(delta);
+  let q = distance / ex.z;
+  let delay = wave.x - q * wave.y;
+  if(q >= 1. || delay <= 0. || delay >= 0.16){return vec2f(0.);}
+  if(distance > 0.001){
+    let angle = atan2(delta.y,delta.x);
+    let ray = u32(round(angle * (${GS_RAYS}.0 / 6.2831853)) + ${GS_RAYS}.0) % ${GS_RAYS}u;
+    if(distance > gameP.rays[e * ${GS_RAYS / 4}u + ray / 4u][ray % 4u]){return vec2f(0.);}
+  }
+  let outward = delay < 0.05;
+  let pulse = select(1.-abs(delay-0.105)/0.055, 1.-abs(delay-0.025)/0.025, outward);
+  let column = max(0., 1.-abs(delta.x)/(0.28*ex.z));
+  let normal = delta/max(1.,distance);
+  let speed = ex.w*(1.-q)*(1.+q*0.6)*(1.+0.28*powder);
+  let goal = speed*select(vec2f(-0.41*normal.x,-0.3-0.3*column*column),
+    vec2f(normal.x,0.8*normal.y-0.5-column*column*(0.28+0.30*wave.z)),outward);
+  let missing = clamp(1.-dot(v,goal)/max(1.,dot(goal,goal)),0.,1.25);
+  let fraction = min(1.,pulse*select(24.,72.,outward)*dt);
+  return goal*missing*fraction;
+}
 
 // v26.05 — a cell inside a guest is pinned to the LOCAL surface velocity
 // of the nearest ring edge plus a depth-scaled outward decompression, so
@@ -5111,9 +5161,8 @@ fn bowlProject(point:vec4f,r:f32)->vec4f {
    *    ported too (wakeLineClear + the terrain mask at binding 12, with
    *    TERRAIN_HALO widened to cover the plume reach); jets no longer
    *    push water through solid ground into ponds below.
-   *  - explosion wake: radial blast + slight downward bias. blastScale is
-   *    CPU-precomputed; the CPU t-gate is applied CPU-side (only live
-   *    explosions are uploaded).
+   *  - explosions: travelling impulses in the mined openings, plus the
+   *    original radial wakes for slime dissolution and combat.
    * gp is the P2GParams uniform, gameP the GameParams uniform; CELL is the
    * WGSL_GAME_PARAMS const (the grid2 prelude does not define it). */
   /* v15.1 — wake terrain occlusion. The CPU liquidApplyRocketGridWake runs
@@ -5432,13 +5481,23 @@ fn gridWake(c : u32, cgx : i32, cgy : i32) {
     cellVelY[c] = cellVelY[c] + wakeVY;
   }
 
-  // --- explosion wake — radial blast + slight downward bias ---
+  // --- charge front and other radial wakes ---
   let eCount = i32(gameP.counts.y);
   for (var e : i32 = 0; e < eCount; e = e + 1) {
     let ex = gameP.explos[e];
     let dx = wx - ex.x;
     let dy = wy - ex.y;
     let d2 = dx * dx + dy * dy;
+    if (gameP.waves[e].y > 0.0) {
+      if (d2 < ex.z * ex.z) {
+        let units = stepDt / CELL;
+        let v = vec2f(cellVelX[c],cellVelY[c]) / units;
+        let kick = chargePush(u32(e),vec2f(dx,dy),v,gameP.waves[e].w,0.0) * units;
+        cellVelX[c] += kick.x;
+        cellVelY[c] += kick.y;
+      }
+      continue;
+    }
     let r = ex.z * 1.15;
     if (d2 > r * r || d2 <= 0.0001) { continue; }
     let d = sqrt(d2);
@@ -13520,6 +13579,13 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
   }
   for(var e=0u;e<u32(gameP.counts.y);e++){
     let ex=gameP.explos[e];let delta=p.xy-ex.xy;let d2=dot(delta,delta);let radius=ex.z*1.15;
+    if(gameP.waves[e].y>0.){
+      if(d2<ex.z*ex.z){
+        let kick=chargePush(e,delta,velocity,dt,select(2.-size,-.55,sand));
+        velocity+=kick;next+=kick*dt;
+      }
+      continue;
+    }
     if(d2<=.0001||d2>=radius*radius){continue;}
     let distance=sqrt(d2);let scale=(1.-distance/radius)*dt;
     let blast=delta/distance*ex.w*scale-vec2f(0.,90.*scale);
@@ -13946,7 +14012,14 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
       {binding:12,resource:{buffer:instance.buf.snowGrainDispatch}},
       {binding:13,resource:{buffer:instance.buf.cellCursor}},
       {binding:21,resource:{buffer:instance.buf.snowWater}});
-    instance.snowGrainBG=dev.createBindGroup({layout:bgl,entries:binds});
+    // The unfused predictor also needs the current water substep's wave,
+    // rather than repeating slot zero across a long frame.
+    instance.snowPredictBG=instance.gameParamsBufs.map(function(game) {
+      return dev.createBindGroup({layout:bgl,entries:binds.map(function(entry) {
+        return entry.binding===11 ? {binding:11,resource:{buffer:game}} : entry;
+      })});
+    });
+    instance.snowGrainBG=instance.snowPredictBG[0];
     var gatherBGL=dev.createBindGroupLayout({entries:[
       {binding:0,visibility:GPUShaderStage.COMPUTE,buffer:{type:'uniform'}},
       {binding:1,visibility:GPUShaderStage.COMPUTE,buffer:{type:'read-only-storage'}},
@@ -13996,7 +14069,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     // avoids indirect-argument validation without changing active invocations.
     if(spatialSnapshot){pass.setPipeline(instance.snowGatherPipe);pass.setBindGroup(0,instance.snowGatherBG);
       pass.dispatchWorkgroups(Math.ceil(instance.uploadedCount/256));}
-    pass.setBindGroup(0,instance.snowGrainBG);
+    pass.setBindGroup(0,kind==='predict' ? instance.snowPredictBG[substepSlot || 0] : instance.snowGrainBG);
     if(initMotion){pass.setPipeline(instance.snowGrainPipe.initMotion);pass.setBindGroup(0,instance.snowInitMotionBG);pass.dispatchWorkgroups(Math.ceil(instance.uploadedCount/256));pass.setBindGroup(0,instance.snowGrainBG);pass.setPipeline(instance.snowGrainPipe.trackMotion);pass.dispatchWorkgroups(Math.ceil(instance.uploadedCount/256));}
     var spatial = instance.snowGridOnly && (kind === 'contacts' || kind === 'shield');
     pass.setPipeline(instance.snowGrainPipe[spatial ? kind+'Spatial' : kind]);

@@ -73,6 +73,7 @@
       mineDust.push({ x: cx + mineRand(-5, 5), y: cy + mineRand(-3, 3), vy: mineRand(-12, -22), delay:0,
         t:0, maxT: mineRand(0.18, 0.28), r: TILE * 0.12, r1: TILE * mineRand(0.25, 0.34), color: hi }); }
     if (mineDust.length > 80) mineDust.splice(0, mineDust.length - 80);
+    if (combatReduceMotion || (window.SluiceOptions && SluiceOptions.lowFlash)) return;
     if (P.flash > 0) mineFlashes.push({ kind:'flash', x:cx, y:cy, t:0, maxT: 0.10 + P.flash * 0.05, r: TILE * (0.45 + P.flash * 0.55),
       color: P.tint || '#eafcff', strength: P.flash, delay:0 });
     if (P.ring > 0) mineFlashes.push({ kind:'ring', x:cx, y:cy, t:0, maxT: 0.16 + P.ring * 0.06, r0: TILE * 0.25, r1: TILE * (0.8 + P.ring * 0.7),

@@ -220,6 +220,7 @@
         saveWipe();
         init();
         sluicePreviewStart();
+        bombPracticeStart();
         resumeGame();
       });
     });
@@ -240,7 +241,7 @@
     canvas.addEventListener('mousemove', handleMouseMove);
     canvas.addEventListener('mouseleave',function(){mouseCursor.face=null;});
     canvas.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('mouseup', function () { siphonPointerUp('mouse'); });
+    window.addEventListener('mouseup', function () { siphonPointerUp('mouse'); bombAimEnd('mouse', true); });
     canvas.addEventListener('contextmenu', function (e) { if (siphon.equipped || siphonTotal() || siphon.passenger) e.preventDefault(); });
 
     // Mouse wheel — only consumed when the shop is open (so page scrolling
@@ -271,6 +272,7 @@
   // its ownership before opening a panel so late move/end events cannot
   // drive the miner, spray or confirm a door when play resumes.
   function releaseFieldTouch() {
+    bombAim = null;
     dpadTouchId = null;
     dpad.left = dpad.right = dpad.up = dpad.down = false;
     shopTapCandidate = null;
@@ -317,6 +319,7 @@
         if (shopDrag && shopDrag.id === id) shopDrag = null;
         if (nsDrag.id === id) nsDrag.active = false;
         if (shopTapCandidate && shopTapCandidate.id === id) shopTapCandidate = null;
+        bombAimEnd(id, true);
         surfaceSlimeGrabEnd(id, true);
       }
       processPointerUp(id);
@@ -343,7 +346,8 @@
     if(!face||row!==face.r||col!==face.c)mouseCursor.face={r:row,c:col,at:performance.now()};
     siphonPointerMove(p.x, p.y, 'mouse');
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
-    canvas.style.cursor = bathMode ? bathRoomCursor(p) : '';
+    canvas.style.cursor = bathMode ? bathRoomCursor(p) :
+      (!p3Jet.armed && !siphon.equipped && !itemWheel.open && bombUnderPointer(p.x, p.y) ? 'pointer' : '');
     if (itemWheel.open && itemWheel.pointerId === 'mouse') {
       updateItemWheelHover(p.x, p.y);
     }
@@ -448,6 +452,7 @@
         isMobile ? 'Tap Scoop and drive over water or snow.' : 'Empty nozzle. Press F and drive over water or snow.');
       return;
     }
+    if (!siphon.equipped && !isInDpadZone(x, y) && !gameWon && !keys.Shift && bombAimStart(x, y, id)) return;
     // Visible soft residents own a direct grab ahead of the building behind
     // them. HUD, menus, the liquid tool and the mobile d-pad keep priority.
     if (!right && !siphon.equipped && !isInDpadZone(x, y) && y < screenH * worldScale &&
@@ -536,6 +541,7 @@
   function processPointerMove(x, y, id) {
     if (cargoManifestOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
     if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
+    if (bombAimMove(x, y, id)) return;
     if (id === p4Fan.pointer) {
       p4Fan.aimX = x; p4Fan.aimY = y;
       return;
@@ -582,6 +588,7 @@
       dpadTouchId = null;
       dpad.left = dpad.right = dpad.up = dpad.down = false;
     }
+    bombAimEnd(id, false);
     if (id === p4Fan.pointer) p4Fan.pointer = null;
     if (id === p3Jet.pointer) p3Jet.pointer=null;
     if (lunarActive) return;

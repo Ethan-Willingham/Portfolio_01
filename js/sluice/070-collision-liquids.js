@@ -841,16 +841,48 @@
     liquidCellVY[c] += wakeVY;
   }
 
-  function liquidApplyExplosionGridWake(c, stepDt) {
+  function liquidChargeSpeed(ex) { return ex.large ? 355 : 250; }
+
+  // The pressure front kicks out the shoulders of a splash. The returning
+  // flow lifts a narrower column through the middle. Apply only the missing
+  // speed along each push, so a grain riding the front cannot accelerate
+  // every substep and a sideways current keeps moving. The CPU grid stores
+  // displacement per step in cells. Match chargePush in liquid-wgpu.js.
+  function liquidChargePush(c, ex, dx, dy, distance, stepDt, age) {
+    var q = distance / ex.reach;
+    var delay = age - q * ex.travel;
+    if (delay <= 0 || delay >= 0.16 || distance > bombWaveLimit(ex, dx, dy)) return;
+    var outward = delay < 0.05;
+    var pulse = outward ? 1 - Math.abs(delay - 0.025) / 0.025 : 1 - Math.abs(delay - 0.105) / 0.055;
+    var column = Math.max(0, 1 - Math.abs(dx) / (0.28 * ex.reach));
+    column *= column;
+    var nx = dx / Math.max(1, distance), ny = dy / Math.max(1, distance);
+    var powder = Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
+    var speed = liquidChargeSpeed(ex) * (1 - q) * (1 + q * 0.6) * (1 + 0.28 * powder);
+    var vx = speed * nx * (outward ? 1 : -0.41);
+    var vy = speed * (outward ? ny * 0.8 - 0.5 - column * (0.28 + 0.30 * ex.wet) : -0.3 - 0.3 * column);
+    var units = stepDt / LIQUID_CELL;
+    var dot = (liquidCellVX[c] * vx + liquidCellVY[c] * vy) / units;
+    var missing = Math.max(0, Math.min(1.25, 1 - dot / Math.max(1, vx * vx + vy * vy)));
+    var fraction = Math.min(1, pulse * (outward ? 72 : 24) * stepDt / LIQUID_TIMESCALE);
+    liquidCellVX[c] += vx * units * missing * fraction;
+    liquidCellVY[c] += vy * units * missing * fraction;
+  }
+
+  function liquidApplyExplosionGridWake(c, stepDt, backTime) {
     if (!explosions.length) return;
     var gx = (liquidCellGX[c] + 0.5) * LIQUID_CELL;
     var gy = (liquidCellGY[c] + 0.5) * LIQUID_CELL;
     for (var i = 0; i < explosions.length; i++) {
       var ex = explosions[i];
-      if (ex.t > 0.22) continue;
+      if (ex.t > (ex.blast ? ex.travel + 0.16 + backTime : 0.22)) continue;
       var dx = gx - ex.cx;
       var dy = gy - ex.cy;
       var d2 = dx * dx + dy * dy;
+      if (ex.blast) {
+        if (d2 < ex.reach * ex.reach) liquidChargePush(c, ex, dx, dy, Math.sqrt(d2), stepDt, ex.t - backTime);
+        continue;
+      }
       var r = ex.r * 1.15;
       if (d2 > r * r || d2 <= 0.0001) continue;
       var d = Math.sqrt(d2);
@@ -901,7 +933,7 @@
     return -1;
   }
 
-  function liquidUpdateGrid(stepDt) {
+  function liquidUpdateGrid(stepDt, blastBackTime) {
     if (!liquidGridCount) return;
     // v10.95 — pre-compute the 5 oil-vs-water lerp deltas + gravScale
     // once per call instead of per cell. Behaviour-neutral.
@@ -993,7 +1025,7 @@
         var wallFriction = LIQUID_WALL_FRICTION + OIL_WFR_DLT * oilK2;
         if (hull) liquidApplyPlayerGridWake(c2, stepDt, hull);
         if (blowing) liquidApplyRocketGridWake(c2, stepDt, exhaustDir, nozzles);
-        liquidApplyExplosionGridWake(c2, stepDt);
+        liquidApplyExplosionGridWake(c2, stepDt, blastBackTime);
         if (jelloSplashWakes.length) liquidApplyJelloSplashGridWake(c2, stepDt);
         var selfSolid = liquidGridWorldSolid(cgx, cgy);
         if (selfSolid) {
@@ -2383,7 +2415,10 @@
       liquidSkyBoundariesCPU();
       _lts = performance.now(); liquidP2G(stepDt);          perfMark('liquids.P2G', _lts);
       _lts = performance.now(); liquidApplyGridPressure();  perfMark('liquids.pressure', _lts);
-      _lts = performance.now(); liquidUpdateGrid(stepDt);   perfMark('liquids.gridUpdate', _lts);
+      _lts = performance.now();
+      var remainder = LIQUID_FIXED_STEP ? liquidStepAcc : 0;
+      liquidUpdateGrid(stepDt, ((steps - s - 0.5) * stepDt + remainder) / LIQUID_TIMESCALE);
+      perfMark('liquids.gridUpdate', _lts);
       _lts = performance.now(); liquidG2P(stepDt);          perfMark('liquids.G2P', _lts);
       _lts = performance.now();
       // Skip frozen (off-screen) AND sleeping (settled, no motion) particles

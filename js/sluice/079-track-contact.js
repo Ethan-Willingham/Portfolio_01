@@ -11,10 +11,13 @@
   var trackBed = { y: 0, slope: 0, depth: 0, load: 0, sand: 0 };
   var trackGrainsNear = false;
 
-  function trackProbe(feet, travel) {
-    trackGrainsNear = false;
+  // A charge uses a narrower footprint and never changes the flag
+  // that asks the grain solver for more frequent rig contact samples.
+  function trackProbe(feet, travel, chargeX) {
+    var rig = chargeX === undefined;
+    if (rig) trackGrainsNear = false;
     if (!liquidCount || !snow.active || bathMode || lunarActive) return null;
-    var mid = player.x + PLAYER_W * .5;
+    var mid = rig ? player.x + PLAYER_W * .5 : chargeX;
     var left = (Math.floor(mid / trackPitch) - 5) * trackPitch;
     var top = Math.floor((feet - 18) / trackStep) * trackStep;
     var right = left + trackPitch * trackCols, bottom = top + trackRows * trackStep;
@@ -39,7 +42,7 @@
       count++;
     }
     if (count < 10 || nearest > feet + Math.max(0, travel) + 50) return null;
-    trackGrainsNear = true;
+    if (rig) trackGrainsNear = true;
     // The CPU grid resolves a wider particle ring than the GPU grain
     // solver. Account for its spacing at both the ground and the tread.
     var grid = !(liquidWGPU && liquidWGPU.simActive);
@@ -88,9 +91,10 @@
     // the foot of a slope, but never average down into a hole or across a
     // wall. A single tall grain column cannot hoist the hull by itself.
     var w = 0, wx = 0, wy = 0, wxx = 0, wxy = 0, load = 0, grit = 0, depth = 0;
+    var halfWidth = rig ? (grid ? 13.5 : 11.5) : 7.5;
     for (c = 1; c < trackCols - 1; c++) {
       var dx = left + (c + .5) * trackPitch - mid;
-      var weight = Math.max(0, Math.min(1, ((grid ? 13.5 : 11.5) - Math.abs(dx)) / 4));
+      var weight = Math.max(0, Math.min(1, (halfWidth - Math.abs(dx)) / 4));
       if (!weight) continue;
       var support = Math.max(trackY[c], Math.min(trackY[c - 1], trackY[c + 1]) - 2);
       if (support > feet + Math.max(0, travel) + 10) continue;

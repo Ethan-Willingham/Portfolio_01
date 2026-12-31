@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.11.1';
+  var GAME_VERSION = 'v33.12.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -2110,10 +2110,9 @@
         updateOilSuction: function (dt) { updateOilSuction(dt); },
         // Stage 8 — live game state for the GPU grid-update wake kernels +
         // the collide miner-silhouette test. Returns plain JS; the module
-        // packs it into the GameParams uniform each frame. Explosions are
-        // t-gated + blast-scaled here so the kernel stays branch-light
-        // (mirrors liquidApplyExplosionGridWake's ex.t>0.22 skip + the
-        // large?1050:660 blast constant).
+        // packs it into the GameParams uniform each frame. Charges carry
+        // their own pressure front and rock shadows. Other radial wakes
+        // keep their original 0.22 s lifetime and impulse.
         getGameState: function () {
           var pl = null;
           if (player && !gameWon) {
@@ -2135,7 +2134,15 @@
           var ex = [];
           for (var i = 0; i < explosions.length && ex.length < 8; i++) {
             var e = explosions[i];
-            if (e.t > 0.22) continue;   // mirror the CPU wake's t-gate
+            if (e.blast) {
+              // A long frame may still owe earlier substeps of the wave.
+              if (e.t <= e.travel + 0.16 + LIQUID_LONGEST_FRAME) {
+                ex.push({ cx: e.cx, cy: e.cy, r: e.reach, blastScale: liquidChargeSpeed(e),
+                  age: e.t, travel: e.travel, wet: e.wet, limits: e.limits });
+              }
+              continue;
+            }
+            if (e.t > 0.22) continue;
             ex.push({
               cx: e.cx, cy: e.cy, r: e.r,
               blastScale: e.large ? 1050 : 660
@@ -5072,7 +5079,8 @@
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
     var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=1(?:&|$)/.test(window.location.search);
-    rainReset(drifts || rainNewWorldEnabled(), drifts || snowNewWorldEnabled());
+    var winter = drifts || (SAVE_DISABLED && /[?&]blasts=1(?:&|$)/.test(window.location.search));
+    rainReset(winter || rainNewWorldEnabled(), winter || snowNewWorldEnabled());
     if (savedGrid) {
       // saveApply restores the lakes, weather, residents and lighting from
       // this grid. The rig and transient systems below still need a reset.
@@ -7172,9 +7180,9 @@
       shaderWarmWorld(ws, ox, oy);
       var x = cam.x + screenW * 0.5, y = cam.y + screenH * 0.5;
       var small = buildExplosion(x - 90, y, TILE * 1.2, false);
-      var large = buildExplosion(x + 90, y, TILE * 2.4, true);
+      var large = buildExplosion(x + 90, y, TILE * 2.4, true, 1);
       explosions = [small, large];
-      small.t = 0.12; large.t = 0.45;
+      small.t = 0.09; large.t = 0.15;
       drawExplosions();
       small.t = 0.6; large.t = 0.9;
       drawExplosions();
@@ -7293,7 +7301,7 @@
   // (no load at boot, no autosaves, no unload save). For testing worldgen
   // changes without wiping or racing the real save slots.
   var SAVE_DISABLED = false;
-  try { SAVE_DISABLED = /[?&](?:nosave|drifts|cascade|softplay|phonetest|patrol)=[12]/.test(window.location.search); } catch (e) {}
+  try { SAVE_DISABLED = /[?&](?:nosave|drifts|blasts|cascade|softplay|phonetest|patrol)=[12]/.test(window.location.search); } catch (e) {}
   var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
@@ -8487,6 +8495,7 @@
         saveWipe();
         init();
         sluicePreviewStart();
+        bombPracticeStart();
         resumeGame();
       });
     });
@@ -8507,7 +8516,7 @@
     canvas.addEventListener('mousemove', handleMouseMove);
     canvas.addEventListener('mouseleave',function(){mouseCursor.face=null;});
     canvas.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('mouseup', function () { siphonPointerUp('mouse'); });
+    window.addEventListener('mouseup', function () { siphonPointerUp('mouse'); bombAimEnd('mouse', true); });
     canvas.addEventListener('contextmenu', function (e) { if (siphon.equipped || siphonTotal() || siphon.passenger) e.preventDefault(); });
 
     // Mouse wheel — only consumed when the shop is open (so page scrolling
@@ -8538,6 +8547,7 @@
   // its ownership before opening a panel so late move/end events cannot
   // drive the miner, spray or confirm a door when play resumes.
   function releaseFieldTouch() {
+    bombAim = null;
     dpadTouchId = null;
     dpad.left = dpad.right = dpad.up = dpad.down = false;
     shopTapCandidate = null;
@@ -8584,6 +8594,7 @@
         if (shopDrag && shopDrag.id === id) shopDrag = null;
         if (nsDrag.id === id) nsDrag.active = false;
         if (shopTapCandidate && shopTapCandidate.id === id) shopTapCandidate = null;
+        bombAimEnd(id, true);
         surfaceSlimeGrabEnd(id, true);
       }
       processPointerUp(id);
@@ -8610,7 +8621,8 @@
     if(!face||row!==face.r||col!==face.c)mouseCursor.face={r:row,c:col,at:performance.now()};
     siphonPointerMove(p.x, p.y, 'mouse');
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
-    canvas.style.cursor = bathMode ? bathRoomCursor(p) : '';
+    canvas.style.cursor = bathMode ? bathRoomCursor(p) :
+      (!p3Jet.armed && !siphon.equipped && !itemWheel.open && bombUnderPointer(p.x, p.y) ? 'pointer' : '');
     if (itemWheel.open && itemWheel.pointerId === 'mouse') {
       updateItemWheelHover(p.x, p.y);
     }
@@ -8715,6 +8727,7 @@
         isMobile ? 'Tap Scoop and drive over water or snow.' : 'Empty nozzle. Press F and drive over water or snow.');
       return;
     }
+    if (!siphon.equipped && !isInDpadZone(x, y) && !gameWon && !keys.Shift && bombAimStart(x, y, id)) return;
     // Visible soft residents own a direct grab ahead of the building behind
     // them. HUD, menus, the liquid tool and the mobile d-pad keep priority.
     if (!right && !siphon.equipped && !isInDpadZone(x, y) && y < screenH * worldScale &&
@@ -8803,6 +8816,7 @@
   function processPointerMove(x, y, id) {
     if (cargoManifestOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
     if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
+    if (bombAimMove(x, y, id)) return;
     if (id === p4Fan.pointer) {
       p4Fan.aimX = x; p4Fan.aimY = y;
       return;
@@ -8849,6 +8863,7 @@
       dpadTouchId = null;
       dpad.left = dpad.right = dpad.up = dpad.down = false;
     }
+    bombAimEnd(id, false);
     if (id === p4Fan.pointer) p4Fan.pointer = null;
     if (id === p3Jet.pointer) p3Jet.pointer=null;
     if (lunarActive) return;
@@ -10877,17 +10892,10 @@
   // ============================================================
   //  EXPLOSIVES
   // ============================================================
-  // Two consumables: small (single-tile blast) and large (3×3 blast). Both
-  // are dropped at the player's feet — they detonate immediately. Either
-  // size can break the reinforced barrier band; the large one also clears
-  // a wider area through ordinary terrain.
-  //
-  // Two-phase activation: pressing the key DROPS the bomb (creates a
-  // liveBombs entry with a burning fuse) so the player has time to back
-  // away. The actual blast (detonateBomb) runs when the fuse expires —
-  // and now CAN damage the player's hull if they're standing too close.
+  // Inventory stays here. Charges fly in 065, and the crater, pressure
+  // front and short-lived particles share one detonation in 066.
   function activateBomb(size) {
-    if (gameOver || shopOpen || roverMode) return;
+    if (gameOver || gameWon || gamePaused || bathMode || bathFading || lunarActive || shopOpen || p3Pane || roverMode) return;
     var isLarge = size === 'large';
     var have = isLarge ? bombsLarge : bombsSmall;
     if (have <= 0) {
@@ -10902,69 +10910,23 @@
     // up. bombSpawn also plays the throw sfx.
     bombSpawn(size);
 
-    showMsg(isLarge ? 'Large charge dropped — back away!' : 'Charge dropped — back away!', true);
+    if (radioMsg.cur && radioMsg.cur.key === 'blast-practice') radioMsgCut();
+    showMsg('Back away! ' + (isMobile ? 'Tap' : 'Click') + ' to fire or drag to throw.', true, {key:'bomb'});
   }
 
-  // updateLiveBombs (fuse tick + projectile physics) and drawLiveBombs now
-  // live in 065-bombs.js. detonateBomb below is still the blast they call
-  // into when a fuse runs out (or a large charge lands hard enough).
-
-  // Visual blast state: billows and dust streaks around the impact. Shared
-  // by detonation and the shader warm-up (046).
-  function buildExplosion(cx, cy, blastR, isLarge) {
-    // Billows: overlapping circles that expand outward with drift,
-    // each with its own color temperature and top-lit shading.
-    var billows = [];
-    var billowCount = isLarge ? 14 : 8;
-    for (var bi = 0; bi < billowCount; bi++) {
-      var ang = Math.random() * Math.PI * 2;
-      var dist = Math.random() * blastR * 0.3;
-      var drift = 20 + Math.random() * (isLarge ? 60 : 35);
-      billows.push({
-        x: cx + Math.cos(ang) * dist,
-        y: cy + Math.sin(ang) * dist,
-        vx: Math.cos(ang) * drift,
-        vy: Math.sin(ang) * drift - 15 - Math.random() * 25,
-        r: 4 + Math.random() * (isLarge ? 8 : 5),
-        maxR: (isLarge ? 22 : 14) + Math.random() * (isLarge ? 16 : 10),
-        delay: Math.random() * 0.12,
-        heat: Math.random(),
-      });
-    }
-
-    // Dust streaks: fast radial lines that fade quickly.
-    var streaks = [];
-    var streakCount = isLarge ? 16 : 10;
-    for (var si = 0; si < streakCount; si++) {
-      var sa = Math.random() * Math.PI * 2;
-      streaks.push({
-        ang: sa,
-        len: (isLarge ? 28 : 16) + Math.random() * (isLarge ? 24 : 14),
-        speed: 120 + Math.random() * (isLarge ? 200 : 120),
-        dist: 0,
-        width: 1 + Math.random() * 1.5,
-        bright: 0.4 + Math.random() * 0.6,
-      });
-    }
-
-    return {
-      cx: cx, cy: cy,
-      r: blastR,
-      t: 0,
-      life: 0.7,
-      billows: billows,
-      streaks: streaks,
-      large: isLarge,
-    };
+  function bombCanBreak(tile) {
+    return tile && tile.type !== 'foundation' && tile.type !== 'bedrock' &&
+      tile.type !== 'voidrock' && tile.type !== 'greatseam' && tile.type !== 'jello';
   }
 
-  // Shared detonation — runs the actual blast for a live bomb that has
-  // finished fuse-burning. Extracted from the old activateBomb so the
-  // dropped-bomb flow can reuse it.
   function detonateBomb(b) {
     var isLarge = b.size === 'large';
-    var centerR = b.r;
-    var centerC = b.c;
+    var centerR = b.r, centerC = b.c;
+    // Keep the physical source in the tunnel even when the target tile
+    // is the floor. A water sample taken after opening the drain is late.
+    var cx = Number.isFinite(b.x) ? b.x : (centerC + .5) * TILE;
+    var cy = Number.isFinite(b.y) ? b.y : (centerR + .5) * TILE;
+    var wet = liquidSampleCircle(cx, cy, (b.rad || 6) + 2).wet;
 
     // Blast footprint: small = 1 tile, large = 3×3 tiles centered.
     var radius = isLarge ? 1 : 0;
@@ -10981,21 +10943,14 @@
     }
 
     var cargoStart = cargo.length, lostOre = 0, filledCargo = false;
+    var cleared = 0, stone = 0;
     for (var bi = 0; bi < blastCells.length; bi++) {
       var cell = blastCells[bi];
       var arr = world, idx = cell.r;
       var tile = arr[idx] ? arr[idx][cell.c] : null;
       if (!tile) continue;
-      // Untouchable tiles even by explosives:
-      //  - station foundation
-      //  - Earth bedrock floor
-      if (tile.type === 'foundation') continue;
-      if (tile.type === 'bedrock') continue;
-      if (tile.type === 'voidrock' || tile.type === 'greatseam') continue;
-      // Jello is immune to bomb destruction — a direct hit instead wakes the
-      // cluster into a live soft body; jelloBombShove() below applies the
-      // blast impulse to whatever blobs are in range.
       if (tile.type === 'jello') { activateJelloCluster(cell.r, cell.c); continue; }
+      if (!bombCanBreak(tile)) continue;
 
       var oreType = tile.type;
       var oreDef = ORES[oreType];
@@ -11012,7 +10967,8 @@
       markTerrainCleared(cell.r, cell.c, tile);
       paydirtCollect(oreType, cell.r, cell.c);
       forgeStoneDrop(oreType);
-      // markTerrainCleared already released the debris for this cell.
+      cleared++;
+      if (oreType !== 'dirt') stone++;
     }
 
     // A large crate can fail to fit even if smaller finds later in the
@@ -11026,19 +10982,15 @@
       miningNotice('Cargo full');
     }
 
-    // Visual effect — volumetric billows, impact glow, dust streaks.
-    var cx = centerC * TILE + TILE / 2;
-    var cy = centerR * TILE + TILE / 2;
-    var blastR = isLarge ? TILE * 2.4 : TILE * 1.2;
-    // The blast lands on the same frame as the visual (SFX_BIBLE §2.10);
-    // bomb-large carries the biggest sub in the game, mixed at the asset.
-    sfxPlay(isLarge ? 'bomb-large' : 'bomb-small', { pan: sfxPanAt(cx) });
-    // Shove any live jello blobs caught in the blast (they never break).
-    if(typeof watchBlast==='function')watchBlast(cx,cy,isLarge);
-    jelloBombShove(cx, cy, blastR * 1.7, isLarge ? 17 : 9);
-
-    explosions.push(buildExplosion(cx, cy, blastR, isLarge));
-
+    // Keep the guaranteed haul at one cell or 3 by 3. A bundle gouges
+    // the exposed banks without collecting the neighbouring ore twice.
+    if (isLarge && cleared) bombCraterRim(centerR, centerC);
+    var ex = buildExplosion(cx, cy, TILE * (isLarge ? 2.4 : 1.2), isLarge, wet);
+    ex.cleared = cleared;
+    ex.stone = stone;
+    explosions.push(ex);
+    bombFire(ex, b);
+    if (typeof watchBlast === 'function') watchBlast(cx, cy, isLarge);
 
     // ---- Player damage if standing too close ----
     // Damage radius is slightly larger than the visual fireball: small bomb
@@ -11049,7 +11001,7 @@
     var dx = px - cx, dy = py - cy;
     var dist = Math.sqrt(dx * dx + dy * dy);
     var dangerR = isLarge ? TILE * 2.8 : TILE * 1.4;
-    if (dist < dangerR) {
+    if (dist < dangerR && dist <= bombWaveLimit(ex, dx, dy)) {
       var prox = 1 - (dist / dangerR);          // 0 (edge) → 1 (epicenter)
       var dmg = (isLarge ? 50 : 25) * prox;
       player.hull -= dmg;
@@ -11059,6 +11011,7 @@
       var kickStrength = (isLarge ? 280 : 180) * prox;
       player.vx += Math.cos(kickAng) * kickStrength;
       player.vy += Math.sin(kickAng) * kickStrength - 60 * prox;
+      if (player.vy < 0) player.onGround = false;
       // Trigger the red-screen damage flash. Brighter for closer hits.
       damageFlashT = Math.max(damageFlashT, 0.4 + prox * 0.6);
       if (player.hull <= 0) { player.hull = 0; endGame({ type: 'bomb' }); return; }
@@ -11068,12 +11021,17 @@
     // (the old 'Boom!' echo was pure chatter, dropped in v24.134).
   }
 
-  // Per-frame physics for active explosion effects: expand billows,
-  // advance dust streaks, and prune entries that have fully faded.
+  // Charges own their wave and cinders. Keep the older billow and
+  // streak path for the separate combat effects that share this list.
   function updateExplosions(dt) {
     if (!explosions.length) return;
     for (var ei = explosions.length - 1; ei >= 0; ei--) {
       var ex = explosions[ei];
+      if (ex.blast) {
+        bombAdvance(ex, dt);
+        if (ex.t >= ex.life) explosions.splice(ei, 1);
+        continue;
+      }
       ex.t += dt;
       // Tick billows — expand, drift upward, slow down
       for (var bi = 0; bi < ex.billows.length; bi++) {
@@ -11103,6 +11061,7 @@
     if (!explosions.length) return;
     for (var ei = 0; ei < explosions.length; ei++) {
       var ex = explosions[ei];
+      if (ex.blast) { drawBombBlast(ex); continue; }
       var p = Math.min(ex.t / ex.life, 1);
       var fadeOut = ex.t > ex.life ? 1 - ((ex.t - ex.life) / 0.4) : 1;
       if (fadeOut <= 0) continue;
@@ -11432,6 +11391,69 @@
       if (!valley.found.sight) buriedShell.sight = 0;
     }
   }
+  // A live stick is still in play. Tap it to fire, or sweep from it in
+  // the direction of a throw. The wick and gravity never stop for aiming.
+  var bombAim = null;
+
+  function bombAimStart(x, y, id) {
+    if (bombAim || !liveBombs.length) return false;
+    var b = bombUnderPointer(x, y);
+    if (!b) return false;
+    bombAim = {charge:b, id:id, x:x, y:y, vx:0, vy:0, moved:false};
+    return true;
+  }
+
+  function bombAimMove(x, y, id) {
+    var aim = bombAim;
+    if (!aim || id !== aim.id) return false;
+    var dx = x - aim.x, dy = y - aim.y, length = Math.hypot(dx, dy);
+    if (length >= (isMobile ? 12 : 7)) aim.moved = true;
+    // A level flick gives a low, skipping arc. A downward one can
+    // drive a bundle into the face below, triggering its impact fuse.
+    var k = Math.min(isMobile ? 4 : 2.9, 490 / Math.max(1, length));
+    aim.vx = dx * k;
+    aim.vy = dy * k - Math.min(108, Math.abs(aim.vx) * .54);
+    return true;
+  }
+
+  function bombAimEnd(id, cancel) {
+    var a = bombAim;
+    if (!a || id !== a.id) return;
+    bombAim = null;
+    if (cancel || gamePaused || gameOver || gameWon || bathMode || bathFading || p3Pane ||
+        cargoManifestOpen || ledgerOpen || lunarActive || mobileLandscapeBlocked || itemWheel.open) return;
+    var b = a.charge;
+    if (!a.moved) { b.boomNow = true; return; }
+    if (Math.hypot(a.vx, a.vy) < 30) return;
+    b.vx = a.vx; b.vy = a.vy;
+    b.resting = false; b.angVel = b.vx * .033;
+    sfxPlay('bomb-throw', {pan:sfxPanAt(b.x), gain:.76, rate:1.16});
+  }
+
+  // Forecast the first contact only. Use the projectile integrator on a
+  // copy so the prediction cannot play impact sounds or alter the fuse.
+  function drawBombAim() {
+    var a = bombAim;
+    if (!a || !a.moved || Math.hypot(a.vx, a.vy) < 30) return;
+    var b = Object.assign({}, a.charge, {vx:a.vx, vy:a.vy, resting:false, preview:true});
+    var wait = 0, dt = 1/60, until = Math.min(1.1, b.fuseT);
+    ctx.save();
+    ctx.fillStyle = '#fff2c8'; ctx.lineWidth = 1; ctx.strokeStyle = '#583219';
+    for (var t = 0; t < until; t += dt) {
+      b.armT += dt;
+      bombWaterDrag(b, dt);
+      bombStep(b, dt);
+      wait -= dt;
+      if (wait <= 0 || b.contact) {
+        ctx.globalAlpha = .94 - .48 * t;
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.contact ? 3.3 : 1.65, 0, Math.PI * 2);
+        ctx.stroke(); ctx.fill();
+        wait = .046;
+      }
+      if (b.contact) break;
+    }
+    ctx.restore();
+  }
 
   /* ============================================================
      BOMB PHYSICS (065): live charges are projectiles
@@ -11457,16 +11479,10 @@
          it (it simply starts falling again).
        - Fuse embers spray off the tip while a charge tumbles.
 
-     Ownership: this fragment owns everything between release
-     and boom (spawn, integration, rendering, embers, chain
-     kicks, blast juice). The blast itself (cell clearing, ore
-     pickup, player damage, billow/streak FX) is unchanged in
-     060's detonateBomb. bombSpawn() is called by activateBomb
-     (060); updateLiveBombs/drawLiveBombs keep their old names
-     so the 350/140 dispatch sites stay untouched. No water
-     coupling here at all: underwater blasts disturb liquid only
-     through the existing markTerrainCleared mutation path, so
-     the v24.125 resting-calm baseline is untouched.
+     060 owns inventory, ore and hull damage. The physical charge
+     position supplies the wave origin, independent of the aimed
+     tile. The pressure front in 066 kicks the other fuses as it
+     reaches them, including on a long frame.
 
      Levers: gm group 'bombs' (registered in 360, next to
      trees). Debug: window.__bombs (count / info / spawn /
@@ -11514,6 +11530,7 @@
       fuseT: fuse,
       fuseMax: fuse,
       resting: false,
+      wet: 0, sampleT: 0,
       armT: 0,           // impact fuse arms shortly after release
       emberT: 0,
       r: 0, c: 0         // blast cell, refreshed by bombBoom at detonation
@@ -11525,6 +11542,12 @@
   // air, a tile object for solid cells, and 'wall' off the world edges.
   function bombSolidAt(px, py) {
     return tileAt(Math.floor(py / TILE), Math.floor(px / TILE)) !== null;
+  }
+
+  function bombWaterDrag(b, dt) {
+    if (!b.wet || b.resting) return;
+    var drag = Math.exp(-dt * b.wet * (b.size === 'large' ? 3.5 : 6));
+    b.vx *= drag; b.vy *= drag; b.angVel *= drag;
   }
 
   // Tick all live charges: physics first, then the fuse. Replaces the old
@@ -11539,7 +11562,31 @@
       var b = liveBombs[i];
       b.fuseT -= dt;
       b.armT += dt;
-      if (b.fuseT > 0) bombStep(b, dt);
+      if (b.fuseT > 0 && !b.boomNow) {
+        b.sampleT -= dt;
+        // A bundled charge sinks faster. Neither fuse goes out. A dry
+        // charge rolling through a puddle gets one splash on entry.
+        var sample = b.sampleT <= 0;
+        if (sample) {
+          b.sampleT = .095;
+          var wet = liquidSampleCircle(b.x, b.y, b.rad + 2).wet;
+          if (b.wet < .2 && wet > .45 && Math.abs(b.vy) > 85)
+            sfxPlay('liquid-enter', {pan:sfxPanAt(b.x), gain:.32, rate:1.16});
+          b.wet = wet;
+        }
+        // Fan a burning stick along a ledge or blow it into a shaft.
+        if (p4Fan.power) {
+          var shove = p4FanForce(b.x, b.y) * dt * (b.size === 'large' ? 940 : 1570);
+          if (shove > 0) {
+            if (p4Fan.dy < -.12) b.resting = false;
+            b.vx += p4Fan.dx * shove;
+            if (!b.resting) b.vy += p4Fan.dy * shove;
+          }
+        }
+        bombCheckBank(b, dt, sample);
+        bombWaterDrag(b, dt);
+        bombStep(b, dt);
+      }
       if (b.fuseT <= 0 || b.boomNow) {
         liveBombs.splice(i, 1);
         bombBoom(b);
@@ -11547,6 +11594,28 @@
       }
       bombEmbers(b, dt);
     }
+  }
+
+  // Share the track probe's continuous column test. A charged stick
+  // beds in a few grains and may tumble off when the pile shifts. A
+  // loose shower of airborne snow cannot hold it up. Resample on the
+  // approach, then only ten times a second while the charge is still.
+  function bombCheckBank(b, dt, sample) {
+    if (!snow.active || b.wet > .24 || b.vy < 0) { b.bank = null; return; }
+    if (b.resting && !sample && (!b.bank || Math.abs(b.bank.x - b.x) < 4)) return;
+    if (!b.resting && b.probeT > 0) { b.probeT -= dt; return; }
+    var feet = b.y + b.rad, approach = Math.max(0, b.vy * dt);
+    var bed = trackProbe(feet, approach, b.x);
+    b.probeT = Math.min(.045, 6 / Math.max(1, b.vy)) - dt;
+    b.bank = null;
+    if (!bed || bed.depth < 3 || bed.load < .33) return;
+    var y = bed.y + (b.size === 'large' ? 2.1 : 1.2) - b.rad;
+    if (y > b.y + approach + (b.resting ? .85 : 0) ||
+        bombSolidAt(b.x, y + b.rad) || bombSolidAt(b.x, y - b.rad)) return;
+    if (b.vy > BOMB_SFX_V) sfxPlay('footstep-dirt', {pan:sfxPanAt(b.x), gain:.36});
+    b.bank = {x:b.x};
+    b.y = Math.max(b.y - 7, y);
+    b.resting = true; b.vy = 0; b.vx *= .58;
   }
 
   // Integrate one charge for one frame. Substepped so a dive-bombed charge
@@ -11581,10 +11650,11 @@
       var lead = nx + (b.vx > 0 ? b.rad : -b.rad);
       if (bombSolidAt(lead, b.y - b.rad * 0.5) || bombSolidAt(lead, b.y + b.rad * 0.5)) {
         bombImpact(b, Math.abs(b.vx));
+        if (b.boomNow) b.wall = b.vx > 0 ? 1 : -1;
         var wc = Math.floor(lead / TILE);
         b.x = b.vx > 0 ? wc * TILE - b.rad - 0.01 : (wc + 1) * TILE + b.rad + 0.01;
         b.vx = -b.vx * rest;
-        b.angVel = -b.angVel * 0.4 + (Math.random() * 2 - 1) * 2;
+        if (!b.preview) b.angVel = -b.angVel * 0.4 + (Math.random() * 2 - 1) * 2;
       } else {
         b.x = nx;
       }
@@ -11606,7 +11676,7 @@
         } else {
           b.vy = -impact * rest;
           b.vx *= 0.82;                                       // tangential scrub
-          b.angVel = b.vx / b.rad * (0.5 + Math.random() * 0.5);
+          if (!b.preview) b.angVel = b.vx / b.rad * (0.5 + Math.random() * 0.5);
         }
       } else {
         b.y = ny;
@@ -11615,6 +11685,7 @@
       var head = ny - b.rad;
       if (bombSolidAt(b.x - b.rad * 0.5, head) || bombSolidAt(b.x + b.rad * 0.5, head)) {
         bombImpact(b, -b.vy);
+        if (b.boomNow) b.ceiling = true;
         b.y = (Math.floor(head / TILE) + 1) * TILE + b.rad + 0.01;
         b.vy = -b.vy * rest * 0.6;
       } else {
@@ -11628,7 +11699,7 @@
   // A bedded charge: roll out residual slide, ease onto its side, and
   // re-fall if the floor under it gets mined away mid-fuse.
   function bombRollOut(b, dt) {
-    if (!bombSolidAt(b.x, b.y + b.rad + 1.5)) {
+    if (!b.bank && !bombSolidAt(b.x, b.y + b.rad + 1.5)) {
       b.resting = false;        // floor is gone, back to free fall
       return;
     }
@@ -11638,7 +11709,7 @@
       var nx = b.x + b.vx * dt;
       var lead = nx + (b.vx > 0 ? b.rad : -b.rad);
       if (bombSolidAt(lead, b.y)) { b.vx = 0; } else { b.x = nx; }
-      if (!bombSolidAt(b.x, b.y + b.rad + 1.5)) { b.resting = false; return; }   // rolled off an edge
+      if (!b.bank && !bombSolidAt(b.x, b.y + b.rad + 1.5)) { b.resting = false; return; }   // rolled off an edge
       b.angVel = b.vx / b.rad;
       b.angle += b.angVel * dt;
     } else {
@@ -11652,6 +11723,7 @@
   // Shared impact handling for every wall/floor/ceiling hit: a thunk that
   // scales with speed, and the large charge's impact fuse.
   function bombImpact(b, speed) {
+    if (b.preview) { b.contact = true; return; }
     if (speed >= BOMB_SFX_V) {
       sfxPlay('debris', {
         pan: sfxPanAt(b.x),
@@ -11665,71 +11737,42 @@
     }
   }
 
-  // Detonation wrapper: aim the blast at where the charge ENDED UP, run
-  // 060's detonateBomb (cells, ore, damage, billow FX), then layer the
-  // physics juice on top (screen shake, hull tremor, smoke, chain kicks).
-  function bombBoom(b) {
-    var isLarge = b.size === 'large';
-    var c = Math.floor(b.x / TILE);
-    var r = Math.floor(b.y / TILE);
-    // A charge sits in the air cell ON TOP of its floor; aim one cell down
-    // so a bedded charge still digs (the old parked-bomb semantics).
-    var below = tileAt(r + 1, c);
-    if (tileAt(r, c) === null && below !== null && below !== 'wall') r += 1;
+  // A high-speed strike bites into the wall it hit. For a floor
+  // charge use the tile supporting it, including a lip under one edge.
+  function bombTarget(b) {
+    var c = Math.floor(b.x / TILE), r = Math.floor(b.y / TILE);
+    if (b.wall) c += b.wall;
+    else if (b.ceiling) r--;
+    else if (tileAt(r, c) === null) {
+      var foot = Math.floor((b.y + b.rad + 1) / TILE);
+      if (foot > r && !getTileObj(foot, c)) {
+        var edge = Math.floor((b.x - b.rad * .5) / TILE);
+        if (!getTileObj(foot, edge)) edge = Math.floor((b.x + b.rad * .5) / TILE);
+        if (getTileObj(foot, edge)) c = edge;
+      }
+      if (getTileObj(r + 1, c)) r++;
+    }
     b.r = r; b.c = c;
+  }
+
+  function bombBoom(b) {
+    if (bombAim && bombAim.charge === b) bombAim = null;
+    bombTarget(b);
     detonateBomb(b);
-
-    var cx = c * TILE + TILE / 2;
-    var cy = r * TILE + TILE / 2;
-    if (bombTune.SHAKE > 0 && typeof addTrauma === 'function') {
-      addTrauma((isLarge ? 0.42 : 0.24) * bombTune.SHAKE);
-    }
-    // Hull shiver: a decaying event kick (player.tremor, decayed in 080 and
-    // rendered in 210), scaled by how close the blast was. Never a loop.
-    var dxp = (player.x + PLAYER_W / 2) - cx;
-    var dyp = (player.y + PLAYER_H / 2) - cy;
-    var dp = Math.sqrt(dxp * dxp + dyp * dyp);
-    var tr = 1 - dp / (TILE * (isLarge ? 7 : 4.5));
-    if (tr > 0 && (player.tremor || 0) < tr) player.tremor = tr;
-    bombSmokePuff(cx, cy, isLarge);
-    if (bombTune.CHAIN) bombChainKick(cx, cy, TILE * (isLarge ? 3.4 : 2.2), isLarge);
   }
 
-  // Sympathetic detonation: every other live charge in range gets flung
-  // away from the blast and has its fuse crimped short, so clusters go up
-  // as a staggered string instead of one merged bang.
-  function bombChainKick(cx, cy, r, isLarge) {
+  // A tap chooses just one live fuse. Defer the actual detonation to
+  // the simulation tick, so paused input can never change terrain.
+  function bombUnderPointer(x, y) {
+    var best = null, distance = Infinity;
     for (var i = 0; i < liveBombs.length; i++) {
-      var o = liveBombs[i];
-      var dx = o.x - cx, dy = o.y - cy;
-      var d = Math.sqrt(dx * dx + dy * dy);
-      if (d > r) continue;
-      var fall = 1 - d / r;
-      var nx = d > 0.001 ? dx / d : 0;
-      var ny = d > 0.001 ? dy / d : -1;
-      o.resting = false;
-      o.vx += nx * (isLarge ? 340 : 240) * fall;
-      o.vy += ny * (isLarge ? 340 : 240) * fall - 90 * fall;
-      o.angVel += (Math.random() * 2 - 1) * 9 * fall;
-      var crimp = 0.12 + (d / r) * 0.25;
-      if (o.fuseT > crimp) o.fuseT = crimp;
+      var b = liveBombs[i];
+      var d = Math.hypot((b.x - cam.x) * worldScale - x, (b.y - cam.y) * worldScale - y);
+      if (!b.boomNow && d < distance && d <= Math.max(isMobile ? 22 : 12, (b.rad + 4) * worldScale)) {
+        best = b; distance = d;
+      }
     }
-  }
-
-  // One-shot dust column into the WebGL smoke sim. Silently skipped when
-  // the sim is unavailable (the SPH fallback gets nothing, matching how
-  // the other one-shot emitters degrade).
-  function bombSmokePuff(cx, cy, isLarge) {
-    try {
-      if (typeof smokeFluidEnsure !== 'function' || !smokeFluidEnsure()) return;
-      if (typeof smokeDriver === 'undefined' || !smokeDriver || !smokeDriver.splat) return;
-      var uv = smokeFluidWorldToUV(cx, cy);
-      if (!uv.inView) return;
-      var rad = isLarge ? 0.045 : 0.025;
-      smokeDriver.splat(uv.uvX, uv.uvY, 0, 0.09, { r: 0.30, g: 0.26, b: 0.22 }, rad);
-      smokeDriver.splat(uv.uvX, uv.uvY, 0, 0.05, { r: 0.50, g: 0.36, b: 0.18 }, rad * 0.5);
-      smokeMarkActive();   // a blast can be the only smoke in a quiet mine
-    } catch (e) {}
+    return best;
   }
 
   // ----- Fuse embers (tiny amber flecks off the burning tip) -----
@@ -11755,6 +11798,7 @@
       x: tip.x, y: tip.y,
       vx: b.vx * 0.25 + (Math.random() * 2 - 1) * 28,
       vy: b.vy * 0.25 - 14 - Math.random() * 26,
+      bubble: b.wet > .35,
       t: life,
       max: life
     });
@@ -11765,7 +11809,7 @@
       var s = bombSparks[i];
       s.t -= dt;
       if (s.t <= 0) { bombSparks.splice(i, 1); continue; }
-      s.vy += 300 * dt;
+      s.vy += (s.bubble ? -55 : 300) * dt;
       s.x += s.vx * dt;
       s.y += s.vy * dt;
     }
@@ -11776,20 +11820,27 @@
   // Render all live charges + embers. Replaces the old static-bomb
   // renderer; same name, same 140 dispatch.
   function drawLiveBombs() {
-    var nowS = performance.now() / 1000;
+    var quiet = bombQuiet();
     for (var i = 0; i < liveBombs.length; i++) {
       var b = liveBombs[i];
       var isLarge = b.size === 'large';
       var prog = 1 - (b.fuseT / b.fuseMax);
-      // Pulse rate accelerates as the fuse burns down; the last second
-      // goes mad-flickery so the player feels the urgency.
-      var pulseHz = 2 + prog * 8;
-      var pulse = (Math.sin(nowS * pulseHz * Math.PI * 2) + 1) * 0.5;
+      // Integrate the pulse against the fuse clock. No wall-clock
+      // flicker, including during a pause or at low frame rates.
+      var pulse = quiet ? .25 : .5 + .5 * Math.cos((prog * 2 + prog * prog * 2) * b.fuseMax * Math.PI * 2);
+      // Only the first fuse to expire gets digits in a tight cluster.
+      var first = true;
+      if (b.fuseT <= 1.2) for (var j = 0; j < liveBombs.length; j++) {
+        var other = liveBombs[j];
+        if (other.fuseT > b.fuseT || (other.fuseT === b.fuseT && j >= i)) continue;
+        if (Math.abs(other.x - b.x) < 22 && Math.abs(other.y - b.y) < 13) { first = false; break; }
+      }
+      if (first && b.resting && b.fuseT <= 1.2 && !(bombAim && bombAim.charge === b && bombAim.moved)) drawBombCutGuide(b);
 
       // Soft danger halo, growing and quickening as the fuse runs down.
       var haloR = (isLarge ? 14 : 10) + pulse * (isLarge ? 6 : 4) + prog * 4;
       var halo = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, haloR);
-      halo.addColorStop(0, 'rgba(255,80,40,' + (0.20 + pulse * 0.22 + prog * 0.18).toFixed(3) + ')');
+      halo.addColorStop(0, 'rgba(255,80,40,' + (quiet ? .23 : .23 + pulse * .21 + prog * .21) + ')');
       halo.addColorStop(1, 'rgba(255,80,40,0)');
       ctx.fillStyle = halo;
       ctx.beginPath();
@@ -11802,16 +11853,10 @@
       if (isLarge) drawBombBundle(pulse); else drawBombStick(pulse);
       ctx.restore();
 
-      // Countdown chip for the last second (billboard, never rotates).
-      if (b.fuseT < 1) {
-        ctx.fillStyle = 'rgba(255,200,80,' + (0.6 + pulse * 0.4).toFixed(2) + ')';
-        ctx.font = 'bold 9px ' + UI_FONT;
-        ctx.textAlign = 'center';
-        ctx.fillText(b.fuseT.toFixed(1), b.x, b.y - 18);
-        ctx.textAlign = 'left';
-      }
+      drawBombFuse(b, prog, first);
     }
     drawBombSparks();
+    if (bombAim) drawBombAim();
   }
 
   // World sprite for a small charge: one red dynamite stick in the shelf
@@ -11861,6 +11906,12 @@
     for (var i = 0; i < bombSparks.length; i++) {
       var s = bombSparks[i];
       var a = s.t / s.max;
+      if (s.bubble) {
+        ctx.strokeStyle = 'rgba(182,245,255,' + a * .9 + ')';
+        ctx.lineWidth = .58;
+        ctx.beginPath(); ctx.arc(s.x, s.y, 1.1, 0, Math.PI * 2); ctx.stroke();
+        continue;
+      }
       if (a > 0.6) ctx.fillStyle = 'rgba(255,240,176,' + a.toFixed(2) + ')';
       else ctx.fillStyle = 'rgba(255,170,60,' + (a * 0.9).toFixed(2) + ')';
       ctx.fillRect(s.x - 0.75, s.y - 0.75, 1.5, 1.5);
@@ -11890,6 +11941,610 @@
     },
     tune: bombTune
   };
+  /* ---- Lit fuses, flash, pressure edge and falling cinders ---- */
+  function drawBombCutGuide(b) {
+    bombTarget(b);
+    var n = b.size === 'large' ? 1 : 0;
+    ctx.save();
+    ctx.globalAlpha = .22 + .49 * Math.min(1, (1.2 - b.fuseT) * 4);
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = '#ffce77';
+    ctx.fillStyle = 'rgba(242,119,51,.14)';
+    // Bracket just the faces about to come out. Protected ground
+    // stays unmarked even when the charge sits on the station slab.
+    for (var r = b.r - n; r <= b.r + n; r++) for (var c = b.c - n; c <= b.c + n; c++) {
+      var cell = getTileObj(r, c);
+      if (!bombCanBreak(cell)) continue;
+      var x = c * TILE, y = r * TILE;
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.beginPath();
+      for (var i = 0; i < 4; i++) {
+        var u = i & 1 ? -1 : 1, v = i & 2 ? -1 : 1;
+        var px = x + 16 - u * 13.5, py = y + 16 - v * 13.5;
+        ctx.moveTo(px + 4.5 * u, py); ctx.lineTo(px, py); ctx.lineTo(px, py + 4.5 * v);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawBombFuse(b, prog, first) {
+    var radius = b.size === 'large' ? 12 : 10.5, hot = b.chained || b.fuseT < .55;
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(0, 0, radius, -Math.PI * .5, Math.PI * (1.5 - 2 * prog));
+    ctx.lineWidth = 2.8; ctx.strokeStyle = 'rgba(39,20,15,.76)'; ctx.stroke();
+    ctx.lineWidth = 1.35; ctx.strokeStyle = hot ? '#ff7946' : '#ffd581'; ctx.stroke();
+    if (first && b.fuseT <= 1.2) {
+      ctx.font = 'bold 9px ' + UI_FONT;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 2.5; ctx.strokeStyle = '#291812';
+      ctx.fillStyle = hot ? '#ffb47b' : '#ffedbf';
+      var label = (Math.ceil(b.fuseT * 10) / 10).toFixed(1);
+      ctx.strokeText(label, 0, -16); ctx.fillText(label, 0, -16);
+    }
+    ctx.restore();
+  }
+
+  function bombIgnition(ex) {
+    var wet = ex.wet > .3, n = ex.quiet ? 9 : ex.large ? 54 : 30;
+    // Packed in small fans with a few long outriders. Reuse the charge
+    // angles every frame so the same points form a trail and cool in flight.
+    for (var i = 0; i < n; i++) {
+      var a = (Math.floor(i / 3) * 2.4) + mineRand(-.16, .16);
+      var nx = Math.cos(a), ny = Math.sin(a);
+      if (bombWaveLimit(ex, nx, ny) < 5) continue;
+      var speed = (ex.large ? 520 : 380) * mineRand(.48, 1.15);
+      var bubble = wet && i % 4 !== 0;
+      ex.sparks.push({x:ex.cx + nx * 2, y:ex.cy + ny * 2, vx:nx * speed,
+        vy:ny * speed - (wet ? 83 : 48), bubble:bubble, born:i % 3 * .013,
+        size:bubble ? mineRand(.8, 2.35) : mineRand(.55, 1.3),
+        life:ex.life * mineRand(.34, .92), bounce:0});
+    }
+    ex.plume = [];
+    for (i = 0; i < (ex.large ? 14 : 9); i++) {
+      a = i * 2.4;
+      ex.plume.push({x:Math.cos(a), y:Math.sin(a), radius:mineRand(.23, .41),
+        distance:mineRand(.27, .65), start:mineRand(0, .06)});
+    }
+  }
+
+  function bombSparkStep(ex, dt) {
+    for (var i = ex.sparks.length - 1; i >= 0; i--) {
+      var p = ex.sparks[i], age = ex.t - p.born;
+      if (age < 0) continue;
+      if (age >= p.life) { ex.sparks.splice(i, 1); continue; }
+      var h = Math.min(dt, age), damping = Math.exp(-(p.bubble ? 6.3 : 2.7) * h);
+      p.vx *= damping;
+      p.vy = p.vy * damping + (p.bubble ? -270 : 407) * h;
+      var x = p.x + p.vx * h, y = p.y + p.vy * h;
+      if (mineChipBlocked(p, x, y)) {
+        if (p.bounce || p.bubble) { ex.sparks.splice(i, 1); continue; }
+        if (mineChipBlocked(p, x, p.y)) p.vx *= -.4;
+        else p.vy *= -.42;
+        p.bounce = 1;
+      } else { p.x = x; p.y = y; }
+    }
+  }
+
+  function drawBombBlast(ex) {
+    var t = ex.t, r = ex.r, wet = ex.wet > .3;
+    var core = wet ? '#d5fcff' : '#fff3b6', edge = wet ? '#8ce5f6' : '#ffc468';
+    var progress = t / ex.travel;
+    ctx.save();
+    ctx.translate(ex.cx, ex.cy);
+    if (progress < 1.7) {
+      ctx.save();
+      ctx.clip(ex.aperture);
+      if (progress < 1 && !ex.quiet) {
+        // Compressed air catches the lamp for a moment at the leading edge.
+        var front = Math.max(2, ex.reach * progress);
+        var g = ctx.createRadialGradient(0, 0, front * .81, 0, 0, front);
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(.62, 'rgba(54,33,28,.18)');
+        g.addColorStop(.94, wet ? 'rgba(199,245,255,.55)' : 'rgba(255,225,165,.48)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = Math.pow(1 - progress, .56);
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(0, 0, front, 0, 2 * Math.PI); ctx.fill();
+        ctx.lineWidth = 1.4 - progress; ctx.strokeStyle = core; ctx.stroke();
+      }
+      var cool = Math.min(1, progress / 1.7);
+      var expand = 1 - Math.pow(1 - cool, 4);
+      var strength = (1 - cool) * (ex.quiet ? .28 : 1);
+      ctx.globalAlpha = strength;
+      var glow = ctx.createRadialGradient(0, 0, 1, 0, 0, r * (.65 + expand * .6));
+      glow.addColorStop(0, core);
+      glow.addColorStop(.31, wet ? 'rgba(144,245,255,.83)' : 'rgba(255,164,44,.92)');
+      glow.addColorStop(1, wet ? 'rgba(43,112,169,0)' : 'rgba(212,56,6,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(-r * 1.3, -r * 1.3, 2.6 * r, 2.6 * r);
+      // Two nested silhouettes make one irregular rolling fireball.
+      // As it shrinks the smoke solver takes over the individual lobes.
+      for (var layer = 0; layer < 2; layer++) {
+        ctx.fillStyle = layer ? core : wet ? '#76d6ed' : '#ff8b31';
+        ctx.globalAlpha = strength * (layer ? .96 : .78);
+        ctx.beginPath();
+        for (var j = 0; j < ex.plume.length; j++) {
+          var q = ex.plume[j], age = t - q.start;
+          if (age < 0) continue;
+          var size = r * q.radius * (layer ? .68 : 1) * (1 - cool * .64);
+          var dist = r * q.distance * expand * (layer ? .72 : 1);
+          var cx = q.x * dist, cy = q.y * dist - age * 46;
+          ctx.moveTo(cx + size, cy); ctx.arc(cx, cy, size, 0, 2 * Math.PI);
+        }
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    for (var i = 0; i < ex.sparks.length; i++) {
+      var p = ex.sparks[i], life = (t - p.born) / p.life;
+      if (life < 0 || life > 1) continue;
+      var x = p.x - ex.cx, y = p.y - ex.cy;
+      ctx.globalAlpha = Math.min(1, (1 - life) * 1.75) * (ex.quiet ? .52 : 1);
+      if (p.bubble) {
+        ctx.strokeStyle = edge; ctx.lineWidth = .57;
+        ctx.beginPath(); ctx.arc(x, y, p.size, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = core; ctx.fillRect(x - p.size * .67, y - p.size * .79, .96, .74);
+      } else {
+        var trail = Math.min(t - p.born, p.bounce ? .014 : .052) * (1 - life);
+        ctx.strokeStyle = life < .48 ? edge : wet ? '#63cbe6' : '#ff732c';
+        ctx.lineWidth = p.size;
+        ctx.beginPath(); ctx.moveTo(x - p.vx * trail, y - p.vy * trail); ctx.lineTo(x, y); ctx.stroke();
+        ctx.fillStyle = life < .65 ? core : edge;
+        ctx.fillRect(x - p.size * .76, y - p.size * .76, p.size * 1.52, p.size * 1.52);
+      }
+    }
+    ctx.restore();
+  }
+  /* ---- Detonation and travelling pressure ---- */
+  // Split the outer bank along the same profiles that a drill can finish.
+  // The inner face has to be open. Leave structural rock, sealed ore, and
+  // the block currently under the drill alone. A second hit can open another
+  // face but only the normal clearing path can take the last piece.
+  function bombCraterRim(row, col) {
+    function split(r, c, dy, dx, dir, offset) {
+      var t = getTileObj(r, c);
+      if (!t || r < SKY_ROWS || tileAt(r - dy, c - dx) ||
+          (t.type !== 'dirt' && t.type !== 'stone') || t.pondBasin ||
+          (drilling && drilling.r === r && drilling.c === c)) return;
+      var old = t.bore, faces = Object.assign({}, old && old.faces);
+      if (faces[dir]) return;
+      var work = (t.type === 'dirt' ? .56 : .38) * (offset ? .66 : 1);
+      var part = work * (.86 + .22 * tileHash01(r, c, 846));
+      var progress = Math.max(old ? old.progress : 0, part);
+      var radius = 8.6 + tileHash01(r, c, 357) * 2;
+      faces[dir] = {v:offset * -3, radius:radius, feed:part * 30 - radius, bite:1, progress:part};
+      world[r][c] = Object.assign({}, t, {bore:{faces:faces, progress:progress}});
+      drillBoresDirty = true;
+      saveNoteRow(r);
+      drillBoreChanged(r, c);
+    }
+    for (var k = -1; k <= 1; k++) {
+      split(row + 2, col + k, 1, 0, 'd', -k);
+      split(row - 2, col + k, -1, 0, 'u', k);
+      split(row + k, col + 2, 0, 1, 'r', k);
+      split(row + k, col - 2, 0, -1, 'l', -k);
+    }
+  }
+
+  function bombQuiet() {
+    return combatReduceMotion || !!(window.SluiceOptions && SluiceOptions.lowFlash);
+  }
+
+  // All receivers, including the liquid shaders, use this same 96-ray
+  // aperture. Scan once per detonation after the cut, never once per
+  // grain. Skip empty cells and sample the actual mask inside a notch.
+  var BOMB_RAYS = 96;
+  function bombTrace(cx, cy, dx, dy, reach) {
+    var x = Math.floor(cx / TILE), y = Math.floor(cy / TILE);
+    var sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+    var tx = Math.abs(dx) < 1e-7 ? Infinity : ((x + (sx > 0 ? 1 : 0)) * TILE - cx) / dx;
+    var ty = Math.abs(dy) < 1e-7 ? Infinity : ((y + (sy > 0 ? 1 : 0)) * TILE - cy) / dy;
+    var stepX = TILE / Math.abs(dx), stepY = TILE / Math.abs(dy);
+    var d = 0;
+    while (d < reach) {
+      var t = tileAt(y, x);
+      if (t) {
+        if (!t.bore) return d;
+        for (var s = d + .01, end = Math.min(tx, ty, reach); s < end; s += .5)
+          if (!drillBoreOpenAt(y, x, cx + dx * s, cy + dy * s)) return s;
+      }
+      if (tx < ty) { d = tx; tx += stepX; x += sx; }
+      else { d = ty; ty += stepY; y += sy; }
+    }
+    return reach;
+  }
+
+  function bombWaveLimit(ex, dx, dy) {
+    var k = Math.round(Math.atan2(dy, dx) * (BOMB_RAYS / (2 * Math.PI)));
+    return ex.limits[k < 0 ? k + BOMB_RAYS : k];
+  }
+
+  // Also used by shader warm-up. No state changes and no sound here.
+  function buildExplosion(cx, cy, r, large, wet) {
+    var ex = {blast:true, cx:cx, cy:cy, large:large, wet:wet || 0, t:0, r:r,
+      reach:TILE * (large ? 5 : 3), travel:large ? .24 : .17, life:large ? .98 : .78,
+      limits:new Float32Array(BOMB_RAYS), struck:new WeakSet(), sparks:[], quiet:bombQuiet()};
+    ex.aperture = new Path2D();
+    for (var k = 0; k < BOMB_RAYS; k++) {
+      var a = k * 2 * Math.PI / BOMB_RAYS, x = Math.cos(a), y = Math.sin(a);
+      var d = ex.limits[k] = bombTrace(cx, cy, x, y, ex.reach);
+      // A sliver of reflected light on the stone at the end of each ray.
+      ex.aperture.lineTo(x * (d + 2.5), y * (d + 2.5));
+    }
+    ex.aperture.closePath();
+    bombIgnition(ex);
+    return ex;
+  }
+
+  function bombFire(ex, b) {
+    var large = ex.large, pan = sfxPanAt(ex.cx);
+    var distance = Math.hypot(player.x + PLAYER_W / 2 - ex.cx, player.y + PLAYER_H / 2 - ex.cy);
+    var close = Math.max(0, 1 - distance / (ex.reach * 1.85));
+    if (bombTune.SHAKE && !ex.quiet)
+      addTrauma((large ? .53 : .32) * bombTune.SHAKE * close);
+    if (!ex.quiet) player.tremor = Math.max(player.tremor || 0, close * (large ? 1 : .7));
+    if (close > .3 && !combatReduceMotion) _hapPulse(close * (large ? .92 : .51), .45, large ? 120 : 65);
+    var rate = 1 - .23 * ex.wet + (b.chained ? .08 : b.boomNow ? -.04 : 0);
+    sfxPlay(large ? 'bomb-large' : 'bomb-small', {pan:pan, rate:rate, gain:b.chained ? .82 : 1});
+    if (ex.wet > .25) sfxPlay('liquid-enter', {pan:pan, gain:.65, rate:.77});
+    else if (ex.cleared) sfxPlay(ex.stone ? 'drill-break-stone' : 'drill-break-dirt',
+      {pan:pan, gain:.49, rate:large ? .81 : 1.12});
+    bombPressure(ex, -1);
+  }
+
+  // Each charge or chip receives a single impulse even if carried along
+  // the front. Include the whole interior so a piece crossing the front
+  // between frames still gets its kick. A second blast can pick up the same piece and throw it again.
+  function bombSweep(ex, list, radius, kind) {
+    var rr = radius * radius;
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i], dx = p.x - ex.cx, dy = p.y - ex.cy, d2 = dx * dx + dy * dy;
+      if (d2 > rr || ex.struck.has(p)) continue;
+      var d = Math.sqrt(d2);
+      if (d > bombWaveLimit(ex, dx, dy)) continue;
+      ex.struck.add(p);
+      var fall = 1 - d / ex.reach, nx = d > 1 ? dx / d : 0, ny = d > 1 ? dy / d : -1;
+      if (kind === 'charge') {
+        if (fall < .09 || p.boomNow) continue;
+        // A very close stack fans apart in firing order. The shortened
+        // fuses stay distinct even when two sticks settled on the same lip.
+        var slot = ex.chainCount || 0;
+        ex.chainCount = slot + 1;
+        if (d < p.rad * 2) nx = slot % 2 ? -.59 : .59;
+        var kick = (ex.large ? 330 : 232) * fall * (1 - .42 * ex.wet);
+        if (bombAim && bombAim.charge === p) bombAim = null;
+        p.resting = false;
+        p.vx = Math.max(-460, Math.min(460, p.vx + nx * kick));
+        p.vy = Math.max(-335, Math.min(440, p.vy + (ny * .72 - .47) * kick));
+        p.angVel += nx * 10;
+        if (!p.chained) {
+          p.fuseT = Math.min(p.fuseT, .115 + .13 * (1 - fall) + Math.min(slot, 5) * .068);
+          p.chained = true;
+        }
+        continue;
+      }
+      var force = (ex.large ? 325 : 235) * fall * (1 - .33 * ex.wet);
+      if (kind === 'dust') {
+        p.cutting = true;
+        p.vx = (p.vx || 0) + nx * force * .72;
+        p.vy -= (.46 - .31 * ny) * force;
+        p.r1 *= 1.3;
+      } else {
+        // Vent down-facing fragments upward off the new crater floor.
+        // Light grit goes farther and settles before the heavy rubble.
+        var chip = kind === 'chip';
+        p.rest = p.stuck = false;
+        var lift = chip ? .52 + .54 * mineRand(0, 1) : .93;
+        var side = nx * .93 + mineRand(-.21, .21);
+        p.vx = Math.max(-510, Math.min(510, p.vx + side * force));
+        p.vy = Math.max(-510, Math.min(510, p.vy + (ny * .64 - lift) * force));
+        if (chip) p.vrot = side * 13;
+        p.maxT = Math.max(p.maxT, p.t + (chip ? .78 : .38) + .22 * fall);
+      }
+    }
+  }
+
+  function bombPressure(ex, prevT) {
+    var radius = Math.max(4, Math.min(1, ex.t / ex.travel) * ex.reach);
+    if (bombTune.CHAIN) bombSweep(ex, liveBombs, radius, 'charge');
+    bombSweep(ex, mineChips, radius, 'chip');
+    bombSweep(ex, mineGrit, radius, 'grit');
+    bombSweep(ex, mineDust, radius, 'dust');
+    // Loose cinders and gel droplets caught by a second detonation.
+    bombAirScatter(ex, jelloSplats, radius, 285);
+    bombAirScatter(ex, combatSparks, radius, 305);
+    for (var i = 0; i < explosions.length; i++) {
+      var other = explosions[i];
+      if (other !== ex && other.blast) bombAirScatter(ex, other.sparks, radius, 235);
+    }
+    bombWashPulse(ex, radius);
+    bombSlimePulse(ex, prevT);
+    bombAirPulse(ex, prevT);
+  }
+
+  function bombAdvance(ex, dt) {
+    var prevT = ex.t;
+    ex.t += dt;
+    if (prevT < ex.travel) bombPressure(ex, prevT);
+    // One delayed tail for the shower, independent of the number of
+    // particles or cut cells. No wall-clock callbacks while paused.
+    if (prevT < ex.travel && ex.t >= ex.travel && (ex.cleared || ex.wet > .3)) {
+      sfxPlay(ex.wet > .3 ? 'liquid-exit' : 'debris',
+        {pan:sfxPanAt(ex.cx), rate:ex.large ? .83 : 1.18, gain:ex.large ? .55 : .36});
+    }
+    bombSparkStep(ex, dt);
+  }
+
+  // The mill is a separate WebGPU world. When the leading edge catches
+  // its frame, jolt the rack once through its native material solver.
+  // The screen, pump and mats keep ownership of all the original parcels.
+  function bombWashPulse(ex, front) {
+    var b = washBed;
+    if (ex.hitRack || !b || !b.ready || !b.count || b.lifting || b.retired) return;
+    var x = ex.cx - sluiceAnchorX(), y = ex.cy - sluiceTop();
+    var dx = washClamp(x, WASH_LEFT, WASH_RIGHT) - x;
+    var dy = washClamp(y, 0, b.sump) - y;
+    var d = Math.hypot(dx, dy);
+    if (d > front || d > bombWaveLimit(ex, dx, dy)) return;
+    ex.hitRack = true;
+    var side = x < (WASH_LEFT + WASH_RIGHT) * .5 ? 1 : -1;
+    try { b.model.jolt(side * (ex.large ? 80 : 42) * (1 - d / ex.reach)); }
+    catch (e) { washFault(b, e); }
+  }
+  /* ---- Blast wind: the moving pressure front in open air ---- */
+
+  // One impulse per object per charge. A fast drop can cross the entire
+  // front between frames, reverse direction and meet it again. The set
+  // follows object identity through weather sorting and pool compaction.
+  function bombAirScatter(ex, pool, front, speed) {
+    var rr = front * front;
+    for (var i = 0; i < pool.length; i++) {
+      var p = pool[i], dx = p.x - ex.cx, dy = p.y - ex.cy;
+      var d2 = dx * dx + dy * dy;
+      if (d2 > rr || p.on === false || p.age < 0 || ex.struck.has(p)) continue;
+      var d = Math.sqrt(d2);
+      if (d > bombWaveLimit(ex, dx, dy)) continue;
+      ex.struck.add(p);
+      var fall = 1 - d2 / (ex.reach * ex.reach);
+      var strength = speed * fall * (ex.large ? 1 : 0.77);
+      var nx = d ? dx / d : 0, ny = d ? dy / d : -1;
+      // The fast rain streaks can turn right back up through a shower.
+      // They retain their mass and resume the ordinary terminal-speed law.
+      if (pool === rain.drops) {
+        p.vy *= 1 - 0.86 * fall;
+        strength *= 1 - p.size * 0.22;
+      }
+      if (pool === snow.grains) strength *= 1 - p.size * 0.32;
+      if (p.landed) p.landed = 0;
+      var cap = pool === rain.drops || pool === rocketSparks ? 850 : 540;
+      p.vx = Math.max(-cap, Math.min(cap, p.vx + nx * strength));
+      p.vy = Math.max(-cap, Math.min(cap, p.vy + (ny - 0.23) * strength));
+    }
+  }
+
+  // Bend each row of grass as the wave reaches its tips. Its own springs
+  // handle the rebound, including the crosswind and the rig's jet wash.
+  function bombAirSurface(ex, before, front) {
+    var dy = SKY_ROWS * TILE - 6 - ex.cy, dx, d, i;
+    if (Math.abs(dy) <= front && grassWindTune.enabled && gwFieldV && gwWorldRef === world) {
+      var start = Math.max(0, Math.ceil((ex.cx - front) / GRASS_WIND_CELL));
+      var end = Math.min(gwFieldLen - 1, Math.floor((ex.cx + front) / GRASS_WIND_CELL));
+      for (i = start; i <= end; i++) {
+        dx = i * GRASS_WIND_CELL - ex.cx;
+        d = Math.sqrt(dx * dx + dy * dy);
+        if (d <= before || d > front || d > bombWaveLimit(ex, dx, dy)) continue;
+        var gust = (dx < 0 ? -1 : 1) * (ex.large ? 35 : 26) * (1 - d / ex.reach);
+        gwFieldV[i] = Math.max(-36, Math.min(36, gwFieldV[i] + gust));
+      }
+    }
+
+    if (!treesTune.enabled || !treesBuilt || treesWorldRef !== world) return;
+    for (i = treesLowerBound(ex.cx - front); i < TREES.length; i++) {
+      var t = TREES[i];
+      if (t.x > ex.cx + front) break;
+      if (t.st !== 0) continue; // Missing roots already trigger a fall.
+      dx = t.x - ex.cx; dy = t.cy - ex.cy;
+      d = Math.sqrt(dx * dx + dy * dy);
+      if (d <= before || d > front || d > bombWaveLimit(ex, dx, dy)) continue;
+      var side = dx < 0 ? -1 : 1, force = (1 - d / ex.reach) * (ex.large ? 1 : 0.7);
+      t.angV += side * force * 2.1;
+      if (force > 0.28 && t.birdN > 0) treesLaunchBird(t);
+      if (t.kind === TREES_KIND_SNAG || combatReduceMotion) continue;
+      var n = Math.min(8, Math.round(force * treesTune.leafRate * 12));
+      for (var k = 0; k < n; k++) {
+        var seed = t.c * 37 + k, u = treesHash(seed), v = treesHash(seed + 17);
+        treesSpawnLeaf(t.x + (u - 0.5) * t.spr.w * 0.7, t.cy + (v - 0.5) * t.spr.h * 0.32,
+          side * (65 + 130 * u) * force, -(22 + 95 * v) * force, t.kind, seed);
+      }
+    }
+  }
+
+  // Ambient smoke and purchased exhaust run on different clocks and grids.
+  // Convert world impulses to each field's cell velocity. Only ambient air
+  // gets the new dust or steam, preserving the colour of the custom exhaust.
+  var bombSmokeFrame = -1, bombSmokeCount = 0;
+  function bombAirPuff(x, y, vx, vy, radius, density, wet) {
+    if (liquidWorldSolidAt(x, y)) return;
+    if (smokeFluidActive) {
+      var uv = smokeFluidWorldToUV(x, y);
+      if (!uv.inView) return;
+      var short = Math.min(smokeFluidDomainWorldW, smokeFluidDomainWorldH);
+      var scale = smokeDriver.config.SIM_RESOLUTION / (short * Math.max(0.02, smokeTune.sim_time_scale));
+      var rad = 100 * radius * radius / (smokeFluidDomainWorldH * Math.max(smokeFluidDomainWorldW, smokeFluidDomainWorldH));
+      var color = density ? { r: density * (1 - 0.22 * wet), g: density * (0.70 + 0.22 * wet), b: density * (0.46 + 0.54 * wet) } : SMOKE_ZERO_COL;
+      smokeDriver.splat(uv.uvX, uv.uvY, vx * scale, -vy * scale, color, rad);
+      smokeMarkActive();
+      if (rigExhaustAwake > 0 && rigExhaustAvailable()) {
+        scale = rigExhaustFluid.config.SIM_RESOLUTION / short;
+        rigExhaustFluid.splatVelocity(uv.uvX, uv.uvY, vx * scale, -vy * scale, rad);
+      }
+    } else if (fluidReady) {
+      var gx = (x - fluidGridX) / FLUID_CELL, gy = (y - fluidGridY) / FLUID_CELL;
+      var r = radius / FLUID_CELL;
+      fluidSplatDisc(fluidU, gx, gy, r, vx);
+      fluidSplatDisc(fluidV, gx, gy, r, vy);
+      if (density) {
+        fluidSplatDisc(fluidD, gx, gy, r, density * (1 - wet));
+        fluidSplatDisc(fluidT, gx, gy, r, density * (1 - wet));
+        fluidSplatDisc(fluidS, gx, gy, r, density * wet);
+      }
+    }
+    bombSmokeCount++;
+  }
+
+  function bombAirSmoke(ex, prevT) {
+    if (!devSmokeEnabled || PERF_DISABLE_SMOKE_FLUID || !smokeTune.enabled) return;
+    // Leave room in the smoke batch for thrust, wind and water in a chain.
+    if (bombSmokeFrame !== perfLive.frameId) { bombSmokeFrame = perfLive.frameId; bombSmokeCount = 0; }
+    var budget = isMobile ? 12 : 24;
+    if (bombSmokeCount >= budget) return;
+    var wet = ex.wet || 0, scale = ex.large ? 1 : 0.74;
+    if (prevT < 0) bombAirPuff(ex.cx, ex.cy, 0, -140 * scale, 19 * scale, 0.46, wet);
+    // Successive pairs of jets flare in opposite directions. The pressure
+    // solver curls them into rolls. At the outer edge the impulse moves
+    // existing dye only, except for the spray rising through a wet blast.
+    var rays = ex.large ? 8 : 6;
+    for (var pass = 0; pass < 2; pass++) for (var i = 0; i < rays && bombSmokeCount < budget; i++) {
+      var frac = (pass ? 0.46 : 0.11) + (i % 4) * (pass ? 0.085 : 0.034);
+      var at = ex.travel * frac;
+      if (at <= prevT || at > ex.t) continue;
+      var angle = (i + pass * 0.34) * Math.PI * 2 / rays - Math.PI * 0.5;
+      var nx = Math.cos(angle), ny = Math.sin(angle), dist = ex.reach * frac;
+      var room = bombWaveLimit(ex, nx, ny) - dist;
+      if (room < 3) continue;
+      var curl = (i % 2 ? -1 : 1) * 0.37;
+      var speed = (pass ? 136 : 248) * scale;
+      var density = pass ? Math.max(0, -ny) * wet * 0.14 : 0.21;
+      var radius = Math.min((pass ? 24 : 13) * scale, room + 4);
+      bombAirPuff(ex.cx + nx * dist, ex.cy + ny * dist,
+        (nx - ny * curl) * speed, (ny + nx * curl - 0.35) * speed, radius, density, wet);
+    }
+  }
+
+  function bombAirPulse(ex, prevT) {
+    if (bathMode || prevT >= ex.travel) return;
+    var before = ex.reach * prevT / ex.travel;
+    var front = ex.reach * Math.min(1, ex.t / ex.travel);
+    bombAirSmoke(ex, prevT);
+    if (weatherTune.enabled && !PERF_DISABLE_WEATHER) {
+      if (worldRainEnabled && !PERF_DISABLE_WATER) {
+        bombAirScatter(ex, rain.drops, front, 540);
+        bombAirScatter(ex, snow.grains, front, 490);
+      } else if (!worldRainEnabled && precipActive) {
+        bombAirScatter(ex, precipParts, front, 210);
+      }
+    }
+    bombAirScatter(ex, treeLeaves, front, 225);
+    bombAirScatter(ex, bombSparks, front, 385);
+    bombAirScatter(ex, rocketSparks, front, 430);
+    bombAirScatter(ex, rocketWake, front, 325);
+    bombAirScatter(ex, rocketWash, front, 290);
+    bombAirScatter(ex, skySlimeDust, front, 215);
+    bombAirSurface(ex, before, front);
+  }
+  /* ---- A pressure wave crossing a guest ----
+     A resident's near side folds in first. The pulse crosses the moving
+     lattice and leaves its springs to carry the recoil. Keep the hit marks
+     on this wave, so another charge can catch the guest in mid-flight. */
+  function bombSlimePulse(ex, prevT) {
+    if (bathMode || prevT >= ex.travel || (!jelloBodies.length && !skySlimes.length)) return;
+    var front = ex.reach * Math.min(1, ex.t / ex.travel);
+    var hits = ex.slimeHits || (ex.slimeHits = new WeakMap());
+    if (ENABLE_JELLO) for (var i = 0; i < jelloBodies.length; i++) {
+      var b = jelloBodies[i];
+      if (b._carried || b.bboxL > ex.cx + front || b.bboxR < ex.cx - front ||
+          b.bboxT > ex.cy + front || b.bboxB < ex.cy - front) continue;
+      bombGelPressure(ex, front, hits, b);
+    }
+    for (var j = 0; j < skySlimes.length; j++) {
+      var s = skySlimes[j];
+      if (hits.has(s)) continue;
+      var dx = s.x - ex.cx, dy = s.y - ex.cy, d = Math.hypot(dx, dy);
+      var edge = Math.max(0, d - s.r);
+      if (edge > front || edge >= bombWaveLimit(ex, dx, dy)) continue;
+      hits.set(s, true);
+      // Cross section grows with radius, mass with its square. Catch the
+      // lower flank of a sideways hit and impart a little forward roll.
+      var nx = d > 1 ? dx / d : 0, ny = d > 1 ? dy / d : -1;
+      var mass = SKY_SLIME_MASS * s.r * s.r / 625;
+      var kick = (ex.large ? 660 : 440) * (s.r / 25) * (1 - edge / ex.reach) / mass;
+      var lift = kick * Math.abs(nx) * 0.55;
+      // Cap a chain without braking a fast incoming visitor on a glancing hit.
+      var cap = Math.max(480, Math.hypot(s.vx, s.vy));
+      var vx = s.vx + nx * kick, vy = s.vy + ny * kick - lift;
+      var scale = cap / Math.max(cap, Math.hypot(vx, vy));
+      s.vx = vx * scale; s.vy = vy * scale;
+      s.spin = skySlimeClamp(s.spin + nx * lift * 0.5 / s.r, -12, 12);
+      s._impactNX = nx; s._impactNY = ny;
+      s.squashV = Math.min(5, s.squashV + kick * 0.015);
+      s.settled = false;
+      if (kick > 35) { skySlimePlayContact(s); skySlimeBlink(s); }
+    }
+  }
+
+  function bombGelPressure(ex, front, hits, b) {
+    var marked = hits.get(b);
+    var h = JELLO_H * jelloImpulseScale();
+    var shift = h / Math.max(0.02, JELLO_TIMESCALE);
+    var extent = Math.hypot(b.cx - ex.cx, b.cy - ex.cy);
+    var nx = extent > 2 ? (b.cx - ex.cx) / extent : 0;
+    var ny = extent > 2 ? (b.cy - ex.cy) / extent : -1;
+    var hit = false;
+    for (var k = 0; k < b.n; k++) {
+      if (marked && marked[k]) continue;
+      var dx = b.px[k] - ex.cx, dy = b.py[k] - ex.cy;
+      if (dx * dx + dy * dy > front * front) continue;
+      var d = Math.hypot(dx, dy);
+      if (d >= bombWaveLimit(ex, dx, dy)) continue;
+      var fall = 1 - d / ex.reach;
+      if (!marked) {
+        marked = new Uint8Array(b.n);
+        hits.set(b, marked);
+        jelloRippleInject(b, ex.cx, ex.cy, -fall * JELLO_RIPPLE_MAX, 4);
+        b.rippleCd = 0.08;
+        if (fall > 0.12) {
+          b._plyMs = performance.now();
+          surfaceSlimeDetach(b, 0.85);
+          jelloSfxWobble(fall);
+        }
+      }
+      marked[k] = 1;
+      // A broad shove plus local divergence keeps a point-blank blast
+      // from stretching the gel in opposite directions. History stores
+      // displacement per solver substep, not per displayed frame.
+      var impulse = (ex.large ? 385 : 265) * fall * shift;
+      var radial = 0.28 / Math.max(1, d);
+      b.ox[k] -= (0.72 * nx + radial * dx) * impulse;
+      b.oy[k] -= (0.72 * ny + radial * dy - 0.58 * Math.abs(nx)) * impulse;
+      hit = true;
+    }
+    if (hit) {
+      b.sleeping = false; b.sleepFrames = 0;
+      jelloClampVelocity(b, h);
+    }
+  }
+  // A disposable winter visit to the eastern lake. The ordinary pond,
+  // controls, inventory, drill and damage rules all stay live.
+  function bombPracticeStart() {
+    if (!SAVE_DISABLED || !/[?&]blasts=1(?:&|$)/.test(location.search)) return;
+    var shore = rainBasinSites()[2].left * TILE, ground = SKY_ROWS * TILE;
+    player.x = player.renderX = shore - PLAYER_W - 3;
+    player.y = player.renderY = ground - PLAYER_H;
+    player.vx = player.vy = 0;
+    player.onGround = true; player.dir = 1;
+    bombsSmall = 30; bombsLarge = 30;
+    p3.oreSales = MILL_TRADE;
+    money = 1200;
+    upgrades.scoopLevel = 1;
+    surfaceSlimeBuild(shore - 82, ground - 54, {hue:147, seed:.27});
+    surfaceSlimeBuild(shore - 155, ground - 43, {hue:283, seed:.69});
+    zoomMode = 'in';
+    resize(); cam.snap = true; updateCamera();
+    showMsg(isMobile ? 'Practice lake  ·  Tap Items for charges' : 'Practice lake  ·  1 small charge   2 large charge', false, {dur:6, key:'blast-practice'});
+  }
   /* ---- Shared rig contact silhouette ---- */
   // Scale the miner about the track contact. The tile movement box and
   // cutter dimensions stay in world units so the same tunnels still fit.
@@ -12806,16 +13461,48 @@
     liquidCellVY[c] += wakeVY;
   }
 
-  function liquidApplyExplosionGridWake(c, stepDt) {
+  function liquidChargeSpeed(ex) { return ex.large ? 355 : 250; }
+
+  // The pressure front kicks out the shoulders of a splash. The returning
+  // flow lifts a narrower column through the middle. Apply only the missing
+  // speed along each push, so a grain riding the front cannot accelerate
+  // every substep and a sideways current keeps moving. The CPU grid stores
+  // displacement per step in cells. Match chargePush in liquid-wgpu.js.
+  function liquidChargePush(c, ex, dx, dy, distance, stepDt, age) {
+    var q = distance / ex.reach;
+    var delay = age - q * ex.travel;
+    if (delay <= 0 || delay >= 0.16 || distance > bombWaveLimit(ex, dx, dy)) return;
+    var outward = delay < 0.05;
+    var pulse = outward ? 1 - Math.abs(delay - 0.025) / 0.025 : 1 - Math.abs(delay - 0.105) / 0.055;
+    var column = Math.max(0, 1 - Math.abs(dx) / (0.28 * ex.reach));
+    column *= column;
+    var nx = dx / Math.max(1, distance), ny = dy / Math.max(1, distance);
+    var powder = Math.min(1, liquidCellSnowMass[c] / liquidCellMass[c]);
+    var speed = liquidChargeSpeed(ex) * (1 - q) * (1 + q * 0.6) * (1 + 0.28 * powder);
+    var vx = speed * nx * (outward ? 1 : -0.41);
+    var vy = speed * (outward ? ny * 0.8 - 0.5 - column * (0.28 + 0.30 * ex.wet) : -0.3 - 0.3 * column);
+    var units = stepDt / LIQUID_CELL;
+    var dot = (liquidCellVX[c] * vx + liquidCellVY[c] * vy) / units;
+    var missing = Math.max(0, Math.min(1.25, 1 - dot / Math.max(1, vx * vx + vy * vy)));
+    var fraction = Math.min(1, pulse * (outward ? 72 : 24) * stepDt / LIQUID_TIMESCALE);
+    liquidCellVX[c] += vx * units * missing * fraction;
+    liquidCellVY[c] += vy * units * missing * fraction;
+  }
+
+  function liquidApplyExplosionGridWake(c, stepDt, backTime) {
     if (!explosions.length) return;
     var gx = (liquidCellGX[c] + 0.5) * LIQUID_CELL;
     var gy = (liquidCellGY[c] + 0.5) * LIQUID_CELL;
     for (var i = 0; i < explosions.length; i++) {
       var ex = explosions[i];
-      if (ex.t > 0.22) continue;
+      if (ex.t > (ex.blast ? ex.travel + 0.16 + backTime : 0.22)) continue;
       var dx = gx - ex.cx;
       var dy = gy - ex.cy;
       var d2 = dx * dx + dy * dy;
+      if (ex.blast) {
+        if (d2 < ex.reach * ex.reach) liquidChargePush(c, ex, dx, dy, Math.sqrt(d2), stepDt, ex.t - backTime);
+        continue;
+      }
       var r = ex.r * 1.15;
       if (d2 > r * r || d2 <= 0.0001) continue;
       var d = Math.sqrt(d2);
@@ -12866,7 +13553,7 @@
     return -1;
   }
 
-  function liquidUpdateGrid(stepDt) {
+  function liquidUpdateGrid(stepDt, blastBackTime) {
     if (!liquidGridCount) return;
     // v10.95 — pre-compute the 5 oil-vs-water lerp deltas + gravScale
     // once per call instead of per cell. Behaviour-neutral.
@@ -12958,7 +13645,7 @@
         var wallFriction = LIQUID_WALL_FRICTION + OIL_WFR_DLT * oilK2;
         if (hull) liquidApplyPlayerGridWake(c2, stepDt, hull);
         if (blowing) liquidApplyRocketGridWake(c2, stepDt, exhaustDir, nozzles);
-        liquidApplyExplosionGridWake(c2, stepDt);
+        liquidApplyExplosionGridWake(c2, stepDt, blastBackTime);
         if (jelloSplashWakes.length) liquidApplyJelloSplashGridWake(c2, stepDt);
         var selfSolid = liquidGridWorldSolid(cgx, cgy);
         if (selfSolid) {
@@ -14348,7 +15035,10 @@
       liquidSkyBoundariesCPU();
       _lts = performance.now(); liquidP2G(stepDt);          perfMark('liquids.P2G', _lts);
       _lts = performance.now(); liquidApplyGridPressure();  perfMark('liquids.pressure', _lts);
-      _lts = performance.now(); liquidUpdateGrid(stepDt);   perfMark('liquids.gridUpdate', _lts);
+      _lts = performance.now();
+      var remainder = LIQUID_FIXED_STEP ? liquidStepAcc : 0;
+      liquidUpdateGrid(stepDt, ((steps - s - 0.5) * stepDt + remainder) / LIQUID_TIMESCALE);
+      perfMark('liquids.gridUpdate', _lts);
       _lts = performance.now(); liquidG2P(stepDt);          perfMark('liquids.G2P', _lts);
       _lts = performance.now();
       // Skip frozen (off-screen) AND sleeping (settled, no motion) particles
@@ -27664,10 +28354,13 @@
   var trackBed = { y: 0, slope: 0, depth: 0, load: 0, sand: 0 };
   var trackGrainsNear = false;
 
-  function trackProbe(feet, travel) {
-    trackGrainsNear = false;
+  // A charge uses a narrower footprint and never changes the flag
+  // that asks the grain solver for more frequent rig contact samples.
+  function trackProbe(feet, travel, chargeX) {
+    var rig = chargeX === undefined;
+    if (rig) trackGrainsNear = false;
     if (!liquidCount || !snow.active || bathMode || lunarActive) return null;
-    var mid = player.x + PLAYER_W * .5;
+    var mid = rig ? player.x + PLAYER_W * .5 : chargeX;
     var left = (Math.floor(mid / trackPitch) - 5) * trackPitch;
     var top = Math.floor((feet - 18) / trackStep) * trackStep;
     var right = left + trackPitch * trackCols, bottom = top + trackRows * trackStep;
@@ -27692,7 +28385,7 @@
       count++;
     }
     if (count < 10 || nearest > feet + Math.max(0, travel) + 50) return null;
-    trackGrainsNear = true;
+    if (rig) trackGrainsNear = true;
     // The CPU grid resolves a wider particle ring than the GPU grain
     // solver. Account for its spacing at both the ground and the tread.
     var grid = !(liquidWGPU && liquidWGPU.simActive);
@@ -27741,9 +28434,10 @@
     // the foot of a slope, but never average down into a hole or across a
     // wall. A single tall grain column cannot hoist the hull by itself.
     var w = 0, wx = 0, wy = 0, wxx = 0, wxy = 0, load = 0, grit = 0, depth = 0;
+    var halfWidth = rig ? (grid ? 13.5 : 11.5) : 7.5;
     for (c = 1; c < trackCols - 1; c++) {
       var dx = left + (c + .5) * trackPitch - mid;
-      var weight = Math.max(0, Math.min(1, ((grid ? 13.5 : 11.5) - Math.abs(dx)) / 4));
+      var weight = Math.max(0, Math.min(1, (halfWidth - Math.abs(dx)) / 4));
       if (!weight) continue;
       var support = Math.max(trackY[c], Math.min(trackY[c - 1], trackY[c + 1]) - 2);
       if (support > feet + Math.max(0, travel) + 10) continue;
@@ -46140,6 +46834,7 @@
       mineDust.push({ x: cx + mineRand(-5, 5), y: cy + mineRand(-3, 3), vy: mineRand(-12, -22), delay:0,
         t:0, maxT: mineRand(0.18, 0.28), r: TILE * 0.12, r1: TILE * mineRand(0.25, 0.34), color: hi }); }
     if (mineDust.length > 80) mineDust.splice(0, mineDust.length - 80);
+    if (combatReduceMotion || (window.SluiceOptions && SluiceOptions.lowFlash)) return;
     if (P.flash > 0) mineFlashes.push({ kind:'flash', x:cx, y:cy, t:0, maxT: 0.10 + P.flash * 0.05, r: TILE * (0.45 + P.flash * 0.55),
       color: P.tint || '#eafcff', strength: P.flash, delay:0 });
     if (P.ring > 0) mineFlashes.push({ kind:'ring', x:cx, y:cy, t:0, maxT: 0.16 + P.ring * 0.06, r0: TILE * 0.25, r1: TILE * (0.8 + P.ring * 0.7),
@@ -56100,7 +56795,7 @@
     if (liquidCount >= LIQUID_MAX_PARTICLES - 4096) return false;
     // Use the last unobstructed point. The solver owns the splash, settling,
     // mixing, scoop transfer and rig interaction from here onward.
-    if (addLiquidParticle(0, x, y, p.vx * 0.55, Math.min(260, p.vy), RAIN_ORIGIN) < 0) return false;
+    if (addLiquidParticle(0, x, y, p.vx * 0.55, Math.max(-260, Math.min(260, p.vy)), RAIN_ORIGIN) < 0) return false;
     rain.waterCount++; rain.landed++;
     var lake = rainLakeAt(x, y);
     if (lake) { lake.rainCount = (lake.rainCount || 0) + 1; rain.lakeCount++; }
@@ -56130,13 +56825,14 @@
       }
       vy += (480 + p.size * 330 - vy) * Math.min(1, dt * 3);
       p.vx = vx; p.vy = vy;
-      var steps = Math.max(1, Math.ceil(Math.max(Math.abs(vx), vy) * dt / 3)), dx = vx * dt / steps, dy = vy * dt / steps;
+      // A pressure wave can turn a falling drop straight back at a roof.
+      var steps = Math.max(1, Math.ceil(Math.max(Math.abs(vx), Math.abs(vy)) * dt / 3)), dx = vx * dt / steps, dy = vy * dt / steps;
       var x1 = x + dx * steps, y1 = y + dy * steps, l = x < x1 ? x : x1, rt = x < x1 ? x1 : x, t = y < y1 ? y : y1, low = y < y1 ? y1 : y;
       var clear = low < open && l >= 2 && rt < sideR && low < bedTop && (rt < hl - 1 || l > hr + 1 || low < ht - 1 || t > hb + 1) &&
         Math.floor((low + 0.01) / 6) * across + Math.floor((rt + 0.01) / 6) < wetTop;
       if (clear && low + 1.5 >= 0) {
         var c0 = Math.floor((l - 0.01) / TILE), c1 = Math.floor((rt + 0.01) / TILE), r1 = Math.floor((low + 1.51) / TILE);
-        for (var r = Math.max(0, Math.floor((t + 1.49) / TILE)); r <= r1 && clear; r++) {
+        for (var r = Math.max(0, Math.floor((t + (vy < 0 ? -1.51 : 1.49)) / TILE)); r <= r1 && clear; r++) {
           var row = world[r];
           if (row) for (var c = c0; c <= c1; c++) if (row[c] !== null) clear = false;
         }
@@ -56152,7 +56848,7 @@
         var cut = false;
         c0 = Math.floor((l - 1) / TILE); c1 = Math.floor((rt + 1) / TILE);
         r1 = Math.floor((low + 1.5) / TILE);
-        for (r = Math.max(0, Math.floor((t - 1) / TILE)); r <= r1 && !cut; r++) {
+        for (r = Math.max(0, Math.floor((t - 1.5) / TILE)); r <= r1 && !cut; r++) {
           row = world[r];
           if (row) for (c = c0; c <= c1; c++) if (row[c] && row[c].bore) { cut = true; break; }
         }
@@ -56162,7 +56858,8 @@
         }
         for (var k = 0; k < steps; k++) {
           var nx = p.x + dx, ny = p.y + dy;
-          var solid = liquidWorldSolidAt(nx, ny + 1.5) || (cut && (liquidWorldSolidAt(nx, ny) ||
+          var solid = liquidWorldSolidAt(nx, ny + 1.5) || (vy < 0 && liquidWorldSolidAt(nx, ny - 1.5)) ||
+            (cut && (liquidWorldSolidAt(nx, ny) ||
             liquidWorldSolidAt(nx - 1, ny) || liquidWorldSolidAt(nx + 1, ny) || liquidWorldSolidAt(nx, ny - 1)));
           var wet = rainContactCount(rainCell(nx, ny)) >= 4;
           var rig = hull && rigHullContains(hull, nx, ny, 0);
@@ -83305,8 +84002,8 @@
     var k = def.key;
     if (k === 'teleporter') return 'One trip to the pumps with your cargo. ' + use;
     if (k === 'balloon') return 'Giant airbags. Drop from any height and bounce off the bottom unhurt. ' + use;
-    if (k === 'bombSmall') return 'A single charge. Blasts one tile under the rig. ' + use;
-    if (k === 'bombLarge') return 'A full bundle. Blasts a 3x3 hole. ' + use;
+    if (k === 'bombSmall') return 'Cuts one block. ' + use + (isMobile ? ' Tap' : ' Click') + ' to fire early or drag to throw.';
+    if (k === 'bombLarge') return 'Clears 3×3 and cracks the rim. Hard impacts fire it early. ' + use;
     if (k === 'reserveFuel') return 'Adds ' + RESERVE_FUEL_REFILL + ' L when the tank runs dry. Carry up to ' + RESERVE_FUEL_MAX + '.';
     return '';
   }
@@ -109757,6 +110454,7 @@
         }
       } else init();
       sluicePreviewStart();
+      bombPracticeStart();
       syncFireplacePresetPanel();
       track('game_started');
       prepareLoadingAssets();
