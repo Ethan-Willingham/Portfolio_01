@@ -5,11 +5,14 @@ the rig, weather and ponds. Ore refinement stays disabled.
 
 ## Play
 
-Sell $150 of ore at the store to unlock the grate and the earth bin. Older
-valleys with the mill already open keep access. Fly left from the red store.
-The small striped grate beside the high tank is a one-way landing. Fly up
-through it and descend onto it. Down drops through. Wide zoom frames the rack
-on landing. Close zoom remains available for following individual grains.
+Fly left from the red store. The striped grate beside the high tank
+supports the rig from day one. Fly up through it and descend onto it.
+The tracks brake on contact, even during a diagonal descent. If you held
+Down to land, release it and press again to drop through. Wide zoom frames
+the rack on landing. Close zoom lets you follow individual grains.
+
+Sell $150 of ore at the store to unlock the controls and the earth bin.
+Older valleys with the mill already open keep access.
 
 1. Fit the $65 Scoop in the Workshop. Press F or tap Scoop to switch tools,
    then drive over a pond to collect water. Land and press P, tap Fill tank
@@ -23,10 +26,12 @@ on landing. Close zoom remains available for following individual grains.
    through the demo's flow settings in 25% steps from off through 150%.
    The starting setting is 50%. This changes the amount of water admitted,
    leaving gravity, time and the velocity at the mouth alone.
-4. Watch the live count at the riffles. Grains can settle, wash loose and
-   settle again. When the hopper is empty, lift the mats with P or the
-   platform button. Lifting clears the rack and fixes the pan contents.
-   Use Finds to inspect the catch. Collect pays once. Misses return to
+4. Watch the count in the grooves. Grains can settle, wash loose and
+   settle again. After the hopper empties, choose Clean out with P or the
+   platform button. The valve shuts, the trays drain briefly and the mats
+   tip toward you in sequence. Gold and sand slide into the long pan below.
+   The valve returns to its previous setting when the mats reset. Use
+   Finds to inspect the catch. Collect pays once. Misses return to
    storage with their identities intact. Each catch earns 3 L in the separate
    spillway cistern up to capacity. Y releases that reward over the shaft.
 5. The rack starts with three trays. Between loads, add a fourth for $450
@@ -60,19 +65,31 @@ use the demo's densities and contact rules. There is no prescribed speed
 along a tray, timed recovery, or forced transit to the next tray.
 
 Each 288-unit aluminum run has a grade of 0.128 and three raised 6 by 6
-riffles. The solver reflects alternating beds and uses the same geometry
-as the drawing. The end frame contains splashes. Below the last opening,
+riffles. Five smaller rubber ribs, each 2 units wide and 3 high, sit
+around each riffle. Water and grains collide with all six bars. The solver
+reflects alternating beds and uses the same geometry as the drawing. The end frame contains splashes. Below the last opening,
 the screen intercepts parcels. The pump credits the tank as each water
 parcel reaches the screen. The tank and return pipe use volume accounting.
 The game divides the 30 L charge into 18,000 parcels. Flow can surge or
 pause if the tank empties before water returns. Closing the inlet leaves
 liquid already on the rack free to drain or pool.
 
-The display samples a delayed position mirror. On Lift mats, the game takes
-an exact GPU snapshot with the demo's `wss-sluice-transfer.js`. It counts
-minerals within one riffle height of the bed and 20 units of either side
-of each ridge. The cleanout and payout are game rules. The only automatic
-removals before cleanout are particles reaching the bottom screen.
+The live count samples a delayed position mirror. Clean out shuts the
+inlet for 0.85 seconds before taking an exact GPU snapshot with the demo's
+`wss-sluice-transfer.js`. The mat carries only grains in the five open
+grooves per riffle, up to the 3-unit rib height. The remaining grains drain
+over the underlying tray or return to storage when the rack resets.
+
+The demo models a side section, so a grain has no measured position
+across the tray. For the sideways motion the game assigns each lifted
+grain a repeatable position across the 44-unit width. Each insert rotates
+75 degrees about its near rail. A fixed 120 Hz step applies gravity,
+friction, groove walls, a hinged lip and bounces against the folded pan.
+The hinge mechanism sets the angle. A mineral enters the pan count on
+impact. Real operators [rinse the mats and pan the concentrate](https://www.pioneermining.com/guides/sluicing-101/).
+Here Collect handles that last separation. The native solver keeps the
+water and loose sediment moving throughout the turn.
+
 The rack keeps running off screen. Pausing, inactivity, portrait mode and
 scenes that suspend the valley stop the clock. There is no offline progress.
 
@@ -114,6 +131,7 @@ node tools/test-sluice-paydirt.cjs
 node tools/test-sluice-paydirt-save.cjs
 node tools/test-sluice-depot.cjs
 node tools/sluice-footing-check.mjs
+node tools/sluice-deck-smoke.cjs
 node tools/sluice-paydirt-smoke.mjs
 PAD_ONLY=1 node tools/sluice-paydirt-smoke.mjs
 LAYOUT_ONLY=1 node tools/sluice-paydirt-smoke.mjs

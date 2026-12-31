@@ -28,12 +28,14 @@ vm.runInContext(`(function(Math) {
   ${ores[0]}
   ${read('171-pay-dirt.js')}
   ${read('171-wash-flow.js')}
+  ${read('171-wash-turn.js')}
   ${read('174-sluice-station.js')}
   Object.assign(this, { PAYDIRT_DEPTHS, PAYDIRT_TYPES, WASH_CAPACITY, WASH_RESERVE, WASH_MAX,
     paydirtAdvance, paydirtCapacity, paydirtClaim, paydirtCollect, paydirtDeposit, paydirtForTile,
     paydirtLoseHeld, paydirtRawCount, paydirtReset, paydirtRestore, paydirtRetry, paydirtSave,
     paydirtStart, paydirtStored, paydirtType, paydirtUsed, sluiceAddTray, sluiceStationAction,
     washAdd, washCount, washEmpty, washFinish, washLots, washPrice, washResolve, washScreen, washSum,
+    washFeed, washMatCell, washTurnBegin, washTurnStep,
     installBedFixture: function(model) {
       washBed=washCreate();
       washBed.model=model;
@@ -181,6 +183,71 @@ c.washScreen(screen,screenBatch);
 assert.equal(screen.head,c.WASH_RESERVE);
 assert.equal(screen.returned,2);
 assert.equal(screen.slots[0],keptGrain);
+
+// Check every pocket from both directions and at different frame rates.
+// During transfer the native bed owns the loose grain and the water.
+function exerciseTurn(trays,fps) {
+  charge(1729); c.paydirt.trays=trays; c.paydirt.stored.shale=trays*15+1;
+  var p=c.paydirtStart(), b=c.washBed, heights=[], positions=[];
+  b.gpu={prepareMaterialState(){},dispose(){}};
+  b.model={setCascadeMats(height){heights.push(+height);}};
+  b.fields=[];
+  function place(grain,x,y) {
+    positions.push(x,y,0,0);
+    b.slots.push(grain);b.count++;
+    if (grain) b.grains++; else b.head--;
+  }
+  b.trays.forEach(function(t,tier) {
+    for (var j=0;j<3;j++) {
+      var bar=77+82*j;
+      function probe(offset,height) {
+        var u=bar+offset;
+        return [t.x+t.dir*u,t.y+.128*u-height];
+      }
+      for (var offset of [-19,-11,-3,10,19]) {
+        var at=probe(offset,1.25);
+        assert.equal(c.washMatCell(b,...at).tier,tier);
+        assert.equal(c.washMatCell(b,...probe(offset,3.2)),null);
+        place(b.queue[b.count],...at);
+      }
+      for (offset of [-26,-23,-15,-7,3,15,23,26]) {
+        assert.equal(c.washMatCell(b,...probe(offset,1.25)),null);
+      }
+    }
+  });
+  place(b.queue.at(-1),100,20);
+  place({item:-1},111,60+.128*58-1);
+  place(null,100,20);
+  var money=c.money;
+  c.washTurnBegin(b,p,{positions});
+  var n=b.clean.grains.length;
+  assert.equal(n,trays*15+1);
+  assert.equal(b.count,2);
+  assert.equal(heights[0],0);
+  var pile=b.clean.grains,depth=pile.map(q=>q.d),fall=false;
+  for (var frame=0;b.clean && frame<fps*9;frame++) {
+    c.washTurnStep(b,p,1/fps);
+    if (frame===fps) assert.deepEqual(pile.map(q=>q.d),depth,'static friction holds the tilted load');
+    fall=fall || pile.some(q=>q.stage===1);
+    assert.equal(c.washCount(p,true),pile.filter(q=>q.stage===2 && q.g.item>=0).length);
+    assert.equal(c.money,money);
+  }
+  assert(fall && pile.every(q=>q.stage===2 && q.rest));
+  assert.equal(b.count,1);
+  assert.equal(b.head+1,c.WASH_RESERVE);
+  assert.equal(heights.at(-1),1);
+  assert.equal(p.status,'ready');
+  assert.equal(c.washCount(p,true),n-1);
+  assert.equal(c.washSum(p.missed),1);
+  // Device recovery between final impact and the end of the return stroke.
+  var value=p.value;
+  assert(value>0);
+  p.value=0;p.status='washing';
+  c.washFeed(p);
+  assert.equal(p.status,'ready');
+  assert.equal(p.value,value);
+}
+for (var tiers of [3,4,5]) for (var fps of [15,30,60,144]) exerciseTurn(tiers,fps);
 
 // Exercise the same fill, dump, collect and upgrade actions as the landing.
 c.paydirtReset(); c.paydirt.seed=1729;

@@ -16,7 +16,7 @@
   function washCreate() {
     var b={head:WASH_RESERVE,returned:0,count:0,grains:0,seq:0,ops:[],slots:[],a:{},
       hits:[],caught:[],trays:[],queue:[],feedList:[],fed:0,feed:0,done:0,seed:paydirt.seed,
-      spout:{x:WASH_LEFT+15,y:16},inlet:90,ready:false,starting:false,lifting:false,
+      spout:{x:WASH_LEFT+15,y:16},inlet:90,ready:false,starting:false,lifting:false,rinse:0,clean:null,pan:null,
       retired:false,error:null,clock:0,readGen:0,gpu:null,model:null};
     for (var i=0;i<paydirt.trays;i++) {
       b.trays.push(washGeometry(i)); b.hits.push(0); b.caught.push(0);
@@ -130,7 +130,8 @@
   }
   function washFeed(p,inlet) {
     var b=washBed || (washBed=washCreate());
-    b.inlet=washClamp(inlet || 90,84,126);
+    b.inlet=washClamp(inlet || 104,65,156);
+    b.pan=null;
     b.queue.length=0; b.fed=b.done=b.feed=b.feedList.length=0;
     b.caught.fill(0);
     b.lots=washLots(p);
@@ -138,7 +139,9 @@
     b.lots.forEach(function(lot) {
       remaining+=lot.count-washSum(lot.pan)-(lot.missed ? washSum(lot.missed) : 0);
     });
-    if (!remaining) { p.status='ready'; return; }
+    // A device can be lost after the final impact but before the mats
+    // have folded back. Rebuild that completed quote on a water retry.
+    if (!remaining) { washFinish(b,p); return; }
     // Small loads have one inclusion per scoop. Pack large historic stocks
     // by type and grade, so a packet can never contain two different items.
     b.lots.forEach(function(lot,k) {
@@ -179,22 +182,15 @@
     washTotals(p);p.status='ready';p.progress=1;paydirt.revision++;
     saveNow('sluice-ready');
   }
-  // Read-only measurement. The bed never edits velocity or removes a
-  // mineral at a crest. Loose grains can settle or be swept away again.
+  // An observation of the native grain positions, never a catch force.
   function washPocket(b,x,y) {
-    for (var i=0;i<b.trays.length;i++) {
-      var t=b.trays[i],s=(x-t.x)*t.dir,h=t.y+s*WASH_SLOPE-y;
-      if (s<0 || s>WASH_RUN || h<0 || h>WASH_RIFFLE_HEIGHT) continue;
-      var bar=Math.floor((s-WASH_RIFFLE_START+WASH_RIFFLE_STEP*.5)/WASH_RIFFLE_STEP);
-      var dx=s-(WASH_RIFFLE_START+bar*WASH_RIFFLE_STEP);
-      if (bar>=0 && bar<3 && dx>=-20 && dx<=WASH_RIFFLE_WIDTH+20) return i;
-    }
-    return -1;
+    var cell=washMatCell(b,x,y);
+    return cell ? cell.tier : -1;
   }
   function washScreen(b,p) {
     if (b.readGen===b.gpu.readbackApplyGen) return;
     b.readGen=b.gpu.readbackApplyGen;
-    var wet=[0,0,0,0,0],active=p && p.status==='washing';
+    var wet=[0,0,0,0,0],active=p && p.status==='washing' && !b.clean;
     if (active) b.caught.fill(0);
     for (var i=b.count-1;i>=0;i--) {
       var g=b.slots[i],y=b.a.y[i];
@@ -213,25 +209,18 @@
     }
     for (i=0;i<b.hits.length;i++) b.hits[i]=Math.max(wet[i],b.hits[i]);
   }
-  async function washLift(b,p) {
-    if (!b.ready || b.lifting || b.fed<b.feedList.length || p.status!=='washing') return;
+  function washLift(b,p) {
+    if (!b.ready || b.rinse || b.clean || b.lifting || b.fed<b.feedList.length || p.status!=='washing') return;
+    // Close the supply and allow loose material to continue downstream.
+    b.rinse=.85;
+  }
+  async function washTakeMats(b,p) {
     b.lifting=true;
     try {
-      // Match the demo's explicit cleanout transfer. Freeze just this grid
-      // for one exact GPU snapshot. Remove grains only when clearing the rack.
       b.gpu.prepareMaterialState();
       var s=await window.WSSSluiceTransfer.capture(b.gpu,{x:0,y:0,width:WASH_W,height:WASH_H});
       if (b.retired || b!==washBed || p!==paydirt.pending) return;
-      b.caught.fill(0);
-      for (var i=b.count-1;i>=0;i--) {
-        var g=b.slots[i];
-        if (!g) continue;
-        var tier=washPocket(b,s.positions[i*4],s.positions[i*4+1]);
-        washResolve(b,p,g,tier>=0,tier);
-        washRemove(b,i);
-      }
-      b.gpu.prepareMaterialState();
-      washFinish(b,p);
+      washTurnBegin(b,p,s);
     } catch(error) {
       washFault(b,error);
     } finally {b.lifting=false;}
@@ -243,7 +232,7 @@
     var h=b.count ? Math.max(0,gpu.simulationClock-b.clock) : dt*1.55;
     b.clock=gpu.simulationClock;
     var tap=window.WSSWaterFeed;
-    if (paydirt.valve) tap.pour(b.spout,h,tap.machineRate*paydirt.valve/100,12,0,110,b.head,250,8,null,b.waterIn);
+    if (paydirt.valve && !b.rinse && !b.clean) tap.pour(b.spout,h,tap.machineRate*paydirt.valve/100,12,0,110,b.head,250,8,null,b.waterIn);
     if (p && p.status==='washing') {
       p.elapsed+=dt;
       b.feed+=h*b.grainRate;
@@ -255,6 +244,11 @@
       p.progress=b.done/b.queue.length;
     }
     gpu.update(dt);
+    if (b.clean) washTurnStep(b,p,dt);
+    else if (b.rinse>0) {
+      b.rinse=Math.max(0,b.rinse-dt);
+      if (!b.rinse) washTakeMats(b,p);
+    }
     if (gpu.materialStateError || !gpu.simActive || !gpu.renderActive)
       throw Error(gpu.materialStateError || 'WebGPU liquid device lost');
   }
@@ -269,7 +263,7 @@
       // Short inlet batches keep every pour inside the open nozzle even
       // on long frames. The native fixed-step accumulator owns the clock.
       var n=Math.max(1,Math.ceil(dt/.025));
-      for (var i=0;i<n;i++) washTick(b,p,dt/n);
+      for (var i=0;i<n && !b.lifting;i++) washTick(b,p,dt/n);
     } catch(error) {washFault(b,error);}
     return !!(p && p.status==='ready');
   }

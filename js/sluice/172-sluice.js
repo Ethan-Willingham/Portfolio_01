@@ -3,7 +3,8 @@
     return DECK_ROW*TILE - washScreenY(paydirt ? paydirt.trays : 3) - 26;
   }
   function sluicePlatform() {
-    return millOpenForTrade() ? {x:sluiceAnchorX()+47,y:sluiceTop(),w:86} : null;
+    // The grate supports the rig even before the store reopens the sluice.
+    return {x:sluiceAnchorX()+44,y:sluiceTop(),w:120};
   }
   function drawSluice() {
     var hx = sluiceAnchorX(), groundY = DECK_ROW * TILE;

@@ -109,7 +109,7 @@
 
     if (money > 0) st.earnedCash = true;
     if (st.earnedCash && onboardingShopUp()) st.visitedShop = true;
-    if (playerOnSluicePlatform()) st.visitedSluice = true;
+    if (playerOnSluicePlatform() && millOpenForTrade()) st.visitedSluice = true;
 
     // Once a line starts, its clock keeps running behind other panels.
     // Wall time also expires it across pause, which stops the RAF loop.

@@ -60,11 +60,12 @@
     return playerOverChimneyCap(px) &&
            Math.abs(py + PLAYER_H - chimneyCapTopY()) <= 2;
   }
-  // The rig's centre of mass must be over the deck. Both the landing
-  // sweep and the sluice controls use the same physical contact area.
-  function sluiceDeckUnder(px) {
-    var deck = sluicePlatform(), x = px + PLAYER_W / 2;
-    return deck && x >= deck.x && x <= deck.x + deck.w ? deck : null;
+  // Use the same tread footprint for a ledge as for solid ground.
+  var PLAYER_FOOT_OFFSETS = [4, PLAYER_W / 2, PLAYER_W - 4];
+  function sluiceDeckUnder(px, deck) {
+    deck = deck || sluicePlatform();
+    return px + PLAYER_FOOT_OFFSETS[2] >= deck.x &&
+           px + PLAYER_FOOT_OFFSETS[0] <= deck.x + deck.w ? deck : null;
   }
   function playerRestingOnSluice(px, py) {
     if (py + PLAYER_H >= DECK_ROW * TILE) return false;
@@ -84,9 +85,19 @@
   function chimneyCapCatch(px, oldY, newY) {
     return playerOverChimneyCap(px) ? rigLedgeCatch(chimneyCapTopY(), oldY, newY) : null;
   }
+  function catchSluiceDeck(oldX, newY) {
+    if (player.y + PLAYER_H >= DECK_ROW * TILE || player.vy < 0) return null;
+    var deck = sluicePlatform(), y = rigLedgeCatch(deck.y, player.y, newY);
+    if (y === null) return null;
+    // On a diagonal descent test the tread at the instant it reaches
+    // the grate. Once seated, keep the full horizontal drive step.
+    var x = player.x;
+    if (y > player.y) x = oldX + (x - oldX) * ((y - player.y) / (newY - player.y));
+    if (!sluiceDeckUnder(x, deck)) return null;
+    player.x = x;
+    return y;
+  }
 
-  // v23.33 — hoisted out of playerHasFootSupport; the offsets are constant.
-  var PLAYER_FOOT_OFFSETS = [4, PLAYER_W / 2, PLAYER_W - 4];
   function playerHasFootSupport(px, py) {
     if (chimneyCapDropT <= 0 && (playerRestingOnChimneyCap(px, py) || playerRestingOnSluice(px, py))) {
       return true;

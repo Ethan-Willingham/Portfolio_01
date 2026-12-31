@@ -35,7 +35,7 @@
   }
   function sluiceGuide() {
     var deck=sluicePlatform();
-    if (!deck) return millClosedHint();
+    if (!millOpenForTrade() || !deck) return millClosedHint();
     if (paydirt.water<WASH_CAPACITY && !siphon.tank[0] && !paydirt.pending) {
       if (!upgrades.scoopLevel) return siphonShopHint();
       return (isMobile?'Tap Scoop':'F to scoop')+'  ·  Bring '+Math.ceil((WASH_CAPACITY-paydirt.water)/100)+' L of pond water to the high grate left of town.';
@@ -66,6 +66,7 @@
     var p=paydirt.pending;
     if (p && p.status==='ready') {
       if (sluiceStationDOM && !sluiceStationDOM.log.hidden) sluiceFinds(true);
+      if (washBed) washBed.pan=null;
       var result=paydirtClaim(), missed=washCount(result,false)-washCount(result,true);
       sfxPlay(result.value ? 'sell-total' : 'ui-open');
       if (sluicePreview && SAVE_DISABLED && !paydirtUsed()) sluicePreviewLoad();
@@ -126,7 +127,7 @@
     var p=paydirt.pending, lines=[];
     if (p) {
       if (p.status==='washing') {
-        lines.push('Lift mats to keep minerals by the ridges.\nThe rest returns to storage.');
+        lines.push('Clean out tips the ribbed mats into the pan.\nLoose material returns to storage.');
       } else lines.push('In the pan');
       var catches={};
       p.results.forEach(function(row) {
@@ -160,18 +161,21 @@
     var cost=sluiceUpgradeCost();
     var b=washBed, error=full && b && b.error;
     var starting=full && !(b && b.ready), pouring=p && b && b.fed<b.feedList.length;
+    var turning=b && (b.rinse || b.lifting || b.clean);
+    var motion=b && b.clean ? (b.clean.close>=0?'Resetting':'Tipping') : 'Draining';
     var label=ready?'Collect $'+p.value.toLocaleString():!full?'Fill tank':
-      error?'Retry water':starting?'Starting water':p?(b.lifting?'Lifting':pouring?'Dumping':'Lift mats'):
+      error?'Retry water':starting?'Starting water':p?(turning?motion:pouring?'Dumping':'Clean out'):
       n?'Dump '+n+(n===1?' scoop':' scoops'):sluicePreview?'Try another load':'Bin empty';
     p3Text(d.action.firstChild,label);
-    d.action.disabled=!!(full && !ready && !error && (starting || pouring || b.lifting || (!n && !p && !sluicePreview)));
+    d.action.disabled=!!(full && !ready && !error && (starting || pouring || turning || (!n && !p && !sluicePreview)));
     p3Text(d.title,paydirt.trays+' trays  ·  '+(full?'30 L':Number((paydirt.water/100).toFixed(1))+' / 30 L'));
     p3Text(d.detail,ready?washCount(p,true)+' / '+washCount(p,false)+' caught':
-      error?'WebGPU required':starting?'Tank full':p?washSum(b.caught)+' in riffles':
+      error?'WebGPU required':starting?'Tank full':p?(b.clean?washCount(p,true)+' in pan':washSum(b.caught)+' in grooves'):
       full ? (!paydirt.valve?'Valve closed':n?'Water running':'Drill for earth') : siphon.tank[0] ? Math.ceil(siphon.tank[0]/100)+' L aboard' :
       upgrades.scoopLevel ? 'Scoop pond water' : 'Scoop $'+shop.scoop[0]+' at store');
     d.valve.hidden=!full || !!error;
-    p3Text(d.valve,'Valve '+(paydirt.valve?paydirt.valve+'%':'off'));
+    d.valve.disabled=!!turning;
+    p3Text(d.valve,'Valve '+(!turning && paydirt.valve?paydirt.valve+'%':'off'));
     d.add.hidden=!!p || paydirt.trays>=5;
     d.add.disabled=money<cost;
     p3Text(d.add,'+ Tray  $'+cost.toLocaleString());

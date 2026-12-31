@@ -70,7 +70,7 @@
     // A plain sheet-metal reservoir, sight glass, downturned outlet and
     // grated landing. The spout mouth is the water source at local y=16.
     var tap=WASH_LEFT+15;
-    beam(1,5,134,5,9);
+    beam(1,5,164,5,9);
     beam(3,8,left,35,5);
     plate(0,-42,43,43);
     rect(2,-40,39,39,alloy);
@@ -79,11 +79,11 @@
     for (i=0;i<6;i++) rect(32,-35+i*5.6,i%5?4:7,1,steel);
     pipe([35,0,35,9,tap,9,tap,16],8);
     plate(tap-13,12,26,4);
-    plate(47,0,86,8);
-    for (i=50;i<132;i+=5) rect(i,2,3,4,edge);
-    if (!open) rect(47,0,86,7,edge);
-    for (i=48;i<130;i+=6) {
-      if (open && i>59 && i<119) continue;
+    plate(44,0,120,9);
+    for (i=46;i<162;i+=5) rect(i,2,3,5,edge);
+    if (!open) rect(44,1,120,6,edge);
+    for (i=46;i<161;i+=6) {
+      if (open && i>60 && i<148) continue;
       c.fillStyle=open?'#e9b249':'#b05d42';
       c.beginPath(); c.moveTo(i,6); c.lineTo(i+3,1);
       c.lineTo(i+6,1); c.lineTo(i+3,6); c.fill();
@@ -101,11 +101,11 @@
       rect(0,0,WASH_RUN,4.5,alloy);
       rect(0,0,WASH_RUN,1.3,lip);
       rect(0,3.5,WASH_RUN,1,light);
-      for (var j=0;j<3;j++) {
-        var start=WASH_RIFFLE_START+j*WASH_RIFFLE_STEP;
-        rect(start,-WASH_RIFFLE_HEIGHT,WASH_RIFFLE_WIDTH,WASH_RIFFLE_HEIGHT,alloy);
-        rect(start,-WASH_RIFFLE_HEIGHT,WASH_RIFFLE_WIDTH,1,lip);
-        rect(start+WASH_RIFFLE_WIDTH-1,-WASH_RIFFLE_HEIGHT,1,WASH_RIFFLE_HEIGHT,steel);
+      // Bearing blocks on the front rail carry the removable screen.
+      for (var j=0;j<4;j++) {
+        var hinge=6+j*92;
+        plate(hinge-4,1,9,6);
+        rect(hinge-1,2,3,3,edge);rect(hinge,2,1,1,lip);
       }
       c.restore();
     }
@@ -124,6 +124,10 @@
       ctx.fillStyle='#318ea7'; ctx.fillRect(8,-7-28*fill,21,28*fill);
       ctx.fillStyle='#96daea'; ctx.fillRect(8,-7-28*fill,21,1);
     }
-    if (b) washDrawNative(ctx,b);
+    if (!b || !b.clean) washDrawRibs(ctx,count);
+    if (b) {
+      washDrawNative(ctx,b);
+      if (b.clean || b.pan) washDrawTurn(ctx,b);
+    }
     ctx.restore();
   }

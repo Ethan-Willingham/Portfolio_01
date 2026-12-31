@@ -258,9 +258,10 @@ fn jolt(@builtin(global_invocation_id) id:vec3<u32>){
 // The drawn downhill bed and these collision polygons have identical vertices.
 // Grid traction and swept particle contacts use outward polygon normals,
 // including the sloped floor. There is no tile staircase underneath the bed.
-var BED_GEOMETRY=/* wgsl */ `
+var BED_HEIGHT=/* wgsl */ `
 fn bedY(x:f32)->f32{return cfg.bed.y+(x-cfg.bed.x)*(cfg.bed.w-cfg.bed.y)/(cfg.bed.z-cfg.bed.x);}
-fn bedCount()->u32{return u32(cfg.bedOther.y)+select(0u,u32(cfg.bedOther.w),cfg.bedOther.z>0.5);}
+`;
+var BED_PLANKS=/* wgsl */ `fn bedCount()->u32{return u32(cfg.bedOther.y)+select(0u,u32(cfg.bedOther.w),cfg.bedOther.z>0.5);}
 fn bedVertex(k:u32,e:u32)->vec2<f32>{
  if(cfg.bedOther.z>0.5&&k>u32(cfg.bedOther.y)){
   let pair=cfg.cleanup[(k-u32(cfg.bedOther.y)-1u)*2u+e/2u];
@@ -273,7 +274,8 @@ fn bedVertex(k:u32,e:u32)->vec2<f32>{
  if(e==2u){return vec2<f32>(x1,bedY(x1)+depth);}
  return vec2<f32>(x0,bedY(x0)+depth);
 }
-struct BedDistance {distance:f32,normal:vec2<f32>};
+`;
+var BED_DISTANCE=/* wgsl */ `struct BedDistance {distance:f32,normal:vec2<f32>};
 fn bedDistance(k:u32,p:vec2<f32>)->BedDistance{
  var inside=true;var best=1e20;var normal=vec2<f32>(0.0,-1.0);var faceNormal=normal;
  for(var e=0u;e<4u;e++){
@@ -284,7 +286,8 @@ fn bedDistance(k:u32,p:vec2<f32>)->BedDistance{
  }
  if(inside){return BedDistance(-best,faceNormal);}return BedDistance(best,normal);
 }
-fn bedSolid(p:vec2<f32>)->bool{
+`;
+var BED_GRID=/* wgsl */ `fn bedSolid(p:vec2<f32>)->bool{
  for(var k=0u;k<=bedCount();k++){if(bedDistance(k,p).distance<=0.0){return true;}}return false;
 }
 fn bedGridVelocity(input:vec2<f32>,p:vec2<f32>)->vec2<f32>{
@@ -295,14 +298,19 @@ fn bedGridVelocity(input:vec2<f32>,p:vec2<f32>)->vec2<f32>{
  }return v;
 }
 `;
+var BED_GEOMETRY=BED_HEIGHT+BED_PLANKS+BED_DISTANCE+BED_GRID;
 // Each run of the open cascade is the normal sluice bed in a translated,
 // possibly reflected coordinate system. The profile is spaced far enough
 // apart that only one tier and at most one riffle can touch a point. Keep
 // the same distance query for grid traction and swept contacts. The end
 // of every run is open, including to particles arriving from below.
-var CASCADE_GEOMETRY=BED_GEOMETRY
- .replace(/fn bedCount\(\)->u32\{[^}]+\}/,'fn bedCount()->u32{return 3u;}')
- .replace('fn bedDistance(', 'fn slabDistance(')+/* wgsl */ `
+var CASCADE_GEOMETRY=BED_HEIGHT+/* wgsl */ `
+fn bedCount()->u32{return 3u;}
+fn bedVertex(bounds:vec4<f32>,e:u32)->vec2<f32>{
+ let x=select(bounds.x,bounds.y,e==1u||e==2u);
+ return vec2<f32>(x,bedY(x)+select(bounds.z,bounds.w,e>=2u));
+}
+`+BED_DISTANCE.replace('fn bedDistance(k:u32','fn slabDistance(k:vec4<f32>')+BED_GRID+/* wgsl */ `
 fn bedDistance(k:u32,p:vec2<f32>)->BedDistance{
  let frame=cfg.cleanup[0];let count=cfg.cleanup[1].x;
  if(k==0u){
@@ -312,21 +320,35 @@ fn bedDistance(k:u32,p:vec2<f32>)->BedDistance{
  let up=vec2<f32>(0.0,-1.0);
  if(k==1u){return BedDistance(frame.z+count*frame.w-6.0-p.y,up);}
  let pad=cfg.constants.y;
- let tier=floor((p.y-frame.z+cfg.riffles.w+pad)/frame.w);
+ let tier=floor((p.y-frame.z+max(cfg.riffles.w,3.0)+pad)/frame.w);
  let clear=BedDistance(1e20,up);
  if(tier<0.0||tier>=count){return clear;}
  let reverse=(u32(tier)&1u)!=0u;
  let dir=select(1.0,-1.0,reverse);
  let q=vec2<f32>(select(p.x-frame.x,frame.y-p.x,reverse),p.y-frame.z-tier*frame.w);
  if(q.x< -pad||q.x>cfg.bed.z+pad){return clear;}
- var part=0u;
+ var bounds=vec4<f32>(0.0,cfg.bed.z,0.0,cfg.bedOther.x);
  if(k==3u){
   let bar=round((q.x-cfg.riffles.x-0.5*cfg.riffles.z)/cfg.riffles.y);
-  let dx=q.x-cfg.riffles.x-bar*cfg.riffles.y;
-  if(bar<0.0||bar>=cfg.bedOther.y||dx< -pad||dx>cfg.riffles.z+pad){return clear;}
-  part=1u+u32(bar);
+  if(bar<0.0||bar>=cfg.bedOther.y){return clear;}
+  let start=cfg.riffles.x+bar*cfg.riffles.y;
+  let dx=q.x-start;
+  // Three upstream ribs and two downstream form real open cells on the
+  // six-unit slab. Centers have 8-unit pitch from each side of the major
+  // bar, with at least 6 free units between solids. Even a full grid
+  // cell of clearance on either side cannot touch two ribs at once.
+  if(dx>= -pad&&dx<=cfg.riffles.z+pad){
+   bounds=vec4<f32>(start,start+cfg.riffles.z,-cfg.riffles.w*cfg.cleanup[1].y,0.0);
+  }else{
+   let base=select(0.0,cfg.riffles.z,dx>0.0);
+   let rib=round((dx-base-1.0)/8.0);
+   if(rib< -3.0||rib>2.0||rib==0.0){return clear;}
+   let x0=start+base+rib*8.0;
+   if(q.x<x0-pad||q.x>x0+2.0+pad){return clear;}
+   bounds=vec4<f32>(x0,x0+2.0,-3.0*cfg.cleanup[1].y,0.0);
+  }
  }
- let d=slabDistance(part,q);
+ let d=slabDistance(bounds,q);
  return BedDistance(d.distance,vec2<f32>(dir*d.normal.x,d.normal.y));
 }
 `;
@@ -555,13 +577,14 @@ function create(instance,options){
   var fall=rack.run*rack.slope;
   if(phases!==4||!frame.concat(bars,[rack.run,fall]).every(Number.isFinite)||
      rack.left<0||rack.right>width||rack.run<=0||rack.run>=rack.right-rack.left||fall<0||
-     rack.pitch<fall+6+rack.riffleHeight+2*opts.cellSize||rack.riffleWidth<=0||rack.riffleHeight<0||
-     rack.riffleStep<rack.riffleWidth+2*opts.cellSize||rack.firstRiffle<0||
-     rack.firstRiffle+2*rack.riffleStep+rack.riffleWidth>rack.run)throw Error('Invalid cascade bed spacing.');
+     rack.pitch<fall+6+Math.max(3,rack.riffleHeight)+2*opts.cellSize||rack.riffleWidth<=0||rack.riffleHeight<0||
+     rack.riffleStep<48+rack.riffleWidth+2*opts.cellSize||rack.firstRiffle<24||
+     rack.firstRiffle+2*rack.riffleStep+rack.riffleWidth+18>rack.run)throw Error('Invalid cascade bed spacing.');
   // The array normally used for the optional cleanout chute stores the
   // frame and active tier count instead. A tray purchase changes one word.
   queue.writeBuffer(config,64,new Float32Array([drag[3],drag[4],drag[5],0,0,0,rack.run,fall].concat(bars,[6,rack.riffleHeight?3:0,0,0],frame)));
   setCascadeCount(rack.count);
+  queue.writeBuffer(config,148,new Float32Array([1]));
  }else if(phases===4){
   if(!opts.bed)throw Error('A mixed-grain sluice requires its physical bed.');
   var cleanupPolygons=opts.bed.cleanupPolygons||[];
@@ -634,7 +657,17 @@ function create(instance,options){
   stats:function(){return {grainClasses:opts.discreteGrains?['sand']:opts.blackSand?['quartz','magnetite','gold']:phases===4?['quartz','gold']:['grain'],discreteGrains:!!opts.discreteGrains,mixedGrainContacts:!!opts.grainContacts,cleanup:cleanup,enabled:!destroyed,ready:model.ready,error:model.error,densities:density.slice(),dragRates:drag.slice(),commonGravity:instance.simParamsHost[0],referenceArea:opts.cellSize*opts.cellSize/opts.restDensity,gridCapacity:capacity,method:(opts.discreteGrains?'Discrete grain inertia, fluid occupancy pressure, implicit equal/opposite grid drag and exact grain neighborhoods. ':'Separate APIC phase momentum, shared compressive volume stress, implicit equal/opposite drag. ')+(opts.grainContacts?'Mass-weighted grain contacts and Coulomb friction. ':'')+'No calibrated viscosity, permeability, surface tension or Drucker-Prager sand law.'};},
   destroy:function(){if(destroyed)return;destroyed=true;model.ready=false;if(instance.materialSlip===model)delete instance.materialSlip;instance.needsDenseClear=true;buffers.forEach(function(b){b.destroy();});}
  };
- if(rack)model.setCascadeCount=setCascadeCount;
+ if(rack){
+  model.setCascadeCount=setCascadeCount;
+  model.setCascadeMats=function(installed){
+   var amount=Number(installed);
+   if(!model.ready||destroyed||!Number.isFinite(amount)||amount<0||amount>1)throw Error('Cannot move the cascade mats.');
+   // A zero count excludes both major bars and their small ribs from
+   // the distance query. Walls, floors and all resident particles stay.
+   queue.writeBuffer(config,148,new Float32Array([amount]));
+   queue.writeBuffer(config,116,new Float32Array([amount>0&&rack.riffleHeight?3:0]));
+  };
+ }
  if(opts.grainContacts)model.encodeGrainContacts=function(encoder){
   for(var iteration=0;iteration<(opts.discreteGrains?3:1);iteration++){
   encoder.copyBufferToBuffer(instance.buf.pos,0,contactBefore,0,instance.uploadedCount*16);

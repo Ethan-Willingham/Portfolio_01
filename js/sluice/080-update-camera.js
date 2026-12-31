@@ -851,6 +851,17 @@
     // landing cushion is separate from these continuous movement forces.
     applyPlayerWater(dt, flyTune.gravity * gravScale);
 
+    // Treads grip the grate. A held approach direction gets a short
+    // braking interval. Fresh steering and takeoff respond immediately.
+    var onGrate = playerOnSluicePlatform();
+    if (onGrate && player.vy < 0) player.onGround = false;
+    if (onGrate && !moveU) {
+      if (!inputDir || player.edgeMoveL || player.edgeMoveR) player.grateBrakeT = 0;
+      if (!inputDir || player.grateBrakeT > 0) player.vx = 0;
+      else player.vx = Math.max(-100, Math.min(100, player.vx));
+      if (player.grateBrakeT > 0) player.grateBrakeT -= dt;
+    }
+
     // Keep the incoming speed only for an uninterrupted powered dive.
     var incomingVy = player.vy;
     if (player.vy > flyTune.maxFall) player.vy = flyTune.maxFall;
@@ -890,6 +901,7 @@
 
     softContactCapture();
 
+    var xBeforeDrive = player.x;
     // Move X
     // During a horizontal glide, position on the X axis is owned by the
     // glide curve — skip the velocity-driven sweep so the two motions
@@ -1008,8 +1020,9 @@
 
     // (No upward clamp — players can fly as high as they want. The world
     //  above the surface is open sky.)
-    var landingDeck = player.y + PLAYER_H < DECK_ROW * TILE ? sluiceDeckUnder(player.x) : null;
-    var ledgeY = landingDeck ? rigLedgeCatch(landingDeck.y, player.y, ny) : chimneyCapCatch(player.x, player.y, ny);
+    var ledgeY = catchSluiceDeck(xBeforeDrive, ny);
+    var grateContact = ledgeY !== null;
+    if (!grateContact) ledgeY = chimneyCapCatch(player.x, player.y, ny);
     // A ledge takes priority. Down lets the tracks part loose material
     // until the existing tile / shaft / drill checks can take over.
     var riding = ledgeY === null && resolveTrackContact(dt, ny, moveD && !moveU, inputDir);
@@ -1025,6 +1038,11 @@
       recordLandingImpact(player.vy, ledgeY + PLAYER_H, 'ledge', 0);
       player.vy = 0;
       player.onGround = true;
+      if (grateContact && !onGrate) {
+        player.vx = 0;
+        player.grateBrakeT = inputDir ? .18 : 0;
+        if (!millOpenForTrade()) showMsg(millClosedHint());
+      }
       player.jelloImpactVy = 0;   // solid perch voids any banked trampoline rebound
       // player.onJello stays false — solid ledge landing
       resetFlightBank();
@@ -1250,10 +1268,13 @@
     // Each direction probes the tile in front of the rig and routes through
     // getTileObj(). Down/left/right are the usual dig directions; the
     // vertical drill (up) lets the player chase veins overhead too.
-    // Down drops through either ledge. Suppress contact briefly while
-    // the tracks clear the top, including on touch and gamepad.
+    // The Down used for a dive must be released before dropping through
+    // the grate. Keep the shaft alignment assist off this platform.
     if (chimneyCapDropT > 0) chimneyCapDropT -= dt;
-    if (moveD && player.onGround && (playerRestingOnChimneyCap(player.x, player.y) || playerOnSluicePlatform())) {
+    if (moveD && playerOnSluicePlatform()) {
+      if (onGrate && player.edgeMoveD && !moveU) chimneyCapDropT = 0.3;
+      moveD = false;
+    } else if (moveD && player.onGround && playerRestingOnChimneyCap(player.x, player.y)) {
       chimneyCapDropT = 0.3;
     }
     // The Scoop can still steer down into an open shaft, but can't cut a new one.

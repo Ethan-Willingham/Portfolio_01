@@ -72,9 +72,10 @@ the sluice trays. Intact rock shields the far side. Try `?blasts=1` at
 the east lake with 30 of each charge and saving disabled. Reload to reset.
 Run `node tools/sluice-blast-check.mjs` after building.
 
-**Open-air sluice**. Fill the 30 L tank on the high grate left of town.
-Use P, the left stick click or the platform button to dump, lift the mats
-and collect. The valve controls how much water enters. Water and sediment
+**Open-air sluice**. Land on the striped grate left of town. Release and
+press Down again to drop through. Use P, a left stick click or the platform
+button to fill the 30 L tank, dump a load, tip the ribbed mats sideways
+and collect from the pan. The valve controls the inlet. Water and sediment
 use the WebGPU Gold Sluice Box solver from Water, Smoke and Slime. Fly away
 and keep digging while it runs. Fit up to two more trays below the first
 three. See [PAYDIRT.md](PAYDIRT.md) for the solver, saves and checks. Use
