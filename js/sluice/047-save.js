@@ -49,6 +49,7 @@
   var saveLastGardenKey = '';
   var saveLastExhaustKey = '';
   var saveLastPaydirtRevision = -1;
+  var saveLastWreckRevision = -1;
   var saveCooldownT = 0;         // min seconds between docked autosaves
   var savePeriodicT = 0;         // background safety-save clock
   var saveCounter = 0;           // monotonic slot counter
@@ -254,9 +255,7 @@
         tradeGoods: player.tradeGoods || {},
       },
       cargo: cargo,
-      wrecks: minerWrecks.map(function (w) {
-        return { x: w.x, y: w.y, dir: w.dir, hull: w.hull, tool: w.tool };
-      }),
+      wrecks: saveMinerWrecks(),
       // Hiding the tab during the rupture pays the fee before this snapshot.
       // Finish the trip to town on load without charging for a second death.
       paidRecovery: gameOver && applyDeathPenalty._done ? true : undefined,
@@ -292,7 +291,7 @@
   // What the last save held, so the next one waits for something to change.
   function saveMarks() {
     return { money: money, cargo: cargo.length, depth: depthRecord, upgrades: saveUpgradeSum(), garden: saveGardenKey(),
-      exhaust: JSON.stringify(rigExhaustSave()), paydirt: paydirt.revision };
+      exhaust: JSON.stringify(rigExhaustSave()), paydirt: paydirt.revision, wrecks: wreckRevision };
   }
   function saveWrite(blob, marks, reason, ms) {
     if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
@@ -307,6 +306,7 @@
     saveLastGardenKey = marks.garden;
     saveLastExhaustKey = marks.exhaust;
     saveLastPaydirtRevision = marks.paydirt;
+    saveLastWreckRevision = marks.wrecks;
     saveCooldownT = 10;
     savePeriodicT = 0;
     saveLampT = 3.0;          // console SAVE lamp: one steady info pulse
@@ -468,6 +468,7 @@
     saveLastGardenKey = saveGardenKey();
     saveLastExhaustKey = JSON.stringify(rigExhaustSave());
     saveLastPaydirtRevision = paydirt.revision;
+    saveLastWreckRevision = wreckRevision;
   }
 
   function saveWipe() {
@@ -598,7 +599,7 @@
     var ti = player.onGround && saveCooldownT <= 0 && typeof playerTownIndex === 'function' ? playerTownIndex() : -1;
     if (saveJob || (ti < 0 && savePeriodicT <= 300) || (saveLookT -= dt) > 0) return;
     saveLookT = 0.25;
-    var dirty = drillBoresDirty || (money !== saveLastMoney) ||
+    var dirty = drillBoresDirty || wreckRevision !== saveLastWreckRevision || (money !== saveLastMoney) ||
                 (cargo.length !== saveLastCargoN) ||
                 (depthRecord !== saveLastDepth) ||
                 (saveUpgradeSum() !== saveLastUpgradeSum) || (saveGardenKey() !== saveLastGardenKey) ||

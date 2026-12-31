@@ -300,7 +300,7 @@
         var floor = s.wreck.y - s.y;
         var drop = s.quiet ? floor : Math.min(floor, PLAYER_H / 2 + GRAVITY * age * age / 2);
         ctx.globalAlpha = Math.min(1, age / 0.22);
-        drawMinerWreck(s.wreck, s.wreck.x - s.x, drop);
+        drawMinerWreck(s.wreck, s.wreck.x - s.x, drop, s.quiet ? 1 : age);
         ctx.globalAlpha = 1;
       }
       if (deathPhaseT<s.duration) drawRigDeathBurst(s,deathPhaseT);

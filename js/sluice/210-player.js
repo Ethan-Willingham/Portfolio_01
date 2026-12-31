@@ -475,7 +475,7 @@
     var pgrad = ensurePlayerGrads(ctx, finish);
 
     // Rigid running gear stays planted while the sprung hull settles.
-    drawPlayerTracks(ctx, tracks, dir, pgrad);
+    if (tracks) drawPlayerTracks(ctx, tracks, dir, pgrad);
 
     ctx.save();
     ctx.translate(11 + motion.shift, 18 + (suspension || 0) + motion.dip);
