@@ -59,7 +59,9 @@
     'button 6 (LT)': 'z (zoom)',
     'button 9 (Start)': 'pause toggle',
     'button 8 (Back/View)': 't (teleporter)',
-    'button 10 (left stick press)': 'fill, dump or collect on the sluice platform'
+    'button 10 (left stick press)': 'fill, hold to dump, clean out or collect at the sluice',
+    'axis 2 (right stick)': 'adjust sluice flow left/right',
+    'button 11 (right stick press)': 'clean out a partial sluice load'
   };
 
   // ----- Bridge state -----
@@ -132,6 +134,7 @@
   // Release everything the bridge holds (pause, disconnect). Never touches
   // keys the keyboard set.
   function gpReleaseAll() {
+    washHatchRelease('pad');
     for (var k in gpBridgeHeld) {
       if (Object.prototype.hasOwnProperty.call(gpBridgeHeld, k) && keys[k]) keys[k] = false;
     }
@@ -156,7 +159,8 @@
   }
 
   // ----- Core poll (shared by the game-loop tick and the paused poll) -----
-  function gpFrame() {
+  var gpValveFraction=0;
+  function gpFrame(dt) {
     if (mobileLandscapeBlocked) { gpReleaseAll(); return; }
     var pad = gpFindPad();
     if (!pad) {
@@ -241,7 +245,18 @@
       return;
     }
 
-    if (!lunarActive && now[10] && !prev[10]) { p3Action('wash'); return; }
+    if (!now[10] && prev[10]) washHatchRelease('pad');
+    if (!lunarActive && now[10] && !prev[10]) { p3Action('wash','pad'); return; }
+    if (!lunarActive && sluiceStationCanOpen()) {
+      if (now[11] && !prev[11] && paydirt.pending) {sluiceCleanOut();return;}
+      var flowAxis=pad.axes && pad.axes[2] || 0;
+      if (Math.abs(flowAxis)>.22) {
+        gpValveFraction+=flowAxis*85*(dt || 0);
+        var delta=Math.trunc(gpValveFraction);
+        gpValveFraction-=delta;
+        if (delta) sluiceSetFlow(paydirt.valve+delta);
+      } else gpValveFraction=0;
+    }
 
     // ----- Directions: left stick (radial deadzone + hysteresis) OR dpad -----
     var mag = Math.sqrt(lx * lx + ly * ly);
@@ -283,7 +298,7 @@
   // ----- Entry points -----
   // Called every frame from the 350 game loop while it runs.
   function gamepadTick(dt) {
-    gpFrame();
+    gpFrame(dt);
   }
 
   // pauseGame cancels the rAF loop, so gamepadTick stops while paused; this

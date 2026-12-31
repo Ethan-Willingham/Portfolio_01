@@ -23,7 +23,7 @@
       }
       if (!bathMode && !gamePaused && (e.key === 'p' || e.key === 'P')) {
         e.preventDefault();
-        if(!e.repeat)p3Action('wash');
+        if(!e.repeat)p3Action('wash','key');
         return;
       }
       if (hearthRoomKey(e)) { e.preventDefault(); return; }
@@ -75,6 +75,8 @@
     });
     window.addEventListener('keyup', function (e) {
       keys[e.key] = false;
+      if (e.key==='p' || e.key==='P') washHatchRelease('key');
+      if (e.key==='Enter' || e.key===' ') washHatchRelease('gate-key');
       if (mobileLandscapeBlocked || introPhase !== 'done') return;
       // v11.10 — release [Q] fires the wheel's hovered slot
       if ((e.key === 'q' || e.key === 'Q') && itemWheel.open && itemWheel.pointerId === 'kb') {
@@ -90,6 +92,9 @@
     // input state any time we lose focus or visibility — also drop any
     // touch-d-pad state for the same reason.
     function clearAllInput() {
+      washHatchRelease();
+      sluiceWheel=null;
+      if (sluiceStationDOM) sluiceStationDOM.flow.stopDrag();
       releaseFieldTouch();
       p4Fan.touchArmed = false;
       devWaterStop();
@@ -241,7 +246,7 @@
     canvas.addEventListener('mousemove', handleMouseMove);
     canvas.addEventListener('mouseleave',function(){mouseCursor.face=null;});
     canvas.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('mouseup', function () { siphonPointerUp('mouse'); bombAimEnd('mouse', true); });
+    window.addEventListener('mouseup', function () { sluiceFieldEnd('mouse'); siphonPointerUp('mouse'); bombAimEnd('mouse', true); });
     canvas.addEventListener('contextmenu', function (e) { if (siphon.equipped || siphonTotal() || siphon.passenger) e.preventDefault(); });
 
     // Mouse wheel — only consumed when the shop is open (so page scrolling
@@ -314,6 +319,7 @@
     for (var i = 0; i < e.changedTouches.length; i++) {
       var id = e.changedTouches[i].identifier;
       if (cancelled) {
+        sluiceFieldEnd(id,true);
         if (ukPress && ukPress.pointer === id) ukPress = null;
         if (ukListDrag && ukListDrag.pointer === id) ukListDrag = null;
         if (shopDrag && shopDrag.id === id) shopDrag = null;
@@ -348,6 +354,8 @@
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
     canvas.style.cursor = bathMode ? bathRoomCursor(p) :
       (!p3Jet.armed && !siphon.equipped && !itemWheel.open && bombUnderPointer(p.x, p.y) ? 'pointer' : '');
+    if (!bathMode && sluiceWheelHit(p.x/worldScale+cam.x,p.y/worldScale+cam.y))
+      canvas.style.cursor='ns-resize';
     if (itemWheel.open && itemWheel.pointerId === 'mouse') {
       updateItemWheelHover(p.x, p.y);
     }
@@ -464,7 +472,10 @@
       var wx = x / worldScale + cam.x;
       var wy = y / worldScale + cam.y;
       if (isPointOnShop(wx, wy) && atStoreCounter()) { enterShopFloor(); return; }
-      if (isPointOnSluice(wx, wy)) { p3Action('wash'); return; }
+      if (isPointOnSluice(wx, wy)) {
+        if (!sluiceWheelStart(wx,wy,id,y)) p3Action('wash','field:'+id);
+        return;
+      }
       // v26.31 — the banya tower enters the same way (072-bath.js owns the
       // hit test + fade; inert unless ENABLE_BATH).
       if (typeof isPointOnBathSilos === 'function' && isPointOnBathSilos(wx, wy)) {
@@ -539,6 +550,7 @@
   }
 
   function processPointerMove(x, y, id) {
+    if (sluiceWheel && sluiceWheel.id===id) {sluiceWheelMove(y);return;}
     if (cargoManifestOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
     if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
     if (bombAimMove(x, y, id)) return;
@@ -583,6 +595,7 @@
     }
   }
   function processPointerUp(id) {
+    sluiceFieldEnd(id);
     // Release the owning thumb even when a second finger opened a panel.
     if (id === undefined || id === dpadTouchId) {
       dpadTouchId = null;

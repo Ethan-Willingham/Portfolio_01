@@ -31,6 +31,7 @@ const probe = `
 window.__paydirtSmoke = {
   state:function(){
     var b=washBed,g=b&&b.gpu,c=b&&b.clean,action=document.getElementById('gm-sluice-action');
+    var clean=document.getElementById('gm-sluice-clean');
     return {version:GAME_VERSION,dev:devMode,intro:introPhase,
     paused:gamePaused,open:typeof sluiceStationOpen!=='undefined'&&sluiceStationOpen,
     mobile:isMobile,portrait:mobileLandscapeBlocked,ground:player.onGround,
@@ -46,6 +47,9 @@ window.__paydirtSmoke = {
     catches:b?b.caught.reduce((sum,n)=>sum+n,0):0,
     cleaning:c?{time:c.time,count:c.grains.length,landed:c.landed,same:c===this.clean}:null,
     fed:b?b.fed:0,feedCount:b&&b.feedList?b.feedList.length:0,
+    feeding:!!(b&&b.feeding),hatch:b?b.hatch:0,
+    reserved:paydirt&&paydirt.pending?washCount(paydirt.pending,false):0,
+    canClean:!!(clean&&!clean.disabled&&clean.getClientRects().length),
     action:action&&action.textContent,enabled:!!(action&&!action.disabled),
     mill:millOpenForTrade(),fuel:player.fuel,maxFuel:getMaxFuel(),hull:player.hull,
     used:paydirtUsed(),stored:paydirtStored(),capacity:paydirtCapacity(),cargo:cargo.length,
@@ -89,7 +93,7 @@ window.__paydirtSmoke = {
       var sample=a.type[i]===5?sand:liquid;
       if(sample.length<10)sample.push([a.x[i],a.y[i],a.vx[i],a.vy[i]]);
     }
-    return JSON.stringify([p3.played,b.returned,b.hits,b.fed,b.gpu.simulationClock,liquid,sand]);
+    return JSON.stringify([p3.played,b.returned,b.hits,b.fed,b.hatch,b.gpu.simulationClock,liquid,sand]);
   },
   matchesDemo:function(){
     var g=washBed.gpu,phase=g.materialSlip.stats();
@@ -184,7 +188,7 @@ window.__paydirtSmoke = {
     return {left:rect.left+(sluiceAnchorX()-cam.x)*worldScale,right:rect.left+(sluiceAnchorX()+WASH_RIGHT-cam.x)*worldScale,
       top:rect.top+(deck.y-PLAYER_H-cam.y)*worldScale,sump:rect.top+(deck.y+washBed.sump-cam.y)*worldScale,
       controls:document.getElementById('gm-sluice-panel').getBoundingClientRect().top,
-      buttons:Array.from(document.querySelectorAll('#gm-sluice-panel button')).filter(b=>b.getClientRects().length)
+      buttons:Array.from(document.querySelectorAll('#gm-sluice-panel :is(button,input)')).filter(b=>b.getClientRects().length)
         .map(b=>b.id)};
   }
 };
@@ -257,11 +261,16 @@ async function circulating(trays,previous=0) {
   console.log('Observed return', {trays,nativeSeconds:s.nativeSeconds,peakWater:s.hits,returned:s.returned});
 }
 async function fed() {
-  await waitFor('all sediment released','s.model.pending?.status==="washing" && s.feedCount>0 && s.fed===s.feedCount',flowTimeout);
+  await waitFor('all sediment released',
+    's.model.pending?.status==="washing" && !s.used && !s.stored && !s.feeding && s.feedCount>0 && s.fed===s.feedCount',flowTimeout);
 }
-async function cleanOut(press,device) {
-  await fed();
-  await waitFor('manual cleanout available','s.enabled && /clean out/i.test(s.action)');
+async function cleanOut(press,device,partial=false) {
+  if(partial) {
+    await waitFor('partial cleanout available','s.canClean && !s.feeding && s.fed===s.feedCount && s.used+s.stored>0');
+  }else{
+    await fed();
+    await waitFor('manual cleanout available','s.enabled && /clean out/i.test(s.action)');
+  }
   const before=await state();
   if(device==='desktop')await check('placer gold is present in the native gold phase','__paydirtSmoke.nativeGold()');
   await press();
@@ -283,6 +292,8 @@ async function cleanOut(press,device) {
   await shot('sluice-'+device+'-fall');
   await waitFor('cleanout finishes before opening collection','s.model.pending?.status==="ready" && s.enabled && /collect/i.test(s.action)',flowTimeout);
   const after=await state(),{motion,landed,inPan}=await ev('__paydirtSmoke.cleanResult()');
+  assert.deepEqual([after.model.held,after.model.stored],[before.model.held,before.model.stored],
+    'cleanout does not consume any unpoured scoops');
   assert.equal(landed,tipped.count,'all grains lifted, including quartz, land in the pan');
   assert.equal(inPan,tipped.count,'each transferred grain actually finishes its fall');
   assert.ok(motion.finite,'finite grain positions throughout cleanout');
@@ -304,14 +315,17 @@ async function key(key,code=key) {
   await send('Input.dispatchKeyEvent',{type:'keyDown',key,code});await sleep(70);
   await send('Input.dispatchKeyEvent',{type:'keyUp',key,code});await sleep(70);
 }
-async function click(selector,touch=false) {
-  const p=await ev(`(()=>{
+async function controlPoint(selector) {
+  return ev(`(()=>{
     const e=document.querySelector(${JSON.stringify(selector)});
     e.scrollIntoView({behavior:'instant',block:'nearest',inline:'nearest'});
     const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
     if(!e.contains(document.elementFromPoint(x,y)))throw Error('Unreachable '+e.id);
     return {x,y};
   })()`);
+}
+async function click(selector,touch=false) {
+  const p=await controlPoint(selector);
   if(touch) {
     await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[p]});
     await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
@@ -320,6 +334,85 @@ async function click(selector,touch=false) {
     await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...p});
   }
   await sleep(90);
+}
+const holdP=on=>send('Input.dispatchKeyEvent',{type:on?'keyDown':'keyUp',key:'p',code:'KeyP'});
+async function holdTouch(on) {
+  const touchPoints=on?[await controlPoint('#gm-sluice-action')]:[];
+  await send('Input.dispatchTouchEvent',{type:on?'touchStart':'touchEnd',touchPoints});
+}
+async function dragValve(touch=false) {
+  await until('document.querySelector("#gm-sluice-valve:enabled")?.getClientRects().length','live water valve');
+  const rect=await ev(`(()=>{
+    const v=document.getElementById('gm-sluice-valve');
+    if(v.type!=='range'||Number(v.min)!==0||Number(v.max)!==150||Number(v.step)!==1||v.disabled)
+      throw Error('Expected an enabled valve from 0 to 150 in single steps');
+    v.scrollIntoView({behavior:'instant',block:'nearest',inline:'nearest'});
+    const r=v.getBoundingClientRect(),track=v.parentElement.querySelector('.gm-flow-track').getBoundingClientRect();
+    window.__valveDrag=[];
+    v.addEventListener('pointermove',e=>{if(e.isTrusted&&e.buttons)__valveDrag.push(v.valueAsNumber);});
+    return {x:track.x,y:r.y+r.height/2,w:track.width};
+  })()`);
+  async function point(kind,f) {
+    const p={x:rect.x+f*rect.w,y:rect.y};
+    if(touch)await send('Input.dispatchTouchEvent',{type:'touch'+kind,touchPoints:kind==='End'?[]:[p]});
+    else await send('Input.dispatchMouseEvent',{type:{Start:'mousePressed',Move:'mouseMoved',End:'mouseReleased'}[kind],
+      button:'left',buttons:kind==='End'?0:1,clickCount:kind==='Move'?0:1,...p});
+    await sleep(45);
+  }
+  await point('Start',.81);
+  try {
+    for(const x of [.7,.6,.51,.44,.38,1/3])await point('Move',x);
+  } finally {await point('End',1/3);}
+  const values=await ev('__valveDrag');
+  assert.ok(new Set(values).size>=3 && values.some(n=>n%25!==0), 'continuous valve drag '+JSON.stringify(values));
+  await expect('trusted '+(touch?'touch':'mouse')+' drag changes valve between the old presets',
+    's.model.valve===document.getElementById("gm-sluice-valve").valueAsNumber && Math.abs(s.model.valve-50)<=3 && !s.feeding');
+  // Keep the remaining flow tests at the same exact half-open setting
+  // even on tracks where one physical pixel spans several percentages.
+  const diff=50-(await state()).model.valve;
+  if(diff){
+    await ev('document.getElementById("gm-sluice-valve").focus()');
+    for(let i=0;i<Math.abs(diff);i++) {
+      const code=diff>0?'ArrowRight':'ArrowLeft';
+      for(const type of ['keyDown','keyUp'])await send('Input.dispatchKeyEvent',
+        {type,key:code,code,windowsVirtualKeyCode:diff>0?39:37});
+    }
+    await ev('document.getElementById("gm-sluice-valve").blur()');
+  }
+  await expect('half-open valve keeps all scoops on board','s.model.valve===50 && !s.model.pending && !s.feeding');
+}
+async function pouring(hold,fn) {
+  await waitFor('hold-to-dump is available','s.enabled && /hold to dump/i.test(s.action)');
+  const before=await state();
+  await hold(true);
+  try {
+    await waitFor('held control opens the hatch and meters fresh scoops',
+      `s.feeding && s.hatch>0 && s.hatch<=1 && /dumping/i.test(s.action) &&
+       s.reserved>=${before.reserved+3} && s.used+s.stored>0 && s.fed>0 && s.sand>0`,flowTimeout);
+    if(fn)await fn(before);
+  } finally {await hold(false);}
+}
+async function stopped(name,total) {
+  await waitFor(name+' releases the feed','!s.feeding');
+  const stopped=await state();
+  assert.ok(stopped.used+stopped.stored>0 && stopped.reserved>0);
+  assert.equal(stopped.used+stopped.stored+stopped.reserved,total,'each scoop is either charged or still available');
+  await waitFor('closed hatch after '+name,'s.hatch<=.01 && s.canClean && /hold to dump/i.test(s.action)');
+  await sleep(420);
+  const later=await state();
+  assert.deepEqual([later.used,later.stored,later.reserved,later.feedCount,later.fed,later.feeding],
+    [stopped.used,stopped.stored,stopped.reserved,stopped.feedCount,stopped.fed,false],name+' cannot continue dispensing');
+  assert.ok(later.nativeSeconds>stopped.nativeSeconds && later.circuit===later.reserve);
+  passed(name+' stops the dump, leaving both running water and the unused scoops intact');
+  return later;
+}
+async function dumpAll(hold) {
+  await pouring(hold,async before=>{
+    await waitFor('held control empties remaining stock','!s.used && !s.stored && s.fed===s.feedCount',flowTimeout);
+    await expect('emptying the bin cannot also start cleanout',
+      `s.reserved===${before.reserved+before.used+before.stored} && !s.cleaning && s.model.pending?.status==="washing"`);
+  });
+  await fed();
 }
 async function size(width,height,mobile=false) {
   await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
@@ -345,7 +438,7 @@ async function boot() {
 }
 async function controlsReachable() {
   return ev(`(()=>{
-    const controls=[...document.querySelectorAll('#gm-sluice-panel button')].filter(e=>e.getClientRects().length);
+    const controls=[...document.querySelectorAll('#gm-sluice-panel :is(button,input)')].filter(e=>e.getClientRects().length);
     const failures=[];
     if(!controls.some(e=>e.id==='gm-sluice-action'))failures.push('Main action missing');
     for(const e of controls){const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
@@ -361,13 +454,19 @@ async function padChecks() {
   await until('window.__gamepad && __gamepad.connected','mock pad connected through production poll');
   async function down(index,on){await ev(`__mockSluicePad.buttons[${index}]={pressed:${on},value:${on?1:0}}`);await sleep(180);}
   async function press(index){await down(index,true);await down(index,false);}
-  await down(10,true);
-  await waitFor('pad fills tank','s.model.water===3000');
-  await sleep(350);await down(10,false);
+  const hold=on=>down(10,on);
+  await hold(true);
+  try {
+    await waitFor('pad fills tank','s.model.water===3000');
+    await nativeReady();
+    await sleep(350);
+    await expect('a held fill never switches to dumping once water starts','!s.feeding && !s.model.pending && s.hatch===0');
+  } finally {await hold(false);}
   await expect('held stick fills once without dumping','s.tank[0]===800 && !s.model.pending && s.stored===80');
-  await nativeReady();
-  await press(10);
-  await expect('fresh stick press dumps the load','!s.open && s.model.pending?.status==="washing" && s.model.rollCounts.topsoil===80');
+  await pouring(hold);
+  await stopped('stick release',80);
+  await dumpAll(hold);
+  await expect('second stick hold finishes the original load','!s.open && s.model.pending?.status==="washing" && s.model.rollCounts.topsoil===80');
   await circulating(3);
   await cleanOut(()=>press(10),'gamepad');
   const before=await state();
@@ -394,15 +493,22 @@ async function layouts(mobile,reference) {
   return geometry;
 }
 async function layoutChecks() {
-  await ev('__paydirtSmoke.openMill();__paydirtSmoke.supplies(3000,2000);__paydirtSmoke.seedStack(600,"froststone")');
+  await ev('__paydirtSmoke.openMill();__paydirtSmoke.supplies(3000,2000);__paydirtSmoke.seedStack(120,"froststone")');
   await land();
   await click('#gm-sluice-action',true);
   await nativeReady();
+  await dragValve(true);
   await circulating(3);
-  await click('#gm-sluice-action',true);
-  await waitFor('mixed water and grit','s.sand>0 && s.water>0 && s.model.pending?.status==="washing"');
-  await check('touch feeds native sand into the circulating water','__paydirtSmoke.particles()');
+  await pouring(holdTouch,()=>check('touch feeds native sand into the circulating water','__paydirtSmoke.particles()'));
+  const partial=await stopped('finger release',120);
   await layouts(true);
+  await cleanOut(()=>click('#gm-sluice-clean',true),'phone-partial',true);
+  await click('#gm-sluice-action',true);
+  await expect('partial cleanout preserves unpoured stock and reserves only the released scoops',
+    `!s.model.pending && s.model.rollCounts.froststone===${partial.reserved} &&
+     s.stored>=${partial.stored} && s.stored+s.model.washed.froststone===120`);
+  await dumpAll(holdTouch);
+  await expect('fresh touch finishes all remaining scoops without rerolling tailings','s.model.rollCounts.froststone===120');
   await cleanOut(()=>click('#gm-sluice-action',true),'phone');
   await click('#gm-sluice-action',true);
   await expect('touch collects the pan after cleanout','!s.model.pending && s.circuit===s.reserve');
@@ -493,29 +599,43 @@ try {
   await key('p','KeyP');
   await expect('a partial fill stays in the tank and does not start the wash','s.tank[0]===0 && s.model.water===1200 && !s.water && !s.model.pending');
   await ev('__paydirtSmoke.supplies(2200)');
-  await click('#gm-sluice-action');
-  await expect('fill draws 30 L of water once and keeps every scoop','s.model.water===3000 && s.tank[0]===400 && s.tank[1]===100 && s.used+s.stored===100 && !s.model.pending');
-  await nativeReady();
+  await holdP(true);
+  try {
+    await nativeReady();
+    await sleep(350);
+    await expect('holding fill draws 30 L once and keeps every scoop even after startup',
+      's.model.water===3000 && s.tank[0]===400 && s.tank[1]===100 && s.used+s.stored===100 && !s.model.pending && !s.feeding && s.hatch===0');
+  } finally {await holdP(false);}
+  await dragValve();
   await circulating(3);
   const flowing=await state();
   await waitFor('the pump recirculates water without more supplies',`s.returned>${flowing.returned} && s.water>0 && s.tank[0]===400`,flowTimeout);
   await expect('the circulating parcel count stays constant through the return',`s.model.water===3000 && s.circuit===${flowing.circuit}`);
   await shot('sluice-desktop-circulating');
-  await key('p','KeyP');
-  await waitFor('dump produces sand in running water','s.sand>0 && s.water>0 && s.model.pending?.status==="washing"');
-  await check('native water and sand have finite positions and velocities','__paydirtSmoke.particles()');
-  await expect('one action empties the bin and all stored materials','!s.used && !s.stored && s.model.rollCounts.topsoil===80 && s.model.rollCounts.froststone===20');
-  const start=await state();
+  await pouring(holdP,()=>check('native water and sand have finite positions and velocities','__paydirtSmoke.particles()'));
+  const start=await stopped('first P release',100);
   const lots=p=>[p,...(p.more||[])];
   const loads=p=>lots(p).map(lot=>[lot.typeId,lot.count,lot.load]);
-  const locked=loads(start.model.pending);
-  assert.equal(locked[0][2][4],1,'one seeded Sunwheel nugget in the topsoil');
-  await expect('a pending wash cannot be claimed during feed','!__paydirtSmoke.claimAgain() && s.model.pending?.status==="washing"');
-  await ev('window.dispatchEvent(new Event("blur"))');
-  await expect('focus loss stops the scheduler','!s.active');
-  const inactive=await frozen('focus loss freezes water, sand and world');
-  await ev('window.dispatchEvent(new Event("focus"))');
-  await resumed(inactive);
+  await pouring(holdP,async()=>{
+    await expect('a pending wash cannot be claimed during feed','!__paydirtSmoke.claimAgain() && s.model.pending?.status==="washing"');
+    await ev('window.dispatchEvent(new Event("blur"))');
+    await expect('focus loss stops the scheduler and drops the active P hold','!s.active && !s.feeding');
+    const inactive=await frozen('focus loss freezes water, sand and world');
+    await ev('window.dispatchEvent(new Event("focus"))');
+    await resumed(inactive);
+    await expect('focus alone never reopens the hopper','!s.feeding');
+  });
+  const second=await stopped('second burst and focus loss',100);
+  assert.ok(second.reserved>start.reserved,'the second burst continued the partial wash');
+  await pouring(holdP,async()=>{
+    await key('Escape');
+    await waitFor('pause clears the held hopper control','s.paused && !s.feeding');
+    await frozen('manual pause stops dispensing with P held');
+  });
+  await click('#gm-resume-btn');
+  await waitFor('resume requires a fresh input','s.active && !s.paused && !s.feeding');
+  const partial=await stopped('manual pause',100);
+  assert.ok(partial.used>0 && partial.stored>0,'save fixture still has both held and stored scoops');
   await shot('sluice-desktop-washing');
   // Leave during a real dump. No station, modal or alternate scene owns
   // steering, and the particle loop keeps running when the deck is behind us.
@@ -530,25 +650,39 @@ try {
   await waitFor('the sluice keeps flowing while the rig is away',`s.returned>${returnedAtDock} && !s.onDeck`,flowTimeout);
   const inFlight=await state();
   assert.equal(inFlight.model.pending.status,'washing');
+  assert.equal(inFlight.reserved,partial.reserved,'no auto-feed while away');
   assert.ok(await ev('__paydirtSmoke.save()'),'save mid-wash');
   await boot();
   const resumedBatch=await state();
-  assert.deepEqual(loads(resumedBatch.model.pending),locked,'mixed load survives an in-flight save');
-  assert.equal(resumedBatch.model.rollCounts.topsoil,80);
-  assert.equal(resumedBatch.model.rollCounts.froststone,20);
+  assert.deepEqual(loads(resumedBatch.model.pending),loads(inFlight.model.pending),'every reserved mineral survives an in-flight save');
+  const nonzero=map=>Object.fromEntries(Object.entries(map).filter(([,n])=>n));
+  for(const field of ['rollCounts','held','stored']){
+    assert.deepEqual(nonzero(resumedBatch.model[field]),nonzero(inFlight.model[field]),field+' survives partial reload');
+  }
+  assert.equal(resumedBatch.model.valve,50);
+  assert.equal(resumedBatch.feeding,false,'an old hold cannot resume on reload');
   const afterReload=lots(resumedBatch.model.pending);
   for(const [i,lot] of lots(inFlight.model.pending).entries()) {
     const after=afterReload[i];
     assert.ok(lot.pan.every((n,j)=>after.pan[j]>=n),lot.typeId+' already caught stays caught');
   }
-  passed('in-flight reload keeps all original minerals without rerolling');
+  passed('in-flight reload preserves held, stored and released material without rerolling');
   await ev('__paydirtSmoke.dock()');
   await nativeReady();
   await circulating(3);
-  await fed();
   await key('p','KeyP');
-  await expect('off-deck input cannot start cleanout','s.model.pending?.status==="washing" && !s.onDeck && !s.cleaning');
+  await expect('off-deck input cannot dispense or clean out',
+    `s.model.pending?.status==="washing" && !s.onDeck && !s.cleaning && !s.feeding && s.reserved===${partial.reserved}`);
   await land();
+  await dumpAll(holdP);
+  await expect('repeated holds empty both stocks and reserve each mineral once',
+    '!s.used && !s.stored && s.reserved===100 && s.model.rollCounts.topsoil===80 && s.model.rollCounts.froststone===20');
+  const locked=loads((await state()).model.pending);
+  assert.equal(locked.find(row=>row[0]==='topsoil')[2][4],1,'one seeded Sunwheel nugget in the topsoil');
+  for(const [id,,load] of loads(inFlight.model.pending)) {
+    const current=locked.find(row=>row[0]===id);
+    assert.ok(current&&load.every((n,i)=>current[2][i]>=n),id+' already released minerals survive subsequent holds');
+  }
   await waitFor('a mineral reaches a mat in the mixed load','s.catches>0',flowTimeout);
   await shot('sluice-desktop-mats');
   await cleanOut(()=>key('p','KeyP'),'desktop');
@@ -610,13 +744,16 @@ try {
   await layouts(true,desktop);
   await ev('__paydirtSmoke.seedStack(120,"crystal-grit")');
   await until('!document.getElementById("gm-sluice-action").disabled','touch action enabled');
-  await click('#gm-sluice-action',true);
-  await waitFor('touch starts a real wash','s.model.pending?.status==="washing" && s.water>0 && s.sand>0');
-  await size(390,844,true);
-  await expect('portrait gate covers the field','s.portrait && !document.getElementById("gm-rotate-screen").hidden');
+  await pouring(holdTouch,async()=>{
+    await waitFor('touch starts a real wash','s.model.pending?.status==="washing" && s.water>0 && s.sand>0');
+    await size(390,844,true);
+    await expect('portrait gate covers the field and stops the held feed',
+      's.portrait && !s.feeding && !document.getElementById("gm-rotate-screen").hidden');
+  });
   const portrait=await frozen('portrait freezes the world, water and sand');
   await shot('sluice-portrait-gate');
   await size(844,390,true);await resumed(portrait);
+  await stopped('rotation with touch held',120+claimed.stored);
   await ev('document.querySelector(".game-wrapper").scrollIntoView({behavior:"instant",block:"center"})');
   await click('#gm-pause-btn',true);
   await waitFor('manual pause by touch','s.paused');

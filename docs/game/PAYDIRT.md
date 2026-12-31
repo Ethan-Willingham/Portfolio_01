@@ -21,20 +21,25 @@ Older valleys with the mill already open keep access.
 2. Drill or blast dirt and stone. The bin holds 36, 54, 80, 112, 164, 240 or
    360 scoops by cargo level. A full bin leaves extra earth behind. Ore has its
    own slots. The fuel pad leaves the bin alone. The store pays $2 per raw scoop.
-3. Land again and press P or tap Dump. The whole bin and any stock left
-   at the sluice enter the hopper. Take off at any time. Tap Valve to cycle
-   through the demo's flow settings in 25% steps from off through 150%.
-   The starting setting is 50%. This changes the amount of water admitted,
-   leaving gravity, time and the velocity at the mouth alone.
-4. Watch the count in the grooves. Grains can settle, wash loose and
-   settle again. After the hopper empties, choose Clean out with P or the
-   platform button. The valve shuts, the trays drain briefly and the mats
+3. Park over the grate, clear of the pipe on the left. Hold P, the left
+   stick button or Hold to dump. Two plates swing down below the tracks.
+   Release to shut them. Grains already in the air continue falling. The rig
+   empties its own bin first, then feeds stored dirt. Take off at any time.
+4. Drag Flow while feeding to change the inlet between 0 and 150% in 1%
+   steps. It starts at 50%. Use [ and ] for 5% steps or tilt the right
+   stick horizontally. Drag up on the red tank wheel to increase flow.
+   Tap it to shut the valve or restore the last setting. Wide screens
+   show litres per second measured at the inlet beside the setting.
+5. Watch the count in the grooves. Grains can settle, wash loose and
+   settle again. Choose Clean out, press Shift+P or click the right stick
+   after releasing the hatches. P also cleans out when the bin and stored
+   dirt are empty. The valve shuts, the trays drain briefly and the mats
    tip toward you in sequence. Gold and sand slide into the long pan below.
    The valve returns to its previous setting when the mats reset. Use
    Finds to inspect the catch. Collect pays once. Misses return to
    storage with their identities intact. Each catch earns 3 L in the separate
    spillway cistern up to capacity. Y releases that reward over the shaft.
-5. The rack starts with three trays. Between loads, add a fourth for $450
+6. The rack starts with three trays. Between loads, add a fourth for $450
    and a fifth for $1,200. The rig rises with the grate. Each purchase places
    another physical tray below the outlet and keeps the current water.
 
@@ -59,15 +64,19 @@ The engine takes 120 steps per native second. One active second advances
 1.55 native seconds at the demo's normal playback. Gravity is 250 local
 units per native second squared. The vertical inlet speed is 110, with
 the demo's small ripple across the opening. The valve at 100% admits
-1,800 parcels per native second while the tank has water. The hopper drops
-120 grains per native second in seven lanes. Gold, magnetite and quartz
+1,800 parcels per native second while the tank has water. The slider meters
+volume and leaves the inlet speed and gravity alone. The hatch opens in
+0.28 seconds and shuts in 0.19. At full opening it releases the demo's
+120 grains per native second across seven lanes, with each pass starting
+in a different lane. Gold, magnetite and quartz
 use the demo's densities and contact rules. There is no prescribed speed
 along a tray, timed recovery, or forced transit to the next tray.
 
 Each 288-unit aluminum run has a grade of 0.128 and three raised 6 by 6
 riffles. Five smaller rubber ribs, each 2 units wide and 3 high, sit
 around each riffle. Water and grains collide with all six bars. The solver
-reflects alternating beds and uses the same geometry as the drawing. The end frame contains splashes. Below the last opening,
+reflects alternating beds and uses the same geometry as the drawing.
+The end frame contains splashes. Below the last opening,
 the screen intercepts parcels. The pump credits the tank as each water
 parcel reaches the screen. The tank and return pipe use volume accounting.
 The game divides the 30 L charge into 18,000 parcels. Flow can surge or
@@ -97,9 +106,10 @@ scenes that suspend the valley stop the clock. There is no offline progress.
 
 `171-pay-dirt.js` defines the 18 materials, their prices and weights. Each
 scoop contributes one mineral inclusion. The seeded sequence fixes the
-identity only. Packet motion determines recovery. Ordinary loads use one
-inclusion per scoop. Above 360 scoops the solver can group identical
-inclusions from the same material into a packet. The inventory tracks the
+identity only. Packet motion determines recovery. Each scoop leaves stock
+as its inclusion exits the hatch. Short bursts share a pan and keep the
+remaining stock intact. On a reload the solver can group identical
+inclusions from the same material into a packet for large pending loads. The inventory tracks the
 full count. Rewashing tailings never advances the roll counter. Recovered
 ores enter the ledger and special specimens stay in Finds.
 
@@ -117,7 +127,9 @@ ores enter the ledger and special specimens stay in Finds.
 
 Saves hold the water charge, valve setting, tray count, pan, resolved misses and reserved
 lots. Reload primes the loop from its saved charge and feeds unresolved
-minerals back through the inlet. Particle coordinates are transient.
+minerals back through the inlet. A held button never persists. Pause,
+focus loss, rotation and leaving the grate close the gate. Particle
+coordinates are transient.
 A running legacy wash migrates with its water. Ready legacy pans retain
 their quoted prices. Recovery loses only carried earth. A new valley
 resets the entire rig, pan and collection.

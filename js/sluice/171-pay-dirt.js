@@ -270,14 +270,15 @@
       return n+(caught ? washSum(lot.pan) : lot.count);
     },0);
   }
-  function paydirtReserve(type,count) {
+  function paydirtReserve(type,count,held) {
     var id=type.id;
-    var available = paydirt.stored[id] || 0, first = paydirt.rollCounts[id] || 0;
+    var source = held ? paydirt.held : paydirt.stored;
+    var available = source[id] || 0, first = paydirt.rollCounts[id] || 0;
     count = Math.min(available, count == null ? available : paydirtSafeCount(count,available));
     if (!count) return null;
     // Unrecovered pieces still belong to this stockpile and keep their
     // original identity. Fresh scoops alone advance the mineral sequence.
-    var load = washEmpty(), remaining=count, tail=paydirt.tailings[id];
+    var load = washEmpty(), remaining=count, tail=!held && paydirt.tailings[id];
     if (tail) for (var j=0;j<load.length;j++) {
       load[j]=Math.min(tail[j],remaining);
       remaining-=load[j]; tail[j]-=load[j];
@@ -286,11 +287,12 @@
       var inclusion = paydirtRoll(type, first+i);
       load[Math.max(0,type.loot.indexOf(inclusion))]++;
     }
-    paydirt.stored[id] -= count;
+    source[id] -= count;
+    if (held) paydirtFullNotified=false;
     paydirt.rollCounts[id] = first+remaining;
     return washBatch(id,count,load,washEmpty());
   }
-  // With no type specified, one pull empties every material in the bin.
+  // Bulk reservations for stored loads use the same mineral sequence.
   function paydirtStart(id,count,inlet) {
     if (!paydirt || paydirt.pending || !millOpenForTrade() || paydirt.water < WASH_CAPACITY) return null;
     var lots=[];
@@ -353,7 +355,7 @@
     if (!saved || typeof saved !== 'object') return;
     if (Number.isFinite(saved.seed)) paydirt.seed = saved.seed >>> 0;
     paydirt.water = paydirtSafeCount(saved.water,WASH_CAPACITY);
-    if ([0,25,50,75,100,125,150].includes(saved.valve)) paydirt.valve=saved.valve;
+    if (Number.isInteger(saved.valve) && saved.valve>=0 && saved.valve<=150) paydirt.valve=saved.valve;
     paydirt.trays = Math.max(3,paydirtSafeCount(saved.trays,5));
     PAYDIRT_TYPES.forEach(function (type) {
       var id = type.id;

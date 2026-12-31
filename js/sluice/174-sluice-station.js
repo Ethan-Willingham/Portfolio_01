@@ -46,7 +46,7 @@
   }
   function sluiceUpgradeCost() { return paydirt.trays===3 ? 450 : 1200; }
   function sluiceAddTray() {
-    if (!sluiceStationCanOpen() || paydirt.pending || paydirt.trays>=5) return;
+    if (!sluiceStationCanOpen() || paydirt.pending || (washBed && washBed.feeding) || paydirt.trays>=5) return;
     var cost=sluiceUpgradeCost();
     if (money<cost) {showMsg('Another tray costs $'+cost.toLocaleString()+'.');return;}
     money-=cost; paydirt.trays++; paydirt.revision++;
@@ -61,7 +61,7 @@
     player.y=player.renderY=sluiceTop()-PLAYER_H;
     sfxPlay('ui-confirm'); saveNow('sluice-tray');
   }
-  function sluiceStationAction() {
+  function sluiceStationAction(owner) {
     if (!sluiceStationCanOpen()) {showMsg(sluiceGuide());return;}
     var p=paydirt.pending;
     if (p && p.status==='ready') {
@@ -83,19 +83,53 @@
         washRetire(washBed);washBed=null;
         showMsg('Trying WebGPU water again.');
       } else showMsg('Starting water.');
-    } else if (!p) {
+    } else if (!washBed.feeding && !washBed.rinse && !washBed.clean && !washBed.lifting) {
+      if (washBed.fed<washBed.feedList.length) return;
       if (!paydirtUsed() && !paydirtStored()) {
+        if (p) {sluiceCleanOut();return;}
         if (!sluicePreview || !SAVE_DISABLED) {showMsg('Drill dirt or stone to fill your earth bin.');return;}
         sluicePreviewLoad();
       }
-      paydirtDeposit(true);
-      paydirtStart(null,null,player.x+PLAYER_W/2-sluiceAnchorX());
-      sfxPlay('drill-break-dirt',{gain:.65,rate:.78});
-      if (typeof _hapPulse==='function') _hapPulse(.55,.3,55);
-    } else if (washBed.fed===washBed.feedList.length) {
-      washLift(washBed,p);
-    } else showMsg('The hopper is still emptying.');
+      if (owner) washHatchOpen(washBed,owner);
+      else showMsg('Hold the dump button to open the hatches.');
+    }
     sluiceStationRefresh();
+  }
+  function sluiceCleanOut() {
+    var b=washBed,p=paydirt.pending;
+    if (!sluiceStationCanOpen() || !b || !p || b.feeding) return;
+    washLift(b,p);
+    sluiceStationRefresh();
+  }
+  // Handle the whole press here. The HUD's normal click-on-release
+  // would otherwise turn a long press into a second action on lift.
+  function sluiceBindGate(button) {
+    function press(owner) {
+      if (!button.disabled && !sluiceStationDOM.panel.hidden) p3Action('wash',owner);
+    }
+    button.addEventListener('pointerdown',function(e){
+      if (e.button!==0 || button.disabled) return;
+      e.preventDefault();
+      button.setPointerCapture(e.pointerId);
+      press('gate:'+e.pointerId);
+    });
+    ['pointerup','pointercancel','lostpointercapture'].forEach(function(type){
+      button.addEventListener(type,function(e){washHatchRelease('gate:'+e.pointerId);});
+    });
+    button.addEventListener('keydown',function(e){
+      if (e.key!=='Enter' && e.key!==' ') return;
+      e.preventDefault();e.stopPropagation();
+      if (!e.repeat) press('gate-key');
+    });
+    button.addEventListener('blur',function(){washHatchRelease('gate-key');});
+    button.addEventListener('click',function(e){
+      e.preventDefault();e.stopPropagation();
+      // Assistive technology can activate a button without a pointer.
+      if (!e.detail && !e.pointerType) {
+        if (washBed && washBed.feeding==='assist') washHatchRelease('assist');
+        else press('assist');
+      }
+    });
   }
   function setupSluiceStation(area) {
     var panel=document.createElement('div');
@@ -103,21 +137,19 @@
     panel.setAttribute('role','group'); panel.setAttribute('aria-label','Sluice platform');
     panel.innerHTML='<div class="hc-group">'+
       '<div id="gm-sluice-status"><small></small><b></b></div>'+
-      '<button data-hc="wash" id="gm-sluice-action" class="lit" aria-keyshortcuts="p"><span></span><kbd>P</kbd></button>'+
-      '<button data-hc="sluice-valve" id="gm-sluice-valve" title="Cycle the inlet from closed to 150% of the demo flow"></button>'+
+      '<button type="button" id="gm-sluice-action" class="lit" aria-keyshortcuts="p"><span></span><kbd>P</kbd></button>'+
+      '<div id="gm-sluice-flow"></div>'+
+      '<button data-hc="sluice-clean" id="gm-sluice-clean" aria-keyshortcuts="Shift+P" title="Clean the current load · Shift + P">Clean out</button>'+
       '<button data-hc="tray" id="gm-sluice-add" title="Fit another tray below the last one"></button>'+
       '<button data-hc="sluice-finds" id="gm-sluice-finds" aria-expanded="false">Finds</button></div>'+
       '<div id="gm-sluice-log" hidden></div>';
     area.appendChild(panel);
     sluiceStationDOM={panel:panel,title:panel.querySelector('small'),detail:panel.querySelector('b'),
       action:panel.querySelector('#gm-sluice-action'),add:panel.querySelector('#gm-sluice-add'),
-      valve:panel.querySelector('#gm-sluice-valve'),
+      flow:panel.querySelector('#gm-sluice-flow'),clean:panel.querySelector('#gm-sluice-clean'),
       finds:panel.querySelector('#gm-sluice-finds'),log:panel.querySelector('#gm-sluice-log')};
-  }
-  function sluiceValve() {
-    paydirt.valve=(paydirt.valve+25)%175;
-    paydirt.revision++;
-    sluiceStationRefresh();
+    setupSluiceFlow(sluiceStationDOM.flow);
+    sluiceBindGate(sluiceStationDOM.action);
   }
   function sluiceFinds(toggle) {
     var d=sluiceStationDOM;
@@ -152,7 +184,7 @@
     var on=sluiceStationCanOpen() && !p3Watch;
     if (d.panel.hidden===on) {
       d.panel.hidden=!on;
-      if (!on) {d.log.hidden=true; sluiceFinds(false);}
+      if (!on) {washHatchRelease();sluiceWheel=null;d.flow.stopDrag();d.log.hidden=true;sluiceFinds(false);}
     }
     if (!on) return;
     d.panel.classList.toggle('low',viewH<500);
@@ -164,20 +196,28 @@
     var turning=b && (b.rinse || b.lifting || b.clean);
     var motion=b && b.clean ? (b.clean.close>=0?'Resetting':'Tipping') : 'Draining';
     var label=ready?'Collect $'+p.value.toLocaleString():!full?'Fill tank':
-      error?'Retry water':starting?'Starting water':p?(turning?motion:pouring?'Dumping':'Clean out'):
-      n?'Dump '+n+(n===1?' scoop':' scoops'):sluicePreview?'Try another load':'Bin empty';
+      error?'Retry water':starting?'Starting water':turning?motion:pouring?'Restoring':
+      b.feeding?'Dumping':n && washRigMouth()<WASH_LEFT+8?'Roll right':n?'Hold to dump':p?'Clean out':sluicePreview?'Hold to dump':'Bin empty';
+    d.action.classList.toggle('feeding',!!(b && b.feeding));
+    var level=b && b.feeding ? Math.round(100*n/(n+b.released)) : -1;
+    if (level!==d.level) {
+      d.level=level;
+      d.action.style.setProperty('--remaining',Math.max(0,level)+'%');
+    }
     p3Text(d.action.firstChild,label);
     d.action.disabled=!!(full && !ready && !error && (starting || pouring || turning || (!n && !p && !sluicePreview)));
-    p3Text(d.title,paydirt.trays+' trays  ·  '+(full?'30 L':Number((paydirt.water/100).toFixed(1))+' / 30 L'));
+    var supply=full && !error && !ready && !turning;
+    p3Text(d.title,supply ? n.toLocaleString()+(n===1?' scoop left':' scoops left') :
+      paydirt.trays+' trays  ·  '+(full?'30 L':Number((paydirt.water/100).toFixed(1))+' / 30 L'));
     p3Text(d.detail,ready?washCount(p,true)+' / '+washCount(p,false)+' caught':
       error?'WebGPU required':starting?'Tank full':p?(b.clean?washCount(p,true)+' in pan':washSum(b.caught)+' in grooves'):
       full ? (!paydirt.valve?'Valve closed':n?'Water running':'Drill for earth') : siphon.tank[0] ? Math.ceil(siphon.tank[0]/100)+' L aboard' :
       upgrades.scoopLevel ? 'Scoop pond water' : 'Scoop $'+shop.scoop[0]+' at store');
-    d.valve.hidden=!full || !!error;
-    d.valve.disabled=!!turning;
-    p3Text(d.valve,'Valve '+(!turning && paydirt.valve?paydirt.valve+'%':'off'));
+    sluiceFlowRefresh(d.flow,full,!!error,!!turning);
+    d.clean.hidden=!supply || !p || !n;
+    d.clean.disabled=!!(pouring || starting || (b && b.feeding));
     d.add.hidden=!!p || paydirt.trays>=5;
-    d.add.disabled=money<cost;
+    d.add.disabled=money<cost || !!(b && b.feeding);
     p3Text(d.add,'+ Tray  $'+cost.toLocaleString());
     if (!d.log.hidden) sluiceFinds(false);
   }

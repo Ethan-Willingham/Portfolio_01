@@ -6,6 +6,20 @@
 }
 #hc #gm-sluice-panel .hc-group {padding:3px;background:linear-gradient(#314044,#152024)}
 #hc #gm-sluice-panel button {min-height:44px;min-width:44px;padding:0 15px;font-size:13px}
+#hc #gm-sluice-panel #gm-sluice-action {
+  min-width:clamp(90px,14cqw,160px);touch-action:none;user-select:none;
+  -webkit-touch-callout:none;position:relative;justify-content:center;
+}
+#hc #gm-sluice-panel #gm-sluice-action.feeding {
+  color:#2a1e0c;background:linear-gradient(#d3953a,#ffcf73);
+  box-shadow:inset 0 3px 5px #67360888,inset 0 -2px #ffdf9b;
+}
+#hc #gm-sluice-panel #gm-sluice-action.feeding::after {
+  content:"";position:absolute;left:9px;right:9px;bottom:4px;height:3px;
+  background:linear-gradient(90deg,#513815 var(--remaining),#9463215c var(--remaining));border-radius:1px;
+}
+#hc .gm-flow-rate {font-size:11px;letter-spacing:0;color:#d4e4df;text-transform:none}
+@container(max-width:1099px) { #hc .gm-flow-rate {display:none} }
 #hc #gm-sluice-panel button span {white-space:nowrap}
 #hc #gm-sluice-panel button:disabled {opacity:.77}
 #hc #gm-sluice-panel #gm-sluice-action:disabled {background:#101b20;color:var(--g)}
@@ -13,6 +27,59 @@
 #hc #gm-sluice-status {min-width:152px;padding:0 15px 0 11px}
 #hc #gm-sluice-status b {display:block;color:var(--g);margin-top:2px;white-space:nowrap}
 #hc #gm-sluice-status small {white-space:nowrap;letter-spacing:1px}
+/* Recessed water gauge. The hit area includes the legend and the full
+   height of the rail. The brass handle travels between the outer ticks. */
+#hc #gm-sluice-flow {
+  --flow:33.333%;--inset:15px;
+  position:relative;flex:none;width:clamp(100px,calc(14cqw + 16px),174px);height:44px;
+  border-inline:1px solid var(--l);touch-action:none;user-select:none;
+  background:linear-gradient(#17292e55,#08141730);
+}
+#hc #gm-sluice-valve {
+  position:absolute;z-index:1;inset:0;width:100%;height:100%;margin:0;
+  opacity:0;cursor:ew-resize;touch-action:none;pointer-events:auto;
+}
+#hc #gm-sluice-flow:has(:focus-visible) {outline:2px solid var(--a);outline-offset:-2px}
+#hc #gm-sluice-flow:has(:disabled) {opacity:.63}
+#hc #gm-sluice-valve:disabled {cursor:default}
+#hc #gm-sluice-flow .gm-flow-label {
+  position:absolute;inset:2px calc(var(--inset) - 5px) auto;
+  display:flex;align-items:center;gap:4px;height:17px;pointer-events:none;
+}
+#hc #gm-sluice-flow svg {height:15px;width:15px;color:var(--g);stroke-width:2}
+#hc #gm-sluice-flow small {letter-spacing:1px;font-size:11px}
+#hc #gm-sluice-flow b {margin-left:auto;color:var(--g);font-size:14px}
+#hc #gm-sluice-flow .gm-flow-track {
+  display:flex;align-items:flex-start;justify-content:space-between;
+  position:absolute;inset:34px var(--inset) auto;pointer-events:none;
+}
+#hc #gm-sluice-flow i {width:1px;height:3px;background:#889a9b}
+#hc #gm-sluice-flow i:nth-child(odd) {background:#d0dacf;height:6px}
+#hc #gm-sluice-flow i:nth-child(5) {background:var(--a)}
+#hc .gm-flow-track::before {
+  content:"";position:absolute;inset:-9px 0 auto;height:6px;border-radius:2px;
+  background:linear-gradient(90deg,transparent var(--flow),#0c191d var(--flow)),
+    linear-gradient(#a2f1df,#62c5b9 38%,#2e8f89);
+  box-shadow:0 0 0 1px #0a1114,0 2px 0 #ffffff2b,inset 0 1px 1px #071517aa;
+}
+#hc .gm-flow-track::after {
+  content:"";position:absolute;top:-14px;left:var(--flow);transform:translateX(-50%);
+  width:13px;height:15px;border:1px solid #201c14;border-radius:3px;
+  background:repeating-linear-gradient(90deg,#76501e 0 1px,#ffe3a7 1px 2px,transparent 2px 3px)
+    center / 8px 8px no-repeat,linear-gradient(#ffe8ad,#ebbd72 45%,#bc8239);
+  box-shadow:inset 0 1px #fff4cf,inset 0 -2px #865831,0 1px 2px #081013cc;
+}
+#hc #gm-sluice-flow:has(:enabled):hover .gm-flow-track::after {filter:brightness(1.13)}
+#hc #gm-sluice-flow.dragging {background:#345358}
+#hc #gm-sluice-flow.dragging .gm-flow-track::after {
+  transform:translateX(-50%) scale(1.1);box-shadow:inset 0 1px #fff4cf,0 0 5px #ffd08c99;
+}
+@container(max-width:740px) {
+  #hc #gm-sluice-flow {--inset:11px}
+  #hc #gm-sluice-flow .gm-flow-label {gap:2px}
+  #hc #gm-sluice-flow small {letter-spacing:.25px;font-size:10px}
+  #hc #gm-sluice-flow b {font-size:12px}
+}
 #hc #gm-sluice-log {
   position:absolute;right:0;bottom:calc(100% + 5px);padding:14px 18px;
   white-space:pre-line;background:var(--bg);border:1px solid #637372;

@@ -137,6 +137,17 @@
     }
     if (ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
     if (bathMode) return false;
+    if (sluiceStationCanOpen()) {
+      if (k==='[' || k===']') {
+        e.preventDefault();
+        sluiceSetFlow(paydirt.valve+(k===']'?5:-5));
+        return true;
+      }
+      if (k==='p' && e.shiftKey) {
+        e.preventDefault();if (!e.repeat) sluiceCleanOut();
+        return true;
+      }
+    }
     if (sluiceStationDOM && !sluiceStationDOM.log.hidden && k==='escape') {
       e.preventDefault(); sluiceFinds(true); return true;
     }
@@ -164,7 +175,7 @@
     if(!actions[k] || (k==='c'&&!p3Jet.armed) || (k==='u'&&!p3.recall))return false;
     e.preventDefault();if(!e.repeat)p3Action(actions[k]);return true;
   }
-  function p3Action(key) {
+  function p3Action(key,owner) {
     if (gamePaused||mobileLandscapeBlocked||!p3)return;
     if (bathMode && (key==='rig'||key==='stock')) {
       if (!hearthHand.silos && !hearthHand.rack && !bathBusy()) {
@@ -185,9 +196,9 @@
     if(key==='earth' || key.indexOf('earth-')===0)p3EarthAction(key);
     if(key==='valley')p3Open('valley');
     if(key.indexOf('route-')===0)valleyRide(key.slice(6));
-    if(key==='wash') sluiceStationAction();
+    if(key==='wash') sluiceStationAction(owner);
     if(key==='tray') sluiceAddTray();
-    if(key==='sluice-valve' && sluiceStationCanOpen()) sluiceValve();
+    if(key==='sluice-clean') sluiceCleanOut();
     if(key==='sluice-finds' && sluiceStationCanOpen()) sluiceFinds(true);
     if(key==='air' && siphonAvailable()){
       p4Fan.touchArmed=!p4Fan.touchArmed;

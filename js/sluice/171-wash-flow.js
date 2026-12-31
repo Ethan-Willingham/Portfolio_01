@@ -16,6 +16,8 @@
   function washCreate() {
     var b={head:WASH_RESERVE,returned:0,count:0,grains:0,seq:0,ops:[],slots:[],a:{},
       hits:[],caught:[],trays:[],queue:[],feedList:[],fed:0,feed:0,done:0,seed:paydirt.seed,
+      litresPerSec:0,meterTime:0,meterWater:0,
+      hatch:0,feeding:null,fines:0,portion:0,released:0,
       spout:{x:WASH_LEFT+15,y:16},inlet:90,ready:false,starting:false,lifting:false,rinse:0,clean:null,pan:null,
       retired:false,error:null,clock:0,readGen:0,gpu:null,model:null};
     for (var i=0;i<paydirt.trays;i++) {
@@ -33,7 +35,7 @@
     if (b.retired || b.error) return;
     b.error=error.message || String(error);
     console.warn('Sluice water unavailable',b.error);
-    b.ready=false;
+    b.ready=false;b.feeding=null;b.hatch=0;
     if (b.gpu) b.gpu.dispose();
   }
   async function washBoot(b) {
@@ -131,7 +133,7 @@
   function washFeed(p,inlet) {
     var b=washBed || (washBed=washCreate());
     b.inlet=washClamp(inlet || 104,65,156);
-    b.pan=null;
+    b.pan=null;b.fines=0;
     b.queue.length=0; b.fed=b.done=b.feed=b.feedList.length=0;
     b.caught.fill(0);
     b.lots=washLots(p);
@@ -210,7 +212,7 @@
     for (i=0;i<b.hits.length;i++) b.hits[i]=Math.max(wet[i],b.hits[i]);
   }
   function washLift(b,p) {
-    if (!b.ready || b.rinse || b.clean || b.lifting || b.fed<b.feedList.length || p.status!=='washing') return;
+    if (!b.ready || b.feeding || b.rinse || b.clean || b.lifting || b.fed<b.feedList.length || p.status!=='washing') return;
     // Close the supply and allow loose material to continue downstream.
     b.rinse=.85;
   }
@@ -232,14 +234,28 @@
     var h=b.count ? Math.max(0,gpu.simulationClock-b.clock) : dt*1.55;
     b.clock=gpu.simulationClock;
     var tap=window.WSSWaterFeed;
-    if (paydirt.valve && !b.rinse && !b.clean) tap.pour(b.spout,h,tap.machineRate*paydirt.valve/100,12,0,110,b.head,250,8,null,b.waterIn);
+    // Meter what the tank can actually supply. An empty header can
+    // interrupt flow even at full valve opening.
+    if (paydirt.valve && !b.rinse && !b.clean) {
+      b.meterWater+=tap.pour(b.spout,h,tap.machineRate*paydirt.valve/100,12,0,110,b.head,250,8,null,b.waterIn);
+      b.meterTime+=dt;
+      if (b.meterTime>=.35) {
+        b.litresPerSec=b.meterWater*30/WASH_RESERVE/b.meterTime;
+        b.meterTime=b.meterWater=0;
+      }
+    } else b.meterTime=b.meterWater=b.litresPerSec=0;
+    if (b.feeding || b.hatch) {
+      washHatchStep(b,dt,h);
+      p=paydirt.pending;
+    }
     if (p && p.status==='washing') {
       p.elapsed+=dt;
-      b.feed+=h*b.grainRate;
+      // Restore only grains already discharged before a reload.
+      if (b.fed<b.feedList.length) b.feed+=h*b.grainRate;
       while (b.feed>=1 && b.fed<b.feedList.length) {
         var g=b.feedList[b.fed],lane=(b.fed*3)%7;
-        washAdd(b,b.inlet+(lane-3)*2.1,12,0,65,g,g.item<0?0:g.item===0?3:2);
-        b.feed--; b.fed++;
+        washEmit(b,g,b.inlet+(lane-3)*2.1,12);
+        b.feed--;
       }
       p.progress=b.done/b.queue.length;
     }

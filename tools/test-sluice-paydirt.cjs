@@ -28,6 +28,7 @@ vm.runInContext(`(function(Math) {
   ${ores[0]}
   ${read('171-pay-dirt.js')}
   ${read('171-wash-flow.js')}
+  ${read('171-wash-hatch.js')}
   ${read('171-wash-turn.js')}
   ${read('174-sluice-station.js')}
   Object.assign(this, { PAYDIRT_DEPTHS, PAYDIRT_TYPES, WASH_CAPACITY, WASH_RESERVE, WASH_MAX,
@@ -35,7 +36,7 @@ vm.runInContext(`(function(Math) {
     paydirtLoseHeld, paydirtRawCount, paydirtReset, paydirtRestore, paydirtRetry, paydirtSave,
     paydirtStart, paydirtStored, paydirtType, paydirtUsed, sluiceAddTray, sluiceStationAction,
     washAdd, washCount, washEmpty, washFinish, washLots, washPrice, washResolve, washScreen, washSum,
-    washFeed, washMatCell, washTurnBegin, washTurnStep,
+    washFeed, washMatCell, washTurnBegin, washTurnStep, washHatchStep, washHatchRelease,
     installBedFixture: function(model) {
       washBed=washCreate();
       washBed.model=model;
@@ -268,16 +269,43 @@ assert.equal(c.paydirt.pending,null,'The bin stays on board during water initial
 assert.equal(c.paydirtUsed(),36);
 var trayUpdates=[];
 c.installBedFixture({setCascadeCount:function(n){trayUpdates.push(n);}});
-c.sluiceStationAction();
 var live=c.washBed;
+live.grainRate=120;
+'type origin x y vx vy g00 g01 g10 g11 density aeration sleeping frozen restFrames'.split(' ').forEach(function(field){
+  live.a[field]=new Float32Array(1024);
+});
+function holdFrames(n) {
+  for (var i=0;i<n;i++) c.washHatchStep(live,1/60,1.55/60);
+}
+c.sluiceStationAction('key');
+assert.equal(c.paydirtUsed(),36,'A key edge alone cannot reserve the whole load');
+holdFrames(35);
+assert(live.feeding && live.hatch===1 && c.paydirtUsed()>0 && c.paydirtUsed()<36);
+assert.equal(c.washCount(c.paydirt.pending,false)+c.paydirtUsed(),36);
+c.washHatchRelease('pad');
+assert.equal(live.feeding,'key','Only the input that opened the hatch can close it');
+c.washHatchRelease('key');
+var released=live.fed;
+holdFrames(70);
+assert.equal(live.hatch,0);
+assert.equal(live.fed,released,'No delayed emission after release');
+c.sluiceStationAction('pad');
+holdFrames(240);
+assert.equal(live.hatch,0,'Hatch closes when the last scoop is released');
+assert.equal(live.feeding,null);
 assert.equal(live.head,c.WASH_RESERVE);
+assert(live.fed>360 && live.fed<550);
+for (var grain=0;grain<live.fed;grain++) {
+  assert(Math.abs(live.a.x[grain]-live.inlet)<=7);
+  assert.equal(live.a.y[grain],3);
+  assert.equal(live.a.vy[grain],65);
+}
 assert.equal(c.paydirtUsed()+c.paydirtStored(),0);
 assert.equal(c.p3Pane,false,'Operating the sluice leaves the world active');
 var mixed=c.paydirt.pending;
 assert.deepEqual(plain(c.washLots(mixed).map(function(l){return [l.typeId,l.count];})),[['topsoil',25],['river-gravel',11]]);
 assert.equal(live.queue.length,36);
-c.sluiceStationAction();
-assert.equal(c.paydirt.pending,mixed,'A second pull during feed keeps the same pan');
+assert.equal(live.rinse,0,'Emptying the bin alone cannot start cleanout');
 c.money=1650;
 c.sluiceAddTray();
 assert.equal(c.paydirt.trays,3,'No rebuilding mid-load');
@@ -422,6 +450,14 @@ assert.deepEqual(plain(c.paydirt.finds), saved.finds, 'Permanent specimens survi
 c.paydirtRestore({ held: { topsoil: -20, shale: NaN }, stored: { topsoil: Infinity, shale: 3.7 } });
 assert.equal(c.paydirtUsed(), 0);
 assert.equal(c.paydirtStored(), 3);
+for (var setting of [0,1,33,68,149,150]) {
+  c.paydirtRestore({valve:setting});
+  assert.equal(c.paydirt.valve,setting);
+}
+for (var invalid of [null,'50',151,54.5,-2]) {
+  c.paydirtRestore({valve:invalid});
+  assert.equal(c.paydirt.valve,50);
+}
 c.paydirtRestore(null);
 assert.equal(c.paydirtUsed(), 0);
 assert.equal(c.paydirtStored(), 0, 'Missing stock is never a free wash');
