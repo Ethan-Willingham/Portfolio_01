@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.19.0';
+  var GAME_VERSION = 'v33.20.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -7178,9 +7178,9 @@
         shaderWarmWorld(ws, ox, oy);
         drawUndergroundBackground(cam.x, cam.x + screenW, cam.y, cam.y + screenH, surfaceY);
       }
-      // Warm the rotated crystal sprites and their travelling reflection.
+      // Warm the mineral bands and their reflected light.
       var site=hollowsSites[0];
-      if (site) hollowInlay(ctx,site,site.pal[2],cam.x+32,cam.y+32,0.63,1,0.72,0.9);
+      if (site) hollowSeam(ctx,site,cam.x+32,cam.y+32,0.63,18,1,0.72,0.9);
     } finally {
       cam.y = camY;
     }
@@ -42414,11 +42414,11 @@
       // prize, host ore, liquid, finite discharge, palette, rumor and field note
       ['Lantern Spring', -28,-20, 24,30, 7,9,5, 120, 'copper', 0,1700,
         ['#062532','#087076','#70f4ce','#ffbd63'],
-        'Below the west pond, copper glows sea green. Look past 15 m.',
+        'Below the west pond, follow the green-stained copper past 15 m.',
         'The willow holds rain in its lanterns. Brush the hanging lights.'],
       ['The Drowned Bell', 24,36, 51,60, 8,10,-6, 190, 'malachite', 0,1420,
         ['#101b38','#295294','#6ee8ff','#ffb650'],
-        'Miners east of town heard a bell near 60 m. Watch for blue sparks.',
+        'Miners east of town heard a bell near 60 m. Follow the blue-gray seams.',
         'A rush of air or a jet against the bronze can ring the bell.'],
       ['The First Molt', -19,-11, 84,96, 7,10,5, 280, 'iron', -1,0,
         ['#271638','#8e3562','#ff9caf','#ffd88f'],
@@ -43431,132 +43431,167 @@
     }
   }
 
-  function hollowSprig(g,s,x,y,z) {
-    g.save(); g.translate(x,y); g.scale(z,z);
-    var pal = s.pal;
-    hollowGlow(g,0,-8,27,pal[2],0.35);
-    hollowCrystal(g,-2,0,15,4,-0.5,pal);
-    hollowCrystal(g,3,0,19,4,0.39,pal);
-    hollowCrystal(g,0,0,24,4,-0.06,pal);
-    for (var k = -3; k <= 3; k++) {
-      var len = 4 + Math.sin(k*4.5)*3;
-      hollowPoly(g,[k*4-3,0,k*4+2,0,k*6,-len],k%2?pal[2]:pal[1]);
-    }
+  // A cut across the same strata shows a low, weathered ledge in
+  // the chamber. Vary the lip with the bed, leaving the pearl clear.
+  function hollowOutcrop(g,s,x,y,z) {
+    var p=hollowLodes[s.index], grain=0.5+0.49*Math.sin(1.27*x+s.index);
+    var h=4.5+grain*5, w=12+grain*6;
+    g.save();g.translate(x,y+1.5);g.scale(z,z);
+    hollowPoly(g,[-w,0,-w+3,-h*0.63,-1,-h,6,-h+1,w,-1,9,2,-3,1],p[0]);
+    hollowPoly(g,[-w+2,-1,-w+3,-h*0.63,-1,-h,6,-h+1,9,-h+3,-5,-h*0.51],p[1]);
+    hollowPoly(g,[-w+3,-h*0.63,-1,-h,6,-h+1,2,-h+2,-6,-h*0.64],p[3]+'b8');
+    hollowSeam(g,s,-2,-h*0.41,-0.17,w*1.44,0.8,grain,0.13);
     g.restore();
   }
 
-  // Thin, broken threads of colour lead from one crystal to the next.
-  function hollowFissure(g,p,tint,x,y,tx,ty,bend) {
-    var dx=tx-x, dy=ty-y;
-    var mx=x+dx*0.38-dy*bend, my=y+dy*0.38+dx*bend;
-    var nx=x+dx*0.67+dy*bend*0.41, ny=y+dy*0.67-dx*bend*0.41;
-    hollowPoly(g,[x,y,mx+dy*0.056,my-dx*0.056,nx,ny,tx,ty,nx-dy*0.09,ny+dx*0.09,
-      mx-dy*0.025,my+dx*0.025],p[0]+'88');
-    hollowPoly(g,[x,y,mx+dy*0.024,my-dx*0.024,nx,ny,mx-dy*0.018,my+dx*0.018],tint+'d4');
-    hollowPoly(g,[mx,my,nx,ny,tx,ty,nx-dy*0.043,ny+dx*0.043],tint+'83');
-  }
+  // Rock shadow, matrix, mineral, tarnish, exposed lip, glint. The first
+  // two trails are near the surface, where copper and slate get weathered.
+  var hollowLodes = [
+    ['#321e17','#784529','#bc7443','#699680','#edaf64','#d1ebc4'],
+    ['#242128','#434246','#53717d','#718e99','#acbebb','#c8edee'],
+    ['#281e22','#574444','#97564a','#c37d73','#dc9b84','#ffcfb9'],
+    ['#172432','#384860','#588e93','#aa8fac','#a6cfce','#fff1be'],
+    ['#321e18','#814021','#c6752f','#db8938','#fcc25b','#ffebac'],
+    ['#221e35','#443d64','#836daa','#9b8fbf','#c8b9ea','#efe2ff']
+  ];
 
-  // A crystal grows out of a narrow, dark root. Split the raised end
-  // into a lit cap, a translucent face and a cool return facet.
-  function hollowShard(g,p,tint,x,y,angle,h,w,tip) {
-    g.save();g.translate(x,y);g.rotate(angle);g.scale(h,w);
-    var k=1-tip;
-    hollowPoly(g,[-0.08,-0.26,0.24,-1,k,-0.93,1.03,-0.22,0.82,0.84,0.28,1.14,0,0.7],p[0]+'de');
-    hollowPoly(g,[0,0,0.25,-0.85,k,-0.77,1,-0.22,0.79,0.74,0.33,0.91],p[1]);
-    hollowPoly(g,[0.06,-0.04,0.26,-0.76,k,-0.77,0.69,0.1,0.28,0.38],tint+'c7');
-    hollowPoly(g,[0.28,0.38,0.69,0.1,0.79,0.74,0.33,0.91],tint+'56');
-    hollowPoly(g,[k,-0.77,1,-0.22,0.79,0.74,0.69,0.1],tint);
-    hollowPoly(g,[0.22,-0.52,k,-0.77,1,-0.22,0.68,-0.18],'#f5fff0d9');
-    g.restore();
-  }
-
-  // Eight silhouettes per mineral, plus a halo and a reflection for the
-  // leading facet. Bake at four pixels per world unit for close zoom.
-  var hollowInlays = {};
-  function hollowInlaySheet(s,tint) {
-    if (hollowInlays[tint]) return hollowInlays[tint];
-    var sheet=document.createElement('canvas');
-    sheet.width=800;sheet.height=80;
-    var g=sheet.getContext('2d'), p=s.pal;
-    var stub=s.index===2 || s.index===4, slender=s.index===1 || s.index===3;
-    var h=stub?6.6:slender?9.8:8.3, w=stub?3.4:slender?2:2.65;
-    var tip=s.index===5?0.42:stub?0.22:0.32;
-    for (var i=0;i<8;i++) {
-      var side=i%2?1:-1, spread=0.28+0.22*(i>>1);
-      g.setTransform(4,0,0,4,40+80*i,40);
-      hollowPoly(g,[-8,1,-5,-2,-3,-2.2,-1,-4,2.4,-2,4,-0.3,2,2,-2,3.8,-4,2.1],p[0]+'84');
-      if (i>3)
-        hollowShard(g,p,tint,-3,-side,side*(-0.39-spread),h*0.7,w*0.63,tip);
-      hollowShard(g,p,tint,-3.5,side*0.6,side*(0.22+spread*0.97),h*(0.42+spread*0.43),w*0.78,tip);
-      hollowShard(g,p,tint,-3.3,0,0,h,w,tip);
-      if (i!==2 && i!==7)
-        hollowShard(g,p,tint,-5,side*1.95,side*2.67,2.7,1.32,0.29);
-      if (i>2) hollowPoly(g,[4,side*3.1,6.7,side*2.8,5.3,side*4.5],tint+'cd');
-      hollowPoly(g,[-6,-side*3.9,-4,-side*4.8,-4.4,-side*3.2],tint+'9b');
+  function hollowSeamBand(g,ridge,top,bottom,color) {
+    g.beginPath();
+    for (var j=0;j<ridge.length;j++) {
+      var a=ridge[j];
+      g.lineTo(a.x,a.y+top*a.w);
     }
-    g.setTransform(4,0,0,4,680,40);
-    hollowGlow(g,0,0,9.8,tint,1);
-    g.setTransform(4,0,0,4,760,40);
-    var lip=h*0.79-3.3;
-    hollowGlow(g,lip,-0.6,5,tint,0.84);
-    hollowPoly(g,[h*0.53-3.3,-w*0.61,h-3.3,-w*0.22,h*0.73-3.3,w*0.35],'#ffffef');
-    hollowPoly(g,[lip-3,-0.6,lip-0.4,-0.98,lip,-3.8,lip+0.45,-1,
-      lip+3,-0.6,lip+0.4,-0.25,lip,2.6,lip-0.42,-0.23],'#fffff1e6');
-    hollowInlays[tint]=sheet;
+    for (j=ridge.length-1;j>=0;j--) {
+      a=ridge[j];g.lineTo(a.x,a.y+bottom*a.w);
+    }
+    g.closePath();g.fillStyle=color;g.fill();
+  }
+
+  // Broken mineral bands follow a narrow fault in the host. Both ends
+  // come back to the same line so adjacent lengths can follow a bend.
+  // Paint the exposed edges separately for a quiet travelling reflection.
+  var hollowSeams = [];
+  function hollowSeamSheet(index) {
+    if (hollowSeams[index]) return hollowSeams[index];
+    var sheet=document.createElement('canvas'), p=hollowLodes[index];
+    sheet.width=96*12; sheet.height=96;
+    // Local grain never consumes the random stream used for mine layouts.
+    var g=sheet.getContext('2d'), rand=hollowSeed(72891+index*701);
+    for (var v=0;v<12;v++) {
+      var ridge=[], rough=0.34+rand()*0.63, width=0.82+rand()*0.34;
+      var bend=(rand()-0.5)*2.6;
+      for (var i=0;i<=10;i++) {
+        var u=i/10, fall=Math.sin(u*Math.PI);
+        ridge.push({x:i===0||i===10?i*2-10:i*2-10+rand()-0.5,
+          y:fall*(bend+(rand()-0.5)*rough*2.18),
+          w:0.25+fall*width*(0.64+rand()*1.16)});
+      }
+      g.setTransform(4,0,0,4,48+96*v,24);
+      // Short split seams pinch out above and below the main bed.
+      var split=v%2?-1:1;
+      var cut=1+v%4, root=ridge[cut], end=ridge[cut+5];
+      var lipY=Math.max(-5,Math.min(5,root.y+split*(2.1+rand()*1.38)));
+      hollowPoly(g,[root.x-2,lipY,root.x+2,lipY-split*0.24,root.x+4,lipY-split*1.38,
+        end.x,end.y,root.x+4.7,lipY-split*0.48,root.x+2,lipY+split*0.5],p[0]+'ae');
+      hollowPoly(g,[root.x,lipY,root.x+4,lipY-split*0.96,end.x,end.y,
+        root.x+4,lipY-split*0.38],p[3]+'cc');
+      hollowSeamBand(g,ridge,-1.66,1.74,p[1]+'63');
+      hollowSeamBand(g,ridge,-1.06,1.10,p[0]+'e0');
+      hollowSeamBand(g,ridge,-0.62,0.84,p[1]);
+      hollowSeamBand(g,ridge,-0.53,0.61,p[2]);
+      for (i=1;i<10;i++) {
+        var a=ridge[i-1], b=ridge[i], c=ridge[i+1];
+        var x=b.x, y=b.y, w=b.w;
+        // Staining on one bank. The duller grains scatter into the rock.
+        var side=rand()<0.5?1:-1;
+        for (var k=0;k<3;k++) {
+          var fx=x+rand()*2-1, fy=y+side*w*(1.12+rand()*1.28);
+          var size=0.35+rand()*0.97;
+          fy=Math.max(-5.2,Math.min(5.2,fy));
+          g.fillStyle=k===0?p[3]+'b8':k===1?p[0]+'80':p[2]+'b0';
+          g.fillRect(fx-size*0.63,fy-size*0.41,size*1.26,size*0.82);
+        }
+        if (rand()<(index===0?0.49:0.62)) hollowPoly(g,[a.x,a.y,x-0.2,y-w*0.85,
+          x+1.2,y-w*0.65,c.x,c.y,x,y+w*0.5],p[3]);
+        if (rand()<0.61) hollowPoly(g,[a.x,a.y-a.w*0.22,x,y-w*0.53,
+          x+0.8,y-w*0.19,x-0.4,y+w*0.13],p[4]);
+        if (rand()<0.55) {
+          g.fillStyle=p[0]+'aa';
+          g.fillRect(x,y+w*0.21,0.45+rand(),w*0.62);
+        }
+        if (i===3+v%5) {
+          var ey=y+side*w*0.85;
+          hollowPoly(g,[x-2,y,x-1.4,ey,x+0.2,ey+side*1.08,x+1.7,ey,x+2,y],p[0]);
+          hollowPoly(g,[x-2,y,x-1.1,ey,x+0.1,ey+side*0.63,x+1.3,ey,x+2,y],p[3]);
+          hollowPoly(g,[x-1.4,y,x-0.8,ey,x+0.15,ey+side*0.24,x+0.8,y],p[5]+'a8');
+        }
+        if (i===6 || rand()<0.28) {
+          var lip=y-w*0.27;
+          // Shallow copper only reflects along the edge. The buried
+          // glass and deeper minerals also carry a little light.
+          if (index>=3) hollowGlow(g,x,lip+12,3.5,p[4],0.56);
+          hollowPoly(g,[a.x,a.y+12,x-0.5,lip+11.42,x+1.68,lip+11.94,x,lip+12.58],p[5]);
+        }
+      }
+    }
+    hollowSeams[index]=sheet;
     return sheet;
   }
 
-  function hollowInlay(g,s,tint,x,y,angle,size,grain,pulse) {
-    var sheet=hollowInlaySheet(s,tint), variant=Math.min(7,Math.floor(grain*8));
-    var alpha=g.globalAlpha, r=10+size*9;
-    if (window.SluiceOptions && window.SluiceOptions.lowFlash) pulse=0.16;
-    g.save();
-    g.globalAlpha=alpha*(0.15+0.24*pulse);
-    g.drawImage(sheet,640,0,80,80,x-r,y-r,r*2,r*2);
-    g.translate(x,y);g.rotate(angle);g.scale(size,size);
-    g.globalAlpha=alpha;
-    g.drawImage(sheet,variant*80,0,80,80,-10,-10,20,20);
-    if (pulse>0.01) {
-      g.globalAlpha=alpha*pulse;
-      g.drawImage(sheet,720,0,80,80,-10,-10,20,20);
-    }
+  function hollowSeam(g,s,x,y,angle,length,thickness,grain,pulse) {
+    var sheet=hollowSeamSheet(s.index), u=Math.floor(grain*12)*96;
+    if (window.SluiceOptions && window.SluiceOptions.lowFlash) pulse=0.18;
+    g.save();g.translate(x,y);g.rotate(angle);g.scale(length/20,thickness*Math.min(1,0.35+length/25));
+    g.drawImage(sheet,u,0,96,48,-12,-6,24,12);
+    g.globalAlpha*=0.08+pulse*(s.index<2?0.72:0.92);
+    g.drawImage(sheet,u,48,96,48,-12,-6,24,12);
     g.restore();
   }
 
-  // Light creeps down real mineral threads. Only exposed faces catch it.
-  // A crosscut through the thread erases the glints in that cell, leaving
-  // the two sides to give away its direction and the nearer, brighter end.
+  // The trace positions and phases belong to the saved mine. Join only
+  // consecutive exposed faces, never through a crosscut or across ore.
   function hollowVein(g,s) {
     if (!lightArr || cam.y+screenH<s.traceTop*TILE || cam.y>(s.base+9)*TILE) return;
-    var p=s.pal, prev=null, lastX, lastY, lastOre;
+    var prev=null, lastX, lastY, lastOre, linked=false;
     g.save();
     if (s.found) g.globalAlpha*=0.43;
-    for (var j=0;j<s.glints.length;j++) {
+    // One empty sample at the end flushes a final isolated mark.
+    for (var j=0;j<=s.glints.length;j++) {
       var v=s.glints[j];
-      if (v.x<cam.x-28 || v.x>cam.x+screenW+28 ||
-          v.y<cam.y-28 || v.y>cam.y+screenH+28 || !hollowExposed(v)) {
-        prev=null; continue;
+      if (v && (v.x<cam.x-32 || v.x>cam.x+screenW+32 || v.y<cam.y-32 ||
+          v.y>cam.y+screenH+32 || !hollowExposed(v))) v=null;
+      if (!v && !prev) continue;
+      var join=false;
+      if (v) {
+        var cx=(v.c+0.5)*TILE, cy=(v.r+0.5)*TILE;
+        var type=tileAt(v.r,v.c).type, ore=type!=='stone' && type!=='dirt';
+        var x=cx+Math.min(10,Math.max(-10,v.x-cx));
+        var y=ore?cy+(v.y>cy?11:-11):cy+Math.min(10,Math.max(-10,v.y-cy));
+        // Skip duplicate samples from a tight bend or one ore deposit.
+        if (prev && v.strength>prev.strength && v.r===prev.r && v.c===prev.c &&
+            (ore || Math.hypot(x-lastX,y-lastY)<5)) continue;
+        // Each new branch resets strength. Skip diagonal corners.
+        join=prev && !ore && !lastOre && v.strength>prev.strength &&
+          Math.abs(v.r-prev.r)+Math.abs(v.c-prev.c)<=1;
       }
-      var pulse=Math.pow(0.5+0.5*Math.cos(v.phase-hollowTime*3.7),4);
-      // Reuse the phase so drawing never advances the mine's random seed.
-      var grain=(v.phase*13.47)%1;
-      var tint=s.index===3 ? ['#ffe1ad','#92f9e4','#fea5c1'][j%3] : p[2];
-      var cx=(v.c+0.5)*TILE, cy=(v.r+0.5)*TILE;
-      var x=cx+Math.min(9,Math.max(-9,v.x-cx)), y=cy+Math.min(9,Math.max(-9,v.y-cy));
-      var type=tileAt(v.r,v.c).type, ore=type!=='stone' && type!=='dirt';
-      // Keep the centre of a mineable ore sample legible.
-      if (ore) y=cy+(y>cy?10:-10);
-      // Each new branch resets strength. Never span a mined corner,
-      // or draw a line between the end of one trace and the next.
-      var join=prev && v.strength>prev.strength && Math.abs(v.r-prev.r)+Math.abs(v.c-prev.c)<=1;
-      var d=join ? Math.hypot(x-lastX,y-lastY) : 0;
-      if (d>5 && d<22 && !ore && !lastOre) hollowFissure(g,p,tint,lastX,lastY,x,y,(grain-0.5)*0.29);
-      var angle=Math.atan2((s.crown+1)*TILE-y,s.entryX-x);
-      var size=(0.67+v.strength*0.41)*(0.86+0.23*Math.sin(v.phase*8.31));
-      if (ore) size*=0.69;
-      if (join && d<6) size*=0.55;
-      hollowInlay(g,s,tint,x,y,angle+Math.sin(v.phase*17)*0.81,size,grain,pulse);
-      prev=v;lastX=x;lastY=y;lastOre=ore;
+      if (prev && (join || !linked)) {
+        var grain=(prev.phase*13.47)%1;
+        var pulse=Math.pow(0.5+0.5*Math.cos(prev.phase-hollowTime*2.6),5);
+        var w=(0.84+prev.strength*0.44)*(0.98+s.index*0.032);
+        if (join) {
+          var dx=x-lastX, dy=y-lastY, d=Math.hypot(dx,dy);
+          hollowSeam(g,s,lastX+dx/2,lastY+dy/2,Math.atan2(dy,dx),d+1.8,w,grain,pulse);
+        } else {
+          // A single exposed sample fits inside its surviving tile.
+          // On ore only the rim catches light, leaving the centre clear.
+          var angle=lastOre?-0.16:Math.atan2((s.crown+1)*TILE-lastY,s.entryX-lastX);
+          var px=(prev.c+0.5)*TILE, py=(prev.r+0.5)*TILE;
+          hollowSeam(g,s,px+(lastX-px)*0.70,lastOre?lastY:py+(lastY-py)*0.70,
+            angle+(grain-0.5)*0.52,lastOre?11:16,lastOre?w*0.79:w,grain,pulse);
+        }
+      }
+      linked=join;prev=v;
+      if (v) { lastX=x; lastY=y; lastOre=ore; }
     }
     g.restore();
   }
@@ -43571,35 +43606,25 @@
     if (distance>9) return;
     var dx=s.entryX-x, dy=(s.crown+s.base)*TILE/2-y;
     var len=Math.max(1,Math.hypot(dx,dy));
-    dx/=len; dy/=len;
-    var gain=Math.sqrt((10-distance)/9), p=s.pal;
-    g.save();g.globalAlpha*=0.42+gain*0.58;
+    dx/=len;dy/=len;
+    var gain=Math.sqrt((10-distance)/9);
     for (var a=-2;a<=2;a++) for (var b=-2;b<=2;b++) {
       var facing=a*dx+b*dy;
       if (facing<0.51 || a*a+b*b>5) continue;
       var tile=tileAt(r+b,c+a);
       if (!tile || !litRingHit(r+b,c+a,1)) continue;
       var px=(c+a+0.5)*TILE, py=(r+b+0.5)*TILE;
-      // Position and angle belong to the rock. Put the broadest cluster
-      // on the face leading into the chamber and sweep light towards it.
-      var phase=Math.sin(px*0.231+py*0.136)*6, grain=0.5+0.5*Math.sin(phase*17);
+      var phase=Math.sin(px*0.231+py*0.136)*6, grain=(phase+6)*3.83%1;
       var tx=s.entryX-px, ty=(s.crown+s.base)*TILE/2-py;
-      var pulse=Math.pow(0.5+0.5*Math.cos(Math.hypot(tx,ty)*0.071+hollowTime*3.2),3);
-      var angle=Math.atan2(ty,tx)+phase*0.079;
-      var alignment=facing/Math.hypot(a,b);
-      var scale=0.55+0.52*Math.pow(alignment,4);
+      var pulse=Math.pow(0.5+0.5*Math.cos(Math.hypot(tx,ty)*0.071+hollowTime*2.6),4);
       var ore=tile.type!=='dirt' && tile.type!=='stone';
-      if (ore) { scale*=0.61; py+=phase>0?8:-8; }
-      else py+=phase*0.7;
-      px+=3.4*Math.cos(phase*7);
-      g.save();g.translate(px,py);g.rotate(angle);g.scale(scale,scale);
-      var bend=grain<0.5?-1:1;
-      hollowFissure(g,p,p[2],-10,3*bend,9,-2*bend,bend*0.21);
-      hollowInlay(g,s,p[2],-7,3*bend,phase*0.17,0.38,1-grain,0.5-0.5*pulse);
-      hollowInlay(g,s,p[2],1,0,0,0.78+gain*0.34,grain,pulse);
+      var angle=ore?0:Math.atan2(ty,tx)+phase*0.11;
+      var strength=Math.pow(Math.min(1,facing/Math.hypot(a,b)),4);
+      g.save();g.globalAlpha*=0.36+0.64*gain*strength;
+      hollowSeam(g,s,px+3*Math.cos(phase*7),py+(ore?(phase>0?10:-10):phase*0.54),
+        angle,ore?12:12+grain*5+strength*7,ore?0.77:0.84+strength*0.35,grain,pulse);
       g.restore();
     }
-    g.restore();
   }
 
   function hollowPearl(g,s) {
@@ -43704,7 +43729,7 @@
         }
         var floor=s.bottom[k];
         if (tileAt(floor,col) && floor<=s.base && k%3===1 && Math.abs(x-s.x)>24)
-          hollowSprig(ctx,s,x,floor*TILE,0.40+0.47*Math.abs(Math.cos(k*7.3)));
+          hollowOutcrop(ctx,s,x,floor*TILE,0.64+0.40*Math.abs(Math.cos(k*7.3)));
       }
       hollowUpdraft(ctx,s);
       hollowPearl(ctx,s);

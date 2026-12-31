@@ -89,9 +89,10 @@ async function main() {
         hollowTime=0.73;
         if (coverage(hollowVein,s)===bright) throw Error(s.name+' static trail');
         window.SluiceOptions={lowFlash:true};
-        const steady=coverage(hollowVein,s);
+        const steady=coverage(hollowVein,s), nearby=coverage(hollowSeamLight,s);
         hollowTime=0;
-        if (coverage(hollowVein,s)!==steady) throw Error(s.name+' moving glints in low flash mode');
+        if (coverage(hollowVein,s)!==steady || coverage(hollowSeamLight,s)!==nearby)
+          throw Error(s.name+' moving glints in low flash mode');
         delete window.SluiceOptions;
         s.open=true;
         if (coverage(hollowSeamLight,s)) throw Error(s.name+' approach light after opening');
@@ -101,6 +102,28 @@ async function main() {
         const dim=coverage(hollowVein,s);
         if (!(dim>0 && dim<bright)) throw Error(s.name+' trail should dim after collection');
       }
+      // Expose a continuous seam, then cut its middle tile out. A remaining
+      // sample on a copper tile belongs at its edge, away from the ore.
+      const site=hollowsSites[0], row=site.crown-4, col=site.c;
+      site.found=false;
+      site.glints=[-1,0,1].map((d,i)=>({c:col+d,r:row,x:(col+d+0.5)*TILE,
+        y:(row+0.5)*TILE,strength:0.4+i*0.2,phase:i+0.7}));
+      cam.x=(col-1)*TILE; cam.y=row*TILE;
+      ctx.setTransform(1,0,0,1,-cam.x,-cam.y);
+      window.litRingHit=()=>true;
+      function stripe(middle) {
+        window.tileAt=(r,c)=>c===col?middle:{type:'stone'};
+        ctx.clearRect(cam.x,cam.y,96,32);
+        hollowVein(ctx,site);
+      }
+      const ink=(x,y,w,h)=>ctx.getImageData(x,y,w,h).data.some((n,i)=>i%4===3 && n>0);
+      stripe({type:'dirt'});
+      if (!ink(40,8,16,16)) throw Error('Missing centre of intact seam');
+      stripe(null);
+      if (!ink(0,0,32,32) || ink(32,0,32,32) || !ink(64,0,32,32))
+        throw Error('Incorrect seam after a crosscut');
+      stripe({type:'copper'});
+      if (!ink(32,0,32,32) || ink(40,10,16,12)) throw Error('Check copper rim');
     });
     console.log('PASS mineral trails and approach lights at all six landmarks.');
     await page.evaluate(() => {
