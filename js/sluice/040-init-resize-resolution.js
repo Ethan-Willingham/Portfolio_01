@@ -590,7 +590,7 @@
             // needs the roof bit. Avoid relying on room for a chain of ore.
             if (!canCut || (d === 0 ? !upgrades.vertLevel : !supported) ||
                 (t.type !== 'dirt' && t.type !== 'stone') || drillBlockReason(t, nr)) continue;
-            var bite = t.hp * drillHitTime(nr, t.type) * drill.fuel * (FUEL_DRAIN + DRILL_FUEL);
+            var bite = t.hp * drillHitTime(nr, t.type) / rainDrillSpeed(nr, nc) * drill.fuel * (FUEL_DRAIN + DRILL_FUEL);
             stepCost = Math.max(stepCost, bite + drill.travel * (d === 0 ? flyBurn : FUEL_DRAIN));
           }
           var ng = g + stepCost;

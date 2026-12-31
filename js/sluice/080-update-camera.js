@@ -335,10 +335,13 @@
       } else {
         seatDrillTracks(drilling, dt);
         // A returning bit must reach the old notch before the last sliver
-        // can give way. The original per-hit clock runs once seated.
+        // can give way. Scale the feed once seated so water reaching a
+        // live cut speeds it up without losing any of the previous bite.
         // A fast head at the extreme rim can otherwise finish a whole
         // stroke sideways across the cab before the tracks are lined up.
-        if (!drilling.reseating && !(drilling.wide && drilling.align < 0.55)) drilling.timer -= dt;
+        if (!drilling.reseating && !(drilling.wide && drilling.align < 0.55)) {
+          drilling.timer -= dt * rainDrillSpeed(drilling.r, drilling.c);
+        }
         // Anticipation squash: progresses 0 -> 0.12 over the drill duration.
         // Builds tension toward the break frame so the eye is primed for
         // the bigger squash spike that lands on tile-clear. Doesn't gate

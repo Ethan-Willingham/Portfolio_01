@@ -653,6 +653,7 @@
     captureDrillWalls(startRow, endRow, startCol, endCol);
     if (!PERF_DISABLE_TERRAIN_CHUNKS) {
       drawTerrainChunks(startRow, endRow, startCol, endCol);
+      drawRainDamp(startRow, endRow, startCol, endCol);
       drawRiverBeds();
     }
     // v13.11 — cave walls are no longer a post-chunk pass. The biome wall
@@ -796,11 +797,7 @@
           }
 
           var ore = ORES[tile.type];
-          if (tile.type === 'dirt') {
-            var damp = worldRainEnabled && rain.dampCells[r * COLS + c];
-            if (damp && !tile.pondBasin) drawRainDamp(damp, tx, ty);
-            continue;
-          } else if (tile.type === 'stone') {
+          if (tile.type === 'dirt' || tile.type === 'stone') {
             continue;
           } else {
             if (drawEarlyOreAtlas(tx, ty, r, c, tile.type)) {

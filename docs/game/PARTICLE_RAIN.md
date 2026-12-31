@@ -23,7 +23,16 @@ up before it dries. Another 72 seconds of full sun dry a saturated block.
 Low sun slows drying. Night, cloud cover, precipitation, roofs, tree shade
 and settled snow interrupt it. Fresh water resets the warmup. Underground
 dirt stays damp indefinitely, even in open shafts. Moisture and warmup
-progress survive saving and clear when the block is dug out. Foundations use the same absorption rate without the soil stain. Stone and ore retain water. Mineral liquids keep their usual behavior. Scooping, pouring or spilling water
+progress survive saving and clear when the block is dug out.
+
+Dirt around ore absorbs water just like plain dirt. The ground visible behind
+the mineral determines whether it can soak up water. Stone, including stone
+around ore, holds water back. Foundations drain without a stain. The drill
+cuts 25% faster at half saturation and 50% faster at full saturation. Water
+reaching a cut speeds up the remaining work. Ore still takes the same number
+of hits and requires the same tools.
+
+Mineral liquids keep their usual behavior. Scooping, pouring or spilling water
 from a pond does not make it waterproof. The actual stone lining retains lake
 water; an old lake rectangle does not protect water touching exposed dirt.
 
@@ -150,11 +159,11 @@ A ready GPU mirror is consumed before the scan. Parked poured water uses the
 same contact rule when its storage region is visited. Dry snow stays frozen
 until the snow material changes into water.
 Each damp block tracks its moisture and the average point of contact.
-Only surface blocks need drying updates. Visible blocks share a pool of
-up to 512 drawing masks. Each block uses a 16 by 16
-alpha mask to darken the existing grain, with softer edges toward dry soil.
-The mask changes as moisture spreads or neighboring dirt dries. It adds no
-particles or terrain rebuilds. The normal weather save includes moisture,
+Only surface blocks need drying updates. Visible blocks share up to 512
+small masks. Each covers twice the tile width so wet edges can blend into
+nearby soil. The renderer combines them, cuts out the cave and stone contours,
+then draws the ore on top. Changes in moisture require no new particles or
+terrain rebuilds. The normal weather save includes moisture,
 and earlier saves start with dry soil.
 The plow pocket uses one shared rectangle and expiry times, checked in that
 same scan. It adds no per-particle state or liquid readback.
@@ -163,6 +172,10 @@ Integration points: 040 initializes the new world's choice, 047 saves it,
 052/053 expose it in Options, 155 supplies clouds and the precipitation draw
 dispatch, 350 ticks rain after liquid readback and before the water solver,
 and 046 warms the actual rain renderer under the loading cover.
+
+Run `node tools/test-weather-cycle.cjs` to check absorption, mining speed,
+backing changes and saved moisture. `node tools/sluice-water-contour-smoke.cjs`
+checks the wet edges and ore seams in the browser on both liquid backends.
 
 Run `node tools/sluice-rain-smoke.mjs`. It owns a disposable Chrome for Testing
 process and saves visual checks under `/tmp/sluice-rain-qa`. It checks native

@@ -47,10 +47,14 @@ s.removeLiquidParticle = i => {
   for (const key of arrays) { s[key][i] = s[key][last]; s[key].length = last; }
   s.liquidMutationSeq++;
 };
+const source = file => fs.readFileSync(path.join(__dirname, '../js/sluice', file), 'utf8');
+// Use the game's ore catalog and underlay rules, keeping the fixture's smaller world.
+s.ORES = vm.runInNewContext(source('010-constants.js') + '\nORES', { window: s.window });
 vm.createContext(s);
-for (const file of ['154-wind.js', '155-weather.js', '156-particle-weather.js', '157-particle-rain.js',
+for (const file of ['100-render-terrain.js', '110-render-ore-renderers.js', '120-render-ore-atlas-grass.js',
+  '154-wind.js', '155-weather.js', '156-particle-weather.js', '157-particle-rain.js',
   '158-rain-lakes.js', '159-snow-physics.js']) {
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/sluice', file), 'utf8'), s);
+  vm.runInContext(source(file), s, { filename: file });
 }
 Object.assign(s.surfaceWind, { current: 0, distance: 0, age: 0 });
 // A steady wind over the whole test area, in the form the jets' solver leaves it.
@@ -102,7 +106,6 @@ reset();
   s.world[row][col] = s.world[row][col+1] = dirt;
   s.world[row][col+2] = {type:'stone'};
   s.world[row][col+3] = {type:'foundation'};
-  s.world[row][col+4] = {type:'copper'};
   s.rainDryWorld = null;
   for (let i=0; i<s.RAIN_DIRT_FULL/2; i++) s.addLiquidParticle(0, x+12, y-2, 0, 0, i%2);
   s.rainScan(10);
@@ -114,10 +117,11 @@ reset();
   assert.ok(s.rainShown(m) > 0 && s.rainShown(m) < m.strength, 'a large spill soaks in gradually');
   assert.equal(s.rainSoakAt(x+2*s.TILE+16, y-2), false);
   assert.equal(s.rainSoakAt(x+3*s.TILE+16, y-2), true);
-  assert.equal(s.rainSoakAt(x+4*s.TILE+16, y-2), false);
-  assert.equal(s.rain.damp.length, 1, 'stone, foundation and ore stay unstained');
+  assert.equal(s.rain.damp.length, 1, 'stone and foundation stay unstained');
   for (let i=0; i<s.RAIN_DIRT_FULL; i++) assert.ok(s.rainSoakAt(x-2, y+16));
   assert.equal(m.strength, 1, 'wall and surface water share the same capacity');
+  assert.equal(s.rainDrillSpeed(row, col), 1.5, 'saturated dirt drills faster');
+  assert.equal(s.rainDrillSpeed(row, col+1), 1, 'dry copy of the same dirt stays unchanged');
   const deep = (row + 8)*s.COLS + col + 6;
   s.world[row+8][col+6] = dirt;
   for (let i=0; i<s.RAIN_DIRT_FULL; i++) s.rainSoakAt(x+6*s.TILE+12, y+8*s.TILE-2);
@@ -156,10 +160,67 @@ reset();
   s.world[row+8][col+6] = null;
   s.rainNoteTile(row+8, col+6);
   s.rainSoakAt(x+16, y-2);
-  s.world[row].fill(null, col, col+5);
+  s.world[row].fill(null, col, col+4);
   s.rainDryWorld = null;
   s.rainScan(0);
   assert.equal(Object.keys(s.rain.dampCells).length, 0, 'drilling removes wet dirt');
+}
+
+// The same copper vein can switch backing when the neighboring rock is mined.
+reset();
+{
+  const row = s.SKY_ROWS, col = 68, key = row*s.COLS + col;
+  const x = (col + .5)*s.TILE, y = row*s.TILE - 2;
+  const copper = Object.freeze({type:'copper', hp:s.ORES.copper.hp, shiny:true});
+  s.tileAt = (r, c) => s.world[r]?.[c] || null;
+  s.world[row][col-1] = {type:'dirt'};
+  s.world[row][col] = copper;
+  s.world[row][col+1] = {type:'stone'};
+  s.rainDryWorld = null;
+  s.rainDryReady();
+  assert.equal(s.rainDry[key], 0, 'stone-backed ore is impermeable');
+  assert.equal(s.rainSoakAt(x, y), false);
+  assert.equal(s.rainDrillSpeed(row, col), 1);
+
+  s.world[row][col+1] = null;
+  s.rainNoteTile(row, col+1);
+  for (let i=0; i<s.RAIN_DIRT_FULL; i++) s.addLiquidParticle(0, x, y, 0, 0, i%2);
+  s.rainScan(10);
+  assert.equal(s.liquidCount, 0, 'the particle scan sees the newly exposed dirt behind copper');
+  assert.equal(s.rain.dampCells[key].strength, 1);
+  assert.equal(s.rainDrillSpeed(row, col), 1.5);
+  s.computeSunElevation = () => Math.PI/2;
+  s.weather.pcp = 0;
+  s.weather.cov = .05;
+  s.rainDrySurface(s.RAIN_DIRT_WARM + s.RAIN_DIRT_DRY/2);
+  s.rainRestore(plain(s.rainSave()));
+  assert.equal(s.rain.dampCells[key].strength, .5, 'ore-bearing dirt dries and reloads like plain dirt');
+  assert.equal(s.rainDrillSpeed(row, col), 1.25, 'half the moisture gives half the speed bonus');
+  s.rainDrySurface(s.RAIN_DIRT_DRY/2);
+  assert.equal(s.rainDrillSpeed(row, col), 1, 'the bonus ends when the ground dries');
+  assert.ok(s.rainSoakAt(x, y));
+  s.world[row+1][col] = {type:'stone'};
+  s.rainNoteTile(row+1, col);
+  assert.equal(s.rainDry[key], 0, 'a new stone neighbor closes the drain');
+  assert.equal(s.rain.dampCells[key], undefined, 'the stain disappears when the backing changes');
+  assert.equal(s.rainDrillSpeed(row, col), 1);
+  assert.equal(s.world[row][col], copper, 'wetting leaves the deposit intact');
+  s.world[row+1][col] = null;
+  s.rainNoteTile(row+1, col);
+  assert.ok(s.rainSoakAt(x, y));
+  s.world[row][col] = null;
+  s.rainNoteTile(row, col);
+  assert.equal(s.rain.dampCells[key], undefined, 'mining the vein clears its moisture');
+
+  for (const tile of [{type:'dirt', pondBasin:true}, {type:'copper', pondBasin:true},
+    {type:'barrier'}, {type:'bedrock'}, {type:'jello'}, {type:'greatseam'}, {type:'voidrock'}]) {
+    s.world[row][col] = tile;
+    s.rainNoteTile(row, col);
+    assert.equal(s.rainSoakAt(x, y), false, `${tile.type} stays sealed`);
+    assert.equal(s.rainDrillSpeed(row, col), 1);
+  }
+  s.world[row].fill(null, col-1, col+1);
+  s.rainDryWorld = null;
 }
 
 // The chosen starting weather survives saving before the first front arrives.
@@ -370,4 +431,4 @@ assert.equal(s.worldRainEnabled, false, 'weather-disabled worlds stay disabled')
 assert.equal(s.worldSnowEnabled, false, 'weather-disabled worlds do not acquire snow');
 assert.deepEqual(plain(s.rainSave()), { enabled: false }, 'disabled saves remain disabled');
 
-console.log('Weather cycle, protected cloud interval, thaw and save migration checks passed.', counts);
+console.log('Soil moisture, ore backing, drilling speed, weather cycle, protected cloud interval, thaw and save migration checks passed.', counts);

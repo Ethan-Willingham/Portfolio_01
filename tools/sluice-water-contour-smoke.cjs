@@ -476,6 +476,45 @@ window.__waterContourTest = {
     liquidToolSync();
     return { count:liquidCount, rows:Array.from(liquidY.subarray(0,n), function (v) { return (v-y)/TILE; }) };
   },
+  wetSoil: function () {
+    // A single ledge above two neighbouring stains, one under copper.
+    // Read the wet pass alone so fog and mineral sprites cannot hide leaks.
+    var row = SKY_ROWS + 16, col = 80, x = col * TILE, y = row * TILE;
+    lightTune.enabled = 0;
+    rainReset(true);
+    for (var r = row-3; r <= row+4; r++) for (var c = col-4; c <= col+4; c++) {
+      world[r][c] = r >= row+2 || (r === row && c === col) ? {type:'dirt'} : null;
+    }
+    world[row+2][col-1] = {type:'copper'};
+    world[row+2][col+1] = {type:'stone'};
+    for (var n = 0; n < RAIN_DIRT_FULL; n++) {
+      rainSoakAt(x-2,y+16);
+      rainSoakAt(x-16,y+2*TILE-2);
+      rainSoakAt(x+16,y+2*TILE-2);
+    }
+    rain.time += 2;
+    var previous = ctx, cv = document.createElement('canvas');
+    cv.width = 5*TILE; cv.height = 4*TILE;
+    try {
+      ctx = cv.getContext('2d', {willReadFrequently:true});
+      ctx.translate(2*TILE-x, -y);
+      function sample() {
+        ctx.clearRect(x-2*TILE,y,cv.width,cv.height);
+        drawRainDamp(row, row+3, col-2, col+2);
+        var pixels = ctx.getImageData(0,0,cv.width,cv.height).data;
+        return function (dx,dy) {return pixels[(dy*cv.width+2*TILE+dx)*4+3];};
+      }
+      var a = sample(), edgeJump = 0, hole = 0, rock = 0;
+      for (var i = 0; i < TILE; i++) {
+        edgeJump = Math.max(edgeJump, Math.abs(a(-TILE,64+i)-a(-TILE-1,64+i)));
+        hole = Math.max(hole,a(i,36));
+        rock = Math.max(rock,a(TILE+4,64+i));
+      }
+      world[row][col] = null; rainNoteTile(row,col);
+      return {corner:a(0,0), ledge:a(16,16), seam:a(0,80), ore:a(-16,80), hole, rock, edgeJump,
+        dug:sample()(16,16)};
+    } finally { ctx = previous; }
+  },
   cache: function () {
     var first = liquidTerrainRenderMask().revision;
     cam.x += 0.25; cam.y += 0.25;
@@ -682,6 +721,12 @@ async function main() {
         const floor = i % 3 === 1 ? 0 : 2;
         assert(y > floor - .08 && y < floor, 'Particle ' + i + ' rests on the correct floor');
       });
+      const wet = await call('wetSoil');
+      console.log('Wet soil', wet);
+      assert(wet.ledge > 75 && wet.ore > 75 && wet.seam > 55, 'Wet soil joins across ore');
+      assert(wet.corner < 8 && !wet.hole && !wet.rock, 'The stain respects curved air and stone boundaries');
+      assert(wet.edgeJump < 22, 'No square edge where the wet vein meets dry dirt');
+      assert.equal(wet.dug, 0, 'Mined dirt leaves no stain');
       assert.deepEqual(errors, [], 'No browser or GPU validation errors');
       await page.close();
     }
