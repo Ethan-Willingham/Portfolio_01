@@ -709,6 +709,9 @@
         shaderWarmWorld(ws, ox, oy);
         drawUndergroundBackground(cam.x, cam.x + screenW, cam.y, cam.y + screenH, surfaceY);
       }
+      // Warm the rotated crystal sprites and their travelling reflection.
+      var site=hollowsSites[0];
+      if (site) hollowInlay(ctx,site,site.pal[2],cam.x+32,cam.y+32,0.63,1,0.72,0.9);
     } finally {
       cam.y = camY;
     }

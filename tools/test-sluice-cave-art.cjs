@@ -58,6 +58,52 @@ async function main() {
     }
     console.log('PASS',checked.length,'chamber edges across three seeds and six landmarks.');
     await page.evaluate(() => {
+      // Approach each roof from four tiles above. Measure the two passes
+      // separately so a bright vein cannot hide a missing approach cue.
+      window.lightArr=new Uint8Array(1);
+      function coverage(draw,s,solid=true,lit=true) {
+        window.tileAt=()=>solid ? {type:'stone'} : null;
+        window.litRingHit=()=>lit;
+        ctx.clearRect(cam.x,cam.y,screenW,screenH);
+        ctx.save();
+        draw(ctx,s);
+        ctx.restore();
+        const data=ctx.getImageData(0,0,screenW,screenH).data;
+        let alpha=0;
+        for (let i=3;i<data.length;i+=4) alpha+=data[i];
+        return alpha;
+      }
+      hollowsLayout(1);
+      if (hollowsSites.length!==6) throw Error('Expected six mineral trails');
+      for (const s of hollowsSites) {
+        const x=s.entryX, y=(s.crown-4)*TILE;
+        player.x=x-PLAYER_W/2; player.y=y-PLAYER_H/2;
+        cam.x=x-screenW/2; cam.y=y-screenH/2;
+        ctx.setTransform(1,0,0,1,-cam.x,-cam.y);
+        const bright=coverage(hollowVein,s);
+        if (!bright || !coverage(hollowSeamLight,s)) throw Error(s.name+' missing trail or approach light');
+        for (const draw of [hollowVein,hollowSeamLight]) {
+          if (coverage(draw,s,false) || coverage(draw,s,true,false))
+            throw Error(s.name+' '+draw.name+' painted missing or dark rock');
+        }
+        hollowTime=0.73;
+        if (coverage(hollowVein,s)===bright) throw Error(s.name+' static trail');
+        window.SluiceOptions={lowFlash:true};
+        const steady=coverage(hollowVein,s);
+        hollowTime=0;
+        if (coverage(hollowVein,s)!==steady) throw Error(s.name+' moving glints in low flash mode');
+        delete window.SluiceOptions;
+        s.open=true;
+        if (coverage(hollowSeamLight,s)) throw Error(s.name+' approach light after opening');
+        s.open=false;
+        s.found=true;
+        if (coverage(hollowSeamLight,s)) throw Error(s.name+' approach light after collection');
+        const dim=coverage(hollowVein,s);
+        if (!(dim>0 && dim<bright)) throw Error(s.name+' trail should dim after collection');
+      }
+    });
+    console.log('PASS mineral trails and approach lights at all six landmarks.');
+    await page.evaluate(() => {
       const b={tiles:new Map()};
       const alpha=(sheet,x,y)=>sheet.getContext('2d').getImageData(x,y,1,1).data[3];
       const left=(shellLeft+20)*TILE, u=Math.floor(left/512), v=30;
