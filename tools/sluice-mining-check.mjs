@@ -13,7 +13,7 @@ const game = vm.createContext({
 const ore = source('010-constants'), effects = source('130-render-mine-break');
 vm.runInContext(ore.slice(ore.indexOf('  var ORES ='), ore.indexOf('  var ORE_SLOT_BREAKS =')), game);
 vm.runInContext(effects.slice(effects.indexOf('  function mineTier('), effects.indexOf('  function spawnMineBreak(')), game);
-for (const file of ['061-store', '171-pay-dirt', '079-forge-resources', '314-mining-finds']) {
+for (const file of ['061-store', '171-pay-dirt', '171-wash-flow', '079-forge-resources', '314-mining-finds']) {
   vm.runInContext(source(file), game);
 }
 
