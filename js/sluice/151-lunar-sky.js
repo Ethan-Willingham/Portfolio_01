@@ -456,6 +456,10 @@
 
   function drawLunarApproach(w, h, p, t) {
     if (p <= 0) { lunarBakeP = 0; return; }
+    // Keep Earth's limb broad and the Moon distant on a suborbital climb.
+    // Only the final engines carry the camera beyond the atmospheric fade.
+    var edge=.315, suborbital=!lunarActive && !lunarLaunchReady();
+    if (suborbital) p=edge*(1-Math.exp(-p/edge));
     lunarBakeRate = Math.max(p - lunarBakeP, lunarBakeRate * 0.95); lunarBakeP = p;
     // One bake at a time, in the order the climb needs them, so landing only
     // needs a few blits. Restores can still build on demand.
@@ -466,7 +470,7 @@
     else if (p > 0.67 && !lunarMare) lunarMare = lunarBake(p, 0.96, lunarRangeSteps(true), function (n) { return buildLunarRange(true, n); });
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    var a = ctx.globalAlpha, fade = lunarEase(p / 0.315);
+    var a = ctx.globalAlpha, fade = lunarEase(p / edge);
     var course=combatReduceMotion?0:lunarCourse;
     ctx.globalAlpha = a * fade;
     // Under a third of a percent visible until the plate is ready.
@@ -487,6 +491,8 @@
       var radius=lunarArrivalRadius(w,h)*zoom;
       var x=w*.5+(lunarArrivalX(w,h,course)-w*.5)*lunarEase(approach);
       var y=h*(.16+.19*approach*approach);
+      // Leave room for the lift warning above the distant disc on phones.
+      if (suborbital && isMobile) y=Math.max(y,66+radius);
       ctx.globalAlpha=a*lunarEase((p-.18)*6.5);
       lunarSlipstream(w,h,t,0,.68*lunarEase((p-.46)/.54),lunarBank);
       drawLunarGlobe(x,y,radius,.14*approach*approach,-.105);

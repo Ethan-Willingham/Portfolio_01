@@ -67,6 +67,11 @@ Use Workshop to compare drill tiers or browse other parts. Run
 `node tools/test-sluice-counter.cjs` with Playwright Core to check mouse, keyboard
 and touch purchases and reload the saved rig.
 
+Only Tier 5 Lift engines reach the Moon. Install them in the Workshop and
+climb to 128 m. Lower tiers lose thrust near 64, 80, 96 and 112 m.
+Release thrust and press again below the limit to brake. Existing saves
+on the Moon can finish the trip with any engines.
+
 The Moon shares the rig's fuel tank. Driving, drilling and firing the jets
 use fuel. Coasting and waiting are free. At 15% the gauge turns amber.
 Choose Go home, press U or use B on a controller to leave from any depth.

@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.37.0';
+  var GAME_VERSION = 'v33.38.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -29941,7 +29941,7 @@
     var moveR = keys['ArrowRight'] || keys['d'] || keys['D'] || dpad.right;
     if (devMode) { jelloDbg.input = (moveR ? 1 : 0) - (moveL ? 1 : 0); jelloDbg.onJello = false; jelloDbg.carryReal = 0; jelloDbg.effCarry = 0; jelloDbg.injected = 0; }
     player.jelloGroundT = Math.max(0, (player.jelloGroundT || 0) - dt);   // coyote: "on a cube top" debounce (refreshed when grounded; gates fling+plow through the onJello flicker)
-    var moveU = keys['ArrowUp'] || keys['w'] || keys['W'] || keys[' '] || keys['Space'] || keys['Spacebar'] || dpad.up;
+    var moveU = lunarLiftAllowed(lunarLift());
     var moveD = keys['ArrowDown'] || keys['s'] || keys['S'] || dpad.down;
 
     if (typeof watchIntent==='function' && watchIntent() && watchRun.close && watchRun.near<=55) {
@@ -30683,11 +30683,10 @@
       poweredDive(dt, previousDive, incomingVy, doingSomething, nmzShear);
       _fdbg.vy = player.vy; _fdbg.fuel = player.fuel;
     }
+    lunarLimitClimb(dt);
     var ny = player.y + player.vy * dt;
     var wasInAir = !player.onGround;
     var _wasJello = player.onJello;   // captured for jello "suspension" smoothing
-
-
 
     var ledgeY = catchSluiceDeck(xBeforeDrive, ny);
     var grateContact = ledgeY !== null;
@@ -31064,7 +31063,7 @@
     }
 
 
-    if (lunarAltitude()>LUNAR_START) lunarSteer(inputDir,dt);
+    if (lunarAltitude()>LUNAR_START && lunarLaunchReady()) lunarSteer(inputDir,dt);
     else if (lunarCourse || lunarBank) lunarCourse=lunarBank=0;
 
 
@@ -31540,6 +31539,32 @@
   ];
   var lunar = null, lunarActive = false;
   var lunarCourse=0, lunarBank=0;
+  function lunarLaunchReady() { return upgrades.boosterLevel===shop.booster.length; }
+
+
+  function lunarCeiling() {
+    return LUNAR_START+(LUNAR_CROSSING-LUNAR_START)*(upgrades.boosterLevel||1)/shop.booster.length;
+  }
+  function lunarLiftAllowed(held) {
+    if (!held || lunarLaunchReady()) {
+      player.liftCutoff=false;
+      return held;
+    }
+
+
+    if (player.liftCutoff) return false;
+    if (lunarAltitude()<lunarCeiling()-2) return true;
+    player.liftCutoff=true;
+    if (p3Watch) showMsg('Tier '+shop.booster.length+' lift engines required to escape the atmosphere.',true);
+    return false;
+  }
+  function lunarLimitClimb(dt) {
+    if (player.vy>=0 || lunarLaunchReady() || lunarAltitude()<=LUNAR_START || dt<=0) return;
+
+
+    var room=Math.max(0,(lunarCeiling()-lunarAltitude())*TILE);
+    player.vy=Math.max(player.vy,-Math.min(room/dt,Math.sqrt(2*flyTune.gravity*room)));
+  }
   function lunarSteer(axis,dt) {
 
     lunarCourse=Math.max(-1,Math.min(1,lunarCourse+axis*dt*1.42));
@@ -31698,7 +31723,8 @@
       '<p>'+m.total+' cuts. Blue ice '+m.samples[3]+'   ·   Sunstone '+m.samples[4]+
       '   ·   Star glass '+m.samples[5]+'.</p><p>'+
       (names.length?'Home from the Moon   ·   '+names.join('   ·   ')+'. ':'')+
-      (names.length<3?'Climb to 128 m. Steer left for Cinder Sea, right for Glass Basin or fly straight to the base. Follow the pulses underground.':
+      (names.length<3?(lunarLaunchReady()?'Climb to '+LUNAR_CROSSING+' m. ':'Fit Tier '+shop.booster.length+' lift engines in the Workshop to fly back. ')+
+        'Steer left for Cinder Sea, right for Glass Basin or fly straight to the base. Follow the pulses underground.':
        'All three pilots made it back. Look for them outside the red shop.')+'</p>'+
       '<p>Choose Go home at any depth to reach the pumps on Earth. If the tank runs dry, the rig flies home on its own.</p>'+
       (lunarPrism()?'<p>The lander is casting ribbons of light over the Moon.</p>':
@@ -31712,6 +31738,8 @@
   function lunarAltitude() { return (SKY_ROWS*TILE-player.y-PLAYER_H)/TILE; }
   function lunarLowFuel() { return player.fuel<=maxFuel*.15; }
   function lunarBegin(pos) {
+
+    if (!pos && !lunarLaunchReady()) return;
     if (!lunar) lunar=lunarMake();
     var m=lunar;
 
@@ -53641,6 +53669,10 @@
 
   function drawLunarApproach(w, h, p, t) {
     if (p <= 0) { lunarBakeP = 0; return; }
+
+
+    var edge=.315, suborbital=!lunarActive && !lunarLaunchReady();
+    if (suborbital) p=edge*(1-Math.exp(-p/edge));
     lunarBakeRate = Math.max(p - lunarBakeP, lunarBakeRate * 0.95); lunarBakeP = p;
 
 
@@ -53651,7 +53683,7 @@
     else if (p > 0.67 && !lunarMare) lunarMare = lunarBake(p, 0.96, lunarRangeSteps(true), function (n) { return buildLunarRange(true, n); });
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    var a = ctx.globalAlpha, fade = lunarEase(p / 0.315);
+    var a = ctx.globalAlpha, fade = lunarEase(p / edge);
     var course=combatReduceMotion?0:lunarCourse;
     ctx.globalAlpha = a * fade;
 
@@ -53672,6 +53704,8 @@
       var radius=lunarArrivalRadius(w,h)*zoom;
       var x=w*.5+(lunarArrivalX(w,h,course)-w*.5)*lunarEase(approach);
       var y=h*(.16+.19*approach*approach);
+
+      if (suborbital && isMobile) y=Math.max(y,66+radius);
       ctx.globalAlpha=a*lunarEase((p-.18)*6.5);
       lunarSlipstream(w,h,t,0,.68*lunarEase((p-.46)/.54),lunarBank);
       drawLunarGlobe(x,y,radius,.14*approach*approach,-.105);
@@ -91230,7 +91264,7 @@
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide pearl bearing [N]" hidden>'+p3Icon('locate')+'<span></span></button></div>'+
-      '<div id="hc-cue"><span id="hc-instruction"></span>'+
+      '<div id="hc-cue"><b id="hc-lift" hidden></b><span id="hc-instruction"></span>'+
       '<button type="button" id="hc-skip" data-hc="skip" title="Skip the opening tips" hidden>I’ve played before</button></div>'+watchControls()+
       '</div>'+
       '<div id="hc-warm"><div id="hc-steam">'+
@@ -91546,6 +91580,15 @@
   function p3Cue() {
     var alt=lunarAltitude();
     if(alt>28){
+
+      if(!lunarLaunchReady()){
+        if(alt>=lunarCeiling()-14){
+          p3Guide='lift';
+          return 'Only Tier '+shop.booster.length+' can escape the atmosphere.';
+        }
+        if(player.liftCutoff)return 'Release thrust, then press again to brake.';
+        return '';
+      }
       if(!p3.hints)return '';
       if(alt>95)return '←  '+lunarRegion(lunarDestination())+'  →   /   '+Math.max(1,Math.ceil(LUNAR_CROSSING-alt))+' m to orbit';
       return alt>62?'A faint signal overhead. Keep climbing.':'';
@@ -91751,7 +91794,7 @@
     var a=p3El;
 
 
-    var retreat=!bathMode && !combatReduceMotion?lunarEase((lunarAltitude()-116)/12):0;
+    var retreat=!bathMode && !combatReduceMotion && lunarLaunchReady()?lunarEase((lunarAltitude()-116)/12):0;
     if (retreat || a.game.style.opacity) a.game.style.opacity=retreat?String(1-retreat):'';
     if (a.game.inert!==(retreat>.88)) a.game.inert=retreat>.88;
     if (!bathMode && a.lodge) a.lodge.hidden=true;
@@ -91842,6 +91885,12 @@
       warn=repair;
     }
     var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.instruction,str);
+    a.lift.hidden=p3Guide!=='lift';
+    a.cue.classList.toggle('lift-limit',!a.lift.hidden);
+    if(!a.lift.hidden){
+      p3Text(a.lift,'Lift engines '+upgrades.boosterLevel+'/'+shop.booster.length);
+      a.lift.style.setProperty('--lift',100*upgrades.boosterLevel/shop.booster.length+'%');
+    }
     a.skip.hidden=p3Guide!=='dig';
     a.cue.classList.toggle('opening',!a.skip.hidden);
     a.cue.classList.toggle('fuel-warning',p3Guide!=='hull'&&(!!warn||p3Guide==='fuel'));
@@ -92131,7 +92180,7 @@
         stat:isMobile?'Tap Return   /   20 s cooldown':'U to return   /   20 s cooldown'},
       component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Fill the larger tank at the pumps.',change('fuel',getMaxFuel,'L')),
       component('cargo','cargo','Cargo bay','Bring more ore home on each trip.'+(millOpenForTrade()?' Soil travels in a separate bin.':''),change('cargo',getMaxCargo,'ore slots')+(millOpenForTrade()?'   /   '+change('cargo',paydirtCapacity,'scoops'):'')),
-      component('booster','arrow','Lift engines','Climb faster and brake harder on the way down.',change('booster',function(lv){return Math.round(100*getBoosterThrustMult(lv))+'%';},'thrust')),
+      component('booster','arrow','Lift engines','Climb faster and brake harder. Tier '+shop.booster.length+' lets you escape the atmosphere and fly to the Moon.',change('booster',function(lv){return Math.round(100*getBoosterThrustMult(lv))+'%';},'thrust')),
       component('dive','dive','Downward thrusters','Hold down in midair to descend faster. Keep holding to drill on landing.','Works in the mine and on the Moon'),
       component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. Park at the store for free repairs.',change('hull',getMaxHull,'hull strength')),
       component('vert','line','Roof drill','Hold thrust against rock to cut a new shaft upward. Useful if the way home is blocked.','Thrust into a ceiling'),
@@ -92190,6 +92239,7 @@
     var effect=item.stat;
     if(item.id==='pump')effect=p3.pump===2?'Chiller on. Hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Hold to spray. X stows the nozzle.';
     if(item.id==='dive')effect='Hold Down in midair to dive.';
+    if(item.id==='booster' && lunarLaunchReady())effect='Climb to '+LUNAR_CROSSING+' m to reach the Moon.';
     p3Message=item.id==='scoop'?'Scoop installed.':item.name+' installed. '+effect;
     p3Open('rig',true,null,item);
   }

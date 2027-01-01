@@ -855,6 +855,18 @@
 /* The first driving lesson shares the usual hint slot. Only the button
    receives input, so the rest of the message stays clear for driving. */
 #hc #hc-instruction {white-space:inherit;line-height:inherit}
+#hc #hc-cue.lift-limit {
+  display:flex;flex-direction:column;gap:4px;line-height:1.3;
+  background:var(--bg);border-color:#e5a66888;text-wrap:balance;
+}
+#hc #hc-lift {
+  display:flex;align-items:center;gap:9px;color:var(--a);white-space:nowrap;
+}
+#hc #hc-lift::after {
+  content:"";width:60px;height:7px;
+  background:repeating-linear-gradient(to right,transparent 0 10px,var(--ink) 10px 12px),
+    linear-gradient(to right,var(--a) var(--lift),#48565a var(--lift));
+}
 #hc #hc-cue.opening {display:flex;gap:14px;padding:3px 4px 3px 15px;background:var(--bg)}
 #hc #hc-cue.opening #hc-instruction {text-wrap:balance}
 #hc #hc-skip {
@@ -870,7 +882,7 @@
   #hc #hc-cue #hc-skip {font-size:10px;padding-inline:6px}
 }
 @media(max-height:540px) {
-  #hc:not(.mobile) #hc-cue:is(.opening,.fuel-warning) {bottom:calc(var(--rail) + 7px)}
+  #hc:not(.mobile) #hc-cue:is(.opening,.fuel-warning,.lift-limit) {bottom:calc(var(--rail) + 7px)}
   #hc:not(.mobile) #hc-outdoors:has(#hc-inlet button:not([hidden])) #hc-cue.fuel-warning {
     top:64px;bottom:auto;max-width:50%;white-space:normal;
   }

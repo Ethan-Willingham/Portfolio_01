@@ -7,12 +7,15 @@ const game = vm.createContext({
   TILE:32, PLAYER_W:22, PLAYER_H:26, DECK_CENTER_COL:159, DECK_ROW:4, SKY_ROWS:4,
   atob, btoa, keys:{}, dpad:{}, window:{}, cam:{x:0,y:0}, viewW:1280, viewH:720, worldScale:1,
   performance, isMobile:false, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, devMode:false,
+  flyTune:{gravity:760}, p3Watch:false, p3:{hints:false},
   maxFuel:135, reserveFuel:2, player:{fuel:120,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1,boosterLevel:1},
   p3Jet:{}, siphon:{}, p4Fan:{}, p3UI:null, gamePaused:false, mobileLandscapeBlocked:false, canvas:{style:{}},
   recordLandingImpact:noop, cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
   surfaceSlimeGrabEnd:noop, siphonStop:noop, saveNow:noop, drillSfx:noop, sfxPlay:noop, showMsg:noop, p3Burst:noop
 });
 const read = file => readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8');
+vm.runInContext(read('020-state').match(/var shop = \{[^]*?\n  \};/)[0],game);
+vm.runInContext(read('312-creek-hud').match(/function p3Cue\([^]*?\n  \}/)[0],game);
 for (const key of ['DRILL_SPEED','FUEL_DRAIN','DRILL_FUEL'])
   vm.runInContext(read('010-constants').match(new RegExp('var '+key+' = .+?;'))[0],game);
 vm.runInContext(read('010-constants').match(/var ORES = \{[^]*?\n  \};/)[0],game);
@@ -30,6 +33,44 @@ const step = n => {
 };
 assert.equal(game.lunarSave(),undefined);
 assert.equal(game.lunarLog(),'');
+// A sky save, a launch kick or holding Up through a stall cannot skip
+// the last engine upgrade. The warning remains visible with hints off.
+const height = metres => game.player.y=(game.SKY_ROWS-metres)*game.TILE-game.PLAYER_H;
+const lastTier=game.shop.booster.length;
+for (let level=1;level<lastTier;level++) {
+  game.upgrades.boosterLevel=level;
+  const limit=game.lunarCeiling();
+  assert.equal(limit,48+16*level);
+  height(limit-4);
+  assert.equal(game.lunarLiftAllowed(true),true);
+  assert.match(game.p3Cue(),/Tier 5.*escape the atmosphere/);
+  height(limit-1);
+  assert.equal(game.lunarLiftAllowed(true),false);
+  height(limit-15);
+  assert.equal(game.lunarLiftAllowed(true),false,'no repeated ignition on a held input');
+  game.lunarLiftAllowed(false);
+  assert.equal(game.lunarLiftAllowed(true),true,'a fresh press brakes the fall');
+  for (const hz of [20,60,120]) {
+    height(limit-.25);
+    game.player.vy=-840;
+    game.lunarLimitClimb(1/hz);
+    game.player.y+=game.player.vy/hz;
+    assert.ok(game.lunarAltitude()<=limit);
+  }
+  height(game.LUNAR_CROSSING+1);
+  game.lunarBegin();
+  assert.equal(game.lunar,null);
+  assert.equal(game.lunarActive,false);
+  game.player.vy=180;
+  game.lunarLimitClimb(.05);
+  assert.equal(game.player.vy,180,'leave returning rigs alone');
+}
+game.upgrades.boosterLevel=lastTier;
+game.p3.hints=true;
+height(game.LUNAR_CROSSING-4);
+assert.match(game.p3Cue(),/4 m to orbit/);
+assert.equal(game.lunarLiftAllowed(true),true);
+height(game.LUNAR_CROSSING);
 // The globe should be fully framed and leave the rig a clear lane.
 for (const [w,h] of [[1280,720],[844,390],[640,280],[760,880],[2560,1080]]) {
   const r=game.lunarArrivalRadius(w,h), x=game.lunarArrivalX(w,h);
@@ -122,6 +163,7 @@ assert.equal(game.player.hull,72);
 const snapshot=game.lunarSave(), sampleList=game.lunar.samples.join();
 const afterCuts=game.player.fuel;
 assert.ok(JSON.stringify(snapshot).length<2300);
+game.upgrades.boosterLevel=1; // A landing saved before the new launch requirement.
 game.lunarRestore(JSON.parse(JSON.stringify(snapshot)));
 assert.equal(game.player.fuel,afterCuts,'loading lunar cuts leaves the saved tank alone');
 assert.equal(game.lunarActive,true);
@@ -166,6 +208,9 @@ assert.equal(home.pos,null);
 game.lunarRestore(home);
 assert.equal(game.lunarActive,false);
 assert.ok(game.lunarLog().includes('Opal'));
+game.lunarBegin();
+assert.equal(game.lunarActive,false,'an old landing cannot unlock another launch');
+game.upgrades.boosterLevel=lastTier;
 game.keys={};
 game.lunarBegin();step(180);
 assert.equal(game.player.fuel,afterCuts,'revisiting the Moon never refills the tank');
@@ -370,7 +415,7 @@ assert.match(game.lunar.notice,/Mica.*lights/);
 game.lunarRequestReturn();
 while(game.lunarActive) game.lunarTick(1/30);
 
-// A stock rig after the climb has enough for any one pilot. Travel alone
+// A stock tank and drill have enough for any one pilot. Travel alone
 // also counts as a change, even when the drill never touches the ground.
 game.maxFuel=55;
 for (const [i,pod] of game.LUNAR_PODS.entries()) {
@@ -446,4 +491,4 @@ game.saveNow=()=>{assert.equal(game.saveValleyGrid().revision,1);assert.equal(ga
 while(game.lunarActive) game.lunarTick(1/30);
 assert.equal(game.lunar.parkedGrid,null);
 assert.equal(game.saveValleyGrid().revision,2);
-console.log('Moon checks passed for orbital steering, fuel use, dry recall, dive, braking, landing, three rescues, four-way mining, wrap, partial cuts, saves and repeat visits.');
+console.log('Moon checks passed for lift limits, orbital steering, fuel use, dry recall, dive, braking, landing, three rescues, four-way mining, wrap, partial cuts, saves and repeat visits.');

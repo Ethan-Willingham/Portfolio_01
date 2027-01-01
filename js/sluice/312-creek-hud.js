@@ -77,7 +77,7 @@
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide pearl bearing [N]" hidden>'+p3Icon('locate')+'<span></span></button></div>'+
-      '<div id="hc-cue"><span id="hc-instruction"></span>'+
+      '<div id="hc-cue"><b id="hc-lift" hidden></b><span id="hc-instruction"></span>'+
       '<button type="button" id="hc-skip" data-hc="skip" title="Skip the opening tips" hidden>I’ve played before</button></div>'+watchControls()+
       '</div>'+
       '<div id="hc-warm"><div id="hc-steam">'+
@@ -393,6 +393,15 @@
   function p3Cue() {
     var alt=lunarAltitude();
     if(alt>28){
+      // A flight limit is part of the instruments, even with tips off.
+      if(!lunarLaunchReady()){
+        if(alt>=lunarCeiling()-14){
+          p3Guide='lift';
+          return 'Only Tier '+shop.booster.length+' can escape the atmosphere.';
+        }
+        if(player.liftCutoff)return 'Release thrust, then press again to brake.';
+        return '';
+      }
       if(!p3.hints)return '';
       if(alt>95)return '←  '+lunarRegion(lunarDestination())+'  →   /   '+Math.max(1,Math.ceil(LUNAR_CROSSING-alt))+' m to orbit';
       return alt>62?'A faint signal overhead. Keep climbing.':'';
@@ -598,7 +607,7 @@
     var a=p3El;
     // Let the instruments recede as the flight leaves the valley. The
     // pause control and the touch pad remain usable throughout the climb.
-    var retreat=!bathMode && !combatReduceMotion?lunarEase((lunarAltitude()-116)/12):0;
+    var retreat=!bathMode && !combatReduceMotion && lunarLaunchReady()?lunarEase((lunarAltitude()-116)/12):0;
     if (retreat || a.game.style.opacity) a.game.style.opacity=retreat?String(1-retreat):'';
     if (a.game.inert!==(retreat>.88)) a.game.inert=retreat>.88;
     if (!bathMode && a.lodge) a.lodge.hidden=true;
@@ -689,6 +698,12 @@
       warn=repair;
     }
     var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.instruction,str);
+    a.lift.hidden=p3Guide!=='lift';
+    a.cue.classList.toggle('lift-limit',!a.lift.hidden);
+    if(!a.lift.hidden){
+      p3Text(a.lift,'Lift engines '+upgrades.boosterLevel+'/'+shop.booster.length);
+      a.lift.style.setProperty('--lift',100*upgrades.boosterLevel/shop.booster.length+'%');
+    }
     a.skip.hidden=p3Guide!=='dig';
     a.cue.classList.toggle('opening',!a.skip.hidden);
     a.cue.classList.toggle('fuel-warning',p3Guide!=='hull'&&(!!warn||p3Guide==='fuel'));

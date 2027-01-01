@@ -14,6 +14,32 @@
   ];
   var lunar = null, lunarActive = false;
   var lunarCourse=0, lunarBank=0;
+  function lunarLaunchReady() { return upgrades.boosterLevel===shop.booster.length; }
+  // Each lift engine tier covers another stretch of the upper atmosphere.
+  // Leave the last two metres to momentum so the rig arcs back under gravity.
+  function lunarCeiling() {
+    return LUNAR_START+(LUNAR_CROSSING-LUNAR_START)*(upgrades.boosterLevel||1)/shop.booster.length;
+  }
+  function lunarLiftAllowed(held) {
+    if (!held || lunarLaunchReady()) {
+      player.liftCutoff=false;
+      return held;
+    }
+    // Holding through a stall must not keep firing the jets or start a
+    // second climb. A fresh press below the limit can arrest the fall.
+    if (player.liftCutoff) return false;
+    if (lunarAltitude()<lunarCeiling()-2) return true;
+    player.liftCutoff=true;
+    if (p3Watch) showMsg('Tier '+shop.booster.length+' lift engines required to escape the atmosphere.',true);
+    return false;
+  }
+  function lunarLimitClimb(dt) {
+    if (player.vy>=0 || lunarLaunchReady() || lunarAltitude()<=LUNAR_START || dt<=0) return;
+    // Water jets, a tank dump or an explosion can outrun the engines.
+    // Limit only upward motion. Old saves above the ceiling fall in place.
+    var room=Math.max(0,(lunarCeiling()-lunarAltitude())*TILE);
+    player.vy=Math.max(player.vy,-Math.min(room/dt,Math.sqrt(2*flyTune.gravity*room)));
+  }
   function lunarSteer(axis,dt) {
     // Releasing the stick levels the cab without losing the selected course.
     lunarCourse=Math.max(-1,Math.min(1,lunarCourse+axis*dt*1.42));
@@ -172,7 +198,8 @@
       '<p>'+m.total+' cuts. Blue ice '+m.samples[3]+'   ·   Sunstone '+m.samples[4]+
       '   ·   Star glass '+m.samples[5]+'.</p><p>'+
       (names.length?'Home from the Moon   ·   '+names.join('   ·   ')+'. ':'')+
-      (names.length<3?'Climb to 128 m. Steer left for Cinder Sea, right for Glass Basin or fly straight to the base. Follow the pulses underground.':
+      (names.length<3?(lunarLaunchReady()?'Climb to '+LUNAR_CROSSING+' m. ':'Fit Tier '+shop.booster.length+' lift engines in the Workshop to fly back. ')+
+        'Steer left for Cinder Sea, right for Glass Basin or fly straight to the base. Follow the pulses underground.':
        'All three pilots made it back. Look for them outside the red shop.')+'</p>'+
       '<p>Choose Go home at any depth to reach the pumps on Earth. If the tank runs dry, the rig flies home on its own.</p>'+
       (lunarPrism()?'<p>The lander is casting ribbons of light over the Moon.</p>':
@@ -186,6 +213,8 @@
   function lunarAltitude() { return (SKY_ROWS*TILE-player.y-PLAYER_H)/TILE; }
   function lunarLowFuel() { return player.fuel<=maxFuel*.15; }
   function lunarBegin(pos) {
+    // A saved landing belongs to the pilot even if it predates the upgrade.
+    if (!pos && !lunarLaunchReady()) return;
     if (!lunar) lunar=lunarMake();
     var m=lunar;
     // Carry the exact screen position, zoom and bank across the scene boundary.

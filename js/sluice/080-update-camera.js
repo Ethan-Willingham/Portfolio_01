@@ -283,7 +283,7 @@
     var moveR = keys['ArrowRight'] || keys['d'] || keys['D'] || dpad.right;
     if (devMode) { jelloDbg.input = (moveR ? 1 : 0) - (moveL ? 1 : 0); jelloDbg.onJello = false; jelloDbg.carryReal = 0; jelloDbg.effCarry = 0; jelloDbg.injected = 0; }
     player.jelloGroundT = Math.max(0, (player.jelloGroundT || 0) - dt);   // coyote: "on a cube top" debounce (refreshed when grounded; gates fling+plow through the onJello flicker)
-    var moveU = keys['ArrowUp'] || keys['w'] || keys['W'] || keys[' '] || keys['Space'] || keys['Spacebar'] || dpad.up;
+    var moveU = lunarLiftAllowed(lunarLift());
     var moveD = keys['ArrowDown'] || keys['s'] || keys['S'] || dpad.down;
 
     if (typeof watchIntent==='function' && watchIntent() && watchRun.close && watchRun.near<=55) {
@@ -1025,12 +1025,11 @@
       poweredDive(dt, previousDive, incomingVy, doingSomething, nmzShear);
       _fdbg.vy = player.vy; _fdbg.fuel = player.fuel;
     }
+    lunarLimitClimb(dt);
     var ny = player.y + player.vy * dt;
     var wasInAir = !player.onGround;
     var _wasJello = player.onJello;   // captured for jello "suspension" smoothing
 
-    // (No upward clamp — players can fly as high as they want. The world
-    //  above the surface is open sky.)
     var ledgeY = catchSluiceDeck(xBeforeDrive, ny);
     var grateContact = ledgeY !== null;
     if (!grateContact) ledgeY = chimneyCapCatch(player.x, player.y, ny);
@@ -1406,7 +1405,7 @@
     }
 
     // Above the clouds, carry the pilot's chosen heading into orbit.
-    if (lunarAltitude()>LUNAR_START) lunarSteer(inputDir,dt);
+    if (lunarAltitude()>LUNAR_START && lunarLaunchReady()) lunarSteer(inputDir,dt);
     else if (lunarCourse || lunarBank) lunarCourse=lunarBank=0;
 
     // ====== UPDATE: Depth + layer tracking ======

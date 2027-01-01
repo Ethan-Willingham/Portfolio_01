@@ -29,7 +29,7 @@
         stat:isMobile?'Tap Return   /   20 s cooldown':'U to return   /   20 s cooldown'},
       component('fuel','burst','Fuel tank','Carry more diesel between visits to town. Fill the larger tank at the pumps.',change('fuel',getMaxFuel,'L')),
       component('cargo','cargo','Cargo bay','Bring more ore home on each trip.'+(millOpenForTrade()?' Soil travels in a separate bin.':''),change('cargo',getMaxCargo,'ore slots')+(millOpenForTrade()?'   /   '+change('cargo',paydirtCapacity,'scoops'):'')),
-      component('booster','arrow','Lift engines','Climb faster and brake harder on the way down.',change('booster',function(lv){return Math.round(100*getBoosterThrustMult(lv))+'%';},'thrust')),
+      component('booster','arrow','Lift engines','Climb faster and brake harder. Tier '+shop.booster.length+' lets you escape the atmosphere and fly to the Moon.',change('booster',function(lv){return Math.round(100*getBoosterThrustMult(lv))+'%';},'thrust')),
       component('dive','dive','Downward thrusters','Hold down in midair to descend faster. Keep holding to drill on landing.','Works in the mine and on the Moon'),
       component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. Park at the store for free repairs.',change('hull',getMaxHull,'hull strength')),
       component('vert','line','Roof drill','Hold thrust against rock to cut a new shaft upward. Useful if the way home is blocked.','Thrust into a ceiling'),
@@ -88,6 +88,7 @@
     var effect=item.stat;
     if(item.id==='pump')effect=p3.pump===2?'Chiller on. Hold to spray snow.':isMobile?'Drag to spray. Tap Jet to stow.':'Hold to spray. X stows the nozzle.';
     if(item.id==='dive')effect='Hold Down in midair to dive.';
+    if(item.id==='booster' && lunarLaunchReady())effect='Climb to '+LUNAR_CROSSING+' m to reach the Moon.';
     p3Message=item.id==='scoop'?'Scoop installed.':item.name+' installed. '+effect;
     p3Open('rig',true,null,item);
   }
