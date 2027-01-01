@@ -804,7 +804,7 @@ scarce vehicle pool. Construction is immediate. These are current abstractions.
 ## Presentation and persistence
 
 The whole game uses charcoal, muted rust and warm cream print art, with local
-Century Supra, Segoe UI, and Commit Mono fonts. The public camera is always at
+serif, system UI and Commit Mono fonts. The public camera is always at
 standing eye level. Receiving floor, Storage aisle and Shipping floor are layered
 image scenes with visible, selectable pallets. A paper order board sits beside
 the artwork. Store, reports and settings use the same paper and ink controls.

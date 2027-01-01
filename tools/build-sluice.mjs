@@ -34,7 +34,7 @@ function stampAsset(_, attr, file) {
 }
 const page = stampTitle(pagePath)
   .replace(/<span class="loading-build">[^<]*<\/span>/, `<span class="loading-build">${version[1]}</span>`)
-  .replace(/(src|href)="(js\/(?!demo-activity\.js)[\w/-]+\.js|hollow\.css|sluice-menu\.css)(?:\?v=[^"]*)?"/g, stampAsset);
+  .replace(/(src|href)="(js\/(?!demo-activity\.js)[\w/-]+\.js|style\.css|hollow\.css|sluice-menu\.css)(?:\?v=[^"]*)?"/g, stampAsset);
 fs.writeFileSync(path.join(root, 'js/sluice.js'), bundle);
 fs.writeFileSync(pagePath, page);
 fs.writeFileSync(redirectPath, stampTitle(redirectPath));

@@ -211,7 +211,7 @@ async function exportPacket(name, output) {
     assert.ok(match, 'Missing shared style token: ' + token); tokens['--' + token] = match[1].trim();
   }
   tokens['--rule-strong'] = 'var(--line-mid)';
-  const fonts = [['century_supra_a', 'century_supra_a_regular'], ['Segoe UI', 'segoe_ui_regular'], ['Commit Mono', 'commit_mono_regular']]
+  const fonts = [['Commit Mono', 'commit_mono_regular']]
     .map(([family, file]) => ({ family, data: fs.readFileSync(path.join(root, 'assets/fonts', file + '.woff2')).toString('base64') }));
   const board = path.join(out, 'reference-board.html');
   fs.writeFileSync(board, boardHTML(paintings, brief, name, images, tokens, fonts));

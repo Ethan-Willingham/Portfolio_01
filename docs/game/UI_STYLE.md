@@ -93,7 +93,7 @@ visible beyond the copper rim until it reaches the floor and drains away.
 
 > **Header restraint (owner instruction, 2026-10-03).** Loading and menu headers
 > use clear titles and open spacing. Do not add decorative hairlines with short
-> gold segments or brass corner ticks. Native menu titles use bold Segoe UI;
+> gold segments or brass corner ticks. Native menu titles use bold system UI,
 > canvas menus retain their stencil titles on plain gunmetal frames. Brass
 > remains on progress, actions and selected controls.
 

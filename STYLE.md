@@ -13,7 +13,7 @@ component kit. The CSS source of truth is `style.css` (`:root`) + `kit.css` (com
 ## 0. The three non-negotiables
 
 1. **Green background, locked.** `--bg: #303931`. Never change it. Everything else serves it.
-2. **Three fonts, no others.** Century Supra (serif headings/editorial), Segoe UI (body/UI),
+2. **Three type roles.** System serif (headings and editorial), system UI (body and controls),
    Commit Mono (data/labels/code). Reached via `--font-heading`, `--font-body`, `--font-mono`.
 3. **Warm, low-chroma palette only.** No neutral gray, no pure white. Darks are green-warm,
    "whites" are cream, accents are dusty gold + a muted rhythm. Hold the temperature.
@@ -72,7 +72,7 @@ Posts pick an accent (or per-section accents) from one shared, muted, chroma-equ
 ### What is deliberately NOT on this system (do not "fix")
 - One Shift uses its owner-approved charcoal, rust and cream print palette
   throughout its warehouse, receiving dock and controls, by owner request on
-  2026-10-22. Its three local fonts remain unchanged. See
+  2026-10-22. It uses the shared type stacks. See
   `docs/ONE_SHIFT_RECEIVING_ART.md` for the artwork and material rules.
 - The SpongeBob fight comparer (`spongebob-fight.html`) is a standalone app with
   its own stylesheet and palette, by owner request on 2026-10-09. It does not use
@@ -80,7 +80,7 @@ Posts pick an accent (or per-section accents) from one shared, muted, chroma-equ
   It is titled Bikini Bottom Showdown. The character picker and matchup builder
   were removed after the owner finalized the round.
 - The Sluice live performance inspector uses a local steel, brass and warning
-  palette (`--perf-*`), by owner request on 2026-10-03. Its fonts remain Segoe UI
+  palette (`--perf-*`), by owner request on 2026-10-03. Its fonts are system UI
   and Commit Mono; this exception applies only to the game inspector.
 - The Living Ocean (`ocean.html`) has an owner-approved, page-local blue charcoal
   background (`#142328`), including its enlarged-photo viewer. The shared `--bg` stays locked.
@@ -98,9 +98,9 @@ Method: tune in **OKLCH**, verify AA 4.5:1 for normal text on `--bg` before ship
 
 ## 2. Type
 
-Three faces, nothing else:
-- **Century Supra** (`--font-heading`) - headings, display, editorial moments, big numerals.
-- **Segoe UI** (`--font-body`) - body copy and UI.
+Use the three shared stacks. Bundle only Commit Mono and include its OFL.
+- **System serif, Georgia first** (`--font-heading`) - headings, display, editorial moments, big numerals.
+- **System UI** (`--font-body`) - body copy and UI.
 - **Commit Mono** (`--font-mono`) - data, gauges, labels, kickers, code, eyebrows.
 
 ### Type scale (a smooth, gap-free ramp; sizes in rem unless noted)

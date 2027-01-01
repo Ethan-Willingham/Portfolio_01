@@ -239,17 +239,6 @@ export function autoKeywords(title, blocks){
    on the locked green background.
    ============================================================================ */
 const BG = '#303931', INK = '#f5f1ea', GOLD = '#d4c4a0', DIM = '#b8b2a2';
-let _fontReady = null;
-async function ensureFont(){
-  if (_fontReady) return _fontReady;
-  _fontReady = (async () => {
-    try {
-      const face = new FontFace('Century Supra Canvas', 'url(/assets/fonts/century_supra_a_regular.woff2)');
-      await face.load(); document.fonts.add(face);
-    } catch (e) { /* fall back to a serif if the font will not load */ }
-  })();
-  return _fontReady;
-}
 function loadImg(src){ return new Promise((res, rej) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => rej(new Error('image load failed')); i.src = src; }); }
 function coverDraw(ctx, img, W, H){
   const s = Math.max(W / img.naturalWidth, H / img.naturalHeight);
@@ -268,7 +257,7 @@ function drawBranded(ctx, title, W, H){
   ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
   // a quiet gold hairline frame
   ctx.strokeStyle = 'rgba(212,196,160,0.5)'; ctx.lineWidth = Math.max(2, W/600); ctx.strokeRect(W*0.05, H*0.05, W*0.9, H*0.9);
-  const fontFam = '"Century Supra Canvas", Georgia, serif';
+  const fontFam = 'Georgia, serif';
   // small mono eyebrow
   ctx.fillStyle = GOLD; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
   ctx.font = `${Math.round(W*0.018)}px "Commit Mono", ui-monospace, monospace`;
@@ -283,7 +272,7 @@ function drawBranded(ctx, title, W, H){
 }
 
 async function renderOne(W, H, title, heroSrc){
-  await ensureFont();
+  await document.fonts.ready;
   const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (heroSrc){

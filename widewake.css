@@ -1,9 +1,7 @@
 /* Widewake has its own game palette and composition. No portfolio theme dependency. */
 @font-face{font-family:'Commit Mono';font-style:normal;font-weight:400;font-display:swap;src:url('assets/fonts/commit_mono_regular.woff2') format('woff2')}
 @font-face{font-family:'Commit Mono';font-style:normal;font-weight:700;font-display:swap;src:url('assets/fonts/commit_mono_bold.woff2') format('woff2')}
-@font-face{font-family:'Segoe UI';font-style:normal;font-weight:400;font-display:swap;src:local('Segoe UI'),url('assets/fonts/segoe_ui_regular.woff2') format('woff2')}
-@font-face{font-family:'Segoe UI';font-style:normal;font-weight:700;font-display:swap;src:local('Segoe UI Bold'),url('assets/fonts/segoe_ui_bold.woff2') format('woff2')}
-:root{color-scheme:dark;--bg:#101627;--bg-raised:#151e33;--text:#eaf2ff;--text-bright:#ffffff;--text-dim:#a7b9d3;--text-faint:#90a5c1;--accent:#50d5e6;--accent-hover:#a0f0f4;--rule:#304260;--rule-strong:#4b6383;--font-heading:'Segoe UI',system-ui,sans-serif;--font-body:'Segoe UI',system-ui,sans-serif;--font-mono:'Commit Mono',ui-monospace,monospace;scrollbar-color:var(--rule-strong) var(--bg-raised)}
+:root{color-scheme:dark;--bg:#101627;--bg-raised:#151e33;--text:#eaf2ff;--text-bright:#ffffff;--text-dim:#a7b9d3;--text-faint:#90a5c1;--accent:#50d5e6;--accent-hover:#a0f0f4;--rule:#304260;--rule-strong:#4b6383;--font-heading:system-ui, sans-serif;--font-body:system-ui, sans-serif;--font-mono:'Commit Mono',ui-monospace,monospace;scrollbar-color:var(--rule-strong) var(--bg-raised)}
 *{box-sizing:border-box;margin:0;padding:0}html{height:100%;-webkit-text-size-adjust:100%}button,input,select{font:inherit}a{color:var(--accent)}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}button:disabled{cursor:default}canvas{max-width:100%}
 .ww-body{margin:0;background:var(--bg);overflow:hidden;font-family:var(--font-body);font-size:14px;line-height:1.45;color:var(--text);-webkit-user-select:none;user-select:none}
 .ww-body *{box-sizing:border-box}.ww-body [hidden]{display:none!important}

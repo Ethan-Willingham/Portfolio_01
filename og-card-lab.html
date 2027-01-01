@@ -43,8 +43,7 @@
   </div>
   <script type="module">
     const BG = '#303931', INK = '#f5f1ea', GOLD = '#d4c4a0';
-    let fontReady = (async () => { try { const f = new FontFace('Century Supra Canvas', 'url(/assets/fonts/century_supra_a_regular.woff2)'); await f.load(); document.fonts.add(f); } catch(e){} })();
-    const FAM = '"Century Supra Canvas", Georgia, serif';
+    const FAM = 'Georgia, serif';
     function wrap(ctx, text, maxW){ const words = String(text||'').split(/\s+/); const lines=[]; let line=''; for (const w of words){ const t = line? line+' '+w : w; if (ctx.measureText(t).width > maxW && line){ lines.push(line); line = w; } else line = t; } if (line) lines.push(line); return lines; }
     function fitTitle(ctx, title, maxW, maxH, start){ let size = start; ctx.font = `700 ${size}px ${FAM}`; let lines = wrap(ctx, title, maxW); while (lines.length*size*1.1 > maxH && size > 24){ size -= 4; ctx.font = `700 ${size}px ${FAM}`; lines = wrap(ctx, title, maxW); } return { size, lines }; }
 
@@ -77,7 +76,7 @@
         for (const ln of lines){ ctx.fillText(ln, W/2, y); y += lh; }
       }
     }
-    async function render(){ await fontReady; const t = document.getElementById('title').value || 'Untitled'; ['a','b','c','d'].forEach(id => draw(id, t)); }
+    async function render(){ await document.fonts.ready; const t = document.getElementById('title').value || 'Untitled'; ['a','b','c','d'].forEach(id => draw(id, t)); }
     document.getElementById('title').addEventListener('input', render);
     render(); setTimeout(render, 300);
   </script>

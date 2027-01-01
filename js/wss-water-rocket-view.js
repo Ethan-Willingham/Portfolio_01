@@ -7,7 +7,7 @@
   var PSI = 6894.757293;
   var MONO = '"Commit Mono", monospace';
   var BODY = '"Segoe UI", sans-serif';
-  var SERIF = 'century_supra_a, Georgia, serif';
+  var SERIF = 'Georgia, serif';
   function clamp(n, min, max) { return Math.max(min, Math.min(max, n)); }
   function finite(n, fallback) { return Number.isFinite(n) ? n : fallback; }
   function alpha(hex, opacity) {

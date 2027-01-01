@@ -36,7 +36,7 @@ Verify with `node --check js/sluice.js` plus a browser/headless boot.
 **Site work vs game work:** site = the posts/pages + `style.css` + the non-sluice `js/` scripts
 (read this file + STYLE/VOICE/CANON). Game = `js/sluice/` + `grand-motherload.html` + the files
 above (read `docs/game/GAME.md`). They share `style.css` (the game shell reuses the `--d-*`
-panel tokens) and the three fonts; otherwise they do not overlap.
+panel tokens) and the shared type stacks; otherwise they do not overlap.
 
 **Sluice mobile policy (owner instruction, 2026-10-01): landscape only.** Develop
 and verify every mobile game view for landscape, including touch controls, shops,
@@ -190,9 +190,9 @@ not every page):
 ## Conventions
 
 - Static HTML/CSS/JS, served as-is. To test, open the relevant `.html` in a browser.
-- Site pages use the three self-hosted typefaces (Century Supra, Segoe UI, Commit Mono);
-  keep new text on one of those and avoid font CDNs. (The Sluice game shares these three fonts;
-  its canvas HUD uses Commit Mono.)
+- Use the shared type stacks for headings, body text and the HUD. The serif and
+  UI stacks use installed fonts. Only Commit Mono ships in assets/fonts, with
+  its OFL. Do not add proprietary font downloads, embeds or preloads.
 - Color: the whole site runs on one warm, OKLCH-tuned palette on a locked dark-green background (`--bg: #303931`). **Read `STYLE.md` before adding or changing any color, type, or component** (it folds in the old PALETTE.md and documents the component kit in `kit.css`). The source of truth is the `:root` block in `style.css`; prefer `var(--token)` over a raw hex. Never recolor photographs, `--img-bg` mattes, `@media print` blocks, or the `best-photographs` gallery.
 - Prose: every post is written in one calibrated voice. **Read `VOICE.md` before writing or editing post prose** (the Warm base voice, the calibration passages pulled verbatim from live posts, how to open a post and how to deliver a fact, the generic-sentence test and the symptoms-of-empty-writing table, and the credibility rules that keep posts off the wrong end of a Hacker News thread). It was calibrated with the owner via `voice-lab.html`; the no-em-dash rule below is part of it.
 - Archiving: moving a finished post off the homepage into `/archive` (owner's curation call) is a multi-step checklist that is easy to half-do. **Read `ARCHIVING.md` before archiving or un-archiving any post** (move the page, move its thumbs, fix shared paths to absolute, fix the `og:`/`twitter:` tags to the archive URL, add the banner, bump the counter, drop the homepage card, add the card to `archive.html`, rebuild the search index, regenerate the sitemap, refresh the About-page attribution tile).

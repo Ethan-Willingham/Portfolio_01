@@ -257,8 +257,8 @@ export const POST_STYLE = `  :root { --measure: 780px; --ease: cubic-bezier(0.23
 /* ============================================================================
    THE POST <head>
    Faithful to the-far-side-of-the-body.html: charset, the js-class shim, gtag +
-   Clarity, viewport, title/description, the og/twitter block, the Century Supra
-   font preload, favicons, the stylesheet. A draft adds noindex and leaves the
+   Clarity, viewport, title/description, the og/twitter block,
+   favicons, the stylesheet. A draft adds noindex and leaves the
    social image pointing at a neutral default until publish fills it in.
    ============================================================================ */
 export function buildHead(meta, opts){
@@ -305,7 +305,6 @@ export function buildHead(meta, opts){
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="${ogImg}">
-  <link rel="preload" href="assets/fonts/century_supra_a_regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">

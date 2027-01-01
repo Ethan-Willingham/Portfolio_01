@@ -6,7 +6,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex">
   <title>Leaving lab — holochrome</title>
-  <link rel="preload" href="assets/fonts/century_supra_a_bold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <style>
   /* ============================================================
@@ -274,7 +273,7 @@ var demoActivity = DemoActivity.create(document.getElementById('stage'));
 
     function boot() { resize(); demoActivity.requestFrame(frame); }
     if (document.fonts && document.fonts.load) {
-      document.fonts.load('700 80px century_supra_a').then(boot).catch(boot);
+      document.fonts.ready.then(boot).catch(boot);
     } else { boot(); }
   })();
   </script>

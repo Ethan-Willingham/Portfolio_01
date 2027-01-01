@@ -289,9 +289,11 @@ four existing pallet collections to `owner-pallets-lods.fbx`. This reads the
 source file without saving it. Then run `tools/blender/pack-pallet-materials.py`
 with Python and Pillow to pack the source roughness maps for Unity.
 
-`tools/blender/build-rack-font.py` reconstructs the project's existing Segoe UI
-font from its WOFF into the TTF format Unity imports. No font download is needed.
-It also bakes the small location-sticker texture with Pillow.
+Unity loads the unmodified Selawik Regular file from [Microsoft's Selawik 1.01 release](https://github.com/microsoft/Selawik/releases/tag/1.01).
+The release's `selawk.ttf` is stored at `Assets/Resources/RackLabFont.ttf` so scene
+references stay stable. The SIL Open Font License ships in
+`Assets/StreamingAssets/Selawik-OFL.txt`. Keep it with every distribution.
+`tools/blender/build-rack-font.py` bakes the location sticker with Pillow using that file.
 `tools/blender/build-pallet-label.py` creates the fictional cargo label with that font.
 
 In Unity, choose **One Shift > Build rack floor** to regenerate the room,

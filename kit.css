@@ -3,7 +3,7 @@
    The owner's chosen component for each job, materialized as clean, reusable
    classes. Loaded site-wide via @import in style.css. Every component uses ONLY
    the locked palette (green bg, parchment, gold + the site accent rhythm) and the
-   three fonts (Century Supra / Segoe UI / Commit Mono).
+   type roles (system serif / system UI / Commit Mono).
    Vocabulary: most components use `.u-*` classes; a few chosen bespoke designs keep
    their own class names (.debateA, .dlnum-*, .stat-bartab*, .pillbar*). See
    STYLE.md for the markup of each.

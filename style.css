@@ -7,40 +7,8 @@
 /* Blog component kit. Must precede @font-face per CSS @import ordering. See STYLE.md. */
 @import url("kit.css?v=20261002c");
 
-@font-face { font-family: century_supra_a; font-style: normal; font-weight: normal; font-display: swap; src: url('assets/fonts/century_supra_a_regular.woff2') format('woff2'); }
-@font-face { font-family: century_supra_a; font-style: italic; font-weight: normal; font-display: swap; src: url('assets/fonts/century_supra_a_italic.woff2') format('woff2'); }
-@font-face { font-family: century_supra_a; font-style: normal; font-weight: bold; font-display: swap; src: url('assets/fonts/century_supra_a_bold.woff2') format('woff2'); }
-@font-face { font-family: century_supra_a; font-style: italic; font-weight: bold; font-display: swap; src: url('assets/fonts/century_supra_a_bold_italic.woff2') format('woff2'); }
-
-/* Segoe UI (the body face). local()-first: any device that already has Segoe
-   installed (every Windows machine, plus Macs with Microsoft Office) renders the
-   genuine font and downloads NOTHING; everyone else (mobile, most Macs, Linux)
-   gets the self-hosted file. woff2 first (Brotli, what every current browser takes),
-   woff second as a fallback for ancient engines. Both are subset to the glyphs the
-   site uses (Latin, accents, Greek for the canon posts, punctuation, currency) plus
-   generous range headroom; the full Cyrillic / IPA / symbol tables Microsoft ships
-   are dropped, which cuts the four weights from ~853KB of woff to ~163KB of woff2.
-   Anything outside the subset falls back per glyph to system-ui (the next family in
-   --font-body), so nothing renders as tofu. Hinting is stripped because only
-   non-Windows engines ever fetch these and they ignore TrueType hinting anyway. The
-   full pre-subset source files live in git history if a wider subset is ever needed.
-   Deliberately NOT preloaded: a <link rel=preload> would force the download even
-   where local() would have won, defeating the point. Three real weights are bundled:
-   400 / 600 / 700. The 600 is genuine Segoe UI Semibold, so the homepage date kickers
-   and section labels (font-weight:600) get the true weight rather than rounding up to
-   bold. A real Segoe UI Italic is bundled at weight 400; heavier italics (e.g. the 600
-   homepage tagline) keep the true italic letterforms with a synthesised weight bump,
-   since no semibold/bold italic is bundled. Segoe UI is proprietary; self-hosting
-   these files is the owner's call. */
-@font-face { font-family: 'Segoe UI'; font-style: normal; font-weight: 400; font-display: swap; src: local('Segoe UI'), local('SegoeUI'), url('assets/fonts/segoe_ui_regular.woff2') format('woff2'), url('assets/fonts/segoe_ui_regular.woff') format('woff'); }
-@font-face { font-family: 'Segoe UI'; font-style: italic; font-weight: 400; font-display: swap; src: local('Segoe UI Italic'), local('SegoeUI-Italic'), url('assets/fonts/segoe_ui_italic.woff2') format('woff2'), url('assets/fonts/segoe_ui_italic.woff') format('woff'); }
-@font-face { font-family: 'Segoe UI'; font-style: normal; font-weight: 600; font-display: swap; src: local('Segoe UI Semibold'), local('SegoeUI-Semibold'), url('assets/fonts/segoe_ui_semibold.woff2') format('woff2'), url('assets/fonts/segoe_ui_semibold.woff') format('woff'); }
-@font-face { font-family: 'Segoe UI'; font-style: normal; font-weight: 700; font-display: swap; src: local('Segoe UI Bold'), local('SegoeUI-Bold'), url('assets/fonts/segoe_ui_bold.woff2') format('woff2'), url('assets/fonts/segoe_ui_bold.woff') format('woff'); }
-
-/* Commit Mono, the monospace voice (data, code, gauges, the game HUD). Self-hosted
-   and free. The whole site uses exactly THREE faces and no others: Century Supra
-   (headings + editorial), Segoe UI (body + UI), and Commit Mono (everything
-   monospaced). Regular / bold / italic are bundled. */
+/* Headings and body text use installed fonts. Commit Mono is bundled for
+   the HUD, data and code. Its license is in assets/fonts/Commit-Mono-OFL.txt. */
 @font-face { font-family: 'Commit Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url('assets/fonts/commit_mono_regular.woff2') format('woff2'); }
 @font-face { font-family: 'Commit Mono'; font-style: normal; font-weight: 700; font-display: swap; src: url('assets/fonts/commit_mono_bold.woff2') format('woff2'); }
 @font-face { font-family: 'Commit Mono'; font-style: italic; font-weight: 400; font-display: swap; src: url('assets/fonts/commit_mono_italic.woff2') format('woff2'); }
@@ -76,8 +44,8 @@
   --emphasis-hover:  #f7d6e9;   /* rose hover, mirrors --accent-hover */
   --emphasis-strong: #d697be;   /* louder rose for a true CTA (5.1:1) */
   --emphasis-weak:   #55384a;   /* deep rose for a tinted chip bg (use light rose text) */
-  --font-heading:    century_supra_a, 'Century Schoolbook', Palatino, Georgia, serif;
-  --font-body:       'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Helvetica, sans-serif;
+  --font-heading:    Georgia, 'Iowan Old Style', 'Palatino Linotype', serif;
+  --font-body:       system-ui, -apple-system, 'Helvetica Neue', Helvetica, sans-serif;
   --font-mono:       'Commit Mono', ui-monospace, Consolas, monospace;
   --content-width:   780px;
   --gutter:          1.25rem;
@@ -378,12 +346,12 @@ body {
    DEMO PANEL SYSTEM
    Warm, literary panels for interactive blocks. Same visual
    language as the rest of the site: forest green, parchment
-   text, Century Supra serif, soft warm rules.
+   text, system serif, soft warm rules.
 
    Used by: .demo-wrapper, .pl-wrapper, .globe-wrapper, .game-wrapper.
 
    Design notes:
-   - Serif (Century Supra) for labels, headings, button text.
+   - Serif (--font-heading) for labels, headings, button text.
    - System body font for descriptions.
    - Monospace ONLY for numerical readouts (FPS, slider values).
    - Soft 4px radius matching code blocks/hero.

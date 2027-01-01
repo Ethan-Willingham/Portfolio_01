@@ -4,7 +4,7 @@
   --text-dim: #b8b2a2; --text-faint: #a4a293; --accent: #d4c4a0; --accent-hover: #ede0c0;
   --rule: #4a544b; --rule-strong: #5a675c; --line-mid: #767d71;
   --d-bg: #303931; --d-canvas-bg: #303931; --d-bg-raised: #1e2420;
-  --font-heading: century_supra_a, Georgia, serif;
+  --font-heading: Georgia, serif;
 }
 .toy-app .has-water-rocket .toy-viewport { margin-left: 0 !important; }
 .has-water-rocket #toy-stage { visibility: hidden; pointer-events: none; }

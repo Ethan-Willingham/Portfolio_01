@@ -20,7 +20,7 @@ trailer. The boxes have nearly frontal faces and only a narrow visible side.
 Pallet bases must remain distinct beneath the cartons. Avoid isometric views,
 gloss, gradients, excessive distress, bright orange, and extra decorative cargo.
 
-Use the site's local Century Supra, Segoe UI, and Commit Mono typefaces for
+Use the site's shared serif, system UI and Commit Mono stacks for
 controls and labels. Generate no lettering in the artwork. Product names, exact
 case counts, lot IDs, dock numbers, barcodes, highlights, and scan effects belong
 to the runtime.

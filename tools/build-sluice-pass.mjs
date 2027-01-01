@@ -24,6 +24,8 @@ let html = source.replace(/<script\s+src=["'](?:\.\/)?([\w.-]+\.js)(?:\?[^"']*)?
 });
 if (/<script\b[^>]*\bsrc\s*=/i.test(html)) throw new Error('Unbundled script in sluice/long-cut.html');
 html = inlineAsset(html, '../assets/fonts/commit_mono_bold.woff2', 'font/woff2');
+const fontLicense = read('../assets/fonts/Commit-Mono-OFL.txt').toString('utf8');
+html = html.replace('</head>', () => '<style>/*! @license\n' + fontLicense + '*/</style>\n</head>');
 for (const name of ['ridge', 'slate']) {
   html = inlineAsset(html, '../assets/sluice/' + name + '.png', 'image/png');
 }

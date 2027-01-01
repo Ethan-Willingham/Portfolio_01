@@ -68,7 +68,7 @@ The game is a 2D mining game written entirely with LLMs across multiple accounts
 │   └── audio.js              ← Web Audio engine: bus graph, music stems, ducking, depth/fall/day-night hooks.
 │
 └── assets/
-    ├── fonts/                ← Self-hosted webfonts: Century Supra, Segoe UI, Commit Mono
+    ├── fonts/                ← Commit Mono webfonts and OFL
     ├── audio/                ← Game music stems (.m4a), played live in-game
     ├── Sluice Audio/         ← Source audio masters (.wav)
     └── shop/                 ← Shop background art
@@ -76,12 +76,10 @@ The game is a 2D mining game written entirely with LLMs across multiple accounts
 
 **Path note:** HTML files reference scripts as `js/filename.js` and fonts as `assets/fonts/filename.woff2`. `style.css` uses `assets/fonts/` for `@font-face`.
 
-**Fonts — the three-font rule (load-bearing):** the entire site uses exactly THREE typefaces, all self-hosted in `assets/fonts/` and declared via `@font-face` in `style.css`. No external font CDN (no Google Fonts), no fourth face.
-- **Century Supra** (serif) — headings + editorial voice. `var(--font-heading)`.
-- **Segoe UI** (humanist sans) — body + UI. `var(--font-body)` (local()-first, with self-hosted `.woff` fallback).
-- **Commit Mono** (monospace) — everything monospaced: code, data readouts, gauges, dev panels, and the game HUD. Reached via `var(--font-mono)`, `var(--d-mono)`, and the game's `UI_FONT` constant in `sluice.js` (canvas, so `sluice.html` preloads it). All of these resolve to `'Commit Mono', ui-monospace, Consolas, monospace`.
-
-When you add or touch any text, keep it on one of these three. Monospace is always Commit Mono; do not reintroduce SF Mono / JetBrains / system-mono stacks or pull a font from a CDN.
+**Fonts.** Headings use the system serif stack in `--font-heading`. Body text
+and menus use `--font-body` (system UI). The only bundled typeface is Commit Mono
+for the HUD, gauges and data, via `--font-mono`, `--d-mono` and `UI_FONT`. Include
+its OFL with builds. Avoid external font CDNs and proprietary font files.
 
 **Physics is GPU-first (WebGPU MLS-MPM).** The water/oil simulation runs as **WebGPU compute** in `js/liquid-wgpu.js` (a staged MLS-MPM port, LIVE since v14.0 when the device supports WebGPU). The `liquid*` APIC code inside `sluice.js` is its **CPU fallback + bit-faithful self-test reference** — don't read it as "physics is CPU-only" (the old "the fix is WASM, not GPU" banner predated the v14.0 GPU port and was corrected in v24.187; the GPU WAS the fix, never chase WASM). **Prefer WebGPU/GPU for physics where possible.** `TUNING.md` §2.9 lists the WebGPU water levers and **§2.10 the stability / anti-clump fix**; any lever marked `edit²` is duplicated in `liquid-wgpu.js` — change both copies or the GPU sim drifts from the CPU reference.
 
