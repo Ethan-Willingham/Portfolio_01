@@ -10,6 +10,10 @@
   var trackMix = new Float32Array(trackCols), trackCount = new Float32Array(trackCols);
   var trackBed = { y: 0, slope: 0, depth: 0, load: 0, sand: 0, plow: 0, sink: 0 };
   var trackGrainsNear = false, trackReach = 0;
+  // A column of powder has no bank to either side to accept the material
+  // displaced by the shoe. Measure that case separately from bearing load:
+  // the grains can still be moving too fast to support the tracks.
+  var trackShaftX = 0;
 
   // The nose piles up a lip while the rear runs in a rut. Measure the
   // bank across a wider patch, tapering the outer samples. Only the
@@ -41,6 +45,11 @@
     if (rig) trackGrainsNear = false;
     if (!liquidCount || !snow.active || bathMode || lunarActive) return null;
     var mid = rig ? player.x + PLAYER_W * .5 : chargeX;
+    var shaft = (Math.floor(mid / TILE) + .5) * TILE;
+    var confined = rig && feet > SKY_ROWS * TILE &&
+      liquidWorldSolidAt(shaft - TILE * .5 - 1, feet - 1) &&
+      liquidWorldSolidAt(shaft + TILE * .5 + 1, feet - 1);
+    var powder = 0, patchEnd = feet + 6 + Math.max(0, travel);
     var left = (Math.floor(mid / trackPitch) - (trackCols >> 1)) * trackPitch;
     var top = Math.floor((feet - 18) / trackStep) * trackStep;
     var right = left + trackPitch * trackCols, bottom = top + trackRows * trackStep;
@@ -50,6 +59,8 @@
       if (liquidType[i] !== 5) continue;
       var x = liquidX[i], y = liquidY[i];
       if (x < left || x >= right || y < top || y >= bottom) continue;
+      if (confined && Math.abs(x - shaft) < TILE * .5 && y <= patchEnd &&
+          liquidOrigin[i] !== SAND_ORIGIN) powder++;
       // Fast loose spray has no bearing strength. A slow but disconnected
       // cloud still has to pass the contact test below.
       if (Math.abs(liquidVY[i]) > 58) continue;
@@ -64,6 +75,7 @@
       if (y < nearest) nearest = y;
       count++;
     }
+    if (rig) trackShaftX = powder >= 36 ? shaft : 0;
     if (count < 10 || nearest > feet + Math.max(0, travel) + 50) return null;
     if (rig) trackGrainsNear = true;
     // The CPU grid resolves a wider particle ring than the GPU grain
@@ -197,6 +209,7 @@
   }
 
   function releaseTracks() {
+    trackShaftX = 0;
     player.softLoad = player.softImpact = player.softPlow = player.softSlope = player.softSand = player.softCompression = 0;
   }
 
@@ -208,6 +221,14 @@
     releaseTracks();
     if (player.thrusting || player.onJello || playerInMiningPose() || player.waterFrac > .36) return false;
     var bed = trackProbe(feet, ny - player.y);
+    // After touchdown, Down presses through one continuous column. Without
+    // drag the tracks hit the landing threshold again every few layers as
+    // the grains under them move. Leave the incoming fall and jets alone.
+    if (drillDown && trackShaftX && !player.divePower && player.vy > 0 &&
+        (oldLoad || player.vy < 160 || (bed && feet > bed.y + 1))) {
+      player.vy /= 1 + 8 * dt;
+      return false;
+    }
     // Catch a dive once at the top. A held Down can then push
     // through the whole pile without re-landing on buried layers.
     if (!bed || (drillDown && (oldLoad || feet > bed.y + 1 || player.vy < 160))) return false;
@@ -323,6 +344,24 @@
     treadContact[3] = trackReach;
   }
 
+  // The grid transfers this pressure to a wider ring of neighbours
+  // than individual grain contacts do. Match the direction of the
+  // roller wash with a smaller impulse and use the current substep pose.
+  function shaftGridTransfer(i, x, y, dt) {
+    if (!rigFluidStep || rigMotion.vy <= 4 || liquidOrigin[i] === SAND_ORIGIN ||
+        Math.abs(x - trackShaftX) >= TILE * .5) return;
+    var dx = x - rigFluidStep.ox - PLAYER_W * .5, dy = y - rigFluidStep.b;
+    if (dy > 9 || dy < -24) return;
+    var side = mtnEase(5, 10, Math.abs(dx)), wrap = mtnEase(8, 23, -dy);
+    var ux = Math.max(-1, Math.min(1, dx * .33)) * (1 - side - wrap);
+    var uy = -side * (1 - wrap) * mtnEase(-5, 3, -dy);
+    var rate = (1 - mtnEase(1, 9, dy)) * (1 - mtnEase(15, 24, -dy));
+    var target = Math.min(195, rigMotion.vy) * .76 / LIQUID_TIMESCALE;
+    var push = Math.max(0, target - liquidVX[i] * ux - liquidVY[i] * uy) * (1 - Math.exp(-dt * rate * 54));
+    liquidVX[i] += ux * push;
+    liquidVY[i] += uy * push;
+  }
+
   // The fallback shares momentum through its grid. Give the front
   // face's impulse to actual grains before scattering to cells.
   function treadGridTransfer(i, x, y, dt) {
@@ -352,6 +391,28 @@
     liquidVX[i] += ax * push + nx * normal;
     liquidVY[i] += ay * push + ny * normal;
     liquidSleeping[i] = liquidRestFrames[i] = 0;
+  }
+
+  // ?drifts=3 drops the starter rig into a one-tile shaft. Use the
+  // ordinary parked grain store so the loading and landing paths match play.
+  function seedSnowShaft() {
+    var col = DECK_CENTER_COL - 69, floor = SKY_ROWS + 14;
+    for (var r = SKY_ROWS; r <= floor; r++) {
+      for (var c = col - 1; c <= col + 1; c++) {
+        if (c === col && r < floor) world[r][c] = null;
+        else if (!world[r][c] || c === col) world[r][c] = { type:'dirt', hp:ORES.dirt.hp };
+      }
+    }
+    var spacing = snowContactRadius() * 2;
+    for (var j = 0; j < 56; j++) {
+      for (var k = 0; k < 22; k++) {
+        var x = (col + .5) * TILE + (k - 10.5 + .22 * (wHash(k, j, 915) - .5)) * spacing;
+        if (snowStore(x, floor * TILE - .8 - j * spacing, 0, 0)) {
+          snow.mass++; snow.emitted++;
+        }
+      }
+    }
+    return (col + .5) * TILE;
   }
 
   // ?drifts=1 is a disposable start west of the lake. Only initial

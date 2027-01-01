@@ -95,6 +95,23 @@ and settling over identical beds. Use `--left` to reverse the run.
 on a settled bed. It measures loft, center depth, grain conservation,
 takeoff and landing. The same mobile and CPU flags work here.
 
+## Deep snow in a shaft
+
+Open `?drifts=3` for a drop into a one-tile cut with saving disabled.
+After landing, hold Down to push through the snow and drill the dirt.
+The tracks check for snow near the shoe and a solid wall on each side.
+During the descent, resistance keeps the tracks from landing again
+on deeper layers. The incoming fall still loads the suspension.
+
+The moving shoe pushes existing grains out at the ends of the tracks
+and up through the gap beside the cab. Loose flakes rise farther.
+The impulse stops when the rig stops descending. The surface keeps
+its white edge where it meets air. The underside of the tracks casts
+a shadow, and the arm and cutter show through the packed snow.
+
+Run `node tools/sluice-snow-shaft.mjs` after building. Use `--mobile`
+for the landscape pad and `--cpu` for the phone fallback.
+
 ## Moving hull, v33.23.0
 
 `rigMotionCapture` records travel since the last fluid solve. A short

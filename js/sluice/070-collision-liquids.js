@@ -617,8 +617,10 @@
       var py = liquidY[i];
       liquidPrevX[i] = px;
       liquidPrevY[i] = py;
-      if (liquidType[i] === 5 && typeof treadPressure !== 'undefined' && treadPressure[2] > 0)
-        treadGridTransfer(i, px, py, stepDt / LIQUID_TIMESCALE);
+      if (liquidType[i] === 5 && typeof treadPressure !== 'undefined') {
+        if (treadPressure[2] > 0) treadGridTransfer(i, px, py, stepDt / LIQUID_TIMESCALE);
+        if (trackShaftX) shaftGridTransfer(i, px, py, stepDt / LIQUID_TIMESCALE);
+      }
       var lx = px * invCell;
       var ly = py * invCell;
       liquidLX[i] = lx;
@@ -2730,6 +2732,19 @@
       } else if (typ === 5) {
         var grainRGB = isSandGrain(i) ? sandRGB : snowRGB;
         data[o + 3] = grainRGB[0]; data[o + 4] = grainRGB[1]; data[o + 5] = grainRGB[2]; data[o + 6] = 1;
+        if (grainRGB === snowRGB && py > SKY_ROWS * TILE) {
+          // The coarser grid leaves gaps between rows. Overlap only
+          // packed flakes and keep the loose surface bright and small.
+          var packed = mtnEase(1.2, 3.8, liquidDensity[i]);
+          var ice = packed * (.87 + .24 * wHash(Math.floor(px), Math.floor(py), 936));
+          var load = Math.max(0, 1 - Math.abs(px - player.x - PLAYER_W * .5) / 13) *
+            Math.max(0, 1 - Math.abs(py - player.y - PLAYER_H) / 10);
+          data[o + 2] *= 1 + .74 * packed;
+          data[o + 3] *= 1 - .25 * ice - .19 * load;
+          data[o + 4] *= 1 - .16 * ice - .15 * load;
+          data[o + 5] *= 1 - .04 * ice - .09 * load;
+          data[o + 6] = snowToolCover(px, py);
+        }
       } else if (typ >= 2 && liquidCatalog[typ]) {
         var tint = liquidCatalog[typ].rgb;
         var foam = Math.min(1, Math.max(0, liquidAeration[i])) * 0.35;
@@ -2790,6 +2805,7 @@
 
   function drawLiquids() {
     if (syncDomEffectLayerVisibility()) return;
+    rigLamp.snowTool = snow.active && rigLamp.power > 0 && !siphonMounted() ? snowToolPose() : null;
 
     // WebGPU renderer delegate — live from Stage 8 (renderActive). The
     // GPU draws the particles straight from its buffers onto
@@ -2892,7 +2908,11 @@
         var d = liquidDensity[i] * LIQUID_INV_DENSITY;
         var sizeMul = typeId === 1 ? LIQUID_OIL_PARTICLE_SIZE : LIQUID_WATER_PARTICLE_SIZE;
         var pointSize = LIQUID_CELL * LIQUID_PDELTA * 0.85 * Math.min(d + 0.5, 1.5) * 2 * sizeMul;
-        if (typeId === 5) ctx.fillStyle = isSandGrain(i) ? sandColor : powder;
+        if (typeId === 5) {
+          var sand = isSandGrain(i);
+          ctx.fillStyle = sand ? sandColor : powder;
+          ctx.globalAlpha = sand ? 1 : snowToolCover(liquidX[i], liquidY[i]);
+        }
         var rr = typeId === 5 ? LIQUID_SNOW_DIAMETER * 0.5 : Math.max(0.65, pointSize * 0.5);
         ctx.fillRect(liquidX[i] - rr, liquidY[i] - rr, rr * 2, rr * 2);
         if (typeId !== 5 && liquidAeration[i] > 0.08) {

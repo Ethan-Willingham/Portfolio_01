@@ -253,6 +253,7 @@
     if (typeof treadContactUpdate === 'function') {
       treadContactUpdate();
       a.tread = treadContact; a.pressurePatch = treadPressure;
+      a.shaftX = trackShaftX;
     }
     a.surfaceY = SKY_ROWS * TILE; a.travel = surfaceWind.distance;
     a.rigX = player.x + PLAYER_W * 0.5; a.rigY = player.y + PLAYER_H;

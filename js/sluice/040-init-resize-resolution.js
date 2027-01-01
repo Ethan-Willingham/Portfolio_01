@@ -38,7 +38,7 @@
     // need the override to survive this reset.
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
-    var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=([12])(?:&|$)/.exec(window.location.search);
+    var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=([123])(?:&|$)/.exec(window.location.search);
     var winter = !!drifts || (SAVE_DISABLED && /[?&]blasts=1(?:&|$)/.test(window.location.search));
     rainReset(winter || rainNewWorldEnabled(), winter || snowNewWorldEnabled());
     if (savedGrid) {
@@ -51,7 +51,7 @@
       if (typeof watershedGenerate === 'function') watershedGenerate();
       if (typeof valleyGenerate === 'function') valleyGenerate();
       rainSeedLakes();
-      if (drifts) driftStart = seedDrivingBanks(drifts[1] === '2');
+      if (drifts) driftStart = drifts[1] === '3' ? seedSnowShaft() : seedDrivingBanks(drifts[1] === '2');
       else snowSeedWorld();
       lightingInit();
     }
@@ -181,6 +181,7 @@
     };
     if (drifts) {
       player.x = driftStart - PLAYER_W * .5;
+      if (drifts[1] === '3') player.y = (SKY_ROWS + 8) * TILE - PLAYER_H;
       tutorialDone = true;
       upgrades.scoopLevel = 1;
       p3.hints = false;

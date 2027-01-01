@@ -7601,6 +7601,19 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   if (p.x < radius) { p.x = radius; velocity.x = max(0.0, velocity.x); }
   if (p.x > right) { p.x = right; velocity.x = min(0.0, velocity.x); }
   if (p.y > bottom) { p.y = bottom; velocity.y = min(0.0, velocity.y); support = 1.0; }
+  // A straight wall can align a single file of grains perfectly above
+  // one another when the floor opens. Let a lightly supported crystal
+  // roll inwards. Its next ordinary sweep still checks the rig and rock.
+  if((fl&12u)==12u && support>.85 && aux[i].x>1.25 && aux[i].x<2.04 &&
+     abs(velocity.x)<2. && gameP.player.x>.5 && gp.worldTile>0.){
+    let left=floor(p.x/gp.worldTile)*gp.worldTile;
+    let mid=left+gp.worldTile*.5;
+    if(abs(abs(p.x-mid)+radius-gp.worldTile*.5)<.05 &&
+       terrainSolidAt(left-.5,p.y) && terrainSolidAt(left+gp.worldTile+.5,p.y) &&
+       !terrainSolidAt(p.x,p.y+radius+.4)){
+      velocity.x=sign(mid-p.x)*mix(9.,4.,smoothstep(1.4,1.95,aux[i].x));
+    }
+  }
   // Curved bath walls are projected once, outside the terrain sweep.
   // Expanding their transcendental geometry into every sweep probe caused
   // pathological Metal shader compilation on the testing Mac.
@@ -8424,6 +8437,7 @@ struct RenderParams {
   wave0 : vec4f, // world xy, age, strength
   wave1 : vec4f,
   picture : vec4f, // where litScene sits: device px offset, and its scale over this frame's
+  snowTool : vec4f, // cutter centre, radius, ram half-width
 };
 @group(0) @binding(0) var<uniform> rp : RenderParams;
 
@@ -8500,6 +8514,29 @@ fn minerCover(wp:vec2f) -> vec4f {
   let body = max(metal,max(.78*wheels,.86*hood));
   let halo = rp.lampBeam.x * (1.-smoothstep(1.,10.,lens));
   return vec4f(max(.74*body,.93*glass), max(.90*body,.97*glass), halo, 4.*metal*(1.-metal));
+}
+
+// Use the sprung cab frame from minerCover. Return the occlusion of
+// skylight at the shoe and the visible fraction of the tool. These only
+// modulate occupied snow pixels. The water mask is independent.
+fn snowContact(wp:vec2f) -> vec2f {
+  let d=wp-rp.lampAxis.xy;
+  if(rp.lampBeam.x<=0. || any(abs(d)>vec2f(60.))){return vec2f(0.);}
+  let p=vec2f(dot(d,rp.cabBasis.xy),dot(d,rp.cabBasis.zw))+vec2f(19.,11.3);
+  let tread=length(max(abs(p-vec2f(11.,21.))-vec2f(7.,1.55),vec2f(0.)));
+  let shadow=1.-smoothstep(2.,10.,tread);
+  let stack=length(p-vec2f(4.,clamp(p.y,1.2,9.5)));
+  var show=max(.53*(1.-smoothstep(.6,2.55,tread)),.64*(1.-smoothstep(.6,1.6,stack)));
+  if(rp.snowTool.z>0.){
+    let delta=rp.snowTool.xy-rp.lampAxis.xy;
+    let arm=vec2f(dot(delta,rp.cabBasis.xy),dot(delta,rp.cabBasis.zw))+vec2f(1.2,-3.9);
+    let v=p-vec2f(17.8,15.2);
+    let ram=length(v-arm*clamp(dot(v,arm)/max(.01,dot(arm,arm)),0.,1.));
+    let head=length(wp-rp.snowTool.xy)/rp.snowTool.z;
+    show=max(show,max(.88*(1.-smoothstep(.53,1.04,head)),
+                     .83*(1.-smoothstep(.56,1.35,ram/rp.snowTool.w))));
+  }
+  return vec2f(shadow,show);
 }
 
 fn waterSurfaceSoftness() -> f32 {
@@ -9422,6 +9459,14 @@ fn bridgeTap(px : vec2<f32>, off : vec2<f32>) -> f32 {
   return textureLoad(fieldTex, vec2<i32>(sp), 0).r;
 }
 
+// World-space clumps stay still when the camera follows the rig.
+fn snowFleck(p:vec2f)->f32 {
+  let cell=vec2u(vec2i(floor(p)));
+  var h=(cell.x*73856093u)^(cell.y*19349663u);
+  h=(h^(h>>13u))*1274126177u;
+  return f32((h^(h>>16u))&65535u)/65535.;
+}
+
 // A single drop catches the same sky as the pool. Count its compact
 // footprint only for light, never for bridging a gap to a wall.
 fn creekMass(px : vec2i) -> f32 {
@@ -9751,11 +9796,29 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
     let diffuse = clamp(dot(normal,normalize(vec3<f32>(-0.45,-0.65,0.8))),0.0,1.0);
     let base = mineralRGB(5u);
     let buried = textureLoad(snowTex, clamp(q - vec2<i32>(0,3*radius),lo,hi),0).r;
-    let rim = 1. - smoothstep(.32,1.35,buried);
-    let shade = mix(base*vec3f(.64,.78,.93),min(vec3f(1.),base*vec3f(1.03,1.04,1.08)),.26*diffuse+.74*rim);
+    let contact = snowContact(wp);
+    let rim = (1. - smoothstep(.32,1.35,buried))*(1.-contact.x);
+    let white = min(vec3f(1.),base*vec3f(1.03,1.04,1.08));
+    var shade = mix(base*vec3f(.64,.78,.93),white,.26*diffuse+.74*rim);
+    // Only a surface open to air gets a pale cap. A grain gap under
+    // the tracks is in shadow, even when the density above it is zero.
+    if(rp.reconstruction.y>0. && wp.y>rp.reconstruction.y){
+      let depth=smoothstep(0.,22.,wp.y-rp.reconstruction.y);
+      let grain=snowFleck(wp*vec2f(1.,1.28));
+      let crust=snowFleck(wp*vec2f(.23,.47)+vec2f(grain*.58,grain*.22));
+      let facet=grain*.04+crust*.038-.038;
+      let loose=1.-smoothstep(1.1,2.48,snowMass);
+      let wall=max(terrainRenderData(wp+vec2f(-2.7,0.)).r,terrainRenderData(wp+vec2f(2.7,0.)).r);
+      let foot=terrainRenderData(wp+vec2f(0.,2.7)).r;
+      let packed=smoothstep(2.6,4.6,snowMass);
+      let shadeK=.37+.25*diffuse+.12*loose-.16*packed-.18*wall-.14*foot-.31*contact.x;
+      let ice=mix(base*vec3f(.45,.58,.78),white,clamp(shadeK,0.,1.))+facet;
+      let cap=clamp(rim*(.54+.40*diffuse+.20*facet),0.,1.);
+      shade=mix(shade,mix(ice,white,cap),depth);
+    }
     let exposure = max(0.,dot(normal.xy,-rp.lampAxis.zw));
     let powder = mix(shade,vec3f(1.,.83,.52),max(.74 * halo, lamp * (.32 + .45 * exposure + .18 * rim)));
-    let cover = snowAlpha * (1. - miner.y);
+    let cover = snowAlpha * (1. - max(miner.y,contact.y));
     outRGB = outRGB * (1.0-cover) + powder * cover;
     outA = outA * (1.0-cover) + cover;
   }
@@ -9960,7 +10023,13 @@ fn particleVertex(vid : u32, iid : u32, grainPass : bool) -> VOut {
     let s11 = textureLoad(snowTex,clamp(si+vec2<i32>(1,1),slo,shi),0).r;
     let mass = mix(mix(s00,s10,sf.x),mix(s01,s11,sf.x),sf.y);
     let sand = rp.reconstruction.y > 0. && ((fl >> 2u) & 3u) == 2u;
-    let snowAlpha = select(1.0 - smoothstep(0.62,1.30,mass),1.0,rp.sandColor.a>0.5 || sand);
+    var snowAlpha = select(1.0 - smoothstep(0.62,1.30,mass),1.0,rp.sandColor.a>0.5 || sand);
+    // A smooth density surface hides the rolling grain motion. Let
+    // moving, buried grains catch a little light in their normal pass.
+    if(!sand && rp.reconstruction.y>0. && p.y>rp.reconstruction.y && snowAlpha<1.){
+      let roll=smoothstep(12.,74.,length(p.zw));
+      snowAlpha=max(snowAlpha,roll*.24);
+    }
     if(sand){
       // Warm ochre in daylight, muted bronze after sunset. Modulate
       // the grit with world position so compaction and swaps stay quiet.
@@ -10070,7 +10139,8 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   let r2 = dot(in.uv, in.uv);
   if (r2 >= 1.0) { discard; }
   let miner = minerCover(in.world);
-  let visible = 1. - select(miner.x, miner.y, in.drySnow != 0u);
+  var visible = 1. - select(miner.x, miner.y, in.drySnow != 0u);
+  if(in.drySnow==1u){visible=min(visible,1.-snowContact(in.world).y);}
   let a = smoothstep(0.0, 0.45, 1.0 - r2) * in.alpha * terrainRenderOpen(in.world) * visible;
   // A trace of foam tint keeps a two-pixel airborne drop legible against
   // dark terrain while preserving the base-water identity.
@@ -11918,14 +11988,14 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     instance.renderCtx     = ctx;
     instance.renderFormat  = fmt;
 
-    // RenderParams: 48 appearance lanes, 76 lamp lanes and 24 reflection lanes.
+    // RenderParams: 48 appearance, 76 lamp, 24 reflection and 4 cutter lanes.
     // Particle-only shaders read just the prefix.
     instance.renderParamsBuf = dev.createBuffer({
       label: 'liquid.renderParams',
-      size: 148 * 4,
+      size: 152 * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
-    instance.renderParamsHost = new Float32Array(148);
+    instance.renderParamsHost = new Float32Array(152);
 
     // --- render bind group layout: uniform + 3 read-only particle bufs --
     var renderEntries = [
@@ -12760,6 +12830,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
     var useSurface = LIQUID_SURFACE_RENDER >= 0.5 &&
       ensureSurfaceTargets(instance, cw, ch);
     rh.fill(0,124);
+    if (lamp && lamp.power > 0 && lamp.snowTool) rh.set(lamp.snowTool,148);
     var snowCount = uploadAirborneSnow(instance, view.airborneSnow);
     // The lake passes skip sleeping tiles, so they need this frame's marks.
     var tiled = useSurface && surfaceTilesReady(instance, cw, ch, count, snowCount);
@@ -13551,7 +13622,7 @@ fn wetGrain(old:vec2f, next:vec2f, v:vec2f, dt:f32)->vec4f {
 }
 `;
   var WGSL_SNOW_GRAINS = WGSL_GAME_PARAMS + /* wgsl */ `
-struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f, tread:vec4f, shoe:vec4f };
+struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f, tread:vec4f, shoe:vec4f, shaftX:f32 };
 struct GrainGrid { count:u32, width:u32, height:u32, ox:u32, oy:u32, cells:u32, dt:f32, inv:f32,
   cols:f32, tile:f32, rows:f32, spare:f32, tx:u32, ty:u32, tw:u32, th:u32, region:vec4f };
 @group(0) @binding(0) var<uniform> gp:GrainGrid;
@@ -13743,6 +13814,32 @@ fn predict(@builtin(global_invocation_id) id:vec3u) {
         let squeeze=mix(select(.72,.16,sand),select(-1.5,-.36,sand),spill);
         change+=pressure*(along*heel*select(.94,.72,sand)+down*pores*squeeze);
       }
+      velocity+=change;next+=change*dt;
+    }
+  }
+  // In a one-tile cut, powder squeezed out at a roller has only the
+  // narrow space along the cab to escape into. Turn the flow up the wall
+  // and back over the shoulder. Use the swept speed, even on touchdown.
+  // Limit the approach to that speed so a stopped rig cannot pump snow.
+  if(airParams.shaftX>0. && !sand && gameP.player.x>.5 && gameP.counts.w>4. &&
+     abs(p.x-airParams.shaftX)<gp.tile*.5){
+    let arm=p.xy-vec2f(gameP.player.y+PLAYER_W*.5,gameP.rigBounds.w);
+    if(arm.y> -27. && arm.y<10.){
+      let edge=abs(arm.x);
+      let flank=smoothstep(5.,10.,edge);
+      let wrap=smoothstep(7.,23.,-arm.y);
+      let spread=clamp(arm.x*.33,-1.,1.);
+      let press=1.-smoothstep(2.,10.,arm.y);
+      let weight=press*(1.-smoothstep(17.,27.,-arm.y));
+      // Light, exposed crystals outrun the packed bank on impact.
+      // The same grain then slows in the air and falls back into the cut.
+      let spray=exposure*(1.-smoothstep(.39,.76,size));
+      let slip=mix(.50,1.23,1.-size)+1.3*spray;
+      let speed=min(405.,min(255.,gameP.counts.w)*slip);
+      let outflow=spread*(1.-flank-.88*wrap);
+      let lift=flank*(1.-wrap*.73)*smoothstep(-5.,3.,-arm.y);
+      let flowDir=vec2f(outflow,-lift);
+      let change=flowDir*max(0.,speed-dot(velocity,flowDir))*(1.-exp(-dt*weight*84.));
       velocity+=change;next+=change*dt;
     }
   }
@@ -14176,8 +14273,8 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
       usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
     instance.buf.snowWater=dev.createBuffer({label:'snow.water',size:GRID_MAX_CELLS*2,
       usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
-    instance.snowGrainParams=dev.createBuffer({label:'snow.params',size:112,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-    instance.snowGrainHost=new Float32Array(28);
+    instance.snowGrainParams=dev.createBuffer({label:'snow.params',size:128,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    instance.snowGrainHost=new Float32Array(32);
     instance.snowAirTexture=dev.createTexture({label:'snow.air',size:[64,64],format:'rgba32float',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
     buildSnowBoundary(instance);
     buildSnowBoundaryFused(instance);
@@ -14244,7 +14341,8 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     h[16]=g.originX*instance.cellSize;h[17]=g.originY*instance.cellSize;
     h[18]=wet?g.w/2:0;h[19]=wet?g.h/2:0;
     if(a&&a.tread)h.set(a.tread,20);else h.fill(0,20,24);
-    if(a&&a.pressurePatch)h.set(a.pressurePatch,24);else h.fill(0,24);
+    if(a&&a.pressurePatch)h.set(a.pressurePatch,24);else h.fill(0,24,28);
+    h[28]=a&&a.shaftX||0;
     instance.queue.writeBuffer(instance.snowGrainParams,0,h);
   }
   function runSnowGrains(instance,kind,substepSlot,initMotion,terrainOnly) {
@@ -14310,7 +14408,7 @@ fn gather(@builtin(global_invocation_id) id:vec3u){
     grains: '@group(0) @binding(20) var<uniform> snowIndexed : vec4u;\n'
   };
   var WGSL_SNOW_TICK_COMMON = /* wgsl */ `
-struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f, tread:vec4f, shoe:vec4f };
+struct GrainParams { rect:vec4f, domain:vec4f, wind:vec4f, rig:vec4f, water:vec4f, tread:vec4f, shoe:vec4f, shaftX:f32 };
 const NO_CELL : u32 = 0xffffffffu;
 const NEAR_SKIN : f32 = -1.0;
 const GRAIN_RADIUS : f32 = 2.5 / sqrt(3.2) * 0.5;

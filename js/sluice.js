@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.36.1';
+  var GAME_VERSION = 'v33.37.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -5088,7 +5088,7 @@
 
     timeOfDay = (TOD_BOOT >= 0) ? TOD_BOOT : TIME_OF_DAY_START;
     moonPhase = MOON_PHASE_START;
-    var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=([12])(?:&|$)/.exec(window.location.search);
+    var driftStart, drifts = !savedGrid && SAVE_DISABLED && /[?&]drifts=([123])(?:&|$)/.exec(window.location.search);
     var winter = !!drifts || (SAVE_DISABLED && /[?&]blasts=1(?:&|$)/.test(window.location.search));
     rainReset(winter || rainNewWorldEnabled(), winter || snowNewWorldEnabled());
     if (savedGrid) {
@@ -5101,7 +5101,7 @@
       if (typeof watershedGenerate === 'function') watershedGenerate();
       if (typeof valleyGenerate === 'function') valleyGenerate();
       rainSeedLakes();
-      if (drifts) driftStart = seedDrivingBanks(drifts[1] === '2');
+      if (drifts) driftStart = drifts[1] === '3' ? seedSnowShaft() : seedDrivingBanks(drifts[1] === '2');
       else snowSeedWorld();
       lightingInit();
     }
@@ -5231,6 +5231,7 @@
     };
     if (drifts) {
       player.x = driftStart - PLAYER_W * .5;
+      if (drifts[1] === '3') player.y = (SKY_ROWS + 8) * TILE - PLAYER_H;
       tutorialDone = true;
       upgrades.scoopLevel = 1;
       p3.hints = false;
@@ -7367,7 +7368,7 @@
 
 
   var SAVE_DISABLED = false;
-  try { SAVE_DISABLED = /[?&](?:nosave|drifts|blasts|delivery|cascade|softplay|phonetest|patrol)=[12]/.test(window.location.search); } catch (e) {}
+  try { SAVE_DISABLED = /[?&](?:(?:nosave|blasts|delivery|cascade|softplay|phonetest|patrol)=[12]|drifts=[123])/.test(window.location.search); } catch (e) {}
   var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
@@ -13732,8 +13733,10 @@
       var py = liquidY[i];
       liquidPrevX[i] = px;
       liquidPrevY[i] = py;
-      if (liquidType[i] === 5 && typeof treadPressure !== 'undefined' && treadPressure[2] > 0)
-        treadGridTransfer(i, px, py, stepDt / LIQUID_TIMESCALE);
+      if (liquidType[i] === 5 && typeof treadPressure !== 'undefined') {
+        if (treadPressure[2] > 0) treadGridTransfer(i, px, py, stepDt / LIQUID_TIMESCALE);
+        if (trackShaftX) shaftGridTransfer(i, px, py, stepDt / LIQUID_TIMESCALE);
+      }
       var lx = px * invCell;
       var ly = py * invCell;
       liquidLX[i] = lx;
@@ -15845,6 +15848,19 @@
       } else if (typ === 5) {
         var grainRGB = isSandGrain(i) ? sandRGB : snowRGB;
         data[o + 3] = grainRGB[0]; data[o + 4] = grainRGB[1]; data[o + 5] = grainRGB[2]; data[o + 6] = 1;
+        if (grainRGB === snowRGB && py > SKY_ROWS * TILE) {
+
+
+          var packed = mtnEase(1.2, 3.8, liquidDensity[i]);
+          var ice = packed * (.87 + .24 * wHash(Math.floor(px), Math.floor(py), 936));
+          var load = Math.max(0, 1 - Math.abs(px - player.x - PLAYER_W * .5) / 13) *
+            Math.max(0, 1 - Math.abs(py - player.y - PLAYER_H) / 10);
+          data[o + 2] *= 1 + .74 * packed;
+          data[o + 3] *= 1 - .25 * ice - .19 * load;
+          data[o + 4] *= 1 - .16 * ice - .15 * load;
+          data[o + 5] *= 1 - .04 * ice - .09 * load;
+          data[o + 6] = snowToolCover(px, py);
+        }
       } else if (typ >= 2 && liquidCatalog[typ]) {
         var tint = liquidCatalog[typ].rgb;
         var foam = Math.min(1, Math.max(0, liquidAeration[i])) * 0.35;
@@ -15905,6 +15921,7 @@
 
   function drawLiquids() {
     if (syncDomEffectLayerVisibility()) return;
+    rigLamp.snowTool = snow.active && rigLamp.power > 0 && !siphonMounted() ? snowToolPose() : null;
 
 
 
@@ -16007,7 +16024,11 @@
         var d = liquidDensity[i] * LIQUID_INV_DENSITY;
         var sizeMul = typeId === 1 ? LIQUID_OIL_PARTICLE_SIZE : LIQUID_WATER_PARTICLE_SIZE;
         var pointSize = LIQUID_CELL * LIQUID_PDELTA * 0.85 * Math.min(d + 0.5, 1.5) * 2 * sizeMul;
-        if (typeId === 5) ctx.fillStyle = isSandGrain(i) ? sandColor : powder;
+        if (typeId === 5) {
+          var sand = isSandGrain(i);
+          ctx.fillStyle = sand ? sandColor : powder;
+          ctx.globalAlpha = sand ? 1 : snowToolCover(liquidX[i], liquidY[i]);
+        }
         var rr = typeId === 5 ? LIQUID_SNOW_DIAMETER * 0.5 : Math.max(0.65, pointSize * 0.5);
         ctx.fillRect(liquidX[i] - rr, liquidY[i] - rr, rr * 2, rr * 2);
         if (typeId !== 5 && liquidAeration[i] > 0.08) {
@@ -29210,6 +29231,10 @@
 
 
 
+  var trackShaftX = 0;
+
+
+
 
   function snowBankGrade(mid, left, feet) {
     var w = 0, wx = 0, wy = 0, wxx = 0, wxy = 0;
@@ -29238,6 +29263,11 @@
     if (rig) trackGrainsNear = false;
     if (!liquidCount || !snow.active || bathMode || lunarActive) return null;
     var mid = rig ? player.x + PLAYER_W * .5 : chargeX;
+    var shaft = (Math.floor(mid / TILE) + .5) * TILE;
+    var confined = rig && feet > SKY_ROWS * TILE &&
+      liquidWorldSolidAt(shaft - TILE * .5 - 1, feet - 1) &&
+      liquidWorldSolidAt(shaft + TILE * .5 + 1, feet - 1);
+    var powder = 0, patchEnd = feet + 6 + Math.max(0, travel);
     var left = (Math.floor(mid / trackPitch) - (trackCols >> 1)) * trackPitch;
     var top = Math.floor((feet - 18) / trackStep) * trackStep;
     var right = left + trackPitch * trackCols, bottom = top + trackRows * trackStep;
@@ -29247,6 +29277,8 @@
       if (liquidType[i] !== 5) continue;
       var x = liquidX[i], y = liquidY[i];
       if (x < left || x >= right || y < top || y >= bottom) continue;
+      if (confined && Math.abs(x - shaft) < TILE * .5 && y <= patchEnd &&
+          liquidOrigin[i] !== SAND_ORIGIN) powder++;
 
 
       if (Math.abs(liquidVY[i]) > 58) continue;
@@ -29261,6 +29293,7 @@
       if (y < nearest) nearest = y;
       count++;
     }
+    if (rig) trackShaftX = powder >= 36 ? shaft : 0;
     if (count < 10 || nearest > feet + Math.max(0, travel) + 50) return null;
     if (rig) trackGrainsNear = true;
 
@@ -29394,6 +29427,7 @@
   }
 
   function releaseTracks() {
+    trackShaftX = 0;
     player.softLoad = player.softImpact = player.softPlow = player.softSlope = player.softSand = player.softCompression = 0;
   }
 
@@ -29405,6 +29439,14 @@
     releaseTracks();
     if (player.thrusting || player.onJello || playerInMiningPose() || player.waterFrac > .36) return false;
     var bed = trackProbe(feet, ny - player.y);
+
+
+
+    if (drillDown && trackShaftX && !player.divePower && player.vy > 0 &&
+        (oldLoad || player.vy < 160 || (bed && feet > bed.y + 1))) {
+      player.vy /= 1 + 8 * dt;
+      return false;
+    }
 
 
     if (!bed || (drillDown && (oldLoad || feet > bed.y + 1 || player.vy < 160))) return false;
@@ -29522,6 +29564,24 @@
 
 
 
+
+  function shaftGridTransfer(i, x, y, dt) {
+    if (!rigFluidStep || rigMotion.vy <= 4 || liquidOrigin[i] === SAND_ORIGIN ||
+        Math.abs(x - trackShaftX) >= TILE * .5) return;
+    var dx = x - rigFluidStep.ox - PLAYER_W * .5, dy = y - rigFluidStep.b;
+    if (dy > 9 || dy < -24) return;
+    var side = mtnEase(5, 10, Math.abs(dx)), wrap = mtnEase(8, 23, -dy);
+    var ux = Math.max(-1, Math.min(1, dx * .33)) * (1 - side - wrap);
+    var uy = -side * (1 - wrap) * mtnEase(-5, 3, -dy);
+    var rate = (1 - mtnEase(1, 9, dy)) * (1 - mtnEase(15, 24, -dy));
+    var target = Math.min(195, rigMotion.vy) * .76 / LIQUID_TIMESCALE;
+    var push = Math.max(0, target - liquidVX[i] * ux - liquidVY[i] * uy) * (1 - Math.exp(-dt * rate * 54));
+    liquidVX[i] += ux * push;
+    liquidVY[i] += uy * push;
+  }
+
+
+
   function treadGridTransfer(i, x, y, dt) {
     var shoe = treadPressure, belt = treadContact;
     var dx = x - shoe[0], dy = y - shoe[1];
@@ -29549,6 +29609,28 @@
     liquidVX[i] += ax * push + nx * normal;
     liquidVY[i] += ay * push + ny * normal;
     liquidSleeping[i] = liquidRestFrames[i] = 0;
+  }
+
+
+
+  function seedSnowShaft() {
+    var col = DECK_CENTER_COL - 69, floor = SKY_ROWS + 14;
+    for (var r = SKY_ROWS; r <= floor; r++) {
+      for (var c = col - 1; c <= col + 1; c++) {
+        if (c === col && r < floor) world[r][c] = null;
+        else if (!world[r][c] || c === col) world[r][c] = { type:'dirt', hp:ORES.dirt.hp };
+      }
+    }
+    var spacing = snowContactRadius() * 2;
+    for (var j = 0; j < 56; j++) {
+      for (var k = 0; k < 22; k++) {
+        var x = (col + .5) * TILE + (k - 10.5 + .22 * (wHash(k, j, 915) - .5)) * spacing;
+        if (snowStore(x, floor * TILE - .8 - j * spacing, 0, 0)) {
+          snow.mass++; snow.emitted++;
+        }
+      }
+    }
+    return (col + .5) * TILE;
   }
 
 
@@ -30613,6 +30695,7 @@
 
 
     var riding = ledgeY === null && resolveTrackContact(dt, ny, moveD && !moveU, inputDir);
+    if (!riding && trackShaftX) ny = player.y + player.vy * dt;
     if (gameOver) return;
     player.onGround = riding;
     player.onCeiling = player.onJello = false;
@@ -59222,6 +59305,7 @@
     if (typeof treadContactUpdate === 'function') {
       treadContactUpdate();
       a.tread = treadContact; a.pressurePatch = treadPressure;
+      a.shaftX = trackShaftX;
     }
     a.surfaceY = SKY_ROWS * TILE; a.travel = surfaceWind.distance;
     a.rigX = player.x + PLAYER_W * 0.5; a.rigY = player.y + PLAYER_H;
@@ -60312,6 +60396,39 @@
       ctx.fillRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
     }
     ctx.restore();
+  }
+
+
+
+  var snowTool = new Float32Array(4);
+  function snowToolPose() {
+    var pivot = cabWorldPoint(17.8, 15.2), a = drillAnim;
+    var angle = a.angle + (a.stroke ? 0 : player.bodyTiltRender || 0);
+    var model = drillModel(drillArtTier(upgrades.drillLevel));
+    var radius = model.radius, back = 0, axis = angle;
+    if (model.wheel) radius *= .90 + .10 * a.extension;
+    else {
+      if (a.stroke) axis += drillAngleDelta(angle, Math.atan2(a.stroke.dy, a.stroke.dx)) * a.stroke.bite;
+      back = .86 * radius;
+    }
+    snowTool[0] = pivot.x + Math.cos(angle) * a.reach - Math.cos(axis) * back;
+    snowTool[1] = pivot.y + Math.sin(angle) * a.reach - Math.sin(axis) * back;
+    snowTool[2] = radius;
+    snowTool[3] = model.wheel ? 1.6 : 2.9;
+    return snowTool;
+  }
+
+  function snowToolCover(x, y) {
+    var l = rigLamp, tool = l.snowTool;
+    if (!tool || Math.abs(x - l.x) > 60 || Math.abs(y - l.y) > 60) return 1;
+    var head = Math.hypot(x - tool[0], y - tool[1]) / tool[2];
+    var dx = tool[0] - l.x, dy = tool[1] - l.y;
+    var ax = dx * l.xx + dy * l.xy + 1.2, ay = dx * l.yx + dy * l.yy - 3.9;
+    var u = (x - l.x) * l.xx + (y - l.y) * l.xy + 1.2;
+    var v = (x - l.x) * l.yx + (y - l.y) * l.yy - 3.9;
+    var t = Math.max(0, Math.min(1, (u * ax + v * ay) / Math.max(.01, ax * ax + ay * ay)));
+    var ram = Math.hypot(u - t * ax, v - t * ay) / tool[3];
+    return Math.min(mtnEase(.53, 1.04, head), mtnEase(.56, 1.35, ram));
   }
   function shaderWarmSnow() {
 

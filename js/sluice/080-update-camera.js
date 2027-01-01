@@ -1037,6 +1037,7 @@
     // A ledge takes priority. Down lets the tracks part loose material
     // until the existing tile / shaft / drill checks can take over.
     var riding = ledgeY === null && resolveTrackContact(dt, ny, moveD && !moveU, inputDir);
+    if (!riding && trackShaftX) ny = player.y + player.vy * dt;
     if (gameOver) return;
     player.onGround = riding;
     player.onCeiling = player.onJello = false;
