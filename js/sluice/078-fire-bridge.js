@@ -68,7 +68,7 @@
       hearthWorldHull(body);
     }
     hearthFireGPU.ashLoad = bed.ashLoad;
-    hearthFireGPU.step(dt, bed.chunks, { air: bed.air, damper: hearthFireDamper,
+    hearthFireGPU.step(dt, bed.chunks, { air: bed.air, blast: hearthBlast(bed), damper: hearthFireDamper,
       far: typeof bathMode !== 'undefined' && !bathMode });
   }
   function hearthFireDraw(c, bed, x, y, w, h) {

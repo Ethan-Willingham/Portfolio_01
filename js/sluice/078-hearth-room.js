@@ -196,6 +196,11 @@
     else if (action === 'coal') { hearthSelectMaterial('coal');
     } else if (action === 'pump') {
       hearthPump('boiler'); hearthToolPulse = 1;
+      // Show every stroke, including taps after the inlet has filled.
+      if (typeof hearthTending === 'function') {
+        var bellows = hearthTending();
+        bellows.fold = 0.86; bellows.rebound = 0;
+      }
       sfxPlay('hearth-bellows', { gain: .44, rate: .94, pan: -.36 });
     }
     else if (action === 'strike') hearthStrike();

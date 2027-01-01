@@ -644,6 +644,7 @@
       c.restore();
     }
     // Contact shadows stay close to each actual hull.
+    var blast = hearthBlast(bed);
     for (i = 0; i < chunks.length; i++) {
       var body = chunks[i];
       if (body.held) continue;
@@ -653,6 +654,19 @@
       for (var hv = 1; hv < hull.length; hv++) c.lineTo(hull[hv][0] + 1.5, hull[hv][1] + 2);
       c.closePath(); c.fill();
       hearthDrawCoal(c, body, body.x, body.y, 1, time);
+      // Hot coke still shines when the volatile flame has burned away.
+      // Scale the glow with the reacting lump, down to the last fragment.
+      if (blast > 0.02 && (body.material === 'coal' || body.material === 'wood') && body.lit && body.reaction > 0) {
+        var bright = blast * body.heat * Math.min(1, body.reaction);
+        var reach = body.r * 4.5;
+        var ember = c.createRadialGradient(body.x, body.y, 0, body.x, body.y, reach);
+        ember.addColorStop(0, hearthArtColor(BLD.cream, bright));
+        ember.addColorStop(0.19, hearthArtColor(BLD.warmGlow, bright * 0.82));
+        ember.addColorStop(0.42, hearthArtColor(BLD.redBright, bright * 0.45));
+        ember.addColorStop(1, hearthArtColor(BLD.redBase, 0));
+        c.fillStyle = ember;
+        c.fillRect(body.x - reach, body.y - reach, reach * 2, reach * 2);
+      }
     }
     hearthArtEmbers(c, field.sources, air, Number(time) || 0);
     hearthArtEventSparks(c, bed);

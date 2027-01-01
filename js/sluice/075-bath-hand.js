@@ -150,7 +150,7 @@
     if(!p.tools && hearthContains(L.striker,p.x,p.y))return 'Tap the striker or swipe it over the fuel to make sparks.';
     if(hearthButtons.some(function(b){return hearthContains(b,p.x,p.y);}))return '';
     var lever=hearthTendAt(p);
-    if(lever==='bellows')return 'Press the bellows down and let them spring open to draw in more air.';
+    if(lever==='bellows')return 'Tap quickly or pump up and down for more heat. The fire burns through fuel faster.';
     if(lever==='door')return 'Turn the round vent under the coals to change how fast they burn.';
     var g=bathGuestAt(w.x,w.y);
     if(g)return p3Name(g.s.id)+' · '+bathTrait(g)+' · '+bathMood(g)+'. Drag and release to toss.';

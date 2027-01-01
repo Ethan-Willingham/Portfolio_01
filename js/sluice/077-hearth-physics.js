@@ -4,7 +4,7 @@
 
   function hearthMakeBed(pilot) {
     return { chunks: [], sparks: [], ash: [], pilot: !!pilot, nextId: 1, time: 0,
-      heat: 0, power: 0, thermalKW: 0, fuelSeconds: 0, air: 0, impact: 0, bank: 0, sparkId: 0, burnClock: 0, ashLoad: 0, contacts: {} };
+      heat: 0, power: 0, thermalKW: 0, fuelSeconds: 0, air: 0, pressure: 0, impact: 0, bank: 0, sparkId: 0, burnClock: 0, ashLoad: 0, contacts: {} };
   }
   function hearthNumber(value, fallback, lo, hi) {
     return typeof value === 'number' && isFinite(value) ? Math.max(lo, Math.min(hi, value)) : fallback;
@@ -45,11 +45,12 @@
     return null;
   }
   function hearthSparks(bed, x, y, count, strength) {
+    var lift = hearthBlast(bed);
     for (var i = 0; i < count && bed.sparks.length < 64; i++) {
       var seed = hearthSeed(++bed.sparkId + 911);
-      bed.sparks.push({ x: x, y: y, vx: (seed - 0.5) * 120 * strength,
-        vy: -(45 + hearthSeed(bed.sparkId + 77) * 115) * strength,
-        t: 0, life: 0.35 + seed * 0.7, r: 0.7 + seed * 1.1, heat: 1, seed: seed });
+      bed.sparks.push({ x: x, y: y, vx: (seed - 0.5) * 120 * strength * (1 + lift),
+        vy: -(45 + hearthSeed(bed.sparkId + 77) * 115) * strength * (1 + 2.5 * lift),
+        t: 0, life: 0.35 + seed * 0.7, r: (0.7 + seed * 1.1) * (1 + 2.6 * lift), heat: 1, seed: seed });
     }
   }
   function hearthLightChunk(bed, b) {
@@ -96,10 +97,21 @@
     for (var j = 0; j < Math.min(2,nearby.length); j++) hearthLightChunk(bed,nearby[j]);
     return true;
   }
+  // The inlet fills quickly. Successive compressions keep building pressure
+  // behind it, even when the ordinary draft is already at full flow.
+  function hearthPushAir(bed, amount) {
+    bed.air = Math.min(1, bed.air + amount);
+    if (!bed.pilot) bed.pressure = Math.min(1, bed.pressure + amount * 0.5);
+  }
+  function hearthBlast(bed) {
+    if (!bed.pressure) return 0;
+    var damper = typeof hearthFireDamper === 'number' ? hearthFireDamper : 1;
+    return bed.pressure * bed.pressure * damper * (1 - 0.8 * bed.ashLoad);
+  }
   function hearthPump(kind) {
     var bed = hearthBeds[kind];
     if (!bed) return false;
-    bed.air = Math.min(1, bed.air + 0.48);
+    hearthPushAir(bed, 0.48);
     for (var i = 0; i < bed.chunks.length; i++) {
       var b = bed.chunks[i];
       if (b.lit && !b.held) hearthSparks(bed, b.x, b.y - b.r, 3, 1.2);
@@ -125,6 +137,10 @@
     var h = HEARTH_STEP, bodies = bed.chunks, i, b;
     bed.sweep = Math.max(0,(bed.sweep||0)-h);
     bed.time += h; bed.air *= Math.exp(-h / 2.7); bed.impact *= Math.exp(-h * 7);
+    if (bed.pressure > 0) {
+      bed.pressure *= Math.exp(-h / 1.45);
+      if (bed.pressure < 0.001) bed.pressure = 0;
+    }
     for (i = 0; i < bodies.length; i++) {
       b = bodies[i];
       if (b.held) continue;
@@ -184,6 +200,7 @@
       result[kinds[k]] = { width: kinds[k] === 'boiler' ? HEARTH_WIDTH : 320, chunks: chunks, nextId: bed.nextId, time: bed.time,
         heat: bed.heat, air: bed.air, burnClock: bed.burnClock, ashLoad: bed.ashLoad,
         ash: bed.ash.map(function(g){return Object.assign({},g);}) };
+      if (!bed.pilot) result.boiler.pressure = bed.pressure;
     }
     return result;
   }
@@ -200,6 +217,7 @@
       var shift = kinds[k] === 'boiler' ? (HEARTH_WIDTH - hearthNumber(src.width, 320, 160, HEARTH_WIDTH)) / 2 : 0;
       bed.time = hearthNumber(src.time, 0, 0, 1e9);
       bed.heat = hearthNumber(src.heat, 0, 0, 1); bed.air = hearthNumber(src.air, 0, 0, 1);
+      if (!bed.pilot) bed.pressure = hearthNumber(src.pressure, 0, 0, 1);
       bed.burnClock = Math.floor(hearthNumber(src.burnClock, 0, 0, 3));
       bed.ashLoad = hearthNumber(src.ashLoad, 0, 0, 0.92);
       var used = {};

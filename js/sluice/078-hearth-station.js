@@ -64,13 +64,17 @@
   // Decide the next useful action once for both the lit control and the rail.
   function bathGuide() {
     var bed = hearthBeds.boiler, t = bathThermalTemperature(), mode = bathTool.mode;
-    var fuel = 0, lit = 0, current = hearthHand.material, stock = hearthMaterialCount(current);
+    var fuel = 0, lit = 0, remaining = 0, loaded = 0, current = hearthHand.material, stock = hearthMaterialCount(current);
     for (var i = 0; i < bed.chunks.length; i++) {
       var b = bed.chunks[i];
       if (b.held || b.ash || !(b.fuel > 0) || hearthMaterial(b.material).role !== 'fuel') continue;
       fuel++; if (b.lit) lit++;
+      // Fragments divide a lump's original fuel between them.
+      loaded += b.dryKg;
+      remaining += b.dryKg * b.fuel;
     }
-    function next(action, text) { return { action: action, text: text, lit: lit, fuel: fuel }; }
+    function next(action, text) { return { action: action, text: text, lit: lit, fuel: fuel,
+      fuelPct: loaded ? Math.ceil(remaining / loaded * 100) : 0 }; }
     if (hearthHand.rack) return next('', bathNoticeT ? bathNotice : 'Pick a fuel or a mineral tint.');
     if (hearthHand.silos) return next('', bathNoticeT ? bathNotice : 'Choose a liquid for the hose. Guests need fresh water.');
     if (bathNoticeT > 0) return next('', bathNotice);
@@ -154,7 +158,7 @@
       return next('pump', 'Soaking starts at 30°C. The bellows speed up heating.');
     var waiting = bathGuests.find(function (g) { return !g.paid && g.st === 'wait'; });
     if (waiting) return next(bed.air < 0.3 ? 'pump' : '', 'Drag ' + p3Name(waiting.s.id) + ' into the water or wait for a jump at 30°C.');
-    if (t < 30 && bed.air < 0.3) return next('pump', 'Pump the bellows for more heat. Guests jump in at 30°C.');
+    if (t < 30 && bed.air < 0.3) return next('pump', 'Tap the bellows quickly for more heat. Guests jump in at 30°C.');
     return next('', 'The fire is heating the copper. Guests jump in at 30°C.');
   }
 
@@ -267,9 +271,9 @@
       if (sz) bathEngrave(c,die,left+sz/2,y,sz,gold ? ink : '#f9c572',gold ? ink : '#9de7db');
       c.fillStyle = ink; c.textAlign = 'left'; c.fillText(title,left+sz+gap,y+0.5,tw);
     }
-    if (action === 'pump' && hearthBeds.boiler.air > 0.03) {
-      c.fillStyle = active ? '#884322' : '#5cdcce';
-      c.fillRect(r.x+7,r.y+r.h-7,(r.w-14)*hearthBeds.boiler.air,2);
+    if (action === 'pump' && hearthBeds.boiler.pressure > 0.03) {
+      c.fillStyle = active ? '#884322' : hearthBlast(hearthBeds.boiler) > 0.3 ? '#f9c572' : '#5cdcce';
+      c.fillRect(r.x+7,r.y+r.h-7,(r.w-14)*hearthBeds.boiler.pressure,2);
     }
     c.restore();
     hearthButtons.push(Object.assign({action:action}, r));
@@ -311,7 +315,8 @@
       bathControl(c, L.fill, 'fill', bathTap.left ? 'Stop tap' : bathTap.settle ? 'Filling…' : adding ? 'Add water' : 'Fill tub', remaining, a === 'fill' || !!bathTap.left, 'water');
       bathControl(c, L.bin, 'drop', 'Add ' + name, stock, a === 'drop' || (hearthHand.mode === 'fuel' && !guide.fuel), 'coal');
       if (guide.lit && guide.fuel === guide.lit && hearthHand.mode !== 'striker') {
-        bathControl(c, L.action, 'pump', 'Pump bellows', bed.air > 0.3 ? 'Air flowing' : 'Fire lit', a === 'pump', 'air');
+        var burn = hearthBlast(bed) > 0.3 ? 'Fast burn' : 'Fire lit';
+        bathControl(c, L.action, 'pump', 'Pump bellows', burn + ' · ' + guide.fuelPct + '% fuel', a === 'pump', 'air');
       } else {
         bathControl(c, L.action, 'light', 'Light fire', 'Flint & steel', a === 'light' || hearthHand.mode === 'striker', 'flint');
       }

@@ -6,7 +6,7 @@
     var bed = hearthBeds.boiler;
     if (!bed.tending) bed.tending = {
       hand: null, angle: HEARTH_OPEN_ANGLE, spin: 0, raised: true,
-      fold: 0, rebound: 0, air: bed.air, airTravel: 0, setting: HEARTH_OPEN_ANGLE, embers: 0, tip: null, hot: 0, sound: 0
+      fold: 0, rebound: 0, airTravel: 0, setting: HEARTH_OPEN_ANGLE, embers: 0, tip: null, hot: 0, sound: 0
     };
     return bed.tending;
   }
@@ -91,7 +91,7 @@
       t.fold = fold; t.rebound = 0;
       if (push > 0) {
         var bed = hearthBeds.boiler;
-        bed.air = t.air = Math.min(1, bed.air + push * 0.82);
+        hearthPushAir(bed, push * 0.82);
         h.dose += push;
         if (h.dose >= 0.22) {
           if (t.sound <= 0) {
@@ -125,11 +125,7 @@
         bathNoticeT = 2;
       }
     } else if (h.tool === 'bellows') {
-      if (!h.moved) {
-        hearthPump('boiler'); t.air = hearthBeds.boiler.air;
-        t.fold = 0.86; t.rebound = 0;
-        sfxPlay('hearth-bellows', { gain: .44, rate: .94, pan: -.36 });
-      }
+      if (!h.moved) hearthRoomAction('pump');
     } else {
       // Finish the last short sweep even if pointerup arrives before a frame.
       if (h.moved) t.tip.release = 0.065;
@@ -199,7 +195,6 @@
     if (!bathMode || bathFading) hearthTendCancel();
     var h = t.hand, holding = h && h.tool === 'door', squeezing = h && h.tool === 'bellows';
     dt = Math.min(0.1, dt);
-    if (bed.air - t.air > 0.10 && !squeezing) { t.fold = 0.86; t.rebound = 0; }
     var steps = Math.ceil(dt * 120), step = dt / steps;
     t.hot *= Math.exp(-dt * 0.72);
     t.sound = Math.max(0, t.sound - dt);
@@ -229,16 +224,16 @@
     }
     // The auxiliary draft can close while the coals retain natural air.
     var open = hearthDraftFraction(t.angle);
-    if (bed.air>.005) t.airTravel=(t.airTravel+dt*(52+145*bed.air)*(.48+.52*open))%1200;
+    if (bed.air>.005) t.airTravel=(t.airTravel+dt*(52+145*bed.air+100*bed.pressure)*(.48+.52*open))%1200;
     if (typeof hearthFireDamper !== 'undefined') hearthFireDamper = 0.48 + 0.52 * open;
-    bed.air *= Math.exp(-dt * (1 - open) * 0.75); t.air = bed.air;
+    bed.air *= Math.exp(-dt * (1 - open) * 0.75);
     if (!bathMode || bathFading) return;
     // Real reaction and draught loft occasional glowing particles even when
     // the player isn't striking. Use the same bounded pool as impact sparks.
     for (var i = 0; i < bed.chunks.length; i++) {
       var b = bed.chunks[i];
       if (b.held || !b.lit || b.ash || b.heat < 0.15) continue;
-      t.embers += dt * (b.fuelShare || 1) * b.heat * (0.7 + (b.reaction || 0) * 2 + 3 * bed.air);
+      t.embers += dt * (b.fuelShare || 1) * b.heat * (0.7 + (b.reaction || 0) * (2 + 6 * hearthBlast(bed)) + 3 * bed.air);
       if (t.embers >= 1) {
         t.embers -= 1;
         hearthSparks(bed, b.x + (hearthSeed(bed.sparkId) - 0.5) * b.r, b.y - b.r * 0.55, 1, 0.8 + bed.air);

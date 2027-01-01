@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.34.1';
+  var GAME_VERSION = 'v33.34.2';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -23164,7 +23164,7 @@
     if(!p.tools && hearthContains(L.striker,p.x,p.y))return 'Tap the striker or swipe it over the fuel to make sparks.';
     if(hearthButtons.some(function(b){return hearthContains(b,p.x,p.y);}))return '';
     var lever=hearthTendAt(p);
-    if(lever==='bellows')return 'Press the bellows down and let them spring open to draw in more air.';
+    if(lever==='bellows')return 'Tap quickly or pump up and down for more heat. The fire burns through fuel faster.';
     if(lever==='door')return 'Turn the round vent under the coals to change how fast they burn.';
     var g=bathGuestAt(w.x,w.y);
     if(g)return p3Name(g.s.id)+' · '+bathTrait(g)+' · '+bathMood(g)+'. Drag and release to toss.';
@@ -25138,8 +25138,12 @@
     var exchange = (skin - gasTemperature) * 0.0018 * h;
     exchange = Math.max(-b.thermalGasKJ * 0.25, Math.min(b.thermalSolidKJ * 0.25, exchange));
     b.thermalSolidKJ -= exchange; b.thermalGasKJ += exchange;
-    var radiation = Math.min(b.thermalSolidKJ, 0.0000000000567 * 0.0018 * (Math.pow(skin,4) - Math.pow(300,4)) * h);
-    b.thermalSolidKJ -= radiation;
+
+
+    var blast = hearthBlast(bed);
+    var forced = carbonKg > 0 ? 0.004 * blast * (skin - 300) * (b.fuelShare || 1) : 0;
+    var wallHeat = Math.min(b.thermalSolidKJ, (0.0000000000567 * 0.0018 * (Math.pow(skin,4) - Math.pow(300,4)) + forced) * h);
+    b.thermalSolidKJ -= wallHeat;
     var lower = Math.exp(-Math.pow((b.y - 185) / 17, 2));
     var upper = Math.exp(-Math.pow((b.y - 85) / 55, 2));
 
@@ -25148,8 +25152,10 @@
     var lossRate = 0.55 + ventRate;
     var gasLoss = b.thermalGasKJ * (1 - Math.exp(-h * lossRate));
     b.thermalGasKJ -= gasLoss;
-    b.thermalKW = (radiation * 0.65 + gasLoss * 0.55 / lossRate * 0.65) / h;
-    b.thermalVentedKJ = radiation * 0.35 + gasLoss * (1 - 0.55 / lossRate * 0.65);
+    var flueHeat = gasLoss * (0.55 + ventRate * blast * 0.25) / lossRate;
+    var captured = (wallHeat + flueHeat) * 0.65;
+    b.thermalKW = captured / h;
+    b.thermalVentedKJ = wallHeat + gasLoss - captured;
   }
   function hearthSurfaceAir(bed, b) {
     var vertices = b.vertices, open = 0, perimeter = 0;
@@ -25180,6 +25186,7 @@
       if (b.ash && !b.held) bed.ashLoad += b.baseR * 1.3 / HEARTH_WIDTH;
     }
     bed.ashLoad = Math.min(0.92, bed.ashLoad);
+    var blast = hearthBlast(bed);
 
     for (i = 0; i < bodies.length; i++) {
       b = bodies[i];
@@ -25209,13 +25216,14 @@
       var dry = Math.min(b.moisture, Math.max(0, b.heat - 0.12) * h * 0.10);
       b.moisture -= dry; b.steam = dry / h * 12;
       var warmth = Math.max(0, Math.min(1, (300 + b.heat * 1200 - material.pyro[0]) / (material.pyro[1] - material.pyro[0])));
-      var gas = !b.ash ? Math.min(b.volatile, h / b.life * material.release * warmth * (1 - Math.min(0.85, b.moisture * 9))) : 0;
+      var draft = b.lit ? blast * Math.min(1, b.oxygen) : 0;
+      var gas = !b.ash ? Math.min(b.volatile, h / b.life * material.release * warmth * (1 + 4.5 * draft) * (1 - Math.min(0.85, b.moisture * 9))) : 0;
 
 
       if (material.role === 'fuel' && !b.ash && !b.lit && b.heat > 0.61 && (target.neighbor > 0.62 || b.core > 0.64)) hearthLightChunk(bed, b);
       var gasEfficiency = b.lit ? Math.min(1, b.oxygen * 1.5) : 0;
       var charHeat = Math.max(0, Math.min(1, (b.core - 0.36) / 0.36));
-      var char = b.lit ? Math.min(b.carbon, h / b.life * charHeat * (0.45 + b.oxygen * 0.9) * (1 - b.coating * 0.38)) : 0;
+      var char = b.lit ? Math.min(b.carbon, h / b.life * charHeat * (0.45 + b.oxygen * 0.9) * (1 + 2.4 * draft) * (1 - b.coating * 0.38)) : 0;
       b.volatile -= gas; b.carbon -= char; b.fuel = Math.max(0, b.volatile + b.carbon);
       b.flame = Math.min(1, gas / h * b.life * gasEfficiency * 0.72);
       b.smoke = Math.min(1, gas / h * b.life * (1 - gasEfficiency * 0.87) * 0.8 + (b.lit ? (1 - Math.min(1, b.oxygen)) * 0.16 : 0));
@@ -25805,7 +25813,7 @@
 
   function hearthMakeBed(pilot) {
     return { chunks: [], sparks: [], ash: [], pilot: !!pilot, nextId: 1, time: 0,
-      heat: 0, power: 0, thermalKW: 0, fuelSeconds: 0, air: 0, impact: 0, bank: 0, sparkId: 0, burnClock: 0, ashLoad: 0, contacts: {} };
+      heat: 0, power: 0, thermalKW: 0, fuelSeconds: 0, air: 0, pressure: 0, impact: 0, bank: 0, sparkId: 0, burnClock: 0, ashLoad: 0, contacts: {} };
   }
   function hearthNumber(value, fallback, lo, hi) {
     return typeof value === 'number' && isFinite(value) ? Math.max(lo, Math.min(hi, value)) : fallback;
@@ -25846,11 +25854,12 @@
     return null;
   }
   function hearthSparks(bed, x, y, count, strength) {
+    var lift = hearthBlast(bed);
     for (var i = 0; i < count && bed.sparks.length < 64; i++) {
       var seed = hearthSeed(++bed.sparkId + 911);
-      bed.sparks.push({ x: x, y: y, vx: (seed - 0.5) * 120 * strength,
-        vy: -(45 + hearthSeed(bed.sparkId + 77) * 115) * strength,
-        t: 0, life: 0.35 + seed * 0.7, r: 0.7 + seed * 1.1, heat: 1, seed: seed });
+      bed.sparks.push({ x: x, y: y, vx: (seed - 0.5) * 120 * strength * (1 + lift),
+        vy: -(45 + hearthSeed(bed.sparkId + 77) * 115) * strength * (1 + 2.5 * lift),
+        t: 0, life: 0.35 + seed * 0.7, r: (0.7 + seed * 1.1) * (1 + 2.6 * lift), heat: 1, seed: seed });
     }
   }
   function hearthLightChunk(bed, b) {
@@ -25897,10 +25906,21 @@
     for (var j = 0; j < Math.min(2,nearby.length); j++) hearthLightChunk(bed,nearby[j]);
     return true;
   }
+
+
+  function hearthPushAir(bed, amount) {
+    bed.air = Math.min(1, bed.air + amount);
+    if (!bed.pilot) bed.pressure = Math.min(1, bed.pressure + amount * 0.5);
+  }
+  function hearthBlast(bed) {
+    if (!bed.pressure) return 0;
+    var damper = typeof hearthFireDamper === 'number' ? hearthFireDamper : 1;
+    return bed.pressure * bed.pressure * damper * (1 - 0.8 * bed.ashLoad);
+  }
   function hearthPump(kind) {
     var bed = hearthBeds[kind];
     if (!bed) return false;
-    bed.air = Math.min(1, bed.air + 0.48);
+    hearthPushAir(bed, 0.48);
     for (var i = 0; i < bed.chunks.length; i++) {
       var b = bed.chunks[i];
       if (b.lit && !b.held) hearthSparks(bed, b.x, b.y - b.r, 3, 1.2);
@@ -25926,6 +25946,10 @@
     var h = HEARTH_STEP, bodies = bed.chunks, i, b;
     bed.sweep = Math.max(0,(bed.sweep||0)-h);
     bed.time += h; bed.air *= Math.exp(-h / 2.7); bed.impact *= Math.exp(-h * 7);
+    if (bed.pressure > 0) {
+      bed.pressure *= Math.exp(-h / 1.45);
+      if (bed.pressure < 0.001) bed.pressure = 0;
+    }
     for (i = 0; i < bodies.length; i++) {
       b = bodies[i];
       if (b.held) continue;
@@ -25985,6 +26009,7 @@
       result[kinds[k]] = { width: kinds[k] === 'boiler' ? HEARTH_WIDTH : 320, chunks: chunks, nextId: bed.nextId, time: bed.time,
         heat: bed.heat, air: bed.air, burnClock: bed.burnClock, ashLoad: bed.ashLoad,
         ash: bed.ash.map(function(g){return Object.assign({},g);}) };
+      if (!bed.pilot) result.boiler.pressure = bed.pressure;
     }
     return result;
   }
@@ -26001,6 +26026,7 @@
       var shift = kinds[k] === 'boiler' ? (HEARTH_WIDTH - hearthNumber(src.width, 320, 160, HEARTH_WIDTH)) / 2 : 0;
       bed.time = hearthNumber(src.time, 0, 0, 1e9);
       bed.heat = hearthNumber(src.heat, 0, 0, 1); bed.air = hearthNumber(src.air, 0, 0, 1);
+      if (!bed.pilot) bed.pressure = hearthNumber(src.pressure, 0, 0, 1);
       bed.burnClock = Math.floor(hearthNumber(src.burnClock, 0, 0, 3));
       bed.ashLoad = hearthNumber(src.ashLoad, 0, 0, 0.92);
       var used = {};
@@ -26158,7 +26184,7 @@
       hearthWorldHull(body);
     }
     hearthFireGPU.ashLoad = bed.ashLoad;
-    hearthFireGPU.step(dt, bed.chunks, { air: bed.air, damper: hearthFireDamper,
+    hearthFireGPU.step(dt, bed.chunks, { air: bed.air, blast: hearthBlast(bed), damper: hearthFireDamper,
       far: typeof bathMode !== 'undefined' && !bathMode });
   }
   function hearthFireDraw(c, bed, x, y, w, h) {
@@ -26818,6 +26844,7 @@
       c.restore();
     }
 
+    var blast = hearthBlast(bed);
     for (i = 0; i < chunks.length; i++) {
       var body = chunks[i];
       if (body.held) continue;
@@ -26827,6 +26854,19 @@
       for (var hv = 1; hv < hull.length; hv++) c.lineTo(hull[hv][0] + 1.5, hull[hv][1] + 2);
       c.closePath(); c.fill();
       hearthDrawCoal(c, body, body.x, body.y, 1, time);
+
+
+      if (blast > 0.02 && (body.material === 'coal' || body.material === 'wood') && body.lit && body.reaction > 0) {
+        var bright = blast * body.heat * Math.min(1, body.reaction);
+        var reach = body.r * 4.5;
+        var ember = c.createRadialGradient(body.x, body.y, 0, body.x, body.y, reach);
+        ember.addColorStop(0, hearthArtColor(BLD.cream, bright));
+        ember.addColorStop(0.19, hearthArtColor(BLD.warmGlow, bright * 0.82));
+        ember.addColorStop(0.42, hearthArtColor(BLD.redBright, bright * 0.45));
+        ember.addColorStop(1, hearthArtColor(BLD.redBase, 0));
+        c.fillStyle = ember;
+        c.fillRect(body.x - reach, body.y - reach, reach * 2, reach * 2);
+      }
     }
     hearthArtEmbers(c, field.sources, air, Number(time) || 0);
     hearthArtEventSparks(c, bed);
@@ -28014,6 +28054,11 @@
     else if (action === 'coal') { hearthSelectMaterial('coal');
     } else if (action === 'pump') {
       hearthPump('boiler'); hearthToolPulse = 1;
+      // Show every stroke, including taps after the inlet has filled.
+      if (typeof hearthTending === 'function') {
+        var bellows = hearthTending();
+        bellows.fold = 0.86; bellows.rebound = 0;
+      }
       sfxPlay('hearth-bellows', { gain: .44, rate: .94, pan: -.36 });
     }
     else if (action === 'strike') hearthStrike();
@@ -28396,13 +28441,17 @@
 
   function bathGuide() {
     var bed = hearthBeds.boiler, t = bathThermalTemperature(), mode = bathTool.mode;
-    var fuel = 0, lit = 0, current = hearthHand.material, stock = hearthMaterialCount(current);
+    var fuel = 0, lit = 0, remaining = 0, loaded = 0, current = hearthHand.material, stock = hearthMaterialCount(current);
     for (var i = 0; i < bed.chunks.length; i++) {
       var b = bed.chunks[i];
       if (b.held || b.ash || !(b.fuel > 0) || hearthMaterial(b.material).role !== 'fuel') continue;
       fuel++; if (b.lit) lit++;
+
+      loaded += b.dryKg;
+      remaining += b.dryKg * b.fuel;
     }
-    function next(action, text) { return { action: action, text: text, lit: lit, fuel: fuel }; }
+    function next(action, text) { return { action: action, text: text, lit: lit, fuel: fuel,
+      fuelPct: loaded ? Math.ceil(remaining / loaded * 100) : 0 }; }
     if (hearthHand.rack) return next('', bathNoticeT ? bathNotice : 'Pick a fuel or a mineral tint.');
     if (hearthHand.silos) return next('', bathNoticeT ? bathNotice : 'Choose a liquid for the hose. Guests need fresh water.');
     if (bathNoticeT > 0) return next('', bathNotice);
@@ -28486,7 +28535,7 @@
       return next('pump', 'Soaking starts at 30°C. The bellows speed up heating.');
     var waiting = bathGuests.find(function (g) { return !g.paid && g.st === 'wait'; });
     if (waiting) return next(bed.air < 0.3 ? 'pump' : '', 'Drag ' + p3Name(waiting.s.id) + ' into the water or wait for a jump at 30°C.');
-    if (t < 30 && bed.air < 0.3) return next('pump', 'Pump the bellows for more heat. Guests jump in at 30°C.');
+    if (t < 30 && bed.air < 0.3) return next('pump', 'Tap the bellows quickly for more heat. Guests jump in at 30°C.');
     return next('', 'The fire is heating the copper. Guests jump in at 30°C.');
   }
 
@@ -28599,9 +28648,9 @@
       if (sz) bathEngrave(c,die,left+sz/2,y,sz,gold ? ink : '#f9c572',gold ? ink : '#9de7db');
       c.fillStyle = ink; c.textAlign = 'left'; c.fillText(title,left+sz+gap,y+0.5,tw);
     }
-    if (action === 'pump' && hearthBeds.boiler.air > 0.03) {
-      c.fillStyle = active ? '#884322' : '#5cdcce';
-      c.fillRect(r.x+7,r.y+r.h-7,(r.w-14)*hearthBeds.boiler.air,2);
+    if (action === 'pump' && hearthBeds.boiler.pressure > 0.03) {
+      c.fillStyle = active ? '#884322' : hearthBlast(hearthBeds.boiler) > 0.3 ? '#f9c572' : '#5cdcce';
+      c.fillRect(r.x+7,r.y+r.h-7,(r.w-14)*hearthBeds.boiler.pressure,2);
     }
     c.restore();
     hearthButtons.push(Object.assign({action:action}, r));
@@ -28643,7 +28692,8 @@
       bathControl(c, L.fill, 'fill', bathTap.left ? 'Stop tap' : bathTap.settle ? 'Filling…' : adding ? 'Add water' : 'Fill tub', remaining, a === 'fill' || !!bathTap.left, 'water');
       bathControl(c, L.bin, 'drop', 'Add ' + name, stock, a === 'drop' || (hearthHand.mode === 'fuel' && !guide.fuel), 'coal');
       if (guide.lit && guide.fuel === guide.lit && hearthHand.mode !== 'striker') {
-        bathControl(c, L.action, 'pump', 'Pump bellows', bed.air > 0.3 ? 'Air flowing' : 'Fire lit', a === 'pump', 'air');
+        var burn = hearthBlast(bed) > 0.3 ? 'Fast burn' : 'Fire lit';
+        bathControl(c, L.action, 'pump', 'Pump bellows', burn + ' · ' + guide.fuelPct + '% fuel', a === 'pump', 'air');
       } else {
         bathControl(c, L.action, 'light', 'Light fire', 'Flint & steel', a === 'light' || hearthHand.mode === 'striker', 'flint');
       }
@@ -28670,7 +28720,7 @@
     var bed = hearthBeds.boiler;
     if (!bed.tending) bed.tending = {
       hand: null, angle: HEARTH_OPEN_ANGLE, spin: 0, raised: true,
-      fold: 0, rebound: 0, air: bed.air, airTravel: 0, setting: HEARTH_OPEN_ANGLE, embers: 0, tip: null, hot: 0, sound: 0
+      fold: 0, rebound: 0, airTravel: 0, setting: HEARTH_OPEN_ANGLE, embers: 0, tip: null, hot: 0, sound: 0
     };
     return bed.tending;
   }
@@ -28755,7 +28805,7 @@
       t.fold = fold; t.rebound = 0;
       if (push > 0) {
         var bed = hearthBeds.boiler;
-        bed.air = t.air = Math.min(1, bed.air + push * 0.82);
+        hearthPushAir(bed, push * 0.82);
         h.dose += push;
         if (h.dose >= 0.22) {
           if (t.sound <= 0) {
@@ -28789,11 +28839,7 @@
         bathNoticeT = 2;
       }
     } else if (h.tool === 'bellows') {
-      if (!h.moved) {
-        hearthPump('boiler'); t.air = hearthBeds.boiler.air;
-        t.fold = 0.86; t.rebound = 0;
-        sfxPlay('hearth-bellows', { gain: .44, rate: .94, pan: -.36 });
-      }
+      if (!h.moved) hearthRoomAction('pump');
     } else {
 
       if (h.moved) t.tip.release = 0.065;
@@ -28863,7 +28909,6 @@
     if (!bathMode || bathFading) hearthTendCancel();
     var h = t.hand, holding = h && h.tool === 'door', squeezing = h && h.tool === 'bellows';
     dt = Math.min(0.1, dt);
-    if (bed.air - t.air > 0.10 && !squeezing) { t.fold = 0.86; t.rebound = 0; }
     var steps = Math.ceil(dt * 120), step = dt / steps;
     t.hot *= Math.exp(-dt * 0.72);
     t.sound = Math.max(0, t.sound - dt);
@@ -28893,16 +28938,16 @@
     }
 
     var open = hearthDraftFraction(t.angle);
-    if (bed.air>.005) t.airTravel=(t.airTravel+dt*(52+145*bed.air)*(.48+.52*open))%1200;
+    if (bed.air>.005) t.airTravel=(t.airTravel+dt*(52+145*bed.air+100*bed.pressure)*(.48+.52*open))%1200;
     if (typeof hearthFireDamper !== 'undefined') hearthFireDamper = 0.48 + 0.52 * open;
-    bed.air *= Math.exp(-dt * (1 - open) * 0.75); t.air = bed.air;
+    bed.air *= Math.exp(-dt * (1 - open) * 0.75);
     if (!bathMode || bathFading) return;
 
 
     for (var i = 0; i < bed.chunks.length; i++) {
       var b = bed.chunks[i];
       if (b.held || !b.lit || b.ash || b.heat < 0.15) continue;
-      t.embers += dt * (b.fuelShare || 1) * b.heat * (0.7 + (b.reaction || 0) * 2 + 3 * bed.air);
+      t.embers += dt * (b.fuelShare || 1) * b.heat * (0.7 + (b.reaction || 0) * (2 + 6 * hearthBlast(bed)) + 3 * bed.air);
       if (t.embers >= 1) {
         t.embers -= 1;
         hearthSparks(bed, b.x + (hearthSeed(bed.sparkId) - 0.5) * b.r, b.y - b.r * 0.55, 1, 0.8 + bed.air);

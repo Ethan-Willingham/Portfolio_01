@@ -143,18 +143,25 @@ fn flux(q:vec2i,n:vec2i,v:f32)->Gas {
 // call the same function against the same immutable input. No atomic fuel
 // counters, competing reservoirs, or CPU estimates of oxygen are involved.
 struct Exchange { gas:f32, carbon:f32, water:f32, heat:f32 }
+// Through-flow at exposed fuel faces, in cell volumes per step. This
+// rear inlet crosses the slice without increasing planar face velocities.
+fn jetVolumes()->f32 { return 0.85*p.view.y*p.grid.z/p.flow.x; }
 fn exchange(i:u32,b:u32)->Exchange {
  let m=p.bodies[b];let s=bi[b];let count=max(1.,m.a.y);let kg=m.a.z;let dt=p.grid.z;
  let skin=max(300.,s.a.w);let core=max(300.,s.b.x);let g=gi[i];let T=temp(g);
  let pyro=smoothstep(m.e.x,m.e.y,skin);
+ // Forced draft accelerates hot reactions. Both gathers still spend the
+ // same finite fuel, surface oxygen and pyrolysis heat budget.
+ let blast=p.view.y;
  var dry=min(s.a.z*kg/count,dt*kg*0.12*max(0.,(skin-373.)/600.)/count);
- var fuel=min(s.a.x*kg/count,dt*kg/m.a.w*m.e.z*pyro*(1.-min(0.85,s.a.z*8.))/count);
+ var fuel=min(s.a.x*kg/count,dt*kg/m.a.w*m.e.z*pyro*(1.+4.5*blast)*(1.-min(0.85,s.a.z*8.))/count);
  let capacity=kg*(0.16*0.8+s.a.z*4.18);
  let budget=max(0.,skin-300.)*capacity/count*0.3;
  let fraction=min(1.,budget/max(0.0000001,dry*(2260.+1.8*(skin-300.))+fuel*(280.+skin-300.)));
  dry*=fraction;fuel*=fraction;
- let demand=min(s.a.y*kg/count,dt*kg/m.a.w*smoothstep(580.,1020.,core)*(1.-s.b.y*0.35)/count);
- let carbon=min(demand,max(0.,g.a.y)*p.flow.y/2.667*(1.-exp(-dt*18.)));
+ let demand=min(s.a.y*kg/count,dt*kg/m.a.w*smoothstep(580.,1020.,core)*(1.+6.*blast)*(1.-s.b.y*0.35)/count);
+ let oxygen=max(0.,g.a.y)+ambient().a.y*jetVolumes();
+ let carbon=min(demand,oxygen*p.flow.y/2.667*(1.-exp(-dt*(18.+95.*blast))));
  let raw=(skin-T)*0.0018*p.grid.z/count;
  let heat=clamp(raw,-g.b.x*p.flow.y*0.3,max(0.,skin-300.)*capacity/count*0.15);
  return Exchange(fuel,carbon,dry,heat);
@@ -167,6 +174,7 @@ fn exchange(i:u32,b:u32)->Exchange {
  let owner=mask[i].y;var expansion=0.;
  if(owner>=0){
   let b=u32(owner);let e=exchange(i,b);let inv=1./p.flow.y;
+  g.a+=ambient().a*jetVolumes();
   g.a.x+=e.gas*0.96*inv;g.a.w+=e.gas*0.04*inv;g.a.y-=e.carbon*2.667*inv;g.a.z+=e.carbon*3.667*inv;g.b.y+=e.water*inv;
   g.b.x+=(e.heat+e.carbon*32000.*p.bodies[b].e.w*0.35+(e.gas+e.water*1.8)*max(0.,bi[b].a.w-300.))*inv;
   // Flint is an explicit finite ignition event in the gas as well as the
@@ -183,8 +191,11 @@ fn exchange(i:u32,b:u32)->Exchange {
  let upper=exp(-pow((worldY-85.)/55.,2.));
  let vent=(1.-exp(-p.grid.z*(lower*2.5+upper*0.65+select(0.,2.,owner>=0))*(1.+p.flow.z)))*p.flow.w;
  g=Gas(mix(g.a,ambient().a,vent),mix(g.b,vec4f(0.),vent));
- let T=temp(g);let ignition=smoothstep(540.,780.,T);
- let fuel=min(g.a.x,g.a.y/3.4)*(1.-exp(-p.grid.z*18.*ignition));
+ // Cold inlet air can meet volatile gas right on a glowing surface.
+ var T=temp(g);
+ if(owner>=0){T=max(T,mix(300.,bi[u32(owner)].a.w,p.view.y));}
+ let ignition=smoothstep(540.,780.,T);
+ let fuel=min(g.a.x,g.a.y/3.4)*(1.-exp(-p.grid.z*(18.+95.*p.view.y)*ignition));
  let rich=clamp(g.a.x*3.4/max(0.001,g.a.y)-1.,0.,1.);
  let soot=fuel*(0.015+0.07*rich);g.a.x-=fuel;g.a.y-=3.4*fuel;g.a.z+=4.4*fuel-soot;g.a.w+=soot;
  let sootBurn=min(g.a.w,g.a.y/2.667)*(1.-exp(-p.grid.z*1.2*smoothstep(780.,1400.,T)));
@@ -193,8 +204,13 @@ fn exchange(i:u32,b:u32)->Exchange {
  let released=fuel*26000.-soot*32000.+sootBurn*32000.;g.b.x+=released;
  g.b.z=mix(g.b.z,fuel/max(0.00001,p.grid.z),0.55);
  let nearWall=vessel(q+vec2i(0,-1))||vessel(q+vec2i(1,0))||vessel(q-vec2i(1,0));
+ // The extra gas leaves through the boiler. Exhaust carries the same
+ // fraction of every species and its sensible heat out of the chamber.
+ let retained=1./(1.+select(0.,jetVolumes(),owner>=0));
+ let flueHeat=g.b.x*(1.-retained);
+ g=Gas(g.a*retained,g.b*retained);
  let loss=g.b.x*(1.-exp(-p.grid.z*(0.55+select(0.,5.,nearWall))));
- g.b.x-=loss;g.b.w=loss*p.flow.y*0.65;
+ g.b.x-=loss;g.b.w=(loss+flueHeat*0.25)*p.flow.y*0.65;
  // Expansion remains in the projection target; limiting it is a documented
  // low-speed approximation, not a compressible explosion solver.
  expansion=min(4.,released/max(40.,mass(g)*1200.)/p.grid.z);
@@ -232,11 +248,14 @@ fn exchange(i:u32,b:u32)->Exchange {
   let q=(0.0000000000567*0.0035*view*(pow(os.a.w,4.)-pow(bi[b].a.w,4.))+select(0.,0.00012*(os.a.w-bi[b].a.w),touching))*dt;
   neighbors+=clamp(q,-max(0.,bi[b].a.w-300.)*kg*(0.16*0.8+bi[b].a.z*4.18)/72.,max(0.,os.a.w-300.)*om.a.z*(0.16*0.8+os.a.z*4.18)/72.);
  }}
- let radiation=min(max(0.,s.a.w-300.)*skinCapacity*0.10,0.0000000000567*0.0018*(pow(s.a.w,4.)-pow(300.,4.))*dt);
- let change=charMass*32000.*m.e.w*0.65-Q-water*(2260.+1.8*max(0.,bi[b].a.w-300.))-gasMass*(280.+max(0.,bi[b].a.w-300.))-conduction-radiation+neighbors;
+ // The blast sweeps heat off the exposed skin into the boiler. Debit
+ // the skin and credit the vessel from one bounded exchange.
+ let forced=select(0.,0.004*p.view.y*max(0.,s.a.w-300.),charMass>0.);
+ let wallHeat=min(max(0.,s.a.w-300.)*skinCapacity*0.10,(0.0000000000567*0.0018*(pow(s.a.w,4.)-pow(300.,4.))+forced)*dt);
+ let change=charMass*32000.*m.e.w*0.65-Q-water*(2260.+1.8*max(0.,bi[b].a.w-300.))-gasMass*(280.+max(0.,bi[b].a.w-300.))-conduction-wallHeat+neighbors;
  s.a.w=300.+max(0.,(s.a.w-300.)*skinCapacity+change)/max(kg*0.16*0.8,skinCapacity-water*4.18);s.b.x=max(300.,s.b.x+conduction/coreCapacity);
  s.a=vec4f(max(vec3f(0.),s.a.xyz-vec3f(gasMass,charMass,water)/kg),s.a.w);s.b.y=clamp(s.b.y+charMass/kg*0.9,0.,1.);
- s.b.z=select(radiation/dt*0.65,0.,m.c.w>0.);s.b.w=(gasMass*26000.+charMass*32000.*m.e.w)/dt;
+ s.b.z=select(wallHeat/dt*0.65,0.,m.c.w>0.);s.b.w=(gasMass*26000.+charMass*32000.*m.e.w)/dt;
  s.c=vec4f(oxygen/max(1.,f32(count)),gasMass/dt/kg*m.a.w,water/dt/kg*12.,charMass/dt/kg*m.a.w);
  s.d=vec4f(s.d.xyz+vec3f(gasMass,charMass,water),s.d.w);
  bo[b]=s;
@@ -450,8 +469,9 @@ fn light(g:Gas)->vec3f {
       else pass.dispatchWorkgroups(Math.ceil(w/8),Math.ceil(h/8));
       pass.end();
     }
-    function uploadUniform(air, damper) {
-      uniform.set([w,h,stepS,time,meters/w,(meters/w)*(height*0.0025/h)*0.04,air,damper,sim.debug,300,top,height,sim.ashLoad||0,worldWidth,left,chamber?1:0]);
+    function uploadUniform(air, damper, blast) {
+      var forced = Math.max(0,Math.min(damper,blast||0));
+      uniform.set([w,h,stepS,time,meters/w,(meters/w)*(height*0.0025/h)*0.04,air,damper,sim.debug,forced,top,height,sim.ashLoad||0,worldWidth,left,chamber?1:0]);
       for (var b=0;b<CAP;b++) {
         var body=slots[b], o=16+b*28;
         var material = body && body.materialData || (body && body.material === 'wood' ? {pyro:[450,850],release:2.4,charHeat:1,volatile:0.76,role:'fuel',flame:[1,.5,.12],tint:0} : {pyro:[540,1050],release:1.75,charHeat:1,volatile:0.28,role:'fuel',flame:[1,.48,.1],tint:0});
@@ -601,7 +621,7 @@ fn light(g:Gas)->vec3f {
       bank=Math.min(0.10,bank+Math.max(0,Math.min(0.10,dt))*pace);var count=Math.min(4,Math.floor((bank+1e-8)/stepS));
       if(!count)return true;
       var remapped=geometry(chunks);
-      uploadUniform(controls.air||0,controls.damper==null?1:controls.damper);
+      uploadUniform(controls.air||0,controls.damper==null?1:controls.damper,controls.blast);
       var enc=device.createCommandEncoder({label:'Sluice fire'});
       if(inherited.size){run(enc,'splitBody');enc.copyBufferToBuffer(bodies[1],0,bodies[0],0,CAP*64);inherited.clear();}
       if(remapped){run(enc,'remap');gasIndex=1-gasIndex;}
@@ -649,7 +669,7 @@ fn light(g:Gas)->vec3f {
     // Production gameplay has no field upload or synchronous readback path.
     if(options.testing)sim.testKernel=async function(name,state){
       if(name==='geometry')geometry(state.chunks||[]);
-      uploadUniform(state.air||0,state.damper==null?0:state.damper);
+      uploadUniform(state.air||0,state.damper==null?0:state.damper,state.blast);
       if(state.fields)device.queue.writeBuffer(g[gasIndex],0,state.fields);
       if(state.velocities)device.queue.writeBuffer(v[velIndex],0,state.velocities);
       if(state.mask){masks.set(state.mask);device.queue.writeBuffer(m,0,masks);}

@@ -45,6 +45,22 @@ front, carrying its mass and enthalpy out of the slice. Damper closure disables
 this exchange. It is an explicit open boundary, not an oxygen source in sealed
 tests. Bellows increase this supply as well as primary inlet velocity.
 
+Repeated strokes also build pressure after the primary inlet reaches full
+speed. A tap adds 0.24 and a full hand compression adds 0.41. Pressure
+caps at 1 and decays on the fixed hearth clock with a 1.45 s time constant.
+The square of pressure drives the blast, reduced by the draft wheel and ash.
+Older saves start with zero pressure. The retired forge stays unchanged.
+
+The blast sends air through the depth of each exposed fuel face at up to
+0.85 m/s. The gas and solid passes use the same incoming oxygen when
+calculating carbon oxidation. The outgoing stream carries its share of every
+gas species and sensible heat out of the slice. A quarter of that heat
+reaches the vessel exchange, along with heat swept from hot, burning carbon.
+Both transfers still pay the normal capture loss. The CPU model uses the
+same pressure curve and accounts for this flow in its gas and skin losses.
+Run `node tools/test-bath-tending.cjs` for the 70 L comparison and
+`node tools/hearth-materials-gpu-smoke.mjs` for GPU fuel and heat checks.
+
 Finite reaction and soot-oxidation rates allow burning gas to travel farther
 from a fuel face. Stronger gas/skin exchange carries heat back to nearby fuel.
 Reciprocal radiation view factors are normalized, so adding cold neighbors cannot

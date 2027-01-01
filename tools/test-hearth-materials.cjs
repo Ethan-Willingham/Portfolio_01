@@ -64,8 +64,9 @@ const near=(a,b,t=1e-9)=>assert(Math.abs(a-b)<=t,`${a} != ${b}`);
   console.log('PASS material stock persistence and old supply migration preserves retired forge iron');
 }
 
-{
+for (const pressure of [0,1]) {
   const s=fixture(),bed=s.hearthBeds.boiler,b=s.hearthAddChunk('boiler',448,165);
+  bed.pressure=bed.air=pressure;
   b.heat=.8;b.core=.7;b.thermalSolidKJ=0;b.thermalGasKJ=0;
   const h=1/30;let generated=0,captured=0,vented=0;
   for(let i=0;i<300;i++){
@@ -75,7 +76,7 @@ const near=(a,b,t=1e-9)=>assert(Math.abs(a-b)<=t,`${a} != ${b}`);
     captured+=b.thermalKW*h;vented+=b.thermalVentedKJ;
   }
   near(generated,captured+vented+b.thermalSolidKJ+b.thermalGasKJ,1e-9);
-  assert(captured>0 && captured<generated*.3,'captured vessel heat excludes vented energy');
+  assert(captured>0 && captured<generated*(pressure ? .65 : .3),'captured vessel heat excludes vented energy');
   b.thermalSolidKJ=b.thermalGasKJ=0;s.hearthCpuCapture(bed,b,h,0,0,s.hearthMaterial('coal'));
   assert.equal(b.thermalKW,0,'a hot visual state cannot create heat without a real energy reservoir');
   console.log('PASS CPU generated = captured + vented + stored energy, no unbacked heat');

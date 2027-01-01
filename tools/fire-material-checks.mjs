@@ -6,9 +6,17 @@ export async function checkFireMaterials(device) {
     volatile:material==='wood'?.76:.28,carbon:material==='wood'?.24:.72,moisture,heat:0,core:0,material,
     vertices:[[132,137],[188,137],[188,193],[132,193]]});
   const sim=FireWGPU.create({device,width:96});await sim.readyPromise;
-  async function advance(body,frames,{damper=0,air=0}={}) {
-    for(let f=0;f<frames;f+=4){sim.step(Math.min(4,frames-f)/60,[body],{damper,air});await device.queue.onSubmittedWorkDone();await new Promise(r=>setTimeout(r,0));}
-    return sim.snapshot();
+  async function advance(body,frames,{damper=0,air=0,blast=0}={}) {
+    let captured=0;
+    for(let f=0;f<frames;f+=4){
+      const dt=Math.min(4,frames-f)/60;
+      sim.step(dt,[body],{damper,air,blast});
+      await device.queue.onSubmittedWorkDone();await new Promise(r=>setTimeout(r,0));
+      captured+=sim.outputKW*dt;
+    }
+    const snapshot=await sim.snapshot();
+    snapshot.captured=captured;
+    return snapshot;
   }
   function totals(s) {
     let gas=0,water=0,E=0;
@@ -21,13 +29,19 @@ export async function checkFireMaterials(device) {
   a=totals(s);sim.quench(body,.001);s=await advance(body,4);b=totals(s);
   check('quench water is applied once across a four-step batch',Math.abs(b.water-a.water-.001)<1e-7,{waterAdded:b.water-a.water});
   check('quenching absorbs heat and retains bounded temperatures',s.bodies[3]>=300&&s.bodies[3]<1300,{surfaceKelvin:s.bodies[3]});
-  async function burning({damper=1,air=0,material='coal',moisture=0,frames=600}={}){
-    sim.reset();let body=make(material,moisture);sim.ignite(body);let s=await advance(body,frames,{damper,air});
-    return {fuel:s.bodies[0]+s.bodies[1],volatile:s.bodies[0],water:s.bodies[2],skin:s.bodies[3],core:s.bodies[4],oxygen:s.bodies[8],gasBurn:sim.gasBurnKgPerSecond};
+  async function burning({damper=1,air=0,blast=0,material='coal',moisture=0,frames=600}={}){
+    sim.reset();let body=make(material,moisture);sim.ignite(body);let s=await advance(body,frames,{damper,air,blast});
+    return {fuel:s.bodies[0]+s.bodies[1],volatile:s.bodies[0],water:s.bodies[2],skin:s.bodies[3],core:s.bodies[4],oxygen:s.bodies[8],gasBurn:sim.gasBurnKgPerSecond,captured:s.captured};
   }
   const open=await burning(),closed=await burning({damper:0}),bellows=await burning({air:1});
   check('shutting the draft reduces fuel consumption',closed.fuel>open.fuel,{open,closed});
   check('bellows change oxygen supply and increase combustion',bellows.fuel<open.fuel,{open,bellows});
+  const fast=await burning({air:1,blast:.85});
+  check('sustained bellows burn more fuel and deliver more heat to the copper',
+    fast.fuel>=0 && 1-fast.fuel>2*(1-open.fuel) && fast.captured>2*open.captured && fast.captured>2*bellows.captured,
+    {open,bellows,fast});
+  sim.reset();body=make();s=await advance(body,60,{damper:1,air:1,blast:1});
+  check('full draft cannot light cold fuel',s.captured===0 && s.bodies[3]===300 && Math.abs(s.bodies[0]+s.bodies[1]-1)<1e-6);
   const wet=await burning({moisture:.09}),wood=await burning({material:'wood'});
   // A wet body spends energy drying while a dry body can release volatiles immediately.
   check('wet material spends energy drying and burns more slowly',wet.water>=0&&wet.fuel>open.fuel+.005,{dry:open,wet});

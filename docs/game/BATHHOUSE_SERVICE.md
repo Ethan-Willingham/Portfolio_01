@@ -35,7 +35,10 @@ HTML files can differ by file path.
    pour up to 10 L. Scoop more at the spring when the reserve runs out.
 3. Tap Add coal or drag a piece into the firebox. Light fire sends sparks
    toward the fuel. Once all fuel catches, Pump bellows takes its place.
-   The copper warms first. One coal can heat a starter bath.
+   Tap Pump bellows or B in quick succession to heat the copper and water
+   faster. The bar shows pressure. At Fast burn, watch how quickly the fuel
+   percentage drops. Stop pumping before the water reaches the temperature
+   you want. The hot copper keeps warming the bath as pressure falls.
 4. Tap the brass bell to invite a visitor. An empty, warm bath also
    invites one available visitor after a short pause. The second place
    stays open for a companion. Visitors jump into at
@@ -82,7 +85,8 @@ Old residents keep their names.
 - Tap the bucket or drag its fuel into the iron boiler. Tap the striker
   on the shelf above the bucket or swipe it across the coals. The bucket
   holds the fuel selected in Fuel rack and uses the same supply as Add coal.
-- Press the leather bellows on the left or tap B to pump air under the grate.
+- Tap the leather bellows on the left, drag them up and down, or tap B.
+  Only the downstroke pushes air into the grate. Holding B gives one stroke.
   Turn the round vent below the fire clockwise to slow the burn. Turn it back
   to admit more air. A tap switches between open and closed. The side dial
   tracks copper temperature. The sight glass shows the bath water level.

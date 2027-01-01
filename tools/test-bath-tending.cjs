@@ -76,12 +76,58 @@ for (const size of [[568,218],[568,320],[844,390],[1280,900],[1920,1080],[375,82
   s.hearthTendMove(up, 21); const small = bed.air;
   close(s.hearthTendSqueeze(), .3); close(small, .3*.82);
   s.hearthTendMove(pressed, 21); close(bed.air,.82);
-  s.hearthTendMove(pressed, 21); close(bed.air,.82);
-  s.hearthTendMove(p, 21); close(bed.air,.82);
+  const pressure = bed.pressure;
+  s.hearthTendMove(pressed, 21); close(bed.air,.82); close(bed.pressure,pressure);
+  s.hearthTendMove(p, 21); close(bed.air,.82); close(bed.pressure,pressure);
   s.hearthTendMove(up, 21); close(bed.air,1);
+  assert(bed.pressure > pressure, 'a fresh compression builds pressure');
   assert(s.hearthTendCancel()); assert(!s.hearthTendUp(pressed, 21));
   assert(!s.hearthTendBusy());
   console.log('PASS rotary vent, targeting, air, tap and repeated bellows strokes at '+size.join('x'));
+}
+{
+  const {s,bed,tick} = setup();
+  const coal=s.hearthAddChunk('boiler',404,164);
+  for(let i=0;i<8;i++){
+    s.hearthRoomKey({key:'b',repeat:false});
+    close(s.hearthTendSqueeze(),.86);
+    const pressure=bed.pressure;
+    s.hearthRoomKey({key:'b',repeat:true});
+    close(bed.pressure,pressure);
+    tick(15);
+  }
+  assert(bed.pressure>.8 && bed.pressure<=1);
+  assert(!coal.lit && coal.fuel===1 && bed.thermalKW===0,'air alone cannot light cold coal');
+  const saved=s.hearthSave(), blast=s.hearthBlast(bed);
+  tick(180); assert(s.hearthBlast(bed)<blast*.02,'blast fades without more strokes');
+  s.hearthRestore(saved); close(s.hearthBlast(s.hearthBeds.boiler),blast);
+  delete saved.boiler.pressure;
+  s.hearthRestore(saved); close(s.hearthBlast(s.hearthBeds.boiler),0);
+  console.log('PASS taps at full airflow, key repeat, cold coal, pressure decay and saves');
+}
+{
+  // No injected heat. Burn the same piece under a full starter bath.
+  function firing(interval){
+    const {s,bed,tick,L}=setup(), r=L.action;
+    const p={x:r.x+r.w/2,y:r.y+r.h/2};
+    const curve=s.bathTubCurve(s.BATH_FLOORS[0],s.BATH_FLOORS[0].tubs[0]);
+    const dx=(curve.x1-curve.x0)/12;
+    for(let i=0;i<7000;i++) s.addLiquidParticle(0,curve.x0+(3.5+i%6)*dx,curve.y0+curve.D*.63);
+    s.bathWater=s.liquidCount; s.bathThermalSample();
+    const coal=s.hearthAddChunk('boiler',404,164);
+    tick(60); s.hearthLightChunk(bed,coal);
+    for(let i=0;i<160;i++){
+      if(interval && i%interval===0){
+        assert(s.hearthTendDown(p,7,'bellows')); assert(s.hearthTendUp(p,7));
+      }
+      tick(3); s.bathThermalStep(.05);
+    }
+    return {spent:1-bed.fuelSeconds/coal.life,temp:s.bathThermal.meanC};
+  }
+  const idle=firing(0),steady=firing(10),rapid=firing(5);
+  assert(rapid.spent>steady.spent && steady.spent>idle.spent && rapid.spent>idle.spent*2);
+  assert(rapid.temp>30 && rapid.temp>steady.temp && steady.temp>idle.temp);
+  console.log('PASS faster strokes burn real fuel and heat 70 L faster',{idle,steady,rapid});
 }
 {
   const {s,bed,point,tick} = setup();

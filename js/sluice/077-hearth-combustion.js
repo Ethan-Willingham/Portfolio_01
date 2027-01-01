@@ -34,8 +34,12 @@
     var exchange = (skin - gasTemperature) * 0.0018 * h;
     exchange = Math.max(-b.thermalGasKJ * 0.25, Math.min(b.thermalSolidKJ * 0.25, exchange));
     b.thermalSolidKJ -= exchange; b.thermalGasKJ += exchange;
-    var radiation = Math.min(b.thermalSolidKJ, 0.0000000000567 * 0.0018 * (Math.pow(skin,4) - Math.pow(300,4)) * h);
-    b.thermalSolidKJ -= radiation;
+    // Hot gas forced through the grate sweeps heat from burning carbon.
+    // Both transfers draw on stored energy, even at full pressure.
+    var blast = hearthBlast(bed);
+    var forced = carbonKg > 0 ? 0.004 * blast * (skin - 300) * (b.fuelShare || 1) : 0;
+    var wallHeat = Math.min(b.thermalSolidKJ, (0.0000000000567 * 0.0018 * (Math.pow(skin,4) - Math.pow(300,4)) + forced) * h);
+    b.thermalSolidKJ -= wallHeat;
     var lower = Math.exp(-Math.pow((b.y - 185) / 17, 2));
     var upper = Math.exp(-Math.pow((b.y - 85) / 55, 2));
     // Rear manifold rates and the 0.40 m/s outlet bound match the GPU. The
@@ -44,8 +48,10 @@
     var lossRate = 0.55 + ventRate;
     var gasLoss = b.thermalGasKJ * (1 - Math.exp(-h * lossRate));
     b.thermalGasKJ -= gasLoss;
-    b.thermalKW = (radiation * 0.65 + gasLoss * 0.55 / lossRate * 0.65) / h;
-    b.thermalVentedKJ = radiation * 0.35 + gasLoss * (1 - 0.55 / lossRate * 0.65);
+    var flueHeat = gasLoss * (0.55 + ventRate * blast * 0.25) / lossRate;
+    var captured = (wallHeat + flueHeat) * 0.65;
+    b.thermalKW = captured / h;
+    b.thermalVentedKJ = wallHeat + gasLoss - captured;
   }
   function hearthSurfaceAir(bed, b) {
     var vertices = b.vertices, open = 0, perimeter = 0;
@@ -76,6 +82,7 @@
       if (b.ash && !b.held) bed.ashLoad += b.baseR * 1.3 / HEARTH_WIDTH;
     }
     bed.ashLoad = Math.min(0.92, bed.ashLoad);
+    var blast = hearthBlast(bed);
     // Gather before applying: heat cannot cascade through the array in one tick.
     for (i = 0; i < bodies.length; i++) {
       b = bodies[i];
@@ -105,13 +112,14 @@
       var dry = Math.min(b.moisture, Math.max(0, b.heat - 0.12) * h * 0.10);
       b.moisture -= dry; b.steam = dry / h * 12;
       var warmth = Math.max(0, Math.min(1, (300 + b.heat * 1200 - material.pyro[0]) / (material.pyro[1] - material.pyro[0])));
-      var gas = !b.ash ? Math.min(b.volatile, h / b.life * material.release * warmth * (1 - Math.min(0.85, b.moisture * 9))) : 0;
+      var draft = b.lit ? blast * Math.min(1, b.oxygen) : 0;
+      var gas = !b.ash ? Math.min(b.volatile, h / b.life * material.release * warmth * (1 + 4.5 * draft) * (1 - Math.min(0.85, b.moisture * 9))) : 0;
       // Hot coal can distill smoky gas without a flame. A live ignition source
       // is still required for a cold boiler; the forge alone has a banked ember.
       if (material.role === 'fuel' && !b.ash && !b.lit && b.heat > 0.61 && (target.neighbor > 0.62 || b.core > 0.64)) hearthLightChunk(bed, b);
       var gasEfficiency = b.lit ? Math.min(1, b.oxygen * 1.5) : 0;
       var charHeat = Math.max(0, Math.min(1, (b.core - 0.36) / 0.36));
-      var char = b.lit ? Math.min(b.carbon, h / b.life * charHeat * (0.45 + b.oxygen * 0.9) * (1 - b.coating * 0.38)) : 0;
+      var char = b.lit ? Math.min(b.carbon, h / b.life * charHeat * (0.45 + b.oxygen * 0.9) * (1 + 2.4 * draft) * (1 - b.coating * 0.38)) : 0;
       b.volatile -= gas; b.carbon -= char; b.fuel = Math.max(0, b.volatile + b.carbon);
       b.flame = Math.min(1, gas / h * b.life * gasEfficiency * 0.72);
       b.smoke = Math.min(1, gas / h * b.life * (1 - gasEfficiency * 0.87) * 0.8 + (b.lit ? (1 - Math.min(1, b.oxygen)) * 0.16 : 0));
