@@ -1371,6 +1371,15 @@ flame size, shock-diamond count, and a tier-4/5 additive halo. Shop icon `buildB
 (240). The Workshop row's stat label is `CLIMB` (270; the percentages are the multiplier
 ladder).
 
+Below Tier 5 the engine cutoff is separate from the top of the arc.
+`lunarThinAir` in 082 blends over the last five metres of powered range.
+With the engines off, gravity falls to one eighth, steering acceleration
+to 38% and horizontal friction to 5%. Hover damping drops out so the rig
+falls through the apex. The cutoff keeps the incoming velocity, and a
+second press can queue the catch. A braking distance below 128 m bounds
+exceptional impulses from water or blasts. Check the four arcs with
+`node tools/sluice-moon-check.mjs`.
+
 ## 6.4 Bomb physics · grep `BOMB PHYSICS` · tier `live` (the `bombs` gm group)
 
 A charge launches from the front of the cab even in flight. A short

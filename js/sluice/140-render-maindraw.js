@@ -1059,8 +1059,11 @@
     var _rRp = performance.now();
     try {
       if (home) drawLunarBrake(home);
-      else if (lunarAltitude()>LUNAR_CROSSING-8) drawLunarAscentBurn();
-      else drawRocketPlume();
+      else if (lunarAltitude()>LUNAR_CROSSING-8 && lunarLaunchReady()) drawLunarAscentBurn();
+      else {
+        if (player.coastPeak) drawLunarCoastWake();
+        drawRocketPlume();
+      }
     } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
     perfMark('render.rocketPlume', _rRp);
 

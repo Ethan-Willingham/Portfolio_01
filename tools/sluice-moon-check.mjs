@@ -7,7 +7,7 @@ const game = vm.createContext({
   TILE:32, PLAYER_W:22, PLAYER_H:26, DECK_CENTER_COL:159, DECK_ROW:4, SKY_ROWS:4,
   atob, btoa, keys:{}, dpad:{}, window:{}, cam:{x:0,y:0}, viewW:1280, viewH:720, worldScale:1,
   performance, isMobile:false, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, devMode:false,
-  flyTune:{gravity:760}, p3Watch:false, p3:{hints:false},
+  p3Watch:false, p3:{hints:false},
   maxFuel:135, reserveFuel:2, player:{fuel:120,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1,boosterLevel:1},
   p3Jet:{}, siphon:{}, p4Fan:{}, p3UI:null, gamePaused:false, mobileLandscapeBlocked:false, canvas:{style:{}},
   recordLandingImpact:noop, cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
@@ -15,6 +15,16 @@ const game = vm.createContext({
 });
 const read = file => readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8');
 vm.runInContext(read('020-state').match(/var shop = \{[^]*?\n  \};/)[0],game);
+vm.runInContext(read('020-state').match(/var flyTune = \{[^]*?\n  \};/)[0],game);
+vm.runInContext(read('040-init-resize-resolution').match(/var BOOST_THRUST_MULT = [^]*?function getUndergroundClimbSpeed\([^]*?\n  \}/)[0],game);
+const flight=read('080-update-camera');
+vm.runInContext(`function coastStep(dt){
+  var thinAir=lunarThinAir(),moveU=false;
+  ${flight.match(/var HOVER_SETTLE_BAND = [^]*?var APEX_EASING_FACTOR = [^;]+;/)[0]}
+  ${flight.slice(flight.indexOf('var gravScale = 1 - flyTune'),flight.indexOf('// 5. Visual bank'))}
+  lunarLimitClimb(dt);
+  player.y+=player.vy*dt;
+}`,game);
 vm.runInContext(read('312-creek-hud').match(/function p3Cue\([^]*?\n  \}/)[0],game);
 for (const key of ['DRILL_SPEED','FUEL_DRAIN','DRILL_FUEL'])
   vm.runInContext(read('010-constants').match(new RegExp('var '+key+' = .+?;'))[0],game);
@@ -37,25 +47,51 @@ assert.equal(game.lunarLog(),'');
 // the last engine upgrade. The warning remains visible with hints off.
 const height = metres => game.player.y=(game.SKY_ROWS-metres)*game.TILE-game.PLAYER_H;
 const lastTier=game.shop.booster.length;
+let lastPeak=0;
 for (let level=1;level<lastTier;level++) {
   game.upgrades.boosterLevel=level;
+  game.player.coastPeak=0;
   const limit=game.lunarCeiling();
   assert.equal(limit,48+16*level);
   height(limit-4);
   assert.equal(game.lunarLiftAllowed(true),true);
   assert.match(game.p3Cue(),/Tier 5.*escape the atmosphere/);
-  height(limit-1);
+  height(limit);
+  game.player.lastMoveU=true;
   assert.equal(game.lunarLiftAllowed(true),false);
+  game.player.lastMoveU=false;
   height(limit-15);
   assert.equal(game.lunarLiftAllowed(true),false,'no repeated ignition on a held input');
   game.lunarLiftAllowed(false);
   assert.equal(game.lunarLiftAllowed(true),true,'a fresh press brakes the fall');
+  // The launch speed, not a timer, determines the high point. Compare
+  // the actual unpowered integrator to v²/2g and the round trip to 2v/g.
+  const speed=game.getUndergroundClimbSpeed(),g=game.flyTune.gravity*game.LUNAR_COAST_GRAVITY;
   for (const hz of [20,60,120]) {
-    height(limit-.25);
-    game.player.vy=-840;
-    game.lunarLimitClimb(1/hz);
-    game.player.y+=game.player.vy/hz;
-    assert.ok(game.lunarAltitude()<=limit);
+    for (const launch of [speed/2,speed]) {
+      height(limit);
+      Object.assign(game.player,{vy:-launch,thrustSpool:0,coastPeak:0});
+      let ticks=0;
+      while (game.lunarAltitude()>=limit && ticks<10*hz) {
+        assert.equal(game.lunarLiftAllowed(true),false,'no lift in the coast');
+        game.coastStep(1/hz);
+        ticks++;
+      }
+      const rise=game.player.coastPeak-limit;
+      assert.ok(Math.abs(rise-launch*launch/(2*g*game.TILE))<.24);
+      assert.ok(Math.abs(ticks/hz-2*launch/g)<.06 && game.player.vy>0);
+      assert.equal(game.lunarLiftAllowed(true),true,'a queued press catches on descent');
+      if (hz===60 && launch===speed) {
+        assert.ok(rise>lastPeak && rise>4 && game.player.coastPeak<game.LUNAR_CROSSING);
+        lastPeak=rise;
+      }
+    }
+    height(limit);
+    for (let n=0;n<12*hz;n++) {
+      game.player.vy=-840;
+      game.coastStep(1/hz);
+      assert.ok(game.lunarAltitude()<game.LUNAR_CROSSING,'repeated impulses cannot reach orbit');
+    }
   }
   height(game.LUNAR_CROSSING+1);
   game.lunarBegin();
@@ -68,6 +104,7 @@ for (let level=1;level<lastTier;level++) {
 game.upgrades.boosterLevel=lastTier;
 game.p3.hints=true;
 height(game.LUNAR_CROSSING-4);
+assert.equal(game.lunarThinAir(),0);
 assert.match(game.p3Cue(),/4 m to orbit/);
 assert.equal(game.lunarLiftAllowed(true),true);
 height(game.LUNAR_CROSSING);

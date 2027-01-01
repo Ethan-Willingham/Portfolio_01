@@ -79,7 +79,7 @@
 
   // Nearby flecks of ice describe the rig's arc around the limb. They
   // share one continuous clock across ascent and arrival.
-  function lunarSlipstream(w,h,time,t,amount,steer) {
+  function lunarSlipstream(w,h,time,t,amount,steer,rig) {
     if (amount<=0 || combatReduceMotion) return;
     var bank=lunarEase(t/1.26);
     ctx.save();
@@ -88,6 +88,19 @@
     var box=Math.hypot(w,h);
     for(var i=0;i<86;i++){
       var z=tileHash01(i,8,4),rate=.18+z*z*.63;
+      if (rig) {
+        // World-anchored specks with a short exposure. A sideways push
+        // carries them across the frame and a dead stop leaves pinpoints.
+        var u=tileHash01(i,81,2)-rig.x*rate/650;
+        var v=tileHash01(i,19,98)-rig.y*rate/650;
+        var px=(u-Math.floor(u))*w-w*.5,py=(v-Math.floor(v))*h-h*.5;
+        ctx.globalAlpha=amount*(.22+.63*z)*lunarEase(Math.hypot(px,py)/75);
+        ctx.strokeStyle=i%11?'#b3dfff':'#ffe3b0';
+        ctx.beginPath();ctx.moveTo(px,py);
+        ctx.lineTo(px+rig.vx*rate*w*.00008,py+rig.vy*rate*h*.00008);ctx.stroke();
+        ctx.fillStyle='#fff';ctx.fillRect(px-.8,py-.8,1.6,1.6);
+        continue;
+      }
       var y=((time*rate+tileHash01(i,19,98))%1-.5)*box;
       var x=(tileHash01(i,81,2)-.5)*box;
       var len=1+amount*rate*.045*h;
@@ -97,6 +110,21 @@
       ctx.fillStyle='#fff';
       ctx.fillRect(x,y+len,1.5,2);
     }
+    ctx.restore();
+  }
+
+  // A fast return heats the leading edge as the air thickens. Braking
+  // early dissipates the glow. No heat or damage enters the mine.
+  function drawLunarCoastWake() {
+    if (!player.coastPeak || player.vy<=100 || combatReduceMotion || PERF_DISABLE_ROCKET ||
+        (window.SluiceOptions && window.SluiceOptions.lowFlash)) return;
+    var depth=lunarCeiling()-lunarAltitude();
+    var heat=.54*lunarEase((player.vy-100)/360)*lunarEase((depth+3)/8)*lunarEase((16-depth)/8);
+    if (heat<.01) return;
+    ctx.save();
+    ctx.translate(player.renderX+PLAYER_W/2,player.renderY+PLAYER_H/2);
+    ctx.rotate(-Math.atan2(player.vx,player.vy));
+    drawLunarPlasma(performance.now()/1000,heat,false);
     ctx.restore();
   }
 

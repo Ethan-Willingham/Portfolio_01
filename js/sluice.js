@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.39.1';
+  var GAME_VERSION = 'v33.40.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -30172,6 +30172,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (devMode) { jelloDbg.input = (moveR ? 1 : 0) - (moveL ? 1 : 0); jelloDbg.onJello = false; jelloDbg.carryReal = 0; jelloDbg.effCarry = 0; jelloDbg.injected = 0; }
     player.jelloGroundT = Math.max(0, (player.jelloGroundT || 0) - dt);   // coyote: "on a cube top" debounce (refreshed when grounded; gates fling+plow through the onJello flicker)
     var moveU = lunarLiftAllowed(lunarLift());
+    var thinAir = lunarThinAir();
     var moveD = keys['ArrowDown'] || keys['s'] || keys['S'] || dpad.down;
 
     if (typeof watchIntent==='function' && watchIntent() && watchRun.close && watchRun.near<=55) {
@@ -30200,7 +30201,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 
-    var horizontallyMoving = moveL || moveR || Math.abs(player.vx) > 5;
+    var horizontallyMoving = moveL || moveR || (!thinAir && Math.abs(player.vx) > 5);
 
 
 
@@ -30518,7 +30519,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
     if (cover) player.softCoast = true;
     if (moveU || player.onGround && !cover || player.airTime > .3) player.softCoast = false;
-    var acc = (player.onGround ? ACC_GROUND : flyTune.acc) * _jelloGrip * grip;
+
+
+    var acc = (player.onGround ? ACC_GROUND : flyTune.acc * (1 - .62 * thinAir)) * _jelloGrip * grip;
 
     if (moveL !== moveR) {
 
@@ -30572,7 +30575,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
       var fric = player.onGround
         ? (Math.abs(player.vx) > TOP_SPEED ? FRIC_GROUND_SKID : FRIC_GROUND) * _jelloGrip * grip
-        : flyTune.fric;
+        : flyTune.fric * (1 - .95 * thinAir);
       if (fric > 0) {
         if (player.vx > 0) { player.vx -= fric * dt; if (player.vx < 0) player.vx = 0; }
         else if (player.vx < 0) { player.vx += fric * dt; if (player.vx > 0) player.vx = 0; }
@@ -30700,10 +30703,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         gravScale *= 1 - (1 - APEX_EASING_FACTOR) * apexK;
       }
     }
+
+
+
+    var coast = thinAir * (1 - player.thrustSpool);
+    gravScale += (LUNAR_COAST_GRAVITY - gravScale) * coast;
     player.vy += flyTune.gravity * gravScale * dt;
     if (!moveU && !player.onGround && !player.softCoast && player.thrustSpool < 0.05) {
       if (Math.abs(player.vy) < HOVER_SETTLE_BAND) {
-        player.vy *= Math.exp(-HOVER_SETTLE_DAMP * dt);
+        player.vy *= Math.exp(-HOVER_SETTLE_DAMP * (1 - coast) * dt);
       }
     }
 
@@ -31763,8 +31771,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function lunarLaunchReady() { return upgrades.boosterLevel===shop.booster.length; }
 
 
+  var LUNAR_COAST_GRAVITY=1/8;
   function lunarCeiling() {
     return LUNAR_START+(LUNAR_CROSSING-LUNAR_START)*(upgrades.boosterLevel||1)/shop.booster.length;
+  }
+  function lunarThinAir() {
+    var altitude=lunarAltitude();
+    if (altitude<=LUNAR_START || lunarLaunchReady()) return 0;
+    return lunarEase(1+(altitude-lunarCeiling())/5);
   }
   function lunarLiftAllowed(held) {
     if (!held || lunarLaunchReady()) {
@@ -31774,17 +31788,27 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
     if (player.liftCutoff) return false;
-    if (lunarAltitude()<lunarCeiling()-2) return true;
-    player.liftCutoff=true;
-    if (p3Watch) showMsg('Tier '+shop.booster.length+' lift engines required to escape the atmosphere.',true);
+    if (lunarAltitude()<lunarCeiling()) return true;
+    if (player.lastMoveU) {
+      player.liftCutoff=true;
+      if (p3Watch) showMsg('Tier '+shop.booster.length+' lift engines required to escape the atmosphere.',true);
+    }
     return false;
   }
   function lunarLimitClimb(dt) {
-    if (player.vy>=0 || lunarLaunchReady() || lunarAltitude()<=LUNAR_START || dt<=0) return;
+    var alt=lunarAltitude();
+    if (alt<=LUNAR_START || lunarLaunchReady()) {
+      player.coastPeak=0;
+      return;
+    }
+    var above=alt-lunarCeiling();
+    if (above>=0) player.coastPeak=Math.max(player.coastPeak||0,alt);
+    else if (above<-20 || player.thrusting) player.coastPeak=0;
+    if (player.vy>=0 || dt<=0) return;
 
 
-    var room=Math.max(0,(lunarCeiling()-lunarAltitude())*TILE);
-    player.vy=Math.max(player.vy,-Math.min(room/dt,Math.sqrt(2*flyTune.gravity*room)));
+    var room=Math.max(0,(LUNAR_CROSSING-1-alt)*TILE);
+    player.vy=Math.max(player.vy,-Math.min(room/dt,Math.sqrt(2*flyTune.gravity*LUNAR_COAST_GRAVITY*room)));
   }
   function lunarSteer(axis,dt) {
 
@@ -50784,8 +50808,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     var _rRp = performance.now();
     try {
       if (home) drawLunarBrake(home);
-      else if (lunarAltitude()>LUNAR_CROSSING-8) drawLunarAscentBurn();
-      else drawRocketPlume();
+      else if (lunarAltitude()>LUNAR_CROSSING-8 && lunarLaunchReady()) drawLunarAscentBurn();
+      else {
+        if (player.coastPeak) drawLunarCoastWake();
+        drawRocketPlume();
+      }
     } catch (e) { if (!window.__rocketPlumeErr) { window.__rocketPlumeErr = String(e) + '\n' + (e.stack||''); console.error('drawRocketPlume threw:', e); } }
     perfMark('render.rocketPlume', _rRp);
 
@@ -53893,7 +53920,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
     var edge=.315, suborbital=!lunarActive && !lunarLaunchReady();
-    if (suborbital) p=edge*(1-Math.exp(-p/edge));
+    if (suborbital) {
+      var rise=lunarAltitude()-lunarCeiling();
+      p=edge*(1-Math.exp(-p/edge))+.20*lunarEase((rise+4)/9)+.10*lunarEase((rise-4)/9);
+    }
     lunarBakeRate = Math.max(p - lunarBakeP, lunarBakeRate * 0.95); lunarBakeP = p;
 
 
@@ -53919,6 +53949,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ctx.globalAlpha=a*lunarEase((p-.095)*4.4);
       drawLunarEarth(center,top+size/2.6,size);
     }
+    if (suborbital) lunarSlipstream(w,h,0,0,.76*lunarEase((rise+10)/9),0,player);
     if (p>.18) {
       var approach=(p-.18)/.82;
       var zoom=.08+.37*approach*approach+.55*Math.pow(approach,6);
@@ -53928,7 +53959,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
       if (suborbital && isMobile) y=Math.max(y,66+radius);
       ctx.globalAlpha=a*lunarEase((p-.18)*6.5);
-      lunarSlipstream(w,h,t,0,.68*lunarEase((p-.46)/.54),lunarBank);
+      if (!suborbital) lunarSlipstream(w,h,t,0,.68*lunarEase((p-.46)/.54),lunarBank);
       drawLunarGlobe(x,y,radius,.14*approach*approach,-.105);
       if (lunarRange && lunarMare && !lunarHorizonArt) lunarHorizonArt=lunarHorizonPlates();
     }
@@ -55223,7 +55254,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 
-  function lunarSlipstream(w,h,time,t,amount,steer) {
+  function lunarSlipstream(w,h,time,t,amount,steer,rig) {
     if (amount<=0 || combatReduceMotion) return;
     var bank=lunarEase(t/1.26);
     ctx.save();
@@ -55232,6 +55263,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     var box=Math.hypot(w,h);
     for(var i=0;i<86;i++){
       var z=tileHash01(i,8,4),rate=.18+z*z*.63;
+      if (rig) {
+
+
+        var u=tileHash01(i,81,2)-rig.x*rate/650;
+        var v=tileHash01(i,19,98)-rig.y*rate/650;
+        var px=(u-Math.floor(u))*w-w*.5,py=(v-Math.floor(v))*h-h*.5;
+        ctx.globalAlpha=amount*(.22+.63*z)*lunarEase(Math.hypot(px,py)/75);
+        ctx.strokeStyle=i%11?'#b3dfff':'#ffe3b0';
+        ctx.beginPath();ctx.moveTo(px,py);
+        ctx.lineTo(px+rig.vx*rate*w*.00008,py+rig.vy*rate*h*.00008);ctx.stroke();
+        ctx.fillStyle='#fff';ctx.fillRect(px-.8,py-.8,1.6,1.6);
+        continue;
+      }
       var y=((time*rate+tileHash01(i,19,98))%1-.5)*box;
       var x=(tileHash01(i,81,2)-.5)*box;
       var len=1+amount*rate*.045*h;
@@ -55241,6 +55285,21 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ctx.fillStyle='#fff';
       ctx.fillRect(x,y+len,1.5,2);
     }
+    ctx.restore();
+  }
+
+
+
+  function drawLunarCoastWake() {
+    if (!player.coastPeak || player.vy<=100 || combatReduceMotion || PERF_DISABLE_ROCKET ||
+        (window.SluiceOptions && window.SluiceOptions.lowFlash)) return;
+    var depth=lunarCeiling()-lunarAltitude();
+    var heat=.54*lunarEase((player.vy-100)/360)*lunarEase((depth+3)/8)*lunarEase((16-depth)/8);
+    if (heat<.01) return;
+    ctx.save();
+    ctx.translate(player.renderX+PLAYER_W/2,player.renderY+PLAYER_H/2);
+    ctx.rotate(-Math.atan2(player.vx,player.vy));
+    drawLunarPlasma(performance.now()/1000,heat,false);
     ctx.restore();
   }
 
@@ -91710,6 +91769,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if(alt>28){
 
       if(!lunarLaunchReady()){
+        if(player.coastPeak){
+          p3Guide='lift';
+          if(player.vy<0)return 'Coasting. Steer left or right.';
+          if(player.liftCutoff)return 'Release thrust, then hold to brake.';
+          return lunarLift()?'Engines ready for the descent.':'Hold thrust to brake on the way down.';
+        }
         if(alt>=lunarCeiling()-14){
           p3Guide='lift';
           return 'Only Tier '+shop.booster.length+' can escape the atmosphere.';
@@ -92000,7 +92065,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     a.lift.hidden=p3Guide!=='lift';
     a.cue.classList.toggle('lift-limit',!a.lift.hidden);
     if(!a.lift.hidden){
-      p3Text(a.lift,'Lift engines '+upgrades.boosterLevel+'/'+shop.booster.length);
+
+      var label=player.coastPeak && player.vy>=0?'Peak '+Math.ceil(player.coastPeak-.1/TILE)+' m':'Lift engines '+upgrades.boosterLevel+'/'+shop.booster.length;
+      p3Text(a.lift,label);
       a.lift.style.setProperty('--lift',100*upgrades.boosterLevel/shop.booster.length+'%');
     }
     a.skip.hidden=p3Guide!=='dig';

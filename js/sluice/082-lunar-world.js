@@ -15,30 +15,46 @@
   var lunar = null, lunarActive = false;
   var lunarCourse=0, lunarBank=0;
   function lunarLaunchReady() { return upgrades.boosterLevel===shop.booster.length; }
-  // Each lift engine tier covers another stretch of the upper atmosphere.
-  // Leave the last two metres to momentum so the rig arcs back under gravity.
+  // The ceiling is the last metre of powered climb. Above it the rig
+  // keeps its launch velocity and falls back along a low-gravity arc.
+  var LUNAR_COAST_GRAVITY=1/8;
   function lunarCeiling() {
     return LUNAR_START+(LUNAR_CROSSING-LUNAR_START)*(upgrades.boosterLevel||1)/shop.booster.length;
+  }
+  function lunarThinAir() {
+    var altitude=lunarAltitude();
+    if (altitude<=LUNAR_START || lunarLaunchReady()) return 0;
+    return lunarEase(1+(altitude-lunarCeiling())/5);
   }
   function lunarLiftAllowed(held) {
     if (!held || lunarLaunchReady()) {
       player.liftCutoff=false;
       return held;
     }
-    // Holding through a stall must not keep firing the jets or start a
-    // second climb. A fresh press below the limit can arrest the fall.
+    // Cut only the original launch hold. A new press in thin air can
+    // wait for ignition on the way down, without spending fuel up here.
     if (player.liftCutoff) return false;
-    if (lunarAltitude()<lunarCeiling()-2) return true;
-    player.liftCutoff=true;
-    if (p3Watch) showMsg('Tier '+shop.booster.length+' lift engines required to escape the atmosphere.',true);
+    if (lunarAltitude()<lunarCeiling()) return true;
+    if (player.lastMoveU) {
+      player.liftCutoff=true;
+      if (p3Watch) showMsg('Tier '+shop.booster.length+' lift engines required to escape the atmosphere.',true);
+    }
     return false;
   }
   function lunarLimitClimb(dt) {
-    if (player.vy>=0 || lunarLaunchReady() || lunarAltitude()<=LUNAR_START || dt<=0) return;
-    // Water jets, a tank dump or an explosion can outrun the engines.
-    // Limit only upward motion. Old saves above the ceiling fall in place.
-    var room=Math.max(0,(lunarCeiling()-lunarAltitude())*TILE);
-    player.vy=Math.max(player.vy,-Math.min(room/dt,Math.sqrt(2*flyTune.gravity*room)));
+    var alt=lunarAltitude();
+    if (alt<=LUNAR_START || lunarLaunchReady()) {
+      player.coastPeak=0;
+      return;
+    }
+    var above=alt-lunarCeiling();
+    if (above>=0) player.coastPeak=Math.max(player.coastPeak||0,alt);
+    else if (above<-20 || player.thrusting) player.coastPeak=0;
+    if (player.vy>=0 || dt<=0) return;
+    // Leave normal arcs alone. Only an exceptional impulse (e.g. a tank
+    // dump) needs a braking distance to keep it this side of orbit.
+    var room=Math.max(0,(LUNAR_CROSSING-1-alt)*TILE);
+    player.vy=Math.max(player.vy,-Math.min(room/dt,Math.sqrt(2*flyTune.gravity*LUNAR_COAST_GRAVITY*room)));
   }
   function lunarSteer(axis,dt) {
     // Releasing the stick levels the cab without losing the selected course.

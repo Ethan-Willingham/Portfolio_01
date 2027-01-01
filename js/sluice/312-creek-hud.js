@@ -378,6 +378,12 @@
     if(alt>28){
       // A flight limit is part of the instruments, even with tips off.
       if(!lunarLaunchReady()){
+        if(player.coastPeak){
+          p3Guide='lift';
+          if(player.vy<0)return 'Coasting. Steer left or right.';
+          if(player.liftCutoff)return 'Release thrust, then hold to brake.';
+          return lunarLift()?'Engines ready for the descent.':'Hold thrust to brake on the way down.';
+        }
         if(alt>=lunarCeiling()-14){
           p3Guide='lift';
           return 'Only Tier '+shop.booster.length+' can escape the atmosphere.';
@@ -668,7 +674,9 @@
     a.lift.hidden=p3Guide!=='lift';
     a.cue.classList.toggle('lift-limit',!a.lift.hidden);
     if(!a.lift.hidden){
-      p3Text(a.lift,'Lift engines '+upgrades.boosterLevel+'/'+shop.booster.length);
+      // Match the altitude gauge, including its tenth-pixel tile tolerance.
+      var label=player.coastPeak && player.vy>=0?'Peak '+Math.ceil(player.coastPeak-.1/TILE)+' m':'Lift engines '+upgrades.boosterLevel+'/'+shop.booster.length;
+      p3Text(a.lift,label);
       a.lift.style.setProperty('--lift',100*upgrades.boosterLevel/shop.booster.length+'%');
     }
     a.skip.hidden=p3Guide!=='dig';

@@ -284,6 +284,7 @@
     if (devMode) { jelloDbg.input = (moveR ? 1 : 0) - (moveL ? 1 : 0); jelloDbg.onJello = false; jelloDbg.carryReal = 0; jelloDbg.effCarry = 0; jelloDbg.injected = 0; }
     player.jelloGroundT = Math.max(0, (player.jelloGroundT || 0) - dt);   // coyote: "on a cube top" debounce (refreshed when grounded; gates fling+plow through the onJello flicker)
     var moveU = lunarLiftAllowed(lunarLift());
+    var thinAir = lunarThinAir();
     var moveD = keys['ArrowDown'] || keys['s'] || keys['S'] || dpad.down;
 
     if (typeof watchIntent==='function' && watchIntent() && watchRun.close && watchRun.near<=55) {
@@ -312,7 +313,7 @@
 
     // Fuel drain — only while actively exerting. Sitting still or just
     // falling (gravity does the work) shouldn't burn fuel.
-    var horizontallyMoving = moveL || moveR || Math.abs(player.vx) > 5;
+    var horizontallyMoving = moveL || moveR || (!thinAir && Math.abs(player.vx) > 5);
     // NMZ storm shear (085-combat.js helper): above the flak deck inside a
     // No Man's Zone the jetstream cuts groundspeed and multiplies fuel burn,
     // so a high crossing is slow and expensive instead of free. Returns
@@ -630,7 +631,9 @@
     // gravity until clear of the crest. Firing the jet restores full flight.
     if (cover) player.softCoast = true;
     if (moveU || player.onGround && !cover || player.airTime > .3) player.softCoast = false;
-    var acc = (player.onGround ? ACC_GROUND : flyTune.acc) * _jelloGrip * grip;
+    // In thin air a short push carries through the apex. Keep enough
+    // side thrust to turn back and line up with the original shaft.
+    var acc = (player.onGround ? ACC_GROUND : flyTune.acc * (1 - .62 * thinAir)) * _jelloGrip * grip;
 
     if (moveL !== moveR) {
       // Both-held cancels out (treated as "no input") — cleaner than the
@@ -684,7 +687,7 @@
       // the same gentle bleed above ground and underground).
       var fric = player.onGround
         ? (Math.abs(player.vx) > TOP_SPEED ? FRIC_GROUND_SKID : FRIC_GROUND) * _jelloGrip * grip
-        : flyTune.fric;
+        : flyTune.fric * (1 - .95 * thinAir);
       if (fric > 0) {
         if (player.vx > 0) { player.vx -= fric * dt; if (player.vx < 0) player.vx = 0; }
         else if (player.vx < 0) { player.vx += fric * dt; if (player.vx > 0) player.vx = 0; }
@@ -812,10 +815,15 @@
         gravScale *= 1 - (1 - APEX_EASING_FACTOR) * apexK;
       }
     }
+    // Preserve the engine's climb speed up to cutoff. In free flight
+    // gravity alone turns the arc. The hover damper would trap a slow
+    // descent near zero velocity under this reduced acceleration.
+    var coast = thinAir * (1 - player.thrustSpool);
+    gravScale += (LUNAR_COAST_GRAVITY - gravScale) * coast;
     player.vy += flyTune.gravity * gravScale * dt;
     if (!moveU && !player.onGround && !player.softCoast && player.thrustSpool < 0.05) {
       if (Math.abs(player.vy) < HOVER_SETTLE_BAND) {
-        player.vy *= Math.exp(-HOVER_SETTLE_DAMP * dt);
+        player.vy *= Math.exp(-HOVER_SETTLE_DAMP * (1 - coast) * dt);
       }
     }
 
