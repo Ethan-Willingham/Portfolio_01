@@ -209,7 +209,6 @@
   var bathTransitionSerial = 0;
   var bathFading = false;      // transition lock
   var bathFadeEl = null;       // DOM fade overlay
-  var bathPromptT = 0;         // pulse clock for the door hint
 
   function bathTune(name, v) {
     // Physics lanes go through setSimParam, the heat-tint look through
@@ -455,7 +454,6 @@
   // frame (world logic freezes; liquids/smoke tick from the loop). ---------
   function bathFrame(dt) {
     if (!ENABLE_BATH && !bathMode) return false;
-    bathPromptT += dt;
     if (!bathMode) {
       if (!bathPickSite()) return false;
       // Entry works like the shop. The velvet curtains gather back
@@ -795,16 +793,6 @@
       }
       ctx.restore();
     }
-
-    // The key hint sits inside the opening, clear of the balcony.
-    if (bathDoorT > 0.35 && !bathMode) {
-      var pa = 0.55 + 0.35 * Math.sin(bathPromptT * 4);
-      ctx.fillStyle = 'rgba(224,176,96,' + pa + ')';
-      ctx.font = '12px "Commit Mono", monospace';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-      ctx.fillText('V', (banyaDoorX0 + banyaDoorX1) / 2, BANYA_DOOR_Y0 + 32);
-    }
-    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   }
 
   // ---- Hook 3: render() top (140). Draws the whole TOWER scene, floor by

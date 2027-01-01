@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.29.3';
+  var GAME_VERSION = 'v33.29.4';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -17143,7 +17143,6 @@
   var bathTransitionSerial = 0;
   var bathFading = false;      // transition lock
   var bathFadeEl = null;       // DOM fade overlay
-  var bathPromptT = 0;         // pulse clock for the door hint
 
   function bathTune(name, v) {
 
@@ -17389,7 +17388,6 @@
 
   function bathFrame(dt) {
     if (!ENABLE_BATH && !bathMode) return false;
-    bathPromptT += dt;
     if (!bathMode) {
       if (!bathPickSite()) return false;
 
@@ -17729,16 +17727,6 @@
       }
       ctx.restore();
     }
-
-
-    if (bathDoorT > 0.35 && !bathMode) {
-      var pa = 0.55 + 0.35 * Math.sin(bathPromptT * 4);
-      ctx.fillStyle = 'rgba(224,176,96,' + pa + ')';
-      ctx.font = '12px "Commit Mono", monospace';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-      ctx.fillText('V', (banyaDoorX0 + banyaDoorX1) / 2, BANYA_DOOR_Y0 + 32);
-    }
-    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   }
 
 
