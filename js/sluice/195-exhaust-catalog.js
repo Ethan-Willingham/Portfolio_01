@@ -224,9 +224,6 @@
     rigExhaustState.equipped = id;
     if (typeof rigExhaustApply === 'function') rigExhaustApply();
     saveNow('exhaust-purchase');
-    if (typeof track === 'function') track('shop_purchase', {
-      item: 'exhaust:' + id, cost: item.price, depth: depthRecord, dev: !!devMode
-    });
     return { ok: true };
   }
 

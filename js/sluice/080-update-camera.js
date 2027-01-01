@@ -1310,7 +1310,6 @@
         } else {
           drilling = drillTarget(pr, pc, 'd', t_d);
           resetFlightBank();
-          if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
       } else if (!t_d && !moveU && !moveL && !moveR && !player.onJello && playerHasFootSupport(player.x, player.y)) {
         // Down alone asks to enter an open shaft. A tread still on the
@@ -1344,7 +1343,6 @@
             player.y = snapY_l;
             player.vy = 0;
           }
-          if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
       }
     }
@@ -1367,7 +1365,6 @@
             player.y = snapY_r;
             player.vy = 0;
           }
-          if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
       }
     }
@@ -1386,7 +1383,6 @@
         } else {
           drilling = drillTarget(pr4, pc4, 'u', t_u);
           resetFlightBank();
-          if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
       }
     }
@@ -1424,7 +1420,6 @@
     var curLayer = currentDepth >= 0 ? getLayerForRegion(currentDepth, playerTownIndex()) : null;
     if (curLayer && lastLayer && curLayer.name !== lastLayer.name) {
       layerBanner = { name: curLayer.name, t: 1.8 };
-      track('depth_milestone', { layer: curLayer.name, depth: depthRecord });
       // depth-record (Affect, subtle): only when this crossing IS the deepest
       // the profile has ever been — re-crossing known layers stays silent.
       if (currentDepth >= depthRecord) sfxPlay('depth-record');
@@ -1465,10 +1460,6 @@
     dpad.left = dpad.right = dpad.up = dpad.down = false;
     gpReleaseAll();
     if (itemWheel.open) closeItemWheel(false);
-    var duration = Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - gameStartedAt) / 1000);
-    var cause = (info && info.type) || 'hull';
-    track('death', { cause: cause, depth: depthRecord, money: money });
-    track('run_completed', { outcome: 'death', depth: depthRecord, money: money, duration: duration });
   }
 
   // Human-readable cause of death for the death screen. deathInfo.type is

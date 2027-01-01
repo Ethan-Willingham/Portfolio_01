@@ -3,7 +3,7 @@
   // sharing the same modal aesthetic as SHELF (plate steel + brass header,
   // wooden compartments, BUY rect buttons). Each gear item shows a tier
   // pip strip; specials show INSTALLED/MK x suffix. Re-uses buyUpgrade()
-  // for the actual purchase logic so analytics + dev-mode + showMsg fire
+  // for the actual purchase logic so dev-mode and showMsg work
   // identically. Uses procedural icons for v1; AI sprite swap is a
   // straightforward future drop-in.
   // ========================================================================

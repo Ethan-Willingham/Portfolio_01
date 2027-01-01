@@ -12,7 +12,7 @@ for(const name of ['style.css','kit.css','sluice-menu.css','favicon.svg','favico
   'js/sluice.js','js/liquid-wgpu.js','js/smoke-wgpu.js','js/jello-wgpu.js','js/audio.js',
   'assets/fonts','assets/music','assets/sfx','assets/shop','assets/images/moon.jpg'])copy(name);
 let html=fs.readFileSync(path.join(root,'grand-motherload.html'),'utf8');
-html=html.replace(/  <!-- Google tag[\s\S]*?<\/script>\s*<script>[\s\S]*?<\/script>/,'');
+if(/googletagmanager\.com|google-analytics\.com|\bgtag\s*\(|\bdataLayer\b/i.test(html))throw Error('Unexpected analytics in the Sluice page');
 html=html.replace(/\s*<link rel="manifest"[^>]*>/,'');
 const head=html.slice(0,html.indexOf('</head>'));
 const start=html.indexOf('<div class="game-wrapper"');

@@ -120,7 +120,6 @@
         reserveFuel++;
         showMsg('Reserve tank stocked! (' + reserveFuel + '/' + RESERVE_FUEL_MAX + ')', false, SHOP_MSG);
       }
-      track('shop_purchase', { item: item.key, cost: price, depth: depthRecord, dev: !!devMode });
       saveNow('supplies');
       return;
     }
@@ -131,7 +130,6 @@
     if (!devMode) money -= cost;
     sfxPlay('ui-confirm');
     upgrades[item.key + 'Level']++;
-    track('shop_purchase', { item: item.key, level: upgrades[item.key + 'Level'], cost: cost, depth: depthRecord, dev: !!devMode });
     maxFuel = getMaxFuel();
     maxCargo = getMaxCargo();
     // Preserve damage just as the main Workshop does.

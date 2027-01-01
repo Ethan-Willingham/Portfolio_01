@@ -31,12 +31,6 @@
 (function () {
   'use strict';
 
-  /* ---- Analytics helper (safe no-op if gtag is missing) ---- */
-  function track(name, params) {
-    if (typeof gtag === 'function') gtag('event', name, params || {});
-  }
-  var hasDrilledOnce = false;
-
   var canvas = document.getElementById('game-canvas');
   if (!canvas) return;
   var demoActivity = DemoActivity.create(canvas, { clock: false, requireFocus: !window.sluiceTouchScreen });
@@ -72,7 +66,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.40.0';
+  var GAME_VERSION = 'v33.40.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -3254,7 +3248,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
   var lastTime = 0;
   var depthRecord = 0;
-  var gameStartedAt = 0;
   var isMobile = !!window.sluiceTouchScreen || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
     (navigator.maxTouchPoints > 0 && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
@@ -5506,7 +5499,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     drillAnim.coneSpin = 0;
     initSurfaceWind();
     depthRecord = 0;
-    gameStartedAt = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     lastLayer = null;
     layerBanner = null;
     drillBlockMsgCool = 0;
@@ -10648,7 +10640,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         reserveFuel++;
         showMsg('Reserve tank stocked! (' + reserveFuel + '/' + RESERVE_FUEL_MAX + ')', false, SHOP_MSG);
       }
-      track('shop_purchase', { item: item.key, cost: price, depth: depthRecord, dev: !!devMode });
       saveNow('supplies');
       return;
     }
@@ -10659,7 +10650,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (!devMode) money -= cost;
     sfxPlay('ui-confirm');
     upgrades[item.key + 'Level']++;
-    track('shop_purchase', { item: item.key, level: upgrades[item.key + 'Level'], cost: cost, depth: depthRecord, dev: !!devMode });
     maxFuel = getMaxFuel();
     maxCargo = getMaxCargo();
 
@@ -31198,7 +31188,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         } else {
           drilling = drillTarget(pr, pc, 'd', t_d);
           resetFlightBank();
-          if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
       } else if (!t_d && !moveU && !moveL && !moveR && !player.onJello && playerHasFootSupport(player.x, player.y)) {
 
@@ -31232,7 +31221,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             player.y = snapY_l;
             player.vy = 0;
           }
-          if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
       }
     }
@@ -31255,7 +31243,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             player.y = snapY_r;
             player.vy = 0;
           }
-          if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
       }
     }
@@ -31274,7 +31261,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         } else {
           drilling = drillTarget(pr4, pc4, 'u', t_u);
           resetFlightBank();
-          if (!hasDrilledOnce) { hasDrilledOnce = true; track('first_drill'); }
         }
       }
     }
@@ -31312,7 +31298,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     var curLayer = currentDepth >= 0 ? getLayerForRegion(currentDepth, playerTownIndex()) : null;
     if (curLayer && lastLayer && curLayer.name !== lastLayer.name) {
       layerBanner = { name: curLayer.name, t: 1.8 };
-      track('depth_milestone', { layer: curLayer.name, depth: depthRecord });
 
 
       if (currentDepth >= depthRecord) sfxPlay('depth-record');
@@ -31353,10 +31338,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     dpad.left = dpad.right = dpad.up = dpad.down = false;
     gpReleaseAll();
     if (itemWheel.open) closeItemWheel(false);
-    var duration = Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - gameStartedAt) / 1000);
-    var cause = (info && info.type) || 'hull';
-    track('death', { cause: cause, depth: depthRecord, money: money });
-    track('run_completed', { outcome: 'death', depth: depthRecord, money: money, duration: duration });
   }
 
 
@@ -32902,7 +32883,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
   var rigTurret = { ang: -Math.PI / 2, cool: 0, muzzleT: 0, target: null, deploy: 0 };
-  var combatKills = 0;              // session kills (turret + chaser; first-kill analytics ping)
   var combatClock = 0;              // seconds accumulator (drone bob, blinks) — not the slow timeOfDay
 
 
@@ -32929,7 +32909,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     bullets = [];
     combatSparks = [];
     rigTurret = { ang: -Math.PI / 2, cool: 0, muzzleT: 0, target: null, deploy: 0 };
-    combatKills = 0;
     placeZoneTurrets();
     spawnZoneChasers();
     spawnZoneStingers();
@@ -33395,9 +33374,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     addTrauma(0.45);
     t._dead = true;
     enemyTurrets.splice(idx, 1);
-    combatKills++;
-    if (combatKills === 1) track('first_turret_kill', { depth: depthRecord });
-    track('turret_killed', { kills: combatKills });
   }
 
   function killChaser(c, idx) {
@@ -33408,8 +33384,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     addTrauma(0.35);
     c._dead = true;
     chasers.splice(idx, 1);
-    combatKills++;
-    track('chaser_killed', { kills: combatKills });
   }
 
   function killFlak(f, idx) {
@@ -33420,8 +33394,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     addTrauma(0.45);
     f._dead = true;
     flakBatteries.splice(idx, 1);
-    combatKills++;
-    track('flak_killed', { kills: combatKills });
   }
 
   function killSniper(t, idx) {
@@ -33434,8 +33406,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     addTrauma(0.45);
     t._dead = true;
     snipers.splice(idx, 1);
-    combatKills++;
-    track('sniper_killed', { kills: combatKills });
   }
 
   function killBruiser(c, idx) {
@@ -33448,8 +33418,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     addTrauma(0.45);
     c._dead = true;
     bruisers.splice(idx, 1);
-    combatKills++;
-    track('bruiser_killed', { kills: combatKills });
   }
 
   function killInterceptor(c, idx) {
@@ -33460,8 +33428,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     addTrauma(0.4);
     c._dead = true;
     interceptors.splice(idx, 1);
-    combatKills++;
-    track('interceptor_killed', { kills: combatKills });
   }
 
 
@@ -33483,8 +33449,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     bossKilledZones[b.zone] = true;                 // dead for this boot
     b._dead = true;
     bosses.splice(idx, 1);
-    combatKills++;
-    track('boss_killed', { zone: b.zone, kills: combatKills });
   }
 
   function spawnMissile(x, y, ang) {
@@ -33672,9 +33636,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     stingers.splice(idx, 1);
     addTrauma(0.3);
     if (byPlayer) {
-      combatKills++;
       hitPauseT = Math.max(hitPauseT, 0.04);
-      track('stinger_killed', { kills: combatKills });
     }
   }
 
@@ -75007,9 +74969,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     rigExhaustState.equipped = id;
     if (typeof rigExhaustApply === 'function') rigExhaustApply();
     saveNow('exhaust-purchase');
-    if (typeof track === 'function') track('shop_purchase', {
-      item: 'exhaust:' + id, cost: item.price, depth: depthRecord, dev: !!devMode
-    });
     return { ok: true };
   }
 
@@ -114595,7 +114554,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       bombPracticeStart();
       storePreviewStart();
       syncFireplacePresetPanel();
-      track('game_started');
       prepareLoadingAssets();
     }, readStartupSave);
   } catch (e) {

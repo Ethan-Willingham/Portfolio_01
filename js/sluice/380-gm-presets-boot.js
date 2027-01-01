@@ -2157,7 +2157,6 @@
       bombPracticeStart();
       storePreviewStart();
       syncFireplacePresetPanel();
-      track('game_started');
       prepareLoadingAssets();
     }, readStartupSave);
   } catch (e) {

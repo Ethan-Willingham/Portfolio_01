@@ -414,7 +414,6 @@
   // The rig's mounted turret. Its swivel angle persists frame-to-frame so the
   // barrel sweeps smoothly toward whatever it is tracking.
   var rigTurret = { ang: -Math.PI / 2, cool: 0, muzzleT: 0, target: null, deploy: 0 };
-  var combatKills = 0;              // session kills (turret + chaser; first-kill analytics ping)
   var combatClock = 0;              // seconds accumulator (drone bob, blinks) — not the slow timeOfDay
 
   // Reset + (re)populate combat for a fresh run. Called from init() alongside
@@ -441,7 +440,6 @@
     bullets = [];
     combatSparks = [];
     rigTurret = { ang: -Math.PI / 2, cool: 0, muzzleT: 0, target: null, deploy: 0 };
-    combatKills = 0;
     placeZoneTurrets();
     spawnZoneChasers();
     spawnZoneStingers();
@@ -907,9 +905,6 @@
     addTrauma(0.45);
     t._dead = true;
     enemyTurrets.splice(idx, 1);
-    combatKills++;
-    if (combatKills === 1) track('first_turret_kill', { depth: depthRecord });
-    track('turret_killed', { kills: combatKills });
   }
 
   function killChaser(c, idx) {
@@ -920,8 +915,6 @@
     addTrauma(0.35);
     c._dead = true;
     chasers.splice(idx, 1);
-    combatKills++;
-    track('chaser_killed', { kills: combatKills });
   }
 
   function killFlak(f, idx) {
@@ -932,8 +925,6 @@
     addTrauma(0.45);
     f._dead = true;
     flakBatteries.splice(idx, 1);
-    combatKills++;
-    track('flak_killed', { kills: combatKills });
   }
 
   function killSniper(t, idx) {
@@ -946,8 +937,6 @@
     addTrauma(0.45);
     t._dead = true;
     snipers.splice(idx, 1);
-    combatKills++;
-    track('sniper_killed', { kills: combatKills });
   }
 
   function killBruiser(c, idx) {
@@ -960,8 +949,6 @@
     addTrauma(0.45);
     c._dead = true;
     bruisers.splice(idx, 1);
-    combatKills++;
-    track('bruiser_killed', { kills: combatKills });
   }
 
   function killInterceptor(c, idx) {
@@ -972,8 +959,6 @@
     addTrauma(0.4);
     c._dead = true;
     interceptors.splice(idx, 1);
-    combatKills++;
-    track('interceptor_killed', { kills: combatKills });
   }
 
   // The gatekeeper goes down BIG: a staggered explosion chain across the hull,
@@ -995,8 +980,6 @@
     bossKilledZones[b.zone] = true;                 // dead for this boot
     b._dead = true;
     bosses.splice(idx, 1);
-    combatKills++;
-    track('boss_killed', { zone: b.zone, kills: combatKills });
   }
 
   function spawnMissile(x, y, ang) {
@@ -1184,9 +1167,7 @@
     stingers.splice(idx, 1);
     addTrauma(0.3);
     if (byPlayer) {
-      combatKills++;
       hitPauseT = Math.max(hitPauseT, 0.04);
-      track('stinger_killed', { kills: combatKills });
     }
   }
 

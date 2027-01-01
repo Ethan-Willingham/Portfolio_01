@@ -214,7 +214,6 @@
     drillAnim.coneSpin = 0;
     initSurfaceWind();
     depthRecord = 0;
-    gameStartedAt = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     lastLayer = null;
     layerBanner = null;
     drillBlockMsgCool = 0;

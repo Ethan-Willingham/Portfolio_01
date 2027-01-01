@@ -72,8 +72,6 @@ function script(file) {
   const shop = /var img = new Image\(\);\s*img\.src = path;/;
   if (!game.includes(moon) || !shop.test(game)) throw new Error('Review image loaders before packing');
   return game
-    .replace(/\/\* ---- Analytics helper[^\n]*\n\s*function track\(name, params\) \{\s*if \(typeof gtag[^\n]*\n\s*\}/,
-      'function track() {}')
     .replace(moon, "img.src = HollowFiles.image('assets/images/moon.jpg');")
     .replace(shop, 'var uri = HollowFiles.image(path); if (!uri) return null; var img = new Image(); img.src = uri;');
 }
@@ -84,7 +82,6 @@ const html = read('grand-motherload.html')
   .replace('<title>Sluice', mode === '--bathhouse' ? '<title>The Bathhouse · Sluice' : guided ? '<title>Guided Tour · Sluice' : mode === '--field-trip' ? '<title>Field Trip · Sluice' : '<title>Sluice')
   .replace('<meta charset="UTF-8">', '')
   .replace('<head>', '<head>\n  <meta charset="UTF-8">\n  <link rel="icon" href="data:,">')
-  .replace(/<!-- Google tag [\s\S]*?(?=<meta name="viewport")/, '')
   .replace(/<meta (?:property="og:|name="twitter:)[^>]*>/g, '')
   .replace(/<div class="game-about"[\s\S]*?<\/nav>/, '')
   .replace(/<footer class="site-footer">[\s\S]*?<\/footer>/, '')
@@ -106,7 +103,7 @@ const html = read('grand-motherload.html')
   });
 
 const parts = html.split(marker);
-if (parts.length !== 2 || !parts[1].includes('</body>') || /googletagmanager\.com|\bgtag\(|<script\b[^>]*\ssrc="/i.test(html)) {
+if (parts.length !== 2 || !parts[1].includes('</body>') || /googletagmanager\.com|google-analytics\.com|\bgtag\s*\(|\bdataLayer\b|<script\b[^>]*\ssrc="/i.test(html)) {
   throw new Error('Unexpected script dependencies in grand-motherload.html');
 }
 fs.mkdirSync(path.dirname(output), { recursive: true });
