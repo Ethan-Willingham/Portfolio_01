@@ -46,7 +46,7 @@ const root = path.resolve(__dirname, '..');
 // Read the real palette and source; no generated-bundle dependency.
 const decor = fs.readFileSync(path.join(root, 'js/sluice/170-render-station-decor.js'), 'utf8');
 const weatherSource = fs.readFileSync(path.join(root, 'js/sluice/155-weather.js'), 'utf8');
-const exposed = ['weatherInitSprites', 'weatherBakeSprite', 'drawWeatherClouds', 'CLOUD_CLASSES',
+const exposed = ['weatherInitSprites', 'weatherBakeSprite', 'drawWeatherClouds', 'drawWeatherPrecip', 'CLOUD_CLASSES',
   'CLOUD_VARIANTS', 'cloudSprites', 'weather', 'weatherTune', 'weatherBakeWorkerFailed',
   'cloudFrame', 'weatherBuildSprite', 'weatherBuildVeil', 'veilTile', 'weatherCloudVariant', 'CLOUD_ROWS',
   'weatherCloudBeam', 'weatherScatterSource', 'weatherCloudCover', 'weatherScatterLight',
@@ -375,3 +375,18 @@ function reverse(hz) {
 }
 assert(Math.abs(reverse(30) - reverse(60)) < 1e-8);
 console.log('Cloud self-shadow, directional light, overlapping layers and wind response passed.');
+
+// A strike can coincide with rain following the rig into a shaft.
+const flashes = [];
+let rainDraws = 0;
+Object.assign(c, {worldRainEnabled:true, worldSnowEnabled:false, dpr:2, worldScale:1.25,
+  drawParticleRain:() => rainDraws++});
+c.ctx.fillRect = (...rect) => flashes.push(rect);
+c.weather.flash = 1;
+const ground = c.SKY_ROWS * c.TILE;
+for (const y of [ground - 400, ground - 80, ground, ground + 500]) {
+  c.cam.y = y;
+  c.drawWeatherPrecip(960, 680);
+}
+assert.deepEqual(flashes, [[0, 0, 960, 680], [0, 0, 960, 200]], 'Lightning stops at the projected surface');
+assert.equal(rainDraws, 4, 'Underground rain still draws independently of lightning');

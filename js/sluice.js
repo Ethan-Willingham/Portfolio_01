@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.29.2';
+  var GAME_VERSION = 'v33.29.3';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -55534,7 +55534,7 @@
     baseDrift:  6,     // px/s gentle drift in dead calm
     precipRate: 1.0,   // precip particle-count multiplier
     precipSpeed:1.0,   // precip fall-speed multiplier
-    lightning:  1,     // storms throw full-screen flashes
+    lightning:  1,     // storms light the surface
     rimGlow:    1.0,   // silver-lining edge brightness (bake)
     highlight:  1.0,   // sunlit-face brightness scale
     shadow:     1.0,   // cloud-base brightness scale (lower = moodier)
@@ -56916,20 +56916,25 @@
   function drawWeatherPrecip(cw, ch) {
     if (!weatherTune.enabled || PERF_DISABLE_WEATHER) return;
     var wp = weatherPalette();
+    var ws = dpr * worldScale;
 
-    if (weather.flash > 0.003) {
+
+    if (weather.flash > 0.003 && cam.y < SKY_ROWS * TILE) {
+      var groundPx = (SKY_ROWS * TILE - cam.y) * ws;
+      var flash = ctx.createLinearGradient(0, groundPx - TILE * 0.5 * ws, 0, groundPx);
+      flash.addColorStop(0, wRGBA(wp.flash, 1));
+      flash.addColorStop(1, wRGBA(wp.flash, 0));
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = Math.min(0.85, weather.flash * 0.6);
-      ctx.fillStyle = wRGBA(wp.flash, 1);
-      ctx.fillRect(0, 0, cw, ch);
+      ctx.fillStyle = flash;
+      ctx.fillRect(0, 0, cw, Math.min(ch, groundPx));
       ctx.restore();
     }
     if (worldRainEnabled) { drawParticleRain(); if (worldSnowEnabled) drawSnowflakes(); return; }
     if (!precipParts || precipActive <= 0 || weather.pcp <= 0.01) return;
     var snow = (weatherPrecipType() === 'snow');
     var a = Math.max(0, Math.min(1, weather.pcp * 1.15));
-    var ws = dpr * worldScale;                 // world px → device px
     var cx0 = cam.x, cy0 = cam.y;
     ctx.save();
     if (snow) {
@@ -64761,7 +64766,7 @@
     rainStreak:     '#bacee8',  // rain streak — far/thin
     rainStreakFg:   '#cedef4',  // rain streak — near/fat
     snowFlake:      '#ecf2fa',  // snow flake
-    lightningFlash: '#96aad2',  // full-screen lightning flash tint
+    lightningFlash: '#96aad2',  // above-ground lightning flash tint
 
 
 

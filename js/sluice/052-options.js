@@ -116,7 +116,7 @@
         opts.damageFlash = optTruthy(val);
       } else if (key === 'lowflash') {
         opts.lowFlash = optTruthy(val);
-        // The one full-screen flash with a lever today: storm lightning
+        // Storm lightning has its own control
         // (weatherTune.lightning, registered in the 'weather' gm group).
         optGmSet('weather.lightning', opts.lowFlash ? 0 : 1);
       } else if (key === 'banya') {
