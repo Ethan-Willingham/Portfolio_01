@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.29.4';
+  var GAME_VERSION = 'v33.29.5';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -30777,49 +30777,6 @@
   }
 
   /* ---- Camera ---- */
-
-
-
-
-  var sluiceView = null;
-  function sluiceViewportHeight(scale) {
-
-    var stacked = viewW <= 510;
-    return viewH - consoleHeight(true, scale) - (viewH < 500 ? 65 : 122) - (stacked ? 48 : 0);
-  }
-  function fitSluiceView(deck, distance) {
-    var fit = deck && zoomMode === 'out' &&
-      (playerOnSluicePlatform() || (sluiceView && distance < TILE));
-    if (!fit && !sluiceView) return;
-
-
-    if (fit && sluiceView && sluiceView.w === viewW && sluiceView.h === viewH &&
-        sluiceView.top === deck.y && sluiceView.scale === targetWorldScale) return;
-    var scale = computeTargetWorldScale();
-    if (fit) {
-
-
-      var height = DECK_ROW * TILE - deck.y + 55;
-      var upper = Math.min(viewW / 448, 4.5, scale * (viewH < 500 ? 1 : 1.32));
-      scale = .32;
-      for (var i = 0; i < 11; i++) {
-        var test = i ? (scale + upper) * .5 : upper;
-        if (test * height > sluiceViewportHeight(test)) upper = test;
-        else {
-          scale = test;
-          if (scale === upper) break;
-        }
-      }
-      sluiceView = { w:viewW, h:viewH, top:deck.y, scale:scale };
-    } else sluiceView = null;
-    if (scale === targetWorldScale) return;
-    zoomFromScale = worldScale;
-    targetWorldScale = scale;
-    zoomElapsed = 0;
-
-    if (cam.snap) updateZoomLerp(zoomDuration);
-  }
-
   function updateCamera() {
 
     if (typeof bathCamPin === 'function' && bathCamPin()) return;
@@ -30829,11 +30786,7 @@
 
 
 
-    var rigX = player.x + PLAYER_W / 2;
-    var deck = player.y + PLAYER_H < DECK_ROW * TILE ? sluicePlatform() : null;
-    var distance = deck ? Math.max(deck.x - rigX, rigX - deck.x - deck.w, Math.abs(player.y + PLAYER_H - deck.y)) : Infinity;
-    fitSluiceView(deck, distance);
-    var targetX = rigX - screenW / 2;
+    var targetX = player.x + PLAYER_W / 2 - screenW / 2;
 
 
     var skyRoom = !lunarActive && lunarAltitude()>LUNAR_START ?
@@ -30866,17 +30819,6 @@
       camFrac = SURFACE_FRAC + (DEEP_FRAC - SURFACE_FRAC) * eased;
     }
     var targetY = player.y + PLAYER_H / 2 - camFrac * screenH;
-
-
-    if (distance < 4 * TILE) {
-      var focus = 1 - distance / (4 * TILE);
-      focus *= focus * (3 - 2 * focus);
-      var headroom = Math.max(0, sluiceViewportHeight(worldScale) / worldScale - (surfaceY - deck.y + 55)) * .5;
-      var center = sluiceAnchorX() + 200;
-      var top = deck.y - 55 - 60 / worldScale - headroom;
-      targetX += Math.max(-screenW * .3, Math.min(screenW * .3, center - rigX)) * focus;
-      targetY += (Math.min(top, player.y - 58 / worldScale) - targetY) * focus;
-    }
 
 
     if (!bathMode) for(var h=0;h<hollowsSites.length;h++){
@@ -69032,7 +68974,6 @@
     p3.oreSales=MILL_TRADE;
     siphon.tank[0]=WASH_CAPACITY;
     money=1850; sluicePreviewLoad();
-    zoomMode='out';
     var deck=sluicePlatform();
     player.x=player.renderX=deck.x+deck.w*.5-PLAYER_W*.5;
     player.y=player.renderY=deck.y-PLAYER_H;
@@ -90889,13 +90830,13 @@
     if(down>253&&down<274&&upgrades.shieldLevel<2)return 'Heat at 270 m    ·    Fit a heat shield or keep a way home';
     if(!p3Town())return '';
     if(isMobile && p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
-    if(paydirt.pending && paydirt.pending.status==='ready')return 'Pan ready  ·  Land beside the sluice tank';
     if(valley&&valley.line&&p3.recall&&p3.hold>5)return (isMobile?'Journal → ':'M    ')+'Ride your line back to '+valley.line.d+' m';
     if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade())return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
     if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
     if(upgrades.drillLevel===1&&money>=shop.drill[1])return drillModel(2).name+'    ·    $'+shop.drill[1]+' at the store';
     if(player.fuel<maxFuel*.5&&down<=0)return (player.x<pumpPadRect().x?'→  ':'←  ')+'Free fuel at the pumps';
-    if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0)return sluiceGuide();
+    if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0 &&
+       (!paydirt.pending || paydirt.pending.status!=='ready'))return sluiceGuide();
     return '';
   }
   function p3BathHud() {

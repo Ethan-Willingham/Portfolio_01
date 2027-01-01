@@ -8,8 +8,9 @@ the rig, weather and ponds. Ore refinement stays disabled.
 Fly left from the red store. The striped grate beside the high tank
 supports the rig from day one. Fly up through it and descend onto it.
 The tracks brake on contact, even during a diagonal descent. If you held
-Down to land, release it and press again to drop through. Wide zoom frames
-the rack on landing. Close zoom lets you follow individual grains.
+Down to land, release it and press again to drop through. The camera follows
+the rig at your chosen zoom as you approach, land and fly away. On small
+screens the lower trays can be out of view.
 
 Sell $150 of ore at the store to unlock the controls and the earth bin.
 Older valleys with the mill already open keep access.

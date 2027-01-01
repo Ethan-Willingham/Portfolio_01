@@ -1482,49 +1482,6 @@
   }
 
   /* ---- Camera ---- */
-  // On short screens, a whole stack can be taller than the space between
-  // the sky instruments and the controls. Fit it only on landing and only
-  // in the wide view. Use the normal zoom tween without changing the
-  // player's preference. Flying past the machine never starts a zoom.
-  var sluiceView = null;
-  function sluiceViewportHeight(scale) {
-    // At short heights the wash controls share the instrument rail.
-    var stacked = viewW <= 510;
-    return viewH - consoleHeight(true, scale) - (viewH < 500 ? 65 : 122) - (stacked ? 48 : 0);
-  }
-  function fitSluiceView(deck, distance) {
-    var fit = deck && zoomMode === 'out' &&
-      (playerOnSluicePlatform() || (sluiceView && distance < TILE));
-    if (!fit && !sluiceView) return;
-    // The console itself scales during zoom. Measure it once per layout
-    // so its intermediate sizes cannot keep restarting the transition.
-    if (fit && sluiceView && sluiceView.w === viewW && sluiceView.h === viewH &&
-        sluiceView.top === deck.y && sluiceView.scale === targetWorldScale) return;
-    var scale = computeTargetWorldScale();
-    if (fit) {
-      // A closer look on roomy screens. Find the largest scale where
-      // both the stack and the instruments fit, including a stacked rail.
-      var height = DECK_ROW * TILE - deck.y + 55;
-      var upper = Math.min(viewW / 448, 4.5, scale * (viewH < 500 ? 1 : 1.32));
-      scale = .32;
-      for (var i = 0; i < 11; i++) {
-        var test = i ? (scale + upper) * .5 : upper;
-        if (test * height > sluiceViewportHeight(test)) upper = test;
-        else {
-          scale = test;
-          if (scale === upper) break;
-        }
-      }
-      sluiceView = { w:viewW, h:viewH, top:deck.y, scale:scale };
-    } else sluiceView = null;
-    if (scale === targetWorldScale) return;
-    zoomFromScale = worldScale;
-    targetWorldScale = scale;
-    zoomElapsed = 0;
-    // A save or preview can open directly on the landing.
-    if (cam.snap) updateZoomLerp(zoomDuration);
-  }
-
   function updateCamera() {
     // v25.77 BANYA: fixed frame while inside the bathhouse scene (B-D11).
     if (typeof bathCamPin === 'function' && bathCamPin()) return;
@@ -1534,11 +1491,7 @@
     // when the rig was settled, which churned the WebGL smoke world-lock
     // (SmokeFluid.scroll is called every frame the camera moves) — that
     // hit FPS and changed how the smoke read.
-    var rigX = player.x + PLAYER_W / 2;
-    var deck = player.y + PLAYER_H < DECK_ROW * TILE ? sluicePlatform() : null;
-    var distance = deck ? Math.max(deck.x - rigX, rigX - deck.x - deck.w, Math.abs(player.y + PLAYER_H - deck.y)) : Infinity;
-    fitSluiceView(deck, distance);
-    var targetX = rigX - screenW / 2;
+    var targetX = player.x + PLAYER_W / 2 - screenW / 2;
     // Once only sky is in frame, let the cab range across the view even
     // at the edges of the mine. Fade back to normal framing on an abort.
     var skyRoom = !lunarActive && lunarAltitude()>LUNAR_START ?
@@ -1571,17 +1524,6 @@
       camFrac = SURFACE_FRAC + (DEEP_FRAC - SURFACE_FRAC) * eased;
     }
     var targetY = player.y + PLAYER_H / 2 - camFrac * screenH;
-    // Look down the open trays as the rig approaches the landing. Leave
-    // the lower tool strip clear and keep the rig visible at close zoom.
-    if (distance < 4 * TILE) {
-      var focus = 1 - distance / (4 * TILE);
-      focus *= focus * (3 - 2 * focus);
-      var headroom = Math.max(0, sluiceViewportHeight(worldScale) / worldScale - (surfaceY - deck.y + 55)) * .5;
-      var center = sluiceAnchorX() + 200;
-      var top = deck.y - 55 - 60 / worldScale - headroom;
-      targetX += Math.max(-screenW * .3, Math.min(screenW * .3, center - rigX)) * focus;
-      targetY += (Math.min(top, player.y - 58 / worldScale) - targetY) * focus;
-    }
     // Lift the framing as the rig approaches the floor of an open room.
     // The same presence envelope eases the decorations and the camera.
     if (!bathMode) for(var h=0;h<hollowsSites.length;h++){

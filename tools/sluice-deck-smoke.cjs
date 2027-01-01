@@ -37,16 +37,31 @@ window.__deckChecks = function() {
     notices.length=0;
   }
   function ticks(frames,dt) { for(var i=0;i<frames;i++)update(dt || 1/60); }
+  function checkView(name,mode) {
+    // Sample the follow target without the camera's normal movement lag.
+    cam.snap=true; updateCamera();
+    check(name,zoomMode===mode && targetWorldScale===computeTargetWorldScale(mode) &&
+      worldScale===targetWorldScale &&
+      Math.abs(player.x+PLAYER_W/2-cam.x-screenW/2)<.01 &&
+      Math.abs(player.y+PLAYER_H/2-cam.y-screenH*CAMERA_SURFACE_FRAC)<.01);
+  }
   var on=playerOnSluicePlatform;
   approach({closed:true}); ticks(30);
   check('closed deck supports the rig and keeps operations locked',on()&&!sluiceStationCanOpen());
   check('one unlock hint per landing',notices.filter(function(t){return t===millClosedHint();}).length===1);
   [3,4,5].forEach(function(n) {
     approach({trays:n,gap:54,dive:true});
+    checkView('normal view approaching '+n+' trays','out');
     keys.ArrowDown=true; ticks(60);
     check('held dive lands on '+n+' trays',on() && sluiceStationCanOpen() && !player.divePower);
+    checkView('landing keeps wide view on '+n+' trays','out');
+    toggleZoom(); updateZoomLerp(zoomDuration);
+    checkView('manual close view on '+n+' trays','in');
+    toggleZoom(); updateZoomLerp(zoomDuration);
+    checkView('manual wide view on '+n+' trays','out');
     keys.ArrowDown=false; ticks(2); keys.ArrowDown=true; ticks(6);
     check('a new press drops through '+n+' trays',!on() && player.y+PLAYER_H>sluiceTop()+2);
+    checkView('normal view leaving '+n+' trays','out');
   });
   approach({x:123}); dpad.down=true; ticks(15);
   check('touchdown on a held D-pad is stable',on() && Math.abs(player.x+PLAYER_W/2-sluiceAnchorX()-123)<.01);
@@ -76,6 +91,13 @@ window.__deckChecks = function() {
   check('upward flight passes through the deck',!on()&&player.y+PLAYER_H<sluiceTop()-2);
   approach({}); ticks(4); keys.ArrowUp=keys.ArrowRight=true; ticks(3);
   check('takeoff has immediate steering and lift',!on()&&player.vy<0&&player.vx>0);
+  checkView('takeoff keeps the rig in normal view','out');
+  approach({gap:54});
+  p3.hints=true; money=0;
+  paydirt.pending={status:'ready'};
+  check('a finished pan adds no landing reminder',p3Town() && !p3Cue());
+  paydirt.held.topsoil=1;
+  check('a partial pan adds no landing reminder',!p3Cue());
   showMsg=original;
   return result;
 };

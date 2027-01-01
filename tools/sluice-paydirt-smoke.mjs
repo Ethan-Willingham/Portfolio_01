@@ -184,9 +184,11 @@ window.__paydirtSmoke = {
     }return counts;
   },
   layout:function(){
-    var deck=sluicePlatform(),rect=document.getElementById('game-canvas').getBoundingClientRect();
-    return {left:rect.left+(sluiceAnchorX()-cam.x)*worldScale,right:rect.left+(sluiceAnchorX()+WASH_RIGHT-cam.x)*worldScale,
-      top:rect.top+(deck.y-PLAYER_H-cam.y)*worldScale,sump:rect.top+(deck.y+washBed.sump-cam.y)*worldScale,
+    var rect=document.getElementById('game-canvas').getBoundingClientRect();
+    return {dx:(player.x+PLAYER_W/2-cam.x)*worldScale-viewW/2,
+      dy:(player.y+PLAYER_H/2-cam.y)*worldScale-viewH*CAMERA_SURFACE_FRAC,
+      normalZoom:worldScale===computeTargetWorldScale() && targetWorldScale===worldScale,
+      top:rect.top+(player.y-cam.y)*worldScale,feet:rect.top+(player.y+PLAYER_H-cam.y)*worldScale,
       controls:document.getElementById('gm-sluice-panel').getBoundingClientRect().top,
       buttons:Array.from(document.querySelectorAll('#gm-sluice-panel :is(button,input)')).filter(b=>b.getClientRects().length)
         .map(b=>b.id)};
@@ -534,13 +536,14 @@ async function layouts(mobile,reference) {
     const label=`${mobile?'phone':'desktop'}-${width}x${height}`;
     await size(width,height,mobile);
     await ev('document.getElementById("game-canvas").scrollIntoView({block:"center"})');
-    await sleep(550);
+    await until('((v)=>v.normalZoom && Math.abs(v.dx)<1 && Math.abs(v.dy)<1)(__paydirtSmoke.layout())',
+      'normal rig framing after resize on '+label);
     await shot('sluice-'+label);
     assert.deepEqual(await controlsReachable(),[],`reachable 44px controls ${label}`);
     const layout=await ev('__paydirtSmoke.layout()');
-    assert.ok(layout.left>=0 && layout.right<=width && layout.top>=0 && layout.sump<layout.controls,JSON.stringify(layout));
+    assert.ok(layout.top>=0 && layout.feet<layout.controls,JSON.stringify(layout));
     geometry.push(layout.buttons);
-    passed('controls clear the miner and all trays on '+label);
+    passed('controls clear the miner at normal zoom on '+label);
   }
   if(reference)assert.deepEqual(geometry,reference,'desktop and mobile present the same set of controls');
   return geometry;

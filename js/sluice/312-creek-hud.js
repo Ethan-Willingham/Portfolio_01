@@ -331,13 +331,13 @@
     if(down>253&&down<274&&upgrades.shieldLevel<2)return 'Heat at 270 m    ·    Fit a heat shield or keep a way home';
     if(!p3Town())return '';
     if(isMobile && p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
-    if(paydirt.pending && paydirt.pending.status==='ready')return 'Pan ready  ·  Land beside the sluice tank';
     if(valley&&valley.line&&p3.recall&&p3.hold>5)return (isMobile?'Journal → ':'M    ')+'Ride your line back to '+valley.line.d+' m';
     if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade())return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
     if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
     if(upgrades.drillLevel===1&&money>=shop.drill[1])return drillModel(2).name+'    ·    $'+shop.drill[1]+' at the store';
     if(player.fuel<maxFuel*.5&&down<=0)return (player.x<pumpPadRect().x?'→  ':'←  ')+'Free fuel at the pumps';
-    if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0)return sluiceGuide();
+    if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0 &&
+       (!paydirt.pending || paydirt.pending.status!=='ready'))return sluiceGuide();
     return '';
   }
   function p3BathHud() {

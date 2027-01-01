@@ -12,7 +12,6 @@
     p3.oreSales=MILL_TRADE;
     siphon.tank[0]=WASH_CAPACITY;
     money=1850; sluicePreviewLoad();
-    zoomMode='out';
     var deck=sluicePlatform();
     player.x=player.renderX=deck.x+deck.w*.5-PLAYER_W*.5;
     player.y=player.renderY=deck.y-PLAYER_H;
