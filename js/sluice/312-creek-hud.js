@@ -2,6 +2,7 @@
   // canvas for driving, dragging a visitor or firing the nozzle.
   var p3UI=null,p3El={},p3Tab='drill',p3LastHud=0,p3Choice='',p3Message='',p3LastBuoy=0;
   var p3HeldButtons = {};
+  var p3Guide = '';
   var p3Icons = {
     guard:'M12 2L3 5v6c0 5 5 9 9 11 4-2 9-6 9-11V5L12 2zm0 5v9M8 11h8',
     mark:'M2 4h5v4l9 7h6v4h-8L2 10z M4 14l8 6 M13 5h8l-3 4h-3z',
@@ -61,7 +62,8 @@
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide pearl bearing [N]" hidden>'+p3Icon('locate')+'<span></span></button></div>'+
-      '<div id="hc-cue"></div>'+watchControls()+
+      '<div id="hc-cue"><span id="hc-instruction"></span>'+
+      '<button type="button" id="hc-skip" data-hc="skip" title="Skip the opening tips" hidden>I’ve played before</button></div>'+watchControls()+
       '</div>'+
       '<div id="hc-warm"><div id="hc-steam">'+
       '<div class="hc-reading"><div><strong id="hc-litres"></strong><small>40 L min</small></div><i><u id="hc-level"></u></i></div>'+
@@ -162,7 +164,7 @@
     if (sluiceStationDOM && !sluiceStationDOM.log.hidden && k==='escape') {
       e.preventDefault(); sluiceFinds(true); return true;
     }
-    if (e.target && e.target.closest && e.target.closest('#gm-sluice-panel') &&
+    if (e.target && e.target.closest && e.target.closest('#gm-sluice-panel, #hc-skip') &&
         (k==='enter'||k===' ')) return true;
     if(k==='y'&&devMode&&e.shiftKey){
       e.preventDefault();
@@ -253,6 +255,12 @@
     if(key==='catalog'){p3Close();ledgerToggle();}
     if(key==='shop'&&atStoreCounter()){p3Close();enterShopFloor();}
     if(key==='hints'){p3.hints=!p3.hints;p3Open('book');}
+    if(key==='skip' && p3Guide==='dig'){
+      onboardingFinish();
+      p3Guide='';
+      p3El.cue.hidden=p3El.skip.hidden=true;
+      saveNow('skip-intro');
+    }
     if(key.indexOf('wind-')===0){p4CallWind(key==='wind-west'?-1:key==='wind-east'?1:0);p3Close();}
     if(key.indexOf('weather-')===0){p3Front(key.slice(8));p3Close();}
     if(key.indexOf('part-')===0){p3Tab=key.slice(5);p3Open('rig');}
@@ -270,10 +278,26 @@
     el.innerHTML=p3Icon('shell')+'<div><b>'+gain+'</b><small>'+(p3Loot.name?p3Loot.name+' shed the last stone':'Found in the old workings')+'</small></div>';
     el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit');
   }
+  function p3PumpTip() {
+    p3Guide='fuel';
+    return playerOnPumpPad()?'Stop here for free fuel':'Park on the stripes for free fuel';
+  }
+  function p3LowTank() {
+    return player.fuel<=maxFuel*.25;
+  }
   function p3FuelCue(home) {
-    if (!p3.hints || !home.low || lunarAltitude()>28) return '';
-    // A dry tank in the yard refills on its own once the tracks land.
-    if (p3Town() && player.y <= SKY_ROWS*TILE-PLAYER_H+3) return '';
+    if (!p3.hints || lunarAltitude()>28) return '';
+    // The estimated cost falls as the rig climbs. Keep the bearing for
+    // this trip until fuel arrives from the hose, a reserve or a recovery.
+    var returning=player.guideFuel!=null && player.fuel<=player.guideFuel;
+    var low=p3LowTank() || (home.low && !home.unknown);
+    var guide=!player.refueling && player.fuel<maxFuel && (low||returning);
+    player.guideFuel=guide?player.fuel:null;
+    if (player.refueling) return pumpCue();
+    if (guide) {
+      if (p3Town() && player.y+PLAYER_H<=SKY_ROWS*TILE+3) return p3PumpTip();
+      p3Guide='fuel';
+    } else if (!home.low) return '';
     var below = player.y >= SKY_ROWS*TILE+2;
     var reason = home.unknown ? 'Route unknown' : 'Low fuel';
     if (below && p3.recall) {
@@ -282,7 +306,8 @@
     }
     if (below && teleporters>0 && !isMobile) return reason+'   ·   T to teleport home';
     if (home.unknown) return 'Route unknown   ·   Journal → Get home';
-    var cost = '~'+home.percent+'% '+(home.digging?'via a cut':'to depot');
+    if (!home.needed) return 'Low fuel   ·   Head for the pumps';
+    var cost = '~'+home.percent+'% '+(home.digging?'via a cut':'to pumps');
     if (home.shortfall && !p3Town()) return cost+'   ·   Journal → Get home';
     return 'Head home   ·   '+cost;
   }
@@ -304,15 +329,18 @@
       'Scoop on   ·   F to drill   ·   Right click to dump and launch';
     if(!p3.hints)return '';
     var pad=pumpCue();
-    if(pad)return pad;
+    if(pad)return player.fuel<maxFuel && !player.refueling?p3PumpTip():pad;
     var down=(player.y+PLAYER_H)/TILE-SKY_ROWS;
     var haul=cargo.length||oilGallons;
     if(atStoreCounter()){
       var enter=isMobile?'Tap Store':gpConnected?'Y':'E';
       if(haul)return isMobile?'Tap Sell ore at the store':enter+'   Sell at the store';
-      if(player.fuel<maxFuel*.80)return 'Free fuel at the pumps  →';
+      if(player.fuel<maxFuel*.80)return p3PumpTip();
       return isMobile?'Tap Store to browse parts':enter+'   Station Store';
     }
+    // Keep the store's directions visible across the road to the bay.
+    if(!haul && player.fuel<maxFuel*.80 && onTownRoad() &&
+       player.x>DECK_CENTER_COL*TILE && player.x<pumpPadRect().x)return p3PumpTip();
     var clue=typeof valleyCue==='function' && valleyCue();
     if(clue)return isMobile?clue.replace(/^M +/,'Journal → '):clue;
     for(var i=0;i<hollowsSites.length;i++){
@@ -323,26 +351,95 @@
       var vein=world[drilling.r]&&world[drilling.r][drilling.c];
       if(vein&&cargoUnitValue(vein)>0)return oreQuote(vein);
     }
-    if(!p3.oreSales&&!p3.oldTown&&!haul){
+    if(!p3.oreSales&&!p3.oldTown&&!haul&&!tutorialDone&&!ONBOARD_SKIP){
       if(down<.3&&p3Town()){
         var atCut=Math.abs((player.x+PLAYER_W/2)/TILE-(sluiceShaftCol()+.5))<.55;
         if(!atCut)return '';
-        return isMobile?'Hold ↓ to dig · ↑ to fly':'Hold S to dig    ·    A / D to drive    ·    Space to fly';
+        p3Guide='dig';
+        return isMobile||gpConnected?'Hold ↓ to dig · ↑ to fly':'Hold S to dig    ·    A / D to drive    ·    Space to fly';
       }
       if(down>0&&down<3.8)return isMobile?'Keep holding ↓ to drill':'Keep holding S to drill';
     }
     if(down>188&&down<201&&!upgrades.heatLevel)return 'Ice at 200 m    ·    Fit a heated drill in town for $'+shop.heat[0];
     if(down>253&&down<274&&upgrades.shieldLevel<2)return 'Heat at 270 m    ·    Fit a heat shield or keep a way home';
     if(!p3Town())return '';
-    if(isMobile && p3.played<15 && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
+    if(isMobile && p3.played<15 && !tutorialDone && !ONBOARD_SKIP && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
     if(valley&&valley.line&&p3.recall&&p3.hold>5)return (isMobile?'Journal → ':'M    ')+'Ride your line back to '+valley.line.d+' m';
     if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade())return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
     if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
     if(upgrades.drillLevel===1&&money>=shop.drill[1])return drillModel(2).name+'    ·    $'+shop.drill[1]+' at the store';
-    if(player.fuel<maxFuel*.5&&down<=0)return (player.x<pumpPadRect().x?'→  ':'←  ')+'Free fuel at the pumps';
+    if(player.fuel<maxFuel*.5&&down<=0)return p3PumpTip();
     if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0 &&
        (!paydirt.pending || paydirt.pending.status!=='ready'))return sluiceGuide();
     return '';
+  }
+  // Use the current camera every frame, even though the text rail
+  // updates less often. The destination is the middle of the parking
+  // stripes, not the pump cabinet to their left.
+  function drawFuelGuide() {
+    if (!p3 || !p3.hints || p3Watch || p3Pane || bathFading || lunarActive || player.refueling || player.fuel>=maxFuel ||
+        onboardingObscured() || itemWheel.open || mobileLandscapeBlocked) return;
+    var pad=pumpPadRect();
+    var tx=(pad.x+pad.w/2-cam.x)*worldScale;
+    var ty=(DECK_ROW*TILE-cam.y)*worldScale;
+    var px=(player.x+PLAYER_W/2-cam.x)*worldScale;
+    var py=(player.y+PLAYER_H-cam.y)*worldScale;
+    var left=18, top=70, bottom=viewH-consoleHeight(true)-24;
+    var right=isMobile?DPAD_CX-DPAD_SIZE*.91-18:viewW-18;
+    var map=p3El.minimap;
+    var mapLeft=map && !map.hidden?viewW-parseFloat(map.style.width)-45:viewW;
+    var mapBottom=map && !map.hidden?parseFloat(map.style.height)+70:0;
+    // Keep the sign over the canopy when there's headroom. On short
+    // screens the open space inside the bay is a better fit.
+    var roof=ty-(PUMP_CANOPY+17)*worldScale-8;
+    var y=roof>=110 && (tx<mapLeft || roof>mapBottom+50)?roof:ty-10;
+    if (Math.abs(px-tx)<36*worldScale && Math.abs(py-ty)<PLAYER_H*worldScale)
+      y=Math.min(y,py-PLAYER_H*worldScale-10);
+    if (tx>=left && tx<=right && y>=110 && ty<=bottom+10 &&
+        (tx<mapLeft || y>mapBottom+50)) {
+      drawFuelArrow(tx,y,Math.PI/2);
+      return;
+    }
+    // Intersect the bearing from the tracks with the visible play area.
+    // Reserve the upper-right corner for the survey and the right edge
+    // for the steering pad, including on a zoomed-in phone.
+    var dx=tx-px,dy=ty-py;
+    var kx=dx>0?(right-px)/dx:dx<0?(left-px)/dx:Infinity;
+    var ky=dy>0?(bottom-py)/dy:dy<0?(top-py)/dy:Infinity;
+    var k=Math.max(0,Math.min(1,kx,ky));
+    if (dx>0 && px+k*dx>mapLeft && py+k*dy<mapBottom+16)
+      k=Math.max(0,(mapLeft-px)/dx);
+    drawFuelArrow(px+k*dx,py+k*dy,Math.atan2(dy,dx));
+  }
+
+  function drawFuelArrow(x,y,angle) {
+    var ux=Math.cos(angle),uy=Math.sin(angle);
+    var lift=combatReduceMotion?0:2+2*Math.sin(performance.now()*.005);
+    ctx.save();
+    // The legend stays upright when the pointer turns.
+    var offset=37+18*Math.abs(ux);
+    var bx=Math.round(Math.max(34,Math.min(viewW-34,x-ux*offset)));
+    var by=Math.round(y-uy*offset);
+    ctx.fillStyle='#152226';ctx.lineWidth=3;ctx.strokeStyle=BLD.outline;
+    roundRect(ctx,bx-30,by-11,60,22,4,true,true);
+    ctx.strokeStyle='#e9b765';ctx.lineWidth=1;ctx.stroke();
+    ctx.fillStyle='#ffce76';
+    ctx.fillRect(bx-23,by-6,8,12);ctx.fillRect(bx-24,by+5,10,2);
+    ctx.fillStyle='#152226';ctx.fillRect(bx-21,by-4,4,3);
+    ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(bx-15,by);ctx.lineTo(bx-13,by);
+    ctx.lineTo(bx-13,by+4);ctx.lineTo(bx-11,by+4);ctx.lineTo(bx-11,by-3);
+    ctx.lineTo(bx-14,by-6);ctx.stroke();
+    ctx.font='bold 12px '+UI_FONT;ctx.fillStyle='#fff0cf';
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('FUEL',bx+9,by+1);
+    ctx.translate(Math.round(x-ux*lift),Math.round(y-uy*lift));
+    ctx.rotate(angle);ctx.lineJoin='round';
+    ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-14,-12);ctx.lineTo(-14,-5);
+    ctx.lineTo(-23,-5);ctx.lineTo(-23,5);ctx.lineTo(-14,5);ctx.lineTo(-14,12);ctx.closePath();
+    ctx.strokeStyle=BLD.outline;ctx.lineWidth=4;ctx.stroke();
+    ctx.fillStyle='#ffc14e';ctx.fill();
+    ctx.fillStyle='#ffedaa';ctx.beginPath();ctx.moveTo(-2,0);ctx.lineTo(-13,-9);
+    ctx.lineTo(-13,-4);ctx.lineTo(-22,-4);ctx.lineTo(-22,0);ctx.fill();
+    ctx.restore();
   }
   function p3BathHud() {
     if (typeof bathDeskSync === 'function') bathDeskSync(false);
@@ -457,14 +554,16 @@
     // The descent often extends well beyond a single climb on diesel.
     // Keep usable fuel visible. A charged winch makes that trip optional.
     var winched=p3.recall&&p3.hold<=0&&player.y>SKY_ROWS*TILE+2;
-    var home=winched?{needed:0,low:fuel<15,unknown:false}:fuelHomeReading(),warn=p3FuelCue(home);
+    p3Guide='';
+    var home=winched?{needed:0,low:p3LowTank(),unknown:false}:fuelHomeReading(),warn=p3FuelCue(home);
     var tripLabel=winched?(isMobile?'Tap Return to winch home with cargo':'U to winch home with cargo'):home.unknown?'Return route unknown':home.needed>0 ?
       'About '+home.percent+'% to the depot'+(home.digging?' with digging':'')+
       (reserveFuel?' after reserves':''):'';
     a.homeFuel.hidden=home.unknown || home.needed<1 || lunarAltitude()>28;
     if(!a.homeFuel.hidden)a.homeFuel.style.left=Math.min(100,home.percent)+'%';
     a.fuel.parentNode.title=tripLabel;
-    p3Lit(a.fbar,home.low||fuel<15);p3Lit(a.fuel,home.low||fuel<15);p3Lit(a.hbar,hull<30);
+    var low=home.low||p3LowTank();
+    p3Lit(a.fbar,low);p3Lit(a.fuel,low);p3Lit(a.hbar,hull<30);
     var d=Math.floor((player.y+PLAYER_H-SKY_ROWS*TILE+.1)/TILE);
     p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');p3Text(a.depth.lastChild,(d<-1?-d:Math.max(0,d))+' m');
     var used=cargoUsed();
@@ -496,7 +595,9 @@
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
     var bearing=p3.signal?pearlBearing():'';a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
-    var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.cue,str);
-    a.cue.classList.toggle('fuel-warning',!!warn);
+    var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.instruction,str);
+    a.skip.hidden=p3Guide!=='dig';
+    a.cue.classList.toggle('opening',!a.skip.hidden);
+    a.cue.classList.toggle('fuel-warning',!!warn||p3Guide==='fuel');
     if(isMobile && str)a.tip.hidden=true;
   }

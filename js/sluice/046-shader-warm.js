@@ -765,6 +765,7 @@
     drawRadioPlate('Cargo full!', 'RIG', true, 1, 140);
     drawRadioPlate('Fly home to sell your haul.', 'TIP', false, 0.08, 210);
     drawRadioPlate('Fly home to sell your haul.', 'TIP', false, 0.25, 280);
+    drawFuelArrow(240, 160, -0.6);
     drawDamageFlash(0.55);
     drawDeathVeil(0.7, 0.35);
   }

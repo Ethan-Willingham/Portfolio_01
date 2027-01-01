@@ -14,6 +14,7 @@ function piece(file, from, to) {
 const c = vm.createContext({
   performance, player:{x:0,y:0}, upgrades:{fuelLevel:1,boosterLevel:1,drillLevel:1,heatLevel:0,vertLevel:0},
   p3:{hints:true,recall:0,hold:0}, isMobile:false, lunarAltitude:()=>0, p3Town:()=>false,
+  worldRainEnabled:false, p3Guide:'',
   SKY_ROWS:4, DECK_ROW:4, reserveFuel:0, teleporters:0, ORES:{}, playerTownIndex:()=>0,
   getLayerForRegion:d=>({requiresHeat:d>=200 && d<270})
 });
@@ -27,10 +28,11 @@ vm.runInContext([
   read('019-drill-profiles.js'),
   piece('050-input.js','function pumpPadRect','function playerOnPumpPad'),
   piece('070-collision-liquids.js','function tileAt','function getTileObj'),
+  piece('157-particle-rain.js','function rainDrillSpeed','function rainAddSoil'),
   piece('060-shop-logic.js','function drillBlockReason'),
   piece('040-init-resize-resolution.js','function getMaxFuel','function fallDamageForImpact'),
   piece('040-init-resize-resolution.js','var _ftsValue','/* ---- Resize ----'),
-  piece('312-creek-hud.js','function p3FuelCue','function p3Cue')
+  piece('312-creek-hud.js','function p3PumpTip','function p3Cue')
 ].join('\n'), c);
 const wall = {type:'bedrock',hp:999999}, rock = {type:'stone',hp:2};
 const drive = c.TILE * c.FUEL_DRAIN / 200;
@@ -78,6 +80,22 @@ place(hatch,100,23);
 const baseline=c.fuelHomeReading();
 assert.ok(baseline.low && !baseline.shortfall && baseline.percent>30 && baseline.percent<40);
 assert.match(c.p3FuelCue(baseline),/Head home/);
+assert.equal(c.p3Guide,'fuel','a deep trip can need the arrow above a quarter tank');
+const nearHome={needed:2,percent:4,low:false,unknown:false};
+c.p3Guide='';
+c.player.fuel-=1;
+assert.match(c.p3FuelCue(nearHome),/to pumps/);
+assert.equal(c.p3Guide,'fuel','the estimate falling on the way up keeps the destination');
+c.p3Guide='';
+c.player.fuel=c.maxFuel;
+assert.equal(c.p3FuelCue(nearHome),'','a refill ends the trip');
+c.player.fuel=c.maxFuel*.25;
+c.p3.hints=false;
+assert.equal(c.p3FuelCue(nearHome),'');
+assert.equal(c.p3Guide,'','Hide tips also hides the arrow');
+c.p3.hints=true;
+assert.match(c.p3FuelCue(nearHome),/to pumps/);
+assert.equal(c.p3Guide,'fuel','a quarter tank starts a new trip');
 c.player.fuel=55*.23;
 assert.ok(c.fuelHomeReading().shortfall);
 c.p3.recall=1;assert.match(c.p3FuelCue(c.fuelHomeReading()),/winch home/);
