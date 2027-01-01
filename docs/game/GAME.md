@@ -61,6 +61,12 @@ and upgrade the rig. The earth bin unlocks after $150 in ore sales. Each
 drilled or blasted dirt or stone tile adds one scoop. Full bins leave extra
 earth behind without using ore slots or blocking the drill.
 
+At the Ore counter, Buy fits the next drill, cargo bay or fuel tank for the
+price shown. The sale slip stays open, including any stacks you chose to keep.
+Use Workshop to compare drill tiers or browse other parts. Run
+`node tools/test-sluice-counter.cjs` with Playwright Core to check mouse, keyboard
+and touch purchases and reload the saved rig.
+
 The Moon shares the rig's fuel tank. Driving, drilling and firing the jets
 use fuel. Coasting and waiting are free. At 15% the gauge turns amber.
 Choose Go home, press U or use B on a controller to leave from any depth.

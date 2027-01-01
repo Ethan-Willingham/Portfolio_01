@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.33.0';
+  var GAME_VERSION = 'v33.34.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -91482,6 +91482,7 @@
   }
   function storeAction(key){
     if(key==='sell'){storeSale();return;}
+    if(key.indexOf('fit-')===0){storeFit(key);return;}
     if(key.indexOf('keep-')===0 && p3Pane==='counter'&&!storeTicket){
       var k=key.slice(5);
       if(storeKeep.has(k))storeKeep.delete(k);else storeKeep.add(k);
@@ -91546,20 +91547,51 @@
     var model=drillModel(lv);
     return (DRILL_TIME/model.speed+model.travel+model.pause).toFixed(2);
   }
-  function storeRack(){
-    var parts=p3Parts(),cards='';
-    ['drill','cargo','fuel'].forEach(function(id){
-      var item=parts.find(function(r){return r.id===id;});
-      var lv=item.level, next=Math.min(lv+1,item.top);
+  function storeRackParts(){
+    return p3Parts().filter(function(item){return ['drill','cargo','fuel'].includes(item.id);});
+  }
+  function storeFitKey(item){
+    return 'fit-'+item.id+'-'+(item.level+1);
+  }
+  function storeFit(key){
+    if(p3Pane!=='counter')return;
+
+    var item=storeRackParts().find(function(row){return storeFitKey(row)===key;});
+    if(!item||!p3Install(item))return;
+    var name=item.id==='drill'?drillModel(item.level+1).name:item.name;
+    p3Message=name+' installed for '+p3Price(item)+'.';
+    var d=p3El.desk;
+    d.querySelector('[data-store-cash]').textContent=cargoPrice(money);
+
+    storePaintRack();
+    storePrice();
+    var next=d.querySelector('button:enabled [data-part="'+item.id+'"]');
+    (next?next.parentElement:d.querySelector('[data-hc="close-shop"]')).focus({preventScroll:true});
+  }
+  function storePaintRack(){
+    var rack=p3El.desk.querySelector('.store-rack');
+    rack.innerHTML='<small>Rig upgrades</small>'+storeRackParts().map(function(item){
+      var id=item.id,lv=item.level,next=Math.min(lv+1,item.top);
       var label=id==='drill'?drillModel(next).name:item.name;
-      var stat=id==='drill'?storeSeconds(lv)+' → '+storeSeconds(next)+' s / m':item.stat.split('   /')[0];
-      cards+='<button data-hc="part-'+id+'"><canvas data-part="'+id+'" width="88" height="88"></canvas><span><b>'+label+'</b><em>'+(lv===next?'Fully upgraded':stat)+'</em></span>'+
-        '<strong class="'+(money>=item.price?'ready':'')+'">'+(lv===next?'Fitted':p3Price(item))+'</strong>'+p3Icon('arrow')+'</button>';
+      var stat=id==='drill'?storeSeconds(lv)+' → '+storeSeconds(next)+' s/m':item.stat.split('   /')[0];
+      var ready=p3CanInstall(item),price=p3Price(item);
+      var action=ready?'Buy '+price:price;
+      if(money>0&&money<item.price)action+='<em>'+cargoPrice(item.price-money)+' short</em>';
+      return '<button data-hc="store-'+storeFitKey(item)+'"'+(ready?'':' disabled')+'>'+
+        '<canvas data-part="'+id+'" width="88" height="88" aria-hidden="true"></canvas>'+
+        '<span><b>'+label+'</b><em>'+(lv===next?'Fully upgraded':stat)+'</em></span><strong>'+action+'</strong></button>';
+    }).join('');
+    rack.querySelectorAll('[data-part]').forEach(function(el){
+      var saved=ctx,part=el.dataset.part;
+      try{
+        ctx=el.getContext('2d');
+        drawUpgradeIconBig(part,44,44,83,Math.min(shop[part].length,upgrades[part+'Level']+1));
+      }finally{ctx=saved;}
     });
-    return '<div class="store-rack"><small>Workshop</small>'+cards+'</div>';
   }
   function storeNote(){
     if(!atStoreCounter())return '';
+    if(p3Message&&storeTicket&&storeTicket.opened)return p3Message+'   ·   '+(storeTicket.opened==='bath'?'Bathhouse':'Sluice')+' open';
     if(storeTicket&&storeTicket.opened==='bath')return 'Bathhouse open   ·   '+(isMobile?'Tap Baths':'Press V')+' to visit.';
     if(storeTicket&&storeTicket.opened==='mill')return upgrades.scoopLevel?
       'Sluice open   ·   Scoop 30 L of pond water and land beside the high tank left of town.':
@@ -91598,7 +91630,7 @@
     var caption=empty?'Buying today':storeTicket?'Sale receipt':'Your haul';
     var detail=empty?'per piece':storeTicket?'Day '+p3.day:'Uncheck to keep';
     return '<div class="store-counter"><div class="store-load"><div class="store-sheet"><small>'+caption+'<span>'+detail+'</span></small><div class="store-rows">'+list+'</div>'+action+'</div></div>'+
-      storeRack()+'</div><div class="store-note" role="status">'+storeNote()+'</div>';
+      '<div class="store-rack"></div></div><div class="store-note" role="status"></div>';
   }
   function storePrice(){
     var price=0,ore=0,d=p3El.desk;
@@ -91610,17 +91642,15 @@
         if(b.dataset.hc!=='store-keep-oil')ore+=Number(b.dataset.value);
       }
     });
-    var btn=d.querySelector('[data-hc="store-sell"]');
+    var btn=d.querySelector('[data-hc="store-sell"]'),note=d.querySelector('.store-note');
     if(btn){
       btn.disabled=!atStoreCounter()||!price;
-      var note=d.querySelector('.store-note');
-      if(atStoreCounter()&&price){
-        var unlock=!bathsOpenForTrade()&&ENABLE_BATH&&p3.oreSales+ore>=BATH_TRADE?'bathhouse':
-          !millOpenForTrade()&&p3.oreSales+ore>=MILL_TRADE?'sluice':'';
-        note.textContent=[p3Message,unlock?'Reopens the '+unlock:''].filter(Boolean).join('   ·   ');
-      }else note.textContent=storeNote();
       btn.textContent=price?'Sell for '+cargoPrice(price):'Select ore to sell';
     }
+    if(!btn||btn.disabled){note.textContent=storeNote();return;}
+    var unlock=!bathsOpenForTrade()&&ENABLE_BATH&&p3.oreSales+ore>=BATH_TRADE?'bathhouse':
+      !millOpenForTrade()&&p3.oreSales+ore>=MILL_TRADE?'sluice':'';
+    note.textContent=[p3Message,unlock?'Reopens the '+unlock:''].filter(Boolean).join('   ·   ');
   }
   function storePaint(page){
     var d=p3El.desk,rows=page==='counter'?(storeTicket?storeTicket.rows:storeRows()):[];
@@ -91629,21 +91659,19 @@
       var i=Number(el.dataset.specimen),type=['coal','copper','iron'][i];
       cargoDrawSample(el,rows[i]||{type:type,specimenIndex:ledgerOreList().indexOf(type)});
     });
-    d.querySelectorAll('[data-stock],[data-part],.store-front').forEach(function(el){
-      var saved=ctx,part=el.dataset.part;
+    d.querySelectorAll('[data-stock],.store-front').forEach(function(el){
+      var saved=ctx;
       try{
         ctx=el.getContext('2d');
         if(el.classList.contains('store-front')){
           ctx.translate(78-townStationCol(0)*TILE-TILE/2,143-DECK_ROW*TILE);
           drawStationContent(0);
-        }else if(part){
-          drawUpgradeIconBig(part,44,44,83,Math.min(shop[part].length,upgrades[part+'Level']+1));
         }else{
           stock[Number(el.dataset.stock)].icon(el.width/2,el.height/2,el.width*.92);
         }
       }finally{ctx=saved;}
     });
-    if(page==='counter')storePrice();
+    if(page==='counter'){storePaintRack();storePrice();}
     if(page==='exhaust')storeExhaustStart(stock[storeShelf].exhaust);
   }
 
@@ -91694,13 +91722,15 @@
   function p3Price(row) {
     return row.level>=row.top?'Fitted':'$'+row.price.toLocaleString('en-US')+(row.shells?' + '+row.shells+' shell'+(row.shells===1?'':'s'):'');
   }
-  function p3Buy() {
-    var item=p3Parts().find(function(i){return i.id===p3Tab;});
-    if(p3Pane!=='rig'||!item||storeSealed(item.id)||!atStoreCounter()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
 
-    if(p3Tab==='drill'&&p3DrillViewed!==item.level+1)return;
+  function p3CanInstall(item) {
+    return !storeSealed(item.id) && item.level<item.top && money>=item.price && p3.shells>=item.shells && atStoreCounter();
+  }
+  function p3Install(item) {
+    if(!p3CanInstall(item))return false;
+    var id=item.id;
     money-=item.price;p3.shells-=item.shells;
-    if(p3Tab==='pump'){
+    if(id==='pump'){
       p3.pump++;
       siphon.capacity=P3_TANK_CAPACITIES[p3.pump];
       if(p3.pump===1){
@@ -91709,12 +91739,20 @@
       }
       if(!p3Jet.armed)p3ToggleJet(true);
       p3Jet.cooling=p3.pump===2;
-    } else if(p3Tab==='recall'||p3Tab==='signal')p3[p3Tab]=1;
+    } else if(id==='recall'||id==='signal')p3[id]=1;
     else {
-      upgrades[(p3Tab==='oil'?'pump':p3Tab)+'Level']++;
+      upgrades[(id==='oil'?'pump':id)+'Level']++;
       maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();
     }
     sfxPlay('ui-confirm');saveNow('outfit');
+    return true;
+  }
+  function p3Buy() {
+    if(p3Pane!=='rig')return;
+    var item=p3Parts().find(function(i){return i.id===p3Tab;});
+
+    if(!item || (item.id==='drill'&&p3DrillViewed!==item.level+1))return;
+    if(!p3Install(item))return;
     if(item.id==='drill'){
       var level=upgrades.drillLevel;
       p3Message=drillModel(level).name+' installed. '+storeSeconds(item.level)+' → '+storeSeconds(level)+' s/m in topsoil.';
@@ -92045,7 +92083,7 @@
     var shells=bathsOpenForTrade()||p3.shells?p3Icon('shell')+p3.shells:'';
     var footerStatus=!saveLastOk?'Save failed':(trading||page==='earth')?'':GAME_VERSION;
     var front=trading?'<canvas class="store-front" width="156" height="148" aria-hidden="true"></canvas>':'';
-    p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2><span>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
+    p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2><span data-store-cash>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
       (trading?storeTabs(page):'')+inner+'<footer>'+nav+(footerStatus?'<span>'+footerStatus+'</span>':'')+'</footer></div>';
     if(trading)storePaint(page);
     if(page==='earth'){

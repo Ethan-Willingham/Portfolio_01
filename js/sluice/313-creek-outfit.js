@@ -46,13 +46,15 @@
   function p3Price(row) {
     return row.level>=row.top?'Fitted':'$'+row.price.toLocaleString('en-US')+(row.shells?' + '+row.shells+' shell'+(row.shells===1?'':'s'):'');
   }
-  function p3Buy() {
-    var item=p3Parts().find(function(i){return i.id===p3Tab;});
-    if(p3Pane!=='rig'||!item||storeSealed(item.id)||!atStoreCounter()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
-    // Inspecting a future head never authorises a different purchase.
-    if(p3Tab==='drill'&&p3DrillViewed!==item.level+1)return;
+  // The counter and Workshop quote the same stock and fit one level at a time.
+  function p3CanInstall(item) {
+    return !storeSealed(item.id) && item.level<item.top && money>=item.price && p3.shells>=item.shells && atStoreCounter();
+  }
+  function p3Install(item) {
+    if(!p3CanInstall(item))return false;
+    var id=item.id;
     money-=item.price;p3.shells-=item.shells;
-    if(p3Tab==='pump'){
+    if(id==='pump'){
       p3.pump++;
       siphon.capacity=P3_TANK_CAPACITIES[p3.pump];
       if(p3.pump===1){
@@ -61,12 +63,20 @@
       }
       if(!p3Jet.armed)p3ToggleJet(true);
       p3Jet.cooling=p3.pump===2;
-    } else if(p3Tab==='recall'||p3Tab==='signal')p3[p3Tab]=1;
+    } else if(id==='recall'||id==='signal')p3[id]=1;
     else {
-      upgrades[(p3Tab==='oil'?'pump':p3Tab)+'Level']++;
+      upgrades[(id==='oil'?'pump':id)+'Level']++;
       maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();
     }
     sfxPlay('ui-confirm');saveNow('outfit');
+    return true;
+  }
+  function p3Buy() {
+    if(p3Pane!=='rig')return;
+    var item=p3Parts().find(function(i){return i.id===p3Tab;});
+    // Inspecting a future head never authorises a different purchase.
+    if(!item || (item.id==='drill'&&p3DrillViewed!==item.level+1))return;
+    if(!p3Install(item))return;
     if(item.id==='drill'){
       var level=upgrades.drillLevel;
       p3Message=drillModel(level).name+' installed. '+storeSeconds(item.level)+' → '+storeSeconds(level)+' s/m in topsoil.';
@@ -397,7 +407,7 @@
     var shells=bathsOpenForTrade()||p3.shells?p3Icon('shell')+p3.shells:'';
     var footerStatus=!saveLastOk?'Save failed':(trading||page==='earth')?'':GAME_VERSION;
     var front=trading?'<canvas class="store-front" width="156" height="148" aria-hidden="true"></canvas>':'';
-    p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2><span>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
+    p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2><span data-store-cash>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
       (trading?storeTabs(page):'')+inner+'<footer>'+nav+(footerStatus?'<span>'+footerStatus+'</span>':'')+'</footer></div>';
     if(trading)storePaint(page);
     if(page==='earth'){

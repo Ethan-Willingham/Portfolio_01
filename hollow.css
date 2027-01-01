@@ -955,13 +955,15 @@
 #hc .store-rack {padding:30px 22px 20px;display:flex;flex-direction:column;gap:10px;border-left:1px solid #72837844}
 #hc .store-rack small {color:#c1d1c6;padding-bottom:5px}
 #hc .store-rack button {display:flex;gap:12px;text-align:left;justify-content:flex-start;flex:1 0 72px;background:var(--metal);border:1px solid #75837b6e;box-shadow:var(--sh);padding:8px 13px 8px 9px}
-#hc .store-rack button:hover {filter:brightness(1.18);border-color:var(--a)}
+#hc .store-rack button:enabled:hover {filter:brightness(1.12);border-color:var(--a)}
+#hc .store-rack button:enabled:active {transform:translateY(1px)}
+#hc .store-rack button:disabled {opacity:1;color:var(--t)}
 #hc .store-rack canvas {width:59px;height:59px;background:#101b1f;border:1px solid #566260aa;border-radius:3px;flex:none}
 #hc .store-rack b {font-size:15px}
 #hc .store-rack em {display:block;font-size:12px;color:#b9cfca;margin-top:6px;font-weight:400}
-#hc .store-rack strong {margin-left:auto;color:var(--a);font-size:16px}
-#hc .store-rack strong.ready {color:var(--g)}
-#hc .store-rack svg {width:14px;color:var(--t)}
+#hc .store-rack strong {margin-left:auto;flex:none;text-align:right;white-space:nowrap;color:var(--a);font-size:15px}
+#hc .store-rack strong em {margin-top:3px}
+#hc .store-rack button:enabled strong {color:var(--ink);background:linear-gradient(#ffdd95,#e0a653);padding:10px 12px;border-radius:4px;box-shadow:var(--sh)}
 #hc .store-note:empty {display:none}
 #hc .store-note {color:#d7e6df;background:#111c20;flex:none;border-top:1px solid #50615d80;font-size:13px;text-align:center;padding:14px 9px}
 #hc .store-stock-art {display:block;width:120px;height:120px;margin:0 auto 24px;image-rendering:pixelated}
@@ -1012,13 +1014,18 @@
   #hc .store-rack button {gap:8px;padding:6px;flex-basis:58px}
   #hc .store-rack b,#hc .store-rows button {font-size:12px}
   #hc .store-rack em,#hc .store-rows em {font-size:10px}
-  #hc .store-rack svg {display:none}
+  #hc .store-rack strong {font-size:12px}
+  #hc .store-rack button:enabled strong {padding:7px}
   #hc .store-rows button {gap:4px}
   #hc .store-rows canvas {width:30px;height:30px}
   #hc .store-rows strong {font-size:13px;min-width:36px}
 }
-@container(max-width:586px){
+@container(max-width:539px){
   #hc .store-counter {display:block}
+}
+@container(max-width:586px){
+  #hc .store-rack button {gap:5px;padding-inline:4px}
+  #hc .store-rack button:enabled strong {padding-inline:5px}
   #hc .trading .store-tabs {gap:0;padding:0}
   #hc .trading .store-tabs button {font-size:11px;padding:0 5px}
   #hc .trading header h2 {font-size:17px}
@@ -1035,6 +1042,7 @@
   #hc .store-rack {gap:4px}
   #hc .store-rack button {padding-block:2px;flex-basis:43px}
   #hc .store-rack canvas {width:38px;height:38px}
+  #hc .store-rack button:enabled strong {padding-block:6px}
   #hc .store-rack em {margin-top:1px}
   #hc .store-sheet small {padding-bottom:4px;font-size:11px}
   #hc .store-rows {min-height:76px;height:76px;margin:2px 0}
@@ -1061,6 +1069,18 @@
   #hc #hc-desk .earth-amount :is(input,button) {height:44px}
   #hc #hc-desk .trading .store-rack button {white-space:normal}
   #hc #hc-desk .trading .store-rows {min-height:88px}
+}
+/* Keep the three upgrades and the sale total in reach with the phone bars up.
+   The receipt message shares the bottom row with the navigation. */
+@media (max-height:390px) {
+  @container (min-width:540px) {
+    #hc .trading.counter {display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto minmax(0,1fr) auto}
+    #hc .counter :is(header,.store-tabs,.store-counter) {grid-column:1/-1}
+    #hc .counter footer {grid-area:4/1}
+    #hc .counter .store-note {display:grid;place-items:center;grid-area:4/2;background:#172125;border-color:var(--l);padding:3px 8px}
+    #hc .counter :is(.store-rack,.store-load,.store-sheet) {padding-block:6px}
+    #hc #hc-desk .counter .store-rows {min-height:44px;height:44px}
+  }
 }
 @container(max-width:675px) {
   #hc #hc-desk .trading .store-rack button {white-space:normal}
