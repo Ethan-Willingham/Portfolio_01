@@ -78,8 +78,13 @@
       }
       f.awake = 14;
     }
+    // A cross-draft sweeps the steam toward the left-hand shutter.
+    // Use world units so the coarser phone grid feels the same pull.
+    var open = typeof bathVentOpening === 'function' ? bathVentOpening() : 0;
+    var pull = 1 - Math.exp(-dt * 2.8 * open);
     for (var i = 0; i < n; i++) {
       if (f.solid[i]) { f.u[i] = f.v[i] = f.mist[i] = f.heat[i] = 0; continue; }
+      if (open) f.u[i] += (-open * 148 / f.cell - f.u[i]) * pull;
       var airWarmth = f.heat[i] / Math.max(0.0001, f.mist[i]) / 0.12;
       var vaporShare = Math.min(1, f.mist[i] * 12);
       f.v[i] -= Math.min(120, airWarmth * 600 / 293.15) * vaporShare * dt / f.cell;
@@ -125,7 +130,7 @@
     f.u0.set(f.u); f.v0.set(f.v); f.mist0.set(f.mist); f.heat0.set(f.heat);
     bathVaporAdvect(f.u, f.u0, f, dt, Math.exp(-dt * 0.16));
     bathVaporAdvect(f.v, f.v0, f, dt, Math.exp(-dt * 0.16));
-    bathVaporAdvect(f.mist, f.mist0, f, dt, Math.exp(-dt * 0.32));
+    bathVaporAdvect(f.mist, f.mist0, f, dt, Math.exp(-dt * (0.32 + .6 * open)));
     bathVaporAdvect(f.heat, f.heat0, f, dt, Math.exp(-dt * 0.8));
     f.awake -= dt; f.steps++; f.dirty = true;
   }

@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.30.1';
+  var GAME_VERSION = 'v33.31.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -18524,6 +18524,7 @@
     });
     if(roomForSign)bathInteriorNameboard(c,mid,floor-56,.80);
     if(typeof bathWallDetails==='function')bathWallDetails(c,curve,295,floor,glassTop,glassHeight);
+    bathVentDraw(c, bathVentWall(), bathHand.target === 'vent');
 
     var tap = bathTapPoint(), tapX = tap.x, tapY = tap.y;
     c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = BLD.outline; c.lineWidth = 12;
@@ -21200,7 +21201,7 @@
       flowOut: new Float64Array(72), flowEnergy: new Float64Array(72),
       surface: new Float32Array(12), surfaceCell: new Int16Array(12), covered: new Uint8Array(12),
       evapCredit: new Float64Array(12), steamRate: new Float32Array(12),
-      gpu: new Float32Array(296), vapor: [],
+      gpu: new Float32Array(296), vapor: [], ventMist: 0, ventFlow: 0, trend: 0, damper: 0,
       sampleT: 0, sampleWater: -1, insideLast: false, simAcc: 0, elapsed: 0,
       copper: new Float64Array(12), flue: new Float64Array(24), exhaustKJ: 0, draft: 0, flueTravel: 0, copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
       inputKJ: 0, inletKJ: 0, outflowKJ: 0, airLossKJ: 0, latentKJ: 0, vaporSensibleKJ: 0, inputKW: 0, migrationC: 0,
@@ -21491,6 +21492,20 @@
     for (col = 0; col < 12; col++) t.copperC += strip[col];
     t.copperC /= 12;
   }
+  function bathVentOpening() {
+    return typeof p3 !== 'undefined' && p3 ? p3.vent || 0 : 0;
+  }
+  function bathVentFlow() { return bathThermal.ventFlow; }
+
+
+
+  function bathVentStep(t, dt, evaporated) {
+    t.ventMist = t.ventMist * Math.exp(-dt / 2.8) + evaporated;
+    var open = bathVentOpening();
+    var plume = open * (1 - Math.exp(-t.ventMist / .048));
+    t.ventFlow += (plume - t.ventFlow) * (1 - Math.exp(-dt / (plume > t.ventFlow ? .22 : .85)));
+    if (t.ventFlow < .0001 && !plume) t.ventFlow = 0;
+  }
   function bathThermalStep(dt) {
     var t = bathThermal, bed = hearthBeds.boiler;
     var reportedKW = Number(bed.thermalKW);
@@ -21506,22 +21521,19 @@
 
 
 
-
-    var manual = typeof p3 !== 'undefined' && p3 && p3.vent;
+    var open = bathVentOpening();
     var serving = typeof bathGuests !== 'undefined' && bathGuests.some(function (g) { return !g.paid; });
     t.damper = serving ? Math.min(1, Math.max(0, (t.meanC - 41) / 3)) : 0;
-    if (manual || t.damper > 0) {
-      if(t.meanC<=38) p3.vent=false;
-      else {
-        var ventK=1-Math.exp(-(manual ? 0.09 : 0.043*t.damper)*dt);
-        var shellLoss=Math.max(0,t.copperC-20)*BATH_COPPER_CAPACITY*ventK;
-        t.copperC-=shellLoss/BATH_COPPER_CAPACITY;
-        for (var ci = 0; ci < 12; ci++) t.copper[ci] -= (t.copper[ci] - 20) * ventK;
-        t.airLossKJ+=shellLoss;
-        for(var vi=0;vi<t.energy.length;vi++){
-          var ventLoss=Math.max(0,t.energy[vi])*ventK;
-          t.energy[vi]-=ventLoss;t.airLossKJ+=ventLoss;
-        }
+    var autoRate = .043 * t.damper;
+    if (open || autoRate) {
+      var ventK = 1 - Math.exp(-(autoRate + open * (.09 - autoRate)) * dt);
+      var shellLoss = Math.max(0, t.copperC - 20) * BATH_COPPER_CAPACITY * ventK;
+      t.copperC -= shellLoss / BATH_COPPER_CAPACITY;
+      for (var ci = 0; ci < 12; ci++) t.copper[ci] -= (t.copper[ci] - 20) * ventK;
+      t.airLossKJ += shellLoss;
+      for (var vi = 0; vi < t.energy.length; vi++) {
+        var ventLoss = Math.max(0, t.energy[vi]) * ventK;
+        t.energy[vi] -= ventLoss; t.airLossKJ += ventLoss;
       }
     }
     t.steamRate.fill(0);
@@ -21536,13 +21548,15 @@
 
       var draft = Math.min(1, Math.max(0, (temperature - 28) / 10));
       var evaporate = t.covered[c] ? 0 : (0.0004 * Math.pow(Math.max(0, temperature - 28) / 12, 2) +
-        draft * (0.001 + (bed.air || 0) * 0.0006)) * dt;
+        draft * (0.001 + (bed.air || 0) * 0.0006 + open * .0009)) * dt;
       var overBoil = Math.max(0, t.energy[s] - t.capacity[s] * 80);
       evaporate += overBoil / 2257;
       evaporate = Math.min(evaporate, t.energy[s] / 2257, t.water[s] * 0.01 * 0.05);
       t.evapCredit[c] = Math.min(0.25, t.evapCredit[c] + evaporate);
     }
+    var before = t.evaporatedKg;
     bathThermalEvaporate();
+    bathVentStep(t, dt, t.evaporatedKg - before);
     var energy = 0;
     for (var n = 0; n < 72; n++) {
 
@@ -21554,7 +21568,11 @@
       t.temperature[ti] = t.capacity[ti] > 0 ? 20 + t.energy[ti] / t.capacity[ti] : 20;
       energy += t.energy[ti];
     }
-    t.meanC = t.totalCapacity > 0 ? 20 + energy / t.totalCapacity : 20;
+
+
+    var mean = t.totalCapacity > 0 ? 20 + energy / t.totalCapacity : 20;
+    t.trend = t.totalCapacity > 0 ? t.trend + ((mean - t.meanC) / dt - t.trend) * (1 - Math.exp(-dt / .45)) : 0;
+    t.meanC = mean;
     bathHeat = Math.max(0, Math.min(80 / 28, (t.meanC - 20) / 28));
   }
   function bathThermalEvaporate() {
@@ -21633,6 +21651,7 @@
 
     if (!bathMode && !t.enabled && bathWater <= 0 && !pending &&
         !(bed.thermalKW > 0) && t.copperC <= 20 && t.meanC <= 20 && t.migrationC <= 20 && !t.flue.some(function (e) { return e > 0; })) {
+      t.ventFlow = t.ventMist = t.trend = 0;
       t.sampleT = 0; t.sampleWater = bathWater; bathThermalUpload(); return;
     }
     t.sampleT -= dt;
@@ -22386,8 +22405,13 @@
       }
       f.awake = 14;
     }
+
+
+    var open = typeof bathVentOpening === 'function' ? bathVentOpening() : 0;
+    var pull = 1 - Math.exp(-dt * 2.8 * open);
     for (var i = 0; i < n; i++) {
       if (f.solid[i]) { f.u[i] = f.v[i] = f.mist[i] = f.heat[i] = 0; continue; }
+      if (open) f.u[i] += (-open * 148 / f.cell - f.u[i]) * pull;
       var airWarmth = f.heat[i] / Math.max(0.0001, f.mist[i]) / 0.12;
       var vaporShare = Math.min(1, f.mist[i] * 12);
       f.v[i] -= Math.min(120, airWarmth * 600 / 293.15) * vaporShare * dt / f.cell;
@@ -22433,7 +22457,7 @@
     f.u0.set(f.u); f.v0.set(f.v); f.mist0.set(f.mist); f.heat0.set(f.heat);
     bathVaporAdvect(f.u, f.u0, f, dt, Math.exp(-dt * 0.16));
     bathVaporAdvect(f.v, f.v0, f, dt, Math.exp(-dt * 0.16));
-    bathVaporAdvect(f.mist, f.mist0, f, dt, Math.exp(-dt * 0.32));
+    bathVaporAdvect(f.mist, f.mist0, f, dt, Math.exp(-dt * (0.32 + .6 * open)));
     bathVaporAdvect(f.heat, f.heat0, f, dt, Math.exp(-dt * 0.8));
     f.awake -= dt; f.steps++; f.dirty = true;
   }
@@ -22490,9 +22514,10 @@
     var a=bathWeather, warm=bathLimit((bathThermalTemperature()-21)/26,0,1);
     var cold=rain.climate && rain.climate.kind==='snow';
     a.clock+=dt;a.snow=bathLimit(a.snow+dt*(cold&&weather.pcp>.05?weather.pcp*.13:-.008),0,1);
-    a.damp+=((.12+warm*.82)-a.damp)*(1-Math.exp(-dt*.24));
+    var open=bathVentOpening();
+    a.damp+=((.12+warm*.82*(1-.8*open))-a.damp)*(1-Math.exp(-dt*(.24+open*.8)));
     a.fire+=((Math.min(1,hearthBeds.boiler.thermalKW*.85))-a.fire)*(1-Math.exp(-dt*3));
-    var breeze=Math.sin(a.clock*1.9)*.04+Math.sin(a.clock*.75)*.06+(p3 && p3.vent ? .42 : 0);
+    var breeze=Math.sin(a.clock*1.9)*.04+Math.sin(a.clock*.75)*.06+open*.42;
     var stirring=bathTool.mode==='stir'||bathHand.target==='paddle';
     a.splash+=((stirring||bathTap.left||bathTool.spraying?1:.05)-a.splash)*(1-Math.exp(-dt*3));
     a.flutter+=((breeze+a.splash*.11-a.swing)*13-a.flutter*3.5)*dt;a.swing+=dt*a.flutter;
@@ -23003,6 +23028,12 @@
     else if(!guest){
       target=bathBellAt(w)?'bell':bathLoftHit(w);
       if(!target && bathPlayDown(w,id))target='toy';
+      if(!target && bathVentAt(w)){
+        target='vent';
+        var box=bathVentWall();
+        h.start=bathVentOffset(w.x,box);
+        bathVentSlide(w.x,box,h.start);
+      }
     }
     if(!target)return false;
     h.target=target;h.id=id;
@@ -23031,6 +23062,8 @@
     var k=h.target;
     if(k==='fire'){
       if(up)hearthTendUp(hearthCSSPoint(e),id);else hearthTendMove(hearthCSSPoint(e),id);
+    }else if(k==='vent'){
+      bathVentSlide(w.x,bathVentWall(),h.start);
     }else if(k==='bell'){
       if(up && (!h.moved || !h.rang)) {
         bathBellStrike(h.moved ? (w.x<h.x0 ? -3.6 : 3.6) : 2.4,0);
@@ -23046,7 +23079,7 @@
     }
     if(up) {
       h.id=null;h.target='';h.show=false;
-      if(k!=='fire')saveNow('bath-play');
+      if(k!=='fire' && k!=='vent')saveNow('bath-play');
     }
     return true;
   }
@@ -23131,6 +23164,7 @@
     if(lever==='door')return 'Turn the round vent under the coals to change how fast they burn.';
     var g=bathGuestAt(w.x,w.y);
     if(g)return p3Name(g.s.id)+' · '+bathTrait(g)+' · '+bathMood(g)+'. Drag and release to toss.';
+    if(bathVentAt(w))return 'Slide the brass handle right to cool the bath. Slide left to keep the heat in.';
     if(bathBellAt(w))return p3InviteCandidate() ? 'Ring to welcome '+p3Name(p3InviteCandidate().id)+'.' : 'Toss a guest at the bell to record a trick.';
     var k=bathLoftHit(w)||bathPlayDown(w,null,true);
     if(k==='cold'||k==='falls')return 'Drag the rim to slide the pool. Tap to '+(!bathLofts[k].count?'fill it.':bathLofts[k].open?'close the gate.':'drain it into the bath.');
@@ -24493,6 +24527,162 @@
     c.beginPath();c.moveTo(-7,0);c.lineTo(6,0);c.moveTo(1,-5);c.lineTo(6,0);c.lineTo(1,5);
     bathPlayStroke(c,bathWater>500?'#b7ffea':'#dda561',3);
     c.restore();
+  }
+
+
+  var bathVentSave = 0, bathVentTickAt = 0;
+  function bathVentSet(percent) {
+    if (!p3 || !bathMode || bathFading || gamePaused || mobileLandscapeBlocked ||
+        bathDesk || hearthHand.rack || hearthHand.silos || !Number.isFinite(percent)) return;
+    var level = Math.round(Math.min(100, Math.max(0, percent)));
+    var last = Math.round(bathVentOpening() * 100);
+    if (last === level) return;
+    p3.vent = level / 100;
+    bathVentSync();
+
+    var stop = !level || level === 100, now = performance.now();
+    if (stop || (Math.floor(level / 20) !== Math.floor(last / 20) && now > bathVentTickAt)) {
+      bathVentTickAt = now + 85;
+      sfxPlay('metal-latch', {gain:stop ? .26 : .09, rate:stop ? .82 : 1.13 + .16 * p3.vent});
+      if (typeof _hapPulse === 'function') _hapPulse(.05, stop ? .26 : .09, stop ? 24 : 12);
+    }
+    var owner = p3;
+    clearTimeout(bathVentSave);
+    bathVentSave = setTimeout(function () {
+      if (p3 === owner) saveNow('bath-vent');
+    }, 350);
+  }
+  function bathVentWall() {
+    return {x:417, y:BATH_FLOORS[0].fr * TILE - 93, w:212, h:58};
+  }
+  function bathVentAt(p) {
+    var box = bathVentWall();
+    return p.x >= box.x && p.x <= box.x + box.w &&
+      Math.abs(p.y - box.y - box.h / 2) <= Math.max(box.h / 2, 22 / worldScale);
+  }
+  function bathVentOffset(x, box) {
+    var delta = x - box.x - box.h * .5 - (box.w - box.h) * bathVentOpening();
+    return Math.abs(delta) < box.h * .39 ? delta : 0;
+  }
+  function bathVentSlide(x, box, offset) {
+    if (box.w > box.h) bathVentSet((x - box.x - box.h * .5 - offset) * 100 / (box.w - box.h));
+  }
+  function bathVentDraw(c, box, active) {
+    var scale = box.h / 40, w = box.w / scale, travel = w - 40;
+    var open = bathVentOpening(), grip = 20 + travel * open;
+    c.save(); c.translate(box.x, box.y); c.scale(scale, scale);
+
+    hearthChamfer(c, 0, 0, w, 40, 5); c.clip();
+    bathWash(c, 0, 0, w, 40, ['#ffe298','#b67945','#673922','#cc8950','#46251e']);
+    c.fillStyle = '#201820'; c.fillRect(2, 2, w - 4, 36);
+    bathWash(c, 4, 5, w - 8, 30, ['#121e2a','#385965','#172635']);
+    if (open) {
+      var light = .55 + .45 * bathVentFlow();
+      for (var i = 0; i < 4; i++) {
+        var y = 7 + i * 7;
+        c.fillStyle = '#091823'; c.fillRect(8, y, w - 16, 6);
+        c.fillStyle = hearthArtColor('#b3f6fa', light); c.fillRect(8, y + 2, w - 16, 3);
+        c.fillStyle = '#46747f'; c.fillRect(8, y + 5, w - 16, 1);
+      }
+      for (var i = 13; i < w - 8; i += 24) {
+        c.fillStyle = '#16232d'; c.fillRect(i, 5, 3, 30);
+        c.fillStyle = '#6a9195'; c.fillRect(i, 5, 1, 30);
+      }
+    }
+
+    c.save(); c.beginPath(); c.rect(5, 5, w - 10, 30); c.clip();
+    bathWash(c, grip, 5, w, 30, ['#734333','#d99257','#b6643d','#85442c','#472629']);
+    for (var x = grip + 20; x < w; x += 22) {
+      c.fillStyle = '#733720'; c.fillRect(x, 8, 3, 24);
+      c.fillStyle = '#edaa68'; c.fillRect(x + 3, 8, 1.5, 24);
+    }
+    c.restore();
+    for (var j = 0; j <= 10; j++) {
+      c.fillStyle = j % 5 ? '#c28c51' : '#ffdc87';
+      c.fillRect(19 + travel * j / 10, 2, j % 5 ? 1 : 2, j % 5 ? 2 : 4);
+    }
+    for (var side = 0; side < 2; side++) {
+      var edge = side ? w - 10 : 2;
+      bathWash(c, edge, 3, 8, 34, ['#753f2c','#eca865','#5b342b'], true);
+      hearthIronBolt(c, edge + 4, 9, 2); hearthIronBolt(c, edge + 4, 31, 2);
+    }
+
+    c.translate(grip, 0);
+    c.fillStyle = '#27181b'; hearthChamfer(c, -11, 1, 22, 38, 4); c.fill();
+    bathWash(c, -9, 3, 18, 34, ['#8e4f25','#ffde87','#f6b342','#a55729'], true);
+    c.fillStyle = active ? '#fff7d9' : '#ffe69c'; c.fillRect(-8, 4, 16, 3);
+    c.fillStyle = '#65391d'; c.fillRect(-8, 32, 16, 3);
+    for (var j = -5; j <= 5; j += 5) {
+      c.fillStyle = '#84421c'; c.fillRect(j - 1, 11, 2, 17);
+      c.fillStyle = '#ffe998'; c.fillRect(j + 1, 11, 1, 17);
+    }
+    c.restore();
+  }
+
+  function bathVentBind() {
+    var input = p3El.ventSlide, rail = p3El.ventRail, pointer = null, offset = 0;
+    function bounds() {
+      var r = rail.getBoundingClientRect();
+      return {x:r.left, w:r.width, h:r.height};
+    }
+    function stop() {
+      var id = pointer;
+      if (id === null) return;
+      pointer = null;
+      if (input.hasPointerCapture(id)) input.releasePointerCapture(id);
+      p3El.vent.classList.remove('held');
+    }
+    input.stopDrag = stop;
+    input.addEventListener('pointerdown', function (e) {
+      if (e.button || pointer !== null || bathBusy() || gamePaused || mobileLandscapeBlocked) {
+        e.preventDefault(); return;
+      }
+      e.preventDefault();
+      pointer = e.pointerId; input.setPointerCapture(pointer);
+      p3El.vent.classList.add('held');
+      var box = bounds();
+      offset = bathVentOffset(e.clientX, box);
+      bathVentSlide(e.clientX, box, offset);
+    });
+    input.addEventListener('pointermove', function (e) {
+      if (e.pointerId === pointer) bathVentSlide(e.clientX, bounds(), offset);
+    });
+    ['pointerup','pointercancel','lostpointercapture'].forEach(function (type) {
+      input.addEventListener(type, function (e) {
+        if (e.pointerId !== pointer) return;
+        if (type === 'pointerup') bathVentSlide(e.clientX, bounds(), offset);
+        stop();
+      });
+    });
+    input.addEventListener('keydown', function (e) {
+      if (/^(Arrow(Left|Right|Up|Down)|Home|End|Page(Up|Down))$/.test(e.key)) e.stopPropagation();
+    });
+    input.addEventListener('input', function () {
+      bathVentSet(input.valueAsNumber);
+      input.value = Math.round(100 * bathVentOpening());
+    });
+  }
+  function bathVentSync() {
+    var a = p3El, rail = a.ventRail, input = a.ventSlide;
+    var n = Math.round(100 * bathVentOpening()), rate = Math.round(bathThermal.trend * 10) / 10;
+    var text = n ? n + '%' : 'Shut';
+    p3Text(a.ventLevel, text);
+    p3Text(a.ventRate, bathWater && n ? (rate > 0 ? '+' : '') + rate.toFixed(1) + '°C/s' : '');
+    a.vent.classList.toggle('hot', bathThermal.meanC > 48 && !n);
+    if (input.valueAsNumber !== n) input.value = n;
+    var w = rail.clientWidth, h = rail.clientHeight;
+    if (!w || !h) return;
+    var active = a.vent.classList.contains('held') || bathHand.target === 'vent';
+    var key = [n, active, Math.round(bathVentFlow() * 10), w, h, dpr].join('/');
+    if (rail.drawn === key) return;
+    rail.drawn = key;
+    input.setAttribute('aria-valuetext', n ? n + '% open' : 'Shut');
+    if (rail.width !== Math.round(w * dpr)) rail.width = Math.round(w * dpr);
+    if (rail.height !== Math.round(h * dpr)) rail.height = Math.round(h * dpr);
+    var c = rail.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+    bathVentDraw(c, {x:0, y:0, w:w, h:h}, active);
   }
   /* ---- The siphon: separate material chambers and one passenger cradle ---- */
   var siphon = { equipped: false, mode: 'suck', tank: [0, 0, 0, 0, 0, 0], selected: 0,
@@ -27899,6 +28089,7 @@
       if (hearthTendAt(p)) return 'grab';
       if (bathSpecial) return 'crosshair';
       var wp = { x:cam.x + p.x/worldScale, y:cam.y + p.y/worldScale };
+      if (!bathTool.mode && bathVentAt(wp)) return 'ew-resize';
       if (bathLoftHit(wp) || bathPlayDown(wp, null, true) || bathBellAt(wp)) return 'grab';
     }
     if (bathBoilerHover) return hearthHand.mode === 'hand' ? 'grab' : 'crosshair';
@@ -28022,6 +28213,7 @@
   }
   function hearthCancelDrag() {
     if (typeof bathHandCancel === 'function') bathHandCancel();
+    if (typeof p3El !== 'undefined' && p3El.ventSlide) p3El.ventSlide.stopDrag();
     var d = hearthDrag;
     if (d) {
       if (d.fresh) { hearthRemoveChunk(d.kind, d.b.id); if (!d.b.devSupplied) forgeGive(d.b.material || 'coal', 1); }
@@ -28246,8 +28438,14 @@
       return next('fill', bathWaterCount() + bathWater < BATH_FILL ?
         'Fill the tub with the water in reserve.' : 'Open the tap to fill the tub. It stops at 70 L.');
     }
-    if (t > 48) return next('vent', typeof p3 !== 'undefined' && p3 && p3.vent ?
-      'Cooling to 38°C. Soaks resume at 48°C.' : 'Too hot for guests. Open the vent or mix in cold water.');
+    var vent = bathVentOpening();
+    if (t > 48) return next('vent', !vent ? 'Too hot. Slide the bath vent right to cool the water.' :
+      bathThermal.trend > .05 ? (vent < 1 ? 'Still heating. Open the bath vent wider.' :
+        'Still heating. Add cold water or reduce the fire.') :
+      'Soaks resume at 48°C. Slide left to slow the cooling.');
+    if (vent && t < 30) return next('vent', 'Slide the bath vent shut to keep the heat in.');
+    if (vent && bathThermal.trend < -.15 && t < 38)
+      return next('vent', 'The bath is cooling. Slide the vent left before it drops below 30°C.');
     if (bathCanServe()) {
       if (bathGuests.some(function (g) { return !g.paid; })) {
         var dry=bathGuests.find(function(g){return !g.paid && !g.revisit && !g.loft && g.st!=='soak';});
@@ -30862,7 +31060,7 @@
   var P3_TANK_CAPACITIES = [16000, 16000, 25000, 38000], P3_FIRST_FILL = 8500;
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
-    p3 = { oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:false, nav:true, hints:true, hold:0 };
+    p3 = { oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, hold:0 };
     p3Gate=false;p3GateCarry=0;p3GateFlow=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
     siphon.capacity = P3_TANK_CAPACITIES[0];
@@ -30886,6 +31084,8 @@
 
     if (!d) {p3.oldTown=true;return;}
     p3 = Object.assign(p3,d);
+
+    p3.vent = d.vent === true ? 1 : Number.isFinite(d.vent) ? Math.max(0, Math.min(1, d.vent)) : 0;
     if(!Number.isSafeInteger(d.oreSales) || d.oreSales<0){p3.oreSales=0;p3.oldTown=true;}
     p3Nav = p3.nav !== false; p3Jet.cooling=false;
     siphon.capacity = P3_TANK_CAPACITIES[p3.pump] || P3_TANK_CAPACITIES[0];
@@ -64096,6 +64296,22 @@
       lantern(5, -76);
       lantern(80, -76);
 
+
+      box(ink, -113, -84, 27, 19);
+      box(beam, -112, -83, 25, 17);
+      box(ink, -110, -81, 21, 13);
+      for (var l = -80; l < -68; l += 4) {
+        box(roof, -109, l, 19, 2);
+        box(edge, -109, l, 19, 0.7);
+      }
+      for (var rail = -84; rail <= -68; rail += 16) {
+        box(ink, -114, rail, 29, 4);
+        box(copper, -113, rail + 1, 27, 2);
+        box(gold, -113, rail + 1, 27, 0.65);
+        for (var pin = -112; pin <= -88; pin += 24) disc(beam, pin + 0.5, rail + 2, 0.9);
+      }
+      if (scene.closed) ventSlide(0);
+
       pipe([98, -62, 85, -62, 85, -32, 73, -32]);
       box(ink, 79, -54, 12, 6);
       box('#9f724a', 80, -53, 10, 3);
@@ -64486,31 +64702,89 @@
     }
 
 
-    var wisps = [],
-      lastSteam = 0,
-      steamTick = 0;
-    function steam(t, wind, night) {
-      var dt = Math.max(0, Math.min(t - lastSteam, 0.08));
+    function ventSlide(opening) {
+      var x = -110 + 20 * opening, width = -89 - x;
+      box(copper, x, -80, width, 12);
+      box(gold, x, -80, width, 1);
+      box(beam, x, -70, width, 2);
+      for (var rib = x + 4; rib < -91; rib += 5) {
+        box(beam, rib, -78, 1, 7);
+        box(gold, rib + 1, -78, 0.8, 6);
+      }
+      box(ink, x - 2, -81, 5, 14);
+      box(gold, x - 1, -80, 3, 11);
+      box(pearl, x - 1, -80, 2.5, 2);
+      box(beam, x, -77, 1, 6);
+    }
+
+
+    var wisps = [], lastSteam = -1;
+    function steam(x, y, wind, night) {
+      var opening = bathVentOpening(), flow = bathVentFlow();
+      c.globalAlpha = 1 - night * 0.34;
+      ventSlide(opening);
+      c.globalAlpha = 1;
+
+      var stackHeat = clamp((bathThermal.flue[23] / BATH_FLUE_CAPACITY - 25) / 75);
+      var t = surfaceWind.age || 0, dt = t - lastSteam;
+      if (dt < 0 || dt > 0.35) {
+        wisps.length = 0;
+        lastSteam = t - 1;
+        dt = 1;
+      }
+      var first = Math.floor(lastSteam * 22) + 1;
       lastSteam = t;
-      steamTick += dt;
-      while (steamTick >= 0.09) {
-        steamTick -= 0.09;
-        var side = Math.sin(t * 23) > 0.5;
-        wisps.push({ x: side ? 78 : 57, y: side ? -201 : -217, v: wind * 0.06, life: 0, seed: t * 12 });
+      if (!wisps.length && !flow && !stackHeat) return;
+      var push = Math.sqrt(flow), lip = -109 + 7 * opening;
+      glow(lip, -74, 5 + 4 * push, 0.34 * push, true);
+      for (var j = first; j <= Math.floor(t * 22); j++) {
+        var born = j / 22, seed = j * 2.4;
+        if (flow > 0.002) {
+          wisps.push({ x: lip, y: -74 + 4 * Math.sin(seed),
+            v: -55 - 75 * push, born: born, seed: seed, strength: push, vent: true });
+        }
+        if (stackHeat > 0.01 && j % 2 === 0) {
+          var side = Math.sin(born * 23) > 0.5;
+          wisps.push({ x: side ? 78 : 57, y: side ? -201 : -217,
+            v: wind * 0.06, born: born, seed: seed, strength: stackHeat, vent: false });
+        }
       }
       for (var i = wisps.length - 1; i >= 0; i--) {
         var w = wisps[i];
-        w.life += dt;
-        var age = w.life / 2.2;
+        var life = t - w.born, age = life / (w.vent ? 1.95 : 2.2);
         if (age >= 1) {
           wisps.splice(i, 1);
           continue;
         }
-        w.v += (wind - w.v) * dt * 1.65;
-        w.x += (w.v + 14 * Math.sin(w.seed + t * 2)) * dt;
-        w.y -= (44 - 20 * age + 6 * Math.cos(w.seed)) * dt;
+        var step = Math.min(dt, life), drag = w.vent ? 3.1 : 1.65;
+        var air = wind, lift = 44 - 20 * age + 6 * Math.cos(w.seed);
+        if (w.vent) {
+
+
+          p4AirAt(x + w.x, y + w.y);
+          var fan = 430 * p4FanForce(x + w.x, y + w.y);
+          air = wind * 0.28 + p4AirX * 0.24 + fan * p4Fan.dx;
+          var blocked = Math.max(0, air) * clamp((w.x + 162) / 38) * clamp((w.y + 191) / 45);
+          air -= blocked;
+          lift = 30 + 39 * w.strength + blocked * 0.27 - p4AirY * 0.26 - fan * p4Fan.dy;
+        }
+
+        var relax = 1 - Math.exp(-drag * step);
+        w.x += (air + 14 * Math.sin(w.seed + t * 2)) * step + (w.v - air) * relax / drag;
+        w.v += (air - w.v) * relax;
+        w.y -= lift * step;
         var r = 7 + age * 31;
-        glow(w.x, w.y, r, (0.5 - 0.12 * night) * (1 - age) * (1 - age), true);
+        var a = (0.5 - 0.12 * night) * w.strength * (1 - age) * (1 - age);
+        if (w.vent) {
+
+          var roll = Math.sin(7.3 * w.born + 1.4 * Math.cos(t * 2.1) + age * 3);
+          r *= (0.63 + 0.67 * w.strength) * (0.94 + 0.15 * roll);
+          a *= (0.87 + 0.23 * roll) * clamp(life * 16);
+
+          var turn = w.born * 11 + life * 4.7;
+          glow(w.x + Math.cos(turn) * r * 0.86, w.y + Math.sin(turn) * r * 0.65, r * 0.57, a * 0.74, true);
+        }
+        glow(w.x, w.y, r, a, true);
       }
     }
     function bake(id, w, h, paint, spanWidth, closed) {
@@ -64556,7 +64830,7 @@
       if (!closed) windows(night, t);
       if (id === 'bath' && !closed) {
         visitors(t);
-        steam(t, wind, night);
+        steam(x, y, wind, night);
       }
       if (id === 'tanks' && !closed) valves();
       if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night, x, y);
@@ -90602,14 +90876,18 @@
       '<div id="hc-warm"><div id="hc-steam">'+
       '<div class="hc-reading"><div><strong id="hc-litres"></strong><small>40 L min</small></div><i><u id="hc-level"></u></i></div>'+
       '<div class="hc-reading"><div><strong id="hc-heat"></strong><small>30–48°C</small></div><i class="hc-band"><u id="hc-needle"></u></i></div>'+
+      '<div id="hc-vent">'+
+      '<div aria-hidden="true"><b>Bath vent</b><span id="hc-ventRate"></span><strong id="hc-ventLevel">Shut</strong></div>'+
+      '<canvas id="hc-ventRail" aria-hidden="true"></canvas>'+
+      '<input id="hc-ventSlide" type="range" min="0" max="100" step="1" value="0" aria-label="Bath vent" title="Slide right to cool the bath, left to hold the heat"></div>'+
       '<div class="bn-guide"><small id="hc-phase"></small><div id="hc-teach" aria-live="polite"></div></div><div id="hc-guestlist"></div>'+
-      p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+
       p3Btn('bell','Ring bell','','','Invite a visitor from outside')+'</div></div>'+
       '</div><div id="hc-earned" role="status"></div><section id="hc-desk" hidden></section>';
     if (typeof bathWallBuild === 'function') bathWallBuild(root);
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
     setupSluiceStation(p3El.outdoors);
+    bathVentBind();
     watchBind();
     function activate(b) {
       if(b.disabled || mobileLandscapeBlocked || b.closest('[hidden],[inert]'))return;
@@ -90769,7 +91047,6 @@
     if(key==='dawn'||key==='dusk'){p3WindClock(key==='dawn'?.228:.728);p3Close();}
     if(key==='bath') {if(p3Town())p3Welcome();else showMsg('Return to town to visit the bathhouse.');}
     if(key==='bell')p3Invite();
-    if(key==='vent'){p3.vent=!p3.vent;sfxPlay('ui-click');}
     if(key==='leave')bathExit();
     if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg(isMobile?'Tap the eye to restore instruments.':'Press H or tap the eye to bring back the instruments.');}
     if(key==='nav'&&p3.signal)p3Nav=!p3Nav;
@@ -90884,9 +91161,7 @@
     var enough = bathWater >= BATH_MIN_WATER;
     p3Text(a.stock, a.cash.textContent);
     a.count.parentNode.title='Choose mineral treatments';
-    a.vent.hidden = (temp < 40 && !p3.vent) || !bathWater;
-    p3Text(a.vent.querySelector('span'), p3.vent ? 'Close vent' : 'Cool bath');
-    p3Lit(a.vent, !!p3.vent || temp > 48);
+    bathVentSync();
     p3Text(a.litres, Math.floor(bathWater / 100) + ' L');
     p3Text(a.heat, bathWater ? temp.toFixed(1) + '°C' : 'Cold');
     p3Lit(a.litres, enough); p3Lit(a.heat, ready);
@@ -106731,6 +107006,14 @@
         _audio.idle = 0; sfxStopLoop('rig-hum', 95);
       }
 
+      // Reuse the air loop. The brass slide admits a soft draft, then
+      // opens up to a brighter hiss as vapor reaches the outlet.
+      if (bathMode && !bathFading && !gamePaused) {
+        var slide = bathVentOpening(), steam = bathVentFlow();
+        if (slide || steam > .02) sfxLoop('air-hose',{gain:.07*slide+.16*steam,
+          pitch:.63+.22*slide,filter:820+1700*steam,pan:-.28,ramp:.12});
+        else sfxStopLoop('air-hose',130);
+      }
       if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
         washAudioTick();
         var jet=p4Fan.power;

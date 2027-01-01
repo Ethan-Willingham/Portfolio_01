@@ -266,6 +266,7 @@
     });
     if(roomForSign)bathInteriorNameboard(c,mid,floor-56,.80);
     if(typeof bathWallDetails==='function')bathWallDetails(c,curve,295,floor,glassTop,glassHeight);
+    bathVentDraw(c, bathVentWall(), bathHand.target === 'vent');
     // The rubber seal ends at the actual origin of the jet.
     var tap = bathTapPoint(), tapX = tap.x, tapY = tap.y;
     c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = BLD.outline; c.lineWidth = 12;

@@ -66,14 +66,18 @@
       '<div id="hc-warm"><div id="hc-steam">'+
       '<div class="hc-reading"><div><strong id="hc-litres"></strong><small>40 L min</small></div><i><u id="hc-level"></u></i></div>'+
       '<div class="hc-reading"><div><strong id="hc-heat"></strong><small>30–48°C</small></div><i class="hc-band"><u id="hc-needle"></u></i></div>'+
+      '<div id="hc-vent">'+
+      '<div aria-hidden="true"><b>Bath vent</b><span id="hc-ventRate"></span><strong id="hc-ventLevel">Shut</strong></div>'+
+      '<canvas id="hc-ventRail" aria-hidden="true"></canvas>'+
+      '<input id="hc-ventSlide" type="range" min="0" max="100" step="1" value="0" aria-label="Bath vent" title="Slide right to cool the bath, left to hold the heat"></div>'+
       '<div class="bn-guide"><small id="hc-phase"></small><div id="hc-teach" aria-live="polite"></div></div><div id="hc-guestlist"></div>'+
-      p3Btn('vent','Cool bath','snow','','Open the vent until the bath reaches 38°C')+
       p3Btn('bell','Ring bell','','','Invite a visitor from outside')+'</div></div>'+
       '</div><div id="hc-earned" role="status"></div><section id="hc-desk" hidden></section>';
     if (typeof bathWallBuild === 'function') bathWallBuild(root);
     canvas.parentNode.appendChild(root);p3UI=root;
     root.querySelectorAll('[id]').forEach(function(el){p3El[el.id.slice(3)]=el;});
     setupSluiceStation(p3El.outdoors);
+    bathVentBind();
     watchBind();
     function activate(b) {
       if(b.disabled || mobileLandscapeBlocked || b.closest('[hidden],[inert]'))return;
@@ -233,7 +237,6 @@
     if(key==='dawn'||key==='dusk'){p3WindClock(key==='dawn'?.228:.728);p3Close();}
     if(key==='bath') {if(p3Town())p3Welcome();else showMsg('Return to town to visit the bathhouse.');}
     if(key==='bell')p3Invite();
-    if(key==='vent'){p3.vent=!p3.vent;sfxPlay('ui-click');}
     if(key==='leave')bathExit();
     if(key==='hide'){p3Watch=!p3Watch;if(p3Watch)showMsg(isMobile?'Tap the eye to restore instruments.':'Press H or tap the eye to bring back the instruments.');}
     if(key==='nav'&&p3.signal)p3Nav=!p3Nav;
@@ -348,9 +351,7 @@
     var enough = bathWater >= BATH_MIN_WATER;
     p3Text(a.stock, a.cash.textContent);
     a.count.parentNode.title='Choose mineral treatments';
-    a.vent.hidden = (temp < 40 && !p3.vent) || !bathWater;
-    p3Text(a.vent.querySelector('span'), p3.vent ? 'Close vent' : 'Cool bath');
-    p3Lit(a.vent, !!p3.vent || temp > 48);
+    bathVentSync();
     p3Text(a.litres, Math.floor(bathWater / 100) + ' L');
     p3Text(a.heat, bathWater ? temp.toFixed(1) + '°C' : 'Cold');
     p3Lit(a.litres, enough); p3Lit(a.heat, ready);

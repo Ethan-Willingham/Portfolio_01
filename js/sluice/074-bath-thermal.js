@@ -20,7 +20,7 @@
       flowOut: new Float64Array(72), flowEnergy: new Float64Array(72),
       surface: new Float32Array(12), surfaceCell: new Int16Array(12), covered: new Uint8Array(12),
       evapCredit: new Float64Array(12), steamRate: new Float32Array(12),
-      gpu: new Float32Array(296), vapor: [],
+      gpu: new Float32Array(296), vapor: [], ventMist: 0, ventFlow: 0, trend: 0, damper: 0,
       sampleT: 0, sampleWater: -1, insideLast: false, simAcc: 0, elapsed: 0,
       copper: new Float64Array(12), flue: new Float64Array(24), exhaustKJ: 0, draft: 0, flueTravel: 0, copperC: 20, meanC: 20, totalCapacity: 0, evaporatedKg: 0,
       inputKJ: 0, inletKJ: 0, outflowKJ: 0, airLossKJ: 0, latentKJ: 0, vaporSensibleKJ: 0, inputKW: 0, migrationC: 0,
@@ -311,6 +311,20 @@
     for (col = 0; col < 12; col++) t.copperC += strip[col];
     t.copperC /= 12;
   }
+  function bathVentOpening() {
+    return typeof p3 !== 'undefined' && p3 ? p3.vent || 0 : 0;
+  }
+  function bathVentFlow() { return bathThermal.ventFlow; }
+  // Smooth the 10 g evaporation events across the warm room. The outlet
+  // draws from that mist, with a short transit time through the duct. This
+  // visual estimate survives going outside, even as the indoor grid sleeps.
+  function bathVentStep(t, dt, evaporated) {
+    t.ventMist = t.ventMist * Math.exp(-dt / 2.8) + evaporated;
+    var open = bathVentOpening();
+    var plume = open * (1 - Math.exp(-t.ventMist / .048));
+    t.ventFlow += (plume - t.ventFlow) * (1 - Math.exp(-dt / (plume > t.ventFlow ? .22 : .85)));
+    if (t.ventFlow < .0001 && !plume) t.ventFlow = 0;
+  }
   function bathThermalStep(dt) {
     var t = bathThermal, bed = hearthBeds.boiler;
     var reportedKW = Number(bed.thermalKW);
@@ -323,25 +337,22 @@
       if (x < 11) bathThermalMixPair(k, k + 1, dt, false);
       if (y < 5) bathThermalMixPair(k, k + 12, dt, true);
     }
-    // A vent through the copper jacket pulls heat into the outdoor air.
-    // Account for both surfaces and close the damper at bathing temperature.
-    // A thermostatic damper opens progressively during a visit. A large fire
-    // can still outrun it. The player can open the main vent for faster cooling.
-    var manual = typeof p3 !== 'undefined' && p3 && p3.vent;
+    // The guest damper still protects a hot bath. The slide meters the
+    // remaining capacity of the jacket, so every position has an effect
+    // even while the automatic damper is open. Only the player moves it.
+    var open = bathVentOpening();
     var serving = typeof bathGuests !== 'undefined' && bathGuests.some(function (g) { return !g.paid; });
     t.damper = serving ? Math.min(1, Math.max(0, (t.meanC - 41) / 3)) : 0;
-    if (manual || t.damper > 0) {
-      if(t.meanC<=38) p3.vent=false;
-      else {
-        var ventK=1-Math.exp(-(manual ? 0.09 : 0.043*t.damper)*dt);
-        var shellLoss=Math.max(0,t.copperC-20)*BATH_COPPER_CAPACITY*ventK;
-        t.copperC-=shellLoss/BATH_COPPER_CAPACITY;
-        for (var ci = 0; ci < 12; ci++) t.copper[ci] -= (t.copper[ci] - 20) * ventK;
-        t.airLossKJ+=shellLoss;
-        for(var vi=0;vi<t.energy.length;vi++){
-          var ventLoss=Math.max(0,t.energy[vi])*ventK;
-          t.energy[vi]-=ventLoss;t.airLossKJ+=ventLoss;
-        }
+    var autoRate = .043 * t.damper;
+    if (open || autoRate) {
+      var ventK = 1 - Math.exp(-(autoRate + open * (.09 - autoRate)) * dt);
+      var shellLoss = Math.max(0, t.copperC - 20) * BATH_COPPER_CAPACITY * ventK;
+      t.copperC -= shellLoss / BATH_COPPER_CAPACITY;
+      for (var ci = 0; ci < 12; ci++) t.copper[ci] -= (t.copper[ci] - 20) * ventK;
+      t.airLossKJ += shellLoss;
+      for (var vi = 0; vi < t.energy.length; vi++) {
+        var ventLoss = Math.max(0, t.energy[vi]) * ventK;
+        t.energy[vi] -= ventLoss; t.airLossKJ += ventLoss;
       }
     }
     t.steamRate.fill(0);
@@ -356,13 +367,15 @@
       // evaporating actual liquid here and paying its latent heat below.
       var draft = Math.min(1, Math.max(0, (temperature - 28) / 10));
       var evaporate = t.covered[c] ? 0 : (0.0004 * Math.pow(Math.max(0, temperature - 28) / 12, 2) +
-        draft * (0.001 + (bed.air || 0) * 0.0006)) * dt;
+        draft * (0.001 + (bed.air || 0) * 0.0006 + open * .0009)) * dt;
       var overBoil = Math.max(0, t.energy[s] - t.capacity[s] * 80);
       evaporate += overBoil / 2257;
       evaporate = Math.min(evaporate, t.energy[s] / 2257, t.water[s] * 0.01 * 0.05);
       t.evapCredit[c] = Math.min(0.25, t.evapCredit[c] + evaporate);
     }
+    var before = t.evaporatedKg;
     bathThermalEvaporate();
+    bathVentStep(t, dt, t.evaporatedKg - before);
     var energy = 0;
     for (var n = 0; n < 72; n++) {
       // Excess lower-cell heat joins the surface energy budget so latent
@@ -374,7 +387,11 @@
       t.temperature[ti] = t.capacity[ti] > 0 ? 20 + t.energy[ti] / t.capacity[ti] : 20;
       energy += t.energy[ti];
     }
-    t.meanC = t.totalCapacity > 0 ? 20 + energy / t.totalCapacity : 20;
+    // Report net change, including the fire, copper, evaporation and any
+    // cold top-up. Do not claim to be cooling when the fire still wins.
+    var mean = t.totalCapacity > 0 ? 20 + energy / t.totalCapacity : 20;
+    t.trend = t.totalCapacity > 0 ? t.trend + ((mean - t.meanC) / dt - t.trend) * (1 - Math.exp(-dt / .45)) : 0;
+    t.meanC = mean;
     bathHeat = Math.max(0, Math.min(80 / 28, (t.meanC - 20) / 28));
   }
   function bathThermalEvaporate() {
@@ -453,6 +470,7 @@
     // Pending pours and legacy warmth still arm sampling on the next tick.
     if (!bathMode && !t.enabled && bathWater <= 0 && !pending &&
         !(bed.thermalKW > 0) && t.copperC <= 20 && t.meanC <= 20 && t.migrationC <= 20 && !t.flue.some(function (e) { return e > 0; })) {
+      t.ventFlow = t.ventMist = t.trend = 0;
       t.sampleT = 0; t.sampleWater = bathWater; bathThermalUpload(); return;
     }
     t.sampleT -= dt;

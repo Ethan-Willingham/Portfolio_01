@@ -111,8 +111,14 @@
       return next('fill', bathWaterCount() + bathWater < BATH_FILL ?
         'Fill the tub with the water in reserve.' : 'Open the tap to fill the tub. It stops at 70 L.');
     }
-    if (t > 48) return next('vent', typeof p3 !== 'undefined' && p3 && p3.vent ?
-      'Cooling to 38°C. Soaks resume at 48°C.' : 'Too hot for guests. Open the vent or mix in cold water.');
+    var vent = bathVentOpening();
+    if (t > 48) return next('vent', !vent ? 'Too hot. Slide the bath vent right to cool the water.' :
+      bathThermal.trend > .05 ? (vent < 1 ? 'Still heating. Open the bath vent wider.' :
+        'Still heating. Add cold water or reduce the fire.') :
+      'Soaks resume at 48°C. Slide left to slow the cooling.');
+    if (vent && t < 30) return next('vent', 'Slide the bath vent shut to keep the heat in.');
+    if (vent && bathThermal.trend < -.15 && t < 38)
+      return next('vent', 'The bath is cooling. Slide the vent left before it drops below 30°C.');
     if (bathCanServe()) {
       if (bathGuests.some(function (g) { return !g.paid; })) {
         var dry=bathGuests.find(function(g){return !g.paid && !g.revisit && !g.loft && g.st!=='soak';});

@@ -18,6 +18,12 @@
     else if(!guest){
       target=bathBellAt(w)?'bell':bathLoftHit(w);
       if(!target && bathPlayDown(w,id))target='toy';
+      if(!target && bathVentAt(w)){
+        target='vent';
+        var box=bathVentWall();
+        h.start=bathVentOffset(w.x,box);
+        bathVentSlide(w.x,box,h.start);
+      }
     }
     if(!target)return false;
     h.target=target;h.id=id;
@@ -46,6 +52,8 @@
     var k=h.target;
     if(k==='fire'){
       if(up)hearthTendUp(hearthCSSPoint(e),id);else hearthTendMove(hearthCSSPoint(e),id);
+    }else if(k==='vent'){
+      bathVentSlide(w.x,bathVentWall(),h.start);
     }else if(k==='bell'){
       if(up && (!h.moved || !h.rang)) {
         bathBellStrike(h.moved ? (w.x<h.x0 ? -3.6 : 3.6) : 2.4,0);
@@ -61,7 +69,7 @@
     }
     if(up) {
       h.id=null;h.target='';h.show=false;
-      if(k!=='fire')saveNow('bath-play');
+      if(k!=='fire' && k!=='vent')saveNow('bath-play');
     }
     return true;
   }
@@ -146,6 +154,7 @@
     if(lever==='door')return 'Turn the round vent under the coals to change how fast they burn.';
     var g=bathGuestAt(w.x,w.y);
     if(g)return p3Name(g.s.id)+' · '+bathTrait(g)+' · '+bathMood(g)+'. Drag and release to toss.';
+    if(bathVentAt(w))return 'Slide the brass handle right to cool the bath. Slide left to keep the heat in.';
     if(bathBellAt(w))return p3InviteCandidate() ? 'Ring to welcome '+p3Name(p3InviteCandidate().id)+'.' : 'Toss a guest at the bell to record a trick.';
     var k=bathLoftHit(w)||bathPlayDown(w,null,true);
     if(k==='cold'||k==='falls')return 'Drag the rim to slide the pool. Tap to '+(!bathLofts[k].count?'fill it.':bathLofts[k].open?'close the gate.':'drain it into the bath.');

@@ -381,6 +381,22 @@
       bathLettering();
       lantern(5, -76);
       lantern(80, -76);
+      // The bath exhaust sits below the left eave, in view even when
+      // the top of the roof is above a short landscape screen.
+      box(ink, -113, -84, 27, 19);
+      box(beam, -112, -83, 25, 17);
+      box(ink, -110, -81, 21, 13);
+      for (var l = -80; l < -68; l += 4) {
+        box(roof, -109, l, 19, 2);
+        box(edge, -109, l, 19, 0.7);
+      }
+      for (var rail = -84; rail <= -68; rail += 16) {
+        box(ink, -114, rail, 29, 4);
+        box(copper, -113, rail + 1, 27, 2);
+        box(gold, -113, rail + 1, 27, 0.65);
+        for (var pin = -112; pin <= -88; pin += 24) disc(beam, pin + 0.5, rail + 2, 0.9);
+      }
+      if (scene.closed) ventSlide(0);
       // The pipe bridge enters the laundry here. Leave the curtain free.
       pipe([98, -62, 85, -62, 85, -32, 73, -32]);
       box(ink, 79, -54, 12, 6);
@@ -770,33 +786,91 @@
         box('#fff1d259', x - 1.2, y - 3.6, 0.8, 7);
       }
     }
-    // Use the actual surface wind. Parcels relax towards the current gust
-    // individually, so older steam keeps its momentum across a reversal.
-    var wisps = [],
-      lastSteam = 0,
-      steamTick = 0;
-    function steam(t, wind, night) {
-      var dt = Math.max(0, Math.min(t - lastSteam, 0.08));
+    // A copper slide retracts into the wall. The brass edge marks its
+    // position even when the bath is too cold to throw a plume.
+    function ventSlide(opening) {
+      var x = -110 + 20 * opening, width = -89 - x;
+      box(copper, x, -80, width, 12);
+      box(gold, x, -80, width, 1);
+      box(beam, x, -70, width, 2);
+      for (var rib = x + 4; rib < -91; rib += 5) {
+        box(beam, rib, -78, 1, 7);
+        box(gold, rib + 1, -78, 0.8, 6);
+      }
+      box(ink, x - 2, -81, 5, 14);
+      box(gold, x - 1, -80, 3, 11);
+      box(pearl, x - 1, -80, 2.5, 2);
+      box(beam, x, -77, 1, 6);
+    }
+    // Birth times follow the valley clock. Reconstruct just the recent
+    // wisps when returning to the street, with no offscreen particle work.
+    var wisps = [], lastSteam = -1;
+    function steam(x, y, wind, night) {
+      var opening = bathVentOpening(), flow = bathVentFlow();
+      c.globalAlpha = 1 - night * 0.34;
+      ventSlide(opening);
+      c.globalAlpha = 1;
+      // The brick stacks answer only to hot gas at the end of the flue.
+      var stackHeat = clamp((bathThermal.flue[23] / BATH_FLUE_CAPACITY - 25) / 75);
+      var t = surfaceWind.age || 0, dt = t - lastSteam;
+      if (dt < 0 || dt > 0.35) {
+        wisps.length = 0;
+        lastSteam = t - 1;
+        dt = 1;
+      }
+      var first = Math.floor(lastSteam * 22) + 1;
       lastSteam = t;
-      steamTick += dt;
-      while (steamTick >= 0.09) {
-        steamTick -= 0.09;
-        var side = Math.sin(t * 23) > 0.5;
-        wisps.push({ x: side ? 78 : 57, y: side ? -201 : -217, v: wind * 0.06, life: 0, seed: t * 12 });
+      if (!wisps.length && !flow && !stackHeat) return;
+      var push = Math.sqrt(flow), lip = -109 + 7 * opening;
+      glow(lip, -74, 5 + 4 * push, 0.34 * push, true);
+      for (var j = first; j <= Math.floor(t * 22); j++) {
+        var born = j / 22, seed = j * 2.4;
+        if (flow > 0.002) {
+          wisps.push({ x: lip, y: -74 + 4 * Math.sin(seed),
+            v: -55 - 75 * push, born: born, seed: seed, strength: push, vent: true });
+        }
+        if (stackHeat > 0.01 && j % 2 === 0) {
+          var side = Math.sin(born * 23) > 0.5;
+          wisps.push({ x: side ? 78 : 57, y: side ? -201 : -217,
+            v: wind * 0.06, born: born, seed: seed, strength: stackHeat, vent: false });
+        }
       }
       for (var i = wisps.length - 1; i >= 0; i--) {
         var w = wisps[i];
-        w.life += dt;
-        var age = w.life / 2.2;
+        var life = t - w.born, age = life / (w.vent ? 1.95 : 2.2);
         if (age >= 1) {
           wisps.splice(i, 1);
           continue;
         }
-        w.v += (wind - w.v) * dt * 1.65;
-        w.x += (w.v + 14 * Math.sin(w.seed + t * 2)) * dt;
-        w.y -= (44 - 20 * age + 6 * Math.cos(w.seed)) * dt;
+        var step = Math.min(dt, life), drag = w.vent ? 3.1 : 1.65;
+        var air = wind, lift = 44 - 20 * age + 6 * Math.cos(w.seed);
+        if (w.vent) {
+          // The jet leaves sideways. A headwind turns up the wall, while
+          // a following wind or the rig's air hose can carry it away.
+          p4AirAt(x + w.x, y + w.y);
+          var fan = 430 * p4FanForce(x + w.x, y + w.y);
+          air = wind * 0.28 + p4AirX * 0.24 + fan * p4Fan.dx;
+          var blocked = Math.max(0, air) * clamp((w.x + 162) / 38) * clamp((w.y + 191) / 45);
+          air -= blocked;
+          lift = 30 + 39 * w.strength + blocked * 0.27 - p4AirY * 0.26 - fan * p4Fan.dy;
+        }
+        // Integrate drag analytically so a gust bends older wisps gradually.
+        var relax = 1 - Math.exp(-drag * step);
+        w.x += (air + 14 * Math.sin(w.seed + t * 2)) * step + (w.v - air) * relax / drag;
+        w.v += (air - w.v) * relax;
+        w.y -= lift * step;
         var r = 7 + age * 31;
-        glow(w.x, w.y, r, (0.5 - 0.12 * night) * (1 - age) * (1 - age), true);
+        var a = (0.5 - 0.12 * night) * w.strength * (1 - age) * (1 - age);
+        if (w.vent) {
+          // Nearby parcels gather in rolls and then thin into filaments.
+          var roll = Math.sin(7.3 * w.born + 1.4 * Math.cos(t * 2.1) + age * 3);
+          r *= (0.63 + 0.67 * w.strength) * (0.94 + 0.15 * roll);
+          a *= (0.87 + 0.23 * roll) * clamp(life * 16);
+          // Smaller curls roll off the edges as the plume mixes with cold air.
+          var turn = w.born * 11 + life * 4.7;
+          glow(w.x + Math.cos(turn) * r * 0.86, w.y + Math.sin(turn) * r * 0.65, r * 0.57, a * 0.74, true);
+        }
+        glow(w.x, w.y, r, a, true);
       }
     }
     function bake(id, w, h, paint, spanWidth, closed) {
@@ -842,7 +916,7 @@
       if (!closed) windows(night, t);
       if (id === 'bath' && !closed) {
         visitors(t);
-        steam(t, wind, night);
+        steam(x, y, wind, night);
       }
       if (id === 'tanks' && !closed) valves();
       if (cover > 0.03) for (var j = 0; j < scene.ledges.length; j++) snow(scene.ledges[j], cover, night, x, y);

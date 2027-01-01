@@ -40,7 +40,10 @@ HTML files can differ by file path.
    invites one available visitor after a short pause. The second place
    stays open for a companion. Visitors jump into at
    least 40 L of fresh water at 30 to 48 C. A damper starts venting heat
-   above 41 C while a guest is present. Cool bath opens the main vent.
+   above 41 C while a guest is present. Slide the brass grip in the left
+   window or beside the thermometer to set the bath vent. Right opens it
+   further. Left keeps heat in. The setting holds until you move it, even
+   below 38 C. Leave the lodge to see steam drift from the left wall.
 5. Drag a guest and release to throw. Sweep through the water to make waves.
    A warm, unheld guest earns $35 and one shell after an 18-second soak.
    You can go mining while guests soak.

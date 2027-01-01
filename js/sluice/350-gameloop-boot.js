@@ -200,6 +200,14 @@
         _audio.idle = 0; sfxStopLoop('rig-hum', 95);
       }
 
+      // Reuse the air loop. The brass slide admits a soft draft, then
+      // opens up to a brighter hiss as vapor reaches the outlet.
+      if (bathMode && !bathFading && !gamePaused) {
+        var slide = bathVentOpening(), steam = bathVentFlow();
+        if (slide || steam > .02) sfxLoop('air-hose',{gain:.07*slide+.16*steam,
+          pitch:.63+.22*slide,filter:820+1700*steam,pan:-.28,ramp:.12});
+        else sfxStopLoop('air-hose',130);
+      }
       if(!inShop && !bathMode && !p3Pane && !gamePaused && player){
         washAudioTick();
         var jet=p4Fan.power;

@@ -11,7 +11,7 @@ function extract(text, pattern, label) {
   assert(found, `${label} is available in the production source`);
   return found[0];
 }
-const s = { touchGrid: false, TILE: 32, console: { warn(message) { assert.fail(message); } } };
+const s = { compact: false, touchGrid: false, TILE: 32, console: { warn(message) { assert.fail(message); } } };
 vm.createContext(s);
 for (const name of ['GRID_MARGIN', 'GRID_MAX_CELLS', 'BLOCK_W', 'LIQUID_CELL_DEFAULT']) {
   vm.runInContext(extract(gpu, new RegExp(`  var ${name} = [^;]+;`), name), s);

@@ -276,6 +276,7 @@
       if (hearthTendAt(p)) return 'grab';
       if (bathSpecial) return 'crosshair';
       var wp = { x:cam.x + p.x/worldScale, y:cam.y + p.y/worldScale };
+      if (!bathTool.mode && bathVentAt(wp)) return 'ew-resize';
       if (bathLoftHit(wp) || bathPlayDown(wp, null, true) || bathBellAt(wp)) return 'grab';
     }
     if (bathBoilerHover) return hearthHand.mode === 'hand' ? 'grab' : 'crosshair';
@@ -399,6 +400,7 @@
   }
   function hearthCancelDrag() {
     if (typeof bathHandCancel === 'function') bathHandCancel();
+    if (typeof p3El !== 'undefined' && p3El.ventSlide) p3El.ventSlide.stopDrag();
     var d = hearthDrag;
     if (d) {
       if (d.fresh) { hearthRemoveChunk(d.kind, d.b.id); if (!d.b.devSupplied) forgeGive(d.b.material || 'coal', 1); }

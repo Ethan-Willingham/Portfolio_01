@@ -8,9 +8,10 @@
     var a=bathWeather, warm=bathLimit((bathThermalTemperature()-21)/26,0,1);
     var cold=rain.climate && rain.climate.kind==='snow';
     a.clock+=dt;a.snow=bathLimit(a.snow+dt*(cold&&weather.pcp>.05?weather.pcp*.13:-.008),0,1);
-    a.damp+=((.12+warm*.82)-a.damp)*(1-Math.exp(-dt*.24));
+    var open=bathVentOpening();
+    a.damp+=((.12+warm*.82*(1-.8*open))-a.damp)*(1-Math.exp(-dt*(.24+open*.8)));
     a.fire+=((Math.min(1,hearthBeds.boiler.thermalKW*.85))-a.fire)*(1-Math.exp(-dt*3));
-    var breeze=Math.sin(a.clock*1.9)*.04+Math.sin(a.clock*.75)*.06+(p3 && p3.vent ? .42 : 0);
+    var breeze=Math.sin(a.clock*1.9)*.04+Math.sin(a.clock*.75)*.06+open*.42;
     var stirring=bathTool.mode==='stir'||bathHand.target==='paddle';
     a.splash+=((stirring||bathTap.left||bathTool.spraying?1:.05)-a.splash)*(1-Math.exp(-dt*3));
     a.flutter+=((breeze+a.splash*.11-a.swing)*13-a.flutter*3.5)*dt;a.swing+=dt*a.flutter;

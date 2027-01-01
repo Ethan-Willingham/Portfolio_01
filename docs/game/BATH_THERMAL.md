@@ -28,8 +28,13 @@ start with ambient gas and retain their stored copper and water heat.
 
 The copper transfers heat to occupied bottom cells at 20 kW/K, capped by
 thermal equilibrium, and loses heat to the room. While an unpaid guest is
-present, the damper progressively vents heat from 41 to 44 C. The manual
-vent cools faster and closes at 38 C. Vent losses enter the air energy budget.
+present, the damper progressively vents heat from 41 to 44 C. The bath vent
+uses the remaining cooling capacity in proportion to the opening, up to
+0.09 per second at full travel. Both the water and copper lose sensible heat
+to the air budget. The player's setting survives leaving and reloading.
+Older saved switches become fully open or shut. The signed rate beside the
+grip measures the actual change in mean water temperature, including fire
+and incoming water, smoothed over 0.45 seconds.
 
 Outside the bath, mass snapshots run once per second while energy and evaporation
 continue at 20 Hz. Empty cold baths do not scan the outdoor liquid. Entry and
@@ -77,6 +82,14 @@ condensate, and room-air mixing thins it. There are no bubble sprites, puff
 sprites, scripted oscillations or synthetic smoke emissions. Guest splashes
 push the existing airflow. Cold water and oil cannot generate steam.
 
+The sliding vent increases evaporation over exposed warm water and draws
+the indoor air field toward the left window. Both inside and outside, the
+thermal step tracks recently evaporated mass over 2.8 seconds. Opening the
+shutter releases a plume proportional to the setting and this humidity.
+Closing it lets residual steam clear from the duct. This visual estimate
+never debits the water twice. The street renderer moves the steam with
+the local wind and air hose. The two roof stacks follow flue heat separately.
+
 The air field runs at 30 Hz only while the bath is visible and contains vapor;
 mobile uses larger cells. One smoothed canvas upload displays the field. It
 works with both liquid backends, has no GPU readback, and never retunes the
@@ -94,6 +107,9 @@ blackbody emission spectrum. Water has no painted heat band.
 Bath save version 7 includes thermal grid energy and capacity, copper
 temperature, cumulative vapor mass and energy accounting. Legacy normalized
 warmth migrates once onto the existing water volume. It never spawns water.
+
+Run `node tools/test-bath-vent.cjs` for the manual slide, old saves, guest
+damper, parked water and heat budget, and the outdoor plume.
 
 Run `node tools/test-bath-thermal.cjs` for cold-water invariance, equal-and-opposite
 mixing, the heat budget, cold dilution, persistence, exact vapor mass removal,
