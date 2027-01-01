@@ -88,6 +88,13 @@ wrecks share the same parts in `206-miner-frame.js`, `207-drill-hardware.js`
 and `210-player.js`. Run `node tools/sluice-cutter-check.mjs` and
 `node tools/test-rig-hull.cjs` when changing them.
 
+**Hull repair.** Stop in front of the red store under the wrench. Repairs
+are free from the first trip. The welder restores 40% of maximum hull per
+second. Driving off keeps the partial repair. Opening the store finishes
+the job immediately, even with an empty hold. Fuel comes from the pumps.
+Run `node tools/test-sluice-depot.cjs` to check parking and repairs.
+Use `node tools/sluice-guide-smoke.cjs` for the keyboard and touch trip.
+
 Each death scatters the cab, tracks, tool and exhaust pipe on the ground.
 Dry pieces stay where they landed across saves. Dig below a piece and it
 falls, then fades away. Water carries loose parts with the current.

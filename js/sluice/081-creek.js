@@ -137,10 +137,7 @@
     if (bathMode) { p3Jet.pointer=null;return; }
     if (typeof valleyTick === 'function') valleyTick(dt);
     p3GateTick(dt);
-    // The workshop tends a parked rig. The fuel hose lives at the depot.
-    if (player.hull < getMaxHull() && Math.abs(player.vx) <= 5 && playerInShopEntryArea()) {
-      player.hull=Math.min(getMaxHull(),player.hull+dt*getMaxHull()*.4);
-    }
+    hullRepairTick(dt);
     if (p3.recall && p3.hold<=0 && player.fuel<1 && player.y>SKY_ROWS*TILE) p3Recall();
     if (p3.signal) p3Listen(dt);
   }
@@ -270,6 +267,14 @@
   function p3WorldDraw() {
     if (!p3 || bathMode || !player) return;
     var j=p3Jet,t=performance.now();
+    if (player.hull < getMaxHull() || player.repairedUntil > p3.played) {
+      var deck = DECK_ROW * TILE, cx = (nearestTownStationCol() + .5) * TILE;
+      if (deck >= cam.y && deck <= cam.y + screenH && cx + SHOP_HALF_W >= cam.x && cx - SHOP_HALF_W <= cam.x + screenW) {
+        var seam = combatReduceMotion ? 11 : 11 + 5 * Math.sin(p3.played * 6);
+        var contact = hullRepairing() ? cabWorldPoint(seam, 13) : null;
+        drawRepairBay(cx, deck, player.hull / getMaxHull(), contact, p3.played);
+      }
+    }
     p4FanDraw();
     if(!p3Watch&&!j.armed&&!p3Pane) p3Nameplate();
     ctx.save();

@@ -708,7 +708,7 @@
         c.fill();
         c.restore();
       }
-      if (cover > 0.43 && !dy) {
+      if (cover > 0.43 && !dy && !ledge.noIcicles) {
         for (var i = 8; i < length; i += 23) {
           var tip = x + i + Math.sin(i) * 6;
           shape('#c7e5eece', [tip - 1.4, y, tip + 1.4, y, tip, y + (cover - 0.4) * (15 + 6 * Math.sin(i * 3))]);
@@ -925,9 +925,14 @@
     }
     // Weather stays live over the older shop and pump sprites even when
     // their canvases are reused between animation frames.
+    // The plate projects above the eaves. Keep the lettering clear.
+    var signLedge = [-49, -SHOP_AWNING - 6, 49, -SHOP_AWNING - 6, 1.8];
+    signLedge.noIcicles = true;
     var shopLedges = [
       [-63, -SHOP_HEIGHT, 63, -SHOP_HEIGHT, 4],
-      [-69, -SHOP_AWNING, 69, -SHOP_AWNING, 2.7]
+      [-69, -SHOP_AWNING, -49, -SHOP_AWNING, 2.7],
+      signLedge,
+      [49, -SHOP_AWNING, 69, -SHOP_AWNING, 2.7]
     ];
     var pumpLedges = [
       [-80, -PUMP_CANOPY, -47, -PUMP_CANOPY],

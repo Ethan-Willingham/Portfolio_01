@@ -207,4 +207,70 @@ for(const sales of [0,45,s.BATH_TRADE]){
     assert.equal(s.p3Cue(),'','a full hold stays quiet underground');
   }
 }
-console.log('Depot checks passed for fuel, store sales, building access, wash inventory, saves and teleporting.');
+
+// The workshop has no purchase or progression gate. The same footprint
+// drives the directions, parking lights and repairs on every hull tier.
+Object.assign(s, {getMaxHull:()=>220, p3Town:()=>true, onTownRoad:()=>true});
+s.p3.played=20;
+s.p3.oreSales=0;
+const serviceCue=()=>s.p3HullCue(s.hullPercent(),s.atStoreCounter());
+const serviceSaves=saves.length;
+const cash=s.money, haul=s.cargo.slice();
+shop();
+Object.assign(s.player,{fuel:55,hull:22,vx:0});
+s.player.y+=20*s.TILE;
+s.p3Town=()=>false;
+s.hullRepairTick(.1);
+assert.match(serviceCue(),/red store/);
+s.p3.played+=6;
+assert.match(serviceCue(),/red store/,'critical hull keeps the return direction');
+s.player.hull=110;
+assert.equal(serviceCue(),'','a noncritical underground reminder clears');
+s.player.hull=22;
+s.p3Town=()=>true;
+s.player.y-=20*s.TILE;
+const center=s.player.x;
+for(const side of [-1,1]){
+  s.player.x=center+side*(s.SHOP_HALF_W+1);
+  s.hullRepairTick(.25);
+  assert.equal(s.player.hull,22,'no repairs outside the store');
+  assert(serviceCue().includes(side<0?'→':'←'),'point toward the store');
+}
+s.p3.hints=false;
+assert.equal(serviceCue(),'');
+s.p3.hints=true;
+s.player.x=center;
+s.player.y-=10;
+s.hullRepairTick(.25);
+assert.match(serviceCue(),/Land/);
+s.player.y+=10;
+s.player.vx=20;
+s.hullRepairTick(.25);
+assert.match(serviceCue(),/Stop/);
+assert.equal(s.player.hull,22,'flying or driving through gives no repair');
+s.player.vx=0;
+s.hullRepairTick(.5);
+assert.equal(s.player.hull,66);
+assert.match(serviceCue(),/Repairing hull.*30%/);
+s.player.vx=-30;
+s.hullRepairTick(1);
+assert.equal(s.player.hull,66,'leaving keeps the partial repair');
+s.player.vx=0;
+s.hullRepairTick(1.745);
+assert.equal(s.hullPercent(),99,'only a finished repair reads 100%');
+s.hullRepairTick(.1);
+s.hullRepairTick(.1);
+assert.equal(s.player.hull,220);
+assert.match(serviceCue(),/repaired.*100%/);
+assert.equal(saves.length,serviceSaves+1,'completion saves once');
+assert.equal(saves.at(-1).reason,'hull-repair');
+assert.equal(s.money,cash);
+assert.deepEqual(s.cargo,haul);
+s.p3.played+=3;
+assert.equal(serviceCue(),'');
+pump();
+Object.assign(s.player,{fuel:55,vx:0});
+s.hullRepairTick(1);
+assert.equal(s.player.hull,41);
+assert.match(serviceCue(),/red store/i);
+console.log('Depot checks passed for hull repair, fuel, store sales, building access, wash inventory, saves and teleporting.');

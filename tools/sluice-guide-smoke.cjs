@@ -18,20 +18,23 @@ const probe = `
     get saved() { return saveLastWallMs; },
     // Release on the first frame over the stripes. Waiting for a round
     // trip to the Node process can carry the rig across the entire bay.
-    park() {
-      if (!playerOnPumpPad()) return false;
-      keys.ArrowRight = dpad.right = false;
+    park(atStore) {
+      if (atStore ? !atStoreCounter() : !playerOnPumpPad()) return false;
+      keys.ArrowLeft = dpad.left = keys.ArrowRight = dpad.right = false;
       return true;
     },
     low() { player.fuel = maxFuel * .20; },
-    right() {
+    damage() { player.hull = getMaxHull() * .18; },
+    get intact() { return player.hull === getMaxHull(); },
+    steer(direction) {
       var box = canvas.getBoundingClientRect();
-      return {x:box.left + DPAD_CX + DPAD_SIZE * .55, y:box.top + DPAD_CY};
+      return {x:box.left + DPAD_CX + direction * DPAD_SIZE * .55, y:box.top + DPAD_CY};
     }
   };
-  var drawOriginal = drawFuelArrow;
-  drawFuelArrow = function(x, y, angle) {
-    drawOriginal(x, y, angle);
+  var drawOriginal = drawServiceArrow;
+  drawServiceArrow = function(x, y, angle, repair) {
+    drawOriginal(x, y, angle, repair);
+    if (repair && p3Guide==='hull' && Math.cos(angle)<-.9) guideTest.leftward = true;
     if (introPhase !== 'done' || p3Guide !== 'fuel') return;
     if (x >= 0 && x < viewW && y >= 0 && y < viewH && isFinite(angle)) {
       if (Math.abs(angle) < .1) guideTest.rightward = true;
@@ -89,20 +92,46 @@ async function check(browser, touch) {
   if (touch) assert.ok(await page.evaluate(() => __guideTest.rightward), 'off-screen pumps are to the right');
   await cue(/Park on the stripes for free fuel/);
   const session = touch && await page.context().newCDPSession(page);
-  if (touch) await session.send('Input.dispatchTouchEvent',
-    {type:'touchStart', touchPoints:[await page.evaluate(() => __guideTest.right())]});
-  else await page.keyboard.down('ArrowRight');
-  await page.waitForFunction(() => __guideTest.park());
-  if (touch) await session.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
-  else await page.keyboard.up('ArrowRight');
+  async function drive(atStore) {
+    const key = atStore ? 'ArrowLeft' : 'ArrowRight';
+    if (touch) await session.send('Input.dispatchTouchEvent',
+      {type:'touchStart', touchPoints:[await page.evaluate(d => __guideTest.steer(d), atStore ? -1 : 1)]});
+    else await page.keyboard.down(key);
+    await page.waitForFunction(store => __guideTest.park(store), atStore);
+    if (touch) await session.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    else await page.keyboard.up(key);
+  }
+  await drive(false);
   await cue(/Tank full/);
   assert.ok(await page.evaluate(() => __guideTest.filling), 'hose connects and replaces the arrow with progress');
   assert.ok(await page.evaluate(() => __guideTest.downward), 'points down into the bay');
   assert.equal(await page.evaluate(() => __guideTest.mode), '');
   assert.equal(await page.locator('#hc-fuel').innerText(), '100%');
+  await page.evaluate(() => {
+    const hint = document.getElementById('hc-instruction');
+    new MutationObserver(() => {
+      if (/Repairing hull.*%/.test(hint.innerText)) __guideTest.welding = true;
+    }).observe(hint, {childList:true});
+    __guideTest.damage();
+  });
+  await cue(/red store for hull repair/i);
+  assert.ok(await skip.isHidden());
+  if (touch) {
+    await page.setViewportSize({width:568,height:320});
+    await page.waitForFunction(() => __guideTest.leftward);
+  }
+  await drive(true);
+  await cue(/Hull repaired.*100%/);
+  assert.ok(await page.evaluate(() => __guideTest.welding && __guideTest.intact));
+  assert.equal(await page.locator('#hc-hull').innerText(), '100%');
+  await page.evaluate(() => __guideTest.damage());
+  if(touch) await page.locator('#hc-rig').tap();
+  else await page.keyboard.press('e');
+  await page.locator('.store-repair').waitFor();
+  assert.ok(await page.evaluate(() => __guideTest.intact), 'opening the counter finishes the repair');
   assert.deepEqual(errors, []);
   await page.close();
-  console.log('PASS', touch ? 'landscape touch' : 'desktop', 'skip, reload, fuel arrow and drive-up refill');
+  console.log('PASS', touch ? 'landscape touch' : 'desktop', 'skip, reload, fuel arrow, drive-up refill and hull repair');
 }
 
 (async () => {

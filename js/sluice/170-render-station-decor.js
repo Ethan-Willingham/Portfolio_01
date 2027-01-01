@@ -2007,6 +2007,76 @@
     ctx.restore();
   }
 
+  function drawRepairWrench(x,y) {
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.beginPath();
+    ctx.moveTo(-5,3); ctx.lineTo(0,-2); ctx.lineTo(0,-4);
+    ctx.lineTo(3,-5); ctx.lineTo(2,-3); ctx.lineTo(4,-1);
+    ctx.lineTo(6,-2); ctx.lineTo(5,1); ctx.lineTo(2,1);
+    ctx.lineTo(-3,5); ctx.lineTo(-5,5); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  // A fixed English subtitle on the awning, also visible in the store
+  // portrait. Keep the moving parts out of the building cache.
+  function drawRepairSign(porch) {
+    ctx.save();
+    ctx.translate(0, porch + 2);
+    ctx.fillStyle = BLD.outline; ctx.fillRect(-49, -8, 98, 16);
+    drawRivetedPlate(-48, -7, 96, 14);
+    ctx.fillStyle = BLD.metalDark; ctx.fillRect(-44, -6, 88, 12);
+    ctx.fillStyle = BLD.goldPale;
+    drawRepairWrench(-35,0);
+    ctx.font = 'bold 10px ' + UI_FONT;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = BLD.cream; ctx.fillText('HULL REPAIR', 7, .5);
+    ctx.restore();
+  }
+
+  // The brass end stops span the same footprint as playerInShopEntryArea.
+  // While parked, the telltales fill to the actual hull strength.
+  function drawRepairBay(cx, deck, fraction, contact, time) {
+    ctx.save();
+    ctx.translate(cx, deck);
+    var edge = SHOP_HALF_W, pitch = edge * 2 / 22;
+    var lit = Math.floor(fraction * 22);
+    ctx.fillStyle = BLD.outline; ctx.fillRect(-edge, 0, 2 * edge, 5);
+    for (var i = 0; i < 22; i++) {
+      var x = -edge + i * pitch;
+      ctx.fillStyle = contact || fraction === 1 ? (i < lit ? BLD.waterFoam : BLD.metalBase) : BLD.goldBright;
+      ctx.fillRect(x + 1, 1, pitch - 2, 2);
+    }
+    ctx.fillStyle = BLD.goldPale;
+    ctx.fillRect(-edge, -4, 2, 8); ctx.fillRect(edge - 2, -4, 2, 8);
+    if (contact) {
+      // An iron carriage under the awning feeds a brass welding tip.
+      var tx = contact.x - cx, ty = contact.y - deck;
+      var rail = Math.max(-edge + 7, Math.min(edge - 7, tx - 10));
+      var top = -SHOP_AWNING + 10;
+      var joint = rail + (tx - rail) * .5, mid = top + (ty - top) * .65;
+      hollowLine(ctx,rail,top,joint,mid,BLD.outline,5);
+      hollowLine(ctx,rail,top,joint,mid,BLD.metalLight,3);
+      hollowLine(ctx,joint,mid,tx,ty,BLD.outline,4);
+      hollowLine(ctx,joint,mid,tx,ty,BLD.goldBright,2);
+      ctx.fillStyle = BLD.outline; ctx.fillRect(rail-6,top-1,12,6);
+      drawRivetedPlate(rail-5,top,10,4);
+      ctx.fillStyle = BLD.metalDark; ctx.fillRect(joint-3,mid-3,6,6);
+      ctx.fillStyle = BLD.goldBase; ctx.fillRect(joint-2,mid-2,4,4);
+      ctx.fillStyle = BLD.waterFoam; ctx.fillRect(tx-2,ty-2,4,4);
+      if (!combatReduceMotion) {
+        for (var k = 0; k < 8; k++) {
+          var age = (time * 4 + k * .37) % 1;
+          var dx = (k % 2 ? -1 : 1) * age * (10 + k);
+          var dy = age * (age * 22 - 13 - k % 3 * 6);
+          ctx.fillStyle = age < .55 ? BLD.goldPale : BLD.goldBase;
+          ctx.fillRect(tx + dx, ty + dy, 1.5, 1.5);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
   function drawStation(ti) {
     if (ti == null) ti = 0;
     var cx = townStationCol(ti) * TILE + TILE / 2, groundY = DECK_ROW * TILE;
@@ -2088,6 +2158,7 @@
       drawRivetedPlate(s * 64 - 3, -12, 6, 10);
     }
     drawPorchAwning(left - 3, porch, wide + 6, 7);
+    drawRepairSign(porch);
     ctx.fillStyle = BLD.metalDark; ctx.fillRect(-24, porch + 6, 1, 5);
     drawOilLamp(-24, porch + 10, t);
     drawCrate(left - 16, -12, 12, 12);

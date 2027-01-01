@@ -1237,7 +1237,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     siphonButtons.length=0;
-    if (p3Guide==='fuel') drawFuelGuide();
+    if (p3Guide==='fuel' || p3Guide==='hull') drawServiceGuide();
 
     // D-pad (mobile) — single overlay in the bottom-RIGHT corner. Most
     // players drive with their right thumb, so reach is best on that side.
