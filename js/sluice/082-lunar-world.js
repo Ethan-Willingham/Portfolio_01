@@ -1,6 +1,6 @@
   // The far side of the moon. Only an intentional climb enters this scene.
-  // The valley stays resident. Its grid, minerals, visitors and rig are never
-  // used as lunar storage. Finished cuts use one bit each. Only unfinished
+  // The valley stays resident. Both scenes use the same fuel tank, but
+  // samples stay separate. Finished cuts use one bit each. Only unfinished
   // cuts need their individual tool marks, keyed by the wrapped cell index.
   var LUNAR_START = 48, LUNAR_CROSSING = 128;
   var LUNAR_COLS = 192, LUNAR_FLOOR = 64, LUNAR_PAD = 96, LUNAR_SURFACE = 10;
@@ -174,6 +174,7 @@
       (names.length?'Home from the Moon   ·   '+names.join('   ·   ')+'. ':'')+
       (names.length<3?'Climb to 128 m. Steer left for Cinder Sea, right for Glass Basin or fly straight to the base. Follow the pulses underground.':
        'All three pilots made it back. Look for them outside the red shop.')+'</p>'+
+      '<p>Choose Go home at any depth to reach the pumps on Earth. If the tank runs dry, the rig flies home on its own.</p>'+
       (lunarPrism()?'<p>The lander is casting ribbons of light over the Moon.</p>':
         names.length<3?'<p>A note on the lander reads “Five of each to light the sky.”</p>':
         '<p>Five of each mineral will light the lunar sky. The crew tuned your receiver to the missing samples.</p>');
@@ -183,6 +184,7 @@
     return keys.ArrowUp || keys.w || keys.W || keys[' '] || keys.Space || keys.Spacebar || dpad.up;
   }
   function lunarAltitude() { return (SKY_ROWS*TILE-player.y-PLAYER_H)/TILE; }
+  function lunarLowFuel() { return player.fuel<=maxFuel*.15; }
   function lunarBegin(pos) {
     if (!lunar) lunar=lunarMake();
     var m=lunar;
@@ -222,10 +224,10 @@
       entry.bearing=lunarCourse;
     }
     m.rig={x:x,y:y,renderX:x,renderY:y,waterFrac:0,dir:entry?entry.dir:pos[2]===-1?-1:1,
-      vx:0,vy:0,thrustSpool:0,divePower:0,bodyTiltRender:0,onGround:false,fuel:1,fx:{landN:0}};
+      vx:0,vy:0,thrustSpool:0,divePower:0,bodyTiltRender:0,onGround:false,fx:{landN:0}};
     m.camX=x+PLAYER_W/2; m.camY=y+PLAYER_H; m.dig=null;
     m.intro=pos?0:LUNAR_LAND_TIME; m.depart=0; m.t=0; m.sinceSave=0; m.dirty=false;
-    m.dust=[]; m.pickup=null; m.hidden=false; m.thrustLock=!pos;
+    m.dust=[]; m.pickup=null; m.hidden=false; m.thrustLock=!pos; m.emptyTime=0;
     m.friends=[]; m.cheer=0; m.sounding=false; m.notice=''; m.noticeTime=0;
     if (!pos) m.trips++;
     lunarActive=true;
@@ -257,6 +259,7 @@
     lunarCourse=lunarBank=0;
     lunar.flight=null; lunar.depart=0;
     lunarActive=false;
-    showMsg(lunar.crew.length ? 'Back in town. Check your journal for the lunar crew.' :
+    showMsg(lunarLowFuel() && player.fuel>0 ? 'Roll right to the striped pumps for free fuel.' :
+      lunar.crew.length ? 'Back in town. Check your journal for the lunar crew.' :
       'Back in town. Your lunar samples are in the journal.');
   }

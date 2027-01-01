@@ -198,6 +198,7 @@
     // The save system and all other consumers always see the valley rig.
     var oldPlayer=player, oldDrill=drilling, oldRocket=rocketIntensity;
     try {
+      p.fuel=oldPlayer.fuel;
       player=p; drilling=m.dig; rocketIntensity=p.thrustSpool;
       var d=m.dig,tile=d && lunarCutTile(d),before=tile && tile.bore && tile.bore.progress;
       playerFxTick();
@@ -304,12 +305,22 @@
     ctx.save();
     if (!m.hidden) {
       // A small enamel transceiver. Leave the eastern sky clear for Earth.
-      var plateW=Math.min(w-88,tiny?211:282);
+      var compact=w<406, plateW=compact?191:tiny?272:318;
+      var fuel=Math.max(0,Math.min(1,player.fuel/maxFuel)), low=lunarLowFuel();
+      var barW=compact?54:tiny?62:76, barX=65+plateW-barW-12;
+      var fuelColor=low?gold:'#a2ecd3';
       ctx.fillStyle='#101c29e6'; roundRect(ctx,65,10,plateW,46,4,true);
       ctx.fillStyle='#e1b365'; ctx.fillRect(65,14,3,38);
-      lunarText('MOON   /   '+name.toUpperCase(),78,24,tiny?10:12,ivory);
-      var sep=tiny?' · ':'   ·   ';
-      lunarText((below<0?-below+' m up':below+' m deep')+sep+'1/6 g'+sep+m.crew.length+'/3 pilots',78,43,tiny?9:11,steel);
+      lunarText((compact?'':'MOON  /  ')+name.toUpperCase(),78,24,tiny?10:12,ivory);
+      var depth=below<0?-below+' m up':below+' m deep';
+      var pilots=m.crew.length+'/3 pilots';
+      lunarText(compact?(below<0?-below:below)+' m · '+pilots:depth+' · 1/6 g · '+pilots,78,43,tiny?9:11,steel);
+      ctx.fillStyle='#46505e'; ctx.fillRect(barX-12,18,1,30);
+      ctx.fillRect(barX,40,barW,6);
+      ctx.fillStyle=fuelColor;
+      if (fuel) ctx.fillRect(barX,40,Math.ceil(barW*fuel),6);
+      lunarText('FUEL',barX,25,tiny?10:11,steel);
+      lunarText((fuel?Math.max(1,Math.round(fuel*100)):0)+'%',barX+barW,25,tiny?10:12,fuelColor,'right');
 
       // Use the sample counter itself unless the player opted into a
       // single label above the cab. The old 8px world text scaled with zoom.
@@ -372,9 +383,12 @@
       }
       ctx.fillStyle='#ffcf78'; roundRect(ctx,b.x,b.y,b.w,b.h,4,true);
       ctx.fillStyle='#b27b44'; ctx.fillRect(b.x+2,b.y+b.h-3,b.w-4,2);
-      lunarText(tiny?'Home':gpConnected?'B   Return':isMobile?'Go home':'U   Go home',b.x+b.w/2,b.y+22,f+1,'#242328','center');
+      lunarText(tiny?'Home':gpConnected?'B   Return':isMobile?'Go home':'U   Go home',b.x+b.w/2,b.y+(tiny?22:15),f+1,'#242328','center');
+      if (!tiny) lunarText('Refuel on Earth',b.x+b.w/2,b.y+32,10,'#242328','center');
       var cue=m.noticeTime>0?m.notice:'';
       if (!saveLastOk) cue='Save failed. Check browser storage.';
+      if (!fuel) cue='Out of fuel. Returning to Earth.';
+      else if (!cue && low) cue='Low fuel. Head back to Earth.';
       if (!cue && below<-12) cue='Keep flying up to get home';
       if (!cue && upgrades.diveLevel && below<-3 && below>=-12 && m.t<20)
         cue=isMobile||gpConnected?'Hold down to boost toward the surface':'Hold S or Down to boost toward the surface';

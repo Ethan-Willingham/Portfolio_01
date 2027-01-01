@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.29.6';
+  var GAME_VERSION = 'v33.30.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -31326,6 +31326,7 @@
       (names.length?'Home from the Moon   ·   '+names.join('   ·   ')+'. ':'')+
       (names.length<3?'Climb to 128 m. Steer left for Cinder Sea, right for Glass Basin or fly straight to the base. Follow the pulses underground.':
        'All three pilots made it back. Look for them outside the red shop.')+'</p>'+
+      '<p>Choose Go home at any depth to reach the pumps on Earth. If the tank runs dry, the rig flies home on its own.</p>'+
       (lunarPrism()?'<p>The lander is casting ribbons of light over the Moon.</p>':
         names.length<3?'<p>A note on the lander reads “Five of each to light the sky.”</p>':
         '<p>Five of each mineral will light the lunar sky. The crew tuned your receiver to the missing samples.</p>');
@@ -31335,6 +31336,7 @@
     return keys.ArrowUp || keys.w || keys.W || keys[' '] || keys.Space || keys.Spacebar || dpad.up;
   }
   function lunarAltitude() { return (SKY_ROWS*TILE-player.y-PLAYER_H)/TILE; }
+  function lunarLowFuel() { return player.fuel<=maxFuel*.15; }
   function lunarBegin(pos) {
     if (!lunar) lunar=lunarMake();
     var m=lunar;
@@ -31374,10 +31376,10 @@
       entry.bearing=lunarCourse;
     }
     m.rig={x:x,y:y,renderX:x,renderY:y,waterFrac:0,dir:entry?entry.dir:pos[2]===-1?-1:1,
-      vx:0,vy:0,thrustSpool:0,divePower:0,bodyTiltRender:0,onGround:false,fuel:1,fx:{landN:0}};
+      vx:0,vy:0,thrustSpool:0,divePower:0,bodyTiltRender:0,onGround:false,fx:{landN:0}};
     m.camX=x+PLAYER_W/2; m.camY=y+PLAYER_H; m.dig=null;
     m.intro=pos?0:LUNAR_LAND_TIME; m.depart=0; m.t=0; m.sinceSave=0; m.dirty=false;
-    m.dust=[]; m.pickup=null; m.hidden=false; m.thrustLock=!pos;
+    m.dust=[]; m.pickup=null; m.hidden=false; m.thrustLock=!pos; m.emptyTime=0;
     m.friends=[]; m.cheer=0; m.sounding=false; m.notice=''; m.noticeTime=0;
     if (!pos) m.trips++;
     lunarActive=true;
@@ -31409,7 +31411,8 @@
     lunarCourse=lunarBank=0;
     lunar.flight=null; lunar.depart=0;
     lunarActive=false;
-    showMsg(lunar.crew.length ? 'Back in town. Check your journal for the lunar crew.' :
+    showMsg(lunarLowFuel() && player.fuel>0 ? 'Roll right to the striped pumps for free fuel.' :
+      lunar.crew.length ? 'Back in town. Check your journal for the lunar crew.' :
       'Back in town. Your lunar samples are in the journal.');
   }
 
@@ -31576,10 +31579,11 @@
   }
   function lunarDrive(dt) {
     var m=lunar,p=m.rig;
-    var down=lunarDown();
-    var steer=lunarAxis();
+    var powered=player.fuel>0;
+    var down=powered && lunarDown();
+    var steer=powered?lunarAxis():0;
     if (!lunarLift()) m.thrustLock=false;
-    var up=lunarLift() && !m.thrustLock;
+    var up=powered && lunarLift() && !m.thrustLock;
     if (up) down=false;
     if (steer && !(m.dig && m.dig.dirVec==='d' && down && p.onGround)) p.dir=steer;
     var prev=p.onGround;
@@ -31622,12 +31626,25 @@
     p.onGround=hitY===1;
     if (!feed || p.onGround) p.cutEndY=null;
     if (p.onGround || up) { p.diving=false; p.divePower=0; }
+    var cuts=m.total;
     if (down && p.onGround) lunarBite(p,0,1,dt);
     else if (up && hitY<0 && !steer) lunarBite(p,0,-1,dt);
     else if (hitX && steer===hitX && !up) lunarBite(p,steer,0,dt);
     else m.dig=null;
     p.thrusting=!!(up && !m.dig);
     p.thrustSpool=diving?0:p.thrustSpool+((p.thrusting?1:0)-p.thrustSpool)*(1-Math.exp(-dt*18));
+
+
+    if (powered && !devMode) {
+      var rate=0;
+      if (m.dig || m.total!==cuts) rate=(FUEL_DRAIN+DRILL_FUEL)*drillModel(upgrades.drillLevel).fuel;
+      else if (up || (thrustDown && !p.onGround)) rate=FUEL_DRAIN+DRILL_FUEL*.5;
+      else if (steer || feed) rate=FUEL_DRAIN;
+      if (rate) {
+        player.fuel=Math.max(0,player.fuel-rate*dt);
+        m.dirty=true;
+      }
+    }
     p.bodyTiltRender+=((p.onGround||m.dig?0:p.vx*.0014)-p.bodyTiltRender)*(1-Math.exp(-dt*9));
     if (p.onGround && Math.abs(p.vx)>50 && Math.random()<dt*17)
       lunarChips(p.x+11-p.dir*9,p.y+PLAYER_H-1,'#aebdd5',2,32);
@@ -31688,11 +31705,17 @@
       lunarReturnStep(m,dt);
       if (lunarActive) { try { lunarAudio(dt); } catch (_) {} }
       return;
-    } else {
-      var steps=Math.ceil(dt*100);
-      for (var j=0;j<steps && !m.depart;j++) lunarDrive(dt/steps);
-      stepLunarWash(p,dt);
     }
+    var steps=Math.ceil(dt*100);
+    for (var j=0;j<steps && !m.depart;j++) lunarDrive(dt/steps);
+    stepLunarWash(p,dt);
+
+
+    if (!m.depart && player.fuel<=0) {
+      m.hidden=false;
+      m.emptyTime+=dt;
+      if (m.emptyTime>=2.5) lunarRequestReturn();
+    } else m.emptyTime=0;
     var f=1-Math.exp(-dt*10);
     m.camX+=(p.x+11+p.vx*.12-m.camX)*f;
     m.camY+=(p.y+PLAYER_H-m.camY)*f;
@@ -31716,7 +31739,7 @@
       friend.y+=(ty-friend.y)*k;
     }
     if (m.dirty && m.sinceSave>12) {
-      m.dirty=!saveNow('lunar cut'); m.sinceSave=0;
+      m.dirty=!saveNow('lunar trip'); m.sinceSave=0;
     }
     try { lunarAudio(dt); } catch (e) { /* Audio can be unavailable during a device switch. */ }
   }
@@ -54986,6 +55009,7 @@
 
     var oldPlayer=player, oldDrill=drilling, oldRocket=rocketIntensity;
     try {
+      p.fuel=oldPlayer.fuel;
       player=p; drilling=m.dig; rocketIntensity=p.thrustSpool;
       var d=m.dig,tile=d && lunarCutTile(d),before=tile && tile.bore && tile.bore.progress;
       playerFxTick();
@@ -55092,12 +55116,22 @@
     ctx.save();
     if (!m.hidden) {
 
-      var plateW=Math.min(w-88,tiny?211:282);
+      var compact=w<406, plateW=compact?191:tiny?272:318;
+      var fuel=Math.max(0,Math.min(1,player.fuel/maxFuel)), low=lunarLowFuel();
+      var barW=compact?54:tiny?62:76, barX=65+plateW-barW-12;
+      var fuelColor=low?gold:'#a2ecd3';
       ctx.fillStyle='#101c29e6'; roundRect(ctx,65,10,plateW,46,4,true);
       ctx.fillStyle='#e1b365'; ctx.fillRect(65,14,3,38);
-      lunarText('MOON   /   '+name.toUpperCase(),78,24,tiny?10:12,ivory);
-      var sep=tiny?' · ':'   ·   ';
-      lunarText((below<0?-below+' m up':below+' m deep')+sep+'1/6 g'+sep+m.crew.length+'/3 pilots',78,43,tiny?9:11,steel);
+      lunarText((compact?'':'MOON  /  ')+name.toUpperCase(),78,24,tiny?10:12,ivory);
+      var depth=below<0?-below+' m up':below+' m deep';
+      var pilots=m.crew.length+'/3 pilots';
+      lunarText(compact?(below<0?-below:below)+' m · '+pilots:depth+' · 1/6 g · '+pilots,78,43,tiny?9:11,steel);
+      ctx.fillStyle='#46505e'; ctx.fillRect(barX-12,18,1,30);
+      ctx.fillRect(barX,40,barW,6);
+      ctx.fillStyle=fuelColor;
+      if (fuel) ctx.fillRect(barX,40,Math.ceil(barW*fuel),6);
+      lunarText('FUEL',barX,25,tiny?10:11,steel);
+      lunarText((fuel?Math.max(1,Math.round(fuel*100)):0)+'%',barX+barW,25,tiny?10:12,fuelColor,'right');
 
 
 
@@ -55160,9 +55194,12 @@
       }
       ctx.fillStyle='#ffcf78'; roundRect(ctx,b.x,b.y,b.w,b.h,4,true);
       ctx.fillStyle='#b27b44'; ctx.fillRect(b.x+2,b.y+b.h-3,b.w-4,2);
-      lunarText(tiny?'Home':gpConnected?'B   Return':isMobile?'Go home':'U   Go home',b.x+b.w/2,b.y+22,f+1,'#242328','center');
+      lunarText(tiny?'Home':gpConnected?'B   Return':isMobile?'Go home':'U   Go home',b.x+b.w/2,b.y+(tiny?22:15),f+1,'#242328','center');
+      if (!tiny) lunarText('Refuel on Earth',b.x+b.w/2,b.y+32,10,'#242328','center');
       var cue=m.noticeTime>0?m.notice:'';
       if (!saveLastOk) cue='Save failed. Check browser storage.';
+      if (!fuel) cue='Out of fuel. Returning to Earth.';
+      else if (!cue && low) cue='Low fuel. Head back to Earth.';
       if (!cue && below<-12) cue='Keep flying up to get home';
       if (!cue && upgrades.diveLevel && below<-3 && below>=-12 && m.t<20)
         cue=isMobile||gpConnected?'Hold down to boost toward the surface':'Hold S or Down to boost toward the surface';

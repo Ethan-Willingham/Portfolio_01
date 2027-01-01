@@ -61,6 +61,14 @@ and upgrade the rig. The earth bin unlocks after $150 in ore sales. Each
 drilled or blasted dirt or stone tile adds one scoop. Full bins leave extra
 earth behind without using ore slots or blocking the drill.
 
+The Moon shares the rig's fuel tank. Driving, drilling and firing the jets
+use fuel. Coasting and waiting are free. At 15% the gauge turns amber.
+Choose Go home, press U or use B on a controller to leave from any depth.
+At empty the rig returns automatically with its samples and pilots.
+The trip home uses no fuel or reserve tanks. Roll right and stop on the
+striped pad in town to fill up. Run `node tools/sluice-moon-check.mjs`
+to check the trip and fuel costs.
+
 The Rusty Wheel, Workshop Wheel and Carbide Tooth rotate on the axle
 of a single arm. The first drum is the tier 4 Tungsten Drum. It adds
 a braced mount and a counterweight, even on the starting hull. For

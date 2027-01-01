@@ -162,10 +162,11 @@
   }
   function lunarDrive(dt) {
     var m=lunar,p=m.rig;
-    var down=lunarDown();
-    var steer=lunarAxis();
+    var powered=player.fuel>0;
+    var down=powered && lunarDown();
+    var steer=powered?lunarAxis():0;
     if (!lunarLift()) m.thrustLock=false;
-    var up=lunarLift() && !m.thrustLock;
+    var up=powered && lunarLift() && !m.thrustLock;
     if (up) down=false;
     if (steer && !(m.dig && m.dig.dirVec==='d' && down && p.onGround)) p.dir=steer;
     var prev=p.onGround;
@@ -208,12 +209,25 @@
     p.onGround=hitY===1;
     if (!feed || p.onGround) p.cutEndY=null;
     if (p.onGround || up) { p.diving=false; p.divePower=0; }
+    var cuts=m.total;
     if (down && p.onGround) lunarBite(p,0,1,dt);
     else if (up && hitY<0 && !steer) lunarBite(p,0,-1,dt);
     else if (hitX && steer===hitX && !up) lunarBite(p,steer,0,dt);
     else m.dig=null;
     p.thrusting=!!(up && !m.dig);
     p.thrustSpool=diving?0:p.thrustSpool+((p.thrusting?1:0)-p.thrustSpool)*(1-Math.exp(-dt*18));
+    // Charge the saved tank once per step, including the bite that clears
+    // m.dig. A free fall, the automatic landing and the ride home cost nothing.
+    if (powered && !devMode) {
+      var rate=0;
+      if (m.dig || m.total!==cuts) rate=(FUEL_DRAIN+DRILL_FUEL)*drillModel(upgrades.drillLevel).fuel;
+      else if (up || (thrustDown && !p.onGround)) rate=FUEL_DRAIN+DRILL_FUEL*.5;
+      else if (steer || feed) rate=FUEL_DRAIN;
+      if (rate) {
+        player.fuel=Math.max(0,player.fuel-rate*dt);
+        m.dirty=true;
+      }
+    }
     p.bodyTiltRender+=((p.onGround||m.dig?0:p.vx*.0014)-p.bodyTiltRender)*(1-Math.exp(-dt*9));
     if (p.onGround && Math.abs(p.vx)>50 && Math.random()<dt*17)
       lunarChips(p.x+11-p.dir*9,p.y+PLAYER_H-1,'#aebdd5',2,32);
@@ -274,11 +288,17 @@
       lunarReturnStep(m,dt);
       if (lunarActive) { try { lunarAudio(dt); } catch (_) {} }
       return;
-    } else {
-      var steps=Math.ceil(dt*100);
-      for (var j=0;j<steps && !m.depart;j++) lunarDrive(dt/steps);
-      stepLunarWash(p,dt);
     }
+    var steps=Math.ceil(dt*100);
+    for (var j=0;j<steps && !m.depart;j++) lunarDrive(dt/steps);
+    stepLunarWash(p,dt);
+    // Allow the warning to read before recall. The regular route works
+    // underground and on a dry save, without opening a reserve tank.
+    if (!m.depart && player.fuel<=0) {
+      m.hidden=false;
+      m.emptyTime+=dt;
+      if (m.emptyTime>=2.5) lunarRequestReturn();
+    } else m.emptyTime=0;
     var f=1-Math.exp(-dt*10);
     m.camX+=(p.x+11+p.vx*.12-m.camX)*f;
     m.camY+=(p.y+PLAYER_H-m.camY)*f;
@@ -302,7 +322,7 @@
       friend.y+=(ty-friend.y)*k;
     }
     if (m.dirty && m.sinceSave>12) {
-      m.dirty=!saveNow('lunar cut'); m.sinceSave=0;
+      m.dirty=!saveNow('lunar trip'); m.sinceSave=0;
     }
     try { lunarAudio(dt); } catch (e) { /* Audio can be unavailable during a device switch. */ }
   }

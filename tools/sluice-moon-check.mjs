@@ -6,13 +6,15 @@ const noop = () => {};
 const game = vm.createContext({
   TILE:32, PLAYER_W:22, PLAYER_H:26, DECK_CENTER_COL:159, DECK_ROW:4, SKY_ROWS:4,
   atob, btoa, keys:{}, dpad:{}, window:{}, cam:{x:0,y:0}, viewW:1280, viewH:720, worldScale:1,
-  performance, isMobile:false, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, player:{fuel:29,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1,boosterLevel:1},
+  performance, isMobile:false, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, devMode:false,
+  maxFuel:135, reserveFuel:2, player:{fuel:120,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1,boosterLevel:1},
   p3Jet:{}, siphon:{}, p4Fan:{}, p3UI:null, gamePaused:false, mobileLandscapeBlocked:false, canvas:{style:{}},
   recordLandingImpact:noop, cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
   surfaceSlimeGrabEnd:noop, siphonStop:noop, saveNow:noop, drillSfx:noop, sfxPlay:noop, showMsg:noop, p3Burst:noop
 });
 const read = file => readFileSync(new URL('../js/sluice/'+file+'.js',import.meta.url),'utf8');
-vm.runInContext(read('010-constants').match(/var DRILL_SPEED = .+?;/)[0],game);
+for (const key of ['DRILL_SPEED','FUEL_DRAIN','DRILL_FUEL'])
+  vm.runInContext(read('010-constants').match(new RegExp('var '+key+' = .+?;'))[0],game);
 vm.runInContext(read('010-constants').match(/var ORES = \{[^]*?\n  \};/)[0],game);
 vm.runInContext(read('019-drill-profiles'),game);
 vm.runInContext(read('100-render-terrain').match(/function tileHash01\([^]*?\n  \}/)[0],game);
@@ -54,10 +56,15 @@ assert.ok(game.lunar.intro>0 && game.lunar.rig.y<0,'approach tracks above terrai
 step(240);
 const p=game.lunar.rig;
 assert.equal(p.y,294,'an unbroken launch hold must not trigger another launch');
+assert.equal(game.player.fuel,120,'approach and locked launch hold are free');
 game.keys={};
 step(2);
+const nearFuel = expected => assert.ok(Math.abs(game.player.fuel-expected)<1e-8,
+  'expected fuel '+expected+', got '+game.player.fuel);
+const flightRate = game.FUEL_DRAIN+game.DRILL_FUEL*.5;
 game.keys={w:true};
 step(14);
+nearFuel(120-flightRate*14/60);
 assert.ok(p.wash.grains.length>0 && p.wash.grains.every(g=>g.kind!=='dust' && !game.lunarWashSolid(g.x,g.y)));
 const speck=p.wash.grains.find(g=>g.vy<-10 && g.age<.04), vx=speck.vx, vy=speck.vy;
 step(1);
@@ -67,11 +74,14 @@ step(65);
 assert.ok(p.vy < -100 && p.y<80);
 game.keys={ArrowDown:true};
 const rising=p.vy;
+const coasting=game.player.fuel;
 step(6);
+assert.equal(game.player.fuel,coasting,'gravity alone burns nothing');
 assert.equal(p.divePower,0,'a stock lunar rig cannot fire the reverse jets');
 assert.ok(Math.abs(p.vy-rising-760/60)<1e-6,'holding Down leaves lunar gravity unchanged');
 game.upgrades.diveLevel=1;
 step(16);
+nearFuel(coasting-flightRate*16/60);
 assert.ok(p.divePower>.95 && p.vy>370,'down reverses a rising rig into a powered dive');
 for (let i=0; i<60 && !game.lunar.dig; i++) step(1);
 assert.ok(p.onGround && game.lunar.dig && p.divePower===0,'down hands over to drilling on contact');
@@ -79,7 +89,9 @@ game.keys={};
 step(3);
 game.upgrades.diveLevel=0;
 game.dpad={down:true};
+const beforeCut=game.player.fuel;
 step(1);
+nearFuel(beforeCut-(game.FUEL_DRAIN+game.DRILL_FUEL)*game.drillModel(1).fuel/60);
 assert.equal(game.lunar.dig.dirVec,'d','the touch pad still drills without thrusters');
 game.dpad={};
 step(1);
@@ -104,11 +116,14 @@ for (const pod of game.LUNAR_PODS) {
 }
 assert.equal(game.lunar.crew.length,3);
 assert.ok(game.lunar.samples.slice(3).every(v=>v>0));
-assert.equal(game.player.fuel,29);
+assert.ok(game.player.fuel>0 && game.player.fuel<beforeCut);
+assert.equal(game.reserveFuel,2);
 assert.equal(game.player.hull,72);
 const snapshot=game.lunarSave(), sampleList=game.lunar.samples.join();
+const afterCuts=game.player.fuel;
 assert.ok(JSON.stringify(snapshot).length<2300);
 game.lunarRestore(JSON.parse(JSON.stringify(snapshot)));
+assert.equal(game.player.fuel,afterCuts,'loading lunar cuts leaves the saved tank alone');
 assert.equal(game.lunarActive,true);
 assert.equal(game.lunar.samples.join(),sampleList);
 assert.equal(game.lunar.crew.length,3);
@@ -153,6 +168,7 @@ assert.equal(game.lunarActive,false);
 assert.ok(game.lunarLog().includes('Opal'));
 game.keys={};
 game.lunarBegin();step(180);
+assert.equal(game.player.fuel,afterCuts,'revisiting the Moon never refills the tank');
 assert.equal(game.lunar.rig.y,294,'a repeat landing avoids the old borehole');
 assert.equal(game.lunar.trips,2);
 const m=game.lunar, c=game.LUNAR_COLS;
@@ -354,6 +370,69 @@ assert.match(game.lunar.notice,/Mica.*lights/);
 game.lunarRequestReturn();
 while(game.lunarActive) game.lunarTick(1/30);
 
+// A stock rig after the climb has enough for any one pilot. Travel alone
+// also counts as a change, even when the drill never touches the ground.
+game.maxFuel=55;
+for (const [i,pod] of game.LUNAR_PODS.entries()) {
+  game.lunarReset();
+  game.keys={};
+  game.player.fuel=33;
+  game.lunarSteer([0,-1,1][i],1);
+  game.lunarBegin();
+  step(240);
+  assert.equal(game.player.fuel,33);
+  game.keys={s:true};
+  for (let n=0;n<60*50 && !game.lunar.crew.length && !game.lunar.depart;n++) step(1);
+  assert.equal(game.lunar.crew[0],pod);
+  assert.ok(game.player.fuel>0 && game.player.fuel<33);
+  game.keys={};
+  if (i<2) {
+    game.lunarRequestReturn();
+    while (game.lunarActive) game.lunarTick(1/30);
+  }
+}
+// Run dry in Opal's shaft. Keep steering through the warning and reload
+// with an empty tank. Neither action should grant another cut or a refill.
+game.player.fuel=.05;
+game.lunar.hidden=true;
+game.keys={d:true};
+step(30);
+assert.equal(game.player.fuel,0);
+assert.equal(game.lunar.hidden,false);
+assert.equal(game.lunar.depart,0);
+const dry=game.lunarSave(), haul=game.lunar.samples.join();
+game.lunarRestore(dry);
+game.keys={w:true,d:true};
+step(90);
+assert.equal(game.lunar.rig.thrustSpool,0);
+assert.equal(game.lunar.dig,null);
+assert.equal(game.player.fuel,0);
+step(65);
+assert.ok(game.lunar.depart && game.lunar.flight.path.length>1,'dry recall takes the open shaft home');
+assert.equal(game.lunarSave().pos,null);
+game.keys={};
+while (game.lunarActive) game.lunarTick(1/30);
+assert.equal(game.player.fuel,0,'the rig still needs the Earth pump');
+assert.equal(game.reserveFuel,2);
+assert.equal(game.player.hull,72);
+assert.equal(game.lunar.samples.join(),haul);
+assert.equal(game.lunar.crew[0],game.LUNAR_PODS[2]);
+for (const hz of [20,60,120]) {
+  game.lunarReset();
+  game.player.fuel=33;
+  game.lunarBegin();
+  step(240);
+  game.dpad={right:true};
+  for (let n=0;n<hz/2;n++) game.lunarTick(1/hz);
+  nearFuel(33-game.FUEL_DRAIN*.5);
+  assert.equal(game.lunar.total,0);
+  assert.ok(game.lunar.dirty,'movement without a cut triggers autosave');
+  game.dpad={};
+  game.lunarRequestReturn();
+  while (game.lunarActive) game.lunarTick(1/30);
+  nearFuel(33-game.FUEL_DRAIN*.5);
+}
+
 // A frozen valley is encoded once for all lunar saves and the landing.
 // The very next town save must see any new excavations.
 vm.runInContext(read('047-save').match(/function saveValleyGrid\([^]*?\n  \}/)[0],game);
@@ -367,4 +446,4 @@ game.saveNow=()=>{assert.equal(game.saveValleyGrid().revision,1);assert.equal(ga
 while(game.lunarActive) game.lunarTick(1/30);
 assert.equal(game.lunar.parkedGrid,null);
 assert.equal(game.saveValleyGrid().revision,2);
-console.log('Moon checks passed for orbital steering, valley saves, dive, braking, landing, three rescues, four-way mining, wrap, partial cuts, save, home and repeat visits.');
+console.log('Moon checks passed for orbital steering, fuel use, dry recall, dive, braking, landing, three rescues, four-way mining, wrap, partial cuts, saves and repeat visits.');
