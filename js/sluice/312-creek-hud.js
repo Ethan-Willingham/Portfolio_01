@@ -134,7 +134,7 @@
       if(p3Pane==='exhaust' && (k==='arrowdown'||k==='arrowup')){
         e.preventDefault();
         var next=storeShelf+(k==='arrowdown'?1:-1);
-        if(next>=0&&next<RIG_EXHAUST_CATALOG.length)storeAction('pick-'+next);
+        if(next>=0&&next<storeSundries('exhaust').length)storeAction('pick-'+next);
         return true;
       }
       if(p3Pane==='earth' && e.target && e.target.type==='range' && ['arrowleft','arrowright','arrowup','arrowdown','home','end','pageup','pagedown'].includes(k))return true;
@@ -263,7 +263,7 @@
     }
     if(key.indexOf('wind-')===0){p4CallWind(key==='wind-west'?-1:key==='wind-east'?1:0);p3Close();}
     if(key.indexOf('weather-')===0){p3Front(key.slice(8));p3Close();}
-    if(key.indexOf('part-')===0){p3Tab=key.slice(5);p3Open('rig');}
+    if(key.indexOf('part-')===0)storeBrowse('rig',key.slice(5));
     if(key.indexOf('drill-')===0 && p3Pane==='rig' && p3Tab==='drill')p3Open('rig',false,+key.slice(6));
     if(key==='order')p3Buy();
     p3LastHud=0;
@@ -365,7 +365,7 @@
     if(!p3Town())return '';
     if(isMobile && p3.played<15 && !tutorialDone && !ONBOARD_SKIP && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
     if(valley&&valley.line&&p3.recall&&p3.hold>5)return (isMobile?'Journal → ':'M    ')+'Ride your line back to '+valley.line.d+' m';
-    if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade())return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
+    if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade()&&storeAvailable('recall'))return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
     if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
     if(upgrades.drillLevel===1&&money>=shop.drill[1])return drillModel(2).name+'    ·    $'+shop.drill[1]+' at the store';
     if(player.fuel<maxFuel*.5&&down<=0)return p3PumpTip();
@@ -504,6 +504,10 @@
     var hide=gameWon||gameOver||ledgerOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
     if(isMobile && hide && !p3UI.hidden)releaseFieldTouch();
     if(p3UI.hidden!==hide)p3UI.hidden=hide;
+    if(storePreviewPending&&!hide&&!gamePaused){
+      storePreviewPending=false;
+      storeVisit();
+    }
     if(!hide && p3Pane==='exhaust')storeExhaustFrame();
     sluiceStationRefresh();
     if(hide || p3Pane) return;

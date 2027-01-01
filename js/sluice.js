@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.32.0';
+  var GAME_VERSION = 'v33.33.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -7309,6 +7309,9 @@
         drawUpgradeIconBig('drill', 40 + level * 120, 180, 110, level);
       }
       ctx.globalAlpha = 1;
+      drawShopDrill(ctx, 1, 320, 105, 230, 140, -.2, 1, true);
+      drawUpgradeIconBig('booster', 500, 90, 96, 2);
+      drawConsumableIconBig('reserveFuel', 620, 90, 96);
       nsDrawExhaustSwatch(RIG_EXHAUST_CATALOG[0], 80, 300, 96);
       nsDrawExhaustSwatch(rigExhaustGet('prismatic'), 200, 300, 96);
       ledgerOpen = true;
@@ -7362,7 +7365,7 @@
 
 
   var SAVE_DISABLED = false;
-  try { SAVE_DISABLED = /[?&](?:nosave|drifts|blasts|cascade|softplay|phonetest|patrol)=[12]/.test(window.location.search); } catch (e) {}
+  try { SAVE_DISABLED = /[?&](?:nosave|drifts|blasts|delivery|cascade|softplay|phonetest|patrol)=[12]/.test(window.location.search); } catch (e) {}
   var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
@@ -24709,12 +24712,13 @@
     return !!(siphon.equipped || siphon.dump);
   }
   function siphonShopHint() {
+    if(!storeAvailable('scoop'))return storePartHint('scoop','Scoop');
     return 'Buy the Scoop for $' + shop.scoop[0] + ' at the red store under Workshop.';
   }
   function siphonReady() {
     if (!siphonAvailable() || siphon.dump) return false;
     if (upgrades.scoopLevel) return true;
-    if (atStoreCounter()) { p3Tab = 'scoop'; p3Open('rig'); }
+    if (atStoreCounter() && storeAvailable('scoop')) storeBrowse('rig','scoop');
     else showMsg(siphonShopHint(), false, SHOP_MSG);
     return false;
   }
@@ -31061,7 +31065,7 @@
   var P3_TANK_CAPACITIES = [16000, 16000, 25000, 38000], P3_FIRST_FILL = 8500;
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
-    p3 = { oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, hold:0 };
+    p3 = { openedStock:[], oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, hold:0 };
     p3Gate=false;p3GateCarry=0;p3GateFlow=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
     siphon.capacity = P3_TANK_CAPACITIES[0];
@@ -31079,7 +31083,7 @@
   }
   function p3Save() {
     if (!p3) return null;
-    return Object.assign({},p3,{archive:p3.archive.slice(-24), nav:p3Nav});
+    return Object.assign({},p3,{archive:p3.archive.slice(-24), openedStock:p3.openedStock.slice(), nav:p3Nav});
   }
   function p3Restore(d) {
 
@@ -31088,6 +31092,7 @@
 
     p3.vent = d.vent === true ? 1 : Number.isFinite(d.vent) ? Math.max(0, Math.min(1, d.vent)) : 0;
     if(!Number.isSafeInteger(d.oreSales) || d.oreSales<0){p3.oreSales=0;p3.oldTown=true;}
+    p3.openedStock=Array.isArray(d.openedStock)?d.openedStock.slice():storeLegacyStock();
     p3Nav = p3.nav !== false; p3Jet.cooling=false;
     siphon.capacity = P3_TANK_CAPACITIES[p3.pump] || P3_TANK_CAPACITIES[0];
   }
@@ -31224,7 +31229,8 @@
     if (!siphonAvailable() || siphon.dump) return;
     if(!p3.pump) {
       if(!millOpenForTrade())showMsg(millClosedHint());
-      else if(atStoreCounter()){p3Tab='pump';p3Open('rig');}
+      else if(!storeAvailable('pump'))showMsg(storePartHint('pump','Hydrojet'));
+      else if(atStoreCounter())storeBrowse('rig','pump');
       return;
     }
     siphon.equipped=false;siphonStop();p3Jet.armed=!p3Jet.armed;p3Jet.pointer=null;
@@ -86324,7 +86330,7 @@
             reason: 'SHORT $' + Math.max(0, def.price - money).toLocaleString(), reasonKind: 'short' };
     }
     return {
-      key: 'exhaust:' + def.id,
+      key: 'exhaust:' + def.id, exhaust: def,
       name: def.name.toUpperCase(),
       sub: 'Cosmetic',
       state: equipped ? 'EQUIPPED' : (owned ? 'OWNED / SWITCH FREE' : 'PERMANENT EXHAUST'),
@@ -86352,9 +86358,8 @@
 
 
   var storeSmokeFluid, STORE_SMOKE_W = 224, STORE_SMOKE_H = 144;
-  function storeExhaustStart() {
+  function storeExhaustStart(def) {
     var el = p3El.desk.querySelector('.store-test-bay canvas');
-    var def = RIG_EXHAUST_CATALOG[storeShelf];
     el.setAttribute('aria-label', def.name + ' rising from the parked rig');
     el.testRun = { def: def, material: rigExhaustSettings(def.id), time: 0, start: performance.now(),
       reduced: combatReduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches };
@@ -90946,7 +90951,7 @@
       if(p3Pane==='exhaust' && (k==='arrowdown'||k==='arrowup')){
         e.preventDefault();
         var next=storeShelf+(k==='arrowdown'?1:-1);
-        if(next>=0&&next<RIG_EXHAUST_CATALOG.length)storeAction('pick-'+next);
+        if(next>=0&&next<storeSundries('exhaust').length)storeAction('pick-'+next);
         return true;
       }
       if(p3Pane==='earth' && e.target && e.target.type==='range' && ['arrowleft','arrowright','arrowup','arrowdown','home','end','pageup','pagedown'].includes(k))return true;
@@ -91075,7 +91080,7 @@
     }
     if(key.indexOf('wind-')===0){p4CallWind(key==='wind-west'?-1:key==='wind-east'?1:0);p3Close();}
     if(key.indexOf('weather-')===0){p3Front(key.slice(8));p3Close();}
-    if(key.indexOf('part-')===0){p3Tab=key.slice(5);p3Open('rig');}
+    if(key.indexOf('part-')===0)storeBrowse('rig',key.slice(5));
     if(key.indexOf('drill-')===0 && p3Pane==='rig' && p3Tab==='drill')p3Open('rig',false,+key.slice(6));
     if(key==='order')p3Buy();
     p3LastHud=0;
@@ -91177,7 +91182,7 @@
     if(!p3Town())return '';
     if(isMobile && p3.played<15 && !tutorialDone && !ONBOARD_SKIP && player.y<SKY_ROWS*TILE)return 'Tap Air, then drag to blow snow';
     if(valley&&valley.line&&p3.recall&&p3.hold>5)return (isMobile?'Journal → ':'M    ')+'Ride your line back to '+valley.line.d+' m';
-    if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade())return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
+    if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade()&&storeAvailable('recall'))return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
     if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
     if(upgrades.drillLevel===1&&money>=shop.drill[1])return drillModel(2).name+'    ·    $'+shop.drill[1]+' at the store';
     if(player.fuel<maxFuel*.5&&down<=0)return p3PumpTip();
@@ -91316,6 +91321,10 @@
     var hide=gameWon||gameOver||ledgerOpen||shopState!=='closed'||itemWheel.open||mobileLandscapeBlocked||bathFading;
     if(isMobile && hide && !p3UI.hidden)releaseFieldTouch();
     if(p3UI.hidden!==hide)p3UI.hidden=hide;
+    if(storePreviewPending&&!hide&&!gamePaused){
+      storePreviewPending=false;
+      storeVisit();
+    }
     if(!hide && p3Pane==='exhaust')storeExhaustFrame();
     sluiceStationRefresh();
     if(hide || p3Pane) return;
@@ -91427,7 +91436,7 @@
     p3Open('counter');
   }
   function storeFocus(step){
-    var choices=Array.from(p3El.desk.querySelectorAll('button:not(:disabled),input')).filter(function(b){return b.offsetWidth;});
+    var choices=Array.from(p3El.desk.querySelectorAll('button:not(:disabled),input')).filter(function(b){return b.offsetWidth&&!b.closest('[inert]');});
     var index=choices.indexOf(document.activeElement);
     if(choices.length)choices[(index+choices.length+step)%choices.length].focus();
   }
@@ -91462,15 +91471,13 @@
     sfxPlay('sell-total');
     p3Open('counter');
   }
-  function storeStockOpen(){
-    return millOpenForTrade()||depthRecord>=42;
-  }
   function storeTabs(page){
     var tabs=[['counter','Ore counter'],['rig','Workshop']];
-    if(storeStockOpen())tabs.push(['supply','Supplies']);
-    if(millOpenForTrade())tabs.push(['exhaust','Exhaust']);
+    if(storeHasShelf('supply'))tabs.push(['supply','Supplies']);
+    if(storeHasShelf('exhaust'))tabs.push(['exhaust','Exhaust']);
     return '<div class="store-tabs">'+tabs.map(function(t){
-      return '<button data-hc="store-'+t[0]+'" aria-pressed="'+(page===t[0])+'">'+t[1]+'</button>';
+      var badge=storeIncoming(t[0])?storeNewBadge():'';
+      return '<button data-hc="store-'+t[0]+'" aria-pressed="'+(page===t[0])+'">'+t[1]+badge+'</button>';
     }).join('')+'</div>';
   }
   function storeAction(key){
@@ -91483,17 +91490,14 @@
       return;
     }
     if(key==='counter'){storeTicket=null;p3Open('counter');return;}
-    if(key==='rig'){p3Open('rig');return;}
-    if(key==='supply'||key==='exhaust'){storeShelf=0;p3Open(key);return;}
+    if(key==='rig'||key==='supply'||key==='exhaust'){storeBrowse(key);return;}
     if(p3Pane!=='supply'&&p3Pane!=='exhaust')return;
     if(key.indexOf('pick-')===0){
-      storeShelf=Number(key.slice(5));
-      if(p3Pane==='exhaust')storePickExhaust(storeShelf);
-      else p3Open(p3Pane);
+      storeBrowse(p3Pane,Number(key.slice(5)));
     }
     if(key==='buy'&&atStoreCounter()){
       var item=storeSundries(p3Pane)[storeShelf];
-      if(!item||!item.act.enabled)return;
+      if(!item||storeSealed(item.key)||!item.act.enabled)return;
       var result=item.onAct();
       if(result&&result.ok){
 
@@ -91504,22 +91508,25 @@
     }
   }
   function storeSundries(page){
-    return page==='supply'?nsShelfTabItems():nsExhaustTabItems();
+    var items=page==='supply'?nsShelfTabItems():nsExhaustTabItems();
+    return items.filter(function(r){return storeAvailable(r.key);});
   }
   function storeSundryBench(page){
     var list=storeSundries(page), row=list[storeShelf]||list[0];
     var art=page==='exhaust'?'<div class="store-test-bay"><canvas role="img"></canvas></div>':
       '<canvas class="store-stock-art" width="160" height="160" data-stock="'+storeShelf+'"></canvas>';
     return '<div class="hc-bench"><div class="hc-list">'+list.map(function(item,i){
+      if(storeSealed(item.key))return storeCrateButton('store-pick-'+i,item.key);
       return '<button data-hc="store-pick-'+i+'" aria-pressed="'+(item===row)+'"><canvas width="64" height="64" data-stock="'+i+'"></canvas><span>'+item.name+'<small>'+item.sub+'</small></span><b>'+item.priceLabel+'</b></button>';
-    }).join('')+'</div><article>'+art+'<div class="store-stock-info"><small>'+row.state+'</small><h3>'+row.name+'</h3><p>'+row.desc+'</p></div>'+
+    }).join('')+storeNextDelivery(page)+'</div><article>'+art+'<div class="store-stock-info"><small>'+row.state+'</small><h3>'+row.name+'</h3><p>'+row.desc+'</p></div>'+
       '<button class="hc-buy" data-hc="store-buy" '+(!atStoreCounter()||!row.act.enabled?'disabled':'')+'>'+row.act.label+'</button><p class="hc-status" role="status">'+(p3Message||row.act.reason||'')+'</p></article></div>';
   }
 
   function storePickExhaust(index){
-    var desk=p3El.desk, row=nsExhaustItem(RIG_EXHAUST_CATALOG[index]);
+    var desk=p3El.desk, row=storeSundries('exhaust')[index];
     p3Message='';
     desk.querySelectorAll('.hc-list button').forEach(function(button,i){
+      button.removeAttribute('aria-description');
       button.setAttribute('aria-pressed',i===index?'true':'false');
       if(i===index){
         button.focus({preventScroll:true});
@@ -91533,7 +91540,7 @@
     buy.disabled=!atStoreCounter()||!row.act.enabled;
     buy.textContent=row.act.label;
     desk.querySelector('.hc-status').textContent=row.act.reason||'';
-    storeExhaustStart();
+    storeExhaustStart(row.exhaust);
   }
   function storeSeconds(lv){
     var model=drillModel(lv);
@@ -91559,6 +91566,9 @@
       'Sluice open   ·   Fit the Scoop for $'+shop.scoop[0]+' in the Workshop to collect pond water.';
     if(p3Message)return p3Message;
     if(cargo.length||oilGallons)return 'Choose a stack to sell.';
+    if(storePreview)return 'Preview   ·   Open a NEW crate for free. This visit won’t save.';
+    if(storeIncoming('rig'))return 'New crate in the Workshop. Open it for free.';
+    if(!storeAvailable('scoop'))return storePartHint('scoop','Scoop');
     if(!p3.oreSales&&!p3.oldTown)return '';
     if(!millOpenForTrade()){
       if(storeTicket&&upgrades.drillLevel===1){
@@ -91634,7 +91644,7 @@
       }finally{ctx=saved;}
     });
     if(page==='counter')storePrice();
-    if(page==='exhaust')storeExhaustStart();
+    if(page==='exhaust')storeExhaustStart(stock[storeShelf].exhaust);
   }
 
   function p3Parts(){
@@ -91678,19 +91688,15 @@
       items.push({id:'oil',name:'Oil pump',icon:'burst',detail:'Draw in crude and sell it at the store.',
         stat:[0,24,58,120][Math.min(3,oil+1)]+' gal',price:shop.pump[oil],shells:0,level:oil,top:3});
     }
-    var stock=['drill','cargo','fuel','scoop'];
-    if(storeStockOpen())stock.push('hull','booster','dive');
-    if(millOpenForTrade())stock.push('pump');
-    if(bathsOpenForTrade()||p3.shells||p3.recall||p3.signal)stock.push('recall','signal');
-    if(depthRecord>=65||bathsOpenForTrade()||p3.oldTown)stock.push('vert','oil','heat','shield');
-    return stock.map(function(id){return items.find(function(item){return item.id===id;});}).filter(Boolean);
+    var stock=['drill','cargo','fuel','scoop','hull','pump','signal','booster','recall','dive','vert','oil','heat','shield'];
+    return stock.filter(storeAvailable).map(function(id){return items.find(function(item){return item.id===id;});}).filter(Boolean);
   }
   function p3Price(row) {
     return row.level>=row.top?'Fitted':'$'+row.price.toLocaleString('en-US')+(row.shells?' + '+row.shells+' shell'+(row.shells===1?'':'s'):'');
   }
   function p3Buy() {
     var item=p3Parts().find(function(i){return i.id===p3Tab;});
-    if(p3Pane!=='rig'||!item||!atStoreCounter()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
+    if(p3Pane!=='rig'||!item||storeSealed(item.id)||!atStoreCounter()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
 
     if(p3Tab==='drill'&&p3DrillViewed!==item.level+1)return;
     money-=item.price;p3.shells-=item.shells;
@@ -91849,13 +91855,14 @@
   }
   function p3Bench(tier,installed){
     var list=p3Parts(),row=list.find(function(r){return r.id===p3Tab;});
-    if(!row){p3Tab='drill';row=list[0];}
+    if(!row||storeSealed(row.id)){p3Tab='drill';row=list[0];}
     var fitted=row.level===row.top,needed=Math.max(0,row.shells-p3.shells),cash=Math.max(0,row.price-money);
     var issue=fitted?'':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
     var left='<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
+      if(storeSealed(r.id))return storeCrateButton('part-'+r.id,r.id);
       var selected=r.id===p3Tab, showing=selected&&installed;
       return '<button data-hc="part-'+r.id+'" aria-pressed="'+selected+'">'+p3Icon(r.icon)+'<span>'+(showing?installed.name:r.name)+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+(showing?'Fitted':p3Price(r))+'</b></button>';
-    }).join('')+'</div>';
+    }).join('')+storeNextDelivery('rig')+'</div>';
     if(row.id==='drill')return left+p3DrillBench(row,tier)+'</div>';
     var preview=installed||row, viewNext=installed&&!fitted;
     var command=viewNext?'part-'+row.id:'order';
@@ -91949,7 +91956,7 @@
   }
   function p3FieldBook() {
     var scoopTip=upgrades.scoopLevel?(isMobile?'Tap Scoop to swap tools.':'F swaps the drill and Scoop.'):
-      'The Workshop sells the Scoop for $'+shop.scoop[0]+'. '+(isMobile?'Tap Scoop':'Press F')+' to switch tools.';
+      !storeAvailable('scoop')?storePartHint('scoop','Scoop'):'The Workshop sells the Scoop for $'+shop.scoop[0]+'. '+(isMobile?'Tap Scoop':'Press F')+' to switch tools.';
     var sluiceTip=millOpenForTrade()?'<h4>The sluice</h4><p>Scoop 30 L from a pond and land on the high grate left of town. '+
       (isMobile?'Hold the fill button':'Hold P')+' to move water from the miner to the sluice. Watch the blue gauges. At 30 L, release and set the valve. '+
       (isMobile?'Tap Start water, then hold the dump button':'Tap P to start water, then hold P')+' to feed dirt. The amber gauge shows scoops left. Release to stop. Choose Clean out, then Collect. The pump reuses the water.</p>':'';
@@ -91962,7 +91969,7 @@
       sluiceTip+
       '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
     var h=hollowsNext();
-    var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':'Downward thrusters are sold at the red store.';
+    var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':storeAvailable('dive')?'Downward thrusters are sold at the red store.':storePartHint('dive','downward thrusters');
     var page='<div class="hc-pages"><article><small>Field notes</small> '+p3Btn('valley','Valley map','map','M')+'<h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
       '<p>'+(h?(h.visited?h.note:h.rumor):'Open M. Look under the split ice on the western ridge, the tree to the east, and the old floor below town.')+'</p>'+
       '<div class="hc-sites">'+hollowsSites.map(function(site){
@@ -91994,7 +92001,7 @@
     var atStore=atStoreCounter();
     if((trading||page==='earth')&&!atStore)return;
     if(page==='earth'&&(!p3EarthOrder||!millOpenForTrade()))return;
-    if(page==='supply'&&!storeStockOpen()||page==='exhaust'&&!millOpenForTrade())return;
+    if((page==='supply'||page==='exhaust')&&!storeHasShelf(page))return;
     if(!keep)p3Message='';
     if(!trading&&page!=='earth'){storeTicket=null;storeKeep.clear();}
     if(!p3Pane) {
@@ -92070,6 +92077,222 @@
       door:p3Pane,room:bathMode?'baths':'field',temp:Math.round(bathThermalTemperature()*10)/10,litres:Math.floor(bathWater/100),
       oreSales:p3.oreSales,mill:millOpenForTrade(),baths:bathsOpenForTrade(),bulk:paydirtUsed()+paydirtStored(),slimes:jelloBodies.filter(function(b){return b.surfaceSlime;}).map(function(b){return b.surfaceSlime.id;}),weather:rain.climate.kind};
   }};
+
+  var storePreview=SAVE_DISABLED && /[?&]delivery=1(?:&|$)/.test(location.search);
+  var storePreviewPending=storePreview;
+  function storePreviewStart(){
+    if(!storePreviewPending)return;
+    if(devMode)setDevMode(false);
+    p3.oreSales=money=975;
+    player.x=player.renderX=(nearestTownStationCol()+.5)*TILE-PLAYER_W/2;
+    player.y=player.renderY=DECK_ROW*TILE-PLAYER_H;
+    player.vx=player.vy=0;
+    player.onGround=true;
+    cam.snap=true;
+    updateCamera();
+  }
+
+
+
+
+  var STORE_DELIVERIES = [
+    {page:'rig', key:'scoop', sales:50},
+    {page:'supply', key:'reserveFuel', sales:200, depth:45},
+    {page:'rig', key:'hull', sales:250, depth:42},
+    {page:'rig', key:'pump', sales:350},
+    {page:'supply', key:'bombSmall', sales:500, depth:60},
+    {page:'rig', key:'signal', shell:true},
+    {page:'rig', key:'booster', sales:700, depth:72},
+    {page:'supply', key:'teleporter', sales:850, depth:80},
+    {page:'rig', key:'recall', sales:1050, depth:85},
+    {page:'supply', key:'balloon', sales:1450, depth:100},
+    {page:'rig', key:'dive', sales:1800, depth:110},
+    {page:'supply', key:'bombLarge', sales:2500, depth:125},
+    {page:'rig', key:'vert', sales:3500, depth:140},
+    {page:'rig', key:'heat', sales:6000, depth:165},
+    {page:'rig', key:'shield', sales:14000, depth:225},
+    {page:'exhaust', key:'exhaust:copperhead', sales:900},
+    {page:'exhaust', key:'exhaust:dragon', sales:2000},
+    {page:'exhaust', key:'exhaust:velvet-rope', sales:4500},
+    {page:'exhaust', key:'exhaust:countercurrent', sales:9000},
+    {page:'exhaust', key:'exhaust:witchfire', sales:18000},
+    {page:'exhaust', key:'exhaust:spiral-kiln', sales:36000},
+    {page:'exhaust', key:'exhaust:prismatic', sales:72000}
+  ];
+  if(ENABLE_OIL)STORE_DELIVERIES.push({page:'rig',key:'oil',sales:4000,depth:150});
+
+  STORE_DELIVERIES=STORE_DELIVERIES.filter(function(d){
+    return d.page!=='exhaust'||rigExhaustGet(d.key.slice('exhaust:'.length));
+  });
+  var storeGates=Object.create(null);
+  STORE_DELIVERIES.forEach(function(d){storeGates[d.key]=d;});
+
+
+
+  function storeLegacyStock(){
+    var mill=millOpenForTrade(), baths=bathsOpenForTrade();
+    var stock=mill||depthRecord>=42, deep=baths||depthRecord>=65;
+    return STORE_DELIVERIES.filter(function(d){
+      if(d.page==='supply')return stock;
+      if(d.page==='exhaust')return mill;
+      if(d.key==='scoop')return true;
+      if(d.key==='pump')return mill||p3.pump;
+      if(d.key==='recall'||d.key==='signal')return baths||p3.shells||p3.earned||p3.recall||p3.signal;
+      return ['hull','booster','dive'].includes(d.key)?stock:deep;
+    }).map(function(d){return d.key;});
+  }
+  function storeOpened(key){
+    return p3.oldTown || p3.openedStock.includes(key);
+  }
+  function storeArrived(d){
+    return (d.sales && p3.oreSales>=d.sales) || (d.depth && depthRecord>=d.depth) ||
+      (d.shell && (p3.earned>0 || p3.shells>0));
+  }
+  function storeAvailable(key){
+    var d=storeGates[key];
+    return !d || storeOpened(key) || !!storeArrived(d);
+  }
+  function storeSealed(key){
+    return !!storeGates[key] && !storeOpened(key) && !!storeArrived(storeGates[key]);
+  }
+  function storeIncoming(page){
+    return STORE_DELIVERIES.find(function(d){
+      return d.page===page && !storeOpened(d.key) && storeArrived(d);
+    });
+  }
+  function storeHasShelf(page){
+    return STORE_DELIVERIES.some(function(d){return d.page===page && (storeOpened(d.key)||storeArrived(d));});
+  }
+  function storeGoal(d){
+    if(d.shell)return 'Earn your first shell';
+    return 'Sell '+storeBalance(d.sales)+' more in ore'+(d.depth?' or reach '+d.depth+' m':'');
+  }
+  function storePartHint(key,name){
+    return storeGoal(storeGates[key])+' to unlock the '+name+'.';
+  }
+  function storeNextDelivery(page){
+    var next,progress=-1;
+    STORE_DELIVERIES.forEach(function(d){
+      if(d.page!==page||storeOpened(d.key)||storeArrived(d))return;
+      var fraction=Math.max(d.sales?p3.oreSales/d.sales:0,d.depth?depthRecord/d.depth:0);
+      if(fraction>progress){next=d;progress=fraction;}
+    });
+    if(!next)return '';
+    return '<div class="store-next">'+p3Icon('cargo')+'<div><small>Next crate</small>'+storeGoal(next)+
+      '<i aria-hidden="true" style="--progress:'+Math.floor(progress*100)+'%"></i></div></div>';
+  }
+  function storeNewBadge(){
+    return '<em class="store-new">NEW</em>';
+  }
+  function storeCrateButton(action,key){
+    var d=storeGates[key];
+    var milestone=d.shell?'First shell':p3.oreSales>=d.sales?cargoPrice(d.sales)+' in ore sales':'Reached '+d.depth+' m';
+    return '<button class="store-crate" data-hc="'+action+'" aria-pressed="false" title="Open for free">'+p3Icon('cargo')+
+      '<span>Open crate<small>'+milestone+'</small></span>'+storeNewBadge()+'</button>';
+  }
+
+
+
+
+  function storeBrowse(page,choice){
+    if(!atStoreCounter() || !siphonAvailable() || bathFading || !p3UI)return;
+    var rig=page==='rig', list=rig?p3Parts():storeSundries(page);
+    if(choice===undefined){
+      var incoming=storeIncoming(page);
+      if(rig)choice=incoming?incoming.key:storeAvailable(p3Tab)?p3Tab:'drill';
+      else choice=incoming?list.findIndex(function(r){return r.key===incoming.key;}):0;
+    }
+    var row=rig?list.find(function(r){return r.id===choice;}):list[choice];
+    if(!row)return;
+    var key=rig?row.id:row.key, fresh=storeSealed(key);
+    if(rig)p3Tab=key;
+    else storeShelf=choice;
+    if(fresh){
+      p3.openedStock.push(key);
+      saveNow('store-unlock');
+    }else if(page==='exhaust' && p3Pane===page && !p3El.desk.querySelector('.store-reveal')){
+      storePickExhaust(choice);
+      return;
+    }
+    p3Open(page);
+    var selected=p3El.desk.querySelector('.hc-list [aria-pressed="true"]');
+    if(selected)selected.focus({preventScroll:true});
+    if(fresh)storeReveal(row);
+  }
+
+
+
+  function storeDeliveryArt(row){
+    var key=row.id;
+    if(key==='pump'||key==='recall'||key==='signal')return p3Specimen(row);
+    if(key==='scoop'||key==='hull')return '<canvas width="460" height="280" class="store-rig-art"></canvas>';
+    return '<canvas width="192" height="192"></canvas>';
+  }
+  function storeDrawDelivery(canvasEl,row){
+    if(!canvasEl)return;
+    var g=canvasEl.getContext('2d');
+    if(canvasEl.classList.contains('store-rig-art')){
+      drawShopDrill(g,upgrades.drillLevel,230,140,460,280,-.2,
+        row.id==='hull'?row.level+1:upgrades.hullLevel,row.id==='scoop');
+      return;
+    }
+    var saved=ctx;
+    try{
+      ctx=g;
+      if(typeof row.icon==='function')row.icon(96,96,192);
+      else drawUpgradeIconBig(row.id==='oil'?'pump':row.id,96,96,192,row.level+1);
+    }finally{ctx=saved;}
+  }
+  function storeReveal(row){
+    var bench=p3El.desk.querySelector('.hc-bench'), article=bench.querySelector('article');
+    var selected=bench.querySelector('.hc-list [aria-pressed="true"]');
+    selected.setAttribute('aria-description','Unlocked for purchase');
+    var notice=document.createElement('span');
+    notice.className='store-announcement';
+    notice.setAttribute('role','status');
+    bench.appendChild(notice);
+    notice.textContent=row.name+' unlocked. Available to buy.';
+    if(combatReduceMotion||window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+      sfxPlay('discovery',{gain:.38});
+      return;
+    }
+    var cover=document.createElement('button');
+    cover.type='button';
+    cover.className='store-reveal';
+    cover.setAttribute('aria-label','Show '+row.name+' details');
+    var sparks='';
+    for(var n=0;n<16;n++)sparks+='<i style="--angle:'+(n*22.5+7)+'deg;--travel:'+(39+n%3*8)+'%;--lag:'+(n%4*.035)+'s"></i>';
+    cover.innerHTML='<span class="store-prize" aria-hidden="true">'+
+      '<span class="store-dial">'+sparks+'</span>'+storeDeliveryArt(row)+'</span>'+
+      '<span class="store-legend"><strong>Unlocked</strong><span>'+row.name+'</span></span>'+
+      '<i class="store-door west"></i><i class="store-door east"></i>'+
+      '<svg class="store-latch" viewBox="0 0 100 110" fill="none" aria-hidden="true">'+
+        '<g stroke-linecap="round"><path d="M30 55V32a20 20 0 0 1 40 0V54" stroke="#111d21" stroke-width="18"/>'+
+        '<path d="M30 55V32a20 20 0 0 1 40 0V54" stroke="#859699" stroke-width="12"/>'+
+        '<path d="M27 52V31a20 20 0 0 1 39-6" stroke="#deede3" stroke-width="4"/></g>'+
+        '<rect x="12" y="43" width="76" height="56" rx="8" fill="#a46a32" stroke="#151e22" stroke-width="5"/>'+
+        '<rect x="15" y="46" width="70" height="44" rx="5" fill="#edb359"/>'+
+        '<path d="M18 53v-4h64M20 87h60" stroke="#ffe5a0" stroke-width="3"/>'+
+        '<path d="M46 70a8 8 0 1 1 8 0l2 11H44Z" fill="#1b2529"/></svg>';
+    storeDrawDelivery(cover.querySelector('canvas'),row);
+    selected.classList.add('store-opening');
+    article.inert=true;
+    bench.appendChild(cover);
+    sfxPlay('metal-latch',{gain:.52,rate:1.08});
+    cover.addEventListener('animationstart',function(e){
+      if(e.animationName==='storeLift' && !mobileLandscapeBlocked)sfxPlay('discovery',{gain:.44});
+    });
+    function finish(){
+      clearTimeout(timer);
+      if(cover===document.activeElement)selected.focus({preventScroll:true});
+      cover.remove();
+      selected.classList.remove('store-opening');
+      article.inert=false;
+    }
+    var timer=setTimeout(finish,4500);
+    cover.addEventListener('animationend',function(e){if(e.target===cover)finish();});
+    cover.onclick=finish;
+  }
 
 
   var miningFind = null, miningWarning = null, miningDirty = false;
@@ -113654,6 +113877,7 @@
       } else init();
       sluicePreviewStart();
       bombPracticeStart();
+      storePreviewStart();
       syncFireplacePresetPanel();
       track('game_started');
       prepareLoadingAssets();

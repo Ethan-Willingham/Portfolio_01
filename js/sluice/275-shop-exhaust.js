@@ -85,7 +85,7 @@
             reason: 'SHORT $' + Math.max(0, def.price - money).toLocaleString(), reasonKind: 'short' };
     }
     return {
-      key: 'exhaust:' + def.id,
+      key: 'exhaust:' + def.id, exhaust: def,
       name: def.name.toUpperCase(),
       sub: 'Cosmetic',
       state: equipped ? 'EQUIPPED' : (owned ? 'OWNED / SWITCH FREE' : 'PERMANENT EXHAUST'),

@@ -12,7 +12,7 @@
     p3Open('counter');
   }
   function storeFocus(step){
-    var choices=Array.from(p3El.desk.querySelectorAll('button:not(:disabled),input')).filter(function(b){return b.offsetWidth;});
+    var choices=Array.from(p3El.desk.querySelectorAll('button:not(:disabled),input')).filter(function(b){return b.offsetWidth&&!b.closest('[inert]');});
     var index=choices.indexOf(document.activeElement);
     if(choices.length)choices[(index+choices.length+step)%choices.length].focus();
   }
@@ -47,15 +47,13 @@
     sfxPlay('sell-total');
     p3Open('counter');
   }
-  function storeStockOpen(){
-    return millOpenForTrade()||depthRecord>=42;
-  }
   function storeTabs(page){
     var tabs=[['counter','Ore counter'],['rig','Workshop']];
-    if(storeStockOpen())tabs.push(['supply','Supplies']);
-    if(millOpenForTrade())tabs.push(['exhaust','Exhaust']);
+    if(storeHasShelf('supply'))tabs.push(['supply','Supplies']);
+    if(storeHasShelf('exhaust'))tabs.push(['exhaust','Exhaust']);
     return '<div class="store-tabs">'+tabs.map(function(t){
-      return '<button data-hc="store-'+t[0]+'" aria-pressed="'+(page===t[0])+'">'+t[1]+'</button>';
+      var badge=storeIncoming(t[0])?storeNewBadge():'';
+      return '<button data-hc="store-'+t[0]+'" aria-pressed="'+(page===t[0])+'">'+t[1]+badge+'</button>';
     }).join('')+'</div>';
   }
   function storeAction(key){
@@ -68,17 +66,14 @@
       return;
     }
     if(key==='counter'){storeTicket=null;p3Open('counter');return;}
-    if(key==='rig'){p3Open('rig');return;}
-    if(key==='supply'||key==='exhaust'){storeShelf=0;p3Open(key);return;}
+    if(key==='rig'||key==='supply'||key==='exhaust'){storeBrowse(key);return;}
     if(p3Pane!=='supply'&&p3Pane!=='exhaust')return;
     if(key.indexOf('pick-')===0){
-      storeShelf=Number(key.slice(5));
-      if(p3Pane==='exhaust')storePickExhaust(storeShelf);
-      else p3Open(p3Pane);
+      storeBrowse(p3Pane,Number(key.slice(5)));
     }
     if(key==='buy'&&atStoreCounter()){
       var item=storeSundries(p3Pane)[storeShelf];
-      if(!item||!item.act.enabled)return;
+      if(!item||storeSealed(item.key)||!item.act.enabled)return;
       var result=item.onAct();
       if(result&&result.ok){
         // Supplies go through buyUpgrade and have already played their cue.
@@ -89,22 +84,25 @@
     }
   }
   function storeSundries(page){
-    return page==='supply'?nsShelfTabItems():nsExhaustTabItems();
+    var items=page==='supply'?nsShelfTabItems():nsExhaustTabItems();
+    return items.filter(function(r){return storeAvailable(r.key);});
   }
   function storeSundryBench(page){
     var list=storeSundries(page), row=list[storeShelf]||list[0];
     var art=page==='exhaust'?'<div class="store-test-bay"><canvas role="img"></canvas></div>':
       '<canvas class="store-stock-art" width="160" height="160" data-stock="'+storeShelf+'"></canvas>';
     return '<div class="hc-bench"><div class="hc-list">'+list.map(function(item,i){
+      if(storeSealed(item.key))return storeCrateButton('store-pick-'+i,item.key);
       return '<button data-hc="store-pick-'+i+'" aria-pressed="'+(item===row)+'"><canvas width="64" height="64" data-stock="'+i+'"></canvas><span>'+item.name+'<small>'+item.sub+'</small></span><b>'+item.priceLabel+'</b></button>';
-    }).join('')+'</div><article>'+art+'<div class="store-stock-info"><small>'+row.state+'</small><h3>'+row.name+'</h3><p>'+row.desc+'</p></div>'+
+    }).join('')+storeNextDelivery(page)+'</div><article>'+art+'<div class="store-stock-info"><small>'+row.state+'</small><h3>'+row.name+'</h3><p>'+row.desc+'</p></div>'+
       '<button class="hc-buy" data-hc="store-buy" '+(!atStoreCounter()||!row.act.enabled?'disabled':'')+'>'+row.act.label+'</button><p class="hc-status" role="status">'+(p3Message||row.act.reason||'')+'</p></article></div>';
   }
   // Keep the bench, focus and scroll position intact as the player browses.
   function storePickExhaust(index){
-    var desk=p3El.desk, row=nsExhaustItem(RIG_EXHAUST_CATALOG[index]);
+    var desk=p3El.desk, row=storeSundries('exhaust')[index];
     p3Message='';
     desk.querySelectorAll('.hc-list button').forEach(function(button,i){
+      button.removeAttribute('aria-description');
       button.setAttribute('aria-pressed',i===index?'true':'false');
       if(i===index){
         button.focus({preventScroll:true});
@@ -118,7 +116,7 @@
     buy.disabled=!atStoreCounter()||!row.act.enabled;
     buy.textContent=row.act.label;
     desk.querySelector('.hc-status').textContent=row.act.reason||'';
-    storeExhaustStart();
+    storeExhaustStart(row.exhaust);
   }
   function storeSeconds(lv){
     var model=drillModel(lv);
@@ -144,6 +142,9 @@
       'Sluice open   ·   Fit the Scoop for $'+shop.scoop[0]+' in the Workshop to collect pond water.';
     if(p3Message)return p3Message;
     if(cargo.length||oilGallons)return 'Choose a stack to sell.';
+    if(storePreview)return 'Preview   ·   Open a NEW crate for free. This visit won’t save.';
+    if(storeIncoming('rig'))return 'New crate in the Workshop. Open it for free.';
+    if(!storeAvailable('scoop'))return storePartHint('scoop','Scoop');
     if(!p3.oreSales&&!p3.oldTown)return '';
     if(!millOpenForTrade()){
       if(storeTicket&&upgrades.drillLevel===1){
@@ -219,5 +220,5 @@
       }finally{ctx=saved;}
     });
     if(page==='counter')storePrice();
-    if(page==='exhaust')storeExhaustStart();
+    if(page==='exhaust')storeExhaustStart(stock[storeShelf].exhaust);
   }

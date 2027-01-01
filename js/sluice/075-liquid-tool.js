@@ -22,12 +22,13 @@
     return !!(siphon.equipped || siphon.dump);
   }
   function siphonShopHint() {
+    if(!storeAvailable('scoop'))return storePartHint('scoop','Scoop');
     return 'Buy the Scoop for $' + shop.scoop[0] + ' at the red store under Workshop.';
   }
   function siphonReady() {
     if (!siphonAvailable() || siphon.dump) return false;
     if (upgrades.scoopLevel) return true;
-    if (atStoreCounter()) { p3Tab = 'scoop'; p3Open('rig'); }
+    if (atStoreCounter() && storeAvailable('scoop')) storeBrowse('rig','scoop');
     else showMsg(siphonShopHint(), false, SHOP_MSG);
     return false;
   }

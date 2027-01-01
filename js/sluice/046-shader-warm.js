@@ -796,6 +796,9 @@
         drawUpgradeIconBig('drill', 40 + level * 120, 180, 110, level);
       }
       ctx.globalAlpha = 1;
+      drawShopDrill(ctx, 1, 320, 105, 230, 140, -.2, 1, true);
+      drawUpgradeIconBig('booster', 500, 90, 96, 2);
+      drawConsumableIconBig('reserveFuel', 620, 90, 96);
       nsDrawExhaustSwatch(RIG_EXHAUST_CATALOG[0], 80, 300, 96);
       nsDrawExhaustSwatch(rigExhaustGet('prismatic'), 200, 300, 96);
       ledgerOpen = true;

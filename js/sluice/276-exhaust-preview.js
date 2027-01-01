@@ -4,9 +4,8 @@
   // putting its stack at (44,40) and its tracks on the deck at y=65.
   // Frame a close-up inside a larger field so eddies can roll out of view.
   var storeSmokeFluid, STORE_SMOKE_W = 224, STORE_SMOKE_H = 144;
-  function storeExhaustStart() {
+  function storeExhaustStart(def) {
     var el = p3El.desk.querySelector('.store-test-bay canvas');
-    var def = RIG_EXHAUST_CATALOG[storeShelf];
     el.setAttribute('aria-label', def.name + ' rising from the parked rig');
     el.testRun = { def: def, material: rigExhaustSettings(def.id), time: 0, start: performance.now(),
       reduced: combatReduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches };

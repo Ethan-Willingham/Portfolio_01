@@ -4,7 +4,7 @@
   var P3_TANK_CAPACITIES = [16000, 16000, 25000, 38000], P3_FIRST_FILL = 8500;
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
-    p3 = { oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, hold:0 };
+    p3 = { openedStock:[], oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, hold:0 };
     p3Gate=false;p3GateCarry=0;p3GateFlow=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
     siphon.capacity = P3_TANK_CAPACITIES[0];
@@ -22,7 +22,7 @@
   }
   function p3Save() {
     if (!p3) return null;
-    return Object.assign({},p3,{archive:p3.archive.slice(-24), nav:p3Nav});
+    return Object.assign({},p3,{archive:p3.archive.slice(-24), openedStock:p3.openedStock.slice(), nav:p3Nav});
   }
   function p3Restore(d) {
     // Existing valleys keep the buildings they already had access to.
@@ -31,6 +31,7 @@
     // Older saves used a switch. A missing or invalid position starts shut.
     p3.vent = d.vent === true ? 1 : Number.isFinite(d.vent) ? Math.max(0, Math.min(1, d.vent)) : 0;
     if(!Number.isSafeInteger(d.oreSales) || d.oreSales<0){p3.oreSales=0;p3.oldTown=true;}
+    p3.openedStock=Array.isArray(d.openedStock)?d.openedStock.slice():storeLegacyStock();
     p3Nav = p3.nav !== false; p3Jet.cooling=false;
     siphon.capacity = P3_TANK_CAPACITIES[p3.pump] || P3_TANK_CAPACITIES[0];
   }
@@ -167,7 +168,8 @@
     if (!siphonAvailable() || siphon.dump) return;
     if(!p3.pump) {
       if(!millOpenForTrade())showMsg(millClosedHint());
-      else if(atStoreCounter()){p3Tab='pump';p3Open('rig');}
+      else if(!storeAvailable('pump'))showMsg(storePartHint('pump','Hydrojet'));
+      else if(atStoreCounter())storeBrowse('rig','pump');
       return;
     }
     siphon.equipped=false;siphonStop();p3Jet.armed=!p3Jet.armed;p3Jet.pointer=null;

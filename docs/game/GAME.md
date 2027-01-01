@@ -231,6 +231,18 @@ See `BATHHOUSE_SERVICE.md` for controls, resource conservation, and verification
 
 Surface construction lots and pearl production remain retired. Existing garden
 purchases are refunded and recovered water is stored at the bathhouse.
+
+**Station Store deliveries.** The Workshop starts with drill, cargo and fuel.
+Sell $50 in ore to unlock the Scoop. Select a tab marked NEW or open an
+individual crate to reveal a delivery for free. Select Install or Buy separately.
+The store remembers which crates you opened in this valley. An older save keeps
+its previous selection. The next crate shows the remaining sales or depth goal.
+Selling earth, spending cash and losing cargo have no effect on this progress.
+The heated drill arrives by 165 m and the heat shield by 225 m.
+The schedule lives in `313-deliveries.js`. Run `node tools/test-sluice-deliveries.cjs`
+to check progression and migration. Open `?delivery=1` for a disposable visit
+with NEW stock in all three departments and saving disabled.
+
 The Scoop costs $65 once at the red store under Workshop. Press F or tap Scoop
 to swap the drill for a suction hose that collects liquid, snow and resting
 visitors under the rig. Switch back to mine. Dump releases the load and

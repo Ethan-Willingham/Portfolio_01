@@ -40,19 +40,15 @@
       items.push({id:'oil',name:'Oil pump',icon:'burst',detail:'Draw in crude and sell it at the store.',
         stat:[0,24,58,120][Math.min(3,oil+1)]+' gal',price:shop.pump[oil],shells:0,level:oil,top:3});
     }
-    var stock=['drill','cargo','fuel','scoop'];
-    if(storeStockOpen())stock.push('hull','booster','dive');
-    if(millOpenForTrade())stock.push('pump');
-    if(bathsOpenForTrade()||p3.shells||p3.recall||p3.signal)stock.push('recall','signal');
-    if(depthRecord>=65||bathsOpenForTrade()||p3.oldTown)stock.push('vert','oil','heat','shield');
-    return stock.map(function(id){return items.find(function(item){return item.id===id;});}).filter(Boolean);
+    var stock=['drill','cargo','fuel','scoop','hull','pump','signal','booster','recall','dive','vert','oil','heat','shield'];
+    return stock.filter(storeAvailable).map(function(id){return items.find(function(item){return item.id===id;});}).filter(Boolean);
   }
   function p3Price(row) {
     return row.level>=row.top?'Fitted':'$'+row.price.toLocaleString('en-US')+(row.shells?' + '+row.shells+' shell'+(row.shells===1?'':'s'):'');
   }
   function p3Buy() {
     var item=p3Parts().find(function(i){return i.id===p3Tab;});
-    if(p3Pane!=='rig'||!item||!atStoreCounter()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
+    if(p3Pane!=='rig'||!item||storeSealed(item.id)||!atStoreCounter()||item.level>=item.top||money<item.price||p3.shells<item.shells)return;
     // Inspecting a future head never authorises a different purchase.
     if(p3Tab==='drill'&&p3DrillViewed!==item.level+1)return;
     money-=item.price;p3.shells-=item.shells;
@@ -211,13 +207,14 @@
   }
   function p3Bench(tier,installed){
     var list=p3Parts(),row=list.find(function(r){return r.id===p3Tab;});
-    if(!row){p3Tab='drill';row=list[0];}
+    if(!row||storeSealed(row.id)){p3Tab='drill';row=list[0];}
     var fitted=row.level===row.top,needed=Math.max(0,row.shells-p3.shells),cash=Math.max(0,row.price-money);
     var issue=fitted?'':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
     var left='<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
+      if(storeSealed(r.id))return storeCrateButton('part-'+r.id,r.id);
       var selected=r.id===p3Tab, showing=selected&&installed;
       return '<button data-hc="part-'+r.id+'" aria-pressed="'+selected+'">'+p3Icon(r.icon)+'<span>'+(showing?installed.name:r.name)+'<small>'+('●'.repeat(r.level)+'○'.repeat(r.top-r.level))+'</small></span><b>'+(showing?'Fitted':p3Price(r))+'</b></button>';
-    }).join('')+'</div>';
+    }).join('')+storeNextDelivery('rig')+'</div>';
     if(row.id==='drill')return left+p3DrillBench(row,tier)+'</div>';
     var preview=installed||row, viewNext=installed&&!fitted;
     var command=viewNext?'part-'+row.id:'order';
@@ -311,7 +308,7 @@
   }
   function p3FieldBook() {
     var scoopTip=upgrades.scoopLevel?(isMobile?'Tap Scoop to swap tools.':'F swaps the drill and Scoop.'):
-      'The Workshop sells the Scoop for $'+shop.scoop[0]+'. '+(isMobile?'Tap Scoop':'Press F')+' to switch tools.';
+      !storeAvailable('scoop')?storePartHint('scoop','Scoop'):'The Workshop sells the Scoop for $'+shop.scoop[0]+'. '+(isMobile?'Tap Scoop':'Press F')+' to switch tools.';
     var sluiceTip=millOpenForTrade()?'<h4>The sluice</h4><p>Scoop 30 L from a pond and land on the high grate left of town. '+
       (isMobile?'Hold the fill button':'Hold P')+' to move water from the miner to the sluice. Watch the blue gauges. At 30 L, release and set the valve. '+
       (isMobile?'Tap Start water, then hold the dump button':'Tap P to start water, then hold P')+' to feed dirt. The amber gauge shows scoops left. Release to stop. Choose Clean out, then Collect. The pump reuses the water.</p>':'';
@@ -324,7 +321,7 @@
       sluiceTip+
       '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
     var h=hollowsNext();
-    var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':'Downward thrusters are sold at the red store.';
+    var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':storeAvailable('dive')?'Downward thrusters are sold at the red store.':storePartHint('dive','downward thrusters');
     var page='<div class="hc-pages"><article><small>Field notes</small> '+p3Btn('valley','Valley map','map','M')+'<h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
       '<p>'+(h?(h.visited?h.note:h.rumor):'Open M. Look under the split ice on the western ridge, the tree to the east, and the old floor below town.')+'</p>'+
       '<div class="hc-sites">'+hollowsSites.map(function(site){
@@ -356,7 +353,7 @@
     var atStore=atStoreCounter();
     if((trading||page==='earth')&&!atStore)return;
     if(page==='earth'&&(!p3EarthOrder||!millOpenForTrade()))return;
-    if(page==='supply'&&!storeStockOpen()||page==='exhaust'&&!millOpenForTrade())return;
+    if((page==='supply'||page==='exhaust')&&!storeHasShelf(page))return;
     if(!keep)p3Message='';
     if(!trading&&page!=='earth'){storeTicket=null;storeKeep.clear();}
     if(!p3Pane) {
