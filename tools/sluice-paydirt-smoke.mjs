@@ -288,9 +288,11 @@ async function cleanOut(press,device,partial=false) {
       `s.cleaning?.same && s.cleaning.time>=${started.cleaning.time} && s.cleaning.count===${tipped.count} &&
        s.model.pending?.status==="washing" && !s.enabled && s.money===${before.money}`);
   }
-  await waitFor('mats roll over','s.cleaning?.time>=1.55');
+  // A screenshot can outlast the turn. Follow the same turn captured by
+  // watchClean even after the machine releases it for collection.
+  await until('__paydirtSmoke.clean.time>=1.55','mats roll over');
   await shot('sluice-'+device+'-rotation');
-  await waitFor('concentrate falls','s.cleaning?.time>=2.34');
+  await until('__paydirtSmoke.clean.time>=2.34','concentrate falls');
   await shot('sluice-'+device+'-fall');
   await waitFor('cleanout finishes before opening collection','s.model.pending?.status==="ready" && s.enabled && /collect/i.test(s.action)',flowTimeout);
   const after=await state(),{motion,landed,inPan}=await ev('__paydirtSmoke.cleanResult()');
