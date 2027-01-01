@@ -114,6 +114,7 @@ var SluiceAudio = (function () {
   //   ext  optional format override; PCM wav keeps loop boundaries gapless
   //   n    pool size (§5 anti-repetition): n 1 -> 'key.m4a'; n>1 -> 'key_1.m4a'..'key_N.m4a'
   //   loop true for continuous loops (played via createLoopVoice, §2.6)
+  //   tread marks the rolling layers that recede together under a song
   //   g    base gain (pre-jitter), default 1
   //   j    pitch-jitter override (fraction; default SFX_PITCH_JITTER = ±3%)
   var SFX_DIR = 'assets/sfx/';
@@ -192,10 +193,10 @@ var SluiceAudio = (function () {
     'jello-slap':           { b: 'e', n: 6, g: 0.9 },
     // EFFECT — the rig movement voice (the player is a vehicle, not feet;
     // SFX_PROMPT_SYSTEM §5 Priority set — footstep-* stay reserved)
-    'track-snow':           { b: 'e', n: 1, loop: true, ext: 'wav' },
-    'track-gravel':         { b: 'e', n: 1, loop: true, ext: 'wav' },
+    'track-snow':           { b: 'e', n: 1, loop: true, ext: 'wav', tread: true },
+    'track-gravel':         { b: 'e', n: 1, loop: true, ext: 'wav', tread: true },
     'air-hose':             { b: 'e', n: 1, loop: true, ext: 'wav' },
-    'rig-drive':            { b: 'e', n: 1, loop: true, ext: 'wav', g: 0.7 },
+    'rig-drive':            { b: 'e', n: 1, loop: true, ext: 'wav', g: 0.7, tread: true },
     'jet-spin':             { b: 'e', n: 1, loop: true, ext: 'wav', g: 0.6 },
     // Retired: lateral flight uses the same engine voice as lift.
     'air-pulse':            { b: 'e', n: 6, g: 0.8 },
@@ -1086,6 +1087,14 @@ var SluiceAudio = (function () {
     loop.faded = true;
     loop.h.setGain(0, (fadeMs || 60) / 1000);
   }
+  // Follow the song's long fades so the treads never pump with individual
+  // notes. Keep the full reduction even for quiet music, easing it out as
+  // the Music control approaches mute. About -3 dB in gaps, -8 dB in song.
+  function treadLevel() {
+    var cue = music.current;
+    var song = cue ? cue.gain.gain.value * clamp01(musicVolumeGate.gain.value / .25) : 0;
+    return .70 - .30 * song;
+  }
   function sfxLoopDrive(name, opts) {
     if (!ensure() || sfxPaused || audioInactive) return; opts = opts || {};
     var d = SFX_MANIFEST[name];
@@ -1094,6 +1103,8 @@ var SluiceAudio = (function () {
     if (!L) {
       L = sfxLoopReg[name] = { h: createLoopVoice(name, d.b), lastMs: 0, faded: false };
       if (opts.pan != null) L.h.setPan(opts.pan);
+      // Start filtered so the first link cannot click through at full brightness.
+      if (d.tread && opts.filter != null) L.h.setFilter(opts.filter);
       L.h.setGain(0, 0.01);        // enter silent; the drive below sets the real level
       L.h.start(0.1);
       if (!sfxLoopWatchT) sfxLoopWatchT = audioActivity.setInterval(sfxLoopWatchdog, 120);
@@ -1102,6 +1113,7 @@ var SluiceAudio = (function () {
     }
     L.lastMs = nowMs(); L.faded = false;
     var base = (d.g != null ? d.g : 1);
+    if (d.tread) base *= treadLevel();
     L.h.setGain(base * (opts.gain != null ? opts.gain : 1), opts.ramp || 0.12);
     if (opts.pan != null) L.h.setPan(opts.pan, opts.ramp);
     if (opts.pitch != null) L.h.setPitch(opts.pitch, opts.ramp || 0.12);

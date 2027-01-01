@@ -60,8 +60,11 @@ Closing Options, changing a level or leaving the tab cancels that preview.
 
 The wheel or drum keeps turning between bites while the contact layer eases
 off. Moisture, progress and the current material shape the cutting texture.
-Track load, the fraction of sand and speed shape road noise. A stationary rig
-settles to a low idle. Only powered jets play exhaust. Free fall stays quiet.
+Track load, the fraction of sand and speed shape road noise. The metal links,
+snow and gravel share a trim of 3 dB between songs and 8 dB under music.
+It follows each song's fade and returns to 3 dB when Music is muted.
+A stationary rig settles to a low idle. Only powered jets play exhaust.
+Free fall stays quiet.
 Charge groups share one fuse. The most audible charge sets its position,
 rate and level. A delayed thunder roll follows a primary lightning strike.
 Measured precipitation controls the rain layer independently of wind.

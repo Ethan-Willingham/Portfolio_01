@@ -178,12 +178,15 @@
         var load = player.softLoad || 0;
         var sand = load * (player.softSand || 0), powder = load - sand;
         var speed = Math.min(1, spd / 245), slip = player.softPlow || 0;
-        sfxLoop('rig-drive', {gain:Math.sqrt(roll) * (1 - .37 * load),
-          pitch:.65 + .58 * speed + .08 * slip, filter:2650 - 1250 * powder, ramp:.085});
-        var push = Math.sqrt(roll) * (.46 + .21 * slip);
-        if (powder > .04) sfxLoop('track-snow', {gain:push * Math.sqrt(powder), pitch:.83 + .34 * speed});
+        // Let the links brighten a little with speed. Snow muffles the metal,
+        // and plowing a deep bank adds crunch without drowning out the drive.
+        var tread = Math.sqrt(roll);
+        sfxLoop('rig-drive', {gain:tread * (1 - .37 * load),
+          pitch:.65 + .58 * speed + .08 * slip, filter:1420 + 350 * speed - 500 * powder, ramp:.12});
+        var push = tread * (.46 + .12 * Math.min(1, slip));
+        if (powder > .04) sfxLoop('track-snow', {gain:push * Math.sqrt(powder), pitch:.83 + .34 * speed, filter:1650});
         else sfxStopLoop('track-snow', 90);
-        if (sand > .04) sfxLoop('track-gravel', {gain:push * Math.sqrt(sand), pitch:.77 + .4 * speed});
+        if (sand > .04) sfxLoop('track-gravel', {gain:push * Math.sqrt(sand), pitch:.77 + .4 * speed, filter:1950});
         else sfxStopLoop('track-gravel', 90);
       } else {
         sfxStopLoop('rig-drive', 75); sfxStopLoop('track-snow', 88); sfxStopLoop('track-gravel', 88);

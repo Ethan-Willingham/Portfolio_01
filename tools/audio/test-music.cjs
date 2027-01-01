@@ -38,6 +38,7 @@ function fixture(names = ['town1', 'town2', 'travel1', 'ug-l1', 'ug-l2', 'ug-l3'
     ctx = __audio; buffers = __buffers; MUSIC_CACHE_LIMIT = 100;
     musicBus = __node(); depthFilter = __node(); sfxFilter = __node(); nightLP = __node(); musicDuck = __node();
     globalThis.__state = music; globalThis.__depthFilter = depthFilter;
+    globalThis.__volume = musicVolumeGate = __node(); globalThis.__loops = sfxLoopReg;
     // ===== public API`), context);
   function tick(seconds, advanceAudio = true) {
     wall += seconds;
@@ -54,6 +55,30 @@ function fixture(names = ['town1', 'town2', 'travel1', 'ug-l1', 'ug-l2', 'ug-l3'
   }
   return { api: context.SluiceAudio, state: context.__state, audio, timers, sources, tick, finish, context };
 }
+
+// Sample the actual per-frame gain targets at points along the cue fade.
+// A quiet or muted song must never switch off movement feedback.
+const mix = fixture();
+function levels() {
+  return ['rig-drive', 'track-snow', 'track-gravel', 'rig-hum', 'bomb-fuse'].map(name => {
+    let level;
+    mix.context.__loops[name] = { h: { playing: () => true, setGain(v) { level = v; } } };
+    mix.api.sfxLoop(name);
+    return Number(level.toFixed(3));
+  });
+}
+const gap = levels();
+assert.deepEqual(gap, [.49, .7, .7, .5, 1]);
+mix.api.setMusic('towns'); mix.tick(0);
+const envelope = mix.state.current.gain.gain;
+envelope.value = 0; assert.deepEqual(levels(), gap);
+envelope.value = .5; assert.deepEqual(levels(), [.385, .55, .55, .5, 1]);
+envelope.value = 1; assert.deepEqual(levels(), [.28, .4, .4, .5, 1]);
+mix.context.__volume.gain.value = 0;
+assert.deepEqual(levels(), gap, 'Muted music leaves the gap mix intact');
+mix.context.__volume.gain.value = .65;
+mix.finish();
+assert.deepEqual(levels(), gap, 'The next gap restores normal rolling levels');
 
 const f = fixture();
 f.api.setMusic('towns'); f.tick(0);
