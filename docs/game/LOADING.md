@@ -101,11 +101,40 @@ action if a required file fails. Ordinary
 boots skip the dormant GPU-jello diagnostic; developer boots and
 `?jellogpucheck=1` still run it. Live CPU slime physics is unchanged.
 
+## Keeping startup quick
+
+The main script keeps the game version in its URL. The builder gives the
+other game scripts and styles content-based versions. A release that changes
+only the mine can reuse the physics code and menu styles from a previous
+visit. Keep preloads and script tags in sync. The builder stamps both.
+
+Edit the numbered fragments. The builder leaves empty lines for standalone
+line comments where safe, keeping line numbers, code and function names
+for the cloud worker. Fragments that could contain multiline strings pass
+through intact. Keep string literals within one fragment.
+
+While the device prepares physics, waiting frames can build tree art, the
+soil lookup, planet geometry and cave wall patterns. The first draw still
+builds any missing entries. Ore art uses the same coordinates for each
+variant and draws each one into its own canvas when first needed.
+
+The loader draws the destination once before the offscreen effects. It
+can then run up to eight test draws per frame within an eight millisecond
+budget. It keeps the destination in place between batches and rebuilds on
+a size change. The six complete frames and queue checks follow the final
+readback.
+
 ## Reading a report
 
 Open Details during startup, or Pause > Loading report afterward. Copy
 report uses the clipboard when available; the text is selectable if the browser
 denies clipboard access. Reports remain only in memory and include no save data.
+
+For a slow first visit, compare the time from opening the page to the loading
+screen with the total time through the fade (`readyMs`). Both use the page
+navigation clock. The preparation timer covers just the loading tasks.
+Water physics shows the time for the whole group of GPU programs and how
+long the final program spent as the only one still pending.
 
 The report records build, selected graphics preset, viewport/canvas dimensions,
 water backend, cloud worker fallback, task status and duration, actual pass timings,

@@ -9,6 +9,7 @@ function fixture(waterDelay, fireDelay, search='') {
   let now=0, serial=0, canceled=0;
   const timers=new Map(), tasks=new Map(), errors=[];
   const s={ Promise, console, location:{search}, USE_WEBGPU_LIQUID:true, ENABLE_BATH:true,
+    isMobile:false, performance:{now:()=>now}, backdropGPU:null, smokeWGPURetire(){},
     worldSnowEnabled:false, keys:{ArrowUp:true}, dpad:{}, touch:{}, player:{thrusting:true},
     document:{fonts:{load:async()=>[{}]}}, consoleBaySigs:[], moonImagePromise:Promise.resolve(),
     moonImageReady:true, moonTexW:1024, moonTexH:512, jelloWGPU:null, smokeWGPU:null,
@@ -108,8 +109,9 @@ function fixture(waterDelay, fireDelay, search='') {
 
   const save=fs.readFileSync('js/sluice/047-save.js','utf8');
   const start=save.indexOf('  function saveNow('),end=save.indexOf('\n  function ',start+1);
-  const saved={SAVE_DISABLED:false,gamePhysicsBlocked:true,localStorage:{setItem(){throw Error('Must not overwrite save');}}};
-  vm.createContext(saved);vm.runInContext(save.slice(start,end),saved);
-  assert.equal(saved.saveNow('unload'),false);
+  const saved={SAVE_DISABLED:false,gamePhysicsBlocked:true};
+  const guard=save.slice(save.indexOf('  function saveReady('),save.indexOf('  function saveMarks('));
+  vm.createContext(saved);vm.runInContext(guard+save.slice(start,end),saved);
+  assert.equal(saved.saveNow('hide'),false);
   console.log('PASS blocked GPU physics cannot overwrite a save on unload');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -342,6 +342,10 @@ try{
   await shot('collision-compile');
   await ev('__releaseCollision()');
   await ev('__loadingSmoke.hold(false)');const first=await ready('fresh boot');await shot('fresh-ready');
+  const initial = reports.at(-1).report;
+  check('boot time includes navigation and the protected fade',initial.readyMs > initial.end && initial.start >= 0);
+  const lastProgram = initial.tasks.find(t=>t.id==='water').detail.match(/liquid\.collideMove for (\d+) ms/);
+  check('the report measures the held collision program separately',lastProgram && Number(lastProgram[1]) >= 500);
   const firstLines=reports.at(-1).history.map(h=>h.text);
   check('a fresh boot generates one mine',first.generated===1 && !first.initEvents[0].savedGrid);
   check('the initial cloud set was queued before terrain generation',

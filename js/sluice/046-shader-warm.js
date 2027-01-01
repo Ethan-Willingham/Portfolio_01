@@ -24,7 +24,7 @@
     return canvas.width + ':' + canvas.height + ':' + dpr * worldScale + ':' + TERRAIN_CHUNK_RENDER_SCALE;
   }
 
-  // Batch cheap draws within 4 ms, up to four per frame. Slow passes still
+  // Batch cheap draws within 8 ms, up to eight per frame. Slow passes still
   // yield individually; every pass restores borrowed world state before the
   // next one. This keeps the report responsive without 29 mandatory frames.
   function prepareShaderWarmup() {
@@ -89,7 +89,7 @@
         state.attempted++; batch++;
         state.times[job.name] = Math.round((state.times[job.name] || 0) + performance.now() - drawStart);
         state.done = state.attempted === state.total;
-      } while (!state.done && batch < 4 && performance.now() - t0 < 4);
+      } while (!state.done && batch < 8 && performance.now() - t0 < 8);
       state.batches++;
       loadingTask('shaders', 'running', 'Drew ' + job.name + (job.round ? ' at a moving edge.' : '.') +
         (state.done ? ' Flushing the warm-up canvas.' : ' Next: ' + state.jobs[state.attempted].name + '.'),

@@ -588,53 +588,33 @@
     return false;
   }
 
-  function isEarlyOreAtlasType(type) {
-    for (var i = 0; i < EARLY_ORE_ATLAS_TYPES.length; i++) {
-      if (EARLY_ORE_ATLAS_TYPES[i] === type) return true;
-    }
-    return false;
-  }
-
   function earlyOreAtlasKey(type, variant) {
     return type + '|' + variant;
   }
 
-  function buildEarlyOreAtlas() {
-    if (earlyOreAtlasCache) return earlyOreAtlasCache;
-    var cache = {};
+  // Bake only the variants the mine has asked for. Keep the same synthetic
+  // coordinates so a tile looks identical whichever ore the rig sees first.
+  function buildEarlyOreVariant(ti, v) {
+    var type = EARLY_ORE_ATLAS_TYPES[ti], salt = oreDepositSalt(type);
+    var fakeR = 3000 + ti * 997 + v * 37 + (salt & 127);
+    var fakeC = 3000 + ti * 619 + v * 53 + ((salt >>> 7) & 127);
+    var canv = document.createElement('canvas');
+    canv.width = canv.height = TILE * EARLY_ORE_ATLAS_SCALE;
+    var g = canv.getContext('2d');
+    g.setTransform(EARLY_ORE_ATLAS_SCALE, 0, 0, EARLY_ORE_ATLAS_SCALE, 0, 0);
+    g.imageSmoothingEnabled = false;
     var savedCtx = ctx;
+    g.save();
     try {
-      for (var ti = 0; ti < EARLY_ORE_ATLAS_TYPES.length; ti++) {
-        var type = EARLY_ORE_ATLAS_TYPES[ti];
-        var salt = oreDepositSalt(type);
-        for (var v = 0; v < EARLY_ORE_ATLAS_VARIANTS; v++) {
-          var canv = document.createElement('canvas');
-          canv.width = TILE * EARLY_ORE_ATLAS_SCALE;
-          canv.height = TILE * EARLY_ORE_ATLAS_SCALE;
-          var g = canv.getContext('2d');
-          g.setTransform(EARLY_ORE_ATLAS_SCALE, 0, 0, EARLY_ORE_ATLAS_SCALE, 0, 0);
-          g.imageSmoothingEnabled = false;
-          ctx = g;
-
-          // Synthetic coordinates preserve the current ore renderer's
-          // procedural vocabulary while letting nearby world tiles reuse
-          // finished pixels instead of rerasterizing every frame.
-          var fakeR = 3000 + ti * 997 + v * 37 + (salt & 127);
-          var fakeC = 3000 + ti * 619 + v * 53 + ((salt >>> 7) & 127);
-          ctx.save();
-          oreDepositPath(0, 0, fakeR, fakeC, type);
-          ctx.clip();
-          drawEarlyOreBase(0, 0, fakeR, fakeC, type);
-          ctx.restore();
-
-          cache[earlyOreAtlasKey(type, v)] = canv;
-        }
-      }
+      ctx = g;
+      oreDepositPath(0, 0, fakeR, fakeC, type);
+      ctx.clip();
+      drawEarlyOreBase(0, 0, fakeR, fakeC, type);
     } finally {
       ctx = savedCtx;
+      g.restore();
     }
-    earlyOreAtlasCache = cache;
-    return cache;
+    return canv;
   }
 
   function pickEarlyOreAtlasVariant(r, c, type) {
@@ -673,14 +653,16 @@
   }
 
   function drawEarlyOreAtlas(tx, ty, r, c, type) {
-    if (!USE_EARLY_ORE_ATLAS || !isEarlyOreAtlasType(type)) return false;
-    var atlas = earlyOreAtlasCache || buildEarlyOreAtlas();
+    if (!USE_EARLY_ORE_ATLAS) return false;
+    var ti = EARLY_ORE_ATLAS_TYPES.indexOf(type);
+    if (ti < 0) return false;
+    if (!earlyOreAtlasCache) earlyOreAtlasCache = {};
     var variant = pickEarlyOreAtlasVariant(r, c, type);
-    var canv = atlas[earlyOreAtlasKey(type, variant)];
-    if (!canv) return false;
+    var key = earlyOreAtlasKey(type, variant);
+    if (!earlyOreAtlasCache[key]) earlyOreAtlasCache[key] = buildEarlyOreVariant(ti, variant);
     var wasSmooth = ctx.imageSmoothingEnabled;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(canv, tx, ty, TILE, TILE);
+    ctx.drawImage(earlyOreAtlasCache[key], tx, ty, TILE, TILE);
     ctx.imageSmoothingEnabled = wasSmooth;
     return true;
   }

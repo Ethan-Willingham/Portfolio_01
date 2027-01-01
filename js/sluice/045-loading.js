@@ -41,7 +41,20 @@
 
   // Count programs selected for this device. Reserve two checks for the
   // solver verification and the shared graphics programs that follow it.
+  var waterProgramBatch = null;
   function loadingWaterPrograms(done, total, pending) {
+    // Only the final outstanding program has an unambiguous wait of its own.
+    var now = performance.now();
+    if (done === 0) waterProgramBatch = { start: now, detail: '' };
+    if (done === total - 1) {
+      waterProgramBatch.last = pending;
+      waterProgramBatch.since = now;
+    }
+    if (done === total && waterProgramBatch.last) {
+      waterProgramBatch.detail = ' Program batch: ' + Math.round(now - waterProgramBatch.start) +
+        ' ms. Last program pending alone: ' + waterProgramBatch.last + ' for ' +
+        Math.round(now - waterProgramBatch.since) + ' ms.';
+    }
     var detail = done === total ? 'Checking the water solver.' :
       /^snow/.test(pending) ? 'Preparing snow physics.' :
       /Boundary/.test(pending) ? 'Preparing flow around terrain.' :
@@ -301,7 +314,8 @@
       if (!gpu && isMobile && !waterLate) abandonLoadingGPU(water);
       var cpuRequested = /[?&]cpuwater=1/i.test(location.search) || !USE_WEBGPU_LIQUID;
       if (window.SluiceLoading) window.SluiceLoading.environment({ water: gpu ? 'WebGPU' : 'CPU' });
-      return { ok: gpu || cpuRequested, required: loadingWaterGPURequired(), detail: gpu ? 'WebGPU water solver ready.' : cpuRequested || isMobile ? 'CPU water solver selected.' : 'The GPU water solver did not become ready.' };
+      return { ok: gpu || cpuRequested, required: loadingWaterGPURequired(), detail: gpu ? 'WebGPU water solver ready.' +
+        (waterProgramBatch ? waterProgramBatch.detail : '') : cpuRequested || isMobile ? 'CPU water solver selected.' : 'The GPU water solver did not become ready.' };
     }, function () {
       waterLate = isMobile;
       if (waterLate) lateLoadingGPU(water); else abandonLoadingGPU(water);
@@ -460,12 +474,38 @@
     return seq === liquidMutationSeq;
   }
 
+  // The restored world is ready before the GPU on most boots. Fill one
+  // independent CPU cache per waiting frame. If the device finishes sooner,
+  // normal rendering builds anything left, with no extra frame to wait for.
+  var loadingCacheStep = 0;
+  function primeLoadingCache() {
+    if (loadingCacheStep === 0) treesUpdate(0);
+    else if (loadingCacheStep === 1) {
+      if (!bathMode && worldRainEnabled && !PERF_DISABLE_WATER && !PERF_DISABLE_WEATHER && weatherTune.enabled) rainDryReady();
+    } else if (loadingCacheStep === 2) {
+      buildPlanetSurface(canvas.width, canvas.height);
+    } else {
+      var layers = camLayerStack(), index = loadingCacheStep - 3;
+      if (bathMode || PERF_DISABLE_CAVE_WALLS || index >= layers.length) return;
+      getBiomeWallPattern(layers[index].name);
+    }
+    loadingCacheStep++;
+  }
+
   // Called instead of gameplay, including while a focus pause is pending.
   // No rig physics, input, hazards, economy, autosave or clock ticks run here.
   function renderLoadingScene() {
-    if (gameLoadingWorkPending || !gameLoadingAssetsReady || introPhase === 'revealing') return;
+    if (gameLoadingWorkPending || introPhase === 'revealing') return;
+    if (!gameLoadingAssetsReady) { primeLoadingCache(); return; }
     clearLoadingInput();
     if (!gameLoadingFence) {
+      // Keep the first destination frame while the hidden canvas exercises
+      // effects. Redraw on resize, then validate six fresh frames after the
+      // last test draw. No extra simulation ticks just to advance a draw list.
+      if (shaderWarmState && !shaderWarmState.done && shaderWarmState.key === shaderWarmKey()) {
+        prepareShaderWarmup();
+        return;
+      }
       updateCamera();
       treesUpdate(0);
       updateWeather(0);
