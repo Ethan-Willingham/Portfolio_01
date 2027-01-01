@@ -1,38 +1,73 @@
-/* A local set of controls above the instruments. The mine still owns
-   movement and the entire canvas remains live. */
+/* The landing has one instrument strip. Separate buttons keep the fill,
+   valve and hatches under the same finger throughout a wash. */
 #hc #gm-sluice-panel {
   position:absolute;z-index:3;left:50%;bottom:calc(var(--rail) + 10px);
-  transform:translateX(-50%);pointer-events:auto;white-space:nowrap;
+  transform:translateX(-50%);pointer-events:auto;
+  width:min(98cqw,1090px);
 }
-#hc #gm-sluice-panel .hc-group {padding:3px;background:linear-gradient(#314044,#152024)}
-#hc #gm-sluice-panel button {min-height:44px;min-width:44px;padding:0 15px;font-size:13px}
-#hc #gm-sluice-panel #gm-sluice-action {
-  min-width:clamp(90px,14cqw,160px);touch-action:none;user-select:none;
-  -webkit-touch-callout:none;position:relative;justify-content:center;
+#hc #gm-sluice-panel .hc-group {
+  display:grid;grid-template-columns:36fr 27fr 21fr 16fr;
+  padding:3px;background:linear-gradient(#314044,#152024)
 }
-#hc #gm-sluice-panel #gm-sluice-action.feeding {
+#hc #gm-sluice-panel .gm-pair {
+  display:flex;align-items:center;justify-content:space-evenly;min-width:0;
+  height:44px;padding:0 6px;gap:5px
+}
+#hc #gm-sluice-panel .gm-pair+.gm-pair {border-left:1px solid #80929073}
+#hc #gm-sluice-panel button {
+  min-height:44px;min-width:44px;padding:0 5px;font-size:13px;gap:5px;
+  touch-action:none;user-select:none;-webkit-touch-callout:none;
+}
+#hc #gm-sluice-panel button:focus-visible {outline-offset:-2px}
+#hc #gm-sluice-panel button:enabled:hover {filter:brightness(1.1)}
+#hc #gm-sluice-panel button:not(.lit) kbd {display:none}
+#hc #gm-sluice-panel :where(.gm-water,.gm-tanks,.gm-hopper) button {
+  flex:0 0 43%;box-shadow:inset 0 1px 0 #ffffff35,inset 0 -2px 0 #15151144;
+}
+#hc #gm-sluice-panel .gm-tanks button {flex-basis:40%}
+#hc #gm-sluice-panel .gm-hopper button {flex-basis:60%}
+#hc #gm-sluice-panel button:disabled {
+  opacity:1;color:#a1b3b5;background:#121e23;box-shadow:inset 0 1px 3px #060e11;
+}
+#hc #gm-sluice-panel button:disabled svg {display:none}
+#hc #gm-sluice-panel button.feeding {
   color:#2a1e0c;background:linear-gradient(#d3953a,#ffcf73);
   box-shadow:inset 0 3px 5px #67360888,inset 0 -2px #ffdf9b;
 }
-#hc #gm-sluice-panel #gm-sluice-action.feeding::after {
-  content:"";position:absolute;left:9px;right:9px;bottom:4px;height:3px;
-  background:linear-gradient(90deg,#513815 var(--remaining),#9463215c var(--remaining));border-radius:1px;
+#hc #gm-sluice-panel #gm-sluice-run.running {
+  color:#d9f8ff;background:linear-gradient(#306276,#204355);
 }
-#hc .gm-flow-rate {font-size:11px;letter-spacing:0;color:#d4e4df;text-transform:none}
-@container(max-width:1099px) { #hc .gm-flow-rate {display:none} }
-#hc #gm-sluice-panel button span {white-space:nowrap}
-#hc #gm-sluice-panel button:disabled {opacity:.77}
-#hc #gm-sluice-panel #gm-sluice-action:disabled {background:#101b20;color:var(--g)}
-#hc #gm-sluice-panel #gm-sluice-action:disabled kbd {display:none}
-#hc #gm-sluice-status {min-width:152px;padding:0 15px 0 11px}
-#hc #gm-sluice-status b {display:block;color:var(--g);margin-top:2px;white-space:nowrap}
-#hc #gm-sluice-status small {white-space:nowrap;letter-spacing:1px}
+#hc #gm-sluice-panel .gm-extras {gap:0;padding:0}
+#hc #gm-sluice-panel .gm-extras button {flex:1;font-size:12px;white-space:normal}
+#hc #gm-sluice-panel #gm-sluice-finds {flex-direction:column;gap:2px}
+#hc #gm-sluice-status {font-size:10px;letter-spacing:0;line-height:1.1;color:var(--g)}
+#hc .gm-gauge {
+  --ink-level:#8bdeff;--shade-level:#3094b9;--level:0%;
+  min-width:0;flex:1;display:grid;gap:2px;padding:0 4px;
+}
+#hc #gm-sluice-dirt {--ink-level:#ffcc78;--shade-level:#ba7b3c}
+#hc .gm-gauge small {display:flex;align-items:center;gap:4px;letter-spacing:1px;color:#dae5df}
+#hc .gm-gauge:not(#gm-sluice-dirt) small span::after {content:" tank"}
+#hc .gm-gauge small span {text-transform:uppercase;white-space:nowrap}
+#hc .gm-gauge small svg {width:13px;height:13px;stroke-width:2.2;color:var(--ink-level)}
+#hc .gm-gauge b {color:var(--ink-level);font-size:13px;line-height:1.15;white-space:nowrap}
+#hc .gm-gauge.compact b {word-spacing:-3px;letter-spacing:-.45px}
+#hc .gm-gauge i {
+  display:block;height:7px;position:relative;background:#09151a;border-radius:1px;
+  box-shadow:inset 0 1px 1px #000a,0 0 0 1px #0c171b,0 2px 0 #ffffff38;
+}
+#hc .gm-gauge u {display:block;height:100%;width:var(--level);
+  background:linear-gradient(var(--ink-level),var(--shade-level));box-shadow:inset 0 1px #ffffff60}
+#hc .gm-gauge i::after {content:"";position:absolute;inset:0;
+  background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),#11212788 calc(10% - 1px) 10%)}
+#hc .gm-flow-rate {white-space:nowrap;font-size:11px;letter-spacing:0;color:#d4e4df;text-transform:none}
+#hc #gm-sluice-flow.closed {outline:1px solid var(--a);outline-offset:-1px;border-radius:4px}
 /* Recessed water gauge. The hit area includes the legend and the full
    height of the rail. The brass handle travels between the outer ticks. */
 #hc #gm-sluice-flow {
-  --flow:33.333%;--inset:15px;
-  position:relative;flex:none;width:clamp(100px,calc(14cqw + 16px),174px);height:44px;
-  border-inline:1px solid var(--l);touch-action:none;user-select:none;
+  --flow:33.333%;--inset:12px;
+  position:relative;flex:1;min-width:44px;height:44px;
+  touch-action:none;user-select:none;
   background:linear-gradient(#17292e55,#08141730);
 }
 #hc #gm-sluice-valve {
@@ -46,9 +81,9 @@
   position:absolute;inset:2px calc(var(--inset) - 5px) auto;
   display:flex;align-items:center;gap:4px;height:17px;pointer-events:none;
 }
-#hc #gm-sluice-flow svg {height:15px;width:15px;color:var(--g);stroke-width:2}
-#hc #gm-sluice-flow small {letter-spacing:1px;font-size:11px}
-#hc #gm-sluice-flow b {margin-left:auto;color:var(--g);font-size:14px}
+#hc #gm-sluice-flow svg {height:13px;width:13px;color:var(--g);stroke-width:2}
+#hc #gm-sluice-flow small {letter-spacing:.7px;font-size:10px}
+#hc #gm-sluice-flow b {margin-left:auto;color:var(--g);font-size:13px}
 #hc #gm-sluice-flow .gm-flow-track {
   display:flex;align-items:flex-start;justify-content:space-between;
   position:absolute;inset:34px var(--inset) auto;pointer-events:none;
@@ -87,29 +122,57 @@
   box-shadow:var(--sh);touch-action:pan-y;overscroll-behavior:contain;
 }
 #hc #hc-outdoors:has(#gm-sluice-panel:not([hidden])) :is(#hc-skirt,#hc-cue,#hc-wash) {display:none!important}
-@container (max-width:900px) {
-  #hc #gm-sluice-panel button {font-size:11px;padding-inline:9px}
-  #hc #gm-sluice-panel kbd {display:none}
-  #hc #gm-sluice-status {font-size:11px;padding:0 8px;min-width:126px}
-  #hc #gm-sluice-status small {letter-spacing:0}
-  #hc #gm-sluice-panel {bottom:calc(var(--rail) + 4px)}
-}
-@container (max-width:620px) {
-  #hc #gm-sluice-panel button {font-size:10px;padding-inline:5px}
-  #hc #gm-sluice-status {padding:0 4px;min-width:102px;font-size:10px}
-  #hc #gm-sluice-status small {font-size:9px}
-}
-@container (max-width:420px) {
-  #hc #gm-sluice-panel .hc-group {width:95cqw;flex-wrap:wrap;justify-content:center}
-}
-
-/* On short screens, use the centre of the instrument rail for the grate.
-   The joystick and the two corner controls keep their normal hit areas. */
 #hc #gm-sluice-panel.low {bottom:calc((var(--rail) - 52px) / 2)}
-#hc #hc-outdoors:has(#gm-sluice-panel.low:not([hidden])) #hc-rail .hc-instruments {display:none}
-#hc #hc-outdoors:has(#gm-sluice-panel.low:not([hidden])) #hc-rail nav {margin-left:auto}
-@container(max-width:660px) {
-  #hc #hc-outdoors:has(#gm-sluice-panel.low:not([hidden])) #hc-rail nav {display:none}
+#hc #hc-outdoors:has(#gm-sluice-panel.low:not([hidden])) #hc-rail :is(.hc-instruments,nav) {display:none}
+@container (max-width:1100px) {
+  #hc #gm-sluice-panel .gm-pair {gap:3px;padding-inline:4px}
+  #hc #gm-sluice-panel button {font-size:12px;gap:3px;padding:0 3px}
+  #hc .gm-gauge b {font-size:12px}
+  #hc .gm-flow-rate {display:none}
+  #hc .gm-gauge:not(#gm-sluice-dirt) small span::after {content:none}
+  #hc .gm-gauge b {word-spacing:-2px}
+  #hc #gm-sluice-transfer svg {display:none}
+}
+@container (max-width:970px) {
+  #hc #gm-sluice-panel button,#hc #gm-sluice-panel .gm-extras button {font-size:11px}
+  #hc #gm-sluice-panel kbd {display:none}
+  #hc .gm-gauge b {font-size:11px;word-spacing:-3px}
+  #hc #gm-sluice-panel .gm-hopper button {flex-basis:55%}
+  #hc .gm-gauge {padding:0 2px}
+  #hc .gm-gauge small {font-size:10px;letter-spacing:.5px}
+  #hc #gm-sluice-panel:not(.low) {bottom:calc(var(--rail) + 4px)}
+}
+@container (max-width:830px) {
+  #hc #gm-sluice-panel .gm-pair {padding-inline:3px;gap:2px}
+  #hc #gm-sluice-panel button {padding-inline:2px}
+  #hc #gm-sluice-panel .gm-tanks button {flex-basis:33%}
+  #hc .gm-gauge small {gap:2px;letter-spacing:0}
+  #hc #gm-sluice-dirt small svg {display:none}
+  #hc .gm-gauge b {font-size:10px;letter-spacing:-.4px}
+  #hc #gm-sluice-panel .gm-extras button,#hc #gm-sluice-status {font-size:10px}
+  #hc #gm-sluice-panel #gm-sluice-flow {--inset:10px}
+  #hc #gm-sluice-flow svg {display:none}
+}
+@container (max-width:690px) {
+  #hc #gm-sluice-panel {width:99cqw}
+  #hc #gm-sluice-panel .hc-group {grid-template-columns:36fr 25fr 21fr 18fr}
+  #hc #gm-sluice-panel .gm-pair {padding-inline:2px}
+  #hc #gm-sluice-panel button {font-size:10px}
+  #hc .gm-gauge small,#hc #gm-sluice-status {font-size:9px}
+  #hc .gm-gauge small svg {display:none}
+  #hc .gm-gauge b {font-size:10px;letter-spacing:-.5px;word-spacing:-3px}
+  #hc .gm-gauge.compact b {font-size:9px;word-spacing:-4px}
+  #hc #gm-sluice-panel .gm-water button {flex-basis:39%}
+  #hc #gm-sluice-panel #gm-sluice-flow .gm-flow-label {inset-inline:3px}
+  #hc #gm-sluice-panel .gm-extras {padding:0;gap:0}
+  #hc #gm-sluice-flow small {font-size:9px}
+  #hc #gm-sluice-flow b {font-size:10px}
+  #hc #gm-sluice-panel .gm-extras button {font-size:9px}
+}
+@container (max-width:510px) {
+  #hc #gm-sluice-panel .hc-group {grid-template-columns:1.38fr 1fr;row-gap:4px}
+  #hc #gm-sluice-panel .gm-hopper {border-left:0}
+  #hc #gm-sluice-panel.low {bottom:2px}
 }
 
 #gm-rotate-screen {

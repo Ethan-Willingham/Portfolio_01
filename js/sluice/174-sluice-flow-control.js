@@ -3,12 +3,16 @@
   var sluiceFlowSave=0, sluiceFlowTickAt=0;
   function sluiceSetFlow(n) {
     var b=washBed;
-    if (!Number.isFinite(n) || !paydirt || paydirt.water!==WASH_CAPACITY ||
-        !b || !b.ready || b.error || b.rinse || b.lifting || b.clean ||
+    if (!Number.isFinite(n) || !paydirt ||
+        (b && (b.error || b.rinse || b.lifting || b.clean)) ||
         p3Watch || !sluiceStationCanOpen()) return false;
     var next=washClamp(Math.round(n),0,150), old=paydirt.valve;
     if (next===old) return true;
     paydirt.valve=next;
+    if (!next && paydirt.running) {
+      paydirt.running=false;
+      washHatchRelease();
+    }
     paydirt.revision++;
     sluiceStationRefresh();
     // Soft detents at the engraved marks, with no snapping or input lag.
@@ -28,8 +32,8 @@
   }
   function setupSluiceFlow(flow) {
     flow.innerHTML='<input id="gm-sluice-valve" type="range" min="0" max="150" step="1" value="50" '+
-      'aria-label="Sluice water flow" aria-keyshortcuts="[ ]" title="Water flow · Drag or use [ and ] · 0 to 150%">'+
-      '<span class="gm-flow-label" aria-hidden="true">'+p3Icon('burst')+'<small>Flow</small><span class="gm-flow-rate"></span><b>50%</b></span>'+
+      'aria-label="Sluice water flow" aria-keyshortcuts="[ ]" title="Set water flow · Drag or use [ and ] · 0 to 150%">'+
+      '<span class="gm-flow-label" aria-hidden="true">'+p3Icon('burst')+'<small>Valve</small><span class="gm-flow-rate"></span><b>50%</b></span>'+
       '<span class="gm-flow-track" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>';
     var valve=flow.firstElementChild, track=flow.lastElementChild, pointer=null, offset=0;
     // The full control accepts a touch, even with a second thumb feeding
@@ -80,30 +84,32 @@
     flow.meter=flow.querySelector('.gm-flow-rate');
     flow.stopDrag=stop;
   }
-  function sluiceFlowRefresh(flow,full,error,turning) {
-    var valve=flow.firstElementChild, disabled=!full || error || turning || !washBed || !washBed.ready;
+  function sluiceFlowRefresh(flow,error,turning) {
+    var valve=flow.firstElementChild, disabled=error || turning;
     if (disabled) flow.stopDrag();
-    if (flow.hidden!==(!full || error)) flow.hidden=!full || error;
     if (valve.disabled!==disabled) valve.disabled=disabled;
-    var n=turning ? 0 : paydirt.valve;
-    var rate=n && washBed ? washBed.litresPerSec : 0;
-    if (flow.rate!==rate) {
-      flow.rate=rate;
-      p3Text(flow.meter,rate.toFixed(1)+' L/s');
+    var n=paydirt.valve;
+    // Give a rate to aim for before starting. Under load read the actual
+    // inlet, which may be limited by the water returning from the trays.
+    var live=paydirt.running && !turning && washBed && washBed.ready;
+    var target=window.WSSWaterFeed ? window.WSSWaterFeed.machineRate*n/100*WASH_SPEED*30/WASH_RESERVE : 0;
+    var rate=live ? washBed.litresPerSec : target;
+    if (flow.rate!==rate || flow.live!==live || flow.level!==n) {
+      flow.rate=rate;flow.live=live;
+      p3Text(flow.meter,(live?'':'~')+rate.toFixed(1)+' L/s');
+      valve.setAttribute('aria-valuetext',n+' percent, '+(live?'flowing at ':'set for ')+rate.toFixed(1)+' litres per second');
     }
     if (flow.level===n) return;
     flow.level=n;
     valve.value=n;
-    valve.setAttribute('aria-valuetext',n+' percent');
     flow.style.setProperty('--flow',n*100/150+'%');
     p3Text(flow.querySelector('b'),n+'%');
   }
 
-  // The physical valve can be dragged vertically or tapped to shut it
-  // and restore the previous flow. The slider shows the same setting.
+  // Drag to set the wheel and tap to operate the separate water switch.
   var sluiceWheel=null;
   function sluiceWheelHit(x,y) {
-    return washBed && washBed.ready && sluiceStationCanOpen() &&
+    return sluiceStationCanOpen() &&
       Math.hypot(x-sluiceAnchorX()-35,y-sluiceTop()-4)<Math.max(11,19/worldScale);
   }
   function sluiceWheelStart(wx,wy,id,y) {
@@ -117,12 +123,9 @@
     if (w.moved) sluiceSetFlow(w.level+dy);
   }
   function sluiceFieldEnd(id,cancel) {
-    washHatchRelease('field:'+id);
+    sluiceRelease('field:'+id);
     if (!sluiceWheel || sluiceWheel.id!==id) return;
     var w=sluiceWheel;
     sluiceWheel=null;
-    if (!cancel && !w.moved && washBed) {
-      if (w.level) washBed.lastValve=w.level;
-      sluiceSetFlow(w.level ? 0 : washBed.lastValve || 50);
-    }
+    if (!cancel && !w.moved) sluiceToggleWater();
   }

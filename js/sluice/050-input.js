@@ -75,8 +75,8 @@
     });
     window.addEventListener('keyup', function (e) {
       keys[e.key] = false;
-      if (e.key==='p' || e.key==='P') washHatchRelease('key');
-      if (e.key==='Enter' || e.key===' ') washHatchRelease('gate-key');
+      if (e.key==='p' || e.key==='P') sluiceRelease('key');
+      if (e.key==='Enter' || e.key===' ') sluiceRelease('gate-key');
       if (mobileLandscapeBlocked || introPhase !== 'done') return;
       // v11.10 — release [Q] fires the wheel's hovered slot
       if ((e.key === 'q' || e.key === 'Q') && itemWheel.open && itemWheel.pointerId === 'kb') {
@@ -92,7 +92,7 @@
     // input state any time we lose focus or visibility — also drop any
     // touch-d-pad state for the same reason.
     function clearAllInput() {
-      washHatchRelease();
+      sluiceRelease();
       sluiceWheel=null;
       if (sluiceStationDOM) sluiceStationDOM.flow.stopDrag();
       releaseFieldTouch();
@@ -354,8 +354,11 @@
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
     canvas.style.cursor = bathMode ? bathRoomCursor(p) :
       (!p3Jet.armed && !siphon.equipped && !itemWheel.open && bombUnderPointer(p.x, p.y) ? 'pointer' : '');
-    if (!bathMode && sluiceWheelHit(p.x/worldScale+cam.x,p.y/worldScale+cam.y))
-      canvas.style.cursor='ns-resize';
+    if (!bathMode && sluiceStationCanOpen()) {
+      var wx=p.x/worldScale+cam.x, wy=p.y/worldScale+cam.y;
+      if (sluiceWheelHit(wx,wy)) canvas.style.cursor='ns-resize';
+      else if (isPointOnSluice(wx,wy)) canvas.style.cursor='pointer';
+    }
     if (itemWheel.open && itemWheel.pointerId === 'mouse') {
       updateItemWheelHover(p.x, p.y);
     }

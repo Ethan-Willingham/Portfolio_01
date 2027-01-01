@@ -14,22 +14,26 @@ the rack on landing. Close zoom lets you follow individual grains.
 Sell $150 of ore at the store to unlock the controls and the earth bin.
 Older valleys with the mill already open keep access.
 
-1. Fit the $65 Scoop in the Workshop. Press F or tap Scoop to switch tools,
-   then drive over a pond to collect water. Land and press P, tap Fill tank
-   or click the left stick. Partial fills count. Only water transfers, up to
-   30 L. The pump starts at full charge and runs even with an empty bin.
-2. Drill or blast dirt and stone. The bin holds 36, 54, 80, 112, 164, 240 or
+1. Drill or blast dirt and stone. The bin holds 36, 54, 80, 112, 164, 240 or
    360 scoops by cargo level. A full bin leaves extra earth behind. Ore has its
    own slots. The fuel pad leaves the bin alone. The store pays $2 per raw scoop.
-3. Park over the grate, clear of the pipe on the left. Hold P, the left
-   stick button or Hold to dump. Two plates swing down below the tracks.
-   Release to shut them. Grains already in the air continue falling. The rig
-   empties its own bin first, then feeds stored dirt. Take off at any time.
-4. Drag Flow while feeding to change the inlet between 0 and 150% in 1%
-   steps. It starts at 50%. Use [ and ] for 5% steps or tilt the right
-   stick horizontally. Drag up on the red tank wheel to increase flow.
-   Tap it to shut the valve or restore the last setting. Wide screens
-   show litres per second measured at the inlet beside the setting.
+2. Fit the $65 Scoop in the Workshop. Press F or tap Scoop and drive over
+   a pond. Park on the grate, clear of the pipe on the left. Hold P, the
+   left stick button or **Hold to fill**. Watch the blue gauges as water
+   leaves the miner and fills the sluice. Release to stop. Partial fills
+   count. A full 30 L transfer takes under a second.
+3. Set **Valve** before or during a wash. Drag the slider from 0 to 150%
+   (default 50%), press `[` or `]` for 5% steps, tilt the right stick
+   sideways or drag the red wheel vertically. At 30 L, tap **Start water**,
+   P, the left stick button or the red wheel. **Stop water** and the red
+   wheel let you stop the flow without losing the setting. Wide screens
+   show the estimated rate in litres per second before starting and the
+   measured rate while running. Setting the valve to zero also stops the
+   hatches. Set it above zero and start water again to resume.
+4. Hold P, the left stick button or **Hold to dump** to open the hatches.
+   The amber gauge tracks the scoops left. Release to close the hatches.
+   Grains in the air keep falling. The miner empties its own bin first,
+   then feeds stored dirt. Take off at any time.
 5. Watch the count in the grooves. Grains can settle, wash loose and
    settle again. Choose Clean out, press Shift+P or click the right stick
    after releasing the hatches. P also cleans out when the bin and stored
@@ -125,10 +129,11 @@ ores enter the ledger and special specimens stay in Finds.
 | 760 to 989 | Blue rock flour | Ice grit |
 | 990 to 1199 | Star dust | Impact glass |
 
-Saves hold the water charge, valve setting, tray count, pan, resolved misses and reserved
-lots. Reload primes the loop from its saved charge and feeds unresolved
-minerals back through the inlet. A held button never persists. Pause,
-focus loss, rotation and leaving the grate close the gate. Particle
+Saves keep the water charge, valve setting, whether the pump is running,
+tray count, pan, resolved misses and reserved lots. Reload primes the
+loop from its saved charge and feeds unresolved minerals back through
+the inlet. Pause, focus loss, rotation and leaving the grate stop
+transfers and close the hatches. Held inputs never persist. Particle
 coordinates are transient.
 A running legacy wash migrates with its water. Ready legacy pans retain
 their quoted prices. Recovery loses only carried earth. A new valley

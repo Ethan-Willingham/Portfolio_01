@@ -34,7 +34,7 @@ vm.runInContext(`(function(Math) {
   Object.assign(this, { PAYDIRT_DEPTHS, PAYDIRT_TYPES, WASH_CAPACITY, WASH_RESERVE, WASH_MAX,
     paydirtAdvance, paydirtCapacity, paydirtClaim, paydirtCollect, paydirtDeposit, paydirtForTile,
     paydirtLoseHeld, paydirtRawCount, paydirtReset, paydirtRestore, paydirtRetry, paydirtSave,
-    paydirtStart, paydirtStored, paydirtType, paydirtUsed, sluiceAddTray, sluiceStationAction,
+    paydirtStart, paydirtStored, paydirtType, paydirtUsed, sluiceAddTray, sluiceStationAction, sluiceRelease, sluiceTransferStep, sluiceToggleWater,
     washAdd, washCount, washEmpty, washFinish, washLots, washPrice, washResolve, washScreen, washSum,
     washFeed, washMatCell, washTurnBegin, washTurnStep, washHatchStep, washHatchRelease,
     installBedFixture: function(model) {
@@ -254,17 +254,42 @@ for (var tiers of [3,4,5]) for (var fps of [15,30,60,144]) exerciseTurn(tiers,fp
 c.paydirtReset(); c.paydirt.seed=1729;
 c.paydirt.held.topsoil=25; c.paydirt.held['river-gravel']=11;
 c.siphon.tank[0]=2999;
-c.sluiceStationAction();
+c.siphon.tank[1]=105;
+c.sluiceStationAction('key');
+c.paydirtAdvance(.2);
+assert.equal(c.paydirt.water,720);
+assert.equal(c.siphon.tank[0],2279);
+c.sluiceRelease('pad');
+c.paydirtAdvance(.1);
+assert.equal(c.paydirt.water,1080,'Unrelated input does not interrupt the fill');
+c.sluiceRelease('key');
+c.paydirtAdvance(.2);
+assert.equal(c.paydirt.water,1080,'Release stops a partial transfer');
+c.sluiceStationAction('key');
+c.paydirtAdvance(1);
+assert.equal(c.siphon.tank[1],105,'Only pond water moves');
 assert.equal(c.paydirt.water,2999);
 assert.equal(c.siphon.tank[0],0);
 assert.equal(c.paydirtAdvance(1),false);
 assert.equal(c.paydirtUsed(),36);
 assert.equal(c.washBed,null);
 c.siphon.tank[0]=101;
-c.sluiceStationAction();
+c.sluiceStationAction('pad');
+c.sluiceTransferStep(.016);
+c.sluiceRelease('pad');
 assert.equal(c.siphon.tank[0],100);
 assert.equal(c.paydirt.water,3000);
-c.sluiceStationAction();
+assert.equal(c.paydirt.running,false,'The last drop does not open the valve');
+c.paydirt.valve=80;
+c.paydirtRestore(c.paydirtSave());
+assert.equal(c.paydirt.running,false,'A filled but stopped sluice stays stopped');
+assert.equal(c.paydirt.valve,80);
+c.sluiceStationAction('key');
+assert.equal(c.paydirt.running,true);
+c.sluiceToggleWater();
+assert.equal(c.paydirt.running,false);
+assert.equal(c.paydirt.valve,80,'Stopping the pump keeps the setting');
+c.sluiceStationAction('key');
 assert.equal(c.paydirt.pending,null,'The bin stays on board during water initialization');
 assert.equal(c.paydirtUsed(),36);
 var trayUpdates=[];
@@ -338,6 +363,13 @@ assert.deepEqual(trayUpdates,[4,5]);
 c.paydirtRestore(c.paydirtSave());
 assert.equal(c.paydirt.trays,5);
 assert.equal(c.paydirt.water,3000);
+assert.equal(c.paydirt.running,true);
+c.paydirtRestore({water:3000,valve:55});
+assert.equal(c.paydirt.running,true,'An older active loop resumes');
+c.paydirtRestore({water:3000,valve:0});
+assert.equal(c.paydirt.running,false,'A closed legacy valve stays shut');
+c.paydirtRestore({water:2900,running:true});
+assert.equal(c.paydirt.running,false,'An incomplete tank cannot auto-start');
 
 c.paydirtReset(); c.paydirt.stored.topsoil=0;
 assert.equal(c.paydirtCollect('gold', 20, 12), 0, 'Ore uses the existing cargo path');

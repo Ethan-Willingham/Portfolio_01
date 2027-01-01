@@ -1,7 +1,7 @@
   // A second native liquid world, in the same game clock as the valley.
   // The small tank is a ledger. Only the screen at the bottom returns water.
   // We subdivide each of the rig's 3,000 volume units into six native parcels.
-  var WASH_CAPACITY=3000, WASH_RESERVE=18000, WASH_PITCH=68, WASH_SLOPE=.128;
+  var WASH_SPEED=1.55, WASH_CAPACITY=3000, WASH_RESERVE=18000, WASH_PITCH=68, WASH_SLOPE=.128;
   var WASH_LEFT=53, WASH_RIGHT=381, WASH_RUN=288, WASH_TOP=60;
   var WASH_RIFFLE_START=77, WASH_RIFFLE_STEP=82, WASH_RIFFLE_WIDTH=6, WASH_RIFFLE_HEIGHT=6;
   var WASH_W=400, WASH_H=416, WASH_MAX=WASH_RESERVE+4096;
@@ -115,7 +115,7 @@
       window.WSSWaterFeed.applyWaterFeel(gpu,.42,0);
       gpu.setSimParam('AERATION_COEFF',5);
       gpu.setSimParam('GRAVITY',250);
-      gpu.setSimParam('TIMESCALE',1.55);
+      gpu.setSimParam('TIMESCALE',WASH_SPEED);
       gpu.setSimParam('DBG_READBACK_EVERY',2);
       var colors={WATER_R:.13,WATER_G:.34,WATER_B:.52,WATER_FOAM_R:.66,WATER_FOAM_G:.78,
         WATER_FOAM_B:.82,WATER_ALPHA:.86,SURFACE_THRESH:1.8,SURFACE_RSCALE:.9};
@@ -270,14 +270,14 @@
     var gpu=b.gpu;
     gpu.syncReadback();
     washScreen(b,p);
-    var h=b.count ? Math.max(0,gpu.simulationClock-b.clock) : dt*1.55;
+    var h=b.count ? Math.max(0,gpu.simulationClock-b.clock) : dt*WASH_SPEED;
     b.clock=gpu.simulationClock;
     var tap=window.WSSWaterFeed;
     b.gritTail=Math.max(0,b.gritTail-dt);
     b.drainTail=Math.max(0,b.drainTail-dt);
     // Meter what the tank can actually supply. An empty header can
     // interrupt flow even at full valve opening.
-    if (paydirt.valve && !b.rinse && !b.clean) {
+    if (paydirt.running && paydirt.valve && !b.rinse && !b.clean) {
       var poured=tap.pour(b.spout,h,tap.machineRate*paydirt.valve/100,12,0,110,b.head,250,8,null,b.waterIn);
       if (poured) b.drainTail=1;
       b.meterWater+=poured;
@@ -312,12 +312,14 @@
       throw Error(gpu.materialStateError || 'WebGPU liquid device lost');
   }
   function paydirtAdvance(dt) {
-    if (!(dt>0) || !Number.isFinite(dt) || !paydirt || paydirt.water<WASH_CAPACITY || !millOpenForTrade()) return false;
+    if (!(dt>0) || !Number.isFinite(dt) || !paydirt) return false;
+    if (sluiceTransfer) sluiceTransferStep(dt);
+    if (paydirt.water<WASH_CAPACITY || !millOpenForTrade()) return false;
     var p=paydirt.pending;
     if (!washBed && p && p.status==='washing') washFeed(p);
     var b=washBed || (washBed=washCreate());
     if (!b.starting) washBoot(b);
-    if (!b.ready || b.lifting) return false;
+    if (!b.ready || b.lifting || (!paydirt.running && !b.count && !p && !b.hatch)) return false;
     try {
       // Short inlet batches keep every pour inside the open nozzle even
       // on long frames. The native fixed-step accumulator owns the clock.

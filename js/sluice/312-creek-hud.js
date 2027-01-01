@@ -204,6 +204,7 @@
     if(key.indexOf('map-')===0)valleyMapAction(key.slice(4));
     if(key.indexOf('route-')===0)valleyRide(key.slice(6));
     if(key==='wash') sluiceStationAction(owner);
+    if(key==='sluice-run') sluiceToggleWater();
     if(key==='tray') sluiceAddTray();
     if(key==='sluice-clean') sluiceCleanOut();
     if(key==='sluice-finds' && sluiceStationCanOpen()) sluiceFinds(true);

@@ -98,9 +98,11 @@ the east lake with 30 of each charge and saving disabled. Reload to reset.
 Run `node tools/sluice-blast-check.mjs` after building.
 
 **Open-air sluice**. Land on the striped grate left of town. Release and
-press Down again to drop through. Tap P to fill the 30 L tank. Hold P, the
-left stick button or Hold to dump to open both hatches. Release to stop.
-Drag Flow to meter water. Use Clean out or Shift+P for a partial load.
+press Down again to drop through. Hold P to transfer water from the miner
+to the sluice. The blue gauges show both tanks. At 30 L, release P, set
+Valve and tap P to start the water. Hold P again to dump dirt. The amber
+gauge shows scoops remaining. Release to stop. The left stick button
+works like P. Use Clean out or Shift+P for a partial load.
 With an empty bin, tap P to tip the mats, then tap P to collect. Water and sediment
 use the WebGPU Gold Sluice Box solver from Water, Smoke and Slime. Fly away
 and keep digging while it runs. Fit up to two more trays below the first

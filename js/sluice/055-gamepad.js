@@ -59,8 +59,8 @@
     'button 6 (LT)': 'z (zoom)',
     'button 9 (Start)': 'pause toggle',
     'button 8 (Back/View)': 't (teleporter)',
-    'button 10 (left stick press)': 'fill, hold to dump, clean out or collect at the sluice',
-    'axis 2 (right stick)': 'adjust sluice flow left/right',
+    'button 10 (left stick press)': 'hold to fill the sluice, tap to start water, hold to dump, tap to clean out or collect',
+    'axis 2 (right stick)': 'tilt left/right to set the sluice valve before or during a wash',
     'button 11 (right stick press)': 'clean out a partial sluice load'
   };
 
@@ -134,7 +134,7 @@
   // Release everything the bridge holds (pause, disconnect). Never touches
   // keys the keyboard set.
   function gpReleaseAll() {
-    washHatchRelease('pad');
+    sluiceRelease('pad');
     for (var k in gpBridgeHeld) {
       if (Object.prototype.hasOwnProperty.call(gpBridgeHeld, k) && keys[k]) keys[k] = false;
     }
@@ -245,7 +245,7 @@
       return;
     }
 
-    if (!now[10] && prev[10]) washHatchRelease('pad');
+    if (!now[10] && prev[10]) sluiceRelease('pad');
     if (!lunarActive && now[10] && !prev[10]) { p3Action('wash','pad'); return; }
     if (!lunarActive && sluiceStationCanOpen()) {
       if (now[11] && !prev[11] && paydirt.pending) {sluiceCleanOut();return;}

@@ -1489,7 +1489,8 @@
   var sluiceView = null;
   function sluiceViewportHeight(scale) {
     // At short heights the wash controls share the instrument rail.
-    return viewH - consoleHeight(true, scale) - (viewH < 500 ? 65 : 122);
+    var stacked = viewW <= 510;
+    return viewH - consoleHeight(true, scale) - (viewH < 500 ? 65 : 122) - (stacked ? 48 : 0);
   }
   function fitSluiceView(deck, distance) {
     var fit = deck && zoomMode === 'out' &&
