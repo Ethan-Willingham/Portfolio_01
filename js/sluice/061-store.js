@@ -25,33 +25,23 @@
     return !!player && !bathMode && !lunarActive && !gameOver && !gameWon && playerInShopEntryArea();
   }
 
-  // The workshop uses the same stretch of road as the counter. Both the
-  // instruments and the service lights follow the actual repair condition.
   function hullPercent() {
     var max = getMaxHull();
     if (player.hull >= max) return 100;
     return Math.max(player.hull > 0 ? 1 : 0, Math.min(99, Math.round(100 * player.hull / max)));
   }
-  function hullRepairing() {
-    return player.hull > 0 && player.hull < getMaxHull() && Math.abs(player.vx) <= 5 && atStoreCounter();
+  // One dollar covers up to four missing points, even on a reinforced rig.
+  function hullRepairPrice() {
+    return Math.ceil(Math.max(0, getMaxHull() - player.hull) / 4);
   }
-  function finishHullRepair() {
+  function buyHullRepair() {
+    if (p3Pane !== 'counter' || !atStoreCounter() || player.hull <= 0) return false;
+    var price = hullRepairPrice();
+    if (!price || money < price) return false;
+    money -= price;
     player.hull = getMaxHull();
-    player.hullHintUntil = 0;
-    player.repairedUntil = p3.played + 2;
-    sfxPlay('metal-latch', {gain:.55, rate:1.16});
+    p3Message = 'Hull repaired for ' + cargoPrice(price) + '.';
+    sfxPlay('ui-confirm');
     saveNow('hull-repair');
-  }
-  function hullRepairTick(dt) {
-    if (player.hull >= getMaxHull()) {
-      player.hullHintUntil = 0;
-      return;
-    }
-    player.repairedUntil = 0;
-    // Teach the trip home once per damaged hull, even on a resumed save.
-    // These two timestamps stay on the live rig, outside the save format.
-    if (!player.hullHintUntil) player.hullHintUntil = p3.played + 5;
-    if (!hullRepairing()) return;
-    player.hull += dt * getMaxHull() * .4;
-    if (player.hull >= getMaxHull()) finishHullRepair();
+    return true;
   }

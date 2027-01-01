@@ -134,8 +134,8 @@
     track('shop_purchase', { item: item.key, level: upgrades[item.key + 'Level'], cost: cost, depth: depthRecord, dev: !!devMode });
     maxFuel = getMaxFuel();
     maxCargo = getMaxCargo();
-    // Fitting a larger tank preserves the fuel already aboard.
-    player.hull = getMaxHull();
+    // Preserve damage just as the main Workshop does.
+    if (item.key === 'hull') player.hull += getMaxHull() - getMaxHull(lvl);
     var label = item.title;
     if (item.key === 'heat') label = 'Heated Drill installed!';
     else if (item.key === 'scoop') label = isMobile ? 'Scoop fitted. Tap Scoop to switch tools.' : 'Scoop fitted. Press F to switch tools.';

@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.38.0';
+  var GAME_VERSION = 'v33.39.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -7140,7 +7140,6 @@
       for (var i = 0; i < 6; i++) drawFoundationTile(fr, fc + i, (fc + i) * TILE, fr * TILE);
       shopGlowT = 1;
       drawShopDoorGlow();
-      drawRepairBay(x, y, .55, { x:x + 8, y:y - 13 }, .25);
 
 
       drawHazardStripes(x, y + 20, 40, 6, 0.37, true);
@@ -7280,8 +7279,7 @@
     drawRadioPlate('Cargo full!', 'RIG', true, 1, 140);
     drawRadioPlate('Fly home to sell your haul.', 'TIP', false, 0.08, 210);
     drawRadioPlate('Fly home to sell your haul.', 'TIP', false, 0.25, 280);
-    drawServiceArrow(240, 160, -0.6, false);
-    drawServiceArrow(96, 154, -1.2, true);
+    drawFuelArrow(240, 160, -0.6);
     drawDamageFlash(0.55);
     drawDeathVeil(0.7, 0.35);
   }
@@ -10423,7 +10421,7 @@
     maxFuel = getMaxFuel();
     maxCargo = getMaxCargo();
 
-    player.hull = getMaxHull();
+    if (item.key === 'hull') player.hull += getMaxHull() - getMaxHull(lvl);
     var label = item.title;
     if (item.key === 'heat') label = 'Heated Drill installed!';
     else if (item.key === 'scoop') label = isMobile ? 'Scoop fitted. Tap Scoop to switch tools.' : 'Scoop fitted. Press F to switch tools.';
@@ -11377,35 +11375,25 @@
     return !!player && !bathMode && !lunarActive && !gameOver && !gameWon && playerInShopEntryArea();
   }
 
-
-
   function hullPercent() {
     var max = getMaxHull();
     if (player.hull >= max) return 100;
     return Math.max(player.hull > 0 ? 1 : 0, Math.min(99, Math.round(100 * player.hull / max)));
   }
-  function hullRepairing() {
-    return player.hull > 0 && player.hull < getMaxHull() && Math.abs(player.vx) <= 5 && atStoreCounter();
+
+  function hullRepairPrice() {
+    return Math.ceil(Math.max(0, getMaxHull() - player.hull) / 4);
   }
-  function finishHullRepair() {
+  function buyHullRepair() {
+    if (p3Pane !== 'counter' || !atStoreCounter() || player.hull <= 0) return false;
+    var price = hullRepairPrice();
+    if (!price || money < price) return false;
+    money -= price;
     player.hull = getMaxHull();
-    player.hullHintUntil = 0;
-    player.repairedUntil = p3.played + 2;
-    sfxPlay('metal-latch', {gain:.55, rate:1.16});
+    p3Message = 'Hull repaired for ' + cargoPrice(price) + '.';
+    sfxPlay('ui-confirm');
     saveNow('hull-repair');
-  }
-  function hullRepairTick(dt) {
-    if (player.hull >= getMaxHull()) {
-      player.hullHintUntil = 0;
-      return;
-    }
-    player.repairedUntil = 0;
-
-
-    if (!player.hullHintUntil) player.hullHintUntil = p3.played + 5;
-    if (!hullRepairing()) return;
-    player.hull += dt * getMaxHull() * .4;
-    if (player.hull >= getMaxHull()) finishHullRepair();
+    return true;
   }
 
 
@@ -31359,7 +31347,6 @@
     if (bathMode) { p3Jet.pointer=null;return; }
     if (typeof valleyTick === 'function') valleyTick(dt);
     p3GateTick(dt);
-    hullRepairTick(dt);
     if (p3.recall && p3.hold<=0 && player.fuel<1 && player.y>SKY_ROWS*TILE) p3Recall();
     if (p3.signal) p3Listen(dt);
   }
@@ -31489,14 +31476,6 @@
   function p3WorldDraw() {
     if (!p3 || bathMode || !player) return;
     var j=p3Jet,t=performance.now();
-    if (player.hull < getMaxHull() || player.repairedUntil > p3.played) {
-      var deck = DECK_ROW * TILE, cx = (nearestTownStationCol() + .5) * TILE;
-      if (deck >= cam.y && deck <= cam.y + screenH && cx + SHOP_HALF_W >= cam.x && cx - SHOP_HALF_W <= cam.x + screenW) {
-        var seam = combatReduceMotion ? 11 : 11 + 5 * Math.sin(p3.played * 6);
-        var contact = hullRepairing() ? cabWorldPoint(seam, 13) : null;
-        drawRepairBay(cx, deck, player.hull / getMaxHull(), contact, p3.played);
-      }
-    }
     p4FanDraw();
     if(!p3Watch&&!j.armed&&!p3Pane) p3Nameplate();
     ctx.save();
@@ -50741,7 +50720,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     siphonButtons.length=0;
-    if (p3Guide==='fuel' || p3Guide==='hull') drawServiceGuide();
+    if (p3Guide==='fuel') drawFuelGuide();
 
 
 
@@ -64920,7 +64899,7 @@
         c.fill();
         c.restore();
       }
-      if (cover > 0.43 && !dy && !ledge.noIcicles) {
+      if (cover > 0.43 && !dy) {
         for (var i = 8; i < length; i += 23) {
           var tip = x + i + Math.sin(i) * 6;
           shape('#c7e5eece', [tip - 1.4, y, tip + 1.4, y, tip, y + (cover - 0.4) * (15 + 6 * Math.sin(i * 3))]);
@@ -65137,14 +65116,9 @@
     }
 
 
-
-    var signLedge = [-49, -SHOP_AWNING - 6, 49, -SHOP_AWNING - 6, 1.8];
-    signLedge.noIcicles = true;
     var shopLedges = [
       [-63, -SHOP_HEIGHT, 63, -SHOP_HEIGHT, 4],
-      [-69, -SHOP_AWNING, -49, -SHOP_AWNING, 2.7],
-      signLedge,
-      [49, -SHOP_AWNING, 69, -SHOP_AWNING, 2.7]
+      [-69, -SHOP_AWNING, 69, -SHOP_AWNING, 2.7]
     ];
     var pumpLedges = [
       [-80, -PUMP_CANOPY, -47, -PUMP_CANOPY],
@@ -67201,76 +67175,6 @@
     ctx.restore();
   }
 
-  function drawRepairWrench(x,y) {
-    ctx.save();
-    ctx.translate(x,y);
-    ctx.beginPath();
-    ctx.moveTo(-5,3); ctx.lineTo(0,-2); ctx.lineTo(0,-4);
-    ctx.lineTo(3,-5); ctx.lineTo(2,-3); ctx.lineTo(4,-1);
-    ctx.lineTo(6,-2); ctx.lineTo(5,1); ctx.lineTo(2,1);
-    ctx.lineTo(-3,5); ctx.lineTo(-5,5); ctx.closePath(); ctx.fill();
-    ctx.restore();
-  }
-
-
-
-  function drawRepairSign(porch) {
-    ctx.save();
-    ctx.translate(0, porch + 2);
-    ctx.fillStyle = BLD.outline; ctx.fillRect(-49, -8, 98, 16);
-    drawRivetedPlate(-48, -7, 96, 14);
-    ctx.fillStyle = BLD.metalDark; ctx.fillRect(-44, -6, 88, 12);
-    ctx.fillStyle = BLD.goldPale;
-    drawRepairWrench(-35,0);
-    ctx.font = 'bold 10px ' + UI_FONT;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = BLD.cream; ctx.fillText('HULL REPAIR', 7, .5);
-    ctx.restore();
-  }
-
-
-
-  function drawRepairBay(cx, deck, fraction, contact, time) {
-    ctx.save();
-    ctx.translate(cx, deck);
-    var edge = SHOP_HALF_W, pitch = edge * 2 / 22;
-    var lit = Math.floor(fraction * 22);
-    ctx.fillStyle = BLD.outline; ctx.fillRect(-edge, 0, 2 * edge, 5);
-    for (var i = 0; i < 22; i++) {
-      var x = -edge + i * pitch;
-      ctx.fillStyle = contact || fraction === 1 ? (i < lit ? BLD.waterFoam : BLD.metalBase) : BLD.goldBright;
-      ctx.fillRect(x + 1, 1, pitch - 2, 2);
-    }
-    ctx.fillStyle = BLD.goldPale;
-    ctx.fillRect(-edge, -4, 2, 8); ctx.fillRect(edge - 2, -4, 2, 8);
-    if (contact) {
-
-      var tx = contact.x - cx, ty = contact.y - deck;
-      var rail = Math.max(-edge + 7, Math.min(edge - 7, tx - 10));
-      var top = -SHOP_AWNING + 10;
-      var joint = rail + (tx - rail) * .5, mid = top + (ty - top) * .65;
-      hollowLine(ctx,rail,top,joint,mid,BLD.outline,5);
-      hollowLine(ctx,rail,top,joint,mid,BLD.metalLight,3);
-      hollowLine(ctx,joint,mid,tx,ty,BLD.outline,4);
-      hollowLine(ctx,joint,mid,tx,ty,BLD.goldBright,2);
-      ctx.fillStyle = BLD.outline; ctx.fillRect(rail-6,top-1,12,6);
-      drawRivetedPlate(rail-5,top,10,4);
-      ctx.fillStyle = BLD.metalDark; ctx.fillRect(joint-3,mid-3,6,6);
-      ctx.fillStyle = BLD.goldBase; ctx.fillRect(joint-2,mid-2,4,4);
-      ctx.fillStyle = BLD.waterFoam; ctx.fillRect(tx-2,ty-2,4,4);
-      if (!combatReduceMotion) {
-        for (var k = 0; k < 8; k++) {
-          var age = (time * 4 + k * .37) % 1;
-          var dx = (k % 2 ? -1 : 1) * age * (10 + k);
-          var dy = age * (age * 22 - 13 - k % 3 * 6);
-          ctx.fillStyle = age < .55 ? BLD.goldPale : BLD.goldBase;
-          ctx.fillRect(tx + dx, ty + dy, 1.5, 1.5);
-        }
-      }
-    }
-    ctx.restore();
-  }
-
   function drawStation(ti) {
     if (ti == null) ti = 0;
     var cx = townStationCol(ti) * TILE + TILE / 2, groundY = DECK_ROW * TILE;
@@ -67352,7 +67256,6 @@
       drawRivetedPlate(s * 64 - 3, -12, 6, 10);
     }
     drawPorchAwning(left - 3, porch, wide + 6, 7);
-    drawRepairSign(porch);
     ctx.fillStyle = BLD.metalDark; ctx.fillRect(-24, porch + 6, 1, 5);
     drawOilLamp(-24, porch + 10, t);
     drawCrate(left - 16, -12, 12, 12);
@@ -91251,7 +91154,7 @@
       '<canvas aria-hidden="true"></canvas><span></span><kbd>M</kbd>'+p3Icon('expand')+'</button>'+
       '<div id="hc-rail">'+
       '<div class="hc-instruments"><div id="hc-meters">'+
-      '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u><span id="hc-homeFuel" hidden></span></i><b id="hc-fuel"></b></div><div title="Park at the red store for free hull repair">Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
+      '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u><span id="hc-homeFuel" hidden></span></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       p3SupplyGauges()+'</div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
       '<div class="hc-balance"><small>Cash</small><b id="hc-cash"></b></div>'+
@@ -91560,23 +91463,6 @@
     if (home.shortfall && !p3Town()) return cost+'   ·   Journal → Get home';
     return 'Head home   ·   '+cost;
   }
-  function p3HullCue(hull,atStore) {
-    if(hull===100)return atStore&&player.repairedUntil>p3.played?'Hull repaired  ·  100%':'';
-    if(atStore&&hullRepairing())return 'Repairing hull  ·  '+hull+'%';
-    if(!p3.hints||lunarAltitude()>28||siphon.dump)return '';
-    if(atStore)return 'Stop here for free hull repair';
-
-
-    if(p4Fan.touchArmed||p4Fan.power>.04||p3Jet.armed||siphon.equipped||siphon.passenger)return '';
-    if(playerOnPumpPad()&&player.fuel>=maxFuel)return 'Tank full  ·  ← Red store for hull repair';
-    if(pumpCue())return '';
-    var tip='Park at the red store for free hull repair';
-    if(player.y+PLAYER_H>DECK_ROW*TILE+2)
-      return player.hullHintUntil>p3.played||hull<30?tip:'';
-    var dx=(nearestTownStationCol()+.5)*TILE-player.x-PLAYER_W/2;
-    if(Math.abs(dx)<=SHOP_HALF_W)return 'Land here for free hull repair';
-    return dx<0?'←  '+tip:tip+'  →';
-  }
   function p3Cue() {
     var alt=lunarAltitude();
     if(alt>28){
@@ -91645,12 +91531,11 @@
   }
 
 
-  function drawServiceGuide() {
-    if (!p3 || !p3.hints || p3Watch || p3Pane || bathFading || lunarActive || player.refueling ||
+
+  function drawFuelGuide() {
+    if (!p3 || !p3.hints || p3Watch || p3Pane || bathFading || lunarActive || player.refueling || p3.pumpLearned || player.fuel>=maxFuel ||
         onboardingObscured() || itemWheel.open || mobileLandscapeBlocked) return;
-    var repair=p3Guide==='hull';
-    if(repair ? player.hull>=getMaxHull()||atStoreCounter() : p3.pumpLearned||player.fuel>=maxFuel)return;
-    var pad=repair?getShopDoorRect():pumpPadRect();
+    var pad=pumpPadRect();
     var tx=(pad.x+pad.w/2-cam.x)*worldScale;
     var ty=(DECK_ROW*TILE-cam.y)*worldScale;
     var px=(player.x+PLAYER_W/2-cam.x)*worldScale;
@@ -91662,16 +91547,13 @@
     var mapBottom=map && !map.hidden?parseFloat(map.style.height)+70:0;
 
 
-    if(repair && tx>=left && tx<=right && ty>=top && ty<=bottom+10)return;
-
-
     var roof=ty-(PUMP_CANOPY+17)*worldScale-8;
     var y=roof>=110 && (tx<mapLeft || roof>mapBottom+50)?roof:ty-10;
     if (Math.abs(px-tx)<36*worldScale && Math.abs(py-ty)<PLAYER_H*worldScale)
       y=Math.min(y,py-PLAYER_H*worldScale-10);
-    if (!repair && tx>=left && tx<=right && y>=110 && ty<=bottom+10 &&
+    if (tx>=left && tx<=right && y>=110 && ty<=bottom+10 &&
         (tx<mapLeft || y>mapBottom+50)) {
-      drawServiceArrow(tx,y,Math.PI/2,false);
+      drawFuelArrow(tx,y,Math.PI/2);
       return;
     }
 
@@ -91683,10 +91565,10 @@
     var k=Math.max(0,Math.min(1,kx,ky));
     if (dx>0 && px+k*dx>mapLeft && py+k*dy<mapBottom+16)
       k=Math.max(0,(mapLeft-px)/dx);
-    drawServiceArrow(px+k*dx,py+k*dy,Math.atan2(dy,dx),repair);
+    drawFuelArrow(px+k*dx,py+k*dy,Math.atan2(dy,dx));
   }
 
-  function drawServiceArrow(x,y,angle,repair) {
+  function drawFuelArrow(x,y,angle) {
     var ux=Math.cos(angle),uy=Math.sin(angle);
     var lift=combatReduceMotion?0:2+2*Math.sin(performance.now()*.005);
     ctx.save();
@@ -91696,27 +91578,22 @@
     var by=Math.round(y-uy*offset);
     ctx.fillStyle='#152226';ctx.lineWidth=3;ctx.strokeStyle=BLD.outline;
     roundRect(ctx,bx-30,by-11,60,22,4,true,true);
-    ctx.strokeStyle=repair?'#93e4d1':'#e9b765';ctx.lineWidth=1;ctx.stroke();
-    if (repair) {
-      ctx.fillStyle='#93e4d1';
-      drawRepairWrench(bx-17,by);
-    } else {
-      ctx.fillStyle='#ffce76';
-      ctx.fillRect(bx-23,by-6,8,12);ctx.fillRect(bx-24,by+5,10,2);
-      ctx.fillStyle='#152226';ctx.fillRect(bx-21,by-4,4,3);
-      ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(bx-15,by);ctx.lineTo(bx-13,by);
-      ctx.lineTo(bx-13,by+4);ctx.lineTo(bx-11,by+4);ctx.lineTo(bx-11,by-3);
-      ctx.lineTo(bx-14,by-6);ctx.stroke();
-    }
+    ctx.strokeStyle='#e9b765';ctx.lineWidth=1;ctx.stroke();
+    ctx.fillStyle='#ffce76';
+    ctx.fillRect(bx-23,by-6,8,12);ctx.fillRect(bx-24,by+5,10,2);
+    ctx.fillStyle='#152226';ctx.fillRect(bx-21,by-4,4,3);
+    ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(bx-15,by);ctx.lineTo(bx-13,by);
+    ctx.lineTo(bx-13,by+4);ctx.lineTo(bx-11,by+4);ctx.lineTo(bx-11,by-3);
+    ctx.lineTo(bx-14,by-6);ctx.stroke();
     ctx.font='bold 12px '+UI_FONT;ctx.fillStyle='#fff0cf';
-    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(repair?'HULL':'FUEL',bx+9,by+1);
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('FUEL',bx+9,by+1);
     ctx.translate(Math.round(x-ux*lift),Math.round(y-uy*lift));
     ctx.rotate(angle);ctx.lineJoin='round';
     ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-14,-12);ctx.lineTo(-14,-5);
     ctx.lineTo(-23,-5);ctx.lineTo(-23,5);ctx.lineTo(-14,5);ctx.lineTo(-14,12);ctx.closePath();
     ctx.strokeStyle=BLD.outline;ctx.lineWidth=4;ctx.stroke();
-    ctx.fillStyle=repair?'#72caba':'#ffc14e';ctx.fill();
-    ctx.fillStyle=repair?'#c5fff0':'#ffedaa';ctx.beginPath();ctx.moveTo(-2,0);ctx.lineTo(-13,-9);
+    ctx.fillStyle='#ffc14e';ctx.fill();
+    ctx.fillStyle='#ffedaa';ctx.beginPath();ctx.moveTo(-2,0);ctx.lineTo(-13,-9);
     ctx.lineTo(-13,-4);ctx.lineTo(-22,-4);ctx.lineTo(-22,0);ctx.fill();
     ctx.restore();
   }
@@ -91877,13 +91754,6 @@
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+p3Litres(siphon.tank[siphon.selected])+' L');
     var bearing=p3.signal?pearlBearing():'';a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
-
-
-    var repair=p3HullCue(hull,atStore);
-    if(repair&&(!warn||(atStore&&Math.abs(player.vx)<=5))){
-      p3Guide='hull';
-      warn=repair;
-    }
     var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.instruction,str);
     a.lift.hidden=p3Guide!=='lift';
     a.cue.classList.toggle('lift-limit',!a.lift.hidden);
@@ -91893,8 +91763,7 @@
     }
     a.skip.hidden=p3Guide!=='dig';
     a.cue.classList.toggle('opening',!a.skip.hidden);
-    a.cue.classList.toggle('fuel-warning',p3Guide!=='hull'&&(!!warn||p3Guide==='fuel'));
-    a.cue.classList.toggle('hull-guide',p3Guide==='hull');
+    a.cue.classList.toggle('fuel-warning',!!warn||p3Guide==='fuel');
     if(isMobile && str)a.tip.hidden=true;
   }
 
@@ -91957,6 +91826,13 @@
   }
   function storeAction(key){
     if(key==='sell'){storeSale();return;}
+    if(key==='repair'){
+      if(buyHullRepair()){
+        storeRefreshCounter();
+        p3El.desk.querySelector('[data-hc="close-shop"]').focus({preventScroll:true});
+      }
+      return;
+    }
     if(key.indexOf('fit-')===0){storeFit(key);return;}
     if(key.indexOf('keep-')===0 && p3Pane==='counter'&&!storeTicket){
       var k=key.slice(5);
@@ -92035,13 +91911,27 @@
     if(!item||!p3Install(item))return;
     var name=item.id==='drill'?drillModel(item.level+1).name:item.name;
     p3Message=name+' installed for '+p3Price(item)+'.';
+    storeRefreshCounter();
     var d=p3El.desk;
-    d.querySelector('[data-store-cash]').textContent=cargoPrice(money);
-
-    storePaintRack();
-    storePrice();
     var next=d.querySelector('button:enabled [data-part="'+item.id+'"]');
     (next?next.parentElement:d.querySelector('[data-hc="close-shop"]')).focus({preventScroll:true});
+  }
+  function storeHullOffer(){
+    var price=hullRepairPrice();
+    if(!price)return 'Hull 100%';
+    var ready=money>=price;
+    var cost=ready?'Buy '+cargoPrice(price):cargoPrice(price)+'<em>'+cargoPrice(price-money)+' short</em>';
+    return '<button type="button" data-hc="store-repair"'+(ready?'':' disabled')+'>'+
+      '<b>Repair hull<em>'+hullPercent()+'% → 100%</em></b><strong>'+cost+'</strong></button>';
+  }
+
+
+  function storeRefreshCounter(){
+    var d=p3El.desk;
+    d.querySelector('[data-store-cash]').textContent=cargoPrice(money);
+    d.querySelector('.store-hull').innerHTML=storeHullOffer();
+    storePaintRack();
+    storePrice();
   }
   function storePaintRack(){
     var rack=p3El.desk.querySelector('.store-rack');
@@ -92146,7 +92036,7 @@
         }
       }finally{ctx=saved;}
     });
-    if(page==='counter'){storePaintRack();storePrice();}
+    if(page==='counter')storeRefreshCounter();
     if(page==='exhaust')storeExhaustStart(stock[storeShelf].exhaust);
   }
 
@@ -92182,7 +92072,7 @@
       component('cargo','cargo','Cargo bay','Bring more ore home on each trip.'+(millOpenForTrade()?' Soil travels in a separate bin.':''),change('cargo',getMaxCargo,'ore slots')+(millOpenForTrade()?'   /   '+change('cargo',paydirtCapacity,'scoops'):'')),
       component('booster','arrow','Lift engines','Climb faster and brake harder. Tier '+shop.booster.length+' lets you escape the atmosphere and fly to the Moon.',change('booster',function(lv){return Math.round(100*getBoosterThrustMult(lv))+'%';},'thrust')),
       component('dive','dive','Downward thrusters','Hold down in midair to descend faster. Keep holding to drill on landing.','Works in the mine and on the Moon'),
-      component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. Park at the store for free repairs.',change('hull',getMaxHull,'hull strength')),
+      component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. Buy repairs at the ore counter.',change('hull',getMaxHull,'hull strength')),
       component('vert','line','Roof drill','Hold thrust against rock to cut a new shaft upward. Useful if the way home is blocked.','Thrust into a ceiling'),
       component('heat','sun','Heated drill','A heating coil fits your current head and stays on when you upgrade. It cuts through permafrost and methane ice.','Ice at 200–270 and 760–990 m'),
       component('shield','prism','Heat shield','Between 270 and 550 m, the first shield blocks 60% of the heat. The second stops heat damage entirely.',change('shield',function(lv){return [8,3.2,0][lv];},'hull lost per second'))];
@@ -92217,7 +92107,9 @@
     } else if(id==='recall'||id==='signal')p3[id]=1;
     else {
       upgrades[(id==='oil'?'pump':id)+'Level']++;
-      maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();
+      maxFuel=getMaxFuel();maxCargo=getMaxCargo();
+
+      if(id==='hull')player.hull+=getMaxHull()-getMaxHull(upgrades.hullLevel-1);
     }
     sfxPlay('ui-confirm');saveNow('outfit');
     return true;
@@ -92469,7 +92361,6 @@
       (note?'<p class="hc-status">'+note+'</p>':'')+'</article></div>';
   }
   function p3FieldBook() {
-    var repairTip='<h4>Hull repair</h4><p>Park under the wrench at the red store. The welder repairs your hull for free. Wait for 100% or open the store to finish right away.</p>';
     var scoopTip=upgrades.scoopLevel?(isMobile?'Tap Scoop to swap tools.':'F swaps the drill and Scoop.'):
       !storeAvailable('scoop')?storePartHint('scoop','Scoop'):'The Workshop sells the Scoop for $'+shop.scoop[0]+'. '+(isMobile?'Tap Scoop':'Press F')+' to switch tools.';
     var sluiceTip=millOpenForTrade()?'<h4>The sluice</h4><p>Dirt tracks scoops on board. Tank shows the whole load. Scoop pond water until the blue reaches the white mark, then land on the high grate left of town. '+
@@ -92479,7 +92370,7 @@
       (isMobile?'<p>Hold down on the pad to dig. Slide left or right to follow a seam. Hold up to fly back.</p>':
       '<p>Hold S to bore down. Hold A or D against a wall to follow ore sideways. Hover over exposed ore to see its price. Space flies you back up.</p>')+
       '<h4>The red store</h4><p>Fly east from the shaft and land by the doors. '+(isMobile?'Tap Store.':'Press E or click Store.')+' Check the price of each stack, sell the haul, then compare parts. The '+drillModel(2).name+' costs '+cargoPrice(shop.drill[1])+'. The '+drillModel(DRUM_TIER).name+' comes at tier '+DRUM_TIER+'.</p>'+
-      repairTip+'<h4>Fuel</h4><p>Park under the pumps farther east for a free fill. The mark on the fuel gauge estimates what you need to fly home.</p></article>'+
+      '<h4>Fuel</h4><p>Park under the pumps farther east for a free fill. The mark on the fuel gauge estimates what you need to fly home.</p></article>'+
       '<article><small>Notebook</small>'+p3Btn('valley','Valley map','map','M')+'<h4>Explore</h4><p>'+scoopTip+' Drive over water or snow to collect it. '+(isMobile?'Tap Dump to empty the tank. Tap Air and drag to blow powder or smoke.':'Right click to dump the tank. Hold Shift to blow air. Z changes the zoom.')+'</p>'+
       sluiceTip+
       '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
@@ -92497,12 +92388,12 @@
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
       (isMobile?
       '<h4>Drive & explore</h4><p>Hold down on the pad to dig, slide sideways to follow ore and hold up to fly. '+diveTip+' If you get stuck, tap Get home in this journal.</p>'+
-      '<h4>Bring it home</h4><p>Land by the red store and tap Store to sell ore or raw dirt, buy parts or restock. Refuel at the pumps.</p>'+repairTip+sluiceTip+
+      '<h4>Bring it home</h4><p>Land by the red store and tap Store to sell ore or raw dirt, buy parts or restock. Refuel at the pumps.</p>'+sluiceTip+
       '<h4>Trace a route</h4><p>Tap Valley map to see your tunnels. With a winch fitted, tap Return on a ledge to leave a line. Ride back down from the map in town.</p>'+
       '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. Tap the tank to switch chambers. Tap Dump to launch or equip a Jet and drag to spray. Tap Air and drag to push a wave across a pond.</p>'+
       '<h4>Collect shells</h4><p>Every pearl gives a shell. Tap Baths in town to try the boiler and the tubs. Keep at least 40 L at 30–48°C for guests.</p></article></div>':
       '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to dig on contact. '+diveTip+' Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
-      '<h4>Bring it home</h4><p>Land at the red store and press E. Sell ore and raw dirt or buy parts. Keep coal for the baths. The pumps farther right give free fuel. Y opens the spillway.</p>'+repairTip+sluiceTip+
+      '<h4>Bring it home</h4><p>Land at the red store and press E. Sell ore and raw dirt or buy parts. Keep coal for the baths. The pumps farther right give free fuel. Y opens the spillway.</p>'+sluiceTip+
       '<h4>Trace a route</h4><p>M maps your tunnels. Every pearl gives a shell. Fit the rescue winch, then press U on a ledge to lift your haul home. In town open M to ride back. A rescue in midair keeps the previous ledge. The red shop sells charges. Press 1 or 2 to drop one and back away.</p>'+
       (valley&&(valley.found.nursery||valley.found.turbine||valley.found.crossed)?'<h4>What the rig learned</h4><p>'+(valley.found.mend?'Rest against any soft slime underground to repair the hull. ':'Touch a slime in the Shell Beds. ')+(valley.found.turbine?'Dip into water underground to refill the tank. ':'')+(valley.found.crossed?'Starfall protects you from hard landings.':'')+'</p>':'')+
       '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet. Hold Shift to aim the air hose. Dig into wet rock to tap a spring.</p>'+
@@ -92517,13 +92408,6 @@
     if((trading||page==='earth')&&!atStore)return;
     if(page==='earth'&&(!p3EarthOrder||!millOpenForTrade()))return;
     if((page==='supply'||page==='exhaust')&&!storeHasShelf(page))return;
-
-
-    if(trading&&player.hull>0&&player.hull<getMaxHull()){
-      player.vx=player.vy=player.thrustSpool=0;
-      player.thrusting=false;
-      finishHullRepair();
-    }
     if(!keep)p3Message='';
     if(!trading&&page!=='earth'){storeTicket=null;storeKeep.clear();}
     if(!p3Pane) {
@@ -92567,7 +92451,7 @@
     var shells=bathsOpenForTrade()||p3.shells?p3Icon('shell')+p3.shells:'';
     var footerStatus=!saveLastOk?'Save failed':(trading||page==='earth')?'':GAME_VERSION;
     var front=trading?'<canvas class="store-front" width="156" height="148" aria-hidden="true"></canvas>':'';
-    var service=trading&&player.repairedUntil>p3.played?'<b class="store-repair" role="status">'+p3Icon('gear')+'Hull repaired · Free</b>':'';
+    var service=page==='counter'?'<div class="store-hull"></div>':'';
     p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2>'+service+'<span data-store-cash>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
       (trading?storeTabs(page):'')+inner+'<footer>'+nav+(footerStatus?'<span>'+footerStatus+'</span>':'')+'</footer></div>';
     if(trading)storePaint(page);

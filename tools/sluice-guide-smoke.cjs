@@ -33,17 +33,17 @@ const probe = `
       cam.snap = true;
       this.low();
     },
-    damage() { player.hull = getMaxHull() * .18; },
-    get intact() { return player.hull === getMaxHull(); },
+    damage() { player.hull = 18; money = 25; },
+    get rig() { return [player.hull,money]; },
+    get time() { return p3.played; },
     steer(direction) {
       var box = canvas.getBoundingClientRect();
       return {x:box.left + DPAD_CX + direction * DPAD_SIZE * .55, y:box.top + DPAD_CY};
     }
   };
-  var drawOriginal = drawServiceArrow;
-  drawServiceArrow = function(x, y, angle, repair) {
-    drawOriginal(x, y, angle, repair);
-    if (repair && p3Guide==='hull' && Math.cos(angle)<-.9) guideTest.leftward = true;
+  var drawOriginal = drawFuelArrow;
+  drawFuelArrow = function(x, y, angle) {
+    drawOriginal(x, y, angle);
     if (introPhase !== 'done' || p3Guide !== 'fuel') return;
     guideTest.arrows++;
     if (x >= 0 && x < viewW && y >= 0 && y < viewH && isFinite(angle)) {
@@ -118,32 +118,28 @@ async function check(browser, touch) {
   assert.ok(await page.evaluate(() => __guideTest.downward), 'points down into the bay');
   assert.equal(await page.evaluate(() => __guideTest.mode), '');
   assert.equal(await page.locator('#hc-fuel').innerText(), '100%');
-  await page.evaluate(() => {
-    const hint = document.getElementById('hc-instruction');
-    new MutationObserver(() => {
-      if (/Repairing hull.*%/.test(hint.innerText)) __guideTest.welding = true;
-    }).observe(hint, {childList:true});
-    __guideTest.damage();
-  });
-  await cue(/red store for hull repair/i);
-  assert.ok(await skip.isHidden());
-  if (touch) {
-    await page.setViewportSize({width:568,height:320});
-    await page.waitForFunction(() => __guideTest.leftward);
-  }
-  await drive(true);
-  await cue(/Hull repaired.*100%/);
-  assert.ok(await page.evaluate(() => __guideTest.welding && __guideTest.intact));
-  assert.equal(await page.locator('#hc-hull').innerText(), '100%');
   await page.evaluate(() => __guideTest.damage());
+  if (touch) await page.setViewportSize({width:568,height:320});
+  await drive(true);
+  await page.locator('#hc-rig').waitFor();
+  const stop=await page.evaluate(() => __guideTest.time);
+  await page.waitForFunction(t => __guideTest.time > t+3,stop);
+  assert.deepEqual(await page.evaluate(() => __guideTest.rig),[18,25],'waiting by the store does nothing');
+  assert.doesNotMatch(await page.locator('#hc-instruction').textContent(), /repair/i);
   if(touch) await page.locator('#hc-rig').tap();
   else await page.keyboard.press('e');
-  await page.locator('.store-repair').waitFor();
-  assert.ok(await page.evaluate(() => __guideTest.intact), 'opening the counter finishes the repair');
+  const repair=page.locator('[data-hc="store-repair"]');
+  await repair.waitFor();
+  assert.deepEqual(await page.evaluate(() => __guideTest.rig),[18,25],'opening the counter is free and leaves damage');
+  assert.match(await repair.innerText(),/Buy \$21/);
+  if(touch) await repair.tap();
+  else await repair.click();
+  assert.deepEqual(await page.evaluate(() => __guideTest.rig),[100,4]);
   await page.waitForFunction(t => __guideTest.learned && __guideTest.saved > t, priorSave);
   await page.reload({waitUntil:'domcontentloaded'});
   await ready();
   assert.ok(await page.evaluate(() => __guideTest.learned), 'pump lesson survives reload');
+  assert.deepEqual(await page.evaluate(() => __guideTest.rig),[100,4],'payment and repair survive reload');
   await page.evaluate(() => __guideTest.nextTrip());
   await page.locator('#hc-fuel.lit').filter({hasText:'20%'}).waitFor();
   assert.equal(await page.evaluate(() => __guideTest.mode), '');
@@ -151,7 +147,7 @@ async function check(browser, touch) {
   assert.doesNotMatch(await page.locator('#hc-instruction').textContent(), /stripes|free fuel/i);
   assert.deepEqual(errors, []);
   await page.close();
-  console.log('PASS', touch ? 'landscape touch' : 'desktop', 'skip, first fuel arrow, refill, reload later low tank and hull repair');
+  console.log('PASS', touch ? 'landscape touch' : 'desktop', 'skip, first fuel arrow, refill, reload later low tank and purchased hull repair');
 }
 
 (async () => {

@@ -130,9 +130,6 @@ These live in [`js/sluice.js`](js/sluice.js) just above `drawStation`. Compose n
 | `drawSmokestack` | `(x, y, w, h, emit)` | Iron stack with cap + elbow + `SmokeFluid` emit |
 | `drawAntenna` | `(baseX, baseY, height, time)` | Pole + abrupt 1 Hz red bulb blink |
 | `drawSignBoard` | `(x, y, w, h, text)` | Gold board with dark engraved Cyrillic text |
-| `drawRepairWrench` | `(x, y)` | The same wrench marks the store and the offscreen direction. |
-| `drawRepairSign` | `(porch)` | Riveted English service plate with a brass wrench on the store awning. |
-| `drawRepairBay` | `(cx, deck, fraction, contact, time)` | Inset lights mark the shop footprint when the rig needs work. The torch follows the hull seam only during a repair. |
 | `drawDoubleDoor` | `(x, y, w, h, time)` | Wood double doors with warm-glowing upper windows |
 | `drawPropagandaPoster` | `(x, y, w, h, kind)` | Red poster, `kind` ∈ `'star' \| 'face'` |
 | `drawPorchAwning` | `(x, y, w, h)` | Plank awning with metal cap |

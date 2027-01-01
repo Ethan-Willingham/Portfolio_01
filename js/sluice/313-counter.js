@@ -58,6 +58,13 @@
   }
   function storeAction(key){
     if(key==='sell'){storeSale();return;}
+    if(key==='repair'){
+      if(buyHullRepair()){
+        storeRefreshCounter();
+        p3El.desk.querySelector('[data-hc="close-shop"]').focus({preventScroll:true});
+      }
+      return;
+    }
     if(key.indexOf('fit-')===0){storeFit(key);return;}
     if(key.indexOf('keep-')===0 && p3Pane==='counter'&&!storeTicket){
       var k=key.slice(5);
@@ -136,13 +143,27 @@
     if(!item||!p3Install(item))return;
     var name=item.id==='drill'?drillModel(item.level+1).name:item.name;
     p3Message=name+' installed for '+p3Price(item)+'.';
+    storeRefreshCounter();
     var d=p3El.desk;
-    d.querySelector('[data-store-cash]').textContent=cargoPrice(money);
-    // Leave the slip, its scroll position and any unchecked stacks alone.
-    storePaintRack();
-    storePrice();
     var next=d.querySelector('button:enabled [data-part="'+item.id+'"]');
     (next?next.parentElement:d.querySelector('[data-hc="close-shop"]')).focus({preventScroll:true});
+  }
+  function storeHullOffer(){
+    var price=hullRepairPrice();
+    if(!price)return 'Hull 100%';
+    var ready=money>=price;
+    var cost=ready?'Buy '+cargoPrice(price):cargoPrice(price)+'<em>'+cargoPrice(price-money)+' short</em>';
+    return '<button type="button" data-hc="store-repair"'+(ready?'':' disabled')+'>'+
+      '<b>Repair hull<em>'+hullPercent()+'% → 100%</em></b><strong>'+cost+'</strong></button>';
+  }
+  // All offers share the wallet. Keep the receipt, scroll position and
+  // unchecked ore stacks in place when a purchase changes affordability.
+  function storeRefreshCounter(){
+    var d=p3El.desk;
+    d.querySelector('[data-store-cash]').textContent=cargoPrice(money);
+    d.querySelector('.store-hull').innerHTML=storeHullOffer();
+    storePaintRack();
+    storePrice();
   }
   function storePaintRack(){
     var rack=p3El.desk.querySelector('.store-rack');
@@ -247,6 +268,6 @@
         }
       }finally{ctx=saved;}
     });
-    if(page==='counter'){storePaintRack();storePrice();}
+    if(page==='counter')storeRefreshCounter();
     if(page==='exhaust')storeExhaustStart(stock[storeShelf].exhaust);
   }

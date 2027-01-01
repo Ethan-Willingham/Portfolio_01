@@ -64,7 +64,7 @@
       '<canvas aria-hidden="true"></canvas><span></span><kbd>M</kbd>'+p3Icon('expand')+'</button>'+
       '<div id="hc-rail">'+
       '<div class="hc-instruments"><div id="hc-meters">'+
-      '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u><span id="hc-homeFuel" hidden></span></i><b id="hc-fuel"></b></div><div title="Park at the red store for free hull repair">Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
+      '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u><span id="hc-homeFuel" hidden></span></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       p3SupplyGauges()+'</div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
       '<div class="hc-balance"><small>Cash</small><b id="hc-cash"></b></div>'+
@@ -373,23 +373,6 @@
     if (home.shortfall && !p3Town()) return cost+'   ·   Journal → Get home';
     return 'Head home   ·   '+cost;
   }
-  function p3HullCue(hull,atStore) {
-    if(hull===100)return atStore&&player.repairedUntil>p3.played?'Hull repaired  ·  100%':'';
-    if(atStore&&hullRepairing())return 'Repairing hull  ·  '+hull+'%';
-    if(!p3.hints||lunarAltitude()>28||siphon.dump)return '';
-    if(atStore)return 'Stop here for free hull repair';
-    // Give active tools and a dry tank their own instructions. A full
-    // tank is a common first stop when bringing a damaged rig home.
-    if(p4Fan.touchArmed||p4Fan.power>.04||p3Jet.armed||siphon.equipped||siphon.passenger)return '';
-    if(playerOnPumpPad()&&player.fuel>=maxFuel)return 'Tank full  ·  ← Red store for hull repair';
-    if(pumpCue())return '';
-    var tip='Park at the red store for free hull repair';
-    if(player.y+PLAYER_H>DECK_ROW*TILE+2)
-      return player.hullHintUntil>p3.played||hull<30?tip:'';
-    var dx=(nearestTownStationCol()+.5)*TILE-player.x-PLAYER_W/2;
-    if(Math.abs(dx)<=SHOP_HALF_W)return 'Land here for free hull repair';
-    return dx<0?'←  '+tip:tip+'  →';
-  }
   function p3Cue() {
     var alt=lunarAltitude();
     if(alt>28){
@@ -456,14 +439,13 @@
        (!paydirt.pending || paydirt.pending.status!=='ready'))return sluiceGuide();
     return '';
   }
-  // Recompute the bearing each frame. Both services use the centre of
-  // their actual parking area, even at the edge of a zoomed phone view.
-  function drawServiceGuide() {
-    if (!p3 || !p3.hints || p3Watch || p3Pane || bathFading || lunarActive || player.refueling ||
+  // Use the current camera every frame, even though the text rail
+  // updates less often. The destination is the middle of the parking
+  // stripes, not the pump cabinet to their left.
+  function drawFuelGuide() {
+    if (!p3 || !p3.hints || p3Watch || p3Pane || bathFading || lunarActive || player.refueling || p3.pumpLearned || player.fuel>=maxFuel ||
         onboardingObscured() || itemWheel.open || mobileLandscapeBlocked) return;
-    var repair=p3Guide==='hull';
-    if(repair ? player.hull>=getMaxHull()||atStoreCounter() : p3.pumpLearned||player.fuel>=maxFuel)return;
-    var pad=repair?getShopDoorRect():pumpPadRect();
+    var pad=pumpPadRect();
     var tx=(pad.x+pad.w/2-cam.x)*worldScale;
     var ty=(DECK_ROW*TILE-cam.y)*worldScale;
     var px=(player.x+PLAYER_W/2-cam.x)*worldScale;
@@ -473,18 +455,15 @@
     var map=p3El.minimap;
     var mapLeft=map && !map.hidden?viewW-parseFloat(map.style.width)-45:viewW;
     var mapBottom=map && !map.hidden?parseFloat(map.style.height)+70:0;
-    // The store already has its own wrench sign and lighted sill. Hand
-    // off to those as soon as they are visible beyond the steering pad.
-    if(repair && tx>=left && tx<=right && ty>=top && ty<=bottom+10)return;
     // Keep the sign over the canopy when there's headroom. On short
     // screens the open space inside the bay is a better fit.
     var roof=ty-(PUMP_CANOPY+17)*worldScale-8;
     var y=roof>=110 && (tx<mapLeft || roof>mapBottom+50)?roof:ty-10;
     if (Math.abs(px-tx)<36*worldScale && Math.abs(py-ty)<PLAYER_H*worldScale)
       y=Math.min(y,py-PLAYER_H*worldScale-10);
-    if (!repair && tx>=left && tx<=right && y>=110 && ty<=bottom+10 &&
+    if (tx>=left && tx<=right && y>=110 && ty<=bottom+10 &&
         (tx<mapLeft || y>mapBottom+50)) {
-      drawServiceArrow(tx,y,Math.PI/2,false);
+      drawFuelArrow(tx,y,Math.PI/2);
       return;
     }
     // Intersect the bearing from the tracks with the visible play area.
@@ -496,10 +475,10 @@
     var k=Math.max(0,Math.min(1,kx,ky));
     if (dx>0 && px+k*dx>mapLeft && py+k*dy<mapBottom+16)
       k=Math.max(0,(mapLeft-px)/dx);
-    drawServiceArrow(px+k*dx,py+k*dy,Math.atan2(dy,dx),repair);
+    drawFuelArrow(px+k*dx,py+k*dy,Math.atan2(dy,dx));
   }
 
-  function drawServiceArrow(x,y,angle,repair) {
+  function drawFuelArrow(x,y,angle) {
     var ux=Math.cos(angle),uy=Math.sin(angle);
     var lift=combatReduceMotion?0:2+2*Math.sin(performance.now()*.005);
     ctx.save();
@@ -509,27 +488,22 @@
     var by=Math.round(y-uy*offset);
     ctx.fillStyle='#152226';ctx.lineWidth=3;ctx.strokeStyle=BLD.outline;
     roundRect(ctx,bx-30,by-11,60,22,4,true,true);
-    ctx.strokeStyle=repair?'#93e4d1':'#e9b765';ctx.lineWidth=1;ctx.stroke();
-    if (repair) {
-      ctx.fillStyle='#93e4d1';
-      drawRepairWrench(bx-17,by);
-    } else {
-      ctx.fillStyle='#ffce76';
-      ctx.fillRect(bx-23,by-6,8,12);ctx.fillRect(bx-24,by+5,10,2);
-      ctx.fillStyle='#152226';ctx.fillRect(bx-21,by-4,4,3);
-      ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(bx-15,by);ctx.lineTo(bx-13,by);
-      ctx.lineTo(bx-13,by+4);ctx.lineTo(bx-11,by+4);ctx.lineTo(bx-11,by-3);
-      ctx.lineTo(bx-14,by-6);ctx.stroke();
-    }
+    ctx.strokeStyle='#e9b765';ctx.lineWidth=1;ctx.stroke();
+    ctx.fillStyle='#ffce76';
+    ctx.fillRect(bx-23,by-6,8,12);ctx.fillRect(bx-24,by+5,10,2);
+    ctx.fillStyle='#152226';ctx.fillRect(bx-21,by-4,4,3);
+    ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(bx-15,by);ctx.lineTo(bx-13,by);
+    ctx.lineTo(bx-13,by+4);ctx.lineTo(bx-11,by+4);ctx.lineTo(bx-11,by-3);
+    ctx.lineTo(bx-14,by-6);ctx.stroke();
     ctx.font='bold 12px '+UI_FONT;ctx.fillStyle='#fff0cf';
-    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(repair?'HULL':'FUEL',bx+9,by+1);
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('FUEL',bx+9,by+1);
     ctx.translate(Math.round(x-ux*lift),Math.round(y-uy*lift));
     ctx.rotate(angle);ctx.lineJoin='round';
     ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-14,-12);ctx.lineTo(-14,-5);
     ctx.lineTo(-23,-5);ctx.lineTo(-23,5);ctx.lineTo(-14,5);ctx.lineTo(-14,12);ctx.closePath();
     ctx.strokeStyle=BLD.outline;ctx.lineWidth=4;ctx.stroke();
-    ctx.fillStyle=repair?'#72caba':'#ffc14e';ctx.fill();
-    ctx.fillStyle=repair?'#c5fff0':'#ffedaa';ctx.beginPath();ctx.moveTo(-2,0);ctx.lineTo(-13,-9);
+    ctx.fillStyle='#ffc14e';ctx.fill();
+    ctx.fillStyle='#ffedaa';ctx.beginPath();ctx.moveTo(-2,0);ctx.lineTo(-13,-9);
     ctx.lineTo(-13,-4);ctx.lineTo(-22,-4);ctx.lineTo(-22,0);ctx.fill();
     ctx.restore();
   }
@@ -690,13 +664,6 @@
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+p3Litres(siphon.tank[siphon.selected])+' L');
     var bearing=p3.signal?pearlBearing():'';a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
-    // A low tank takes priority on the way home. Once the rig actually
-    // stops for repair, show its progress before resuming fuel directions.
-    var repair=p3HullCue(hull,atStore);
-    if(repair&&(!warn||(atStore&&Math.abs(player.vx)<=5))){
-      p3Guide='hull';
-      warn=repair;
-    }
     var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.instruction,str);
     a.lift.hidden=p3Guide!=='lift';
     a.cue.classList.toggle('lift-limit',!a.lift.hidden);
@@ -706,7 +673,6 @@
     }
     a.skip.hidden=p3Guide!=='dig';
     a.cue.classList.toggle('opening',!a.skip.hidden);
-    a.cue.classList.toggle('fuel-warning',p3Guide!=='hull'&&(!!warn||p3Guide==='fuel'));
-    a.cue.classList.toggle('hull-guide',p3Guide==='hull');
+    a.cue.classList.toggle('fuel-warning',!!warn||p3Guide==='fuel');
     if(isMobile && str)a.tip.hidden=true;
   }

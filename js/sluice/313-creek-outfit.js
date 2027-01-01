@@ -31,7 +31,7 @@
       component('cargo','cargo','Cargo bay','Bring more ore home on each trip.'+(millOpenForTrade()?' Soil travels in a separate bin.':''),change('cargo',getMaxCargo,'ore slots')+(millOpenForTrade()?'   /   '+change('cargo',paydirtCapacity,'scoops'):'')),
       component('booster','arrow','Lift engines','Climb faster and brake harder. Tier '+shop.booster.length+' lets you escape the atmosphere and fly to the Moon.',change('booster',function(lv){return Math.round(100*getBoosterThrustMult(lv))+'%';},'thrust')),
       component('dive','dive','Downward thrusters','Hold down in midair to descend faster. Keep holding to drill on landing.','Works in the mine and on the Moon'),
-      component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. Park at the store for free repairs.',change('hull',getMaxHull,'hull strength')),
+      component('hull','gear','Hull plating','Reinforce the cabin for hard landings deep underground. Buy repairs at the ore counter.',change('hull',getMaxHull,'hull strength')),
       component('vert','line','Roof drill','Hold thrust against rock to cut a new shaft upward. Useful if the way home is blocked.','Thrust into a ceiling'),
       component('heat','sun','Heated drill','A heating coil fits your current head and stays on when you upgrade. It cuts through permafrost and methane ice.','Ice at 200–270 and 760–990 m'),
       component('shield','prism','Heat shield','Between 270 and 550 m, the first shield blocks 60% of the heat. The second stops heat damage entirely.',change('shield',function(lv){return [8,3.2,0][lv];},'hull lost per second'))];
@@ -66,7 +66,9 @@
     } else if(id==='recall'||id==='signal')p3[id]=1;
     else {
       upgrades[(id==='oil'?'pump':id)+'Level']++;
-      maxFuel=getMaxFuel();maxCargo=getMaxCargo();player.hull=getMaxHull();
+      maxFuel=getMaxFuel();maxCargo=getMaxCargo();
+      // A larger hull adds capacity but keeps the same amount of damage.
+      if(id==='hull')player.hull+=getMaxHull()-getMaxHull(upgrades.hullLevel-1);
     }
     sfxPlay('ui-confirm');saveNow('outfit');
     return true;
@@ -318,7 +320,6 @@
       (note?'<p class="hc-status">'+note+'</p>':'')+'</article></div>';
   }
   function p3FieldBook() {
-    var repairTip='<h4>Hull repair</h4><p>Park under the wrench at the red store. The welder repairs your hull for free. Wait for 100% or open the store to finish right away.</p>';
     var scoopTip=upgrades.scoopLevel?(isMobile?'Tap Scoop to swap tools.':'F swaps the drill and Scoop.'):
       !storeAvailable('scoop')?storePartHint('scoop','Scoop'):'The Workshop sells the Scoop for $'+shop.scoop[0]+'. '+(isMobile?'Tap Scoop':'Press F')+' to switch tools.';
     var sluiceTip=millOpenForTrade()?'<h4>The sluice</h4><p>Dirt tracks scoops on board. Tank shows the whole load. Scoop pond water until the blue reaches the white mark, then land on the high grate left of town. '+
@@ -328,7 +329,7 @@
       (isMobile?'<p>Hold down on the pad to dig. Slide left or right to follow a seam. Hold up to fly back.</p>':
       '<p>Hold S to bore down. Hold A or D against a wall to follow ore sideways. Hover over exposed ore to see its price. Space flies you back up.</p>')+
       '<h4>The red store</h4><p>Fly east from the shaft and land by the doors. '+(isMobile?'Tap Store.':'Press E or click Store.')+' Check the price of each stack, sell the haul, then compare parts. The '+drillModel(2).name+' costs '+cargoPrice(shop.drill[1])+'. The '+drillModel(DRUM_TIER).name+' comes at tier '+DRUM_TIER+'.</p>'+
-      repairTip+'<h4>Fuel</h4><p>Park under the pumps farther east for a free fill. The mark on the fuel gauge estimates what you need to fly home.</p></article>'+
+      '<h4>Fuel</h4><p>Park under the pumps farther east for a free fill. The mark on the fuel gauge estimates what you need to fly home.</p></article>'+
       '<article><small>Notebook</small>'+p3Btn('valley','Valley map','map','M')+'<h4>Explore</h4><p>'+scoopTip+' Drive over water or snow to collect it. '+(isMobile?'Tap Dump to empty the tank. Tap Air and drag to blow powder or smoke.':'Right click to dump the tank. Hold Shift to blow air. Z changes the zoom.')+'</p>'+
       sluiceTip+
       '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
@@ -346,12 +347,12 @@
       (p3.archive.length?'<p>Last guests   '+p3.archive.slice(-4).map(function(a){return a.name;}).join('  ·  ')+'</p>':'')+'</article><article>'+
       (isMobile?
       '<h4>Drive & explore</h4><p>Hold down on the pad to dig, slide sideways to follow ore and hold up to fly. '+diveTip+' If you get stuck, tap Get home in this journal.</p>'+
-      '<h4>Bring it home</h4><p>Land by the red store and tap Store to sell ore or raw dirt, buy parts or restock. Refuel at the pumps.</p>'+repairTip+sluiceTip+
+      '<h4>Bring it home</h4><p>Land by the red store and tap Store to sell ore or raw dirt, buy parts or restock. Refuel at the pumps.</p>'+sluiceTip+
       '<h4>Trace a route</h4><p>Tap Valley map to see your tunnels. With a winch fitted, tap Return on a ledge to leave a line. Ride back down from the map in town.</p>'+
       '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. Tap the tank to switch chambers. Tap Dump to launch or equip a Jet and drag to spray. Tap Air and drag to push a wave across a pond.</p>'+
       '<h4>Collect shells</h4><p>Every pearl gives a shell. Tap Baths in town to try the boiler and the tubs. Keep at least 40 L at 30–48°C for guests.</p></article></div>':
       '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to dig on contact. '+diveTip+' Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
-      '<h4>Bring it home</h4><p>Land at the red store and press E. Sell ore and raw dirt or buy parts. Keep coal for the baths. The pumps farther right give free fuel. Y opens the spillway.</p>'+repairTip+sluiceTip+
+      '<h4>Bring it home</h4><p>Land at the red store and press E. Sell ore and raw dirt or buy parts. Keep coal for the baths. The pumps farther right give free fuel. Y opens the spillway.</p>'+sluiceTip+
       '<h4>Trace a route</h4><p>M maps your tunnels. Every pearl gives a shell. Fit the rescue winch, then press U on a ledge to lift your haul home. In town open M to ride back. A rescue in midair keeps the previous ledge. The red shop sells charges. Press 1 or 2 to drop one and back away.</p>'+
       (valley&&(valley.found.nursery||valley.found.turbine||valley.found.crossed)?'<h4>What the rig learned</h4><p>'+(valley.found.mend?'Rest against any soft slime underground to repair the hull. ':'Touch a slime in the Shell Beds. ')+(valley.found.turbine?'Dip into water underground to refill the tank. ':'')+(valley.found.crossed?'Starfall protects you from hard landings.':'')+'</p>':'')+
       '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet. Hold Shift to aim the air hose. Dig into wet rock to tap a spring.</p>'+
@@ -366,13 +367,6 @@
     if((trading||page==='earth')&&!atStore)return;
     if(page==='earth'&&(!p3EarthOrder||!millOpenForTrade()))return;
     if((page==='supply'||page==='exhaust')&&!storeHasShelf(page))return;
-    // Opening the store parks the rig and freezes the street. Finish the
-    // free service here, even when a tool opens the Workshop directly.
-    if(trading&&player.hull>0&&player.hull<getMaxHull()){
-      player.vx=player.vy=player.thrustSpool=0;
-      player.thrusting=false;
-      finishHullRepair();
-    }
     if(!keep)p3Message='';
     if(!trading&&page!=='earth'){storeTicket=null;storeKeep.clear();}
     if(!p3Pane) {
@@ -416,7 +410,7 @@
     var shells=bathsOpenForTrade()||p3.shells?p3Icon('shell')+p3.shells:'';
     var footerStatus=!saveLastOk?'Save failed':(trading||page==='earth')?'':GAME_VERSION;
     var front=trading?'<canvas class="store-front" width="156" height="148" aria-hidden="true"></canvas>':'';
-    var service=trading&&player.repairedUntil>p3.played?'<b class="store-repair" role="status">'+p3Icon('gear')+'Hull repaired · Free</b>':'';
+    var service=page==='counter'?'<div class="store-hull"></div>':'';
     p3El.desk.innerHTML='<div class="hc-window '+page+(trading?' trading':'')+'" role="dialog" aria-modal="true" aria-label="'+title+'"><header>'+front+'<h2>'+title+'</h2>'+service+'<span data-store-cash>'+cargoPrice(money)+'</span>'+shells+p3Btn('close','','close','','Close [Esc]')+'</header>'+
       (trading?storeTabs(page):'')+inner+'<footer>'+nav+(footerStatus?'<span>'+footerStatus+'</span>':'')+'</footer></div>';
     if(trading)storePaint(page);

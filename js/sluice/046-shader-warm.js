@@ -626,7 +626,6 @@
       for (var i = 0; i < 6; i++) drawFoundationTile(fr, fc + i, (fc + i) * TILE, fr * TILE);
       shopGlowT = 1;
       drawShopDoorGlow();
-      drawRepairBay(x, y, .55, { x:x + 8, y:y - 13 }, .25);
       // The pump pad's hazard stripes scroll inside their clip while the pump
       // runs, so stripe edges cross the clip at fractions of a pixel.
       drawHazardStripes(x, y + 20, 40, 6, 0.37, true);
@@ -766,8 +765,7 @@
     drawRadioPlate('Cargo full!', 'RIG', true, 1, 140);
     drawRadioPlate('Fly home to sell your haul.', 'TIP', false, 0.08, 210);
     drawRadioPlate('Fly home to sell your haul.', 'TIP', false, 0.25, 280);
-    drawServiceArrow(240, 160, -0.6, false);
-    drawServiceArrow(96, 154, -1.2, true);
+    drawFuelArrow(240, 160, -0.6);
     drawDamageFlash(0.55);
     drawDeathVeil(0.7, 0.35);
   }

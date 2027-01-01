@@ -44,8 +44,11 @@ async function check(browser, mobile) {
   await ready();
   // Open in the same tick as parking so the fixture never relies on a
   // physics frame to land the tracks or begin a new transaction.
-  await game(park+"money=50;cargo=['gold','copper','coal'];storeVisit()");
+  await game(park+"player.hull=56;money=50;cargo=['gold','copper','coal'];storeVisit()");
   assert.equal(await game('p3Pane'),'counter');
+  const repair=action('store-repair');
+  assert.equal(await repair.locator('strong').textContent(),'Buy $11');
+  assert.ok((await repair.boundingBox()).height>=44);
   await use(action('store-keep-coal:regular'));
   assert.equal(await action('store-sell').textContent(),'Sell for $212');
   assert(await part('drill').isDisabled());
@@ -61,11 +64,15 @@ async function check(browser, mobile) {
   }), 'all offers fit before buying');
   await use(part('fuel'));
   assert.deepEqual(await game(levels),[0,1,1,2,5,90]);
+  assert(await repair.isDisabled());
+  await game("p3Action('store-repair')");
+  assert.deepEqual(await game('[player.hull,money]'),[56,0],'an upgrade does not heal the rig');
   assert(await game("p3Pane==='counter'&&slip.isConnected&&storeKeep.has('coal:regular')"));
   assert.equal(await action('store-sell').textContent(),'Sell for $212');
   assert.equal(await page.locator('.store-rack button:enabled').count(),0);
 
   await use(action('store-sell'));
+  assert(await repair.isEnabled(),'selling makes the repair affordable');
   await game("window.paid=p3El.desk.querySelector('.store-paid')");
   assert.equal(await page.locator('.store-paid strong').textContent(),'+$212');
   assert.equal(await part('drill').locator('strong').textContent(),'Buy $85');
@@ -79,10 +86,19 @@ async function check(browser, mobile) {
   assert.deepEqual(await game(levels),[32,2,2,2,9,90]);
   assert.deepEqual(await game('[p3Pane,p3.oreSales,cargo,paid.isConnected]'),['counter',212,['coal'],true]);
   assert.equal(await page.locator('[data-store-cash]').textContent(),'$32');
-  await page.waitForFunction(()=>window.__counter('!saveJob&&!saveAgain&&saveLastMoney===32'));
+  assert.equal(await game('player.hull'),56);
+  if(mobile) await use(repair);
+  else {await repair.focus();await page.keyboard.press('Enter');}
+  await game("p3Action('store-repair')");
+  assert.deepEqual(await game('[player.hull,money,cargo,paid.isConnected]'),[100,21,['coal'],true]);
+  assert.equal(await page.locator('[data-store-cash]').textContent(),'$21');
+  assert.equal(await page.locator('.store-hull').textContent(),'Hull 100%');
+  assert.match(await page.locator('.store-note').innerText(),/Hull repaired for \$11/);
+  await page.waitForFunction(()=>window.__counter('!saveJob&&!saveAgain&&saveLastMoney===21'));
   await page.reload();
   await ready();
-  assert.deepEqual(await game(levels),[32,2,2,2,9,90]);
+  assert.deepEqual(await game(levels),[21,2,2,2,9,90]);
+  assert.equal(await game('player.hull'),100);
   assert.deepEqual(await game('[p3.oreSales,cargo]'),[212,['coal']]);
 
   // A Workshop preview is only a preview. A counter order is only valid
