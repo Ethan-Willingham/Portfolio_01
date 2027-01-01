@@ -144,7 +144,7 @@
       'Sluice open   ·   Fit the Scoop for $'+shop.scoop[0]+' in the Workshop to collect pond water.';
     if(p3Message)return p3Message;
     if(cargo.length||oilGallons)return 'Choose a stack to sell.';
-    if(!p3.oreSales&&!p3.oldTown)return 'Dig under the yellow arrows just west of the store. Bring the ore here.';
+    if(!p3.oreSales&&!p3.oldTown)return '';
     if(!millOpenForTrade()){
       if(storeTicket&&upgrades.drillLevel===1){
         var gap=shop.drill[1]-money, next=drillModel(2).name;

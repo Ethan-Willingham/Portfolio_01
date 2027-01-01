@@ -322,7 +322,8 @@
     if(!p3.oreSales&&!p3.oldTown&&!haul){
       if(down<.3&&p3Town()){
         var atCut=Math.abs((player.x+PLAYER_W/2)/TILE-(sluiceShaftCol()+.5))<.55;
-        return atCut?(isMobile?'Hold ↓ to dig · ↑ to fly':'Hold S to dig    ·    A / D to drive    ·    Space to fly'):'Dig under the yellow arrows west of the store';
+        if(!atCut)return '';
+        return isMobile?'Hold ↓ to dig · ↑ to fly':'Hold S to dig    ·    A / D to drive    ·    Space to fly';
       }
       if(down>0&&down<3.8)return isMobile?'Keep holding ↓ to drill':'Keep holding S to drill';
     }
