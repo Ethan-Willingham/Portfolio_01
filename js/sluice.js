@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.29.1';
+  var GAME_VERSION = 'v33.29.2';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -58648,17 +58648,6 @@
     snow.mass += added; snow.emitted += added;
     return added;
   }
-
-  function sandSeedShore() {
-
-    for (var i = 0; i < surfacePonds.length; i++) {
-      var lake = surfacePonds[i];
-      if (!lake.rainFed || lake.cL < DECK_CENTER_COL + 31) continue;
-      var center = (lake.cL - 2.5) * TILE, span = 5 * TILE - 8;
-      if (sandSeedBank(center, span, 23)) return center;
-    }
-    return null;
-  }
   /* Local staggered-grid air solver for snow entrainment.
      Velocity advection + pressure projection, driven by the actual nozzles.
      No snow is emitted here: this field moves the existing particle mass. */
@@ -59164,7 +59153,6 @@
   }
   function snowSeedWorld() {
     if (!worldSnowEnabled) return;
-    var shore = sandSeedShore();
 
 
     var spacing=LIQUID_CELL/Math.sqrt(LIQUID_SNOW_DENSITY), base=SKY_ROWS*TILE;
@@ -59184,9 +59172,6 @@
       var lip=Math.min(Math.abs(x-westLip),Math.abs(x-(DECK_RIGHT_COL+1)*TILE));
       var bank=drift(x,173,730)*9+drift(x,50,731)*5+drift(x,15,732)*2-3.6;
       var layers=Math.max(0,Math.floor(scale*bank+10*Math.exp(-lip*lip/2000)));
-
-
-      if (shore !== null) layers = Math.floor(layers * Math.max(0, Math.min(1, Math.abs(x - shore) / TILE - 2.5)));
       for(var row=0;row<layers;row++){
         var grit=wHash(Math.floor(x/spacing),row,733);
         if(snowStore(x+((row&1)*.5+grit*.13)*spacing,base-.8-(row+grit*.14)*spacing,0,0)){

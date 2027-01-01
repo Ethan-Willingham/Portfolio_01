@@ -39,20 +39,22 @@ function roundTrip() {
 s.rainReset(false,false);
 s.snowSeedWorld();
 assert.equal(s.snow.mass,0,'disabled weather remains dry');
-s.rainReset(true,false);
 s.rainGenerateLakes();
-s.snowSeedWorld();
-const bank = s.snow.parkedSand.size;
-assert(bank > 600 && bank < 1200 && s.snow.mass > bank,'one modest bank and normal snow');
-for (let k=0; k<s.snow.parked.length/4; k++) {
-  const x = s.snow.parked[k*4];
-  if (s.snow.parkedSand.has(k)) assert.notEqual(Math.floor(x/s.TILE),s.sluiceShaftCol());
-  assert.equal(s.snow.parkedSand.has(k),Math.abs(x-center)<76,'dry east bank without overlapping snow');
+for (const snowFirst of [false,true]) {
+  s.rainReset(true,snowFirst);
+  s.snowSeedWorld();
+  assert.equal(s.snow.parkedSand.size,0,'normal starts have no sandbank');
+  assert.ok(s.snow.mass>0,'weather still seeds snow');
+  assert.ok(s.snow.parked.some((v,i) => i%4===0 && Math.abs(v-center)<76),
+    'the former bank uses normal ground cover');
 }
 
-// A camera jump can leave an arbitrary mixture of parked and active grains.
+// Practice runs and existing saves still support sand.
 s.rainReset(true,true);
-assert.equal(s.sandSeedBank(center,152,23),bank);
+const bank = s.sandSeedBank(center,152,23);
+assert(bank > 600 && bank < 1200,'practice sandbank');
+
+// A camera jump can leave an arbitrary mixture of parked and active grains.
 for (let i=0;i<25;i++) s.snowStore(center+i,78,0,0);
 s.addLiquidParticle(1,center,80,0,0,2);
 load();

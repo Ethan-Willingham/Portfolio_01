@@ -114,7 +114,6 @@
   }
   function snowSeedWorld() {
     if (!worldSnowEnabled) return;
-    var shore = sandSeedShore();
     // Rest-spaced, overlapping windrows. The road through town has been
     // cleared, with the deepest deposits against its two shoulders.
     var spacing=LIQUID_CELL/Math.sqrt(LIQUID_SNOW_DENSITY), base=SKY_ROWS*TILE;
@@ -134,9 +133,6 @@
       var lip=Math.min(Math.abs(x-westLip),Math.abs(x-(DECK_RIGHT_COL+1)*TILE));
       var bank=drift(x,173,730)*9+drift(x,50,731)*5+drift(x,15,732)*2-3.6;
       var layers=Math.max(0,Math.floor(scale*bank+10*Math.exp(-lip*lip/2000)));
-      // Start the shore exposed. The storm can deposit on the moving
-      // sand, but two initial beds must never occupy the same space.
-      if (shore !== null) layers = Math.floor(layers * Math.max(0, Math.min(1, Math.abs(x - shore) / TILE - 2.5)));
       for(var row=0;row<layers;row++){
         var grit=wHash(Math.floor(x/spacing),row,733);
         if(snowStore(x+((row&1)*.5+grit*.13)*spacing,base-.8-(row+grit*.14)*spacing,0,0)){

@@ -26,14 +26,3 @@
     snow.mass += added; snow.emitted += added;
     return added;
   }
-
-  function sandSeedShore() {
-    // Dry strip between the bathhouse plinth and the east pond.
-    for (var i = 0; i < surfacePonds.length; i++) {
-      var lake = surfacePonds[i];
-      if (!lake.rainFed || lake.cL < DECK_CENTER_COL + 31) continue;
-      var center = (lake.cL - 2.5) * TILE, span = 5 * TILE - 8;
-      if (sandSeedBank(center, span, 23)) return center;
-    }
-    return null;
-  }
