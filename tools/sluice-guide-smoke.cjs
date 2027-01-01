@@ -14,6 +14,8 @@ assert.ok(end > 0);
 const probe = `
   var guideTest = window.__guideTest = {
     get mode() { return p3Guide; },
+    get learned() { return p3.pumpLearned; },
+    arrows:0,
     get skipped() { return tutorialDone && p3.hints; },
     get saved() { return saveLastWallMs; },
     // Release on the first frame over the stripes. Waiting for a round
@@ -24,6 +26,13 @@ const probe = `
       return true;
     },
     low() { player.fuel = maxFuel * .20; },
+    nextTrip() {
+      player.x = player.renderX = sluiceOutletX() - PLAYER_W/2;
+      player.y = player.renderY = DECK_ROW*TILE - PLAYER_H;
+      player.vx = player.vy = 0;
+      cam.snap = true;
+      this.low();
+    },
     damage() { player.hull = getMaxHull() * .18; },
     get intact() { return player.hull === getMaxHull(); },
     steer(direction) {
@@ -36,6 +45,7 @@ const probe = `
     drawOriginal(x, y, angle, repair);
     if (repair && p3Guide==='hull' && Math.cos(angle)<-.9) guideTest.leftward = true;
     if (introPhase !== 'done' || p3Guide !== 'fuel') return;
+    guideTest.arrows++;
     if (x >= 0 && x < viewW && y >= 0 && y < viewH && isFinite(angle)) {
       if (Math.abs(angle) < .1) guideTest.rightward = true;
       if (Math.abs(angle - Math.PI/2) < .1) guideTest.downward = true;
@@ -91,6 +101,7 @@ async function check(browser, touch) {
   await page.waitForFunction(() => __guideTest.mode === 'fuel' && (__guideTest.rightward || __guideTest.downward));
   if (touch) assert.ok(await page.evaluate(() => __guideTest.rightward), 'off-screen pumps are to the right');
   await cue(/Park on the stripes for free fuel/);
+  const priorSave = await page.evaluate(() => __guideTest.saved);
   const session = touch && await page.context().newCDPSession(page);
   async function drive(atStore) {
     const key = atStore ? 'ArrowLeft' : 'ArrowRight';
@@ -129,9 +140,18 @@ async function check(browser, touch) {
   else await page.keyboard.press('e');
   await page.locator('.store-repair').waitFor();
   assert.ok(await page.evaluate(() => __guideTest.intact), 'opening the counter finishes the repair');
+  await page.waitForFunction(t => __guideTest.learned && __guideTest.saved > t, priorSave);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await ready();
+  assert.ok(await page.evaluate(() => __guideTest.learned), 'pump lesson survives reload');
+  await page.evaluate(() => __guideTest.nextTrip());
+  await page.locator('#hc-fuel.lit').filter({hasText:'20%'}).waitFor();
+  assert.equal(await page.evaluate(() => __guideTest.mode), '');
+  assert.equal(await page.evaluate(() => __guideTest.arrows), 0, 'second low tank only lights the gauge in town');
+  assert.doesNotMatch(await page.locator('#hc-instruction').textContent(), /stripes|free fuel/i);
   assert.deepEqual(errors, []);
   await page.close();
-  console.log('PASS', touch ? 'landscape touch' : 'desktop', 'skip, reload, fuel arrow, drive-up refill and hull repair');
+  console.log('PASS', touch ? 'landscape touch' : 'desktop', 'skip, first fuel arrow, refill, reload later low tank and hull repair');
 }
 
 (async () => {

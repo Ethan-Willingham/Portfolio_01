@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.36.0';
+  var GAME_VERSION = 'v33.36.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -29644,6 +29644,12 @@
       player.refueling = true;
     }
     player.fuel = Math.min(maxFuel, player.fuel + dt * player.refillRate);
+
+
+    if (!p3.pumpLearned && dt > 0) {
+      p3.pumpLearned = true;
+      saveNow('first-refuel');
+    }
     if (player.fuel < maxFuel) {
       sfxLoop('fuel-fill', {gain:.74, pitch:.84 + .28 * player.fuel / maxFuel, ramp:.08});
     } else {
@@ -29658,14 +29664,9 @@
         tileAt(DECK_ROW, Math.floor((player.x + PLAYER_W / 2) / TILE)) !== null));
   }
   function pumpCue() {
-    if (!player.onGround || !onTownRoad()) return '';
-    var pad = pumpPadRect(), dx = pad.x + pad.w / 2 - player.x - PLAYER_W / 2;
-    if (Math.abs(dx) > pad.w / 2) {
-      if (player.fuel > maxFuel * .98 || (Math.abs(dx) > pad.w / 2 + TILE && player.fuel > 0)) return '';
-      return (dx > 0 ? '→  ' : '←  ') + 'Park on the stripes for free fuel';
-    }
+    if (!playerOnPumpPad()) return '';
     if (player.refueling) return 'Refueling   ·   ' + Math.round(100 * player.fuel / maxFuel) + '%';
-    if (player.fuel < maxFuel) return player.fuel > maxFuel * .98 ? '' : 'Stop here for free fuel';
+    if (player.fuel < maxFuel) return p3.pumpLearned || player.fuel > maxFuel * .98 ? '' : 'Stop here for free fuel';
     return (cargo.length || oilGallons) ? 'Tank full   ·   ← Sell at the store' : 'Tank full';
   }
 
@@ -31143,7 +31144,7 @@
   var P3_TANK_CAPACITIES = [16000, 16000, 25000, 38000], P3_FIRST_FILL = 8500;
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
-    p3 = { openedStock:[], oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, hold:0 };
+    p3 = { openedStock:[], oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, pumpLearned:false, hold:0 };
     p3Gate=false;p3GateCarry=0;p3GateFlow=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
     siphon.capacity = P3_TANK_CAPACITIES[0];
@@ -91375,10 +91376,6 @@
     el.innerHTML=p3Icon('shell')+'<div><b>'+gain+'</b><small>'+(p3Loot.name?p3Loot.name+' shed the last stone':'Found in the old workings')+'</small></div>';
     el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit');
   }
-  function p3PumpTip() {
-    p3Guide='fuel';
-    return playerOnPumpPad()?'Stop here for free fuel':'Park on the stripes for free fuel';
-  }
   function p3LowTank() {
     return player.fuel<=maxFuel*.25;
   }
@@ -91388,13 +91385,17 @@
 
     var returning=player.guideFuel!=null && player.fuel<=player.guideFuel;
     var low=p3LowTank() || (home.low && !home.unknown);
-    var guide=!player.refueling && player.fuel<maxFuel && (low||returning);
+    var guide=!p3.pumpLearned && !player.refueling && player.fuel<maxFuel && (low||returning);
     player.guideFuel=guide?player.fuel:null;
     if (player.refueling) return pumpCue();
-    if (guide) {
-      if (p3Town() && player.y+PLAYER_H<=SKY_ROWS*TILE+3) return p3PumpTip();
-      p3Guide='fuel';
-    } else if (!home.low) return '';
+    if (guide) p3Guide='fuel';
+
+
+    if (p3Town() && player.y+PLAYER_H<=SKY_ROWS*TILE+3) {
+      if (!guide) return '';
+      return playerOnPumpPad()?'Stop here for free fuel':'Park on the stripes for free fuel';
+    }
+    if (!guide && !low && !home.low) return '';
     var below = player.y >= SKY_ROWS*TILE+2;
     var reason = home.unknown ? 'Route unknown' : 'Low fuel';
     if (below && p3.recall) {
@@ -91443,18 +91444,14 @@
       'Scoop on   ·   F to drill   ·   Right click to dump and launch';
     if(!p3.hints)return '';
     var pad=pumpCue();
-    if(pad)return player.fuel<maxFuel && !player.refueling?p3PumpTip():pad;
+    if(pad)return pad;
     var down=(player.y+PLAYER_H)/TILE-SKY_ROWS;
     var haul=cargo.length||oilGallons;
     if(atStoreCounter()){
       var enter=isMobile?'Tap Store':gpConnected?'Y':'E';
       if(haul)return isMobile?'Tap Sell ore at the store':enter+'   Sell at the store';
-      if(player.fuel<maxFuel*.80)return p3PumpTip();
       return isMobile?'Tap Store to browse parts':enter+'   Station Store';
     }
-
-    if(!haul && player.fuel<maxFuel*.80 && onTownRoad() &&
-       player.x>DECK_CENTER_COL*TILE && player.x<pumpPadRect().x)return p3PumpTip();
     var clue=typeof valleyCue==='function' && valleyCue();
     if(clue)return isMobile?clue.replace(/^M +/,'Journal → '):clue;
     for(var i=0;i<hollowsSites.length;i++){
@@ -91482,7 +91479,6 @@
     if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade()&&storeAvailable('recall'))return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
     if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
     if(upgrades.drillLevel===1&&money>=shop.drill[1])return drillModel(2).name+'    ·    $'+shop.drill[1]+' at the store';
-    if(player.fuel<maxFuel*.5&&down<=0)return p3PumpTip();
     if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0 &&
        (!paydirt.pending || paydirt.pending.status!=='ready'))return sluiceGuide();
     return '';
@@ -91493,7 +91489,7 @@
     if (!p3 || !p3.hints || p3Watch || p3Pane || bathFading || lunarActive || player.refueling ||
         onboardingObscured() || itemWheel.open || mobileLandscapeBlocked) return;
     var repair=p3Guide==='hull';
-    if(repair ? player.hull>=getMaxHull()||atStoreCounter() : player.fuel>=maxFuel)return;
+    if(repair ? player.hull>=getMaxHull()||atStoreCounter() : p3.pumpLearned||player.fuel>=maxFuel)return;
     var pad=repair?getShopDoorRect():pumpPadRect();
     var tx=(pad.x+pad.w/2-cam.x)*worldScale;
     var ty=(DECK_ROW*TILE-cam.y)*worldScale;
@@ -91918,7 +91914,7 @@
     if(!millOpenForTrade()){
       if(storeTicket&&upgrades.drillLevel===1){
         var gap=shop.drill[1]-money, next=drillModel(2).name;
-        return (gap>0?cargoPrice(gap)+' to go for the '+next:next+' ready to fit')+'   ·   Fuel pumps  →';
+        return gap>0?cargoPrice(gap)+' to go for the '+next:next+' ready to fit';
       }
       return storeBalance(MILL_TRADE)+' in ore sales to reopen the sluice.';
     }

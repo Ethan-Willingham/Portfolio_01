@@ -32,7 +32,7 @@ vm.runInContext([
   piece('060-shop-logic.js','function drillBlockReason'),
   piece('040-init-resize-resolution.js','function getMaxFuel','function fallDamageForImpact'),
   piece('040-init-resize-resolution.js','var _ftsValue','/* ---- Resize ----'),
-  piece('312-creek-hud.js','function p3PumpTip','function p3Cue')
+  piece('312-creek-hud.js','function p3LowTank','function p3Cue')
 ].join('\n'), c);
 const wall = {type:'bedrock',hp:999999}, rock = {type:'stone',hp:2};
 const drive = c.TILE * c.FUEL_DRAIN / 200;
@@ -95,7 +95,14 @@ assert.equal(c.p3FuelCue(nearHome),'');
 assert.equal(c.p3Guide,'','Hide tips also hides the arrow');
 c.p3.hints=true;
 assert.match(c.p3FuelCue(nearHome),/to pumps/);
-assert.equal(c.p3Guide,'fuel','a quarter tank starts a new trip');
+assert.equal(c.p3Guide,'fuel','a reserve refill has not taught the pump stop');
+c.p3.pumpLearned=true;
+c.p3Guide='';
+assert.match(c.p3FuelCue(nearHome),/to pumps/);
+assert.equal(c.p3Guide,'','later low tanks keep the warning without a waypoint');
+c.player.fuel=23;
+assert.match(c.p3FuelCue(baseline),/Head home/);
+assert.equal(c.p3Guide,'','later deep trips keep the return estimate without an arrow');
 c.player.fuel=55*.23;
 assert.ok(c.fuelHomeReading().shortfall);
 c.p3.recall=1;assert.match(c.p3FuelCue(c.fuelHomeReading()),/winch home/);

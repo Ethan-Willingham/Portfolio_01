@@ -340,10 +340,6 @@
     el.innerHTML=p3Icon('shell')+'<div><b>'+gain+'</b><small>'+(p3Loot.name?p3Loot.name+' shed the last stone':'Found in the old workings')+'</small></div>';
     el.classList.remove('lit');void el.offsetWidth;el.classList.add('lit');
   }
-  function p3PumpTip() {
-    p3Guide='fuel';
-    return playerOnPumpPad()?'Stop here for free fuel':'Park on the stripes for free fuel';
-  }
   function p3LowTank() {
     return player.fuel<=maxFuel*.25;
   }
@@ -353,13 +349,17 @@
     // this trip until fuel arrives from the hose, a reserve or a recovery.
     var returning=player.guideFuel!=null && player.fuel<=player.guideFuel;
     var low=p3LowTank() || (home.low && !home.unknown);
-    var guide=!player.refueling && player.fuel<maxFuel && (low||returning);
+    var guide=!p3.pumpLearned && !player.refueling && player.fuel<maxFuel && (low||returning);
     player.guideFuel=guide?player.fuel:null;
     if (player.refueling) return pumpCue();
-    if (guide) {
-      if (p3Town() && player.y+PLAYER_H<=SKY_ROWS*TILE+3) return p3PumpTip();
-      p3Guide='fuel';
-    } else if (!home.low) return '';
+    if (guide) p3Guide='fuel';
+    // Only the lesson gets a waypoint. Later trips keep the fuel gauge
+    // and the route, winch and rescue warnings below.
+    if (p3Town() && player.y+PLAYER_H<=SKY_ROWS*TILE+3) {
+      if (!guide) return '';
+      return playerOnPumpPad()?'Stop here for free fuel':'Park on the stripes for free fuel';
+    }
+    if (!guide && !low && !home.low) return '';
     var below = player.y >= SKY_ROWS*TILE+2;
     var reason = home.unknown ? 'Route unknown' : 'Low fuel';
     if (below && p3.recall) {
@@ -408,18 +408,14 @@
       'Scoop on   ·   F to drill   ·   Right click to dump and launch';
     if(!p3.hints)return '';
     var pad=pumpCue();
-    if(pad)return player.fuel<maxFuel && !player.refueling?p3PumpTip():pad;
+    if(pad)return pad;
     var down=(player.y+PLAYER_H)/TILE-SKY_ROWS;
     var haul=cargo.length||oilGallons;
     if(atStoreCounter()){
       var enter=isMobile?'Tap Store':gpConnected?'Y':'E';
       if(haul)return isMobile?'Tap Sell ore at the store':enter+'   Sell at the store';
-      if(player.fuel<maxFuel*.80)return p3PumpTip();
       return isMobile?'Tap Store to browse parts':enter+'   Station Store';
     }
-    // Keep the store's directions visible across the road to the bay.
-    if(!haul && player.fuel<maxFuel*.80 && onTownRoad() &&
-       player.x>DECK_CENTER_COL*TILE && player.x<pumpPadRect().x)return p3PumpTip();
     var clue=typeof valleyCue==='function' && valleyCue();
     if(clue)return isMobile?clue.replace(/^M +/,'Journal → '):clue;
     for(var i=0;i<hollowsSites.length;i++){
@@ -447,7 +443,6 @@
     if(!p3.recall&&depthRecord>=80&&money>=420&&bathsOpenForTrade()&&storeAvailable('recall'))return p3.shells?'Fit a rescue winch at the store':'Earn a shell at the baths for a rescue winch';
     if(isMobile && p3.played<38 && bathsOpenForTrade() && bathGuests.some(function(g){return !g.paid;}))return 'A guest is waiting at Baths';
     if(upgrades.drillLevel===1&&money>=shop.drill[1])return drillModel(2).name+'    ·    $'+shop.drill[1]+' at the store';
-    if(player.fuel<maxFuel*.5&&down<=0)return p3PumpTip();
     if(millOpenForTrade()&&paydirtUsed()&&!paydirtStored()&&down<=0 &&
        (!paydirt.pending || paydirt.pending.status!=='ready'))return sluiceGuide();
     return '';
@@ -458,7 +453,7 @@
     if (!p3 || !p3.hints || p3Watch || p3Pane || bathFading || lunarActive || player.refueling ||
         onboardingObscured() || itemWheel.open || mobileLandscapeBlocked) return;
     var repair=p3Guide==='hull';
-    if(repair ? player.hull>=getMaxHull()||atStoreCounter() : player.fuel>=maxFuel)return;
+    if(repair ? player.hull>=getMaxHull()||atStoreCounter() : p3.pumpLearned||player.fuel>=maxFuel)return;
     var pad=repair?getShopDoorRect():pumpPadRect();
     var tx=(pad.x+pad.w/2-cam.x)*worldScale;
     var ty=(DECK_ROW*TILE-cam.y)*worldScale;

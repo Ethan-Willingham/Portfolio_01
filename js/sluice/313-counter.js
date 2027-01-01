@@ -181,7 +181,7 @@
     if(!millOpenForTrade()){
       if(storeTicket&&upgrades.drillLevel===1){
         var gap=shop.drill[1]-money, next=drillModel(2).name;
-        return (gap>0?cargoPrice(gap)+' to go for the '+next:next+' ready to fit')+'   ·   Fuel pumps  →';
+        return gap>0?cargoPrice(gap)+' to go for the '+next:next+' ready to fit';
       }
       return storeBalance(MILL_TRADE)+' in ore sales to reopen the sluice.';
     }

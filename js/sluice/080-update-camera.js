@@ -68,6 +68,12 @@
       player.refueling = true;
     }
     player.fuel = Math.min(maxFuel, player.fuel + dt * player.refillRate);
+    // Even a partial top-up teaches the stop. Rolling through the bay,
+    // a reserve tank and a recovery never connect the hose.
+    if (!p3.pumpLearned && dt > 0) {
+      p3.pumpLearned = true;
+      saveNow('first-refuel');
+    }
     if (player.fuel < maxFuel) {
       sfxLoop('fuel-fill', {gain:.74, pitch:.84 + .28 * player.fuel / maxFuel, ramp:.08});
     } else {
@@ -82,14 +88,9 @@
         tileAt(DECK_ROW, Math.floor((player.x + PLAYER_W / 2) / TILE)) !== null));
   }
   function pumpCue() {
-    if (!player.onGround || !onTownRoad()) return '';
-    var pad = pumpPadRect(), dx = pad.x + pad.w / 2 - player.x - PLAYER_W / 2;
-    if (Math.abs(dx) > pad.w / 2) {
-      if (player.fuel > maxFuel * .98 || (Math.abs(dx) > pad.w / 2 + TILE && player.fuel > 0)) return '';
-      return (dx > 0 ? '→  ' : '←  ') + 'Park on the stripes for free fuel';
-    }
+    if (!playerOnPumpPad()) return '';
     if (player.refueling) return 'Refueling   ·   ' + Math.round(100 * player.fuel / maxFuel) + '%';
-    if (player.fuel < maxFuel) return player.fuel > maxFuel * .98 ? '' : 'Stop here for free fuel';
+    if (player.fuel < maxFuel) return p3.pumpLearned || player.fuel > maxFuel * .98 ? '' : 'Stop here for free fuel';
     return (cargo.length || oilGallons) ? 'Tank full   ·   ← Sell at the store' : 'Tank full';
   }
 
