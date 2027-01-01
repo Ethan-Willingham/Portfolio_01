@@ -28,7 +28,8 @@
     if (typeof watchSwing==='function' && watchSwing(a,dt)) return;
     spinDrill(0, dt);
     var rise = player.thrusting && player.fuel > 0 ? Math.min(1, rocketIntensity) : 0;
-    var roll = player.onGround ? Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
+    var roll = player.onGround || player.softCoast && !player.thrusting ?
+      Math.max(0, Math.min(1, (Math.abs(player.vx) - 30) / 140)) : 0;
     var dir = player.dir;
     var moon = typeof lunarActive !== 'undefined' && lunarActive;
     var local, rest, pivot, wall;
@@ -608,7 +609,7 @@
     var ride = player.fx && player.fx.rideDip || 0;
     var landOffset = playerFxLandOffset() - ride;
     var stretchK = 0;
-    if (sq < 0.05 && landOffset <= 0.01 && !drilling && !(player.onGround && player.softLoad)) {
+    if (sq < 0.05 && landOffset <= 0.01 && !drilling && !player.softCoast && !(player.onGround && player.softLoad)) {
       var vyAbs = Math.abs(player.vy);
       if (vyAbs > 90) {
         stretchK = (vyAbs - 90) / 380;

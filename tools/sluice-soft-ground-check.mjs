@@ -18,7 +18,7 @@ catch (error) {
 const root = fileURLToPath(new URL('../', import.meta.url));
 const cpu = process.argv.includes('--cpu'), mobile = cpu || process.argv.includes('--mobile');
 const dump = process.env.DUMP;
-const cases = ['snow-right', 'snow-left', 'sand-left', 'sand-right', 'mixed', 'return', 'shaft', 'tunnel', 'brake', 'impact', 'drill'];
+const cases = ['snow-right', 'snow-left', 'ripples', 'sand-left', 'sand-right', 'mixed', 'return', 'shaft', 'tunnel', 'brake', 'impact', 'drill'];
 const selected = process.env.SCEN ? process.env.SCEN.split(',') : cases;
 for (const name of selected) assert(cases.includes(name), 'Unknown scenario ' + name);
 
@@ -26,6 +26,7 @@ for (const name of selected) assert(cases.includes(name), 'Unknown scenario ' + 
 // and velocity. Drive by simulation time so slow frames do not shorten a run.
 async function trial({ name, touch }) {
   const ramp = name.includes('-') || name === 'mixed' || name === 'return', dir = name.endsWith('left') ? -1 : 1;
+  const ripples = name === 'ripples';
   const confined = name === 'tunnel', gap = name === 'shaft', impact = name === 'impact';
   const center = (82 + .5) * TILE, surface = SKY_ROWS * TILE;
   const setInput = (axis = 0, up = false, down = false) => {
@@ -57,7 +58,7 @@ async function trial({ name, touch }) {
   }
   drilling = null;
   resetLandingFeedback();
-  const start = ramp ? -dir * 166 : name === 'brake' ? -48 : 0;
+  const start = ripples ? -210 : ramp ? -dir * 166 : name === 'brake' ? -48 : 0;
   const drop = ramp ? 0 : confined ? 35 : impact ? 215 : 70;
   Object.assign(player, {
     x: center + start - PLAYER_W / 2, y: surface - PLAYER_H - drop,
@@ -67,9 +68,13 @@ async function trial({ name, touch }) {
   cam.snap = true;
   updateCamera();
   // Identical packing for both materials. Only their origin differs.
-  for (let dx = -120; dx <= 120; dx += 1.4) {
+  const half = ripples ? 268 : 120;
+  for (let dx = -half; dx <= half; dx += 1.4) {
     if (gap && Math.abs(dx) > 20 || confined && dx > 78) continue;
-    const height = ramp ? Math.min(30, (120 - Math.abs(dx)) * .32) : gap ? 8 : 26;
+    // A level approach exposes false pitch from the rig's own rut.
+    // Follow it with closely spaced, uneven bumps on the same bed.
+    const height = ripples ? 19 + (dx < 0 ? 0 : 3 * Math.sin(.17 * dx) + 1.5 * Math.sin(.31 * dx))
+      : ramp ? Math.min(30, (120 - Math.abs(dx)) * .32) : gap ? 8 : 26;
     const sand = name.startsWith('sand') || name === 'mixed' && dx > 0;
     for (let h = 1; h < height; h += 1.4) {
       const x = center + dx + .24 * (wHash(Math.floor(dx * 10), Math.floor(h * 10), 915) - .5);
@@ -85,7 +90,8 @@ async function trial({ name, touch }) {
     if (name === 'return') {
       // Release uphill, wait on the sloping bed, then reverse three times.
       setInput(t < .5 ? 0 : t < 1.13 ? 1 : t < 2.2 ? 0 : t < 2.6 ? -1 : t < 3.7 ? 1 : -1);
-    } else if (ramp) setInput(t < .5 ? 0 : dir);
+    } else if (ripples) setInput(t < 1 ? 0 : 1);
+    else if (ramp) setInput(t < .5 ? 0 : dir);
     if (confined) setInput(t >= .95 ? 1 : 0, t >= 1.8);
     if (name === 'brake') setInput(t >= 1.5 && t < 1.78 ? 1 : 0, t >= 2.5);
     if (name === 'drill') setInput(0, false, t >= 1.25);
@@ -98,8 +104,8 @@ async function trial({ name, touch }) {
     if (!Number.isFinite(x + h + vx + vy) || solidAt(player.x, player.y, PLAYER_W, PLAYER_H))
       throw Error(name + ' in solid or invalid ' + JSON.stringify({ t, x, h, vx, vy }));
     frames.push({ t, x, h, vx, vy, onGround, drilling: !!drilling, dug: !world[SKY_ROWS][82],
-      load: player.softLoad, plow: player.softPlow, slope: player.softSlope, sand: player.softSand });
-    if ((ramp && dir * x >= 220) || (name === 'drill' && h < -16)) break;
+      tilt: player.bodyTiltRender, load: player.softLoad, plow: player.softPlow, slope: player.softSlope, sand: player.softSand });
+    if (((ramp || ripples) && dir * x >= 220) || (name === 'drill' && h < -16)) break;
   }
   setInput();
   return { initial, remaining: __particleSnow.stats().mass, collected, frames };
@@ -114,7 +120,19 @@ function verify(name, { initial, remaining, collected, frames }) {
   console.log(name, 'loaded frames', loaded.length, 'ride height', loaded.length ? max(loaded).toFixed(1) : 'none',
     'end x,h', last.x.toFixed(1), last.h.toFixed(1), 'grains', initial, remaining + collected);
   check(remaining + collected === initial, 'lost or gained material');
-  if (name.includes('-') || name === 'mixed') {
+  if (name === 'ripples') {
+    const flat = frames.filter(p => p.x > -145 && p.x < -30);
+    const rough = frames.filter(p => p.x > 10 && p.x < 190);
+    const degrees = 180 / Math.PI;
+    const pitch = degrees * Math.max(...flat.map(p => Math.abs(p.tilt)));
+    // Integrate angular travel over the same distance at any frame rate.
+    const travel = key => rough.slice(1).reduce((sum, p, i) => sum + Math.abs(p[key] - rough[i][key]), 0);
+    console.log('  peak level pitch (deg)', pitch.toFixed(1), 'total rocking (deg)', (travel('tilt') * degrees).toFixed(1),
+      'vertical travel (px)', travel('h').toFixed(1));
+    check(last.x > 190 && flat.length > 4 && rough.length > 8 && min(rough) > 5, 'failed to ride across the bumps');
+    check(pitch < 7, 'rig climbed its own ridge on level powder');
+    check(travel('tilt') * degrees < 48 && travel('h') < 16, 'excessive rocking or bounce over small bumps');
+  } else if (name.includes('-') || name === 'mixed') {
     // Momentum can carry the rig briefly off a crest. Require contact on the
     // approach and actual chassis height over the summit independently.
     const center = frames.filter(p => Math.abs(p.x) < 25), dir = name.endsWith('left') ? -1 : 1;

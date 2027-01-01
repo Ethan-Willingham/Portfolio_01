@@ -822,7 +822,7 @@
     //    lean plus a touch of speed lean, on the spring shared with
     //    drawPlayer and the plume via flightTilt -> bodyTiltRender/thrustVec.
     var _flyDir = (moveR ? 1 : 0) - (moveL ? 1 : 0);
-    if (player.onGround || playerInMiningPose()) {
+    if (player.onGround || playerInMiningPose() || player.softCoast && !moveU && !moveD) {
       resetFlightBank();
     } else {
       var targetTilt = _flyDir * flyTune.tilt +
@@ -848,12 +848,13 @@
     // Eases toward the flight bank (or upright in the mining pose) so entering
     // a shaft / landing never snaps the rig. Shortest-angle ease; ~0.15s settle.
     var tracking = cover && !moveU && !moveD && !playerInMiningPose();
+    var snowRide = tracking ? 1 - player.softSand : 0;
     var _btTarget = playerInMiningPose() ? 0 : tracking ?
-      Math.max(-.43, Math.min(.43, Math.atan(player.softSlope))) : (player.flightTilt || 0);
+      Math.max(-.43, Math.min(.43, Math.atan(player.softSlope))) * (1 - .24 * snowRide) : (player.flightTilt || 0);
     var _btD = _btTarget - (player.bodyTiltRender || 0);
     while (_btD > Math.PI) _btD -= Math.PI * 2;
     while (_btD < -Math.PI) _btD += Math.PI * 2;
-    player.bodyTiltRender = (player.bodyTiltRender || 0) + _btD * (1 - Math.exp(-(tracking ? 34 : 12) * dt));
+    player.bodyTiltRender = (player.bodyTiltRender || 0) + _btD * (1 - Math.exp(-(tracking ? 34 - 20 * snowRide : 12) * dt));
     if (Math.abs(_btD) < 0.002) player.bodyTiltRender = _btTarget;
 
     // Water resistance follows local flow and actual hull contact. The

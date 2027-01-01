@@ -34,9 +34,17 @@ indices accompanies the existing four-number grain records through parking
 and saves. Older records default to snow.
 
 `079-track-contact.js` samples 21 strips across the belt and its approaches.
-The strips outside the belt limit how far pressure travels ahead of it. A strip must have enough slow grains in contact
-with a solid floor. A gap breaks its support. The rig fits a plane to the
-bearing strips each update and resolves inward velocity along its normal.
+Only the strips under the belt can carry the rig. Each needs enough slow
+grains in contact with a solid floor. A gap breaks its support.
+The outer strips limit how far pressure travels ahead of the tracks.
+
+On snow, the rig reads the slope across a wider patch of the bank.
+This keeps the ridge at the front roller and the rut behind it from
+pitching the cab uphill on level snow. A critically damped suspension
+uses the height under the belt and the slope of the bank to adjust
+vertical speed. The rig can settle into powder or coast clear of a
+crest. The cab, tools and particle contacts share the resulting pose.
+
 Grain depth limits impact compression and the reduction in fall damage.
 The fraction of supported tread and the mix of grains near the surface
 set grip, braking and rolling resistance. A crest can fall away from the
@@ -76,7 +84,9 @@ The warm-up, weather and water clocks are unchanged.
 
 Use `?drifts=1` to try both materials with saving disabled. Run
 `node tools/sluice-soft-ground-check.mjs` for driving, reversals, a shaft,
-a low ceiling, landing, extraction, takeoff and digging. Add `--mobile`
+a low ceiling, landing, extraction, takeoff and digging. The `ripples`
+case measures pitch on level snow, then total rotation and vertical
+travel over a fixed stretch of small bumps. Add `--mobile`
 for the landscape pad or `--cpu` for the mobile fallback.
 `node tools/sluice-track-pressure.mjs` measures the ridge, motion, compression
 and settling over identical beds. Use `--left` to reverse the run.

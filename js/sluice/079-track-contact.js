@@ -11,6 +11,29 @@
   var trackBed = { y: 0, slope: 0, depth: 0, load: 0, sand: 0, plow: 0, sink: 0 };
   var trackGrainsNear = false, trackReach = 0;
 
+  // The nose piles up a lip while the rear runs in a rut. Measure the
+  // bank across a wider patch, tapering the outer samples. Only the
+  // strips under the belt itself can establish contact or carry load.
+  function snowBankGrade(mid, left, feet) {
+    var w = 0, wx = 0, wy = 0, wxx = 0, wxy = 0;
+    for (var side = -1; side <= 1; side += 2) {
+      var last = feet;
+      for (var c = (trackCols >> 1) + (side > 0 ? 1 : 0); c > 0 && c < trackCols - 1; c += side) {
+        var dx = left + (c + .5) * trackPitch - mid;
+        var weight = Math.min(1, (26 - Math.abs(dx)) / 8);
+        if (weight <= 0) break;
+        var y = Math.max(trackY[c], Math.min(trackY[c - 1], trackY[c + 1]) - 2);
+        if (Math.abs(y - last) > 8) break;
+        last = y;
+        var dy = y - feet;
+        w += weight; wx += weight * dx; wy += weight * dy;
+        wxx += weight * dx * dx; wxy += weight * dx * dy;
+      }
+    }
+    // A short patch under one roller supplies very little pitching torque.
+    return (w * wxy - wx * wy) / Math.max(3200, w * wxx - wx * wx);
+  }
+
   // A charge uses a narrower footprint and never changes the flag
   // that asks the grain solver for more frequent rig contact samples.
   function trackProbe(feet, travel, chargeX) {
@@ -148,6 +171,15 @@
     var pack = snowShare * Math.min(4.7, trackBed.depth * .24, crushable);
     trackBed.sink = advance * (pack * (grid ? .26 : isMobile ? .67 : .88) +
       settle * (grid ? .45 : 1));
+    if (snowShare) {
+      var grade = snowBankGrade(mid, left, feet);
+      // Discount only a measured lip at the leading roller, bounded
+      // by how much the passing tracks can compress this bed.
+      var lip = Math.max(0, (grade - slope) * forward);
+      grade += forward * Math.min(lip * .14, trackBed.sink / 64);
+      grade *= Math.min(1, trackBed.depth / 11);
+      trackBed.slope += (Math.max(-.42, Math.min(.42, grade)) - slope) * (1 - trackBed.sand);
+    }
     trackBed.plow = snowShare * Math.min(1, trackBed.depth / 17) *
       (.36 + .36 * loose + .67 * nose / Math.max(1, 7 * noseWeight));
     // Pressure can spread along a connected bank. Stop at a gap, rock
@@ -179,17 +211,19 @@
     // Catch a dive once at the top. A held Down can then push
     // through the whole pile without re-landing on buried layers.
     if (!bed || (drillDown && (oldLoad || feet > bed.y + 1 || player.vy < 160))) return false;
-    // Filter the slope over the suspension response time. The height
-    // and load still come straight from this frame's particles.
-    // The leading links press into unbroken snow while the back of
-    // the belt rides in its rut. Discount that lip from the climb angle.
+    var powder = 1 - bed.sand;
     var slope = bed.slope;
-    if (slope * player.vx < 0) slope -= Math.sign(slope) * Math.min(Math.abs(slope), bed.sink / 15);
-    if (oldLoad) slope += (oldSlope - slope) * Math.exp(-38 * dt);
+    if (slope * player.vx < 0) slope -= Math.sign(slope) * Math.min(Math.abs(slope), bed.sand * bed.sink / 15);
+    // On recontact blend from the current pose, even if the tracks
+    // unloaded for a few frames. Nothing carries weight across a gap.
+    if (oldLoad || (powder && player.softCoast)) {
+      var previous = oldLoad ? oldSlope : Math.tan(player.bodyTiltRender || 0);
+      slope += (previous - slope) * Math.exp(-(38 - 19 * powder) * dt);
+    }
     // Contact begins at the loose surface. The normal force arrests
     // motion gradually through the yielding layer, keeping traction
     // while sinking. Past a crest the tracks are free immediately.
-    if (ny + PLAYER_H < bed.y - (oldLoad ? .55 : 0)) return false;
+    if (ny + PLAYER_H < bed.y - (oldLoad ? .55 + 1.45 * powder : 0)) return false;
     var bearing = bed.y + bed.sink;
     var give = Math.min(bed.sink, Math.max(0, bearing - feet)) / (.042 + dt);
     var closing = player.vy - slope * player.vx - give;
@@ -202,6 +236,23 @@
     var crush = Math.min(bed.depth * .42, impulse * (.012 - .005 * bed.sand));
     var rise = (46 + Math.abs(player.vx) * .78) * dt;
     var y = Math.max(player.y - rise, Math.min(ny, bearing + crush - PLAYER_H));
+    var speed = player.vy;
+    var vy = Math.max(speed - impulse, Math.min(speed, slope * player.vx + give));
+    if (powder && (oldLoad || player.onGround || speed <= 80)) {
+      // Critically damped suspension, integrated implicitly at the new
+      // track position. Support balances gravity at rest. A sustained
+      // slope carries the chassis uphill. A short bump compresses the
+      // powder instead of snapping the hull to a new height.
+      var rate = 23, k = rate * dt;
+      var gap = bed.y + .58 * bed.sink - feet;
+      var rideVy = (speed - flyTune.gravity * dt + k * (rate * gap + 1.5 * slope * player.vx)) /
+        ((1 + k) * (1 + k));
+      // The bed can push up but cannot pull us down over a crest.
+      rideVy = Math.min(speed, Math.max(rideVy, Math.min(0, speed) - 1500 * dt));
+      impulse += (speed - rideVy - impulse) * powder;
+      vy += (rideVy - vy) * powder;
+      y += (player.y + rideVy * dt - y) * powder;
+    }
     if (solidAt(player.x, y, PLAYER_W, PLAYER_H)) {
       if (y >= player.y) return false;
       // A low tunnel can take only part of the suspension travel.
@@ -212,14 +263,14 @@
         else clear = trial;
       }
       y = clear;
+      vy = 0;
     }
-    var speed = player.vy;
     // Static brake holds a parked crawler. A moving one trades horizontal
     // momentum for height; a crushing landing dissipates most lateral kick.
     if (drive || Math.abs(player.vx) > .5) {
       player.vx += slope * Math.min(impulse, Math.abs(player.vx) + 22);
     }
-    player.vy = Math.max(speed - impulse, Math.min(speed, slope * player.vx + give));
+    player.vy = vy;
     player.y = y;
     player.softSlope = slope;
     player.softLoad = bed.load;
@@ -263,7 +314,9 @@
     var front = rear === hull.n - 1 ? hull.n - 2 : hull.n - 1;
     var tilt = player.bodyTiltRender;
     treadPressure[0] = hull.x[front]; treadPressure[1] = hull.y[front];
-    treadPressure[2] = Math.min(1, .45 * player.softLoad + .55 * player.softPlow);
+    // The flatter nose stays in contact for more of the pass. Limit
+    // the extra shove so it rolls a low ridge ahead of the roller.
+    treadPressure[2] = Math.min(1, .45 * player.softLoad + .20 * player.softPlow);
     treadPressure[3] = impact;
     treadContact[0] = hull.x[rear]; treadContact[1] = hull.y[rear];
     treadContact[2] = Math.min(245, Math.abs(speed) / Math.cos(tilt));
