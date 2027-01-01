@@ -15,6 +15,14 @@ screens the lower trays can be out of view.
 Sell $150 of ore at the store to unlock the controls and the earth bin.
 Older valleys with the mill already open keep access.
 
+The gauges beside Fuel and Hull follow the rig. **Dirt** counts scoops
+on board and leaves out stored earth. **Tank** shows the shared capacity
+of all chambers. Water fills from the left in blue. The white mark shows
+how much water the sluice still needs. It moves after a partial transfer
+and disappears once the circuit has 30 L. The **Sluice** button shows
+the water in the high tank, so its level drops while water runs down the
+trays. On the grate the platform gauges take over.
+
 1. Drill or blast dirt and stone. The bin holds 36, 54, 80, 112, 164, 240 or
    360 scoops by cargo level. A full bin leaves extra earth behind. Ore has its
    own slots. The fuel pad leaves the bin alone. The store pays $2 per raw scoop.

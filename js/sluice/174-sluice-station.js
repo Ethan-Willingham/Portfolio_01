@@ -253,6 +253,12 @@
       else button.removeAttribute('aria-keyshortcuts');
     }
   }
+  // Both the platform and the field instruments follow the sight glass.
+  // Water out on the trays is still in the circuit, but not in this tank.
+  function sluiceHeadLitres() {
+    return paydirt.water===WASH_CAPACITY && washBed ?
+      Math.round(washBed.head*WASH_CAPACITY/WASH_RESERVE/10)/10 : paydirt.water/100;
+  }
   function sluiceStationRefresh() {
     var d=sluiceStationDOM;
     if (!d) return;
@@ -271,9 +277,7 @@
     var motion=b && b.clean ? (b.clean.close>=0?'Resetting':'Tipping') : 'Draining';
     var feeding=b && b.feeding, clean=p && !n && !ready;
     var running=paydirt.running && !error && !turning;
-    // The charge includes water on the trays. Read the actual tank here,
-    // just like the sight glass up on the grate.
-    var head=full && b ? Math.round(b.head*300/WASH_RESERVE)/10 : paydirt.water/100;
+    var head=sluiceHeadLitres();
     var available=!!siphon.tank[0] && !siphon.dump;
     sluiceReadGauge(d.miner,siphon.tank[0]/100,siphon.capacity/100,' L');
     sluiceReadGauge(d.tank,head,WASH_CAPACITY/100,' L');

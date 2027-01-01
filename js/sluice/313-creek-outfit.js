@@ -319,7 +319,7 @@
   function p3FieldBook() {
     var scoopTip=upgrades.scoopLevel?(isMobile?'Tap Scoop to swap tools.':'F swaps the drill and Scoop.'):
       !storeAvailable('scoop')?storePartHint('scoop','Scoop'):'The Workshop sells the Scoop for $'+shop.scoop[0]+'. '+(isMobile?'Tap Scoop':'Press F')+' to switch tools.';
-    var sluiceTip=millOpenForTrade()?'<h4>The sluice</h4><p>Scoop 30 L from a pond and land on the high grate left of town. '+
+    var sluiceTip=millOpenForTrade()?'<h4>The sluice</h4><p>Dirt tracks scoops on board. Tank shows the whole load. Scoop pond water until the blue reaches the white mark, then land on the high grate left of town. '+
       (isMobile?'Hold the fill button':'Hold P')+' to move water from the miner to the sluice. Watch the blue gauges. At 30 L, release and set the valve. '+
       (isMobile?'Tap Start water, then hold the dump button':'Tap P to start water, then hold P')+' to feed dirt. The amber gauge shows scoops left. Release to stop. Choose Clean out, then Collect. The pump reuses the water.</p>':'';
     if(!bathsOpenForTrade()&&!hollowsFound()&&!p3.oldTown)return '<div class="hc-pages starter"><article><small>First trips</small><h3>Follow the seam</h3>'+

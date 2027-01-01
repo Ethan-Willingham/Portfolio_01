@@ -248,6 +248,8 @@ async function land() {
   await ev('__paydirtSmoke.approach()');
   await waitFor('landing on deck','s.ground && s.onDeck');
   await until('document.getElementById("gm-sluice-panel")?.getClientRects().length','live controls');
+  await check('platform gauges replace the field readings',
+    '!document.querySelector("#hc-supplies").getClientRects().length && !document.querySelector("#hc-wash").getClientRects().length');
   await expect('landing keeps the mine active','!s.open && !s.paused && s.active && !document.getElementById("game-canvas").inert');
 }
 async function nativeReady() {
@@ -552,6 +554,12 @@ async function layouts(mobile,reference) {
 }
 async function layoutChecks() {
   await ev('__paydirtSmoke.openMill();__paydirtSmoke.supplies(3000,2000);__paydirtSmoke.seedStack(120,"froststone")');
+  await until('document.querySelector("#hc-miner").getAttribute("aria-valuenow")==="31"','filled miner');
+  await size(568,320,true);
+  await check('short landscape keeps four bars and an accessible sluice button',
+    `[...document.querySelectorAll('#hc-meters i')].filter(i=>i.offsetWidth>20 && i.offsetHeight>4).length===4 &&
+     document.querySelector('#hc-wash').offsetHeight>=44 && document.querySelector('#hc-dirt b').textContent==='0/36'`);
+  await size(844,390,true);
   await land();
   await transfer(on=>holdTouch(on,'#gm-sluice-transfer'),'finger');
   await dragValve(true,70);
@@ -611,6 +619,7 @@ try {
     await padChecks();
   } else {
   await check('fresh ordinary game has empty bulk inventory','!__paydirtSmoke.state().dev && __paydirtSmoke.state().used===0 && __paydirtSmoke.state().stored===0');
+  await check('starter rig has no locked instruments on the rail','document.querySelector("#hc-supplies").hidden && document.querySelector("#hc-wash").hidden');
   console.log('World material counts '+JSON.stringify(await ev('__paydirtSmoke.worldCounts()')));
   if(!diagnostic)await check('production water GPU is active','__paydirtSmoke.state().waterGPU');
   await key('p','KeyP');
@@ -648,6 +657,15 @@ try {
   await ev('__paydirtSmoke.supplies(3400);__paydirtSmoke.seedStack(44);__paydirtSmoke.seedStack(20,"froststone")');
   await key('p','KeyP');
   await expect('the fuel pad cannot unload or fill the sluice','!s.open && !s.onDeck && !s.model.pending && s.model.water===0 && s.used===36 && s.stored===64 && s.tank[0]===3400');
+  await until('document.querySelector("#hc-miner").getAttribute("aria-valuenow")==="35"','mixed tank reading');
+  await check('dirt excludes storage and uses its own full warning',
+    `document.querySelector('#hc-dirt.full b')?.textContent==='36/36' &&
+     document.querySelector('#hc-dbar').style.width==='100%' && !document.querySelector('#hc-cargo.lit')`);
+  await check('the miner separates water and oil, with a mark for the 30 L sluice',
+    `document.querySelector('#hc-chambers u').style.width==='21.25%' &&
+     document.querySelector('#hc-chambers u:nth-child(2)').style.width==='0.625%' &&
+     document.querySelector('#hc-waterMark:not([hidden])')?.style.left==='18.75%' &&
+     document.querySelector('#hc-water').textContent==='0/30 L'`);
   await land();
   await expect('the three trays start dry with the pump off',
     's.model.trays===3 && s.water===0 && s.model.running===false && !s.model.pending && !s.open');
@@ -708,6 +726,11 @@ try {
   await expect('the world clock advances while the sluice runs',`!s.open && s.played>${start.played}`);
   const returnedAtDock=await ev('__paydirtSmoke.dock();__paydirtSmoke.state().returned');
   await waitFor('the sluice keeps flowing while the rig is away',`s.returned>${returnedAtDock} && !s.onDeck`,flowTimeout);
+  await waitFor('the rail follows the running sluice and the remaining load',
+    `document.querySelector('#hc-washLabel').textContent==='Washing' &&
+     document.querySelector('#hc-waterMark').hidden && parseFloat(document.querySelector('#hc-wbar').style.width)>0 &&
+     document.querySelector('#hc-miner b').textContent==='5/160 L' &&
+     +document.querySelector('#hc-dirt').getAttribute('aria-valuenow')===s.used`);
   const inFlight=await state();
   assert.equal(inFlight.model.pending.status,'washing');
   assert.equal(inFlight.reserved,partial.reserved,'no auto-feed while away');

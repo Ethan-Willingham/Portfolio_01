@@ -121,7 +121,7 @@
   border-radius:6px;line-height:1.65;max-height:42vh;overflow:auto;min-width:196px;
   box-shadow:var(--sh);touch-action:pan-y;overscroll-behavior:contain;
 }
-#hc #hc-outdoors:has(#gm-sluice-panel:not([hidden])) :is(#hc-skirt,#hc-cue,#hc-wash) {display:none!important}
+#hc #hc-outdoors:has(#gm-sluice-panel:not([hidden])) :is(#hc-skirt,#hc-cue,#hc-wash,#hc-supplies) {display:none!important}
 #hc #gm-sluice-panel.low {bottom:calc((var(--rail) - 52px) / 2)}
 #hc #hc-outdoors:has(#gm-sluice-panel.low:not([hidden])) #hc-rail :is(.hc-instruments,nav) {display:none}
 @container (max-width:1100px) {

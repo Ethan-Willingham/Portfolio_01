@@ -16,9 +16,65 @@
 #hc #hc-rail:before,#hc #hc-rail:after{content:"";position:absolute;left:6px;top:9px;bottom:9px;width:7px;background:radial-gradient(circle,#927e5e 1px,#545751 2px,#0e1518 3px,transparent 3.5px) center top/7px 7px no-repeat,radial-gradient(circle,#927e5e 1px,#545751 2px,#0e1518 3px,transparent 3.5px) center bottom/7px 7px no-repeat}
 #hc #hc-rail:after{left:auto;right:6px}
 #hc .hc-instruments{padding-right:6px;display:flex;flex:1;min-width:min-content;justify-content:space-between;align-items:center;border-right:1px solid var(--l)}
-#hc .hc-gauges{flex:2;padding-right:1.2cqw}#hc .hc-gauges div{display:flex;align-items:center;gap:8px;font-size:11px;text-transform:uppercase;letter-spacing:.65px;color:var(--t)}#hc .hc-gauges div+div{margin-top:6px}#hc .hc-gauges b{color:var(--f);width:36px;text-align:right;font-size:12px}
-#hc .hc-gauges i{position:relative;display:block;flex:1;background:#11181b;height:9px;border:1px solid #61716f69;box-shadow:0 1px #ffffff10;border-radius:2px;overflow:hidden}
-#hc #hc-homeFuel{position:absolute;top:0;bottom:0;width:2px;transform:translateX(-2px);background:#fffcf0;box-shadow:0 0 0 1px #27383d}
+/* Reserve a single bay for both pairs. Its actual width changes with
+   the available town actions, zoom and the amount of equipment fitted. */
+#hc #hc-meters {
+  container:meters / inline-size;display:flex;flex:2;min-width:0;
+  padding-right:clamp(6px,1.1cqw,18px);gap:clamp(8px,1.6cqw,28px)
+}
+#hc .hc-gauges {flex:1;min-width:0}
+#hc #hc-supplies {flex:1.12}
+#hc .hc-gauges div {
+  display:flex;align-items:center;gap:8px;font-size:11px;
+  text-transform:uppercase;letter-spacing:.65px;color:var(--t)
+}
+#hc .hc-gauges div:not([hidden])+div {margin-top:6px}
+#hc .hc-gauges b {color:var(--f);width:4ch;text-align:right;font-size:12px;white-space:nowrap;letter-spacing:0}
+#hc #hc-supplies b {width:9ch}
+#hc #hc-supplies b span {white-space:inherit}
+#hc .hc-gauges i,#hc #hc-wash i {
+  position:relative;display:block;flex:1;background:#11181b;height:9px;
+  border:1px solid #61716f69;box-shadow:0 1px #ffffff10;border-radius:2px;overflow:hidden
+}
+#hc #hc-homeFuel,#hc #hc-waterMark {
+  position:absolute;top:0;bottom:0;width:2px;transform:translateX(-2px);
+  background:#fffcf0;box-shadow:0 0 0 1px #27383d
+}
+#hc #hc-waterMark {left:0;min-width:2px;transform:translateX(-1px);z-index:1}
+#hc #hc-dbar {background:repeating-linear-gradient(90deg,#edaa67 0 7px,#865634 7px 8px)}
+#hc #hc-chambers {display:flex}
+#hc #hc-chambers u {background:var(--fluid);flex:none}
+#hc #hc-chambers u:first-child {background-color:#8bdeff}
+#hc #hc-chambers u:nth-child(2) {background-color:#b28d68}
+#hc #hc-chambers:after {
+  content:"";position:absolute;inset:0;
+  background:repeating-linear-gradient(90deg,transparent 0 7px,#11212782 7px 8px)
+}
+#hc #hc-dirt.full b {color:#ffcc78}
+#hc #hc-miner.full b {color:#8bdeff}
+#hc #hc-meters:has(#hc-supplies:not([hidden])) {flex:4.5}
+@container meters (max-width:410px) {
+  #hc .hc-gauges div {gap:4px;letter-spacing:0;font-size:10px}
+  #hc .hc-gauges b {font-size:11px}
+}
+@container meters (max-width:304px) {
+  #hc .hc-gauges div {
+    display:grid;grid-template-columns:auto 1fr;gap:1px 3px;line-height:1;
+  }
+  #hc .hc-gauges div:not([hidden])+div {margin-top:4px}
+  #hc .hc-gauges i {grid-column:1/-1;grid-row:2;height:7px}
+  #hc .hc-gauges b,#hc #hc-supplies b {width:auto;line-height:1}
+}
+@container meters (max-width:185px) {
+  #hc #hc-supplies {flex:1.38}
+  #hc .hc-gauges div {font-size:9px;gap:1px}
+  #hc .hc-gauges b {font-size:10px;word-spacing:-2px}
+}
+@container meters (max-width:152px) {
+  #hc #hc-supplies {flex:1.12}
+  #hc #hc-supplies b span+span {display:none}
+  #hc .hc-gauges b {word-spacing:-5px}
+}
 #hc #hc-fuel.lit{color:#ff977a}
 #hc #hc-cue.fuel-warning{display:flex;color:#ffdcac;border-color:#e5a66888}
 #hc .hc-gauges u{display:block;height:100%;background:repeating-linear-gradient(90deg,var(--a) 0 7px,#776348 7px 8px)}#hc .hc-gauges #hc-hbar{background:repeating-linear-gradient(90deg,var(--g) 0 7px,#3e695e 7px 8px)}#hc .hc-gauges u.lit{background:#ff805b!important}
@@ -27,6 +83,35 @@
 #hc .hc-instruments b:not(.hc-gauges b){display:block;font-size:clamp(15px,1.46cqw,24px);margin-top:3px;white-space:nowrap}
 #hc nav{display:flex;gap:7px;align-items:center}#hc nav button,#hc #hc-bell{padding:0 1.05cqw;height:clamp(40px,calc(var(--rail) * .55),66px);background:var(--metal);border:1px solid #566163;box-shadow:var(--sh);font-size:clamp(11px,.99cqw,15px)}
 #hc nav button:hover,#hc #hc-bell:hover{filter:brightness(1.25)}
+#hc .hc-wash-face {
+  display:grid;grid-template-columns:7ch auto;gap:4px 8px;align-items:baseline;text-align:left
+}
+#hc #hc-water {
+  color:#8bdeff;font-size:12px;letter-spacing:0;min-width:10ch;text-align:right;white-space:nowrap
+}
+#hc #hc-wash i {grid-column:1/-1;height:7px}
+#hc #hc-wbar {display:block;height:100%;background:repeating-linear-gradient(90deg,#8bdeff 0 7px,#367591 7px 8px)}
+@container (max-width:1350px) {
+  #hc .hc-wash-face {grid-template-columns:auto;gap:1px;text-align:center}
+  #hc #hc-water {font-size:10px;text-align:center;line-height:1.1}
+  #hc #hc-cargo kbd {display:none}
+}
+@container (max-width:1040px) {
+  #hc nav kbd {display:none}
+  #hc nav button {gap:4px;padding-inline:7px}
+}
+@container (max-width:880px) {
+  #hc nav button {height:44px;gap:3px;padding:2px 6px;flex-direction:column;font-size:10px}
+  #hc #hc-wash svg {display:none}
+  #hc .hc-instruments b:not(.hc-gauges b) {font-size:13px}
+}
+@container (max-width:740px) {
+  #hc #hc-meters {gap:5px;padding-right:4px}
+  #hc #hc-water {min-width:9ch;letter-spacing:-.35px}
+  #hc .hc-instruments :is(#hc-depth,.hc-balance,#hc-cargo) {padding-inline:4px}
+  #hc .hc-instruments b:not(.hc-gauges b) {font-size:12px}
+  #hc #hc-load {word-spacing:-3px}
+}
 #hc :is(nav,.hc-group) button.lit,#hc #hc-bell{background:linear-gradient(#f6d79a,#d9a757);color:#2d2418;border-color:#ffe4aa}
 #hc button.lit svg,#hc button.lit kbd,#hc #hc-bell svg{color:#47331c;border-color:#926831}
 #hc #hc-skirt{position:absolute;left:17px;right:17px;bottom:calc(var(--rail) + 15px);display:flex;justify-content:space-between;align-items:end;gap:10px}
@@ -37,10 +122,10 @@
 #hc #hc-earned.lit{display:flex;align-items:center;gap:16px;animation:hc-prize 4s ease both}
 #hc #hc-earned svg{width:38px;height:38px;color:var(--g)}#hc #hc-earned b{font-size:18px}
 @keyframes hc-prize{0%{opacity:0;transform:translateY(22px)}10%,80%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-12px)}}
-@container (max-width:1170px){#hc .hc-instruments{border:0;padding:0}#hc nav button{gap:6px}#hc #hc-rail{padding:0 18px;gap:4px}#hc .hc-gauges{padding:0 8px}}
-@container (max-width:940px){#hc nav kbd,#hc #hc-inlet kbd{display:none}#hc nav button{font-size:11px}#hc #hc-cue{font-size:11px;padding:5px 12px}#hc .hc-gauges div{font-size:10px;gap:4px}#hc .hc-instruments small{font-size:9px;letter-spacing:0}}
-@container (max-width:800px){#hc nav button{height:40px;gap:3px;padding:2px 7px;flex-direction:column;font-size:10px}#hc .hc-i{width:15px;height:15px}#hc #hc-inlet button{font-size:11px;padding:0 7px;gap:4px}#hc #hc-skirt{left:9px;right:9px;bottom:calc(var(--rail) + 8px)}#hc #hc-tip{font-size:10px;padding:0 7px}#hc .hc-gauges i{display:none}#hc .hc-gauges{flex:1}#hc .hc-left,#hc .hc-right{top:7px;height:35px}#hc #hc-clock{font-size:10px}#hc #hc-hide,#hc #hc-weather{padding:0 8px}}
-@container (max-width:635px){#hc nav{gap:3px}#hc nav button{padding:3px 6px;font-size:9px}#hc #hc-cue{bottom:calc(var(--rail) + 47px);font-size:9px;padding:3px 7px}#hc #hc-tip{display:none}#hc #hc-rail{padding:0 12px}#hc .hc-gauges div{font-size:8px}#hc .hc-gauges b{font-size:10px;width:auto}#hc .hc-instruments b:not(.hc-gauges b){font-size:12px}}
+@container (max-width:1170px){#hc .hc-instruments{border:0;padding:0}#hc nav button{gap:6px}#hc #hc-rail{padding:0 18px;gap:4px}}
+@container (max-width:940px){#hc #hc-inlet kbd{display:none}#hc #hc-cue{font-size:11px;padding:5px 12px}#hc .hc-instruments small{font-size:9px;letter-spacing:0}}
+@container (max-width:800px){#hc .hc-i{width:15px;height:15px}#hc #hc-inlet button{font-size:11px;padding:0 7px;gap:4px}#hc #hc-skirt{left:9px;right:9px;bottom:calc(var(--rail) + 8px)}#hc #hc-tip{font-size:10px;padding:0 7px}#hc .hc-left,#hc .hc-right{top:7px;height:35px}#hc #hc-clock{font-size:10px}#hc #hc-hide,#hc #hc-weather{padding:0 8px}}
+@container (max-width:635px){#hc nav{gap:3px}#hc nav button{padding:3px 6px;font-size:9px}#hc #hc-cue{bottom:calc(var(--rail) + 47px);font-size:9px;padding:3px 7px}#hc #hc-tip{display:none}#hc #hc-rail{padding:0 12px}#hc .hc-instruments b:not(.hc-gauges b){font-size:12px}}
 #hc.mobile #hc-tip{display:none}#hc.mobile #hc-skirt{left:64px;right:86px}#hc.mobile #hc-inlet{max-width:100%}
 
 #hc #hc-earned{top:72px;right:22px;left:auto;translate:0 0}
@@ -288,8 +373,7 @@
 #hc #hc-cargo svg { width:23px; height:23px }
 #hc #hc-cargo small { white-space:nowrap; letter-spacing:.8px }
 #hc #hc-cargo.lit b { color:var(--a) }
-#hc #hc-cargo span { flex:none }
-@container (max-width:1260px) { #hc #hc-cargo kbd { display:none } }
+#hc #hc-cargo span { flex:none; min-width:36px }
 @container (max-width:1040px) { #hc #hc-cargo svg { display:none } }
 @container (max-width:635px) { #hc #hc-cargo small { letter-spacing:0 } }
 
@@ -711,7 +795,6 @@
 #hc #hc-rail nav span {line-height:1.1}
 @container(max-width:980px) {
   #hc.mobile:not(.inside) #hc-wind {display:none}
-  #hc.mobile .hc-gauges {padding:0 6px}
   #hc.mobile #hc-inlet button {font-size:11px;padding:0 5px}
   #hc.mobile #hc-inlet button .hc-i {display:none}
   #hc.mobile #hc-inlet #hc-cold .hc-i {display:inline;width:19px;height:19px}
@@ -725,9 +808,6 @@
   #hc.mobile:not(.inside) #hc-clock {font-size:11px}
   #hc.mobile #hc-inlet button {padding-inline:3px}
   #hc.mobile :is(#hc-cue,#hc-tip,#hc-finds:not(.by-rig)) {font-size:11px;padding:4px 5px}
-  #hc.mobile .hc-gauges {padding:0 4px}
-  #hc.mobile .hc-gauges div {font-size:10px;letter-spacing:0;justify-content:space-between}
-  #hc.mobile .hc-gauges b {font-size:11px}
   #hc.mobile .hc-instruments b:not(.hc-gauges b) {font-size:12px}
 }
 @container(max-width:660px) {
@@ -753,16 +833,18 @@
 @container(max-width:525px) {
   #hc.mobile:not(.inside) #hc-game {margin-inline:54px}
   #hc.mobile #hc-count {font-size:12px}
-  #hc.mobile #hc-rail {padding-inline:4px;gap:2px}
-  #hc.mobile .hc-gauges {padding:0 3px 0 0}
-  #hc.mobile .hc-instruments :is(#hc-depth,.hc-balance,#hc-cargo) {padding-inline:3px}
-  #hc.mobile #hc-rail:before,#hc.mobile #hc-rail:after {display:none}
-  #hc.mobile #hc-rail nav {gap:2px}
-  #hc.mobile #hc-rail nav button {font-size:9px;padding-inline:2px}
-  #hc.mobile .hc-instruments b:not(.hc-gauges b) {font-size:11px}
   #hc.mobile :is(#hc-cue,#hc-tip,#hc-finds:not(.by-rig)) {font-size:10px;padding:3px}
 }
 
+@container (max-width:610px) {
+  #hc #hc-game #hc-rail {padding-inline:4px;gap:2px}
+  #hc #hc-game #hc-rail:before,#hc #hc-game #hc-rail:after {display:none}
+  #hc #hc-game #hc-rail nav {gap:2px}
+  #hc #hc-game #hc-rail nav button {font-size:9px;padding-inline:2px}
+  #hc #hc-game .hc-instruments b:not(.hc-gauges b) {font-size:11px}
+  #hc #hc-water {font-size:9px}
+  #hc .hc-instruments :is(#hc-depth,.hc-balance,#hc-cargo) {padding-inline:3px}
+}
 /* A narrow desktop already reserves two instrument rows. */
 @container(max-width:539px) {
   #hc:not(.mobile) #hc-rail {flex-direction:column;justify-content:center;gap:9px}

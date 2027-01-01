@@ -40,6 +40,17 @@
   function p3Btn(id,label,icon,key,title) {
     return '<button type="button" data-hc="'+id+'" id="hc-'+id+'" title="'+(title||label)+'">'+(icon?p3Icon(icon):'')+'<span>'+label+'</span>'+(key?'<kbd>'+key+'</kbd>':'')+'</button>';
   }
+  function p3SupplyGauges() {
+    // All chambers share one tank. Keep water first so its edge can be
+    // compared with the mark even when a different chamber is selected.
+    var chambers=liquidCatalog.map(function(liquid){
+      return '<u style="--fluid:'+liquid.color+'"></u>';
+    }).join('');
+    return '<div class="hc-gauges" id="hc-supplies" hidden>'+
+      '<div id="hc-dirt" role="meter" aria-label="Dirt bin">Dirt<i><u id="hc-dbar"></u></i><b><span></span><span></span></b></div>'+
+      '<div id="hc-miner" role="meter" aria-label="Miner tank">Tank<i id="hc-chambers">'+chambers+
+      '<span id="hc-waterMark" hidden></span></i><b><span></span><span></span> L</b></div></div>';
+  }
   function p3Build() {
     if(p3UI)return;
     var root=document.createElement('div');root.id='hc';
@@ -52,12 +63,16 @@
       '<button id="hc-minimap" data-hc="valley" aria-label="Open valley map" aria-haspopup="dialog" aria-keyshortcuts="m" title="Open valley map (M)" hidden>'+
       '<canvas aria-hidden="true"></canvas><span></span><kbd>M</kbd>'+p3Icon('expand')+'</button>'+
       '<div id="hc-rail">'+
-      '<div class="hc-instruments">'+
+      '<div class="hc-instruments"><div id="hc-meters">'+
       '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u><span id="hc-homeFuel" hidden></span></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
+      p3SupplyGauges()+'</div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
       '<div class="hc-balance"><small>Cash</small><b id="hc-cash"></b></div>'+
       '<button id="hc-cargo" data-hc="cargo" title="Inspect cargo [I]" aria-haspopup="dialog" aria-keyshortcuts="i">'+p3Icon('cargo')+'<span><small>Cargo</small><b id="hc-load"></b></span><kbd>I</kbd></button></div>'+
-      '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Store','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
+      '<nav><button type="button" id="hc-wash" data-hc="wash" aria-keyshortcuts="P">'+p3Icon('mark')+
+      '<span class="hc-wash-face"><span id="hc-washLabel">Sluice</span><small id="hc-water"></small>'+
+      '<i><u id="hc-wbar"></u></i></span><kbd>P</kbd></button>'+
+      p3Btn('rig','Store','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
@@ -270,6 +285,53 @@
   }
   function p3Text(el,s){s=String(s);if(el.textContent!==s)el.textContent=s;}
   function p3Lit(b,flag) {if(b.classList.contains('lit')!==!!flag)b.classList.toggle('lit',!!flag);}
+  function p3Litres(n) {
+    // Never round a partial fill up to a full tank or a usable 30 L.
+    return n>0 && n<100 ? '<1' : String(Math.floor(n/100));
+  }
+  function p3ReadLoad(row,now,max,reading,description) {
+    if(row.title===description)return;
+    row.title=description;
+    row.setAttribute('aria-valuenow',now);
+    row.setAttribute('aria-valuemax',max);
+    row.setAttribute('aria-valuetext',description);
+    row.classList.toggle('full',now>=max);
+    p3Text(row.lastChild.firstChild,reading);
+    p3Text(row.lastChild.lastElementChild,'/'+max);
+  }
+  function p3SupplyReadings(a,bulk,limit,total) {
+    var mill=!a.wash.hidden,capacity=siphon.capacity;
+    a.supplies.hidden=!(mill || upgrades.scoopLevel || p3.pump || total);
+    if(a.supplies.hidden)return;
+    a.dirt.hidden=!mill;
+    var needed=mill ? WASH_CAPACITY-paydirt.water : 0;
+    if(mill){
+      var stored=paydirtStored(),head=sluiceHeadLitres(),max=WASH_CAPACITY/100;
+      p3ReadLoad(a.dirt,bulk,limit,bulk,bulk+' / '+limit+' scoops aboard');
+      a.dbar.style.width=Math.min(100,bulk*100/limit)+'%';
+      var label=paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):'Sluice';
+      p3Text(a.washLabel,label);
+      p3Text(a.water,head+'/'+max+' L');
+      a.wbar.style.width=head*100/max+'%';
+      var info=(paydirt.pending?label+' · ':'')+'Sluice tank '+head+' / '+max+' L'+(stored?' · '+stored+' scoops stored':'');
+      if(a.wash.title!==info){
+        a.wash.title=info;
+        a.wash.setAttribute('aria-label',info);
+      }
+      p3Lit(a.wash,!!(bulk || stored || paydirt.pending)&&sluiceStationCanOpen());
+    }
+    var contents=[];
+    for(var i=0;i<liquidCatalog.length;i++){
+      var amount=siphon.tank[i]||0;
+      a.chambers.children[i].style.width=amount*100/capacity+'%';
+      if(amount)contents.push(liquidCatalog[i].name+' '+amount/100+' L');
+    }
+    a.waterMark.hidden=!needed;
+    if(needed)a.waterMark.style.left=needed*100/capacity+'%';
+    p3ReadLoad(a.miner,total/100,capacity/100,p3Litres(total),
+      total/100+' / '+capacity/100+' L aboard'+(contents.length?' · '+contents.join(' · '):'')+
+      (needed?' · White mark at '+needed/100+' L of water for the sluice':''));
+  }
   function p3ShowShell(){
     if(!p3UI)return;
     var el=p3El.earned;
@@ -571,21 +633,19 @@
     var d=Math.floor((player.y+PLAYER_H-SKY_ROWS*TILE+.1)/TILE);
     p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');p3Text(a.depth.lastChild,(d<-1?-d:Math.max(0,d))+' m');
     var used=cargoUsed();
-    var bulk=paydirtUsed(),limit=paydirtCapacity();
+    var bulk=paydirtUsed(),limit=paydirtCapacity(),total=siphonTotal();
+    p3SupplyReadings(a,bulk,limit,total);
     p3Text(a.load,used+' / '+maxCargo);
     var loadValue=cargo.reduce(function(n,unit){return n+cargoUnitValue(unit);},0);
     p3Text(a.load.previousElementSibling,'Cargo'+(loadValue&&loadValue<10000&&viewW>800?'  '+cargoPrice(loadValue):''));
     a.cargo.title=used+' / '+maxCargo+' ore slots'+(millOpenForTrade()?'  ·  '+bulk+' / '+limit+' scoops':'');
     p3Lit(a.rig,!!(cargo.length||oilGallons));
     p3Text(a.rig.querySelector('span'),cargo.length||oilGallons?'Sell ore':'Store');
-    p3Lit(a.cargo,used>=maxCargo || bulk>=limit);
-    var count=paydirtStored()+paydirtUsed();
-    p3Text(a.wash.querySelector('span'),paydirt.pending?(paydirt.pending.status==='ready'?'Collect':'Washing'):bulk&&player.y>SKY_ROWS*TILE?'Dirt '+bulk+'/'+limit:'Sluice'+(count?(isMobile?' ':' · ')+count:''));
-    p3Lit(a.wash,!!(count || paydirt.pending)&&sluiceStationCanOpen());
+    p3Lit(a.cargo,used>=maxCargo);
     var waiting=bathGuests.filter(function(g){return !g.paid;}).length;
     p3Lit(a.bath,waiting>0);p3Text(a.bath.querySelector('span'),'Baths'+(waiting?(isMobile?' ':' · ')+waiting:''));
     p3Lit(a.scoop,siphon.equipped);p3Lit(a.jet,p3Jet.armed);p3Lit(a.cold,p3Jet.cooling);
-    a.scoop.hidden=!upgrades.scoopLevel&&!atStoreCounter()&&!siphonTotal()&&!siphon.passenger&&!p3Jet.armed&&!(player.waterFrac>.02);
+    a.scoop.hidden=!upgrades.scoopLevel&&!atStoreCounter()&&!total&&!siphon.passenger&&!p3Jet.armed&&!(player.waterFrac>.02);
     p3Text(a.scoop.querySelector('span'),upgrades.scoopLevel?'Scoop':'Scoop $'+shop.scoop[0]);
     a.scoop.title=upgrades.scoopLevel?(siphon.equipped?'Switch back to the drill':'Swap the drill for the Scoop'):siphonShopHint();
     a.gate.hidden=!millOpenForTrade()||!p3AtGate()||!p3.cistern;
@@ -593,10 +653,10 @@
     p3Lit(a.gate,p3Gate);
     a.jet.hidden=!p3.pump;a.cold.hidden=!(p3.pump>=2 && p3Jet.armed);
     a.line.hidden=!p3.recall||d<1;a.line.disabled=p3.hold>0;
-    a.dump.hidden=!upgrades.scoopLevel||!(siphonTotal()||siphon.passenger);
-    a.tank.hidden=!(siphonTotal()||siphon.equipped||p3Jet.armed);
+    a.dump.hidden=!upgrades.scoopLevel||!(total||siphon.passenger);
+    a.tank.hidden=!(total||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
-    p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+Math.ceil(siphon.tank[siphon.selected]/100)+' L');
+    p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+p3Litres(siphon.tank[siphon.selected])+' L');
     var bearing=p3.signal?pearlBearing():'';a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
     var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.instruction,str);
