@@ -116,7 +116,7 @@ Same rule as BUILDING_STYLE §9: subtle, slow, mostly still.
 | Drift particles (Stage 6a — snow, dust, embers, sparkles) | Slow vertical drift + tiny lateral wobble | Per-biome speed |
 | Weather clouds (§15) | Slow horizontal drift on `surfaceWind`; shape held (morph off by default) | Far layer slower than near; never faster than the player |
 | Precipitation (§15) | Rain streaks fall fast + wind-skewed; snow drifts slow with lateral wobble | Per precip type |
-| Lightning (§15) | Abrupt above-ground flash + fast decay, occasional double-strike | Every ~4–12 s, storm mood only |
+| Lightning (§15) | Surface flash with spill down open shafts + fast decay, occasional double-strike | Every ~4–12 s, storm mood only |
 | Sky gradient | Stage 5 only — atmospheric-scattering driven by `timeT` and sun elevation. Slow seconds-scale transitions, bucketed rebuilds (~0.5° elevation per bucket) | |
 | Sun + moon transit (Stage 5c) | Slow arc across the sky | One full cycle per day/night cycle (default ~10 min real time) |
 | Mountains | None (static silhouette only) | The moon-side rim direction is allowed to *change with sun position* in Stage 5c but the silhouette geometry never animates |
@@ -607,7 +607,7 @@ existing snow into wall flows and returning eddies; it does not add decorative
 snow particles. The snow surface follows every moved or removed particle.
 See [PARTICLE_SNOW.md](PARTICLE_SNOW.md) for physics, limits and acceptance checks.
 
-**Storms.** Coverage→1, dark clouds, heavy precip, and lightning (`SKY.lightningFlash`, additive, fast decay, occasional double-strike). The flash fades through the last half tile of air and stops at ground level, even over an open shaft.
+**Storms.** Coverage→1, dark clouds, heavy precip, and lightning (`SKY.lightningFlash`, additive, fast decay, occasional double-strike). The sky flash fades through the last half tile of air. Open shafts carry a softer glow down at most eight tiles. Light loses strength faster around bends and stops at rock. Each strike samples the water collision grid near the camera and reuses a small image for the fade and any second pulse.
 
 **The one deliberate bible deviation — and why.** Clouds are *smooth-upscaled*, not pure-hash dithered like the §6 sky gradient. The brief was "gorgeous, don't skimp, overdone" — the smooth upscale matches the live GL sky (also upscaled) and is what makes the clouds read as voluminous rather than as the chunky device-pixel noise §6/§12 warns about. The compensating discipline: clouds stay inside the §3 *Sky* value band, well away from the gameplay plane; they fade with altitude; and the single bright value-pop (`cloudSunHi`, the sunlit midday face) is treated like the one allowed snow-cap pop in §3. If a perf/low-detail pass is ever needed, `weatherTune.softness` plus a dither toggle are the levers to add.
 

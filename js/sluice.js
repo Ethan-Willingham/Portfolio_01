@@ -72,7 +72,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.34.0';
+  var GAME_VERSION = 'v33.34.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -50503,7 +50503,8 @@
 
 
 
-    if (!PERF_DISABLE_WEATHER && (worldTop < surfaceY || precipActive > 0 || worldRainEnabled)) {
+    if (!PERF_DISABLE_WEATHER && (worldTop < surfaceY || precipActive > 0 || worldRainEnabled ||
+        (weather.flash > 0.003 && worldTop < surfaceY + FLASH_DEPTH * TILE))) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       drawWeatherPrecip(canvas.width, canvas.height);
     }
@@ -57088,22 +57089,76 @@
   var _wLastHi = null, _wLastSh = null, cloudRecolorCursor = 0;
 
 
+
+
+  var FLASH_DEPTH = 8, shaftFlash = null;
+  function drawShaftFlash(cw, ws, groundPx, tint) {
+    var step = TILE / 3, rows = FLASH_DEPTH * 3;
+
+
+    var left = Math.floor(cam.x / (TILE * 8)) * 8 - 6;
+    var w = (Math.ceil(cw / (ws * TILE * 8)) * 8 + 20) * 3;
+    var m = shaftFlash;
+    if (!m || m.canvas.width !== w) {
+      var layer = document.createElement('canvas');
+      layer.width = w; layer.height = rows + 2;
+      var g = layer.getContext('2d');
+      m = shaftFlash = {canvas:layer, ctx:g, pixels:g.createImageData(w, rows + 2),
+        solid:new Uint8Array(w * rows), strike:-1};
+    }
+    if (m.strike !== weather.strikes || m.left !== left) {
+      m.strike = weather.strikes; m.left = left; m.visible = false;
+      liquidWorldSolidGrid(m.solid, left * TILE + step / 2, SKY_ROWS * TILE + step / 2, step, w, rows);
+      var p = m.pixels.data;
+      for (var y = 0; y < rows; y++) {
+
+
+        var side = 0, lit = false, i, a;
+        for (i = y * w; i < (y + 1) * w; i++) {
+          a = (i + w) * 4 + 3;
+          var down = y ? p[a - 4 * w] * 0.88 - 1 : 150;
+          side = m.solid[i] ? 0 : Math.max(down, side * 0.7) | 0;
+          p[a - 3] = tint[0]; p[a - 2] = tint[1]; p[a - 1] = tint[2]; p[a] = side;
+        }
+        side = 0;
+        for (i--; i >= y * w; i--) {
+          a = (i + w) * 4 + 3;
+          side = m.solid[i] ? 0 : Math.max(p[a], side * 0.7) | 0;
+          p[a] = side;
+          if (side) lit = true;
+        }
+        if (!lit) {
+          p.fill(0, (y + 2) * w * 4);
+          break;
+        }
+        m.visible = true;
+      }
+      if (m.visible) m.ctx.putImageData(m.pixels, 0, 0);
+    }
+    if (!m.visible) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(m.canvas, (left * TILE - cam.x) * ws, groundPx - step * 1.5 * ws,
+      w * step * ws, m.canvas.height * step * ws);
+  }
+
+
   function drawWeatherPrecip(cw, ch) {
     if (!weatherTune.enabled || PERF_DISABLE_WEATHER) return;
     var wp = weatherPalette();
     var ws = dpr * worldScale;
-
-
-    if (weather.flash > 0.003 && cam.y < SKY_ROWS * TILE) {
+    if (weather.flash > 0.003 && cam.y < (SKY_ROWS + FLASH_DEPTH) * TILE) {
       var groundPx = (SKY_ROWS * TILE - cam.y) * ws;
-      var flash = ctx.createLinearGradient(0, groundPx - TILE * 0.5 * ws, 0, groundPx);
-      flash.addColorStop(0, wRGBA(wp.flash, 1));
-      flash.addColorStop(1, wRGBA(wp.flash, 0));
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = Math.min(0.85, weather.flash * 0.6);
-      ctx.fillStyle = flash;
-      ctx.fillRect(0, 0, cw, Math.min(ch, groundPx));
+      if (groundPx > 0) {
+        var flash = ctx.createLinearGradient(0, groundPx - TILE * 0.5 * ws, 0, groundPx);
+        flash.addColorStop(0, wRGBA(wp.flash, 1));
+        flash.addColorStop(1, wRGBA(wp.flash, 0));
+        ctx.fillStyle = flash;
+        ctx.fillRect(0, 0, cw, Math.min(ch, groundPx));
+      }
+      if (groundPx < ch + TILE * ws / 3) drawShaftFlash(cw, ws, groundPx, wp.flash);
       ctx.restore();
     }
     if (worldRainEnabled) { drawParticleRain(); if (worldSnowEnabled) drawSnowflakes(); return; }
@@ -65015,7 +65070,7 @@
     rainStreak:     '#bacee8',  // rain streak — far/thin
     rainStreakFg:   '#cedef4',  // rain streak — near/fat
     snowFlake:      '#ecf2fa',  // snow flake
-    lightningFlash: '#96aad2',  // above-ground lightning flash tint
+    lightningFlash: '#96aad2',  // lightning tint for the sky and open shafts
 
 
 

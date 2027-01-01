@@ -377,8 +377,19 @@ assert(Math.abs(reverse(30) - reverse(60)) < 1e-8);
 console.log('Cloud self-shadow, directional light, overlapping layers and wind response passed.');
 
 // A strike can coincide with rain following the rig into a shaft.
-const flashes = [];
-let rainDraws = 0;
+const flashes = [], shafts = [];
+c.ctx.drawImage = (...args) => shafts.push(args);
+let rainDraws = 0, scans = 0, open = true;
+c.cam.x = 0;
+c.liquidWorldSolidGrid = (out, x0, y0, step, w, h) => {
+  scans++;
+  for (let i = 0; i < out.length; i++) {
+    const col = Math.floor((x0 + i % w * step) / c.TILE);
+    const row = Math.floor((y0 + Math.floor(i / w) * step) / c.TILE) - c.SKY_ROWS;
+    // A shaft, an elbow beneath a roof and an isolated pocket to the left.
+    out[i] = (open && col === 3) || (row === 2 && (col === 1 || col === 4 || col === 5)) ? 0 : 1;
+  }
+};
 Object.assign(c, {worldRainEnabled:true, worldSnowEnabled:false, dpr:2, worldScale:1.25,
   drawParticleRain:() => rainDraws++});
 c.ctx.fillRect = (...rect) => flashes.push(rect);
@@ -388,5 +399,26 @@ for (const y of [ground - 400, ground - 80, ground, ground + 500]) {
   c.cam.y = y;
   c.drawWeatherPrecip(960, 680);
 }
-assert.deepEqual(flashes, [[0, 0, 960, 680], [0, 0, 960, 200]], 'Lightning stops at the projected surface');
+assert.deepEqual(flashes, [[0, 0, 960, 680], [0, 0, 960, 200]], 'The broad sky flash stops at the projected surface');
 assert.equal(rainDraws, 4, 'Underground rain still draws independently of lightning');
+
+assert.equal(scans, 1, 'One light map serves the strike as the surface scrolls out of view');
+const [mask, left, top, width, height] = shafts.at(-1);
+function spill(col, row) {
+  const scale = c.TILE * c.dpr * c.worldScale;
+  const x = Math.floor(((col + .5) * scale - left) * mask.width / width);
+  const y = Math.floor(((row + .5) * scale - top) * mask.height / height);
+  return mask.pixels[(y * mask.width + x) * 4 + 3];
+}
+assert(spill(3, 0) > spill(3, 2) && spill(3, 2) > spill(4, 2));
+assert(spill(4, 2) > spill(5, 2) && spill(5, 2) > 0, 'A weaker flash reaches around a bend');
+assert.equal(spill(1, 2) + spill(2, 2), 0, 'Rock and the sealed pocket stay dark');
+const layers = shafts.length;
+c.weather.strikes++;
+c.drawWeatherPrecip(960, 680);
+assert.equal(scans, 1, 'A deep view never samples terrain for lightning');
+open = false;
+c.cam.y = ground;
+c.drawWeatherPrecip(960, 680);
+assert.equal(scans, 2);
+assert.equal(shafts.length, layers, 'A new strike respects a closed entrance');

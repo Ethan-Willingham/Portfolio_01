@@ -116,7 +116,7 @@
     rainStreak:     '#bacee8',  // rain streak — far/thin
     rainStreakFg:   '#cedef4',  // rain streak — near/fat
     snowFlake:      '#ecf2fa',  // snow flake
-    lightningFlash: '#96aad2',  // above-ground lightning flash tint
+    lightningFlash: '#96aad2',  // lightning tint for the sky and open shafts
 
     // Deep-space 5-stop palette — mirrors the surface stops above but
     // pulled toward near-black with almost no vertical variation.
