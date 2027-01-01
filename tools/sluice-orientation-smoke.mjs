@@ -74,6 +74,15 @@ async function checkMobileFit(label) {
   })()`);
   check(label, fit);
 }
+async function checkCash(view) {
+  check(view + ' shows cash between depth and cargo on the bottom rail', await ev(`(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const rail = rect('#hc-rail'), cash = rect('#hc-cash');
+    return cash.width > 0 && Math.abs(rail.bottom - rect('#hc').bottom) < 1 &&
+      cash.top >= rail.top && cash.bottom <= rail.bottom &&
+      cash.left >= rect('#hc-depth').right && cash.right <= rect('#hc-cargo').left;
+  })()`));
+}
 async function screenshot(name) {
   const r = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
   const file = path.join(out, name + '.png');
@@ -150,9 +159,11 @@ try {
   const noon = await game('timeOfDay');
   await sleep(700);
   check('rotation to landscape starts normal play', await game('!mobileLandscapeBlocked && gameRafId!==0 && timeOfDay>'+noon+' && !SluiceAudio.sfxStatus().paused') && await ev("document.getElementById('gm-rotate-screen').hidden && !document.getElementById('game-canvas').inert"));
-  check('first landscape view labels Full screen without covering cash', await ev(`(() => {
+  await checkCash('landscape phone');
+  check('first landscape view labels Full screen clear of the instruments', await ev(`(() => {
     const label=document.querySelector('.gm-full-label').getBoundingClientRect();
-    return label.width>0 && document.querySelector('.hc-right').getBoundingClientRect().right<label.left;
+    return label.width>0 && document.querySelector('.hc-left').getBoundingClientRect().right<label.left &&
+      document.querySelector('.hc-right').getBoundingClientRect().right<label.left;
   })()`));
   // Emulate an iPhone tab with toolbar space reserved and no element
   // fullscreen. Dispatch a real touch drag, then simulate the viewport gain
@@ -287,6 +298,7 @@ try {
   check('iPad keeps its native fullscreen control', await ev(`!document.getElementById('gm-fullscreen-btn').hidden &&
     !document.querySelector('.gm-full-label').getBoundingClientRect().width && document.getElementById('gm-screen-help-btn').hidden`));
   check('landscape iPad plays normally', await game('!mobileLandscapeBlocked && gameRafId!==0'));
+  await checkCash('landscape iPad');
 
   await send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await send('Network.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', platform: 'MacIntel' });
@@ -296,5 +308,6 @@ try {
   const desktopTime = await game('timeOfDay');
   await sleep(500);
   check('narrow desktop remains playable in portrait-shaped windows', await game('!isMobile && !mobileLandscapeBlocked && timeOfDay>'+desktopTime) && await ev("document.getElementById('gm-rotate-screen').hidden"));
+  await checkCash('narrow desktop');
   check('no browser exceptions', errors.length === 0);
 } finally { cleanup(); }

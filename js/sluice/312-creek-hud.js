@@ -46,7 +46,7 @@
       '<div id="hc-game">'+
       '<div class="hc-left hc-group"><button data-hc="weather" id="hc-weather" title="Wind, sky and weather"><i id="hc-sun"></i><span id="hc-clock"></span><span id="hc-wind"></span></button>'+p3Btn('hide','','eye','', 'Hide instruments (H)')+
       (isMobile?p3Btn('zoom','','zoom','','Zoom in'):'')+'</div>'+
-      '<div class="hc-right hc-group"><b id="hc-cash"></b><button id="hc-stock" data-hc="stock" title="Restock coal or spring water"></button><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
+      '<div id="hc-shells" class="hc-right hc-group"><button id="hc-stock" data-hc="stock" title="Restock coal or spring water"></button><button data-hc="rig" title="Shed shells unlock special tools">'+p3Icon('shell')+'<strong id="hc-count"></strong></button></div>'+
       '<div id="hc-outdoors">'+
       '<button id="hc-minimap" data-hc="valley" aria-label="Open valley map" aria-haspopup="dialog" aria-keyshortcuts="m" title="Open valley map (M)" hidden>'+
       '<canvas aria-hidden="true"></canvas><span></span><kbd>M</kbd>'+p3Icon('expand')+'</button>'+
@@ -54,6 +54,7 @@
       '<div class="hc-instruments">'+
       '<div class="hc-gauges"><div>Fuel <i><u id="hc-fbar"></u><span id="hc-homeFuel" hidden></span></i><b id="hc-fuel"></b></div><div>Hull <i><u id="hc-hbar"></u></i><b id="hc-hull"></b></div></div>'+
       '<div id="hc-depth"><small>Depth</small><b></b></div>'+
+      '<div class="hc-balance"><small>Cash</small><b id="hc-cash"></b></div>'+
       '<button id="hc-cargo" data-hc="cargo" title="Inspect cargo [I]" aria-haspopup="dialog" aria-keyshortcuts="i">'+p3Icon('cargo')+'<span><small>Cargo</small><b id="hc-load"></b></span><kbd>I</kbd></button></div>'+
       '<nav>'+p3Btn('wash','Sluice','mark','P')+p3Btn('rig','Store','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
@@ -421,7 +422,7 @@
     var atStore=atStoreCounter();
     a.rig.hidden=!atStore;
     a.count.parentNode.disabled=!bathMode&&!atStore;
-    a.count.parentNode.hidden=!bathMode&&!bathsOpenForTrade()&&!p3.shells;
+    a.shells.hidden=!bathMode&&!bathsOpenForTrade()&&!p3.shells;
     a.outdoors.hidden=bathMode;a.warm.hidden=!bathMode;
     var height=Math.max(52,Math.round(consoleHeight()));
     if(p3UI.style.getPropertyValue('--rail')!==height+'px') p3UI.style.setProperty('--rail',height+'px');

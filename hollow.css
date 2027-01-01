@@ -9,19 +9,21 @@
 #hc .hc-group,#hc-tip,#hc-cue{display:flex;align-items:center;background:var(--bg);border:1px solid #657071;border-radius:6px;box-shadow:var(--sh);overflow:hidden}
 #hc .hc-group :is(button,b)+button{border-left:1px solid var(--l)}
 #hc :is(.hc-left,.hc-right){position:absolute;top:13px;height:42px}#hc .hc-left{left:66px}#hc .hc-right{right:66px}
-#hc #hc-cash{padding:0 15px;color:var(--a);font-size:18px}#hc #hc-count{font-size:16px}#hc .hc-right svg,#hc .hc-left #hc-hide svg{color:var(--g)}
+#hc:not(.inside) .hc-right button{border-left:0}
+#hc #hc-count{font-size:16px}#hc .hc-right svg,#hc .hc-left #hc-hide svg{color:var(--g)}
 #hc #hc-clock{white-space:pre}#hc #hc-weather{font-size:12px}
 #hc #hc-rail{position:absolute;inset:auto 0 0;height:var(--rail);padding:0 clamp(12px,2cqw,38px);display:flex;align-items:center;justify-content:space-between;gap:1.45cqw;background:radial-gradient(circle at center,#50636126,transparent),linear-gradient(180deg,#415155 0,#243237 4%,#141f25 100%);border:1px solid #515955;border-top:3px solid #968266;box-shadow:0 -2px #171918,0 -6px 20px #03070879,inset 0 2px #0b1519,inset 0 -4px #0c1518;pointer-events:auto}
 #hc #hc-rail:before,#hc #hc-rail:after{content:"";position:absolute;left:6px;top:9px;bottom:9px;width:7px;background:radial-gradient(circle,#927e5e 1px,#545751 2px,#0e1518 3px,transparent 3.5px) center top/7px 7px no-repeat,radial-gradient(circle,#927e5e 1px,#545751 2px,#0e1518 3px,transparent 3.5px) center bottom/7px 7px no-repeat}
 #hc #hc-rail:after{left:auto;right:6px}
-#hc .hc-instruments{padding-right:6px;display:flex;flex:1;min-width:0;justify-content:space-between;align-items:center;border-right:1px solid var(--l)}
-#hc .hc-gauges{width:46%;padding-right:1.2cqw}#hc .hc-gauges div{display:flex;align-items:center;gap:8px;font-size:11px;text-transform:uppercase;letter-spacing:.65px;color:var(--t)}#hc .hc-gauges div+div{margin-top:6px}#hc .hc-gauges b{color:var(--f);width:36px;text-align:right;font-size:12px}
+#hc .hc-instruments{padding-right:6px;display:flex;flex:1;min-width:min-content;justify-content:space-between;align-items:center;border-right:1px solid var(--l)}
+#hc .hc-gauges{flex:2;padding-right:1.2cqw}#hc .hc-gauges div{display:flex;align-items:center;gap:8px;font-size:11px;text-transform:uppercase;letter-spacing:.65px;color:var(--t)}#hc .hc-gauges div+div{margin-top:6px}#hc .hc-gauges b{color:var(--f);width:36px;text-align:right;font-size:12px}
 #hc .hc-gauges i{position:relative;display:block;flex:1;background:#11181b;height:9px;border:1px solid #61716f69;box-shadow:0 1px #ffffff10;border-radius:2px;overflow:hidden}
 #hc #hc-homeFuel{position:absolute;top:0;bottom:0;width:2px;transform:translateX(-2px);background:#fffcf0;box-shadow:0 0 0 1px #27383d}
 #hc #hc-fuel.lit{color:#ff977a}
 #hc #hc-cue.fuel-warning{display:flex;color:#ffdcac;border-color:#e5a66888}
 #hc .hc-gauges u{display:block;height:100%;background:repeating-linear-gradient(90deg,var(--a) 0 7px,#776348 7px 8px)}#hc .hc-gauges #hc-hbar{background:repeating-linear-gradient(90deg,var(--g) 0 7px,#3e695e 7px 8px)}#hc .hc-gauges u.lit{background:#ff805b!important}
-#hc :is(#hc-depth,#hc-cargo){text-align:left;display:block;width:26%;padding:2px 1.1cqw;border-left:1px solid var(--l);border-radius:0}
+#hc :is(#hc-depth,.hc-balance,#hc-cargo){text-align:left;display:block;flex:1;padding:2px 1.1cqw;border-left:1px solid var(--l);border-radius:0}
+#hc .hc-balance #hc-cash{color:var(--a)}
 #hc .hc-instruments b:not(.hc-gauges b){display:block;font-size:clamp(15px,1.46cqw,24px);margin-top:3px;white-space:nowrap}
 #hc nav{display:flex;gap:7px;align-items:center}#hc nav button,#hc #hc-bell{padding:0 1.05cqw;height:clamp(40px,calc(var(--rail) * .55),66px);background:var(--metal);border:1px solid #566163;box-shadow:var(--sh);font-size:clamp(11px,.99cqw,15px)}
 #hc nav button:hover,#hc #hc-bell:hover{filter:brightness(1.25)}
@@ -37,7 +39,7 @@
 @keyframes hc-prize{0%{opacity:0;transform:translateY(22px)}10%,80%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-12px)}}
 @container (max-width:1170px){#hc .hc-instruments{border:0;padding:0}#hc nav button{gap:6px}#hc #hc-rail{padding:0 18px;gap:4px}#hc .hc-gauges{padding:0 8px}}
 @container (max-width:940px){#hc nav kbd,#hc #hc-inlet kbd{display:none}#hc nav button{font-size:11px}#hc #hc-cue{font-size:11px;padding:5px 12px}#hc .hc-gauges div{font-size:10px;gap:4px}#hc .hc-instruments small{font-size:9px;letter-spacing:0}}
-@container (max-width:800px){#hc nav button{height:40px;gap:3px;padding:2px 7px;flex-direction:column;font-size:10px}#hc .hc-i{width:15px;height:15px}#hc #hc-inlet button{font-size:11px;padding:0 7px;gap:4px}#hc #hc-skirt{left:9px;right:9px;bottom:calc(var(--rail) + 8px)}#hc #hc-tip{font-size:10px;padding:0 7px}#hc .hc-gauges i{display:none}#hc .hc-gauges{width:34%}#hc :is(#hc-depth,#hc-cargo){width:33%}#hc .hc-left,#hc .hc-right{top:7px;height:35px}#hc #hc-cash{font-size:14px;padding:0 9px}#hc #hc-clock{font-size:10px}#hc #hc-hide,#hc #hc-weather{padding:0 8px}}
+@container (max-width:800px){#hc nav button{height:40px;gap:3px;padding:2px 7px;flex-direction:column;font-size:10px}#hc .hc-i{width:15px;height:15px}#hc #hc-inlet button{font-size:11px;padding:0 7px;gap:4px}#hc #hc-skirt{left:9px;right:9px;bottom:calc(var(--rail) + 8px)}#hc #hc-tip{font-size:10px;padding:0 7px}#hc .hc-gauges i{display:none}#hc .hc-gauges{flex:1}#hc .hc-left,#hc .hc-right{top:7px;height:35px}#hc #hc-clock{font-size:10px}#hc #hc-hide,#hc #hc-weather{padding:0 8px}}
 @container (max-width:635px){#hc nav{gap:3px}#hc nav button{padding:3px 6px;font-size:9px}#hc #hc-cue{bottom:calc(var(--rail) + 47px);font-size:9px;padding:3px 7px}#hc #hc-tip{display:none}#hc #hc-rail{padding:0 12px}#hc .hc-gauges div{font-size:8px}#hc .hc-gauges b{font-size:10px;width:auto}#hc .hc-instruments b:not(.hc-gauges b){font-size:12px}}
 #hc.mobile #hc-tip{display:none}#hc.mobile #hc-skirt{left:64px;right:86px}#hc.mobile #hc-inlet{max-width:100%}
 
@@ -71,7 +73,7 @@
 #hc .hc-window.weather{width:min(545px,96cqw)}#hc .hc-front{padding:28px;overflow:auto}
 #hc .hc-front div{display:flex;gap:10px;margin-top:22px}#hc .hc-front button{padding:20px 6px;flex:1;flex-direction:column;gap:16px}#hc .hc-front button svg{width:32px;height:32px}
 @container(max-width:790px){#hc .hc-list button{font-size:12px;gap:6px;padding:8px}#hc .hc-window header,#hc .hc-window footer{padding:7px 10px;gap:8px}#hc .hc-window header>svg{margin-right:-4px}#hc .hc-window h2,#hc .hc-window h3{font-size:21px}#hc .hc-window p{font-size:13px}#hc article{padding:15px 14px}#hc .hc-plate{height:98px}#hc .hc-list b{font-size:10px}#hc .hc-window footer button{font-size:11px;gap:6px}#hc .hc-window footer kbd{display:none}}
-@container(max-width:560px){#hc .hc-pages{display:block}#hc .hc-list button{display:block;padding:7px}#hc .hc-list b{display:block;margin-top:2px}#hc .hc-list .hc-i,#hc .hc-list small,#hc .hc-window footer>span,#hc #hc-clock,#hc #hc-sun,#hc .hc-gauges{display:none}#hc #hc-weather:after{content:'Sky'}#hc #hc-depth,#hc #hc-cargo{width:48%}#hc .hc-window h2{font-size:16px}#hc .hc-window header span{font-size:13px}#hc #hc-desk{padding:8px}#hc .hc-window footer button{padding:0 7px}#hc .hc-window footer svg{display:none}}
+@container(max-width:560px){#hc .hc-pages{display:block}#hc .hc-list button{display:block;padding:7px}#hc .hc-list b{display:block;margin-top:2px}#hc .hc-list .hc-i,#hc .hc-list small,#hc .hc-window footer>span,#hc #hc-clock,#hc #hc-sun{display:none}#hc #hc-weather:after{content:'Sky'}#hc .hc-window h2{font-size:16px}#hc .hc-window header span{font-size:13px}#hc #hc-desk{padding:8px}#hc .hc-window footer button{padding:0 7px}#hc .hc-window footer svg{display:none}}
 @media(max-height:480px){#hc #hc-cue{display:none}#hc #hc-desk{padding:7px}#hc .hc-window header,#hc .hc-window footer{padding:5px 12px}#hc .hc-window button{min-height:30px}#hc .hc-plate{display:none}#hc .hc-window article{padding:10px 16px}#hc .hc-window h3{font-size:20px}#hc .hc-window .hc-buy{padding:7px;font-size:13px}#hc .hc-window .hc-stat{margin:6px 0}#hc .hc-window .over{display:none}}
 
 
@@ -151,7 +153,7 @@
   font-family:"Trebuchet MS",Verdana,sans-serif;z-index:12
 }
 #hc #hc-warm {position:absolute;inset:auto 0 0;pointer-events:auto}
-#hc #hc-stock,#hc.inside #hc-cash {display:none}
+#hc #hc-stock {display:none}
 #hc.inside #hc-stock {display:flex;font-weight:700;font-size:16px;color:#ffd583}
 #hc.inside .hc-right {top:6px;height:44px;border:1px solid var(--brass);background:var(--metal);border-radius:8px}
 #hc.inside .hc-right button {height:44px;min-width:46px}
@@ -241,7 +243,7 @@
 
 /* Cargo hatch and specimen scale. Only the stack wells scroll. */
 #hc #hc-cargo {
-  min-height:44px; display:flex; text-align:left; justify-content:center;
+  min-height:44px; display:flex; flex:1.4; text-align:left; justify-content:center;
   gap:clamp(5px,.78cqw,14px); padding:0 4px; border-radius:4px;
   border:1px solid #71807b85; background:linear-gradient(#2c3c3e,#182529);
   box-shadow:var(--sh);
@@ -669,10 +671,11 @@
 #hc.mobile #hc-inlet #hc-air.lit svg {color:#3d2d18}
 #hc.mobile #hc-rail {padding-block:0}
 #hc.mobile #hc-rail nav button {height:clamp(44px,calc(var(--rail) * .55),66px)}
-#hc.mobile #hc-rail nav span {white-space:nowrap}
+#hc.mobile:not(.inside) #hc-game #hc-cargo {min-width:max-content}
+#hc #hc-rail nav span {line-height:1.1}
 @container(max-width:980px) {
   #hc.mobile:not(.inside) #hc-wind {display:none}
-  #hc.mobile .hc-gauges {display:block;padding:0 6px}
+  #hc.mobile .hc-gauges {padding:0 6px}
   #hc.mobile #hc-inlet button {font-size:11px;padding:0 5px}
   #hc.mobile #hc-inlet button .hc-i {display:none}
   #hc.mobile #hc-inlet #hc-cold .hc-i {display:inline;width:19px;height:19px}
@@ -686,7 +689,7 @@
   #hc.mobile:not(.inside) #hc-clock {font-size:11px}
   #hc.mobile #hc-inlet button {padding-inline:3px}
   #hc.mobile :is(#hc-cue,#hc-tip,#hc-finds:not(.by-rig)) {font-size:11px;padding:4px 5px}
-  #hc.mobile .hc-gauges {width:auto;min-width:82px;padding:0 4px}
+  #hc.mobile .hc-gauges {padding:0 4px}
   #hc.mobile .hc-gauges div {font-size:10px;letter-spacing:0;justify-content:space-between}
   #hc.mobile .hc-gauges b {font-size:11px}
   #hc.mobile .hc-instruments b:not(.hc-gauges b) {font-size:12px}
@@ -698,8 +701,7 @@
   #hc.mobile #hc-inlet button {font-size:10px;padding-inline:2px}
   #hc.mobile #hc-rail {padding-inline:12px}
   #hc.mobile #hc-rail nav button {font-size:10px;padding-inline:5px}
-  #hc.mobile .hc-instruments #hc-depth {width:auto;flex:1}
-  #hc.mobile .hc-instruments #hc-cargo {width:auto;min-width:60px;flex:1}
+  #hc.mobile .hc-instruments #hc-cargo {flex:1}
   #hc.mobile #hc-finds:not(.by-rig) em {display:none}
 }
 /* On the shortest phones wrap above the ITEMS key as well, without
@@ -714,15 +716,21 @@
 }
 @container(max-width:525px) {
   #hc.mobile:not(.inside) #hc-game {margin-inline:54px}
-  #hc.mobile:not(.inside) #hc-cash {font-size:12px;padding-inline:5px}
   #hc.mobile #hc-count {font-size:12px}
-  #hc.mobile #hc-rail {padding-inline:6px}
+  #hc.mobile #hc-rail {padding-inline:4px;gap:2px}
+  #hc.mobile .hc-gauges {padding:0 3px 0 0}
+  #hc.mobile .hc-instruments :is(#hc-depth,.hc-balance,#hc-cargo) {padding-inline:3px}
   #hc.mobile #hc-rail:before,#hc.mobile #hc-rail:after {display:none}
   #hc.mobile #hc-rail nav {gap:2px}
-  #hc.mobile #hc-rail nav button {font-size:9px;padding-inline:3px}
-  #hc.mobile .hc-instruments #hc-cargo {min-width:49px}
+  #hc.mobile #hc-rail nav button {font-size:9px;padding-inline:2px}
   #hc.mobile .hc-instruments b:not(.hc-gauges b) {font-size:11px}
   #hc.mobile :is(#hc-cue,#hc-tip,#hc-finds:not(.by-rig)) {font-size:10px;padding:3px}
+}
+
+/* A narrow desktop already reserves two instrument rows. */
+@container(max-width:539px) {
+  #hc:not(.mobile) #hc-rail {flex-direction:column;justify-content:center;gap:9px}
+  #hc:not(.mobile) .hc-instruments {width:100%;flex:none}
 }
 
 /* Depot scale. Keep the quantity and the offer together while the bins scroll. */
