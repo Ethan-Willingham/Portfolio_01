@@ -1373,12 +1373,15 @@ ladder).
 
 Below Tier 5 the engine cutoff is separate from the top of the arc.
 `lunarThinAir` in 082 blends over the last five metres of powered range.
-With the engines off, gravity falls to one eighth, steering acceleration
-to 38% and horizontal friction to 5%. Hover damping drops out so the rig
-falls through the apex. The cutoff keeps the incoming velocity, and a
-second press can queue the catch. A braking distance below 128 m bounds
-exceptional impulses from water or blasts. Check the four arcs with
-`node tools/sluice-moon-check.mjs`.
+At the cutoff, an unpowered rig retains 45% gravity, 38% steering acceleration
+and 5% horizontal friction. Hover damping drops out. At ordinary climb
+speeds, the time above cutoff ranges from 0.97 to 1.53 seconds.
+Held thrust relights 0.75 m below cutoff, without the usual tap impulse.
+The next powered climb can recover up to 22% of the braking energy from
+the speed at ignition (capped at 500 px/s) over its final 3 m. Releasing
+thrust clears that boost. A braking distance below 128 m bounds exceptional
+impulses from water or blasts. Run `node tools/sluice-moon-check.mjs` to
+check held bounces and deeper dives at 20, 60 and 120 Hz.
 
 ## 6.4 Bomb physics · grep `BOMB PHYSICS` · tier `live` (the `bombs` gm group)
 

@@ -66,7 +66,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.40.1';
+  var GAME_VERSION = 'v33.41.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -30619,7 +30619,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 
-    if (player.edgeMoveU && player.fuel > 0) {
+
+
+    if (player.edgeMoveU && !player.coastPeak && player.fuel > 0) {
       var tapTargetVy = player.vy - TAP_IMPULSE_DELTA;
       if (tapTargetVy < TAP_IMPULSE_FLOOR) tapTargetVy = TAP_IMPULSE_FLOOR;
       if (tapTargetVy < player.vy) {
@@ -30636,6 +30638,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
     var jetHeld = moveU && player.fuel > 0;
+    var rebound = lunarReboundThrust(jetHeld);
     if (jetHeld && !player._thrustWas) player.fx.igniteN++;
     player._thrustWas = jetHeld;
     if (jetHeld) {
@@ -30659,6 +30662,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         _flyCatchK = 1 + (flyTune.catch - 1) * _ck;
       }
       var force = flyTune.climbForce * getBoosterThrustMult() * player.thrustSpool * headroom * _flyCatchK;
+      force += rebound * player.thrustSpool;
 
 
 
@@ -31752,7 +31756,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function lunarLaunchReady() { return upgrades.boosterLevel===shop.booster.length; }
 
 
-  var LUNAR_COAST_GRAVITY=1/8;
+  var LUNAR_COAST_GRAVITY=.45;
+  var LUNAR_RELIGHT=.75, LUNAR_REBOUND_RANGE=3;
   function lunarCeiling() {
     return LUNAR_START+(LUNAR_CROSSING-LUNAR_START)*(upgrades.boosterLevel||1)/shop.booster.length;
   }
@@ -31762,30 +31767,43 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     return lunarEase(1+(altitude-lunarCeiling())/5);
   }
   function lunarLiftAllowed(held) {
-    if (!held || lunarLaunchReady()) {
+    var alt=lunarAltitude();
+    if (alt<=LUNAR_START || lunarLaunchReady()) {
       player.liftCutoff=false;
+      player.coastPeak=0;
       return held;
     }
 
 
-    if (player.liftCutoff) return false;
-    if (lunarAltitude()<lunarCeiling()) return true;
-    if (player.lastMoveU) {
+    var depth=lunarCeiling()-alt;
+    if (depth<=0) {
+      if (!player.coastPeak && p3Watch) showMsg('Tier '+shop.booster.length+' lift engines required to escape the atmosphere.',true);
       player.liftCutoff=true;
-      if (p3Watch) showMsg('Tier '+shop.booster.length+' lift engines required to escape the atmosphere.',true);
+      player.coastPeak=Math.max(player.coastPeak||0,alt);
+    } else if (depth>=LUNAR_RELIGHT) {
+      player.liftCutoff=false;
+      if (depth>18) player.coastPeak=0;
     }
-    return false;
+    return held && !player.liftCutoff;
+  }
+  function lunarReboundThrust(firing) {
+
+
+
+    if (!firing || !player.coastPeak) {
+      player.reboundThrust=0;
+      return 0;
+    }
+    if (!player._thrustWas) {
+      var speed=Math.max(0,Math.min(500,player.vy));
+      player.reboundThrust=.22*speed*speed/(2*LUNAR_REBOUND_RANGE*TILE);
+    }
+    return player.vy<=0 && lunarAltitude()>=lunarCeiling()-LUNAR_REBOUND_RANGE ?
+      player.reboundThrust||0 : 0;
   }
   function lunarLimitClimb(dt) {
     var alt=lunarAltitude();
-    if (alt<=LUNAR_START || lunarLaunchReady()) {
-      player.coastPeak=0;
-      return;
-    }
-    var above=alt-lunarCeiling();
-    if (above>=0) player.coastPeak=Math.max(player.coastPeak||0,alt);
-    else if (above<-20 || player.thrusting) player.coastPeak=0;
-    if (player.vy>=0 || dt<=0) return;
+    if (alt<=LUNAR_START || lunarLaunchReady() || player.vy>=0 || dt<=0) return;
 
 
     var room=Math.max(0,(LUNAR_CROSSING-1-alt)*TILE);
@@ -53884,7 +53902,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     var edge=.315, suborbital=!lunarActive && !lunarLaunchReady();
     if (suborbital) {
       var rise=lunarAltitude()-lunarCeiling();
-      p=edge*(1-Math.exp(-p/edge))+.20*lunarEase((rise+4)/9)+.10*lunarEase((rise-4)/9);
+      p=edge*(1-Math.exp(-p/edge))+.16*lunarEase((rise+7)/10)+.11*lunarEase((rise-.5)/5);
     }
     lunarBakeRate = Math.max(p - lunarBakeP, lunarBakeRate * 0.95); lunarBakeP = p;
 
@@ -55253,7 +55271,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
   function drawLunarCoastWake() {
-    if (!player.coastPeak || player.vy<=100 || combatReduceMotion || PERF_DISABLE_ROCKET ||
+    if (!player.coastPeak || player.thrusting || player.vy<=100 || combatReduceMotion || PERF_DISABLE_ROCKET ||
         (window.SluiceOptions && window.SluiceOptions.lowFlash)) return;
     var depth=lunarCeiling()-lunarAltitude();
     var heat=.54*lunarEase((player.vy-100)/360)*lunarEase((depth+3)/8)*lunarEase((16-depth)/8);
@@ -91730,15 +91748,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       if(!lunarLaunchReady()){
         if(player.coastPeak){
           p3Guide='lift';
-          if(player.vy<0)return 'Coasting. Steer left or right.';
-          if(player.liftCutoff)return 'Release thrust, then hold to brake.';
-          return lunarLift()?'Engines ready for the descent.':'Hold thrust to brake on the way down.';
+          return 'Dip lower, then thrust to bounce higher.';
         }
         if(alt>=lunarCeiling()-14){
           p3Guide='lift';
           return 'Only Tier '+shop.booster.length+' can escape the atmosphere.';
         }
-        if(player.liftCutoff)return 'Release thrust, then press again to brake.';
         return '';
       }
       if(!p3.hints)return '';
@@ -91992,7 +92007,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     p3Lit(a.fbar,low);p3Lit(a.fuel,low);
     p3Lit(a.hbar,hull<30);p3Lit(a.hull,hull<30);
     var d=Math.floor((player.y+PLAYER_H-SKY_ROWS*TILE+.1)/TILE);
-    p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');p3Text(a.depth.lastChild,(d<-1?-d:Math.max(0,d))+' m');
+
+    var bouncing=d<-1 && player.coastPeak;
+    p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');
+    p3Text(a.depth.lastChild,(bouncing?lunarAltitude().toFixed(1):d<-1?-d:Math.max(0,d))+' m');
     var used=cargoUsed();
     var bulk=paydirtUsed(),limit=paydirtCapacity(),total=siphonTotal();
     p3SupplyReadings(a,bulk,limit,total);
@@ -92024,8 +92042,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     a.lift.hidden=p3Guide!=='lift';
     a.cue.classList.toggle('lift-limit',!a.lift.hidden);
     if(!a.lift.hidden){
-
-      var label=player.coastPeak && player.vy>=0?'Peak '+Math.ceil(player.coastPeak-.1/TILE)+' m':'Lift engines '+upgrades.boosterLevel+'/'+shop.booster.length;
+      var label=bouncing?'Peak '+Math.max(player.coastPeak,lunarAltitude()).toFixed(1)+' m':'Lift engines '+upgrades.boosterLevel+'/'+shop.booster.length;
       p3Text(a.lift,label);
       a.lift.style.setProperty('--lift',100*upgrades.boosterLevel/shop.booster.length+'%');
     }

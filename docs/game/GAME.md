@@ -69,10 +69,11 @@ and touch purchases and reload the saved rig.
 
 Only Tier 5 Lift engines reach the Moon. Install them in the Workshop and
 climb to 128 m. Lower tiers lose thrust at 64, 80, 96 and 112 m.
-Momentum carries the rig higher before gravity brings it back. Steer
-sideways to drift, then release and hold thrust again to catch the fall
-as the engines come back in range. Existing saves on the Moon can finish
-the trip with any engines.
+Momentum carries the rig a little higher before gravity brings it back.
+Keep holding thrust for small bounces as the engines catch again.
+For a higher bounce, let go, drop a few metres and hold thrust again.
+The display keeps your highest point until you leave the upper atmosphere.
+Existing saves on the Moon can finish the trip with any engines.
 
 The Moon shares the rig's fuel tank. Driving, drilling and firing the jets
 use fuel. Coasting and waiting are free. At 15% the gauge turns amber.

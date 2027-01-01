@@ -380,15 +380,12 @@
       if(!lunarLaunchReady()){
         if(player.coastPeak){
           p3Guide='lift';
-          if(player.vy<0)return 'Coasting. Steer left or right.';
-          if(player.liftCutoff)return 'Release thrust, then hold to brake.';
-          return lunarLift()?'Engines ready for the descent.':'Hold thrust to brake on the way down.';
+          return 'Dip lower, then thrust to bounce higher.';
         }
         if(alt>=lunarCeiling()-14){
           p3Guide='lift';
           return 'Only Tier '+shop.booster.length+' can escape the atmosphere.';
         }
-        if(player.liftCutoff)return 'Release thrust, then press again to brake.';
         return '';
       }
       if(!p3.hints)return '';
@@ -642,7 +639,10 @@
     p3Lit(a.fbar,low);p3Lit(a.fuel,low);
     p3Lit(a.hbar,hull<30);p3Lit(a.hull,hull<30);
     var d=Math.floor((player.y+PLAYER_H-SKY_ROWS*TILE+.1)/TILE);
-    p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');p3Text(a.depth.lastChild,(d<-1?-d:Math.max(0,d))+' m');
+    // A well-timed dive can beat the previous peak by less than a metre.
+    var bouncing=d<-1 && player.coastPeak;
+    p3Text(a.depth.firstChild,d<-1?'Altitude':'Depth');
+    p3Text(a.depth.lastChild,(bouncing?lunarAltitude().toFixed(1):d<-1?-d:Math.max(0,d))+' m');
     var used=cargoUsed();
     var bulk=paydirtUsed(),limit=paydirtCapacity(),total=siphonTotal();
     p3SupplyReadings(a,bulk,limit,total);
@@ -674,8 +674,7 @@
     a.lift.hidden=p3Guide!=='lift';
     a.cue.classList.toggle('lift-limit',!a.lift.hidden);
     if(!a.lift.hidden){
-      // Match the altitude gauge, including its tenth-pixel tile tolerance.
-      var label=player.coastPeak && player.vy>=0?'Peak '+Math.ceil(player.coastPeak-.1/TILE)+' m':'Lift engines '+upgrades.boosterLevel+'/'+shop.booster.length;
+      var label=bouncing?'Peak '+Math.max(player.coastPeak,lunarAltitude()).toFixed(1)+' m':'Lift engines '+upgrades.boosterLevel+'/'+shop.booster.length;
       p3Text(a.lift,label);
       a.lift.style.setProperty('--lift',100*upgrades.boosterLevel/shop.booster.length+'%');
     }

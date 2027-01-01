@@ -17,7 +17,8 @@
   function lunarLaunchReady() { return upgrades.boosterLevel===shop.booster.length; }
   // The ceiling is the last metre of powered climb. Above it the rig
   // keeps its launch velocity and falls back along a low-gravity arc.
-  var LUNAR_COAST_GRAVITY=1/8;
+  var LUNAR_COAST_GRAVITY=.45;
+  var LUNAR_RELIGHT=.75, LUNAR_REBOUND_RANGE=3;
   function lunarCeiling() {
     return LUNAR_START+(LUNAR_CROSSING-LUNAR_START)*(upgrades.boosterLevel||1)/shop.booster.length;
   }
@@ -27,30 +28,43 @@
     return lunarEase(1+(altitude-lunarCeiling())/5);
   }
   function lunarLiftAllowed(held) {
-    if (!held || lunarLaunchReady()) {
+    var alt=lunarAltitude();
+    if (alt<=LUNAR_START || lunarLaunchReady()) {
       player.liftCutoff=false;
+      player.coastPeak=0;
       return held;
     }
-    // Cut only the original launch hold. A new press in thin air can
-    // wait for ignition on the way down, without spending fuel up here.
-    if (player.liftCutoff) return false;
-    if (lunarAltitude()<lunarCeiling()) return true;
-    if (player.lastMoveU) {
+    // The engine breathes again a little below the cutoff. Keeping the
+    // two crossings separate prevents chatter even if Up stays held.
+    var depth=lunarCeiling()-alt;
+    if (depth<=0) {
+      if (!player.coastPeak && p3Watch) showMsg('Tier '+shop.booster.length+' lift engines required to escape the atmosphere.',true);
       player.liftCutoff=true;
-      if (p3Watch) showMsg('Tier '+shop.booster.length+' lift engines required to escape the atmosphere.',true);
+      player.coastPeak=Math.max(player.coastPeak||0,alt);
+    } else if (depth>=LUNAR_RELIGHT) {
+      player.liftCutoff=false;
+      if (depth>18) player.coastPeak=0;
     }
-    return false;
+    return held && !player.liftCutoff;
+  }
+  function lunarReboundThrust(firing) {
+    // Recover a fraction of the braking energy on this burn only.
+    // Work per unit mass is acceleration times distance. Spread it over
+    // the last few metres of climb instead of reversing velocity on tap.
+    if (!firing || !player.coastPeak) {
+      player.reboundThrust=0;
+      return 0;
+    }
+    if (!player._thrustWas) {
+      var speed=Math.max(0,Math.min(500,player.vy));
+      player.reboundThrust=.22*speed*speed/(2*LUNAR_REBOUND_RANGE*TILE);
+    }
+    return player.vy<=0 && lunarAltitude()>=lunarCeiling()-LUNAR_REBOUND_RANGE ?
+      player.reboundThrust||0 : 0;
   }
   function lunarLimitClimb(dt) {
     var alt=lunarAltitude();
-    if (alt<=LUNAR_START || lunarLaunchReady()) {
-      player.coastPeak=0;
-      return;
-    }
-    var above=alt-lunarCeiling();
-    if (above>=0) player.coastPeak=Math.max(player.coastPeak||0,alt);
-    else if (above<-20 || player.thrusting) player.coastPeak=0;
-    if (player.vy>=0 || dt<=0) return;
+    if (alt<=LUNAR_START || lunarLaunchReady() || player.vy>=0 || dt<=0) return;
     // Leave normal arcs alone. Only an exceptional impulse (e.g. a tank
     // dump) needs a braking distance to keep it this side of orbit.
     var room=Math.max(0,(LUNAR_CROSSING-1-alt)*TILE);

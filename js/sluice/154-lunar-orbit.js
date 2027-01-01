@@ -116,7 +116,7 @@
   // A fast return heats the leading edge as the air thickens. Braking
   // early dissipates the glow. No heat or damage enters the mine.
   function drawLunarCoastWake() {
-    if (!player.coastPeak || player.vy<=100 || combatReduceMotion || PERF_DISABLE_ROCKET ||
+    if (!player.coastPeak || player.thrusting || player.vy<=100 || combatReduceMotion || PERF_DISABLE_ROCKET ||
         (window.SluiceOptions && window.SluiceOptions.lowFlash)) return;
     var depth=lunarCeiling()-lunarAltitude();
     var heat=.54*lunarEase((player.vy-100)/360)*lunarEase((depth+3)/8)*lunarEase((16-depth)/8);

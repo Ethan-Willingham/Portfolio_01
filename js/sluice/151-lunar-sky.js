@@ -461,7 +461,7 @@
     var edge=.315, suborbital=!lunarActive && !lunarLaunchReady();
     if (suborbital) {
       var rise=lunarAltitude()-lunarCeiling();
-      p=edge*(1-Math.exp(-p/edge))+.20*lunarEase((rise+4)/9)+.10*lunarEase((rise-4)/9);
+      p=edge*(1-Math.exp(-p/edge))+.16*lunarEase((rise+7)/10)+.11*lunarEase((rise-.5)/5);
     }
     lunarBakeRate = Math.max(p - lunarBakeP, lunarBakeRate * 0.95); lunarBakeP = p;
     // One bake at a time, in the order the climb needs them, so landing only

@@ -8,7 +8,7 @@ const game = vm.createContext({
   atob, btoa, keys:{}, dpad:{}, window:{}, cam:{x:0,y:0}, viewW:1280, viewH:720, worldScale:1,
   performance, isMobile:false, combatReduceMotion:false, PERF_DISABLE_ROCKET:false, devMode:false,
   p3Watch:false, p3:{hints:false},
-  maxFuel:135, reserveFuel:2, player:{fuel:120,hull:72,renderX:629,renderY:347}, upgrades:{drillLevel:1,boosterLevel:1},
+  maxFuel:135, reserveFuel:2, player:{fuel:120,hull:72,renderX:629,renderY:347,fx:{igniteN:0}}, upgrades:{drillLevel:1,boosterLevel:1},
   p3Jet:{}, siphon:{}, p4Fan:{}, p3UI:null, gamePaused:false, mobileLandscapeBlocked:false, canvas:{style:{}},
   recordLandingImpact:noop, cargoManifestClearInput:noop, resetFlightBank:noop, resetLandingFeedback:noop, devWaterStop:noop,
   surfaceSlimeGrabEnd:noop, siphonStop:noop, saveNow:noop, drillSfx:noop, sfxPlay:noop, showMsg:noop, p3Burst:noop
@@ -18,10 +18,12 @@ vm.runInContext(read('020-state').match(/var shop = \{[^]*?\n  \};/)[0],game);
 vm.runInContext(read('020-state').match(/var flyTune = \{[^]*?\n  \};/)[0],game);
 vm.runInContext(read('040-init-resize-resolution').match(/var BOOST_THRUST_MULT = [^]*?function getUndergroundClimbSpeed\([^]*?\n  \}/)[0],game);
 const flight=read('080-update-camera');
-vm.runInContext(`function coastStep(dt){
-  var thinAir=lunarThinAir(),moveU=false;
-  ${flight.match(/var HOVER_SETTLE_BAND = [^]*?var APEX_EASING_FACTOR = [^;]+;/)[0]}
-  ${flight.slice(flight.indexOf('var gravScale = 1 - flyTune'),flight.indexOf('// 5. Visual bank'))}
+vm.runInContext(`function coastStep(dt,held){
+  var thinAir=lunarThinAir(),moveU=lunarLiftAllowed(held),nmzShear=null;
+  player.edgeMoveU=moveU && !player.lastMoveU;
+  player.lastMoveU=moveU;
+  ${flight.slice(flight.indexOf('var THRUST_SPOOL_RISE'),flight.indexOf('var undergroundNow'))}
+  ${flight.slice(flight.indexOf('// 1. Tap impulse:'),flight.indexOf('// 5. Visual bank'))}
   lunarLimitClimb(dt);
   player.y+=player.vy*dt;
 }`,game);
@@ -60,10 +62,11 @@ for (let level=1;level<lastTier;level++) {
   game.player.lastMoveU=true;
   assert.equal(game.lunarLiftAllowed(true),false);
   game.player.lastMoveU=false;
-  height(limit-15);
-  assert.equal(game.lunarLiftAllowed(true),false,'no repeated ignition on a held input');
+  height(limit-.25);
   game.lunarLiftAllowed(false);
-  assert.equal(game.lunarLiftAllowed(true),true,'a fresh press brakes the fall');
+  assert.equal(game.lunarLiftAllowed(true),false,'tapping cannot bypass the return distance');
+  height(limit-1);
+  assert.equal(game.lunarLiftAllowed(true),true,'held lift catches on reentry');
   // The launch speed, not a timer, determines the high point. Compare
   // the actual unpowered integrator to v²/2g and the round trip to 2v/g.
   const speed=game.getUndergroundClimbSpeed(),g=game.flyTune.gravity*game.LUNAR_COAST_GRAVITY;
@@ -80,12 +83,41 @@ for (let level=1;level<lastTier;level++) {
       const rise=game.player.coastPeak-limit;
       assert.ok(Math.abs(rise-launch*launch/(2*g*game.TILE))<.24);
       assert.ok(Math.abs(ticks/hz-2*launch/g)<.06 && game.player.vy>0);
-      assert.equal(game.lunarLiftAllowed(true),true,'a queued press catches on descent');
       if (hz===60 && launch===speed) {
-        assert.ok(rise>lastPeak && rise>4 && game.player.coastPeak<game.LUNAR_CROSSING);
+        assert.ok(rise>lastPeak && ticks/hz<1.6 && game.player.coastPeak<game.LUNAR_CROSSING);
         lastPeak=rise;
       }
     }
+    // Use the same starting speed and input for all but the depth at
+    // which the pilot catches the fall. Track the actual second apex.
+    function bounce(drop) {
+      height(limit);
+      const rig=game.player;
+      Object.assign(rig,{vy:-speed,thrustSpool:0,coastPeak:0,lastMoveU:true,_thrustWas:true,fuel:120});
+      let catches=0, previous=false, peak=0, held=drop===0;
+      for (let i=0;i<10*hz;i++) {
+        const depth=limit-game.lunarAltitude(), fuel=rig.fuel;
+        if (depth>=drop) held=true;
+        game.coastStep(1/hz,held);
+        if (depth<=0) {
+          assert.equal(rig.thrusting,false);
+          assert.equal(rig.fuel,fuel,'coasting is free');
+        }
+        if (!previous && rig.thrusting) {
+          assert.ok(depth>=game.LUNAR_RELIGHT);
+          catches++;
+        }
+        previous=rig.thrusting;
+        if (catches===1) peak=Math.max(peak,game.lunarAltitude()-limit);
+        if (drop && catches===2) break;
+        assert.ok(game.lunarAltitude()<game.LUNAR_CROSSING);
+      }
+      assert.ok(catches>=2 && catches<=10,'distinct bounces without rapid restarts');
+      return peak;
+    }
+    const held=bounce(0), deeper=bounce(4);
+    assert.ok(held>.25 && deeper>held*1.5 && deeper>speed*speed/(2*g*game.TILE),
+      'a deliberate drop must beat both a held bounce and the original ascent');
     height(limit);
     for (let n=0;n<12*hz;n++) {
       game.player.vy=-840;
@@ -102,6 +134,9 @@ for (let level=1;level<lastTier;level++) {
   assert.equal(game.player.vy,180,'leave returning rigs alone');
 }
 game.upgrades.boosterLevel=lastTier;
+game.player.fuel=120;
+game.player.thrustSpool=0;
+game.lunarLiftAllowed(false);
 game.p3.hints=true;
 height(game.LUNAR_CROSSING-4);
 assert.equal(game.lunarThinAir(),0);

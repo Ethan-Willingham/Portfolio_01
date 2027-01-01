@@ -741,7 +741,9 @@
     // 1. Tap impulse: frame-rate-independent velocity kick on the press edge.
     //    Won't fire if already climbing faster than the impulse target, so a
     //    follow-up tap during a powered ascent doesn't slow you down.
-    if (player.edgeMoveU && player.fuel > 0) {
+    // During a rebound the fall supplies the momentum. Neither automatic
+    // relighting nor tapping at the boundary should add a launch kick.
+    if (player.edgeMoveU && !player.coastPeak && player.fuel > 0) {
       var tapTargetVy = player.vy - TAP_IMPULSE_DELTA;
       if (tapTargetVy < TAP_IMPULSE_FLOOR) tapTargetVy = TAP_IMPULSE_FLOOR;
       if (tapTargetVy < player.vy) {
@@ -758,6 +760,7 @@
     // 2. Held thrust, clean release: only the live moveU keeps the spool
     //    alive, so a quick tap-release is *immediately* a release (no drift).
     var jetHeld = moveU && player.fuel > 0;
+    var rebound = lunarReboundThrust(jetHeld);
     if (jetHeld && !player._thrustWas) player.fx.igniteN++;
     player._thrustWas = jetHeld;
     if (jetHeld) {
@@ -781,6 +784,7 @@
         _flyCatchK = 1 + (flyTune.catch - 1) * _ck;
       }
       var force = flyTune.climbForce * getBoosterThrustMult() * player.thrustSpool * headroom * _flyCatchK;
+      force += rebound * player.thrustSpool;
       // Hover assist: extra anti-grav near zero vy. Falls off past HOVER_BAND
       // so it never fights the terminal climb. Smoothstep keeps the
       // hover-to-climb transition gentle and predictable.
