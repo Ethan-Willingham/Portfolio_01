@@ -16,7 +16,8 @@ function bath(open, { temp = 54, type = 0, guests = false } = {}) {
   for (const file of ['074-bath-thermal.js', '081-creek.js'])
     vm.runInContext(fs.readFileSync('js/sluice/' + file, 'utf8'), s, {filename: file});
   s.p3Reset();
-  s.p3Restore({oreSales: 0, vent: open});
+  // Use a complete valley and vary only the legacy switch or slide.
+  s.p3Restore({...s.p3Save(), vent: open});
   const t = s.bathThermal;
   t.copperC = t.meanC = t.migrationC = temp;
   t.copper.fill(temp);
@@ -35,7 +36,7 @@ function bath(open, { temp = 54, type = 0, guests = false } = {}) {
   return s;
 }
 
-for (const [legacy, expected] of [[true, 1], [false, 0], [undefined, 0], [.37, .37]]) {
+for (const [legacy, expected] of [[true, 1], [false, 0], [undefined, 0], [.37, .37], [-1, 0], [2, 1], [NaN, 0]]) {
   const s = bath(legacy);
   assert.equal(s.p3.vent, expected);
   const saved = JSON.parse(JSON.stringify(s.p3Save()));

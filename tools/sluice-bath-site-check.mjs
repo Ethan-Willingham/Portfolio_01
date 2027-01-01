@@ -12,11 +12,12 @@ function valley(shore) {
   }
   const s = vm.createContext({
     TILE: 32, SKY_ROWS: 4, COLS: 320, DECK_CENTER_COL: 159, DECK_LEFT_COL: 155, DECK_RIGHT_COL: 170,
+    document: {documentElement: {hasAttribute: () => false}}, location: {search: ''}, p3: {oreSales: 0},
     ENABLE_BATH: true, window: {}, world: {length: 5, 4: row}, surfacePonds,
     ORES: {dirt: {hp: 1}, stone: {hp: 2}}, terrainClearedKinds: {}, invalidateTerrainAround() {},
     PLAYER_W: 22, PLAYER_H: 26, player: {x: 0, y: 102, onGround: true}, keys: {}, liquidCatalog: [{}]
   });
-  for (const file of ['072-bath', '074-bath-silos']) {
+  for (const file of ['061-store', '072-bath', '074-bath-silos']) {
     vm.runInContext(readFileSync(new URL('../js/sluice/' + file + '.js', import.meta.url), 'utf8'), s);
   }
   return s;
@@ -35,6 +36,9 @@ for (const shore of [190, 186, 185]) {
   s.player.x = door - s.PLAYER_W / 2;
   let entries = 0;
   s.bathEnter = () => entries++;
+  s.bathFrame(0.5);
+  assert.equal(s.bathDoorT, 0, 'shutters stay closed before the opening sale');
+  s.p3.oreSales = s.BATH_TRADE;
   s.bathFrame(0.5);
   assert.equal(s.bathDoorT, 1);
   assert.equal(entries, 0);
