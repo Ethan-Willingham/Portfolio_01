@@ -226,6 +226,7 @@
         init();
         sluicePreviewStart();
         bombPracticeStart();
+        castPracticeStart();
         resumeGame();
       });
     });
@@ -246,7 +247,7 @@
     canvas.addEventListener('mousemove', handleMouseMove);
     canvas.addEventListener('mouseleave',function(){mouseCursor.face=null;});
     canvas.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('mouseup', function () { sluiceFieldEnd('mouse'); siphonPointerUp('mouse'); bombAimEnd('mouse', true); });
+    window.addEventListener('mouseup', function () { castRelease('mouse'); sluiceFieldEnd('mouse'); siphonPointerUp('mouse'); bombAimEnd('mouse', true); });
     canvas.addEventListener('contextmenu', function (e) { if (siphon.equipped || siphonTotal() || siphon.passenger) e.preventDefault(); });
 
     // Mouse wheel — only consumed when the shop is open (so page scrolling
@@ -282,6 +283,7 @@
     dpad.left = dpad.right = dpad.up = dpad.down = false;
     shopTapCandidate = null;
     touch.active = false;
+    castRelease();
     p3Jet.pointer = null;
     p4Fan.pointer = null;
     p4Fan.power = 0;
@@ -350,9 +352,10 @@
     var row=Math.floor((p.y/worldScale+cam.y)/TILE),col=Math.floor((p.x/worldScale+cam.x)/TILE);
     var face=mouseCursor.face;
     if(!face||row!==face.r||col!==face.c)mouseCursor.face={r:row,c:col,at:performance.now()};
+    if (castRig.armed && castRig.pointer === null) castAim(p.x,p.y);
     siphonPointerMove(p.x, p.y, 'mouse');
     if (ledgerOpen) { canvas.style.cursor = ''; ledgerPointerMove(p.x, p.y); return; }
-    canvas.style.cursor = bathMode ? bathRoomCursor(p) :
+    canvas.style.cursor = bathMode ? bathRoomCursor(p) : castRig.armed ? 'crosshair' :
       (!p3Jet.armed && !siphon.equipped && !itemWheel.open && bombUnderPointer(p.x, p.y) ? 'pointer' : '');
     if (!bathMode && sluiceStationCanOpen()) {
       var wx=p.x/worldScale+cam.x, wy=p.y/worldScale+cam.y;
@@ -449,6 +452,10 @@
       return;
     }
 
+    if (castRig.armed && siphonAvailable() && !isInDpadZone(x,y)) {
+      if (castRig.pointer === null) { castAim(x,y); castRig.pointer=id; }
+      return;
+    }
     if (p4Fan.touchArmed && siphonAvailable() && !isInDpadZone(x,y)) {
       if (p4Fan.pointer === null) {
         p4Fan.pointer = id;
@@ -557,6 +564,7 @@
     if (cargoManifestOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
     if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
     if (bombAimMove(x, y, id)) return;
+    if (id === castRig.pointer) { castAim(x,y); return; }
     if (id === p4Fan.pointer) {
       p4Fan.aimX = x; p4Fan.aimY = y;
       return;
@@ -598,6 +606,7 @@
     }
   }
   function processPointerUp(id) {
+    castRelease(id);
     sluiceFieldEnd(id);
     // Release the owning thumb even when a second finger opened a panel.
     if (id === undefined || id === dpadTouchId) {

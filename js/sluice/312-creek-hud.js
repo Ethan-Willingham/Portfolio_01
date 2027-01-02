@@ -21,6 +21,7 @@
     expand:'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
     minus:'M5 12h14',plus:'M5 12h14M12 5v14',
     map:'M3 4L10 2l5 3 6-2v16l-6 2-5-3-7 2z M10 2v16m5-13v16',
+    cast:'M3 7h15l-3 12H6L3 7Zm2 0-2-3m15 3 3-3M7 11h7M9 15h3M20 11q4 5 0 5t0-5Z',
     scoop:'M3 5v7c0 5 3 9 9 9s9-4 9-9V5 M12 2v12l-4-4m4 4 4-4M6 16h12',
     burst:'M12 3C10 7 5 10 5 14a7 7 0 1 0 14 0C19 10 14 7 12 3Z M9 14c0 2 1 3 2 3',
     cargo:'M2 6L12 2l10 4v12l-10 4-10-4zM2 6l10 4 10-4m-10 4v12M7 4l10 4v5',
@@ -74,6 +75,7 @@
       '<i><u id="hc-wbar"></u></i></span><kbd>P</kbd></button>'+
       p3Btn('rig','Store','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
+      castButtons()+
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide pearl bearing [N]" hidden>'+p3Icon('locate')+'<span></span></button></div>'+
@@ -165,6 +167,11 @@
     }
     if (ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
     if (bathMode) return false;
+    if (k==='3' || (castRig.armed && (k==='escape' || k==='e' || k==='4' || k==='5'))) {
+      e.preventDefault();
+      if (!e.repeat) p3Action(k==='e'?'smelt':k==='4'?'decant':k==='5'?'recover':'cast');
+      return true;
+    }
     if (sluiceStationCanOpen()) {
       if (k==='[' || k===']') {
         e.preventDefault();
@@ -230,6 +237,8 @@
     if(key==='tray') sluiceAddTray();
     if(key==='sluice-clean') sluiceCleanOut();
     if(key==='sluice-finds' && sluiceStationCanOpen()) sluiceFinds(true);
+    if(key==='cast'||key==='smelt'||key==='decant'||key==='recover'){castAction(key);return;}
+    if(key==='air'||key==='hide'||key==='bath'||key==='line')castStow();
     if(key==='air' && siphonAvailable()){
       p4Fan.touchArmed=!p4Fan.touchArmed;
       p4Fan.pointer=null; p4Fan.power=0;
@@ -393,6 +402,8 @@
       if(alt>95)return '←  '+lunarRegion(lunarDestination())+'  →   /   '+Math.max(1,Math.ceil(LUNAR_CROSSING-alt))+' m to orbit';
       return alt>62?'A faint signal overhead. Keep climbing.':'';
     }
+    var casting=castCue();
+    if(casting)return casting;
     if(isMobile&&p4Fan.touchArmed)return 'Drag to blow air · Tap Air to stow';
     if(!isMobile&&p4Fan.power>.04)return 'Air hose    ·    Aim with the mouse    ·    Release Shift to stop';
     if(siphon.dump)return 'Dumping load';
@@ -670,6 +681,7 @@
     a.tank.hidden=!(total||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+p3Litres(siphon.tank[siphon.selected])+' L');
+    castHUD(a);
     var bearing=p3.signal?pearlBearing():'';a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
     var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.instruction,str);

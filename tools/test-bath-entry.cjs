@@ -96,7 +96,8 @@ function restore(s, saved) {
   assert.deepEqual(stores(s), [180, 0, 73, 11, 9], 'every identity from the main and upper tubs remains dispensable');
   near(s.bathSiloTank(0).temp, (150 * 44 + 30 * 20) / 180);
   near(s.bathSiloTank(1).temp, 44); near(s.bathSiloTank(2).temp, 20);
-  near(s.bathSilos.pendingHeat[4], 9 * 20);
+  near(s.bathSilos.pendingHeat[3], 11 * 20); near(s.bathSilos.pendingHeat[4], 9 * 20);
+  assert.equal(s.bathSiloTank(2).count, 0, 'recovered Nectar and Lumen bypass empty silos');
   assert.equal(parkedCount(s), 2, 'only the two outdoor parked particles remain');
   assert.deepEqual(Array.from(s.mineralLiquidParkedSampleRect(0, 0, 500, 500)), [1, 0, 1, 0, 0]);
   assert.equal(s.liquidCount, 1, 'outdoor live water remains untouched');
@@ -117,14 +118,14 @@ function restore(s, saved) {
 
 {
   const s = fixture(), cap = s.BATH_SILO_CAPACITY;
-  s.bathSiloPut(0, 0, cap, 30); s.bathSiloPut(1, 1, cap - 500, 35); s.bathSiloPut(2, 4, cap, 25);
+  s.bathSiloPut(0, 0, cap, 30); s.bathSiloPut(1, 1, cap - 500, 35); s.bathSiloPut(2, 2, cap, 25);
   s.bathSiloQueue(0, 12, 30);
   seedBath(s, 0, 0, 900); seedBath(s, 0, 1, 500); seedBath(s, 1, 1, 30);
   seedBath(s, 1, 2, 13); seedBath(s, 0, 3, 7);
   s.bathThermal.meanC = 44;
   assert.equal(s.bathRecoverLegacyWater({ version: 3 }), 1450);
-  assert.deepEqual(stores(s), [cap + 912, cap + 30, 13, 7, cap]);
-  assert.deepEqual(Array.from(s.bathSilos.tanks, tank => [tank.type, tank.count]), [[0, cap], [1, cap], [4, cap]]);
+  assert.deepEqual(stores(s), [cap + 912, cap + 30, cap + 13, 7, 0]);
+  assert.deepEqual(Array.from(s.bathSilos.tanks, tank => [tank.type, tank.count]), [[0, cap], [1, cap], [2, cap]]);
   near(s.bathSiloTank(1).temp, ((cap - 500) * 35 + 500 * 44) / cap);
   assert.deepEqual(Array.from(s.bathSilos.pending), [912, 30, 13, 7, 0]);
   near(s.bathSilos.pendingHeat[0], 12 * 30 + 900 * 44);

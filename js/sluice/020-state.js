@@ -687,9 +687,9 @@
             regionMaxX: rx1, regionMaxY: ry1
           };
         },
-        // Keep the coarse tile solid for broad-phase sweeps. Only a drilled
-        // tile (2) needs the extra 32 one-pixel rows in the GPU terrain mask.
-        getTerrainBoreRows: drillBoreRows,
+        // Drilled tiles and tiles containing cast iron use one-pixel
+        // open rows (2). Whole rock and air keep the cheap path.
+        getTerrainBoreRows: castLiquidRows,
         ledgeInset: liquidLedgeInset,
         ledgeSlide: liquidLedgeSlide,
         fillTerrainSolid: function (originCol, originRow, w, h, out) {
@@ -699,7 +699,7 @@
             for (var c = 0; c < w; c++) {
               var wx = (originCol + c + 0.5) * TILE;
               var tile = tileAt(originRow + r, originCol + c);
-              out[k++] = tile && tile.bore ? 2 : liquidTerrainTileSolid(tile, wx, wy) ? 1 : 0;
+              out[k++] = (tile && tile.bore) || (castTiles.size && castTiles.has(castTileKey(originRow+r,originCol+c))) ? 2 : liquidTerrainTileSolid(tile, wx, wy) ? 1 : 0;
             }
           }
         },

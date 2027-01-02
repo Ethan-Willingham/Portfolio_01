@@ -33,6 +33,7 @@
     return false;
   }
   function siphonMount(mode) {
+    if (typeof castStow === 'function') castStow();
     p3Jet.armed = false; p3Jet.pointer = null;
     // Leave the notch in the rock, but stop the cutter immediately.
     drilling = null;

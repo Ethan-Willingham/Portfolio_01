@@ -55,7 +55,7 @@
     return counts;
   }
 
-  function liquidToolReleaseParticle(type, x, y, vx, vy) {
+  function liquidToolReleaseParticle(type, x, y, vx, vy, carried) {
     if (type === 5) {
       // Snow re-enters its own physical pool, including its persistence and
       // mass accounting. It never becomes tank water or a mineral deposit.
@@ -63,10 +63,12 @@
       snow.mass++; snow.emitted++;
       return true;
     }
-    return addLiquidParticle(type, x, y, vx, vy, 0) >= 0;
+    var slot = addLiquidParticle(type, x, y, vx, vy, 0);
+    if (slot >= 0 && carried && (type === 3 || type === 4)) castTag(slot);
+    return slot >= 0;
   }
 
-  function liquidToolEmit(type, count, x, y, vx, vy) {
+  function liquidToolEmit(type, count, x, y, vx, vy, carried) {
     type = Number(type);
     if (!liquidCatalog[type] || !isFinite(x) || !isFinite(y) || !isFinite(vx) || !isFinite(vy)) return 0;
     if (liquidWorldSolidAt(x, y)) return 0;
@@ -87,7 +89,7 @@
       // The packet is laid at rest spacing and clipped against real terrain.
       // A blocked nozzle keeps its liquid in the tank.
       if (liquidWorldSolidAt(px, py) || !liquidLineClear(x, y, px, py)) continue;
-      if (liquidToolReleaseParticle(type, px, py, vx, vy)) added++;
+      if (liquidToolReleaseParticle(type, px, py, vx, vy, carried)) added++;
     }
     if (added) liquidToolWake(x, y, TILE * 2);
     return added;
@@ -115,7 +117,7 @@
         if (next < score) { score = next; type = k; }
       }
       if (type < 0) break;
-      if (liquidToolReleaseParticle(type, px, py, rigVX * 0.45 + dx * 3.4, 610 + Math.abs(dx) * 0.8)) counts[type]++;
+      if (liquidToolReleaseParticle(type, px, py, rigVX * 0.45 + dx * 3.4, 610 + Math.abs(dx) * 0.8, true)) counts[type]++;
     }
     var sent = counts.reduce(function (n, v) { return n + v; }, 0);
     if (sent) liquidToolWake(x, y, TILE * 2);

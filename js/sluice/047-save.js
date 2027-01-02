@@ -40,7 +40,7 @@
   // (no load at boot, no autosaves, no unload save). For testing worldgen
   // changes without wiping or racing the real save slots.
   var SAVE_DISABLED = false;
-  try { SAVE_DISABLED = /[?&](?:(?:nosave|blasts|delivery|cascade|softplay|phonetest|patrol)=[12]|drifts=[123])/.test(window.location.search); } catch (e) {}
+  try { SAVE_DISABLED = /[?&](?:(?:nosave|casting|blasts|delivery|cascade|softplay|phonetest|patrol)=[12]|drifts=[123])/.test(window.location.search); } catch (e) {}
   var drillBoresDirty = false;
   var saveLastMoney = -1;        // dirtiness signals
   var saveLastCargoN = -1;
@@ -276,6 +276,7 @@
       surfaceSlimes: surfaceSlimeSave(),
       siphon: siphonSave(),
       mineralLiquids: mineralLiquidSave(),
+      casting: castSave(),
     };
     if (typeof devKit !== 'undefined' && devKit) devSaveRig(env);
     return env;
@@ -434,6 +435,7 @@
     cam.snap = true;
     // Additive expansion fields preserve older saves and migrate their lots.
     mineralLiquidRestore(env.mineralLiquids);
+    castRestore(env.casting);
     rainRestore(env.rain);
     if (env.hollows && !env.hollows.highWater) hollowRaiseSavedPools();
     skySlimeRestore(env.skySlimes);
@@ -579,7 +581,7 @@
 
   // ---- Autosave poll (called once per frame from the update loop) ----
   function saveGardenKey() {
-    return siphon.tank.join(',') + '/' + (siphon.passenger ? siphon.passenger.id : 0) + '/' + skySlimes.length + '/' + (typeof jelloBodies==='undefined'?0:jelloBodies.length) + '/' +
+    return castRig.charge + '/' + castMelt.revision + '/' + castLost + '/' + siphon.tank.join(',') + '/' + (siphon.passenger ? siphon.passenger.id : 0) + '/' + skySlimes.length + '/' + (typeof jelloBodies==='undefined'?0:jelloBodies.length) + '/' +
       bathGuests.map(function (g) { return g.s.id + ':' + g.st + ':' + Math.floor(g.soak / 4); }).join(',') + '/' + bathServed + '/' +
       forgeStock.coal + ',' + forgeStock.iron + ',' + forgeStock.flint + ',' + forgeStock.steel + '/' +
       hearthJob.stage + ':' + hearthJob.hits + '/' + Math.floor(hearthBeds.boiler.fuelSeconds / 8) + ':' + Math.floor(hearthBeds.forge.fuelSeconds / 8);

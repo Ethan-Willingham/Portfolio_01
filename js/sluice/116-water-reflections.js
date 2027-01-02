@@ -37,7 +37,7 @@
     var x0 = cam.x - 96, x1 = cam.x + screenW + 96;
     var y0 = cam.y - 96, y1 = cam.y + screenH + 96;
     for (var i = 0; i < liquidCount; i++) {
-      if ((liquidType[i] !== 0 && liquidType[i] !== 2) || liquidX[i] < x0 || liquidX[i] > x1 ||
+      if ((liquidType[i] !== 0 && liquidType[i] !== 2 && !castNeedsBasin(liquidType[i])) || liquidX[i] < x0 || liquidX[i] > x1 ||
           liquidY[i] < y0 || liquidY[i] > y1) continue;
       var rose = hollowsSites[3];
       var lit = rose && rose.open && hollowVisible(rose);

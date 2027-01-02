@@ -425,6 +425,7 @@
     if (PERF_SNOW_ONLY && type !== 5) return -1;
     if (liquidCount >= LIQUID_MAX_PARTICLES) return -1;
     var id = liquidCount++;
+    if (typeof castReleased !== 'undefined') castReleased[id] = 0;
     liquidMutationSeq++;   // v14.2 — flag the WebGPU solver to re-seed
     liquidType[id] = typeof type === 'number' ? (type >= 0 && type <= 5 ? type | 0 : 0) : ({ water: 0, oil: 1, brine: 2, nectar: 3, lumen: 4 }[type] || 0);
     liquidOrigin[id] = origin || 0;
@@ -537,6 +538,7 @@
   // state; gravity and the wake cascade do the rest. Frozen (off-screen)
   // particles are skipped; the active-region pass wakes those on arrival.
   function liquidWakeForDig(r, c) {
+    if (typeof castMeltDig === 'function') castMeltDig(r,c);
     if (!liquidCount) return;
     var cx = (c + 0.5) * TILE;
     var cy = (r + 0.5) * TILE;
@@ -584,6 +586,7 @@
   }
 
   function liquidWorldSolidAt(x, y, tileOnly) {
+    if (!tileOnly && typeof castTiles !== 'undefined' && castTiles.size && castAt(x,y)) return true;
     if(!tileOnly && typeof bathSolidAt==='function' && bathSolidAt(x,y))return true;
     var row = Math.floor(y / TILE);
     var col = Math.floor(x / TILE);
@@ -615,7 +618,7 @@
     var last = null;
     for (var r = 0; r < h; r++) {
       var y = y0 + r * step, base = r * w, c;
-      if ((y >= top && y <= bottom) || y >= bath) {
+      if ((y >= top && y <= bottom) || y >= bath || (typeof castTiles !== 'undefined' && castTiles.size && castRowHasIron(y,x0,x0+step*w))) {
         for (c = 0; c < w; c++) out[base + c] = liquidWorldSolidAt(x0 + c * step, y) ? 1 : 0;
         last = null;
         continue;

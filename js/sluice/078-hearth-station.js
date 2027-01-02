@@ -76,7 +76,9 @@
     function next(action, text) { return { action: action, text: text, lit: lit, fuel: fuel,
       fuelPct: loaded ? Math.ceil(remaining / loaded * 100) : 0 }; }
     if (hearthHand.rack) return next('', bathNoticeT ? bathNotice : 'Pick a fuel or a mineral tint.');
-    if (hearthHand.silos) return next('', bathNoticeT ? bathNotice : 'Choose a liquid for the hose. Guests need fresh water.');
+    if (hearthHand.silos) return next('', bathNoticeT ? bathNotice :
+      (siphon.tank[3] || siphon.tank[4]) ? 'The hose can use Nectar and Lumen from the rig. For storage, dig a bowl and pour molten iron.' :
+      'Choose a liquid for the hose. Guests need fresh water.');
     if (bathNoticeT > 0) return next('', bathNotice);
     if (typeof bathSpecial !== 'undefined' && bathSpecial) {
       if (bathSpecial === 'poker') return next('', 'Drag through the coals to turn them. Tap Stow poker to put it away.');

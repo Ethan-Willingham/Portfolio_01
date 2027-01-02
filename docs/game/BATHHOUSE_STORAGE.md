@@ -4,18 +4,19 @@ Three riveted 320 L silos sit beside the bathhouse. Each holds one liquid
 identity. Empty silos can accept a different liquid. A sight glass shows the
 actual fill fraction and the outlet wheel marks the selected liquid.
 
-The game already has water, oil, brine, nectar, and lumen. The silos reuse those
-identities, colors, and shared liquid particles. Oil remains a legacy resource;
-storage does not enable underground oil deposits. Snow stays in the rig's
-separate snow chamber and cannot silently become water in a silo.
+Water, brine and legacy oil can enter the silos. Snow stays in the Scoop.
+Nectar and Lumen stay in the rig during an unload. Use the hose directly
+or pour into an excavated, iron-lined basin in the mine. Stock from old
+tanks remains available through **Take** or the hose. A blocked hose
+leaves unspent rare liquid in the rig. The one-way recovery queue stores
+only existing supplies and their original heat.
 
 `074-bath-silos.js` owns the storage state and transfer functions. Counts use the
 same particles as the world solver and rig tank, with 100 particles per displayed
-litre. Silos start empty, with the first assigned to water. No action replenishes
-storage without removing the same quantity from its source.
+litre. The first tank starts with a 95 L supply of water when the baths are enabled.
 
 - `bathSiloDepositRig()` explicitly unloads carried liquids into matching tanks,
-  then empty tanks. A full store or a fourth liquid leaves the excess in the rig.
+  then empty tanks. Excess and incompatible liquids stay aboard.
 - `bathSiloDeposit(index, type, count)` fills one compatible vessel from the rig.
   `bathSiloWithdraw(index, count)` returns liquid within the rig's shared capacity,
   including space already occupied by snow.
@@ -24,8 +25,8 @@ storage without removing the same quantity from its source.
 - `bathLiquidCount(type)` includes silo stock, carried stock, recovered legacy
   supplies, and reserved pours. It never includes another material.
 - `bathSiloEmit(type, count, x, y, vx, vy)` reserves stock and uses the existing
-  liquid emitter. Only accepted particles leave inventory. A blocked nozzle or
-  full solver leaves un-emitted particles in that identity's pending queue.
+  liquid emitter. Only accepted particles leave inventory. A blocked nozzle or full
+  solver keeps ordinary stock in its typed queue. Rare stock stays at its source.
 
 The hose must use `bathSiloEmit` for each actual discharge and must not also
 subtract from `bathPour` or call `bathTakeWater`. Selection changes do not relabel
@@ -56,7 +57,7 @@ hit rectangles, leaving camera placement and input routing to the scene. Set
 and quantities. Representative silo art should draw during shader warm-up.
 
 Verify the storage contract with `node tools/test-bath-silos.cjs`. It covers
-multi-material transfers, full containers, snow separation, blocked and partial
+rejected rare deposits, one-way recovery, mixed transfers, full containers, snow separation, blocked and partial
 emission, selection changes, thermal accounting, save reload, old supplies,
 overflow retention, and drawing coordinates.
 

@@ -363,6 +363,8 @@
   function hearthDrawLiquidRack(c, L) {
     if (!hearthHand.silos) return;
     var r=hearthFuelRackRect(L), selected=bathSilos.selected, free=hearthDevSupplies();
+    var recovered=!free && (bathSiloRecovered(3) || bathSiloRecovered(4));
+    var rare=siphon.tank[3] || siphon.tank[4];
     // At very low heights dock both transfer controls next to Close
     // and keep the same three tanks and five choices underneath.
     var tight=r.h<255;
@@ -376,14 +378,14 @@
     c.fillText('Rig   '+bathLitresText(load)+' / '+bathLitresText(siphon.capacity),r.x+15,r.y+41,tight?r.w-324:r.w-130);
     bathControl(c,{x:r.x+r.w-92,y:r.y+7,w:82,h:44},'close-tray','Close');
     c.textAlign='left';
-    function cell(action,x,y,height,on,empty) {
-      var hit={action:action,x:x,y:y,w:cw,h:height};
+    function cell(action,x,y,height,on,empty,width) {
+      var w=width||cw, hit={action:action,x:x,y:y,w:w,h:height};
       var hover=hearthHand.visible && !bathToolTouchControls() && hearthContains(hit,hearthHand.x,hearthHand.y);
       var down=hearthPress && hearthPress.action===action;
       c.fillStyle=on?'#91eed6':hover?'#ffc476':empty?'#435b61':'#bf9569';
-      hearthChamfer(c,x,y,cw,height,5); c.fill();
+      hearthChamfer(c,x,y,w,height,5); c.fill();
       c.fillStyle=down?'#10262f':on?'#20504f':hover?'#375058':empty?'#192e36':'#233c45';
-      hearthChamfer(c,x+1,y+1,cw-2,height-2,4); c.fill();
+      hearthChamfer(c,x+1,y+1,w-2,height-2,4); c.fill();
       hearthButtons.push(hit);
     }
     for (var i=0;i<BATH_SILO_COUNT;i++) {
@@ -399,24 +401,42 @@
     for(var type=0;type<5;type++) {
       var x=r.x+10+(type%3)*(cw+4), y=choices+Math.floor(type/3)*47;
       var id='liquid:'+type, n=bathLiquidCount(type), stocked=free||n;
-      cell(id,x,y,44,type===selected&&stocked,!stocked);
+      var width=cw, saved=bathSiloRecovered(type);
+      var detail=n?bathLitresText(n):'Empty';
+      if (castNeedsBasin(type)) {
+        detail=!n?'Cast basin only':bathLitresText(n)+(saved ? (saved===n?' saved':' total') : ' in rig');
+        // Old saves get a separate Take control. Tapping the liquid itself
+        // always connects the hose, as it does for the other three choices.
+        if (recovered) {
+          width=(r.w-24)/2; x=r.x+10+(type-3)*(width+4);
+          if (saved) {
+            bathControl(c,{x:x+width-50,y:y,w:50,h:44},'reclaim:'+type,'Take');
+            width-=54;
+          }
+        }
+      }
+      cell(id,x,y,44,type===selected&&stocked,!stocked,width);
       c.fillStyle=types[type].color; c.beginPath(); c.arc(x+15,y+22,5,0,Math.PI*2); c.fill();
       c.strokeStyle='#ffebbd'; c.lineWidth=1; c.stroke();
       c.fillStyle=stocked?'#fff4da':'#b6c9c8'; c.font='bold 14px '+bathFace;
-      c.fillText(types[type].name,x+28,y+14,cw-34);
+      c.fillText(types[type].name,x+28,y+14,width-34);
       c.fillStyle=stocked?'#9ce7d2':'#9badb1'; c.font='12px '+bathFace;
-      c.fillText(free?'Unlimited':n?bathLitresText(n):'Empty',x+28,y+31,cw-34);
+      c.fillText(free?'Unlimited':detail,x+28,y+31,width-34);
     }
-    var mid=r.x+r.w-10-cw/2;
-    c.textAlign='center'; c.font='12px '+bathFace; c.fillStyle='#c6d8d2';
-    c.fillText('Hose supply',mid,choices+61,cw-4);
-    c.font='bold 14px '+bathFace; c.fillStyle='#ffd28b';
-    c.fillText(types[selected].name,mid,choices+78,cw-4);
+    if (!recovered) {
+      var mid=r.x+r.w-10-cw/2;
+      c.textAlign='center'; c.font='12px '+bathFace; c.fillStyle='#c6d8d2';
+      c.fillText(rare?'Nectar + Lumen':'Hose supply',mid,choices+61,cw-4);
+      c.font='bold 14px '+bathFace; c.fillStyle='#ffd28b';
+      c.fillText(rare?'Cast basin only':types[selected].name,mid,choices+78,cw-4);
+    }
     var half=tight ? 102 : (r.w-26)/2;
     var left=tight ? r.x+r.w-308 : r.x+10;
     if (tight) bottom=r.y+7;
     bathControl(c,{x:left,y:bottom,w:half,h:44},'silo-store','Unload rig');
-    bathControl(c,{x:left+6+half,y:bottom,w:half,h:44},'silo-take','Take '+types[selected].name.toLowerCase());
+    var hose=castNeedsBasin(selected);
+    bathControl(c,{x:left+6+half,y:bottom,w:half,h:44},hose?'hose-selected':'silo-take',
+      (hose?'Spray ':'Take ')+types[selected].name.toLowerCase());
     c.restore();
   }
   function hearthDrawOverlays(c) {

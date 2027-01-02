@@ -2155,6 +2155,7 @@
       } else init();
       sluicePreviewStart();
       bombPracticeStart();
+      castPracticeStart();
       storePreviewStart();
       syncFireplacePresetPanel();
       prepareLoadingAssets();

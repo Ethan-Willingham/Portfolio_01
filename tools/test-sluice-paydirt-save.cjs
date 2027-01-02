@@ -35,6 +35,7 @@ var c = {
   player: {x:32,y:32,fuel:10,hull:80}, cargo:[{type:'gold',shiny:false}],
   maxFuel:30, maxCargo:13, surfacePonds:[], worldPondStyle:'regular', POND_STYLES:{regular:{}},
   skySlimes:[], SKY_SLIME_MAX:2, siphon:{tank:[0,0,0,0],passenger:null}, bathGuests:[], bathServed:0,
+  castRig:{charge:0},castMelt:{revision:0},castLost:0,
   forgeStock:{coal:0,iron:0,flint:0,steel:1}, hearthJob:{stage:'idle',hits:0},
   hearthBeds:{boiler:{fuelSeconds:0},forge:{fuelSeconds:0}}, cam:{snap:false},
   millOpenForTrade:function(){return true;},
@@ -45,10 +46,10 @@ var c = {
   rigExhaustSave:function(){return{};}, showMsg:function(){},
   ledgerRecordOre:function(type){ c.ledgerData[type]={n:(c.ledgerData[type]&&c.ledgerData[type].n||0)+1,shiny:0}; }
 };
-['rainSave','bathServiceSave','skySlimeSave','surfaceSlimeSave','siphonSave','mineralLiquidSave','p4WindSave','lunarSave'].forEach(function(name) {
+['rainSave','bathServiceSave','skySlimeSave','surfaceSlimeSave','siphonSave','castSave','mineralLiquidSave','p4WindSave','lunarSave'].forEach(function(name) {
   c[name] = function() { return null; };
 });
-['rigExhaustLoad','rigExhaustReset','mineralLiquidRestore','rainRestore','skySlimeRestore','siphonRestore',
+['rigExhaustLoad','rigExhaustReset','castRestore','mineralLiquidRestore','rainRestore','skySlimeRestore','siphonRestore',
   'bathServiceRestore','bathRecoverLegacyWater','bathRetireGarden','lightingInit','resetJello','surfaceSlimeRestore',
   'p4WindRestore','lunarRestore','lunarReset','laySluiceFooting','resetLandingFeedback',
   'resetFlightBank','miningReset','prepareRecoveryScene'].forEach(function(name) {

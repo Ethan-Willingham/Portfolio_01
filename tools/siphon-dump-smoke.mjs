@@ -37,7 +37,7 @@ function send(method,params={}) { return new Promise((resolve,reject) => { const
 async function ev(expression) { const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true}); if(r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));return r.result?.value; }
 const game = source => ev(`__dumpTest(${JSON.stringify(source)})`);
 async function press(target, touch = false) {
-  const point = await game(`(function(){var r=${target};var box=canvas.getBoundingClientRect();return {x:box.left+r.x*box.width/(canvas.width/dpr),y:box.top+r.y*box.height/(canvas.height/dpr)};})()`);
+  const point = await ev(`(function(){const b=document.querySelector('${target}').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()`);
   if(touch){
     await send('Emulation.setTouchEmulationEnabled',{enabled:true});
     await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y}]});
@@ -56,18 +56,20 @@ try {
   ws=new WebSocket(endpoint);await new Promise(resolve=>ws.addEventListener('open',resolve));
   ws.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);m.error?p?.reject(m.error):p?.resolve(m.result);}else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails);else if(m.method==='Runtime.consoleAPICalled'&&m.params.type==='error')errors.push(m.params.args.map(a=>a.value||a.description));});
   await send('Runtime.enable');await send('Page.enable');
+  await send('Page.bringToFront');await send('Emulation.setFocusEmulationEnabled',{enabled:true});
   await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await send('Page.navigate',{url:`http://127.0.0.1:${port}/grand-motherload.html?nosave=1&nopause=1&tod=0.35`});
   for(let i=0;i<300;i++){if(await ev(`typeof __dumpTest==='function' && __dumpTest("introPhase === 'done'")`))break;await sleep(100);}
+  if(await game("introPhase!=='done'")) console.log(await ev('JSON.stringify(window.SluiceLoading.report())'));
   check('normal boot enables bathhouse',await game("introPhase === 'done' && ENABLE_BATH"));
   check('visitor shaders warm without errors',await ev('window.__shaderWarm.errors.length===0 && window.__shaderWarm.times.visitors>=0'));
   await ev("document.body.classList.add('gm-fs'); document.body.appendChild(document.querySelector('.game-wrapper')); window.dispatchEvent(new Event('resize')); window.scrollTo(0,0)");
   await sleep(500);
 
-  await game('cancelAnimationFrame(gameRafId);gameRafId=0;devMode=false;skySlimes=[];bathMode=false;keys={};siphonReset();liquidCount=0;liquidOps.length=0;liquidOpsOverflow=true;liquidMutationSeq++;player.x=banyaDoorX0-150;player.y=SKY_ROWS*TILE-PLAYER_H;player.vx=player.vy=0;player.onGround=true;player.renderX=player.x;player.renderY=player.y;cam.snap=true;updateCamera();siphon.tank=[4000,1000,4000,3000,4000];render()');
+  await game('demoActivity.cancelFrame(gameRafId);gameRafId=0;devMode=false;upgrades.scoopLevel=1;p3.oreSales=1000;bathPickSite();skySlimes=[];bathMode=false;keys={};siphonReset();liquidCount=0;liquidOps.length=0;liquidOpsOverflow=true;liquidMutationSeq++;player.x=banyaDoorX0-150;player.y=SKY_ROWS*TILE-PLAYER_H;player.vx=player.vy=0;player.onGround=true;player.renderX=player.x;player.renderY=player.y;cam.snap=true;updateCamera();siphon.tank=[4000,1000,4000,3000,4000,0];p3LastHud=0;render();p3Refresh()');
   const floor=await game('player.y');
   console.log('FIXTURE',await game('({x:player.x,y:player.y,ground:liquidWorldSolidAt(player.x+PLAYER_W/2,player.y+PLAYER_H+2),gpu:liquidWGPU.simActive})'));
-  await press('(function(){var b=siphonButtons.find(function(b){return b.action==="mode";});return {x:b.x+b.w/2,y:b.y+b.h/2};})()');
+  await press('#hc-dump');
   check('one click and release commits the dump',await game('!!siphon.dump'));
   async function frames(n,shot,shotFrame=15) {
     let peak=0;
@@ -80,13 +82,14 @@ try {
   }
   const full=await frames(110,'mixed-launch');
   console.log('FULL',full,await game('({bank:siphonTotal(),world:liquidCount,dump:siphon.dump,y:player.y,vy:player.vy,gpu:liquidWGPU.simActive,render:liquidWGPU.renderActive})'));
-  check('full mixed load empties and lifts the rig',full>100 && await game('siphonTotal()===0 && !siphon.dump && !siphon.equipped'));
+  // Measured before casting on v33.44.0 at 60 Hz, full 86.64 px and quarter 2.34 px.
+  check('full mixed load empties and lifts the rig',Math.abs(full-86.64)<4 && await game('siphonTotal()===0 && !siphon.dump && !siphon.equipped'));
   check('real solver retains all five liquids',await game('(function(){liquidToolSync();var n=[0,0,0,0,0];for(var i=0;i<liquidCount;i++)n[liquidType[i]]++;return n.every(function(v,k){return v===[4000,1000,4000,3000,4000][k];});})()'));
   check('GPU simulation and rendering remain active',await game('liquidWGPU.simActive && liquidWGPU.renderActive'));
   await screenshot('settled');
   await game('player.vx=player.vy=0;player.y=SKY_ROWS*TILE-PLAYER_H;siphonDump()');
   check('empty click grants no free jump',await game('!siphon.dump && player.vy===0'));
-  await game('siphon.tank=[4000,0,0,0,0];player.y-=100;player.vy=0;player.onGround=false;render()');
+  await game('siphon.tank=[4000,0,0,0,0,0];player.y-=100;player.vy=0;player.onGround=false;render()');
   // A real right click is location independent and does not need a held button.
   await send('Input.dispatchMouseEvent',{type:'mousePressed',x:800,y:250,button:'right',clickCount:1});
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:800,y:250,button:'right',clickCount:1});
@@ -95,18 +98,22 @@ try {
   console.log('AIR',await game('({y:player.y,vy:player.vy,bank:siphonTotal(),dump:siphon.dump,onGround:player.onGround})'));
   check('discharge kicks an airborne rig upward',await game('player.vy < -50'));
   await frames(70);
-  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await game('isMobile=true;resize();liquidCount=0;liquidOps.length=0;liquidOpsOverflow=true;liquidMutationSeq++;player.y=SKY_ROWS*TILE-PLAYER_H;player.vx=player.vy=0;player.onGround=true;siphon.tank=[4000,0,0,0,0];for(var frame=0;frame<60;frame++)updateCamera();render()');
-  await press('(function(){var b=siphonButtons.find(function(b){return b.action==="mode";});return {x:b.x+b.w/2,y:b.y+b.h/2};})()',true);
+  await send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true});
+  await send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
+  await send('Page.navigate',{url:`http://127.0.0.1:${port}/grand-motherload.html?nosave=1&nopause=1&tod=0.35&landscape=1`});
+  for(let i=0;i<300;i++){if(await ev(`location.search.includes('landscape') && typeof __dumpTest==='function' && __dumpTest("introPhase === 'done' && isMobile")`))break;await sleep(100);}
+  check('phone boots in landscape',await game("introPhase === 'done' && isMobile && !mobileLandscapeBlocked"));
+  await game('demoActivity.cancelFrame(gameRafId);gameRafId=0;devMode=false;upgrades.scoopLevel=1;p3.oreSales=1000;bathPickSite();player.x=banyaDoorX0-150;skySlimes=[];bathMode=false;keys={};siphonReset();resize();while(liquidCount)removeLiquidParticle(liquidCount-1);liquidOps.length=0;liquidOpsOverflow=true;liquidMutationSeq++;player.y=SKY_ROWS*TILE-PLAYER_H;player.vx=player.vy=0;player.onGround=true;siphon.tank=[4000,0,0,0,0,0];for(var frame=0;frame<60;frame++)updateCamera();p3LastHud=0;render();p3Refresh()');
+  await press('#hc-dump',true);
   check('phone tap commits the whole load',await game('!!siphon.dump'));
   const small=await frames(90,'mobile-launch',5);
   console.log('SMALL',small,await game('({bank:siphonTotal(),world:liquidCount,dump:siphon.dump,y:player.y,vy:player.vy})'));
-  check('small load gives a smaller hop and empties on touch',small>15 && small<full && await game('siphonTotal()===0 && !siphon.dump'));
-  await game('siphon.tank=[12000,0,0,0,0];player.x=banyaDoorX0-150;player.vx=player.vy=0;bathEnter()');
+  check('small load gives a smaller hop and empties on touch',Math.abs(small-2.34)<.5 && small<full && await game('siphonTotal()===0 && !siphon.dump'));
+  await game('siphon.tank=[12000,0,0,100,500,0];player.x=banyaDoorX0-150;player.vx=player.vy=0;bathEnter()');
   await sleep(600);await game('updateCamera();render()');
   const bathY=await game('player.y');
-  await press('({x:bathServiceButtons[0].x+80,y:bathServiceButtons[0].y+20})',true);
-  check('bathhouse ADD WATER still transfers without launching',await game(`siphon.tank[0]===0 && bathPour===12000 && !siphon.dump && player.y===${bathY} && player.vy===0`));
+  check('bathhouse opens for a qualified rig',await game('bathMode'));
+  check('water unload stays grounded and both minerals stay aboard',await game(`bathSiloDepositRig()===12000 && siphon.tank[0]===0 && siphon.tank[3]===100 && siphon.tank[4]===500 && !siphon.dump && player.y===${bathY} && player.vy===0`));
   check('no runtime or shader errors',errors.length===0);
   console.log(`Real rig peaks: ${full.toFixed(1)}px full / ${small.toFixed(1)}px quarter. Screenshots: ${out}`);
 } finally {if(errors.length)console.error(JSON.stringify(errors));cleanup();}

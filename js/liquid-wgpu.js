@@ -9535,6 +9535,76 @@ fn creekMass(px : vec2i) -> f32 {
   return max(sample.r, 2. * sample.a * rp.surf.w);
 }
 
+// Optical response of Nectar and Lumen in the mine. They are deliberately
+// absent from the waterline fit used by lakes. Trace a short column in
+// their own pigment instead, stopping at the first air gap. Distances are
+// in world pixels. No extra target, trajectory, or change to coverage.
+fn mineralBody(p:vec2f) -> f32 {
+  let limit=vec2i(textureDimensions(pigmentTex))-1;
+  let mass=textureLoad(pigmentTex,clamp(vec2i(p),vec2i(0),limit),0).gb;
+  return mass.x+mass.y;
+}
+fn mineralSurface(p:vec2f, world:vec2f, lumen:f32, foam:f32, lamp:f32) -> vec3f {
+  let scale=rp.dpws;
+  let t=rp.surf.x;
+  let ds=vec2f(max(1.,1.07*scale),0.);
+  let around=vec4f(mineralBody(p-ds),mineralBody(p+ds),
+                   mineralBody(p-ds.yx),mineralBody(p+ds.yx));
+  let wet=smoothstep(vec4f(t*.49),vec4f(t*1.33),around);
+  let n=vec2f(wet.x-wet.y,wet.w-wet.z);
+  let cap=(1.-wet.z)*(.42+.58*wet.w);
+  let side=1.-min(wet.x,wet.y);
+  let rim=max(cap,.47*side);
+  var lo=0.;
+  var hi=1.5;
+  for(var k=0;k<6;k++){
+    if(mineralBody(p-vec2f(0.,hi*scale))<t*.83){break;}
+    lo=hi; hi=hi*1.55+1.;
+  }
+  for(var k=0;k<3;k++){
+    let mid=.5*(lo+hi);
+    if(mineralBody(p-vec2f(0.,mid*scale))<t*.83){hi=mid;}else{lo=mid;}
+  }
+  let depth=.5*(lo+hi);
+  let shallow=exp2(-.094*depth);
+  // Crossed, gently shearing highlights. A breaking edge bends the
+  // reflected light and shortens the streaks at an aerated surface.
+  let clock=rp.reconstruction.z;
+  let x=world.x;
+  let y=world.y;
+  let roll=sin(x*.094+y*.13-clock*.97)+.43*cos(x*.205-y*.17+clock*.63);
+  let phase=y*.39+.38*sin(x*.21-clock*1.29)+1.4*roll+.54*clock;
+  let curl=sin(phase)+.54*cos(.22*y-.124*x+1.28*clock+roll);
+  let pearl=smoothstep(.27,1.53,curl);
+  let thread=smoothstep(.71,.99,sin(phase+.83*roll)) * smoothstep(-.7,1.24,roll);
+  let facet=smoothstep(-.86,1.13,roll+.56*sin(.51*x-clock*1.28)+.56*n.x);
+  let dark=mix(vec3f(.68,.207,.019),vec3f(.259,.123,.59),lumen);
+  let light=mix(vec3f(1.,.775,.128),vec3f(.756,.564,1.),lumen);
+  let luster=mix(vec3f(1.,.94,.435),vec3f(.53,.962,1.),lumen);
+  let lip=mix(vec3f(1.,.975,.776),vec3f(.963,.908,1.),lumen);
+  var tint=mix(dark,light,.17+.75*shallow+.08*roll);
+  let bend=sin(phase+.65*cos(.135*x+.17*y+clock*.39));
+  let fold=smoothstep(.88,1.,bend)*smoothstep(.05,1.35,curl);
+  tint=mix(tint,luster,(.065+.43*pearl+.22*thread+.23*fold)*(.71+.29*shallow));
+  // Small pools of reflected light move with the crests. Keep their
+  // centres narrow without introducing random frame-to-frame glitter.
+  let crest=sin(.384*x+.2*y-clock+roll)*cos(phase*1.16+.61*roll);
+  let fleck=smoothstep(.927,1.,crest)*(.11+.61*pearl+.27*foam);
+  tint=mix(tint,lip,fleck);
+  tint*=.84+.16*wet.w;
+  // Use the same captured scene as the lake. Deep pigment absorbs
+  // reflections quickly. The moving work lamp survives capture being off.
+  if(rp.rose.w>0. && depth<28.) {
+    let offset=vec2f(2.8*roll+3.*n.x,-3.35*depth+1.68*curl);
+    let src=p+offset*scale;
+    let lightIn=sceneAt(src);
+    let weight=rp.rose.w*shallow*smoothstep(0.,12.,src.y)*(1.-smoothstep(14.,28.,depth));
+    tint+=(1.-tint)*sqrt(lightIn)*weight*.55;
+  }
+  tint=mix(tint,lip,min(.99,rim*(.56+.43*facet)+.34*foam+.33*lamp));
+  return saturate(tint);
+}
+
 @fragment
 fn fs(in : VOut) -> @location(0) vec4<f32> {
   let wp = vec2<f32>(rp.camX, rp.camY) + in.pos.xy / max(rp.dpws, 0.001);
@@ -9814,7 +9884,11 @@ fn fs(in : VOut) -> @location(0) vec4<f32> {
   }
   if (pigment.a > 0.001) {
     let pigmentFraction = clamp(pigment.a / max(pigmentMass, 0.001), 0.0, 1.0);
-    let pigmentRGB = pigment.rgb / pigment.a;
+    var pigmentRGB = pigment.rgb / pigment.a;
+    if (mineFilm()) {
+      // In this branch pigment.a is exclusively the sum of types 3 and 4.
+      pigmentRGB = mineralSurface(pigmentPx,wp,mineral.b/pigment.a,foam,lamp);
+    }
     let pigmentFoam = mix(pigmentRGB, vec3<f32>(0.93, 0.91, 0.82), foam * 0.35);
     waterRGB = mix(waterRGB, pigmentFoam, pigmentFraction);
   }

@@ -171,6 +171,7 @@
       else if(atStoreCounter())storeBrowse('rig','pump');
       return;
     }
+    castStow();
     siphon.equipped=false;siphonStop();p3Jet.armed=!p3Jet.armed;p3Jet.pointer=null;
     p3Jet.x=viewW*.65;p3Jet.y=viewH*.19;p3Jet.angle=-0.62;
     if(!quiet)sfxPlay('ui-click');
@@ -195,7 +196,7 @@
     var count=Math.min(Math.floor(j.carry),siphon.tank[type],190);
     j.carry-=Math.floor(j.carry);
     if(!count||!liquidLineClear(x,y,x1,y1))return;
-    var n=liquidToolEmit(cold?5:type,count,x1,y1,player.vx*.55+q*pressure,player.vy*.55+v*pressure);
+    var n=liquidToolEmit(cold?5:type,count,x1,y1,player.vx*.55+q*pressure,player.vy*.55+v*pressure,true);
     if (n) {
       // The dev water jet and chiller keep spraying without filling the
       // remaining Scoop space or undoing a deliberate dump.

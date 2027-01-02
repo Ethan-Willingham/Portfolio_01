@@ -95,10 +95,12 @@
       if (liquidOrigin[i] !== 0) continue;
       var x = liquidX[i], y = liquidY[i];
       if (x >= x0 && x <= x1 && y >= y0 && y <= y1) continue;
-      mineralLiquidPark(liquidType[i], x, y);
+      if (typeof castReleased !== 'undefined' && castReleased[i]) castStore(x,y,liquidType[i],castParked);
+      else mineralLiquidPark(liquidType[i], x, y);
       removeLiquidParticle(i);
     }
     var budget = Math.min(3600, Math.max(0, LIQUID_MAX_PARTICLES - liquidCount - 512));
+    if (typeof castStream === 'function') budget = castStream(x0,y0,x1,y1,budget);
     for (var bx = Math.floor(x0 / 256); bx <= Math.floor(x1 / 256) && budget > 0; bx++) {
       for (var by = Math.floor(y0 / 256); by <= Math.floor(y1 / 256) && budget > 0; by++) {
         var key = bx + ':' + by, data = mineralLiquidParked[key];
@@ -140,6 +142,7 @@
     Object.keys(mineralLiquidParked).forEach(function (key) { parked[key] = mineralLiquidParked[key].slice(); });
     for (var i = 0; i < liquidCount; i++) {
       if (liquidOrigin[i] !== 0) continue;
+      if (typeof castReleased !== 'undefined' && castReleased[i]) continue;
       var key = mineralLiquidBin(liquidX[i], liquidY[i]);
       if (!parked[key]) parked[key] = [];
       parked[key].push(liquidType[i], Math.round(liquidX[i] * 4) / 4, Math.round(liquidY[i] * 4) / 4);

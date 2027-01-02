@@ -372,6 +372,9 @@
   function bathSwap(toInside) {
     if (bathFading || (toInside && (!ENABLE_BATH || !bathsOpenForTrade()))) return;
     if (!toInside && typeof bathLodgeLeave === 'function') bathLodgeLeave();
+    // Clear the last tray before the exterior tank tap requests a new one.
+    // The delayed room transition must preserve that explicit selection.
+    if (toInside) hearthHand.silos = false;
     bathTapReset();
     bathToolReset();
     surfaceSlimeGrabEnd(undefined, true);
@@ -389,7 +392,7 @@
         bathMode = true;
         hearthSetView('bath');
         // Enter empty-handed. Escape cancels a deliberate selection first.
-        hearthHand.mode='hand';hearthHand.silos=hearthHand.rack=false;
+        hearthHand.mode='hand';hearthHand.rack=false;
         forgeStockCargo();
         bathDoorT = 1;       // step back out through an open door
         // Drop stale outdoor smoke. Existing sky visitors keep their states;

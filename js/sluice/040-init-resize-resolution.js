@@ -6,6 +6,7 @@
     devWaterStop();
     if (introPhase === 'done') beginSceneLoading('Preparing your mine');
     mineralLiquidReset();
+    castRestore(null);
     bathServiceReset();
     skySlimeReset();
     if (typeof watchReset === 'function') watchReset();

@@ -165,10 +165,11 @@
     else if (action === 'fuel-prev' || action === 'fuel-next') { hearthHand.rackPage = Math.max(0, Math.min(Math.ceil(HEARTH_MATERIAL_ORDER.length / 6) - 1, hearthHand.rackPage + (action === 'fuel-prev' ? -1 : 1))); }
     else if (action === 'hand') { hearthHand.tools = false; bathToolReset(); hearthHand.mode = 'hand'; hearthHand.rack = false; bathSetNotice('Pick up a piece to move it. Return cold, unused material outside the chamber.'); }
     else if (action === 'liquids') { bathNoticeT = 0; bathToolReset(); hearthHand.silos = !hearthHand.silos; hearthHand.rack = false; }
-    else if (action.indexOf('liquid:') === 0) {
-      var type=Number(action.slice(7));
+    else if (action==='hose-selected' || action.indexOf('liquid:') === 0) {
+      var type=action==='hose-selected' ? bathSilos.selected : Number(action.slice(7));
       if (!hearthDevSupplies() && !bathLiquidCount(type)) {
         bathSetNotice(type===0 ? 'No water left. Buy more in Build → Stock.' :
+          castNeedsBasin(type) ? 'Scoop '+liquidCatalog[type].name+' for the hose. Store it in a cast basin with an iron lining.' :
           'No '+liquidCatalog[type].name.toLowerCase()+' left. Collect some with the rig.'); return;
       }
       bathSiloSelectLiquid(type); hearthHand.silos=false;
@@ -176,12 +177,19 @@
     } else if (action.length===6 && action.indexOf('silo-')===0) {
       if (bathSiloTank(Number(action.slice(5))).count && bathSiloSelect(Number(action.slice(5)))) {
         bathSetNotice('Selected '+liquidCatalog[bathSilos.selected].name.toLowerCase()+'. Tap its supply below to use the hose.');
-      } else bathSetNotice('Empty tank. Unload the rig to store collected liquids here.');
+      } else bathSetNotice('Empty tank. It takes water, brine or oil. Nectar and Lumen need a cast basin.');
     } else if (action==='silo-store') {
       var stored=bathSiloDepositRig();
-      bathSetNotice(stored ? bathLitresText(stored)+' moved from the rig into storage.' :
+      var held=siphon.tank[3] ? (siphon.tank[4]?'Nectar and Lumen':'Nectar') : siphon.tank[4]?'Lumen':'';
+      bathSetNotice(held ? (stored ? bathLitresText(stored)+' stored. ' : '')+held+' stayed in the rig. Store in a cast basin with an iron lining.' :
+        stored ? bathLitresText(stored)+' moved from the rig into storage.' :
         siphon.tank.some(Boolean) ? 'No compatible tank has room.' : 'The rig is already empty.');
       if (stored) { sfxPlay('water-fill', { gain: .35, rate: .94 }); saveNow('bath-store'); }
+    } else if (action.indexOf('reclaim:')===0) {
+      var type=Number(action.slice(8)), moved=bathSiloReclaim(type);
+      if (!moved) { bathSetNotice('Make room in the rig to take your saved liquid.'); return; }
+      bathSetNotice(bathLitresText(moved)+' of saved '+liquidCatalog[type].name+' moved to the rig. Store it in a cast basin.');
+      sfxPlay('water-fill', { gain: .35, rate: 1.13 }); saveNow('bath-reclaim');
     } else if (action==='silo-take') {
       var moved=0, available=0;
       for (var i=0;i<BATH_SILO_COUNT;i++) if (bathSiloTank(i).type===bathSilos.selected) {

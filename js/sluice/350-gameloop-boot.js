@@ -937,6 +937,7 @@
     _ts = performance.now();
     var _bathPart = performance.now(); liquidToolSync(); perfMark('bath.syncReadback', _bathPart);
     _bathPart = performance.now(); mineralLiquidTick(dt); perfMark('bath.streaming', _bathPart);
+    _bathPart = performance.now(); castTick(dt); perfMark('update.iron', _bathPart);
     _bathPart = performance.now(); siphonTick(dt); p3JetTick(dt); p4FanTick(dt); perfMark('bath.scoop', _bathPart);
     if (!gameOver && !gameWon) {
       _bathPart = performance.now(); skySlimeTick(dt); perfMark('bath.visitors', _bathPart);

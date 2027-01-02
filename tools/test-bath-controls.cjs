@@ -56,6 +56,19 @@ console.log('PASS landing and independent 44px or larger control targets');
 }
 console.log('PASS switching spray, jet, tanks, rig capacity and back');
 
+{
+  const s=room(568,218),use=key=>s.hearthRoomAction(key);
+  s.bathSiloRestore({version:1,tanks:[{type:3,count:500,temp:40},{type:4,count:1000,temp:30}]});
+  s.siphon.tank=[100,0,500,100,200,0];use('liquids');use('silo-store');
+  assert.match(s.bathNotice,/6 L stored.*Nectar and Lumen stayed in the rig.*iron lining/);
+  assert.deepEqual(s.siphon.tank,[0,0,0,100,200,0]);
+  use('reclaim:4');assert.equal(s.siphon.tank[4],1200);assert.equal(s.bathSiloRecovered(4),0);
+  use('reclaim:3');assert.equal(s.siphon.tank[3],600);assert.equal(s.bathSiloRecovered(3),0);
+  use('silo-store');assert.match(s.bathNotice,/cast basin/);
+  use('liquid:4');assert(!s.hearthHand.silos && s.bathTool.mode==='hose' && s.bathSilos.selected===4);
+}
+console.log('PASS cast basin guidance, mixed unload, recovered stock and hose selection');
+
 for(const fps of [30,60,144]){
   const s=room(568,320),dt=1/fps, b=s.bathToolBounds(), t=s.bathTool;
   assert(s.bathGuestAccept(s.skySlimeFresh(0,0)));

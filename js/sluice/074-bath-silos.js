@@ -9,6 +9,9 @@
     return Number.isInteger(type) && type >= 0 && type < 5 &&
       typeof liquidCatalog !== 'undefined' && !!liquidCatalog[type];
   }
+  // The Scoop and hose can convey these two liquids. Stationary storage
+  // needs an iron lining, so guard the common inlet, including migrations.
+  function castNeedsBasin(type) { return type === 3 || type === 4; }
   function bathSiloTemperature(temp) {
     return isFinite(temp) ? Math.max(-30, Math.min(250, Number(temp))) : BATH_LIQUID_AMBIENT;
   }
@@ -32,7 +35,7 @@
   }
   function bathSiloPut(index, type, count, temp) {
     var tank = bathSiloTank(index);
-    if (!tank || !bathSiloLiquid(type) || tank.count > 0 && tank.type !== type) return 0;
+    if (!tank || !bathSiloLiquid(type) || castNeedsBasin(type) || tank.count > 0 && tank.type !== type) return 0;
     var accepted = Math.min(bathSiloAmount(count), BATH_SILO_CAPACITY - tank.count);
     if (!accepted) return 0;
     tank.temp = (tank.temp * tank.count + bathSiloTemperature(temp) * accepted) / (tank.count + accepted);
@@ -45,7 +48,7 @@
     return typeof bathThermalRigTemperature === 'function' ? bathSiloTemperature(bathThermalRigTemperature(type)) : BATH_LIQUID_AMBIENT;
   }
   function bathSiloDeposit(index, type, maxCount) {
-    if (!bathSiloLiquid(type) || typeof siphon === 'undefined') return 0;
+    if (!bathSiloLiquid(type) || castNeedsBasin(type) || typeof siphon === 'undefined') return 0;
     var available = bathSiloAmount(siphon.tank[type]);
     var moved = bathSiloPut(index, type, Math.min(available, maxCount === undefined ? available : bathSiloAmount(maxCount)), bathSiloRigTemperature(type));
     siphon.tank[type] -= moved;
@@ -61,14 +64,20 @@
         moved += bathSiloDeposit(i, type);
       }
     }
+    if (moved && !siphon.tank[siphon.selected]) {
+      for (var t = 0; t < siphon.tank.length; t++) if (siphon.tank[t]) { siphon.selected = t; break; }
+    }
     return moved;
+  }
+  function bathSiloRigSpace() {
+    var total = 0;
+    for (var i = 0; i < siphon.tank.length; i++) total += bathSiloAmount(siphon.tank[i]);
+    return Math.max(0, siphon.capacity - total);
   }
   function bathSiloWithdraw(index, maxCount) {
     var tank = bathSiloTank(index);
     if (!tank || !tank.count || typeof siphon === 'undefined') return 0;
-    var total = 0;
-    for (var i = 0; i < siphon.tank.length; i++) total += bathSiloAmount(siphon.tank[i]);
-    var moved = Math.min(tank.count, Math.max(0, siphon.capacity - total), maxCount === undefined ? tank.count : bathSiloAmount(maxCount));
+    var moved = Math.min(tank.count, bathSiloRigSpace(), maxCount === undefined ? tank.count : bathSiloAmount(maxCount));
     if (!moved) return 0;
     if (typeof bathThermalRigReceive === 'function') bathThermalRigReceive(tank.type, moved, tank.temp);
     siphon.tank[tank.type] = bathSiloAmount(siphon.tank[tank.type]) + moved;
@@ -147,10 +156,35 @@
       var stored = Math.min(bathSiloAmount(bathSupplies[type]), needed - moved);
       moved += bathSiloQueue(type, stored, BATH_LIQUID_AMBIENT); bathSupplies[type] -= stored;
     }
-    if (typeof siphon !== 'undefined' && moved < needed) {
+    if (!castNeedsBasin(type) && typeof siphon !== 'undefined' && moved < needed) {
       var carried = Math.min(bathSiloAmount(siphon.tank[type]), needed - moved);
       moved += bathSiloQueue(type, carried, bathSiloRigTemperature(type)); siphon.tank[type] -= carried;
     }
+    return moved;
+  }
+  // Old tanks, retired lots and inaccessible tubs return their original
+  // liquid and heat. This is a one-way recovery, never a deposit target.
+  function bathSiloRecovered(type) {
+    if (!castNeedsBasin(type)) return 0;
+    return bathSilos.pending[type] + (typeof bathSupplies === 'undefined' ? 0 : bathSiloAmount(bathSupplies[type]));
+  }
+  function bathSiloDebitPending(type, count) {
+    if (!count) return 0;
+    var temp = bathSiloTemperature(bathSilos.pendingHeat[type] / bathSilos.pending[type]);
+    bathSilos.pending[type] -= count;
+    bathSilos.pendingHeat[type] = bathSilos.pending[type] * temp;
+    return temp;
+  }
+  function bathSiloReclaim(type) {
+    // The loaner rig is discarded on leaving developer mode.
+    if (typeof siphon === 'undefined' || (typeof hearthDevSupplies === 'function' && hearthDevSupplies())) return 0;
+    var moved = Math.min(bathSiloRecovered(type), bathSiloRigSpace());
+    if (!moved) return 0;
+    bathSiloReserve(type, Math.max(0, moved - bathSilos.pending[type]));
+    var temp = bathSiloDebitPending(type, moved);
+    if (typeof bathThermalRigReceive === 'function') bathThermalRigReceive(type, moved, temp);
+    siphon.tank[type] = bathSiloAmount(siphon.tank[type]) + moved;
+    siphon.selected = type;
     return moved;
   }
   function bathSiloEmit(type, count, x, y, vx, vy) {
@@ -163,13 +197,20 @@
       return virtualCount;
     }
     bathSiloReserve(type, Math.max(0, count - bathSilos.pending[type]));
-    var available = bathSilos.pending[type], amount = Math.min(count, available);
+    // Draw Nectar and Lumen directly from the rig after recovered stock.
+    // A blocked or half-open nozzle cannot park a load in the hose queue.
+    var carried = castNeedsBasin(type) && typeof siphon !== 'undefined' ? bathSiloAmount(siphon.tank[type]) : 0;
+    var amount = Math.min(count, bathSilos.pending[type] + carried);
     if (!amount) return 0;
-    var temp = bathSiloTemperature(bathSilos.pendingHeat[type] / available);
     var emitted = Math.min(amount, bathSiloAmount(liquidToolEmit(type, amount, x, y, vx, vy)));
-    bathSilos.pending[type] -= emitted;
-    bathSilos.pendingHeat[type] = bathSilos.pending[type] * temp;
-    if (emitted && typeof bathThermalOnPour === 'function') bathThermalOnPour(type, emitted, temp, x, y);
+    if (!emitted) return 0;
+    var queued = Math.min(bathSilos.pending[type], emitted), direct = emitted - queued;
+    var heat = bathSiloDebitPending(type, queued) * queued;
+    if (direct) {
+      heat += bathSiloRigTemperature(type) * direct;
+      siphon.tank[type] -= direct;
+    }
+    if (typeof bathThermalOnPour === 'function') bathThermalOnPour(type, emitted, heat / emitted, x, y);
     return emitted;
   }
   function bathSiloSave() {
@@ -192,8 +233,9 @@
         var src = list[i];
         if (!src || !bathSiloLiquid(src.type)) continue;
         var amount = bathSiloAmount(src.count), placed = i < BATH_SILO_COUNT ? bathSiloPut(i, src.type, amount, src.temp) : 0;
-        if (!amount && i < BATH_SILO_COUNT) bathSilos.tanks[i].type = src.type;
-        // Oversized or retired vessels remain dispensable in their own queue.
+        if (!amount && !castNeedsBasin(src.type) && i < BATH_SILO_COUNT) bathSilos.tanks[i].type = src.type;
+        // Oversized and retired vessels, including all Nectar and Lumen
+        // tanks, remain dispensable in their own queue at their saved heat.
         bathSiloQueue(src.type, amount - placed, src.temp);
       }
     }
@@ -317,4 +359,4 @@
   window.__bathSilos = { state: bathSilos, capacity: BATH_SILO_CAPACITY, reset: bathSiloReset,
     select: bathSiloSelect, selectLiquid: bathSiloSelectLiquid, count: bathLiquidCount,
     deposit: bathSiloDeposit, depositRig: bathSiloDepositRig, withdraw: bathSiloWithdraw,
-    emit: bathSiloEmit, save: bathSiloSave, restore: bathSiloRestore };
+    reclaim: bathSiloReclaim, emit: bathSiloEmit, save: bathSiloSave, restore: bathSiloRestore };

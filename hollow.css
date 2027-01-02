@@ -1384,3 +1384,28 @@
 @container (max-width:470px) {
   #hc .trading .store-tabs button {flex-direction:column;flex:1;gap:1px;padding:0 3px;font-size:10px}
 }
+
+/* The crucible takes the existing tool rail while mounted. */
+#hc #hc-inlet.casting button:not(:is(#hc-cast,#hc-smelt,#hc-decant,#hc-recover)){display:none}
+#hc #hc-inlet #hc-cast svg{color:currentColor}
+#hc #hc-inlet.casting{overflow:visible}
+#hc #hc-inlet.casting button{min-height:44px;min-width:44px}
+#hc #hc-assay{display:grid;grid-template-columns:1fr;gap:3px;min-width:154px;padding:4px 12px;border-left:1px solid var(--l);font-size:11px;text-align:center}
+#hc #hc-assay b{color:var(--a)}
+#hc #hc-assay i{height:3px;background:linear-gradient(to right,var(--cast-metal) var(--cast-level),#53615f var(--cast-level))}
+#hc #hc-assay span{color:var(--g)}
+#hc #hc-assay :is(span,b){white-space:nowrap}
+#hc.mobile #hc-inlet.casting{max-width:calc(100% - 275px)}
+#hc.mobile #hc-assay{position:absolute;bottom:calc(100% + 4px);left:0;background:var(--bg);border:1px solid #657071;border-radius:6px;padding:5px 9px;min-width:128px}
+@container(max-width:700px){
+  #hc.mobile #hc-inlet.casting{max-width:calc(100% - 245px)}
+  #hc #hc-inlet.casting button{padding:0 5px}
+  #hc #hc-inlet.casting .hc-i{display:none}
+}
+@media(max-height:480px){
+  #hc:not(.mobile) #hc-outdoors:has(.casting) #hc-cue{display:flex;top:12px;bottom:auto;max-width:42%}
+}
+#hc:not(.mobile) #hc-outdoors:has(.casting) #hc-cue{display:flex;bottom:auto;top:12px;max-width:40%;padding:8px 14px}
+@container(max-width:1060px){
+  #hc:not(.mobile) #hc-outdoors:has(.casting) #hc-cue{top:78px;max-width:50%}
+}

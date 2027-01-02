@@ -1031,6 +1031,13 @@
     var ledgeY = catchSluiceDeck(xBeforeDrive, ny);
     var grateContact = ledgeY !== null;
     if (!grateContact) ledgeY = chimneyCapCatch(player.x, player.y, ny);
+    if (ledgeY===null && typeof castTiles!=='undefined' && castTiles.size && player.vy>=0) {
+      var ironY=castTreadY(player.x,player.y+PLAYER_H,ny+PLAYER_H);
+      if (ironY!==null) {
+        if (landingDamage(player.vy,ironY+PLAYER_H,playerWaterCushion(),false,downGlide)) return;
+        ledgeY=ironY;
+      }
+    }
     // A ledge takes priority. Down lets the tracks part loose material
     // until the existing tile / shaft / drill checks can take over.
     var riding = ledgeY === null && resolveTrackContact(dt, ny, moveD && !moveU, inputDir);
@@ -1287,7 +1294,7 @@
       chimneyCapDropT = 0.3;
     }
     // The Scoop can still steer down into an open shaft, but can't cut a new one.
-    var drillFitted = !siphonMounted();
+    var drillFitted = !siphonMounted() && !castRig.armed;
     if (moveD && player.onGround && !drilling && player.drillCooldownT <= 0) {
       var pr = Math.floor((player.y + PLAYER_H + 2) / TILE);
       var pc = Math.floor((player.x + PLAYER_W / 2) / TILE);
@@ -1514,6 +1521,11 @@
       camFrac = SURFACE_FRAC + (DEEP_FRAC - SURFACE_FRAC) * eased;
     }
     var targetY = player.y + PLAYER_H / 2 - camFrac * screenH;
+    if (typeof castRig!=='undefined' && castRig.armed && !bathMode && !lunarActive) {
+      // Leave the mould and its far lip clear of the tools and the d-pad.
+      targetX+=screenW*(castRig.side>0?.155:-.095);
+      targetY+=screenH*.105;
+    }
     // Lift the framing as the rig approaches the floor of an open room.
     // The same presence envelope eases the decorations and the camera.
     if (!bathMode) for(var h=0;h<hollowsSites.length;h++){

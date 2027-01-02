@@ -690,6 +690,7 @@
     // the chassis bank so the arm remains physically bolted to the rig.
     // Anchor the drill to the same solved pose used by the body above.
     var pivotWorld = cabWorldPoint(17.8, 15.2);
+    if (castRig.armed) return;
     if (siphonMounted()) {
       var cx = player.renderX + PLAYER_W * .5, feet = player.renderY + PLAYER_H;
       // Fold the pump against the cab as the tool reaches a shaft wall.

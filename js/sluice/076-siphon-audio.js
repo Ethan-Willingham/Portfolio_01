@@ -9,7 +9,7 @@
     var quiet = gamePaused || gameOver || gameWon || shopOpen || shopState !== 'closed' ||
       ledgerOpen || cargoManifestOpen || bathMode || introPhase !== 'done' ||
       (typeof document !== 'undefined' && document.hidden);
-    var jet = p3Jet.armed && p3Jet.pointer !== null;
+    var jet = (p3Jet.armed && p3Jet.pointer !== null) || (typeof castRig !== 'undefined' && castRig.mode==='mineral' && castRig.pouring);
     var available = !quiet && (siphon.equipped || siphon.dump || jet) && siphonAvailable();
     var moving = available && siphon.flow > 0;
     var rate = jet ? 3350 : siphon.dump ? siphon.capacity / .6 : 6200;

@@ -103,6 +103,7 @@
       return true;
     }
     var footY = py + PLAYER_H + 1;
+    if (typeof castTiles!=='undefined' && castTiles.size && castTreadY(px,footY-1,footY)!==null) return true;
     var row = Math.floor(footY / TILE);
     var feet = PLAYER_FOOT_OFFSETS;
     for (var i = 0; i < feet.length; i++) {
@@ -1487,6 +1488,10 @@
     // The GPU replays the same swap-remove against its OWN resident rows.
     if (liquidOps.length < LIQUID_OPS_MAX) liquidOps.push(2, i);
     else liquidOpsOverflow = true;
+    if (typeof castReleased !== 'undefined') {
+      if (castReleased[i]) castActive--;
+      castReleased[i] = castReleased[last]; castReleased[last] = 0;
+    }
     if (i !== last) {
       liquidType[i] = liquidType[last];
       liquidX[i] = liquidX[last];

@@ -243,8 +243,8 @@ The fuel locker automatically keeps up to 24 ordinary coal when entering the
 banya or selling at the station. Iron, surplus coal, and shiny ore sell normally.
 Fuel, tools, existing stored iron, and retired forge work persist. Coal, amber,
 methane ice and sulfur have distinct burns; copper and malachite tint hot flames
-as recoverable additives. Three silos to the right of the building store liquids
-from the rig, and a tray selects the identity poured by the hose. Spilled bath
+as recoverable additives. Three silos beside the building accept water, brine and legacy oil.
+The hose also draws Nectar and Lumen directly from the rig. Spilled bath
 water is permanently lost. A conserved thermal field couples the copper, real
 fire output and shared water solver. Warm currents, boiling and mass-removing
 evaporation replace the old bath smoke. See [BATH_THERMAL.md](BATH_THERMAL.md) and
@@ -275,6 +275,38 @@ to swap the drill for a suction hose that collects liquid, snow and resting
 visitors under the rig. Switch back to mine. Dump releases the load and
 returns the drill. Recovery keeps the purchase. New games and older saves
 start without the part. Older saves keep their tank contents and passenger.
+
+**Cast iron basins (v33.46.0)**. Play `?casting=1` for a disposable start
+at a stepped bowl. Its tools, iron, coal, Nectar and Lumen are ready. Leave
+off the parameter to return to the regular mine. Practice skips both save slots.
+
+In a regular game the Scoop includes the crucible. Keep ordinary iron from
+22 to 158 m and coal from 2 to 70 m. Boiler reserves work too. Cut a trough
+with two closed banks. A five-block mouth and a three-block floor one row
+lower make a useful first mould. Stop with the front tread over the lip.
+
+1. Mount **Cast** (3), then **Smelt** (E). One iron and one coal make one
+   batch. The iron melts at 1538 C. The fire lasts 45 seconds. A cold heel
+   can be reheated with one coal.
+2. Hold and sweep the stream over the near wall, bottom and far wall.
+   Water quenches the metal to steam. Snow melts first. Keep clear of hot
+   iron to protect the hull. Let the lining set. Red dashes mark bare rock.
+   The green line estimates how high the cooled section can hold liquid.
+3. Choose **Fill** (4) and drag to pour from the rig. Tap again to change
+   minerals. Exposed rock absorbs these rare liquids. Digging through the
+   floor can drop the iron and drain the stockpile. **Stow** (3), then
+   **Scoop** (F) to recover the liquid. **Reclaim** (5) lifts cool iron
+   below 325 C. Return to Iron and remelt the scrap with one coal.
+
+The iron runs at 120 physics steps per second. The frozen surface feeds the
+one-pixel bore masks on CPU and GPU. There is no fixed capacity or saved
+container on a bowl. The survey samples its connected cross section every
+four pixels and leaves room for small waves. A deposit, a carried load and
+a released load keep separate histories. Released minerals park off camera
+like other mine liquids. See [BATHHOUSE_STORAGE.md](BATHHOUSE_STORAGE.md).
+Run `node tools/test-sluice-cast-melt.cjs`, `node tools/test-sluice-casting.cjs`
+and `node tools/test-bath-silos.cjs`. The browser test takes `--cpu` for
+the water fallback.
 
 **Rig exhaust:** Store > Exhaust sells six selected smoke looks for in-game
 cash, plus Prismatic, the $25,000 rainbow look. Stock exhaust is free. Purchase
@@ -445,6 +477,9 @@ Bathhouse visitors and round surface residents remain enabled and keep their sav
 | `077-hearth-physics.js` / `078-hearth-art.js` / `078-hearth-room.js` | physical coal beds, combustion visuals, direct boiler controls and the shared bath layout |
 | `078-hearth-station.js` | shared bath/firebox viewport, responsive fuel controls and live burn readings |
 | `079-forge-resources.js` | reserved coal, durable flint, supplied steel, and legacy supply persistence |
+| `076-cast-melt.js` / `076-cast-render.js` | iron flow, thermal contact, freezing, splash, solid crust and illumination |
+| `076-cast-basin.js` / `076-cast-survey.js` | collision mask, released mineral parcels, seepage and capacity estimate |
+| `076-cast-rig.js` / `312-cast-hud.js` | crucible, fuel, controls and live readings |
 | `075-liquid-tool.js` / `076-siphon-audio.js` | aimed siphon, fluid chambers, one passenger, touch controls, and sound |
 | `053-pause-menu.js` | native pause/options/controls navigation and settings; `sluice-menu.css` holds the scoped menu layout |
 | `060-shop-logic.js` | buy/sell logic, `drillBlockReason` (the heat/drill gates), the auto-sell reveal |

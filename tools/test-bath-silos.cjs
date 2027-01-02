@@ -13,15 +13,23 @@ function fixture() {
 function ledger(s) { return Array.from({length:6},(_,t)=>(t<5?s.bathLiquidCount(t):s.siphon.tank[t])+s.emitted[t]); }
 {
   const s=fixture();s.siphon.tank=[4000,0,3000,2000,1000,6000];
-  const before=ledger(s);assert.equal(s.bathSiloDepositRig(),9000);
-  assert.deepEqual(Array.from(s.bathSilos.tanks,t=>[t.type,t.count]),[[0,4000],[2,3000],[3,2000]]);
-  assert.equal(s.siphon.tank[4],1000,'unallocated identity remains carried');
+  const before=ledger(s);assert.equal(s.bathSiloDepositRig(),7000);
+  assert.deepEqual(Array.from(s.bathSilos.tanks,t=>[t.type,t.count]),[[0,4000],[2,3000],[-1,0]]);
+  assert.deepEqual(s.siphon.tank.slice(3,5),[2000,1000],'Nectar and Lumen stay in the rig beside an empty silo');
+  assert.equal(s.siphon.selected,3);
+  for(const type of [3,4]){
+    assert.equal(s.bathSiloPut(2,type,150,50),0);
+    assert.equal(s.bathSiloDeposit(2,type,150),0);
+    assert.equal(s.bathSiloReserve(type,150),0);
+    assert.equal(s.bathSiloRecovered(type),0);
+  }
   assert.equal(s.siphon.tank[5],6000,'snow stays snow in its own pool');
   assert.equal(s.bathSiloDeposit(0,2),0,'cannot overwrite a different liquid');
   assert.equal(s.bathSiloDeposit(1,5),0,'snow is not a silo liquid');
   assert.deepEqual(ledger(s),before);
-  s.siphon.tank[1]=8500;const second=ledger(s);
+  s.siphon.tank[1]=6500;const second=ledger(s);
   assert.equal(s.bathSiloWithdraw(0),500,'withdrawal respects shared rig capacity including snow');
+  assert.equal(s.bathSiloDeposit(2,1),6500,'legacy oil can still fill the third tank');
   assert.deepEqual(ledger(s),second);
   console.log('PASS multi-material transfer, incompatible fills and shared rig capacity');
 }
@@ -67,10 +75,41 @@ function ledger(s) { return Array.from({length:6},(_,t)=>(t<5?s.bathLiquidCount(
   const before=ledger(s), saved=JSON.parse(JSON.stringify(s.bathSiloSave()));
   s.bathSiloRestore(saved,0);assert.deepEqual(ledger(s),before,'the migrated save clears legacy bathPour');
   const r=fixture();r.bathSiloRestore({version:1,tanks:[{type:4,count:50000,temp:45},null,null,{type:2,count:900,temp:30}]});
-  assert.equal(r.bathLiquidCount(4),50000);assert.equal(r.bathSilos.tanks[0].count,32000);
-  assert.equal(r.bathSilos.pending[4],18000);assert.equal(r.bathSilos.pending[2],900);
-  assert.equal(r.bathSilos.pendingHeat[4],810000);
+  assert.equal(r.bathLiquidCount(4),50000);assert.equal(r.bathSilos.tanks[0].count,0);
+  assert.equal(r.bathSilos.pending[4],50000);assert.equal(r.bathSilos.pending[2],900);
+  assert.equal(r.bathSilos.pendingHeat[4],2250000);
   console.log('PASS legacy migration, retained overflow and resized storage preservation');
+}
+for(const type of [3,4]) {
+  const s=fixture();s.siphon.tank[type]=800;s.limit=0;
+  const before=ledger(s);
+  assert.equal(s.bathSiloEmit(type,700,10,20,0,100),0);
+  assert.equal(s.siphon.tank[type],800,'blocked hose cannot stockpile carried liquid');
+  assert.equal(s.bathSilos.pending[type],0);
+  s.limit=10;assert.equal(s.bathSiloEmit(type,700,10,20,0,100),10);
+  assert.equal(s.siphon.tank[type],790);assert.equal(s.bathSilos.pending[type],0);
+  assert.deepEqual(ledger(s),before);
+  s.bathSupplies[type]=300;
+  s.bathSiloRestore({version:1,selected:type,tanks:[{type,count:250,temp:60},{type,count:0,temp:20}]});
+  const migrated=ledger(s);assert.equal(s.bathSiloRecovered(type),550);
+  assert(!s.bathSilos.tanks.some(t=>t.type===type));
+  s.bathSiloRestore(JSON.parse(JSON.stringify(s.bathSiloSave())));
+  assert.deepEqual(ledger(s),migrated,'a second load cannot duplicate recovered stock');
+  s.limit=600;assert.equal(s.bathSiloEmit(type,600,10,20,0,100),600);
+  assert.equal(s.siphon.tank[type],740,'only actual output beyond recovered stock leaves the rig');
+  assert.equal(s.bathSiloRecovered(type),0);
+  assert(Math.abs(s.heat[1][2]-(250*60+350*20)/600)<1e-8,'recovered heat mixes with carried stock');
+  assert.deepEqual(ledger(s),migrated);
+  s.bathSiloRestore({version:1,tanks:[{type,count:18000,temp:45}]});
+  s.siphon.tank[5]=700;
+  const snapshot=ledger(s);
+  s.hearthDevSupplies=()=>true;assert.equal(s.bathSiloReclaim(type),0);
+  s.hearthDevSupplies=()=>false;assert.equal(s.bathSiloReclaim(type),14560);
+  assert.equal(s.bathSiloReclaim(type),0,'full rig');
+  assert.equal(s.bathSilos.pendingHeat[type],(18000-14560)*45);
+  assert.equal(s.bathSiloDepositRig(),0);
+  assert.deepEqual(ledger(s),snapshot);
+  console.log('PASS direct hose, blocked reserve and legacy retrieval for '+s.liquidCatalog[type].name);
 }
 {
   const s=fixture();s.BLD=new Proxy({},{get:()=> '#123456'});s.UI_FONT='monospace';

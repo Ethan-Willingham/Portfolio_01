@@ -36,6 +36,11 @@
       env.rain.water = codec(env.rain.water);
       if (env.rain.snow) env.rain.snow.particles = codec(env.rain.snow.particles);
     }
+    if (env.casting) {
+      env.casting.iron = codec(env.casting.iron);
+      var bins = env.casting.bins;
+      if (bins) Object.keys(bins).forEach(function(k){ bins[k] = codec(bins[k]); });
+    }
     var b = env.mineralLiquids && env.mineralLiquids.parked;
     if (b) Object.keys(b).forEach(function(k){ b[k] = codec(b[k]); });
     return env;

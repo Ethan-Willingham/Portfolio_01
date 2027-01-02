@@ -39,11 +39,11 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Sluice">
   <link rel="manifest" href="sluice.webmanifest?v=2">
-  <title>Sluice · v33.44.0</title>
+  <title>Sluice · v33.46.0</title>
   <meta name="description" content="Sluice is my 2D mining game, free forever and playable right here in your browser. Drill deep, collect ore, upgrade your rig, push your luck.">
   <!-- Start the two large scripts and the imported stylesheet on the first response. -->
-  <link rel="preload" href="js/sluice.js?v=v33.44.0" as="script" fetchpriority="high">
-  <link rel="preload" href="js/liquid-wgpu.js?v=1482cf8346bee976" as="script" fetchpriority="high">
+  <link rel="preload" href="js/sluice.js?v=v33.46.0" as="script" fetchpriority="high">
+  <link rel="preload" href="js/liquid-wgpu.js?v=b62f46664f71de89" as="script" fetchpriority="high">
   <link rel="preload" href="kit.css?v=20261002c" as="style">
   <link rel="preload" href="js/demo-activity.js?v=1" as="script">
   <!-- Preload the HUD mono (Commit Mono) so the canvas readouts are crisp from the first frame. -->
@@ -66,7 +66,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/sluice/sluice-180.png">
   <link rel="stylesheet" href="style.css?v=fb9d4d9897e420e0">
-  <link rel="stylesheet" href="hollow.css?v=6577c848b5e9bc71">
+  <link rel="stylesheet" href="hollow.css?v=a95c5c3ffb2d6276">
   <link rel="stylesheet" href="sluice-menu.css?v=acdaf3ee11ab6fc0">
   <style>
     /* Page-specific overrides for the Sluice game.
@@ -862,7 +862,7 @@
                   <button id="gm-loading-retry" type="button" hidden>Reload game</button>
                   <noscript><p class="loading-note">Enable JavaScript to play Sluice.</p></noscript>
                 </div>
-                <span class="loading-build">v33.44.0</span>
+                <span class="loading-build">v33.46.0</span>
                 <details class="loading-details" id="gm-loading-details">
                   <summary>Details</summary>
                   <div class="loading-sheet" tabindex="0" role="region" aria-label="Loading report">
@@ -1666,7 +1666,7 @@
     })();
   </script>
   <script defer src="js/sluice-performance-gpu.js?v=b7767f04e5503fcd"></script>
-  <script defer fetchpriority="high" data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=1482cf8346bee976"></script>
+  <script defer fetchpriority="high" data-loading-task="script-liquid-wgpu" src="js/liquid-wgpu.js?v=b62f46664f71de89"></script>
   <script defer src="js/liquid-material-slip-wgpu.js?v=f185b2df6f2bc40b"></script>
   <script defer src="js/wss-water-feed.js?v=47edc6d468aa3d27"></script>
   <script defer src="js/wss-sluice-transfer.js?v=3756956d0e081336"></script>
@@ -1676,6 +1676,6 @@
   <script defer data-loading-task="script-jello-wgpu" src="js/jello-wgpu.js?v=9dd090752b4b83ae"></script>
   <script defer data-loading-task="script-audio" src="js/audio.js?v=0f9f0af10a83b9fb"></script>
   <script defer data-loading-task="script-smoke-presets" src="js/smoke-presets.js?v=efe1862ba75ee803"></script>
-  <script defer fetchpriority="high" data-loading-task="script-sluice" src="js/sluice.js?v=v33.44.0"></script>
+  <script defer fetchpriority="high" data-loading-task="script-sluice" src="js/sluice.js?v=v33.46.0"></script>
 </body>
 </html>
