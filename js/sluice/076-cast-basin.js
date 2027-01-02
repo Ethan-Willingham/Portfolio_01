@@ -9,9 +9,10 @@
     if (castTileRevision === m.revision) return;
     castTileRevision = m.revision;
     castTiles.clear();
-    for (var i = 0; i < m.particles.length; i++) {
-      var p = m.particles[i];
-      if (!p.solid) continue;
+    var seams=carryWelds();
+    for (var i = 0; i < m.particles.length+seams; i++) {
+      var p = i<m.particles.length?m.particles[i]:carrySeams[i-m.particles.length];
+      if (!p.solid || (p.body && p.body.stowed)) continue;
       for (var j = Math.floor(p.y - 1.65); j <= p.y + 1.65; j++) {
         var dy = j + .5 - p.y;
         for (var k = Math.floor(p.x - 1.65); k <= p.x + 1.65; k++) {
@@ -89,10 +90,12 @@
       if (castReleased[i]) castStore(liquidX[i],liquidY[i],liquidType[i],bins);
     }
     return {charge:castRig.charge, heat:castRig.heat, burn:castRig.burn,
-      scrap:castRig.scrap, iron:castMeltSave(), bins:bins, lost:castLost};
+      yardZoom:CARRY_YARD?zoomMode:undefined,
+      scrap:castRig.scrap, iron:castMeltSave(), bodies:carrySave(), bins:bins, lost:castLost};
   }
   function castRestore(data) {
     castRigReset(); castMeltRestore(data && data.iron); castArtReset();
+    carryRestore(data && data.bodies);
     castTileRevision=-1; castRebuildTiles();
     castReleased.fill(0); castActive=0; castParked={}; castSeepClock=0; castLost=0;
     if (!data) return;

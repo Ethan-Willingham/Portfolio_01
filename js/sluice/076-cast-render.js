@@ -190,6 +190,7 @@
     // and a single falling drop still carries a tiny moving point of light.
     for (var i = 0; i < points.length; i++) {
       var p = points[i], x = p.x, y = p.y;
+      if (p.body && p.body.stowed) continue;
       if (x < cam.x - 64 || x > cam.x + screenW + 64 ||
           y < cam.y - 64 || y > cam.y + screenH + 64) continue;
       // Largest stretched support plus the normal and filter gutters.

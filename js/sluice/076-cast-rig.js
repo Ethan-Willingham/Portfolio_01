@@ -203,6 +203,7 @@
       castRebuildTiles(); castArtStep(dt);
       castTouchHeat(dt); castSteamTick();
     }
+    carryTick(dt);
     if (castActive) castSeep(dt);
     if (t.armed && (t.check-=dt)<=0) {t.check=.24;castMeasure();}
     if (t.steam>0 || t.hotHull>1 || (t.pouring && t.mode==='iron')) {

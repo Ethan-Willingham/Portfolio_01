@@ -28,8 +28,9 @@
   // death-respawn flow. In play the snapshot is prepared over several frames.
   // Hiding the page forces an immediate save.
 
-  var SAVE_KEY_A = 'sluice.hollow.v5.a';
-  var SAVE_KEY_B = 'sluice.hollow.v5.b';
+  var CARRY_YARD = /[?&]carry=1(?:&|$)/.test(window.location.search);
+  var SAVE_KEY_A = CARRY_YARD ? 'sluice.carry.v1.a' : 'sluice.hollow.v5.a';
+  var SAVE_KEY_B = CARRY_YARD ? 'sluice.carry.v1.b' : 'sluice.hollow.v5.b';
   // Bumped 1 -> 2 on the SINGLE_TOWN relaunch (2026-06-19). The world grid is
   // serialized at WORLD_COLS width and is the source of truth on load (worldgen
   // is not re-run), so a multi-town save (3188 wide) loaded into a single-town
@@ -298,7 +299,7 @@
     if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
     var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
     creekWrite(key,blob);
-    try { localStorage.setItem('sluice.valley.started','1'); } catch (_) {}
+    try { if (!CARRY_YARD) localStorage.setItem('sluice.valley.started','1'); } catch (_) {}
     drillBoresDirty = false;
     saveLastMoney = marks.money;
     saveLastCargoN = marks.cargo;
@@ -370,7 +371,7 @@
         if (!best || (env.n || 0) > (best.n || 0)) best = creekParticles(env,creekUnpack);
       } catch (e) { /* corrupt slot: the other one may still be fine */ }
     }
-    if (!best && typeof valleyLegacySave==='function') best=valleyLegacySave();
+    if (!best && !CARRY_YARD && typeof valleyLegacySave==='function') best=valleyLegacySave();
     if (best) saveCounter = best.n || 0;
     return best;
   }
@@ -480,7 +481,7 @@
     if (!SAVE_DISABLED) try {
       localStorage.removeItem(SAVE_KEY_A);
       localStorage.removeItem(SAVE_KEY_B);
-      localStorage.setItem('sluice.valley.started','1');
+      if (!CARRY_YARD) localStorage.setItem('sluice.valley.started','1');
     } catch (e) {}
     saveCounter = 0;
     drillBoresDirty = false;
@@ -581,7 +582,7 @@
 
   // ---- Autosave poll (called once per frame from the update loop) ----
   function saveGardenKey() {
-    return castRig.charge + '/' + castMelt.revision + '/' + castLost + '/' + siphon.tank.join(',') + '/' + (siphon.passenger ? siphon.passenger.id : 0) + '/' + skySlimes.length + '/' + (typeof jelloBodies==='undefined'?0:jelloBodies.length) + '/' +
+    return (typeof carryChange==='number'?carryChange:0) + '/' + castRig.charge + '/' + castMelt.revision + '/' + castLost + '/' + siphon.tank.join(',') + '/' + (siphon.passenger ? siphon.passenger.id : 0) + '/' + skySlimes.length + '/' + (typeof jelloBodies==='undefined'?0:jelloBodies.length) + '/' +
       bathGuests.map(function (g) { return g.s.id + ':' + g.st + ':' + Math.floor(g.soak / 4); }).join(',') + '/' + bathServed + '/' +
       forgeStock.coal + ',' + forgeStock.iron + ',' + forgeStock.flint + ',' + forgeStock.steel + '/' +
       hearthJob.stage + ':' + hearthJob.hits + '/' + Math.floor(hearthBeds.boiler.fuelSeconds / 8) + ':' + Math.floor(hearthBeds.forge.fuelSeconds / 8);

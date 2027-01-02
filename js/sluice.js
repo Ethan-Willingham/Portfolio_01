@@ -66,7 +66,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.46.1';
+  var GAME_VERSION = 'v33.47.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -4765,6 +4765,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
   function liquidWakeForDig(r, c) {
+    if (typeof carryDig==='function') carryDig(r,c);
     if (typeof castMeltDig === 'function') castMeltDig(r,c);
     if (!liquidCount) return;
     var cx = (c + 0.5) * TILE;
@@ -7594,8 +7595,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 
-  var SAVE_KEY_A = 'sluice.hollow.v5.a';
-  var SAVE_KEY_B = 'sluice.hollow.v5.b';
+  var CARRY_YARD = /[?&]carry=1(?:&|$)/.test(window.location.search);
+  var SAVE_KEY_A = CARRY_YARD ? 'sluice.carry.v1.a' : 'sluice.hollow.v5.a';
+  var SAVE_KEY_B = CARRY_YARD ? 'sluice.carry.v1.b' : 'sluice.hollow.v5.b';
 
 
 
@@ -7864,7 +7866,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (typeof localStorage === 'undefined' || !localStorage) throw new Error('Storage unavailable');
     var key = (saveCounter % 2 === 0) ? SAVE_KEY_B : SAVE_KEY_A;
     creekWrite(key,blob);
-    try { localStorage.setItem('sluice.valley.started','1'); } catch (_) {}
+    try { if (!CARRY_YARD) localStorage.setItem('sluice.valley.started','1'); } catch (_) {}
     drillBoresDirty = false;
     saveLastMoney = marks.money;
     saveLastCargoN = marks.cargo;
@@ -7936,7 +7938,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         if (!best || (env.n || 0) > (best.n || 0)) best = creekParticles(env,creekUnpack);
       } catch (e) { /* corrupt slot: the other one may still be fine */ }
     }
-    if (!best && typeof valleyLegacySave==='function') best=valleyLegacySave();
+    if (!best && !CARRY_YARD && typeof valleyLegacySave==='function') best=valleyLegacySave();
     if (best) saveCounter = best.n || 0;
     return best;
   }
@@ -8046,7 +8048,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (!SAVE_DISABLED) try {
       localStorage.removeItem(SAVE_KEY_A);
       localStorage.removeItem(SAVE_KEY_B);
-      localStorage.setItem('sluice.valley.started','1');
+      if (!CARRY_YARD) localStorage.setItem('sluice.valley.started','1');
     } catch (e) {}
     saveCounter = 0;
     drillBoresDirty = false;
@@ -8147,7 +8149,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
   function saveGardenKey() {
-    return castRig.charge + '/' + castMelt.revision + '/' + castLost + '/' + siphon.tank.join(',') + '/' + (siphon.passenger ? siphon.passenger.id : 0) + '/' + skySlimes.length + '/' + (typeof jelloBodies==='undefined'?0:jelloBodies.length) + '/' +
+    return (typeof carryChange==='number'?carryChange:0) + '/' + castRig.charge + '/' + castMelt.revision + '/' + castLost + '/' + siphon.tank.join(',') + '/' + (siphon.passenger ? siphon.passenger.id : 0) + '/' + skySlimes.length + '/' + (typeof jelloBodies==='undefined'?0:jelloBodies.length) + '/' +
       bathGuests.map(function (g) { return g.s.id + ':' + g.st + ':' + Math.floor(g.soak / 4); }).join(',') + '/' + bathServed + '/' +
       forgeStock.coal + ',' + forgeStock.iron + ',' + forgeStock.flint + ',' + forgeStock.steel + '/' +
       hearthJob.stage + ':' + hearthJob.hits + '/' + Math.floor(hearthBeds.boiler.fuelSeconds / 8) + ':' + Math.floor(hearthBeds.forge.fuelSeconds / 8);
@@ -8275,6 +8277,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     if (env.casting) {
       env.casting.iron = codec(env.casting.iron);
+      if (Array.isArray(env.casting.bodies)) env.casting.bodies.forEach(function(b){
+        b.local=codec(b.local);b.load=codec(b.load);
+        b.ids=codec(b.ids);b.links=codec(b.links);
+      });
       var bins = env.casting.bins;
       if (bins) Object.keys(bins).forEach(function(k){ bins[k] = codec(bins[k]); });
     }
@@ -8815,6 +8821,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         sluicePreviewStart();
         bombPracticeStart();
         castPracticeStart();
+        carryYardStart();
         resumeGame();
       });
     });
@@ -8833,16 +8840,27 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     // Mouse fallback for non-mobile
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
-    canvas.addEventListener('mouseleave',function(){mouseCursor.face=null;});
+    canvas.addEventListener('mouseleave',function(){mouseCursor.face=null;carryHover=null;});
+    // Keep the same grip when a drag crosses a HUD button or the edge of
+    // the canvas. The window mouseup also releases a grip over a button.
+    window.addEventListener('mousemove',function(e){
+      if (e.target===canvas || (!carryGrip && !carryPending && !carryGhost)) return;
+      var p=canvasPos(e.clientX,e.clientY);
+      carryMove(Math.max(0,Math.min(viewW,p.x)),Math.max(0,Math.min(viewH,p.y)),'mouse');
+    });
     canvas.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('mouseup', function () { castRelease('mouse'); sluiceFieldEnd('mouse'); siphonPointerUp('mouse'); bombAimEnd('mouse', true); });
+    window.addEventListener('mouseup', function () { carryEnd('mouse',false); castRelease('mouse'); sluiceFieldEnd('mouse'); siphonPointerUp('mouse'); bombAimEnd('mouse', true); });
     canvas.addEventListener('contextmenu', function (e) { if (siphon.equipped || siphonTotal() || siphon.passenger) e.preventDefault(); });
 
-    // Mouse wheel — only consumed when the shop is open (so page scrolling
-    // outside of an open shop still works). passive:false because we call
-    // preventDefault inside the handler when the shop is open.
+    // The tongs and shop consume the wheel only while in use.
     canvas.addEventListener('wheel', function (e) {
       if (cargoManifestOpen) { e.preventDefault(); return; }
+      if (carryGrip || carryGhost) {
+        e.preventDefault();
+        var turn=carryGrip||carryGhost;
+        turn.angle+=Math.max(-.21,Math.min(.21,e.deltaY*(e.deltaMode?0.065:0.003)));
+        return;
+      }
       handleShopWheel(e);
     }, { passive: false });
   }
@@ -8872,6 +8890,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     shopTapCandidate = null;
     touch.active = false;
     castRelease();
+    carryCancel();
     p3Jet.pointer = null;
     p4Fan.pointer = null;
     p4Fan.power = 0;
@@ -8916,6 +8935,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         if (nsDrag.id === id) nsDrag.active = false;
         if (shopTapCandidate && shopTapCandidate.id === id) shopTapCandidate = null;
         bombAimEnd(id, true);
+        carryEnd(id,true);
         surfaceSlimeGrabEnd(id, true);
       }
       processPointerUp(id);
@@ -8954,7 +8974,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       updateItemWheelHover(p.x, p.y);
     }
     if (UI_NEW && shopState !== 'closed') updateShopHover(p.x, p.y);
-    if (!touch.active) return;
+    if (carryPoint(p.x,p.y,false)) canvas.style.cursor=carryGhost?'crosshair':'grab';
+    if (carryGrip || carryPending) canvas.style.cursor='grabbing';
+    if (!touch.active && !carryGrip && !carryPending && !carryGhost) return;
     processPointerMove(p.x, p.y, 'mouse');
   }
   function handleMouseUp() { processPointerUp('mouse'); }
@@ -9040,6 +9062,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       return;
     }
 
+    if (!right && carryDown(x,y,id))return;
     if (castRig.armed && siphonAvailable() && !isInDpadZone(x,y)) {
       if (castRig.pointer === null) { castAim(x,y); castRig.pointer=id; }
       return;
@@ -9151,6 +9174,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (sluiceWheel && sluiceWheel.id===id) {sluiceWheelMove(y);return;}
     if (cargoManifestOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
     if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
+    if (carryMove(x,y,id))return;
     if (bombAimMove(x, y, id)) return;
     if (id === castRig.pointer) { castAim(x,y); return; }
     if (id === p4Fan.pointer) {
@@ -9194,6 +9218,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
   }
   function processPointerUp(id) {
+    if (carryEnd(id,false)) {touch.active=false;canvas.style.cursor='';return;}
     castRelease(id);
     sluiceFieldEnd(id);
     // Release the owning thumb even when a second finger opened a panel.
@@ -25527,6 +25552,1522 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   window.__siphon = { state: siphon, aim: siphonAim, equip: siphonToggle, dump: siphonDump, save: siphonSave,
     restore: siphonRestore, total: siphonTotal, tick: siphonTick };
+  /* A cold casting starts as ordinary beads against the mould. Its first
+     lift records their rest coordinates. The same beads still own the iron
+     mass, heat, collision rows and art. There is no duplicate item in cargo. */
+  var carryBodies=[], carryRack=null, carryGhost=null, carryGrip=null, carryHover=null;
+  var carryPending=null, carrySerial=0, carryMessage='', carryMessageTime=0;
+  var carryChange=0, carrySaveDelay=0, carryNear=null, carrySeams=[], carryNoteTime=0;
+  var carryJointGrid=new Map();
+  var CARRY_JOIN=13.8, CARRY_COOL=325;
+  function carryReset() {
+    carryPicked=carryHoverCache=null;carryScan=0;carryJointGrid.clear();
+    carryBodies.length=carrySeams.length=0;carryRack=carryGhost=carryGrip=carryHover=carryPending=carryNear=null;
+    carrySerial=carryChange=carrySaveDelay=carryMessageTime=carryNoteTime=0;
+  }
+  function carryNotice(msg,time) {carryMessage=msg;carryMessageTime=time||2.2;}
+  function carryChanged() {carryChange++;carrySaveDelay=.45;}
+  function carryOpen(x,y,u,v) {
+    var n=Math.ceil(Math.hypot(u-x,v-y));
+    for(var k=1;k<n;k++) if (liquidWorldSolidAt(x+(u-x)*k/n,y+(v-y)*k/n,true)) return false;
+    return true;
+  }
+
+
+
+  function carryCluster(start,allowHot) {
+    if (start.body) return {parts:start.body.parts,links:start.body.links,body:start.body};
+    var list=[start], seen=new Map([[start,0]]), parent=[0], gaps=[], links=[];
+    function root(i) {
+      while (i!==parent[i]) {parent[i]=parent[parent[i]]; i=parent[i];}
+      return i;
+    }
+    function unite(a,b) {
+      var i=root(a),j=root(b);
+      if (i===j) return false;
+      if (i>j) parent[i]=j;else parent[j]=i;
+      return true;
+    }
+    var grid=castMelt.fixed,h=CAST_MELT_H, hot=false;
+    for (var i=0;i<list.length;i++) {
+      var p=list[i];
+      hot=hot||p.temp>=CARRY_COOL;
+      var L=Math.floor((p.x-CARRY_JOIN)/h),R=Math.floor((p.x+CARRY_JOIN)/h);
+      var T=Math.floor((p.y-CARRY_JOIN)/h),B=Math.floor((p.y+CARRY_JOIN)/h);
+      for (var r=T;r<=B;r++)for (var c=L;c<=R;c++){
+        for (var q=grid.get(c+r*1048576);q;q=q.next) {
+          if (q.body || !q.solid || q===p) continue;
+          var j=seen.get(q);
+          if (j!==undefined && (j<i || root(i)===root(j))) continue;
+          var dx=q.x-p.x,dy=q.y-p.y,d=dx*dx+dy*dy;
+          if (d>CARRY_JOIN*CARRY_JOIN || !carryOpen(p.x,p.y,q.x,q.y)) continue;
+          if (j===undefined) {
+            j=list.length; seen.set(q,j);list.push(q);parent.push(j);
+          }
+          if (d<=9.6) unite(i,j);
+          else gaps.push({i:i,j:j,d:d});
+        }
+      }
+    }
+    if (hot && !allowHot) return null;
+    gaps.sort(function(a,b){return a.d-b.d;});
+    for (var k=0;k<gaps.length;k++) {
+      var g=gaps[k];
+      if (unite(g.i,g.j)) links.push(g.i,g.j);
+      if (links.length>=2*(list.length-1)) break;
+    }
+    return {parts:list,links:links};
+  }
+  function carryMake(parts,links,angle) {
+    var b={id:++carrySerial,parts:parts,links:links,local:[],radius:0,x:0,y:0,vx:0,vy:0,
+      angle:angle||0,omega:0,sleep:true,cargoCount:0,stowed:false,fluid:null};
+    var i,p;
+    for(i=0;i<parts.length;i++){p=parts[i];b.x+=p.x;b.y+=p.y;p.body=b;}
+    b.x/=parts.length;b.y/=parts.length;
+    var co=Math.cos(b.angle),si=Math.sin(b.angle);
+    for(i=0;i<parts.length;i++){
+      var dx=parts[i].x-b.x,dy=parts[i].y-b.y;
+      b.local.push(co*dx+si*dy,co*dy-si*dx);
+      b.radius=Math.max(b.radius,Math.hypot(dx,dy));
+    }
+    carryBodies.push(b);
+    return b;
+  }
+  function carryProject(b) {
+    var co=Math.cos(b.angle),si=Math.sin(b.angle);
+    for(var i=0;i<b.parts.length;i++){
+      var p=b.parts[i],dx=b.local[i*2],dy=b.local[i*2+1];
+      p.x=p.px=b.x+co*dx-si*dy;p.y=p.py=b.y+si*dx+co*dy;
+      p.vx=p.vy=0;
+    }
+  }
+  function carryIndex() {
+    var m=castMelt;
+    m.fixed.clear();
+    for(var i=0;i<m.particles.length;i++) {
+      var p=m.particles[i];
+      if (p.solid && !(p.body && p.body.stowed)) castMeltIndex(m.fixed,p);
+    }
+    m.revision++;castRebuildTiles();
+  }
+  function carryWelds() {
+    var n=0;carryJointGrid.clear();
+    for(var i=0;i<carryBodies.length;i++){
+      var b=carryBodies[i];
+      if(b.stowed)continue;
+      for(var k=0;k<b.links.length;k+=2){
+        var p=b.parts[b.links[k]],q=b.parts[b.links[k+1]];
+        var length=Math.ceil(Math.hypot(q.x-p.x,q.y-p.y)/2);
+        for(var j=1;j<length;j++){
+          var v=carrySeams[n]||(carrySeams[n]={solid:true});
+          v.x=p.x+(q.x-p.x)*j/length;v.y=p.y+(q.y-p.y)*j/length;v.body=b;n++;
+          castMeltIndex(carryJointGrid,v);
+        }
+      }
+    }
+    carrySeams.length=n;
+    return n;
+  }
+  function carryOtherSolid(b,x,y,radius) {
+    var h=CAST_MELT_H, grid=castMelt.fixed, d2=radius*radius;
+    var y0=Math.floor((y-radius)/h),y1=Math.floor((y+radius)/h);
+    var x0=Math.floor((x-radius)/h),x1=Math.floor((x+radius)/h);
+    for (var r=y0;r<=y1;r++) for (var c=x0;c<=x1;c++) {
+      var key=c+r*1048576;
+      for (var seam=carryJointGrid.size && carryJointGrid.get(key);seam;seam=seam.next) {
+        if (seam.body===b)continue;
+        var sx=seam.x-x,sy=seam.y-y;
+        if (sx*sx+sy*sy<d2)return seam.body;
+      }
+      for (var q=grid.get(key);q;q=q.next) {
+        if(q.body===b)continue;
+        var dx=q.x-x,dy=q.y-y;
+        if(dx*dx+dy*dy<d2)return q.body||true;
+      }
+    }
+    return false;
+  }
+  function carryWake(x,y,radius,except) {
+    for (var i=0;i<carryBodies.length;i++) {
+      var b=carryBodies[i];
+      if (b===except || b.stowed || !b.sleep) continue;
+      if (Math.abs(b.x-x)>b.radius+radius+5 || Math.abs(b.y-y)>b.radius+radius+5) continue;
+      b.sleep=false;b.lifted=false;
+    }
+  }
+  function carryDig(r,c) {
+    if (carryBodies.length) carryWake((c+.5)*TILE,(r+.5)*TILE,TILE*.75,null);
+  }
+
+
+
+  function carryBreak(b) {
+    if (!b || b.stowed) return;
+    if (b.cargoCount) carryFluidSettle(b);
+    if (b.cargoCount) return;
+    if(carryGrip && carryGrip.body===b) carryGrip=null;
+    var index=carryBodies.indexOf(b);
+    if (index<0)return;
+    carryBodies.splice(index,1);
+    for(var i=0;i<b.parts.length;i++) b.parts[i].body=null;
+    carryHover=carryNear=null;carryChanged();
+  }
+  function carrySave() {
+    if(!carryBodies.length)return [];
+    var indices=new Map();
+    for(var k=0;k<castMelt.particles.length;k++)indices.set(castMelt.particles[k],k);
+    return carryBodies.map(function(b){
+      return {id:b.id,x:b.x,y:b.y,vx:b.vx,vy:b.vy,a:b.angle,w:b.omega,rest:b.sleep,packed:b.stowed,
+        ids:b.parts.map(function(p){return indices.get(p);}),links:b.links.slice(),
+        local:b.local.slice(),load:carryFluidSave(b)};
+    });
+  }
+  function carryRestore(list) {
+    carryReset();
+    if (!Array.isArray(list))return;
+    var used=new Set();
+    list.forEach(function(data) {
+      if (!data || !Array.isArray(data.ids) || !data.ids.length || !Array.isArray(data.links) ||
+          !Array.isArray(data.local) || data.local.length!==data.ids.length*2 ||
+          ![data.x,data.y,data.vx,data.vy,data.a,data.w].every(Number.isFinite) ||
+          data.x<0 || data.x>COLS*TILE || data.y < -400*TILE || data.y>TOTAL_ROWS*TILE ||
+          data.ids.length>CAST_MELT_MAX || data.links.length%2 || data.links.length>data.ids.length*2) return;
+      var parts=[],unique=new Set(),co=Math.cos(data.a),si=Math.sin(data.a);
+      for(var i=0;i<data.ids.length;i++) {
+        var index=data.ids[i],p=castMelt.particles[index],x=data.local[2*i],y=data.local[2*i+1];
+        if (!Number.isInteger(index) || !p || !p.solid || used.has(p) || unique.has(p) ||
+            !Number.isFinite(x+y) || Math.abs(p.x-data.x-co*x+si*y)>.1 || Math.abs(p.y-data.y-si*x-co*y)>.1) return;
+        parts.push(p);unique.add(p);
+      }
+      for(var j=0;j<data.links.length;j++) {
+        if(!Number.isInteger(data.links[j]) || data.links[j]<0 || data.links[j]>=parts.length)return;
+      }
+      parts.forEach(function(p){used.add(p);});
+      var b=carryMake(parts,data.links.slice(),data.a);
+      if (Number.isSafeInteger(data.id) && data.id>=b.id && data.id<1e9) b.id=carrySerial=data.id;
+      b.local=data.local.slice();b.x=data.x;b.y=data.y;
+      b.vx=Math.max(-600,Math.min(600,data.vx));b.vy=Math.max(-600,Math.min(600,data.vy));
+      b.omega=Math.max(-6,Math.min(6,data.w));b.sleep=!!data.rest;b.lifted=!b.sleep;b.stowed=!!data.packed && !carryRack;
+      if (b.stowed)carryRack=b;
+      carryProject(b);
+      carryFluidRestore(b,Array.isArray(data.load)?data.load:[]);
+    });
+    if(carryBodies.length)carryIndex();
+  }
+  /* Moving castings borrow the actual trapped particles. While in transit
+     they live on a small staggered pressure grid attached to the casting.
+     The global solver gets each particle back once, at its exit position. */
+
+  function carryFluidClear(b) { b.fluid = null; b.cargoCount = 0; }
+  function carryFluidCounts(b) { return b.fluid ? b.fluid.counts.slice() : [0,0,0,0,0]; }
+
+
+
+
+  function carryFluidShape(b, angle, originX, originY) {
+    var pts = b.local, links = b.links || [];
+    if (!pts || pts.length < 6) return null;
+    var xy = new Float32Array(pts.length), ca = Math.cos(angle), sa = Math.sin(angle);
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (var i = 0; i < pts.length; i += 2) {
+      var x = xy[i] = ca * pts[i] - sa * pts[i+1], y = xy[i+1] = sa * pts[i] + ca * pts[i+1];
+      minX = Math.min(minX,x); maxX = Math.max(maxX,x);
+      minY = Math.min(minY,y); maxY = Math.max(maxY,y);
+    }
+
+    var ox = originX===undefined ? Math.floor(b.x+minX)-b.x-12 : originX;
+    var oy = originY===undefined ? Math.floor(b.y+minY)-b.y-12 : originY;
+    var w = Math.ceil(maxX-ox) + 12, h = Math.ceil(maxY-oy) + 12;
+    if (!(w>0 && h>0 && w*h <= 4194304) || Math.abs(ox-minX+12)>1.1 || Math.abs(oy-minY+12)>1.1) return null;
+    var mask = new Uint8Array(w*h);
+    function wall(i,j) {
+      var x = xy[i]-ox, y = xy[i+1]-oy, dx = xy[j]-xy[i], dy = xy[j+1]-xy[i+1];
+      var inv = 1/(dx*dx+dy*dy || 1);
+      var x1 = Math.min(w,Math.ceil(Math.max(x,x+dx)+1.65));
+      var y1 = Math.min(h,Math.ceil(Math.max(y,y+dy)+1.65));
+      for (var r = Math.floor(Math.min(y,y+dy)-1.65); r < y1; r++) {
+        for (var c = Math.floor(Math.min(x,x+dx)-1.65); c < x1; c++) {
+          var u = c+.5-x, v = r+.5-y, t = Math.max(0,Math.min(1,(u*dx+v*dy)*inv));
+          u -= t*dx; v -= t*dy;
+          if (u*u+v*v <= 1.65*1.65) mask[r*w+c] = 1;
+        }
+      }
+    }
+    for (var i = 0; i < xy.length; i += 2) wall(i,i);
+    for (var i = 0; i < links.length; i += 2) wall(2*links[i],2*links[i+1]);
+
+
+
+
+
+    var seen = new Uint8Array(w*h), queue = new Int32Array(w*h), head = 0, tail = 0;
+    function visit(k) {
+      if (!seen[k] && mask[k] !== 1) { seen[k]=1; queue[tail++]=k; }
+    }
+    for (var r = h-1; r >= 0; r--) {
+      var row = r*w;
+      for (var c=0; c<w; c++) if (!c || c===w-1 || r===h-1 || seen[row+c+w]) visit(row+c);
+      while (head<tail) {
+        var k=queue[head++];
+        if (k>=row+w) visit(k-w);
+        if (k+w<w*h) visit(k+w);
+        if (k%w) visit(k-1);
+        if (k%w!==w-1) visit(k+1);
+      }
+      for (var k=row; k<row+w; k++) if (!seen[k] && !mask[k]) mask[k]=2;
+    }
+    return {w:w,h:h,ox:ox,oy:oy,angle:angle,mask:mask,counts:[0,0,0,0,0],
+      vx:0,vy:0,spin:0,stowed:false,n:0,time:0};
+  }
+
+  function carryFluidArrays(b,f,a) {
+    var n = Math.floor(a.length/5);
+    if (!n) { carryFluidClear(b); return; }
+    f.x=new Float32Array(n); f.y=new Float32Array(n);
+    f.u=new Float32Array(n); f.v=new Float32Array(n); f.code=new Uint8Array(n);
+    for (var i=0; i<n; i++) {
+      var j=i*5, code=a[j], x=a[j+1]-f.ox, y=a[j+2]-f.oy, u=a[j+3], v=a[j+4];
+      if (!Number.isInteger(code) || code<0 || code>=64 || (code&7)>4 ||
+          !Number.isFinite(x+y+u+v) || x<5 || y<5 || x>=f.w-5 || y>=f.h-5) continue;
+      var k=f.n++;
+      f.x[k]=x; f.y[k]=y; f.u[k]=u; f.v[k]=v;
+      f.code[k]=code; f.counts[code&7]++;
+    }
+    b.fluid=f.n ? f : null; b.cargoCount=f.n;
+  }
+
+  function carryFluidLift(b) {
+    var f=carryFluidShape(b,b.angle);
+    if (!f) return;
+    var a=[], before=b.fluid, scale=LIQUID_TIMESCALE;
+
+    if (before) {
+      var da=b.angle-before.angle, c=Math.cos(da), s=Math.sin(da);
+      for (var i=0; i<before.n; i++) {
+        var x=before.x[i]+before.ox, y=before.y[i]+before.oy;
+        a.push(before.code[i],c*x-s*y,s*x+c*y,
+          c*before.u[i]-s*before.v[i],s*before.u[i]+c*before.v[i]);
+      }
+    }
+    var xmin=b.x+f.ox, ymin=b.y+f.oy, xmax=xmin+f.w, ymax=ymin+f.h;
+    f.vx=b.vx || 0; f.vy=b.vy || 0; f.spin=b.omega || 0;
+    function take(type,x,y,vx,vy,tag,origin) {
+      if (type>4 || x<xmin || x>=xmax || y<ymin || y>=ymax) return false;
+      var col=Math.floor(x-xmin),row=Math.floor(y-ymin),where=f.mask[row*f.w+col];
+      if (!where) return false;
+      if (where===1) {
+
+
+
+        var best=4.01,hit=0,hx=0,hy=0;
+        for (var r=row-2;r<=row+2;r++) for (var c=col-2;c<=col+2;c++) {
+          var kind=f.mask[r*f.w+c];
+          if (kind===1) continue;
+          var dx=xmin+c+.5-x,dy=ymin+r+.5-y,d2=dx*dx+dy*dy;
+          if (d2>=best) continue;
+          best=d2; hit=kind; hx=dx; hy=dy;
+        }
+        if (hit!==2) return false;
+        x+=hx; y+=hy;
+      }
+
+
+      var code=type | (tag ? 8 : 0) | (origin===3 ? 48 : 0);
+      var dx=x-b.x, dy=y-b.y;
+      a.push(code,dx,dy,vx*scale-f.vx+dy*f.spin,vy*scale-f.vy-dx*f.spin);
+      return true;
+    }
+    liquidToolSync();
+    for (var i=liquidCount-1; i>=0; i--) {
+      if (take(liquidType[i],liquidX[i],liquidY[i],liquidVX[i],liquidVY[i],castReleased[i],liquidOrigin[i]))
+        removeLiquidParticle(i);
+    }
+
+
+    function extract(data,stride,tag) {
+      if (!data) return;
+      for (var i=data.length-stride; i>=0; i-=stride) {
+        var type=stride===3 ? data[i] : 0;
+        if (!take(type,data[i+stride-2],data[i+stride-1],0,0,tag,stride===2 ? 3 : 0)) continue;
+        var end=data.length-stride;
+        for (var j=0; j<stride; j++) data[i+j]=data[end+j];
+        data.length=end;
+      }
+    }
+    for (var bx=Math.floor(xmin/256); bx<=Math.floor(xmax/256); bx++) {
+      for (var by=Math.floor(ymin/256); by<=Math.floor(ymax/256); by++) {
+        var key=bx+':'+by;
+        extract(castParked[key],3,true); extract(mineralLiquidParked[key],3,false);
+        if (castParked[key] && !castParked[key].length) delete castParked[key];
+        if (mineralLiquidParked[key] && !mineralLiquidParked[key].length) delete mineralLiquidParked[key];
+      }
+    }
+    if (typeof rain!=='undefined' && rain) extract(rain.parked,2,false);
+    carryFluidArrays(b,f,a);
+    if (f.n) liquidToolWake(b.x,b.y,b.radius+TILE);
+  }
+
+  function carryFluidSave(b) {
+    var f=b.fluid;
+    if (!f || !f.n) return [];
+    var a=[f.angle,f.vx,f.vy,f.spin,+f.stowed,f.ox,f.oy];
+    for (var i=0; i<f.n; i++) a.push(f.code[i],f.x[i]+f.ox,f.y[i]+f.oy,f.u[i],f.v[i]);
+    return a;
+  }
+  function carryFluidRestore(b,a) {
+    carryFluidClear(b);
+    if (!a || a.length<12 || a.length%5!==2 || !Number.isFinite(a[0]+a[1]+a[2]+a[3])) return;
+    var f=carryFluidShape(b,a[0],a[5],a[6]);
+    if (!f) return;
+    f.vx=a[1]; f.vy=a[2]; f.spin=a[3]; f.stowed=!!a[4];
+    carryFluidArrays(b,f,a.slice(7));
+  }
+
+
+
+  function carryFluidGrid(f) {
+    var d=3*LIQUID_CELL*LIQUID_PDELTA, w=Math.ceil(f.w/d)+1, h=Math.ceil(f.h/d)+1, size=w*h;
+    var g={d:d,w:w,h:h,openU:new Uint8Array(size),openV:new Uint8Array(size),
+      sumU:new Float32Array(size),sumV:new Float32Array(size),u:new Float32Array(size),v:new Float32Array(size),
+      u0:new Float32Array(size),v0:new Float32Array(size),density:new Float32Array(size),
+      pressure:new Float32Array(size),drift:new Float32Array(size),factor:new Float32Array(size),
+      wet:new Uint8Array(size),cells:new Int32Array(size)};
+    function iron(x,y) { return f.mask[Math.floor(y)*f.w+Math.floor(x)]===1; }
+    for (var r=1;r<h-1;r++) for (var c=1;c<w-1;c++) {
+      var k=r*w+c,x=c*d,y=r*d;
+      g.openU[k]=+( !iron(x,y+d*.5) && !iron(x-d*.5,y+d*.5) && !iron(x+d*.5,y+d*.5) );
+      g.openV[k]=+( !iron(x+d*.5,y) && !iron(x+d*.5,y-d*.5) && !iron(x+d*.5,y+d*.5) );
+    }
+    for (var k=w;k<size-w;k++) {
+      var open=g.openU[k]+g.openU[k+1]+g.openV[k]+g.openV[k+w];
+      g.factor[k]=open ? 1.58/open : 0;
+    }
+    return f.grid=g;
+  }
+  function carryFluidScatter(field,weight,x,y,w,value) {
+    var i=x|0, j=y|0, k=j*w+i;
+    var sx=x-i, sy=y-j, a=(1-sx)*(1-sy), b=sx*(1-sy), c=(1-sx)*sy, d=sx*sy;
+    field[k]+=a*value; field[k+1]+=b*value; field[k+w]+=c*value; field[k+w+1]+=d*value;
+    if (weight) { weight[k]+=a; weight[k+1]+=b; weight[k+w]+=c; weight[k+w+1]+=d; }
+  }
+  function carryFluidRead(field,x,y,w) {
+    var i=x|0,j=y|0,k=j*w+i,sx=x-i,sy=y-j;
+    return (field[k]*(1-sx)+field[k+1]*sx)*(1-sy)+(field[k+w]*(1-sx)+field[k+w+1]*sx)*sy;
+  }
+
+
+
+  function carryFluidSeparate(f) {
+    var rest=LIQUID_CELL*LIQUID_PDELTA*.975, inv=1/rest, w=Math.ceil(f.w*inv);
+    if (!f.bins) {
+      f.bins=new Int32Array(w*Math.ceil(f.h*inv));
+      f.next=new Int32Array(f.n);
+    }
+    var bins=f.bins,next=f.next,m=f.mask,X=f.x,Y=f.y;
+    bins.fill(-1);
+    for (var i=0;i<f.n;i++) {
+      var x=X[i],y=Y[i],cell=(y*inv|0)*w+(x*inv|0);
+      for (var row=cell-w;row<=cell+w;row+=w) for (var k=row-1;k<=row+1;k++) {
+        for (var j=bins[k];j>=0;j=next[j]) {
+          var dx=x-X[j],dy=y-Y[j],d2=dx*dx+dy*dy;
+          if (d2>=rest*rest) continue;
+          if (d2<1e-7) {dx=i&1 ? .01 : 0; dy=dx ? 0 : .01; d2=.0001;}
+          var scale=.34*(rest/Math.sqrt(d2)-1);
+          dx*=scale; dy*=scale;
+          if (m[((y+dy)|0)*f.w+((x+dx)|0)]===2) {x+=dx; y+=dy;}
+          if (m[((Y[j]-dy)|0)*f.w+((X[j]-dx)|0)]===2) {X[j]-=dx; Y[j]-=dy;}
+        }
+      }
+      X[i]=x; Y[i]=y; next[i]=bins[cell]; bins[cell]=i;
+    }
+  }
+  function carryFluidPressure(f,dt,ax,ay,dspin,spin,up) {
+    var g=f.grid || carryFluidGrid(f), w=g.w, scale=1/g.d;
+    var u=g.u,v=g.v,U=g.openU,V=g.openV,wu=g.sumU,wv=g.sumV;
+    var cells=g.cells,n=0,wet=g.wet,pressure=g.pressure,drift=g.drift;
+    u.fill(0); v.fill(0); wu.fill(0); wv.fill(0);
+    g.density.fill(0); wet.fill(0); pressure.fill(0);
+    var centrifugal=spin*spin*dt, coriolis=2*spin*dt;
+    for (var i=0;i<f.n;i++) {
+      var px=f.x[i]+f.ox,py=f.y[i]+f.oy;
+      var x=f.x[i]*scale,y=f.y[i]*scale, k=(y|0)*w+(x|0);
+      if (!wet[k]) { wet[k]=1; cells[n++]=k; }
+
+
+      var a=f.u[i],b=f.v[i],oldU=a;
+      a=f.u[i]=a+ax+centrifugal*px+dspin*py+coriolis*b;
+      b=f.v[i]=b+ay+centrifugal*py-dspin*px-coriolis*oldU;
+      carryFluidScatter(u,wu,x,y-.5,w,a);
+      carryFluidScatter(v,wv,x-.5,y,w,b);
+      carryFluidScatter(g.density,null,x-.5,y-.5,w,1/9);
+    }
+    for (var k=0;k<u.length;k++) {
+      g.u0[k]=u[k]=wu[k]>1e-5 ? u[k]/wu[k] : 0;
+      g.v0[k]=v[k]=wv[k]>1e-5 ? v[k]/wv[k] : 0;
+      u[k]*=U[k]; v[k]*=V[k];
+    }
+
+
+    for (var j=0;j<n;j++) {
+      var k=cells[j];
+      drift[k]=Math.min(28,Math.max(0,g.density[k]-1.025)*30);
+    }
+    var passes=n>5000 ? 6 : 12;
+    for (var pass=0;pass<passes;pass++) {
+      for (var j=0;j<n;j++) {
+        var k=cells[j];
+        var delta=(u[k]-u[k+1]+v[k]-v[k+w]+drift[k])*g.factor[k];
+        delta=Math.max(-pressure[k],delta); pressure[k]+=delta;
+        u[k]-=delta*U[k]; u[k+1]+=delta*U[k+1];
+        v[k]-=delta*V[k]; v[k+w]+=delta*V[k+w];
+      }
+    }
+
+
+
+    var load=dt*Math.max(0,up), waterDrag=Math.exp(-6*load);
+    var mineralDrag=Math.exp(-9*load),nectarDrag=Math.exp(-11*load);
+    for (var i=0;i<f.n;i++) {
+      var x=f.x[i]*scale,y=f.y[i]*scale, type=f.code[i]&7;
+
+
+      var k=(y|0)*w+(x|0);
+      if (g.density[k]<.18 || !g.factor[k]) continue;
+      var flip=type===3 ? .48 : type===1 ? .56 : type===2 ? .73 : .82;
+      var vx=carryFluidRead(u,x,y-.5,w)+flip*(f.u[i]-carryFluidRead(g.u0,x,y-.5,w));
+      var vy=carryFluidRead(v,x-.5,y,w)+flip*(f.v[i]-carryFluidRead(g.v0,x-.5,y,w));
+      var speed2=vx*vx+vy*vy, cap=speed2>360000 ? 600/Math.sqrt(speed2) : 1;
+      cap*=type===3 ? nectarDrag : type===0 ? waterDrag : mineralDrag;
+      f.u[i]=vx*cap; f.v[i]=vy*cap;
+    }
+  }
+
+  function carryFluidReturn(b,f,i,c,s,settle) {
+    if (liquidCount>=LIQUID_MAX_PARTICLES) return false;
+    var px=f.x[i]+f.ox,py=f.y[i]+f.oy, dx=c*px-s*py,dy=s*px+c*py;
+    var x=b.x+dx,y=b.y+dy;
+    if (liquidWorldSolidAt(x,y)) {
+
+
+      if (!settle) return false;
+      var found=false;
+      for (var radius=.5;radius<=2 && !found;radius+=.5) {
+        for (var j=0;j<8;j++) {
+          var sx=Math.cos(j*Math.PI/4)*radius, sy=Math.sin(j*Math.PI/4)*radius;
+          var k=Math.floor(f.x[i]+c*sx+s*sy)+f.w*Math.floor(f.y[i]-s*sx+c*sy);
+          if (f.mask[k]===1 || liquidWorldSolidAt(x+sx,y+sy)) continue;
+          x+=sx; y+=sy; found=true; break;
+        }
+      }
+      if (!found) return false;
+    }
+    var vx=(b.vx||0)+c*f.u[i]-s*f.v[i]-(b.omega||0)*dy;
+    var vy=(b.vy||0)+s*f.u[i]+c*f.v[i]+(b.omega||0)*dx;
+    var code=f.code[i],type=code&7;
+    var slot=addLiquidParticle(type,x,y,vx/LIQUID_TIMESCALE,vy/LIQUID_TIMESCALE,code>>4);
+    if (slot<0) return false;
+    if (code&8) castTag(slot);
+    var end=--f.n;
+    f.counts[type]--; b.cargoCount=end;
+    if (i!==end) {
+      f.x[i]=f.x[end]; f.y[i]=f.y[end]; f.u[i]=f.u[end]; f.v[i]=f.v[end]; f.code[i]=f.code[end];
+    }
+    return true;
+  }
+
+  function carryFluidStep(b,dt,prevX,prevY,prevAngle) {
+    var f=b.fluid;
+    if (!f) return;
+
+
+    if (b.stowed) { f.stowed=true; return; }
+    if (!(dt>0)) return;
+    var a=b.angle-f.angle,c=Math.cos(a),s=Math.sin(a);
+    var vx=(b.x-prevX)/dt,vy=(b.y-prevY)/dt,da=b.angle-prevAngle;
+    var spin=Math.atan2(Math.sin(da),Math.cos(da))/dt;
+    if (f.stowed) {
+      f.vx=vx=b.vx||0; f.vy=vy=b.vy||0; f.spin=spin=b.omega||0; f.stowed=false;
+    }
+    var dvx=f.vx-vx,dvy=f.vy-vy+LIQUID_GRAVITY*LIQUID_TIMESCALE*LIQUID_TIMESCALE*dt;
+    carryFluidSeparate(f);
+    carryFluidPressure(f,dt,c*dvx+s*dvy,c*dvy-s*dvx,spin-f.spin,spin,c);
+    f.vx=vx; f.vy=vy; f.spin=spin; f.time+=dt;
+    var w=f.w,m=f.mask,old=f.n;
+    for (var i=f.n-1;i>=0;i--) {
+      var x=f.x[i],y=f.y[i],dx=f.u[i]*dt,dy=f.v[i]*dt;
+
+
+      var steps=Math.max(1,Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))));
+      dx/=steps; dy/=steps;
+      for (var j=0;j<steps;j++) {
+        var nx=x+dx,ny=y+dy;
+        if (m[(ny|0)*w+(nx|0)]===1) {
+          if (m[(ny|0)*w+(x|0)]!==1) { nx=x; dx=f.u[i]=0; }
+          else if (m[(y|0)*w+(nx|0)]!==1) { ny=y; dy=f.v[i]=0; }
+          else { f.u[i]=f.v[i]=0; break; }
+        }
+        x=nx; y=ny;
+        if (!m[(y|0)*w+(x|0)]) break;
+      }
+      f.x[i]=x; f.y[i]=y;
+      if (!m[(y|0)*w+(x|0)] && !carryFluidReturn(b,f,i,c,s,false)) {
+
+
+        f.x[i]=x-dx; f.y[i]=y-dy; f.u[i]=f.v[i]=0;
+      }
+    }
+    if (old!==f.n) liquidToolWake(b.x,b.y,b.radius+TILE);
+    if (!f.n) carryFluidClear(b);
+  }
+
+  function carryFluidSettle(b) {
+    var f=b.fluid;
+    if (!f || b.stowed) return !f;
+    var a=b.angle-f.angle,c=Math.cos(a),s=Math.sin(a),old=f.n;
+    liquidToolSync();
+    for (var i=f.n-1;i>=0 && liquidCount<LIQUID_MAX_PARTICLES;i--) carryFluidReturn(b,f,i,c,s,true);
+    if (old!==f.n) liquidToolWake(b.x,b.y,b.radius+TILE);
+    if (!f.n) carryFluidClear(b);
+    return f.n===0;
+  }
+
+
+
+  function carryFluidDraw(b) {
+    var f=b.fluid;
+    if (!f || !f.n || b.stowed) return;
+    var d=1.45,w=Math.ceil(f.w/d),h=Math.ceil(f.h/d);
+    if (!f.paint) {
+      var canvas=document.createElement('canvas');
+      canvas.width=w; canvas.height=h;
+      var painter=canvas.getContext('2d');
+      f.paint={canvas:canvas,ctx:painter,image:painter.createImageData(w,h),field:new Float32Array(w*h*4),lumen:new Float32Array(w*h),nectar:new Float32Array(w*h)};
+    }
+    var p=f.paint,a=p.field,data=p.image.data;
+    a.fill(0); p.lumen.fill(0); p.nectar.fill(0);
+    for (var i=0;i<f.n;i++) {
+      var x=f.x[i]/d,y=f.y[i]/d,xx=x|0,yy=y|0;
+      var type=f.code[i]&7, color=liquidCatalog[type].rgb;
+      for (var row=yy-1;row<=yy+1;row++) {
+        var yDist=Math.abs(row+.5-y);
+        var wy=yDist<.5 ? .75-yDist*yDist : .5*(1.5-yDist)*(1.5-yDist);
+        for (var col=xx-1;col<=xx+1;col++) {
+          var xDist=Math.abs(col+.5-x);
+          var weight=wy*(xDist<.5 ? .75-xDist*xDist : .5*(1.5-xDist)*(1.5-xDist));
+          var k=4*(row*w+col);
+          a[k]+=weight; a[k+1]+=weight*color[0]; a[k+2]+=weight*color[1]; a[k+3]+=weight*color[2];
+          if (type===4) p.lumen[k>>2]+=weight;
+          if (type===3) p.nectar[k>>2]+=weight;
+        }
+      }
+    }
+    var angle=b.angle-f.angle,c=Math.cos(angle),s=Math.sin(angle),stride=4*w;
+    for (var k=stride;k<a.length-stride;k+=4) {
+      var density=a[k];
+      if (density<.08) { data[k+3]=0; continue; }
+      var up=(a[k+stride]-a[k-stride])*c+(a[k+4]-a[k-4])*s;
+      var edge=Math.min(1,Math.max(0,up-.25)*1.1)*Math.min(1,Math.max(0,1.64-density));
+      var px=(k>>2)%w,py=((k>>2)/w)|0;
+
+      var depth=1,lo=0;
+      while (depth<18) {
+        var tx=Math.round(px-depth*s),ty=Math.round(py-depth*c);
+        if (tx<0 || ty<0 || tx>=w || ty>=h || a[4*(ty*w+tx)]<.27) break;
+        lo=depth; depth=depth*1.65+1;
+      }
+      for (var j=0;j<3 && depth-lo>1;j++) {
+        var mid=.5*(depth+lo);
+        var tx=Math.round(px-mid*s),ty=Math.round(py-mid*c);
+        if (tx<0 || ty<0 || tx>=w || ty>=h || a[4*(ty*w+tx)]<.27) depth=mid;
+        else lo=mid;
+      }
+      var shallow=Math.exp(-.05*(lo+depth));
+      var light=(.76+.24*shallow)*255/density;
+      var red=a[k+1]*light,green=a[k+2]*light,blue=a[k+3]*light+9;
+      var lumen=p.lumen[k>>2],rare=lumen+p.nectar[k>>2];
+      if (rare>.01) {
+
+
+        var t=f.time,x=px*d,y=py*d,L=lumen/rare,blend=rare/density;
+        var roll=Math.sin(x*.094+y*.13-t*.97)+.43*Math.cos(x*.205-y*.17+t*.63);
+        var curl=Math.sin(y*.39+.38*Math.sin(x*.21-t*1.29)+1.4*roll+.54*t);
+        var sheen=Math.max(0,curl-.34)*(.29+.13*shallow);
+        var body=.17+.75*shallow+.08*roll, shine=255*sheen;
+        var base=255*(1-sheen);
+        red+=(base*(.68-.421*L+(.32+.177*L)*body)+shine*(1-.47*L)-red)*blend;
+        green+=(base*(.207-.084*L+(.568-.127*L)*body)+shine*.95-green)*blend;
+        blue+=(base*(.019+.571*L+(.109+.301*L)*body)+shine*(.435+.565*L)-blue)*blend;
+      }
+      data[k]=red+(246-red)*edge;
+      data[k+1]=green+(238-green)*edge;
+      data[k+2]=blue+(245-blue)*edge;
+      data[k+3]=Math.min(228,Math.max(0,density-.08)*570)+edge*25;
+    }
+    p.ctx.putImageData(p.image,0,0);
+    ctx.save(); ctx.translate(b.x,b.y); ctx.rotate(angle); ctx.imageSmoothingEnabled=true;
+    ctx.drawImage(p.canvas,f.ox,f.oy,w*d,h*d); ctx.restore();
+  }
+  /* Lifting tongs share the mine's pointer coordinates. The grip tracks
+     the mouse or one finger, leaving the other thumb free to drive. */
+  var carryPicked=null,carryHoverCache=null,carryScan=0;
+  function carryCanGrab() {
+    return !bathFading && !lunarActive && !p3Pane && !mobileLandscapeBlocked && siphonAvailable() &&
+      !siphonMounted() && !p3Jet.armed && !p4Fan.touchArmed && !surfaceSlimeGrip &&
+      (!castRig.armed || (castRig.mode==='iron' && !castRig.charge));
+  }
+  function carryNearest(x,y,radius,visible) {
+    var best=null, dist=radius*radius;
+    var particles=castMelt.particles;
+    for(var i=0;i<particles.length;i++) {
+      var p=particles[i];
+      if (!p.solid || (p.body && p.body.stowed)) continue;
+      var dx=x-p.x,dy=y-p.y,d=dx*dx+dy*dy;
+      if(d>=dist || (visible && (p.x<cam.x || p.x>cam.x+screenW || p.y<cam.y || p.y>cam.y+screenH)))continue;
+      if (!carryOpen(x,y,p.x,p.y)) continue;
+      best=p;dist=d;
+    }
+    return best;
+  }
+  function carryFind(x,y,touching) {
+    var wx=x/worldScale+cam.x,wy=y/worldScale+cam.y;
+    var a=player.x+PLAYER_W*.5-player.dir*10,b=player.y+13;
+    if(carryRack && Math.hypot(a-wx,b-wy)<Math.max(9,(touching?22:10)/worldScale))
+      return {rack:true,x:a,y:b,parts:carryRack.parts};
+    var hit=carryNearest(wx,wy,Math.max(5,(touching?22:10)/worldScale),false);
+    if (!hit)return null;
+    var group;
+    if (hit.body) group={parts:hit.body.parts,body:hit.body,links:hit.body.links};
+    else if (carryHoverCache && carryHoverCache.rev===castMelt.revision && carryHoverCache.parts.indexOf(hit)>=0)
+      group=carryHoverCache;
+    else {
+      group=carryCluster(hit,true);
+      group.rev=castMelt.revision;carryHoverCache=group;
+    }
+    return {x:hit.x,y:hit.y,parts:group.parts,p:hit,group:group};
+  }
+  function carryPoint(x,y,touching) {
+    if (carryGhost && carryGhost.id===null && !touching) {
+      carryGhost.sx=x;carryGhost.sy=y;carryAimGhost();return true;
+    }
+    if (!castMelt.particles.length || carryGrip || !carryCanGrab() || isInDpadZone(x,y)) {
+      carryHover=null;return false;
+    }
+    carryHover=carryFind(x,y,touching);
+    return !!carryHover;
+  }
+  function carryCool(parts) {
+    for(var i=0;i<parts.length;i++) if (!parts[i].solid || parts[i].temp>=CARRY_COOL)return false;
+    return true;
+  }
+  function carryLift(p,group) {
+    if (!p || !p.solid || castMelt.particles.indexOf(p)<0 || (p.body && p.body.stowed))return null;
+    if (!group || group.body!==p.body || (!p.body && group.rev!==castMelt.revision)) group=carryCluster(p,true);
+    if (!carryCool(group.parts)) { carryNotice('Hot iron. Let the whole piece cool.');return null; }
+    var b=p.body || carryMake(group.parts,group.links,0);
+    if (b.sleep || !b.lifted) carryFluidLift(b);
+    b.lifted=true;
+    b.sleep=false;
+    carryWake(b.x,b.y,b.radius,b);
+    carryHover=carryPending=carryPicked=carryHoverCache=carryNear=null;
+    carryScan=0;carryIndex();
+    sfxPlay('metal-latch',{gain:.29,rate:.92,pan:sfxPanAt(b.x)});
+    return b;
+  }
+  function carryPack(b) {
+    if (!b || carryRack)return false;
+    var x=b.x,y=b.y;
+    if (castRig.armed)castStow();
+    carryRack=b;b.stowed=true;b.sleep=true;
+    b.vx=b.vy=b.omega=0;
+    carryFluidStep(b,1/120,x,y,b.angle);
+    carryGrip=carryGhost=carryHover=carryPending=carryPicked=carryNear=null;
+    carryIndex();carryWake(x,y,b.radius,b);
+    liquidToolWake(x,y,b.radius+8);
+    carryChanged();saveNow('pack-basin');
+    carryNotice('Basin secured. Drive or fly, then choose Place.',3);
+    sfxPlay('metal-latch',{gain:.39,rate:.78});return true;
+  }
+  function carryPlacement(x,y,id) {
+    if(!carryRack)return;
+    carryHover=null;
+    carryGhost={body:carryRack,sx:x,sy:y,id:id,angle:0,valid:false};
+    carryAimGhost();
+  }
+  function carryAimGhost() {
+    var g=carryGhost,b=g.body;
+    g.x=g.sx/worldScale+cam.x;g.y=g.sy/worldScale+cam.y;
+    var cx=player.x+PLAYER_W*.5,cy=player.y+PLAYER_H*.5;
+
+
+
+    var bottom=0,co=Math.cos(g.angle),si=Math.sin(g.angle);
+    for (var j=0;j<b.local.length;j+=2) bottom=Math.max(bottom,b.local[j]*si+b.local[j+1]*co);
+    var original=g.y;
+    g.valid=false;
+    if (!(g.x>0 && g.x<COLS*TILE && g.y>-350*TILE && g.y<BEDROCK_ROW*TILE)) return;
+    for (var lift=0;lift<=Math.min(64,bottom+4);lift+=2) {
+      if (lift && liquidWorldSolidAt(g.x,original-3,true))break;
+      var y=original-lift;
+      if (carryOpen(cx,cy,g.x,y) && carryFits(b,g.x,y,g.angle)) {
+        g.valid=true;g.y=y;break;
+      }
+    }
+    if (!g.valid)return;
+    for(var i=0;i<b.local.length;i+=2) {
+      var x=b.local[i],y=b.local[i+1];
+      if(Math.abs(g.x+co*x-si*y-cx)<PLAYER_W*.5+1 &&
+         Math.abs(g.y+si*x+co*y-cy)<PLAYER_H*.5+1){g.valid=false;break;}
+    }
+  }
+  function carryPlace() {
+    var g=carryGhost;
+    if(!g || !carryRack)return;
+    carryAimGhost();
+    if (!g.valid) {
+      g.id=null;carryNotice('No room. Choose a clear spot or cancel.');return;
+    }
+    var b=g.body;
+    b.x=g.x;b.y=g.y;b.angle=g.angle;b.vx=b.vy=b.omega=0;b.stowed=false;b.sleep=false;b.lifted=true;
+    carryGhost=carryRack=null;
+    carryProject(b);carryIndex();
+    liquidToolWake(b.x,b.y,b.radius+8);
+    carryChanged();carryMessageTime=0;
+    sfxPlay('metal-latch',{gain:.24,rate:1.11});
+  }
+  function carryAction(action) {
+    if (action==='pack') {
+      if (carryGhost) {carryGhost=null;carryMessageTime=0;return;}
+      if (carryGrip) {
+        if (carryRack) {carryNotice('One basin fits on the rig.');return;}
+        carryPack(carryGrip.body);return;
+      }
+      if (carryRack) {
+        if (siphon.dump || lunarActive || bathMode || !siphonAvailable())return;
+        castStow();siphonStop();siphon.equipped=false;p4Fan.touchArmed=false;p4Fan.pointer=null;
+        p3Jet.armed=false;p3Jet.pointer=null;carryMessageTime=0;
+        var cx=(player.x+PLAYER_W*.5-cam.x)*worldScale;
+        var cy=(player.y-cam.y-Math.min(65,carryRack.radius*.60))*worldScale;
+        carryPlacement(cx+player.dir*Math.min(viewW*.21,worldScale*(carryRack.radius+24)),Math.max(55,cy),null);
+        return;
+      }
+      if (!carryCanGrab())return;
+      var p=(carryHover && carryHover.p) || carryPicked || carryNear;
+      if (!p || Math.hypot(player.x+PLAYER_W*.5-p.x,player.y+PLAYER_H*.5-p.y)>235 ||
+          !carryOpen(player.x+PLAYER_W*.5,player.y+PLAYER_H*.5,p.x,p.y))
+        p=carryNearest(player.x+PLAYER_W*.5,player.y+PLAYER_H*.5,205,true);
+      if (p) {
+
+
+        if (!carryPicked && (p.body?p.body.parts.length:carryCluster(p,true).parts.length)<6) {
+          var cx=player.x+PLAYER_W*.5,cy=player.y+PLAYER_H*.5,seen=new Set(),alt=null;
+          var range=205*205;
+          for (var i=0;i<castMelt.particles.length;i++) {
+            var q=castMelt.particles[i],dx=q.x-cx,dy=q.y-cy,d=dx*dx+dy*dy;
+            if (!q.solid || q.temp>=CARRY_COOL || d>=range || seen.has(q) ||
+              (q.body && q.body.stowed) || !carryOpen(cx,cy,q.x,q.y)) continue;
+            var group=q.body||carryCluster(q,true);
+            if (group.parts.length<6){group.parts.forEach(function(v){seen.add(v);});continue;}
+            alt=q;range=d;
+          }
+          if (alt)p=alt;
+        }
+        var b=carryLift(p);
+        if (b) {castStow();carryPack(b);}
+      } else carryNotice('Move closer to a cooled casting.');
+      return;
+    }
+    var turn=carryGrip||carryGhost;
+    if(turn) {
+      turn.angle=action==='balance'?0:turn.angle+(action==='tip-left'?-1:1)*Math.PI/12;
+      if (carryGhost)carryAimGhost();
+    }
+  }
+  function carryDown(x,y,id) {
+    if (!carryCanGrab() || isInDpadZone(x,y) || carryGrip || carryPending)return false;
+    if (carryGhost) {
+      if (carryGhost.id===null) {carryGhost.id=id;carryGhost.sx=x;carryGhost.sy=y;carryAimGhost();}
+      return true;
+    }
+    if (!castMelt.particles.length)return false;
+    if (!carryPoint(x,y,id!=='mouse')) {
+
+
+      var wx=x/worldScale+cam.x,wy=y/worldScale+cam.y;
+      var wet=false;
+      for (var j=0;j<liquidCount;j++) if (liquidType[j]<5 && Math.abs(liquidX[j]-wx)<3 &&
+          Math.abs(liquidY[j]-wy)<3) {wet=true;break;}
+      if (!wet)return false;
+      var p=carryNearest(wx,wy,180,false);
+      if (!p)return false;
+      var group=p.body||carryCluster(p,true),v=group;
+      if (!p.body) {
+        v={x:p.x,y:p.y,angle:0,links:group.links,local:[]};
+        for (var k=0;k<group.parts.length;k++)v.local.push(group.parts[k].x-p.x,group.parts[k].y-p.y);
+      }
+      var f=carryFluidShape(v,v.angle);
+      if(!f || f.mask[Math.floor(wy-v.y-f.oy)*f.w+Math.floor(wx-v.x-f.ox)]!==2)return false;
+      carryHover={x:p.x,y:p.y,parts:group.parts,p:p,group:group};
+    }
+    if (carryHover.rack) {
+      carryPlacement(x,y,id);return true;
+    }
+    if (!carryCool(carryHover.parts)) {carryNotice('Hot iron. Let the whole piece cool.');return true;}
+    carryPending={id:id,sx:x,sy:y,hit:carryHover,wx:x/worldScale+cam.x,wy:y/worldScale+cam.y};
+    return true;
+  }
+  function carryMove(x,y,id) {
+    if (carryGhost && id===carryGhost.id) {
+      carryGhost.sx=x;carryGhost.sy=y;carryAimGhost();return true;
+    }
+    if (carryPending && id===carryPending.id) {
+      var pen=carryPending,h=pen.hit;
+      if (Math.hypot(x-pen.sx,y-pen.sy)<3)return true;
+      carryPending=null;
+      var b=carryLift(h.p,h.group);
+      if (!b)return true;
+      var dx=h.x-b.x,dy=h.y-b.y,co=Math.cos(b.angle),si=Math.sin(b.angle);
+      carryGrip={id:id,body:b,wx:h.x,wy:h.y,angle:Math.atan2(si,co),
+        lx:dx*co+dy*si,ly:dy*co-dx*si,offsetX:h.x-pen.wx,offsetY:h.y-pen.wy};
+      carryMessageTime=0;
+    }
+    if (!carryGrip || id!==carryGrip.id)return false;
+    var g=carryGrip;
+    if (x!==g.sx || y!==g.sy) g.movedAt=performance.now();
+    g.sx=x;g.sy=y;return true;
+  }
+  function carryEnd(id,cancel) {
+    if (carryGhost && (id===undefined || carryGhost.id===id)) {
+      if (cancel)carryGhost=null;else carryPlace();
+      return true;
+    }
+    if (carryPending && (id===undefined || carryPending.id===id)) {
+      if(!cancel){carryPicked=carryPending.hit.p;carryNotice('Drag to lift. Pack secures this piece to the rig.');}
+      carryPending=carryHover=null;return true;
+    }
+    if (carryGrip && (id===undefined || id===carryGrip.id)) {
+      var g=carryGrip,b=g.body;
+      var over=Math.hypot(g.sx/worldScale+cam.x-player.x-PLAYER_W*.5,
+        g.sy/worldScale+cam.y-player.y-PLAYER_H*.5)<Math.max(16,23/worldScale);
+      var packButton=false;
+      if (!cancel && id==='mouse' && p3El.pack && !p3El.pack.hidden) {
+        var box=p3El.pack.getBoundingClientRect(),view=canvas.getBoundingClientRect();
+        packButton=g.sx+view.left>=box.left && g.sx+view.left<=box.right &&
+          g.sy+view.top>=box.top && g.sy+view.top<=box.bottom;
+      }
+      if (!cancel && !carryRack && (packButton || (over && Math.hypot(b.x-player.x,b.y-player.y)<b.radius+62))) {
+        carryPack(b);return true;
+      }
+
+
+      if (!cancel && performance.now()-g.movedAt<72) {
+        var target=carryTarget(b),dx=target.x-b.x,dy=target.y-b.y;
+        var speed=Math.hypot(dx,dy);
+        if (speed>5) {
+          var pull=Math.min(10,300/speed);
+          b.vx+=(dx*pull-b.vx)*.54;b.vy+=(dy*pull-b.vy)*.54;
+        }
+      }
+      carryGrip=carryHover=null;
+      carryNoteTime=0;
+      if (cancel)b.vx=b.vy=b.omega=0;
+      carryChanged();return true;
+    }
+    return false;
+  }
+  function carryCancel() {
+    carryEnd(undefined,true);
+    carryHover=carryNear=carryPicked=carryPending=carryGhost=null;
+  }
+  function carryTarget(b) {
+    var g=carryGrip;
+    if (!g || g.body!==b)return null;
+    g.wx=g.sx/worldScale+cam.x;g.wy=g.sy/worldScale+cam.y;
+    var co=Math.cos(g.angle),si=Math.sin(g.angle);
+    return {x:g.wx+g.offsetX-co*g.lx+si*g.ly,
+      y:g.wy+g.offsetY-si*g.lx-co*g.ly,angle:g.angle};
+  }
+  function carryTick(dt) {
+    carryMessageTime-=dt;carryNoteTime-=dt;
+    if (carryHover && !carryCanGrab())carryHover=null;
+    if (!castMelt.particles.length && !carryBodies.length) {carryHover=carryNear=carryPicked=null;return;}
+    if(carryHover && !carryHover.rack && !carryPending &&
+        Math.hypot(carryHover.x-(cam.x+mouseCursor.x/worldScale),carryHover.y-(cam.y+mouseCursor.y/worldScale))>22)
+      carryHover=null;
+    if (carryGhost || carryGrip || carryPending) {
+      if (!carryCanGrab()) carryCancel();
+      else if (carryGhost)carryAimGhost();
+    }
+    if (carrySaveDelay>0 && (carrySaveDelay-=dt)<=0 && !carryGrip)saveNow('move-basin');
+    if (!carryBodies.length)return;
+    var steps=Math.max(1,Math.ceil(dt*60-1e-6)),h=dt/steps;
+    for (var j=0;j<steps;j++) {
+      for (var i=0;i<carryBodies.length;i++) {
+        var b=carryBodies[i];
+        if (b.stowed) continue;
+        if (b.sleep) {b.lifted=false;if(b.cargoCount)carryFluidSettle(b);continue;}
+        var target=carryTarget(b),x=b.x,y=b.y,a=b.angle,speed=b.vy;
+        if(!b.lifted && !target){carryFluidLift(b);b.lifted=true;}
+        carryMotionStep(b,h,target);
+        if (b.x!==x || b.y!==y || b.angle!==a) {
+          carryProject(b);carryIndex();
+          if (Math.abs(speed)>64 && Math.abs(b.vy)<Math.abs(speed)*.45 && carryNoteTime<=0 &&
+            Math.abs(b.x-player.x)<screenW && Math.abs(b.y-player.y)<screenH) {
+            sfxPlay('metal-latch',{gain:Math.min(.58,speed*.0017+.09),rate:.72,pan:sfxPanAt(b.x)});
+            carryNoteTime=.26;
+          }
+        }
+        if (b.cargoCount) carryFluidStep(b,h,x,y,a);
+        if (b.sleep) {
+          b.lifted=false;carryFluidSettle(b);carryChanged();
+          liquidToolWake(b.x,b.y,b.radius+8);
+        }
+      }
+    }
+  }
+  function carryDrawLiquid() {
+    if (bathMode || lunarActive) return;
+    for (var i=0;i<carryBodies.length;i++) {
+      var b=carryBodies[i];
+      if (!b.stowed && b.cargoCount && b.x+b.radius>cam.x && b.x-b.radius<cam.x+screenW &&
+          b.y+b.radius>cam.y && b.y-b.radius<cam.y+screenH) carryFluidDraw(b);
+    }
+  }
+  /* Rigid castings. Only the centre of mass and rotation are integrated.
+     The collision samples follow the inside and outside of the casting,
+     including welded spans. Convex hulls would close the mouth of a bowl. */
+  function carryMotionShape(b) {
+    var local = b.local, links = b.links, n = local.length, old = b._motion;
+    if (old && old.local === local && old.n === n && old.links === links &&
+        old.linkCount === (links ? links.length : 0)) return old;
+    var samples = [], sum = 0, radius = 0;
+    for (var i = 0; i < n; i += 2) {
+      var x = local[i], y = local[i+1], d2 = x*x + y*y;
+      sum += d2; radius = Math.max(radius, d2);
+      samples.push(x, y);
+    }
+
+
+    for (var j = 0; links && j + 1 < links.length; j += 2) {
+      var a = 2*links[j], c = 2*links[j+1];
+      var dx = local[c]-local[a], dy = local[c+1]-local[a+1];
+      var dist = Math.sqrt(dx*dx + dy*dy);
+      if (dist <= 3) continue;
+      var steps = Math.ceil(dist/2);
+      for (var k = 1; k < steps; k++) samples.push(local[a]+dx*k/steps, local[a+1]+dy*k/steps);
+    }
+
+
+    var skin = new Float32Array(samples.length/2);
+    var ca=Math.cos(b.angle), sa=Math.sin(b.angle);
+    for (var h=0;h<samples.length;h+=2) {
+      var wx=b.x+samples[h]*ca-samples[h+1]*sa;
+      var wy=b.y+samples[h]*sa+samples[h+1]*ca;
+      skin[h/2]=carryMotionRock(wx,wy,.82) ? 0 : .82;
+    }
+    var shape = {local:local, links:links, n:n, skin:skin, linkCount:links ? links.length : 0,
+      samples:new Float64Array(samples), mass:Math.max(1,n/2),
+      gyration:Math.max(1,sum/Math.max(1,n/2)), radius:Math.max(1,Math.sqrt(radius)),
+      quiet:0, grip:false, contacts:[], count:0};
+
+    Object.defineProperty(b, '_motion', {value:shape, writable:true, configurable:true});
+    return shape;
+  }
+  function carryMotionMass(b, s) {
+
+
+    var load = .055 * Math.max(0, b.cargoCount || 0);
+    s.invMass = 1/(s.mass + load);
+    s.invInertia = 1/((s.mass + .7*load)*s.gyration);
+  }
+  function carryMotionRock(x, y, r) {
+
+
+    return liquidWorldSolidAt(x,y,true) || (r && (
+      liquidWorldSolidAt(x-r,y,true) || liquidWorldSolidAt(x+r,y,true) ||
+      liquidWorldSolidAt(x,y-r,true) || liquidWorldSolidAt(x,y+r,true)));
+  }
+  function carryMotionContact(s, other, nx, ny, x, y) {
+
+
+    var r = x*ny - y*nx;
+    for (var i=0; i<s.count; i++) {
+      var p = s.contacts[i];
+      if (p.nx!==nx || p.ny!==ny || p.other!==other) continue;
+      if (r<p.lo) {p.lo=r; p.first.x=x; p.first.y=y;}
+      if (r>p.hi) {p.hi=r; p.last.x=x; p.last.y=y;}
+      return;
+    }
+    var q = s.contacts[s.count] || (s.contacts[s.count] = {first:{},last:{}});
+    s.count++;
+    q.other=other; q.nx=nx; q.ny=ny; q.lo=q.hi=r;
+    q.first.x=q.last.x=x; q.first.y=q.last.y=y;
+  }
+
+
+  function carryMotionHeight(x, y) {
+    var lo=y-5, hi=y+5;
+    if (liquidWorldSolidAt(x,lo,true) || !liquidWorldSolidAt(x,hi,true)) return NaN;
+    for (var i=0;i<7;i++) {
+      var mid=(lo+hi)*.5;
+      if (liquidWorldSolidAt(x,mid,true)) hi=mid; else lo=mid;
+    }
+    return hi;
+  }
+  function carryMotionClear(b, s, x, y, angle, collect) {
+    var pts = s.samples, ca = Math.cos(angle), sa = Math.sin(angle);
+    var oc = Math.cos(b.angle), os = Math.sin(b.angle);
+    var others = typeof carryOtherSolid==='function' &&
+      !(typeof castMelt!=='undefined' && b.parts && castMelt.particles.length===b.parts.length &&
+        (typeof carryBodies==='undefined' || carryBodies.length<=1));
+    if (collect) s.count=0;
+    for (var i=0; i<pts.length; i+=2) {
+      var u=pts[i], v=pts[i+1], px=x+u*ca-v*sa, py=y+u*sa+v*ca;
+      var r=s.skin[i/2], rock=carryMotionRock(px,py,r), hit=!rock && others && carryOtherSolid(b,px,py,1.95);
+      if (!rock && !hit) continue;
+      if (!collect) return false;
+      var rx=u*oc-v*os, ry=u*os+v*oc, ox=b.x+rx, oy=b.y+ry;
+      var dx=px-ox, dy=py-oy;
+      var blockX=Math.abs(dx)>1e-8 && (rock ? carryMotionRock(px,oy,r) : carryOtherSolid(b,px,oy,1.95));
+      var blockY=Math.abs(dy)>1e-8 && (rock ? carryMotionRock(ox,py,r) : carryOtherSolid(b,ox,py,1.95));
+
+      if (!blockX && !blockY) {
+        if (Math.abs(dx)>Math.abs(dy)) blockX=true;
+        else blockY=true;
+      }
+      var other=hit && hit!==true && hit.local ? hit : null;
+      if (rock && !s.grip && (blockX || dy>0) &&
+          liquidWorldSolidAt(px-3,py+1,true)!==liquidWorldSolidAt(px+3,py+1,true)) {
+        var rise=carryMotionHeight(px+3,py)-carryMotionHeight(px-3,py);
+        if (Math.abs(rise)>.25) {
+          var norm=Math.sqrt(36+rise*rise);
+          carryMotionContact(s,null,rise/norm,-6/norm,rx,ry);
+          continue;
+        }
+      }
+      if (blockX) carryMotionContact(s,other,dx>0?-1:1,0,rx,ry);
+      if (blockY) carryMotionContact(s,other,0,dy>0?-1:1,rx,ry);
+    }
+    return !collect || !s.count;
+  }
+  function carryFits(b,x,y,angle) {
+    return !!(b && b.local && b.local.length && isFinite(x+y+angle) &&
+      carryMotionClear(b,carryMotionShape(b),x,y,angle,false));
+  }
+
+
+
+
+  function carryMotionImpulse(b,s,p,q,first) {
+    var o=p.other, t=o && o._motion, nx=p.nx, ny=p.ny, rx=q.x, ry=q.y;
+    var ox=o ? b.x+rx-o.x : 0, oy=o ? b.y+ry-o.y : 0;
+    var im=s.invMass, ii=s.grip ? 0 : s.invInertia;
+    var om=o ? t.invMass : 0, oi=o && !t.grip ? t.invInertia : 0;
+    var dvx=b.vx-b.omega*ry-(o ? o.vx-o.omega*oy : 0);
+    var dvy=b.vy+b.omega*rx-(o ? o.vy+o.omega*ox : 0);
+    var rn=rx*ny-ry*nx, on=ox*ny-oy*nx, vn=dvx*nx+dvy*ny;
+    if (first) {
+      q.jn=q.jt=0;
+      q.rebound=!s.grip && vn < -80 ? -.085*vn : 0;
+    }
+    var normal=Math.max(-q.jn,(q.rebound-vn)/(im+om+rn*rn*ii+on*on*oi));
+    q.jn+=normal;
+    var rt=rx*nx+ry*ny, ot=ox*nx+oy*ny;
+    var tangent=(dvx*ny-dvy*nx)/(im+om+rt*rt*ii+ot*ot*oi);
+    var limit=q.jn*(s.grip ? .04 : s.edge ? .12 : .58);
+    tangent=Math.max(-limit,Math.min(limit,q.jt+tangent))-q.jt;
+    q.jt+=tangent;
+    var jx=normal*nx-tangent*ny, jy=normal*ny+tangent*nx;
+    b.vx+=jx*im; b.vy+=jy*im; b.omega+=(rn*normal+rt*tangent)*ii;
+    if (o) {
+      o.vx-=jx*om; o.vy-=jy*om; o.omega-=(on*normal+ot*tangent)*oi;
+      if (normal*om>1) {o.sleep=false; t.quiet=0;}
+    }
+  }
+  function carryMotionResolve(b,s) {
+    for (var i=0;i<s.count;i++) {
+      var o=s.contacts[i].other;
+      if (o) carryMotionMass(o,carryMotionShape(o));
+    }
+    for (var pass=0;pass<7;pass++) {
+      for (var j=0;j<s.count;j++) {
+        var p=s.contacts[j];
+        carryMotionImpulse(b,s,p,p.first,pass===0);
+        if (p.hi-p.lo>.5) carryMotionImpulse(b,s,p,p.last,pass===0);
+      }
+    }
+  }
+  function carryMotionAdvance(b,s,h) {
+    var x=b.x+b.vx*h, y=b.y+b.vy*h, angle=b.angle+b.omega*h;
+    if (carryMotionClear(b,s,x,y,angle,true)) {
+      b.x=x; b.y=y; b.angle=angle;
+      return false;
+    }
+    var left=Infinity, right=-Infinity;
+    for (var j=0;j<s.count;j++) if (s.contacts[j].ny<0) {
+      var p=s.contacts[j];
+      left=Math.min(left,p.first.x,p.last.x);
+      right=Math.max(right,p.first.x,p.last.x);
+    }
+    var support=left<=right;
+    s.edge=support && (left>1 || right<-1);
+    carryMotionResolve(b,s);
+    h=Math.min(h,.9/(Math.hypot(b.vx,b.vy)+Math.abs(b.omega)*s.radius+.001));
+
+
+    if (!s.grip) {
+      for (var t=0;t<3;t++) {
+        x=b.x+b.vx*h; y=b.y+b.vy*h; angle=b.angle+b.omega*h;
+        if (carryMotionClear(b,s,x,y,angle,true)) {
+          b.x=x; b.y=y; b.angle=angle;
+          return support;
+        }
+        carryMotionResolve(b,s);
+      }
+    }
+    if (Math.abs(b.vy)>.001) {
+      if (carryMotionClear(b,s,b.x,b.y+b.vy*h,b.angle,false)) b.y+=b.vy*h;
+      else if (s.grip || Math.abs(b.omega)<.01) b.vy=0;
+    }
+    if (Math.abs(b.vx)>.001) {
+      if (carryMotionClear(b,s,b.x+b.vx*h,b.y,b.angle,false)) b.x+=b.vx*h;
+      else if (s.grip || Math.abs(b.omega)<.01) b.vx=0;
+    }
+    if (Math.abs(b.omega)>.0001) {
+      if (carryMotionClear(b,s,b.x,b.y,b.angle+b.omega*h,false)) b.angle+=b.omega*h;
+      else b.omega=0;
+    }
+    return support;
+  }
+  function carryMotionStep(b,dt,target) {
+    if (!b || !(dt>0) || !isFinite(dt) || (!target && b.sleep) || !b.local.length) return;
+    var s=carryMotionShape(b);
+    s.grip=!!target;
+    if (target) { b.sleep=false; s.quiet=0; }
+    carryMotionMass(b,s);
+    var load=Math.sqrt(1/(s.mass*s.invMass)), gravity=GRAVITY;
+    var support=false, elapsed=dt;
+    b.omega=Math.max(-6,Math.min(6,b.omega));
+    while (dt>1e-8) {
+
+      var speed=Math.hypot(b.vx,b.vy)+Math.abs(b.omega)*s.radius;
+      var accel=target ? 4900+(2.5+Math.abs(b.omega))*27*s.radius : gravity;
+      var h=Math.min(dt,1/120,1.8/(speed+Math.sqrt(speed*speed+3.6*accel)));
+      dt-=h;
+      if (target) {
+
+
+        var dx=target.x-b.x, dy=target.y-b.y;
+        var gain=Math.min(14,330/(Math.hypot(dx,dy)+.001))/load;
+        var ax=(dx*gain-b.vx)*27, ay=(dy*gain-b.vy)*27;
+        var scale=Math.min(1,4900/(Math.hypot(ax,ay)+.001)/load);
+        b.vx+=ax*scale*h; b.vy+=ay*scale*h;
+        var da=(isFinite(target.angle)?target.angle:0)-b.angle;
+        da=Math.atan2(Math.sin(da),Math.cos(da));
+        var turn=Math.max(-2.5,Math.min(2.5,da*12));
+        b.omega+=(turn-b.omega)*Math.min(1,27*h/load);
+      } else {
+        b.vy=Math.min(550,b.vy+gravity*h);
+        b.vx*=1-.08*h;
+        b.omega*=1-.44*h;
+      }
+      b.omega=Math.max(-6,Math.min(6,b.omega));
+      if (carryMotionAdvance(b,s,h)) support=true;
+    }
+    if (!target) {
+      var slow=Math.hypot(b.vx,b.vy)+Math.abs(b.omega)*s.radius<9;
+      if (support && slow) s.quiet+=elapsed;
+      else if (!slow) s.quiet=0;
+      if (s.quiet>=.15) {b.vx=b.vy=b.omega=0; b.sleep=true; s.quiet=0;}
+    }
+  }
+
+
+
+  var carryPrints = new WeakMap();
+  function carryArtStroke(path, color, width) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke(path);
+  }
+
+  function carryDrawUnder() {
+    if (bathMode || lunarActive || (!carryBodies.length && !carryHover)) return;
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round';
+    var h = carryHover;
+    if (h && !h.rack && !carryGrip && !carryGhost) {
+
+
+      var rim = new Path2D();
+      for (var i = 0; i < h.parts.length; i++) {
+        var p = h.parts[i];
+        rim.moveTo(p.x, p.y); rim.lineTo(p.x + .01, p.y);
+      }
+      var tint = carryCool(h.parts) ? 'rgba(252,181,85,.73)' : 'rgba(235,86,47,.74)';
+      carryArtStroke(rim, tint, 4.2 + 2.2 / worldScale);
+    }
+    var seams = null;
+    for (var k = 0; k < carryBodies.length; k++) {
+      var b = carryBodies[k], pad = b.radius + 6;
+      if (b.stowed || !b.links.length || b.x + pad < cam.x || b.x - pad > cam.x + screenW ||
+          b.y + pad < cam.y || b.y - pad > cam.y + screenH) continue;
+      if (!seams) seams = new Path2D();
+      for (var j = 0; j < b.links.length; j += 2) {
+        var a = b.parts[b.links[j]], z = b.parts[b.links[j + 1]];
+        seams.moveTo(a.x, a.y); seams.lineTo(z.x, z.y);
+      }
+    }
+    if (seams) {
+
+      carryArtStroke(seams, '#171c27', 3.8);
+      carryArtStroke(seams, '#3c485b', 3.12);
+      ctx.translate(-.43, -.55);
+      carryArtStroke(seams, '#758a9c', 1.68);
+      ctx.translate(-.16, -.19);
+      carryArtStroke(seams, '#c7d6da', .57);
+    }
+    ctx.restore();
+  }
+
+
+
+  function carryPrint(b, valid) {
+    var cache = carryPrints.get(b), xy = b.local, links = b.links;
+    if (!cache || cache.xy !== xy || cache.links !== links ||
+        cache.len !== xy.length || cache.welds !== links.length) {
+      var path = new Path2D(), left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+      for (var i = 0; i < xy.length; i += 2) {
+        var x = xy[i], y = xy[i + 1];
+        left = Math.min(left, x); right = Math.max(right, x);
+        top = Math.min(top, y); bottom = Math.max(bottom, y);
+        path.moveTo(x, y); path.lineTo(x + .01, y);
+      }
+      for (var j = 0; j < links.length; j += 2) {
+        var a = links[j] * 2, z = links[j + 1] * 2;
+        path.moveTo(xy[a], xy[a + 1]); path.lineTo(xy[z], xy[z + 1]);
+      }
+      var w = Math.ceil(right - left) + 10, h = Math.ceil(bottom - top) + 10;
+      cache = {path:path, xy:xy, links:links, len:xy.length, welds:links.length,
+        left:left - 5, top:top - 5, w:w, h:h, scale:Math.min(2.5, 1600 / Math.max(w, h))};
+      carryPrints.set(b, cache);
+    }
+    var key = valid ? 'clear' : 'blocked';
+    if (!cache[key]) {
+      var cv = cache[key] = document.createElement('canvas'), s = cache.scale;
+      cv.width = Math.ceil(cache.w * s); cv.height = Math.ceil(cache.h * s);
+      var g = cv.getContext('2d');
+      g.setTransform(s, 0, 0, s, -cache.left * s, -cache.top * s);
+      g.lineCap = g.lineJoin = 'round';
+      g.strokeStyle = valid ? '#09282b' : '#3b171c'; g.lineWidth = 5.7; g.stroke(cache.path);
+      g.strokeStyle = valid ? '#9ffff0' : '#ffd1ab'; g.lineWidth = 4.92; g.stroke(cache.path);
+      g.strokeStyle = valid ? '#36d89f' : '#ff5f44'; g.lineWidth = 3.86; g.stroke(cache.path);
+
+      if (!valid) {
+        g.globalCompositeOperation = 'source-atop';
+        g.fillStyle = '#952932';
+        g.beginPath();
+        for (var u = cache.left - cache.h; u < cache.left + cache.w; u += 7) {
+          g.moveTo(u, cache.top + cache.h); g.lineTo(u + cache.h, cache.top);
+          g.lineTo(u + cache.h + 2.45, cache.top); g.lineTo(u + 2.45, cache.top + cache.h);
+        }
+        g.fill();
+      }
+      g.globalCompositeOperation = 'destination-out';
+      g.strokeStyle = 'rgba(0,0,0,.59)'; g.lineWidth = 3.86; g.stroke(cache.path);
+    }
+    return cache;
+  }
+
+  function carryDrawPreview(ghost) {
+    if (!ghost.body.local.length) return;
+    var print = carryPrint(ghost.body, ghost.valid), cv = ghost.valid ? print.clear : print.blocked;
+    ctx.save();
+    ctx.translate(ghost.x, ghost.y); ctx.rotate(ghost.angle);
+    ctx.imageSmoothingEnabled = true;
+    ctx.globalAlpha = .9;
+    ctx.drawImage(cv, print.left, print.top, cv.width / print.scale, cv.height / print.scale);
+    ctx.restore();
+  }
+
+
+
+
+  function carryDrawClaw(closed) {
+    var spread = closed ? 0 : 2.4, ink = '#281a15';
+    var arms = new Path2D();
+    for (var side = -1; side <= 1; side += 2) {
+      arms.moveTo(-side * 2.7, -8.3);
+      arms.lineTo(0, -5.7);
+      arms.quadraticCurveTo(side * (6.45 + spread), -3.5, side * (4.3 + spread), .45);
+      arms.lineTo(side * (2.45 + spread), 1.1);
+    }
+    carryArtStroke(arms, ink, 3.16);
+    carryArtStroke(arms, '#a9612e', 1.96);
+    ctx.save(); ctx.translate(-.24, -.31);
+    carryArtStroke(arms, '#ffce77', .92);
+    ctx.restore();
+    ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(0, -5.7, 2.02, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#d99044'; ctx.beginPath(); ctx.arc(0, -5.7, 1.34, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff0b3'; ctx.fillRect(-.94, -6.68, 1.17, .96);
+    ctx.fillStyle = '#64412e'; ctx.fillRect(.03, -5.6, .82, .67);
+  }
+
+  function carryDrawGrip(grip) {
+    var b = grip.body, co = Math.cos(b.angle), si = Math.sin(b.angle);
+    var x = b.x + co * grip.lx - si * grip.ly;
+    var y = b.y + si * grip.lx + co * grip.ly;
+    var dx = grip.wx - x, dy = grip.wy - y, length = Math.hypot(dx, dy);
+    var size = Math.max(1, 1.63 / worldScale);
+    var turn = length > 2 ? Math.atan2(dx, -dy) : b.angle;
+    ctx.save();
+    ctx.translate(x, y); ctx.rotate(turn);
+    var head = Math.min(size, Math.max(.62 * size, length / 13));
+    var base = head * 8.1;
+    if (length > base + 1) {
+
+
+      var sag = Math.sin(turn) * Math.min(3.6, (length - base) * .11) / (1 + b.cargoCount * .001);
+      var line = new Path2D();
+      line.moveTo(0, -length); line.quadraticCurveTo(sag, -(length + base) * .5, 0, -base);
+      carryArtStroke(line, '#191820', 2.35 * size);
+      carryArtStroke(line, '#879198', 1.22 * size);
+      ctx.setLineDash([1.23 * size, 1.56 * size]);
+      carryArtStroke(line, '#e0e2d1', .76 * size); ctx.setLineDash([]);
+    }
+    ctx.save(); ctx.scale(head, head);
+    var bridle = new Path2D();
+    bridle.moveTo(-2.75, -8.1); bridle.lineTo(0, -10); bridle.lineTo(2.75, -8.1);
+    carryArtStroke(bridle, '#21191d', 2.13); carryArtStroke(bridle, '#d8bc89', 1);
+    carryDrawClaw(true);
+    ctx.restore();
+
+
+    if (length >= 7 * size) {
+      ctx.translate(0, -length); ctx.scale(size, size);
+      ctx.fillStyle = '#19171b'; ctx.fillRect(-2, -.32, 4, 3.88);
+      ctx.fillStyle = '#b97534'; ctx.fillRect(-1.3, -.32, 2.6, 3.17);
+      var bar = new Path2D(); bar.moveTo(-5.7, 0); bar.lineTo(5.7, 0);
+      carryArtStroke(bar, '#17181c', 4.7); carryArtStroke(bar, '#9a4a27', 3.2);
+      ctx.translate(0, -.75); carryArtStroke(bar, '#ef994a', 1.45);
+      ctx.fillStyle = '#ffe2a1';
+      for (var pin = -4.6; pin < 5; pin += 4.6) ctx.fillRect(pin - .6, -.87, 1.2, 2.88);
+    }
+    ctx.restore();
+  }
+
+  function carryDrawRack() {
+    var x = player.x + PLAYER_W * .5 - player.dir * 10, y = player.y + 13;
+    var hover = carryHover && carryHover.rack;
+    ctx.save(); ctx.translate(x, y);
+    var ink = '#121921';
+    var handle = new Path2D();
+    handle.moveTo(-3.4, -4); handle.lineTo(-2.7, -7.34); handle.lineTo(2.7, -7.34); handle.lineTo(3.4, -4);
+    carryArtStroke(handle, ink, 3.06);
+    carryArtStroke(handle, hover ? '#fff2af' : '#e5ab58', 1.53);
+    ctx.fillStyle = ink; ctx.fillRect(-7.9, -5.4, 15.8, 11.8);
+    for (var i = 0; i < 3; i++) {
+      var row = -4.49 + i * 3.45;
+      var flip = i === 1 ? -1 : 1;
+
+      ctx.fillStyle = '#546773'; ctx.fillRect(-7.14, row, 14.28, 2.82);
+      ctx.fillStyle = '#b5ced3'; ctx.fillRect(-6.76, row, 13.04, .79);
+      ctx.fillStyle = '#26323e'; ctx.fillRect(-6.8, row + 1.71, 13.67, .89);
+      ctx.fillStyle = '#8698a4'; ctx.fillRect(flip * 6.5 - .53, row + .37, 1.06, 2.14);
+    }
+    for (var side = -1; side <= 1; side += 2) {
+      var strap = side * 3.95;
+      ctx.fillStyle = '#34211d'; ctx.fillRect(strap - 1.39, -5.35, 2.78, 11.42);
+      ctx.fillStyle = '#a9562d'; ctx.fillRect(strap - .82, -4.97, 1.64, 10.46);
+      ctx.fillStyle = '#f6b861'; ctx.fillRect(strap - .86, -4.84, .64, 8.9);
+      ctx.fillStyle = ink; ctx.fillRect(strap - 1.87, -1.17, 3.74, 3.72);
+      ctx.fillStyle = '#fbd78b'; ctx.fillRect(strap - 1.43, -.84, 2.86, 2.61);
+      ctx.fillStyle = '#8d4d27'; ctx.fillRect(strap - .67, .05, 1.34, 1.16);
+    }
+    if (carryRack.cargoCount > 0) {
+      var contents = carryFluidCounts(carryRack), main = 0;
+      for (var k = 1; k < liquidCatalog.length; k++) {
+        if ((contents[k] || 0) > (contents[main] || 0)) main = k;
+      }
+      ctx.fillStyle = ink; ctx.fillRect(-2.15, -1.42, 4.3, 3.86);
+      ctx.fillStyle = liquidCatalog[main].color; ctx.fillRect(-1.55, -.86, 3.1, 2.68);
+      ctx.fillStyle = '#f4ffe9'; ctx.fillRect(-1.24, -.71, 1.57, .69);
+    }
+    if (!carryGhost) {
+
+
+      if (hover) { ctx.translate(0, -7); carryDrawClaw(false); }
+      else {
+        var mark = new Path2D();
+        mark.moveTo(-2.29, -10.1); mark.lineTo(0, -11.99); mark.lineTo(2.29, -10.1);
+        carryArtStroke(mark, ink, 2.59); carryArtStroke(mark, '#ffda8d', 1.34);
+      }
+    }
+    ctx.restore();
+  }
+
+  function carryDrawOver() {
+    if (bathMode || lunarActive || deathSceneCapture || gameOver ||
+        (!carryGrip && !carryGhost && !carryRack && !carryHover)) return;
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round';
+    if (carryGhost) carryDrawPreview(carryGhost);
+    if (carryRack) carryDrawRack();
+    if (carryGrip) carryDrawGrip(carryGrip);
+    else if (carryHover && !carryHover.rack && !carryGhost) {
+      ctx.translate(carryHover.x, carryHover.y);
+      var size = Math.max(1, 1.66 / worldScale);
+      ctx.scale(size, size);
+      if (carryCool(carryHover.parts)) carryDrawClaw(false);
+      else {
+
+        var heat = new Path2D();
+        for (var x = -2; x <= 2; x += 4) {
+          heat.moveTo(x, -2); heat.bezierCurveTo(x + 4, -5, x - 4, -7, x, -10);
+        }
+        carryArtStroke(heat, '#522322', 2.84); carryArtStroke(heat, '#ffb373', 1.29);
+      }
+    }
+    ctx.restore();
+  }
+
+
+  function carryYardStart() {
+    if (!CARRY_YARD)return;
+    var c=DECK_CENTER_COL-6,r=SKY_ROWS+18,x=(c+.5)*TILE,y=r*TILE;
+    for(var i=-10;i<=10;i++)for(var j=-8;j<=4;j++) {
+      var top=-6+Math.max(0,Math.abs(i)-5),base=(i<=-5 || i>=5)?-1:0;
+      var type=(i===-6 && j===-5 || i===6 && j===-6)?'copper':
+        ((j===1 && Math.abs(i)===2) || (j===0 && Math.abs(i)===6))?'iron':
+        (j===1 && i===-3 || j===2 && i===3)?'coal':'stone';
+      world[r+j][c+i]=(Math.abs(i)<=7 && j>=top && j<base)?null:{type:type,hp:ORES[type].hp};
+    }
+    for (var row=SKY_ROWS;row<r;row++)world[row][c]=null;
+    watershedPockets=watershedPockets.filter(function(p){return Math.abs(p.c-c)>14||Math.abs(p.r-r)>10;});
+    mineralDeposits=mineralDeposits.filter(function(p){return Math.abs(p.c-c)>12||Math.abs(p.r-r)>9;});
+    function vessel(cx,w,h,type,rows){
+      var floor=y-1.5;
+      for(var layer=0;layer<2;layer++){
+        for(var n=-w;n<=w;n++)castMeltAdd(cx+n*2.4,floor-2.35*layer,0,0,22,true,0,-1);
+        for(var sign=-1;sign<=1;sign+=2) for(var k=1;k<=h;k++) {
+          var d=k*2.1,reach=2.4*w+Math.sqrt(k)*1.25+.49*k;
+          castMeltAdd(cx+sign*(reach-layer*2.15),floor-d,0,0,22,true,-sign,0);
+        }
+      }
+      for(var a=0;a<rows;a++)for(var q=-w+1;q<w;q++)for(var m=0;m<2;m++){
+        var px=cx+(2*q+m-.5)*1.25,py=floor-5-a*1.25;
+        castStore(px,py,type,castParked);
+      }
+    }
+    vessel(x-77,14,18,4,16);
+    vessel(x+79,12,15,3,9);
+    castMelt.revision++;castRebuildTiles();mineralLiquidClock=0;
+    player.x=player.renderX=x-PLAYER_W/2;
+    player.y=player.renderY=y-PLAYER_H;player.vx=player.vy=0;player.onGround=true;player.dir=1;
+    tutorialDone=true;upgrades.scoopLevel=1;upgrades.drillLevel=3;
+    cargo=['iron','iron'];forgeStock.coal=5;
+    lightingInit();terrainChunkCache={};terrainChunkCount=0;
+    zoomMode=viewW<960?'out':'in';resize();cam.snap=true;updateCamera();
+  }
   /* Iron is part of the liquid boundary. Share a sparse one-pixel contact
      mask between the CPU and the existing GPU partial-tile path. Each bit
      of the latter means OPEN, so union the iron before inverting the rows.
@@ -25538,9 +27079,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (castTileRevision === m.revision) return;
     castTileRevision = m.revision;
     castTiles.clear();
-    for (var i = 0; i < m.particles.length; i++) {
-      var p = m.particles[i];
-      if (!p.solid) continue;
+    var seams=carryWelds();
+    for (var i = 0; i < m.particles.length+seams; i++) {
+      var p = i<m.particles.length?m.particles[i]:carrySeams[i-m.particles.length];
+      if (!p.solid || (p.body && p.body.stowed)) continue;
       for (var j = Math.floor(p.y - 1.65); j <= p.y + 1.65; j++) {
         var dy = j + .5 - p.y;
         for (var k = Math.floor(p.x - 1.65); k <= p.x + 1.65; k++) {
@@ -25618,10 +27160,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       if (castReleased[i]) castStore(liquidX[i],liquidY[i],liquidType[i],bins);
     }
     return {charge:castRig.charge, heat:castRig.heat, burn:castRig.burn,
-      scrap:castRig.scrap, iron:castMeltSave(), bins:bins, lost:castLost};
+      yardZoom:CARRY_YARD?zoomMode:undefined,
+      scrap:castRig.scrap, iron:castMeltSave(), bodies:carrySave(), bins:bins, lost:castLost};
   }
   function castRestore(data) {
     castRigReset(); castMeltRestore(data && data.iron); castArtReset();
+    carryRestore(data && data.bodies);
     castTileRevision=-1; castRebuildTiles();
     castReleased.fill(0); castActive=0; castParked={}; castSeepClock=0; castLost=0;
     if (!data) return;
@@ -25796,7 +27340,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (!(count > 0 && radius > 0) || !isFinite(x + y + radius + count)) return 0;
     for (var i = 0; i < m.particles.length; i++) {
       var p = m.particles[i];
-      if (!p.solid || p.temp >= 325) continue;
+      if (!p.solid || p.temp >= 325 || (p.body && (p.body.stowed || !p.body.sleep || p.body.cargoCount))) continue;
       var dx = p.x - x, dy = p.y - y, d2 = dx * dx + dy * dy;
       if (d2 <= radius * radius) near.push({p: p, d2: d2});
     }
@@ -25810,6 +27354,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       if (k === n) taken.add(q);
     }
     if (!taken.size) return 0;
+    taken.forEach(function(p){if (p.body) carryBreak(p.body);});
     m.particles = m.particles.filter(function (pt) { return !taken.has(pt); });
     m.active = m.active.filter(function (pt) { return !taken.has(pt); });
     m.revision++;
@@ -25852,7 +27397,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     m.fixed.clear();
     for (var i = 0; i < m.particles.length; i++) {
       var p = m.particles[i];
-      if (p.solid) stack.push(p);
+      if (p.solid && p.body) {
+        if (!p.body.stowed) castMeltIndex(m.fixed,p);
+      } else if (p.solid) stack.push(p);
       p.quenchNext = null;
     }
 
@@ -25888,6 +27435,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
       if (a.solid && ((a.id + m.quench) & 3)) continue;
+      if (a.body && a.body.stowed) continue;
       var key = castMeltKey(a.px, a.py);
       var grid = m.fixed;
       for (var g = 0; g < 2; g++, grid = m.mobile) {
@@ -26025,6 +27573,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       58 * exposure * (t * t * t * t - .0007);
     castMeltPhase(p, p.e + p.de - loss * dt);
     if (p.solid && p.wet > .28) {
+      if (p.body) {
+        carryBreak(p.body);
+        if (p.body) return;
+      }
       p.solid = false; castMelt.revision++; castMelt.check = true;
     }
     if (p.solid) return;
@@ -26044,7 +27596,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     var x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (var j = 0; j < list.length; j++) {
       var p = list[j];
-      if (p.temp < 130) continue;
+      if (p.temp < 130 || (p.body && p.body.stowed)) continue;
       var key = castMeltKey(p.x, p.y);
       p.quenchNext = grid.get(key); grid.set(key, p);
       x0 = Math.min(x0, p.x - 4); x1 = Math.max(x1, p.x + 4);
@@ -26352,6 +27904,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
     for (var i = 0; i < points.length; i++) {
       var p = points[i], x = p.x, y = p.y;
+      if (p.body && p.body.stowed) continue;
       if (x < cam.x - 64 || x > cam.x + screenW + 64 ||
           y < cam.y - 64 || y > cam.y + screenH + 64) continue;
 
@@ -26750,6 +28303,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       castRebuildTiles(); castArtStep(dt);
       castTouchHeat(dt); castSteamTick();
     }
+    carryTick(dt);
     if (castActive) castSeep(dt);
     if (t.armed && (t.check-=dt)<=0) {t.check=.24;castMeasure();}
     if (t.steam>0 || t.hotHull>1 || (t.pouring && t.mode==='iron')) {
@@ -52387,6 +53941,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 
+    carryDrawLiquid();carryDrawUnder();
     castDrawWorld();
     if (!deathSceneCapture) drawPlayerShadow();
 
@@ -52465,7 +54020,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (cut) drawToothContact(cut);
     skySlimeDraw();
     siphonDraw();
-    if (castRig.armed) { castDrawRig(); castDrawGuide(); }
+    if (castRig.armed) { castDrawRig(); if (!carryGrip && !carryGhost)castDrawGuide(); }
+    carryDrawOver();
     perfMark('render.player', _rPl);
 
 
@@ -93104,6 +94660,75 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       }
     }
   }
+  function carryButtons() {
+    return p3Btn('pack','Pack','cast','6','Pack one cooled casting on the rig')+
+      p3Btn('tip-left','Tilt left','','[','Tilt left 15 degrees')+
+      p3Btn('balance','Level','','0','Level the basin')+
+      p3Btn('tip-right','Tilt right','',']','Tilt right 15 degrees')+
+      '<div id="hc-vessel" hidden><b></b><span></span></div>';
+  }
+  function carryKey(e,k) {
+    if (k==='6') { if(!e.repeat)carryAction('pack'); return true; }
+    if (!carryGrip && !carryGhost)return false;
+    if (k==='escape') {carryCancel();return true;}
+    if (k==='[' || k===']' || k==='0') {
+      carryAction(k==='0'?'balance':k==='['?'tip-left':'tip-right');return true;
+    }
+    return false;
+  }
+  function carryHUD(a) {
+    var active=carryGrip||carryGhost, b=active?active.body:carryRack;
+    a.inlet.classList.toggle('lifting',!!active);
+    if(!castMelt.particles.length || !carryCanGrab())carryNear=null;
+    else if(!active && !carryRack && (carryScan<=performance.now())) {
+      carryScan=performance.now()+225;
+      carryNear=carryNearest(player.x+PLAYER_W*.5,player.y+PLAYER_H*.5,205,true);
+      if (carryPicked && (Math.hypot(carryPicked.x-player.x,carryPicked.y-player.y)>224 ||
+          castMelt.particles.indexOf(carryPicked)<0)) carryPicked=null;
+    }
+    var ready=carryNear && carryNear.temp<CARRY_COOL;
+    a.pack.hidden=(!active&&!carryRack&&(!ready || castRig.armed)) || (carryGrip && !!carryRack);
+    a['tip-left'].hidden=a.balance.hidden=a['tip-right'].hidden=!active;
+    a.vessel.hidden=!b || (!active && (castRig.armed || isMobile));
+    if (!a.pack.hidden) {
+      p3Text(a.pack.querySelector('span'),carryGhost?'Cancel':carryRack?'Place':'Pack');
+      a.pack.title=carryGhost?'Keep this basin on the rig':carryRack?'Place the basin in open space':'Secure the selected or nearest piece to the rig';
+      p3Lit(a.pack,!!carryRack);
+    }
+    if (active) {
+      var deg=Math.round(Math.atan2(Math.sin(active.angle),Math.cos(active.angle))*180/Math.PI);
+      p3Text(a.balance.querySelector('span'),deg===0?'Level':deg+'°');
+    }
+    if (b && !a.vessel.hidden) {
+      var counts=carryFluidCounts(b), label='',main=0,types=0;
+      for(var i=0;i<counts.length;i++) if(counts[i]){
+        types++;if(counts[i]>counts[main])main=i;
+        label+=(label?' · ':'')+liquidCatalog[i].name+' '+castLitres(counts[i]);
+      }
+      a.vessel.title=label||'Empty casting';
+      p3Text(a.vessel.firstChild,b.cargoCount?(types>1?'Mixed':liquidCatalog[main].name)+' '+castLitres(b.cargoCount):'Empty');
+      a.vessel.firstChild.style.color=b.cargoCount?liquidCatalog[main].color:'var(--t)';
+      p3Text(a.vessel.lastChild,carryGhost?carryGhost.valid?'Clear':'Blocked':carryGrip?'Lifting':'On rig');
+    }
+  }
+  function carryCue() {
+    if(carryMessageTime>0)return carryMessage;
+    if (carryGhost) return carryGhost.valid?'Release in open space to place the basin.':'Move the outline clear of rock and the rig.';
+    if (carryGrip) return isMobile?'Tilt to pour. Drop on rig to pack.':'Drop on the rig to pack. [ and ] tilt. 0 levels.';
+    if (carryRack && !castRig.armed && !siphonMounted() && !p3Jet.armed)
+      return 'Basin on rig'+(carryRack.cargoCount?' · '+castLitres(carryRack.cargoCount):'')+' · '+(isMobile?'Tap Place':'6 to place');
+    if (carryHover && !carryHover.rack && !carryCool(carryHover.parts))return 'Let the iron cool before lifting.';
+    if (carryCanGrab() && carryNear && carryNear.temp<CARRY_COOL && !castRig.armed && (p3.hints || CARRY_YARD))
+      return isMobile?'Drag an iron edge. Pack for travel.':'Drag an iron edge to lift. Press 6 to pack for travel.';
+    return '';
+  }
+  function carryFieldNote() {
+    return '<h4>Move a basin</h4><p>Stow your tools and drag a cold iron edge. The tongs lift the connected piece. Move slowly to keep the liquid inside. Tilt to pour or flick and release to throw. '+
+      (isMobile?'Tap the tilt controls with a second finger.':'Use [ and ] to tilt and 0 to level.')+
+      '</p><p>Drop it on the rig or choose Pack to secure one casting for travel. Use Place and release the outline in clear space. '+
+      (isMobile?'You can also drag the bundle off the rig.':'6 packs or places a basin. Escape cancels placement.')+
+      ' The mine remembers placed and packed basins.</p>';
+  }
   function castButtons() {
     return p3Btn('cast','Cast','cast','3','Mount the crucible to line a basin')+
       p3Btn('smelt','Smelt','','E','Heat one iron with one coal')+
@@ -93148,6 +94773,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     var t=castRig, s=t.survey;
     if (t.hotHull>0) return 'Hot iron on the hull. Back away.';
     if (t.leak>0) return liquidCatalog[t.leakType].name+' is seeping into bare rock. Scoop it up.';
+    var moving=carryCue();
+    if (moving)return moving;
     if (!t.armed) {
       if (!siphon.equipped && !p3Jet.armed && !siphon.dump && (siphon.tank[3] || siphon.tank[4]))
         return isMobile?'Cast a basin or use the bath hose.':'Surface tanks refuse Nectar and Lumen. Press 3 to cast a basin.';
@@ -93177,7 +94804,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     return '<h4>Cast a basin</h4><p>Nectar and Lumen seep into bare rock. The surface tanks refuse both. Dig a shallow bowl with steps at each end. Fit the Scoop and keep one ordinary iron and one coal. Iron occurs at 22 to 158 m. Coal comes from 2 to 70 m or the boiler bin.</p>'+
       '<p>'+(isMobile?'Tap Cast, then Smelt.':'Press 3 for Cast and E to smelt.')+
       ' Sweep the stream over the floor and both sides. Red marks bare rock. Green marks the highest sealed level. Water flashes to steam on hot iron. Keep the rig clear.</p>'+
-      '<p>Choose Fill and drag to pour the selected mineral. Stow and use the Scoop to take it back. Carry it to the bath hose. Reclaim cold iron to remelt it with coal. Cutting through the floor can drain the pool.</p>';
+      '<p>Choose Fill and drag to pour the selected mineral. Stow and use the Scoop to take it back. Carry it to the bath hose. Reclaim cold iron to remelt it with coal. Cutting through the floor can drain the pool.</p>'+carryFieldNote();
   }
 
 
@@ -93256,7 +94883,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       '<i><u id="hc-wbar"></u></i></span><kbd>P</kbd></button>'+
       p3Btn('rig','Store','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
-      castButtons()+
+      castButtons()+carryButtons()+
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide pearl bearing [N]" hidden>'+p3Icon('locate')+'<span></span></button></div>'+
@@ -93301,6 +94928,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             if(bathMode || bathFading || introPhase!=='done')continue;
             var b=t.target.closest('[data-hc]');
             if(!b || b.disabled)continue;
+
+
+            if (carryGrip && ['pack','tip-left','tip-right','balance'].indexOf(b.dataset.hc)>=0) {
+              if(e.cancelable)e.preventDefault();
+              activate(b);continue;
+            }
             p3HeldButtons[id]=b;
             if(e.cancelable)e.preventDefault();
           }else{
@@ -93348,6 +94981,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     if (ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
     if (bathMode) return false;
+    if (carryKey(e,k)) {e.preventDefault();return true;}
     if (k==='3' || (castRig.armed && (k==='escape' || k==='e' || k==='4' || k==='5'))) {
       e.preventDefault();
       if (!e.repeat) p3Action(k==='e'?'smelt':k==='4'?'decant':k==='5'?'recover':'cast');
@@ -93418,6 +95052,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if(key==='tray') sluiceAddTray();
     if(key==='sluice-clean') sluiceCleanOut();
     if(key==='sluice-finds' && sluiceStationCanOpen()) sluiceFinds(true);
+    if (key==='pack'||key==='tip-left'||key==='tip-right'||key==='balance'){carryAction(key);return;}
+    if (carryGhost || carryGrip || carryPending) carryCancel();
     if(key==='cast'||key==='smelt'||key==='decant'||key==='recover'){castAction(key);return;}
     if(key==='air'||key==='hide'||key==='bath'||key==='line')castStow();
     if(key==='air' && siphonAvailable()){
@@ -93862,7 +95498,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     a.tank.hidden=!(total||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+p3Litres(siphon.tank[siphon.selected])+' L');
-    castHUD(a);
+    castHUD(a);carryHUD(a);
     var bearing=p3.signal?pearlBearing():'';a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
     var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.instruction,str);
@@ -109463,6 +111099,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     liquidClearGrid();
     mineralLiquidParked = {};
     castParked = {};
+    carryBodies.forEach(carryFluidClear);
     for (var d = 0; d < mineralDeposits.length; d++) mineralDeposits[d].seeded = true;
     for (var p = 0; p < surfacePonds.length; p++) surfacePonds[p].devEmpty = true;
     rainReset(false, false); rain.primed = true; snow.primed = true;
@@ -116403,6 +118040,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       sluicePreviewStart();
       bombPracticeStart();
       castPracticeStart();
+      if (!__saveEnv) carryYardStart();
+      else if (CARRY_YARD && __saveEnv.casting && __saveEnv.casting.yardZoom) {
+        zoomMode=__saveEnv.casting.yardZoom==='in'?'in':'out';resize();cam.snap=true;updateCamera();
+      }
       storePreviewStart();
       syncFireplacePresetPanel();
       prepareLoadingAssets();

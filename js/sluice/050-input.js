@@ -227,6 +227,7 @@
         sluicePreviewStart();
         bombPracticeStart();
         castPracticeStart();
+        carryYardStart();
         resumeGame();
       });
     });
@@ -245,16 +246,27 @@
     // Mouse fallback for non-mobile
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mousemove', handleMouseMove);
-    canvas.addEventListener('mouseleave',function(){mouseCursor.face=null;});
+    canvas.addEventListener('mouseleave',function(){mouseCursor.face=null;carryHover=null;});
+    // Keep the same grip when a drag crosses a HUD button or the edge of
+    // the canvas. The window mouseup also releases a grip over a button.
+    window.addEventListener('mousemove',function(e){
+      if (e.target===canvas || (!carryGrip && !carryPending && !carryGhost)) return;
+      var p=canvasPos(e.clientX,e.clientY);
+      carryMove(Math.max(0,Math.min(viewW,p.x)),Math.max(0,Math.min(viewH,p.y)),'mouse');
+    });
     canvas.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('mouseup', function () { castRelease('mouse'); sluiceFieldEnd('mouse'); siphonPointerUp('mouse'); bombAimEnd('mouse', true); });
+    window.addEventListener('mouseup', function () { carryEnd('mouse',false); castRelease('mouse'); sluiceFieldEnd('mouse'); siphonPointerUp('mouse'); bombAimEnd('mouse', true); });
     canvas.addEventListener('contextmenu', function (e) { if (siphon.equipped || siphonTotal() || siphon.passenger) e.preventDefault(); });
 
-    // Mouse wheel — only consumed when the shop is open (so page scrolling
-    // outside of an open shop still works). passive:false because we call
-    // preventDefault inside the handler when the shop is open.
+    // The tongs and shop consume the wheel only while in use.
     canvas.addEventListener('wheel', function (e) {
       if (cargoManifestOpen) { e.preventDefault(); return; }
+      if (carryGrip || carryGhost) {
+        e.preventDefault();
+        var turn=carryGrip||carryGhost;
+        turn.angle+=Math.max(-.21,Math.min(.21,e.deltaY*(e.deltaMode?0.065:0.003)));
+        return;
+      }
       handleShopWheel(e);
     }, { passive: false });
   }
@@ -284,6 +296,7 @@
     shopTapCandidate = null;
     touch.active = false;
     castRelease();
+    carryCancel();
     p3Jet.pointer = null;
     p4Fan.pointer = null;
     p4Fan.power = 0;
@@ -328,6 +341,7 @@
         if (nsDrag.id === id) nsDrag.active = false;
         if (shopTapCandidate && shopTapCandidate.id === id) shopTapCandidate = null;
         bombAimEnd(id, true);
+        carryEnd(id,true);
         surfaceSlimeGrabEnd(id, true);
       }
       processPointerUp(id);
@@ -366,7 +380,9 @@
       updateItemWheelHover(p.x, p.y);
     }
     if (UI_NEW && shopState !== 'closed') updateShopHover(p.x, p.y);
-    if (!touch.active) return;
+    if (carryPoint(p.x,p.y,false)) canvas.style.cursor=carryGhost?'crosshair':'grab';
+    if (carryGrip || carryPending) canvas.style.cursor='grabbing';
+    if (!touch.active && !carryGrip && !carryPending && !carryGhost) return;
     processPointerMove(p.x, p.y, 'mouse');
   }
   function handleMouseUp() { processPointerUp('mouse'); }
@@ -452,6 +468,7 @@
       return;
     }
 
+    if (!right && carryDown(x,y,id))return;
     if (castRig.armed && siphonAvailable() && !isInDpadZone(x,y)) {
       if (castRig.pointer === null) { castAim(x,y); castRig.pointer=id; }
       return;
@@ -563,6 +580,7 @@
     if (sluiceWheel && sluiceWheel.id===id) {sluiceWheelMove(y);return;}
     if (cargoManifestOpen || p3Pane || bathFading || gamePaused || mobileLandscapeBlocked) return;
     if (lunarActive) { if (id===dpadTouchId) updateDpad(x,y); return; }
+    if (carryMove(x,y,id))return;
     if (bombAimMove(x, y, id)) return;
     if (id === castRig.pointer) { castAim(x,y); return; }
     if (id === p4Fan.pointer) {
@@ -606,6 +624,7 @@
     }
   }
   function processPointerUp(id) {
+    if (carryEnd(id,false)) {touch.active=false;canvas.style.cursor='';return;}
     castRelease(id);
     sluiceFieldEnd(id);
     // Release the owning thumb even when a second finger opened a panel.

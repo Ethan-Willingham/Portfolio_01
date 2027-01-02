@@ -1386,7 +1386,7 @@
 }
 
 /* The crucible takes the existing tool rail while mounted. */
-#hc #hc-inlet.casting button:not(:is(#hc-cast,#hc-smelt,#hc-decant,#hc-recover)){display:none}
+#hc #hc-inlet.casting:not(.lifting) button:not(:is(#hc-cast,#hc-smelt,#hc-decant,#hc-recover)){display:none}
 #hc #hc-inlet #hc-cast svg{color:currentColor}
 #hc #hc-inlet.casting{overflow:visible}
 #hc #hc-inlet.casting button{min-height:44px;min-width:44px}
@@ -1408,4 +1408,21 @@
 #hc:not(.mobile) #hc-outdoors:has(.casting) #hc-cue{display:flex;bottom:auto;top:12px;max-width:40%;padding:8px 14px}
 @container(max-width:1060px){
   #hc:not(.mobile) #hc-outdoors:has(.casting) #hc-cue{top:78px;max-width:50%}
+}
+
+/* A single thumb can secure a casting to the rig. While the tongs own a
+   pointer the short row leaves room for driving and a second finger. */
+#hc #hc-inlet #hc-pack{min-height:44px;min-width:44px}
+#hc #hc-inlet #hc-pack:not(.lit) svg{color:var(--a)}
+#hc #hc-inlet.lifting button:not(:is(#hc-pack,#hc-tip-left,#hc-tip-right,#hc-balance)){display:none}
+#hc #hc-inlet.lifting #hc-assay{display:none}
+#hc #hc-inlet.lifting :is(#hc-pack,#hc-tip-left,#hc-tip-right,#hc-balance){display:inline-flex;min-height:44px;min-width:44px}
+#hc #hc-vessel{display:grid;gap:4px;text-align:center;font-size:11px;padding:4px 10px;min-width:108px;border-left:1px solid var(--l)}
+#hc #hc-vessel span{color:var(--t)}
+#hc.mobile #hc-inlet.lifting{max-width:calc(100% - 275px);overflow:visible}
+#hc.mobile #hc-inlet.lifting #hc-vessel{position:absolute;left:0;bottom:calc(100% + 4px);background:var(--bg);border-radius:6px;border:1px solid #657071}
+#hc:not(.mobile) #hc-outdoors:has(.lifting) #hc-cue{display:flex;bottom:auto;top:12px;max-width:38%;padding:8px 12px}
+@container(max-width:740px){
+  #hc.mobile #hc-inlet.lifting{max-width:calc(100% - 220px)}
+  #hc.mobile #hc-inlet.lifting button{padding:0 5px}
 }

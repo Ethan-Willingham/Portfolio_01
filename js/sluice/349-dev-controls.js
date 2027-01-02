@@ -239,6 +239,7 @@
     liquidClearGrid();
     mineralLiquidParked = {};
     castParked = {};
+    carryBodies.forEach(carryFluidClear);
     for (var d = 0; d < mineralDeposits.length; d++) mineralDeposits[d].seeded = true;
     for (var p = 0; p < surfacePonds.length; p++) surfacePonds[p].devEmpty = true;
     rainReset(false, false); rain.primed = true; snow.primed = true;

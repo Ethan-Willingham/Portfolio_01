@@ -104,7 +104,7 @@
     if (!(count > 0 && radius > 0) || !isFinite(x + y + radius + count)) return 0;
     for (var i = 0; i < m.particles.length; i++) {
       var p = m.particles[i];
-      if (!p.solid || p.temp >= 325) continue;
+      if (!p.solid || p.temp >= 325 || (p.body && (p.body.stowed || !p.body.sleep || p.body.cargoCount))) continue;
       var dx = p.x - x, dy = p.y - y, d2 = dx * dx + dy * dy;
       if (d2 <= radius * radius) near.push({p: p, d2: d2});
     }
@@ -118,6 +118,7 @@
       if (k === n) taken.add(q);
     }
     if (!taken.size) return 0;
+    taken.forEach(function(p){if (p.body) carryBreak(p.body);});
     m.particles = m.particles.filter(function (pt) { return !taken.has(pt); });
     m.active = m.active.filter(function (pt) { return !taken.has(pt); });
     m.revision++;
@@ -160,7 +161,9 @@
     m.fixed.clear();
     for (var i = 0; i < m.particles.length; i++) {
       var p = m.particles[i];
-      if (p.solid) stack.push(p);
+      if (p.solid && p.body) {
+        if (!p.body.stowed) castMeltIndex(m.fixed,p);
+      } else if (p.solid) stack.push(p);
       p.quenchNext = null;
     }
     // Rebuild upwards. Lateral contact alone cannot bridge a new hole.
@@ -196,6 +199,7 @@
       // Immobile contacts exchange heat at 30 Hz. Stagger them so a long
       // hot casting never needs to visit every solid bond on one substep.
       if (a.solid && ((a.id + m.quench) & 3)) continue;
+      if (a.body && a.body.stowed) continue;
       var key = castMeltKey(a.px, a.py);
       var grid = m.fixed;
       for (var g = 0; g < 2; g++, grid = m.mobile) {
@@ -333,6 +337,10 @@
       58 * exposure * (t * t * t * t - .0007);
     castMeltPhase(p, p.e + p.de - loss * dt);
     if (p.solid && p.wet > .28) {
+      if (p.body) {
+        carryBreak(p.body);
+        if (p.body) return;
+      }
       p.solid = false; castMelt.revision++; castMelt.check = true;
     }
     if (p.solid) return;
@@ -352,7 +360,7 @@
     var x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (var j = 0; j < list.length; j++) {
       var p = list[j];
-      if (p.temp < 130) continue;
+      if (p.temp < 130 || (p.body && p.body.stowed)) continue;
       var key = castMeltKey(p.x, p.y);
       p.quenchNext = grid.get(key); grid.set(key, p);
       x0 = Math.min(x0, p.x - 4); x1 = Math.max(x1, p.x + 4);

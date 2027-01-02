@@ -38,6 +38,10 @@
     }
     if (env.casting) {
       env.casting.iron = codec(env.casting.iron);
+      if (Array.isArray(env.casting.bodies)) env.casting.bodies.forEach(function(b){
+        b.local=codec(b.local);b.load=codec(b.load);
+        b.ids=codec(b.ids);b.links=codec(b.links);
+      });
       var bins = env.casting.bins;
       if (bins) Object.keys(bins).forEach(function(k){ bins[k] = codec(bins[k]); });
     }

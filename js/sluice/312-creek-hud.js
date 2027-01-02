@@ -75,7 +75,7 @@
       '<i><u id="hc-wbar"></u></i></span><kbd>P</kbd></button>'+
       p3Btn('rig','Store','gear','G')+p3Btn('bath','Baths','bath','V')+p3Btn('book','Journal','map','J')+'</nav></div>'+
       '<div id="hc-skirt"><div id="hc-inlet" class="hc-group">'+p3Btn('scoop','Scoop','scoop','F')+
-      castButtons()+
+      castButtons()+carryButtons()+
       (isMobile?p3Btn('air','Air','wind','','Air hose'):'')+
       p3Btn('tank','','burst','R','Select tank')+p3Btn('dump','Dump','','','Dump the whole load and launch')+p3Btn('jet','Jet','pump','X')+p3Btn('cold','','snow','C','Chill water into snow')+p3Btn('line','Return','line','U')+p3Btn('gate','Spillway','mark','Y','Send water from the mill down your shaft')+'</div>'+
       '<button id="hc-tip" data-hc="nav" title="Show or hide pearl bearing [N]" hidden>'+p3Icon('locate')+'<span></span></button></div>'+
@@ -120,6 +120,12 @@
             if(bathMode || bathFading || introPhase!=='done')continue;
             var b=t.target.closest('[data-hc]');
             if(!b || b.disabled)continue;
+            // Claim the held piece before either thumb can release. Some
+            // browsers send both touchends together, in pointer order.
+            if (carryGrip && ['pack','tip-left','tip-right','balance'].indexOf(b.dataset.hc)>=0) {
+              if(e.cancelable)e.preventDefault();
+              activate(b);continue;
+            }
             p3HeldButtons[id]=b;
             if(e.cancelable)e.preventDefault();
           }else{
@@ -167,6 +173,7 @@
     }
     if (ledgerOpen || cargoManifestOpen || bathFading || gameWon || gameOver || shopState!=='closed' || itemWheel.open) return false;
     if (bathMode) return false;
+    if (carryKey(e,k)) {e.preventDefault();return true;}
     if (k==='3' || (castRig.armed && (k==='escape' || k==='e' || k==='4' || k==='5'))) {
       e.preventDefault();
       if (!e.repeat) p3Action(k==='e'?'smelt':k==='4'?'decant':k==='5'?'recover':'cast');
@@ -237,6 +244,8 @@
     if(key==='tray') sluiceAddTray();
     if(key==='sluice-clean') sluiceCleanOut();
     if(key==='sluice-finds' && sluiceStationCanOpen()) sluiceFinds(true);
+    if (key==='pack'||key==='tip-left'||key==='tip-right'||key==='balance'){carryAction(key);return;}
+    if (carryGhost || carryGrip || carryPending) carryCancel();
     if(key==='cast'||key==='smelt'||key==='decant'||key==='recover'){castAction(key);return;}
     if(key==='air'||key==='hide'||key==='bath'||key==='line')castStow();
     if(key==='air' && siphonAvailable()){
@@ -681,7 +690,7 @@
     a.tank.hidden=!(total||siphon.equipped||p3Jet.armed);
     var tank=liquidCatalog[siphon.selected];
     p3Text(a.tank.querySelector('span'), tank.name+(isMobile?'\n':' ')+p3Litres(siphon.tank[siphon.selected])+' L');
-    castHUD(a);
+    castHUD(a);carryHUD(a);
     var bearing=p3.signal?pearlBearing():'';a.tip.hidden=!bearing;
     p3Text(a.tip.querySelector('span'),bearing);
     var str=warn||p3Cue();a.cue.hidden=!str;p3Text(a.instruction,str);

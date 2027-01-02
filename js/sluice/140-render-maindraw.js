@@ -1007,6 +1007,7 @@
 
     // Cut the drill sockets through the shadow too. Water, exhaust and
     // translucent gel stay in front of the shaded ground.
+    carryDrawLiquid();carryDrawUnder();
     castDrawWorld();
     if (!deathSceneCapture) drawPlayerShadow();
 
@@ -1085,7 +1086,8 @@
     if (cut) drawToothContact(cut);
     skySlimeDraw();
     siphonDraw();
-    if (castRig.armed) { castDrawRig(); castDrawGuide(); }
+    if (castRig.armed) { castDrawRig(); if (!carryGrip && !carryGhost)castDrawGuide(); }
+    carryDrawOver();
     perfMark('render.player', _rPl);
 
     // ---- Combat: enemy turrets, rig auto-turret, bullets + sparks (world space) ----

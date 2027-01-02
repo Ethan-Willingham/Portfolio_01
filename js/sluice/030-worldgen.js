@@ -538,6 +538,7 @@
   // state; gravity and the wake cascade do the rest. Frozen (off-screen)
   // particles are skipped; the active-region pass wakes those on arrival.
   function liquidWakeForDig(r, c) {
+    if (typeof carryDig==='function') carryDig(r,c);
     if (typeof castMeltDig === 'function') castMeltDig(r,c);
     if (!liquidCount) return;
     var cx = (c + 0.5) * TILE;

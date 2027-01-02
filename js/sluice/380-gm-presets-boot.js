@@ -2156,6 +2156,10 @@
       sluicePreviewStart();
       bombPracticeStart();
       castPracticeStart();
+      if (!__saveEnv) carryYardStart();
+      else if (CARRY_YARD && __saveEnv.casting && __saveEnv.casting.yardZoom) {
+        zoomMode=__saveEnv.casting.yardZoom==='in'?'in':'out';resize();cam.snap=true;updateCamera();
+      }
       storePreviewStart();
       syncFireplacePresetPanel();
       prepareLoadingAssets();

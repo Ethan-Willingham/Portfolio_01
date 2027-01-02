@@ -42,6 +42,8 @@
     var t=castRig, s=t.survey;
     if (t.hotHull>0) return 'Hot iron on the hull. Back away.';
     if (t.leak>0) return liquidCatalog[t.leakType].name+' is seeping into bare rock. Scoop it up.';
+    var moving=carryCue();
+    if (moving)return moving;
     if (!t.armed) {
       if (!siphon.equipped && !p3Jet.armed && !siphon.dump && (siphon.tank[3] || siphon.tank[4]))
         return isMobile?'Cast a basin or use the bath hose.':'Surface tanks refuse Nectar and Lumen. Press 3 to cast a basin.';
@@ -71,5 +73,5 @@
     return '<h4>Cast a basin</h4><p>Nectar and Lumen seep into bare rock. The surface tanks refuse both. Dig a shallow bowl with steps at each end. Fit the Scoop and keep one ordinary iron and one coal. Iron occurs at 22 to 158 m. Coal comes from 2 to 70 m or the boiler bin.</p>'+
       '<p>'+(isMobile?'Tap Cast, then Smelt.':'Press 3 for Cast and E to smelt.')+
       ' Sweep the stream over the floor and both sides. Red marks bare rock. Green marks the highest sealed level. Water flashes to steam on hot iron. Keep the rig clear.</p>'+
-      '<p>Choose Fill and drag to pour the selected mineral. Stow and use the Scoop to take it back. Carry it to the bath hose. Reclaim cold iron to remelt it with coal. Cutting through the floor can drain the pool.</p>';
+      '<p>Choose Fill and drag to pour the selected mineral. Stow and use the Scoop to take it back. Carry it to the bath hose. Reclaim cold iron to remelt it with coal. Cutting through the floor can drain the pool.</p>'+carryFieldNote();
   }

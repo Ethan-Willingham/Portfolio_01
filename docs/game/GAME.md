@@ -308,6 +308,36 @@ Run `node tools/test-sluice-cast-melt.cjs`, `node tools/test-sluice-casting.cjs`
 and `node tools/test-bath-silos.cjs`. The browser test takes `--cpu` for
 the water fallback.
 
+**Moving a casting (v33.47.0)**. Stow the Scoop, jet or casting tools
+and drag a cold iron edge with a mouse or finger. The tongs lift the
+connected piece, including any mineral or water held by its own walls.
+Rock stays behind. A gap you left against the original mould can drain
+when the casting comes free. Iron must cool below 325 C to lift.
+
+- Ease the basin across the room to keep its contents. Flick and release
+  to throw it. Use the mouse wheel, [ and ], or the two tilt buttons to
+  pour. Press 0 or tap Level to straighten it. The second thumb can drive
+  the rig or adjust the angle during a drag.
+- Drag the iron onto the rig or choose **Pack** (6). Tap a piece first
+  to pick it when several are nearby. The rack seals one load for travel
+  through narrow tunnels. Its contents still belong to the basin.
+- Choose **Place** (6) or drag the bundle from the rig. A green outline
+  fits. Red means the rock, rig or another casting blocks the drop.
+  Escape or Cancel leaves the load aboard. Gravity takes over on release.
+  Mine away a supporting ledge to tip or drop a loose vessel.
+
+Open `?carry=1` to try two filled vessels beside an open shaft to town.
+This visit persists in `sluice.carry.v1.a` and `.b` in this browser. New
+Game there resets only those slots. Leave the query off for the regular
+valley, where the same controls work on your own cooled iron, including
+existing castings. The older `?casting=1` practice still disables saves.
+
+Motion, local fluid and browser checks are in
+`tools/test-sluice-carry-motion.cjs`, `tools/test-sluice-carry-fluid.cjs`
+and `tools/test-sluice-carry.cjs`. Run each with Node. The browser test
+uses Playwright Core, an isolated profile and the testing browser. Add
+`--cpu` to exercise the water fallback.
+
 **Rig exhaust:** Store > Exhaust sells six selected smoke looks for in-game
 cash, plus Prismatic, the $25,000 rainbow look. Stock exhaust is free. Purchase
 once per save and switch owned looks live without resetting the game. Death
@@ -477,6 +507,9 @@ Bathhouse visitors and round surface residents remain enabled and keep their sav
 | `077-hearth-physics.js` / `078-hearth-art.js` / `078-hearth-room.js` | physical coal beds, combustion visuals, direct boiler controls and the shared bath layout |
 | `078-hearth-station.js` | shared bath/firebox viewport, responsive fuel controls and live burn readings |
 | `079-forge-resources.js` | reserved coal, durable flint, supplied steel, and legacy supply persistence |
+| `076-carry-body.js` / `076-carry-motion.js` | connected iron, contact, rigid motion, ledge support and saved poses |
+| `076-carry-fluid.js` | trapped parcels, portable pressure grid, sloshing, spilling and release into the mine |
+| `076-carry-hand.js` / `076-carry-render.js` / `312-carry-hud.js` | tongs, rack, placement, tilt and touch controls |
 | `076-cast-melt.js` / `076-cast-render.js` | iron flow, thermal contact, freezing, splash, solid crust and illumination |
 | `076-cast-basin.js` / `076-cast-survey.js` | collision mask, released mineral parcels, seepage and capacity estimate |
 | `076-cast-rig.js` / `312-cast-hud.js` | crucible, fuel, controls and live readings |
