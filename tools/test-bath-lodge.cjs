@@ -65,6 +65,24 @@ function room() {
   return {s, reload, step, total, emitted:() => emitted};
 }
 
+// New and returning keepers get one duck. A deliberate removal sticks.
+{
+  const {s,reload,step}=room();
+  assert(s.bathFixture('duck').on);
+  const saved=JSON.parse(JSON.stringify(s.bathHouseSave()));
+  delete saved.gear.duck;
+  saved.gear.bucket.on=false;
+  s.bathHouseInit(saved);
+  assert(s.bathFixture('duck').on && !s.bathFixture('bucket').on);
+  s.bathDesk='toys';
+  assert.match(s.bathDeskContent(),/Rubber ducky.*fit-duck.*Remove/);
+  s.bathChangeGear('duck');reload();step(.1);
+  assert(!s.bathFixture('duck').on && !s.bathPlay.duck);
+  s.bathChangeGear('duck');reload();step(.1);
+  assert(s.bathPlay.duck && s.bathFixture('duck').on);
+  assert.equal(s.money,0);assert.equal(s.p3.shells,0);
+}
+
 // The cascade draws from both the queue and tank. Its gate can only debit
 // water accepted by the particle solver, even through a blocked outlet.
 {

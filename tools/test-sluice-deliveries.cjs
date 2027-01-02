@@ -38,7 +38,8 @@ assert(s.millOpenForTrade());
 assert.deepEqual(parts(),['drill','cargo','fuel','scoop']);
 assert(!s.storeHasShelf('supply')&&!s.storeHasShelf('exhaust'));
 s.p3.oreSales=450;
-assert(s.bathsOpenForTrade());
+assert(!s.bathsOpenForTrade());
+assert.match(s.bathsClosedHint(),/\$550 in ore sales/);
 assert.deepEqual(parts(),['drill','cargo','fuel','scoop','hull','pump']);
 assert.deepEqual(shelf('supply'),['reserveFuel']);
 assert(!s.storeHasShelf('exhaust'));
@@ -108,9 +109,56 @@ assert(s.storeAvailable('dive') && s.storeAvailable('bombLarge') && s.storeAvail
 assert(!s.storeAvailable('heat'));
 for(const page of ['rig','supply','exhaust'])assert.equal(pending(page),undefined);
 s.p3Reset();s.p3Restore({oreSales:450});
+assert(s.bathsOpenForTrade());
 assert.equal(parts().length,13);
 assert.equal(pending('rig'),undefined);
 s.p3Reset();s.p3Restore(null);
 assert.equal(parts().length,13);
 assert.equal(pending('exhaust'),undefined);
 console.log('PASS safety gates, full catalogue, New Game and pre-delivery saves');
+
+function reloadValley(){
+  const creek=JSON.parse(JSON.stringify(s.p3Save()));
+  s.p3Reset();
+  s.p3Restore(creek);
+}
+s.p3Reset();
+for(const sales of [450,999,1000]){
+  s.p3.oreSales=sales;
+  reloadValley();
+  assert.equal(s.bathsOpenForTrade(),sales>=1000,'current saves use the new threshold');
+}
+s.p3Reset();
+s.p3Restore({oreSales:449,openedStock:[]});
+s.p3.oreSales=450;
+reloadValley();
+assert(!s.bathsOpenForTrade(),'an old valley without access follows the new schedule');
+s.p3Reset();
+s.ENABLE_BATH=false;
+s.p3Restore({oreSales:450,openedStock:['scoop']});
+assert(!s.bathsOpenForTrade(),'the Banya option still controls entry');
+reloadValley();
+s.ENABLE_BATH=true;
+assert(s.bathsOpenForTrade(),'a previously open bath stays open after reloading');
+assert.equal(s.p3.oreSales,450);
+assert(!s.storeAvailable('bombSmall'),'preserving the bath does not grant other stock');
+s.p3Reset();
+assert(!s.bathsOpenForTrade(),'New Game clears inherited bath access');
+console.log('PASS bathhouse sales, reloads and existing access');
+
+// Pearls and the pump can arrive before the baths. Keep both routes accurate.
+Object.assign(s,{hollowsFound:()=>1,hollowsNext:()=>null,hollowsSites:[{found:true}],
+  bathServed:0,lunarLog:()=>'',valley:null,p3Btn:()=>'',p3Icon:()=>'',p3Message:'',
+  BATH_VISIT:{seconds:10,pay:35},p3Tab:'pump'});
+s.p3.openedStock=['pump'];
+s.p3.pump=1;
+for(const mobile of [false,true]){
+  s.isMobile=mobile;
+  s.p3.oreSales=999;
+  assert.match(s.p3Bench(),/from pearls/);
+  assert.match(s.p3FieldBook(),/another \$1 in ore sales/);
+  s.p3.oreSales=1000;
+  assert.match(s.p3Bench(),/at the baths/);
+  assert.match(s.p3FieldBook(),mobile?/Tap Baths in town/:/Press V in town/);
+}
+console.log('PASS Workshop and field notes before and after opening');

@@ -25,6 +25,7 @@ function fixture() {
     TILE: 32, SKY_ROWS: 0, TOTAL_ROWS: 1, COLS: 1, world: [[{ type: 'stone' }]],
     player: { x: 1000, y: 1000 }, PLAYER_W: 22, PLAYER_H: 26,
     markTerrainCleared: (r, c) => cleared.push([r, c]),
+    liquidSampleCircle: () => ({wet:0}), buildExplosion: () => ({}), bombFire() {},
     spawnMineBreak() {}, sfxPanAt: () => 0, jelloBombShove() {}, explosions: []
   };
   vm.createContext(s);

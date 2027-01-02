@@ -4,7 +4,7 @@
   var P3_TANK_CAPACITIES = [16000, 16000, 25000, 38000], P3_FIRST_FILL = 8500;
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
-    p3 = { openedStock:[], oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, pumpLearned:false, hold:0 };
+    p3 = { openedStock:[], oreSales:0, legacyBath:false, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, pumpLearned:false, hold:0 };
     p3Gate=false;p3GateCarry=0;p3GateFlow=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
     siphon.capacity = P3_TANK_CAPACITIES[0];
@@ -31,6 +31,9 @@
     // Older saves used a switch. A missing or invalid position starts shut.
     p3.vent = d.vent === true ? 1 : Number.isFinite(d.vent) ? Math.max(0, Math.min(1, d.vent)) : 0;
     if(!Number.isSafeInteger(d.oreSales) || d.oreSales<0){p3.oreSales=0;p3.oldTown=true;}
+    // Only saves from before the change can qualify at the old $450 mark.
+    // Store false too, so crossing that mark later cannot reopen it on reload.
+    p3.legacyBath = d.legacyBath === undefined ? p3.oreSales >= 450 : d.legacyBath === true;
     p3.openedStock=Array.isArray(d.openedStock)?d.openedStock.slice():storeLegacyStock();
     p3Nav = p3.nav !== false; p3Jet.cooling=false;
     siphon.capacity = P3_TANK_CAPACITIES[p3.pump] || P3_TANK_CAPACITIES[0];

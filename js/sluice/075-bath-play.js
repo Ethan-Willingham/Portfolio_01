@@ -5,7 +5,7 @@
   var BATH_RAFT_M = 0.76, BATH_RAFT_I = BATH_RAFT_M * BATH_RAFT_ARM * BATH_RAFT_ARM * 0.42;
   var BATH_PAIL = 800; // 8 L, billed per accepted particle at the lip
   function bathPlayReset() {
-    bathPlay = { board: null, raft: null, bucket: null, jets: null, pick: null };
+    bathPlay = { board: null, raft: null, bucket: null, jets: null, duck: null, pick: null };
   }
   bathPlayReset();
   function bathPlayCancel() { bathPlay.pick = null; }
@@ -56,6 +56,7 @@
     }
     if (!toy || x !== toy.mount) {
       toy = bathPlay[key] = { x: x, mount: x, y: b.floor - 9, vx: 0, vy: 0, a: 0, w: 0 };
+      if (key === 'duck') toy.time = toy.sampleT = 0;
       if (key === 'board') { toy.q = 0; toy.speed = 0; }
       if (key === 'raft') {
         toy.y = Math.min(bathWaterline() - 2, c.y0 + c.depthAt(x) - 19);
@@ -390,6 +391,41 @@
     if (t.pulse > 0 && bathTool.held !== g && typeof bathStarLight==='function') bathStarLight(g,'bubbles');
   }
 
+  // Like the raft, follow dense water beside the toy, ignoring airborne spray.
+  // It has no collider, pointer target, or effect on guests or liquid.
+  function bathDuckTick(t, curve, dt) {
+    var mid = (curve.x0 + curve.x1) / 2, floor = curve.y0 + curve.depthAt(t.x);
+    t.sampleT -= dt;
+    if (!bathWater) {
+      t.surface = Infinity; t.sampleT = 0;
+    } else if (t.sampleT <= 0) {
+      var line = bathWaterline();
+      var pool = typeof liquidSampleBall === 'function' ? liquidSampleBall(t.x, line + 5, 21, 0) : null;
+      t.surface = pool ? pool.surface : line;
+      if (pool && pool.bottom < t.surface + 8) t.surface = Infinity;
+      t.flow = pool ? bathPlayClamp(pool.vx * 0.65, -85, 85) : 0;
+      t.sampleT = Math.max(0, t.sampleT + 1 / 20);
+    }
+    var floating = t.surface < floor - 10;
+    var drift = 0, roll = Math.atan(bathCurveSlope(curve, t.x));
+    if (floating) {
+      var home = bathPlay.raft && bathPlay.raft.x > mid ? mid - 90 : t.mount;
+      drift = t.flow + (home - t.x) * 0.33 + 12 * Math.sin(t.time * 0.73);
+      roll = 0.065 * Math.sin(t.time * 2.6) + t.flow * 0.0016;
+    } else if (bathWater > 0) {
+      // Slide down the curved side as the water recedes.
+      drift = (mid - t.x) * 0.8;
+    }
+    var rest = floor - 9;
+    var y = floating ? t.surface + 1.6 * Math.sin(t.time * 3.1) : rest;
+    t.y = t.time ? Math.min(rest, t.y + (y - t.y) * (1 - Math.exp(-dt * 16))) : y;
+    t.a = t.time ? t.a + (roll - t.a) * (1 - Math.exp(-dt * 7)) : roll;
+    t.vx += (drift - t.vx) * (1 - Math.exp(-dt * 3));
+    t.x = bathPlayClamp(t.x + t.vx * dt, mid - 170, mid + 170);
+    t.time += dt;
+    t.wet = floating && Math.abs(t.y - t.surface) < 8;
+  }
+
   // Water receives each edge's actual velocity via the same moving-boundary
   // path as the guests on both the grid and the surface-particle solver.
   function bathPlayHull(t, board) {
@@ -426,8 +462,10 @@
     var b = bathToolBounds(), board = bathPlayMount(b, 'board');
     var raft = bathPlayMount(b, 'raft', 1310, BATH_RAFT_ARM + BATH_RAFT_R);
     var bucket = bathPlayMount(b, 'bucket', 1410, 94), jets = bathPlayMount(b, 'jets', 1120, 31);
-    if (!(board || bucket || raft || jets)) return;
+    var duck = bathPlayMount(b, 'duck', 1280, 250);
     dt = Math.min(0.10, dt);
+    if (duck) bathDuckTick(duck, b.curve, dt);
+    if (!(board || bucket || raft || jets)) return;
     var pick = bathPlay.pick, line = (raft || jets) ? bathWaterline() : Infinity;
     var steps = Math.ceil(dt * 120), h = dt / steps;
     if (raft) {
@@ -733,10 +771,56 @@
       c.fillStyle = BLD.waterFoam; c.fillRect(f.x - 1, f.y - f.r + 1, 1.6, 1.6);
     }
   }
+  function bathDuckDraw(c, t) {
+    c.save(); c.translate(t.x, t.y);
+    if (t.wet) {
+      c.beginPath(); c.ellipse(1, 3, 27, 4, 0, 0, Math.PI * 2);
+      c.fillStyle = 'rgba(13,69,85,.34)'; c.fill();
+      var wave = 32 + 3 * Math.sin(t.time * 3.1);
+      c.beginPath(); c.ellipse(0, 1, wave, 4, 0, 2.48, 4.02);
+      c.moveTo(wave * Math.cos(-0.72), 1 + 4 * Math.sin(-0.72));
+      c.ellipse(0, 1, wave, 4, 0, -0.72, 0.74);
+      bathPlayStroke(c, 'rgba(203,255,251,.7)', 1.6);
+    }
+    c.rotate(t.a);
+    // A continuous moulded silhouette from the cheek to the upturned tail.
+    c.beginPath(); c.moveTo(-19, -14);
+    c.bezierCurveTo(-32, -23, -24, -42, -10, -40);
+    c.bezierCurveTo(3, -39, 8, -26, 1, -17);
+    c.bezierCurveTo(12, -17, 15, -9, 25, -20);
+    c.bezierCurveTo(30, -10, 24, 5, 10, 7);
+    c.lineTo(-9, 7); c.bezierCurveTo(-23, 6, -28, -7, -19, -14); c.closePath();
+    var yellow = c.createLinearGradient(0, -40, 0, 7);
+    yellow.addColorStop(0, '#fff38a'); yellow.addColorStop(.34, '#ffda1c');
+    yellow.addColorStop(.65, '#ffcd16'); yellow.addColorStop(1, '#f18b13');
+    c.fillStyle = yellow; c.fill(); bathPlayStroke(c, BLD.outline, 3.2);
+    if (t.wet) {
+      c.save(); c.clip(); c.rotate(-t.a);
+      c.fillStyle = 'rgba(13,110,142,.62)'; c.fillRect(-30, 0, 60, 14);
+      c.fillStyle = BLD.waterFoam; c.fillRect(-30, 0, 60, 1.6); c.restore();
+    }
+    // Raised wing, glossy crown and a two-part orange bill.
+    c.beginPath(); c.moveTo(-6, -9);
+    c.bezierCurveTo(-3, -18, 9, -7, 17, -11);
+    c.bezierCurveTo(13, 1, -7, 2, -6, -9);
+    c.fillStyle = '#ffdf39'; c.fill(); bathPlayStroke(c, '#d37a10', 1.8);
+    c.beginPath(); c.moveTo(-3, -10); c.quadraticCurveTo(0, -12, 6, -9);
+    c.moveTo(-18, -34); c.quadraticCurveTo(-14, -38, -8, -36);
+    bathPlayStroke(c, '#fffad0', 2.6);
+    c.beginPath(); c.moveTo(-23, -25); c.quadraticCurveTo(-27, -22, -34, -24);
+    c.bezierCurveTo(-36, -17, -25, -12, -19, -18); c.closePath();
+    c.fillStyle = '#ff7723'; c.fill(); bathPlayStroke(c, BLD.outline, 2.5);
+    c.beginPath(); c.moveTo(-32, -21); c.quadraticCurveTo(-28, -19, -23, -20);
+    bathPlayStroke(c, '#a83719', 1.6);
+    c.fillStyle = '#291d22'; c.beginPath(); c.arc(-15, -26, 3.6, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(-16, -27.4, 1.3, 0, Math.PI * 2); c.fill();
+    c.restore();
+  }
   function bathPlayDraw(c) {
     if (!c || !bathPlay) return;
     c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
     if (bathPlay.jets) bathJetsDraw(c, bathPlay.jets);
+    if (bathPlay.duck) bathDuckDraw(c, bathPlay.duck);
     if (bathPlay.board) bathBoardDraw(c, bathPlay.board);
     if (bathPlay.bucket) bathBucketDraw(c, bathPlay.bucket);
     if (bathPlay.raft) bathRaftDraw(c, bathPlay.raft);

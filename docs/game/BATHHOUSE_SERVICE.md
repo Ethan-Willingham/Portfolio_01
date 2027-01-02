@@ -12,8 +12,8 @@ verify the orientation gate. Landscape mobile and desktop share a boiler on the 
 and a common row of tools below them. Short
 viewports adjust scale and spacing while keeping 44px touch targets.
 
-Since v28.16, the banya opens by default for returning profiles as well as
-new ones. A one-time `sluice.opt.banya-default=open-v1` migration replaces
+The Banya option is on by default. The town still needs enough ore sales
+to open the bathhouse. A one-time `sluice.opt.banya-default=open-v1` migration replaces
 the old saved off setting. Later choices in Pause > Options > Banya persist
 normally. `?bath=0` and `?bath=1` override the setting for that page load.
 
@@ -28,7 +28,11 @@ HTML files can differ by file path.
 
 ## First visit
 
-1. Press V in town to enter. New games supply 95 L of water, four pieces
+The bathhouse opens after $1,000 in total ore sales at the store. Spending
+the money does not reduce progress. Valleys that reached the previous $450
+goal before this change keep access.
+
+1. Press V in town or tap Baths to enter. New games supply 95 L of water, four pieces
    of coal, flint and a reusable steel striker.
 2. Tap Fill tub or the brass valve above the rim. The tap draws real water
    from storage, stops at 70 L and can be stopped early. Subsequent top-ups
@@ -92,6 +96,10 @@ Old residents keep their names.
   tracks copper temperature. The sight glass shows the bath water level.
   Warm streaks follow the gas out under the tub and back to the wall flue.
   Select Poker from Tools or press P to roll the fuel over.
+- The yellow rubber ducky rests on the copper when the tub is dry and
+  floats with the current when you fill it. It has no effect on guests,
+  water or payments. Use Build (G) > Play to remove or reinstall it for
+  free. The choice stays with the valley.
 - Build (G) supplies free equipment. The cold plunge and heated cascade
   draw up to 10 L each from the reserve. Slide them along their tracks,
   tap to open or close the gate, tap an empty pool to refill it, or remove

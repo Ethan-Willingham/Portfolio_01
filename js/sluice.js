@@ -66,7 +66,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.41.1';
+  var GAME_VERSION = 'v33.42.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -11582,13 +11582,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 
-  var MILL_TRADE = 150, BATH_TRADE = 450;
+  var MILL_TRADE = 150, BATH_TRADE = 1000;
   function millOpenForTrade() {
     return !!(p3 && (p3.oldTown || p3.oreSales >= MILL_TRADE));
   }
   var bathPreview=document.documentElement.hasAttribute('data-bathhouse')||/[?&]banya=1(?:&|$)/.test(location.search);
   function bathsOpenForTrade() {
-    return !!(ENABLE_BATH && (bathPreview || (p3 && (p3.oldTown || p3.oreSales >= BATH_TRADE))));
+    return !!(ENABLE_BATH && (bathPreview || (p3 && (p3.oldTown || p3.legacyBath || p3.oreSales >= BATH_TRADE))));
   }
   function oreQuote(unit) {
     var n=oreSlots(unit.type);
@@ -11601,6 +11601,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     return 'Sluice closed. The store needs another '+storeBalance(MILL_TRADE)+' in ore sales to reopen it.';
   }
   function bathsClosedHint() {
+    if (!ENABLE_BATH) return 'Turn on Banya bathhouse in Options.';
     return 'Bathhouse closed. The store needs another '+storeBalance(BATH_TRADE)+' in ore sales to reopen it.';
   }
   function atStoreCounter() {
@@ -23094,6 +23095,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   };
   function bathSymbol(k) {
     var art={
+      duck:'<path fill="#ffda33" d="M6 12C2 4 12 1 14 7q.6 2-.8 4.5Q18 14 21 10c2 7-2 11-9 11-8 0-10-5-6-9z"/><path fill="#ff832b" d="M6 8 1 9q1 4 6 2z"/><circle fill="#251c24" cx="8" cy="7.8" r=".8"/><path fill="#f3a322" stroke="#b8751b" d="M10 15q1-2 4-1t4 0q-2 5-7 3z"/>',
       brush:'<path fill="#f5c47d" d="M5 12h14l1 9H4z"/><path fill="none" stroke="#774134" d="m8 16-1 5m5-5v5m4-5 1 5"/><path fill="#b97745" d="M8 10V7a4 4 0 0 1 8 0v3l5 1 1 4H2l1-4z"/><path fill="none" stroke="#ffe699" d="M5 12h14"/><circle fill="#86e6ec" cx="19" cy="5" r="3"/>',
       paddle:'<path fill="#bd7241" d="M2 21l1-7 5-5 3 1 8-8 3 3-8 8 1 3-5 5-7 1z"/><path stroke="#ffe299" d="M5 19 20 4"/><path stroke="#8ae5dc" d="M4 14l6 6M17 2l5 5"/>',
       build:'<path fill="#f2bc71" d="M4 9v12h16V9l-8-6z"/><path fill="#bc6640" d="m1 10 11-9 11 9-2 3-9-7-9 7z"/><path fill="#15656c" d="M9 21v-6a3 3 0 0 1 6 0v6z"/><path stroke="#fff7c7" d="M6 13v4m12-4v4"/>',
@@ -23244,7 +23246,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         row('<span style="color:'+['#a2e2f8','#ffb85f','#ca93ff','#ffffff','#fe9867','#ffd867','#9affc8'][i]+'">'+bathSymbol('stone')+'</span>',d[0],d[1],buy,active);
       });
     }else{
-      (bathDesk==='toys'?['board','bucket','jets','raft']:['cold','falls','current']).forEach(function(k){
+      (bathDesk==='toys'?['duck','board','bucket','jets','raft']:['cold','falls','current']).forEach(function(k){
         var desc=bathGears[k], f=bathFixture(k),pool=k==='cold'||k==='falls', actions=bathBtn('fit-'+k,f.on?'Remove':'Install',f.on);
         if(f.on&&pool)actions+=bathBtn('gate-'+k,bathLofts[k].open?'Shut gate':bathLofts[k].count>0?'Drain':'Fill');
         var detail=f.on&&pool?(bathLofts[k].count/100).toFixed(1)+' L · '+Math.round(bathLofts[k].temp)+'°C · Drag the rim to move.':desc[1];
@@ -23453,7 +23455,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
      belong to the valley. Leaving the building never resets the workshop. ---- */
   var bathHouse = null, bathDesk = '', bathSpecial = '', bathLanding = false;
   var bathHand = { id:null, target:'', x:0, y:0, vx:0, vy:0, tx:0, ty:0, show:false };
-  var bathDefaults = { board:754, raft:1310, bucket:1410, jets:1120, cold:1445, falls:1020, current:1110 };
+  var bathDefaults = { board:754, raft:1310, bucket:1410, jets:1120, duck:1280, cold:1445, falls:1020, current:1110 };
 
 
   var bathTricks=[
@@ -23488,6 +23490,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     rare: ['Star crystal', 'Reveal a rare luminous coat.', 'diamond', 5]
   };
   var bathGears = {
+    duck:['Rubber ducky','Bobs on the water. Just for decoration.'],
     board:['Springboard','Press and release, or drop a guest on it.'],
     bucket:['Tip bucket','Pull the cord. Drag the pail along the rail.'],
     raft:['Cedar raft','Drop a guest on it or flip it with the paddle.'],
@@ -23504,7 +23507,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       legacyThrough:Number.isSafeInteger(old.legacyThrough)?old.legacyThrough:-1};
     Object.keys(bathDefaults).forEach(function(k){
       var f=old.gear && old.gear[k];
-      bathHouse.gear[k]={on:f?!!f.on:k==='board'||k==='bucket',x:f && isFinite(f.x)?bathLimit(f.x,730,1600):bathDefaults[k]};
+      bathHouse.gear[k]={on:f?!!f.on:k==='board'||k==='bucket'||k==='duck',x:f && isFinite(f.x)?bathLimit(f.x,730,1600):bathDefaults[k]};
     });
     Object.keys(bathStones).forEach(function(k){
       bathHouse.bought[k]=!!(old.bought && old.bought[k]);
@@ -23690,7 +23693,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   var BATH_RAFT_M = 0.76, BATH_RAFT_I = BATH_RAFT_M * BATH_RAFT_ARM * BATH_RAFT_ARM * 0.42;
   var BATH_PAIL = 800; // 8 L, billed per accepted particle at the lip
   function bathPlayReset() {
-    bathPlay = { board: null, raft: null, bucket: null, jets: null, pick: null };
+    bathPlay = { board: null, raft: null, bucket: null, jets: null, duck: null, pick: null };
   }
   bathPlayReset();
   function bathPlayCancel() { bathPlay.pick = null; }
@@ -23741,6 +23744,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     if (!toy || x !== toy.mount) {
       toy = bathPlay[key] = { x: x, mount: x, y: b.floor - 9, vx: 0, vy: 0, a: 0, w: 0 };
+      if (key === 'duck') toy.time = toy.sampleT = 0;
       if (key === 'board') { toy.q = 0; toy.speed = 0; }
       if (key === 'raft') {
         toy.y = Math.min(bathWaterline() - 2, c.y0 + c.depthAt(x) - 19);
@@ -24077,6 +24081,41 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 
+  function bathDuckTick(t, curve, dt) {
+    var mid = (curve.x0 + curve.x1) / 2, floor = curve.y0 + curve.depthAt(t.x);
+    t.sampleT -= dt;
+    if (!bathWater) {
+      t.surface = Infinity; t.sampleT = 0;
+    } else if (t.sampleT <= 0) {
+      var line = bathWaterline();
+      var pool = typeof liquidSampleBall === 'function' ? liquidSampleBall(t.x, line + 5, 21, 0) : null;
+      t.surface = pool ? pool.surface : line;
+      if (pool && pool.bottom < t.surface + 8) t.surface = Infinity;
+      t.flow = pool ? bathPlayClamp(pool.vx * 0.65, -85, 85) : 0;
+      t.sampleT = Math.max(0, t.sampleT + 1 / 20);
+    }
+    var floating = t.surface < floor - 10;
+    var drift = 0, roll = Math.atan(bathCurveSlope(curve, t.x));
+    if (floating) {
+      var home = bathPlay.raft && bathPlay.raft.x > mid ? mid - 90 : t.mount;
+      drift = t.flow + (home - t.x) * 0.33 + 12 * Math.sin(t.time * 0.73);
+      roll = 0.065 * Math.sin(t.time * 2.6) + t.flow * 0.0016;
+    } else if (bathWater > 0) {
+
+      drift = (mid - t.x) * 0.8;
+    }
+    var rest = floor - 9;
+    var y = floating ? t.surface + 1.6 * Math.sin(t.time * 3.1) : rest;
+    t.y = t.time ? Math.min(rest, t.y + (y - t.y) * (1 - Math.exp(-dt * 16))) : y;
+    t.a = t.time ? t.a + (roll - t.a) * (1 - Math.exp(-dt * 7)) : roll;
+    t.vx += (drift - t.vx) * (1 - Math.exp(-dt * 3));
+    t.x = bathPlayClamp(t.x + t.vx * dt, mid - 170, mid + 170);
+    t.time += dt;
+    t.wet = floating && Math.abs(t.y - t.surface) < 8;
+  }
+
+
+
   function bathPlayHull(t, board) {
     if (typeof bathGuestColliders === 'undefined' || bathGuestColliders.length >= 8) return;
     var pts = [], x = t.x, y = t.y, hw = 0, hh = 0;
@@ -24111,8 +24150,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     var b = bathToolBounds(), board = bathPlayMount(b, 'board');
     var raft = bathPlayMount(b, 'raft', 1310, BATH_RAFT_ARM + BATH_RAFT_R);
     var bucket = bathPlayMount(b, 'bucket', 1410, 94), jets = bathPlayMount(b, 'jets', 1120, 31);
-    if (!(board || bucket || raft || jets)) return;
+    var duck = bathPlayMount(b, 'duck', 1280, 250);
     dt = Math.min(0.10, dt);
+    if (duck) bathDuckTick(duck, b.curve, dt);
+    if (!(board || bucket || raft || jets)) return;
     var pick = bathPlay.pick, line = (raft || jets) ? bathWaterline() : Infinity;
     var steps = Math.ceil(dt * 120), h = dt / steps;
     if (raft) {
@@ -24418,10 +24459,56 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       c.fillStyle = BLD.waterFoam; c.fillRect(f.x - 1, f.y - f.r + 1, 1.6, 1.6);
     }
   }
+  function bathDuckDraw(c, t) {
+    c.save(); c.translate(t.x, t.y);
+    if (t.wet) {
+      c.beginPath(); c.ellipse(1, 3, 27, 4, 0, 0, Math.PI * 2);
+      c.fillStyle = 'rgba(13,69,85,.34)'; c.fill();
+      var wave = 32 + 3 * Math.sin(t.time * 3.1);
+      c.beginPath(); c.ellipse(0, 1, wave, 4, 0, 2.48, 4.02);
+      c.moveTo(wave * Math.cos(-0.72), 1 + 4 * Math.sin(-0.72));
+      c.ellipse(0, 1, wave, 4, 0, -0.72, 0.74);
+      bathPlayStroke(c, 'rgba(203,255,251,.7)', 1.6);
+    }
+    c.rotate(t.a);
+
+    c.beginPath(); c.moveTo(-19, -14);
+    c.bezierCurveTo(-32, -23, -24, -42, -10, -40);
+    c.bezierCurveTo(3, -39, 8, -26, 1, -17);
+    c.bezierCurveTo(12, -17, 15, -9, 25, -20);
+    c.bezierCurveTo(30, -10, 24, 5, 10, 7);
+    c.lineTo(-9, 7); c.bezierCurveTo(-23, 6, -28, -7, -19, -14); c.closePath();
+    var yellow = c.createLinearGradient(0, -40, 0, 7);
+    yellow.addColorStop(0, '#fff38a'); yellow.addColorStop(.34, '#ffda1c');
+    yellow.addColorStop(.65, '#ffcd16'); yellow.addColorStop(1, '#f18b13');
+    c.fillStyle = yellow; c.fill(); bathPlayStroke(c, BLD.outline, 3.2);
+    if (t.wet) {
+      c.save(); c.clip(); c.rotate(-t.a);
+      c.fillStyle = 'rgba(13,110,142,.62)'; c.fillRect(-30, 0, 60, 14);
+      c.fillStyle = BLD.waterFoam; c.fillRect(-30, 0, 60, 1.6); c.restore();
+    }
+
+    c.beginPath(); c.moveTo(-6, -9);
+    c.bezierCurveTo(-3, -18, 9, -7, 17, -11);
+    c.bezierCurveTo(13, 1, -7, 2, -6, -9);
+    c.fillStyle = '#ffdf39'; c.fill(); bathPlayStroke(c, '#d37a10', 1.8);
+    c.beginPath(); c.moveTo(-3, -10); c.quadraticCurveTo(0, -12, 6, -9);
+    c.moveTo(-18, -34); c.quadraticCurveTo(-14, -38, -8, -36);
+    bathPlayStroke(c, '#fffad0', 2.6);
+    c.beginPath(); c.moveTo(-23, -25); c.quadraticCurveTo(-27, -22, -34, -24);
+    c.bezierCurveTo(-36, -17, -25, -12, -19, -18); c.closePath();
+    c.fillStyle = '#ff7723'; c.fill(); bathPlayStroke(c, BLD.outline, 2.5);
+    c.beginPath(); c.moveTo(-32, -21); c.quadraticCurveTo(-28, -19, -23, -20);
+    bathPlayStroke(c, '#a83719', 1.6);
+    c.fillStyle = '#291d22'; c.beginPath(); c.arc(-15, -26, 3.6, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(-16, -27.4, 1.3, 0, Math.PI * 2); c.fill();
+    c.restore();
+  }
   function bathPlayDraw(c) {
     if (!c || !bathPlay) return;
     c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
     if (bathPlay.jets) bathJetsDraw(c, bathPlay.jets);
+    if (bathPlay.duck) bathDuckDraw(c, bathPlay.duck);
     if (bathPlay.board) bathBoardDraw(c, bathPlay.board);
     if (bathPlay.bucket) bathBucketDraw(c, bathPlay.bucket);
     if (bathPlay.raft) bathRaftDraw(c, bathPlay.raft);
@@ -31435,7 +31522,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   var P3_TANK_CAPACITIES = [16000, 16000, 25000, 38000], P3_FIRST_FILL = 8500;
   function p3Reset() {
     p4Fan.power=0;_audio.inPool=false;_audio.splashAt=0;
-    p3 = { openedStock:[], oreSales:0, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, pumpLearned:false, hold:0 };
+    p3 = { openedStock:[], oreSales:0, legacyBath:false, shells:0, earned:0, pump:0, recall:0, signal:0, day:1, played:0, archive:[], cistern:0, vent:0, nav:true, hints:true, pumpLearned:false, hold:0 };
     p3Gate=false;p3GateCarry=0;p3GateFlow=0;p3Clock=null;p3Spark.length=0; p3Pane=''; p3Loot=null; p3Watch=false; p3Nav=true;
     p3Jet={armed:false, pointer:null, x:0, y:0, angle:-0.66, pressed:false, carry:0, force:0, cooling:false};
     siphon.capacity = P3_TANK_CAPACITIES[0];
@@ -31462,6 +31549,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
     p3.vent = d.vent === true ? 1 : Number.isFinite(d.vent) ? Math.max(0, Math.min(1, d.vent)) : 0;
     if(!Number.isSafeInteger(d.oreSales) || d.oreSales<0){p3.oreSales=0;p3.oldTown=true;}
+
+
+    p3.legacyBath = d.legacyBath === undefined ? p3.oreSales >= 450 : d.legacyBath === true;
     p3.openedStock=Array.isArray(d.openedStock)?d.openedStock.slice():storeLegacyStock();
     p3Nav = p3.nav !== false; p3Jet.cooling=false;
     siphon.capacity = P3_TANK_CAPACITIES[p3.pump] || P3_TANK_CAPACITIES[0];
@@ -36919,7 +37009,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     upgrades.drillLevel=2;
     bombsSmall=8;bombsLarge=6;
     cargo=['copper','copper','iron','silver'];money=850;
-    p3.oreSales=520;
+    p3.oreSales=BATH_TRADE;
     watch.seen=true;watch.sky=true;watch.plates=14;watch.deep=170;
     watch.fall=19;watch.next=38;watch.nest=0;
     watch.roster=[{id:201,hue:161,seed:.32,r:25},{id:202,hue:290,seed:.78,r:24},{id:203,hue:41,seed:.54,r:27}];
@@ -91909,6 +91999,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       cue = bathDesk === 'guests' ? 'Keep a friend after a soak or invite a past visitor back to play.' :
         bathDesk === 'stones' ? 'Spend shells or materials to unlock a treatment permanently.' :
         bathDesk === 'supply' ? 'The tap and hose share your water reserves.' :
+        bathDesk === 'toys' && bathFixture('duck').on ? 'The duck drifts with the water. Try making waves with the paddle.' :
         'Tap the room to try your new equipment. You can move it by hand.';
     }
     p3Text(a.phase, phase);
@@ -92534,7 +92625,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     var list=p3Parts(),row=list.find(function(r){return r.id===p3Tab;});
     if(!row||storeSealed(row.id)){p3Tab='drill';row=list[0];}
     var fitted=row.level===row.top,needed=Math.max(0,row.shells-p3.shells),cash=Math.max(0,row.price-money);
-    var issue=fitted?'':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
+    var issue=fitted?'':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+(bathsOpenForTrade()?' at the baths.':' from pearls.'):cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
     var left='<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
       if(storeSealed(r.id))return storeCrateButton('part-'+r.id,r.id);
       var selected=r.id===p3Tab, showing=selected&&installed;
@@ -92646,6 +92737,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       sluiceTip+
       '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
     var h=hollowsNext();
+    var bathTip=!bathsOpenForTrade()?bathsClosedHint():isMobile?
+      'Tap Baths in town to try the boiler and the tubs. Keep at least 40 L at 30–48°C for guests.':
+      'Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. After '+BATH_VISIT.seconds+' seconds of soaking, each new guest pays $'+BATH_VISIT.pay+' and a shell, even while you mine.';
     var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':storeAvailable('dive')?'Downward thrusters are sold at the red store.':storePartHint('dive','downward thrusters');
     var page='<div class="hc-pages"><article><small>Field notes</small> '+p3Btn('valley','Valley map','map','M')+'<h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
       '<p>'+(h?(h.visited?h.note:h.rumor):'Open M. Look under the split ice on the western ridge, the tree to the east, and the old floor below town.')+'</p>'+
@@ -92662,13 +92756,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       '<h4>Bring it home</h4><p>Land by the red store and tap Store to sell ore or raw dirt, buy parts or restock. Refuel at the pumps.</p>'+sluiceTip+
       '<h4>Trace a route</h4><p>Tap Valley map to see your tunnels. With a winch fitted, tap Return on a ledge to leave a line. Ride back down from the map in town.</p>'+
       '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. Tap the tank to switch chambers. Tap Dump to launch or equip a Jet and drag to spray. Tap Air and drag to push a wave across a pond.</p>'+
-      '<h4>Collect shells</h4><p>Every pearl gives a shell. Tap Baths in town to try the boiler and the tubs. Keep at least 40 L at 30–48°C for guests.</p></article></div>':
+      '<h4>Collect shells</h4><p>Every pearl gives a shell. '+bathTip+'</p></article></div>':
       '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to dig on contact. '+diveTip+' Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Land at the red store and press E. Sell ore and raw dirt or buy parts. Keep coal for the baths. The pumps farther right give free fuel. Y opens the spillway.</p>'+sluiceTip+
       '<h4>Trace a route</h4><p>M maps your tunnels. Every pearl gives a shell. Fit the rescue winch, then press U on a ledge to lift your haul home. In town open M to ride back. A rescue in midair keeps the previous ledge. The red shop sells charges. Press 1 or 2 to drop one and back away.</p>'+
       (valley&&(valley.found.nursery||valley.found.turbine||valley.found.crossed)?'<h4>What the rig learned</h4><p>'+(valley.found.mend?'Rest against any soft slime underground to repair the hull. ':'Touch a slime in the Shell Beds. ')+(valley.found.turbine?'Dip into water underground to refill the tank. ':'')+(valley.found.crossed?'Starfall protects you from hard landings.':'')+'</p>':'')+
       '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet. Hold Shift to aim the air hose. Dig into wet rock to tap a spring.</p>'+
-      '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. After '+BATH_VISIT.seconds+' seconds of soaking, each new guest pays $'+BATH_VISIT.pay+' and a shell, even while you mine.</p>'+
+      '<h4>Collect shells</h4><p>'+bathTip+'</p>'+
       '<div class="hc-stat">I   Cargo   ·   H   Hide HUD'+(p3.signal?'   ·   N   Pearl bearing':'')+'   ·   Esc   Pause</div></article></div>');
     return page;
   }
@@ -92761,7 +92855,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function storePreviewStart(){
     if(!storePreviewPending)return;
     if(devMode)setDevMode(false);
-    p3.oreSales=money=975;
+    p3.oreSales=BATH_TRADE;
+    money=975;
     player.x=player.renderX=(nearestTownStationCol()+.5)*TILE-PLAYER_W/2;
     player.y=player.renderY=DECK_ROW*TILE-PLAYER_H;
     player.vx=player.vy=0;
@@ -93860,7 +93955,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       if(watch.deep<c.depth)return 'Reach '+c.depth+' m to fit this coil';
     }else{
       if(watch.towers.length>=WATCH_LIMIT)return 'Move a tower from On duty';
-      if(!bathsOpenForTrade())return 'Sell $'+BATH_TRADE+' in ore to reopen the baths';
+      if(!bathsOpenForTrade())return ENABLE_BATH?'Sell '+storeBalance(BATH_TRADE)+' more in ore to reopen the baths':bathsClosedHint();
       if(!pilot)return 'Bathe a guest or take one off duty';
     }
     var n=c.cost-watch.plates;

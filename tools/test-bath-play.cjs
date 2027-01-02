@@ -68,6 +68,37 @@ for (const fps of [30,60,144]) {
 }
 console.log('PASS springboard rebound, automatic guest dives and warm service at 30, 60 and 144 Hz');
 
+for (const fps of [30,60,144]) {
+  const {s,c,step,impulses,emit}=room(fps,0);
+  s.bathFixture('board').on=s.bathFixture('bucket').on=false;
+  step();
+  const duck=s.bathPlay.duck, floor=()=>c.y0+c.depthAt(duck.x);
+  assert(!duck.wet && Math.abs(duck.y+9-floor())<0.1,'dry duck sits on the liner');
+  const y=duck.y;
+  s.bathWater=7000;
+  const line=s.bathWaterline();
+  s.liquidSampleBall=()=>({surface:line-6,bottom:Infinity,vx:-70});
+  step(.6);
+  assert(duck.wet && duck.y<y-15 && Math.abs(duck.y-line+6)<2,'floats on the local wave');
+  assert(duck.x<duck.mount-5,'drifts with current');
+  assert(!s.bathPlayDown(duck,8),'decoration cannot take the pointer');
+  assert(!s.bathGuestColliders.length && !impulses.length && !emit.length);
+  assert.equal(s.bathWater,7000);
+  assert.equal(s.bathWaterCount(),9500);
+  const held={...duck};
+  s.gamePaused=true;step(.5);s.gamePaused=false;
+  assert.deepEqual({...duck},held);
+  s.liquidSampleBall=()=>({surface:line-22,bottom:line-18,vx:70});
+  step(.2);
+  assert(!duck.wet,'a thin band of spray does not support the duck');
+  s.liquidSampleBall=()=>({surface:Infinity,bottom:Infinity,vx:0});
+  step(.8);
+  assert(!duck.wet && Math.abs(duck.y+9-floor())<0.5,'a dry patch has no buoyancy');
+  s.bathWater=0;step(1);
+  assert(!duck.wet && Math.abs(duck.y+9-floor())<0.1);
+}
+console.log('PASS cosmetic duck, local flow, dry liner, pause and no physical or supply effects');
+
 {
   const {s,b,step,tap,emit,saves,notes} = room();
   assert.equal(s.bathWaterCount(),9500);

@@ -4,7 +4,8 @@
   function storePreviewStart(){
     if(!storePreviewPending)return;
     if(devMode)setDevMode(false);
-    p3.oreSales=money=975;
+    p3.oreSales=BATH_TRADE;
+    money=975;
     player.x=player.renderX=(nearestTownStationCol()+.5)*TILE-PLAYER_W/2;
     player.y=player.renderY=DECK_ROW*TILE-PLAYER_H;
     player.vx=player.vy=0;

@@ -222,7 +222,7 @@
     var list=p3Parts(),row=list.find(function(r){return r.id===p3Tab;});
     if(!row||storeSealed(row.id)){p3Tab='drill';row=list[0];}
     var fitted=row.level===row.top,needed=Math.max(0,row.shells-p3.shells),cash=Math.max(0,row.price-money);
-    var issue=fitted?'':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+' at the baths.':cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
+    var issue=fitted?'':needed?'Earn '+needed+' more shell'+(needed>1?'s':'')+(bathsOpenForTrade()?' at the baths.':' from pearls.'):cash?'$'+cash.toLocaleString('en-US')+' more needed.':'';
     var left='<div class="hc-bench"><div class="hc-list">'+list.map(function(r){
       if(storeSealed(r.id))return storeCrateButton('part-'+r.id,r.id);
       var selected=r.id===p3Tab, showing=selected&&installed;
@@ -334,6 +334,9 @@
       sluiceTip+
       '<h4>Town</h4><p>'+(!millOpenForTrade()?millClosedHint():bathsClosedHint())+' Upgrades never reduce your sales total.</p></article></div>';
     var h=hollowsNext();
+    var bathTip=!bathsOpenForTrade()?bathsClosedHint():isMobile?
+      'Tap Baths in town to try the boiler and the tubs. Keep at least 40 L at 30–48°C for guests.':
+      'Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. After '+BATH_VISIT.seconds+' seconds of soaking, each new guest pays $'+BATH_VISIT.pay+' and a shell, even while you mine.';
     var diveTip=upgrades.diveLevel?'Hold down in midair to descend faster.':storeAvailable('dive')?'Downward thrusters are sold at the red store.':storePartHint('dive','downward thrusters');
     var page='<div class="hc-pages"><article><small>Field notes</small> '+p3Btn('valley','Valley map','map','M')+'<h3>'+(h?(h.visited?h.name:'Rumors from the mine'):'The six pearls')+'</h3>'+
       '<p>'+(h?(h.visited?h.note:h.rumor):'Open M. Look under the split ice on the western ridge, the tree to the east, and the old floor below town.')+'</p>'+
@@ -350,13 +353,13 @@
       '<h4>Bring it home</h4><p>Land by the red store and tap Store to sell ore or raw dirt, buy parts or restock. Refuel at the pumps.</p>'+sluiceTip+
       '<h4>Trace a route</h4><p>Tap Valley map to see your tunnels. With a winch fitted, tap Return on a ledge to leave a line. Ride back down from the map in town.</p>'+
       '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. Tap the tank to switch chambers. Tap Dump to launch or equip a Jet and drag to spray. Tap Air and drag to push a wave across a pond.</p>'+
-      '<h4>Collect shells</h4><p>Every pearl gives a shell. Tap Baths in town to try the boiler and the tubs. Keep at least 40 L at 30–48°C for guests.</p></article></div>':
+      '<h4>Collect shells</h4><p>Every pearl gives a shell. '+bathTip+'</p></article></div>':
       '<h4>Drive & explore</h4><p>A / D to drive, Space or W to fly. Hold S or Down to dig on contact. '+diveTip+' Hold toward rock to drill. Drag a soft slime by its skin and let go to throw. Z changes the zoom. Stuck? Use Get home in this journal.</p>'+
       '<h4>Bring it home</h4><p>Land at the red store and press E. Sell ore and raw dirt or buy parts. Keep coal for the baths. The pumps farther right give free fuel. Y opens the spillway.</p>'+sluiceTip+
       '<h4>Trace a route</h4><p>M maps your tunnels. Every pearl gives a shell. Fit the rescue winch, then press U on a ledge to lift your haul home. In town open M to ride back. A rescue in midair keeps the previous ledge. The red shop sells charges. Press 1 or 2 to drop one and back away.</p>'+
       (valley&&(valley.found.nursery||valley.found.turbine||valley.found.crossed)?'<h4>What the rig learned</h4><p>'+(valley.found.mend?'Rest against any soft slime underground to repair the hull. ':'Touch a slime in the Shell Beds. ')+(valley.found.turbine?'Dip into water underground to refill the tank. ':'')+(valley.found.crossed?'Starfall protects you from hard landings.':'')+'</p>':'')+
       '<h4>Play with water</h4><p>'+scoopTip+' Drive over water, snow or a resting visitor. R switches tanks. Right click to dump and launch. X equips a purchased Hydrojet. Hold Shift to aim the air hose. Dig into wet rock to tap a spring.</p>'+
-      '<h4>Collect shells</h4><p>Press V in town. Fill the tub (W), add coal (C) and light the fire (F). Pump the bellows (B) for extra heat. Guests jump in at 30–48°C with at least 40 L of water. Drag them or stir the water. After '+BATH_VISIT.seconds+' seconds of soaking, each new guest pays $'+BATH_VISIT.pay+' and a shell, even while you mine.</p>'+
+      '<h4>Collect shells</h4><p>'+bathTip+'</p>'+
       '<div class="hc-stat">I   Cargo   ·   H   Hide HUD'+(p3.signal?'   ·   N   Pearl bearing':'')+'   ·   Esc   Pause</div></article></div>');
     return page;
   }

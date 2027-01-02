@@ -15,6 +15,7 @@
   };
   function bathSymbol(k) {
     var art={
+      duck:'<path fill="#ffda33" d="M6 12C2 4 12 1 14 7q.6 2-.8 4.5Q18 14 21 10c2 7-2 11-9 11-8 0-10-5-6-9z"/><path fill="#ff832b" d="M6 8 1 9q1 4 6 2z"/><circle fill="#251c24" cx="8" cy="7.8" r=".8"/><path fill="#f3a322" stroke="#b8751b" d="M10 15q1-2 4-1t4 0q-2 5-7 3z"/>',
       brush:'<path fill="#f5c47d" d="M5 12h14l1 9H4z"/><path fill="none" stroke="#774134" d="m8 16-1 5m5-5v5m4-5 1 5"/><path fill="#b97745" d="M8 10V7a4 4 0 0 1 8 0v3l5 1 1 4H2l1-4z"/><path fill="none" stroke="#ffe699" d="M5 12h14"/><circle fill="#86e6ec" cx="19" cy="5" r="3"/>',
       paddle:'<path fill="#bd7241" d="M2 21l1-7 5-5 3 1 8-8 3 3-8 8 1 3-5 5-7 1z"/><path stroke="#ffe299" d="M5 19 20 4"/><path stroke="#8ae5dc" d="M4 14l6 6M17 2l5 5"/>',
       build:'<path fill="#f2bc71" d="M4 9v12h16V9l-8-6z"/><path fill="#bc6640" d="m1 10 11-9 11 9-2 3-9-7-9 7z"/><path fill="#15656c" d="M9 21v-6a3 3 0 0 1 6 0v6z"/><path stroke="#fff7c7" d="M6 13v4m12-4v4"/>',
@@ -165,7 +166,7 @@
         row('<span style="color:'+['#a2e2f8','#ffb85f','#ca93ff','#ffffff','#fe9867','#ffd867','#9affc8'][i]+'">'+bathSymbol('stone')+'</span>',d[0],d[1],buy,active);
       });
     }else{
-      (bathDesk==='toys'?['board','bucket','jets','raft']:['cold','falls','current']).forEach(function(k){
+      (bathDesk==='toys'?['duck','board','bucket','jets','raft']:['cold','falls','current']).forEach(function(k){
         var desc=bathGears[k], f=bathFixture(k),pool=k==='cold'||k==='falls', actions=bathBtn('fit-'+k,f.on?'Remove':'Install',f.on);
         if(f.on&&pool)actions+=bathBtn('gate-'+k,bathLofts[k].open?'Shut gate':bathLofts[k].count>0?'Drain':'Fill');
         var detail=f.on&&pool?(bathLofts[k].count/100).toFixed(1)+' L · '+Math.round(bathLofts[k].temp)+'°C · Drag the rim to move.':desc[1];

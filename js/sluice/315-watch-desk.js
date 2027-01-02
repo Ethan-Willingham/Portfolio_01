@@ -69,7 +69,7 @@
       if(watch.deep<c.depth)return 'Reach '+c.depth+' m to fit this coil';
     }else{
       if(watch.towers.length>=WATCH_LIMIT)return 'Move a tower from On duty';
-      if(!bathsOpenForTrade())return 'Sell $'+BATH_TRADE+' in ore to reopen the baths';
+      if(!bathsOpenForTrade())return ENABLE_BATH?'Sell '+storeBalance(BATH_TRADE)+' more in ore to reopen the baths':bathsClosedHint();
       if(!pilot)return 'Bathe a guest or take one off duty';
     }
     var n=c.cost-watch.plates;

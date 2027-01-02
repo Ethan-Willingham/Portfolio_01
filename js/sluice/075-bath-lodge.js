@@ -2,7 +2,7 @@
      belong to the valley. Leaving the building never resets the workshop. ---- */
   var bathHouse = null, bathDesk = '', bathSpecial = '', bathLanding = false;
   var bathHand = { id:null, target:'', x:0, y:0, vx:0, vy:0, tx:0, ty:0, show:false };
-  var bathDefaults = { board:754, raft:1310, bucket:1410, jets:1120, cold:1445, falls:1020, current:1110 };
+  var bathDefaults = { board:754, raft:1310, bucket:1410, jets:1120, duck:1280, cold:1445, falls:1020, current:1110 };
   // One painted star per physical trick. The house keeps its inlay even
   // when the book eventually retires an old visitor from its 120 entries.
   var bathTricks=[
@@ -37,6 +37,7 @@
     rare: ['Star crystal', 'Reveal a rare luminous coat.', 'diamond', 5]
   };
   var bathGears = {
+    duck:['Rubber ducky','Bobs on the water. Just for decoration.'],
     board:['Springboard','Press and release, or drop a guest on it.'],
     bucket:['Tip bucket','Pull the cord. Drag the pail along the rail.'],
     raft:['Cedar raft','Drop a guest on it or flip it with the paddle.'],
@@ -53,7 +54,7 @@
       legacyThrough:Number.isSafeInteger(old.legacyThrough)?old.legacyThrough:-1};
     Object.keys(bathDefaults).forEach(function(k){
       var f=old.gear && old.gear[k];
-      bathHouse.gear[k]={on:f?!!f.on:k==='board'||k==='bucket',x:f && isFinite(f.x)?bathLimit(f.x,730,1600):bathDefaults[k]};
+      bathHouse.gear[k]={on:f?!!f.on:k==='board'||k==='bucket'||k==='duck',x:f && isFinite(f.x)?bathLimit(f.x,730,1600):bathDefaults[k]};
     });
     Object.keys(bathStones).forEach(function(k){
       bathHouse.bought[k]=!!(old.bought && old.bought[k]);

@@ -30,7 +30,7 @@ sim.p3={day:1,oreSales:0,shells:0,earned:0,archive:[]};
 sim.watchReset();
 sim.watch.towers.push({id:1,kind:'coil',x:10000,y:98,crew:null},{id:2,kind:'bell',x:10100,y:98,crew:null});
 sim.bathHouseInit(null);
-for(const [seen,sale] of [[false,0],[true,449],[false,450]]){
+for(const [seen,sale] of [[false,0],[true,sim.BATH_TRADE-1],[false,sim.BATH_TRADE]]){
   sim.watch.seen=seen; sim.p3.oreSales=sale;
   advance(10);
   assert.equal(sim.skySlimes.length,0);

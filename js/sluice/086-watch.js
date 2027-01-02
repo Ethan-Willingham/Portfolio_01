@@ -542,7 +542,7 @@
     upgrades.drillLevel=2;
     bombsSmall=8;bombsLarge=6;
     cargo=['copper','copper','iron','silver'];money=850;
-    p3.oreSales=520;
+    p3.oreSales=BATH_TRADE;
     watch.seen=true;watch.sky=true;watch.plates=14;watch.deep=170;
     watch.fall=19;watch.next=38;watch.nest=0;
     watch.roster=[{id:201,hue:161,seed:.32,r:25},{id:202,hue:290,seed:.78,r:24},{id:203,hue:41,seed:.54,r:27}];

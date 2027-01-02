@@ -136,12 +136,15 @@ and keep digging while it runs. Fit up to two more trays below the first
 three. See [PAYDIRT.md](PAYDIRT.md) for the solver, saves and checks. Use
 `?cascade=1` to start on the platform with supplies and saving disabled.
 
-**Bathhouse and fire room (v28.13):** sky slimes land, meander to the banya,
-wait, soak in warm water, pay, and become soft surface residents.
-Press V in town. W fills to 70 L, C drops fuel, F casts sparks and B
+**Bathhouse and fire room**. The bathhouse opens after $1,000 in total ore
+sales. Older saves that already reached the previous $450 goal keep access.
+Sky slimes land, meander to the banya, wait, soak in warm water, pay, and
+become soft surface residents. Press V in town or tap Baths to enter.
+W fills to 70 L, C drops fuel, F casts sparks and B
 pumps the bellows. Drag a guest to lift and throw it, or sweep through the
 water to stir. Fuel rack and Tools hold manual controls. The first rocky
-visitor falls after six seconds. Later arrivals keep their surface schedule.
+visitor's six-second countdown starts once the bathhouse is open and the
+rig has met its first foe. The standalone bathhouse starts it on arrival.
 Dev mode starts with at least three soft residents on separate dry town spots,
 including when enabled during play or after loading an existing save.
 In v28.175, the left dev controls can clear every slime, add six soft residents
@@ -191,7 +194,9 @@ The copper rim meets the waiting floor. The tool row below both keeps
 automatically and each nameplate tracks the guest's soak.
 Press V in town to enter or leave. Brush and Paddle act on the bodies
 and water. Build fits toys, upper pools, a reversible current and mineral
-treatments. Guests keeps a book of visits, tricks and friendships. Use
+treatments. The rubber ducky floats in the main tub by default. Remove it
+or put it back under Build > Play. Open Guests to see visits, tricks and
+friendships. Use
 `node tools/pack-hollow.mjs Bathhouse.html --bathhouse` after building to
 open directly at the lodge with the valley accessible through Leave.
 The hose outlet stays outside the copper even when dragged against the liner,

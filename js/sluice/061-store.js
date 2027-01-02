@@ -1,12 +1,12 @@
   // Record trade separately from cash. Buying a part, losing the rig or
   // earning money elsewhere must never close or reopen a town building.
-  var MILL_TRADE = 150, BATH_TRADE = 450;
+  var MILL_TRADE = 150, BATH_TRADE = 1000;
   function millOpenForTrade() {
     return !!(p3 && (p3.oldTown || p3.oreSales >= MILL_TRADE));
   }
   var bathPreview=document.documentElement.hasAttribute('data-bathhouse')||/[?&]banya=1(?:&|$)/.test(location.search);
   function bathsOpenForTrade() {
-    return !!(ENABLE_BATH && (bathPreview || (p3 && (p3.oldTown || p3.oreSales >= BATH_TRADE))));
+    return !!(ENABLE_BATH && (bathPreview || (p3 && (p3.oldTown || p3.legacyBath || p3.oreSales >= BATH_TRADE))));
   }
   function oreQuote(unit) {
     var n=oreSlots(unit.type);
@@ -19,6 +19,7 @@
     return 'Sluice closed. The store needs another '+storeBalance(MILL_TRADE)+' in ore sales to reopen it.';
   }
   function bathsClosedHint() {
+    if (!ENABLE_BATH) return 'Turn on Banya bathhouse in Options.';
     return 'Bathhouse closed. The store needs another '+storeBalance(BATH_TRADE)+' in ore sales to reopen it.';
   }
   function atStoreCounter() {

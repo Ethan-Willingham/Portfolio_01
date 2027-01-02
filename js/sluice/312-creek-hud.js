@@ -555,6 +555,7 @@
       cue = bathDesk === 'guests' ? 'Keep a friend after a soak or invite a past visitor back to play.' :
         bathDesk === 'stones' ? 'Spend shells or materials to unlock a treatment permanently.' :
         bathDesk === 'supply' ? 'The tap and hose share your water reserves.' :
+        bathDesk === 'toys' && bathFixture('duck').on ? 'The duck drifts with the water. Try making waves with the paddle.' :
         'Tap the room to try your new equipment. You can move it by hand.';
     }
     p3Text(a.phase, phase);
