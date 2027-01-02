@@ -66,7 +66,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.41.0';
+  var GAME_VERSION = 'v33.41.1';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -30040,6 +30040,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     return false;
   }
 
+
+
+
+  function checkGroundSupport(cover) {
+    if (!player.onGround || drilling || player.drillGlideT > 0 ||
+        player.onJello || cover || playerHasFootSupport(player.x, player.y) ||
+        skySlimeSupportsRig(player.x, player.y)) return;
+    player.onGround = false;
+    if (!player.thrusting && player.vy >= 0) player.vy = Math.max(player.vy, 85);
+  }
+
   function update(dt) {
     softContactOrigin = null;
     if (gameOver || gameWon || shopOpen || gamePaused || bathMode || ledgerOpen || cargoManifestOpen) softContactFrame = null;
@@ -30784,22 +30795,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
     if (typeof hapticsUpdate === 'function') hapticsUpdate(dt);
 
-
-
-
-
-    if (player.onGround && !drilling && player.drillGlideT <= 0 &&
-        !player.onJello && !cover && !playerHasFootSupport(player.x, player.y) &&
-        !skySlimeSupportsRig(player.x, player.y)) {
-
-
-
-
-
-      player.onGround = false;
-      player.vy = Math.max(player.vy, 85);
-    }
-
+    checkGroundSupport(cover);
     softContactCapture();
 
     var xBeforeDrive = player.x;
@@ -30873,17 +30869,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     } // end of !glideOwnsX
 
-    if (player.onGround && !drilling && player.drillGlideT <= 0 &&
-        !player.onJello && !cover && !playerHasFootSupport(player.x, player.y) &&
-        !skySlimeSupportsRig(player.x, player.y)) {
-
-
-
-
-
-      player.onGround = false;
-      player.vy = Math.max(player.vy, 85);
-    }
+    checkGroundSupport(cover);
 
 
     var glideOwnsY = player.drillGlideT > 0 &&

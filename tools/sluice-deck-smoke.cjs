@@ -98,6 +98,40 @@ window.__deckChecks = function() {
   check('a finished pan adds no landing reminder',p3Town() && !p3Cue());
   paydirt.held.topsoil=1;
   check('a partial pan adds no landing reminder',!p3Cue());
+
+  // Touch down on real tiles. A landing can stop just above the floor,
+  // or with only the outer edge of a tread on the lip of a shaft.
+  var shaft=DECK_CENTER_COL-6, lip=shaft*TILE, floor=SKY_ROWS*TILE-PLAYER_H;
+  world[SKY_ROWS][shaft]=null;
+  function land(x,hz) {
+    approach({});
+    player.x=player.renderX=x;
+    player.y=player.renderY=floor-TILE;
+    player.vy=0;
+    ticks(hz,1/hz);
+    check('land on rock before launch at '+hz+' Hz',player.onGround && Math.abs(player.y-floor)<3);
+  }
+  land(lip+TILE+5,30);
+  keys.ArrowUp=true; ticks(15,1/30);
+  check('lift off flat ground after a low frame rate landing',!player.onGround && player.y<floor-TILE);
+  [20,60,120].forEach(function(hz) {
+    land(lip-2,hz);
+    dpad.up=true; ticks(hz/2,1/hz);
+    check('lift from a two pixel overlap at '+hz+' Hz',!player.onGround && player.y<floor-TILE);
+  });
+  approach({vy:350});
+  player.x=player.renderX=lip-2;
+  player.y=player.renderY=floor-1;
+  keys.w=true; ticks(1);
+  check('a late burn still touches down',player.onGround && player.thrusting);
+  ticks(30);
+  check('held thrust lifts again without another tap',!player.onGround && player.y<floor-TILE);
+  land(lip-4.5,60);
+  keys[' ']=keys.ArrowRight=true; ticks(1);
+  check('lift while steering off the lip',player.x>lip-4 && !player.onGround && player.vy<0);
+  land(lip-4.5,60);
+  keys.ArrowRight=true; ticks(5);
+  check('driving off the lip still drops the rig',!player.onGround && player.vy>0 && player.y>floor);
   showMsg=original;
   return result;
 };

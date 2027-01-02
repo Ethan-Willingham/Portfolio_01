@@ -162,6 +162,17 @@
     return false;
   }
 
+  // Check before and after steering. The inset tread samples can miss
+  // a tile that still catches the hull, especially at a shaft lip or
+  // just after landing. Only nudge an unpowered walk-off into a fall.
+  function checkGroundSupport(cover) {
+    if (!player.onGround || drilling || player.drillGlideT > 0 ||
+        player.onJello || cover || playerHasFootSupport(player.x, player.y) ||
+        skySlimeSupportsRig(player.x, player.y)) return;
+    player.onGround = false;
+    if (!player.thrusting && player.vy >= 0) player.vy = Math.max(player.vy, 85);
+  }
+
   function update(dt) {
     softContactOrigin = null;
     if (gameOver || gameWon || shopOpen || gamePaused || bathMode || ledgerOpen || cargoManifestOpen) softContactFrame = null;
@@ -906,22 +917,7 @@
     // Jet audio runs after collision/drill resolution in audioUpdate().
     if (typeof hapticsUpdate === 'function') hapticsUpdate(dt);
 
-    // ----- Ground support check -----
-    // No sideways hole magnet: if the rig drives over an opening, gravity
-    // owns the result. As soon as no foot sample has actual tile support
-    // underneath, the rig becomes airborne and starts dropping into the gap.
-    if (player.onGround && !drilling && player.drillGlideT <= 0 &&
-        !player.onJello && !cover && !playerHasFootSupport(player.x, player.y) &&
-        !skySlimeSupportsRig(player.x, player.y)) {
-      // Walked off a ledge: drop the ground flag + nudge into a fall. Skipped
-      // when standing on jello (onJello) — jello has no solid tiles under the
-      // foot, so playerHasFootSupport is always false there; without this guard
-      // the +85 nudge fires every frame and clobbers any upward jetpack
-      // velocity, pinning the rig to the gel ("stuck, can't fly off").
-      player.onGround = false;
-      player.vy = Math.max(player.vy, 85);
-    }
-
+    checkGroundSupport(cover);
     softContactCapture();
 
     var xBeforeDrive = player.x;
@@ -995,17 +991,7 @@
     }
     } // end of !glideOwnsX
 
-    if (player.onGround && !drilling && player.drillGlideT <= 0 &&
-        !player.onJello && !cover && !playerHasFootSupport(player.x, player.y) &&
-        !skySlimeSupportsRig(player.x, player.y)) {
-      // Walked off a ledge: drop the ground flag + nudge into a fall. Skipped
-      // when standing on jello (onJello) — jello has no solid tiles under the
-      // foot, so playerHasFootSupport is always false there; without this guard
-      // the +85 nudge fires every frame and clobbers any upward jetpack
-      // velocity, pinning the rig to the gel ("stuck, can't fly off").
-      player.onGround = false;
-      player.vy = Math.max(player.vy, 85);
-    }
+    checkGroundSupport(cover);
 
     // Move Y
     var glideOwnsY = player.drillGlideT > 0 &&
