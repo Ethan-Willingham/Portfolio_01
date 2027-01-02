@@ -91,18 +91,24 @@
     if (old && x>old.left-58 && x<old.right+58 && y>old.top-180 && y<old.bottom+25)
       px=old.x;
     var probe=castSurvey(px,y);
-    if (probe && (probe.top<y-96 || probe.volume>22000) && probe.y<y+32) {
-      var beyond=castSurvey(x+t.side*76,y);
-      if (beyond && beyond.y>probe.y) probe=beyond;
+    // A rig that drove into the pool can aim through the far wall.
+    // An elevated seed then sees the whole gallery. Prefer the trough
+    // under the tracks, including when the magnet has just lifted a patch.
+    if (!probe || probe.y<y || ((probe.top<y-96 || probe.volume>22000) && probe.y<y+32)) {
+      var under=castSurvey(x,y);
+      if (under && (!probe || under.y>probe.y)) probe=under;
+      if (!probe || probe.y<y+24) {
+        var beyond=castSurvey(x+t.side*76,y);
+        if (beyond && (!probe || beyond.y>probe.y)) probe=beyond;
+      }
     }
-    if (!probe) probe=castSurvey(x,y);
-    if (!probe) probe=castSurvey(x+player.dir*52,y);
     if (probe && (probe.capacity<probe.volume || probe.gaps.length)) {
       // A seed over a shallow shelf can conceal storage in a deeper toe.
       var center=(probe.left+probe.right)/2;
       if (Math.abs(center-probe.x)>5) {
         var deeper=castSurvey(center,probe.top);
-        if (deeper && deeper.y>probe.y && deeper.volume>=probe.volume*.88) probe=deeper;
+        if (deeper && deeper.y>probe.y && (deeper.volume>=probe.volume*.88 ||
+            (deeper.left<=x && x<=deeper.right && deeper.top>probe.top))) probe=deeper;
       }
     }
     t.survey=probe;

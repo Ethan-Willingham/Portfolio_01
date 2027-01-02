@@ -82,7 +82,16 @@ async function test(browser) {
       }
     });return [hits,wrong];`);
   assert(mask[0]>1200);assert.equal(mask[1],0);
-  console.log('PASS stepped mould, solidification, CPU and GPU boundary masks');
+  // Aim over the right wall while standing inside the mould. The floor
+  // under the tracks is lower than that bank and must own the gauge.
+  const inside=await check(`var oldX=player.x,oldY=player.y, rim=(SKY_ROWS+18)*TILE;
+    player.x=(DECK_CENTER_COL-6)*TILE+105;player.y=rim+16;
+    castRig.survey=null;castRig.aim=null;castMeasure();
+    var view=castRig.survey;
+    player.x=oldX;player.y=oldY;castRig.survey=null;castMeasure();
+    return !!view && view.top>=rim-8 && view.volume<=5300 && view.capacity>0;`);
+  assert(inside,'survey stays on the basin from inside');
+  console.log('PASS stepped mould, solidification, inside survey, CPU and GPU boundary masks');
   for(const type of [4,3,4]){
     await page.keyboard.press('4');
     assert.equal(await run('castRig.type'),type);
