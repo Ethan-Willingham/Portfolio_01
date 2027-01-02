@@ -244,7 +244,7 @@
     weatherForce = 0; weatherSetMood(0, true);
     siphon.tank.fill(0); siphon.dump = null; siphonStop();
     // The held pan owns any unresolved minerals until the next fill.
-    if (paydirt) { sluiceTransfer=null; paydirt.running=false; paydirt.water=0; paydirt.revision++; if (washBed) washRetire(washBed); washBed=null; }
+    if (paydirt) { sluiceTransfer=null; paydirt.running=false; paydirt.water=0; paydirt.spilled=false; paydirt.revision++; if (washBed) washRetire(washBed); washBed=null; }
     if (p3) p3.cistern=0;
     bathSupplies.fill(0); bathSilos.pending.fill(0); bathSilos.pendingHeat.fill(0);
     for (var i = 0; i < bathSilos.tanks.length; i++) bathSilos.tanks[i].count = 0;

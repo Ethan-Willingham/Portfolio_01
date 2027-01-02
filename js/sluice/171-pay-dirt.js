@@ -88,7 +88,7 @@
     sluiceTransfer=null;
     if (washBed) washRetire(washBed);
     washBed = null;
-    paydirt = { held: {}, stored: {}, tailings: {}, discovered: {}, water:0, valve:50, running:false, trays:3, washed: {}, finds: {},
+    paydirt = { held: {}, stored: {}, tailings: {}, discovered: {}, water:0, spilled:false, valve:50, running:false, trays:3, washed: {}, finds: {},
       seed: (Math.floor(Math.random() * 4294967296) >>> 0) || 1729,
       rollCounts: {}, pending: null, revision: 0 };
     paydirtFullNotified = false;
@@ -360,8 +360,10 @@
     paydirt.water = paydirtSafeCount(saved.water,WASH_CAPACITY);
     if (Number.isInteger(saved.valve) && saved.valve>=0 && saved.valve<=150) paydirt.valve=saved.valve;
     // Before the separate start switch a charged loop ran automatically.
-    paydirt.running = paydirt.water===WASH_CAPACITY && paydirt.valve>0 &&
-      (saved.running===true || saved.running===undefined);
+    paydirt.spilled=saved.spilled===true && paydirt.water<WASH_CAPACITY;
+    paydirt.running = paydirt.valve>0 && ((paydirt.water===WASH_CAPACITY &&
+      (saved.running===true || saved.running===undefined)) ||
+      (paydirt.spilled && saved.running===true && paydirt.water>WASH_LOW));
     paydirt.trays = Math.max(3,paydirtSafeCount(saved.trays,5));
     PAYDIRT_TYPES.forEach(function (type) {
       var id = type.id;
@@ -397,7 +399,7 @@
     if (p.status !== 'ready' && washCount(batch,true)<washCount(batch,false)) {
       // A running pre-cascade mill already had a charged loop.
       if (saved.water==null) {paydirt.water=WASH_CAPACITY;paydirt.running=paydirt.valve>0;}
-      if (paydirt.water===WASH_CAPACITY) washFeed(batch);
+      if (paydirt.water===WASH_CAPACITY || paydirt.spilled) washFeed(batch);
       else batch.status='washing';
     }
   }

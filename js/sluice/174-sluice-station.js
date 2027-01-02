@@ -10,7 +10,8 @@
   function sluicePreviewStart() {
     if (!sluicePreview || !SAVE_DISABLED) return;
     p3.oreSales=MILL_TRADE;
-    siphon.tank[0]=WASH_CAPACITY;
+    upgrades.scoopLevel=1;
+    siphon.tank[0]=WASH_CAPACITY+500;
     money=1850; sluicePreviewLoad();
     var deck=sluicePlatform();
     player.x=player.renderX=deck.x+deck.w*.5-PLAYER_W*.5;
@@ -35,7 +36,7 @@
   function sluiceGuide() {
     var deck=sluicePlatform();
     if (!millOpenForTrade() || !deck) return millClosedHint();
-    if (paydirt.water<WASH_CAPACITY && !siphon.tank[0] && !paydirt.pending) {
+    if (paydirt.water<WASH_CAPACITY && !paydirt.running && !siphon.tank[0] && !(paydirt.pending && paydirt.pending.status==='ready')) {
       if (!upgrades.scoopLevel) return siphonShopHint();
       return (isMobile?'Tap Scoop':'F to scoop')+'  ·  Bring '+Math.ceil((WASH_CAPACITY-paydirt.water)/100)+' L of pond water to the high grate left of town.';
     }
@@ -81,6 +82,8 @@
       t.moved+=moved;
       siphon.tank[0]-=moved;
       paydirt.water+=moved;
+      if (paydirt.water===WASH_CAPACITY) paydirt.spilled=false;
+      if (washBed) washBed.head+=moved*WASH_UNIT;
       paydirt.revision++;
     }
     if (!siphon.tank[0] || paydirt.water===WASH_CAPACITY) sluiceRelease(t.owner);
@@ -88,7 +91,7 @@
   function sluiceToggleWater() {
     var b=washBed;
     if (!sluiceStationCanOpen() || (b && (b.rinse || b.clean || b.lifting))) return;
-    if (paydirt.water<WASH_CAPACITY) {showMsg('Hold to fill the sluice tank first.');return;}
+    if (paydirt.water<WASH_CAPACITY && !paydirt.running) {showMsg('Hold to fill the sluice tank first.');return;}
     if (b && b.error) {
       washRetire(b);washBed=null;
       showMsg('Trying WebGPU water again.');
@@ -115,7 +118,7 @@
       var rare=result.results.find(function(r){return r.rarity==='rare' || r.rarity==='exceptional';});
       showMsg('Pan  +$'+result.value.toLocaleString()+(rare?'  ·  '+rare.name:'')+
         (missed?'  ·  '+missed+' back in storage':''));
-    } else if (paydirt.water<WASH_CAPACITY) {
+    } else if (paydirt.water<WASH_CAPACITY && !paydirt.running) {
       if (!siphon.tank[0] || siphon.dump) {showMsg(sluiceGuide());return;}
       if (owner && !sluiceTransfer) sluiceTransfer={owner:owner,carry:0,moved:0};
     } else if (washBed && washBed.error) {
@@ -256,7 +259,7 @@
   // Both the platform and the field instruments follow the sight glass.
   // Water out on the trays is still in the circuit, but not in this tank.
   function sluiceHeadLitres() {
-    return paydirt.water===WASH_CAPACITY && washBed ?
+    return washBed ?
       Math.round(washBed.head*WASH_CAPACITY/WASH_RESERVE/10)/10 : paydirt.water/100;
   }
   function sluiceStationRefresh() {
@@ -271,8 +274,9 @@
     d.panel.classList.toggle('low',viewH<500);
     var p=paydirt.pending, ready=p && p.status==='ready';
     var held=paydirtUsed(),stored=paydirtStored(),n=held+stored,full=paydirt.water===WASH_CAPACITY;
-    var cost=sluiceUpgradeCost(),b=washBed,error=!!(full && b && b.error);
-    var starting=full && !(b && b.ready), pouring=p && b && b.fed<b.feedList.length;
+    var charged=full || paydirt.running;
+    var cost=sluiceUpgradeCost(),b=washBed,error=!!(charged && b && b.error);
+    var starting=charged && !(b && b.ready), pouring=p && b && b.fed<b.feedList.length;
     var turning=b && (b.rinse || b.lifting || b.clean);
     var motion=b && b.clean ? (b.clean.close>=0?'Resetting':'Tipping') : 'Draining';
     var feeding=b && b.feeding, clean=p && !n && !ready;
@@ -289,13 +293,21 @@
       p3Text(d.dirt.querySelector('span'),reserve?'Stored':'Dirt bin');
     }
     sluiceReadGauge(d.dirt,reserve?stored:held,reserve?d.stock:paydirtCapacity(),'');
-    var fillText=full ? (head<30 ? (30-head).toFixed(1)+' L on trays' : 'Tank full') :
+    var shortage=((WASH_CAPACITY-paydirt.water)/100).toFixed(2);
+    var fillText=full ? (washGust()>.06 ? 'High wind' : head<30 ? (30-head).toFixed(1)+' L on trays' : 'Tank full') :
+      paydirt.running ? shortage+' L lost' :
+      paydirt.spilled && !sluiceTransfer ? (available?'Fill ':'Need ')+shortage+' L' :
       !available ? (upgrades.scoopLevel?'Scoop water':'Scoop $'+shop.scoop[0]) : sluiceTransfer?'Filling':'Hold to fill';
-    var canFill=!full && available && !ready;
+    var transferHint=paydirt.spilled ?
+      (paydirt.running?'Stop water to refill. ':'Hold to refill. ')+shortage+' L missing from the circuit.' :
+      'Hold to move water from the miner to the sluice. Release to stop.';
+    if (d.transfer.title!==transferHint) d.transfer.title=transferHint;
+    var canFill=!charged && available && !ready && !turning;
     sluiceButton(d.transfer,fillText,canFill,canFill);
     d.transfer.classList.toggle('feeding',!!sluiceTransfer);
-    var canRun=full && !turning && (error || paydirt.valve>0);
-    var waterText=error?'Retry water':turning?'Paused':!paydirt.valve?'Set valve':running?'Stop water':'Start water';
+    var canRun=charged && !turning && (error || paydirt.valve>0);
+    var waterText=error?'Retry water':turning?'Paused':!paydirt.valve?'Set valve':running?'Stop water':
+      paydirt.spilled?'Refill first':'Start water';
     sluiceButton(d.run,waterText,canRun,canRun && !running && !ready && (!clean || error));
     d.run.classList.toggle('running',!!running);
     d.flow.classList.toggle('closed',!paydirt.valve && full && !turning);
@@ -303,13 +315,13 @@
     var label=ready?'Collect $'+p.value.toLocaleString():turning?motion:pouring?'Restoring':
       starting && running?'Starting':feeding?'Dumping':clean?'Clean out':
       n && washRigMouth()<WASH_LEFT+8?'Roll right':n || sluicePreview?'Hold to dump':'Bin empty';
-    var enabled=ready || (full && !starting && !turning && !pouring &&
+    var enabled=ready || (charged && !starting && !turning && !pouring &&
       (clean || (running && (n || sluicePreview))));
     sluiceButton(d.action,label,enabled,enabled);
     d.action.classList.toggle('feeding',!!feeding);
     p3Text(d.status,ready?washCount(p,true)+' caught':error?'No GPU':p && b ?
       (b.clean?washCount(p,true)+' in pan':washSum(b.caught)+' in grooves'):paydirt.trays+' trays');
-    d.clean.hidden=!full || !!error || !!ready || !p || !n;
+    d.clean.hidden=!b || !!error || !!ready || !p || (charged && !n);
     d.clean.disabled=!!(pouring || starting || turning || feeding);
     d.add.hidden=!!p || paydirt.trays>=5;
     d.add.disabled=money<cost || !!(feeding || sluiceTransfer);

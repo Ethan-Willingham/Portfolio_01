@@ -29,6 +29,9 @@ let browser, ws, sequence = 0, checks = 0;
 // terrain but uses the real drilling, bomb, docking, rendering and save paths.
 const probe = `
 window.__paydirtSmoke = {
+  // This suite measures the closed circuit in light air. The spill
+  // suite runs the same rack under gusts and direct exhaust.
+  breeze:function(){p4WindRestore({current:.1,mean:.1,shiftT:9999,gust:0,gustGoal:0,gustT:9999,noise:0,pulse:0});},
   state:function(){
     var b=washBed,g=b&&b.gpu,c=b&&b.clean,action=document.getElementById('gm-sluice-action');
     var clean=document.getElementById('gm-sluice-clean');
@@ -496,6 +499,7 @@ async function boot() {
   await ev('document.fonts.ready');await sleep(200);
   if(await ev('__paydirtSmoke.state().paused'))await click('#gm-resume-btn');
   await until('__paydirtSmoke.state().active && !__paydirtSmoke.state().paused','active game');
+  await ev('__paydirtSmoke.breeze()');
 }
 async function controlsReachable() {
   return ev(`(()=>{

@@ -2,6 +2,7 @@
   // The small tank is a ledger. Only the screen at the bottom returns water.
   // We subdivide each of the rig's 3,000 volume units into six native parcels.
   var WASH_SPEED=1.55, WASH_CAPACITY=3000, WASH_RESERVE=18000, WASH_PITCH=68, WASH_SLOPE=.128;
+  var WASH_UNIT=WASH_RESERVE/WASH_CAPACITY, WASH_LOW=1000;
   var WASH_LEFT=53, WASH_RIGHT=381, WASH_RUN=288, WASH_TOP=60;
   var WASH_RIFFLE_START=77, WASH_RIFFLE_STEP=82, WASH_RIFFLE_WIDTH=6, WASH_RIFFLE_HEIGHT=6;
   var WASH_W=400, WASH_H=416, WASH_MAX=WASH_RESERVE+4096;
@@ -53,7 +54,8 @@
     return {x:i%2 ? WASH_RIGHT : WASH_LEFT, dir:i%2 ? -1 : 1, y:WASH_TOP+i*WASH_PITCH};
   }
   function washCreate() {
-    var b={head:WASH_RESERVE,returned:0,count:0,grains:0,seq:0,ops:[],slots:[],a:{},
+    var b={head:paydirt.water*WASH_UNIT,returned:0,count:0,grains:0,seq:0,ops:[],slots:[],a:{},
+      air:new Float32Array(10),spillTime:0,airUntil:0,spray:0,spilled:0,packet:new Uint32Array(WASH_UNIT),
       hits:[],caught:[],trays:[],queue:[],feedList:[],fed:0,feed:0,done:0,seed:paydirt.seed,
       litresPerSec:0,meterTime:0,meterWater:0,gritTail:0,drainTail:0,
       hatch:0,feeding:null,fines:0,portion:0,released:0,
@@ -154,9 +156,9 @@
     if (grain) b.grains++; else b.head--;
     b.ops.push(1,x,y,vx,vy,kind,origin);b.seq++;
   }
-  function washRemove(b,i) {
+  function washRemove(b,i,spilled) {
     if (b.slots[i]) b.grains--;
-    else {b.head++;b.returned++;}
+    else if (!spilled) {b.head++;b.returned++;}
     var last=--b.count;
     if (last!==i) {
       for (var k=0;k<b.fields.length;k++) b.fields[k][i]=b.fields[k][last];
@@ -228,9 +230,76 @@
     var cell=washMatCell(b,x,y);
     return cell ? cell.tier : -1;
   }
+  // The rack lives in its own coordinate system. Its material solver
+  // applies air to water only, before the ordinary bed collision pass.
+  function washGust() {
+    var storm=rain.climate && rain.climate.storm && rain.climate.phase===2;
+    return mtnEase(storm ? .42 : .56, .9, Math.abs(surfaceWind.current || 0));
+  }
+  function washAir(b) {
+    var a=b.air;
+    a[2]=p4WindSpeed();
+    a[3]=washGust();
+    a[4]=0;
+    a[5]=surfaceWind.age*3+surfaceWind.distance*.045;
+    if (player && !bathMode && rocketJetVisible()) {
+      var x=sluiceAnchorX(),y=sluiceTop();
+      if (player.x>x-200 && player.x<x+WASH_W+200 && player.y>y-220 && player.y<y+b.sump) {
+        var dir=rocketExhaustDir(),nz=rocketNozzles();
+        a[0]=dir.x;a[1]=dir.y;a[4]=rocketIntensity;
+        a[6]=nz[0].x-x;a[7]=nz[0].y-y;a[8]=nz[1].x-x;a[9]=nz[1].y-y;
+      }
+    }
+    // Include the last airborne sheet when a short jet tap ends before
+    // its GPU snapshot arrives. Quiet frames need no second particle scan.
+    if (a[3] || a[4]) b.airUntil=b.gpu.simulationClock+.16;
+    b.model.setCascadeAir(a);
+  }
+  // The side view resolves height and flow along the trays. Estimate
+  // spray across the front rail from the volume of aerated water above
+  // it. Integrate once per fresh GPU observation, in simulation seconds.
+  // Six native parcels become one scoopable drop in the valley.
+  function washSpill(b) {
+    var now=b.gpu.readbackAppliedTime, dt=Math.min(.48,now-b.spillTime);
+    b.spillTime=now;
+    if (!(dt>0)) return;
+    if (now>b.airUntil) {b.spray=0;return;}
+    var a=b.a, pack=b.packet, n=0, lost=0, exposed=false;
+    for (var i=b.count-1;i>=0;i--) {
+      if (b.slots[i] || a.y[i]>=b.sump || !(a.aeration[i]>0)) continue;
+      exposed=true;
+      b.spray+=dt*a.aeration[i]*.55;
+      if (b.spray<1) continue;
+      b.spray--; pack[n++]=i;
+      if (n<WASH_UNIT) continue;
+      var x=sluiceAnchorX()+a.x[i],y=sluiceTop()+a.y[i];
+      var vx=a.vx[i]+b.air[2]*.38, vy=-18-Math.min(76,Math.abs(a.vy[i])*.58);
+      // Descending indices keep unvisited slots intact through swaps.
+      for (var k=0;k<n;k++) washRemove(b,pack[k],true);
+      n=0; lost++;
+      if (x<cam.x-120 || x>cam.x+screenW+120 || y<cam.y-120 || y>cam.y+screenH+120 ||
+          addLiquidParticle(0,x,y,vx,vy,0)<0) mineralLiquidPark(0,x,y);
+    }
+    b.spray=exposed ? b.spray+n : 0;
+    if (!lost) return;
+    var before=paydirt.water;
+    b.spilled+=lost;
+    paydirt.water-=lost;
+    paydirt.spilled=true;
+    paydirt.revision++;
+    if (paydirt.running && paydirt.water<=WASH_LOW) {
+      paydirt.running=false;
+      washHatchRelease();
+      showMsg('Sluice stopped. Refill the tank on the grate.');
+      saveNow('sluice-low');
+    } else if (paydirt.running && before>WASH_CAPACITY-10 && paydirt.water<=WASH_CAPACITY-10) {
+      showMsg('Water spilling from the sluice. Stop the pump to save water.');
+    }
+  }
   function washScreen(b,p) {
     if (b.readGen===b.gpu.readbackApplyGen) return;
     b.readGen=b.gpu.readbackApplyGen;
+    washSpill(b);
     var wet=[0,0,0,0,0],active=p && p.status==='washing' && !b.clean;
     if (active) b.caught.fill(0);
     for (var i=b.count-1;i>=0;i--) {
@@ -314,13 +383,14 @@
   function paydirtAdvance(dt) {
     if (!(dt>0) || !Number.isFinite(dt) || !paydirt) return false;
     if (sluiceTransfer) sluiceTransferStep(dt);
-    if (paydirt.water<WASH_CAPACITY || !millOpenForTrade()) return false;
+    if (!millOpenForTrade() || (paydirt.water<WASH_CAPACITY && !washBed && !paydirt.running)) return false;
     var p=paydirt.pending;
     if (!washBed && p && p.status==='washing') washFeed(p);
     var b=washBed || (washBed=washCreate());
     if (!b.starting) washBoot(b);
     if (!b.ready || b.lifting || (!paydirt.running && !b.count && !p && !b.hatch)) return false;
     try {
+      washAir(b);
       // Short inlet batches keep every pour inside the open nozzle even
       // on long frames. The native fixed-step accumulator owns the clock.
       var n=Math.max(1,Math.ceil(dt/.025));

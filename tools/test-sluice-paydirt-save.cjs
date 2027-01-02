@@ -109,6 +109,21 @@ assert.equal(c.paydirt.water,3000);
 assert.equal(c.paydirt.pending.value,450);
 assert.equal(c.washBed.queue.length,6);
 assert.equal(c.paydirt.pending.status,'washing');
+// An already running circuit can be below 30 L after losing spray.
+// A reload must never re-prime it with the missing water or reroll dirt.
+c.paydirt.water=2467; c.paydirt.spilled=true;
+c.saveNow('test-spray');
+restore(c.saveLoadEnvelope(),true);
+assert.equal(c.paydirt.running,true);
+assert.equal(c.washBed.head,2467*6);
+assert.equal(c.washBed.queue.length,6);
+c.paydirt.running=false;
+c.saveNow('test-stopped-after-spray');
+restore(c.saveLoadEnvelope(),true);
+assert.equal(c.paydirt.running,false);
+assert.equal(c.paydirt.water,2467);
+assert.equal(c.washBed.head,2467*6);
+assert.equal(c.washBed.queue.length,6);
 c.paydirtReset(); c.paydirt.seed=12345;
 for (var i=0;i<40;i++) c.paydirtCollect('dirt',1,0);
 for (i=0;i<20;i++) c.paydirtCollect('stone',1,1);

@@ -57,9 +57,22 @@ trays. On the grate the platform gauges take over.
    another physical tray below the outlet and keeps the current water.
 
 Open `grand-motherload.html?cascade=1` for a disposable run on the grate with
-water aboard, a mixed bin and enough cash to try both upgrades. Collecting
+the Scoop, 35 L aboard, a mixed bin and enough cash to try both upgrades. Collecting
 replenishes an empty sample bin in this preview. Loading and saving regular
 valleys are disabled in that tab.
+
+## Wind and spills
+
+Check the wind beside the clock before starting a wash. A strong gust can
+carry water over the front rail. Flying low over the trays can do the same,
+especially above the inlet. Stop water early and let the trays drain before
+takeoff. Water in both tanks stays protected.
+
+The platform shows the shortfall separately from the tank level. The pump
+can keep running after a spill. It stops at 10 L remaining in the circuit
+and closes the dirt hatch. The load and pan stay yours. With the pump off,
+hold P to replace just the missing water and release before starting again.
+Water still on the trays counts toward the 30 L charge.
 
 ## Physics and rendering
 
@@ -89,12 +102,18 @@ Each 288-unit aluminum run has a grade of 0.128 and three raised 6 by 6
 riffles. Five smaller rubber ribs, each 2 units wide and 3 high, sit
 around each riffle. Water and grains collide with all six bars. The solver
 reflects alternating beds and uses the same geometry as the drawing.
-The end frame contains splashes. Below the last opening,
+The end frame contains the flow along each run. Below the last opening,
 the screen intercepts parcels. The pump credits the tank as each water
 parcel reaches the screen. The tank and return pipe use volume accounting.
 The game divides the 30 L charge into 18,000 parcels. Flow can surge or
 pause if the tank empties before water returns. Closing the inlet leaves
 liquid already on the rack free to drain or pool.
+
+The cascade solver applies wind and nozzle forces to the water phase.
+The side view estimates spray across the front from moving, aerated water
+above the ten-unit rail. Each six parcels lost make one 0.01 L drop in the
+valley. The drop can be scooped until it soaks away. The saved charge
+contains the high tank plus the water still on the rack.
 
 The live count samples a delayed position mirror. Clean out shuts the
 inlet for 0.85 seconds before taking an exact GPU snapshot with the demo's
@@ -159,6 +178,8 @@ node tools/test-sluice-depot.cjs
 node tools/sluice-footing-check.mjs
 node tools/sluice-deck-smoke.cjs
 node tools/sluice-paydirt-smoke.mjs
+node tools/sluice-spill.mjs
+node tools/sluice-spill.mjs --mobile
 PAD_ONLY=1 node tools/sluice-paydirt-smoke.mjs
 LAYOUT_ONLY=1 node tools/sluice-paydirt-smoke.mjs
 node tools/sluice-orientation-smoke.mjs

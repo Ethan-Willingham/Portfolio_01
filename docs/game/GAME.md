@@ -135,6 +135,9 @@ use the WebGPU Gold Sluice Box solver from Water, Smoke and Slime. Fly away
 and keep digging while it runs. Fit up to two more trays below the first
 three. See [PAYDIRT.md](PAYDIRT.md) for the solver, saves and checks. Use
 `?cascade=1` to start on the platform with supplies and saving disabled.
+Gusts and nearby jets can spill water over the front of the trays.
+Stop the pump before takeoff or a storm and let the trays drain.
+The loop shuts down at 10 L. Replace the shortfall before restarting.
 
 **Bathhouse and fire room**. The bathhouse opens after $1,000 in total ore
 sales. Older saves that already reached the previous $450 goal keep access.

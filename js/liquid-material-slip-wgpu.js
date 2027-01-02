@@ -246,7 +246,7 @@ fn gather(@builtin(global_invocation_id) id:vec3<u32>){
   let densityRatio=aux[i].x/cfg.constants.x;let airDrag=sp.lanes[8].y;
   if(airDrag<1.0&&densityRatio<0.55){var adT=(0.55-densityRatio)*5.0;if(adT>1.0){adT=1.0;}carried*=1.0+(airDrag-1.0)*adT;}
  }
- aux[i].zw=p.xy;affine[i]=C;
+ aux[i].z=p.x;aux[i].w=p.y;affine[i]=C;
  pos[i]=vec4<f32>(destination,carried);
 }
 @compute @workgroup_size(256)
@@ -305,6 +305,51 @@ var BED_GEOMETRY=BED_HEIGHT+BED_PLANKS+BED_DISTANCE+BED_GRID;
 // the same distance query for grid traction and swept contacts. The end
 // of every run is open, including to particles arriving from below.
 var CASCADE_GEOMETRY=BED_HEIGHT+/* wgsl */ `
+// Open trays have a ten-unit front rail. Wind reaches the stream between
+// runs and the crests above that rail. The nozzle cone ends at the first
+// bed below it, even when the miner flies through a gap in the rack.
+fn cascadeAir(i:u32,p:vec4f,displacement:vec2f)->vec2f{
+ let frame=cfg.cleanup[0];let rack=cfg.cleanup[1];let air=cfg.cleanup[2];
+ if(air.x==0. && air.z==0.){return displacement;}
+ let local=p.xy-frame.xz;
+ let run=cfg.bed.z;let span=frame.y-frame.x;
+ let slope=cfg.bed.w/run;
+ var row=clamp(floor(local.y/frame.w),0.,rack.x-1.);
+ var s=select(local.x,span-local.x,(u32(row)&1u)!=0u);
+ var height=row*frame.w+min(s,run)*slope-local.y;
+ if(height<0. && row+1.<rack.x){
+  row+=1.;s=span-s;height=row*frame.w+min(s,run)*slope-local.y;
+ }
+ let above=smoothstep(10.,22.,height);
+ let skin=1.-smoothstep(.48,1.05,aux[i].x/cfg.constants.x);
+ let exposed=max(skin*.22,above*(.36+.64*skin));
+ let scale=gp.dt*gp.inv;
+ var v=displacement/scale;
+ let gust=air.y;
+ let ripple=sin(.18*p.x-.11*p.y-air.w);
+ v.x+=(air.x*(.12+.36*gust+.08*ripple)-v.x)*(1.-exp(-gp.dt*exposed*(.35+4.*gust)));
+ var spray=.46*gust*above*(.35+.65*skin);
+ if(air.z>0.){
+  let jet=cfg.cleanup[3];let axis=rack.zw;
+  for(var j=0u;j<2u;j++){
+   let mouth=select(jet.xy,jet.zw,j==1u);
+   let d=p.xy-mouth;let along=dot(d,axis);
+   if(along<0. || along>176.){continue;}
+   let side=dot(d,vec2f(axis.y,-axis.x))/(13.+.22*along);
+   if(abs(side)>=1.35){continue;}
+   if(row>0. && mouth.y<frame.z+row*frame.w-frame.w+cfg.bed.w+6.){continue;}
+   let push=air.z*(1.-along/176.)*(1.-smoothstep(.05,1.35,abs(side)));
+   let turn=smoothstep(.1,.8,abs(side))*(1.-smoothstep(4.,24.,height));
+   let dir=axis+vec2f(sign(side)*(.28+turn),-1.7*turn);
+   v+=(dir*(235./(1.+along*.016))-v)*(1.-exp(-gp.dt*21.*push*max(.45,exposed)));
+   spray+=push*above*(.5+.5*skin)*2.;
+  }
+ }
+ // Air entrainment on the exposed, moving part of a sheet. The station
+ // uses the same measurement for white water and spray over the front.
+ aux[i].y=min(1.,spray)*smoothstep(12.,58.,length(v));
+ return v*scale;
+}
 fn bedCount()->u32{return 3u;}
 fn bedVertex(bounds:vec4<f32>,e:u32)->vec2<f32>{
  let x=select(bounds.x,bounds.y,e==1u||e==2u);
@@ -371,7 +416,7 @@ fn resolveBed(i:u32,grainOnly:bool){
    }
   }p+=motion;
  }
- pos[i]=vec4<f32>(p,v);aux[i].zw=p;
+ pos[i]=vec4<f32>(p,v);aux[i].z=p.x;aux[i].w=p.y;
 }
 @compute @workgroup_size(256)
 fn bedCollide(@builtin(global_invocation_id) id:vec3<u32>){resolveBed(id.x,false);}
@@ -426,7 +471,10 @@ function sluiceSource(blackSand,options){
  // Restore the native water transport invariant before position changes:`);
 
  }
- if(options && options.discreteGrains)collide=collide.replace('2.5/sqrt(3.2)*0.5','0.9').replace('pos[i]=vec4<f32>(p,v);aux[i].zw=p;', 'pos[i]=vec4<f32>(p,v);');
+ if(options && options.discreteGrains)collide=collide.replace('2.5/sqrt(3.2)*0.5','0.9').replace('pos[i]=vec4<f32>(p,v);aux[i].z=p.x;aux[i].w=p.y;', 'pos[i]=vec4<f32>(p,v);');
+ if(options&&options.cascade){
+  code=code.replace('v*=sp.lanes[4].x;', 'v=cascadeAir(i,p,v);v*=sp.lanes[4].x;');
+ }
  var geometry=options&&options.cascade?CASCADE_GEOMETRY:BED_GEOMETRY;
  return geometry+code.replace('fn encodeFx', 'fn pairDrag(pair:u32)->f32{if(pair<3u){return cfg.drag[pair];}return cfg.extraDrag[pair-3u];}\nfn encodeFx')+collide;
 }
@@ -486,7 +534,7 @@ fn contacts(@builtin(global_invocation_id) id:vec3<u32>){
    shift+=normal*((DIAMETER-d)*inverse*invMass*pairScale);
   }
  }}
- pos[i]=vec4<f32>(p.xy+shift,p.zw+dv);aux[i].zw=p.xy;
+ pos[i]=vec4<f32>(p.xy+shift,p.zw+dv);aux[i].z=p.x;aux[i].w=p.y;
 }
 `;
 function contactSource(blackSand){return blackSand?CONTACT_SOURCE.replace('return cfg.density[select(2u,3u,((flags[i]>>2u)&3u)==3u)];','let origin=(flags[i]>>2u)&3u;if(origin==2u){return cfg.density[1u];}return cfg.density[select(2u,3u,origin==3u)];'):CONTACT_SOURCE;}
@@ -659,6 +707,9 @@ function create(instance,options){
  };
  if(rack){
   model.setCascadeCount=setCascadeCount;
+  // Last ten floats of the cascade uniform. The first two fields in
+  // cleanup[1] remain owned by tray upgrades and the hinged mats.
+  model.setCascadeAir=function(air){queue.writeBuffer(config,152,air);};
   model.setCascadeMats=function(installed){
    var amount=Number(installed);
    if(!model.ready||destroyed||!Number.isFinite(amount)||amount<0||amount>1)throw Error('Cannot move the cascade mats.');

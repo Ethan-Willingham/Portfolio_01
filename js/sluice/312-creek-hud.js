@@ -314,6 +314,7 @@
       p3Text(a.water,head+'/'+max+' L');
       a.wbar.style.width=head*100/max+'%';
       var info=(paydirt.pending?label+' · ':'')+'Sluice tank '+head+' / '+max+' L'+(stored?' · '+stored+' scoops stored':'');
+      if (paydirt.spilled) info+=' · '+(needed/100).toFixed(2)+' L to refill';
       if(a.wash.title!==info){
         a.wash.title=info;
         a.wash.setAttribute('aria-label',info);
