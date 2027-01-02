@@ -727,7 +727,7 @@
                    hull: rigContactHull(), fan: bathMode ? null : p4Fan };
           }
           var rk = { active: false, intensity: 0, exDirX: 0, exDirY: 0, nozzles: null };
-          if (rocketIntensity > 0.02 && player && player.thrusting) {
+          if (player && rocketJetVisible()) {
             var ed = rocketExhaustDir();
             var nz = rocketNozzles();
             rk.active = true;
@@ -784,7 +784,9 @@
           if (!bathMode && typeof liquidSkyGuestShapes === 'function') {
             gs = (gs || []).concat(liquidSkyGuestShapes(), surfaceSlimeGuests).slice(0, 8);
           }
-          return { player: pl, rocket: rk, explosions: ex, guests: gs };
+          return { player: pl, rocket: rk, explosions: ex, guests: gs,
+            wind: bathMode ? 0 : p4WindSpeed(), travel: surfaceWind.distance,
+            airTime: surfaceWind.age, ground: SKY_ROWS * TILE };
         }
       }
     };

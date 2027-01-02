@@ -66,7 +66,7 @@
 
   // v29.0.0 marks the Sluice redesign fork from v28.214 (0b7f71554).
   // Bump the build version so playtest screenshots identify the build.
-  var GAME_VERSION = 'v33.42.0';
+  var GAME_VERSION = 'v33.43.0';
   // Water-removal comparison for performance recording. Require a fresh
   // no-save run so the diagnostic cannot alter a stored world. Snow keeps
   // its ordinary emission, contacts, slime boundaries and rendering.
@@ -2361,7 +2361,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
                    hull: rigContactHull(), fan: bathMode ? null : p4Fan };
           }
           var rk = { active: false, intensity: 0, exDirX: 0, exDirY: 0, nozzles: null };
-          if (rocketIntensity > 0.02 && player && player.thrusting) {
+          if (player && rocketJetVisible()) {
             var ed = rocketExhaustDir();
             var nz = rocketNozzles();
             rk.active = true;
@@ -2418,7 +2418,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           if (!bathMode && typeof liquidSkyGuestShapes === 'function') {
             gs = (gs || []).concat(liquidSkyGuestShapes(), surfaceSlimeGuests).slice(0, 8);
           }
-          return { player: pl, rocket: rk, explosions: ex, guests: gs };
+          return { player: pl, rocket: rk, explosions: ex, guests: gs,
+            wind: bathMode ? 0 : p4WindSpeed(), travel: surfaceWind.distance,
+            airTime: surfaceWind.age, ground: SKY_ROWS * TILE };
         }
       }
     };
@@ -14140,7 +14142,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     var speed = Math.hypot(vx, vy);
     if (speed <= 8) {
 
-      if (q.distance <= 0 && !(rocketIntensity > .02 && player.thrusting))
+      if (q.distance <= 0 && !rocketJetVisible())
         liquidCellVX[c] = liquidCellVY[c] = 0;
       return;
     }
@@ -14172,13 +14174,42 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     liquidCellVY[c] += impulse * q.ny;
   }
 
+
+
+
+  function liquidAirExposure(c) {
+    var above = liquidPeekCell(liquidCellGX[c], liquidCellGY[c] - 2);
+    return above < 0 ? 1 : 1 - mtnEase(.25, 3.5, liquidCellMass[above]);
+  }
+
+  function liquidApplyWind(c, stepDt, wind, gx, gy) {
+    var depth = gy - SKY_ROWS * TILE;
+    if (depth >= 64) return;
+    var mass = liquidCellMass[c];
+    var share = 1 - (liquidCellSnowMass[c] + liquidCellOilMass[c]) / mass;
+    if (share <= 0) return;
+    var skin = liquidAirExposure(c);
+    if (!skin || (depth > 0 && !liquidLineClear(gx, SKY_ROWS * TILE - 2, gx, gy))) return;
+    var open = skin * share * (1 - mtnEase(18, 64, depth));
+
+
+    var spray = 1 - mtnEase(.35, 2, mass);
+    var strength = Math.min(1, Math.abs(wind) / P4_WIND_SCALE);
+    var travel = surfaceWind.distance;
+    var ripple = .64 * Math.sin(.113 * (gx - .25 * travel)) + .36 * Math.sin(.241 * (gx - .17 * travel));
+    var drift = wind * (.22 - .09 * strength + .4 * spray + .09 * ripple) * stepDt / LIQUID_CELL;
+    var drag = 1 - Math.exp(-stepDt * open * Math.sqrt(strength) * (7 - 3 * spray));
+    liquidCellVX[c] += (drift - liquidCellVX[c]) * drag;
+    liquidCellVY[c] += 195 * Math.sqrt(strength) * open * (1 - spray) * ripple * stepDt * stepDt / LIQUID_CELL;
+  }
+
   function liquidApplyRocketGridWake(c, stepDt, ed, nozzles) {
     if(p4Fan.power){
       var pressure=p4FanForce((liquidCellGX[c]+.5)*LIQUID_CELL,(liquidCellGY[c]+.5)*LIQUID_CELL);
       var force=pressure*stepDt/LIQUID_CELL*2650;
       liquidCellVX[c]+=p4Fan.dx*force;liquidCellVY[c]+=p4Fan.dy*force;
     }
-    if (rocketIntensity <= 0.02 || !player || !player.thrusting) return;
+    if (!ed && !(player && rocketJetVisible())) return;
 
 
 
@@ -14199,24 +14230,40 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       var along = dx * ed.x + dy * ed.y;
       if (along < -4 || along > TILE * 5.5) continue;
       var alongPos = Math.max(0, along);
-      var perp = Math.abs(dx * -ed.y + dy * ed.x);
       var cone = 13 + alongPos * 0.22;
-      if (perp > cone) continue;
+      var side = (dx * ed.y - dy * ed.x) / cone;
+      var radial = Math.abs(side);
+      if (radial > 1.5) continue;
       if (!liquidLineClear(base.x, base.y, gx, gy)) continue;
       var mouthBoost = alongPos < 18 ? 1.35 : 1;
-      var falloff = (1 - alongPos / (TILE * 5.5)) * (1 - perp / cone) * mouthBoost;
+      var reach = 1 - alongPos / (TILE * 5.5);
+      var falloff = reach * Math.max(0, 1 - radial) * mouthBoost;
+      var skin = liquidAirExposure(c);
+
+
+      var core = 1 - (.96 - .5 * skin) * mtnEase(8, 65, alongPos);
       var ax = ed.x + (dx - ed.x * along) * .43 / cone;
       var ay = ed.y + (dy - ed.y * along) * .43 / cone;
       var norm = Math.max(.001, Math.hypot(ax, ay));
       ax /= norm; ay /= norm;
       var speed = (165 + 120 * rocketIntensity) / (1 + alongPos * .023);
-      var transfer = 1 - Math.exp(-stepDt * 20 * rocketIntensity * falloff);
+      var transfer = 1 - Math.exp(-stepDt * 20 * rocketIntensity * falloff * core * (1 - grains));
       var flow = (liquidCellVX[c] + wakeVX) * ax + (liquidCellVY[c] + wakeVY) * ay;
-      var kick = transfer * Math.max(0, speed * stepDt / LIQUID_CELL - flow) * (1 - grains);
+      var kick = transfer * Math.max(0, speed * stepDt / LIQUID_CELL - flow);
 
       var dry = isMobile ? .013 * grains * 560 * rocketIntensity * falloff * stepDt / LIQUID_CELL : 0;
       wakeVX += ax * kick + ed.x * dry;
       wakeVY += ay * kick + ed.y * dry;
+      var rim = skin * mtnEase(.2, .85, ed.y) * mtnEase(.06, .62, radial) * (1 - mtnEase(.65, 1.5, radial));
+      if (rim > 0) {
+        var turn = 1 - Math.exp(-stepDt * 11 * rocketIntensity * reach * rim * (1 - grains));
+        var sweep = speed * stepDt / LIQUID_CELL;
+
+
+        var lift = .45 + .34 * Math.sin(25 * surfaceWind.age - .19 * alongPos + 3 * side);
+        wakeVX += ((.65 * Math.sign(side) + ed.x) * sweep - liquidCellVX[c] - wakeVX) * turn;
+        wakeVY += (-lift * sweep * mtnEase(.3, 2, liquidCellMass[c]) - liquidCellVY[c] - wakeVY) * turn;
+      }
     }
     liquidCellVX[c] += wakeVX;
     liquidCellVY[c] += wakeVY;
@@ -14366,7 +14413,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
     var hull = player && !gameWon && !LIQUID_DBG_NO_PLAYER ? rigLiquidHull() : null;
-    var firing = player && player.thrusting && rocketIntensity > 0.02;
+    var firing = player && rocketJetVisible();
     var exhaustDir = firing ? rocketExhaustDir() : null;
     var nozzles = firing ? rocketNozzles() : null;
     if (firing && rigFluidStep) {
@@ -14379,6 +14426,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       });
     }
     var blowing = firing || p4Fan.power;
+    var wind = bathMode ? 0 : p4WindSpeed();
 
 
     for (var c2 = 0; c2 < liquidGridCount; c2++) {
@@ -14415,6 +14463,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         var floorFriction = LIQUID_FLOOR_FRICTION + OIL_FFR_DLT * oilK2;
         var wallFriction = LIQUID_WALL_FRICTION + OIL_WFR_DLT * oilK2;
         if (hull) liquidApplyPlayerGridWake(c2, stepDt, hull);
+        if (wind) liquidApplyWind(c2, stepDt, wind, (cgx + .5) * LIQUID_CELL, (cgy + .5) * LIQUID_CELL);
         if (blowing) liquidApplyRocketGridWake(c2, stepDt, exhaustDir, nozzles);
         liquidApplyExplosionGridWake(c2, stepDt, blastBackTime);
         if (jelloSplashWakes.length) liquidApplyJelloSplashGridWake(c2, stepDt);
@@ -14611,6 +14660,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         var alen = Math.sqrt(ax * ax + ay * ay);
         var aerCoeff = oil ? LIQUID_OIL_AERATION_COEFF : LIQUID_AERATION_COEFF;
         liquidAeration[i] = Math.min(1, liquidAeration[i] + alen * (1 - densityRatio / aerThreshold) * aerCoeff);
+      }
+
+
+      if (!bathMode && material === 0 && densityRatio < .96 && liquidY[i] < SKY_ROWS * TILE + 64) {
+        var shear = Math.abs(gv01 + gv10) * invStep;
+        var churn = mtnEase(4, 15, shear) * (1 - mtnEase(.55, .96, densityRatio));
+        liquidAeration[i] += (1 - liquidAeration[i]) * Math.min(1, 10 * churn * stepDt);
       }
 
       liquidX[i] = npx * LIQUID_CELL;
@@ -15157,7 +15213,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
     if (pondTestKind === 4) hard = true;
-    if (explosions.length || bombWaterWakes.length || (rocketIntensity > 0.02 && player && player.thrusting)) hard = true;
+    if (explosions.length || bombWaterWakes.length || (player && rocketJetVisible())) hard = true;
     if (hard || soft) {
       liquidStimT = 0;
       liquidFreezeHoldT = 0;
@@ -15393,7 +15449,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function updateLiquidsGPU(dt) {
     if (!isFinite(dt) || dt <= 0.0005) return;
     var awake = liquidWGPU.awakeCount;
-    if (typeof awake !== 'number') awake = -1;
+
+
+    if (typeof awake !== 'number' || (awake === 0 && liquidWGPU.censusSeq !== liquidMutationSeq)) awake = -1;
 
 
 
@@ -15597,7 +15655,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       (Math.abs(player.vx) < LIQUID_SIM_PLAYER_VEL_GATE &&
        Math.abs(player.vy) < LIQUID_SIM_PLAYER_VEL_GATE * 4);
     var noPerturb = !liquidRigTouch && !explosions.length && !bombWaterWakes.length &&
-      !(rocketIntensity > 0.02 && player && player.thrusting);
+      !(player && rocketJetVisible());
 
 
 
@@ -15755,7 +15813,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       (Math.abs(player.vx) < LIQUID_SIM_PLAYER_VEL_GATE &&
        Math.abs(player.vy) < LIQUID_SIM_PLAYER_VEL_GATE * 4);
     var noPerturb = !liquidRigTouch && !explosions.length && !bombWaterWakes.length &&
-      !(rocketIntensity > 0.02 && player && player.thrusting);
+      !(player && rocketJetVisible());
     if (!LIQUID_DBG_NO_IDLESKIP && awakeCount === 0 && playerCalm && noPerturb) {
       liquidSimSkipFrames++;
       if (liquidSimSkipFrames < LIQUID_SIM_FORCE_EVERY) {

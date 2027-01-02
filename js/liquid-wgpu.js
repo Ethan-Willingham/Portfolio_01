@@ -536,10 +536,11 @@ window.LiquidWGPU = (function liquidEngine(compact) {
   var GS_RING_BASE = GS_META_BASE + GS_MAX_GUESTS * 8;               // rings start after the meta
   var GS_RIG_BASE = GS_RING_BASE + GS_MAX_GUESTS * GS_RING * 4;
   var GS_RIG_POINTS = 16;
-  // Leave every existing lane in place. Append the wave clocks and the
-  // 96 first-hit distances sampled by Sluice at the instant rock opens.
+  // Motion and wind precede the wave clocks and the 96 first-hit
+  // distances sampled by Sluice at the instant rock opens.
   var GS_MOTION = GS_RIG_BASE + 8 + GS_RIG_POINTS * 4;
-  var GS_WAVE_BASE = GS_MOTION + 4;
+  var GS_WIND = GS_MOTION + 4;
+  var GS_WAVE_BASE = GS_WIND + 4;
   var GS_RAYS = 96;
   var GS_RAY_BASE = GS_WAVE_BASE + GS_MAX_EXPLOSIONS * 4;
   var GS_PARAM_LANES = GS_RAY_BASE + GS_MAX_EXPLOSIONS * GS_RAYS;
@@ -1283,6 +1284,13 @@ window.LiquidWGPU = (function liquidEngine(compact) {
       var frameGeometry = instance.pressureModel && instance.pressureModel.enabled && instance.pressureModel.frameGeometry;
       var backTime = frameGeometry ? 0 : (slots - 1 - liveSlot) * (instance.stepDt || LIQUID_SUBSTEP_DT);
       if (gs) {
+      // Rewind the wind and exhaust phase along with the moving nozzles.
+      if (gs.wind || gs.airTime) {
+        gh[GS_WIND] = gs.wind || 0;
+        gh[GS_WIND + 1] = (gs.travel || 0) - backTime * (gs.wind || 0) / LIQUID_TIMESCALE;
+        gh[GS_WIND + 2] = gs.ground || 0;
+        gh[GS_WIND + 3] = (gs.airTime || 0) - backTime / LIQUID_TIMESCALE;
+      }
       // player vec4 — lanes 0-3: (active, worldX, worldY, dir).
       var pl = gs.player;
       var sweep = pl && pl.active && pl.sweep;
@@ -1527,7 +1535,7 @@ window.LiquidWGPU = (function liquidEngine(compact) {
    * before v14.26 — at default values the GPU sees byte-identical input,
    * so the boot self-tests still pass with unchanged diffs.
    * -------------------------------------------------------------------- */
-  function writeSimParams(instance, grainDt) {
+  function writeSimParams(instance, grainDt, creekY) {
     // The synchronous live frame fills this once before opening its encoder.
     // All substeps share these exact values; standalone self-tests still
     // refresh before each stage, including after live tuning changes.
@@ -1574,9 +1582,9 @@ window.LiquidWGPU = (function liquidEngine(compact) {
     sh[40] = LIQUID_BATH_SRC_X0;    sh[41] = LIQUID_BATH_SRC_Y0;
     sh[42] = LIQUID_BATH_SRC_X1;    sh[43] = LIQUID_BATH_SRC_Y1;
     sh[44] = LIQUID_BATH_SRC_T;     sh[45] = LIQUID_BATH_SRC_RATE;
-    // lane 46 (bathC.z): spare (was the deleted v26.61 dv filter).
+    // lane 46 (bathC.z): ground height for Sluice's outdoor crests.
     // lane 47 (bathC.w): v26.61 vertical-reach strength floor.
-    sh[46] = 0;                     sh[47] = LIQUID_REACH_VY;
+    sh[46] = creekY || 0;           sh[47] = LIQUID_REACH_VY;
     // quiet : v26.53 two-scale rest filter. Module boot stays zero; the game
     // and standalone host push their chosen live values afterward.
     sh[48] = LIQUID_QUIET_VISC;  sh[49] = LIQUID_QUIET_SPEED;
@@ -4807,6 +4815,7 @@ struct GameParams {
   rigBounds : vec4<f32>,
   rigPts : array<vec4<f32>, ${GS_RIG_POINTS}>, // world x/y and outward edge normal
   motion : vec4f, // immersed fraction, tread load, angular speed, liquid seconds conversion
+  wind : vec4f, // valley air speed (px/s), travel (px), ground height, time (s)
   waves : array<vec4f, ${GS_MAX_EXPLOSIONS}>, // age, travel time, immersion, host seconds per step
   rays : array<vec4f, ${GS_MAX_EXPLOSIONS * GS_RAYS / 4}>,
 };
@@ -5099,7 +5108,7 @@ struct SimParams {
   feel   : vec4<f32>,   // v25.41 — cohesion, airDrag, spare, spare
   bathA  : vec4<f32>,   // v25.56 bath: heatExchange, heatCool, heatBuoy, bathOn
   bathB  : vec4<f32>,   // v25.56 bath: heat-source rect x0, y0, x1, y1 (world px)
-  bathC  : vec4<f32>,   // v25.56 bath: source target T, source rate, spare, spare
+  bathC  : vec4<f32>,   // source target T, source rate, creek ground height, vertical reach
   quiet  : vec4<f32>,   // v26.53: low-energy visc, speed gate, shear gate, tail drag
   turb   : vec4<f32>,   // v26.54/55: eddy rate, px/s saturation, floorReach, kneeW
   local  : vec4<f32>,   // calmLocal, reachFloor, ledge inset, grain tick in sim seconds
@@ -5257,7 +5266,15 @@ fn wakeLineClear(x0 : f32, y0 : f32, x1 : f32, y1 : f32) -> bool {
 `;
 
   var WGSL_GRID_WAKE = /* wgsl */ `
-fn gridWake(c : u32, cgx : i32, cgy : i32) {
+// Two cells of water or snow overhead shelter the bulk of the pool.
+// Read the immutable mass scatter, never a neighbour's in-flight velocity.
+fn airExposure(c : u32) -> f32 {
+  if (c < 2u * gp.gridW) { return 1.; }
+  let cover = f32(atomicLoad(&cellMass[c - 2u * gp.gridW])) / FIXED_SCALE;
+  return 1. - smoothstep(.25, 3.5, cover);
+}
+
+fn gridWake(c : u32, cgx : i32, cgy : i32, cellM : f32, oil : f32) {
   let wx = (f32(cgx) + 0.5) * CELL;
   let wy = (f32(cgy) + 0.5) * CELL;
   let stepDt = gp.stepDt;
@@ -5472,10 +5489,33 @@ fn gridWake(c : u32, cgx : i32, cgy : i32) {
       cellVelX[c]+=gust.x;cellVelY[c]+=gust.y;
     }
   }
+  // Wind stress and gust pressure on the actual free surface. Match
+  // liquidApplyWind in 070. Sheltered mine water sees neither force.
+  let wind = gameP.wind.x;
+  let depth = wy - gameP.wind.z;
+  if (wind != 0. && depth < 64.) {
+    let skin = airExposure(c);
+    if (skin > 0.) {
+      let snow = f32(atomicLoad(&cellOilMass[c + ${GRID_MAX_CELLS}u])) / FIXED_SCALE;
+      let share = 1. - oil - snow / cellM;
+      if (share > 0. && (depth <= 0. || wakeLineClear(wx,gameP.wind.z-2.,wx,wy))) {
+        let open = skin * share * (1. - smoothstep(18.,64.,depth));
+        let spray = 1. - smoothstep(.35,2.,cellM);
+        let strength = min(1.,abs(wind)/252.);
+        let travel = gameP.wind.y;
+        let ripple = .64*sin(.113*(wx-.25*travel)) + .36*sin(.241*(wx-.17*travel));
+        let drift = wind * (.22 - .09*strength + .4*spray + .09*ripple) * stepDt / CELL;
+        let drag = 1. - exp(-stepDt * open * sqrt(strength) * (7. - 3.*spray));
+        cellVelX[c] += (drift - cellVelX[c]) * drag;
+        cellVelY[c] += 195. * sqrt(strength) * open * (1.-spray) * ripple * stepDt * stepDt / CELL;
+      }
+    }
+  }
+
   // --- rocket-plume wake: per-nozzle cone push along the exhaust dir ---
   if (gameP.rocket.x > 0.5) {
-    let snowMass = f32(atomicLoad(&cellOilMass[c + ${GRID_MAX_CELLS}u]));
-    let liquidShare = 1.0 - min(1.0, snowMass / max(1.0, f32(atomicLoad(&cellMass[c]))));
+    let snowMass = f32(atomicLoad(&cellOilMass[c + ${GRID_MAX_CELLS}u])) / FIXED_SCALE;
+    let liquidShare = 1.0 - min(1.0, snowMass / cellM);
     let intensity = gameP.rocket.y;
     let edx = gameP.rocket.z;
     let edy = gameP.rocket.w;
@@ -5489,16 +5529,20 @@ fn gridWake(c : u32, cgx : i32, cgy : i32) {
       let along = dx * edx + dy * edy;
       if (along < -4.0 || along > 176.0) { continue; }   // TILE*5.5
       let alongPos = max(0.0, along);
-      let perp = abs(dx * -edy + dy * edx);
       let cone = 13.0 + alongPos * 0.22;
-      if (perp > cone) { continue; }
+      let side = (dx * edy - dy * edx) / cone;
+      let radial = abs(side);
+      if (radial > 1.5) { continue; }
       // v15.1 — terrain occlusion (CPU liquidLineClear parity): a solid
       // tile between the nozzle and this cell blocks the plume, so jets
       // no longer push water through the ground into ponds below.
       if (!wakeLineClear(nz.x, nz.y, wx, wy)) { continue; }
       var mouthBoost : f32 = 1.0;
       if (alongPos < 18.0) { mouthBoost = 1.35; }
-      let falloff = (1.0 - alongPos / 176.0) * (1.0 - perp / cone) * mouthBoost;
+      let reach = 1. - alongPos / 176.;
+      let falloff = reach * max(0., 1. - radial) * mouthBoost;
+      let skin = airExposure(c);
+      let core = 1. - (.96 - .5*skin) * smoothstep(8.,65.,alongPos);
       // Entrain toward a finite exhaust speed. A second nozzle can
       // cover more water without doubling the velocity of the first.
       let ax=vec2f(edx,edy);
@@ -5506,9 +5550,19 @@ fn gridWake(c : u32, cgx : i32, cgy : i32) {
       let axis=normalize(ax+off*(.43/cone));
       let v=vec2f(cellVelX[c]+wakeVX,cellVelY[c]+wakeVY);
       let speed=(165.+120.*intensity)/(1.+alongPos*.023);
-      let transfer=1.-exp(-stepDt*20.*intensity*falloff*liquidShare);
+      let transfer=1.-exp(-stepDt*20.*intensity*falloff*core*liquidShare);
       let kick=transfer*max(0.,speed*stepDt/CELL-dot(axis,v));
       wakeVX+=axis.x*kick;wakeVY+=axis.y*kick;
+      // Deflect the jet along the free surface, lifting both shoulders.
+      // Approach a target velocity so holding thrust cannot stack impulses.
+      let rim = skin * smoothstep(.2,.85,edy) * smoothstep(.06,.62,radial) * (1.-smoothstep(.65,1.5,radial));
+      if (rim > 0.) {
+        let turn = 1. - exp(-stepDt * 11. * intensity * reach * rim * liquidShare);
+        let sweep = speed * stepDt / CELL;
+        let lift = .45 + .34 * sin(25.*gameP.wind.w - .19*alongPos + 3.*side);
+        wakeVX += ((.65*sign(side) + edx) * sweep - cellVelX[c] - wakeVX) * turn;
+        wakeVY += (-lift * sweep * smoothstep(.3,2.,cellM) - cellVelY[c] - wakeVY) * turn;
+      }
     }
     cellVelX[c] = cellVelX[c] + wakeVX;
     cellVelY[c] = cellVelY[c] + wakeVY;
@@ -5979,7 +6033,7 @@ fn eddyPair(myM : f32, myVX : f32, myVY : f32, n : u32, pxPerStep : f32) -> vec2
     let oy  = bitcast<i32>(gp.originY);
     let cgx = i32(c % gp.gridW) + ox;
     let cgy = i32(c / gp.gridW) + oy;
-    gridWake(c, cgx, cgy);
+    gridWake(c, cgx, cgy, mass, oilK);
     // v14.3 — the tile-boundary reflection (bounceIn / bounceEdge) +
     // floor/wall friction tail of the CPU liquidUpdateGrid now runs as
     // the separate gridBoundary kernel, chained right after this one
@@ -6727,6 +6781,13 @@ fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
   var newAer : f32 = aux[i].y;
   if (densityRatio < aerThreshold) {
     newAer = min(1.0, newAer + alen * (1.0 - densityRatio / aerThreshold) * aerCoeff);
+  }
+  // Breaking crests carry their foam away in the existing aeration field.
+  // The shear rate ignores rigid translation and rotation. See liquidG2P.
+  if (sp.bathC.z > 0. && material == 0u && densityRatio < .96 && pp.y < sp.bathC.z + 64.) {
+    let shear = abs(gv01 + gv10) / gp.stepDt;
+    let churn = smoothstep(4.,15.,shear) * (1. - smoothstep(.55,.96,densityRatio));
+    newAer += (1.-newAer) * min(1.,10. * churn * gp.stepDt);
   }
 
   // Write back: new position (cell -> world px), damped velocity
@@ -13159,6 +13220,7 @@ fn machinePointExitClear(a:vec2<f32>,b:vec2<f32>,r:f32)->bool {
           else if(a.frozen[i])frozen++;else sleeping++;
         }
         instance.awakeCount = awake;
+        instance.censusSeq = liveSeq;
         instance.sleepingCount = sleeping;
         instance.frozenCount = frozen;
         instance.fastCount = fast;
@@ -15114,7 +15176,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
     var snowTotal = fusedSnow && instance.snowRate > 0 ?
       Math.max(1, Math.round(subSteps * Math.min(instance.snowRate, grainSteps))) : subSteps * grainSteps;
     var grainDt = subSteps * instance.stepDt / snowTotal;
-    writeSimParams(instance, grainDt);
+    writeSimParams(instance, grainDt, rv && rv.creekY);
     var frameEncoder = instance.device.createCommandEncoder({ label: 'liquid.frame' });
     instance.frameEncoder = frameEncoder;
     // Never carry the zero-field certificate across encoders or grid mappings.
@@ -15744,6 +15806,7 @@ fn ` + name + /* wgsl */ `(@builtin(workgroup_id) group : vec3<u32>, @builtin(nu
       lastUploadSeq: -1,     // v14.2 — liquidMutationSeq at the last upload
       residentSeeded: false, // v14.2 — GPU buffers hold a live particle set
       awakeCount: -1,        // v14.4 — awake-particle tally from the last readback (-1 = unknown)
+      censusSeq: -1,         // particle mutation sequence represented by those counts
       fastCount: 0,          // v24.145 — awake particles above LIQUID_FAST_VSQ (state machine signal)
       sleepingCount: -1,     // v17.89 — settled (on-screen) tally from the last readback
       frozenCount: -1,       // v17.89 — off-screen tally from the last readback

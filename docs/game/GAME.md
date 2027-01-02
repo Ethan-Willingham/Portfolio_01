@@ -305,6 +305,16 @@ the actual motion of the rig through each fluid step. Water curls
 around the cab, powder parts under the tracks and loose flakes follow
 the air as the miner passes. The Scoop is fitted in both practice starts.
 
+**Wind and jet wash (v33.43.0)**. Fly low over the lake and tap the jets.
+Each nozzle presses a hollow into the surface and rolls waves out to the
+sides. Banking shifts the splash. Gusts push exposed water and carry spray
+downwind. The water flows back when the jets stop. Solid ground shields
+the water below it, and the bathhouse stays sheltered.
+
+Run `node tools/sluice-water-wind.mjs` with Playwright Core. Repeat with
+`--mobile` for landscape WebGPU and `--cpu` for the fallback. The test
+holds the rig clear of the water to isolate the jets from hull contact.
+
 **Driving over snow and sand (v33.18.0)**. Powder compresses under the
 belt and rolls into a low ridge ahead of the rig. Sand shifts sideways
 and piles up closer to the tread. Packed material carries more weight. A quick

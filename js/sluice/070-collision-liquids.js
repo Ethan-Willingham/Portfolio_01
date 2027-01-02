@@ -803,7 +803,7 @@
     var speed = Math.hypot(vx, vy);
     if (speed <= 8) {
       // A parked hull pins only interior cells, leaving a firing jet free.
-      if (q.distance <= 0 && !(rocketIntensity > .02 && player.thrusting))
+      if (q.distance <= 0 && !rocketJetVisible())
         liquidCellVX[c] = liquidCellVY[c] = 0;
       return;
     }
@@ -835,13 +835,42 @@
     liquidCellVY[c] += impulse * q.ny;
   }
 
+  // Sample the mass two cells overhead. The top few pixels catch air,
+  // including detached spray. Pressure carries that motion into the pool.
+  // Match the gridWake air forces in liquid-wgpu.js.
+  function liquidAirExposure(c) {
+    var above = liquidPeekCell(liquidCellGX[c], liquidCellGY[c] - 2);
+    return above < 0 ? 1 : 1 - mtnEase(.25, 3.5, liquidCellMass[above]);
+  }
+
+  function liquidApplyWind(c, stepDt, wind, gx, gy) {
+    var depth = gy - SKY_ROWS * TILE;
+    if (depth >= 64) return;
+    var mass = liquidCellMass[c];
+    var share = 1 - (liquidCellSnowMass[c] + liquidCellOilMass[c]) / mass;
+    if (share <= 0) return;
+    var skin = liquidAirExposure(c);
+    if (!skin || (depth > 0 && !liquidLineClear(gx, SKY_ROWS * TILE - 2, gx, gy))) return;
+    var open = skin * share * (1 - mtnEase(18, 64, depth));
+    // The moving patches of high pressure travel with the valley wind.
+    // A detached drop follows the air more readily than a wave crest.
+    var spray = 1 - mtnEase(.35, 2, mass);
+    var strength = Math.min(1, Math.abs(wind) / P4_WIND_SCALE);
+    var travel = surfaceWind.distance;
+    var ripple = .64 * Math.sin(.113 * (gx - .25 * travel)) + .36 * Math.sin(.241 * (gx - .17 * travel));
+    var drift = wind * (.22 - .09 * strength + .4 * spray + .09 * ripple) * stepDt / LIQUID_CELL;
+    var drag = 1 - Math.exp(-stepDt * open * Math.sqrt(strength) * (7 - 3 * spray));
+    liquidCellVX[c] += (drift - liquidCellVX[c]) * drag;
+    liquidCellVY[c] += 195 * Math.sqrt(strength) * open * (1 - spray) * ripple * stepDt * stepDt / LIQUID_CELL;
+  }
+
   function liquidApplyRocketGridWake(c, stepDt, ed, nozzles) {
     if(p4Fan.power){
       var pressure=p4FanForce((liquidCellGX[c]+.5)*LIQUID_CELL,(liquidCellGY[c]+.5)*LIQUID_CELL);
       var force=pressure*stepDt/LIQUID_CELL*2650;
       liquidCellVX[c]+=p4Fan.dx*force;liquidCellVY[c]+=p4Fan.dy*force;
     }
-    if (rocketIntensity <= 0.02 || !player || !player.thrusting) return;
+    if (!ed && !(player && rocketJetVisible())) return;
     // The fallback grid distributes this impulse through a whole
     // column. Only a small part reaches packed grains. A clear water
     // cell keeps its full wake, and the air hose above stays independent.
@@ -862,24 +891,40 @@
       var along = dx * ed.x + dy * ed.y;
       if (along < -4 || along > TILE * 5.5) continue;
       var alongPos = Math.max(0, along);
-      var perp = Math.abs(dx * -ed.y + dy * ed.x);
       var cone = 13 + alongPos * 0.22;
-      if (perp > cone) continue;
+      var side = (dx * ed.y - dy * ed.x) / cone;
+      var radial = Math.abs(side);
+      if (radial > 1.5) continue;
       if (!liquidLineClear(base.x, base.y, gx, gy)) continue;
       var mouthBoost = alongPos < 18 ? 1.35 : 1;
-      var falloff = (1 - alongPos / (TILE * 5.5)) * (1 - perp / cone) * mouthBoost;
+      var reach = 1 - alongPos / (TILE * 5.5);
+      var falloff = reach * Math.max(0, 1 - radial) * mouthBoost;
+      var skin = liquidAirExposure(c);
+      // Keep the submerged thrust near the mouth. Farther away the
+      // incoming air presses the surface and turns out along its sides.
+      var core = 1 - (.96 - .5 * skin) * mtnEase(8, 65, alongPos);
       var ax = ed.x + (dx - ed.x * along) * .43 / cone;
       var ay = ed.y + (dy - ed.y * along) * .43 / cone;
       var norm = Math.max(.001, Math.hypot(ax, ay));
       ax /= norm; ay /= norm;
       var speed = (165 + 120 * rocketIntensity) / (1 + alongPos * .023);
-      var transfer = 1 - Math.exp(-stepDt * 20 * rocketIntensity * falloff);
+      var transfer = 1 - Math.exp(-stepDt * 20 * rocketIntensity * falloff * core * (1 - grains));
       var flow = (liquidCellVX[c] + wakeVX) * ax + (liquidCellVY[c] + wakeVY) * ay;
-      var kick = transfer * Math.max(0, speed * stepDt / LIQUID_CELL - flow) * (1 - grains);
+      var kick = transfer * Math.max(0, speed * stepDt / LIQUID_CELL - flow);
       // Keep the dry part of a fallback cell on the snow response.
       var dry = isMobile ? .013 * grains * 560 * rocketIntensity * falloff * stepDt / LIQUID_CELL : 0;
       wakeVX += ax * kick + ed.x * dry;
       wakeVY += ay * kick + ed.y * dry;
+      var rim = skin * mtnEase(.2, .85, ed.y) * mtnEase(.06, .62, radial) * (1 - mtnEase(.65, 1.5, radial));
+      if (rim > 0) {
+        var turn = 1 - Math.exp(-stepDt * 11 * rocketIntensity * reach * rim * (1 - grains));
+        var sweep = speed * stepDt / LIQUID_CELL;
+        // Small variations in the exhaust travel down the plume and
+        // break the rolling lip into short crests, even in a steady hover.
+        var lift = .45 + .34 * Math.sin(25 * surfaceWind.age - .19 * alongPos + 3 * side);
+        wakeVX += ((.65 * Math.sign(side) + ed.x) * sweep - liquidCellVX[c] - wakeVX) * turn;
+        wakeVY += (-lift * sweep * mtnEase(.3, 2, liquidCellMass[c]) - liquidCellVY[c] - wakeVY) * turn;
+      }
     }
     liquidCellVX[c] += wakeVX;
     liquidCellVY[c] += wakeVY;
@@ -1029,7 +1074,7 @@
     // hull and both banked nozzle anchors once for all occupied cells.
     // Disabling hull contact must leave the jets and fan independent.
     var hull = player && !gameWon && !LIQUID_DBG_NO_PLAYER ? rigLiquidHull() : null;
-    var firing = player && player.thrusting && rocketIntensity > 0.02;
+    var firing = player && rocketJetVisible();
     var exhaustDir = firing ? rocketExhaustDir() : null;
     var nozzles = firing ? rocketNozzles() : null;
     if (firing && rigFluidStep) {
@@ -1042,6 +1087,7 @@
       });
     }
     var blowing = firing || p4Fan.power;
+    var wind = bathMode ? 0 : p4WindSpeed();
     // phase 2 — grid viscosity (anti-phase oscillation cancels, uniform
     // flow passes through), then wakes + boundary on the blended velocity.
     for (var c2 = 0; c2 < liquidGridCount; c2++) {
@@ -1078,6 +1124,7 @@
         var floorFriction = LIQUID_FLOOR_FRICTION + OIL_FFR_DLT * oilK2;
         var wallFriction = LIQUID_WALL_FRICTION + OIL_WFR_DLT * oilK2;
         if (hull) liquidApplyPlayerGridWake(c2, stepDt, hull);
+        if (wind) liquidApplyWind(c2, stepDt, wind, (cgx + .5) * LIQUID_CELL, (cgy + .5) * LIQUID_CELL);
         if (blowing) liquidApplyRocketGridWake(c2, stepDt, exhaustDir, nozzles);
         liquidApplyExplosionGridWake(c2, stepDt, blastBackTime);
         if (jelloSplashWakes.length) liquidApplyJelloSplashGridWake(c2, stepDt);
@@ -1274,6 +1321,13 @@
         var alen = Math.sqrt(ax * ax + ay * ay);
         var aerCoeff = oil ? LIQUID_OIL_AERATION_COEFF : LIQUID_AERATION_COEFF;
         liquidAeration[i] = Math.min(1, liquidAeration[i] + alen * (1 - densityRatio / aerThreshold) * aerCoeff);
+      }
+      // Air gets folded into a breaking crest where the top layer
+      // shears past the water underneath. A translating sheet stays clear.
+      if (!bathMode && material === 0 && densityRatio < .96 && liquidY[i] < SKY_ROWS * TILE + 64) {
+        var shear = Math.abs(gv01 + gv10) * invStep;
+        var churn = mtnEase(4, 15, shear) * (1 - mtnEase(.55, .96, densityRatio));
+        liquidAeration[i] += (1 - liquidAeration[i]) * Math.min(1, 10 * churn * stepDt);
       }
 
       liquidX[i] = npx * LIQUID_CELL;
@@ -1820,7 +1874,7 @@
     // repro: calm pinned at 0 forever, raw-lively physics on a fresh
     // fill; the dissipation floor must hold the EOS pump bounded).
     if (pondTestKind === 4) hard = true;
-    if (explosions.length || bombWaterWakes.length || (rocketIntensity > 0.02 && player && player.thrusting)) hard = true;
+    if (explosions.length || bombWaterWakes.length || (player && rocketJetVisible())) hard = true;
     if (hard || soft) {
       liquidStimT = 0;
       liquidFreezeHoldT = 0;
@@ -2056,7 +2110,9 @@
   function updateLiquidsGPU(dt) {
     if (!isFinite(dt) || dt <= 0.0005) return;
     var awake = liquidWGPU.awakeCount;
-    if (typeof awake !== 'number') awake = -1;
+    // A new airborne drop can replace a sleeping pool between readbacks.
+    // Only skip steps when the sleep count describes the current particles.
+    if (typeof awake !== 'number' || (awake === 0 && liquidWGPU.censusSeq !== liquidMutationSeq)) awake = -1;
     // v17.89 — keep the dev-panel "Liq state" line live on the GPU path. The
     // CPU liquidUpdateActiveRegion that normally sets these is skipped under
     // WebGPU (updateLiquids returns early at simActive), so without this the
@@ -2260,7 +2316,7 @@
       (Math.abs(player.vx) < LIQUID_SIM_PLAYER_VEL_GATE &&
        Math.abs(player.vy) < LIQUID_SIM_PLAYER_VEL_GATE * 4);
     var noPerturb = !liquidRigTouch && !explosions.length && !bombWaterWakes.length &&
-      !(rocketIntensity > 0.02 && player && player.thrusting);
+      !(player && rocketJetVisible());
     // Idle = every particle asleep, no add/remove this frame, player calm,
     // nothing perturbing the water — the GPU sim step would be a no-op, so
     // skip it. A LIQUID_SIM_FORCE_EVERY heartbeat still forces a real step.
@@ -2418,7 +2474,7 @@
       (Math.abs(player.vx) < LIQUID_SIM_PLAYER_VEL_GATE &&
        Math.abs(player.vy) < LIQUID_SIM_PLAYER_VEL_GATE * 4);
     var noPerturb = !liquidRigTouch && !explosions.length && !bombWaterWakes.length &&
-      !(rocketIntensity > 0.02 && player && player.thrusting);
+      !(player && rocketJetVisible());
     if (!LIQUID_DBG_NO_IDLESKIP && awakeCount === 0 && playerCalm && noPerturb) {
       liquidSimSkipFrames++;
       if (liquidSimSkipFrames < LIQUID_SIM_FORCE_EVERY) {
